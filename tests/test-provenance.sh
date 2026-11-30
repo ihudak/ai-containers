@@ -110,6 +110,30 @@ ai_containers_payload_digest "$TMP/no-such-dir" >/dev/null 2>&1 \
   && fail "a missing directory cannot be digested" \
   || pass "a missing directory cannot be digested"
 
+# ── which digest tool ────────────────────────────────────────────────────────
+# sha256sum where there is one, shasum -a 256 where only that is (stock macOS),
+# and with neither a failure, never an empty digest: a digest of nothing would
+# give every project one id, and every home one owner label. Fakes that name
+# themselves, on a PATH that holds nothing else of the kind.
+DB="$TMP/digestbin"
+for d in sum sha both none; do
+  mkdir -p "$DB/$d"
+  for t in cut cat; do ln -s "$(command -v "$t")" "$DB/$d/$t"; done
+done
+printf '#!/bin/sh\ncat >/dev/null; printf "%%s  -\\n" SUM\n' > "$DB/sum/sha256sum"
+printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 9; cat >/dev/null; printf "%%s  -\\n" SHA\n' > "$DB/sha/shasum"
+cp "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/"; chmod +x "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/sha256sum" "$DB/both/shasum"
+# shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
+digest_with() { ( PATH="$DB/$1"; o="$(printf 'x' | ai_containers_sha256)"; printf '%s rc=%s' "$o" "$?" ) 2>&1; }
+check "with sha256sum, the digest is sha256sum's" "SUM rc=0" "$(digest_with sum)"
+check "with only shasum (stock macOS), it is shasum -a 256's" "SHA rc=0" "$(digest_with sha)"
+check "with both, sha256sum is used" "SUM rc=0" "$(digest_with both)"
+check "with neither, there is no digest, and it fails" " rc=1" "$(digest_with none)"
+# Nor an owner id, made from a key that is there: none, not the id of nothing.
+ai_containers_owner_id >/dev/null
+# shellcheck disable=SC2123  # a PATH that holds no digest tool, on purpose
+check "with no digest tool there is no owner id" " rc=1" "$( ( PATH="$DB/none"; ai_containers_owner_id; printf ' rc=%s' "$?" ) 2>&1)"
+
 # ── the labels ───────────────────────────────────────────────────────────────
 labels="$(ai_containers_provenance_labels "$A" 2026-01-01T00:00:00Z)"
 grep -qxF "ai-containers.payload-digest=$d3" <<<"$labels" \
@@ -123,6 +147,12 @@ grep -q "source-commit" <<<"$labels" \
 grep -qxF "ai-containers.project=$(ai_containers_project_id "$(cd "$A" && pwd -P)")" <<<"$labels" \
   && pass "the labels carry the project the image is for, by its id (ENV-7, ENV-8)" || fail "the labels carry the project"
 check "every label is preceded by its --label flag" "3" "$(grep -cx -- '--label' <<<"$labels")"
+# A directory with no build.sh has no config to digest, and records none, rather
+# than a config-digest label that names nothing.
+NB="$TMP/nobuild"; mk_assets "$NB"; rm -f "$NB/build.sh"
+grep -q 'config-digest' <<<"$(ai_containers_provenance_labels "$NB" 2026-01-01T00:00:00Z 2>/dev/null)" \
+  && fail "a directory with no build.sh records no config digest" \
+  || pass "a directory with no build.sh records no config digest"
 
 # And the other half of that branch: when the assets ARE a checkout, the commit
 # is recorded. Untested, this is the case that silently stops working — the
@@ -237,6 +267,34 @@ if [[ -d "$E26/.git" ]]; then
   E26d="$TMP/e26d"; mk_engine "$E26d"; gq -C "$E26d" commit -q --allow-empty -m two >/dev/null 2>&1
   git -C "$E26d" checkout -q --detach HEAD~1 >/dev/null 2>&1
   check "GIT-26 a detached HEAD is read" "$(git -C "$E26d" rev-parse HEAD)" "$(commit_label "$E26d")"
+  # A branch with no tip anywhere, neither a loose file nor a line of packed-refs:
+  # no commit, and nothing said about a read cut off, which is for a read that
+  # did not finish (rc 2), not for a ref that is not there.
+  E26n="$TMP/e26n"; mk_engine "$E26n"; git -C "$E26n" pack-refs --all >/dev/null 2>&1
+  printf 'ref: refs/heads/nowhere\n' > "$E26n/.git/HEAD"
+  err26="$(ai_containers_provenance_labels "$E26n" 2026-01-01T00:00:00Z 2>&1 >/dev/null)"
+  if [[ -f "$E26n/.git/packed-refs" && -z "$(commit_label "$E26n")" ]] && ! grep -q 'records no source commit' <<<"$err26"; then
+    pass "GIT-26 a branch with no tip records no commit, and no read cut off"
+  else
+    fail "GIT-26 a branch with no tip (commit '$(commit_label "$E26n")'; said: $err26)"
+  fi
+  # A packed-refs that never ends but keeps giving lines, none of them ours, is
+  # given up at the bound as well as one that stops giving any.
+  mkfifo "$TMP/lines26"
+  ( yes 'x refs/heads/other' > "$TMP/lines26" ) 2>/dev/null & yes26=$!
+  ( _ac_read_secs=1; _ac_packed_ref v26 "$TMP/lines26" refs/heads/main ); rc26=$?
+  kill "$yes26" 2>/dev/null; wait "$yes26" 2>/dev/null
+  ( exec 3<>"$TMP/lines26" ) 2>/dev/null; rm -f "$TMP/lines26"
+  check "GIT-26 a packed-refs that keeps giving lines is given up at the bound" "2" "$rc26"
+  # A HEAD that names a ref outside refs/heads: a tag holding a commit is still
+  # not read, only a branch is.
+  E26t="$TMP/e26t"; mk_engine "$E26t"; git -C "$E26t" tag v26 >/dev/null 2>&1
+  printf 'ref: refs/tags/v26\n' > "$E26t/.git/HEAD"
+  if [[ -f "$E26t/.git/refs/tags/v26" ]]; then
+    check "GIT-26 a HEAD naming a tag records no commit" "" "$(commit_label "$E26t")"
+  else
+    fail "GIT-26 scaffold: git tag left no loose refs/tags/v26"
+  fi
   # A linked worktree: its .git file and commondir followed, its own HEAD read.
   if git -C "$E26p" worktree add -q "$TMP/wt26" -b wt26 >/dev/null 2>&1; then
     gq -C "$TMP/wt26" commit -q --allow-empty -m wt >/dev/null 2>&1
@@ -382,6 +440,40 @@ else
   grep -q 'sandbox.conf' <<<"$out2" \
     && pass "a drifted config names sandbox.conf, not just the files" \
     || fail "a drifted config names sandbox.conf, not just the files"
+fi
+
+# And against the real engine, whose build.sh can digest its config: the fixture's
+# stub cannot, so the check above can only ever take its first branch. The ways
+# the two labels can stand that the warning tells apart, each with what it must
+# and must not say.
+if [[ -f "$ENGINE_DIR/sandbox.conf" && -f "$ENGINE_DIR/build.sh" ]]; then
+  warn_eng() {   # <payload label> <config label> → stderr of the warning for the engine
+    ( FAKE="$1 $2"
+      docker() { [[ "$1" == "image" ]] && printf '%s\n' "$FAKE"; }
+      { ai_containers_provenance_warn img "$ENGINE_DIR" 1>/dev/null; } 2>&1 )
+  }
+  eng_pay="$(ai_containers_payload_digest "$ENGINE_DIR")"; eng_cfg="$(ai_containers_config_digest "$ENGINE_DIR")"
+  other="$(printf '%064d' 0)"
+  out2="$(warn_eng "$eng_pay" "$other")"
+  if grep -qF "was NOT built from the build-time settings in sandbox.conf in $ENGINE_DIR." <<<"$out2" \
+     && grep -qF "settings: built from ${other:0:12}, sandbox.conf now asks for ${eng_cfg:0:12}" <<<"$out2" \
+     && ! grep -qF 'files:' <<<"$out2"; then
+    pass "a drifted config names sandbox.conf and both its digests, and not the files"
+  else
+    fail "a drifted config, files the same (got: $out2)"
+  fi
+  check "an image built from these files and this config says nothing" "" "$(warn_eng "$eng_pay" "$eng_cfg")"
+  check "an image with no config label says nothing of the config" "" "$(warn_eng "$eng_pay" "<no value>")"
+  check "an image with no label at all says nothing, where the config can be digested" "" "$(warn_eng "<no value>" "<no value>")"
+  grep -qF "was NOT built from the files and the build-time settings in sandbox.conf" <<<"$(warn_eng "$other" "$other")" \
+    && pass "files and config both drifted are named together" || fail "files and config both drifted (got: $(warn_eng "$other" "$other"))"
+  # Synced and not rebuilt, the config unchanged: the files alone.
+  out2="$(warn_eng "$other" "$eng_cfg")"
+  grep -qF "was NOT built from the files in $ENGINE_DIR." <<<"$out2" && ! grep -qF 'settings:' <<<"$out2" \
+    && pass "drifted files with the config unchanged name the files alone" || fail "drifted files, config unchanged (got: $out2)"
+  # No files label, which no build makes: the config is judged apart from the files.
+  grep -qF "was NOT built from the build-time settings in sandbox.conf" <<<"$(warn_eng "<no value>" "$other")" \
+    && pass "a drifted config is named with no files label" || fail "a drifted config with no files label (got: $(warn_eng "<no value>" "$other"))"
 fi
 
 # ── the wiring, by name ──────────────────────────────────────────────────────

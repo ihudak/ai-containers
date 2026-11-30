@@ -48,6 +48,10 @@ chmod +x "$TMP/bin/docker"
 export PATH="$TMP/bin:$PATH"
 
 ME="$TMP/proj/.ai-containers"; mkdir -p "$ME"; ME="$(cd "$ME" && pwd -P)"
+# Not empty: a project's copy holds the engine's files, which its image's labels
+# digest. Over an empty one a damaged digest loop spun for ever here, and this
+# file, which runs before tests/test-provenance.sh, never got to say so.
+printf 'FROM ubuntu\n' > "$ME/Dockerfile"
 
 # bounded <fifo> <command…>: the command's output, run for at most 10 s. A FIFO
 # that code under test should not open blocks a subshell it forked, which
@@ -71,6 +75,28 @@ check() { err="$(FAKE_LABELS="$1" ai_containers_retag_check img:tag "$ME" 2>&1)"
 
 check none
 [[ "$rc" == 0 && -z "$err" ]] && pass "a tag no image carries yet is built" || fail "new tag (rc=$rc: $err)"
+
+# EVERY WALK ENDS: the walk up from a project path to the nearest directory there,
+# and the read of image-projects.conf. A loop in either that did not end would
+# hold every build that names such an image, with nothing said. Bounded, and
+# before anything below relies on them, which would hang in it instead.
+bounded_retag() {   # <labels> → rc and err, at most 10 s (rc 124 when cut off)
+  err="$(FAKE_LABELS="$1" p_timeout 10 bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1; ai_containers_retag_check img:tag "$2"' _ "$ENGINE" "$ME" 2>&1)"; rc=$?
+}
+bounded_retag '{"ai-containers.built-at":"x","ai-containers.project":"'"$TMP/gone/proj/.ai-containers"'"}'
+[[ "$rc" == 0 && "$err" == *'which no longer exists'* ]] \
+  && pass "a project path that is gone is walked up to what is there, and its image rebuilt" \
+  || fail "a gone project path, bounded (rc=$rc: $err)"
+# A record line after a blank one, the last with no newline: a file edited by
+# hand. Each line is read, the last one too, and the read ends.
+mkdir -p "$HOME/.ai-containers"
+P0="$TMP/p0/.ai-containers"; P0_ID="$(ai_containers_project_id "$P0")"
+printf '# ai-containers: the project each image id names (build.sh). id|path\n\n%s|%s' "$P0_ID" "$P0" > "$HOME/.ai-containers/image-projects.conf"
+out="$(p_timeout 10 bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1; ai_containers_project_path "$2"; printf " rc=%s" "$?"' _ "$ENGINE" "$P0_ID" 2>&1)"
+[[ "$out" == "$P0 rc=0" ]] \
+  && pass "a record line after a blank one, with no newline at its end, is found, and the read ends" \
+  || fail "the record read past a blank line and an unterminated last line (got: $out)"
+rm -f "$HOME/.ai-containers/image-projects.conf"
 
 check '{"ai-containers.built-at":"x","ai-containers.project":"'"$ME"'"}'
 [[ "$rc" == 0 && -z "$err" ]] && pass "this project's own image is rebuilt" || fail "own image (rc=$rc: $err)"
@@ -210,11 +236,62 @@ fi
 # The record holds one line per project, and none for a path it could not give
 # back whole.
 : > "$HOME/.ai-containers/image-projects.conf"
-ai_containers_project_record "$SIB"; ai_containers_project_record "$SIB"; ai_containers_project_record "$TMP/new"$'\n'"line"
+# Each call returns 0, a skipped one too: build.sh calls it under set -e, after
+# docker build, so any other status ended a build that had worked.
+ai_containers_project_record "$SIB"; r1=$?
+ai_containers_project_record "$SIB"; r2=$?
+ai_containers_project_record "$TMP/new"$'\n'"line"; r3=$?
+ai_containers_project_record relative/.ai-containers; r4=$?
 n="$(grep -c . "$HOME/.ai-containers/image-projects.conf")"
-grep -qxF -- "$(ai_containers_project_id "$SIB")|$SIB" "$HOME/.ai-containers/image-projects.conf" && [[ "$n" == 1 ]] \
-  && pass "the record holds each project once, as id|path, and no path with a newline" \
-  || fail "the record ($n lines: $(cat "$HOME/.ai-containers/image-projects.conf"))"
+grep -qxF -- "$(ai_containers_project_id "$SIB")|$SIB" "$HOME/.ai-containers/image-projects.conf" && [[ "$n" == 1 && "$r1$r2$r3$r4" == 0000 ]] \
+  && pass "the record holds each project once, as id|path, none with a newline or not absolute, each call rc 0" \
+  || fail "the record (rc $r1$r2$r3$r4; $n lines: $(cat "$HOME/.ai-containers/image-projects.conf"))"
+# Where ~/.ai-containers cannot be made (a file in its place) there is no key, so
+# no id, not the id of an empty key, which every project would share; and the
+# record is skipped, the build going on.
+: > "$TMP/blocked"
+# shellcheck disable=SC2034  # read by the sourced helpers
+if ( ai_containers_root="$TMP/blocked"; project_id_key_file="$TMP/blocked/project-id.key"
+     image_projects_file="$TMP/blocked/image-projects.conf"
+     id="$(ai_containers_project_id "$SIB")"; r1=$?
+     ai_containers_project_record "$SIB"; r2=$?
+     [[ -z "$id" && "$r1" == 1 && "$r2" == 0 ]] ); then
+  pass "with no ~/.ai-containers to keep a key in there is no project id, and the record is skipped, rc 0"
+else
+  fail "with ~/.ai-containers a file there was a project id, or the record failed"
+fi
+# Nor where the key's directory cannot be written (as root it always can).
+if [[ "$(id -u)" != 0 ]]; then
+  mkdir -p "$TMP/ro"; chmod 555 "$TMP/ro"
+  # shellcheck disable=SC2034  # read by the sourced helpers
+  ( ai_containers_root="$TMP/ro"; project_id_key_file="$TMP/ro/project-id.key"
+    id="$(ai_containers_project_id "$SIB")"; r1=$?; [[ -z "$id" && "$r1" == 1 ]] ); rc=$?
+  chmod 755 "$TMP/ro"
+  [[ "$rc" == 0 ]] && pass "with a key directory that cannot be written there is no project id" \
+    || fail "with a key directory that cannot be written there was a project id"
+else
+  printf 'SKIP: a key directory that cannot be written (root writes it all the same)\n'
+fi
+# A project whose engine copy is a drive's mount point lies right under a
+# removable-media root (/Volumes/<drive> a checkout): its own image is rebuilt,
+# and another project's there is refused as another project's. Only a path that
+# is gone is judged by what is left of its parents. $MR stands for the root. The
+# first fails when the test for a path that is gone is loosened to hold for one
+# that is there (an && in it made ||); the second when it loses `! -e`.
+MR="$(cd "$TMP" && pwd -P)/media"; mkdir -p "$MR/proj" "$MR/other"
+media_check() {   # <label path> <project dir> → rc and err, $MR taken for a removable root
+  err="$(FAKE_LABELS='{"ai-containers.built-at":"x","ai-containers.project":"'"$1"'"}' bash -c '
+    source "$1/sandbox-common.sh" >/dev/null 2>&1; mr="$2"
+    _ac_removable_root() { [[ "${1%/}" == "$mr" ]]; }
+    ai_containers_retag_check img:tag "$3"' _ "$ENGINE" "$MR" "$2" 2>&1)"; rc=$?
+}
+media_check "$MR/proj" "$MR/proj"
+[[ "$rc" == 0 && -z "$err" ]] && pass "a project right under a removable-media root gets its own image rebuilt" \
+  || fail "own project under a removable-media root (rc=$rc: $err)"
+media_check "$MR/other" "$MR/proj"
+[[ "$rc" != 0 && "$err" == *'is the image of another project'* && "$err" != *removable* ]] \
+  && pass "another project right under a removable-media root is refused as another project's" \
+  || fail "another project under a removable-media root (rc=$rc: $err)"
 
 # A project label that is not an absolute path is not one this tool wrote, and
 # the walk up for a moved project spun on it for ever (automated security
@@ -426,14 +503,19 @@ ln -s "$E" "$TMP/elink"; rm -f "$HOME/.ai-containers/image-projects.conf"
 ( cd "$TMP/elink" && unset IMAGE_NAME && bash ./build.sh ) >/dev/null 2>"$TMP/build.err"; brc=$?
 Ep="$(cd "$E" && pwd -P)"
 Ep_ID="$(ai_containers_project_id "$Ep")"
-grep -q '^build ' "$DOCKER_LOG" && grep -qF -- "ai-containers.project=$Ep_ID" "$DOCKER_LOG" \
+[[ "$brc" == 0 ]] && grep -q '^build ' "$DOCKER_LOG" && grep -qF -- "ai-containers.project=$Ep_ID" "$DOCKER_LOG" \
   && ! grep -qF -- "ai-containers.project=$Ep" "$DOCKER_LOG" \
-  && pass "build.sh builds a new tag, labelled with its project's id" \
+  && pass "build.sh builds a new tag, labelled with its project's id, and exits 0" \
   || fail "build.sh new tag (rc=$brc; $(grep -E 'ERROR' "$TMP/build.err" | head -1))"
 # …and records the id with the path, so that another project's build can name it.
 grep -qxF -- "$Ep_ID|$Ep" "$HOME/.ai-containers/image-projects.conf" \
   && pass "build.sh records the project's id and path in ~/.ai-containers/image-projects.conf" \
   || fail "build.sh did not record the project ($(cat "$HOME/.ai-containers/image-projects.conf" 2>&1))"
+# The next build of the same project finds its line there, and still succeeds.
+( cd "$TMP/elink" && unset IMAGE_NAME && bash ./build.sh ) >/dev/null 2>"$TMP/build.err"; brc=$?
+[[ "$brc" == 0 && "$(grep -c "^$Ep_ID|" "$HOME/.ai-containers/image-projects.conf")" == 1 ]] \
+  && pass "a second build of the project exits 0 and leaves its one record line" \
+  || fail "a second build (rc=$brc; $(grep -E 'ERROR' "$TMP/build.err" | head -1))"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
