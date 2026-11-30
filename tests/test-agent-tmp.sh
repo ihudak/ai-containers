@@ -20,8 +20,13 @@
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Layout-tolerant: the engine is here at the repo root, and in base/ in a
+# checkout that keeps it there (mgd-ai-containers), as ENGINE_DIR is elsewhere.
+# REPO_DIR names the engine; TESTS_HERE names this directory.
+TESTS_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ -f "$REPO_DIR/sandbox.sh" ]] || REPO_DIR="$REPO_DIR/base"
 # shellcheck source=portability.sh
-source "$REPO_DIR/tests/portability.sh"
+source "$TESTS_HERE/portability.sh"
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
@@ -52,7 +57,7 @@ claude-code=OFF}" > "$SANDBOX_CONF"
   # query only; FAKE_PS_FAIL=1 fails every ps.
   cat > "$TMP/bin/docker" <<DOCKER
 #!/usr/bin/env bash
-[[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
+[[ "\$1" == volume ]] && exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
 if [[ "\$1" == "run" ]]; then
   shift; printf '%s\n' "\$@" > "$CAPTURE"
   exit 0
@@ -197,7 +202,7 @@ teardown
 # before the group's first launch) refuses the launch: mounted, it would serve as
 # the group's /var/tmp while group.sh never takes it for the group's.
 setup
-bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" volume create "$VOL" >/dev/null
+bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$TMP/volumes" volume create "$VOL" >/dev/null
 run_sandbox
 check "an unlabelled volume of the name refuses the launch (rc=$RC)" test "$RC" -ne 0
 check "  before docker run" test ! -s "$CAPTURE"
