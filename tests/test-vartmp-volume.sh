@@ -252,6 +252,18 @@ err="$(cat "$TMP/err")"; calls="$(cat "$FAKE_CALLS")"
    && "$err" == "ERROR: docker could not say whether ai-containers-vartmp-docs exists: it was there, then not, each"* ]] \
   && pass "a volume there, then not, at every ask: refused after three asks ($calls docker calls)" \
   || fail "a volume there, then not (rc=$rc; calls=$calls; err: $err)"
+# By _group_volume_ensure itself, not only by the unset name the caller then
+# prints, which set -u stops in a $( ) subshell: cache_volume_ensure's caller
+# reads the name in the launching shell.
+reset_volumes; : > "$FAKE_VOLUMES_DIR/ai-containers-vartmp-docs"
+gv=""; FAKE_CALLS="$FAKE_CALLS" FAKE_FORMAT_FAIL=1 _group_volume_ensure temp docs gv 2>/dev/null; rc=$?
+check "  … and _group_volume_ensure itself fails then, naming no volume" "1|" "$rc|$gv"
+# A volume kind it does not know is no volume, said so, rather than one named
+# nothing: only temp and cache are its callers' today, and a third one added
+# with a typo is refused here.
+gv=""; _group_volume_ensure bogus docs gv 2>"$TMP/err"; rc=$?
+[[ "$rc" -eq 1 && -z "$gv" ]] && grep -qF 'ERROR: _group_volume_ensure: no volume kind bogus' "$TMP/err" \
+  && pass "an unknown volume kind is refused, by name" || fail "an unknown volume kind (rc=$rc; name=$gv; err: $(cat "$TMP/err"))"
 
 # ── Ensure: another home's volume is used, with a NOTE ──────────────────────────
 reset_volumes

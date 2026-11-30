@@ -22,7 +22,9 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (expected '$2', got '$3')"; fi; }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+# chmod first: a run cut off while a folder is mode 000 would leave it, and
+# everything above it, where rm -rf cannot remove it.
+trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"; mkdir -p "$HOME"
 unset REPO_VOLUME_PREFIX REPO_BACKEND
 
@@ -238,6 +240,18 @@ check "  the old folder is untouched" "i" "$(cat "$G/.cache/qmd/index")"
 lrun
 check "the next launch, the volume there: no copy, though the old folder is" "0|1" "$RC|$(nruns)"
 grep -qF Copying "$ERR" && fail "  it says it copies" || pass "  nothing said about a copy"
+# An old folder that cannot be read is not copied, and the launch goes on: the
+# copy never refuses it (as root every folder can be read).
+if [[ "$(id -u)" != 0 ]]; then
+  rm -rf "$LVOLS" "$G"; mkdir -p "$G/.cache/qmd"; printf i > "$G/.cache/qmd/index"; chmod 000 "$G/.cache"
+  lrun
+  chmod 755 "$G/.cache"
+  [[ "$RC" == 0 && "$(nruns)" == 1 ]] && grep -qF "WARNING: cannot read $G/.cache" "$ERR" \
+    && pass "an old .cache that cannot be read: not copied, a WARNING, and the launch goes on" \
+    || fail "an old .cache that cannot be read (rc=$RC; runs=$(nruns); err: $(tr '\n' ' ' < "$ERR"))"
+else
+  printf 'SKIP: an old .cache that cannot be read (root reads it all the same)\n'
+fi
 
 # The identity the agent runs as is the one the files are given.
 rm -rf "$LVOLS"
