@@ -420,8 +420,9 @@ fi
 REAL_GREP="$(command -v grep)"
 cat > "$FAKE_BIN/grep" <<GREPBSD
 #!/usr/bin/env bash
-# Only the "-vE <pattern> <file>" shape used by repo_registry_upsert is emulated.
-if [[ "\$1" == "-vE" && \$# -eq 3 ]]; then
+# Only the "-avE <pattern> <file>" shape repo_registry_upsert uses (-vE before
+# REPO-18) is emulated; every other call goes to the real grep.
+if [[ ( "\$1" == "-avE" || "\$1" == "-vE" ) && \$# -eq 3 ]]; then
   pat="\$2"; file="\$3"; out=""
   while IFS= read -r line || [[ -n "\$line" ]]; do
     [[ "\$line" =~ \$pat ]] || out+="\$line"\$'\n'
@@ -711,6 +712,52 @@ printf '%s' "$base1" > "$FAKE_RUNNING_VOL"
 PATH="$FAKE_BIN:$PATH" docker_volume_in_use "$base1"
 check_rc "docker_volume_in_use is true when a running container mounts the volume" 0 $?
 : > "$FAKE_RUNNING_VOL"
+
+# ── The label table and the fallback it stands in for (GAP-2) ───────────────
+# docker_volume_labels_load reads every repo volume's labels from one `docker
+# volume ls`, each value as JSON. A value that is no JSON string, or one with
+# anything escaped in it, drops the table, and the callers ask docker volume by
+# volume, as before; repo.sh and project.sh call it under set -e, so dropping it
+# is rc 0.
+vl_load_with() {   # <each label field> → "rc=<rc> loaded=<_vl_loaded>"
+  ( VLV="$1"
+    docker() { printf '%s' "${repo_volume_prefix}-repo-x"; printf '\x1f%s' "$VLV" "$VLV" "$VLV" "$VLV" "$VLV" "$VLV"; printf '\n'; }
+    docker_volume_labels_load; printf 'rc=%s loaded=%s' "$?" "${_vl_loaded:-}" )
+}
+check "a well-formed label table is loaded" "rc=0 loaded=${repo_volume_prefix}-repo-" "$(vl_load_with '"ok"')"
+check "a label table with a value that is no JSON string is dropped, rc 0" "rc=0 loaded=" "$(vl_load_with 'abc')"
+check "a label table with an escaped value is dropped, rc 0" "rc=0 loaded=" "$(vl_load_with '"a\"b"')"
+# Without the table, docker's name filter is an unanchored regex: what it also
+# returns, a name that only holds the prefix, is not this prefix's (PRJ-5).
+_vl_loaded=""
+: > "$FAKE_VOLUMES_DIR/my${repo_volume_prefix}-repo-other"; : > "$FAKE_VOLUMES_DIR/${repo_volume_prefix}-repo-mine"
+vn="$(PATH="$FAKE_BIN:$PATH" volumes_named "${repo_volume_prefix}-repo-")"
+grep -qxF "${repo_volume_prefix}-repo-mine" <<<"$vn" && ! grep -qF "my${repo_volume_prefix}-repo-other" <<<"$vn" \
+  && pass "volumes_named, from docker's filter, keeps only names that start with the prefix" \
+  || fail "volumes_named, from docker's filter (got: $(tr '\n' ' ' <<<"$vn"))"
+rm -f "$FAKE_VOLUMES_DIR/my${repo_volume_prefix}-repo-other" "$FAKE_VOLUMES_DIR/${repo_volume_prefix}-repo-mine"
+# An unlabelled working copy belongs to the registered repo whose base is its
+# longest `<base>--wc-` prefix, not to the longest registered name (REPO-12).
+# The registry as it was, file or no file, put back after.
+reg_was=0; if [[ -f "$REGISTRY_FILE" ]]; then cp -p "$REGISTRY_FILE" "$TMP/reg.saved"; reg_was=1; fi
+: > "$REGISTRY_FILE"
+repo_registry_upsert ab path /p/ab 1 1 bind; repo_registry_upsert abcdefgh path /p/l 1 1 bind
+check "an unlabelled working copy is its own repo's, not the longest name's" \
+  "workcopy ab" "$(unlabelled_owner "${repo_volume_prefix}-repo-ab--wc-x_1")"
+# The registry gains no blank line, appending or replacing: grep ends what it
+# keeps with a newline, and one more would leave an empty record.
+repo_registry_upsert ab path /p/ab2 1 2 bind
+check "upserts leave the registry with no blank line" "0" "$(grep -c '^$' "$REGISTRY_FILE")"
+# A registry record that cannot be written or removed, mktemp failing, is a
+# failure, named, and the registry is left as it was.
+before="$(cat "$REGISTRY_FILE")"
+( export TMPDIR="$TMP/no-such-tmpdir"; repo_registry_upsert zz path /p/zz 1 1 bind ) 2>"$TMP/err"; rc=$?
+[[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$before" ]] && grep -qF 'registry record for zz not written' "$TMP/err" \
+  && pass "repo_registry_upsert with no temp file: rc 1, named, nothing written" || fail "repo_registry_upsert with no temp file (rc=$rc; err: $(cat "$TMP/err"))"
+( export TMPDIR="$TMP/no-such-tmpdir"; repo_registry_remove ab ) 2>"$TMP/err"; rc=$?
+[[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$before" ]] && grep -qF 'registry record for ab not removed' "$TMP/err" \
+  && pass "repo_registry_remove with no temp file: rc 1, named, nothing removed" || fail "repo_registry_remove with no temp file (rc=$rc; err: $(cat "$TMP/err"))"
+if (( reg_was )); then cp -p "$TMP/reg.saved" "$REGISTRY_FILE"; else rm -f "$REGISTRY_FILE"; fi
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Hermetic guarantee: the real registry must be byte-identical to how it was

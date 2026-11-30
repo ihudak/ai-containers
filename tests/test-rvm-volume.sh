@@ -245,6 +245,16 @@ fi
   && pass "migration leaves the legacy directory in place" \
   || fail "migration leaves the legacy directory in place"
 
+# docker_bind refuses a mode it does not know, rather than hand it on: only ro,
+# rw or none (sandbox-common.sh: docker_bind()). And a name holding ':' that
+# ends in Unicode whitespace is no name docker would be handed intact.
+db_args=(); docker_bind db_args /src/x /dst bogus "A test path" 2>"$TMP/err"; rc=$?
+[[ "$rc" -eq 1 && ${#db_args[@]} -eq 0 ]] && grep -qF "ERROR: docker_bind: mode bogus is not ro, rw or empty." "$TMP/err" \
+  && pass "docker_bind refuses a mode other than ro, rw or none" || fail "docker_bind and a mode it does not know (rc=$rc; args: ${db_args[*]-}; err: $(cat "$TMP/err"))"
+_mount_representable "/a:b"$'\xc2\xa0' /dst; rc=$?
+[[ "$rc" -eq 1 ]] && pass "a name holding ':' and ending in a no-break space is not representable" \
+  || fail "a name holding ':' and ending in a no-break space (rc=$rc)"
+
 # A group under a path holding ':' (a HOME with one): docker's -v splits there,
 # so the old ~/.rvm is handed over as a --mount record (sandbox-common.sh:
 # docker_bind(); bugs review LNCH-23).
