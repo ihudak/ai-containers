@@ -2047,10 +2047,19 @@ _ac_source_commit() {
     d="${d%/*}"
   done
   cdir="$gd"
+  # An empty commondir, or one holding only line ends, is the git directory
+  # itself, as git 2.56 reads it; git 2.34 and 2.43 refuse such a checkout
+  # instead (the maintainer's choice: the newer git, 2026-11-30). One that
+  # cannot be read is no empty one: git refuses it ("failed to read").
   if [[ -f "$gd/commondir" ]]; then
-    _ac_read_bounded t head -c 4096 -- "$gd/commondir" || return
-    [[ "$t" == /* ]] || t="$gd/$t"
-    cdir="$t"
+    [[ -r "$gd/commondir" ]] || return 1
+    local _cd_rc=0
+    _ac_read_bounded t head -c 4096 -- "$gd/commondir" || _cd_rc=$?
+    (( _cd_rc != 2 )) || return 2
+    if (( _cd_rc == 0 )); then
+      [[ "$t" == /* ]] || t="$gd/$t"
+      cdir="$t"
+    fi
   fi
   [[ -f "$gd/HEAD" ]] || return 1
   _ac_read_bounded t head -c 4096 -- "$gd/HEAD" || return
