@@ -77,6 +77,8 @@ case "$1" in
         done
         exit 0 ;;
       create)
+        # FAKE_CREATE_FAIL: docker cannot make the volume (a full disk, a daemon gone).
+        [[ -n "${FAKE_CREATE_FAIL:-}" ]] && { echo "Error response from daemon: create failed" >&2; exit 1; }
         name="${@: -1}"; : > "$FAKE_VOLUMES_DIR/$name"; : > "$FAKE_VOLUMES_DIR/$name.labels"
         prev=""
         for a in "$@"; do
@@ -210,8 +212,23 @@ check "no docker run (seed copy) for an already-existing volume" "" "$(cat "$FAK
 rm -f "$FAKE_VOLUMES_DIR"/*; : > "$FAKE_RUN_LOG"
 broken="$TMP/group-broken"; mkdir -p "$broken/.rvm/src/rvm" "$broken/.rvm/scripts"
 : > "$broken/.rvm/scripts/rvm"                                       # zero bytes = broken
-rvm_volume_ensure "broken" "$broken" "ai-sandbox" >/dev/null 2>&1
+rvm_volume_ensure "broken" "$broken" "ai-sandbox" >/dev/null 2>"$TMP/err"
 check "a zero-byte legacy scripts/rvm is NOT migrated" "" "$(cat "$FAKE_RUN_LOG")"
+grep -qF "Note: $broken/.rvm holds no working rvm (an earlier failed bootstrap); starting clean." "$TMP/err" \
+  && pass "  … and the launch says it starts clean" || fail "  … and the launch says it starts clean (err: $(cat "$TMP/err"))"
+# With no old ~/.rvm at all there is nothing to say.
+rm -f "$FAKE_VOLUMES_DIR"/*
+vol_out="$(rvm_volume_ensure "fresh" "$TMP/nonexistent-group-root" "ai-sandbox" 2>"$TMP/err")"; rc=$?
+[[ "$rc" -eq 0 && "$vol_out" == ai-containers-rvm-fresh ]] && ! grep -q 'no working rvm' "$TMP/err" \
+  && pass "a group with no old ~/.rvm gets its volume and is told nothing of one" \
+  || fail "a group with no old ~/.rvm (rc=$rc; out=$vol_out; err: $(cat "$TMP/err"))"
+# A volume docker cannot make is no volume: refused, no name, nothing migrated.
+rm -f "$FAKE_VOLUMES_DIR"/*; : > "$FAKE_RUN_LOG"
+nocreate="$TMP/group-nocreate"; mkdir -p "$nocreate/.rvm/scripts"; printf 'rvm\n' > "$nocreate/.rvm/scripts/rvm"
+vol_out="$(FAKE_CREATE_FAIL=1 rvm_volume_ensure "nocreate" "$nocreate" "ai-sandbox" 2>"$TMP/err")"; rc=$?
+[[ "$rc" -eq 1 && -z "$vol_out" && ! -s "$FAKE_RUN_LOG" ]] && grep -qF 'ERROR: could not create the rvm volume ai-containers-rvm-nocreate' "$TMP/err" \
+  && pass "a Ruby volume docker cannot make is refused, named, and nothing is copied" \
+  || fail "a Ruby volume docker cannot make (rc=$rc; out=$vol_out; runs: $(cat "$FAKE_RUN_LOG"); err: $(cat "$TMP/err"))"
 
 rm -f "$FAKE_VOLUMES_DIR"/*; : > "$FAKE_RUN_LOG"
 healthy="$TMP/group-healthy"; mkdir -p "$healthy/.rvm/scripts"
