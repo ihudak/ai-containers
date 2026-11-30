@@ -106,6 +106,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The record is otherwise unchanged; ` by <test>` is left out where no header
   names a member.
 
+- **An engine checkout whose `.git/commondir` is empty records its source
+  commit.** `build.sh` stamps an image with the commit it was built from,
+  read from the checkout's files rather than by running git. An empty
+  `commondir`, or one holding only a newline, now names the git directory
+  itself, as git 2.56 reads it, where the image recorded no commit. git 2.34
+  and 2.43, Ubuntu's own, refuse such a checkout. Git never writes one empty.
+
 ### Fixed
 
 - **`group.sh rm` refuses when docker cannot say whose a volume is.** A label

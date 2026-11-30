@@ -295,6 +295,40 @@ if [[ -d "$E26/.git" ]]; then
   else
     fail "GIT-26 scaffold: git tag left no loose refs/tags/v26"
   fi
+  # An empty commondir is the git directory itself, as git 2.56 reads it (git
+  # 2.34 and 2.43, Ubuntu's own, refuse such a checkout: "failed to read"); a
+  # newline alone is empty too. The commit is recorded, as the newer git names
+  # it (the maintainer's choice, 2026-11-30). Git never writes one empty.
+  E26c="$TMP/e26c"; mk_engine "$E26c"; want26c="$(git -C "$E26c" rev-parse HEAD 2>/dev/null)"
+  if [[ -n "$want26c" ]]; then
+    : > "$E26c/.git/commondir"
+    check "GIT-26 an empty commondir is the git directory itself" "$want26c" "$(commit_label "$E26c")"
+    printf '\n' > "$E26c/.git/commondir"
+    check "GIT-26 a commondir holding only a newline is empty too" "$want26c" "$(commit_label "$E26c")"
+    # One that cannot be read is no empty one: no commit, as git 2.56 refuses
+    # such a checkout too ("failed to read ... Permission denied"). As root
+    # every file can be read.
+    if [[ "$(id -u)" != 0 ]]; then
+      printf '../.git\n' > "$E26c/.git/commondir"; chmod 000 "$E26c/.git/commondir"
+      check "GIT-26 a commondir that cannot be read records no commit" "" "$(commit_label "$E26c")"
+      chmod 644 "$E26c/.git/commondir"
+    else
+      printf 'SKIP: a commondir that cannot be read (root reads it all the same)\n'
+    fi
+    # One whose read is cut off at the bound is not taken for an empty one: no
+    # commit, and the cut said so. Only that read is cut off, the rest are real.
+    printf '../.git\n' > "$E26c/.git/commondir"
+    out26c="$( ( eval "$(declare -f _ac_read_bounded | sed '1s/^_ac_read_bounded/_ac_rb_real/')"
+                 _ac_read_bounded() { [[ "${*: -1}" == */commondir ]] && return 2; _ac_rb_real "$@"; }
+                 ai_containers_provenance_labels "$E26c" 2026-01-01T00:00:00Z ) 2>&1 )"
+    if ! grep -q 'source-commit=' <<<"$out26c" && grep -q 'NOTE: .*records no source commit' <<<"$out26c"; then
+      pass "GIT-26 a commondir read cut off records no commit, and says so"
+    else
+      fail "GIT-26 a commondir read cut off (got: $out26c)"
+    fi
+  else
+    fail "GIT-26 scaffold: the empty-commondir fixture has no commit"
+  fi
   # A linked worktree: its .git file and commondir followed, its own HEAD read.
   if git -C "$E26p" worktree add -q "$TMP/wt26" -b wt26 >/dev/null 2>&1; then
     gq -C "$TMP/wt26" commit -q --allow-empty -m wt >/dev/null 2>&1
