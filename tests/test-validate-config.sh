@@ -103,5 +103,12 @@ keys="$(grep -cE '^[A-Za-z0-9_-]+=' "$TMP/sandbox.conf")"
 [[ "$rc" == 0 && "$calls" -le 3 && "$keys" -gt 20 ]] && pass "check_config runs $calls of grep, sed, cut and head for $keys keys (BLD-8)" \
   || fail "check_config ran $calls of grep, sed, cut and head for $keys keys (rc $rc: $out)"
 
+# No sandbox.conf at all: refused, and nothing after the check runs. An exit 0
+# there would end build.sh as a success that built nothing.
+out="$(SANDBOX_CONF="$TMP/no-such-dir/sandbox.conf" bash -c 'source "$1/build.sh"; check_config; echo went on' _ "$ENGINE_DIR" 2>&1)"; rc=$?
+[[ "$rc" == 1 && "$out" == *'ERROR: sandbox.conf not found'* && "$out" != *'went on'* ]] \
+  && pass "a missing sandbox.conf is refused, exit 1, and nothing after the check runs" \
+  || fail "a missing sandbox.conf (rc $rc: $out)"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
