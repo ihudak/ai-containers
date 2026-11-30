@@ -1044,19 +1044,21 @@ for rec in BASELINE NOTE TARGET TOTAL CONTROL CONTROLS; do
 done
 
 # ── PHASE 6 RUNS project.sh AS CI DOES (the user's choice, 2026-11-27) ───────
-# CI's project-K shards run project.sh with --select-oracles --stop-at-kill, and
-# no other shard uses either flag. Phase 6 reads the target from the falsify
-# job's FALSIFY_PROJECT_TARGET in .github/workflows/hermetic-checks.yml beside
+# CI's project-K shards run project.sh with --select-oracles --stop-at-kill, its
+# common-K shards sandbox-common.sh (GAP-2), and no other shard uses either
+# flag. Phase 6 reads the targets from the falsify job's FALSIFY_PROJECT_TARGET
+# and FALSIFY_COMMON_TARGET in .github/workflows/hermetic-checks.yml beside
 # tests/, runs every other target first (--exclude-target), then that one with
 # the flags, then the deep pass, each ratcheted on its own. With no such
 # workflow, or a name that is no active target, the corpus runs in one pass as
 # before, and a NOTE says why. tests/test-falsify-shards.sh checks by effect
 # that the two runs give each target the same flags.
-p6_repo() {  # [$1=the value the workflow gives FALSIFY_PROJECT_TARGET] → a stub repo
+p6_repo() {  # [$1=FALSIFY_PROJECT_TARGET's value] [$2=FALSIFY_COMMON_TARGET's, if any] → a stub repo
   local r; r="$(mk_repo 0)"
   mkdir -p "$r/.github/workflows"
   printf 'jobs:\n  falsify:\n    env:\n      FALSIFY_PROJECT_TARGET: %s\n' "${1:-project.sh}" \
     > "$r/.github/workflows/hermetic-checks.yml"
+  [[ -z "${2:-}" ]] || printf '      FALSIFY_COMMON_TARGET: %s\n' "$2" >> "$r/.github/workflows/hermetic-checks.yml"
   # Lists the targets of $P6_LIST as run.sh does, a --target matching a path
   # or a basename, and fails to list at all under $P6_LIST_FAIL. Records each
   # other run's arguments and the two variables run.sh reads for the flags;
@@ -1068,7 +1070,7 @@ for a in "$@"; do
   [[ -z "${P6_LIST_FAIL:-}" ]] || exit 1
   want="" prev="" found=0
   for b in "$@"; do [[ "$prev" == --target ]] && want="$b"; prev="$b"; done
-  for x in ${P6_LIST:-tests/portability.sh project.sh}; do
+  for x in ${P6_LIST:-tests/portability.sh project.sh sandbox-common.sh}; do
     if [[ -z "$want" || "$x" == "$want" || "${x##*/}" == "$want" ]]; then printf '%s\n' "$x"; found=1; fi
   done
   (( found )) || { printf 'ERROR: --target %s matches no active row\n' "$want" >&2; exit 2; }
@@ -1076,8 +1078,8 @@ for a in "$@"; do
 done
 printf '%s | select=%s stop=%s\n' "$*" "${FALSIFY_SELECT-<unset>}" "${FALSIFY_STOP_AT_KILL-<unset>}" >> "$P6_ARGV"
 case " $* " in *" ${P6_FAIL_ON:-<none>} "*) printf 'ERROR: failing on purpose\n'; exit 1 ;; esac
-t=tests/portability.sh
-case " $* " in *" --target project.sh "*) t=project.sh ;; esac
+t=tests/portability.sh prev=""
+for b in "$@"; do [[ "$prev" == --target ]] && t="$b"; prev="$b"; done
 printf 'TARGET|%s|test-x.sh|13|13|0|0|0|1000\nTOTAL|1|13|13|0|0|0|0|1000\nASSERTLESS|0|13\n' "$t"
 exit 0
 STUB
@@ -1233,6 +1235,61 @@ rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
   && grep -q 'no .github/workflows/hermetic-checks.yml beside tests/' "$TMP/out.log" \
   && pass "phase 6: with no workflow, one pass and the deep pass, saying why" \
   || fail "phase 6: with no workflow, one pass and the deep pass, saying why -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+
+# Both keys set (sandbox-common.sh's shards, GAP-2, the user's choice): the
+# corpus leaves both out, each then runs with the flags and is ratcheted on its
+# own, then the deep pass.
+r="$(p6_repo project.sh sandbox-common.sh)"
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
+if [[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 4 ]] \
+   && [[ "$(p6_line 1)" == *"--exclude-target project.sh --exclude-target sandbox-common.sh --jobs"* && "$(p6_line 1)" != *--select-oracles* ]] \
+   && [[ "$(p6_line 2)" == *"--target project.sh --select-oracles --stop-at-kill"* ]] \
+   && [[ "$(p6_line 3)" == *"--target sandbox-common.sh --select-oracles --stop-at-kill"* ]] \
+   && [[ "$(p6_line 4)" == *--deep* ]] \
+   && grep -q 'survivor ledger (sandbox-common.sh pass): OK' "$TMP/out.log" \
+   && grep -q 'running sandbox-common.sh with oracle selection, as CI does' "$TMP/out.log" \
+   && ! grep -q 'NOTE: the falsify job' "$TMP/out.log"; then
+  pass "phase 6: FALSIFY_COMMON_TARGET's target runs with the flags too, ratcheted on its own"
+else
+  fail "phase 6: FALSIFY_COMMON_TARGET's target runs with the flags too, ratcheted on its own -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+fi
+# The two keys naming one target: it runs once.
+r="$(p6_repo project.sh project.sh)"
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
+[[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 3 && "$(grep -c -e '--target project.sh' "$TMP/p6-argv.txt")" == 1 ]] \
+  && [[ "$(p6_line 1)" == *"--exclude-target project.sh --jobs"* ]] \
+  && pass "phase 6: two keys naming one target run it once" \
+  || fail "phase 6: two keys naming one target run it once -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+# One target named by its path under base/ and by its basename (mgd-ai-containers)
+# is one row to run.sh: it runs once.
+r="$(p6_repo project.sh base/project.sh)"
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="base/tests/portability.sh base/project.sh")"
+[[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 3 && "$(grep -c -e '--select-oracles' "$TMP/p6-argv.txt")" == 1 ]] \
+  && pass "phase 6: one target named two ways runs once" \
+  || fail "phase 6: one target named two ways runs once -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+# A workflow with only FALSIFY_PROJECT_TARGET (mgd-ai-containers' today): the
+# note for the other key says what it means and nothing about the corpus pass,
+# which project.sh is still left out of.
+r="$(p6_repo)"
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
+[[ "$rc" == 0 && "$(p6_line 2)" == *"--target project.sh --select-oracles"* ]] \
+  && grep -q 'NOTE: the falsify job sets no FALSIFY_COMMON_TARGET, so no target runs with CI.s oracle selection by that key\.' "$TMP/out.log" \
+  && ! grep -q 'one pass' "$TMP/out.log" \
+  && pass "phase 6: a key the workflow does not set is named for itself, the other still selected" \
+  || fail "phase 6: a key the workflow does not set -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null); notes: $(grep 'NOTE' "$TMP/out.log" | tr '\n' ' ')"
+# A FALSIFY_COMMON_TARGET that is no active target is named, and the other key's
+# target still runs with the flags.
+r="$(p6_repo project.sh nosuch.sh)"
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
+[[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 3 && "$(p6_line 2)" == *"--target project.sh --select-oracles"* ]] \
+  && grep -q "FALSIFY_COMMON_TARGET is 'nosuch.sh', which is no active falsify target here: nothing runs with oracle selection by that key" "$TMP/out.log" \
+  && pass "phase 6: a FALSIFY_COMMON_TARGET that is no target is named, and project.sh still runs with the flags" \
+  || fail "phase 6: a FALSIFY_COMMON_TARGET that is no target -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null); note: $(grep -m1 'FALSIFY_COMMON_TARGET' "$TMP/out.log")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

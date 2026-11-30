@@ -96,6 +96,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   name that is no active target, the corpus runs in one pass as before, and a
   `NOTE:` says why. The phase's time estimates are brought up to date: hours
   on Linux, two days or more on macOS (feature-gaps review GAP-32).
+- **`sandbox-common.sh` is a falsify target** (feature-gaps review GAP-2). Its
+  oracle is 29 of the about 65 tests that reach it, a set measured to kill
+  what the larger one did, after five changes of tests (#406 to #411) killed
+  what had survived. CI runs it in six shards of its own, `common-1` to
+  `common-6`, with `--select-oracles --stop-at-kill`, and `verify-on-host.sh`
+  Phase 6 runs it the same way, reading the workflow's `FALSIFY_COMMON_TARGET`
+  as it reads `FALSIFY_PROJECT_TARGET`. What survives, 45 mutants, is filed
+  `EQUIVALENT` in `tests/falsify/survivors.txt`.
 
 - **A falsify kill names the test that made it.** `tests/falsify/run.sh`'s
   `NOTE|failline` record now reads `L<line> seq <n> by <test>: <FAIL: line>`,

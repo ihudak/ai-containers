@@ -301,10 +301,15 @@ if [[ -d "$E26/.git" ]]; then
   # it (the maintainer's choice, 2026-11-30). Git never writes one empty.
   E26c="$TMP/e26c"; mk_engine "$E26c"; want26c="$(git -C "$E26c" rev-parse HEAD 2>/dev/null)"
   if [[ -n "$want26c" ]]; then
+    # Bounded, as the FIFO cases above are: a read of these that never ends
+    # (the loop that strips the trailing newline, made endless) must fail the
+    # check, not hold the whole file until its clock, which reports nothing.
     : > "$E26c/.git/commondir"
-    check "GIT-26 an empty commondir is the git directory itself" "$want26c" "$(commit_label "$E26c")"
+    commit_label_bounded 20 "$E26c" "$TMP/out26c"; rc26=$?
+    check "GIT-26 an empty commondir is the git directory itself" "0 $want26c" "$rc26 $(cat "$TMP/out26c")"
     printf '\n' > "$E26c/.git/commondir"
-    check "GIT-26 a commondir holding only a newline is empty too" "$want26c" "$(commit_label "$E26c")"
+    commit_label_bounded 20 "$E26c" "$TMP/out26c"; rc26=$?
+    check "GIT-26 a commondir holding only a newline is empty too" "0 $want26c" "$rc26 $(cat "$TMP/out26c")"
     # One that cannot be read is no empty one: no commit, as git 2.56 refuses
     # such a checkout too ("failed to read ... Permission denied"). As root
     # every file can be read.

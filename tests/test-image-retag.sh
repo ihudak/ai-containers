@@ -487,6 +487,30 @@ printf 'AI_CONTAINER_GROUP=host\n' > "$E/sandbox.local.env"
   || fail "build.sh did not name the file that sets the host group (rc=$rh; $(head -2 "$TMP/build.err" | tr '\n' ' '))"
 rm -f "$E/sandbox.local.env"
 rm -f "$E"/allowlist-*.txt
+# Each file is read in its own mode, as the launcher reads it. A sandbox.env
+# whose LC_ALL a local read would keep, before a line indented with an em space,
+# sets nothing for the launcher, which refuses LC_ALL there and, in the C
+# locale, takes that line for no key: the note must not name it. Read as
+# sandbox.local.env is, the locale was kept, the em space stripped, and the
+# note named a file the launcher never reads so. Needs a UTF-8 locale in which
+# U+2003 is a space; skipped where there is none.
+hg_loc=""
+for c in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+  if env -u LC_CTYPE -u LANG LC_ALL="$c" bash -c '[[ $'"'"'\xe2\x80\x83'"'"' == [[:space:]] ]]' 2>/dev/null; then hg_loc="$c"; break; fi
+done
+if [[ -n "$hg_loc" ]]; then
+  cp "$E/sandbox.env" "$TMP/sandbox.env.hg"
+  printf 'LC_ALL=%s\n\xe2\x80\x83AI_CONTAINER_GROUP=host\n' "$hg_loc" >> "$E/sandbox.env"
+  ( cd "$E" && env -u LC_ALL -u LC_CTYPE -u LANG AI_CONTAINER_GROUP=host bash ./build.sh other:tag ) >/dev/null 2>"$TMP/build.err"; rh=$?
+  [[ "$rh" != 0 ]] && grep -qF 'AI_CONTAINER_GROUP=host is no longer supported' "$TMP/build.err" \
+    && ! grep -qF 'AI_CONTAINER_GROUP=host is set in' "$TMP/build.err" \
+    && pass "the host group's note reads sandbox.env as the launcher does, not as sandbox.local.env" \
+    || fail "the host group's note named a file the launcher does not read so (rc=$rh; $(grep -m1 'is set in' "$TMP/build.err"))"
+  cp "$TMP/sandbox.env.hg" "$E/sandbox.env"
+  rm -f "$E"/allowlist-*.txt
+else
+  printf 'SKIP: the host group note and a locale from sandbox.env (no UTF-8 locale here takes U+2003 for a space)\n'
+fi
 
 # The other half (from main's ENV-7 tests): a tag no image carries yet reaches
 # docker build, labelled with the project.

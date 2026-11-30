@@ -228,11 +228,24 @@ caught rgrcount 's/FALSIFY_SPLIT_SLICES: [0-9]*/FALSIFY_SPLIT_SLICES: 3/' "a rep
 caught restdrop 's/ rest-2,//' "a matrix missing a slice of rest is caught"
 caught restcount 's/FALSIFY_REST_SLICES: [0-9]*/FALSIFY_REST_SLICES: 3/' "a rest slice count the matrix does not match is caught"
 caught restwhole 's/ --slice "${SHARD#rest-}\/$FALSIFY_REST_SLICES"//' "a rest arm that does not slice is caught"
+# sandbox-common.sh's slices (GAP-2): the same damages to theirs, and a rest arm
+# that runs it too. Only where the workflow names the target: mgd-ai-containers
+# runs this file against its own workflow, which may not.
+has_common=0
+grep -q '^FALSIFY_COMMON_TARGET=.' <(split_env "$WF") && has_common=1
+if (( has_common )); then
+  caught commondrop 's/ common-4,//' "a matrix missing a slice of sandbox-common.sh is caught"
+  caught commoncount 's/FALSIFY_COMMON_SLICES: [0-9]*/FALSIFY_COMMON_SLICES: 10/' "a sandbox-common.sh slice count the matrix does not match is caught"
+  caught commonforgot 's/ --exclude-target "$FALSIFY_COMMON_TARGET"//' "a rest shard that does not leave out sandbox-common.sh is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_COMMON_TARGET, so there are no common-K shards to damage\n'
+fi
 
 # ── Phase 6 runs each target with the flags CI runs it with ──────────────────
 # verify-on-host.sh's Phase 6 runs the corpus on a developer host, and runs each
-# target as CI's falsify job does: CI's project.sh shards add --select-oracles
-# --stop-at-kill, every other shard neither (the user's choice, 2026-11-27).
+# target as CI's falsify job does: CI's project.sh and sandbox-common.sh shards
+# add --select-oracles --stop-at-kill, every other shard neither (the user's
+# choice, 2026-11-27, and 2026-11-30 for sandbox-common.sh).
 # Both maps are taken by effect, `<target>|<flags>` per line. CI's: the step of
 # every shard but deep, run against a run.sh that lists, through the real
 # runner, what the arguments it was handed select, with which of the two flags
@@ -345,6 +358,17 @@ p6_caught p6noflags 's/--target "$fl_t" --select-oracles --stop-at-kill/--target
   "a Phase 6 that runs project.sh without CI's flags is caught"
 p6_caught p6twice 's/fl_excl+=(--exclude-target "$fl_t")/:/' VERIFY \
   "a Phase 6 whose first pass does not leave project.sh out is caught"
+# sandbox-common.sh runs with the flags in both (GAP-2, the user's choice): a CI
+# arm that drops them, and a Phase 6 that does not read its key, are caught.
+# Only where the workflow names it, as above.
+if (( has_common )); then
+p6_caught cinocommon 's/\/$FALSIFY_COMMON_SLICES" --select-oracles --stop-at-kill)/\/$FALSIFY_COMMON_SLICES")/' WF \
+  "a CI common arm without the flags Phase 6 gives sandbox-common.sh is caught"
+p6_caught p6nocommon 's/ FALSIFY_COMMON_TARGET; do$/; do/' VERIFY \
+  "a Phase 6 that does not read FALSIFY_COMMON_TARGET is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_COMMON_TARGET, so neither side of its flags can be damaged\n'
+fi
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"
