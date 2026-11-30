@@ -54,7 +54,7 @@ NEW="sha256:92b3ba4a4a8d0123456789abcdef0123456789abcdef0123456789abcdef0123"
 # run_case INSPECT RMI_RC OLD NEW → sets $err (stderr) and $calls (the docker calls)
 run_case() {
   : > "$CALLS"
-  err="$(FAKE_INSPECT="$1" FAKE_RMI_RC="$2" remove_replaced_image "$3" "$4" 2>&1 >/dev/null)"
+  err="$(FAKE_INSPECT="$1" FAKE_RMI_RC="$2" remove_replaced_image "$3" "$4" 2>&1 >/dev/null)"; rri_rc=$?
   calls="$(cat "$CALLS")"
 }
 
@@ -76,6 +76,8 @@ run_case 1 0 "$OLD" "$NEW"
 [[ "$err" == *"the replaced image 5f5b6cf7db8c still carries a tag"* ]] && pass "an image that still carries a tag is named and left" \
   || fail "an image that still carries a tag is named and left: $err"
 [[ "$calls" != *rmi* ]] && pass "an image that still carries a tag is not removed" || fail "an image that still carries a tag is not removed: $calls"
+# …and that is no failure: build.sh runs this under set -e, after docker build.
+[[ "$rri_rc" == 0 ]] && pass "an image that still carries a tag: rc 0" || fail "an image that still carries a tag: rc $rri_rc"
 
 # ── Untagged: removed, by its full ID, without --force ──
 run_case 0 0 "$OLD" "$NEW"
