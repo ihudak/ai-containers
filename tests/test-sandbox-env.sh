@@ -175,10 +175,13 @@ for w in "..:$PROJROOT" "../:$PROJROOT" "../a/..:$PROJROOT"; do
   printf 'SANDBOX_WORKDIR=%s\n' "${w%%:*}" > "$PORTABLE"
   ( unset SANDBOX_WORKDIR; apply; [[ "$SANDBOX_WORKDIR" == "${w#*:}" ]] ) 2>/dev/null || wbad+=" refused:${w%%:*}"
 done
+# Refused means left unset, not set to nothing: a check that took an empty value
+# for a refusal passed a loader that set one. The project's own path, written
+# absolute, is refused too: it names this machine's directory.
 # shellcheck disable=SC2088  # '~/x' is a LITERAL value the loader must refuse, not a path to expand
-for w in . ../sub @app ../a/b ../.ai-containers ../.. ../../outside /abs "$MKD/outside" '~/x' '../a/../../outside' ../escape ../a/rel-escape ../missing; do
+for w in . ../sub @app ../a/b ../.ai-containers ../.. ../../outside /abs "$MKD/outside" "$PROJROOT" '~/x' '../a/../../outside' ../escape ../a/rel-escape ../missing; do
   printf 'SANDBOX_WORKDIR=%s\n' "$w" > "$PORTABLE"
-  ( unset SANDBOX_WORKDIR; apply; [[ -z "${SANDBOX_WORKDIR:-}" ]] ) 2>/dev/null || wbad+=" accepted:$w"
+  ( unset SANDBOX_WORKDIR; apply; [[ -z "${SANDBOX_WORKDIR+set}" ]] ) 2>/dev/null || wbad+=" accepted:$w"
 done
 [[ -z "$wbad" ]] && pass "a portable SANDBOX_WORKDIR is the project and nothing else, symlinks followed" \
   || fail "portable SANDBOX_WORKDIR:$wbad"
@@ -288,6 +291,34 @@ grep -q 'EXTRA_MOUNTS=\[/a SANDBOX_MODE="open\] SANDBOX_MODE=$' <<<"$out_sw" \
   && pass "an assignment inside a multi-line value is part of it" || fail "an assignment inside a multi-line value is part of it (got: $out_sw)"
 grep -q 'WARNING.*EXTRA_MOUNTS.*SANDBOX_MODE=' <<<"$out_sw" \
   && pass "and is warned about, naming both keys" || fail "and is warned about, naming both keys (got: $out_sw)"
+rmk
+
+# A directory name ending in a newline, which $( ) cuts off: the env file's own
+# directory, or the one a link to it leads to, cannot then be entered again by
+# that name, and a portable SANDBOX_WORKDIR there is refused, left unset. `..`
+# names the project here, so the refusal is an artefact of $( ), not a choice:
+# it fails closed, and a loader taught to keep such names would accept it, and
+# should then change this check, not be held back by it.
+NLD="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+mkdir -p "$NLD/d"$'\n'; ln -s "$NLD/d"$'\n' "$NLD/l"
+nlbad=""
+for f in "$NLD/d"$'\n'"/sandbox.env" "$NLD/l/sandbox.env"; do
+  printf 'SANDBOX_WORKDIR=..\n' > "$f"
+  ( unset SANDBOX_WORKDIR; load_env_defaults "$f" portable; [[ -z "${SANDBOX_WORKDIR+set}" ]] ) 2>/dev/null || nlbad+=" accepted:${f#"$NLD"/}"
+done
+rm -rf "$NLD"
+[[ -z "$nlbad" ]] && pass "a portable SANDBOX_WORKDIR beside a directory name ending in a newline is refused" \
+  || fail "a directory name ending in a newline:$nlbad"
+
+# A multi-line value whose closing quote never comes is ignored, with a WARNING,
+# and the load returns 0 and keeps what came before it: the entry points load
+# these files under set -e, so any other status ended the launch there.
+mk; printf 'IMAGE_NAME=kept\nEXTRA_MOUNTS="\n  /a\n  /b\n' > "$LOCAL"
+out_nc="$( ( unset IMAGE_NAME EXTRA_MOUNTS; load_env_defaults "$LOCAL" local
+  printf 'rc=%s IMAGE_NAME=%s EXTRA_MOUNTS=%s\n' "$?" "${IMAGE_NAME:-}" "${EXTRA_MOUNTS-unset}" ) 2>&1 )"
+grep -qxF 'rc=0 IMAGE_NAME=kept EXTRA_MOUNTS=unset' <<<"$out_nc" && grep -q 'closing quote never comes' <<<"$out_nc" \
+  && pass "a multi-line value never closed is ignored with a WARNING, rc 0, what came before kept" \
+  || fail "a multi-line value never closed (got: $out_nc)"
 rmk
 
 # The joined value is used as joined: the matched-pair strip of a one-line value

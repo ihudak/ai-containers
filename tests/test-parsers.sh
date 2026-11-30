@@ -347,6 +347,22 @@ check "split_env_list: newline-separated ports are NOT dropped" "$(printf '8080\
 # sandbox-common.sh helpers — safe to source directly (pure library, no entry point)
 # ══════════════════════════════════════════════════════════════════════════════
 
+# Sourced a second time, it returns at once and the caller goes on; run as a
+# script with its guard already set, it exits 0. An entry point that sources it
+# and then a helper that sources it again must not end there. The guard:
+# sandbox-common.sh: `return 0 2>/dev/null || exit 0`
+# Under set -e, as every entry point runs: a second source that returned non-zero
+# would end the caller (project.sh sources repo.sh after sandbox-common.sh).
+out="$(bash -c 'set -e; source "$1/sandbox-common.sh"; source "$1/sandbox-common.sh"; echo went on' _ "$REPO_DIR" 2>&1)"
+check "sandbox-common.sh sourced twice under set -e: the second source returns 0 and the caller goes on" "went on" "$out"
+# A copy run as a script, beside a sandbox.env the rest of the file would load
+# and warn about, and without the files it would source: it stops at the guard,
+# silent, exit 0. Run on past it, it says something.
+mkdir -p "$TMP/guardcopy"; cp "$REPO_DIR/sandbox-common.sh" "$TMP/guardcopy/"
+printf 'NOT_A_LAUNCHER_KEY=1\n' > "$TMP/guardcopy/sandbox.env"
+out="$(_SANDBOX_COMMON_SOURCED=1 bash "$TMP/guardcopy/sandbox-common.sh" 2>&1; printf 'rc=%s' "$?")"
+check "sandbox-common.sh run as a script with its guard set stops there, silent, exit 0" "rc=0" "$out"
+
 # shellcheck disable=SC2178,SC2128  # not a nameref here: sandbox-common.sh's enabled_agents_csv-like
 # helpers declare their OWN unrelated local `out` array; shellcheck's array/scalar
 # tracking isn't scope-aware, so it conflates that with this block's plain string
@@ -388,6 +404,36 @@ check "split_env_list: newline-separated ports are NOT dropped" "$(printf '8080\
   [[ "$out" == "$somedir_canon" ]] \
     && printf 'PASS: resolve_path: symlink resolves to its target\n' \
     || printf "FAIL: resolve_path: symlink resolves to its target (got '%s', want '%s')\n" "$out" "$somedir_canon"
+
+  # Without GNU readlink -f, as on a Mac before macOS 12.3: greadlink where it is
+  # (Homebrew's coreutils), else the directory's own path from cd, else the path
+  # as given, made absolute. A PATH of fakes stands for each host: a readlink
+  # that knows no -f, a greadlink that works and one that fails.
+  RB="$TMP/rpbin"
+  for d in gl glfail rl; do mkdir -p "$RB/$d"; printf '#!/bin/sh\nexit 1\n' > "$RB/$d/readlink"; done
+  printf '#!/bin/sh\n[ "$1 $2" = "-f --" ] && printf "/via-greadlink%%s\\n" "$3"\n' > "$RB/gl/greadlink"
+  printf '#!/bin/sh\nexit 1\n' > "$RB/glfail/greadlink"
+  chmod +x "$RB/gl/readlink" "$RB/gl/greadlink" "$RB/glfail/readlink" "$RB/glfail/greadlink" "$RB/rl/readlink"
+  # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
+  out="$( PATH="$RB/gl"; resolve_path "$TMP/somedir"; printf 'rc=%s' "$?" )"
+  [[ "$out" == "/via-greadlink$TMP/somedir"$'\n'"rc=0" ]] \
+    && printf 'PASS: resolve_path: greadlink -f is used where it is\n' \
+    || printf "FAIL: resolve_path: greadlink -f is used where it is (got '%s')\n" "$out"
+  # With no greadlink (rl), and with one that fails (glfail), for a directory:
+  # its cd path, `..` gone, once; for a path that is not there, the path made
+  # absolute from the current directory.
+  for d in rl glfail; do
+    # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
+    out="$( cd "$TMP" && PATH="$RB/$d"; resolve_path "somedir/../somedir"; printf 'rc=%s' "$?" )"
+    [[ "$out" == "$TMP/somedir"$'\n'"rc=0" ]] \
+      && printf 'PASS: resolve_path: with no readlink -f (%s), a directory is its cd path\n' "$d" \
+      || printf "FAIL: resolve_path: with no readlink -f (%s), a directory is its cd path (got '%s')\n" "$d" "$out"
+    # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
+    out="$( cd "$TMP" && PATH="$RB/$d"; resolve_path "./nope/x"; printf ' rc=%s' "$?" )"
+    [[ "$out" == "$TMP/nope/x rc=0" ]] \
+      && printf 'PASS: resolve_path: with no readlink -f (%s), a missing path is made absolute\n' "$d" \
+      || printf "FAIL: resolve_path: with no readlink -f (%s), a missing path is made absolute (got '%s')\n" "$d" "$out"
+  done
 
   # ── sanitize_volume_token ────────────────────────────────────────────────
   out="$(sanitize_volume_token "my repo!!/name")"
