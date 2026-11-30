@@ -1264,5 +1264,138 @@ out="$(run_group rm cnone --yes)"; rc=$?
   || fail "rm of no group (rc=$rc; got: $out)"
 tclean ai-containers-cache-ctheirs ai-containers-cache-cold
 
+# ── A NEW GROUP'S BOOTSTRAP (sandbox-common.sh: `ensure_group_exists()`) ─────────
+# A launch whose group does not exist yet makes it: from AI_CONTAINER_GROUP_INIT
+# (clean, from:host, from:<group>), or, with none, from a menu read at a terminal.
+# Without a terminal it refuses rather than guess: a copy of $HOME's credentials
+# is not a default anyone should get unasked. Each way out that refuses makes no
+# group directory, so the next launch asks again. Other tests make groups with
+# INIT=clean, from:host or from:<group>; none reaches the menu or a refusal.
+# AI_CONTAINER_GROUP_INIT is set empty, never unset: sourcing sandbox-common.sh
+# loads the engine's own sandbox.local.env, which fills a key that is unset, and
+# a developer launching from the engine checkout can have the key there.
+BOOT_HOME="$TMP/boot-home"
+boot_world() {   # <group>…: a fresh home with credentials, a tool's config, and these groups
+  local g
+  rm -rf "$BOOT_HOME"; mkdir -p "$BOOT_HOME/.ai-containers" "$BOOT_HOME/.aws" "$BOOT_HOME/.config/dtctl"
+  printf 'home\n' > "$BOOT_HOME/.aws/credentials"
+  printf 'home\n' > "$BOOT_HOME/.config/dtctl/config.yaml"
+  for g in "$@"; do
+    mkdir -p "$BOOT_HOME/.ai-containers/$g/.aws"; printf '%s\n' "$g" > "$BOOT_HOME/.ai-containers/$g/.aws/credentials"
+  done
+}
+# What makes group `new` and reports where it came from; run with no terminal by
+# boot, at a pty by boot_pty.
+# shellcheck disable=SC2016  # expanded by the bash it starts
+BOOT_SCRIPT='source "$1/sandbox-common.sh"; ensure_group_exists new "$HOME/.ai-containers/new"; printf "FROM=%s\n" "$GROUP_INIT_FROM"'
+# Detached from any terminal where setsid(1) can do it, so a run started at one
+# has no /dev/tty to read: a damaged ensure_group_exists that goes on to the menu
+# then fails at once, not after waiting there for an answer. macOS has none.
+BOOT_DETACH=()
+if setsid -w true </dev/null >/dev/null 2>&1; then BOOT_DETACH=(setsid -w); fi
+boot() {   # [NAME=value…]: ensure_group_exists with no terminal; sets RC and OUT
+  OUT="$("${BOOT_DETACH[@]}" env HOME="$BOOT_HOME" AI_CONTAINER_GROUP_INIT= "$@" bash -c "$BOOT_SCRIPT" _ "$REPO_DIR" 2>&1 </dev/null)"; RC=$?
+}
+NEW="$BOOT_HOME/.ai-containers/new"
+cred() { cat "$NEW/.aws/credentials" 2>/dev/null; }
+
+boot_world src
+boot AI_CONTAINER_GROUP_INIT=clean
+[[ "$RC" -eq 0 && -d "$NEW" && -z "$(ls -A "$NEW")" && "$OUT" == "FROM=" ]] \
+  && pass "INIT=clean makes an empty group" || fail "INIT=clean makes an empty group (rc=$RC; got: $OUT; holds: $(ls -A "$NEW" 2>&1))"
+boot_world src
+boot AI_CONTAINER_GROUP_INIT=from:host
+[[ "$RC" -eq 0 && "$(cred)" == home && "$(cat "$NEW/.config/dtctl/config.yaml" 2>/dev/null)" == home && "$OUT" == "FROM=" ]] \
+  && pass "INIT=from:host copies \$HOME's credentials and a tools.d tool's config_dir" \
+  || fail "INIT=from:host copies \$HOME's credentials and a tools.d tool's config_dir (rc=$RC; got: $OUT; .aws: $(cred); dtctl: $(ls -A "$NEW/.config" 2>&1))"
+boot_world src
+boot AI_CONTAINER_GROUP_INIT=from:src
+[[ "$RC" -eq 0 && "$(cred)" == src && "$OUT" == "FROM=src" ]] \
+  && pass "INIT=from:<group> copies that group's, and says which" || fail "INIT=from:<group> (rc=$RC; got: $OUT; .aws: $(cred))"
+boot_world src
+boot AI_CONTAINER_GROUP_INIT=from:gone
+[[ "$RC" -ne 0 && ! -e "$NEW" && "$OUT" == *"source group 'gone' not found at $BOOT_HOME/.ai-containers/gone"* && "$OUT" != *FROM=* ]] \
+  && pass "INIT=from:<group> of no such group fails and makes nothing" || fail "INIT=from:<no such group> (rc=$RC; got: $OUT)"
+boot_world src
+boot AI_CONTAINER_GROUP_INIT=bogus
+[[ "$RC" -ne 0 && ! -e "$NEW" && "$OUT" == *"unknown AI_CONTAINER_GROUP_INIT value 'bogus'"* && "$OUT" != *FROM=* ]] \
+  && pass "an unknown INIT value fails and makes nothing" || fail "an unknown INIT value (rc=$RC; got: $OUT)"
+boot_world default src
+boot
+[[ "$RC" -ne 0 && ! -e "$NEW" && "$OUT" == *"group 'new' not found at $NEW and stdin is not a TTY"* && "$OUT" != *FROM=* ]] \
+  && pass "no INIT and no terminal: refused, nothing made or copied" || fail "no INIT and no terminal (rc=$RC; got: $OUT)"
+
+# THE MENU, at a pty. The answer is typed once the prompt is up (polled, as for
+# group.sh's confirmation above), after <hook>, which can change the home while
+# the menu waits. Both waits end as soon as the run has exited.
+boot_answer() {   # <answer> <hook> <transcript>
+  local ans="$1" hook="$2" out="$3" i=0
+  while (( i < 600 )); do
+    grep -qF ']: ' "$out" 2>/dev/null && break; [[ -e "$out.done" ]] && return 0
+    sleep 0.05; i=$((i+1))
+  done
+  [[ -z "$hook" ]] || eval "$hook"
+  printf '%s\n' "$ans"
+  i=0   # hold stdin open until the pty has echoed the answer
+  while (( i < 200 )); do
+    grep -qF "]: $ans" "$out" 2>/dev/null && break; [[ -e "$out.done" ]] && return 0
+    sleep 0.05; i=$((i+1))
+  done
+  sleep 0.1
+}
+boot_pty() {   # <answer> [<hook>]: the menu answered; sets RC and OUT (the transcript, CRs dropped)
+  local ans="$1" hook="${2:-}" t="$TMP/boot-pty.txt"
+  : > "$t"; rm -f "$t.done"
+  boot_answer "$ans" "$hook" "$t" \
+    | ( export HOME="$BOOT_HOME" AI_CONTAINER_GROUP_INIT=
+        p_pty bash -c "$BOOT_SCRIPT" _ "$REPO_DIR"; r=$?; : > "$t.done"; exit "$r" ) > "$t" 2>&1
+  RC=$?; OUT="$(tr -d '\r' < "$t")"
+}
+if ! command -v script >/dev/null 2>&1; then
+  printf 'SKIP: no script(1) on this host, so the bootstrap menu cannot be reached\n'
+else
+  # With `default` there, it is offered first and is what Enter takes; host is
+  # offered second, no longer recommended; every other group, then an empty one.
+  boot_world default other
+  boot_pty ''
+  [[ "$RC" -eq 0 && "$(cred)" == default && "$OUT" == *"FROM=default"* ]] \
+    && grep -qxF '  1) default (recommended)' <<<"$OUT" && grep -qxF "  2) host — a copy of \$HOME's" <<<"$OUT" \
+    && grep -qxF '  3) other' <<<"$OUT" && grep -qxF '  4) <empty>' <<<"$OUT" && grep -qxF '  q) cancel' <<<"$OUT" \
+    && pass "the menu offers default first, then host, the other groups and an empty one; Enter takes default" \
+    || fail "the menu with a default group, answered Enter (rc=$RC; .aws: $(cred); got: $OUT)"
+  boot_world default other
+  boot_pty 3
+  [[ "$RC" -eq 0 && "$(cred)" == other && "$OUT" == *"FROM=other"* ]] \
+    && pass "choosing another group copies that group's" || fail "choosing another group (rc=$RC; .aws: $(cred); got: $OUT)"
+  boot_world default other
+  boot_pty 4
+  [[ "$RC" -eq 0 && -d "$NEW" && -z "$(ls -A "$NEW")" && "$OUT" == *"FROM="* && "$OUT" != *"FROM=default"* ]] \
+    && pass "choosing <empty> makes an empty group" || fail "choosing <empty> (rc=$RC; holds: $(ls -A "$NEW" 2>&1); got: $OUT)"
+  # With no `default`, host is first and recommended, and Enter copies $HOME's.
+  boot_world other
+  boot_pty ''
+  [[ "$RC" -eq 0 && "$(cred)" == home && -f "$NEW/.config/dtctl/config.yaml" ]] \
+    && grep -qxF "  1) host — a copy of \$HOME's (recommended)" <<<"$OUT" \
+    && pass "with no default group, host is first and recommended, and Enter copies \$HOME's" \
+    || fail "the menu with no default group, answered Enter (rc=$RC; .aws: $(cred); got: $OUT)"
+  # Every answer that is not a choice fails and makes nothing: 1+1 among them,
+  # which only the check for a number refuses, since arithmetic would take it.
+  for a in q x 1+1 0 5; do
+    boot_world default other
+    boot_pty "$a"
+    case "$a" in q) want='Aborted.' ;; *) want="Invalid selection '$a'." ;; esac
+    [[ "$RC" -ne 0 && ! -e "$NEW" && "$OUT" == *"$want"* && "$OUT" != *FROM=* ]] \
+      && pass "answered '$a': fails with '$want' and makes nothing" \
+      || fail "answered '$a': fails with '$want' and makes nothing (rc=$RC; got: $OUT)"
+  done
+  # A group removed while the menu waited is not copied from.
+  boot_world default other
+  boot_pty 3 'rm -rf "$BOOT_HOME/.ai-containers/other"'
+  [[ "$RC" -ne 0 && ! -e "$NEW" && "$OUT" == *"source group 'other' not found"* && "$OUT" != *FROM=* ]] \
+    && pass "a group chosen from the menu but gone by then fails and makes nothing" \
+    || fail "a chosen group gone by then (rc=$RC; got: $OUT)"
+fi
+rm -rf "$BOOT_HOME"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
