@@ -15,6 +15,11 @@
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Layout-tolerant: the engine is here at the repo root, and in base/ in a
+# checkout that keeps it there (mgd-ai-containers), as ENGINE_DIR is elsewhere.
+# REPO_DIR names the engine; TESTS_HERE names this directory.
+TESTS_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ -f "$REPO_DIR/sandbox.sh" ]] || REPO_DIR="$REPO_DIR/base"
 
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
@@ -31,7 +36,7 @@ unset REPO_VOLUME_PREFIX REPO_BACKEND
 # shellcheck disable=SC1091
 source "$REPO_DIR/sandbox-common.sh"
 # shellcheck source=portability.sh
-source "$REPO_DIR/tests/portability.sh"
+source "$TESTS_HERE/portability.sh"
 
 # ── Fake docker ─────────────────────────────────────────────────────────────────
 # FAKE_CREATE_FAIL: `docker volume create` fails.
@@ -41,13 +46,13 @@ cat > "$FAKE_BIN/docker" <<FAKE
 #!/usr/bin/env bash
 if [[ "\$1" == volume ]]; then
   [[ "\$2" == create && -n "\${FAKE_CREATE_FAIL:-}" ]] && exit 1
-  exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$VOLS" "\$@"
+  exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$VOLS" "\$@"
 fi
 exit 0
 FAKE
 chmod +x "$FAKE_BIN/docker"
 export PATH="$FAKE_BIN:$PATH"
-fake_volume() { bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$VOLS" volume "$@" >/dev/null; }
+fake_volume() { bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$VOLS" volume "$@" >/dev/null; }
 reset_volumes() { rm -rf "$VOLS"; mkdir -p "$VOLS"; }
 labels_of() { cat "$VOLS/$1/labels" 2>/dev/null; }
 reset_volumes
@@ -174,7 +179,7 @@ LVOLS="$TMP/lvolumes"; RUNS="$TMP/runs"
 mkdir -p "$TMP/lbin" "$TMP/app" "$TMP/launch"
 cat > "$TMP/lbin/docker" <<DOCKER
 #!/usr/bin/env bash
-[[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$LVOLS" "\$@"
+[[ "\$1" == volume ]] && exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$LVOLS" "\$@"
 if [[ "\$1" == run ]]; then
   shift; mkdir -p "$RUNS"; n=\$(ls "$RUNS" | wc -l); n=\$((n + 1))
   printf '%s\n' "\$@" > "$RUNS/\$n"
@@ -285,7 +290,7 @@ check "  the old folder is kept" "i" "$(cat "$G/.cache/qmd/index")"
 
 # ── A group made from another gets its qmd index out of that group's volume ────
 # lvol <name> [--label k=v]...: a volume of the launch's fake docker.
-lvol() { local n="$1"; shift; bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$LVOLS" volume create "$@" "$n" >/dev/null; }
+lvol() { local n="$1"; shift; bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$LVOLS" volume create "$@" "$n" >/dev/null; }
 rm -rf "$LVOLS" "$G"
 mkdir -p "$HOME/.ai-containers/src"
 lvol ai-containers-cache-src --label ai-containers.cache-group=src
@@ -334,7 +339,7 @@ rm -rf "$HOME/.ai-containers/newg" "$HOME/.ai-containers/src"
 
 # ── A volume of the name that is not the group's refuses the launch ─────────────
 rm -rf "$LVOLS" "$G"
-bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$LVOLS" volume create "$CV" >/dev/null
+bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$LVOLS" volume create "$CV" >/dev/null
 lrun
 [[ "$RC" != 0 && "$(nruns)" == 0 ]] && grep -qF "docker volume rm $CV" "$ERR" \
   && pass "an unlabelled cache volume of the name refuses the launch, naming the docker volume rm" \
