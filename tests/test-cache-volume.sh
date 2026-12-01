@@ -345,4 +345,48 @@ lrun
   && pass "an unlabelled cache volume of the name refuses the launch, naming the docker volume rm" \
   || fail "an unlabelled cache volume (rc=$RC; runs=$(nruns); $(grep -F ERROR "$ERR" | head -1))"
 
+# ── The copy program itself (feature-gaps review GAP-2) ─────────────────────────
+# It runs as root in a container of the project image, over /src and /dst, and
+# every check above fakes that docker run. Here the program is run on the host:
+# the library's own string, /src and /dst replaced by fixture directories, the
+# sandbox uid and gid this test's, and setpriv (which needs root) a shim that
+# runs what follows `--`. GNU cp's -d and --preserve are what the image has;
+# where cp has neither (BSD's), it is skipped.
+cp_prog="$( source "$REPO_DIR/sandbox-common.sh" >/dev/null 2>&1; printf '%s' "${_cache_copy_prog:-}" )"
+mkdir -p "$TMP/cpbin" "$TMP/cpprobe"; : > "$TMP/cpprobe/f"
+printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n' > "$TMP/cpbin/setpriv"
+chmod +x "$TMP/cpbin/setpriv"
+if [[ -z "$cp_prog" ]]; then
+  fail "the copy program: sandbox-common.sh defines no _cache_copy_prog"
+elif ! cp -dR --preserve=mode,timestamps,links "$TMP/cpprobe/f" "$TMP/cpprobe/g" 2>/dev/null; then
+  printf 'SKIP: the copy program needs GNU cp (-d, --preserve), as the image has\n'
+else
+  # cp_run <src> <dst> <entry>: the program over them; sets CPRC.
+  cp_run() {
+    local p="${cp_prog//\/src/$1}"; p="${p//\/dst/$2}"
+    PATH="$TMP/cpbin:$PATH" bash -c "$p" _ "$(id -u)" "$(id -g)" 4242 "$3" >/dev/null 2>&1; CPRC=$?
+  }
+  # Everything: a file, a dotfile, a dangling link, and a name /dst already has,
+  # which is left as it is.
+  S1="$TMP/cp1/src" D1="$TMP/cp1/dst"; mkdir -p "$S1/pw" "$D1/pw"
+  : > "$S1/a"; : > "$S1/.b"; : > "$S1/pw/x"; : > "$D1/pw/old"; ln -s nowhere "$S1/lnk"
+  cp_run "$S1" "$D1" .
+  [[ "$CPRC" == 0 && -f "$D1/a" && -f "$D1/.b" && -L "$D1/lnk" ]] \
+    && [[ "$(ls -A "$D1/pw")" == old ]] && [[ -z "$(find "$D1" -maxdepth 1 -name '.ai-containers-copying-*')" ]] \
+    && pass "the copy program moves each entry up, a dotfile and a link too, leaves a name already there, and removes its staging" \
+    || fail "the copy program over everything (rc=$CPRC; dst: $(ls -A "$D1" | tr '\n' ' '); dst/pw: $(ls -A "$D1/pw" | tr '\n' ' '))"
+  # One entry: it lands under its own name.
+  S2="$TMP/cp2/src" D2="$TMP/cp2/dst"; mkdir -p "$S2/qmd" "$D2"; : > "$S2/qmd/index"
+  cp_run "$S2" "$D2" qmd
+  [[ "$CPRC" == 0 && -f "$D2/qmd/index" && ! -e "$D2/index" ]] \
+    && pass "the copy program copies one entry under its own name" \
+    || fail "the copy program with one entry (rc=$CPRC; dst: $(ls -A "$D2" | tr '\n' ' '))"
+  # One that is not there: nothing to do, and no failure.
+  S3="$TMP/cp3/src" D3="$TMP/cp3/dst"; mkdir -p "$S3" "$D3"
+  cp_run "$S3" "$D3" nosuch
+  [[ "$CPRC" == 0 && -z "$(ls -A "$D3")" ]] \
+    && pass "the copy program does nothing, and succeeds, for an entry that is not there" \
+    || fail "the copy program with no such entry (rc=$CPRC; dst: $(ls -A "$D3" | tr '\n' ' '))"
+fi
+
 if [[ "$fails" -eq 0 ]]; then printf 'ALL PASS\n'; else printf '%d FAILED\n' "$fails"; exit 1; fi

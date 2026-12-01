@@ -2033,7 +2033,8 @@ _ac_packed_ref() {
 _ac_source_commit() {
   local d="$1" gd cdir t ref oid
   [[ -f "$d/project-init.sh" ]] || return 1
-  d="$(cd "$d" 2>/dev/null && pwd -P)" || return 1
+  # "$d/" after --: a bare `-` is cd's previous directory, and `-/` an option.
+  d="$(cd -- "$d/" 2>/dev/null && pwd -P)" || return 1
   # The nearest .git at or above, as git finds it.
   while :; do
     if [[ -d "$d/.git" ]]; then gd="$d/.git"; break; fi

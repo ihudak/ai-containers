@@ -386,6 +386,79 @@ else
   fail "GIT-26 scaffold: git could not create a fixture repo"
 fi
 
+# ── the status each reader documents (feature-gaps review GAP-2) ─────────────
+# The labels take a failure and an empty answer alike, so the checks above,
+# which read the labels, cannot tell a `return 1` from a `return 0` with nothing
+# printed. Each function's header says what it returns; that is checked here.
+sc_rc() {   # <dir> → "<rc>|<what _ac_source_commit printed>"
+  local out rc; out="$(_ac_source_commit "$1" 2>/dev/null)"; rc=$?; printf '%s|%s' "$rc" "$out"
+}
+R1="$TMP/rc1"; mkdir -p "$R1"
+check "_ac_source_commit fails, saying nothing, outside an engine tree" "1|" "$(sc_rc "$R1")"
+R2="$TMP/rc2"; mk_assets "$R2"; : > "$R2/project-init.sh"; printf 'not a gitdir line\n' > "$R2/.git"
+check "_ac_source_commit fails for a .git file that names no git directory" "1|" "$(sc_rc "$R2")"
+# With no .git up to /: only where no directory above the fixture has one.
+R3="$TMP/rc3"; mk_assets "$R3"; : > "$R3/project-init.sh"; up3="$R3"; above3=""
+while [[ -n "$up3" ]]; do [[ -e "$up3/.git" ]] && above3="$up3"; up3="${up3%/*}"; done
+[[ -e /.git ]] && above3=/
+if [[ -z "$above3" ]]; then
+  check "_ac_source_commit fails with no .git up to /" "1|" "$(sc_rc "$R3")"
+else
+  printf 'SKIP: _ac_source_commit with no .git up to / (%s has one)\n' "$above3"
+fi
+R4="$TMP/rc4"; mk_engine "$R4"
+if [[ -d "$R4/.git" && ! -e "$R4/.git/packed-refs" ]]; then
+  mv "$R4/.git/HEAD" "$R4/.git/HEAD.off"
+  check "_ac_source_commit fails for a git directory with no HEAD" "1|" "$(sc_rc "$R4")"
+  mv "$R4/.git/HEAD.off" "$R4/.git/HEAD"
+  printf 'ref: refs/tags/x\n' > "$R4/.git/HEAD"
+  check "_ac_source_commit fails for a HEAD that names no branch" "1|" "$(sc_rc "$R4")"
+  printf 'ref: refs/heads/nowhere\n' > "$R4/.git/HEAD"
+  check "_ac_source_commit fails for a branch with no loose ref and no packed-refs" "1|" "$(sc_rc "$R4")"
+  printf 'not-an-object-id\n' > "$R4/.git/refs/heads/nowhere"
+  check "_ac_source_commit fails for a ref that holds no object id" "1|" "$(sc_rc "$R4")"
+  if [[ "$(id -u)" != 0 ]]; then
+    printf './\n' > "$R4/.git/commondir"; chmod 000 "$R4/.git/commondir"
+    check "_ac_source_commit fails for a commondir that cannot be read" "1|" "$(sc_rc "$R4")"
+    chmod 644 "$R4/.git/commondir"
+  else
+    printf 'SKIP: _ac_source_commit and a commondir that cannot be read (root reads it all the same)\n'
+  fi
+else
+  fail "scaffold: the rc fixture is no new repository without packed-refs"
+fi
+# A relative argument names a directory, `-` too: a bare `-` is cd's previous
+# directory, so a checkout named `-` was read from wherever OLDPWD pointed, or
+# not at all where it was unset.
+mkdir -p "$TMP/dash"; mk_engine "$TMP/dash/-"; wantdash="$(git -C "$TMP/dash/-" rev-parse HEAD 2>/dev/null)"
+if [[ -n "$wantdash" ]]; then
+  check "_ac_source_commit reads a directory named - as itself" "0|$wantdash" \
+    "$( cd "$TMP/dash" && unset OLDPWD && sc_rc - )"
+else
+  fail "scaffold: git could not make the checkout named -"
+fi
+# _ac_read_bounded: "Fails when it prints nothing".
+: > "$TMP/rbempty"
+check "_ac_read_bounded fails, its variable empty, for a command that prints nothing" "1|" \
+  "$( _ac_read_bounded rbv cat -- "$TMP/rbempty"; printf '%s|%s' "$?" "${rbv-}" )"
+# Both readers fail, with nothing read, where bash cannot open the process
+# substitution they read from: with no descriptor from 10 up, `exec {fd}<` has
+# none to give.
+printf 'x\n' > "$TMP/rbfull"
+check "_ac_read_bounded fails, its variable empty, where it cannot open its reader" "1|" \
+  "$( ulimit -n 10; _ac_read_bounded rbv cat -- "$TMP/rbfull" 2>/dev/null; printf '%s|%s' "$?" "${rbv-}" )"
+check "_ac_packed_ref fails, its variable empty, where it cannot open its reader" "1|" \
+  "$( ulimit -n 10; _ac_packed_ref prv "$TMP/rbfull" refs/heads/x 2>/dev/null; printf '%s|%s' "$?" "${prv-}" )"
+# ai_containers_owner_known: "or rc 1 where this HOME has no key yet".
+# shellcheck disable=SC2034  # project_id_key_file is read by the sourced ai_containers_owner_known
+check "ai_containers_owner_known fails, printing nothing, where there is no key" "1|" \
+  "$( project_id_key_file="$TMP/nokey"; o="$(ai_containers_owner_known)"; printf '%s|%s' "$?" "$o" )"
+# ai_containers_config_digest: "or rc 1 when it cannot be computed" — here a
+# build.sh that sources but defines no build_args_from_config.
+CD="$TMP/cdfix"; mkdir -p "$CD"; printf ':\n' > "$CD/build.sh"
+check "the config digest fails, printing nothing, when build.sh gives no build args" "1|" \
+  "$( unset -f build_args_from_config; o="$(ai_containers_config_digest "$CD" 2>/dev/null)"; printf '%s|%s' "$?" "$o" )"
+
 # ── the warning ──────────────────────────────────────────────────────────────
 # `docker` is shadowed so no daemon is touched: the function's whole contract is
 # what it does with the label it reads back.

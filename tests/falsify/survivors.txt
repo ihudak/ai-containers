@@ -1374,10 +1374,14 @@ agent-tmp.sh:logic-flip:18089dea31e39e7cbb7a96f95041e74da3c4d759
     stderr is the same either way.
 
 # sandbox-common.sh (feature-gaps review GAP-2, made active 2026-12-01): 838
-# mutants under its 29-test oracle set, 785 killed, 8 unproven (read loops made
-# endless, which no oracle can end by printing FAIL:), and the 45 below, 39
-# identities, every one EQUIVALENT. Five batches of tests came first (#406 to
-# #411); the run is described above the row in tests/falsify/targets.conf.
+# mutants under its 29-test oracle set, 810 killed, 8 unproven, and the 20 below,
+# 18 identities, every one EQUIVALENT. The 8 are read loops made endless, which
+# hang the test that meets them before it prints FAIL:; a bounded call, as the
+# commondir checks in tests/test-provenance.sh make, would turn one into a kill.
+# Five batches of tests came first (#406 to #411); the run is described above
+# the row in tests/falsify/targets.conf. A function whose header says what it
+# returns has that status checked (tests/test-provenance.sh); what is filed here
+# is a status no caller reads and no header promises, or a line no input reaches.
 GROUP: sandbox-common.sh — load_env_defaults' skip of blank and comment lines
 sandbox-common.sh:logic-flip:930b69cc74a80f31e93426cede3915430535998d
     [[ -z "$line" || "$line" == '#'* ]] && continue        (load_env_defaults)
@@ -1388,7 +1392,8 @@ sandbox-common.sh:logic-flip:930b69cc74a80f31e93426cede3915430535998d
     `[[ "$line" == *=* ]] || continue`; a comment holding one by the key check,
     a key starting with `#` being no identifier. Both come before a multi-line
     value is opened, so a commented `KEY="` opens nothing, and neither prints
-    anything. The variables set and the warnings are the same either way.
+    anything. The variables set and the warnings are the same either way, in
+    any locale: no character class decides either test.
 
 GROUP: sandbox-common.sh — volume and registry helpers whose status nothing reads
 sandbox-common.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
@@ -1414,12 +1419,12 @@ sandbox-common.sh:logic-flip:8787918eb64241b7728a98c29c688107f2000c17
   damaged:  each `return 0` becomes `return 1`; each `|| true` becomes `&& true`.
   EQUIVALENT: nothing reads these statuses, and what is printed is the same.
     volumes_named answers from the label table only for a prefix the table
-    covers, which is `<prefix>-repo-` alone (docker_volume_labels_load()), and
-    its callers with that prefix read it through `done < <(…)`, as every caller
-    of repo_base_volumes does. The identity is every bare `return 0` in the
-    file; the others are killed. unlabelled_owner has printed its answer when
-    it returns: repo_volume_kind() reads it as a `case` word, whose status no
-    `set -e` looks at, and repo_workcopy_volumes() assigns it only for a repo
+    covers, a name starting `<prefix>-repo-` (docker_volume_labels_load()),
+    and its callers with such a prefix read it through `done < <(…)`, as every
+    caller of repo_base_volumes does. The identity is every bare `return 0` in
+    the file; the others are killed. unlabelled_owner has printed its answer
+    when it returns: repo_volume_kind() reads it as a `case` word, whose status
+    no `set -e` looks at, and repo_workcopy_volumes() assigns it only for a repo
     name, which every caller passes inside a `$(…)` (repo.sh), where errexit
     is off; its first return is reached only for a volume outside
     `<prefix>-repo-`, which no caller passes. A `|| true` inside a process
@@ -1443,114 +1448,49 @@ sandbox-common.sh:return-flip:af27cdff1777aabec66ff056816637b143d5c25a
     calls _group_volume_ensure as `… || return 1`, and cache_volume_ensure
     (`… || exit 1`) as its last command.
 
-GROUP: sandbox-common.sh — the cache copy program, which runs only in a container
-sandbox-common.sh:logic-flip:6578c72102edfb7c603619651e1944e942447a1e
-sandbox-common.sh:return-flip:6578c72102edfb7c603619651e1944e942447a1e
-sandbox-common.sh:logic-flip:0f6747556f32784bb501ce9f1ccc6997f4755204
-sandbox-common.sh:logic-flip:cbdb85556de67dba3b980741fb115b4d6cde5cd9
-sandbox-common.sh:cmp-flip:2d6ed086456b911b462ab026ae7fe143d9a5a2ef
-sandbox-common.sh:cond-negate:2d6ed086456b911b462ab026ae7fe143d9a5a2ef
-sandbox-common.sh:logic-flip:081ec3e42fbc6ab4e3f118cbdeda810344215ed8
-sandbox-common.sh:logic-flip:3413cae861d89dbf629c8f9e956e64899b6bda08
-    the lines of `_cache_copy_prog`: the test that there is something to copy
-    (`[ -e … ] || [ -L … ] || exit 0`), the chown, install and setpriv cp
-    chain, `if [ "$rc" -eq 0 ]`, and the move loop's two tests
-  damaged:  12 mutants: each `||` or `&&` flipped, `exit 0` made `exit 1`, the
-    rc test negated two ways.
-  EQUIVALENT: the only observer lies outside this tier. The program is a string
-    that cache_volume_copy_old() and cache_volume_copy_qmd() hand to a
-    `docker run` of the project image as `bash -c`, so it runs only in a
-    container, as root over the new volume at /dst. Every hermetic test drives
-    docker through a fake that records the arguments and never runs the
-    string (tests/test-cache-volume.sh's answers with FAKE_COPY_RC), and the
-    string cannot run on the host as it is: it writes /dst, chowns to the
-    sandbox uid and copies as that uid through setpriv. The integration case
-    530-old-cache-copied-into-volume runs it in a real container, with its
-    mutation 530-old-cache-not-copied. They survive this tier on every host
-    alike, so the verdict does not move with the machine: not ENV-DEPENDENT.
-
 GROUP: sandbox-common.sh — provenance helpers' failure paths that are never reached or never read
 sandbox-common.sh:return-flip:09117967ee129a330904c0240fb8c3f45f63085e
 sandbox-common.sh:return-flip:bf6d6ab5d06b2c7395efc712218f01cdc048d509
-sandbox-common.sh:return-flip:b42ed4f95a9473fdc7678bab80d11cb853998590
 sandbox-common.sh:logic-flip:d5641c87a6d611581b813ecbdaf6da95f3068081
-sandbox-common.sh:return-flip:fcbff7c9a865100f5a13c4e86b41227a438b7b56
 sandbox-common.sh:return-flip:d7530746bcb2f792900bc4c0bd00c18395fdf765
 sandbox-common.sh:logic-flip:49d5a3f481dc81bf046004bbcd6890ca3a1c5fc0
     [[ -d "$dir" ]] || return 0                 (ai_containers_payload_files)
     ( cd "$dir" 2>/dev/null || exit 0           (the same)
-    build_args_from_config _cfg_args 2>/dev/null || exit 1
-                                                (ai_containers_config_digest)
     ( set -C; umask 077; printf '%s\n' "$k" > "$project_id_key_file" ) 2>/dev/null || true
                                                 (_ac_project_key)
-    [[ -e "$project_id_key_file" || -L "$project_id_key_file" ]] || return 1
-                                                (ai_containers_owner_known)
     mkdir -p "$ai_containers_root" 2>/dev/null || return 0
     { printf '%s\n' "$line" >> "$image_projects_file"; } 2>/dev/null || true
                                                 (ai_containers_project_record)
-  damaged:  `return 0` and `return 1` swapped, `exit 1` made `exit 0`, and
-    `|| true` made `&& true`.
+  damaged:  `return 0` and `exit 0` become `return 1` and `exit 1`; `|| true`
+    becomes `&& true`.
   EQUIVALENT: ai_containers_payload_files prints nothing on either failure
-    path, and its one caller, ai_containers_payload_digest(), has tested
-    `[[ -d "$dir" ]]` itself and reads it through `done < <(…)`, where the
-    status goes nowhere. build_args_from_config always returns 0: its last
-    statement is an `if` whose two branches each append to the array, and on
-    the left of `||` errexit is off inside it, so the `exit` after it never
-    runs. The exclusive create in _ac_project_key is the last command of an
-    `if` body followed by `rm -f "$t"`; a failure on the left of `&&` does not
-    trigger errexit. ai_containers_owner_known prints nothing before its
-    `return 1`, and every caller is `own="$(…)" || own=""` (repo.sh,
-    group.sh, project.sh's prj_owner), so own is empty either way. In
-    ai_containers_project_record, the id has already been made from the key
-    file under ai_containers_root, so that directory exists and `mkdir -p`
-    succeeds; and the append is followed by `return 0`.
+    path, promises no status, and its one caller, ai_containers_payload_digest(),
+    has tested `[[ -d "$dir" ]]` itself and reads it through `done < <(…)`,
+    where the status goes nowhere. The exclusive create in _ac_project_key is
+    the last command of an `if` body followed by `rm -f "$t"`; a failure on
+    the left of `&&` does not trigger errexit. In ai_containers_project_record
+    the id has already been made from the key file under ai_containers_root,
+    so that directory exists and `mkdir -p` succeeds; and the append is
+    followed by `return 0`, which its header promises ("never fails the
+    build").
 
-GROUP: sandbox-common.sh — the bounded readers' failures, which every caller takes as it takes an empty read
-sandbox-common.sh:return-flip:38475630fd606d088c166522a18ba68f1a329cfe
+GROUP: sandbox-common.sh — the bounded readers' kills, before their `return 2`
 sandbox-common.sh:logic-flip:ac1be5e71a21fc0a77f7005aca54ad1e1a4c4f50
-sandbox-common.sh:return-flip:2b6a98795bc3415b2c621d2bd8c307c04ed3d60b
-sandbox-common.sh:return-flip:f4ef217b2c32d262177d8a67383de50ea92b512c
 sandbox-common.sh:logic-flip:2760040eb085529f420cd836d4ad10a4281cff45
-    exec {_arb_fd}< <(exec "$@" 2>/dev/null) || return 1   (_ac_read_bounded)
-    kill -KILL "$_arb_p" 2>/dev/null || true               (the same)
-    [[ -n "$_arb_l" ]] || return 1                          (the same)
-    exec {_apr_fd}< <(exec cat -- "$2" 2>/dev/null) || return 1
-                                                            (_ac_packed_ref)
-    kill -KILL "$_apr_p" 2>/dev/null || true               (the same)
-  damaged:  `return 1` becomes `return 0`; `|| true` becomes `&& true`.
-  EQUIVALENT: both set their out variable to "" first and leave it so on these
-    paths, and all their calls are in _ac_source_commit(), where an empty
-    value ends as a failure does: a `.git` file's text that is not
-    `gitdir: …` returns 1; an empty commondir leaves the common directory at
-    the git directory, as a failed read does (`$gd/` and `$gd` are one
-    directory); an empty HEAD or ref is no 40- or 64-hex object id, and returns
-    1, with nothing printed. The exec of a process substitution fails only
-    where bash cannot make one. Each kill is followed by `return 2`.
+    kill -KILL "$_arb_p" 2>/dev/null || true       (_ac_read_bounded)
+    kill -KILL "$_apr_p" 2>/dev/null || true       (_ac_packed_ref)
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: each is followed by `return 2`, so its status is never what the
+    function returns, and a failure on the left of `&&` does not trigger
+    errexit; the kill is sent either way.
 
-GROUP: sandbox-common.sh — _ac_source_commit's `return 1`s, which its one caller takes as rc 0 with nothing printed
-sandbox-common.sh:return-flip:b2406e870784c092a6ad58de24ff234c57298917
-sandbox-common.sh:return-flip:be5acb3651b30410e7b76e0a96745e98e2a95323
-sandbox-common.sh:return-flip:226fc469059a844dedc520ac16ed56ff73d1c5c1
-sandbox-common.sh:return-flip:3a035a12af4ad7a8b86f9b1b2687b0d4a0eb7972
-sandbox-common.sh:return-flip:0d4ec6bdb1bc927fe1098e9380f859e0ae68bd95
-sandbox-common.sh:return-flip:0826361ec4c07a49c73c85916bd7c9c563a132ca
-sandbox-common.sh:return-flip:5e0e538f58f889ead62e8781d950e32964f6a1cd
-sandbox-common.sh:return-flip:e0e1f9fabfc9d4800c877a703b823ac0578ff8db
-sandbox-common.sh:return-flip:87d0f7d01bc11f1cd44f768ee9d0ecf90115b64d
-    [[ -f "$d/project-init.sh" ]] || return 1   (no engine tree)
-    d="$(cd "$d" 2>/dev/null && pwd -P)" || return 1
-    [[ "$t" == "gitdir: "* ]] || return 1        (a .git file naming nothing)
-    [[ -n "$d" ]] || return 1                    (no .git up to /)
-    [[ -r "$gd/commondir" ]] || return 1         (a commondir that cannot be read)
-    [[ -f "$gd/HEAD" ]] || return 1
-    … && "$ref" != */ && "$ref" != */.* ]] || return 1  (HEAD names no branch)
-    return 1                                     (no loose ref, no packed-refs)
-    [[ "$oid" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
-  damaged:  each `return 1` becomes `return 0`.
-  EQUIVALENT: none of them prints anything first, and the function's one
-    caller, ai_containers_provenance_labels(), runs
-    `commit="$(_ac_source_commit "$dir")" || rc=$?` and then labels a commit
-    only when one was printed and says something only for rc 2. So rc 0 with
-    nothing printed and rc 1 give the same labels and the same stderr. The
-    bare `return 1` identity covers every bare `return 1` in the file; the
-    others are killed.
+GROUP: sandbox-common.sh — _ac_source_commit's cd into the directory it was given
+sandbox-common.sh:return-flip:b9bf4b52c638f6cc51bfb71ed8d882508c7050ab
+    d="$(cd -- "$d/" 2>/dev/null && pwd -P)" || return 1   (_ac_source_commit)
+  damaged:  `return 1` becomes `return 0`.
+  EQUIVALENT: the line is never reached with a failure. `[[ -f
+    "$d/project-init.sh" ]]` has just passed, and `cd -- "$d/"` enters that
+    same directory (`--` and the slash keep a `-` from being an option or the
+    previous directory), needing only the search permission that test needed;
+    `pwd -P` then names any directory a shell can be in (measured at 4,658
+    bytes deep, past PATH_MAX).
