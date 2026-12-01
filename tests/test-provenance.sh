@@ -449,6 +449,18 @@ if [[ -n "$wanthere" && "$wanthere" != "$(git -C "$TMP/cdp/path/eng" rev-parse H
 else
   fail "scaffold: git could not make the two CDPATH checkouts"
 fi
+# Nor a link before a `..`: `[[ -f ]]` resolves `link/../eng` as the kernel
+# does, past the link, and a logical cd took it for the `eng` beside the link.
+mkdir -p "$TMP/lnk/near" "$TMP/lnk/far/x"; mk_engine "$TMP/lnk/near/eng"; mk_engine "$TMP/lnk/far/eng"
+gq -C "$TMP/lnk/far/eng" commit -q --allow-empty -m far >/dev/null 2>&1
+ln -s "$TMP/lnk/far/x" "$TMP/lnk/near/link"
+wantfar="$(git -C "$TMP/lnk/far/eng" rev-parse HEAD 2>/dev/null)"
+if [[ -n "$wantfar" && "$wantfar" != "$(git -C "$TMP/lnk/near/eng" rev-parse HEAD 2>/dev/null)" ]]; then
+  check "_ac_source_commit reads link/../eng where the kernel finds it" "0|$wantfar" \
+    "$( cd "$TMP/lnk/near" && sc_rc link/../eng )"
+else
+  fail "scaffold: git could not make the two link checkouts"
+fi
 # _ac_read_bounded: "Fails when it prints nothing".
 : > "$TMP/rbempty"
 check "_ac_read_bounded fails, its variable empty, for a command that prints nothing" "1|" \

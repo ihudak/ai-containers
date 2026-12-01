@@ -1377,9 +1377,12 @@ agent-tmp.sh:logic-flip:18089dea31e39e7cbb7a96f95041e74da3c4d759
 # mutants under its 29-test oracle set. In CI 811 are killed, 8 are unproven
 # (read loops made endless, which hang the test that meets them before it prints
 # FAIL:, and need no entry), and 19 survive: 18 EQUIVALENT, 16 identities, and
-# one GAP, the user's choice. 14 more, 10 identities, are killed in CI and
-# survive where their test skips, and are ENV-DEPENDENT. Five batches of tests
-# came first (#406 to #411); the run is described above the row in
+# one GAP, the user's choice. 13 more, 9 identities, are killed in CI and
+# survive where their test skips (a Mac, a TMPDIR inside a git repository), and
+# are ENV-DEPENDENT. A host that runs the tier as root is not kept green: some
+# kills need a user whom file modes bind (an unreadable sandbox.conf, commondir
+# or key file, an unwritable key directory), and their checks skip as root.
+# Five batches of tests came first (#406 to #411); the run is described above the row in
 # tests/falsify/targets.conf. A function whose header says what it returns has
 # that status checked (tests/test-provenance.sh); what is EQUIVALENT here is a
 # status no caller reads and no header promises, or a line no input reaches.
@@ -1423,8 +1426,8 @@ sandbox-common.sh:logic-flip:8787918eb64241b7728a98c29c688107f2000c17
     covers, a name starting `<prefix>-repo-` (docker_volume_labels_load()),
     and its callers with such a prefix read it through `done < <(…)`, as every
     caller of repo_base_volumes does. The identity is every bare `return 0` in
-    the file; the others are killed. unlabelled_owner has printed its answer
-    when it returns: repo_volume_kind() reads it as a `case` word, whose status
+    the file; the others are killed in CI. unlabelled_owner has printed its
+    answer when it returns: repo_volume_kind() reads it as a `case` word, whose status
     no `set -e` looks at, and repo_workcopy_volumes() assigns it only for a repo
     name, which every caller passes inside a `$(…)` (repo.sh), where errexit
     is off; its first return is reached only for a volume outside
@@ -1482,20 +1485,19 @@ sandbox-common.sh:logic-flip:2760040eb085529f420cd836d4ad10a4281cff45
     errexit; the kill is sent either way.
 
 GROUP: sandbox-common.sh — _ac_source_commit's cd into the directory it was given
-sandbox-common.sh:return-flip:1da515f25ef01c411e146f5e79c00c19510fe1e3
-    d="$(unset CDPATH; cd -- "$d/" 2>/dev/null && pwd -P)" || return 1
+sandbox-common.sh:return-flip:6f68aba6b7a292c47049258a093e8cecff0f4069
+    d="$(unset CDPATH; cd -P -- "$d/" 2>/dev/null && pwd -P)" || return 1
                                                 (_ac_source_commit)
   damaged:  `return 1` becomes `return 0`.
   GAP: the user's choice (2026-12-01), as no caller can reach it. Once
     `[[ -f "$d/project-init.sh" ]]` has passed, this cd enters that same
-    directory (no CDPATH, `--` and the slash keep a `-` from being an option
-    or the previous directory) with the search permission that test needed,
-    and fails only in two states a test could make: a working directory over
-    4 KB deep with an ancestor that can be searched but not read, where
-    `pwd -P` cannot name it (Linux, not root), or POSIX mode with a `..` after
-    a link (`link/../eng`), which a logical cd resolves otherwise. build.sh,
-    the only caller, passes an absolute path in its own mode; a test of either
-    state would assert that the commit is not recorded there.
+    directory, resolved as the kernel resolved it (-P; no CDPATH; `--` and the
+    slash keep a `-` from being an option or the previous directory), with the
+    search permission that test needed, and fails only in a state a test
+    could make: a working directory over 4 KB deep with an ancestor that can
+    be searched but not read, where `pwd -P` cannot name it (Linux, not root).
+    build.sh, the only caller, passes an absolute path; a test of that state
+    would assert that no commit is recorded there.
 
 GROUP: sandbox-common.sh — the cache copy program, run on the host only with GNU cp
 sandbox-common.sh:logic-flip:6578c72102edfb7c603619651e1944e942447a1e
@@ -1517,14 +1519,11 @@ sandbox-common.sh:logic-flip:3413cae861d89dbf629c8f9e956e64899b6bda08
     test SKIPs where cp is BSD's (every stock Mac) and these survive there;
     also where the temporary directory's path cannot be pasted into it.
 
-GROUP: sandbox-common.sh — _ac_source_commit's failures whose checks need a host that allows them
-sandbox-common.sh:return-flip:0d4ec6bdb1bc927fe1098e9380f859e0ae68bd95
+GROUP: sandbox-common.sh — _ac_source_commit with no .git up to /, which needs a TMPDIR outside every repository
 sandbox-common.sh:return-flip:3a035a12af4ad7a8b86f9b1b2687b0d4a0eb7972
-    [[ -r "$gd/commondir" ]] || return 1        (_ac_source_commit)
-    [[ -n "$d" ]] || return 1                    (the same: no .git up to /)
+    [[ -n "$d" ]] || return 1                    (_ac_source_commit)
   damaged:  `return 1` becomes `return 0`.
-  ENV-DEPENDENT: KILLED in CI by tests/test-provenance.sh's checks of the
-    function's status. The first needs a commondir its user cannot read, which
-    root reads all the same, so it SKIPs as root; the second needs no .git in
-    any directory above the temporary one, so it SKIPs where that lies inside
-    a git repository. Each survives where its check skips.
+  ENV-DEPENDENT: KILLED in CI by tests/test-provenance.sh's check of the
+    function's status where no directory above the temporary one holds a
+    .git; where TMPDIR lies inside a git repository the check SKIPs, and the
+    mutant survives there.

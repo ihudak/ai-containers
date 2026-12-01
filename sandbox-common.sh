@@ -2033,9 +2033,11 @@ _ac_packed_ref() {
 _ac_source_commit() {
   local d="$1" gd cdir t ref oid
   [[ -f "$d/project-init.sh" ]] || return 1
-  # "$d/" after --: a bare `-` is cd's previous directory, and `-/` an option;
-  # and no CDPATH, which takes a relative name elsewhere and prints where.
-  d="$(unset CDPATH; cd -- "$d/" 2>/dev/null && pwd -P)" || return 1
+  # The directory the -f test above found: physically (-P), as the kernel
+  # resolves `link/..`; "$d/" after --, as a bare `-` is cd's previous
+  # directory and `-/` an option; and no CDPATH, which takes a relative name
+  # elsewhere and prints where.
+  d="$(unset CDPATH; cd -P -- "$d/" 2>/dev/null && pwd -P)" || return 1
   # The nearest .git at or above, as git finds it.
   while :; do
     if [[ -d "$d/.git" ]]; then gd="$d/.git"; break; fi

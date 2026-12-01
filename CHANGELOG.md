@@ -104,12 +104,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Phase 6 runs it the same way, reading the workflow's `FALSIFY_COMMON_TARGET`
   as it reads `FALSIFY_PROJECT_TARGET`. What survives in CI, 19 mutants, is
   filed in `tests/falsify/survivors.txt`: 18 `EQUIVALENT` and one `GAP` (the
-  user's choice); 14 more, which CI kills and a Mac or a root host does not,
-  are `ENV-DEPENDENT`. On the way, the copy program that fills a group's cache
-  volume is run on the host by a test, the statuses the provenance helpers'
-  headers promise are checked, and the reader of an engine checkout's source
-  commit takes a relative directory as itself, `-` included, whatever
-  `CDPATH` says (no caller passes one).
+  user's choice); 13 more, which CI kills and a Mac (or a TMPDIR inside a git
+  repository) does not, are `ENV-DEPENDENT`. On the way, the copy program that
+  fills a group's cache volume is run on the host by a test, the statuses the
+  provenance helpers' headers promise are checked, and the reader of an engine
+  checkout's source commit enters a relative directory as the kernel resolves
+  it, `-` and `link/..` included, whatever `CDPATH` says (no caller passes
+  one).
 
 - **A falsify kill names the test that made it.** `tests/falsify/run.sh`'s
   `NOTE|failline` record now reads `L<line> seq <n> by <test>: <FAIL: line>`,
