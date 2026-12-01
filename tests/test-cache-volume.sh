@@ -360,6 +360,9 @@ if [[ -z "$cp_prog" ]]; then
   fail "the copy program: sandbox-common.sh defines no _cache_copy_prog"
 elif ! cp -dR --preserve=mode,timestamps,links "$TMP/cpprobe/f" "$TMP/cpprobe/g" 2>/dev/null; then
   printf 'SKIP: the copy program needs GNU cp (-d, --preserve), as the image has\n'
+elif [[ "$TMP" == *[!A-Za-z0-9/._-]* || "$TMP" == */src* || "$TMP" == */dst* ]]; then
+  # The paths are pasted into the program, some of them unquoted.
+  printf 'SKIP: the copy program, with a temporary directory its paths cannot be pasted from (%s)\n' "$TMP"
 else
   # cp_run <src> <dst> <entry>: the program over them; sets CPRC.
   cp_run() {
@@ -368,7 +371,7 @@ else
   }
   # Everything: a file, a dotfile, a dangling link, and a name /dst already has,
   # which is left as it is.
-  S1="$TMP/cp1/src" D1="$TMP/cp1/dst"; mkdir -p "$S1/pw" "$D1/pw"
+  S1="$TMP/cp1/from" D1="$TMP/cp1/to"; mkdir -p "$S1/pw" "$D1/pw"
   : > "$S1/a"; : > "$S1/.b"; : > "$S1/pw/x"; : > "$D1/pw/old"; ln -s nowhere "$S1/lnk"
   cp_run "$S1" "$D1" .
   [[ "$CPRC" == 0 && -f "$D1/a" && -f "$D1/.b" && -L "$D1/lnk" ]] \
@@ -376,13 +379,13 @@ else
     && pass "the copy program moves each entry up, a dotfile and a link too, leaves a name already there, and removes its staging" \
     || fail "the copy program over everything (rc=$CPRC; dst: $(ls -A "$D1" | tr '\n' ' '); dst/pw: $(ls -A "$D1/pw" | tr '\n' ' '))"
   # One entry: it lands under its own name.
-  S2="$TMP/cp2/src" D2="$TMP/cp2/dst"; mkdir -p "$S2/qmd" "$D2"; : > "$S2/qmd/index"
+  S2="$TMP/cp2/from" D2="$TMP/cp2/to"; mkdir -p "$S2/qmd" "$D2"; : > "$S2/qmd/index"
   cp_run "$S2" "$D2" qmd
   [[ "$CPRC" == 0 && -f "$D2/qmd/index" && ! -e "$D2/index" ]] \
     && pass "the copy program copies one entry under its own name" \
     || fail "the copy program with one entry (rc=$CPRC; dst: $(ls -A "$D2" | tr '\n' ' '))"
   # One that is not there: nothing to do, and no failure.
-  S3="$TMP/cp3/src" D3="$TMP/cp3/dst"; mkdir -p "$S3" "$D3"
+  S3="$TMP/cp3/from" D3="$TMP/cp3/to"; mkdir -p "$S3" "$D3"
   cp_run "$S3" "$D3" nosuch
   [[ "$CPRC" == 0 && -z "$(ls -A "$D3")" ]] \
     && pass "the copy program does nothing, and succeeds, for an entry that is not there" \

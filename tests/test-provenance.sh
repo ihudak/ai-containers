@@ -398,7 +398,8 @@ check "_ac_source_commit fails, saying nothing, outside an engine tree" "1|" "$(
 R2="$TMP/rc2"; mk_assets "$R2"; : > "$R2/project-init.sh"; printf 'not a gitdir line\n' > "$R2/.git"
 check "_ac_source_commit fails for a .git file that names no git directory" "1|" "$(sc_rc "$R2")"
 # With no .git up to /: only where no directory above the fixture has one.
-R3="$TMP/rc3"; mk_assets "$R3"; : > "$R3/project-init.sh"; up3="$R3"; above3=""
+# The function walks the physical path, so the check does too.
+R3="$TMP/rc3"; mk_assets "$R3"; : > "$R3/project-init.sh"; up3="$(cd "$R3" && pwd -P)"; above3=""
 while [[ -n "$up3" ]]; do [[ -e "$up3/.git" ]] && above3="$up3"; up3="${up3%/*}"; done
 [[ -e /.git ]] && above3=/
 if [[ -z "$above3" ]]; then
@@ -437,6 +438,17 @@ if [[ -n "$wantdash" ]]; then
 else
   fail "scaffold: git could not make the checkout named -"
 fi
+# Nor does an exported CDPATH send it elsewhere: cd took a relative name from
+# it first, entered that directory instead, and printed its path into the result.
+mkdir -p "$TMP/cdp/here" "$TMP/cdp/path"; mk_engine "$TMP/cdp/here/eng"; mk_engine "$TMP/cdp/path/eng"
+gq -C "$TMP/cdp/path/eng" commit -q --allow-empty -m other >/dev/null 2>&1
+wanthere="$(git -C "$TMP/cdp/here/eng" rev-parse HEAD 2>/dev/null)"
+if [[ -n "$wanthere" && "$wanthere" != "$(git -C "$TMP/cdp/path/eng" rev-parse HEAD 2>/dev/null)" ]]; then
+  check "_ac_source_commit reads a relative directory where it is, whatever CDPATH says" "0|$wanthere" \
+    "$( cd "$TMP/cdp/here" && export CDPATH="$TMP/cdp/path" && sc_rc eng )"
+else
+  fail "scaffold: git could not make the two CDPATH checkouts"
+fi
 # _ac_read_bounded: "Fails when it prints nothing".
 : > "$TMP/rbempty"
 check "_ac_read_bounded fails, its variable empty, for a command that prints nothing" "1|" \
@@ -444,7 +456,11 @@ check "_ac_read_bounded fails, its variable empty, for a command that prints not
 # Both readers fail, with nothing read, where bash cannot open the process
 # substitution they read from: with no descriptor from 10 up, `exec {fd}<` has
 # none to give.
-printf 'x\n' > "$TMP/rbfull"
+# Each read would succeed with a descriptor to spare, which the first two show.
+oid0="$(printf '%040d' 0)"
+printf '%s refs/heads/x\n' "$oid0" > "$TMP/rbfull"
+check "_ac_read_bounded and _ac_packed_ref read the file with descriptors to spare" "0|$oid0 refs/heads/x|0|$oid0" \
+  "$( _ac_read_bounded rbv cat -- "$TMP/rbfull"; r1=$?; _ac_packed_ref prv "$TMP/rbfull" refs/heads/x; printf '%s|%s|%s|%s' "$r1" "${rbv-}" "$?" "${prv-}" )"
 check "_ac_read_bounded fails, its variable empty, where it cannot open its reader" "1|" \
   "$( ulimit -n 10; _ac_read_bounded rbv cat -- "$TMP/rbfull" 2>/dev/null; printf '%s|%s' "$?" "${rbv-}" )"
 check "_ac_packed_ref fails, its variable empty, where it cannot open its reader" "1|" \
@@ -456,8 +472,16 @@ check "ai_containers_owner_known fails, printing nothing, where there is no key"
 # ai_containers_config_digest: "or rc 1 when it cannot be computed" — here a
 # build.sh that sources but defines no build_args_from_config.
 CD="$TMP/cdfix"; mkdir -p "$CD"; printf ':\n' > "$CD/build.sh"
-check "the config digest fails, printing nothing, when build.sh gives no build args" "1|" \
+check "the config digest fails, printing nothing, when build.sh defines no build_args_from_config" "1|" \
   "$( unset -f build_args_from_config; o="$(ai_containers_config_digest "$CD" 2>/dev/null)"; printf '%s|%s' "$?" "$o" )"
+# ai_containers_project_record: "Quiet, and never fails the build" — here where
+# its directory cannot be made (a file is in the way) and the key lies elsewhere.
+mkdir -p "$TMP/prkey"; printf '%064d\n' 0 > "$TMP/prkey/k"; : > "$TMP/prblock"
+# shellcheck disable=SC2034  # the three are read by the sourced ai_containers_project_record
+check "the project record never fails the build, its directory unmakeable" "0|" \
+  "$( project_id_key_file="$TMP/prkey/k" ai_containers_root="$TMP/prblock/root"
+      image_projects_file="$TMP/prblock/root/image-projects.conf"
+      o="$(ai_containers_project_record "$TMP/rc1" 2>&1)"; printf '%s|%s' "$?" "$o" )"
 
 # ── the warning ──────────────────────────────────────────────────────────────
 # `docker` is shadowed so no daemon is touched: the function's whole contract is

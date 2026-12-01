@@ -1374,14 +1374,15 @@ agent-tmp.sh:logic-flip:18089dea31e39e7cbb7a96f95041e74da3c4d759
     stderr is the same either way.
 
 # sandbox-common.sh (feature-gaps review GAP-2, made active 2026-12-01): 838
-# mutants under its 29-test oracle set, 810 killed, 8 unproven, and the 20 below,
-# 18 identities, every one EQUIVALENT. The 8 are read loops made endless, which
-# hang the test that meets them before it prints FAIL:; a bounded call, as the
-# commondir checks in tests/test-provenance.sh make, would turn one into a kill.
-# Five batches of tests came first (#406 to #411); the run is described above
-# the row in tests/falsify/targets.conf. A function whose header says what it
-# returns has that status checked (tests/test-provenance.sh); what is filed here
-# is a status no caller reads and no header promises, or a line no input reaches.
+# mutants under its 29-test oracle set. In CI 811 are killed, 8 are unproven
+# (read loops made endless, which hang the test that meets them before it prints
+# FAIL:, and need no entry), and 19 survive: 18 EQUIVALENT, 16 identities, and
+# one GAP, the user's choice. 14 more, 10 identities, are killed in CI and
+# survive where their test skips, and are ENV-DEPENDENT. Five batches of tests
+# came first (#406 to #411); the run is described above the row in
+# tests/falsify/targets.conf. A function whose header says what it returns has
+# that status checked (tests/test-provenance.sh); what is EQUIVALENT here is a
+# status no caller reads and no header promises, or a line no input reaches.
 GROUP: sandbox-common.sh — load_env_defaults' skip of blank and comment lines
 sandbox-common.sh:logic-flip:930b69cc74a80f31e93426cede3915430535998d
     [[ -z "$line" || "$line" == '#'* ]] && continue        (load_env_defaults)
@@ -1452,13 +1453,11 @@ GROUP: sandbox-common.sh — provenance helpers' failure paths that are never re
 sandbox-common.sh:return-flip:09117967ee129a330904c0240fb8c3f45f63085e
 sandbox-common.sh:return-flip:bf6d6ab5d06b2c7395efc712218f01cdc048d509
 sandbox-common.sh:logic-flip:d5641c87a6d611581b813ecbdaf6da95f3068081
-sandbox-common.sh:return-flip:d7530746bcb2f792900bc4c0bd00c18395fdf765
 sandbox-common.sh:logic-flip:49d5a3f481dc81bf046004bbcd6890ca3a1c5fc0
     [[ -d "$dir" ]] || return 0                 (ai_containers_payload_files)
     ( cd "$dir" 2>/dev/null || exit 0           (the same)
     ( set -C; umask 077; printf '%s\n' "$k" > "$project_id_key_file" ) 2>/dev/null || true
                                                 (_ac_project_key)
-    mkdir -p "$ai_containers_root" 2>/dev/null || return 0
     { printf '%s\n' "$line" >> "$image_projects_file"; } 2>/dev/null || true
                                                 (ai_containers_project_record)
   damaged:  `return 0` and `exit 0` become `return 1` and `exit 1`; `|| true`
@@ -1469,10 +1468,8 @@ sandbox-common.sh:logic-flip:49d5a3f481dc81bf046004bbcd6890ca3a1c5fc0
     where the status goes nowhere. The exclusive create in _ac_project_key is
     the last command of an `if` body followed by `rm -f "$t"`; a failure on
     the left of `&&` does not trigger errexit. In ai_containers_project_record
-    the id has already been made from the key file under ai_containers_root,
-    so that directory exists and `mkdir -p` succeeds; and the append is
-    followed by `return 0`, which its header promises ("never fails the
-    build").
+    the append is followed by `return 0`, which its header promises ("never
+    fails the build", checked by tests/test-provenance.sh).
 
 GROUP: sandbox-common.sh — the bounded readers' kills, before their `return 2`
 sandbox-common.sh:logic-flip:ac1be5e71a21fc0a77f7005aca54ad1e1a4c4f50
@@ -1485,12 +1482,49 @@ sandbox-common.sh:logic-flip:2760040eb085529f420cd836d4ad10a4281cff45
     errexit; the kill is sent either way.
 
 GROUP: sandbox-common.sh — _ac_source_commit's cd into the directory it was given
-sandbox-common.sh:return-flip:b9bf4b52c638f6cc51bfb71ed8d882508c7050ab
-    d="$(cd -- "$d/" 2>/dev/null && pwd -P)" || return 1   (_ac_source_commit)
+sandbox-common.sh:return-flip:1da515f25ef01c411e146f5e79c00c19510fe1e3
+    d="$(unset CDPATH; cd -- "$d/" 2>/dev/null && pwd -P)" || return 1
+                                                (_ac_source_commit)
   damaged:  `return 1` becomes `return 0`.
-  EQUIVALENT: the line is never reached with a failure. `[[ -f
-    "$d/project-init.sh" ]]` has just passed, and `cd -- "$d/"` enters that
-    same directory (`--` and the slash keep a `-` from being an option or the
-    previous directory), needing only the search permission that test needed;
-    `pwd -P` then names any directory a shell can be in (measured at 4,658
-    bytes deep, past PATH_MAX).
+  GAP: the user's choice (2026-12-01), as no caller can reach it. Once
+    `[[ -f "$d/project-init.sh" ]]` has passed, this cd enters that same
+    directory (no CDPATH, `--` and the slash keep a `-` from being an option
+    or the previous directory) with the search permission that test needed,
+    and fails only in two states a test could make: a working directory over
+    4 KB deep with an ancestor that can be searched but not read, where
+    `pwd -P` cannot name it (Linux, not root), or POSIX mode with a `..` after
+    a link (`link/../eng`), which a logical cd resolves otherwise. build.sh,
+    the only caller, passes an absolute path in its own mode; a test of either
+    state would assert that the commit is not recorded there.
+
+GROUP: sandbox-common.sh — the cache copy program, run on the host only with GNU cp
+sandbox-common.sh:logic-flip:6578c72102edfb7c603619651e1944e942447a1e
+sandbox-common.sh:return-flip:6578c72102edfb7c603619651e1944e942447a1e
+sandbox-common.sh:logic-flip:0f6747556f32784bb501ce9f1ccc6997f4755204
+sandbox-common.sh:logic-flip:cbdb85556de67dba3b980741fb115b4d6cde5cd9
+sandbox-common.sh:cmp-flip:2d6ed086456b911b462ab026ae7fe143d9a5a2ef
+sandbox-common.sh:cond-negate:2d6ed086456b911b462ab026ae7fe143d9a5a2ef
+sandbox-common.sh:logic-flip:081ec3e42fbc6ab4e3f118cbdeda810344215ed8
+sandbox-common.sh:logic-flip:3413cae861d89dbf629c8f9e956e64899b6bda08
+    the lines of `_cache_copy_prog`: the test that there is something to copy,
+    the chown, install and setpriv cp chain, `if [ "$rc" -eq 0 ]`, and the
+    move loop's two tests
+  damaged:  12 mutants: each `||` or `&&` flipped, `exit 0` made `exit 1`, the
+    rc test negated two ways.
+  ENV-DEPENDENT: KILLED in CI by tests/test-cache-volume.sh, which runs the
+    program on the host with /src and /dst replaced and setpriv a shim. The
+    program is the image's, and calls GNU cp's `-d` and `--preserve`, so the
+    test SKIPs where cp is BSD's (every stock Mac) and these survive there;
+    also where the temporary directory's path cannot be pasted into it.
+
+GROUP: sandbox-common.sh — _ac_source_commit's failures whose checks need a host that allows them
+sandbox-common.sh:return-flip:0d4ec6bdb1bc927fe1098e9380f859e0ae68bd95
+sandbox-common.sh:return-flip:3a035a12af4ad7a8b86f9b1b2687b0d4a0eb7972
+    [[ -r "$gd/commondir" ]] || return 1        (_ac_source_commit)
+    [[ -n "$d" ]] || return 1                    (the same: no .git up to /)
+  damaged:  `return 1` becomes `return 0`.
+  ENV-DEPENDENT: KILLED in CI by tests/test-provenance.sh's checks of the
+    function's status. The first needs a commondir its user cannot read, which
+    root reads all the same, so it SKIPs as root; the second needs no .git in
+    any directory above the temporary one, so it SKIPs where that lies inside
+    a git repository. Each survives where its check skips.
