@@ -1489,15 +1489,19 @@ sandbox-common.sh:return-flip:6f68aba6b7a292c47049258a093e8cecff0f4069
     d="$(unset CDPATH; cd -P -- "$d/" 2>/dev/null && pwd -P)" || return 1
                                                 (_ac_source_commit)
   damaged:  `return 1` becomes `return 0`.
-  GAP: the user's choice (2026-12-01), as no caller can reach it. Once
-    `[[ -f "$d/project-init.sh" ]]` has passed, this cd enters that same
-    directory, resolved as the kernel resolved it (-P; no CDPATH; `--` and the
-    slash keep a `-` from being an option or the previous directory), with the
-    search permission that test needed, and fails only in a state a test
-    could make: a working directory over 4 KB deep with an ancestor that can
-    be searched but not read, where `pwd -P` cannot name it (Linux, not root).
-    build.sh, the only caller, passes an absolute path; a test of that state
-    would assert that no commit is recorded there.
+  GAP: the user's choice (2026-12-01). Once `[[ -f "$d/project-init.sh" ]]`
+    has passed, this cd enters that same directory, resolved as the kernel
+    resolved it (-P; no CDPATH; `--` and the slash keep a `-` from being an
+    option or the previous directory), with the search permission that test
+    needed. What can still fail: `pwd -P`, where it cannot name the directory
+    entered (on Linux: one whose path passes 4 KB below an ancestor its user
+    cannot read, not as root, even one reached through a short link; one
+    unmounted lazily, or moved out of the mount it was entered through),
+    and the cd itself, where another process renames, removes or chmods the
+    directory between the test and the cd. The function prints nothing on any
+    of these paths, and its one caller, ai_containers_provenance_labels(),
+    takes rc 0 with nothing printed as it takes rc 1, so only a test of the
+    status could see the mutant, and none makes those states.
 
 GROUP: sandbox-common.sh — the cache copy program, run on the host only with GNU cp
 sandbox-common.sh:logic-flip:6578c72102edfb7c603619651e1944e942447a1e
