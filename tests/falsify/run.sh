@@ -1104,8 +1104,8 @@ falsify_run_oracle() {   # <tree> <oracle-set> <outfile> <timeout-seconds> [<lab
   # trap survives. Measured: a SIGKILLed run-all.sh leaks its whole
   # `run-all-tmp.*` tree into whatever TMPDIR it inherited, and this tier
   # produces exactly that on every timeout, 548 mutants at a time, into the
-  # DEVELOPER'S temp directory. Rooting it here makes fr_cleanup's `rm -rf
-  # "$FR_SCRATCH"` the backstop that the kill removed.
+  # DEVELOPER'S temp directory. Rooting it here makes fr_cleanup's
+  # `fr_rm_tree "$FR_SCRATCH"` the backstop that the kill removed.
   #
   # PER INVOCATION, NOT PER RUN — backlog F64. `$FR_SCRATCH/tmp` alone is ONE
   # directory shared by every concurrent worker, because FR_SCRATCH is a single
