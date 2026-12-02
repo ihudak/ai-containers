@@ -1224,10 +1224,10 @@ falsify_run_oracle() {   # <tree> <oracle-set> <outfile> <timeout-seconds> [<lab
   fi
   rm -f "$out.clocked"
   # PER INVOCATION, so a caller with no run scratch does not accumulate one
-  # directory per oracle. fr_cleanup's `rm -rf "$FR_SCRATCH"` remains the
+  # directory per oracle. fr_cleanup's `fr_rm_tree "$FR_SCRATCH"` remains the
   # backstop for the case this cannot cover — a SIGKILL that stops this function
   # ever reaching here.
-  rm -rf "$otmp"
+  fr_rm_tree "$otmp"
   # And the intermediate — BUT ONLY WHEN THERE IS NO RUN SCRATCH TO OWN IT.
   #
   # `rmdir` was chosen over `rm -rf` because it succeeds only on an empty
@@ -1245,7 +1245,7 @@ falsify_run_oracle() {   # <tree> <oracle-set> <outfile> <timeout-seconds> [<lab
   # That is the same flaky-verdict class F30/F32/F64 are about, so it is not
   # worth the trade — and there is nothing to trade for, because when a run
   # scratch exists the parent is already owned: fr_cleanup's
-  # `rm -rf "$FR_SCRATCH"` takes it, and it lives inside a per-run `mktemp -d`
+  # `fr_rm_tree "$FR_SCRATCH"` takes it, and it lives inside a per-run `mktemp -d`
   # that nothing else can reach. The parent needs collecting only for a DIRECT
   # caller, whose root is the caller's own TMPDIR and whom nobody cleans up
   # after. Direct callers are tests, and they run one oracle at a time, so no
@@ -1417,6 +1417,21 @@ falsify_verdict() {   # <rc> <outfile> <timed-out 0|1>
 }
 
 # ── scratch layout ────────────────────────────────────────────────────────────
+# fr_rm_tree: removes a directory an oracle may have written into, its
+# directories made writable first. `rm -rf` cannot empty a directory it may not
+# write or search, and a mutant can make a test leave one (TST-45's `||` in
+# `_ac_project_key`). tests/run-all.sh's EXIT trap opens such directories, but
+# the watchdog ends an oracle with `kill -KILL`, which no trap survives, and
+# what the oracle left is then this runner's to remove: left, it stayed in the
+# developer's temp directory, and in a worker's tree the copy that seeds it
+# again landed inside it (bugs review TST-49). `find` visits a directory before
+# it reads it and follows no link, so what a link there leads to, and a file
+# hard-linked in, keep their modes.
+fr_rm_tree() {   # <path>
+  find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null
+  rm -rf "$1"
+}
+
 FR_SCRATCH=""
 FR_CACHE=""
 FR_WORK=""
@@ -1448,7 +1463,7 @@ fr_cleanup() {
     if [[ -n "${FALSIFY_KEEP:-}" ]]; then
       fr_warn "kept scratch trees: $FR_SCRATCH"
     else
-      rm -rf "$FR_SCRATCH"
+      fr_rm_tree "$FR_SCRATCH"
     fi
   fi
 }
@@ -1462,7 +1477,7 @@ fr_slot_tree() { printf '%s/w%s' "$FR_WORK" "$1"; }
 fr_seed_slot() {   # <slot> — a fresh tree from the cache, plus its fingerprint
   local slot="$1" tree
   tree="$(fr_slot_tree "$slot")"
-  rm -rf "$tree"
+  fr_rm_tree "$tree"
   # A FAILED `cp -a` CAN LEAVE A PARTIAL DESTINATION, and the fallback must not
   # copy INTO it. `cp -R src dst` means "copy src to dst" when dst is absent and
   # "copy src INSIDE dst" when it exists — so a cp -a that creates the directory
@@ -2526,7 +2541,7 @@ _fr_cover_job() {   # <target> <k> <oracle> <trace|gut|plain>
       "$(( $(fr_effective_timeout "$o") * 4 ))" "cov$k.$mode"
     falsify_verdict "$FALSIFY_RC" "$FR_SCRATCH/cov$k.log" "$FALSIFY_TIMED_OUT"
     printf '%s\n' "$FALSIFY_VERDICT" > "$FR_SCRATCH/cov$k.verdict"
-    rm -rf "$tree" "$FR_SCRATCH/cov$k.log"* ) >/dev/null 2>&1 &
+    fr_rm_tree "$tree"; rm -rf "$FR_SCRATCH/cov$k.log"* ) >/dev/null 2>&1 &
   FR_COV_PIDS+=("$!")
   if (( ${#FR_COV_PIDS[@]} >= FR_JOBS )); then
     wait "${FR_COV_PIDS[0]}"; FR_COV_PIDS=("${FR_COV_PIDS[@]:1}")

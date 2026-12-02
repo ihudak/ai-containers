@@ -39,7 +39,9 @@ TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 # running this trap (F30/F32/F64; tests/test-exit-trap-ownership.sh).
 # $BASHPID, not $$: $$ is unchanged in a subshell and would guard nothing.
 TMP_OWNER="$BASHPID"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
+# Its directories made writable first: the TST-49 checks below plant some that
+# are not, and a red run leaves them in $TMP.
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { find "$TMP" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$TMP"; }' EXIT
 
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
@@ -3545,7 +3547,7 @@ rm -rf "/tmp/${leak_label}."* 2>/dev/null || true
 # round. The oracle's `mktemp -d` then fails and the mutant leaves the measured
 # set as SCAFFOLD-FAILED — the flaky-verdict class F30/F32/F64 are about.
 #
-# Nothing is lost by keeping it: `fr_cleanup`'s `rm -rf "$FR_SCRATCH"` already
+# Nothing is lost by keeping it: `fr_cleanup`'s `fr_rm_tree "$FR_SCRATCH"` already
 # owns that parent, and it sits inside a per-run `mktemp -d`.
 #
 # OBSERVED, not read: one oracle is run with a real FR_SCRATCH and the two
@@ -3569,6 +3571,104 @@ else
   [[ ! -e "$scratch_seen" ]]     && pass "  … and its own token directory is still removed when the oracle is done"     || fail "  … and its own token directory is still removed when the oracle is done — '$scratch_seen' survives"
   [[ -d "$scratch_root/tmp" ]]     && pass "  … while the shared parent SURVIVES, so a concurrent worker's mkdir -p cannot race an rmdir of it"     || fail "  … while the shared parent SURVIVES — '$scratch_root/tmp' was removed, so a worker creating into it at that moment gets a TMPDIR that does not exist and its mutant leaves the measured set"
 fi
+
+# ── WHAT AN ORACLE LEFT UNWRITABLE GOES TOO (bugs review TST-49) ─────────────
+# `rm -rf` cannot empty a directory it may not write or search, and a mutant can
+# make a test leave one: under the `||` mutant of `_ac_project_key`'s existence
+# test, tests/test-image-retag.sh took the search bit off a directory holding a
+# file (TST-45). tests/run-all.sh's EXIT trap opens such directories before it
+# removes its root, but the watchdog ends an oracle with `kill -KILL`, which no
+# trap survives, so what the oracle left is then this runner's to remove: the
+# oracle's TMPDIR, the run's scratch at the end, a worker's tree before it is
+# seeded again, and a coverage job's tree. Each is planted with what that
+# mutant leaves, a 0555 directory and a 000 one, each holding a file. As root
+# nothing is unremovable, so there these checks hold whatever the runner does.
+plant_stubborn() {   # <dir>
+  mkdir -p "$1/ro" "$1/shut" && printf 'x\n' > "$1/ro/f" && printf 'x\n' > "$1/shut/f" \
+    && chmod 555 "$1/ro" && chmod 000 "$1/shut"
+}
+st_tree="$TMP/st-tree"; mkdir -p "$st_tree/tests"
+# Stands in for a run-all.sh the watchdog killed: it leaves in its TMPDIR (and,
+# asked to, in the tree it runs in) what such a one can, and no trap removes it.
+cat > "$st_tree/tests/st-driver.sh" <<'STDRIVER'
+#!/usr/bin/env bash
+for d in "$TMPDIR/left" ${ST_IN_TREE:+"$PWD/left"}; do
+  mkdir -p "$d/ro" "$d/shut" && printf 'x\n' > "$d/ro/f" && printf 'x\n' > "$d/shut/f" \
+    && chmod 555 "$d/ro" && chmod 000 "$d/shut" || exit 1
+done
+printf 'PASS: left\n'
+STDRIVER
+printf 'x\n' > "$st_tree/st-target.sh"
+
+# The oracle's TMPDIR, here a direct caller's, so its whole namespace is the
+# caller's TMPDIR and must come back empty.
+st_tmp="$TMP/st-tmpdir"; mkdir -p "$st_tmp"
+( set +u
+  # shellcheck source=/dev/null
+  source "$RUN" >/dev/null 2>&1
+  # shellcheck disable=SC2034  # read by falsify_run_oracle in the file sourced above
+  FR_SCRATCH=""
+  # shellcheck disable=SC2034  # read by falsify_run_oracle in the file sourced above
+  FR_DRIVER_REL="tests/st-driver.sh"
+  export TMPDIR="$st_tmp"
+  falsify_run_oracle "$st_tree" "st" "$TMP/st.log" 30 "stcheck$$" ) >/dev/null 2>&1
+if ! grep -q '^PASS: left' "$TMP/st.log" 2>/dev/null; then
+  fail "an oracle's TMPDIR goes even when the oracle left a directory there it cannot write or search — the stand-in driver did not run, so this would be vacuous"
+else
+  check "an oracle's TMPDIR goes even when the oracle left a directory there it cannot write or search" \
+    "" "$(find "$st_tmp" -mindepth 1 -maxdepth 1 2>/dev/null | head -3)"
+fi
+
+# The run's scratch, at the end of the run.
+st_scr="$TMP/st-scratch"
+if plant_stubborn "$st_scr/work/w0/left" && plant_stubborn "$st_scr/tmp/tok"; then
+  ( set +u
+    unset FALSIFY_KEEP
+    # shellcheck source=/dev/null
+    source "$RUN" >/dev/null 2>&1
+    # shellcheck disable=SC2034  # read by fr_cleanup in the file sourced above
+    FR_SCRATCH="$st_scr"
+    fr_cleanup ) >/dev/null 2>&1
+  [[ ! -e "$st_scr" ]] \
+    && pass "  … and so does the run's scratch at the end of the run" \
+    || fail "  … and so does the run's scratch at the end of the run — '$st_scr' survives, in the developer's temp directory"
+else
+  fail "  … and so does the run's scratch at the end of the run — could not plant the directories, so this would be vacuous"
+fi
+
+# A worker's tree, before it is seeded again. Left in place, the copy that
+# follows lands INSIDE it, the seed check rejects it, and every later mutant in
+# that slot runs against a tree that is not the repo.
+st_seed="$( set +u
+  # shellcheck source=/dev/null
+  source "$RUN" >/dev/null 2>&1
+  FR_WORK="$TMP/stwork"; FR_OUT="$TMP/stout"
+  # shellcheck disable=SC2034  # read by fr_seed_slot, sourced from $RUN above
+  FR_CACHE="$TMP/stcache"
+  mkdir -p "$FR_WORK" "$FR_OUT"
+  falsify_seed_tree "$sf_repo" "$FR_CACHE" >/dev/null 2>&1 || { printf 'cache-seed-failed'; exit 0; }
+  fr_seed_slot 0 >/dev/null 2>&1 || { printf 'first-seed-failed'; exit 0; }
+  plant_stubborn "$FR_WORK/w0/left" || { printf 'plant-failed'; exit 0; }
+  fr_seed_slot 0 >/dev/null 2>&1; rc=$?
+  printf '%s|%s' "$rc" "$(find "$FR_WORK/w0" -maxdepth 1 \( -name left -o -name stcache \) 2>/dev/null | wc -l | tr -d ' ')" )"
+check "  … and a worker's tree is seeded again whole, nothing of what was left there in it" "0|0" "$st_seed"
+
+# A coverage job's tree, which the job removes once its oracle has run there.
+st_cov="$( set +u
+  # shellcheck source=/dev/null
+  source "$RUN" >/dev/null 2>&1
+  # shellcheck disable=SC2034  # read by _fr_cover_job, sourced from $RUN above
+  FR_SCRATCH="$TMP/stcov"
+  # shellcheck disable=SC2034  # read by _fr_cover_job, sourced from $RUN above
+  FR_CACHE="$st_tree"
+  # shellcheck disable=SC2034  # read by falsify_run_oracle, sourced from $RUN above
+  FR_DRIVER_REL="tests/st-driver.sh"
+  export ST_IN_TREE=1
+  mkdir -p "$FR_SCRATCH"
+  _fr_cover_job st-target.sh 0 st plain >/dev/null 2>&1 || { printf 'job-not-started'; exit 0; }
+  _fr_cover_wait
+  printf '%s|%s' "$(cat "$FR_SCRATCH/cov0.verdict" 2>/dev/null)" "$([[ -e "$FR_SCRATCH/cov0" ]] && echo left || echo gone)" )"
+check "  … and a coverage job's tree goes once its oracle has run" "SURVIVED|gone" "$st_cov"
 
 # ── AN UNMEASURABLE CONTROL IS THE HOST, NOT THE CODE ────────────────────────
 # fr_run_control maps falsify_verdict's three words onto PASS/FAIL. SURVIVED is
