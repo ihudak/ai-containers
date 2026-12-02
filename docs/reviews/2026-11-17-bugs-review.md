@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-47, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-48, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -78,6 +78,7 @@
 | TST-45 | CONFIRMED | `tests/run-all.sh` leaves its whole scratch directory in `TMPDIR` when a test leaves a directory it may not write or search (found 2026-12-01, in GAP-2's full falsify runs) |
 | TST-46 | CONFIRMED | `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored (found 2026-12-02: main's CI on `5615897` went red) |
 | TST-47 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check runs the host's real `docker build` under a 20-second bound (found 2026-12-02: main's CI on `5615897` went red) |
+| TST-48 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check passes a sourced-guard of a bare `return 0`, and never reports one that recurses (found 2026-12-02, reviewing TST-47's fix) |
 
 ---
 
@@ -1004,3 +1005,14 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** the check runs the engine's own `./build.sh --definitely-not-a-flag` and wants it to fail with output within 20 s, which a sourced-guard that returns silently does not. build.sh generates the allowlists and then runs `docker build`, which rejects the tag: about 1 s here. In a hermetic test that is the host's real docker, and on a CI runner four falsify workers run it at once. In common-2 on main's CI for `5615897` (#413's merge), the baseline run of the whole oracle set on the unchanged tree went red on this check with `rc=124`, so the job skipped `sandbox-common.sh` and failed.
 - **Repro:** a `docker` that sleeps 25 s, first on `PATH`, then `bash tests/test-provenance.sh`: `FAIL:   … while an EXECUTED build.sh still runs — it returned silently, so the guard fires for execution too (rc=124)`.
 - **Expected:** the bound times build.sh alone, whatever the host's docker does.
+
+### TST-48: `tests/test-provenance.sh`'s executed-build.sh check passes a sourced-guard of a bare `return 0`, and never reports one that recurses
+- **Status: FIXED** (2026-12-02, Linux agent). The check now wants the stub docker's own line in build.sh's output, so build.sh must reach `docker build`, and it runs build.sh in a process group of its own, killed whole at the 60 s bound, with its output in a file (`prov_exec_bounded()`). It runs a copy of what build.sh reads (the engine's readable top-level files, but this machine's own `sandbox.env`, `sandbox.local.env` and `container.env`, and its `*.d` and `migrations` directories, links copied as what they lead to, the copy made writable), in an environment of its own, so an exported `AI_CONTAINER_GROUP=host` does not stop it before `docker build` either: build.sh writes the allowlists into its own directory before `docker build`, and `verify-on-host.sh`'s Phase 5 runs the suite on a read-only checkout, where a first version of this fix stopped there (review of the fix; the old check had passed on that exit, as on any). The test's EXIT trap kills that group, and the sourced check's, so a `tests/run-all.sh` clock that stops the test mid-check leaves no build.sh running. Seen red: with the guard a bare `return 0` (`rc=2`) and with it exiting 0 silently (`rc=0`), the check fails; before, the first passed. With the guard removed, build.sh recurses: the new form returns 124 after 61 s and leaves no process, where the old one had not returned after 130 s and left 617 processes running.
+- **Severity:** LOW (test only)
+- **Confidence:** CONFIRMED
+- **Location:** tests/test-provenance.sh: `./build.sh --definitely-not-a-flag`
+- **Introduced:** 2026-09-01, with the check
+- **What happens:** the check took any exit status but 0 and 124 that printed something to mean "an executed build.sh still runs". A sourced-guard reduced to a bare `return 0` gives that: executed, build.sh stops on it with bash's "can only return from a function or sourced script" error and status 2, so every `./build.sh` fails before any build, while both guard checks pass and the whole file reports `0 failure(s)`. And it ran build.sh under `p_timeout` with its output captured by `$( )`: with a guard that recursed, `p_timeout` signalled at the bound the one process it had started, and the rest of the tree, still forking, kept the capture open, so the check never reported.
+- **Repro:** in build.sh, replace the guard line `(return 0 2>/dev/null) && return 0` with `return 0`, then `bash tests/test-provenance.sh`: both guard checks print `PASS:`.
+- **Expected:** the check fails for any guard that stops an executed build.sh before `docker build`, and reports within its bound.
+- **Not changed:** with the guard removed altogether, the config digest check earlier in the file recurses first (`ai_containers_config_digest()` sources build.sh, with no bound), and the test hangs there. `tests/run-all.sh` stops it only when given a clock, as the falsify tier gives one; otherwise CI's job limit does.
