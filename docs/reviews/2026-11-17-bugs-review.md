@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-46, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-47, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -77,6 +77,7 @@
 | TST-44 | CONFIRMED | `tests/test-agent-tools-reconcile.sh` skips its lock cases while any other process holds a lock on `/dev/null` (found 2026-11-27: main's CI on `4bbdfab` went red) |
 | TST-45 | CONFIRMED | `tests/run-all.sh` leaves its whole scratch directory in `TMPDIR` when a test leaves a directory it may not write or search (found 2026-12-01, in GAP-2's full falsify runs) |
 | TST-46 | CONFIRMED | `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored (found 2026-12-02: main's CI on `5615897` went red) |
+| TST-47 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check runs the host's real `docker build` under a 20-second bound (found 2026-12-02: main's CI on `5615897` went red) |
 
 ---
 
@@ -993,3 +994,13 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **Repro:** in a bash with `trap '' PIPE`, under CPU load (six busy loops here), source sandbox-common.sh and evaluate each check's expression 1,500 times: 3 of the owner-id check's results and 2 of the "with neither" check's were not ` rc=1`, the sample being `…/sandbox-common.sh: line <n>: printf: write error: Broken pipe` then ` rc=1`. With the filter, 0 of each. With SIGPIPE at its default, the writer dies silently, so no local run had shown it.
 - **Expected:** the checks pass wherever the suite runs.
 - **Not changed:** the product prints that line too, on a host with neither `sha256sum` nor `shasum` where SIGPIPE is ignored; none is known.
+
+### TST-47: `tests/test-provenance.sh`'s executed-build.sh check runs the host's real `docker build` under a 20-second bound
+- **Status: FIXED** (2026-12-02, Linux agent). The check puts a `docker` of its own first on `PATH`, which answers at once, and its bound is 60 s. Seen red with a `docker` that takes 25 s first on `PATH` (`rc=124`, as on CI) and green with the stub; with build.sh's sourced-guard made to exit 0 silently, the check still fails (`rc=0`).
+- **Severity:** LOW (test only; it failed main's CI)
+- **Confidence:** CONFIRMED
+- **Location:** tests/test-provenance.sh: `./build.sh --definitely-not-a-flag`
+- **Introduced:** 2026-09-01, with the check. It failed once `sandbox-common.sh` became a falsify target (#413), which runs this test in four workers at once.
+- **What happens:** the check runs the engine's own `./build.sh --definitely-not-a-flag` and wants it to fail with output within 20 s, which a sourced-guard that returns silently does not. build.sh generates the allowlists and then runs `docker build`, which rejects the tag: about 1 s here. In a hermetic test that is the host's real docker, and on a CI runner four falsify workers run it at once. In common-2 on main's CI for `5615897` (#413's merge), the baseline run of the whole oracle set on the unchanged tree went red on this check with `rc=124`, so the job skipped `sandbox-common.sh` and failed.
+- **Repro:** a `docker` that sleeps 25 s, first on `PATH`, then `bash tests/test-provenance.sh`: `FAIL:   … while an EXECUTED build.sh still runs — it returned silently, so the guard fires for execution too (rc=124)`.
+- **Expected:** the bound times build.sh alone, whatever the host's docker does.

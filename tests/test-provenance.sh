@@ -741,7 +741,14 @@ else
   # `p_timeout`, not `timeout`: see the portability note above — a bare `timeout`
   # is absent on macOS, returns 127, and satisfies this test's own `rc -ne 0`
   # condition while running nothing at all.
-  out="$(cd "$ENGINE_DIR" && p_timeout 20 ./build.sh --definitely-not-a-flag 2>&1)"; rc=$?
+  # WITH A DOCKER OF ITS OWN, first on PATH, which answers at once: build.sh
+  # gets as far as `docker build`, and the host's real one, run by four falsify
+  # workers at once on a CI runner, took it past a 20 s bound (bugs review
+  # TST-47). So the bound times build.sh alone.
+  mkdir -p "$TMP/guard-docker" && printf '#!/bin/sh\necho "stub docker: refused" >&2\nexit 1\n' > "$TMP/guard-docker/docker" \
+    && chmod +x "$TMP/guard-docker/docker" \
+    || { printf 'SCAFFOLD-FAILED: could not make the stub docker for the executed build.sh\n'; exit 1; }
+  out="$(cd "$ENGINE_DIR" && export PATH="$TMP/guard-docker:$PATH" && p_timeout 60 ./build.sh --definitely-not-a-flag 2>&1)"; rc=$?
   if [[ "$rc" -ne 0 && "$rc" -ne 124 && -n "$out" ]]; then
     pass "  … while an EXECUTED build.sh still runs (the guard is not always-return)"
   else
