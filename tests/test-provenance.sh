@@ -123,8 +123,13 @@ done
 printf '#!/bin/sh\ncat >/dev/null; printf "%%s  -\\n" SUM\n' > "$DB/sum/sha256sum"
 printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 9; cat >/dev/null; printf "%%s  -\\n" SHA\n' > "$DB/sha/shasum"
 cp "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/"; chmod +x "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/sha256sum" "$DB/both/shasum"
+# bash's `printf: write error: Broken pipe` is dropped from what these checks
+# read (bugs review TST-46). With no digest tool the reader returns at once, and
+# a printf into the pipe that comes after it fails: where SIGPIPE is ignored,
+# as on GitHub's runners, bash says so, and under load it sometimes comes after.
+no_epipe() { sed '/printf: write error: Broken pipe$/d'; }
 # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
-digest_with() { ( PATH="$DB/$1"; o="$(printf 'x' | ai_containers_sha256)"; printf '%s rc=%s' "$o" "$?" ) 2>&1; }
+digest_with() { ( PATH="$DB/$1"; o="$(printf 'x' | ai_containers_sha256)"; printf '%s rc=%s' "$o" "$?" ) 2>&1 | no_epipe; }
 check "with sha256sum, the digest is sha256sum's" "SUM rc=0" "$(digest_with sum)"
 check "with only shasum (stock macOS), it is shasum -a 256's" "SHA rc=0" "$(digest_with sha)"
 check "with both, sha256sum is used" "SUM rc=0" "$(digest_with both)"
@@ -132,7 +137,7 @@ check "with neither, there is no digest, and it fails" " rc=1" "$(digest_with no
 # Nor an owner id, made from a key that is there: none, not the id of nothing.
 ai_containers_owner_id >/dev/null
 # shellcheck disable=SC2123  # a PATH that holds no digest tool, on purpose
-check "with no digest tool there is no owner id" " rc=1" "$( ( PATH="$DB/none"; ai_containers_owner_id; printf ' rc=%s' "$?" ) 2>&1)"
+check "with no digest tool there is no owner id" " rc=1" "$( ( PATH="$DB/none"; ai_containers_owner_id; printf ' rc=%s' "$?" ) 2>&1 | no_epipe)"
 
 # ── the labels ───────────────────────────────────────────────────────────────
 labels="$(ai_containers_provenance_labels "$A" 2026-01-01T00:00:00Z)"

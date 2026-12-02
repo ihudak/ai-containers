@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-45, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-46, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -76,6 +76,7 @@
 | TST-43 | CONFIRMED | CI's falsify jobs `repo-git-reset` and `rest` run up to their 90-minute limit on a slow runner (found 2026-11-27, measuring GAP-2's next target) |
 | TST-44 | CONFIRMED | `tests/test-agent-tools-reconcile.sh` skips its lock cases while any other process holds a lock on `/dev/null` (found 2026-11-27: main's CI on `4bbdfab` went red) |
 | TST-45 | CONFIRMED | `tests/run-all.sh` leaves its whole scratch directory in `TMPDIR` when a test leaves a directory it may not write or search (found 2026-12-01, in GAP-2's full falsify runs) |
+| TST-46 | CONFIRMED | `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored (found 2026-12-02: main's CI on `5615897` went red) |
 
 ---
 
@@ -981,3 +982,14 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **Repro:** at `5615897`, apply that mutant and run `TMPDIR=<an empty directory> tests/run-all.sh test-image-retag.sh` as a non-root user (root removes it anyway): `rm: cannot remove '…/project-id.key/.project-id.key.…': Permission denied`, and the directory still holds `run-all-tmp.*/test-image-retag.sh/…/project-id.key`. With the fix nothing is left.
 - **Expected:** the scratch directory goes whatever a test leaves in it, and nothing outside it changes.
 - **Not changed:** that `chmod 644` still leaks the directory when `tests/test-image-retag.sh` runs on its own under that mutant. `tests/falsify/run.sh` removes an oracle's scratch with a plain `rm -rf` too (tests/falsify/run.sh: `rm -rf "$otmp"`, and `fr_cleanup`), which leaves such a tree when the oracle is killed before `tests/run-all.sh`'s trap runs.
+
+### TST-46: `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored
+- **Status: FIXED** (2026-12-02, Linux agent). The two checks drop bash's `printf: write error: Broken pipe` line from what they read (`no_epipe()`), and still want rc 1 with no digest and no id. The user's choice, over changing the product.
+- **Severity:** LOW (test only; it failed main's CI)
+- **Confidence:** CONFIRMED
+- **Location:** tests/test-provenance.sh: `check "with no digest tool there is no owner id"`, and its `digest_with()`, which the "with neither, there is no digest, and it fails" check reads
+- **Introduced:** 2026-11-30, with those checks (GAP-2's survivor tests, #408). They failed once `sandbox-common.sh` became a falsify target (#413), which runs this test in four workers at once.
+- **What happens:** with no digest tool, sandbox-common.sh: `ai_containers_sha256()` returns 1 without reading its input, and the `printf` that feeds it (in sandbox-common.sh: `ai_containers_owner_id()`, and the test's own `printf 'x'`) writes into a pipe whose reader may already be gone. Where SIGPIPE is ignored, as on GitHub's runners, that write fails with EPIPE and bash prints `<file>: line <n>: printf: write error: Broken pipe` on stderr, which the checks read through `2>&1`. Under load the reader is sometimes gone first. On main's CI for `5615897` (#413's merge) this failed common-3's control run (`CONTROL FAILED — the PRISTINE oracle went red under this run's own load`) and, in common-7, "killed" the EQUIVALENT ledger entry `sandbox-common.sh:return-flip:dc834ecb3784c77e14d7be55fb84b52bcfb07451`, which `tests/falsify/check-ledger.sh` then called an obsolete amnesty.
+- **Repro:** in a bash with `trap '' PIPE`, under CPU load (six busy loops here), source sandbox-common.sh and evaluate each check's expression 1,500 times: 3 of the owner-id check's results and 2 of the "with neither" check's were not ` rc=1`, the sample being `…/sandbox-common.sh: line <n>: printf: write error: Broken pipe` then ` rc=1`. With the filter, 0 of each. With SIGPIPE at its default, the writer dies silently, so no local run had shown it.
+- **Expected:** the checks pass wherever the suite runs.
+- **Not changed:** the product prints that line too, on a host with neither `sha256sum` nor `shasum` where SIGPIPE is ignored; none is known.
