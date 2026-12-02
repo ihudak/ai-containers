@@ -40,8 +40,10 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 [[ -f "$RUN_ALL" ]] || { printf 'SCAFFOLD-FAILED: no run-all.sh at %s\n' "$RUN_ALL"; exit 1; }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+# Its directories made writable first: section 13 makes one of mode 0500 here,
+# which stays if the run stops before that section removes it.
 # exit-trap-ok: the children it forks are run-all.sh drivers, which never return into this file
-trap 'rm -rf "$TMP"' EXIT
+trap 'find "$TMP" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$TMP"' EXIT
 
 CORPUS="$TMP/tests"
 mkdir -p "$CORPUS" || { printf 'SCAFFOLD-FAILED: mkdir corpus\n'; exit 1; }
@@ -572,6 +574,42 @@ out="$(cd "$TMP" && RA_ORDER="test-b.sh" bash "$SP/run-all.sh" 2>&1)"; rc=$?
   && pass "TST-40 a checkout under a path with a space runs every test, in RA_ORDER's order" \
   || fail "TST-40 a path with a space (rc=$rc): $(tr '\n' ' ' <<<"$out" | cut -c1-300)"
 rm -rf "$TMP/sp ace"
+
+# ── 13. the scratch root goes, whatever a test left in it ─────────────────────
+# `rm -rf` cannot empty a directory it may not write or search, so a test that
+# leaves one -- its own cleanup failed, as test-image-retag.sh's does under one
+# falsify mutant, or it was killed before that ran -- kept the run's whole
+# scratch root in TMPDIR. The test here leaves a read-only directory and one of
+# mode 000, and exits. What makes them removable must change nothing outside the
+# root: a directory a test linked to, and a file it hard-linked in, keep their
+# modes. (As root `rm -rf` removes them anyway, so only a non-root run can see
+# the first check fail.)
+rm -f "$CORPUS"/test-*.sh
+R13="$TMP/ra13"
+mkdir -p "$R13/tmpdir" "$R13/outside" && : > "$R13/outside/keep" && chmod 0444 "$R13/outside/keep" \
+  && chmod 0500 "$R13/outside" || { printf 'SCAFFOLD-FAILED: section 13 fixture\n'; exit 1; }
+export R13_OUT="$R13/outside"
+mkt mm-readonly 'd="$TMPDIR/left"
+mkdir -p "$d/ro" "$d/shut" && : > "$d/ro/f" && : > "$d/shut/f" \
+  && ln -s "$R13_OUT" "$d/out" && ln -s "$R13_OUT" "$d/ro/out" && ln "$R13_OUT/keep" "$d/ro/keep" \
+  && chmod 0555 "$d/ro" && chmod 000 "$d/shut" && echo "PASS: left a read-only directory and a shut one"'
+out="$(cd "$CORPUS" && TMPDIR="$R13/tmpdir" bash ./run-all.sh 2>&1)"; rc=$?
+[[ "$rc" == 0 ]] && has "$out" '1 test\(s\), 1 passed, 0 failed' \
+  || fail "section 13's test did not run green (rc=$rc) — got: $out"
+r13_left="$(ls -A "$R13/tmpdir" 2>/dev/null)"
+[[ -z "$r13_left" ]] \
+  && pass "the scratch root is removed although a test left a read-only directory and one of mode 000 in it" \
+  || fail "run-all.sh left its scratch root behind: $(tr '\n' ' ' <<<"$r13_left")"
+r13_mode="$(ls -ld "$R13/outside" | cut -c1-10)"
+[[ "$r13_mode" == "dr-x------" && -e "$R13/outside/keep" ]] \
+  && pass "… and a directory outside it that a test linked to keeps its mode and its files" \
+  || fail "… the linked directory outside the scratch root was changed: mode $r13_mode, keep $([[ -e "$R13/outside/keep" ]] && echo there || echo gone)"
+r13_keep="$(ls -l "$R13/outside/keep" 2>/dev/null | cut -c1-10)"
+[[ "$r13_keep" == "-r--r--r--" ]] \
+  && pass "… and a file outside it that a test hard-linked in keeps its mode" \
+  || fail "… the file hard-linked into the scratch root was changed: mode ${r13_keep:-gone}"
+unset R13_OUT
+find "$R13" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$R13"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
