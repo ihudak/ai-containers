@@ -145,8 +145,15 @@ RA_TMPROOT="$(mktemp -d "$RA_TMP/run-all-tmp.XXXXXX")" || { printf 'SCAFFOLD-FAI
 # root it needs no mktemp of its own (the directory is already unique) and no
 # second trap, so the window cannot reopen.
 log="$RA_TMPROOT/run-all-log"
+# ITS DIRECTORIES MADE WRITABLE FIRST. `rm -rf` cannot empty a directory it may
+# not write or search, so one a test leaves so -- its own cleanup failed, or it
+# was killed before that ran -- kept this whole root in TMPDIR. Every full
+# falsify run of sandbox-common.sh left one: under one mutant the key directory
+# test-image-retag.sh makes fills with files, and its own `chmod 644` of it
+# takes the search bit. Directories only, as `find` meets them, following no
+# link: a file hard-linked in, and a directory linked to, keep their modes.
 # exit-trap-ok: what this driver forks (a test, its clock, tee) never returns into this script, so never runs this trap
-trap 'rm -rf "$RA_TMPROOT"' EXIT
+trap 'find "$RA_TMPROOT" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$RA_TMPROOT"' EXIT
 mkdir -p "$RA_TMPROOT/bin" || { printf 'SCAFFOLD-FAILED: mkdir (run-all.sh could not create its shim directory)\n'; exit 1; }
 # RESOLVED HERE, BEFORE THE SHIM DIRECTORY GOES ON PATH, so `command -v` still
 # finds the system mktemp rather than the shim. The shim itself cannot do this

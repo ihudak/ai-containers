@@ -1304,9 +1304,10 @@ repo_registry_upsert() {
   local tmp; tmp="$(mktemp)" || { printf 'ERROR: mktemp failed — registry record for %s not written\n' "$name" >&2; return 1; }
   grep -avE "^${name}\|" "$repo_registry_file" > "$tmp" 2>/dev/null || true
   # Guard against a carried-over final line that lacks a trailing newline (older
-  # writer, hand-edit, or partial/interrupted write). On GNU coreutils (Linux),
-  # grep preserves the missing newline, so appending the new record straight onto
-  # it would glue two records into one line. Add the missing newline first.
+  # writer, hand-edit, or partial/interrupted write). GNU grep ends every line it
+  # prints with one, the last too (measured: grep 3.12), so with it this never
+  # fires; it is for a grep that passes the missing newline through, where
+  # appending the new record straight onto that line would glue two into one.
   if [[ -s "$tmp" && -n "$(tail -c1 "$tmp")" ]]; then printf '\n' >> "$tmp"; fi
   printf '%s|%s|%s|%s|%s|%s\n' "$name" "$type" "$source" "$added" "$synced" "$backend" >> "$tmp"
   mv "$tmp" "$repo_registry_file"

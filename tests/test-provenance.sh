@@ -17,10 +17,6 @@
 set -uo pipefail
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$TESTS_DIR/.." && pwd)"
-# p_timeout: a portable bound. `timeout` is GNU-only and absent on macOS, where
-# it returns 127 — a non-zero status that silently satisfies a naive check.
-# shellcheck source=./portability.sh
-. "$TESTS_DIR/portability.sh"
 ENGINE_DIR="$REPO_DIR"
 [[ -f "$ENGINE_DIR/sandbox-common.sh" ]] || ENGINE_DIR="$REPO_DIR/base"
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
@@ -31,7 +27,11 @@ TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 # using. tests/test-exit-trap-ownership.sh caught this the moment the fork was
 # added — the rule working, not a false positive.
 TMP_OWNER="$BASHPID"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
+# A build.sh still running in a process group of its own (the two helpers of
+# the sourced-guard checks set PROV_GROUP) goes too: a clock that stops this
+# test signals the test's group, not that one (bugs review TST-48).
+PROV_GROUP=""
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { [[ -z "$PROV_GROUP" ]] || kill -KILL -"$PROV_GROUP" 2>/dev/null; rm -rf "$TMP"; }' EXIT
 
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
@@ -123,8 +123,13 @@ done
 printf '#!/bin/sh\ncat >/dev/null; printf "%%s  -\\n" SUM\n' > "$DB/sum/sha256sum"
 printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 9; cat >/dev/null; printf "%%s  -\\n" SHA\n' > "$DB/sha/shasum"
 cp "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/"; chmod +x "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/sha256sum" "$DB/both/shasum"
+# bash's `printf: write error: Broken pipe` is dropped from what these checks
+# read (bugs review TST-46). With no digest tool the reader returns at once, and
+# a printf into the pipe that comes after it fails: where SIGPIPE is ignored,
+# as on GitHub's runners, bash says so, and under load it sometimes comes after.
+no_epipe() { sed '/printf: write error: Broken pipe$/d'; }
 # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
-digest_with() { ( PATH="$DB/$1"; o="$(printf 'x' | ai_containers_sha256)"; printf '%s rc=%s' "$o" "$?" ) 2>&1; }
+digest_with() { ( PATH="$DB/$1"; o="$(printf 'x' | ai_containers_sha256)"; printf '%s rc=%s' "$o" "$?" ) 2>&1 | no_epipe; }
 check "with sha256sum, the digest is sha256sum's" "SUM rc=0" "$(digest_with sum)"
 check "with only shasum (stock macOS), it is shasum -a 256's" "SHA rc=0" "$(digest_with sha)"
 check "with both, sha256sum is used" "SUM rc=0" "$(digest_with both)"
@@ -132,7 +137,7 @@ check "with neither, there is no digest, and it fails" " rc=1" "$(digest_with no
 # Nor an owner id, made from a key that is there: none, not the id of nothing.
 ai_containers_owner_id >/dev/null
 # shellcheck disable=SC2123  # a PATH that holds no digest tool, on purpose
-check "with no digest tool there is no owner id" " rc=1" "$( ( PATH="$DB/none"; ai_containers_owner_id; printf ' rc=%s' "$?" ) 2>&1)"
+check "with no digest tool there is no owner id" " rc=1" "$( ( PATH="$DB/none"; ai_containers_owner_id; printf ' rc=%s' "$?" ) 2>&1 | no_epipe)"
 
 # ── the labels ───────────────────────────────────────────────────────────────
 labels="$(ai_containers_provenance_labels "$A" 2026-01-01T00:00:00Z)"
@@ -687,7 +692,7 @@ prov_absolute_exec_terminates() {   # → 0 when an absolute-path exec finishes
   local pid waited=0
   set -m
   bash -c 'source "$0" >/dev/null 2>&1' "$dir/build.sh" >/dev/null 2>&1 &
-  pid=$!
+  pid=$!; PROV_GROUP="$pid"
   set +m
   while (( waited < 250 )); do            # 25s, in 0.1s steps
     kill -0 "$pid" 2>/dev/null || break
@@ -698,11 +703,43 @@ prov_absolute_exec_terminates() {   # → 0 when an absolute-path exec finishes
     # leader alone leaves the fork bomb running, and a test for one must never
     # leave one behind.
     kill -KILL -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
-    wait "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null; PROV_GROUP=""
     return 1
   fi
-  wait "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null; PROV_GROUP=""
   return 0
+}
+
+# THE EXECUTED RUN, BOUNDED THE SAME WAY (bugs review TST-48): in a process
+# group of its own, killed whole at the bound, with its output in a file, and
+# in an environment of its own, so that nothing the shell exports (an
+# AI_CONTAINER_GROUP=host, say) refuses the build before `docker build`. Run
+# under `p_timeout` with its output captured by `$( )`, a build.sh whose guard
+# recursed was signalled as one process, and the rest of its tree kept the
+# capture open: the check never reported.
+prov_exec_bounded() {   # <dir> <docker dir> <seconds> <outfile> → build.sh's rc, or 124
+  local dir="$1" dk="$2" secs="$3" outf="$4" pid waited=0
+  set -m
+  env -i HOME="$HOME" PATH="$dk:$PATH" TMPDIR="${TMPDIR:-/tmp}" \
+    bash -c 'cd "$1" && exec ./build.sh --definitely-not-a-flag' _ "$dir" >"$outf" 2>&1 &
+  pid=$!; PROV_GROUP="$pid"
+  set +m
+  while (( waited < secs * 10 )); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1; waited=$(( waited + 1 ))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    # Twice: a tree that is still forking can make a member while the first
+    # signal is delivered.
+    kill -KILL -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+    sleep 0.2; kill -KILL -"$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null; PROV_GROUP=""
+    return 124
+  fi
+  local rc=0
+  wait "$pid" || rc=$?
+  PROV_GROUP=""
+  return "$rc"
 }
 
 # $ENGINE_DIR, NEVER $REPO_DIR. Every other reference in this file resolves the
@@ -730,17 +767,49 @@ else
 
   # AND THE GUARD IS NOT VACUOUS: it must still let an EXECUTED build.sh run. A
   # guard that returns early always would satisfy the assertion above and break
-  # every build, so the negative case is asserted too — cheaply, by checking that
-  # an executed build.sh gets far enough to reject a bad argument rather than
-  # returning silently at the top.
-  # `p_timeout`, not `timeout`: see the portability note above — a bare `timeout`
-  # is absent on macOS, returns 127, and satisfies this test's own `rc -ne 0`
-  # condition while running nothing at all.
-  out="$(cd "$ENGINE_DIR" && p_timeout 20 ./build.sh --definitely-not-a-flag 2>&1)"; rc=$?
-  if [[ "$rc" -ne 0 && "$rc" -ne 124 && -n "$out" ]]; then
+  # every build, so the negative case is asserted too: an executed build.sh must
+  # get as far as `docker build` (bugs review TST-48). Any exit but 0 that
+  # printed something was taken for that, and a guard of a bare `return 0`
+  # passed: executed, build.sh dies on it with "can only `return' from a
+  # function" and status 2, before any build.
+  # WITH A DOCKER OF ITS OWN, first on PATH, which answers at once with a line
+  # of its own: build.sh gets as far as `docker build`, and the host's real one,
+  # run by four falsify workers at once on a CI runner, took it past a 20 s
+  # bound (TST-47). So the bound times build.sh alone.
+  mkdir -p "$TMP/guard-docker" && printf '#!/bin/sh\necho "stub docker: refused" >&2\nexit 1\n' > "$TMP/guard-docker/docker" \
+    && chmod +x "$TMP/guard-docker/docker" \
+    || { printf 'SCAFFOLD-FAILED: could not make the stub docker for the executed build.sh\n'; exit 1; }
+  # ON A COPY OF WHAT BUILD.SH READS: the engine's readable top-level files,
+  # but this machine's own config (sandbox.env, sandbox.local.env,
+  # container.env), and its `*.d` and `migrations` directories, every link in
+  # them copied as what it leads to (a custom.txt can lead out of the engine),
+  # and the copy made writable. build.sh
+  # writes the allowlists into its own directory before `docker build`, and
+  # verify-on-host.sh's Phase 5 runs this suite on a read-only checkout, where
+  # it stopped there (TST-48). Nothing else is copied: an untracked directory,
+  # or a TMPDIR inside the checkout, could hold what cp cannot read or copy.
+  ec="$TMP/engine-copy"
+  mkdir -p "$ec" || { printf 'SCAFFOLD-FAILED: could not make the engine copy for the executed build.sh\n'; exit 1; }
+  for f in "$ENGINE_DIR"/* "$ENGINE_DIR"/.[!.]*; do
+    if [[ -f "$f" ]]; then
+      [[ -r "$f" ]] || continue
+      case "${f##*/}" in sandbox.env|sandbox.local.env|container.env) continue ;; esac
+    elif [[ -d "$f" ]]; then
+      case "${f##*/}" in *.d|migrations) ;; *) continue ;; esac
+    else
+      continue
+    fi
+    cp -R -L "$f" "$ec/" || { printf 'SCAFFOLD-FAILED: could not copy %s for the executed build.sh\n' "$f"; exit 1; }
+  done
+  chmod -R u+w "$ec" || { printf 'SCAFFOLD-FAILED: could not make the engine copy writable\n'; exit 1; }
+  prov_exec_bounded "$ec" "$TMP/guard-docker" 60 "$TMP/exec-out"; rc=$?
+  out="$(cat "$TMP/exec-out" 2>/dev/null)"
+  if [[ "$rc" -ne 0 && "$rc" -ne 124 && "$out" == *"stub docker: refused"* ]]; then
     pass "  … while an EXECUTED build.sh still runs (the guard is not always-return)"
+  elif [[ "$rc" -eq 124 ]]; then
+    fail "  … while an EXECUTED build.sh still runs — it did not end within 60 s: a guard that recurses, or another hang"
   else
-    fail "  … while an EXECUTED build.sh still runs — it returned silently, so the guard fires for execution too (rc=$rc)"
+    fail "  … while an EXECUTED build.sh still runs — it never reached docker build, so the guard fires for execution too (rc=$rc): $(head -c 300 "$TMP/exec-out" 2>/dev/null)"
   fi
 fi
 

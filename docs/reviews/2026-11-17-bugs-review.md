@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-44, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-48, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -75,6 +75,10 @@
 | TST-42 | CONFIRMED | `tests/test-repo-git-reset.sh` fails wherever `TMPDIR` is longer than 105 characters (found 2026-11-26, running the suite for #397) |
 | TST-43 | CONFIRMED | CI's falsify jobs `repo-git-reset` and `rest` run up to their 90-minute limit on a slow runner (found 2026-11-27, measuring GAP-2's next target) |
 | TST-44 | CONFIRMED | `tests/test-agent-tools-reconcile.sh` skips its lock cases while any other process holds a lock on `/dev/null` (found 2026-11-27: main's CI on `4bbdfab` went red) |
+| TST-45 | CONFIRMED | `tests/run-all.sh` leaves its whole scratch directory in `TMPDIR` when a test leaves a directory it may not write or search (found 2026-12-01, in GAP-2's full falsify runs) |
+| TST-46 | CONFIRMED | `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored (found 2026-12-02: main's CI on `5615897` went red) |
+| TST-47 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check runs the host's real `docker build` under a 20-second bound (found 2026-12-02: main's CI on `5615897` went red) |
+| TST-48 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check passes a sourced-guard of a bare `return 0`, and never reports one that recurses (found 2026-12-02, reviewing TST-47's fix) |
 
 ---
 
@@ -969,3 +973,46 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** the test ran its RT-17 cases (a held lock is waited for within the bound, a process an installer leaves running does not keep the lock, a FIFO or a lock file that cannot be opened does not hold up a start) only when `flock -E 75 -n /dev/null true` succeeded, to skip them where the host has no util-linux `flock`. That takes a real lock on `/dev/null`, which every process shares: while another holds one, the probe fails and the test prints `SKIP: RT-17 lock cases need util-linux flock`. CI's falsify job runs this test in four workers at once, one mutant each, so two probes can meet. When one did, on main's CI for `4bbdfab` (#398's merge), the `logic-flip` of `agent-tools-reconcile.sh`'s `[[ "$lock_wait" =~ ^[0-9]{1,5}$ ]] || lock_wait=900`, which only the held-lock case kills, survived, and `check-ledger.sh --strict` failed the `rest` job (79 killed and 13 survived where the two runs before had 80 and 12).
 - **Repro:** `flock /dev/null sleep 120 &`, then `bash tests/test-agent-tools-reconcile.sh`: `SKIP: RT-17 lock cases need util-linux flock`, `0 failure(s)`; with the `||` made `&&`, still `0 failure(s)`. With the fix, the same runs print the held-lock case's `PASS:`, and with the mutant `FAIL: a held lock: rc=124 after 20s`.
 - **Expected:** the cases run wherever `flock` works, whatever else on the host holds a lock.
+
+### TST-45: `tests/run-all.sh` leaves its whole scratch directory in `TMPDIR` when a test leaves a directory it may not write or search
+- **Status: FIXED** (2026-12-02, Linux agent). Before removing the scratch directory, the EXIT trap makes each directory in it that lacks `u+rwx` writable and searchable (`find … -type d ! -perm -700 -exec chmod u+rwx`). Directories only, following no link, so a directory a test linked to and a file it hard-linked in keep their modes (a first version ran `chmod -R`, which changed a hard-linked file; review of the fix). Section 13 of `tests/test-run-all.sh` checks that the directory goes and that neither of those changes.
+- **Severity:** LOW (test only)
+- **Confidence:** CONFIRMED
+- **Location:** tests/run-all.sh: `rm -rf "$RA_TMPROOT"`, the EXIT trap
+- **Introduced:** before the window
+- **What happens:** `tests/run-all.sh` gives each test a `TMPDIR` inside one scratch directory and removes that directory with `rm -rf` when it exits. `rm -rf` cannot empty a directory it may not write or search, so a test that leaves one, because its own cleanup failed or it was killed before that ran, leaves the whole scratch directory. In GAP-2's full falsify runs of `sandbox-common.sh`, the `||` mutant of sandbox-common.sh: `[[ ! -e "$project_id_key_file" && ! -L "$project_id_key_file" ]]` makes the key's temporary files inside the directory that `tests/test-image-retag.sh` puts at the key's name. The test's own cleanup, tests/test-image-retag.sh: `chmod 644 "$key" 2>/dev/null; rm -rf "$key"`, then takes that directory's search bit, and every such run left a scratch directory under `/tmp` holding `project-id.key` with two `.project-id.key.*` files in it.
+- **Repro:** at `5615897`, apply that mutant and run `TMPDIR=<an empty directory> tests/run-all.sh test-image-retag.sh` as a non-root user (root removes it anyway): `rm: cannot remove '…/project-id.key/.project-id.key.…': Permission denied`, and the directory still holds `run-all-tmp.*/test-image-retag.sh/…/project-id.key`. With the fix nothing is left.
+- **Expected:** the scratch directory goes whatever a test leaves in it, and nothing outside it changes.
+- **Not changed:** that `chmod 644` still leaks the directory when `tests/test-image-retag.sh` runs on its own under that mutant. `tests/falsify/run.sh` removes an oracle's scratch with a plain `rm -rf` too (tests/falsify/run.sh: `rm -rf "$otmp"`, and `fr_cleanup`), which leaves such a tree when the oracle is killed before `tests/run-all.sh`'s trap runs.
+
+### TST-46: `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored
+- **Status: FIXED** (2026-12-02, Linux agent). The two checks drop bash's `printf: write error: Broken pipe` line from what they read (`no_epipe()`), and still want rc 1 with no digest and no id. The user's choice, over changing the product.
+- **Severity:** LOW (test only; it failed main's CI)
+- **Confidence:** CONFIRMED
+- **Location:** tests/test-provenance.sh: `check "with no digest tool there is no owner id"`, and its `digest_with()`, which the "with neither, there is no digest, and it fails" check reads
+- **Introduced:** 2026-11-30, with those checks (GAP-2's survivor tests, #408). They failed once `sandbox-common.sh` became a falsify target (#413), which runs this test in four workers at once.
+- **What happens:** with no digest tool, sandbox-common.sh: `ai_containers_sha256()` returns 1 without reading its input, and the `printf` that feeds it (in sandbox-common.sh: `ai_containers_owner_id()`, and the test's own `printf 'x'`) writes into a pipe whose reader may already be gone. Where SIGPIPE is ignored, as on GitHub's runners, that write fails with EPIPE and bash prints `<file>: line <n>: printf: write error: Broken pipe` on stderr, which the checks read through `2>&1`. Under load the reader is sometimes gone first. On main's CI for `5615897` (#413's merge) this failed common-3's control run (`CONTROL FAILED — the PRISTINE oracle went red under this run's own load`) and, in common-7, "killed" the EQUIVALENT ledger entry `sandbox-common.sh:return-flip:dc834ecb3784c77e14d7be55fb84b52bcfb07451`, which `tests/falsify/check-ledger.sh` then called an obsolete amnesty.
+- **Repro:** in a bash with `trap '' PIPE`, under CPU load (six busy loops here), source sandbox-common.sh and evaluate each check's expression 1,500 times: 3 of the owner-id check's results and 2 of the "with neither" check's were not ` rc=1`, the sample being `…/sandbox-common.sh: line <n>: printf: write error: Broken pipe` then ` rc=1`. With the filter, 0 of each. With SIGPIPE at its default, the writer dies silently, so no local run had shown it.
+- **Expected:** the checks pass wherever the suite runs.
+- **Not changed:** the product prints that line too, on a host with neither `sha256sum` nor `shasum` where SIGPIPE is ignored; none is known.
+
+### TST-47: `tests/test-provenance.sh`'s executed-build.sh check runs the host's real `docker build` under a 20-second bound
+- **Status: FIXED** (2026-12-02, Linux agent). The check puts a `docker` of its own first on `PATH`, which answers at once, and its bound is 60 s. Seen red with a `docker` that takes 25 s first on `PATH` (`rc=124`, as on CI) and green with the stub; with build.sh's sourced-guard made to exit 0 silently, the check still fails (`rc=0`).
+- **Severity:** LOW (test only; it failed main's CI)
+- **Confidence:** CONFIRMED
+- **Location:** tests/test-provenance.sh: `./build.sh --definitely-not-a-flag`
+- **Introduced:** 2026-09-01, with the check. It failed once `sandbox-common.sh` became a falsify target (#413), which runs this test in four workers at once.
+- **What happens:** the check runs the engine's own `./build.sh --definitely-not-a-flag` and wants it to fail with output within 20 s, which a sourced-guard that returns silently does not. build.sh generates the allowlists and then runs `docker build`, which rejects the tag: about 1 s here. In a hermetic test that is the host's real docker, and on a CI runner four falsify workers run it at once. In common-2 on main's CI for `5615897` (#413's merge), the baseline run of the whole oracle set on the unchanged tree went red on this check with `rc=124`, so the job skipped `sandbox-common.sh` and failed.
+- **Repro:** a `docker` that sleeps 25 s, first on `PATH`, then `bash tests/test-provenance.sh`: `FAIL:   … while an EXECUTED build.sh still runs — it returned silently, so the guard fires for execution too (rc=124)`.
+- **Expected:** the bound times build.sh alone, whatever the host's docker does.
+
+### TST-48: `tests/test-provenance.sh`'s executed-build.sh check passes a sourced-guard of a bare `return 0`, and never reports one that recurses
+- **Status: FIXED** (2026-12-02, Linux agent). The check now wants the stub docker's own line in build.sh's output, so build.sh must reach `docker build`, and it runs build.sh in a process group of its own, killed whole at the 60 s bound, with its output in a file (`prov_exec_bounded()`). It runs a copy of what build.sh reads (the engine's readable top-level files, but this machine's own `sandbox.env`, `sandbox.local.env` and `container.env`, and its `*.d` and `migrations` directories, links copied as what they lead to, the copy made writable), in an environment of its own, so an exported `AI_CONTAINER_GROUP=host` does not stop it before `docker build` either: build.sh writes the allowlists into its own directory before `docker build`, and `verify-on-host.sh`'s Phase 5 runs the suite on a read-only checkout, where a first version of this fix stopped there (review of the fix; the old check had passed on that exit, as on any). The test's EXIT trap kills that group, and the sourced check's, so a `tests/run-all.sh` clock that stops the test mid-check leaves no build.sh running. Seen red: with the guard a bare `return 0` (`rc=2`) and with it exiting 0 silently (`rc=0`), the check fails; before, the first passed. With the guard removed, build.sh recurses: the new form returns 124 after 61 s and leaves no process, where the old one had not returned after 130 s and left 617 processes running.
+- **Severity:** LOW (test only)
+- **Confidence:** CONFIRMED
+- **Location:** tests/test-provenance.sh: `./build.sh --definitely-not-a-flag`
+- **Introduced:** 2026-09-01, with the check
+- **What happens:** the check took any exit status but 0 and 124 that printed something to mean "an executed build.sh still runs". A sourced-guard reduced to a bare `return 0` gives that: executed, build.sh stops on it with bash's "can only return from a function or sourced script" error and status 2, so every `./build.sh` fails before any build, while both guard checks pass and the whole file reports `0 failure(s)`. And it ran build.sh under `p_timeout` with its output captured by `$( )`: with a guard that recursed, `p_timeout` signalled at the bound the one process it had started, and the rest of the tree, still forking, kept the capture open, so the check never reported.
+- **Repro:** in build.sh, replace the guard line `(return 0 2>/dev/null) && return 0` with `return 0`, then `bash tests/test-provenance.sh`: both guard checks print `PASS:`.
+- **Expected:** the check fails for any guard that stops an executed build.sh before `docker build`, and reports within its bound.
+- **Not changed:** with the guard removed altogether, the config digest check earlier in the file recurses first (`ai_containers_config_digest()` sources build.sh, with no bound), and the test hangs there. `tests/run-all.sh` stops it only when given a clock, as the falsify tier gives one; otherwise CI's job limit does.
