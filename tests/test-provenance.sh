@@ -301,10 +301,15 @@ if [[ -d "$E26/.git" ]]; then
   # it (the maintainer's choice, 2026-11-30). Git never writes one empty.
   E26c="$TMP/e26c"; mk_engine "$E26c"; want26c="$(git -C "$E26c" rev-parse HEAD 2>/dev/null)"
   if [[ -n "$want26c" ]]; then
+    # Bounded, as the FIFO cases above are: a read of these that never ends
+    # (the loop that strips the trailing newline, made endless) must fail the
+    # check, not hold the whole file until its clock, which reports nothing.
     : > "$E26c/.git/commondir"
-    check "GIT-26 an empty commondir is the git directory itself" "$want26c" "$(commit_label "$E26c")"
+    commit_label_bounded 20 "$E26c" "$TMP/out26c"; rc26=$?
+    check "GIT-26 an empty commondir is the git directory itself" "0 $want26c" "$rc26 $(cat "$TMP/out26c")"
     printf '\n' > "$E26c/.git/commondir"
-    check "GIT-26 a commondir holding only a newline is empty too" "$want26c" "$(commit_label "$E26c")"
+    commit_label_bounded 20 "$E26c" "$TMP/out26c"; rc26=$?
+    check "GIT-26 a commondir holding only a newline is empty too" "0 $want26c" "$rc26 $(cat "$TMP/out26c")"
     # One that cannot be read is no empty one: no commit, as git 2.56 refuses
     # such a checkout too ("failed to read ... Permission denied"). As root
     # every file can be read.
@@ -380,6 +385,115 @@ if [[ -d "$E26/.git" ]]; then
 else
   fail "GIT-26 scaffold: git could not create a fixture repo"
 fi
+
+# ── the status each reader documents (feature-gaps review GAP-2) ─────────────
+# The labels take a failure and an empty answer alike, so the checks above,
+# which read the labels, cannot tell a `return 1` from a `return 0` with nothing
+# printed. Each function's header says what it returns; that is checked here.
+sc_rc() {   # <dir> → "<rc>|<what _ac_source_commit printed>"
+  local out rc; out="$(_ac_source_commit "$1" 2>/dev/null)"; rc=$?; printf '%s|%s' "$rc" "$out"
+}
+R1="$TMP/rc1"; mkdir -p "$R1"
+check "_ac_source_commit fails, saying nothing, outside an engine tree" "1|" "$(sc_rc "$R1")"
+R2="$TMP/rc2"; mk_assets "$R2"; : > "$R2/project-init.sh"; printf 'not a gitdir line\n' > "$R2/.git"
+check "_ac_source_commit fails for a .git file that names no git directory" "1|" "$(sc_rc "$R2")"
+# With no .git up to /: only where no directory above the fixture has one.
+# The function walks the physical path, so the check does too.
+R3="$TMP/rc3"; mk_assets "$R3"; : > "$R3/project-init.sh"; up3="$(cd "$R3" && pwd -P)"; above3=""
+while [[ -n "$up3" ]]; do [[ -e "$up3/.git" ]] && above3="$up3"; up3="${up3%/*}"; done
+[[ -e /.git ]] && above3=/
+if [[ -z "$above3" ]]; then
+  check "_ac_source_commit fails with no .git up to /" "1|" "$(sc_rc "$R3")"
+else
+  printf 'SKIP: _ac_source_commit with no .git up to / (%s has one)\n' "$above3"
+fi
+R4="$TMP/rc4"; mk_engine "$R4"
+if [[ -d "$R4/.git" && ! -e "$R4/.git/packed-refs" ]]; then
+  mv "$R4/.git/HEAD" "$R4/.git/HEAD.off"
+  check "_ac_source_commit fails for a git directory with no HEAD" "1|" "$(sc_rc "$R4")"
+  mv "$R4/.git/HEAD.off" "$R4/.git/HEAD"
+  printf 'ref: refs/tags/x\n' > "$R4/.git/HEAD"
+  check "_ac_source_commit fails for a HEAD that names no branch" "1|" "$(sc_rc "$R4")"
+  printf 'ref: refs/heads/nowhere\n' > "$R4/.git/HEAD"
+  check "_ac_source_commit fails for a branch with no loose ref and no packed-refs" "1|" "$(sc_rc "$R4")"
+  printf 'not-an-object-id\n' > "$R4/.git/refs/heads/nowhere"
+  check "_ac_source_commit fails for a ref that holds no object id" "1|" "$(sc_rc "$R4")"
+  if [[ "$(id -u)" != 0 ]]; then
+    printf './\n' > "$R4/.git/commondir"; chmod 000 "$R4/.git/commondir"
+    check "_ac_source_commit fails for a commondir that cannot be read" "1|" "$(sc_rc "$R4")"
+    chmod 644 "$R4/.git/commondir"
+  else
+    printf 'SKIP: _ac_source_commit and a commondir that cannot be read (root reads it all the same)\n'
+  fi
+else
+  fail "scaffold: the rc fixture is no new repository without packed-refs"
+fi
+# A relative argument names a directory, `-` too: a bare `-` is cd's previous
+# directory, so a checkout named `-` was read from wherever OLDPWD pointed, or
+# not at all where it was unset.
+mkdir -p "$TMP/dash"; mk_engine "$TMP/dash/-"; wantdash="$(git -C "$TMP/dash/-" rev-parse HEAD 2>/dev/null)"
+if [[ -n "$wantdash" ]]; then
+  check "_ac_source_commit reads a directory named - as itself" "0|$wantdash" \
+    "$( cd "$TMP/dash" && unset OLDPWD && sc_rc - )"
+else
+  fail "scaffold: git could not make the checkout named -"
+fi
+# Nor does an exported CDPATH send it elsewhere: cd took a relative name from
+# it first, entered that directory instead, and printed its path into the result.
+mkdir -p "$TMP/cdp/here" "$TMP/cdp/path"; mk_engine "$TMP/cdp/here/eng"; mk_engine "$TMP/cdp/path/eng"
+gq -C "$TMP/cdp/path/eng" commit -q --allow-empty -m other >/dev/null 2>&1
+wanthere="$(git -C "$TMP/cdp/here/eng" rev-parse HEAD 2>/dev/null)"
+if [[ -n "$wanthere" && "$wanthere" != "$(git -C "$TMP/cdp/path/eng" rev-parse HEAD 2>/dev/null)" ]]; then
+  check "_ac_source_commit reads a relative directory where it is, whatever CDPATH says" "0|$wanthere" \
+    "$( cd "$TMP/cdp/here" && export CDPATH="$TMP/cdp/path" && sc_rc eng )"
+else
+  fail "scaffold: git could not make the two CDPATH checkouts"
+fi
+# Nor a link before a `..`: `[[ -f ]]` resolves `link/../eng` as the kernel
+# does, past the link, and a logical cd took it for the `eng` beside the link.
+mkdir -p "$TMP/lnk/near" "$TMP/lnk/far/x"; mk_engine "$TMP/lnk/near/eng"; mk_engine "$TMP/lnk/far/eng"
+gq -C "$TMP/lnk/far/eng" commit -q --allow-empty -m far >/dev/null 2>&1
+ln -s "$TMP/lnk/far/x" "$TMP/lnk/near/link"
+wantfar="$(git -C "$TMP/lnk/far/eng" rev-parse HEAD 2>/dev/null)"
+if [[ -n "$wantfar" && "$wantfar" != "$(git -C "$TMP/lnk/near/eng" rev-parse HEAD 2>/dev/null)" ]]; then
+  check "_ac_source_commit reads link/../eng where the kernel finds it" "0|$wantfar" \
+    "$( cd "$TMP/lnk/near" && sc_rc link/../eng )"
+else
+  fail "scaffold: git could not make the two link checkouts"
+fi
+# _ac_read_bounded: "Fails when it prints nothing".
+: > "$TMP/rbempty"
+check "_ac_read_bounded fails, its variable empty, for a command that prints nothing" "1|" \
+  "$( _ac_read_bounded rbv cat -- "$TMP/rbempty"; printf '%s|%s' "$?" "${rbv-}" )"
+# Both readers fail, with nothing read, where bash cannot open the process
+# substitution they read from: with no descriptor from 10 up, `exec {fd}<` has
+# none to give.
+# Each read would succeed with a descriptor to spare, which the first two show.
+oid0="$(printf '%040d' 0)"
+printf '%s refs/heads/x\n' "$oid0" > "$TMP/rbfull"
+check "_ac_read_bounded and _ac_packed_ref read the file with descriptors to spare" "0|$oid0 refs/heads/x|0|$oid0" \
+  "$( _ac_read_bounded rbv cat -- "$TMP/rbfull"; r1=$?; _ac_packed_ref prv "$TMP/rbfull" refs/heads/x; printf '%s|%s|%s|%s' "$r1" "${rbv-}" "$?" "${prv-}" )"
+check "_ac_read_bounded fails, its variable empty, where it cannot open its reader" "1|" \
+  "$( ulimit -n 10; _ac_read_bounded rbv cat -- "$TMP/rbfull" 2>/dev/null; printf '%s|%s' "$?" "${rbv-}" )"
+check "_ac_packed_ref fails, its variable empty, where it cannot open its reader" "1|" \
+  "$( ulimit -n 10; _ac_packed_ref prv "$TMP/rbfull" refs/heads/x 2>/dev/null; printf '%s|%s' "$?" "${prv-}" )"
+# ai_containers_owner_known: "or rc 1 where this HOME has no key yet".
+# shellcheck disable=SC2034  # project_id_key_file is read by the sourced ai_containers_owner_known
+check "ai_containers_owner_known fails, printing nothing, where there is no key" "1|" \
+  "$( project_id_key_file="$TMP/nokey"; o="$(ai_containers_owner_known)"; printf '%s|%s' "$?" "$o" )"
+# ai_containers_config_digest: "or rc 1 when it cannot be computed" — here a
+# build.sh that sources but defines no build_args_from_config.
+CD="$TMP/cdfix"; mkdir -p "$CD"; printf ':\n' > "$CD/build.sh"
+check "the config digest fails, printing nothing, when build.sh defines no build_args_from_config" "1|" \
+  "$( unset -f build_args_from_config; o="$(ai_containers_config_digest "$CD" 2>/dev/null)"; printf '%s|%s' "$?" "$o" )"
+# ai_containers_project_record: "Quiet, and never fails the build" — here where
+# its directory cannot be made (a file is in the way) and the key lies elsewhere.
+mkdir -p "$TMP/prkey"; printf '%064d\n' 0 > "$TMP/prkey/k"; : > "$TMP/prblock"
+# shellcheck disable=SC2034  # the three are read by the sourced ai_containers_project_record
+check "the project record never fails the build, its directory unmakeable" "0|" \
+  "$( project_id_key_file="$TMP/prkey/k" ai_containers_root="$TMP/prblock/root"
+      image_projects_file="$TMP/prblock/root/image-projects.conf"
+      o="$(ai_containers_project_record "$TMP/rc1" 2>&1)"; printf '%s|%s' "$?" "$o" )"
 
 # ── the warning ──────────────────────────────────────────────────────────────
 # `docker` is shadowed so no daemon is touched: the function's whole contract is

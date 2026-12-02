@@ -79,7 +79,7 @@ the ones you will run constantly.
 | --- | --- | --- | --- |
 | Hermetic suite | `bash tests/run-all.sh` | no | a few minutes |
 | Lint | `bash tests/bash-dialect-lint.sh`, `shellcheck` | no | seconds |
-| Falsify mutation tier | `bash tests/falsify/run.sh --jobs auto` | no | hours: CI's four-worker jobs spend about 380 minutes on it (2026-11-27); **two days or more on macOS**, where it runs SERIALLY (feature-gaps review GAP-32) |
+| Falsify mutation tier | `bash tests/falsify/run.sh --jobs auto` | no | hours: CI's four-worker jobs spend about 380 minutes on it (2026-11-27), and `sandbox-common.sh` about 200 more (estimated 2026-11-30); **two days or more on macOS**, where it runs SERIALLY (feature-gaps review GAP-32) |
 | Integration corpus | `bash tests/integration/run.sh` | **yes** | tens of minutes; individual cases run 80–100s |
 
 **Never chase a falsify failure with a whole-corpus run.** When the tier reports

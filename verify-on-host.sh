@@ -48,8 +48,9 @@
 #   7  lint: bash -n over every tracked script, the bash-dialect floor check, and
 #      a shellcheck run. Mirrors hermetic-checks.yml's `lint` job — same commands, same gate.
 #   6  the falsify mutation tier: the WHOLE corpus, then the survivor-ledger
-#      ratchet scored against that same fresh run, project.sh run as CI runs
-#      it (--select-oracles --stop-at-kill). Mirrors hermetic-checks.yml's
+#      ratchet scored against that same fresh run, project.sh and
+#      sandbox-common.sh run as CI runs them (--select-oracles --stop-at-kill).
+#      Mirrors hermetic-checks.yml's
 #      `falsify` job. Needs no Docker; costs hours (days on macOS, GAP-32).
 #   4  the runtime integration corpus — delegated in full to
 #      tests/integration/run.sh. No test logic lives here.
@@ -769,8 +770,10 @@ fl_timeout="${FALSIFY_TIMEOUT:-120}"
 #
 # It also moves with the corpus, so the banner says what it was measured over.
 # The corpus was 519 mutants on 2026-08-28; it is over 4,000 now, project.sh's
-# 1,175 among them, and CI's four-worker jobs spend about 380 minutes on it
-# (2026-11-27). At the August rate a Mac takes two days or more (feature-gaps
+# 1,175 among them, and CI's four-worker jobs spent about 380 minutes on it
+# (2026-11-27), before sandbox-common.sh's 838 added some 800 worker-minutes,
+# about 200 minutes on four (2026-11-30). At the August rate a Mac takes two
+# days or more (feature-gaps
 # review GAP-32: whether macOS still runs the tier before a release is open).
 if [[ "$(uname -s)" == "Darwin" ]]; then
   # THE `(jobs=X, timeout=Y)` SUBSTRING IS AN ASSERTED CONTRACT, not prose.
@@ -784,7 +787,8 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — 1 worker on macOS."
   sub "  EXPECT TWO DAYS OR MORE: a Mac ran about nine times slower than CI per"
   sub "  mutant (2026-08-28), and CI's four-worker jobs spend about 380 minutes on"
-  sub "  the corpus (2026-11-27; feature-gaps review GAP-32). It is not hung. This"
+  sub "  the corpus (2026-11-27; feature-gaps review GAP-32), sandbox-common.sh about"
+  sub "  200 more (estimated 2026-11-30). It is not hung. This"
   sub "  tier forks constantly and macOS is slow at it. More workers barely help and"
   sub "  cost measurement: --jobs 6 ran the same corpus 1.21x faster and turned two"
   sub "  KILLED mutants UNPROVEN (2026-08-29, recorded beside fr_fork_cost_cap)."
@@ -792,53 +796,66 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   sub "  what load eats first."
 else
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — hours, not minutes:"
-  sub "  CI's four-worker jobs spend about 380 minutes on it (2026-11-27)."
+  sub "  CI's four-worker jobs spent about 380 minutes on it (2026-11-27), and"
+  sub "  sandbox-common.sh adds about 200 more (2026-11-30)."
 fi
-# THE TARGET CI RUNS WITH ORACLE SELECTION, and how it runs here. CI's project-K
-# shards run FALSIFY_PROJECT_TARGET (project.sh) with --select-oracles
-# --stop-at-kill: its oracle is four test files, and without the flags every
-# mutant runs all four to the end, several times CI's cost. Every other shard
-# runs without either flag. So this phase runs the corpus without that target
-# (--exclude-target), then the target with the flags, each ratcheted on its own
-# as CI's shards are (the user's choice, 2026-11-27).
+# THE TARGETS CI RUNS WITH ORACLE SELECTION, and how they run here. CI's
+# project-K shards run FALSIFY_PROJECT_TARGET (project.sh), and its common-K
+# shards FALSIFY_COMMON_TARGET (sandbox-common.sh, GAP-2), with
+# --select-oracles --stop-at-kill: their oracles are four and 29 test files, and
+# without the flags every mutant runs all of them to the end, several times
+# CI's cost. Every other shard runs without either flag. So this phase runs the
+# corpus without those targets (--exclude-target), then each with the flags,
+# each ratcheted on its own as CI's shards are (the user's choice, 2026-11-27,
+# and for sandbox-common.sh 2026-11-30).
 #
-# The name is read from the workflow, not written here: this file is shared with
-# mgd-ai-containers, whose falsify rows may differ, and run.sh refuses a name
-# that matches no active row
+# The names are read from the workflow, not written here: this file is shared
+# with mgd-ai-containers, whose falsify rows and workflow may differ, and run.sh
+# refuses a name that matches no active row
 # (tests/falsify/run.sh: `matches no active row`). With no workflow beside
-# tests/, no such key, or a name that is no active target, the corpus runs in
-# one pass, as it did before, and a NOTE says why.
+# tests/, a key it does not set, or a name that is no active target, that
+# target runs in the corpus pass, as it did before, and a NOTE says why; two
+# keys naming one target run it once.
 # tests/test-falsify-shards.sh checks by effect that Phase 6 and CI's shards run
 # every target with the same flags.
 #
 # FALSIFY_SELECT and FALSIFY_STOP_AT_KILL are cleared for every run: run.sh reads
 # them as the two flags, so one exported (a measurement left in the shell) would
 # turn selection on for targets CI runs without it.
-fl_sel=()
+fl_sel=() fl_rows=()
 fl_wf="$REPO_ROOT/.github/workflows/hermetic-checks.yml"
 if [[ ! -f "$fl_wf" ]]; then
   sub "NOTE: no .github/workflows/hermetic-checks.yml beside tests/, so no target runs with CI's oracle selection: the corpus runs in one pass."
 else
-  # The value of the key in the falsify job only (from its `  falsify:` line to
-  # the next job's), quotes and a trailing comment taken off, as YAML reads it.
-  fl_name="$(awk -v q="'" '
-    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { injob = ($0 ~ /^  falsify:/); next }
-    /^[^ #]/ { injob = 0 }
-    injob && /^[[:space:]]+FALSIFY_PROJECT_TARGET:/ {
-      v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v)
-      if (length(v) > 1 && ((v ~ /^".*"$/) || (substr(v, 1, 1) == q && substr(v, length(v), 1) == q))) v = substr(v, 2, length(v) - 2)
-      print v; exit
-    }' "$fl_wf")"
-  # Whether it is an active target is run.sh's to say, as it says for --target:
-  # a path, or a basename (mgd-ai-containers lists its targets under base/).
-  if [[ -z "$fl_name" ]]; then
-    sub "NOTE: the falsify job sets no FALSIFY_PROJECT_TARGET, so no target runs with CI's oracle selection: the corpus runs in one pass."
-  elif ! env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --list-targets >/dev/null 2>&1; then
+  if ! env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --list-targets >/dev/null 2>&1; then
     sub "NOTE: tests/falsify/run.sh could not list the falsify targets, so no target runs with CI's oracle selection: the corpus runs in one pass."
-  elif env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --list-targets --target "$fl_name" >/dev/null 2>&1; then
-    fl_sel=("$fl_name")
   else
-    sub "NOTE: the falsify job's FALSIFY_PROJECT_TARGET is '$(printf '%s' "$fl_name" | LC_ALL=C tr -cd '[:graph:]')', which is no active falsify target here: the corpus runs in one pass."
+    for fl_key in FALSIFY_PROJECT_TARGET FALSIFY_COMMON_TARGET; do
+      # The value of the key in the falsify job only (from its `  falsify:` line
+      # to the next job's), quotes and a trailing comment taken off, as YAML
+      # reads it.
+      fl_name="$(awk -v q="'" -v key="$fl_key" '
+        /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { injob = ($0 ~ /^  falsify:/); next }
+        /^[^ #]/ { injob = 0 }
+        injob && $0 ~ ("^[[:space:]]+" key ":") {
+          v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v)
+          if (length(v) > 1 && ((v ~ /^".*"$/) || (substr(v, 1, 1) == q && substr(v, length(v), 1) == q))) v = substr(v, 2, length(v) - 2)
+          print v; exit
+        }' "$fl_wf")"
+      # Whether it is an active target is run.sh's to say, as it says for
+      # --target: a path, or a basename (mgd-ai-containers lists its targets
+      # under base/).
+      if [[ -z "$fl_name" ]]; then
+        sub "NOTE: the falsify job sets no $fl_key, so no target runs with CI's oracle selection by that key."
+      elif fl_row="$(env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --list-targets --target "$fl_name" 2>/dev/null)"; then
+        # One target by run.sh's answer, not by the name: `x.sh` and `base/x.sh`
+        # are one row in mgd-ai-containers.
+        fl_row="${fl_row//$'\n'/ }"
+        [[ " ${fl_rows[*]} " == *" $fl_row "* ]] || { fl_sel+=("$fl_name"); fl_rows+=("$fl_row"); }
+      else
+        sub "NOTE: the falsify job's $fl_key is '$(printf '%s' "$fl_name" | LC_ALL=C tr -cd '[:graph:]')', which is no active falsify target here: nothing runs with oracle selection by that key."
+      fi
+    done
   fi
 fi
 fl_excl=()
