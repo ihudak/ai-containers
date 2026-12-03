@@ -161,8 +161,8 @@ Environment variables:
   VAULT_PATH          Host personal knowledge base (Obsidian vault or any markdown KB) mounted
                       at /workspace/vault (also re-exported as VAULT_PATH=/workspace/vault);
                       when it is the working directory, VAULT_PATH points there instead.
-                      Its .obsidian is read-only unless it is the working directory, and a
-                      linked one refuses the launch. The whole vault is read-only on a Windows
+                      Its .obsidian is read-only (and a linked one refuses the launch) unless
+                      it is the working directory. The whole vault is read-only on a Windows
                       drive (WSL's /mnt/<drive>) or a share that ignores case, or when its
                       .obsidian is not a folder you can list.
                       qmd=ON in sandbox.conf enables in-container search of mounted markdown corpora;
@@ -2589,8 +2589,11 @@ _ro_fifo_search() {
   # review of 414e1fd) — not a folder of that name anywhere else, a plugin's
   # own included (automated security review of 39541d1) — and .obsidian's own
   # .git, whose files git reads the git scan judges (review of 5297f26). A link
-  # in it is not followed here: launcher_ro_overlay's link walk judges where it
-  # leads.
+  # in it is not followed: launcher_ro_overlay's link walk judges where it
+  # leads, and what a directory link leads to is not looked into (stated in
+  # bugs review LNCH-36): following links here refused launches where nothing
+  # was writable (a store's hard links) and handed the agent the search's cost
+  # (review of ca7c339).
   if (( ${#lt[@]} )); then
     left=$((_fs_deadline - SECONDS)); (( left > 0 )) || left=1; (( left <= 30 )) || left=30
     read -r -a ft <<< "$(_timeout_prefix "$left") "
@@ -8690,8 +8693,10 @@ run_container() {
           printf 'ERROR: the vault'"'"'s .obsidian (%s) is a link. Obsidian runs the plugins where it\n' "$(_term "$vault_obs")" >&2
           printf '       leads, unsandboxed, with your rights, and the launch cannot keep that from the agent\n' >&2
           printf '       (bugs review LNCH-36). Refusing the launch. Make .obsidian a folder of the vault (copy\n' >&2
-          printf '       what it leads to into it), launch with the vault as the working directory, or mount\n' >&2
-          printf '       the vault read-only through EXTRA_MOUNTS instead of VAULT_PATH.\n' >&2
+          printf '       what it leads to into it), or launch with the vault as the working directory (a host\n' >&2
+          printf '       path, or an @repo registered as a bind of it, not a volume copy), or mount the vault\n' >&2
+          printf '       read-only through EXTRA_MOUNTS instead of VAULT_PATH, keeping the vault, and where\n' >&2
+          printf '       .obsidian leads, out of every writable mount.\n' >&2
           exit 1
         elif [[ -e "$vault_obs" && ! -d "$vault_obs" ]]; then _obs_bad="notdir"
         elif [[ -d "$vault_obs" && ( ! -r "$vault_obs" || ! -x "$vault_obs" ) ]]; then _obs_bad="unlist"

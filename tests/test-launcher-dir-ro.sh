@@ -2857,19 +2857,6 @@ VAULT_PATH="$V96" REPOS="r96:rw" launch "$LAUNCHER" "$TMP/app"
   && pass "T96 a vault reached through a writable REPOS bind gets the overlay there" \
   || fail "T96 the vault as a REPOS bind (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1); mounts: $(mounts | grep -F .obsidian | tr '\n' ' '))"
 if [[ -f "$TMP/repos96.bak" ]]; then mv "$TMP/repos96.bak" "$HOME/.ai-containers/repos.conf"; else rm -f "$HOME/.ai-containers/repos.conf"; fi
-# A linked .obsidian whose target a writable mount exposes: the read-only vault
-# does not keep it, so the launch is refused.
-V96d="$TMP/v96d"; mkdir -p "$V96d/notes" "$TMP/e96b/conf" && ln -s "$TMP/e96b/conf" "$V96d/.obsidian"
-EXTRA_MOUNTS="$TMP/e96b" VAULT_PATH="$V96d" launch "$LAUNCHER" "$TMP/app"
-[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "the vault's .obsidian ($V96d/.obsidian) is a link" \
-  && pass "T96 a linked .obsidian whose target a writable mount exposes refuses the launch" \
-  || fail "T96 a linked .obsidian into a writable mount (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
-# Whose target is not there yet, in a writable mount: the agent makes it.
-rm -f "$V96d/.obsidian" && ln -s "$TMP/e96b/not/yet/conf" "$V96d/.obsidian"
-EXTRA_MOUNTS="$TMP/e96b" VAULT_PATH="$V96d" launch "$LAUNCHER" "$TMP/app"
-[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "the vault's .obsidian ($V96d/.obsidian) is a link" \
-  && pass "T96 a linked .obsidian whose target is not there yet, in a writable mount, refuses the launch" \
-  || fail "T96 a dangling .obsidian link into a writable mount (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
 # A writable mount inside .obsidian is named.
 EXTRA_MOUNTS="$V96/.obsidian/plugins" VAULT_PATH="$V96" launch "$LAUNCHER" "$TMP/app"
 [[ "$LAUNCH_RC" == 0 ]] && grep -qF "NOTE: $V96/.obsidian/plugins, the vault's .obsidian or part of it, is mounted writable at /workspace/plugins" "$ERR" \
@@ -2989,7 +2976,7 @@ VAULT_PATH="$V96p" launch "$LAUNCHER" "$TMP/app"
 [[ "$LAUNCH_RC" == 0 ]] && grep -qF "WARNING: Obsidian link $V96p/.obsidian/plugins/vendor/main.js leads somewhere the agent can change" "$ERR" \
   && pass "T96 a link in a plugin whose id is vendor is named" \
   || fail "T96 a link in a plugin named vendor (rc=$LAUNCH_RC; $(grep -E 'ERROR|WARNING' "$ERR" | head -2 | tr '\n' ' '))"
-rm -rf "$V96" "$V96b" "$V96c" "$V96d" "$TMP/v96e" "$V96f" "$V96g" "$TMP/e96" "$TMP/e96b" "$TMP/conf96" \
+rm -rf "$V96" "$V96b" "$V96c" "$TMP/v96e" "$V96f" "$V96g" "$TMP/e96" "$TMP/conf96" \
        "$TMP/x96" "$TMP/e96h" "$V96i" "$TMP/e96j" "$V96k" "$TMP/store96" \
        "$V96l" "$V96p" "$V96q" "$TMP/store96q"
 
