@@ -149,6 +149,15 @@ VAULT_PATH=/path/to/obsidian-vault \
 ./sandbox.sh restricted /path/to/repo
 ```
 
+**Its `.obsidian` folder is read-only in the container.** Obsidian runs the community plugins in `.obsidian/plugins/` that `.obsidian/community-plugins.json` lists, with your rights and outside any sandbox, and reads their settings beside them. An agent that could write there could make Obsidian run its code on your machine the next time it opens the vault. So the launcher mounts `.obsidian` again read-only, wherever a writable mount shows the vault, and makes an empty one first if the vault has none. Notes, attachments and every other folder stay writable.
+
+- **To let the agent write plugins or scripts for Obsidian**, launch with the vault as the working directory (`./sandbox.sh restricted /path/to/obsidian-vault`, or `@<repo>` for a registered repo whose folder it is). Then `.obsidian` stays writable.
+- **A `.obsidian` that is a link, not a folder, or one you cannot list** cannot be kept read-only, so the whole vault is mounted read-only, with a `WARNING:`. The launch is refused if another writable mount still shows the vault, or the folder the link leads to.
+- **Not covered:** plugins that run code written in your notes (Dataview's `dataviewjs` blocks, Templater's templates and user scripts, CustomJS), some of it when Obsidian starts; a config folder renamed in Obsidian's settings; an Obsidian vault mounted another way than `VAULT_PATH` (for example `EXTRA_MOUNTS`).
+- **`git pull` inside the container** fails part-way when it changes files under `.obsidian`: a checkout leaves `.obsidian/workspace.json` stale, a fast-forward writes the other files first. Pull on the host, and keep `.obsidian/workspace*.json` out of git (`.gitignore`), since Obsidian rewrites it all the time.
+
+**On a Windows drive the vault is read-only.** From WSL, a vault under `/mnt/<drive>` (or on an SMB share) is mounted read-only, with a `WARNING:`. There Windows reaches every name by other names too (`.GIT` for `.git`, and an 8.3 short name, such as `AI-CON~1` for `.ai-containers`), so nothing the launcher mounts over `.git` or `.obsidian` keeps them from the agent. For a vault the agent can write, keep it on WSL's own filesystem (`~/notes`). `SPECS_PATH` behaves the same.
+
 When any markdown corpus (`VAULT_PATH`, `SPECS_PATH`, `DOCS_PATH`, or `ARCHITECTURE_REPO_PATH`) is mounted, set `qmd=ON` in `sandbox.conf` and rebuild — `sandbox.sh` prints one startup warning naming the mounted corpora if qmd was not baked into the image. `qmd` is the on-device markdown search engine [@tobilu/qmd](https://github.com/tobi/qmd), installed globally via npm.
 
 ## Mounting a docs repository (read-only by default)
@@ -192,7 +201,7 @@ SPECS_PATH=/path/to/specs \
 ./sandbox.sh restricted /path/to/repo
 ```
 
-Export `SPECS_PATH` in your host shell profile to make it the default for every container, exactly as with `VAULT_PATH`. `SPECS_PATH` also accepts `@<name>` to mount a registered repo volume at `/workspace/<name>` instead of a host path — useful on macOS for a large, team-shared specs repo.
+Export `SPECS_PATH` in your host shell profile to make it the default for every container, exactly as with `VAULT_PATH`. `SPECS_PATH` also accepts `@<name>` to mount a registered repo volume at `/workspace/<name>` instead of a host path — useful on macOS for a large, team-shared specs repo. A host path on a Windows drive (WSL's `/mnt/<drive>`) is mounted read-only, as `VAULT_PATH` is; a registered repo volume (`@<name>`) stays writable.
 
 ## Host configuration mounts
 

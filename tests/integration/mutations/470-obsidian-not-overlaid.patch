@@ -1,0 +1,22 @@
+# case: 470-vault-obsidian-read-only
+# what: the vault's .obsidian is never made a candidate for the read-only
+#       overlay, so it is exactly as writable as the vault around it: every
+#       launch before LNCH-36, when an agent could add or replace a plugin
+#       Obsidian runs on the host.
+#
+#       Expected: "agent cannot write: /workspace/vault/.obsidian" and
+#       ".../.obsidian/plugins/p", the community-plugins.json rewrite and the
+#       host-file check FAIL. Both markers and the vault's own writability
+#       still PASS; a FAIL there first would mean the case measures something
+#       other than the overlay.
+diff --git a/sandbox.sh b/sandbox.sh
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -628,7 +628,6 @@
+     cand=(${found[@]+"${found[@]}"} ${unreadable[@]+"${unreadable[@]}"})
+     # The vault's .obsidian, wherever this mount exposes it (LNCH-36): overlaid
+     # as a launcher is, its kind telling it apart.
+-    if [[ -n "$obs_l" && ( "$obs_l" == "$src" || "$obs_l" == "$src"/* ) ]]; then cand+=("$obs_l"); fi
+     for k in ${cand[@]+"${!cand[@]}"}; do
+       l="${cand[k]}"
+       kind=launcher

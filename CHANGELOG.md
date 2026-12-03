@@ -72,6 +72,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`VAULT_PATH` and `SPECS_PATH` on a Windows drive are mounted read-only
+  instead of refusing the launch.** From WSL, a vault or specs repository under
+  `/mnt/<drive>` (or on an SMB share, or a share that ignores case where the
+  kernel does not) that held a `.git` refused every launch, telling you to
+  "mount it :ro", which these two variables cannot do. Windows reaches every
+  name there by other names (another case, an 8.3 short name), so nothing
+  mounted over `.git` or `.obsidian` keeps them from the agent. Such a pointer
+  is now mounted read-only, with a `WARNING:`, whatever it holds, and nothing
+  is made in it (bugs review LNCH-35). For one the agent can write, keep it on
+  WSL's own filesystem.
+- **The refusal for a mount on a Windows drive names the mount and a way out it
+  has.** It said "Keep the project on a Linux filesystem, or mount it :ro" for
+  every mount, and called a `.git` it holds in place "mounted read-only". It
+  now says how the mount was made (the working directory, `EXTRA_MOUNTS`,
+  `REPOS`, `DOCS_PATH`, …) and offers `:ro` only where that variable takes it
+  (bugs review LNCH-35).
 - **The nested `~/.cache/qmd`, `~/.cache/ms-playwright` and
   `~/.local/state/claude` mounts are gone**, replaced by the whole
   `~/.cache` volume and `~/.local/state` mount, which hold the same files at the
@@ -130,6 +146,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **An agent can no longer change the Obsidian plugins of the vault.** Obsidian
+  runs the community plugins in `<vault>/.obsidian/plugins/`, with your rights
+  and outside any sandbox, and `VAULT_PATH` mounted the vault read-write, so an
+  agent could add or replace one, or change a plugin's settings, and Obsidian
+  ran it on the host at its next load of the vault (bugs review LNCH-36). The
+  vault's `.obsidian` is now mounted again read-only wherever a writable mount
+  shows the vault, made empty first where there is none, unless the vault is
+  the working directory, which is how you let an agent write plugins on
+  purpose. A `.obsidian` that is a link, not a folder, or not listable makes the
+  vault read-only. Not covered: plugins that run code written in notes
+  (Dataview's `dataviewjs`, Templater). A `git pull` inside the container that
+  changes `.obsidian` now fails part-way: pull on the host, and keep
+  `.obsidian/workspace*.json` out of git.
 - **`tests/run-all.sh` removes its scratch directory whatever a test left in
   it.** A directory a test left that could not be written or searched, as
   `tests/test-image-retag.sh`'s own cleanup leaves one under a falsify mutant,
