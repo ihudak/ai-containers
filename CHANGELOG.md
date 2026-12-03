@@ -82,6 +82,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is now mounted read-only, with a `WARNING:`, whatever it holds, and nothing
   is made in it (bugs review LNCH-35). For one the agent can write, keep it on
   WSL's own filesystem.
+- **A vault that is the working directory is not mounted a second time.**
+  `VAULT_PATH` then points at the working directory (`/workspace/<folder>`), as
+  `SPECS_PATH` and `DOCS_PATH` already did, and `/workspace/vault` is not
+  there; before, a vault folder named `vault` launched this way was refused as
+  a name clash. A qmd collection registered at `/workspace/vault` is not found
+  in such a launch (bugs review LNCH-36).
 - **The refusal for a mount on a Windows drive names the mount and a way out it
   has.** It said "Keep the project on a Linux filesystem, or mount it :ro" for
   every mount, and called a `.git` it holds in place "mounted read-only". It

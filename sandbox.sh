@@ -159,7 +159,10 @@ Environment variables:
                       path, and a path holding one takes only :ro or :rw.
                       A name appearing in both EXTRA_MOUNTS and REPOS is an error.
   VAULT_PATH          Host personal knowledge base (Obsidian vault or any markdown KB) mounted
-                      at /workspace/vault (also re-exported as VAULT_PATH=/workspace/vault).
+                      at /workspace/vault (also re-exported as VAULT_PATH=/workspace/vault);
+                      when it is the working directory, VAULT_PATH points there instead.
+                      Its .obsidian is read-only unless it is the working directory; on a
+                      Windows drive (WSL's /mnt/<drive>) the whole vault is read-only.
                       qmd=ON in sandbox.conf enables in-container search of mounted markdown corpora;
                       its index cache (~/.cache/qmd) is group-scoped, persisting across restarts.
   SPECS_PATH          Host specs/design/plans repo mounted at /workspace/specs (also re-exported
@@ -2326,22 +2329,36 @@ launcher_ro_overlay() {
   # there yet, and so is a writable mount below where it leads. Refused, not
   # warned about: Obsidian runs what is there.
   local -a owalk=()
+  local oxt=""
   if [[ "$_obs_bad" == link && -n "$ov" ]]; then
     mapfile -d '' -t owalk < <(_link_walk "$ov/.obsidian")
     fin=""; x=""
     for f in ${owalk[@]+"${owalk[@]}"}; do [[ "$f" != =* ]] || fin="${f#=}"; done
+    # Spelled as on disk, as bsrc is: the link's text may name it in another
+    # case where case is ignored (delta review of 39541d1).
+    [[ -z "$fin" ]] || _spell_rec fin
     if _walk_exposed how q w "" ${owalk[@]+"${owalk[@]}"}; then
       case "$how" in
         change)  x="it can change $(_term "$q") (at $(_term "$w"))" ;;
         linked)  x="it can write $(_term "$q") through another name of that file, in $(_term "$w")" ;;
         repoint) x="it can repoint $(_term "$q") (at $(_term "$w")), a link on the way" ;;
         replace) x="it can replace $(_term "$q") (at $(_term "$w")) with a link; the way steps out of it (..)" ;;
+        unsearched) x="$(_term "$q") has another name, and $(_term "$w") could not be searched for it in full" ;;
         *)       x="the way was not followed to the end, so it is not known to be safe" ;;
       esac
     elif [[ -n "$fin" ]]; then
+      # Refused, where a writable mount inside a .obsidian directory only gets
+      # a NOTE: that mount names a folder of .obsidian on purpose, while one
+      # below where a link leads need not have been made as part of it.
       for i in ${bsrc[@]+"${!bsrc[@]}"}; do
         if [[ "${bsrc[i]}" == "$fin"/* ]]; then x="it can write $(_term "${bsrc[i]}") (at $(_term "${bdst[i]}")), inside it"; break; fi
       done
+    fi
+    # Where it leads, a directory the agent cannot write, still gets what a
+    # .obsidian directory gets but the overlay: its links walked, and its files
+    # checked for a second hard link (automated security review of 39541d1).
+    if [[ -z "$x" && -n "$fin" && -d "$fin" ]] && _cd_phys oxt "$fin"; then
+      _ro_links_check[$oxt]="tree"
     fi
     if [[ -n "$x" ]]; then
       printf 'ERROR: the vault'"'"'s .obsidian (%s) is a link, and the agent can change what it leads to:\n' "$(_term "$ov/.obsidian")" >&2
@@ -2354,10 +2371,10 @@ launcher_ro_overlay() {
 
   # The vault's .obsidian too (LNCH-36), with a budget of its own as this
   # launcher has: Obsidian follows a link there to whatever it names.
-  local lk
-  for x in "${scan[@]}" ${obs_l:+"$obs_l"}; do
+  local lk obw="${obs_l:-$oxt}"
+  for x in "${scan[@]}" ${obw:+"$obw"}; do
     lk=launcher
-    [[ -z "$obs_l" || "$x" != "$obs_l" ]] || lk=Obsidian
+    [[ -z "$obw" || "$x" != "$obw" ]] || lk=Obsidian
     inner=""
     for i in ${bsrc[@]+"${!bsrc[@]}"}; do
       if [[ "${bsrc[i]}" == "$x" ]]; then inner=1; break; fi
@@ -2601,10 +2618,12 @@ _ro_fifo_search() {
     esac
   done
   # The vault's .obsidian (LNCH-36): every regular file under it, since Obsidian
-  # loads plugins, their settings and its own from all over it, but for a
-  # plugin's node_modules and .git, which it never loads and which pnpm and a
-  # local clone fill with hard links (final review of 414e1fd). A link in it is
-  # not followed here: launcher_ro_overlay's link walk judges where it leads.
+  # loads plugins, their settings and its own from all over it, but for the
+  # node_modules and .git inside a plugin's own folder (plugins/<id>/…), which it
+  # never loads and which pnpm and a local clone fill with hard links (final
+  # review of 414e1fd) — not a folder of that name anywhere else, a plugin's
+  # own included (automated security review of 39541d1). A link in it is not
+  # followed here: launcher_ro_overlay's link walk judges where it leads.
   if (( ${#lt[@]} )); then
     left=$((_fs_deadline - SECONDS)); (( left > 0 )) || left=1; (( left <= 30 )) || left=30
     read -r -a ft <<< "$(_timeout_prefix "$left") "
@@ -2612,8 +2631,14 @@ _ro_fifo_search() {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
-    (cd / && "${ft[@]}" find "${lt[@]}" \( -type d \( -name node_modules -o -name .git \) \) -prune \
-        -o -type f -links +1 -print0 > "$x" 2>/dev/null) || frc=$?
+    : > "$x"
+    for e in "${lt[@]}"; do
+      # find -path takes a pattern: its metacharacters are escaped.
+      pat="${e//\\/\\\\}"; pat="${pat//\*/\\*}"; pat="${pat//\?/\\?}"; pat="${pat//\[/\\[}"
+      (cd / && "${ft[@]}" find "$e" \( -type d \( -name node_modules -o -name .git \) -path "$pat/plugins/*/*" \) -prune \
+          -o -type f -links +1 -print0 >> "$x" 2>/dev/null) || frc=$?
+      (( frc == 0 )) || break
+    done
     if (( frc == 124 || frc == 137 )); then
       rm -f "$x"
       printf 'ERROR: the vault'"'"'s .obsidian could not be checked for hard links within %s s; refusing\n' "$left" >&2

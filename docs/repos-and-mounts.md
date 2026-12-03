@@ -140,7 +140,7 @@ This means **one `REPOS="cluster:ro app:rw"` line works on both platforms** — 
 
 ## Mounting an Obsidian vault
 
-Set `VAULT_PATH` to a host directory — your **personal** knowledge base — to mount it at `/workspace/vault` (read-write). It is also re-exported as `VAULT_PATH=/workspace/vault` inside the container so agent skills/workflows that consume the variable resolve to the in-container mount point.
+Set `VAULT_PATH` to a host directory — your **personal** knowledge base — to mount it at `/workspace/vault` (read-write). It is also re-exported as `VAULT_PATH=/workspace/vault` inside the container so agent skills/workflows that consume the variable resolve to the in-container mount point. When the vault is the working directory, it is not mounted a second time: `VAULT_PATH` points at the working directory (`/workspace/<folder>`), as `SPECS_PATH` and `DOCS_PATH` do.
 
 An Obsidian vault is the typical source, but `VAULT_PATH` is useful even without Obsidian — it works as a vault for any markdown corpus. A common pattern is imported Jira documents under `$VAULT_PATH/jira-products`: Jira tickets exported as markdown together with their images, attachments, comments, and linked tickets. Several in-container workflows read this tree heavily, so pointing `VAULT_PATH` at such a directory is valuable on its own.
 

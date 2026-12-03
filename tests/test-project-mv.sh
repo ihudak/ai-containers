@@ -783,8 +783,6 @@ clash $'DOCS_PATH=@manual:ro\n' "$W/new/manual" "and DOCS_PATH (set in $W/alpha/
   "mv refuses a <new-dir> with the name of the repo an @name pointer attaches"
 clash $'SPECS_PATH=@plans\n' "$W/new/plans" "and SPECS_PATH (set in $W/alpha/.ai-containers/sandbox.local.env) would both be mounted at /workspace/plans" \
   "mv refuses a <new-dir> with the name of SPECS_PATH's @name"
-clash "VAULT_PATH=$W/new/vault"$'\n' "$W/new/vault" "/workspace/vault" \
-  "mv refuses a <new-dir> named vault that VAULT_PATH itself names: the launcher mounts it twice"
 export DOCS_PATH=/x/manual
 clash '' "$W/new/docs" "and DOCS_PATH (set in your shell) would both be mounted at /workspace/docs" \
   "mv refuses a <new-dir> named docs where the shell sets DOCS_PATH"
@@ -898,6 +896,12 @@ ok "mv into a directory that holds the old root, named through a link, warns of 
 world; A="$W/alpha"; N="$W/new/docs"; mvproj "$A" '' "DOCS_PATH=$N:ro"$'\n'
 mvrun "$A" "$N" --yes; rc=$?
 ok "mv takes a <new-dir> named docs that DOCS_PATH itself names: the launcher mounts the working directory once" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/.ai-containers/sandbox.env" ]' _ "$rc" "$N"
+# VAULT_PATH too, since the launcher points it at the working directory rather
+# than mounting it a second time (bugs review LNCH-36).
+world; A="$W/alpha"; N="$W/new/vault"; mvproj "$A" '' "VAULT_PATH=$N"$'\n'
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv takes a <new-dir> named vault that VAULT_PATH itself names: the launcher mounts the working directory once" \
   bash -c '[ "$1" = 0 ] && [ -f "$2/.ai-containers/sandbox.env" ]' _ "$rc" "$N"
 world; A="$W/docs"; mvproj "$A" '' $'DOCS_PATH=/x/manual\n'
 mvrun "$A" "$W/new/beta" --yes; rc=$?

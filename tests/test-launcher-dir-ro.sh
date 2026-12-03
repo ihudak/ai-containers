@@ -2964,8 +2964,34 @@ VAULT_PATH="$V96k" launch "$LAUNCHER" "$TMP/app"
 [[ "$LAUNCH_RC" == 0 ]] && grep -qxF "$V96k/.obsidian:/workspace/vault/.obsidian:ro" <<<"$(mounts)" \
   && pass "T96 hard links in a plugin's node_modules do not refuse the launch" \
   || fail "T96 pnpm hard links in node_modules (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+# Only a plugin's own node_modules is passed over: a plugin whose id is
+# node_modules is a plugin (automated security review of 39541d1).
+V96l="$TMP/v96l"; mkdir -p "$V96l/notes" "$V96l/.obsidian/plugins/node_modules" && : > "$V96l/notes/x.js" \
+  && ln "$V96l/notes/x.js" "$V96l/.obsidian/plugins/node_modules/main.js" || { printf 'SCAFFOLD-FAILED: T96 id\n'; exit 1; }
+VAULT_PATH="$V96l" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "$V96l/.obsidian/plugins/node_modules/main.js, in the vault's .obsidian, has more than one hard link" \
+  && pass "T96 a plugin whose id is node_modules is checked for hard links" \
+  || fail "T96 a plugin named node_modules (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+# A linked .obsidian whose way out is safe still has its files and links
+# judged where it leads: a second name in a writable mount is refused, a link
+# out into one is named.
+V96m="$TMP/v96m"; mkdir -p "$V96m/notes" "$TMP/conf96m/plugins/p" "$TMP/e96m" && : > "$TMP/e96m/x.js" \
+  && ln "$TMP/e96m/x.js" "$TMP/conf96m/plugins/p/main.js" && ln -s "$TMP/conf96m" "$V96m/.obsidian" \
+  || { printf 'SCAFFOLD-FAILED: T96 linked hard link\n'; exit 1; }
+EXTRA_MOUNTS="$TMP/e96m" VAULT_PATH="$V96m" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "$TMP/conf96m/plugins/p/main.js, in the vault's .obsidian, has more than one hard link" \
+  && pass "T96 where a linked .obsidian leads, a file with a second name in a writable mount refuses the launch" \
+  || fail "T96 a hard link where a linked .obsidian leads (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+V96n="$TMP/v96n"; mkdir -p "$V96n/notes" "$TMP/conf96n/plugins/p" "$TMP/e96n" && : > "$TMP/e96n/x.js" \
+  && ln -s "$TMP/e96n/x.js" "$TMP/conf96n/plugins/p/main.js" && ln -s "$TMP/conf96n" "$V96n/.obsidian" \
+  || { printf 'SCAFFOLD-FAILED: T96 linked symlink\n'; exit 1; }
+EXTRA_MOUNTS="$TMP/e96n" VAULT_PATH="$V96n" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF "WARNING: Obsidian link $TMP/conf96n/plugins/p/main.js leads somewhere the agent can change" "$ERR" \
+  && pass "T96 where a linked .obsidian leads, a link into a writable mount is named" \
+  || fail "T96 a link where a linked .obsidian leads (rc=$LAUNCH_RC; $(grep -E 'ERROR|WARNING' "$ERR" | head -2 | tr '\n' ' '))"
 rm -rf "$V96" "$V96b" "$V96c" "$V96d" "$TMP/v96e" "$V96f" "$V96g" "$TMP/e96" "$TMP/e96b" "$TMP/conf96" "$TMP/conf96d" \
-       "$TMP/x96" "$TMP/e96h" "$V96i" "$TMP/e96j" "$V96k" "$TMP/store96"
+       "$TMP/x96" "$TMP/e96h" "$V96i" "$TMP/e96j" "$V96k" "$TMP/store96" \
+       "$V96l" "$V96m" "$TMP/conf96m" "$TMP/e96m" "$V96n" "$TMP/conf96n" "$TMP/e96n"
 
 # ── T97: where a directory ignores case and its kernel does not, the same (LNCH-35) ─
 # A share of a host that ignores case: another spelling of a name there is a

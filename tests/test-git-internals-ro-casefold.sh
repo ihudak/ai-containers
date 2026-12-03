@@ -576,5 +576,17 @@ else
 fi
 rm -rf "$TMP/r150" "$U150"
 
+# ── LNCH-36: a linked .obsidian naming where it leads in another case ──────────
+# The vault's .obsidian links to CONF97, which here is conf97; a writable mount
+# below conf97 is found all the same, the target spelled as on disk before it is
+# compared with the mounts (delta review of 39541d1).
+v97="$TMP/v97"; mkdir -p "$v97/notes" "$TMP/conf97/plugins" && ln -s "$TMP/CONF97" "$v97/.obsidian" \
+  || { printf 'SCAFFOLD-FAILED: LNCH-36 case\n'; exit 1; }
+EXTRA_MOUNTS="$TMP/conf97/plugins" VAULT_PATH="$v97" launch ..
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -qF "ERROR: the vault's .obsidian ($v97/.obsidian) is a link" "$ERR" \
+  && pass "LNCH-36 a linked .obsidian naming its target in another case still finds the writable mount below it" \
+  || fail "LNCH-36 a linked .obsidian in another case (rc=$LAUNCH_RC; $(grep -E 'ERROR|WARNING' "$ERR" | head -2 | tr '\n' ' '))"
+rm -rf "$v97" "$TMP/conf97"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
