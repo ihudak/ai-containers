@@ -160,11 +160,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   vault's `.obsidian` is now mounted again read-only wherever a writable mount
   shows the vault, made empty first where there is none, unless the vault is the
   working directory, which is how you let an agent write plugins on purpose. A
-  `.obsidian` that is a link, not a folder, or not listable makes the vault
-  read-only. A link inside `.obsidian` that leads somewhere the agent can write
-  is warned about, not blocked. Not covered: plugins that run code written in
-  notes (Dataview's `dataviewjs`, Templater). A `git pull` inside the container
-  that changes `.obsidian` now fails part-way: pull on the host, and keep
+  `.obsidian` that is a link refuses the launch (make it a folder of the vault);
+  one that is not a folder, or not listable, makes the vault read-only. A link
+  inside `.obsidian` that leads somewhere the agent can write is warned about,
+  not blocked. Not covered: plugins that run code written in notes (Dataview's
+  `dataviewjs`, Templater). A `git pull` inside the container that changes
+  `.obsidian` now fails part-way: pull on the host, and keep
   `.obsidian/workspace*.json` out of git.
 - **`tests/run-all.sh` removes its scratch directory whatever a test left in
   it.** A directory a test left that could not be written or searched, as
