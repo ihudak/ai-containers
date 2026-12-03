@@ -58,6 +58,8 @@ if [[ "\$1" == context ]]; then [[ -z "\${FAKE_DOCKER_ENDPOINT:-}" ]] || printf 
 if [[ "\$1 \$2" == "image inspect" && -n "\${FAKE_CHMOD:-}" ]]; then chmod 000 "\$FAKE_CHMOD"; fi
 # A link swapped for a directory at the same moment (T85).
 if [[ "\$1 \$2" == "image inspect" && -n "\${FAKE_SWAP:-}" ]]; then rm -f "\$FAKE_SWAP" && mkdir "\$FAKE_SWAP"; fi
+# <path>|<target>: <path>, a directory, becomes a link to <target> (T96).
+if [[ "\$1 \$2" == "image inspect" && -n "\${FAKE_RELINK:-}" ]]; then rm -r -- "\${FAKE_RELINK%%|*}" && ln -s "\${FAKE_RELINK#*|}" "\${FAKE_RELINK%%|*}"; fi
 if [[ "\$1" == "run" ]]; then
   shift; printf '%s\n' "\$@" > "$CAPTURE"
   # Before sandbox.sh's EXIT trap removes it, copy out the verify dir's manifest
@@ -2618,11 +2620,15 @@ EXTRA_MOUNTS="$W92/data $W92/data/notes" launch "$L92" "$TMP/app"
 [[ "$LAUNCH_RC" == 0 ]] && grep -qxF "$W92/data/notes:/workspace/notes:rw" <<<"$(mounts)" \
   && pass "T92 a writable mount inside a writable mount on a Windows filesystem is mounted, not refused" \
   || fail "T92 a nested EXTRA_MOUNTS entry inside a writable Windows mount (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -1))"
-# VAULT_PATH there is mounted read-only (T94), and not refused: no .obsidian is
-# made on a Windows filesystem, which nothing could keep read-only there.
+# VAULT_PATH's own mount there is read-only (T94), but the writable mount
+# around it reaches the vault, where the agent could make a .obsidian no bind
+# could keep read-only: refused, naming that mount and its way out (LNCH-36;
+# automated security review of 414e1fd). Nothing is made in the vault.
 EXTRA_MOUNTS="$W92/data" VAULT_PATH="$W92/data/notes" launch "$L92" "$TMP/app"
-[[ "$LAUNCH_RC" == 0 && ! -e "$W92/data/notes/.obsidian" ]] && grep -qxF "$W92/data/notes:/workspace/vault:ro" <<<"$(mounts)" \
-  && pass "T92 a vault inside a writable mount on a Windows filesystem is mounted read-only, not refused" \
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" && ! -e "$W92/data/notes/.obsidian" ]] \
+  && err_names "the vault $W92/data/notes has no .obsidian, and $W92/data, mounted writable at /workspace/data by EXTRA_MOUNTS" \
+  && grep -qF 'end its EXTRA_MOUNTS entry in :ro' "$ERR" \
+  && pass "T92 a vault with no .obsidian inside a writable mount on a Windows filesystem is refused" \
   || fail "T92 VAULT_PATH inside a writable Windows mount (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -1))"
 # The control: a launcher planted there still needs a read-only overlay below
 # the writable mount, which is refused, so _win_fs took effect.
@@ -2805,6 +2811,15 @@ VAULT_PATH="$W94/v" launch "$L94" "$W94/v"
 [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -qF "mounted writable at /workspace/v as the working directory" "$ERR" \
   && pass "T95 a vault that is the working directory on a Windows filesystem is refused as the working directory" \
   || fail "T95 the vault as working directory (rc=$LAUNCH_RC; $(grep -A7 ERROR "$ERR" | tr '\n' ' '))"
+# The mount named is the one whose view holds the bind: the working directory
+# inside a writable EXTRA_MOUNTS entry is exposed by both.
+mkdir -p "$W94/data/proj" && git -C "$W94/data/proj" init -q || { printf 'SCAFFOLD-FAILED: T95 nested\n'; exit 1; }
+EXTRA_MOUNTS="$W94/data" launch "$L94" "$W94/data/proj"
+d95="$(grep -m1 -oE '^ERROR: /workspace/[^ ]+ would be' "$ERR" | sed 's/^ERROR: //; s/ would be$//')"
+m95="$(grep -m1 -oE 'is mounted writable at /workspace/[^ ]+ ' "$ERR" | sed 's/^is mounted writable at //; s/ $//')"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" && -n "$d95" && -n "$m95" && "$d95" == "$m95"/* ]] \
+  && pass "T95 the mount named is the one whose view holds the bind ($d95 in $m95)" \
+  || fail "T95 the mount named for a bind two mounts expose (bind: $d95; mount: $m95)"
 rm -rf "$W94" "$TMP/l94"
 
 # ── T96: the vault's .obsidian is read-only unless the vault is the working directory (LNCH-36) ─
@@ -2849,9 +2864,21 @@ EXTRA_MOUNTS="$TMP/e96b" VAULT_PATH="$V96d" launch "$LAUNCHER" "$TMP/app"
 [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "the vault's .obsidian ($V96d/.obsidian) is a link" \
   && pass "T96 a linked .obsidian whose target a writable mount exposes refuses the launch" \
   || fail "T96 a linked .obsidian into a writable mount (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+# Whose target is not there yet, in a writable mount: the agent makes it.
+rm -f "$V96d/.obsidian" && ln -s "$TMP/e96b/not/yet/conf" "$V96d/.obsidian"
+EXTRA_MOUNTS="$TMP/e96b" VAULT_PATH="$V96d" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "the vault's .obsidian ($V96d/.obsidian) is a link" \
+  && pass "T96 a linked .obsidian whose target is not there yet, in a writable mount, refuses the launch" \
+  || fail "T96 a dangling .obsidian link into a writable mount (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+# Whose target holds a writable mount: its plugins folder, say.
+rm -f "$V96d/.obsidian" && mkdir -p "$TMP/conf96d/plugins" && ln -s "$TMP/conf96d" "$V96d/.obsidian"
+EXTRA_MOUNTS="$TMP/conf96d/plugins" VAULT_PATH="$V96d" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "the vault's .obsidian ($V96d/.obsidian) is a link" \
+  && pass "T96 a linked .obsidian whose target holds a writable mount refuses the launch" \
+  || fail "T96 a .obsidian link above a writable mount (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
 # A writable mount inside .obsidian is named.
 EXTRA_MOUNTS="$V96/.obsidian/plugins" VAULT_PATH="$V96" launch "$LAUNCHER" "$TMP/app"
-[[ "$LAUNCH_RC" == 0 ]] && grep -qF "NOTE: $V96/.obsidian/plugins, part of the vault's .obsidian, is mounted writable at /workspace/plugins" "$ERR" \
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF "NOTE: $V96/.obsidian/plugins, the vault's .obsidian or part of it, is mounted writable at /workspace/plugins" "$ERR" \
   && pass "T96 a writable mount inside .obsidian is named in a NOTE" \
   || fail "T96 a writable mount inside .obsidian (rc=$LAUNCH_RC; $(grep -E 'ERROR|NOTE' "$ERR" | head -2 | tr '\n' ' '))"
 # One you cannot list cannot be checked: the vault is read-only.
@@ -2895,10 +2922,50 @@ VAULT_PATH="$V96c" launch "$LAUNCHER" "$TMP/app"
   || fail "T96 a linked .obsidian (rc=$LAUNCH_RC; $(grep -E 'ERROR|WARNING' "$ERR" | head -1); mounts: $(mounts | grep -F /workspace/vault | tr '\n' ' '))"
 mkfifo "$V96/.obsidian/plugins/p/main.js" || { printf 'SCAFFOLD-FAILED: T96 fifo\n'; exit 1; }
 VAULT_PATH="$V96" launch "$LAUNCHER" "$TMP/app"
-[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] \
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "$V96/.obsidian/plugins/p/main.js is a FIFO or device inside what this launch binds read-only" \
   && pass "T96 a FIFO in .obsidian refuses the launch, as one under any read-only overlay does" \
-  || fail "T96 a FIFO in .obsidian (rc=$LAUNCH_RC)"
-rm -rf "$V96" "$V96b" "$V96c" "$V96d" "$TMP/v96e" "$V96f" "$V96g" "$TMP/e96" "$TMP/e96b" "$TMP/conf96"
+  || fail "T96 a FIFO in .obsidian (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+# The vault as the working directory: VAULT_PATH points there, with no second
+# mount, so a vault folder named "vault" is no name clash (final review of 414e1fd).
+mkdir -p "$TMP/x96/vault/notes"
+VAULT_PATH="$TMP/x96/vault" launch "$LAUNCHER" "$TMP/x96/vault"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qx "VAULT_PATH=/workspace/vault" "$CAPTURE" \
+  && [[ "$(grep -cF ':/workspace/vault:' <<<"$(mounts)")" == 1 ]] && grep -qxF "$TMP/x96/vault:/workspace/vault:rw" <<<"$(mounts)" \
+  && pass "T96 a vault folder named vault that is the working directory launches, mounted once" \
+  || fail "T96 a vault named vault as working directory (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1); mounts: $(mounts | grep -F /workspace/vault | tr '\n' ' '))"
+# A volume-backed @repo working directory is a copy: the vault itself, writable
+# through another mount, still gets the overlay there.
+V96h="$TMP/e96h/v"; mkdir -p "$V96h/notes" "$V96h/.obsidian"
+cp -p "$HOME/.ai-containers/repos.conf" "$TMP/repos96h.bak" 2>/dev/null
+printf 'r96h|path|%s|2026-12-03|2026-12-03|volume\n' "$V96h" >> "$HOME/.ai-containers/repos.conf"
+docker volume create --label ai-containers.repo=r96h --label ai-containers.type=path --label "ai-containers.source=$V96h" ai-containers-repo-r96h >/dev/null \
+  || { printf 'SCAFFOLD-FAILED: T96 volume\n'; exit 1; }
+EXTRA_MOUNTS="$TMP/e96h" VAULT_PATH="$V96h" launch "$LAUNCHER" "@r96h"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qxF "$V96h/.obsidian:/workspace/e96h/v/.obsidian:ro" <<<"$(mounts)" \
+  && pass "T96 a volume-backed @repo working directory is not the vault: the vault's .obsidian is still read-only" \
+  || fail "T96 volume-backed @repo (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1); mounts: $(mounts | grep -F .obsidian | tr '\n' ' '))"
+if [[ -f "$TMP/repos96h.bak" ]]; then mv "$TMP/repos96h.bak" "$HOME/.ai-containers/repos.conf"; else rm -f "$HOME/.ai-containers/repos.conf"; fi
+# Made a link after run_container looked: refused, not passed over.
+V96i="$TMP/v96i"; mkdir -p "$V96i/notes" "$V96i/.obsidian"
+FAKE_RELINK="$V96i/.obsidian|$V96i/notes" VAULT_PATH="$V96i" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "the vault's .obsidian ($V96i/.obsidian) is no longer a directory you can enter" \
+  && pass "T96 a .obsidian made a link while the launch looked refuses it" \
+  || fail "T96 .obsidian swapped for a link (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+# One that is no directory, the vault writable through another mount: refused.
+mkdir -p "$TMP/e96j/v/notes" && : > "$TMP/e96j/v/.obsidian"
+EXTRA_MOUNTS="$TMP/e96j" VAULT_PATH="$TMP/e96j/v" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "the vault's .obsidian ($TMP/e96j/v/.obsidian) is not a directory, and $TMP/e96j," \
+  && pass "T96 a .obsidian that is no directory, the vault writable through another mount, refuses the launch" \
+  || fail "T96 a file .obsidian with the vault writable elsewhere (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+# A plugin's node_modules, which pnpm fills with hard links, is not judged.
+V96k="$TMP/v96k"; mkdir -p "$V96k/notes" "$V96k/.obsidian/plugins/p/node_modules" "$TMP/store96" && : > "$TMP/store96/a.js" \
+  && ln "$TMP/store96/a.js" "$V96k/.obsidian/plugins/p/node_modules/a.js" || { printf 'SCAFFOLD-FAILED: T96 pnpm\n'; exit 1; }
+VAULT_PATH="$V96k" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qxF "$V96k/.obsidian:/workspace/vault/.obsidian:ro" <<<"$(mounts)" \
+  && pass "T96 hard links in a plugin's node_modules do not refuse the launch" \
+  || fail "T96 pnpm hard links in node_modules (rc=$LAUNCH_RC; $(grep -E 'ERROR' "$ERR" | head -1))"
+rm -rf "$V96" "$V96b" "$V96c" "$V96d" "$TMP/v96e" "$V96f" "$V96g" "$TMP/e96" "$TMP/e96b" "$TMP/conf96" "$TMP/conf96d" \
+       "$TMP/x96" "$TMP/e96h" "$V96i" "$TMP/e96j" "$V96k" "$TMP/store96"
 
 # ── T97: where a directory ignores case and its kernel does not, the same (LNCH-35) ─
 # A share of a host that ignores case: another spelling of a name there is a
@@ -2921,6 +2988,21 @@ m97="$(mounts)"
   && pass "T97 VAULT_PATH and SPECS_PATH where case is ignored and the kernel does not are mounted read-only" \
   || fail "T97 pointers on a case-aliasing share (rc=$LAUNCH_RC; $(grep -E 'ERROR|WARNING' "$ERR" | head -2 | tr '\n' ' '); mounts: $(grep -F -e /workspace/vault -e /workspace/specs <<<"$m97" | tr '\n' ' '))"
 rm -rf "$C97" "$TMP/l97"
+# _ci_dir_aliases judges a name that is no link: _ci_name takes no link for
+# another spelling, so a link first at the top (.claude before .git) made it
+# answer no, and GIT-41 refused instead (final review of 414e1fd).
+o97="$(
+  for fn in _ci_dir_aliases _case_flip _u8_locale; do eval "$(awk "/^$fn\\(\\) \\{/,/^}\$/" "$LAUNCHER/sandbox.sh")"; done
+  _ci_name() { printf '%s ' "$2"; [[ ! -L "$1/$2" ]]; }
+  _ci_alias_fs() { return 0; }
+  OSTYPE=linux-gnu
+  d="$TMP/d97"; mkdir -p "$d/.git" && ln -s "$d/.git" "$d/.claude" || exit 1
+  if _ci_dir_aliases "$d"; then printf 'yes'; else printf 'no'; fi
+)"
+[[ "$o97" == ".git yes" ]] \
+  && pass "T97 a link at the top is passed over when judging whether a directory ignores case" \
+  || fail "T97 _ci_dir_aliases with a link first (got: $o97)"
+rm -rf "$TMP/d97"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

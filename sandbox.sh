@@ -560,20 +560,15 @@ launcher_ro_overlay() {
   # target, refuses the launch. Made, as you, where there is none, so the agent
   # cannot plant one — only where a writable mount exposes the vault and its
   # filesystem can keep it, so never on a read-only vault on a Windows drive.
-  local obs_l="" ov="" ow="" otg=""
+  # A linked one's way out is judged below, once the overlays are decided.
+  local obs_l="" ov="" ow="" ofs=""
   if [[ -n "$_obs_vault" ]] && _cd_phys ov "$_obs_vault"; then
     for i in ${bsrc[@]+"${!bsrc[@]}"}; do
       if [[ "$ov" == "${bsrc[i]}" || "$ov" == "${bsrc[i]}"/* ]]; then ow="$i"; break; fi
     done
-    if [[ "$_obs_bad" == link && -n "$_obs_tgt" && -z "$ow" ]]; then
-      _cd_phys otg "$_obs_tgt" 2>/dev/null || otg="$_obs_tgt"
-      for i in ${bsrc[@]+"${!bsrc[@]}"}; do
-        if [[ "$otg" == "${bsrc[i]}" || "$otg" == "${bsrc[i]}"/* || "${bsrc[i]}" == "$otg"/* ]]; then ow="$i"; break; fi
-      done
-    fi
     if [[ -n "$_obs_bad" && -n "$ow" ]]; then
       case "$_obs_bad" in
-        link)   x="is a link (to $(_term "${otg:-$_obs_tgt}"))" ;;
+        link)   x="is a link" ;;
         notdir) x="is not a directory" ;;
         *)      x="cannot be listed by you" ;;
       esac
@@ -584,7 +579,19 @@ launcher_ro_overlay() {
       exit 1
     fi
     if [[ -z "$_obs_bad" && -n "$ow" ]]; then
-      if [[ ! -e "$ov/.obsidian" && ! -L "$ov/.obsidian" ]] && ! _win_fs "$ov" && ! _ci_dir_aliases "$ov"; then
+      if _win_fs "$ov"; then ofs=Linux; elif _ci_dir_aliases "$ov"; then ofs=case-sensitive; fi
+      # None, where no bind could keep one read-only (GIT-41): the agent could
+      # make one, so the writable mount that reaches the vault is refused, as
+      # one holding a .obsidian is by GIT-41's check below.
+      if [[ ! -e "$ov/.obsidian" && ! -L "$ov/.obsidian" && -n "$ofs" ]]; then
+        printf 'ERROR: the vault %s has no .obsidian, and %s, mounted writable at %s %s,\n' "$(_term "$ov")" "$(_term "${bsrc[ow]}")" "$(_term "${bdst[ow]}")" "$(_bind_who "${bdst[ow]}")" >&2
+        printf '       reaches it where no mount can keep one read-only (bugs review GIT-41): the agent\n' >&2
+        printf '       could make one, with plugins Obsidian would run on the host (bugs review LNCH-36).\n' >&2
+        printf '       Refusing the launch.\n' >&2
+        _bind_way_out "${bdst[ow]}" "$ofs"
+        exit 1
+      fi
+      if [[ ! -e "$ov/.obsidian" && ! -L "$ov/.obsidian" ]]; then
         if ! mkdir -- "$ov/.obsidian" 2>/dev/null; then
           printf 'ERROR: the vault %s has no .obsidian, and one could not be made there, so the agent,\n' "$(_term "$ov")" >&2
           printf '       which can write the vault, could make one, with plugins Obsidian would run on the\n' >&2
@@ -592,7 +599,15 @@ launcher_ro_overlay() {
           exit 1
         fi
       fi
-      if [[ -d "$ov/.obsidian" && ! -L "$ov/.obsidian" ]]; then _cd_phys obs_l "$ov/.obsidian" || obs_l=""; fi
+      # What run_container saw is checked again: a concurrent container with
+      # the vault writable could have made it a link since (final review of
+      # 414e1fd), and the vault's mode was decided by what was there then.
+      if ! [[ -d "$ov/.obsidian" && ! -L "$ov/.obsidian" ]] || ! _cd_phys obs_l "$ov/.obsidian"; then
+        printf 'ERROR: the vault'"'"'s .obsidian (%s) is no longer a directory you can enter (a link,\n' "$(_term "$ov/.obsidian")" >&2
+        printf '       say): it changed while the launch looked at it, and Obsidian runs what is there on\n' >&2
+        printf '       the host (bugs review LNCH-36). Refusing the launch.\n' >&2
+        exit 1
+      fi
     fi
   fi
 
@@ -789,9 +804,10 @@ launcher_ro_overlay() {
   done
   # And inside the vault's .obsidian (LNCH-36): a plugin's directory mounted
   # writable on its own, say.
+  x="${obs_l:-${ov:+$ov/.obsidian}}"
   for i in ${bsrc[@]+"${!bsrc[@]}"}; do
-    [[ -n "$obs_l" && "${bsrc[i]}" == "$obs_l"/* ]] || continue
-    printf 'NOTE: %s, part of the vault'"'"'s .obsidian, is mounted writable at %s;\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" >&2
+    [[ -n "$x" && ( "${bsrc[i]}" == "$x"/* || ( -z "$obs_l" && "${bsrc[i]}" == "$x" ) ) ]] || continue
+    printf 'NOTE: %s, the vault'"'"'s .obsidian or part of it, is mounted writable at %s;\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" >&2
     printf '      Obsidian runs what changes there on the host.\n' >&2
   done
 
@@ -2304,6 +2320,38 @@ launcher_ro_overlay() {
   # INTO one are. At most 200 links of this launcher, and 200 of all the
   # others between them, so nothing the agent can write makes every later
   # launch slow — it decides how many other launchers there are (T38, T46).
+  # A linked .obsidian (LNCH-36) made the vault's own mount read-only, which
+  # keeps the link; where it leads, and every link and `..` on the way, is
+  # judged as a launcher link's way out is, the final path whether or not it is
+  # there yet, and so is a writable mount below where it leads. Refused, not
+  # warned about: Obsidian runs what is there.
+  local -a owalk=()
+  if [[ "$_obs_bad" == link && -n "$ov" ]]; then
+    mapfile -d '' -t owalk < <(_link_walk "$ov/.obsidian")
+    fin=""; x=""
+    for f in ${owalk[@]+"${owalk[@]}"}; do [[ "$f" != =* ]] || fin="${f#=}"; done
+    if _walk_exposed how q w "" ${owalk[@]+"${owalk[@]}"}; then
+      case "$how" in
+        change)  x="it can change $(_term "$q") (at $(_term "$w"))" ;;
+        linked)  x="it can write $(_term "$q") through another name of that file, in $(_term "$w")" ;;
+        repoint) x="it can repoint $(_term "$q") (at $(_term "$w")), a link on the way" ;;
+        replace) x="it can replace $(_term "$q") (at $(_term "$w")) with a link; the way steps out of it (..)" ;;
+        *)       x="the way was not followed to the end, so it is not known to be safe" ;;
+      esac
+    elif [[ -n "$fin" ]]; then
+      for i in ${bsrc[@]+"${!bsrc[@]}"}; do
+        if [[ "${bsrc[i]}" == "$fin"/* ]]; then x="it can write $(_term "${bsrc[i]}") (at $(_term "${bdst[i]}")), inside it"; break; fi
+      done
+    fi
+    if [[ -n "$x" ]]; then
+      printf 'ERROR: the vault'"'"'s .obsidian (%s) is a link, and the agent can change what it leads to:\n' "$(_term "$ov/.obsidian")" >&2
+      printf '       %s. Obsidian runs what is there on the host (bugs review LNCH-36).\n' "$x" >&2
+      printf '       Refusing the launch. Make .obsidian a directory, or keep where it leads out of every\n' >&2
+      printf '       writable mount.\n' >&2
+      exit 1
+    fi
+  fi
+
   # The vault's .obsidian too (LNCH-36), with a budget of its own as this
   # launcher has: Obsidian follows a link there to whatever it names.
   local lk
@@ -2553,7 +2601,9 @@ _ro_fifo_search() {
     esac
   done
   # The vault's .obsidian (LNCH-36): every regular file under it, since Obsidian
-  # loads plugins, their settings and its own from all over it. A link in it is
+  # loads plugins, their settings and its own from all over it, but for a
+  # plugin's node_modules and .git, which it never loads and which pnpm and a
+  # local clone fill with hard links (final review of 414e1fd). A link in it is
   # not followed here: launcher_ro_overlay's link walk judges where it leads.
   if (( ${#lt[@]} )); then
     left=$((_fs_deadline - SECONDS)); (( left > 0 )) || left=1; (( left <= 30 )) || left=30
@@ -2562,7 +2612,8 @@ _ro_fifo_search() {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
-    (cd / && "${ft[@]}" find "${lt[@]}" -type f -links +1 -print0 > "$x" 2>/dev/null) || frc=$?
+    (cd / && "${ft[@]}" find "${lt[@]}" \( -type d \( -name node_modules -o -name .git \) \) -prune \
+        -o -type f -links +1 -print0 > "$x" 2>/dev/null) || frc=$?
     if (( frc == 124 || frc == 137 )); then
       rm -f "$x"
       printf 'ERROR: the vault'"'"'s .obsidian could not be checked for hard links within %s s; refusing\n' "$left" >&2
@@ -2576,10 +2627,11 @@ _ro_fifo_search() {
         if [[ "$h" == "${_fs_rw[i]}"/* && ${#_fs_rw[i]} -lt ${#mnt} ]]; then mnt="${_fs_rw[i]}"; fi
       done
       printf 'ERROR: %s, in the vault'"'"'s .obsidian, has more than one hard link; refusing the launch.\n' "$(_term "$h")" >&2
-      printf '       A read-only bind protects a path, not the file: the agent can still write it through\n' >&2
-      printf '       another name, and Obsidian runs what is there on the host (bugs review LNCH-36).\n' >&2
-      printf '       On the host,\n         find %s -xdev -samefile %s\n' "$(_q "$mnt")" "$(_q "$h")" >&2
-      printf '       lists its names. Read the file first, then copy it apart (cp, then mv over it).\n' >&2
+      printf '       A read-only bind protects a path, not the file: through another name in a writable\n' >&2
+      printf '       mount the agent could still write it, and Obsidian runs what is there on the host\n' >&2
+      printf '       (bugs review LNCH-36). On the host,\n         find %s -xdev -samefile %s\n' "$(_q "$mnt")" "$(_q "$h")" >&2
+      printf '       lists its names there (others may lie elsewhere on its filesystem). Read the file\n' >&2
+      printf '       first, then copy it apart (cp, then mv over it).\n' >&2
       exit 1
     done
     hits=()
@@ -3007,7 +3059,12 @@ _bind_way_out() {
   local bw="${_bind_what[$1]:-}" fs="a $2 filesystem" wsl=""
   [[ "$2" != Linux ]] || wsl=" (in WSL, the distro's own, such as ~/dev)"
   if [[ -n "${workdir:-}" && "$1" == "$workdir" ]]; then
-    printf '       Keep the project on %s%s.\n' "$fs" "$wsl" >&2
+    case "$bw" in
+      "repo '"*"' bind source")
+        printf '       Keep the project on %s%s, or register it again as a volume\n' "$fs" "$wsl" >&2
+        printf '       (REPO_BACKEND=volume ./repo.sh add).\n' >&2 ;;
+      *) printf '       Keep the project on %s%s.\n' "$fs" "$wsl" >&2 ;;
+    esac
     return
   fi
   case "$bw" in
@@ -4310,7 +4367,8 @@ _ci_dir_aliases() {
   [[ "$OSTYPE" == linux* ]] || return 1
   local _cda_p _cda_n _cda_f _cda_i=0
   for _cda_p in "$1"/.[!.]* "$1"/..?* "$1"/*; do
-    [[ -e "$_cda_p" || -L "$_cda_p" ]] || continue
+    # A link is passed over: _ci_name takes no link for another spelling.
+    [[ -e "$_cda_p" && ! -L "$_cda_p" ]] || continue
     (( ++_cda_i <= 20 )) || break
     _cda_n="${_cda_p##*/}"
     _case_flip _cda_f "$_cda_n"
@@ -8024,9 +8082,9 @@ _git_uid="" _git_gid=""    # the agent's identity at the launch, for the rescan 
 # The vault's .obsidian (bugs review LNCH-36), for launcher_ro_overlay, set by
 # run_container's VAULT_PATH block: the vault, when its .obsidian is to be kept
 # read-only in every writable mount that exposes it (_obs_vault); and when it
-# cannot be (_obs_bad: link, notdir or unlist), why, with a link's target
-# (_obs_tgt), so that a writable mount still exposing either refuses the launch.
-_obs_vault="" _obs_bad="" _obs_tgt=""
+# cannot be (_obs_bad: link, notdir or unlist), why, so that a writable mount
+# still exposing it, or a link's way out the agent can change, refuses the launch.
+_obs_vault="" _obs_bad=""
 # Directories in a writable mount a .git file or commondir names that were no git
 # directory, or not there, at launch: _git_after_session looks at each again
 # (GIT-63, GIT-65). Each is named by a .git file or a git directory the launch
@@ -8617,13 +8675,17 @@ run_container() {
     _host_way_add VAULT_PATH "${VAULT_PATH/#\~/$HOME}" "$vault_real"
     if [[ -d "$vault_real" ]]; then
       local vault_at vault_wd="" vault_mode=rw vault_why="" vault_obs="$vault_real/.obsidian"
-      # The vault IS the working directory (a host path, or an @repo whose bind
-      # source it is): the user's way to let the agent write Obsidian's plugins
-      # and scripts. Its .obsidian stays writable, and GIT-41 judges it as the
-      # working directory.
+      # The vault IS the working directory: a host path, or an @repo bound from
+      # it (a volume-backed one is a copy; the vault itself may still be mounted
+      # writable elsewhere). The user's way to let the agent write Obsidian's
+      # plugins and scripts: its .obsidian stays writable, VAULT_PATH points at
+      # the working directory, as SPECS_PATH and DOCS_PATH do (mounted a second
+      # time at /workspace/vault, a vault folder named "vault" was refused as a
+      # name clash), and GIT-41 judges it as the working directory.
       if [[ -n "$primary_path" && "$primary_path" -ef "$vault_real" ]] \
          || [[ -n "$primary_repo" && -n "${repo_source_real[$primary_repo]:-}" \
-               && "${repo_source_real[$primary_repo]}" -ef "$vault_real" ]]; then
+               && "${repo_source_real[$primary_repo]}" -ef "$vault_real" \
+               && "$(repo_record_backend "$(repo_registry_lookup "$primary_repo")")" == bind ]]; then
         vault_wd=1
       fi
       # Otherwise its .obsidian is kept read-only in every writable mount that
@@ -8633,12 +8695,15 @@ run_container() {
       # writable mount still exposing it refuses the launch (launcher_ro_overlay).
       if [[ -z "$vault_wd" ]]; then
         _obs_vault="$vault_real"
-        if [[ -L "$vault_obs" ]]; then _obs_bad="link"; _obs_tgt="$(resolve_path "$vault_obs")"
+        if [[ -L "$vault_obs" ]]; then _obs_bad="link"
         elif [[ -e "$vault_obs" && ! -d "$vault_obs" ]]; then _obs_bad="notdir"
         elif [[ -d "$vault_obs" && ( ! -r "$vault_obs" || ! -x "$vault_obs" ) ]]; then _obs_bad="unlist"
         fi
       fi
-      if vault_at="$(pointer_already_mounted_as "$vault_real")"; then
+      if [[ -n "$vault_wd" ]]; then
+        vault_env_args+=(-e "VAULT_PATH=$workdir")
+        qmd_corpora+=("VAULT_PATH")
+      elif vault_at="$(pointer_already_mounted_as "$vault_real")"; then
         vault_env_args+=(-e "VAULT_PATH=/workspace/$vault_at")
         qmd_corpora+=("VAULT_PATH")
       elif [[ -n "${repos_used[vault]:-}" ]]; then
@@ -8648,12 +8713,9 @@ run_container() {
       else
         # Read-only where nothing in it can be protected (LNCH-35), or where its
         # .obsidian cannot be. Decided here, before launcher_ro_overlay makes
-        # anything in a repository it protects. Not for the working directory,
-        # which the launch judges as such.
-        if [[ -z "$vault_wd" ]]; then
-          vault_why="$(_pointer_ro_why "$vault_real")"
-          [[ -n "$vault_why" ]] || vault_why="$_obs_bad"
-        fi
+        # anything in a repository it protects.
+        vault_why="$(_pointer_ro_why "$vault_real")"
+        [[ -n "$vault_why" ]] || vault_why="$_obs_bad"
         if [[ -n "$vault_why" ]]; then
           vault_mode=ro
           _pointer_ro_warn VAULT_PATH "$vault_real" /workspace/vault "$vault_why"
