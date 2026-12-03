@@ -403,6 +403,22 @@ jobs:
             --run-output "$RUNNER_TEMP/falsify-run.txt" \
             --ledger tests/falsify/survivors.txt --strict
 
+      # When the job fails, its run's records are kept: every mutant's line,
+      # verdict, signal and tests, and the line that killed it. The log shows
+      # only TARGET and TOTAL, and a kill that failed once here and never on a
+      # developer's host could not be named without them (bugs review TST-53).
+      # And when it is cancelled, as a shard stopped at its 90-minute limit is:
+      # run.sh writes each mutant's records as it finishes, so those are kept.
+      # The attempt is in the name, so a re-run keeps its own.
+      - name: Keep the run's records
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: falsify-run-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/falsify-run.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   lint:
     name: Shell lint
     runs-on: ubuntu-24.04
