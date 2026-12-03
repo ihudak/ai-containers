@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-52, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-53, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -83,6 +83,7 @@
 | TST-50 | CONFIRMED | `tests/test-image-retag.sh`, run on its own under one mutant, leaves its temporary directory behind (found 2026-12-02, fixing TST-45) |
 | TST-51 | CONFIRMED | Six test files fail under a `TMPDIR` spelled with `.`, `..` or a doubled `/` (found 2026-12-02, reviewing TST-49's fix) |
 | TST-52 | CONFIRMED | `tests/integration/docker-shim.sh` execs itself without end when `IT_REAL_DOCKER` names it by another spelling (found 2026-12-02, with TST-51) |
+| TST-53 | PLAUSIBLE | A `return 1` mutant of `sandbox-common.sh` survived once on CI's `common-7`, its kill not reproduced on a developer's host (found 2026-12-03: main's CI on `6062d20` went red) |
 
 ---
 
@@ -1060,3 +1061,13 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** the guard against the shim being given itself as the real docker compared `IT_REAL_DOCKER`'s directory, as text, with the shim's own as `cd … && pwd` spells it, which resolves `.`, `..` and a doubled `/`. Named any other way, the shim exec'd itself over and over in one process, never returning: with `.`, `..` or a doubled `/` inside its directory (`bin/./docker`, `x//bin/docker`, or under a `TMPDIR` spelled so; caught were `bin//docker`, whose `/` `dirname` drops, and a path opening with exactly two slashes, which bash's `pwd` keeps), or by a name other than `docker` (a link to it under another name, or its own file name, `tests/integration/docker-shim.sh`). Through a link to its directory it stopped after one exec, where `$0` took the link's spelling (measured with the old shim: rc 127 there, 124 at a 5 s bound for the others). `tests/integration/lib.sh` sets `IT_REAL_DOCKER` from `command -v docker` before the shim is on `PATH`, so only a value a developer exports reaches it.
 - **Repro:** `TMPDIR=<abs>/./x bash tests/test-integration-shim.sh` at `0daa1f7`: `FAIL: refuses when IT_REAL_DOCKER points back at the shim — the shim did not terminate within 10s`.
 - **Expected:** the shim refuses itself as the real docker, however it is named.
+
+### TST-53: a `return 1` mutant of `sandbox-common.sh` survived once on CI's `common-7`, its kill not reproduced on a developer's host
+- **Status: OPEN** (2026-12-03, Linux agent). Which line is not known. The falsify jobs now keep their run's records when they fail, or are cancelled at their time limit (the user's choice), so the next occurrence names it: `.github/workflows/hermetic-checks.yml`'s step "Keep the run's records" uploads `falsify-run.txt`, every `MUTANT|` record with its line, verdict and tests, and the `NOTE|failline` naming what killed each, as the artifact `falsify-run-<shard>-<run>-<attempt>`, kept 14 days.
+- **Severity:** LOW (test only; it failed main's CI once)
+- **Confidence:** PLAUSIBLE: a kill that does not always happen. Confirmed by the records of a run that shows it.
+- **Location:** one of the 27 bare `return 1` lines of `sandbox-common.sh`, which share the identity `sandbox-common.sh:return-flip:e0e1f9fabfc9d4800c877a703b823ac0578ff8db` (the SHA-1 of `return 1`)
+- **Introduced:** unknown
+- **What happens:** on main's CI for `6062d20` (#415's merge, Tests run 47046606106, attempt 1), `common-7` scored 93 mutants, 90 killed and 3 survived, and `tests/falsify/check-ledger.sh --strict` failed: `sandbox-common.sh:return-flip:e0e1f9fa… SURVIVED (1 distinct mutant(s)) but has no entry`. #415's own CI killed it on the same tree, and so did the job's re-run (attempt 2). A survivor there means the whole oracle set, 29 tests, passed with that line made `return 0`. The job kept no per-mutant record (its log shows only `TARGET|` and `TOTAL|`), so the line cannot be named from that run.
+- **Not reproduced:** on the Linux agent's host at `6062d20`, `tests/falsify/run.sh --target sandbox-common.sh --operators return-flip --select-oracles --stop-at-kill --jobs auto --timeout 120` killed all 27, each by an assertion that reads as deterministic (`NOTE|failline`: `tests/test-image-retag.sh` for seven of them, `tests/test-rvm-volume.sh`, `tests/test-cache-volume.sh` and `tests/test-vartmp-volume.sh` for nine, and others). Each mutant's selected tests run 8 times under `en_US.UTF-8`, four at a time, and 4 times under `C.UTF-8` with SIGPIPE ignored (as on GitHub's runners), eight at a time on that 12-CPU host, where CI's 4-CPU runner ran four: 324 runs, every one killed. That repro ran the target's `return-flip` mutants, not CI's `--slice 7/9` with all four operators, so whatever the mutants run beside it in that slice could do was not exercised.
+- **Expected:** every mutant of that identity killed on every run, or the line found and its kill made certain.
