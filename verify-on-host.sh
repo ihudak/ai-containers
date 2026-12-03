@@ -564,10 +564,12 @@ fi
 # first time it did. Do not restore the "inert" claim; it describes a mechanism
 # that no longer exists.
 #
-# tests/test-symlinked-tmp-guard.sh is what keeps this honest: it demonstrates
-# that a path-naive comparison fails under the symlinked arm and PASSES under an
-# ordinary one, so pointing TMPDIR at a plain directory by accident would be
-# caught rather than silently reducing this to a second ordinary run.
+# tests/test-symlinked-tmp-guard.sh demonstrates the mechanism: a path-naive
+# comparison fails under a symlinked TMPDIR and PASSES under an ordinary one. It
+# does not read this run's TMPDIR, though, and neither does anything else but
+# the layer-checks row, which checks only its `/./` (see below): pointing it at a
+# plain directory by accident would go unnoticed here. CI's job asserts its own
+# arm is a link before it runs.
 # Gated on the ORDINARY run having passed. The two runs exercise the same suite
 # in two environments, so a suite that is already broken fails both and reports
 # the same problem twice — and the verdict counts failures, not distinct phases,
@@ -582,7 +584,11 @@ if [[ -n "$sl_tmp" && -d "$sl_tmp" ]]; then
   mkdir -p "$sl_tmp/real"
   ln -s "$sl_tmp/real" "$sl_tmp/symlinked-tmp"
   sub "running the suite with TMPDIR pointed at a symlink (the macOS shape)"
-  TMPDIR="$sl_tmp/symlinked-tmp" "$TESTS_DIR/run-all.sh" 2>&1 | sed "s/^/$LOG_PREFIX   /"
+  # Spelled with a `/./` before the link, as CI's job is: a test that builds an
+  # expected path from TMPDIR as spelled, where the code prints it as
+  # `cd … && pwd` spells it, fails here too (bugs review TST-51). The row
+  # `symlinked-tmp-suite` in tests/layer-checks.conf keeps it spelled so.
+  TMPDIR="$sl_tmp/./symlinked-tmp" "$TESTS_DIR/run-all.sh" 2>&1 | sed "s/^/$LOG_PREFIX   /"
   sl_rc="${PIPESTATUS[0]:-1}"
   sub "symlinked-TMPDIR suite exit: $sl_rc"
   [[ "$sl_rc" -eq 0 ]] || phase_fail 5 "hermetic suite under a symlinked TMPDIR exited $sl_rc"

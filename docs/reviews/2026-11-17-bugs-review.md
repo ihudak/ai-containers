@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-50, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-52, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -81,6 +81,8 @@
 | TST-48 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check passes a sourced-guard of a bare `return 0`, and never reports one that recurses (found 2026-12-02, reviewing TST-47's fix) |
 | TST-49 | CONFIRMED | `tests/falsify/run.sh` cannot remove a directory an oracle left unwritable: it stays in `TMPDIR`, and a worker's tree cannot be seeded again (found 2026-12-02, fixing TST-45) |
 | TST-50 | CONFIRMED | `tests/test-image-retag.sh`, run on its own under one mutant, leaves its temporary directory behind (found 2026-12-02, fixing TST-45) |
+| TST-51 | CONFIRMED | Six test files fail under a `TMPDIR` spelled with `.`, `..` or a doubled `/` (found 2026-12-02, reviewing TST-49's fix) |
+| TST-52 | CONFIRMED | `tests/integration/docker-shim.sh` execs itself without end when `IT_REAL_DOCKER` names it by another spelling (found 2026-12-02, with TST-51) |
 
 ---
 
@@ -1038,3 +1040,23 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** the `||` mutant of `_ac_project_key`'s existence test makes the key's temporary files inside the directory the test puts at the key's name. The loop then ran `chmod 644` on that directory, which took its search bit, so its `rm -rf` and then the EXIT trap's could not empty it, and the saved key was moved into it. Under `tests/run-all.sh` the run's trap removes it since TST-45; run on its own, the test left it.
 - **Repro:** apply that mutant (`&&` to `||` in `_ac_project_key`'s first test) and run `TMPDIR=<an empty directory> bash tests/test-image-retag.sh` as a non-root user: the directory then holds `tmp.*/home/.ai-containers/project-id.key/` with two `.project-id.key.*` files.
 - **Expected:** the test removes everything it made, whatever a mutant does to it.
+
+### TST-51: six test files fail under a `TMPDIR` spelled with `.`, `..` or a doubled `/`
+- **Status: FIXED** (2026-12-03, Linux agent). Each spells its temporary directory once as `cd … && pwd` spells it, failing as a scaffold fault if it cannot (`_tmp_spelled`): `tests/lib-project-tool.sh` (for `tests/test-project-{tool,rm,mv,gc}.sh`), `tests/test-parsers.sh`, `tests/test-verify-exit-code.sh` and `tests/test-extract-discovery.sh`. Links are kept, so under a symlinked `TMPDIR` these files still meet a link. And so it does not come back: CI's `suite-symlinked-tmp` job and `verify-on-host.sh` Phase 5's copy of it spell their `TMPDIR` `<root>/./symlinked-tmp` (the `/./` before the link, so the arm still names the link), the job asserting it before it runs, the `symlinked-tmp-suite` row of `tests/layer-checks.conf` wanting it of Phase 5, and `tests/test-symlinked-tmp-guard.sh` showing that `mktemp` keeps the `/./` (the user's choice to add the guard).
+- **Severity:** LOW (test only)
+- **Confidence:** CONFIRMED
+- **Location:** each file's `mktemp -d` of its temporary directory
+- **Introduced:** with each file
+- **What happens:** the scripts under test name paths as `cd … && pwd` spells them (`project.sh` its registry through `_here`, `resolve_path`, `verify-on-host.sh`'s binds, `extract-discovery.sh`'s capture path), which resolves `.`, `..` and a doubled `/` as text, while each test builds the paths it expects from its `mktemp -d` path as spelled. Under such a `TMPDIR` the two differ only in spelling, and 80 checks fail, counted by each file run on its own (`tests/run-all.sh` shows at most 20 a file): `tests/test-project-tool.sh` 5, `tests/test-project-mv.sh` 51, `tests/test-project-gc.sh` 2, `tests/test-parsers.sh` 4, `tests/test-extract-discovery.sh` 11, `tests/test-verify-exit-code.sh` 7. None is a product defect: `project.sh mv`, for one, exits 0 and rewrites the registry line in place, naming the new path as `cd` spells it, which is what `$PWD` is after a user changes there; `verify-on-host.sh` refuses, by name, a `.git` pointer holding `/./`, which only the test's hand-written fixture had (git writes them resolved). A trailing `/` does not trigger it (`mktemp` drops it).
+- **Repro:** `TMPDIR=<abs>/./x bash tests/run-all.sh` at `0daa1f7`: 7 of 134 files fail, these six and TST-52's. With the fix, the whole suite passes under `<root>/./symlinked-tmp`, `symlinked-tmp` a link.
+- **Expected:** the suite passes whatever a `TMPDIR` that names a usable directory looks like.
+
+### TST-52: `tests/integration/docker-shim.sh` execs itself without end when `IT_REAL_DOCKER` names it by another spelling
+- **Status: FIXED** (2026-12-03, Linux agent). The shim refuses `IT_REAL_DOCKER` when it is the same file as the shim (`[[ "$real" -ef "$0" ]]`), however it is reached, links followed; exit 127 and the message are as before. `tests/test-integration-shim.sh` checks it with the shim named `bin/./docker`: rc 124 at its 10 s bound before the fix, 127 after.
+- **Severity:** LOW (integration harness)
+- **Confidence:** CONFIRMED
+- **Location:** tests/integration/docker-shim.sh: `[[ "$real" -ef "$0" ]]`
+- **Introduced:** before the window (2026-08-09, `3bf3aae`)
+- **What happens:** the guard against the shim being given itself as the real docker compared `IT_REAL_DOCKER`'s directory, as text, with the shim's own as `cd … && pwd` spells it, which resolves `.`, `..` and a doubled `/`. Named any other way, the shim exec'd itself over and over in one process, never returning: with `.`, `..` or a doubled `/` inside its directory (`bin/./docker`, `x//bin/docker`, or under a `TMPDIR` spelled so; caught were `bin//docker`, whose `/` `dirname` drops, and a path opening with exactly two slashes, which bash's `pwd` keeps), or by a name other than `docker` (a link to it under another name, or its own file name, `tests/integration/docker-shim.sh`). Through a link to its directory it stopped after one exec, where `$0` took the link's spelling (measured with the old shim: rc 127 there, 124 at a 5 s bound for the others). `tests/integration/lib.sh` sets `IT_REAL_DOCKER` from `command -v docker` before the shim is on `PATH`, so only a value a developer exports reaches it.
+- **Repro:** `TMPDIR=<abs>/./x bash tests/test-integration-shim.sh` at `0daa1f7`: `FAIL: refuses when IT_REAL_DOCKER points back at the shim — the shim did not terminate within 10s`.
+- **Expected:** the shim refuses itself as the real docker, however it is named.

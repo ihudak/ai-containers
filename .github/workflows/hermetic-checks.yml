@@ -104,10 +104,18 @@ jobs:
   # lacks) is invisible here and shows up only in verify-on-host.sh on a real
   # host — which is exactly where it was found.
   #
-  # tests/test-symlinked-tmp-guard.sh keeps this job honest by demonstrating
-  # that a path-naive comparison FAILS under a symlinked TMPDIR and PASSES under
-  # an ordinary one. Without it, pointing TMPDIR at a plain directory by mistake
-  # would leave this job green while checking nothing.
+  # Its TMPDIR is also SPELLED with a `/./` before the link, which `cd`
+  # resolves: a test that builds an expected path from TMPDIR as spelled, where
+  # the code prints it as `cd … && pwd` spells it, fails here too. Six did,
+  # under a TMPDIR holding `.`, `..` or a doubled `/` (bugs review TST-51), and
+  # the integration docker shim's own guard failed there too (TST-52). The `/./`
+  # goes before the link so the arm still names the link.
+  #
+  # tests/test-symlinked-tmp-guard.sh demonstrates the mechanism: a path-naive
+  # comparison FAILS under a symlinked TMPDIR, and under one spelled with `/./`,
+  # and PASSES under an ordinary one. What keeps THIS job's TMPDIR both is the
+  # step's own asserts below: without them, a plain directory, or the `/./`
+  # dropped, would leave this job green while checking nothing.
   suite-symlinked-tmp:
     name: Shell test suite (symlinked TMPDIR)
     runs-on: ubuntu-24.04
@@ -123,14 +131,20 @@ jobs:
           root="$(mktemp -d)"
           mkdir -p "$root/real"
           ln -s "$root/real" "$root/symlinked-tmp"
-          # Asserted, not assumed: if this ever stopped being a symlink the job
-          # would go on passing while checking nothing.
-          [[ -L "$root/symlinked-tmp" ]] || { echo "::error::TMPDIR arm is not a symlink"; exit 1; }
-          resolved="$(cd "$root/symlinked-tmp" && pwd -P)"
-          [[ "$resolved" != "$root/symlinked-tmp" ]] \
+          arm="$root/./symlinked-tmp"
+          # Asserted, not assumed, and of the very TMPDIR the suite gets: if it
+          # ever stopped being a symlink, or lost its `/./`, the job would go on
+          # passing while checking nothing. Each compared with what `cd` makes
+          # of it, never with the spelling itself, which no `pwd` prints (TST-51).
+          [[ -L "$arm" ]] || { echo "::error::TMPDIR arm is not a symlink"; exit 1; }
+          spelled="$(cd "$arm" && pwd)"
+          resolved="$(cd "$arm" && pwd -P)"
+          [[ "$resolved" != "$spelled" ]] \
             || { echo "::error::TMPDIR arm resolves to itself — not a stand-in for macOS"; exit 1; }
-          echo "TMPDIR=$root/symlinked-tmp resolves to $resolved"
-          TMPDIR="$root/symlinked-tmp" ./tests/run-all.sh
+          [[ "$arm" != "$spelled" ]] \
+            || { echo "::error::TMPDIR arm is spelled as cd spells it — no check of tests that build paths from TMPDIR's spelling"; exit 1; }
+          echo "TMPDIR=$arm resolves to $resolved"
+          TMPDIR="$arm" ./tests/run-all.sh
 
   suite-floor:
     name: Shell test suite (bash floor)
