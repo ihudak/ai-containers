@@ -23,7 +23,9 @@ TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 # Guarded: p_timeout forks, and a child that inherits an unguarded trap removes
 # the fixture when it is killed (tests/test-exit-trap-ownership.sh).
 TMP_OWNER="$BASHPID"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
+# Its directories made writable first: `rm -rf` cannot empty one it may not write
+# or search, and a mutant can make this file leave one (bugs review TST-50).
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { find "$TMP" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$TMP"; }' EXIT
 export HOME="$TMP/home"; mkdir -p "$HOME"
 
 # shellcheck disable=SC1091
@@ -395,7 +397,10 @@ for k in fifo dir short upper unreadable; do
   out="$(bounded "$key" bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1; ai_containers_project_id "$2"; echo "rc=$?"
     ai_containers_owner_id; echo "owner rc=$?"' _ "$ENGINE" "$ME")"
   [[ "$out" == $'rc=1\nowner rc=1' ]] || bad+=" $k:[$out]"
-  chmod 644 "$key" 2>/dev/null; rm -rf "$key"
+  # u+rwx, not 644: a mutant that writes into the `dir` key (TST-45's `||`) left
+  # it holding a file, and 644 took the search bit it needs to be emptied
+  # (TST-50).
+  chmod u+rwx "$key" 2>/dev/null; rm -rf "$key"
 done
 mv "$TMP/key.saved" "$key"
 nolink="$(HOME="$TMP/home3" bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1; ln() { return 1; }

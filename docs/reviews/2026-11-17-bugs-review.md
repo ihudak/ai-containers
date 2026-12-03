@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-48, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-50, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -79,6 +79,8 @@
 | TST-46 | CONFIRMED | `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored (found 2026-12-02: main's CI on `5615897` went red) |
 | TST-47 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check runs the host's real `docker build` under a 20-second bound (found 2026-12-02: main's CI on `5615897` went red) |
 | TST-48 | CONFIRMED | `tests/test-provenance.sh`'s executed-build.sh check passes a sourced-guard of a bare `return 0`, and never reports one that recurses (found 2026-12-02, reviewing TST-47's fix) |
+| TST-49 | CONFIRMED | `tests/falsify/run.sh` cannot remove a directory an oracle left unwritable: it stays in `TMPDIR`, and a worker's tree cannot be seeded again (found 2026-12-02, fixing TST-45) |
+| TST-50 | CONFIRMED | `tests/test-image-retag.sh`, run on its own under one mutant, leaves its temporary directory behind (found 2026-12-02, fixing TST-45) |
 
 ---
 
@@ -980,10 +982,10 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **Confidence:** CONFIRMED
 - **Location:** tests/run-all.sh: `rm -rf "$RA_TMPROOT"`, the EXIT trap
 - **Introduced:** before the window
-- **What happens:** `tests/run-all.sh` gives each test a `TMPDIR` inside one scratch directory and removes that directory with `rm -rf` when it exits. `rm -rf` cannot empty a directory it may not write or search, so a test that leaves one, because its own cleanup failed or it was killed before that ran, leaves the whole scratch directory. In GAP-2's full falsify runs of `sandbox-common.sh`, the `||` mutant of sandbox-common.sh: `[[ ! -e "$project_id_key_file" && ! -L "$project_id_key_file" ]]` makes the key's temporary files inside the directory that `tests/test-image-retag.sh` puts at the key's name. The test's own cleanup, tests/test-image-retag.sh: `chmod 644 "$key" 2>/dev/null; rm -rf "$key"`, then takes that directory's search bit, and every such run left a scratch directory under `/tmp` holding `project-id.key` with two `.project-id.key.*` files in it.
+- **What happens:** `tests/run-all.sh` gives each test a `TMPDIR` inside one scratch directory and removes that directory with `rm -rf` when it exits. `rm -rf` cannot empty a directory it may not write or search, so a test that leaves one, because its own cleanup failed or it was killed before that ran, leaves the whole scratch directory. In GAP-2's full falsify runs of `sandbox-common.sh`, the `||` mutant of sandbox-common.sh: `[[ ! -e "$project_id_key_file" && ! -L "$project_id_key_file" ]]` makes the key's temporary files inside the directory that `tests/test-image-retag.sh` puts at the key's name. The test's own cleanup, a `chmod 644` of the key before its `rm -rf`, then takes that directory's search bit, and every such run left a scratch directory under `/tmp` holding `project-id.key` with two `.project-id.key.*` files in it.
 - **Repro:** at `5615897`, apply that mutant and run `TMPDIR=<an empty directory> tests/run-all.sh test-image-retag.sh` as a non-root user (root removes it anyway): `rm: cannot remove '…/project-id.key/.project-id.key.…': Permission denied`, and the directory still holds `run-all-tmp.*/test-image-retag.sh/…/project-id.key`. With the fix nothing is left.
 - **Expected:** the scratch directory goes whatever a test leaves in it, and nothing outside it changes.
-- **Not changed:** that `chmod 644` still leaks the directory when `tests/test-image-retag.sh` runs on its own under that mutant. `tests/falsify/run.sh` removes an oracle's scratch with a plain `rm -rf` too (tests/falsify/run.sh: `rm -rf "$otmp"`, and `fr_cleanup`), which leaves such a tree when the oracle is killed before `tests/run-all.sh`'s trap runs.
+- **Not changed:** that `chmod 644` still leaks the directory when `tests/test-image-retag.sh` runs on its own under that mutant. `tests/falsify/run.sh` removes an oracle's scratch with a plain `rm -rf` too (the oracle's `TMPDIR`, and `fr_cleanup`), which leaves such a tree when the oracle is killed before `tests/run-all.sh`'s trap runs. Both fixed since: TST-50 and TST-49.
 
 ### TST-46: `tests/test-provenance.sh`'s no-digest-tool checks fail at random where SIGPIPE is ignored
 - **Status: FIXED** (2026-12-02, Linux agent). The two checks drop bash's `printf: write error: Broken pipe` line from what they read (`no_epipe()`), and still want rc 1 with no digest and no id. The user's choice, over changing the product.
@@ -1016,3 +1018,23 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **Repro:** in build.sh, replace the guard line `(return 0 2>/dev/null) && return 0` with `return 0`, then `bash tests/test-provenance.sh`: both guard checks print `PASS:`.
 - **Expected:** the check fails for any guard that stops an executed build.sh before `docker build`, and reports within its bound.
 - **Not changed:** with the guard removed altogether, the config digest check earlier in the file recurses first (`ai_containers_config_digest()` sources build.sh, with no bound), and the test hangs there. `tests/run-all.sh` stops it only when given a clock, as the falsify tier gives one; otherwise CI's job limit does.
+
+### TST-49: `tests/falsify/run.sh` cannot remove a directory an oracle left unwritable: it stays in `TMPDIR`, and a worker's tree cannot be seeded again
+- **Status: FIXED** (2026-12-02, Linux agent). tests/falsify/run.sh: `fr_rm_tree()` makes each directory under the path that lacks `u+rwx` writable and searchable, then removes it, as `tests/run-all.sh`'s EXIT trap does since TST-45: directories only, following no link. It removes the oracle's `TMPDIR`, the run's scratch at the end (`fr_cleanup`), a worker's tree before it is seeded again (`fr_seed_slot`) and a coverage job's tree once its oracle has run (`_fr_cover_job`). `tests/test-falsify-run.sh` plants at each of the four a 0555 directory and a 000 one, each holding a file. All four checks failed before the fix and pass with it, and each one, its own removal made a plain `rm -rf` again, fails alone. The worker and coverage trees are in by the user's choice: they were found while fixing the first two.
+- **Severity:** LOW (test tooling only)
+- **Confidence:** CONFIRMED
+- **Location:** tests/falsify/run.sh: `fr_rm_tree()`, and its four callers
+- **Introduced:** before the window (2026-09-02 for the oracle's `TMPDIR`, `70a5277`)
+- **What happens:** the runner removed those four with a plain `rm -rf`, which cannot empty a directory it may not write or search. A mutant can make a test leave one (TST-45's `||` in `_ac_project_key`). `tests/run-all.sh`'s EXIT trap now opens such directories before it removes its root, but the watchdog ends an oracle with `kill -KILL`, which no trap survives, so what the oracle left was this runner's to remove, and stayed: in the oracle's `TMPDIR`, and at the end in the run's scratch, both in the developer's temp directory. In a worker's tree it is worse: the copy that seeds the tree again lands inside what is left (`cp -a` into an existing directory), the seed check rejects it, and every later mutant in that slot runs against a tree that is not the repo, which the run reports as `NOTE|reseed-failed`. A coverage job's tree left so is copied into the same way at the next pass. No run is known to have reached the worker or the coverage case.
+- **Repro:** the four checks under "WHAT AN ORACLE LEFT UNWRITABLE GOES TOO" in `tests/test-falsify-run.sh`, against the runner before the fix, as a non-root user (root removes anything): the oracle's `TMPDIR` keeps `tmp/<token>`, the run's scratch survives `fr_cleanup`, `fr_seed_slot` returns 1 with the planted directory and a nested copy of the cache in the tree, and the coverage tree is left after the job.
+- **Expected:** whatever an oracle leaves, each goes, and nothing outside it changes.
+
+### TST-50: `tests/test-image-retag.sh`, run on its own under one mutant, leaves its temporary directory behind
+- **Status: FIXED** (2026-12-02, Linux agent). The key-shape loop makes the key `u+rwx` before it removes it, so a directory a mutant wrote into can be emptied, and the test's EXIT trap makes its directories writable before it removes `$TMP`, as `tests/run-all.sh`'s does. Under the mutant, run on its own as a non-root user: before, `project-id.key/` and its two files were left in `TMPDIR`; after, nothing, with either half alone too. The mutant is still killed: 1 failure with the fix, 4 before, the three more a cascade of the key left in place.
+- **Severity:** LOW (test only)
+- **Confidence:** CONFIRMED
+- **Location:** tests/test-image-retag.sh: `chmod u+rwx "$key" 2>/dev/null; rm -rf "$key"`, and the EXIT trap
+- **Introduced:** 2026-10-30, with the key-shape checks (ENV-8's fix, `b827782`)
+- **What happens:** the `||` mutant of `_ac_project_key`'s existence test makes the key's temporary files inside the directory the test puts at the key's name. The loop then ran `chmod 644` on that directory, which took its search bit, so its `rm -rf` and then the EXIT trap's could not empty it, and the saved key was moved into it. Under `tests/run-all.sh` the run's trap removes it since TST-45; run on its own, the test left it.
+- **Repro:** apply that mutant (`&&` to `||` in `_ac_project_key`'s first test) and run `TMPDIR=<an empty directory> bash tests/test-image-retag.sh` as a non-root user: the directory then holds `tmp.*/home/.ai-containers/project-id.key/` with two `.project-id.key.*` files.
+- **Expected:** the test removes everything it made, whatever a mutant does to it.

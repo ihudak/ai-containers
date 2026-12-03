@@ -135,6 +135,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `tests/test-image-retag.sh`'s own cleanup leaves one under a falsify mutant,
   kept the run's whole scratch directory in `TMPDIR`: every full falsify run of
   `sandbox-common.sh` left one (bugs review TST-45).
+- **The falsify runner removes what an oracle left, whatever its mode.** A
+  directory an oracle left that could not be written or searched stayed in
+  `TMPDIR` when the watchdog killed the oracle; in a worker's tree it made the
+  next seed of that tree fail, and later mutants there ran against a tree that
+  is not the repo (bugs review TST-49).
 - **`group.sh rm` refuses when docker cannot say whose a volume is.** A label
   docker failed to return was read as no label, so a docker that dropped out
   between two calls had `rm` take the group's own temp volume for another's,

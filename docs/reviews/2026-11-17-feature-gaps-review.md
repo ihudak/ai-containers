@@ -207,7 +207,7 @@ Checked and found sound (no finding): the registry edits (`_prj_edit()`, `_prj_r
 
 
 ### GAP-32: `verify-on-host.sh` Phase 6 takes two days or more on macOS, which AGENTS.md says runs it before a release
-- Status: OPEN (logged 2026-11-27, Linux agent). Whether macOS still runs the tier before a release, and how, is the user's decision, left for later (their choice, 2026-11-27).
+- Status: OPEN (logged 2026-11-27, Linux agent). Whether macOS still runs the tier before a release, and how, is the user's decision, left for later (their choice, 2026-11-27). The measurements it needs from a Mac are assigned to the Mac agent as PLAT-13 in [the platform-issues doc](2026-10-26-platform-issues.md) (2026-12-02, at the user's request), whose numbers go in a dated note here.
 - **Area:** TST (`verify-on-host.sh` Phase 6)
 - **Source:** AGENTS.md: "**macOS runs the tier in `verify-on-host.sh` Phase 6**, before a release — not per change."
 - **Current state:** the corpus was 519 mutants when a Mac last ran it whole (97 minutes at one worker, 2026-08-28: about nine times CI's wall time per mutant); it is over 4,000 now, `project.sh`'s 1,175 among them, and CI's four-worker jobs spend about 380 minutes on it (2026-11-27). At that rate Phase 6 takes two days or more on a Mac, a day of it `project.sh`'s run even with CI's `--select-oracles --stop-at-kill`, which Phase 6 now passes it. `fr_fork_cost_cap` keeps macOS at one worker, for a measured reason (six workers bought 1.21x and turned two kills UNPROVEN). `project.sh`'s oracles have not run on macOS since they were split (2026-11-18), and `confirm`'s test needs util-linux `script -qec`.
