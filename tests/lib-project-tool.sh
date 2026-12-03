@@ -25,6 +25,13 @@ TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 # chmod first: a mutant can leave a directory here that its owner cannot
 # enter, and a bare rm -rf then leaves the whole tree behind in TMPDIR.
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+# Spelled as `cd … && pwd` spells it (bugs review TST-51): the scripts under
+# test name paths that way, which resolves `.`, `..` and a doubled `/`, so a
+# TMPDIR holding one left every expected path spelled apart from the printed
+# one. Links are kept, so a symlinked TMPDIR is still one.
+_tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
+  || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
+TMP="$_tmp_spelled"
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 # SIGPIPE ignored, as GitHub's hosted runners start every step, and as it stays
 # in what they start: a loop that stops reading a pipe early then makes its

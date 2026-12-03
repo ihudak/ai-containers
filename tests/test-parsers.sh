@@ -30,6 +30,13 @@ check() { # check <desc> <expected> <actual>
 }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; trap 'rm -rf "$TMP"' EXIT
+# Spelled as `cd … && pwd` spells it (bugs review TST-51): the scripts under
+# test name paths that way, which resolves `.`, `..` and a doubled `/`, so a
+# TMPDIR holding one left every expected path spelled apart from the printed
+# one. Links are kept, so a symlinked TMPDIR is still one.
+_tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
+  || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
+TMP="$_tmp_spelled"
 
 # Capture the real HOME BEFORE overriding it, so the final hermeticity check
 # can run `git status` the same way the invoking user's shell would (global

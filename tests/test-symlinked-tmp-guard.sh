@@ -167,6 +167,20 @@ else
      symlinked check would be proving nothing"
 fi
 
+# ── 2b. a TMPDIR SPELLED with `/./` is detected too ─────────────────────────
+# The arm's second property (bugs review TST-51): CI's job and Phase 5 spell
+# their TMPDIR with a `/./` before the link, which `cd` resolves, so a test that
+# builds an expected path from TMPDIR as spelled fails there. That rests on
+# mktemp keeping the `/./` in what it returns, through TMPDIR or a template,
+# which is what this checks: with no symlink anywhere, the spelling alone makes
+# the naive comparison fail.
+rc="$(arm "$TMP/./plain" "$TMP/naive.sh")"
+if [[ "$rc" == "1" ]]; then
+  pass "a path-naive comparison FAILS under a TMPDIR spelled with /./, no symlink needed"
+else
+  fail "a path-naive comparison fails under a TMPDIR spelled with /./ (got rc=$rc, wanted 1) — mktemp dropped the /./, so the arm's spelling detects nothing"
+fi
+
 # ── 3. the corrected shape survives both ─────────────────────────────────────
 rc_link="$(arm "$TMP/link" "$TMP/correct.sh")"
 rc_plain="$(arm "$TMP/plain" "$TMP/correct.sh")"

@@ -45,6 +45,13 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
+# Spelled as `cd … && pwd` spells it (bugs review TST-51): the scripts under
+# test name paths that way, which resolves `.`, `..` and a doubled `/`, so a
+# TMPDIR holding one left every expected path spelled apart from the printed
+# one. Links are kept, so a symlinked TMPDIR is still one.
+_tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
+  || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
+TMP="$_tmp_spelled"
 
 [[ -f "$VERIFY" ]] || { fail "verify-on-host.sh not found at $VERIFY"; exit 1; }
 bash -n "$VERIFY" && pass "verify-on-host.sh bash -n" || fail "verify-on-host.sh bash -n"

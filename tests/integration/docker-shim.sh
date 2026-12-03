@@ -66,12 +66,17 @@ if [[ ! -x "$real" ]]; then
   printf 'docker-shim: IT_REAL_DOCKER is not executable: %s\n' "$real" >&2
   exit 127
 fi
-# Self-reference would recurse until the process table gives out. Observed, not
+# Self-reference would exec the shim over and over, never returning. Observed, not
 # theorised: neutralising this condition during mutation testing (2026-08-09)
 # hung tests/test-integration-shim.sh until it was killed — no error, no output,
 # just a runner that never returns. Hence the check, and hence it exits 127
-# rather than warning.
-if [[ "$(basename "$real")" == "docker" && "$(dirname "$real")" == "$(cd "$(dirname "$0")" && pwd)" ]]; then
+# rather than warning. By identity, not by name: the guard compared the
+# directory's name as text with `cd … && pwd`, which resolves `.`, `..` and a
+# doubled `/`, and wanted the name `docker`, so the shim named any other way
+# (`bin/./docker`, a TMPDIR spelled so, a link to it under another name, its own
+# file name) exec'd itself without end (bugs review TST-52). `-ef` is the same
+# file however it is reached, links followed, and nothing else.
+if [[ "$real" -ef "$0" ]]; then
   printf 'docker-shim: IT_REAL_DOCKER points back at the shim: %s\n' "$real" >&2
   exit 127
 fi
