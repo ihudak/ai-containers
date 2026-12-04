@@ -5964,7 +5964,8 @@ git_dirs_in() {
         if [[ "$_rqk" == want ]]; then _rqid[$_rqt]="want"
         else _rqid[$_rqt]="$(_git_ident "$_rqt")"; _rqid[$_rqt]="${_rqid[$_rqt]#* }"; fi
       fi
-      [[ "$_rqk" == want || "${_rqid[$_rqt]}" == "${_git_rec_i[_rq]#* }" ]] || continue
+      # Compared as the record compares it, the birth time in any locale's form (GIT-108).
+      [[ "$_rqk" == want ]] || _git_id_same "${_rqid[$_rqt]}" "${_git_rec_i[_rq]#* }" || continue
       [[ -z "${_rqunr[$_rqt]:-}" ]] || continue
       # As the kernel reaches it, no link on the way: its directory's own path.
       if ! { _cd_bash _rqd "${_rqt%/*}" && [[ "$_rqd/${_rqt##*/}" == "$_rqt" ]]; }; then _rqid[$_rqt]="?"; continue; fi
@@ -7184,11 +7185,14 @@ _git_runs() {
 # stat is uutils' it is in whole seconds all the same: 0.10.0 prints no
 # fraction for %.9W (measured; GNU's is there as gnustat), so one made again
 # within the second it was first made in is the same one there: a stated
-# limit (bugs review PLAT-12, the user's choice).
+# limit (bugs review PLAT-12, the user's choice). In the C locale, on stat
+# itself: GNU's writes the birth time with the locale's decimal point (`,` in
+# de_DE, `٫` in ps_AF), and a record written in one locale did not match the
+# directory read in another (bugs review GIT-108; _git_id_same reads both).
 _git_ident() {
   local i=""
-  if (( _launcher_stat_gnu )); then i="$(stat -c '%d %i %.9W' -- "$1" 2>/dev/null)" || i=""
-  else i="$(stat -f '%d %i %.9FB' -- "$1" 2>/dev/null)" || i=""; fi
+  if (( _launcher_stat_gnu )); then i="$(LC_ALL=C stat -c '%d %i %.9W' -- "$1" 2>/dev/null)" || i=""
+  else i="$(LC_ALL=C stat -f '%d %i %.9FB' -- "$1" 2>/dev/null)" || i=""; fi
   [[ -n "$i" ]] || i="?"
   if [[ -L "$1" ]]; then i+=" -> $(readlink -- "$1" 2>/dev/null)"; fi
   printf '%s' "$i"
@@ -7204,6 +7208,8 @@ _git_ident() {
 # launch. Machine-local, like image-projects.conf, and never mounted.
 _git_reported_file="${ai_containers_root}/git-reported.conf"
 declare -A _git_reported_set=()
+# Its lines by identity as _git_id_same compares them (_git_rec_index; GIT-108).
+declare -A _git_reported_sec=()
 # The files git reads by name in every git directory launcher_ro_overlay finds,
 # protected or under a read-only overlay, that _ro_fifo_search checks for a
 # second hard link (GIT-31): `file` (config, config.worktree, commondir, a .git
@@ -7274,6 +7280,54 @@ _git_rec_add() {
   [[ "$_ra_p" == /* ]] || return 0
   _git_rec_p+=("$_ra_p"); _git_rec_i+=("$_ra_i"); _git_rec_k+=("$_ra_k")
 }
+# _git_id_split <identity> <head-var> <sec-var> <frac-var>: an identity as the
+# record compares it (bugs review GIT-108): `[<device>|obs] <inode> <birth>`,
+# the birth time's whole seconds and the digits of its fraction apart (none
+# where stat wrote none), and the words before it. Any separator: GNU's stat
+# wrote the locale's (`,` in de_DE, `٫` in ps_AF) until _git_ident asked for
+# the C locale, and the lines it wrote stay in the record. rc 1 for any other
+# form (`?`, a link's `… -> target`), which is compared as it is written.
+_git_id_split() {
+  local LC_ALL=C _gis_re='^(((obs|[0-9]+) )?[0-9]+) ([0-9]+)([^0-9 ]+([0-9]+))?$'
+  local -n _gis_h=$2 _gis_s=$3 _gis_f=$4
+  [[ "$1" =~ $_gis_re ]] || return 1
+  _gis_h="${BASH_REMATCH[1]}"; _gis_s="${BASH_REMATCH[4]}"; _gis_f="${BASH_REMATCH[6]}"
+}
+# _git_id_same <identity> <identity>: rc 0 when they are one directory's: the
+# same words before the birth time, the same whole seconds, and the same
+# fraction where both have one. A stat that writes none (uutils', PLAT-12), and
+# a line one wrote, are compared in whole seconds: a record written in one
+# locale, or by one stat, held nothing for a launch in another (GIT-108).
+_git_id_same() {
+  local _gim_ha _gim_sa _gim_fa _gim_hb _gim_sb _gim_fb
+  [[ "$1" != "$2" ]] || return 0
+  _git_id_split "$1" _gim_ha _gim_sa _gim_fa && _git_id_split "$2" _gim_hb _gim_sb _gim_fb || return 1
+  [[ "$_gim_ha" == "$_gim_hb" && "$_gim_sa" == "$_gim_sb" ]] || return 1
+  [[ -z "$_gim_fa" || -z "$_gim_fb" || "$_gim_fa" == "$_gim_fb" ]]
+}
+# _git_rec_index <line>: a line of the record, kept for _git_rec_has under its
+# identity's words before the birth time, its whole seconds and the rest of the
+# line, its fraction (`-` for none) among those of such lines.
+_git_rec_index() {
+  local LC_ALL=C _gri_l="$1" _gri_i _gri_r _gri_h _gri_s _gri_f _gri_k
+  [[ "$_gri_l" == *" "*" "*" "?* ]] || return 0
+  _gri_i="${_gri_l%% *}"; _gri_r="${_gri_l#* }"
+  _gri_i+=" ${_gri_r%% *}"; _gri_r="${_gri_r#* }"
+  _gri_i+=" ${_gri_r%% *}"; _gri_r="${_gri_r#* }"
+  _git_id_split "$_gri_i" _gri_h _gri_s _gri_f || return 0
+  _gri_k="$_gri_h $_gri_s $_gri_r"
+  _git_reported_sec[$_gri_k]="${_git_reported_sec[$_gri_k]:- }${_gri_f:--} "
+}
+# _git_rec_has <identity> <kind:path>: rc 0 when the record holds that line, or
+# one whose identity is the same by _git_id_same.
+_git_rec_has() {
+  local _grh_h _grh_s _grh_f _grh_l
+  [[ -z "${_git_reported_set["$1 $2"]:-}" ]] || return 0
+  _git_id_split "$1" _grh_h _grh_s _grh_f || return 1
+  _grh_l="${_git_reported_sec["$_grh_h $_grh_s $2"]:-}"
+  [[ -n "$_grh_l" ]] || return 1
+  [[ -z "$_grh_f" || "$_grh_l" == *" - "* || "$_grh_l" == *" $_grh_f "* ]]
+}
 _git_reported_load() {
   local line
   [[ -z "$_git_reported_loaded" ]] || return 0
@@ -7281,7 +7335,7 @@ _git_reported_load() {
   [[ -f "$_git_reported_file" && ! -L "$_git_reported_file" && -r "$_git_reported_file" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -n "$line" ]] || continue
-    _git_reported_set[$line]=1; _git_rec_add "$line"
+    _git_reported_set[$line]=1; _git_rec_index "$line"; _git_rec_add "$line"
   done < "$_git_reported_file" 2>/dev/null || true
 }
 # A second argument, `hooks`, is the record of a launch that named the hooks
@@ -7299,25 +7353,28 @@ _git_reported() {    # <git dir, physical> [hooks] [identity]: rc 0 when it is i
   # byte past ASCII otherwise in another (review of the plan).
   if [[ "$p" == *$'\n'* ]]; then LC_ALL=C printf -v p '%q' "$p"; fi
   _git_reported_load
-  [[ -n "${_git_reported_set["${3:-$(_git_ident "$1")} ${2:+$2:}$p"]:-}" ]]
+  # By identity as _git_id_same compares it, so a line written in another
+  # locale, or by another stat, holds it (GIT-108).
+  _git_rec_has "${3:-$(_git_ident "$1")}" "${2:+$2:}$p"
 }
 # A third argument is the identity, where the caller has it (_git_ident forks).
 # A line that cannot be written is said by the launch, once (_git_rec_lost):
 # the record is what the next scan finds a protected directory by (GIT-105).
 _git_report_record() {   # <git dir, physical> [hooks] [identity]: add it, once, on a line of its own; quiet
-  local line last="" p="$1"
+  local id line last="" p="$1"
   # As _git_reported reads it (GIT-90).
   if [[ "$p" == *$'\n'* ]]; then LC_ALL=C printf -v p '%q' "$p"; fi
   _git_reported_load
-  line="${3:-$(_git_ident "$1")}"
+  id="${3:-$(_git_ident "$1")}"
   # The identity of a link carries its target's text, a newline in it included
   # (_git_ident), and no line here is about a link: one swapped in between the
   # scan and this point is not recorded, or its target could write a line of
   # its own into the record (noticed in the re-review of the GIT-105 fix).
-  if [[ "$line" == *$'\n'* || "$line" == *' -> '* ]]; then return 0; fi
-  line+=" ${2:+$2:}$p"
-  [[ -z "${_git_reported_set[$line]:-}" ]] || return 0
-  _git_reported_set[$line]=1; _git_rec_add "$line"
+  if [[ "$id" == *$'\n'* || "$id" == *' -> '* ]]; then return 0; fi
+  # Held already, by a line in another locale's form too: none is added (GIT-108).
+  ! _git_rec_has "$id" "${2:+$2:}$p" || return 0
+  line="$id ${2:+$2:}$p"
+  _git_reported_set[$line]=1; _git_rec_index "$line"; _git_rec_add "$line"
   if [[ -L "$_git_reported_file" ]]; then _git_rec_lost="it is a link"; return 0; fi
   if [[ -e "$_git_reported_file" && ! ( -f "$_git_reported_file" && -r "$_git_reported_file" \
         && -w "$_git_reported_file" ) ]]; then
