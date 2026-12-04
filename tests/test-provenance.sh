@@ -128,8 +128,13 @@ cp "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/"; chmod +x "$DB/sum/sha256sum
 # a printf into the pipe that comes after it fails: where SIGPIPE is ignored,
 # as on GitHub's runners, bash says so, and under load it sometimes comes after.
 no_epipe() { sed '/printf: write error: Broken pipe$/d'; }
+# The digest's input is a here-string, which bash has written before the
+# function runs, never a pipe: under pipefail a printf failing into a pipe the
+# function had stopped reading made the status 1, the status of a function that
+# returns 1, so a `return 0` there passed "with neither" whenever the printf
+# came last (CI's common-7 shard, twice; bugs review TST-53).
 # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
-digest_with() { ( PATH="$DB/$1"; o="$(printf 'x' | ai_containers_sha256)"; printf '%s rc=%s' "$o" "$?" ) 2>&1 | no_epipe; }
+digest_with() { ( PATH="$DB/$1"; o="$(ai_containers_sha256 <<<x)"; printf '%s rc=%s' "$o" "$?" ) 2>&1 | no_epipe; }
 check "with sha256sum, the digest is sha256sum's" "SUM rc=0" "$(digest_with sum)"
 check "with only shasum (stock macOS), it is shasum -a 256's" "SHA rc=0" "$(digest_with sha)"
 check "with both, sha256sum is used" "SUM rc=0" "$(digest_with both)"
