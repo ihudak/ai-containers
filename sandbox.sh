@@ -7299,8 +7299,9 @@ _git_id_split() {
 # _git_id_same <identity> <identity>: rc 0 when they are one directory's: the
 # same words before the birth time, the same whole seconds, and the same
 # fraction where both have one (_git_id_split). A stat that writes none
-# (uutils', PLAT-12), and a line one wrote, are compared in whole seconds: a record written in one
-# locale, or by one stat, held nothing for a launch in another (GIT-108).
+# (uutils', PLAT-12), and a line one wrote, are compared in whole seconds: a
+# record written in one locale, or by one stat, held nothing for a launch in
+# another (GIT-108).
 _git_id_same() {
   local _gim_ha _gim_sa _gim_fa _gim_hb _gim_sb _gim_fb
   [[ "$1" != "$2" ]] || return 0

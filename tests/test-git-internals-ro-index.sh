@@ -3546,7 +3546,7 @@ done
   declare -A _git_reported_set=() _git_reported_sec=(); _git_rec_p=(); _git_rec_i=(); _git_rec_k=()
   mkdir -p "$ai_containers_root"
   printf '%s\n' '9 5 100,000000001 /a/.git' '9 6 200 hooks:/b/.git' 'obs 7 300.000000003 obsidian-id=x:/v/.obsidian' '? /q/.git' \
-    '? /d 5 /e' '9 11 500,000000001 /x/.git' '9 11 500.000000002 /x/.git' > "$_git_reported_file"
+    '? /d 5 /e' '9 11 500,000000001 /x/.git' '9 11 500,000000002 /x/.git' > "$_git_reported_file"
   _git_reported_load; ok=1
   for t in "9 5 100.000000001|/a/.git" "9 5 100|/a/.git" "9 6 200.123456789|hooks:/b/.git" "obs 7 300|obsidian-id=x:/v/.obsidian" "?|/q/.git" \
            "9 11 500.000000001|/x/.git" "9 11 500.000000002|/x/.git"; do
@@ -3560,7 +3560,7 @@ done
   [[ -n "$ok" && "$(wc -l < "$_git_reported_file")" == 8 && "${#_git_reported_sec[@]}" == 5 ]] \
     && grep -qxF '9 10 400.000000004 /c/.git' "$_git_reported_file" \
     && _git_rec_has "9 10 400" /c/.git \
-    && [[ "${_git_rec_i[*]}" == "9 5 100,000000001 9 6 200 9 11 500,000000001 9 11 500.000000002 9 10 400.000000004" ]] ) \
+    && [[ "${_git_rec_i[*]}" == "9 5 100,000000001 9 6 200 9 11 500,000000001 9 11 500,000000002 9 10 400.000000004" ]] ) \
   && pass "G336 the record is looked up by such an identity, several lines of one directory each count, and a directory a line holds gets no second line" \
   || fail "G336 record lookups ($(tr '\n' '|' < "$TMP/rec336/git-reported.conf" 2>/dev/null))"
 rm -rf "$TMP/id336" "$TMP/rec336" "$S336"
