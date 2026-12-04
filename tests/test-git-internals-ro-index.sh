@@ -3420,29 +3420,46 @@ rm -rf "$B320"
 # comma unless stat runs in the C locale, one writes what the C locale writes,
 # one drops the fraction. Each case has a base of its own, kept to the end, so
 # that no directory can get back an inode a record already holds.
-real336="$(command -v stat)"; S336="$TMP/stat336"; mkdir -p "$S336/comma" "$S336/dot" "$S336/whole" "$S336/bsd"
-cat > "$S336/comma/stat" <<STAT336_EOF
+real336="$(command -v stat)"; S336="$TMP/stat336"
+# mkstat336 <mode>: a stat that answers the identity's own formats, GNU's and
+# BSD's (sandbox.sh: `_git_ident()`), in <mode>, and hands every other call to
+# this host's stat as it is. Where this host's stat writes no fraction (uutils')
+# one is made up, the same at every call, so that the modes differ there too.
+#   comma  a decimal-comma locale, unless stat is run in the C locale
+#   dot    the C locale
+#   whole  uutils': whole seconds
+mkstat336() {
+  mkdir -p "$S336/$1" && cat > "$S336/$1/stat" <<STAT336_EOF
 #!/usr/bin/env bash
-set -o pipefail
-if [[ "\${LC_ALL:-}" == C ]]; then exec "$real336" "\$@"; fi
-"$real336" "\$@" | LC_ALL=C sed -E 's/ ([0-9]+)\.([0-9]{9})( |\$)/ \1,\2\3/'
+case "\$1 \$2" in
+  "-c %d %i %.9W"|"-f %d %i %.9FB") ;;
+  *) exec "$real336" "\$@" ;;
+esac
+out="\$(LC_ALL=C "$real336" "\$@")" || exit
+if [[ "\$out" =~ ^[0-9]+\ [0-9]+\ [0-9]+\$ ]]; then out+=".123456789"; fi
+case $1 in
+  comma) if [[ "\${LC_ALL:-}" != C ]]; then out="\${out%.*},\${out##*.}"; fi ;;
+  whole) out="\${out%.*}" ;;
+esac
+printf '%s\n' "\$out"
 STAT336_EOF
-cat > "$S336/dot/stat" <<STAT336_EOF
-#!/usr/bin/env bash
-LC_ALL=C exec "$real336" "\$@"
+  chmod +x "$S336/$1/stat" || { printf 'SCAFFOLD-FAILED: G336 stat %s\n' "$1"; exit 1; }
+}
+mkstat336 comma; mkstat336 dot; mkstat336 whole
+# For the identity alone: what GNU's and BSD's stat answer in a decimal-comma
+# locale, unless told the C locale, whatever this host's stat is.
+mkdir -p "$S336/gnu" "$S336/bsd"
+cat > "$S336/gnu/stat" <<'STAT336_EOF'
+#!/bin/sh
+[ "$1" = -c ] && [ "$2" = '%d %i %.9W' ] && [ "$3" = -- ] || exit 1
+if [ "${LC_ALL:-}" = C ]; then echo '7 8 9.000000001'; else echo '7 8 9,000000001'; fi
 STAT336_EOF
-cat > "$S336/whole/stat" <<STAT336_EOF
-#!/usr/bin/env bash
-set -o pipefail
-LC_ALL=C "$real336" "\$@" | LC_ALL=C sed -E 's/ ([0-9]+)\.[0-9]{9}( |\$)/ \1\2/'
-STAT336_EOF
-# BSD's stat, answering in a decimal-comma locale unless told the C locale.
 cat > "$S336/bsd/stat" <<'STAT336_EOF'
 #!/bin/sh
 [ "$1" = -f ] && [ "$2" = '%d %i %.9FB' ] && [ "$3" = -- ] || exit 1
-if [ "${LC_ALL:-}" = C ]; then echo '7 8 9.000000001'; else echo '7 8 9,000000001'; fi
+if [ "${LC_ALL:-}" = C ]; then echo '7 8 9.000000002'; else echo '7 8 9,000000002'; fi
 STAT336_EOF
-chmod +x "$S336/comma/stat" "$S336/dot/stat" "$S336/whole/stat" "$S336/bsd/stat"
+chmod +x "$S336/gnu/stat" "$S336/bsd/stat"
 # mk336 <base>: G320's project, its submodule under vendor/ with a key set,
 # and one set in the project's own config too, which the scan reaches at every
 # launch: named once, it is named again where the record does not match.
@@ -3455,26 +3472,29 @@ mk336() {
 }
 n336() { mounts | grep -cF "$1/p/vendor/lib/.git/" || true; }
 again336() { grep -E 'protected for the first time|protected by an earlier launch' "$ERR" || true; }
-# l336 <base> <stat> <stat>: launch 1 with the first stat drops the gitlink;
-# launch 2 with the second must still protect the submodule, naming nothing
-# again. Sets ok336, and why336 when not.
+# l336 <base> <stat> <stat> <form>: launch 1 with the first stat drops the
+# gitlink, and records the submodule's identity in <form>, a regex; launch 2
+# with the second must still protect it, naming nothing again. Sets ok336, and
+# why336 when not.
 l336() {
-  local b="$1" first r named
+  local b="$1" first r named rid
   P336="$1/p"; export P336; mk336 "$b"
   PATH="$S336/$2:$PATH" FAKE_SESSION='git -C "$P336" update-index --force-remove vendor/lib' EXTRA_MOUNTS="$b" launch "$TMP/app"
   first="$(n336 "$b")"; r="$LAUNCH_RC"; named="$(grep -cE '/p(/vendor/lib)?/\.git is protected for the first time' "$ERR")"
+  rid="$(awk -v p="$b/p/vendor/lib/.git" 'NF == 4 && $4 == p {print $1 " " $2 " " $3; exit}' "$rec320")"
   PATH="$S336/$3:$PATH" EXTRA_MOUNTS="$b" launch "$TMP/app"
-  ok336=""; why336="rc=$r, $LAUNCH_RC; $(n336 "$b") binds, $first before; named first: $named; again: $(again336 | head -1); record: $(grep -F "$b/p/vendor/lib/.git" "$rec320" | head -2 | tr '\n' ' ')"
-  [[ "$r" == 0 && "$LAUNCH_RC" == 0 && "$named" == 2 && "$first" -ge 4 && "$(n336 "$b")" == "$first" ]] \
+  ok336=""; why336="rc=$r, $LAUNCH_RC; $(n336 "$b") binds, $first before; named first: $named; recorded as '$rid'; again: $(again336 | head -1); record: $(grep -F "$b/p/vendor/lib/.git" "$rec320" | head -2 | tr '\n' ' ')"
+  [[ "$r" == 0 && "$LAUNCH_RC" == 0 && "$named" == 2 && "$first" -ge 4 && "$(n336 "$b")" == "$first" && "$rid" =~ $4 ]] \
     && [[ -z "$("${G[@]}" -C "$b/p" ls-files -s vendor/lib)" && -z "$(again336)" ]] && ok336=1
 }
-l336 "$TMP/b336a" comma dot
-[[ -n "$ok336" ]] && pass "G336 recorded in a decimal-comma locale, a submodule dropped from the index is protected in another, and not named again" \
+dot336='^[0-9]+ [0-9]+ [0-9]+\.[0-9]{9}$'; whole336='^[0-9]+ [0-9]+ [0-9]+$'
+l336 "$TMP/b336a" comma dot "$dot336"
+[[ -n "$ok336" ]] && pass "G336 recorded from a decimal-comma locale, in the C locale's form, a submodule dropped from the index is protected in another, and not named again" \
   || fail "G336 a decimal-comma locale, then another ($why336)"
-l336 "$TMP/b336w" whole dot
+l336 "$TMP/b336w" whole dot "$whole336"
 [[ -n "$ok336" ]] && pass "G336 recorded by a stat that writes whole seconds, it is protected by one that writes the fraction" \
   || fail "G336 whole seconds, then the fraction ($why336)"
-l336 "$TMP/b336f" dot whole
+l336 "$TMP/b336f" dot whole "$dot336"
 [[ -n "$ok336" ]] && pass "G336 recorded with the fraction, it is protected by a stat that writes whole seconds" \
   || fail "G336 the fraction, then whole seconds ($why336)"
 # Lines an earlier engine wrote in de_DE and in ps_AF (U+066B, two bytes):
@@ -3499,23 +3519,25 @@ rm -rf "$TMP/b336a" "$TMP/b336w" "$TMP/b336f" "$B336o"
 load_fn _git_ident; load_fn _git_id_split; load_fn _git_id_same; load_fn _git_rec_index; load_fn _git_rec_has
 load_fn _git_reported_load; load_fn _git_report_record; load_fn _git_rec_add; load_fn _git_unq
 mkdir -p "$TMP/id336"
-_launcher_stat_gnu=1; i336="$(unset LC_ALL; PATH="$S336/comma:$PATH" _git_ident "$TMP/id336")"
+_launcher_stat_gnu=1; i336="$(unset LC_ALL; PATH="$S336/gnu:$PATH" _git_ident "$TMP/id336")"
 _launcher_stat_gnu=0; i336b="$(unset LC_ALL; PATH="$S336/bsd:$PATH" _git_ident "$TMP/id336")"
 if stat -c '%i' / >/dev/null 2>&1; then _launcher_stat_gnu=1; else _launcher_stat_gnu=0; fi
-[[ "$i336" =~ ^[0-9]+\ [0-9]+\ [0-9]+\.[0-9]{9}$ && "$i336b" == '7 8 9.000000001' ]] \
+[[ "$i336" == '7 8 9.000000001' && "$i336b" == '7 8 9.000000002' ]] \
   && pass "G336 an identity is written in the C locale, by GNU's stat and by BSD's" \
   || fail "G336 identity in a decimal-comma locale (GNU: '$i336'; BSD: '$i336b')"
 ok336=1
 for t336 in "5 100.000000001|5 100,000000001" $'5 100.000000001|5 100\xd9\xab000000001' "5 100|5 100.000000001" \
-            "5 100.000000001|5 100" "5 100|5 100" "1 5 100.5|1 5 100,5" "obs 5 100|obs 5 100.5" "5 100 -> a|5 100 -> a" "?|?"; do
+            "5 100.000000001|5 100" "5 100|5 100" "1 5 100.5|1 5 100,5" "obs 5 100|obs 5 100.5" "5 100 -> a|5 100 -> a" "?|?" \
+            "5 100.5|5 100.500000000" "5 100.000000000|5 100.7"; do
   _git_id_same "${t336%%|*}" "${t336#*|}" || { ok336=""; printf '  not the same: %s\n' "$t336"; }
 done
 for t336 in "5 100.000000001|5 100.000000002" "5 100|5 101" "5 100.5|5 101.5" "6 100.5|5 100.5" "1 5 100|2 5 100" \
             "5 100 -> a|5 100 -> b" "5 100.5 -> a|5 100,5 -> a" "5 100 -> 7|5 100 -> 7.5" "?|5 100" "5 100.5|5 100.5x" \
-            "5 1.5.5|5 1.5" "x 5 100|x 5 100.5" "1 2 5 100|1 2 5 100.5" "obs 5 100|1 5 100"; do
+            "5 1.5.5|5 1.5" "x 5 100|x 5 100.5" "1 2 5 100|1 2 5 100.5" "obs 5 100|1 5 100" "5 100.05|5 100.5" \
+            "5 100.5|5 100.50000001"; do
   ! _git_id_same "${t336%%|*}" "${t336#*|}" || { ok336=""; printf '  the same: %s\n' "$t336"; }
 done
-[[ -n "$ok336" ]] && pass "G336 two identities are one by the device and inode, the whole seconds, and the fraction where both have one" \
+[[ -n "$ok336" ]] && pass "G336 two identities are one by the device and inode, the whole seconds, and the fraction where both have one, its trailing zeros aside" \
   || fail "G336 identities compared"
 # What the record holds is found by such an identity, by the kind and path as
 # written; a line it writes is found so at once, and none is written for a
@@ -3524,20 +3546,22 @@ done
   declare -A _git_reported_set=() _git_reported_sec=(); _git_rec_p=(); _git_rec_i=(); _git_rec_k=()
   mkdir -p "$ai_containers_root"
   printf '%s\n' '9 5 100,000000001 /a/.git' '9 6 200 hooks:/b/.git' 'obs 7 300.000000003 obsidian-id=x:/v/.obsidian' '? /q/.git' \
-    '? /d 5 /e' > "$_git_reported_file"
+    '? /d 5 /e' '9 11 500,000000001 /x/.git' '9 11 500.000000002 /x/.git' > "$_git_reported_file"
   _git_reported_load; ok=1
-  for t in "9 5 100.000000001|/a/.git" "9 5 100|/a/.git" "9 6 200.123456789|hooks:/b/.git" "obs 7 300|obsidian-id=x:/v/.obsidian" "?|/q/.git"; do
+  for t in "9 5 100.000000001|/a/.git" "9 5 100|/a/.git" "9 6 200.123456789|hooks:/b/.git" "obs 7 300|obsidian-id=x:/v/.obsidian" "?|/q/.git" \
+           "9 11 500.000000001|/x/.git" "9 11 500.000000002|/x/.git"; do
     _git_rec_has "${t%%|*}" "${t#*|}" || { ok=""; printf '  not found: %s\n' "$t"; }
   done
   for t in "9 5 100.000000002|/a/.git" "8 5 100.000000001|/a/.git" "9 5 100.000000001|hooks:/a/.git" "9 6 201|hooks:/b/.git" "9 5 100.000000001|/a/.gi" \
-           "? /d 5.5|/e"; do
+           "? /d 5.5|/e" "9 11 500.000000003|/x/.git"; do
     ! _git_rec_has "${t%%|*}" "${t#*|}" || { ok=""; printf '  found: %s\n' "$t"; }
   done
   _git_report_record /a/.git "" "9 5 100.000000001"; _git_report_record /c/.git "" "9 10 400.000000004"
-  [[ -n "$ok" && "$(wc -l < "$_git_reported_file")" == 6 && "${#_git_reported_sec[@]}" == 4 ]] \
+  [[ -n "$ok" && "$(wc -l < "$_git_reported_file")" == 8 && "${#_git_reported_sec[@]}" == 5 ]] \
     && grep -qxF '9 10 400.000000004 /c/.git' "$_git_reported_file" \
-    && _git_rec_has "9 10 400" /c/.git && [[ "${_git_rec_i[*]}" == "9 5 100,000000001 9 6 200 9 10 400.000000004" ]] ) \
-  && pass "G336 the record is looked up by such an identity, and a directory a line holds gets no second line" \
+    && _git_rec_has "9 10 400" /c/.git \
+    && [[ "${_git_rec_i[*]}" == "9 5 100,000000001 9 6 200 9 11 500,000000001 9 11 500.000000002 9 10 400.000000004" ]] ) \
+  && pass "G336 the record is looked up by such an identity, several lines of one directory each count, and a directory a line holds gets no second line" \
   || fail "G336 record lookups ($(tr '\n' '|' < "$TMP/rec336/git-reported.conf" 2>/dev/null))"
 rm -rf "$TMP/id336" "$TMP/rec336" "$S336"
 

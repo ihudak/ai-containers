@@ -7282,21 +7282,24 @@ _git_rec_add() {
 }
 # _git_id_split <identity> <head-var> <sec-var> <frac-var>: an identity as the
 # record compares it (bugs review GIT-108): `[<device>|obs] <inode> <birth>`,
-# the birth time's whole seconds and the digits of its fraction apart (none
-# where stat wrote none), and the words before it. Any separator: GNU's stat
-# wrote the locale's (`,` in de_DE, `٫` in ps_AF) until _git_ident asked for
-# the C locale, and the lines it wrote stay in the record. rc 1 for any other
-# form (`?`, a link's `… -> target`), which is compared as it is written.
+# the birth time's whole seconds and the digits of its fraction apart, its
+# trailing zeros dropped (none where stat wrote none, or only zeros: GNU's and
+# BSD's write nine digits, another stat may write fewer), and the words before
+# it. Any separator: GNU's stat wrote the locale's (`,` in de_DE, `٫` in ps_AF)
+# until _git_ident asked for the C locale, and the lines it wrote stay in the
+# record. rc 1 for any other form (`?`, a link's `… -> target`), which is
+# compared as it is written.
 _git_id_split() {
   local LC_ALL=C _gis_re='^(((obs|[0-9]+) )?[0-9]+) ([0-9]+)([^0-9 ]+([0-9]+))?$'
   local -n _gis_h=$2 _gis_s=$3 _gis_f=$4
   [[ "$1" =~ $_gis_re ]] || return 1
   _gis_h="${BASH_REMATCH[1]}"; _gis_s="${BASH_REMATCH[4]}"; _gis_f="${BASH_REMATCH[6]}"
+  while [[ "$_gis_f" == *0 ]]; do _gis_f="${_gis_f%0}"; done
 }
 # _git_id_same <identity> <identity>: rc 0 when they are one directory's: the
 # same words before the birth time, the same whole seconds, and the same
-# fraction where both have one. A stat that writes none (uutils', PLAT-12), and
-# a line one wrote, are compared in whole seconds: a record written in one
+# fraction where both have one (_git_id_split). A stat that writes none
+# (uutils', PLAT-12), and a line one wrote, are compared in whole seconds: a record written in one
 # locale, or by one stat, held nothing for a launch in another (GIT-108).
 _git_id_same() {
   local _gim_ha _gim_sa _gim_fa _gim_hb _gim_sb _gim_fb
