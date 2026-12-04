@@ -2479,6 +2479,10 @@ launcher_ro_overlay() {
   ro_srcs=(${ro_once[@]+"${ro_once[@]}"})
   launcher_ro_dirs=(${ro_srcs[@]+"${ro_srcs[@]}"}); launcher_rw_srcs=(${bsrc[@]+"${bsrc[@]}"})
   _ro_fifo_search ro_srcs bsrc _ro_links_check
+  # The plugins the vault's .obsidian enables, at its first protection, once
+  # every check above has passed, so a refused launch names them again
+  # (_obs_plugins_name). Where it is overlaid, and where the vault is read-only.
+  if [[ -n "$_obs_vault" && -n "$ov" ]]; then _obs_plugins_name "$ov"; fi
 }
 
 # _ro_fifo_search <read-only sources> <writable mount sources> [<link-checked>]:
@@ -4410,6 +4414,229 @@ _pointer_ro_warn() {
       printf '         its .obsidian cannot be listed by you, so it cannot be checked (bugs review LNCH-36).\n' >&2
       printf '         Make it listable (chmod u+rx).\n' >&2 ;;
   esac
+}
+
+# _obs_show <name>: a name the vault's .obsidian holds, as a NOTE prints it: as
+# it is when it is plain (letters, digits, `.`, `_`, `-`), otherwise as bash's
+# %q writes it in the C locale, so a zero-width character, a homoglyph or an
+# escape sequence shows as the bytes it is (plan review, finding 9); a long one
+# cut to its first 64 bytes.
+_obs_show() {
+  local LC_ALL=C
+  if [[ "$1" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then printf '%s' "$1"
+  elif (( ${#1} > 128 )); then printf '%q... (%d bytes)' "${1:0:64}" "${#1}"
+  else printf '%q' "$1"; fi
+}
+
+# _obs_ids <out-assoc> <dir> <name>...: the identity of each entry <name> of
+# <dir>, `obs <inode> <birth time>` as `stat` gives them without following a
+# link, in one stat for all. No device: on a WSL disk, LVM, btrfs or APFS it is
+# another number after a reboot (GIT-105), and every plugin would be named again
+# (review of b1c251d). `obs` stands where git's identities have the device: a
+# line of the record is split after three words, the rest read as a path
+# (_git_rec_add), so with two an id `x /dir` wrote a line whose path was /dir…;
+# and a line that starts with no digit is not taken for one at all. Each name
+# is asked as ./<name>: GNU stat takes `-` for its standard input, after `--`
+# too (review of 336540b). LC_ALL=C on stat itself: a function's local LC_ALL
+# reaches a command only where LC_ALL was exported already, and in a locale
+# that writes a decimal comma (de_DE) no identity read as one, so nothing was
+# ever recorded (review of 336540b). Names with a control character are never
+# asked.
+_obs_ids() {
+  local -n _oi_o=$1
+  local LC_ALL=C _oi_d="$2" _oi_l _oi_i _oi_r _oi_n
+  local -a _oi_a=()
+  shift 2
+  (( $# )) || return 0
+  for _oi_n; do _oi_a+=("./$_oi_n"); done
+  while IFS= read -r _oi_l; do
+    _oi_i="${_oi_l%% *}"; _oi_r="${_oi_l#* }"
+    _oi_i+=" ${_oi_r%% *}"; _oi_r="${_oi_r#* }"
+    [[ "$_oi_i" =~ ^[0-9]+\ [0-9.-]+$ && "$_oi_r" == ./* ]] && _oi_o[${_oi_r#./}]="obs $_oi_i"
+  done < <(cd -P -- "$_oi_d" 2>/dev/null && if (( _launcher_stat_gnu )); then
+             LC_ALL=C stat -c '%i %.9W %n' -- "${_oi_a[@]}" 2>/dev/null
+           else LC_ALL=C stat -f '%i %.9FB %N' -- "${_oi_a[@]}" 2>/dev/null; fi)
+  return 0
+}
+
+# What reads community-plugins.json, run under _rd_run's bound: only if what it
+# opened is the regular file at that name, not what a link swapped in after the
+# type checks leads to, as version.sh's _ver_cat_own reads (review of b1c251d).
+# The descriptor by fstat through stdin, and where that stat cannot (uutils),
+# through /dev/fd/3, which on Linux is the open file itself.
+_obs_read_prog='exec 3< "$1" || exit 1
+if [ "$2" = 1 ]; then
+  a=$(stat -c %d:%i - <&3 2>/dev/null) || a=""
+  [ -n "$a" ] || a=$(stat -L -c %d:%i /dev/fd/3 2>/dev/null) || a=""
+  b=$(stat -c %d:%i -- "$1" 2>/dev/null) || b=""
+else
+  a=$(stat -f %d:%i <&3 2>/dev/null) || a=""
+  b=$(stat -f %d:%i -- "$1" 2>/dev/null) || b=""
+fi
+[ -n "$a" ] && [ "$a" = "$b" ] || exit 3
+exec head -c 65537 <&3'
+
+# _obs_plugins_name <vault, physical>: name, in a NOTE, each plugin the vault's
+# .obsidian holds that no launch has named before (bugs review LNCH-36): each
+# folder in its plugins/ and each id its community-plugins.json enables.
+# Obsidian runs, on the host, unsandboxed, every enabled plugin from the folder
+# whose manifest.json has its id, whatever that folder's name. Read-only freezes
+# what a session before the protection put there; and a launch with the vault
+# as the working directory, an engine copy before LNCH-36 or a mount of
+# .obsidian itself leaves it writable still, so each name is recorded, not the
+# folder once, and what is added later is named by the next launch. Recorded in
+# the record git's first protection keeps (_git_report_record): a folder as
+# `obsidian-dir=<name>:<path>` by its own inode and birth time, so one removed
+# and put back is named again (review of b1c251d); an id as
+# `obsidian-id=<id>:<path>` by .obsidian's. Fifty folders and fifty ids a
+# launch, the rest by the next, folders kept apart so ten thousand ids cannot
+# hold one back. A name with a control character, or over 255 bytes, cannot be
+# recorded: five are shown and the rest counted, at every launch. Said at every
+# launch, unrecorded: a list that cannot be read (a link, not a regular file,
+# over 64 KiB, not readable by you, swapped while read), one that holds more
+# than a list of names (Obsidian may take `[1]` for the id "1"), and a plugins/
+# that is a link, that you cannot list, or that holds more than 1000 entries. A
+# read the time bound cuts off refuses the launch (_rd_fail). Every JSON string
+# in the list is taken for an id, in the C locale. Not for a .obsidian you
+# cannot search: the WARNING that made the vault read-only says it cannot be
+# checked. Not covered: a plugin whose code or settings changed in place, and an
+# id enabled again after a launch named it, its folder left in place.
+_obs_plugins_name() {
+  local LC_ALL=C o="$1/.obsidian" f oid="" why="" odd="" dwhy="" c t e k i nm was
+  local rws=$'^[ \t\r\n]*$' rlist=$'^[ \t\r\n]*\\[[ \t\r\n,]*\\][ \t\r\n]*$'
+  local ropen=$'^[ \t\r\n]*\\[' rclose=$'\\][ \t\r\n]*$' sdir="" sid="" sx="" mdir=0 mid=0 mx=0
+  local -a ids=() dirs=() dn=() pdir=() pid=() xn=()
+  local -A seen=() did=()
+  [[ -d "$o" && ! -L "$o" && -x "$o" ]] || return 0
+  f="$o/community-plugins.json"
+  if [[ -L "$f" ]]; then why="it is a link"
+  elif [[ -e "$f" && ! -f "$f" ]]; then why="it is not a regular file"
+  elif [[ -f "$f" && ! -r "$f" ]]; then why="you cannot read it"
+  elif [[ -f "$f" ]]; then
+    # A NUL as a newline: the count is in bytes, and no NUL reaches bash.
+    if ! c="$(_rd_run "$f" bash -c "$_obs_read_prog" _ "$f" "$_launcher_stat_gnu" 2>/dev/null | tr '\0' '\n' && printf x)" \
+       || [[ "$c" != *x ]]; then
+      why="it changed while it was read, or could not be opened"
+    else
+      c="${c%x}"
+      if (( ${#c} > 65536 )); then why="it is over 64 KiB"
+      else
+        # In the C locale: in a UTF-8 one a byte that is no UTF-8 ended a
+        # string's match, and every id after it went unnamed (plan review,
+        # finding 1). Obsidian reads it as U+FFFD and loads the rest.
+        mapfile -t ids < <(printf '%s' "$c" | LC_ALL=C grep -aoE '"([^"\\]|\\.)*"')
+        # A list of names is one [ ] holding them, with commas and JSON's white
+        # space, or nothing at all; anything else is odd: a nested list (review
+        # of b1c251d), a bare string, a name outside the brackets (review of
+        # 336540b).
+        t="$(printf '%s' "$c" | LC_ALL=C sed -E 's/"([^"\\]|\\.)*"//g'; printf x)"; t="${t%x}"
+        if [[ "$t" =~ $rws ]] && (( ${#ids[@]} == 0 )); then :
+        elif [[ "$t" =~ $rlist && "$c" =~ $ropen && "$c" =~ $rclose ]]; then :
+        else odd=1; fi
+      fi
+    fi
+  fi
+  if [[ -L "$o/plugins" ]]; then dwhy="it is a link"
+  elif [[ -d "$o/plugins" ]]; then
+    if [[ ! -r "$o/plugins" || ! -x "$o/plugins" ]]; then dwhy="you cannot list it"
+    else
+      mapfile -d '' -n 1001 dirs < <(find "$o/plugins" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+      if (( ${#dirs[@]} > 1000 )); then dwhy="it holds more than 1000 entries"; unset 'dirs[1000]'; fi
+    fi
+  fi
+  if (( _launcher_stat_gnu )); then oid="$(LC_ALL=C stat -c '%i %.9W' -- "$o" 2>/dev/null)" || oid=""
+  else oid="$(LC_ALL=C stat -f '%i %.9FB' -- "$o" 2>/dev/null)" || oid=""; fi
+  if [[ "$oid" =~ ^[0-9]+\ [0-9.-]+$ ]]; then oid="obs $oid"; else oid=""; fi
+  # Folders first: the code is there.
+  for e in ${dirs[@]+"${dirs[@]}"}; do
+    nm="${e##*/}"
+    if (( ${#nm} <= 255 )) && [[ "$nm" != *[[:cntrl:]]* ]]; then dn+=("$nm"); fi
+  done
+  _obs_ids did "$o/plugins" ${dn[@]+"${dn[@]}"}
+  for e in ${dirs[@]+"${dirs[@]}"}; do
+    nm="${e##*/}"; k="obsidian-dir=$nm"
+    [[ -z "${seen[$k]:-}" ]] || continue
+    seen[$k]=1
+    if [[ -n "${did[$nm]:-}" ]]; then
+      ! _git_reported "$o" "$k" "${did[$nm]}" || continue
+      pdir+=("$nm")
+    else xn+=("$nm"); fi
+  done
+  for e in ${ids[@]+"${ids[@]}"}; do
+    nm="${e:1:${#e}-2}"; k="obsidian-id=$nm"
+    [[ -z "${seen[$k]:-}" ]] || continue
+    seen[$k]=1
+    if [[ -n "$oid" ]] && (( ${#nm} <= 255 )) && [[ "$nm" != *[[:cntrl:]]* ]]; then
+      ! _git_reported "$o" "$k" "$oid" || continue
+      pid+=("$nm")
+    else xn+=("$nm"); fi
+  done
+  for i in ${pdir[@]+"${!pdir[@]}"}; do
+    if (( i < 50 )); then sdir+="${sdir:+, }$(_obs_show "${pdir[i]}")"; else mdir=$(( mdir + 1 )); fi
+  done
+  for i in ${pid[@]+"${!pid[@]}"}; do
+    if (( i < 50 )); then sid+="${sid:+, }$(_obs_show "${pid[i]}")"; else mid=$(( mid + 1 )); fi
+  done
+  for i in ${xn[@]+"${!xn[@]}"}; do
+    if (( i < 5 )); then sx+="${sx:+, }$(_obs_show "${xn[i]}")"; else mx=$(( mx + 1 )); fi
+  done
+  if [[ -n "$sdir$sid$sx" ]]; then
+    if [[ -n "$sdir$sid" ]]; then
+      printf 'NOTE: the vault'"'"'s .obsidian (%s) holds community plugins no launch has named before.\n' "$(_term "$o")" >&2
+    else
+      printf 'NOTE: the vault'"'"'s .obsidian (%s) holds community plugins named at every launch.\n' "$(_term "$o")" >&2
+    fi
+    printf '      Obsidian runs, on your host, unsandboxed, with your rights, each plugin its\n' >&2
+    printf '      community-plugins.json enables, from the folder in plugins/ whose manifest.json has its id.\n' >&2
+    if [[ -n "$sdir" ]]; then printf '        folders in plugins/: %s\n' "$sdir" >&2; fi
+    if (( mdir )); then printf '        and %d more folders, which the next launch names\n' "$mdir" >&2; fi
+    if [[ -n "$sid" ]]; then printf '        enabled: %s\n' "$sid" >&2; fi
+    if (( mid )); then printf '        and %d more, which the next launch names\n' "$mid" >&2; fi
+    if [[ -n "$sx" ]]; then
+      printf '        named at every launch, since they cannot be recorded: %s\n' "$sx" >&2
+      if (( mx )); then printf '        and %d more such names\n' "$mx" >&2; fi
+    fi
+    printf '      A session that could write it could have added one, or changed one'"'"'s code or settings\n' >&2
+    printf '      (bugs review LNCH-36). If you did not install them all yourself, check them on the host\n' >&2
+    printf '      before you next open the vault in Obsidian, which runs them:\n' >&2
+    printf '        cat -v %s\n' "$(_q "$f")" >&2
+    printf '        ls -la %s | cat -v\n' "$(_q "$o/plugins")" >&2
+    printf '        grep -H '"'"'"id"'"'"' %s/plugins/*/manifest.json | cat -v\n' "$(_q "$o")" >&2
+    # Recorded once said. The git pass has said, and cleared, why the record
+    # could not be kept: what these writes could not do is said here.
+    was="$_git_rec_lost"; _git_rec_lost=""
+    for i in ${pdir[@]+"${!pdir[@]}"}; do
+      (( i < 50 )) || break
+      _git_report_record "$o" "obsidian-dir=${pdir[i]}" "${did[${pdir[i]}]}"
+    done
+    for i in ${pid[@]+"${!pid[@]}"}; do
+      (( i < 50 )) || break
+      _git_report_record "$o" "obsidian-id=${pid[i]}" "$oid"
+    done
+    if [[ -n "$_git_rec_lost" ]]; then
+      printf '      This launch could not record that it named them (%s): the next launch names them again.\n' "$_git_rec_lost" >&2
+    fi
+    _git_rec_lost="$was"
+  fi
+  if [[ -n "$why" ]]; then
+    printf 'NOTE: the vault'"'"'s .obsidian (%s) has a community-plugins.json that could not be read (%s):\n' "$(_term "$o")" "$why" >&2
+    printf '      it lists the plugins Obsidian runs on your host, unsandboxed. Check it on the host before\n' >&2
+    printf '      you next open the vault in Obsidian:\n' >&2
+    printf '        ls -la %s\n' "$(_q "$f")" >&2
+  fi
+  if [[ -n "$odd" ]]; then
+    printf 'NOTE: the vault'"'"'s .obsidian (%s) has a community-plugins.json that holds more than a list of\n' "$(_term "$o")" >&2
+    printf '      names, which Obsidian may read as plugins to run on your host. Check it on the host before\n' >&2
+    printf '      you next open the vault in Obsidian:\n' >&2
+    printf '        cat -v %s\n' "$(_q "$f")" >&2
+  fi
+  if [[ -n "$dwhy" ]]; then
+    printf 'NOTE: the vault'"'"'s .obsidian (%s) has a plugins folder that could not be looked through (%s):\n' "$(_term "$o")" "$dwhy" >&2
+    printf '      Obsidian runs plugins from the folders in it, on your host, unsandboxed. Check it on the\n' >&2
+    printf '      host before you next open the vault in Obsidian:\n' >&2
+    printf '        ls -la %s\n' "$(_q "$o/plugins")" >&2
+  fi
+  return 0
 }
 
 # _u8_locale: a UTF-8 locale bash turns Cyrillic over in, into _u8_loc, or -
