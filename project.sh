@@ -1724,15 +1724,18 @@ cmd_mv() {
   # ARCHITECTURE_REPO_PATH's (sandbox.sh: `parse_pointer_spec()`) — mount at
   # /workspace/vault, specs, docs and architecture, or, given as @name, at
   # /workspace/<name>. A host path that is the working directory itself is not
-  # mounted again by the last three, so the new root does not clash with it; the
-  # old root added to EXTRA_MOUNTS has no such exception.
+  # mounted again by any of the four (VAULT_PATH too, since bugs review LNCH-36),
+  # so the new root does not clash with it; the old root added to EXTRA_MOUNTS
+  # has no such exception.
   for k in VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH; do
     v="$(prj_launch_env "$src_dot" "$k")"
     [[ -n "$v" ]] || continue
     if [[ -n "${_prj_shell["$k"]+x}" ]]; then from="your shell"; else from="$lf"; fi
     self=""
     case "$k" in
-      VAULT_PATH) pn=vault ;;
+      VAULT_PATH)
+        pn=vault
+        if [[ "$(_prj_phys "${v/#\~/$HOME}")" == "$(_prj_phys "$new_root")" ]]; then self=1; fi ;;
       *)
         if [[ "$k" != SPECS_PATH ]]; then case "$v" in *:ro) v="${v%:ro}" ;; *:rw) v="${v%:rw}" ;; esac; fi
         if [[ "$v" == @* ]]; then pn="${v#@}"

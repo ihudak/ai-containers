@@ -73,7 +73,7 @@ Your project directory is mounted for you. Anything **else** the agent should re
 
 | Variable | What it holds |
 |---|---|
-| `VAULT_PATH` | **Your personal knowledge base** — markdown notes, mounted read-write at `/workspace/vault`. Obsidian is a common way to edit it, but that is your choice; the container only sees files. |
+| `VAULT_PATH` | **Your personal knowledge base** — markdown notes, mounted read-write at `/workspace/vault`. Obsidian is a common way to edit it, but that is your choice; the container only sees files. Its `.obsidian` folder, which holds the plugins Obsidian runs, is read-only (and a `.obsidian` that is a link refuses the launch) unless the vault is your working directory, and a vault on a Windows drive (WSL's `/mnt/<drive>`) is read-only whole: see [repos-and-mounts.md](repos-and-mounts.md#mounting-an-obsidian-vault). |
 | `SPECS_PATH` | **The shared bridge between people and agents** — specs, designs, ARDs and plans, mounted read-write at `/workspace/specs`. This is what a product manager, an architect, an engineer and a dev team hand back and forth, and what spec-driven agent workflows read. |
 | `DOCS_PATH` | A product documentation repository, mounted read-only by default |
 | `ARCHITECTURE_REPO_PATH` | An architecture repository — standards, radar, ADRs — mounted read-only by default at `/workspace/architecture` |

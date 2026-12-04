@@ -226,7 +226,7 @@ mkdir -p "$TMP/mykb" "$TMP/app"
 export VAULT_PATH="$TMP/mykb"
 run_sandbox "$TMP/app"
 if grep -q ":/workspace/vault:rw" "$CAPTURE" && grep -qx "VAULT_PATH=/workspace/vault" "$CAPTURE" \
-   && ! grep -q "obsidian" "$CAPTURE"; then
+   && ! grep -q ":/workspace/obsidian" "$CAPTURE"; then
   pass "VAULT_PATH → /workspace/vault"; else fail "VAULT_PATH → /workspace/vault"; fi
 teardown
 

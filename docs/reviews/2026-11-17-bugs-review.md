@@ -9,13 +9,13 @@
   - It checked RT-13, RT-14, LNCH-29, PRJ-13 and REPO-22 against the code at `104fcc8`.
 - **Who picks up what:** assigned 2026-11-17 in the "Who picks up what" table of [2026-10-26-platform-issues.md](2026-10-26-platform-issues.md): RT to the Linux agent, REPO and ENV to the WSL native agent, LNCH-32 to the Mac agent, GIT to a Fable 5.2 session the user starts, and the rest to the review agent.
 - **Companion:** [2026-11-17-feature-gaps-review.md](2026-11-17-feature-gaps-review.md) (GAP-15 to GAP-29).
-- **Numbering:** IDs continue the 2026-10-26 series. GIT-105 to GIT-107 and LNCH-29 to LNCH-34 are this review's; the WSL native agent's brief in the feature-gaps review now reserves GIT-108 and LNCH-35 onward for what it finds.
+- **Numbering:** IDs continue the 2026-10-26 series. GIT-105 to GIT-107 and LNCH-29 to LNCH-34 are this review's; the WSL native agent's brief in the feature-gaps review now reserves GIT-108 and LNCH-35 onward for what it finds. LNCH-35 and LNCH-36 (2026-12-03) are the Linux agent's, from a user's report.
 - **Confidence:** CONFIRMED = reproduced, or unambiguous from the code. PLAUSIBLE = strong reasoning, not reproduced (needs macOS, Colima, Docker Desktop, a real `tshark`, …); each such entry says what would confirm it.
 - **Citations** are by snippet, per AGENTS.md "Citing code". Repro paths were scratch directories that no longer exist; each entry describes its repro in full.
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-53, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-53, LNCH-35 and LNCH-36, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -84,6 +84,8 @@
 | TST-51 | CONFIRMED | Six test files fail under a `TMPDIR` spelled with `.`, `..` or a doubled `/` (found 2026-12-02, reviewing TST-49's fix) |
 | TST-52 | CONFIRMED | `tests/integration/docker-shim.sh` execs itself without end when `IT_REAL_DOCKER` names it by another spelling (found 2026-12-02, with TST-51) |
 | TST-53 | PLAUSIBLE | A `return 1` mutant of `sandbox-common.sh` survived once on CI's `common-7`, its kill not reproduced on a developer's host (found 2026-12-03: main's CI on `6062d20` went red) |
+| LNCH-35 | CONFIRMED | GIT-41's refusal tells `VAULT_PATH`, `SPECS_PATH` and the working directory to "mount it :ro", which they cannot (found 2026-12-03, a user's report) |
+| LNCH-36 | PLAUSIBLE | an agent can change the vault's Obsidian plugins, which Obsidian runs on the host (found 2026-12-03, with LNCH-35) |
 
 ---
 
@@ -1071,3 +1073,38 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** on main's CI for `6062d20` (#415's merge, Tests run 47046606106, attempt 1), `common-7` scored 93 mutants, 90 killed and 3 survived, and `tests/falsify/check-ledger.sh --strict` failed: `sandbox-common.sh:return-flip:e0e1f9fa… SURVIVED (1 distinct mutant(s)) but has no entry`. #415's own CI killed it on the same tree, and so did the job's re-run (attempt 2). A survivor there means the whole oracle set, 29 tests, passed with that line made `return 0`. The job kept no per-mutant record (its log shows only `TARGET|` and `TOTAL|`), so the line cannot be named from that run.
 - **Not reproduced:** on the Linux agent's host at `6062d20`, `tests/falsify/run.sh --target sandbox-common.sh --operators return-flip --select-oracles --stop-at-kill --jobs auto --timeout 120` killed all 27, each by an assertion that reads as deterministic (`NOTE|failline`: `tests/test-image-retag.sh` for seven of them, `tests/test-rvm-volume.sh`, `tests/test-cache-volume.sh` and `tests/test-vartmp-volume.sh` for nine, and others). Each mutant's selected tests run 8 times under `en_US.UTF-8`, four at a time, and 4 times under `C.UTF-8` with SIGPIPE ignored (as on GitHub's runners), eight at a time on that 12-CPU host, where CI's 4-CPU runner ran four: 324 runs, every one killed. That repro ran the target's `return-flip` mutants, not CI's `--slice 7/9` with all four operators, so whatever the mutants run beside it in that slice could do was not exercised.
 - **Expected:** every mutant of that identity killed on every run, or the line found and its kill made certain.
+
+### LNCH-35: GIT-41's refusal tells `VAULT_PATH`, `SPECS_PATH` and the working directory to "mount it :ro", which they cannot
+- **Status: FIXED** (2026-12-03, Linux agent; the design is the user's). Two parts. First, `VAULT_PATH` and `SPECS_PATH`, the two pointers with no read-only form, are no longer refused on such a filesystem: their own mount is read-only, with a `WARNING:`, whatever the directory holds, decided from it in `run_container` before anything is made in it (`sandbox.sh`: `_pointer_ro_why()`), since a `.git` or `.obsidian` a session made there could not be protected at the next launch either. Second, every other refusal names the mount, how the launch made it, and the ways out it has (`sandbox.sh`: `_bind_way_out()`): `:ro` for an `EXTRA_MOUNTS` entry or a `REPOS` bind (or a volume backend for the repo), dropping the `:rw` of `DOCS_PATH` or `ARCHITECTURE_REPO_PATH`, a Linux filesystem for the working directory. A pin is named as pinned in place, not as read-only. Hermetic T92, T94, T95 and T97 in `tests/test-launcher-dir-ro.sh`, each seen failing on `bf2f81a`.
+- **Severity:** MEDIUM (every launch refused, with a way out that cannot be taken; no protection lost)
+- **Confidence:** CONFIRMED (a user's report, reproduced in `tests/test-launcher-dir-ro.sh` with an engine copy that takes one directory for a Windows filesystem, as T92's does)
+- **Location:** `sandbox.sh`: `launcher_ro_overlay()`, the GIT-41 refusal, both its branches
+- **Introduced:** with GIT-41's refusal
+- **What happens:** reported 2026-12-03 from WSL. `VAULT_PATH=/mnt/d/Home/obsidian-vault` was exported in the shell, and the vault is a git repository that Obsidian on Windows uses. Every launch was refused with `ERROR: /workspace/vault/.git is mounted read-only, but /mnt/d/Home/obsidian-vault is on a filesystem where Windows looks names up …`, ending `Keep the project on a Linux filesystem (in WSL, the distro's own, such as ~/dev), or mount it :ro.` Three things in it were wrong:
+  - `VAULT_PATH` has no read-only form, nor have `SPECS_PATH` and the working directory, so ":ro" could not be done.
+  - The directory was the vault, not "the project".
+  - `.git` is pinned in place, a writable mount of its own, not mounted read-only.
+
+  The refusal also came after the git pass had made the `./` `commondir` placeholder and an empty `config.worktree` in the vault's `.git`, which are harmless and kept by design.
+- **Expected:** a way out the mount has, or no refusal where a read-only mount serves.
+
+### LNCH-36: an agent can change the vault's Obsidian plugins, which Obsidian runs on the host
+- **Status: FIXED** (2026-12-03, Linux agent; the design is the user's). The vault's `.obsidian` is mounted again read-only in every writable mount that exposes the vault, as a launcher is (`sandbox.sh`: `launcher_ro_overlay()`, a candidate of kind `obsidian`). The exception is a vault that is the working directory, the user's way to let an agent write plugins on purpose. Where there is none it is made, as the user, after the ways to the mounts are judged and only where a writable mount exposes the vault on a filesystem that can keep a bind; on one that cannot, a writable mount that reaches a vault with none refuses the launch. What the launch saw is looked at again then, and one changed meanwhile is refused. It joins the FIFO search, a check of every file under it for a second hard link, and the launcher link walk, the latter two passing over only the `node_modules` and `.git` inside a plugin's own folder and `.obsidian`'s own `.git`. One that is a link refuses the launch: judging where it leads, without an overlay there, failed open in each of three reviews, and the user chose the refusal (2026-12-03). One that is not a directory, or not listable, makes the vault's own mount read-only, and refuses the launch where a writable mount still reaches it. A vault that is the working directory, a host path or an `@repo` bound from it (not a volume copy), has `VAULT_PATH` point at it, with no second mount. The automated security review of `414e1fd` and its final review found the missing `.obsidian` on a Windows drive, a linked one's unresolved target, the volume-backed `@repo`, the change meanwhile and the hard links of a plugin's `node_modules`; the automated security review of `39541d1` and its delta review found the prune passing a plugin named `node_modules`, a linked one's target left unchecked inside and spelled as its link spells it; the review of `5297f26` found an unlistable folder where a link leads hiding a hard link, and the link walk passing over a plugin named `vendor`. All fixed before the push, the linked `.obsidian` by refusing it. Hermetic T94 and T96 in `tests/test-launcher-dir-ro.sh`, each seen failing on `bf2f81a`, except the three working-directory cases: those are controls, and the host-path and `@repo` ones each failed when its half of the rule was removed. Enforcement in case `470-vault-obsidian-read-only`, mutation `470-obsidian-not-overlaid`.
+- **Not covered (stated):**
+  - Plugins that run code written in notes: Dataview's `dataviewjs`, Templater's templates and user scripts, CustomJS. Some of it runs at Obsidian's start with nothing opened.
+  - A config folder renamed in Obsidian's settings.
+  - An Obsidian vault mounted without `VAULT_PATH`.
+  - What a directory link inside `.obsidian` leads to (a plugin's development checkout linked into `plugins/`, say): its files' second names and its own links are not looked into. The link itself is named in a `WARNING:` when it leads somewhere the agent can change. Following such links refused launches where nothing was writable (a store's hard links) and handed the agent the search's cost (review of `ca7c339`).
+  - A `git checkout` or `git pull` inside the container that changes files under `.obsidian` fails part-way. A checkout leaves `workspace.json` stale; a fast-forward writes the other files first.
+  - Not done: naming, at the first protection, the plugins `community-plugins.json` enables, which a session before this fix could have planted (finding 16 of the plan's review).
+- **Severity:** HIGH (code the agent writes runs on the host, outside the container, with the user's rights)
+- **Confidence:** PLAUSIBLE: not run with Obsidian. It is how Obsidian loads community plugins: `.obsidian/community-plugins.json` lists them, and `.obsidian/plugins/<id>/main.js` is each one's code.
+- **Location:** `sandbox.sh`: `run_container()`, the `VAULT_PATH` block, which mounted the vault read-write with nothing in it protected
+- **Introduced:** with `VAULT_PATH`'s read-write mount
+- **What happens:** found 2026-12-03 while answering LNCH-35's report. With the vault writable, an agent could do any of these:
+  - add a plugin directory and its id to `community-plugins.json`;
+  - replace an enabled plugin's `main.js`;
+  - change a plugin's settings (Shell Commands keeps the commands it runs in its `data.json`).
+
+  Obsidian on the host ran the result at its next load of the vault, unsandboxed, as the user. This holds on any host and filesystem.
+- **Expected:** what Obsidian runs from the vault cannot be changed from the container, unless the user chose that by making the vault the working directory.
