@@ -163,7 +163,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.obsidian` that is a link refuses the launch (make it a folder of the vault);
   one that is not a folder, or not listable, makes the vault read-only. A link
   inside `.obsidian` that leads somewhere the agent can write is warned about,
-  not blocked. Not covered: plugins that run code written in notes (Dataview's
+  not blocked. A launch names, once each, the plugins `community-plugins.json`
+  enables and the folders in `.obsidian/plugins/`, since an agent could have
+  added one before, or through a launch with the vault as the working
+  directory: if you did not install them all yourself, check them on the host
+  before you next open the vault in Obsidian, which runs them. Not covered: plugins that run code written in notes (Dataview's
   `dataviewjs`, Templater). A `git pull` inside the container that changes
   `.obsidian` now fails part-way: pull on the host, and keep
   `.obsidian/workspace*.json` out of git.

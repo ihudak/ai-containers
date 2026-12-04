@@ -3017,5 +3017,144 @@ o97="$(
   || fail "T97 _ci_dir_aliases with a link first (got: $o97)"
 rm -rf "$TMP/d97"
 
+# ── T98: the plugins a vault's .obsidian holds are named, each once (LNCH-36) ─
+# Read-only freezes what is there, and a session before the protection could
+# have planted a plugin. Obsidian runs, on the host, every plugin
+# community-plugins.json enables, from the folder in plugins/ whose
+# manifest.json has its id, so each enabled id and each folder there is named
+# once, recorded in git-reported.conf as git's first protection is: what is
+# added later, through a mount that still leaves it writable, is named by the
+# next launch.
+R98="$HOME/.ai-containers/git-reported.conf"
+obs98() { grep -aF "NOTE: the vault's .obsidian ($1/.obsidian) holds community plugins no launch has named before." "$ERR" >/dev/null; }
+V98="$TMP/v98"; mkdir -p "$V98/notes" "$V98/.obsidian/plugins/alpha" && printf '[\n  "alpha",\n  "beta"\n]' > "$V98/.obsidian/community-plugins.json" \
+  || { printf 'SCAFFOLD-FAILED: T98\n'; exit 1; }
+VAULT_PATH="$V98" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && obs98 "$V98" && grep -aqxF '        enabled: alpha, beta' "$ERR" \
+  && grep -aqxF '        folders in plugins/: alpha' "$ERR" \
+  && grep -aqF "grep -H '\"id\"' $V98/.obsidian/plugins/*/manifest.json" "$ERR" \
+  && grep -aqF "before you next open the vault in Obsidian, which runs them" "$ERR" \
+  && grep -aqF " obsidian-id=beta:$V98/.obsidian" "$R98" && grep -aqF " obsidian-dir=alpha:$V98/.obsidian" "$R98" \
+  && pass "T98 the enabled plugins and the plugin folders are named, and recorded" \
+  || fail "T98 first naming (rc=$LAUNCH_RC; $(grep -aE 'ERROR|NOTE: the vault|enabled:|folders in' "$ERR" | head -3 | tr '\n' ' '); record: $(grep -aF obsidian- "$R98" 2>/dev/null | tr '\n' ' '))"
+VAULT_PATH="$V98" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && ! obs98 "$V98" \
+  && pass "T98 a later launch does not name them again" \
+  || fail "T98 named again (rc=$LAUNCH_RC; $(grep -aE 'ERROR|NOTE: the vault' "$ERR" | head -1))"
+# One enabled later, and a folder planted later: each named, alone.
+printf '["alpha","beta","gamma"]' > "$V98/.obsidian/community-plugins.json" && mkdir "$V98/.obsidian/plugins/zz"
+VAULT_PATH="$V98" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && obs98 "$V98" && grep -aqxF '        enabled: gamma' "$ERR" && grep -aqxF '        folders in plugins/: zz' "$ERR" \
+  && pass "T98 an id enabled later and a folder added later are named by the next launch, alone" \
+  || fail "T98 added later (rc=$LAUNCH_RC; $(grep -aE 'NOTE: the vault|enabled:|folders in' "$ERR" | head -3 | tr '\n' ' '))"
+# Made again, it is another .obsidian, whatever it holds. The old one is moved
+# aside, not removed, so the new one cannot get its inode back.
+mv "$V98/.obsidian" "$TMP/obs98-old" && mkdir -p "$V98/.obsidian" && printf '["alpha"]' > "$V98/.obsidian/community-plugins.json"
+VAULT_PATH="$V98" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && obs98 "$V98" && grep -aqxF '        enabled: alpha' "$ERR" \
+  && pass "T98 a .obsidian made again is named again" \
+  || fail "T98 .obsidian made again (rc=$LAUNCH_RC; $(grep -aE 'ERROR|NOTE: the vault' "$ERR" | head -1))"
+# The vault as the working directory: .obsidian stays writable, the user's
+# choice: nothing named or recorded then.
+V98w="$TMP/v98w"; mkdir -p "$V98w/notes" "$V98w/.obsidian" && printf '["gamma"]' > "$V98w/.obsidian/community-plugins.json"
+VAULT_PATH="$V98w" launch "$LAUNCHER" "$V98w"
+[[ "$LAUNCH_RC" == 0 ]] && ! obs98 "$V98w" && ! grep -aqF ":$V98w/" "$R98" \
+  && pass "T98 a vault that is the working directory has nothing named or recorded" \
+  || fail "T98 the vault as working directory (rc=$LAUNCH_RC; $(grep -aE 'NOTE: the vault' "$ERR" | head -1); record: $(grep -aF ":$V98w/" "$R98" | tr '\n' ' '))"
+# The vault read-only on a Windows filesystem (T94's engine copy): named too.
+W98="$TMP/win98"; L98="$TMP/l98/.ai-containers"
+mkdir -p "$W98/v/notes" "$W98/v/.obsidian" "$TMP/l98" && cp -R "$LAUNCHER" "$L98" \
+  && awk -v w="$W98" 'index($0, "command=\"${1:-") == 1 { print "_win_fs() { [[ \"$1\" == \"" w "\" || \"$1\" == \"" w "\"/* ]]; }" } { print }' \
+       "$LAUNCHER/sandbox.sh" > "$L98/sandbox.sh" && grep -q '^_win_fs() { \[\[ "\$1" == "' "$L98/sandbox.sh" \
+  && printf '["delta"]' > "$W98/v/.obsidian/community-plugins.json" || { printf 'SCAFFOLD-FAILED: T98 win\n'; exit 1; }
+VAULT_PATH="$W98/v" launch "$L98" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qxF "$W98/v:/workspace/vault:ro" <<<"$(mounts)" && obs98 "$W98/v" \
+  && grep -aqxF '        enabled: delta' "$ERR" \
+  && pass "T98 a vault mounted read-only on a Windows filesystem has its plugins named" \
+  || fail "T98 the read-only vault (rc=$LAUNCH_RC; $(grep -aE 'ERROR|NOTE: the vault' "$ERR" | head -2 | tr '\n' ' '))"
+rm -rf "$W98" "$TMP/l98"
+# Fifty a launch, the rest by the next: none is lost in a count.
+V98n="$TMP/v98n"; mkdir -p "$V98n/notes" "$V98n/.obsidian"
+{ printf '['; for i in $(seq -w 1 54); do printf '"p%s",' "$i"; done; printf '"p55"]'; } > "$V98n/.obsidian/community-plugins.json"
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+c98=0; [[ "$LAUNCH_RC" == 0 ]] && grep -aqF 'p49, p50' "$ERR" && ! grep -aqF 'p51' "$ERR" \
+  && grep -aqxF '        and 5 more, which the next launch names' "$ERR" && c98=1
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+[[ "$c98" == 1 && "$LAUNCH_RC" == 0 ]] && grep -aqxF '        enabled: p51, p52, p53, p54, p55' "$ERR" \
+  && pass "T98 fifty are named a launch, and the rest by the next" \
+  || fail "T98 many plugins (first: $c98; rc=$LAUNCH_RC; $(grep -aE 'enabled:|more' "$ERR" | head -2 | cut -c1-200 | tr '\n' ' '))"
+# A name that is not plain shows as the bytes it is, an escape sequence or a
+# zero-width space included, and one with a control character is named at
+# every launch, never recorded.
+rm -rf "$V98n/.obsidian" && mkdir "$V98n/.obsidian"
+printf '["x\033]0;t\007y","data\342\200\213view"]' > "$V98n/.obsidian/community-plugins.json"
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+c98=0; [[ "$LAUNCH_RC" == 0 ]] && ! grep -aq $'\033' "$ERR" && grep -aqF "x\\E]0" "$ERR" && grep -aqF 'data\342\200\213view' "$ERR" && c98=1
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+[[ "$c98" == 1 && "$LAUNCH_RC" == 0 ]] && grep -aqF "x\\E]0" "$ERR" && ! grep -aqF 'data\342\200\213view' "$ERR" \
+  && pass "T98 names that are not plain show as their bytes, and one with a control character is named at every launch" \
+  || fail "T98 names not plain (first: $c98; rc=$LAUNCH_RC; $(grep -aF 'enabled:' "$ERR" | head -1 | cat -v))"
+# Names that can be recorded come first: fifty with a control character, named
+# at every launch, cannot keep one after them from being named.
+rm -rf "$V98n/.obsidian" && mkdir "$V98n/.obsidian"
+{ printf '['; for i in $(seq 1 51); do printf '"c\001%s",' "$i"; done; printf '"real"]'; } > "$V98n/.obsidian/community-plugins.json"
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && grep -aqE '^        enabled: real, ' "$ERR" \
+  && pass "T98 names that cannot be recorded cannot keep one that can from being named" \
+  || fail "T98 fifty unrecordable names first (rc=$LAUNCH_RC; $(grep -aF 'enabled:' "$ERR" | head -1 | cut -c1-120 | cat -v))"
+# A byte that is no UTF-8 does not hide the ids after it. With LANG alone, as a
+# user's shell has it: a LC_ALL the launch inherits reaches grep through the
+# function's own, and hid that it ran in the user's locale.
+rm -rf "$V98n/.obsidian" && mkdir "$V98n/.obsidian" && printf '["\377","evil"]' > "$V98n/.obsidian/community-plugins.json"
+lc98="${LC_ALL-}"; lang98="${LANG-}"; u98="${LC_ALL:-${LANG:-C.UTF-8}}"
+unset LC_ALL; export LANG="$u98"
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+if [[ -n "$lc98" ]]; then export LC_ALL="$lc98"; fi
+if [[ -n "$lang98" ]]; then export LANG="$lang98"; else unset LANG; fi
+[[ "$LAUNCH_RC" == 0 ]] && grep -aqF ", evil" "$ERR" \
+  && pass "T98 a byte that is no UTF-8 does not hide the ids after it" \
+  || fail "T98 a non-UTF-8 byte (rc=$LAUNCH_RC; $(grep -aF 'enabled:' "$ERR" | head -1 | cat -v))"
+# More than a list of names (Obsidian may take [1] for the id "1"): said at
+# every launch.
+printf '[1]' > "$V98n/.obsidian/community-plugins.json"
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+c98=0; [[ "$LAUNCH_RC" == 0 ]] && grep -aqF "NOTE: the vault's .obsidian ($V98n/.obsidian) has a community-plugins.json that holds more than a list of" "$ERR" && c98=1
+VAULT_PATH="$V98n" launch "$LAUNCHER" "$TMP/app"
+[[ "$c98" == 1 && "$LAUNCH_RC" == 0 ]] && grep -aqF "has a community-plugins.json that holds more than a list of" "$ERR" \
+  && pass "T98 a community-plugins.json that holds more than a list of names is said at every launch" \
+  || fail "T98 [1] (first: $c98; rc=$LAUNCH_RC; $(grep -aE 'NOTE: the vault' "$ERR" | head -1))"
+# One that cannot be read is said at every launch until it can be.
+V98l="$TMP/v98l"; mkdir -p "$V98l/notes" "$V98l/.obsidian" "$TMP/away98" && printf '["epsilon"]' > "$TMP/away98/c.json" \
+  && ln -s "$TMP/away98/c.json" "$V98l/.obsidian/community-plugins.json"
+VAULT_PATH="$V98l" launch "$LAUNCHER" "$TMP/app"
+c98=0; [[ "$LAUNCH_RC" == 0 ]] && grep -aqF "NOTE: the vault's .obsidian ($V98l/.obsidian) has a community-plugins.json that could not be read (it is a link)" "$ERR" && c98=1
+VAULT_PATH="$V98l" launch "$LAUNCHER" "$TMP/app"
+[[ "$c98" == 1 && "$LAUNCH_RC" == 0 ]] && grep -aqF "NOTE: the vault's .obsidian ($V98l/.obsidian) has a community-plugins.json that could not be read (it is a link)" "$ERR" \
+  && pass "T98 a community-plugins.json that is a link is said at every launch" \
+  || fail "T98 a linked community-plugins.json (first: $c98; rc=$LAUNCH_RC; $(grep -aE 'NOTE: the vault' "$ERR" | head -1))"
+rm -f "$V98l/.obsidian/community-plugins.json"; head -c 70000 /dev/zero | tr '\0' a | sed 's/^/["/; s/$/"]/' > "$V98l/.obsidian/community-plugins.json"
+VAULT_PATH="$V98l" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && grep -aqF "has a community-plugins.json that could not be read (it is over 64 KiB)" "$ERR" \
+  && pass "T98 a community-plugins.json over 64 KiB is said as not read" \
+  || fail "T98 a huge community-plugins.json (rc=$LAUNCH_RC; $(grep -aE 'NOTE: the vault' "$ERR" | head -1))"
+# A plugins folder that is a link is not looked into, and said at every launch.
+rm -f "$V98l/.obsidian/community-plugins.json"; mkdir -p "$TMP/away98/p/x" && ln -s "$TMP/away98/p" "$V98l/.obsidian/plugins"
+VAULT_PATH="$V98l" launch "$LAUNCHER" "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && grep -aqF "NOTE: the vault's .obsidian ($V98l/.obsidian) has a plugins folder that could not be looked through (it is a link)" "$ERR" \
+  && pass "T98 a plugins folder that is a link is said" \
+  || fail "T98 a linked plugins folder (rc=$LAUNCH_RC; $(grep -aE 'ERROR|WARNING|NOTE: the vault' "$ERR" | head -2 | tr '\n' ' '))"
+# A record that cannot be written is said, and the plugins are named again.
+V98r="$TMP/v98r"; mkdir -p "$V98r/notes" "$V98r/.obsidian" && printf '["eta"]' > "$V98r/.obsidian/community-plugins.json"
+mkdir -p "${R98%/*}"; if [[ -e "$R98" ]]; then mv "$R98" "$TMP/rec98.bak"; fi
+ln -s "$TMP/rec98-away" "$R98" || { printf 'SCAFFOLD-FAILED: T98 record\n'; exit 1; }
+VAULT_PATH="$V98r" launch "$LAUNCHER" "$TMP/app"
+c98=0; [[ "$LAUNCH_RC" == 0 ]] && obs98 "$V98r" && grep -aqF 'This launch could not record that it named them (it is a link): the next launch names them again.' "$ERR" && c98=1
+VAULT_PATH="$V98r" launch "$LAUNCHER" "$TMP/app"
+[[ "$c98" == 1 && "$LAUNCH_RC" == 0 ]] && obs98 "$V98r" && [[ ! -e "$TMP/rec98-away" ]] \
+  && pass "T98 a record that cannot be written is said, and the plugins are named again" \
+  || fail "T98 the record a link (first: $c98; rc=$LAUNCH_RC; $(grep -aE 'NOTE: the vault|could not record' "$ERR" | head -2 | tr '\n' ' '))"
+rm -f "$R98"; if [[ -e "$TMP/rec98.bak" ]]; then mv "$TMP/rec98.bak" "$R98"; fi
+rm -rf "$V98" "$TMP/obs98-old" "$V98w" "$V98n" "$V98l" "$TMP/away98" "$V98r"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
