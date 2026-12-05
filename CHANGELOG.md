@@ -152,6 +152,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A repository a launch protected is known whatever locale or `stat` the
+  next launch has.** The launcher's record of what it protected
+  (`~/.ai-containers/git-reported.conf`) knows a directory by an identity that
+  ends in its birth time, which GNU `stat` wrote with the shell's decimal
+  point: `,` in `de_DE`, `fr_FR` and most of Europe. A launch from a shell
+  with another locale (another terminal, `ssh`, a changed system locale) did
+  not match what one from a `de_DE` shell recorded, so a submodule a session
+  had dropped from its index was no longer protected, with nothing said, and
+  what a launch names once, a repository's keys and hooks, was named again; so
+  did a switch between GNU's `stat` and uutils', which writes whole seconds
+  (Ubuntu 26.04's default). The time is now written in the C locale and read
+  in any locale's form, in whole seconds where either side has no fraction, so
+  lines written before keep matching. Sync each project: a copy that is not
+  synced still writes and reads it the old way (bugs review GIT-108).
 - **The vault's Obsidian plugins are read-only to an agent.** Obsidian runs the
   community plugins in `<vault>/.obsidian/plugins/`, with your rights and
   outside any sandbox, and `VAULT_PATH` mounted the vault read-write, so an

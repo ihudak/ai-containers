@@ -9,13 +9,13 @@
   - It checked RT-13, RT-14, LNCH-29, PRJ-13 and REPO-22 against the code at `104fcc8`.
 - **Who picks up what:** assigned 2026-11-17 in the "Who picks up what" table of [2026-10-26-platform-issues.md](2026-10-26-platform-issues.md): RT to the Linux agent, REPO and ENV to the WSL native agent, LNCH-32 to the Mac agent, GIT to a Fable 5.2 session the user starts, and the rest to the review agent.
 - **Companion:** [2026-11-17-feature-gaps-review.md](2026-11-17-feature-gaps-review.md) (GAP-15 to GAP-29).
-- **Numbering:** IDs continue the 2026-10-26 series. GIT-105 to GIT-107 and LNCH-29 to LNCH-34 are this review's; the WSL native agent's brief in the feature-gaps review now reserves GIT-108 and LNCH-35 onward for what it finds. LNCH-35 and LNCH-36 (2026-12-03) are the Linux agent's, from a user's report.
+- **Numbering:** IDs continue the 2026-10-26 series. GIT-105 to GIT-107 and LNCH-29 to LNCH-34 are this review's; the WSL native agent's brief in the feature-gaps review now reserves GIT-108 and LNCH-35 onward for what it finds. LNCH-35 and LNCH-36 (2026-12-03) are the Linux agent's, from a user's report, and so is GIT-108 (2026-12-04), found while following LNCH-36 up; the WSL native agent's next is GIT-109.
 - **Confidence:** CONFIRMED = reproduced, or unambiguous from the code. PLAUSIBLE = strong reasoning, not reproduced (needs macOS, Colima, Docker Desktop, a real `tshark`, …); each such entry says what would confirm it.
 - **Citations** are by snippet, per AGENTS.md "Citing code". Repro paths were scratch directories that no longer exist; each entry describes its repro in full.
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-53, LNCH-35 and LNCH-36, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-53, LNCH-35, LNCH-36 and GIT-108, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -86,6 +86,7 @@
 | TST-53 | PLAUSIBLE | A `return 1` mutant of `sandbox-common.sh` survived once on CI's `common-7`, its kill not reproduced on a developer's host (found 2026-12-03: main's CI on `6062d20` went red) |
 | LNCH-35 | CONFIRMED | GIT-41's refusal tells `VAULT_PATH`, `SPECS_PATH` and the working directory to "mount it :ro", which they cannot (found 2026-12-03, a user's report) |
 | LNCH-36 | PLAUSIBLE | an agent can change the vault's Obsidian plugins, which Obsidian runs on the host (found 2026-12-03, with LNCH-35) |
+| GIT-108 | CONFIRMED | the record of protected repositories is written in the launch's locale, so a launch from a shell with another locale, or with another `stat`, does not know what it holds (found 2026-12-04, following LNCH-36 up) |
 
 ---
 
@@ -1110,3 +1111,17 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 
   Obsidian on the host ran the result at its next load of the vault, unsandboxed, as the user. This holds on any host and filesystem.
 - **Expected:** what Obsidian runs from the vault cannot be changed from the container, unless the user chose that by making the vault the working directory.
+
+### GIT-108: the record of protected repositories is written in the launch's locale, so a launch from a shell with another locale, or with another `stat`, does not know what it holds
+- **Status: FIXED** (2026-12-04, Linux agent). `sandbox.sh`: `_git_ident()` runs `stat` in the C locale, and the record is compared by identity (`_git_id_same()`, `_git_rec_has()`): the same words before the birth time (the device or `obs`, and the inode; the scan's comparison leaves the device out, as before), the same whole seconds, written with any separator, and the same fraction where both have one, its trailing zeros aside (a `stat` may write fewer than nine digits). So a line an earlier engine wrote from a `de_DE` shell keeps matching, a line written by uutils' `stat` (whole seconds) matches GNU's, and the other way round, and none is added beside a line that already holds a directory. Nothing in the record is rewritten. A project's copy that is not synced still writes and reads it its old way. The plan's review (Opus) found that a test of the record's helpers called them unloaded, on an undeclared array that bash 5.1 reads as arithmetic, and that an identity should be taken only in its own shape (`[<device>|obs] <inode> <birth>`), since a `? <path>` line's third word can be a number the agent chooses; both done before the code was reviewed. The final review of `d0eadf6` (Opus) found no bug in the launcher; it found that G336 tested nothing where `stat` writes no fraction (uutils') and failed on a Mac, that its comma case no longer checked the form written, that several lines of one directory were untested, and that a fraction of fewer than nine digits would not match; all fixed before the push. Hermetic G336 in `tests/test-git-internals-ro-index.sh`, with `stat` shims for a decimal-comma locale, the C locale and uutils' whole seconds, which make up a fraction where the host's `stat` writes none: its 8 checks seen failing on `d084ec3`, and each of 21 mutants of the fix (the C locale on either `stat`, the separator, the trailing zeros, each half of the fraction rule in either function, the seconds, the device, the identity's shape, the index on load, on write and of several lines, the lookups, and the scan's comparison) seen failing.
+- **Severity:** LOW (GIT-105's protection lapses only for a repository reached through the record alone when the locale or the `stat` changes, and stays lapsed while launches keep the new one; the rest is a repeated NOTE)
+- **Confidence:** CONFIRMED (reproduced with GNU coreutils 9.12 under `de_DE.UTF-8`, `fr_FR.UTF-8` and `ps_AF.UTF-8`; the reviewer found `,` in 234 of 510 glibc locales and `٫` in one)
+- **Location:** `sandbox.sh`: `_git_ident()`, `i="$(stat -c '%d %i %.9W' -- "$1" 2>/dev/null)"`, and every comparison of the record's identities (`_git_reported()`, `_git_report_record()`, and `git_dirs_in()`'s loop over the record's paths)
+- **Introduced:** with nanosecond birth times in the identity (G93), and GIT-105 made the record what a dropped submodule is found by
+- **What happens:** found 2026-12-04 while reviewing LNCH-36's follow-up, whose own `stat` had the same fault and got the C locale. GNU `stat` writes `%.9W` with the locale's decimal point: the same directory is `42 113609935 1796406607.071142604` in the C locale and `…1796406607,071142604` in `de_DE.UTF-8` (measured). No caller of `_git_ident()` set the locale, and a function's `local LC_ALL=C` reaches a child only where `LC_ALL` was already exported. A record line written by a launch from a `de_DE` shell (only `LANG` set, as is usual) did not match the directory read by a launch from a shell with another locale (another terminal, `ssh`, `cron`, a changed system locale), and the other way round:
+  - a submodule a session had dropped from its index, which GIT-105's record alone leads to, was no longer protected: no bind and nothing said, and it was never recorded again in the new form, since nothing else leads to it;
+  - what a launch names once (the keys and hooks of a first protection, `wt:`, `al:`, `push:`) was named again, the first protection's NOTE saying the repository "was protected by an earlier launch that did not report it".
+
+  The same happened when `stat` changed between GNU's and uutils', which writes whole seconds for `%.9W` (PLAT-12; Ubuntu 26.04's default), at an upgrade or with another `PATH`. Writing the C locale alone would have made the fix itself such a change, for every record written in a comma locale.
+- **Repro:** G336: a `stat` shim that writes a comma unless it runs in the C locale. Launch 1 with it, a session that drops G320's submodule from the index; launch 2 without it: 0 binds of the submodule, was 4, and the project's NOTE again.
+- **Expected:** a record knows a directory whatever locale or `stat` wrote it.
