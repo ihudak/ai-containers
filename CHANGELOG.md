@@ -195,6 +195,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `TMPDIR` when the watchdog killed the oracle; in a worker's tree it made the
   next seed of that tree fail, and later mutants there ran against a tree that
   is not the repo (bugs review TST-49).
+- **CI's `common-7` falsify shard no longer goes red at random.** One check in
+  `tests/test-provenance.sh` read the exit status of a pipeline into the
+  function it tests. Where SIGPIPE is ignored, as on GitHub's runners, a write
+  that failed into that pipe stood in for the function's own status, so a
+  mutant of `ai_containers_sha256()`'s `return 1` passed it about one run in
+  ten under load and failed main's CI twice. The function now reads a
+  here-string (bugs review TST-53).
 - **`group.sh rm` refuses when docker cannot say whose a volume is.** A label
   docker failed to return was read as no label, so a docker that dropped out
   between two calls had `rm` take the group's own temp volume for another's,

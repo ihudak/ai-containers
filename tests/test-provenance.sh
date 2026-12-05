@@ -123,18 +123,23 @@ done
 printf '#!/bin/sh\ncat >/dev/null; printf "%%s  -\\n" SUM\n' > "$DB/sum/sha256sum"
 printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 9; cat >/dev/null; printf "%%s  -\\n" SHA\n' > "$DB/sha/shasum"
 cp "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/"; chmod +x "$DB/sum/sha256sum" "$DB/sha/shasum" "$DB/both/sha256sum" "$DB/both/shasum"
-# bash's `printf: write error: Broken pipe` is dropped from what these checks
-# read (bugs review TST-46). With no digest tool the reader returns at once, and
-# a printf into the pipe that comes after it fails: where SIGPIPE is ignored,
-# as on GitHub's runners, bash says so, and under load it sometimes comes after.
-no_epipe() { sed '/printf: write error: Broken pipe$/d'; }
+# The digest's input is a here-string, which bash has written before the
+# function runs, never a pipe: with no digest tool the function returns without
+# reading, and under pipefail a printf failing into the pipe after that made
+# the status 1, the status of a function that returns 1, so a `return 0` there
+# passed "with neither" whenever the printf came last, which is when SIGPIPE is
+# ignored, as on GitHub's runners (CI's common-7 shard, twice; bugs review TST-53).
 # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
-digest_with() { ( PATH="$DB/$1"; o="$(printf 'x' | ai_containers_sha256)"; printf '%s rc=%s' "$o" "$?" ) 2>&1 | no_epipe; }
+digest_with() { ( PATH="$DB/$1"; o="$(ai_containers_sha256 <<<x)"; printf '%s rc=%s' "$o" "$?" ) 2>&1; }
 check "with sha256sum, the digest is sha256sum's" "SUM rc=0" "$(digest_with sum)"
 check "with only shasum (stock macOS), it is shasum -a 256's" "SHA rc=0" "$(digest_with sha)"
 check "with both, sha256sum is used" "SUM rc=0" "$(digest_with both)"
 check "with neither, there is no digest, and it fails" " rc=1" "$(digest_with none)"
 # Nor an owner id, made from a key that is there: none, not the id of nothing.
+# ai_containers_owner_id pipes into the digest itself, so bash's `printf: write
+# error: Broken pipe` is dropped from what this check reads (bugs review TST-46):
+# where SIGPIPE is ignored bash says so, and under load it sometimes comes after.
+no_epipe() { sed '/printf: write error: Broken pipe$/d'; }
 ai_containers_owner_id >/dev/null
 # shellcheck disable=SC2123  # a PATH that holds no digest tool, on purpose
 check "with no digest tool there is no owner id" " rc=1" "$( ( PATH="$DB/none"; ai_containers_owner_id; printf ' rc=%s' "$?" ) 2>&1 | no_epipe)"

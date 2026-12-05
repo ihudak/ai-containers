@@ -551,9 +551,11 @@ out="$(run_group rm onlyvol --yes)"
   || fail "rm of a volume-only group lists no directory, and removes the volume (got: $out)"
 
 # No TTY and no --yes: refused with the reason, non-zero — even when "y" is
-# waiting on stdin, because a piped "y" is not a person answering.
+# waiting on stdin, because a piped "y" is not a person answering. The status
+# is group.sh's own (PIPESTATUS): under pipefail a printf failing into a pipe
+# group.sh had stopped reading would give the 1 the check wants (TST-53).
 mkdir -p "$FAKE_HOME/.ai-containers/piped"
-out="$(printf 'y\n' | run_group rm piped)"; rc=$?
+out="$(printf 'y\n' | run_group rm piped; exit "${PIPESTATUS[1]}")"; rc=$?
 [[ "$rc" -ne 0 && "$out" == *"stdin is not a TTY"* && -d "$FAKE_HOME/.ai-containers/piped" ]] \
   && pass "rm on a non-TTY refuses a piped 'y', non-zero, naming the TTY" \
   || fail "rm on a non-TTY refuses a piped 'y', non-zero, naming the TTY (rc=$rc; out: $out)"
@@ -561,7 +563,7 @@ out="$(printf 'y\n' | run_group rm piped)"; rc=$?
 # gc: the same refusal for orphans, then a clean collection prints no warning,
 # and a volume docker will not remove is warned about.
 mkvol "ai-containers-rvm-orph" "orph"
-out="$(printf 'y\n' | run_group gc)"; rc=$?
+out="$(printf 'y\n' | run_group gc; exit "${PIPESTATUS[1]}")"; rc=$?
 [[ "$rc" -ne 0 && "$out" == *"stdin is not a TTY"* && -f "$FAKE_VOLUMES_DIR/ai-containers-rvm-orph" ]] \
   && pass "gc on a non-TTY refuses, non-zero, and keeps the orphan" \
   || fail "gc on a non-TTY refuses, non-zero, and keeps the orphan (rc=$rc; out: $out)"
