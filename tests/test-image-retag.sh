@@ -498,7 +498,11 @@ rm -f "$E"/allowlist-*.txt
 # locale, takes that line for no key: the note must not name it. Read as
 # sandbox.local.env is, the locale was kept, the em space stripped, and the
 # note named a file the launcher never reads so. Needs a UTF-8 locale in which
-# U+2003 is a space; skipped where there is none.
+# U+2003 is a space; skipped where there is none. The launcher runs with
+# LC_CTYPE=C, not with no locale variable at all: on macOS, Homebrew's bash 5.3
+# takes none for UTF-8 there, so the em space was stripped for the launcher too
+# (bugs review TST-54). LC_ALL stays unset: one set in the environment would
+# win over the file's, which a local read then could not keep.
 hg_loc=""
 for c in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
   if env -u LC_CTYPE -u LANG LC_ALL="$c" bash -c '[[ $'"'"'\xe2\x80\x83'"'"' == [[:space:]] ]]' 2>/dev/null; then hg_loc="$c"; break; fi
@@ -506,7 +510,7 @@ done
 if [[ -n "$hg_loc" ]]; then
   cp "$E/sandbox.env" "$TMP/sandbox.env.hg"
   printf 'LC_ALL=%s\n\xe2\x80\x83AI_CONTAINER_GROUP=host\n' "$hg_loc" >> "$E/sandbox.env"
-  ( cd "$E" && env -u LC_ALL -u LC_CTYPE -u LANG AI_CONTAINER_GROUP=host bash ./build.sh other:tag ) >/dev/null 2>"$TMP/build.err"; rh=$?
+  ( cd "$E" && env -u LC_ALL -u LANG LC_CTYPE=C AI_CONTAINER_GROUP=host bash ./build.sh other:tag ) >/dev/null 2>"$TMP/build.err"; rh=$?
   [[ "$rh" != 0 ]] && grep -qF 'AI_CONTAINER_GROUP=host is no longer supported' "$TMP/build.err" \
     && ! grep -qF 'AI_CONTAINER_GROUP=host is set in' "$TMP/build.err" \
     && pass "the host group's note reads sandbox.env as the launcher does, not as sandbox.local.env" \

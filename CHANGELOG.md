@@ -202,6 +202,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   mutant of `ai_containers_sha256()`'s `return 1` passed it about one run in
   ten under load and failed main's CI twice. The function now reads a
   here-string (bugs review TST-53).
+- **`tests/test-image-retag.sh` passes on a Mac again.** One check ran
+  `build.sh` with no locale variable set, taking that for the C locale, which
+  it is on Linux; Homebrew's bash on macOS takes it for UTF-8, so the launcher
+  itself read the line the check needs it to skip. The check now sets
+  `LC_CTYPE=C` (bugs review TST-54).
 - **`group.sh rm` refuses when docker cannot say whose a volume is.** A label
   docker failed to return was read as no label, so a docker that dropped out
   between two calls had `rm` take the group's own temp volume for another's,
