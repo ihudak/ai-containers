@@ -502,6 +502,18 @@ if [[ "$(id -u)" != 0 ]]; then
       && pass "REPO-30: '$r30_cmd' refuses an unreadable registry before it changes a volume, and leaves the registry as it was" \
       || fail "REPO-30: '$r30_cmd' refuses an unreadable registry before it changes a volume (rc=$RC; $(grep -cE '^volume (create|rm)' "$DOCKER_LOG") volume create/rm; $(tr '\n' ' ' < "$ERR" | cut -c1-160))"
   done
+  # A typed name is judged first, as add and rm judge it: a bad one is named
+  # as such, not as a registry that cannot be read (review of the fix).
+  for r30_cmd in 'sync Bad!' 'reset Bad! --yes'; do
+    setup_world
+    chmod 000 "$HOME/.ai-containers/repos.conf"
+    # shellcheck disable=SC2086 # word-split on purpose: the command's arguments
+    run_repo $r30_cmd
+    chmod 644 "$HOME/.ai-containers/repos.conf"
+    [[ "$RC" != 0 ]] && grep -q "Invalid repo name 'Bad!'" "$ERR" && ! grep -q 'cannot read' "$ERR" \
+      && pass "REPO-30: '$r30_cmd' names the bad name before the unreadable registry" \
+      || fail "REPO-30: '$r30_cmd' names the bad name before the unreadable registry (rc=$RC; $(tr '\n' ' ' < "$ERR" | cut -c1-160))"
+  done
 else
   printf 'SKIP: REPO-30 needs a user that cannot read a mode-000 file; root can\n'
 fi

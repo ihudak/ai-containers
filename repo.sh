@@ -533,6 +533,7 @@ cmd_sync() {
   if (( ! do_all )) && [[ -z "$name" ]]; then
     printf 'ERROR: usage: ./repo.sh sync <name|--all>\n' >&2; exit 1
   fi
+  (( do_all )) || validate_repo_name "$name" || exit 1
   registry_unreadable_refuse 'nothing synced'
 
   local targets=()
@@ -544,7 +545,6 @@ cmd_sync() {
       return 0
     fi
   else
-    validate_repo_name "$name" || exit 1
     repo_is_registered "$name" || {
       printf "ERROR: repo '%s' is not registered. See: ./repo.sh list\n" "$name" >&2
       exit 1
@@ -1076,6 +1076,7 @@ cmd_reset() {
   if (( ! do_all )) && [[ -z "$name" ]]; then
     printf 'ERROR: usage: ./repo.sh reset <name|--all> [--yes]\n' >&2; exit 1
   fi
+  (( do_all )) || validate_repo_name "$name" || exit 1
   registry_unreadable_refuse 'nothing reset'
 
   local targets=()
@@ -1087,7 +1088,6 @@ cmd_reset() {
       return 0
     fi
   else
-    validate_repo_name "$name" || exit 1
     repo_is_registered "$name" || {
       printf "ERROR: repo '%s' is not registered. See: ./repo.sh list\n" "$name" >&2
       exit 1
