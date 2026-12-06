@@ -172,6 +172,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`repo.sh reset` and `sync` no longer say "OK" for a repo they left
+  untouched.** A repo whose volume is labelled for another repo is skipped,
+  as before, and now named in the "not reset:" or "not synced:" line, with
+  status 1; `reset` ended `OK: reset complete.` and exited 0 (bugs review
+  REPO-28).
+- **The repo registry matches a name only as itself.** A name was used as a
+  regular expression, so a hand-edited line named `.*` in
+  `~/.ai-containers/repos.conf` read back the file's comment line, and writing
+  it removed every other repo. Lookups now compare names as strings (bugs
+  review REPO-29).
+- **An unreadable repo registry is no longer overwritten.** `repo.sh` copied
+  `~/.ai-containers/repos.conf` around the record it wrote and ignored a read
+  that failed, so one it could not read was replaced by that record alone.
+  It now stops with `ERROR: cannot read …` and leaves the file, and `add`,
+  `rm`, `sync` and `reset` refuse before they touch a volume (bugs review
+  REPO-30).
 - **A repository a launch protected is known whatever locale or `stat` the
   next launch has.** The launcher's record of what it protected
   (`~/.ai-containers/git-reported.conf`) knows a directory by an identity that

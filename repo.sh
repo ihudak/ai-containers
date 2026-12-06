@@ -384,6 +384,16 @@ reset_git() {   # $1 = volume  $2 = primary branch
   return 0
 }
 
+# A registry that cannot be read cannot say whether a name is registered or
+# which repos there are, and the write that ends a command would fail after
+# its volumes had changed; an unreadable one was overwritten by that write
+# (bugs review REPO-30). Called before a command touches a volume.
+registry_unreadable_refuse() {   # <what is not done, for the error>
+  [[ -e "$repo_registry_file" && ! -r "$repo_registry_file" ]] || return 0
+  printf 'ERROR: cannot read %s — %s.\n' "$repo_registry_file" "$1" >&2
+  exit 1
+}
+
 cmd_add() {
   local name="$1" source="${2:-}"
   [[ -z "$name" || -z "$source" ]] && { printf 'ERROR: usage: ./repo.sh add <name> <host-path|git-url>\n' >&2; exit 1; }
@@ -393,6 +403,7 @@ cmd_add() {
   # (bugs review PRJ-5). Only new names: an existing one is still synced and removed.
   [[ "$name" != *--* ]] || { printf "ERROR: repo name '%s' contains '--', which working-copy volume names use; choose another.\n" "$name" >&2; exit 1; }
 
+  registry_unreadable_refuse "repo '$name' not added"
   if repo_is_registered "$name"; then
     printf "ERROR: repo '%s' is already registered.\n" "$name" >&2
     printf "       Refresh it:  ./repo.sh sync %s\n" "$name" >&2
@@ -458,9 +469,12 @@ cmd_add() {
 # Sync a single registered repo from its source (used by cmd_sync).
 sync_one() {
   local name="$1"
+  # A repo skipped is a repo not synced or reset: it returns 1, so the run names
+  # it and exits non-zero (bugs review REPO-28). Only `--all` reaches this one,
+  # with a registry line it cannot look up again.
   local record; record="$(repo_registry_lookup "$name")" || {
     printf "  SKIP %s: not registered.\n" "$name" >&2
-    return 0
+    return 1
   }
   local type source vol backend
   type="$(repo_record_field "$record" 2)"
@@ -479,7 +493,7 @@ sync_one() {
   local owner; owner="$(foreign_base_owner "$name" "$vol")"
   if [[ -n "$owner" ]]; then
     printf '  SKIP %s: volume %s is labelled for repo "%s"; left untouched.\n' "$name" "$vol" "$(_ac_term "$owner")" >&2
-    return 0
+    return 1
   fi
 
   # Every step is checked here, not left to `set -e`: cmd_sync calls this in a
@@ -519,6 +533,8 @@ cmd_sync() {
   if (( ! do_all )) && [[ -z "$name" ]]; then
     printf 'ERROR: usage: ./repo.sh sync <name|--all>\n' >&2; exit 1
   fi
+  (( do_all )) || validate_repo_name "$name" || exit 1
+  registry_unreadable_refuse 'nothing synced'
 
   local targets=()
   if (( do_all )); then
@@ -529,7 +545,6 @@ cmd_sync() {
       return 0
     fi
   else
-    validate_repo_name "$name" || exit 1
     repo_is_registered "$name" || {
       printf "ERROR: repo '%s' is not registered. See: ./repo.sh list\n" "$name" >&2
       exit 1
@@ -692,6 +707,7 @@ cmd_rm() {
   [[ "${2:-}" == "--yes" ]] && assume_yes=1
   [[ -z "$name" ]] && { printf 'ERROR: usage: ./repo.sh rm <name> [--yes]\n' >&2; exit 1; }
   validate_repo_name "$name" || exit 1
+  registry_unreadable_refuse "repo '$name' not removed"
 
   if ! repo_is_registered "$name" && ! docker volume inspect "$(repo_volume_name "$name")" >/dev/null 2>&1; then
     printf "Nothing to remove: '%s' is neither registered nor has a volume.\n" "$name"
@@ -767,9 +783,12 @@ cmd_rm() {
 # Reset a single registered repo to a clean state (used by cmd_reset).
 reset_one() {
   local name="$1" primary="${2:-}"
+  # A repo skipped is a repo not synced or reset: it returns 1, so the run names
+  # it and exits non-zero (bugs review REPO-28). Only `--all` reaches this one,
+  # with a registry line it cannot look up again.
   local record; record="$(repo_registry_lookup "$name")" || {
     printf "  SKIP %s: not registered.\n" "$name" >&2
-    return 0
+    return 1
   }
   local type source vol backend
   type="$(repo_record_field "$record" 2)"
@@ -788,7 +807,7 @@ reset_one() {
   local owner; owner="$(foreign_base_owner "$name" "$vol")"
   if [[ -n "$owner" ]]; then
     printf '  SKIP %s: volume %s is labelled for repo "%s"; left untouched.\n' "$name" "$vol" "$(_ac_term "$owner")" >&2
-    return 0
+    return 1
   fi
 
   # Every step is checked here, not left to `set -e`, which bash ignores in
@@ -1057,6 +1076,8 @@ cmd_reset() {
   if (( ! do_all )) && [[ -z "$name" ]]; then
     printf 'ERROR: usage: ./repo.sh reset <name|--all> [--yes]\n' >&2; exit 1
   fi
+  (( do_all )) || validate_repo_name "$name" || exit 1
+  registry_unreadable_refuse 'nothing reset'
 
   local targets=()
   if (( do_all )); then
@@ -1067,7 +1088,6 @@ cmd_reset() {
       return 0
     fi
   else
-    validate_repo_name "$name" || exit 1
     repo_is_registered "$name" || {
       printf "ERROR: repo '%s' is not registered. See: ./repo.sh list\n" "$name" >&2
       exit 1

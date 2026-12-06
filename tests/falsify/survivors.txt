@@ -1431,7 +1431,6 @@ sandbox-common.sh:logic-flip:b87a455145e454e0b23077c0d1d46eeb42a53570
 sandbox-common.sh:return-flip:ab16e807f67d6a822ad880f972f2c24df0b941ca
 sandbox-common.sh:return-flip:dc834ecb3784c77e14d7be55fb84b52bcfb07451
 sandbox-common.sh:logic-flip:7733fddee5e5a46a222ec0f4fd6fd1304e83b572
-sandbox-common.sh:logic-flip:05185a4217210c457f484b07881dac4ebd3b8b60
 sandbox-common.sh:logic-flip:8787918eb64241b7728a98c29c688107f2000c17
     return 0                (volumes_named, answering from the label table; the
                              last line of repo_base_volumes)
@@ -1442,8 +1441,6 @@ sandbox-common.sh:logic-flip:8787918eb64241b7728a98c29c688107f2000c17
                                                 (unlabelled_owner)
     done < <(docker ps --quiet --filter "volume=$1" 2>/dev/null || true)
                                                 (docker_volume_mounted_rw)
-    grep -avE "^${name}\|" "$repo_registry_file" > "$tmp" 2>/dev/null || true
-                                                (repo_registry_upsert, _remove)
     awk -F'|' '!/^[[:space:]]*(#|$)/ && $1 != "" { print $1 }' … || true
                                                 (repo_registry_names)
   damaged:  each `return 0` becomes `return 1`; each `|| true` becomes `&& true`.
@@ -1459,9 +1456,8 @@ sandbox-common.sh:logic-flip:8787918eb64241b7728a98c29c688107f2000c17
     is off; its first return is reached only for a volume outside
     `<prefix>-repo-`, which no caller passes. A `|| true` inside a process
     substitution: its status is never reported, a failure on the left of
-    `&&` does not trigger errexit, and the output is the same. The registry
-    grep is followed by more commands in its function; the awk is read
-    through `< <(…)`, or as the first command of a `{ …; }` group whose
+    `&&` does not trigger errexit, and the output is the same. The awk is
+    read through `< <(…)`, or as the first command of a `{ …; }` group whose
     status is its last command's.
 
 GROUP: sandbox-common.sh — _group_volume_shared_note's returns when no note is due

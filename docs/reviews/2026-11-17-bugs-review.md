@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-55, LNCH-35, LNCH-36 and GIT-108, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-55, LNCH-35, LNCH-36, GIT-108 and REPO-28 to REPO-30, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -89,6 +89,9 @@
 | LNCH-35 | CONFIRMED | GIT-41's refusal tells `VAULT_PATH`, `SPECS_PATH` and the working directory to "mount it :ro", which they cannot (found 2026-12-03, a user's report) |
 | LNCH-36 | PLAUSIBLE | an agent can change the vault's Obsidian plugins, which Obsidian runs on the host (found 2026-12-03, with LNCH-35) |
 | GIT-108 | CONFIRMED | the record of protected repositories is written in the launch's locale, so a launch from a shell with another locale, or with another `stat`, does not know what it holds (found 2026-12-04, following LNCH-36 up) |
+| REPO-28 | CONFIRMED | `reset` and `sync` of a repo whose volume is labelled for another repo leave it untouched, then end "OK: reset complete." with status 0 (found 2026-12-06, planning GAP-2's `repo.sh` pass) |
+| REPO-29 | CONFIRMED | the repo registry matches a name as a pattern: a line named `.*` reads back another line, and writing it drops every other repo (found 2026-12-06, with REPO-28) |
+| REPO-30 | CONFIRMED | a repo registry that cannot be read is overwritten by the next record written, every other repo's line gone (found 2026-12-06, fixing REPO-29) |
 
 ---
 
@@ -1148,3 +1151,34 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
   The same happened when `stat` changed between GNU's and uutils', which writes whole seconds for `%.9W` (PLAT-12; Ubuntu 26.04's default), at an upgrade or with another `PATH`. Writing the C locale alone would have made the fix itself such a change, for every record written in a comma locale.
 - **Repro:** G336: a `stat` shim that writes a comma unless it runs in the C locale. Launch 1 with it, a session that drops G320's submodule from the index; launch 2 without it: 0 binds of the submodule, was 4, and the project's NOTE again.
 - **Expected:** a record knows a directory whatever locale or `stat` wrote it.
+
+### REPO-28: `reset` and `sync` of a repo whose volume is labelled for another repo leave it untouched, then end "OK: reset complete." with status 0
+- **Status: FIXED** (2026-12-06, Linux agent). Both skips in `sync_one()` and `reset_one()`, a volume labelled for another repo and a name the registry does not hold, return 1, so the run names the repo in its "not synced:" or "not reset:" line and exits 1.
+- **Severity:** LOW (nothing is changed; the run says it did what it did not, and a script that checks the status is told the repo is clean)
+- **Confidence:** CONFIRMED (reproduced in `tests/test-repo-destructive.sh`'s REPO-11 fixtures: `reset docs --yes` printed the SKIP line, then `OK: reset complete.`, and exited 0)
+- **Location:** `repo.sh`: `sync_one()` and `reset_one()`, the `SKIP … left untouched` and `SKIP … not registered` branches (`return 0`)
+- **Introduced:** with REPO-11's refusal; REPO-22 and REPO-24, which made a repo left untouched end non-zero, did not reach it
+- **What happens:** REPO-11 made `sync` and `reset` leave alone a base volume labelled for another repo, which a nested `REPO_VOLUME_PREFIX` can put under this repo's name. The skip returned 0, so `cmd_reset()` counted the repo as reset and printed `OK: reset complete.`, the message REPO-22 removed for a repo left untouched, and `cmd_sync()` exited 0. The skip of a name the registry does not hold did the same; only `--all` reaches it (a typed name is checked first), with a registry line it cannot look up again.
+- **Expected:** a repo not reset or synced is named as such, and the run exits non-zero (REPO-24).
+- **Not changed:** `reset` of a Linux bind-backend repo, which has no volume, still ends `OK: reset complete.`: its host checkout is left alone by design, and `reset` prints how to clean it (`docs/repos-and-mounts.md`).
+- **Tests:** `tests/test-repo-destructive.sh`, on the four REPO-11 cases (`reset` and `sync` of a git and a path repo on another repo's volume): non-zero, `not reset: docs` or `not synced: docs`, and no `OK: reset complete.`; and `sync_one` and `reset_one` called directly, `repo.sh` sourced as project.sh sources it, on a name the registry does not hold. All six red on the old code. Found by the Opus review of the plan for GAP-2's `repo.sh` pass, whose mutants `return 0` → `return 1` at both branches survived.
+
+### REPO-29: the repo registry matches a name as a pattern: a line named `.*` reads back another line, and writing it drops every other repo
+- **Status: FIXED** (2026-12-06, Linux agent). `repo_registry_lookup()`, `repo_registry_upsert()` and `repo_registry_remove()` compare a line's first field with the name as a string (`awk`, the name through `ENVIRON`, in the C locale, so a byte that is not UTF-8 is still compared; REPO-18), and a line with no `|` is no record, as before. Both sides have `""` appended: awk compares two values that look like numbers as numbers, so the first version of the fix took `1` for `01` and `1e5` for `100000`, and mawk `0x1` for `01` (found by its review; `validate_repo_name` accepts every one of these names).
+- **Severity:** LOW (a name `add` or a typed command takes is checked to be lowercase letters, digits and dashes, so only a hand-edited or damaged `~/.ai-containers/repos.conf`, which no container can write, holds such a name)
+- **Confidence:** CONFIRMED (in `tests/test-repo-registry.sh`, on the old code: a lookup of `.*` returned the file's `# format:` comment line, a lookup of `alph.` found `alpha`, and an upsert of `.*` left only its own line)
+- **Location:** `sandbox-common.sh`: `repo_registry_lookup()` (`grep -aE "^${name}\|"`), `repo_registry_upsert()` and `repo_registry_remove()` (`grep -avE "^${name}\|"`)
+- **Introduced:** before the 2026-10-26 window
+- **What happens:** the name was put into an extended regular expression unescaped. `sync --all` and `reset --all` take each name from the registry file (`repo_registry_names()`) without checking it, so a line named `.*` was read back as the first line holding a `|`, the file's `# format:` comment, whose fields gave it type `type` and source `source`; its `repo_registry_upsert` removed every line matching `^.*\|`, which is every repo, and `list` showed the comment as its record.
+- **Expected:** a name matches only its own line.
+- **Tests:** `tests/test-repo-registry.sh`: a lookup of `.*` returns its own record, a lookup of `alph.` finds none, a line with no `|` is no record, an upsert of `.*` keeps `alpha` and `beta` and updates its own line once, and its remove leaves the others. Five of these seven red on the old code; the line with no `|`, and the one line an upsert of `.*` leaves, held there too. Three more guard the comparison itself: `1`, `001`, `1000`, `0x1` and `1e0` match none of `01` and `1e3`, each of those reads back its own record, and removing `1` and `1000` and writing `0x1` keeps both. They hold on the old code and went red on the fix's first version under gawk; they pass under mawk 1.3.4 too (`ubuntu:22.04`).
+
+### REPO-30: a repo registry that cannot be read is overwritten by the next record written, every other repo's line gone
+- **Status: FIXED** (2026-12-06, Linux agent). `repo_registry_upsert()` and `repo_registry_remove()` stop with `ERROR: cannot read <registry> — registry record for <name> not written` (or `not removed`) and leave the file as it is when the read fails (`_repo_registry_without()`). `repo.sh`'s `add`, `rm`, `sync` and `reset` refuse a registry that exists and cannot be read before they touch a volume (`registry_unreadable_refuse()`): `rm` removed the volumes and then failed to drop the line, and `sync --all` and `reset --all` read no names and ended with status 0 (found by the fix's review). The other callers either check the status or run under `set -e`, so the command ends there with that error.
+- **Severity:** LOW (`~/.ai-containers/repos.conf` is the user's own file, which no container writes; one unreadable by mode, a damaged disk or a failed read loses every registration at the next `add`, `sync`, `reset`, `rm` or `reindex`. Volume-backed repos can be recovered with `./repo.sh reindex`; bind-backend repos, which have no volume, cannot)
+- **Confidence:** CONFIRMED (in `tests/test-repo-registry.sh`, on the old code: with the registry at mode 000, an upsert returned 0 and left the file holding the new record alone)
+- **Location:** `sandbox-common.sh`: `repo_registry_upsert()` and `repo_registry_remove()` (`grep -avE "^${name}\|" "$repo_registry_file" > "$tmp" 2>/dev/null || true`, then `mv "$tmp" "$repo_registry_file"`)
+- **Introduced:** before the 2026-10-26 window
+- **What happens:** both copy the registry into a temporary file without the record being written, then move that file over the registry. A read that failed was ignored (`2>/dev/null || true`), so the temporary file held only the new record, or nothing, and replaced the registry. `add` also took an unreadable registry for one that does not hold the name, made and seeded the volume, and only then wrote the record.
+- **Expected:** a registry that cannot be read is not written over, and the command says why.
+- **Tests:** `tests/test-repo-registry.sh`: with the registry at mode 000, an upsert and a remove both return 1, say `cannot read`, and leave the file as it was. `tests/test-repo-destructive.sh`: `add` of a git repo, `rm`, `sync` and `reset` of one repo, and `sync --all` and `reset --all`, each with the registry at mode 000, exit non-zero, saying `cannot read`, with no `docker volume create` or `rm` and no git helper, and leave the registry as it was. All red on the old code. Root reads a mode-000 file, so both skip as root, as in CI's bash-floor job.

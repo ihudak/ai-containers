@@ -375,6 +375,62 @@ check "'alpha' record is unaffected by inserting the similarly-named 'alphabeta'
   "alpha|git|git@example.com:org/alpha.git|100|999|volume" "$(repo_registry_lookup "alpha")"
 repo_registry_remove "alphabeta"
 
+# REPO-29: a name is compared as a string, never used as a pattern. The anchored
+# grep took a hand-edited line named `.*` as a pattern that matched every
+# record: lookup returned the first repo's, and upsert and remove of it dropped
+# every other line. A line that holds no `|` is no record, as before.
+printf '.*|path|/srv/dot|1|1|bind\nzeta\n' >> "$REGISTRY_FILE"
+check "REPO-29: lookup of '.*' returns its own record, not the first repo's" \
+  ".*|path|/srv/dot|1|1|bind" "$(repo_registry_lookup '.*')"
+repo_registry_lookup 'alph.' >/dev/null 2>&1
+check_rc "REPO-29: lookup of 'alph.' matches no record (it is no name in the registry)" 1 $?
+repo_registry_lookup 'zeta' >/dev/null 2>&1
+check_rc "REPO-29: a line with no '|' is no record to lookup" 1 $?
+repo_registry_upsert '.*' "path" "/srv/dot" "1" "2" "bind"
+check "REPO-29: upsert of '.*' keeps alpha" \
+  "alpha|git|git@example.com:org/alpha.git|100|999|volume" "$(repo_registry_lookup "alpha")"
+check "REPO-29: upsert of '.*' keeps beta" \
+  "beta|path|/home/dev/beta|300|300|bind" "$(repo_registry_lookup "beta")"
+check "REPO-29: upsert of '.*' updates its own record, once" \
+  "1|.*|path|/srv/dot|1|2|bind" "$(grep -cF '.*|' "$REGISTRY_FILE")|$(repo_registry_lookup '.*')"
+repo_registry_remove '.*'
+check "REPO-29: remove of '.*' removes only its own record" \
+  "alpha beta zeta" "$(grep -vE '^[[:space:]]*(#|$)' "$REGISTRY_FILE" | cut -d'|' -f1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+grep -vxF 'zeta' "$REGISTRY_FILE" > "$REGISTRY_FILE.tmp" && mv "$REGISTRY_FILE.tmp" "$REGISTRY_FILE"
+
+# REPO-29, review of the fix: awk compares two values that look like numbers as
+# numbers, so `$1 == ENVIRON[…]` took `1` for `01`, `1e3` for `1000` and, in
+# mawk, `0x1` for `01`. validate_repo_name accepts every one of these names.
+printf '01|path|/srv/zero-one|1|1|bind\n1e3|git|git@x:e3.git|1|1|volume\n' >> "$REGISTRY_FILE"
+r29_n=''
+for r29_name in 1 001 1000 0x1 1e0; do
+  repo_registry_lookup "$r29_name" >/dev/null 2>&1 && r29_n+=" $r29_name"
+done
+check "REPO-29: a name that reads as a number matches no other line (1, 001, 1000, 0x1, 1e0 none registered)" "" "$r29_n"
+check "REPO-29: lookup of '01' and '1e3' each returns its own record" \
+  "01|path|/srv/zero-one|1|1|bind 1e3|git|git@x:e3.git|1|1|volume" "$(repo_registry_lookup 01) $(repo_registry_lookup 1e3)"
+repo_registry_remove 1; repo_registry_remove 1000
+repo_registry_upsert 0x1 git git@x:hex.git 2 2 volume
+check "REPO-29: remove of '1' and '1000' and upsert of '0x1' keep '01' and '1e3'" \
+  "01 0x1 1e3 alpha beta" "$(grep -vE '^[[:space:]]*(#|$)' "$REGISTRY_FILE" | cut -d'|' -f1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+for r29_name in 01 1e3 0x1; do repo_registry_remove "$r29_name"; done
+
+# REPO-30: a registry that cannot be read is left as it is. upsert and remove
+# wrote what they read over it, so an unreadable one was replaced by the new
+# record alone, every other repo's line gone. Root reads it anyway, so the
+# check needs another user (CI's suite-floor job runs as root).
+if [[ "$(id -u)" != 0 ]]; then
+  r30_before="$(cat "$REGISTRY_FILE")"
+  chmod 000 "$REGISTRY_FILE"
+  repo_registry_upsert "omega" "git" "git@example.com:org/omega.git" "5" "5" "volume" >/dev/null 2>"$TMP/r30.err"; r30_up=$?
+  repo_registry_remove "alpha" >/dev/null 2>>"$TMP/r30.err"; r30_rm=$?
+  chmod 644 "$REGISTRY_FILE"
+  check "REPO-30: upsert and remove of an unreadable registry fail, saying so, and leave it as it was" \
+    "1|1|yes|$r30_before" "$r30_up|$r30_rm|$(grep -q 'cannot read' "$TMP/r30.err" && echo yes || echo no)|$(cat "$REGISTRY_FILE")"
+else
+  printf 'SKIP: REPO-30 needs a user that cannot read a mode-000 file; root can\n'
+fi
+
 # ─────────────────────────────────────────────────────────────────────────────
 # REGRESSION: repo_registry_upsert / repo_registry_names must be robust to a
 # repos.conf whose LAST LINE has no trailing newline (records used to get glued

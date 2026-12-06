@@ -1269,10 +1269,17 @@ repo_registry_ensure() {
 repo_registry_lookup() {
   local name="$1"
   [[ -f "$repo_registry_file" ]] || return 1
-  # -a: a line holding a byte that is not UTF-8 is still a line. GNU grep
-  # suppresses such a match as "binary", which read back an empty record: no
-  # source, so a re-seed copied the current directory (bugs review REPO-18).
-  grep -aE "^${name}\|" "$repo_registry_file" 2>/dev/null | head -1
+  # The name is compared as a string, never used as a pattern: as one, a
+  # hand-edited line named `.*` matched every record (bugs review REPO-29).
+  # Both sides get `""` appended, because awk compares two values that look
+  # like numbers as numbers: `1` matched `01`, and in mawk `0x1` too. A line
+  # with no `|` is no record. LC_ALL=C: a line holding a byte that is not
+  # UTF-8 is still a line, compared byte for byte (REPO-18: GNU grep read
+  # such a line back as an empty record).
+  local rec
+  rec="$(_rr_name="$name" LC_ALL=C awk -F'|' 'NF > 1 && ($1 "") == (ENVIRON["_rr_name"] "") { print; exit }' "$repo_registry_file" 2>/dev/null)"
+  [[ -n "$rec" ]] || return 1
+  printf '%s\n' "$rec"
 }
 
 repo_is_registered() {
@@ -1298,16 +1305,27 @@ repo_record_backend() {
 }
 
 # Insert or replace a registry record.
+# Every line of the registry but <name>'s record, compared as repo_registry_lookup
+# compares it: as a string, a line with no `|` kept (bugs review REPO-29).
+# Non-zero, with an ERROR naming <what>, when the registry cannot be read: its
+# callers write what this prints over the registry, and an unreadable one was
+# replaced by the new record alone, every other repo's line gone (REPO-30).
+_repo_registry_without() {   # <name> <what was not done, for the error>
+  _rr_name="$1" LC_ALL=C awk -F'|' '!(NF > 1 && ($1 "") == (ENVIRON["_rr_name"] ""))' "$repo_registry_file" 2>/dev/null && return 0
+  printf 'ERROR: cannot read %s — registry record for %s %s\n' "$repo_registry_file" "$1" "$2" >&2
+  return 1
+}
+
 repo_registry_upsert() {
   local name="$1" type="$2" source="$3" added="$4" synced="$5" backend="${6:-}"
   repo_registry_ensure
   local tmp; tmp="$(mktemp)" || { printf 'ERROR: mktemp failed — registry record for %s not written\n' "$name" >&2; return 1; }
-  grep -avE "^${name}\|" "$repo_registry_file" > "$tmp" 2>/dev/null || true
+  _repo_registry_without "$name" 'not written' > "$tmp" || { rm -f "$tmp"; return 1; }
   # Guard against a carried-over final line that lacks a trailing newline (older
-  # writer, hand-edit, or partial/interrupted write). GNU grep ends every line it
-  # prints with one, the last too (measured: grep 3.12), so with it this never
-  # fires; it is for a grep that passes the missing newline through, where
-  # appending the new record straight onto that line would glue two into one.
+  # writer, hand-edit, or partial/interrupted write). awk ends every line it
+  # prints with one, the last too, so this never fires today; it keeps the new
+  # record from being glued onto that line if the copy above ever passes the
+  # missing newline through, as some greps that once made it did.
   if [[ -s "$tmp" && -n "$(tail -c1 "$tmp")" ]]; then printf '\n' >> "$tmp"; fi
   printf '%s|%s|%s|%s|%s|%s\n' "$name" "$type" "$source" "$added" "$synced" "$backend" >> "$tmp"
   mv "$tmp" "$repo_registry_file"
@@ -1317,7 +1335,7 @@ repo_registry_remove() {
   local name="$1"
   [[ -f "$repo_registry_file" ]] || return 0
   local tmp; tmp="$(mktemp)" || { printf 'ERROR: mktemp failed — registry record for %s not removed\n' "$name" >&2; return 1; }
-  grep -avE "^${name}\|" "$repo_registry_file" > "$tmp" 2>/dev/null || true
+  _repo_registry_without "$name" 'not removed' > "$tmp" || { rm -f "$tmp"; return 1; }
   mv "$tmp" "$repo_registry_file"
 }
 
