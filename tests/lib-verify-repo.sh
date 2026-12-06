@@ -14,7 +14,8 @@
 # under test) and ENGINE_DIR (dir containing the real bash-floor.sh) BEFORE
 # sourcing this file, and must have already set LAYER_CHECKS_CONF and sourced
 # tests/lib-layer-checks.sh (this file calls lc_rows). Provides: mk_repo(),
-# run_verify(), stub binaries at $TMP/bin/{docker,shellcheck}, and $WITNESS_LOG.
+# run_verify(), stub binaries at $TMP/bin/{docker,shellcheck}, a faked
+# `uname -s` there (Linux; fake_kernel() changes it), and $WITNESS_LOG.
 #
 # Two opt-in modes, both default OFF because test-verify-exit-code.sh shares
 # mk_repo() and asserts canned exit codes:
@@ -174,6 +175,20 @@ done < <(lc_rows check)
   echo "lib-verify-repo.sh: no repo-script stubs declared in $LAYER_CHECKS_CONF" >&2
   exit 1
 }
+
+# `uname -s` IS FAKED, Linux by default (feature-gaps review GAP-32). Phase 6's
+# defaults differ by platform: on macOS an unset PHASES leaves it out, its clock
+# is 300 s and the container-only targets are skipped. So a run_verify() on the
+# real kernel asserts the host, not the code: a check of the Linux defaults is
+# green in CI and red on every Mac, and one that passes on a Mac only because
+# its stub repo lacks tests/falsify/container-only.conf passes by accident. A
+# caller that wants the Darwin branch says `fake_kernel Darwin` and puts the
+# Linux fake back after. Anything but `uname -s` is the real uname.
+fake_kernel() {  # <name> → run_verify()'s `uname -s` prints it
+  printf '#!/usr/bin/env bash\n[ "$1" = "-s" ] && { echo %s; exit 0; }\nexec /usr/bin/uname "$@"\n' "$1" > "$TMP/bin/uname"
+  chmod +x "$TMP/bin/uname"
+}
+fake_kernel Linux
 
 # ── git probe ────────────────────────────────────────────────────────────────
 # mk_repo's stub repo must be a real git repository with at least one tracked

@@ -497,11 +497,29 @@ fr_perf_cpus() {
 # That is the exact silent shrinkage --max-unproven-pct exists to bound, bought
 # for 12 minutes on a hundred-minute run.
 #
-# So the cap stays at 1, now for a measured reason rather than a retracted one.
+# So the cap stayed at 1, for a measured reason rather than a retracted one.
 # Controls stayed green and no verdict was INVERTED, so the failure mode is
 # fewer answers rather than wrong ones -- which is why the knobs are left open:
 # an operator who wants the 21 % can take it with FALSIFY_JOBS, and should raise
 # FALSIFY_TIMEOUT with it, because the clock is what the load consumes first.
+#
+# AND THEN IT WAS MEASURED AGAIN, AND THE CAP IS 4. 2026-12-05, the Mac agent
+# (feature-gaps review GAP-32, PLAT-13): an Apple M5 Pro (6 performance + 12
+# efficiency cores), macOS 27.2.1, group.sh's slice of 27 mutants at
+# `--timeout 120`:
+#
+#            wall      speed-up   summed mutant time   verdicts
+#   jobs=1   1,865 s     1.00x         1,709 s          27 killed
+#   jobs=2     939 s     1.99x             --           27 killed
+#   jobs=4     588 s     3.17x         1,903 s          27 killed
+#
+# Four workers paid 11 % more per mutant and bought 3.17 times the throughput,
+# and no verdict moved. What load ate was the clock: one mutant that took 115 s
+# alone reached the 120 s clock at four, killed only because its FAIL: line came
+# first. So verify-on-host.sh's Phase 6 gives macOS a 300 s clock with this cap.
+# 4 is the most workers observed clean, as 1 was before: more were not measured,
+# nor were the largest targets under load (PLAT-14), so the cap is that number
+# and not the performance-core count fr_perf_cpus reads.
 #
 # It lives HERE, in the budget, and not in verify-on-host.sh — where it was
 # first written and where it was wrong twice over. `auto` means "work out a
@@ -514,7 +532,7 @@ fr_perf_cpus() {
 # macOS only, invisible to CI, found by a host run.
 fr_fork_cost_cap() {
   [[ "$(uname -s)" == "Darwin" ]] || return 0
-  printf '1'
+  printf '4'
 }
 
 fr_cpu_budget() {   # workers this host can actually run: min(reported, quota, perf, fork cost)

@@ -21,7 +21,8 @@
 #                                              # so they run with the VM stopped
 #   FALSIFY_TIMEOUT=300 FALSIFY_JOBS=6 PHASES=6 bash ./verify-on-host.sh
 #                                              # Phase 6's per-mutant clock and
-#                                              # worker count (default 120, auto)
+#                                              # worker count (default 120, auto;
+#                                              # 300 on macOS)
 #
 # IT_EXTRA_ARGS is forwarded verbatim to tests/integration/run.sh in Phase 4, on
 # top of the --require security this script always passes. Phase 4 deliberately
@@ -32,8 +33,8 @@
 # FALSIFY_TIMEOUT and FALSIFY_JOBS are Phase 6's equivalents, and exist because
 # that phase tells you to reach for exactly those two when a run comes back with
 # a chunk of the corpus unmeasured. Both default to what the phase always used
-# (120 seconds per mutant, one worker per available CPU), and the phase banner
-# prints the values it actually ran with.
+# (120 seconds per mutant, 300 on macOS since GAP-32; one worker per available
+# CPU), and the phase banner prints the values it actually ran with.
 #
 # Phases (each independent; a later phase still runs if an earlier one fails).
 # Numbers are IDENTIFIERS, not execution order — the script actually runs them
@@ -51,7 +52,9 @@
 #      ratchet scored against that same fresh run, project.sh and
 #      sandbox-common.sh run as CI runs them (--select-oracles --stop-at-kill).
 #      Mirrors hermetic-checks.yml's
-#      `falsify` job. Needs no Docker; costs hours (days on macOS, GAP-32).
+#      `falsify` job. Needs no Docker; costs hours. On macOS an unset PHASES
+#      leaves it out, and asked for it skips the targets that run only in a
+#      Linux container (feature-gaps review GAP-32).
 #   4  the runtime integration corpus — delegated in full to
 #      tests/integration/run.sh. No test logic lives here.
 #
@@ -278,6 +281,18 @@ CHECK_SANDBOX_VERSION_SH="$REPO/check-sandbox-version.sh"
 # defaults to selected — a local layer nobody selects is not a local layer.
 #   PHASES=0 bash verify-on-host.sh      # environment banner only
 #   PHASES="5 7" bash verify-on-host.sh  # skip the phases that need Docker
+# ON macOS AN UNSET PHASES LEAVES PHASE 6 OUT (feature-gaps review GAP-32, the
+# user's choice, 2026-12-06). Measured on a Mac on 2026-12-05, the falsify
+# corpus took about 62 hours at one worker there, and Phase 6 at its defaults
+# ended red after about 15; CI runs the whole corpus on every pull request and
+# is the reference. PHASES naming 6 still runs it (see Phase 6 for how). Empty
+# counts as unset, as it does for the default below; a PHASES of whitespace is
+# not empty, and is still refused there (TST-38).
+_p6_mac_default=0
+if [[ -z "${PHASES:-}" && "$(uname -s)" == "Darwin" ]]; then
+  PHASES="4 5 7"
+  _p6_mac_default=1
+fi
 PHASES="${PHASES:-4 5 6 7}"
 # The words PHASES names, however whitespace separates them, and never a glob:
 # want_phase() matches space-separated words only, so `$'5\n7'` passed the check
@@ -325,6 +340,11 @@ fi
 # ── Phase 0: environment ────────────────────────────────────────────────────────
 say "PHASE 0 — environment"
 sub "uname:            $(uname -sm)"
+if (( _p6_mac_default )); then
+  sub "NOTE: Phase 6, the falsify mutation tier, is left out on macOS unless PHASES names it:"
+  sub "      CI runs the whole corpus on every pull request, and is the reference. Here it"
+  sub "      takes about 12 hours: PHASES=6 bash ./verify-on-host.sh (feature-gaps review GAP-32)."
+fi
 sub "docker:           $(docker --version 2>&1 | head -1)"
 sub "buildx:           $(docker buildx version 2>&1 | head -1)"
 sub "DOCKER_HOST:      ${DOCKER_HOST:-<unset>}"
@@ -337,10 +357,11 @@ fi
 # refused to run them, so `PHASES=6` demanded a running daemon to do work that
 # has no container in it.
 #
-# That is not a technicality. Phase 6 runs SERIALLY on macOS and takes hours, and
-# the obvious way to give it the whole machine is to stop the VM that is holding
-# 12 vCPUs and 36 GiB -- which this check turned into an immediate exit 1. The
-# one configuration that makes the slowest phase fastest was the one it forbade.
+# That is not a technicality. Phase 6 takes hours, about twelve on macOS (GAP-32),
+# and the obvious way to give it the whole machine is to stop the VM that is
+# holding 12 vCPUs and 36 GiB -- which this check turned into an immediate exit 1.
+# The one configuration that makes the slowest phase fastest was the one it
+# forbade.
 #
 # The set is named rather than inlined so it stays answerable: 4 delegates to the
 # integration corpus, 5 re-runs the suite inside the bash-floor container (line
@@ -702,7 +723,7 @@ fi
 # tree under test. Freezing a run artefact and checking against it would make
 # this a historical measurement of a tree that no longer exists.
 #
-# --timeout 120 matches CI, and for the same reason: UNPROVEN means "the oracle
+# --timeout 120 matches CI (300 on macOS, below), and for the same reason: UNPROVEN means "the oracle
 # timed out without printing FAIL:", so a slow machine turns a kill into an
 # unclassified survivor and fails the ratchet for a reason that has nothing to
 # do with the tree. A developer's laptop is exactly the loaded machine that
@@ -741,7 +762,8 @@ fl_keep=0
 # unresolved, with the note naming the right lever and the lever not existing.
 #
 # The defaults ARE what was hardcoded, so an unset environment runs exactly what
-# it always ran. Phase 4's IT_EXTRA_ARGS is the same idea for the same reason.
+# it always ran, but for macOS's clock (below, GAP-32). Phase 4's IT_EXTRA_ARGS
+# is the same idea for the same reason.
 # `auto` is resolved by the corpus itself (fr_cpu_budget), which narrows by
 # reported CPUs, cgroup quota, performance cores AND — since a macOS host run
 # proved it necessary — fork cost. That knowledge belongs there, not here: this
@@ -749,39 +771,35 @@ fl_keep=0
 # DEFAULT platform-dependent, which is exactly what broke
 # test-verify-exit-code.sh's assertion that the defaults come from the code and
 # not from the operator's shell. Measured and recorded beside fr_fork_cost_cap.
+# The clock below is platform-dependent all the same (GAP-32), and that is why
+# tests/lib-verify-repo.sh fakes `uname -s`: a check of the defaults reads the
+# code's, never the host's.
 fl_jobs="${FALSIFY_JOBS:-auto}"
-fl_timeout="${FALSIFY_TIMEOUT:-120}"
-# HOW LONG, honestly, and platform-aware — because the previous wording was
-# "a few minutes" and on macOS this phase takes about forty-five. A progress
-# line that understates by 20x is how somebody decides the run has hung and
-# kills it at minute ten, which costs them the whole phase and teaches them
-# not to run it again. Measured on one Apple Silicon machine, same 264-mutant
-# corpus, same hardware: ~76s inside the Linux dev container at --jobs 8,
-# THIS TIER RUNS SERIALLY ON macOS. fr_fork_cost_cap narrows `auto` to ONE
-# worker there, and the run that establishes it is recorded beside that function
-# rather than repeated here -- the short version being that six workers bought
-# 1.21x and turned two KILLED mutants UNPROVEN, because the ceiling is a GLOBAL
-# fork throughput one and more workers divide it rather than add to it. So the
-# wall clock is the whole corpus, one mutant at a time, on the platform that is
-# slowest at forking, and that is the honest number rather than a pessimistic
-# one.
+# 300 s on macOS, where `auto` gives up to four workers (fr_fork_cost_cap). At
+# four, a mutant of group.sh that took 115 s alone reached the 120 s clock, and
+# tests/test-repo-git-reset.sh alone takes 175 s there (feature-gaps review
+# GAP-32, 2026-12-05): the clock is what load eats first. Linux keeps CI's 120.
+fl_mac=0
+[[ "$(uname -s)" == "Darwin" ]] && fl_mac=1
+if (( fl_mac )); then
+  fl_timeout="${FALSIFY_TIMEOUT:-300}"
+else
+  fl_timeout="${FALSIFY_TIMEOUT:-120}"
+fi
+# HOW LONG, honestly, and platform-aware: a progress line that understates by
+# twenty times is how somebody decides a healthy run has hung and kills it,
+# which costs them the whole phase and teaches them not to run it again. That
+# happened: a banner promising "~45 MINUTES" on macOS, measured before
+# fr_fork_cost_cap made the run serial, met a 110-minute run on 2026-08-28. So
+# the figures are measured, and say when.
 #
-# The figure below is worked out from MEASUREMENTS rather than promised, because the
-# estimate it replaced was neither. That one said "~45 MINUTES", carried a
-# comment saying it was taken "at --jobs 6", and predated the cap that made the
-# real number 1 -- so it under-promised several-fold on every run since. A 2026-
-# 08-28 run took 110 minutes and its operator reasonably concluded the tier had
-# hung. An estimate nothing re-measures is worse than none: it is the banner
-# that decides whether a healthy run gets killed.
-#
-# It also moves with the corpus, so the banner says what it was measured over.
-# The corpus was 519 mutants on 2026-08-28; it is over 4,000 now, project.sh's
-# 1,175 among them, and CI's four-worker jobs spent about 380 minutes on it
-# (2026-11-27), before sandbox-common.sh's 838 added some 800 worker-minutes,
-# about 200 minutes on four (2026-11-30). At the August rate a Mac takes two
-# days or more (feature-gaps
-# review GAP-32: whether macOS still runs the tier before a release is open).
-if [[ "$(uname -s)" == "Darwin" ]]; then
+# On macOS the figure is the Mac agent's (feature-gaps review GAP-32, its
+# 2026-12-05 note, PLAT-13): the whole corpus took about 62.5 hours at one
+# worker, the targets this phase runs there, the container-only ones skipped
+# (below), about 38; four workers ran a sample of group.sh 3.17 times faster
+# with no verdict changed, so about 12 hours, if that scaling holds for the
+# largest targets, which no Mac has measured under load yet (PLAT-14).
+if (( fl_mac )); then
   # THE `(jobs=X, timeout=Y)` SUBSTRING IS AN ASSERTED CONTRACT, not prose.
   # tests/test-verify-exit-code.sh greps for it literally, so that an operator
   # who raised a knob can see in the log they paste back which one the run
@@ -790,16 +808,11 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   # this branch changed, so CI stayed green and the failure surfaced as
   # `tests/lib-verify-repo.sh` not being green on the pristine tree, three
   # targets deep into a two-hour corpus run. Extra detail goes on its OWN line.
-  sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — 1 worker on macOS."
-  sub "  EXPECT TWO DAYS OR MORE: a Mac ran about nine times slower than CI per"
-  sub "  mutant (2026-08-28), and CI's four-worker jobs spend about 380 minutes on"
-  sub "  the corpus (2026-11-27; feature-gaps review GAP-32), sandbox-common.sh about"
-  sub "  200 more (estimated 2026-11-30). It is not hung. This"
-  sub "  tier forks constantly and macOS is slow at it. More workers barely help and"
-  sub "  cost measurement: --jobs 6 ran the same corpus 1.21x faster and turned two"
-  sub "  KILLED mutants UNPROVEN (2026-08-29, recorded beside fr_fork_cost_cap)."
-  sub "  FALSIFY_JOBS overrides; raise FALSIFY_TIMEOUT with it, because the clock is"
-  sub "  what load eats first."
+  sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — up to 4 workers on macOS."
+  sub "  EXPECT ABOUT 12 HOURS: on a Mac on 2026-12-05 the targets run here took about"
+  sub "  38 hours at one worker, and four workers ran a sample 3.17x faster (feature-"
+  sub "  gaps review GAP-32). It is not hung. FALSIFY_JOBS overrides; raise"
+  sub "  FALSIFY_TIMEOUT with it, because the clock is what load eats first."
 else
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — hours, not minutes:"
   sub "  CI's four-worker jobs spent about 380 minutes on it (2026-11-27), and"
@@ -866,6 +879,45 @@ else
 fi
 fl_excl=()
 for fl_t in "${fl_sel[@]}"; do fl_excl+=(--exclude-target "$fl_t"); done
+
+# ON macOS THE TARGETS THAT RUN ONLY IN A LINUX CONTAINER ARE SKIPPED (feature-
+# gaps review GAP-32, the user's choice, 2026-12-06).
+# tests/falsify/container-only.conf names them: scripts of the image and of repo.sh's seed
+# container, which never run on a macOS host. Run there, their mutants measure
+# the oracles on BSD userland, where the code never runs; they were about 24 of
+# the 62.5 hours the corpus took on a Mac. Each name is matched against
+# run.sh's own list, as the whole path or the end of one after a `/`
+# (mgd-ai-containers lists `base/services.d/redis.sh` where the file says
+# `services.d/redis.sh`), and the row it matched is what run.sh is handed:
+# --exclude-target takes only a whole row or its basename. A name this tree has no target for
+# is named and passed over: run.sh would refuse it
+# (tests/falsify/run.sh: `matches no active row`). The corpus pass and the deep
+# pass leave them out; check-ledger.sh skips the entries of targets a run did
+# not measure.
+fl_skip=()
+if (( fl_mac )); then
+  fl_co="$TESTS_DIR/falsify/container-only.conf"
+  if [[ ! -f "$fl_co" ]]; then
+    sub "NOTE: no tests/falsify/container-only.conf, so macOS skips no falsify target."
+  elif ! fl_active="$(env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --list-targets 2>/dev/null)"; then
+    sub "NOTE: tests/falsify/run.sh could not list the falsify targets, so macOS skips no falsify target."
+  else
+    fl_none=()
+    while IFS='|' read -r fl_t _ || [[ -n "$fl_t" ]]; do
+      [[ "$fl_t" =~ ^[[:space:]]*(#|$) ]] && continue
+      fl_hit=0
+      while IFS= read -r fl_row; do
+        [[ -n "$fl_row" ]] || continue
+        fl_skip+=(--exclude-target "$fl_row"); fl_hit=1
+      done < <(awk -v n="$fl_t" '{ r = $1; if (r == n || (length(r) > length(n) && substr(r, length(r) - length(n)) == "/" n)) print r }' <<< "$fl_active")
+      (( fl_hit )) || fl_none+=("$fl_t")
+    done < "$fl_co"
+    sub "NOTE: macOS skips the $(( ${#fl_skip[@]} / 2 )) falsify targets that run only inside a Linux container"
+    sub "      (tests/falsify/container-only.conf): on BSD userland their verdicts say nothing CI's do not."
+    (( ${#fl_none[@]} == 0 )) \
+      || sub "NOTE: tests/falsify/container-only.conf names ${#fl_none[@]} that this tree has no falsify target for, and skips nothing for them: ${fl_none[*]}"
+  fi
+fi
 
 # One run of the corpus, or of one target, and its ratchet: $1 is what the
 # summary calls it ("" for the corpus, else the target), $2 its log, the rest
@@ -967,7 +1019,7 @@ fl_pass() {
   fi
 }
 if [[ -n "$fl_run" ]]; then
-  fl_pass "" "$fl_run" "${fl_excl[@]}" --jobs "$fl_jobs" --timeout "$fl_timeout"
+  fl_pass "" "$fl_run" "${fl_excl[@]}" "${fl_skip[@]}" --jobs "$fl_jobs" --timeout "$fl_timeout"
 fi
 declare -A fl_sel_log=()
 for fl_t in "${fl_sel[@]}"; do
@@ -981,10 +1033,28 @@ done
 # scored against the same ledger. CI runs it as the falsify job's `deep` shard;
 # check-ledger.sh scopes each run by the operators it used, so neither pass
 # calls the other's entries stale.
-fl_deep="$(mktemp)" || phase_fail 6 "mktemp failed — the deep pass has nowhere to write its run"
+# A deep pass whose every target the macOS skips removed has nothing to run, and
+# run.sh refuses it (tests/falsify/run.sh: `no target of this selection is in`):
+# upstream's deep.conf keeps version.sh, but three of its four rows are
+# container-only, and another tree's need not keep one. Asked first, with
+# --list-targets, and only then; any other refusal still fails the pass below.
+# Captured, not piped into grep: under pipefail run.sh's refusal would be the
+# pipeline's status whatever grep found.
+fl_deep_none=0
+if (( ${#fl_skip[@]} > 0 )); then
+  fl_dl="$(env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --deep --list-targets "${fl_skip[@]}" 2>&1 >/dev/null)"
+  [[ "$fl_dl" == *'no target of this selection is in'* ]] && fl_deep_none=1
+fi
+if (( fl_deep_none )); then
+  sub "NOTE: every target of the deep pass runs only inside a Linux container, so macOS skips the deep pass."
+fi
+fl_deep=""
+if (( ! fl_deep_none )); then
+  fl_deep="$(mktemp)" || phase_fail 6 "mktemp failed — the deep pass has nowhere to write its run"
+fi
 if [[ -n "$fl_deep" ]]; then
   sub "running the deep pass (run.sh --deep, jobs=$fl_jobs, timeout=$fl_timeout)"
-  if env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --deep --jobs "$fl_jobs" --timeout "$fl_timeout" > "$fl_deep" 2>&1; then
+  if env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --deep "${fl_skip[@]}" --jobs "$fl_jobs" --timeout "$fl_timeout" > "$fl_deep" 2>&1; then
     grep -E '^(TARGET|TOTAL|ASSERTLESS|SKIPPED|UNATTEMPTED|CONTROLS)\|' "$fl_deep" | sed 's/^/  /' | while IFS= read -r l; do sub "$l"; done
     if bash "$TESTS_DIR/falsify/check-ledger.sh" \
          --run-output "$fl_deep" --ledger "$TESTS_DIR/falsify/survivors.txt"; then

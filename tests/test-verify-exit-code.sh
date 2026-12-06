@@ -59,14 +59,16 @@ bash -n "$VERIFY" && pass "verify-on-host.sh bash -n" || fail "verify-on-host.sh
 # ── Static checks: the phase selection wiring ───────────────────────────────────
 # The default selection must name every phase this script has. A local layer
 # nobody selects is not a local layer — which is why Phase 6 joined the default
-# the moment it existed rather than being opt-in.
+# the moment it existed rather than being opt-in. One exception came later, on
+# measurement: on macOS an unset PHASES leaves 6 out and says how to ask for it
+# (feature-gaps review GAP-32), checked by effect near the end of this file.
 #
 # Both literals are pinned, and that is the point: 6 was RESERVED and kept out
 # of VALID_PHASES so that naming it early failed loudly. Adding the phase had to
 # fail here first, and it did — these two assertions are the ones that caught it.
 grep -qE 'PHASES="\$\{PHASES:-4 5 6 7\}"' "$VERIFY" \
-  && pass "PHASES defaults to every phase (4 5 6 7)" \
-  || fail "PHASES defaults to every phase (4 5 6 7)"
+  && pass "PHASES defaults to every phase (4 5 6 7; on macOS 4 5 7, checked below)" \
+  || fail "PHASES defaults to every phase (4 5 6 7; on macOS 4 5 7, checked below)"
 grep -qE '^VALID_PHASES="0 4 5 6 7"' "$VERIFY" \
   && pass "VALID_PHASES names 0 4 5 6 7" || fail "VALID_PHASES names 0 4 5 6 7"
 
@@ -175,8 +177,8 @@ grep -q 'RESULT: FAILED — 2 phase(s)' "$TMP/out.log" \
 
 # ── Phase 0 demands a daemon ONLY for the phases that need one ────────────────
 # It used to demand one always, so `PHASES=6` exited 1 without Docker to do work
-# that has no container in it. That is not a technicality: Phase 6 runs serially
-# on macOS and takes hours, and the obvious way to give it the whole machine is
+# that has no container in it. That is not a technicality: Phase 6 takes hours,
+# about twelve on macOS (GAP-32), and the obvious way to give it the whole machine is
 # to stop the VM holding 12 vCPUs and 36 GiB -- which the old check turned into
 # an immediate exit 1. Both directions are asserted, because a gate that never
 # fires and a gate that always fires are equally useless.
@@ -449,8 +451,9 @@ expect_rc "TST-38 PHASES=\"[5]\" is refused as a phase name, not globbed to a fi
 grep -qF 'names phase [5]' "$TMP/out.log" \
   && pass "TST-38 PHASES=\"[5]\": named as it was written" || fail "TST-38 PHASES=\"[5]\": named as it was written"
 
-# The empty case is NOT affected — ${PHASES:-4 5 7} must still default cleanly
-# to every real phase this script has, with no phase_fail firing for a
+# The empty case is NOT affected — ${PHASES:-4 5 6 7} must still default cleanly
+# to every real phase this script has (on Linux, which tests/lib-verify-repo.sh
+# fakes `uname -s` as; macOS's 4 5 7 is checked near the end, GAP-32), with no phase_fail firing for a
 # selection nobody made. This is also the one test that exercises ALL of
 # phases 4, 5 and 7 (and every one of their sub-checks) passing together in a
 # single hermetic run, since mk_repo's stubs all default their *_RC to 0.
@@ -924,6 +927,13 @@ fi
 # The stub records the argv it was handed; the assertions read THAT, not the
 # banner, because a banner that prints "timeout=600" while passing 120 is exactly
 # the failure this is guarding against.
+#
+# `uname -s` is Linux here, faked by tests/lib-verify-repo.sh, so the defaults
+# checked are the code's, not the host's (feature-gaps review GAP-32); each
+# Darwin check below says `fake_kernel Darwin` and puts Linux back after.
+[[ "$(PATH="$TMP/bin:$PATH" uname -s)" == "Linux" ]] \
+  && pass "scaffold: the fake uname reports Linux" \
+  || fail "scaffold: the fake uname reports Linux — every default checked below would be the host's"
 r="$(mk_repo 0)"
 cat > "$r/tests/falsify/run.sh" <<STUB
 #!/usr/bin/env bash
@@ -1000,18 +1010,16 @@ grep -q 'running the corpus (jobs=4, timeout=600)' "$TMP/out.log" \
 # tests/test-falsify-run.sh exercises fr_fork_cost_cap's Darwin arm, so Linux CI
 # runs this branch too. The fake is removed immediately: every other assertion
 # in this file means the platform it is actually running on.
-f48_uname="$TMP/bin/uname"
-printf '#!/usr/bin/env bash\n[ "$1" = "-s" ] && { echo Darwin; exit 0; }\nexec /usr/bin/uname "$@"\n' > "$f48_uname"
-chmod +x "$f48_uname"
+fake_kernel Darwin
 [[ "$(PATH="$TMP/bin:$PATH" uname -s)" == "Darwin" ]] \
   && pass "scaffold: the fake uname reports Darwin" \
   || fail "scaffold: the fake uname reports Darwin — the Darwin-branch assertion below would be vacuous"
 rc="$(run_verify "$r" 6 FALSIFY_JOBS=4 FALSIFY_TIMEOUT=600)"
-rm -f "$f48_uname"
+fake_kernel Linux
 grep -q 'running the corpus (jobs=4, timeout=600)' "$TMP/out.log" \
   && pass "phase 6: the DARWIN banner reports them in the same format" \
   || fail "phase 6: the DARWIN banner reports them in the same format -- got: $(grep -m1 'running the corpus' "$TMP/out.log")"
-grep -q '1 worker on macOS' "$TMP/out.log" \
+grep -q 'up to 4 workers on macOS' "$TMP/out.log" \
   && pass "  … and the branch under test really was the Darwin one" \
   || fail "  … and the branch under test really was the Darwin one — the fake uname did not take effect, so the assertion above proved nothing"
 
@@ -1067,7 +1075,8 @@ p6_repo() {  # [$1=FALSIFY_PROJECT_TARGET's value] [$2=FALSIFY_COMMON_TARGET's, 
     > "$r/.github/workflows/hermetic-checks.yml"
   [[ -z "${2:-}" ]] || printf '      FALSIFY_COMMON_TARGET: %s\n' "$2" >> "$r/.github/workflows/hermetic-checks.yml"
   # Lists the targets of $P6_LIST as run.sh does, a --target matching a path
-  # or a basename, and fails to list at all under $P6_LIST_FAIL. Records each
+  # or a basename, and fails to list at all under $P6_LIST_FAIL, or for the
+  # deep pass only, as run.sh does when no deep row is left, under $P6_DEEP_NONE. Records each
   # other run's arguments and the two variables run.sh reads for the flags;
   # fails the run whose arguments hold $P6_FAIL_ON.
   cat > "$r/tests/falsify/run.sh" <<'STUB'
@@ -1075,6 +1084,9 @@ p6_repo() {  # [$1=FALSIFY_PROJECT_TARGET's value] [$2=FALSIFY_COMMON_TARGET's, 
 for a in "$@"; do
   [[ "$a" == --list-targets ]] || continue
   [[ -z "${P6_LIST_FAIL:-}" ]] || exit 1
+  if [[ -n "${P6_DEEP_NONE:-}" && " $* " == *" --deep "* ]]; then
+    printf 'ERROR: --deep: no target of this selection is in deep.conf\n' >&2; exit 2
+  fi
   want="" prev="" found=0
   for b in "$@"; do [[ "$prev" == --target ]] && want="$b"; prev="$b"; done
   for x in ${P6_LIST:-tests/portability.sh project.sh sandbox-common.sh}; do
@@ -1140,12 +1152,11 @@ esac
 grep -q 'running project.sh with oracle selection, as CI does (jobs=4, timeout=600)' "$TMP/out.log" \
   && pass "phase 6: the project.sh pass's banner reports the values used" \
   || fail "phase 6: the project.sh pass's banner reports the values used -- got: $(grep -m1 'running project.sh' "$TMP/out.log")"
-printf '#!/usr/bin/env bash\n[ "$1" = "-s" ] && { echo Darwin; exit 0; }\nexec /usr/bin/uname "$@"\n' > "$TMP/bin/uname"
-chmod +x "$TMP/bin/uname"
+fake_kernel Darwin
 rm -f "$TMP/p6-argv.txt"
 rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" FALSIFY_JOBS=4 FALSIFY_TIMEOUT=600)"
-rm -f "$TMP/bin/uname"
-grep -q '1 worker on macOS' "$TMP/out.log" \
+fake_kernel Linux
+grep -q 'up to 4 workers on macOS' "$TMP/out.log" \
   && grep -q 'running project.sh with oracle selection, as CI does (jobs=4, timeout=600)' "$TMP/out.log" \
   && pass "phase 6: … and on the Darwin branch" \
   || fail "phase 6: … and on the Darwin branch -- got: $(grep -m1 'running project.sh' "$TMP/out.log")"
@@ -1297,6 +1308,125 @@ rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
   && grep -q "FALSIFY_COMMON_TARGET is 'nosuch.sh', which is no active falsify target here: nothing runs with oracle selection by that key" "$TMP/out.log" \
   && pass "phase 6: a FALSIFY_COMMON_TARGET that is no target is named, and project.sh still runs with the flags" \
   || fail "phase 6: a FALSIFY_COMMON_TARGET that is no target -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null); note: $(grep -m1 'FALSIFY_COMMON_TARGET' "$TMP/out.log")"
+
+# ── ON macOS PHASE 6 IS OPT-IN, AND RUNS THE HOST'S TARGETS (GAP-32) ─────────
+# The user's choice, 2026-12-06, on the Mac agent's measurements (feature-gaps
+# review GAP-32, its 2026-12-05 note): the whole corpus took about 62 hours at
+# one worker there, and Phase 6 at its defaults ended red after about 15, while
+# CI runs the whole corpus on every pull request. So on macOS an unset PHASES
+# leaves 6 out and says how to ask for it; asked for, it runs at the 300 s
+# clock four workers need, and skips the targets that run only inside a Linux
+# container (tests/falsify/container-only.conf), whose verdicts on BSD userland
+# say nothing about the code that ships. Linux keeps every default.
+r="$(mk_repo 0)"
+fake_kernel Darwin
+: > "$WITNESS_LOG"
+rc="$(run_verify "$r" "")"
+fake_kernel Linux
+if [[ "$rc" == 0 ]] && ! grep -qE '^STUB:run\.sh$' "$WITNESS_LOG" \
+   && grep -qF 'RESULT: PASSED — phases [4 5 7]' "$TMP/out.log" \
+   && grep -qF 'PHASES=6 bash ./verify-on-host.sh' "$TMP/out.log"; then
+  pass "GAP-32 macOS: an unset PHASES leaves Phase 6 out and names the PHASES=6 that runs it"
+else
+  fail "GAP-32 macOS: an unset PHASES leaves Phase 6 out and names the PHASES=6 that runs it -- rc=$rc, falsify ran: $(grep -cE '^STUB:run\.sh$' "$WITNESS_LOG"), $(grep -m1 'RESULT:' "$TMP/out.log")"
+fi
+: > "$WITNESS_LOG"
+rc="$(run_verify "$r" "")"
+if [[ "$rc" == 0 ]] && grep -qE '^STUB:run\.sh$' "$WITNESS_LOG" \
+   && grep -qF 'RESULT: PASSED — phases [4 5 6 7]' "$TMP/out.log" \
+   && ! grep -qF 'PHASES=6 bash ./verify-on-host.sh' "$TMP/out.log"; then
+  pass "GAP-32 Linux: an unset PHASES still runs Phase 6, with no opt-in note"
+else
+  fail "GAP-32 Linux: an unset PHASES still runs Phase 6, with no opt-in note -- rc=$rc, falsify ran: $(grep -cE '^STUB:run\.sh$' "$WITNESS_LOG"), $(grep -m1 'RESULT:' "$TMP/out.log")"
+fi
+
+# Asked for on macOS: the container-only targets this tree has are left out of
+# the corpus pass and the deep pass, each as the row run.sh listed
+# (mgd-ai-containers lists base/services.d/redis.sh where the file says
+# services.d/redis.sh, and --exclude-target takes only a whole row or its
+# basename); the clock is 300 s; and a name this tree has no target for is
+# named and passed over, not handed to run.sh, which would refuse it. The stub
+# lists three of the file's names.
+r="$(p6_repo)"
+cp "$REPO_DIR/tests/falsify/container-only.conf" "$r/tests/falsify/container-only.conf"
+gap32_list="tests/portability.sh project.sh sandbox-common.sh entrypoint.sh base/services.d/redis.sh repo-git-reset.sh"
+# The stub lists three of the file's names, so the rest are named as having no
+# target here: counted from the file, so a row added to it moves the number.
+gap32_none=$(( $(grep -cvE '^[[:space:]]*(#|$)' "$r/tests/falsify/container-only.conf") - 3 ))
+rm -f "$TMP/p6-argv.txt"
+fake_kernel Darwin
+rc="$( export FALSIFY_JOBS=99 FALSIFY_TIMEOUT=99
+       run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="$gap32_list" )"
+fake_kernel Linux
+gap32_ok=1
+for n in entrypoint.sh base/services.d/redis.sh repo-git-reset.sh; do
+  [[ "$(p6_line 1)" == *"--exclude-target $n "* && "$(p6_line 3)" == *"--exclude-target $n "* ]] || gap32_ok=0
+done
+[[ "$(p6_line 1)" == *"--exclude-target project.sh "* ]] || gap32_ok=0
+for n in services.d/redis.sh agent-tmp.sh services.d/mongo.sh install-agent-skills.sh; do
+  [[ "$(cat "$TMP/p6-argv.txt" 2>/dev/null)" != *"--exclude-target $n "* ]] || gap32_ok=0
+done
+if [[ "$rc" == 0 && "$gap32_ok" == 1 ]]; then
+  pass "GAP-32 macOS: the container-only targets this tree has are left out of the corpus and the deep pass, by the rows run.sh listed"
+else
+  fail "GAP-32 macOS: the container-only targets left out -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+fi
+case "$(p6_line 1)" in
+  (*"--jobs auto"*"--timeout 300"*) pass "GAP-32 macOS: the default clock is 300 s, the workers still auto ($(p6_line 1))" ;;
+  (*) fail "GAP-32 macOS: the default clock is 300 s, the workers still auto -- got '$(p6_line 1)'" ;;
+esac
+case "$(p6_line 2)" in
+  (*"--target project.sh --select-oracles --stop-at-kill"*"--timeout 300"*) pass "GAP-32 macOS: the project.sh pass gets the same clock" ;;
+  (*) fail "GAP-32 macOS: the project.sh pass gets the same clock -- got '$(p6_line 2)'" ;;
+esac
+grep -qF 'skips the 3 falsify targets that run only inside a Linux container' "$TMP/out.log" \
+  && grep -qF 'up to 4 workers on macOS' "$TMP/out.log" \
+  && grep -qE "names $gap32_none that this tree has no falsify target for, and skips nothing for them: .*agent-tmp\\.sh" "$TMP/out.log" \
+  && pass "GAP-32 macOS: the banner says how many targets it skips and why, and names those it has no target for" \
+  || fail "GAP-32 macOS: the banner says how many targets it skips and why -- got: $(grep -E 'skips|workers on macOS' "$TMP/out.log" | cut -c1-160 | tr '\n' ' ')"
+# And on Linux none of it: the same tree, the same file, 120 s, nothing skipped.
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="$gap32_list")"
+if [[ "$rc" == 0 && "$(p6_line 1)" == *"--timeout 120"* && "$(cat "$TMP/p6-argv.txt" 2>/dev/null)" != *"--exclude-target entrypoint.sh"* ]] \
+   && ! grep -qF 'run only inside a Linux container' "$TMP/out.log"; then
+  pass "GAP-32 Linux: the clock stays 120 s and no container-only target is skipped"
+else
+  fail "GAP-32 Linux: the clock stays 120 s and no container-only target is skipped -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+fi
+# A deep pass the skips leave with no target is skipped with a NOTE on macOS,
+# not run to a refusal that fails the phase; on Linux, which skips nothing, it
+# is not even asked about, and runs.
+rm -f "$TMP/p6-argv.txt"
+fake_kernel Darwin
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="$gap32_list" P6_DEEP_NONE=1)"
+fake_kernel Linux
+[[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 2 && "$(cat "$TMP/p6-argv.txt" 2>/dev/null)" != *"--deep"* ]] \
+  && grep -qF 'NOTE: every target of the deep pass runs only inside a Linux container, so macOS skips the deep pass.' "$TMP/out.log" \
+  && pass "GAP-32 macOS: a deep pass with no target left is skipped, saying so, and the phase passes" \
+  || fail "GAP-32 macOS: a deep pass with no target left is skipped, saying so -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="$gap32_list" P6_DEEP_NONE=1)"
+[[ "$rc" == 0 && "$(p6_line 3)" == *"--deep"* ]] && ! grep -qF 'skips the deep pass' "$TMP/out.log" \
+  && pass "GAP-32 Linux: the deep pass is not asked about, and runs" \
+  || fail "GAP-32 Linux: the deep pass is not asked about, and runs -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+# A macOS tree whose run.sh cannot list its targets skips nothing, and says so.
+rm -f "$TMP/p6-argv.txt"
+fake_kernel Darwin
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="$gap32_list" P6_LIST_FAIL=1)"
+fake_kernel Linux
+[[ "$rc" == 0 && "$(cat "$TMP/p6-argv.txt" 2>/dev/null)" != *"--exclude-target"* ]] \
+  && grep -qF 'NOTE: tests/falsify/run.sh could not list the falsify targets, so macOS skips no falsify target.' "$TMP/out.log" \
+  && pass "GAP-32 macOS: a run.sh that cannot list its targets skips nothing, and a NOTE says so" \
+  || fail "GAP-32 macOS: a run.sh that cannot list its targets skips nothing -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+# A macOS tree with no such file skips nothing, and says so.
+rm -f "$r/tests/falsify/container-only.conf" "$TMP/p6-argv.txt"
+fake_kernel Darwin
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="$gap32_list")"
+fake_kernel Linux
+[[ "$rc" == 0 && "$(cat "$TMP/p6-argv.txt" 2>/dev/null)" != *"--exclude-target entrypoint.sh"* ]] \
+  && grep -qF 'no tests/falsify/container-only.conf' "$TMP/out.log" \
+  && pass "GAP-32 macOS: with no container-only.conf nothing is skipped, and a NOTE says so" \
+  || fail "GAP-32 macOS: with no container-only.conf nothing is skipped, and a NOTE says so -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
