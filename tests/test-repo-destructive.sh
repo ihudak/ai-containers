@@ -451,6 +451,11 @@ run_repo reset docs --yes
   && ! grep -q -- '/repo-git-reset.sh' "$DOCKER_LOG" && grep -q "labelled for repo" "$OUT" "$ERR" \
   && pass "reset leaves a base volume labelled for another repo untouched, its working copies too" \
   || fail "reset acted on another repo's volume (rc=$RC; removed: $(removed); helper: $(grep -c -- '/repo-git-reset.sh' "$DOCKER_LOG"))"
+# REPO-28: a repo left untouched was not reset, so the run says so and exits
+# non-zero; it ended "OK: reset complete." with status 0, REPO-22's message.
+[[ "$RC" != 0 ]] && grep -qF 'not reset: docs' "$ERR" && ! grep -qF 'OK: reset complete' "$OUT" \
+  && pass "REPO-28: reset of a git repo on another repo's volume names it as not reset and exits non-zero" \
+  || fail "REPO-28: reset of a git repo on another repo's volume names it as not reset and exits non-zero (rc=$RC; $(tail -1 "$OUT"); $(tail -1 "$ERR"))"
 # sync too: a git repo's pull and a path repo's rsync --delete would act on
 # another repo's volume (review of the REPO-11 fix).
 setup_world
@@ -459,6 +464,9 @@ run_repo sync docs
 ! grep -q -- '/repo-git-reset.sh' "$DOCKER_LOG" && ! grep -q 'ai-containers-repo-docs:' "$DOCKER_LOG" && grep -q 'labelled for repo "other"' "$ERR" \
   && pass "sync leaves a git repo's base volume labelled for another repo untouched" \
   || fail "sync acted on another repo's volume (helper: $(grep -c -- '/repo-git-reset.sh' "$DOCKER_LOG"); $(tr '\n' ' ' < "$ERR"))"
+[[ "$RC" != 0 ]] && grep -qF 'not synced: docs' "$ERR" \
+  && pass "REPO-28: sync of a git repo on another repo's volume names it as not synced and exits non-zero" \
+  || fail "REPO-28: sync of a git repo on another repo's volume names it as not synced and exits non-zero (rc=$RC; $(tail -1 "$ERR"))"
 setup_world
 printf 'ai-containers.repo=other\nai-containers.type=path\n' > "$VOLS/ai-containers-repo-docs.labels"
 sed -i.bak 's#^docs|git|git@x:docs.git|#docs|path|'"$TMP"'/hostsrc|#' "$HOME/.ai-containers/repos.conf" && rm -f "$HOME/.ai-containers/repos.conf.bak"
@@ -466,11 +474,49 @@ run_repo sync docs
 ! grep -q 'ai-containers-repo-docs:' "$DOCKER_LOG" && grep -q 'labelled for repo "other"' "$ERR" \
   && pass "sync does not rsync a path repo into a volume labelled for another repo" \
   || fail "sync mirrored into another repo's volume ($(grep 'ai-containers-repo-docs:' "$DOCKER_LOG" | head -1))"
+[[ "$RC" != 0 ]] && grep -qF 'not synced: docs' "$ERR" \
+  && pass "REPO-28: sync of a path repo on another repo's volume names it as not synced and exits non-zero" \
+  || fail "REPO-28: sync of a path repo on another repo's volume names it as not synced and exits non-zero (rc=$RC; $(tail -1 "$ERR"))"
 run_repo reset docs --yes
 grep -q "labelled for repo 'other' — will be left untouched" "$OUT" && ! grep -q 'docs: re-mirrored' "$OUT" \
   && ! grep -q 'ai-containers-repo-docs:' "$DOCKER_LOG" \
   && pass "reset's summary says a path repo on another repo's volume is left untouched, and it is" \
   || fail "reset's summary for a path repo on another repo's volume ($(grep 'docs' "$OUT" | head -2 | tr '\n' ' '))"
+[[ "$RC" != 0 ]] && grep -qF 'not reset: docs' "$ERR" && ! grep -qF 'OK: reset complete' "$OUT" \
+  && pass "REPO-28: reset of a path repo on another repo's volume names it as not reset and exits non-zero" \
+  || fail "REPO-28: reset of a path repo on another repo's volume names it as not reset and exits non-zero (rc=$RC; $(tail -1 "$OUT"); $(tail -1 "$ERR"))"
+# REPO-30: a registry that cannot be read cannot say whether a name is taken,
+# and its write would fail once the volume is seeded: `add` refuses first. Root
+# reads a mode-000 file, so another user is needed.
+if [[ "$(id -u)" != 0 ]]; then
+  setup_world
+  r30_before="$(cat "$HOME/.ai-containers/repos.conf")"
+  chmod 000 "$HOME/.ai-containers/repos.conf"
+  run_repo add newrepo git@x:newrepo.git
+  chmod 644 "$HOME/.ai-containers/repos.conf"
+  [[ "$RC" != 0 ]] && grep -q 'cannot read' "$ERR" && ! grep -q '^volume create' "$DOCKER_LOG" \
+    && [[ "$(cat "$HOME/.ai-containers/repos.conf")" == "$r30_before" ]] \
+    && pass "REPO-30: add refuses an unreadable registry before it makes a volume, and leaves the registry as it was" \
+    || fail "REPO-30: add refuses an unreadable registry before it makes a volume (rc=$RC; $(grep -c '^volume create' "$DOCKER_LOG") volume create; $(tr '\n' ' ' < "$ERR" | cut -c1-200))"
+else
+  printf 'SKIP: REPO-30 needs a user that cannot read a mode-000 file; root can\n'
+fi
+# The other SKIP, a name the registry does not hold, is reached only by `--all`
+# (a typed name is checked first), so it is called directly, with repo.sh
+# sourced as project.sh sources it: not synced or reset is non-zero there too.
+for r28_fn in sync_one reset_one; do
+  (
+    export PATH="$FAKE_BIN:$PATH"
+    # shellcheck disable=SC1090
+    source "$REPO_SH" </dev/null
+    set +e
+    "$r28_fn" nosuch >/dev/null 2>"$TMP/err28.txt" </dev/null; echo "$?" > "$TMP/rc28.txt"
+  )
+  r28_rc="$(cat "$TMP/rc28.txt" 2>/dev/null)"
+  [[ -n "$r28_rc" && "$r28_rc" != 0 ]] && grep -q 'SKIP nosuch: not registered' "$TMP/err28.txt" \
+    && pass "REPO-28: $r28_fn of a name the registry does not hold says so and returns non-zero" \
+    || fail "REPO-28: $r28_fn of a name the registry does not hold says so and returns non-zero (rc=$r28_rc; $(tr '\n' ' ' < "$TMP/err28.txt"))"
+done
 # The real collision: under REPO_VOLUME_PREFIX=prjx, `team-repo-x` names the
 # base volume of repo x of prefix prjx-repo-team. rm names that prefix.
 setup_world

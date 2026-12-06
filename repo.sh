@@ -393,6 +393,12 @@ cmd_add() {
   # (bugs review PRJ-5). Only new names: an existing one is still synced and removed.
   [[ "$name" != *--* ]] || { printf "ERROR: repo name '%s' contains '--', which working-copy volume names use; choose another.\n" "$name" >&2; exit 1; }
 
+  # A registry that cannot be read cannot say whether the name is taken, and
+  # writing the record would fail once the volume is seeded (bugs review REPO-30).
+  if [[ -e "$repo_registry_file" && ! -r "$repo_registry_file" ]]; then
+    printf "ERROR: cannot read %s — repo '%s' not added.\n" "$repo_registry_file" "$name" >&2
+    exit 1
+  fi
   if repo_is_registered "$name"; then
     printf "ERROR: repo '%s' is already registered.\n" "$name" >&2
     printf "       Refresh it:  ./repo.sh sync %s\n" "$name" >&2
@@ -458,9 +464,12 @@ cmd_add() {
 # Sync a single registered repo from its source (used by cmd_sync).
 sync_one() {
   local name="$1"
+  # A repo skipped is a repo not synced or reset: it returns 1, so the run names
+  # it and exits non-zero (bugs review REPO-28). Only `--all` reaches this one,
+  # with a registry line it cannot look up again.
   local record; record="$(repo_registry_lookup "$name")" || {
     printf "  SKIP %s: not registered.\n" "$name" >&2
-    return 0
+    return 1
   }
   local type source vol backend
   type="$(repo_record_field "$record" 2)"
@@ -479,7 +488,7 @@ sync_one() {
   local owner; owner="$(foreign_base_owner "$name" "$vol")"
   if [[ -n "$owner" ]]; then
     printf '  SKIP %s: volume %s is labelled for repo "%s"; left untouched.\n' "$name" "$vol" "$(_ac_term "$owner")" >&2
-    return 0
+    return 1
   fi
 
   # Every step is checked here, not left to `set -e`: cmd_sync calls this in a
@@ -767,9 +776,12 @@ cmd_rm() {
 # Reset a single registered repo to a clean state (used by cmd_reset).
 reset_one() {
   local name="$1" primary="${2:-}"
+  # A repo skipped is a repo not synced or reset: it returns 1, so the run names
+  # it and exits non-zero (bugs review REPO-28). Only `--all` reaches this one,
+  # with a registry line it cannot look up again.
   local record; record="$(repo_registry_lookup "$name")" || {
     printf "  SKIP %s: not registered.\n" "$name" >&2
-    return 0
+    return 1
   }
   local type source vol backend
   type="$(repo_record_field "$record" 2)"
@@ -788,7 +800,7 @@ reset_one() {
   local owner; owner="$(foreign_base_owner "$name" "$vol")"
   if [[ -n "$owner" ]]; then
     printf '  SKIP %s: volume %s is labelled for repo "%s"; left untouched.\n' "$name" "$vol" "$(_ac_term "$owner")" >&2
-    return 0
+    return 1
   fi
 
   # Every step is checked here, not left to `set -e`, which bash ignores in
