@@ -2,7 +2,7 @@
 
 **Status:** OPEN, 2026-11-26, for the macOS re-check and a first WSL run,
 below. The eight Linux items are done (2026-11-26, the Linux agent): each
-item says how.
+item says how. The WSL run is done (2026-12-06, the WSL agent).
 
 What is still open after the persistent agent scratch work (plans
 2026-11-23-persistent-agent-scratch and 2026-11-25-var-tmp-volume) and its two
@@ -100,8 +100,12 @@ Wording and docs:
 
   After the report, delete the git-ignored
   `.superpowers/sdd/2026-11-23-persistent-agent-scratch/`.
-- **WSL (Docker Desktop on Windows): not run yet.** Nothing of this work has run
-  there. A WSL agent, report only:
+- **WSL (Docker Desktop on Windows): done 2026-12-06** (the WSL agent, report
+  only; docs/testing.md's "Platforms exercised"). Phase 5 passed at `de0e038`
+  from ext4 and from `/mnt/c`; the four cases passed, and 530 with them; and a
+  second distro, Ubuntu 24.04 with its own `HOME`, launched a group this distro
+  had made, and this distro one the second had made: each printed the `NOTE:`,
+  and `group.sh gc` in each kept the other's volumes. What was asked:
   - `PHASES=5 bash ./verify-on-host.sh`;
   - `tests/integration/run.sh --cases 520-agent-files-persist-across-restart,525-old-var-tmp-named-and-copyable,610-group-rm-removes-both,620-group-gc-collects-orphan`;
   - one launch of the same group from a second WSL distro. Docker Desktop is
