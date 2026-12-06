@@ -958,6 +958,19 @@ install-agent-skills.sh:return-flip:37f4c2022e36769bc98697b59dac20c5e25f7615
   path is still exercised by the RT-9 cases, which pass under either status
   because there is nothing that reads it.
 
+GROUP: install-agent-skills.sh — take_lock's test of the lock path, which needs flock(1)
+install-agent-skills.sh:logic-flip:77eae5cd67f2b6d4e7ae5c6fc0a034f665a18a6b
+  if [ -L "$lock" ] || { [ -e "$lock" ] && [ ! -f "$lock" ]; }; then   (take_lock)
+  damaged:  two mutants, one per operator. The `||` becomes `&&`, so a FIFO at
+    the lock path is opened; or the `&&` becomes `||`, so a regular lock file
+    is never used.
+  ENV-DEPENDENT: KILLED in CI by tests/test-agent-skills.sh's RT-9 checks: the
+    first by "a FIFO at the lock path is not opened", whose open blocks until
+    the test's timeout, the second by "the installer waits for the stamp lock,
+    and says so". Where there is no flock(1), take_lock returns before this
+    line and the RT-9 checks SKIP, so on a stock Mac both mutants survive
+    (PLAT-13, 2026-12-05).
+
 GROUP: capture-agent-destinations.sh — `|| true` turned into `&& true`
 capture-agent-destinations.sh:logic-flip:88339d5b5b19b97fc7b99cc405add1c9d3b9ff55
 capture-agent-destinations.sh:logic-flip:3287f8a49337f6f9573cb67f98248a17b9e24048
@@ -1221,6 +1234,18 @@ project.sh:logic-flip:dce541e32317dab6fb53d6cb85a38426554151dc
     (tests/test-project-mv.sh: "_prj_env_dump: the file's keys but the one
     named", the EXTRA_MOUNTS rewrites of mv).
 
+GROUP: project.sh — _prj_mv_to's mv -T probe, which only GNU mv passes
+project.sh:cond-negate:02464449e8227e071306cc8e843cc8030daeb711
+    if d="$(mktemp -d)"; then                  (_prj_mv_to)
+  damaged:  `if ! d="$(mktemp -d)"`, so the probe never runs, _prj_mv_T stays
+    0 and every move is a plain mv; the probe's temporary directory, made but
+    not entered, is not removed.
+  ENV-DEPENDENT: KILLED in CI, where GNU mv takes -T, the probe sets
+    _prj_mv_T=1, and tests/test-project-mv.sh runs its mv -T checks. BSD mv
+    has no -T, so on a Mac the probe fails and _prj_mv_T is 0 either way, the
+    test prints `SKIP: mv -T on this mv (it has none)`, and the mutant
+    survives (PLAT-13, 2026-12-05).
+
 # project.sh — helpers before cmd_rm (GAP-28)
 GROUP: confirm's y/Y test needs util-linux script(1)
 project.sh:cmp-flip:160d04657a84efb5c936594fc59efebf50891143
@@ -1377,9 +1402,10 @@ agent-tmp.sh:logic-flip:18089dea31e39e7cbb7a96f95041e74da3c4d759
 # mutants under its 29-test oracle set. In CI 811 are killed, 8 are unproven
 # (read loops made endless, which hang the test that meets them before it prints
 # FAIL:, and need no entry), and 19 survive: 18 EQUIVALENT, 16 identities, and
-# one GAP, the user's choice. 13 more, 9 identities, are killed in CI and
-# survive where their test skips (a Mac, a TMPDIR inside a git repository), and
-# are ENV-DEPENDENT. A host that runs the tier as root is not kept green: some
+# one GAP, the user's choice. 14 more, 10 identities, are killed in CI and
+# survive elsewhere, and are ENV-DEPENDENT: where their test skips (a Mac, a
+# TMPDIR inside a git repository), or where a UTF-8 locale counts a no-break
+# space as space (a Mac). A host that runs the tier as root is not kept green: some
 # kills need a user whom file modes bind (an unreadable sandbox.conf, commondir
 # or key file, an unwritable key directory), and their checks skip as root.
 # Five batches of tests came first (#406 to #411); the run is described above the row in
@@ -1531,3 +1557,15 @@ sandbox-common.sh:return-flip:3a035a12af4ad7a8b86f9b1b2687b0d4a0eb7972
     function's status where no directory above the temporary one holds a
     .git; where TMPDIR lies inside a git repository the check SKIPs, and the
     mutant survives there.
+
+GROUP: sandbox-common.sh — _mount_representable's list of Unicode spaces, which a Mac's UTF-8 locale passes by for a no-break space
+sandbox-common.sh:return-flip:427cd72a05f3f225ef092e8f6a779a2ca4681369
+      if [[ "$v" == *"$w" ]]; then return 1; fi   (_mount_representable)
+  damaged:  `return 1` becomes `return 0`, so a name holding ':' that ends in
+    one of the listed spaces is taken as one docker would be handed intact.
+  ENV-DEPENDENT: KILLED in CI by tests/test-rvm-volume.sh's "a name holding
+    ':' and ending in a no-break space is not representable": glibc does not
+    count a no-break space as [[:space:]], so this list is what refuses it.
+    macOS's libc does in a UTF-8 locale, so there the `*[[:space:]]` test just
+    above refuses it first, the list is never reached, and the mutant
+    survives; in the C locale it is killed there too (PLAT-13, 2026-12-05).
