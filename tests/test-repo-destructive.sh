@@ -1685,6 +1685,7 @@ setup_world
 FAKE_RM_FAILS=ai-containers-repo-docs--wc-projA run_repo gc --repo docs --yes
 if [[ "$RC" -ne 0 ]] && ! grep -q '^OK' "$OUT" && grep -qF 'ERROR: removed 1 of 2 working-copy volume(s)' "$ERR" \
    && grep -qF '  WARN: could not remove ai-containers-repo-docs--wc-projA (in use?)' "$ERR" \
+   && grep -qxF '         ai-containers-repo-docs--wc-projA   (see: docker ps -a --filter volume=ai-containers-repo-docs--wc-projA)' "$ERR" \
    && [[ -f "$VOLS/ai-containers-repo-docs--wc-projA" && ! -f "$VOLS/ai-containers-repo-docs--wc-projB" ]]; then
   pass "gc names a working copy docker would not remove, removes the rest and exits non-zero (REPO-31)"
 else
