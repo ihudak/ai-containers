@@ -77,8 +77,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the falsify tier's seed (`tests/falsify/run.sh: falsify_seed_tree()`). So
   the cause of the one seen under load in CI was never found. Each refusal now
   reports git's exit status, whether the directory was still there, how many
-  files a second call lists, and the start of what git printed (feature-gaps
-  review GAP-10).
+  files a second call lists, and the start of what git printed. A listing git
+  cut off part-way, with some files printed, is refused too rather than used
+  (feature-gaps review GAP-10).
 
 - **On macOS `verify-on-host.sh` leaves the falsify mutation tier out unless
   `PHASES` names it.** Measured on a Mac on 2026-12-05, the tier's whole corpus

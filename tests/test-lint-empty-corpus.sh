@@ -109,6 +109,33 @@ for t in test-bash-floor.sh test-falsify-historical.sh; do
     printf '%s\n' "$out" | grep -E 'SCAFFOLD-FAILED|ERROR' | sed 's/^/     /' | head -3
   fi
 done
+# A git that lists SOME files and then fails (killed under load, a pipe cut)
+# is refused too, never used: a partial list makes the checks below fail as
+# assertions, which scores a mutant of bash-floor.sh KILLED when nothing about
+# it was measured. The stub prints one real path, then exits 141.
+mkdir -p "$TMP/bin-partial"
+{ printf '#!/bin/sh\n'
+  printf 'for a in "$@"; do\n'
+  printf '  if [ "$a" = "ls-files" ]; then\n'
+  printf '    case " $* " in *" -z "*) printf "AGENTS.md\\000" ;; *) printf "bash-floor.sh\\n" ;; esac\n'
+  printf '    echo "fatal: GAP10-PARTIAL cut off" >&2; exit 141\n'
+  printf '  fi\n'
+  printf 'done\n'
+  printf 'exec %s "$@"\n' "$real_git"
+} > "$TMP/bin-partial/git"
+chmod +x "$TMP/bin-partial/git"
+for t in test-bash-floor.sh test-falsify-historical.sh; do
+  [[ -f "$TESTS_DIR/$t" ]] || continue
+  out="$(PATH="$TMP/bin-partial:$PATH" bash "$TESTS_DIR/$t" 2>&1)"; rc=$?
+  why="$(grep -m1 -E 'git exit=' <<<"$out")"
+  if (( rc != 0 )) && grep -q '^SCAFFOLD-FAILED:' <<<"$out" \
+     && [[ "$why" == *"git exit=141"* && "$why" == *"GAP10-PARTIAL"* ]]; then
+    pass "GAP-10: $t refuses a listing git cut off part-way, naming its exit status"
+  else
+    fail "GAP-10: $t refuses a listing git cut off part-way, naming its exit status -- rc=$rc, got: ${why:-<no git exit= line>}"
+    printf '%s\n' "$out" | grep -E '^(FAIL|SCAFFOLD-FAILED)' | sed 's/^/     /' | head -3
+  fi
+done
 # And F58's own shape, success with nothing listed, says exit=0, which is what
 # sets it apart from a git that failed.
 out="$(PATH="$TMP/bin:$PATH" bash "$TESTS_DIR/test-bash-floor.sh" 2>&1)"

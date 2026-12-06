@@ -883,8 +883,8 @@ A gap is something a design promised that is not in the code at the reviewed com
 - Suggested approach: drive only the derivation step with a stubbed oracle list, so no real oracle runs.
 
 ### GAP-10: F58's trigger (an empty `git ls-files` under load) was never identified
-- Status: PARTIAL; nothing more can be done until it happens again (2026-12-06, Linux agent). Both derivations that came back empty now keep git's error: `tests/test-bash-floor.sh`'s `tracked_sh`, and tests/falsify/run.sh: `falsify_seed_tree()`. An empty listing is refused with `[git exit=<status> dir=<y|n> again=<count> | git stderr: <first 300 bytes>]`, and tests/test-lint-empty-corpus.sh checks both with a git that fails its first `ls-files` once. How to read the next sighting:
-  - `git exit=` not 0, with a message: git failed, and the message says why.
+- Status: PARTIAL; nothing more can be done until it happens again (2026-12-06, Linux agent). Both derivations that came back empty now keep git's error: `tests/test-bash-floor.sh`'s `tracked_sh`, and tests/falsify/run.sh: `falsify_seed_tree()`. A listing that is empty, or that failed (even after printing some files), is refused with `[git exit=<status> dir=<y|n> again=<count> | git stderr: <first 300 bytes>]`, `git exit=` being the status of the `cd` into the directory and git together. tests/test-lint-empty-corpus.sh checks both with a git that fails its first `ls-files` once, and with one that prints a file and then fails. How to read the next sighting:
+  - `git exit=` not 0 with `dir=y`, and a message: git failed, and the message says why.
   - `git exit=0` with `again=` above 0: F58's shape, a listing that came back empty and was whole a moment later.
   - `dir=n`: F64's shape, a directory removed under a running test. Then close F58 as a duplicate of F64.
 

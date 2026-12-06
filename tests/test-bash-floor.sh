@@ -62,11 +62,16 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
 # dir= (F64's mark of a whole directory removed under a running test), again=
 # (how many a second call lists at once: F58's listed them a second later) and
 # the start of what git printed. tests/test-lint-empty-corpus.sh checks it.
+# A listing that FAILED is refused even when it printed some files: a list cut
+# off part-way would make both checks fail as assertions, which is not what
+# happened. `git exit=` is the status of `cd` and git together, so where the
+# directory is gone it is cd's (and dir=n says so).
 _ls_rc=0
-tracked_sh="$( { cd "$ENGINE_DIR" && git ls-files '*.sh'; } 2>"$TMP/ls-files.err" )" || _ls_rc=$?
+tracked_sh="$( { cd "$ENGINE_DIR" && git ls-files '*.sh'; } 2>"$TMP/ls-files.err" )" || { _ls_rc=$?; tracked_sh=""; }
 if [[ -z "$tracked_sh" ]]; then
-  printf 'SCAFFOLD-FAILED: git ls-files listed no *.sh under %s — the derivation both checks here depend on produced nothing [git exit=%s dir=%s again=%s | git stderr: %s]\n' \
-    "$ENGINE_DIR" "$_ls_rc" "$([[ -d "$ENGINE_DIR" ]] && printf y || printf n)" \
+  _ls_what='listed no *.sh'; (( _ls_rc == 0 )) || _ls_what='failed'
+  printf 'SCAFFOLD-FAILED: git ls-files %s under %s — the derivation both checks here depend on produced nothing [git exit=%s dir=%s again=%s | git stderr: %s]\n' \
+    "$_ls_what" "$ENGINE_DIR" "$_ls_rc" "$([[ -d "$ENGINE_DIR" ]] && printf y || printf n)" \
     "$( { cd "$ENGINE_DIR" && git ls-files '*.sh'; } 2>/dev/null | wc -l | tr -d ' ')" \
     "$(head -c 300 "$TMP/ls-files.err" 2>/dev/null | tr '\n' ' ')"
   exit 1

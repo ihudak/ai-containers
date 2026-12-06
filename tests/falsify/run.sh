@@ -803,13 +803,18 @@ falsify_seed_tree() {   # <repo> <dest> — tracked files + .git, nothing else
   # under a running test), again= (how many a second call lists at once: F58's
   # listed them a second later) and the start of what git printed.
   # tests/test-lint-empty-corpus.sh checks it through test-falsify-historical.sh.
-  local ls_out ls_err ls_rc=0
-  ls_out="$(mktemp)" || { fr_err "mktemp failed — cannot list $repo's tracked files"; return 1; }
-  ls_err="$(mktemp)" || { rm -f "$ls_out"; fr_err "mktemp failed — cannot list $repo's tracked files"; return 1; }
+  # A listing that FAILED is refused even when it printed some files: a tree
+  # seeded from a list cut off part-way is not the repository. `git exit=` is
+  # the status of `cd` and git together (cd's where the directory is gone,
+  # which dir=n says). The two files go in FR_SCRATCH where there is one, which
+  # the INT and TERM traps remove.
+  local ls_out ls_err ls_rc=0 ls_tmp="${FR_SCRATCH:-${TMPDIR:-/tmp}}"
+  ls_out="$(mktemp "$ls_tmp/ls-files.XXXXXX")" || { fr_err "mktemp failed — cannot list $repo's tracked files"; return 1; }
+  ls_err="$(mktemp "$ls_tmp/ls-files.XXXXXX")" || { rm -f "$ls_out"; fr_err "mktemp failed — cannot list $repo's tracked files"; return 1; }
   ( cd "$repo" && git ls-files -z ) > "$ls_out" 2> "$ls_err" || ls_rc=$?
-  mapfile -d '' -t files < "$ls_out"
+  if (( ls_rc == 0 )); then mapfile -d '' -t files < "$ls_out"; fi
   if (( ${#files[@]} == 0 )); then
-    fr_err "$repo has no tracked files — nothing to seed [git exit=$ls_rc dir=$([[ -d "$repo" ]] && printf y || printf n) again=$( (cd "$repo" && git ls-files) 2>/dev/null | wc -l | tr -d ' ') | git stderr: $(head -c 300 "$ls_err" 2>/dev/null | tr '\n' ' ')]"
+    fr_err "$( (( ls_rc == 0 )) && printf '%s has no tracked files' "$repo" || printf 'git ls-files failed in %s' "$repo") — nothing to seed [git exit=$ls_rc dir=$([[ -d "$repo" ]] && printf y || printf n) again=$( (cd "$repo" && git ls-files) 2>/dev/null | wc -l | tr -d ' ') | git stderr: $(head -c 300 "$ls_err" 2>/dev/null | tr '\n' ' ')]"
     rm -f "$ls_out" "$ls_err"
     return 1
   fi
