@@ -796,11 +796,24 @@ falsify_seed_tree() {   # <repo> <dest> — tracked files + .git, nothing else
   else src="$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" || return 1
   fi
   mkdir -p "$dest" || return 1
-  mapfile -d '' -t files < <(cd "$repo" && git ls-files -z 2>/dev/null)
+  # The listing goes through two files, not a process substitution, so that an
+  # empty one can say WHY (feature-gaps review GAP-10): F58's trigger was never
+  # found because this line threw git's error away. git's exit status (F58 was
+  # git saying it succeeded), dir= (F64's mark of a whole directory removed
+  # under a running test), again= (how many a second call lists at once: F58's
+  # listed them a second later) and the start of what git printed.
+  # tests/test-lint-empty-corpus.sh checks it through test-falsify-historical.sh.
+  local ls_out ls_err ls_rc=0
+  ls_out="$(mktemp)" || { fr_err "mktemp failed — cannot list $repo's tracked files"; return 1; }
+  ls_err="$(mktemp)" || { rm -f "$ls_out"; fr_err "mktemp failed — cannot list $repo's tracked files"; return 1; }
+  ( cd "$repo" && git ls-files -z ) > "$ls_out" 2> "$ls_err" || ls_rc=$?
+  mapfile -d '' -t files < "$ls_out"
   if (( ${#files[@]} == 0 )); then
-    fr_err "$repo has no tracked files — nothing to seed"
+    fr_err "$repo has no tracked files — nothing to seed [git exit=$ls_rc dir=$([[ -d "$repo" ]] && printf y || printf n) again=$( (cd "$repo" && git ls-files) 2>/dev/null | wc -l | tr -d ' ') | git stderr: $(head -c 300 "$ls_err" 2>/dev/null | tr '\n' ' ')]"
+    rm -f "$ls_out" "$ls_err"
     return 1
   fi
+  rm -f "$ls_out" "$ls_err"
   # `git ls-files` output is sorted, so same-directory entries are contiguous:
   # one mkdir and one cp per DIRECTORY instead of two forks per file.
   for f in "${files[@]}"; do
