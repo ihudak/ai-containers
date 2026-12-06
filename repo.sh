@@ -1213,6 +1213,13 @@ cmd_gc() {
       printf '  WARN: could not remove %s (in use?)\n' "$v" >&2
     fi
   done
+  # A copy docker would not remove is still there, so the run is not "OK": it
+  # exits non-zero, as rm does (REPO-25), so a script that prunes can tell.
+  if (( removed < ${#victims[@]} )); then
+    printf 'ERROR: removed %d of %d working-copy volume(s); docker would not remove the rest (named above),\n' "$removed" "${#victims[@]}" >&2
+    printf '       which a container, a stopped one too, may still use: docker ps -a --filter volume=<volume>\n' >&2
+    exit 1
+  fi
   printf 'OK: removed %d working-copy volume(s).\n' "$removed"
 }
 

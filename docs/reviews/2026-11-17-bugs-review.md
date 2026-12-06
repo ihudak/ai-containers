@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-55, LNCH-35, LNCH-36, GIT-108 and REPO-28 to REPO-30, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-55, LNCH-35, LNCH-36, GIT-108 and REPO-28 to REPO-31, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -92,6 +92,7 @@
 | REPO-28 | CONFIRMED | `reset` and `sync` of a repo whose volume is labelled for another repo leave it untouched, then end "OK: reset complete." with status 0 (found 2026-12-06, planning GAP-2's `repo.sh` pass) |
 | REPO-29 | CONFIRMED | the repo registry matches a name as a pattern: a line named `.*` reads back another line, and writing it drops every other repo (found 2026-12-06, with REPO-28) |
 | REPO-30 | CONFIRMED | a repo registry that cannot be read is overwritten by the next record written, every other repo's line gone (found 2026-12-06, fixing REPO-29) |
+| REPO-31 | CONFIRMED | `repo.sh gc` ends "OK" with status 0 when docker would not remove a working copy (found 2026-12-06, writing GAP-2's tests) |
 
 ---
 
@@ -1182,3 +1183,13 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** both copy the registry into a temporary file without the record being written, then move that file over the registry. A read that failed was ignored (`2>/dev/null || true`), so the temporary file held only the new record, or nothing, and replaced the registry. `add` also took an unreadable registry for one that does not hold the name, made and seeded the volume, and only then wrote the record.
 - **Expected:** a registry that cannot be read is not written over, and the command says why.
 - **Tests:** `tests/test-repo-registry.sh`: with the registry at mode 000, an upsert and a remove both return 1, say `cannot read`, and leave the file as it was. `tests/test-repo-destructive.sh`: `add` of a git repo, `rm`, `sync` and `reset` of one repo, and `sync --all` and `reset --all`, each with the registry at mode 000, exit non-zero, saying `cannot read`, with no `docker volume create` or `rm` and no git helper, and leave the registry as it was. All red on the old code. Root reads a mode-000 file, so both skip as root, as in CI's bash-floor job.
+
+### REPO-31: `repo.sh gc` ends "OK" with status 0 when docker would not remove a working copy
+- **Status: FIXED** (2026-12-06, Linux agent). `cmd_gc()` still warns per copy and removes the rest; when any is left it ends `ERROR: removed <n> of <m> working-copy volume(s); docker would not remove the rest (named above)`, with the `docker ps -a --filter volume=` that finds what uses one, and exits 1.
+- **Severity:** LOW (nothing is lost; the copy stays, named in a `WARN:` line, but the run's last line says `OK` and a script that prunes before it goes on is told the space is free)
+- **Confidence:** CONFIRMED (in `tests/test-repo-destructive.sh`, on the old code: with docker refusing one of two copies, `gc --repo docs --yes` printed the `WARN:` line, then `OK: removed 1 working-copy volume(s).`, and exited 0)
+- **Location:** `repo.sh`: `cmd_gc()` (`printf 'OK: removed %d working-copy volume(s).\n' "$removed"`, reached whatever the loop before it could not remove)
+- **Introduced:** before the 2026-10-26 window; REPO-25 made `rm` exit non-zero for a volume docker refused and named `cmd_gc()`'s warning as the model, not its status
+- **What happens:** a working copy a container uses, a stopped one too, cannot be removed. `gc` warns about it and counts only what it removed, then prints `OK:` and exits 0. `rm` (REPO-25) and `project.sh gc` both exit non-zero for the same refusal.
+- **Expected:** each copy docker would not remove is named, the rest are removed, and the run exits non-zero.
+- **Tests:** `tests/test-repo-destructive.sh`: with docker refusing one of `docs`'s two copies, `gc --repo docs --yes` exits non-zero with no `OK` line, warns about that copy, says `removed 1 of 2`, keeps it and removes the other; red on the old code. With docker refusing none, it says `OK: removed 2 working-copy volume(s).` and exits 0.
