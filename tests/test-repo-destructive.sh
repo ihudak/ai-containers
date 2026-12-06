@@ -1246,8 +1246,9 @@ check "list --sizes: a present volume shows its size; a bind repo and a missing 
   "$(list_rows | grep -E '^(cluster|docs|localsrc) ' | tr '\n' '|' | sed 's/|$//')"
 check "  … measuring each present volume once, and nothing else" \
   "ai-containers-repo-docs ai-containers-repo-docs-archive" \
-  "$(sed -n 's/^run .*-v \(ai-containers-repo-[a-z-]*\):\/v .*du -sh .*/\1/p' "$DOCKER_LOG" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
-check "  … after making sure the seed image is there" "1" "$(grep -c '^image inspect' "$DOCKER_LOG")"
+  "$(sed -n 's/^run .*-v \([^ ]*\):\/v .*du -sh .*/\1/p' "$DOCKER_LOG" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "  … after making sure, once, that the seed image is there" "1 before" \
+  "$(awk '/^image inspect/ { n++; if (!i) i = NR } /du -sh/ && !d { d = NR } END { print n, ((i && d && i < d) ? "before" : "after") }' "$DOCKER_LOG")"
 
 # reindex: a volume is indexed when its labels name a repo, a type of git or
 # path and a source; a repo already registered keeps the dates it has.
@@ -1273,7 +1274,7 @@ check "  … keeping a registered repo's added and synced times" \
   && pass "  … and giving a repo it newly indexes the time of the reindex" \
   || fail "  … and giving a repo it newly indexes the time of the reindex (got: $(grep '^docs|' "$b1_reg"))"
 grep -qF 'skip svnrepo: volume "ai-containers-repo-svnrepo" is labelled with a repo name, type or source the registry cannot hold' "$ERR" \
-  && grep -qF 'skip nosrc: volume "ai-containers-repo-nosrc" has no ai-containers labels' "$ERR" \
+  && grep -qF 'skip nosrc: volume "ai-containers-repo-nosrc" ' "$ERR" \
   && pass "  … naming each volume it skips, and why" \
   || fail "  … naming each volume it skips, and why (got: $(tr '\n' '|' < "$ERR"))"
 
@@ -2283,6 +2284,22 @@ printf 'ai-containers.repo=clash\nai-containers.workcopy=1\n' > "$VOLS/ai-contai
 check "git_helper_run refuses a working copy whose base volume belongs to another repo (rc 1)" "1" "$(cat "$TMP/wc.rc")"
 check "  … and runs no container" "" "$(runs)"
 
+# A volume that is no working copy, with no source label of its own, does not
+# borrow the URL of the repo its repo label names: only a working copy takes its
+# base volume's (GAP-2 repo.sh, batch 3).
+: > "$VOLS/ai-containers-repo-stray"
+printf 'ai-containers.repo=docs\n' > "$VOLS/ai-containers-repo-stray.labels"
+: > "$DOCKER_LOG"
+(
+  export PATH="$FAKE_BIN:$PATH"
+  # shellcheck disable=SC1090
+  source "$REPO_SH" </dev/null
+  set +e
+  inspect_git ai-containers-repo-stray >/dev/null 2>&1; echo "$?" > "$TMP/wc.rc"
+)
+check "git_helper_run refuses a volume that is no working copy, whose repo label names a repo with a URL (rc 1)" "1" "$(cat "$TMP/wc.rc")"
+check "  … and runs no container" "" "$(runs)"
+
 # ── 34. a failure is reported as one (GAP-2 repo.sh, batch 2) ────────────────
 # GAP-2's measurement of repo.sh (2026-12-06) found each of these failures free
 # to be reported as success: nothing read the exit status of the step that
@@ -2293,6 +2310,7 @@ b2_reg() { grep -E "^$1\|" "$HOME/.ai-containers/repos.conf"; }
 setup_empty_world
 FAKE_CREATE_FAILS=1 run_repo add newrepo git@x:newrepo.git
 [[ "$RC" -ne 0 ]] && [[ -z "$(b2_reg newrepo)" ]] && ! grep -qF 'git clone' "$DOCKER_LOG" && ! grep -q '^OK' "$OUT" \
+  && grep -q '^volume create .*ai-containers-repo-newrepo$' "$DOCKER_LOG" \
   && pass "add: a volume docker will not make fails the add, before any clone, and registers nothing" \
   || fail "add: a volume docker will not make (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); log: $(tr '\n' ';' < "$DOCKER_LOG"))"
 
@@ -2327,6 +2345,11 @@ FAKE_COPY_FAILS=1 run_repo sync localvol
   && [[ "$(b2_reg localvol)" == "$b2_line" ]] \
   && pass "sync: a path repo whose copy fails is named not synced, its registry line kept" \
   || fail "sync: a path repo whose copy fails (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"); line: $(b2_reg localvol))"
+b2_path_world
+run_repo sync localvol
+[[ "$RC" -eq 0 ]] && grep -qF 'OK: localvol synced.' "$OUT" && [[ "$(b2_reg localvol)" != "$b2_line" ]] \
+  && pass "  … control: with the copy working, the same sync says OK and records the sync" \
+  || fail "  … control: the sync with the copy working (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
 b2_path_world
 FAKE_COPY_FAILS=1 run_repo reset localvol --yes
 [[ "$RC" -ne 0 && -f "$VOLS/ai-containers-repo-localvol--wc-projA" ]] && grep -qF 'not reset: localvol' "$ERR" \

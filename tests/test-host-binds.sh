@@ -143,5 +143,78 @@ cd "$TMP/src-cwd" && FAKE_VOL=1 FAKE_VOL_REPO=nosrc repo sync nosrc; cd "$TMP" |
   && pass "a record with no source is refused, never mirrored from the current directory into its volume" \
   || fail "empty source, volume there (rc=$RC; argv: $(tr '\n' ' ' < "$DOCKER_ARGV" | cut -c1-200); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-200))"
 
+# ── Paths docker cannot be handed intact (GAP-2 repo.sh, batch 3) ───────────
+# A path holding ':' that ends in whitespace, or holds a carriage return
+# anywhere, is refused by docker_bind on every platform (a name that is not
+# UTF-8 cannot be made on APFS). GAP-2's measurement found each of these
+# refusals free to be skipped or to report success. ~/.ssh and the helper end
+# in a name of their own, so theirs hold a carriage return.
+BADHOME="$TMP/h:bad"$'\r'"x"
+mkdir -p "$BADHOME/.ssh" "$BADHOME/.ai-containers"
+# add of a git repo: ~/.ssh is checked before the volume is made.
+HOME="$BADHOME" repo add gitbad https://example.invalid/b.git
+[[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && ! grep -q '^volume create' "$DOCKER_ARGV.calls" \
+  && grep -qF 'Your ~/.ssh' "$TMP/out" && grep -qF 'cannot be bound into the container' "$TMP/out" \
+  && pass "repo.sh add of a git URL: a ~/.ssh docker cannot be handed is refused before the volume is made" \
+  || fail "add, git, unrepresentable ~/.ssh (rc=$RC; calls: $(tr '\n' ' ' < "$DOCKER_ARGV.calls"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
+# sync of a git repo: the helper is not run with it.
+printf 'gitbad|git|https://example.invalid/b.git|2026-01-01|2026-01-01|volume\n' >> "$BADHOME/.ai-containers/repos.conf"
+HOME="$BADHOME" FAKE_VOL=1 FAKE_VOL_REPO=gitbad FAKE_VOL_SRC=https://example.invalid/b.git repo sync gitbad
+[[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && grep -qF 'cannot be bound into the container' "$TMP/out" && ! grep -qF 'OK: gitbad synced' "$TMP/out" \
+  && pass "repo.sh sync of a git repo: the helper is not run with a ~/.ssh docker cannot be handed" \
+  || fail "sync, git, unrepresentable ~/.ssh (rc=$RC; runs: $(grep -c -- '^--$' "$DOCKER_ARGV"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
+# seed_from_git called directly: every caller checks ~/.ssh first, so only a
+# direct call reaches its own refusal (repo.sh sourced, as project.sh sources it).
+: > "$DOCKER_ARGV"
+( export HOME="$BADHOME"
+  # shellcheck disable=SC1090
+  source "$ENGINE_DIR/repo.sh" </dev/null
+  set +e
+  seed_from_git ai-containers-repo-x https://example.invalid/x.git >/dev/null 2>&1; echo "$?" > "$TMP/b3.rc" )
+[[ "$(cat "$TMP/b3.rc")" == 1 && ! -s "$DOCKER_ARGV" ]] \
+  && pass "seed_from_git: a ~/.ssh docker cannot be handed is refused, and no clone runs" \
+  || fail "seed_from_git, unrepresentable ~/.ssh (rc=$(cat "$TMP/b3.rc"); runs: $(grep -c -- '^--$' "$DOCKER_ARGV"))"
+
+# A path source docker cannot be handed: sync of an existing volume refuses the
+# mirror, and seed_from_path, called directly, the copy.
+BADSRC="$TMP/s:bad "
+mkdir -p "$BADSRC"
+printf 'pathbad|path|%s|2026-01-01|2026-01-01|volume\n' "$BADSRC" >> "$HOME/.ai-containers/repos.conf"
+FAKE_VOL=1 FAKE_VOL_REPO=pathbad repo sync pathbad
+[[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && grep -qF 'cannot be bound into the container' "$TMP/out" && ! grep -qF 'OK: pathbad synced' "$TMP/out" \
+  && pass "repo.sh sync: a path source docker cannot be handed is refused, and no mirror runs" \
+  || fail "sync, unrepresentable path source (rc=$RC; runs: $(grep -c -- '^--$' "$DOCKER_ARGV"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
+: > "$DOCKER_ARGV"
+( # shellcheck disable=SC1090
+  source "$ENGINE_DIR/repo.sh" </dev/null
+  set +e
+  seed_from_path ai-containers-repo-x "$BADSRC" >/dev/null 2>&1; echo "$?" > "$TMP/b3.rc" )
+[[ "$(cat "$TMP/b3.rc")" == 1 && ! -s "$DOCKER_ARGV" ]] \
+  && pass "seed_from_path: a source docker cannot be handed is refused, and no copy runs" \
+  || fail "seed_from_path, unrepresentable source (rc=$(cat "$TMP/b3.rc"); runs: $(grep -c -- '^--$' "$DOCKER_ARGV"))"
+
+# A registered path repo whose volume and source are both gone: sync and reset
+# say so before a volume is made again.
+printf 'gonesrc|path|%s|2026-01-01|2026-01-01|volume\n' "$TMP/no-such-src" >> "$HOME/.ai-containers/repos.conf"
+for b3_cmd in sync reset; do
+  if [[ "$b3_cmd" == reset ]]; then repo reset gonesrc --yes; else repo sync gonesrc; fi
+  [[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && ! grep -q '^volume create' "$DOCKER_ARGV.calls" \
+    && grep -qF "source path does not exist or is not a directory: $TMP/no-such-src" "$TMP/out" \
+    && pass "repo.sh $b3_cmd: a path repo whose volume and source are gone is refused before the volume is made" \
+    || fail "$b3_cmd, volume and source gone (rc=$RC; calls: $(tr '\n' ' ' < "$DOCKER_ARGV.calls"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
+done
+
+# The git helper itself, under an engine directory docker cannot be handed (an
+# engine reached through a link of that name: the launcher's directory is taken
+# as reached, not resolved).
+ln -s "$ENGINE_DIR" "$TMP/e:bad"$'\r'"x"
+: > "$DOCKER_ARGV"; : > "$DOCKER_ARGV.calls"
+printf 'gitok|git|https://example.invalid/k.git|2026-01-01|2026-01-01|volume\n' >> "$HOME/.ai-containers/repos.conf"
+FAKE_VOL=1 FAKE_VOL_REPO=gitok FAKE_VOL_SRC=https://example.invalid/k.git bash "$TMP/e:bad"$'\r'"x/repo.sh" sync gitok >"$TMP/out" 2>&1 </dev/null
+RC=$?
+[[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && grep -qF 'The helper' "$TMP/out" && grep -qF 'cannot be bound into the container' "$TMP/out" \
+  && pass "repo.sh sync of a git repo: a helper path docker cannot be handed is refused, and no helper runs" \
+  || fail "sync, unrepresentable helper path (rc=$RC; runs: $(grep -c -- '^--$' "$DOCKER_ARGV"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
