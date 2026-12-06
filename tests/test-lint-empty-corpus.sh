@@ -69,6 +69,80 @@ for t in test-array-key-expansion.sh test-grep-q-pipelines.sh test-bash-floor.sh
   fi
 done
 
+# ── GAP-10: THE REFUSAL SAYS WHY, SO THE NEXT SIGHTING CAN NAME A CAUSE ──────
+# F58's trigger was never found, and both derivations that came back empty threw
+# away git's own error (2>/dev/null): a sighting could only say "empty". So each
+# refusal now reports what the next one needs to tell causes apart: git's exit
+# status (F58 was git saying it succeeded), dir= (whether the directory was still
+# there: F64's `dir=n` was a whole directory removed under a running test),
+# again= (how many files a second call lists at once: F58's command listed them
+# a second later) and the first of what git printed on stderr.
+#
+# The stub fails ONE call, the first `ls-files`, with exit 128 and a message,
+# and hands every later call to the real git: a refusal that kept nothing shows
+# none of it, and one that retried nothing shows again=0.
+#
+# test-bash-floor.sh is one of the two (its `tracked_sh` derivation), and
+# test-falsify-historical.sh reaches the other as its first step:
+# tests/falsify/run.sh: `falsify_seed_tree()`.
+mkdir -p "$TMP/bin-once"
+{ printf '#!/bin/sh\n'
+  printf 'for a in "$@"; do\n'
+  printf '  if [ "$a" = "ls-files" ] && [ ! -e "$GAP10_STATE" ]; then\n'
+  printf '    : > "$GAP10_STATE"; echo "fatal: GAP10-PROBE cannot list" >&2; exit 128\n'
+  printf '  fi\n'
+  printf 'done\n'
+  printf 'exec %s "$@"\n' "$real_git"
+} > "$TMP/bin-once/git"
+chmod +x "$TMP/bin-once/git"
+for t in test-bash-floor.sh test-falsify-historical.sh; do
+  [[ -f "$TESTS_DIR/$t" ]] || { fail "$t exists to be checked"; continue; }
+  rm -f "$TMP/gap10-state"
+  out="$(GAP10_STATE="$TMP/gap10-state" PATH="$TMP/bin-once:$PATH" bash "$TESTS_DIR/$t" 2>&1)"; rc=$?
+  why="$(grep -m1 -E 'git exit=' <<<"$out")"
+  if (( rc != 0 )) && grep -q '^SCAFFOLD-FAILED:' <<<"$out" \
+     && [[ "$why" == *"git exit=128"* && "$why" == *"dir=y"* && "$why" == *"GAP10-PROBE"* ]] \
+     && [[ "$why" =~ again=[1-9] ]]; then
+    pass "GAP-10: $t's refusal names git's exit status, dir=, again= and what git said"
+  else
+    fail "GAP-10: $t's refusal names git's exit status, dir=, again= and what git said -- rc=$rc, got: ${why:-<no git exit= line>}"
+    printf '%s\n' "$out" | grep -E 'SCAFFOLD-FAILED|ERROR' | sed 's/^/     /' | head -3
+  fi
+done
+# A git that lists SOME files and then fails (killed under load, a pipe cut)
+# is refused too, never used: a partial list makes the checks below fail as
+# assertions, which scores a mutant of bash-floor.sh KILLED when nothing about
+# it was measured. The stub prints one real path, then exits 141.
+mkdir -p "$TMP/bin-partial"
+{ printf '#!/bin/sh\n'
+  printf 'for a in "$@"; do\n'
+  printf '  if [ "$a" = "ls-files" ]; then\n'
+  printf '    case " $* " in *" -z "*) printf "AGENTS.md\\000" ;; *) printf "bash-floor.sh\\n" ;; esac\n'
+  printf '    echo "fatal: GAP10-PARTIAL cut off" >&2; exit 141\n'
+  printf '  fi\n'
+  printf 'done\n'
+  printf 'exec %s "$@"\n' "$real_git"
+} > "$TMP/bin-partial/git"
+chmod +x "$TMP/bin-partial/git"
+for t in test-bash-floor.sh test-falsify-historical.sh; do
+  [[ -f "$TESTS_DIR/$t" ]] || continue
+  out="$(PATH="$TMP/bin-partial:$PATH" bash "$TESTS_DIR/$t" 2>&1)"; rc=$?
+  why="$(grep -m1 -E 'git exit=' <<<"$out")"
+  if (( rc != 0 )) && grep -q '^SCAFFOLD-FAILED:' <<<"$out" \
+     && [[ "$why" == *"git exit=141"* && "$why" == *"GAP10-PARTIAL"* ]]; then
+    pass "GAP-10: $t refuses a listing git cut off part-way, naming its exit status"
+  else
+    fail "GAP-10: $t refuses a listing git cut off part-way, naming its exit status -- rc=$rc, got: ${why:-<no git exit= line>}"
+    printf '%s\n' "$out" | grep -E '^(FAIL|SCAFFOLD-FAILED)' | sed 's/^/     /' | head -3
+  fi
+done
+# And F58's own shape, success with nothing listed, says exit=0, which is what
+# sets it apart from a git that failed.
+out="$(PATH="$TMP/bin:$PATH" bash "$TESTS_DIR/test-bash-floor.sh" 2>&1)"
+grep -qE '^SCAFFOLD-FAILED:.*git exit=0 dir=y again=0' <<<"$out" \
+  && pass "GAP-10: an ls-files that succeeds with nothing is reported as exit=0, again=0" \
+  || fail "GAP-10: an ls-files that succeeds with nothing is reported as exit=0, again=0 -- got: $(grep -m1 '^SCAFFOLD-FAILED:' <<<"$out")"
+
 # The control: with a working git the same three must be GREEN. Without it this
 # file would pass just as happily against three lints that always refuse.
 for t in test-array-key-expansion.sh test-grep-q-pipelines.sh test-bash-floor.sh; do
