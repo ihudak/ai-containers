@@ -1205,14 +1205,23 @@ cmd_gc() {
     fi
   fi
 
-  local v removed=0
+  local v removed=0; local -a stuck=()
   for v in "${victims[@]}"; do
     if docker volume rm "$v" >/dev/null 2>&1; then
       printf '  removed %s\n' "$v"; removed=$((removed + 1))
     else
       printf '  WARN: could not remove %s (in use?)\n' "$v" >&2
+      stuck+=("$v")
     fi
   done
+  # A copy docker would not remove is still there, so the run is not "OK": it
+  # exits non-zero, as rm does (REPO-25), so a script that prunes can tell.
+  if (( ${#stuck[@]} )); then
+    printf 'ERROR: removed %d of %d working-copy volume(s); docker would not remove these, which a container,\n' "$removed" "${#victims[@]}" >&2
+    printf '       a stopped one too, may still use:\n' >&2
+    for v in "${stuck[@]}"; do printf '         %s   (see: docker ps -a --filter volume=%s)\n' "$v" "$v" >&2; done
+    exit 1
+  fi
   printf 'OK: removed %d working-copy volume(s).\n' "$removed"
 }
 

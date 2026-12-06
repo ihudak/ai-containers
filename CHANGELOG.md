@@ -188,6 +188,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   It now stops with `ERROR: cannot read …` and leaves the file, and `add`,
   `rm`, `sync` and `reset` refuse before they touch a volume (bugs review
   REPO-30).
+- **`repo.sh gc` no longer says `OK` when a working copy is left.** One that
+  docker would not remove, because a container, a stopped one too, uses it,
+  was warned about and the run still ended `OK:` with status 0. It now ends
+  with an `ERROR:` saying how many of them it removed, and exits 1, as `rm`
+  does (bugs review REPO-31).
 - **A repository a launch protected is known whatever locale or `stat` the
   next launch has.** The launcher's record of what it protected
   (`~/.ai-containers/git-reported.conf`) knows a directory by an identity that
