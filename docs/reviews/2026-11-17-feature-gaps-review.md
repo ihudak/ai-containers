@@ -207,12 +207,70 @@ Checked and found sound (no finding): the registry edits (`_prj_edit()`, `_prj_r
 
 
 ### GAP-32: `verify-on-host.sh` Phase 6 takes two days or more on macOS, which AGENTS.md says runs it before a release
-- Status: OPEN (logged 2026-11-27, Linux agent). Whether macOS still runs the tier before a release, and how, is the user's decision, left for later (their choice, 2026-11-27). The measurements it needs from a Mac are assigned to the Mac agent as PLAT-13 in [the platform-issues doc](2026-10-26-platform-issues.md) (2026-12-02, at the user's request), whose numbers go in a dated note here.
+- Status: OPEN (logged 2026-11-27, Linux agent). Whether macOS still runs the tier before a release, and how, is the user's decision, left for later (their choice, 2026-11-27). The measurements it needs from a Mac are assigned to the Mac agent as PLAT-13 in [the platform-issues doc](2026-10-26-platform-issues.md) (2026-12-02, at the user's request), whose numbers go in a dated note here. They are in the note dated 2026-12-05 below.
 - **Area:** TST (`verify-on-host.sh` Phase 6)
 - **Source:** AGENTS.md: "**macOS runs the tier in `verify-on-host.sh` Phase 6**, before a release — not per change."
 - **Current state:** the corpus was 519 mutants when a Mac last ran it whole (97 minutes at one worker, 2026-08-28: about nine times CI's wall time per mutant); it is over 4,000 now, `project.sh`'s 1,175 among them, and CI's four-worker jobs spend about 380 minutes on it (2026-11-27). At that rate Phase 6 takes two days or more on a Mac, a day of it `project.sh`'s run even with CI's `--select-oracles --stop-at-kill`, which Phase 6 now passes it. `fr_fork_cost_cap` keeps macOS at one worker, for a measured reason (six workers bought 1.21x and turned two kills UNPROVEN). `project.sh`'s oracles have not run on macOS since they were split (2026-11-18), and `confirm`'s test needs util-linux `script -qec`.
 - **Value / priority:** MEDIUM. A release check nobody can run in time is one nobody runs; the BSD-userland findings it exists for (F31's APFS band, the assertless kills of 2026-08-20) come from the hermetic suite (Phase 5) and a few targets, not from the whole corpus.
 - **Suggested approach:** decide what macOS's Phase 6 is for. Candidates: a subset of targets (those with BSD-specific code paths, or all but the largest), named and counted rather than silent; the tier as an opt-in there, CI being the reference; or more workers once fork cost is measured again on current macOS.
+- **Measured on a Mac, 2026-12-05 (PLAT-13, Mac agent).** Apple M5 Pro (18 cores: 6 performance, 12 efficiency), 64 GB, macOS 27.2.1 (26B131), Homebrew bash 5.3.20, BSD `find`, `chmod` and `stat` first on `PATH` (`/usr/bin/find`, `/bin/chmod`, `/usr/bin/stat`). A clean clone under `~` at `e7e0ef9`, the tree `229287a` merged, run under `caffeinate -i` with Colima idle and nothing else running but the machine's endpoint-security agents, which took about 70 % of one core between them throughout. PLAT-13's step 1 is a row in docs/testing.md's "Platforms exercised".
+  - **What a mutant costs (step 2).** Every target `--list-targets` names (42), each `--jobs 1 --timeout 120 --slice 1/10`, `project.sh` and `sandbox-common.sh` with `--select-oracles --stop-at-kill`, a target whose slice kept fewer than 5 mutants run whole, and `repo-git-reset.sh` with `--timeout 300` (below). Each estimate scales the summed `MUTANT|` time by the `SLICE|` record's generated over kept and adds the rest of the `TARGET|` time once. Sorted by estimate:
+
+    | Target | Mutants run | Killed | Survived | Unproven | Clock fired | Sample wall | Whole target, estimated |
+    |---|---|---|---|---|---|---|---|
+    | `repo-git-reset.sh` | 40 of 394 | 38 | 2 | 0 | 0 | 7,573 s | 69,623 s (19.3 h) |
+    | `project.sh` | 118 of 1,178 | 114 | 4 | 0 | 1 | 6,384 s | 56,935 s (15.8 h) |
+    | `sandbox-common.sh` | 85 of 838 | 81 | 3 | 1 | 3 | 6,587 s | 45,698 s (12.7 h) |
+    | `group.sh` | 27 of 263 | 27 | 0 | 0 | 0 | 1,865 s | 16,792 s (4.7 h) |
+    | `version.sh` | 18 of 171 | 18 | 0 | 0 | 0 | 605 s | 4,897 s (1.4 h) |
+    | `tests/lib-verify-repo.sh` | 7 of 55 | 6 | 0 | 1 | 0 | 818 s | 4,170 s (1.2 h) |
+    | `entrypoint.sh` | 7 of 75 | 6 | 1 | 0 | 0 | 362 s | 2,776 s |
+    | `agent-tmp.sh` | 8 of 66 | 6 | 2 | 0 | 0 | 416 s | 2,557 s |
+    | `project-files.sh` | 28 of 269 | 28 | 0 | 0 | 0 | 301 s | 2,523 s |
+    | `agent-tools-reconcile.sh` | 9 of 93 | 6 | 3 | 0 | 0 | 319 s | 2,400 s |
+    | `capture-blocked-traffic.sh` | 12 of 106 | 12 | 0 | 0 | 0 | 230 s | 1,730 s |
+    | `start-services.sh` | 8 of 68 | 8 | 0 | 0 | 1 | 204 s | 1,480 s |
+    | `migrate-runme.sh` | 11 of 111 | 11 | 0 | 0 | 0 | 152 s | 1,098 s |
+    | `tests/lib-layer-checks.sh` | 33 of 306 | 33 | 0 | 0 | 0 | 136 s | 1,042 s |
+    | `capture-agent-destinations.sh` | 5 of 38 | 5 | 0 | 0 | 0 | 148 s | 1,008 s |
+    | `services.d/redis.sh` | 18 of 18 (whole) | 18 | 0 | 0 | 5 | 1,007 s | 1,003 s |
+    | `extract-discovery.sh` | 9 of 85 | 9 | 0 | 0 | 0 | 140 s | 955 s |
+    | `ai-containers-report.sh` | 7 of 64 | 7 | 0 | 0 | 0 | 129 s | 811 s |
+    | `services.d/postgres.sh` | 6 of 58 | 6 | 0 | 0 | 0 | 121 s | 777 s |
+    | `services.d/mariadb.sh` | 12 of 12 (whole) | 12 | 0 | 0 | 3 | 719 s | 715 s |
+    | `tests/lib-path-isolation.sh` | 14 of 14 (whole) | 13 | 1 | 0 | 0 | 702 s | 698 s |
+    | `tests/bash-dialect-lint.sh` | 6 of 53 | 6 | 0 | 0 | 0 | 119 s | 669 s |
+    | `services.d/mysql.sh` | 8 of 58 | 8 | 0 | 0 | 0 | 115 s | 606 s |
+    | `refresh-ipset-allowlist.sh` | 34 of 34 (whole) | 34 | 0 | 0 | 4 | 574 s | 570 s |
+    | `tests/integration/mutate.sh` | 7 of 60 | 7 | 0 | 0 | 0 | 92 s | 537 s |
+    | `rvm-reconcile.sh` | 42 of 42 (whole) | 42 | 0 | 0 | 0 | 520 s | 516 s |
+    | `link-default-ruby.sh` | 5 of 44 | 5 | 0 | 0 | 0 | 97 s | 447 s |
+    | `install-node-lts.sh` | 27 of 27 (whole) | 25 | 0 | 2 | 3 | 425 s | 421 s |
+    | `services.d/mongo.sh` | 17 of 17 (whole) | 17 | 0 | 0 | 0 | 247 s | 243 s |
+    | `tests/portability.sh` | 30 of 30 (whole) | 27 | 3 | 0 | 0 | 169 s | 164 s |
+    | `link-node-globals.sh` | 6 of 54 | 6 | 0 | 0 | 0 | 33 s | 161 s |
+    | `link-agent-tools.sh` | 5 of 51 | 4 | 1 | 0 | 0 | 29 s | 156 s |
+    | `tools-lib.sh` | 17 of 17 (whole) | 17 | 0 | 0 | 0 | 151 s | 146 s |
+    | `tests/integration/docker-shim.sh` | 6 of 58 | 6 | 0 | 0 | 0 | 28 s | 136 s |
+    | `bash-floor.sh` | 11 of 11 (whole) | 11 | 0 | 0 | 0 | 139 s | 135 s |
+    | `changelog-section.sh` | 5 of 49 | 5 | 0 | 0 | 0 | 28 s | 119 s |
+    | `install-agent-skills.sh` | 6 of 60 | 4 | 2 | 0 | 0 | 22 s | 106 s |
+    | `changelog-coverage.sh` | 17 of 17 (whole) | 17 | 0 | 0 | 0 | 75 s | 70 s |
+    | `host-preflight.sh` | 13 of 13 (whole) | 13 | 0 | 0 | 0 | 70 s | 65 s |
+    | `shared-files.sh` | 5 of 5 (whole) | 5 | 0 | 0 | 0 | 48 s | 44 s |
+    | `check-sandbox-version.sh` | 15 of 15 (whole) | 15 | 0 | 0 | 0 | 44 s | 40 s |
+    | `release-title.sh` | 7 of 7 (whole) | 7 | 0 | 0 | 0 | 14 s | 10 s |
+
+    In all, 771 of 5,004 mutants ran, in 8.9 h of samples: 745 killed (20 of them with a clock firing), 22 survived, 4 unproven. **The whole corpus at one worker: about 225,000 s, 62.5 h, 45 s a mutant.** Four targets are 52.5 h of it; the other 38 together are 10.0 h. The deep pass Phase 6 also runs is not in these numbers. This Mac's last whole run, at 893 mutants on 2026-10-09, took about 3.9 h, 15.7 s a mutant: the cost of a mutant has nearly tripled since, as the heavy oracle sets joined. A worker here pays about 1.2 times what one of CI's falsify jobs pays per mutant for `project.sh` (48 s against 39) and `sandbox-common.sh` (55 s against 44), 2.1 times for `group.sh` (64 s against 31) and 3.9 times for `repo-git-reset.sh` (177 s against 46), and 1.7 times over the whole corpus (62.5 h against at most 38 worker-hours). CI's figures come from run 47530179067, whose 21 falsify jobs took 566 minutes, and count each job's minutes four times, once per worker, which makes them an upper bound. So CI's edge is its 21 parallel jobs more than its speed per mutant.
+  - **Phase 6 at its defaults ends red here.** `test-repo-git-reset.sh` alone takes 174 to 179 s on this Mac, over the 120 s its baseline gets (`--timeout` times one oracle, tests/falsify/run.sh: `fr_effective_timeout()`). So `repo-git-reset.sh` is `SKIPPED|…|baseline-not-green`, `run.sh` exits 1, and about 15 h in Phase 6 reports "the falsify corpus did not complete — the ledger was not scored" for the whole main pass. `project.sh`'s and `sandbox-common.sh`'s passes then take another 28.5 h, about 43 h in all. With `--timeout 300` the slice ran: 40 of 394 mutants, 38 killed, both survivors in the ledger, 175 s a mutant.
+  - **Whether more workers pay (step 3).** `group.sh`'s slice of 27 mutants, `--timeout 120`: 1,865 s at one worker, 939 s at two (1.99 times faster), 588 s at four (3.17 times). All 27 were killed in every run, and no verdict changed. The summed mutant time grew 11 % at four workers (from 1,709 s to 1,903 s), so contention costs something, but far less than the gain. On 2026-08-29, on an earlier macOS, six workers had bought only 1.21 times. But the load eats the clock first. `group.sh:cond-negate:87d557d4c095e878cc0592162ba5ffcc22106e95` took 115 s at one worker and 109 s at two. At four it reached its 120 s clock and was killed only because its `FAIL:` line came first (`timeout+failline`). That clock is `--timeout` times the oracle count, so the test's own clock (250 s here) was never reached. So `FALSIFY_TIMEOUT` has to rise with `FALSIFY_JOBS`, as `fr_fork_cost_cap()`'s comment says. If `group.sh`'s 3.17 times held across the corpus, `FALSIFY_JOBS=4 FALSIFY_TIMEOUT=300` would take about 20 h. Not measured: more than four workers, and `repo-git-reset.sh` or `project.sh` under load.
+  - **The ratchet failed here too.** `check-ledger.sh` against each sample found no obsolete entry. It found three survivors with no ledger entry, each a line that decides nothing on macOS; CI's ratchet passed without them on the same tree, so Linux kills all three:
+    - `install-agent-skills.sh:logic-flip:77eae5cd67f2b6d4e7ae5c6fc0a034f665a18a6b`: macOS has no `flock(1)`, so the lock is skipped before that line.
+    - `project.sh:cond-negate:02464449e8227e071306cc8e843cc8030daeb711`: BSD `mv` has no `-T`, so `_prj_mv_to()`'s probe fails either way.
+    - `sandbox-common.sh:return-flip:427cd72a05f3f225ef092e8f6a779a2ca4681369`: in a UTF-8 locale, macOS's `[[:space:]]` already matches a no-break space, as glibc's does not (checked). So `_mount_representable()`'s loop over Unicode spaces never decides.
+
+    Each now has an `ENV-DEPENDENT:` entry in `tests/falsify/survivors.txt`, which check D exempts. The 85 % of the corpus left unsampled will hold more, and only a whole run finds them.
+  - **What that means for the candidates above** (the decision stays the user's). As Phase 6 stands: about 43 h, ending red. A subset: everything but the four largest targets is 10.0 h at one worker. Opt-in, with CI as the reference: the Mac keeps Phase 5 and the per-slice demonstrations. More workers: about 20 h at four with a 300 s clock, if the scaling holds, plus the ledger entries a whole run finds.
 
 ---
 
