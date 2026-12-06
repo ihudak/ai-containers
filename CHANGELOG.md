@@ -193,6 +193,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was warned about and the run still ended `OK:` with status 0. It now ends
   with an `ERROR:` saying how many of them it removed, and exits 1, as `rm`
   does (bugs review REPO-31).
+- **`repo.sh reindex` names the label a volume lacks.** It said a volume
+  missing only its source label had no labels, and advised `./repo.sh sync`,
+  which cannot add one. It now names the label and says to re-create the
+  volume: `./repo.sh rm <name>`, then `./repo.sh add <name> <its source>`
+  (bugs review REPO-32).
 - **A repository a launch protected is known whatever locale or `stat` the
   next launch has.** The launcher's record of what it protected
   (`~/.ai-containers/git-reported.conf`) knows a directory by an identity that

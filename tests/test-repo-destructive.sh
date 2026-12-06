@@ -1697,6 +1697,30 @@ run_repo gc --repo docs --yes
   && pass "  … control: with every copy removed, gc says OK and exits 0" \
   || fail "  … control: gc with every copy removed (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
 
+# REPO-32: reindex skips a volume missing its type or source label, saying
+# which and that it must be re-created; `sync` could never give it one.
+setup_world
+: > "$VOLS/ai-containers-repo-nosrc"
+printf 'ai-containers.repo=nosrc\nai-containers.type=git\n' > "$VOLS/ai-containers-repo-nosrc.labels"
+: > "$VOLS/ai-containers-repo-bare"
+: > "$VOLS/ai-containers-repo-notype"
+printf 'ai-containers.repo=notype\nai-containers.source=git@x:notype.git\n' > "$VOLS/ai-containers-repo-notype.labels"
+run_repo reindex
+r32_tail='     and a label cannot be added to a volume; it is not indexed. To index it, re-create it:'
+check "reindex names the label a volume lacks, and that it must be re-created (REPO-32)" \
+  "skip nosrc: volume \"ai-containers-repo-nosrc\" has no ai-containers.source label (made by an older version?),
+$r32_tail
+     ./repo.sh rm nosrc, then ./repo.sh add nosrc <its source>." "$(grep -A2 '^skip nosrc:' "$ERR")"
+check "  … and both labels, when it has neither" \
+  "skip bare: volume \"ai-containers-repo-bare\" has no ai-containers.type or ai-containers.source label (made by an older version?),
+$r32_tail
+     ./repo.sh rm bare, then ./repo.sh add bare <its source>." "$(grep -A2 '^skip bare:' "$ERR")"
+check "  … and the type label, when that is the one it lacks" \
+  'skip notype: volume "ai-containers-repo-notype" has no ai-containers.type label (made by an older version?),' "$(grep '^skip notype:' "$ERR")"
+! grep -q 'repo.sh sync' "$ERR" && [[ -z "$(grep -E '^(nosrc|bare|notype)\|' "$HOME/.ai-containers/repos.conf")" ]] \
+  && pass "  … advising no sync, and indexing none of them" \
+  || fail "  … reindex of unlabelled volumes (err: $(tr '\n' ' ' < "$ERR"))"
+
 # REPO-26: the registry splits fields at '|': a source holding one is refused,
 # before anything is registered or made.
 setup_empty_world

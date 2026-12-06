@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-55, LNCH-35, LNCH-36, GIT-108 and REPO-28 to REPO-31, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-55, LNCH-35, LNCH-36, GIT-108 and REPO-28 to REPO-32, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -93,6 +93,7 @@
 | REPO-29 | CONFIRMED | the repo registry matches a name as a pattern: a line named `.*` reads back another line, and writing it drops every other repo (found 2026-12-06, with REPO-28) |
 | REPO-30 | CONFIRMED | a repo registry that cannot be read is overwritten by the next record written, every other repo's line gone (found 2026-12-06, fixing REPO-29) |
 | REPO-31 | CONFIRMED | `repo.sh gc` ends "OK" with status 0 when docker would not remove a working copy (found 2026-12-06, writing GAP-2's tests) |
+| REPO-32 | CONFIRMED | `repo.sh reindex` says a volume missing one label has none, and advises a `sync` that cannot help (found 2026-12-06, in the review of GAP-2's tests) |
 
 ---
 
@@ -1193,3 +1194,13 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** a working copy a container uses, a stopped one too, cannot be removed. `gc` warns about it and counts only what it removed, then prints `OK:` and exits 0. `rm` (REPO-25) and `project.sh gc` both exit non-zero for the same refusal.
 - **Expected:** each copy docker would not remove is named, the rest are removed, and the run exits non-zero.
 - **Tests:** `tests/test-repo-destructive.sh`: with docker refusing one of `docs`'s two copies, `gc --repo docs --yes` exits non-zero with no `OK` line, warns about that copy, says `removed 1 of 2` and names it with its `docker ps`, keeps it and removes the other; red on the old code. With docker refusing none, it says `OK: removed 2 working-copy volume(s).` and exits 0.
+
+### REPO-32: `repo.sh reindex` says a volume missing one label has none, and advises a `sync` that cannot help
+- **Status: FIXED** (2026-12-06, Linux agent). `cmd_reindex()` names the label the volume lacks (`ai-containers.type`, `ai-containers.source`, or both) and says that a label cannot be added to a volume, so re-creating it is what indexes it: `./repo.sh rm <name>, then ./repo.sh add <name> <its source>`, the advice `git_helper_run()` already gives a volume with no source label.
+- **Severity:** LOW (nothing is changed or lost; the advice sends the user round a loop)
+- **Confidence:** CONFIRMED (in `tests/test-repo-destructive.sh`, on the old code: a volume with its repo and type labels and no source label was reported as `has no ai-containers labels`, with `Re-seed with: ./repo.sh sync <name>`)
+- **Location:** `repo.sh`: `cmd_reindex()` (`has no ai-containers labels (seeded by an older version?). Re-seed with: ./repo.sh sync %s`)
+- **Introduced:** before the 2026-10-26 window
+- **What happens:** labels are fixed when a volume is made, so `sync` never adds one. Of an unregistered repo, the usual reason to run `reindex`, `sync` says it is not registered; of a registered git repo it refuses, the helper having no source URL to fetch from; of a registered path repo it copies the files and leaves the labels as they were, so the next `reindex` skips the volume again.
+- **Expected:** the skip names what the volume lacks and the step that indexes it.
+- **Tests:** `tests/test-repo-destructive.sh`: `reindex` over a volume with no source label, one with no type label and one with no labels names the label each lacks and the `rm`-then-`add` that re-creates it, advises no `sync`, and indexes none of them; red on the old code. Found by the Opus review of GAP-2's `repo.sh` tests.

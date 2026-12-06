@@ -1235,15 +1235,22 @@ cmd_reindex() {
   repo_registry_ensure
   docker_volume_labels_load
   local now; now="$(date +%s)"
-  local count=0 vol name type source record added synced
+  local count=0 vol name type source record added synced missing
   while IFS= read -r vol; do
     [[ -z "$vol" ]] && continue
     name="$(repo_name_from_volume "$vol")"
     type="$(docker_volume_label "$vol" 'ai-containers.type')"
     source="$(docker_volume_label "$vol" 'ai-containers.source')"
+    # Labels are fixed when a volume is made, so `sync` cannot give it the one it
+    # lacks (and refuses a git repo with no source label): only re-creating it
+    # does (bugs review REPO-32).
     if [[ -z "$type" || -z "$source" ]]; then
-      printf 'skip %s: volume "%s" has no ai-containers labels (seeded by an older version?). Re-seed with: ./repo.sh sync %s\n' \
-        "$(_ac_term "$name")" "$(_ac_term "$vol")" "$(_ac_term "$name")" >&2
+      missing="ai-containers.source"
+      [[ -n "$type" ]] || missing="ai-containers.type"
+      [[ -n "$type" || -n "$source" ]] || missing="ai-containers.type or ai-containers.source"
+      printf 'skip %s: volume "%s" has no %s label (made by an older version?),\n' "$(_ac_term "$name")" "$(_ac_term "$vol")" "$missing" >&2
+      printf '     and a label cannot be added to a volume; it is not indexed. To index it, re-create it:\n' >&2
+      printf '     ./repo.sh rm %s, then ./repo.sh add %s <its source>.\n' "$(_ac_term "$name")" "$(_ac_term "$name")" >&2
       continue
     fi
     # The registry is one line per repo, fields split at '|': a label it cannot
