@@ -183,6 +183,10 @@ if [[ "$1" == "run" ]]; then
   # REPO-27).
   [[ -z "${FAKE_CLONE_FAILS:-}" || "$*" != *"git clone"* ]] || { printf 'fatal: Could not read from remote repository.\n' >&2; exit 128; }
   case "$*" in
+    *"du -sh /v"*)
+      # list --sizes: the size of the volume mounted at /v.
+      printf '4.0K\n'
+      exit 0 ;;
     *" inspect /dst"*)
       # HELPER_INSPECT_FAILS: the helper did not run (git_helper_run refused, a
       # running container mounting the volume read-write, say): nothing on
@@ -1189,6 +1193,79 @@ setup_world; run_repo list
 check "control: bare list exits 0" "0" "$RC"
 setup_world; run_repo list --copies
 check "control: list --copies exits 0" "0" "$RC"
+
+# ── 24b. what list shows, and what reindex indexes ───────────────────────────
+# GAP-2's measurement of repo.sh (2026-12-06) found every column of `list` free
+# to be wrong: its state, type, last-synced and size logic all survived damage,
+# and so did reindex's choice of what to index and which dates to keep. Each row
+# is read whole, its runs of spaces squeezed. TZ=UTC: 1700000000 is then
+# 2023-11-14 22:13.
+list_rows() { tr -s ' ' < "$OUT"; }
+b1_date='2023-11-14 22:13'
+setup_world
+# A labelled volume with no registry line is listed from its labels; a
+# registered repo whose volume is gone is listed from its record, MISSING.
+: > "$VOLS/ai-containers-repo-orphan"
+printf 'ai-containers.repo=orphan\nai-containers.type=path\nai-containers.source=/srv/orphan\n' > "$VOLS/ai-containers-repo-orphan.labels"
+rm -f "$VOLS/ai-containers-repo-cluster" "$VOLS/ai-containers-repo-cluster.labels"
+TZ=UTC run_repo list
+b1_rows="$(list_rows)"
+b1_want="NAME TYPE STATE LAST SYNCED WC SOURCE
+cluster git MISSING $b1_date 0 git@x:cluster.git
+docs git present $b1_date 2 git@x:docs.git
+docs-archive git present $b1_date 1 git@x:docs-archive.git
+localsrc path bind $b1_date 0 $TMP/hostsrc
+orphan path present - 0 /srv/orphan"
+check "list: each repo's type, state, last sync, working copies and source, from its labels or its record" "$b1_want" "$b1_rows"
+check "  … and a plain list does not touch the seed image" "" "$(grep -E '^(image inspect|build)' "$DOCKER_LOG")"
+rm -rf "$TMP/hostsrc"
+TZ=UTC run_repo list
+check "list: a bind repo whose host source is gone is bind!" "localsrc path bind! $b1_date 0 $TMP/hostsrc" "$(list_rows | grep '^localsrc ')"
+# A date neither date(1) form can write is shown as it was recorded.
+setup_world
+sed -i.bak 's/^docs|git|git@x:docs.git|1700000000|1700000000|/docs|git|git@x:docs.git|1700000000|99999999999999999999|/' "$HOME/.ai-containers/repos.conf" && rm -f "$HOME/.ai-containers/repos.conf.bak"
+TZ=UTC run_repo list
+check "list: a last-sync time date(1) cannot write is shown as recorded" "docs git present 99999999999999999999 2 git@x:docs.git" "$(list_rows | grep '^docs ')"
+
+# --sizes: only a volume that is present is measured, by the seed image.
+setup_world
+rm -f "$VOLS/ai-containers-repo-cluster" "$VOLS/ai-containers-repo-cluster.labels"
+TZ=UTC run_repo list --sizes
+check "list --sizes: a present volume shows its size; a bind repo and a missing volume none" \
+  "cluster git MISSING $b1_date 0 git@x:cluster.git|docs git present $b1_date 2 git@x:docs.git (4.0K)|localsrc path bind $b1_date 0 $TMP/hostsrc" \
+  "$(list_rows | grep -E '^(cluster|docs|localsrc) ' | tr '\n' '|' | sed 's/|$//')"
+check "  … measuring each present volume once, and nothing else" \
+  "ai-containers-repo-docs ai-containers-repo-docs-archive" \
+  "$(sed -n 's/^run .*-v \(ai-containers-repo-[a-z-]*\):\/v .*du -sh .*/\1/p' "$DOCKER_LOG" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "  … after making sure the seed image is there" "1" "$(grep -c '^image inspect' "$DOCKER_LOG")"
+
+# reindex: a volume is indexed when its labels name a repo, a type of git or
+# path and a source; a repo already registered keeps the dates it has.
+setup_world
+sed -i.bak '/^docs|/d' "$HOME/.ai-containers/repos.conf" && rm -f "$HOME/.ai-containers/repos.conf.bak"
+: > "$VOLS/ai-containers-repo-pathy"
+printf 'ai-containers.repo=pathy\nai-containers.type=path\nai-containers.source=/srv/pathy\n' > "$VOLS/ai-containers-repo-pathy.labels"
+: > "$VOLS/ai-containers-repo-svnrepo"
+printf 'ai-containers.repo=svnrepo\nai-containers.type=svn\nai-containers.source=svn://x/r\n' > "$VOLS/ai-containers-repo-svnrepo.labels"
+: > "$VOLS/ai-containers-repo-nosrc"
+printf 'ai-containers.repo=nosrc\nai-containers.type=git\n' > "$VOLS/ai-containers-repo-nosrc.labels"
+run_repo reindex
+b1_reg="$HOME/.ai-containers/repos.conf"
+check "reindex indexes a git and a path volume, skips an svn one and one with no source" \
+  "cluster docs docs-archive localsrc pathy" \
+  "$(grep -vE '^[[:space:]]*(#|$)' "$b1_reg" | cut -d'|' -f1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "  … indexing each with its labels' type and source" \
+  "docs|git|git@x:docs.git|volume pathy|path|/srv/pathy|volume" \
+  "$(grep -E '^(docs|pathy)\|' "$b1_reg" | awk -F'|' '{ print $1 "|" $2 "|" $3 "|" $6 }' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "  … keeping a registered repo's added and synced times" \
+  "cluster|git|git@x:cluster.git|1700000000|1700000000|volume" "$(grep '^cluster|' "$b1_reg")"
+[[ "$(grep '^docs|' "$b1_reg" | cut -d'|' -f4)" =~ ^[0-9]+$ && "$(grep '^docs|' "$b1_reg" | cut -d'|' -f4)" != 1700000000 ]] \
+  && pass "  … and giving a repo it newly indexes the time of the reindex" \
+  || fail "  … and giving a repo it newly indexes the time of the reindex (got: $(grep '^docs|' "$b1_reg"))"
+grep -qF 'skip svnrepo: volume "ai-containers-repo-svnrepo" is labelled with a repo name, type or source the registry cannot hold' "$ERR" \
+  && grep -qF 'skip nosrc: volume "ai-containers-repo-nosrc" has no ai-containers labels' "$ERR" \
+  && pass "  … naming each volume it skips, and why" \
+  || fail "  … naming each volume it skips, and why (got: $(tr '\n' '|' < "$ERR"))"
 
 # ═════════════════════════════════════════════════════════════════════════════
 # SLICE 4 — THE SUMMARY SOMEBODY READS BEFORE TYPING `yes`.
