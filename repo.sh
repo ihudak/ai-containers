@@ -384,6 +384,16 @@ reset_git() {   # $1 = volume  $2 = primary branch
   return 0
 }
 
+# A registry that cannot be read cannot say whether a name is registered or
+# which repos there are, and the write that ends a command would fail after
+# its volumes had changed; an unreadable one was overwritten by that write
+# (bugs review REPO-30). Called before a command touches a volume.
+registry_unreadable_refuse() {   # <what is not done, for the error>
+  [[ -e "$repo_registry_file" && ! -r "$repo_registry_file" ]] || return 0
+  printf 'ERROR: cannot read %s — %s.\n' "$repo_registry_file" "$1" >&2
+  exit 1
+}
+
 cmd_add() {
   local name="$1" source="${2:-}"
   [[ -z "$name" || -z "$source" ]] && { printf 'ERROR: usage: ./repo.sh add <name> <host-path|git-url>\n' >&2; exit 1; }
@@ -393,12 +403,7 @@ cmd_add() {
   # (bugs review PRJ-5). Only new names: an existing one is still synced and removed.
   [[ "$name" != *--* ]] || { printf "ERROR: repo name '%s' contains '--', which working-copy volume names use; choose another.\n" "$name" >&2; exit 1; }
 
-  # A registry that cannot be read cannot say whether the name is taken, and
-  # writing the record would fail once the volume is seeded (bugs review REPO-30).
-  if [[ -e "$repo_registry_file" && ! -r "$repo_registry_file" ]]; then
-    printf "ERROR: cannot read %s — repo '%s' not added.\n" "$repo_registry_file" "$name" >&2
-    exit 1
-  fi
+  registry_unreadable_refuse "repo '$name' not added"
   if repo_is_registered "$name"; then
     printf "ERROR: repo '%s' is already registered.\n" "$name" >&2
     printf "       Refresh it:  ./repo.sh sync %s\n" "$name" >&2
@@ -528,6 +533,7 @@ cmd_sync() {
   if (( ! do_all )) && [[ -z "$name" ]]; then
     printf 'ERROR: usage: ./repo.sh sync <name|--all>\n' >&2; exit 1
   fi
+  registry_unreadable_refuse 'nothing synced'
 
   local targets=()
   if (( do_all )); then
@@ -701,6 +707,7 @@ cmd_rm() {
   [[ "${2:-}" == "--yes" ]] && assume_yes=1
   [[ -z "$name" ]] && { printf 'ERROR: usage: ./repo.sh rm <name> [--yes]\n' >&2; exit 1; }
   validate_repo_name "$name" || exit 1
+  registry_unreadable_refuse "repo '$name' not removed"
 
   if ! repo_is_registered "$name" && ! docker volume inspect "$(repo_volume_name "$name")" >/dev/null 2>&1; then
     printf "Nothing to remove: '%s' is neither registered nor has a volume.\n" "$name"
@@ -1069,6 +1076,7 @@ cmd_reset() {
   if (( ! do_all )) && [[ -z "$name" ]]; then
     printf 'ERROR: usage: ./repo.sh reset <name|--all> [--yes]\n' >&2; exit 1
   fi
+  registry_unreadable_refuse 'nothing reset'
 
   local targets=()
   if (( do_all )); then

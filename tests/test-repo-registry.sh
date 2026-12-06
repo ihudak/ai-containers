@@ -398,6 +398,23 @@ check "REPO-29: remove of '.*' removes only its own record" \
   "alpha beta zeta" "$(grep -vE '^[[:space:]]*(#|$)' "$REGISTRY_FILE" | cut -d'|' -f1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 grep -vxF 'zeta' "$REGISTRY_FILE" > "$REGISTRY_FILE.tmp" && mv "$REGISTRY_FILE.tmp" "$REGISTRY_FILE"
 
+# REPO-29, review of the fix: awk compares two values that look like numbers as
+# numbers, so `$1 == ENVIRON[…]` took `1` for `01`, `1e3` for `1000` and, in
+# mawk, `0x1` for `01`. validate_repo_name accepts every one of these names.
+printf '01|path|/srv/zero-one|1|1|bind\n1e3|git|git@x:e3.git|1|1|volume\n' >> "$REGISTRY_FILE"
+r29_n=''
+for r29_name in 1 001 1000 0x1 1e0; do
+  repo_registry_lookup "$r29_name" >/dev/null 2>&1 && r29_n+=" $r29_name"
+done
+check "REPO-29: a name that reads as a number matches no other line (1, 001, 1000, 0x1, 1e0 none registered)" "" "$r29_n"
+check "REPO-29: lookup of '01' and '1e3' each returns its own record" \
+  "01|path|/srv/zero-one|1|1|bind 1e3|git|git@x:e3.git|1|1|volume" "$(repo_registry_lookup 01) $(repo_registry_lookup 1e3)"
+repo_registry_remove 1; repo_registry_remove 1000
+repo_registry_upsert 0x1 git git@x:hex.git 2 2 volume
+check "REPO-29: remove of '1' and '1000' and upsert of '0x1' keep '01' and '1e3'" \
+  "01 0x1 1e3 alpha beta" "$(grep -vE '^[[:space:]]*(#|$)' "$REGISTRY_FILE" | cut -d'|' -f1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+for r29_name in 01 1e3 0x1; do repo_registry_remove "$r29_name"; done
+
 # REPO-30: a registry that cannot be read is left as it is. upsert and remove
 # wrote what they read over it, so an unreadable one was replaced by the new
 # record alone, every other repo's line gone. Root reads it anyway, so the

@@ -176,8 +176,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **An unreadable repo registry is no longer overwritten.** `repo.sh` copied
   `~/.ai-containers/repos.conf` around the record it wrote and ignored a read
   that failed, so one it could not read was replaced by that record alone.
-  It now stops with `ERROR: cannot read …` and leaves the file, and `add`
-  refuses before it makes a volume (bugs review REPO-30).
+  It now stops with `ERROR: cannot read …` and leaves the file, and `add`,
+  `rm`, `sync` and `reset` refuse before they touch a volume (bugs review
+  REPO-30).
 - **A repository a launch protected is known whatever locale or `stat` the
   next launch has.** The launcher's record of what it protected
   (`~/.ai-containers/git-reported.conf`) knows a directory by an identity that

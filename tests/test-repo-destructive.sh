@@ -485,19 +485,23 @@ grep -q "labelled for repo 'other' — will be left untouched" "$OUT" && ! grep 
 [[ "$RC" != 0 ]] && grep -qF 'not reset: docs' "$ERR" && ! grep -qF 'OK: reset complete' "$OUT" \
   && pass "REPO-28: reset of a path repo on another repo's volume names it as not reset and exits non-zero" \
   || fail "REPO-28: reset of a path repo on another repo's volume names it as not reset and exits non-zero (rc=$RC; $(tail -1 "$OUT"); $(tail -1 "$ERR"))"
-# REPO-30: a registry that cannot be read cannot say whether a name is taken,
-# and its write would fail once the volume is seeded: `add` refuses first. Root
-# reads a mode-000 file, so another user is needed.
+# REPO-30: a registry that cannot be read cannot say whether a name is taken
+# or which repos there are, and its write fails once volumes have changed:
+# add, rm, sync and reset refuse it before they touch a volume. Root reads a
+# mode-000 file, so another user is needed.
 if [[ "$(id -u)" != 0 ]]; then
-  setup_world
-  r30_before="$(cat "$HOME/.ai-containers/repos.conf")"
-  chmod 000 "$HOME/.ai-containers/repos.conf"
-  run_repo add newrepo git@x:newrepo.git
-  chmod 644 "$HOME/.ai-containers/repos.conf"
-  [[ "$RC" != 0 ]] && grep -q 'cannot read' "$ERR" && ! grep -q '^volume create' "$DOCKER_LOG" \
-    && [[ "$(cat "$HOME/.ai-containers/repos.conf")" == "$r30_before" ]] \
-    && pass "REPO-30: add refuses an unreadable registry before it makes a volume, and leaves the registry as it was" \
-    || fail "REPO-30: add refuses an unreadable registry before it makes a volume (rc=$RC; $(grep -c '^volume create' "$DOCKER_LOG") volume create; $(tr '\n' ' ' < "$ERR" | cut -c1-200))"
+  for r30_cmd in 'add newrepo git@x:newrepo.git' 'rm docs --yes' 'sync docs' 'sync --all' 'reset docs --yes' 'reset --all --yes'; do
+    setup_world
+    r30_before="$(cat "$HOME/.ai-containers/repos.conf")"
+    chmod 000 "$HOME/.ai-containers/repos.conf"
+    # shellcheck disable=SC2086 # word-split on purpose: the command's arguments
+    run_repo $r30_cmd
+    chmod 644 "$HOME/.ai-containers/repos.conf"
+    [[ "$RC" != 0 ]] && grep -q 'cannot read' "$ERR" && ! grep -qE '^volume (create|rm)' "$DOCKER_LOG" \
+      && ! grep -q -- '/repo-git-reset.sh' "$DOCKER_LOG" && [[ "$(cat "$HOME/.ai-containers/repos.conf")" == "$r30_before" ]] \
+      && pass "REPO-30: '$r30_cmd' refuses an unreadable registry before it changes a volume, and leaves the registry as it was" \
+      || fail "REPO-30: '$r30_cmd' refuses an unreadable registry before it changes a volume (rc=$RC; $(grep -cE '^volume (create|rm)' "$DOCKER_LOG") volume create/rm; $(tr '\n' ' ' < "$ERR" | cut -c1-160))"
+  done
 else
   printf 'SKIP: REPO-30 needs a user that cannot read a mode-000 file; root can\n'
 fi
