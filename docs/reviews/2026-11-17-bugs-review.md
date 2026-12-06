@@ -15,7 +15,7 @@
 
 ## Summary
 
-39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-54, LNCH-35, LNCH-36 and GIT-108, found later, in section 10.
+39 bugs: 3 HIGH, 8 MEDIUM, 28 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-55, LNCH-35, LNCH-36 and GIT-108, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -85,6 +85,7 @@
 | TST-52 | CONFIRMED | `tests/integration/docker-shim.sh` execs itself without end when `IT_REAL_DOCKER` names it by another spelling (found 2026-12-02, with TST-51) |
 | TST-53 | CONFIRMED | A `return 1` mutant of `sandbox-common.sh` survived twice on CI's `common-7`, its kill not reproduced on a developer's host (found 2026-12-03: main's CI on `6062d20` went red) |
 | TST-54 | CONFIRMED | `tests/test-image-retag.sh` fails on every Mac: a process with no locale variable is not in the C locale there (found 2026-12-05, running PLAT-13) |
+| TST-55 | CONFIRMED | `main`'s hermetic suite is red: GAP-32's 2026-12-05 note names three scripts without their paths, which `tests/test-docs.sh` refuses (found 2026-12-06) |
 | LNCH-35 | CONFIRMED | GIT-41's refusal tells `VAULT_PATH`, `SPECS_PATH` and the working directory to "mount it :ro", which they cannot (found 2026-12-03, a user's report) |
 | LNCH-36 | PLAUSIBLE | an agent can change the vault's Obsidian plugins, which Obsidian runs on the host (found 2026-12-03, with LNCH-35) |
 | GIT-108 | CONFIRMED | the record of protected repositories is written in the launch's locale, so a launch from a shell with another locale, or with another `stat`, does not know what it holds (found 2026-12-04, following LNCH-36 up) |
@@ -1086,6 +1087,16 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **Repro:** on such a Mac, `env -i PATH=/usr/bin:/bin /opt/homebrew/bin/bash -c 'x=$'\''\xe2\x80\x83'\''; echo ${#x}'` prints 1, and 3 with `LC_CTYPE=C` added; `bash tests/test-image-retag.sh` at `33afc87` fails that one check.
 - **Expected:** the launcher in the C locale, which only a locale variable set to it gives on every platform.
 - **Not changed:** what `load_env_defaults()` strips as leading whitespace depends on the locale the entry point runs in, so one committed `sandbox.env` line indented with Unicode whitespace sets a key under a UTF-8 locale and none under C. The check pins only that the note reads each file as the launcher does, in the same locale.
+
+### TST-55: `main`'s hermetic suite is red: GAP-32's 2026-12-05 note names three scripts without their paths
+- **Status: FIXED** (2026-12-06, Linux agent). The note writes `tests/test-repo-git-reset.sh`, `tests/falsify/run.sh` and `tests/falsify/check-ledger.sh`, and `tests/test-docs.sh` passes again. Nothing else changed.
+- **Severity:** LOW (documentation; but all three jobs that run the shell test suite failed on `main`, and so on every pull request based on it, until fixed)
+- **Confidence:** CONFIRMED (`main`'s Tests run 47634748728 at `2a0b0a2`: `tests/test-docs.sh` failed in the suite, the bash-floor and the symlinked-`TMPDIR` jobs, as it did in #423's own checks; reproduced on the host)
+- **Location:** `docs/reviews/2026-11-17-feature-gaps-review.md`, GAP-32's note dated 2026-12-05, the items "Phase 6 at its defaults ends red here" and "The ratchet failed here too"
+- **Introduced:** `70fb0be` (2026-12-06, PLAT-13's measurements), merged in #423 with those checks failing
+- **What happens:** `tests/test-docs.sh` (its section 4) requires each backticked `….sh` a documentation page names to exist at that path from the engine's root, and the note named `tests/test-repo-git-reset.sh`, `tests/falsify/run.sh` and `tests/falsify/check-ledger.sh` by their basenames alone: `FAIL: the docs name run.sh, which does not exist in this repo`, and the same for the other two.
+- **Expected:** a page names a file by its full path, as the rest of the note does.
+- **Not changed:** the test. A basename it cannot resolve is a name a reader cannot follow either.
 
 ### LNCH-35: GIT-41's refusal tells `VAULT_PATH`, `SPECS_PATH` and the working directory to "mount it :ro", which they cannot
 - **Status: FIXED** (2026-12-03, Linux agent; the design is the user's). Two parts. First, `VAULT_PATH` and `SPECS_PATH`, the two pointers with no read-only form, are no longer refused on such a filesystem: their own mount is read-only, with a `WARNING:`, whatever the directory holds, decided from it in `run_container` before anything is made in it (`sandbox.sh`: `_pointer_ro_why()`), since a `.git` or `.obsidian` a session made there could not be protected at the next launch either. Second, every other refusal names the mount, how the launch made it, and the ways out it has (`sandbox.sh`: `_bind_way_out()`): `:ro` for an `EXTRA_MOUNTS` entry or a `REPOS` bind (or a volume backend for the repo), dropping the `:rw` of `DOCS_PATH` or `ARCHITECTURE_REPO_PATH`, a Linux filesystem for the working directory. A pin is named as pinned in place, not as read-only. Hermetic T92, T94, T95 and T97 in `tests/test-launcher-dir-ro.sh`, each seen failing on `bf2f81a`.
