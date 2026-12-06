@@ -72,6 +72,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **On macOS `verify-on-host.sh` leaves the falsify mutation tier out unless
+  `PHASES` names it.** Measured on a Mac on 2026-12-05, the tier's whole corpus
+  took about 62 hours at one worker, and Phase 6 at its defaults ended red after
+  about 15, a test's 175 s baseline over the 120 s clock. CI runs the whole
+  corpus on every pull request and is the reference. On macOS an unset `PHASES`
+  is now `4 5 7`, and a note names `PHASES=6 bash ./verify-on-host.sh`. Asked
+  for, Phase 6 runs there at up to four workers, where it ran at one, with a
+  300 s clock, and without the 19 targets that run only inside a Linux
+  container, which `tests/falsify/container-only.conf` names: about 12 hours.
+  Linux is unchanged (feature-gaps review GAP-32).
+
 - **`VAULT_PATH` and `SPECS_PATH` on a Windows drive are mounted read-only
   instead of refusing the launch.** From WSL, a vault or specs repository under
   `/mnt/<drive>` (or on an SMB share, or a share that ignores case where the

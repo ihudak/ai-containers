@@ -370,5 +370,37 @@ else
   printf 'SKIP: the workflow names no FALSIFY_COMMON_TARGET, so neither side of its flags can be damaged\n'
 fi
 
+# ── tests/falsify/container-only.conf names active targets (GAP-32) ─────────
+# The targets a Mac's Phase 6 skips, those that run only inside a Linux
+# container (the user's choice, 2026-12-06). One `<target>|<where it runs>` row
+# each, both fields filled, no target twice, and each an active target of this
+# tree, asked of the real runner: Phase 6 passes over a name that matches none
+# with only a NOTE, so a stale row would put a container-only target back into
+# every Mac's run without failing anything. Linux and CI read no part of it.
+co_conf="$TESTS_DIR/falsify/container-only.conf"
+co_active="$(bash "$REAL_RUN" --list-targets 2>/dev/null)"
+co_bad="" co_n=0
+declare -A co_seen=()
+if [[ -f "$co_conf" && -n "$co_active" ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    IFS='|' read -r t why extra <<< "$line"
+    if [[ -z "$t" || -z "$why" || -n "$extra" || "$t" == *[[:space:]]* ]]; then co_bad+="[$line: not <target>|<where it runs>] "; continue; fi
+    [[ -z "${co_seen[$t]:-}" ]] || co_bad+="[$t: twice] "
+    co_seen[$t]=1
+    # Matched as verify-on-host.sh matches it: the whole row, or a row ending in
+    # "/<name>" (mgd-ai-containers lists base/entrypoint.sh, and the file's
+    # header allows a basename).
+    awk -v n="$t" '{ r = $1; if (r == n || (length(r) > length(n) && substr(r, length(r) - length(n)) == "/" n)) f = 1 } END { exit !f }' <<< "$co_active" \
+      || co_bad+="[$t: no active target] "
+    co_n=$(( co_n + 1 ))
+  done < "$co_conf"
+else
+  co_bad="[no file, or run.sh --list-targets listed nothing]"
+fi
+[[ -z "$co_bad" && "$co_n" -gt 0 ]] \
+  && pass "tests/falsify/container-only.conf names $co_n active targets, each once, each with where it runs" \
+  || fail "tests/falsify/container-only.conf -- $co_bad"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"

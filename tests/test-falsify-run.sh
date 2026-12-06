@@ -2872,14 +2872,11 @@ cap_under() {  # <PATH-prefix> → what fr_fork_cost_cap returns there
 # Each fake's own premise, checked before anything is concluded from it.
 check "scaffold: the fake uname reports Darwin" "Darwin" "$(PATH="$fake_uname_dir:$PATH" uname -s)"
 check "scaffold: the other fake uname reports Linux" "Linux" "$(PATH="$fake_uname_linux:$PATH" uname -s)"
-check "the fork-cost cap is 1 on Darwin" "1" "$(cap_under "$fake_uname_dir")"
+check "the fork-cost cap is 4 on Darwin" "4" "$(cap_under "$fake_uname_dir")"
 check "the fork-cost cap is EMPTY off Darwin, so it narrows nothing" "" "$(cap_under "$fake_uname_linux")"
-# And it reaches the budget: a cap of 1 binds on any machine, so this pins the
-# narrowing without assuming a host CPU count.
-check "the Darwin cap narrows fr_cpu_budget to 1" "1" \
-  "$( ( set +u; export PATH="$fake_uname_dir:$PATH"
-        # shellcheck source=/dev/null
-        source "$RUN" >/dev/null 2>&1; fr_cpu_budget ) )"
+# How it reaches the budget is checked with the core mix below, where the
+# machine's counts are stubbed too: a cap of 4 binds only on a machine with
+# more, so reading the real one here would assert the host.
 
 check "cgroup v2: a 2-CPU quota is read as 2" "2" "$(quota_of "$(cg v2quota v2 '200000 100000')")"
 check "cgroup v2: a fractional quota floors to 1, not to 0" "1" "$(quota_of "$(cg v2half v2 '50000 100000')")"
@@ -3400,17 +3397,18 @@ check "a watchdog that fires on the deadline reports no lateness" "0" "$(watch_l
 #
 # AND SO IS `uname`, for the same reason and one probe further out. Stubbing the
 # core counts but not the kernel name leaves fr_fork_cost_cap reading the real
-# machine, and its Darwin branch caps the budget at 1 -- which collapses every
-# expectation in this section to 1 on a Mac while CI stays green. Measured: a
+# machine, and its Darwin branch caps the budget (at 1 then, at 4 since
+# GAP-32) -- which collapsed every expectation in this section to 1 on a Mac
+# while CI stayed green. Measured: a
 # 2026-08-28 host run failed all four of the checks below with `got '1'`, none
 # of which is about the fork-cost cap at all. This section is about the CORE
 # MIX; the cap has its own section above, where both of its branches are faked.
-cpu_budget() {   # <hw.ncpu> <hw.perflevel0.logicalcpu, or empty for absent> → workers
+cpu_budget() {   # <hw.ncpu> <hw.perflevel0.logicalcpu, or empty for absent> [<kernel>, default Linux] → workers
   ( set +u
     # shellcheck source=/dev/null
     source "$RUN" >/dev/null 2>&1
-    _ncpu="$1"; _perf="$2"
-    uname() { [[ "$1" == "-s" ]] && { printf 'Linux\n'; return 0; }; return 1; }
+    _ncpu="$1"; _perf="$2"; _kernel="${3:-Linux}"
+    uname() { [[ "$1" == "-s" ]] && { printf '%s\n' "$_kernel"; return 0; }; return 1; }
     sysctl() {
       case "${3:-$2}" in
         hw.ncpu) printf '%s\n' "$_ncpu" ;;
@@ -3437,6 +3435,12 @@ check "an unparseable performance-core count is ignored"    "18" "$(cpu_budget 1
 # It NARROWS only. A perflevel larger than the reported count (a machine nobody
 # has met yet, or a stub) cannot hand out workers the OS did not report.
 check "the performance-core count never widens the budget"  "8"  "$(cpu_budget 8 16)"
+# The fork-cost cap, on a Mac's core mix (feature-gaps review GAP-32): four
+# workers where the machine has more performance cores, the measured 3.17x of
+# 2026-12-05, and never more than it has.
+check "on Darwin, 8 performance cores are capped at the fork-cost cap's 4" "4" "$(cpu_budget 18 8 Darwin)"
+check "on Darwin, the fork-cost cap never widens a smaller budget"         "2" "$(cpu_budget 18 2 Darwin)"
+check "on Darwin, a 2-CPU machine with no performance levels keeps 2"     "2" "$(cpu_budget 2 '' Darwin)"
 
 # ── §18. --help documents every record the runner actually emits ─────────────
 # THE OUTPUT FORMAT IS A STATED CONTRACT -- the block is headed "parse THIS, not
