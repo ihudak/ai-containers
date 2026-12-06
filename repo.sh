@@ -1235,7 +1235,7 @@ cmd_reindex() {
   repo_registry_ensure
   docker_volume_labels_load
   local now; now="$(date +%s)"
-  local count=0 vol name type source record added synced missing
+  local count=0 vol name type source record added synced missing kept
   while IFS= read -r vol; do
     [[ -z "$vol" ]] && continue
     name="$(repo_name_from_volume "$vol")"
@@ -1243,14 +1243,22 @@ cmd_reindex() {
     source="$(docker_volume_label "$vol" 'ai-containers.source')"
     # Labels are fixed when a volume is made, so `sync` cannot give it the one it
     # lacks (and refuses a git repo with no source label): only re-creating it
-    # does (bugs review REPO-32).
+    # does, under a name `add` takes, removed the way `rm` can (bugs review
+    # REPO-32). A repo's registry line, if it has one, is left as it is.
     if [[ -z "$type" || -z "$source" ]]; then
       missing="ai-containers.source"
       [[ -n "$type" ]] || missing="ai-containers.type"
       [[ -n "$type" || -n "$source" ]] || missing="ai-containers.type or ai-containers.source"
       printf 'skip %s: volume "%s" has no %s label (made by an older version?),\n' "$(_ac_term "$name")" "$(_ac_term "$vol")" "$missing" >&2
-      printf '     and a label cannot be added to a volume; it is not indexed. To index it, re-create it:\n' >&2
-      printf '     ./repo.sh rm %s, then ./repo.sh add %s <its source>.\n' "$(_ac_term "$name")" "$(_ac_term "$name")" >&2
+      kept=""; repo_registry_lookup "$name" >/dev/null 2>&1 && kept=", and its registry entry is kept"
+      printf '     and a label cannot be added to a volume; it is not indexed%s. To index it, re-create it:\n' "$kept" >&2
+      if ! validate_repo_name "$name" >/dev/null 2>&1; then
+        printf '     docker volume rm %s, then ./repo.sh add <a new name> <its source>\n' "$(_ac_term "$vol")" >&2
+      elif [[ "$name" == *--* ]]; then
+        printf '     ./repo.sh rm %s, then ./repo.sh add <a new name, with no "--"> <its source>\n' "$(_ac_term "$name")" >&2
+      else
+        printf '     ./repo.sh rm %s, then ./repo.sh add %s <its source>\n' "$(_ac_term "$name")" "$(_ac_term "$name")" >&2
+      fi
       continue
     fi
     # The registry is one line per repo, fields split at '|': a label it cannot
