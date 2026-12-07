@@ -1,8 +1,9 @@
 # /var/tmp volume: open follow-ups (2026-11-26)
 
-**Status:** OPEN, 2026-11-26, for the macOS re-check and a first WSL run,
-below. The eight Linux items are done (2026-11-26, the Linux agent): each
-item says how. The WSL run is done (2026-12-06, the WSL agent).
+**Status:** DONE, 2026-12-07. The eight Linux items were done 2026-11-26 (the
+Linux agent), each item saying how. The macOS re-check's numbers decided
+`~/.cache` on 2026-11-27, and the case 525 failure it found was fixed the same
+day; the WSL run was done 2026-12-06 (the WSL agent). Both are below.
 
 What is still open after the persistent agent scratch work (plans
 2026-11-23-persistent-agent-scratch and 2026-11-25-var-tmp-volume) and its two
@@ -94,9 +95,10 @@ Wording and docs:
   The re-check also found case 525 failing on Colima: the copy command a launch
   prints for an old `.var-tmp` runs `cp -a` as root, and root reads a Mac
   bind's files as `0:0`, so the old 0700 folders end up the agent cannot enter.
-  Open; the cache volume's one-time copy runs as the agent's uid for this
-  reason (`sandbox-common.sh`: `_cache_copy_prog`), and the printed command
-  could do the same.
+  Fixed 2026-11-27 in #403 (`bec3f68`): the printed command copies as the
+  agent's uid, as the cache volume's one-time copy does for this reason
+  (`sandbox-common.sh`: `_cache_copy_prog`), and mutation
+  `525-var-tmp-copy-as-root` copies as root again to show case 525 failing.
 
   After the report, delete the git-ignored
   `.superpowers/sdd/2026-11-23-persistent-agent-scratch/`.
