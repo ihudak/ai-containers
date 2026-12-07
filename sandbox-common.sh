@@ -1320,13 +1320,9 @@ repo_registry_upsert() {
   local name="$1" type="$2" source="$3" added="$4" synced="$5" backend="${6:-}"
   repo_registry_ensure
   local tmp; tmp="$(mktemp)" || { printf 'ERROR: mktemp failed — registry record for %s not written\n' "$name" >&2; return 1; }
+  # The copy ends every line with a newline, the last too (awk does), so the new
+  # record is never glued onto a final line a hand-edit left without one.
   _repo_registry_without "$name" 'not written' > "$tmp" || { rm -f "$tmp"; return 1; }
-  # Guard against a carried-over final line that lacks a trailing newline (older
-  # writer, hand-edit, or partial/interrupted write). awk ends every line it
-  # prints with one, the last too, so this never fires today; it keeps the new
-  # record from being glued onto that line if the copy above ever passes the
-  # missing newline through, as some greps that once made it did.
-  if [[ -s "$tmp" && -n "$(tail -c1 "$tmp")" ]]; then printf '\n' >> "$tmp"; fi
   printf '%s|%s|%s|%s|%s|%s\n' "$name" "$type" "$source" "$added" "$synced" "$backend" >> "$tmp"
   mv "$tmp" "$repo_registry_file"
 }
