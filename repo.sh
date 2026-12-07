@@ -149,8 +149,9 @@ seed_binds_check() {
   fi
 }
 
-# The programs the seed containers run, as bash -c strings: kept here, not inline
-# in each `docker run`, so tests/test-repo-registry.sh can run each on the host
+# The programs of the seed containers that copy a repo or run git, as bash -c
+# strings: kept here, not inline in each `docker run`, so
+# tests/test-repo-registry.sh can run each on the host
 # against fixture directories (as sandbox-common.sh's _cache_copy_prog is run).
 # The fake docker of the other tests records them and runs nothing.
 #

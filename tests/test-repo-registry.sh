@@ -837,7 +837,7 @@ mapfile -d '' -t sp_progs < <(
 SP="$TMP/sp"
 if (( ${#sp_progs[@]} != 4 )) || [[ -z "${sp_progs[0]}" || -z "${sp_progs[1]}" || -z "${sp_progs[2]}" || -z "${sp_progs[3]}" ]]; then
   fail "the seed programs: repo.sh defines no _seed_path_prog, _sync_path_prog, _seed_git_prog and _git_helper_prog"
-elif [[ "$SP" == *[!A-Za-z0-9/._-]* || "$SP" == */src* || "$SP" == */dst* || "$SP" == */root/.ssh* ]]; then
+elif [[ "$SP" == *[!A-Za-z0-9/._-]* || "$SP" == */src* || "$SP" == */dst* || "$SP" == */root/.ssh* || "$SP" == */repo-git-reset.sh* ]]; then
   # The paths are pasted into the programs, some of them unquoted.
   printf 'SKIP: the seed programs, with a temporary directory their paths cannot be pasted from (%s)\n' "$SP"
 else
@@ -845,7 +845,7 @@ else
   sp_bin() {
     local c
     mkdir -p "$1"
-    for c in cp mkdir chmod; do ln -s "$(command -v "$c")" "$1/$c"; done
+    for c in cp mkdir chmod; do ln -s "$(type -P "$c")" "$1/$c"; done
     ln -s "$BASH" "$1/bash"
     printf '%s\n' '#!/bin/sh' 'echo "chown $*" >> "$SP_LOG"' > "$1/chown"
     printf '%s\n' '#!/bin/sh' 'echo "git $* GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$SP_LOG"' \
@@ -900,7 +900,7 @@ else
   # seed_from_git: the host's keys copied where ssh may write, private, then the
   # clone, accepting a new host key, then the chown.
   B="$SP/g1"; mkdir -p "$B/sshhost" "$B/dst"; : > "$B/sshhost/id_test"; : > "$B/sshhost/known_hosts"
-  chmod 644 "$B/sshhost/id_test"
+  chmod 755 "$B/sshhost"; chmod 644 "$B/sshhost/id_test"
   sp_run "${sp_progs[2]}" "$B" "$SP/bin" git@x:r.git 1000:1000
   [[ "$SPRC" == 0 && -f "$B/ssh/id_test" && -f "$B/ssh/known_hosts" ]] \
     && [[ "$(p_stat_mode "$B/ssh")" == 700 && "$(p_stat_mode "$B/ssh/id_test")" == 600 ]] \
@@ -923,11 +923,12 @@ else
 
   # git_helper_run: the keys copied the same way, then the helper, given every
   # argument as it was, its status the program's.
-  B="$SP/h1"; mkdir -p "$B/sshhost"; : > "$B/sshhost/id_test"; chmod 644 "$B/sshhost/id_test"
-  printf '%s\n' 'echo "helper $* GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$SP_LOG"' 'exit 7' > "$B/helper.sh"
-  sp_run "${sp_progs[3]}" "$B" "$SP/bin" inspect --x 'a b'
-  [[ "$SPRC" == 7 && -f "$B/ssh/id_test" && "$(p_stat_mode "$B/ssh/id_test")" == 600 ]] \
-    && [[ "$(sp_log "$B")" == "helper inspect --x a b $sp_ssh_cmd|" ]] \
+  B="$SP/h1"; mkdir -p "$B/sshhost"; : > "$B/sshhost/id_test"; chmod 755 "$B/sshhost"; chmod 644 "$B/sshhost/id_test"
+  printf '%s\n' '{ printf helper; printf " [%s]" "$@"; printf " GIT_SSH_COMMAND=%s\n" "$GIT_SSH_COMMAND"; } >> "$SP_LOG"' \
+    'exit 7' > "$B/helper.sh"
+  sp_run "${sp_progs[3]}" "$B" "$SP/bin" inspect --x 'a b' ''
+  [[ "$SPRC" == 7 && -f "$B/ssh/id_test" && "$(p_stat_mode "$B/ssh")" == 700 && "$(p_stat_mode "$B/ssh/id_test")" == 600 ]] \
+    && [[ "$(sp_log "$B")" == "helper [inspect] [--x] [a b] [] $sp_ssh_cmd|" ]] \
     && pass "git_helper_run's program copies the keys, private, then runs the helper with its arguments and status" \
     || fail "git_helper_run's program (rc=$SPRC; ssh: $(ls -A "$B/ssh" 2>&1 | tr '\n' ' '); log: $(sp_log "$B"))"
 fi
