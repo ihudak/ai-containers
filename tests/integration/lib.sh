@@ -638,8 +638,10 @@ agent_exec_login() {  # $1=cid $2=command
 # would build the ai-containers-seed image and clone over the network for what
 # is, at this level, one line of registry and one volume. The records are the
 # exact shape repo.sh writes (name|type|source|added|synced|backend), so
-# sandbox.sh cannot tell the difference — repo.sh's own seeding path is covered
-# by tests/test-repo-registry.sh.
+# sandbox.sh cannot tell the difference. repo.sh's own seeding is covered
+# hermetically: tests/test-repo-destructive.sh and tests/test-host-binds.sh run
+# it against a fake docker, and tests/test-repo-registry.sh runs on the host the
+# programs its seed containers run.
 #
 # REPO_VOLUME_PREFIX is scoped to the run (launcher_prepare exports it, so a
 # launch's own volumes are scoped too, not only the fixtures'), and that is a

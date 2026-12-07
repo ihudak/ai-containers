@@ -816,6 +816,123 @@ before="$(cat "$REGISTRY_FILE")"
 if (( reg_was )); then cp -p "$TMP/reg.saved" "$REGISTRY_FILE"; else rm -f "$REGISTRY_FILE"; fi
 
 # ─────────────────────────────────────────────────────────────────────────────
+# The programs repo.sh's seed containers run (GAP-2)
+# ─────────────────────────────────────────────────────────────────────────────
+# repo.sh hands each seed container a bash -c program, which every other test
+# fakes: its fake docker records the program and runs nothing. Here each one is
+# run on the host, repo.sh's own string with its container paths replaced by a
+# fixture's directories, under a PATH of only what it runs: the host's cp, mkdir
+# and chmod, and shims of chown, git, rsync and the helper that record what they
+# are given.
+# shellcheck source=tests/portability.sh
+source "$REPO_DIR/tests/portability.sh"
+sp_progs=()
+mapfile -d '' -t sp_progs < <(
+  cd "$TMP" || exit 1
+  export PATH="$FAKE_BIN:$PATH"
+  # shellcheck disable=SC1090,SC1091
+  source "$REPO_DIR/repo.sh" >/dev/null 2>&1 </dev/null
+  printf '%s\0' "${_seed_path_prog:-}" "${_sync_path_prog:-}" "${_seed_git_prog:-}" "${_git_helper_prog:-}"
+)
+SP="$TMP/sp"
+if (( ${#sp_progs[@]} != 4 )) || [[ -z "${sp_progs[0]}" || -z "${sp_progs[1]}" || -z "${sp_progs[2]}" || -z "${sp_progs[3]}" ]]; then
+  fail "the seed programs: repo.sh defines no _seed_path_prog, _sync_path_prog, _seed_git_prog and _git_helper_prog"
+elif [[ "$SP" == *[!A-Za-z0-9/._-]* || "$SP" == */src* || "$SP" == */dst* || "$SP" == */root/.ssh* ]]; then
+  # The paths are pasted into the programs, some of them unquoted.
+  printf 'SKIP: the seed programs, with a temporary directory their paths cannot be pasted from (%s)\n' "$SP"
+else
+  # sp_bin <dir> <rsync: 0|1>: a PATH holding only what the programs run.
+  sp_bin() {
+    local c
+    mkdir -p "$1"
+    for c in cp mkdir chmod; do ln -s "$(command -v "$c")" "$1/$c"; done
+    ln -s "$BASH" "$1/bash"
+    printf '%s\n' '#!/bin/sh' 'echo "chown $*" >> "$SP_LOG"' > "$1/chown"
+    printf '%s\n' '#!/bin/sh' 'echo "git $* GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$SP_LOG"' \
+      '[ -z "$SP_GIT_FAIL" ] || exit 128' > "$1/git"
+    chmod +x "$1/chown" "$1/git"
+    if [[ "$2" == 1 ]]; then
+      printf '%s\n' '#!/bin/sh' 'echo "rsync $*" >> "$SP_LOG"' > "$1/rsync"; chmod +x "$1/rsync"
+    fi
+  }
+  sp_bin "$SP/bin" 1; sp_bin "$SP/bin-norsync" 0
+  # sp_run <program> <fixture> <bin> <args…>: the program, its /src, /dst,
+  # /root/.ssh-host, /root/.ssh and /repo-git-reset.sh the fixture's src, dst,
+  # sshhost, ssh and helper.sh; SPRC its status, <fixture>/log what the shims
+  # were given, <fixture>/err its stderr.
+  sp_run() {
+    local p="$1" b="$2" bin="$3"; shift 3
+    p="${p//\/root\/.ssh-host/$b/sshhost}"; p="${p//\/root\/.ssh/$b/ssh}"
+    p="${p//\/repo-git-reset.sh/$b/helper.sh}"; p="${p//\/src/$b/src}"; p="${p//\/dst/$b/dst}"
+    : > "$b/log"
+    SP_LOG="$b/log" PATH="$bin" "$BASH" -c "$p" _ "$@" >/dev/null 2>"$b/err"; SPRC=$?
+  }
+  sp_log() { tr '\n' '|' < "$1/log"; }
+  sp_ssh_cmd='GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new'
+
+  # seed_from_path: everything copied, dotfiles too, then given to the user.
+  B="$SP/p1"; mkdir -p "$B/src/sub" "$B/dst"; : > "$B/src/a"; : > "$B/src/.b"; : > "$B/src/sub/c"
+  sp_run "${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
+  [[ "$SPRC" == 0 && -f "$B/dst/a" && -f "$B/dst/.b" && -f "$B/dst/sub/c" && "$(sp_log "$B")" == "chown -R 1000:1000 $B/dst|" ]] \
+    && pass "seed_from_path's program copies everything, a dotfile too, then gives it to the user" \
+    || fail "seed_from_path's program (rc=$SPRC; dst: $(ls -A "$B/dst" | tr '\n' ' '); log: $(sp_log "$B"))"
+  # … and gives nothing away, and fails, when the copy fails.
+  B="$SP/p2"; mkdir -p "$B/dst"
+  sp_run "${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
+  [[ "$SPRC" != 0 && ! -s "$B/log" ]] \
+    && pass "seed_from_path's program fails, and chowns nothing, when the copy fails" \
+    || fail "seed_from_path's program with no source (rc=$SPRC; log: $(sp_log "$B"))"
+
+  # sync_from_path: a mirror by rsync where the image has it.
+  B="$SP/p3"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"
+  sp_run "${sp_progs[1]}" "$B" "$SP/bin" 1000:1000
+  [[ "$SPRC" == 0 && ! -s "$B/err" && "$(sp_log "$B")" == "rsync -a --delete $B/src/ $B/dst/|chown -R 1000:1000 $B/dst|" ]] \
+    && pass "sync_from_path's program mirrors with rsync, deletions included, where the image has it" \
+    || fail "sync_from_path's program with rsync (rc=$SPRC; log: $(sp_log "$B"); err: $(tr '\n' ' ' < "$B/err"))"
+  # … and cp, said, where it has not: what the volume holds beyond the source stays.
+  B="$SP/p4"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"; : > "$B/dst/old"
+  sp_run "${sp_progs[1]}" "$B" "$SP/bin-norsync" 1000:1000
+  [[ "$SPRC" == 0 && -f "$B/dst/a" && -f "$B/dst/old" && "$(sp_log "$B")" == "chown -R 1000:1000 $B/dst|" ]] \
+    && grep -qF 'NOTE: rsync not in image; using cp -a (updates/adds only, no deletions).' "$B/err" \
+    && pass "sync_from_path's program copies with cp, and says so, where the image has no rsync" \
+    || fail "sync_from_path's program without rsync (rc=$SPRC; dst: $(ls -A "$B/dst" | tr '\n' ' '); log: $(sp_log "$B"); err: $(tr '\n' ' ' < "$B/err"))"
+
+  # seed_from_git: the host's keys copied where ssh may write, private, then the
+  # clone, accepting a new host key, then the chown.
+  B="$SP/g1"; mkdir -p "$B/sshhost" "$B/dst"; : > "$B/sshhost/id_test"; : > "$B/sshhost/known_hosts"
+  chmod 644 "$B/sshhost/id_test"
+  sp_run "${sp_progs[2]}" "$B" "$SP/bin" git@x:r.git 1000:1000
+  [[ "$SPRC" == 0 && -f "$B/ssh/id_test" && -f "$B/ssh/known_hosts" ]] \
+    && [[ "$(p_stat_mode "$B/ssh")" == 700 && "$(p_stat_mode "$B/ssh/id_test")" == 600 ]] \
+    && [[ "$(sp_log "$B")" == "git clone git@x:r.git $B/dst $sp_ssh_cmd|chown -R 1000:1000 $B/dst|" ]] \
+    && pass "seed_from_git's program copies the keys, private, then clones and gives the clone to the user" \
+    || fail "seed_from_git's program (rc=$SPRC; ssh: $(ls -A "$B/ssh" 2>&1 | tr '\n' ' '); log: $(sp_log "$B"))"
+  # … with no ~/.ssh mounted, the clone still runs.
+  B="$SP/g2"; mkdir -p "$B/dst"
+  sp_run "${sp_progs[2]}" "$B" "$SP/bin" git@x:r.git 1000:1000
+  [[ "$SPRC" == 0 && -d "$B/ssh" && -z "$(ls -A "$B/ssh")" ]] \
+    && [[ "$(sp_log "$B")" == "git clone git@x:r.git $B/dst $sp_ssh_cmd|chown -R 1000:1000 $B/dst|" ]] \
+    && pass "seed_from_git's program clones with no ~/.ssh to copy" \
+    || fail "seed_from_git's program with no ~/.ssh (rc=$SPRC; log: $(sp_log "$B"))"
+  # … and a clone that fails fails it, before the chown.
+  B="$SP/g3"; mkdir -p "$B/dst"
+  SP_GIT_FAIL=1 sp_run "${sp_progs[2]}" "$B" "$SP/bin" git@x:r.git 1000:1000
+  [[ "$SPRC" == 128 && "$(sp_log "$B")" == "git clone git@x:r.git $B/dst $sp_ssh_cmd|" ]] \
+    && pass "seed_from_git's program fails with the clone, and chowns nothing" \
+    || fail "seed_from_git's program, the clone failing (rc=$SPRC; log: $(sp_log "$B"))"
+
+  # git_helper_run: the keys copied the same way, then the helper, given every
+  # argument as it was, its status the program's.
+  B="$SP/h1"; mkdir -p "$B/sshhost"; : > "$B/sshhost/id_test"; chmod 644 "$B/sshhost/id_test"
+  printf '%s\n' 'echo "helper $* GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$SP_LOG"' 'exit 7' > "$B/helper.sh"
+  sp_run "${sp_progs[3]}" "$B" "$SP/bin" inspect --x 'a b'
+  [[ "$SPRC" == 7 && -f "$B/ssh/id_test" && "$(p_stat_mode "$B/ssh/id_test")" == 600 ]] \
+    && [[ "$(sp_log "$B")" == "helper inspect --x a b $sp_ssh_cmd|" ]] \
+    && pass "git_helper_run's program copies the keys, private, then runs the helper with its arguments and status" \
+    || fail "git_helper_run's program (rc=$SPRC; ssh: $(ls -A "$B/ssh" 2>&1 | tr '\n' ' '); log: $(sp_log "$B"))"
+fi
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Hermetic guarantee: the real registry must be byte-identical to how it was
 # found at the very start of this test (whether that was absent or present).
 # ─────────────────────────────────────────────────────────────────────────────
