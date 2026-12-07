@@ -132,6 +132,8 @@ case "$1 $2" in
     done
     exit 0 ;;
   "volume create")
+    # FAKE_CREATE_FAILS: docker refuses to make the volume.
+    [[ -z "${FAKE_CREATE_FAILS:-}" ]] || { printf 'Error response from daemon: create: no space left on device\n' >&2; exit 1; }
     name=""; : > "$TMP_LABELS"
     for a in "${@:3}"; do
       case "$a" in
@@ -183,6 +185,15 @@ if [[ "$1" == "run" ]]; then
   # REPO-27).
   [[ -z "${FAKE_CLONE_FAILS:-}" || "$*" != *"git clone"* ]] || { printf 'fatal: Could not read from remote repository.\n' >&2; exit 128; }
   case "$*" in
+    *"du -sh /v"*)
+      # list --sizes: the size of the volume mounted at /v.
+      printf '4.0K\n'
+      exit 0 ;;
+    *"cp -a /src/. /dst/"*)
+      # FAKE_COPY_FAILS: a path repo's copy into its volume fails (a seed or a
+      # sync, which both fall back to it).
+      [[ -z "${FAKE_COPY_FAILS:-}" ]] || { printf 'cp: cannot create regular file: No space left on device\n' >&2; exit 1; }
+      exit 0 ;;
     *" inspect /dst"*)
       # HELPER_INSPECT_FAILS: the helper did not run (git_helper_run refused, a
       # running container mounting the volume read-write, say): nothing on
@@ -205,6 +216,9 @@ if [[ "$1" == "run" ]]; then
       [[ -z "${HELPER_UNKNOWN_COUNT:-}" ]] || printf 'BRANCH|odd/branch|?|\nBRANCH|empty/branch||\n'
       # HELPER_LOSSES: a stash and tags, as the helper reports them (REPO-8).
       [[ -z "${HELPER_LOSSES:-}" ]] || printf 'STASH|2\nTAG|v1|yes|yes\nTAG|onpushed|no|yes\nTAG|lonely|no|no\nTAG|murky|?|?\n'
+      # HELPER_TAG_HALF: a tag the remote lacks, whose commit the helper could not
+      # place: only one of the two answers unknown.
+      [[ -z "${HELPER_TAG_HALF:-}" ]] || printf 'TAG|half|no|?\n'
       # HELPER_NESTED: git repositories inside the checkout (REPO-5).
       [[ -z "${HELPER_NESTED:-}" ]] || printf 'NESTED|vendor/lib/.git\nNESTED-MORE|3\n'
       # HELPER_DETACHED: a detached HEAD and its commits on no remote (REPO-21).
@@ -1189,6 +1203,80 @@ setup_world; run_repo list
 check "control: bare list exits 0" "0" "$RC"
 setup_world; run_repo list --copies
 check "control: list --copies exits 0" "0" "$RC"
+
+# ── 24b. what list shows, and what reindex indexes ───────────────────────────
+# GAP-2's measurement of repo.sh (2026-12-06) found every column of `list` free
+# to be wrong: its state, type, last-synced and size logic all survived damage,
+# and so did reindex's choice of what to index and which dates to keep. Each row
+# is read whole, its runs of spaces squeezed. TZ=UTC: 1700000000 is then
+# 2023-11-14 22:13.
+list_rows() { tr -s ' ' < "$OUT"; }
+b1_date='2023-11-14 22:13'
+setup_world
+# A labelled volume with no registry line is listed from its labels; a
+# registered repo whose volume is gone is listed from its record, MISSING.
+: > "$VOLS/ai-containers-repo-orphan"
+printf 'ai-containers.repo=orphan\nai-containers.type=path\nai-containers.source=/srv/orphan\n' > "$VOLS/ai-containers-repo-orphan.labels"
+rm -f "$VOLS/ai-containers-repo-cluster" "$VOLS/ai-containers-repo-cluster.labels"
+TZ=UTC run_repo list
+b1_rows="$(list_rows)"
+b1_want="NAME TYPE STATE LAST SYNCED WC SOURCE
+cluster git MISSING $b1_date 0 git@x:cluster.git
+docs git present $b1_date 2 git@x:docs.git
+docs-archive git present $b1_date 1 git@x:docs-archive.git
+localsrc path bind $b1_date 0 $TMP/hostsrc
+orphan path present - 0 /srv/orphan"
+check "list: each repo's type, state, last sync, working copies and source, from its labels or its record" "$b1_want" "$b1_rows"
+check "  … and a plain list does not touch the seed image" "" "$(grep -E '^(image inspect|build)' "$DOCKER_LOG")"
+rm -rf "$TMP/hostsrc"
+TZ=UTC run_repo list
+check "list: a bind repo whose host source is gone is bind!" "localsrc path bind! $b1_date 0 $TMP/hostsrc" "$(list_rows | grep '^localsrc ')"
+# A date neither date(1) form can write is shown as it was recorded.
+setup_world
+sed -i.bak 's/^docs|git|git@x:docs.git|1700000000|1700000000|/docs|git|git@x:docs.git|1700000000|99999999999999999999|/' "$HOME/.ai-containers/repos.conf" && rm -f "$HOME/.ai-containers/repos.conf.bak"
+TZ=UTC run_repo list
+check "list: a last-sync time date(1) cannot write is shown as recorded" "docs git present 99999999999999999999 2 git@x:docs.git" "$(list_rows | grep '^docs ')"
+
+# --sizes: only a volume that is present is measured, by the seed image.
+setup_world
+rm -f "$VOLS/ai-containers-repo-cluster" "$VOLS/ai-containers-repo-cluster.labels"
+TZ=UTC run_repo list --sizes
+check "list --sizes: a present volume shows its size; a bind repo and a missing volume none" \
+  "cluster git MISSING $b1_date 0 git@x:cluster.git|docs git present $b1_date 2 git@x:docs.git (4.0K)|localsrc path bind $b1_date 0 $TMP/hostsrc" \
+  "$(list_rows | grep -E '^(cluster|docs|localsrc) ' | tr '\n' '|' | sed 's/|$//')"
+check "  … measuring each present volume once, and nothing else" \
+  "ai-containers-repo-docs ai-containers-repo-docs-archive" \
+  "$(sed -n 's/^run .*-v \([^ ]*\):\/v .*du -sh .*/\1/p' "$DOCKER_LOG" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "  … after making sure, once, that the seed image is there" "1 before" \
+  "$(awk '/^image inspect/ { n++; if (!i) i = NR } /du -sh/ && !d { d = NR } END { print n, ((i && d && i < d) ? "before" : "after") }' "$DOCKER_LOG")"
+
+# reindex: a volume is indexed when its labels name a repo, a type of git or
+# path and a source; a repo already registered keeps the dates it has.
+setup_world
+sed -i.bak '/^docs|/d' "$HOME/.ai-containers/repos.conf" && rm -f "$HOME/.ai-containers/repos.conf.bak"
+: > "$VOLS/ai-containers-repo-pathy"
+printf 'ai-containers.repo=pathy\nai-containers.type=path\nai-containers.source=/srv/pathy\n' > "$VOLS/ai-containers-repo-pathy.labels"
+: > "$VOLS/ai-containers-repo-svnrepo"
+printf 'ai-containers.repo=svnrepo\nai-containers.type=svn\nai-containers.source=svn://x/r\n' > "$VOLS/ai-containers-repo-svnrepo.labels"
+: > "$VOLS/ai-containers-repo-nosrc"
+printf 'ai-containers.repo=nosrc\nai-containers.type=git\n' > "$VOLS/ai-containers-repo-nosrc.labels"
+run_repo reindex
+b1_reg="$HOME/.ai-containers/repos.conf"
+check "reindex indexes a git and a path volume, skips an svn one and one with no source" \
+  "cluster docs docs-archive localsrc pathy" \
+  "$(grep -vE '^[[:space:]]*(#|$)' "$b1_reg" | cut -d'|' -f1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "  … indexing each with its labels' type and source" \
+  "docs|git|git@x:docs.git|volume pathy|path|/srv/pathy|volume" \
+  "$(grep -E '^(docs|pathy)\|' "$b1_reg" | awk -F'|' '{ print $1 "|" $2 "|" $3 "|" $6 }' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "  … keeping a registered repo's added and synced times" \
+  "cluster|git|git@x:cluster.git|1700000000|1700000000|volume" "$(grep '^cluster|' "$b1_reg")"
+[[ "$(grep '^docs|' "$b1_reg" | cut -d'|' -f4)" =~ ^[0-9]+$ && "$(grep '^docs|' "$b1_reg" | cut -d'|' -f4)" != 1700000000 ]] \
+  && pass "  … and giving a repo it newly indexes the time of the reindex" \
+  || fail "  … and giving a repo it newly indexes the time of the reindex (got: $(grep '^docs|' "$b1_reg"))"
+grep -qF 'skip svnrepo: volume "ai-containers-repo-svnrepo" is labelled with a repo name, type or source the registry cannot hold' "$ERR" \
+  && grep -qF 'skip nosrc: volume "ai-containers-repo-nosrc" ' "$ERR" \
+  && pass "  … naming each volume it skips, and why" \
+  || fail "  … naming each volume it skips, and why (got: $(tr '\n' '|' < "$ERR"))"
 
 # ═════════════════════════════════════════════════════════════════════════════
 # SLICE 4 — THE SUMMARY SOMEBODY READS BEFORE TYPING `yes`.
@@ -2237,6 +2325,185 @@ printf 'ai-containers.repo=clash\nai-containers.workcopy=1\n' > "$VOLS/ai-contai
   inspect_git ai-containers-repo-clash--wc-wcA >/dev/null 2>&1; echo "$?" > "$TMP/wc.rc"
 )
 check "git_helper_run refuses a working copy whose base volume belongs to another repo (rc 1)" "1" "$(cat "$TMP/wc.rc")"
+check "  … and runs no container" "" "$(runs)"
+
+# A volume that is no working copy, with no source label of its own, does not
+# borrow the URL of the repo its repo label names: only a working copy takes its
+# base volume's (GAP-2 repo.sh, batch 3).
+: > "$VOLS/ai-containers-repo-stray"
+printf 'ai-containers.repo=docs\n' > "$VOLS/ai-containers-repo-stray.labels"
+: > "$DOCKER_LOG"; rm -f "$TMP/wc.rc"
+(
+  export PATH="$FAKE_BIN:$PATH"
+  # shellcheck disable=SC1090
+  source "$REPO_SH" </dev/null
+  set +e
+  inspect_git ai-containers-repo-stray >/dev/null 2>&1; echo "$?" > "$TMP/wc.rc"
+)
+check "git_helper_run refuses a volume that is no working copy, whose repo label names a repo with a URL (rc 1)" "1" "$(cat "$TMP/wc.rc")"
+check "  … and runs no container" "" "$(runs)"
+
+# ── 34. a failure is reported as one (GAP-2 repo.sh, batch 2) ────────────────
+# GAP-2's measurement of repo.sh (2026-12-06) found each of these failures free
+# to be reported as success: nothing read the exit status of the step that
+# failed, or what was said about it.
+b2_reg() { grep -E "^$1\|" "$HOME/.ai-containers/repos.conf"; }
+
+# add: a volume docker will not make ends the add before any copy.
+setup_empty_world
+FAKE_CREATE_FAILS=1 run_repo add newrepo git@x:newrepo.git
+[[ "$RC" -ne 0 ]] && [[ -z "$(b2_reg newrepo)" ]] && ! grep -qF 'git clone' "$DOCKER_LOG" && ! grep -q '^OK' "$OUT" \
+  && grep -q '^volume create .*ai-containers-repo-newrepo$' "$DOCKER_LOG" \
+  && pass "add: a volume docker will not make fails the add, before any clone, and registers nothing" \
+  || fail "add: a volume docker will not make (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); log: $(tr '\n' ';' < "$DOCKER_LOG"))"
+
+# add: a path repo whose first copy fails is removed again, as a git repo whose
+# first clone fails is (REPO-27).
+setup_empty_world
+mkdir -p "$TMP/b2src"
+REPO_BACKEND=volume FAKE_COPY_FAILS=1 run_repo add pathy "$TMP/b2src"
+[[ "$RC" -ne 0 && ! -f "$VOLS/ai-containers-repo-pathy" ]] && grep -q '^volume rm ai-containers-repo-pathy$' "$DOCKER_LOG" \
+  && [[ -z "$(b2_reg pathy)" ]] && grep -q 'is removed again' "$ERR" \
+  && pass "add: a path repo whose first copy fails removes the volume it made and registers nothing" \
+  || fail "add: a path repo whose first copy fails (rc=$RC; err: $(tr '\n' ' ' < "$ERR"); registry: $(b2_reg pathy))"
+REPO_BACKEND=volume run_repo add pathy "$TMP/b2src"
+[[ "$RC" -eq 0 && -f "$VOLS/ai-containers-repo-pathy" && -n "$(b2_reg pathy)" ]] \
+  && pass "  … control: with the copy working, the same add seeds and registers it" \
+  || fail "  … control: the add with the copy working (rc=$RC; err: $(tr '\n' ' ' < "$ERR"))"
+
+# sync and reset of a volume-backed path repo whose copy fails: not synced, not
+# reset, its working copy kept, its registry line as it was.
+b2_path_world() {
+  setup_path_world
+  printf 'ai-containers.repo=localvol\nai-containers.type=path\nai-containers.source=%s\n' "$TMP/pathsrc" \
+    > "$VOLS/ai-containers-repo-localvol.labels"
+  : > "$VOLS/ai-containers-repo-localvol--wc-projA"
+  printf 'ai-containers.repo=localvol\nai-containers.launch-dir=/tmp/projA\nai-containers.owner=%s\n' "$OWN_ID" \
+    > "$VOLS/ai-containers-repo-localvol--wc-projA.labels"
+}
+b2_line='localvol|path|'"$TMP"'/pathsrc|1700000000|1700000000|volume'
+b2_path_world
+FAKE_COPY_FAILS=1 run_repo sync localvol
+[[ "$RC" -ne 0 ]] && grep -qF 'not synced: localvol' "$ERR" && ! grep -qF 'OK: localvol synced' "$OUT" \
+  && [[ "$(b2_reg localvol)" == "$b2_line" ]] \
+  && pass "sync: a path repo whose copy fails is named not synced, its registry line kept" \
+  || fail "sync: a path repo whose copy fails (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"); line: $(b2_reg localvol))"
+b2_path_world
+run_repo sync localvol
+[[ "$RC" -eq 0 ]] && grep -qF 'OK: localvol synced.' "$OUT" && [[ "$(b2_reg localvol)" != "$b2_line" ]] \
+  && pass "  … control: with the copy working, the same sync says OK and records the sync" \
+  || fail "  … control: the sync with the copy working (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+b2_path_world
+FAKE_COPY_FAILS=1 run_repo reset localvol --yes
+[[ "$RC" -ne 0 && -f "$VOLS/ai-containers-repo-localvol--wc-projA" ]] && grep -qF 'not reset: localvol' "$ERR" \
+  && ! grep -q 'OK: localvol reset' "$OUT" && [[ "$(b2_reg localvol)" == "$b2_line" ]] \
+  && pass "reset: a path repo whose copy fails is named not reset, its working copy and registry line kept" \
+  || fail "reset: a path repo whose copy fails (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+b2_path_world
+run_repo reset localvol --yes
+[[ "$RC" -eq 0 && ! -f "$VOLS/ai-containers-repo-localvol--wc-projA" ]] && grep -qF 'OK: localvol reset to a clean state.' "$OUT" \
+  && pass "  … control: with the copy working, the same reset removes the working copy and says so" \
+  || fail "  … control: the reset with the copy working (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+
+# A registry that cannot be written after the volume was synced or reset: the
+# record is not updated, so the repo is named, and the run exits non-zero.
+# (mktemp fails in a TMPDIR that is not there, root or not.)
+setup_world
+TMPDIR="$TMP/no-such-dir" run_repo sync docs
+[[ "$RC" -ne 0 ]] && grep -qF 'registry record for docs not written' "$ERR" && grep -qF 'not synced: docs' "$ERR" \
+  && ! grep -qF 'OK: docs synced' "$OUT" \
+  && pass "sync: a registry it cannot write names the repo not synced" \
+  || fail "sync: a registry it cannot write (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+setup_world
+TMPDIR="$TMP/no-such-dir" run_repo reset docs --yes
+[[ "$RC" -ne 0 ]] && grep -qF 'registry record for docs not written' "$ERR" && grep -qF 'not reset: docs' "$ERR" \
+  && ! grep -qF 'OK: docs reset' "$OUT" \
+  && pass "reset: a registry it cannot write names the repo not reset" \
+  || fail "reset: a registry it cannot write (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+
+# sync of a git repo whose volume a running container mounts read-write: the
+# helper refuses, and the repo is not synced (reset says so above, section 8b').
+setup_world
+export INUSE_RW="$TMP/inuse-rw.txt"
+printf 'ai-containers-repo-docs\n' > "$INUSE"; printf 'ai-containers-repo-docs\n' > "$INUSE_RW"
+run_repo sync docs
+[[ "$RC" -ne 0 ]] && grep -qF 'is mounted read-write by a running container' "$ERR" && grep -qF 'not synced: docs' "$ERR" \
+  && ! grep -qF 'OK: docs synced' "$OUT" && [[ "$(b2_reg docs)" == 'docs|git|git@x:docs.git|1700000000|1700000000|volume' ]] \
+  && pass "sync: a volume mounted read-write is not synced, its registry line kept" \
+  || fail "sync: a volume mounted read-write (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+: > "$INUSE"; unset INUSE_RW
+
+# reset: a working copy docker will not remove leaves the repo not reset.
+setup_world
+FAKE_RM_FAILS=ai-containers-repo-docs--wc-projA run_repo reset docs --yes
+[[ "$RC" -ne 0 ]] && grep -qF 'docs: reset, but a working copy is still there (named above).' "$ERR" \
+  && grep -qF 'not reset: docs' "$ERR" && ! grep -qF 'OK: docs reset' "$OUT" \
+  && pass "reset: a working copy docker will not remove leaves the repo named not reset" \
+  || fail "reset: a working copy docker will not remove (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+
+# rm: what is left is said — the registry line while the base volume is there,
+# and that both are gone when only a working copy is left (REPO-25).
+setup_world
+FAKE_RM_FAILS=ai-containers-repo-docs run_repo rm docs --yes
+grep -qF 'Its registry entry is kept while its base volume exists.' "$ERR" && ! grep -qF 'Its base volume and registry entry are gone.' "$ERR" \
+  && pass "rm: a base volume left keeps the registry entry, and says so" \
+  || fail "rm: a base volume left (err: $(tr '\n' ' ' < "$ERR"))"
+setup_world
+FAKE_RM_FAILS=ai-containers-repo-docs--wc-projA run_repo rm docs --yes
+grep -qF 'Its base volume and registry entry are gone.' "$ERR" && ! grep -qF 'Its registry entry is kept' "$ERR" \
+  && pass "rm: only a working copy left: the base volume and registry entry are gone, and it says so" \
+  || fail "rm: only a working copy left (err: $(tr '\n' ' ' < "$ERR"))"
+
+# gc: each copy removed is named, each it could not remove is warned about and
+# not named as removed (what the run then ends with is REPO-31's).
+setup_world
+run_repo gc --repo docs --yes
+grep -qxF '  removed ai-containers-repo-docs--wc-projA' "$OUT" && grep -qxF '  removed ai-containers-repo-docs--wc-projB' "$OUT" \
+  && grep -qxF 'OK: removed 2 working-copy volume(s).' "$OUT" && ! grep -qF 'could not remove' "$ERR" \
+  && pass "gc: each copy it removes is named, and counted" \
+  || fail "gc: copies removed (out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+setup_world
+FAKE_RM_FAILS=ai-containers-repo-docs--wc-projA run_repo gc --repo docs --yes
+grep -qxF '  WARN: could not remove ai-containers-repo-docs--wc-projA (in use?)' "$ERR" \
+  && ! grep -qF 'removed ai-containers-repo-docs--wc-projA' "$OUT" && grep -qxF '  removed ai-containers-repo-docs--wc-projB' "$OUT" \
+  && pass "  … a copy docker will not remove is warned about, and the other still removed" \
+  || fail "  … a copy docker will not remove (out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
+
+# reset's summary: a tag the remote lacks, whose commit the helper could not
+# place, may be lost (REPO-8's wording for an unknown).
+setup_world
+HELPER_TAG_HALF=1 run_repo reset docs --yes
+grep -qF 'DROP tag half — whether the remote has it, or its commit, is unknown  <-- may be lost' "$OUT" \
+  && pass "reset: a tag on no remote whose commit's place is unknown may be lost" \
+  || fail "reset: a tag on no remote whose commit's place is unknown (out: $(command grep -a -F 'tag half' "$OUT"))"
+
+# sync of a bind repo warns that its source is gone only when it is.
+setup_world
+run_repo sync localsrc
+[[ "$RC" -eq 0 ]] && ! grep -qF 'bind-mount source no longer exists' "$ERR" \
+  && pass "sync: a bind repo whose source is there gets no warning" \
+  || fail "sync: a bind repo whose source is there (rc=$RC; err: $(tr '\n' ' ' < "$ERR"))"
+rm -rf "$TMP/hostsrc"
+run_repo sync localsrc
+grep -qF "WARNING: localsrc: bind-mount source no longer exists: $TMP/hostsrc" "$ERR" \
+  && pass "  … and one whose source is gone is warned about" \
+  || fail "  … a bind repo whose source is gone (err: $(tr '\n' ' ' < "$ERR"))"
+
+# seed_from_path refuses an empty and a missing source before docker. Every
+# caller checks the source first, so only a direct call reaches these (repo.sh
+# sourced, as project.sh sources it).
+setup_world; : > "$DOCKER_LOG"
+(
+  export PATH="$FAKE_BIN:$PATH"
+  # shellcheck disable=SC1090
+  source "$REPO_SH" </dev/null
+  set +e
+  seed_from_path ai-containers-repo-x "" >/dev/null 2>"$TMP/sp.err"; echo "$?" > "$TMP/sp.rc"
+  seed_from_path ai-containers-repo-x "$TMP/no-such-src" >/dev/null 2>>"$TMP/sp.err"; echo "$?" >> "$TMP/sp.rc"
+)
+check "seed_from_path refuses an empty and a missing source (rc 1 each)" "1 1" "$(tr '\n' ' ' < "$TMP/sp.rc" | sed 's/ $//')"
+check "  … saying which" "ERROR: no source path is recorded for this repo; refusing to seed it.|ERROR: source path does not exist or is not a directory: $TMP/no-such-src" \
+  "$(tr '\n' '|' < "$TMP/sp.err" | sed 's/|$//')"
 check "  … and runs no container" "" "$(runs)"
 
 # ── Hermeticity ───────────────────────────────────────────────────────────────
