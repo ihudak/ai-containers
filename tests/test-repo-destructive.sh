@@ -1697,6 +1697,49 @@ run_repo gc --repo docs --yes
   && pass "  … control: with every copy removed, gc says OK and exits 0" \
   || fail "  … control: gc with every copy removed (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
 
+# REPO-32: reindex skips a volume missing its type or source label, saying
+# which and that it must be re-created; `sync` could never give it one. The
+# way to re-create it is one rm and add take for its name.
+setup_world
+printf 'ai-containers.repo=cluster\nai-containers.type=git\n' > "$VOLS/ai-containers-repo-cluster.labels"
+: > "$VOLS/ai-containers-repo-old--x"
+: > "$VOLS/ai-containers-repo-My_Repo"
+: > "$VOLS/ai-containers-repo-Bad_One"
+printf 'My_Repo|git|git@x:m.git|1700000000|1700000000|volume\n' >> "$HOME/.ai-containers/repos.conf"
+: > "$VOLS/ai-containers-repo-nosrc"
+printf 'ai-containers.repo=nosrc\nai-containers.type=git\n' > "$VOLS/ai-containers-repo-nosrc.labels"
+: > "$VOLS/ai-containers-repo-bare"
+: > "$VOLS/ai-containers-repo-notype"
+printf 'ai-containers.repo=notype\nai-containers.source=git@x:notype.git\n' > "$VOLS/ai-containers-repo-notype.labels"
+run_repo reindex
+r32_tail='     and a label cannot be added to a volume; it is not indexed. To index it, re-create it:'
+check "reindex names the label a volume lacks, and that it must be re-created (REPO-32)" \
+  "skip nosrc: volume \"ai-containers-repo-nosrc\" has no ai-containers.source label (made by an older version?),
+$r32_tail
+     ./repo.sh rm nosrc, then ./repo.sh add nosrc <its source>" "$(grep -A2 '^skip nosrc:' "$ERR")"
+check "  … and both labels, when it has neither" \
+  "skip bare: volume \"ai-containers-repo-bare\" has no ai-containers.type or ai-containers.source label (made by an older version?),
+$r32_tail
+     ./repo.sh rm bare, then ./repo.sh add bare <its source>" "$(grep -A2 '^skip bare:' "$ERR")"
+check "  … a registered repo's entry is kept" \
+  "     and a label cannot be added to a volume; it is not indexed, and its registry entry is kept. To index it, re-create it:
+     ./repo.sh rm cluster, then ./repo.sh add cluster <its source>" "$(grep -A2 '^skip cluster:' "$ERR" | tail -2)"
+check "  … a name holding -- is re-added under another" \
+  '     ./repo.sh rm old--x, then ./repo.sh add <a new name, with no "--"> <its source>' "$(grep -A2 '^skip old--x:' "$ERR" | tail -1)"
+check "  … and a name rm refuses is removed with docker, its registry line by hand" \
+  "     docker volume rm ai-containers-repo-My_Repo, then ./repo.sh add <a new name> <its source>
+     Its line in $HOME/.ai-containers/repos.conf is one ./repo.sh rm cannot remove: delete it there." \
+  "$(grep -A3 '^skip My_Repo:' "$ERR" | tail -2)"
+check "  … and only when the registry lists it" \
+  '     docker volume rm ai-containers-repo-Bad_One, then ./repo.sh add <a new name> <its source>' \
+  "$(grep -A3 '^skip Bad_One:' "$ERR" | sed -n '3,4p' | grep -v '^skip ')"
+check "  … and the type label, when that is the one it lacks" \
+  'skip notype: volume "ai-containers-repo-notype" has no ai-containers.type label (made by an older version?),' "$(grep '^skip notype:' "$ERR")"
+! grep -q 'repo.sh sync' "$ERR" && [[ -z "$(grep -E '^(nosrc|bare|notype)\|' "$HOME/.ai-containers/repos.conf")" ]] \
+  && grep -qxF 'cluster|git|git@x:cluster.git|1700000000|1700000000|volume' "$HOME/.ai-containers/repos.conf" \
+  && pass "  … advising no sync, and indexing none of them" \
+  || fail "  … reindex of unlabelled volumes (err: $(tr '\n' ' ' < "$ERR"))"
+
 # REPO-26: the registry splits fields at '|': a source holding one is refused,
 # before anything is registered or made.
 setup_empty_world

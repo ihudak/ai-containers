@@ -361,8 +361,8 @@ check "repo_registry_upsert on 'beta' left 'alpha' untouched" \
 total_records="$(grep -vcE '^[[:space:]]*(#|$)' "$REGISTRY_FILE")"
 check "registry has exactly 2 data records after two distinct upserts" "2" "$total_records"
 
-# A name that is a substring/prefix of another must not false-match the anchored
-# grep used by lookup/upsert/remove (e.g. "alpha" vs "alphabeta").
+# A name that is a substring/prefix of another must not false-match the name
+# comparison lookup/upsert/remove make (e.g. "alpha" vs "alphabeta").
 repo_registry_upsert "alphabeta" "path" "/home/dev/alphabeta" "1" "1" "bind"
 check "repo_registry_upsert distinguishes 'alpha' from a name that starts with it ('alphabeta')" \
   "alphabeta|path|/home/dev/alphabeta|1|1|bind" "$(repo_registry_lookup "alphabeta")"
@@ -429,7 +429,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 # REGRESSION: repo_registry_upsert / repo_registry_names must be robust to a
 # repos.conf whose LAST LINE has no trailing newline (records used to get glued
-# together on GNU coreutils, where grep/cut preserve a missing final newline).
+# together where the copy, a grep or cut then, kept the missing final newline).
 # ─────────────────────────────────────────────────────────────────────────────
 
 rm -f "$REGISTRY_FILE"
@@ -761,7 +761,7 @@ reg_was=0; if [[ -f "$REGISTRY_FILE" ]]; then cp -p "$REGISTRY_FILE" "$TMP/reg.s
 repo_registry_upsert ab path /p/ab 1 1 bind; repo_registry_upsert abcdefgh path /p/l 1 1 bind
 check "an unlabelled working copy is its own repo's, not the longest name's" \
   "workcopy ab" "$(unlabelled_owner "${repo_volume_prefix}-repo-ab--wc-x_1")"
-# The registry gains no blank line, appending or replacing: grep ends what it
+# The registry gains no blank line, appending or replacing: awk ends what it
 # keeps with a newline, and one more would leave an empty record.
 repo_registry_upsert ab path /p/ab2 1 2 bind
 check "upserts leave the registry with no blank line" "0" "$(grep -c '^$' "$REGISTRY_FILE")"
