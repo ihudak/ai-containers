@@ -165,7 +165,7 @@ HOME="$BADHOME" FAKE_VOL=1 FAKE_VOL_REPO=gitbad FAKE_VOL_SRC=https://example.inv
   || fail "sync, git, unrepresentable ~/.ssh (rc=$RC; runs: $(grep -c -- '^--$' "$DOCKER_ARGV"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
 # seed_from_git called directly: every caller checks ~/.ssh first, so only a
 # direct call reaches its own refusal (repo.sh sourced, as project.sh sources it).
-: > "$DOCKER_ARGV"
+: > "$DOCKER_ARGV"; rm -f "$TMP/b3.rc"
 ( export HOME="$BADHOME"
   # shellcheck disable=SC1090
   source "$ENGINE_DIR/repo.sh" </dev/null
@@ -179,12 +179,19 @@ HOME="$BADHOME" FAKE_VOL=1 FAKE_VOL_REPO=gitbad FAKE_VOL_SRC=https://example.inv
 # mirror, and seed_from_path, called directly, the copy.
 BADSRC="$TMP/s:bad "
 mkdir -p "$BADSRC"
+# add checks the source's bind before it makes the volume: the check above with
+# a name that is not UTF-8 is skipped where the file system refuses one (APFS).
+repo add pathadd "$BADSRC"
+[[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && ! grep -q '^volume create' "$DOCKER_ARGV.calls" \
+  && grep -qF 'cannot be bound into the container' "$TMP/out" && ! grep -q '^pathadd|' "$HOME/.ai-containers/repos.conf" \
+  && pass "repo.sh add: a path source docker cannot be handed is refused before any volume is made or container runs" \
+  || fail "add, unrepresentable path source (rc=$RC; calls: $(tr '\n' ' ' < "$DOCKER_ARGV.calls"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
 printf 'pathbad|path|%s|2026-01-01|2026-01-01|volume\n' "$BADSRC" >> "$HOME/.ai-containers/repos.conf"
 FAKE_VOL=1 FAKE_VOL_REPO=pathbad repo sync pathbad
 [[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && grep -qF 'cannot be bound into the container' "$TMP/out" && ! grep -qF 'OK: pathbad synced' "$TMP/out" \
   && pass "repo.sh sync: a path source docker cannot be handed is refused, and no mirror runs" \
   || fail "sync, unrepresentable path source (rc=$RC; runs: $(grep -c -- '^--$' "$DOCKER_ARGV"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
-: > "$DOCKER_ARGV"
+: > "$DOCKER_ARGV"; rm -f "$TMP/b3.rc"
 ( # shellcheck disable=SC1090
   source "$ENGINE_DIR/repo.sh" </dev/null
   set +e

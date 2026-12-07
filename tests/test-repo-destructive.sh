@@ -2289,7 +2289,7 @@ check "  … and runs no container" "" "$(runs)"
 # base volume's (GAP-2 repo.sh, batch 3).
 : > "$VOLS/ai-containers-repo-stray"
 printf 'ai-containers.repo=docs\n' > "$VOLS/ai-containers-repo-stray.labels"
-: > "$DOCKER_LOG"
+: > "$DOCKER_LOG"; rm -f "$TMP/wc.rc"
 (
   export PATH="$FAKE_BIN:$PATH"
   # shellcheck disable=SC1090
