@@ -1704,6 +1704,7 @@ setup_world
 printf 'ai-containers.repo=cluster\nai-containers.type=git\n' > "$VOLS/ai-containers-repo-cluster.labels"
 : > "$VOLS/ai-containers-repo-old--x"
 : > "$VOLS/ai-containers-repo-My_Repo"
+printf 'My_Repo|git|git@x:m.git|1700000000|1700000000|volume\n' >> "$HOME/.ai-containers/repos.conf"
 : > "$VOLS/ai-containers-repo-nosrc"
 printf 'ai-containers.repo=nosrc\nai-containers.type=git\n' > "$VOLS/ai-containers-repo-nosrc.labels"
 : > "$VOLS/ai-containers-repo-bare"
@@ -1724,8 +1725,10 @@ check "  … a registered repo's entry is kept" \
      ./repo.sh rm cluster, then ./repo.sh add cluster <its source>" "$(grep -A2 '^skip cluster:' "$ERR" | tail -2)"
 check "  … a name holding -- is re-added under another" \
   '     ./repo.sh rm old--x, then ./repo.sh add <a new name, with no "--"> <its source>' "$(grep -A2 '^skip old--x:' "$ERR" | tail -1)"
-check "  … and a name rm refuses is removed with docker" \
-  '     docker volume rm ai-containers-repo-My_Repo, then ./repo.sh add <a new name> <its source>' "$(grep -A2 '^skip My_Repo:' "$ERR" | tail -1)"
+check "  … and a name rm refuses is removed with docker, its registry line by hand" \
+  "     docker volume rm ai-containers-repo-My_Repo, then ./repo.sh add <a new name> <its source>
+     Its line in $HOME/.ai-containers/repos.conf is one ./repo.sh rm cannot remove: delete it there." \
+  "$(grep -A3 '^skip My_Repo:' "$ERR" | tail -2)"
 check "  … and the type label, when that is the one it lacks" \
   'skip notype: volume "ai-containers-repo-notype" has no ai-containers.type label (made by an older version?),' "$(grep '^skip notype:' "$ERR")"
 ! grep -q 'repo.sh sync' "$ERR" && [[ -z "$(grep -E '^(nosrc|bare|notype)\|' "$HOME/.ai-containers/repos.conf")" ]] \

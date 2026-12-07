@@ -1254,6 +1254,7 @@ cmd_reindex() {
       printf '     and a label cannot be added to a volume; it is not indexed%s. To index it, re-create it:\n' "$kept" >&2
       if ! validate_repo_name "$name" >/dev/null 2>&1; then
         printf '     docker volume rm %s, then ./repo.sh add <a new name> <its source>\n' "$(_ac_term "$vol")" >&2
+        [[ -z "$kept" ]] || printf '     Its line in %s is one ./repo.sh rm cannot remove: delete it there.\n' "$repo_registry_file" >&2
       elif [[ "$name" == *--* ]]; then
         printf '     ./repo.sh rm %s, then ./repo.sh add <a new name, with no "--"> <its source>\n' "$(_ac_term "$name")" >&2
       else
