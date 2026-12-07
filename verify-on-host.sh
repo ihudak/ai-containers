@@ -49,8 +49,9 @@
 #   7  lint: bash -n over every tracked script, the bash-dialect floor check, and
 #      a shellcheck run. Mirrors hermetic-checks.yml's `lint` job — same commands, same gate.
 #   6  the falsify mutation tier: the WHOLE corpus, then the survivor-ledger
-#      ratchet scored against that same fresh run, project.sh and
-#      sandbox-common.sh run as CI runs them (--select-oracles --stop-at-kill).
+#      ratchet scored against that same fresh run, project.sh,
+#      sandbox-common.sh and repo.sh run as CI runs them (--select-oracles
+#      --stop-at-kill).
 #      Mirrors hermetic-checks.yml's
 #      `falsify` job. Needs no Docker; costs hours. On macOS an unset PHASES
 #      leaves it out, and asked for it skips the targets that run only in a
@@ -343,7 +344,7 @@ sub "uname:            $(uname -sm)"
 if (( _p6_mac_default )); then
   sub "NOTE: Phase 6, the falsify mutation tier, is left out on macOS unless PHASES names it:"
   sub "      CI runs the whole corpus on every pull request, and is the reference. Here it"
-  sub "      takes about 12 hours: PHASES=6 bash ./verify-on-host.sh (feature-gaps review GAP-32)."
+  sub "      takes over 12 hours: PHASES=6 bash ./verify-on-host.sh (feature-gaps review GAP-32)."
 fi
 sub "docker:           $(docker --version 2>&1 | head -1)"
 sub "buildx:           $(docker buildx version 2>&1 | head -1)"
@@ -357,7 +358,7 @@ fi
 # refused to run them, so `PHASES=6` demanded a running daemon to do work that
 # has no container in it.
 #
-# That is not a technicality. Phase 6 takes hours, about twelve on macOS (GAP-32),
+# That is not a technicality. Phase 6 takes hours, over twelve on macOS (GAP-32),
 # and the obvious way to give it the whole machine is to stop the VM that is
 # holding 12 vCPUs and 36 GiB -- which this check turned into an immediate exit 1.
 # The one configuration that makes the slowest phase fastest was the one it
@@ -798,7 +799,9 @@ fi
 # worker, the targets this phase runs there, the container-only ones skipped
 # (below), about 38; four workers ran a sample of group.sh 3.17 times faster
 # with no verdict changed, so about 12 hours, if that scaling holds for the
-# largest targets, which no Mac has measured under load yet (PLAT-14).
+# largest targets, which no Mac has measured under load yet (PLAT-14). repo.sh
+# became a target after that measurement (2026-12-07), so it is not in it, and
+# the banner says more than 12 hours rather than understate them.
 if (( fl_mac )); then
   # THE `(jobs=X, timeout=Y)` SUBSTRING IS AN ASSERTED CONTRACT, not prose.
   # tests/test-verify-exit-code.sh greps for it literally, so that an operator
@@ -809,24 +812,28 @@ if (( fl_mac )); then
   # `tests/lib-verify-repo.sh` not being green on the pristine tree, three
   # targets deep into a two-hour corpus run. Extra detail goes on its OWN line.
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — up to 4 workers on macOS."
-  sub "  EXPECT ABOUT 12 HOURS: on a Mac on 2026-12-05 the targets run here took about"
-  sub "  38 hours at one worker, and four workers ran a sample 3.17x faster (feature-"
-  sub "  gaps review GAP-32). It is not hung. FALSIFY_JOBS overrides; raise"
-  sub "  FALSIFY_TIMEOUT with it, because the clock is what load eats first."
+  sub "  EXPECT MORE THAN 12 HOURS: on a Mac on 2026-12-05 the targets it ran then"
+  sub "  took about 38 hours at one worker, and four workers ran a sample 3.17x faster"
+  sub "  (feature-gaps review GAP-32); repo.sh, a target since, adds what no Mac has"
+  sub "  timed yet (383 worker-minutes on Linux). It is not hung. FALSIFY_JOBS"
+  sub "  overrides; raise FALSIFY_TIMEOUT with it, because the clock is what load"
+  sub "  eats first."
 else
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — hours, not minutes:"
-  sub "  CI's four-worker jobs spent about 380 minutes on it (2026-11-27), and"
-  sub "  sandbox-common.sh adds about 200 more (2026-11-30)."
+  sub "  CI's four-worker jobs spent about 380 minutes on it (2026-11-27),"
+  sub "  sandbox-common.sh adds about 200 more (2026-11-30), and repo.sh about"
+  sub "  100 (2026-12-07)."
 fi
 # THE TARGETS CI RUNS WITH ORACLE SELECTION, and how they run here. CI's
-# project-K shards run FALSIFY_PROJECT_TARGET (project.sh), and its common-K
-# shards FALSIFY_COMMON_TARGET (sandbox-common.sh, GAP-2), with
-# --select-oracles --stop-at-kill: their oracles are four and 29 test files, and
-# without the flags every mutant runs all of them to the end, several times
-# CI's cost. Every other shard runs without either flag. So this phase runs the
-# corpus without those targets (--exclude-target), then each with the flags,
-# each ratcheted on its own as CI's shards are (the user's choice, 2026-11-27,
-# and for sandbox-common.sh 2026-11-30).
+# project-K shards run FALSIFY_PROJECT_TARGET (project.sh), its common-K
+# shards FALSIFY_COMMON_TARGET (sandbox-common.sh, GAP-2) and its reposh-K
+# shards FALSIFY_REPO_TARGET (repo.sh, GAP-2), with --select-oracles
+# --stop-at-kill: their oracles are four, 29 and seven test files, and without
+# the flags every mutant runs all of them to the end, several times CI's cost.
+# Every other shard runs without either flag. So this phase runs the corpus
+# without those targets (--exclude-target), then each with the flags, each
+# ratcheted on its own as CI's shards are (the user's choice, 2026-11-27, and
+# for sandbox-common.sh 2026-11-30; repo.sh joined by the same rule).
 #
 # The names are read from the workflow, not written here: this file is shared
 # with mgd-ai-containers, whose falsify rows and workflow may differ, and run.sh
@@ -849,7 +856,7 @@ else
   if ! env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --list-targets >/dev/null 2>&1; then
     sub "NOTE: tests/falsify/run.sh could not list the falsify targets, so no target runs with CI's oracle selection: the corpus runs in one pass."
   else
-    for fl_key in FALSIFY_PROJECT_TARGET FALSIFY_COMMON_TARGET; do
+    for fl_key in FALSIFY_PROJECT_TARGET FALSIFY_COMMON_TARGET FALSIFY_REPO_TARGET; do
       # The value of the key in the falsify job only (from its `  falsify:` line
       # to the next job's), quotes and a trailing comment taken off, as YAML
       # reads it.

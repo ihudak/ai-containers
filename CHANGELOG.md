@@ -153,6 +153,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   checkout's source commit enters a relative directory as the kernel resolves
   it, `-` and `link/..` included, whatever `CDPATH` says (no caller passes
   one).
+- **`repo.sh` is a falsify target** (feature-gaps review GAP-2), deferred
+  since 2026-08-29. Its oracle is the seven of the nine tests that reach it
+  that killed a mutant first, after four batches of tests (#432, #433) killed
+  what had survived; the five bugs found on the way, REPO-28 to REPO-32, were
+  fixed first. CI runs it in four shards of its own, `reposh-1` to `reposh-4`,
+  with `--select-oracles --stop-at-kill`, and `verify-on-host.sh` Phase 6 runs
+  it the same way, reading the workflow's `FALSIFY_REPO_TARGET`. Of its 526
+  mutants 519 are killed; the five that survive are filed `EQUIVALENT` in
+  `tests/falsify/survivors.txt`, each a status nothing reads, and two read
+  loops that the damage makes endless stay unproven.
 
 - **A falsify kill names the test that made it.** `tests/falsify/run.sh`'s
   `NOTE|failline` record now reads `L<line> seq <n> by <test>: <FAIL: line>`,

@@ -79,7 +79,7 @@ the ones you will run constantly.
 | --- | --- | --- | --- |
 | Hermetic suite | `bash tests/run-all.sh` | no | a few minutes |
 | Lint | `bash tests/bash-dialect-lint.sh`, `shellcheck` | no | seconds |
-| Falsify mutation tier | `bash tests/falsify/run.sh --jobs auto` | no | hours: CI's four-worker jobs spend about 380 minutes on it (2026-11-27), and `sandbox-common.sh` about 200 more (estimated 2026-11-30); on macOS about 62 hours at one worker, perhaps 20 at the four `--jobs auto` gives it there (2026-12-05, feature-gaps review GAP-32) |
+| Falsify mutation tier | `bash tests/falsify/run.sh --jobs auto` | no | hours: CI's four-worker jobs spend about 380 minutes on it (2026-11-27), `sandbox-common.sh` about 200 more (estimated 2026-11-30), and `repo.sh` about 100 more (estimated 2026-12-07); on macOS about 62 hours at one worker, perhaps 20 at the four `--jobs auto` gives it there (2026-12-05, before `repo.sh` was a target; feature-gaps review GAP-32) |
 | Integration corpus | `bash tests/integration/run.sh` | **yes** | tens of minutes; individual cases run 80–100s |
 
 **Never chase a falsify failure with a whole-corpus run.** When the tier reports
@@ -145,7 +145,7 @@ abort. The script exits non-zero if any selected phase failed, and prints a
 | **0** | environment banner — versions, Colima state, disk | no | always; it is free and it is what you paste into a bug report |
 | **5** | the hermetic suite **and** the same suite under the declared bash floor, plus the `sandbox.conf` schema gate | no | **after every change.** This is the one you run constantly |
 | **7** | lint — `bash -n`, the dialect floor, shellcheck | no | after any shell edit |
-| **6** | the falsify mutation tier and the survivor-ledger ratchet | no | when you touch a falsify target or one of its oracles. **Hours.** On macOS only when `PHASES` names it: about 12 hours — see below |
+| **6** | the falsify mutation tier and the survivor-ledger ratchet | no | when you touch a falsify target or one of its oracles. **Hours.** On macOS only when `PHASES` names it: more than 12 hours — see below |
 | **4** | the runtime integration corpus | **yes** | when you touch the launcher, the entrypoint, mounts, groups, allowlists or the Dockerfile |
 
 Select phases with `PHASES`:
@@ -173,7 +173,7 @@ request. `PHASES="4 5 6 7"` runs everything there, Phase 6 included, and
 
 > **It takes a while, and it has not hung.** Budget **hours** for a full run,
 > most of them Phase 6's, which on macOS runs only when `PHASES` names it and
-> then takes **about twelve hours** (feature-gaps review GAP-32); Phase 4 builds
+> then takes **more than twelve hours** (feature-gaps review GAP-32); Phase 4 builds
 > and starts real containers. Phase 6
 > says so on screen before it starts. The
 > tier forks constantly and macOS is slow at that; a quiet terminal is the
