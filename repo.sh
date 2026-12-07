@@ -149,6 +149,40 @@ seed_binds_check() {
   fi
 }
 
+# The programs of the seed containers that copy a repo or run git, as bash -c
+# strings: kept here, not inline in each `docker run`, so
+# tests/test-repo-registry.sh can run each on the host
+# against fixture directories (as sandbox-common.sh's _cache_copy_prog is run).
+# The fake docker of the other tests records them and runs nothing.
+#
+# seed_from_path: $1 = uid:gid.
+_seed_path_prog='cp -a /src/. /dst/ && chown -R "$1" /dst'
+# sync_from_path: rsync (a mirror, with deletions) if the image has it, else cp.
+# $1 = uid:gid.
+_sync_path_prog='
+      if command -v rsync >/dev/null 2>&1; then
+        rsync -a --delete /src/ /dst/
+      else
+        echo "NOTE: rsync not in image; using cp -a (updates/adds only, no deletions)." >&2
+        cp -a /src/. /dst/
+      fi
+      chown -R "$1" /dst'
+# seed_from_git: $1 = url, $2 = uid:gid.
+_seed_git_prog='
+      set -e
+      # Copy host known_hosts/keys to a writable location so accept-new can record.
+      mkdir -p /root/.ssh && cp -a /root/.ssh-host/. /root/.ssh/ 2>/dev/null || true
+      chmod 700 /root/.ssh; chmod 600 /root/.ssh/* 2>/dev/null || true
+      export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new"
+      git clone "$1" /dst
+      chown -R "$2" /dst'
+# git_helper_run: the helper's arguments.
+_git_helper_prog='
+      mkdir -p /root/.ssh && cp -a /root/.ssh-host/. /root/.ssh/ 2>/dev/null || true
+      chmod 700 /root/.ssh; chmod 600 /root/.ssh/* 2>/dev/null || true
+      export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new"
+      exec bash /repo-git-reset.sh "$@"'
+
 # Seed a fresh volume from a local host path (one-time copy through virtiofs).
 seed_from_path() {
   local vol="$1" src="$2"
@@ -165,7 +199,7 @@ seed_from_path() {
   docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" \
     -v "$vol":/dst \
-    "$seed_image" -c 'cp -a /src/. /dst/ && chown -R "$1" /dst' _ "${host_uid}:${host_gid}"
+    "$seed_image" -c "$_seed_path_prog" _ "${host_uid}:${host_gid}"
 }
 
 # Refresh a volume from its local host path source.
@@ -179,18 +213,10 @@ sync_from_path() {
   fi
   local -a hb=(); docker_bind hb "$real" /src ro "The source path" || return 1
   printf 'Syncing volume "%s" from host path %s ...\n' "$vol" "$real"
-  # Prefer rsync (mirror with deletes) if available in the image; fall back to cp.
   docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" \
     -v "$vol":/dst \
-    "$seed_image" -c '
-      if command -v rsync >/dev/null 2>&1; then
-        rsync -a --delete /src/ /dst/
-      else
-        echo "NOTE: rsync not in image; using cp -a (updates/adds only, no deletions)." >&2
-        cp -a /src/. /dst/
-      fi
-      chown -R "$1" /dst' _ "${host_uid}:${host_gid}"
+    "$seed_image" -c "$_sync_path_prog" _ "${host_uid}:${host_gid}"
 }
 
 # Clone a git URL into a fresh volume, authenticating with the host ~/.ssh.
@@ -204,14 +230,7 @@ seed_from_git() {
   docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" \
     -v "$vol":/dst \
-    "$seed_image" -c '
-      set -e
-      # Copy host known_hosts/keys to a writable location so accept-new can record.
-      mkdir -p /root/.ssh && cp -a /root/.ssh-host/. /root/.ssh/ 2>/dev/null || true
-      chmod 700 /root/.ssh; chmod 600 /root/.ssh/* 2>/dev/null || true
-      export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new"
-      git clone "$1" /dst
-      chown -R "$2" /dst' _ "$url" "${host_uid}:${host_gid}"
+    "$seed_image" -c "$_seed_git_prog" _ "$url" "${host_uid}:${host_gid}"
 }
 
 # seed_new_volume <name> <type> <source>: make the repo's base volume and copy
@@ -317,11 +336,7 @@ git_helper_run() {   # $1 = volume  $2... = repo-git-reset.sh arguments
     -e AI_REPO_URL="$url" \
     "${hb[@]}" \
     -v "$vol":/dst \
-    "$seed_image" -c '
-      mkdir -p /root/.ssh && cp -a /root/.ssh-host/. /root/.ssh/ 2>/dev/null || true
-      chmod 700 /root/.ssh; chmod 600 /root/.ssh/* 2>/dev/null || true
-      export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new"
-      exec bash /repo-git-reset.sh "$@"' _ "$@" || rc=$?
+    "$seed_image" -c "$_git_helper_prog" _ "$@" || rc=$?
   if (( rc == 137 )); then
     printf "ERROR: the git helper was killed (exit 137), most likely for exceeding its %s memory limit;\n" "$mem" >&2
     printf "       raise REPO_HELPER_MEMORY (e.g. REPO_HELPER_MEMORY=8g) for a very large repository.\n" >&2
