@@ -330,4 +330,72 @@ run_init "$HH" "$G/hostdir" ""
 ! grep -qE '^  [0-9]+\) host' "$G/hostdir.out" && pass "picker: a leftover host directory is not listed" \
   || fail "picker: a leftover host directory is listed ($(grep -E '^  [0-9]+\)' "$G/hostdir.out" | tr '\n' ' '))"
 
+
+# PRJ-19: `~user` was expanded through getent alone, which macOS does not ship,
+# so there `~user/x` stayed as typed. Run here with every command of PATH but
+# getent, as a Mac has it. The expected home is bash's own `~root`, never the
+# test's HOME: `~name` is the passwd entry's directory.
+NG="$TMP/no-getent-bin"; mkdir -p "$NG"
+IFS=: read -r -a ng_dirs <<<"$PATH"
+for d in "${ng_dirs[@]}"; do
+  [[ -d "$d" ]] || continue
+  for f in "$d"/*; do
+    n="${f##*/}"
+    [[ "$n" == getent || -e "$NG/$n" || ! -x "$f" || -d "$f" ]] && continue
+    ln -s "$f" "$NG/$n"
+  done
+done
+if PATH="$NG" command -v getent >/dev/null 2>&1; then
+  printf 'SCAFFOLD-FAILED: getent is still on the stripped PATH\n'; exit 1
+fi
+root_home=~root
+# shellcheck disable=SC2088  # the tildes are the answers typed, not expanded here
+PATH="$NG" run_init "$HG" "$G/tilde" "" '~root/data ~no-such-user-g2/x'
+tl="$G/tilde/.ai-containers/sandbox.local.env"
+grep -qxF "  $root_home/data" "$tl" \
+  && pass "~user: ~root/data is root's home with no getent on PATH (as on macOS)" \
+  || fail "~user: ~root/data was not expanded with no getent on PATH ($(grep -A3 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+grep -qxF '  ~no-such-user-g2/x' "$tl" \
+  && pass "~user: a user that does not exist is left as typed" \
+  || fail "~user: ~no-such-user-g2/x was changed ($(grep -A3 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+
+
+# PRJ-20: two re-inits in one second wrote one timestamped backup name, the
+# second replacing the first. The second is pinned with a `date` that answers it.
+DS="$TMP/date-shim"; mkdir -p "$DS"; real_date="$(command -v date)"
+printf '#!/bin/sh\nfor a; do [ "$a" = "+%%Y%%m%%dT%%H%%M%%SZ" ] && { echo 20991231T235959Z; exit 0; }; done\nexec "%s" "$@"\n' \
+  "$real_date" > "$DS/date"; chmod +x "$DS/date"
+ts=20991231T235959Z
+B20="$TMP/proj/bk20"; mkdir -p "$B20"; git -C "$B20" init -q
+reinit20() { printf '%s\n\n\n\n\n\n\n\n\n\n\n' "$B20" | PATH="$DS:$PATH" bash "$SCRIPTS/project-init.sh" >"$TMP/bk20.out" 2>&1; }
+reinit20
+for m in A B C; do
+  printf 'MARK=%s\n' "$m" >> "$B20/.ai-containers/sandbox.local.env"
+  printf 'MARK_%s=1\n' "$m" >> "$B20/.ai-containers/sandbox.env"
+  reinit20 || fail "PRJ-20: re-init $m failed ($(tail -3 "$TMP/bk20.out" | tr '\n' ' '))"
+done
+d20="$B20/.ai-containers"
+[[ "$(grep -h '^MARK=' "$d20/sandbox.local.env.pre-init")" == MARK=A \
+   && "$(grep -h '^MARK=' "$d20/sandbox.local.env.pre-init.$ts")" == MARK=B \
+   && "$(grep -h '^MARK=' "$d20/sandbox.local.env.pre-init.$ts.2")" == MARK=C ]] \
+  && pass "PRJ-20: three re-inits in one second keep three sandbox.local.env backups" \
+  || fail "PRJ-20: sandbox.local.env backups in one second ($(cd "$d20" && grep -H '^MARK=' sandbox.local.env.pre-init* | tr '\n' ' '))"
+! grep -q MARK_B "$d20/sandbox.env.pre-init" && grep -q MARK_B "$d20/sandbox.env.pre-init.$ts" \
+   && ! grep -q MARK_C "$d20/sandbox.env.pre-init.$ts" && grep -q MARK_C "$d20/sandbox.env.pre-init.$ts.2" \
+  && pass "PRJ-20: … and three sandbox.env backups" \
+  || fail "PRJ-20: sandbox.env backups in one second ($(cd "$d20" && printf '%s ' *pre-init*))"
+# Every name taken: refused before anything is written, not half way through.
+for f in sandbox.env sandbox.local.env; do
+  for (( n = 3; n <= 99; n++ )); do : > "$d20/$f.pre-init.$ts.$n"; done
+  printf '# PRJ-20 marker\n' >> "$d20/sandbox.sh"
+  before="$(cd "$d20" && cksum sandbox.env sandbox.local.env sandbox.conf sandbox.sh runme.sh)"
+  printf '%s\n\n\n\n\n\n\n\n\n\n\n' "$B20" | PATH="$DS:$PATH" bash "$SCRIPTS/project-init.sh" >"$TMP/bk20.out" 2>&1; rc=$?
+  after="$(cd "$d20" && cksum sandbox.env sandbox.local.env sandbox.conf sandbox.sh runme.sh)"
+  [[ $rc -ne 0 ]] && grep -qF "no free backup name for $d20/$f" "$TMP/bk20.out" && [[ "$before" == "$after" ]] \
+    && pass "PRJ-20: with every $f backup name taken, re-init refuses and writes nothing" \
+    || fail "PRJ-20: every $f backup name taken (rc=$rc, changed=$([[ "$before" == "$after" ]] && echo no || echo yes)): $(tail -3 "$TMP/bk20.out" | tr '\n' ' ')"
+  rm -f "$d20/$f.pre-init.$ts".?? "$d20/$f.pre-init.$ts".?
+  sed -i.bak '/^# PRJ-20 marker$/d' "$d20/sandbox.sh" && rm -f "$d20/sandbox.sh.bak"
+done
+
 [[ "$fails" -eq 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

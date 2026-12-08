@@ -258,6 +258,41 @@ done
    && "$(cat "$d2"/sandbox.local.env.pre-migrate.*)" == X=second ]] \
   && pass "an existing .pre-migrate is kept; the new backup is timestamped beside it" \
   || fail "an existing .pre-migrate is kept; the new backup is timestamped beside it: $(ls -A "$d2") $o2"
+# PRJ-20: a second migration in the same second renamed its backups over the
+# timestamped ones. With `date` pinned to one second, a third migration keeps
+# both earlier generations and backs up as .<second>.2; with every name taken it
+# refuses before its first write.
+DS="$TMP/date-shim"; mkdir -p "$DS"; real_date="$(command -v date)"
+printf '#!/bin/sh\nfor a; do [ "$a" = "+%%Y%%m%%dT%%H%%M%%SZ" ] && { echo 20991231T235959Z; exit 0; }; done\nexec "%s" "$@"\n' \
+  "$real_date" > "$DS/date"; chmod +x "$DS/date"
+ts=20991231T235959Z
+f20="$(mkproj f20 < "$d1/runme.sh.pre-migrate")"; d20="$f20/.ai-containers"
+printf 'IMAGE_NAME=third\n' > "$d20/sandbox.env"; printf 'X=third\n' > "$d20/sandbox.local.env"
+for f in sandbox.env runme.sh sandbox.local.env; do
+  printf 'FIRST\n' > "$d20/$f.pre-migrate"; printf 'SECOND\n' > "$d20/$f.pre-migrate.$ts"
+done
+o20="$(PATH="$DS:$PATH" mig "$f20")"
+ok=1
+for f in sandbox.env runme.sh sandbox.local.env; do
+  [[ "$(cat "$d20/$f.pre-migrate")" == FIRST && "$(cat "$d20/$f.pre-migrate.$ts")" == SECOND \
+     && -f "$d20/$f.pre-migrate.$ts.2" ]] || ok=0
+done
+[[ $ok -eq 1 && "$(cat "$d20/sandbox.env.pre-migrate.$ts.2")" == IMAGE_NAME=third \
+   && "$(cat "$d20/sandbox.local.env.pre-migrate.$ts.2")" == X=third ]] \
+  && pass "PRJ-20: a migration in the same second keeps both earlier backups and adds .<second>.2" \
+  || fail "PRJ-20: a migration in the same second: $(ls -A "$d20" | tr '\n' ' ') $o20"
+for f in sandbox.env runme.sh sandbox.local.env; do
+  f21="$(mkproj "f21-$f" < "$d1/runme.sh.pre-migrate")"; d21="$f21/.ai-containers"
+  printf 'IMAGE_NAME=x\n' > "$d21/sandbox.env"; printf 'X=x\n' > "$d21/sandbox.local.env"
+  : > "$d21/$f.pre-migrate"; : > "$d21/$f.pre-migrate.$ts"
+  for (( n = 2; n <= 99; n++ )); do : > "$d21/$f.pre-migrate.$ts.$n"; done
+  before="$(cd "$d21" && ls -A | LC_ALL=C sort | tr '\n' ' '; cksum runme.sh sandbox.env sandbox.local.env)"
+  o21="$(PATH="$DS:$PATH" mig "$f21")"; rc=$?
+  after="$(cd "$d21" && ls -A | LC_ALL=C sort | tr '\n' ' '; cksum runme.sh sandbox.env sandbox.local.env)"
+  [[ $rc -ne 0 && "$o21" == *"no free backup name for $d21/$f"* && "$before" == "$after" ]] \
+    && pass "PRJ-20: with every $f backup name taken, the migration refuses and writes nothing" \
+    || fail "PRJ-20: every $f backup name taken (rc=$rc, changed=$([[ "$before" == "$after" ]] && echo no || echo yes)): $o21"
+done
 # No IMAGE_NAME in the old launcher: sandbox.env's is kept.
 f3="$(mkproj f3 <<'OLD'
 export AI_CONTAINER_GROUP=bad/name
@@ -322,13 +357,21 @@ sout="$(mig "$s_link" "$s_none" "$s_big" "$proj")"
 rm -f "$s_big/.ai-containers/runme.sh"
 
 # ── Failures stop that project and say so ─────────────────────────────────────
-# fails_with WHAT OUTPUT PATTERN — OUTPUT holds PATTERN and the per-project
-# "ERROR processing" line, which only a non-zero process_project prints.
+# fails_with WHAT OUTPUT PATTERN — OUTPUT holds PATTERN, the per-project
+# "ERROR processing" line, which only a non-zero process_project prints, and
+# the count of failed projects (PRJ-23).
 fails_with() {
-  [[ "$2" == *"$3"* && "$2" == *"ERROR processing"* ]] && pass "$1" || fail "$1: $2"
+  [[ "$2" == *"$3"* && "$2" == *"ERROR processing"* && "$2" == *"Failed: 1"* ]] && pass "$1" || fail "$1: $2"
 }
 e_link="$TMP/e_link"; mkdir -p "$e_link" "$TMP/e_link_target"; ln -s "$TMP/e_link_target" "$e_link/.ai-containers"
 fails_with "a .ai-containers that is a link is an error" "$(mig "$e_link")" "is a link; refusing"
+# PRJ-23: a project that could not be migrated was counted nowhere, and the run
+# exited 0. Beside one that migrates: both counted, and the run exits 1.
+e_ok="$(mkproj e_ok < "$fat")"
+eout="$(mig "$e_link" "$e_ok")"; rc=$?
+[[ $rc -eq 1 && "$eout" == *"Migrated: 1  Skipped: 0  Failed: 1"* ]] \
+  && pass "PRJ-23: a project that fails is counted, and the run exits 1" \
+  || fail "PRJ-23: a project that fails is counted, and the run exits 1 (rc=$rc): $eout"
 # Fakes on PATH: an mktemp that fails, an mv that fails onto one named file.
 FAKE="$TMP/fakebin"; mkdir -p "$FAKE"
 real_mv="$(command -v mv)"; real_mktemp="$(command -v mktemp)"

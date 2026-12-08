@@ -1215,3 +1215,58 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** labels are fixed when a volume is made, so `sync` never adds one. Of an unregistered repo, the usual reason to run `reindex`, `sync` says it is not registered; of a registered git repo it refuses, the helper having no source URL to fetch from; of a registered path repo it copies the files and leaves the labels as they were, so the next `reindex` skips the volume again.
 - **Expected:** the skip names what the volume lacks and the step that indexes it.
 - **Tests:** `tests/test-repo-destructive.sh`: `reindex` over a volume with no source label, one with no type label and one with no labels names the label each lacks and the `rm`-then-`add` that re-creates it, advises no `sync`, and indexes none of them; red on the old code. A registered repo's volume with no source label is told its entry is kept, which it is; an unlabelled `old--x` is re-added under a new name, and `My_Repo` removed with `docker volume rm`, its registry line by hand. Found by the Opus review of GAP-2's `repo.sh` tests.
+
+### PRJ-19: `project-init.sh` leaves a path typed as `~user/…` unexpanded on macOS, which has no `getent`
+- **Status: FIXED** (2026-12-08, Linux agent). `expand_path()` asks bash's own tilde expansion, an `eval` of `~` and the name, only for a name of `[A-Za-z0-9._@-]` that starts with a letter or `_` (bash can do nothing with one but expand it; `~+`, `~-` and `~1` name directories, not users). A name with no such user, or any other, stays as typed, as before.
+- **Severity:** LOW (only a path typed with another user's `~name` at the project-path or extra-mounts prompt; `~/…` never used `getent`)
+- **Confidence:** CONFIRMED (in `tests/test-project-init.sh`, with `getent` taken off `PATH` as on a Mac: an extra mount answered as `~root/data` was written to `sandbox.local.env` as typed)
+- **Location:** `project-init.sh`: `expand_path()` (`userhome="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)"`)
+- **Introduced:** 2026-04-01 (`53cc6f7`)
+- **What happens:** `getent` is glibc's and macOS has none, so the lookup failed in silence and the path was written with its `~root` still in it.
+- **Expected:** `~name/…` is that user's home directory wherever bash can find it.
+- **Tests:** `tests/test-project-init.sh`: with every command on `PATH` but `getent`, the wizard writes `~root/data` as root's home followed by `/data`, and `~no-such-user-g2/x` as typed; red on the old code.
+- **Found by:** measuring GAP-2's small deferred targets (`project-init.sh`).
+
+### PRJ-20: two re-inits, or two migrations, in one second keep only the later one's backup
+- **Status: FIXED** (2026-12-08, Linux agent). `proj_backup_name()` (`project-files.sh`) gives the first of `<file>.pre-init`, `<file>.pre-init.<UTC second>` and `.<second>.2` to `.99` that nothing is at, a link or a directory included, and fails past `.99`. `project-init.sh` and `migrate-runme.sh` choose every backup name they need before their first write, and when one has none free they stop with `ERROR: no free backup name for …`, having written nothing.
+- **Severity:** LOW (a script that re-initialises or migrates one project three times within a second; the backup lost is the only copy of a hand-edited `sandbox.local.env` or `sandbox.env`)
+- **Confidence:** CONFIRMED (in `tests/test-project-init.sh`, with `date` pinned to one second: after three re-inits the second's `sandbox.local.env.pre-init.<second>` held the third's contents; in `tests/test-migrate-runme.sh` the same for `.pre-migrate`)
+- **Location:** `project-init.sh`'s two backups (`[[ -e "$backup" || -L "$backup" ]] && backup="${dest}/sandbox.env.pre-init.$(date -u +%Y%m%dT%H%M%SZ)"`, and its twin for `sandbox.local.env`); `migrate-runme.sh`: `process_project()` (`[[ -e "$bk" || -L "$bk" ]] && bk="${bk}.$(date -u +%Y%m%dT%H%M%SZ)"`, three times)
+- **Introduced:** 2026-08-07 (`55949b0`), with the timestamped names
+- **What happens:** the name was checked only for its plain form. Once that was taken, every later run in the same second chose the same timestamped name, and `_proj_write` renamed its backup over the one there.
+- **Expected:** a backup never replaces an earlier one.
+- **Tests:** `tests/test-project-files.sh`: `proj_backup_name` passes over a file, a dangling link and a directory, reaches `.99`, and fails past it with its variable untouched. `tests/test-project-init.sh` and `tests/test-migrate-runme.sh`: with `date` pinned, three runs keep three generations of each backup, and with every name to `.99` taken the run fails naming the file and leaves every file it would write as it was. All red on the old code, the unit checks for want of the function.
+- **Found by:** measuring GAP-2's small deferred targets (`project-init.sh`).
+
+### PRJ-21: `multiline-env.sh` with no writable temporary directory calls each project's engine copy too old, skips it, and exits 0
+- **Status: FIXED** (2026-12-08, Linux agent). The run makes one private directory before any project, and stops with `ERROR: cannot make a temporary directory; nothing was converted.` and status 1 when it cannot. A probe file that cannot be written there is that project's `ERROR`, counted in `Failed:`, not a SKIP.
+- **Severity:** LOW (a full or unwritable `TMPDIR`; nothing is changed, but the run says to run `sync-to-projects.sh` first, which cannot help, and reports success)
+- **Confidence:** CONFIRMED (in `tests/test-multiline-env.sh`, on the old code: with `TMPDIR` naming no directory the project was skipped with `this copy of sandbox-common.sh cannot read a multi-line value yet — run sync-to-projects.sh first`, `Failed: 0`, status 0)
+- **Location:** `multiline-env.sh`: `reads_multiline()` (`probe="$(mktemp)" || return 1`)
+- **Introduced:** 2026-10-28 (`b4ac987`), with the script
+- **What happens:** `reads_multiline` returned 1 both when the copy could not read a multi-line value and when it could not make or fill its probe file, and its caller took every 1 for the first.
+- **Expected:** a temporary file that cannot be made is an error the run reports, with a non-zero status.
+- **Tests:** `tests/test-multiline-env.sh`: with `TMPDIR` naming no directory the run exits 1 with the `ERROR`, no SKIP, and the project unchanged; with file writes refused (`ulimit -f 0`) the project is an `ERROR`, `Failed: 1`, status 1. Both red on the old code.
+- **Found by:** measuring GAP-2's small deferred targets (`multiline-env.sh`).
+
+### PRJ-22: `sync-to-projects.sh` with no writable temporary directory ends the run at the first project that has a `sandbox.conf`
+- **Status: FIXED** (2026-12-08, Linux agent). The run makes one private directory before any project and exports it as `TMPDIR`, so every temporary file of the run is made there, the hooks' included; when it cannot, it stops with `ERROR: cannot make a temporary directory; no project was synced.` and status 1, before any `Syncing →` line. `sync_sandbox_conf()` reports a directory it cannot make as that project's `ERROR`, counted, and returns 0, so the projects after it are still synced.
+- **Severity:** LOW (a full or unwritable `TMPDIR`; the run did end non-zero, but with one project's shared files written and its `sandbox.conf` not reconciled, and every project after it not synced)
+- **Confidence:** CONFIRMED (2026-12-08, with two registered projects and `TMPDIR` naming no directory: `ERROR: mktemp -d failed`, status 1, the second project never synced; in `tests/test-sync-run.sh` and `tests/test-sync-project.sh` on the old code)
+- **Location:** `sync-to-projects.sh`: `sync_sandbox_conf()` (`tmpd="$(mktemp -d)" || { printf 'ERROR: mktemp -d failed\n' >&2; return 1; }`)
+- **Introduced:** 2026-11-02 (`1c960c6`)
+- **What happens:** the script runs under `set -e`, and that `return 1` reached it, so the run ended in the middle of a project.
+- **Expected:** what the whole run needs is checked before it starts, and what one project needs is that project's error, counted, the rest synced.
+- **Tests:** `tests/test-sync-run.sh` (new, whole runs): with `TMPDIR` naming no directory the run exits 1 with the `ERROR` before any project, both projects untouched; with one, both are synced and nothing is left in `TMPDIR`. `tests/test-sync-project.sh`: `sync_sandbox_conf` with no temporary directory says so, counts one error, returns 0 and leaves `sandbox.conf` as it was. The first and the last are red on the old code.
+- **Found by:** measuring GAP-2's small deferred targets (`sync-to-projects.sh`).
+
+### PRJ-23: `migrate-runme.sh` exits 0 when a project could not be migrated
+- **Status: FIXED** (2026-12-08, Linux agent). A project that fails is counted: the summary reads `Migrated: <n>  Skipped: <n>  Failed: <n>`, and the run exits 1 when any failed.
+- **Severity:** LOW (the `ERROR` lines were printed; a script that migrates every registered project and checks the status was told all went well)
+- **Confidence:** CONFIRMED (in `tests/test-migrate-runme.sh`, on the old code: a `.ai-containers` that is a link, beside a project that migrates, gave `Migrated: 1  Skipped: 0` and status 0)
+- **Location:** `migrate-runme.sh` (`process_project "$p" || printf '  ERROR processing %s — see message above.\n' "$p" >&2`)
+- **Introduced:** 2026-08-06 (`0b9d6d7`), with the script
+- **What happens:** the loop printed the error and went on, and nothing after it asked whether any project had failed. `multiline-env.sh`, its sibling, counts failures and exits non-zero.
+- **Expected:** a run that left a project unmigrated says how many and exits non-zero.
+- **Tests:** `tests/test-migrate-runme.sh`: every failure case also requires `Failed: 1`, and a failing project beside one that migrates gives `Migrated: 1  Skipped: 0  Failed: 1` and status 1; red on the old code.
+- **Found by:** writing PRJ-20's tests (its refusal printed an `ERROR` and the run exited 0).

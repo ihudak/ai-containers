@@ -199,17 +199,22 @@ prompt_with_default() {
 # read -r takes input literally, so bash never expands these on its own.
 # Deliberately does NOT eval the input (no command substitution) — this only
 # ever substitutes an existing shell variable's value, so a stray "$(...)" in
-# a pasted path can't execute anything.
+# a pasted path can't execute anything. The one eval below is of `~` and a user
+# name made only of [A-Za-z0-9._@-] (`user@domain` is sssd's), which bash can do
+# nothing with but tilde-expand: getent, used before, is not on macOS, where
+# `~user` was left as typed (PRJ-19). It starts with a letter or `_`, because
+# `~+`, `~-` and `~1` name directories, not users. A name with no such user, or
+# any other, stays as typed.
 expand_path() {
   local p="$1"
 
   # shellcheck disable=SC2088  # intentional: matching a literal leading ~ in the unexpanded input, not expanding it
   if [[ "$p" == "~" || "$p" == "~/"* ]]; then
     p="${HOME}${p:1}"
-  elif [[ "$p" =~ ^~([^/]+)(.*)$ ]]; then
+  elif [[ "$p" =~ ^~([A-Za-z_][A-Za-z0-9._@-]*)(/.*)?$ ]]; then
     local user="${BASH_REMATCH[1]}" rest="${BASH_REMATCH[2]}" userhome
-    userhome="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)"
-    [[ -n "$userhome" ]] && p="${userhome}${rest}"
+    eval "userhome=~$user"
+    [[ "$userhome" != "~"* ]] && p="${userhome}${rest}"
   fi
 
   local result="" rest="$p" var
@@ -419,6 +424,19 @@ proj_dest_ok "$dest" || exit 1
 printf '\nInitialising %s → %s\n' "$project_name" "$dest"
 mkdir -p "$dest"
 proj_dest_ok "$dest" && proj_dest_pin "$dest" || { printf 'ERROR: cannot hold %s open\n' "$dest" >&2; exit 1; }
+# The backups of a re-init are named before anything is written, so a refusal
+# leaves the project as it was (PRJ-20). Named for anything at the name; only a
+# regular file is backed up below.
+env_backup="" local_backup=""
+for f in sandbox.env sandbox.local.env; do
+  [[ -e "${dest}/${f}" || -L "${dest}/${f}" ]] || continue
+  if [[ "$f" == sandbox.env ]]; then v=env_backup; else v=local_backup; fi
+  proj_backup_name "$v" "${dest}/${f}.pre-init" || {
+    printf 'ERROR: no free backup name for %s/%s (%s.pre-init.<time>.99 is taken); remove old backups and re-run.\n' \
+      "$dest" "$f" "$f" >&2
+    exit 1
+  }
+done
 
 # <dir> into the copy, not <dir>/ into <dir>/: a link there is replaced, not followed.
 rsync -a --exclude='custom.txt' "${script_dir}/allowlist-domains.d"       "${dest}"
@@ -493,8 +511,7 @@ elif [[ -e "${dest}/sandbox.env" ]] && ! _proj_read "${dest}/sandbox.env" "$init
   exit 1
 elif [[ -e "${dest}/sandbox.env" ]]; then
   env_perms="$_proj_perms"
-  backup="${dest}/sandbox.env.pre-init"
-  [[ -e "$backup" || -L "$backup" ]] && backup="${dest}/sandbox.env.pre-init.$(date -u +%Y%m%dT%H%M%SZ)"
+  backup="${env_backup:?}"
   _proj_write "$init_tmp/sandbox.env" "$backup" "$env_perms" \
     || { printf 'ERROR: could not back up sandbox.env to %s\n' "$backup" >&2; exit 1; }
   printf '  Backed up existing sandbox.env → %s\n' "$(basename "$backup")"
@@ -571,8 +588,8 @@ printf '  Wrote sandbox.env (portable config).\n'
 # NEVER clobber an existing backup. A fixed backup filename plus a plain `cp`
 # means the SECOND re-init overwrites the first backup, and the original
 # hand-edited EXTRA_MOUNTS/REPOS from before the first re-init is gone with no
-# warning printed either time. Fall back to a timestamped name, which is both
-# non-destructive and self-documenting about when it was taken.
+# warning printed either time. The name, chosen before the first write, falls
+# back to a timestamped one, and to .2 … .99 after it within one second (PRJ-20).
 # Through project-files.sh: a cp of a sandbox.local.env linked to a file of
 # yours put that file in a backup the agent can read (PRJ-11). Its mode is kept
 # for the backup and the new file, since it may hold a token.
@@ -580,10 +597,7 @@ local_perms="$(_perms_new)"
 if [[ -L "${dest}/sandbox.local.env" || ( -e "${dest}/sandbox.local.env" && ! -f "${dest}/sandbox.local.env" ) ]]; then
   _proj_note_skip "${dest}/sandbox.local.env" "it is not backed up, and is replaced"
 elif [[ -e "${dest}/sandbox.local.env" ]]; then
-  backup="${dest}/sandbox.local.env.pre-init"
-  if [[ -e "$backup" || -L "$backup" ]]; then
-    backup="${dest}/sandbox.local.env.pre-init.$(date -u +%Y%m%dT%H%M%SZ)"
-  fi
+  backup="${local_backup:?}"
   if proj_backup "${dest}/sandbox.local.env" "$backup"; then
     local_perms="$_proj_perms"   # as read through the one open, not from the backup's name
     printf '  Backed up existing sandbox.local.env → %s\n' "$(basename "$backup")"

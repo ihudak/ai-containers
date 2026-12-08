@@ -207,7 +207,9 @@ sync_error() {
 sync_sandbox_conf() {
   local f="$1/sandbox.conf" tmpd perms
   [[ -e "$f" || -L "$f" ]] || return 0
-  tmpd="$(mktemp -d)" || { printf 'ERROR: mktemp -d failed\n' >&2; return 1; }
+  # That project's ERROR, not the end of the run: under set -e a return 1 here
+  # ended the sync at the first project with a sandbox.conf (PRJ-22).
+  tmpd="$(mktemp -d)" || { sync_error "cannot make a temporary directory; $f is not reconciled"; return 0; }
   if ! _proj_read "$f" "$tmpd/sandbox.conf" 4194304; then
     rm -rf "$tmpd"; _proj_note_skip "$f" "it is not reconciled"; return 0
   fi
@@ -523,6 +525,16 @@ if ! command -v rsync >/dev/null 2>&1; then
   exit 1
 fi
 host_checkout_preflight "$script_dir" || exit 1
+
+# One private directory for every temporary file of the run, made before any
+# project and exported as TMPDIR, so the hooks, the sourced helpers and version.sh
+# use it too. With no TMPDIR to be had, the run ended at the first project with a
+# sandbox.conf, the rest never synced and nothing said so (PRJ-22). Made here, past
+# the sourcing guard, so a test that sources this file gets neither it nor the trap.
+sync_tmp="$(mktemp -d)" || { printf 'ERROR: cannot make a temporary directory; no project was synced.\n' >&2; exit 1; }
+sync_tmp_owner="$BASHPID"
+trap '[[ "$BASHPID" == "$sync_tmp_owner" ]] && rm -rf "$sync_tmp"' EXIT
+export TMPDIR="$sync_tmp"
 
 if [[ $# -ge 1 ]]; then
   # Single project passed on the command line

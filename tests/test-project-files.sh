@@ -348,5 +348,30 @@ mkrepo "$TMP/ifc"; mkdir -p "$TMP/ifcc" && mkfifo "$TMP/ifcc/config"
 got="$( _ver_secs=1; _proj_index_tracks "$TMP/ifc/.git" "$TMP/ifcc"; printf '%s|%s' "$?" "$_proj_why" )"
 check "_proj_index_tracks reads no config that is a FIFO" '[[ "$got" != 2* ]]' "got '$got'"
 
+# PRJ-20: a backup named <file>.<UTC second> was renamed over one of that name,
+# so two re-inits or migrations in one second kept only the second's. The name
+# is now the first free one of BASE, BASE.<second>, BASE.<second>.2 … .99. The
+# second is pinned with a `date` that answers it, as two runs in one second see.
+DS="$TMP/date-shim"; mkdir -p "$DS"; real_date="$(command -v date)"
+printf '#!/bin/sh\nfor a; do [ "$a" = "+%%Y%%m%%dT%%H%%M%%SZ" ] && { echo 20991231T235959Z; exit 0; }; done\nexec "%s" "$@"\n' \
+  "$real_date" > "$DS/date"; chmod +x "$DS/date"
+ts=20991231T235959Z; B="$TMP/bk/f.pre-init"; mkdir -p "$TMP/bk"
+bn() { got="unset"; PATH="$DS:$PATH" proj_backup_name got "$B"; rc=$?; }
+bn
+check "proj_backup_name: BASE when nothing is there" '[[ $rc -eq 0 && "$got" == "$B" ]]' "rc=$rc got=$got"
+: > "$B"; bn
+check "proj_backup_name: BASE.<second> when BASE is taken" '[[ $rc -eq 0 && "$got" == "$B.$ts" ]]' "rc=$rc got=$got"
+: > "$B.$ts"; bn
+check "proj_backup_name: BASE.<second>.2 when that is taken too" '[[ $rc -eq 0 && "$got" == "$B.$ts.2" ]]' "rc=$rc got=$got"
+ln -s "$TMP/bk/nowhere" "$B.$ts.2"; bn
+check "proj_backup_name: a dangling link at a name takes it" '[[ $rc -eq 0 && "$got" == "$B.$ts.3" ]]' "rc=$rc got=$got"
+mkdir "$B.$ts.3"; bn
+check "proj_backup_name: a directory at a name takes it" '[[ $rc -eq 0 && "$got" == "$B.$ts.4" ]]' "rc=$rc got=$got"
+for (( n = 4; n <= 98; n++ )); do : > "$B.$ts.$n"; done; bn
+check "proj_backup_name: BASE.<second>.99 is the last name" '[[ $rc -eq 0 && "$got" == "$B.$ts.99" ]]' "rc=$rc got=$got"
+: > "$B.$ts.99"; bn
+check "proj_backup_name: status 1 when BASE.<second>.99 is taken, the variable unchanged" \
+  '[[ $rc -eq 1 && "$got" == unset ]]' "rc=$rc got=$got"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

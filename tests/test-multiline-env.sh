@@ -270,5 +270,24 @@ convert --projects-conf "$TMP/projects.conf" >/dev/null
 grep -qx '  /b' "$F8" && pass "with no paths, every project in --projects-conf is converted" \
   || fail "with no paths, every project in --projects-conf is converted"
 
+# PRJ-21: with no temporary directory to be had, the check of each project's
+# engine copy failed and was reported as an old copy ("run sync-to-projects.sh
+# first"), SKIPped, and the run exited 0. Now one directory is made before any
+# project, or the run stops there, converting nothing.
+P21="$(new_project p21)"; printf '%s' "$FIXTURE" > "$P21/.ai-containers/sandbox.local.env"
+before21="$(cksum < "$P21/.ai-containers/sandbox.local.env")"
+out21="$(TMPDIR="$TMP/no-such-dir" convert "$P21")"; rc21=$?
+[[ $rc21 -eq 1 && "$out21" == *"ERROR: cannot make a temporary directory"* && "$out21" != *SKIP* \
+   && "$(cksum < "$P21/.ai-containers/sandbox.local.env")" == "$before21" ]] \
+  && pass "PRJ-21: no temporary directory stops the run (exit 1) before any project, not a SKIP" \
+  || fail "PRJ-21: no temporary directory (rc=$rc21): $out21"
+# …and a probe that cannot be written is an error, not an old engine copy.
+out21b="$( (trap '' XFSZ; ulimit -f 0; convert "$P21") )"; rc21b=$?
+[[ $rc21b -eq 1 && "$out21b" == *"could not write a temporary file"* && "$out21b" == *"Failed: 1"* \
+   && "$out21b" != *"cannot read a multi-line value"* \
+   && "$(cksum < "$P21/.ai-containers/sandbox.local.env")" == "$before21" ]] \
+  && pass "PRJ-21: a probe that cannot be written is an ERROR, not an old engine copy" \
+  || fail "PRJ-21: a probe that cannot be written (rc=$rc21b): $out21b"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

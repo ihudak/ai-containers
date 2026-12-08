@@ -404,6 +404,23 @@ proj_dest_ok() {
   return 0
 }
 
+# proj_backup_name VAR BASE — set VAR to the first of BASE, BASE.<UTC second> and
+# BASE.<UTC second>.2 … .99 that nothing is at (no file, link or directory);
+# status 1, VAR untouched, past .99. A backup is renamed in by _proj_write, so a
+# taken name is never reused: with the second alone, two re-inits or migrations
+# in one second kept only the second's backup (PRJ-20). Callers choose every name
+# before their first write, so a refusal leaves nothing half done.
+proj_backup_name() {
+  local base="$2" ts n
+  if [[ ! -e "$base" && ! -L "$base" ]]; then printf -v "$1" '%s' "$base"; return 0; fi
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  if [[ ! -e "$base.$ts" && ! -L "$base.$ts" ]]; then printf -v "$1" '%s' "$base.$ts"; return 0; fi
+  for (( n = 2; n <= 99; n++ )); do
+    if [[ ! -e "$base.$ts.$n" && ! -L "$base.$ts.$n" ]]; then printf -v "$1" '%s' "$base.$ts.$n"; return 0; fi
+  done
+  return 1
+}
+
 # proj_backup FILE BACKUP — copy FILE to BACKUP (a fresh name) through
 # _proj_read and _proj_write, with FILE's mode: a .pre-init or .pre-migrate
 # backup made with cp copied whatever a link there pointed at into the project.

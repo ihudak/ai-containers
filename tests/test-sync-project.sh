@@ -731,6 +731,19 @@ cp "$TMP/se.bak" "$se"; rm -f "$TMP/se.bak"
 if [[ -f "$TMP/hl.bak" ]]; then cp "$TMP/hl.bak" "$hl"; else rm -f "$hl"; fi
 rm -f "$TMP/hl.bak"
 
+# PRJ-22: sync_sandbox_conf's own `mktemp -d` failing returned 1, which under the
+# sync's `set -e` ended the whole run at that project. Now it is that project's
+# ERROR, counted, and the run goes on: status 0, sandbox.conf untouched.
+u22="$TMP/u22"; mkdir -p "$u22"; cp "$REPO_DIR/sandbox.conf" "$u22/sandbox.conf"
+c22="$(cksum < "$u22/sandbox.conf")"
+r22="$( set +e; _sync_errors=0; TMPDIR="$TMP/no-such-dir" sync_sandbox_conf "$u22" 2>&1; printf '|rc=%s|errors=%s' "$?" "$_sync_errors" )"
+if [[ "$r22" == *"ERROR: cannot make a temporary directory; $u22/sandbox.conf is not reconciled"*"|rc=0|errors=1" \
+      && "$(cksum < "$u22/sandbox.conf")" == "$c22" ]]; then
+  pass "PRJ-22: sync_sandbox_conf with no temporary directory is a counted ERROR, status 0"
+else
+  fail "PRJ-22: sync_sandbox_conf with no temporary directory: $r22"
+fi
+
 snapshot_real_projects "$REAL_PROJECT_SNAPSHOTS/after.txt"
 if diff -q "$REAL_PROJECT_SNAPSHOTS/before.txt" "$REAL_PROJECT_SNAPSHOTS/after.txt" >/dev/null 2>&1; then
   pass "no real registered project directory was modified"

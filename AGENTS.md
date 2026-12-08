@@ -284,7 +284,7 @@ The per-project `.ai-containers/` is a synced working copy; its `sandbox.local.e
 ./migrate-runme.sh /path/to/project             # migrate
 ./migrate-runme.sh                              # every project in projects.conf
 ```
-Parses the old launcher's `export` lines into a portable `sandbox.env` plus a machine-local `sandbox.local.env`, then replaces it with the thin `runme.sh` that `project-init.sh` generates — the same `emit_launcher()` function, so the two cannot drift. Old files are copied to `*.pre-migrate` (timestamped if a backup already exists) and never deleted. `--dry-run` writes nothing. Non-interactive: it needs no stdin and prompts for nothing.
+Parses the old launcher's `export` lines into a portable `sandbox.env` plus a machine-local `sandbox.local.env`, then replaces it with the thin `runme.sh` that `project-init.sh` generates — the same `emit_launcher()` function, so the two cannot drift. Old files are copied to `*.pre-migrate` (timestamped if a backup already exists, then `.2` to `.99` within one second, past which the project is refused before anything is written: project-files.sh: `proj_backup_name()`, PRJ-20; `project-init.sh` names its `.pre-init` backups the same way) and never deleted. `--dry-run` writes nothing. A project that could not be migrated is counted in the summary's `Failed:`, and the run then exits 1 (PRJ-23). Non-interactive: it needs no stdin and prompts for nothing.
 
 **Report what is registered here** (`./project.sh report`, or `ai-containers-report.sh` directly; container group, network mode, resources, capture size, per project):
 ```bash

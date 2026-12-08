@@ -192,6 +192,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`project-init.sh` expands `~user/…` on macOS.** It looked the user up with
+  `getent`, which macOS does not have, so a path typed as `~name/…` was written
+  as typed. Bash's own tilde expansion does it now (bugs review PRJ-19).
+- **A re-init or a migration no longer replaces a backup made earlier in the
+  same second.** A third run in one second chose the second's timestamped
+  `.pre-init` or `.pre-migrate` name again and renamed its backup over it.
+  Names now go on to `.2` … `.99`, past which the run stops before writing
+  anything (bugs review PRJ-20).
+- **`multiline-env.sh` and `sync-to-projects.sh` make their temporary directory
+  before any project.** With none to be had, `multiline-env.sh` skipped every
+  project as one whose engine copy was too old and exited 0, and
+  `sync-to-projects.sh` ended at the first project with a `sandbox.conf`, that
+  project half synced and the rest not at all. Both now stop first, with an
+  `ERROR` and status 1 (bugs review PRJ-21, PRJ-22).
+- **`migrate-runme.sh` exits 1 when a project could not be migrated**, and
+  counts it in the summary's new `Failed:`; it printed the error and exited 0
+  (bugs review PRJ-23).
 - **Every test that reaches `build.sh` checks its sourced guard first.**
   With the guard broken, a test that sourced `build.sh` for its functions ran
   the build without end, and in one run reached the host's `docker` and wrote
