@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# What build.sh hands `docker build`: the --build-arg values
+# build_args_from_config makes from sandbox.conf, the flags build_image adds
+# (--no-cache, the token's --secret), and the entry point's refusal of a
+# checkout with CRLF files. Each was a line of build.sh whose mutants no test
+# killed (feature-gaps review GAP-2).
+#
+# The values are read by sourcing build.sh with a copy of the shipped
+# sandbox.conf, one key changed; the flags by running build.sh against a fake
+# `docker` that logs its arguments. Both in an engine copy, with HOME a temp
+# directory, since a build records the project under ~/.ai-containers.
+set -uo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENGINE_DIR="$REPO_DIR"
+[[ -f "$ENGINE_DIR/build.sh" ]] || ENGINE_DIR="$REPO_DIR/base"
+
+fails=0
+pass() { printf 'PASS: %s\n' "$1"; }
+fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
+
+TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+TMP_OWNER="$BASHPID"
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { find "$TMP" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$TMP"; }' EXIT
+export HOME="$TMP/home"; mkdir -p "$HOME"
+
+# The fake docker is on PATH before anything sources build.sh: answers "no such
+# image" to `image inspect`, and succeeds silently at everything else.
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/docker" <<'FAKE_DOCKER_EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DOCKER_LOG"
+[[ "$1 ${2:-}" == "image inspect" ]] && { printf '\n'; exit 1; }
+exit 0
+FAKE_DOCKER_EOF
+chmod +x "$TMP/bin/docker"
+export PATH="$TMP/bin:$PATH"
+export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
+# What would change a build's arguments, from the developer's shell: a
+# GITHUB_TOKEN exported as AGENTS.md recommends would add --secret to every
+# build below.
+unset GITHUB_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN NO_CACHE AI_CONTAINER_GROUP SANDBOX_CONF TOOLS_D_DIR IMAGE_NAME
+
+# The engine copy: its tracked files, without what a checkout may hold beside
+# them (a built one's allowlists, a project's env files).
+E="$TMP/eng"; mkdir -p "$E"
+( cd "$ENGINE_DIR" && git ls-files -z 2>/dev/null | xargs -0 -I{} cp --parents {} "$E/" ) 2>/dev/null \
+  || cp -R "$ENGINE_DIR"/. "$E/"
+rm -f "$E"/allowlist-*.txt "$E"/allowlist-*.d/custom.txt "$E/sandbox.env" "$E/sandbox.local.env" "$E/container.env"
+[[ -f "$E/build.sh" && -f "$E/sandbox.conf" && -f "$E/Dockerfile" ]] \
+  || { printf 'SCAFFOLD-FAILED: the engine copy has no build.sh, sandbox.conf or Dockerfile\n'; exit 1; }
+
+# ── build.sh's sourced guard, before anything sources it ──────────────────────
+# Sourced, build.sh must return before its entry point; if it went on, it would
+# run the build, whose provenance digest sources build.sh again, without end.
+# With a sandbox.conf that check_config refuses, a broken guard stops at once
+# instead, and this file stops: every source and run below would recurse.
+printf 'ruby=off\n' > "$TMP/refused.conf"
+guard_out="$(cd "$E" && SANDBOX_CONF="$TMP/refused.conf" bash -c 'source ./build.sh; echo SOURCED-OK' 2>&1)"
+guard_rc=$?
+if [[ "$guard_rc" -eq 0 && "$guard_out" == *SOURCED-OK* ]]; then
+  pass "sourcing build.sh runs none of its build"
+else
+  fail "sourcing build.sh ran its build (rc=$guard_rc): $guard_out"
+  printf 'Stopping: every later source or run of build.sh would run the build too, and recurse.\n'
+  printf '\n%d failure(s)\n' "$fails"
+  exit 1
+fi
+
+# ── build_args_from_config ────────────────────────────────────────────────────
+# ba <key=value>… — the --build-arg values made from the shipped sandbox.conf
+# with each key's line replaced, one per line, in BA_OUT.
+ba() {
+  local kv key
+  cp "$E/sandbox.conf" "$TMP/sandbox.conf"
+  for kv in "$@"; do
+    key="${kv%%=*}"
+    sed -i.bak "/^${key}=/d" "$TMP/sandbox.conf" && rm -f "$TMP/sandbox.conf.bak"
+    printf '%s\n' "$kv" >> "$TMP/sandbox.conf"
+  done
+  BA_OUT="$(cd "$E" && SANDBOX_CONF="$TMP/sandbox.conf" bash -c '
+    source ./build.sh
+    declare -a a=()
+    build_args_from_config a
+    for ((i = 0; i < ${#a[@]}; i++)); do
+      if [[ "${a[i]}" == --build-arg ]]; then printf "%s\n" "${a[i+1]}"; fi
+    done' 2>&1)"
+  BA_RC=$?
+}
+# last <NAME> — the value docker takes for NAME: the last one given.
+last() { grep "^$1=" <<<"$BA_OUT" | tail -n 1 | cut -d= -f2-; }
+count() { grep -c "^$1=" <<<"$BA_OUT"; }
+
+# Copilot authenticates through gh, so copilot=ON installs gh whatever
+# github-cli says; with copilot off, github-cli=OFF installs none.
+ba 'copilot=ON' 'github-cli=OFF'
+[[ "$BA_RC" == 0 && "$(last INSTALL_GITHUB_CLI)" == 1 ]] && pass "copilot=ON with github-cli=OFF installs gh" \
+  || fail "copilot=ON with github-cli=OFF: INSTALL_GITHUB_CLI=$(last INSTALL_GITHUB_CLI) (rc=$BA_RC)"
+ba 'copilot=OFF' 'github-cli=OFF'
+[[ "$BA_RC" == 0 && "$(last INSTALL_GITHUB_CLI)" == 0 ]] && pass "copilot=OFF with github-cli=OFF installs no gh" \
+  || fail "copilot=OFF with github-cli=OFF: INSTALL_GITHUB_CLI=$(last INSTALL_GITHUB_CLI) (rc=$BA_RC)"
+
+# angular-cli: ON is the newest (npm's `latest`), a version is passed as it is,
+# and OFF or nothing installs none (an empty ANGULAR_CLI_VERSION).
+for case in 'ON|latest' '19|19' 'OFF|' '|'; do
+  v="${case%%|*}" want="${case#*|}"
+  ba "angular-cli=$v"
+  [[ "$BA_RC" == 0 && "$(count ANGULAR_CLI_VERSION)" == 1 && "$(last ANGULAR_CLI_VERSION)" == "$want" ]] \
+    && pass "angular-cli=$v → ANGULAR_CLI_VERSION=$want" \
+    || fail "angular-cli=$v → $(grep '^ANGULAR_CLI_VERSION=' <<<"$BA_OUT" | tr '\n' ' ')(rc=$BA_RC; want ANGULAR_CLI_VERSION=$want once)"
+done
+
+# nvm-version: empty defers to the Dockerfile's ARG NVM_VERSION, so no
+# NVM_VERSION is passed at all (an empty one would replace that default with
+# nothing); a pin is passed.
+ba 'nvm-version='
+[[ "$BA_RC" == 0 && "$(count NVM_VERSION)" == 0 ]] && pass "an empty nvm-version passes no NVM_VERSION" \
+  || fail "an empty nvm-version passed $(grep '^NVM_VERSION=' <<<"$BA_OUT" | tr '\n' ' ')(rc=$BA_RC)"
+ba 'nvm-version=v0.40.5'
+[[ "$BA_RC" == 0 && "$(count NVM_VERSION)" == 1 && "$(last NVM_VERSION)" == v0.40.5 ]] \
+  && pass "nvm-version=v0.40.5 passes NVM_VERSION=v0.40.5" \
+  || fail "nvm-version=v0.40.5 passed $(grep '^NVM_VERSION=' <<<"$BA_OUT" | tr '\n' ' ')(rc=$BA_RC)"
+
+# ── build_image and the entry point, run ──────────────────────────────────────
+# build_run [VAR=value] -- [build.sh args…] — runs build.sh in the copy with
+# one variable set, a new tag so the retag guard has nothing to check. BR_RC
+# is its status, BUILD_LINE the `docker build` it ran (empty if none).
+build_run() {
+  local setvar=()
+  while [[ "$1" != -- ]]; do setvar+=("$1"); shift; done; shift
+  : > "$DOCKER_LOG"
+  ( cd "$E" && env ${setvar[@]+"${setvar[@]}"} bash ./build.sh "$@" ) >/dev/null 2>"$TMP/build.err"
+  BR_RC=$?
+  BUILD_LINE="$(grep '^build ' "$DOCKER_LOG" | tail -n 1)"
+}
+secret='--secret id=github_token,env=GITHUB_TOKEN'
+
+build_run -- other:tag
+[[ "$BR_RC" == 0 && -n "$BUILD_LINE" && "$BUILD_LINE" != *--no-cache* && "$BUILD_LINE" != *"$secret"* ]] \
+  && pass "a plain build passes neither --no-cache nor a --secret" \
+  || fail "a plain build (rc=$BR_RC: $BUILD_LINE; $(head -n 2 "$TMP/build.err" | tr '\n' ' '))"
+
+build_run -- --no-cache other:tag
+[[ "$BR_RC" == 0 && "$BUILD_LINE" == *--no-cache* ]] && pass "./build.sh --no-cache passes --no-cache to docker build" \
+  || fail "./build.sh --no-cache (rc=$BR_RC: $BUILD_LINE)"
+
+# The token goes to the build as a BuildKit secret, never as an argument: the
+# line holds the secret's id, not its value.
+build_run GITHUB_TOKEN=fake-token-1 -- other:tag
+[[ "$BR_RC" == 0 && "$BUILD_LINE" == *"$secret"* && "$BUILD_LINE" != *fake-token-1* ]] \
+  && pass "GITHUB_TOKEN reaches the build as the github_token secret" \
+  || fail "GITHUB_TOKEN and the build's secret (rc=$BR_RC: $BUILD_LINE)"
+build_run GITHUB_PERSONAL_ACCESS_TOKEN=fake-token-2 -- other:tag
+[[ "$BR_RC" == 0 && "$BUILD_LINE" == *"$secret"* && "$BUILD_LINE" != *fake-token-2* ]] \
+  && pass "GITHUB_PERSONAL_ACCESS_TOKEN alone reaches the build as the github_token secret" \
+  || fail "GITHUB_PERSONAL_ACCESS_TOKEN and the build's secret (rc=$BR_RC: $BUILD_LINE)"
+
+# Last, since it leaves the copy refused: a file with CRLF line endings, which
+# host_checkout_preflight finds, ends build.sh with an error before docker build.
+printf 'crlf.example\r\n' > "$E/allowlist-domains.d/custom.txt"
+build_run -- other:tag
+[[ "$BR_RC" != 0 && -z "$BUILD_LINE" ]] && grep -qF 'Windows (CRLF)' "$TMP/build.err" \
+  && pass "a checkout with a CRLF file is refused, with an error status, before docker build" \
+  || fail "a checkout with a CRLF file (rc=$BR_RC; docker build: ${BUILD_LINE:-none}; $(head -n 1 "$TMP/build.err"))"
+
+printf '\n%d failure(s)\n' "$fails"
+exit "$fails"

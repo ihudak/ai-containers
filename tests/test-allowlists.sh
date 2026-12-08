@@ -113,6 +113,13 @@ printf 'rvm-fragment.example\n' > "$REPO/allowlist-domains.d/rvm.txt"
 
 # custom.txt — included when present.
 printf 'custom-domain.example\n' > "$REPO/allowlist-domains.d/custom.txt"
+# …and never replaced by its template: custom.txt.example is copied only where
+# there is no custom.txt yet (the second generation below checks that half).
+printf 'template-domain.example\n' > "$REPO/allowlist-domains.d/custom.txt.example"
+
+# angular-cli.txt — gated on is_active angular-cli, which the fixture's
+# angular-cli=OFF is not (the second generation below pins it).
+printf 'angular-fragment.example\n' > "$REPO/allowlist-domains.d/angular-cli.txt"
 
 # Unconditionally-included fragments referenced by generate_allowlists
 # (include_fragment with no gate) — nvm.txt / pyenv.txt.
@@ -168,6 +175,26 @@ printf 'exttool-domain.example\n' > "$REPO/allowlist-domains.d/exttool-frag.txt"
 printf 'exttool-proxy.example\n' > "$REPO/allowlist-proxy-domains.d/exttool-frag.txt"
 echo 'exttool=ON' >> "$CONF"
 
+# ── build.sh's sourced guard, before anything sources it ───────────────────────
+# Everything below sources build.sh for its functions, and build.sh returns
+# before its entry point only when it is sourced. A guard that let a source go
+# on would run the whole build, whose provenance digest sources build.sh again,
+# without end (the comment above the guard in build.sh). Sourced here with a
+# sandbox.conf that check_config refuses, a broken guard stops at once instead,
+# and this file says so and stops: every source below would recurse to the
+# suite's clock (feature-gaps review GAP-2).
+printf 'ruby=off\n' > "$TMP/refused.conf"
+guard_out="$(cd "$REPO" && SANDBOX_CONF="$TMP/refused.conf" bash -c 'source ./build.sh; echo SOURCED-OK' 2>&1)"
+guard_rc=$?
+if [[ "$guard_rc" -eq 0 && "$guard_out" == *SOURCED-OK* ]]; then
+  pass "sourcing build.sh runs none of its build"
+else
+  fail "sourcing build.sh ran its build (rc=$guard_rc): $guard_out"
+  printf 'Stopping: every later source of build.sh would run the build too, and recurse.\n'
+  printf '\n%d failure(s)\n' "$fails"
+  exit 1
+fi
+
 # ── Generate ─────────────────────────────────────────────────────────────────────
 gen_out="$(cd "$REPO" && SANDBOX_CONF="$CONF" bash -c '
   set -euo pipefail
@@ -201,6 +228,14 @@ grep -qxF 'cidrs-custom.example' "$CIDRS" 2>/dev/null \
   && pass "cidrs: custom.txt is included when present" || fail "cidrs: custom.txt is included when present"
 grep -qxF 'proxy-custom.example' "$PROXY" 2>/dev/null \
   && pass "proxy-domains: custom.txt is included when present" || fail "proxy-domains: custom.txt is included when present"
+[[ "$(cat "$REPO/allowlist-domains.d/custom.txt")" == 'custom-domain.example' ]] \
+  && ! grep -qxF 'template-domain.example' "$DOMAINS" 2>/dev/null \
+  && pass "domains: an existing custom.txt is kept, not replaced by custom.txt.example" \
+  || fail "domains: custom.txt was replaced by its template ($(head -c 200 "$REPO/allowlist-domains.d/custom.txt"))"
+
+# ── angular-cli.txt follows is_active angular-cli ────────────────────────────────
+! grep -qxF 'angular-fragment.example' "$DOMAINS" 2>/dev/null \
+  && pass "domains: angular-cli.txt is excluded for angular-cli=OFF" || fail "domains: angular-cli.txt is excluded for angular-cli=OFF"
 
 # ── ENABLED component's fragment is included; DISABLED sibling is not ──────────
 grep -qxF 'enabled-component.example' "$DOMAINS" 2>/dev/null \
@@ -368,6 +403,30 @@ done < <(cat <(real_entries "$RB") <(real_entries "$RC"))
 grep -qxF 'cafe.github.com' < <(real_entries "$REPO_DIR/allowlist-domains.d/github-cli.txt") \
   && pass "the GitHub CLI fragment allows cafe.github.com" \
   || fail "the GitHub CLI fragment lacks cafe.github.com"
+
+# ── A second generation: a pinned angular-cli, and a family with only a template ──
+# angular-cli=19 is a pin, which is_active counts as on. The cidrs family loses
+# its custom.txt and gets a custom.txt.example: build.sh makes custom.txt from it,
+# says so, and includes it. The key's line is replaced, not appended to: the
+# first line of a key is the one read.
+sed -i.bak 's/^angular-cli=OFF$/angular-cli=19/' "$CONF" && rm -f "$CONF.bak"
+rm -f "$REPO/allowlist-cidrs.d/custom.txt"
+printf 'cidrs-template.example\n' > "$REPO/allowlist-cidrs.d/custom.txt.example"
+gen2_out="$(cd "$REPO" && SANDBOX_CONF="$CONF" bash -c '
+  set -euo pipefail
+  source ./sandbox-common.sh
+  source ./build.sh
+  generate_allowlists
+' 2>&1)"
+gen2_rc=$?
+[[ "$gen2_rc" -eq 0 ]] && grep -qxF 'angular-fragment.example' "$DOMAINS" 2>/dev/null \
+  && pass "domains: angular-cli.txt is included for a pinned angular-cli=19" \
+  || fail "domains: angular-cli.txt for angular-cli=19 (rc=$gen2_rc): $gen2_out"
+[[ "$(cat "$REPO/allowlist-cidrs.d/custom.txt" 2>/dev/null)" == 'cidrs-template.example' ]] \
+  && grep -qxF 'cidrs-template.example' "$CIDRS" 2>/dev/null \
+  && [[ "$gen2_out" == *"Created $REPO/allowlist-cidrs.d/custom.txt from template"* ]] \
+  && pass "cidrs: a missing custom.txt is made from custom.txt.example, said, and included" \
+  || fail "cidrs: custom.txt from its template (rc=$gen2_rc): $gen2_out"
 
 # ── Hermeticity: the real repo's allowlist-*.txt build output was never touched ──
 REAL_TXT_AFTER="$(real_txt_fingerprint)"

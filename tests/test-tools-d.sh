@@ -885,6 +885,12 @@ foo=1.2.3
 bar=ON
 EOF
 scaffold_file "append the tool keys to the fixture" "$CONF"
+# Two tools that are not on: baz=OFF and qux= (empty) name no version to install
+# (feature-gaps review GAP-2). Added here, after the "list names" check above.
+printf 'repo=acme/baz\n' > "$TOOLS_D_DIR/baz.conf"
+printf 'repo=acme/qux\n' > "$TOOLS_D_DIR/qux.conf"
+printf 'baz=OFF\nqux=\n' >> "$CONF"
+scaffold_file "write the baz/qux descriptors" "$TOOLS_D_DIR/baz.conf" "$TOOLS_D_DIR/qux.conf"
 scaffold_file "the foo/bar descriptors are still there" \
   "$TOOLS_D_DIR/foo.conf" "$TOOLS_D_DIR/bar.conf"
 # shellcheck source=/dev/null
@@ -895,6 +901,9 @@ set +e   # build.sh's `set -euo pipefail` leaks into this file via source; resto
 tv="$(tool_versions_arg)"
 [[ "$tv" == *"foo=1.2.3"* && "$tv" == *"bar=latest"* ]] \
   && pass "tool_versions_arg" || fail "tool_versions_arg ($tv)"
+[[ "$tv" != *"baz="* && "$tv" != *"qux="* ]] \
+  && pass "tool_versions_arg leaves out a tool set to OFF or left empty" \
+  || fail "tool_versions_arg named a tool that is not on ($tv)"
 
 frags="$(active_tool_fragments | tr '\n' ' ')"
 [[ "$frags" == *"acme"* ]] && pass "active_tool_fragments" || fail "active_tool_fragments ($frags)"
@@ -917,6 +926,26 @@ dedup_out="$(TOOLS_D_DIR="$_ddir" SANDBOX_CONF="$TMP/dedup.conf" bash -c '
 # foo is private + no token → preflight must warn on stderr, non-fatally.
 ( unset GITHUB_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN; preflight_private_tools ) 2>"$TMP/pf.err"
 grep -q "PRIVATE tool is enabled" "$TMP/pf.err" && pass "preflight warns" || fail "preflight warns"
+# …about the private tool by name, not about bar, which is public, and ends
+# with what to do (GAP-2).
+grep -qF -- '- foo (acme/foo) will be SKIPPED' "$TMP/pf.err" && ! grep -qF -- '- bar (' "$TMP/pf.err" \
+  && grep -qF 'Set GITHUB_TOKEN on the host and rebuild' "$TMP/pf.err" \
+  && pass "preflight names the private tool, not the public one, and says to set GITHUB_TOKEN" \
+  || fail "preflight's warning ($(tr '\n' ' ' < "$TMP/pf.err"))"
+# With a token there is nothing to warn about, and it returns 0: build_image
+# runs it under set -e, so a 1 would end the build before docker build.
+( unset GITHUB_PERSONAL_ACCESS_TOKEN; GITHUB_TOKEN=fake-token; preflight_private_tools ) 2>"$TMP/pf-tok.err"
+pf_rc=$?
+[[ "$pf_rc" == 0 && ! -s "$TMP/pf-tok.err" ]] && pass "preflight with a token says nothing and returns 0" \
+  || fail "preflight with a token (rc=$pf_rc: $(tr '\n' ' ' < "$TMP/pf-tok.err"))"
+# No private tool on (foo turned OFF, its line replaced: the first line of a
+# key is the one read), no token: nothing to say at all.
+sed -i.bak 's/^foo=1\.2\.3$/foo=OFF/' "$CONF" && rm -f "$CONF.bak"
+( unset GITHUB_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN; preflight_private_tools ) 2>"$TMP/pf-pub.err"
+pf_rc=$?
+[[ "$pf_rc" == 0 && ! -s "$TMP/pf-pub.err" ]] && pass "preflight with only public tools on says nothing" \
+  || fail "preflight with only public tools on (rc=$pf_rc: $(tr '\n' ' ' < "$TMP/pf-pub.err"))"
+sed -i.bak 's/^foo=OFF$/foo=1.2.3/' "$CONF" && rm -f "$CONF.bak"
 
 # --- sandbox.sh group-scoped tool config + AI_AGENTS_ENABLED ---------------------
 RTMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d (RTMP)\n'; exit 1; }
