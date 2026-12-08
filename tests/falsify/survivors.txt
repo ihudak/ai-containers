@@ -1565,3 +1565,32 @@ sandbox-common.sh:return-flip:427cd72a05f3f225ef092e8f6a779a2ca4681369
     macOS's libc does in a UTF-8 locale, so there the `*[[:space:]]` test just
     above refuses it first, the list is never reached, and the mutant
     survives; in the C locale it is killed there too (PLAT-13, 2026-12-05).
+
+GROUP: repo.sh — the seed containers' copy of ~/.ssh, whose status nothing reads
+repo.sh:logic-flip:1253d1519491298016adefb01ab648e0ba983396
+repo.sh:logic-flip:23762c5f39ebeaf22ce975ab25abba83b4106c73
+      mkdir -p /root/.ssh && cp -a /root/.ssh-host/. /root/.ssh/ 2>/dev/null || true
+      chmod 700 /root/.ssh; chmod 600 /root/.ssh/* 2>/dev/null || true
+                                  (_seed_git_prog and _git_helper_prog, each)
+  damaged:  the last `||` of either line, in either program, becomes `&&`:
+    the sites that survive. The first line's first `&&` made `||` is KILLED in
+    both programs by tests/test-repo-registry.sh, which then finds no key
+    copied.
+  EQUIVALENT: `|| true` only makes the list's status 0, and nothing reads it.
+    _git_helper_prog runs without errexit, and in _seed_git_prog, under
+    `set -e`, a command that fails before the last `&&` of a list does not end
+    the shell, so a failed copy or chmod goes on to the next line in both
+    forms: test-repo-registry.sh runs _seed_git_prog with no ~/.ssh to copy,
+    where `cp` and `chmod 600` fail, and the clone still runs.
+    Neither list is a program's last command, so its status is not the
+    program's either.
+
+GROUP: repo.sh — the entry point's shift, with no argument
+repo.sh:logic-flip:0a05fcb7179ca468fe1fdb96e2f60eab91eda673
+    shift || true                                  (the entry point)
+  damaged:  `||` becomes `&&`.
+  EQUIVALENT: with no argument `shift` fails, and under repo.sh's `set -euo
+    pipefail` a command that fails before the last `&&` of a list does not end
+    the script (`bash -c 'set -e; false && true; echo after'` prints after),
+    so a bare `./repo.sh` goes on to its usage either way; with an argument
+    `shift` succeeds and `true` runs. Nothing reads the list's status.
