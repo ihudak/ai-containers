@@ -368,7 +368,7 @@ cat > "$FG/getent" <<'FGEOF'
 case "$2" in
   'DOM\user') echo 'DOM\user:x:5000:5000::/home/dom-user:/bin/sh' ;;
   1abc) echo '1abc:x:5001:5001::/home/1abc:/bin/sh' ;;
-  1) echo 'daemon:x:1:1::/usr/sbin:/bin/sh' ;;
+  1|' 1'|' +1') echo 'daemon:x:1:1::/usr/sbin:/bin/sh' ;;   # glibc reads " 1" as uid 1 too
   -*) echo 'root:x:0:0::/root:/bin/sh' ;;   # an option: getent -s lists every user
   *) exit 2 ;;
 esac
@@ -383,6 +383,14 @@ grep -qxF '  /home/dom-user/x' "$tl" && grep -qxF '  /home/1abc/y' "$tl" \
 grep -qxF '  ~1/z' "$tl" \
   && pass "~user: ~1 is left as typed, not taken for uid 1" \
   || fail "~user: ~1/z was changed ($(grep -A4 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+# A name of blanks and digits is a uid to getent, as glibc's strtoul skips the
+# blanks: through expand_path itself, since the mount answers split on blanks.
+ep="$(sed -n '/^expand_path() {$/,/^}$/p' "$SCRIPTS/project-init.sh")"
+# shellcheck disable=SC2016,SC2088  # the body runs in the child; the tildes are input
+ep_got="$(PATH="$FG:$PATH" bash -c "$ep"'; expand_path "$1"; printf "|"; expand_path "$2"' _ '~ 1/x' '~ +1/y')"
+[[ "$ep_got" == '~ 1/x|~ +1/y' ]] \
+  && pass "~user: blanks before a uid's digits do not make it a user name" \
+  || fail "~user: ~ 1/x and ~ +1/y gave '$ep_got'"
 grep -qxF '  ~-sfiles/w' "$tl" && grep -qxF '  ~+x/v' "$tl" \
   && pass "~user: a name starting with - or + is left as typed, never handed to getent" \
   || fail "~user: ~-sfiles/w or ~+x/v was changed ($(grep -A6 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"

@@ -205,9 +205,10 @@ prompt_with_default() {
 # where `~user` was left as typed (PRJ-19). It starts with a letter or `_`. Any
 # other name (winbind's `DOM\user`, one starting with a digit) is looked up with
 # getent where there is one, as before, never evaluated; but not `~+`, `~-`, `~1`
-# or `~-2`, which bash takes for directories, and getent for uid 1, nor a name
-# starting with `-` or `+`, which getent takes for an option (`~-sfiles` listed
-# every user). A name with no such user stays as typed.
+# or `~-2`, which bash takes for directories, and getent for uid 1 (`~ 1` too:
+# glibc skips the blanks), nor a name starting with `-` or `+`, which getent
+# takes for an option (`~-sfiles` listed every user). A name with no such user
+# stays as typed.
 expand_path() {
   local p="$1"
 
@@ -219,7 +220,7 @@ expand_path() {
     if [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9._@-]*$ ]]; then
       eval "userhome=~$user"
       [[ "$userhome" == "~"* ]] && userhome=""
-    elif [[ "$user" != [-+]* && "$user" == *[!0-9]* ]] && command -v getent >/dev/null 2>&1; then
+    elif [[ "$user" != [-+]* && ! "$user" =~ ^[[:space:]]*[-+]?[0-9]*$ ]] && command -v getent >/dev/null 2>&1; then
       userhome="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" || userhome=""
     fi
     [[ -n "$userhome" ]] && p="${userhome}${rest}"
@@ -434,12 +435,14 @@ mkdir -p "$dest"
 proj_dest_ok "$dest" && proj_dest_pin "$dest" || { printf 'ERROR: cannot hold %s open\n' "$dest" >&2; exit 1; }
 
 # ── Before the first write ─────────────────────────────────────────────────────
-# Everything that can stop a re-init is settled here, before anything in the
-# project changes (PRJ-24): the last question, a temporary directory, each env
-# file read once (one that cannot be read stops it: replacing it would lose what
-# it holds), its backup's name (PRJ-20) and the backup itself, which only adds a
-# file. What is read here is what is kept and backed up. Nothing is looked at
-# again, so a file that appears meanwhile is replaced, not met half way through.
+# What can stop a re-init, short of a write or an engine file that fails, is
+# settled here, before the first file it replaces (PRJ-24): the last question,
+# the check that .ai-containers is still the directory pinned above, a
+# temporary directory, each env file read once (one that cannot be read stops
+# it: replacing it would lose what it holds), its backup's name (PRJ-20) and the
+# backup itself, which only adds a file. What is read here is what is kept and
+# backed up. Nothing is looked at again, so a file that appears meanwhile is
+# replaced, not met half way through.
 
 write_launcher=1
 if [[ -e "$launch_script" || -L "$launch_script" ]]; then
