@@ -110,5 +110,32 @@ out="$(SANDBOX_CONF="$TMP/no-such-dir/sandbox.conf" bash -c 'source "$1/build.sh
   && pass "a missing sandbox.conf is refused, exit 1, and nothing after the check runs" \
   || fail "a missing sandbox.conf (rc $rc: $out)"
 
+# angular-cli names ONE version: the layer runs one `npm install -g
+# @angular/cli@<ver>`, so a list is refused by name rather than built as a
+# version called "19,20" (feature-gaps review GAP-2, build.sh's survivors).
+refuses 'angular-cli only supports a single version' 'angular-cli=19,20'
+accepts 'angular-cli=19'
+
+# The SDKMAN keys take full patch versions: `sdk install java 21` names no
+# candidate, and the build failed deep in the layer. Each item of a list is
+# checked, and the refusal names the key and the item (GAP-2).
+refuses 'openjdk version "21" looks like a major version only' 'openjdk=21'
+refuses 'gradle version "8" looks like a major version only' 'gradle=8.10.2,8'
+accepts 'openjdk=21.0.5' 'gradle=8.10.2'
+
+# copilot authenticates through gh, so copilot=ON with github-cli=OFF installs
+# gh anyway and says so; with gh on, or copilot off, there is nothing to say
+# (GAP-2).
+gh_note='NOTE: copilot=ON implies github-cli'
+vc 'copilot=ON' 'github-cli=OFF'
+[[ "$VC_RC" == 0 && "$VC_OUT" == *"$gh_note"* ]] && pass "copilot=ON with github-cli=OFF says gh will be installed" \
+  || fail "copilot=ON with github-cli=OFF did not say gh will be installed (rc=$VC_RC: $VC_OUT)"
+vc 'copilot=OFF' 'github-cli=OFF'
+[[ "$VC_RC" == 0 && "$VC_OUT" != *"$gh_note"* ]] && pass "copilot=OFF with github-cli=OFF says nothing of gh" \
+  || fail "copilot=OFF with github-cli=OFF printed the gh note (rc=$VC_RC: $VC_OUT)"
+vc 'copilot=ON' 'github-cli=ON'
+[[ "$VC_RC" == 0 && "$VC_OUT" != *"$gh_note"* ]] && pass "copilot=ON with github-cli=ON says nothing of gh" \
+  || fail "copilot=ON with github-cli=ON printed the gh note (rc=$VC_RC: $VC_OUT)"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
