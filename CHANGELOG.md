@@ -197,9 +197,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   as typed. Bash's own tilde expansion does it now, for a name of letters,
   digits and `._@-` that starts with a letter or `_`; any other name (winbind's
   `DOM\user`) is still looked up with `getent` where there is one. `~1`, `~+`
-  and `~-` stay as typed: `getent` took `~1` for uid 1's home. So does a name
-  starting with `-` or `+`, which `getent` took for an option: `~-sfiles/x`
-  became a list of every home on the machine (bugs review PRJ-19).
+  and `~-` stay as typed: `getent` took `~1`, and `~ 1`, for uid 1's home. So
+  does a longer name starting with `-`, which `getent` took for an option
+  (`~-sfiles/x` became a list of every home on the machine), or `+` (`~+0/x`
+  was root's home) (bugs review PRJ-19).
 - **A re-init or a migration no longer replaces a backup made earlier in the
   same second.** A third run in one second chose the second's timestamped
   `.pre-init` or `.pre-migrate` name again and renamed its backup over it.

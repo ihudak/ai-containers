@@ -204,10 +204,11 @@ prompt_with_default() {
 # nothing with but tilde-expand: getent alone, used before, is not on macOS,
 # where `~user` was left as typed (PRJ-19). It starts with a letter or `_`. Any
 # other name (winbind's `DOM\user`, one starting with a digit) is looked up with
-# getent where there is one, as before, never evaluated; but not `~+`, `~-`, `~1`
-# or `~-2`, which bash takes for directories, and getent for uid 1 (`~ 1` too:
-# glibc skips the blanks), nor a name starting with `-` or `+`, which getent
-# takes for an option (`~-sfiles` listed every user). A name with no such user
+# getent where there is one, as before, never evaluated. Not handed to it:
+# `~+`, `~-`, `~1` and `~-2`, which bash takes for directories; any name glibc
+# reads as a uid, white space, a sign and digits (`~ -0` was root's home); and a
+# name of more than one character starting with `-`, which getent takes for an
+# option (`~-sfiles` listed every user), or with `+`. A name with no such user
 # stays as typed.
 expand_path() {
   local p="$1"
@@ -435,9 +436,9 @@ mkdir -p "$dest"
 proj_dest_ok "$dest" && proj_dest_pin "$dest" || { printf 'ERROR: cannot hold %s open\n' "$dest" >&2; exit 1; }
 
 # ── Before the first write ─────────────────────────────────────────────────────
-# What can stop a re-init, short of a write or an engine file that fails, is
-# settled here, before the first file it replaces (PRJ-24): the last question,
-# the check that .ai-containers is still the directory pinned above, a
+# What can stop a re-init, short of a write or a read of an engine file that
+# fails, is settled here, before the first file it replaces (PRJ-24): the last
+# question, the check that .ai-containers is still the directory pinned above, a
 # temporary directory, each env file read once (one that cannot be read stops
 # it: replacing it would lose what it holds), its backup's name (PRJ-20) and the
 # backup itself, which only adds a file. What is read here is what is kept and
