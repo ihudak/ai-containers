@@ -484,7 +484,9 @@ _ft_refs() {  # $1 = absolute file
       n = tokenize(raw, T)
       if (QEND == SQ) {
         insq = 1; insq_at = start
-        insq_code = (raw ~ /(bash|sh)[ \t]+-[A-Za-z]*c/)
+        # The bash running the test, "$BASH" or "${BASH}", is bash here as in
+        # walk(), or a body that spans lines is read as data (TST-57).
+        insq_code = (raw ~ /(bash|sh|[$]BASH|[$][{]BASH[}])"?[ \t]+-[A-Za-z]*c/)
       }
       walk(T, n, start, 0, resumed)
       resumed = 0

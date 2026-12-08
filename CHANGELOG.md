@@ -230,8 +230,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `tests/falsify/derive-targets.sh` took `$BASH` for the path of the program it
   runs and looked no further, so `tests/test-rsync-preflight.sh`, which runs
   `project-init.sh` and `sync-to-projects.sh` that way, could not be named
-  either one's oracle, and the mutant only it kills was counted a survivor
-  (bugs review TST-57).
+  either one's oracle, and the two mutants only it kills, one in each script,
+  survived GAP-2's measurement of them. A `"$BASH" -c` body is walked as a
+  `bash -c` one is, one that spans lines too (bugs review TST-57).
 - **Every test that reaches `build.sh` checks its sourced guard first.**
   With the guard broken, a test that sourced `build.sh` for its functions ran
   the build without end, and in one run reached the host's `docker` and wrote

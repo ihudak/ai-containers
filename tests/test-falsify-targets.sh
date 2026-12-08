@@ -514,7 +514,8 @@ for f in sourced.sh parsed-only.sh shellchecked.sh grepped.sh heredoc-named.sh \
          aliased.sh var-path.sh transitive.sh never-mentioned.sh \
          printf-sourced.sh printf-prose.sh argv-sourced.sh argv-not-dragged.sh \
          awk-read.sh redir-out.sh v-opnd.sh f-opnd.sh argv-heredoc.sh \
-         dollar-bash.sh dollar-bash-braced.sh dollar-bash-parsed.sh; do
+         dollar-bash.sh dollar-bash-braced.sh dollar-bash-parsed.sh \
+         dollar-bash-c.sh dollar-bash-ml.sh dollar-bash-ml-braced.sh; do
   printf '#!/usr/bin/env bash\n: %s\n' "$f" > "$FIX/$f"
 done
 cat > "$FIX/sourced.sh" <<'FIXEOF'
@@ -600,6 +601,13 @@ awk '{ print }' "$REPO_DIR/awk-read.sh" > /dev/null
 "$BASH" "$REPO_DIR/dollar-bash.sh"
 "${BASH}" -e "$REPO_DIR/dollar-bash-braced.sh"
 "$BASH" -n "$REPO_DIR/dollar-bash-parsed.sh"
+"$BASH" -c 'source "$1"' _ "$REPO_DIR/dollar-bash-c.sh"
+"$BASH" -c '
+  source "$1"
+' _ "$REPO_DIR/dollar-bash-ml.sh"
+"${BASH}" -c '
+  source "$1"
+' _ "$REPO_DIR/dollar-bash-ml-braced.sh"
 cat > "$REPO_DIR/written-stub.sh" <<'INNER'
 bash /elsewhere/heredoc-named.sh
 source /elsewhere/heredoc-named.sh
@@ -615,6 +623,9 @@ argv-not-dragged.sh|NOT-EXECUTED
 argv-sourced.sh|EXECUTED
 awk-read.sh|NOT-EXECUTED
 dollar-bash-braced.sh|EXECUTED
+dollar-bash-c.sh|EXECUTED
+dollar-bash-ml-braced.sh|EXECUTED
+dollar-bash-ml.sh|EXECUTED
 dollar-bash-parsed.sh|NOT-EXECUTED
 dollar-bash.sh|EXECUTED
 extracted.sh|EXECUTED
@@ -652,6 +663,9 @@ check "  bash -n is not execution" "NOT-EXECUTED" "$(synth_verdict parsed-only.s
 check "  \"\$BASH\" <file> is execution, as bash <file> is" "EXECUTED" "$(synth_verdict dollar-bash.sh)"
 check "  \"\${BASH}\" -e <file> is execution" "EXECUTED" "$(synth_verdict dollar-bash-braced.sh)"
 check "  \"\$BASH\" -n is not execution" "NOT-EXECUTED" "$(synth_verdict dollar-bash-parsed.sh)"
+check "  an argument a \"\$BASH\" -c body runs as \"\$1\" is executed" "EXECUTED" "$(synth_verdict dollar-bash-c.sh)"
+check "  … and so it is when the \"\$BASH\" -c body spans lines" "EXECUTED" "$(synth_verdict dollar-bash-ml.sh)"
+check "  … and when the \"\${BASH}\" -c body spans lines" "EXECUTED" "$(synth_verdict dollar-bash-ml-braced.sh)"
 check "  shellcheck is not execution" "NOT-EXECUTED" "$(synth_verdict shellchecked.sh)"
 check "  a heredoc body is not code this file runs" \
   "NOT-EXECUTED" "$(synth_verdict heredoc-named.sh)"
@@ -697,6 +711,9 @@ awk-read.sh|GREPPED-ONLY|-
 dollar-bash.sh|EXECUTED-WHOLE|test-synth.sh
 dollar-bash-braced.sh|EXECUTED-WHOLE|test-synth.sh
 dollar-bash-parsed.sh|GREPPED-ONLY|-
+dollar-bash-c.sh|EXECUTED-WHOLE|test-synth.sh
+dollar-bash-ml.sh|EXECUTED-WHOLE|test-synth.sh
+dollar-bash-ml-braced.sh|EXECUTED-WHOLE|test-synth.sh
 grepped.sh|GREPPED-ONLY|-
 heredoc-named.sh|GREPPED-ONLY|-
 never-mentioned.sh|GREPPED-ONLY|-
