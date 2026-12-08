@@ -189,7 +189,7 @@ guard_rc=$?
 if [[ "$guard_rc" -eq 0 && "$guard_out" == *SOURCED-OK* ]]; then
   pass "sourcing build.sh runs none of its build"
 else
-  fail "sourcing build.sh ran its build (rc=$guard_rc): $guard_out"
+  fail "sourcing build.sh ran its build or failed (rc=$guard_rc): $guard_out"
   printf 'Stopping: every later source of build.sh would run the build too, and recurse.\n'
   printf '\n%d failure(s)\n' "$fails"
   exit 1

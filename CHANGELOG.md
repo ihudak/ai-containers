@@ -163,6 +163,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   mutants 519 are killed; the five that survive are filed `EQUIVALENT` in
   `tests/falsify/survivors.txt`, each a status nothing reads, and two read
   loops that the damage makes endless stay unproven.
+- **`build.sh` is a falsify target** (feature-gaps review GAP-2), deferred
+  since stage 1. Its oracle is the 17 tests that killed a mutant first, after
+  a batch of tests (#436) pinned what had survived; no bug was found. CI runs
+  it in a shard of its own, `buildsh`, with `--select-oracles --stop-at-kill`,
+  and `verify-on-host.sh` Phase 6 runs it the same way, reading the workflow's
+  `FALSIFY_BUILD_TARGET`. All 230 of its mutants are killed. The quickest
+  tests that source `build.sh` first check that sourcing it runs none of its
+  build: with the guard broken, a test that sources it ran the build without
+  end, and in one run reached the host's `docker` and wrote
+  `~/.ai-containers/image-projects.conf` (bugs review TST-56, open for the
+  twelve other tests that reach it).
 
 - **A falsify kill names the test that made it.** `tests/falsify/run.sh`'s
   `NOTE|failline` record now reads `L<line> seq <n> by <test>: <FAIL: line>`,
