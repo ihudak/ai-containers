@@ -23,6 +23,12 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 # npm_args <conf-body> — every NPM_VERSION build arg build.sh emits, one per line,
 # or nothing. Sources the real build.sh, so the assertion is against the shipped
 # function and not a copy of its logic. "Emitted empty" and "not emitted" differ,

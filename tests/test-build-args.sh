@@ -54,22 +54,11 @@ rm -f "$E"/allowlist-*.txt "$E"/allowlist-*.d/custom.txt "$E/sandbox.env" "$E/sa
 [[ -f "$E/build.sh" && -f "$E/sandbox.conf" && -f "$E/Dockerfile" ]] \
   || { printf 'SCAFFOLD-FAILED: the engine copy has no build.sh, sandbox.conf or Dockerfile\n'; exit 1; }
 
-# ── build.sh's sourced guard, before anything sources it ──────────────────────
-# Sourced, build.sh must return before its entry point; if it went on, it would
-# run the build, whose provenance digest sources build.sh again, without end.
-# With a sandbox.conf that check_config refuses, a broken guard stops at once
-# instead, and this file stops: every source and run below would recurse.
-printf 'ruby=off\n' > "$TMP/refused.conf"
-guard_out="$(cd "$E" && SANDBOX_CONF="$TMP/refused.conf" bash -c 'source ./build.sh; echo SOURCED-OK' 2>&1)"
-guard_rc=$?
-if [[ "$guard_rc" -eq 0 && "$guard_out" == *SOURCED-OK* ]]; then
-  pass "sourcing build.sh runs none of its build"
-else
-  fail "sourcing build.sh ran its build or failed (rc=$guard_rc): $guard_out"
-  printf 'Stopping: every later source or run of build.sh would run the build too, and recurse.\n'
-  printf '\n%d failure(s)\n' "$fails"
-  exit 1
-fi
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$E" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
 
 # ── build_args_from_config ────────────────────────────────────────────────────
 # ba <key=value>… — the --build-arg values made from the shipped sandbox.conf

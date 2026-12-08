@@ -34,6 +34,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 # ── Part A: sandbox.conf value → INSTALL_REDIS build arg ───────────────────────
 # ON emits INSTALL_REDIS=1. OFF, empty and absent emit NO arg at all — not
 # INSTALL_REDIS=0: the Dockerfile's ARG defaults to 0, and a project that never

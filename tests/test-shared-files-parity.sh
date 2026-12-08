@@ -268,7 +268,7 @@ fi
 
 # ── The Critical-bug reproduction used in review: a freshly initialised
 # project's build.sh must actually run, not die on a missing bash-floor.sh. ──
-if bash "$DEST_A/build.sh" --help >"$TMP/build-help.log" 2>&1; then
+if bash "$DEST_A/build.sh" --help >"$TMP/build-help.log" 2>&1; then  # build-guard: exempt: --help exits before the build
   pass "a freshly initialised project's .ai-containers/build.sh --help succeeds"
 else
   fail "a freshly initialised project's .ai-containers/build.sh --help succeeds (see $TMP/build-help.log: $(cat "$TMP/build-help.log" | tr '\n' ' '))"

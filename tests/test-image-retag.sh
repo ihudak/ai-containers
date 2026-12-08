@@ -28,6 +28,12 @@ TMP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { find "$TMP" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$TMP"; }' EXIT
 export HOME="$TMP/home"; mkdir -p "$HOME"
 
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$ENGINE" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 # shellcheck disable=SC1091
 source "$ENGINE/sandbox-common.sh"
 # shellcheck source=portability.sh

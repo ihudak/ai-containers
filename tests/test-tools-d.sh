@@ -45,6 +45,13 @@ TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 # $BASHPID, not $$: $$ is unchanged in a subshell and would guard nothing.
 TMP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
+
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || verdict
+
 # EVERY SCAFFOLDING STEP IS CHECKED, AND CHECKED FOR CONTENT.
 #
 # This test builds a workspace before it can assert anything, and when that
