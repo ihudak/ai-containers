@@ -205,8 +205,9 @@ prompt_with_default() {
 # where `~user` was left as typed (PRJ-19). It starts with a letter or `_`. Any
 # other name (winbind's `DOM\user`, one starting with a digit) is looked up with
 # getent where there is one, as before, never evaluated; but not `~+`, `~-`, `~1`
-# or `~-2`, which bash takes for directories, and getent for uid 1. A name with
-# no such user stays as typed.
+# or `~-2`, which bash takes for directories, and getent for uid 1, nor a name
+# starting with `-` or `+`, which getent takes for an option (`~-sfiles` listed
+# every user). A name with no such user stays as typed.
 expand_path() {
   local p="$1"
 
@@ -218,7 +219,7 @@ expand_path() {
     if [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9._@-]*$ ]]; then
       eval "userhome=~$user"
       [[ "$userhome" == "~"* ]] && userhome=""
-    elif [[ ! "$user" =~ ^[+-]?[0-9]*$ ]] && command -v getent >/dev/null 2>&1; then
+    elif [[ "$user" != [-+]* && "$user" == *[!0-9]* ]] && command -v getent >/dev/null 2>&1; then
       userhome="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" || userhome=""
     fi
     [[ -n "$userhome" ]] && p="${userhome}${rest}"
@@ -448,6 +449,14 @@ if [[ -e "$launch_script" || -L "$launch_script" ]]; then
     *) write_launcher=0 ;;
   esac
 fi
+
+# The question can wait for minutes: a .ai-containers swapped for a link or
+# another directory meanwhile is refused before anything below reads through
+# it or writes into it.
+_proj_dest_same || {
+  printf 'ERROR: %s is no longer the directory this run started in (renamed, or replaced by a link); nothing was changed\n' "$dest" >&2
+  exit 1
+}
 
 init_tmp="$(mktemp -d)" || { printf 'ERROR: mktemp -d failed\n' >&2; exit 1; }
 init_tmp_owner="$BASHPID"

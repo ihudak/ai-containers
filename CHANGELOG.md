@@ -218,8 +218,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   directory, with a `sandbox.env` or `sandbox.local.env` it cannot read, or with
   its input ending at `runme.sh`'s `Overwrite?`, `project-init.sh` stopped after
   it had rewritten the shared files, and sometimes `sandbox.env`. It now asks
-  that question, reads both files and writes their backups before anything else
-  (bugs review PRJ-24).
+  that question, checks `.ai-containers` is still the directory it started in,
+  reads both files and writes their backups before anything else; only a write
+  that fails can still stop it part way (bugs review PRJ-24).
 - **`migrate-runme.sh` exits 1 when a project could not be migrated**, and
   counts it in the summary's new `Failed:`; it printed the error and exited 0
   (bugs review PRJ-23).

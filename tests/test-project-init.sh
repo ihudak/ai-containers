@@ -369,12 +369,13 @@ case "$2" in
   'DOM\user') echo 'DOM\user:x:5000:5000::/home/dom-user:/bin/sh' ;;
   1abc) echo '1abc:x:5001:5001::/home/1abc:/bin/sh' ;;
   1) echo 'daemon:x:1:1::/usr/sbin:/bin/sh' ;;
+  -*) echo 'root:x:0:0::/root:/bin/sh' ;;   # an option: getent -s lists every user
   *) exit 2 ;;
 esac
 FGEOF
 chmod +x "$FG/getent"
 # shellcheck disable=SC2088  # the tildes are the answers typed, not expanded here
-PATH="$FG:$PATH" run_init "$HG" "$G/tilde2" "" '~DOM\user/x ~1abc/y ~1/z'
+PATH="$FG:$PATH" run_init "$HG" "$G/tilde2" "" '~DOM\user/x ~1abc/y ~1/z ~-sfiles/w ~+x/v'
 tl="$G/tilde2/.ai-containers/sandbox.local.env"
 grep -qxF '  /home/dom-user/x' "$tl" && grep -qxF '  /home/1abc/y' "$tl" \
   && pass "~user: names bash cannot expand are looked up through getent" \
@@ -382,6 +383,9 @@ grep -qxF '  /home/dom-user/x' "$tl" && grep -qxF '  /home/1abc/y' "$tl" \
 grep -qxF '  ~1/z' "$tl" \
   && pass "~user: ~1 is left as typed, not taken for uid 1" \
   || fail "~user: ~1/z was changed ($(grep -A4 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+grep -qxF '  ~-sfiles/w' "$tl" && grep -qxF '  ~+x/v' "$tl" \
+  && pass "~user: a name starting with - or + is left as typed, never handed to getent" \
+  || fail "~user: ~-sfiles/w or ~+x/v was changed ($(grep -A6 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
 # The eval runs nothing: a name holding shell syntax is never evaluated, with
 # getent on PATH or not. Each answer would make a file in the directory the
 # wizard runs in, if anything ran it.
