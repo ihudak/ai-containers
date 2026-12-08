@@ -25,17 +25,21 @@ trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { find "$TMP" -type d ! -perm -700 -ex
 export HOME="$TMP/home"; mkdir -p "$HOME"
 
 # The fake docker is on PATH before anything sources build.sh: answers "no such
-# image" to `image inspect`, and succeeds silently at everything else.
+# image" to `image inspect`, and succeeds silently at everything else. For a
+# `build` it also records the GITHUB_TOKEN in its environment, which is how the
+# --secret's value reaches the build.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/docker" <<'FAKE_DOCKER_EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$DOCKER_LOG"
+[[ "$1" == build ]] && printf '%s\n' "${GITHUB_TOKEN-<unset>}" >> "$DOCKER_ENV_LOG"
 [[ "$1 ${2:-}" == "image inspect" ]] && { printf '\n'; exit 1; }
 exit 0
 FAKE_DOCKER_EOF
 chmod +x "$TMP/bin/docker"
 export PATH="$TMP/bin:$PATH"
 export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
+export DOCKER_ENV_LOG="$TMP/docker-env.log"
 # What would change a build's arguments, from the developer's shell: a
 # GITHUB_TOKEN exported as AGENTS.md recommends would add --secret to every
 # build below.
@@ -122,21 +126,24 @@ ba 'nvm-version=v0.40.5'
   || fail "nvm-version=v0.40.5 passed $(grep '^NVM_VERSION=' <<<"$BA_OUT" | tr '\n' ' ')(rc=$BA_RC)"
 
 # ── build_image and the entry point, run ──────────────────────────────────────
-# build_run [VAR=value] -- [build.sh args…] — runs build.sh in the copy with
-# one variable set, a new tag so the retag guard has nothing to check. BR_RC
-# is its status, BUILD_LINE the `docker build` it ran (empty if none).
+# build_run [VAR=value…] -- [build.sh args…] — runs build.sh in the copy with
+# those variables set, a new tag so the retag guard has nothing to check. BR_RC
+# is its status, BUILD_LINE the `docker build` it ran (empty if none),
+# BUILD_TOKEN the GITHUB_TOKEN that docker build had (`<unset>` if none).
 build_run() {
   local setvar=()
   while [[ "$1" != -- ]]; do setvar+=("$1"); shift; done; shift
-  : > "$DOCKER_LOG"
+  : > "$DOCKER_LOG"; : > "$DOCKER_ENV_LOG"
   ( cd "$E" && env ${setvar[@]+"${setvar[@]}"} bash ./build.sh "$@" ) >/dev/null 2>"$TMP/build.err"
   BR_RC=$?
   BUILD_LINE="$(grep '^build ' "$DOCKER_LOG" | tail -n 1)"
+  BUILD_TOKEN="$(tail -n 1 "$DOCKER_ENV_LOG")"
 }
 secret='--secret id=github_token,env=GITHUB_TOKEN'
 
 build_run -- other:tag
-[[ "$BR_RC" == 0 && -n "$BUILD_LINE" && "$BUILD_LINE" != *--no-cache* && "$BUILD_LINE" != *"$secret"* ]] \
+[[ "$BR_RC" == 0 && -n "$BUILD_LINE" && "$BUILD_LINE" != *--no-cache* && "$BUILD_LINE" != *"$secret"* \
+   && "$BUILD_TOKEN" == '<unset>' ]] \
   && pass "a plain build passes neither --no-cache nor a --secret" \
   || fail "a plain build (rc=$BR_RC: $BUILD_LINE; $(head -n 2 "$TMP/build.err" | tr '\n' ' '))"
 
@@ -145,15 +152,23 @@ build_run -- --no-cache other:tag
   || fail "./build.sh --no-cache (rc=$BR_RC: $BUILD_LINE)"
 
 # The token goes to the build as a BuildKit secret, never as an argument: the
-# line holds the secret's id, not its value.
+# line holds the secret's id, not its value, and docker build reads the value
+# from its environment's GITHUB_TOKEN, which a PAT alone is exported as.
 build_run GITHUB_TOKEN=fake-token-1 -- other:tag
-[[ "$BR_RC" == 0 && "$BUILD_LINE" == *"$secret"* && "$BUILD_LINE" != *fake-token-1* ]] \
+[[ "$BR_RC" == 0 && "$BUILD_LINE" == *"$secret"* && "$BUILD_LINE" != *fake-token-1* && "$BUILD_TOKEN" == fake-token-1 ]] \
   && pass "GITHUB_TOKEN reaches the build as the github_token secret" \
-  || fail "GITHUB_TOKEN and the build's secret (rc=$BR_RC: $BUILD_LINE)"
+  || fail "GITHUB_TOKEN and the build's secret (rc=$BR_RC, docker build's GITHUB_TOKEN: $BUILD_TOKEN: $BUILD_LINE)"
 build_run GITHUB_PERSONAL_ACCESS_TOKEN=fake-token-2 -- other:tag
-[[ "$BR_RC" == 0 && "$BUILD_LINE" == *"$secret"* && "$BUILD_LINE" != *fake-token-2* ]] \
+[[ "$BR_RC" == 0 && "$BUILD_LINE" == *"$secret"* && "$BUILD_LINE" != *fake-token-2* && "$BUILD_TOKEN" == fake-token-2 ]] \
   && pass "GITHUB_PERSONAL_ACCESS_TOKEN alone reaches the build as the github_token secret" \
-  || fail "GITHUB_PERSONAL_ACCESS_TOKEN and the build's secret (rc=$BR_RC: $BUILD_LINE)"
+  || fail "GITHUB_PERSONAL_ACCESS_TOKEN and the build's secret (rc=$BR_RC, docker build's GITHUB_TOKEN: $BUILD_TOKEN: $BUILD_LINE)"
+
+# With both set, GITHUB_TOKEN is the one read first (AGENTS.md: build.sh reads
+# GITHUB_TOKEN first and falls back to GITHUB_PERSONAL_ACCESS_TOKEN).
+build_run GITHUB_TOKEN=fake-token-1 GITHUB_PERSONAL_ACCESS_TOKEN=fake-token-2 -- other:tag
+[[ "$BR_RC" == 0 && "$BUILD_LINE" == *"$secret"* && "$BUILD_TOKEN" == fake-token-1 ]] \
+  && pass "with both tokens set, the build gets GITHUB_TOKEN's" \
+  || fail "with both tokens set (rc=$BR_RC, docker build's GITHUB_TOKEN: $BUILD_TOKEN)"
 
 # Last, since it leaves the copy refused: a file with CRLF line endings, which
 # host_checkout_preflight finds, ends build.sh with an error before docker build.

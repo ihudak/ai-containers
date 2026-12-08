@@ -407,8 +407,9 @@ grep -qxF 'cafe.github.com' < <(real_entries "$REPO_DIR/allowlist-domains.d/gith
 # ── A second generation: a pinned angular-cli, and a family with only a template ──
 # angular-cli=19 is a pin, which is_active counts as on. The cidrs family loses
 # its custom.txt and gets a custom.txt.example: build.sh makes custom.txt from it,
-# says so, and includes it. The key's line is replaced, not appended to: the
-# first line of a key is the one read.
+# says so, and includes it, naming it as build.sh spells its directory (`cd`
+# and `pwd`, which drop a `/./` that TMPDIR may hold). The key's line is
+# replaced, not appended to: the first line of a key is the one read.
 sed -i.bak 's/^angular-cli=OFF$/angular-cli=19/' "$CONF" && rm -f "$CONF.bak"
 rm -f "$REPO/allowlist-cidrs.d/custom.txt"
 printf 'cidrs-template.example\n' > "$REPO/allowlist-cidrs.d/custom.txt.example"
@@ -424,7 +425,7 @@ gen2_rc=$?
   || fail "domains: angular-cli.txt for angular-cli=19 (rc=$gen2_rc): $gen2_out"
 [[ "$(cat "$REPO/allowlist-cidrs.d/custom.txt" 2>/dev/null)" == 'cidrs-template.example' ]] \
   && grep -qxF 'cidrs-template.example' "$CIDRS" 2>/dev/null \
-  && [[ "$gen2_out" == *"Created $REPO/allowlist-cidrs.d/custom.txt from template"* ]] \
+  && [[ "$gen2_out" == *"Created $(cd "$REPO" && pwd)/allowlist-cidrs.d/custom.txt from template"* ]] \
   && pass "cidrs: a missing custom.txt is made from custom.txt.example, said, and included" \
   || fail "cidrs: custom.txt from its template (rc=$gen2_rc): $gen2_out"
 
