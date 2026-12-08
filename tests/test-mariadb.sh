@@ -39,6 +39,12 @@ cleanup() {
 TRAP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TRAP_OWNER" ]] && cleanup' EXIT
 
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 # ── Part A: sandbox.conf value → MARIADB_SERIES build arg ──────────────────────
 md_build_args() {  # $1 = sandbox.conf body → every docker build arg, one per line
   local d

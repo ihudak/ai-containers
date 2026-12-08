@@ -26,6 +26,12 @@ fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
 
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 # ── Part A: sandbox.conf value → PLAYWRIGHT_VERSION build arg ──────────────────
 # The grammar is dtctl's: ON | x.y.z | OFF. `ON` cannot be passed through as the
 # literal string "ON" (npx would try to install playwright@ON), so it maps to

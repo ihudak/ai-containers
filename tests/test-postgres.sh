@@ -24,6 +24,12 @@ TMP_ROOT="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 TMP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP_ROOT"' EXIT
 
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 # ── Part A: sandbox.conf value → POSTGRES_VERSION build arg ────────────────────
 # ON cannot pass through as the literal "ON" — the layer would look for a package
 # named postgresql-ON — so it becomes `latest`, which the layer resolves through

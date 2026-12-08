@@ -175,25 +175,11 @@ printf 'exttool-domain.example\n' > "$REPO/allowlist-domains.d/exttool-frag.txt"
 printf 'exttool-proxy.example\n' > "$REPO/allowlist-proxy-domains.d/exttool-frag.txt"
 echo 'exttool=ON' >> "$CONF"
 
-# ── build.sh's sourced guard, before anything sources it ───────────────────────
-# Everything below sources build.sh for its functions, and build.sh returns
-# before its entry point only when it is sourced. A guard that let a source go
-# on would run the whole build, whose provenance digest sources build.sh again,
-# without end (the comment above the guard in build.sh). Sourced here with a
-# sandbox.conf that check_config refuses, a broken guard stops at once instead,
-# and this file says so and stops: every source below would recurse to the
-# suite's clock (feature-gaps review GAP-2).
-printf 'ruby=off\n' > "$TMP/refused.conf"
-guard_out="$(cd "$REPO" && SANDBOX_CONF="$TMP/refused.conf" bash -c 'source ./build.sh; echo SOURCED-OK' 2>&1)"
-guard_rc=$?
-if [[ "$guard_rc" -eq 0 && "$guard_out" == *SOURCED-OK* ]]; then
-  pass "sourcing build.sh runs none of its build"
-else
-  fail "sourcing build.sh ran its build or failed (rc=$guard_rc): $guard_out"
-  printf 'Stopping: every later source of build.sh would run the build too, and recurse.\n'
-  printf '\n%d failure(s)\n' "$fails"
-  exit 1
-fi
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
 
 # ── Generate ─────────────────────────────────────────────────────────────────────
 gen_out="$(cd "$REPO" && SANDBOX_CONF="$CONF" bash -c '

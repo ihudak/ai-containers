@@ -172,8 +172,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   tests that source `build.sh` first check that sourcing it runs none of its
   build: with the guard broken, a test that sources it ran the build without
   end, and in one run reached the host's `docker` and wrote
-  `~/.ai-containers/image-projects.conf` (bugs review TST-56, open for the
-  twelve other tests that reach it).
+  `~/.ai-containers/image-projects.conf` (bugs review TST-56, fixed below).
 
 - **A falsify kill names the test that made it.** `tests/falsify/run.sh`'s
   `NOTE|failline` record now reads `L<line> seq <n> by <test>: <FAIL: line>`,
@@ -192,6 +191,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and 2.43, Ubuntu's own, refuse such a checkout. Git never writes one empty.
 
 ### Fixed
+
+- **Every test that reaches `build.sh` checks its sourced guard first.**
+  With the guard broken, a test that sourced `build.sh` for its functions ran
+  the build without end, and in one run reached the host's `docker` and wrote
+  `~/.ai-containers/image-projects.conf`. Every test that sources it, runs it
+  as far as its build, or computes its digest (seventeen: `build.sh`'s falsify
+  oracle without `tests/test-shared-files-parity.sh`, which runs only
+  `build.sh --help`, and with `tests/test-provenance.sh`) now calls
+  `build_guard_check`
+  (`tests/lib-build-guard.sh`) before its first reach of `build.sh`, which
+  stops them at once, and `tests/test-build-guard.sh` sweeps `tests/` for a
+  test that does not. The check no longer passes an engine with no
+  `build.sh` (bugs review TST-56).
 
 - **`repo.sh reset` and `sync` no longer say "OK" for a repo they left
   untouched.** A repo whose volume is labelled for another repo is skipped,

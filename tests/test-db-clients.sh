@@ -18,6 +18,13 @@ trap 'rm -rf "${F1:-}" "${F2:-}" "${F3:-}" "${F4:-}" "${GA_TMP:-}"' EXIT
 
 # Fixture 1: ruby + db-clients=pg,mongo + imagemagick/wkhtmltopdf ON
 F1="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 cat > "$F1/sandbox.conf" <<'EOF'
 # schema-version: 3
 ruby=3.4.5

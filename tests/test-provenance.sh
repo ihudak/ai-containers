@@ -43,6 +43,13 @@ check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1"$'\n'"  expected:
 # file is about.
 # A HOME of its own: the project label's key is made there (ENV-8).
 export HOME="$TMP/home"; mkdir -p "$HOME"
+
+# build.sh's sourced guard, checked before anything here reaches build.sh;
+# tests/lib-build-guard.sh says why (bugs review TST-56).
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$ENGINE_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
 # shellcheck source=/dev/null
 source "$ENGINE_DIR/sandbox-common.sh" >/dev/null 2>&1
 
