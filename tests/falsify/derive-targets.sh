@@ -12,6 +12,7 @@
 # WHAT COUNTS AS EXECUTION, and what deliberately does not:
 #   counts       source/. <file>            (the file's code runs in-process)
 #                bash/sh <file>             (the file's code runs as a child)
+#                "$BASH"/"${BASH}" <file>   (ditto: the bash running the test, TST-57)
 #                "$VAR" / ./x.sh at command position (ditto)
 #                a symlink or copy of a repo file, invoked under its new name
 #                  (tests/test-integration-shim.sh reaches docker-shim.sh ONLY
@@ -337,7 +338,10 @@ _ft_refs() {  # $1 = absolute file
           if (j <= n && T[j] != ";") { emitref(ln, "source", T[j]) }
           cmd = 0; i = j + 1; continue
         }
-        if (t == "bash" || t == "sh") {
+        # The bash running the test, named as "$BASH" or "${BASH}", runs a file
+        # as surely as the word bash does (TST-57): the tokenizer hands both on
+        # unquoted, and taken for a path they hid the file run after them.
+        if (t == "bash" || t == "sh" || t == "$BASH" || t == "${BASH}") {
           veto = 0; j = i + 1
           while (j <= n && T[j] ~ /^-/) {
             # -n parses without running: NOT an execution, vetoed per token.
