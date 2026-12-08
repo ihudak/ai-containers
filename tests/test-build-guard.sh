@@ -50,7 +50,8 @@ pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+TMP_OWNER="$BASHPID"   # a forked child (probe's subshells) must not remove it
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
 
 # shellcheck source=lib-build-guard.sh
 source "$TESTS_DIR/lib-build-guard.sh"
