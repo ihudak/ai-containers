@@ -9,6 +9,27 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
 # A multi-version ruby= must pass validate_config (no single-version error) and
 # must NOT emit RUBY_VERSION/RAILS_VERSION build-args; KEEP_BUILD_TOOLCHAIN stays 1.
 F1="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+
+# ── build.sh's sourced guard, before anything sources it ───────────────────────
+# As tests/test-allowlists.sh checks it: a guard that let a source go on would
+# run the whole build, whose provenance digest sources build.sh again, without
+# end. With a sandbox.conf that check_config refuses, a broken guard stops at
+# once, and this file says so and stops. It is among the quickest tests that
+# source build.sh, and so among the first a falsify run tries (feature-gaps
+# review GAP-2).
+printf 'ruby=off\n' > "$F1/refused.conf"
+guard_out="$(SANDBOX_CONF="$F1/refused.conf" bash -c 'source "$1/build.sh"; echo SOURCED-OK' _ "$REPO_DIR" 2>&1)"
+guard_rc=$?
+if [[ "$guard_rc" -eq 0 && "$guard_out" == *SOURCED-OK* ]]; then
+  pass "sourcing build.sh runs none of its build"
+else
+  fail "sourcing build.sh ran its build or failed (rc=$guard_rc): $guard_out"
+  printf 'Stopping: every later source of build.sh would run the build too, and recurse.\n'
+  printf '\n%d failure(s)\n' "$fails"
+  rm -rf "$F1"
+  exit 1
+fi
+
 cat > "$F1/sandbox.conf" <<'EOF'
 # schema-version: 4
 ruby=3.3.6,3.4.5

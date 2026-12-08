@@ -1060,22 +1060,24 @@ done
 
 # ── PHASE 6 RUNS project.sh AS CI DOES (the user's choice, 2026-11-27) ───────
 # CI's project-K shards run project.sh with --select-oracles --stop-at-kill, its
-# common-K shards sandbox-common.sh and its reposh-K shards repo.sh (GAP-2), and
-# no other shard uses either flag. Phase 6 reads the targets from the falsify
-# job's FALSIFY_PROJECT_TARGET, FALSIFY_COMMON_TARGET and FALSIFY_REPO_TARGET in
+# common-K shards sandbox-common.sh, its reposh-K shards repo.sh and its buildsh
+# shard build.sh (GAP-2), and no other shard uses either flag. Phase 6 reads the
+# targets from the falsify job's FALSIFY_PROJECT_TARGET, FALSIFY_COMMON_TARGET,
+# FALSIFY_REPO_TARGET and FALSIFY_BUILD_TARGET in
 # .github/workflows/hermetic-checks.yml beside
 # tests/, runs every other target first (--exclude-target), then that one with
 # the flags, then the deep pass, each ratcheted on its own. With no such
 # workflow, or a name that is no active target, the corpus runs in one pass as
 # before, and a NOTE says why. tests/test-falsify-shards.sh checks by effect
 # that the two runs give each target the same flags.
-p6_repo() {  # [$1=FALSIFY_PROJECT_TARGET's value] [$2=FALSIFY_COMMON_TARGET's, if any] [$3=FALSIFY_REPO_TARGET's, if any] → a stub repo
+p6_repo() {  # [$1=FALSIFY_PROJECT_TARGET's value] [$2=FALSIFY_COMMON_TARGET's, if any] [$3=FALSIFY_REPO_TARGET's, if any] [$4=FALSIFY_BUILD_TARGET's, if any] → a stub repo
   local r; r="$(mk_repo 0)"
   mkdir -p "$r/.github/workflows"
   printf 'jobs:\n  falsify:\n    env:\n      FALSIFY_PROJECT_TARGET: %s\n' "${1:-project.sh}" \
     > "$r/.github/workflows/hermetic-checks.yml"
   [[ -z "${2:-}" ]] || printf '      FALSIFY_COMMON_TARGET: %s\n' "$2" >> "$r/.github/workflows/hermetic-checks.yml"
   [[ -z "${3:-}" ]] || printf '      FALSIFY_REPO_TARGET: %s\n' "$3" >> "$r/.github/workflows/hermetic-checks.yml"
+  [[ -z "${4:-}" ]] || printf '      FALSIFY_BUILD_TARGET: %s\n' "$4" >> "$r/.github/workflows/hermetic-checks.yml"
   # Lists the targets of $P6_LIST as run.sh does, a --target matching a path
   # or a basename, and fails to list at all under $P6_LIST_FAIL, or for the
   # deep pass only, as run.sh does when no deep row is left, under $P6_DEEP_NONE. Records each
@@ -1091,7 +1093,7 @@ for a in "$@"; do
   fi
   want="" prev="" found=0
   for b in "$@"; do [[ "$prev" == --target ]] && want="$b"; prev="$b"; done
-  for x in ${P6_LIST:-tests/portability.sh project.sh sandbox-common.sh repo.sh}; do
+  for x in ${P6_LIST:-tests/portability.sh project.sh sandbox-common.sh repo.sh build.sh}; do
     if [[ -z "$want" || "$x" == "$want" || "${x##*/}" == "$want" ]]; then printf '%s\n' "$x"; found=1; fi
   done
   (( found )) || { printf 'ERROR: --target %s matches no active row\n' "$want" >&2; exit 2; }
@@ -1256,26 +1258,29 @@ rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
   && pass "phase 6: with no workflow, one pass and the deep pass, saying why" \
   || fail "phase 6: with no workflow, one pass and the deep pass, saying why -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
 
-# All three keys set (sandbox-common.sh's and repo.sh's shards, GAP-2, the
-# user's choice): the corpus leaves the three out, each then runs with the flags
-# and is ratcheted on its own, then the deep pass.
-r="$(p6_repo project.sh sandbox-common.sh repo.sh)"
+# All four keys set (sandbox-common.sh's, repo.sh's and build.sh's shards,
+# GAP-2, the user's choice): the corpus leaves the four out, each then runs with
+# the flags and is ratcheted on its own, then the deep pass.
+r="$(p6_repo project.sh sandbox-common.sh repo.sh build.sh)"
 rm -f "$TMP/p6-argv.txt"
 rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
-if [[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 5 ]] \
-   && [[ "$(p6_line 1)" == *"--exclude-target project.sh --exclude-target sandbox-common.sh --exclude-target repo.sh --jobs"* && "$(p6_line 1)" != *--select-oracles* ]] \
+if [[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 6 ]] \
+   && [[ "$(p6_line 1)" == *"--exclude-target project.sh --exclude-target sandbox-common.sh --exclude-target repo.sh --exclude-target build.sh --jobs"* && "$(p6_line 1)" != *--select-oracles* ]] \
    && [[ "$(p6_line 2)" == *"--target project.sh --select-oracles --stop-at-kill"* ]] \
    && [[ "$(p6_line 3)" == *"--target sandbox-common.sh --select-oracles --stop-at-kill"* ]] \
    && [[ "$(p6_line 4)" == *"--target repo.sh --select-oracles --stop-at-kill"* ]] \
-   && [[ "$(p6_line 5)" == *--deep* ]] \
+   && [[ "$(p6_line 5)" == *"--target build.sh --select-oracles --stop-at-kill"* ]] \
+   && [[ "$(p6_line 6)" == *--deep* ]] \
    && grep -q 'survivor ledger (sandbox-common.sh pass): OK' "$TMP/out.log" \
    && grep -q 'survivor ledger (repo.sh pass): OK' "$TMP/out.log" \
+   && grep -q 'survivor ledger (build.sh pass): OK' "$TMP/out.log" \
    && grep -q 'running sandbox-common.sh with oracle selection, as CI does' "$TMP/out.log" \
    && grep -q 'running repo.sh with oracle selection, as CI does' "$TMP/out.log" \
+   && grep -q 'running build.sh with oracle selection, as CI does' "$TMP/out.log" \
    && ! grep -q 'NOTE: the falsify job' "$TMP/out.log"; then
-  pass "phase 6: FALSIFY_COMMON_TARGET's and FALSIFY_REPO_TARGET's targets run with the flags too, each ratcheted on its own"
+  pass "phase 6: FALSIFY_COMMON_TARGET's, FALSIFY_REPO_TARGET's and FALSIFY_BUILD_TARGET's targets run with the flags too, each ratcheted on its own"
 else
-  fail "phase 6: FALSIFY_COMMON_TARGET's and FALSIFY_REPO_TARGET's targets run with the flags too, each ratcheted on its own -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+  fail "phase 6: FALSIFY_COMMON_TARGET's, FALSIFY_REPO_TARGET's and FALSIFY_BUILD_TARGET's targets run with the flags too, each ratcheted on its own -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
 fi
 # The two keys naming one target: it runs once.
 r="$(p6_repo project.sh project.sh)"

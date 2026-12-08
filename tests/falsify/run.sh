@@ -73,9 +73,9 @@
 #                           ignores, an empty directory, one under .git, one
 #                           outside the tree) is not seen, and the order's
 #                           verdict stands. Opt-in, used by the project-K,
-#                           common-K and reposh-K shards and verify-on-host.sh
-#                           Phase 6's runs of project.sh, sandbox-common.sh
-#                           and repo.sh.
+#                           common-K, reposh-K and buildsh shards and
+#                           verify-on-host.sh Phase 6's runs of project.sh,
+#                           sandbox-common.sh, repo.sh and build.sh.
 #                           Also FALSIFY_STOP_AT_KILL=1.
 #   --deep                  the per-target deep pass (feature-gaps review
 #                           GAP-4): only the targets tests/falsify/deep.conf

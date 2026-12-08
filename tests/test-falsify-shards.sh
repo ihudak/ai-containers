@@ -250,13 +250,23 @@ if (( has_repo )); then
 else
   printf 'SKIP: the workflow names no FALSIFY_REPO_TARGET, so there are no reposh-K shards to damage\n'
 fi
+# build.sh's shard (GAP-2), the same way where the workflow names the target:
+# one job, buildsh, which runs it whole.
+has_build=0
+grep -q '^FALSIFY_BUILD_TARGET=.' <(split_env "$WF") && has_build=1
+if (( has_build )); then
+  caught buildshdrop 's/ buildsh,//' "a matrix without build.sh's shard is caught"
+  caught buildshforgot 's/ --exclude-target "$FALSIFY_BUILD_TARGET"//' "a rest shard that does not leave out build.sh is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_BUILD_TARGET, so there is no buildsh shard to damage\n'
+fi
 
 # ── Phase 6 runs each target with the flags CI runs it with ──────────────────
 # verify-on-host.sh's Phase 6 runs the corpus on a developer host, and runs each
-# target as CI's falsify job does: CI's project.sh, sandbox-common.sh and
-# repo.sh shards add --select-oracles --stop-at-kill, every other shard neither
-# (the user's choice, 2026-11-27, and 2026-11-30 for sandbox-common.sh, whose
-# rule repo.sh follows).
+# target as CI's falsify job does: CI's project.sh, sandbox-common.sh, repo.sh
+# and build.sh shards add --select-oracles --stop-at-kill, every other shard
+# neither (the user's choice, 2026-11-27, and 2026-11-30 for sandbox-common.sh,
+# whose rule repo.sh and build.sh follow).
 # Both maps are taken by effect, `<target>|<flags>` per line. CI's: the step of
 # every shard but deep, run against a run.sh that lists, through the real
 # runner, what the arguments it was handed select, with which of the two flags
@@ -383,10 +393,18 @@ fi
 if (( has_repo )); then
 p6_caught cinorepo 's/\/$FALSIFY_REPO_SLICES" --select-oracles --stop-at-kill)/\/$FALSIFY_REPO_SLICES")/' WF \
   "a CI reposh arm without the flags Phase 6 gives repo.sh is caught"
-p6_caught p6norepo 's/^\( *for fl_key in .*\) FALSIFY_REPO_TARGET\(; do\)$/\1\2/' VERIFY \
+p6_caught p6norepo 's/^\( *for fl_key in .*\) FALSIFY_REPO_TARGET\([ ;]\)/\1\2/' VERIFY \
   "a Phase 6 that does not read FALSIFY_REPO_TARGET is caught"
 else
   printf 'SKIP: the workflow names no FALSIFY_REPO_TARGET, so neither side of its flags can be damaged\n'
+fi
+if (( has_build )); then
+p6_caught cinobuild 's/select=(--target "$FALSIFY_BUILD_TARGET" --select-oracles --stop-at-kill)/select=(--target "$FALSIFY_BUILD_TARGET")/' WF \
+  "a CI buildsh arm without the flags Phase 6 gives build.sh is caught"
+p6_caught p6nobuild 's/^\( *for fl_key in .*\) FALSIFY_BUILD_TARGET\([ ;]\)/\1\2/' VERIFY \
+  "a Phase 6 that does not read FALSIFY_BUILD_TARGET is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_BUILD_TARGET, so neither side of its flags can be damaged\n'
 fi
 
 # ── tests/falsify/container-only.conf names active targets (GAP-32) ─────────
