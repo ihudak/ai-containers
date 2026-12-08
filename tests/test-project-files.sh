@@ -102,9 +102,7 @@ check "_proj_ptr with no temporary file to be had fails" '[[ "$got" == 1 ]]' "go
 _proj_resolve "$TMP" no-such-dir v; rc=$?
 check "_proj_resolve of a directory that is not there fails, its result empty" '[[ "$rc" == 1 && -z "$v" ]]' "rc=$rc v='$v'"
 
-# ── proj_backup, proj_version_record ─────────────────────────────────────────
-got="$( ( mktemp() { return 1; }; proj_backup "$TMP/r1" "$TMP/bk"; echo $? ) )"
-check "proj_backup with no temporary directory to be had fails" '[[ "$got" == 1 && ! -e "$TMP/bk" ]]' "got '$got'"
+# ── proj_version_record ──────────────────────────────────────────────────────
 mkdir -p "$TMP/vsrc" "$TMP/vdst"; printf 'v9.9.9\n' > "$TMP/vsrc/engine-version"
 got="$(proj_version_record "$TMP/vsrc" "$TMP/vdst"; echo "rc=$?")"
 check "proj_version_record records the version, saying nothing" \
@@ -250,12 +248,7 @@ if [[ -z "$ROOT" ]]; then
   printf 's\n' > "$TMP/unr"; chmod 000 "$TMP/unr"
   _proj_read "$TMP/unr" "$TMP/unr.out" 2>/dev/null; rc=$?; chmod 600 "$TMP/unr"
   check "_proj_read of a file that cannot be opened fails" '[[ "$rc" == 1 ]]' "rc=$rc"
-  got="$( ( chmod 000 "$TMP/unr"; proj_backup "$TMP/unr" "$TMP/unr.bak"; echo $? ) )"; chmod 600 "$TMP/unr"
-  check "proj_backup of a file that cannot be read fails, and writes nothing" '[[ "$got" == 1 && ! -e "$TMP/unr.bak" ]]' "got '$got'"
 fi
-printf 'secret\n' > "$TMP/sec"; chmod 600 "$TMP/sec"
-proj_backup "$TMP/sec" "$TMP/sec.bak"; rc=$?
-check "proj_backup copies the file with its mode" '[[ "$rc" == 0 && "$(cat "$TMP/sec.bak")" == secret && "$(_perms_of "$TMP/sec.bak")" == rw------- ]]' "rc=$rc perms=$(_perms_of "$TMP/sec.bak")"
 # _proj_write refuses once the pinned destination is no longer the directory
 # this run started in.
 mkdir -p "$TMP/pd"; proj_dest_pin "$TMP/pd"

@@ -115,8 +115,8 @@ parse_invocation() {
   done < "$file"
 }
 
-# _mig_backup_name VAR FILE — VAR = a free backup name for FILE (project-files.sh:
-# `proj_backup_name()`, PRJ-20), or the ERROR and status 1.
+# _mig_backup_name VAR FILE — VAR = a free backup name for FILE, or the ERROR
+# and status 1. The name is project-files.sh: `proj_backup_name()`'s (PRJ-20).
 _mig_backup_name() {
   proj_backup_name "$1" "$2.pre-migrate" && return 0
   printf 'ERROR: no free backup name for %s (%s.pre-migrate.<time>.99 is taken); remove old backups and re-run.\n' \
@@ -237,34 +237,39 @@ process_project() {
   # Held open from here: every write below is refused once the path no longer
   # names this directory (project-files.sh: `proj_dest_pin()`).
   proj_dest_pin "$dest" || { rm -rf "$mtmp"; printf 'ERROR: cannot hold %s open\n' "$dest" >&2; return 1; }
-  # The launcher and sandbox.env are backed up from the copies they were parsed
-  # from, so a backup is what was read; sandbox.local.env, never parsed, through
-  # proj_backup. Each keeps its mode, as does its replacement. Every name is
-  # chosen before the first backup is written, so a refusal changes nothing (PRJ-20).
-  local f="${dest}/sandbox.local.env" bk_env="" bk_runme="" bk_local=""
+  # Each file is backed up from the copy read of it, so a backup is what was
+  # read, and each keeps its mode, as does its replacement. sandbox.local.env,
+  # never parsed, is read here: once, like the others, so one that appears
+  # meanwhile is not met half way through (PRJ-24). Every name is chosen before
+  # the first backup is written, so a refusal changes nothing (PRJ-20).
+  local f="${dest}/sandbox.local.env" bk_env="" bk_runme="" bk_local="" local_read=""
+  if [[ ! -L "$f" && -f "$f" ]]; then
+    _proj_read "$f" "$mtmp/sandbox.local.env" 16777216 || {
+      rm -rf "$mtmp"; proj_dest_unpin
+      printf 'ERROR: cannot read %s to back it up; fix its permissions and re-run.\n' "$f" >&2
+      return 1
+    }
+    local_perms="$_proj_perms" local_read=1
+  fi
   if { [[ -n "$env_perms" ]] && ! _mig_backup_name bk_env "${dest}/sandbox.env"; } \
      || ! _mig_backup_name bk_runme "$old_runme" \
-     || { [[ ! -L "$f" && -f "$f" ]] && ! _mig_backup_name bk_local "$f"; }; then
+     || { [[ -n "$local_read" ]] && ! _mig_backup_name bk_local "$f"; }; then
     rm -rf "$mtmp"; proj_dest_unpin; return 1
   fi
   if [[ -n "$env_perms" ]]; then
-    bk="${bk_env:?}"
-    _proj_write "$mtmp/sandbox.env" "$bk" "$env_perms" || { rm -rf "$mtmp"; proj_dest_unpin; printf 'ERROR: could not back up %s/sandbox.env\n' "$dest" >&2; return 1; }
+    _proj_write "$mtmp/sandbox.env" "$bk_env" "$env_perms" || { rm -rf "$mtmp"; proj_dest_unpin; printf 'ERROR: could not back up %s/sandbox.env\n' "$dest" >&2; return 1; }
   elif [[ -e "${dest}/sandbox.env" || -L "${dest}/sandbox.env" ]]; then
     printf '  NOTE: %s/sandbox.env is a link or not a regular file; it is not backed up, and is replaced\n' "$dest"
   fi
-  bk="${bk_runme:?}"
-  _proj_write "$mtmp/runme.sh" "$bk" "$runme_perms" || { rm -rf "$mtmp"; proj_dest_unpin; printf 'ERROR: could not back up %s\n' "$old_runme" >&2; return 1; }
+  _proj_write "$mtmp/runme.sh" "$bk_runme" "$runme_perms" || { rm -rf "$mtmp"; proj_dest_unpin; printf 'ERROR: could not back up %s\n' "$old_runme" >&2; return 1; }
   # Same no-clobber rule as project-init.sh's .pre-init backup: a second
   # migration of the same project must not overwrite the first backup, which
   # is the only copy of the original. A link is not followed: it is named, and
   # replaced by what is written below.
-  if [[ -L "$f" ]]; then
+  if [[ -n "$local_read" ]]; then
+    _proj_write "$mtmp/sandbox.local.env" "$bk_local" "$local_perms" || { rm -rf "$mtmp"; proj_dest_unpin; printf 'ERROR: could not back up %s\n' "$f" >&2; return 1; }
+  elif [[ -L "$f" ]]; then
     printf '  NOTE: %s is a link; it is not backed up, and is replaced\n' "$f"
-  elif [[ -f "$f" ]]; then
-    bk="${bk_local:?}"
-    proj_backup "$f" "$bk" || { rm -rf "$mtmp"; proj_dest_unpin; printf 'ERROR: could not back up %s\n' "$f" >&2; return 1; }
-    local_perms="$_proj_perms"
   fi
 
   {

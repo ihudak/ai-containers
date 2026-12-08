@@ -194,18 +194,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`project-init.sh` expands `~user/…` on macOS.** It looked the user up with
   `getent`, which macOS does not have, so a path typed as `~name/…` was written
-  as typed. Bash's own tilde expansion does it now (bugs review PRJ-19).
+  as typed. Bash's own tilde expansion does it now, for a name of letters,
+  digits and `._@-` that starts with a letter or `_`; any other name (winbind's
+  `DOM\user`) is still looked up with `getent` where there is one. `~1`, `~+`
+  and `~-` stay as typed: `getent` took `~1` for uid 1's home (bugs review
+  PRJ-19).
 - **A re-init or a migration no longer replaces a backup made earlier in the
   same second.** A third run in one second chose the second's timestamped
   `.pre-init` or `.pre-migrate` name again and renamed its backup over it.
-  Names now go on to `.2` … `.99`, past which the run stops before writing
-  anything (bugs review PRJ-20).
+  Names now go on to `.2` … `.99`. Past that, `project-init.sh` stops before
+  writing anything, and `migrate-runme.sh` refuses that project and goes on to
+  the next (bugs review PRJ-20).
 - **`multiline-env.sh` and `sync-to-projects.sh` make their temporary directory
   before any project.** With none to be had, `multiline-env.sh` skipped every
   project as one whose engine copy was too old and exited 0, and
   `sync-to-projects.sh` ended at the first project with a `sandbox.conf`, that
   project half synced and the rest not at all. Both now stop first, with an
-  `ERROR` and status 1 (bugs review PRJ-21, PRJ-22).
+  `ERROR` and status 1. And a command that fails in one project's sync (a
+  hook's `exit 1`, a full disk) now ends that project's sync, not the run: it is
+  that project's `ERROR`, the projects after it are synced, and the run exits 1
+  (bugs review PRJ-21, PRJ-22).
+- **A re-init stops before it changes the project.** With no temporary
+  directory, with a `sandbox.env` or `sandbox.local.env` it cannot read, or with
+  its input ending at `runme.sh`'s `Overwrite?`, `project-init.sh` stopped after
+  it had rewritten the shared files, and sometimes `sandbox.env`. It now asks
+  that question, reads both files and writes their backups before anything else
+  (bugs review PRJ-24).
 - **`migrate-runme.sh` exits 1 when a project could not be migrated**, and
   counts it in the summary's new `Failed:`; it printed the error and exited 0
   (bugs review PRJ-23).

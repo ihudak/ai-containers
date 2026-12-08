@@ -293,6 +293,40 @@ for f in sandbox.env runme.sh sandbox.local.env; do
     && pass "PRJ-20: with every $f backup name taken, the migration refuses and writes nothing" \
     || fail "PRJ-20: every $f backup name taken (rc=$rc, changed=$([[ "$before" == "$after" ]] && echo no || echo yes)): $o21"
 done
+# A sandbox.local.env that is a link is not backed up, so it needs no free name:
+# with every one taken the migration goes on, names the link and leaves what it
+# leads to as it was.
+f22="$(mkproj f22 < "$d1/runme.sh.pre-migrate")"; d22="$f22/.ai-containers"
+printf 'X=outside\n' > "$TMP/f22-target"; ln -s "$TMP/f22-target" "$d22/sandbox.local.env"
+: > "$d22/sandbox.local.env.pre-migrate"; : > "$d22/sandbox.local.env.pre-migrate.$ts"
+for (( n = 2; n <= 99; n++ )); do : > "$d22/sandbox.local.env.pre-migrate.$ts.$n"; done
+o22="$(PATH="$DS:$PATH" mig "$f22")"; rc=$?
+[[ $rc -eq 0 && "$o22" == *"Migrated: 1  Skipped: 0  Failed: 0"* \
+   && "$o22" == *"NOTE: $d22/sandbox.local.env is a link; it is not backed up"* \
+   && "$(cat "$TMP/f22-target")" == X=outside ]] \
+  && pass "PRJ-20: a sandbox.local.env that is a link needs no backup name, all of them taken" \
+  || fail "PRJ-20: a sandbox.local.env link with every backup name taken (rc=$rc): $o22"
+# A backup keeps its file's mode: sandbox.local.env may hold a token.
+f24="$(mkproj f24 < "$d1/runme.sh.pre-migrate")"; d24="$f24/.ai-containers"
+printf 'X=1\n' > "$d24/sandbox.local.env"; chmod 600 "$d24/sandbox.local.env"
+printf 'IMAGE_NAME=x\n' > "$d24/sandbox.env"; chmod 640 "$d24/sandbox.env"
+o24="$(mig "$f24")"; rc=$?
+perm24() { ls -lnd "$1" | cut -c2-10; }
+[[ $rc -eq 0 && "$(perm24 "$d24/sandbox.local.env.pre-migrate")" == rw------- \
+   && "$(perm24 "$d24/sandbox.env.pre-migrate")" == rw-r----- && "$(perm24 "$d24/sandbox.env")" == rw-r----- ]] \
+  && pass "a migration's backups, and its new sandbox.env, keep the old files' modes" \
+  || fail "a migration's backups keep the old files' modes (rc=$rc): $(cd "$d24" && ls -ln sandbox*.env* | tr '\n' ' ') $o24"
+# PRJ-24: a sandbox.local.env that appeared while the migration ran (here: made by
+# the `mktemp -u` of its first backup's write) ended the whole run at
+# `${bk_local:?}`, with no summary. Each file is looked at once.
+RS="$TMP/race-shim"; mkdir -p "$RS"
+printf '#!/bin/sh\nif [ "$1" = -u ] && [ ! -e "$RACE_MARK" ]; then : > "$RACE_MARK"; printf "X=late\\n" > "$RACE_FILE"; fi\nexec "%s" "$@"\n' \
+  "$(command -v mktemp)" > "$RS/mktemp"; chmod +x "$RS/mktemp"
+f23="$(mkproj f23 < "$d1/runme.sh.pre-migrate")"; d23="$f23/.ai-containers"
+o23="$(RACE_FILE="$d23/sandbox.local.env" RACE_MARK="$TMP/race23.done" PATH="$RS:$PATH" mig "$f23")"; rc=$?
+[[ $rc -eq 0 && -e "$TMP/race23.done" && "$o23" == *"Migrated: 1  Skipped: 0  Failed: 0"* ]] \
+  && pass "PRJ-24: a sandbox.local.env that appears during a migration does not end the run" \
+  || fail "PRJ-24: a sandbox.local.env that appears during a migration (rc=$rc, raced=$([[ -e "$TMP/race23.done" ]] && echo yes || echo no)): $o23"
 # No IMAGE_NAME in the old launcher: sandbox.env's is kept.
 f3="$(mkproj f3 <<'OLD'
 export AI_CONTAINER_GROUP=bad/name

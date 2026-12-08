@@ -421,22 +421,6 @@ proj_backup_name() {
   return 1
 }
 
-# proj_backup FILE BACKUP — copy FILE to BACKUP (a fresh name) through
-# _proj_read and _proj_write, with FILE's mode: a .pre-init or .pre-migrate
-# backup made with cp copied whatever a link there pointed at into the project.
-# 1 when FILE is a link, not a regular file, too large or unreadable.
-proj_backup() {
-  local tmpd rc=0
-  tmpd="$(mktemp -d)" || return 1
-  if _proj_read "$1" "$tmpd/f" 16777216; then
-    _proj_write "$tmpd/f" "$2" "$_proj_perms" || rc=1
-  else
-    rc=1
-  fi
-  rm -rf "$tmpd"
-  return "$rc"
-}
-
 # proj_version_record SRC DEST — version_record (version.sh) into a private
 # directory, then renamed in as DEST/engine-version, or a stale one removed.
 proj_version_record() {

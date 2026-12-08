@@ -199,6 +199,8 @@ _sync_errors=0
 sync_error() {
   printf 'ERROR: %s\n' "$1" >&2
   _sync_errors=$((_sync_errors + 1))
+  # In sync_one's subshell, also counted where the run can read it.
+  [[ -z "${_sync_err_file:-}" ]] || printf 'x\n' >> "$_sync_err_file"
 }
 
 # sync_sandbox_conf DEST — reconcile DEST/sandbox.conf through a private copy:
@@ -511,6 +513,26 @@ sync_project() {
 
 # ── Main ───────────────────────────────────────────────────────────────────────
 
+# sync_one PATH — sync_project in a subshell of its own, with set -e on: a
+# command that fails there (a hook's exit 1, a mktemp or a write on a full disk)
+# ends that project's sync, not the run, and is that project's error (PRJ-22).
+# It ended the run, and the projects after it were never synced. What the
+# subshell counts reaches this shell through a file of the run's.
+sync_one() {
+  local rc n
+  : > "$sync_tmp/errors"
+  set +e
+  ( set -e; _sync_err_file="$sync_tmp/errors"; sync_project "$1" )
+  rc=$?
+  set -e
+  n="$(wc -l < "$sync_tmp/errors" | tr -d ' ')"
+  _sync_errors=$(( _sync_errors + n ))
+  if (( rc != 0 )); then
+    sync_error "the sync of $1 stopped at a command that failed (status $rc); run it again once that is fixed"
+    printf '  INCOMPLETE (see ERROR above)\n'
+  fi
+}
+
 # sync_project's very first action is an rsync call, and this script runs under
 # set -euo pipefail — so a missing rsync previously killed the sync silently
 # after only printing "Syncing → ...", copying nothing at all (not even the
@@ -542,7 +564,7 @@ if [[ $# -ge 1 ]]; then
     printf 'ERROR: path does not exist: %s\n' "$1" >&2
     exit 1
   }
-  sync_project "$project_path"
+  sync_one "$project_path"
   (( _sync_errors == 0 )) || exit 1
   exit 0
 fi
@@ -558,7 +580,7 @@ count=0
 while IFS= read -r line || [[ -n "$line" ]]; do
   # Skip blank lines and comments
   [[ -z "$line" || "$line" == \#* ]] && continue
-  sync_project "$line"
+  sync_one "$line"
   (( count++ )) || true
 done < "$projects_conf"
 
@@ -568,6 +590,6 @@ if [[ $count -eq 0 ]]; then
 fi
 
 if (( _sync_errors > 0 )); then
-  printf '%d write(s) failed; see the ERROR lines above.\n' "$_sync_errors" >&2
+  printf '%d error(s); see the ERROR lines above.\n' "$_sync_errors" >&2
   exit 1
 fi
