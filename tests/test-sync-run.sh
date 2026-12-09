@@ -116,7 +116,9 @@ run_sync "$TMP" "$TMP/no-such-project"
 # with its path on the command line.
 mkproj pw; mkdir "$TMP/pw/.ai-containers/sandbox.sh"
 run_sync "$TMP" "$TMP/pw"
-[[ $rc -eq 1 && "$out" == *"ERROR: could not write $TMP/pw/.ai-containers/sandbox.sh"* \
+# The run names the path as `cd` and `pwd` spell it: a TMPDIR written with
+# `/./` (the symlinked-TMPDIR arm) is spelled without it.
+[[ $rc -eq 1 && "$out" == *"ERROR: could not write $(cd "$TMP" && pwd)/pw/.ai-containers/sandbox.sh"* \
    && "$out" == *"  INCOMPLETE (see ERROR above)"* && "$out" != *$'\n  OK'* ]] \
   && pass "a project whose write fails is INCOMPLETE and the run exits 1" \
   || fail "a project whose write fails (rc=$rc): $out"

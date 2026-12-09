@@ -775,25 +775,43 @@ u_run() {
 nt="$TMP/no-such-dir"
 
 # PRJ-25: a repair that could not make its temporary directory returned 0 and
-# said nothing, so the project's sync said OK with sandbox.env not backfilled,
-# or GIT-20's `unset CDPATH` not added. Now it is that project's ERROR, counted,
-# and the sync goes on: status 0, the file as it was.
+# said nothing, so sandbox.env went without its backfill, runme.sh without
+# GIT-20's `unset CDPATH`, the inner .gitignore without its patterns, and nothing
+# said so. Each now names it in a NOTE, as it names a write that fails, and the
+# sync goes on: status 0, nothing counted, the file as it was.
 u25="$TMP/u25"; mkdir -p "$u25"
 printf '#!/usr/bin/env bash\nexport IMAGE_NAME=lit-img\n' > "$u25/x.sh"
 U_TMPDIR="$nt" u_run backfill_sandbox_env "$u25"
-[[ "$u_rc" == 0 && "$u_errs" == 1 && ! -e "$u25/sandbox.env" \
-   && "$u_err" == *"ERROR: cannot make a temporary directory; $u25/sandbox.env is not backfilled"* ]] \
-  && pass "PRJ-25: backfill_sandbox_env with no temporary directory is a counted ERROR, status 0" \
+[[ "$u_rc" == 0 && "$u_errs" == 0 && ! -e "$u25/sandbox.env" \
+   && "$u_out" == *"NOTE: cannot make a temporary directory; $u25/sandbox.env is not backfilled."* ]] \
+  && pass "PRJ-25: backfill_sandbox_env with no temporary directory says so, status 0" \
   || fail "PRJ-25: backfill_sandbox_env with no temporary directory (rc=$u_rc errors=$u_errs): $u_out $u_err"
 printf '#!/usr/bin/env bash\n# mine\nexec ./runme.sh "$@"\n' > "$u25/runme.sh"
 c25="$(cksum < "$u25/runme.sh")"
 for fn in migrate_launcher_naming backfill_launcher_cdpath; do
   U_TMPDIR="$nt" u_run "$fn" "$u25"
-  [[ "$u_rc" == 0 && "$u_errs" == 1 && "$(cksum < "$u25/runme.sh")" == "$c25" \
-     && "$u_err" == *"ERROR: cannot make a temporary directory; $u25/runme.sh is not checked for "* ]] \
-    && pass "PRJ-25: $fn with no temporary directory is a counted ERROR, status 0" \
+  [[ "$u_rc" == 0 && "$u_errs" == 0 && "$(cksum < "$u25/runme.sh")" == "$c25" \
+     && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked for "* ]] \
+    && pass "PRJ-25: $fn with no temporary directory says so, status 0" \
     || fail "PRJ-25: $fn with no temporary directory (rc=$u_rc errors=$u_errs): $u_out $u_err"
 done
+mkdir -p "$u25/.git"
+U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25"
+[[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
+   && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25/.gitignore: no temporary directory could be made."* ]] \
+  && pass "PRJ-25: ensure_ai_containers_ignored with no temporary directory says so, status 0" \
+  || fail "PRJ-25: ensure_ai_containers_ignored with no temporary directory (rc=$u_rc): $u_out $u_err"
+U_TMPDIR="$nt" u_run ensure_inner_gitignore "$u25"
+[[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
+   && "$u_out" == *"NOTE: could not backfill $u25/.gitignore: no temporary directory could be made"* ]] \
+  && pass "PRJ-25: ensure_inner_gitignore with no temporary directory says so, status 0" \
+  || fail "PRJ-25: ensure_inner_gitignore with no temporary directory (rc=$u_rc): $u_out $u_err"
+U_TMPDIR="$nt" u_run proj_version_record "$REPO_DIR" "$u25"
+[[ "$u_rc" == 0 && ! -e "$u25/engine-version" \
+   && "$u_out" == *"NOTE: could not record the engine version in $u25: no temporary directory could be made"* ]] \
+  && pass "PRJ-25: proj_version_record with no temporary directory says so, status 0" \
+  || fail "PRJ-25: proj_version_record with no temporary directory (rc=$u_rc): $u_out $u_err"
+rm -rf "$u25/.git"
 # A runme.sh that is a link is left before anything needs a temporary directory.
 u25l="$TMP/u25l"; mkdir -p "$u25l"; ln -s "$u25/runme.sh" "$u25l/runme.sh"
 for fn in migrate_launcher_naming backfill_launcher_cdpath; do

@@ -58,9 +58,8 @@ backfill_sandbox_env() {
   # whose value is a literal — skipping templates like the `${project_name}-...`
   # line in a copied project-init.sh. Only regular files, each read through
   # _proj_read: a FIFO among them hung the sync, and a link was read through.
-  # Without a temporary directory it is that project's ERROR: it returned 0 in
-  # silence, and the sync said OK with sandbox.env not backfilled (PRJ-25).
-  tmpd="$(mktemp -d)" || { sync_error "cannot make a temporary directory; ${dest}/sandbox.env is not backfilled"; return 0; }
+  # Named, as a write that fails is: it returned 0 and said nothing (PRJ-25).
+  tmpd="$(mktemp -d)" || { printf '  NOTE: cannot make a temporary directory; %s/sandbox.env is not backfilled.\n' "$dest"; return 0; }
   for f in "$dest"/*.sh; do
     [[ -f "$f" && ! -L "$f" ]] || continue
     _proj_read "$f" "$tmpd/sh" 8388608 || continue
@@ -243,7 +242,7 @@ sync_sandbox_conf() {
 migrate_launcher_naming() {
   local f="$1/runme.sh" tmpd
   [[ -f "$f" && ! -L "$f" ]] || return 0
-  tmpd="$(mktemp -d)" || { sync_error "cannot make a temporary directory; $f is not checked for a ./runme.sh self-call"; return 0; }
+  tmpd="$(mktemp -d)" || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked for a ./runme.sh self-call.\n'; return 0; }
   if _proj_read "$f" "$tmpd/orig"; then
     sed '/^[[:space:]]*#/!s#\./runme\.sh#./sandbox.sh#g' "$tmpd/orig" > "$tmpd/new" \
       && ! cmp -s "$tmpd/orig" "$tmpd/new" \
@@ -264,8 +263,7 @@ backfill_launcher_cdpath() {
   local f="$1/runme.sh" tmpd
   local cdline='cd "$(dirname "${BASH_SOURCE[0]}")"'
   [[ -f "$f" && ! -L "$f" ]] || return 0
-  # What it adds is a fix (GIT-20), so not looking is an ERROR; it said nothing (PRJ-25).
-  tmpd="$(mktemp -d)" || { sync_error "cannot make a temporary directory; $f is not checked for \`unset CDPATH\`"; return 0; }
+  tmpd="$(mktemp -d)" || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked for `unset CDPATH`.\n'; return 0; }
   if _proj_read "$f" "$tmpd/orig" && grep -qF "$cdline" "$tmpd/orig" \
      && ! grep -q '^unset CDPATH' "$tmpd/orig"; then
     if awk -v cdline="$cdline" '
