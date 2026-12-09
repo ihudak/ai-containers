@@ -1335,3 +1335,14 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **Expected:** a redirection is neither a source nor the destination. Not seen: one written onto the destination with no space between (`cp <src> <dst>>/dev/null`) is still read as part of it; no test is written so.
 - **Tests:** `tests/test-falsify-targets.sh`'s synthetic repository copies a file with `cp <src> <dst>` followed by `2>/dev/null`, `&>/dev/null` and `> /dev/null`, and runs `<dst>`: each executed. Red on the old code but for `&>/dev/null`, and on TST-59's fifth fix for all three.
 - **Found by:** the review of TST-59's fifth fix.
+
+### PRJ-25: `sync-to-projects.sh` skips three repairs without a word when it cannot make a temporary directory, and calls the project OK
+- **Status: FIXED** (2026-12-09, Linux agent). Each is that project's `ERROR`, counted, naming what was not done, and the project's sync goes on: `sandbox.env` not backfilled, `runme.sh` not checked for a `./runme.sh` self-call, or not checked for `unset CDPATH`.
+- **Severity:** LOW (a temporary directory that cannot be made inside the run's own: a full disk, or one out of inodes; for `runme.sh` the launcher check's own `NOTE` said it was not checked, for `sandbox.env` nothing did, and the project's sync said OK)
+- **Confidence:** CONFIRMED (2026-12-09, in `tests/test-sync-project.sh` on the old code: with `TMPDIR` naming no directory each returned 0, printed only `mktemp`'s own message and counted no error)
+- **Location:** `sync-to-projects.sh`: `backfill_sandbox_env()`, `migrate_launcher_naming()` and `backfill_launcher_cdpath()` (`tmpd="$(mktemp -d)" || return 0`)
+- **Introduced:** 2026-11-02 (`799f959` for the two launcher repairs, `1c960c6` for the backfill)
+- **What happens:** each returned 0 before doing anything, and nothing counted it. PRJ-22 made a failure in the rest of a project's sync that project's error; these three stayed silent.
+- **Expected:** a repair that could not look is that project's error, as `sync_sandbox_conf()`'s is.
+- **Tests:** `tests/test-sync-project.sh`: each of the three with `TMPDIR` naming no directory returns 0, counts one error and names what it did not do, the file as it was; red on the old code. With `runme.sh` a link, both launcher repairs still say nothing and count nothing.
+- **Found by:** writing GAP-2's tests for `sync-to-projects.sh`: a test of their status alone, which kills the survivors that make each return 1, would have pinned the silence.

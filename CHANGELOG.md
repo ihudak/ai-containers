@@ -226,6 +226,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`migrate-runme.sh` exits 1 when a project could not be migrated**, and
   counts it in the summary's new `Failed:`; it printed the error and exited 0
   (bugs review PRJ-23).
+- **`sync-to-projects.sh` says when it could not backfill `sandbox.env` or check
+  `runme.sh`.** With no temporary directory to be had (a full disk), the
+  `sandbox.env` backfill, the `./runme.sh` self-call repoint and GIT-20's
+  `unset CDPATH` were skipped without a word, and the project's sync said OK.
+  Each is now that project's `ERROR`, and the run exits 1 (bugs review PRJ-25).
 - **The falsify tier sees a test that runs a file as `"$BASH" <file>`.**
   `tests/falsify/derive-targets.sh` took `$BASH` for the path of the program it
   runs and looked no further, so `tests/test-rsync-preflight.sh`, which runs
