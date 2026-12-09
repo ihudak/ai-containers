@@ -219,8 +219,17 @@ mkrepo "$P/tr" && mkdir -p "$P/tr/.ai-containers" && : > "$P/tr/.ai-containers/x
 got="$(eai "$P/tr")"
 check "a repository that tracks .ai-containers/: 0, nothing written" '[[ "$got" == 0 && ! -e "$P/tr/.gitignore" ]]' "got '$got': $(cat "$TMP/eai.out")"
 mkrepo "$P/plain3"
-got="$( ( mktemp() { return 1; }; ensure_ai_containers_ignored "$P/plain3" >/dev/null 2>&1; echo $? ) )"
-check "with no temporary directory to be had: 0, nothing written" '[[ "$got" == 0 && ! -e "$P/plain3/.gitignore" ]]' "got '$got'"
+got="$( ( mktemp() { return 1; }; ensure_ai_containers_ignored "$P/plain3" > "$TMP/eai.out" 2>&1; echo $? ) )"
+check "with no temporary directory to be had: 0, nothing written, and says so (PRJ-25)" \
+  '[[ "$got" == 0 && ! -e "$P/plain3/.gitignore" ]] && grep -qF "not added to plain3/.gitignore: no temporary directory could be made." "$TMP/eai.out"' "got '$got': $(cat "$TMP/eai.out")"
+# A .git file is read into a temporary file first: with none to be had, that
+# is the reason given, not that the file names no git directory (PRJ-25).
+mkrepo "$TMP/gfreal"; mkdir -p "$P/gfile"; printf 'gitdir: %s\n' "$TMP/gfreal/.git" > "$P/gfile/.git"
+got="$( ( mktemp() { return 1; }; ensure_ai_containers_ignored "$P/gfile" > "$TMP/eai.out" 2>&1; echo $? ) )"
+check "a .git file with no temporary file to be had: 0, nothing written, and that reason given (PRJ-25)" \
+  '[[ "$got" == 0 && ! -e "$P/gfile/.gitignore" ]] && grep -qF "not added to gfile/.gitignore: no temporary directory could be made." "$TMP/eai.out" && ! grep -qF "names no git directory" "$TMP/eai.out"' "got '$got': $(cat "$TMP/eai.out")"
+got="$(eai "$P/gfile")"
+check "  … and the same .git file, read, gets the line" '[[ "$got" == 0 ]] && grep -qx "/.ai-containers/" "$P/gfile/.gitignore"' "got '$got': $(cat "$TMP/eai.out")"
 
 # ── ensure_inner_gitignore ───────────────────────────────────────────────────
 I="$TMP/inner"; mkdir -p "$I"
