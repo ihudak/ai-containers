@@ -515,7 +515,20 @@ for f in sourced.sh parsed-only.sh shellchecked.sh grepped.sh heredoc-named.sh \
          printf-sourced.sh printf-prose.sh argv-sourced.sh argv-not-dragged.sh \
          awk-read.sh redir-out.sh v-opnd.sh f-opnd.sh argv-heredoc.sh \
          dollar-bash.sh dollar-bash-braced.sh dollar-bash-parsed.sh \
-         dollar-bash-c.sh dollar-bash-ml.sh dollar-bash-ml-braced.sh; do
+         dollar-bash-c.sh dollar-bash-ml.sh dollar-bash-ml-braced.sh \
+         opts-ec.sh opts-uc.sh opts-c-e.sh opts-o-pipefail.sh opts-e-c-ml.sh \
+         opts-o-pipefail-ml.sh opts-nc.sh opts-o-noexec.sh opts-nc-ml.sh \
+         opts-euo.sh opts-co.sh opts-eo-file.sh opts-plus-n.sh opts-plus-o-noexec.sh \
+         opts-norc.sh opts-rcfile.sh opts-rcfile-arg.sh opts-D.sh opts-s.sh \
+         bin-bash.sh bin-bash-ml.sh after-semi.sh after-pipe.sh redir-before.sh \
+         after-bare.sh redir-dup.sh redir-dup2.sh redir-mid.sh o-end.sh \
+         opts-plus-c.sh opts-plus-s.sh long-after-short.sh stdin.sh stdin-s.sh \
+         stdin-n.sh plus-alone.sh dashdash-dash.sh pp-stdin.sh long-norc.sh \
+         here-after.sh redir-clobber.sh redir-clobber2.sh redir-dupvar.sh \
+         dash-redir.sh procsub-var.sh redir-indup.sh redir-clobber3.sh \
+         amp-redir2.sh printf-dup.sh amp-zero.sh q-gt.sh q-sq.sh q-esc.sh \
+         q-lt.sh amp-zero-ml.sh amp-argv-ml.sh cp-src.sh cp-src2.sh cp-src3.sh \
+         q-open.sh q-dq.sh; do
   printf '#!/usr/bin/env bash\n: %s\n' "$f" > "$FIX/$f"
 done
 cat > "$FIX/sourced.sh" <<'FIXEOF'
@@ -553,6 +566,9 @@ fx_g() {
 }
 fx_h() {
   echo h
+}
+fx_i() {
+  echo i
 }
 FIXEOF
 cat > "$FIX/tests/test-other.sh" <<'FIXEOF'
@@ -608,20 +624,111 @@ awk '{ print }' "$REPO_DIR/awk-read.sh" > /dev/null
 "${BASH}" -c '
   source "$1"
 ' _ "$REPO_DIR/dollar-bash-ml-braced.sh"
+bash -ec 'source "$1"' _ "$REPO_DIR/opts-ec.sh"
+"$BASH" -uc 'source "$1"' _ "$REPO_DIR/opts-uc.sh"
+bash -c -e 'source "$1"' _ "$REPO_DIR/opts-c-e.sh"
+bash -o pipefail -c 'source "$1"' _ "$REPO_DIR/opts-o-pipefail.sh"
+bash -nc 'source "$1"' _ "$REPO_DIR/opts-nc.sh"
+bash -o noexec -c 'source "$1"' _ "$REPO_DIR/opts-o-noexec.sh"
+bash -e -c '
+  source "$1"
+' _ "$REPO_DIR/opts-e-c-ml.sh"
+"$BASH" -o pipefail -c '
+  source "$1"
+' _ "$REPO_DIR/opts-o-pipefail-ml.sh"
+bash -nc '
+  source "$1"
+' _ "$REPO_DIR/opts-nc-ml.sh"
+bash -euo pipefail -c 'source "$1"' _ "$REPO_DIR/opts-euo.sh"
+bash -co pipefail 'source "$1"' _ "$REPO_DIR/opts-co.sh"
+bash -eo pipefail "$REPO_DIR/opts-eo-file.sh"
+bash -n +n "$REPO_DIR/opts-plus-n.sh"
+bash -o noexec +o noexec -c 'source "$1"' _ "$REPO_DIR/opts-plus-o-noexec.sh"
+bash -norc -c 'source "$1"' _ "$REPO_DIR/opts-norc.sh"
+bash --rcfile "$REPO_DIR/opts-rcfile-arg.sh" "$REPO_DIR/opts-rcfile.sh"
+bash -D "$REPO_DIR/opts-D.sh"
+bash -s "$REPO_DIR/opts-s.sh" < /dev/null
+/bin/bash "$REPO_DIR/bin-bash.sh"
+/bin/bash -c '
+  source "$1"
+' _ "$REPO_DIR/bin-bash-ml.sh"
+bash -c 'true'; bash "$REPO_DIR/after-semi.sh"
+bash -c 'true' | bash "$REPO_DIR/after-pipe.sh"
+2>/dev/null bash "$REPO_DIR/redir-before.sh"
+printf 'true\n' | bash; bash "$REPO_DIR/after-bare.sh"
+>&2 bash "$REPO_DIR/redir-dup.sh"
+2>&1 bash "$REPO_DIR/redir-dup2.sh"
+bash 2>/dev/null "$REPO_DIR/redir-mid.sh"
+bash -o; bash "$REPO_DIR/o-end.sh"
+bash +c 'source "$1"' _ "$REPO_DIR/opts-plus-c.sh"
+bash +s "$REPO_DIR/opts-plus-s.sh"
+bash -e --rcfile rc "$REPO_DIR/long-after-short.sh"
+bash < "$REPO_DIR/stdin.sh"
+bash -s arg < "$REPO_DIR/stdin-s.sh"
+bash -n < "$REPO_DIR/stdin-n.sh"
+bash + "$REPO_DIR/plus-alone.sh"
+bash -- - "$REPO_DIR/dashdash-dash.sh"
+bash --pretty-print < "$REPO_DIR/pp-stdin.sh"
+bash -e --norc "$REPO_DIR/long-norc.sh"
+bash >|"$REPO_DIR/../clobber.log" "$REPO_DIR/redir-clobber.sh"
+>|"$REPO_DIR/../clobber.log" bash "$REPO_DIR/redir-clobber2.sh"
+bash 2>&"$fd" "$REPO_DIR/redir-dupvar.sh"
+bash - 2>/dev/null "$REPO_DIR/dash-redir.sh"
+GENP="$REPO_DIR/procsub-var.sh"
+bash <("$GENP")
+bash <&"$fd" "$REPO_DIR/redir-indup.sh"
+bash >|/dev/null "$REPO_DIR/redir-clobber3.sh"
+bash &>/dev/null "$REPO_DIR/amp-redir2.sh"
+printf 'bash %s\n' "$REPO_DIR/printf-dup.sh" >&2
+bash -c 'true' &>/dev/null "$REPO_DIR/amp-zero.sh"
+echo ">"|bash "$REPO_DIR/q-gt.sh"
+echo '>'|bash "$REPO_DIR/q-sq.sh"
+echo a\>|bash "$REPO_DIR/q-esc.sh"
+echo "<"& bash "$REPO_DIR/q-lt.sh"
+echo x >''|bash "$REPO_DIR/q-open.sh"
+echo "$(true)>"|bash -- "$REPO_DIR/q-dq.sh"
+bash -c 'true
+true'&>/dev/null "$REPO_DIR/amp-zero-ml.sh"
+bash -c 'true
+bash "$1"'&>/dev/null _ "$REPO_DIR/amp-argv-ml.sh"
+cp "$REPO_DIR/cp-src.sh" "$BIN/cp-dst" 2>/dev/null
+"$BIN/cp-dst"
+cp "$REPO_DIR/cp-src2.sh" "$BIN/cp-dst2" &>/dev/null
+"$BIN/cp-dst2"
+cp "$REPO_DIR/cp-src3.sh" "$BIN/cp-dst3" > /dev/null
+"$BIN/cp-dst3"
+bash <(sed -n '/^fx_i()/,/^}/p' "$REPO_DIR/extracted.sh")
+fx_i
 cat > "$REPO_DIR/written-stub.sh" <<'INNER'
 bash /elsewhere/heredoc-named.sh
 source /elsewhere/heredoc-named.sh
 INNER
+read -r _x <<<word
+bash "$REPO_DIR/here-after.sh"
 FIXEOF
 git -C "$FIX" init -q 2>/dev/null
 git -C "$FIX" add -A 2>/dev/null
 
 synth_want="$(cat <<'WANT'
+after-bare.sh|EXECUTED
+after-pipe.sh|EXECUTED
+after-semi.sh|EXECUTED
 aliased.sh|EXECUTED
+amp-argv-ml.sh|EXECUTED
+amp-redir2.sh|EXECUTED
+amp-zero-ml.sh|NOT-EXECUTED
+amp-zero.sh|NOT-EXECUTED
 argv-heredoc.sh|EXECUTED
 argv-not-dragged.sh|NOT-EXECUTED
 argv-sourced.sh|EXECUTED
 awk-read.sh|NOT-EXECUTED
+bin-bash-ml.sh|EXECUTED
+bin-bash.sh|EXECUTED
+cp-src.sh|EXECUTED
+cp-src2.sh|EXECUTED
+cp-src3.sh|EXECUTED
+dash-redir.sh|EXECUTED
+dashdash-dash.sh|NOT-EXECUTED
 dollar-bash-braced.sh|EXECUTED
 dollar-bash-c.sh|EXECUTED
 dollar-bash-ml-braced.sh|EXECUTED
@@ -631,14 +738,61 @@ dollar-bash.sh|EXECUTED
 extracted.sh|EXECUTED
 f-opnd.sh|NOT-EXECUTED
 grepped.sh|NOT-EXECUTED
+here-after.sh|EXECUTED
 heredoc-named.sh|NOT-EXECUTED
+long-after-short.sh|NOT-EXECUTED
+long-norc.sh|NOT-EXECUTED
 never-mentioned.sh|NOT-EXECUTED
+o-end.sh|EXECUTED
+opts-D.sh|NOT-EXECUTED
+opts-c-e.sh|EXECUTED
+opts-co.sh|EXECUTED
+opts-e-c-ml.sh|EXECUTED
+opts-ec.sh|EXECUTED
+opts-eo-file.sh|EXECUTED
+opts-euo.sh|EXECUTED
+opts-nc-ml.sh|NOT-EXECUTED
+opts-nc.sh|NOT-EXECUTED
+opts-norc.sh|EXECUTED
+opts-o-noexec.sh|NOT-EXECUTED
+opts-o-pipefail-ml.sh|EXECUTED
+opts-o-pipefail.sh|EXECUTED
+opts-plus-c.sh|EXECUTED
+opts-plus-n.sh|EXECUTED
+opts-plus-o-noexec.sh|EXECUTED
+opts-plus-s.sh|NOT-EXECUTED
+opts-rcfile-arg.sh|NOT-EXECUTED
+opts-rcfile.sh|EXECUTED
+opts-s.sh|NOT-EXECUTED
+opts-uc.sh|EXECUTED
 parsed-only.sh|NOT-EXECUTED
+plus-alone.sh|EXECUTED
+pp-stdin.sh|NOT-EXECUTED
+printf-dup.sh|NOT-EXECUTED
 printf-prose.sh|NOT-EXECUTED
 printf-sourced.sh|EXECUTED
+procsub-var.sh|EXECUTED
+q-dq.sh|EXECUTED
+q-esc.sh|EXECUTED
+q-gt.sh|EXECUTED
+q-lt.sh|EXECUTED
+q-open.sh|EXECUTED
+q-sq.sh|EXECUTED
+redir-before.sh|EXECUTED
+redir-clobber.sh|EXECUTED
+redir-clobber2.sh|EXECUTED
+redir-clobber3.sh|EXECUTED
+redir-dup.sh|EXECUTED
+redir-dup2.sh|EXECUTED
+redir-dupvar.sh|EXECUTED
+redir-indup.sh|EXECUTED
+redir-mid.sh|EXECUTED
 redir-out.sh|NOT-EXECUTED
 shellchecked.sh|NOT-EXECUTED
 sourced.sh|EXECUTED
+stdin-n.sh|NOT-EXECUTED
+stdin-s.sh|EXECUTED
+stdin.sh|EXECUTED
 transitive.sh|EXECUTED
 v-opnd.sh|NOT-EXECUTED
 var-path.sh|EXECUTED
@@ -666,6 +820,77 @@ check "  \"\$BASH\" -n is not execution" "NOT-EXECUTED" "$(synth_verdict dollar-
 check "  an argument a \"\$BASH\" -c body runs as \"\$1\" is executed" "EXECUTED" "$(synth_verdict dollar-bash-c.sh)"
 check "  … and so it is when the \"\$BASH\" -c body spans lines" "EXECUTED" "$(synth_verdict dollar-bash-ml.sh)"
 check "  … and when the \"\${BASH}\" -c body spans lines" "EXECUTED" "$(synth_verdict dollar-bash-ml-braced.sh)"
+# bash's options are read as bash reads them (TST-58): the walker took only a -c
+# standing alone and first, and the check for a body that spans lines only a -c
+# in the first word, -n included.
+check "  bash -ec runs its body" "EXECUTED" "$(synth_verdict opts-ec.sh)"
+check "  \"\$BASH\" -uc runs its body" "EXECUTED" "$(synth_verdict opts-uc.sh)"
+check "  bash -c -e runs its first operand" "EXECUTED" "$(synth_verdict opts-c-e.sh)"
+check "  bash -o pipefail -c: pipefail is -o's, not a file" "EXECUTED" "$(synth_verdict opts-o-pipefail.sh)"
+check "  bash -nc is not execution" "NOT-EXECUTED" "$(synth_verdict opts-nc.sh)"
+check "  bash -o noexec -c is not execution" "NOT-EXECUTED" "$(synth_verdict opts-o-noexec.sh)"
+check "  a bash -e -c body that spans lines is code" "EXECUTED" "$(synth_verdict opts-e-c-ml.sh)"
+check "  a \"\$BASH\" -o pipefail -c body that spans lines is code" "EXECUTED" "$(synth_verdict opts-o-pipefail-ml.sh)"
+check "  a bash -nc body that spans lines is not" "NOT-EXECUTED" "$(synth_verdict opts-nc-ml.sh)"
+# Each o or O in a cluster takes a word, wherever it stands, if one is there;
+# the later of -n and +n wins; c and s count with either sign; a long option may
+# have one dash, before the first cluster only; -D, -s and --rcfile run no file
+# operand; with none, or -s, bash runs what a < hands it.
+check "  bash -euo pipefail -c runs its body" "EXECUTED" "$(synth_verdict opts-euo.sh)"
+check "  bash -co pipefail runs the word after pipefail" "EXECUTED" "$(synth_verdict opts-co.sh)"
+check "  bash -eo pipefail <file> runs the file" "EXECUTED" "$(synth_verdict opts-eo-file.sh)"
+check "  bash -n +n <file> runs it" "EXECUTED" "$(synth_verdict opts-plus-n.sh)"
+check "  bash -o noexec +o noexec -c runs its body" "EXECUTED" "$(synth_verdict opts-plus-o-noexec.sh)"
+check "  bash -norc -c runs its body (-norc is no -n)" "EXECUTED" "$(synth_verdict opts-norc.sh)"
+check "  bash --rcfile <rc> <file> runs the file" "EXECUTED" "$(synth_verdict opts-rcfile.sh)"
+check "  … and not the rc file, which a shell with a file is not interactive enough to read" "NOT-EXECUTED" "$(synth_verdict opts-rcfile-arg.sh)"
+check "  bash -D <file> lists its strings, running nothing" "NOT-EXECUTED" "$(synth_verdict opts-D.sh)"
+check "  bash -s <word> reads the script from stdin" "NOT-EXECUTED" "$(synth_verdict opts-s.sh)"
+check "  bash +c runs its body, as -c does" "EXECUTED" "$(synth_verdict opts-plus-c.sh)"
+check "  bash +s <word> reads the script from stdin, as -s does" "NOT-EXECUTED" "$(synth_verdict opts-plus-s.sh)"
+check "  bash -e --rcfile <rc> <file> is refused by bash: a long option after a cluster" "NOT-EXECUTED" "$(synth_verdict long-after-short.sh)"
+check "  bash < <file> runs the file" "EXECUTED" "$(synth_verdict stdin.sh)"
+check "  bash -s <word> < <file> runs the file" "EXECUTED" "$(synth_verdict stdin-s.sh)"
+check "  bash -n < <file> does not" "NOT-EXECUTED" "$(synth_verdict stdin-n.sh)"
+check "  bash + <file> runs the file: a lone + is an empty cluster" "EXECUTED" "$(synth_verdict plus-alone.sh)"
+check "  bash -- - <file> runs the file named -" "NOT-EXECUTED" "$(synth_verdict dashdash-dash.sh)"
+check "  bash --pretty-print < <file> only prints it" "NOT-EXECUTED" "$(synth_verdict pp-stdin.sh)"
+check "  bash -e --norc <file> is refused by bash, running nothing" "NOT-EXECUTED" "$(synth_verdict long-norc.sh)"
+check "  /bin/bash <file> is execution" "EXECUTED" "$(synth_verdict bin-bash.sh)"
+check "  a /bin/bash -c body that spans lines is code" "EXECUTED" "$(synth_verdict bin-bash-ml.sh)"
+# What follows a bash -c body and a ; or a | is a command of its own (TST-59),
+# and a redirection before a command hides it no more than after it.
+check "  the command after bash -c '…'; is walked" "EXECUTED" "$(synth_verdict after-semi.sh)"
+check "  the command after bash -c '…' | is walked" "EXECUTED" "$(synth_verdict after-pipe.sh)"
+check "  a command after a redirection is walked" "EXECUTED" "$(synth_verdict redir-before.sh)"
+check "  the command after bash with no operand and a ; is walked" "EXECUTED" "$(synth_verdict after-bare.sh)"
+check "  the command after bash -o and a ; is walked (-o takes no ;)" "EXECUTED" "$(synth_verdict o-end.sh)"
+check "  a command after >&2 is walked" "EXECUTED" "$(synth_verdict redir-dup.sh)"
+check "  a command after 2>&1 is walked" "EXECUTED" "$(synth_verdict redir-dup2.sh)"
+check "  bash 2>/dev/null <file> runs the file, not the redirection" "EXECUTED" "$(synth_verdict redir-mid.sh)"
+check "  bash >|<log> <file> runs the file, not the log" "EXECUTED" "$(synth_verdict redir-clobber.sh)"
+check "  a command after >|<log> is walked" "EXECUTED" "$(synth_verdict redir-clobber2.sh)"
+check "  bash 2>&\"\$fd\" <file> runs the file" "EXECUTED" "$(synth_verdict redir-dupvar.sh)"
+check "  bash - 2>/dev/null <file> runs the file" "EXECUTED" "$(synth_verdict dash-redir.sh)"
+check "  bash <(\"\$cmd\") runs the command in it" "EXECUTED" "$(synth_verdict procsub-var.sh)"
+check "  bash <&\"\$fd\" <file> runs the file" "EXECUTED" "$(synth_verdict redir-indup.sh)"
+check "  bash >|/dev/null <file> runs the file" "EXECUTED" "$(synth_verdict redir-clobber3.sh)"
+check "  bash &>/dev/null <file> runs the file" "EXECUTED" "$(synth_verdict amp-redir2.sh)"
+check "  a printf to >&2 writes no script" "NOT-EXECUTED" "$(synth_verdict printf-dup.sh)"
+check "  the word after bash -c '…' &>/dev/null is its \$0, not a command" "NOT-EXECUTED" "$(synth_verdict amp-zero.sh)"
+check "  a quoted > is no operator: echo \">\"|bash <file> runs it" "EXECUTED" "$(synth_verdict q-gt.sh)"
+check "  … nor one in single quotes" "EXECUTED" "$(synth_verdict q-sq.sh)"
+check "  … nor an escaped one" "EXECUTED" "$(synth_verdict q-esc.sh)"
+check "  … nor a quoted < before an &" "EXECUTED" "$(synth_verdict q-lt.sh)"
+check "  … nor a > before an empty quote: echo x >''|bash <file> runs it" "EXECUTED" "$(synth_verdict q-open.sh)"
+check "  … nor a > in quotes after a \$(…)" "EXECUTED" "$(synth_verdict q-dq.sh)"
+check "  &>/dev/null right after a body that spans lines leaves \$0 unrun" "NOT-EXECUTED" "$(synth_verdict amp-zero-ml.sh)"
+check "  … and its arguments read" "EXECUTED" "$(synth_verdict amp-argv-ml.sh)"
+check "  cp <src> <dst> 2>/dev/null copies to <dst>, not the redirection" "EXECUTED" "$(synth_verdict cp-src.sh)"
+check "  … with &>/dev/null" "EXECUTED" "$(synth_verdict cp-src2.sh)"
+check "  … with > /dev/null" "EXECUTED" "$(synth_verdict cp-src3.sh)"
+# A here-string opens no heredoc (TST-60): what follows it is code.
+check "  the line after a <<<word here-string is walked" "EXECUTED" "$(synth_verdict here-after.sh)"
 check "  shellcheck is not execution" "NOT-EXECUTED" "$(synth_verdict shellchecked.sh)"
 check "  a heredoc body is not code this file runs" \
   "NOT-EXECUTED" "$(synth_verdict heredoc-named.sh)"
@@ -695,8 +920,10 @@ check "  an awk -f program file is not an extracted file" "NOT-EXECUTED" "$(synt
 check "  a bash -c body's argument survives a heredoc inside the body" "EXECUTED" "$(synth_verdict argv-heredoc.sh)"
 synth_ev="$(FALSIFY_REPO="$FIX" FALSIFY_TESTS_DIR="$FIX/tests" bash "$DERIVE" --evidence 2>/dev/null)"
 synth_fns="$(awk -F'|' '$1 == "extracted.sh" && $2 == "test-synth.sh" && $4 == "extract" { print $6 }' <<<"$synth_ev" | tr ',' '\n' | sort -u | tr '\n' ' ')"
+# fx_i is extracted inside a bash <(…): the ( of a process substitution is
+# no >&N, and sed after it is a command (TST-59).
 check "  test-synth.sh is credited with exactly the functions it extracts AND calls (not one only read, deleted, or beside a range)" \
-  "fx_a fx_c fx_g " "$synth_fns"
+  "fx_a fx_c fx_g fx_i " "$synth_fns"
 grep -qE '^extracted\.sh\|test-synth\.sh\|tests/test-synth\.sh:[0-9]+\|extract\|.*\|fx_a$' <<<"$synth_ev" \
   && pass "  … and the evidence names the extracted function" \
   || fail "  … and the evidence names the extracted function: $(grep extract <<<"$synth_ev")"
@@ -714,11 +941,72 @@ dollar-bash-parsed.sh|GREPPED-ONLY|-
 dollar-bash-c.sh|EXECUTED-WHOLE|test-synth.sh
 dollar-bash-ml.sh|EXECUTED-WHOLE|test-synth.sh
 dollar-bash-ml-braced.sh|EXECUTED-WHOLE|test-synth.sh
+opts-ec.sh|EXECUTED-WHOLE|test-synth.sh
+opts-uc.sh|EXECUTED-WHOLE|test-synth.sh
+opts-c-e.sh|EXECUTED-WHOLE|test-synth.sh
+opts-o-pipefail.sh|EXECUTED-WHOLE|test-synth.sh
+opts-e-c-ml.sh|EXECUTED-WHOLE|test-synth.sh
+opts-o-pipefail-ml.sh|EXECUTED-WHOLE|test-synth.sh
+opts-nc.sh|GREPPED-ONLY|-
+opts-o-noexec.sh|GREPPED-ONLY|-
+opts-nc-ml.sh|GREPPED-ONLY|-
+opts-euo.sh|EXECUTED-WHOLE|test-synth.sh
+opts-co.sh|EXECUTED-WHOLE|test-synth.sh
+opts-eo-file.sh|EXECUTED-WHOLE|test-synth.sh
+opts-plus-n.sh|EXECUTED-WHOLE|test-synth.sh
+opts-plus-o-noexec.sh|EXECUTED-WHOLE|test-synth.sh
+opts-norc.sh|EXECUTED-WHOLE|test-synth.sh
+opts-rcfile.sh|EXECUTED-WHOLE|test-synth.sh
+bin-bash.sh|EXECUTED-WHOLE|test-synth.sh
+bin-bash-ml.sh|EXECUTED-WHOLE|test-synth.sh
+after-semi.sh|EXECUTED-WHOLE|test-synth.sh
+after-pipe.sh|EXECUTED-WHOLE|test-synth.sh
+redir-before.sh|EXECUTED-WHOLE|test-synth.sh
+q-open.sh|EXECUTED-WHOLE|test-synth.sh
+q-dq.sh|EXECUTED-WHOLE|test-synth.sh
+q-gt.sh|EXECUTED-WHOLE|test-synth.sh
+q-sq.sh|EXECUTED-WHOLE|test-synth.sh
+q-esc.sh|EXECUTED-WHOLE|test-synth.sh
+q-lt.sh|EXECUTED-WHOLE|test-synth.sh
+amp-argv-ml.sh|EXECUTED-WHOLE|test-synth.sh
+cp-src.sh|EXECUTED-WHOLE|test-synth.sh
+cp-src2.sh|EXECUTED-WHOLE|test-synth.sh
+cp-src3.sh|EXECUTED-WHOLE|test-synth.sh
+procsub-var.sh|EXECUTED-WHOLE|test-synth.sh
+redir-indup.sh|EXECUTED-WHOLE|test-synth.sh
+redir-clobber3.sh|EXECUTED-WHOLE|test-synth.sh
+amp-redir2.sh|EXECUTED-WHOLE|test-synth.sh
+redir-clobber.sh|EXECUTED-WHOLE|test-synth.sh
+redir-clobber2.sh|EXECUTED-WHOLE|test-synth.sh
+redir-dupvar.sh|EXECUTED-WHOLE|test-synth.sh
+dash-redir.sh|EXECUTED-WHOLE|test-synth.sh
+plus-alone.sh|EXECUTED-WHOLE|test-synth.sh
+here-after.sh|EXECUTED-WHOLE|test-synth.sh
+dashdash-dash.sh|GREPPED-ONLY|-
+pp-stdin.sh|GREPPED-ONLY|-
+long-norc.sh|GREPPED-ONLY|-
+after-bare.sh|EXECUTED-WHOLE|test-synth.sh
+redir-dup.sh|EXECUTED-WHOLE|test-synth.sh
+redir-dup2.sh|EXECUTED-WHOLE|test-synth.sh
+redir-mid.sh|EXECUTED-WHOLE|test-synth.sh
+o-end.sh|EXECUTED-WHOLE|test-synth.sh
+opts-plus-c.sh|EXECUTED-WHOLE|test-synth.sh
+stdin.sh|EXECUTED-WHOLE|test-synth.sh
+stdin-s.sh|EXECUTED-WHOLE|test-synth.sh
+opts-plus-s.sh|GREPPED-ONLY|-
+long-after-short.sh|GREPPED-ONLY|-
+stdin-n.sh|GREPPED-ONLY|-
+opts-D.sh|GREPPED-ONLY|-
+opts-s.sh|GREPPED-ONLY|-
+opts-rcfile-arg.sh|GREPPED-ONLY|-
 grepped.sh|GREPPED-ONLY|-
 heredoc-named.sh|GREPPED-ONLY|-
 never-mentioned.sh|GREPPED-ONLY|-
 parsed-only.sh|GREPPED-ONLY|-
 printf-prose.sh|GREPPED-ONLY|-
+printf-dup.sh|GREPPED-ONLY|-
+amp-zero.sh|GREPPED-ONLY|-
+amp-zero-ml.sh|GREPPED-ONLY|-
 printf-sourced.sh|EXECUTED-WHOLE|test-synth.sh
 redir-out.sh|GREPPED-ONLY|-
 v-opnd.sh|GREPPED-ONLY|-

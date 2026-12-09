@@ -233,6 +233,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   either one's oracle, and the two mutants only it kills, one in each script,
   survived GAP-2's measurement of them. A `"$BASH" -c` body is walked as a
   `bash -c` one is, one that spans lines too (bugs review TST-57).
+- **The falsify tier reads bash's options as bash does.** A test that ran a
+  file through `bash -ec '…' _ <file>`, `bash -c -e`, `bash -o pipefail -c`,
+  `bash -euo pipefail -c`, `/bin/bash` or `bash < <file>` was not seen
+  running it, and a `bash -nc` body that spans lines, which only parses, was
+  taken for code, as were `bash -D <file>` and `bash -s <file>`. No test in the
+  tree ran a file through those forms yet (bugs review TST-58). Nor was a
+  command seen that followed a `bash` and a `;` or `|`, or a redirection
+  (`2>/dev/null bash <file>`, `>&2 bash <file>`; TST-59), nor anything after a
+  here-string (`<<<word`), which was taken for a heredoc that never closes
+  (TST-60), nor a copy made by `cp <src> <dst> 2>/dev/null` and then run,
+  whose destination was taken to be the redirection's (TST-61).
 - **Every test that reaches `build.sh` checks its sourced guard first.**
   With the guard broken, a test that sourced `build.sh` for its functions ran
   the build without end, and in one run reached the host's `docker` and wrote

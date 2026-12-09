@@ -184,8 +184,8 @@ _ft_refs() {  # $1 = absolute file
     # command substitution was invisible. QEND carries the quote state at
     # end-of-line so the caller can skip a multi-line single-quoted STRING,
     # which is data, not code.
-    function tokenize(line, T,    i, L, c, cur, started, q, n, sp, st) {
-      n = 0; cur = ""; started = 0; q = ""; sp = 0
+    function tokenize(line, T,    i, L, c, cur, started, q, n, sp, st, uq) {
+      n = 0; cur = ""; started = 0; q = ""; sp = 0; uq = 0
       L = length(line)
       for (i = 1; i <= L; i++) {
         c = substr(line, i, 1)
@@ -197,10 +197,10 @@ _ft_refs() {  # $1 = absolute file
             st[++sp] = q; q = ""
             T[++n] = ";"; i++; continue
           }
-          cur = cur c; started = 1; continue
+          cur = cur c; started = 1; uq = 0; continue
         }
-        if (c == "\\") { i++; cur = cur substr(line, i, 1); started = 1; continue }
-        if (c == SQ || c == "\"") { q = c; started = 1; continue }
+        if (c == "\\") { i++; cur = cur substr(line, i, 1); started = 1; uq = 0; continue }
+        if (c == SQ || c == "\"") { q = c; started = 1; uq = 0; continue }
         if (c == "#" && !started) { break }
         if (c == " " || c == "\t") { if (started) { T[++n] = cur; cur = ""; started = 0 } continue }
         if (c == "$" && substr(line, i + 1, 1) == "(") {
@@ -213,11 +213,22 @@ _ft_refs() {  # $1 = absolute file
           if (sp > 0) { q = st[sp--] }
           T[++n] = ";"; continue
         }
+        # A redirection keeps its & or |: one after a < or > that is no quoted
+        # or escaped text (>&2, 2>&1, <&0, >|f), and an & before a > (&>f).
+        # Split there, it read as a ; and the word after it as a command
+        # (TST-59).
+        if (c == "&" || c == "|") {
+          if (started && uq && cur ~ /[<>]$/ && (c == "&" || cur ~ />$/)) { cur = cur c; continue }
+          if (c == "&" && substr(line, i + 1, 1) == ">") {
+            if (started) T[++n] = cur
+            cur = c; started = 1; uq = 1; continue
+          }
+        }
         if (c == ";" || c == "|" || c == "&" || c == "(" || c == "{" || c == "}" || c == "`") {
           if (started) { T[++n] = cur; cur = ""; started = 0 }
           T[++n] = ";"; continue
         }
-        cur = cur c; started = 1
+        cur = cur c; started = 1; uq = 1
       }
       if (started) T[++n] = cur
       QEND = q
@@ -230,6 +241,88 @@ _ft_refs() {  # $1 = absolute file
               t == "exec" || t == "command" || t == "time" || t == "nohup" || t == "eval")
     }
     function isassign(t) { return t ~ /^[A-Za-z_][A-Za-z0-9_]*=/ }
+    function isbash(t) {
+      return (t == "$BASH" || t == "${BASH}" || t ~ /^([^ ]*[\/])?(bash|sh)$/)
+    }
+
+    # Whether w is one of bash long options, which it takes after one dash or two.
+    function bashlong(w) {
+      return (w == "debug" || w == "debugger" || w == "dump-po-strings" ||
+              w == "dump-strings" || w == "help" || w == "init-file" ||
+              w == "login" || w == "noediting" || w == "noprofile" ||
+              w == "norc" || w == "posix" || w == "pretty-print" ||
+              w == "rcfile" || w == "restricted" || w == "verbose" ||
+              w == "version" || w == "wordexp")
+    }
+
+    # Whether t is a redirection: 2>/dev/null, <f, >&2, &>f, an operator alone.
+    function isredir(t) { return t ~ /^([0-9]*|&)[<>]/ }
+
+    # How many words the redirection at T[j] takes, 0 when it is none: one
+    # with its target in it (2>/dev/null, >&2, >|f); an operator alone and its
+    # target, but for one before a ; the tokenizer made of the ( of <(cmd) or
+    # >(cmd), which is a command to walk (TST-59).
+    function redirlen(T, j, n) {
+      if (!isredir(T[j])) return 0
+      if (T[j] ~ /^([0-9]*|&)[<>]+[&|]?$/ && j + 1 <= n && T[j + 1] != ";") return 2
+      return 1
+    }
+
+    # The options of the bash at T[i], read as bash reads them (TST-58), each
+    # cluster a letter at a time, past any redirection among them: a c, of
+    # either sign, anywhere before the first operand makes that operand the
+    # body; each o or O takes the next word, if one is there, so -o noexec, like
+    # an n, parses without running, and +n or +o noexec, the later, runs again;
+    # -D, --dump-strings, --help and --version run nothing, and
+    # --pretty-print nothing but a -c body; an s runs no file operand, though a
+    # -c body still runs; a lone + is an empty cluster; a long option is one only
+    # before the first cluster, with one dash or two, and bash refuses any other
+    # word starting --, running nothing; --rcfile and --init-file take the next
+    # word, if one is there; -- and - end them. Sets BO_C; BO_N when nothing is
+    # run; BO_S when no file operand is run; BO_IN to the file a < hands bash as
+    # its input, which it runs when it runs no operand. Returns the first operand.
+    function bashopts(T, i, n,    j, w, lw, sg, k, ch, nw, nrun, pp, rl, cl, eo) {
+      BO_C = 0; BO_N = 0; BO_S = 0; BO_IN = ""; nrun = 0; pp = 0; cl = 0; eo = 0; j = i + 1
+      while (j <= n && T[j] != ";") {
+        w = T[j]
+        if ((rl = redirlen(T, j, n)) > 0) { j += rl; continue }
+        if (eo || (w !~ /^[-+]./ && w != "+")) break
+        if (w == "--") { eo = 1; j++; continue }
+        lw = w; sub(/^--?/, "", lw)
+        if (!cl && substr(w, 1, 1) == "-" && bashlong(lw)) {
+          if (lw == "rcfile" || lw == "init-file") { j += (j + 1 <= n && T[j + 1] != ";") ? 2 : 1; continue }
+          if (lw == "dump-po-strings" || lw == "dump-strings" || lw == "help" || lw == "version") nrun = 1
+          if (lw == "pretty-print") pp = 1
+          j++; continue
+        }
+        if (w ~ /^--/) { nrun = 1; j++; continue }
+        sg = substr(w, 1, 1); nw = 0; cl = 1
+        for (k = 2; k <= length(w); k++) {
+          ch = substr(w, k, 1)
+          if (ch == "o" || ch == "O") {
+            if (j + nw + 1 <= n && T[j + nw + 1] != ";") {
+              nw++
+              if (ch == "o" && T[j + nw] == "noexec") BO_N = (sg == "-")
+            }
+          }
+          else if (ch == "n") BO_N = (sg == "-")
+          else if (ch == "c") BO_C = 1
+          else if (ch == "s") BO_S = 1
+          else if (ch == "D") nrun = 1
+        }
+        j += 1 + nw
+      }
+      if (!eo && j <= n && T[j] == "-") {
+        j++
+        while (j <= n && (rl = redirlen(T, j, n)) > 0) j += rl
+      }
+      if (nrun || (pp && !BO_C)) BO_N = 1
+      for (k = i + 1; k <= n && T[k] != ";"; k++) {
+        if (T[k] ~ /^0?<$/ && k + 1 <= n && T[k + 1] != ";") BO_IN = T[k + 1]
+        else if (T[k] ~ /^0?<[^<>&(]/) { BO_IN = T[k]; sub(/^0?</, "", BO_IN) }
+      }
+      return j
+    }
     function ispath(t)   { return (t ~ /\// || t ~ /\$/) }
 
     # Every reference is printed through here, so DOLLARSEEN records the one
@@ -253,19 +346,20 @@ _ft_refs() {  # $1 = absolute file
     function emit_argv(T, from, n, ln,    k) {
       for (k = from; k <= n; k++) {
         if (T[k] == ";") return
-        if (T[k] ~ /^[0-9]*[<>]/ || T[k] ~ /^-/) continue
+        if (isredir(T[k]) || T[k] ~ /^-/) continue
         if (ispath(T[k]) && !NOEMIT) print ln "\t" "argv" "\t" T[k] "\t"
       }
     }
 
     # A file redirect is what separates a printf that WRITES A SCRIPT from the
-    # hundreds whose text is prose for a human. `>&2` and `2>&1` tokenise as a
-    # bare `>`/`2>` followed by the `&` separator, so neither counts.
+    # hundreds whose text is prose for a human. A `>&` (`>&2`, `2>&1`) writes to
+    # a descriptor, so it does not count.
     function has_file_redirect(T, from, n,    k) {
       for (k = from; k <= n; k++) {
         if (T[k] == ";") return 0
-        if (T[k] ~ /^[0-9]*>>?$/) { if (k < n && T[k + 1] != ";") return 1; continue }
-        if (T[k] ~ /^[0-9]*>>?./) return 1
+        if (T[k] ~ /^[0-9]*>&/) continue
+        if (T[k] ~ /^([0-9]*|&)>>?[|]?$/) { if (k < n && T[k + 1] != ";") return 1; continue }
+        if (T[k] ~ /^([0-9]*|&)>>?./) return 1
       }
       return 0
     }
@@ -278,7 +372,7 @@ _ft_refs() {  # $1 = absolute file
       na = 0
       for (k = from; k <= n; k++) {
         if (T[k] == ";") break
-        if (T[k] ~ /^[0-9]*[<>]/) break
+        if (isredir(T[k])) break
         if (na == 0 && T[k] ~ /^-/) continue
         A[++na] = T[k]
       }
@@ -303,13 +397,17 @@ _ft_refs() {  # $1 = absolute file
       return out
     }
 
-    function walk(T, n, ln, depth, cmd0,    i, t, j, k, veto, m, cmd, U, S, ns) {
+    function walk(T, n, ln, depth, cmd0,    i, t, j, k, m, cmd, U, S, ns) {
       i = 1; cmd = (cmd0 ? 0 : 1)
       while (i <= n) {
         t = T[i]
         if (t == ";") { cmd = 1; i++; continue }
         if (!cmd) { i++; continue }
         if (isassign(t) || iskw(t)) { i++; continue }
+        # A redirection is no command: `>f cmd`, and what the tokenizer leaves of
+        # `&>f` after it splits at the & (TST-59). An operator alone takes the
+        # next word as its file.
+        if ((k = redirlen(T, i, n)) > 0) { i += k; continue }
         # Every word at a command position, so an EXTRACTED function counts
         # only if this file also CALLS it (see the extraction rule below).
         CALLED[t] = 1
@@ -341,28 +439,34 @@ _ft_refs() {  # $1 = absolute file
         # The bash running the test, named as "$BASH" or "${BASH}", runs a file
         # as surely as the word bash does (TST-57): the tokenizer hands both on
         # unquoted, and taken for a path they hid the file run after them.
-        if (t == "bash" || t == "sh" || t == "$BASH" || t == "${BASH}") {
-          veto = 0; j = i + 1
-          while (j <= n && T[j] ~ /^-/) {
-            # -n parses without running: NOT an execution, vetoed per token.
-            if (T[j] ~ /^-[A-Za-z]*n/) veto = 1
-            if (T[j] == "-c") {
-              if (!veto && j + 1 <= n && depth < 2) {
-                DOLLARSEEN = 0
-                m = tokenize(T[j + 1], U); walk(U, m, ln, depth + 1, 0); delete U
-                if (DOLLARSEEN) emit_argv(T, j + 2, n, ln)
-              }
-              veto = 1; j = j + 2
-              break
+        if (isbash(t)) {
+          # -n parses without running: NOT an execution.
+          j = bashopts(T, i, n)
+          if (BO_C) {
+            if (!BO_N && j <= n && T[j] != ";" && depth < 2) {
+              DOLLARSEEN = 0
+              m = tokenize(T[j], U); walk(U, m, ln, depth + 1, 0); delete U
+              if (DOLLARSEEN) emit_argv(T, j + 1, n, ln)
             }
-            j++
+            # From the body on, every word to the next ; belongs to this command, so
+            # the command after that ; is walked (TST-59).
+            cmd = 0; i = j; continue
           }
-          if (!veto && j <= n && T[j] != ";") { emitref(ln, "bash", T[j]) }
-          cmd = 0; i = j + 1; continue
+          # The file operand, or with none, or with -s, the file a < hands it.
+          if (!BO_N) {
+            if (!BO_S && j <= n && T[j] != ";") emitref(ln, "bash", T[j])
+            else if (BO_IN != "") emitref(ln, "bash", BO_IN)
+          }
+          cmd = 0; i = j; continue
         }
         if (t == "ln" || t == "cp" || t == "install" || t == "rsync") {
           ns = 0; j = i + 1
-          while (j <= n && T[j] != ";") { if (T[j] !~ /^-/) { S[++ns] = T[j] } j++ }
+          # A redirection is no source or destination (TST-61).
+          while (j <= n && T[j] != ";") {
+            if ((k = redirlen(T, j, n)) > 0) { j += k; continue }
+            if (T[j] !~ /^-/) { S[++ns] = T[j] }
+            j++
+          }
           if (ns >= 2 && !NOEMIT) { for (k = 1; k < ns; k++) print ln "\t" "alias" "\t" S[ns] "\t" S[k] }
           delete S
           cmd = 0; i = j; continue
@@ -413,8 +517,8 @@ _ft_refs() {  # $1 = absolute file
           }
           if (fns != "" && !NOEMIT) {
             for (k = i + 1; k < j; k++) {
-              if (T[k] ~ /^[0-9]*>>?$/ || T[k] == "-v" || T[k] == "-f" || T[k] == "-e") { k++; continue }
-              if (T[k] ~ /^[0-9]*>/) continue
+              if (T[k] ~ /^([0-9]*|&)>>?[|]?$/ || T[k] == "-v" || T[k] == "-f" || T[k] == "-e") { k++; continue }
+              if (T[k] ~ /^([0-9]*|&)>/) continue
               if (ispath(T[k]) && T[k] !~ /\/\^/ && T[k] !~ /^-/) { EXN++; EXL[EXN] = ln; EXP[EXN] = T[k]; EXF[EXN] = fns }
             }
           }
@@ -476,17 +580,24 @@ _ft_refs() {  # $1 = absolute file
         resumed = 1
       }
       if (raw ~ /^[ \t]*#/) next
-      if (match(raw, "<<-?[ \t]*[\"" SQ "]?[A-Za-z_][A-Za-z0-9_]*")) {
+      # Not inside a here-string (<<<word), which opens nothing (TST-60).
+      if (match(raw, "(^|[^<])<<-?[ \t]*[\"" SQ "]?[A-Za-z_][A-Za-z0-9_]*")) {
         w = substr(raw, RSTART, RLENGTH)
-        sub(/^<<-?[ \t]*/, "", w); gsub(/["]/, "", w); gsub(SQ, "", w)
+        sub(/^[^<]?<<-?[ \t]*/, "", w); gsub(/["]/, "", w); gsub(SQ, "", w)
         hd = w
       }
       n = tokenize(raw, T)
       if (QEND == SQ) {
         insq = 1; insq_at = start
-        # The bash running the test, "$BASH" or "${BASH}", is bash here as in
-        # walk(), or a body that spans lines is read as data (TST-57).
-        insq_code = (raw ~ /(bash|sh|[$]BASH|[$][{]BASH[}])"?[ \t]+-[A-Za-z]*c/)
+        # A body that spans lines is code when the string it opens is the body
+        # of a bash -c as walk() reads one, its options by bashopts(): "$BASH"
+        # (TST-57) and -ec or -c -e (TST-58) included, -nc not.
+        insq_code = 0
+        for (iq = 1; iq <= n; iq++) {
+          if (!isbash(T[iq])) continue
+          ib = bashopts(T, iq, n)
+          if (BO_C && !BO_N && ib == n) { insq_code = 1; break }
+        }
       }
       walk(T, n, start, 0, resumed)
       resumed = 0
