@@ -309,10 +309,12 @@ exec "$TO_REAL_SLEEP" "$@"
 TO_SHIM_EOF
 chmod +x "$TMP/to-shim/sleep"
 : > "$TMP/to-sleeps"
+to_t0=$SECONDS
 PATH="$TMP/to-shim:$PATH" TO_SLEEP_LOG="$TMP/to-sleeps" TO_REAL_SLEEP="$to_real_sleep" \
   p_timeout 60 bash -c 'for _ in {1..100}; do [[ -s "$1" ]] && exit 0; "$2" 0.1; done; exit 3' \
     _ "$TMP/to-sleeps" "$to_real_sleep"
 to_rc=$?
+to_elapsed=$(( SECONDS - to_t0 ))
 to_nap="$(head -n 1 "$TMP/to-sleeps")"
 # Only the bounded command's own 3 is scaffolding: no mutant of p_timeout
 # returns it. Any other status with no sleep recorded is p_timeout returning
@@ -329,6 +331,14 @@ elif kill -0 "$to_nap" 2>/dev/null && ! p_zombie "$to_nap"; then
   kill "$to_nap" 2>/dev/null
 else
   pass "p_timeout leaves no sleep of its watchdog behind"
+fi
+# A trap kept without the `& wait` takes the sleep with it only once the sleep
+# has ended: bash holds a trap until a foreground command returns. Nothing is
+# left behind then, but every call lasts its whole bound.
+if (( to_elapsed < 30 )); then
+  pass "p_timeout returns when the command does, not at the end of the bound (${to_elapsed}s, bound 60s)"
+else
+  fail "p_timeout returns when the command does, not at the end of the bound -- it took ${to_elapsed}s of 60"
 fi
 
 # No helper may leave the caller with an empty answer on THIS platform: an empty

@@ -32,6 +32,12 @@ svc_start() {
     slow) sleep 1; printf 'fake server log line\n' ;;
     fail) printf 'boom: disk on fire\n'; return 1 ;;
     hang) sleep 30 & printf '%s' "$!" > "$FAKE_PIDFILE"; wait ;;
+    # Returns once the runner's watchdog has started its sleep (T22).
+    await-watchdog)
+      for _ in {1..100}; do
+        grep -q " $FAKE_DOG_SECS\$" "$FAKE_SLEEPLOG" && return 0
+        sleep 0.1
+      done ;;
     # A child that IGNORES TERM, as a server mid-shutdown or a stuck client can:
     # the group's TERM kills this function's shell, not the child.
     hang-ignore-term) ( trap '' TERM; exec sleep 30 ) & printf '%s' "$!" > "$FAKE_PIDFILE"; wait ;;
@@ -325,6 +331,39 @@ else
     || fail "T21 existing unwritable runtime dir (rc=$RC, out=$OUT, trace=$(tr '\n' ' ' < "$TRACE"))"
 fi
 chmod 755 "$TMP/ro"
+
+# T22 (bugs review RT-18) — nothing of the WATCHDOG outlives a server that came
+# up in time. Its clock is a `sleep` it forks, and killing the watchdog left that
+# sleep running to the end of AI_SERVICES_TIMEOUT: a `sleep 60` behind the
+# agent's shell for every server a container started. A `sleep` first on PATH
+# records its pid and arguments and becomes the real one; svc_start returns once
+# the watchdog's sleep, the one of AI_SERVICES_TIMEOUT seconds, has started. No
+# SCAFFOLD-FAILED here: a mutant of the runner can keep that sleep from starting,
+# and the tier would score it UNPROVEN, not killed.
+mkdir "$TMP/sleep-shim"
+cat > "$TMP/sleep-shim/sleep" <<'T22_SHIM_EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "$$" "$*" >> "$FAKE_SLEEPLOG"
+exec "$T22_REAL_SLEEP" "$@"
+T22_SHIM_EOF
+chmod +x "$TMP/sleep-shim/sleep"
+: > "$TMP/sleeps"
+reset; started=$SECONDS
+run_runner start AI_SERVICES=fake=ON FAKE_START=await-watchdog AI_SERVICES_TIMEOUT=47 FAKE_DOG_SECS=47 \
+  FAKE_SLEEPLOG="$TMP/sleeps" T22_REAL_SLEEP="$(command -v sleep)" PATH="$TMP/sleep-shim:$PATH"
+took=$((SECONDS - started))
+dog="$(awk '$2 == "47" { print $1; exit }' "$TMP/sleeps")"
+[[ "$RC" -eq 0 ]] && has "fake 1.2 ready on fake:1234" && (( took < 30 )) \
+  && pass "T22 a server that comes up in time is reported ready at once (${took}s, bound 47s)" \
+  || fail "T22 ready in time (rc=$RC, took=${took}s, out=$OUT)"
+if [[ -z "$dog" ]]; then
+  fail "T22 the watchdog started no sleep of AI_SERVICES_TIMEOUT seconds (log: $(tr '\n' ' ' < "$TMP/sleeps"))"
+elif gone "$dog"; then
+  pass "T22 no sleep of the watchdog is left behind"
+else
+  fail "T22 the watchdog's sleep (pid $dog) outlived the runner"
+  kill "$dog" 2>/dev/null
+fi
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
