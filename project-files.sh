@@ -176,7 +176,9 @@ ensure_ai_containers_ignored() {
   elif [[ -d "$project_path/.git" ]]; then
     gd="$project_path/.git"
   elif [[ -f "$project_path/.git" ]]; then
-    if ! _proj_ptr "$project_path/.git" gd || [[ "$gd" != "gitdir: "* ]] \
+    rc=0; _proj_ptr "$project_path/.git" gd || rc=$?
+    if (( rc == 2 )); then _proj_gi_note "no temporary directory could be made" "$name"; return 0; fi
+    if (( rc != 0 )) || [[ "$gd" != "gitdir: "* ]] \
        || ! _proj_resolve "$project_path" "${gd#gitdir: }" gd; then
       _proj_gi_note "its .git names no git directory that can be read" "$name"; return 0
     fi
@@ -246,12 +248,13 @@ _proj_gi_note() {
 
 # _proj_ptr FILE OUTVAR — a .git file or a commondir, read as git and the
 # launcher read it (sandbox.sh: `_git_ptr_read()`): at most 4096 bytes, no NUL,
-# its trailing CRs and LFs cut. Fails on anything else.
+# its trailing CRs and LFs cut. Fails on anything else, with 2 when no
+# temporary file could be made to read it into.
 _proj_ptr() {
   local -n _pp_out=$2
   local t
   _pp_out=""
-  t="$(mktemp)" || return 1
+  t="$(mktemp)" || return 2
   if ! _proj_read "$1" "$t" 4096 || [[ "$(tr -d '\000' < "$t" | wc -c)" != "$(wc -c < "$t")" ]]; then rm -f "$t"; return 1; fi
   IFS= read -r -d '' _pp_out < "$t" || true
   rm -f "$t"

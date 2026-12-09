@@ -98,7 +98,7 @@ check "_proj_ptr refuses a pointer holding a NUL" '[[ "$rc" == 1 ]]' "rc=$rc v='
 _proj_ptr "$TMP/no-such-ptr" v; rc=$?
 check "_proj_ptr of a file that is not there fails" '[[ "$rc" == 1 && -z "$v" ]]' "rc=$rc"
 got="$( ( mktemp() { return 1; }; _proj_ptr "$TMP/ptr1" v; echo $? ) )"
-check "_proj_ptr with no temporary file to be had fails" '[[ "$got" == 1 ]]' "got '$got'"
+check "_proj_ptr with no temporary file to be had fails with 2, which its caller names (PRJ-25)" '[[ "$got" == 2 ]]' "got '$got'"
 _proj_resolve "$TMP" no-such-dir v; rc=$?
 check "_proj_resolve of a directory that is not there fails, its result empty" '[[ "$rc" == 1 && -z "$v" ]]' "rc=$rc v='$v'"
 
@@ -107,8 +107,10 @@ mkdir -p "$TMP/vsrc" "$TMP/vdst"; printf 'v9.9.9\n' > "$TMP/vsrc/engine-version"
 got="$(proj_version_record "$TMP/vsrc" "$TMP/vdst"; echo "rc=$?")"
 check "proj_version_record records the version, saying nothing" \
   '[[ "$got" == rc=0 && "$(cat "$TMP/vdst/engine-version")" == v9.9.9 ]]' "got '$got'"
-got="$( ( mktemp() { return 1; }; proj_version_record "$TMP/vsrc" "$TMP/vdst"; echo $? ) )"
-check "proj_version_record returns 0 with no temporary directory (its callers run under set -e)" '[[ "$got" == 0 ]]' "got '$got'"
+got="$( ( mktemp() { return 1; }; proj_version_record "$TMP/vsrc" "$TMP/vdst" > "$TMP/pvr.out"; echo $? ) )"
+check "proj_version_record returns 0 with no temporary directory (its callers run under set -e), and says so (PRJ-25)" \
+  '[[ "$got" == 0 && "$(cat "$TMP/pvr.out")" == *"NOTE: could not record the engine version in $TMP/vdst: no temporary directory could be made"* ]]' \
+  "got '$got': $(cat "$TMP/pvr.out")"
 
 # ── proj_dest_pin, proj_dest_unpin, _proj_dest_same, proj_dest_ok ────────────
 mkdir -p "$TMP/dest"
@@ -233,8 +235,10 @@ check "a complete inner .gitignore is not rewritten" '[[ "$got" == rc=0 && "$ino
 printf 'mine\n' > "$I/.gitignore"
 ensure_inner_gitignore "$I" >/dev/null
 check "an inner .gitignore that ends in a newline gets none added before the patterns" '[[ "$(sed -n 2p "$I/.gitignore")" == .agent-blocked/ ]]' "$(head -3 "$I/.gitignore" | tr '\n' '|')"
-got="$( ( mktemp() { return 1; }; ensure_inner_gitignore "$TMP/inner2"; echo $? ) )"
-check "ensure_inner_gitignore returns 0 with no temporary directory (its callers run under set -e)" '[[ "$got" == 0 ]]' "got '$got'"
+got="$( ( mktemp() { return 1; }; ensure_inner_gitignore "$TMP/inner2" > "$TMP/eig.out"; echo $? ) )"
+check "ensure_inner_gitignore returns 0 with no temporary directory (its callers run under set -e), and says so (PRJ-25)" \
+  '[[ "$got" == 0 && "$(cat "$TMP/eig.out")" == *"NOTE: could not backfill $TMP/inner2/.gitignore: no temporary directory could be made"* ]]' \
+  "got '$got': $(cat "$TMP/eig.out")"
 
 # ── More of what the syncing tests reach, here on its own ────────────────────
 # So that this file alone kills what tests/test-sync-project.sh and

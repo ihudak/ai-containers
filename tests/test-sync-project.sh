@@ -801,6 +801,11 @@ U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25"
    && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25/.gitignore: no temporary directory could be made."* ]] \
   && pass "PRJ-25: ensure_ai_containers_ignored with no temporary directory says so, status 0" \
   || fail "PRJ-25: ensure_ai_containers_ignored with no temporary directory (rc=$u_rc): $u_out $u_err"
+u25f="$TMP/u25f"; mkdir -p "$u25f/real.git"; printf 'gitdir: real.git\n' > "$u25f/.git"
+U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25f"
+[[ "$u_rc" == 0 && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25f/.gitignore: no temporary directory could be made."* ]] \
+  && pass "  … and gives that reason where .git is a file, which it cannot read without one" \
+  || fail "  … ensure_ai_containers_ignored with a .git file and no temporary directory (rc=$u_rc): $u_out $u_err"
 U_TMPDIR="$nt" u_run ensure_inner_gitignore "$u25"
 [[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
    && "$u_out" == *"NOTE: could not backfill $u25/.gitignore: no temporary directory could be made"* ]] \
