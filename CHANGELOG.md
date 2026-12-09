@@ -251,6 +251,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   here-string (`<<<word`), which was taken for a heredoc that never closes
   (TST-60), nor a copy made by `cp <src> <dst> 2>/dev/null` and then run,
   whose destination was taken to be the redirection's (TST-61).
+- **A bounded test command leaves no `sleep` behind.** `tests/portability.sh`'s
+  `p_timeout` timed the command with a watchdog whose `sleep` outlived it: when
+  the command finished in time and the watchdog was killed, its `sleep` ran on
+  to the end of the bound, one orphaned process per call. The watchdog now
+  kills and reaps its own `sleep` when it is killed (bugs review TST-62).
 - **Every test that reaches `build.sh` checks its sourced guard first.**
   With the guard broken, a test that sourced `build.sh` for its functions ran
   the build without end, and in one run reached the host's `docker` and wrote

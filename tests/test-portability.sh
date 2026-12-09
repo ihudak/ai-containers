@@ -294,6 +294,43 @@ else
   fail "p_timeout cuts the command short rather than outliving it -- a 30s command bounded at 1s took ${to_elapsed}s, so nothing was actually killed"
 fi
 
+# Property 4 (bugs review TST-62): nothing of the WATCHDOG outlives the call
+# either. Its clock is a `sleep` it forks, and killing the watchdog left that
+# sleep running to the end of the bound: one orphaned process per call. A
+# `sleep` first on PATH records its pid and becomes the real one; the bounded
+# command waits until the watchdog has started it, so the sleep exists before
+# the watchdog is killed.
+to_real_sleep="$(command -v sleep)"
+mkdir "$TMP/to-shim"
+cat > "$TMP/to-shim/sleep" <<'TO_SHIM_EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$$" >> "$TO_SLEEP_LOG"
+exec "$TO_REAL_SLEEP" "$@"
+TO_SHIM_EOF
+chmod +x "$TMP/to-shim/sleep"
+: > "$TMP/to-sleeps"
+PATH="$TMP/to-shim:$PATH" TO_SLEEP_LOG="$TMP/to-sleeps" TO_REAL_SLEEP="$to_real_sleep" \
+  p_timeout 60 bash -c 'for _ in {1..100}; do [[ -s "$1" ]] && exit 0; "$2" 0.1; done; exit 3' \
+    _ "$TMP/to-sleeps" "$to_real_sleep"
+to_rc=$?
+to_nap="$(head -n 1 "$TMP/to-sleeps")"
+# Only the bounded command's own 3 is scaffolding: no mutant of p_timeout
+# returns it. Any other status with no sleep recorded is p_timeout returning
+# before its watchdog slept, a failure of p_timeout, and a SCAFFOLD-FAILED line
+# there would make the tier score a mutant property 1 kills as UNPROVEN.
+if [[ "$to_rc" -eq 3 ]]; then
+  printf "SCAFFOLD-FAILED: p_timeout's watchdog started no sleep within 10s\n"
+  exit 1
+fi
+if [[ ! "$to_nap" =~ ^[0-9]+$ ]]; then
+  fail "p_timeout leaves no sleep of its watchdog behind -- it returned $to_rc before its watchdog slept"
+elif kill -0 "$to_nap" 2>/dev/null && ! p_zombie "$to_nap"; then
+  fail "p_timeout leaves no sleep of its watchdog behind -- pid $to_nap is still running"
+  kill "$to_nap" 2>/dev/null
+else
+  pass "p_timeout leaves no sleep of its watchdog behind"
+fi
+
 # No helper may leave the caller with an empty answer on THIS platform: an empty
 # string compares equal to another empty string, which is how a portability bug
 # turns into a test that passes by accident.
