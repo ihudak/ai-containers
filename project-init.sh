@@ -199,16 +199,31 @@ prompt_with_default() {
 # read -r takes input literally, so bash never expands these on its own.
 # Deliberately does NOT eval the input (no command substitution) — this only
 # ever substitutes an existing shell variable's value, so a stray "$(...)" in
-# a pasted path can't execute anything.
+# a pasted path can't execute anything. The one eval below is of `~` and a user
+# name made only of [A-Za-z0-9._@-] (`user@domain` is sssd's), which bash can do
+# nothing with but tilde-expand: getent alone, used before, is not on macOS,
+# where `~user` was left as typed (PRJ-19). It starts with a letter or `_`. Any
+# other name (winbind's `DOM\user`, one starting with a digit) is looked up with
+# getent where there is one, as before, never evaluated. Not handed to it:
+# `~+`, `~-`, `~1` and `~-2`, which bash takes for directories; any name glibc
+# reads as a uid, white space, a sign and digits (`~ -0` was root's home); and a
+# name of more than one character starting with `-`, which getent takes for an
+# option (`~-sfiles` listed every user), or with `+`. A name with no such user
+# stays as typed.
 expand_path() {
   local p="$1"
 
   # shellcheck disable=SC2088  # intentional: matching a literal leading ~ in the unexpanded input, not expanding it
   if [[ "$p" == "~" || "$p" == "~/"* ]]; then
     p="${HOME}${p:1}"
-  elif [[ "$p" =~ ^~([^/]+)(.*)$ ]]; then
-    local user="${BASH_REMATCH[1]}" rest="${BASH_REMATCH[2]}" userhome
-    userhome="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)"
+  elif [[ "$p" =~ ^~([^/]+)(/.*)?$ ]]; then
+    local user="${BASH_REMATCH[1]}" rest="${BASH_REMATCH[2]}" userhome=""
+    if [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9._@-]*$ ]]; then
+      eval "userhome=~$user"
+      [[ "$userhome" == "~"* ]] && userhome=""
+    elif [[ "$user" != [-+]* && ! "$user" =~ ^[[:space:]]*[-+]?[0-9]*$ ]] && command -v getent >/dev/null 2>&1; then
+      userhome="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" || userhome=""
+    fi
     [[ -n "$userhome" ]] && p="${userhome}${rest}"
   fi
 
@@ -420,6 +435,79 @@ printf '\nInitialising %s → %s\n' "$project_name" "$dest"
 mkdir -p "$dest"
 proj_dest_ok "$dest" && proj_dest_pin "$dest" || { printf 'ERROR: cannot hold %s open\n' "$dest" >&2; exit 1; }
 
+# ── Before the first write ─────────────────────────────────────────────────────
+# What can stop a re-init, short of a write or a read of an engine file that
+# fails, is settled here, before the first file it replaces (PRJ-24): the last
+# question, the check that .ai-containers is still the directory pinned above, a
+# temporary directory, each env file read once (one that cannot be read stops
+# it: replacing it would lose what it holds), its backup's name (PRJ-20) and the
+# backup itself, which only adds a file. What is read here is what is kept and
+# backed up. Nothing is looked at again, so a file that appears meanwhile is
+# replaced, not met half way through.
+
+write_launcher=1
+if [[ -e "$launch_script" || -L "$launch_script" ]]; then
+  ow=""; read -r -p "  $(basename "$launch_script") already exists. Overwrite? [y/N]: " ow || [[ -n "$ow" ]] || eof_die "overwriting $(basename "$launch_script")"
+  case "$ow" in
+    y|Y|yes|YES) write_launcher=1 ;;
+    *) write_launcher=0 ;;
+  esac
+fi
+
+# The question can wait for minutes: a .ai-containers swapped for a link or
+# another directory meanwhile is refused before anything below reads through
+# it or writes into it.
+_proj_dest_same || {
+  printf 'ERROR: %s is no longer the directory this run started in (renamed, or replaced by a link); nothing was changed\n' "$dest" >&2
+  exit 1
+}
+
+init_tmp="$(mktemp -d)" || { printf 'ERROR: mktemp -d failed\n' >&2; exit 1; }
+init_tmp_owner="$BASHPID"
+# Only in this process: a forked child inherits the trap and would remove it.
+trap '[[ "$BASHPID" == "$init_tmp_owner" ]] && rm -rf "$init_tmp"' EXIT
+
+# A link or a non-file is named and replaced, unread. The modes are kept for the
+# backup and the new file, since sandbox.local.env may hold a token.
+env_perms="$(_perms_new)" local_perms="$(_perms_new)" env_read="" local_read=""
+for f in sandbox.env sandbox.local.env; do
+  if [[ -L "${dest}/${f}" || ( -e "${dest}/${f}" && ! -f "${dest}/${f}" ) ]]; then
+    if [[ "$f" == sandbox.env ]]; then
+      _proj_note_skip "${dest}/${f}" "it is not backed up or read, and is replaced"
+    else
+      _proj_note_skip "${dest}/${f}" "it is not backed up, and is replaced"
+    fi
+  elif [[ -e "${dest}/${f}" ]]; then
+    # A regular file that cannot be read: mode 000, or over 16 MiB.
+    _proj_read "${dest}/${f}" "$init_tmp/${f}" 16777216 || {
+      printf 'ERROR: cannot read %s/%s to back it up; fix its permissions and re-run.\n' "$dest" "$f" >&2
+      exit 1
+    }
+    if [[ "$f" == sandbox.env ]]; then env_perms="$_proj_perms" env_read=1
+    else local_perms="$_proj_perms" local_read=1; fi
+  fi
+done
+env_backup="" local_backup=""
+for f in sandbox.env sandbox.local.env; do
+  if [[ "$f" == sandbox.env ]]; then [[ -n "$env_read" ]] || continue; v=env_backup
+  else [[ -n "$local_read" ]] || continue; v=local_backup; fi
+  proj_backup_name "$v" "${dest}/${f}.pre-init" || {
+    printf 'ERROR: no free backup name for %s/%s (%s.pre-init.<time>.99 is taken); remove old backups and re-run.\n' \
+      "$dest" "$f" "$f" >&2
+    exit 1
+  }
+done
+if [[ -n "$env_read" ]]; then
+  _proj_write "$init_tmp/sandbox.env" "$env_backup" "$env_perms" \
+    || { printf 'ERROR: could not back up sandbox.env to %s\n' "$env_backup" >&2; exit 1; }
+  printf '  Backed up existing sandbox.env → %s\n' "$(basename "$env_backup")"
+fi
+if [[ -n "$local_read" ]]; then
+  _proj_write "$init_tmp/sandbox.local.env" "$local_backup" "$local_perms" \
+    || { printf 'ERROR: could not back up sandbox.local.env to %s\n' "$local_backup" >&2; exit 1; }
+  printf '  Backed up existing sandbox.local.env → %s\n' "$(basename "$local_backup")"
+fi
+
 # <dir> into the copy, not <dir>/ into <dir>/: a link there is replaced, not followed.
 rsync -a --exclude='custom.txt' "${script_dir}/allowlist-domains.d"       "${dest}"
 rsync -a --exclude='custom.txt' "${script_dir}/allowlist-proxy-domains.d" "${dest}"
@@ -476,28 +564,10 @@ portable_group="$group_name"
 # (..) is machine-local and the loader ignores it in sandbox.env; it is NOT copied
 # into sandbox.local.env, because sandbox.env is committed and that would make what
 # a committer wrote something this machine trusts (security review of 49ca941).
-# It is named instead, with where it belongs. The old file is backed up like
-# sandbox.local.env.
+# It is named instead, with where it belongs. The old file, read and backed up
+# before the first write, is what is parsed here.
 prev_mode=open kept_env=()
-init_tmp="$(mktemp -d)" || { printf 'ERROR: mktemp -d failed\n' >&2; exit 1; }
-init_tmp_owner="$BASHPID"
-# Only in this process: a forked child inherits the trap and would remove it.
-trap '[[ "$BASHPID" == "$init_tmp_owner" ]] && rm -rf "$init_tmp"' EXIT
-env_perms="$(_perms_new)"
-if [[ -L "${dest}/sandbox.env" || ( -e "${dest}/sandbox.env" && ! -f "${dest}/sandbox.env" ) ]]; then
-  _proj_note_skip "${dest}/sandbox.env" "it is not backed up or read, and is replaced"
-elif [[ -e "${dest}/sandbox.env" ]] && ! _proj_read "${dest}/sandbox.env" "$init_tmp/sandbox.env" 16777216; then
-  # A regular file that cannot be read (mode 000, over 16 MiB): replacing it
-  # would lose its kept keys with no backup, so stop, as for sandbox.local.env.
-  printf 'ERROR: cannot read %s/sandbox.env to back it up; fix its permissions and re-run.\n' "$dest" >&2
-  exit 1
-elif [[ -e "${dest}/sandbox.env" ]]; then
-  env_perms="$_proj_perms"
-  backup="${dest}/sandbox.env.pre-init"
-  [[ -e "$backup" || -L "$backup" ]] && backup="${dest}/sandbox.env.pre-init.$(date -u +%Y%m%dT%H%M%SZ)"
-  _proj_write "$init_tmp/sandbox.env" "$backup" "$env_perms" \
-    || { printf 'ERROR: could not back up sandbox.env to %s\n' "$backup" >&2; exit 1; }
-  printf '  Backed up existing sandbox.env → %s\n' "$(basename "$backup")"
+if [[ -n "$env_read" ]]; then
   declare -A env_seen=()
   open="" open_keep=""
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -564,33 +634,17 @@ printf '  Wrote sandbox.env (portable config).\n'
 # group-bootstrap directive (e.g. from:host), so it belongs here, not in the shared
 # portable file; EXTRA_MOUNTS holds this machine's absolute bind paths.
 #
-# Back up an existing file first: this write is unconditional, and nothing here is
-# ever re-asked — a hand-added REPOS=/SANDBOX_WORKDIR=@app/SANDBOX_MODE= would
-# otherwise be silently lost. (sandbox.env is backed up too, and keeps what it is
-# not re-asked for; see above.)
+# An existing file was backed up before the first write: this write is
+# unconditional, and nothing here is ever re-asked — a hand-added
+# REPOS=/SANDBOX_WORKDIR=@app/SANDBOX_MODE= would otherwise be silently lost.
+# (sandbox.env is backed up too, and keeps what it is not re-asked for; see above.)
 # NEVER clobber an existing backup. A fixed backup filename plus a plain `cp`
 # means the SECOND re-init overwrites the first backup, and the original
 # hand-edited EXTRA_MOUNTS/REPOS from before the first re-init is gone with no
-# warning printed either time. Fall back to a timestamped name, which is both
-# non-destructive and self-documenting about when it was taken.
-# Through project-files.sh: a cp of a sandbox.local.env linked to a file of
-# yours put that file in a backup the agent can read (PRJ-11). Its mode is kept
-# for the backup and the new file, since it may hold a token.
-local_perms="$(_perms_new)"
-if [[ -L "${dest}/sandbox.local.env" || ( -e "${dest}/sandbox.local.env" && ! -f "${dest}/sandbox.local.env" ) ]]; then
-  _proj_note_skip "${dest}/sandbox.local.env" "it is not backed up, and is replaced"
-elif [[ -e "${dest}/sandbox.local.env" ]]; then
-  backup="${dest}/sandbox.local.env.pre-init"
-  if [[ -e "$backup" || -L "$backup" ]]; then
-    backup="${dest}/sandbox.local.env.pre-init.$(date -u +%Y%m%dT%H%M%SZ)"
-  fi
-  if proj_backup "${dest}/sandbox.local.env" "$backup"; then
-    local_perms="$_proj_perms"   # as read through the one open, not from the backup's name
-    printf '  Backed up existing sandbox.local.env → %s\n' "$(basename "$backup")"
-  else
-    printf 'ERROR: could not back up sandbox.local.env to %s\n' "$backup" >&2; exit 1
-  fi
-fi
+# warning printed either time. The name falls back to a timestamped one, and to
+# .2 … .99 after it within one second (PRJ-20). Read and written through
+# project-files.sh: a cp of a sandbox.local.env linked to a file of yours put
+# that file in a backup the agent can read (PRJ-11).
 {
   cat <<'EOF'
 # sandbox.local.env — THIS MACHINE's launcher config (gitignored, not shared).
@@ -636,15 +690,7 @@ else
 fi
 
 # ── Write launcher ─────────────────────────────────────────────────────────────
-
-write_launcher=1
-if [[ -e "$launch_script" || -L "$launch_script" ]]; then
-  ow=""; read -r -p "  $(basename "$launch_script") already exists. Overwrite? [y/N]: " ow || [[ -n "$ow" ]] || eof_die "overwriting $(basename "$launch_script")"
-  case "$ow" in
-    y|Y|yes|YES) write_launcher=1 ;;
-    *) write_launcher=0 ;;
-  esac
-fi
+# Whether to was asked before the first write.
 
 if (( write_launcher )); then
   proj_emit_launcher "$launch_script" "$project_name" \

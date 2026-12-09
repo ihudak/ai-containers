@@ -108,10 +108,11 @@ load_with() {
 }
 
 # reads_multiline <sandbox-common.sh> — does this engine copy join a multi-line value?
+# 0 yes, 1 no, 2 when the probe could not be written: that says nothing about the
+# copy, and was reported as an old one (PRJ-21).
 reads_multiline() {
-  local probe got
-  probe="$(mktemp)" || return 1
-  printf 'REPOS="\n  a\n  b\n"\n' > "$probe"
+  local probe="$work/probe" got
+  printf 'REPOS="\n  a\n  b\n"\n' > "$probe" || return 2
   got="$(load_with "$1" "$probe")" || got=""
   rm -f "$probe"
   [[ "$got" == "REPOS=a b" ]]
@@ -171,13 +172,17 @@ process_project() {
     ((++count_skipped)); return 0
   fi
 
-  if ! reads_multiline "${dest}/sandbox-common.sh"; then
+  local rm_rc=0
+  reads_multiline "${dest}/sandbox-common.sh" || rm_rc=$?
+  if (( rm_rc == 2 )); then
+    printf '  ERROR could not write a temporary file — left unchanged\n' >&2
+    return 1
+  elif (( rm_rc != 0 )); then
     printf '  SKIP  this copy of sandbox-common.sh cannot read a multi-line value yet — run sync-to-projects.sh first\n'
     ((++count_skipped)); return 0
   fi
 
-  local candidate before after
-  candidate="$(mktemp)" || return 1
+  local candidate="$work/candidate" before after
   if ! printf '%s' "$new" > "$candidate"; then
     rm -f "$candidate"
     printf '  ERROR could not write a temporary file — left unchanged\n' >&2
@@ -231,6 +236,13 @@ process_project() {
   printf '  Wrote sandbox.local.env (old file backed up as %s).\n' "$(basename "$backup")"
   ((++count_converted))
 }
+
+# One private directory for the run's temporary files, made before any project:
+# with none to be had, every project's engine copy was reported as an old one and
+# SKIPped, and the run exited 0 (PRJ-21). Removed only by the process that made it.
+work="$(mktemp -d)" || { printf 'ERROR: cannot make a temporary directory; nothing was converted.\n' >&2; exit 1; }
+work_owner="$BASHPID"
+trap '[[ "$BASHPID" == "$work_owner" ]] && rm -rf "$work"' EXIT
 
 for p in "${paths[@]}"; do
   if ! process_project "$p"; then

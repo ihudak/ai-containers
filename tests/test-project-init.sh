@@ -330,4 +330,179 @@ run_init "$HH" "$G/hostdir" ""
 ! grep -qE '^  [0-9]+\) host' "$G/hostdir.out" && pass "picker: a leftover host directory is not listed" \
   || fail "picker: a leftover host directory is listed ($(grep -E '^  [0-9]+\)' "$G/hostdir.out" | tr '\n' ' '))"
 
+
+# PRJ-19: `~user` was expanded through getent alone, which macOS does not ship,
+# so there `~user/x` stayed as typed. Run here with every command of PATH but
+# getent, as a Mac has it. The expected home is bash's own `~root`, never the
+# test's HOME: `~name` is the passwd entry's directory.
+NG="$TMP/no-getent-bin"; mkdir -p "$NG"
+IFS=: read -r -a ng_dirs <<<"$PATH"
+for d in "${ng_dirs[@]}"; do
+  [[ -d "$d" ]] || continue
+  for f in "$d"/*; do
+    n="${f##*/}"
+    [[ "$n" == getent || -e "$NG/$n" || ! -x "$f" || -d "$f" ]] && continue
+    ln -s "$f" "$NG/$n"
+  done
+done
+if PATH="$NG" command -v getent >/dev/null 2>&1; then
+  printf 'SCAFFOLD-FAILED: getent is still on the stripped PATH\n'; exit 1
+fi
+root_home=~root
+# shellcheck disable=SC2088  # the tildes are the answers typed, not expanded here
+PATH="$NG" run_init "$HG" "$G/tilde" "" '~root/data ~no-such-user-g2/x'
+tl="$G/tilde/.ai-containers/sandbox.local.env"
+grep -qxF "  $root_home/data" "$tl" \
+  && pass "~user: ~root/data is root's home with no getent on PATH (as on macOS)" \
+  || fail "~user: ~root/data was not expanded with no getent on PATH ($(grep -A3 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+grep -qxF '  ~no-such-user-g2/x' "$tl" \
+  && pass "~user: a user that does not exist is left as typed" \
+  || fail "~user: ~no-such-user-g2/x was changed ($(grep -A3 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+# A name bash cannot tilde-expand (winbind's DOM\user, one that starts with a
+# digit) is still looked up where getent is, as it was before PRJ-19; what bash
+# reads as a directory (~1, ~+, ~-) is never a user, so ~1 is not uid 1's home.
+FG="$TMP/fake-getent"; mkdir -p "$FG"
+cat > "$FG/getent" <<'FGEOF'
+#!/bin/sh
+[ "$1" = passwd ] || exit 2
+case "$2" in
+  'DOM\user') echo 'DOM\user:x:5000:5000::/home/dom-user:/bin/sh' ;;
+  1abc) echo '1abc:x:5001:5001::/home/1abc:/bin/sh' ;;
+  1|' 1'|' +1') echo 'daemon:x:1:1::/usr/sbin:/bin/sh' ;;   # glibc reads " 1" as uid 1 too
+  -*) echo 'root:x:0:0::/root:/bin/sh' ;;   # an option: getent -s lists every user
+  *) exit 2 ;;
+esac
+FGEOF
+chmod +x "$FG/getent"
+# shellcheck disable=SC2088  # the tildes are the answers typed, not expanded here
+PATH="$FG:$PATH" run_init "$HG" "$G/tilde2" "" '~DOM\user/x ~1abc/y ~1/z ~-sfiles/w ~+x/v'
+tl="$G/tilde2/.ai-containers/sandbox.local.env"
+grep -qxF '  /home/dom-user/x' "$tl" && grep -qxF '  /home/1abc/y' "$tl" \
+  && pass "~user: names bash cannot expand are looked up through getent" \
+  || fail "~user: DOM\\user and 1abc through getent ($(grep -A4 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+grep -qxF '  ~1/z' "$tl" \
+  && pass "~user: ~1 is left as typed, not taken for uid 1" \
+  || fail "~user: ~1/z was changed ($(grep -A4 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+# A name of blanks and digits is a uid to getent, as glibc's strtoul skips the
+# blanks: through expand_path itself, since the mount answers split on blanks.
+ep="$(sed -n '/^expand_path() {$/,/^}$/p' "$SCRIPTS/project-init.sh")"
+# shellcheck disable=SC2016,SC2088  # the body runs in the child; the tildes are input
+ep_got="$(PATH="$FG:$PATH" bash -c "$ep"'; expand_path "$1"; printf "|"; expand_path "$2"' _ '~ 1/x' '~ +1/y')"
+[[ "$ep_got" == '~ 1/x|~ +1/y' ]] \
+  && pass "~user: blanks before a uid's digits do not make it a user name" \
+  || fail "~user: ~ 1/x and ~ +1/y gave '$ep_got'"
+grep -qxF '  ~-sfiles/w' "$tl" && grep -qxF '  ~+x/v' "$tl" \
+  && pass "~user: a name starting with - or + is left as typed, never handed to getent" \
+  || fail "~user: ~-sfiles/w or ~+x/v was changed ($(grep -A6 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+# The eval runs nothing: a name holding shell syntax is never evaluated, with
+# getent on PATH or not. Each answer would make a file in the directory the
+# wizard runs in, if anything ran it.
+EV="$TMP/eval-cwd"; mkdir -p "$EV"
+# shellcheck disable=SC2016  # the $( ) and backquotes are the answers typed
+ev_ans='~a$(>m1)/x ~a`>m2`/x ~a;>m3/x ~a>m4/x ~a|>m5/x'
+for pth in "$NG" "$FG:$PATH"; do
+  rm -rf "$G/tilde3" "$G/tilde3.out" "$G/tilde3.err"
+  ( cd "$EV" && PATH="$pth" run_init "$HG" "$G/tilde3" "" "$ev_ans" )
+  tl="$G/tilde3/.ai-containers/sandbox.local.env"
+  ev_ok=1
+  for t in $ev_ans; do grep -qxF "  $t" "$tl" || ev_ok=0; done
+  [[ -z "$(ls -A "$EV")" && $ev_ok -eq 1 ]] \
+    && pass "~user: shell syntax after ~ runs nothing and stays as typed (PATH=${pth%%:*})" \
+    || fail "~user: shell syntax after ~ (PATH=${pth%%:*}; made: $(ls -A "$EV" | tr '\n' ' '); $(grep -A6 '^EXTRA_MOUNTS=' "$tl" | tr '\n' ' '))"
+  rm -f "$EV"/*
+done
+
+
+# PRJ-20: two re-inits in one second wrote one timestamped backup name, the
+# second replacing the first. The second is pinned with a `date` that answers it.
+DS="$TMP/date-shim"; mkdir -p "$DS"; real_date="$(command -v date)"
+printf '#!/bin/sh\nfor a; do [ "$a" = "+%%Y%%m%%dT%%H%%M%%SZ" ] && { echo 20991231T235959Z; exit 0; }; done\nexec "%s" "$@"\n' \
+  "$real_date" > "$DS/date"; chmod +x "$DS/date"
+ts=20991231T235959Z
+B20="$TMP/proj/bk20"; mkdir -p "$B20"; git -C "$B20" init -q
+reinit20() { printf '%s\n\n\n\n\n\n\n\n\n\n\n' "$B20" | PATH="$DS:$PATH" bash "$SCRIPTS/project-init.sh" >"$TMP/bk20.out" 2>&1; }
+reinit20
+for m in A B C; do
+  printf 'MARK=%s\n' "$m" >> "$B20/.ai-containers/sandbox.local.env"
+  printf 'MARK_%s=1\n' "$m" >> "$B20/.ai-containers/sandbox.env"
+  reinit20 || fail "PRJ-20: re-init $m failed ($(tail -3 "$TMP/bk20.out" | tr '\n' ' '))"
+done
+d20="$B20/.ai-containers"
+# As project-init.sh prints it: `cd … && pwd`, so a TMPDIR spelled with /./ is not.
+d20p="$(cd "$d20" && pwd)"
+[[ "$(grep -h '^MARK=' "$d20/sandbox.local.env.pre-init")" == MARK=A \
+   && "$(grep -h '^MARK=' "$d20/sandbox.local.env.pre-init.$ts")" == MARK=B \
+   && "$(grep -h '^MARK=' "$d20/sandbox.local.env.pre-init.$ts.2")" == MARK=C ]] \
+  && pass "PRJ-20: three re-inits in one second keep three sandbox.local.env backups" \
+  || fail "PRJ-20: sandbox.local.env backups in one second ($(cd "$d20" && grep -H '^MARK=' sandbox.local.env.pre-init* | tr '\n' ' '))"
+! grep -q MARK_B "$d20/sandbox.env.pre-init" && grep -q MARK_B "$d20/sandbox.env.pre-init.$ts" \
+   && ! grep -q MARK_C "$d20/sandbox.env.pre-init.$ts" && grep -q MARK_C "$d20/sandbox.env.pre-init.$ts.2" \
+  && pass "PRJ-20: … and three sandbox.env backups" \
+  || fail "PRJ-20: sandbox.env backups in one second ($(cd "$d20" && printf '%s ' *pre-init*))"
+# Every name taken: refused before anything is written, not half way through.
+for f in sandbox.env sandbox.local.env; do
+  for (( n = 3; n <= 99; n++ )); do : > "$d20/$f.pre-init.$ts.$n"; done
+  printf '# PRJ-20 marker\n' >> "$d20/sandbox.sh"
+  before="$(cd "$d20" && cksum sandbox.env sandbox.local.env sandbox.conf sandbox.sh runme.sh)"
+  printf '%s\n\n\n\n\n\n\n\n\n\n\n' "$B20" | PATH="$DS:$PATH" bash "$SCRIPTS/project-init.sh" >"$TMP/bk20.out" 2>&1; rc=$?
+  after="$(cd "$d20" && cksum sandbox.env sandbox.local.env sandbox.conf sandbox.sh runme.sh)"
+  [[ $rc -ne 0 ]] && grep -qF "no free backup name for $d20p/$f" "$TMP/bk20.out" && [[ "$before" == "$after" ]] \
+    && pass "PRJ-20: with every $f backup name taken, re-init refuses and writes nothing" \
+    || fail "PRJ-20: every $f backup name taken (rc=$rc, changed=$([[ "$before" == "$after" ]] && echo no || echo yes)): $(tail -3 "$TMP/bk20.out" | tr '\n' ' ')"
+  rm -f "$d20/$f.pre-init.$ts".?? "$d20/$f.pre-init.$ts".?
+  sed -i.bak '/^# PRJ-20 marker$/d' "$d20/sandbox.sh" && rm -f "$d20/sandbox.sh.bak"
+done
+
+# PRJ-24: a re-init stopped after it had rewritten the shared files and
+# sandbox.conf, and even sandbox.env: with no temporary directory, with an env
+# file it cannot read, with its input ending at the launcher's Overwrite?. Each
+# now stops before the first change to the project. "Cannot read" is a file over
+# the 16 MiB read, which root cannot read either.
+snap24() { (cd "$d20" && cksum sandbox.env sandbox.local.env sandbox.conf sandbox.sh runme.sh 2>&1; ls -A | LC_ALL=C sort); }
+ans24() { printf '%s' "$B20"; for (( i = 0; i < $1; i++ )); do printf '\n'; done; }
+# try24 WHAT ANSWERS-NEWLINES EXPECTED [ENV…] — one re-init, which must stop
+# with EXPECTED and change nothing.
+try24() {
+  local what="$1" nl="$2" want="$3" before after; shift 3
+  printf '# PRJ-24 marker\n' >> "$d20/sandbox.sh"
+  before="$(snap24)"
+  ans24 "$nl" | env "$@" PATH="$DS:$PATH" bash "$SCRIPTS/project-init.sh" >"$TMP/p24.out" 2>&1; rc=$?
+  after="$(snap24)"
+  [[ $rc -ne 0 ]] && grep -qxF -- "$want" "$TMP/p24.out" && [[ "$before" == "$after" ]] \
+    && pass "PRJ-24: $what stops the re-init before it changes anything" \
+    || fail "PRJ-24: $what (rc=$rc, changed=$([[ "$before" == "$after" ]] && echo no || echo yes)): $(tail -4 "$TMP/p24.out" | tr '\n' ' ')"
+  sed -i.bak '/^# PRJ-24 marker$/d' "$d20/sandbox.sh" && rm -f "$d20/sandbox.sh.bak"
+}
+try24 "no temporary directory" 10 'ERROR: mktemp -d failed' TMPDIR="$TMP/no-such-dir"
+try24 "input that ends at Overwrite?" 9 \
+  'ERROR: project-init.sh is interactive, and its input ended at: overwriting runme.sh'
+for f in sandbox.env sandbox.local.env; do
+  cp "$d20/$f" "$TMP/p24.keep"
+  head -c 16777217 /dev/zero | tr '\0' '#' > "$d20/$f"
+  try24 "a $f it cannot read" 10 "ERROR: cannot read $d20p/$f to back it up; fix its permissions and re-run."
+  cp "$TMP/p24.keep" "$d20/$f"
+done
+# sandbox.local.env may hold a token: its backup and its replacement keep its
+# mode, and sandbox.env's keep sandbox.env's.
+chmod 600 "$d20/sandbox.local.env"; chmod 640 "$d20/sandbox.env"
+ans24 10 | PATH="$DS:$PATH" bash "$SCRIPTS/project-init.sh" >"$TMP/p24m.out" 2>&1; rc=$?
+perm24() { ls -lnd "$1" | cut -c2-10; }
+[[ $rc -eq 0 && "$(perm24 "$d20/sandbox.local.env")" == rw------- && "$(perm24 "$d20/sandbox.local.env.pre-init.$ts.2")" == rw------- \
+   && "$(perm24 "$d20/sandbox.env")" == rw-r----- && "$(perm24 "$d20/sandbox.env.pre-init.$ts.2")" == rw-r----- ]] \
+  && pass "a re-init's backups and new env files keep the old files' modes" \
+  || fail "a re-init's backups and new env files keep the old files' modes (rc=$rc): $(cd "$d20" && ls -ln sandbox*.env* | tr '\n' ' ')"
+# A sandbox.local.env that appears while the re-init runs (here: made by the
+# `mktemp -u` of its first write) ended it at `${local_backup:?}`, half done.
+# The env files are looked at once, before the first write.
+RS="$TMP/race-shim"; mkdir -p "$RS"
+printf '#!/bin/sh\nif [ "$1" = -u ] && [ ! -e "$RACE_MARK" ]; then : > "$RACE_MARK"; printf "X=late\\n" > "$RACE_FILE"; fi\nexec "%s" "$@"\n' \
+  "$(command -v mktemp)" > "$RS/mktemp"; chmod +x "$RS/mktemp"
+P24="$TMP/proj/race24"; mkdir -p "$P24"; git -C "$P24" init -q
+printf '%s\n\n\n\n\n\n\n\n\n\n' "$P24" \
+  | RACE_FILE="$P24/.ai-containers/sandbox.local.env" RACE_MARK="$TMP/race24.done" PATH="$RS:$PATH" \
+    bash "$SCRIPTS/project-init.sh" >"$TMP/race24.out" 2>&1; rc=$?
+[[ $rc -eq 0 && -e "$TMP/race24.done" ]] && grep -qF 'Registered' "$TMP/race24.out" \
+  && pass "PRJ-24: a sandbox.local.env that appears during an init does not end it half done" \
+  || fail "PRJ-24: a sandbox.local.env that appears during an init (rc=$rc, raced=$([[ -e "$TMP/race24.done" ]] && echo yes || echo no)): $(tail -4 "$TMP/race24.out" | tr '\n' ' ')"
+
 [[ "$fails" -eq 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }
