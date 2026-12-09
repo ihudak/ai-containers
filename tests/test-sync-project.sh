@@ -774,6 +774,9 @@ u_run() {
 }
 nt="$TMP/no-such-dir"
 
+# One line out and no more: past its NOTE a repair went on with an empty
+# temporary directory, failed again and said so a second time.
+one_line() { [[ -n "$1" && "$(printf '%s\n' "$1" | wc -l)" -eq 1 ]]; }
 # PRJ-25: a repair that could not make its temporary directory returned 0 and
 # said nothing, so sandbox.env went without its backfill, runme.sh without
 # GIT-20's `unset CDPATH`, the inner .gitignore without its patterns, and nothing
@@ -783,7 +786,7 @@ u25="$TMP/u25"; mkdir -p "$u25"
 printf '#!/usr/bin/env bash\nexport IMAGE_NAME=lit-img\n' > "$u25/x.sh"
 U_TMPDIR="$nt" u_run backfill_sandbox_env "$u25"
 [[ "$u_rc" == 0 && "$u_errs" == 0 && ! -e "$u25/sandbox.env" \
-   && "$u_out" == *"NOTE: cannot make a temporary directory; $u25/sandbox.env is not backfilled."* ]] \
+   && "$u_out" == *"NOTE: cannot make a temporary directory; $u25/sandbox.env is not backfilled."* ]] && one_line "$u_out" \
   && pass "PRJ-25: backfill_sandbox_env with no temporary directory says so, status 0" \
   || fail "PRJ-25: backfill_sandbox_env with no temporary directory (rc=$u_rc errors=$u_errs): $u_out $u_err"
 printf '#!/usr/bin/env bash\n# mine\nexec ./runme.sh "$@"\n' > "$u25/runme.sh"
@@ -791,29 +794,29 @@ c25="$(cksum < "$u25/runme.sh")"
 for fn in migrate_launcher_naming backfill_launcher_cdpath; do
   U_TMPDIR="$nt" u_run "$fn" "$u25"
   [[ "$u_rc" == 0 && "$u_errs" == 0 && "$(cksum < "$u25/runme.sh")" == "$c25" \
-     && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked for "* ]] \
+     && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked for "* ]] && one_line "$u_out" \
     && pass "PRJ-25: $fn with no temporary directory says so, status 0" \
     || fail "PRJ-25: $fn with no temporary directory (rc=$u_rc errors=$u_errs): $u_out $u_err"
 done
 mkdir -p "$u25/.git"
 U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25"
 [[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
-   && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25/.gitignore: no temporary directory could be made."* ]] \
+   && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25/.gitignore: no temporary directory could be made."* ]] && one_line "$u_out" \
   && pass "PRJ-25: ensure_ai_containers_ignored with no temporary directory says so, status 0" \
   || fail "PRJ-25: ensure_ai_containers_ignored with no temporary directory (rc=$u_rc): $u_out $u_err"
 u25f="$TMP/u25f"; mkdir -p "$u25f/real.git"; printf 'gitdir: real.git\n' > "$u25f/.git"
 U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25f"
-[[ "$u_rc" == 0 && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25f/.gitignore: no temporary directory could be made."* ]] \
+[[ "$u_rc" == 0 && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25f/.gitignore: no temporary directory could be made."* ]] && one_line "$u_out" \
   && pass "  … and gives that reason where .git is a file, which it cannot read without one" \
   || fail "  … ensure_ai_containers_ignored with a .git file and no temporary directory (rc=$u_rc): $u_out $u_err"
 U_TMPDIR="$nt" u_run ensure_inner_gitignore "$u25"
 [[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
-   && "$u_out" == *"NOTE: could not backfill $u25/.gitignore: no temporary directory could be made"* ]] \
+   && "$u_out" == *"NOTE: could not backfill $u25/.gitignore: no temporary directory could be made"* ]] && one_line "$u_out" \
   && pass "PRJ-25: ensure_inner_gitignore with no temporary directory says so, status 0" \
   || fail "PRJ-25: ensure_inner_gitignore with no temporary directory (rc=$u_rc): $u_out $u_err"
 U_TMPDIR="$nt" u_run proj_version_record "$REPO_DIR" "$u25"
 [[ "$u_rc" == 0 && ! -e "$u25/engine-version" \
-   && "$u_out" == *"NOTE: could not record the engine version in $u25: no temporary directory could be made"* ]] \
+   && "$u_out" == *"NOTE: could not record the engine version in $u25: no temporary directory could be made"* ]] && one_line "$u_out" \
   && pass "PRJ-25: proj_version_record with no temporary directory says so, status 0" \
   || fail "PRJ-25: proj_version_record with no temporary directory (rc=$u_rc): $u_out $u_err"
 rm -rf "$u25/.git"
