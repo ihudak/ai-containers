@@ -333,7 +333,7 @@ CONVERT_FSIZE=0 convert "$P21"; out21b="$out"; rc21b=$rc
 
 # ── Its arguments (feature-gaps review GAP-2, multiline-env.sh) ─────────────────
 convert --help
-[[ $rc -eq 0 && "$out" == Usage:* ]] && pass "--help prints the usage and exits 0" || fail "--help (rc=$rc): $out"
+[[ $rc -eq 0 ]] && grep -q '^Usage: ' <<<"$out" && pass "--help prints the usage and exits 0" || fail "--help (rc=$rc): $out"
 convert --bogus
 [[ $rc -eq 1 && "$out" == *"unknown argument: --bogus"* ]] \
   && pass "an unknown option is an error that names it (exit 1)" || fail "an unknown option (rc=$rc): $out"

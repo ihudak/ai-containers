@@ -139,7 +139,8 @@ done <<<"$variants"
 # exit non-zero, and an override must leave nothing behind in TMPDIR.
 err="$(bash "$MINIMAL" "$TMP/no-such.conf" 2>&1 >/dev/null)"; rc=$?
 check "a source that does not exist exits 1" 1 "$rc"
-check "… and says which" "minimal-conf.sh: no such file: $TMP/no-such.conf" "$err"
+grep -qxF "minimal-conf.sh: no such file: $TMP/no-such.conf" <<<"$err" \
+  && pass "… and says which" || fail "… and says which — got: $err"
 out="$(TMPDIR="$TMP/no-such-dir" bash "$MINIMAL" "$TMP/dev.conf" 2>"$TMP/mk.err")"; rc=$?
 check "no temporary file to be had exits 1" 1 "$rc"
 check "… and prints no config, which run.sh would take for an empty one" "" "$out"

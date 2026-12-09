@@ -1339,8 +1339,11 @@ fi
 # main returns the last install_one's status, which is the Dockerfile RUN's: a
 # tool that cannot be installed warns and returns 0, or the whole build fails
 # over one optional tool. Self-contained like the blocks above. The fake curl
-# answers by URL, the last argument at every call site, and logs each call;
-# `sleep` is still the no-op above, so api_get's retries cost nothing.
+# logs its last argument and answers by it: the URL at the release API and
+# release-download calls, which end with it. The install=url and repo-file
+# calls end with `-o <file>` instead, so each gets `exit 22`, a failed
+# download. `sleep` is still the stub above, which waits for nothing, so
+# api_get's retries cost no time.
 export TOOLS_BIN_DIR="$TMP/bin-paths"; mkdir -p "$TOOLS_BIN_DIR"; BIN_DIR="$TOOLS_BIN_DIR"
 export TOOLS_D_DIR="$TMP/tools.d-paths"; mkdir -p "$TOOLS_D_DIR"
 scaffold_dir "mkdir the install_one paths' directories" "$TOOLS_BIN_DIR" "$TOOLS_D_DIR"
