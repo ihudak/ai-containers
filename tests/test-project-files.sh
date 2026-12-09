@@ -221,7 +221,7 @@ check "a repository that tracks .ai-containers/: 0, nothing written" '[[ "$got" 
 mkrepo "$P/plain3"
 got="$( ( mktemp() { return 1; }; ensure_ai_containers_ignored "$P/plain3" > "$TMP/eai.out" 2>&1; echo $? ) )"
 check "with no temporary directory to be had: 0, nothing written, and says so (PRJ-25)" \
-  '[[ "$got" == 0 && ! -e "$P/plain3/.gitignore" ]] && grep -qF "not added to plain3/.gitignore: no temporary directory could be made." "$TMP/eai.out"' "got '$got': $(cat "$TMP/eai.out")"
+  '[[ "$got" == 0 && ! -e "$P/plain3/.gitignore" && "$(grep -c NOTE "$TMP/eai.out")" == 1 ]] && grep -qF "not added to plain3/.gitignore: no temporary directory could be made." "$TMP/eai.out"' "got '$got': $(cat "$TMP/eai.out")"
 # A .git file is read into a temporary file first: with none to be had, that
 # is the reason given, not that the file names no git directory (PRJ-25).
 mkrepo "$TMP/gfreal"; mkdir -p "$P/gfile"; printf 'gitdir: %s\n' "$TMP/gfreal/.git" > "$P/gfile/.git"
