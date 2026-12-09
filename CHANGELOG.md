@@ -226,6 +226,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`migrate-runme.sh` exits 1 when a project could not be migrated**, and
   counts it in the summary's new `Failed:`; it printed the error and exited 0
   (bugs review PRJ-23).
+- **The falsify tier sees a test that runs a file as `"$BASH" <file>`.**
+  `tests/falsify/derive-targets.sh` took `$BASH` for the path of the program it
+  runs and looked no further, so `tests/test-rsync-preflight.sh`, which runs
+  `project-init.sh` and `sync-to-projects.sh` that way, could not be named
+  either one's oracle, and the two mutants only it kills, one in each script,
+  survived GAP-2's measurement of them. A `"$BASH" -c` body is walked as a
+  `bash -c` one is, one that spans lines too (bugs review TST-57).
 - **Every test that reaches `build.sh` checks its sourced guard first.**
   With the guard broken, a test that sourced `build.sh` for its functions ran
   the build without end, and in one run reached the host's `docker` and wrote
