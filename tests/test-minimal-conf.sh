@@ -134,4 +134,20 @@ while IFS='|' read -r v overrides; do
   fi
 done <<<"$variants"
 
+# ── How it ends (feature-gaps review GAP-2, tests/integration/minimal-conf.sh) ──
+# run.sh writes the config with `… > "$conf" || { … }`, so each refusal must
+# exit non-zero, and an override must leave nothing behind in TMPDIR.
+err="$(bash "$MINIMAL" "$TMP/no-such.conf" 2>&1 >/dev/null)"; rc=$?
+check "a source that does not exist exits 1" 1 "$rc"
+check "… and says which" "minimal-conf.sh: no such file: $TMP/no-such.conf" "$err"
+out="$(TMPDIR="$TMP/no-such-dir" bash "$MINIMAL" "$TMP/dev.conf" 2>"$TMP/mk.err")"; rc=$?
+check "no temporary file to be had exits 1" 1 "$rc"
+check "… and prints no config, which run.sh would take for an empty one" "" "$out"
+grep -qF 'minimal-conf.sh: mktemp failed' "$TMP/mk.err" \
+  && pass "… and says why" || fail "… and says why — got: $(cat "$TMP/mk.err")"
+mkdir "$TMP/own-tmp"
+out="$(TMPDIR="$TMP/own-tmp" bash "$MINIMAL" "$TMP/dev.conf" redis=ON)"
+check "an override of a key the conf has, with a TMPDIR of its own" ON "$(val redis "$out")"
+check "… leaves nothing in that TMPDIR, sed's .bak removed" "" "$(ls -A "$TMP/own-tmp")"
+
 printf '\n%d failure(s)\n' "$fails"; exit "$fails"

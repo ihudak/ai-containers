@@ -1335,6 +1335,130 @@ else
   fail "a PRIVATE release tool retried anonymously — saw $_r_auth authenticated and $_r_anon anonymous request(s); $(tr '\n' ' ' < "$TMP/privrel.out")"
 fi
 
+# ── EVERY WAY install_one ENDS, AND THE RELEASE PATHS (feature-gaps review GAP-2) ─
+# main returns the last install_one's status, which is the Dockerfile RUN's: a
+# tool that cannot be installed warns and returns 0, or the whole build fails
+# over one optional tool. Self-contained like the blocks above. The fake curl
+# answers by URL, the last argument at every call site, and logs each call;
+# `sleep` is still the no-op above, so api_get's retries cost nothing.
+export TOOLS_BIN_DIR="$TMP/bin-paths"; mkdir -p "$TOOLS_BIN_DIR"; BIN_DIR="$TOOLS_BIN_DIR"
+export TOOLS_D_DIR="$TMP/tools.d-paths"; mkdir -p "$TOOLS_D_DIR"
+scaffold_dir "mkdir the install_one paths' directories" "$TOOLS_BIN_DIR" "$TOOLS_D_DIR"
+PATHS_LOG="$TMP/paths-curl.log"
+for _t in priv-cli pub-cli; do
+  mkdir -p "$TMP/arc-$_t"; printf '#!/bin/sh\necho %s\n' "$_t" > "$TMP/arc-$_t/$_t"
+  ( cd "$TMP/arc-$_t" && tar czf "$TMP/$_t.tar.gz" "$_t" )
+  scaffold_file "tar the $_t release fixture" "$TMP/$_t.tar.gz"
+done
+cat > "$FAKEBIN/curl" <<CURLPATHS
+#!/usr/bin/env bash
+printf '%s\n' "\${*: -1}" >> "$PATHS_LOG"
+case "\${*: -1}" in
+  https://api.github.com/repos/acme/priv/releases/latest)
+    printf '%s' '{"tag_name":"v2.0.0","assets":[{"name":"priv-cli_2.0.0_linux_amd64.tar.gz","id":77}]}' ;;
+  https://api.github.com/repos/acme/priv/releases/tags/v1.2.0)
+    printf '%s' '{"tag_name":"v1.2.0","assets":[{"name":"priv-cli_1.2.0_linux_amd64.tar.gz","id":66}]}' ;;
+  https://api.github.com/repos/acme/noasset/releases/latest)
+    printf '%s' '{"tag_name":"v3.0.0","assets":[{"name":"other_3.0.0_linux_amd64.tar.gz","id":5}]}' ;;
+  https://api.github.com/repos/acme/baddl/releases/latest)
+    printf '%s' '{"tag_name":"v4.0.0","assets":[{"name":"priv-cli_4.0.0_linux_amd64.tar.gz","id":99}]}' ;;
+  https://api.github.com/repos/acme/priv/releases/assets/77|https://api.github.com/repos/acme/priv/releases/assets/66)
+    cat "$TMP/priv-cli.tar.gz" ;;
+  https://api.github.com/repos/acme/pub/releases/latest) printf '%s' '{"tag_name":"v1.5.0"}' ;;
+  https://github.com/acme/pub/releases/download/v1.5.0/pub-cli_1.5.0_linux_amd64.tar.gz) cat "$TMP/pub-cli.tar.gz" ;;
+  *) exit 22 ;;
+esac
+CURLPATHS
+chmod +x "$FAKEBIN/curl"
+scaffold_exec "fake curl (answers the release API by URL)" "$FAKEBIN/curl"
+printf 'repo=acme/priv\nbinary=priv-cli\nprivate=yes\n' > "$TOOLS_D_DIR/priv.conf"
+printf 'repo=acme/noasset\nbinary=priv-cli\nprivate=yes\n' > "$TOOLS_D_DIR/noasset.conf"
+printf 'repo=acme/baddl\nbinary=priv-cli\nprivate=yes\n' > "$TOOLS_D_DIR/baddl.conf"
+printf 'repo=acme/gone\nbinary=gone-cli\nprivate=yes\n' > "$TOOLS_D_DIR/privgone.conf"
+printf 'repo=acme/pub\nbinary=pub-cli\n' > "$TOOLS_D_DIR/pub.conf"
+printf 'repo=acme/gone\nbinary=gone-cli\n' > "$TOOLS_D_DIR/gone.conf"
+printf 'binary=norepo-cli\n' > "$TOOLS_D_DIR/norepo.conf"
+printf 'repo=acme/vendored\nbinary=ext-cli\ninstall=repo-file\n' > "$TOOLS_D_DIR/rf.conf"
+printf 'binary=vend-cli\ninstall=url\n' > "$TOOLS_D_DIR/nourl.conf"
+printf 'binary=vend-cli\ninstall=url\nurl=https://vendor.example/latest/vend.tar.gz\n' > "$TOOLS_D_DIR/latesturl.conf"
+scaffold_file "write the install_one paths' descriptors" "$TOOLS_D_DIR"/*.conf
+# run_one NAME VERSION — one install_one, as the build runs it (OS linux, ARCH
+# amd64), its curl the fake and its TMPDIR its own: sets out (stdout and stderr)
+# and rc; the log and the install directory start empty.
+mkdir -p "$TMP/paths-tmp"; scaffold_dir "mkdir the install_one paths' TMPDIR" "$TMP/paths-tmp"
+run_one() {
+  : > "$PATHS_LOG"; rm -f "$TOOLS_BIN_DIR"/*
+  out="$(TMPDIR="$TMP/paths-tmp" PATH="$FAKEBIN:$PATH" OS=linux ARCH=amd64 install_one "$1" "$2" 2>&1)"; rc=$?
+}
+# skipped LABEL TEXT — the last run returned 0, said TEXT, and installed nothing.
+skipped() {
+  if [[ "$rc" == 0 && "$out" == *"$2"* && -z "$(ls -A "$TOOLS_BIN_DIR")" ]]; then pass "$1"
+  else fail "$1 — want status 0, '$2' and nothing installed; got status $rc: $out"; fi
+}
+
+# A token for the private tools, as the build passes one.
+# shellcheck disable=SC2034  # both are read by install_one in the file sourced at the top
+GITHUB_TOKEN=ghp_fakeValue
+# shellcheck disable=SC2034  # ditto
+AUTH_ARGS=(-H "Authorization: Bearer ghp_fakeValue")
+run_one nosuch latest;   skipped "a tool with no descriptor returns 0" "no descriptor for 'nosuch'"
+run_one pub '';          skipped "a tool with an empty version returns 0" ""
+[[ ! -s "$PATHS_LOG" ]] && pass "… having fetched nothing" || fail "… having fetched nothing: $(tr '\n' ' ' < "$PATHS_LOG")"
+run_one norepo latest;   skipped "a release tool with no repo= returns 0" "has no repo="
+run_one rf latest;       skipped "a repo-file tool returns 0 whatever install_repo_file did" "repo_path"
+run_one nourl latest;    skipped "a url tool returns 0 whatever install_url did" "url= is empty"
+run_one latesturl latest
+skipped "a url tool whose download fails returns 0" "download failed"
+[[ "$out" != *"cannot be pinned"* ]] && pass "… and \`latest\` of a url= with no \${VERSION} is no pin it could not honour" \
+  || fail "… and \`latest\` of a url= with no \${VERSION} is no pin it could not honour: $out"
+run_one privgone latest; skipped "a private release that cannot be resolved returns 0" "could not resolve privgone release"
+run_one pub 9.9.9;       skipped "a public pinned release whose download fails returns 0" "download/extract failed for pub v9.9.9"
+[[ "$out" == *"Check that version '9.9.9' exists at https://github.com/acme/pub/releases"* ]] \
+  && pass "… and says where to check the version" || fail "… and says where to check the version: $out"
+run_one gone latest;     skipped "a public latest that cannot be resolved returns 0" "could not resolve latest gone"
+[[ "$out" == *"GITHUB_TOKEN is set; an anonymous retry also failed"* && "$out" != *"or set GITHUB_TOKEN"* ]] \
+  && pass "… and, with a token set, says that it is and may be stale" || fail "… with a token set: $out"
+# With no token, in this shell: a pass or fail in a subshell would not reach $fails.
+unset GITHUB_TOKEN; AUTH_ARGS=()
+run_one priv latest; skipped "a private tool with no token returns 0" "requires GITHUB_TOKEN"
+run_one gone latest
+[[ "$out" == *"Pin a version in sandbox.conf (e.g. gone=0.25.0) or set GITHUB_TOKEN"* && "$out" != *"GITHUB_TOKEN is set"* ]] \
+  && pass "… while a public latest that cannot be resolved with no token says to pin a version or set one" \
+  || fail "… with no token: $out"
+# shellcheck disable=SC2034  # both are read by install_one in the file sourced at the top
+GITHUB_TOKEN=ghp_fakeValue
+# shellcheck disable=SC2034  # ditto
+AUTH_ARGS=(-H "Authorization: Bearer ghp_fakeValue")
+# What jq reads: the tag and the asset of a release that resolves.
+if ! command -v jq >/dev/null 2>&1; then
+  printf 'SKIP: GAP-2 install_one release paths that resolve: no jq here\n'
+else
+  run_one priv latest
+  if [[ "$rc" == 0 && -x "$TOOLS_BIN_DIR/priv-cli" && "$out" != *WARNING* ]] \
+     && grep -qx 'https://api.github.com/repos/acme/priv/releases/latest' "$PATHS_LOG" \
+     && grep -qx 'https://api.github.com/repos/acme/priv/releases/assets/77' "$PATHS_LOG"; then
+    pass "a private \`latest\` asks for the latest release and installs its asset, with no WARNING"
+  else
+    fail "a private \`latest\` asks for the latest release and installs its asset (rc=$rc): $out — asked $(tr '\n' ' ' < "$PATHS_LOG")"
+  fi
+  run_one priv 1.2.0
+  if [[ "$rc" == 0 && -x "$TOOLS_BIN_DIR/priv-cli" && "$out" != *WARNING* ]] \
+     && grep -qx 'https://api.github.com/repos/acme/priv/releases/tags/v1.2.0' "$PATHS_LOG" \
+     && grep -qx 'https://api.github.com/repos/acme/priv/releases/assets/66' "$PATHS_LOG"; then
+    pass "a private pinned version asks for that tag's release and installs its asset"
+  else
+    fail "a private pinned version asks for that tag's release (rc=$rc): $out — asked $(tr '\n' ' ' < "$PATHS_LOG")"
+  fi
+  run_one noasset latest; skipped "a private release without this platform's asset returns 0" "asset priv-cli_3.0.0_linux_amd64.tar.gz not found"
+  run_one baddl latest;   skipped "a private release whose asset download fails returns 0" "download/extract failed for baddl v4.0.0"
+  run_one pub latest
+  if [[ "$rc" == 0 && -x "$TOOLS_BIN_DIR/pub-cli" && "$out" != *WARNING* ]]; then
+    pass "a public \`latest\` that resolves installs that release, with no WARNING"
+  else
+    fail "a public \`latest\` that resolves installs that release (rc=$rc): $out"
+  fi
+fi
+
 unset -f sleep
 
 verdict
