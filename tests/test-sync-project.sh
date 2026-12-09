@@ -22,7 +22,10 @@ fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
 
-TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; TMP_OWNER="$BASHPID"
+# u_run forks through p_timeout, and a forked child inherits this trap: confined
+# to this process, a child's exit cannot remove the fixture (test-exit-trap-ownership.sh).
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
 
 # Isolated HOME: sandbox-common.sh (sourced transitively via build.sh, if ever)
 # reads ~/.ai-containers. sync-to-projects.sh itself doesn't source it, but keep
@@ -742,6 +745,185 @@ if [[ "$r22" == *"ERROR: cannot make a temporary directory; $u22/sandbox.conf is
   pass "PRJ-22: sync_sandbox_conf with no temporary directory is a counted ERROR, status 0"
 else
   fail "PRJ-22: sync_sandbox_conf with no temporary directory: $r22"
+fi
+
+# ── Unit cases, each in a subshell of its own, bounded ─────────────────────────
+# Sourcing the script turned on set -e here, so each runs with set +e. A run
+# past the bound is SCAFFOLD-FAILED, never FAIL: under tests/falsify/run.sh a
+# FAIL: line is a kill and SCAFFOLD-FAILED: is UNPROVEN, and a damaged read
+# loop that never ends (backfill_sandbox_env's) has failed no assertion.
+# u_run FUNC ARGS… — its stdout in u_out, its stderr in u_err, its status in
+# u_rc, the errors it counted in u_errs. U_TMPDIR, when set, is its TMPDIR
+# (set on u_run itself it would be p_timeout's too); U_LANG, when set, is its
+# LANG, with LC_ALL and LC_CTYPE unset.
+_u_body() {
+  set +e
+  [[ -z "${U_TMPDIR:-}" ]] || export TMPDIR="$U_TMPDIR"
+  [[ -z "${U_LANG:-}" ]] || { unset LC_ALL LC_CTYPE; export LANG="$U_LANG"; }
+  _sync_errors=0
+  "$@" > "$TMP/u.out" 2> "$TMP/u.err"
+  printf '%s %s\n' "$?" "$_sync_errors" > "$TMP/u.rc"
+}
+u_run() {
+  local r=0
+  rm -f "$TMP/u.out" "$TMP/u.err" "$TMP/u.rc"
+  p_timeout 60 _u_body "$@" || r=$?
+  if (( r == 124 || r == 125 )); then
+    printf 'SCAFFOLD-FAILED: %s ran past 60 s or could not be bounded (%s)\n' "$1" "$r"; exit 1
+  fi
+  u_out="$(cat "$TMP/u.out" 2>/dev/null || true)"; u_err="$(cat "$TMP/u.err" 2>/dev/null || true)"
+  u_rc="exited with $r"; u_errs="?"
+  if [[ -f "$TMP/u.rc" ]]; then read -r u_rc u_errs < "$TMP/u.rc"; fi
+}
+nt="$TMP/no-such-dir"
+
+# One line out and no more, and on stderr only mktemp's own: past its NOTE
+# a repair went on with an empty temporary directory and failed again,
+# saying so a second time or leaving the shell's `/orig: Permission denied`.
+one_line() { [[ -n "$1" && "$(printf '%s\n' "$1" | wc -l)" -eq 1 ]]; }
+# PRJ-25: a repair that could not make its temporary directory returned 0 and
+# said nothing, so sandbox.env went without its backfill, runme.sh without
+# GIT-20's `unset CDPATH`, the inner .gitignore without its patterns, and nothing
+# said so. Each now names it in a NOTE, as it names a write that fails, and the
+# sync goes on: status 0, nothing counted, the file as it was.
+u25="$TMP/u25"; mkdir -p "$u25"
+printf '#!/usr/bin/env bash\nexport IMAGE_NAME=lit-img\n' > "$u25/x.sh"
+U_TMPDIR="$nt" u_run backfill_sandbox_env "$u25"
+[[ "$u_rc" == 0 && "$u_errs" == 0 && ! -e "$u25/sandbox.env" \
+   && "$u_out" == *"NOTE: cannot make a temporary directory; $u25/sandbox.env is not backfilled."* ]] && one_line "$u_out" && one_line "$u_err" \
+  && pass "PRJ-25: backfill_sandbox_env with no temporary directory says so, status 0" \
+  || fail "PRJ-25: backfill_sandbox_env with no temporary directory (rc=$u_rc errors=$u_errs): $u_out $u_err"
+printf '#!/usr/bin/env bash\n# mine\nexec ./runme.sh "$@"\n' > "$u25/runme.sh"
+c25="$(cksum < "$u25/runme.sh")"
+for fn in migrate_launcher_naming backfill_launcher_cdpath; do
+  U_TMPDIR="$nt" u_run "$fn" "$u25"
+  [[ "$u_rc" == 0 && "$u_errs" == 0 && "$(cksum < "$u25/runme.sh")" == "$c25" \
+     && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked for "* ]] && one_line "$u_out" && one_line "$u_err" \
+    && pass "PRJ-25: $fn with no temporary directory says so, status 0" \
+    || fail "PRJ-25: $fn with no temporary directory (rc=$u_rc errors=$u_errs): $u_out $u_err"
+done
+mkdir -p "$u25/.git"
+U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25"
+[[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
+   && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25/.gitignore: no temporary directory could be made."* ]] && one_line "$u_out" && one_line "$u_err" \
+  && pass "PRJ-25: ensure_ai_containers_ignored with no temporary directory says so, status 0" \
+  || fail "PRJ-25: ensure_ai_containers_ignored with no temporary directory (rc=$u_rc): $u_out $u_err"
+u25f="$TMP/u25f"; mkdir -p "$u25f/real.git"; printf 'gitdir: real.git\n' > "$u25f/.git"
+U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25f"
+[[ "$u_rc" == 0 && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25f/.gitignore: no temporary directory could be made."* ]] && one_line "$u_out" && one_line "$u_err" \
+  && pass "  … and gives that reason where .git is a file, which it cannot read without one" \
+  || fail "  … ensure_ai_containers_ignored with a .git file and no temporary directory (rc=$u_rc): $u_out $u_err"
+U_TMPDIR="$nt" u_run ensure_inner_gitignore "$u25"
+[[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
+   && "$u_out" == *"NOTE: could not backfill $u25/.gitignore: no temporary directory could be made"* ]] && one_line "$u_out" && one_line "$u_err" \
+  && pass "PRJ-25: ensure_inner_gitignore with no temporary directory says so, status 0" \
+  || fail "PRJ-25: ensure_inner_gitignore with no temporary directory (rc=$u_rc): $u_out $u_err"
+U_TMPDIR="$nt" u_run proj_version_record "$REPO_DIR" "$u25"
+[[ "$u_rc" == 0 && ! -e "$u25/engine-version" \
+   && "$u_out" == *"NOTE: could not record the engine version in $u25: no temporary directory could be made"* ]] && one_line "$u_out" && one_line "$u_err" \
+  && pass "PRJ-25: proj_version_record with no temporary directory says so, status 0" \
+  || fail "PRJ-25: proj_version_record with no temporary directory (rc=$u_rc): $u_out $u_err"
+rm -rf "$u25/.git"
+# A runme.sh that is a link is left before anything needs a temporary directory.
+u25l="$TMP/u25l"; mkdir -p "$u25l"; ln -s "$u25/runme.sh" "$u25l/runme.sh"
+for fn in migrate_launcher_naming backfill_launcher_cdpath; do
+  U_TMPDIR="$nt" u_run "$fn" "$u25l"
+  [[ "$u_rc" == 0 && "$u_errs" == 0 && -z "$u_out" && -z "$u_err" && "$(cksum < "$u25/runme.sh")" == "$c25" ]] \
+    && pass "$fn leaves a runme.sh that is a link alone, saying nothing" \
+    || fail "$fn on a runme.sh that is a link (rc=$u_rc errors=$u_errs): $u_out $u_err"
+done
+
+# The rest of what each helper does when it cannot make a temporary directory:
+# conf_set_version refuses (its `cat >` would empty the file), reconcile_launcher
+# keeps runme.sh as it is (1) and says why, and warn_host_group says it could
+# not check rather than call the group unset.
+printf 'a=1\n# schema-version: 3\n' > "$u25/c.conf"; cc25="$(cksum < "$u25/c.conf")"
+U_TMPDIR="$nt" u_run conf_set_version "$u25/c.conf" 9
+[[ "$u_rc" == 1 && "$(cksum < "$u25/c.conf")" == "$cc25" \
+   && "$u_err" == *"ERROR: mktemp failed — refusing to rewrite $u25/c.conf."* ]] \
+  && pass "conf_set_version with no temporary directory refuses, status 1, the file as it was" \
+  || fail "conf_set_version with no temporary directory (rc=$u_rc): $u_out $u_err"
+U_TMPDIR="$nt" u_run reconcile_launcher "$u25"
+[[ "$u_rc" == 1 && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked."* ]] \
+  && pass "reconcile_launcher with no temporary directory keeps runme.sh (1) and says why" \
+  || fail "reconcile_launcher with no temporary directory (rc=$u_rc): $u_out $u_err"
+printf 'AI_CONTAINER_GROUP=mine\n' > "$u25/sandbox.local.env"
+U_TMPDIR="$nt" u_run warn_host_group "$u25"
+[[ "$u_rc" == 0 && "$u_out" == *"NOTE: could not check AI_CONTAINER_GROUP in $u25/sandbox.local.env"* ]] \
+  && pass "warn_host_group with no temporary directory says it could not check the group" \
+  || fail "warn_host_group with no temporary directory (rc=$u_rc): $u_out $u_err"
+
+# backfill_sandbox_env takes the first literal IMAGE_NAME: an empty one, and a
+# template like project-init.sh's `${project_name}-…`, are passed over.
+u66="$TMP/u66"; mkdir -p "$u66"
+# shellcheck disable=SC2016  # the template is written as text
+printf '#!/usr/bin/env bash\nexport IMAGE_NAME="${project_name}-x"\nexport IMAGE_NAME=\nexport IMAGE_NAME=lit-img\n' > "$u66/a.sh"
+u_run backfill_sandbox_env "$u66"
+[[ "$u_rc" == 0 && "$(grep '^IMAGE_NAME=' "$u66/sandbox.env" 2>/dev/null)" == "IMAGE_NAME=lit-img" \
+   && "$u_out" == *"Wrote sandbox.env (IMAGE_NAME=lit-img)."* ]] \
+  && pass "backfill_sandbox_env passes over a template and an empty value, and says what it wrote" \
+  || fail "backfill_sandbox_env with a template first (rc=$u_rc): $u_out $u_err ($(cat "$u66/sandbox.env" 2>/dev/null))"
+
+# reconcile_launcher keeps runme.sh as it is (status 1, which runs the legacy
+# repairs) when it cannot read it, cannot build its canonical form, or cannot
+# regenerate it.
+tn=0; while [[ -f "$REPO_DIR/launcher-templates/$((tn + 1)).tmpl" ]]; do tn=$((tn + 1)); done
+u327="$TMP/u327"; mkdir -p "$u327"
+sed 's/@@PROJECT_NAME@@/demo/' "$REPO_DIR/launcher-templates/$tn.tmpl" > "$u327/runme.sh"
+if [[ "$(id -u)" == 0 ]]; then
+  printf 'SKIP: a runme.sh that cannot be read (root reads it all the same)\n'
+else
+  chmod 000 "$u327/runme.sh"
+  u_run reconcile_launcher "$u327"
+  chmod 644 "$u327/runme.sh"
+  [[ "$u_rc" == 1 && "$u_out" == *"NOTE: runme.sh could not be read as a regular file, so it is not regenerated"* ]] \
+    && pass "reconcile_launcher keeps a runme.sh it cannot read (1) and says why" \
+    || fail "reconcile_launcher on a runme.sh it cannot read (rc=$u_rc): $u_out $u_err"
+fi
+mkdir -p "$TMP/badtail"; printf '#!/bin/sh\nexit 1\n' > "$TMP/badtail/tail"; chmod +x "$TMP/badtail/tail"
+PATH="$TMP/badtail:$PATH" u_run reconcile_launcher "$u327"
+[[ "$u_rc" == 1 && "$u_out" == *"NOTE: runme.sh is not a launcher project-init.sh generated, or it was edited"* ]] \
+  && pass "reconcile_launcher keeps runme.sh (1) when it cannot build its canonical form" \
+  || fail "reconcile_launcher with a tail that fails (rc=$u_rc): $u_out $u_err"
+if (( tn >= 2 )); then
+  mkdir -p "$TMP/eng-noinit"; cp -R "$REPO_DIR/launcher-templates" "$TMP/eng-noinit/"
+  sed 's/@@PROJECT_NAME@@/demo/' "$REPO_DIR/launcher-templates/$((tn - 1)).tmpl" > "$u327/runme.sh"
+  c327="$(cksum < "$u327/runme.sh")"
+  script_dir="$TMP/eng-noinit" u_run reconcile_launcher "$u327"
+  [[ "$u_rc" == 1 && "$(cksum < "$u327/runme.sh")" == "$c327" \
+     && "$u_out" == *"NOTE: could not regenerate runme.sh (launcher template $((tn - 1))); it is left as it was."* ]] \
+    && pass "reconcile_launcher keeps runme.sh (1) when it cannot regenerate it, and says so" \
+    || fail "reconcile_launcher with no project-init.sh beside it (rc=$u_rc): $u_out $u_err"
+else
+  fail "launcher-templates/ holds $tn template(s); an older one is needed here (test bug)"
+fi
+
+# warn_host_group reads sandbox.local.env as the launcher does, in local mode,
+# and sandbox.env in portable mode. Local mode loads LC_ALL, which changes how
+# the next line's leading space is read: after LC_ALL=C an em space is no
+# space, so the key is no key and the launcher leaves the group unset. In
+# portable mode LC_ALL is refused, and the same lines set the host group.
+utf8=""
+for loc in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+  # shellcheck disable=SC2016  # expanded by the child bash
+  if env -u LC_ALL -u LC_CTYPE LANG="$loc" bash -c 'x="$(printf "\342\200\203a")"; [[ "${x#"${x%%[![:space:]]*}"}" == a ]]' 2>/dev/null; then
+    utf8="$loc"; break
+  fi
+done
+if [[ -z "$utf8" ]]; then
+  printf 'SKIP: no UTF-8 locale here in which an em space is a space\n'
+else
+  u394="$TMP/u394"; mkdir -p "$u394"
+  printf 'LC_ALL=C\n\342\200\203AI_CONTAINER_GROUP=host\n' > "$u394/sandbox.local.env"
+  U_LANG="$utf8" u_run warn_host_group "$u394"
+  [[ "$u_rc" == 0 && -z "$u_out" && -z "$u_err" ]] \
+    && pass "warn_host_group reads sandbox.local.env in local mode, as the launcher does" \
+    || fail "warn_host_group on a sandbox.local.env that sets LC_ALL=C first (rc=$u_rc): $u_out $u_err"
+  mv "$u394/sandbox.local.env" "$u394/sandbox.env"
+  U_LANG="$utf8" u_run warn_host_group "$u394"
+  [[ "$u_rc" == 0 && "$u_out" == *"WARNING: $u394/sandbox.env sets AI_CONTAINER_GROUP=host"* ]] \
+    && pass "  … and sandbox.env in portable mode, where the same lines set the host group" \
+    || fail "  … warn_host_group on a sandbox.env that sets LC_ALL=C first (rc=$u_rc): $u_out $u_err"
 fi
 
 snapshot_real_projects "$REAL_PROJECT_SNAPSHOTS/after.txt"

@@ -176,7 +176,9 @@ ensure_ai_containers_ignored() {
   elif [[ -d "$project_path/.git" ]]; then
     gd="$project_path/.git"
   elif [[ -f "$project_path/.git" ]]; then
-    if ! _proj_ptr "$project_path/.git" gd || [[ "$gd" != "gitdir: "* ]] \
+    rc=0; _proj_ptr "$project_path/.git" gd || rc=$?
+    if (( rc == 2 )); then _proj_gi_note "no temporary directory could be made" "$name"; return 0; fi
+    if (( rc != 0 )) || [[ "$gd" != "gitdir: "* ]] \
        || ! _proj_resolve "$project_path" "${gd#gitdir: }" gd; then
       _proj_gi_note "its .git names no git directory that can be read" "$name"; return 0
     fi
@@ -189,7 +191,9 @@ ensure_ai_containers_ignored() {
   if [[ -L "$gi" || ( -e "$gi" && ! -f "$gi" ) ]]; then
     _proj_note_skip "$gi" "/.ai-containers/ is not added to it"; return 0
   fi
-  tmpd="$(mktemp -d)" || return 0
+  # A temporary directory that cannot be made is named, as a write that fails
+  # is; it returned 0 and said nothing (PRJ-25).
+  tmpd="$(mktemp -d)" || { _proj_gi_note "no temporary directory could be made" "$name"; return 0; }
   perms="$(_perms_new)"; : > "$tmpd/gi"
   if [[ -e "$gi" ]]; then
     if ! _proj_read "$gi" "$tmpd/gi" 4194304; then
@@ -244,12 +248,13 @@ _proj_gi_note() {
 
 # _proj_ptr FILE OUTVAR — a .git file or a commondir, read as git and the
 # launcher read it (sandbox.sh: `_git_ptr_read()`): at most 4096 bytes, no NUL,
-# its trailing CRs and LFs cut. Fails on anything else.
+# its trailing CRs and LFs cut. Fails on anything else, with 2 when no
+# temporary file could be made to read it into.
 _proj_ptr() {
   local -n _pp_out=$2
   local t
   _pp_out=""
-  t="$(mktemp)" || return 1
+  t="$(mktemp)" || return 2
   if ! _proj_read "$1" "$t" 4096 || [[ "$(tr -d '\000' < "$t" | wc -c)" != "$(wc -c < "$t")" ]]; then rm -f "$t"; return 1; fi
   IFS= read -r -d '' _pp_out < "$t" || true
   rm -f "$t"
@@ -425,7 +430,7 @@ proj_backup_name() {
 # directory, then renamed in as DEST/engine-version, or a stale one removed.
 proj_version_record() {
   local tmpd
-  tmpd="$(mktemp -d)" || return 0
+  tmpd="$(mktemp -d)" || { printf '  NOTE: could not record the engine version in %s: no temporary directory could be made\n' "$2"; return 0; }
   version_record "$1" "$tmpd"
   if [[ -f "$tmpd/engine-version" ]]; then
     _proj_write "$tmpd/engine-version" "$2/engine-version" "$(_perms_new)" \
@@ -455,7 +460,7 @@ ensure_inner_gitignore() {
   # Built privately and renamed in (PRJ-10). This file is sync's: a link there
   # is replaced by a file of the patterns; anything else not a file is named.
   local gi="${dest}/.gitignore" pat did_add=0 tmpd perms
-  tmpd="$(mktemp -d)" || return 0
+  tmpd="$(mktemp -d)" || { printf '  NOTE: could not backfill %s: no temporary directory could be made\n' "$gi"; return 0; }
   perms="$(_perms_new)"; : > "$tmpd/gi"
   if [[ -e "$gi" && ! -L "$gi" ]]; then
     if ! _proj_read "$gi" "$tmpd/gi" 4194304; then
