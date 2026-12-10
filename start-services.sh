@@ -38,11 +38,14 @@ warn() { printf 'WARNING: %s\n' "$*" >&2; }
 # run_bounded <seconds> <command…> — the command's own status, or 124 if the
 # clock expired. The watchdog shape of tests/portability.sh: `p_timeout()`,
 # copied rather than sourced because that file is not in the image; its comment
-# explains why this is a watchdog and not a polling loop, and why the watchdog's
-# stdio goes to /dev/null. It differs in one respect: p_timeout bounds a single
-# process, but this bounds an adapter function that starts CHILDREN by design
-# (initdb, pg_ctl -w, psql), and a hang lives in a child, so the command gets its
-# own process group (`set -m`) and expiry signals the whole group, not the PID.
+# explains why this is a watchdog and not a polling loop, why the watchdog takes
+# its `sleep` with it when it is killed (here a foreground one outlived it, a
+# `sleep 60` left behind the agent's shell for every server started: bugs
+# review RT-18), and why its stdio goes to /dev/null. It differs in one respect:
+# p_timeout bounds a single process, but this bounds an adapter function that
+# starts CHILDREN by design (initdb, pg_ctl -w, psql), and a hang lives in a
+# child, so the command gets its own process group (`set -m`) and expiry
+# signals the whole group, not the PID.
 # Not timeout(1): this file's tests run on macOS hosts, which do not ship it.
 #
 # Two ways the group signal can miss, each handled:
@@ -61,10 +64,11 @@ run_bounded() {
   "$@" &
   local cmd_pid=$!
   set +m
-  ( sleep "$secs"
+  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit' TERM
+    sleep "$secs" & wait "$!"
     printf 'x' > "$flag"
     kill -TERM -- "-$cmd_pid" 2>/dev/null || kill -TERM "$cmd_pid" 2>/dev/null
-    sleep 1
+    sleep 1 & wait "$!"
     kill -KILL -- "-$cmd_pid" 2>/dev/null || kill -KILL "$cmd_pid" 2>/dev/null ) >/dev/null 2>&1 &
   local dog_pid=$!
   wait "$cmd_pid"

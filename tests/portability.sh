@@ -125,14 +125,23 @@ p_realdir() {  # $1=existing dir → its fully-resolved (symlink-free) absolute 
 # every path through it terminates: `wait` cannot block past the deadline
 # because something always kills the child at it.
 #
-# The watchdog's stdio goes to /dev/null, and that redirect is load-bearing
-# rather than tidiness. Without it the watchdog -- and, more to the point, the
-# `sleep` it forks -- inherit the caller's stdout, so `out="$(p_timeout 10 …)"`
-# blocks until the sleep finishes even though the bounded command returned
-# immediately and the watchdog was already killed: a command substitution reads
-# until EVERY holder of the write end lets go. Measured before the redirect:
-# 0s called directly, 10s the moment the same call was wrapped in `$( )`, which
-# is exactly how two of the three callers below use it.
+# The watchdog takes its `sleep` with it when it is killed (bugs review TST-62).
+# Each sleep runs in the background under a `wait`, which a trapped TERM ends at
+# once, and the trap kills and reaps the one running before the watchdog exits,
+# so `wait "$dog_pid"` below returns only once no sleep of it is left. A
+# foreground `sleep` outlived its killed subshell to the end of the bound: one
+# orphaned process per call that outlasted the fork.
+# The trap is set before the first sleep is forked, so a TERM that comes sooner
+# finds nothing to leave behind.
+#
+# The watchdog's stdio goes to /dev/null. Before TST-62 that redirect was
+# load-bearing: the orphaned `sleep` inherited the caller's stdout, so
+# `out="$(p_timeout 10 …)"` blocked until the sleep finished even though the
+# bounded command returned immediately: a command substitution reads until
+# EVERY holder of the write end lets go. Measured before the redirect: 0s
+# called directly, 10s the moment the same call was wrapped in `$( )`, which is
+# exactly how two of the three callers below use it. It stays, so that a trap
+# lost in some later edit costs orphans and not a ten-second stall per call.
 #
 # The flag file, not the exit status, is what says "expired": a killed child
 # reports 143, which is also a status a command can legitimately exit with, and
@@ -146,10 +155,11 @@ p_timeout() {  # $1=seconds, $2… = command
   local flag; flag="$(mktemp "${TMPDIR:-/tmp}/p_timeout.XXXXXX")" || return 125
   "$@" &
   local cmd_pid=$!
-  ( sleep "$secs"
+  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit' TERM
+    sleep "$secs" & wait "$!"
     printf 'x' > "$flag"
     kill -TERM "$cmd_pid" 2>/dev/null
-    sleep 1
+    sleep 1 & wait "$!"
     kill -KILL "$cmd_pid" 2>/dev/null ) >/dev/null 2>&1 &
   local dog_pid=$!
   wait "$cmd_pid"

@@ -251,6 +251,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   here-string (`<<<word`), which was taken for a heredoc that never closes
   (TST-60), nor a copy made by `cp <src> <dst> 2>/dev/null` and then run,
   whose destination was taken to be the redirection's (TST-61).
+- **A container that starts a database server leaves no `sleep 60` behind.**
+  The services runner's watchdog, `start-services.sh`'s `run_bounded`, timed
+  each server's start with a `sleep` that outlived it: when a start ended
+  within the bound, ready or failed, and the watchdog was killed, its `sleep`
+  ran on behind the agent's shell to the end of `AI_SERVICES_TIMEOUT`. The
+  watchdog now kills and reaps its own `sleep` when it is killed (bugs review
+  RT-18). So does the test helper it was copied from, `tests/portability.sh`'s
+  `p_timeout`, which left one behind for each bounded test command that ran
+  longer than a fork (bugs review TST-62).
 - **Every test that reaches `build.sh` checks its sourced guard first.**
   With the guard broken, a test that sourced `build.sh` for its functions ran
   the build without end, and in one run reached the host's `docker` and wrote
