@@ -5,15 +5,15 @@
 #       Expected: assertions 2 (php -m lacks mysqli, pdo_mysql) and 4 (check.php
 #       cannot find the driver) FAIL; the rest PASS.
 diff --git a/Dockerfile b/Dockerfile
-index e933e62..70d70e7 100644
+index 98f1960..5de9c04 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -935,7 +935,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+@@ -936,7 +936,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
          fi; \
        fi && \
        pkgs=("php${ver}-cli") && \
 -      for ext in mbstring xml curl zip intl bcmath gd mysql pgsql sqlite3 readline opcache redis pcov; do \
 +      for ext in mbstring xml curl zip intl bcmath gd pgsql sqlite3 readline opcache redis pcov; do \
          if [ "$ext" = opcache ] && dpkg --compare-versions "$ver" ge 8.5; then continue; fi; \
-         pkgs+=("php${ver}-${ext}"); \
-       done && \
+         if ! apt-cache show "php${ver}-${ext}" >/dev/null 2>&1; then \
+           echo "ERROR: ${asked} in sandbox.conf: no php${ver}-${ext} package in ${src}, and every image gets ${ext} (the baseline)." >&2; \

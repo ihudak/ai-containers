@@ -30,6 +30,8 @@ A pin trusts that repository **for PHP, during the build, and nothing more**:
 - the build checks that the `php<series>-cli` it installed is Surý's;
 - its source list, preferences and key are removed at the end of the PHP layer, so no later step of the build can install anything from it, and the running container has no trace of the repository (only the packages it installed).
 
+The price of that preference: apt installs only the version of a package it prefers, so if a Surý PHP package ever needs a newer library than Ubuntu's, apt refuses the install rather than take Surý's library, and the build fails with `apt refused Surý's packages` and this explanation. Pin another series. That is the safer failure: the image never mixes in system libraries nobody asked for. (Surý's 8.4 installs cleanly on Ubuntu 24.04, measured 2026-12-10.)
+
 `ON` uses none of this.
 
 ## Extensions

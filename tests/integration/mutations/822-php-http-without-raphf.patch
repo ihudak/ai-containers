@@ -8,26 +8,26 @@
 #       http), and so does assertion 1's series check, which reads the warning
 #       too; the rest PASS.
 diff --git a/Dockerfile b/Dockerfile
-index e933e62..32fea24 100644
+index 98f1960..94908e7 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -945,7 +945,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+@@ -950,7 +950,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
            exit 1; \
          fi; \
          pkgs+=("php${ver}-${ext}"); \
 -        if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi; \
        done && \
-       apt-get install -y --no-install-recommends "${pkgs[@]}" && \
-       if [ "$PHP_SERIES" != ubuntu ]; then \
-@@ -967,11 +966,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+       if ! apt-get install -y --no-install-recommends "${pkgs[@]}"; then \
+         if [ "$PHP_SERIES" != ubuntu ]; then \
+@@ -977,11 +976,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
        rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
          /usr/share/keyrings/ai-containers-sury-php.gpg && \
        rm -rf /var/lib/apt/lists/* && \
 -      if ! startup="$(php -r '' 2>&1)" || [ -n "$startup" ]; then \
--        echo "ERROR: php=${PHP_SERIES} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
+-        echo "ERROR: ${asked} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
 -        printf '%s\n' "$startup" >&2; \
 -        exit 1; \
 -      fi && \
        got="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')" && \
        if [ "$got" != "$ver" ]; then \
-         echo "ERROR: php=${PHP_SERIES} in sandbox.conf: the image's php is ${got}, not ${ver}." >&2; \
+         echo "ERROR: ${asked} in sandbox.conf: the image's php is ${got}, not ${ver}." >&2; \

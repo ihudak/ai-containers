@@ -7,22 +7,22 @@
 #       php8.3-http and php8.3-xdebug too, and the layer adds the raphf
 #       Ubuntu's php8.3-http fails to ask for).
 diff --git a/Dockerfile b/Dockerfile
-index e933e62..5c0b3bb 100644
+index 98f1960..e0aefcd 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -898,7 +898,7 @@ ARG PHP_EXTENSIONS=
- ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
+@@ -899,7 +899,7 @@ ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
  RUN if [ -n "$PHP_SERIES" ]; then \
+       if [ "$PHP_SERIES" = ubuntu ]; then asked=php=ON; else asked="php=${PHP_SERIES}"; fi && \
        apt-get update && \
 -      if [ "$PHP_SERIES" = ubuntu ]; then \
 +      if true; then \
          src="Ubuntu's archive" && \
          ver="$(apt-cache depends php-cli | sed -n 's/^ *Depends: php\([0-9][0-9]*\.[0-9][0-9]*\)-cli$/\1/p' | head -1)" && \
          if [ -z "$ver" ]; then \
-@@ -948,7 +948,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
-         if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi; \
-       done && \
-       apt-get install -y --no-install-recommends "${pkgs[@]}" && \
+@@ -958,7 +958,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+         fi; \
+         exit 1; \
+       fi && \
 -      if [ "$PHP_SERIES" != ubuntu ]; then \
 +      if false; then \
          installed="$(dpkg-query -W -f='${Version}' "php${ver}-cli")" && \
