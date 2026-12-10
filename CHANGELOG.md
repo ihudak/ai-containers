@@ -272,6 +272,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   stops them at once, and `tests/test-build-guard.sh` sweeps `tests/` for a
   test that does not. The check no longer passes an engine with no
   `build.sh` (bugs review TST-56).
+- **Three tests no longer misreport where the mutation tier runs them.**
+  `tests/test-demonstrate-needs-rebuild.sh` and
+  `tests/test-demonstrate-interrupt.sh` failed wherever they started with
+  SIGINT ignored, as a falsify worker or any background job of a script
+  starts them: their interrupt checks could not reach the demonstrator. They
+  now restore SIGINT for it with GNU env's `--default-signal`, and where
+  `env` has no such option, say the checks are not applicable (bugs review
+  TST-63).
+  `tests/test-project-init-wizard.sh` reported a first init that made no
+  `custom.txt`, or failed, as its own setup failing, which the tier reads as
+  nothing observed; both are failures of `project-init.sh` now (TST-64).
 
 - **`repo.sh reset` and `sync` no longer say "OK" for a repo they left
   untouched.** A repo whose volume is labelled for another repo is skipped,

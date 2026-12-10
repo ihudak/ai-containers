@@ -469,7 +469,9 @@ gq28() { git -C "$g28" -c core.fsmonitor=false -c filter.pwn28.clean=cat "$@" >/
 want28() { git -C "$1" -c core.fsmonitor=false describe --tags 2>/dev/null; }   # git's own answer
 # SIGINT reaches the check only where it is not ignored: a job started in the
 # background of a shell without job control ignores it, as the falsify tier's
-# oracles are started, and nothing undoes that but GNU env's --default-signal.
+# oracles are started, and a bash cannot trap what it started ignoring. GNU
+# env's --default-signal restores it for the check; where env has no such
+# option (BSD's), the check is not applicable.
 sigpre28=()
 if env --default-signal=INT true 2>/dev/null; then sigpre28=(env --default-signal=INT); fi
 g28="$TMP/g28"; mkdir -p "$g28"

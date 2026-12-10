@@ -49,13 +49,27 @@ chmod +x "$TMP/bin/docker"
 
 case_runs() { grep '^RUN ' "$LOG" 2>/dev/null | grep -vc '000-harness-selftest'; }
 
+# `set -m` stops bash ignoring SIGINT for the job, but not an ignore this test
+# inherited: started in the background of a shell without job control, as the
+# falsify tier starts its oracles, it has SIGINT ignored, so has the
+# demonstrator, and a bash cannot trap what it started ignoring. GNU env's
+# --default-signal restores it for the demonstrator; where env has no such
+# option (BSD's) and SIGINT is ignored, the checks are not applicable (bugs
+# review TST-63, as tests/test-version.sh's GIT-28 checks do).
+sigpre=()
+if env --default-signal=INT true 2>/dev/null; then sigpre=(env --default-signal=INT); fi
+
 # $1 = demonstrator, $2… = its selection, which must pick at least two patches
 interrupt_check() {
   local demo="$1"; shift
   local name; name="$(basename "$demo" .sh)"
+  if [[ -n "$(${sigpre[@]+"${sigpre[@]}"} bash -c 'trap -p INT')" ]]; then
+    printf 'SKIP: SIGINT is ignored where this runs; the %s interrupt checks are not applicable\n' "$name"
+    return
+  fi
   : > "$LOG"
   set -m
-  ( cd "$COPY" && PATH="$TMP/bin:$PATH" exec bash "$demo" "$@" ) >"$TMP/$name.out" 2>&1 &
+  ( cd "$COPY" && PATH="$TMP/bin:$PATH" exec ${sigpre[@]+"${sigpre[@]}"} bash "$demo" "$@" ) >"$TMP/$name.out" 2>&1 &
   local pid=$!
   set +m
   local i
