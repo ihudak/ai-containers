@@ -351,6 +351,8 @@ generate_allowlists() {
     # firewall — a failure that reads as a network problem and points nowhere
     # near sandbox.conf.
     if is_active playwright; then include_fragment "$domains_d/playwright.txt"; fi
+    # is_active again: php=8.4 (a pinned series) needs Packagist as much as php=ON.
+    if is_active php; then include_fragment "$domains_d/php.txt"; fi
     include_fragment         "$domains_d/custom.txt"
   } > "${script_dir}/allowlist-domains.txt"
 

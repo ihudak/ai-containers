@@ -1,0 +1,18 @@
+# PHP — Composer (`composer install`, `composer require`, `composer update`).
+#
+# Included only when `php` is active in sandbox.conf (ON or a pinned series).
+# PHP itself and Composer are baked into the image at build time; what Composer
+# fetches at run time is package metadata from Packagist and, for most
+# packages, a dist zip from GitHub (api.github.com / codeload.github.com, which
+# base.txt already has). packages.sury.org, the source of a pinned series, is
+# needed at build time only and is NOT listed.
+
+# Packagist: the website/API host and the metadata repository Composer 2 reads.
+packagist.org
+repo.packagist.org
+
+# getcomposer.org: where Composer looks up its own latest version
+# (`composer diagnose`; `composer self-update` cannot replace the binary here,
+# which is root's). Security advisories for `composer audit` come from
+# packagist.org above.
+getcomposer.org
