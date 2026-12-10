@@ -8,10 +8,10 @@
 #       http), and so does assertion 1's series check, which reads the warning
 #       too; the rest PASS.
 diff --git a/Dockerfile b/Dockerfile
-index 4023720..9f61496 100644
+index e933e62..32fea24 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -944,7 +944,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+@@ -945,7 +945,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
            exit 1; \
          fi; \
          pkgs+=("php${ver}-${ext}"); \
@@ -19,7 +19,7 @@ index 4023720..9f61496 100644
        done && \
        apt-get install -y --no-install-recommends "${pkgs[@]}" && \
        if [ "$PHP_SERIES" != ubuntu ]; then \
-@@ -965,11 +964,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+@@ -967,11 +966,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
        rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
          /usr/share/keyrings/ai-containers-sury-php.gpg && \
        rm -rf /var/lib/apt/lists/* && \

@@ -205,7 +205,8 @@ rel_at="$(at '"$repo/dists/${codename}/Release"')"; upd_at="$(at 'apt-get update
 grep -qF 'repo=https://packages.sury.org/php' <<<"$layer" && ! grep -qiE 'launchpad|ppa:ondrej' <<<"$layer" \
   && pass "E the source is packages.sury.org, never the deprecated PPA" || fail "E source"
 grep -qF 'php=${PHP_SERIES} in sandbox.conf: packages.sury.org publishes no PHP ${PHP_SERIES} for Ubuntu ${codename}' <<<"$layer" \
-  && grep -qF 'apt-cache madison "php${PHP_SERIES}-cli" | grep -qF packages.sury.org' <<<"$layer" \
+  && grep -qF 'madison="$(apt-cache madison "php${PHP_SERIES}-cli")"' <<<"$layer" \
+  && grep -qF 'if ! grep -qF packages.sury.org <<<"$madison"; then' <<<"$layer" \
   && pass "E a series Surý does not publish fails the build, naming it" || fail "E series check"
 key_at="$(at 'https://packages.sury.org/php/apt.gpg')"; fpr_at="$(at '!= "$SURY_PHP_KEY_FPR"')"; kr_at="$(at '/usr/share/keyrings/')"
 [[ -n "$key_at" && -n "$fpr_at" && -n "$kr_at" && "$key_at" -lt "$fpr_at" && "$fpr_at" -lt "$kr_at" ]] \
@@ -220,7 +221,8 @@ list_rm="$(at 'rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/ap
 inst_at="$(last_at 'apt-get install -y --no-install-recommends "${pkgs[@]}"')"
 [[ -n "$list_rm" && -n "$inst_at" && "$list_rm" -gt "$inst_at" ]] \
   && pass "E Surý's source and preferences are removed at the end of the layer, so no later layer draws from them" || fail "E cleanup"
-grep -qF 'apt-cache madison "php${ver}-cli" | grep -F "| ${installed} |" | grep -qF packages.sury.org' <<<"$layer" \
+grep -qF 'madison="$(apt-cache madison "php${ver}-cli")"' <<<"$layer" \
+  && grep -qF 'if ! grep -qF "| ${installed} | https://packages.sury.org/" <<<"$madison"; then' <<<"$layer" \
   && pass "E a pin is checked to have installed Surý's build (php=8.3 must not quietly be Ubuntu's)" || fail "E origin of the installed CLI"
 # What is installed.
 grep -qF 'pkgs=("php${ver}-cli")' <<<"$layer" && ! grep -qF '"php${ver}"' <<<"$layer" \

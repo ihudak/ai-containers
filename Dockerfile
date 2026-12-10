@@ -928,7 +928,8 @@ RUN if [ -n "$PHP_SERIES" ]; then \
         echo "deb [signed-by=/usr/share/keyrings/ai-containers-sury-php.gpg] $repo ${codename} main" \
           > /etc/apt/sources.list.d/ai-containers-sury-php.list && \
         apt-get update --error-on=any && \
-        if ! apt-cache madison "php${PHP_SERIES}-cli" | grep -qF packages.sury.org; then \
+        madison="$(apt-cache madison "php${PHP_SERIES}-cli")" && \
+        if ! grep -qF packages.sury.org <<<"$madison"; then \
           echo "ERROR: php=${PHP_SERIES} in sandbox.conf: packages.sury.org publishes no PHP ${PHP_SERIES} for Ubuntu ${codename} ($repo)." >&2; \
           exit 1; \
         fi; \
@@ -949,7 +950,8 @@ RUN if [ -n "$PHP_SERIES" ]; then \
       apt-get install -y --no-install-recommends "${pkgs[@]}" && \
       if [ "$PHP_SERIES" != ubuntu ]; then \
         installed="$(dpkg-query -W -f='${Version}' "php${ver}-cli")" && \
-        if ! apt-cache madison "php${ver}-cli" | grep -F "| ${installed} |" | grep -qF packages.sury.org; then \
+        madison="$(apt-cache madison "php${ver}-cli")" && \
+        if ! grep -qF "| ${installed} | https://packages.sury.org/" <<<"$madison"; then \
           echo "ERROR: php=${PHP_SERIES} in sandbox.conf: php${ver}-cli ${installed} did not come from packages.sury.org." >&2; \
           exit 1; \
         fi; \
