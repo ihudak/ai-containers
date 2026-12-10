@@ -112,6 +112,15 @@ fi
 # stands in for a build; the demonstrator gets a SIGINT while it waits, sent to
 # its whole process group as a terminal sends Ctrl-C (`set -m` gives the job a
 # group of its own; setsid is not on macOS).
+# `set -m` stops bash ignoring SIGINT for the job, but not an ignore this test
+# inherited: started in the background of a shell without job control, as the
+# falsify tier starts its oracles, it has SIGINT ignored, so has the
+# demonstrator, and a bash cannot trap what it started ignoring. GNU env's
+# --default-signal restores it for the demonstrator; where env has no such
+# option (BSD's) and SIGINT is ignored, the checks are not applicable (bugs
+# review TST-63, as tests/test-version.sh's GIT-28 checks do).
+sigpre=()
+if env --default-signal=INT true 2>/dev/null; then sigpre=(env --default-signal=INT); fi
 # The first patch its own --dry-run selects (the row after the PATCH header).
 rebuild_id="$(PATH="$TMP/bin:$PATH" bash "$COPY/$DEMO_REL" --dry-run 2>/dev/null \
   | awk 'go && NF { print $1; exit } $1 == "PATCH" { go = 1 }')"
@@ -121,12 +130,14 @@ WAITING="$TMP/docker-waiting"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$1" = rmi ] && exit 0\n[ -e "%s" ] && exit 0\n: > "%s"\nsleep 30\n' \
   "$DOCKER_LOG" "$WAITING" "$WAITING" > "$TMP/bin/docker"
 : > "$DOCKER_LOG"
-if [[ -z "$rebuild_id" ]]; then
+if [[ -n "$(${sigpre[@]+"${sigpre[@]}"} bash -c 'trap -p INT')" ]]; then
+  printf 'NOTE: SIGINT is ignored where this runs; the interrupt checks are not applicable\n'
+elif [[ -z "$rebuild_id" ]]; then
   fail "a rebuild patch exists to drive the interrupt check"
 else
   out_file="$TMP/interrupt.out"
   set -m
-  PATH="$TMP/bin:$PATH" bash "$COPY/$DEMO_REL" "$rebuild_id" > "$out_file" 2>&1 &
+  PATH="$TMP/bin:$PATH" ${sigpre[@]+"${sigpre[@]}"} bash "$COPY/$DEMO_REL" "$rebuild_id" > "$out_file" 2>&1 &
   demo=$!
   set +m
   for _ in $(seq 1 300); do [[ -e "$WAITING" ]] && break; sleep 0.1; done

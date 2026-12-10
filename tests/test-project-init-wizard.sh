@@ -13,7 +13,10 @@
 # leaves can hold the run. A run past the bound is SCAFFOLD-FAILED, never FAIL:
 # under tests/falsify/run.sh a FAIL: line is a kill and SCAFFOLD-FAILED: is
 # UNPROVEN, and a damaged read loop that never ends has failed no assertion
-# (tests/test-bash-dialect-lint.sh records why).
+# (tests/test-bash-dialect-lint.sh records why). Nothing else is: a step a later
+# check needs that project-init.sh itself did not take (a custom.txt, a first
+# init) is a FAIL:, because a mutant reaches it, and a scaffold line there turned
+# that mutant's kill into UNPROVEN (bugs review TST-64).
 set -uo pipefail
 # Hermetic: the developer's own pointers must not reach a run.
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR WIZ_TMPDIR
@@ -34,15 +37,21 @@ export GIT_CONFIG_NOSYSTEM=1
 
 # The engine, copied as tests/test-project-init.sh copies it, so projects.conf and
 # the projects' files land here. Without a projects.conf: the first init makes it.
-SCRIPTS="$TMP/scripts"; mkdir -p "$SCRIPTS"
-rsync -a --exclude='.git' --exclude='tests' --exclude='docs' --exclude='projects.conf' "$REPO_DIR/" "$SCRIPTS/"
+# Checked here: a copy that failed made every init fail, which the checks below
+# would report as project-init.sh's doing (TST-64).
+SCRIPTS="$TMP/scripts"
+mkdir -p "$SCRIPTS" \
+  && rsync -a --exclude='.git' --exclude='tests' --exclude='docs' --exclude='projects.conf' "$REPO_DIR/" "$SCRIPTS/" \
+  && [[ -f "$SCRIPTS/project-init.sh" ]] \
+  || { printf 'SCAFFOLD-FAILED: could not copy the engine into %s\n' "$SCRIPTS"; exit 1; }
 [[ ! -e "$SCRIPTS/projects.conf" ]] || { printf 'SCAFFOLD-FAILED: the engine copy has a projects.conf\n'; exit 1; }
 PCONF="$SCRIPTS/projects.conf"
 
 # Homes: H0 has no group; H2 the groups docs and work; H3 default, docs and work.
 H0="$TMP/h0" H2="$TMP/h2" H3="$TMP/h3"
 mkdir -p "$TMP/wiz-tmp" "$H0" "$H2/.ai-containers/docs" "$H2/.ai-containers/work" \
-  "$H3/.ai-containers/default" "$H3/.ai-containers/docs" "$H3/.ai-containers/work"
+  "$H3/.ai-containers/default" "$H3/.ai-containers/docs" "$H3/.ai-containers/work" \
+  || { printf 'SCAFFOLD-FAILED: could not make the homes under %s\n' "$TMP"; exit 1; }
 
 # wiz HOME ANSWERS [ARG…] — one wizard run: ANSWERS is its whole input, as is,
 # ARG… its arguments. Sets out (stdout and stderr) and rc. The wizard's TMPDIR
@@ -86,7 +95,7 @@ command grep -qxF "EXTRA_MOUNTS=\"$H0/data\"" "$DA/sandbox.local.env" \
   && pass "an extra mount typed as ~/data is written under HOME" \
   || fail "an extra mount typed as ~/data is written under HOME: $(command grep -a EXTRA_MOUNTS "$DA/sandbox.local.env")"
 [[ -f "$DA/allowlist-domains.d/custom.txt" && -f "$DA/allowlist-proxy-domains.d/custom.txt" ]] \
-  || { printf 'SCAFFOLD-FAILED: a first init made no custom.txt\n'; exit 1; }
+  || { fail "a first init makes custom.txt from each template"; printf '%d failure(s)\n' "$fails"; exit 1; }
 
 fresh "$PB"; wiz "$H0" "$ANS"
 [[ $rc -eq 0 && "$(head -n 1 "$PCONF")" == "$(head -n 1 "$SCRIPTS/projects.conf.example")" ]] \
@@ -226,7 +235,7 @@ fresh "$PJ"; WIZ_TMPDIR="$TMP/no-such-dir" wiz "$H0" "$ANS"
 CS="$TMP/cat-shim" WT="$TMP/wt"; mkdir -p "$CS" "$WT"
 printf '#!/bin/sh\ncase "$1" in $CAT_FAIL) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v cat)" > "$CS/cat"; chmod +x "$CS/cat"
 fresh "$PJ"; wiz "$H0" "$ANS"
-[[ $rc -eq 0 ]] || { printf 'SCAFFOLD-FAILED: the first init of %s failed: %s\n' "$PJ" "$out"; exit 1; }
+[[ $rc -eq 0 ]] || { fail "the first init of $PJ exits 0 (rc=$rc): $out"; printf '%d failure(s)\n' "$fails"; exit 1; }
 reinit "$PJ" ""; PATH="$CS:$PATH" CAT_FAIL="$WT/*/sandbox.env" WIZ_TMPDIR="$WT" wiz "$H0" "$ANS"
 [[ $rc -eq 1 && "$out" == *"ERROR: could not back up sandbox.env to $PJ/.ai-containers/sandbox.env.pre-init"* ]] \
   && pass "a sandbox.env that cannot be backed up stops the run" \
@@ -247,6 +256,11 @@ fresh "$PL"; wiz "$H0" "$ANS"
 [[ $rc -eq 1 ]] && has "ERROR: could not write $PL/.ai-containers/sandbox.local.env" \
   && pass "a sandbox.local.env that is a directory stops the run" \
   || fail "a sandbox.local.env that is a directory stops the run (rc=$rc): $out"
+PM="$TMP/pm"; mkdir -p "$PM/.ai-containers/runme.sh/x"
+reinit "$PM" y; wiz "$H0" "$ANS"
+[[ $rc -eq 1 ]] && has "ERROR: could not write $PM/.ai-containers/runme.sh" \
+  && pass "a runme.sh that cannot be written stops the run" \
+  || fail "a runme.sh that cannot be written stops the run (rc=$rc): $out"
 
 # proj_emit_launcher, called as migrate-runme.sh calls it, after sourcing.
 mkdir -p "$TMP/l114"
