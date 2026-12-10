@@ -84,6 +84,7 @@ snapshot_real_projects "$REAL_PROJECT_SNAPSHOTS/before.txt"
 # early return when sourced — see the script's own comment).
 # shellcheck disable=SC1090
 source "$REPO_DIR/sync-to-projects.sh"
+set +e  # it turns errexit on, and a non-zero return would end this test with no FAIL: line (bugs review TST-66)
 
 # ── Fixture: a throwaway "project" with an already-initialised .ai-containers ──
 #
@@ -671,6 +672,13 @@ cli_rc=$?
 grep -q 'projects.conf not found\|No projects registered' <<<"$cli_out" \
   && fail "CLI single-path invocation must not fall through to the projects.conf path" \
   || pass "CLI single-path invocation never consults projects.conf"
+# Every sync after a project's first finds its sandbox.env there; a helper that
+# fails on it ends the project's sync, INCOMPLETE and exit 1 (TST-66).
+cli_out="$(cd "$REPO_DIR" && ./sync-to-projects.sh "$UNREG" 2>&1)"
+cli_rc=$?
+[[ "$cli_rc" -eq 0 && -f "$UNREG/.ai-containers/sandbox.env" && "$cli_out" == *$'\n  OK'* ]] \
+  && pass "a second sync of that project, which has its sandbox.env now, exits 0 and says OK" \
+  || fail "a second sync of that project (rc=$cli_rc, out=$cli_out)"
 
 # ── 9. Hermeticity: real projects.conf and real registered project dirs untouched ──
 [[ "$(p_md5 "$REAL_PROJECTS_CONF" 2>/dev/null)" == "$REAL_CONF_MD5_BEFORE" ]] \
@@ -748,7 +756,7 @@ else
 fi
 
 # ── Unit cases, each in a subshell of its own, bounded ─────────────────────────
-# Sourcing the script turned on set -e here, so each runs with set +e. A run
+# Each runs with set +e, as this file does since it sourced the script. A run
 # past the bound is SCAFFOLD-FAILED, never FAIL: under tests/falsify/run.sh a
 # FAIL: line is a kill and SCAFFOLD-FAILED: is UNPROVEN, and a damaged read
 # loop that never ends (backfill_sandbox_env's) has failed no assertion.

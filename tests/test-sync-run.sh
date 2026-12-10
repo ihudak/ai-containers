@@ -123,6 +123,31 @@ run_sync "$TMP" "$TMP/pw"
   && pass "a project whose write fails is INCOMPLETE and the run exits 1" \
   || fail "a project whose write fails (rc=$rc): $out"
 
+# A project synced before is synced again, OK: one that already has its
+# sandbox.env, and one whose sandbox.conf lacks a key the engine's has, which
+# the run adds. Every sync after a project's first is such a sync: a helper that
+# returns non-zero there ends that project's sync under sync_one's set -e, and a
+# write reported as failed makes it INCOMPLETE. Nothing ran a whole sync of
+# either, and the tests that source the script ended, under the errexit it
+# turns on, without saying why (bugs review TST-66). Each project is the one
+# line of projects.conf, so the run spells it as sect() does.
+mkproj ps; printf 'IMAGE_NAME=ps-image\n' > "$TMP/ps/.ai-containers/sandbox.env"
+printf '%s\n' "$TMP/ps" > "$E/projects.conf"
+run_sync "$TMP"
+[[ $rc -eq 0 && "$(sect ps)" == *$'\n  OK'* && "$out" != *ERROR* \
+   && "$(cat "$TMP/ps/.ai-containers/sandbox.env")" == 'IMAGE_NAME=ps-image' ]] \
+  && pass "a project that already has its sandbox.env is synced OK, the file as it was" \
+  || fail "a project that already has its sandbox.env (rc=$rc): $out"
+mkproj pu
+key="$(command grep -a -m1 -E '^[a-z][a-z0-9-]*=' "$E/sandbox.conf" | cut -d= -f1)"
+command grep -a -v -E "^${key}=" "$E/sandbox.conf" > "$TMP/pu/.ai-containers/sandbox.conf"
+printf '%s\n' "$TMP/pu" > "$E/projects.conf"
+run_sync "$TMP"
+[[ -n "$key" && $rc -eq 0 && "$(sect pu)" == *$'\n  OK'* && "$out" != *ERROR* \
+   && -n "$(command grep -a -E "^${key}=" "$TMP/pu/.ai-containers/sandbox.conf")" ]] \
+  && pass "a project whose sandbox.conf lacks the key '$key' gets it, and is synced OK" \
+  || fail "a project whose sandbox.conf lacks the key '$key' (rc=$rc): $out"
+
 # The engine copy is checked before any project: a CRLF file ends the run.
 cp -p "$E/allowlist-domains.d/base.txt" "$TMP/base.txt.bak"
 printf 'example.com\r\n' >> "$E/allowlist-domains.d/base.txt"

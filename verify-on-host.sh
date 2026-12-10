@@ -818,7 +818,7 @@ if (( fl_mac )); then
   sub "  took about 38 hours at one worker, and four workers ran a sample 3.17x faster"
   sub "  (feature-gaps review GAP-32); repo.sh, build.sh, project-init.sh,"
   sub "  sync-to-projects.sh and two smaller targets since add what no Mac has"
-  sub "  timed yet (383, 65, 132, 91 and 9 worker-minutes on Linux). It is not hung."
+  sub "  timed yet (383, 65, 132, 70 and 9 worker-minutes on Linux). It is not hung."
   sub "  FALSIFY_JOBS overrides; raise FALSIFY_TIMEOUT with it, because the clock is"
   sub "  what load eats first."
 else

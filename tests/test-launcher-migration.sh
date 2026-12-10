@@ -17,6 +17,7 @@ source "$SCRIPT_DIR/tests/portability.sh"
 # Source sync-to-projects.sh for its helpers without running a sync.
 # shellcheck disable=SC1090
 source "$SCRIPT_DIR/sync-to-projects.sh"
+set +e  # it turns errexit on, and a non-zero return would end this test with no FAIL: line (bugs review TST-66)
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; trap 'rm -rf "$TMP"' EXIT
 fail=0

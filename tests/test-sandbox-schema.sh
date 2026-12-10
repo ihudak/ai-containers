@@ -176,6 +176,7 @@ rm -rf "$H3_TMP" "$H3_MODE_TMP"
 # fixture central + migrations dir so the real repo is never touched.
 # shellcheck source=/dev/null
 source "$REPO_DIR/sync-to-projects.sh"
+set +e  # it turns errexit on, and a non-zero return would end this test with no FAIL: line (bugs review TST-66)
 
 R_TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 mkdir -p "$R_TMP/migrations"

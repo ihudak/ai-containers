@@ -309,8 +309,8 @@ jobs:
       FALSIFY_BUILD_TARGET: build.sh
       # project-init.sh and sync-to-projects.sh (GAP-2) have a shard each by
       # the same rule, projinit and syncsh, run as build.sh's is: their
-      # oracles are nine and eight test files. Their 233 and 208 mutants took
-      # 132 and 91 worker-minutes on 8 local workers (2026-12-10), where
+      # oracles are nine test files each. Their 233 and 208 mutants took
+      # 132 and 70 worker-minutes on 8 local workers (2026-12-10), where
       # build.sh's 65 took 12 to 21 minutes on the runners, so one job runs
       # each whole. GAP-2's three smaller targets, minimal-conf.sh,
       # install-tools.sh and multiline-env.sh, about 16 worker-minutes in all,

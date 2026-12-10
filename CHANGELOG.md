@@ -179,7 +179,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   targets** (feature-gaps review GAP-2). Each oracle is the tests that killed
   a mutant first, after batches of tests pinned what had survived and the
   bugs found on the way were fixed (above and below: TST-57, PRJ-19 to PRJ-25,
-  TST-63, TST-64). CI runs the first two in a shard each, `projinit` and
+  TST-63 to TST-66). CI runs the first two in a shard each, `projinit` and
   `syncsh`, with `--select-oracles --stop-at-kill`, and `verify-on-host.sh`
   Phase 6 runs them the same way, reading the workflow's
   `FALSIFY_PROJINIT_TARGET` and `FALSIFY_SYNC_TARGET`; the other three run in
@@ -297,6 +297,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `tests/test-project-init-wizard.sh` reported a first init that made no
   `custom.txt`, or failed, as its own setup failing, which the tier reads as
   nothing observed; both are failures of `project-init.sh` now (TST-64).
+- **`tests/test-sourced-guards.sh` checks the status of each run.** Its
+  runners set the status inside the command substitution that captured
+  their output, so every check read 0, and a source guard that returned
+  non-zero passed (bugs review TST-65). Three tests that source
+  `sync-to-projects.sh` put their own options back, as three others did:
+  they kept the errexit it turns on, so a command that failed ended them
+  with no `FAIL:` line, and `tests/test-sync-run.sh` and
+  `tests/test-sync-project.sh` now sync a project already set up (TST-66).
 
 - **`repo.sh reset` and `sync` no longer say "OK" for a repo they left
   untouched.** A repo whose volume is labelled for another repo is skipped,
