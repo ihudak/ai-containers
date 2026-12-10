@@ -1,0 +1,16 @@
+{
+    "name": "ai-containers/php-fixture",
+    "description": "Integration fixture for cases 820/825: installs with no network at all.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "ai-containers/fixture-lib": "^1.0"
+    },
+    "repositories": [
+        { "type": "path", "url": "./lib", "options": { "symlink": false } },
+        { "packagist.org": false }
+    ],
+    "config": {
+        "allow-plugins": false
+    }
+}

@@ -1,0 +1,19 @@
+# case: 825-php-pinned-runs
+# what: Xdebug is installed in debug mode, not off, so every PHP process —
+#       Composer, artisan, PHPUnit — runs several times slower.
+#
+#       Expected: the first half of assertion 5 (xdebug.mode=off) FAILs; the
+#       rest PASS.
+diff --git a/Dockerfile b/Dockerfile
+index 644e314..11408c6 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -951,7 +951,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+         fi; \
+       fi && \
+       case " $PHP_EXTENSIONS " in \
+-        *" xdebug "*) printf 'xdebug.mode=off\n' > "/etc/php/${ver}/cli/conf.d/99-ai-containers-xdebug.ini" ;; \
++        *" xdebug "*) printf 'xdebug.mode=debug\n' > "/etc/php/${ver}/cli/conf.d/99-ai-containers-xdebug.ini" ;; \
+       esac && \
+       cd /tmp && \
+       curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o composer.phar https://getcomposer.org/download/latest-stable/composer.phar && \
