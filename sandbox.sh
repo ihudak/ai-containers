@@ -9672,6 +9672,16 @@ run_container() {
     ${docs_mount_flags[@]+"${docs_mount_flags[@]}"} \
     ${arch_mount_flags[@]+"${arch_mount_flags[@]}"})"
 
+  # Composer's cache in the group's ~/.cache volume, so a group downloads each
+  # package once. Set here, not in the image: only the launcher knows the sandbox
+  # user's home. Explicit because Composer falls back to ~/.composer/cache, outside
+  # the volume, when it decides the system is not XDG. is_active: a pinned series
+  # is as on as ON.
+  local php_env=()
+  if is_active php; then
+    php_env=(-e "COMPOSER_CACHE_DIR=$dev_home/.cache/composer")
+  fi
+
   # Every -e this launch passes, in one array: container_env_filter reads the names
   # from it, so a key added here is refused from container.env with no second edit.
   local launcher_env=(
@@ -9694,6 +9704,7 @@ run_container() {
     -e AI_AGENT_TMP_RUNNING="$agent_tmp_running"
     -e RUBY_VERSIONS="$(versions_to_space "$(version_list ruby)")"
     -e AI_SERVICES="$(services_csv)"
+    ${php_env[@]+"${php_env[@]}"}
     -e REPOS_PATH="$repos_path_ctr"
     # Copilot CLI lists skills for the model within this many characters (its
     # own default is 15000) and lists a skill past it by name only, with no

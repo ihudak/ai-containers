@@ -80,6 +80,7 @@ azure-cli=OFF
 goreleaser=OFF
 vale=OFF
 angular-cli=OFF
+php=OFF
 openjdk=21.0.5
 graalvm-ce=
 graalvm-oracle=
@@ -120,6 +121,9 @@ printf 'template-domain.example\n' > "$REPO/allowlist-domains.d/custom.txt.examp
 # angular-cli.txt — gated on is_active angular-cli, which the fixture's
 # angular-cli=OFF is not (the second generation below pins it).
 printf 'angular-fragment.example\n' > "$REPO/allowlist-domains.d/angular-cli.txt"
+# php.txt — gated on is_active php: excluded for the fixture's php=OFF, included
+# for the pin (second generation) and for ON (third).
+printf 'php-fragment.example\n' > "$REPO/allowlist-domains.d/php.txt"
 
 # Unconditionally-included fragments referenced by generate_allowlists
 # (include_fragment with no gate) — nvm.txt / pyenv.txt.
@@ -222,6 +226,8 @@ grep -qxF 'proxy-custom.example' "$PROXY" 2>/dev/null \
 # ── angular-cli.txt follows is_active angular-cli ────────────────────────────────
 ! grep -qxF 'angular-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: angular-cli.txt is excluded for angular-cli=OFF" || fail "domains: angular-cli.txt is excluded for angular-cli=OFF"
+! grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
+  && pass "domains: php.txt is excluded for php=OFF" || fail "domains: php.txt is excluded for php=OFF"
 
 # ── ENABLED component's fragment is included; DISABLED sibling is not ──────────
 grep -qxF 'enabled-component.example' "$DOMAINS" 2>/dev/null \
@@ -396,7 +402,7 @@ grep -qxF 'cafe.github.com' < <(real_entries "$REPO_DIR/allowlist-domains.d/gith
 # says so, and includes it, naming it as build.sh spells its directory (`cd`
 # and `pwd`, which drop a `/./` that TMPDIR may hold). The key's line is
 # replaced, not appended to: the first line of a key is the one read.
-sed -i.bak 's/^angular-cli=OFF$/angular-cli=19/' "$CONF" && rm -f "$CONF.bak"
+sed -i.bak -e 's/^angular-cli=OFF$/angular-cli=19/' -e 's/^php=OFF$/php=8.4/' "$CONF" && rm -f "$CONF.bak"
 rm -f "$REPO/allowlist-cidrs.d/custom.txt"
 printf 'cidrs-template.example\n' > "$REPO/allowlist-cidrs.d/custom.txt.example"
 gen2_out="$(cd "$REPO" && SANDBOX_CONF="$CONF" bash -c '
@@ -409,11 +415,34 @@ gen2_rc=$?
 [[ "$gen2_rc" -eq 0 ]] && grep -qxF 'angular-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: angular-cli.txt is included for a pinned angular-cli=19" \
   || fail "domains: angular-cli.txt for angular-cli=19 (rc=$gen2_rc): $gen2_out"
+[[ "$gen2_rc" -eq 0 ]] && grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
+  && pass "domains: php.txt is included for a pinned php=8.4 (a pin is as active as ON)" \
+  || fail "domains: php.txt for php=8.4 (rc=$gen2_rc): $gen2_out"
 [[ "$(cat "$REPO/allowlist-cidrs.d/custom.txt" 2>/dev/null)" == 'cidrs-template.example' ]] \
   && grep -qxF 'cidrs-template.example' "$CIDRS" 2>/dev/null \
   && [[ "$gen2_out" == *"Created $(cd "$REPO" && pwd)/allowlist-cidrs.d/custom.txt from template"* ]] \
   && pass "cidrs: a missing custom.txt is made from custom.txt.example, said, and included" \
   || fail "cidrs: custom.txt from its template (rc=$gen2_rc): $gen2_out"
+
+# ── A third generation: php=ON ───────────────────────────────────────────────────
+sed -i.bak 's/^php=8.4$/php=ON/' "$CONF" && rm -f "$CONF.bak"
+gen3_out="$(cd "$REPO" && SANDBOX_CONF="$CONF" bash -c '
+  set -euo pipefail
+  source ./sandbox-common.sh
+  source ./build.sh
+  generate_allowlists
+' 2>&1)"
+gen3_rc=$?
+[[ "$gen3_rc" -eq 0 ]] && grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
+  && pass "domains: php.txt is included for php=ON" \
+  || fail "domains: php.txt for php=ON (rc=$gen3_rc): $gen3_out"
+
+# The real fragment: what Composer needs in restricted mode (spec D9). GitHub's
+# dist downloads are base.txt's already.
+for host in packagist.org repo.packagist.org getcomposer.org; do
+  grep -qxF "$host" < <(real_entries "$REPO_DIR/allowlist-domains.d/php.txt" 2>/dev/null) \
+    && pass "the PHP fragment allows $host" || fail "the PHP fragment lacks $host"
+done
 
 # ── Hermeticity: the real repo's allowlist-*.txt build output was never touched ──
 REAL_TXT_AFTER="$(real_txt_fingerprint)"

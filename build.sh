@@ -55,6 +55,24 @@ validate_server_on_off() {
   exit 1
 }
 
+# php_extension_names — the php-extensions list, one entry per line: each comma
+# entry trimmed of surrounding blanks, empty entries (a trailing comma) dropped,
+# OFF meaning none. Inner blanks are kept, so a missing comma ("http xdebug")
+# reaches validate_config as one bad name instead of being glued into another.
+# Split with read, never an unquoted expansion: that would glob-expand the
+# user's text, turning `doc*` into a file name that passes the check.
+php_extension_names() {
+  local raw e parts=()
+  raw="$(version_list php-extensions)"
+  IFS=, read -r -a parts <<<"$raw"
+  for e in ${parts[@]+"${parts[@]}"}; do
+    e="${e#"${e%%[![:space:]]*}"}"
+    e="${e%"${e##*[![:space:]]}"}"
+    [[ -n "$e" ]] && printf '%s\n' "$e"
+  done
+  return 0
+}
+
 validate_config() {
   if is_enabled copilot && ! is_enabled github-cli; then
     printf 'NOTE: copilot=ON implies github-cli. gh CLI will be installed for authentication.\n' >&2
@@ -164,6 +182,40 @@ validate_config() {
       exit 1
     fi
   fi
+  # php: ON is Ubuntu's own (8.3); a pin is a SERIES, X.Y, from packages.sury.org,
+  # which publishes one package set per series (php8.4-cli, …) and so cannot
+  # install a release. Same grammar and refusals as mariadb's.
+  local php_val; php_val=$(get_versions php)
+  if [[ -n "$php_val" && "$php_val" != "ON" && "$php_val" != "OFF" ]]; then
+    if [[ "$php_val" == *,* ]]; then
+      printf 'ERROR: php only supports a single value (got: "%s").\n' "$php_val" >&2
+      printf '       Use ON (Ubuntu'"'"'s 8.3), a PHP series (e.g. 8.4), or OFF.\n' >&2
+      exit 1
+    elif [[ "$php_val" =~ ^([1-9][0-9]*\.[0-9]+)\.[0-9]+$ ]]; then
+      printf 'ERROR: php=%s pins a release; pin the series instead: php=%s\n' "$php_val" "${BASH_REMATCH[1]}" >&2
+      printf '       packages.sury.org publishes one package set per series, at its newest release.\n' >&2
+      exit 1
+    elif [[ ! "$php_val" =~ ^[1-9][0-9]*\.[0-9]+$ ]]; then
+      printf 'ERROR: php value "%s" is not ON, OFF or a PHP series (e.g. 8.4).\n' "$php_val" >&2
+      exit 1
+    fi
+  fi
+  # php-extensions: each name becomes the package php<series>-<name> in the
+  # layer, so anything but a bare extension name would reach apt as some other
+  # package (or as an option). Whether the source carries it is the layer's
+  # check, by name, since only apt there knows.
+  local php_ext
+  if [[ -n "$(php_extension_names)" ]] && ! is_active php; then
+    printf 'ERROR: php-extensions is set but php is off.\n' >&2
+    printf '       Turn php on (php=ON or a series) or leave php-extensions empty.\n' >&2
+    exit 1
+  fi
+  while IFS= read -r php_ext; do
+    if [[ ! "$php_ext" =~ ^[a-z0-9_]+$ ]]; then
+      printf 'ERROR: php-extensions entry "%s" is not an extension name (lowercase letters, digits and _, e.g. http).\n' "$php_ext" >&2
+      exit 1
+    fi
+  done < <(php_extension_names)
   # One server on localhost:3306 and /var/run/mysqld/mysqld.sock, and their
   # packages conflict: the image can hold MySQL or MariaDB, not both.
   if is_active mysql && is_active mariadb; then
@@ -301,6 +353,8 @@ generate_allowlists() {
     # firewall — a failure that reads as a network problem and points nowhere
     # near sandbox.conf.
     if is_active playwright; then include_fragment "$domains_d/playwright.txt"; fi
+    # is_active again: php=8.4 (a pinned series) needs Packagist as much as php=ON.
+    if is_active php; then include_fragment "$domains_d/php.txt"; fi
     include_fragment         "$domains_d/custom.txt"
   } > "${script_dir}/allowlist-domains.txt"
 
@@ -433,6 +487,21 @@ build_args_from_config() {
     _args+=(--build-arg "MONGO_SERIES=8.0")
   elif [[ -n "$mg_raw" && "$mg_raw" != "OFF" ]]; then
     _args+=(--build-arg "MONGO_SERIES=${mg_raw}")
+  fi
+  # PHP: `ubuntu` for ON (Ubuntu's own, no third-party repository), a pinned
+  # series verbatim (packages.sury.org), nothing when OFF — and the extras only
+  # when PHP is on, space-separated. Neither arg is emitted for a project that
+  # never turns PHP on, so its config digest does not move.
+  local php_raw; php_raw=$(get_versions php)
+  if [[ "$php_raw" == "ON" ]]; then
+    _args+=(--build-arg "PHP_SERIES=ubuntu")
+  elif [[ -n "$php_raw" && "$php_raw" != "OFF" ]]; then
+    _args+=(--build-arg "PHP_SERIES=${php_raw}")
+  fi
+  local php_exts; php_exts="$(php_extension_names | tr '\n' ' ')"
+  php_exts="${php_exts% }"
+  if [[ -n "$php_exts" ]] && is_active php; then
+    _args+=(--build-arg "PHP_EXTENSIONS=${php_exts}")
   fi
 
   local jvm_keys=(openjdk graalvm-ce graalvm-oracle kotlin scala maven gradle)

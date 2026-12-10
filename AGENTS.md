@@ -24,7 +24,7 @@ A CLI-only Docker workspace for running AI coding agents (GitHub Copilot CLI, Ki
 
 `sandbox.conf` is the single source of truth for which optional components are included. Set a component to `ON` or `OFF` and rebuild. The format is strictly `component=ON` or `component=OFF`, one per line; comments start with `#`.
 
-Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `db-clients`, `shellcheck`.
+Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `db-clients`, `shellcheck`.
 
 **`c-toolchain=ON`** keeps a C compiler in the finished image — `build-essential`
 (gcc, g++, make, binutils, `libc6-dev`) plus `libyaml-dev zlib1g-dev libssl-dev`,
@@ -156,6 +156,29 @@ container has an IPv6 loopback, no authentication, the WiredTiger cache capped a
 0.25 GB (`AI_SERVICES_MONGO_CACHE_GB`; the default takes 1.5 GB of a 4 GB
 container). Nothing to provision. x86-64 needs AVX; a CPU without it is not supported (PLAT-4). User docs:
 `docs/components/mongo.md`.
+
+**`php=ON | <series> | OFF`** bakes PHP's CLI (never the `php<ver>` metapackage,
+which pulls Apache) and Composer. `ON` is Ubuntu's own (8.3, the series read from
+`php-cli`); a pin is a **series**, `X.Y`, from `packages.sury.org` — not the
+Launchpad PPA, frozen as deprecated in 2026-11 — and a release (`8.4.1`) is
+refused with the series to write. A pin fails closed, by name: the suite's
+`Release` is fetched before apt sees the repository, the key is compared with
+`SURY_PHP_KEY_FPR` before it becomes a keyring, the series is looked up by name,
+and the installed `php<ver>-cli` must be Surý's. Surý is trusted for PHP only and
+only in that layer: `php*` at apt priority 990, everything else at 100, and its
+source, preferences and key are removed at the end of the layer. The baseline
+extensions are fixed (spec D5; `opcache` skipped from 8.5, where it is core);
+`php-extensions=` adds `php<ver>-<name>` for each `[a-z0-9_]+` name, each checked
+with `apt-cache show` before the install so a missing one is named, and `http`
+brings `raphf` (Ubuntu's `php8.3-http` does not depend on it and cannot load
+without it). The build fails, quoting PHP, if `php -r ''` prints anything. Xdebug
+is installed `xdebug.mode=off`. Composer is getcomposer.org's latest stable,
+checked with `sha256sum -c`. `sandbox.sh` sets `COMPOSER_CACHE_DIR` to the
+group's `~/.cache/composer` (Composer otherwise picks `~/.composer/cache`,
+measured), and `allowlist-domains.d/php.txt` (Packagist, getcomposer.org) is
+included while `php` is active. A cold install of a Laravel app with no GitHub
+token was not throttled (measured), so no token is handed to Composer. User docs:
+`docs/components/php.md`.
 
 Version-list components (`node`, `python`, `ruby`) accept comma-separated version values instead of `ON`/`OFF` (e.g., `node=22,20`); `rust` and `go` take a single value, and `build.sh` refuses a list for them. `ON` and `OFF` must be written in capitals for every key: they are compared literally, so `check_config` in sandbox-common.sh, which `build.sh` and `sandbox.sh` both run, refuses a lowercase `on`/`off` rather than read it as a version. Constraints:
 - `angular-cli` accepts only a **single version** (not a comma-separated list).

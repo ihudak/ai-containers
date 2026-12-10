@@ -527,12 +527,12 @@ esac
 
 out="$(bash "$TMP/callfn.sh" variant_overrides services)"
 case "$out" in
-  *redis=ON*mysql=ON*mongo=ON*) pass "variant services turns on the in-container servers that need no toolchain (redis, mysql, mongo)" ;;
+  *redis=ON*mysql=ON*mongo=ON*php=ON*php-extensions=http*) pass "variant services turns on the in-container servers that need no toolchain (redis, mysql, mongo), and Ubuntu's PHP, with pecl_http, to talk to them" ;;
   *) fail "variant services overrides — got: $out" ;;
 esac
 out="$(bash "$TMP/callfn.sh" variant_overrides mariadb)"
 case "$out" in
-  *mariadb=11.4*db-clients=mysql*) pass "variant mariadb pins a series from MariaDB's repository, beside db-clients=mysql (mysql= cannot share its image)" ;;
+  *mariadb=11.4*db-clients=mysql*php=8.4*php-extensions=http,xdebug*) pass "variant mariadb pins a series from MariaDB's repository, beside db-clients=mysql (mysql= cannot share its image), and a PHP series from packages.sury.org with two extras" ;;
   *) fail "variant mariadb overrides — got: $out" ;;
 esac
 check "variant_image services is suffixed" \

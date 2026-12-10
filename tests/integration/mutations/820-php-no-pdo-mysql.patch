@@ -1,0 +1,19 @@
+# case: 820-php-runs
+# what: `mysql` is dropped from the PHP layer's baseline extensions, so the image
+#       has no pdo_mysql and no mysqli: a Laravel app cannot reach its database.
+#
+#       Expected: assertions 2 (php -m lacks mysqli, pdo_mysql) and 4 (check.php
+#       cannot find the driver) FAIL; the rest PASS.
+diff --git a/Dockerfile b/Dockerfile
+index e933e62..70d70e7 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -935,7 +935,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+         fi; \
+       fi && \
+       pkgs=("php${ver}-cli") && \
+-      for ext in mbstring xml curl zip intl bcmath gd mysql pgsql sqlite3 readline opcache redis pcov; do \
++      for ext in mbstring xml curl zip intl bcmath gd pgsql sqlite3 readline opcache redis pcov; do \
+         if [ "$ext" = opcache ] && dpkg --compare-versions "$ver" ge 8.5; then continue; fi; \
+         pkgs+=("php${ver}-${ext}"); \
+       done && \

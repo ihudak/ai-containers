@@ -868,6 +868,118 @@ RUN if [ -n "$MONGO_SERIES" ]; then \
       rm -rf /var/lib/apt/lists/*; \
     fi
 
+# ── Optional: PHP and Composer ─────────────────────────────────────────────────
+# PHP_SERIES: empty = skip; `ubuntu` (php=ON) for Ubuntu's own PHP (8.3 on
+# 24.04, the series read from its php-cli metapackage), or a series (8.4) from
+# packages.sury.org — Ondřej Surý's Ubuntu repository, not the Launchpad PPA,
+# which was frozen as deprecated in 2026-11. For a pin the repository is checked
+# for this Ubuntu (its Release file) before apt sees it, its key is checked
+# against the pinned fingerprint before it becomes a keyring, and the series is
+# checked for by name, so a mistake fails here, saying what, not as an apt 404.
+# Surý is trusted for PHP only and only in this layer: its php* packages win
+# (990, so php=8.3 is Surý's 8.3 and not Ubuntu's), its other packages lose to
+# Ubuntu's (100), and its source and preferences are removed at the end, so no
+# later apt layer draws from it.
+# Installs php<ver>-cli (never the php<ver> metapackage, which pulls Apache)
+# with the baseline extensions a Laravel app needs, plus PHP_EXTENSIONS (names
+# only, checked by build.sh), each checked for before the install so a missing
+# one is named. http brings raphf: Ubuntu 24.04's php8.3-http cannot load
+# without it and does not depend on it (measured); the build fails, quoting PHP,
+# if PHP does not start cleanly, so no such extension ships broken. opcache is
+# core from 8.5 on, with no package. Xdebug, when asked
+# for, is installed with xdebug.mode=off: in any mode it slows every PHP
+# process, Composer's included; XDEBUG_MODE turns it on per command.
+# Composer is the latest stable at build time, checked against the SHA-256
+# getcomposer.org publishes for it (`./build.sh --no-cache` for a newer one).
+# After the cleanup purge, like the server layers: nothing compiled, every
+# extension a package.
+ARG PHP_SERIES=
+ARG PHP_EXTENSIONS=
+ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
+RUN if [ -n "$PHP_SERIES" ]; then \
+      apt-get update && \
+      if [ "$PHP_SERIES" = ubuntu ]; then \
+        src="Ubuntu's archive" && \
+        ver="$(apt-cache depends php-cli | sed -n 's/^ *Depends: php\([0-9][0-9]*\.[0-9][0-9]*\)-cli$/\1/p' | head -1)" && \
+        if [ -z "$ver" ]; then \
+          echo "ERROR: php=ON in sandbox.conf: no php<series>-cli behind Ubuntu's php-cli." >&2; \
+          exit 1; \
+        fi; \
+      else \
+        ver="$PHP_SERIES" && \
+        codename="$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")" && \
+        repo=https://packages.sury.org/php && src="$repo" && \
+        if ! curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o /dev/null "$repo/dists/${codename}/Release"; then \
+          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: packages.sury.org publishes nothing for Ubuntu ${codename} ($repo)." >&2; \
+          exit 1; \
+        fi && \
+        apt-get install -y --no-install-recommends gpg && \
+        GNUPGHOME="$(mktemp -d)" && export GNUPGHOME && \
+        curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$GNUPGHOME/apt.gpg" https://packages.sury.org/php/apt.gpg && \
+        fprs="$( { gpg --batch --show-keys --with-colons "$GNUPGHOME/apt.gpg" || true; } | awk -F: '$1=="pub"{p=1;next} p&&$1=="fpr"{print $10;p=0}')" && \
+        if [ "$fprs" != "$SURY_PHP_KEY_FPR" ]; then \
+          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: https://packages.sury.org/php/apt.gpg is not the pinned key ${SURY_PHP_KEY_FPR} (it holds: ${fprs:-no key}). If Surý has rotated it, update SURY_PHP_KEY_FPR in the Dockerfile from deb.sury.org." >&2; \
+          exit 1; \
+        fi && \
+        install -m 0644 "$GNUPGHOME/apt.gpg" /usr/share/keyrings/ai-containers-sury-php.gpg && \
+        rm -rf "$GNUPGHOME" && unset GNUPGHOME && \
+        printf 'Package: php*\nPin: origin packages.sury.org\nPin-Priority: 990\n\nPackage: *\nPin: origin packages.sury.org\nPin-Priority: 100\n' \
+          > /etc/apt/preferences.d/ai-containers-sury-php && \
+        echo "deb [signed-by=/usr/share/keyrings/ai-containers-sury-php.gpg] $repo ${codename} main" \
+          > /etc/apt/sources.list.d/ai-containers-sury-php.list && \
+        apt-get update --error-on=any && \
+        madison="$(apt-cache madison "php${PHP_SERIES}-cli")" && \
+        if ! grep -qF packages.sury.org <<<"$madison"; then \
+          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: packages.sury.org publishes no PHP ${PHP_SERIES} for Ubuntu ${codename} ($repo)." >&2; \
+          exit 1; \
+        fi; \
+      fi && \
+      pkgs=("php${ver}-cli") && \
+      for ext in mbstring xml curl zip intl bcmath gd mysql pgsql sqlite3 readline opcache redis pcov; do \
+        if [ "$ext" = opcache ] && dpkg --compare-versions "$ver" ge 8.5; then continue; fi; \
+        pkgs+=("php${ver}-${ext}"); \
+      done && \
+      for ext in $PHP_EXTENSIONS; do \
+        if ! apt-cache show "php${ver}-${ext}" >/dev/null 2>&1; then \
+          echo "ERROR: php-extensions=${ext}: no php${ver}-${ext} package in ${src} (sandbox.conf). An extension built into PHP (openssl, json, pcre, session, zlib, …) needs no entry." >&2; \
+          exit 1; \
+        fi; \
+        pkgs+=("php${ver}-${ext}"); \
+        if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi; \
+      done && \
+      apt-get install -y --no-install-recommends "${pkgs[@]}" && \
+      if [ "$PHP_SERIES" != ubuntu ]; then \
+        installed="$(dpkg-query -W -f='${Version}' "php${ver}-cli")" && \
+        madison="$(apt-cache madison "php${ver}-cli")" && \
+        if ! grep -qF "| ${installed} | https://packages.sury.org/" <<<"$madison"; then \
+          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: php${ver}-cli ${installed} did not come from packages.sury.org." >&2; \
+          exit 1; \
+        fi; \
+      fi && \
+      case " $PHP_EXTENSIONS " in \
+        *" xdebug "*) printf 'xdebug.mode=off\n' > "/etc/php/${ver}/cli/conf.d/99-ai-containers-xdebug.ini" ;; \
+      esac && \
+      cd /tmp && \
+      curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o composer.phar https://getcomposer.org/download/latest-stable/composer.phar && \
+      curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o composer.phar.sha256sum https://getcomposer.org/download/latest-stable/composer.phar.sha256sum && \
+      printf '%s  composer.phar\n' "$(awk '{print $1; exit}' composer.phar.sha256sum)" | sha256sum -c - && \
+      install -m 0755 composer.phar /usr/local/bin/composer && rm -f composer.phar composer.phar.sha256sum && \
+      rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
+        /usr/share/keyrings/ai-containers-sury-php.gpg && \
+      rm -rf /var/lib/apt/lists/* && \
+      if ! startup="$(php -r '' 2>&1)" || [ -n "$startup" ]; then \
+        echo "ERROR: php=${PHP_SERIES} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
+        printf '%s\n' "$startup" >&2; \
+        exit 1; \
+      fi && \
+      got="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')" && \
+      if [ "$got" != "$ver" ]; then \
+        echo "ERROR: php=${PHP_SERIES} in sandbox.conf: the image's php is ${got}, not ${ver}." >&2; \
+        exit 1; \
+      fi && \
+      COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-interaction >/dev/null; \
+    fi
+
 # ── Ruby runtime prerequisites (rvm is a per-user install at ~/.rvm, done at
 # container start; nothing Ruby is baked). Retain the FULL ruby-build dependency
 # set so `rvm install` compiles Ruby at runtime, pre-seed rvm's GPG keys so the

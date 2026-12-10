@@ -1,0 +1,10 @@
+{
+    "name": "ai-containers/fixture-lib",
+    "description": "A path-repository package for the PHP integration fixture.",
+    "version": "1.0.0",
+    "type": "library",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": { "AiContainers\\Fixture\\": "src/" }
+    }
+}
