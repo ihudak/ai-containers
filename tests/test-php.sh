@@ -209,6 +209,13 @@ ext_chk="$(at 'apt-cache show "php${ver}-${ext}"')"
 [[ -n "$ext_chk" && -n "$inst_at" && "$ext_chk" -lt "$inst_at" ]] \
   && grep -qF 'php-extensions=${ext}: no php${ver}-${ext} package in ${src}' <<<"$layer" \
   && pass "E an extra the source does not carry fails before the install, naming it and the source" || fail "E extension check"
+# Ubuntu 24.04's php8.3-http does not depend on php8.3-raphf, which it cannot
+# load without (measured 2026-12-10: "Cannot load module "http" because required
+# module "raphf" is not loaded"); Surý's does. So the layer adds it.
+grep -qF 'if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi' <<<"$layer" \
+  && pass "E http brings raphf, which Ubuntu's php8.3-http fails to depend on" || fail "E http → raphf"
+grep -qF "startup=\"\$(php -r '' 2>&1)\"" <<<"$layer" && grep -qF 'if [ -n "$startup" ]; then' <<<"$layer" \
+  && pass "E the build fails if PHP does not start cleanly (an extension that cannot load is named, not shipped)" || fail "E clean startup check"
 grep -qF '/etc/php/${ver}/cli/conf.d/' <<<"$layer" && grep -qF 'xdebug.mode=off' <<<"$layer" \
   && pass "E Xdebug, when asked for, is installed off" || fail "E xdebug ini"
 grep -qF 'https://getcomposer.org/download/latest-stable/composer.phar' <<<"$layer" \

@@ -4,8 +4,8 @@
 #       take for XDG — outside the group's cache volume, and every container
 #       downloads every package again.
 #
-#       Expected: the first half of assertion 3 (COMPOSER_CACHE_DIR) FAILs; the
-#       rest PASS.
+#       Expected: assertion 3 FAILs, both halves: COMPOSER_CACHE_DIR is unset,
+#       and Composer then uses ~/.composer/cache (measured); the rest PASS.
 diff --git a/sandbox.sh b/sandbox.sh
 index dabf43f..4fa3937 100755
 --- a/sandbox.sh

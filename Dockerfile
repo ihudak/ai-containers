@@ -883,7 +883,10 @@ RUN if [ -n "$MONGO_SERIES" ]; then \
 # Installs php<ver>-cli (never the php<ver> metapackage, which pulls Apache)
 # with the baseline extensions a Laravel app needs, plus PHP_EXTENSIONS (names
 # only, checked by build.sh), each checked for before the install so a missing
-# one is named. opcache is core from 8.5 on, with no package. Xdebug, when asked
+# one is named. http brings raphf: Ubuntu 24.04's php8.3-http cannot load
+# without it and does not depend on it (measured); the build fails, quoting PHP,
+# if PHP does not start cleanly, so no such extension ships broken. opcache is
+# core from 8.5 on, with no package. Xdebug, when asked
 # for, is installed with xdebug.mode=off: in any mode it slows every PHP
 # process, Composer's included; XDEBUG_MODE turns it on per command.
 # Composer is the latest stable at build time, checked against the SHA-256
@@ -941,6 +944,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
           exit 1; \
         fi; \
         pkgs+=("php${ver}-${ext}"); \
+        if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi; \
       done && \
       apt-get install -y --no-install-recommends "${pkgs[@]}" && \
       if [ "$PHP_SERIES" != ubuntu ]; then \
@@ -961,6 +965,12 @@ RUN if [ -n "$PHP_SERIES" ]; then \
       rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
         /usr/share/keyrings/ai-containers-sury-php.gpg && \
       rm -rf /var/lib/apt/lists/* && \
+      startup="$(php -r '' 2>&1)" && \
+      if [ -n "$startup" ]; then \
+        echo "ERROR: php=${PHP_SERIES} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
+        printf '%s\n' "$startup" >&2; \
+        exit 1; \
+      fi && \
       got="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')" && \
       if [ "$got" != "$ver" ]; then \
         echo "ERROR: php=${PHP_SERIES} in sandbox.conf: the image's php is ${got}, not ${ver}." >&2; \

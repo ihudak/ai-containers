@@ -4,12 +4,13 @@
 #       installed Surý's build is gone — so php=8.4 builds an image with PHP 8.3.
 #
 #       Expected: assertion 1 (the series) FAILs; the rest PASS (Ubuntu carries
-#       php8.3-http and php8.3-xdebug too).
+#       php8.3-http and php8.3-xdebug too, and the layer adds the raphf
+#       Ubuntu's php8.3-http fails to ask for).
 diff --git a/Dockerfile b/Dockerfile
-index 644e314..3e05655 100644
+index 143c727..c3726b8 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -895,7 +895,7 @@ ARG PHP_EXTENSIONS=
+@@ -898,7 +898,7 @@ ARG PHP_EXTENSIONS=
  ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
  RUN if [ -n "$PHP_SERIES" ]; then \
        apt-get update && \
@@ -18,8 +19,8 @@ index 644e314..3e05655 100644
          src="Ubuntu's archive" && \
          ver="$(apt-cache depends php-cli | sed -n 's/^ *Depends: php\([0-9][0-9]*\.[0-9][0-9]*\)-cli$/\1/p' | head -1)" && \
          if [ -z "$ver" ]; then \
-@@ -943,7 +943,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
-         pkgs+=("php${ver}-${ext}"); \
+@@ -947,7 +947,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+         if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi; \
        done && \
        apt-get install -y --no-install-recommends "${pkgs[@]}" && \
 -      if [ "$PHP_SERIES" != ubuntu ]; then \

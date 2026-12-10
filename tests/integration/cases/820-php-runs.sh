@@ -10,7 +10,10 @@
 #   1. `php` is Ubuntu's own series, 8.3, and both `php` and `composer`
 #      resolve where the layer put them;
 #   2. `php -m` lists every baseline extension (spec D5) and what php8.3-cli /
-#      -common bring, so a Laravel app's requirements load;
+#      -common bring, so a Laravel app's requirements load — and the variant's
+#      one extra, http (pecl_http), which on Ubuntu's path loads only because
+#      the layer adds the raphf that php8.3-http fails to depend on; and PHP
+#      starts with no warning at all;
 #   3. Composer runs, and its cache is the group's ~/.cache volume:
 #      COMPOSER_CACHE_DIR is $HOME/.cache/composer, and Composer uses it;
 #   4. a project with a path repository installs with the network disabled,
@@ -21,7 +24,7 @@
 # shape, the launcher's argv); none of it can show the layer building or the
 # extensions loading.
 #
-# Mutations 820-821 demonstrate this case failing.
+# Mutations 820-822 demonstrate this case failing.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 fixture="$(cd "$(dirname "${BASH_SOURCE[0]}")/../fixtures/php-app" && pwd)"
@@ -39,10 +42,12 @@ where="$(agent_exec "$IT_CID" 'command -v php composer' 2>&1 | tr '\n' ' ')"
 mods="$(agent_exec "$IT_CID" 'php -m' 2>&1)"
 missing=""
 for m in bcmath curl dom exif fileinfo gd intl mbstring mysqli pcntl pcov pdo_mysql pdo_pgsql pdo_sqlite \
-         pgsql readline redis SimpleXML sqlite3 tokenizer zip 'Zend OPcache'; do
+         pgsql readline redis SimpleXML sqlite3 tokenizer zip 'Zend OPcache' http; do
   grep -qxF "$m" <<<"$mods" || missing="$missing [$m]"
 done
-[[ -z "$missing" ]] && pass "php -m lists every baseline extension" || fail "php -m lacks:$missing"
+warn="$(agent_exec "$IT_CID" "php -r ''" 2>&1)"
+[[ -z "$warn" ]] && pass "php starts with no warning (every extension loads)" || fail "php starts with: $warn"
+[[ -z "$missing" ]] && pass "php -m lists every baseline extension, and http (with the raphf Ubuntu's package does not ask for)" || fail "php -m lacks:$missing"
 
 # ── 3. Composer, and its cache in the group's volume ──────────────────────────
 ver="$(agent_exec "$IT_CID" 'composer --version --no-interaction 2>/dev/null' 2>&1)"

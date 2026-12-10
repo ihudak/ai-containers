@@ -12,7 +12,8 @@
 #      came from packages.sury.org — and both `php` and `composer` resolve
 #      where the layer put them;
 #   2. `php -m` lists every baseline extension (spec D5), what php8.4-cli /
-#      -common bring, and the two extras, http (pecl_http) and xdebug;
+#      -common bring, and the two extras, http (pecl_http) and xdebug; and PHP
+#      starts with no warning at all;
 #   3. Composer runs, and its cache is the group's ~/.cache volume:
 #      COMPOSER_CACHE_DIR is $HOME/.cache/composer, and Composer uses it;
 #   4. a project with a path repository installs with the network disabled,
@@ -48,6 +49,8 @@ for m in bcmath curl dom exif fileinfo gd intl mbstring mysqli pcntl pcov pdo_my
          pgsql readline redis SimpleXML sqlite3 tokenizer zip 'Zend OPcache' http xdebug; do
   grep -qxF "$m" <<<"$mods" || missing="$missing [$m]"
 done
+warn="$(agent_exec "$IT_CID" "php -r ''" 2>&1)"
+[[ -z "$warn" ]] && pass "php starts with no warning (every extension loads)" || fail "php starts with: $warn"
 [[ -z "$missing" ]] && pass "php -m lists every baseline extension, and http and xdebug" || fail "php -m lacks:$missing"
 
 # ── 3. Composer, and its cache in the group's volume ──────────────────────────
