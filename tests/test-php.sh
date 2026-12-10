@@ -119,6 +119,44 @@ vc $'php=OFF\nphp-extensions=http'
 grep -qx 'php=OFF' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships php=OFF" || fail "sandbox.conf ships php=OFF"
 grep -qx 'php-extensions=' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships php-extensions= (none)" || fail "sandbox.conf ships php-extensions="
 
+# ── Part C: sandbox.sh points Composer's cache into the group's cache volume ───
+sb_run() {  # $1 = sandbox.conf body → prints the path of the captured argv file
+  local d
+  d="$(mktemp -d "$TMP_ROOT/sb.XXXXXX")" || { printf 'SCAFFOLD-FAILED: mktemp\n' >&2; return 1; }
+  mkdir -p "$d/home" "$d/bin" "$d/app" "$d/launch"
+  printf '# schema-version: 4\n%s\n' "$1" > "$d/sandbox.conf"
+  cat > "$d/bin/docker" <<DOCKER
+#!/usr/bin/env bash
+[[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$d/volumes" "\$@"
+if [[ "\$1" == "run" ]]; then shift; printf '%s\n' "\$@" > "$d/argv"; exit 0; fi
+exit 1
+DOCKER
+  chmod +x "$d/bin/docker"
+  ( HOME="$(p_realdir "$d/home")"; export HOME
+    export PATH="$d/bin:$PATH" SANDBOX_CONF="$d/sandbox.conf" AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=dev
+    unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS \
+          AI_CONTAINER_GROUP CONTAINER_SHM_SIZE SANDBOX_ENV_FILE IMAGE_NAME CONTAINER_NAME \
+          CONTAINER_CPUS CONTAINER_MEMORY CONTAINER_MEMORY_RESERVATION CONTAINER_MEMORY_SWAP \
+          GITHUB_PERSONAL_ACCESS_TOKEN COMPOSER_CACHE_DIR COMPOSER_AUTH
+    cd "$d/launch" && bash "$REPO_DIR/sandbox.sh" restricted "$d/app" ) >/dev/null 2>&1 </dev/null
+  printf '%s' "$d/argv"
+}
+composer_cache_case() {  # $1 = conf body, $2 = expected value ('' = none), $3 = label
+  local argv; argv="$(sb_run "$1")"
+  if [[ ! -s "$argv" ]]; then
+    fail "$3: sandbox.sh never reached docker run — nothing was verified"
+  elif [[ -z "$2" ]]; then
+    grep -q '^COMPOSER_CACHE_DIR=' "$argv" && fail "$3 (got: $(grep '^COMPOSER_CACHE_DIR=' "$argv"))" || pass "$3"
+  elif grep -qx -- "COMPOSER_CACHE_DIR=$2" "$argv" && grep -qE -- ":${2%/composer}\$" "$argv"; then
+    pass "$3"
+  else
+    fail "$3 (got: $(grep '^COMPOSER_CACHE_DIR=' "$argv" || printf 'no COMPOSER_CACHE_DIR'); cache mount: $(grep -E '/\.cache$' "$argv" || printf none))"
+  fi
+}
+composer_cache_case 'php=ON'  /home/dev/.cache/composer "php=ON → COMPOSER_CACHE_DIR in the group's ~/.cache volume (mounted at the same home)"
+composer_cache_case 'php=8.4' /home/dev/.cache/composer "php=8.4 → COMPOSER_CACHE_DIR too (a pin is as on as ON)"
+composer_cache_case 'php=OFF' ''                        "php=OFF → no COMPOSER_CACHE_DIR"
+
 # ── Part E: the Dockerfile layer's shape ──────────────────────────────────────
 DF="$REPO_DIR/Dockerfile"
 layer="$(awk '/^ARG PHP_SERIES=$/{grab=1} grab{print} grab && /^$/{exit}' "$DF")"
