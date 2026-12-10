@@ -99,8 +99,8 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 | `ruby` | versions | [Ruby via rvm](ruby.md) — installed at container start, not baked |
 | `rust` | `stable` / `beta` / `nightly` / version | Rust toolchain via rustup |
 | `go` | version | Go, from the official go.dev tarball |
-| `php` | ON / series / OFF | PHP and Composer — Ubuntu's 8.3, or a series from packages.sury.org; the extensions a Laravel app needs; Packagist allowlisted |
-| `php-extensions` | list | Extra PHP extensions (`http`, `xdebug`, `imagick`, …), each installed as `php<series>-<name>`; needs `php` |
+| `php` | ON / series / OFF | [PHP and Composer](php.md) — Ubuntu's 8.3, or a series from packages.sury.org; the extensions a Laravel app needs; Packagist allowlisted |
+| `php-extensions` | list | [Extra PHP extensions](php.md#php-extensions) (`http`, `xdebug`, `imagick`, …), each installed as `php<series>-<name>`; needs `php` |
 | `goreleaser` | ON / OFF | [Release automation](goreleaser.md); does not require `go` |
 
 ### Cloud and infrastructure

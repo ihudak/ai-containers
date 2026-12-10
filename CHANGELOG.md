@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **PHP and Composer: `php=ON | <series> | OFF` and `php-extensions=`.** `ON`
+  bakes Ubuntu 24.04's PHP 8.3; a series (`php=8.4`) comes from
+  packages.sury.org, its key pinned by fingerprint and trusted for PHP packages
+  only, during the build only. Either way the image gets the CLI with the
+  extensions a Laravel app needs (mbstring, xml, curl, zip, intl, bcmath, gd,
+  pdo_mysql, pdo_pgsql, sqlite3, readline, opcache, redis, pcov), any extras
+  `php-extensions=` names (`http`, `xdebug`, `imagick`, …; Xdebug installed off),
+  and Composer's latest stable, checked against its published SHA-256. Packagist
+  is allowlisted while `php` is on, and Composer's cache is the group's
+  `~/.cache/composer`, so `composer install` works in restricted mode and
+  downloads a package once per group; a Laravel app's cold install needed no
+  GitHub token (measured). About 50 MB of image. See `docs/components/php.md`.
+
 - **What an agent keeps in `/var/tmp`, `~/.cache` and `~/.local/state` survives a
   restart.** Containers run with `--rm`, so a folder an agent believed was kept,
   such as `~/.cache/<run>` or Claude Code's scratch folder under `/tmp`, was gone
