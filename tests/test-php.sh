@@ -119,5 +119,69 @@ vc $'php=OFF\nphp-extensions=http'
 grep -qx 'php=OFF' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships php=OFF" || fail "sandbox.conf ships php=OFF"
 grep -qx 'php-extensions=' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships php-extensions= (none)" || fail "sandbox.conf ships php-extensions="
 
+# ── Part E: the Dockerfile layer's shape ──────────────────────────────────────
+DF="$REPO_DIR/Dockerfile"
+layer="$(awk '/^ARG PHP_SERIES=$/{grab=1} grab{print} grab && /^$/{exit}' "$DF")"
+at() { grep -nF -- "$1" <<<"$layer" | head -1 | cut -d: -f1; }       # first line holding $1
+last_at() { grep -nF -- "$1" <<<"$layer" | tail -1 | cut -d: -f1; }  # last line holding $1
+[[ -n "$layer" ]] && pass "E the Dockerfile declares ARG PHP_SERIES= (empty default = skip)" || fail "E ARG PHP_SERIES="
+grep -qx 'ARG PHP_EXTENSIONS=' <<<"$layer" && pass "E ARG PHP_EXTENSIONS=" || fail "E ARG PHP_EXTENSIONS="
+grep -qx 'ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743' <<<"$layer" \
+  && pass "E Surý's signing key is pinned by its fingerprint (verified 2026-12-10)" || fail "E ARG SURY_PHP_KEY_FPR"
+grep -qF 'if [ -n "$PHP_SERIES" ]' <<<"$layer" && pass "E the layer is skipped when the arg is empty" || fail "E skip guard"
+# Ubuntu's path: the series is Ubuntu's own php-cli's, and nothing third-party.
+grep -qF 'apt-cache depends php-cli' <<<"$layer" \
+  && pass "E ON reads the series from Ubuntu's php-cli metapackage, not a hardcoded 8.3" || fail "E ubuntu series lookup"
+ub_at="$(at 'if [ "$PHP_SERIES" = ubuntu ]')"; else_at="$(at '      else')"; sury_first="$(at 'packages.sury.org')"
+[[ -n "$ub_at" && -n "$else_at" && -n "$sury_first" && "$ub_at" -lt "$(at 'apt-cache depends php-cli')" \
+   && "$(at 'apt-cache depends php-cli')" -lt "$else_at" && "$else_at" -lt "$sury_first" ]] \
+  && pass "E packages.sury.org appears only after the ubuntu branch, in the pinned one" || fail "E ubuntu path reaches no third party"
+# The pinned path: fail closed, by name, before apt sees the repository.
+rel_at="$(at '"$repo/dists/${codename}/Release"')"; upd_at="$(at 'apt-get update --error-on=any')"
+[[ -n "$rel_at" && -n "$upd_at" && "$rel_at" -lt "$upd_at" ]] \
+  && pass "E a pin checks Surý publishes for this Ubuntu (its Release file) before apt sees the repository" || fail "E Release check order"
+grep -qF 'repo=https://packages.sury.org/php' <<<"$layer" && ! grep -qiE 'launchpad|ppa:ondrej' <<<"$layer" \
+  && pass "E the source is packages.sury.org, never the deprecated PPA" || fail "E source"
+grep -qF 'php=${PHP_SERIES} in sandbox.conf: packages.sury.org publishes no PHP ${PHP_SERIES} for Ubuntu ${codename}' <<<"$layer" \
+  && grep -qF 'apt-cache madison "php${PHP_SERIES}-cli" | grep -qF packages.sury.org' <<<"$layer" \
+  && pass "E a series Surý does not publish fails the build, naming it" || fail "E series check"
+key_at="$(at 'https://packages.sury.org/php/apt.gpg')"; fpr_at="$(at '!= "$SURY_PHP_KEY_FPR"')"; kr_at="$(at '/usr/share/keyrings/')"
+[[ -n "$key_at" && -n "$fpr_at" && -n "$kr_at" && "$key_at" -lt "$fpr_at" && "$fpr_at" -lt "$kr_at" ]] \
+  && pass "E the key's fingerprint is compared with the pinned one before it becomes a keyring" || fail "E key check order"
+grep -qF "\$1==\"pub\"{p=1;next} p&&\$1==\"fpr\"{print \$10;p=0}" <<<"$layer" \
+  && grep -qF '{ gpg --batch --show-keys --with-colons "$GNUPGHOME/apt.gpg" || true; }' <<<"$layer" \
+  && pass "E the comparison is over every primary key in the file, so a second key fails it" || fail "E primary fingerprints"
+grep -qF 'Package: php*\nPin: origin packages.sury.org\nPin-Priority: 990' <<<"$layer" \
+  && grep -qF 'Package: *\nPin: origin packages.sury.org\nPin-Priority: 100' <<<"$layer" \
+  && pass "E Surý's PHP packages win (990); its other packages lose to Ubuntu's (100)" || fail "E apt preferences"
+list_rm="$(at 'rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php')"
+inst_at="$(last_at 'apt-get install -y --no-install-recommends "${pkgs[@]}"')"
+[[ -n "$list_rm" && -n "$inst_at" && "$list_rm" -gt "$inst_at" ]] \
+  && pass "E Surý's source and preferences are removed at the end of the layer, so no later layer draws from them" || fail "E cleanup"
+grep -qF 'apt-cache madison "php${ver}-cli" | grep -F "| ${installed} |" | grep -qF packages.sury.org' <<<"$layer" \
+  && pass "E a pin is checked to have installed Surý's build (php=8.3 must not quietly be Ubuntu's)" || fail "E origin of the installed CLI"
+# What is installed.
+grep -qF 'pkgs=("php${ver}-cli")' <<<"$layer" && ! grep -qF '"php${ver}"' <<<"$layer" \
+  && pass "E php<ver>-cli is installed, never the php<ver> metapackage (it pulls Apache)" || fail "E cli only"
+grep -qF 'for ext in mbstring xml curl zip intl bcmath gd mysql pgsql sqlite3 readline opcache redis pcov; do' <<<"$layer" \
+  && pass "E the baseline extensions (spec D5)" || fail "E baseline"
+grep -qF 'if [ "$ext" = opcache ] && dpkg --compare-versions "$ver" ge 8.5; then continue; fi' <<<"$layer" \
+  && pass "E opcache is skipped from 8.5 on, where it is core" || fail "E opcache guard"
+ext_chk="$(at 'apt-cache show "php${ver}-${ext}"')"
+[[ -n "$ext_chk" && -n "$inst_at" && "$ext_chk" -lt "$inst_at" ]] \
+  && grep -qF 'php-extensions=${ext}: no php${ver}-${ext} package in ${src}' <<<"$layer" \
+  && pass "E an extra the source does not carry fails before the install, naming it and the source" || fail "E extension check"
+grep -qF '/etc/php/${ver}/cli/conf.d/' <<<"$layer" && grep -qF 'xdebug.mode=off' <<<"$layer" \
+  && pass "E Xdebug, when asked for, is installed off" || fail "E xdebug ini"
+grep -qF 'https://getcomposer.org/download/latest-stable/composer.phar' <<<"$layer" \
+  && grep -qF 'composer.phar.sha256sum' <<<"$layer" && grep -qF 'sha256sum -c' <<<"$layer" \
+  && grep -qF '/usr/local/bin/composer' <<<"$layer" \
+  && pass "E Composer: latest stable, checked against its published SHA-256, at /usr/local/bin/composer" || fail "E composer"
+grep -qF "got=\"\$(php -r 'echo PHP_MAJOR_VERSION.\".\".PHP_MINOR_VERSION;')\"" <<<"$layer" \
+  && grep -qF 'if [ "$got" != "$ver" ]; then' <<<"$layer" \
+  && grep -qF 'COMPOSER_ALLOW_SUPERUSER=1 composer --version' <<<"$layer" \
+  && pass "E the build fails unless php is the series asked for and composer runs" || fail "E final checks"
+grep -qF 'rm -rf /var/lib/apt/lists/*' <<<"$layer" && pass "E apt's lists are dropped" || fail "E apt lists"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
