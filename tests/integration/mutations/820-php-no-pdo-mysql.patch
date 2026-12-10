@@ -5,10 +5,10 @@
 #       Expected: assertions 2 (php -m lacks mysqli, pdo_mysql) and 4 (check.php
 #       cannot find the driver) FAIL; the rest PASS.
 diff --git a/Dockerfile b/Dockerfile
-index 644e314..f809306 100644
+index 4023720..47e1294 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -931,7 +931,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+@@ -934,7 +934,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
          fi; \
        fi && \
        pkgs=("php${ver}-cli") && \

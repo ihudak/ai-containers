@@ -940,7 +940,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
       done && \
       for ext in $PHP_EXTENSIONS; do \
         if ! apt-cache show "php${ver}-${ext}" >/dev/null 2>&1; then \
-          echo "ERROR: php-extensions=${ext}: no php${ver}-${ext} package in ${src} (sandbox.conf)." >&2; \
+          echo "ERROR: php-extensions=${ext}: no php${ver}-${ext} package in ${src} (sandbox.conf). An extension built into PHP (openssl, json, pcre, session, zlib, …) needs no entry." >&2; \
           exit 1; \
         fi; \
         pkgs+=("php${ver}-${ext}"); \
@@ -965,8 +965,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
       rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
         /usr/share/keyrings/ai-containers-sury-php.gpg && \
       rm -rf /var/lib/apt/lists/* && \
-      startup="$(php -r '' 2>&1)" && \
-      if [ -n "$startup" ]; then \
+      if ! startup="$(php -r '' 2>&1)" || [ -n "$startup" ]; then \
         echo "ERROR: php=${PHP_SERIES} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
         printf '%s\n' "$startup" >&2; \
         exit 1; \

@@ -28,7 +28,7 @@ A pin trusts that repository **for PHP, during the build, and nothing more**:
 - its signing key is compared with a fingerprint pinned in the Dockerfile (`SURY_PHP_KEY_FPR`) before apt is told about it, not trusted on first use;
 - its `php*` packages win over Ubuntu's (apt priority 990), and its other packages lose to Ubuntu's (100), so Ubuntu's libraries are used wherever both would do;
 - the build checks that the `php<series>-cli` it installed is Surý's;
-- its source list, preferences and key are removed at the end of the PHP layer, so no later step of the build can install anything from it, and the running container has no trace of it.
+- its source list, preferences and key are removed at the end of the PHP layer, so no later step of the build can install anything from it, and the running container has no trace of the repository (only the packages it installed).
 
 `ON` uses none of this.
 
@@ -51,10 +51,11 @@ From PHP 8.5 on, `opcache` is part of PHP itself and has no package. The build f
 
 ### `php-extensions=`
 
-Anything else, comma-separated, by the name in the package: `php-extensions=http` installs `php<series>-http`, pecl_http. With it comes `raphf`, which pecl_http needs and Ubuntu's `php8.3-http` fails to depend on (measured). Others Ubuntu's archive carries for 8.3 include `imagick`, `xdebug`, `mongodb`, `memcached`, `apcu`, `igbinary`, `msgpack`, `amqp`, `ldap`, `soap` and `gmp`. Surý uses the same names for its series. `apt-cache search php8.3-` lists them.
+Anything else, comma-separated, by the name in the package: `php-extensions=http` installs `php<series>-http`, pecl_http. With it comes `raphf`, which pecl_http needs and Ubuntu's `php8.3-http` fails to depend on (measured). Others Ubuntu's archive carries for 8.3 include `imagick`, `xdebug`, `mongodb`, `memcached`, `apcu`, `igbinary`, `msgpack`, `amqp`, `ldap`, `soap` and `gmp`. Surý uses the same names for its series. To see what exists, run `apt-cache search php8.3-` on an Ubuntu 24.04 host or look at [packages.ubuntu.com](https://packages.ubuntu.com/noble/php/); inside the container apt's lists are gone and the agent is not root.
 
 - A name the source does not carry fails the build, naming it: `ERROR: php-extensions=swoole: no php8.3-swoole package in Ubuntu's archive (sandbox.conf).`
 - Names are lowercase letters, digits and `_`. Anything else (`HTTP`, `pecl-http`, or `http xdebug` with the comma missing) is refused by `./build.sh` before anything is built.
+- An extension `php -m` already lists needs no entry. Some, such as `ctype` or `pdo`, have a package that is already installed, so naming them does nothing. Others are built into PHP and have no package at all, such as `openssl`, `json`, `pcre`, `session` and `zlib`; naming one of those fails the build. So do not copy a `composer.json`'s `ext-*` list in wholesale.
 - `php-extensions=` with `php` off is refused.
 - Nothing is compiled: there is no `pecl install`, and [`c-toolchain`](c-toolchain.md) stays independent.
 
@@ -77,7 +78,7 @@ Composer 2 is at `/usr/local/bin/composer`: the latest stable release when the i
 
 **Restricted mode needs nothing.** When `php` is on, `allowlist-domains.d/php.txt` allows `packagist.org`, `repo.packagist.org` and `getcomposer.org`. The GitHub hosts Composer downloads most packages from are in the base allowlist already. A package from anywhere else (a private Satis, GitLab) needs that host in `custom.txt`.
 
-**No GitHub token is needed.** Packagist points Composer at `api.github.com` for nearly every package. A cold `composer install` of a Laravel 10 app (158 packages, every one from `api.github.com`) in restricted mode, with no token and an empty cache, finished in 14 seconds with no throttling and left 36 MB in the cache (measured 2026-12-10). GitHub's limits for unauthenticated clients are per address, so a host that makes many cold installs an hour may still meet them. Then give Composer a token for that session: `COMPOSER_AUTH='{"github-oauth":{"github.com":"<token>"}}' composer install`.
+**No GitHub token is needed.** Packagist points Composer at `api.github.com` for nearly every package. A cold `composer install` of a Laravel 10 app (158 packages, every one from `api.github.com`) in restricted mode, with no token and an empty cache, finished in 14 seconds with no throttling and left 36 MB in the cache (measured 2026-12-10). GitHub's limits for unauthenticated clients are per address, so a host that makes many cold installs an hour may still meet them. Then give Composer the GitHub token the launcher already forwards (`GITHUB_PERSONAL_ACCESS_TOKEN`, see [configuration](../configuration.md)), for that one command, so the token does not land in your shell history: `COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"$GITHUB_PERSONAL_ACCESS_TOKEN\"}}" composer install`.
 
 ## A Laravel app's tests
 

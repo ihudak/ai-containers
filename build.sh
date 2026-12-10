@@ -59,11 +59,13 @@ validate_server_on_off() {
 # entry trimmed of surrounding blanks, empty entries (a trailing comma) dropped,
 # OFF meaning none. Inner blanks are kept, so a missing comma ("http xdebug")
 # reaches validate_config as one bad name instead of being glued into another.
+# Split with read, never an unquoted expansion: that would glob-expand the
+# user's text, turning `doc*` into a file name that passes the check.
 php_extension_names() {
-  local raw e
+  local raw e parts=()
   raw="$(version_list php-extensions)"
-  local IFS=,
-  for e in $raw; do
+  IFS=, read -r -a parts <<<"$raw"
+  for e in ${parts[@]+"${parts[@]}"}; do
     e="${e#"${e%%[![:space:]]*}"}"
     e="${e%"${e##*[![:space:]]}"}"
     [[ -n "$e" ]] && printf '%s\n' "$e"

@@ -8,7 +8,7 @@
 #       http), and so does assertion 1's series check, which reads the warning
 #       too; the rest PASS.
 diff --git a/Dockerfile b/Dockerfile
-index 143c727..3f8cf65 100644
+index 4023720..9f61496 100644
 --- a/Dockerfile
 +++ b/Dockerfile
 @@ -944,7 +944,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
@@ -19,12 +19,11 @@ index 143c727..3f8cf65 100644
        done && \
        apt-get install -y --no-install-recommends "${pkgs[@]}" && \
        if [ "$PHP_SERIES" != ubuntu ]; then \
-@@ -965,12 +964,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+@@ -965,11 +964,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
        rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
          /usr/share/keyrings/ai-containers-sury-php.gpg && \
        rm -rf /var/lib/apt/lists/* && \
--      startup="$(php -r '' 2>&1)" && \
--      if [ -n "$startup" ]; then \
+-      if ! startup="$(php -r '' 2>&1)" || [ -n "$startup" ]; then \
 -        echo "ERROR: php=${PHP_SERIES} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
 -        printf '%s\n' "$startup" >&2; \
 -        exit 1; \

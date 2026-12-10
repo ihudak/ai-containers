@@ -38,7 +38,9 @@ php_build_args() {  # $1 = sandbox.conf body → every docker build arg, one per
   local d
   d="$(mktemp -d "$TMP_ROOT/ba.XXXXXX")" || { printf 'SCAFFOLD-FAILED: mktemp\n' >&2; return 1; }
   printf '# schema-version: 4\n%s\n' "$1" > "$d/sandbox.conf"
+  : > "$d/docs"   # what `doc*` would match, were the list glob-expanded
   ( export SANDBOX_CONF="$d/sandbox.conf"
+    cd "$d" || exit 1
     # shellcheck source=/dev/null
     source "$REPO_DIR/build.sh"
     declare -a args=()
@@ -70,6 +72,11 @@ done
 has_arg $'php=ON\nphp-extensions=http, xdebug,' 'PHP_EXTENSIONS=http xdebug' \
   "php-extensions='http, xdebug,' → PHP_EXTENSIONS='http xdebug' (spaces and empty entries dropped)"
 has_arg $'php=8.4\nphp-extensions=http' 'PHP_EXTENSIONS=http' "php=8.4 + php-extensions=http → PHP_EXTENSIONS=http"
+has_arg $'php=ON\nphp-extensions=http ,xdebug' 'PHP_EXTENSIONS=http xdebug' \
+  "php-extensions='http ,xdebug' → PHP_EXTENSIONS='http xdebug' (a blank before the comma dropped too)"
+# Verbatim, never glob-expanded into a file name (here: docs); validate_config,
+# which build_image runs first, is what refuses it.
+has_arg $'php=ON\nphp-extensions=doc*' 'PHP_EXTENSIONS=doc*' "php-extensions='doc*' is never glob-expanded into a file name (here: docs)"
 no_arg $'php=ON\nphp-extensions=OFF' PHP_EXTENSIONS "php-extensions=OFF → no PHP_EXTENSIONS build arg"
 no_arg $'php=ON\nphp-extensions='    PHP_EXTENSIONS "php-extensions= → no PHP_EXTENSIONS build arg"
 no_arg $'php=ON\nphp-extensions=,'   PHP_EXTENSIONS "php-extensions=',' (nothing but separators) → no PHP_EXTENSIONS build arg"
@@ -77,9 +84,10 @@ no_arg $'php=OFF\nphp-extensions=http' PHP_EXTENSIONS "php=OFF → no PHP_EXTENS
 
 # ── Part B: validate_config ────────────────────────────────────────────────────
 VC_TMP="$(mktemp -d "$TMP_ROOT/vc.XXXXXX")" || { printf 'SCAFFOLD-FAILED: mktemp\n'; exit 1; }
+: > "$VC_TMP/docs"   # validate_config runs here: what `doc*` would match, were the list glob-expanded
 vc() {  # $1 = sandbox.conf body → sets VC_RC and VC_OUT
   printf '# schema-version: 4\n%s\n' "$1" > "$VC_TMP/sandbox.conf"
-  VC_OUT="$(SANDBOX_CONF="$VC_TMP/sandbox.conf" bash -c "source '$REPO_DIR/build.sh'; check_config; validate_config" 2>&1)"
+  VC_OUT="$(cd "$VC_TMP" && SANDBOX_CONF="$VC_TMP/sandbox.conf" bash -c "source '$REPO_DIR/build.sh'; check_config; validate_config" 2>&1)"
   VC_RC=$?
 }
 check_good() {  # $1 = conf body
@@ -111,6 +119,9 @@ check_bad $'php=ON\nphp-extensions=pecl-http' 'php-extensions entry "pecl-http" 
 # A missing comma is refused, not glued into one name ("httpxdebug").
 check_bad $'php=ON\nphp-extensions=http xdebug' 'php-extensions entry "http xdebug" is not an extension name'
 check_bad $'php=ON\nphp-extensions=http,php8.4-xdebug' 'php-extensions entry "php8.4-xdebug" is not an extension name'
+# Never glob-expanded: a pattern is refused as written, not as the file it matches.
+check_bad $'php=ON\nphp-extensions=doc*' 'php-extensions entry "doc*" is not an extension name'
+check_bad $'php=ON\nphp-extensions=*'    'php-extensions entry "*" is not an extension name'
 vc $'php=OFF\nphp-extensions=http'
 [[ "$VC_OUT" == *'Turn php on (php=ON or a series) or leave php-extensions empty.'* ]] \
   && pass "the php-extensions-without-php error says how to fix it" || fail "php-extensions without php: the fix line (out='$VC_OUT')"
@@ -125,6 +136,7 @@ sb_run() {  # $1 = sandbox.conf body → prints the path of the captured argv fi
   d="$(mktemp -d "$TMP_ROOT/sb.XXXXXX")" || { printf 'SCAFFOLD-FAILED: mktemp\n' >&2; return 1; }
   mkdir -p "$d/home" "$d/bin" "$d/app" "$d/launch"
   printf '# schema-version: 4\n%s\n' "$1" > "$d/sandbox.conf"
+  [[ -n "${2:-}" ]] && printf '%s\n' "$2" > "$d/container.env"
   cat > "$d/bin/docker" <<DOCKER
 #!/usr/bin/env bash
 [[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$d/volumes" "\$@"
@@ -138,7 +150,8 @@ DOCKER
           AI_CONTAINER_GROUP CONTAINER_SHM_SIZE SANDBOX_ENV_FILE IMAGE_NAME CONTAINER_NAME \
           CONTAINER_CPUS CONTAINER_MEMORY CONTAINER_MEMORY_RESERVATION CONTAINER_MEMORY_SWAP \
           GITHUB_PERSONAL_ACCESS_TOKEN COMPOSER_CACHE_DIR COMPOSER_AUTH
-    cd "$d/launch" && bash "$REPO_DIR/sandbox.sh" restricted "$d/app" ) >/dev/null 2>&1 </dev/null
+    [[ -n "${2:-}" ]] && export SANDBOX_ENV_FILE="$d/container.env"
+    cd "$d/launch" && bash "$REPO_DIR/sandbox.sh" restricted "$d/app" ) >"$d/out" 2>&1 </dev/null
   printf '%s' "$d/argv"
 }
 composer_cache_case() {  # $1 = conf body, $2 = expected value ('' = none), $3 = label
@@ -156,6 +169,17 @@ composer_cache_case() {  # $1 = conf body, $2 = expected value ('' = none), $3 =
 composer_cache_case 'php=ON'  /home/dev/.cache/composer "php=ON → COMPOSER_CACHE_DIR in the group's ~/.cache volume (mounted at the same home)"
 composer_cache_case 'php=8.4' /home/dev/.cache/composer "php=8.4 → COMPOSER_CACHE_DIR too (a pin is as on as ON)"
 composer_cache_case 'php=OFF' ''                        "php=OFF → no COMPOSER_CACHE_DIR"
+# Review Focus 4: a project's own COMPOSER_CACHE_DIR in container.env is set
+# aside, because the launcher's -e list is what container_env_filter refuses.
+argv="$(sb_run 'php=ON' 'COMPOSER_CACHE_DIR=/tmp/elsewhere')"
+if [[ ! -s "$argv" ]]; then
+  fail "container.env COMPOSER_CACHE_DIR: sandbox.sh never reached docker run — nothing was verified"
+elif grep -qF 'the launcher sets COMPOSER_CACHE_DIR itself' "${argv%/argv}/out" \
+     && [[ "$(grep -c '^COMPOSER_CACHE_DIR=' "$argv")" == 1 ]] && grep -qx 'COMPOSER_CACHE_DIR=/home/dev/.cache/composer' "$argv"; then
+  pass "a project's COMPOSER_CACHE_DIR in container.env is refused, saying the launcher sets it; the launcher's value is the one passed"
+else
+  fail "container.env COMPOSER_CACHE_DIR (out: $(grep -i composer "${argv%/argv}/out" | head -2); argv: $(grep -i composer "$argv" | tr '\n' ' '))"
+fi
 
 # ── Part E: the Dockerfile layer's shape ──────────────────────────────────────
 DF="$REPO_DIR/Dockerfile"
@@ -208,13 +232,15 @@ grep -qF 'if [ "$ext" = opcache ] && dpkg --compare-versions "$ver" ge 8.5; then
 ext_chk="$(at 'apt-cache show "php${ver}-${ext}"')"
 [[ -n "$ext_chk" && -n "$inst_at" && "$ext_chk" -lt "$inst_at" ]] \
   && grep -qF 'php-extensions=${ext}: no php${ver}-${ext} package in ${src}' <<<"$layer" \
+  && grep -qF 'An extension built into PHP (openssl, json, pcre, session, zlib, …) needs no entry' <<<"$layer" \
   && pass "E an extra the source does not carry fails before the install, naming it and the source" || fail "E extension check"
 # Ubuntu 24.04's php8.3-http does not depend on php8.3-raphf, which it cannot
 # load without (measured 2026-12-10: "Cannot load module "http" because required
 # module "raphf" is not loaded"); Surý's does. So the layer adds it.
 grep -qF 'if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi' <<<"$layer" \
   && pass "E http brings raphf, which Ubuntu's php8.3-http fails to depend on" || fail "E http → raphf"
-grep -qF "startup=\"\$(php -r '' 2>&1)\"" <<<"$layer" && grep -qF 'if [ -n "$startup" ]; then' <<<"$layer" \
+grep -qF "if ! startup=\"\$(php -r '' 2>&1)\" || [ -n \"\$startup\" ]; then" <<<"$layer" \
+  && grep -qF "printf '%s\\n' \"\$startup\" >&2" <<<"$layer" \
   && pass "E the build fails if PHP does not start cleanly (an extension that cannot load is named, not shipped)" || fail "E clean startup check"
 grep -qF '/etc/php/${ver}/cli/conf.d/' <<<"$layer" && grep -qF 'xdebug.mode=off' <<<"$layer" \
   && pass "E Xdebug, when asked for, is installed off" || fail "E xdebug ini"

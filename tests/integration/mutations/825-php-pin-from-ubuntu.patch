@@ -7,7 +7,7 @@
 #       php8.3-http and php8.3-xdebug too, and the layer adds the raphf
 #       Ubuntu's php8.3-http fails to ask for).
 diff --git a/Dockerfile b/Dockerfile
-index 143c727..c3726b8 100644
+index 4023720..34daba3 100644
 --- a/Dockerfile
 +++ b/Dockerfile
 @@ -898,7 +898,7 @@ ARG PHP_EXTENSIONS=
