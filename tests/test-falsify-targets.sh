@@ -62,21 +62,22 @@ T_REPOSH="${ENGINE_REL}repo.sh"
 # migration hooks, which is a reason about the oracle, not about coverage.
 T_DEFERWHOLE="bump-sandbox-version.sh"  # the repo root in both layouts
 # gate 4, 4b and 4c below need a row that is DEFERRED, EXECUTED-PARTIAL, and
-# likely to STAY that way. install-tools.sh is the durable choice: its two unreached
-# functions (api_get, main) need the network and a real GitHub API, so no
-# amount of test-writing promotes that row to EXECUTED-WHOLE. gate 4c used to
-# anchor on repo.sh, which was exactly the wrong pick — repo.sh reached full
+# likely to STAY that way. sandbox.sh's is: most of the launch needs a real
+# docker, and the row stays deferred by the user's decision (feature-gaps
+# review GAP-2, 2026-11-16), since one measurement takes 51 hours. gate 4c used
+# to anchor on repo.sh, which was exactly the wrong pick — repo.sh reached full
 # execution coverage and correcting its category would have turned that sed
 # into a no-op. Gates 4 and 4b anchored on sandbox-common.sh's DEFERRED row
-# until GAP-2 activated that target (2026-12).
-T_INSTALLTOOLS="${ENGINE_REL}install-tools.sh"
+# until GAP-2 activated that target (2026-12), and all three on
+# install-tools.sh's until GAP-2 activated that one too (2026-12-10).
+T_DEFERPARTIAL="${ENGINE_REL}sandbox.sh"
 RE_TOOLSLIB="${T_TOOLSLIB//./\\.}"
 RE_GREPPED="${T_GREPPED//./\\.}"
 RE_DEFERWHOLE="${T_DEFERWHOLE//./\\.}"
-RE_INSTALLTOOLS="${T_INSTALLTOOLS//./\\.}"
+RE_DEFERPARTIAL="${T_DEFERPARTIAL//./\\.}"
 # The probe must have resolved to a path that really is in the map, or every
 # fixture below silently degrades to "no change" exactly as described above.
-for _t in "$T_TOOLSLIB" "$T_ENTRYPOINT" "$T_GREPPED" "$T_REPOSH" "$T_DEFERWHOLE" "$T_LIBVERIFY" "$T_INSTALLTOOLS"; do
+for _t in "$T_TOOLSLIB" "$T_ENTRYPOINT" "$T_GREPPED" "$T_REPOSH" "$T_DEFERWHOLE" "$T_LIBVERIFY" "$T_DEFERPARTIAL"; do
   grep -q "|${_t}|\|^${_t}|" "$CONF" \
     || { printf 'FAIL: %s\n' "the layout probe resolved $_t, which has no row in targets.conf — every fixture below would edit nothing"; exit 1; }
 done
@@ -407,23 +408,23 @@ grep -q "names oracle test-portability.sh, which the derivation never observes E
 
 # ── 6. GATE 4: EXECUTED-PARTIAL with an empty 4th field ──────────────────────
 f4="$TMP/gate4.conf"
-{ cat "$CONF"; printf '%s|EXECUTED-PARTIAL|test-tools-d.sh|\n' "$T_INSTALLTOOLS"; } \
-  | grep -v "^#DEFERRED|${RE_INSTALLTOOLS}|" > "$f4"
+{ cat "$CONF"; printf '%s|EXECUTED-PARTIAL|test-parsers.sh|\n' "$T_DEFERPARTIAL"; } \
+  | grep -v "^#DEFERRED|${RE_DEFERPARTIAL}|" > "$f4"
 gate "$f4"; out="$gate_out"
 [[ "$gate_rc" -ne 0 ]] \
   && pass "gate 4: an EXECUTED-PARTIAL row with an empty function list fails the gate" \
   || fail "gate 4: an EXECUTED-PARTIAL row with an empty function list passed the gate"
-grep -q "$T_INSTALLTOOLS is EXECUTED-PARTIAL with an empty function list" <<<"$out" \
+grep -q "$T_DEFERPARTIAL is EXECUTED-PARTIAL with an empty function list" <<<"$out" \
   && pass "gate 4: the failure names the file and the missing 4th field" \
   || fail "gate 4: the failure did not name the empty function list (output: $out)"
 
 # A `-` placeholder is empty too — the deferred rows use it for EXECUTED-WHOLE,
 # so a copy-paste into an EXECUTED-PARTIAL row must not slip through.
 f4b="$TMP/gate4b.conf"
-{ cat "$CONF"; printf '%s|EXECUTED-PARTIAL|test-tools-d.sh|-\n' "$T_INSTALLTOOLS"; } \
-  | grep -v "^#DEFERRED|${RE_INSTALLTOOLS}|" > "$f4b"
+{ cat "$CONF"; printf '%s|EXECUTED-PARTIAL|test-parsers.sh|-\n' "$T_DEFERPARTIAL"; } \
+  | grep -v "^#DEFERRED|${RE_DEFERPARTIAL}|" > "$f4b"
 gate "$f4b"; out="$gate_out"
-grep -q "$T_INSTALLTOOLS is EXECUTED-PARTIAL with an empty function list" <<<"$out" \
+grep -q "$T_DEFERPARTIAL is EXECUTED-PARTIAL with an empty function list" <<<"$out" \
   && pass "gate 4: a '-' function list counts as empty" \
   || fail "gate 4: a '-' function list was accepted (output: $out)"
 
@@ -434,14 +435,14 @@ f4c="$TMP/gate4c.conf"
 # list changed the sed became a no-op, gate4c.conf was identical to the real
 # map, the gate passed — and the FAILURE MESSAGE BLAMED THE GATE. Caught when
 # cmd_rm joined the list (backlog F1).
-sed -E "s@^#DEFERRED\|${RE_INSTALLTOOLS}\|EXECUTED-PARTIAL\|([^|]*)\|[^|]*@#DEFERRED|${T_INSTALLTOOLS}|EXECUTED-PARTIAL|\1|asset_name,no_such_function@" "$CONF" > "$f4c"
+sed -E "s@^#DEFERRED\|${RE_DEFERPARTIAL}\|EXECUTED-PARTIAL\|([^|]*)\|[^|]*@#DEFERRED|${T_DEFERPARTIAL}|EXECUTED-PARTIAL|\1|mem_to_bytes,no_such_function@" "$CONF" > "$f4c"
 # THE FIXTURE'S OWN PREMISE, asserted the way gate 5 already asserts its own.
 # Without this the case above could only ever fail for the wrong reason.
-grep -q "^#DEFERRED|${RE_INSTALLTOOLS}|EXECUTED-PARTIAL|[^|]*|asset_name,no_such_function" "$f4c" \
-  && pass "fixture: gate4c.conf names a function that does not exist in $T_INSTALLTOOLS" \
+grep -q "^#DEFERRED|${RE_DEFERPARTIAL}|EXECUTED-PARTIAL|[^|]*|mem_to_bytes,no_such_function" "$f4c" \
+  && pass "fixture: gate4c.conf names a function that does not exist in $T_DEFERPARTIAL" \
   || fail "fixture: gate4c.conf was not rewritten — the assertion below would be vacuous"
 gate "$f4c"; out="$gate_out"
-grep -q "naming function no_such_function, which is not defined in $T_INSTALLTOOLS" <<<"$out" \
+grep -q "naming function no_such_function, which is not defined in $T_DEFERPARTIAL" <<<"$out" \
   && pass "gate 4: a named function that is not defined in the target fails the gate" \
   || fail "gate 4: an undefined function name was accepted (output: $out)"
 

@@ -1594,3 +1594,79 @@ repo.sh:logic-flip:0a05fcb7179ca468fe1fdb96e2f60eab91eda673
     the script (`bash -c 'set -e; false && true; echo after'` prints after),
     so a bare `./repo.sh` goes on to its usage either way; with an argument
     `shift` succeeds and `true` runs. Nothing reads the list's status.
+
+# The five small targets GAP-2 made active (feature-gaps review, 2026-12-10):
+# tests/integration/minimal-conf.sh, install-tools.sh, sync-to-projects.sh,
+# project-init.sh and multiline-env.sh. 604 mutants under their measured
+# oracles: 576 killed, 9 unproven (read loops made endless, which hang the
+# test that meets them before it prints FAIL:, and need no entry), and 19
+# survive, all EQUIVALENT: seven identities, in the six entries below.
+
+GROUP: tests/integration/minimal-conf.sh — the shift after its required argument
+tests/integration/minimal-conf.sh:logic-flip:0a05fcb7179ca468fe1fdb96e2f60eab91eda673
+    shift || true                                  (the entry point)
+  damaged:  `||` becomes `&&`.
+  EQUIVALENT: `src="${1:?…}"` on the line before ends a run with no argument,
+    so `shift` always has one to drop and succeeds, and `true` runs in both
+    forms. The script runs `set -uo pipefail`, no errexit, and nothing reads
+    the list's status.
+
+GROUP: multiline-env.sh — the dry run's diff, whose status nothing reads
+multiline-env.sh:logic-flip:f8b652cf5920111ae9315cc03673a66ec9f07864
+    diff -u "$file" "$candidate" | tail -n +3 | sed 's/^/    /' || true
+                                                   (process_project, --dry-run)
+  damaged:  `||` becomes `&&`.
+  EQUIVALENT: the pipeline fails whenever the two files differ (`diff` exits 1
+    and `pipefail` keeps it), which is every dry run that reaches it. Under the
+    script's `set -euo pipefail` a command that fails before the last `&&` of a
+    list does not end the shell (`bash -c 'set -e; false && true; echo after'`
+    prints after), so the dry run goes on to the next line either way, having
+    printed the same diff. The list is not the function's last command, and
+    nothing reads its status.
+
+GROUP: project-init.sh — existing_groups' early return, read through a process substitution
+project-init.sh:return-flip:ac3f904e5c1351de333bcc34c883358a553d9234
+    [[ -d "$HOME/.ai-containers" ]] || return 0   (existing_groups)
+  damaged:  `return 0` becomes `return 1`.
+  EQUIVALENT: the function prints nothing on that path either way. Its two
+    callers, in project-init.sh, read it as `done < <(existing_groups)`, whose
+    status bash never reports; the one other place that runs it,
+    tests/test-group-lifecycle.sh's PRJ-18 case, reads only what it prints.
+
+GROUP: sync-to-projects.sh — the backfill's guard before _proj_read, which refuses the same files
+sync-to-projects.sh:logic-flip:d5681eee94d0de757212320693ed39240a874b4e
+    [[ -f "$f" && ! -L "$f" ]] || continue        (backfill_sandbox_env)
+  damaged:  the `&&` inside `[[ ]]` becomes `||`, so a link to a regular file,
+    and a FIFO or a directory named *.sh, get past the guard.
+  EQUIVALENT: the next line is `_proj_read "$f" … || continue`, and
+    _proj_read's first test is the same one, `[[ -f "$f" && ! -L "$f" ]] ||
+    return 1` (project-files.sh), made before it opens anything and printing
+    nothing. So what the damaged guard lets through is refused there, silently,
+    and the loop goes on to the next file, as it did.
+
+GROUP: sync-to-projects.sh — the project count's increment, whose status nothing reads
+sync-to-projects.sh:logic-flip:8442dc1c855954d0dc3c3648f5af823dc3ffe7f4
+    (( count++ )) || true                          (the sync-all loop)
+  damaged:  `||` becomes `&&`.
+  EQUIVALENT: `count++` yields the old value, so the arithmetic command fails
+    for the first project (0) and succeeds after; the increment happens either
+    way. Under `set -euo pipefail` a command that fails before the last `&&` of
+    a list does not end the script, so the loop goes on in both forms, and
+    nothing reads the list's status.
+
+GROUP: install-tools.sh — install_repo_file's and install_url's returns, whose status nothing reads
+install-tools.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
+install-tools.sh:return-flip:7ee96cc67117b8224cc1c757e211cb99b2a2ee37
+    return 0                       (every exit of install_repo_file, six, and
+                                    two of install_url)
+    rm -rf "$work"; return 0       (the other six exits of install_url)
+  damaged:  each `return 0` becomes `return 1`.
+  EQUIVALENT: their only caller is install_one, as `install_repo_file "$name"
+    "$version"` and `install_url "$name" "$version"`, each followed by
+    `return 0`, so the status is never read, and what each prints is the same.
+    install-tools.sh runs `set -uo pipefail`, no errexit, so a `return 1` there
+    does not end the script either: a failed tool never fails the build, which
+    tests/test-tools-d.sh pins on every failure path (`rc=0` with the WARNING).
+    The first identity is every bare `return 0` in the mutation unit;
+    install_one's are KILLED, since the last install_one's status is main's and
+    so the script's, the Dockerfile RUN's.
