@@ -124,22 +124,38 @@ done
 # first version of the build.sh guard test PASSED on macOS against the very
 # defect it was written for (fixed in 02112f3). A bound that is absent on the
 # platform running it is not a bound.
-RC=0
-run_sourced() {   # <script> [stdin-text] → its output on stdout, status in $RC
-  local script="$1" stdin_text="${2-}" out
-  out="$(printf '%s' "$stdin_text" \
+#
+# Each leaves the output in OUT and the status in RC, and is called as a plain
+# command, never inside `$(…)`: a function run in a command substitution sets RC
+# in that subshell, and every `rc=$RC` here read the 0 it started at, so a guard
+# that made the source fail passed (bugs review TST-65). The input is a pipe,
+# the one stdin p_timeout's `"$@" &` passes on without job control, and its
+# writer ignores SIGPIPE and the failed write: under pipefail a printf that
+# wrote after the script had exited died of SIGPIPE, and RC was 141.
+RC=0 OUT=''
+run_sourced() {   # <script> [stdin-text] → its output in $OUT, status in $RC
+  local script="$1" stdin_text="${2-}"
+  OUT="$( (trap '' PIPE; printf '%s' "$stdin_text" 2>/dev/null || :) \
     | p_timeout 30 bash -c 'source "$0"' "$script" 2>&1)"
   RC=$?
-  printf '%s' "$out"
 # `bash <file>`, not `./<file>`: most scripts in this tree are committed
 # non-executable (generate.sh among them), and mode is not what is under test —
 # `bash <file>` is an execution, and sets $0 to the file, which is.
 }
-run_executed() {  # <script> [stdin-text] → its output on stdout, status in $RC
-  local script="$1" stdin_text="${2-}" out
-  out="$(printf '%s' "$stdin_text" | p_timeout 30 bash "$script" 2>&1)"
+run_executed() {  # <script> [stdin-text] → its output in $OUT, status in $RC
+  local script="$1" stdin_text="${2-}"
+  OUT="$( (trap '' PIPE; printf '%s' "$stdin_text" 2>/dev/null || :) \
+    | p_timeout 30 bash "$script" 2>&1)"
   RC=$?
-  printf '%s' "$out"
+}
+
+# sourced_returns_0 NAME — the status of the run_sourced just made, an assertion
+# of its own: a guard can fail by running the body, or by returning non-zero
+# without running it, and each failure should say which.
+sourced_returns_0() {
+  [[ "$rc" -eq 0 ]] \
+    && pass "sourcing $1 by absolute path returns 0" \
+    || fail "sourcing $1 by absolute path returned $rc: ${out:0:160}"
 }
 
 # ── 1. project-init.sh ────────────────────────────────────────────────────────
@@ -152,8 +168,9 @@ run_executed() {  # <script> [stdin-text] → its output on stdout, status in $R
 # the prompt text.
 PI_WITNESS='Path is required.'
 
-out="$(run_sourced "$ENGINE/project-init.sh" $'\n\n')"; rc=$RC
-if [[ "$rc" -eq 0 && "$out" != *"$PI_WITNESS"* ]]; then
+run_sourced "$ENGINE/project-init.sh" $'\n\n'; out=$OUT rc=$RC
+sourced_returns_0 project-init.sh
+if [[ "$out" != *"$PI_WITNESS"* ]]; then
   pass "sourcing project-init.sh by absolute path returns without entering the wizard"
 else
   fail "sourcing project-init.sh by absolute path ran its body (rc=$rc) — the guard compares \$0 to BASH_SOURCE[0] as strings, so an absolute-path invocation makes them equal and the wizard runs inside the caller"
@@ -162,7 +179,7 @@ fi
 # NOT VACUOUS: the guard must still let an EXECUTED project-init.sh run. Without
 # this, replacing the guard with a bare `return 0` would satisfy the assertion
 # above while breaking every real invocation.
-out="$(run_executed "$ENGINE/project-init.sh" $'\n\n')"; rc=$RC
+run_executed "$ENGINE/project-init.sh" $'\n\n'; out=$OUT rc=$RC
 if [[ "$out" == *"$PI_WITNESS"* ]]; then
   pass "  … while an EXECUTED project-init.sh still runs its wizard"
 else
@@ -175,14 +192,20 @@ fi
 # is the witness: reaching it means the guard let the main body run.
 SP_WITNESS='projects.conf not found'
 
-out="$(run_sourced "$ENGINE/sync-to-projects.sh")"; rc=$RC
-if [[ "$rc" -eq 0 && "$out" != *"$SP_WITNESS"* ]]; then
+run_sourced "$ENGINE/sync-to-projects.sh"; out=$OUT rc=$RC
+sourced_returns_0 sync-to-projects.sh
+if [[ "$out" != *"$SP_WITNESS"* ]]; then
   pass "sourcing sync-to-projects.sh by absolute path returns without running the sync"
 else
   fail "sourcing sync-to-projects.sh by absolute path ran its main body (rc=$rc) — with a real projects.conf beside it that body syncs EVERY registered project"
 fi
+# Six tests source it for these, as project.sh sources repo.sh for its own (§3b).
+out="$(p_timeout 30 bash -c 'source "$0" && declare -F sync_project reconcile_launcher reconcile_sandbox_conf >/dev/null && echo DEFINED' "$ENGINE/sync-to-projects.sh" 2>&1)"
+[[ "$out" == *DEFINED* ]] \
+  && pass "  … and has defined the functions the tests that source it call" \
+  || fail "  … and has defined the functions the tests that source it call — got: ${out:0:120}"
 
-out="$(run_executed "$ENGINE/sync-to-projects.sh")"; rc=$RC
+run_executed "$ENGINE/sync-to-projects.sh"; out=$OUT rc=$RC
 if [[ "$out" == *"$SP_WITNESS"* ]]; then
   pass "  … while an EXECUTED sync-to-projects.sh still runs its main body"
 else
@@ -208,14 +231,15 @@ GEN="$REPO_DIR/tests/falsify/generate.sh"
 GEN_WITNESS='usage: generate.sh'
 
 if [[ -f "$GEN" ]]; then
-  out="$(run_sourced "$GEN")"; rc=$RC
-  if [[ "$rc" -eq 0 && "$out" != *"$GEN_WITNESS"* ]]; then
+  run_sourced "$GEN"; out=$OUT rc=$RC
+  sourced_returns_0 generate.sh
+  if [[ "$out" != *"$GEN_WITNESS"* ]]; then
     pass "sourcing generate.sh by absolute path does not run its main"
   else
     fail "sourcing generate.sh by absolute path RAN its main (rc=$rc) — the equality polarity of the same defect: the two spellings coincide, so the file mistakes a source for an execution"
   fi
 
-  out="$(run_executed "$GEN")"; rc=$RC
+  run_executed "$GEN"; out=$OUT rc=$RC
   if [[ "$out" == *"$GEN_WITNESS"* ]]; then
     pass "  … while an EXECUTED generate.sh still runs its main"
   else
@@ -237,9 +261,10 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$RS_LOG" >
 chmod +x "$RS_BIN/docker"
 RS_HOME="$TMP/rs-home"; mkdir -p "$RS_HOME"
 
-out="$(PATH="$RS_BIN:$PATH" HOME="$RS_HOME" run_sourced "$ENGINE/repo.sh")"; rc=$RC
-if [[ "$rc" -eq 0 && "$out" != *'Usage'* && "$out" != *'usage'* && ! -s "$RS_LOG" ]]; then
-  pass "sourcing repo.sh runs no docker command and returns 0"
+PATH="$RS_BIN:$PATH" HOME="$RS_HOME" run_sourced "$ENGINE/repo.sh"; out=$OUT rc=$RC
+sourced_returns_0 repo.sh
+if [[ "$out" != *'Usage'* && "$out" != *'usage'* && ! -s "$RS_LOG" ]]; then
+  pass "sourcing repo.sh runs no docker command"
 else
   fail "sourcing repo.sh ran its dispatch (rc=$rc, docker log: $(tr '\n' ';' < "$RS_LOG"), output: ${out:0:80})"
 fi
@@ -247,7 +272,7 @@ out="$(PATH="$RS_BIN:$PATH" HOME="$RS_HOME" p_timeout 30 bash -c 'source "$0" &&
 [[ "$out" == *DEFINED* ]] \
   && pass "  … and has defined the functions project.sh reuses" \
   || fail "  … and has defined the functions project.sh reuses — got: ${out:0:120}"
-out="$(PATH="$RS_BIN:$PATH" HOME="$RS_HOME" run_executed "$ENGINE/repo.sh" --help)"; rc=$RC
+PATH="$RS_BIN:$PATH" HOME="$RS_HOME" run_executed "$ENGINE/repo.sh"; out=$OUT rc=$RC
 if [[ "$out" == *Usage* || "$out" == *usage* ]]; then
   pass "an EXECUTED repo.sh still dispatches"
 else

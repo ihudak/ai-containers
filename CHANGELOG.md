@@ -88,9 +88,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   corpus on every pull request and is the reference. On macOS an unset `PHASES`
   is now `4 5 7`, and a note names `PHASES=6 bash ./verify-on-host.sh`. Asked
   for, Phase 6 runs there at up to four workers, where it ran at one, with a
-  300 s clock, and without the 19 targets that run only inside a Linux
-  container, which `tests/falsify/container-only.conf` names: about 12 hours.
-  Linux is unchanged (feature-gaps review GAP-32).
+  300 s clock, and without the targets that run only inside a Linux
+  container, which `tests/falsify/container-only.conf` names: about 12 hours
+  for the targets of 2026-12-05, and more for those made targets since, which
+  no Mac has timed. Linux is unchanged (feature-gaps review GAP-32).
 
 - **`VAULT_PATH` and `SPECS_PATH` on a Windows drive are mounted read-only
   instead of refusing the launch.** From WSL, a vault or specs repository under
@@ -173,6 +174,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   build: with the guard broken, a test that sources it ran the build without
   end, and in one run reached the host's `docker` and wrote
   `~/.ai-containers/image-projects.conf` (bugs review TST-56, fixed below).
+- **`project-init.sh`, `sync-to-projects.sh`, `multiline-env.sh`,
+  `install-tools.sh` and `tests/integration/minimal-conf.sh` are falsify
+  targets** (feature-gaps review GAP-2). Each oracle is the tests that killed
+  a mutant first, after batches of tests pinned what had survived and the
+  bugs found on the way were fixed (above and below: TST-57, PRJ-19 to PRJ-25,
+  TST-63 to TST-66). CI runs the first two in a shard each, `projinit` and
+  `syncsh`, with `--select-oracles --stop-at-kill`, and `verify-on-host.sh`
+  Phase 6 runs them the same way, reading the workflow's
+  `FALSIFY_PROJINIT_TARGET` and `FALSIFY_SYNC_TARGET`; the other three run in
+  the `rest` shards. Of their 604 mutants 576 are killed; the 19 that survive
+  are filed `EQUIVALENT` in `tests/falsify/survivors.txt`, each a status
+  nothing reads or a guard a later line repeats, and nine read loops that the
+  damage makes endless stay unproven.
 
 - **A falsify kill names the test that made it.** `tests/falsify/run.sh`'s
   `NOTE|failline` record now reads `L<line> seq <n> by <test>: <FAIL: line>`,
@@ -283,6 +297,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `tests/test-project-init-wizard.sh` reported a first init that made no
   `custom.txt`, or failed, as its own setup failing, which the tier reads as
   nothing observed; both are failures of `project-init.sh` now (TST-64).
+- **`tests/test-sourced-guards.sh` checks the status of each run.** Its
+  runners set the status inside the command substitution that captured
+  their output, so every check read 0, and a source guard that returned
+  non-zero passed (bugs review TST-65). Three tests that source
+  `sync-to-projects.sh` put their own options back, as three others did:
+  they kept the errexit it turns on, so a command that failed ended them
+  with no `FAIL:` line, and `tests/test-sync-run.sh` and
+  `tests/test-sync-project.sh` now sync a project already set up (TST-66).
 
 - **`repo.sh reset` and `sync` no longer say "OK" for a repo they left
   untouched.** A repo whose volume is labelled for another repo is skipped,

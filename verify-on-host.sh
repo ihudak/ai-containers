@@ -50,8 +50,9 @@
 #      a shellcheck run. Mirrors hermetic-checks.yml's `lint` job — same commands, same gate.
 #   6  the falsify mutation tier: the WHOLE corpus, then the survivor-ledger
 #      ratchet scored against that same fresh run, project.sh,
-#      sandbox-common.sh, repo.sh and build.sh run as CI runs them
-#      (--select-oracles --stop-at-kill).
+#      sandbox-common.sh, repo.sh, build.sh, project-init.sh and
+#      sync-to-projects.sh run as CI runs them (--select-oracles
+#      --stop-at-kill).
 #      Mirrors hermetic-checks.yml's
 #      `falsify` job. Needs no Docker; costs hours. On macOS an unset PHASES
 #      leaves it out, and asked for it skips the targets that run only in a
@@ -799,10 +800,10 @@ fi
 # worker, the targets this phase runs there, the container-only ones skipped
 # (below), about 38; four workers ran a sample of group.sh 3.17 times faster
 # with no verdict changed, so about 12 hours, if that scaling holds for the
-# largest targets, which no Mac has measured under load yet (PLAT-14). repo.sh
-# and build.sh became targets after that measurement (2026-12-07 and
-# 2026-12-08), so they are not in it, and the banner says more than 12 hours
-# rather than understate them.
+# largest targets, which no Mac has measured under load yet (PLAT-14). repo.sh,
+# build.sh and GAP-2's five small targets became targets after that
+# measurement (2026-12-07, 2026-12-08 and 2026-12-10), so they are not in it,
+# and the banner says more than 12 hours rather than understate them.
 if (( fl_mac )); then
   # THE `(jobs=X, timeout=Y)` SUBSTRING IS AN ASSERTED CONTRACT, not prose.
   # tests/test-verify-exit-code.sh greps for it literally, so that an operator
@@ -815,28 +816,33 @@ if (( fl_mac )); then
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — up to 4 workers on macOS."
   sub "  EXPECT MORE THAN 12 HOURS: on a Mac on 2026-12-05 the targets it ran then"
   sub "  took about 38 hours at one worker, and four workers ran a sample 3.17x faster"
-  sub "  (feature-gaps review GAP-32); repo.sh and build.sh, targets since, add what"
-  sub "  no Mac has timed yet (383 and 65 worker-minutes on Linux). It is not hung."
+  sub "  (feature-gaps review GAP-32); repo.sh, build.sh, project-init.sh,"
+  sub "  sync-to-projects.sh and two smaller targets since add what no Mac has"
+  sub "  timed yet (383, 65, 132, 70 and 9 worker-minutes on Linux). It is not hung."
   sub "  FALSIFY_JOBS overrides; raise FALSIFY_TIMEOUT with it, because the clock is"
   sub "  what load eats first."
 else
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — hours, not minutes:"
   sub "  CI's four-worker jobs spent about 380 minutes on it (2026-11-27),"
   sub "  sandbox-common.sh adds about 200 more (2026-11-30), repo.sh about 100"
-  sub "  (2026-12-07) and build.sh about 15 (2026-12-08)."
+  sub "  (2026-12-07), build.sh about 15 (2026-12-08), and project-init.sh and"
+  sub "  sync-to-projects.sh about 30 and 20, estimated from their times here"
+  sub "  (2026-12-10)."
 fi
 # THE TARGETS CI RUNS WITH ORACLE SELECTION, and how they run here. CI's
 # project-K shards run FALSIFY_PROJECT_TARGET (project.sh), its common-K
 # shards FALSIFY_COMMON_TARGET (sandbox-common.sh, GAP-2), its reposh-K
-# shards FALSIFY_REPO_TARGET (repo.sh, GAP-2) and its buildsh shard
-# FALSIFY_BUILD_TARGET (build.sh, GAP-2), with --select-oracles
-# --stop-at-kill: their oracles are four, 29, seven and 17 test files, and
-# without the flags every mutant runs all of them to the end, several times
-# CI's cost. Every other shard runs without either flag. So this phase runs
-# the corpus without those targets (--exclude-target), then each with the
-# flags, each ratcheted on its own as CI's shards are (the user's choice,
-# 2026-11-27, and for sandbox-common.sh 2026-11-30; repo.sh and build.sh
-# joined by the same rule).
+# shards FALSIFY_REPO_TARGET (repo.sh, GAP-2), its buildsh shard
+# FALSIFY_BUILD_TARGET (build.sh, GAP-2), its projinit shard
+# FALSIFY_PROJINIT_TARGET (project-init.sh, GAP-2) and its syncsh shard
+# FALSIFY_SYNC_TARGET (sync-to-projects.sh, GAP-2), with --select-oracles
+# --stop-at-kill: their oracles are four, 29, seven, 17, nine and eight test
+# files, and without the flags every mutant runs all of them to the end,
+# several times CI's cost. Every other shard runs without either flag. So
+# this phase runs the corpus without those targets (--exclude-target), then
+# each with the flags, each ratcheted on its own as CI's shards are (the
+# user's choice, 2026-11-27, and for sandbox-common.sh 2026-11-30; repo.sh,
+# build.sh, project-init.sh and sync-to-projects.sh joined by the same rule).
 #
 # The names are read from the workflow, not written here: this file is shared
 # with mgd-ai-containers, whose falsify rows and workflow may differ, and run.sh
@@ -859,7 +865,7 @@ else
   if ! env -u FALSIFY_SELECT -u FALSIFY_STOP_AT_KILL bash "$TESTS_DIR/falsify/run.sh" --list-targets >/dev/null 2>&1; then
     sub "NOTE: tests/falsify/run.sh could not list the falsify targets, so no target runs with CI's oracle selection: the corpus runs in one pass."
   else
-    for fl_key in FALSIFY_PROJECT_TARGET FALSIFY_COMMON_TARGET FALSIFY_REPO_TARGET FALSIFY_BUILD_TARGET; do
+    for fl_key in FALSIFY_PROJECT_TARGET FALSIFY_COMMON_TARGET FALSIFY_REPO_TARGET FALSIFY_BUILD_TARGET FALSIFY_PROJINIT_TARGET FALSIFY_SYNC_TARGET; do
       # The value of the key in the falsify job only (from its `  falsify:` line
       # to the next job's), quotes and a trailing comment taken off, as YAML
       # reads it.

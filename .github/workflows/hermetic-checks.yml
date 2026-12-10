@@ -239,11 +239,12 @@ jobs:
         # took 405 min on 4 workers, so it is split by mutant, not by target.
         # repo-git-reset-K and rest-K are slices too (bugs review TST-43), and
         # common-K are sandbox-common.sh's and reposh-K repo.sh's (GAP-2;
-        # not repo-K, which would read as repo-git-reset.sh's); buildsh runs
-        # build.sh whole, as version and group run theirs. Each
+        # not repo-K, which would read as repo-git-reset.sh's); buildsh,
+        # projinit and syncsh run build.sh, project-init.sh and
+        # sync-to-projects.sh whole, as version and group run theirs. Each
         # list here and its FALSIFY_*_SLICES below must agree;
         # tests/test-falsify-shards.sh checks that slices 1..N each run once.
-        shard: [repo-git-reset-1, repo-git-reset-2, version, group, project-1, project-2, project-3, project-4, project-5, project-6, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, rest-1, rest-2, deep]
+        shard: [repo-git-reset-1, repo-git-reset-2, version, group, project-1, project-2, project-3, project-4, project-5, project-6, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, rest-1, rest-2, deep]
     env:
       FALSIFY_SPLIT_TARGET: repo-git-reset.sh
       # repo-git-reset.sh, and rest below, run as two slices each (bugs review
@@ -258,7 +259,8 @@ jobs:
       # project.sh (feature-gaps review GAP-28) has shards of its own too, by
       # the same rule: `--target` there, one more `--exclude-target` in `rest`.
       # Its oracle is four test files, and its shards (and sandbox-common.sh's,
-      # repo.sh's and build.sh's, below) alone run with --select-oracles and --stop-at-kill
+      # repo.sh's, build.sh's, project-init.sh's and sync-to-projects.sh's,
+      # below) alone run with --select-oracles and --stop-at-kill
       # (verify-on-host.sh Phase 6 too, for the targets named here): a mutant runs only the files whose
       # traced coverage reaches it, and stops at the first that prints FAIL:.
       # Even so its 1,175 mutants took 1,585 worker-minutes (405 min on 4
@@ -305,6 +307,16 @@ jobs:
       # flag. Its 230 mutants took 65 worker-minutes on 8 local workers
       # (2026-12-08), every one killed, so one job runs it whole.
       FALSIFY_BUILD_TARGET: build.sh
+      # project-init.sh and sync-to-projects.sh (GAP-2) have a shard each by
+      # the same rule, projinit and syncsh, run as build.sh's is: their
+      # oracles are nine test files each. Their 233 and 208 mutants took
+      # 132 and 70 worker-minutes on 8 local workers (2026-12-10), where
+      # build.sh's 65 took 12 to 21 minutes on the runners, so one job runs
+      # each whole. GAP-2's three smaller targets, minimal-conf.sh,
+      # install-tools.sh and multiline-env.sh, about 16 worker-minutes in all,
+      # are in rest.
+      FALSIFY_PROJINIT_TARGET: project-init.sh
+      FALSIFY_SYNC_TARGET: sync-to-projects.sh
       # rest's slices: every target that has no shard of its own, each dealt
       # in two. A slice of a target with fewer distinct identities than N is
       # refused at generation, naming the target
@@ -367,9 +379,11 @@ jobs:
             common-*) select=(--target "$FALSIFY_COMMON_TARGET" --slice "${SHARD#common-}/$FALSIFY_COMMON_SLICES" --select-oracles --stop-at-kill) ;;
             reposh-*) select=(--target "$FALSIFY_REPO_TARGET" --slice "${SHARD#reposh-}/$FALSIFY_REPO_SLICES" --select-oracles --stop-at-kill) ;;
             buildsh) select=(--target "$FALSIFY_BUILD_TARGET" --select-oracles --stop-at-kill) ;;
+            projinit) select=(--target "$FALSIFY_PROJINIT_TARGET" --select-oracles --stop-at-kill) ;;
+            syncsh) select=(--target "$FALSIFY_SYNC_TARGET" --select-oracles --stop-at-kill) ;;
             rest-*) select=(--exclude-target "$FALSIFY_SPLIT_TARGET" --exclude-target "$FALSIFY_VERSION_TARGET" --exclude-target "$FALSIFY_GROUP_TARGET"
                             --exclude-target "$FALSIFY_COMMON_TARGET" --exclude-target "$FALSIFY_PROJECT_TARGET" --exclude-target "$FALSIFY_REPO_TARGET"
-                            --exclude-target "$FALSIFY_BUILD_TARGET"
+                            --exclude-target "$FALSIFY_BUILD_TARGET" --exclude-target "$FALSIFY_PROJINIT_TARGET" --exclude-target "$FALSIFY_SYNC_TARGET"
                             --slice "${SHARD#rest-}/$FALSIFY_REST_SLICES") ;;
             deep) select=(--deep) ;;
             *) echo "unknown falsify shard: $SHARD" >&2; exit 2 ;;

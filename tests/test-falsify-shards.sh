@@ -260,13 +260,31 @@ if (( has_build )); then
 else
   printf 'SKIP: the workflow names no FALSIFY_BUILD_TARGET, so there is no buildsh shard to damage\n'
 fi
+# project-init.sh's and sync-to-projects.sh's shards (GAP-2), the same way:
+# one job each, projinit and syncsh.
+has_projinit=0 has_sync=0
+grep -q '^FALSIFY_PROJINIT_TARGET=.' <(split_env "$WF") && has_projinit=1
+grep -q '^FALSIFY_SYNC_TARGET=.' <(split_env "$WF") && has_sync=1
+if (( has_projinit )); then
+  caught projinitdrop 's/ projinit,//' "a matrix without project-init.sh's shard is caught"
+  caught projinitforgot 's/ --exclude-target "$FALSIFY_PROJINIT_TARGET"//' "a rest shard that does not leave out project-init.sh is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_PROJINIT_TARGET, so there is no projinit shard to damage\n'
+fi
+if (( has_sync )); then
+  caught syncshdrop 's/ syncsh,//' "a matrix without sync-to-projects.sh's shard is caught"
+  caught syncshforgot 's/ --exclude-target "$FALSIFY_SYNC_TARGET"//' "a rest shard that does not leave out sync-to-projects.sh is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_SYNC_TARGET, so there is no syncsh shard to damage\n'
+fi
 
 # ── Phase 6 runs each target with the flags CI runs it with ──────────────────
 # verify-on-host.sh's Phase 6 runs the corpus on a developer host, and runs each
-# target as CI's falsify job does: CI's project.sh, sandbox-common.sh, repo.sh
-# and build.sh shards add --select-oracles --stop-at-kill, every other shard
-# neither (the user's choice, 2026-11-27, and 2026-11-30 for sandbox-common.sh,
-# whose rule repo.sh and build.sh follow).
+# target as CI's falsify job does: CI's project.sh, sandbox-common.sh, repo.sh,
+# build.sh, project-init.sh and sync-to-projects.sh shards add
+# --select-oracles --stop-at-kill, every other shard neither (the user's
+# choice, 2026-11-27, and 2026-11-30 for sandbox-common.sh, whose rule the
+# others follow).
 # Both maps are taken by effect, `<target>|<flags>` per line. CI's: the step of
 # every shard but deep, run against a run.sh that lists, through the real
 # runner, what the arguments it was handed select, with which of the two flags
@@ -405,6 +423,22 @@ p6_caught p6nobuild 's/^\( *for fl_key in .*\) FALSIFY_BUILD_TARGET\([ ;]\)/\1\2
   "a Phase 6 that does not read FALSIFY_BUILD_TARGET is caught"
 else
   printf 'SKIP: the workflow names no FALSIFY_BUILD_TARGET, so neither side of its flags can be damaged\n'
+fi
+if (( has_projinit )); then
+p6_caught cinoprojinit 's/select=(--target "$FALSIFY_PROJINIT_TARGET" --select-oracles --stop-at-kill)/select=(--target "$FALSIFY_PROJINIT_TARGET")/' WF \
+  "a CI projinit arm without the flags Phase 6 gives project-init.sh is caught"
+p6_caught p6noprojinit 's/^\( *for fl_key in .*\) FALSIFY_PROJINIT_TARGET\([ ;]\)/\1\2/' VERIFY \
+  "a Phase 6 that does not read FALSIFY_PROJINIT_TARGET is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_PROJINIT_TARGET, so neither side of its flags can be damaged\n'
+fi
+if (( has_sync )); then
+p6_caught cinosync 's/select=(--target "$FALSIFY_SYNC_TARGET" --select-oracles --stop-at-kill)/select=(--target "$FALSIFY_SYNC_TARGET")/' WF \
+  "a CI syncsh arm without the flags Phase 6 gives sync-to-projects.sh is caught"
+p6_caught p6nosync 's/^\( *for fl_key in .*\) FALSIFY_SYNC_TARGET\([ ;]\)/\1\2/' VERIFY \
+  "a Phase 6 that does not read FALSIFY_SYNC_TARGET is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_SYNC_TARGET, so neither side of its flags can be damaged\n'
 fi
 
 # ── tests/falsify/container-only.conf names active targets (GAP-32) ─────────
