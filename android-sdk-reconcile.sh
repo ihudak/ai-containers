@@ -67,11 +67,15 @@ tools_failed=0
 tools_fail() { log "FAILED: command-line tools — $*"; tools_failed=1; }
 
 # An earlier start killed part-way: its temp folders go (up to ~0.5 GB each),
-# and a latest.old it left between the two renames becomes latest again. Under
-# the lock, so no other start is swapping now.
+# a latest.old it left between the two renames becomes latest again, and one it
+# left after both (latest whole, the old copy not yet removed) goes. Under the
+# lock, so no other start is swapping now. A latest.old that is a link is never
+# restored: rm removes the link, not what it points to.
 rm -rf "$sdk"/.cmdline-tools.* 2>/dev/null
 if [[ ! -e "$latest" && ! -L "$tools/latest.old" && -d "$tools/latest.old" ]]; then
   mv "$tools/latest.old" "$latest" && log "restored the command-line tools an interrupted start had set aside"
+elif [[ -e "$latest" ]]; then
+  rm -rf "$tools/latest.old" 2>/dev/null
 fi
 
 # 1. Command-line tools: missing, or older than the pin.
@@ -136,7 +140,10 @@ for pkg in platform-tools ${extra[@]+"${extra[@]}"}; do
     continue
   fi
   log "installing $pkg…"
-  if "$sdkmanager" --sdk_root="$sdk" --install "$pkg" < <(yes) && [[ -f "$dir/package.xml" ]]; then
+  # yes's own stderr is dropped: where SIGPIPE is ignored (GitHub's runners, some
+  # init systems) it outlives sdkmanager and reports the closed pipe, a line that
+  # says nothing about the install.
+  if "$sdkmanager" --sdk_root="$sdk" --install "$pkg" < <(yes 2>/dev/null) && [[ -f "$dir/package.xml" ]]; then
     log "$pkg installed"
   else
     log "FAILED: $pkg was not installed (sdkmanager --install $pkg)"
@@ -150,7 +157,7 @@ done
 # no-op (measured 2026-12-11), so --licenses is only the fallback, for older
 # tools, and what counts is the licence file.
 if [[ ! -f "$sdk/licenses/android-sdk-license" ]]; then
-  "$sdkmanager" --sdk_root="$sdk" --licenses < <(yes) >/dev/null 2>&1
+  "$sdkmanager" --sdk_root="$sdk" --licenses < <(yes 2>/dev/null) >/dev/null 2>&1
 fi
 if [[ ! -f "$sdk/licenses/android-sdk-license" ]]; then
   log "FAILED: the Android SDK licences were not accepted (no $sdk/licenses/android-sdk-license)"

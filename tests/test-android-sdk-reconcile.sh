@@ -22,6 +22,7 @@ TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 TRAP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TRAP_OWNER" ]] && { pkill -f "android-sdk-reconcile-test-sleeper" 2>/dev/null; rm -rf "$TMP"; }' EXIT
 SCRIPT="$REPO_DIR/android-sdk-reconcile.sh"
+REAL_MV="$(command -v mv)"
 
 PIN_URL='https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip'
 PIN_SHA='c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3'
@@ -65,6 +66,7 @@ if (( lic )); then
 fi
 for p in "${pkgs[@]}"; do
   case " ${STUB_FAIL_PKGS:-} " in *" $p "*) echo "Failed to find package $p" >&2; exit 1 ;; esac
+  case " ${STUB_SILENT_PKGS:-} " in *" $p "*) continue ;; esac   # exits 0, installs nothing
   mkdir -p "$root/${p//;//}"; : > "$root/${p//;//}/package.xml"
   [[ "${STUB_INSTALL_NO_LICENSE:-0}" == 1 ]] || { mkdir -p "$root/licenses"; printf 'x\n' > "$root/licenses/android-sdk-license"; }
 done
@@ -112,11 +114,18 @@ printf 'unzip\n' >> "$CALLS"
 [[ "\${STUB_UNZIP_RC:-0}" == 0 ]] || exit "\$STUB_UNZIP_RC"
 mkdir -p "\$dest" && cp -a "\${STUB_TREE:-$TMP/tree24}/." "\$dest/"
 UNZIP
+  # mv: the real one, unless STUB_MV_FAIL=1 and it is the swap of the new tools
+  # into place (the source is the unpacked .../x/cmdline-tools).
+  printf '#!/usr/bin/env bash\nif [[ "${STUB_MV_FAIL:-0}" == 1 && "$1" == */x/cmdline-tools ]]; then echo "mv: stub refused" >&2; exit 1; fi\nexec %q "$@"\n' "$REAL_MV" > "$d/bin/mv"
   if [[ "${REAL_FLOCK:-0}" != 1 ]]; then
     printf '#!/usr/bin/env bash\ncase " $* " in *" -n "*) [[ "${FLOCK_BUSY:-0}" == 1 ]] && exit 75 ;; *" -w "*) [[ "${FLOCK_HELD:-0}" == 1 ]] && exit 75 ;; esac; exit 0\n' > "$d/bin/flock"
   fi
   chmod +x "$d/bin/"*
-  OUT="$(cd "$d/cwd" && env PATH="$d/bin:$SANDBOX_PATH" HOME="$d" ANDROID_HOME="$H" CALLS="$CALLS" "$@" timeout 60 bash "${SCRIPT_UNDER_TEST:-$TESTED}" 2>&1)"; RC=$?
+  [[ -z "${PRE_HOOK:-}" ]] || eval "$PRE_HOOK"   # the case's own setup, with $d and $H
+  # SIGPIPE ignored, as GitHub's runners start every step: `yes` feeding
+  # sdkmanager then fails its write when sdkmanager exits, instead of dying, and
+  # says so on stderr — after "done." as often as not (CI on #453, measured).
+  OUT="$(cd "$d/cwd" && trap '' PIPE && env PATH="$d/bin:$SANDBOX_PATH" HOME="$d" ANDROID_HOME="$H" CALLS="$CALLS" "$@" timeout 60 bash "${SCRIPT_UNDER_TEST:-$TESTED}" 2>&1)"; RC=$?
   : "${PRE_HOOK:=}"
 }
 downloads() { grep -c '^curl ' "$CALLS"; }
@@ -128,6 +137,7 @@ run_case empty
 [[ "$RC" -eq 0 && "$(downloads)" == 1 ]] && grep -qx "curl $PIN_URL" "$CALLS" \
   && [[ -x "$H/cmdline-tools/latest/bin/sdkmanager" && -f "$H/licenses/android-sdk-license" && -f "$H/platform-tools/package.xml" ]] \
   && [[ "$(tail -1 <<<"$OUT")" == '[android-sdk-reconcile] done.' ]] && no_temp \
+  && ! grep -q 'Broken pipe' <<<"$OUT" \
   && pass "an empty volume: one download from the pinned URL, tools in place, licences, platform-tools, done." \
   || fail "bootstrap (rc=$RC; calls: $(tr '\n' ' ' < "$CALLS"); out: $OUT)"
 # A second start on the same volume: nothing downloaded or installed.
@@ -196,6 +206,7 @@ run_case rev:23.0 "STUB_TREE=$TMP/tree-nosdk"
 # removes the one and puts the other back.
 run_case interrupted
 [[ "$RC" -eq 0 && "$(downloads)" == 0 && ! -e "$H/.cmdline-tools.AbC123" && -x "$H/cmdline-tools/latest/bin/sdkmanager" && ! -e "$H/cmdline-tools/latest.old" ]] \
+  && [[ "$OUT" == *'restored the command-line tools an interrupted start had set aside'* ]] \
   && pass "an interrupted start's temp folder is removed and its latest.old put back as latest, with no download" \
   || fail "interrupted start (rc=$RC; downloads=$(downloads); left: $(ls -a "$H" "$H/cmdline-tools" 2>&1 | tr '\n' ' '); out: $OUT)"
 
@@ -252,6 +263,44 @@ grep -qx "readonly CMDLINE_TOOLS_URL=$PIN_URL" "$SCRIPT" && grep -qx "readonly C
 grep -qF 'curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors' "$SCRIPT" && pass "the download retries, failing on HTTP errors" || fail "curl flags"
 grep -qE '^[[:space:]]*flock -w "\$lock_wait" -E 75 9' "$SCRIPT" && grep -qE '^\} 9>&-' "$SCRIPT" \
   && pass "the rvm reconcile's lock: a bounded wait, fd 9 closed for the body" || fail "lock shape"
+# ── Paths the mutation tier found untested (CI on #453) ──────────────────────
+printf 'a file\n' > "$TMP/afile"
+run_case empty "ANDROID_HOME=$TMP/afile/sdk"
+[[ "$RC" -eq 0 && "$OUT" == *"cannot create $TMP/afile/sdk"* && "$(downloads)" == 0 ]] \
+  && pass "an ANDROID_HOME that cannot be created: a NOTE, nothing installed, rc 0" || fail "uncreatable ANDROID_HOME (rc=$RC; out: $OUT)"
+if [[ "$(id -u)" != 0 ]]; then
+  d="$(mktemp -d "$TMP/lk.XXXXXX")"; mkdir -p "$d/sdk"; : > "$d/sdk/.reconcile.lock"; chmod 000 "$d/sdk/.reconcile.lock"
+  OUT="$(env PATH="$SANDBOX_PATH" HOME="$d" ANDROID_HOME="$d/sdk" timeout 20 bash "$TESTED" 2>&1)"; RC=$?
+  chmod 600 "$d/sdk/.reconcile.lock"
+  [[ "$RC" -eq 0 && "$OUT" == *"cannot open $d/sdk/.reconcile.lock"* && ! -e "$d/sdk/cmdline-tools" ]] \
+    && pass "a lock file that cannot be opened: a NOTE, nothing installed, rc 0" || fail "unopenable lock (rc=$RC; out: $OUT)"
+else
+  pass "a lock file that cannot be opened — not testable as root (open ignores the mode)"
+fi
+# A start killed after the new tools went in but before latest.old was removed:
+# latest is whole and stays; the set-aside copy goes (it is ~0.5 GB).
+PRE_HOOK='mk_tree "$d/old" 23.0 with; mv "$d/old/cmdline-tools" "$H/cmdline-tools/latest.old"' run_case rev:24.0
+[[ "$RC" -eq 0 && "$(downloads)" == 0 && "$(rev_now)" == 24.0 && -e "$H/cmdline-tools/latest/old-marker" ]] \
+  && [[ ! -e "$H/cmdline-tools/latest/latest.old" ]] && no_temp && [[ "$OUT" != *FAILED* ]] \
+  && pass "latest beside a leftover latest.old: latest kept as it is, latest.old removed" \
+  || fail "latest and latest.old (rc=$RC; rev=$(rev_now); ls: $(ls -A "$H/cmdline-tools" "$H/cmdline-tools/latest" 2>&1 | tr '\n' ' '); out: $OUT)"
+# A latest.old that is a link is never moved into place, followed, or emptied.
+PRE_HOOK='mkdir -p "$H/cmdline-tools" "$d/elsewhere/bin"; : > "$d/elsewhere/keep"; ln -s "$d/elsewhere" "$H/cmdline-tools/latest.old"' run_case empty
+[[ "$RC" -eq 0 && ! -L "$H/cmdline-tools/latest" && "$(rev_now)" == 24.0 && "$(downloads)" == 1 && -e "$(dirname "$H")/elsewhere/keep" ]] \
+  && pass "a latest.old that is a link is not restored: the tools are downloaded; the link's target is untouched" \
+  || fail "latest.old a link (rc=$RC; latest: $(ls -ld "$H/cmdline-tools/latest" 2>&1); out: $OUT)"
+# The swap into place fails: the tools set aside come back as latest.
+run_case rev:23.0 STUB_MV_FAIL=1
+[[ "$RC" -eq 0 && "$(rev_now)" == 23.0 && -e "$H/cmdline-tools/latest/old-marker" ]] && no_temp \
+  && [[ "$OUT" == *"FAILED: command-line tools — could not move them into $H/cmdline-tools/latest"* ]] \
+  && pass "when the new tools cannot be moved into place, the old ones are restored and it says FAILED" \
+  || fail "failed swap (rc=$RC; rev=$(rev_now); ls: $(ls -A "$H/cmdline-tools" 2>&1 | tr '\n' ' '); out: $OUT)"
+# sdkmanager exits 0 but installs nothing: FAILED, not installed.
+run_case empty 'STUB_SILENT_PKGS=ndk;1' 'AI_ANDROID_SDK_PACKAGES=ndk;1'
+[[ "$RC" -eq 0 && "$OUT" == *'FAILED: ndk;1 was not installed'* && "$OUT" != *'] ndk;1 installed'* ]] \
+  && pass "a package sdkmanager reports installed but did not install is FAILED" \
+  || fail "silent sdkmanager (rc=$RC; out: $OUT)"
+
 [[ -s "$TMP/nonet.log" ]] && fail "a case reached the network: $(cat "$TMP/nonet.log")" || pass "no case reached the network"
 
 printf '\n%d failure(s)\n' "$fails"

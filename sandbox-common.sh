@@ -105,8 +105,8 @@ env_key_portable() {
 # path to mount (EXTRA_MOUNTS, the *_PATH pointers), the agent's identity
 # (SANDBOX_UID=0 is a root shell), the file container.env is read from, a
 # group's bootstrap (from:host copies your $HOME's), the tokens (the committer's
-# identity for the agent), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh
-# mounted). And REPOS (on Linux a registered repo is a live bind of a host
+# identity for the agent), GIT_USER_INITIALS (yours, in every branch the workflow
+# plugins create), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
 # checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_CONF (a
 # per-invocation override: it is read before these files load).
 env_key_machine_only() {
@@ -115,6 +115,7 @@ env_key_machine_only() {
     SANDBOX_UID|SANDBOX_GID|SANDBOX_USER|SANDBOX_GROUP|SANDBOX_ENV_FILE|SANDBOX_ENV_PASSTHROUGH|\
     AI_CONTAINER_GROUP_INIT|\
     COPILOT_GITHUB_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|GITHUB_TOKEN|REPO_SEED_IMAGE|\
+    GIT_USER_INITIALS|\
     REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_CONF) return 0 ;;
   esac
   return 1
@@ -175,8 +176,11 @@ env_portable_workdir() {
 # to the project, so it may carry other keys (a token, a seed image). Not the
 # families whose tools load code or credentials by path, though: no launcher
 # setting needs them, and they are where the next planted plugin would come from.
+# GIT_USER_INITIALS is the one name kept: git reads no such variable, it is the
+# workflow plugins' branch prefix (env_key_machine_only).
 env_key_tool_config() {
   case "$1" in
+    GIT_USER_INITIALS) return 1 ;;
     DOCKER_*|BUILDX_*|BUILDKIT_*|GIT_*|SSH_*) return 0 ;;
   esac
   return 1
