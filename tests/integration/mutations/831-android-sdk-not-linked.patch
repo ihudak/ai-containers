@@ -1,0 +1,20 @@
+# case: 830-android-sdk-bootstraps
+# what: restricted mode no longer links the SDK's tools onto /usr/local/bin
+#       (link_android_sdk dropped from its branch), so sdkmanager and adb exist
+#       in the volume but a non-login shell — docker exec … bash -c — cannot
+#       find them (spec D3).
+#
+#       Expected: assertion 3 FAILs (sdkmanager and adb not found), and the
+#       sdkmanager half of assertion 5; the rest PASS.
+diff --git a/entrypoint.sh b/entrypoint.sh
+index 72fc155..fc4c517 100755
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -544,7 +544,6 @@ case "$mode" in
+     link_default_ruby
+     chown_android_sdk_root
+     run_android_sdk_reconcile
+-    link_android_sdk
+     run_agent_tools_reconcile
+     link_agent_tools
+     run_agent_skill_install

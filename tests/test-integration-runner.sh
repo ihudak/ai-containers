@@ -530,6 +530,16 @@ case "$out" in
   *redis=ON*mysql=ON*mongo=ON*php=ON*php-extensions=http*) pass "variant services turns on the in-container servers that need no toolchain (redis, mysql, mongo), and Ubuntu's PHP, with pecl_http, to talk to them" ;;
   *) fail "variant services overrides — got: $out" ;;
 esac
+out="$(bash "$TMP/callfn.sh" variant_overrides android)"
+case "$out" in
+  *openjdk=17.0.21.1+2*android-sdk=ON*expo=ON*) pass "variant android carries a JDK 17 (IT_JDK17_VERSION), android-sdk and expo" ;;
+  *) fail "variant android overrides — got: $out" ;;
+esac
+out="$(IT_JDK17_VERSION=17.0.99 bash "$TMP/callfn.sh" variant_overrides android)"
+case "$out" in
+  *openjdk=17.0.99*) pass "IT_JDK17_VERSION overrides the android variant's JDK" ;;
+  *) fail "IT_JDK17_VERSION override — got: $out" ;;
+esac
 out="$(bash "$TMP/callfn.sh" variant_overrides mariadb)"
 case "$out" in
   *mariadb=11.4*db-clients=mysql*php=8.4*php-extensions=http,xdebug*) pass "variant mariadb pins a series from MariaDB's repository, beside db-clients=mysql (mysql= cannot share its image), and a PHP series from packages.sury.org with two extras" ;;
