@@ -194,8 +194,8 @@ at() { grep -nF -- "$1" <<<"$layer" | head -1 | cut -d: -f1; }       # first lin
 last_at() { grep -nF -- "$1" <<<"$layer" | tail -1 | cut -d: -f1; }  # last line holding $1
 [[ -n "$layer" ]] && pass "E the Dockerfile declares ARG PHP_SERIES= (empty default = skip)" || fail "E ARG PHP_SERIES="
 grep -qx 'ARG PHP_EXTENSIONS=' <<<"$layer" && pass "E ARG PHP_EXTENSIONS=" || fail "E ARG PHP_EXTENSIONS="
-grep -qx 'ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743' <<<"$layer" \
-  && pass "E Surý's signing key is pinned by its fingerprint (verified 2026-12-10)" || fail "E ARG SURY_PHP_KEY_FPR"
+grep -qx 'ARG SURY_PHP_FINGERPRINT=15058500A0235D97F5D10063B188E2B695BD4743' <<<"$layer" \
+  && pass "E Surý's signing key is pinned by its fingerprint (verified 2026-12-10)" || fail "E ARG SURY_PHP_FINGERPRINT"
 grep -qF 'if [ -n "$PHP_SERIES" ]' <<<"$layer" && pass "E the layer is skipped when the arg is empty" || fail "E skip guard"
 # Ubuntu's path: the series is Ubuntu's own php-cli's, and nothing third-party.
 grep -qF 'apt-cache depends php-cli' <<<"$layer" \
@@ -214,7 +214,7 @@ grep -qF 'php=${PHP_SERIES} in sandbox.conf: packages.sury.org publishes no PHP 
   && grep -qF 'madison="$(apt-cache madison "php${PHP_SERIES}-cli")"' <<<"$layer" \
   && grep -qF 'if ! grep -qF packages.sury.org <<<"$madison"; then' <<<"$layer" \
   && pass "E a series Surý does not publish fails the build, naming it" || fail "E series check"
-key_at="$(at 'https://packages.sury.org/php/apt.gpg')"; fpr_at="$(at '!= "$SURY_PHP_KEY_FPR"')"; kr_at="$(at '/usr/share/keyrings/')"
+key_at="$(at 'https://packages.sury.org/php/apt.gpg')"; fpr_at="$(at '!= "$SURY_PHP_FINGERPRINT"')"; kr_at="$(at '/usr/share/keyrings/')"
 [[ -n "$key_at" && -n "$fpr_at" && -n "$kr_at" && "$key_at" -lt "$fpr_at" && "$fpr_at" -lt "$kr_at" ]] \
   && pass "E the key's fingerprint is compared with the pinned one before it becomes a keyring" || fail "E key check order"
 grep -qF "\$1==\"pub\"{p=1;next} p&&\$1==\"fpr\"{print \$10;p=0}" <<<"$layer" \

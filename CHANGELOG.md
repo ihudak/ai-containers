@@ -22,6 +22,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   GB (8 GB was OOM-killed), so a launch under 16 GB says so. x86-64 hosts only;
   elsewhere the build and the launch warn and go on without it. See
   `docs/components/android-sdk.md` and `docs/components/expo.md`.
+- **ffmpeg and tesseract: `ffmpeg=`, `tesseract=` and `tesseract-languages=`.**
+  Ubuntu 24.04's ffmpeg 6.1 (`ffmpeg`, `ffprobe`) and tesseract 5.3 (English
+  and orientation detection), baked into the image when on, for code that
+  shells out to them (pydub, pytesseract). `tesseract-languages=deu,lat`
+  adds language packs by tesseract's codes, each checked by name at build time.
+  A project that never sets the keys builds exactly as before. ffmpeg costs
+  about 410 MB of image, tesseract about 30 MB. See
+  `docs/components/media-tools.md`.
 
 - **PHP and Composer: `php=ON | <series> | OFF` and `php-extensions=`.** `ON`
   bakes Ubuntu 24.04's PHP 8.3; a series (`php=8.4`) comes from
@@ -233,6 +241,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and 2.43, Ubuntu's own, refuse such a checkout. Git never writes one empty.
 
 ### Fixed
+
+- **No more "SecretsUsedInArgOrEnv" warning on pinned-PHP builds.** The
+  Dockerfile's `SURY_PHP_KEY_FPR` is now `SURY_PHP_FINGERPRINT`: BuildKit took
+  `KEY` in the name for a secret, though the value is a public fingerprint.
 
 - **`project-init.sh` expands `~user/…` on macOS.** It looked the user up with
   `getent`, which macOS does not have, so a path typed as `~name/…` was written

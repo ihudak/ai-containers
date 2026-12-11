@@ -1,0 +1,18 @@
+# case: 840-media-tools-run
+# what: the tesseract layer checks each tesseract-languages code but never adds
+#       its pack to the install, so tesseract has English only — an app that
+#       asks for German or Latin falls back or fails.
+#
+#       Expected: assertion 2 FAILs (deu, lat and chi_sim missing); the rest PASS.
+diff --git a/Dockerfile b/Dockerfile
+index dce98c2..7b4ffd8 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -608,7 +608,6 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
+           echo "ERROR: tesseract-languages=${code}: no ${pkg} package in Ubuntu's archive (sandbox.conf)." >&2; \
+           exit 1; \
+         fi; \
+-        pkgs+=("$pkg"); \
+       done && \
+       apt-get install -y --no-install-recommends "${pkgs[@]}" && \
+       rm -rf /var/lib/apt/lists/* && \

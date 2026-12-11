@@ -258,7 +258,7 @@ variant_overrides() {  # $1=variant → space-separated key=value; rc 1 if unkno
     default) printf '' ;;
     agents)  printf 'copilot=ON claude-code=ON codex=ON gemini=ON kiro=ON graphify=ON vale=ON mkdocs=ON node=22,20 yarn=ON pnpm=ON bun=ON qmd=ON npm=%s' "$IT_NPM_VERSION" ;;
     native)  printf 'db-clients=pg,mysql,mongo imagemagick=ON wkhtmltopdf=ON playwright=ON postgres=ON ruby=%s' "$IT_RUBY_VERSIONS" ;;
-    services) printf 'redis=ON mysql=ON mongo=ON php=ON php-extensions=http' ;;
+    services) printf 'redis=ON mysql=ON mongo=ON php=ON php-extensions=http ffmpeg=ON tesseract=ON tesseract-languages=deu,lat,chi_sim' ;;
     mariadb) printf 'mariadb=11.4 db-clients=mysql php=8.4 php-extensions=http,xdebug' ;;
     android) printf 'openjdk=%s android-sdk=ON expo=ON' "$IT_JDK17_VERSION" ;;
     *)       return 1 ;;

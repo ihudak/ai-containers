@@ -10,7 +10,7 @@ diff --git a/Dockerfile b/Dockerfile
 index 98f1960..e0aefcd 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -899,7 +899,7 @@ ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
+@@ -899,7 +899,7 @@ ARG SURY_PHP_FINGERPRINT=15058500A0235D97F5D10063B188E2B695BD4743
  RUN if [ -n "$PHP_SERIES" ]; then \
        if [ "$PHP_SERIES" = ubuntu ]; then asked=php=ON; else asked="php=${PHP_SERIES}"; fi && \
        apt-get update && \

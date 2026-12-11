@@ -580,6 +580,41 @@ RUN if [ "$INSTALL_IMAGEMAGICK" = "1" ]; then \
       rm -rf /var/lib/apt/lists/*; \
     fi
 
+# ── Optional: ffmpeg ────────────────────────────────────────────────────────────
+# ffmpeg=ON: Ubuntu's ffmpeg and ffprobe, for code that converts audio or video
+# (pydub, moviepy, fluent-ffmpeg). After the cleanup purge, like ImageMagick.
+ARG INSTALL_FFMPEG=0
+RUN if [ "$INSTALL_FFMPEG" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends ffmpeg && \
+      rm -rf /var/lib/apt/lists/* && \
+      ffmpeg -version >/dev/null && ffprobe -version >/dev/null; \
+    fi
+
+# ── Optional: tesseract OCR ─────────────────────────────────────────────────────
+# tesseract=ON: Ubuntu's tesseract-ocr (English and orientation detection), plus
+# a pack per tesseract-languages entry. A tesseract code's `_` is a `-` in the
+# Debian package (no `_` in package names): chi_sim is tesseract-ocr-chi-sim.
+# build.sh validates the codes; whether Ubuntu has a real package (not just a
+# virtual name, which apt-cache show answers with nothing) is checked here, by
+# name, before the install, so a wrong code fails saying which.
+ARG INSTALL_TESSERACT=0
+ARG TESSERACT_LANGUAGES=
+RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
+      apt-get update && \
+      pkgs=(tesseract-ocr) && \
+      for code in $TESSERACT_LANGUAGES; do \
+        pkg="tesseract-ocr-${code//_/-}"; \
+        if ! info="$(apt-cache show "$pkg" 2>/dev/null)" || [ -z "$info" ]; then \
+          echo "ERROR: tesseract-languages=${code}: no ${pkg} package in Ubuntu's archive (sandbox.conf)." >&2; \
+          exit 1; \
+        fi; \
+        pkgs+=("$pkg"); \
+      done && \
+      apt-get install -y --no-install-recommends "${pkgs[@]}" && \
+      rm -rf /var/lib/apt/lists/* && \
+      tesseract --list-langs >/dev/null; \
+    fi
+
 # ── Optional: wkhtmltopdf runtime libs + standalone binary ───────────────────────
 # Installs the Qt/X11/font libraries the wkhtmltopdf binary links against (so a
 # gem-vendored binary can run) AND the official standalone binary (so non-Ruby
@@ -895,7 +930,7 @@ RUN if [ -n "$MONGO_SERIES" ]; then \
 # extension a package.
 ARG PHP_SERIES=
 ARG PHP_EXTENSIONS=
-ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
+ARG SURY_PHP_FINGERPRINT=15058500A0235D97F5D10063B188E2B695BD4743
 RUN if [ -n "$PHP_SERIES" ]; then \
       if [ "$PHP_SERIES" = ubuntu ]; then asked=php=ON; else asked="php=${PHP_SERIES}"; fi && \
       apt-get update && \
@@ -918,8 +953,8 @@ RUN if [ -n "$PHP_SERIES" ]; then \
         GNUPGHOME="$(mktemp -d)" && export GNUPGHOME && \
         curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$GNUPGHOME/apt.gpg" https://packages.sury.org/php/apt.gpg && \
         fprs="$( { gpg --batch --show-keys --with-colons "$GNUPGHOME/apt.gpg" || true; } | awk -F: '$1=="pub"{p=1;next} p&&$1=="fpr"{print $10;p=0}')" && \
-        if [ "$fprs" != "$SURY_PHP_KEY_FPR" ]; then \
-          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: https://packages.sury.org/php/apt.gpg is not the pinned key ${SURY_PHP_KEY_FPR} (it holds: ${fprs:-no key}). If Surý has rotated it, update SURY_PHP_KEY_FPR in the Dockerfile from deb.sury.org." >&2; \
+        if [ "$fprs" != "$SURY_PHP_FINGERPRINT" ]; then \
+          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: https://packages.sury.org/php/apt.gpg is not the pinned key ${SURY_PHP_FINGERPRINT} (it holds: ${fprs:-no key}). If Surý has rotated it, update SURY_PHP_FINGERPRINT in the Dockerfile from deb.sury.org." >&2; \
           exit 1; \
         fi && \
         install -m 0644 "$GNUPGHOME/apt.gpg" /usr/share/keyrings/ai-containers-sury-php.gpg && \

@@ -55,15 +55,16 @@ validate_server_on_off() {
   exit 1
 }
 
-# php_extension_names — the php-extensions list, one entry per line: each comma
-# entry trimmed of surrounding blanks, empty entries (a trailing comma) dropped,
-# OFF meaning none. Inner blanks are kept, so a missing comma ("http xdebug")
-# reaches validate_config as one bad name instead of being glued into another.
-# Split with read, never an unquoted expansion: that would glob-expand the
-# user's text, turning `doc*` into a file name that passes the check.
-php_extension_names() {
+# comma_list_names <key> — a comma-separated sandbox.conf list, one entry per
+# line: each entry trimmed of surrounding blanks, empty entries (a trailing
+# comma) dropped, OFF meaning none. Inner blanks are kept, so a missing comma
+# ("http xdebug") reaches validate_config as one bad name instead of being glued
+# into another. Split with read, never an unquoted expansion: that would
+# glob-expand the user's text, turning `doc*` into a file name that passes the
+# check.
+comma_list_names() {
   local raw e parts=()
-  raw="$(version_list php-extensions)"
+  raw="$(version_list "$1")"
   IFS=, read -r -a parts <<<"$raw"
   for e in ${parts[@]+"${parts[@]}"}; do
     e="${e#"${e%%[![:space:]]*}"}"
@@ -72,6 +73,13 @@ php_extension_names() {
   done
   return 0
 }
+
+# php_extension_names — the php-extensions list, one entry per line.
+php_extension_names() { comma_list_names php-extensions; }
+
+# tesseract_language_names — tesseract-languages, one code per line (see
+# comma_list_names).
+tesseract_language_names() { comma_list_names tesseract-languages; }
 
 validate_config() {
   if is_enabled copilot && ! is_enabled github-cli; then
@@ -245,6 +253,28 @@ validate_config() {
       exit 1
     fi
   done < <(android_sdk_package_names)
+  # ffmpeg and tesseract: ON or OFF. tesseract-languages are tesseract's own codes
+  # (deu, chi_sim, script-latn), each installed as tesseract-ocr-<code>; whether
+  # Ubuntu has the pack is the layer's check, by name.
+  local media_key media_val tess_code tess_re='^[a-z][a-z0-9_-]*$'
+  for media_key in ffmpeg tesseract; do
+    media_val=$(get_versions "$media_key")
+    if [[ -n "$media_val" && "$media_val" != "ON" && "$media_val" != "OFF" ]]; then
+      printf 'ERROR: %s takes ON or OFF (got: "%s").\n' "$media_key" "$media_val" >&2
+      exit 1
+    fi
+  done
+  if [[ -n "$(tesseract_language_names)" ]] && ! is_enabled tesseract; then
+    printf 'ERROR: tesseract-languages is set but tesseract is off.\n' >&2
+    printf '       Turn tesseract on or leave tesseract-languages empty.\n' >&2
+    exit 1
+  fi
+  while IFS= read -r tess_code; do
+    if [[ ! "$tess_code" =~ $tess_re ]]; then
+      printf 'ERROR: tesseract-languages entry "%s" is not a tesseract language code (lowercase, e.g. deu or chi_sim).\n' "$tess_code" >&2
+      exit 1
+    fi
+  done < <(tesseract_language_names)
   # One server on localhost:3306 and /var/run/mysqld/mysqld.sock, and their
   # packages conflict: the image can hold MySQL or MariaDB, not both.
   if is_active mysql && is_active mariadb; then
@@ -535,6 +565,14 @@ build_args_from_config() {
   php_exts="${php_exts% }"
   if [[ -n "$php_exts" ]] && is_active php; then
     _args+=(--build-arg "PHP_EXTENSIONS=${php_exts}")
+  fi
+  # ffmpeg and tesseract: emitted only when on, never =0 — as an entry in
+  # bool_mappings they would add an arg to every project, moving its digest.
+  if is_enabled ffmpeg; then _args+=(--build-arg "INSTALL_FFMPEG=1"); fi
+  if is_enabled tesseract; then
+    _args+=(--build-arg "INSTALL_TESSERACT=1")
+    local tess_langs; tess_langs="$(tesseract_language_names | tr '\n' ' ')"; tess_langs="${tess_langs% }"
+    [[ -z "$tess_langs" ]] || _args+=(--build-arg "TESSERACT_LANGUAGES=${tess_langs}")
   fi
 
   local jvm_keys=(openjdk graalvm-ce graalvm-oracle kotlin scala maven gradle)

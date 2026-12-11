@@ -1,0 +1,19 @@
+# case: 840-media-tools-run
+# what: the tesseract layer is skipped whatever INSTALL_TESSERACT says, so
+#       tesseract=ON builds an image with no tesseract at all.
+#
+#       Expected: assertions 2 (no languages listed) and 3 (no OCR) FAIL;
+#       assertion 1 (ffmpeg) PASSes.
+diff --git a/Dockerfile b/Dockerfile
+index dce98c2..4046ea2 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -599,7 +599,7 @@ RUN if [ "$INSTALL_FFMPEG" = "1" ]; then \
+ # name, before the install, so a wrong code fails saying which.
+ ARG INSTALL_TESSERACT=0
+ ARG TESSERACT_LANGUAGES=
+-RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
++RUN if false && [ "$INSTALL_TESSERACT" = "1" ]; then \
+       apt-get update && \
+       pkgs=(tesseract-ocr) && \
+       for code in $TESSERACT_LANGUAGES; do \
