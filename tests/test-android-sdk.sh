@@ -186,8 +186,8 @@ mem_case() {  # $1 = CONTAINER_MEMORY ('' = unset), $2 = note|none
   else argv="$(sb_run "$ON" '' AI_CONTAINERS_ARCH=x86_64)"; fi
   reached "$argv" "C memory ${1:-default}" || return 0
   if [[ "$2" == note ]]; then
-    grep -qF 'NOTE: android-sdk=ON with a memory limit under 6 GB' "${argv%/argv}/out" \
-      && pass "C memory ${1:-default}: the launch notes an Android build needs 6-8 GB" || fail "C memory ${1:-default}: no NOTE"
+    grep -qF 'NOTE: android-sdk=ON with a memory limit under 16 GB' "${argv%/argv}/out" \
+      && pass "C memory ${1:-default}: the launch notes a React Native build was OOM-killed at 8 GB and built at 16 GB" || fail "C memory ${1:-default}: no NOTE"
   else
     ! grep -qF 'NOTE: android-sdk=ON with a memory limit' "${argv%/argv}/out" \
       && pass "C memory ${1:-default}: no note" || fail "C memory ${1:-default}: an unexpected NOTE"
@@ -195,7 +195,9 @@ mem_case() {  # $1 = CONTAINER_MEMORY ('' = unset), $2 = note|none
 }
 mem_case '' note
 mem_case 4g note
-mem_case 8g none
+mem_case 8g note
+mem_case 12g note
+mem_case 16g none
 mem_case -1 none
 argv="$(sb_run "$ON" '' AI_CONTAINERS_ARCH=x86_64 CONTAINER_MEMORY=lots)"
 [[ -s "$argv" ]] && pass "C an unparseable CONTAINER_MEMORY does not stop the launch over the SDK note" \

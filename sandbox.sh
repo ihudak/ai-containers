@@ -9434,13 +9434,15 @@ run_container() {
   local mem_limit mem_reservation mem_swap
   validate_memory_limits
 
-  # A Gradle build of an Android app (Gradle, the Kotlin daemon, the NDK) is
-  # killed short of 6 GB, by an OOM kill that names nothing useful (spec D13).
+  # A Gradle build of an Android app — Gradle, the Kotlin daemon and, for React
+  # Native, a clang++ per CPU — dies by an OOM kill that names nothing useful
+  # (spec D13). Measured 2026-12-11 on an Expo SDK 54 app, 4 CPUs: killed at
+  # 8 GB after 48 minutes, built at 16 GB in 34.
   if (( ${#android_env[@]} )); then
     local sdk_mem
-    if sdk_mem="$(mem_to_bytes "$mem_limit")" && [[ "$sdk_mem" != -1 ]] && (( sdk_mem < 6 * 1024 * 1024 * 1024 )); then
-      printf 'NOTE: android-sdk=ON with a memory limit under 6 GB (%s): a Gradle build of an Android app needs\n' "$mem_limit" >&2
-      printf '      6-8 GB and is killed short of it. Set CONTAINER_MEMORY=8g (docs/components/android-sdk.md).\n' >&2
+    if sdk_mem="$(mem_to_bytes "$mem_limit")" && [[ "$sdk_mem" != -1 ]] && (( sdk_mem < 16 * 1024 * 1024 * 1024 )); then
+      printf 'NOTE: android-sdk=ON with a memory limit under 16 GB (%s): a React Native build with native code was\n' "$mem_limit" >&2
+      printf '      OOM-killed at 8 GB and built at 16 GB (4 CPUs). Set CONTAINER_MEMORY=16g (docs/components/android-sdk.md).\n' >&2
     fi
   fi
 

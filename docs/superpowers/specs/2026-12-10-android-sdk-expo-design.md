@@ -93,6 +93,13 @@ upgraded.
 | D14 | New keys only, no schema bump. | AGENTS.md "Schema changes to sandbox.conf". |
 | D15 | **x86-64 only, and ARM warns instead of failing.** Google ships the Linux SDK's native tools (`platform-tools`/`adb`, build-tools, CMake, NDK 27, AGP's `aapt2`, React Native's `hermesc`) for x86-64 only, so on any arm64 image (Apple silicon, ARM Linux, Windows on ARM) a build cannot work. There, `android-sdk=ON` (and `android-sdk-packages`) neither fails the build nor the start: `build.sh` prints a `WARNING:` naming the architecture, and each launch prints one `WARNING:` line and neither mounts the volume nor runs the reconcile. Everything else in the container works. The `sandbox.conf` block says "x86-64 hosts only" and what ARM gets; `docs/components/android-sdk.md` has a Platforms section saying the same and pointing ARM users at building on the host. *(The user asked for this to be documented properly and doubted that failing was right; warn-and-skip is my call.)* | A team shares one `sandbox.conf`; refusing would force per-machine configs on a mixed team, while a warning lets the same file serve everyone. |
 
+**Correction to D13 (2026-12-11, measured):** "at least 6–8 GB" is too little
+for a React Native app with native code. A cold `./gradlew assembleDebug` of an
+Expo SDK 54 app (React Native 0.81, new architecture) on 4 CPUs was OOM-killed
+in the container's memory cgroup at 8 GB after 48 minutes (clang++ triggered
+it, the Gradle daemon died), and built at 16 GB in 34 minutes. The launch NOTE
+now fires under 16 GB and the docs recommend 16 GB.
+
 ## To measure while building (results go in the docs)
 
 - **What AGP installs on its own.** With only D7's packages present and
