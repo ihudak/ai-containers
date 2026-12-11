@@ -1,0 +1,18 @@
+# case: 840-media-tools-run
+# what: the ffmpeg layer is skipped whatever INSTALL_FFMPEG says, so ffmpeg=ON
+#       builds an image with no ffmpeg or ffprobe.
+#
+#       Expected: assertion 1 FAILs; the rest PASS.
+diff --git a/Dockerfile b/Dockerfile
+index 83fbf8e..f3ad0c8 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -584,7 +584,7 @@ RUN if [ "$INSTALL_IMAGEMAGICK" = "1" ]; then \
+ # ffmpeg=ON: Ubuntu's ffmpeg and ffprobe, for code that converts audio or video
+ # (pydub, moviepy, fluent-ffmpeg). After the cleanup purge, like ImageMagick.
+ ARG INSTALL_FFMPEG=0
+-RUN if [ "$INSTALL_FFMPEG" = "1" ]; then \
++RUN if false && [ "$INSTALL_FFMPEG" = "1" ]; then \
+       apt-get update && apt-get install -y --no-install-recommends ffmpeg && \
+       rm -rf /var/lib/apt/lists/* && \
+       ffmpeg -version >/dev/null && ffprobe -version >/dev/null; \
