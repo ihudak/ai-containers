@@ -504,6 +504,32 @@ versions_to_space() {
   printf '%s' "$1" | tr ',' ' '
 }
 
+# android_sdk_package_names — android-sdk-packages, one entry per line: each
+# comma entry trimmed of surrounding blanks, empty entries dropped, OFF meaning
+# none. Split with read, never an unquoted expansion, which would glob-expand
+# the user's text (`ndk*` becoming a file name that passes the check).
+android_sdk_package_names() {
+  local raw e parts=()
+  raw="$(version_list android-sdk-packages)"
+  IFS=, read -r -a parts <<<"$raw"
+  for e in ${parts[@]+"${parts[@]}"}; do
+    e="${e#"${e%%[![:space:]]*}"}"
+    e="${e%"${e##*[![:space:]]}"}"
+    [[ -n "$e" ]] && printf '%s\n' "$e"
+  done
+  return 0
+}
+
+# host_supports_android_sdk — 0 when this host can run the Android SDK's Linux
+# tools, which Google ships for x86-64 only (adb, build-tools, the NDK, CMake,
+# aapt2): spec D15. AI_CONTAINERS_ARCH stands in for `uname -m` in tests.
+host_supports_android_sdk() {
+  case "${AI_CONTAINERS_ARCH:-$(uname -m)}" in
+    x86_64|amd64) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Returns 0 if the db-clients list (comma-separated in sandbox.conf) contains
 # the given client name (pg | mysql | mongo).
 db_clients_has() {

@@ -144,6 +144,14 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 |---|---|---|
 | `playwright` | ON / version / OFF | [Playwright browser OS dependencies](playwright.md) — baked at build time; **raises `/dev/shm`** |
 
+### Mobile
+
+| Key | Values | What it does |
+|---|---|---|
+| `android-sdk` | ON / OFF | An Android SDK in the group's volume at `~/Android/Sdk`, installed at first start, so `./gradlew assembleDebug` builds an APK; needs a JDK; x86-64 hosts only |
+| `android-sdk-packages` | list | Extra `sdkmanager` packages (`ndk;27.1.12297006`, …) installed at start if missing; needs `android-sdk` |
+| `expo` | ON / OFF | Allowlists what the Expo CLI reaches without a login; installs nothing |
+
 ### Media and documents
 
 | Key | Values | What it does |
