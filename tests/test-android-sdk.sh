@@ -124,6 +124,90 @@ sc 'rvm_volume_ensure g5 "$HOME/g5" img'
 [[ "$SC_RC" -ne 0 && "$SC_OUT" == *'is an Android SDK volume of group "g5"'* ]] \
   && pass "V rvm_volume_ensure refuses an Android-SDK-labelled volume" || fail "V rvm refuses android (rc=$SC_RC, out=$SC_OUT)"
 
+# ── Part C: sandbox.sh mounts the volume and sets ANDROID_HOME ─────────────────
+sb_run() {  # $1 = sandbox.conf body, $2 = container.env body ('' = none), $3… = VAR=value for the launch → argv file path
+  local d conf="$1" cenv="${2:-}"; shift 2 || shift $#
+  d="$(mktemp -d "$TMP_ROOT/sb.XXXXXX")" || { printf 'SCAFFOLD-FAILED: mktemp\n' >&2; return 1; }
+  mkdir -p "$d/home" "$d/bin" "$d/app" "$d/launch"
+  printf '# schema-version: 4\n%s\n' "$conf" > "$d/sandbox.conf"
+  [[ -n "$cenv" ]] && printf '%s\n' "$cenv" > "$d/container.env"
+  cat > "$d/bin/docker" <<DOCKER
+#!/usr/bin/env bash
+[[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$d/volumes" "\$@"
+if [[ "\$1" == "run" ]]; then shift; printf '%s\n' "\$@" > "$d/argv"; exit 0; fi
+exit 1
+DOCKER
+  chmod +x "$d/bin/docker"
+  ( HOME="$(p_realdir "$d/home")"; export HOME
+    export PATH="$d/bin:$PATH" SANDBOX_CONF="$d/sandbox.conf" AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=dev
+    unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS \
+          AI_CONTAINER_GROUP CONTAINER_SHM_SIZE SANDBOX_ENV_FILE IMAGE_NAME CONTAINER_NAME \
+          CONTAINER_CPUS CONTAINER_MEMORY CONTAINER_MEMORY_RESERVATION CONTAINER_MEMORY_SWAP \
+          GITHUB_PERSONAL_ACCESS_TOKEN ANDROID_HOME ANDROID_SDK_ROOT AI_ANDROID_SDK_PACKAGES AI_CONTAINERS_ARCH
+    [[ -n "$cenv" ]] && export SANDBOX_ENV_FILE="$d/container.env"
+    (( $# )) && export "$@"
+    cd "$d/launch" && bash "$REPO_DIR/sandbox.sh" restricted "$d/app" ) >"$d/out" 2>&1 </dev/null
+  printf '%s' "$d/argv"
+}
+# What the launcher adds for the SDK, and nothing else: run-all.sh's temp paths
+# contain this file's name, so a bare grep for "android" would match them.
+sdk_bits() { grep -E '^(ANDROID_HOME|ANDROID_SDK_ROOT|AI_ANDROID_SDK_PACKAGES)=|:/home/dev/Android/Sdk$' "$1"; }
+reached() { [[ -s "$1" ]] || { fail "$2: sandbox.sh never reached docker run — nothing was verified ($(tail -3 "${1%/argv}/out" | tr '\n' ' '))"; return 1; }; }
+ON="$JDK"$'\nandroid-sdk=ON'
+argv="$(sb_run "$ON" '' AI_CONTAINERS_ARCH=x86_64)"
+if reached "$argv" "C ON"; then
+  grep -qx 'ai-containers-android-sdk-default:/home/dev/Android/Sdk' "$argv" \
+    && grep -qx 'ANDROID_HOME=/home/dev/Android/Sdk' "$argv" && grep -qx 'AI_ANDROID_SDK_PACKAGES=' "$argv" \
+    && ! grep -q '^ANDROID_SDK_ROOT=' "$argv" \
+    && pass "C android-sdk=ON mounts the group's volume at ~/Android/Sdk and sets ANDROID_HOME, never ANDROID_SDK_ROOT" \
+    || fail "C ON (argv: $(sdk_bits "$argv" | tr '\n' ' '))"
+fi
+argv="$(sb_run "$ON"$'\nandroid-sdk-packages=ndk;27.1.12297006, platforms;android-36' '' AI_CONTAINERS_ARCH=amd64)"
+if reached "$argv" "C packages"; then
+  grep -qx 'AI_ANDROID_SDK_PACKAGES=ndk;27.1.12297006 platforms;android-36' "$argv" \
+    && pass "C android-sdk-packages reach the container space-separated, trimmed" \
+    || fail "C packages (argv: $(grep -E '^AI_ANDROID' "$argv"))"
+fi
+argv="$(sb_run "$JDK"$'\nandroid-sdk=OFF' '' AI_CONTAINERS_ARCH=x86_64)"
+if reached "$argv" "C OFF"; then
+  [[ -z "$(sdk_bits "$argv")" ]] && pass "C android-sdk=OFF: no volume, no ANDROID_HOME, no packages (Review Focus 4)" \
+    || fail "C OFF (argv: $(sdk_bits "$argv" | tr '\n' ' '))"
+fi
+argv="$(sb_run "$ON" '' AI_CONTAINERS_ARCH=aarch64)"
+if reached "$argv" "C aarch64"; then
+  [[ -z "$(sdk_bits "$argv")" ]] \
+    && [[ "$(grep -c 'WARNING: android-sdk=ON' "${argv%/argv}/out")" == 1 ]] && grep -q 'aarch64' "${argv%/argv}/out" \
+    && pass "C on aarch64 the launch warns once, naming the architecture, and starts without the SDK" \
+    || fail "C aarch64 (argv: $(sdk_bits "$argv" | tr '\n' ' '); out: $(grep -i android "${argv%/argv}/out" | tr '\n' ' '))"
+fi
+mem_case() {  # $1 = CONTAINER_MEMORY ('' = unset), $2 = note|none
+  local argv
+  if [[ -n "$1" ]]; then argv="$(sb_run "$ON" '' AI_CONTAINERS_ARCH=x86_64 CONTAINER_MEMORY="$1")"
+  else argv="$(sb_run "$ON" '' AI_CONTAINERS_ARCH=x86_64)"; fi
+  reached "$argv" "C memory ${1:-default}" || return 0
+  if [[ "$2" == note ]]; then
+    grep -qF 'NOTE: android-sdk=ON with a memory limit under 6 GB' "${argv%/argv}/out" \
+      && pass "C memory ${1:-default}: the launch notes an Android build needs 6-8 GB" || fail "C memory ${1:-default}: no NOTE"
+  else
+    ! grep -qF 'NOTE: android-sdk=ON with a memory limit' "${argv%/argv}/out" \
+      && pass "C memory ${1:-default}: no note" || fail "C memory ${1:-default}: an unexpected NOTE"
+  fi
+}
+mem_case '' note
+mem_case 4g note
+mem_case 8g none
+mem_case -1 none
+argv="$(sb_run "$ON" '' AI_CONTAINERS_ARCH=x86_64 CONTAINER_MEMORY=lots)"
+[[ -s "$argv" ]] && pass "C an unparseable CONTAINER_MEMORY does not stop the launch over the SDK note" \
+  || fail "C CONTAINER_MEMORY=lots never reached docker run ($(tail -3 "${argv%/argv}/out" | tr '\n' ' '))"
+argv="$(sb_run "$ON" 'ANDROID_HOME=/elsewhere' AI_CONTAINERS_ARCH=x86_64)"
+if reached "$argv" "C container.env"; then
+  grep -qF 'the launcher sets ANDROID_HOME itself' "${argv%/argv}/out" && [[ "$(grep -c '^ANDROID_HOME=' "$argv")" == 1 ]] \
+    && grep -qx 'ANDROID_HOME=/home/dev/Android/Sdk' "$argv" \
+    && pass "C a project's ANDROID_HOME in container.env is refused; the launcher's is the one passed" \
+    || fail "C container.env ANDROID_HOME (out: $(grep -i android "${argv%/argv}/out" | tr '\n' ' '))"
+fi
+
 # ── Part F: the shipped defaults ───────────────────────────────────────────────
 for kv in 'android-sdk=OFF' 'android-sdk-packages=' 'expo=OFF'; do
   grep -qx "$kv" "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships $kv" || fail "sandbox.conf ships $kv"
