@@ -211,6 +211,45 @@ for m in restricted discovery open; do
     || fail "$m: run_services order (got: $order)"
 done
 
+# android-sdk=ON (Android SDK plan, Task 6): after the Ruby steps, in every mode,
+# the volume's root handed to the agent, the reconcile run as the agent, then
+# the binaries linked onto /usr/local/bin — all before the agent tools.
+for m in restricted discovery open; do
+  block="$(awk -v m="$m" '
+    $0 ~ "^[[:space:]]*"m"\\)" {grab=1; next}
+    grab && /;;/ {grab=0}
+    grab {print}
+  ' "$REPO_DIR/entrypoint.sh")"
+  order="$(grep -E '^[[:space:]]*(link_default_ruby|chown_android_sdk_root|run_android_sdk_reconcile|link_android_sdk|run_agent_tools_reconcile)$' <<<"$block" | tr -d ' ' | tr '\n' ' ')"
+  [[ "$order" == "link_default_ruby chown_android_sdk_root run_android_sdk_reconcile link_android_sdk run_agent_tools_reconcile " ]] \
+    && pass "$m: the Android SDK is chowned, reconciled, then linked, after Ruby and before the agent tools" \
+    || fail "$m: Android SDK wiring order (got: $order)"
+done
+fn_body() { awk -v f="$1" '$0 ~ "^"f"\\(\\) \\{" {g=1} g {print} g && /^}/ {exit}' "$REPO_DIR/entrypoint.sh"; }
+grep -qF 'env HOME="/home/$sandbox_user" ANDROID_HOME="${ANDROID_HOME}" AI_ANDROID_SDK_PACKAGES="${AI_ANDROID_SDK_PACKAGES:-}"' <<<"$(fn_body run_android_sdk_reconcile)" \
+  && grep -qF 'bash /usr/local/bin/android-sdk-reconcile.sh || true' <<<"$(fn_body run_android_sdk_reconcile)" \
+  && grep -qF 'as_sandbox_user' <<<"$(fn_body run_android_sdk_reconcile)" \
+  && pass "the reconcile runs as the sandbox user, with a fixed environment, and cannot fail the start" \
+  || fail "run_android_sdk_reconcile shape"
+grep -qF 'chown "${SANDBOX_UID:-1000}:${SANDBOX_GID:-1000}" "$d" "${d%/*}"' <<<"$(fn_body chown_android_sdk_root)" \
+  && ! grep -q -- '-R' <<<"$(fn_body chown_android_sdk_root)" \
+  && pass "chown_android_sdk_root hands ~/Android/Sdk and ~/Android to the agent, non-recursively" \
+  || fail "chown_android_sdk_root shape"
+# _link_android_sdk_bins <sdk> <bin-dir>, driven against temp directories.
+lt="$(mktemp -d)"; mkdir -p "$lt/sdk/cmdline-tools/latest/bin" "$lt/sdk/platform-tools" "$lt/bin"
+for b in cmdline-tools/latest/bin/sdkmanager platform-tools/adb; do printf '#!/bin/sh\n' > "$lt/sdk/$b"; chmod +x "$lt/sdk/$b"; done
+mkdir -p "$lt/bin/avdmanager.d"
+out="$(bash -c "$(fn_body _link_android_sdk_bins); _link_android_sdk_bins '$lt/sdk' '$lt/bin'" 2>&1)"; rc=$?
+[[ "$rc" -eq 0 && "$(readlink "$lt/bin/sdkmanager")" == "$lt/sdk/cmdline-tools/latest/bin/sdkmanager" \
+   && "$(readlink "$lt/bin/adb")" == "$lt/sdk/platform-tools/adb" && ! -e "$lt/bin/avdmanager" ]] \
+  && pass "sdkmanager and adb are linked onto the bin dir; a tool not installed (avdmanager) gets no link" \
+  || fail "_link_android_sdk_bins (rc=$rc; out: $out; $(ls -l "$lt/bin" | tr '\n' ' '))"
+rm -rf "$lt/bin/sdkmanager"; mkdir "$lt/bin/sdkmanager"
+out="$(bash -c "$(fn_body _link_android_sdk_bins); _link_android_sdk_bins '$lt/sdk' '$lt/bin'" 2>&1)"; rc=$?
+[[ "$rc" -eq 0 && -d "$lt/bin/sdkmanager" && ! -L "$lt/bin/sdkmanager" ]] \
+  && pass "a real directory where a link would go is left alone, and the start goes on" || fail "link over a directory (rc=$rc)"
+rm -rf "$lt"
+
 # setup_agent_tmp (var-tmp volume design, steps 1 to 3): the launch's /var/tmp
 # folder is made and old ones pruned by agent-tmp.sh as the agent's user, with a
 # fixed environment, never container.env. Extracted by name; the script path is

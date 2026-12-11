@@ -150,6 +150,49 @@ link_default_ruby() {
     bash /usr/local/bin/link-default-ruby.sh "/home/$sandbox_user" /usr/local/bin "$sandbox_user" || true
 }
 
+# android-sdk=ON (sandbox.sh sets ANDROID_HOME only then, and only on x86-64):
+# the group's Android SDK volume at ~/Android/Sdk. Docker makes a fresh volume's
+# mount point, and the ~/Android above it, root's; hand both to the agent, as
+# chown_rvm_root does ~/.rvm. Non-recursive: the reconcile writes everything below
+# as the agent.
+chown_android_sdk_root() {
+  [[ -n "${ANDROID_HOME:-}" ]] || return 0
+  local d="/home/$sandbox_user/Android/Sdk"
+  [[ -d "$d" ]] || return 0
+  chown "${SANDBOX_UID:-1000}:${SANDBOX_GID:-1000}" "$d" "${d%/*}" 2>/dev/null || true
+}
+
+# Install the command-line tools, licences, platform-tools and the configured
+# packages into the volume, as the sandbox user (android-sdk-reconcile.sh).
+# Offline-tolerant, non-fatal — never blocks container start.
+run_android_sdk_reconcile() {
+  [[ -n "${ANDROID_HOME:-}" ]] || return 0
+  [[ -x /usr/local/bin/android-sdk-reconcile.sh ]] || return 0
+  as_sandbox_user \
+    env HOME="/home/$sandbox_user" ANDROID_HOME="${ANDROID_HOME}" AI_ANDROID_SDK_PACKAGES="${AI_ANDROID_SDK_PACKAGES:-}" \
+    bash /usr/local/bin/android-sdk-reconcile.sh || true
+}
+
+# _link_android_sdk_bins <sdk> <bin-dir>: link sdkmanager, avdmanager and adb
+# onto <bin-dir>, each only when installed, so non-login shells resolve them
+# (spec D3). A real directory where a link would go is left alone.
+_link_android_sdk_bins() {
+  local sdk="$1" dest="$2" pair b target
+  for pair in cmdline-tools/latest/bin/sdkmanager cmdline-tools/latest/bin/avdmanager platform-tools/adb; do
+    b="${pair##*/}"; target="$sdk/$pair"
+    [[ -x "$target" && ! -d "$target" ]] || continue
+    [[ -d "$dest/$b" && ! -L "$dest/$b" ]] && continue
+    ln -sfn "$target" "$dest/$b" 2>/dev/null || true
+  done
+  return 0
+}
+
+# As root, after the reconcile: the SDK's tools on /usr/local/bin. Non-fatal.
+link_android_sdk() {
+  [[ -n "${ANDROID_HOME:-}" ]] || return 0
+  _link_android_sdk_bins "$ANDROID_HOME" /usr/local/bin
+}
+
 # Bootstrap/reconcile the enabled agent-tier tools into the group-mounted ~/.ai-tools
 # as the sandbox user. Offline-tolerant, non-fatal — never blocks container start.
 run_agent_tools_reconcile() {
@@ -499,6 +542,9 @@ case "$mode" in
     chown_rvm_root
     run_ruby_reconcile
     link_default_ruby
+    chown_android_sdk_root
+    run_android_sdk_reconcile
+    link_android_sdk
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
@@ -548,6 +594,9 @@ case "$mode" in
     chown_rvm_root
     run_ruby_reconcile
     link_default_ruby
+    chown_android_sdk_root
+    run_android_sdk_reconcile
+    link_android_sdk
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
@@ -573,6 +622,9 @@ case "$mode" in
     chown_rvm_root
     run_ruby_reconcile
     link_default_ruby
+    chown_android_sdk_root
+    run_android_sdk_reconcile
+    link_android_sdk
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
