@@ -99,7 +99,9 @@ conf_schema_version() {
   local f="$1" v
   v="$(grep -E '^# schema-version:[[:space:]]*[0-9]+' "$f" 2>/dev/null | head -1 \
         | sed -E 's/^# schema-version:[[:space:]]*([0-9]+).*/\1/')"
-  printf '%s' "${v:-0}"
+  # Base 10: reconcile compares it in arithmetic, where `08` is a bad octal
+  # number and the failed test skipped every pending hook (bugs review PRJ-29).
+  printf '%s' "$(( 10#${v:-0} ))"
 }
 
 # Ensure FILE ($1) carries '# schema-version: N' ($2): update in place if the

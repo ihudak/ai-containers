@@ -32,7 +32,7 @@ _ver()  { grep -E '^# schema-version:[[:space:]]*[0-9]+' | head -1 \
             | sed -E 's/^# schema-version:[[:space:]]*([0-9]+).*/\1/' || true; }
 
 cur_keys="$(_keys < "$conf")"
-cur_ver="$(_ver < "$conf")"; cur_ver="${cur_ver:-0}"
+cur_ver="$(_ver < "$conf")"; cur_ver=$(( 10#${cur_ver:-0} ))  # base 10: `08` is no octal number (bugs review PRJ-29)
 
 # Git must be usable at all before "no sandbox.conf at base_ref" can be told
 # apart from "git could not check". `git show <ref>:<path>` fails identically
@@ -52,7 +52,7 @@ if ! prev_conf="$(git -C "$script_dir" show "${base_ref}:sandbox.conf" 2>/dev/nu
   exit 0
 fi
 prev_keys="$(printf '%s\n' "$prev_conf" | _keys)"
-prev_ver="$(printf '%s\n' "$prev_conf" | _ver)"; prev_ver="${prev_ver:-0}"
+prev_ver="$(printf '%s\n' "$prev_conf" | _ver)"; prev_ver=$(( 10#${prev_ver:-0} ))
 
 # Keys present in the base ref but gone now (removed or renamed away).
 removed="$(comm -23 <(printf '%s\n' "$prev_keys") <(printf '%s\n' "$cur_keys") || true)"

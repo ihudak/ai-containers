@@ -15,7 +15,7 @@
 
 ## Summary
 
-40 bugs: 3 HIGH, 8 MEDIUM, 29 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-66, LNCH-35, LNCH-36, GIT-108, REPO-28 to REPO-32, PRJ-19 to PRJ-25 and RT-18, found later, in section 10.
+40 bugs: 3 HIGH, 8 MEDIUM, 29 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-66, LNCH-35, LNCH-36, GIT-108, REPO-28 to REPO-32, PRJ-19 to PRJ-29 and RT-18, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -1406,3 +1406,47 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **What happens:** `sync-to-projects.sh` turns on `set -euo pipefail` before its source guard, and a shell option belongs to the shell, not the file, so a test that sources it runs on under errexit. With `backfill_sandbox_env` returning 1 for a project that already has its `sandbox.env`, a test that called `sync_project` ended there, exit 1 and no `FAIL:` line. With `sync_sandbox_conf` reporting a write that worked as failed (`&& sync_error`), which prints a spurious `ERROR:` and returns 0, the CLI sync `tests/test-sync-project.sh` runs exited 1, and the assignment that captured it, `cli_out="$(…)"`, ended the test the same way, before the check of its status. No test ran a whole sync of a project already set up and checked that it said OK: the first mutant ends that project's sync under `sync_one`'s `set -e`, the second makes it INCOMPLETE through its error count, and either way the run exits 1. The guard's two `return-flip` mutants end most of the tests that source the script, one by running its main body there, the other by failing the source under errexit, and the one test that asserts the guard was not in the oracle and could not see the second (TST-65).
 - **Expected:** every kill of a target's mutant is a `FAIL:` line of a test of its oracle.
 - **Found by:** CI's falsify job on #449, the pull request that made `sync-to-projects.sh` a target. Its activation measurement had printed `ASSERTLESS|4|203` twice, and was compared with itself rather than with CI's budget of 0.
+
+### PRJ-26: migration 002 drops a JDK whose `ON` is followed by a tab or a CR
+- **Status: FIXED** (2026-12-11, Linux agent). The value is read with every space, tab and CR taken out once its inline comment is cut, as `sandbox-common.sh: get_versions()` trims one.
+- **Severity:** LOW (a project still on the per-version `openjdk-<N>=` keys of before 2026-07-24, with a tab after an `ON`, as before a `# comment`, or with CRLF line ends: that JDK is left out of the merged `openjdk=`, and with no other the key is written empty and no `NOTE` is printed, so the next build installs no JDK)
+- **Confidence:** CONFIRMED (2026-12-11, on the old code: `openjdk-21=ON`, a tab and `# LTS`, then `openjdk-17=ON`, gave `openjdk=17`; a CRLF `openjdk-25=ON` alone gave `openjdk=`)
+- **Location:** migrations/002-openjdk-single-key.sh: `val="${line#*=}"; val="${val%%#*}"`
+- **Introduced:** 2026-07-24 (`24e093a4`)
+- **What happens:** `${val// /}` took out spaces only, so the tab before the comment, or the CR, stayed, and `ON` with either after it is not `ON`.
+- **Expected:** the value read as the engine reads it.
+- **Tests:** `tests/test-sandbox-schema.sh`: a file written with `printf` holding `openjdk-21=ON`, a tab and `# LTS`, a CRLF `openjdk-25=ON` and `openjdk-17=ON` gives `openjdk=21,25,17`; red on the old code.
+- **Found by:** reading the hook to make it a falsify target (feature-gaps review GAP-2).
+
+### PRJ-27: `bump-sandbox-version.sh` that fails after writing its hook leaves the hook, and its advice then makes two hooks of one number
+- **Status: FIXED** (2026-12-11, Linux agent). A failure after the hook is written removes it and leaves the marker as it was (an `EXIT` trap, cleared once the marker is written). A write of `sandbox.conf` that fails part way, as on a full disk, is the one exception: the file is then neither old nor new, so the new text, its only whole copy, is kept with the hook, and the error names both, the `cp` that finishes the bump and how to undo it from that text, since a `git checkout` would lose edits not yet committed; a `sandbox.conf` that cannot be written at all is tried for appending first, which changes nothing, and counts as any other failure. A bump also refuses, before the slug check, while any hook is numbered past the marker, naming each: one whose bump did not finish, or one written by hand.
+- **Severity:** LOW (whoever authors a schema change: when anything after the hook failed (`chmod`, `mktemp`, `sed`, the write of `sandbox.conf`) the hook stayed and the marker did not move. Running it again was refused, "a migration with slug '…' already exists — pick a different slug", and following that advice wrote a second hook of the same number, both of which every project's sync runs, which `check-sandbox-version.sh` does not notice)
+- **Confidence:** CONFIRMED (2026-12-11, on the old code: a `chmod` or a `mktemp` that fails, first on `PATH`, left 004-retry-me.sh with the marker at 3, and the same slug was then refused; the plan's review found a read-only `sandbox.conf` did the same in both branches, and the advice gave 005-foo.sh and 005-foo2.sh at marker 5)
+- **Location:** bump-sandbox-version.sh: `cat <<'SKEL'`, which wrote the hook before any of the rest could fail
+- **Introduced:** 2026-07-24 (`7be4a480`)
+- **What happens:** the hook was written first, and nothing removed it when a later step ended the script.
+- **Expected:** a bump that fails changes nothing, or, where it cannot (`sandbox.conf` part written), keeps what finishes it and says so; and one number names one hook.
+- **Tests:** `tests/test-sandbox-schema.sh`: with a `chmod`, and then a `mktemp`, that fails first on `PATH` (shims, since root writes a read-only file all the same), bump exits non-zero, leaves no hook and `sandbox.conf` as it was, and the same slug then succeeds; so does a `sed` that fails once `mktemp` has made its file, which is removed too, and a read-only `sandbox.conf` (not as root); a `cat` that writes one line and fails leaves the hook and the new text, both named, with the old marker to set back, and the bump exits with that write's status; with 004-other.sh there at marker 3, a bump is refused naming it and writes nothing, and so is one of its own slug past the marker (005-again.sh), and two past it are both named with the higher number offered; with stdout closed, the hook and the marker are both written. Red on the old code, all but the closed-stdout one, which guards this fix's own trap; the part-way write was red on this fix's first version too, which removed the new text with the hook. The suffix-collision test's fixture was itself a second hook 004, and is now 003-foo-bar.sh.
+- **Found by:** making the script a falsify target (feature-gaps review GAP-2): its `mktemp` guard's `exit 1` made `exit 0` survived, and the test that would kill it showed the hook left behind; the plan's review found the other ways.
+
+### PRJ-28: the hook `bump-sandbox-version.sh` scaffolds shows a `mktemp` guard that prints `\n` and no newline, and is headed `Migration NNN`
+- **Status: FIXED** (2026-12-11, Linux agent). The example is the guard line the three hooks use, naming the file, and the header names the hook's number. The scaffold's rules also say a hook must exit non-zero on any failure, since the sync moves a project's marker past a hook that exits 0.
+- **Severity:** LOW (a hook written from the example prints `ERROR: mktemp failed\n`, a backslash and an `n`, with no newline and no file named)
+- **Confidence:** CONFIRMED (2026-12-11: the guard line taken from a scaffolded hook, run with a `mktemp` that fails, printed `\` `n` and no newline, read with `od -c`)
+- **Location:** bump-sandbox-version.sh: `# TODO: implement the key-only translation via a temp file, e.g.:`
+- **Introduced:** 2026-08-20 (`1ff83be2`) for the guard, 2026-07-24 (`7be4a480`) for the header
+- **What happens:** the skeleton is a quoted heredoc, so its `\\n` reached the hook as written, where `printf` makes it a backslash and an `n`.
+- **Expected:** an example that works as written.
+- **Tests:** `tests/test-sandbox-schema.sh`: the scaffold's commented guard line, run with a `mktemp` that fails, exits 1 and prints exactly `ERROR: mktemp failed — refusing to rewrite x` and a newline; the header names `004`. Red on the old code.
+- **Found by:** the review of the plan to make the script a falsify target (feature-gaps review GAP-2).
+
+### PRJ-29: a schema marker written with a leading zero is read as octal, and a sync skips a project's pending migrations
+- **Status: FIXED** (2026-12-11, Linux agent). `bump-sandbox-version.sh`, `sync-to-projects.sh: conf_schema_version()` and `check-sandbox-version.sh` read the marker in base 10.
+- **Severity:** LOW (a marker no tool writes: each writes the bare number, so only a hand edit makes `08`. But then a project's sync ran none of its pending hooks and moved its marker past them, ending OK with only bash's own error line; `bump-sandbox-version.sh` at `010` wrote `009-*.sh` and moved the marker back to 9, and at `08` or `09` died; `check-sandbox-version.sh` died, or asked for the wrong hook)
+- **Confidence:** CONFIRMED (2026-12-11, on the old code: reconcile of a project at `08` against a central 9, under `set -e`, returned 0 with neither hook 008 nor 009 run and the marker at 9; bump at `010` wrote 009-padded.sh and the marker 9; the check died on `09: value too great for base`)
+- **Location:** sync-to-projects.sh: `if (( 10#$nnn > project_version )); then`, bump-sandbox-version.sh: `next=$(( cur + 1 ))`, check-sandbox-version.sh: `if (( cur_ver <= prev_ver )); then`
+- **Introduced:** 2026-07-24 (`7be4a480`, `a2ea3df2`, `c73c9027`)
+- **What happens:** bash arithmetic reads a number with a leading zero as octal. `08` and `09` are no octal numbers, and a failed `(( ))` in an `if` is only false, so reconcile's test of every hook against the project's version failed and every hook was skipped; `010` is 8.
+- **Expected:** `08` is 8, as the hooks' own names (`008-…`) are read with `10#`.
+- **Tests:** `tests/test-sandbox-schema.sh`: bump at `010` writes `011-*.sh` and the marker 11, at `08` writes `009-*.sh` and 9; reconcile of a project at `08` against a central 9 runs hook 009 and not 008, returns 0 under `set -e` and leaves the marker 9. `tests/test-check-sandbox-version.sh`: `09` over `08` with a hook 009 passes as a covered removal, and `8` over `08` is refused as not bumped. Each red on the old code.
+- **Found by:** the review of the plan to make `bump-sandbox-version.sh` a falsify target (feature-gaps review GAP-2), in bump; the sync's case while writing its test.
