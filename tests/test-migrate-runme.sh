@@ -446,5 +446,16 @@ for target in sandbox.env.pre-migrate runme.sh.pre-migrate sandbox.local.env.pre
     "$(PATH="$FAKE:$PATH" FAKE_MV_FAIL="$target" mig "$ew")" "ERROR: could not"
 done
 
+# ── An old launcher with no IMAGE_NAME, in a folder named in capitals ─────────
+# The migration names the image after the folder, as the wizard does, in the
+# form docker accepts: AI-ai-container would be refused by every build.
+projU="$TMP/AI"
+mkdir -p "$projU/.ai-containers"
+printf '#!/usr/bin/env bash\n./sandbox.sh restricted\n' > "$projU/.ai-containers/runme.sh"
+outU="$(cd "$ENGINE_DIR" && bash ./migrate-runme.sh --projects-conf "$TMP/projects.conf" "$projU" </dev/null 2>&1)"
+grep -qx 'IMAGE_NAME=ai-ai-container' "$projU/.ai-containers/sandbox.env" 2>/dev/null \
+  && pass "a migrated launcher without IMAGE_NAME, in a folder named AI, gets ai-ai-container" \
+  || fail "a migrated launcher without IMAGE_NAME in a folder named AI gets ai-ai-container — sandbox.env: $(grep IMAGE_NAME "$projU/.ai-containers/sandbox.env" 2>&1) — $outU"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
