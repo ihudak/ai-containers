@@ -9757,6 +9757,9 @@ run_container() {
     ${SELF_HEALING_ENABLED:+-e SELF_HEALING_ENABLED="$SELF_HEALING_ENABLED"}
     ${ALLOW_IPV6_BYPASS:+-e ALLOW_IPV6_BYPASS="$ALLOW_IPV6_BYPASS"}
     ${GITHUB_PERSONAL_ACCESS_TOKEN:+-e GITHUB_PERSONAL_ACCESS_TOKEN="$GITHUB_PERSONAL_ACCESS_TOKEN"}
+    # The workflow plugins' branch identifier (the ai-workflows README has you
+    # export it on the host), forwarded like the token: only when set here.
+    ${GIT_USER_INITIALS:+-e GIT_USER_INITIALS="$GIT_USER_INITIALS"}
     ${copilot_token:+-e COPILOT_GITHUB_TOKEN="$copilot_token"}
     ${vault_env_args[@]+"${vault_env_args[@]}"}
     ${specs_env_args[@]+"${specs_env_args[@]}"}

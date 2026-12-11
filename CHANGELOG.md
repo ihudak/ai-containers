@@ -242,6 +242,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`GIT_USER_INITIALS` reaches the container.** The AI workflow plugins name
+  the branches they create with it, and their README has you export it on the
+  host, but the launcher forwarded only its own list of variables, so inside the
+  sandbox it was unset. It is now forwarded when set on the host, as
+  `GITHUB_PERSONAL_ACCESS_TOKEN` is; a project's `container.env` can still set
+  it where the host does not.
+
 - **No more "SecretsUsedInArgOrEnv" warning on pinned-PHP builds.** The
   Dockerfile's `SURY_PHP_KEY_FPR` is now `SURY_PHP_FINGERPRINT`: BuildKit took
   `KEY` in the name for a secret, though the value is a public fingerprint.
