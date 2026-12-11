@@ -241,6 +241,21 @@ grep -qxF 'GOT ghp_mine|my/seed|1|||||' <<<"$out_l" \
   && pass "sandbox.local.env keeps any key but the shell's and the tool-config families (DOCKER_*, BUILDX_*, BUILDKIT_*, GIT_*, SSH_*)" \
   || fail "local deny-list (got: $(grep GOT <<<"$out_l"))"
 rmk
+# GIT_USER_INITIALS names the person (the workflow plugins' branch prefix): a
+# committed sandbox.env cannot set it for everyone, sandbox.local.env can — git
+# reads no such variable, so it is the one GIT_* name the local file keeps.
+mk
+printf 'GIT_USER_INITIALS=team\n' > "$PORTABLE"
+printf 'GIT_USER_INITIALS=iv-gu\nGIT_CONFIG_GLOBAL=./e\n' > "$LOCAL"
+out_g="$( ( unset GIT_USER_INITIALS GIT_CONFIG_GLOBAL; apply; printf 'GOT %s|%s\n' "${GIT_USER_INITIALS:-}" "${GIT_CONFIG_GLOBAL:-}" ) 2>&1 )"
+grep -qxF 'GOT iv-gu|' <<<"$out_g" \
+  && pass "GIT_USER_INITIALS comes from sandbox.local.env, never sandbox.env; GIT_CONFIG_GLOBAL is still refused" \
+  || fail "GIT_USER_INITIALS local-only (got: $(grep GOT <<<"$out_g"))"
+printf '' > "$LOCAL"
+out_g="$( ( unset GIT_USER_INITIALS; apply; printf 'GOT %s\n' "${GIT_USER_INITIALS:-}" ) 2>&1 )"
+grep -qxF 'GOT ' <<<"$out_g" && pass "a committed sandbox.env cannot set GIT_USER_INITIALS" \
+  || fail "sandbox.env set GIT_USER_INITIALS (got: $(grep GOT <<<"$out_g"))"
+rmk
 # The allow-list must not drift from what the launcher documents: every variable
 # in AGENTS.md's sandbox.sh table is either accepted from sandbox.env or one of
 # the few kept to the machine (the tokens).

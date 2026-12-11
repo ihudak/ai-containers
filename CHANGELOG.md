@@ -242,6 +242,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **CI is green again after the Android SDK work.** Three things the hermetic
+  CI found after it merged:
+  - `GIT_USER_INITIALS` was documented but in neither of `sandbox.env`'s key
+    lists. It is now machine-only: a committed `sandbox.env` cannot set it,
+    and `sandbox.local.env` can (the one `GIT_*` name it keeps: git reads no
+    such variable).
+  - `android-sdk-reconcile.sh` feeds `sdkmanager` from `yes`. Where SIGPIPE is
+    ignored (GitHub's runners, some init systems) `yes` outlived it and printed
+    `yes: standard output: Broken pipe`, after `done.` as often as not. Its
+    stderr is now dropped, and the test runs every case with SIGPIPE ignored.
+  - Nine mutants of the Android code survived the mutation tier. Each now has a
+    test that kills it: an `ANDROID_HOME` that cannot be created, a lock that
+    cannot be opened, a `latest.old` beside a whole `latest` (now removed, ~0.5
+    GB) or that is a link, a failed swap of the new tools, an `sdkmanager` that
+    exits 0 without installing, and `group.sh`'s Android SDK volume whose labels
+    docker cannot read, an unlabelled or nested prefix's one, and one with a
+    Ruby volume name.
+
 - **`php=<series>` builds again.** Since 2026-12-11, every PHP series
   packages.sury.org builds for Ubuntu 24.04 needs `libpcre2-8-0` 10.47 or
   later, and Ubuntu has 10.42. The PHP layer lets Surý supply only its PHP

@@ -929,7 +929,7 @@ out="$(FAKE_LABEL_FAIL=ai-containers-rvm-tlf run_group rm tlf --yes)"; rc=$?
   && pass "rm refuses when docker cannot read the Ruby volume's labels, keeping another home's volume" \
   || fail "rm with the Ruby volume's labels unreadable (rc=$rc; got: $out)"
 # Each label rm judges a Ruby volume by, read alone and failing, refuses too.
-for key in ai-containers.vartmp-group ai-containers.rvm-group ai-containers.owner; do
+for key in ai-containers.vartmp-group ai-containers.android-sdk-group ai-containers.rvm-group ai-containers.owner; do
   out="$(FAKE_LABEL_FAIL=ai-containers-rvm-tlf FAKE_LABEL_FAIL_KEY="$key" run_group rm tlf --yes)"; rc=$?
   [[ "$rc" -ne 0 && -d "$GR/tlf" && "$out" == *"docker could not say whose ai-containers-rvm-tlf is"* ]] \
     && tvol ai-containers-rvm-tlf && tvol ai-containers-vartmp-tlf \
@@ -983,7 +983,7 @@ out="$(FAKE_LABEL_FAIL=ai-containers-rvm-x-vartmp-tn run_group gc --all --yes)";
   || fail "gc --all with a nested prefix's temp volume's labels unreadable (rc=$rc; got: $out)"
 tclean ai-containers-rvm-x-vartmp-tn
 mkvol ai-containers-rvm-tgo tgo
-for key in ai-containers.vartmp-group ai-containers.rvm-group ai-containers.owner; do
+for key in ai-containers.vartmp-group ai-containers.android-sdk-group ai-containers.rvm-group ai-containers.owner; do
   out="$(FAKE_LABEL_FAIL=ai-containers-rvm-tgo FAKE_LABEL_FAIL_KEY="$key" run_group gc --all --yes)"; rc=$?
   [[ "$rc" -ne 0 && "$out" == *"Skipping ai-containers-rvm-tgo — docker could not say whose it is."* ]] && tvol ai-containers-rvm-tgo \
     && pass "gc --all skips an orphaned Ruby volume whose $key label docker cannot read, and exits 1" \
@@ -1441,6 +1441,63 @@ out="$(run_group gc --yes)"; rc=$?
 [[ "$rc" -eq 0 && "$out" == *"Removed ai-containers-android-sdk-aghost"* ]] && ! tvol ai-containers-android-sdk-aghost \
   && tvol ai-containers-android-sdk-aok \
   && pass "gc removes an orphaned Android SDK volume and keeps a group's" || fail "gc, Android SDK volumes (rc=$rc; got: $out)"
+
+# The Android twins of the temp, cache and Ruby cases above (the mutation tier
+# on #453 found these branches untested).
+# Never an orphan: an unlabelled Android-SDK-named volume, nor one labelled for a
+# group whose Android SDK volume name it does not carry (a nested prefix's).
+: > "$FAKE_VOLUMES_DIR/ai-containers-android-sdk-ax"
+mkavol ai-containers-android-sdk-a-android-sdk-anest anest
+out="$(run_group list)"
+[[ "$out" != *ai-containers-android-sdk-ax* && "$out" != *a-android-sdk-anest* ]] \
+  && pass "list names neither an unlabelled Android-SDK-named volume nor a nested prefix's as an orphan" \
+  || fail "list, unlabelled or nested Android SDK volumes (got: $out)"
+out="$(run_group gc --yes)"; rc=$?
+[[ "$rc" -eq 0 ]] && tvol ai-containers-android-sdk-ax && tvol ai-containers-android-sdk-a-android-sdk-anest \
+  && pass "gc keeps an unlabelled Android-SDK-named volume and a nested prefix's" \
+  || fail "gc, unlabelled or nested Android SDK volumes (rc=$rc; got: $out)"
+tclean ai-containers-android-sdk-ax ai-containers-android-sdk-a-android-sdk-anest
+# An Android SDK volume docker cannot read the labels of: rm keeps it and the
+# directory, list says unknown, both exit non-zero.
+mkdir -p "$GR/alf"; mkavol ai-containers-android-sdk-alf alf
+out="$(FAKE_LABEL_FAIL=ai-containers-android-sdk-alf run_group rm alf --yes)"; rc=$?
+[[ "$rc" -ne 0 && -d "$GR/alf" && "$out" == *"docker could not say whose ai-containers-android-sdk-alf is"* ]] \
+  && tvol ai-containers-android-sdk-alf \
+  && pass "rm refuses when docker cannot read the Android SDK volume's labels, removing nothing" \
+  || fail "rm, Android SDK labels unreadable (rc=$rc; got: $out)"
+out="$(FAKE_LABEL_FAIL=ai-containers-android-sdk-alf run_group list)"; rc=$?
+grep -qE '^alf +ai-containers-android-sdk-alf +unknown$' <<<"$out" && [[ "$rc" -ne 0 ]] \
+  && pass "list says an Android SDK volume whose labels docker cannot read is unknown, and exits 1" \
+  || fail "list, Android SDK labels unreadable (rc=$rc; got: $out)"
+rm -rf "$GR/alf"; tclean ai-containers-android-sdk-alf
+# A volume with a group's Ruby volume name that carries an Android SDK label is
+# a nested prefix's Android SDK volume: named and left.
+mkavol ai-containers-rvm-x-android-sdk-an an
+out="$(run_group rm x-android-sdk-an --yes)"; rc=$?
+[[ "$rc" -ne 0 && "$out" == *'no such group "x-android-sdk-an"'* ]] \
+  && [[ "$out" == *'it is an Android SDK volume, its label naming group "an", so it is not the Ruby volume of group "x-android-sdk-an";'* ]] \
+  && [[ "$out" != *"docker volume rm ai-containers-rvm-x-android-sdk-an"* ]] && tvol ai-containers-rvm-x-android-sdk-an \
+  && pass "rm leaves a nested prefix's Android SDK volume that has the group's Ruby volume name, naming it" \
+  || fail "rm, an Android SDK volume with a Ruby volume name (rc=$rc; got: $out)"
+tclean ai-containers-rvm-x-android-sdk-an
+
+# With ~/.ai-containers itself gone (as for the cache volume above): a labelled
+# Android SDK volume is an orphan; an unlabelled one, or a nested prefix's, is
+# still no group's — list does not name them, and gc --all leaves them.
+EH="$TMP/empty-home-android"; mkdir -p "$EH"
+FAKE_VOLUMES_SAVED="$FAKE_VOLUMES_DIR"; FAKE_VOLUMES_DIR="$TMP/volumes-android-eh"; mkdir -p "$FAKE_VOLUMES_DIR"
+mkavol ai-containers-android-sdk-agone agone; : > "$FAKE_VOLUMES_DIR/ai-containers-android-sdk-ax"
+mkavol ai-containers-android-sdk-a-android-sdk-anest anest
+out="$(HOME="$EH" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FAKE_RUNNING_VOL="$FAKE_RUNNING_VOL" bash "$REPO_DIR/group.sh" list 2>&1)"
+[[ "$out" == *"ai-containers-android-sdk-agone  (another home's"* && "$out" != *ai-containers-android-sdk-ax* && "$out" != *a-android-sdk-anest* ]] \
+  && pass "list with no groups root names an orphaned Android SDK volume, and not an unlabelled or a nested prefix's" \
+  || fail "list with no groups root, Android SDK volumes (got: $out)"
+out="$(HOME="$EH" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FAKE_RUNNING_VOL="$FAKE_RUNNING_VOL" bash "$REPO_DIR/group.sh" gc --all --yes 2>&1)"; rc=$?
+[[ "$rc" -eq 0 ]] && ! tvol ai-containers-android-sdk-agone && tvol ai-containers-android-sdk-ax && tvol ai-containers-android-sdk-a-android-sdk-anest \
+  && [[ "$out" != *ai-containers-android-sdk-ax* && "$out" != *a-android-sdk-anest* ]] \
+  && pass "gc --all with no groups root takes the orphaned Android SDK volume and leaves an unlabelled and a nested prefix's" \
+  || fail "gc --all with no groups root, Android SDK volumes (rc=$rc; got: $out)"
+rmdir "$EH"; rm -rf "${FAKE_VOLUMES_DIR:?}"; FAKE_VOLUMES_DIR="$FAKE_VOLUMES_SAVED"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
