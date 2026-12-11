@@ -85,6 +85,14 @@ not from third-party tutorials, which still mostly show the PPA.
 | D13 | **Surý's repository is trusted for PHP only, and only during the PHP layer** *(builder-check call)*. An apt preference gives Surý's origin priority 100 (below Ubuntu's 500) and its `php*` packages priority 990, so Ubuntu's libraries win wherever both satisfy and Surý's newer `libgd3`/`libpcre2` are taken only when a PHP package demands them. The layer removes Surý's source list and preference file at its end, so no later apt layer can draw from it. | The pin brings in a third party for PHP, not for system libraries, and not for the rest of the image. Priorities, not a hard exclusion, so a Surý PHP that needs Surý's own library build still installs. |
 | D14 | On 8.5 and later, `opcache` is part of the core and has no package; the baseline skips it there. | Measured by the builder check: no `php8.5-opcache` exists. |
 
+**Correction to D13 (2026-12-11, from PR #451's review):** "so a Surý PHP that
+needs Surý's own library build still installs" is wrong. apt 2.7, Ubuntu 24.04's,
+satisfies dependencies only with the versions it prefers, so a Surý package that
+needs a newer library than Ubuntu's is refused, not installed from Surý at 100.
+The decision stands (the failure is the safe one), and the layer now names it:
+`apt refused Surý's packages`, with the likely cause. Surý's 8.4 installs
+cleanly (measured 2026-12-10).
+
 ## To measure while building (results go in the docs)
 
 - **GitHub rate limit on a fresh install.** Packagist's dist URLs point at

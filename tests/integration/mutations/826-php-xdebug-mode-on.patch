@@ -5,10 +5,10 @@
 #       Expected: the first half of assertion 5 (xdebug.mode=off) FAILs; the
 #       rest PASS.
 diff --git a/Dockerfile b/Dockerfile
-index e933e62..5a7d3c5 100644
+index 98f1960..5970820 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -957,7 +957,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+@@ -967,7 +967,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
          fi; \
        fi && \
        case " $PHP_EXTENSIONS " in \

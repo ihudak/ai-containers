@@ -21,13 +21,16 @@
 #      root with no password over 127.0.0.1:3306 — PHP's mysqlnd beside
 #      MariaDB's packages and db-clients=mysql, with no conflict;
 #   5. Xdebug is installed OFF (xdebug.mode=off, no active mode), and
-#      XDEBUG_MODE turns it on for one command.
+#      XDEBUG_MODE turns it on for one command;
+#   6. the running container's apt configuration has no trace of
+#      packages.sury.org: its source list, preferences and key went with the
+#      PHP layer (spec D13), so nothing later could install from it.
 #
 # The hermetic half is tests/test-php.sh (build args, validation, the layer's
 # shape, the launcher's argv); none of it can show the layer building or the
 # extensions loading.
 #
-# Mutations 825-826 demonstrate this case failing; 821 (the launcher's
+# Mutations 825-827 demonstrate this case failing; 821 (the launcher's
 # COMPOSER_CACHE_DIR) is shown on 820.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
@@ -95,5 +98,13 @@ fi
 mode="$(agent_exec "$IT_CID" "XDEBUG_MODE=coverage php -r 'echo implode(\",\", xdebug_info(\"mode\"));'" 2>&1)"
 [[ "$mode" == "coverage" ]] && pass "XDEBUG_MODE=coverage turns coverage on for one command" \
   || fail "XDEBUG_MODE=coverage: modes in effect '$mode'"
+
+# ── 6. No trace of Surý in apt's configuration ───────────────────────────────
+# The sentinel proves the look happened: an exec that failed outright would
+# print nothing, which must not read as "nothing left".
+left="$(agent_exec "$IT_CID" 'ls -d /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
+          /usr/share/keyrings/ai-containers-sury-php.gpg 2>/dev/null; grep -rl packages.sury.org /etc/apt 2>/dev/null; echo checked' 2>&1)"
+[[ "$left" == "checked" ]] && pass "no source list, preferences or key for packages.sury.org remains at run time" \
+  || fail "packages.sury.org left in the running image: $(grep -v '^checked$' <<<"$left" | tr '\n' ' ')"
 
 it_finish

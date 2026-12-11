@@ -1,0 +1,19 @@
+# case: 825-php-pinned-runs
+# what: the PHP layer no longer removes packages.sury.org's source list,
+#       preferences and key, so Surý stays an apt source for every later layer
+#       and in the running image — trusted far beyond PHP, against spec D13.
+#
+#       Expected: assertion 6 FAILs (the three files are listed); the rest PASS.
+diff --git a/Dockerfile b/Dockerfile
+index 98f1960..da3924a 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -974,8 +974,6 @@ RUN if [ -n "$PHP_SERIES" ]; then \
+       curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o composer.phar.sha256sum https://getcomposer.org/download/latest-stable/composer.phar.sha256sum && \
+       printf '%s  composer.phar\n' "$(awk '{print $1; exit}' composer.phar.sha256sum)" | sha256sum -c - && \
+       install -m 0755 composer.phar /usr/local/bin/composer && rm -f composer.phar composer.phar.sha256sum && \
+-      rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php \
+-        /usr/share/keyrings/ai-containers-sury-php.gpg && \
+       rm -rf /var/lib/apt/lists/* && \
+       if ! startup="$(php -r '' 2>&1)" || [ -n "$startup" ]; then \
+         echo "ERROR: ${asked} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \

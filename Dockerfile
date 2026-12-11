@@ -897,6 +897,7 @@ ARG PHP_SERIES=
 ARG PHP_EXTENSIONS=
 ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
 RUN if [ -n "$PHP_SERIES" ]; then \
+      if [ "$PHP_SERIES" = ubuntu ]; then asked=php=ON; else asked="php=${PHP_SERIES}"; fi && \
       apt-get update && \
       if [ "$PHP_SERIES" = ubuntu ]; then \
         src="Ubuntu's archive" && \
@@ -913,7 +914,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
           echo "ERROR: php=${PHP_SERIES} in sandbox.conf: packages.sury.org publishes nothing for Ubuntu ${codename} ($repo)." >&2; \
           exit 1; \
         fi && \
-        apt-get install -y --no-install-recommends gpg && \
+        { command -v gpg >/dev/null || apt-get install -y --no-install-recommends gpg; } && \
         GNUPGHOME="$(mktemp -d)" && export GNUPGHOME && \
         curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$GNUPGHOME/apt.gpg" https://packages.sury.org/php/apt.gpg && \
         fprs="$( { gpg --batch --show-keys --with-colons "$GNUPGHOME/apt.gpg" || true; } | awk -F: '$1=="pub"{p=1;next} p&&$1=="fpr"{print $10;p=0}')" && \
@@ -937,6 +938,10 @@ RUN if [ -n "$PHP_SERIES" ]; then \
       pkgs=("php${ver}-cli") && \
       for ext in mbstring xml curl zip intl bcmath gd mysql pgsql sqlite3 readline opcache redis pcov; do \
         if [ "$ext" = opcache ] && dpkg --compare-versions "$ver" ge 8.5; then continue; fi; \
+        if ! apt-cache show "php${ver}-${ext}" >/dev/null 2>&1; then \
+          echo "ERROR: ${asked} in sandbox.conf: no php${ver}-${ext} package in ${src}, and every image gets ${ext} (the baseline)." >&2; \
+          exit 1; \
+        fi; \
         pkgs+=("php${ver}-${ext}"); \
       done && \
       for ext in $PHP_EXTENSIONS; do \
@@ -947,7 +952,12 @@ RUN if [ -n "$PHP_SERIES" ]; then \
         pkgs+=("php${ver}-${ext}"); \
         if [ "$ext" = http ]; then pkgs+=("php${ver}-raphf"); fi; \
       done && \
-      apt-get install -y --no-install-recommends "${pkgs[@]}" && \
+      if ! apt-get install -y --no-install-recommends "${pkgs[@]}"; then \
+        if [ "$PHP_SERIES" != ubuntu ]; then \
+          echo "ERROR: ${asked} in sandbox.conf: apt refused Surý's packages. If it says a dependency is not going to be installed, a Surý package needs a newer library than Ubuntu's, which this layer prefers (priority 100); see docs/components/php.md." >&2; \
+        fi; \
+        exit 1; \
+      fi && \
       if [ "$PHP_SERIES" != ubuntu ]; then \
         installed="$(dpkg-query -W -f='${Version}' "php${ver}-cli")" && \
         madison="$(apt-cache madison "php${ver}-cli")" && \
@@ -968,13 +978,13 @@ RUN if [ -n "$PHP_SERIES" ]; then \
         /usr/share/keyrings/ai-containers-sury-php.gpg && \
       rm -rf /var/lib/apt/lists/* && \
       if ! startup="$(php -r '' 2>&1)" || [ -n "$startup" ]; then \
-        echo "ERROR: php=${PHP_SERIES} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
+        echo "ERROR: ${asked} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:" >&2; \
         printf '%s\n' "$startup" >&2; \
         exit 1; \
       fi && \
       got="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')" && \
       if [ "$got" != "$ver" ]; then \
-        echo "ERROR: php=${PHP_SERIES} in sandbox.conf: the image's php is ${got}, not ${ver}." >&2; \
+        echo "ERROR: ${asked} in sandbox.conf: the image's php is ${got}, not ${ver}." >&2; \
         exit 1; \
       fi && \
       COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-interaction >/dev/null; \

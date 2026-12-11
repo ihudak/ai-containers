@@ -129,6 +129,12 @@ vc $'php=OFF\nphp-extensions=http'
 # ── Part F: the shipped defaults ───────────────────────────────────────────────
 grep -qx 'php=OFF' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships php=OFF" || fail "sandbox.conf ships php=OFF"
 grep -qx 'php-extensions=' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships php-extensions= (none)" || fail "sandbox.conf ships php-extensions="
+# PHP is not a database server: it has its own section header, between the
+# database servers' (mongo=OFF) and its own key.
+hdr_at="$(grep -n '^# ── PHP ' "$REPO_DIR/sandbox.conf" | head -1 | cut -d: -f1)"
+mg_at="$(grep -nx 'mongo=OFF' "$REPO_DIR/sandbox.conf" | cut -d: -f1)"; php_at="$(grep -nx 'php=OFF' "$REPO_DIR/sandbox.conf" | cut -d: -f1)"
+[[ -n "$hdr_at" && -n "$mg_at" && -n "$php_at" && "$mg_at" -lt "$hdr_at" && "$hdr_at" -lt "$php_at" ]] \
+  && pass "sandbox.conf gives php= its own '# ── PHP' section" || fail "sandbox.conf PHP section header (mongo=$mg_at header=$hdr_at php=$php_at)"
 
 # ── Part C: sandbox.sh points Composer's cache into the group's cache volume ───
 sb_run() {  # $1 = sandbox.conf body → prints the path of the captured argv file
@@ -255,6 +261,26 @@ grep -qF "got=\"\$(php -r 'echo PHP_MAJOR_VERSION.\".\".PHP_MINOR_VERSION;')\"" 
   && grep -qF 'COMPOSER_ALLOW_SUPERUSER=1 composer --version' <<<"$layer" \
   && pass "E the build fails unless php is the series asked for and composer runs" || fail "E final checks"
 grep -qF 'rm -rf /var/lib/apt/lists/*' <<<"$layer" && pass "E apt's lists are dropped" || fail "E apt lists"
+# Follow-ups from PR #451's review.
+# Errors name the value the user wrote: php=ON, not PHP_SERIES's internal `ubuntu`.
+grep -qF 'if [ "$PHP_SERIES" = ubuntu ]; then asked=php=ON; else asked="php=${PHP_SERIES}"; fi' <<<"$layer" \
+  && grep -qF 'echo "ERROR: ${asked} php-extensions=${PHP_EXTENSIONS} in sandbox.conf: PHP does not start cleanly:"' <<<"$layer" \
+  && grep -qF 'echo "ERROR: ${asked} in sandbox.conf: the image'"'"'s php is ${got}, not ${ver}."' <<<"$layer" \
+  && ! grep -qF 'echo "ERROR: php=${PHP_SERIES} php-extensions' <<<"$layer" \
+  && pass "E errors that can fire on Ubuntu's path say php=ON, not php=ubuntu" || fail "E asked= in errors"
+# Every baseline package is checked by name before the install, so a series that
+# lacks one fails in sandbox.conf terms, not as apt's "Unable to locate package".
+base_chk="$(at 'and every image gets ${ext} (the baseline).')"
+[[ -n "$base_chk" && -n "$inst_at" && "$base_chk" -lt "$inst_at" ]] \
+  && grep -qF 'echo "ERROR: ${asked} in sandbox.conf: no php${ver}-${ext} package in ${src}, and every image gets ${ext} (the baseline)." >&2; \' <<<"$layer" \
+  && pass "E a baseline package the source lacks fails before the install, naming it" || fail "E baseline names checked"
+# A pin whose install apt refuses says what that most likely means.
+grep -qF 'if ! apt-get install -y --no-install-recommends "${pkgs[@]}"; then' <<<"$layer" \
+  && grep -qF 'a Surý package needs a newer library than Ubuntu'"'"'s, which this layer prefers (priority 100)' <<<"$layer" \
+  && pass "E a refused install on a pin names the likely cause (Surý needing a newer library than Ubuntu's)" || fail "E install failure explained"
+# gpg only when missing: the image's essentials bring gnupg already.
+grep -qF 'command -v gpg >/dev/null || apt-get install -y --no-install-recommends gpg' <<<"$layer" \
+  && pass "E gpg is installed only if the image lacks it" || fail "E gpg only if missing"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
