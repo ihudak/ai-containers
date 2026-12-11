@@ -463,7 +463,7 @@ done
 
 # The real Android SDK and Expo fragments (spec D9, D10; the plan's Task 8
 # completes them from a discovery-mode measurement).
-for pair in android-sdk:dl.google.com android-sdk:maven.google.com expo:exp.host; do
+for pair in android-sdk:dl.google.com android-sdk:maven.google.com android-sdk:repo.reactnative.dev expo:exp.host expo:reactnative.directory; do
   grep -qxF "${pair#*:}" < <(real_entries "$REPO_DIR/allowlist-domains.d/${pair%%:*}.txt" 2>/dev/null) \
     && pass "the ${pair%%:*} fragment allows ${pair#*:}" || fail "the ${pair%%:*} fragment lacks ${pair#*:}"
 done
