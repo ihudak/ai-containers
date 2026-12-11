@@ -525,7 +525,9 @@ jobs:
     # Real headroom over one image build (the PR gate builds the default image,
     # this one's base, in about five minutes) plus seconds per case, and below
     # the sum of the cases' own timeouts — the same trade as the jobs above.
-    timeout-minutes: 30
+    # 45, not 30, since the android variant joined: a third image build (with a
+    # JDK from SDKMAN) and an Android SDK bootstrap of about a minute.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -546,6 +548,15 @@ jobs:
         if: always()
         run: >-
           ./tests/integration/run.sh --tags packages --variant mariadb --require packages
+          ${{ inputs.cases && format('--cases {0}', inputs.cases) || '' }}
+
+      # The Android SDK (830): openjdk=17 android-sdk=ON expo=ON. Its case needs
+      # the network (the SDK downloads at container start) and an x86-64 runner,
+      # which ubuntu-24.04 is; run.sh removes the mariadb image before this build.
+      - name: Packages tier (android variant)
+        if: always()
+        run: >-
+          ./tests/integration/run.sh --tags packages --variant android --require packages
           ${{ inputs.cases && format('--cases {0}', inputs.cases) || '' }}
 
       - name: Budget

@@ -3425,6 +3425,10 @@ container_env_filter() {
           why="only the container's root setup reads $name, and container.env does not reach it" ;;
         ALLOWLIST_IPV6_SET|BLOCKED_CAPTURE_ENABLED|BLOCKED_INTERNAL_DIR|NFLOG_GROUP|DISCOVERY_INTERNAL_DIR)
           why="only the container's root setup reads $name, and container.env does not reach it" ;;
+        # Read as root by the entrypoint's Android SDK steps; the launcher sets both
+        # itself when android-sdk=ON, and with it off they must not arrive at all.
+        ANDROID_HOME|AI_ANDROID_SDK_PACKAGES)
+          why="the launcher sets $name when android-sdk=ON in sandbox.conf, and container.env does not reach the container's root setup" ;;
       esac
     fi
     if [[ -n "$why" ]]; then
