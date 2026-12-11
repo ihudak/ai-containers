@@ -43,7 +43,9 @@ launcher_up restricted || it_finish
 logs="$(docker logs "$IT_CID" 2>&1)"
 
 # ── 1. The reconcile ran to its end ────────────────────────────────────────────
-if grep -qF '[android-sdk-reconcile] done.' <<<"$logs" && ! grep -q '^\[android-sdk-reconcile\] FAILED:' <<<"$logs"; then
+if grep -qF '[android-sdk-reconcile] downloading the command-line tools' <<<"$logs" \
+   && grep -qF '[android-sdk-reconcile] command-line tools 24.0 installed' <<<"$logs" \
+   && grep -qF '[android-sdk-reconcile] done.' <<<"$logs" && ! grep -q '^\[android-sdk-reconcile\] FAILED:' <<<"$logs"; then
   pass "the first start bootstrapped the SDK through the restricted firewall, with no FAILED: line"
 else
   fail "the reconcile did not finish cleanly:"

@@ -20,7 +20,7 @@ Nothing of the SDK is baked into the image. It lives in a Docker volume per grou
 
 `sdkmanager`, `avdmanager`, `adb` and `android` resolve in any shell, login or not (`docker exec … bash -c "./gradlew …"` included). From command-line tools 24.0, Google ships `sdkmanager` as a deprecated wrapper of the new **Android CLI**, `android` (`android sdk` replaces `sdkmanager`); both work. `sdkmanager --version` prints the CLI's version, not the tools'.
 
-**Turning android-sdk on accepts Google's Android SDK licence terms** ([developer.android.com/studio/terms](https://developer.android.com/studio/terms)): the first start accepts them for the group's SDK, because nothing else in the container can, and the Android Gradle Plugin's own installs need them.
+**Turning android-sdk on accepts Google's Android SDK licence terms** ([developer.android.com/studio/terms](https://developer.android.com/studio/terms)): the first start accepts them for the group's SDK, because nothing else in the container can, and the Android Gradle Plugin's own installs need them. With command-line tools 24.0 the licences are written by the first install (`sdkmanager --licenses` is a no-op there), so the ones accepted are those of what the start installs — `android-sdk-license`, which covers the platform, build-tools, NDK and CMake. A package under another licence (a preview platform, say) that the Android Gradle Plugin then cannot install: list it in `android-sdk-packages`, and the start accepts its licence.
 
 ## `android-sdk-packages=`
 
@@ -29,7 +29,7 @@ Extra `sdkmanager` package paths, comma-separated, installed at every start if m
 ## Requirements
 
 - **A JDK.** `./build.sh` refuses `android-sdk=ON` without one: set `openjdk=17.0.<n>` (React Native documents JDK 17 or newer; SDKMAN's Temurin 17 was `17.0.21.1+2` on 2026-12-11).
-- **Memory: 16 GB.** A React Native build compiles C++ with a compiler per CPU beside the Gradle and Kotlin daemons. Measured on 4 CPUs: at 8 GB the kernel killed the Gradle daemon after 48 minutes ("Gradle build daemon disappeared unexpectedly"); at 16 GB the same build finished in 34 minutes. A launch under 16 GB says so. Set `CONTAINER_MEMORY=16g` (and `CONTAINER_MEMORY_SWAP=16g`) in `sandbox.env`.
+- **Memory: 16 GB.** A React Native build compiles C++ with a compiler per CPU beside the Gradle and Kotlin daemons. Measured on 4 CPUs: at 8 GB the kernel killed the Gradle daemon after 48 minutes ("Gradle build daemon disappeared unexpectedly"); at 16 GB the same build finished in 34 minutes. A launch under 16 GB says so. Set `CONTAINER_MEMORY=16g` (and `CONTAINER_MEMORY_SWAP=16g`) in `sandbox.env`. The Gradle heap is the project's own setting, `org.gradle.jvmargs=-Xmx…` in `android/gradle.properties` (the app measured used `-Xmx2048m`); with less memory to spare, fewer parallel workers (`org.gradle.workers.max=2`) also lower the peak.
 - **Restricted mode** works once the image is rebuilt with the key on: `allowlist-domains.d/android-sdk.txt` allows Google's SDK and Maven host and React Native's Maven repository; Gradle, Maven Central and npm are already allowed. A repository your own project adds (`maven { url 'https://www.jitpack.io' }`) goes in `allowlist-domains.d/custom.txt`.
 
 ## Platforms: x86-64 hosts only

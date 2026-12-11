@@ -45,10 +45,11 @@ Usage:
   ./group.sh gc [--all] [--yes]      Remove this home's Ruby, temp, cache and Android SDK volumes whose group directory is gone
 
 Notes:
-  - A group owns up to four things: the directory ~/.ai-containers/<group>/;
+  - A group owns up to five things: the directory ~/.ai-containers/<group>/;
     the Docker volumes holding its containers' /var/tmp and ~/.cache, which its
-    first launch makes; and, once you have built with a ruby= version, the
-    Docker volume holding its Ruby home. 'rm' removes all four, but keeps a
+    first launch makes; once you have built with a ruby= version, the Docker
+    volume holding its Ruby home; and, with android-sdk=ON, the one holding its
+    Android SDK. 'rm' removes them all, but keeps a
     volume another home on this docker made; deleting the directory by hand
     orphans the volumes ('gc' cleans those up afterwards).
   - To empty a group's cache, remove its cache volume while no container of the

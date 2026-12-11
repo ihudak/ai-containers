@@ -220,10 +220,15 @@ for m in restricted discovery open; do
     grab && /;;/ {grab=0}
     grab {print}
   ' "$REPO_DIR/entrypoint.sh")"
-  order="$(grep -E '^[[:space:]]*(link_default_ruby|chown_android_sdk_root|run_android_sdk_reconcile|link_android_sdk|run_agent_tools_reconcile)$' <<<"$block" | tr -d ' ' | tr '\n' ' ')"
-  [[ "$order" == "link_default_ruby chown_android_sdk_root run_android_sdk_reconcile link_android_sdk run_agent_tools_reconcile " ]] \
-    && pass "$m: the Android SDK is chowned, reconciled, then linked, after Ruby and before the agent tools" \
-    || fail "$m: Android SDK wiring order (got: $order)"
+  # The root chown comes BEFORE any step that runs agent-controlled code (the
+  # rvm reconcile sources the agent-writable ~/.rvm/scripts/rvm): run after
+  # one, it would chown wherever the agent had pointed ~/Android meanwhile.
+  first="$(grep -E '^[[:space:]]*(chown_rvm_root|chown_android_sdk_root|run_ruby_reconcile)$' <<<"$block" | tr -d ' ' | tr '\n' ' ')"
+  order="$(grep -E '^[[:space:]]*(link_default_ruby|run_android_sdk_reconcile|link_android_sdk|run_agent_tools_reconcile)$' <<<"$block" | tr -d ' ' | tr '\n' ' ')"
+  [[ "$first" == "chown_rvm_root chown_android_sdk_root run_ruby_reconcile " \
+     && "$order" == "link_default_ruby run_android_sdk_reconcile link_android_sdk run_agent_tools_reconcile " ]] \
+    && pass "$m: the Android SDK's root chown runs before any agent code; the reconcile and the links after Ruby, before the agent tools" \
+    || fail "$m: Android SDK wiring order (got: $first| $order)"
 done
 fn_body() { awk -v f="$1" '$0 ~ "^"f"\\(\\) \\{" {g=1} g {print} g && /^}/ {exit}' "$REPO_DIR/entrypoint.sh"; }
 grep -qF 'env HOME="/home/$sandbox_user" ANDROID_HOME="${ANDROID_HOME}" AI_ANDROID_SDK_PACKAGES="${AI_ANDROID_SDK_PACKAGES:-}"' <<<"$(fn_body run_android_sdk_reconcile)" \
@@ -231,10 +236,25 @@ grep -qF 'env HOME="/home/$sandbox_user" ANDROID_HOME="${ANDROID_HOME}" AI_ANDRO
   && grep -qF 'as_sandbox_user' <<<"$(fn_body run_android_sdk_reconcile)" \
   && pass "the reconcile runs as the sandbox user, with a fixed environment, and cannot fail the start" \
   || fail "run_android_sdk_reconcile shape"
-grep -qF 'chown "${SANDBOX_UID:-1000}:${SANDBOX_GID:-1000}" "$d" "${d%/*}"' <<<"$(fn_body chown_android_sdk_root)" \
-  && ! grep -q -- '-R' <<<"$(fn_body chown_android_sdk_root)" \
-  && pass "chown_android_sdk_root hands ~/Android/Sdk and ~/Android to the agent, non-recursively" \
-  || fail "chown_android_sdk_root shape"
+# chown_android_sdk_root, driven against a temp home with a recording chown:
+# plain directories are handed over with -h (never following a link), and a
+# link at ~/Android or at ~/Android/Sdk gets nothing.
+ct="$(mktemp -d)"
+run_chown() {
+  : > "$ct/calls"
+  bash -c "chown() { printf '%s\n' \"\$*\" >> '$ct/calls'; }; sandbox_user=dev; ANDROID_HOME=x; $(fn_body chown_android_sdk_root | sed "s|/home/|$ct/home/|g"); chown_android_sdk_root" 2>&1
+}
+mkdir -p "$ct/home/dev/Android/Sdk"; run_chown >/dev/null
+[[ "$(cat "$ct/calls")" == "-h 1000:1000 $ct/home/dev/Android/Sdk $ct/home/dev/Android" ]] \
+  && pass "chown_android_sdk_root hands ~/Android/Sdk and ~/Android to the agent with -h, non-recursively" \
+  || fail "chown_android_sdk_root, plain directories (calls: $(cat "$ct/calls"))"
+rm -rf "$ct/home/dev/Android"; mkdir -p "$ct/elsewhere/Sdk"; ln -s "$ct/elsewhere" "$ct/home/dev/Android"; run_chown >/dev/null
+[[ ! -s "$ct/calls" ]] && pass "a link at ~/Android: root chowns nothing (it would follow it anywhere)" \
+  || fail "chown_android_sdk_root followed a linked ~/Android (calls: $(cat "$ct/calls"))"
+rm -f "$ct/home/dev/Android"; mkdir -p "$ct/home/dev/Android"; ln -s "$ct/elsewhere/Sdk" "$ct/home/dev/Android/Sdk"; run_chown >/dev/null
+[[ ! -s "$ct/calls" ]] && pass "a link at ~/Android/Sdk: root chowns nothing" \
+  || fail "chown_android_sdk_root followed a linked Sdk (calls: $(cat "$ct/calls"))"
+rm -rf "$ct"
 # _link_android_sdk_bins <sdk> <bin-dir>, driven against temp directories.
 lt="$(mktemp -d)"; mkdir -p "$lt/sdk/cmdline-tools/latest/bin" "$lt/sdk/platform-tools" "$lt/bin"
 # Each fake tool prints the path it was invoked by: 24.0's sdkmanager finds the

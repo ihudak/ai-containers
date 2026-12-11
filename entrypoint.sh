@@ -155,11 +155,16 @@ link_default_ruby() {
 # mount point, and the ~/Android above it, root's; hand both to the agent, as
 # chown_rvm_root does ~/.rvm. Non-recursive: the reconcile writes everything below
 # as the agent.
+# Root, in a home the agent writes: called BEFORE any step that runs agent code
+# (the rvm reconcile sources ~/.rvm/scripts/rvm), never touching a link (-h,
+# and nothing at all when ~/Android or ~/Android/Sdk is one). Run later, or
+# following links, it would chown wherever the agent had pointed ~/Android —
+# /usr/local/bin, whose scripts root runs (final review, 2026-12-11).
 chown_android_sdk_root() {
   [[ -n "${ANDROID_HOME:-}" ]] || return 0
   local d="/home/$sandbox_user/Android/Sdk"
-  [[ -d "$d" ]] || return 0
-  chown "${SANDBOX_UID:-1000}:${SANDBOX_GID:-1000}" "$d" "${d%/*}" 2>/dev/null || true
+  [[ ! -L "${d%/*}" && ! -L "$d" && -d "$d" ]] || return 0
+  chown -h "${SANDBOX_UID:-1000}:${SANDBOX_GID:-1000}" "$d" "${d%/*}" 2>/dev/null || true
 }
 
 # Install the command-line tools, licences, platform-tools and the configured
@@ -546,9 +551,9 @@ case "$mode" in
     # process ever holds it.
     setup_agent_tmp
     chown_rvm_root
+    chown_android_sdk_root
     run_ruby_reconcile
     link_default_ruby
-    chown_android_sdk_root
     run_android_sdk_reconcile
     link_android_sdk
     run_agent_tools_reconcile
@@ -598,9 +603,9 @@ case "$mode" in
     # capabilities asserts the drop.
     setup_agent_tmp
     chown_rvm_root
+    chown_android_sdk_root
     run_ruby_reconcile
     link_default_ruby
-    chown_android_sdk_root
     run_android_sdk_reconcile
     link_android_sdk
     run_agent_tools_reconcile
@@ -626,9 +631,9 @@ case "$mode" in
 
     setup_agent_tmp
     chown_rvm_root
+    chown_android_sdk_root
     run_ruby_reconcile
     link_default_ruby
-    chown_android_sdk_root
     run_android_sdk_reconcile
     link_android_sdk
     run_agent_tools_reconcile

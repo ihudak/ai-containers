@@ -93,6 +93,17 @@ upgraded.
 | D14 | New keys only, no schema bump. | AGENTS.md "Schema changes to sandbox.conf". |
 | D15 | **x86-64 only, and ARM warns instead of failing.** Google ships the Linux SDK's native tools (`platform-tools`/`adb`, build-tools, CMake, NDK 27, AGP's `aapt2`, React Native's `hermesc`) for x86-64 only, so on any arm64 image (Apple silicon, ARM Linux, Windows on ARM) a build cannot work. There, `android-sdk=ON` (and `android-sdk-packages`) neither fails the build nor the start: `build.sh` prints a `WARNING:` naming the architecture, and each launch prints one `WARNING:` line and neither mounts the volume nor runs the reconcile. Everything else in the container works. The `sandbox.conf` block says "x86-64 hosts only" and what ARM gets; `docs/components/android-sdk.md` has a Platforms section saying the same and pointing ARM users at building on the host. *(The user asked for this to be documented properly and doubted that failing was right; warn-and-skip is my call.)* | A team shares one `sandbox.conf`; refusing would force per-machine configs on a mixed team, while a warning lets the same file serve everyone. |
 
+**Correction to D6 (2026-12-11, measured):** from command-line tools 24.0,
+`sdkmanager` is a wrapper of the new "Android CLI": `--licenses` is a no-op,
+and the licence is written by the first install run with `yes` on its stdin.
+The reconcile installs first and checks the licence file, keeping `--licenses`
+only as the fallback for older tools. The same change makes `sdkmanager
+--version` print the CLI's version, so the integration case checks the
+installed revision from `source.properties` and runs `sdkmanager
+--list_installed` instead (the Testing section's `--version`); and run through a
+symlink, sdkmanager cannot find the SDK, so the entrypoint writes exec
+launchers rather than links (D3).
+
 **Correction to D13 (2026-12-11, measured):** "at least 6–8 GB" is too little
 for a React Native app with native code. A cold `./gradlew assembleDebug` of an
 Expo SDK 54 app (React Native 0.81, new architecture) on 4 CPUs was OOM-killed

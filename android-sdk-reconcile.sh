@@ -63,6 +63,16 @@ log(){ printf '[android-sdk-reconcile] %s\n' "$*"; }
 tools="$sdk/cmdline-tools"
 latest="$tools/latest"
 revision_of() { sed -n 's/^Pkg\.Revision=//p' "$1/source.properties" 2>/dev/null | head -1; }
+tools_failed=0
+tools_fail() { log "FAILED: command-line tools — $*"; tools_failed=1; }
+
+# An earlier start killed part-way: its temp folders go (up to ~0.5 GB each),
+# and a latest.old it left between the two renames becomes latest again. Under
+# the lock, so no other start is swapping now.
+rm -rf "$sdk"/.cmdline-tools.* 2>/dev/null
+if [[ ! -e "$latest" && ! -L "$tools/latest.old" && -d "$tools/latest.old" ]]; then
+  mv "$tools/latest.old" "$latest" && log "restored the command-line tools an interrupted start had set aside"
+fi
 
 # 1. Command-line tools: missing, or older than the pin.
 have="$(revision_of "$latest")"
@@ -79,16 +89,16 @@ if (( need )); then
   # place: `latest` is never a half-unpacked tree, and a failure leaves what
   # was there.
   if ! tmp="$(mktemp -d "$sdk/.cmdline-tools.XXXXXX" 2>/dev/null)"; then
-    log "FAILED: command-line tools — cannot make a temporary directory in $sdk"
+    tools_fail "cannot make a temporary directory in $sdk"
   else
     if ! curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$tmp/tools.zip" "$CMDLINE_TOOLS_URL"; then
-      log "FAILED: command-line tools — the download from $CMDLINE_TOOLS_URL failed"
+      tools_fail "the download from $CMDLINE_TOOLS_URL failed"
     elif ! printf '%s  %s\n' "$CMDLINE_TOOLS_SHA256" "$tmp/tools.zip" | sha256sum -c - >/dev/null 2>&1; then
-      log "FAILED: command-line tools — the download does not match the pinned SHA-256 ($CMDLINE_TOOLS_SHA256)"
+      tools_fail "the download does not match the pinned SHA-256 ($CMDLINE_TOOLS_SHA256)"
     elif ! unzip -q "$tmp/tools.zip" -d "$tmp/x"; then
-      log "FAILED: command-line tools — the archive could not be unpacked"
+      tools_fail "the archive could not be unpacked"
     elif [[ ! -x "$tmp/x/cmdline-tools/bin/sdkmanager" ]]; then
-      log "FAILED: command-line tools — the archive has no cmdline-tools/bin/sdkmanager"
+      tools_fail "the archive has no cmdline-tools/bin/sdkmanager"
     else
       mkdir -p "$tools"
       rm -rf "$tools/latest.old"
@@ -98,7 +108,7 @@ if (( need )); then
         log "command-line tools $CMDLINE_TOOLS_REVISION installed"
       else
         [[ ! -e "$tools/latest.old" ]] || mv "$tools/latest.old" "$latest"
-        log "FAILED: command-line tools — could not move them into $latest"
+        tools_fail "could not move them into $latest"
       fi
     fi
     rm -rf "$tmp"
@@ -107,7 +117,10 @@ fi
 
 sdkmanager="$latest/bin/sdkmanager"
 if [[ ! -x "$sdkmanager" ]]; then
-  log "FAILED: no sdkmanager at $sdkmanager; the next start tries again"
+  # One FAILED: line per cause: when the tools step already said why, this
+  # only says what follows from it.
+  if (( tools_failed )); then log "no sdkmanager, so nothing else is installed; the next start tries again"
+  else log "FAILED: no sdkmanager at $sdkmanager; the next start tries again"; fi
   log "done."
   exit 0
 fi

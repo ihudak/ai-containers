@@ -85,8 +85,15 @@ fi
 run_case() {
   local setup="$1"; shift
   local d; d="$(mktemp -d "$TMP/case.XXXXXX")"
-  H="$d/sdk"; CALLS="$d/calls"; : > "$CALLS"; mkdir -p "$H" "$d/bin"
-  if [[ "$setup" == rev:* ]]; then
+  H="$d/sdk"; CALLS="$d/calls"; : > "$CALLS"; mkdir -p "$H" "$d/bin" "$d/cwd"
+  : > "$d/cwd/ndkx"   # the script runs here: what `ndk*` would match, were the list glob-expanded
+  if [[ "$setup" == interrupted ]]; then
+    # An earlier start killed mid-download (a temp folder left) and between the
+    # two renames (latest.old, no latest).
+    mk_tree "$d/pre" 24.0 with
+    mkdir -p "$H/cmdline-tools" "$H/.cmdline-tools.AbC123/x"; : > "$H/.cmdline-tools.AbC123/x/junk"
+    mv "$d/pre/cmdline-tools" "$H/cmdline-tools/latest.old"
+  elif [[ "$setup" == rev:* ]]; then
     mk_tree "$d/pre" "${setup#rev:}" with
     mkdir -p "$H/cmdline-tools"; mv "$d/pre/cmdline-tools" "$H/cmdline-tools/latest"
     : > "$H/cmdline-tools/latest/old-marker"
@@ -109,7 +116,8 @@ UNZIP
     printf '#!/usr/bin/env bash\ncase " $* " in *" -n "*) [[ "${FLOCK_BUSY:-0}" == 1 ]] && exit 75 ;; *" -w "*) [[ "${FLOCK_HELD:-0}" == 1 ]] && exit 75 ;; esac; exit 0\n' > "$d/bin/flock"
   fi
   chmod +x "$d/bin/"*
-  OUT="$(env PATH="$d/bin:$SANDBOX_PATH" HOME="$d" ANDROID_HOME="$H" CALLS="$CALLS" "$@" timeout 60 bash "${SCRIPT_UNDER_TEST:-$TESTED}" 2>&1)"; RC=$?
+  OUT="$(cd "$d/cwd" && env PATH="$d/bin:$SANDBOX_PATH" HOME="$d" ANDROID_HOME="$H" CALLS="$CALLS" "$@" timeout 60 bash "${SCRIPT_UNDER_TEST:-$TESTED}" 2>&1)"; RC=$?
+  : "${PRE_HOOK:=}"
 }
 downloads() { grep -c '^curl ' "$CALLS"; }
 rev_now() { sed -n 's/^Pkg\.Revision=//p' "$H/cmdline-tools/latest/source.properties" 2>/dev/null; }
@@ -157,10 +165,16 @@ run_case rev:23.0
 run_case rev:25.0
 [[ "$RC" -eq 0 && "$(downloads)" == 0 && "$(rev_now)" == 25.0 ]] \
   && pass "tools newer than the pin (25.0) are kept, not downgraded" || fail "no downgrade (rc=$RC; rev=$(rev_now); out: $OUT)"
+# Versions, not strings: 9.0 < 24.0 < 100.0 (a string compare gets both wrong).
+run_case rev:9.0
+[[ "$RC" -eq 0 && "$(downloads)" == 1 && "$(rev_now)" == 24.0 ]] && pass "9.0 is older than 24.0: replaced" || fail "9.0 (rev=$(rev_now); out: $OUT)"
+run_case rev:100.0
+[[ "$RC" -eq 0 && "$(downloads)" == 0 && "$(rev_now)" == 100.0 ]] && pass "100.0 is newer than 24.0: kept" || fail "100.0 (rev=$(rev_now); out: $OUT)"
 
 # ── Failures leave the volume as it was (Review Focus 1, 3) ───────────────────
 SCRIPT_UNDER_TEST="$SCRIPT" run_case empty
 [[ "$RC" -eq 0 && "$OUT" == *'FAILED: command-line tools'*'SHA-256'* && ! -e "$H/cmdline-tools/latest" ]] && no_temp \
+  && [[ "$(grep -c 'FAILED:' <<<"$OUT")" == 1 ]] \
   && pass "a download that does not match the pinned SHA-256 is refused, by name; nothing is installed" \
   || fail "checksum mismatch (rc=$RC; out: $OUT)"
 SCRIPT_UNDER_TEST="$SCRIPT" run_case rev:23.0
@@ -175,6 +189,15 @@ run_case rev:23.0 STUB_UNZIP_RC=9
 run_case rev:23.0 "STUB_TREE=$TMP/tree-nosdk"
 [[ "$RC" -eq 0 && "$OUT" == *'FAILED: command-line tools'*'sdkmanager'* && "$(rev_now)" == 23.0 && -e "$H/cmdline-tools/latest/old-marker" ]] && no_temp \
   && pass "an archive without cmdline-tools/bin/sdkmanager is refused and leaves 23.0 in place" || fail "no sdkmanager in archive (rc=$RC; out: $OUT)"
+
+# ── An interrupted earlier start ──────────────────────────────────────────────
+# Killed mid-download, it left a temp folder (up to ~0.5 GB); killed between the
+# two renames, it left latest.old and no latest. The next start, under the lock,
+# removes the one and puts the other back.
+run_case interrupted
+[[ "$RC" -eq 0 && "$(downloads)" == 0 && ! -e "$H/.cmdline-tools.AbC123" && -x "$H/cmdline-tools/latest/bin/sdkmanager" && ! -e "$H/cmdline-tools/latest.old" ]] \
+  && pass "an interrupted start's temp folder is removed and its latest.old put back as latest, with no download" \
+  || fail "interrupted start (rc=$RC; downloads=$(downloads); left: $(ls -a "$H" "$H/cmdline-tools" 2>&1 | tr '\n' ' '); out: $OUT)"
 
 # ── The lock ──────────────────────────────────────────────────────────────────
 run_case empty FLOCK_BUSY=1

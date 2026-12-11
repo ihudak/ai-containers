@@ -4,7 +4,7 @@
 expo=ON    # allowlist what the Expo CLI reaches without a login
 ```
 
-An allowlist-only key: nothing is installed (`npx expo` comes from the project's `node_modules`). With it on, `npx expo start`, `npx expo install` and `npx expo-doctor` work in restricted mode (measured). `npx expo prebuild` was not measured — the app measured commits its `android/` directory — so its first run may name a host to add. It is useful with or without [`android-sdk`](android-sdk.md) — dependency upgrades and `expo start` need no SDK.
+An allowlist-only key: nothing is installed (`npx expo` comes from the project's `node_modules`). With it on, `npx expo start`, `npx expo install` and `npx expo-doctor` reach what they need in restricted mode: the hosts they reached in a discovery-mode run are all allowlisted (measured; the restricted run itself built the app, not these). `npx expo prebuild` was not measured — the app measured commits its `android/` directory — so its first run may name a host to add. It is useful with or without [`android-sdk`](android-sdk.md) — dependency upgrades and `expo start` need no SDK.
 
 ## What it allows
 
