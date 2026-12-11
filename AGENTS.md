@@ -165,8 +165,10 @@ refused with the series to write. A pin fails closed, by name: the suite's
 `Release` is fetched before apt sees the repository, the key is compared with
 `SURY_PHP_FINGERPRINT` before it becomes a keyring, the series is looked up by name,
 and the installed `php<ver>-cli` must be Surý's. Surý is trusted for PHP only and
-only in that layer: `php*` at apt priority 990, everything else at 100, and its
-source, preferences and key are removed at the end of the layer. The baseline
+only in that layer: `php*` and `libpcre2-*` (Surý's PHP for 24.04 needs
+`libpcre2-8-0` >= 10.47 since 2026-12-11; Ubuntu has 10.42) at apt priority 990,
+everything else at 100, and its source, preferences and key are removed at the
+end of the layer. The baseline
 extensions are fixed (spec D5; `opcache` skipped from 8.5, where it is core);
 `php-extensions=` adds `php<ver>-<name>` for each `[a-z0-9_]+` name, each checked
 with `apt-cache show` before the install so a missing one is named, and `http`
