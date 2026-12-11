@@ -237,13 +237,17 @@ grep -qF 'chown "${SANDBOX_UID:-1000}:${SANDBOX_GID:-1000}" "$d" "${d%/*}"' <<<"
   || fail "chown_android_sdk_root shape"
 # _link_android_sdk_bins <sdk> <bin-dir>, driven against temp directories.
 lt="$(mktemp -d)"; mkdir -p "$lt/sdk/cmdline-tools/latest/bin" "$lt/sdk/platform-tools" "$lt/bin"
-for b in cmdline-tools/latest/bin/sdkmanager cmdline-tools/latest/bin/android platform-tools/adb; do printf '#!/bin/sh\n' > "$lt/sdk/$b"; chmod +x "$lt/sdk/$b"; done
+# Each fake tool prints the path it was invoked by: 24.0's sdkmanager finds the
+# SDK from that path, and through a symlink fails ("Could not determine SDK
+# root", measured 2026-12-11), so what is linked must run the tool by its path.
+for b in cmdline-tools/latest/bin/sdkmanager cmdline-tools/latest/bin/android platform-tools/adb; do printf '#!/bin/sh\necho "$0 $*"\n' > "$lt/sdk/$b"; chmod +x "$lt/sdk/$b"; done
 mkdir -p "$lt/bin/avdmanager.d"
 out="$(bash -c "$(fn_body _link_android_sdk_bins); _link_android_sdk_bins '$lt/sdk' '$lt/bin'" 2>&1)"; rc=$?
-[[ "$rc" -eq 0 && "$(readlink "$lt/bin/sdkmanager")" == "$lt/sdk/cmdline-tools/latest/bin/sdkmanager" \
-   && "$(readlink "$lt/bin/adb")" == "$lt/sdk/platform-tools/adb" && ! -e "$lt/bin/avdmanager" \
-   && "$(readlink "$lt/bin/android")" == "$lt/sdk/cmdline-tools/latest/bin/android" ]] \
-  && pass "sdkmanager, android (the Android CLI of tools 24.0) and adb are linked onto the bin dir; a tool not installed (avdmanager) gets no link" \
+[[ "$rc" -eq 0 && ! -L "$lt/bin/sdkmanager" && -x "$lt/bin/sdkmanager" \
+   && "$("$lt/bin/sdkmanager" --list_installed 'a b')" == "$lt/sdk/cmdline-tools/latest/bin/sdkmanager --list_installed a b" \
+   && "$("$lt/bin/android" sdk)" == "$lt/sdk/cmdline-tools/latest/bin/android sdk" \
+   && "$("$lt/bin/adb" version)" == "$lt/sdk/platform-tools/adb version" && ! -e "$lt/bin/avdmanager" ]] \
+  && pass "sdkmanager, android (the Android CLI of tools 24.0) and adb get launchers on the bin dir that run each tool by its own path, arguments intact; a tool not installed (avdmanager) gets none" \
   || fail "_link_android_sdk_bins (rc=$rc; out: $out; $(ls -l "$lt/bin" | tr '\n' ' '))"
 rm -rf "$lt/bin/sdkmanager"; mkdir "$lt/bin/sdkmanager"
 out="$(bash -c "$(fn_body _link_android_sdk_bins); _link_android_sdk_bins '$lt/sdk' '$lt/bin'" 2>&1)"; rc=$?

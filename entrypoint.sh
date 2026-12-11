@@ -173,17 +173,22 @@ run_android_sdk_reconcile() {
     bash /usr/local/bin/android-sdk-reconcile.sh || true
 }
 
-# _link_android_sdk_bins <sdk> <bin-dir>: link sdkmanager, avdmanager, android
+# _link_android_sdk_bins <sdk> <bin-dir>: put sdkmanager, avdmanager, android
 # (the "Android CLI" of command-line tools 24.0, `android sdk` replacing
-# sdkmanager) and adb onto <bin-dir>, each only when installed, so non-login shells resolve them
-# (spec D3). A real directory where a link would go is left alone.
+# sdkmanager) and adb on <bin-dir>, each only when installed, so non-login
+# shells find them (spec D3). Launchers, not symlinks: 24.0's sdkmanager finds
+# the SDK from the path it was run by, and run through a symlink it fails with
+# "Could not determine SDK root" (measured 2026-12-11), so each launcher runs
+# its tool by the tool's own path. A real directory in the way is left alone.
 _link_android_sdk_bins() {
-  local sdk="$1" dest="$2" pair b target
+  local sdk="$1" dest="$2" pair b target tmp
+  [[ "$sdk" != *"'"* ]] || return 0
   for pair in cmdline-tools/latest/bin/sdkmanager cmdline-tools/latest/bin/avdmanager cmdline-tools/latest/bin/android platform-tools/adb; do
-    b="${pair##*/}"; target="$sdk/$pair"
+    b="${pair##*/}"; target="$sdk/$pair"; tmp="$dest/.$b.android-sdk.tmp"
     [[ -x "$target" && ! -d "$target" ]] || continue
     [[ -d "$dest/$b" && ! -L "$dest/$b" ]] && continue
-    ln -sfn "$target" "$dest/$b" 2>/dev/null || true
+    if printf '#!/bin/sh\nexec '"'"'%s'"'"' "$@"\n' "$target" > "$tmp" 2>/dev/null \
+       && chmod 755 "$tmp" && mv -f "$tmp" "$dest/$b"; then :; else rm -f "$tmp"; fi
   done
   return 0
 }
