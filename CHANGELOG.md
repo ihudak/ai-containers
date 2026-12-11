@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **ffmpeg and tesseract: `ffmpeg=`, `tesseract=` and `tesseract-languages=`.**
   Ubuntu 24.04's ffmpeg 6.1 (`ffmpeg`, `ffprobe`) and tesseract 5.3 (English
   and orientation detection), baked into the image when on, for code that
-  shells out to them (pydub, moviepy, pytesseract). `tesseract-languages=deu,lat`
+  shells out to them (pydub, pytesseract). `tesseract-languages=deu,lat`
   adds language packs by tesseract's codes, each checked by name at build time.
   A project that never sets the keys builds exactly as before. ffmpeg costs
   about 410 MB of image, tesseract about 30 MB. See
