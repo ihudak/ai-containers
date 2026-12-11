@@ -73,6 +73,21 @@ php_extension_names() {
   return 0
 }
 
+# tesseract_language_names — tesseract-languages, one code per line: each comma
+# entry trimmed, empty entries dropped, OFF meaning none. Split with read, never
+# an unquoted expansion, which would glob-expand the user's text.
+tesseract_language_names() {
+  local raw e parts=()
+  raw="$(version_list tesseract-languages)"
+  IFS=, read -r -a parts <<<"$raw"
+  for e in ${parts[@]+"${parts[@]}"}; do
+    e="${e#"${e%%[![:space:]]*}"}"
+    e="${e%"${e##*[![:space:]]}"}"
+    [[ -n "$e" ]] && printf '%s\n' "$e"
+  done
+  return 0
+}
+
 validate_config() {
   if is_enabled copilot && ! is_enabled github-cli; then
     printf 'NOTE: copilot=ON implies github-cli. gh CLI will be installed for authentication.\n' >&2
@@ -245,6 +260,28 @@ validate_config() {
       exit 1
     fi
   done < <(android_sdk_package_names)
+  # ffmpeg and tesseract: ON or OFF. tesseract-languages are tesseract's own codes
+  # (deu, chi_sim, script-latn), each installed as tesseract-ocr-<code>; whether
+  # Ubuntu has the pack is the layer's check, by name.
+  local media_key media_val tess_code tess_re='^[a-z][a-z0-9_-]*$'
+  for media_key in ffmpeg tesseract; do
+    media_val=$(get_versions "$media_key")
+    if [[ -n "$media_val" && "$media_val" != "ON" && "$media_val" != "OFF" ]]; then
+      printf 'ERROR: %s takes ON or OFF (got: "%s").\n' "$media_key" "$media_val" >&2
+      exit 1
+    fi
+  done
+  if [[ -n "$(tesseract_language_names)" ]] && ! is_enabled tesseract; then
+    printf 'ERROR: tesseract-languages is set but tesseract is off.\n' >&2
+    printf '       Turn tesseract on or leave tesseract-languages empty.\n' >&2
+    exit 1
+  fi
+  while IFS= read -r tess_code; do
+    if [[ ! "$tess_code" =~ $tess_re ]]; then
+      printf 'ERROR: tesseract-languages entry "%s" is not a tesseract language code (lowercase, e.g. deu or chi_sim).\n' "$tess_code" >&2
+      exit 1
+    fi
+  done < <(tesseract_language_names)
   # One server on localhost:3306 and /var/run/mysqld/mysqld.sock, and their
   # packages conflict: the image can hold MySQL or MariaDB, not both.
   if is_active mysql && is_active mariadb; then
@@ -535,6 +572,14 @@ build_args_from_config() {
   php_exts="${php_exts% }"
   if [[ -n "$php_exts" ]] && is_active php; then
     _args+=(--build-arg "PHP_EXTENSIONS=${php_exts}")
+  fi
+  # ffmpeg and tesseract: emitted only when on, never =0 — as an entry in
+  # bool_mappings they would add an arg to every project, moving its digest.
+  if is_enabled ffmpeg; then _args+=(--build-arg "INSTALL_FFMPEG=1"); fi
+  if is_enabled tesseract; then
+    _args+=(--build-arg "INSTALL_TESSERACT=1")
+    local tess_langs; tess_langs="$(tesseract_language_names | tr '\n' ' ')"; tess_langs="${tess_langs% }"
+    [[ -z "$tess_langs" ]] || _args+=(--build-arg "TESSERACT_LANGUAGES=${tess_langs}")
   fi
 
   local jvm_keys=(openjdk graalvm-ce graalvm-oracle kotlin scala maven gradle)

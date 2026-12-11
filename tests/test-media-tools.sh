@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Unit tests for the `ffmpeg`, `tesseract` and `tesseract-languages`
+# sandbox.conf keys (spec 2026-12-11-media-tools-design.md).
+#
+# The keys bake Ubuntu's ffmpeg and tesseract (with language packs) into the
+# image: build args only when on (D4), validation in build.sh, one layer each.
+#
+# WHAT THIS FILE CANNOT COVER, and what does: wiring and the layers' shape. That
+# the layers build, ffmpeg encodes, and tesseract reads text in a real container
+# is integration case 840-media-tools-run (`services` variant), demonstrated
+# failing by its mutations.
+set -uo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=portability.sh
+source "$REPO_DIR/tests/portability.sh"
+fails=0
+pass() { printf 'PASS: %s\n' "$1"; }
+fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
+TMP_ROOT="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+TRAP_OWNER="$BASHPID"
+trap '[[ "$BASHPID" == "$TRAP_OWNER" ]] && rm -rf "$TMP_ROOT"' EXIT
+
+# shellcheck source=lib-build-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-build-guard.sh"
+build_guard_check "$REPO_DIR" || { printf '\n%d failure(s)\n' "$fails"; exit 1; }
+
+# ── Part A: build args, only when on (spec D4) ─────────────────────────────────
+ba() {  # $1 = sandbox.conf body → every docker build arg, one per line
+  local d
+  d="$(mktemp -d "$TMP_ROOT/ba.XXXXXX")" || { printf 'SCAFFOLD-FAILED: mktemp\n' >&2; return 1; }
+  printf '# schema-version: 4\n%s\n' "$1" > "$d/sandbox.conf"
+  : > "$d/deux"   # what `deu*` would match, were the list glob-expanded
+  ( export SANDBOX_CONF="$d/sandbox.conf"; cd "$d" || exit 1
+    # shellcheck source=/dev/null
+    source "$REPO_DIR/build.sh"
+    declare -a args=(); build_args_from_config args; printf '%s\n' "${args[@]}" )
+}
+has() { local out; out="$(ba "$1")"; grep -qxF -- "$2" <<<"$out" && pass "$3" || fail "$3 (got: $(grep -E '^(INSTALL_FFMPEG|INSTALL_TESSERACT|TESSERACT_LANGUAGES)=' <<<"$out" | tr '\n' ' '))"; }
+has 'ffmpeg=ON' 'INSTALL_FFMPEG=1' "ffmpeg=ON → INSTALL_FFMPEG=1"
+has 'tesseract=ON' 'INSTALL_TESSERACT=1' "tesseract=ON → INSTALL_TESSERACT=1"
+has $'tesseract=ON\ntesseract-languages=deu, lat,' 'TESSERACT_LANGUAGES=deu lat' "tesseract-languages='deu, lat,' → TESSERACT_LANGUAGES='deu lat'"
+has $'tesseract=ON\ntesseract-languages=deu*' 'TESSERACT_LANGUAGES=deu*' "tesseract-languages='deu*' passes verbatim, never a file name (validate_config refuses it)"
+# Review Focus 2: a project that never sets the keys gets no new arg at all.
+for off in $'ffmpeg=OFF\ntesseract=OFF' 'copilot=ON' $'tesseract=OFF\ntesseract-languages=deu'; do
+  out="$(ba "$off")"
+  if [[ -z "$out" ]]; then fail "'${off//$'\n'/ }': no build args at all — nothing verified"
+  elif grep -qE '^(INSTALL_FFMPEG|INSTALL_TESSERACT|TESSERACT_LANGUAGES)=' <<<"$out"; then
+    fail "'${off//$'\n'/ }' emits $(grep -E '^(INSTALL_FFMPEG|INSTALL_TESSERACT|TESSERACT_LANGUAGES)=' <<<"$out" | tr '\n' ' ')"
+  else pass "'${off//$'\n'/ }' → none of the media build args (the config digest does not move)"; fi
+done
+
+# ── Part B: validate_config ────────────────────────────────────────────────────
+VC_TMP="$(mktemp -d "$TMP_ROOT/vc.XXXXXX")"; : > "$VC_TMP/deux"
+vc() { printf '# schema-version: 4\n%s\n' "$1" > "$VC_TMP/sandbox.conf"
+  VC_OUT="$(cd "$VC_TMP" && SANDBOX_CONF="$VC_TMP/sandbox.conf" bash -c "source '$REPO_DIR/build.sh'; check_config; validate_config" 2>&1)"; VC_RC=$?; }
+good() { vc "$1"; [[ "$VC_RC" -eq 0 ]] && pass "accepts '${1//$'\n'/ }'" || fail "accepts '${1//$'\n'/ }' (rc=$VC_RC, out=$VC_OUT)"; }
+bad() { vc "$1"; [[ "$VC_RC" -ne 0 && "$VC_OUT" == *"$2"* ]] && pass "refuses '${1//$'\n'/ }': $2" || fail "refuses '${1//$'\n'/ }' with '$2' (rc=$VC_RC, out=$VC_OUT)"; }
+good 'ffmpeg=ON'; good 'tesseract=OFF'
+good $'tesseract=ON\ntesseract-languages=chi_sim,script-latn,eng'
+good $'tesseract=OFF\ntesseract-languages=OFF'
+bad 'ffmpeg=yes' 'ffmpeg takes ON or OFF'
+bad 'tesseract=1' 'tesseract takes ON or OFF'
+bad 'tesseract-languages=deu' 'tesseract-languages is set but tesseract is off'
+for code in DEU 'deu fra' 'de*u' '$(id)' '-deu'; do
+  bad $'tesseract=ON\ntesseract-languages='"$code" "tesseract-languages entry \"$code\" is not a tesseract language code"
+done
+
+# ── Part F: shipped defaults; the fingerprint ARG renamed (spec D6) ────────────
+for kv in 'ffmpeg=OFF' 'tesseract=OFF' 'tesseract-languages='; do
+  grep -qx "$kv" "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships $kv" || fail "sandbox.conf ships $kv"
+done
+left="$(grep -rln 'SURY_PHP_KEY_FPR' "$REPO_DIR"/Dockerfile "$REPO_DIR"/*.sh "$REPO_DIR"/tests "$REPO_DIR"/docs/components "$REPO_DIR"/AGENTS.md 2>/dev/null | grep -v 'test-media-tools.sh')"
+[[ -z "$left" ]] && pass "no SURY_PHP_KEY_FPR is left (BuildKit warned on KEY in an ARG name)" || fail "SURY_PHP_KEY_FPR still in: $left"
+
+printf '\n%d failure(s)\n' "$fails"
+exit "$fails"

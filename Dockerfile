@@ -895,7 +895,7 @@ RUN if [ -n "$MONGO_SERIES" ]; then \
 # extension a package.
 ARG PHP_SERIES=
 ARG PHP_EXTENSIONS=
-ARG SURY_PHP_KEY_FPR=15058500A0235D97F5D10063B188E2B695BD4743
+ARG SURY_PHP_FINGERPRINT=15058500A0235D97F5D10063B188E2B695BD4743
 RUN if [ -n "$PHP_SERIES" ]; then \
       if [ "$PHP_SERIES" = ubuntu ]; then asked=php=ON; else asked="php=${PHP_SERIES}"; fi && \
       apt-get update && \
@@ -918,8 +918,8 @@ RUN if [ -n "$PHP_SERIES" ]; then \
         GNUPGHOME="$(mktemp -d)" && export GNUPGHOME && \
         curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$GNUPGHOME/apt.gpg" https://packages.sury.org/php/apt.gpg && \
         fprs="$( { gpg --batch --show-keys --with-colons "$GNUPGHOME/apt.gpg" || true; } | awk -F: '$1=="pub"{p=1;next} p&&$1=="fpr"{print $10;p=0}')" && \
-        if [ "$fprs" != "$SURY_PHP_KEY_FPR" ]; then \
-          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: https://packages.sury.org/php/apt.gpg is not the pinned key ${SURY_PHP_KEY_FPR} (it holds: ${fprs:-no key}). If Surý has rotated it, update SURY_PHP_KEY_FPR in the Dockerfile from deb.sury.org." >&2; \
+        if [ "$fprs" != "$SURY_PHP_FINGERPRINT" ]; then \
+          echo "ERROR: php=${PHP_SERIES} in sandbox.conf: https://packages.sury.org/php/apt.gpg is not the pinned key ${SURY_PHP_FINGERPRINT} (it holds: ${fprs:-no key}). If Surý has rotated it, update SURY_PHP_FINGERPRINT in the Dockerfile from deb.sury.org." >&2; \
           exit 1; \
         fi && \
         install -m 0644 "$GNUPGHOME/apt.gpg" /usr/share/keyrings/ai-containers-sury-php.gpg && \

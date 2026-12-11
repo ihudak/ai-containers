@@ -25,7 +25,7 @@ Ubuntu ships one PHP per release. Surý's packages are the usual source of the o
 
 A pin trusts that repository **for PHP, during the build, and nothing more**:
 
-- its signing key is compared with a fingerprint pinned in the Dockerfile (`SURY_PHP_KEY_FPR`) before apt is told about it, not trusted on first use;
+- its signing key is compared with a fingerprint pinned in the Dockerfile (`SURY_PHP_FINGERPRINT`) before apt is told about it, not trusted on first use;
 - its `php*` packages win over Ubuntu's (apt priority 990), and its other packages lose to Ubuntu's (100), so Ubuntu's libraries are used wherever both would do;
 - the build checks that the `php<series>-cli` it installed is Surý's;
 - its source list, preferences and key are removed at the end of the PHP layer, so no later step of the build can install anything from it, and the running container has no trace of the repository (only the packages it installed).

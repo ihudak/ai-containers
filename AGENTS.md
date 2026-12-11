@@ -163,7 +163,7 @@ which pulls Apache) and Composer. `ON` is Ubuntu's own (8.3, the series read fro
 Launchpad PPA, frozen as deprecated in 2026-11 — and a release (`8.4.1`) is
 refused with the series to write. A pin fails closed, by name: the suite's
 `Release` is fetched before apt sees the repository, the key is compared with
-`SURY_PHP_KEY_FPR` before it becomes a keyring, the series is looked up by name,
+`SURY_PHP_FINGERPRINT` before it becomes a keyring, the series is looked up by name,
 and the installed `php<ver>-cli` must be Surý's. Surý is trusted for PHP only and
 only in that layer: `php*` at apt priority 990, everything else at 100, and its
 source, preferences and key are removed at the end of the layer. The baseline
