@@ -5,9 +5,9 @@
 #   1. Google's command-line tools at the revision pinned below, verified
 #      against the SHA-256 pinned beside it, swapped in only once whole —
 #      replaced when the volume holds an older revision, never when newer;
-#   2. the SDK licences (turning android-sdk on is the user's acceptance:
-#      sandbox.conf and docs/components/android-sdk.md say so);
-#   3. platform-tools and every AI_ANDROID_SDK_PACKAGES entry not yet present.
+#   2. platform-tools and every AI_ANDROID_SDK_PACKAGES entry not yet present;
+#   3. the SDK licences (turning android-sdk on is the user's acceptance:
+#      sandbox.conf and docs/components/android-sdk.md say so).
 # Everything else (platform, build-tools, NDK, CMake) the Android Gradle Plugin
 # installs on the first build, at the versions the project pins.
 #
@@ -112,18 +112,7 @@ if [[ ! -x "$sdkmanager" ]]; then
   exit 0
 fi
 
-# 2. Licences: nothing else in the container can accept them, and the Android
-# Gradle Plugin's own installs need them accepted.
-if [[ ! -f "$sdk/licenses/android-sdk-license" ]]; then
-  "$sdkmanager" --sdk_root="$sdk" --licenses < <(yes) >/dev/null 2>&1
-  if [[ -f "$sdk/licenses/android-sdk-license" ]]; then
-    log "licences accepted"
-  else
-    log "FAILED: the Android SDK licences were not accepted (sdkmanager --licenses)"
-  fi
-fi
-
-# 3. platform-tools, then the configured packages, each on its own: one that
+# 2. platform-tools, then the configured packages, each on its own: one that
 # sdkmanager does not know is a FAILED: line, and the rest still install. Split
 # with read, never an unquoted expansion (a glob in an entry would be expanded).
 read -r -a extra <<<"${AI_ANDROID_SDK_PACKAGES:-}"
@@ -140,6 +129,19 @@ for pkg in platform-tools ${extra[@]+"${extra[@]}"}; do
     log "FAILED: $pkg was not installed (sdkmanager --install $pkg)"
   fi
 done
+
+# 3. Licences: nothing else in the container can accept them, and the Android
+# Gradle Plugin's own installs need them. Each install above runs with `yes` on
+# its stdin, which accepts them; cmdline-tools 24.0's sdkmanager (a wrapper of
+# the "Android CLI") writes the licence that way and treats --licenses as a
+# no-op (measured 2026-12-11), so --licenses is only the fallback, for older
+# tools, and what counts is the licence file.
+if [[ ! -f "$sdk/licenses/android-sdk-license" ]]; then
+  "$sdkmanager" --sdk_root="$sdk" --licenses < <(yes) >/dev/null 2>&1
+fi
+if [[ ! -f "$sdk/licenses/android-sdk-license" ]]; then
+  log "FAILED: the Android SDK licences were not accepted (no $sdk/licenses/android-sdk-license)"
+fi
 
 log "done."
 } 9>&-

@@ -12,8 +12,11 @@
 #      checked against the pinned SHA-256, licences, platform-tools — with no
 #      FAILED: line;
 #   2. ANDROID_HOME is $HOME/Android/Sdk, and ANDROID_SDK_ROOT is not set;
-#   3. in the agent's NON-login shell, `sdkmanager --version` is the pinned
-#      24.0 and `adb version` runs (the entrypoint's links onto /usr/local/bin);
+#   3. the installed command-line tools are the pinned 24.0 (their
+#      source.properties: in 24.0 `sdkmanager --version` prints the version of
+#      the "Android CLI" it now wraps, not this), and in the agent's NON-login
+#      shell `sdkmanager --list_installed` lists platform-tools, `android` (that
+#      CLI) resolves and `adb version` runs — the entrypoint's links;
 #   4. the SDK licence is accepted in the volume;
 #   5. a second container of the group finds the SDK in the volume: it
 #      downloads nothing and still has sdkmanager.
@@ -55,9 +58,13 @@ IFS='|' read -r ah want root <<<"$env_seen"
   || fail "ANDROID_HOME/ANDROID_SDK_ROOT: got '$env_seen'"
 
 # ── 3. sdkmanager and adb in a non-login shell ────────────────────────────────
-ver="$(agent_exec "$IT_CID" 'sdkmanager --version 2>/dev/null' 2>&1 | tail -n 1)"
-[[ "$ver" == "24.0" ]] && pass "sdkmanager --version is the pinned 24.0, in a non-login shell" \
-  || fail "sdkmanager --version in a non-login shell: '$ver'"
+rev="$(agent_exec "$IT_CID" 'sed -n "s/^Pkg\.Revision=//p" "$ANDROID_HOME/cmdline-tools/latest/source.properties"' 2>&1)"
+[[ "$rev" == "24.0" ]] && pass "the installed command-line tools are the pinned 24.0" || fail "command-line tools revision: '$rev'"
+listed="$(agent_exec "$IT_CID" 'sdkmanager --list_installed 2>/dev/null' 2>&1)"
+grep -q 'platform-tools' <<<"$listed" && pass "sdkmanager --list_installed runs in a non-login shell and lists platform-tools" \
+  || fail "sdkmanager --list_installed in a non-login shell: $(tail -n 3 <<<"$listed" | tr '\n' ' ')"
+where="$(agent_exec "$IT_CID" 'command -v android' 2>&1)"
+[[ "$where" == /usr/local/bin/android ]] && pass "android (the Android CLI) resolves in a non-login shell" || fail "command -v android: '$where'"
 adbv="$(agent_exec "$IT_CID" 'adb version 2>&1 | head -n 1' 2>&1)"
 [[ "$adbv" == "Android Debug Bridge version"* ]] && pass "adb runs in a non-login shell ($adbv)" \
   || fail "adb version in a non-login shell: '$adbv'"
@@ -71,11 +78,11 @@ first="$IT_CID"
 docker rm -f "$first" >/dev/null 2>&1 || true
 launcher_up restricted || it_finish
 logs2="$(docker logs "$IT_CID" 2>&1)"
-ver2="$(agent_exec "$IT_CID" 'sdkmanager --version 2>/dev/null' 2>&1 | tail -n 1)"
-if ! grep -qF 'downloading the command-line tools' <<<"$logs2" && grep -qF '[android-sdk-reconcile] done.' <<<"$logs2" && [[ "$ver2" == "24.0" ]]; then
-  pass "a second container of the group downloads nothing and still has sdkmanager 24.0"
+listed2="$(agent_exec "$IT_CID" 'sdkmanager --list_installed 2>/dev/null' 2>&1)"
+if ! grep -qF 'downloading the command-line tools' <<<"$logs2" && grep -qF '[android-sdk-reconcile] done.' <<<"$logs2" && grep -q 'platform-tools' <<<"$listed2"; then
+  pass "a second container of the group downloads nothing and its sdkmanager still lists platform-tools"
 else
-  fail "the second start (sdkmanager: '$ver2'):"
+  fail "the second start (sdkmanager --list_installed: $(tail -n 2 <<<"$listed2" | tr '\n' ' ')):"
   grep -E 'android-sdk-reconcile' <<<"$logs2" | tail -n 10 | sed 's/^/     /'
 fi
 

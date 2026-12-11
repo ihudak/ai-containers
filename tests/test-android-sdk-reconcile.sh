@@ -54,10 +54,19 @@ for a in "$@"; do
 done
 printf 'sdkmanager %s\n' "$*" >> "$CALLS"
 [[ "${STUB_BG:-0}" == 1 ]] && { ( exec -a android-sdk-reconcile-test-sleeper sleep 30 ) & }
-if (( lic )); then head -c 64 >/dev/null; mkdir -p "$root/licenses"; printf 'x\n' > "$root/licenses/android-sdk-license"; exit 0; fi
+# STUB_CLI=android: cmdline-tools 24.0's sdkmanager, a wrapper of the "Android
+# CLI", for which --licenses is a no-op (measured 2026-12-11). Both generations
+# write the licence while installing a package with `yes` on stdin, unless
+# STUB_INSTALL_NO_LICENSE=1.
+if (( lic )); then
+  head -c 64 >/dev/null
+  [[ "${STUB_CLI:-}" == android ]] && { echo 'Warning: The --licenses option is no longer needed.'; exit 0; }
+  mkdir -p "$root/licenses"; printf 'x\n' > "$root/licenses/android-sdk-license"; exit 0
+fi
 for p in "${pkgs[@]}"; do
   case " ${STUB_FAIL_PKGS:-} " in *" $p "*) echo "Failed to find package $p" >&2; exit 1 ;; esac
   mkdir -p "$root/${p//;//}"; : > "$root/${p//;//}/package.xml"
+  [[ "${STUB_INSTALL_NO_LICENSE:-0}" == 1 ]] || { mkdir -p "$root/licenses"; printf 'x\n' > "$root/licenses/android-sdk-license"; }
 done
 exit 0
 SDKM
@@ -119,6 +128,15 @@ d_first="$H"; CALLS_FIRST="$CALLS"
 OUT="$(env PATH="$(dirname "$CALLS_FIRST")/bin:$SANDBOX_PATH" HOME="$(dirname "$d_first")" ANDROID_HOME="$d_first" CALLS="$CALLS_FIRST" timeout 60 bash "$TESTED" 2>&1)"; RC=$?
 [[ "$RC" -eq 0 && ! -s "$CALLS_FIRST" && "$(tail -1 <<<"$OUT")" == '[android-sdk-reconcile] done.' ]] \
   && pass "a second start downloads and installs nothing" || fail "reuse (rc=$RC; calls: $(tr '\n' ' ' < "$CALLS_FIRST"); out: $OUT)"
+
+# ── Licences with cmdline-tools 24.0 (the "Android CLI") ──────────────────────
+run_case empty STUB_CLI=android
+[[ "$RC" -eq 0 && -f "$H/licenses/android-sdk-license" && "$OUT" != *FAILED* && "$(tail -1 <<<"$OUT")" == '[android-sdk-reconcile] done.' ]] \
+  && pass "with the Android CLI's sdkmanager (--licenses a no-op), the licence comes with the first install and nothing is FAILED" \
+  || fail "Android CLI licences (rc=$RC; out: $OUT)"
+run_case empty STUB_CLI=android STUB_INSTALL_NO_LICENSE=1
+[[ "$RC" -eq 0 && "$OUT" == *'FAILED: the Android SDK licences were not accepted'* ]] \
+  && pass "no licence after the installs and --licenses: one FAILED: line, rc 0" || fail "missing licence (rc=$RC; out: $OUT)"
 
 # ── Packages ──────────────────────────────────────────────────────────────────
 run_case empty 'AI_ANDROID_SDK_PACKAGES=ndk;27.1.12297006 cmake;3.22.1'
