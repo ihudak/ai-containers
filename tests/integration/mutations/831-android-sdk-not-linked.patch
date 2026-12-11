@@ -7,12 +7,12 @@
 #       Expected: assertion 3 FAILs (sdkmanager, android and adb not found),
 #       and the sdkmanager half of assertion 5; the rest PASS.
 diff --git a/entrypoint.sh b/entrypoint.sh
-index 72fc155..fc4c517 100755
+index 36a1364..c8f7e43 100755
 --- a/entrypoint.sh
 +++ b/entrypoint.sh
-@@ -544,7 +544,6 @@ case "$mode" in
+@@ -555,7 +555,6 @@ case "$mode" in
+     run_ruby_reconcile
      link_default_ruby
-     chown_android_sdk_root
      run_android_sdk_reconcile
 -    link_android_sdk
      run_agent_tools_reconcile
