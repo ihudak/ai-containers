@@ -384,6 +384,10 @@ generate_allowlists() {
     if is_active playwright; then include_fragment "$domains_d/playwright.txt"; fi
     # is_active again: php=8.4 (a pinned series) needs Packagist as much as php=ON.
     if is_active php; then include_fragment "$domains_d/php.txt"; fi
+    # is_enabled: ON | OFF keys. android-sdk.txt is network policy, so it follows the
+    # key on every architecture, even where the launcher skips the SDK itself.
+    if is_enabled android-sdk; then include_fragment "$domains_d/android-sdk.txt"; fi
+    if is_enabled expo; then include_fragment "$domains_d/expo.txt"; fi
     include_fragment         "$domains_d/custom.txt"
   } > "${script_dir}/allowlist-domains.txt"
 

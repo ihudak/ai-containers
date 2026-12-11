@@ -1,0 +1,17 @@
+# Android SDK — command-line tools, sdkmanager packages and Google's Maven.
+#
+# Included only when `android-sdk` is ON in sandbox.conf. Nothing of the SDK is
+# baked into the image: android-sdk-reconcile.sh downloads the command-line
+# tools and platform-tools at the first start into the group's volume, and the
+# Android Gradle Plugin installs the platform, build-tools, NDK and CMake a
+# project pins on its first build — all from Google's repository below. Gradle
+# itself, Maven Central and the Gradle plugin portal are openjdk.txt's/sdkman.txt's.
+#
+# Hosts measured in discovery mode on a real Expo SDK 54 build (see
+# docs/components/android-sdk.md); the first two are the documented ones.
+
+# Google's SDK repository (repository2-3.xml, the command-line tools zip, every
+# sdkmanager package) and, via redirect, Google's Maven repository.
+dl.google.com
+# Google's Maven repository (AndroidX, the Android Gradle Plugin, Play services).
+maven.google.com

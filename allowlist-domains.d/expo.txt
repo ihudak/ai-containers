@@ -1,0 +1,15 @@
+# Expo — what the Expo CLI reaches without a login.
+#
+# Included only when `expo` is ON in sandbox.conf. An allowlist-only key:
+# nothing is installed (`npx expo` comes from the project's node_modules), and
+# no EAS host is listed — Expo account work (eas build, eas update, eas submit)
+# stays on the host, where the credentials are (spec, Non-goals).
+#
+# Hosts measured in discovery mode with expo start, npx expo install,
+# expo prebuild and expo doctor (see docs/components/expo.md).
+
+# Expo's API: SDK version data, the dependency map `npx expo install` uses,
+# and the manifest/asset endpoints `expo start` talks to.
+exp.host
+api.expo.dev
+expo.dev
