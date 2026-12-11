@@ -148,9 +148,9 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 
 | Key | Values | What it does |
 |---|---|---|
-| `android-sdk` | ON / OFF | An Android SDK in the group's volume at `~/Android/Sdk`, installed at first start, so `./gradlew assembleDebug` builds an APK; needs a JDK; x86-64 hosts only |
-| `android-sdk-packages` | list | Extra `sdkmanager` packages (`ndk;27.1.12297006`, …) installed at start if missing; needs `android-sdk` |
-| `expo` | ON / OFF | Allowlists what the Expo CLI reaches without a login; installs nothing |
+| `android-sdk` | ON / OFF | [An Android SDK](android-sdk.md) in the group's volume at `~/Android/Sdk`, installed at first start, so `./gradlew assembleDebug` builds an APK; needs a JDK and 16 GB; x86-64 hosts only |
+| `android-sdk-packages` | list | [Extra `sdkmanager` packages](android-sdk.md#android-sdk-packages) (`ndk;27.1.12297006`, …) installed at start if missing; needs `android-sdk` |
+| `expo` | ON / OFF | [Allowlists what the Expo CLI reaches](expo.md) without a login; installs nothing |
 
 ### Media and documents
 

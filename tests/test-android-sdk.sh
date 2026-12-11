@@ -145,7 +145,7 @@ DOCKER
           CONTAINER_CPUS CONTAINER_MEMORY CONTAINER_MEMORY_RESERVATION CONTAINER_MEMORY_SWAP \
           GITHUB_PERSONAL_ACCESS_TOKEN ANDROID_HOME ANDROID_SDK_ROOT AI_ANDROID_SDK_PACKAGES AI_CONTAINERS_ARCH
     [[ -n "$cenv" ]] && export SANDBOX_ENV_FILE="$d/container.env"
-    (( $# )) && export "$@"
+    for kv in "$@"; do export "${kv?}"; done
     cd "$d/launch" && bash "$REPO_DIR/sandbox.sh" restricted "$d/app" ) >"$d/out" 2>&1 </dev/null
   printf '%s' "$d/argv"
 }

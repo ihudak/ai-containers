@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Android builds: `android-sdk=ON | OFF`, `android-sdk-packages=` and
+  `expo=ON | OFF`.** `android-sdk=ON` (with a JDK key) installs an Android SDK
+  at the first start of a group into its Docker volume
+  `ai-containers-android-sdk-<group>`, mounted at `~/Android/Sdk` with
+  `ANDROID_HOME` set: Google's command-line tools at a pinned revision checked
+  against a pinned SHA-256, the licences and platform-tools (about 190 MB, 20
+  seconds); the Android Gradle Plugin installs the platform, build-tools, NDK
+  and CMake a project pins on its first build. `sdkmanager`, `android` and
+  `adb` resolve in any shell. `expo=ON` allowlists what the Expo CLI reaches
+  without a login (no EAS: Expo accounts stay on the host). Measured on an Expo
+  SDK 54 app in restricted mode: `./gradlew assembleDebug` built its APK at 16
+  GB (8 GB was OOM-killed), so a launch under 16 GB says so. x86-64 hosts only;
+  elsewhere the build and the launch warn and go on without it. See
+  `docs/components/android-sdk.md` and `docs/components/expo.md`.
+
 - **PHP and Composer: `php=ON | <series> | OFF` and `php-extensions=`.** `ON`
   bakes Ubuntu 24.04's PHP 8.3; a series (`php=8.4`) comes from
   packages.sury.org, its key pinned by fingerprint and trusted for PHP packages

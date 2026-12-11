@@ -24,7 +24,7 @@ A CLI-only Docker workspace for running AI coding agents (GitHub Copilot CLI, Ki
 
 `sandbox.conf` is the single source of truth for which optional components are included. Set a component to `ON` or `OFF` and rebuild. The format is strictly `component=ON` or `component=OFF`, one per line; comments start with `#`.
 
-Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `db-clients`, `shellcheck`.
+Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `db-clients`, `shellcheck`.
 
 **`c-toolchain=ON`** keeps a C compiler in the finished image — `build-essential`
 (gcc, g++, make, binutils, `libc6-dev`) plus `libyaml-dev zlib1g-dev libssl-dev`,
@@ -179,6 +179,25 @@ measured), and `allowlist-domains.d/php.txt` (Packagist, getcomposer.org) is
 included while `php` is active. A cold install of a Laravel app with no GitHub
 token was not throttled (measured), so no token is handed to Composer. User docs:
 `docs/components/php.md`.
+
+**`android-sdk=ON | OFF`** installs an Android SDK at container start into the
+group's Docker volume `<prefix>-android-sdk-<group>` (label
+`ai-containers.android-sdk-group`, made by `_group_volume_ensure android`, known
+to `group.sh` as kind `android`), mounted at `~/Android/Sdk` with
+`ANDROID_HOME` and `AI_ANDROID_SDK_PACKAGES` set by `sandbox.sh` — on x86-64
+only (`host_supports_android_sdk`, `AI_CONTAINERS_ARCH` as the test seam);
+elsewhere `build.sh` and each launch warn and skip (D15). It needs a JDK key.
+`android-sdk-reconcile.sh` (the rvm reconcile's lock rules, exit 0 always)
+installs the command-line tools at the revision and SHA-256 pinned at its top,
+swapped in by rename only once whole (older replaced, newer kept), then
+platform-tools and `android-sdk-packages`, then checks the licence file: from
+tools 24.0 `sdkmanager` wraps the "Android CLI", for which `--licenses` is a
+no-op and the first install writes the licence. The entrypoint writes exec
+launchers (not symlinks: 24.0's sdkmanager fails "Could not determine SDK root"
+through one) for sdkmanager, avdmanager, android and adb on /usr/local/bin. A
+launch under 16 GB gets a NOTE (8 GB OOM-killed a React Native build, measured).
+**`expo=ON | OFF`** is allowlist-only (`expo.txt`). User docs:
+`docs/components/android-sdk.md`, `docs/components/expo.md`.
 
 Version-list components (`node`, `python`, `ruby`) accept comma-separated version values instead of `ON`/`OFF` (e.g., `node=22,20`); `rust` and `go` take a single value, and `build.sh` refuses a list for them. `ON` and `OFF` must be written in capitals for every key: they are compared literally, so `check_config` in sandbox-common.sh, which `build.sh` and `sandbox.sh` both run, refuses a lowercase `on`/`off` rather than read it as a version. Constraints:
 - `angular-cli` accepts only a **single version** (not a comma-separated list).

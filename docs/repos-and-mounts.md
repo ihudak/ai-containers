@@ -230,6 +230,7 @@ Agent dotfile directories are sourced from the active container group (`~/.ai-co
 | `<group>/.codex/` | `~/.codex` | read-write | `codex` |
 | `<group>/.gemini/` | `~/.gemini` | read-write | `gemini` |
 | Docker volume `ai-containers-rvm-<group>` | `~/.rvm` | read-write | `ruby` |
+| Docker volume `ai-containers-android-sdk-<group>` | `~/Android/Sdk` | read-write | `android-sdk` (x86-64 hosts) |
 | `<group>/.ai-tools/` | `~/.ai-tools` | read-write | any of `claude-code`/`copilot`/`codex`/`gemini`/`graphify`/`vale`/`mkdocs` |
 | `<group>/.config/dtctl/` ² | `~/.config/dtctl` | read-write | `dtctl` |
 | `<group>/.config/dtmgd/` ² | `~/.config/dtmgd` | read-write | `dtmgd` |

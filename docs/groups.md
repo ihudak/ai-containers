@@ -43,10 +43,12 @@ volumes, on every platform. Its containers' `/var/tmp` is the volume
 `ai-containers-cache-<group>`, which the group's first launch makes (see
 [What survives a restart](#what-survives-a-restart)), and its Ruby home
 (`~/.rvm` in the container: rvm, every Ruby version and its gems, only when
-`ruby=` is set) is the volume `ai-containers-rvm-<group>`. With
+`ruby=` is set) is the volume `ai-containers-rvm-<group>`, and its Android SDK
+(`~/Android/Sdk`, only when `android-sdk=ON`) the volume
+`ai-containers-android-sdk-<group>`. With
 `REPO_VOLUME_PREFIX` set, the names start with it instead of `ai-containers`.
 Removing or backing up the group directory does not touch them:
-`./group.sh rm <group>` removes all four, and `./group.sh gc` collects a volume
+`./group.sh rm <group>` removes them all, and `./group.sh gc` collects a volume
 whose directory was deleted by hand. Volumes belong to a docker daemon, so each
 daemon you use (through another docker context, say) has its own volumes for a
 group. A docker that several homes share (every WSL distro's, under Docker
