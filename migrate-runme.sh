@@ -188,7 +188,8 @@ process_project() {
   if [[ -z "$image_name" ]]; then
     image_name="$(grep -m1 '^IMAGE_NAME=' "$mtmp/sandbox.env" 2>/dev/null | cut -d= -f2-)"
   fi
-  image_name="${image_name:-${project_name}-ai-container}"
+  # The wizard's default, in the form docker accepts (project-init.sh).
+  [[ -n "$image_name" ]] || image_name="$(default_image_name "$project_name")"
 
   group_name="${vals[AI_CONTAINER_GROUP]:-default}"
   # The host group, which mounted the real $HOME dot-directories, is gone: the

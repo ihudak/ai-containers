@@ -148,7 +148,7 @@ You do not work in this repository. You initialise a project once, and the proje
 ./project-init.sh
 ```
 
-**It takes no arguments** — anything you pass is ignored. It asks for the project path first (and re-asks until the path exists), then the project name, defaulting to the directory's basename. After that it prompts for the image name, the container group, CPU and memory limits, and extra mounts — the decisions from the previous section. Then it copies the infrastructure into `<project>/.ai-containers/`, registers the project in `projects.conf`, and writes the launcher. [Managing projects](multiple-projects.md) covers everything it generates, and why the config is split into a portable `sandbox.env` and a machine-local `sandbox.local.env`.
+**It takes no arguments** — anything you pass is ignored. It asks for the project path first (and re-asks until the path exists), then the project name, defaulting to the directory's basename. After that it prompts for the image name (offered as `<project>-ai-container` in the form docker accepts, lowercased, so a folder named `AI` gets `ai-ai-container`; a name docker would refuse is asked for again), the container group, CPU and memory limits, and extra mounts — the decisions from the previous section. Then it copies the infrastructure into `<project>/.ai-containers/`, registers the project in `projects.conf`, and writes the launcher. [Managing projects](multiple-projects.md) covers everything it generates, and why the config is split into a portable `sandbox.env` and a machine-local `sandbox.local.env`.
 
 ### 2. Finish the configuration
 

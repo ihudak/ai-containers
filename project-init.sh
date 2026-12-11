@@ -140,6 +140,29 @@ emit_env_list() {
   printf '"\n'
 }
 
+# valid_image_name NAME: docker accepts NAME as an image, and it is a local name,
+# the only kind the launcher takes from sandbox.env (env_value_portable
+# IMAGE_NAME): lowercase letters and digits, joined by ., _, __ or dashes, with
+# an optional :tag — no registry host, no namespace.
+valid_image_name() {
+  local name="$1" tag=""
+  [[ "$name" == *:* ]] && { tag="${name##*:}"; name="${name%:*}"; }
+  (( ${#name} <= 255 )) && [[ "$name" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]] \
+    && { [[ -z "$tag" && "$1" != *: ]] || [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; }
+}
+
+# default_image_name PROJECT: <project>-ai-container, in the form docker takes:
+# the project name lowercased, and, if that is still no image name (a space, a
+# !), every run of other characters made one dash.
+default_image_name() {
+  local base="${1,,}"
+  if ! valid_image_name "${base}-ai-container"; then
+    base="$(printf '%s' "$base" | tr -cs 'a-z0-9' '-')"
+    base="${base#-}"; base="${base%-}"
+  fi
+  printf '%s-ai-container' "${base:-project}"
+}
+
 # SOURCING GUARD — placed AFTER the globals above and BEFORE the first
 # interactive prompt, deliberately. A sourcing caller (migrate-runme.sh) needs
 # emit_launcher() *and* script_dir/projects_conf, but must not run the wizard:
@@ -296,8 +319,13 @@ prompt_with_default "Project name" "$default_name" project_name
 
 # ── 3. Image name ──────────────────────────────────────────────────────────────
 
-default_image="${project_name}-ai-container"
-prompt_with_default "Image name" "$default_image" image_name
+default_image="$(default_image_name "$project_name")"
+while true; do
+  prompt_with_default "Image name" "$default_image" image_name
+  valid_image_name "$image_name" && break
+  printf '  "%s" is not an image name docker accepts here: lowercase letters and digits,\n' "$image_name" >&2
+  printf '  joined by . _ or -, with an optional :tag, and no registry or namespace (e.g. %s).\n' "$default_image" >&2
+done
 
 # ── 4. CPUs ────────────────────────────────────────────────────────────────────
 

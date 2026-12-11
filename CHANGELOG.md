@@ -248,6 +248,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sandbox it was unset. It is now forwarded when set on the host, as
   `GITHUB_PERSONAL_ACCESS_TOKEN` is; a project's `container.env` can still set
   it where the host does not.
+- **The setup wizard offers an image name docker accepts.** It offered
+  `<folder>-ai-container` as typed, so a project in a folder named `AI` got
+  `AI-ai-container`, and every build of it failed: docker refuses capitals in
+  an image name. The name is now lowercased (and spaces or other characters
+  docker refuses become dashes), the wizard asks again for a typed name docker
+  would refuse, and `migrate-runme.sh` names an old launcher's image the same
+  way.
 
 - **No more "SecretsUsedInArgOrEnv" warning on pinned-PHP builds.** The
   Dockerfile's `SURY_PHP_KEY_FPR` is now `SURY_PHP_FINGERPRINT`: BuildKit took

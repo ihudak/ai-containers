@@ -104,6 +104,33 @@ fresh "$PB"; wiz "$H0" "$ANS"
   && pass "a second project's init keeps projects.conf and the first project in it" \
   || fail "a second project's init keeps projects.conf and the first project in it (rc=$rc): $(cat "$PCONF" 2>&1)"
 
+# ── The image name: what docker accepts ──────────────────────────────────────
+# docker refuses an image name with an uppercase letter or a space, and the
+# launcher takes a local name only (env_value_portable IMAGE_NAME), so the
+# default is made from the folder's name in that form, and a typed name that
+# docker would refuse is asked for again.
+img_of() { command grep -a '^IMAGE_NAME=' "$1/.ai-containers/sandbox.env" 2>/dev/null; }
+PU="$TMP/AI" PS="$TMP/My App!" PV="$TMP/foo_bar.v2"; mkdir -p "$PU" "$PS" "$PV"
+fresh "$PU"; wiz "$H0" "$ANS"
+[[ $rc -eq 0 && "$(img_of "$PU")" == 'IMAGE_NAME=ai-ai-container' ]] \
+  && pass "a folder named AI gets the image name ai-ai-container" \
+  || fail "a folder named AI gets the image name ai-ai-container (rc=$rc): $(img_of "$PU") — $out"
+fresh "$PS"; wiz "$H0" "$ANS"
+[[ $rc -eq 0 && "$(img_of "$PS")" == 'IMAGE_NAME=my-app-ai-container' ]] \
+  && pass "a folder named 'My App!' gets the image name my-app-ai-container" \
+  || fail "a folder named 'My App!' gets the image name my-app-ai-container (rc=$rc): $(img_of "$PS")"
+fresh "$PV"; wiz "$H0" "$ANS"
+[[ $rc -eq 0 && "$(img_of "$PV")" == 'IMAGE_NAME=foo_bar.v2-ai-container' ]] \
+  && pass "a folder name docker already accepts is kept as it is (foo_bar.v2-ai-container)" \
+  || fail "a folder name docker already accepts is kept as it is (rc=$rc): $(img_of "$PV")"
+PT="$TMP/typed"; mkdir -p "$PT"
+printf -v ANS '%s\n\n%s\n%s\n%s\n%s\n\n\n\n\n\n\n\n' "$PT" 'Bad Name' 'team/img' 'MyImage' 'good-name'
+wiz "$H0" "$ANS"
+[[ $rc -eq 0 && "$(img_of "$PT")" == 'IMAGE_NAME=good-name' ]] \
+   && [[ "$(command grep -c 'not an image name docker accepts' <<<"$out")" == 3 ]] \
+  && pass "a typed image name docker would refuse, or with a registry or namespace, is asked for again" \
+  || fail "a typed image name docker would refuse is asked for again (rc=$rc): $(img_of "$PT") — $out"
+
 # ── A re-init keeps what is there ─────────────────────────────────────────────
 printf '# edited by the test\n' >> "$DA/sandbox.conf"; cp "$DA/sandbox.conf" "$TMP/conf.keep"
 printf 'kept.example\n' >> "$DA/allowlist-domains.d/custom.txt"; cp "$DA/allowlist-domains.d/custom.txt" "$TMP/custom.keep"
