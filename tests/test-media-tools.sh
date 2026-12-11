@@ -41,6 +41,11 @@ has 'ffmpeg=ON' 'INSTALL_FFMPEG=1' "ffmpeg=ON → INSTALL_FFMPEG=1"
 has 'tesseract=ON' 'INSTALL_TESSERACT=1' "tesseract=ON → INSTALL_TESSERACT=1"
 has $'tesseract=ON\ntesseract-languages=deu, lat,' 'TESSERACT_LANGUAGES=deu lat' "tesseract-languages='deu, lat,' → TESSERACT_LANGUAGES='deu lat'"
 has $'tesseract=ON\ntesseract-languages=deu*' 'TESSERACT_LANGUAGES=deu*' "tesseract-languages='deu*' passes verbatim, never a file name (validate_config refuses it)"
+for empty in 'tesseract-languages=' 'tesseract-languages=,' 'tesseract-languages=OFF'; do
+  out="$(ba $'tesseract=ON\n'"$empty")"
+  grep -qx 'INSTALL_TESSERACT=1' <<<"$out" && ! grep -q '^TESSERACT_LANGUAGES=' <<<"$out" \
+    && pass "tesseract=ON with $empty → INSTALL_TESSERACT=1 and no TESSERACT_LANGUAGES" || fail "tesseract=ON with $empty (got: $(grep -E '^(INSTALL_TESSERACT|TESSERACT_LANGUAGES)=' <<<"$out" | tr '\n' ' '))"
+done
 # Review Focus 2: a project that never sets the keys gets no new arg at all.
 for off in $'ffmpeg=OFF\ntesseract=OFF' 'copilot=ON' $'tesseract=OFF\ntesseract-languages=deu'; do
   out="$(ba "$off")"
@@ -62,7 +67,7 @@ good $'tesseract=OFF\ntesseract-languages=OFF'
 bad 'ffmpeg=yes' 'ffmpeg takes ON or OFF'
 bad 'tesseract=1' 'tesseract takes ON or OFF'
 bad 'tesseract-languages=deu' 'tesseract-languages is set but tesseract is off'
-for code in DEU 'deu fra' 'de*u' '$(id)' '-deu'; do
+for code in DEU 'deu fra' 'de*u' 'deu*' '$(id)' '-deu'; do
   bad $'tesseract=ON\ntesseract-languages='"$code" "tesseract-languages entry \"$code\" is not a tesseract language code"
 done
 
@@ -86,11 +91,12 @@ grep -qF 'if [ "$INSTALL_FFMPEG" = "1" ]; then' <<<"$fl" && grep -qF 'apt-get in
   && pass "E ffmpeg: skipped when off, Ubuntu's package, the build fails unless ffmpeg and ffprobe run" || fail "E ffmpeg layer"
 grep -qx 'ARG TESSERACT_LANGUAGES=' <<<"$tl" && grep -qF 'if [ "$INSTALL_TESSERACT" = "1" ]; then' <<<"$tl" && grep -qF 'pkgs=(tesseract-ocr)' <<<"$tl" \
   && pass "E tesseract: skipped when off; tesseract-ocr, with English" || fail "E tesseract basics"
-chk_at="$(grep -nF 'apt-cache show "tesseract-ocr-${code}"' <<<"$tl" | head -1 | cut -d: -f1)"
+chk_at="$(grep -nF 'info="$(apt-cache show "$pkg" 2>/dev/null)"' <<<"$tl" | head -1 | cut -d: -f1)"
 inst_at="$(grep -nF 'apt-get install -y --no-install-recommends "${pkgs[@]}"' <<<"$tl" | head -1 | cut -d: -f1)"
 [[ -n "$chk_at" && -n "$inst_at" && "$chk_at" -lt "$inst_at" ]] && grep -qF 'for code in $TESSERACT_LANGUAGES; do' <<<"$tl" \
-  && grep -qF "ERROR: tesseract-languages=\${code}: no tesseract-ocr-\${code} package in Ubuntu's archive (sandbox.conf)." <<<"$tl" \
-  && pass "E each language is checked for by name before the install, and a missing one is named (Review Focus 3)" || fail "E language check"
+  && grep -qF "ERROR: tesseract-languages=\${code}: no \${pkg} package in Ubuntu's archive (sandbox.conf)." <<<"$tl" \
+  && grep -qF 'pkg="tesseract-ocr-${code//_/-}"' <<<"$tl" && grep -qF '[ -z "$info" ]' <<<"$tl" \
+  && pass "E each code becomes its Debian package name (chi_sim → tesseract-ocr-chi-sim: no _ in package names), checked by name before the install — a virtual name (no package) fails too — and a missing one is named (Review Focus 3)" || fail "E language check"
 grep -qF 'tesseract --list-langs >/dev/null' <<<"$tl" && grep -qF 'rm -rf /var/lib/apt/lists/*' <<<"$tl" \
   && pass "E the build fails unless tesseract runs; apt's lists are dropped" || fail "E tesseract final check"
 

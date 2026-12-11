@@ -55,15 +55,16 @@ validate_server_on_off() {
   exit 1
 }
 
-# php_extension_names — the php-extensions list, one entry per line: each comma
-# entry trimmed of surrounding blanks, empty entries (a trailing comma) dropped,
-# OFF meaning none. Inner blanks are kept, so a missing comma ("http xdebug")
-# reaches validate_config as one bad name instead of being glued into another.
-# Split with read, never an unquoted expansion: that would glob-expand the
-# user's text, turning `doc*` into a file name that passes the check.
-php_extension_names() {
+# comma_list_names <key> — a comma-separated sandbox.conf list, one entry per
+# line: each entry trimmed of surrounding blanks, empty entries (a trailing
+# comma) dropped, OFF meaning none. Inner blanks are kept, so a missing comma
+# ("http xdebug") reaches validate_config as one bad name instead of being glued
+# into another. Split with read, never an unquoted expansion: that would
+# glob-expand the user's text, turning `doc*` into a file name that passes the
+# check.
+comma_list_names() {
   local raw e parts=()
-  raw="$(version_list php-extensions)"
+  raw="$(version_list "$1")"
   IFS=, read -r -a parts <<<"$raw"
   for e in ${parts[@]+"${parts[@]}"}; do
     e="${e#"${e%%[![:space:]]*}"}"
@@ -73,20 +74,12 @@ php_extension_names() {
   return 0
 }
 
-# tesseract_language_names — tesseract-languages, one code per line: each comma
-# entry trimmed, empty entries dropped, OFF meaning none. Split with read, never
-# an unquoted expansion, which would glob-expand the user's text.
-tesseract_language_names() {
-  local raw e parts=()
-  raw="$(version_list tesseract-languages)"
-  IFS=, read -r -a parts <<<"$raw"
-  for e in ${parts[@]+"${parts[@]}"}; do
-    e="${e#"${e%%[![:space:]]*}"}"
-    e="${e%"${e##*[![:space:]]}"}"
-    [[ -n "$e" ]] && printf '%s\n' "$e"
-  done
-  return 0
-}
+# php_extension_names — the php-extensions list, one entry per line.
+php_extension_names() { comma_list_names php-extensions; }
+
+# tesseract_language_names — tesseract-languages, one code per line (see
+# comma_list_names).
+tesseract_language_names() { comma_list_names tesseract-languages; }
 
 validate_config() {
   if is_enabled copilot && ! is_enabled github-cli; then

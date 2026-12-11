@@ -527,7 +527,7 @@ esac
 
 out="$(bash "$TMP/callfn.sh" variant_overrides services)"
 case "$out" in
-  *redis=ON*mysql=ON*mongo=ON*php=ON*php-extensions=http*ffmpeg=ON*tesseract=ON*tesseract-languages=deu,lat*) pass "variant services turns on the in-container servers that need no toolchain (redis, mysql, mongo), Ubuntu's PHP with pecl_http, ffmpeg, and tesseract with deu and lat" ;;
+  *redis=ON*mysql=ON*mongo=ON*php=ON*php-extensions=http*ffmpeg=ON*tesseract=ON*tesseract-languages=deu,lat,chi_sim*) pass "variant services turns on the in-container servers that need no toolchain (redis, mysql, mongo), Ubuntu's PHP with pecl_http, ffmpeg, and tesseract with deu, lat and chi_sim (a code whose package spells _ as -)" ;;
   *) fail "variant services overrides — got: $out" ;;
 esac
 out="$(bash "$TMP/callfn.sh" variant_overrides android)"

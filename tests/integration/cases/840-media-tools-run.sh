@@ -6,18 +6,19 @@
 # timeout:  600
 #
 # WHAT IS PROVEN, against the real image the `services` variant builds with
-# ffmpeg=ON tesseract=ON tesseract-languages=deu,lat, in RESTRICTED mode, in the
+# ffmpeg=ON tesseract=ON tesseract-languages=deu,lat,chi_sim, in RESTRICTED mode, in the
 # agent's NON-login shell:
 #   1. ffmpeg generates and encodes a one-second 440 Hz tone, and ffprobe reads
 #      its duration back (ffmpeg's lavfi filters, its encoders, ffprobe);
 #   2. `tesseract --list-langs` lists eng and osd (tesseract-ocr's own) and the
-#      configured deu and lat (one tesseract-ocr-<code> pack each);
+#      configured deu, lat and chi_sim — one pack each, chi_sim's being
+#      tesseract-ocr-chi-sim, as Debian names allow no `_`;
 #   3. tesseract reads the words of tests/integration/fixtures/ocr-hello.png
 #      ("HELLO SANDBOX", DejaVu Sans on white).
 #
 # The hermetic half is tests/test-media-tools.sh (keys, build args, layer shape).
 #
-# Mutations 840-841 demonstrate this case failing.
+# Mutations 840-842 demonstrate this case failing.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")/../fixtures" && pwd)"
@@ -33,8 +34,8 @@ dur="$(agent_exec "$IT_CID" "ffmpeg -hide_banner -loglevel error -f lavfi -i sin
 
 # ── 2. The languages ──────────────────────────────────────────────────────────
 langs="$(agent_exec "$IT_CID" 'tesseract --list-langs 2>/dev/null' 2>&1)"
-missing=""; for l in eng osd deu lat; do grep -qx "$l" <<<"$langs" || missing="$missing $l"; done
-[[ -z "$missing" ]] && pass "tesseract lists eng, osd and the configured deu and lat" || fail "tesseract --list-langs lacks:$missing (got: $(tr '\n' ' ' <<<"$langs"))"
+missing=""; for l in eng osd deu lat chi_sim; do grep -qx "$l" <<<"$langs" || missing="$missing $l"; done
+[[ -z "$missing" ]] && pass "tesseract lists eng, osd and the configured deu, lat and chi_sim" || fail "tesseract --list-langs lacks:$missing (got: $(tr '\n' ' ' <<<"$langs"))"
 
 # ── 3. OCR ────────────────────────────────────────────────────────────────────
 tar -C "$fixtures" -cf - ocr-hello.png | docker exec -i -u "$IT_LAUNCH_UID:$IT_LAUNCH_GID" "$IT_CID" tar -C "$d" -xf -
