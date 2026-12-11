@@ -1045,6 +1045,10 @@ RUN chmod +x /usr/local/bin/rvm-reconcile.sh
 # to expose ruby/gem/bundle on /usr/local/bin for non-interactive shells).
 COPY link-default-ruby.sh /usr/local/bin/link-default-ruby.sh
 RUN chmod +x /usr/local/bin/link-default-ruby.sh
+# android-sdk=ON: run by the entrypoint as the sandbox user, into the group's
+# Android SDK volume. Nothing of the SDK itself is in the image.
+COPY android-sdk-reconcile.sh /usr/local/bin/android-sdk-reconcile.sh
+RUN chmod +x /usr/local/bin/android-sdk-reconcile.sh
 
 # ── Agent-tier tool home (runtime-installed into the group-mounted ~/.ai-tools) ──
 # Bake only scaffolding: PATH + uv env for login/interactive shells, the ~/.local/bin
