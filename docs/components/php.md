@@ -26,11 +26,11 @@ Ubuntu ships one PHP per release. Surý's packages are the usual source of the o
 A pin trusts that repository **for PHP, during the build, and nothing more**:
 
 - its signing key is compared with a fingerprint pinned in the Dockerfile (`SURY_PHP_FINGERPRINT`) before apt is told about it, not trusted on first use;
-- its `php*` packages win over Ubuntu's (apt priority 990), and its other packages lose to Ubuntu's (100), so Ubuntu's libraries are used wherever both would do;
+- its `php*` packages win over Ubuntu's (apt priority 990), and so does one library, PCRE2 (`libpcre2-*`), which its PHP needs newer than Ubuntu's: since 2026-12-11, every series it builds for Ubuntu 24.04 depends on `libpcre2-8-0` 10.47 or later, and Ubuntu has 10.42. Its other packages lose to Ubuntu's (100), so Ubuntu's libraries are used wherever both would do;
 - the build checks that the `php<series>-cli` it installed is Surý's;
 - its source list, preferences and key are removed at the end of the PHP layer, so no later step of the build can install anything from it, and the running container has no trace of the repository (only the packages it installed).
 
-The price of that preference: apt installs only the version of a package it prefers, so if a Surý PHP package ever needs a newer library than Ubuntu's, apt refuses the install rather than take Surý's library, and the build fails with `apt refused Surý's packages` and this explanation. Pin another series. That is the safer failure: the image never mixes in system libraries nobody asked for. (Surý's 8.4 installs cleanly on Ubuntu 24.04, measured 2026-12-10.)
+The price of that preference: apt installs only the version of a package it prefers, so if a Surý PHP package ever needs a newer library than Ubuntu's, apt refuses the install rather than take Surý's library, and the build fails with `apt refused Surý's packages` and this explanation. That is the safer failure: the image never takes a system library from Surý that nobody named. PCRE2 is the one named so far: replacing Ubuntu's copy also serves `grep -P` and SELinux's library, which the pinned-PHP integration case checks. With it, Surý's 8.4 and 8.5 install on Ubuntu 24.04 and take nothing else of Surý's but PHP (measured 2026-12-11); a second library would be named here the same way.
 
 `ON` uses none of this.
 

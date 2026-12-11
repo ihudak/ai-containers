@@ -220,9 +220,12 @@ key_at="$(at 'https://packages.sury.org/php/apt.gpg')"; fpr_at="$(at '!= "$SURY_
 grep -qF "\$1==\"pub\"{p=1;next} p&&\$1==\"fpr\"{print \$10;p=0}" <<<"$layer" \
   && grep -qF '{ gpg --batch --show-keys --with-colons "$GNUPGHOME/apt.gpg" || true; }' <<<"$layer" \
   && pass "E the comparison is over every primary key in the file, so a second key fails it" || fail "E primary fingerprints"
-grep -qF 'Package: php*\nPin: origin packages.sury.org\nPin-Priority: 990' <<<"$layer" \
+grep -qF 'Package: php* libpcre2-*\nPin: origin packages.sury.org\nPin-Priority: 990' <<<"$layer" \
   && grep -qF 'Package: *\nPin: origin packages.sury.org\nPin-Priority: 100' <<<"$layer" \
-  && pass "E Surý's PHP packages win (990); its other packages lose to Ubuntu's (100)" || fail "E apt preferences"
+  && pass "E Surý's PHP packages and the PCRE2 library they need win (990); its other packages lose to Ubuntu's (100)" || fail "E apt preferences"
+# Since 2026-12-11 Surý's PHP (8.3 to 8.5) for Ubuntu 24.04 needs libpcre2-8-0
+# >= 10.47 and Ubuntu has 10.42 (measured): the one library of Ubuntu's that
+# Surý's replaces, named here so it stays the only one.
 list_rm="$(at 'rm -f /etc/apt/sources.list.d/ai-containers-sury-php.list /etc/apt/preferences.d/ai-containers-sury-php')"
 inst_at="$(last_at 'apt-get install -y --no-install-recommends "${pkgs[@]}"')"
 [[ -n "$list_rm" && -n "$inst_at" && "$list_rm" -gt "$inst_at" ]] \

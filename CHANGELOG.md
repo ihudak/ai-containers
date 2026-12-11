@@ -242,6 +242,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`php=<series>` builds again.** Since 2026-12-11, every PHP series
+  packages.sury.org builds for Ubuntu 24.04 needs `libpcre2-8-0` 10.47 or
+  later, and Ubuntu has 10.42. The PHP layer lets Surý supply only its PHP
+  packages, so apt refused the install and every pinned series failed to
+  build (`apt refused Surý's packages`). Surý's PCRE2 is now allowed as well,
+  the one library its PHP needs newer than Ubuntu's; everything else still
+  comes from Ubuntu. See `docs/components/php.md`.
+
 - **`GIT_USER_INITIALS` reaches the container.** The AI workflow plugins name
   the branches they create with it, and their README has you export it on the
   host, but the launcher forwarded only its own list of variables, so inside the

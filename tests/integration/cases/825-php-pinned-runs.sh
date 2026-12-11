@@ -99,6 +99,13 @@ mode="$(agent_exec "$IT_CID" "XDEBUG_MODE=coverage php -r 'echo implode(\",\", x
 [[ "$mode" == "coverage" ]] && pass "XDEBUG_MODE=coverage turns coverage on for one command" \
   || fail "XDEBUG_MODE=coverage: modes in effect '$mode'"
 
+# ── 5b. Surý's PCRE2 serves the rest of the image ────────────────────────────
+# Surý's PHP needs its newer libpcre2 (the Dockerfile's preferences take it), and
+# that library replaced Ubuntu's for everything else that links it: grep -P is one.
+pcre="$(agent_exec "$IT_CID" "printf 'ab12cd345\\n' | grep -oP '\\d+' | tr '\\n' ' '" 2>&1)"
+[[ "$pcre" == "12 345 " ]] && pass "grep -P still matches with Surý's libpcre2 in the image" \
+  || fail "grep -P with Surý's libpcre2: expected '12 345 ', got '$pcre'"
+
 # ── 6. No trace of Surý in apt's configuration ───────────────────────────────
 # The sentinel proves the look happened: an exec that failed outright would
 # print nothing, which must not read as "nothing left".

@@ -912,9 +912,11 @@ RUN if [ -n "$MONGO_SERIES" ]; then \
 # against the pinned fingerprint before it becomes a keyring, and the series is
 # checked for by name, so a mistake fails here, saying what, not as an apt 404.
 # Surý is trusted for PHP only and only in this layer: its php* packages win
-# (990, so php=8.3 is Surý's 8.3 and not Ubuntu's), its other packages lose to
-# Ubuntu's (100), and its source and preferences are removed at the end, so no
-# later apt layer draws from it.
+# (990, so php=8.3 is Surý's 8.3 and not Ubuntu's), and so does its libpcre2,
+# the one library its PHP needs newer than Ubuntu's (since 2026-12-11, every
+# series for 24.04 depends on libpcre2-8-0 >= 10.47; Ubuntu has 10.42). Its
+# other packages lose to Ubuntu's (100), and its source and preferences are
+# removed at the end, so no later apt layer draws from it.
 # Installs php<ver>-cli (never the php<ver> metapackage, which pulls Apache)
 # with the baseline extensions a Laravel app needs, plus PHP_EXTENSIONS (names
 # only, checked by build.sh), each checked for before the install so a missing
@@ -959,7 +961,7 @@ RUN if [ -n "$PHP_SERIES" ]; then \
         fi && \
         install -m 0644 "$GNUPGHOME/apt.gpg" /usr/share/keyrings/ai-containers-sury-php.gpg && \
         rm -rf "$GNUPGHOME" && unset GNUPGHOME && \
-        printf 'Package: php*\nPin: origin packages.sury.org\nPin-Priority: 990\n\nPackage: *\nPin: origin packages.sury.org\nPin-Priority: 100\n' \
+        printf 'Package: php* libpcre2-*\nPin: origin packages.sury.org\nPin-Priority: 990\n\nPackage: *\nPin: origin packages.sury.org\nPin-Priority: 100\n' \
           > /etc/apt/preferences.d/ai-containers-sury-php && \
         echo "deb [signed-by=/usr/share/keyrings/ai-containers-sury-php.gpg] $repo ${codename} main" \
           > /etc/apt/sources.list.d/ai-containers-sury-php.list && \
