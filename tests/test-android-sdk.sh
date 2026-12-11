@@ -87,6 +87,43 @@ arch_case arm64 warn
 arch_case x86_64 quiet
 arch_case amd64 quiet
 
+# ── Part V: the group's volume (spec D2) ───────────────────────────────────────
+VOLS="$TMP_ROOT/volumes"; FBIN="$TMP_ROOT/vbin"; mkdir -p "$VOLS" "$FBIN"
+cat > "$FBIN/docker" <<DOCKER
+#!/usr/bin/env bash
+[[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$VOLS" "\$@"
+exit 1
+DOCKER
+chmod +x "$FBIN/docker"
+sc() {  # $1 = shell snippet run with sandbox-common.sh sourced and the fake docker; sets SC_RC, SC_OUT
+  SC_OUT="$(PATH="$FBIN:$PATH" HOME="$TMP_ROOT/vhome" bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1; eval "$2"' _ "$REPO_DIR" "$1" 2>&1)"
+  SC_RC=$?
+}
+label_of() { sed -n "s/^$2=//p" "$VOLS/$1/labels" 2>/dev/null; }
+sc 'android_sdk_volume_name g1'
+[[ "$SC_OUT" == ai-containers-android-sdk-g1 ]] && pass "V the volume is ai-containers-android-sdk-<group>" || fail "V name (got: $SC_OUT)"
+sc 'REPO_VOLUME_PREFIX=it-x; repo_volume_prefix=it-x; android_sdk_volume_name g1'
+[[ "$SC_OUT" == it-x-android-sdk-g1 ]] && pass "V and <REPO_VOLUME_PREFIX>-android-sdk-<group> under a prefix" || fail "V prefixed name (got: $SC_OUT)"
+sc 'android_sdk_volume_ensure g1 v m && printf "%s|%s" "$v" "$m"'
+[[ "$SC_RC" -eq 0 && "$SC_OUT" == "ai-containers-android-sdk-g1|1" && "$(label_of ai-containers-android-sdk-g1 ai-containers.android-sdk-group)" == g1 ]] \
+  && pass "V ensure creates it, labelled with its group" || fail "V create (rc=$SC_RC, out=$SC_OUT)"
+sc 'android_sdk_volume_ensure g1 v m && printf "%s|%s" "$v" "$m"'
+[[ "$SC_RC" -eq 0 && "$SC_OUT" == "ai-containers-android-sdk-g1|0" ]] && pass "V a second ensure finds it and makes nothing" || fail "V idempotent (rc=$SC_RC, out=$SC_OUT)"
+mkdir -p "$VOLS/ai-containers-android-sdk-g2"; printf 'ai-containers.android-sdk-group=other\n' > "$VOLS/ai-containers-android-sdk-g2/labels"
+sc 'android_sdk_volume_ensure g2 v'
+[[ "$SC_RC" -ne 0 && "$SC_OUT" == *'belongs to group "other"'* ]] && pass "V another group's volume of that name is refused" || fail "V foreign (rc=$SC_RC, out=$SC_OUT)"
+mkdir -p "$VOLS/ai-containers-android-sdk-g3"; : > "$VOLS/ai-containers-android-sdk-g3/labels"
+sc 'android_sdk_volume_ensure g3 v'
+[[ "$SC_RC" -ne 0 && "$SC_OUT" == *'is not an Android SDK volume of group "g3": it has no Android SDK volume label'* ]] \
+  && pass "V an unlabelled volume of that name is refused, in plain words" || fail "V unlabelled (rc=$SC_RC, out=$SC_OUT)"
+mkdir -p "$VOLS/ai-containers-android-sdk-g4"; printf 'ai-containers.rvm-group=g4\n' > "$VOLS/ai-containers-android-sdk-g4/labels"
+sc 'android_sdk_volume_ensure g4 v'
+[[ "$SC_RC" -ne 0 ]] && pass "V a Ruby-labelled volume of that name is refused" || fail "V rvm-labelled (rc=$SC_RC, out=$SC_OUT)"
+mkdir -p "$VOLS/ai-containers-rvm-g5"; printf 'ai-containers.android-sdk-group=g5\n' > "$VOLS/ai-containers-rvm-g5/labels"
+sc 'rvm_volume_ensure g5 "$HOME/g5" img'
+[[ "$SC_RC" -ne 0 && "$SC_OUT" == *'is an Android SDK volume of group "g5"'* ]] \
+  && pass "V rvm_volume_ensure refuses an Android-SDK-labelled volume" || fail "V rvm refuses android (rc=$SC_RC, out=$SC_OUT)"
+
 # ── Part F: the shipped defaults ───────────────────────────────────────────────
 for kv in 'android-sdk=OFF' 'android-sdk-packages=' 'expo=OFF'; do
   grep -qx "$kv" "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships $kv" || fail "sandbox.conf ships $kv"
