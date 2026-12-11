@@ -216,6 +216,35 @@ validate_config() {
       exit 1
     fi
   done < <(php_extension_names)
+  # android-sdk and expo: ON or OFF. android-sdk needs a JDK, which the Android
+  # Gradle Plugin runs on (spec D1) — the same on every architecture.
+  local onoff_key onoff_val
+  for onoff_key in android-sdk expo; do
+    onoff_val=$(get_versions "$onoff_key")
+    if [[ -n "$onoff_val" && "$onoff_val" != "ON" && "$onoff_val" != "OFF" ]]; then
+      printf 'ERROR: %s takes ON or OFF (got: "%s").\n' "$onoff_key" "$onoff_val" >&2
+      exit 1
+    fi
+  done
+  if is_enabled android-sdk && ! any_has_versions openjdk graalvm-ce graalvm-oracle; then
+    printf 'ERROR: android-sdk=ON needs a JDK: the Android Gradle Plugin runs on one.\n' >&2
+    printf '       Set one, e.g. openjdk=17.0.<n> (what Expo SDK 54 and React Native 0.81 document).\n' >&2
+    exit 1
+  fi
+  # android-sdk-packages: sdkmanager package paths (ndk;27.1.12297006). Whether
+  # sdkmanager knows one is the reconcile's to find out, package by package.
+  local sdk_pkg sdk_pkg_re='^[A-Za-z0-9._;-]+$'
+  if [[ -n "$(android_sdk_package_names)" ]] && ! is_enabled android-sdk; then
+    printf 'ERROR: android-sdk-packages is set but android-sdk is off.\n' >&2
+    printf '       Turn android-sdk on or leave android-sdk-packages empty.\n' >&2
+    exit 1
+  fi
+  while IFS= read -r sdk_pkg; do
+    if [[ ! "$sdk_pkg" =~ $sdk_pkg_re ]]; then
+      printf 'ERROR: android-sdk-packages entry "%s" is not an sdkmanager package path (e.g. ndk;27.1.12297006).\n' "$sdk_pkg" >&2
+      exit 1
+    fi
+  done < <(android_sdk_package_names)
   # One server on localhost:3306 and /var/run/mysqld/mysqld.sock, and their
   # packages conflict: the image can hold MySQL or MariaDB, not both.
   if is_active mysql && is_active mariadb; then
@@ -355,6 +384,10 @@ generate_allowlists() {
     if is_active playwright; then include_fragment "$domains_d/playwright.txt"; fi
     # is_active again: php=8.4 (a pinned series) needs Packagist as much as php=ON.
     if is_active php; then include_fragment "$domains_d/php.txt"; fi
+    # is_enabled: ON | OFF keys. android-sdk.txt is network policy, so it follows the
+    # key on every architecture, even where the launcher skips the SDK itself.
+    if is_enabled android-sdk; then include_fragment "$domains_d/android-sdk.txt"; fi
+    if is_enabled expo; then include_fragment "$domains_d/expo.txt"; fi
     include_fragment         "$domains_d/custom.txt"
   } > "${script_dir}/allowlist-domains.txt"
 
@@ -614,9 +647,22 @@ preflight_private_tools() {
 
 # ── Build ──────────────────────────────────────────────────────────────────────
 
+# warn_android_sdk_arch — android-sdk=ON on a host that cannot run the SDK's
+# x86-64-only tools: say so and build anyway (spec D15), so one sandbox.conf
+# serves a team on mixed machines. sandbox.sh skips the SDK there at launch.
+warn_android_sdk_arch() {
+  if is_enabled android-sdk && ! host_supports_android_sdk; then
+    printf 'WARNING: android-sdk=ON: the Android SDK'"'"'s Linux tools are x86-64 only and this host is %s;\n' \
+      "${AI_CONTAINERS_ARCH:-$(uname -m)}" >&2
+    printf '         the image builds, and its containers start without the SDK.\n' >&2
+  fi
+  return 0
+}
+
 build_image() {
   check_config
   validate_config
+  warn_android_sdk_arch
   # The group the launch will refuse — `host`, or a name that is no group — is
   # refused here too: runme.sh builds first, and the whole image was built for a
   # launch that could not start (LNCH-20).

@@ -3425,6 +3425,10 @@ container_env_filter() {
           why="only the container's root setup reads $name, and container.env does not reach it" ;;
         ALLOWLIST_IPV6_SET|BLOCKED_CAPTURE_ENABLED|BLOCKED_INTERNAL_DIR|NFLOG_GROUP|DISCOVERY_INTERNAL_DIR)
           why="only the container's root setup reads $name, and container.env does not reach it" ;;
+        # Read as root by the entrypoint's Android SDK steps; the launcher sets both
+        # itself when android-sdk=ON, and with it off they must not arrive at all.
+        ANDROID_HOME|AI_ANDROID_SDK_PACKAGES)
+          why="the launcher sets $name when android-sdk=ON in sandbox.conf, and container.env does not reach the container's root setup" ;;
       esac
     fi
     if [[ -n "$why" ]]; then
@@ -9227,6 +9231,27 @@ run_container() {
       printf 'WARNING: no rvm volume for group %s — Ruby will be unavailable.\n' "$group" >&2
     fi
   fi
+
+  # android-sdk=ON: the group's Android SDK volume at ~/Android/Sdk (spec D2), and
+  # ANDROID_HOME plus the packages to install for android-sdk-reconcile.sh — on an
+  # x86-64 host only, since Google ships the SDK's Linux tools for no other (D15).
+  # Elsewhere one WARNING, and the container starts without it.
+  local android_env=()
+  if is_enabled android-sdk; then
+    if host_supports_android_sdk; then
+      local sdk_vol sdk_pkgs
+      if android_sdk_volume_ensure "$group" sdk_vol; then
+        config_mount_flags+=(-v "$sdk_vol:$dev_home/Android/Sdk")
+        sdk_pkgs="$(android_sdk_package_names | tr '\n' ' ')"
+        android_env=(-e "ANDROID_HOME=$dev_home/Android/Sdk" -e "AI_ANDROID_SDK_PACKAGES=${sdk_pkgs% }")
+      else
+        printf 'WARNING: no Android SDK volume for group %s — the SDK will be unavailable.\n' "$group" >&2
+      fi
+    else
+      printf 'WARNING: android-sdk=ON: the Android SDK'"'"'s Linux tools are x86-64 only and this host is %s; starting without it.\n' \
+        "${AI_CONTAINERS_ARCH:-$(uname -m)}" >&2
+    fi
+  fi
   if [[ -n "$(runtime_tools_csv)" ]]; then
     install -d "$group_root/.ai-tools"
     add_mount_if_exists config_mount_flags "$group_root/.ai-tools" "$dev_home/.ai-tools"
@@ -9412,6 +9437,18 @@ run_container() {
 
   local mem_limit mem_reservation mem_swap
   validate_memory_limits
+
+  # A Gradle build of an Android app — Gradle, the Kotlin daemon and, for React
+  # Native, a clang++ per CPU — dies by an OOM kill that names nothing useful
+  # (spec D13). Measured 2026-12-11 on an Expo SDK 54 app, 4 CPUs: killed at
+  # 8 GB after 48 minutes, built at 16 GB in 34.
+  if (( ${#android_env[@]} )); then
+    local sdk_mem
+    if sdk_mem="$(mem_to_bytes "$mem_limit")" && [[ "$sdk_mem" != -1 ]] && (( sdk_mem < 16 * 1024 * 1024 * 1024 )); then
+      printf 'NOTE: android-sdk=ON with a memory limit under 16 GB (%s): a React Native build with native code was\n' "$mem_limit" >&2
+      printf '      OOM-killed at 8 GB and built at 16 GB (4 CPUs). Set CONTAINER_MEMORY=16g (docs/components/android-sdk.md).\n' >&2
+    fi
+  fi
 
   if [[ -z "${CONTAINER_CPUS:-}" && -z "${CONTAINER_MEMORY:-}" ]]; then
     printf 'HINT: running at default limits (%s CPU / %s RAM) — the minimum for a single agent doing light work.\n' "${CONTAINER_CPUS:-1.0}" "$mem_limit" >&2
@@ -9705,6 +9742,7 @@ run_container() {
     -e RUBY_VERSIONS="$(versions_to_space "$(version_list ruby)")"
     -e AI_SERVICES="$(services_csv)"
     ${php_env[@]+"${php_env[@]}"}
+    ${android_env[@]+"${android_env[@]}"}
     -e REPOS_PATH="$repos_path_ctr"
     # Copilot CLI lists skills for the model within this many characters (its
     # own default is 15000) and lists a skill past it by name only, with no

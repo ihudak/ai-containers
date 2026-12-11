@@ -150,6 +150,60 @@ link_default_ruby() {
     bash /usr/local/bin/link-default-ruby.sh "/home/$sandbox_user" /usr/local/bin "$sandbox_user" || true
 }
 
+# android-sdk=ON (sandbox.sh sets ANDROID_HOME only then, and only on x86-64):
+# the group's Android SDK volume at ~/Android/Sdk. Docker makes a fresh volume's
+# mount point, and the ~/Android above it, root's; hand both to the agent, as
+# chown_rvm_root does ~/.rvm. Non-recursive: the reconcile writes everything below
+# as the agent.
+# Root, in a home the agent writes: called BEFORE any step that runs agent code
+# (the rvm reconcile sources ~/.rvm/scripts/rvm), never touching a link (-h,
+# and nothing at all when ~/Android or ~/Android/Sdk is one). Run later, or
+# following links, it would chown wherever the agent had pointed ~/Android —
+# /usr/local/bin, whose scripts root runs (final review, 2026-12-11).
+chown_android_sdk_root() {
+  [[ -n "${ANDROID_HOME:-}" ]] || return 0
+  local d="/home/$sandbox_user/Android/Sdk"
+  [[ ! -L "${d%/*}" && ! -L "$d" && -d "$d" ]] || return 0
+  chown -h "${SANDBOX_UID:-1000}:${SANDBOX_GID:-1000}" "$d" "${d%/*}" 2>/dev/null || true
+}
+
+# Install the command-line tools, licences, platform-tools and the configured
+# packages into the volume, as the sandbox user (android-sdk-reconcile.sh).
+# Offline-tolerant, non-fatal — never blocks container start.
+run_android_sdk_reconcile() {
+  [[ -n "${ANDROID_HOME:-}" ]] || return 0
+  [[ -x /usr/local/bin/android-sdk-reconcile.sh ]] || return 0
+  as_sandbox_user \
+    env HOME="/home/$sandbox_user" ANDROID_HOME="${ANDROID_HOME}" AI_ANDROID_SDK_PACKAGES="${AI_ANDROID_SDK_PACKAGES:-}" \
+    bash /usr/local/bin/android-sdk-reconcile.sh || true
+}
+
+# _link_android_sdk_bins <sdk> <bin-dir>: put sdkmanager, avdmanager, android
+# (the "Android CLI" of command-line tools 24.0, `android sdk` replacing
+# sdkmanager) and adb on <bin-dir>, each only when installed, so non-login
+# shells find them (spec D3). Launchers, not symlinks: 24.0's sdkmanager finds
+# the SDK from the path it was run by, and run through a symlink it fails with
+# "Could not determine SDK root" (measured 2026-12-11), so each launcher runs
+# its tool by the tool's own path. A real directory in the way is left alone.
+_link_android_sdk_bins() {
+  local sdk="$1" dest="$2" pair b target tmp
+  [[ "$sdk" != *"'"* ]] || return 0
+  for pair in cmdline-tools/latest/bin/sdkmanager cmdline-tools/latest/bin/avdmanager cmdline-tools/latest/bin/android platform-tools/adb; do
+    b="${pair##*/}"; target="$sdk/$pair"; tmp="$dest/.$b.android-sdk.tmp"
+    [[ -x "$target" && ! -d "$target" ]] || continue
+    [[ -d "$dest/$b" && ! -L "$dest/$b" ]] && continue
+    if printf '#!/bin/sh\nexec '"'"'%s'"'"' "$@"\n' "$target" > "$tmp" 2>/dev/null \
+       && chmod 755 "$tmp" && mv -f "$tmp" "$dest/$b"; then :; else rm -f "$tmp"; fi
+  done
+  return 0
+}
+
+# As root, after the reconcile: the SDK's tools on /usr/local/bin. Non-fatal.
+link_android_sdk() {
+  [[ -n "${ANDROID_HOME:-}" ]] || return 0
+  _link_android_sdk_bins "$ANDROID_HOME" /usr/local/bin
+}
+
 # Bootstrap/reconcile the enabled agent-tier tools into the group-mounted ~/.ai-tools
 # as the sandbox user. Offline-tolerant, non-fatal — never blocks container start.
 run_agent_tools_reconcile() {
@@ -497,8 +551,11 @@ case "$mode" in
     # process ever holds it.
     setup_agent_tmp
     chown_rvm_root
+    chown_android_sdk_root
     run_ruby_reconcile
     link_default_ruby
+    run_android_sdk_reconcile
+    link_android_sdk
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
@@ -546,8 +603,11 @@ case "$mode" in
     # capabilities asserts the drop.
     setup_agent_tmp
     chown_rvm_root
+    chown_android_sdk_root
     run_ruby_reconcile
     link_default_ruby
+    run_android_sdk_reconcile
+    link_android_sdk
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
@@ -571,8 +631,11 @@ case "$mode" in
 
     setup_agent_tmp
     chown_rvm_root
+    chown_android_sdk_root
     run_ruby_reconcile
     link_default_ruby
+    run_android_sdk_reconcile
+    link_android_sdk
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install

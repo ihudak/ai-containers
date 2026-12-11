@@ -79,7 +79,7 @@ n_fail=0
 # definition below, carry a comment pointing back here: its per-variant
 # override bodies can't be derived from a flat name list without contorting
 # that function, so the two are kept in sync by hand plus that pointer.
-KNOWN_VARIANTS="default agents native services mariadb"
+KNOWN_VARIANTS="default agents native services mariadb android"
 # The DISPLAY form of the same list, derived rather than duplicated. The
 # variable itself stays space-separated because that is its machine form — a
 # `for v in $KNOWN_VARIANTS` word-split, and the `case " $KNOWN_VARIANTS " in
@@ -243,6 +243,9 @@ IT_RUBY_VERSIONS="${IT_RUBY_VERSIONS:-3.3.6,3.4.5}"
 # has 11.20.0), so a layer that did nothing can never pass for one that worked as
 # bundled npm moves forward, and one npm 11 still supports on the default Node.
 IT_NPM_VERSION="${IT_NPM_VERSION:-11.6.2}"
+# The android variant's JDK: Temurin 17, as SDKMAN names it (its only 17 on
+# 2026-12-11). SDKMAN drops old patches, so this is overridable, like the rubies.
+IT_JDK17_VERSION="${IT_JDK17_VERSION:-17.0.21.1+2}"
 
 # This function is the actual authority on which variant names are valid —
 # KNOWN_VARIANTS (top of file) is a flat name list for two user-facing
@@ -257,6 +260,7 @@ variant_overrides() {  # $1=variant → space-separated key=value; rc 1 if unkno
     native)  printf 'db-clients=pg,mysql,mongo imagemagick=ON wkhtmltopdf=ON playwright=ON postgres=ON ruby=%s' "$IT_RUBY_VERSIONS" ;;
     services) printf 'redis=ON mysql=ON mongo=ON php=ON php-extensions=http' ;;
     mariadb) printf 'mariadb=11.4 db-clients=mysql php=8.4 php-extensions=http,xdebug' ;;
+    android) printf 'openjdk=%s android-sdk=ON expo=ON' "$IT_JDK17_VERSION" ;;
     *)       return 1 ;;
   esac
   return 0

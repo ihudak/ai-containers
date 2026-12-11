@@ -504,6 +504,32 @@ versions_to_space() {
   printf '%s' "$1" | tr ',' ' '
 }
 
+# android_sdk_package_names — android-sdk-packages, one entry per line: each
+# comma entry trimmed of surrounding blanks, empty entries dropped, OFF meaning
+# none. Split with read, never an unquoted expansion, which would glob-expand
+# the user's text (`ndk*` becoming a file name that passes the check).
+android_sdk_package_names() {
+  local raw e parts=()
+  raw="$(version_list android-sdk-packages)"
+  IFS=, read -r -a parts <<<"$raw"
+  for e in ${parts[@]+"${parts[@]}"}; do
+    e="${e#"${e%%[![:space:]]*}"}"
+    e="${e%"${e##*[![:space:]]}"}"
+    [[ -n "$e" ]] && printf '%s\n' "$e"
+  done
+  return 0
+}
+
+# host_supports_android_sdk — 0 when this host can run the Android SDK's Linux
+# tools, which Google ships for x86-64 only (adb, build-tools, the NDK, CMake,
+# aapt2): spec D15. AI_CONTAINERS_ARCH stands in for `uname -m` in tests.
+host_supports_android_sdk() {
+  case "${AI_CONTAINERS_ARCH:-$(uname -m)}" in
+    x86_64|amd64) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Returns 0 if the db-clients list (comma-separated in sandbox.conf) contains
 # the given client name (pg | mysql | mongo).
 db_clients_has() {
@@ -891,6 +917,7 @@ _group_volume_shared_note() {
   case "$3" in
     ruby)  what="Ruby"; tail="this group then builds its Rubies again." ;;
     cache) what="cache"; tail="this group then fills its caches again." ;;
+    android) what="Android SDK"; tail="this group then downloads its SDK again." ;;
     *)     what="temp"; tail="this group then loses its temp folders." ;;
   esac
   printf 'NOTE: the %s volume %s was made by another home on this docker (another WSL distro or\n' "$what" "$1" >&2
@@ -918,9 +945,10 @@ rvm_volume_ensure() {
     # is refused, and so is one whose labels docker cannot read; the launch goes
     # on without Ruby. One with no label, made before labels, is still the
     # group's, as group.sh takes it.
-    local tl rl cl
+    local tl rl cl al
     if ! tl="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.vartmp-group"}}{{end}}' "$vol" 2>/dev/null)" \
        || ! cl="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.cache-group"}}{{end}}' "$vol" 2>/dev/null)" \
+       || ! al="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.android-sdk-group"}}{{end}}' "$vol" 2>/dev/null)" \
        || ! rl="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.rvm-group"}}{{end}}' "$vol" 2>/dev/null)"; then
       printf 'ERROR: docker could not say whose the volume %s is (is its daemon up?).\n' "$vol" >&2
       return 1
@@ -934,6 +962,12 @@ rvm_volume_ensure() {
     fi
     if [[ -n "$cl" ]]; then
       printf 'ERROR: the volume %s is a cache volume of group "%s", not the Ruby volume of group "%s".\n' "$vol" "$(_ac_term "$cl")" "$group" >&2
+      printf '       It is most likely that group'"'"'s, under another REPO_VOLUME_PREFIX. Give this group\n' >&2
+      printf '       another name, or this home its own REPO_VOLUME_PREFIX.\n' >&2
+      return 1
+    fi
+    if [[ -n "$al" ]]; then
+      printf 'ERROR: the volume %s is an Android SDK volume of group "%s", not the Ruby volume of group "%s".\n' "$vol" "$(_ac_term "$al")" "$group" >&2
       printf '       It is most likely that group'"'"'s, under another REPO_VOLUME_PREFIX. Give this group\n' >&2
       printf '       another name, or this home its own REPO_VOLUME_PREFIX.\n' >&2
       return 1
@@ -1025,6 +1059,17 @@ cache_volumes() {
   volumes_named "${repo_volume_prefix}-cache-"
 }
 
+# The group's Android SDK home (~/Android/Sdk, android-sdk=ON): a volume per
+# group, as ~/.cache is, known by its ai-containers.android-sdk-group label alone.
+android_sdk_volume_name() {
+  printf '%s-android-sdk-%s' "$repo_volume_prefix" "$(sanitize_volume_token "$1")"
+}
+
+# Echo every volume named "<prefix>-android-sdk-*", labelled or not, one per line.
+android_sdk_volumes() {
+  volumes_named "${repo_volume_prefix}-android-sdk-"
+}
+
 # Echo the group a cache volume serves: its label, or nothing, never its name
 # (as vartmp_group_from_volume, and for the same reason).
 cache_group_from_volume() {
@@ -1049,9 +1094,13 @@ cache_group_from_volume() {
 # take instead: every local starts _gve_, and no caller passes such a name.
 _group_volume_ensure() {
   local _gve_kind="$1" _gve_group="$2" _gve_vol _gve_key _gve_out _gve_err _gve_lab _gve_asked=0 _gve_made=0
+  # How messages name the kind: "a temp volume", "an Android SDK volume".
+  local _gve_word="$_gve_kind" _gve_a=a
+  [[ "$_gve_kind" != android ]] || { _gve_word="Android SDK"; _gve_a=an; }
   case "$_gve_kind" in
     temp)  _gve_vol="$(vartmp_volume_name "$_gve_group")"; _gve_key=ai-containers.vartmp-group ;;
     cache) _gve_vol="$(cache_volume_name "$_gve_group")";  _gve_key=ai-containers.cache-group ;;
+    android) _gve_vol="$(android_sdk_volume_name "$_gve_group")"; _gve_key=ai-containers.android-sdk-group ;;
     *) printf 'ERROR: _group_volume_ensure: no volume kind %s\n' "$_gve_kind" >&2; return 1 ;;
   esac
   # No temporary file for docker's stderr: every launch runs this, and a launch
@@ -1073,7 +1122,7 @@ _group_volume_ensure() {
       _gve_lab="${_gve_out%$'\n'}"
       if [[ "$_gve_lab" != "$_gve_group" ]]; then
         if [[ -z "$_gve_lab" ]]; then
-          printf 'ERROR: the volume %s exists but is not a %s volume of group "%s": it has no %s volume label.\n' "$_gve_vol" "$_gve_kind" "$_gve_group" "$_gve_kind" >&2
+          printf 'ERROR: the volume %s exists but is not %s %s volume of group "%s": it has no %s volume label.\n' "$_gve_vol" "$_gve_a" "$_gve_word" "$_gve_group" "$_gve_word" >&2
           printf '       A launch labels the volume it makes, so this one was made some other way: by a\n' >&2
           printf '       container started with -v %s:<path> before the group'"'"'s first launch, say.\n' "$_gve_vol" >&2
         else
@@ -1082,7 +1131,7 @@ _group_volume_ensure() {
           printf '       It was made for that group, under another REPO_VOLUME_PREFIX or by hand.\n' >&2
         fi
         printf '       A launch cannot use it: a volume'"'"'s labels cannot be changed, and group.sh, which\n' >&2
-        printf '       knows a group'"'"'s %s volume by its label, would never take it for this group'"'"'s\n' "$_gve_kind" >&2
+        printf '       knows a group'"'"'s %s volume by its label, would never take it for this group'"'"'s\n' "$_gve_word" >&2
         printf '       (list shows it as not the group'"'"'s; rm names it and leaves it). Once nothing in\n' >&2
         printf '       it is needed, clear the way with:\n         docker volume rm %s\n' "$_gve_vol" >&2
         return 1
@@ -1114,7 +1163,7 @@ _group_volume_ensure() {
     local _gve_own; local -a _gve_olab=()
     if _gve_own="$(ai_containers_owner_id 2>/dev/null)"; then _gve_olab=(--label "ai-containers.owner=${_gve_own}"); fi
     if ! docker volume create --label "${_gve_key}=${_gve_group}" ${_gve_olab[@]+"${_gve_olab[@]}"} "$_gve_vol" >/dev/null 2>&1; then
-      printf 'ERROR: could not create the %s volume %s\n' "$_gve_kind" "$_gve_vol" >&2
+      printf 'ERROR: could not create the %s volume %s\n' "$_gve_word" "$_gve_vol" >&2
       return 1
     fi
     _gve_made=1
@@ -1134,6 +1183,13 @@ vartmp_volume_ensure() {
 # know whether this launch made it (cache_volume_copy_old fills only a new one).
 cache_volume_ensure() {
   _group_volume_ensure cache "$1" "$2" "$3"
+}
+
+# android_sdk_volume_ensure <group> <name-var> [<made-var>] — the group's
+# Android SDK volume, made and labelled on first use; refused when a volume of
+# that name is not this group's (the cache volume's rules).
+android_sdk_volume_ensure() {
+  _group_volume_ensure android "$1" "$2" "${3:-}"
 }
 
 # The program the copies into a new cache volume run in the project image

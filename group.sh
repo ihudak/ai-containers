@@ -40,15 +40,16 @@ groups_root="$HOME/.ai-containers"
 usage() {
   cat <<'EOF'
 Usage:
-  ./group.sh list [--sizes]          List container groups and their Ruby, temp and cache volumes
-  ./group.sh rm <group> [--yes]      Remove a group: its directory and its Ruby, temp and cache volumes
-  ./group.sh gc [--all] [--yes]      Remove this home's Ruby, temp and cache volumes whose group directory is gone
+  ./group.sh list [--sizes]          List container groups and their Ruby, temp, cache and Android SDK volumes
+  ./group.sh rm <group> [--yes]      Remove a group: its directory and its Ruby, temp, cache and Android SDK volumes
+  ./group.sh gc [--all] [--yes]      Remove this home's Ruby, temp, cache and Android SDK volumes whose group directory is gone
 
 Notes:
-  - A group owns up to four things: the directory ~/.ai-containers/<group>/;
+  - A group owns up to five things: the directory ~/.ai-containers/<group>/;
     the Docker volumes holding its containers' /var/tmp and ~/.cache, which its
-    first launch makes; and, once you have built with a ruby= version, the
-    Docker volume holding its Ruby home. 'rm' removes all four, but keeps a
+    first launch makes; once you have built with a ruby= version, the Docker
+    volume holding its Ruby home; and, with android-sdk=ON, the one holding its
+    Android SDK. 'rm' removes them all, but keeps a
     volume another home on this docker made; deleting the directory by hand
     orphans the volumes ('gc' cleans those up afterwards).
   - To empty a group's cache, remove its cache volume while no container of the
@@ -161,6 +162,7 @@ _group_vol() {
     ruby)  rvm_volume_name "$2" ;;
     temp)  vartmp_volume_name "$2" ;;
     cache) cache_volume_name "$2" ;;
+    android) android_sdk_volume_name "$2" ;;
   esac
 }
 
@@ -171,6 +173,7 @@ _group_volumes() {
   rvm_volumes | sed 's/^/ruby /'
   vartmp_volumes | sed 's/^/temp /'
   cache_volumes | sed 's/^/cache /'
+  android_sdk_volumes | sed 's/^/android /'
 }
 
 # _vol_group <kind> <volume>: the group the volume serves, rc 0; rc 1 when it
@@ -189,11 +192,12 @@ _group_volumes() {
 # label its name made it group x-vartmp-g's, an orphan that gc removed; its
 # cache volume p-rvm-x-cache-g the same.
 _vol_group() {
-  local g tl cl
+  local g tl cl al
   case "$1" in
     ruby)  tl="$(_vol_label "$2" 'ai-containers.vartmp-group')" || return 2
            cl="$(_vol_label "$2" 'ai-containers.cache-group')" || return 2
-           [[ -z "$tl" && -z "$cl" ]] || return 1
+           al="$(_vol_label "$2" 'ai-containers.android-sdk-group')" || return 2
+           [[ -z "$tl" && -z "$cl" && -z "$al" ]] || return 1
            g="$(_vol_label "$2" 'ai-containers.rvm-group')" || return 2
            [[ -n "$g" ]] || g="${2#"${repo_volume_prefix}"-rvm-}"
            printf '%s\n' "$g" ;;
@@ -203,6 +207,9 @@ _vol_group() {
     cache) cl="$(_vol_label "$2" 'ai-containers.cache-group')" || return 2
            [[ -n "$cl" && "$(cache_volume_name "$cl")" == "$2" ]] || return 1
            printf '%s\n' "$cl" ;;
+    android) al="$(_vol_label "$2" 'ai-containers.android-sdk-group')" || return 2
+           [[ -n "$al" && "$(android_sdk_volume_name "$al")" == "$2" ]] || return 1
+           printf '%s\n' "$al" ;;
   esac
 }
 
@@ -217,7 +224,7 @@ _vol_group() {
 # p-rvm-x-rvm-g, that of group x-rvm-g; by its name alone rm removed any. One
 # with no label, made before labels, is still the group's.
 _vol_not_ours() {
-  local tl cl rl
+  local tl cl rl al
   case "$1" in
     ruby)  tl="$(_vol_label "$2" 'ai-containers.vartmp-group')" || return 1
            if [[ -n "$tl" ]]; then
@@ -227,6 +234,10 @@ _vol_not_ours() {
            if [[ -n "$cl" ]]; then
              printf 'it is a cache volume, its label naming group "%s"' "$(_ac_term "$cl")"; return 0
            fi
+           al="$(_vol_label "$2" 'ai-containers.android-sdk-group')" || return 1
+           if [[ -n "$al" ]]; then
+             printf 'it is an Android SDK volume, its label naming group "%s"' "$(_ac_term "$al")"; return 0
+           fi
            rl="$(_vol_label "$2" 'ai-containers.rvm-group')" || return 1
            [[ -z "$rl" || "$rl" == "$3" ]] || printf 'its label names group "%s"' "$(_ac_term "$rl")" ;;
     temp)  tl="$(_vol_label "$2" 'ai-containers.vartmp-group')" || return 1
@@ -235,6 +246,9 @@ _vol_not_ours() {
     cache) cl="$(_vol_label "$2" 'ai-containers.cache-group')" || return 1
            if [[ -z "$cl" ]]; then printf 'it has no cache volume label'
            elif [[ "$cl" != "$3" ]]; then printf 'its label names group "%s"' "$(_ac_term "$cl")"; fi ;;
+    android) al="$(_vol_label "$2" 'ai-containers.android-sdk-group')" || return 1
+           if [[ -z "$al" ]]; then printf 'it has no Android SDK volume label'
+           elif [[ "$al" != "$3" ]]; then printf 'its label names group "%s"' "$(_ac_term "$al")"; fi ;;
   esac
   return 0
 }
@@ -249,7 +263,7 @@ _vol_not_ours() {
 # there: no such command.
 _foreign_say() {
   local word
-  case "$1" in temp|cache) word="$1" ;; *) word="Ruby" ;; esac
+  case "$1" in temp|cache) word="$1" ;; android) word="Android SDK" ;; *) word="Ruby" ;; esac
   if [[ "$4" == "it has no $word volume label" ]]; then
     printf '  (volume %s is kept: %s, so it is not the %s volume of group "%s".\n' "$2" "$4" "$word" "$3"
     printf '   Once nothing in it is needed: docker volume rm %s)\n' "$2"
@@ -323,7 +337,7 @@ cmd_list() {
   # the directories by hand leaves exactly that, and list returned before them.
   # Each row: the group, then its Ruby, temp and cache volumes, each with its state.
   local g dsize dout drc cell_unknown=0
-  local -a rc=() tc=() cc=()
+  local -a rc=() tc=() cc=() ac=() arows=()
   if [[ -z "$names" ]]; then
     printf 'No container groups yet (%s is empty or absent).\n' "$groups_root"
   else
@@ -358,10 +372,21 @@ cmd_list() {
     else
       printf '%-24s  %-40s  %-16s  %-40s  %-16s  %-40s  %s\n' "$g" "${rc[0]-}" "${rc[1]-}" "${tc[0]-}" "${tc[1]-}" "${cc[0]-}" "${cc[1]-}"
     fi
+    # The Android SDK volume gets a table of its own (below), printed only when a
+    # group has one: a group without one lists exactly as before.
+    mapfile -t ac < <(_vol_cells android "$g" "$show_sizes" "$dk")
+    [[ "${ac[1]-}" != unknown ]] || cell_unknown=1
+    if [[ "${ac[1]-none}" != none ]]; then
+      arows+=("$(printf '%-24s  %-40s  %s' "$g" "${ac[0]-}" "${ac[1]-}")")
+    fi
   done <<< "$names"
+  if (( ${#arows[@]} )); then
+    printf '\n%-24s  %-40s  %s\n' "GROUP" "ANDROID SDK VOLUME" "$( (( show_sizes )) && printf SIZE || printf STATE)"
+    printf '%s\n' "${arows[@]}"
+  fi
   if (( ! dk )); then
     printf 'ERROR: docker could not list its volumes (is docker running?), so which groups have a\n' >&2
-    printf '       Ruby, temp or cache volume, and which volumes are orphaned, cannot be told.\n' >&2
+    printf '       Ruby, temp, cache or Android SDK volume, and which volumes are orphaned, cannot be told.\n' >&2
     exit 1
   fi
 
@@ -378,7 +403,7 @@ cmd_list() {
     [[ -d "$groups_root/$og" ]] || orphans="${orphans:+$orphans }$v"
   done < <(_group_volumes)
   if [[ -n "$orphans" ]]; then
-    printf '\nOrphaned Ruby, temp and cache volume(s) with no group directory — remove with ./group.sh gc:\n'
+    printf '\nOrphaned Ruby, temp, cache and Android SDK volume(s) with no group directory — remove with ./group.sh gc:\n'
     for v in $orphans; do
       if why="$(_vol_owner_why "$v" "$own")"; then
         case "$why" in
@@ -433,7 +458,7 @@ cmd_rm() {
   # With no owner key, this home's own labelled volume looks like another's.
   [[ -n "$own" ]] || maker="another home on this docker, or this one before it lost its owner key,"
   local -A vol=() act=() why=() lab=()
-  for k in ruby temp cache; do
+  for k in ruby temp cache android; do
     v="$(_group_vol "$k" "$name")"
     vol[$k]="$v"; act[$k]=none; why[$k]=""; lab[$k]=""
     # A docker that cannot answer is not one that says there is no volume: read
@@ -462,21 +487,21 @@ cmd_rm() {
   # Nothing of this home's to remove: no directory, and no volume but another
   # home's or one that is not the group's.
   local n_rm=0 n_keep=0
-  for k in ruby temp cache; do
+  for k in ruby temp cache android; do
     case "${act[$k]}" in remove) n_rm=$(( n_rm + 1 )) ;; keep) n_keep=$(( n_keep + 1 )) ;; esac
   done
   if [[ "$has_dir" == "0" ]] && (( n_rm == 0 )); then
     if (( n_keep )); then
-      for k in ruby temp cache; do
+      for k in ruby temp cache android; do
         [[ "${act[$k]}" == keep ]] || continue
         printf 'ERROR: %s was made by %s and its group "%s" there may use it; this home\n' "${vol[$k]}" "$maker" "$name" >&2
         printf '       has no group "%s" to remove. To remove the volume anyway: docker volume rm %s\n' "$name" "${vol[$k]}" >&2
       done
       _no_key_note "$own" >&2
     else
-      printf 'ERROR: no such group "%s" (no directory at %s, and no Ruby, temp or cache volume of its own).\n' "$name" "$dir" >&2
+      printf 'ERROR: no such group "%s" (no directory at %s, and no Ruby, temp, cache or Android SDK volume of its own).\n' "$name" "$dir" >&2
     fi
-    for k in ruby temp cache; do
+    for k in ruby temp cache android; do
       if [[ "${act[$k]}" == foreign ]]; then _foreign_say "$k" "${vol[$k]}" "$name" "${lab[$k]}" >&2; fi
     done
     exit 1
@@ -487,7 +512,7 @@ cmd_rm() {
   # volume rm would remove is checked before anything goes. A docker that cannot
   # list its containers is not read as none using it (PRJ-16).
   local brc bad=0
-  for k in ruby temp cache; do
+  for k in ruby temp cache android; do
     [[ "${act[$k]}" == remove ]] || continue
     brc=0; _vol_busy "${vol[$k]}" || brc=$?
     if (( brc == 0 )); then
@@ -503,11 +528,12 @@ cmd_rm() {
   printf 'This will permanently remove group "%s":\n' "$name"
   [[ "$has_dir" == "1" ]] && printf '  directory  %s\n' "$dir"
   local word what wnote kept=0
-  for k in ruby temp cache; do
+  for k in ruby temp cache android; do
     case "$k" in
       ruby)  word="rvm volume";   what="installed rubies and gems" ;;
       temp)  word="temp volume";  what="its containers' /var/tmp" ;;
       cache) word="cache volume"; what="its containers' ~/.cache" ;;
+      android) word="Android SDK volume"; what="its containers' ~/Android/Sdk" ;;
     esac
     case "${act[$k]}" in
       remove)
@@ -527,7 +553,7 @@ cmd_rm() {
   # Every volume is tried; one docker would not remove keeps the directory, whose
   # removal would orphan it.
   local failed=0
-  for k in ruby temp cache; do
+  for k in ruby temp cache android; do
     [[ "${act[$k]}" == remove ]] || continue
     if docker volume rm "${vol[$k]}" >/dev/null 2>&1; then
       printf 'Removed volume %s\n' "${vol[$k]}"
@@ -595,12 +621,12 @@ cmd_gc() {
       printf 'Nothing removed: %d volume(s) skipped (above).\n' "$skipped"
       (( ! unknown )) || exit 1
     else
-      printf 'Nothing to collect: every Ruby, temp and cache volume of this home has a group directory.\n'
+      printf 'Nothing to collect: every Ruby, temp, cache and Android SDK volume of this home has a group directory.\n'
     fi
     return 0
   fi
 
-  printf 'Orphaned Ruby, temp and cache volume(s) (group directory no longer exists):\n'
+  printf 'Orphaned Ruby, temp, cache and Android SDK volume(s) (group directory no longer exists):\n'
   for v in $targets; do printf '  %s%s\n' "$v" "${whose[$v]:+  ($(_whose_say "${whose[$v]}"))}"; done
   confirm "Remove them?" || { printf 'Aborted.\n'; exit 1; }
   for v in $targets; do

@@ -35,7 +35,7 @@ AI_CONTAINERS_SHARED_FILES=(
   bash-floor.sh host-preflight.sh sandbox-common.sh tools-lib.sh
   build.sh sandbox.sh repo.sh group.sh entrypoint.sh version.sh
   repo-git-reset.sh
-  rvm-reconcile.sh link-default-ruby.sh
+  rvm-reconcile.sh link-default-ruby.sh android-sdk-reconcile.sh
   agent-tools-reconcile.sh link-agent-tools.sh start-services.sh agent-tmp.sh
   link-node-globals.sh
   refresh-ipset-allowlist.sh capture-blocked-traffic.sh

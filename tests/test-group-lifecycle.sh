@@ -232,7 +232,7 @@ grep -q 'ai-containers-repo-app' <<<"$out" \
 # Orphan detection: a volume whose group directory is gone.
 mkvol "ai-containers-rvm-ghost" "ghost"
 out="$(run_group list)"
-grep -q 'Orphaned Ruby, temp and cache volume' <<<"$out" && grep -q 'ai-containers-rvm-ghost' <<<"$out" \
+grep -q 'Orphaned Ruby, temp, cache and Android SDK volume' <<<"$out" && grep -q 'ai-containers-rvm-ghost' <<<"$out" \
   && pass "list flags an orphaned rvm volume" \
   || fail "list flags an orphaned rvm volume (got: $out)"
 
@@ -618,7 +618,7 @@ tvol() { [[ -f "$FAKE_VOLUMES_DIR/$1" ]]; }
 tclean() { local v; for v in "$@"; do rm -f "${FAKE_VOLUMES_DIR:?}/$v" "${FAKE_VOLUMES_DIR:?}/$v".*; done; }
 
 out="$(run_group --help)"
-[[ "$(grep -cE '^  \./group\.sh (list|rm|gc) .*temp and cache volume' <<<"$out")" == 3 ]] \
+[[ "$(grep -cE '^  \./group\.sh (list|rm|gc) .*temp, cache and Android SDK volume' <<<"$out")" == 3 ]] \
   && grep -qF 'Docker volumes holding its containers'"'"' /var/tmp and ~/.cache' <<<"$out" \
   && pass "usage names the temp volume for list, rm and gc, and says what it holds" \
   || fail "usage names the temp volume (got: $out)"
@@ -692,7 +692,7 @@ VOL_OWNER="" mktmpvol ai-containers-vartmp-told told
 : > "$FAKE_VOLUMES_DIR/ai-containers-vartmp-x"
 mktmpvol ai-containers-vartmp-a-vartmp-tnest tnest
 out="$(run_group list)"
-grep -q '^Orphaned Ruby, temp and cache volume(s) with no group directory' <<<"$out" \
+grep -q '^Orphaned Ruby, temp, cache and Android SDK volume(s) with no group directory' <<<"$out" \
   && grep -qxF '  ai-containers-vartmp-tghost' <<<"$out" \
   && grep -qxF "  ai-containers-vartmp-ttheirs  (another home's: gc keeps it unless --all)" <<<"$out" \
   && grep -qxF '  ai-containers-vartmp-told  (no owner label: gc keeps it unless --all)' <<<"$out" \
@@ -739,7 +739,7 @@ out="$(run_group gc --yes)"
   || fail "gc skips an in-use temp volume (got: $out)"
 tclean ai-containers-vartmp-tbusy
 out="$(run_group gc --yes)"; rc=$?
-[[ "$rc" -eq 0 ]] && grep -qxF 'Nothing to collect: every Ruby, temp and cache volume of this home has a group directory.' <<<"$out" \
+[[ "$rc" -eq 0 ]] && grep -qxF 'Nothing to collect: every Ruby, temp, cache and Android SDK volume of this home has a group directory.' <<<"$out" \
   && pass "gc has nothing to collect when every Ruby and temp volume has its group directory" \
   || fail "gc with nothing to collect, temp volumes present (rc=$rc; got: $out)"
 tclean ai-containers-vartmp-x ai-containers-vartmp-a-vartmp-tnest
@@ -1146,7 +1146,7 @@ VOL_OWNER="" mkcvol ai-containers-cache-cold cold
 : > "$FAKE_VOLUMES_DIR/ai-containers-cache-x"
 mkcvol ai-containers-cache-a-cache-cnest cnest
 out="$(run_group list)"
-grep -q '^Orphaned Ruby, temp and cache volume(s) with no group directory' <<<"$out" \
+grep -q '^Orphaned Ruby, temp, cache and Android SDK volume(s) with no group directory' <<<"$out" \
   && grep -qxF '  ai-containers-cache-cghost' <<<"$out" \
   && grep -qxF "  ai-containers-cache-ctheirs  (another home's: gc keeps it unless --all)" <<<"$out" \
   && grep -qxF '  ai-containers-cache-cold  (no owner label: gc keeps it unless --all)' <<<"$out" \
@@ -1261,7 +1261,7 @@ out="$(run_group rm conly --yes)"; rc=$?
   && pass "rm of a group with no directory removes its cache volume" \
   || fail "rm, a cache volume with no directory (rc=$rc; got: $out)"
 out="$(run_group rm cnone --yes)"; rc=$?
-[[ "$rc" -ne 0 && "$out" == *'no such group "cnone"'*"no Ruby, temp or cache volume of its own"* ]] \
+[[ "$rc" -ne 0 && "$out" == *'no such group "cnone"'*"no Ruby, temp, cache or Android SDK volume of its own"* ]] \
   && pass "rm of no group at all says there is no directory and no volume of any kind" \
   || fail "rm of no group (rc=$rc; got: $out)"
 tclean ai-containers-cache-ctheirs ai-containers-cache-cold
@@ -1398,6 +1398,49 @@ else
     || fail "a chosen group gone by then (rc=$RC; got: $OUT)"
 fi
 rm -rf "$BOOT_HOME"
+
+# ── The Android SDK volume ──────────────────────────────────────────────────────
+# A group's ~/Android/Sdk is a fourth volume, <prefix>-android-sdk-<group>, known
+# by its ai-containers.android-sdk-group label alone, as the cache volume is.
+# list shows it in a table of its own, and only when some group has one, so a
+# group without one lists exactly as before; rm and gc treat it as the others.
+GR="$FAKE_HOME/.ai-containers"
+mkavol() {
+  : > "$FAKE_VOLUMES_DIR/$1"
+  { printf 'ai-containers.android-sdk-group=%s\n' "$2"; [[ -z "${VOL_OWNER-$OWN}" ]] || printf 'ai-containers.owner=%s\n' "${VOL_OWNER-$OWN}"; } > "$FAKE_VOLUMES_DIR/$1.labels"
+}
+: > "$FAKE_RUNNING_VOL"
+out="$(run_group list)"
+[[ "$out" != *"ANDROID SDK VOLUME"* ]] && pass "list prints no Android SDK table while no group has one" \
+  || fail "list, no Android SDK volumes (got: $out)"
+mkdir -p "$GR/aall" "$GR/aok"; mkavol ai-containers-android-sdk-aall aall; mkavol ai-containers-android-sdk-aok aok
+out="$(run_group list)"
+grep -qE '^GROUP +ANDROID SDK VOLUME +STATE$' <<<"$out" \
+  && grep -qE '^aall +ai-containers-android-sdk-aall +present$' <<<"$out" \
+  && grep -qE '^aall +- +none +- +none +- +none$' <<<"$out" \
+  && pass "list shows a group's Android SDK volume in a table of its own; the main row is unchanged" \
+  || fail "list, Android SDK volumes (got: $out)"
+printf 'ai-containers-android-sdk-aall' > "$FAKE_RUNNING_VOL"
+out="$(run_group list)"
+grep -qE '^aall +ai-containers-android-sdk-aall +present \(in use\)$' <<<"$out" \
+  && pass "list marks an in-use Android SDK volume" || fail "list, Android SDK in use (got: $out)"
+: > "$FAKE_RUNNING_VOL"
+out="$(run_group rm aall --yes)"; rc=$?
+[[ "$rc" -eq 0 && ! -d "$GR/aall" ]] && ! tvol ai-containers-android-sdk-aall \
+  && pass "rm removes a group's Android SDK volume with its directory" || fail "rm, Android SDK volume (rc=$rc; got: $out)"
+# An Android-SDK-named volume with no label: not the group's, named and kept.
+mkdir -p "$GR/aunl"; : > "$FAKE_VOLUMES_DIR/ai-containers-android-sdk-aunl"
+out="$(run_group rm aunl --yes)"; rc=$?
+[[ "$rc" -eq 0 && ! -d "$GR/aunl" ]] && tvol ai-containers-android-sdk-aunl \
+  && grep -qF '(volume ai-containers-android-sdk-aunl is kept: it has no Android SDK volume label, so it is not the Android SDK volume of group "aunl".' <<<"$out" \
+  && pass "rm keeps an unlabelled Android-SDK-named volume, saying why" || fail "rm, unlabelled Android SDK volume (rc=$rc; got: $out)"
+tclean ai-containers-android-sdk-aunl
+# gc: an orphan goes, the volume of a group that exists stays.
+mkavol ai-containers-android-sdk-aghost aghost
+out="$(run_group gc --yes)"; rc=$?
+[[ "$rc" -eq 0 && "$out" == *"Removed ai-containers-android-sdk-aghost"* ]] && ! tvol ai-containers-android-sdk-aghost \
+  && tvol ai-containers-android-sdk-aok \
+  && pass "gc removes an orphaned Android SDK volume and keeps a group's" || fail "gc, Android SDK volumes (rc=$rc; got: $out)"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

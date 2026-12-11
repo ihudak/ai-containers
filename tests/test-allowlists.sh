@@ -81,6 +81,8 @@ goreleaser=OFF
 vale=OFF
 angular-cli=OFF
 php=OFF
+android-sdk=OFF
+expo=OFF
 openjdk=21.0.5
 graalvm-ce=
 graalvm-oracle=
@@ -124,6 +126,11 @@ printf 'angular-fragment.example\n' > "$REPO/allowlist-domains.d/angular-cli.txt
 # php.txt — gated on is_active php: excluded for the fixture's php=OFF, included
 # for the pin (second generation) and for ON (third).
 printf 'php-fragment.example\n' > "$REPO/allowlist-domains.d/php.txt"
+# android-sdk.txt / expo.txt — gated on is_enabled: excluded for the fixture's
+# OFF, included in the second generation, and android-sdk.txt on an aarch64
+# host too (the fragment is network policy, not the SDK).
+printf 'android-sdk-fragment.example\n' > "$REPO/allowlist-domains.d/android-sdk.txt"
+printf 'expo-fragment.example\n' > "$REPO/allowlist-domains.d/expo.txt"
 
 # Unconditionally-included fragments referenced by generate_allowlists
 # (include_fragment with no gate) — nvm.txt / pyenv.txt.
@@ -228,6 +235,10 @@ grep -qxF 'proxy-custom.example' "$PROXY" 2>/dev/null \
   && pass "domains: angular-cli.txt is excluded for angular-cli=OFF" || fail "domains: angular-cli.txt is excluded for angular-cli=OFF"
 ! grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: php.txt is excluded for php=OFF" || fail "domains: php.txt is excluded for php=OFF"
+for f in android-sdk expo; do
+  ! grep -qxF "$f-fragment.example" "$DOMAINS" 2>/dev/null \
+    && pass "domains: $f.txt is excluded for $f=OFF" || fail "domains: $f.txt is excluded for $f=OFF"
+done
 
 # ── ENABLED component's fragment is included; DISABLED sibling is not ──────────
 grep -qxF 'enabled-component.example' "$DOMAINS" 2>/dev/null \
@@ -402,10 +413,11 @@ grep -qxF 'cafe.github.com' < <(real_entries "$REPO_DIR/allowlist-domains.d/gith
 # says so, and includes it, naming it as build.sh spells its directory (`cd`
 # and `pwd`, which drop a `/./` that TMPDIR may hold). The key's line is
 # replaced, not appended to: the first line of a key is the one read.
-sed -i.bak -e 's/^angular-cli=OFF$/angular-cli=19/' -e 's/^php=OFF$/php=8.4/' "$CONF" && rm -f "$CONF.bak"
+sed -i.bak -e 's/^angular-cli=OFF$/angular-cli=19/' -e 's/^php=OFF$/php=8.4/' \
+  -e 's/^android-sdk=OFF$/android-sdk=ON/' -e 's/^expo=OFF$/expo=ON/' "$CONF" && rm -f "$CONF.bak"
 rm -f "$REPO/allowlist-cidrs.d/custom.txt"
 printf 'cidrs-template.example\n' > "$REPO/allowlist-cidrs.d/custom.txt.example"
-gen2_out="$(cd "$REPO" && SANDBOX_CONF="$CONF" bash -c '
+gen2_out="$(cd "$REPO" && AI_CONTAINERS_ARCH=aarch64 SANDBOX_CONF="$CONF" bash -c '
   set -euo pipefail
   source ./sandbox-common.sh
   source ./build.sh
@@ -418,6 +430,11 @@ gen2_rc=$?
 [[ "$gen2_rc" -eq 0 ]] && grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: php.txt is included for a pinned php=8.4 (a pin is as active as ON)" \
   || fail "domains: php.txt for php=8.4 (rc=$gen2_rc): $gen2_out"
+for f in android-sdk expo; do
+  [[ "$gen2_rc" -eq 0 ]] && grep -qxF "$f-fragment.example" "$DOMAINS" 2>/dev/null \
+    && pass "domains: $f.txt is included for $f=ON (an aarch64 host too)" \
+    || fail "domains: $f.txt for $f=ON (rc=$gen2_rc): $gen2_out"
+done
 [[ "$(cat "$REPO/allowlist-cidrs.d/custom.txt" 2>/dev/null)" == 'cidrs-template.example' ]] \
   && grep -qxF 'cidrs-template.example' "$CIDRS" 2>/dev/null \
   && [[ "$gen2_out" == *"Created $(cd "$REPO" && pwd)/allowlist-cidrs.d/custom.txt from template"* ]] \
@@ -442,6 +459,13 @@ gen3_rc=$?
 for host in packagist.org repo.packagist.org getcomposer.org; do
   grep -qxF "$host" < <(real_entries "$REPO_DIR/allowlist-domains.d/php.txt" 2>/dev/null) \
     && pass "the PHP fragment allows $host" || fail "the PHP fragment lacks $host"
+done
+
+# The real Android SDK and Expo fragments (spec D9, D10; the plan's Task 8
+# completes them from a discovery-mode measurement).
+for pair in android-sdk:dl.google.com android-sdk:maven.google.com android-sdk:repo.reactnative.dev expo:exp.host expo:reactnative.directory; do
+  grep -qxF "${pair#*:}" < <(real_entries "$REPO_DIR/allowlist-domains.d/${pair%%:*}.txt" 2>/dev/null) \
+    && pass "the ${pair%%:*} fragment allows ${pair#*:}" || fail "the ${pair%%:*} fragment lacks ${pair#*:}"
 done
 
 # ── Hermeticity: the real repo's allowlist-*.txt build output was never touched ──

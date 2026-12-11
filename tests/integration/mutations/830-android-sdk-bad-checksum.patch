@@ -1,0 +1,20 @@
+# case: 830-android-sdk-bootstraps
+# what: the pinned SHA-256 of the command-line tools no longer matches Google's
+#       zip (one hex digit changed), so the reconcile refuses the download and
+#       the container starts with no SDK — what a wrong pin bump would do.
+#
+#       Expected: assertion 1 FAILs (a FAILED: line for the checksum), and
+#       with it 3 and 4 (no tools, no sdkmanager, no licence); 5 fails too.
+diff --git a/android-sdk-reconcile.sh b/android-sdk-reconcile.sh
+index f687e48..5e9f381 100755
+--- a/android-sdk-reconcile.sh
++++ b/android-sdk-reconcile.sh
+@@ -24,7 +24,7 @@ sdk="${ANDROID_HOME:-}"
+ # (verified 2026-12-11: 172115615 bytes, SHA-1 004febf4fc1c08a429c3a8bb9811ce5b48c69652).
+ readonly CMDLINE_TOOLS_REVISION=24.0
+ readonly CMDLINE_TOOLS_URL=https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip
+-readonly CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
++readonly CMDLINE_TOOLS_SHA256=071a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+ 
+ if ! mkdir -p "$sdk" 2>/dev/null; then
+   printf 'NOTE: cannot create %s; starting without the Android SDK.\n' "$sdk" >&2

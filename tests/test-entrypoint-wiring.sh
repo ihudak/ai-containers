@@ -211,6 +211,70 @@ for m in restricted discovery open; do
     || fail "$m: run_services order (got: $order)"
 done
 
+# android-sdk=ON (Android SDK plan, Task 6): after the Ruby steps, in every mode,
+# the volume's root handed to the agent, the reconcile run as the agent, then
+# the binaries linked onto /usr/local/bin — all before the agent tools.
+for m in restricted discovery open; do
+  block="$(awk -v m="$m" '
+    $0 ~ "^[[:space:]]*"m"\\)" {grab=1; next}
+    grab && /;;/ {grab=0}
+    grab {print}
+  ' "$REPO_DIR/entrypoint.sh")"
+  # The root chown comes BEFORE any step that runs agent-controlled code (the
+  # rvm reconcile sources the agent-writable ~/.rvm/scripts/rvm): run after
+  # one, it would chown wherever the agent had pointed ~/Android meanwhile.
+  first="$(grep -E '^[[:space:]]*(chown_rvm_root|chown_android_sdk_root|run_ruby_reconcile)$' <<<"$block" | tr -d ' ' | tr '\n' ' ')"
+  order="$(grep -E '^[[:space:]]*(link_default_ruby|run_android_sdk_reconcile|link_android_sdk|run_agent_tools_reconcile)$' <<<"$block" | tr -d ' ' | tr '\n' ' ')"
+  [[ "$first" == "chown_rvm_root chown_android_sdk_root run_ruby_reconcile " \
+     && "$order" == "link_default_ruby run_android_sdk_reconcile link_android_sdk run_agent_tools_reconcile " ]] \
+    && pass "$m: the Android SDK's root chown runs before any agent code; the reconcile and the links after Ruby, before the agent tools" \
+    || fail "$m: Android SDK wiring order (got: $first| $order)"
+done
+fn_body() { awk -v f="$1" '$0 ~ "^"f"\\(\\) \\{" {g=1} g {print} g && /^}/ {exit}' "$REPO_DIR/entrypoint.sh"; }
+grep -qF 'env HOME="/home/$sandbox_user" ANDROID_HOME="${ANDROID_HOME}" AI_ANDROID_SDK_PACKAGES="${AI_ANDROID_SDK_PACKAGES:-}"' <<<"$(fn_body run_android_sdk_reconcile)" \
+  && grep -qF 'bash /usr/local/bin/android-sdk-reconcile.sh || true' <<<"$(fn_body run_android_sdk_reconcile)" \
+  && grep -qF 'as_sandbox_user' <<<"$(fn_body run_android_sdk_reconcile)" \
+  && pass "the reconcile runs as the sandbox user, with a fixed environment, and cannot fail the start" \
+  || fail "run_android_sdk_reconcile shape"
+# chown_android_sdk_root, driven against a temp home with a recording chown:
+# plain directories are handed over with -h (never following a link), and a
+# link at ~/Android or at ~/Android/Sdk gets nothing.
+ct="$(mktemp -d)"
+run_chown() {
+  : > "$ct/calls"
+  bash -c "chown() { printf '%s\n' \"\$*\" >> '$ct/calls'; }; sandbox_user=dev; ANDROID_HOME=x; $(fn_body chown_android_sdk_root | sed "s|/home/|$ct/home/|g"); chown_android_sdk_root" 2>&1
+}
+mkdir -p "$ct/home/dev/Android/Sdk"; run_chown >/dev/null
+[[ "$(cat "$ct/calls")" == "-h 1000:1000 $ct/home/dev/Android/Sdk $ct/home/dev/Android" ]] \
+  && pass "chown_android_sdk_root hands ~/Android/Sdk and ~/Android to the agent with -h, non-recursively" \
+  || fail "chown_android_sdk_root, plain directories (calls: $(cat "$ct/calls"))"
+rm -rf "$ct/home/dev/Android"; mkdir -p "$ct/elsewhere/Sdk"; ln -s "$ct/elsewhere" "$ct/home/dev/Android"; run_chown >/dev/null
+[[ ! -s "$ct/calls" ]] && pass "a link at ~/Android: root chowns nothing (it would follow it anywhere)" \
+  || fail "chown_android_sdk_root followed a linked ~/Android (calls: $(cat "$ct/calls"))"
+rm -f "$ct/home/dev/Android"; mkdir -p "$ct/home/dev/Android"; ln -s "$ct/elsewhere/Sdk" "$ct/home/dev/Android/Sdk"; run_chown >/dev/null
+[[ ! -s "$ct/calls" ]] && pass "a link at ~/Android/Sdk: root chowns nothing" \
+  || fail "chown_android_sdk_root followed a linked Sdk (calls: $(cat "$ct/calls"))"
+rm -rf "$ct"
+# _link_android_sdk_bins <sdk> <bin-dir>, driven against temp directories.
+lt="$(mktemp -d)"; mkdir -p "$lt/sdk/cmdline-tools/latest/bin" "$lt/sdk/platform-tools" "$lt/bin"
+# Each fake tool prints the path it was invoked by: 24.0's sdkmanager finds the
+# SDK from that path, and through a symlink fails ("Could not determine SDK
+# root", measured 2026-12-11), so what is linked must run the tool by its path.
+for b in cmdline-tools/latest/bin/sdkmanager cmdline-tools/latest/bin/android platform-tools/adb; do printf '#!/bin/sh\necho "$0 $*"\n' > "$lt/sdk/$b"; chmod +x "$lt/sdk/$b"; done
+mkdir -p "$lt/bin/avdmanager.d"
+out="$(bash -c "$(fn_body _link_android_sdk_bins); _link_android_sdk_bins '$lt/sdk' '$lt/bin'" 2>&1)"; rc=$?
+[[ "$rc" -eq 0 && ! -L "$lt/bin/sdkmanager" && -x "$lt/bin/sdkmanager" \
+   && "$("$lt/bin/sdkmanager" --list_installed 'a b')" == "$lt/sdk/cmdline-tools/latest/bin/sdkmanager --list_installed a b" \
+   && "$("$lt/bin/android" sdk)" == "$lt/sdk/cmdline-tools/latest/bin/android sdk" \
+   && "$("$lt/bin/adb" version)" == "$lt/sdk/platform-tools/adb version" && ! -e "$lt/bin/avdmanager" ]] \
+  && pass "sdkmanager, android (the Android CLI of tools 24.0) and adb get launchers on the bin dir that run each tool by its own path, arguments intact; a tool not installed (avdmanager) gets none" \
+  || fail "_link_android_sdk_bins (rc=$rc; out: $out; $(ls -l "$lt/bin" | tr '\n' ' '))"
+rm -rf "$lt/bin/sdkmanager"; mkdir "$lt/bin/sdkmanager"
+out="$(bash -c "$(fn_body _link_android_sdk_bins); _link_android_sdk_bins '$lt/sdk' '$lt/bin'" 2>&1)"; rc=$?
+[[ "$rc" -eq 0 && -d "$lt/bin/sdkmanager" && ! -L "$lt/bin/sdkmanager" ]] \
+  && pass "a real directory where a link would go is left alone, and the start goes on" || fail "link over a directory (rc=$rc)"
+rm -rf "$lt"
+
 # setup_agent_tmp (var-tmp volume design, steps 1 to 3): the launch's /var/tmp
 # folder is made and old ones pruned by agent-tmp.sh as the agent's user, with a
 # fixed environment, never container.env. Extracted by name; the script path is

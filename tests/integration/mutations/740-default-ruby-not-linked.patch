@@ -13,10 +13,10 @@
 #       there is nothing for a bind-mount-vs-volume swap to make observably fail here.
 #
 diff --git a/entrypoint.sh b/entrypoint.sh
-index 5b77265..b4b013b 100755
+index 72fc155..310e452 100755
 --- a/entrypoint.sh
 +++ b/entrypoint.sh
-@@ -89,10 +89,7 @@ run_ruby_reconcile() {
+@@ -144,10 +144,7 @@ run_ruby_reconcile() {
  # writes /usr/local/bin) AFTER run_ruby_reconcile has set the default; its probes of
  # what it links run as the sandbox user, because ~/.rvm is the agent's (RT-1). Non-fatal.
  link_default_ruby() {
@@ -27,4 +27,4 @@ index 5b77265..b4b013b 100755
 +  : # MUTATION: link-default-ruby.sh is never invoked
  }
  
- # Bootstrap/reconcile the enabled agent-tier tools into the group-mounted ~/.ai-tools
+ # android-sdk=ON (sandbox.sh sets ANDROID_HOME only then, and only on x86-64):
