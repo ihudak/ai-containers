@@ -24,7 +24,7 @@ A CLI-only Docker workspace for running AI coding agents (GitHub Copilot CLI, Ki
 
 `sandbox.conf` is the single source of truth for which optional components are included. Set a component to `ON` or `OFF` and rebuild. The format is strictly `component=ON` or `component=OFF`, one per line; comments start with `#`.
 
-Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `db-clients`, `shellcheck`.
+Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
 
 **`c-toolchain=ON`** keeps a C compiler in the finished image — `build-essential`
 (gcc, g++, make, binutils, `libc6-dev`) plus `libyaml-dev zlib1g-dev libssl-dev`,
@@ -198,6 +198,16 @@ through one) for sdkmanager, avdmanager, android and adb on /usr/local/bin. A
 launch under 16 GB gets a NOTE (8 GB OOM-killed a React Native build, measured).
 **`expo=ON | OFF`** is allowlist-only (`expo.txt`). User docs:
 `docs/components/android-sdk.md`, `docs/components/expo.md`.
+
+**`ffmpeg=ON | OFF`**, **`tesseract=ON | OFF`** and **`tesseract-languages=`** bake
+Ubuntu's ffmpeg/ffprobe and tesseract-ocr (eng, osd) into the image, after the
+cleanup purge like `imagemagick=`. Their build args are emitted only when on
+(`INSTALL_FFMPEG=1`, `INSTALL_TESSERACT=1`, `TESSERACT_LANGUAGES=`), never `=0`:
+in `bool_mappings` they would add an arg to every project and move its config
+digest. `tesseract-languages` entries are tesseract codes (`^[a-z][a-z0-9_-]*$`),
+split without glob expansion, refused without `tesseract=ON`, and each
+`tesseract-ocr-<code>` is checked with `apt-cache show` before the install so a
+wrong code is named. User docs: `docs/components/media-tools.md`.
 
 Version-list components (`node`, `python`, `ruby`) accept comma-separated version values instead of `ON`/`OFF` (e.g., `node=22,20`); `rust` and `go` take a single value, and `build.sh` refuses a list for them. `ON` and `OFF` must be written in capitals for every key: they are compared literally, so `check_config` in sandbox-common.sh, which `build.sh` and `sandbox.sh` both run, refuses a lowercase `on`/`off` rather than read it as a version. Constraints:
 - `angular-cli` accepts only a **single version** (not a comma-separated list).
