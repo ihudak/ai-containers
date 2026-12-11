@@ -73,5 +73,26 @@ done
 left="$(grep -rln 'SURY_PHP_KEY_FPR' "$REPO_DIR"/Dockerfile "$REPO_DIR"/*.sh "$REPO_DIR"/tests "$REPO_DIR"/docs/components "$REPO_DIR"/AGENTS.md 2>/dev/null | grep -v 'test-media-tools.sh')"
 [[ -z "$left" ]] && pass "no SURY_PHP_KEY_FPR is left (BuildKit warned on KEY in an ARG name)" || fail "SURY_PHP_KEY_FPR still in: $left"
 
+# ── Part E: the Dockerfile layers ──────────────────────────────────────────────
+DF="$REPO_DIR/Dockerfile"
+fl="$(awk '/^ARG INSTALL_FFMPEG=0$/{g=1} g{print} g && /^$/{exit}' "$DF")"
+tl="$(awk '/^ARG INSTALL_TESSERACT=0$/{g=1} g{print} g && /^$/{exit}' "$DF")"
+purge_at="$(grep -n '^# ── Cleanup: remove compile-time -dev packages' "$DF" | cut -d: -f1)"
+f_at="$(grep -n '^ARG INSTALL_FFMPEG=0$' "$DF" | cut -d: -f1)"; t_at="$(grep -n '^ARG INSTALL_TESSERACT=0$' "$DF" | cut -d: -f1)"
+[[ -n "$fl" && -n "$tl" && -n "$purge_at" && "$f_at" -gt "$purge_at" && "$t_at" -gt "$purge_at" ]] \
+  && pass "E both layers exist, after the cleanup purge (nothing they need is purged)" || fail "E layers / order (purge=$purge_at ffmpeg=$f_at tesseract=$t_at)"
+grep -qF 'if [ "$INSTALL_FFMPEG" = "1" ]; then' <<<"$fl" && grep -qF 'apt-get install -y --no-install-recommends ffmpeg' <<<"$fl" \
+  && grep -qF 'ffmpeg -version >/dev/null' <<<"$fl" && grep -qF 'ffprobe -version >/dev/null' <<<"$fl" && grep -qF 'rm -rf /var/lib/apt/lists/*' <<<"$fl" \
+  && pass "E ffmpeg: skipped when off, Ubuntu's package, the build fails unless ffmpeg and ffprobe run" || fail "E ffmpeg layer"
+grep -qx 'ARG TESSERACT_LANGUAGES=' <<<"$tl" && grep -qF 'if [ "$INSTALL_TESSERACT" = "1" ]; then' <<<"$tl" && grep -qF 'pkgs=(tesseract-ocr)' <<<"$tl" \
+  && pass "E tesseract: skipped when off; tesseract-ocr, with English" || fail "E tesseract basics"
+chk_at="$(grep -nF 'apt-cache show "tesseract-ocr-${code}"' <<<"$tl" | head -1 | cut -d: -f1)"
+inst_at="$(grep -nF 'apt-get install -y --no-install-recommends "${pkgs[@]}"' <<<"$tl" | head -1 | cut -d: -f1)"
+[[ -n "$chk_at" && -n "$inst_at" && "$chk_at" -lt "$inst_at" ]] && grep -qF 'for code in $TESSERACT_LANGUAGES; do' <<<"$tl" \
+  && grep -qF "ERROR: tesseract-languages=\${code}: no tesseract-ocr-\${code} package in Ubuntu's archive (sandbox.conf)." <<<"$tl" \
+  && pass "E each language is checked for by name before the install, and a missing one is named (Review Focus 3)" || fail "E language check"
+grep -qF 'tesseract --list-langs >/dev/null' <<<"$tl" && grep -qF 'rm -rf /var/lib/apt/lists/*' <<<"$tl" \
+  && pass "E the build fails unless tesseract runs; apt's lists are dropped" || fail "E tesseract final check"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

@@ -580,6 +580,38 @@ RUN if [ "$INSTALL_IMAGEMAGICK" = "1" ]; then \
       rm -rf /var/lib/apt/lists/*; \
     fi
 
+# ── Optional: ffmpeg ────────────────────────────────────────────────────────────
+# ffmpeg=ON: Ubuntu's ffmpeg and ffprobe, for code that converts audio or video
+# (pydub, moviepy, fluent-ffmpeg). After the cleanup purge, like ImageMagick.
+ARG INSTALL_FFMPEG=0
+RUN if [ "$INSTALL_FFMPEG" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends ffmpeg && \
+      rm -rf /var/lib/apt/lists/* && \
+      ffmpeg -version >/dev/null && ffprobe -version >/dev/null; \
+    fi
+
+# ── Optional: tesseract OCR ─────────────────────────────────────────────────────
+# tesseract=ON: Ubuntu's tesseract-ocr (English and orientation detection), plus
+# a tesseract-ocr-<code> pack per tesseract-languages entry. build.sh validates
+# the codes; whether Ubuntu has a pack is checked here, by name, before the
+# install, so a wrong code fails saying which — not as apt's own error.
+ARG INSTALL_TESSERACT=0
+ARG TESSERACT_LANGUAGES=
+RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
+      apt-get update && \
+      pkgs=(tesseract-ocr) && \
+      for code in $TESSERACT_LANGUAGES; do \
+        if ! apt-cache show "tesseract-ocr-${code}" >/dev/null 2>&1; then \
+          echo "ERROR: tesseract-languages=${code}: no tesseract-ocr-${code} package in Ubuntu's archive (sandbox.conf)." >&2; \
+          exit 1; \
+        fi; \
+        pkgs+=("tesseract-ocr-${code}"); \
+      done && \
+      apt-get install -y --no-install-recommends "${pkgs[@]}" && \
+      rm -rf /var/lib/apt/lists/* && \
+      tesseract --list-langs >/dev/null; \
+    fi
+
 # ── Optional: wkhtmltopdf runtime libs + standalone binary ───────────────────────
 # Installs the Qt/X11/font libraries the wkhtmltopdf binary links against (so a
 # gem-vendored binary can run) AND the official standalone binary (so non-Ruby
