@@ -33,7 +33,7 @@ export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
 unset SANDBOX_ENV_PASSTHROUGH CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
       SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE GITHUB_PERSONAL_ACCESS_TOKEN COPILOT_GITHUB_TOKEN \
-      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS
+      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS
 CAPTURE="$TMP/docker-args.txt"
 mkdir -p "$TMP/bin"
 # Records the run args one per line, and copies out what --env-file names while
@@ -202,6 +202,22 @@ warned 4 "the launcher sets GITHUB_PERSONAL_ACCESS_TOKEN itself" && has_flag "GI
   || fail "E5 GITHUB_PERSONAL_ACCESS_TOKEN refused when the host sets it — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
 [[ "$(keys_arg)" == "APP" ]] && pass "E5 AI_CONTAINER_ENV_KEYS is the launcher's, never the file's" \
   || fail "E5 AI_CONTAINER_ENV_KEYS is the launcher's — got '$(keys_arg)'"
+# GIT_USER_INITIALS, the workflow plugins' branch identifier: forwarded from the
+# host like the token — passed when set there, the file's when not, and then a
+# file's line refused (the host's wins).
+printf 'APP=1\n' > "$CENV"
+GIT_USER_INITIALS=iv-gu launch
+has_flag "GIT_USER_INITIALS=iv-gu" && pass "E5 the host's GIT_USER_INITIALS reaches the container" \
+  || fail "E5 GIT_USER_INITIALS from the host is forwarded — flags: $(grep -i initials "$CAPTURE" | tr '\n' ' ')"
+printf 'GIT_USER_INITIALS=from-file\nAPP=1\n' > "$CENV"
+launch
+[[ "$(envfile)" == $'GIT_USER_INITIALS=from-file\nAPP=1' ]] && ! grep -q '^GIT_USER_INITIALS=' "$CAPTURE" \
+  && pass "E5 with no host value, a project's GIT_USER_INITIALS in container.env is passed" \
+  || fail "E5 GIT_USER_INITIALS from container.env without a host value — got: $(envfile | tr '\n' '|')"
+GIT_USER_INITIALS=iv-gu launch
+warned 1 "the launcher sets GIT_USER_INITIALS itself" && has_flag "GIT_USER_INITIALS=iv-gu" \
+  && pass "E5 … and refused from container.env when the host's goes in with -e" \
+  || fail "E5 GIT_USER_INITIALS refused when the host sets it — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
 # By effect, not by reading sandbox.sh: every name this launch passes with -e,
 # set again in container.env, is refused. container_env_filter knows only the
 # names in launcher_env, so a -e added to `docker run` outside it fails here.
