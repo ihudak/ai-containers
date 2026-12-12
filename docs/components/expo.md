@@ -38,7 +38,7 @@ Notes:
 
 ## Cost
 
-Nothing: five allowlist lines and no image change beyond the allowlist itself, which a `./build.sh` bakes in.
+Nothing: five allowlist lines and no image change beyond the allowlist itself, which a `./build.sh` bakes in. Rebuild after turning the key on or off; a launch in between warns that the image was not built from the build-time settings in `sandbox.conf`.
 
 ---
 

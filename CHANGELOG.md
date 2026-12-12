@@ -273,6 +273,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The launcher warns when an allowlist-only key changed since the build.**
+  `figma=`, `expo=` and `android-sdk=`'s allowlist add a fragment to the
+  allowlist baked into the image and no build argument, so flipping one
+  without `./build.sh` was silent: `figma=OFF` kept Figma's hosts open, and
+  `figma=ON` kept them blocked. The image's config digest now covers which
+  fragments `sandbox.conf` chooses as well as the build arguments, so the
+  launch says the image was not built from "the build-time settings in
+  sandbox.conf". An agent key (`claude-code=`, `codex=`, `copilot=`,
+  `gemini=`) and `graphify=` and `vale=` count too: each installs at
+  container start, but the hosts it needs are in the image. Every image built
+  before this change warns at each launch until it is rebuilt, which a sync's
+  new files ask for anyway. Reading a `sandbox.conf` key takes one process
+  instead of three, which holds the larger digest to about 70 ms more per
+  launch where it took 260 (measured on WSL2) and speeds up every other key
+  read; a key is matched as text rather than as a regex, and a NUL byte in
+  the file no longer makes every key read as unset (issue #462).
+
 - **The mutation tier's `projinit` and `rest-1` shards pass again.** Six
   mutants survived with no ledger entry, so both failed on `main`: five in
   `project-init.sh`'s check of an image name, which no test gave a `:tag`, and

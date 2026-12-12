@@ -503,6 +503,13 @@ check "ai_containers_owner_known fails, printing nothing, where there is no key"
 CD="$TMP/cdfix"; mkdir -p "$CD"; printf ':\n' > "$CD/build.sh"
 check "the config digest fails, printing nothing, when build.sh defines no build_args_from_config" "1|" \
   "$( unset -f build_args_from_config; o="$(ai_containers_config_digest "$CD" 2>/dev/null)"; printf '%s|%s' "$?" "$o" )"
+# ...and here one that has build arguments but no allowlist_fragments: a digest
+# of the arguments alone would miss the allowlist the build bakes in (issue #462).
+CDA="$TMP/cdfix-args"; mkdir -p "$CDA"
+printf '%s\n' 'build_args_from_config() { local -n _cfa=$1; _cfa=(--build-arg X=1); }' > "$CDA/build.sh"
+check "the config digest fails, printing nothing, when build.sh defines no allowlist_fragments" "1|" \
+  "$( unset -f build_args_from_config allowlist_fragments
+      o="$(ai_containers_config_digest "$CDA" 2>/dev/null)"; printf '%s|%s' "$?" "$o" )"
 # ai_containers_project_record: "Quiet, and never fails the build" — here where
 # its directory cannot be made (a file is in the way) and the key lies elsewhere.
 mkdir -p "$TMP/prkey"; printf '%064d\n' 0 > "$TMP/prkey/k"; : > "$TMP/prblock"
@@ -546,8 +553,9 @@ check "the warning never fails the launch" "0" "$?"
 # build-time keys with runtime ones, and a warning that fires when `mkdocs=`
 # changes — which rebuilds nothing — is a warning people learn to dismiss,
 # taking the true ones with it. So what is digested is what build.sh DERIVES
-# from the config: the --build-arg list, which contains every build-time key by
-# construction and no runtime key at all.
+# from the config: the --build-arg list and the allowlist fragments the build
+# bakes in, which between them hold every build-time key by construction and no
+# runtime-only key at all.
 #
 # Against the REAL engine, because the fixture's build.sh is a stub with no
 # build_args_from_config to call. Both directions, since only the pair is
@@ -555,19 +563,22 @@ check "the warning never fails the launch" "0" "$?"
 # entirely, and the other against one that digested the whole thing.
 if [[ -f "$ENGINE_DIR/sandbox.conf" && -f "$ENGINE_DIR/build.sh" ]]; then
   cfg_of() { ( export SANDBOX_CONF="$1"; ai_containers_config_digest "$ENGINE_DIR" ); }
-  base_cfg="$(cfg_of "$ENGINE_DIR/sandbox.conf")"
-  if [[ ! "$base_cfg" =~ ^[0-9a-f]{64}$ ]]; then
-    fail "the config digest is computable from the real engine (got '${base_cfg:0:20}')"
+  base_cfg="$(cfg_of "$ENGINE_DIR/sandbox.conf")"; base_rc=$?
+  if [[ "$base_rc" != 0 || ! "$base_cfg" =~ ^[0-9a-f]{64}$ ]]; then
+    fail "the config digest is computable from the real engine (rc $base_rc, got '${base_cfg:0:20}')"
   else
     pass "the config digest is computable from the real engine"
     # A BUILD-time key. `ruby=` decides whether the runtime toolchain and the
     # rvm layer are in the image, so an image built before it changed is stale.
     sed 's/^ruby=.*/ruby=3.3/' "$ENGINE_DIR/sandbox.conf" > "$TMP/ruby.conf"
     grep -q '^ruby=' "$TMP/ruby.conf" || printf 'ruby=3.3\n' >> "$TMP/ruby.conf"
-    if [[ "$(cfg_of "$TMP/ruby.conf")" != "$base_cfg" ]]; then
+    # Each digest compared is checked to be one: a computation that failed
+    # prints nothing, and nothing differs from any digest (review of #462).
+    ruby_cfg="$(cfg_of "$TMP/ruby.conf")"
+    if [[ "$ruby_cfg" =~ ^[0-9a-f]{64}$ && "$ruby_cfg" != "$base_cfg" ]]; then
       pass "a build-time key (ruby=) moves the config digest"
     else
-      fail "a build-time key (ruby=) moves the config digest"
+      fail "a build-time key (ruby=) moves the config digest (got '${ruby_cfg:0:20}')"
     fi
     # A RUNTIME key. `mkdocs=` is installed at container start into the
     # group's ~/.ai-tools and rebuilds nothing, so it must leave the digest
@@ -581,6 +592,61 @@ if [[ -f "$ENGINE_DIR/sandbox.conf" && -f "$ENGINE_DIR/build.sh" ]]; then
     else
       check "a runtime-only key (mkdocs=) leaves the config digest alone" \
         "$base_cfg" "$(cfg_of "$TMP/mkdocs.conf")"
+    fi
+    # An ALLOWLIST-ONLY key (issue #462). `figma=` and `expo=` add no build
+    # argument: each only adds a fragment to the allowlist the build bakes into
+    # the image. An image built before one was flipped lets through hosts the
+    # config no longer asks for, or blocks ones it now does, so it is stale.
+    for key in figma expo; do
+      sed "s/^$key=.*/$key=ON/" "$ENGINE_DIR/sandbox.conf" > "$TMP/$key-on.conf"
+      sed "s/^$key=.*/$key=OFF/" "$ENGINE_DIR/sandbox.conf" > "$TMP/$key-off.conf"
+      if ! grep -qx "$key=ON" "$TMP/$key-on.conf" || ! grep -qx "$key=OFF" "$TMP/$key-off.conf"; then
+        fail "the allowlist-key fixture sets $key= (no $key= line to toggle)"
+      else
+        on_cfg="$(cfg_of "$TMP/$key-on.conf")"; off_cfg="$(cfg_of "$TMP/$key-off.conf")"
+        if [[ "$on_cfg" =~ ^[0-9a-f]{64}$ && "$off_cfg" =~ ^[0-9a-f]{64}$ && "$on_cfg" != "$off_cfg" ]]; then
+          pass "an allowlist-only key ($key=) moves the config digest"
+        else
+          fail "an allowlist-only key ($key=) moves the config digest (ON '${on_cfg:0:20}', OFF '${off_cfg:0:20}')"
+        fi
+      fi
+    done
+    # The digest of ANOTHER engine reads that engine's tools.d, whose fragment
+    # names and versions it counts. sandbox-common.sh exports its own default
+    # TOOLS_D_DIR, which a digest taken from this shell inherited, so the other
+    # engine's descriptors were never read (review of #462). The copy's dtctl
+    # descriptor names another fragment; from here, its digest must be the one
+    # a shell of its own computes, and not the real engine's.
+    tdc="$TMP/tools-d-engine"; mkdir -p "$tdc" \
+      || { printf 'SCAFFOLD-FAILED: could not make the tools.d engine copy\n'; exit 1; }
+    for f in "$ENGINE_DIR"/*; do
+      if [[ -f "$f" && -r "$f" ]]; then
+        case "${f##*/}" in sandbox.env|sandbox.local.env|container.env) continue ;; esac
+      elif [[ -d "$f" ]]; then
+        case "${f##*/}" in *.d) ;; *) continue ;; esac
+      else
+        continue
+      fi
+      cp -R -L "$f" "$tdc/" || { printf 'SCAFFOLD-FAILED: could not copy %s for the tools.d engine\n' "$f"; exit 1; }
+    done
+    chmod -R u+w "$tdc" || { printf 'SCAFFOLD-FAILED: could not make the tools.d engine copy writable\n'; exit 1; }
+    sed 's/^allowlist_fragment=.*/allowlist_fragment=elsewhere/' "$ENGINE_DIR/tools.d/dtctl.conf" > "$tdc/tools.d/dtctl.conf"
+    sed 's/^dtctl=.*/dtctl=0.25.0/' "$ENGINE_DIR/sandbox.conf" > "$TMP/dtctl.conf"
+    if ! grep -qx 'allowlist_fragment=elsewhere' "$tdc/tools.d/dtctl.conf" || ! grep -qx 'dtctl=0.25.0' "$TMP/dtctl.conf"; then
+      fail "the tools.d fixture names another fragment for dtctl= and turns it on"
+    else
+      td_here="$( export SANDBOX_CONF="$TMP/dtctl.conf"; ai_containers_config_digest "$tdc" )"
+      td_own="$(env -u TOOLS_D_DIR SANDBOX_CONF="$TMP/dtctl.conf" bash -c \
+        'source "$1/sandbox-common.sh" >/dev/null 2>&1 && ai_containers_config_digest "$1"' _ "$tdc")"
+      td_real="$(cfg_of "$TMP/dtctl.conf")"
+      if [[ "$td_here" =~ ^[0-9a-f]{64}$ && "$td_here" == "$td_own" && "$td_here" != "$td_real" ]]; then
+        pass "another engine's config digest reads that engine's tools.d"
+      else
+        fail "another engine's config digest reads that engine's tools.d (here '${td_here:0:12}', own shell '${td_own:0:12}', this engine '${td_real:0:12}')"
+      fi
+      # A TOOLS_D_DIR given from outside is an override, and stays one.
+      td_ovr="$( export SANDBOX_CONF="$TMP/dtctl.conf" TOOLS_D_DIR="$tdc/tools.d"; ai_containers_config_digest "$ENGINE_DIR" )"
+      check "a TOOLS_D_DIR given from outside is kept by the config digest" "$td_here" "$td_ovr"
     fi
   fi
   reallabels="$(ai_containers_provenance_labels "$ENGINE_DIR" 2026-01-01T00:00:00Z)"
