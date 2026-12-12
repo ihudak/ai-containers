@@ -47,7 +47,8 @@ remote MCP server (`https://mcp.figma.com/mcp`) by turning one key on in
   Measured 2026-12-12 in restricted mode instead (the blocked log names what a
   missing host costs just as well): sign-in, reading a file and a screenshot
   needed nothing more, but the server's asset download links are
-  `https://www.figma.com/api/mcp/asset/<id>`, so `www.figma.com` is added.
+  `https://www.figma.com/api/mcp/asset/<id>`, so `www.figma.com` is added. With
+  it, a frame's 27 assets downloaded and nothing else was blocked.
 - Docs: `docs/components/figma.md` (register, sign in, what is allowed and
   why), a row in `docs/components/README.md`, the key in AGENTS.md's list, a
   CHANGELOG entry.

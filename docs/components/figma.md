@@ -31,7 +31,7 @@ The server and its sign-in are stored in the group's Claude Code settings, so ev
 | `api.figma.com` | the OAuth issuer: the token exchange after you sign in, the silent refresh of an expired token, and the client registration Claude Code makes the first time |
 | `www.figma.com` | the download links the server gives for a frame's images and icons (`https://www.figma.com/api/mcp/asset/<id>`) |
 
-The first two come from the server's own OAuth metadata (`https://mcp.figma.com/.well-known/oauth-authorization-server`). The third was measured: without it, restricted mode blocks every asset download. `www.figma.com` also serves Figma's web app; the agent has no Figma session there, only the MCP sign-in, whose scope is `mcp:connect`.
+The first two come from the server's own OAuth metadata (`https://mcp.figma.com/.well-known/oauth-authorization-server`). The third was measured: without it, restricted mode blocks every asset download; with all three, a frame's 27 assets (SVG icons and PNG photos) downloaded and nothing else was blocked (2026-12-12). `www.figma.com` also serves Figma's web app; the agent has no Figma session there, only the MCP sign-in, whose scope is `mcp:connect`.
 
 ## What it does not cover
 
