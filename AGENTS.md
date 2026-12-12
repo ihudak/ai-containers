@@ -204,8 +204,8 @@ launch under 16 GB gets a NOTE (8 GB OOM-killed a React Native build, measured).
 **`figma=ON | OFF`** is allowlist-only too (`figma.txt`: `mcp.figma.com`,
 `api.figma.com`, from the server's OAuth metadata), for Figma's remote MCP
 server. Its OAuth callback is `localhost` in the container, which the host's
-browser cannot reach: the user finishes the sign-in with `docker exec <container>
-curl '<callback URL>'`. User docs: `docs/components/figma.md`.
+browser cannot reach: the user pastes the callback URL from the browser into
+Claude Code, which asks for it. User docs: `docs/components/figma.md`.
 
 **`ffmpeg=ON | OFF`**, **`tesseract=ON | OFF`** and **`tesseract-languages=`** bake
 Ubuntu's ffmpeg/ffprobe and tesseract-ocr (eng, osd) into the image, after the
