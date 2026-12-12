@@ -156,7 +156,7 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 
 | Key | Values | What it does |
 |---|---|---|
-| `figma` | ON / OFF | [Allowlists Figma's remote MCP server](figma.md) and its sign-in; installs nothing |
+| `figma` | ON / OFF | [Allowlists Figma's remote MCP server](figma.md), its sign-in and its asset downloads (`www.figma.com`); the server writes to Figma too; installs nothing |
 
 ### Media and documents
 

@@ -4,7 +4,7 @@
 figma=ON    # allowlist Figma's remote MCP server and its sign-in
 ```
 
-An allowlist-only key: nothing is installed. Claude Code talks to an HTTP MCP server itself, so with the key on, an agent in restricted mode can use [Figma's remote MCP server](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation) (`https://mcp.figma.com/mcp`): read a design's structure, variables and screenshots, and generate code from a frame. Rebuild after turning it on (`./build.sh`): the allowlist is part of the image.
+An allowlist-only key: nothing is installed. Claude Code talks to an HTTP MCP server itself, so with the key on, an agent in restricted mode can use [Figma's remote MCP server](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation) (`https://mcp.figma.com/mcp`): read a design's structure, variables and screenshots, generate code from a frame, fetch its images and icons — and write into Figma too, see [What it opens](#what-it-opens). Rebuild (`./build.sh`) after turning it on, and after turning it off: the allowlist is part of the image, so until the rebuild the image keeps allowing these hosts.
 
 ## Set it up — once per container group
 
@@ -31,9 +31,13 @@ The server and its sign-in are stored in the group's Claude Code settings, so ev
 | `api.figma.com` | the OAuth issuer: the token exchange after you sign in, the silent refresh of an expired token, and the client registration Claude Code makes the first time |
 | `www.figma.com` | the download links the server gives for a frame's images and icons (`https://www.figma.com/api/mcp/asset/<id>`) |
 
-The first two come from the server's own OAuth metadata (`https://mcp.figma.com/.well-known/oauth-authorization-server`). The third was measured: without it, restricted mode blocks every asset download; with all three, a frame's 27 assets (SVG icons and PNG photos) downloaded and nothing else was blocked (2026-12-12). `www.figma.com` also serves Figma's web app; the agent has no Figma session there, only the MCP sign-in, whose scope is `mcp:connect`.
+The first two come from the server's own OAuth metadata (`https://mcp.figma.com/.well-known/oauth-authorization-server`). The third was measured: without it, restricted mode blocks every asset download; with all three, a frame's 27 assets (SVG icons and PNG photos) downloaded and nothing else was blocked (2026-12-12). Not measured: the server's write, upload and video-export tools. A further host one of them needs is blocked in restricted mode, and `.agent-blocked/blocked-domains.txt` names it.
+
+## What it opens
+
+With the key on and the server signed in, restricted mode no longer stops data leaving through Figma. Figma's server writes as well as reads: its tools, as listed on 2026-12-12, create and edit files (`use_figma`, `create_new_file`), upload images and SVGs into a file (`upload_assets`) and send feedback to Figma (`send_feedback`). The sign-in's scope, `mcp:connect`, is the only scope Figma offers, so it limits none of this: the agent can change every file you can edit. `api.figma.com` also accepts any Figma token, not only yours, so a token planted in what the agent reads reaches its owner's files the same way. `www.figma.com` serves Figma's whole web app besides the asset links. Turn the key on only in a group where a way out through Figma is acceptable; to close it, set `figma=OFF` and rebuild.
 
 ## What it does not cover
 
 - **Figma's desktop-app server** (`http://127.0.0.1:3845/mcp`, Dev Mode). It listens on the host's own loopback, which a container cannot reach, and restricted mode does not let a container reach the host at all. Use the remote server.
-- **Community servers that take a personal access token**, such as Framelink (`figma-developer-mcp`). They call Figma's REST API (`api.figma.com`, which this key allows) and download images from hosts of their own: add those to `allowlist-domains.d/custom.txt`. Pass the token without committing it: export `FIGMA_API_KEY` in your host shell, set `SANDBOX_ENV_PASSTHROUGH=FIGMA_API_KEY` in `sandbox.local.env`, and list the bare name `FIGMA_API_KEY` in `container.env` (see [configuration](../configuration.md)).
+- **Community servers that take a personal access token**, such as Framelink (`figma-developer-mcp`). They call Figma's REST API (`api.figma.com`, which this key allows), whose image links point at Amazon S3 (`figma-alpha-api.s3.us-west-2.amazonaws.com`), not at a Figma host. To download images, add that host to `allowlist-domains.d/custom.txt`, knowing that the firewall admits the addresses it resolves to, which S3 shares with every other bucket in that region. Pass the token without committing it: export `FIGMA_API_KEY` in your host shell, set `SANDBOX_ENV_PASSTHROUGH=FIGMA_API_KEY` in `sandbox.local.env`, and list the bare name `FIGMA_API_KEY` in `container.env` (see [configuration](../configuration.md)).
