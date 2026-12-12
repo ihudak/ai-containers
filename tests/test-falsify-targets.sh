@@ -56,28 +56,26 @@ T_ENTRYPOINT="${ENGINE_REL}entrypoint.sh"
 # functions; this fixture is only ever read, by test-integration-fixtures.sh.
 T_GREPPED="tests/integration/fixtures/capture-blocked-traffic.prefix.sh"
 T_REPOSH="${ENGINE_REL}repo.sh"
-# The empty-reason gate below needs an EXECUTED-WHOLE row that is DEFERRED and
-# likely to stay so. It used group.sh's until falsify stage 2 activated that
-# (GAP-1, 2026-11-03). bump-sandbox-version.sh shares its oracle with the three
-# migration hooks, which is a reason about the oracle, not about coverage.
-T_DEFERWHOLE="bump-sandbox-version.sh"  # the repo root in both layouts
 # gate 4, 4b and 4c below need a row that is DEFERRED, EXECUTED-PARTIAL, and
-# likely to STAY that way. sandbox.sh's is: most of the launch needs a real
-# docker, and the row stays deferred by the user's decision (feature-gaps
-# review GAP-2, 2026-11-16), since one measurement takes 51 hours. gate 4c used
+# likely to STAY that way, and the empty-reason gate uses the same row.
+# sandbox.sh's is: most of the launch needs a real docker, and the row stays
+# deferred by the user's decision (feature-gaps review GAP-2, 2026-11-16),
+# since one measurement takes 51 hours. gate 4c used
 # to anchor on repo.sh, which was exactly the wrong pick — repo.sh reached full
 # execution coverage and correcting its category would have turned that sed
 # into a no-op. Gates 4 and 4b anchored on sandbox-common.sh's DEFERRED row
 # until GAP-2 activated that target (2026-12), and all three on
-# install-tools.sh's until GAP-2 activated that one too (2026-12-10).
+# install-tools.sh's until GAP-2 activated that one too (2026-12-10). The
+# empty-reason gate does not look at the category: it anchored on group.sh's
+# EXECUTED-WHOLE row until falsify stage 2 activated that (GAP-1, 2026-11-03),
+# and on bump-sandbox-version.sh's until GAP-2 did (2026-12-11).
 T_DEFERPARTIAL="${ENGINE_REL}sandbox.sh"
 RE_TOOLSLIB="${T_TOOLSLIB//./\\.}"
 RE_GREPPED="${T_GREPPED//./\\.}"
-RE_DEFERWHOLE="${T_DEFERWHOLE//./\\.}"
 RE_DEFERPARTIAL="${T_DEFERPARTIAL//./\\.}"
 # The probe must have resolved to a path that really is in the map, or every
 # fixture below silently degrades to "no change" exactly as described above.
-for _t in "$T_TOOLSLIB" "$T_ENTRYPOINT" "$T_GREPPED" "$T_REPOSH" "$T_DEFERWHOLE" "$T_LIBVERIFY" "$T_DEFERPARTIAL"; do
+for _t in "$T_TOOLSLIB" "$T_ENTRYPOINT" "$T_GREPPED" "$T_REPOSH" "$T_LIBVERIFY" "$T_DEFERPARTIAL"; do
   grep -q "|${_t}|\|^${_t}|" "$CONF" \
     || { printf 'FAIL: %s\n' "the layout probe resolved $_t, which has no row in targets.conf — every fixture below would edit nothing"; exit 1; }
 done
@@ -465,10 +463,10 @@ grep -qE '^ERROR: tests/run-all\.sh .*has no row' <<<"$out" \
 
 # A deferral must state why, for the same reason.
 f5b="$TMP/defer-empty.conf"
-sed "s@^#DEFERRED|${RE_DEFERWHOLE}|EXECUTED-WHOLE|test-sandbox-schema\\.sh|-|.*\$@#DEFERRED|${T_DEFERWHOLE}|EXECUTED-WHOLE|test-sandbox-schema.sh|-|@" "$CONF" > "$f5b"
-cmp -s "$CONF" "$f5b" && fail "the empty-reason fixture edited nothing — no #DEFERRED| row for $T_DEFERWHOLE to empty"
+sed -E "s@^(#DEFERRED\\|${RE_DEFERPARTIAL}\\|EXECUTED-PARTIAL\\|[^|]*\\|[^|]*\\|).*\$@\\1@" "$CONF" > "$f5b"
+cmp -s "$CONF" "$f5b" && fail "the empty-reason fixture edited nothing — no #DEFERRED| row for $T_DEFERPARTIAL to empty"
 gate "$f5b"; out="$gate_out"
-grep -q "#DEFERRED| for $T_DEFERWHOLE has an empty reason" <<<"$out" \
+grep -q "#DEFERRED| for $T_DEFERPARTIAL has an empty reason" <<<"$out" \
   && pass "a #DEFERRED| row with an empty reason fails the gate" \
   || fail "a #DEFERRED| row with an empty reason passed the gate (output: $out)"
 

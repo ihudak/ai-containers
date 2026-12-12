@@ -223,6 +223,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are filed `EQUIVALENT` in `tests/falsify/survivors.txt`, each a status
   nothing reads or a guard a later line repeats, and nine read loops that the
   damage makes endless stay unproven.
+- **`bump-sandbox-version.sh` and the three migration hooks are falsify
+  targets** (feature-gaps review GAP-2), with `tests/test-sandbox-schema.sh`,
+  the one test that runs them, as their oracle. That test now runs each hook
+  under a time bound, checks its status, and runs it with a `mktemp` that
+  fails, which nothing did; all 68 mutants are killed. They run in the `rest` shards. The
+  bugs found on the way are fixed below (PRJ-26 to PRJ-29).
 
 - **A falsify kill names the test that made it.** `tests/falsify/run.sh`'s
   `NOTE|failline` record now reads `L<line> seq <n> by <test>: <FAIL: line>`,
@@ -327,6 +333,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   their own; an init, on a disk that filled while it ran, could skip the
   `.gitignore` backfills and the engine version the same way. Each now says so
   in a `NOTE`, as it does for a write that fails (bugs review PRJ-25).
+- **Migration 002 keeps a JDK whose `ON` a tab or a CR follows.** A project
+  still on the per-version `openjdk-<N>=` keys, with a tab before an inline
+  comment or with CRLF line ends, had that JDK left out of the merged
+  `openjdk=` (bugs review PRJ-26).
+- **A `bump-sandbox-version.sh` that fails leaves no hook behind.** When
+  anything after the hook was written failed, the hook stayed and the marker
+  did not move, and running it again was refused with advice that made a
+  second hook of the same number, both of which a sync runs. A failure now
+  removes the hook, except a write of `sandbox.conf` that fails part way (a
+  full disk), which keeps the hook and the new text and says how to finish
+  or undo it; and a bump refuses while `migrations/` holds a hook numbered
+  past the marker, naming it (bugs review PRJ-27).
+- **The hook `bump-sandbox-version.sh` scaffolds works as written.** Its
+  example `mktemp` guard printed `\n` and no newline; it is now the guard the
+  three hooks use, its header names the hook's number, and its rules say a
+  hook must exit non-zero on any failure (bugs review PRJ-28).
+- **A schema marker with a leading zero is read as a decimal number.** A
+  project whose marker read `08` had none of its pending migrations run by a
+  sync, which then moved the marker past them; `bump-sandbox-version.sh` and
+  `check-sandbox-version.sh` misread it too (bugs review PRJ-29).
 - **The falsify tier sees a test that runs a file as `"$BASH" <file>`.**
   `tests/falsify/derive-targets.sh` took `$BASH` for the path of the program it
   runs and looked no further, so `tests/test-rsync-preflight.sh`, which runs

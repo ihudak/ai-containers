@@ -17,7 +17,10 @@ grep -qE '^openjdk-[0-9]+=' "$file" 2>/dev/null || exit 0
 versions=()
 while IFS= read -r line; do
   key="${line%%=*}"                                  # openjdk-21
-  val="${line#*=}"; val="${val%%#*}"; val="${val// /}"  # strip inline comment + spaces
+  # The inline comment cut, then every space, tab and CR (a CRLF file), as
+  # sandbox-common.sh's get_versions() reads a value: `${val// /}` left the tab
+  # before `# LTS` and a CRLF line's CR, and dropped that JDK (bugs review PRJ-26).
+  val="${line#*=}"; val="${val%%#*}"; val="${val//[[:space:]]/}"
   ver="${key#openjdk-}"                              # 21
   [[ "$val" == "ON" ]] && versions+=("$ver")
 done < <(grep -E '^openjdk-[0-9]+=' "$file")

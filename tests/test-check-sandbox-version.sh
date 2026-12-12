@@ -122,5 +122,31 @@ else
 fi
 rm -rf "$d"
 
+# Case 9: a marker written with a leading zero is a decimal number (bugs review
+# PRJ-29). Base 08, now 09 with a hook 009: a covered removal, which passes;
+# base 08, now 8: not bumped, which is refused as such. Read as octal, 09 ended
+# the check with `invalid octal number`, and 08 against 8 asked for a hook 008.
+d="$(make_repo)"
+sed -E 's/^# schema-version:.*/# schema-version: 08/' "$d/sandbox.conf" > "$d/tmp" && mv "$d/tmp" "$d/sandbox.conf"
+git -C "$d" -c user.email=t@t -c user.name=t commit -qam 'marker 08'
+grep -v '^kubectl=' "$d/sandbox.conf" > "$d/tmp" && mv "$d/tmp" "$d/sandbox.conf"
+sed -E 's/^# schema-version:.*/# schema-version: 09/' "$d/sandbox.conf" > "$d/tmp" && mv "$d/tmp" "$d/sandbox.conf"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$d/migrations/009-drop-kubectl.sh"
+out="$(cd "$d" && bash ./check-sandbox-version.sh --check 2>&1)"; rc=$?
+if [[ $rc -eq 0 ]] && grep -q 'covered by schema-version 9 + hook' <<<"$out"; then
+  pass "a marker of 09 over 08, with a hook 009, is a covered removal (bugs review PRJ-29)"
+else
+  fail "a marker of 09 over 08, with a hook 009 (rc=$rc, out=$out)"
+fi
+sed -E 's/^# schema-version:.*/# schema-version: 8/' "$d/sandbox.conf" > "$d/tmp" && mv "$d/tmp" "$d/sandbox.conf"
+rm -f "$d/migrations/009-drop-kubectl.sh"
+out="$(cd "$d" && bash ./check-sandbox-version.sh --check 2>&1)"; rc=$?
+if [[ $rc -ne 0 ]] && grep -q 'schema-version was not bumped' <<<"$out"; then
+  pass "a marker of 8 over 08 is not a bump (bugs review PRJ-29)"
+else
+  fail "a marker of 8 over 08 is not a bump (rc=$rc, out=$out)"
+fi
+rm -rf "$d"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

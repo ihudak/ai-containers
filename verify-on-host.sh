@@ -801,9 +801,10 @@ fi
 # (below), about 38; four workers ran a sample of group.sh 3.17 times faster
 # with no verdict changed, so about 12 hours, if that scaling holds for the
 # largest targets, which no Mac has measured under load yet (PLAT-14). repo.sh,
-# build.sh and GAP-2's five small targets became targets after that
-# measurement (2026-12-07, 2026-12-08 and 2026-12-10), so they are not in it,
-# and the banner says more than 12 hours rather than understate them.
+# build.sh, GAP-2's five small targets and its four schema targets became
+# targets after that measurement (2026-12-07, 2026-12-08, 2026-12-10 and
+# 2026-12-11), so they are not in it, and the banner says more than 12 hours
+# rather than understate them.
 if (( fl_mac )); then
   # THE `(jobs=X, timeout=Y)` SUBSTRING IS AN ASSERTED CONTRACT, not prose.
   # tests/test-verify-exit-code.sh greps for it literally, so that an operator
