@@ -256,6 +256,20 @@ out_g="$( ( unset GIT_USER_INITIALS; apply; printf 'GOT %s\n' "${GIT_USER_INITIA
 grep -qxF 'GOT ' <<<"$out_g" && pass "a committed sandbox.env cannot set GIT_USER_INITIALS" \
   || fail "sandbox.env set GIT_USER_INITIALS (got: $(grep GOT <<<"$out_g"))"
 rmk
+# AI_MACHINE_NAME names this machine (the status line shows it): a committed
+# sandbox.env cannot set it for everyone, sandbox.local.env can.
+mk
+printf 'AI_MACHINE_NAME=team\n' > "$PORTABLE"
+printf 'AI_MACHINE_NAME=studio\n' > "$LOCAL"
+out_m="$( ( unset AI_MACHINE_NAME; apply; printf 'GOT %s\n' "${AI_MACHINE_NAME:-}" ) 2>&1 )"
+grep -qxF 'GOT studio' <<<"$out_m" \
+  && pass "AI_MACHINE_NAME comes from sandbox.local.env, never sandbox.env" \
+  || fail "AI_MACHINE_NAME local-only (got: $(grep GOT <<<"$out_m"))"
+printf '' > "$LOCAL"
+out_m="$( ( unset AI_MACHINE_NAME; apply; printf 'GOT %s\n' "${AI_MACHINE_NAME:-}" ) 2>&1 )"
+grep -qxF 'GOT ' <<<"$out_m" && pass "a committed sandbox.env cannot set AI_MACHINE_NAME" \
+  || fail "sandbox.env set AI_MACHINE_NAME (got: $(grep GOT <<<"$out_m"))"
+rmk
 # The allow-list must not drift from what the launcher documents: every variable
 # in AGENTS.md's sandbox.sh table is either accepted from sandbox.env or one of
 # the few kept to the machine (the tokens).

@@ -33,7 +33,7 @@ export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
 unset SANDBOX_ENV_PASSTHROUGH CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
       SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE GITHUB_PERSONAL_ACCESS_TOKEN COPILOT_GITHUB_TOKEN \
-      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS
+      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME
 CAPTURE="$TMP/docker-args.txt"
 mkdir -p "$TMP/bin"
 # Records the run args one per line, and copies out what --env-file names while
@@ -218,6 +218,16 @@ GIT_USER_INITIALS=iv-gu launch
 warned 1 "the launcher sets GIT_USER_INITIALS itself" && has_flag "GIT_USER_INITIALS=iv-gu" \
   && pass "E5 … and refused from container.env when the host's goes in with -e" \
   || fail "E5 GIT_USER_INITIALS refused when the host sets it — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
+# The three identity variables the launcher sets itself (a status line reads them):
+# a container.env line for each is refused, and the launcher's value is what docker gets.
+printf 'AI_CONTAINER_NAME=spoof\nAI_CONTAINER_VERSION=spoof\nAI_MACHINE_NAME=spoof\nAPP=1\n' > "$CENV"
+launch
+warned 1 "the launcher sets AI_CONTAINER_NAME itself" && warned 2 "the launcher sets AI_CONTAINER_VERSION itself" \
+  && warned 3 "the launcher sets AI_MACHINE_NAME itself" \
+  && grep -q '^AI_CONTAINER_NAME=' "$CAPTURE" && grep -q '^AI_CONTAINER_VERSION=' "$CAPTURE" && grep -q '^AI_MACHINE_NAME=' "$CAPTURE" \
+  && ! grep -qx -- 'AI_CONTAINER_NAME=spoof\|AI_CONTAINER_VERSION=spoof\|AI_MACHINE_NAME=spoof' "$CAPTURE" \
+  && pass "E5 AI_CONTAINER_NAME, AI_CONTAINER_VERSION and AI_MACHINE_NAME in container.env are refused" \
+  || fail "E5 identity variables from container.env — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
 # By effect, not by reading sandbox.sh: every name this launch passes with -e,
 # set again in container.env, is refused. container_env_filter knows only the
 # names in launcher_env, so a -e added to `docker run` outside it fails here.
