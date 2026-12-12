@@ -31,9 +31,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   seconds); the Android Gradle Plugin installs the platform, build-tools, NDK
   and CMake a project pins on its first build. `sdkmanager`, `android` and
   `adb` resolve in any shell. `expo=ON` allowlists what the Expo CLI reaches
-  without a login (no EAS: Expo accounts stay on the host). Measured on an Expo
+  without a login, and JitPack, which the Gradle files `npx expo prebuild`
+  generates list (no EAS: Expo accounts stay on the host). Measured on an Expo
   SDK 54 app in restricted mode: `./gradlew assembleDebug` built its APK at 16
-  GB (8 GB was OOM-killed), so a launch under 16 GB says so. x86-64 hosts only;
+  GB (8 GB was OOM-killed), so a launch under 16 GB says so; and on an Expo SDK
+  58 app, `npx expo prebuild` included, from a cold group. x86-64 hosts only;
   elsewhere the build and the launch warn and go on without it. See
   `docs/components/android-sdk.md` and `docs/components/expo.md`.
 - **ffmpeg and tesseract: `ffmpeg=`, `tesseract=` and `tesseract-languages=`.**

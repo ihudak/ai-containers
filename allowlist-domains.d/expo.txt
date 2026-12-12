@@ -6,7 +6,11 @@
 # stays on the host, where the credentials are (spec, Non-goals).
 #
 # Measured in discovery mode on 2026-12-11 with expo start, npx expo install
-# --check and expo-doctor on an Expo SDK 54 app (see docs/components/expo.md).
+# --check and expo-doctor on an Expo SDK 54 app, and on 2026-12-12 on an Expo
+# SDK 58 app with expo prebuild and its Gradle build too (see
+# docs/components/expo.md). Not listed: cdp.expo.dev, the CLI's telemetry. It
+# shares expo.dev's addresses, so the firewall lets it through anyway;
+# EXPO_NO_TELEMETRY=1 in container.env is what stops it.
 
 # Expo's API: SDK version data, the dependency map `npx expo install` uses,
 # and the manifest/asset endpoints `expo start` talks to.
@@ -15,3 +19,7 @@ api.expo.dev
 expo.dev
 # React Native Directory, which expo-doctor checks the project's packages against.
 reactnative.directory
+# JitPack, a Maven repository: the android/build.gradle that `npx expo prebuild`
+# generates lists it after google() and mavenCentral(), and the measured Gradle
+# build reached it (Expo SDK 58, 2026-12-12).
+www.jitpack.io

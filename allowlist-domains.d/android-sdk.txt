@@ -10,6 +10,9 @@
 # Measured in discovery mode on a cold build of an Expo SDK 54 app
 # (React Native 0.81) on 2026-12-11: everything it reached that another
 # fragment does not already allow, plus maven.google.com (documented, not seen).
+# A cold build of an Expo SDK 58 app (React Native 0.88) on 2026-12-12 reached
+# no new host of its own. Left out: play.google.com, which the SDK's first start
+# reaches and nothing needs.
 
 # Google's SDK repository (repository2-3.xml, the command-line tools zip, the
 # platform, build-tools, NDK and CMake) and Google's Maven repository, which
