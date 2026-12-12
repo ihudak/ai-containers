@@ -26,6 +26,10 @@ setup() {
   # turn. Reproduced on Linux with TMPDIR pointed at a symlink.
   TMP="$(p_realdir "$TMP")"
   export HOME="$TMP/home"; mkdir -p "$HOME"
+  # git reads only the configuration files this file makes (bugs review TST-68):
+  # GIT-25's case writes its insteadOf into $HOME/.gitconfig, which an exported
+  # GIT_CONFIG_GLOBAL would replace, and an XDG_CONFIG_HOME's git/config add to.
+  export GIT_CONFIG_GLOBAL="$HOME/.gitconfig" GIT_CONFIG_NOSYSTEM=1
   export AI_CONTAINER_GROUP_INIT=clean   # non-interactive group bootstrap
   # Isolate from any VAULT_PATH/SPECS_PATH/ARCHITECTURE_REPO_PATH exported in the
   # invoking shell (e.g. a host profile, or this very repo's own dev container)

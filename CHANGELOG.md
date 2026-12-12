@@ -270,6 +270,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   none self-healed, the DNS map and allowlist `dump_blocked_forensics` keeps,
   and its capped image grep; all 130 mutants are killed. It runs in the
   `rest` shards.
+- **`verify-on-host.sh` is a falsify target** (feature-gaps review GAP-2).
+  `tests/test-verify-exit-code.sh` now calls `_floor_rel_ok()` and
+  `floor_git_dir()` on their own, runs the floor container's command on the
+  host for one run, and checks Phase 7's file list, Phase 6's reading of the
+  workflow and of `container-only.conf`, and Phase 4's runner; 261 mutants,
+  all killed but three `|| true`s, which are `EQUIVALENT`. It runs in a
+  shard of its own, `verifyhost`.
 
 ### Fixed
 
@@ -289,6 +296,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   launch where it took 260 (measured on WSL2) and speeds up every other key
   read; a key is matched as text rather than as a regex, and a NUL byte in
   the file no longer makes every key read as unset (issue #462).
+
+- **The stub-repository library and two tests no longer read the
+  developer's own git configuration.** `tests/lib-verify-repo.sh`'s
+  commits failed under a `commit.gpgsign` of yours, and with them every
+  test that builds its stub repository through it;
+  `tests/test-verify-exit-code.sh` also stopped where
+  `worktree.useRelativePaths` is set to true, and `tests/test-docs-path.sh`
+  failed under an exported `GIT_CONFIG_GLOBAL`, which git reads in place of
+  the `$HOME/.gitconfig` the test writes, or an `XDG_CONFIG_HOME`, which it
+  reads as well. git now reads none of your configuration files there (bugs
+  review TST-68; TST-69 tracks eleven more tests that still fail under a
+  `commit.gpgsign`).
 
 - **The mutation tier's `projinit` and `rest-1` shards pass again.** Six
   mutants survived with no ledger entry, so both failed on `main`: five in

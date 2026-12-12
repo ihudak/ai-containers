@@ -44,7 +44,10 @@ pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+# Removed only by this process: p_timeout's children inherit the trap
+# (tests/test-exit-trap-ownership.sh).
+TMP_OWNER="$BASHPID"
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
 # Spelled as `cd … && pwd` spells it (bugs review TST-51): the scripts under
 # test name paths that way, which resolves `.`, `..` and a doubled `/`, so a
 # TMPDIR holding one left every expected path spelled apart from the printed
@@ -52,6 +55,11 @@ trap 'rm -rf "$TMP"' EXIT
 _tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
   || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
 TMP="$_tmp_spelled"
+# Every git this file runs reads only the configuration files it makes, none of
+# yours (bugs review TST-68): a `commit.gpgsign` there failed the stub repository's
+# commit, and `worktree.useRelativePaths` the worktree scenarios.
+export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
+: > "$GIT_CONFIG_GLOBAL"
 
 [[ -f "$VERIFY" ]] || { fail "verify-on-host.sh not found at $VERIFY"; exit 1; }
 bash -n "$VERIFY" && pass "verify-on-host.sh bash -n" || fail "verify-on-host.sh bash -n"
@@ -105,6 +113,19 @@ expect_rc() {  # $1=label $2=expected $3=actual
     tail -12 "$TMP/out.log" | sed 's/^/       /'
   fi
 }
+
+# ── Not an engine directory: refused before any phase ─────────────────────────
+# The script needs build.sh AND sandbox.conf where it runs; a tree with only
+# one of them is no ai-containers checkout (mgd-ai-containers keeps both in
+# base/), and it says so with exit 2 rather than running phases against it.
+r="$(mk_repo 0)"
+rm -f "$r/sandbox.conf"
+rc="$(run_verify "$r" 0)"
+if [[ "$rc" == 2 ]] && grep -qF 'run this from an ai-containers checkout' "$TMP/out.log"; then
+  pass "a tree with build.sh but no sandbox.conf is refused with exit 2, naming why"
+else
+  fail "a tree with build.sh but no sandbox.conf is refused with exit 2, naming why -- rc=$rc, $(head -2 "$TMP/out.log" | tr '\n' ' ')"
+fi
 
 # ── A phase that fails must make the script fail ───────────────────────────────
 r="$(CORPUS_RC=1 mk_repo 0)"
@@ -201,6 +222,40 @@ grep -q 'FATAL: docker daemon unreachable' "$TMP/out.log" \
   && pass "  … and says which phases need it" \
   || fail "  … and says which phases need it"
 
+# ── Phase 4's runner, and what a failed corpus prints ─────────────────────────
+# A runner that is missing is a recorded failure; one that is there but not
+# executable is still run, with bash. With colima on PATH, Phase 0 reports its
+# status and a failed corpus names the Colima VM's remediation. The colima stub
+# is first on PATH for that run only, so the host's own colima, or its absence,
+# decides nothing.
+cl_bin="$TMP/clbin"; mkdir -p "$cl_bin"
+printf '#!/usr/bin/env bash\necho "stub-colima $*"\n' > "$cl_bin/colima" && chmod +x "$cl_bin/colima" \
+  || { printf 'SCAFFOLD-FAILED: colima stub\n'; exit 1; }
+r="$(CORPUS_RC=1 mk_repo 0)"
+rc="$(run_verify "$r" 4 PATH="$cl_bin:$TMP/bin:$PATH")"
+if [[ "$rc" == 1 ]] && grep -qF 'colima status:    stub-colima status' "$TMP/out.log" \
+   && grep -qF "ipset/NFLOG need the Colima VM's kernel modules" "$TMP/out.log"; then
+  pass "phase 4: with colima on PATH, Phase 0 reports its status and a failed corpus names the Colima VM"
+else
+  fail "phase 4: with colima on PATH, Phase 0 reports its status and a failed corpus names the Colima VM -- rc=$rc, $(grep -iE 'colima|ipset' "$TMP/out.log" | head -3 | tr '\n' ' ')"
+fi
+r="$(mk_repo 0)"
+rm -f "$r/tests/integration/run.sh"
+rc="$(run_verify "$r" 4)"
+if [[ "$rc" == 1 ]] && grep -qF 'run.sh not found — the corpus did not run' "$TMP/out.log"; then
+  pass "phase 4: a missing runner fails the phase, naming it"
+else
+  fail "phase 4: a missing runner fails the phase, naming it -- rc=$rc, $(grep -E 'PHASE 4|run\.sh' "$TMP/out.log" | tail -2 | tr '\n' ' ')"
+fi
+r="$(mk_repo 0)"
+chmod a-x "$r/tests/integration/run.sh"
+rc="$(run_verify "$r" 4)"
+if [[ "$rc" == 0 ]] && grep -qF 'PHASE 4 exit: 0' "$TMP/out.log"; then
+  pass "phase 4: a runner that is not executable is still run, with bash"
+else
+  fail "phase 4: a runner that is not executable is still run, with bash -- rc=$rc, $(grep -E 'PHASE 4|run\.sh' "$TMP/out.log" | tail -2 | tr '\n' ' ')"
+fi
+
 # ── shellcheck missing from PATH must fail the phase, not silently skip it ─────
 # Phase 7's shellcheck sub-check is gated on `command -v shellcheck`. Bypasses
 # run_verify()'s PATH (which always prepends the stub shellcheck) with a
@@ -233,9 +288,15 @@ grep -q 'FATAL: docker daemon unreachable' "$TMP/out.log" \
 # real shellcheck, and regardless of which directory it lives in: shellcheck
 # is excluded by simply never being one of the tools copied in, not by
 # guessing at and excising directories.
+#
+# `sort` was missing from that list until GAP-2's activation of this script:
+# Phase 7's file list is `git ls-files … | sort -u`, so here it was empty,
+# Phase 7 failed "bash -n parsed no files" as well, and the exit status this
+# block asserts had two causes. Found by a mutant that turns an empty list
+# into an endless loop, which hung here before the scenario that kills it.
 mkdir -p "$TMP/bin-no-shellcheck" "$TMP/hermetic-tools"
 cp "$TMP/bin/docker" "$TMP/bin-no-shellcheck/docker"
-for _tool in bash git sed grep awk cut tr head wc uname xargs printf cat mkdir rm chmod mktemp; do
+for _tool in bash git sed grep awk cut tr head wc uname xargs printf cat mkdir rm chmod mktemp sort; do
   _real_tool_path="$(command -v "$_tool" 2>/dev/null)" || continue
   ln -sf "$_real_tool_path" "$TMP/hermetic-tools/$_tool"
 done
@@ -247,6 +308,11 @@ expect_rc "shellcheck missing from PATH fails phase 7, not a silent skip" 1 "$?"
 grep -q 'shellcheck not installed' "$TMP/out.log" \
   && pass "names the reason: shellcheck not installed" \
   || fail "names the reason: shellcheck not installed"
+if grep -q 'parsed [1-9][0-9]* script(s)' "$TMP/out.log" && ! grep -q 'parsed no files' "$TMP/out.log"; then
+  pass "with shellcheck missing, Phase 7 still parses the scripts, so the failure is shellcheck's alone"
+else
+  fail "with shellcheck missing, Phase 7 still parses the scripts, so the failure is shellcheck's alone"
+fi
 
 # ── Phase 5's schema gate must fail loudly with no usable BASE_REF ─────────────
 # The gate's own default (BASE_REF=HEAD) is a silent no-op once a change is
@@ -493,6 +559,88 @@ else
   fi
 fi
 
+# With no origin/main at all, merge-base answers nothing, and the gate falls
+# back to HEAD^ the same way.
+r="$(mk_repo 0)"
+noref_parent="$(git -C "$r" rev-parse HEAD^ 2>/dev/null || true)"
+git -C "$r" update-ref -d refs/remotes/origin/main >/dev/null 2>&1 \
+  && ! git -C "$r" rev-parse -q --verify refs/remotes/origin/main >/dev/null 2>&1 \
+  || { printf 'SCAFFOLD-FAILED: dropping origin/main\n'; exit 1; }
+: > "$WITNESS_LOG"
+rc="$(run_verify "$r" 5)"
+gate_ref="$(sed -n 's/^STUB-BASEREF:check-sandbox-version\.sh //p' "$WITNESS_LOG" | tail -1)"
+if [[ "$rc" == 0 && -n "$noref_parent" && "$gate_ref" == "$noref_parent" ]]; then
+  pass "the schema gate falls back to HEAD^ when there is no origin/main"
+else
+  fail "the schema gate falls back to HEAD^ when there is no origin/main -- rc=$rc, want '$noref_parent', got '${gate_ref:-<none>}'"
+fi
+
+# ── Phase 7's file list, as the linters are handed it ─────────────────────────
+# An untracked script is counted and named; the dialect lint is handed every
+# script by its path (a stub that records its arguments stands in for it); and
+# a failing shellcheck fails the phase. The first run comes before the empty
+# list below: a damaged read loop that drops a list's entries loops for ever on
+# an empty one, so its FAIL: must be printed first.
+r="$(mk_repo 0)"
+printf '#!/usr/bin/env bash\ntrue\n' > "$r/new-untracked.sh"
+cat > "$r/tests/bash-dialect-lint.sh" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$@" > "$TMP/dl-args.txt"
+STUB
+rm -f "$TMP/dl-args.txt"
+rc="$(run_verify "$r" 7)"
+if [[ "$rc" == 0 ]] && grep -qF 'including 1 not yet tracked by git:' "$TMP/out.log" \
+   && grep -qE '    new-untracked\.sh$' "$TMP/out.log"; then
+  pass "phase 7: an untracked script is counted and named"
+else
+  fail "phase 7: an untracked script is counted and named -- rc=$rc, $(grep -A1 'parsed' "$TMP/out.log" | tr '\n' ' ')"
+fi
+if grep -qxF "$r/new-untracked.sh" "$TMP/dl-args.txt" 2>/dev/null && grep -qxF "$r/verify-on-host.sh" "$TMP/dl-args.txt"; then
+  pass "phase 7: the dialect lint is handed every script by its path, an untracked one too"
+else
+  fail "phase 7: the dialect lint is handed every script by its path, an untracked one too -- got: $(tr '\n' ' ' < "$TMP/dl-args.txt" 2>/dev/null)"
+fi
+r="$(mk_repo 0)"
+rc="$(run_verify "$r" 7 SHELLCHECK_RC=1)"
+if [[ "$rc" == 1 ]] && grep -qF 'shellcheck exited 1' "$TMP/out.log"; then
+  pass "phase 7: a shellcheck that fails fails the phase"
+else
+  fail "phase 7: a shellcheck that fails fails the phase -- rc=$rc, $(grep -E 'shellcheck|PHASE 7' "$TMP/out.log" | tail -2 | tr '\n' ' ')"
+fi
+# An empty list hands shellcheck nothing to check. Where xargs runs its command
+# once on empty input (GNU's rule), Phase 7 asks it not to (-r) when it can,
+# and a shellcheck run on no file fails. A shim with GNU's rule, and a stub
+# of shellcheck that refuses an empty list as the real one does, are first on
+# PATH for this run only, so the answer is the same on every host.
+xa_bin="$TMP/xabin"; mkdir -p "$xa_bin"
+real_xargs="$(command -v xargs)" || { printf 'SCAFFOLD-FAILED: no xargs\n'; exit 1; }
+cat > "$xa_bin/xargs" <<STUB
+#!/usr/bin/env bash
+r=0; [[ "\${1:-}" == -r ]] && { r=1; shift; }
+in="\$(cat)"
+if [[ -z "\$in" ]]; then (( r )) && exit 0; exec "\$@"; fi
+printf '%s\n' "\$in" | exec "$real_xargs" "\$@"
+STUB
+cat > "$xa_bin/shellcheck" <<STUB
+#!/usr/bin/env bash
+n=0 skip=0
+for a in "\$@"; do
+  if (( skip )); then skip=0; continue; fi
+  case "\$a" in -S|-e) skip=1 ;; --version) exec "$TMP/bin/shellcheck" "\$@" ;; -*) ;; *) n=\$((n + 1)) ;; esac
+done
+(( n > 0 )) || { echo 'shellcheck: no files specified' >&2; exit 3; }
+exec "$TMP/bin/shellcheck" "\$@"
+STUB
+chmod +x "$xa_bin/xargs" "$xa_bin/shellcheck"
+r="$(MK_REPO_UNTRACK_SH=1 mk_repo 0)"
+printf '*.sh\n' > "$r/.gitignore"
+rc="$(run_verify "$r" 7 PATH="$xa_bin:$TMP/bin:$PATH")"
+if [[ "$rc" == 1 ]] && grep -q 'bash -n parsed no files' "$TMP/out.log" && ! grep -q 'shellcheck exited' "$TMP/out.log"; then
+  pass "phase 7: an empty file list hands shellcheck nothing (xargs -r), so only the empty list fails"
+else
+  fail "phase 7: an empty file list hands shellcheck nothing (xargs -r), so only the empty list fails -- rc=$rc, $(grep -F 'FAILED:' "$TMP/out.log" | tr '\n' ' ')"
+fi
+
 # ── Phase 7's "parsed no files" branch, exercised ─────────────────────────────
 # This branch existed unexercised: no fixture ever produced an empty
 # `git ls-files '*.sh'`, so replacing its phase_fail with a no-op changed
@@ -538,6 +686,53 @@ else
     || fail "phase 5: the verdict names the floor suite as what failed"
 fi
 
+# ── What the floor container runs ─────────────────────────────────────────────
+# The stub docker only records its arguments, so the command the container runs
+# (apt-get, two safe.directory entries, the bash version, the suite) was never
+# run, and a chain broken by one `||` could skip the suite and still pass. For
+# this run a docker first on PATH runs that command on the host: in the
+# checkout the -v names, with a HOME and git config of its own, an apt-get that
+# does nothing, LC_ALL=C, and only when that checkout's tests/run-all.sh is the
+# stub repo's, so it can never start a real suite. The suite then runs three
+# times: the ordinary run, the floor container's, and the symlinked-TMPDIR one,
+# which gets TMPDIR spelled with a /./ before the link.
+pl_bin="$TMP/plbin"; pl_home="$TMP/plhome"; rm -rf "$pl_home"; mkdir -p "$pl_bin" "$pl_home"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$pl_bin/apt-get"
+cat > "$pl_bin/docker" <<STUB
+#!/usr/bin/env bash
+[[ "\${1:-}" == run ]] || exec "$TMP/bin/docker" "\$@"
+"$TMP/bin/docker" "\$@"
+src="" prev=""
+for a in "\$@"; do
+  [[ "\$prev" == -v && "\$a" == *:/w:ro ]] && src="\${a%:/w:ro}"
+  prev="\$a"
+done
+grep -q '^printf "STUB:run-all.sh' "\$src/tests/run-all.sh" 2>/dev/null \
+  || { echo "plbin docker: \$src/tests/run-all.sh is not the stub's; refusing" >&2; exit 97; }
+cd "\$src" || exit 98
+exec env -u GIT_CONFIG -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_SYSTEM -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS \
+  HOME="$pl_home" XDG_CONFIG_HOME="$pl_home/.config" LC_ALL=C PATH="$pl_bin:\$PATH" bash -c "\${!#}"
+STUB
+chmod +x "$pl_bin/apt-get" "$pl_bin/docker"
+r="$(mk_repo 0)"
+: > "$WITNESS_LOG"
+rc="$(run_verify "$r" 5 PATH="$pl_bin:$TMP/bin:$PATH")"
+expect_rc "phase 5: the floor container's command, run on the host, passes" 0 "$rc"
+pl_safe="$(git config --file "$pl_home/.gitconfig" --get-all safe.directory 2>/dev/null | tr '\n' ' ')"
+[[ "$pl_safe" == "/w * " ]] \
+  && pass "phase 5: the floor container trusts /w and every directory (safe.directory)" \
+  || fail "phase 5: the floor container trusts /w and every directory (safe.directory) -- got '$pl_safe'"
+grep -qF 'GNU bash, version' "$TMP/out.log" \
+  && pass "phase 5: the floor container prints the bash version it runs" \
+  || fail "phase 5: the floor container prints the bash version it runs -- $(grep -iF 'floor' "$TMP/out.log" | tail -2 | tr '\n' ' ')"
+pl_runs="$(grep -c '^STUB:run-all\.sh$' "$WITNESS_LOG")"
+[[ "$pl_runs" == 3 ]] \
+  && pass "phase 5: the suite runs three times: ordinary, in the floor container, under a symlinked TMPDIR" \
+  || fail "phase 5: the suite runs three times: ordinary, in the floor container, under a symlinked TMPDIR -- got $pl_runs"
+grep -qE '^STUB-TMPDIR:run-all\.sh .*/\./symlinked-tmp$' "$WITNESS_LOG" \
+  && pass "phase 5: the symlinked-TMPDIR run gets TMPDIR spelled with a /./ before the link" \
+  || fail "phase 5: the symlinked-TMPDIR run gets TMPDIR spelled with a /./ before the link -- $(grep '^STUB-TMPDIR:run-all' "$WITNESS_LOG" | tr '\n' ' ')"
+
 # ── The floor container on an SELinux daemon ──────────────────────────────────
 # It bind-mounts the checkout, which an SELinux daemon refuses a container unless
 # labelling is off (sandbox-common.sh: selinux_security_opt()). The stub's
@@ -573,6 +768,74 @@ else
 fi
 mv "$TMP/re:po" "$r"
 
+# ── _floor_rel_ok() and floor_git_dir(), called on their own ──────────────────
+# Taken BY NAME from the script under test, which under the falsify tier is the
+# damaged copy, so a damaged function is what these calls run. They reach two
+# things an end-to-end run cannot: the walk's bound of 40 links, which the
+# kernel's own ELOOP pre-empts there (git gives up on the 41st link first), and
+# the refusal of a git directory named under /w, which needs a host path under
+# /w; for that call the literal is swapped for a directory under TMP, spelled
+# physically as git writes a worktree's pointer. The walks run under a 5 s
+# bound and come before every relative .git below: a walk damaged to loop must
+# fail here, before it makes the whole script loop with it.
+# shellcheck source=portability.sh
+source "$REPO_DIR/tests/portability.sh"
+vh_fn() {  # $1=function name → its definition, as the script under test has it
+  awk -v n="$1() {" 'index($0, n) == 1 { g = 1 } g { print } g && /^}/ { exit }' "$VERIFY"
+}
+fr_src="$(vh_fn _floor_rel_ok)"
+[[ "$fr_src" == "_floor_rel_ok() {"*"}" ]] \
+  && pass "_floor_rel_ok() is found in the script by name" \
+  || fail "_floor_rel_ok() is found in the script by name -- the calls below run nothing"
+rm -rf "$TMP/frp"
+mkdir -p "$TMP/frp/root/d" "$TMP/frp/root/x" "$TMP/frp/x" && ln -s d "$TMP/frp/root/l" \
+  && fr_root="$(cd "$TMP/frp/root" && pwd -P)" || { printf 'SCAFFOLD-FAILED: _floor_rel_ok tree\n'; exit 1; }
+fr_walk() {  # $1=code to run first ('' for none)  $2=relative path → the walk's exit code
+  p_timeout 5 bash -c "$fr_src"$'\n'"$1"$'\n''_floor_rel_ok "$0" "$1"' "$fr_root" "$2" >/dev/null 2>&1
+  printf '%s' "$?"
+}
+fr_l40="" i=0
+while (( i < 40 )); do fr_l40+="l/../"; i=$((i + 1)); done
+while IFS='|' read -r fr_pre fr_path fr_want fr_what; do
+  fr_got="$(fr_walk "$fr_pre" "$fr_path")"
+  [[ "$fr_got" == "$fr_want" ]] \
+    && pass "_floor_rel_ok: $fr_what" \
+    || fail "_floor_rel_ok: $fr_what -- want exit $fr_want, got $fr_got for '${fr_path:0:40}'"
+done <<FR_CASES
+|l/../x|0|a link, then .. back out of where it leads, reaches a directory
+|x/nosuch|1|a way whose last component is missing reaches no directory
+|../x|1|a way out of the checkout is refused, though the directory beyond it is there
+|${fr_l40}x|0|40 links are followed, as the kernel follows them
+|l/../${fr_l40}x|1|a 41st link is refused
+readlink() { return 1; }|l/../x|1|a link that cannot be read is refused
+FR_CASES
+fg_src="$(vh_fn floor_git_dir)"
+# shellcheck disable=SC2016  # the replacement is code for the call below, expanded there
+fg_new='    "$FG_W"/*)'
+fg_src_w="${fg_src/"    /w/*)"/"$fg_new"}"
+fg_w="$(cd "$TMP" && pwd -P)/w"; fg_main="$fg_w/main"
+rm -rf "$fg_w" "$TMP/fgwt"; mkdir -p "$fg_w"
+git init -q "$fg_main" >/dev/null 2>&1 \
+  && git -C "$fg_main" -c user.email=t@example -c user.name=t commit -q --allow-empty -m stub >/dev/null 2>&1 \
+  && git -c worktree.useRelativePaths=false -C "$fg_main" worktree add -q --detach "$TMP/fgwt" >/dev/null 2>&1 \
+  && fg_root="$(cd "$TMP/fgwt" && pwd)" || { printf 'SCAFFOLD-FAILED: a worktree of a repository under %s\n' "$fg_w"; exit 1; }
+fg_call() {  # $1=the function's text → "rc|FLOOR_GIT_SRC|FLOOR_GIT_WHY"
+  REPO_ROOT="$fg_root" FG_W="$fg_w" bash -c "$1"$'\n''floor_git_dir; printf "%s|%s|%s" "$?" "$FLOOR_GIT_SRC" "$FLOOR_GIT_WHY"' 2>/dev/null
+}
+fg_got="$(fg_call "$fg_src")"
+[[ "$fg_got" == "0|$fg_main/.git|" ]] \
+  && pass "floor_git_dir: a worktree of a repository under TMP gets that repository's .git" \
+  || fail "floor_git_dir: a worktree of a repository under TMP gets that repository's .git -- got '$fg_got'"
+fg_got="$(fg_call "$fg_src_w")"
+if [[ "$fg_src_w" == "$fg_src" ]]; then
+  fail "floor_git_dir: the case for /w is no longer spelled '    /w/*)', so it cannot be moved under TMP"
+elif [[ "$fg_got" == "1||"*", under /w, where the container mounts the checkout" ]]; then
+  pass "floor_git_dir: a git directory named under /w, where the container mounts the checkout, is refused"
+else
+  fail "floor_git_dir: a git directory named under /w, where the container mounts the checkout, is refused -- got '$fg_got'"
+fi
+git -C "$fg_main" worktree remove --force "$TMP/fgwt" >/dev/null 2>&1; rm -rf "$fg_w" "$TMP/fgwt" "$TMP/frp"
+
 # ── The floor container from a linked worktree ────────────────────────────────
 # A worktree's .git is a FILE naming its git directory under the main checkout's
 # .git, outside the one mount the container had, so git there found no
@@ -590,16 +853,24 @@ else
 fi
 gd="$(cd "$r/.git" && pwd -P)"
 rm -rf "$TMP/wt"
-git -C "$r" worktree add -q --detach "$TMP/wt" >/dev/null 2>&1 \
+# worktree.useRelativePaths=false: git 2.48 and later write a relative pointer
+# where your own config sets it true, and these scenarios need an absolute one.
+git -c worktree.useRelativePaths=false -C "$r" worktree add -q --detach "$TMP/wt" >/dev/null 2>&1 \
   && wt_ptr="$(sed -n 's/^gitdir: //p' "$TMP/wt/.git")" && [[ "$wt_ptr" == /*/worktrees/wt ]] \
   || { printf 'SCAFFOLD-FAILED: git worktree add (pointer: %s)\n' "${wt_ptr:-none}"; exit 1; }
 : > "$WITNESS_LOG"
-rc="$(run_verify "$TMP/wt" 5)"
+rc="$(run_verify "$TMP/wt" 5 b=junk)"
 if [[ "$rc" == 0 && "$(floor_binds)" == "$TMP/wt:/w:ro"$'\n'"$gd:${wt_ptr%/worktrees/wt}:ro" ]]; then
   pass "phase 5: a worktree's floor container also gets the main checkout's .git, read-only, where its .git file names it"
 else
   fail "phase 5: a worktree's floor container (rc=$rc, binds: $(floor_binds | tr '\n' ' '); $(tail -3 "$TMP/out.log" | tr '\n' ' '))"
 fi
+# The run above had `b` in its environment, the array name both bind subshells
+# build: each starts it empty, so nothing exported reaches a bind. And the two
+# halves of the git directory's bind are named, as vh_term() renders them.
+grep -qF "giving the floor container $gd at ${wt_ptr%/worktrees/wt} (read-only): the checkout's .git names it" "$TMP/out.log" \
+  && pass "phase 5: the floor container's extra bind is named, source and destination" \
+  || fail "phase 5: the floor container's extra bind is named, source and destination -- $(grep -F 'giving the floor container' "$TMP/out.log" | tr '\n' ' ')"
 # Named through a link: the bind's source is the physical directory, and its
 # destination the path as the .git file spells it.
 ln -s "$r" "$TMP/lnk" || { printf 'SCAFFOLD-FAILED: ln -s\n'; exit 1; }
@@ -633,12 +904,27 @@ printf 'gitdir: %s\n' "$TMP/odd" > "$TMP/wt/.git"
 floor_refused "a .git file naming a directory outside the git directory git uses" "outside the git directory"
 printf 'not a pointer\n' > "$TMP/wt/.git"
 floor_refused "a .git file with no gitdir line" "names no git directory"
+mkdir -p "$TMP/notgit" || { printf 'SCAFFOLD-FAILED: notgit\n'; exit 1; }
+printf 'gitdir: %s\n' "$TMP/notgit" > "$TMP/wt/.git"
+floor_refused "a .git file naming a directory that holds no repository" "git finds no repository through"
+ln -s "$gd/worktrees/wt" "$TMP/alias" || { printf 'SCAFFOLD-FAILED: alias\n'; exit 1; }
+printf 'gitdir: %s\n' "$TMP/alias" > "$TMP/wt/.git"
+floor_refused "a .git file naming its git directory by a path that does not end as the directory's own does" "which does not end in"
+# A .git file whose one line has no newline after it is read all the same.
+printf 'gitdir: %s' "$wt_ptr" > "$TMP/wt/.git"
+: > "$WITNESS_LOG"
+rc="$(run_verify "$TMP/wt" 5)"
+if [[ "$rc" == 0 && "$(floor_binds)" == "$TMP/wt:/w:ro"$'\n'"$gd:${wt_ptr%/worktrees/wt}:ro" ]]; then
+  pass "phase 5: a .git file with no newline after its line is read as one with it"
+else
+  fail "phase 5: a .git file with no newline after its line is read as one with it (rc=$rc, binds: $(floor_binds | tr '\n' ' '); $(tail -3 "$TMP/out.log" | tr '\n' ' '))"
+fi
 cp -a "$gd/worktrees/wt" "$TMP/wt/.wtgit" && printf '%s\n' "$gd" > "$TMP/wt/.wtgit/commondir" \
   && printf 'gitdir: .wtgit\n' > "$TMP/wt/.git" || { printf 'SCAFFOLD-FAILED: in-checkout git directory\n'; exit 1; }
 floor_refused "a relative .git inside the checkout whose common git directory lies outside it" "inside the checkout, but the git directory git uses for it"
 rm -rf "$TMP/wt/.wtgit"
 printf 'gitdir: %s\n' "$wt_ptr" > "$TMP/wt/.git"
-git -C "$r" worktree remove --force "$TMP/wt" >/dev/null 2>&1; rm -rf "$TMP/wt" "$TMP/odd" "$TMP/lnk"
+git -C "$r" worktree remove --force "$TMP/wt" >/dev/null 2>&1; rm -rf "$TMP/wt" "$TMP/odd" "$TMP/lnk" "$TMP/alias" "$TMP/notgit"
 # A .git that is a link to a git directory elsewhere: the same, through the link.
 r2="$(mk_repo 0)"
 mv "$r2/.git" "$TMP/r2git" && ln -s "$TMP/r2git" "$r2/.git" || { printf 'SCAFFOLD-FAILED: .git link\n'; exit 1; }
@@ -650,6 +936,31 @@ if [[ "$rc" == 0 && "$(floor_binds)" == "$r2:/w:ro"$'\n'"$r2gd:$TMP/r2git:ro" ]]
 else
   fail "phase 5: a .git that is a link (rc=$rc, binds: $(floor_binds | tr '\n' ' '); $(tail -3 "$TMP/out.log" | tr '\n' ' '))"
 fi
+# A checkout, or a git directory, whose path docker cannot be handed (a ':'
+# with a space after it at the end: sandbox-common.sh: docker_bind()) is
+# refused before docker runs, naming which.
+r5="$TMP/re:po "; rm -rf "$r5"; mv "$(mk_repo 0)" "$r5" || { printf 'SCAFFOLD-FAILED: checkout with a colon\n'; exit 1; }
+: > "$WITNESS_LOG"
+rc="$(run_verify "$r5" 5)"
+if [[ "$rc" == 1 ]] && grep -qF 'the checkout cannot be bound into the floor container' "$TMP/out.log" \
+   && ! grep -q '^STUB:docker-run ' "$WITNESS_LOG"; then
+  pass "phase 5: a checkout docker cannot be handed is refused before docker, naming it"
+else
+  fail "phase 5: a checkout docker cannot be handed is refused before docker, naming it (rc=$rc, runs: $(grep -c '^STUB:docker-run ' "$WITNESS_LOG"); $(grep -iE 'floor|bound' "$TMP/out.log" | tail -2 | tr '\n' ' '))"
+fi
+rm -rf "$r5"
+r6="$TMP/r6"; rm -rf "$r6" "$TMP/r6:git "; mv "$(mk_repo 0)" "$r6" \
+  && mv "$r6/.git" "$TMP/r6:git " && ln -s "$TMP/r6:git " "$r6/.git" \
+  && r6gd="$(cd "$TMP/r6:git " && pwd -P)" || { printf 'SCAFFOLD-FAILED: a git directory with a colon\n'; exit 1; }
+: > "$WITNESS_LOG"
+rc="$(run_verify "$r6" 5)"
+if [[ "$rc" == 1 ]] && grep -qF "the git directory $r6gd cannot be bound into the floor container" "$TMP/out.log" \
+   && ! grep -q '^STUB:docker-run ' "$WITNESS_LOG"; then
+  pass "phase 5: a git directory docker cannot be handed is refused before docker, naming it"
+else
+  fail "phase 5: a git directory docker cannot be handed is refused before docker, naming it (rc=$rc, runs: $(grep -c '^STUB:docker-run ' "$WITNESS_LOG"); $(grep -iE 'floor|bound' "$TMP/out.log" | tail -2 | tr '\n' ' '))"
+fi
+rm -rf "$r6" "$TMP/r6:git "
 # A relative link that stays inside the checkout is in /w already: no bind.
 # (mk_repo builds every stub at $TMP/repo: each kept is moved to its own path.)
 r3="$TMP/rel"; rm -rf "$r3"; mv "$(mk_repo 0)" "$r3" \
@@ -735,6 +1046,14 @@ expect_rc "phase 6: a corpus that does not complete exits non-zero" 1 "$rc"
 grep -q 'refusing to measure' "$TMP/out.log" \
   && pass "phase 6: a failed corpus surfaces run.sh's ERROR line, not just its notes" \
   || fail "phase 6: a failed corpus surfaces run.sh's ERROR line, not just its notes (got: $(grep -c '^.*falsify: TIMEOUT' "$TMP/out.log") note line(s), no ERROR)"
+# Both passes print it, the corpus pass among its own lines and the deep pass
+# among its: each is named as what did not complete.
+[[ "$(grep -c 'refusing to measure' "$TMP/out.log")" == 2 ]] && ! grep -qF 'printed no ERROR: line' "$TMP/out.log" \
+  && pass "phase 6: the corpus pass prints run.sh's ERROR line itself, as the deep pass does" \
+  || fail "phase 6: the corpus pass prints run.sh's ERROR line itself, as the deep pass does -- $(grep -cF 'refusing to measure' "$TMP/out.log") time(s); $(grep -F 'printed no ERROR' "$TMP/out.log")"
+grep -qF 'the falsify corpus did not complete — the ledger was not scored' "$TMP/out.log" \
+  && pass "phase 6: the verdict names the corpus as the pass that did not complete" \
+  || fail "phase 6: the verdict names the corpus as the pass that did not complete -- $(grep -F 'did not complete' "$TMP/out.log" | head -2 | tr '\n' ' ')"
 
 # The run that most needs its log is the one that used to keep it least: Phase 6
 # printed `tail -6` of the notes and then deleted the file, so the other fourteen
@@ -1120,6 +1439,9 @@ rm -rf "$TMP/p6-argv.txt" "$TMP/p6tmp"; mkdir -p "$TMP/p6tmp"
 rc="$( export FALSIFY_SELECT=1 FALSIFY_STOP_AT_KILL=1
        run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" TMPDIR="$TMP/p6tmp" )"
 expect_rc "phase 6: the corpus, project.sh and the deep pass all pass" 0 "$rc"
+grep -qF 'verdicts obtained for 13/13 mutants (100%)' "$TMP/out.log" \
+  && pass "phase 6: a pass says for how many of its mutants it obtained a verdict" \
+  || fail "phase 6: a pass says for how many of its mutants it obtained a verdict -- $(grep -F 'verdicts obtained' "$TMP/out.log" | head -1)"
 [[ "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 3 ]] \
   && pass "phase 6: three runs, the corpus without project.sh, project.sh, and the deep pass" \
   || fail "phase 6: three runs -- got: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
@@ -1330,6 +1652,29 @@ rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
   && pass "phase 6: a FALSIFY_COMMON_TARGET that is no target is named, and project.sh still runs with the flags" \
   || fail "phase 6: a FALSIFY_COMMON_TARGET that is no target -- rc=$rc runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null); note: $(grep -m1 'FALSIFY_COMMON_TARGET' "$TMP/out.log")"
 
+# The falsify job's keys are read as YAML reads them: quotes around a value
+# are taken off, and a value with a quote at one end only keeps it, naming
+# nothing run.sh lists.
+r="$(p6_repo "'project.sh'" "xsandbox-common.sh'")"
+rm -f "$TMP/p6-argv.txt"
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
+if [[ "$rc" == 0 && "$(grep -c . "$TMP/p6-argv.txt" 2>/dev/null)" == 3 && "$(p6_line 2)" == "--target project.sh --select-oracles"* ]] \
+   && grep -qF "the falsify job's FALSIFY_COMMON_TARGET is 'xsandbox-common.sh'', which is no active falsify target here" "$TMP/out.log"; then
+  pass "phase 6: a quoted key is read without its quotes, and one with a single quote names no target"
+else
+  fail "phase 6: a quoted key is read without its quotes, and one with a single quote names no target -- rc=$rc, runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null)"
+fi
+# A run that measured no mutant (TOTAL 0) reports no share of verdicts, and
+# its ledger is still scored.
+r="$(mk_repo 0)"
+printf '#!/usr/bin/env bash\nprintf "TOTAL|1|0|0|0|0|0|0|0\\nASSERTLESS|0|0\\n"\n' > "$r/tests/falsify/run.sh"
+rc="$(run_verify "$r" 6)"
+if [[ "$rc" == 0 ]] && grep -qF 'survivor ledger: OK' "$TMP/out.log" && ! grep -qiF 'division by 0' "$TMP/out.log"; then
+  pass "phase 6: a run of no mutants divides by nothing, and its ledger is scored"
+else
+  fail "phase 6: a run of no mutants divides by nothing, and its ledger is scored -- rc=$rc, $(grep -iE 'division|ledger|verdicts' "$TMP/out.log" | head -3 | tr '\n' ' ')"
+fi
+
 # ── ON macOS PHASE 6 IS OPT-IN, AND RUNS THE HOST'S TARGETS (GAP-32) ─────────
 # The user's choice, 2026-12-06, on the Mac agent's measurements (feature-gaps
 # review GAP-32, its 2026-12-05 note): the whole corpus took about 62 hours at
@@ -1359,6 +1704,30 @@ if [[ "$rc" == 0 ]] && grep -qE '^STUB:run\.sh$' "$WITNESS_LOG" \
   pass "GAP-32 Linux: an unset PHASES still runs Phase 6, with no opt-in note"
 else
   fail "GAP-32 Linux: an unset PHASES still runs Phase 6, with no opt-in note -- rc=$rc, falsify ran: $(grep -cE '^STUB:run\.sh$' "$WITNESS_LOG"), $(grep -m1 'RESULT:' "$TMP/out.log")"
+fi
+
+# container-only.conf is read line by line, a blank line and a comment
+# skipped and a last line with no newline after it kept, and each name is
+# matched against every row run.sh lists. This run comes before the ones with
+# the real file below: a read loop damaged to never end hangs on that file,
+# and must fail here first.
+r="$(p6_repo)"
+printf 'entrypoint.sh|x\n\nservices.d/redis.sh|y\n# a comment\nrepo-git-reset.sh|z' > "$r/tests/falsify/container-only.conf"
+rm -f "$TMP/p6-argv.txt"
+fake_kernel Darwin
+rc="$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt" P6_LIST="tests/portability.sh project.sh entrypoint.sh base/services.d/redis.sh repo-git-reset.sh")"
+fake_kernel Linux
+co_ok=1
+for n in entrypoint.sh base/services.d/redis.sh repo-git-reset.sh; do
+  [[ "$(p6_line 1)" == *"--exclude-target $n "* ]] || co_ok=0
+done
+# A blank line or the comment taken for a target would be named in a NOTE as
+# one this tree has no falsify target for.
+if [[ "$rc" == 0 && "$co_ok" == 1 ]] && grep -qF 'skips the 3 falsify targets that run only inside a Linux container' "$TMP/out.log" \
+   && ! grep -qF 'that this tree has no falsify target for' "$TMP/out.log"; then
+  pass "GAP-32 macOS: container-only.conf is read whole, blank lines and comments skipped, its last line kept"
+else
+  fail "GAP-32 macOS: container-only.conf is read whole, blank lines and comments skipped, its last line kept -- rc=$rc, corpus run: $(p6_line 1), NOTE: $(grep -F 'no falsify target for' "$TMP/out.log")"
 fi
 
 # Asked for on macOS: the container-only targets this tree has are left out of

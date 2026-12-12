@@ -199,7 +199,12 @@ fake_kernel Linux
 # failure can stop the run; mk_repo itself cannot signal one.
 _gitprobe="$TMP/.gitprobe"
 rm -rf "$_gitprobe"; mkdir -p "$_gitprobe"
+# The git of the probe and of mk_repo reads no configuration file of yours (bugs
+# review TST-68): a `commit.gpgsign` there failed every commit here. It is
+# set inside each subshell, never exported to the sourcing test, which may run
+# git on the real checkout, where the floor job's safe.directory is global.
 (
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   cd "$_gitprobe" \
     && { git init -q -b main . || git init -q .; } \
     && : > f && git add f \
@@ -382,7 +387,8 @@ mk_repo() {  # $1=build.sh exit code (default 0)  $2=1 to stamp a
   # "no base at all" are indistinguishable, and a one-commit repo could not tell
   # a gate that falls back to HEAD^ from one that hands the gate HEAD itself.
   # add_origin=0 deliberately keeps its single commit: that IS the no-base case.
-  ( cd "$r" && { git init -q -b main . >/dev/null 2>&1 || git init -q . >/dev/null 2>&1; } \
+  ( export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1   # as for the probe (TST-68)
+    cd "$r" && { git init -q -b main . >/dev/null 2>&1 || git init -q . >/dev/null 2>&1; } \
       && git add -A \
       && git -c user.email=t@example -c user.name=t commit -q -m stub \
       && { [[ "$add_origin" != "1" ]] || {
