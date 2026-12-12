@@ -44,6 +44,10 @@ remote MCP server (`https://mcp.figma.com/mcp`) by turning one key on in
   `www.figma.com/oauth/mcp` (the consent page) opens in the host's browser and
   is not needed in the container. Any further host the asset tools reach is
   measured in a discovery-mode session before the change ships.
+  Measured 2026-12-12 in restricted mode instead (the blocked log names what a
+  missing host costs just as well): sign-in, reading a file and a screenshot
+  needed nothing more, but the server's asset download links are
+  `https://www.figma.com/api/mcp/asset/<id>`, so `www.figma.com` is added.
 - Docs: `docs/components/figma.md` (register, sign in, what is allowed and
   why), a row in `docs/components/README.md`, the key in AGENTS.md's list, a
   CHANGELOG entry.
