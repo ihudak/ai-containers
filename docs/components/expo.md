@@ -4,18 +4,21 @@
 expo=ON    # allowlist what the Expo CLI reaches without a login
 ```
 
-An allowlist-only key: nothing is installed (`npx expo` comes from the project's `node_modules`). With it on, `npx expo start`, `npx expo install` and `npx expo-doctor` reach what they need in restricted mode: the hosts they reached in a discovery-mode run are all allowlisted (measured; the restricted run itself built the app, not these). `npx expo prebuild` was not measured — the app measured commits its `android/` directory — so its first run may name a host to add. It is useful with or without [`android-sdk`](android-sdk.md) — dependency upgrades and `expo start` need no SDK.
+An allowlist-only key: nothing is installed (`npx expo` comes from the project's `node_modules`). With it on, `npx expo prebuild`, `npx expo start`, `npx expo install` and `npx expo-doctor` work in restricted mode, and so does the Gradle build of the `android/` directory `prebuild` generates (measured on an Expo SDK 58 app from a cold group, 2026-12-12). It is useful with or without [`android-sdk`](android-sdk.md) — dependency upgrades and `expo start` need no SDK.
 
 ## What it allows
 
-`allowlist-domains.d/expo.txt`, measured in discovery mode on an Expo SDK 54 app with `expo start`, `expo install --check` and `expo-doctor` (2026-12-11):
+`allowlist-domains.d/expo.txt`, measured in discovery mode on an Expo SDK 54 app with `expo start`, `expo install --check` and `expo-doctor` (2026-12-11), and on an Expo SDK 58 app with `expo prebuild` and its Gradle build too (2026-12-12):
 
 | Host | For |
 |---|---|
 | `exp.host`, `api.expo.dev`, `expo.dev` | Expo's API: SDK versions, the dependency map `npx expo install` uses, `expo start`'s manifests |
 | `reactnative.directory` | React Native Directory, which `expo-doctor` checks the project's packages against |
+| `www.jitpack.io` | JitPack, a Maven repository: the `android/build.gradle` that `npx expo prebuild` generates lists it after Google's and Maven Central, and the measured Gradle build reached it |
 
 npm's registry, GitHub and Google's hosts come from other fragments. No shared cloud-storage host was needed.
+
+**Expo's telemetry gets out in restricted mode too.** The Expo CLI reports each command it runs to `cdp.expo.dev`. That host is not listed, but it shares its addresses with `expo.dev` and `api.expo.dev`, and the firewall allows by address, so the reports go through (measured: nothing was blocked for it). To stop them, set `EXPO_NO_TELEMETRY=1` in the project's `container.env`.
 
 **No EAS host is listed, on purpose.** Whoever holds an Expo login can push over-the-air updates to production users and submit to the stores, and an allowlist cannot tell that apart from a build. So `eas build`, `eas update` and `eas submit` run from the host, and no Expo credentials go into the container.
 
@@ -35,7 +38,7 @@ Notes:
 
 ## Cost
 
-Nothing: two allowlist lines and no image change beyond the allowlist itself, which a `./build.sh` bakes in.
+Nothing: five allowlist lines and no image change beyond the allowlist itself, which a `./build.sh` bakes in.
 
 ---
 
