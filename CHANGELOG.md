@@ -248,6 +248,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The mutation tier's `projinit` and `rest-1` shards pass again.** Six
+  mutants survived with no ledger entry, so both failed on `main`: five in
+  `project-init.sh`'s check of an image name, which no test gave a `:tag`, and
+  one in the Android SDK reconcile's check of its command-line tools, which no
+  test started from tools at the pinned revision with no `sdkmanager`. A test
+  now covers each (bugs review TST-67).
+
 - **CI is green again after the Android SDK work.** Three things the hermetic
   CI found after it merged:
   - `GIT_USER_INITIALS` was documented but in neither of `sandbox.env`'s key
