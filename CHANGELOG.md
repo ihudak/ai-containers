@@ -9,11 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **Figma: `figma=ON | OFF`.** Allowlists Figma's remote MCP server
-  (`mcp.figma.com`) and its OAuth sign-in (`api.figma.com`), so an agent in
-  restricted mode can read designs through it; installs nothing. The docs say
-  how to register the server once per group and how to finish the sign-in from
-  a container, whose `localhost` callback the host's browser cannot reach. See
-  `docs/components/figma.md`.
+  (`mcp.figma.com`), its OAuth sign-in (`api.figma.com`) and the download links
+  it gives for a frame's images and icons (`www.figma.com`), so an agent in
+  restricted mode can read designs and fetch their assets; installs nothing.
+  The docs say how to register the server once per group and how to finish the
+  sign-in from a container, whose `localhost` callback the host's browser
+  cannot reach. See `docs/components/figma.md`.
 - **Android builds: `android-sdk=ON | OFF`, `android-sdk-packages=` and
   `expo=ON | OFF`.** `android-sdk=ON` (with a JDK key) installs an Android SDK
   at the first start of a group into its Docker volume
