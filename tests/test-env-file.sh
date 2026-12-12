@@ -225,7 +225,7 @@ launch
 warned 1 "the launcher sets AI_CONTAINER_NAME itself" && warned 2 "the launcher sets AI_CONTAINER_VERSION itself" \
   && warned 3 "the launcher sets AI_MACHINE_NAME itself" \
   && grep -q '^AI_CONTAINER_NAME=' "$CAPTURE" && grep -q '^AI_CONTAINER_VERSION=' "$CAPTURE" && grep -q '^AI_MACHINE_NAME=' "$CAPTURE" \
-  && ! grep -qx -- 'AI_CONTAINER_NAME=spoof\|AI_CONTAINER_VERSION=spoof\|AI_MACHINE_NAME=spoof' "$CAPTURE" \
+  && ! grep -qxE -- 'AI_CONTAINER_NAME=spoof|AI_CONTAINER_VERSION=spoof|AI_MACHINE_NAME=spoof' "$CAPTURE" \
   && pass "E5 AI_CONTAINER_NAME, AI_CONTAINER_VERSION and AI_MACHINE_NAME in container.env are refused" \
   || fail "E5 identity variables from container.env — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
 # By effect, not by reading sandbox.sh: every name this launch passes with -e,
