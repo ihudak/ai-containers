@@ -242,6 +242,19 @@ for f in android-sdk expo figma; do
   ! grep -qxF "$f-fragment.example" "$DOMAINS" 2>/dev/null \
     && pass "domains: $f.txt is excluded for $f=OFF" || fail "domains: $f.txt is excluded for $f=OFF"
 done
+# A project synced before the figma key existed has no figma= line at all: its
+# allowlist must be byte for byte the one figma=OFF gives. Generated in a copy,
+# so the files the checks below read are untouched.
+NOKEY="$TMP/repo-nokey"; cp -a "$REPO" "$NOKEY"; grep -v '^figma=' "$CONF" > "$TMP/conf-nokey"
+(cd "$NOKEY" && SANDBOX_CONF="$TMP/conf-nokey" bash -c '
+  set -euo pipefail
+  source ./sandbox-common.sh
+  source ./build.sh
+  generate_allowlists
+' >/dev/null 2>&1)
+! grep -q '^figma=' "$TMP/conf-nokey" && cmp -s "$DOMAINS" "$NOKEY/allowlist-domains.txt" \
+  && pass "domains: no figma= line at all gives the same allowlist as figma=OFF" \
+  || fail "domains: no figma= line gives another allowlist than figma=OFF: $(diff "$DOMAINS" "$NOKEY/allowlist-domains.txt" 2>&1 | head -5)"
 
 # ── ENABLED component's fragment is included; DISABLED sibling is not ──────────
 grep -qxF 'enabled-component.example' "$DOMAINS" 2>/dev/null \

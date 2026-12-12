@@ -37,18 +37,20 @@ remote MCP server (`https://mcp.figma.com/mcp`) by turning one key on in
 - `build.sh`: `figma` joins `android-sdk` and `expo` in the `ON | OFF`
   validation loop; `generate_allowlists` includes `allowlist-domains.d/figma.txt`
   when `is_enabled figma`.
-- `allowlist-domains.d/figma.txt`: `mcp.figma.com` (the MCP endpoint) and
-  `api.figma.com` (OAuth issuer: token, refresh, dynamic client registration),
-  both from the server's own metadata
-  (`https://mcp.figma.com/.well-known/oauth-authorization-server`).
-  `www.figma.com/oauth/mcp` (the consent page) opens in the host's browser and
-  is not needed in the container. Any further host the asset tools reach is
-  measured in a discovery-mode session before the change ships.
-  Measured 2026-12-12 in restricted mode instead (the blocked log names what a
-  missing host costs just as well): sign-in, reading a file and a screenshot
-  needed nothing more, but the server's asset download links are
-  `https://www.figma.com/api/mcp/asset/<id>`, so `www.figma.com` is added. With
-  it, a frame's 27 assets downloaded and nothing else was blocked.
+- `allowlist-domains.d/figma.txt`, three hosts: `mcp.figma.com` (the MCP
+  endpoint) and `api.figma.com` (OAuth issuer: token, refresh, dynamic client
+  registration), both from the server's own metadata
+  (`https://mcp.figma.com/.well-known/oauth-authorization-server`), and
+  `www.figma.com`, the host of the server's asset download links
+  (`https://www.figma.com/api/mcp/asset/<id>`). The first draft left
+  `www.figma.com` out, knowing it only as the consent page's host, which opens
+  in the host's browser; the measurement found the asset links there.
+  Measured 2026-12-12 in restricted mode rather than discovery mode (the
+  blocked log names a missing host just as well): sign-in, reading a file, a
+  screenshot and a frame's 27 asset downloads needed these three and nothing
+  else. The write, upload and video-export tools were not measured.
+- The server writes as well as reads (it edits files and uploads images), so
+  the docs say that ON opens a way out through Figma.
 - Docs: `docs/components/figma.md` (register, sign in, what is allowed and
   why), a row in `docs/components/README.md`, the key in AGENTS.md's list, a
   CHANGELOG entry.

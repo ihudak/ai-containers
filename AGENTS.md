@@ -203,7 +203,9 @@ launch under 16 GB gets a NOTE (8 GB OOM-killed a React Native build, measured).
 
 **`figma=ON | OFF`** is allowlist-only too (`figma.txt`: `mcp.figma.com` and
 `api.figma.com` from the server's OAuth metadata, `www.figma.com` for the asset
-download links it hands out, measured), for Figma's remote MCP server. Its OAuth callback is `localhost` in the container, which the host's
+download links it hands out, measured), for Figma's remote MCP server. The
+server writes as well as reads, so ON opens a way out through Figma; the docs
+say so. Its OAuth callback is `localhost` in the container, which the host's
 browser cannot reach: the user pastes the callback URL from the browser into
 Claude Code, which asks for it. User docs: `docs/components/figma.md`.
 
