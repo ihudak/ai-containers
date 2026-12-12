@@ -224,10 +224,10 @@ validate_config() {
       exit 1
     fi
   done < <(php_extension_names)
-  # android-sdk and expo: ON or OFF. android-sdk needs a JDK, which the Android
-  # Gradle Plugin runs on (spec D1) — the same on every architecture.
+  # android-sdk, expo and figma: ON or OFF. android-sdk needs a JDK, which the
+  # Android Gradle Plugin runs on (spec D1) — the same on every architecture.
   local onoff_key onoff_val
-  for onoff_key in android-sdk expo; do
+  for onoff_key in android-sdk expo figma; do
     onoff_val=$(get_versions "$onoff_key")
     if [[ -n "$onoff_val" && "$onoff_val" != "ON" && "$onoff_val" != "OFF" ]]; then
       printf 'ERROR: %s takes ON or OFF (got: "%s").\n' "$onoff_key" "$onoff_val" >&2
@@ -418,6 +418,7 @@ generate_allowlists() {
     # key on every architecture, even where the launcher skips the SDK itself.
     if is_enabled android-sdk; then include_fragment "$domains_d/android-sdk.txt"; fi
     if is_enabled expo; then include_fragment "$domains_d/expo.txt"; fi
+    if is_enabled figma; then include_fragment "$domains_d/figma.txt"; fi
     include_fragment         "$domains_d/custom.txt"
   } > "${script_dir}/allowlist-domains.txt"
 

@@ -24,7 +24,7 @@ A CLI-only Docker workspace for running AI coding agents (GitHub Copilot CLI, Ki
 
 `sandbox.conf` is the single source of truth for which optional components are included. Set a component to `ON` or `OFF` and rebuild. The format is strictly `component=ON` or `component=OFF`, one per line; comments start with `#`.
 
-Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
+Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `figma`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
 
 **`c-toolchain=ON`** keeps a C compiler in the finished image — `build-essential`
 (gcc, g++, make, binutils, `libc6-dev`) plus `libyaml-dev zlib1g-dev libssl-dev`,
@@ -200,6 +200,14 @@ through one) for sdkmanager, avdmanager, android and adb on /usr/local/bin. A
 launch under 16 GB gets a NOTE (8 GB OOM-killed a React Native build, measured).
 **`expo=ON | OFF`** is allowlist-only (`expo.txt`). User docs:
 `docs/components/android-sdk.md`, `docs/components/expo.md`.
+
+**`figma=ON | OFF`** is allowlist-only too (`figma.txt`: `mcp.figma.com` and
+`api.figma.com` from the server's OAuth metadata, `www.figma.com` for the asset
+download links it hands out, measured), for Figma's remote MCP server. The
+server writes as well as reads, so ON opens a way out through Figma; the docs
+say so. Its OAuth callback is `localhost` in the container, which the host's
+browser cannot reach: the user pastes the callback URL from the browser into
+Claude Code, which asks for it. User docs: `docs/components/figma.md`.
 
 **`ffmpeg=ON | OFF`**, **`tesseract=ON | OFF`** and **`tesseract-languages=`** bake
 Ubuntu's ffmpeg/ffprobe and tesseract-ocr (eng, osd) into the image, after the

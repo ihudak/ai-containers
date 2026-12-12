@@ -1,0 +1,16 @@
+# Figma's remote MCP server (figma=ON) — see docs/components/figma.md.
+#
+#   mcp.figma.com   the MCP endpoint itself (https://mcp.figma.com/mcp).
+#   api.figma.com   the OAuth issuer: the token exchange after you sign in, the
+#                   silent refresh of an expired token, and the dynamic client
+#                   registration Claude Code does the first time. This host and
+#                   the one above come from the server's own OAuth metadata
+#                   (https://mcp.figma.com/.well-known/oauth-authorization-server).
+#   www.figma.com   the download links the server hands out for a frame's
+#                   images and icons (https://www.figma.com/api/mcp/asset/<id>);
+#                   blocked in restricted mode without it (measured 2026-12-12).
+#                   It is also the consent page's host (www.figma.com/oauth/mcp),
+#                   which opens in the browser on your host, not here.
+mcp.figma.com
+api.figma.com
+www.figma.com

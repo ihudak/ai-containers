@@ -152,6 +152,12 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 | `android-sdk-packages` | list | [Extra `sdkmanager` packages](android-sdk.md#android-sdk-packages) (`ndk;27.1.12297006`, …) installed at start if missing; needs `android-sdk` |
 | `expo` | ON / OFF | [Allowlists what the Expo CLI reaches](expo.md) without a login; installs nothing |
 
+### Design
+
+| Key | Values | What it does |
+|---|---|---|
+| `figma` | ON / OFF | [Allowlists Figma's remote MCP server](figma.md), its sign-in and its asset downloads (`www.figma.com`); the server writes to Figma too; installs nothing |
+
 ### Media and documents
 
 | Key | Values | What it does |

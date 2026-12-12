@@ -83,6 +83,7 @@ angular-cli=OFF
 php=OFF
 android-sdk=OFF
 expo=OFF
+figma=OFF
 openjdk=21.0.5
 graalvm-ce=
 graalvm-oracle=
@@ -131,6 +132,8 @@ printf 'php-fragment.example\n' > "$REPO/allowlist-domains.d/php.txt"
 # host too (the fragment is network policy, not the SDK).
 printf 'android-sdk-fragment.example\n' > "$REPO/allowlist-domains.d/android-sdk.txt"
 printf 'expo-fragment.example\n' > "$REPO/allowlist-domains.d/expo.txt"
+# figma.txt — gated on is_enabled like expo.txt.
+printf 'figma-fragment.example\n' > "$REPO/allowlist-domains.d/figma.txt"
 
 # Unconditionally-included fragments referenced by generate_allowlists
 # (include_fragment with no gate) — nvm.txt / pyenv.txt.
@@ -235,10 +238,23 @@ grep -qxF 'proxy-custom.example' "$PROXY" 2>/dev/null \
   && pass "domains: angular-cli.txt is excluded for angular-cli=OFF" || fail "domains: angular-cli.txt is excluded for angular-cli=OFF"
 ! grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: php.txt is excluded for php=OFF" || fail "domains: php.txt is excluded for php=OFF"
-for f in android-sdk expo; do
+for f in android-sdk expo figma; do
   ! grep -qxF "$f-fragment.example" "$DOMAINS" 2>/dev/null \
     && pass "domains: $f.txt is excluded for $f=OFF" || fail "domains: $f.txt is excluded for $f=OFF"
 done
+# A project synced before the figma key existed has no figma= line at all: its
+# allowlist must be byte for byte the one figma=OFF gives. Generated in a copy,
+# so the files the checks below read are untouched.
+NOKEY="$TMP/repo-nokey"; cp -a "$REPO" "$NOKEY"; grep -v '^figma=' "$CONF" > "$TMP/conf-nokey"
+(cd "$NOKEY" && SANDBOX_CONF="$TMP/conf-nokey" bash -c '
+  set -euo pipefail
+  source ./sandbox-common.sh
+  source ./build.sh
+  generate_allowlists
+' >/dev/null 2>&1)
+! grep -q '^figma=' "$TMP/conf-nokey" && cmp -s "$DOMAINS" "$NOKEY/allowlist-domains.txt" \
+  && pass "domains: no figma= line at all gives the same allowlist as figma=OFF" \
+  || fail "domains: no figma= line gives another allowlist than figma=OFF: $(diff "$DOMAINS" "$NOKEY/allowlist-domains.txt" 2>&1 | head -5)"
 
 # ── ENABLED component's fragment is included; DISABLED sibling is not ──────────
 grep -qxF 'enabled-component.example' "$DOMAINS" 2>/dev/null \
@@ -414,7 +430,8 @@ grep -qxF 'cafe.github.com' < <(real_entries "$REPO_DIR/allowlist-domains.d/gith
 # and `pwd`, which drop a `/./` that TMPDIR may hold). The key's line is
 # replaced, not appended to: the first line of a key is the one read.
 sed -i.bak -e 's/^angular-cli=OFF$/angular-cli=19/' -e 's/^php=OFF$/php=8.4/' \
-  -e 's/^android-sdk=OFF$/android-sdk=ON/' -e 's/^expo=OFF$/expo=ON/' "$CONF" && rm -f "$CONF.bak"
+  -e 's/^android-sdk=OFF$/android-sdk=ON/' -e 's/^expo=OFF$/expo=ON/' \
+  -e 's/^figma=OFF$/figma=ON/' "$CONF" && rm -f "$CONF.bak"
 rm -f "$REPO/allowlist-cidrs.d/custom.txt"
 printf 'cidrs-template.example\n' > "$REPO/allowlist-cidrs.d/custom.txt.example"
 gen2_out="$(cd "$REPO" && AI_CONTAINERS_ARCH=aarch64 SANDBOX_CONF="$CONF" bash -c '
@@ -430,7 +447,7 @@ gen2_rc=$?
 [[ "$gen2_rc" -eq 0 ]] && grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: php.txt is included for a pinned php=8.4 (a pin is as active as ON)" \
   || fail "domains: php.txt for php=8.4 (rc=$gen2_rc): $gen2_out"
-for f in android-sdk expo; do
+for f in android-sdk expo figma; do
   [[ "$gen2_rc" -eq 0 ]] && grep -qxF "$f-fragment.example" "$DOMAINS" 2>/dev/null \
     && pass "domains: $f.txt is included for $f=ON (an aarch64 host too)" \
     || fail "domains: $f.txt for $f=ON (rc=$gen2_rc): $gen2_out"
@@ -463,7 +480,7 @@ done
 
 # The real Android SDK and Expo fragments (spec D9, D10; the plan's Task 8
 # completes them from a discovery-mode measurement).
-for pair in android-sdk:dl.google.com android-sdk:maven.google.com android-sdk:repo.reactnative.dev expo:exp.host expo:reactnative.directory; do
+for pair in android-sdk:dl.google.com android-sdk:maven.google.com android-sdk:repo.reactnative.dev expo:exp.host expo:reactnative.directory figma:mcp.figma.com figma:api.figma.com figma:www.figma.com; do
   grep -qxF "${pair#*:}" < <(real_entries "$REPO_DIR/allowlist-domains.d/${pair%%:*}.txt" 2>/dev/null) \
     && pass "the ${pair%%:*} fragment allows ${pair#*:}" || fail "the ${pair%%:*} fragment lacks ${pair#*:}"
 done

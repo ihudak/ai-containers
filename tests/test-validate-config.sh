@@ -143,5 +143,13 @@ vc 'copilot=ON' 'github-cli=ON'
 [[ "$VC_RC" == 0 && "$VC_OUT" != *"$gh_note"* ]] && pass "copilot=ON with github-cli=ON says nothing of gh" \
   || fail "copilot=ON with github-cli=ON printed the gh note (rc=$VC_RC: $VC_OUT)"
 
+# figma: ON | OFF, allowlist-only like expo, and off unless asked for.
+grep -qx 'figma=OFF' "$ENGINE_DIR/sandbox.conf" && pass "sandbox.conf ships figma=OFF" \
+  || fail "sandbox.conf does not ship figma=OFF"
+accepts 'figma=ON'
+accepts 'figma=OFF'
+refuses 'figma takes ON or OFF' 'figma=yes'
+refuses 'figma' 'figma=on'
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
