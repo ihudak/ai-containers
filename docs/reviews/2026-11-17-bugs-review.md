@@ -15,7 +15,7 @@
 
 ## Summary
 
-40 bugs: 3 HIGH, 8 MEDIUM, 29 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-66, LNCH-35, LNCH-36, GIT-108, REPO-28 to REPO-32, PRJ-19 to PRJ-29 and RT-18, found later, in section 10.
+40 bugs: 3 HIGH, 8 MEDIUM, 29 LOW. No SVC or BLD findings. TST-41 and PLAT-12, found while fixing them, are in section 9; TST-42 to TST-67, LNCH-35, LNCH-36, GIT-108, REPO-28 to REPO-32, PRJ-19 to PRJ-29 and RT-18, found later, in section 10.
 
 ### HIGH — fix first
 
@@ -1450,3 +1450,13 @@ No TODO, FIXME, "follow-up" or "deferred" marker added to code since bec1c57 pro
 - **Expected:** `08` is 8, as the hooks' own names (`008-…`) are read with `10#`.
 - **Tests:** `tests/test-sandbox-schema.sh`: bump at `010` writes `011-*.sh` and the marker 11, at `08` writes `009-*.sh` and 9; reconcile of a project at `08` against a central 9 runs hook 009 and not 008, returns 0 under `set -e` and leaves the marker 9. `tests/test-check-sandbox-version.sh`: `09` over `08` with a hook 009 passes as a covered removal, and `8` over `08` is refused as not bumped. Each red on the old code.
 - **Found by:** the review of the plan to make `bump-sandbox-version.sh` a falsify target (feature-gaps review GAP-2), in bump; the sync's case while writing its test.
+
+### TST-67: `main`'s falsify shards `projinit` and `rest-1` are red: six mutants survive with no ledger entry
+- **Status: FIXED** (2026-12-12, in #461: `8849a934` and `3ee3473e`). `tests/test-project-init-wizard.sh` calls `valid_image_name()` itself: it takes `foo:1.0`, a 128-character tag and a 255-character name, and refuses `foo:`, `foo:-x`, a tag with a space, `:1.0`, a 129-character tag and a 256-character name. `tests/test-android-sdk-reconcile.sh` starts from tools at the pinned revision whose `sdkmanager` is gone, which must be downloaded again. #461's run 48959880526 passed `projinit` and `rest-1`. Neither `project-init.sh` nor `android-sdk-reconcile.sh` changed.
+- **Severity:** LOW (tests only; but the two shards failed on `main`, and so on every pull request based on it, until fixed)
+- **Confidence:** CONFIRMED (`main`'s Tests run 48861182690 at `78f2b2b3`: `rest-1` failed with `ERROR: android-sdk-reconcile.sh:logic-flip:eb5c6ee… SURVIVED (1 distinct mutant(s)) but has no entry in tests/falsify/survivors.txt`, and `projinit` with five such errors for `project-init.sh`; the same six in #459's run 48906324026)
+- **Location:** project-init.sh: `valid_image_name()`; android-sdk-reconcile.sh: `if [[ ! -x "$latest/bin/sdkmanager" || -z "$have" ]]; then`
+- **Introduced:** `aaac2840` (2026-12-11, merged in #456), which added `valid_image_name()`, and `84368358` (2026-12-11, merged in #453), which added the check of the command-line tools. #458 killed nine survivors of the Android work, but not this one.
+- **What happens:** no test typed an image name with a `:tag`. So nothing noticed the three mutants of the split (the `==` negated or turned to `!=`, its `&&` turned to `||`), each of which refuses every tagged name, or the two of the tag's check (its `&&` turned to `||`, the match negated), each of which accepts an empty tag (`foo:`). No test gave the reconcile tools at the pinned revision with no `sdkmanager` in them. With the check's `||` turned to `&&` such tools are kept, and every start would say `FAILED: no sdkmanager at …; the next start tries again`, though no start ever would.
+- **Expected:** every mutant of a target is killed, or classified in `tests/falsify/survivors.txt`.
+- **Found by:** CI's falsify job: #458's own run 48858363475, which finished after #458 merged, then `main` after #458 and #459.
