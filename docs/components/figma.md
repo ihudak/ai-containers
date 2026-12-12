@@ -4,7 +4,7 @@
 figma=ON    # allowlist Figma's remote MCP server and its sign-in
 ```
 
-An allowlist-only key: nothing is installed. Claude Code talks to an HTTP MCP server itself, so with the key on, an agent in restricted mode can use [Figma's remote MCP server](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation) (`https://mcp.figma.com/mcp`): read a design's structure, variables and screenshots, generate code from a frame, fetch its images and icons — and write into Figma too, see [What it opens](#what-it-opens). Rebuild (`./build.sh`) after turning it on, and after turning it off: the allowlist is part of the image, so until the rebuild the image keeps allowing these hosts.
+An allowlist-only key: nothing is installed. Claude Code talks to an HTTP MCP server itself, so with the key on, an agent in restricted mode can use [Figma's remote MCP server](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation) (`https://mcp.figma.com/mcp`): read a design's structure, variables and screenshots, generate code from a frame, fetch its images and icons — and write into Figma too, see [What it opens](#what-it-opens). Rebuild (`./build.sh`) after turning it on, and after turning it off: the allowlist is part of the image, so until the rebuild the image keeps allowing these hosts. A launch in between warns that the image was not built from the build-time settings in `sandbox.conf`.
 
 ## Set it up — once per container group
 

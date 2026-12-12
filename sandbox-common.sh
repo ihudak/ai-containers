@@ -400,11 +400,16 @@ check_config() {
   done < <(grep -E '^[A-Za-z0-9_-]+=' "$config_file")
 }
 
-# Returns empty string if the key is absent or has no value.
+# Returns empty string if the key is absent or has no value. The first line that
+# starts with `<key>=` decides, and its value is everything after that first `=`.
+# One awk, where this was grep | head | cut: a launch reads sixty-odd keys, the
+# config digest among them (issue #462), and each process costs a fork. The key
+# is matched as text (index(), through ENVIRON so awk reads no escapes in it),
+# not as grep's regex, and in the C locale, so every byte of the file is a byte.
 get_versions() {
   local key="$1"
   local raw
-  raw=$(grep "^${key}=" "$config_file" 2>/dev/null | head -1 | cut -d= -f2-)
+  raw=$(_GV_KEY="${key}=" LC_ALL=C awk 'index($0, ENVIRON["_GV_KEY"]) == 1 { print substr($0, length(ENVIRON["_GV_KEY"]) + 1); exit }' "$config_file" 2>/dev/null)
   # Strip inline comments (e.g. "21 # LTS version" → "21")
   raw="${raw%%#*}"
   # Trim whitespace
@@ -1690,13 +1695,13 @@ ai_containers_sha256() {   # stdin → 64 hex, or rc 1 when the host has no dige
 #                            including them would make every project's digest
 #                            differ from every other's by construction.
 #   sandbox.conf, sandbox*.env
-#                            they mix build-time keys (ruby=, db-clients=) with
-#                            runtime ones (mkdocs=, and the agent CLIs installed
-#                            at container start; not kiro=, which is baked, nor
-#                            copilot=, which adds the GitHub CLI to the build).
-#                            Including them would demand a rebuild after changing
+#                            they mix build-time keys (ruby=, db-clients=,
+#                            figma=) with runtime ones (mkdocs=, installed at
+#                            container start and in no allowlist). Including
+#                            them would demand a rebuild after changing
 #                            `mkdocs=`, which rebuilds nothing. A changed `ruby=`
-#                            is caught by the config digest below instead.
+#                            or `figma=` is caught by the config digest below
+#                            instead.
 ai_containers_payload_files() {   # <dir> → one relative path per line, sorted
   local dir="$1"
   [[ -d "$dir" ]] || return 0
@@ -1733,18 +1738,22 @@ ai_containers_payload_digest() {   # <dir> → 64 hex, or rc 1 if it cannot be c
 #
 # sandbox.conf is deliberately OUTSIDE the payload digest above, because it mixes
 # build-time keys (ruby=, db-clients=, c-toolchain=) with runtime ones (mkdocs=,
-# and the agent CLIs installed at container start). Digesting the file would
-# demand a rebuild after changing `mkdocs=`, which rebuilds nothing — and a warning that fires when nothing is wrong is a
-# warning people learn to dismiss, taking the true ones with it.
+# installed at container start). Digesting the file would demand a rebuild after
+# changing `mkdocs=`, which rebuilds nothing — and a warning that fires when
+# nothing is wrong is a warning people learn to dismiss, taking the true ones
+# with it.
 #
 # So this digests what build.sh DERIVES from the config rather than the config
-# itself: the --build-arg list, which contains every build-time key by
-# construction and no runtime key at all. Measured on this repo's own
-# sandbox.conf: changing `ruby=` moves the digest, changing `mkdocs=` between
-# ON and OFF leaves it byte-identical.
+# itself: the --build-arg list, and the allowlist fragments the build bakes in
+# (build.sh: `allowlist_fragments()`), which between them hold every build-time
+# key by construction and no runtime-only key. A key that only adds a fragment
+# is build-time too (figma=, expo=; issue #462), and so is an agent CLI's: the
+# CLI installs at container start, but the hosts it needs are in the image.
+# Measured on this repo's own sandbox.conf: changing `ruby=` or `figma=` moves
+# the digest, changing `mkdocs=` between ON and OFF leaves it byte-identical.
 #
 # Self-maintaining, which is the point — a build-time key added later becomes a
-# build arg and enters this digest with no list to update anywhere.
+# build arg or a fragment and enters this digest with no list to update anywhere.
 ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be computed
   local dir="$1"
   [[ -f "$dir/build.sh" ]] || return 1
@@ -1760,12 +1769,27 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
     # and the wrong one for anybody else, which is the shape of a function that
     # only looks like it takes an argument.
     unset _SANDBOX_COMMON_SOURCED _AI_CONTAINERS_BASH_FLOOR_SOURCED
+    # The same for the tools.d directory, whose fragments and versions the
+    # digest counts: sandbox-common.sh exports its own default, so the caller's
+    # would pass for an override and $dir's descriptors would never be read. A
+    # value other than the caller's default is a real override, and is kept.
+    if [[ "${TOOLS_D_DIR:-}" == "${script_dir:-}/tools.d" ]]; then unset TOOLS_D_DIR; fi
     # shellcheck source=/dev/null
     source "$dir/build.sh" >/dev/null 2>&1 || exit 1
     declare -a _cfg_args=()
     build_args_from_config _cfg_args 2>/dev/null || exit 1
     (( ${#_cfg_args[@]} )) || exit 1
-    printf '%s\n' "${_cfg_args[@]}" | LC_ALL=C sort | ai_containers_sha256
+    # And the allowlist fragments the build bakes in (issue #462): `figma=`
+    # and `expo=` add no build argument, only a fragment, and an image built
+    # before one was flipped lets through what the config no longer asks for,
+    # or blocks what it now does. Their names, not their contents: what the
+    # files hold is the payload digest's, so an edit of custom.txt is "the
+    # files" and a flipped key "the build-time settings". A build.sh that
+    # cannot list them leaves the digest uncomputed, never computed without.
+    _cfg_frags="$(for _cfg_kind in domains proxy cidrs; do
+                    allowlist_fragments "$_cfg_kind" 2>/dev/null || exit 1
+                  done)" || exit 1
+    { printf '%s\n' "${_cfg_args[@]}"; printf '%s\n' "$_cfg_frags"; } | LC_ALL=C sort | ai_containers_sha256
   )
 }
 

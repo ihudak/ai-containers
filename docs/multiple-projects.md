@@ -165,11 +165,16 @@ true ones with it. (The network mode is not in `sandbox.conf` at all: it is
 `SANDBOX_MODE` in `sandbox.env`.)
 
 So a second label, `ai-containers.config-digest`, records what `build.sh`
-*derives* from the config: the `--build-arg` list, which contains every
-build-time key by construction and nothing else. Change `ruby=` and the
-launcher says so; reorder the file or rewrite a comment and it stays quiet. A
-build-time key added to the tool in future is covered automatically, because it
-becomes a build arg with no list to update.
+*derives* from the config: the `--build-arg` list, and which allowlist
+fragments the build bakes into the image, which between them contain every
+build-time key by construction and nothing else. Change `ruby=`, or an
+allowlist-only key such as `figma=` or `expo=`, and the launcher says so;
+reorder the file or rewrite a comment and it stays quiet. An agent key
+(`claude-code=`, `codex=`, …), `graphify=` and `vale=` count too: each installs
+at container start, but the hosts it needs are in the image's allowlist. A
+build-time key added to the tool in future is covered automatically, because
+it becomes a build arg or a fragment with no list to update. What the
+fragments hold, your `custom.txt` included, is the files' digest above.
 
 The two are reported separately, because they mean different things:
 

@@ -458,6 +458,37 @@ check "sandbox-common.sh run as a script with its guard set stops there, silent,
     && printf 'PASS: sanitize_volume_token: an already-conforming token is unchanged\n' \
     || printf "FAIL: sanitize_volume_token: an already-conforming token is unchanged (got '%s')\n" "$out"
 
+  # ── get_versions ─────────────────────────────────────────────────────────
+  # Every sandbox.conf key is read through it. One awk since issue #462's
+  # review, where it was grep | head | cut; each case below held for the
+  # pipeline too, but the key with a dot and the file with a NUL, where grep
+  # read a regex and a binary file.
+  config_file="$TMP/gv.conf"
+  printf '%s\n' '#figma=OFF' 'figma=ON' 'nodejs=9' 'node=22' 'node=20' 'x=a=b' \
+    'ruby=3.3 # lts' $'kiro=ON\r' $'go=1.23\t# pinned' '  vale=ON' 'xyarn=ON' \
+    'axb=1' 'a.b=2' 'empty=' > "$config_file"
+  for pair in figma=ON node=22 x=a=b ruby=3.3 kiro=ON go=1.23 vale= yarn= empty= missing= axb=1; do
+    out="$(get_versions "${pair%%=*}")"
+    [[ "$out" == "${pair#*=}" ]] \
+      && printf 'PASS: get_versions %s is %s\n' "${pair%%=*}" "'${pair#*=}'" \
+      || printf "FAIL: get_versions %s is '%s' (got '%s')\n" "${pair%%=*}" "${pair#*=}" "$out"
+  done
+  # The key is text, not a regex: `a.b` is that key, and the `axb=` line
+  # before it is another one.
+  out="$(get_versions a.b)"
+  [[ "$out" == 2 ]] && printf 'PASS: get_versions matches a key with a dot as text\n' \
+    || printf "FAIL: get_versions matches a key with a dot as text (got '%s')\n" "$out"
+  # A NUL anywhere in the file: grep took it for a binary file and printed no
+  # line, so every key read as unset.
+  printf 'figma=ON\n\0x\n' > "$config_file"
+  out="$(get_versions figma)"
+  [[ "$out" == ON ]] && printf 'PASS: get_versions reads a key in a file that holds a NUL\n' \
+    || printf "FAIL: get_versions reads a key in a file that holds a NUL (got '%s')\n" "$out"
+  config_file="$TMP/no-such.conf"
+  out="$(get_versions figma; printf ' rc=%s' "$?")"
+  [[ "$out" == " rc=0" ]] && printf 'PASS: get_versions of a config that is not there is empty\n' \
+    || printf "FAIL: get_versions of a config that is not there is empty (got '%s')\n" "$out"
+
   # ── validate_group_name ──────────────────────────────────────────────────
   # Valid names return 0 with no output.
   out="$(validate_group_name "default" 2>&1)"; rc=$?

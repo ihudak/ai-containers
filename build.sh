@@ -350,26 +350,108 @@ include_fragment() {
   if [[ -f "$fragment" ]]; then cat "$fragment"; fi
 }
 
-include_if_enabled() {
+fragment_if_enabled() {   # <fragment> <key>... → the fragment, when any key is ON
   local fragment="$1"; shift
-  if any_enabled "$@"; then
-    include_fragment "$fragment"
-  fi
+  if any_enabled "$@"; then printf '%s\n' "$fragment"; fi
 }
 
-include_if_has_versions() {
+fragment_if_has_versions() {   # <fragment> <key>... → the fragment, when any key has a version
   local fragment="$1"; shift
-  if any_has_versions "$@"; then
-    include_fragment "$fragment"
-  fi
+  if any_has_versions "$@"; then printf '%s\n' "$fragment"; fi
+}
+
+# allowlist_fragments <domains|proxy|cidrs>: the fragments generate_allowlists
+# puts into that allowlist, in order, one per line, each named from the engine
+# directory. A chosen fragment is listed whether or not its file is there
+# (include_fragment adds nothing for one that is not): this list is what
+# sandbox.conf and tools.d chose, and what the files hold is the payload
+# digest's. The launcher's config digest reads the same list
+# (sandbox-common.sh: ai_containers_config_digest()), so a key that adds no
+# build argument but only a fragment (figma=, expo=, android-sdk='s allowlist,
+# an agent's hosts) marks an image built before it changed as stale (issue
+# #462). A kind it does not know is refused, never answered with no fragments.
+allowlist_fragments() {
+  local d f
+  case "$1" in
+    domains)
+      d=allowlist-domains.d
+      printf '%s\n' "$d/base.txt"
+      fragment_if_enabled       "$d/github-cli.txt"      github-cli
+      fragment_if_enabled       "$d/github-copilot.txt"  copilot
+      fragment_if_enabled       "$d/kiro.txt"            kiro
+      fragment_if_enabled       "$d/claude-code.txt"     claude-code
+      fragment_if_enabled       "$d/codex.txt"           codex
+      fragment_if_enabled       "$d/gemini.txt"          gemini
+      fragment_if_enabled       "$d/graphify.txt"        graphify
+      fragment_if_enabled       "$d/yarn.txt"            yarn
+      fragment_if_enabled       "$d/kubectl.txt"         kubectl
+      fragment_if_enabled       "$d/aws-cli.txt"         aws-cli
+      fragment_if_enabled       "$d/azure-cli.txt"       azure-cli
+      while IFS= read -r f; do printf '%s\n' "$d/$f.txt"; done < <(active_tool_fragments)
+      fragment_if_has_versions  "$d/sdkman.txt"          openjdk graalvm-ce graalvm-oracle kotlin scala maven gradle
+      fragment_if_has_versions  "$d/openjdk.txt"         openjdk graalvm-ce graalvm-oracle
+      printf '%s\n' "$d/nvm.txt" "$d/pyenv.txt"
+      fragment_if_has_versions  "$d/rvm.txt"             ruby
+      if db_clients_has mongo; then printf '%s\n' "$d/mongodb.txt"; fi
+      fragment_if_has_versions  "$d/rust.txt"            rust
+      fragment_if_has_versions  "$d/go.txt"              go
+      fragment_if_enabled       "$d/goreleaser.txt"      goreleaser
+      fragment_if_enabled       "$d/vale.txt"            vale
+      if is_active angular-cli; then printf '%s\n' "$d/angular-cli.txt"; fi
+      # is_active, NOT is_enabled: the key's grammar is ON | x.y.z | OFF, and a
+      # PINNED version is every bit as on as ON. Gating this with is_enabled would
+      # leave a pinned install unable to download a single browser through the
+      # firewall — a failure that reads as a network problem and points nowhere
+      # near sandbox.conf.
+      if is_active playwright; then printf '%s\n' "$d/playwright.txt"; fi
+      # is_active again: php=8.4 (a pinned series) needs Packagist as much as php=ON.
+      if is_active php; then printf '%s\n' "$d/php.txt"; fi
+      # is_enabled: ON | OFF keys. android-sdk.txt is network policy, so it follows the
+      # key on every architecture, even where the launcher skips the SDK itself.
+      if is_enabled android-sdk; then printf '%s\n' "$d/android-sdk.txt"; fi
+      if is_enabled expo; then printf '%s\n' "$d/expo.txt"; fi
+      if is_enabled figma; then printf '%s\n' "$d/figma.txt"; fi
+      printf '%s\n' "$d/custom.txt"
+      ;;
+    proxy)
+      d=allowlist-proxy-domains.d
+      fragment_if_enabled  "$d/github-copilot.txt"  copilot
+      fragment_if_enabled  "$d/kiro.txt"            kiro
+      fragment_if_enabled  "$d/claude-code.txt"     claude-code
+      fragment_if_enabled  "$d/codex.txt"           codex
+      fragment_if_enabled  "$d/gemini.txt"          gemini
+      fragment_if_enabled  "$d/graphify.txt"        graphify
+      while IFS= read -r f; do printf '%s\n' "$d/$f.txt"; done < <(active_tool_fragments)
+      printf '%s\n' "$d/custom.txt"
+      ;;
+    cidrs)
+      d=allowlist-cidrs.d
+      printf '%s\n' "$d/base.txt"
+      fragment_if_enabled  "$d/github-copilot.txt"  copilot
+      printf '%s\n' "$d/custom.txt"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# write_allowlist <kind> <file>: <file> in the engine directory, from the
+# fragments allowlist_fragments lists for <kind>. The list is taken first, so a
+# kind it refuses writes nothing and returns 1: read through a process
+# substitution, its status was lost and the file held the header alone.
+write_allowlist() {
+  local kind="$1" out="$2" frags f
+  frags="$(allowlist_fragments "$kind")" || return 1
+  {
+    printf '# AUTO-GENERATED by build.sh — do not edit directly.\n'
+    printf '# Edit files in %s/ and run: ./build.sh\n\n' "${out%.txt}.d"
+    while IFS= read -r f; do include_fragment "${script_dir}/$f"; done <<<"$frags"
+  } > "${script_dir}/$out"
 }
 
 generate_allowlists() {
-  local domains_d="${script_dir}/allowlist-domains.d"
-  local proxy_d="${script_dir}/allowlist-proxy-domains.d"
-  local cidrs_d="${script_dir}/allowlist-cidrs.d"
-
-  for f in "$domains_d/custom.txt" "$proxy_d/custom.txt" "$cidrs_d/custom.txt"; do
+  local f
+  for f in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
+    f="${script_dir}/$f/custom.txt"
     if [[ ! -f "$f" && -f "${f}.example" ]]; then
       cp "${f}.example" "$f"
       printf 'Created %s from template (gitignored — add your own entries there)\n' "$f"
@@ -378,71 +460,9 @@ generate_allowlists() {
 
   printf 'Generating allowlists from sandbox.conf...\n'
 
-  {
-    printf '# AUTO-GENERATED by build.sh — do not edit directly.\n'
-    printf '# Edit files in allowlist-domains.d/ and run: ./build.sh\n\n'
-    include_fragment         "$domains_d/base.txt"
-    include_if_enabled       "$domains_d/github-cli.txt"      github-cli
-    include_if_enabled       "$domains_d/github-copilot.txt"  copilot
-    include_if_enabled       "$domains_d/kiro.txt"            kiro
-    include_if_enabled       "$domains_d/claude-code.txt"     claude-code
-    include_if_enabled       "$domains_d/codex.txt"           codex
-    include_if_enabled       "$domains_d/gemini.txt"          gemini
-    include_if_enabled       "$domains_d/graphify.txt"        graphify
-    include_if_enabled       "$domains_d/yarn.txt"            yarn
-    include_if_enabled       "$domains_d/kubectl.txt"         kubectl
-    include_if_enabled       "$domains_d/aws-cli.txt"         aws-cli
-    include_if_enabled       "$domains_d/azure-cli.txt"       azure-cli
-    local _frag
-    while IFS= read -r _frag; do include_fragment "$domains_d/${_frag}.txt"; done < <(active_tool_fragments)
-    include_if_has_versions  "$domains_d/sdkman.txt"          openjdk graalvm-ce graalvm-oracle kotlin scala maven gradle
-    include_if_has_versions  "$domains_d/openjdk.txt"         openjdk graalvm-ce graalvm-oracle
-    include_fragment         "$domains_d/nvm.txt"
-    include_fragment         "$domains_d/pyenv.txt"
-    include_if_has_versions  "$domains_d/rvm.txt"             ruby
-    if db_clients_has mongo; then include_fragment "$domains_d/mongodb.txt"; fi
-    include_if_has_versions  "$domains_d/rust.txt"            rust
-    include_if_has_versions  "$domains_d/go.txt"              go
-    include_if_enabled       "$domains_d/goreleaser.txt"      goreleaser
-    include_if_enabled       "$domains_d/vale.txt"            vale
-    if is_active angular-cli; then include_fragment "$domains_d/angular-cli.txt"; fi
-    # is_active, NOT is_enabled: the key's grammar is ON | x.y.z | OFF, and a
-    # PINNED version is every bit as on as ON. Gating this with is_enabled would
-    # leave a pinned install unable to download a single browser through the
-    # firewall — a failure that reads as a network problem and points nowhere
-    # near sandbox.conf.
-    if is_active playwright; then include_fragment "$domains_d/playwright.txt"; fi
-    # is_active again: php=8.4 (a pinned series) needs Packagist as much as php=ON.
-    if is_active php; then include_fragment "$domains_d/php.txt"; fi
-    # is_enabled: ON | OFF keys. android-sdk.txt is network policy, so it follows the
-    # key on every architecture, even where the launcher skips the SDK itself.
-    if is_enabled android-sdk; then include_fragment "$domains_d/android-sdk.txt"; fi
-    if is_enabled expo; then include_fragment "$domains_d/expo.txt"; fi
-    if is_enabled figma; then include_fragment "$domains_d/figma.txt"; fi
-    include_fragment         "$domains_d/custom.txt"
-  } > "${script_dir}/allowlist-domains.txt"
-
-  {
-    printf '# AUTO-GENERATED by build.sh — do not edit directly.\n'
-    printf '# Edit files in allowlist-proxy-domains.d/ and run: ./build.sh\n\n'
-    include_if_enabled  "$proxy_d/github-copilot.txt"  copilot
-    include_if_enabled  "$proxy_d/kiro.txt"            kiro
-    include_if_enabled  "$proxy_d/claude-code.txt"     claude-code
-    include_if_enabled  "$proxy_d/codex.txt"           codex
-    include_if_enabled  "$proxy_d/gemini.txt"          gemini
-    include_if_enabled  "$proxy_d/graphify.txt"        graphify
-    local _pfrag
-    while IFS= read -r _pfrag; do include_fragment "$proxy_d/${_pfrag}.txt"; done < <(active_tool_fragments)
-    include_fragment    "$proxy_d/custom.txt"
-  } > "${script_dir}/allowlist-proxy-domains.txt"
-
-  {
-    printf '# AUTO-GENERATED by build.sh — do not edit directly.\n'
-    printf '# Edit files in allowlist-cidrs.d/ and run: ./build.sh\n\n'
-    include_fragment    "$cidrs_d/base.txt"
-    include_if_enabled  "$cidrs_d/github-copilot.txt"  copilot
-    include_fragment    "$cidrs_d/custom.txt"
-  } > "${script_dir}/allowlist-cidrs.txt"
+  write_allowlist domains allowlist-domains.txt
+  write_allowlist proxy   allowlist-proxy-domains.txt
+  write_allowlist cidrs   allowlist-cidrs.txt
 }
 
 # ── Build-arg generation ─────────────────────────────────────────────────────────
