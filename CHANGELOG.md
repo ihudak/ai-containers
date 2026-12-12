@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The container's identity reaches the AI workflow plugins' status line:
+  `AI_CONTAINER_NAME`, `AI_CONTAINER_VERSION` and `AI_MACHINE_NAME`.** The launcher
+  passes the container's `--name`, the engine version `--version` reports, and this
+  machine's name (`AI_MACHINE_NAME` from `sandbox.local.env` or the shell, else the
+  short hostname). A `container.env` line for any of the three is refused.
 - **Android builds: `android-sdk=ON | OFF`, `android-sdk-packages=` and
   `expo=ON | OFF`.** `android-sdk=ON` (with a JDK key) installs an Android SDK
   at the first start of a group into its Docker volume

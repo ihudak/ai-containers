@@ -106,7 +106,8 @@ env_key_portable() {
 # (SANDBOX_UID=0 is a root shell), the file container.env is read from, a
 # group's bootstrap (from:host copies your $HOME's), the tokens (the committer's
 # identity for the agent), GIT_USER_INITIALS (yours, in every branch the workflow
-# plugins create), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
+# plugins create), AI_MACHINE_NAME (this machine's name, shown in the container's
+# status line), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
 # checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_CONF (a
 # per-invocation override: it is read before these files load).
 env_key_machine_only() {
@@ -115,7 +116,7 @@ env_key_machine_only() {
     SANDBOX_UID|SANDBOX_GID|SANDBOX_USER|SANDBOX_GROUP|SANDBOX_ENV_FILE|SANDBOX_ENV_PASSTHROUGH|\
     AI_CONTAINER_GROUP_INIT|\
     COPILOT_GITHUB_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|GITHUB_TOKEN|REPO_SEED_IMAGE|\
-    GIT_USER_INITIALS|\
+    GIT_USER_INITIALS|AI_MACHINE_NAME|\
     REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_CONF) return 0 ;;
   esac
   return 1

@@ -9719,6 +9719,16 @@ run_container() {
     php_env=(-e "COMPOSER_CACHE_DIR=$dev_home/.cache/composer")
   fi
 
+  # This machine's name and the engine's version, for the identity line of the AI
+  # workflow plugins' status line inside the container.
+  local machine_name="${AI_MACHINE_NAME:-}" engine_version
+  if [[ -z "$machine_name" ]]; then
+    machine_name="$(hostname -s 2>/dev/null || uname -n 2>/dev/null)" || machine_name=""
+    machine_name="${machine_name%%.*}"
+  fi
+  engine_version="$(version_engine "$script_dir" 2>/dev/null)" || engine_version=""
+  [[ -n "$engine_version" ]] || engine_version="unknown"
+
   # Every -e this launch passes, in one array: container_env_filter reads the names
   # from it, so a key added here is refused from container.env with no second edit.
   local launcher_env=(
@@ -9727,6 +9737,10 @@ run_container() {
     -e DISCOVERY_CAPTURE_DIR="/workspace/.agent-discovery"
     -e BLOCKED_CAPTURE_DIR="/workspace/.agent-blocked"
     -e HOST_WORKSPACE_DIR="$launch_dir"
+    # Read by the AI workflow plugins' status line (its identity line).
+    -e AI_CONTAINER_NAME="$container_name"
+    -e AI_CONTAINER_VERSION="$engine_version"
+    -e AI_MACHINE_NAME="$machine_name"
     -e IMAGE_NAME="$image_name"
     -e SANDBOX_UID="${SANDBOX_UID:-$(id -u)}"
     -e SANDBOX_GID="${SANDBOX_GID:-$(id -g)}"
