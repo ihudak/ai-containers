@@ -17,13 +17,7 @@ The server and its sign-in are stored in the group's Claude Code settings, so ev
    ```
 
 2. In Claude Code, run `/mcp`, pick **figma**, then **Authenticate**. Claude Code prints a Figma URL: open it in your browser on the host and click **Allow Access**.
-3. The browser then goes to `http://localhost:<port>/callback?code=…&state=…` and fails to load it. That is expected: the address is Claude Code's listener **inside the container**, and the host's `localhost` is not the container's. Copy the whole URL from the address bar and hand it to the container yourself, from a host terminal (the launcher printed the container's name when it started — `Container name: …`; `docker ps` lists it too):
-
-   ```bash
-   docker exec <container> curl -sS '<the URL you copied>'
-   ```
-
-   Claude Code then shows figma as connected. Do it within a few minutes: the code in the URL is single-use and short-lived.
+3. The browser then goes to `http://localhost:<port>/callback?code=…&state=…` and fails to load it. That is expected: the address is Claude Code's listener **inside the container**, and the host's `localhost` is not the container's. Copy the whole URL from the address bar and paste it into Claude Code, which asks for it when the redirect does not arrive. Claude Code then shows figma as connected. Do it within a few minutes: the code in the URL is single-use and short-lived.
 
 `claude mcp list` shows the server as **connected**; **Needs authentication** means the sign-in did not finish — repeat steps 2 and 3. Figma accepts the clients on [its supported list](https://help.figma.com/hc/en-us/articles/35281350665623-Figma-MCP-collection-How-to-set-up-the-Figma-remote-MCP-server); Claude Code is one.
 
