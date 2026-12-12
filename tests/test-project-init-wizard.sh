@@ -130,6 +130,23 @@ wiz "$H0" "$ANS"
    && [[ "$(command grep -c 'not an image name docker accepts' <<<"$out")" == 3 ]] \
   && pass "a typed image name docker would refuse, or with a registry or namespace, is asked for again" \
   || fail "a typed image name docker would refuse is asked for again (rc=$rc): $(img_of "$PT") — $out"
+# valid_image_name itself, for what the wizard's answers above never type: a
+# :tag (kept apart from the name and checked on its own), an empty or bad tag,
+# and the length limits (255 for the name, 128 for the tag). 1 = accepted.
+a255="$(printf 'a%.0s' {1..255})" t128="$(printf 't%.0s' {1..128})"
+img_cases=(foo 1  foo:1.0 1  foo_bar.v2:latest 1  "foo:$t128" 1  "$a255" 1
+  foo: 0  'foo:bad tag' 0  foo:-x 0  :1.0 0  Foo 0  "foo:${t128}t" 0  "${a255}a" 0)
+img_got="$( (
+  # shellcheck disable=SC1091
+  source "$SCRIPTS/project-init.sh"; set +eu
+  for (( i = 0; i < ${#img_cases[@]}; i += 2 )); do
+    if valid_image_name "${img_cases[i]}"; then printf '1'; else printf '0'; fi
+  done
+) </dev/null 2>/dev/null )"
+img_want=""; for (( i = 1; i < ${#img_cases[@]}; i += 2 )); do img_want+="${img_cases[i]}"; done
+[[ "$img_got" == "$img_want" ]] \
+  && pass "valid_image_name takes name:tag, and refuses an empty or bad tag and an over-long name or tag" \
+  || fail "valid_image_name verdicts (foo foo:1.0 foo_bar.v2:latest tag128 name255 foo: 'foo:bad tag' foo:-x :1.0 Foo tag129 name256): got $img_got, want $img_want"
 
 # ── A re-init keeps what is there ─────────────────────────────────────────────
 printf '# edited by the test\n' >> "$DA/sandbox.conf"; cp "$DA/sandbox.conf" "$TMP/conf.keep"

@@ -180,6 +180,11 @@ run_case rev:9.0
 [[ "$RC" -eq 0 && "$(downloads)" == 1 && "$(rev_now)" == 24.0 ]] && pass "9.0 is older than 24.0: replaced" || fail "9.0 (rev=$(rev_now); out: $OUT)"
 run_case rev:100.0
 [[ "$RC" -eq 0 && "$(downloads)" == 0 && "$(rev_now)" == 100.0 ]] && pass "100.0 is newer than 24.0: kept" || fail "100.0 (rev=$(rev_now); out: $OUT)"
+# The pinned revision in source.properties, but no sdkmanager (a copy cut short):
+# reinstalled, not taken as current on source.properties alone.
+PRE_HOOK='rm -f "$H/cmdline-tools/latest/bin/sdkmanager"' run_case rev:24.0
+[[ "$RC" -eq 0 && "$(downloads)" == 1 && -x "$H/cmdline-tools/latest/bin/sdkmanager" && ! -e "$H/cmdline-tools/latest/old-marker" ]] && no_temp \
+  && pass "tools at the pin with no sdkmanager are replaced" || fail "pin without sdkmanager (rc=$RC; out: $OUT)"
 
 # ── Failures leave the volume as it was (Review Focus 1, 3) ───────────────────
 SCRIPT_UNDER_TEST="$SCRIPT" run_case empty
