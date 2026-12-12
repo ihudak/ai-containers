@@ -801,10 +801,10 @@ fi
 # (below), about 38; four workers ran a sample of group.sh 3.17 times faster
 # with no verdict changed, so about 12 hours, if that scaling holds for the
 # largest targets, which no Mac has measured under load yet (PLAT-14). repo.sh,
-# build.sh, GAP-2's five small targets and its four schema targets became
-# targets after that measurement (2026-12-07, 2026-12-08, 2026-12-10 and
-# 2026-12-11), so they are not in it, and the banner says more than 12 hours
-# rather than understate them.
+# build.sh, GAP-2's five small targets, its four schema targets and
+# tests/integration/lib.sh became targets after that measurement (2026-12-07,
+# 2026-12-08, 2026-12-10, 2026-12-11 and 2026-12-12), so they are not in it,
+# and the banner says more than 12 hours rather than understate them.
 if (( fl_mac )); then
   # THE `(jobs=X, timeout=Y)` SUBSTRING IS AN ASSERTED CONTRACT, not prose.
   # tests/test-verify-exit-code.sh greps for it literally, so that an operator
@@ -818,17 +818,19 @@ if (( fl_mac )); then
   sub "  EXPECT MORE THAN 12 HOURS: on a Mac on 2026-12-05 the targets it ran then"
   sub "  took about 38 hours at one worker, and four workers ran a sample 3.17x faster"
   sub "  (feature-gaps review GAP-32); repo.sh, build.sh, project-init.sh,"
-  sub "  sync-to-projects.sh and two smaller targets since add what no Mac has"
-  sub "  timed yet (383, 65, 132, 70 and 9 worker-minutes on Linux). It is not hung."
+  sub "  sync-to-projects.sh, tests/integration/lib.sh and six smaller targets"
+  sub "  since add what no Mac has timed yet (383, 65, 132, 70, 39 and 15"
+  sub "  worker-minutes on Linux). It is not hung."
   sub "  FALSIFY_JOBS overrides; raise FALSIFY_TIMEOUT with it, because the clock is"
   sub "  what load eats first."
 else
   sub "running the corpus (jobs=$fl_jobs, timeout=$fl_timeout) — hours, not minutes:"
   sub "  CI's four-worker jobs spent about 380 minutes on it (2026-11-27),"
   sub "  sandbox-common.sh adds about 200 more (2026-11-30), repo.sh about 100"
-  sub "  (2026-12-07), build.sh about 15 (2026-12-08), and project-init.sh and"
+  sub "  (2026-12-07), build.sh about 15 (2026-12-08), project-init.sh and"
   sub "  sync-to-projects.sh about 30 and 20, estimated from their times here"
-  sub "  (2026-12-10)."
+  sub "  (2026-12-10), GAP-2's four schema targets about 2 (2026-12-11) and"
+  sub "  tests/integration/lib.sh about 10 (2026-12-12)."
 fi
 # THE TARGETS CI RUNS WITH ORACLE SELECTION, and how they run here. CI's
 # project-K shards run FALSIFY_PROJECT_TARGET (project.sh), its common-K

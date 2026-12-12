@@ -261,6 +261,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `commondir`, or one holding only a newline, now names the git directory
   itself, as git 2.56 reads it, where the image recorded no commit. git 2.34
   and 2.43, Ubuntu's own, refuse such a checkout. Git never writes one empty.
+- **`tests/integration/lib.sh` is a falsify target** (feature-gaps review
+  GAP-2), for the 25 functions `tests/test-integration-lib.sh` runs. That test
+  now reads the statuses of `launcher_run`, `launcher_script`,
+  `launcher_conf`, `sandbox_up`, `dns_up` and `it_cleanup`, and
+  `launcher_engine_in`'s on failure, through fakes, and checks when
+  `it_cleanup` diagnoses, `dns_up`'s Corefile, a report of hard blocks with
+  none self-healed, the DNS map and allowlist `dump_blocked_forensics` keeps,
+  and its capped image grep; all 130 mutants are killed. It runs in the
+  `rest` shards.
 
 ### Fixed
 

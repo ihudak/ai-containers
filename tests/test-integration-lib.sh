@@ -595,6 +595,96 @@ esac
   && t_fail "an already-exported empty IT_DOCKER_HOST must not trigger a docker subprocess (stderr: $(cat "$TMP/dh-poison2.err"))" \
   || t_pass "an already-exported empty IT_DOCKER_HOST skips the docker subprocess entirely"
 
+# ── The launcher verbs' own statuses ──────────────────────────────────────────
+# Cases read two different things from launcher_run and launcher_script: the
+# verb's own status says whether the launch was even attempted (launcher_prepare
+# refused it, or launcher_conf could not derive a sandbox.conf), and
+# IT_LAUNCH_RC / IT_SCRIPT_RC say how the launched script itself ended. Case 420
+# asserts a REFUSED launch through the second, so the verb must return 0 whatever
+# the script did, and non-zero only when nothing was launched. Each run below
+# starts IT_LAUNCH_RC / IT_SCRIPT_RC at a sentinel, so "not launched" and
+# "launched, exited 0" cannot be confused.
+#
+# Driven through a fake repo's lib.sh, never $LIB: lib.sh takes IT_REPO_DIR from
+# its own path, and under the falsify tier $LIB is the worker tree, whose real
+# sandbox.sh a broken refusal would otherwise run. Its sandbox.sh and group.sh
+# exit with statuses of their own, which nothing else would produce.
+LS_FAKE_REPO="$TMP/ls-fakerepo"
+mkdir -p "$LS_FAKE_REPO/tests"
+ln -sf "$IT_LIB_DIR" "$LS_FAKE_REPO/tests/integration"
+: > "$LS_FAKE_REPO/build.sh"
+: > "$LS_FAKE_REPO/sandbox.conf"
+printf '#!/usr/bin/env bash\nexit 3\n' > "$LS_FAKE_REPO/sandbox.sh"
+printf '#!/usr/bin/env bash\nexit 4\n' > "$LS_FAKE_REPO/group.sh"
+chmod +x "$LS_FAKE_REPO/sandbox.sh" "$LS_FAKE_REPO/group.sh"
+# The same layout with no sandbox.conf, which minimal-conf.sh refuses.
+LS_NOCONF_REPO="$TMP/ls-noconf"
+mkdir -p "$LS_NOCONF_REPO/tests"
+ln -sf "$IT_LIB_DIR" "$LS_NOCONF_REPO/tests/integration"
+: > "$LS_NOCONF_REPO/build.sh"
+
+# $1=fake repo $2=what to run → prints the statuses as `key=value` words.
+# lib.sh's own fail() prints a FAIL: line for a refusal, so each verb's output,
+# and the subshell's stderr, go to /dev/null, and only that summary reaches the
+# caller's command substitution.
+ls_run() {
+  env -u DOCKER_HOST IT_DOCKER_HOST="" \
+    IT_RUN_ID="unit-ls-$RANDOM" IT_IMAGE=unit-img IT_NET=unit-net \
+    IT_SCRATCH="$TMP/scratch-ls-$RANDOM" IT_LABEL="ai-containers.it-run=unit-ls" \
+    IT_REAL_DOCKER="$TRUE_STUB" LS_LIB="$1/tests/integration/lib.sh" LS_CASE="$2" \
+    bash -c '
+      . "$LS_LIB" >/dev/null 2>&1 || { echo "sourcing failed"; exit 0; }
+      IT_LAUNCH_RC=sentinel IT_SCRIPT_RC=sentinel
+      case "$LS_CASE" in
+        prepare-twice)
+          launcher_prepare >/dev/null 2>&1; r1=$?
+          launcher_prepare >/dev/null 2>&1; echo "first=$r1 second=$?" ;;
+        conf-fails)
+          # A home of its own: lib.sh starts IT_LAUNCH_HOME empty, and
+          # launcher_conf alone would write /sandbox.conf (as root, it did).
+          IT_LAUNCH_HOME="$IT_SCRATCH/conf-home"; mkdir -p "$IT_LAUNCH_HOME"
+          launcher_conf >/dev/null 2>&1; r=$?
+          [[ -f "$IT_LAUNCH_HOME/sandbox.conf" ]] && m=y || m=n
+          echo "conf=$r made=$m" ;;
+        prepare-conf-fails)
+          launcher_prepare >/dev/null 2>&1; echo "prepare=$?" ;;
+        run) launcher_run open >/dev/null 2>&1; echo "rc=$? launch=$IT_LAUNCH_RC" ;;
+        script) launcher_script group.sh >/dev/null 2>&1; echo "rc=$? script=$IT_SCRIPT_RC" ;;
+        run-nodir)
+          launcher_prepare >/dev/null 2>&1; rmdir "$IT_LAUNCH_DIR"
+          launcher_run open >/dev/null 2>&1; echo "rc=$? launch=$IT_LAUNCH_RC" ;;
+        script-nodir)
+          launcher_prepare >/dev/null 2>&1; rmdir "$IT_LAUNCH_DIR"
+          launcher_script group.sh >/dev/null 2>&1; echo "rc=$? script=$IT_SCRIPT_RC" ;;
+        run-refused)
+          IT_REAL_DOCKER=""; launcher_run open >/dev/null 2>&1; echo "rc=$? launch=$IT_LAUNCH_RC" ;;
+        script-refused)
+          IT_REAL_DOCKER=""; launcher_script group.sh >/dev/null 2>&1; echo "rc=$? script=$IT_SCRIPT_RC" ;;
+      esac' 2>/dev/null
+}
+
+t_check "launcher_prepare called again, its shim dir made, returns 0" \
+  "first=0 second=0" "$(ls_run "$LS_FAKE_REPO" prepare-twice)"
+# made=y: the file it writes to was opened, so the 1 is minimal-conf.sh's refusal.
+t_check "launcher_conf returns 1 when minimal-conf.sh refuses (no sandbox.conf)" \
+  "conf=1 made=y" "$(ls_run "$LS_NOCONF_REPO" conf-fails)"
+t_check "launcher_conf returns 0 for a repo with a sandbox.conf" \
+  "conf=0 made=y" "$(ls_run "$LS_FAKE_REPO" conf-fails)"
+t_check "launcher_prepare returns 1 when launcher_conf cannot derive a sandbox.conf" \
+  "prepare=1" "$(ls_run "$LS_NOCONF_REPO" prepare-conf-fails)"
+t_check "launcher_run returns 0 for a launch that ran, its exit status in IT_LAUNCH_RC" \
+  "rc=0 launch=3" "$(ls_run "$LS_FAKE_REPO" run)"
+t_check "launcher_script returns 0 for a script that ran, its exit status in IT_SCRIPT_RC" \
+  "rc=0 script=4" "$(ls_run "$LS_FAKE_REPO" script)"
+t_check "launcher_run with its launch directory gone: returns 0, IT_LAUNCH_RC 1 (the cd failed)" \
+  "rc=0 launch=1" "$(ls_run "$LS_FAKE_REPO" run-nodir)"
+t_check "launcher_script with its launch directory gone: returns 0, IT_SCRIPT_RC 1 (the cd failed)" \
+  "rc=0 script=1" "$(ls_run "$LS_FAKE_REPO" script-nodir)"
+t_check "launcher_run returns 1 and launches nothing when launcher_prepare refuses" \
+  "rc=1 launch=sentinel" "$(ls_run "$LS_FAKE_REPO" run-refused)"
+t_check "launcher_script returns 1 and runs nothing when launcher_prepare refuses" \
+  "rc=1 script=sentinel" "$(ls_run "$LS_FAKE_REPO" script-refused)"
+
 # ── A developer's exported launcher config does not reach a case ──────────────
 # Every variable docs/configuration.md documents as launcher configuration is
 # meant to be settable in a host profile, so the person running the corpus is
@@ -852,19 +942,28 @@ case "$out" in
     t_pass "a PRESENT-with-entries report does not hedge as clean-run or UNKNOWN" ;;
 esac
 
+# State 4: hard-blocked entries and nothing self-healed. The clean-run and
+# UNKNOWN lines belong to a report with neither, so hard blocks alone must not
+# reach them: the fixture above has a self-healed line too, which hid that.
+grep -v '(auto-allowed)' "$fx/blocked.log" > "$fx/hard-only.log"
+out="$(forensics_report "$fx/hard-only.log" "$fx/blocked-domains.txt" \
+        "$fx/dns-map.txt" "$fx/allowlist.txt" 2>&1)"
+case "$out" in
+  *'firewall dropped nothing'*|*'UNKNOWN'*)
+    t_fail "a report of hard blocks with none self-healed must not also claim a clean run or UNKNOWN (got: $out)" ;;
+  *'HARD-BLOCKED'*)
+    t_pass "a report of hard blocks with none self-healed claims neither a clean run nor UNKNOWN" ;;
+  *)
+    t_fail "a report of hard blocks with none self-healed lists them as HARD-BLOCKED (got: $out)" ;;
+esac
+
 declare -f dump_blocked_forensics >/dev/null 2>&1 \
   && t_pass "dump_blocked_forensics is defined" || t_fail "dump_blocked_forensics is defined"
 # dump_blocked_forensics itself needs a live container (a `docker inspect`
 # liveness probe, `docker exec` reads of a root-only tmpfs and an image file,
-# and the image-grep's own `docker exec … grep` against the live filesystem)
-# and is not unit-testable here — see lib.sh's comment on it. Its own body is
-# deliberately thin (docker-exec plumbing feeding forensics_report, plus one
-# bounded, N-capped docker-exec grep loop), so proving forensics_report's
-# three file-presence states above — MISSING / present-but-empty /
-# present-with-entries — proves the contract dump_blocked_forensics must not
-# violate (no fabricated files on a failed read, no masking a dead container
-# as "the capture never ran"), even though the wrapper's own plumbing can only
-# be verified by inspection.
+# and the image-grep's own `docker exec … grep` against the live filesystem).
+# Further down it is driven through a fake `docker` on PATH serving exactly
+# those call shapes: its reads, its merge and its capped image-grep loop.
 
 # ── _it_is_bare_ip: BOTH address families, or the report loses a real name ─────
 # The image-grep loop in dump_blocked_forensics skips bare IP literals — no
@@ -924,6 +1023,12 @@ cat > "$MB_BIN/docker" <<'FAKE'
 #   exec <cid> cat <abs-path>               → the four evidence reads
 # A read is served iff $MB_CONTAINER holds a file of that basename; otherwise it
 # fails exactly as `docker exec cat` does for a path the container lacks.
+#   exec <cid> timeout 90 grep -rlsF <name> <dirs…>   → the image grep: prints
+#                                            $MB_CONTAINER/owners/<name> if
+#                                            there is one, else nothing, exit 1
+# Every call is appended to $MB_LOG: the image grep runs inside a command
+# substitution, so a log file is the only way to count what was asked.
+[[ -n "${MB_LOG:-}" ]] && printf '%s\n' "$*" >> "$MB_LOG"
 case "$1" in
   inspect) printf 'true\n'; exit 0 ;;
   exec)
@@ -932,6 +1037,10 @@ case "$1" in
       f="${2##*/}"
       [[ -f "$MB_CONTAINER/$f" ]] || exit 1
       cat "$MB_CONTAINER/$f"; exit 0
+    fi
+    if [[ "$1 $2 $3 $4" == "timeout 90 grep -rlsF" ]]; then
+      [[ -f "$MB_CONTAINER/owners/$5" ]] || exit 1
+      cat "$MB_CONTAINER/owners/$5"; exit 0
     fi
     printf 'mb fake docker: unexpected exec: %s\n' "$*" >&2; exit 99 ;;
 esac
@@ -947,7 +1056,8 @@ chmod +x "$MB_BIN/docker"
 mb_run() {
   local scratch="$TMP/mb-scratch-$RANDOM"
   mkdir -p "$scratch"
-  MB_CONTAINER="$1" IT_DOCKER_HOST="" PATH="$MB_BIN:$PATH" IT_SCRATCH="$scratch" \
+  : > "$TMP/mb-calls.log"
+  MB_CONTAINER="$1" MB_LOG="$TMP/mb-calls.log" IT_DOCKER_HOST="" PATH="$MB_BIN:$PATH" IT_SCRATCH="$scratch" \
     bash -c ". '$LIB'; dump_blocked_forensics fake-cid" >"$TMP/mb-report.txt" 2>&1
   printf '%s' "$(ls -d "$scratch"/case-* 2>/dev/null | head -1)"
 }
@@ -982,6 +1092,61 @@ fi
 grep -q '203.0.113.77' "$TMP/mb-report.txt" \
   && t_pass "the merged bare IP reaches the forensics report as a hard-blocked entry" \
   || t_fail "the merged bare IP reaches the forensics report (got: $(cat "$TMP/mb-report.txt"))"
+
+# ── what dump_blocked_forensics reads, and its capped image grep ──────────────
+# A read that succeeds reaches the report, and one that fails leaves its file
+# absent, which forensics_report reads as "unknown". The image grep, the one
+# step that names the file in the image that asked for a host, runs once for
+# each hard-blocked NAME, never for a bare address, ten names at most, and says
+# how many it skipped.
+mb_d="$(mb_run "$MB_EMPTY")"
+[[ ! -e "$mb_d/dns-map.txt" && ! -e "$mb_d/allowlist.txt" ]] \
+  && t_pass "a DNS map and an allowlist the container cannot give leave no file behind" \
+  || t_fail "a failed read left a file behind: $(ls "$mb_d" 2>/dev/null | tr '\n' ' ')"
+
+MB_GREP="$TMP/mb-container-grep"; mkdir -p "$MB_GREP/owners"
+printf '203.0.113.9 a01.example\n' > "$MB_GREP/dns-map.txt"
+printf '# the baked allowlist\na02.example\n' > "$MB_GREP/allowlist-domains.txt"
+printf '# blocked destinations\n' > "$MB_GREP/blocked.log"
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do printf 'a%s.example\n' "$i"; done \
+  > "$MB_GREP/blocked-domains.txt"
+printf '192.0.2.7\n2001:db8::1\n' > "$MB_GREP/blocked-ips.txt"
+printf '/usr/local/lib/a01-client/config.json\n' > "$MB_GREP/owners/a01.example"
+mb_d="$(mb_run "$MB_GREP")"
+
+grep -qx '203.0.113.9 a01.example' "$mb_d/dns-map.txt" 2>/dev/null \
+  && t_pass "a DNS map the container gives is kept for the report" \
+  || t_fail "a DNS map the container gives is kept for the report (scratch: $(ls "$mb_d" 2>/dev/null | tr '\n' ' '))"
+t_check "the allowlist the container gives is kept, its comments stripped" \
+  "a02.example" "$(cat "$mb_d/allowlist.txt" 2>/dev/null)"
+mb_grepped="$(sed -n 's/^exec fake-cid timeout 90 grep -rlsF \([^ ]*\) .*/\1/p' "$TMP/mb-calls.log" | tr '\n' ' ')"
+t_check "the image grep runs for the first ten hard-blocked names, and for no bare address" \
+  "a01.example a02.example a03.example a04.example a05.example a06.example a07.example a08.example a09.example a10.example " \
+  "$mb_grepped"
+grep -qxF '     … 2 more hard-blocked name(s) skipped (image-grep capped at 10)' "$TMP/mb-report.txt" \
+  && t_pass "the two names past the cap are counted as skipped" \
+  || t_fail "the two names past the cap are counted as skipped (got: $(cat "$TMP/mb-report.txt"))"
+if grep -qxF '     files in the image containing a01.example:' "$TMP/mb-report.txt" \
+   && grep -qxF '       /usr/local/lib/a01-client/config.json' "$TMP/mb-report.txt"; then
+  t_pass "a name a file in the image holds is reported with that file"
+else
+  t_fail "a name a file in the image holds is reported with that file (got: $(cat "$TMP/mb-report.txt"))"
+fi
+grep -qxF '     no file under /usr/local /opt /etc /home /usr/share mentions a02.example' "$TMP/mb-report.txt" \
+  && t_pass "a name no file in the image holds is reported as such" \
+  || t_fail "a name no file in the image holds is reported as such (got: $(cat "$TMP/mb-report.txt"))"
+
+# Exactly at the cap: ten names, ten greps, nothing skipped and nothing said
+# about skipping.
+MB_TEN="$TMP/mb-container-ten"; mkdir -p "$MB_TEN"
+printf '# blocked destinations\n' > "$MB_TEN/blocked.log"
+head -10 "$MB_GREP/blocked-domains.txt" > "$MB_TEN/blocked-domains.txt"
+mb_d="$(mb_run "$MB_TEN")"
+t_check "ten hard-blocked names are all grepped for" \
+  "10" "$(grep -c '^exec fake-cid timeout 90 grep -rlsF ' "$TMP/mb-calls.log")"
+grep -q 'more hard-blocked name(s) skipped' "$TMP/mb-report.txt" \
+  && t_fail "ten names, none skipped, must not report a skip (got: $(cat "$TMP/mb-report.txt"))" \
+  || t_pass "ten names, none skipped, report no skip"
 
 # ── Ruby-case helpers ───────────────────────────────────────────────────────────
 # ruby_wait_ready and assert_runs both take a live container id and are not
@@ -1375,7 +1540,7 @@ chmod +x "$SU_BIN/docker"
 su_call() {  # $1=IT_SELINUX_OPT $2=lib.sh verb and args → its docker runs in $SU_LOG
   : > "$SU_LOG"
   SU_LOG="$SU_LOG" IT_SELINUX_OPT="$1" PATH="$SU_BIN:$PATH" \
-    bash -c ". '$LIB'; $2" >/dev/null 2>&1
+    bash -c ". '$LIB'; IT_SETTLE=1; $2" >/dev/null 2>&1
 }
 SU_ADIR="$TMP/su-allow"; mkdir -p "$SU_ADIR"
 su_call --security-opt=label=disable "sandbox_up restricted '$SU_ADIR'"
@@ -1391,6 +1556,137 @@ su_resolver="$(grep -- '/Corefile:ro' "$SU_LOG")"
 grep -q -- '--security-opt=label=disable .* unit-dns -conf' <<<"$su_resolver" \
   && t_pass "dns_up passes IT_SELINUX_OPT to the resolver that reads its Corefile" \
   || t_fail "dns_up passes IT_SELINUX_OPT to the resolver that reads its Corefile (got: $(tr '\n' ';' < "$SU_LOG"))"
+
+# ── sandbox_up's, dns_up's, it_cleanup's and launcher_engine_in's own statuses ──
+# The blocks above prove what these hand docker; here, through a fake docker
+# whose answers each call chooses (SD_*), that each returns 0 only when what it
+# brought up is there, and 1 when it is not. A case takes sandbox_up's 0 as a
+# sandbox whose PID 1 is the agent shell, dns_up's as a resolver that answers
+# (cases 080/085 fire the whole self-healing chain through it), and IT_CID as
+# the container it_cleanup diagnoses when the case failed. IT_SETTLE is set to
+# 1 after lib.sh is sourced, under its floor of 60, so a wait that must fail
+# fails in a second or two.
+SD_DIR="$TMP/sd"; SD_BIN="$SD_DIR/bin"; SD_RMBIN="$SD_DIR/rmbin"
+mkdir -p "$SD_BIN" "$SD_RMBIN"
+cat > "$SD_BIN/docker" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SD_DIR/calls.log"
+case "$1" in
+  run)
+    # _it_dns_answers' throwaway nslookup: answered unless SD_ANSWERS=0.
+    if [[ " $* " == *" --rm "* ]]; then [[ "${SD_ANSWERS:-1}" == 1 ]]; exit; fi
+    # dns_up's Corefile, kept for the test to read: it_cleanup removes the original.
+    for a in "$@"; do
+      [[ "$a" == *:/Corefile:ro ]] && cp "${a%:/Corefile:ro}" "$SD_DIR/Corefile"
+    done
+    [[ "${SD_RUN_FAILS:-0}" == 1 ]] && { echo 'docker: refused'; exit 1; }
+    echo sd-cid ;;
+  inspect) printf '%s\n' "${SD_IP-10.0.0.9}" ;;
+  exec)    printf '%s\n' "${SD_UID:-1000}" ;;
+  logs)    echo 'sd log line' ;;
+  rm)      [[ "${SD_RM_FAILS:-0}" == 1 ]] && exit 1 ;;
+esac
+exit 0
+FAKE
+printf '#!/usr/bin/env bash\nexit 1\n' > "$SD_RMBIN/rm"
+chmod +x "$SD_BIN/docker" "$SD_RMBIN/rm"
+# $1=code to run once lib.sh is sourced → only its last line of output, which
+# the code makes its summary: lib.sh's fail() prints a FAIL: line, which must
+# not reach this test's stdout. SD_PRE puts a directory ahead of the fake on PATH.
+sd_call() {
+  : > "$SD_DIR/calls.log"; rm -f "$SD_DIR/Corefile"
+  env -u DOCKER_HOST IT_DOCKER_HOST="" SD_DIR="$SD_DIR" \
+    PATH="${SD_PRE:+$SD_PRE:}$SD_BIN:$PATH" \
+    bash -c ". '$LIB' >/dev/null 2>&1; IT_SETTLE=1; $1" 2>/dev/null | tail -n 1
+}
+sd_count() { grep -c -- "$1" "$SD_DIR/calls.log"; }   # $1=pattern → docker calls matching it
+
+SD_ADIR="$SD_DIR/allow"; mkdir -p "$SD_ADIR"
+SD_SU="sandbox_up restricted '$SD_ADIR'; echo \"rc=\$? cid=\${IT_CID:-none}\""
+t_check "sandbox_up returns 0, with IT_CID set, once PID 1 is the agent's uid" \
+  "rc=0 cid=sd-cid" "$(sd_call "$SD_SU")"
+t_check "sandbox_up returns 1, IT_CID unset, when PID 1 never becomes the agent's" \
+  "rc=1 cid=none" "$(SD_UID=0 sd_call "$SD_SU")"
+t_check "sandbox_up returns 1, IT_CID unset, when docker run fails" \
+  "rc=1 cid=none" "$(SD_RUN_FAILS=1 sd_call "$SD_SU")"
+t_check "sandbox_up returns 1 for an unknown mode, and runs no container" \
+  "rc=1 cid=none runs=0" \
+  "$(sd_call "sandbox_up bogus '$SD_ADIR'; echo \"rc=\$? cid=\${IT_CID:-none}\"") runs=$(sd_count '^run ')"
+
+SD_DNS="dns_up one.example 10.0.0.7 two.example 10.0.0.8; echo \"rc=\$? ip=\${IT_DNS_IP:-none}\""
+t_check "dns_up returns 0, with the resolver's address in IT_DNS_IP, once it answers" \
+  "rc=0 ip=10.0.0.9" "$(sd_call "$SD_DNS")"
+t_check "dns_up's Corefile maps every name it was given to its address" \
+  $'.:53 {\n    hosts {\n        10.0.0.7 one.example\n        10.0.0.8 two.example\n        fallthrough\n    }\n    errors\n}' \
+  "$(cat "$SD_DIR/Corefile" 2>/dev/null)"
+t_check "dns_up asks the resolver for the first name it was given" \
+  "1" "$(sd_count '--entrypoint nslookup unit-img -timeout=2 -retry=1 one.example 10.0.0.9$')"
+t_check "dns_up returns 1, and inspects nothing, when docker run fails" \
+  "rc=1 ip=none inspects=0" "$(SD_RUN_FAILS=1 sd_call "$SD_DNS") inspects=$(sd_count '^inspect ')"
+t_check "dns_up returns 1, and asks nothing, when the resolver has no address" \
+  "rc=1 ip=none asks=0" "$(SD_IP='' sd_call "$SD_DNS") asks=$(sd_count 'nslookup')"
+t_check "dns_up returns 1, and shows the resolver's log, when it never answers" \
+  "rc=1 ip=10.0.0.9 logs=1" "$(SD_ANSWERS=0 sd_call "$SD_DNS") logs=$(sd_count '^logs it-dns-')"
+
+# it_cleanup: the dump comes before teardown, and only for a case that failed.
+# it_diagnose is replaced by a stand-in that records the container it was
+# handed: what it does is exec into that container, which no fake can judge.
+SD_DIAG="it_diagnose() { printf 'diag %s\\n' \"\$1\" >> \"\$SD_DIR/calls.log\"; }"
+SD_CU="$SD_DIAG; _it_resources=''; IT_CID=sd-cid; it_cleanup >/dev/null 2>&1; it_fails=0; IT_CID=''"
+t_check "it_cleanup diagnoses IT_CID when the case failed" \
+  "1" "$(sd_call "it_fails=1; $SD_CU" >/dev/null; sd_count '^diag sd-cid$')"
+t_check "it_cleanup diagnoses nothing when the case passed" \
+  "0" "$(sd_call "it_fails=0; $SD_CU" >/dev/null; sd_count '^diag ')"
+t_check "it_cleanup diagnoses nothing when no sandbox was brought up" \
+  "0" "$(sd_call "$SD_DIAG; it_fails=1; _it_resources=''; IT_CID=''; it_cleanup >/dev/null 2>&1; it_fails=0" >/dev/null; sd_count '^diag ')"
+# it_cleanup returns 0 whatever a removal does, as its `|| true`s say. Nothing
+# reads that status today: no case calls it but its EXIT trap, and none runs
+# under `set -e`, where a failing EXIT trap would set the exit status. So this
+# pins the function's own contract for a caller that does.
+t_check "it_cleanup returns 0 when a container cannot be removed" \
+  "rc=0 rms=1" "$(SD_RM_FAILS=1 sd_call "_it_resources=''; it_track container:gone; it_cleanup; echo \"rc=\$?\"; _it_resources=''") rms=$(sd_count '^rm -f gone$')"
+t_check "it_cleanup returns 0 when a directory cannot be removed" \
+  "rc=0" "$(SD_PRE="$SD_RMBIN" sd_call "_it_resources=''; it_track 'dir:$SD_DIR/keep'; it_cleanup; echo \"rc=\$?\"; _it_resources=''")"
+
+# launcher_engine_in: a working copy, or 1 with IT_ENGINE_DIR unset. Engines
+# of its own, so a failure is the one this call sets up.
+se_engine() {  # $1=dir $2=shared files listed $3=shared files present $4=tools.d? $5=services.d?
+  mkdir -p "$1"; local f
+  printf 'AI_CONTAINERS_SHARED_FILES=(%s)\n' "$2" > "$1/shared-files.sh"
+  for f in $3; do : > "$1/$f"; done
+  [[ "$4" == y ]] && { mkdir -p "$1/tools.d"; : > "$1/tools.d/t.conf"; }
+  [[ "$5" == y ]] && { mkdir -p "$1/services.d"; : > "$1/services.d/s.sh"; }
+  return 0
+}
+se_engine "$SD_DIR/eng-ok" "a.sh b.sh" "a.sh b.sh" y y
+se_engine "$SD_DIR/eng-nosvc" "a.sh b.sh" "a.sh b.sh" y n
+se_engine "$SD_DIR/eng-miss" "a.sh b.sh" "a.sh" y y
+se_engine "$SD_DIR/eng-notools" "a.sh b.sh" "a.sh b.sh" n y
+mkdir -p "$SD_DIR/eng-nolist"
+se_call() {  # $1=engine $2=project dir → "rc=N dir=<IT_ENGINE_DIR or none>"
+  sd_call "IT_REPO_DIR='$1'; launcher_engine_in '$2'; echo \"rc=\$? dir=\${IT_ENGINE_DIR:-none}\""
+}
+t_check "launcher_engine_in returns 0 for a whole engine" \
+  "rc=0 dir=$SD_DIR/p-ok/.ai-containers" "$(se_call "$SD_DIR/eng-ok" "$SD_DIR/p-ok")"
+[[ -f "$SD_DIR/p-ok/.ai-containers/b.sh" && -f "$SD_DIR/p-ok/.ai-containers/tools.d/t.conf" \
+   && -f "$SD_DIR/p-ok/.ai-containers/services.d/s.sh" ]] \
+  && t_pass "launcher_engine_in copies the listed files, tools.d and services.d" \
+  || t_fail "launcher_engine_in copies the listed files, tools.d and services.d"
+t_check "launcher_engine_in returns 0 for an engine with no services.d, and makes none" \
+  "rc=0 dir=$SD_DIR/p-nosvc/.ai-containers svc=n" \
+  "$(se_call "$SD_DIR/eng-nosvc" "$SD_DIR/p-nosvc") svc=$([[ -e "$SD_DIR/p-nosvc/.ai-containers/services.d" ]] && echo y || echo n)"
+t_check "launcher_engine_in returns 1 when the engine has no shared-files.sh" \
+  "rc=1 dir=none" "$(se_call "$SD_DIR/eng-nolist" "$SD_DIR/p-nolist")"
+: > "$SD_DIR/p-file"
+t_check "launcher_engine_in returns 1 when the project's .ai-containers cannot be made" \
+  "rc=1 dir=none" "$(se_call "$SD_DIR/eng-ok" "$SD_DIR/p-file")"
+t_check "launcher_engine_in returns 1 when a listed file cannot be copied" \
+  "rc=1 dir=none" "$(se_call "$SD_DIR/eng-miss" "$SD_DIR/p-miss")"
+t_check "launcher_engine_in returns 1 when tools.d cannot be copied" \
+  "rc=1 dir=none" "$(se_call "$SD_DIR/eng-notools" "$SD_DIR/p-notools")"
+mkdir -p "$SD_DIR/p-svcfile/.ai-containers"; : > "$SD_DIR/p-svcfile/.ai-containers/services.d"
+t_check "launcher_engine_in returns 1 when services.d cannot be copied" \
+  "rc=1 dir=none" "$(se_call "$SD_DIR/eng-ok" "$SD_DIR/p-svcfile")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
