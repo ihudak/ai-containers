@@ -287,6 +287,15 @@ if (( has_verifyhost )); then
 else
   printf 'SKIP: the workflow names no FALSIFY_VERIFYHOST_TARGET, so there is no verifyhost shard to damage\n'
 fi
+# tests/integration/run.sh's shard (GAP-2), the same way: one job, itrun.
+has_itrun=0
+grep -q '^FALSIFY_ITRUN_TARGET=.' <(split_env "$WF") && has_itrun=1
+if (( has_itrun )); then
+  caught itrundrop 's/ itrun,//' "a matrix without tests/integration/run.sh's shard is caught"
+  caught itrunforgot 's/ --exclude-target "$FALSIFY_ITRUN_TARGET"//' "a rest shard that does not leave out tests/integration/run.sh is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_ITRUN_TARGET, so there is no itrun shard to damage\n'
+fi
 
 # ── Phase 6 runs each target with the flags CI runs it with ──────────────────
 # verify-on-host.sh's Phase 6 runs the corpus on a developer host, and runs each
