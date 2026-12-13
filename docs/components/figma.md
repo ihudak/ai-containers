@@ -41,3 +41,7 @@ With the key on and the server signed in, restricted mode no longer stops data l
 
 - **Figma's desktop-app server** (`http://127.0.0.1:3845/mcp`, Dev Mode). It listens on the host's own loopback, which a container cannot reach, and restricted mode does not let a container reach the host at all. Use the remote server.
 - **Community servers that take a personal access token**, such as Framelink (`figma-developer-mcp`). They call Figma's REST API (`api.figma.com`, which this key allows), whose image links point at Amazon S3 (`figma-alpha-api.s3.us-west-2.amazonaws.com`), not at a Figma host. To download images, add that host to `allowlist-domains.d/custom.txt`, knowing that the firewall admits the addresses it resolves to, which S3 shares with every other bucket in that region. Pass the token without committing it: export `FIGMA_API_KEY` in your host shell, set `SANDBOX_ENV_PASSTHROUGH=FIGMA_API_KEY` in `sandbox.local.env`, and list the bare name `FIGMA_API_KEY` in `container.env` (see [configuration](../configuration.md)).
+
+---
+
+[← Components](README.md) · [Documentation index](../README.md)
