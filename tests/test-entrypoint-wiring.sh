@@ -410,4 +410,55 @@ first="$(grep -nE '^(verify_launcher_mounts|refuse_root_identity|case "\$mode" i
   && pass "refuse_root_identity runs before any mode does anything" \
   || fail "refuse_root_identity wiring (order: $first)"
 
+# ── the restricted firewall's rules, in order, by EXECUTION ────────────────────
+# apply_restricted_firewall is run with recording iptables/ip6tables, its
+# refresh script replaced and the refresh loop's sleep failing, so it returns.
+# Each family accepts its _recent set after its live set and before NFLOG
+# (issue #464), and the IPv6 chain drops a source that is not this container's
+# first: a process with no privilege can send IPv6 from any address.
+fw_log="$TMP/fw.log"; : > "$fw_log"
+printf '#!/usr/bin/env bash\nprintf "refresh %%s\\n" "$*" >> %q\n' "$fw_log" > "$TMP/fw-refresh"; chmod +x "$TMP/fw-refresh"
+awk '/^apply_restricted_firewall\(\) \{/,/^\}/' "$REPO_DIR/entrypoint.sh" \
+  | sed "s|/usr/local/bin/refresh-ipset-allowlist.sh|$TMP/fw-refresh|g" > "$TMP/fw-fn.sh"
+if [[ "$(grep -c "$TMP/fw-refresh" "$TMP/fw-fn.sh")" == 2 ]]; then
+  pass "apply_restricted_firewall could be extracted with its refresh script replaced in both places"
+else
+  fail "apply_restricted_firewall could be extracted with its refresh script replaced in both places"
+fi
+FW_LOG="$fw_log" bash -c '
+  set -euo pipefail
+  iptables()  { printf "4 %s\n" "$*" >> "$FW_LOG"; }
+  ip6tables() { printf "6 %s\n" "$*" >> "$FW_LOG"; }
+  sleep() { return 1; }
+  domains_file=/d cidrs_file=/c ipv4_set_name=allowed_ipv4 ipv6_set_name=allowed_ipv6
+  . "$1"
+  apply_restricted_firewall
+  wait
+' _ "$TMP/fw-fn.sh" 2>/dev/null
+expect_fw="refresh /d /c allowed_ipv4 allowed_ipv6
+4 -F OUTPUT
+4 -P OUTPUT DROP
+4 -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+4 -A OUTPUT -o lo -j ACCEPT
+4 -A OUTPUT -p udp --dport 53 -j ACCEPT
+4 -A OUTPUT -p tcp --dport 53 -j ACCEPT
+4 -A OUTPUT -m set --match-set allowed_ipv4 dst -j ACCEPT
+4 -A OUTPUT -m set --match-set allowed_ipv4_recent dst -j ACCEPT
+4 -A OUTPUT -j NFLOG --nflog-prefix BLOCKED --nflog-group 100
+6 -F OUTPUT
+6 -P OUTPUT DROP
+6 -A OUTPUT ! -p ipv6-icmp -m addrtype ! --src-type LOCAL -j DROP
+6 -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+6 -A OUTPUT -o lo -j ACCEPT
+6 -A OUTPUT -p udp --dport 53 -j ACCEPT
+6 -A OUTPUT -p tcp --dport 53 -j ACCEPT
+6 -A OUTPUT -m set --match-set allowed_ipv6 dst -j ACCEPT
+6 -A OUTPUT -m set --match-set allowed_ipv6_recent dst -j ACCEPT
+6 -A OUTPUT -j NFLOG --nflog-prefix BLOCKED --nflog-group 100"
+if [[ "$(cat "$fw_log")" == "$expect_fw" ]]; then
+  pass "the restricted firewall: each family's _recent set after its live set, before NFLOG; IPv6 drops a foreign source first"
+else
+  fail "the restricted firewall's rules — got: $(tr '\n' '|' < "$fw_log")"
+fi
+
 printf '\n%d failure(s)\n' "$fails"; exit "$fails"

@@ -83,21 +83,28 @@ bash -n "$REPO_DIR/capture-blocked-traffic.sh" \
 FAKE_BIN="$TMP/bin"; mkdir -p "$FAKE_BIN"
 cat > "$FAKE_BIN/tshark" <<'FAKETSHARK'
 #!/usr/bin/env bash
-sep=$'\t'; iface=""; prev=""
+sep=$'\t'; iface=""; prev=""; nfields=0
 for a in "$@"; do
   case "$prev" in
     -i) iface="$a" ;;
     -E) [[ "$a" == separator=* ]] && sep="${a#separator=}" ;;
   esac
+  [[ "$a" == -e ]] && nfields=$((nfields + 1))
   prev="$a"
 done
 case "$sep" in /t) sep=$'\t' ;; /s) sep=' ' ;; esac
 # What the real one prints on stderr as it attaches, which the daemon keeps in
 # tshark-<loop>-errors.log (the integration harness waits on that line).
 printf 'Capturing on %s\n' "$iface" >&2
+# Like the real one it prints every field it was asked for: a feed line with
+# fewer is padded with empty ones, counted by the feed's own ";" so that a
+# separator inside a name (which tshark does not escape) is never taken for a
+# field. A line whose names hold one comes out with more, as from tshark.
 replay() {
-  local line
+  local line seps
   while IFS= read -r line || [[ -n "$line" ]]; do
+    seps="${line//[^;]/}"
+    while (( nfields > 0 && ${#seps} < nfields - 1 )); do line+=";"; seps+=";"; done
     printf '%s\n' "${line//;/$sep}"
   done < "$1"
 }
@@ -109,6 +116,22 @@ case "$iface" in
         for (i = 1; i <= n; i++)
           printf "10.%d.%d.%d prefill%d.example.test\n", int(i / 65536) % 256, int(i / 256) % 256, i % 256, i
       }' >> "$BLOCKED_INTERNAL_DIR/dns-map.txt"
+    fi
+    # $FAKE_SCN/trusted ("<address> <name> <age in seconds>" per line) stands
+    # for trusted answers recorded that long ago; trusted-fill (a count) for a
+    # trusted map grown over a long run.
+    if [[ -f "$FAKE_SCN/trusted" ]]; then
+      while read -r t_ip t_name t_age; do
+        printf '%s %s %s\n' "$t_ip" "$t_name" "$(( EPOCHSECONDS - t_age ))"
+      done < "$FAKE_SCN/trusted" >> "$BLOCKED_INTERNAL_DIR/dns-map-trusted.txt"
+    fi
+    # trusted-raw: lines appended as they are, for what the reader must refuse.
+    [[ -f "$FAKE_SCN/trusted-raw" ]] && cat "$FAKE_SCN/trusted-raw" >> "$BLOCKED_INTERNAL_DIR/dns-map-trusted.txt"
+    if [[ -f "$FAKE_SCN/trusted-fill" ]]; then
+      awk -v n="$(cat "$FAKE_SCN/trusted-fill")" -v now="$EPOCHSECONDS" 'BEGIN {
+        for (i = 1; i <= n; i++)
+          printf "10.%d.%d.%d fill%d.example.test %d\n", int(i / 65536) % 256, int(i / 256) % 256, i % 256, i, now
+      }' >> "$BLOCKED_INTERNAL_DIR/dns-map-trusted.txt"
     fi
     [[ -f "$FAKE_SCN/dns" ]] && replay "$FAKE_SCN/dns"
     ;;
@@ -124,9 +147,15 @@ exit 0
 FAKETSHARK
 chmod +x "$FAKE_BIN/tshark"
 # ipset records every call, so self-healing is observed as the call it makes.
+# $FAKE_SCN/ipset-fail names a set whose adds it refuses, as the kernel does
+# when the set is full or gone.
 cat > "$FAKE_BIN/ipset" <<'FAKEIPSET'
 #!/usr/bin/env bash
-[[ -n "${FAKE_SCN:-}" ]] && printf '%s\n' "$*" >> "$FAKE_SCN/ipset.log"
+[[ -n "${FAKE_SCN:-}" ]] || exit 0
+printf '%s\n' "$*" >> "$FAKE_SCN/ipset.log"
+if [[ "${1:-}" == add && -f "$FAKE_SCN/ipset-fail" && "${2:-}" == "$(cat "$FAKE_SCN/ipset-fail")" ]]; then
+  echo "ipset: kernel refused $3" >&2; exit 1
+fi
 exit 0
 FAKEIPSET
 chmod +x "$FAKE_BIN/ipset"
@@ -145,6 +174,16 @@ done < "$FAKE_SCN/hosts"
 exit "$rc"
 FAKEGETENT
 chmod +x "$FAKE_BIN/getent"
+# hostname -I names this container's own addresses, which no trusted nameserver
+# may be: $FAKE_SCN/own, else one bridge address; $FAKE_SCN/no-hostname makes it
+# fail, as where the addresses cannot be read.
+cat > "$FAKE_BIN/hostname" <<'FAKEHOSTNAME'
+#!/usr/bin/env bash
+[[ "${1:-}" == -I ]] || exit 1
+[[ -n "${FAKE_SCN:-}" && -e "$FAKE_SCN/no-hostname" ]] && exit 1
+if [[ -n "${FAKE_SCN:-}" && -f "$FAKE_SCN/own" ]]; then cat "$FAKE_SCN/own"; else printf '172.17.0.2 \n'; fi
+FAKEHOSTNAME
+chmod +x "$FAKE_BIN/hostname"
 # rm, only where a scenario sets FAKE_RM_RELINK=<target>: removes as asked, then
 # puts a link to <target> where it removed, as a second container writing the same
 # directory could between the daemon's removal and its open.
@@ -191,6 +230,12 @@ WAIT=300
 launch() {   # $1 = scenario dir, $2 = domains file, $3 = proxy file, [NAME=value ...]
   local scn="$1"
   mkdir -p "$scn/cap" "$scn/int"
+  # The nameservers whose answers are trusted come from this, never from the
+  # host's own /etc/resolv.conf: none unless the scenario names one.
+  # resolv-path, when there, names another path to pass instead.
+  local resolv="$scn/resolv.conf"
+  [[ -f "$scn/resolv-path" ]] && resolv="$(cat "$scn/resolv-path")"
+  [[ -e "$resolv" || -f "$scn/resolv-path" ]] || : > "$resolv"
   set -m
   # One subshell exporting the scenario, then the script on a line of its own:
   # derive-targets.sh reads `bash <file>` at command position, and a `bash`
@@ -199,7 +244,7 @@ launch() {   # $1 = scenario dir, $2 = domains file, $3 = proxy file, [NAME=valu
     export PATH="$FAKE_BIN:$PATH" BLOCKED_INTERNAL_DIR="$scn/int" \
       ALLOWLIST_DOMAINS_FILE="$2" ALLOWLIST_PROXY_DOMAINS_FILE="$3" FAKE_SCN="$scn"
     for kv in "${@:4}"; do export "${kv?}"; done
-    bash "$REPO_DIR/capture-blocked-traffic.sh" "$scn/cap"
+    bash "$REPO_DIR/capture-blocked-traffic.sh" "$scn/cap" "$resolv"
   ) >"$scn/stdout" 2>&1 &
   LAUNCH_PGID=$!
   set +m
@@ -384,11 +429,23 @@ await_map "$scn" "${map_lines[@]}"
 await_end "$scn"
 expect_eq "the DNS map holds every A and AAAA address under its first name, and nothing for a nameless response" \
   "$(printf '%s\n' "${map_lines[@]}")" "$(cat "$scn/int/dns-map.txt" 2>/dev/null)"
-expect_eq "self-healing adds exactly the exact and wildcard matches, each to its family's set" \
+# Each into its family's live set, for the retry now, and its _recent set, which
+# keeps it past the next refresh's swap for an hour (issue #464).
+expect_eq "self-healing adds exactly the exact and wildcard matches, each to its family's set and its _recent set" \
   "add allowed_ipv4 192.0.2.10 -exist
+add allowed_ipv4_recent 192.0.2.10 -exist
 add allowed_ipv6 2001:db8::11 -exist
+add allowed_ipv6_recent 2001:db8::11 -exist
 add allowed_ipv4 192.0.2.11 -exist
-add allowed_ipv6 2001:db8::20 -exist" "$(cat "$scn/ipset.log" 2>/dev/null)"
+add allowed_ipv4_recent 192.0.2.11 -exist
+add allowed_ipv6 2001:db8::20 -exist
+add allowed_ipv6_recent 2001:db8::20 -exist" "$(cat "$scn/ipset.log" 2>/dev/null)"
+grep -qxF '  answers trusted from nameserver(s): none (only what the resolver answers when a packet is dropped counts)' "$scn/stdout" \
+  && pass "with no nameserver in resolv.conf none is trusted, and the start says so" \
+  || fail "the start names no trusted nameserver — got: $(cat "$scn/stdout")"
+[[ -e "$scn/int/dns-map-trusted.txt" && ! -s "$scn/int/dns-map-trusted.txt" ]] \
+  && pass "with no trusted nameserver no answer is recorded as trusted" \
+  || fail "the trusted map holds: $(tr '\n' '|' < "$scn/int/dns-map-trusted.txt" 2>/dev/null)"
 expect_eq "blocked.log has one row per dropped packet with a port and an address, healed rows marked" \
   "TCP:443 192.0.2.10 exact.example.test (auto-allowed)
 TCP:443 2001:db8::11 deep.sub.wild.example.test (auto-allowed)
@@ -447,6 +504,318 @@ expect_eq "  … and blocked.log says why the address was not auto-allowed" \
   "TCP:443 6.6.6.6 exact.example.test (not auto-allowed: the resolver does not give this address for it)
 TCP:443 6.6.6.7 -v
 TCP:443 6.6.6.8 -x.example.test (not auto-allowed: the resolver does not give this address for it)" "$(log_rows "$scn/cap/blocked.log")"
+
+# ── Issue #464: an answer this container's own nameserver gave is trusted ──────
+# Some names get another answer on each lookup, and a program connects to the
+# one it was given, which getent asked at the drop need not give: a Gradle
+# build kept connecting to such an address for 22 minutes. So an address a
+# response from a nameserver in resolv.conf gave for an allowlisted name in the
+# last hour is healed too — only from that nameserver's address, matched as a
+# whole (a tunnelled packet's two sources match none), and only a response that
+# came in from the network (sll.pkttype 0, not on loopback, sll.hatype 772): the
+# agent can send IPv6 from any address, and such a packet is seen leaving or on
+# lo. Only the answer section's A and AAAA records whose owner is the name asked
+# or a CNAME on the way from it count, under the name asked: an MX's address in
+# the additional section is no answer for it. Any name such an answer gave the
+# address is tried, not only the map's first, and only answers younger than an
+# hour. getent gives none of these addresses but 192.0.2.10, which is healed by
+# the resolver with a trusted nameserver configured too.
+# Fields: dns.resp.name, dns.a, dns.aaaa, ip.src, ipv6.src, dns.qry.name,
+# sll.pkttype, sll.hatype, dns.count.answers, dns.resp.type, dns.cname.
+scn="$TMP/trusted"
+mkdir -p "$scn"
+# sortlist names 198.51.100.53, which answers below: only nameserver lines count.
+printf '# resolv.conf\nsearch example.test\nnameserver 192.0.2.53\nnameserver 2001:DB8::53\nsortlist 198.51.100.53\noptions ndots:1\n' > "$scn/resolv.conf"
+cat > "$scn/dns" <<'DNS'
+exact.example.test;203.0.113.7;;192.0.2.53;;exact.example.test;0;1;1;1;
+exact.example.test;203.0.113.7;;192.0.2.53;;exact.example.test;0;1;1;1;
+exact.example.test;203.0.113.8;;198.51.100.53;;exact.example.test;0;1;1;1;
+v6.wild.example.test;;2001:db8::77;;2001:db8::53;v6.wild.example.test;0;1;1;28;
+shared.other.test;203.0.113.9;;192.0.2.53;;shared.other.test;0;1;1;1;
+exact.example.test;203.0.113.9;;192.0.2.53;;exact.example.test;0;1;1;1;
+notlisted.test;203.0.113.10;;192.0.2.53;;notlisted.test;0;1;1;1;
+exact.example.test;203.0.113.11;;192.0.2.53,10.0.0.1;;exact.example.test;0;1;1;1;
+exact.example.test 99999999999.evil.test;203.0.113.12;;192.0.2.53;;exact.example.test 99999999999.evil.test;0;1;1;1;
+exact.example.test,exact.example.test;203.0.113.13,not-an-address;;192.0.2.53;;exact.example.test;0;1;2;1,1;
+exact.example.test;203.0.113.14;;192.0.2.53;;x.evil.test;0;1;1;1;
+exact.example.test;203.0.113.15;;192.0.2.53;;exact.example.test;0;772;1;1;
+exact.example.test;203.0.113.16;;;2001:db8::53;exact.example.test;4;1;1;1;
+exact.example.test,mx.other.test;203.0.113.17;;192.0.2.53;;exact.example.test;0;1;1;15,1;
+exact.example.test,other.test;203.0.113.18,203.0.113.19;;192.0.2.53;;exact.example.test;0;1;2;1,1;
+exact.example.test,edge.cdn.test;203.0.113.25;;192.0.2.53;;exact.example.test;0;1;2;5,1;edge.cdn.test
+exact.example.test,stray.test,stray.target.test;203.0.113.26,203.0.113.27;;192.0.2.53;;exact.example.test;0;1;3;1,5,1;stray.target.test
+exact.example.test,ns.other.test;;2001:db8::78;192.0.2.53;;exact.example.test;0;1;1;2,28;
+exact.example.test;203.0.113.28;;192.0.2.53;;exact.example.test;0;1;1,1;1;
+exact.example.test;203.0.113.29;;192.0.2.53;;exact.example.test;0;1;9;1;
+exact.example.test;192.0.2.10;;198.51.100.53;;exact.example.test;0;1;1;1;
+exact.example.test,other.test;;2001:db8::79,2001:db8::7a;192.0.2.53;;exact.example.test;0;1;2;28,28;
+exact.example.test|6.6.6.6||192.0.2.53||exact.example.test|0|1|1|1;6.6.6.6;;127.0.0.1;;exact.example.test|6.6.6.6||192.0.2.53||exact.example.test|0|1|1|1;4;772;1;1;
+exact.example.test;203.0.113.33;;192.0.2.53;;exact.example.test;0;1;08;1;
+exact.example.test;6.6.6.8;;;2001:db8::53;exact.example.test|0;4;772;1;1;
+DNS
+# 203.0.113.30's names end in an allowlisted name and a wildcard's domain
+# without the dot: neither is that name or under it.
+printf '203.0.113.20 exact.example.test 3500\n203.0.113.21 exact.example.test 3700\n203.0.113.30 xexact.example.test 10\n203.0.113.30 notwild.example.test 10\n' > "$scn/trusted"
+printf '203.0.113.23 exact.example.test 99999999999.evil.test\n203.0.113.24 exact.example.test 99999999999 x\n' > "$scn/trusted-raw"
+cat > "$scn/nflog" <<'NFLOG'
+203.0.113.7;;443;
+203.0.113.8;;443;
+;2001:db8::77;443;
+203.0.113.9;;443;
+203.0.113.10;;443;
+203.0.113.11;;443;
+203.0.113.12;;443;
+203.0.113.14;;443;
+203.0.113.20;;443;
+203.0.113.21;;443;
+203.0.113.23;;443;
+203.0.113.24;;443;
+203.0.113.15;;443;
+203.0.113.16;;443;
+203.0.113.17;;443;
+203.0.113.18;;443;
+203.0.113.19;;443;
+203.0.113.25;;443;
+203.0.113.26;;443;
+203.0.113.27;;443;
+;2001:db8::78;443;
+203.0.113.28;;443;
+203.0.113.29;;443;
+203.0.113.30;;443;
+192.0.2.10;;443;
+;2001:db8::79;443;
+;2001:db8::7a;443;
+6.6.6.6;;443;
+6.6.6.8;;443;
+NFLOG
+# notlisted.test resolves to its address, and is still not healed: only an
+# allowlisted name heals, by either path.
+printf 'exact.example.test 192.0.2.10\nv6.wild.example.test 2001:db8::11\nnotlisted.test 203.0.113.10\n' > "$scn/hosts"
+launch "$scn" "$heal_domains" "$heal_proxy"
+await_map "$scn" "203.0.113.7 exact.example.test" "203.0.113.8 exact.example.test" "2001:db8::77 v6.wild.example.test" \
+  "203.0.113.9 shared.other.test" "203.0.113.9 exact.example.test" "203.0.113.10 notlisted.test" "203.0.113.11 exact.example.test" \
+  "203.0.113.12 exact.example.test 99999999999.evil.test" "203.0.113.13 exact.example.test" "203.0.113.14 exact.example.test" \
+  "203.0.113.15 exact.example.test" "203.0.113.16 exact.example.test" "203.0.113.17 exact.example.test" "203.0.113.18 exact.example.test" \
+  "203.0.113.19 exact.example.test" "203.0.113.25 exact.example.test" "203.0.113.26 exact.example.test" "203.0.113.27 exact.example.test" \
+  "2001:db8::78 exact.example.test" "203.0.113.28 exact.example.test" "203.0.113.29 exact.example.test" "192.0.2.10 exact.example.test" \
+  "2001:db8::79 exact.example.test" "2001:db8::7a exact.example.test" "203.0.113.33 exact.example.test"
+await_end "$scn"
+grep -qxF '  answers trusted from nameserver(s): 192.0.2.53 2001:db8::53' "$scn/stdout" \
+  && pass "the start names the trusted nameservers, an IPv6 one as tshark prints it" \
+  || fail "the start names the trusted nameservers — got: $(cat "$scn/stdout")"
+# An answer whose first name is not the name asked (203.0.113.14) is not
+# recorded either: no resolver uses it.
+# The lines whose names hold "|" are datagrams the agent sent: tshark escapes
+# no separator, so those names would have supplied every field read after them,
+# a trusted source and arrival among them. One extra "|" before an empty
+# dns.cname (6.6.6.8: forged from the IPv6 nameserver's address, seen leaving)
+# is dropped by `read` from the last field, so the separators are counted on
+# the whole line. Neither line is used for either map. An answer count of "08" is read as 8 (.33), not as a bad octal
+# number that would end the builder.
+# A name holding a space is not recorded: read back, its second word would be
+# taken for the time (awk reads "99999999999.evil.test" as 99999999999).
+# Not recorded either: one seen on loopback (.15) or leaving (.16), an address
+# past the answer section (.17, 2001:db8::78), one whose owner is no name on the
+# way from the question (.19, .27, 2001:db8::7a), and any from a packet whose answer count is
+# not one number (.28). A CNAME's target's address is recorded as the name asked
+# (.25), and an answer count past the records is bounded by them (.29).
+expect_eq "the trusted map holds each answer a trusted nameserver gave from the network, once, as the name asked, and nothing else" \
+  "203.0.113.20 exact.example.test
+203.0.113.21 exact.example.test
+203.0.113.30 xexact.example.test
+203.0.113.30 notwild.example.test
+203.0.113.23 exact.example.test
+203.0.113.24 exact.example.test
+203.0.113.7 exact.example.test
+2001:db8::77 v6.wild.example.test
+203.0.113.9 shared.other.test
+203.0.113.9 exact.example.test
+203.0.113.10 notlisted.test
+203.0.113.13 exact.example.test
+203.0.113.18 exact.example.test
+203.0.113.25 exact.example.test
+203.0.113.26 exact.example.test
+203.0.113.29 exact.example.test
+2001:db8::79 exact.example.test
+203.0.113.33 exact.example.test" "$(awk '{ print $1, $2 }' "$scn/int/dns-map-trusted.txt" 2>/dev/null)"
+expect_eq "an address a trusted answer from the last hour gave an allowlisted name is healed into both sets, and so is one the resolver gives" \
+  "add allowed_ipv4 203.0.113.7 -exist
+add allowed_ipv4_recent 203.0.113.7 -exist
+add allowed_ipv6 2001:db8::77 -exist
+add allowed_ipv6_recent 2001:db8::77 -exist
+add allowed_ipv4 203.0.113.9 -exist
+add allowed_ipv4_recent 203.0.113.9 -exist
+add allowed_ipv4 203.0.113.20 -exist
+add allowed_ipv4_recent 203.0.113.20 -exist
+add allowed_ipv4 203.0.113.18 -exist
+add allowed_ipv4_recent 203.0.113.18 -exist
+add allowed_ipv4 203.0.113.25 -exist
+add allowed_ipv4_recent 203.0.113.25 -exist
+add allowed_ipv4 203.0.113.26 -exist
+add allowed_ipv4_recent 203.0.113.26 -exist
+add allowed_ipv4 203.0.113.29 -exist
+add allowed_ipv4_recent 203.0.113.29 -exist
+add allowed_ipv4 192.0.2.10 -exist
+add allowed_ipv4_recent 192.0.2.10 -exist
+add allowed_ipv6 2001:db8::79 -exist
+add allowed_ipv6_recent 2001:db8::79 -exist" "$(cat "$scn/ipset.log" 2>/dev/null)"
+expect_eq "  … blocked.log names the allowlisted name, and says why the others were not healed" \
+  "TCP:443 203.0.113.7 exact.example.test (auto-allowed)
+TCP:443 203.0.113.8 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 2001:db8::77 v6.wild.example.test (auto-allowed)
+TCP:443 203.0.113.9 exact.example.test (auto-allowed)
+TCP:443 203.0.113.10 notlisted.test
+TCP:443 203.0.113.11 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.12 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.14 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.20 exact.example.test (auto-allowed)
+TCP:443 203.0.113.21 (no domain)
+TCP:443 203.0.113.23 (no domain)
+TCP:443 203.0.113.24 (no domain)
+TCP:443 203.0.113.15 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.16 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.17 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.18 exact.example.test (auto-allowed)
+TCP:443 203.0.113.19 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.25 exact.example.test (auto-allowed)
+TCP:443 203.0.113.26 exact.example.test (auto-allowed)
+TCP:443 203.0.113.27 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 2001:db8::78 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.28 exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 203.0.113.29 exact.example.test (auto-allowed)
+TCP:443 203.0.113.30 (no domain)
+TCP:443 192.0.2.10 exact.example.test (auto-allowed)
+TCP:443 2001:db8::79 exact.example.test (auto-allowed)
+TCP:443 2001:db8::7a exact.example.test (not auto-allowed: neither the nameserver in the last hour nor the resolver now gives this address for it)
+TCP:443 6.6.6.6 (no domain)
+TCP:443 6.6.6.8 (no domain)" "$(log_rows "$scn/cap/blocked.log")"
+grep -qE '^6\.6\.6\.[68] |^0 ' "$scn/int/dns-map.txt" 2>/dev/null \
+  && fail "  … a line with more separators than fields asked for reached the DNS map: $(grep -E '^6\.6\.6\.|^0 ' "$scn/int/dns-map.txt" | tr '\n' '|')" \
+  || pass "  … a line with more separators than fields asked for is in neither map"
+
+# A heal the kernel refuses is said so in blocked.log, and the watcher goes on:
+# refused by the recent set, the address is in the live set until the next
+# refresh; refused by the live set, nothing is healed.
+for fail_set in allowed_ipv4_recent allowed_ipv4; do
+  scn="$TMP/heal-ipset-fail-$fail_set"
+  mkdir -p "$scn"
+  printf '%s\n' "$fail_set" > "$scn/ipset-fail"
+  printf 'exact.example.test;192.0.2.10;\n' > "$scn/dns"
+  printf '192.0.2.10;;443;\n192.0.2.77;;443;\n' > "$scn/nflog"
+  printf 'exact.example.test 192.0.2.10\n' > "$scn/hosts"
+  launch "$scn" "$heal_domains" "$heal_proxy"
+  await_map "$scn" "192.0.2.10 exact.example.test"
+  await_end "$scn"
+  if [[ "$fail_set" == allowed_ipv4_recent ]]; then
+    want_log="add allowed_ipv4 192.0.2.10 -exist
+add allowed_ipv4_recent 192.0.2.10 -exist"
+    want_row="TCP:443 192.0.2.10 exact.example.test (auto-allowed until the next refresh: adding it to the recent set failed)"
+  else
+    want_log="add allowed_ipv4 192.0.2.10 -exist"
+    want_row="TCP:443 192.0.2.10 exact.example.test (not auto-allowed: adding it to the ipset failed)"
+  fi
+  expect_eq "a heal $fail_set refuses: the adds made" "$want_log" "$(cat "$scn/ipset.log" 2>/dev/null)"
+  expect_eq "  … blocked.log says so, and the next drop is still logged" "$want_row
+TCP:443 192.0.2.77 (no domain)" "$(log_rows "$scn/cap/blocked.log")"
+done
+
+# A nameserver the agent could answer as is never trusted: loopback (Docker's
+# 127.0.0.11 on a user-defined network), the unspecified address, IPv6 link-local,
+# IPv4-mapped, and an address of this container itself, where it could bind
+# port 53 (Docker lets an unprivileged process). A line that names no address
+# is passed over. Each answers here for an allowlisted name, from its own address.
+scn="$TMP/trusted-refused"
+mkdir -p "$scn"
+printf 'nameserver 127.0.0.11\nnameserver ::1\nnameserver fe80::1%%eth0\nnameserver fe80::2\nnameserver ::ffff:c000:23c\nnameserver 0.0.0.0\nnameserver 192.0.2.54\nnameserver not-an-address\nnameserver\n' > "$scn/resolv.conf"
+printf '192.0.2.54 172.17.0.5 2001:db8::99 \n' > "$scn/own"
+cat > "$scn/dns" <<'DNS'
+exact.example.test;203.0.113.31;;127.0.0.11;;exact.example.test;0;1;1;1;
+exact.example.test;;2001:db8::32;;::1;exact.example.test;0;1;1;28;
+exact.example.test;;2001:db8::33;;fe80::1;exact.example.test;0;1;1;28;
+exact.example.test;;2001:db8::37;;fe80::2;exact.example.test;0;1;1;28;
+exact.example.test;;2001:db8::34;;::ffff:c000:23c;exact.example.test;0;1;1;28;
+exact.example.test;203.0.113.35;;0.0.0.0;;exact.example.test;0;1;1;1;
+exact.example.test;203.0.113.36;;192.0.2.54;;exact.example.test;0;1;1;1;
+DNS
+printf '203.0.113.31;;443;\n;2001:db8::32;443;\n;2001:db8::33;443;\n;2001:db8::37;443;\n;2001:db8::34;443;\n203.0.113.35;;443;\n203.0.113.36;;443;\n' > "$scn/nflog"
+printf 'exact.example.test 192.0.2.10\n' > "$scn/hosts"
+launch "$scn" "$heal_domains" "$heal_proxy"
+await_map "$scn" "203.0.113.31 exact.example.test" "2001:db8::32 exact.example.test" "2001:db8::33 exact.example.test" "2001:db8::37 exact.example.test" \
+  "2001:db8::34 exact.example.test" "203.0.113.35 exact.example.test" "203.0.113.36 exact.example.test"
+await_end "$scn"
+grep -qF 'answers trusted from nameserver(s): none' "$scn/stdout" && [[ ! -s "$scn/int/dns-map-trusted.txt" && ! -s "$scn/ipset.log" ]] \
+  && pass "a loopback, unspecified, IPv6 link-local, IPv4-mapped or own-address nameserver is never trusted" \
+  || fail "a nameserver the agent could answer as was trusted — start: $(grep trusted "$scn/stdout") trusted map: $(tr '\n' '|' < "$scn/int/dns-map-trusted.txt" 2>/dev/null) ipset: $(tr '\n' '|' < "$scn/ipset.log" 2>/dev/null)"
+n_reason="$(grep -c 'not auto-allowed: the resolver does not give this address for it' "$scn/cap/blocked.log" 2>/dev/null)"
+[[ "$n_reason" == 7 ]] \
+  && pass "  … and with none trusted blocked.log gives the resolver's reason" \
+  || fail "  … blocked.log: $(log_rows "$scn/cap/blocked.log" | tr '\n' '|')"
+
+# Where this container's own addresses cannot be read, a nameserver cannot be
+# shown not to be one of them: none is trusted.
+scn="$TMP/trusted-no-hostname"
+mkdir -p "$scn"
+printf 'nameserver 192.0.2.53\n' > "$scn/resolv.conf"
+: > "$scn/no-hostname"
+printf 'exact.example.test;203.0.113.40;;192.0.2.53;;exact.example.test;0;1;1;1;\n' > "$scn/dns"
+printf '203.0.113.40;;443;\n' > "$scn/nflog"
+launch "$scn" "$heal_domains" "$heal_proxy"
+await_map "$scn" "203.0.113.40 exact.example.test"
+await_end "$scn"
+grep -qF 'answers trusted from nameserver(s): none' "$scn/stdout" && [[ ! -s "$scn/ipset.log" ]] \
+  && pass "no nameserver is trusted where hostname -I fails" \
+  || fail "hostname -I failed and — start: $(grep trusted "$scn/stdout") ipset: $(tr '\n' '|' < "$scn/ipset.log" 2>/dev/null)"
+
+# Below the cap nothing is cut: 6000 lines and one new pair are 6001.
+scn="$TMP/trusted-under-cap"
+mkdir -p "$scn"
+printf 'nameserver 192.0.2.53\n' > "$scn/resolv.conf"
+printf '6000\n' > "$scn/trusted-fill"
+printf 'under.example.test;192.0.2.202;;192.0.2.53;;under.example.test;0;1;1;1;\n' > "$scn/dns"
+launch "$scn" "$comments_only" "$comments_only"
+await_map "$scn" "192.0.2.202 under.example.test"
+await_end "$scn"
+lines="$(wc -l < "$scn/int/dns-map-trusted.txt" 2>/dev/null | tr -d ' ')"
+first="$(head -n 1 "$scn/int/dns-map-trusted.txt" 2>/dev/null)"
+[[ "$lines" == 6001 && "$first" == *" fill1.example.test "* ]] \
+  && pass "a trusted map below the cap keeps every line" \
+  || fail "a trusted map below the cap keeps every line — got $lines lines, first '$first'"
+
+# A resolv.conf that is not there trusts none, and the daemon still starts and
+# heals by the resolver.
+scn="$TMP/trusted-no-resolv"
+mkdir -p "$scn"
+printf '%s\n' "$scn/no-such-resolv.conf" > "$scn/resolv-path"
+printf 'exact.example.test;192.0.2.10;;192.0.2.53;;exact.example.test;0;1;1;1;\n' > "$scn/dns"
+printf '192.0.2.10;;443;\n' > "$scn/nflog"
+printf 'exact.example.test 192.0.2.10\n' > "$scn/hosts"
+launch "$scn" "$heal_domains" "$heal_proxy"
+await_map "$scn" "192.0.2.10 exact.example.test"
+await_end "$scn"
+grep -qF 'answers trusted from nameserver(s): none' "$scn/stdout" \
+  && grep -qx 'add allowed_ipv4 192.0.2.10 -exist' "$scn/ipset.log" 2>/dev/null \
+  && pass "a resolv.conf that is not there trusts no nameserver and the daemon runs on" \
+  || fail "with no resolv.conf — start: $(cat "$scn/stdout") ipset: $(tr '\n' '|' < "$scn/ipset.log" 2>/dev/null)"
+
+# The trusted map is capped as the DNS map is: the next new pair first cuts it
+# to its newest half.
+scn="$TMP/trusted-cap"
+mkdir -p "$scn"
+# No newline after its last line, which is read all the same.
+printf 'nameserver 192.0.2.53' > "$scn/resolv.conf"
+printf '10000\n' > "$scn/trusted-fill"
+printf 'trunc.example.test;192.0.2.201;;192.0.2.53;;trunc.example.test;0;1;1;1;\n' > "$scn/dns"
+launch "$scn" "$comments_only" "$comments_only"
+await_map "$scn" "192.0.2.201 trunc.example.test"
+await_end "$scn"
+lines="$(wc -l < "$scn/int/dns-map-trusted.txt" 2>/dev/null | tr -d ' ')"
+first="$(head -n 1 "$scn/int/dns-map-trusted.txt" 2>/dev/null)"
+last="$(tail -n 1 "$scn/int/dns-map-trusted.txt" 2>/dev/null)"
+if [[ "$lines" == 5001 && "$first" == *" fill5001.example.test "* && "$last" == "192.0.2.201 trunc.example.test "* && ! -e "$scn/int/dns-map-trusted.txt.tmp" ]]; then
+  pass "a full trusted map is cut to its newest 5000 lines before a new pair"
+else
+  fail "a full trusted map is cut to its newest 5000 lines before a new pair — got $lines lines, first '$first', last '$last'"
+fi
 
 # ── RT-13: nothing the agent plants in the capture directory is written through ─
 # Every name the daemon writes is a link to a sentinel (the firewall's allowlist,

@@ -1,0 +1,16 @@
+# case: 088-ipv6-foreign-source-dropped
+# what: the restricted IPv6 chain no longer drops a source that is not the
+#       container's own first, so the agent can send IPv6 from any address
+#       (IPV6_FREEBIND) and forge a nameserver's answer (issue #464)
+#
+diff --git a/entrypoint.sh b/entrypoint.sh
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -395,7 +395,6 @@
+     # the _recent set for an hour (issue #464). First, so neither the loopback
+     # rule nor a conntrack entry the agent made lets one through. ICMPv6 is
+     # left to the rules below, as it was.
+-    ip6tables -A OUTPUT ! -p ipv6-icmp -m addrtype ! --src-type LOCAL -j DROP
+     ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+     ip6tables -A OUTPUT -o lo -j ACCEPT
+     ip6tables -A OUTPUT -p udp --dport 53 -j ACCEPT

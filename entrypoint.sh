@@ -376,6 +376,10 @@ apply_restricted_firewall() {
   iptables -A OUTPUT -p udp --dport 53 -j ACCEPT
   iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT
   iptables -A OUTPUT -m set --match-set "$ipv4_set_name" dst -j ACCEPT
+  # What the refresh's lookups returned, or self-healing admitted, in the last
+  # hour; the refresh above made this set and keeps it for that hour (#464):
+  # refresh-ipset-allowlist.sh: `recent_seconds=3600`
+  iptables -A OUTPUT -m set --match-set "${ipv4_set_name}_recent" dst -j ACCEPT
   # Send blocked packets to userspace via NFLOG so capture-blocked-traffic.sh
   # can read them with tshark.  The classic LOG target writes to the kernel ring
   # buffer (dmesg), but many environments — notably WSL2 with the nf_tables
@@ -385,11 +389,19 @@ apply_restricted_firewall() {
   # IPv6 firewall — some WSL2 / container kernels lack ip6table_filter; skip gracefully.
   if ip6tables -F OUTPUT 2>/dev/null; then
     ip6tables -P OUTPUT DROP
+    # A process with no privilege can send IPv6 from an address that is not
+    # this container's (IPV6_FREEBIND; IPv4 refuses it, measured as uid 1000),
+    # and forge a nameserver's answer to the lookups whose addresses go into
+    # the _recent set for an hour (issue #464). First, so neither the loopback
+    # rule nor a conntrack entry the agent made lets one through. ICMPv6 is
+    # left to the rules below, as it was.
+    ip6tables -A OUTPUT ! -p ipv6-icmp -m addrtype ! --src-type LOCAL -j DROP
     ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     ip6tables -A OUTPUT -o lo -j ACCEPT
     ip6tables -A OUTPUT -p udp --dport 53 -j ACCEPT
     ip6tables -A OUTPUT -p tcp --dport 53 -j ACCEPT
     ip6tables -A OUTPUT -m set --match-set "$ipv6_set_name" dst -j ACCEPT
+    ip6tables -A OUTPUT -m set --match-set "${ipv6_set_name}_recent" dst -j ACCEPT
     ip6tables -A OUTPUT -j NFLOG --nflog-prefix "BLOCKED" --nflog-group 100
   else
     printf '╔══════════════════════════════════════════════════════════════════╗\n' >&2
