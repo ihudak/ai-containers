@@ -414,8 +414,10 @@ first="$(grep -nE '^(verify_launcher_mounts|refuse_root_identity|case "\$mode" i
 # apply_restricted_firewall is run with recording iptables/ip6tables, its
 # refresh script replaced and the refresh loop's sleep failing, so it returns.
 # Each family accepts its _recent set after its live set and before NFLOG
-# (issue #464), and the IPv6 chain drops a source that is not this container's
-# first: a process with no privilege can send IPv6 from any address.
+# (issue #464). The IPv6 chain lets out neighbour discovery's solicitations
+# and advertisements, without which no IPv6 neighbour is reachable, and then
+# drops any source that is not this container's, ICMPv6 included: a process
+# with no privilege can send IPv6 from any address (issue #472).
 fw_log="$TMP/fw.log"; : > "$fw_log"
 printf '#!/usr/bin/env bash\nprintf "refresh %%s\\n" "$*" >> %q\n' "$fw_log" > "$TMP/fw-refresh"; chmod +x "$TMP/fw-refresh"
 awk '/^apply_restricted_firewall\(\) \{/,/^\}/' "$REPO_DIR/entrypoint.sh" \
@@ -447,7 +449,9 @@ expect_fw="refresh /d /c allowed_ipv4 allowed_ipv6
 4 -A OUTPUT -j NFLOG --nflog-prefix BLOCKED --nflog-group 100
 6 -F OUTPUT
 6 -P OUTPUT DROP
-6 -A OUTPUT ! -p ipv6-icmp -m addrtype ! --src-type LOCAL -j DROP
+6 -A OUTPUT -p ipv6-icmp --icmpv6-type 135 -j ACCEPT
+6 -A OUTPUT -p ipv6-icmp --icmpv6-type 136 -j ACCEPT
+6 -A OUTPUT -m addrtype ! --src-type LOCAL -j DROP
 6 -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 6 -A OUTPUT -o lo -j ACCEPT
 6 -A OUTPUT -p udp --dport 53 -j ACCEPT
@@ -456,7 +460,7 @@ expect_fw="refresh /d /c allowed_ipv4 allowed_ipv6
 6 -A OUTPUT -m set --match-set allowed_ipv6_recent dst -j ACCEPT
 6 -A OUTPUT -j NFLOG --nflog-prefix BLOCKED --nflog-group 100"
 if [[ "$(cat "$fw_log")" == "$expect_fw" ]]; then
-  pass "the restricted firewall: each family's _recent set after its live set, before NFLOG; IPv6 drops a foreign source first"
+  pass "the restricted firewall: each family's _recent set after its live set, before NFLOG; IPv6 lets neighbour discovery out, then drops any foreign source"
 else
   fail "the restricted firewall's rules — got: $(tr '\n' '|' < "$fw_log")"
 fi

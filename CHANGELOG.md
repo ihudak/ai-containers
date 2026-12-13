@@ -296,6 +296,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Restricted mode reaches allowlisted IPv6 addresses.** The IPv6 firewall
+  dropped neighbour discovery, the ICMPv6 messages the kernel sends to find a
+  neighbour's hardware address, so on a Docker network with IPv6 enabled no
+  IPv6 address was reachable, allowlisted or not, no peer outside the
+  allowlist could reach a server in the container, and programs fell back to IPv4 after a delay where
+  they could (issue #472). The chain now lets out neighbour solicitations and
+  advertisements, which only the kernel can send. Docker leaves IPv6 off by
+  default, so most setups were not affected.
+  - With IPv6 working, an echo request from a forged address would have been
+    let out too: the drop of a source that is not the container's own
+    exempted ICMPv6. An allowlisted host's reply would have carried the
+    agent's data to any address it chose. That drop now covers ICMPv6.
+
 - **Restricted mode no longer forgets an allowlisted name's address a minute
   after a lookup returned it.** The refresh rebuilt the allowlist's address
   sets from that minute's lookups every 60 s, so it forgot an address a

@@ -1,0 +1,16 @@
+# case: 089-ipv6-allowlisted-reachable
+# what: the sandbox no longer sends neighbour advertisements, so a peer that
+#       solicits its link-layer address gets no answer and cannot reach a
+#       server in the sandbox over IPv6 (issue #472)
+#
+diff --git a/entrypoint.sh b/entrypoint.sh
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -400,7 +400,6 @@
+     # address. Not router solicitation (133): Docker assigns IPv6 addresses
+     # itself, and a router's periodic advertisements arrive without one.
+     ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type 135 -j ACCEPT
+-    ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type 136 -j ACCEPT
+     # A process with no privilege can send IPv6 from an address that is not
+     # this container's (IPV6_FREEBIND; IPv4 refuses it, measured as uid 1000):
+     # it could forge a nameserver's answer to the lookups whose addresses go
