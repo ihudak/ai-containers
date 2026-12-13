@@ -1,0 +1,16 @@
+# case: 087-recent-address-outlives-refresh
+# what: the OUTPUT chain no longer accepts allowed_ipv4_recent, so an address the
+#       refresh has dropped from allowed_ipv4 is blocked again although the
+#       recent set still holds it (issue #464)
+#
+diff --git a/entrypoint.sh b/entrypoint.sh
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -379,7 +379,6 @@
+   # What the refresh's lookups returned, or self-healing admitted, in the last
+   # hour; the refresh above made this set and keeps it for that hour (#464):
+   # refresh-ipset-allowlist.sh: `recent_seconds=3600`
+-  iptables -A OUTPUT -m set --match-set "${ipv4_set_name}_recent" dst -j ACCEPT
+   # Send blocked packets to userspace via NFLOG so capture-blocked-traffic.sh
+   # can read them with tshark.  The classic LOG target writes to the kernel ring
+   # buffer (dmesg), but many environments — notably WSL2 with the nf_tables

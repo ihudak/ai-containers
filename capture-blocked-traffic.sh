@@ -6,7 +6,10 @@ set -euo pipefail
 # Reads blocked packets via tshark on the NFLOG netlink group that entrypoint.sh
 # configures (default group 100).
 #
-# Usage: capture-blocked-traffic.sh [capture_dir]
+# Usage: capture-blocked-traffic.sh [capture_dir [resolv_conf]]
+#
+# resolv_conf (default /etc/resolv.conf) names the nameservers whose answers
+# self-healing trusts; the entrypoint never passes it, the suite does.
 #
 # Writes to <capture_dir>:
 #   blocked.log          timestamped log of every blocked destination
@@ -29,9 +32,21 @@ set -euo pipefail
 # The DNS map says only which name to try: anyone can put a DNS response on the
 # wire (port 53 is open to every address), so an address is self-healed only
 # when this container's resolver gives it for that name now (resolves_to();
-# bugs review RT-14).
+# bugs review RT-14), or when a response that came from one of this container's
+# own nameservers gave it for that name in the last hour (trusted_name_for()).
+# Asking only now missed what a program was told a minute earlier: some names
+# get another answer on each lookup, and a Gradle build kept connecting for 22
+# minutes to an address no later lookup gave (issue #464). Such a response must
+# have come in from the network, never over loopback or out of this container:
+# an unprivileged process can send IPv6 from any address (IPV6_FREEBIND), so a
+# source address alone proves nothing (start_dns_map_builder()). The cost, the
+# user's choice (issue #464): the agent can make the query itself, so it knows
+# the query's port and ID, and someone outside who can send packets forged to
+# come from the nameserver to this host needs one such packet, where getent's
+# own query makes them guess among 65,536 IDs.
 
 capture_dir="${1:-/workspace/.agent-blocked}"
+resolv_conf="${2:-/etc/resolv.conf}"
 nflog_group="${NFLOG_GROUP:-100}"
 domains_file="${ALLOWLIST_DOMAINS_FILE:-/tmp/allowlist-domains.txt}"
 proxy_domains_file="${ALLOWLIST_PROXY_DOMAINS_FILE:-/tmp/allowlist-proxy-domains.txt}"
@@ -50,12 +65,23 @@ chmod 700 "$internal_dir"
 dns_map="$internal_dir/dns-map.txt"
 dns_map_lock="$internal_dir/dns-map.lock"
 dns_map_max_lines=10000
+# "<address> <name> <epoch>" for each answer a trusted nameserver gave, at most
+# one line per address and name per trusted_rewrite_seconds, capped like the map.
+dns_map_trusted="$internal_dir/dns-map-trusted.txt"
+trusted_rewrite_seconds=300
+# How long a self-healed address stays in "<set>_recent", and how old a trusted
+# answer may be: the hour refresh-ipset-allowlist.sh gives that set's entries
+# (its `recent_seconds=3600`).
+recent_seconds=3600
+ipv4_recent_set="${ipv4_set_name}_recent"
+ipv6_recent_set="${ipv6_set_name}_recent"
 blocked_log="$capture_dir/blocked.log"
 blocked_domains="$capture_dir/blocked-domains.txt"
 blocked_ips="$capture_dir/blocked-ips.txt"
 
 mkdir -p "$capture_dir"
 : > "$dns_map"
+: > "$dns_map_trusted"
 
 # _cbt_id: "<dev>:<ino>:<links>:<type>" of its operand, or of stdin with no
 # operand, from GNU `stat -c` or BSD `stat -f`. Probed once, never a fallback on
@@ -128,6 +154,48 @@ strip_allowlist "$domains_file" "$allowed_domains_cache"
 # generated allowlist-proxy-domains.txt is nothing but its two header comments.
 wildcard_patterns_cache="$internal_dir/wildcard-patterns-cache"
 strip_allowlist "$proxy_domains_file" "$wildcard_patterns_cache"
+
+# The nameservers whose answers self-healing trusts: those resolv.conf names,
+# read once at start (root's file, which the agent cannot write). Left out are
+# a loopback, the unspecified, an IPv4-mapped or an IPv6 link-local address,
+# and an address of this container itself (`hostname -I`, which leaves out its
+# IPv6 link-local ones, hence the rule for all of those): from there the agent
+# could answer itself, since Docker lets an unprivileged process bind ports
+# below 1024. Even so, a response counts only if it came in from the network
+# (start_dns_map_builder()). Where this container's own addresses cannot be
+# read, none is trusted. An
+# address is compared as written, so one resolv.conf spells otherwise than
+# tshark prints it (uncompressed IPv6, leading zeros) is never matched: trusted
+# for nothing. So is one with a zone (fe80::1%eth0), link-local anyway. The
+# integration cases run on a user-defined network, whose resolv.conf names
+# Docker's 127.0.0.11, so none is trusted there.
+declare -A trusted_ns=()
+load_trusted_nameservers() {
+  local own kw addr _rest
+  [[ -r "$resolv_conf" ]] || return 0
+  own="$(hostname -I 2>/dev/null)" || return 0
+  own=" $own "
+  while read -r kw addr _rest || [[ -n "${kw:-}" ]]; do
+    [[ "$kw" == nameserver ]] || continue
+    addr="${addr,,}"
+    if [[ "$addr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+      case "$addr" in 127.*|0.*) continue ;; esac
+    elif [[ "$addr" =~ ^[0-9a-f]*:[0-9a-f:]*$ ]]; then
+      case "$addr" in ::|::1|::ffff:*|fe[89ab]?:*) continue ;; esac
+    else
+      continue
+    fi
+    [[ "$own" == *" $addr "* ]] && continue
+    trusted_ns["$addr"]=1
+  done < "$resolv_conf"
+}
+load_trusted_nameservers
+# What blocked.log says when an address an allowlisted name maps to is not healed.
+if (( ${#trusted_ns[@]} )); then
+  not_healed_why="neither the nameserver in the last hour nor the resolver now gives this address for it"
+else
+  not_healed_why="the resolver does not give this address for it"
+fi
 
 # Every write goes to one of these descriptors, opened by open_output(), and
 # /dev/null for an output that could not be opened. The two lists' lines from
@@ -208,6 +276,88 @@ resolves_to() {
   getent ahosts "$1" 2>/dev/null | awk -v ip="$2" '$1 == ip { found = 1 } END { exit !found }'
 }
 
+# trusted_name_for <address>: a name the allowlist takes, exact or wildcard, that
+# a trusted nameserver's answer gave <address> for in the last hour. Printed, or
+# return 1. Every name such an answer gave it is tried, not only the map's first:
+# one Google address answers for many names. One awk per dropped packet, however
+# many names the agent has its own zone answer with that address: the matching
+# is is_allowlisted_domain()'s and matches_wildcard_domain()'s, done in awk.
+trusted_name_for() {
+  awk -v ip="$1" -v since="$(( EPOCHSECONDS - recent_seconds ))" '
+    FILENAME == ARGV[1] { exact[$0] = 1; next }
+    FILENAME == ARGV[2] { sub(/^[*]/, ""); suffix[++ns] = $0; next }
+    NF == 3 && $1 == ip && $3 ~ /^[0-9]+$/ && $3 + 0 >= since + 0 && !seen[$2]++ {
+      hit = ($2 in exact)
+      for (i = 1; !hit && i <= ns; i++)
+        hit = length($2) >= length(suffix[i]) && substr($2, length($2) - length(suffix[i]) + 1) == suffix[i]
+      if (hit) { printf "%s", $2; found = 1; exit }
+    }
+    END { exit !found }' "$allowed_domains_cache" "$wildcard_patterns_cache" "$dns_map_trusted" 2>/dev/null
+}
+
+# trusted_answers <qname> <names> <types> <answer count> <A list> <AAAA list>
+# <CNAME list>: record_trusted each address of an A or AAAA record in the answer
+# section whose owner is <qname>, or a name a CNAME there led to from it, as
+# <qname>'s: what a resolver hands the program that asked. tshark lists every
+# section's records in one comma-separated list per field, in the packet's
+# order, so the answer section is the first <answer count> records; an address
+# from another section (an MX's or a name server's in the additional one) is no
+# answer for <qname>, and was one the agent could have healed as <qname>'s by
+# asking for its MX.
+trusted_answers() {
+  local qname="$1" n="$4" i t owner chain ai=0 aai=0 ci=0
+  local -a names types a4 a6 cn
+  # Base 10 always: "08" in an arithmetic context is an error under `set -e`,
+  # which would end the builder for the container's life.
+  [[ "$n" =~ ^[0-9]{1,5}$ ]] || return 0
+  n=$(( 10#$n ))
+  IFS=, read -r -a names <<<"$2"
+  IFS=, read -r -a types <<<"$3"
+  IFS=, read -r -a a4 <<<"$5"
+  IFS=, read -r -a a6 <<<"$6"
+  IFS=, read -r -a cn <<<"$7"
+  chain=" $qname "
+  for (( i = 0; i < n && i < ${#types[@]} && i < ${#names[@]}; i++ )); do
+    t="${types[i]}" owner="${names[i]}"
+    case "$t" in
+      1)  if [[ "$chain" == *" $owner "* && -n "${a4[ai]:-}" ]]; then record_trusted "${a4[ai]}" "$qname"; fi
+          ai=$(( ai + 1 )) ;;
+      28) if [[ "$chain" == *" $owner "* && -n "${a6[aai]:-}" ]]; then record_trusted "${a6[aai]}" "$qname"; fi
+          aai=$(( aai + 1 )) ;;
+      5)  if [[ "$chain" == *" $owner "* && -n "${cn[ci]:-}" ]]; then chain+="${cn[ci]} "; fi
+          ci=$(( ci + 1 )) ;;
+    esac
+  done
+}
+
+# record_trusted <address> <name>: a trusted nameserver gave <address> for
+# <name> just now. Under the map's lock; a line already there for the pair from
+# the last trusted_rewrite_seconds is enough. A full file keeps its newest half.
+# Only a plain host name and a plain address are recorded: the agent can have
+# the nameserver relay an answer from a zone of its own for any name, and one
+# holding a space ("github.com 99999999999.<its zone>") would read back as an
+# allowlisted name with a time far ahead. Returns 0 whatever it records: it runs
+# in the DNS-map builder's loop under `set -e`, which a failure ends, as a failed
+# write of the map itself does.
+record_trusted() {
+  local fd lines now="$EPOCHSECONDS"
+  [[ "$2" =~ ^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*$ ]] || return 0
+  [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "$1" =~ ^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$ ]] || return 0
+  exec {fd}>>"$dns_map_lock"
+  flock "$fd"
+  if ! awk -v ip="$1" -v n="$2" -v since="$(( now - trusted_rewrite_seconds ))" \
+         '$1 == ip && $2 == n && $3 + 0 > since + 0 { found = 1 } END { exit !found }' \
+         "$dns_map_trusted" 2>/dev/null; then
+    lines="$(wc -l < "$dns_map_trusted" 2>/dev/null)" || lines=0
+    if (( ${lines:-0} >= dns_map_max_lines )); then
+      tail -n $(( dns_map_max_lines / 2 )) "$dns_map_trusted" > "$dns_map_trusted.tmp" \
+        && mv "$dns_map_trusted.tmp" "$dns_map_trusted"
+    fi
+    printf '%s %s %s\n' "$1" "$2" "$now" >> "$dns_map_trusted"
+  fi
+  exec {fd}>&-
+}
+
 matches_wildcard_domain() {
   local domain="$1"
   [[ -z "$domain" ]] && return 1
@@ -220,13 +370,17 @@ matches_wildcard_domain() {
   return 1
 }
 
+# The live set lets the retry through now; "<set>_recent" keeps it for the hour
+# after this, which the next refresh's swap of the live set would not. Returns 1
+# when the live set refused it, 2 when only the recent set did: log_blocked()
+# says which, where a failure under `set -e` used to end the watcher unseen.
 auto_allow_ip() {
-  local ip="$1"
+  local ip="$1" live="$ipv4_set_name" recent="$ipv4_recent_set"
   if [[ "$ip" == *:* ]]; then
-    ipset add "$ipv6_set_name" "$ip" -exist 2>/dev/null
-  else
-    ipset add "$ipv4_set_name" "$ip" -exist 2>/dev/null
+    live="$ipv6_set_name" recent="$ipv6_recent_set"
   fi
+  ipset add "$live" "$ip" -exist 2>/dev/null || return 1
+  ipset add "$recent" "$ip" -exist 2>/dev/null || return 2
 }
 
 log_blocked() {
@@ -234,19 +388,34 @@ log_blocked() {
   local domain
   domain="$(lookup_domain "$dst_ip")"
 
-  # Self-healing: if the blocked IP maps to an allowlisted domain (exact or
-  # wildcard), add it to the ipset immediately so subsequent packets go through
-  # without waiting for the next scheduled refresh.
-  if [[ "$self_healing" == "1" ]] && { is_allowlisted_domain "$domain" || matches_wildcard_domain "$domain"; }; then
-    if resolves_to "$domain" "$dst_ip"; then
-      auto_allow_ip "$dst_ip"
-      printf '%-25s  %-10s  %-42s  %s (auto-allowed)\n' \
-        "$timestamp" "$proto:$dst_port" "$dst_ip" "$domain" >&"$fd_log"
-    else
-      printf '%-25s  %-10s  %-42s  %s (not auto-allowed: the resolver does not give this address for it)\n' \
-        "$timestamp" "$proto:$dst_port" "$dst_ip" "$domain" >&"$fd_log"
+  # Self-healing: if the blocked IP belongs to an allowlisted domain (exact or
+  # wildcard) by a trusted nameserver's answer from the last hour, or by what
+  # the resolver gives for the map's name now, add it to the ipsets immediately
+  # so subsequent packets go through without waiting for the next refresh.
+  if [[ "$self_healing" == "1" ]]; then
+    local heal_name="" listed_name=0
+    { is_allowlisted_domain "$domain" || matches_wildcard_domain "$domain"; } && listed_name=1
+    heal_name="$(trusted_name_for "$dst_ip")" || heal_name=""
+    if [[ -z "$heal_name" ]] && (( listed_name )) && resolves_to "$domain" "$dst_ip"; then
+      heal_name="$domain"
     fi
-    return
+    if [[ -n "$heal_name" ]]; then
+      local rc=0 note="auto-allowed"
+      auto_allow_ip "$dst_ip" || rc=$?
+      case "$rc" in
+        0) ;;
+        2) note="auto-allowed until the next refresh: adding it to the recent set failed" ;;
+        *) note="not auto-allowed: adding it to the ipset failed" ;;
+      esac
+      printf '%-25s  %-10s  %-42s  %s (%s)\n' \
+        "$timestamp" "$proto:$dst_port" "$dst_ip" "$heal_name" "$note" >&"$fd_log"
+      return
+    fi
+    if (( listed_name )); then
+      printf '%-25s  %-10s  %-42s  %s (not auto-allowed: %s)\n' \
+        "$timestamp" "$proto:$dst_port" "$dst_ip" "$domain" "$not_healed_why" >&"$fd_log"
+      return
+    fi
   fi
 
   printf '%-25s  %-10s  %-42s  %s\n' \
@@ -269,16 +438,44 @@ start_dns_map_builder() {
   # an AAAA-only response leaves dns.a empty, and either shape is exactly the
   # "one field missing" case that a tab/IFS-whitespace read collapses into
   # the wrong variable, silently corrupting the self-healing DNS map.
+  #
+  # The fields after dns.aaaa decide whether a response goes into the trusted
+  # map too (trusted_answers()). Its source must be a trusted nameserver
+  # (load_trusted_nameservers()), and it must have come IN from the network:
+  # sll.pkttype 0 (to this host) on an interface that is no loopback (sll.hatype
+  # 772). The agent cannot spoof an IPv4 source, but it can an IPv6 one with no
+  # privilege (IPV6_FREEBIND, measured in a container as uid 1000), and such a
+  # packet is seen leaving (pkttype 4) or on lo, never arriving on eth0. The
+  # question must be the first answer's name, as a resolver takes it: a query
+  # for a name of the agent's zone answered with "github.com A <address>" is
+  # used by no program, and recorded it would let that address through. More
+  # than one source or question (a tunnelled packet) matches none.
+  # tshark escapes no separator inside a field, and a DNS label may hold any
+  # byte: a name holding "|" would add fields, and the agent could write every
+  # value read after it, the source and the question among them, into a
+  # datagram it sends to 127.0.0.1:53. tshark prints every field, so a line
+  # with other than the 10 separators asked for is used for neither map. They
+  # are counted on the whole line: `read` drops one separator that ends its
+  # last variable, so one extra "|" before an empty dns.cname left no trace in
+  # the fields and shifted every one after the name by one.
   (
     tshark -i any -n -l \
       -f "port 53" \
       -Y "dns.flags.response == 1 and (dns.a or dns.aaaa)" \
       -T fields -E "separator=|" -e dns.resp.name -e dns.a -e dns.aaaa \
+      -e ip.src -e ipv6.src -e dns.qry.name -e sll.pkttype -e sll.hatype \
+      -e dns.count.answers -e dns.resp.type -e dns.cname \
       2>&"$fd_dns_err" | \
-    while IFS='|' read -r raw_name a_list aaaa_list; do
+    while IFS= read -r line; do
+      seps="${line//[^|]/}"
+      (( ${#seps} == 10 )) || continue
+      IFS='|' read -r raw_name a_list aaaa_list src4 src6 qname pkttype hatype n_answers rtypes cnames <<<"$line"
       # dns.resp.name can return comma-separated duplicates; take the first.
-      local name="${raw_name%%,*}"
+      local name="${raw_name%%,*}" src="${src4:-$src6}"
       [[ -z "$name" ]] && continue
+      if [[ -n "$src" && -n "${trusted_ns["$src"]:-}" && "$pkttype" == 0 && "$hatype" != 772 && "$qname" == "$name" ]]; then
+        trusted_answers "$qname" "$raw_name" "$rtypes" "$n_answers" "$a_list" "$aaaa_list" "$cnames"
+      fi
       for ip in ${a_list//,/ }; do
         [[ -z "$ip" ]] && continue
         flock "$dns_map_lock" bash -c '
@@ -357,6 +554,11 @@ start_blocked_watcher
 printf 'Blocked traffic capture started → %s\n' "$capture_dir"
 if [[ "$self_healing" == "1" ]]; then
   printf '  self-healing: ON (exact + wildcard domain matching)\n'
+  if (( ${#trusted_ns[@]} )); then
+    printf '  answers trusted from nameserver(s): %s\n' "$(printf '%s\n' "${!trusted_ns[@]}" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  else
+    printf '  answers trusted from nameserver(s): none (only what the resolver answers when a packet is dropped counts)\n'
+  fi
 else
   printf '  self-healing: OFF (logging only)\n'
 fi

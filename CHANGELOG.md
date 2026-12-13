@@ -296,6 +296,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Restricted mode no longer forgets an allowlisted name's address a minute
+  after a lookup returned it.** The refresh rebuilt the allowlist's address
+  sets from that minute's lookups every 60 s, so it forgot an address a
+  program was still connecting to, and with it each address self-healing had
+  let through. Some names get another answer on each lookup (`dl.google.com`
+  gave one other address in about one lookup in twenty, measured), and the
+  self-healing check, which asked the resolver again when the packet was
+  dropped, could not confirm the answer a program had been given: a Gradle
+  build kept connecting for 22 minutes to two such addresses, 1,364 drops
+  logged as "not auto-allowed" (issue #464). Two changes:
+  - Every address the refresh's lookups return, and each self-healed one, is
+    also kept in `allowed_ipv4_recent` / `allowed_ipv6_recent`, which the
+    firewall accepts and the kernel empties of an address an hour after a
+    lookup last returned it or self-healing last let it through.
+  - Self-healing also believes the answers this container's own nameserver
+    gave to any program in it in the last hour, for an allowlisted name.
+    Only answers that came in from the network count, and of those only the
+    addresses a resolver hands the program that asked: the answer section's
+    records for the name asked or a CNAME on the way, never the extra
+    addresses a resolver adds, such as an `MX` query's mail servers'.
+    Answers from a nameserver the agent could answer as itself are never
+    believed: a loopback, IPv6 link-local or unspecified one (Docker's
+    127.0.0.11 on a user-defined network among them, where only the
+    refresh's lookups count), and one at an address of the container; nor is
+    an answer for a name that is no plain host name, or whose first record is
+    not for the name asked. The start of the capture names the nameservers it
+    believes. **This narrows
+    RT-14's guard, the user's choice:** the agent can send the query itself,
+    so it knows its ID, and someone outside who can send packets to this host
+    that look as if they came from the nameserver needs one packet where they
+    needed to guess among 65,536 IDs.
+  - The agent can no longer send IPv6 from an address that is not the
+    container's own. A process with no privilege could, and so forge a
+    nameserver's answer to the refresh's lookups, which the new sets would
+    have kept for an hour; IPv4 already refused it.
+
 - **`tests/test-integration-runner.sh` no longer reaches the host's docker
   or the internet** (bugs review TST-70). Its checks that source
   `tests/integration/run.sh` asked the capability probes of the real
