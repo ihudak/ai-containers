@@ -277,6 +277,16 @@ if (( has_sync )); then
 else
   printf 'SKIP: the workflow names no FALSIFY_SYNC_TARGET, so there is no syncsh shard to damage\n'
 fi
+# verify-on-host.sh's shard (GAP-2), the same way: one job, verifyhost, which
+# runs it whole with neither flag, as version runs version.sh.
+has_verifyhost=0
+grep -q '^FALSIFY_VERIFYHOST_TARGET=.' <(split_env "$WF") && has_verifyhost=1
+if (( has_verifyhost )); then
+  caught verifyhostdrop 's/ verifyhost,//' "a matrix without verify-on-host.sh's shard is caught"
+  caught verifyhostforgot 's/ --exclude-target "$FALSIFY_VERIFYHOST_TARGET"//' "a rest shard that does not leave out verify-on-host.sh is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_VERIFYHOST_TARGET, so there is no verifyhost shard to damage\n'
+fi
 
 # ── Phase 6 runs each target with the flags CI runs it with ──────────────────
 # verify-on-host.sh's Phase 6 runs the corpus on a developer host, and runs each

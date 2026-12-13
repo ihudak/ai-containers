@@ -241,10 +241,11 @@ jobs:
         # common-K are sandbox-common.sh's and reposh-K repo.sh's (GAP-2;
         # not repo-K, which would read as repo-git-reset.sh's); buildsh,
         # projinit and syncsh run build.sh, project-init.sh and
-        # sync-to-projects.sh whole, as version and group run theirs. Each
+        # sync-to-projects.sh whole, and verifyhost verify-on-host.sh, as
+        # version and group run theirs. Each
         # list here and its FALSIFY_*_SLICES below must agree;
         # tests/test-falsify-shards.sh checks that slices 1..N each run once.
-        shard: [repo-git-reset-1, repo-git-reset-2, version, group, project-1, project-2, project-3, project-4, project-5, project-6, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, rest-1, rest-2, deep]
+        shard: [repo-git-reset-1, repo-git-reset-2, version, group, project-1, project-2, project-3, project-4, project-5, project-6, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, verifyhost, rest-1, rest-2, deep]
     env:
       FALSIFY_SPLIT_TARGET: repo-git-reset.sh
       # repo-git-reset.sh, and rest below, run as two slices each (bugs review
@@ -317,6 +318,13 @@ jobs:
       # are in rest.
       FALSIFY_PROJINIT_TARGET: project-init.sh
       FALSIFY_SYNC_TARGET: sync-to-projects.sh
+      # verify-on-host.sh (GAP-2) has a shard of its own by the same rule,
+      # verifyhost, run as version.sh's is, with neither flag: its oracle is
+      # one test file, tests/test-verify-exit-code.sh. Its 261 mutants took
+      # 166 worker-minutes on 6 local workers of a busy host (2026-12-12):
+      # in rest, about 42 minutes more over its two slices, which took 47 to
+      # 61 minutes of their 90 in main's four runs that day.
+      FALSIFY_VERIFYHOST_TARGET: verify-on-host.sh
       # rest's slices: every target that has no shard of its own, each dealt
       # in two. A slice of a target with fewer distinct identities than N is
       # refused at generation, naming the target
@@ -381,9 +389,11 @@ jobs:
             buildsh) select=(--target "$FALSIFY_BUILD_TARGET" --select-oracles --stop-at-kill) ;;
             projinit) select=(--target "$FALSIFY_PROJINIT_TARGET" --select-oracles --stop-at-kill) ;;
             syncsh) select=(--target "$FALSIFY_SYNC_TARGET" --select-oracles --stop-at-kill) ;;
+            verifyhost) select=(--target "$FALSIFY_VERIFYHOST_TARGET") ;;
             rest-*) select=(--exclude-target "$FALSIFY_SPLIT_TARGET" --exclude-target "$FALSIFY_VERSION_TARGET" --exclude-target "$FALSIFY_GROUP_TARGET"
                             --exclude-target "$FALSIFY_COMMON_TARGET" --exclude-target "$FALSIFY_PROJECT_TARGET" --exclude-target "$FALSIFY_REPO_TARGET"
                             --exclude-target "$FALSIFY_BUILD_TARGET" --exclude-target "$FALSIFY_PROJINIT_TARGET" --exclude-target "$FALSIFY_SYNC_TARGET"
+                            --exclude-target "$FALSIFY_VERIFYHOST_TARGET"
                             --slice "${SHARD#rest-}/$FALSIFY_REST_SLICES") ;;
             deep) select=(--deep) ;;
             *) echo "unknown falsify shard: $SHARD" >&2; exit 2 ;;
