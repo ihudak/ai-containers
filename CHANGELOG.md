@@ -22,6 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The docs say how to register the server once per group and how to finish the
   sign-in from a container, whose `localhost` callback the host's browser
   cannot reach. See `docs/components/figma.md`.
+- **Google Fonts: `google-fonts=ON | OFF`.** Allowlists `fonts.googleapis.com`
+  and `fonts.gstatic.com` for builds that download the fonts a site uses;
+  installs nothing. In restricted mode a Next.js build using `next/font/google`
+  failed without them, and a Next.js 12 build putting a linked font's stylesheet
+  into its pages skipped it (measured). The addresses both names resolve to
+  also serve Cloud Storage, as the docs say. See
+  `docs/components/google-fonts.md`.
 - **Android builds: `android-sdk=ON | OFF`, `android-sdk-packages=` and
   `expo=ON | OFF`.** `android-sdk=ON` (with a JDK key) installs an Android SDK
   at the first start of a group into its Docker volume

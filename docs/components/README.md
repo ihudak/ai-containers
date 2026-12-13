@@ -158,6 +158,12 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 |---|---|---|
 | `figma` | ON / OFF | [Allowlists Figma's remote MCP server](figma.md), its sign-in and its asset downloads (`www.figma.com`); the server writes to Figma too; installs nothing |
 
+### Web builds
+
+| Key | Values | What it does |
+|---|---|---|
+| `google-fonts` | ON / OFF | [Allowlists Google Fonts](google-fonts.md) for a build that downloads the fonts it uses, such as Next.js's `next/font/google`; its addresses also serve Cloud Storage; installs nothing |
+
 ### Media and documents
 
 | Key | Values | What it does |

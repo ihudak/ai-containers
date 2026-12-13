@@ -151,5 +151,13 @@ accepts 'figma=OFF'
 refuses 'figma takes ON or OFF' 'figma=yes'
 refuses 'figma' 'figma=on'
 
+# google-fonts: ON | OFF, allowlist-only like figma, and off unless asked for.
+grep -qx 'google-fonts=OFF' "$ENGINE_DIR/sandbox.conf" && pass "sandbox.conf ships google-fonts=OFF" \
+  || fail "sandbox.conf does not ship google-fonts=OFF"
+accepts 'google-fonts=ON'
+accepts 'google-fonts=OFF'
+refuses 'google-fonts takes ON or OFF' 'google-fonts=yes'
+refuses 'google-fonts' 'google-fonts=on'
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

@@ -593,11 +593,11 @@ if [[ -f "$ENGINE_DIR/sandbox.conf" && -f "$ENGINE_DIR/build.sh" ]]; then
       check "a runtime-only key (mkdocs=) leaves the config digest alone" \
         "$base_cfg" "$(cfg_of "$TMP/mkdocs.conf")"
     fi
-    # An ALLOWLIST-ONLY key (issue #462). `figma=` and `expo=` add no build
-    # argument: each only adds a fragment to the allowlist the build bakes into
-    # the image. An image built before one was flipped lets through hosts the
+    # An ALLOWLIST-ONLY key (issue #462). `figma=`, `expo=` and `google-fonts=`
+    # add no build argument: each only adds a fragment to the allowlist the
+    # build bakes into the image. An image built before one was flipped lets through hosts the
     # config no longer asks for, or blocks ones it now does, so it is stale.
-    for key in figma expo; do
+    for key in figma expo google-fonts; do
       sed "s/^$key=.*/$key=ON/" "$ENGINE_DIR/sandbox.conf" > "$TMP/$key-on.conf"
       sed "s/^$key=.*/$key=OFF/" "$ENGINE_DIR/sandbox.conf" > "$TMP/$key-off.conf"
       if ! grep -qx "$key=ON" "$TMP/$key-on.conf" || ! grep -qx "$key=OFF" "$TMP/$key-off.conf"; then

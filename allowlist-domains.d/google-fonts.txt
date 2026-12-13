@@ -1,0 +1,10 @@
+# Google Fonts (google-fonts=ON) — see docs/components/google-fonts.md.
+#
+#   fonts.googleapis.com  the font stylesheets (/css, /css2).
+#   fonts.gstatic.com     the font files those stylesheets point at.
+#
+# Measured 2026-12-13: a Next.js 15.5 build using next/font/google reaches both
+# and fails without them; a Next.js 12.3 build inlining a <link> to Google Fonts
+# reaches the first, and without it passes with the font left un-inlined.
+fonts.googleapis.com
+fonts.gstatic.com
