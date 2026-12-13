@@ -284,8 +284,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   workflow and of `container-only.conf`, and Phase 4's runner; 261 mutants,
   all killed but three `|| true`s, which are `EQUIVALENT`. It runs in a
   shard of its own, `verifyhost`.
+- **`tests/integration/run.sh` is a falsify target** (feature-gaps review
+  GAP-2, which this completes). `tests/test-integration-runner.sh` now runs
+  `it_timeout`'s pure-bash fallback, asks the capability probes of a fake
+  daemon with nothing forced, and makes a built run end to end in a fake
+  repository; it checks the exit statuses of `--help`, `--list` and
+  `--list-caps`, what an empty selection blames, the summary's lists, the
+  failure report and `IT_DOCKER_HOST`. 301 mutants, all killed but thirteen
+  returns and `|| true`s whose status nothing reads, which are `EQUIVALENT`.
+  It runs in a shard of its own, `itrun`.
 
 ### Fixed
+
+- **`tests/test-integration-runner.sh` no longer reaches the host's docker
+  or the internet** (bugs review TST-70). Its checks that source
+  `tests/integration/run.sh` asked the capability probes of the real
+  daemon: a probe network, probe containers from an `ai-sandbox-it` image
+  where one was there, and a pull of the DNS image from Docker Hub; three
+  `--list-caps` checks sent a request to `example.com`. Under the mutation
+  tier, a mutant that skipped the sourced-only return ran the real
+  `build.sh`, which built an image and recorded it in
+  `~/.ai-containers/image-projects.conf`. A stand-in docker and curl now
+  sit first on the test's `PATH`, with a `HOME` and an empty cases
+  directory of its own, and its last check says what reached them.
 
 - **The launcher warns when an allowlist-only key changed since the build.**
   `figma=`, `expo=` and `android-sdk=`'s allowlist add a fragment to the

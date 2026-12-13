@@ -803,9 +803,9 @@ fi
 # with no verdict changed, so about 12 hours, if that scaling holds for the
 # largest targets, which no Mac has measured under load yet (PLAT-14). repo.sh,
 # build.sh, GAP-2's five small targets, its four schema targets,
-# tests/integration/lib.sh and verify-on-host.sh became targets after that
-# measurement (2026-12-07, 2026-12-08, 2026-12-10, 2026-12-11 and, the
-# last two, 2026-12-12), so they are not in it,
+# tests/integration/lib.sh, verify-on-host.sh and tests/integration/run.sh
+# became targets after that measurement (between 2026-12-07 and
+# 2026-12-13), so they are not in it,
 # and the banner says more than 12 hours rather than understate them.
 if (( fl_mac )); then
   # THE `(jobs=X, timeout=Y)` SUBSTRING IS AN ASSERTED CONTRACT, not prose.
@@ -820,9 +820,10 @@ if (( fl_mac )); then
   sub "  EXPECT MORE THAN 12 HOURS: on a Mac on 2026-12-05 the targets it ran then"
   sub "  took about 38 hours at one worker, and four workers ran a sample 3.17x faster"
   sub "  (feature-gaps review GAP-32); repo.sh, build.sh, project-init.sh,"
-  sub "  sync-to-projects.sh, tests/integration/lib.sh, verify-on-host.sh and six"
-  sub "  smaller targets since add what no Mac has timed yet (383, 65, 132, 70, 39,"
-  sub "  166 and 15 worker-minutes on Linux). It is not hung."
+  sub "  sync-to-projects.sh, tests/integration/lib.sh, verify-on-host.sh,"
+  sub "  tests/integration/run.sh and six smaller targets since add what no Mac has"
+  sub "  timed yet (383, 65, 132, 70, 39, 166, 104 and 15 worker-minutes on Linux)."
+  sub "  It is not hung."
   sub "  FALSIFY_JOBS overrides; raise FALSIFY_TIMEOUT with it, because the clock is"
   sub "  what load eats first."
 else
@@ -833,7 +834,7 @@ else
   sub "  sync-to-projects.sh about 30 and 20, estimated from their times here"
   sub "  (2026-12-10), GAP-2's four schema targets about 2 (2026-12-11),"
   sub "  tests/integration/lib.sh about 10 and verify-on-host.sh about 42"
-  sub "  (2026-12-12)."
+  sub "  (2026-12-12), and tests/integration/run.sh about 26 (2026-12-13)."
 fi
 # THE TARGETS CI RUNS WITH ORACLE SELECTION, and how they run here. CI's
 # project-K shards run FALSIFY_PROJECT_TARGET (project.sh), its common-K

@@ -12,7 +12,10 @@
 #   false confidence that let a dead capture daemon look green for months.
 #
 # Hermetic: synthetic cases in a temp dir via IT_CASES_DIR, capabilities forced
-# via IT_FORCE_CAPS, fake docker on PATH so nothing can reach a real daemon.
+# via IT_FORCE_CAPS, fake docker on PATH so nothing can reach a real daemon:
+# the checks that execute run.sh put a fake of their own first, and a stand-in
+# for a missing daemon and network sits behind them all, answering whatever a
+# check that only sources it does not fake itself (below).
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,7 +26,39 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1"$'\n'"       expected: $2"$'\n'"       got:      $3"; fi; }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+# Removed only by this process: the it_timeout check below runs in the
+# background (tests/test-exit-trap-ownership.sh).
+TMP_OWNER="$BASHPID"
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
+
+# ── Nothing here reaches the host's docker, network or home (TST-70) ──────────
+# The checks that source run.sh ask its capability probes unforced, and a
+# sourced run.sh that misses its IT_SOURCE_ONLY return (a falsify mutant) goes
+# on into a whole run. Both reached the host's docker before: a probe network,
+# a NET_ADMIN probe container from an ai-sandbox-it image if one was there, a
+# pull of the DNS image from Docker Hub, and under such a mutant a real
+# build.sh, which wrote the image's project into ~/.ai-containers. So a docker
+# that is no daemon and a curl that reaches nothing sit first on PATH, behind
+# any fake a check puts in front of them, HOME is a directory of this test's
+# (IT_SCRATCH defaults below it), and the default cases directory is empty, so
+# a whole run ends before it builds anything. Each call they get is recorded;
+# the last check below says what may reach them. A developer's own IT_*
+# settings are not this test's either, and one goes around PATH:
+# IT_REAL_DOCKER names the docker the launcher probe runs directly. Every
+# check sets what it needs.
+while IFS= read -r _var; do unset "$_var"; done < <(compgen -e | grep '^IT_')
+GUARD_BIN="$TMP/bin-guard"; mkdir -p "$GUARD_BIN" "$TMP/home" "$TMP/no-cases"
+GUARD_LOG="$TMP/guard-calls.log"; : > "$GUARD_LOG"
+for _tool in docker curl; do
+  _rc=1; [[ "$_tool" == curl ]] && _rc=7
+  cat > "$GUARD_BIN/$_tool" <<GUARD_STUB_EOF
+#!/bin/sh
+printf '%s %s\n' $_tool "\$*" >> "$GUARD_LOG"
+exit $_rc
+GUARD_STUB_EOF
+  chmod +x "$GUARD_BIN/$_tool"
+done
+export PATH="$GUARD_BIN:$PATH" HOME="$TMP/home" IT_CASES_DIR="$TMP/no-cases"
 
 # tests/integration/run.sh's own path is not layout-sensitive (tests/ sits at
 # the same place in both layouts; only sandbox.sh et al. move into base/ in
@@ -48,6 +83,27 @@ source "$RUNNER"
 "\$@"
 EOF
 chmod +x "$TMP/callfn.sh"
+
+# ── it_timeout's pure-bash fallback (its result is checked further down) ──────
+# run.sh falls back to a bash loop where neither `timeout` nor `gtimeout` is on
+# PATH, as on a Mac without Homebrew's coreutils. Here run.sh is sourced with a
+# PATH that holds neither. The check runs in the background because it waits
+# out a 1 s deadline. It starts before anything else because a run.sh that took
+# the fallback everywhere spends a second on every case it runs, and the checks
+# below then took long enough to reach the falsify tier's clock before any of
+# them printed a FAIL line.
+NOTO_BIN="$TMP/bin-no-timeout"; mkdir -p "$NOTO_BIN"
+for _tool in bash dirname date sleep; do
+  _tool_path="$(command -v "$_tool")" && ln -s "$_tool_path" "$NOTO_BIN/$_tool"
+done
+cat > "$TMP/noto-driver.sh" <<EOF
+export IT_SOURCE_ONLY=1
+source "$RUNNER"
+it_timeout 1 sleep 6;                   printf 'deadline rc=%s\n' "\$?"
+it_timeout 5 bash -c 'sleep 1; exit 3'; printf 'in-time rc=%s\n' "\$?"
+EOF
+PATH="$NOTO_BIN" bash "$TMP/noto-driver.sh" > "$TMP/noto.out" 2>&1 &
+NOTO_PID=$!
 
 bash -n "$RUN" && pass "run.sh bash -n" || fail "run.sh bash -n"
 
@@ -121,9 +177,13 @@ has() { grep -qE "$2" <<<"$1"; }
 rc_of() { printf '%s' "$1" | sed -n 's/^RC=//p' | tail -1; }
 
 # ── --list needs no capabilities and no daemon ─────────────────────────────────
-out="$(IT_CASES_DIR="$CASES" bash "$RUN" --list 2>&1)"
+out="$(IT_CASES_DIR="$CASES" bash "$RUN" --list 2>&1; printf '\nRC=%s\n' "$?")"
 has "$out" '010-alpha' && pass "--list shows a case" || fail "--list shows a case"
 has "$out" 'security fast' && pass "--list shows tags" || fail "--list shows tags"
+check "--list exits 0" "0" "$(rc_of "$out")"
+out="$(run_it --help)"
+has "$out" '^Usage: tests/integration/run.sh' && pass "--help prints the usage" || fail "--help prints the usage -- got: $out"
+check "--help exits 0" "0" "$(rc_of "$out")"
 
 # ── Tag selection ──────────────────────────────────────────────────────────────
 out="$(IT_FORCE_CAPS="docker netadmin dns" run_it --tags fast)"
@@ -201,6 +261,12 @@ has "$out" '050-eps' \
 out="$(IT_FORCE_CAPS="docker netadmin dns" run_it --tags fast)"
 has "$out" '060-zeta.*FAIL' && pass "a failing case is reported FAIL" || fail "a failing case is reported FAIL"
 [[ "$(rc_of "$out")" != "0" ]] && pass "a failing case fails the run" || fail "a failing case fails the run"
+has "$out" '^failing: .*060-zeta' \
+  && pass "the summary names the failing cases" \
+  || fail "the summary names the failing cases -- got: $out"
+has "$out" '^skipped: .*080-theta' \
+  && pass "the summary names the skipped cases" \
+  || fail "the summary names the skipped cases -- got: $out"
 
 # ── The asserted-nothing guard, carried over from tests/run-all.sh ─────────────
 has "$out" '070-eta.*FAIL.*asserted nothing' \
@@ -223,12 +289,19 @@ mkcase 071-forgot-finish "forgotfinish" "docker" \
   'echo "PASS: something real happened first"; echo "FAIL: a real assertion failed here"; exit 0'
 out="$(IT_FORCE_CAPS="docker" run_it --tags forgotfinish)"
 has "$out" '071-forgot-finish.*FAIL.*printed 1 FAIL.*never reached it_finish' \
-  && pass "a case with a FAIL: line but rc=0 is reported FAIL, not PASS" \
-  || fail "a case with a FAIL: line but rc=0 is reported FAIL, not PASS -- got: $out"
+  && pass "a case with a FAIL line but rc=0 is reported FAIL, not PASS" \
+  || fail "a case with a FAIL line but rc=0 is reported FAIL, not PASS -- got: $out"
 [[ "$(rc_of "$out")" != "0" ]] \
   && pass "that same case fails the run's own exit code" \
   || fail "that same case fails the run's own exit code (rc=$(rc_of "$out"))"
 rm -f "$CASES/071-forgot-finish.sh"
+
+# ── it_timeout's pure-bash fallback (started at the top) ──────────────────────
+wait "$NOTO_PID"
+check "without timeout or gtimeout, it_timeout stops a command at its deadline with 124" \
+  "deadline rc=124" "$(grep '^deadline' "$TMP/noto.out")"
+check "without timeout or gtimeout, it_timeout returns the status of a command that ends in time" \
+  "in-time rc=3" "$(grep '^in-time' "$TMP/noto.out")"
 
 # ── Timeout is enforced per case, not per run ─────────────────────────────────
 mkcase 090-hang "fast" "docker" 'echo "PASS: started"; sleep 60'
@@ -323,8 +396,8 @@ mkcase 100-loud-fail "fast" "docker" \
   'echo "FAIL: distinctive-marker-loud-fail"; for i in $(seq 1 60); do echo "noise line $i"; done; exit 1'
 out="$(IT_FORCE_CAPS="docker" run_it --tags fast)"
 has "$out" 'FAIL: distinctive-marker-loud-fail' \
-  && pass "a failing case's FAIL: line survives 60 lines of trailing output" \
-  || fail "a failing case's FAIL: line survives 60 lines of trailing output"
+  && pass "a failing case's FAIL line survives 60 lines of trailing output" \
+  || fail "a failing case's FAIL line survives 60 lines of trailing output"
 rm -f "$CASES/100-loud-fail.sh"
 
 # ── A failing case's CONTAINER LOGS survive the diagnostics tail too ──────────
@@ -357,6 +430,15 @@ out="$(IT_FORCE_CAPS="docker" run_it --tags fast)"
 has "$out" 'distinctive-container-log-line-101' \
   && pass "a failing case's container-log line survives the diagnostics tail" \
   || fail "a failing case's container-log line survives the diagnostics tail"
+# The line above also reaches the report as failure context (it is indented
+# and follows the FAIL line), so it alone does not show the block was printed.
+clog_hdr='── container logs (from it_diagnose'
+check "the container-logs block is printed once, for the one failing case that has container logs" \
+  "1" "$(grep -cF -- "$clog_hdr" <<<"$out")"
+clog_block="$(grep -A1 -F -- "$clog_hdr" <<<"$out")"
+has "$clog_block" 'distinctive-container-log-line-101' \
+  && pass "the container-logs block holds that case's container logs" \
+  || fail "the container-logs block holds that case's container logs -- got: $clog_block"
 rm -f "$CASES/101-diag-container-logs.sh"
 
 # ── $IT_SCRATCH survives a run with failures, is removed after a clean one ────
@@ -398,6 +480,7 @@ out="$(IT_FORCE_CAPS="docker" run_it --list-caps)"
 has "$out" 'FORCED' \
   && pass "IT_FORCE_CAPS is reported in the banner, never applied silently" \
   || fail "IT_FORCE_CAPS is reported in the banner, never applied silently"
+check "--list-caps exits 0" "0" "$(rc_of "$out")"
 
 # ── Portability: no GNU coreutils ───────────────────────────────────────────────
 # macOS ships neither `timeout` nor a BSD equivalent. Before the it_timeout shim,
@@ -455,8 +538,20 @@ STUB
 }
 ext_calls() { [ -f "$EXT_LOG" ] && wc -l < "$EXT_LOG" | tr -d ' ' || echo 0; }
 
+# A daemon that answers `info`, makes a network and has every image, so each
+# probe in the docker block runs too, against this fake: the probe containers
+# it is asked to run fail to start, and the DNS image needs no pull.
+EXTDOCK_BIN="$TMP/bin-extdock"; mkdir -p "$EXTDOCK_BIN"
+cat > "$EXTDOCK_BIN/docker" <<'EXTDOCK_EOF'
+#!/bin/sh
+case "$1" in info|network|image) exit 0 ;; esac
+exit 1
+EXTDOCK_EOF
+chmod +x "$EXTDOCK_BIN/docker"
+
 ext_stub 0
-PATH="$EXT_BIN:$PATH" bash "$TMP/callfn.sh" have_cap docker >/dev/null 2>&1
+PATH="$EXT_BIN:$EXTDOCK_BIN:$PATH" bash "$TMP/callfn.sh" have_cap docker >/dev/null 2>&1
+check "a daemon that answers is found, so the check below runs the docker block" "0" "$?"
 if [ "$(ext_calls)" = "0" ]; then
   pass "a run that never asks for external makes NO outbound request"
 else
@@ -464,7 +559,6 @@ else
 fi
 
 ext_stub 0
-PATH="$EXT_BIN:$PATH" bash "$TMP/callfn.sh" bash -c 'have_cap external; have_cap external; have_cap external' >/dev/null 2>&1 || true
 PATH="$EXT_BIN:$PATH" bash -c "export IT_SOURCE_ONLY=1 IT_IMAGE=ai-sandbox-it; . '$RUNNER'; have_cap external; have_cap external; have_cap external" >/dev/null 2>&1
 if [ "$(ext_calls)" = "1" ]; then
   pass "three asks for external cost exactly ONE outbound request (memoised)"
@@ -1025,6 +1119,9 @@ printf '%s\n' "\$*" >> "$NOINFO_LOG"
 exit 1
 EOF
 chmod +x "$NOINFO_BIN/docker"
+# --list-caps asks the external probe too: a curl of its own that reaches
+# nothing, so this run makes no request (TST-70).
+printf '#!/bin/sh\nexit 7\n' > "$NOINFO_BIN/curl"; chmod +x "$NOINFO_BIN/curl"
 
 out="$(IT_RUBY_VERSIONS=3.3.6,3.4.5 PATH="$NOINFO_BIN:$PATH" bash "$RUN" --list-caps 2>&1)"
 case "$out" in *multiruby*) pass "detect_caps reports multiruby when two versions are configured" ;;
@@ -1139,6 +1236,9 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$LISTCAPS_BIN/docker"
+# --list-caps asks the external probe too: a curl of its own that reaches
+# nothing, so this run makes no request (TST-70).
+printf '#!/bin/sh\nexit 7\n' > "$LISTCAPS_BIN/curl"; chmod +x "$LISTCAPS_BIN/curl"
 
 # ── F66: --list-caps must not litter the real cache ──────────────────────────
 # probe_launcher used to hang its PATH directory off $IT_SCRATCH, so `mkdir -p`
@@ -1174,6 +1274,9 @@ case "$1" in
 esac
 EOF
 chmod +x "$F66_BIN/docker"
+# --list-caps asks the external probe too: a curl of its own that reaches
+# nothing, so this run makes no request (TST-70).
+printf '#!/bin/sh\nexit 7\n' > "$F66_BIN/curl"; chmod +x "$F66_BIN/curl"
 f66_home="$TMP/f66-home"; mkdir -p "$f66_home"
 HOME="$f66_home" PATH="$F66_BIN:$PATH" IT_REAL_DOCKER="$F66_BIN/docker" \
   bash "$RUN" --list-caps --reuse-image --image f66-img >/dev/null 2>&1
@@ -1436,12 +1539,11 @@ has "$out" 'capabilities:' \
   && fail "an executed IT_SOURCE_ONLY run must not reach capability detection -- got: $out" \
   || pass "an executed IT_SOURCE_ONLY run never reaches capability detection"
 
-# And the other invocation mode is untouched: sourcing still returns cleanly,
-# which is what every callfn.sh assertion above depends on.
-bash "$TMP/callfn.sh" true >/dev/null 2>&1
-[[ "$?" -eq 0 ]] \
-  && pass "sourcing run.sh with IT_SOURCE_ONLY still returns 0 (the guard's supported mode)" \
-  || fail "sourcing run.sh with IT_SOURCE_ONLY still returns 0"
+# And the other invocation mode is untouched: sourcing returns to the caller,
+# which goes on to call the function it names. Every callfn.sh assertion above
+# depends on that.
+check "sourcing run.sh with IT_SOURCE_ONLY returns to the caller (the guard's supported mode)" \
+  "reached" "$(bash "$TMP/callfn.sh" printf reached 2>/dev/null)"
 
 # ── --dry-run previews a selection; --list deliberately does not ──────────────
 # The containment guard (tests/test-layer-containment.sh) compares one layer's
@@ -1542,8 +1644,8 @@ for label in "path:" "shebang:" "error:"; do
 done
 # The context must not cost the assertion lines their guaranteed place.
 has "$out" 'FAIL: codex is present but FAILED TO RUN' \
-  && pass "the FAIL: assertion itself still reaches the report" \
-  || fail "the FAIL: assertion itself still reaches the report"
+  && pass "the FAIL assertion itself still reaches the report" \
+  || fail "the FAIL assertion itself still reaches the report"
 has "$out" 'PASS: reached the check' \
   && pass "PASS: lines still reach the report" \
   || fail "PASS: lines still reach the report"
@@ -1556,9 +1658,9 @@ has "$out" 'PASS: reached the check' \
 # that intended behaviour as a regression.
 noise="$(printf '%s' "$extract" | grep -c 'ipset noise line')"
 if [[ "$noise" -le 8 ]]; then
-  pass "context after a FAIL: is bounded ($noise filler line(s) in the extract)"
+  pass "context after a FAIL line is bounded ($noise filler line(s) in the extract)"
 else
-  fail "context after a FAIL: is bounded — $noise filler line(s) leaked into the extract"
+  fail "context after a FAIL line is bounded — $noise filler line(s) leaked into the extract"
 fi
 rm -f "$CASES/090-ctx.sh"
 
@@ -1661,6 +1763,7 @@ chmod +x "$RS_BIN_NOOP/docker"
 : > "$RS_LOG"
 RS_PLAIN="$TMP/rs-plain"; mkdir -p "$RS_PLAIN/a/b"; echo x > "$RS_PLAIN/a/b/f"
 RS_LOG="$RS_LOG" PATH="$RS_BIN_OK:$PATH" "$TMP/callfn.sh" it_remove_scratch "$RS_PLAIN" >/dev/null 2>&1
+check "it_remove_scratch returns 0 when plain rm -rf suffices" "0" "$?"
 if [[ ! -e "$RS_PLAIN" ]]; then
   pass "it_remove_scratch removes an ordinary scratch tree"
 else
@@ -1702,6 +1805,7 @@ else
 : > "$RS_LOG"
 RS_STUCK="$TMP/rs-stuck"; mk_stuck "$RS_STUCK"
 RS_LOG="$RS_LOG" PATH="$RS_BIN_OK:$PATH" "$TMP/callfn.sh" it_remove_scratch "$RS_STUCK" >/dev/null 2>&1
+check "it_remove_scratch returns 0 when the escalation removes the tree" "0" "$?"
 if [[ ! -e "$RS_STUCK" ]]; then
   pass "it_remove_scratch removes a tree a plain rm -rf cannot"
 else
@@ -1856,6 +1960,359 @@ if grep -qF 'opt=[]' <<<"$out"; then
 else
   fail "a case elsewhere receives an empty IT_SELINUX_OPT — got: $(grep 'opt=' <<<"$out")"
 fi
+
+
+# ── fatal_no_selection names what narrowed the selection to nothing ──────────
+out="$(IT_FORCE_CAPS="docker" run_it --tags no-such-tag)"
+has "$out" 'selection was --tags "no-such-tag"' \
+  && pass "an empty selection by --tags names the tags" \
+  || fail "an empty selection by --tags names the tags -- got: $out"
+has "$out" 'narrowed it further' \
+  && fail "an empty selection with no --variant does not blame --variant -- got: $out" \
+  || pass "an empty selection with no --variant does not blame --variant"
+has "$out" 'no case files found' \
+  && fail "an empty selection from a corpus that has cases does not say there are none -- got: $out" \
+  || pass "an empty selection from a corpus that has cases does not say there are none"
+check "an empty selection exits 1" "1" "$(rc_of "$out")"
+
+out="$(IT_FORCE_CAPS="docker" run_it --variant android)"   # the corpus has no android case
+has "$out" 'variant "android" narrowed it further' \
+  && pass "an empty selection by --variant names the variant" \
+  || fail "an empty selection by --variant names the variant -- got: $out"
+has "$out" 'selection was --tags' \
+  && fail "an empty selection with no --tags or --exclude does not blame them -- got: $out" \
+  || pass "an empty selection with no --tags or --exclude does not blame them"
+
+mkdir -p "$TMP/no-cases"
+out="$(PATH="$FAKE_BIN:$PATH" IT_CASES_DIR="$TMP/no-cases" IT_SCRATCH="$TMP/scratch" IT_FORCE_CAPS="docker" \
+       bash "$RUN" --reuse-image --image fake-img 2>&1)"
+grep -qF -- "no case files found in $TMP/no-cases" <<<"$out" \
+  && pass "an empty corpus is named as one" \
+  || fail "an empty corpus is named as one -- got: $out"
+
+# ── A run where every case passes prints no failure report and no lists ───────
+out="$(IT_FORCE_CAPS="docker" run_it --cases 010-alpha)"
+has "$out" '^failing:' \
+  && fail "a run with no failing case prints no failing: line -- got: $out" \
+  || pass "a run with no failing case prints no failing: line"
+has "$out" '^skipped:' \
+  && fail "a run with no skipped case prints no skipped: line -- got: $out" \
+  || pass "a run with no skipped case prints no skipped: line"
+has "$out" '── diagnostics' \
+  && fail "a passing case gets no failure report -- got: $out" \
+  || pass "a passing case gets no failure report"
+
+# ── Failure context is what follows a FAIL line, never a PASS line ────────────
+# The indented line follows the PASS line and lies more than 40 lines before
+# the end of the log, so the diagnostics tail does not show it either.
+mkcase 102-ctx-after-pass "security fast" "docker" '
+echo "PASS: early check"
+printf "     indented-after-pass-marker\n"
+echo "FAIL: later check"
+i=0; while [ $i -lt 60 ]; do echo "filler line $i"; i=$((i+1)); done
+exit 1'
+out="$(IT_FORCE_CAPS="docker" run_it --cases 102-ctx-after-pass)"
+has "$out" '102-ctx-after-pass.*FAIL' \
+  && pass "the case with a PASS line and then a FAIL line is reported FAIL" \
+  || fail "the case with a PASS line and then a FAIL line is reported FAIL -- got: $out"
+has "$out" 'indented-after-pass-marker' \
+  && fail "an indented line after a PASS line is not shown as failure context -- got: $out" \
+  || pass "an indented line after a PASS line is not shown as failure context"
+rm -f "$CASES/102-ctx-after-pass.sh"
+
+# ── IT_DOCKER_HOST: from DOCKER_HOST when unset, kept when set (even empty) ───
+DH_CASES="$TMP/dh-cases"; mkdir -p "$DH_CASES"
+cat > "$DH_CASES/010-dh.sh" <<'DH_CASE_EOF'
+#!/usr/bin/env bash
+# summary:  synthetic: what IT_DOCKER_HOST a case receives
+# tags:     harness fast
+# requires: docker
+printf 'PASS: host=[%s]\n' "${IT_DOCKER_HOST-unset}"
+DH_CASE_EOF
+dh_run() {  # VAR=value… → run.sh's combined output
+  env -u IT_DOCKER_HOST DOCKER_HOST=tcp://dh-test:2375 PATH="$FAKE_BIN:$PATH" IT_CASES_DIR="$DH_CASES" \
+    IT_SCRATCH="$TMP/dh-scratch" IT_FORCE_CAPS=docker "$@" bash "$RUN" --reuse-image --image fake-img -v 2>&1
+}
+out="$(dh_run)"
+grep -qF 'host=[tcp://dh-test:2375]' <<<"$out" \
+  && pass "an unset IT_DOCKER_HOST is taken from DOCKER_HOST" \
+  || fail "an unset IT_DOCKER_HOST is taken from DOCKER_HOST -- got: $(grep 'host=' <<<"$out")"
+out="$(dh_run IT_DOCKER_HOST=)"
+grep -qF 'host=[]' <<<"$out" \
+  && pass "an IT_DOCKER_HOST set to nothing stays empty, not taken from DOCKER_HOST" \
+  || fail "an IT_DOCKER_HOST set to nothing stays empty, not taken from DOCKER_HOST -- got: $(grep 'host=' <<<"$out")"
+
+# ── run.sh's helpers, sourced one by one ──────────────────────────────────────
+out="$(bash -c "IT_SOURCE_ONLY=1; . '$RUNNER'; echo \"rc=\$?\"" 2>&1)"
+check "sourcing run.sh with IT_SOURCE_ONLY set returns 0" "rc=0" "$out"
+
+out="$(IT_SCRATCH="$TMP/f1-scratch" bash "$TMP/callfn.sh" build_image no-such-variant 2>&1; printf '\nRC=%s\n' "$?")"
+has "$out" "unknown image variant 'no-such-variant'" \
+  && pass "build_image names an unknown variant" \
+  || fail "build_image names an unknown variant -- got: $out"
+check "build_image of an unknown variant returns 1" "1" "$(rc_of "$out")"
+
+out="$(bash -c "export IT_SOURCE_ONLY=1 IT_SCRATCH='$TMP/f1-scratch'; . '$RUNNER'
+  build_image() { echo built >> '$TMP/evb.log'; return 1; }
+  ensure_variant_built agents; r1=\$?
+  ensure_variant_built agents; r2=\$?
+  printf '%s %s %s\n' \"\$r1\" \"\$r2\" \"\$(wc -l < '$TMP/evb.log' | tr -d ' ')\"" 2>&1)"
+check "a variant whose build failed is reported failed each time, and built once" "1 1 1" "$out"
+
+: > "$TMP/scratch-is-a-file"
+bash "$TMP/callfn.sh" it_remove_scratch "$TMP/scratch-is-a-file" >/dev/null 2>&1
+check "it_remove_scratch returns 0 for a path that is no directory" "0" "$?"
+[[ -f "$TMP/scratch-is-a-file" ]] \
+  && pass "it_remove_scratch leaves a path that is no directory alone" \
+  || fail "it_remove_scratch leaves a path that is no directory alone -- it was removed"
+
+mkdir -p "$TMP/reclaim-dir"; : > "$TMP/reclaim-file"; : > "$TMP/reclaim.log"
+PATH="$FAKE_BIN:$PATH" FAKE_DOCKER_LOG="$TMP/reclaim.log" \
+  bash "$TMP/callfn.sh" it_reclaim_scratch "" "$TMP/reclaim-dir" >/dev/null 2>&1
+check "it_reclaim_scratch returns 0 when it has no image to run" "0" "$?"
+PATH="$FAKE_BIN:$PATH" FAKE_DOCKER_LOG="$TMP/reclaim.log" \
+  bash "$TMP/callfn.sh" it_reclaim_scratch reclaim-img "$TMP/reclaim-file" >/dev/null 2>&1
+check "it_reclaim_scratch starts no container without an image, or for a path that is no directory" \
+  "0" "$(wc -l < "$TMP/reclaim.log" | tr -d ' ')"
+PATH="$FAKE_BIN:$PATH" FAKE_DOCKER_LOG="$TMP/reclaim.log" \
+  bash "$TMP/callfn.sh" it_reclaim_scratch reclaim-img "$TMP/reclaim-dir" >/dev/null 2>&1
+grep -qF -- "$TMP/reclaim-dir:/scratch" "$TMP/reclaim.log" && grep -q ' reclaim-img ' "$TMP/reclaim.log" \
+  && pass "it_reclaim_scratch with an image and a directory runs that image on that directory" \
+  || fail "it_reclaim_scratch with an image and a directory runs that image on that directory -- got: $(cat "$TMP/reclaim.log")"
+
+# An unforced `external` is the probe's answer alone, even once the caps list
+# names it (--list-caps appends it there after asking the probe).
+NOCURL_OK="$TMP/bin-curl-fails"; mkdir -p "$NOCURL_OK"
+printf '#!/bin/sh\nexit 7\n' > "$NOCURL_OK/curl"; chmod +x "$NOCURL_OK/curl"
+out="$(PATH="$NOCURL_OK:$PATH" bash -c "export IT_SOURCE_ONLY=1; . '$RUNNER'
+  _caps=' docker external '; _caps_forced=0
+  have_cap external; echo \"rc=\$?\"" 2>&1)"
+check "an unforced external is unavailable when the probe fails, whatever the caps list says" "rc=1" "$out"
+
+# ── Capability detection, unforced, against a fake daemon ─────────────────────
+# Each knob below makes one probe fail. The netadmin probe's script runs on the
+# host, with fake ipset/iptables first on PATH; the launcher probe's container
+# is never started (the fake answers its liveness check instead).
+CAPS_BIN="$TMP/bin-caps"; mkdir -p "$CAPS_BIN"
+cat > "$CAPS_BIN/docker" <<'CAPS_DOCKER_EOF'
+#!/usr/bin/env bash
+case "$1" in
+  info)    exit 0 ;;
+  network) [[ "${2:-}" == create ]] && exit "${CAPS_NET:-0}"; exit 0 ;;
+  image)   [[ "${3:-}" == caps-dns-img ]] && exit "${CAPS_DNS_CACHED:-1}"; exit 0 ;;
+  pull)    exit "${CAPS_PULL:-0}" ;;
+  run)     prev=""; ep=""
+           for a in "$@"; do [[ "$prev" == --entrypoint ]] && ep="$a"; prev="$a"; done
+           [[ "$ep" == bash ]] && exec bash -c "${@: -1}"
+           exit 0 ;;
+  inspect) echo true; exit 0 ;;
+  *)       exit 0 ;;
+esac
+CAPS_DOCKER_EOF
+printf '#!/bin/sh\nexit "${CAPS_IPSET:-0}"\n' > "$CAPS_BIN/ipset"
+cat > "$CAPS_BIN/iptables" <<'CAPS_IPT_EOF'
+#!/bin/sh
+case "$*" in
+  *--match-set*) exit "${CAPS_IPT_SET:-0}" ;;
+  *NFLOG*)       exit "${CAPS_IPT_NFLOG:-0}" ;;
+esac
+exit 0
+CAPS_IPT_EOF
+printf '#!/bin/sh\nexit "${CAPS_CURL:-0}"\n' > "$CAPS_BIN/curl"
+chmod +x "$CAPS_BIN/docker" "$CAPS_BIN/ipset" "$CAPS_BIN/iptables" "$CAPS_BIN/curl"
+# A docker found on PATH by a bare name, not in the current directory.
+ln -s "$CAPS_BIN/docker" "$CAPS_BIN/caps-real-docker"
+LN_FAILS_BIN="$TMP/bin-ln-fails"; mkdir -p "$LN_FAILS_BIN"
+printf '#!/bin/sh\nexit 1\n' > "$LN_FAILS_BIN/ln"; chmod +x "$LN_FAILS_BIN/ln"
+: > "$TMP/docker-not-executable"
+NOSHIM_REPO="$TMP/noshim-repo"; mkdir -p "$NOSHIM_REPO/tests/integration"
+cp "$RUN" "$NOSHIM_REPO/tests/integration/run.sh"
+: > "$NOSHIM_REPO/build.sh"
+printf 'selinux_security_opt() { :; }\n' > "$NOSHIM_REPO/sandbox-common.sh"
+mkdir -p "$TMP/caps-home"
+caps_run() {  # [VAR=value…] → run.sh --list-caps's capabilities line
+  local runner="$RUN"
+  [[ "${1:-}" == --noshim ]] && { runner="$NOSHIM_REPO/tests/integration/run.sh"; shift; }
+  env -u IT_FORCE_CAPS -u DOCKER_HOST PATH="$CAPS_BIN:$PATH" HOME="$TMP/caps-home" \
+    IT_SCRATCH="$TMP/caps-scratch" IT_DNS_IMAGE=caps-dns-img IT_REAL_DOCKER="$CAPS_BIN/docker" \
+    "$@" bash "$runner" --list-caps 2>&1 | grep '^capabilities:'
+}
+caps_has() {  # $1=label $2=capabilities line $3=capability $4=yes|no
+  if [[ "$2" == *" $3 "* ]]; then
+    [[ "$4" == yes ]] && pass "$1" || fail "$1 -- got: $2"
+  else
+    [[ "$4" == no ]] && pass "$1" || fail "$1 -- got: $2"
+  fi
+}
+line="$(caps_run)"
+caps_has "a daemon that can make a network has sidecar"             "$line" sidecar  yes
+caps_has "a DNS image that is not cached but can be pulled gives dns" "$line" dns      yes
+caps_has "a container where ipset and both iptables rules work has netadmin" "$line" netadmin yes
+caps_has "a launcher container that stays up gives launcher"        "$line" launcher yes
+caps_has "a host that reaches the internet has external"            "$line" external yes
+
+line="$(caps_run CAPS_IPSET=1 CAPS_NET=1 CAPS_CURL=1 PATH="$LN_FAILS_BIN:$CAPS_BIN:$PATH")"
+caps_has "no netadmin where ipset fails"                       "$line" netadmin no
+caps_has "no launcher where the shim cannot be linked"         "$line" launcher no
+caps_has "no sidecar where no network can be made"             "$line" sidecar  no
+caps_has "no external where the host cannot reach the internet" "$line" external no
+caps_has "  docker is still found where ipset, the network and curl fail" "$line" docker yes
+
+line="$(caps_run CAPS_IPT_SET=1 IT_REAL_DOCKER=caps-real-docker)"
+caps_has "no netadmin where the ipset match rule fails"        "$line" netadmin no
+caps_has "no launcher where IT_REAL_DOCKER is a bare name, not an executable path" "$line" launcher no
+caps_has "  docker is still found where the ipset match rule fails" "$line" docker yes
+
+line="$(caps_run CAPS_IPT_NFLOG=1 TMPDIR="$TMP/no-such-tmpdir")"
+caps_has "no netadmin where the NFLOG rule fails"              "$line" netadmin no
+caps_has "no launcher where no temporary directory can be made" "$line" launcher no
+caps_has "  docker is still found where the NFLOG rule fails" "$line" docker yes
+
+line="$(caps_run IT_REAL_DOCKER="$TMP/docker-not-executable")"
+caps_has "no launcher where IT_REAL_DOCKER is not executable"  "$line" launcher no
+caps_has "  docker is still found where IT_REAL_DOCKER is not executable" "$line" docker yes
+
+line="$(caps_run --noshim)"
+caps_has "no launcher where the docker shim is missing"        "$line" launcher no
+caps_has "  docker is still found where the docker shim is missing" "$line" docker yes
+
+# ── A built run, end to end, in a fake repository ─────────────────────────────
+# build.sh is a stub that records each image and writes GENERATED-<image> over
+# the three allowlists, as the real one regenerates them; run.sh is the one
+# under test, and minimal-conf.sh the real one. The fake docker records every
+# call and lists one container, volume and network for sweep to remove.
+F4_REPO="$TMP/f4-repo"; mkdir -p "$F4_REPO/tests/integration"
+cp "$RUN" "$F4_REPO/tests/integration/run.sh"
+cp "$REPO_DIR/tests/integration/minimal-conf.sh" "$F4_REPO/tests/integration/minimal-conf.sh"
+# A conf of its own, as CAPS13C's: sandbox.conf is not at the root in the
+# mgd-ai-containers layout, and minimal-conf.sh adds any key a variant sets.
+printf 'copilot=ON\nnode=22\nruby=\n' > "$F4_REPO/sandbox.conf"
+printf 'selinux_security_opt() { :; }\n' > "$F4_REPO/sandbox-common.sh"
+for f in allowlist-domains.txt allowlist-cidrs.txt allowlist-proxy-domains.txt; do
+  printf 'ORIGINAL %s\n' "$f" > "$F4_REPO/$f"
+done
+cat > "$F4_REPO/build.sh" <<F4_BUILD_EOF
+#!/usr/bin/env bash
+img="\${1:-\$IMAGE_NAME}"
+printf '%s\n' "\$img" >> "$TMP/f4-built.log"
+[[ "\$img" == "\${F4_FAIL_IMAGE:-}" ]] && { echo "stub build failed for \$img"; exit 1; }
+for f in allowlist-domains.txt allowlist-cidrs.txt allowlist-proxy-domains.txt; do
+  printf 'GENERATED-%s\n' "\$img" > "\$f"
+done
+exit 0
+F4_BUILD_EOF
+chmod +x "$F4_REPO/build.sh"
+F4_BIN="$TMP/bin-f4"; mkdir -p "$F4_BIN"
+cat > "$F4_BIN/docker" <<'F4_DOCKER_EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${F4_DOCKER_LOG:-/dev/null}"
+case "$1 ${2:-}" in
+  "ps -aq")          echo f4-container ;;
+  "volume ls")       echo f4-volume ;;
+  "network ls")      echo f4-network ;;
+  "context inspect") echo unix:///f4.sock ;;
+esac
+exit 0
+F4_DOCKER_EOF
+chmod +x "$F4_BIN/docker"
+F4_CASES="$TMP/f4-cases"; mkdir -p "$F4_CASES"
+cat > "$F4_CASES/010-f4-default.sh" <<F4_CASE_EOF
+#!/usr/bin/env bash
+# summary:  synthetic: the default variant's case records the generated allowlist
+# tags:     harness fast
+# requires: docker
+cat "\$IT_GENERATED_ALLOWLIST_DIR/allowlist-domains.txt" > "$TMP/f4-rec-default" 2>/dev/null \
+  || echo MISSING > "$TMP/f4-rec-default"
+echo "PASS: default case ran"
+F4_CASE_EOF
+cat > "$F4_CASES/020-f4-agents.sh" <<F4_CASE_EOF
+#!/usr/bin/env bash
+# summary:  synthetic: the agents variant's case records that it ran
+# tags:     harness fast
+# requires: docker
+# image:    agents
+echo ran > "$TMP/f4-rec-agents"
+echo "PASS: agents case ran"
+F4_CASE_EOF
+f4_run() {  # $1=docker log  [VAR=value…] [-- run.sh args…] → combined output, RC= line last
+  local log="$1"; shift
+  local vars=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do vars+=("$1"); shift; done
+  [[ "${1:-}" == -- ]] && shift
+  rm -f "$TMP/f4-rec-default" "$TMP/f4-rec-agents"; : > "$TMP/f4-built.log"; : > "$log"
+  local out rc
+  out="$(env -u DOCKER_HOST -u IT_DOCKER_HOST PATH="$F4_BIN:$PATH" IT_FORCE_CAPS=docker \
+           IT_CASES_DIR="$F4_CASES" IT_SCRATCH="$TMP/f4-scratch-$(basename "$log")" IT_IMAGE=f4-img \
+           F4_DOCKER_LOG="$log" ${vars[@]+"${vars[@]}"} \
+           bash "$F4_REPO/tests/integration/run.sh" "$@" 2>&1)"
+  rc=$?
+  printf '%s\nRC=%s\n' "$out" "$rc"
+}
+f4_allowlists_original() {
+  local f
+  for f in allowlist-domains.txt allowlist-cidrs.txt allowlist-proxy-domains.txt; do
+    [[ "$(cat "$F4_REPO/$f")" == "ORIGINAL $f" ]] || return 1
+  done
+}
+
+# Run 1: both variants build.
+out="$(f4_run "$TMP/f4-docker-1.log")"
+check "a built run of two variants exits 0" "0" "$(rc_of "$out")"
+check "the build ran for both variants" "f4-img f4-img-agents" "$(tr '\n' ' ' < "$TMP/f4-built.log" | sed 's/ $//')"
+f4_allowlists_original \
+  && pass "a built run puts the repository's own allowlists back after the build regenerated them" \
+  || fail "a built run puts the repository's own allowlists back -- got: $(cat "$F4_REPO"/allowlist-*.txt)"
+check "the default variant's case sees the allowlist its build generated" "GENERATED-f4-img" "$(cat "$TMP/f4-rec-default" 2>/dev/null)"
+grep -qx 'rm -f f4-container' "$TMP/f4-docker-1.log" \
+  && pass "sweep removes the run's containers" || fail "sweep removes the run's containers -- got: $(cat "$TMP/f4-docker-1.log")"
+grep -qx 'volume rm f4-volume' "$TMP/f4-docker-1.log" \
+  && pass "sweep removes the run's volumes" || fail "sweep removes the run's volumes -- got: $(cat "$TMP/f4-docker-1.log")"
+grep -qx 'network rm f4-network' "$TMP/f4-docker-1.log" \
+  && pass "sweep removes the run's networks" || fail "sweep removes the run's networks -- got: $(cat "$TMP/f4-docker-1.log")"
+check "the agents variant's image is removed once, after its cases" "1" "$(grep -cx 'rmi f4-img-agents' "$TMP/f4-docker-1.log")"
+check "the default variant's image is removed once, by sweep" "1" "$(grep -cx 'rmi f4-img' "$TMP/f4-docker-1.log")"
+
+# Run 2: the agents variant fails to build.
+out="$(f4_run "$TMP/f4-docker-2.log" F4_FAIL_IMAGE=f4-img-agents)"
+has "$out" '020-f4-agents +FAIL +\(image variant agents failed to build\)' \
+  && pass "a case whose variant failed to build is reported FAIL with the reason" \
+  || fail "a case whose variant failed to build is reported FAIL with the reason -- got: $out"
+[[ -e "$TMP/f4-rec-agents" ]] \
+  && fail "a case whose variant failed to build is not run" \
+  || pass "a case whose variant failed to build is not run"
+has "$out" '010-f4-default +PASS' \
+  && pass "a case of a variant that built still runs and passes" \
+  || fail "a case of a variant that built still runs and passes -- got: $out"
+has "$out" '010-f4-default.*failed to build' \
+  && fail "a case of a variant that built is not blamed for another's failed build -- got: $out" \
+  || pass "a case of a variant that built is not blamed for another's failed build"
+check "a run with a failed build exits 1" "1" "$(rc_of "$out")"
+
+# Run 3: no sandbox.conf, so minimal-conf.sh fails before any build.
+mv "$F4_REPO/sandbox.conf" "$F4_REPO/sandbox.conf.away"
+out="$(f4_run "$TMP/f4-docker-3.log" -- --cases 010-f4-default)"
+mv "$F4_REPO/sandbox.conf.away" "$F4_REPO/sandbox.conf"
+has "$out" '010-f4-default +FAIL +\(image variant default failed to build\)' \
+  && pass "a variant whose minimal sandbox.conf cannot be made fails to build" \
+  || fail "a variant whose minimal sandbox.conf cannot be made fails to build -- got: $out"
+[[ -e "$TMP/f4-rec-default" ]] \
+  && fail "the case of a variant without a minimal sandbox.conf is not run" \
+  || pass "the case of a variant without a minimal sandbox.conf is not run"
+check "no build runs without a minimal sandbox.conf" "" "$(cat "$TMP/f4-built.log")"
+
+# Run 4: --reuse-image removes no image.
+out="$(f4_run "$TMP/f4-docker-4.log" -- --reuse-image --cases 010-f4-default)"
+check "a --reuse-image run passes" "0" "$(rc_of "$out")"
+check "a --reuse-image run removes no image" "" "$(grep '^rmi ' "$TMP/f4-docker-4.log")"
+
+
+# ── What reached the stand-ins (TST-70) ───────────────────────────────────────
+# Only run.sh's own first question, `docker info`, which the stand-in answers
+# as a host with no daemon. Anything more means a probe went past it, or a
+# sourced run.sh went on into a whole run: on a host whose docker this was,
+# that reached the daemon or the network.
+check "nothing but \`docker info\` reached the stand-in docker, and nothing the stand-in curl" \
+  "" "$(grep -v -x 'docker info' "$GUARD_LOG" | head -5)"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

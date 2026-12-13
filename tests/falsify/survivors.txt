@@ -1687,3 +1687,58 @@ verify-on-host.sh:logic-flip:aed7792e6aba4183bf844ca61a8dbbe7c0bd6268
     same way), and the other two only feed a pipeline whose status is
     discarded, with the same output either way. The `|| true`s stay as
     insurance against an errexit this script does not have.
+
+GROUP: tests/integration/run.sh — returns whose status nothing reads
+tests/integration/run.sh:return-flip:c5d59b0ab35a6a9de4e3f8281d9c7b1d93b796ac
+tests/integration/run.sh:return-flip:ebfeaffce29f73cc7c5f46ca14792df6a75484c1
+tests/integration/run.sh:return-flip:abe48bc3262aae39e7505e0c1b59e98b390cd241
+tests/integration/run.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
+tests/integration/run.sh:return-flip:68c8dfc0a6e48eab8fd623b8235ad194100e57f5
+tests/integration/run.sh:return-flip:e0e1f9fabfc9d4800c877a703b823ac0578ff8db
+    [[ -n "$_caps" ]] && return 0                      (detect_caps, memoised)
+    _caps=" ${IT_FORCE_CAPS} "; _caps_forced=1; return 0   (detect_caps, forced)
+    [[ "$_selinux_resolved" -eq 1 ]] && return 0       (resolve_selinux_opt)
+    return 0        (snapshot_real_allowlists, restore_real_allowlists,
+                     ensure_caps_image once a variant built, sweep)
+    [[ "$reuse_image" -eq 1 ]] && return 0             (ensure_caps_image)
+    return 1        (ensure_caps_image, when no selected variant built)
+  damaged:  each `return 0` becomes `return 1`, and the `return 1` `return 0`.
+  EQUIVALENT: no caller reads these statuses. detect_caps is called as a
+    statement (in have_cap, before the run's capabilities line, and for
+    --list-caps), and so are resolve_selinux_opt (in probe_netadmin,
+    it_reclaim_scratch and before the exports to the cases),
+    snapshot_real_allowlists and ensure_caps_image (`ensure_caps_image
+    $selected`); restore_real_allowlists is the last command of an `&&` line
+    in sweep with more statements after it. sweep runs from the EXIT trap,
+    whose status does not change the `exit N` that started it (measured:
+    `trap f EXIT; exit 0` exits 0 when f returns 1). run.sh runs `set -uo
+    pipefail`, no errexit and no ERR trap, so a changed status ends nothing
+    either. What each function does and prints is the same. None of them
+    documents a status, unlike it_reclaim_scratch and it_remove_scratch,
+    whose "never fatal" every exit's test pins.
+    Three identities are shared with KILLED mutants: the bare `return 0` with
+    variant_overrides', case_timeout's (twice), ensure_variant_built's,
+    it_reclaim_scratch's last and it_remove_scratch's last; the
+    `reuse_image` early return with ensure_variant_built's, whose status the
+    execution loop reads; the bare `return 1` with case_timeout's,
+    list_intersects', unmet_requirement's, probe_launcher's after a failed
+    ln, build_image's three and ensure_variant_built's last. The survivors
+    are the lines named above.
+
+GROUP: tests/integration/run.sh — `|| true`s whose status nothing reads
+tests/integration/run.sh:logic-flip:ca3a66395da9b77fd5447ac3e8dc7b8a41d7675e
+tests/integration/run.sh:logic-flip:a60525c8bf3512eeee1df3fd62d5439474225c06
+tests/integration/run.sh:logic-flip:8ab8e9684b22988fce8038acad03990636165c22
+tests/integration/run.sh:logic-flip:84ac55a67d5cda62a102bd7744a124b85550b9b7
+    docker network rm "${IT_NET}-probe" >/dev/null 2>&1 || true   (detect_caps)
+    -R "$(id -u):$(id -g)" /scratch >/dev/null 2>&1 || true       (it_reclaim_scratch)
+    docker network create --label "$IT_LABEL" "$IT_NET" >/dev/null 2>&1 || true
+    docker rmi "$variant_img" >/dev/null 2>&1 || true            (the variant loop)
+  damaged:  each `||` becomes `&&`.
+  EQUIVALENT: `cmd || true` and `cmd && true` differ only in the status they
+    yield when cmd fails, and nothing reads it: each is followed by another
+    statement (it_reclaim_scratch's by its `return 0`, the network create by
+    the docker host lookup, the probe network's removal by the rest of
+    detect_caps, the variant image's removal by the loop's next variant or
+    the selected-nothing check). run.sh runs `set -uo pipefail`, no errexit
+    and no ERR trap, and each command's output goes to /dev/null either way.
