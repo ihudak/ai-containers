@@ -1,0 +1,17 @@
+# case: 088-ipv6-foreign-source-dropped
+# what: the foreign-source drop exempts ICMPv6 again, so the agent can send an
+#       echo request from a forged address to an allowlisted host, whose reply
+#       carries the agent's payload to that address (issue #472)
+#
+diff --git a/entrypoint.sh b/entrypoint.sh
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -408,7 +408,7 @@
+     # allowlisted host, whose reply, the agent's payload, goes to the address
+     # it forged (issue #472). Before the loopback rule and any conntrack entry
+     # the agent made, either of which would let one through.
+-    ip6tables -A OUTPUT -m addrtype ! --src-type LOCAL -j DROP
++    ip6tables -A OUTPUT ! -p ipv6-icmp -m addrtype ! --src-type LOCAL -j DROP
+     ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+     ip6tables -A OUTPUT -o lo -j ACCEPT
+     ip6tables -A OUTPUT -p udp --dport 53 -j ACCEPT

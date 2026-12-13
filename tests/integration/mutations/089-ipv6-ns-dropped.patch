@@ -1,0 +1,16 @@
+# case: 089-ipv6-allowlisted-reachable
+# what: the sandbox no longer sends neighbour solicitations, so it cannot find
+#       a neighbour's link-layer address and an allowlisted IPv6 address is
+#       unreachable again (issue #472)
+#
+diff --git a/entrypoint.sh b/entrypoint.sh
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -399,7 +399,6 @@
+     # because duplicate address detection solicits from the unspecified
+     # address. Not router solicitation (133): Docker assigns IPv6 addresses
+     # itself, and a router's periodic advertisements arrive without one.
+-    ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type 135 -j ACCEPT
+     ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type 136 -j ACCEPT
+     # A process with no privilege can send IPv6 from an address that is not
+     # this container's (IPV6_FREEBIND; IPv4 refuses it, measured as uid 1000):

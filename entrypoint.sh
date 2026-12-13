@@ -389,13 +389,26 @@ apply_restricted_firewall() {
   # IPv6 firewall — some WSL2 / container kernels lack ip6table_filter; skip gracefully.
   if ip6tables -F OUTPUT 2>/dev/null; then
     ip6tables -P OUTPUT DROP
+    # Neighbour discovery: the solicitation (135) the kernel sends to find a
+    # neighbour's link-layer address, and the advertisement (136) it answers
+    # one with (RFC 4890). Conntrack leaves them untracked, and a solicitation
+    # goes to a multicast address in no allowlist set, so without these no IPv6
+    # address was reachable, allowlisted or not (issue #472). Only the kernel
+    # sends them: the agent has no CAP_NET_RAW, and an unprivileged ICMPv6
+    # socket refuses any type but an echo request. Before the drop below,
+    # because duplicate address detection solicits from the unspecified
+    # address. Not router solicitation (133): Docker assigns IPv6 addresses
+    # itself, and a router's periodic advertisements arrive without one.
+    ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type 135 -j ACCEPT
+    ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type 136 -j ACCEPT
     # A process with no privilege can send IPv6 from an address that is not
-    # this container's (IPV6_FREEBIND; IPv4 refuses it, measured as uid 1000),
-    # and forge a nameserver's answer to the lookups whose addresses go into
-    # the _recent set for an hour (issue #464). First, so neither the loopback
-    # rule nor a conntrack entry the agent made lets one through. ICMPv6 is
-    # left to the rules below, as it was.
-    ip6tables -A OUTPUT ! -p ipv6-icmp -m addrtype ! --src-type LOCAL -j DROP
+    # this container's (IPV6_FREEBIND; IPv4 refuses it, measured as uid 1000):
+    # it could forge a nameserver's answer to the lookups whose addresses go
+    # into the _recent set for an hour (issue #464), or an echo request to an
+    # allowlisted host, whose reply, the agent's payload, goes to the address
+    # it forged (issue #472). Before the loopback rule and any conntrack entry
+    # the agent made, either of which would let one through.
+    ip6tables -A OUTPUT -m addrtype ! --src-type LOCAL -j DROP
     ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     ip6tables -A OUTPUT -o lo -j ACCEPT
     ip6tables -A OUTPUT -p udp --dport 53 -j ACCEPT
