@@ -158,6 +158,13 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 |---|---|---|
 | `figma` | ON / OFF | [Allowlists Figma's remote MCP server](figma.md), its sign-in and its asset downloads (`www.figma.com`); the server writes to Figma too; installs nothing |
 
+### Git hosting
+
+| Key | Values | What it does |
+|---|---|---|
+| `bitbucket` | ON / OFF | [Allowlists Bitbucket Cloud](bitbucket-gitlab.md): git over HTTPS and SSH (`ssh.bitbucket.org`, and port 443), the API; not Downloads or LFS objects, which live on shared S3; installs nothing |
+| `gitlab` | ON / OFF | [Allowlists GitLab.com](bitbucket-gitlab.md): git over HTTPS and SSH (and port 443), the API, its npm, PyPI, Maven and generic package registries; installs nothing |
+
 ### Web builds
 
 | Key | Values | What it does |

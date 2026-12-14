@@ -1,0 +1,13 @@
+# case: 095-bitbucket-gitlab-reachable
+# what: bitbucket.txt no longer lists api.bitbucket.org, so the REST
+#       API probe gets no answer.
+diff --git a/allowlist-domains.d/bitbucket.txt b/allowlist-domains.d/bitbucket.txt
+--- a/allowlist-domains.d/bitbucket.txt
++++ b/allowlist-domains.d/bitbucket.txt
+@@ -21,6 +21,5 @@
+ # bucket behind them, and the image has no git-lfs. Nor Bitbucket Packages
+ # (*.apkg.io), whose downloads could not be measured without a token.
+ bitbucket.org
+-api.bitbucket.org
+ ssh.bitbucket.org
+ altssh.bitbucket.org

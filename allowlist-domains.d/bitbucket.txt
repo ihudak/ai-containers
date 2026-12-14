@@ -1,0 +1,26 @@
+# Bitbucket Cloud (bitbucket=ON) — see docs/components/bitbucket-gitlab.md.
+#
+#   bitbucket.org         git over HTTPS, the web UI, repository archives.
+#   api.bitbucket.org     the REST API.
+#   ssh.bitbucket.org     git over SSH, port 22. Bitbucket moved SSH off
+#                         bitbucket.org on 2026-12-10, keeping its host keys.
+#   altssh.bitbucket.org  git over SSH on port 443, for a network that blocks 22.
+#
+# An allowlisted name is open on every port, so these admit SSH as well.
+# Measured 2026-12-13 from a restricted container (case 095): git ls-remote
+# over HTTPS listed a public repository, the API answered, and SSH on both
+# ports answered "Permission denied (publickey)" with no key.
+#
+# api.bitbucket.org shares its one address with bitbucket.io, and bitbucket.org's
+# addresses serve *.bitbucket.io too, so these also reach anyone's Bitbucket
+# static site (measured).
+#
+# Not listed: Downloads files and Git LFS objects, which Bitbucket serves from
+# Amazon S3 (bbuseruploads.s3.amazonaws.com, and the git-lfs-files buckets).
+# Those names resolve to S3's shared front ends, so allowing them reaches every
+# bucket behind them, and the image has no git-lfs. Nor Bitbucket Packages
+# (*.apkg.io), whose downloads could not be measured without a token.
+bitbucket.org
+api.bitbucket.org
+ssh.bitbucket.org
+altssh.bitbucket.org

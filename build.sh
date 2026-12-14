@@ -224,11 +224,11 @@ validate_config() {
       exit 1
     fi
   done < <(php_extension_names)
-  # android-sdk, expo, figma and google-fonts: ON or OFF. android-sdk needs a
-  # JDK, which the Android Gradle Plugin runs on (spec D1) — the same on every
-  # architecture.
+  # android-sdk, expo, figma, google-fonts, bitbucket and gitlab: ON or OFF.
+  # android-sdk needs a JDK, which the Android Gradle Plugin runs on (spec D1) —
+  # the same on every architecture.
   local onoff_key onoff_val
-  for onoff_key in android-sdk expo figma google-fonts; do
+  for onoff_key in android-sdk expo figma google-fonts bitbucket gitlab; do
     onoff_val=$(get_versions "$onoff_key")
     if [[ -n "$onoff_val" && "$onoff_val" != "ON" && "$onoff_val" != "OFF" ]]; then
       printf 'ERROR: %s takes ON or OFF (got: "%s").\n' "$onoff_key" "$onoff_val" >&2
@@ -413,6 +413,8 @@ allowlist_fragments() {
       if is_enabled expo; then printf '%s\n' "$d/expo.txt"; fi
       if is_enabled figma; then printf '%s\n' "$d/figma.txt"; fi
       if is_enabled google-fonts; then printf '%s\n' "$d/google-fonts.txt"; fi
+      if is_enabled bitbucket; then printf '%s\n' "$d/bitbucket.txt"; fi
+      if is_enabled gitlab; then printf '%s\n' "$d/gitlab.txt"; fi
       printf '%s\n' "$d/custom.txt"
       ;;
     proxy)

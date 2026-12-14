@@ -1,0 +1,12 @@
+# case: 095-bitbucket-gitlab-reachable
+# what: bitbucket.txt no longer lists ssh.bitbucket.org, where Bitbucket
+#       moved git over SSH, so the port-22 probe times out.
+diff --git a/allowlist-domains.d/bitbucket.txt b/allowlist-domains.d/bitbucket.txt
+--- a/allowlist-domains.d/bitbucket.txt
++++ b/allowlist-domains.d/bitbucket.txt
+@@ -22,5 +22,4 @@
+ # (*.apkg.io), whose downloads could not be measured without a token.
+ bitbucket.org
+ api.bitbucket.org
+-ssh.bitbucket.org
+ altssh.bitbucket.org

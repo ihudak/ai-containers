@@ -1,0 +1,14 @@
+# case: 095-bitbucket-gitlab-reachable
+# what: bitbucket.txt no longer lists bitbucket.org, so git over HTTPS
+#       to Bitbucket is blocked and the ls-remote probe times out.
+diff --git a/allowlist-domains.d/bitbucket.txt b/allowlist-domains.d/bitbucket.txt
+--- a/allowlist-domains.d/bitbucket.txt
++++ b/allowlist-domains.d/bitbucket.txt
+@@ -20,7 +20,6 @@
+ # Those names resolve to S3's shared front ends, so allowing them reaches every
+ # bucket behind them, and the image has no git-lfs. Nor Bitbucket Packages
+ # (*.apkg.io), whose downloads could not be measured without a token.
+-bitbucket.org
+ api.bitbucket.org
+ ssh.bitbucket.org
+ altssh.bitbucket.org
