@@ -315,6 +315,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`tests/test-capture-destinations.sh` no longer fails C4 on a busy
+  machine.** It checked that the stub tcpdump was gone the moment its TERM file
+  appeared, before the process had necessarily exited and been reaped; it now
+  waits for that, within the same 5 s bound (issue #476).
 - **Ruby installs when GitHub rate-limits the anonymous API.** A new group's
   first start ran rvm's installer as `stable`, which looks the release up in
   `api.github.com`'s tag list without a token, and then on Bitbucket, which
