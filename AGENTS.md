@@ -24,7 +24,7 @@ A CLI-only Docker workspace for running AI coding agents (GitHub Copilot CLI, Ki
 
 `sandbox.conf` is the single source of truth for which optional components are included. Set a component to `ON` or `OFF` and rebuild. The format is strictly `component=ON` or `component=OFF`, one per line; comments start with `#`.
 
-Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `figma`, `google-fonts`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
+Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `figma`, `google-fonts`, `bitbucket`, `gitlab`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
 
 **`c-toolchain=ON`** keeps a C compiler in the finished image — `build-essential`
 (gcc, g++, make, binutils, `libc6-dev`) plus `libyaml-dev zlib1g-dev libssl-dev`,
@@ -214,6 +214,20 @@ Claude Code, which asks for it. User docs: `docs/components/figma.md`.
 Google Fonts they use. The addresses both names resolved to also served Cloud
 Storage (measured from the host); the docs say so.
 User docs: `docs/components/google-fonts.md`.
+
+**`bitbucket=ON | OFF`** and **`gitlab=ON | OFF`** are allowlist-only too
+(`bitbucket.txt`: `bitbucket.org`, `api.bitbucket.org`, `ssh.bitbucket.org`,
+`altssh.bitbucket.org`; `gitlab.txt`: `gitlab.com`, `altssh.gitlab.com`), for
+projects hosted there: git over HTTPS and SSH, port 443 included, and the API;
+GitLab's package registries are on `gitlab.com` itself. Bitbucket moved SSH to
+`ssh.bitbucket.org` on 2026-12-10. Bitbucket's Downloads and LFS objects (S3),
+Bitbucket Packages (`*.apkg.io`) and GitLab's container registry are left out:
+the S3 and CloudFront names reach anyone's content, and nothing pulls images
+here. The listed names' addresses serve more than they name: `*.bitbucket.io`
+static sites, and TLS to other Cloudflare sites at `gitlab.com`'s address
+(measured); the docs say so. Case `095-bitbucket-gitlab-reachable` probes each host from the fragments
+as they are, SSH host keys checked against the vendors' published keys
+(issue #475). User docs: `docs/components/bitbucket-gitlab.md`.
 
 **`ffmpeg=ON | OFF`**, **`tesseract=ON | OFF`** and **`tesseract-languages=`** bake
 Ubuntu's ffmpeg/ffprobe and tesseract-ocr (eng, osd) into the image, after the

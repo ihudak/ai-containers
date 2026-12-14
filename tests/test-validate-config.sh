@@ -159,5 +159,16 @@ accepts 'google-fonts=OFF'
 refuses 'google-fonts takes ON or OFF' 'google-fonts=yes'
 refuses 'google-fonts' 'google-fonts=on'
 
+# bitbucket and gitlab: ON | OFF, allowlist-only like figma, and off unless
+# asked for (issue #475).
+for key in bitbucket gitlab; do
+  grep -qx "$key=OFF" "$ENGINE_DIR/sandbox.conf" && pass "sandbox.conf ships $key=OFF" \
+    || fail "sandbox.conf does not ship $key=OFF"
+  accepts "$key=ON"
+  accepts "$key=OFF"
+  refuses "$key takes ON or OFF" "$key=yes"
+  refuses "$key" "$key=on"
+done
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

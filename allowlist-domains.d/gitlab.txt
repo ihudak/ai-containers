@@ -1,0 +1,24 @@
+# GitLab.com (gitlab=ON) — see docs/components/bitbucket-gitlab.md.
+#
+#   gitlab.com         git over HTTPS and over SSH (port 22), the web UI, the
+#                      REST API (/api/v4), repository archives, release
+#                      downloads, Git LFS objects (the image has no git-lfs),
+#                      and the npm, PyPI, Maven, Conan and generic package
+#                      registries, all served there.
+#   altssh.gitlab.com  git over SSH on port 443, for a network that blocks 22.
+#
+# An allowlisted name is open on every port, so gitlab.com admits SSH as well.
+# Measured 2026-12-13 from a restricted container (case 095): git ls-remote
+# over HTTPS listed a public repository, the API answered, and SSH on both
+# ports answered "Permission denied (publickey)" with no key.
+#
+# gitlab.com's address is Cloudflare's, which completes TLS for other
+# Cloudflare sites too (measured: discord.com, which answers 403 there), so
+# the key reaches more of Cloudflare than GitLab.
+#
+# Not listed: the container registry (registry.gitlab.com, its layers on
+# cdn.registry.gitlab-static.net), since the sandbox has no Docker to pull with;
+# CI job artifacts (cdn.artifacts.gitlab-static.net); and GitLab Pages sites
+# (*.gitlab.io), which are anyone's content.
+gitlab.com
+altssh.gitlab.com

@@ -1,0 +1,11 @@
+# case: 095-bitbucket-gitlab-reachable
+# what: gitlab.txt also lists github.com, so the control check, which needs
+#       a host this allowlist does not hold to be blocked, finds it reachable.
+diff --git a/allowlist-domains.d/gitlab.txt b/allowlist-domains.d/gitlab.txt
+--- a/allowlist-domains.d/gitlab.txt
++++ b/allowlist-domains.d/gitlab.txt
+@@ -22,3 +22,4 @@
+ # (*.gitlab.io), which are anyone's content.
+ gitlab.com
+ altssh.gitlab.com
++github.com

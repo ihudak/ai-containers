@@ -106,8 +106,8 @@ Bitbucket. Where the
 VERSION file cannot be read, or holds anything but a plain `x.y.z`, the
 reconcile says which and falls back to `stable`, which still works while GitHub
 answers that lookup. `bitbucket.org` and `api.bitbucket.org` are not allowlisted for Ruby
-(issue #474); a project that fetches a gem from a Bitbucket repository adds
-`bitbucket.org` to `allowlist-domains.d/custom.txt`.
+(issue #474); a project that fetches a gem from a Bitbucket repository sets
+`bitbucket=ON` ([Bitbucket and GitLab](bitbucket-gitlab.md)).
 
 `keyserver.ubuntu.com` is still allowlisted. `entrypoint.sh` populates a new
 home with `cp -rn /etc/skel/.` — **no-clobber** — so a home that already

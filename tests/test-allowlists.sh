@@ -85,6 +85,8 @@ android-sdk=OFF
 expo=OFF
 figma=OFF
 google-fonts=OFF
+bitbucket=OFF
+gitlab=OFF
 openjdk=21.0.5
 graalvm-ce=
 graalvm-oracle=
@@ -137,6 +139,9 @@ printf 'expo-fragment.example\n' > "$REPO/allowlist-domains.d/expo.txt"
 printf 'figma-fragment.example\n' > "$REPO/allowlist-domains.d/figma.txt"
 # google-fonts.txt — gated on is_enabled like figma.txt.
 printf 'google-fonts-fragment.example\n' > "$REPO/allowlist-domains.d/google-fonts.txt"
+# bitbucket.txt and gitlab.txt — gated on is_enabled like figma.txt (issue #475).
+printf 'bitbucket-fragment.example\n' > "$REPO/allowlist-domains.d/bitbucket.txt"
+printf 'gitlab-fragment.example\n' > "$REPO/allowlist-domains.d/gitlab.txt"
 
 # Unconditionally-included fragments referenced by generate_allowlists
 # (listed with no gate) — nvm.txt / pyenv.txt.
@@ -241,23 +246,24 @@ grep -qxF 'proxy-custom.example' "$PROXY" 2>/dev/null \
   && pass "domains: angular-cli.txt is excluded for angular-cli=OFF" || fail "domains: angular-cli.txt is excluded for angular-cli=OFF"
 ! grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: php.txt is excluded for php=OFF" || fail "domains: php.txt is excluded for php=OFF"
-for f in android-sdk expo figma google-fonts; do
+for f in android-sdk expo figma google-fonts bitbucket gitlab; do
   ! grep -qxF "$f-fragment.example" "$DOMAINS" 2>/dev/null \
     && pass "domains: $f.txt is excluded for $f=OFF" || fail "domains: $f.txt is excluded for $f=OFF"
 done
-# A project synced before the figma and google-fonts keys existed has neither
-# line at all: its allowlist must be byte for byte the one both OFF give.
+# A project synced before the figma, google-fonts, bitbucket and gitlab keys
+# existed has none of those lines: its allowlist must be byte for byte the one
+# all four OFF give.
 # Generated in a copy, so the files the checks below read are untouched.
-NOKEY="$TMP/repo-nokey"; cp -a "$REPO" "$NOKEY"; grep -v -e '^figma=' -e '^google-fonts=' "$CONF" > "$TMP/conf-nokey"
+NOKEY="$TMP/repo-nokey"; cp -a "$REPO" "$NOKEY"; grep -v -e '^figma=' -e '^google-fonts=' -e '^bitbucket=' -e '^gitlab=' "$CONF" > "$TMP/conf-nokey"
 (cd "$NOKEY" && SANDBOX_CONF="$TMP/conf-nokey" bash -c '
   set -euo pipefail
   source ./sandbox-common.sh
   source ./build.sh
   generate_allowlists
 ' >/dev/null 2>&1)
-! grep -q -e '^figma=' -e '^google-fonts=' "$TMP/conf-nokey" && cmp -s "$DOMAINS" "$NOKEY/allowlist-domains.txt" \
-  && pass "domains: no figma= or google-fonts= line at all gives the same allowlist as both OFF" \
-  || fail "domains: no figma= or google-fonts= line gives another allowlist than both OFF: $(diff "$DOMAINS" "$NOKEY/allowlist-domains.txt" 2>&1 | head -5)"
+! grep -q -e '^figma=' -e '^google-fonts=' -e '^bitbucket=' -e '^gitlab=' "$TMP/conf-nokey" && cmp -s "$DOMAINS" "$NOKEY/allowlist-domains.txt" \
+  && pass "domains: no figma=, google-fonts=, bitbucket= or gitlab= line at all gives the same allowlist as all four OFF" \
+  || fail "domains: no figma=, google-fonts=, bitbucket= or gitlab= line gives another allowlist than all four OFF: $(diff "$DOMAINS" "$NOKEY/allowlist-domains.txt" 2>&1 | head -5)"
 
 # ── ENABLED component's fragment is included; DISABLED sibling is not ──────────
 grep -qxF 'enabled-component.example' "$DOMAINS" 2>/dev/null \
@@ -472,7 +478,8 @@ grep -qxF 'cafe.github.com' < <(real_entries "$REPO_DIR/allowlist-domains.d/gith
 # replaced, not appended to: the first line of a key is the one read.
 sed -i.bak -e 's/^angular-cli=OFF$/angular-cli=19/' -e 's/^php=OFF$/php=8.4/' \
   -e 's/^android-sdk=OFF$/android-sdk=ON/' -e 's/^expo=OFF$/expo=ON/' \
-  -e 's/^figma=OFF$/figma=ON/' -e 's/^google-fonts=OFF$/google-fonts=ON/' "$CONF" && rm -f "$CONF.bak"
+  -e 's/^figma=OFF$/figma=ON/' -e 's/^google-fonts=OFF$/google-fonts=ON/' \
+  -e 's/^bitbucket=OFF$/bitbucket=ON/' -e 's/^gitlab=OFF$/gitlab=ON/' "$CONF" && rm -f "$CONF.bak"
 rm -f "$REPO/allowlist-cidrs.d/custom.txt"
 printf 'cidrs-template.example\n' > "$REPO/allowlist-cidrs.d/custom.txt.example"
 gen2_out="$(cd "$REPO" && AI_CONTAINERS_ARCH=aarch64 SANDBOX_CONF="$CONF" bash -c '
@@ -488,7 +495,7 @@ gen2_rc=$?
 [[ "$gen2_rc" -eq 0 ]] && grep -qxF 'php-fragment.example' "$DOMAINS" 2>/dev/null \
   && pass "domains: php.txt is included for a pinned php=8.4 (a pin is as active as ON)" \
   || fail "domains: php.txt for php=8.4 (rc=$gen2_rc): $gen2_out"
-for f in android-sdk expo figma google-fonts; do
+for f in android-sdk expo figma google-fonts bitbucket gitlab; do
   [[ "$gen2_rc" -eq 0 ]] && grep -qxF "$f-fragment.example" "$DOMAINS" 2>/dev/null \
     && pass "domains: $f.txt is included for $f=ON (an aarch64 host too)" \
     || fail "domains: $f.txt for $f=ON (rc=$gen2_rc): $gen2_out"
@@ -519,9 +526,10 @@ for host in packagist.org repo.packagist.org getcomposer.org; do
     && pass "the PHP fragment allows $host" || fail "the PHP fragment lacks $host"
 done
 
-# The real Android SDK, Expo, Figma and Google Fonts fragments (Android and
-# Expo: spec D9, D10, completed from a discovery-mode measurement).
-for pair in android-sdk:dl.google.com android-sdk:maven.google.com android-sdk:repo.reactnative.dev expo:exp.host expo:reactnative.directory expo:www.jitpack.io figma:mcp.figma.com figma:api.figma.com figma:www.figma.com google-fonts:fonts.googleapis.com google-fonts:fonts.gstatic.com; do
+# The real Android SDK, Expo, Figma, Google Fonts, Bitbucket and GitLab
+# fragments (Android and Expo: spec D9, D10, completed from a discovery-mode
+# measurement; Bitbucket and GitLab: case 095 probes each host).
+for pair in android-sdk:dl.google.com android-sdk:maven.google.com android-sdk:repo.reactnative.dev expo:exp.host expo:reactnative.directory expo:www.jitpack.io figma:mcp.figma.com figma:api.figma.com figma:www.figma.com google-fonts:fonts.googleapis.com google-fonts:fonts.gstatic.com bitbucket:bitbucket.org bitbucket:api.bitbucket.org bitbucket:ssh.bitbucket.org bitbucket:altssh.bitbucket.org gitlab:gitlab.com gitlab:altssh.gitlab.com; do
   grep -qxF "${pair#*:}" < <(real_entries "$REPO_DIR/allowlist-domains.d/${pair%%:*}.txt" 2>/dev/null) \
     && pass "the ${pair%%:*} fragment allows ${pair#*:}" || fail "the ${pair%%:*} fragment lacks ${pair#*:}"
 done

@@ -1,0 +1,11 @@
+# case: 095-bitbucket-gitlab-reachable
+# what: gitlab.txt no longer lists altssh.gitlab.com, so git over SSH on
+#       port 443 times out.
+diff --git a/allowlist-domains.d/gitlab.txt b/allowlist-domains.d/gitlab.txt
+--- a/allowlist-domains.d/gitlab.txt
++++ b/allowlist-domains.d/gitlab.txt
+@@ -21,4 +21,3 @@
+ # CI job artifacts (cdn.artifacts.gitlab-static.net); and GitLab Pages sites
+ # (*.gitlab.io), which are anyone's content.
+ gitlab.com
+-altssh.gitlab.com

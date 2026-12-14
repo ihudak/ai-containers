@@ -1,0 +1,16 @@
+# case: 095-bitbucket-gitlab-reachable
+# what: the case pins Bitbucket's host key for GitLab, as if GitLab had
+#       rotated its key: both GitLab SSH probes fail host key verification,
+#       which the pin exists to catch.
+diff --git a/tests/integration/cases/095-bitbucket-gitlab-reachable.sh b/tests/integration/cases/095-bitbucket-gitlab-reachable.sh
+--- a/tests/integration/cases/095-bitbucket-gitlab-reachable.sh
++++ b/tests/integration/cases/095-bitbucket-gitlab-reachable.sh
+@@ -48,7 +48,7 @@
+ as_sandbox() { docker exec -u 1000:1000 "$IT_CID" bash -c "$1"; }
+ 
+ bb_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO'
+-gl_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf'
++gl_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO'
+ kh="/tmp/it-095-known-hosts"
+ if ! as_sandbox "printf '%s\\n' 'ssh.bitbucket.org $bb_key' '[altssh.bitbucket.org]:443 $bb_key' \
+      'gitlab.com $gl_key' '[altssh.gitlab.com]:443 $gl_key' > $kh"; then

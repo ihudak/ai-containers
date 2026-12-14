@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`bitbucket=ON | OFF` and `gitlab=ON | OFF` allowlist Bitbucket Cloud and
+  GitLab.com in restricted mode.** GitHub has always been allowed; a project
+  hosted on either of the others had its `git clone`, `fetch` and `push`
+  blocked. `bitbucket=ON` allows `bitbucket.org`, `api.bitbucket.org`,
+  `ssh.bitbucket.org` (where Bitbucket moved git over SSH on 2026-12-10) and
+  `altssh.bitbucket.org` (SSH on port 443); `gitlab=ON` allows `gitlab.com`,
+  which also serves GitLab's API and package registries, and
+  `altssh.gitlab.com`. Each installs nothing and needs a rebuild. Bitbucket's
+  Downloads and LFS objects, which live on shared Amazon S3 front ends, and
+  GitLab's container registry are not included;
+  `docs/components/bitbucket-gitlab.md` says why and how to add them. Case
+  `095-bitbucket-gitlab-reachable` probes every host in the nightly run, SSH
+  host keys checked against the ones the vendors publish (issue #475).
 - **The container's identity reaches the AI workflow plugins' status line:
   `AI_CONTAINER_NAME`, `AI_CONTAINER_VERSION` and `AI_MACHINE_NAME`.** The launcher
   passes the container's `--name`, the engine version `--version` reports, and this
@@ -136,8 +149,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Bitbucket (both answer `410` for it), so every image with Ruby could reach
   anyone's Bitbucket repositories from restricted mode, for nothing. A project
   that fetches a gem from a Bitbucket repository, a Gemfile `git:` source for
-  instance, now adds `bitbucket.org` to `allowlist-domains.d/custom.txt` and
-  rebuilds (issue #474).
+  instance, now sets `bitbucket=ON` (below) and rebuilds (issues #474, #475).
 - **An empty `git ls-files` in the test suite now says why.** Two places
   refused an empty listing without git's own error: `tests/test-bash-floor.sh`
   and the falsify tier's seed (`tests/falsify/run.sh: falsify_seed_tree()`). So
