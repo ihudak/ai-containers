@@ -1,0 +1,19 @@
+# case: 740-ruby-bootstraps-and-resolves
+# what: rvm-reconcile.sh runs rvm's installer with `stable` again instead of the
+#       stable release by number (issue #474). The installer then looks the
+#       release up in api.github.com's tag list and writes `latest` to
+#       ~/.rvm/RELEASE, so the check that rvm was installed by number fails;
+#       where GitHub's anonymous quota is spent, the bootstrap itself fails.
+diff --git a/rvm-reconcile.sh b/rvm-reconcile.sh
+index ec95366..58d8474 100755
+--- a/rvm-reconcile.sh
++++ b/rvm-reconcile.sh
+@@ -119,7 +119,7 @@ if [[ ! -s "$rvm_root/scripts/rvm" ]]; then
+   fi
+   # The installer's own output is the diagnosis when it fails; prefix it so it is
+   # attributable in the container log rather than looking like reconcile's own.
+-  if ! bash "$installer" "$stable_release" "${installer_source[@]}" 2>&1 | sed 's/^/[rvm-installer] /'; then
++  if ! bash "$installer" stable "${installer_source[@]}" 2>&1 | sed 's/^/[rvm-installer] /'; then
+     rm -f "$installer"
+     log "FAILED: rvm bootstrap — the installer downloaded fine but exited non-zero."
+     log "  This is NOT a blocked host: see the [rvm-installer] lines above for the cause."

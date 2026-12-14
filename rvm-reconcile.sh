@@ -48,6 +48,33 @@ fi
 
 log(){ printf '[rvm-reconcile] %s\n' "$*"; }
 
+# rvm's stable release, x.y.z, read from the VERSION file of rvm's `stable`
+# branch, the file rvm itself reads as its newest release
+# (scripts/functions/version: __rvm_version_remote()). Given `stable`, the
+# installer (and `rvm get stable`) looks the version up in api.github.com's tag
+# list, without a token. Anonymous api.github.com is rate-limited per public
+# IP, every container behind one NAT sharing the quota, so a throttled caller
+# got "Exhausted all sources trying to fetch version" and no rvm (issue #474).
+# Given x.y.z the installer skips that lookup and downloads the release and its
+# signature from github.com. The file comes from raw.githubusercontent.com,
+# where get.rvm.io sends the installer itself, not from the API. Returns 1 when
+# the file cannot be read, and 2 when it holds anything but a plain x.y.z (a
+# page served in its place, a VERSION like master's 1.29.12-next).
+rvm_stable_version(){
+  local v url=https://raw.githubusercontent.com/rvm/rvm/stable/VERSION
+  v="$(curl -fsSL --retry 2 --retry-delay 1 --max-time 10 --max-filesize 64 "$url" 2>/dev/null)" || return 1
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 2
+  printf '%s\n' "$v"
+}
+
+# Where the installer looks for rvm: github.com/rvm/rvm alone. Its default
+# sources add bitbucket.org/mpapis/rvm, which answers 410 since rvm left
+# Bitbucket and is not allowlisted, so in restricted mode a GitHub failure
+# would then wait on Bitbucket's connect timeouts (30 s, three retries, per
+# URL) before failing anyway. The installer reads --source in any position, and
+# `rvm get` passes a flag it does not know on to the installer unchanged.
+installer_source=(--source github.com/rvm/rvm)
+
 # First run for a fresh group: user-install rvm into ~/.rvm (rvm signing keys are
 # pre-seeded into /etc/skel/.gnupg at build, so a fresh home needs no keyserver
 # fetch; entrypoint.sh populates a home with `cp -rn`, so only a home that
@@ -72,14 +99,26 @@ if [[ ! -s "$rvm_root/scripts/rvm" ]]; then
   if ! curl -fsSL https://get.rvm.io -o "$installer" || [[ ! -s "$installer" ]]; then
     rm -f "$installer"
     log "FAILED: rvm bootstrap — could not download the installer from get.rvm.io."
-    log "  get.rvm.io 301-redirects to bitbucket.org, so restricted mode needs BOTH"
-    log "  hosts allowlisted (allowlist-domains.d/rvm.txt), not just get.rvm.io."
+    log "  get.rvm.io redirects to raw.githubusercontent.com, so restricted mode needs"
+    log "  both hosts allowlisted (allowlist-domains.d/rvm.txt and base.txt)."
     log "no Ruby will be available in this container; it will be retried on the next start."
     exit 0
   fi
+  stable_release="$(rvm_stable_version)"; rc=$?
+  if (( rc == 0 )); then
+    log "installing rvm $stable_release, rvm's stable release"
+  else
+    stable_release=stable
+    if (( rc == 1 )); then
+      log "could not read rvm's stable release from raw.githubusercontent.com;"
+    else
+      log "rvm's stable VERSION file did not hold a plain x.y.z;"
+    fi
+    log "  the installer looks it up on api.github.com, which may refuse an anonymous caller."
+  fi
   # The installer's own output is the diagnosis when it fails; prefix it so it is
   # attributable in the container log rather than looking like reconcile's own.
-  if ! bash "$installer" stable 2>&1 | sed 's/^/[rvm-installer] /'; then
+  if ! bash "$installer" "$stable_release" "${installer_source[@]}" 2>&1 | sed 's/^/[rvm-installer] /'; then
     rm -f "$installer"
     log "FAILED: rvm bootstrap — the installer downloaded fine but exited non-zero."
     log "  This is NOT a blocked host: see the [rvm-installer] lines above for the cause."
@@ -107,8 +146,12 @@ for v in $versions; do
   else
     log "installing ruby-$v…"
     if ! rvm install "$v" --autolibs=disable; then
-      log "install failed; refreshing rvm definitions (rvm get stable) and retrying…"
-      rvm get stable && rvm reload && rvm install "$v" --autolibs=disable
+      # The stable release by number, as the bootstrap installs it (see
+      # rvm_stable_version()); rvm warns that a number looks like a Ruby, which
+      # it is not here.
+      stable_release="$(rvm_stable_version)" || stable_release=stable
+      log "install failed; refreshing rvm definitions (rvm get $stable_release) and retrying…"
+      rvm get "$stable_release" "${installer_source[@]}" && rvm reload && rvm install "$v" --autolibs=disable
     fi
   fi
 done

@@ -52,6 +52,29 @@ unset GEM_HOME GEM_PATH MY_RUBY_HOME IRBRC
 
 bash -n "$REPO_DIR/rvm-reconcile.sh" && pass "rvm-reconcile.sh bash -n" || fail "rvm-reconcile.sh bash -n"
 
+# rvm_version_curl BIN HOME BODY SET — writes BIN/curl, which answers the URL of
+# rvm's stable VERSION file with BODY when SET is non-empty, and fails (22, curl
+# -f's 404) when it is empty; every call is recorded in HOME/calls.log. A call
+# for any other URL is handed to BIN/curl.next when there is one (boot_case's
+# installer download), and otherwise to SANDBOX_PATH's curl, which records it.
+rvm_version_curl() {
+  local bin="$1" home="$2" body="$3" set="$4"
+  [[ -n "$set" ]] && printf '%s\n' "$body" > "$home/rvm-version"
+  cat > "$bin/curl" <<EOF
+#!/usr/bin/env bash
+echo "curl \$*" >> "$home/calls.log"
+for __a in "\$@"; do
+  if [[ "\$__a" == https://raw.githubusercontent.com/rvm/rvm/stable/VERSION ]]; then
+    [[ -f "$home/rvm-version" ]] || exit 22
+    cat "$home/rvm-version"; exit 0
+  fi
+done
+if [[ -x "$bin/curl.next" ]]; then exec "$bin/curl.next" "\$@"; fi
+exec "$nonet/curl" "\$@"
+EOF
+  chmod +x "$bin/curl"
+}
+
 run_case() {           # $1=preinstalled  $2=RUBY_VERSIONS  [$3=out sink: calls|out (default calls)]
   local pre="$1" want="$2" sink="${3:-calls}"
   local home; home="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
@@ -92,6 +115,10 @@ EOF
   # FLOCK_BUSY=1: another container holds the lock, so the non-blocking try
   # reports it held (-E 75); FLOCK_HELD=1: it keeps it past the bounded wait.
   printf '#!/usr/bin/env bash\ncase " $* " in\n  *" -n "*) [[ "${FLOCK_BUSY:-0}" == 1 ]] && exit 75 ;;\n  *" -w "*) [[ "${FLOCK_HELD:-0}" == 1 ]] && exit 75 ;;\nesac\nexit 0\n' > "$bin/flock"; chmod +x "$bin/flock"
+  # The install retry reads rvm's stable release (issue #474): a curl that
+  # serves that one file, holding STUB_RVM_VERSION, or fails as curl -f does
+  # when it is unset. Any other URL goes to SANDBOX_PATH's curl, which records it.
+  rvm_version_curl "$bin" "$home" "${STUB_RVM_VERSION-}" "${STUB_RVM_VERSION+set}"
   # A pre-existing rvm script so no bootstrap fetch runs (and if a damaged
   # check fetches anyway, SANDBOX_PATH's curl fails and records it).
   install -d "$home/.rvm/scripts"; printf 'true\n' > "$home/.rvm/scripts/rvm"
@@ -195,6 +222,26 @@ ri_ln="$(grep -n 'rvm install 3.4.5' <<<"$calls_once" | sed -n 2p | cut -d: -f1)
   && pass "after get-stable + reload the install is retried, and its success counts" \
   || fail "the install was not retried after reload (calls: $(tr '\n' ';' <<<"$calls_once"); out: $(tr '\n' ';' <<<"$out_once"))"
 
+# Issue #474: where rvm's stable VERSION file can be read, the retry refreshes
+# rvm to that release by number, which `rvm get` installs without the tag
+# lookup on api.github.com; `rvm get stable` above is the fallback.
+calls_rv="$(STUB_RVM_VERSION=1.29.12 STUB_INSTALL_FAILS=1 run_case "" "3.4.5")"
+out_rv="$(STUB_RVM_VERSION=1.29.12 STUB_INSTALL_FAILS=1 run_case "" "3.4.5" out)"
+{ grep -qx 'rvm get 1.29.12 --source github.com/rvm/rvm' <<<"$calls_rv" && ! grep -q 'rvm get stable' <<<"$calls_rv" \
+  && grep -qF 'refreshing rvm definitions (rvm get 1.29.12) and retrying' <<<"$out_rv"; } \
+  && pass "the install retry refreshes rvm to the stable release by number, from GitHub alone (#474)" \
+  || fail "the install retry (calls: $(tr '\n' ';' <<<"$calls_rv"); out: $(tr '\n' ';' <<<"$out_rv"))"
+grep -qx 'rvm get stable --source github.com/rvm/rvm' <<<"$log_fail" \
+  && pass "with no VERSION to read, the retry gets 'stable', from GitHub alone (#474)" \
+  || fail "the retry with no VERSION (calls: $(tr '\n' ';' <<<"$log_fail"))"
+# The VERSION file is read only to install or refresh rvm: a start whose Ruby
+# is there already, or installs at the first try, reaches for no network at
+# all, so it pays no fetch and no timeout.
+calls_ss="$(run_case "3.4.5" "3.4.5")"; calls_ok="$(run_case "3.3.6" "3.3.6 3.4.5")"
+! grep -q '^curl ' <<<"$calls_ss$calls_ok" \
+  && pass "a start that installs or refreshes no rvm fetches nothing (#474)" \
+  || fail "a start that needs no rvm install fetched: $(grep '^curl ' <<<"$calls_ss$calls_ok" | tr '\n' ';')"
+
 # Prefix collision: 3.4.50 present must NOT satisfy a request for 3.4.5.
 log_pfx="$(run_case "3.4.50" "3.4.5")"
 grep -q 'rvm install 3.4.5' <<<"$log_pfx" \
@@ -260,9 +307,8 @@ boot_case() {   # $1=curl exit code  $2=the installer body the fake curl deliver
   # interpreter). The reconcile downloads the installer to a file with `curl -o`
   # and runs it as a SEPARATE step, so the stub honours -o; a stub that only ever
   # wrote to stdout would make every case look like a failed download.
-  cat > "$bin/curl" <<EOF
+  cat > "$bin/curl.next" <<EOF
 #!/usr/bin/env bash
-echo "curl \$*" >> "$home/calls.log"
 __out=""; __prev=""
 for __a in "\$@"; do
   [[ "\$__prev" == "-o" ]] && __out="\$__a"
@@ -271,7 +317,9 @@ done
 if [[ -n "\$__out" ]]; then printf '%s' '$payload' > "\$__out"; else printf '%s' '$payload'; fi
 exit $curl_rc
 EOF
-  chmod +x "$bin/curl"
+  chmod +x "$bin/curl.next"
+  # BOOT_RVM_VERSION: what rvm's stable VERSION file holds; unset, it cannot be read.
+  rvm_version_curl "$bin" "$home" "${BOOT_RVM_VERSION-}" "${BOOT_RVM_VERSION+set}"
   if [[ "$no_rvm" != "1" ]]; then
     printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/rvm"; chmod +x "$bin/rvm"
   fi
@@ -400,6 +448,37 @@ grep -q 'could not download the installer' <<<"$boot_inst_fail" \
 grep -q '\[rvm-installer\] gpg: Cannot check signature' <<<"$boot_inst_fail" \
   && pass "installer output (incl. stderr) is surfaced with an [rvm-installer] prefix" \
   || fail "installer output (incl. stderr) is surfaced with an [rvm-installer] prefix (got: $boot_inst_fail)"
+
+# Issue #474: the installer is given rvm's stable release by number, read from
+# the stable branch's VERSION file, so it never looks the version up on
+# api.github.com, whose anonymous quota a throttled IP has spent, and it is
+# told to look for rvm on GitHub alone, so no failure waits on Bitbucket, which
+# rvm has left. A file that cannot be read, or holds anything but a plain x.y.z
+# (a page served in its place, master's 1.29.12-next), leaves `stable`, each
+# said so in its own words. The installer here prints the arguments it was run
+# with and leaves a sourceable scripts/rvm.
+inst_args='echo "INSTALLER-ARGS=$*"; mkdir -p "$HOME/.rvm/scripts"; printf ": stub\n" > "$HOME/.rvm/scripts/rvm"'
+boot_ver="$(BOOT_RVM_VERSION=1.29.12 boot_case 0 "$inst_args")"
+{ grep -qx '\[rvm-installer\] INSTALLER-ARGS=1.29.12 --source github.com/rvm/rvm' <<<"$boot_ver" \
+  && grep -qF "installing rvm 1.29.12, rvm's stable release" <<<"$boot_ver" \
+  && grep -qF ' https://raw.githubusercontent.com/rvm/rvm/stable/VERSION' <<<"$boot_ver" \
+  && ! grep -qE "could not read rvm's stable release|did not hold a plain" <<<"$boot_ver" \
+  && grep -q -- '---RC=0---' <<<"$boot_ver"; } \
+  && pass "the installer is run with rvm's stable release by number, from GitHub alone (#474)" \
+  || fail "the installer was not given the stable release by number (got: $boot_ver)"
+for body in 1.29.12-next next-1.29.12 '' UNREADABLE; do
+  if [[ "$body" == UNREADABLE ]]; then
+    out_body="$(boot_case 0 "$inst_args")"; why="could not read rvm's stable release from raw.githubusercontent.com;"
+  else
+    out_body="$(BOOT_RVM_VERSION="$body" boot_case 0 "$inst_args")"; why="rvm's stable VERSION file did not hold a plain x.y.z;"
+  fi
+  { grep -qx '\[rvm-installer\] INSTALLER-ARGS=stable --source github.com/rvm/rvm' <<<"$out_body" \
+    && grep -qF "$why" <<<"$out_body" \
+    && grep -qF 'the installer looks it up on api.github.com' <<<"$out_body" \
+    && grep -q -- '---RC=0---' <<<"$out_body"; } \
+    && pass "a VERSION of '${body}' leaves the installer on 'stable', said so (#474)" \
+    || fail "a VERSION of '${body}' (got: $out_body)"
+done
 
 # Regression guard on the property that caused the misdiagnosis: download and run
 # must stay separate, never `curl … | bash`. Comment lines are stripped first —
