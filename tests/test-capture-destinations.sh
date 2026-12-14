@@ -75,6 +75,12 @@ run_cap() {   # run_cap <PATH> <args…>  → out, rc
   out="$(CAP_STATE="$STATE" DISCOVERY_INTERNAL_DIR="$STATE/int" PATH="$path" bash "$ENGINE/capture-agent-destinations.sh" "$@" 2>&1)"; rc=$?
 }
 wait_for() { local _; for _ in $(seq 1 50); do [[ -e "$1" ]] && return 0; sleep 0.1; done; return 1; }
+# The process is gone, within the same 5 s. The stub tcpdump writes its TERM
+# file before it exits, and start orphaned it, so init or a subreaper reaps it
+# later: kill -0 succeeds in between, a window a loaded machine hit (issue #476).
+# Under a PID 1 that reaps nothing it would stay a zombie, and fail here, as the
+# single check it replaces would have.
+wait_gone() { local _; for _ in $(seq 1 50); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }
 
 # ── C1: start launches tcpdump in the background and records it ──────────────
 STATE="$TMP/c1"; mkdir -p "$STATE"; CAP="$STATE/capture"
@@ -109,7 +115,7 @@ run_cap "$BIN:$SYS" status "$CAP"
 # ── C4: stop kills tcpdump, removes the pid file, and extracts ───────────────
 run_cap "$BIN:$SYS" stop "$CAP"
 [[ $rc -eq 0 ]] && pass "C4 stop succeeds" || fail "C4 stop rc=$rc: $out"
-wait_for "$STATE/tcpdump.term" && ! kill -0 "$pid" 2>/dev/null \
+wait_for "$STATE/tcpdump.term" && wait_gone "$pid" \
   && pass "C4 tcpdump was signalled and is gone" || fail "C4 tcpdump $pid still running or never got TERM"
 [[ ! -e "$STATE/int/tcpdump.pid" ]] && pass "C4 the pid file is removed" || fail "C4 pid file left behind"
 [[ "$(cat "$CAP/agent-dns.txt" 2>/dev/null | tr '\n' ' ')" == "api.example.com zeta.example.com " ]] \
