@@ -52,21 +52,24 @@ grep -q 'RUBY_VERSIONS=' "$REPO_DIR/sandbox.sh" \
 
 # Hosts the runtime rvm bootstrap + Ruby compile actually reach. Not obvious from
 # the URLs in rvm-reconcile.sh, and each one silently breaks Ruby when missing:
-#   bitbucket.org       https://get.rvm.io is a 301 to
-#                       https://bitbucket.org/mpapis/rvm/raw/master/binscripts/rvm-installer.
-#                       curl -fL follows it, so allowlisting get.rvm.io alone drops the
-#                       bootstrap. rvm's own `rvm get stable` (reconcile's install retry)
-#                       re-fetches through the same redirect, and reads the redirect's
-#                       Location: to build the .asc URL — also on bitbucket.org.
-#   api.bitbucket.org   the installer resolves the "stable" tag from api.github.com first
-#                       and falls back to api.bitbucket.org; anonymous api.github.com is
-#                       rate-limited per public IP, which every container behind one NAT
-#                       shares. With the fallback blocked, a 403 = "Exhausted all sources".
+#   get.rvm.io          where the reconcile downloads the installer from (it redirects
+#                       to raw.githubusercontent.com, in base.txt below).
 #   ftp.ruby-lang.org   rvm's ruby_url_fallback_1 (config/db) when cache.ruby-lang.org
 #                       fails to serve the source tarball.
-for h in cache.ruby-lang.org keyserver.ubuntu.com bitbucket.org api.bitbucket.org ftp.ruby-lang.org; do
+for h in get.rvm.io cache.ruby-lang.org keyserver.ubuntu.com ftp.ruby-lang.org; do
   grep -qx "$h" "$REPO_DIR/allowlist-domains.d/rvm.txt" \
     && pass "rvm.txt allowlists $h" || fail "rvm.txt allowlists $h"
+done
+# Bitbucket is not: rvm left it, and bitbucket.org and api.bitbucket.org answer 410
+# for rvm (issue #474). Listed for nothing, bitbucket.org, which hosts anyone's
+# repositories, was a way out of restricted mode for every image with Ruby. Nor
+# does any fragment an image with Ruby always gets: rvm.txt and the ones
+# build.sh includes for every image (allowlist_fragments() lists them).
+for f in rvm base nvm pyenv; do
+  for h in bitbucket.org api.bitbucket.org; do
+    grep -qx "$h" "$REPO_DIR/allowlist-domains.d/$f.txt" \
+      && fail "$f.txt must not allowlist $h (#474)" || pass "$f.txt does not allowlist $h (#474)"
+  done
 done
 
 # rvm decides whether /etc/profile.d/rvm.sh is the "deprecated" loader by grepping it
@@ -82,11 +85,14 @@ grep -q 'rvm_stored_umask' "$REPO_DIR/Dockerfile" \
 # The GitHub hosts the installer downloads rvm itself from live in base.txt (always
 # included), not in rvm.txt — assert them where they actually are, so moving one out
 # of base.txt cannot silently break the Ruby bootstrap.
+#   raw.githubusercontent.com           where get.rvm.io redirects (the installer and,
+#                                       for `rvm get`, its .asc), and rvm's stable VERSION
 #   github.com                          /rvm/rvm/archive/<v>.tar.gz + the release .asc
 #   codeload.github.com                 where the archive URL redirects
 #   release-assets.githubusercontent.com where the .asc release-asset URL redirects
-#   api.github.com                      the tag list the "stable" version resolves from
-for h in github.com codeload.github.com release-assets.githubusercontent.com api.github.com; do
+#   api.github.com                      the tag list `stable` resolves from, used only
+#                                       when the VERSION file cannot be read (#474)
+for h in raw.githubusercontent.com github.com codeload.github.com release-assets.githubusercontent.com api.github.com; do
   grep -qx "$h" "$REPO_DIR/allowlist-domains.d/base.txt" \
     && pass "base.txt allowlists $h (rvm bootstrap download path)" \
     || fail "base.txt allowlists $h (rvm bootstrap download path)"

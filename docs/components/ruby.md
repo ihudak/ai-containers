@@ -57,7 +57,7 @@ Reconcile is purely additive: nothing already installed is ever removed, and
 the first version installed becomes the group's rvm default only if the group
 has no default yet — a later container in the same group never re-points an
 existing default. If a requested version fails to install (every attempt,
-including the `rvm get stable` retry), reconcile logs a clear
+including the `rvm get` retry), reconcile logs a clear
 `FAILED: ruby-<version>` line and, rather than pointing the default at a
 version that isn't there, sets the default to the first version that *did*
 install (or none, if all failed).
@@ -82,19 +82,32 @@ alongside the existing RubyGems hosts (`rubygems.org`, `api.rubygems.org`,
 `index.rubygems.org`, `rubygems-updates.s3.amazonaws.com`) for
 `bundle`/`gem install`.
 
-The bootstrap itself needs two hosts that are easy to miss, because they are
-reached by *redirect* and *fallback* rather than by any URL in this repo:
-`https://get.rvm.io` is a permanent redirect to
-`https://bitbucket.org/mpapis/rvm/raw/master/binscripts/rvm-installer`, so
-**`bitbucket.org`** is allowlisted too — `rvm get stable` (reconcile's
-install-failure retry) goes through the same redirect; and the installer
-resolves the `stable` tag from `api.github.com` with **`api.bitbucket.org`** as
-its fallback, which matters because anonymous `api.github.com` is rate-limited
-per public IP and every container behind one NAT shares that budget. rvm is
-then downloaded from GitHub over hosts `base.txt` already covers
-(`github.com`, `codeload.github.com`, `release-assets.githubusercontent.com`)
-and its signature verified against the rvm signing keys pre-seeded into
-`/etc/skel/.gnupg` at build time.
+Past `get.rvm.io` (in `rvm.txt`), the bootstrap reaches GitHub only, over
+hosts `base.txt` already covers. `https://get.rvm.io` redirects to
+`https://raw.githubusercontent.com/rvm/rvm/master/binscripts/rvm-installer`.
+The reconcile reads rvm's stable release, `1.29.12` today, from
+`https://raw.githubusercontent.com/rvm/rvm/stable/VERSION` and gives it to the
+installer by number. The installer then downloads that release from
+`github.com` (redirected to `codeload.github.com`) and verifies its signature
+(`release-assets.githubusercontent.com`) against the rvm signing keys
+pre-seeded into `/etc/skel/.gnupg` at build time. The `rvm get` retry uses the
+same number. Both are told to look for rvm on GitHub alone
+(`--source github.com/rvm/rvm`), so a GitHub failure fails at once instead of
+waiting out connect timeouts to Bitbucket, which is not allowlisted. rvm
+records the number in `~/.rvm/RELEASE`; its own auto-update, off unless you
+turn it on, would `rvm get` that number, where it ran `rvm get latest` before.
+
+The number matters. Given `stable`, the installer looks the release up in
+`api.github.com`'s tag list, without a token, and that quota is per public IP
+and shared by every container behind one NAT: a throttled caller got
+`Exhausted all sources trying to fetch version` and no rvm. The installer's
+default fallback, `api.bitbucket.org`, answers `410`, because rvm left
+Bitbucket. Where the
+VERSION file cannot be read, or holds anything but a plain `x.y.z`, the
+reconcile says which and falls back to `stable`, which still works while GitHub
+answers that lookup. `bitbucket.org` and `api.bitbucket.org` are not allowlisted for Ruby
+(issue #474); a project that fetches a gem from a Bitbucket repository adds
+`bitbucket.org` to `allowlist-domains.d/custom.txt`.
 
 `keyserver.ubuntu.com` is still allowlisted. `entrypoint.sh` populates a new
 home with `cp -rn /etc/skel/.` — **no-clobber** — so a home that already

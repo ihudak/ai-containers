@@ -6,19 +6,20 @@ api.rubygems.org
 rubygems-updates.s3.amazonaws.com
 index.rubygems.org
 
-# rvm bootstrap redirect target. https://get.rvm.io is a permanent redirect to
-# https://bitbucket.org/mpapis/rvm/raw/master/binscripts/rvm-installer, and
-# rvm-reconcile.sh fetches it with `curl -fsSL` (-L follows the redirect), so
-# allowlisting get.rvm.io alone is not enough — the bootstrap dies on the hop.
-# rvm's own `rvm get stable` (reconcile's install-failure retry) re-fetches
-# through the same redirect and reads its Location: header to build the
-# signature URL, so this host is needed for the retry path too.
-bitbucket.org
-# The installer resolves the "stable" tag from api.github.com first and falls
-# back to api.bitbucket.org. Anonymous api.github.com is rate-limited per public
-# IP — shared by every container behind one NAT — and a 403 with the fallback
-# blocked means "Exhausted all sources trying to fetch version", not a retry.
-api.bitbucket.org
+# Everything else rvm itself fetches is on GitHub, whose hosts are in base.txt.
+# https://get.rvm.io redirects to
+# https://raw.githubusercontent.com/rvm/rvm/master/binscripts/rvm-installer
+# (rvm-reconcile.sh follows it with `curl -fsSL`; `rvm get`, reconcile's install
+# retry, adds .asc to that Location: for the installer's signature), the
+# reconcile reads rvm's stable release from raw.githubusercontent.com too, and
+# the installer downloads that release and its signature from github.com.
+# bitbucket.org and api.bitbucket.org are not listed: rvm left Bitbucket, and
+# both answer 410 for it (measured 2026-12-13, issue #474). Listed for nothing,
+# bitbucket.org, which hosts anyone's repositories, was a way out of restricted
+# mode for every image with Ruby. The reconcile runs the installer and `rvm get`
+# with --source github.com/rvm/rvm, so neither tries Bitbucket; a Bitbucket name
+# in blocked-domains.txt from rvm means an older reconcile or a manual rvm run,
+# not a missing entry.
 
 # Runtime Ruby install (rvm now bootstraps + compiles Ruby inside the container).
 # ftp.ruby-lang.org is rvm's ruby_url_fallback_1 (config/db), used when

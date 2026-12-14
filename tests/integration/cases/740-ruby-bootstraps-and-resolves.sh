@@ -59,6 +59,22 @@ export AI_CONTAINER_GROUP="itruby-cold-$$"
 launcher_up restricted || it_finish
 ruby_wait_ready "$IT_CID" 1800 || { it_diagnose "$IT_CID"; it_finish; }
 
+# Issue #474: rvm was installed from its stable release BY NUMBER, which the
+# reconcile reads from the stable branch's VERSION file on
+# raw.githubusercontent.com, so the installer never looked the release up in
+# api.github.com's tag list, whose anonymous quota a throttled IP has spent.
+# The installer writes what it was given to ~/.rvm/RELEASE (rvm-installer:
+# `echo "${_version_release}" > "$rvm_path/RELEASE"`): the number, or `latest`
+# for `stable`. Here, behind the restricted firewall with the real allowlist,
+# that also shows the VERSION file is reachable, which the hermetic test, with
+# its fake curl, cannot. Root reads the sandbox user's home by absolute path.
+release="$(docker exec "$IT_CID" cat "$IT_LAUNCH_HOME_IN/.rvm/RELEASE" 2>&1)"
+if [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  pass "rvm was installed from its stable release by number ($release), not looked up on api.github.com"
+else
+  fail "rvm's RELEASE is '$release', not a version number: the installer was run with stable"
+fi
+
 # link-default-ruby.sh's contract, verbatim
 # (link-default-ruby.sh: `for b in ruby gem bundle bundler rake irb erb`) —
 # all SEVEN onto /usr/local/bin so

@@ -131,6 +131,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Ruby no longer allowlists Bitbucket.** `allowlist-domains.d/rvm.txt`
+  listed `bitbucket.org` and `api.bitbucket.org` for rvm, which has left
+  Bitbucket (both answer `410` for it), so every image with Ruby could reach
+  anyone's Bitbucket repositories from restricted mode, for nothing. A project
+  that fetches a gem from a Bitbucket repository, a Gemfile `git:` source for
+  instance, now adds `bitbucket.org` to `allowlist-domains.d/custom.txt` and
+  rebuilds (issue #474).
 - **An empty `git ls-files` in the test suite now says why.** Two places
   refused an empty listing without git's own error: `tests/test-bash-floor.sh`
   and the falsify tier's seed (`tests/falsify/run.sh: falsify_seed_tree()`). So
@@ -296,6 +303,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ruby installs when GitHub rate-limits the anonymous API.** A new group's
+  first start ran rvm's installer as `stable`, which looks the release up in
+  `api.github.com`'s tag list without a token, and then on Bitbucket, which
+  rvm has left (`410`). Behind an IP GitHub was throttling, rvm was never
+  installed, and no Ruby came with it. The reconcile now reads rvm's stable
+  release from its `stable` branch's `VERSION` file on
+  `raw.githubusercontent.com` and passes the number, so the installer skips
+  the lookup; the `rvm get` retry does the same. If the file cannot be read,
+  it falls back to `stable` and says so. The installer and `rvm get` are kept
+  off Bitbucket, so its removal from the allowlist (see Changed) costs a failed
+  install no connect timeouts (issue #474).
 - **Restricted mode reaches allowlisted IPv6 addresses.** The IPv6 firewall
   dropped neighbour discovery, the ICMPv6 messages the kernel sends to find a
   neighbour's hardware address, so on a Docker network with IPv6 enabled no
