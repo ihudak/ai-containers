@@ -33,6 +33,12 @@ command -v git >/dev/null 2>&1 || { printf 'SCAFFOLD-FAILED: git is required\n';
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 TMP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
+# Every git this file runs reads only the configuration it makes (bugs review
+# TST-69): a `commit.gpgsign` of yours failed its fixture commits.
+# shellcheck source=lib-git-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+git_config_isolate "$TMP/gitconfig" \
+  || { printf 'SCAFFOLD-FAILED: could not give git a configuration of its own\n'; exit 1; }
 
 # A world: a tagged release, then one merge of the caller's choosing.
 # `changelog-coverage.sh` resolves both its own directory and the repo from

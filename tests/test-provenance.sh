@@ -32,6 +32,12 @@ TMP_OWNER="$BASHPID"
 # test signals the test's group, not that one (bugs review TST-48).
 PROV_GROUP=""
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { [[ -z "$PROV_GROUP" ]] || kill -KILL -"$PROV_GROUP" 2>/dev/null; rm -rf "$TMP"; }' EXIT
+# Every git this file runs reads only the configuration it makes (bugs review
+# TST-69): a `commit.gpgsign` of yours failed its fixture commits.
+# shellcheck source=lib-git-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+git_config_isolate "$TMP/gitconfig" \
+  || { printf 'SCAFFOLD-FAILED: could not give git a configuration of its own\n'; exit 1; }
 
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }

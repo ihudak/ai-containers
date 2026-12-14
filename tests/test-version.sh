@@ -54,6 +54,12 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && cleanup' EXIT
+# Every git this file runs reads only the configuration it makes (bugs review
+# TST-69): a `commit.gpgsign` of yours failed its fixture commits.
+# shellcheck source=lib-git-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+git_config_isolate "$TMP/gitconfig" \
+  || { printf 'SCAFFOLD-FAILED: could not give git a configuration of its own\n'; exit 1; }
 
 [[ -f "$REPO_DIR/version.sh" ]] \
   && pass "version.sh exists" \

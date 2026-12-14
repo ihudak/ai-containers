@@ -544,11 +544,24 @@ else
     # tests saw fakes that had exited as still running (bd0901f).
     # The git directory a worktree's .git names (floor_gbind) is :ro for the same
     # reason: it is the main checkout's own .git.
+    # Every commit and tag signs, through a gpg and an editor that record their
+    # calls and fail, and a recorded call fails the arm: a test that runs git
+    # with this global configuration, not one of its own, shows here whether its
+    # commit fails or it reads past the failure (bugs review TST-69). CI's
+    # suite-floor job does the same; tests/test-git-config-isolation.sh runs that
+    # step, and tests/test-verify-exit-code.sh this command.
     docker run --rm --init ${selinux_opt:+"$selinux_opt"} "${floor_bind[@]}" "${floor_gbind[@]}" -w /w "$floor_img" bash -c \
       'apt-get update -qq && apt-get install -y -qq git rsync >/dev/null 2>&1 && \
        git config --global --add safe.directory /w && \
        git config --global --add safe.directory "*" && \
-       bash --version | head -1 && ./tests/run-all.sh' 2>&1 | sed "s/^/$LOG_PREFIX   /"
+       canary="$HOME/.git-canary" && mkdir -p "$canary" && \
+       printf "%s\n" "#!/bin/sh" "echo \"\$PWD \$*\" >> \"$canary/calls\"" "exit 1" > "$canary/fail" && \
+       chmod +x "$canary/fail" && \
+       git config --global commit.gpgsign true && git config --global tag.gpgSign true && \
+       git config --global gpg.program "$canary/fail" && git config --global core.editor "$canary/fail" && \
+       bash --version | head -1 && ./tests/run-all.sh; rc=$?; \
+       if [ -s "$canary/calls" ]; then echo "a test ran git with the global configuration, not one of its own (TST-69):"; cat "$canary/calls"; rc=1; fi; \
+       exit $rc' 2>&1 | sed "s/^/$LOG_PREFIX   /"
     f_rc="${PIPESTATUS[0]:-1}"
     sub "floor suite exit: $f_rc"
     [[ "$f_rc" -eq 0 ]] || phase_fail 5 "hermetic suite at the declared floor exited $f_rc"

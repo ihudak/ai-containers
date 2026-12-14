@@ -315,6 +315,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The tests no longer read your git configuration** (bugs review TST-69).
+  Thirteen tests committed or tagged in repositories of their own with your
+  whole git configuration read, so a `commit.gpgsign` or `tag.gpgSign` of yours
+  failed eleven of them, failed a twelfth through the editor a lightweight tag
+  then asks for, and had a thirteenth call gpg and pass all the same. Each now
+  calls `git_config_isolate` (`tests/lib-git-config.sh`), which gives its git a
+  configuration of its own, carrying over only the `safe.directory` entries the
+  floor job needs. CI's floor job, and `verify-on-host.sh`'s floor container,
+  sign every commit and tag through a gpg and an editor that record their calls,
+  and fail on any, so a test that reads your configuration is red there.
+- **`tests/test-release-title.sh` checks this repository's own release tags
+  in the floor job too** (bugs review TST-71). Its git configuration left out
+  the floor job's `safe.directory`, so git refused the checkout there and the
+  check passed as "no tags in this repository yet"; a git that cannot read the
+  repository now fails it.
 - **`tests/test-capture-destinations.sh` no longer fails C4 on a busy
   machine.** It checked that the stub tcpdump was gone the moment its TERM file
   appeared, before the process had necessarily exited and been reaped; it now

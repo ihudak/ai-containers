@@ -34,6 +34,17 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
 bash -n "$MUTATE" && pass "mutate.sh bash -n" || fail "mutate.sh bash -n"
 
+# The configuration every git here reads (TST-69), in a directory both EXIT
+# traps below name.
+gitcfg_tmp="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+trap 'rm -rf "$gitcfg_tmp"' EXIT
+# Every git this file runs reads only the configuration it makes (bugs review
+# TST-69): a `commit.gpgsign` of yours failed its fixture commits.
+# shellcheck source=lib-git-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+git_config_isolate "$gitcfg_tmp/gitconfig" \
+  || { printf 'SCAFFOLD-FAILED: could not give git a configuration of its own\n'; exit 1; }
+
 # A run inside a git worktree is required for `git apply --check`; say so rather
 # than reporting a clean pass on a machine that checked nothing.
 if ! ( cd "$REPO_DIR" && git rev-parse --git-dir >/dev/null 2>&1 ); then
@@ -54,7 +65,7 @@ fi
 # patch there is checked by the loops below, counted by the coverage assertions,
 # and left behind entirely if this file is interrupted.
 stale_root="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-trap 'rm -rf "$stale_root"' EXIT
+trap 'rm -rf "$gitcfg_tmp" "$stale_root"' EXIT
 mkdir -p "$stale_root/tests/integration/mutations"
 if git init -q "$stale_root" >/dev/null 2>&1 \
    && git -C "$stale_root" config user.email "fixture@example.invalid" \
@@ -264,7 +275,7 @@ fi
 # tests/integration/mutate.sh falsify target, so a single corpus run invoked it
 # ~63 times and leaked ~63 of them. Extending the list is the same shape
 # ai-containers-report.sh already uses for its second trap.
-tmp="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; trap 'rm -rf "$stale_root" "$tmp"' EXIT
+tmp="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; trap 'rm -rf "$gitcfg_tmp" "$stale_root" "$tmp"' EXIT
 mkdir -p "$tmp/tests/integration/mutations"
 cp "$MUTATE" "$tmp/tests/integration/mutate.sh"
 cat > "$tmp/tests/integration/mutations/bogus.patch" <<'EOF'

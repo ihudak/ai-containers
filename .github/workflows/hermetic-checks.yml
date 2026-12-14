@@ -190,8 +190,29 @@ jobs:
       - name: Show bash version
         run: bash --version | head -1
 
+      # Every commit and tag signs, through a gpg and an editor that record
+      # their calls and fail, and a recorded call fails the job: a test that
+      # runs git with this global configuration, not one of its own, shows here
+      # whether its commit fails or it reads past the failure (bugs review
+      # TST-69). Here, where the global configuration also holds the checkout's
+      # safe.directory, a test's own configuration must carry that over.
+      # verify-on-host.sh's floor container does the same;
+      # tests/test-git-config-isolation.sh runs this step against stub suites.
       - name: Run tests at the declared floor
-        run: ./tests/run-all.sh
+        run: |
+          canary="$HOME/.git-canary"; mkdir -p "$canary"
+          printf '%s\n' '#!/bin/sh' "echo \"\$PWD \$*\" >> \"$canary/calls\"" 'exit 1' > "$canary/fail"
+          chmod +x "$canary/fail"
+          git config --global commit.gpgsign true
+          git config --global tag.gpgSign true
+          git config --global gpg.program "$canary/fail"
+          git config --global core.editor "$canary/fail"
+          rc=0; ./tests/run-all.sh || rc=$?
+          if [ -s "$canary/calls" ]; then
+            echo "::error::a test ran git with the global configuration, not one of its own (TST-69):"
+            cat "$canary/calls"; rc=1
+          fi
+          exit "$rc"
 
   falsify:
     name: Mutation tier (falsify) + survivor-ledger ratchet (${{ matrix.shard }})
