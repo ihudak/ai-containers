@@ -18,8 +18,11 @@
 #   5. a pointer whose object is nowhere, with no server to fetch it from, fails
 #      the checkout rather than leaving the pointer in place (filter.lfs.required).
 #
-# The repository is made with plain git (hash-object, update-index), so the
-# host's own git-lfs, if it has one, plays no part. Nothing is downloaded.
+# The repository is made with plain git (hash-object, update-index), and the
+# pointers are written to the working tree only after the commit, so the host's
+# own git-lfs, if it has one, plays no part: a working-tree file the commit
+# re-reads goes through the host's clean filter, and git-lfs 3.7 then installs
+# its hooks in the repository. Nothing is downloaded.
 #
 # The hermetic half is tests/test-git-lfs.sh (key, build arg, layer shape).
 #
@@ -37,11 +40,10 @@ pointer() {  # $1=oid $2=size → an LFS pointer, as git-lfs writes one
 proj="$(it_scratch)/proj"
 launcher_engine_in "$proj" || it_finish
 hostgit() { git -C "$proj" -c user.email=host@example.invalid -c user.name=host -c commit.gpgsign=false "$@"; }
-add_pointer() {  # $1=name $2=pointer text (its last newline cut by $(...)) → staged as a blob, as is, and left in the working tree
+add_pointer() {  # $1=name $2=pointer text (its last newline cut by $(...)) → staged as a blob, as is
   local blob
   blob="$(printf '%s\n' "$2" | hostgit hash-object -w --stdin)" || return 1
-  hostgit update-index --add --cacheinfo "100644,$blob,$1" || return 1
-  printf '%s\n' "$2" > "$proj/$1"
+  hostgit update-index --add --cacheinfo "100644,$blob,$1"
 }
 
 content="$proj/.x.content"
@@ -54,10 +56,15 @@ if ! { hostgit init -q -b main \
        && add_pointer x.bin "$(pointer "$oid" "$size")" \
        && add_pointer gone.bin "$(pointer "$gone_oid" 42)" \
        && hostgit commit -qm 'two LFS pointers' \
+       && pointer "$oid" "$size" > "$proj/x.bin" \
+       && pointer "$gone_oid" 42 > "$proj/gone.bin" \
        && mkdir -p "$proj/.git/lfs/objects/${oid:0:2}/${oid:2:2}" \
        && mv "$content" "$proj/.git/lfs/objects/${oid:0:2}/${oid:2:2}/$oid"; }; then
   fail "could not create the LFS repository on the host"; it_finish
 fi
+for h in pre-push post-checkout post-commit post-merge; do
+  [[ ! -e "$proj/.git/hooks/$h" ]] || { fail "setup: the host's git-lfs installed .git/hooks/$h"; it_finish; }
+done
 
 launcher_up restricted "$proj" || it_finish
 ash() { agent_exec "$IT_CID" "cd /workspace/proj && $1"; }   # a shell command line, in the repository
