@@ -1819,6 +1819,100 @@ run_script inspect "$W"
 ! grep -q '^DETACHED|' <<<"$OUT" && pass "  … and nothing for a HEAD on a branch" \
   || fail "a DETACHED record for a HEAD on a branch (out: $OUT)"
 
+# REPO-33: a ref outside refs/heads, refs/tags and refs/remotes (git notes, a
+# refs/wip/* save, a tool's keep ref) and a linked worktree's detached HEAD hold
+# commits replacing .git drops; inspect named none of them, reset's summary
+# counted nothing at risk, and project.sh called the copy safe.
+W="$(mk_repo othrefs)"
+g "$W" notes add -m 'review: do not ship' HEAD >/dev/null 2>&1
+commit_in "$W" wip1; g "$W" update-ref refs/wip/save HEAD >/dev/null 2>&1; g "$W" reset -q --hard HEAD~1 >/dev/null 2>&1
+g "$W" update-ref refs/keep/pushed "$(g "$W" rev-parse origin/shared)" >/dev/null 2>&1
+g "$W" worktree add -q --detach "$TMP/othrefs-wt" HEAD >/dev/null 2>&1; commit_in "$TMP/othrefs-wt" wtc
+rm -rf "$TMP/othrefs-wt"
+run_script inspect "$W"
+if [[ "$RC" == 0 ]] && grep -qx 'REF|refs/notes/commits|1' <<<"$OUT" && grep -qx 'REF|refs/wip/save|1' <<<"$OUT" \
+   && grep -qx 'REF|refs/keep/pushed|0' <<<"$OUT" && grep -qx 'WTHEAD|othrefs-wt|1' <<<"$OUT" \
+   && ! grep -q '^REF|refs/\(heads\|tags\|remotes\)/' <<<"$OUT" && [[ "$(tail -n 1 <<<"$OUT")" == 'END|inspect' ]]; then
+  pass "inspect names refs outside branches and tags, and a linked worktree's detached HEAD, each with its commits on no remote (REPO-33)"
+else
+  fail "inspect over notes, other refs and a worktree's detached HEAD (rc=$RC; out: $OUT)"
+fi
+# The stash is the STASH record's, never a REF too; a worktree on a branch adds
+# nothing (its branch is a BRANCH record); fifty of each, then a count.
+W="$(mk_repo othstash)"; printf 'x\n' >> "$W/first"; g "$W" stash -q >/dev/null 2>&1
+g "$W" worktree add -q -b wtbranch "$TMP/othstash-wt" >/dev/null 2>&1
+for (( i = 1; i <= 51; i++ )); do g "$W" update-ref "refs/keep/k$i" HEAD >/dev/null 2>&1; done
+run_script inspect "$W"
+if [[ "$RC" == 0 ]] && grep -q '^STASH|' <<<"$OUT" && ! grep -q '^REF|refs/stash' <<<"$OUT" && ! grep -q '^WTHEAD|' <<<"$OUT" \
+   && [[ "$(grep -c '^REF|refs/keep/' <<<"$OUT")" == 50 ]] && grep -qx 'REF-MORE|1' <<<"$OUT"; then
+  pass "  … the stash only as a stash, a worktree on a branch not at all, and fifty refs then a count"
+else
+  fail "inspect's other refs: the stash, a worktree on a branch, the cap (rc=$RC; out: $(grep -E '^(STASH|REF|WTHEAD)' <<<"$OUT" | head -3; grep -E '^REF-MORE' <<<"$OUT"))"
+fi
+rm -rf "$TMP/othstash-wt"
+# The review of the fix: a packed ref (what every ref is after git gc), a linked
+# worktree's own refs (refs/worktree/*, kept under worktrees/<id>/refs), and a
+# ref to a blob (rev-list counted it 0, "safe"). No remote-tracking ref is
+# listed, not even one whose branch the remote deleted: those are the remote's,
+# and listed, every branch a team merged and deleted read as unpushed work (the
+# re-review).
+W="$(mk_repo othmore)"
+commit_in "$W" wip2; g "$W" update-ref refs/wip/packed HEAD >/dev/null 2>&1
+g "$W" update-ref refs/remotes/origin/gone HEAD >/dev/null 2>&1; g "$W" reset -q --hard HEAD~1 >/dev/null 2>&1
+g "$W" pack-refs --all >/dev/null 2>&1
+g "$W" update-ref refs/keep/blob "$(printf 'x\n' | g "$W" hash-object -w --stdin)" >/dev/null 2>&1
+g "$W" worktree add -q -b wtb "$TMP/othmore-wt" >/dev/null 2>&1; commit_in "$TMP/othmore-wt" wtsave
+g "$TMP/othmore-wt" -c core.logAllRefUpdates=always update-ref refs/worktree/save HEAD >/dev/null 2>&1; g "$TMP/othmore-wt" reset -q --hard HEAD~1 >/dev/null 2>&1
+run_script inspect "$W"
+if [[ "$RC" == 0 ]] && [[ ! -f "$W/.git/refs/wip/packed" ]] && grep -qx 'REF|refs/wip/packed|1' <<<"$OUT" \
+   && ! grep -q '^REF|refs/remotes/' <<<"$OUT" && ! grep -q '^REF|worktrees/[^|]*/logs/' <<<"$OUT" \
+   && grep -qx 'REF|refs/keep/blob|?' <<<"$OUT" && grep -qx 'REF|worktrees/othmore-wt/refs/worktree/save|1' <<<"$OUT"; then
+  pass "  … a packed ref, a linked worktree's own ref but not its reflog, a ref to a blob (unknown, never safe), and no remote-tracking ref"
+else
+  fail "inspect's other refs, from the review (rc=$RC; out: $(grep '^REF' <<<"$OUT" | tr '\n' ' '))"
+fi
+rm -rf "$TMP/othmore-wt"
+# Fifty linked worktrees' detached HEADs, then a count (their directories as
+# git leaves them, a HEAD each).
+W="$(mk_repo othwt)"; h="$(g "$W" rev-parse HEAD)"
+for (( i = 1; i <= 52; i++ )); do mkdir -p "$W/.git/worktrees/w$i" && printf '%s\n' "$h" > "$W/.git/worktrees/w$i/HEAD"; done
+run_script inspect "$W"
+if [[ "$RC" == 0 && "$(grep -c '^WTHEAD|w[0-9]*|0$' <<<"$OUT")" == 50 ]] && grep -qx 'WTHEAD-MORE|2' <<<"$OUT"; then
+  pass "  … fifty linked worktrees' detached HEADs, then a count"
+else
+  fail "inspect's worktree cap (rc=$RC; $(grep -c '^WTHEAD|' <<<"$OUT") records; $(grep '^WTHEAD-MORE' <<<"$OUT"))"
+fi
+# A worktree HEAD that names neither a branch nor an object id is not counted:
+# handed to rev-list in the clone, `HEAD` there is the remote's tip, and the
+# worktree's commits would have read as all pushed.
+W="$(mk_repo othwtodd)"
+mkdir -p "$W/.git/worktrees/odd" && printf 'HEAD\n' > "$W/.git/worktrees/odd/HEAD"
+run_script inspect "$W"
+[[ "$RC" == 0 ]] && grep -qx 'PRIMARY|main' <<<"$OUT" && grep -qx 'WTHEAD|odd|?' <<<"$OUT" \
+  && pass "  … and ? for a worktree HEAD that names neither a branch nor a commit" \
+  || fail "inspect over a worktree HEAD that names neither a branch nor a commit (rc=$RC; out: $(grep -E '^(PRIMARY|STALE|WTHEAD)' <<<"$OUT"))"
+# A clone the kernel killed (the helper runs under --memory, so the OOM killer
+# can) leaves its directory behind, git having no chance to remove it. inspect
+# says STALE, and no count comes from that leftover: there a branch, a detached
+# HEAD and a ref on pushed commits each read 0, all pushed.
+W="$(mk_repo killed)"
+g "$W" checkout -q -b tracked origin/shared >/dev/null 2>&1
+g "$W" update-ref refs/keep/pushed "$(g "$W" rev-parse origin/shared)" >/dev/null 2>&1
+g "$W" checkout -q --detach origin/shared >/dev/null 2>&1
+mkdir -p "$TMP/killed-bin"
+# The marker says the real clone ran and worked, so the check below is about a
+# clone left behind, not one that never happened.
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = clone ] && { "%s" "$@" && : > "%s"; exit 137; }; done\nexec "%s" "$@"\n' \
+  "$(command -v git)" "$TMP/killed-bin/cloned" "$(command -v git)" > "$TMP/killed-bin/git"
+chmod +x "$TMP/killed-bin/git"
+PATH="$TMP/killed-bin:$PATH" run_script inspect "$W"
+if [[ "$RC" == 0 && -e "$TMP/killed-bin/cloned" ]] && grep -q '^STALE|' <<<"$OUT" && grep -q '^BRANCH|tracked|?|' <<<"$OUT" \
+   && grep -qx 'DETACHED|?' <<<"$OUT" && grep -qx 'REF|refs/keep/pushed|?' <<<"$OUT"; then
+  pass "  … and a clone killed after it was made counts nothing: every count is ?"
+else
+  fail "inspect after a clone killed by a signal (rc=$RC; clone ran: $([[ -e "$TMP/killed-bin/cloned" ]] && echo yes || echo no); out: $(grep -E '^(STALE|BRANCH|DETACHED|REF)' <<<"$OUT" | tr '\n' ' '))"
+fi
+
 # REPO-23: the clone's index is empty, so a checkout over the volume's files
 # applied an untracked .gitattributes of the agent's to every file it wrote, and
 # the clean after it removed the file, leaving every text file CRLF.

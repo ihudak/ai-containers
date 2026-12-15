@@ -315,6 +315,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`repo.sh reset` lists the refs and working copies it drops, and keeps
+  another home's copies** (bugs review REPO-33, feature-gaps review GAP-36). A
+  git note, a `refs/wip/*` save, a `refs/original/*` ref, a linked worktree's
+  own refs and detached HEAD went with `.git`, their commits with them, and the
+  summary before the question named none; `project.sh rm` called such a copy
+  "nothing at risk". Each is listed now, counted at risk where it holds commits
+  on no remote. Each `:rwcopy` working copy is named before the question too:
+  this home's are removed, counted at risk; another home's, and one made before
+  owner labels, are kept, as `gc` keeps them. Remote-tracking refs, and
+  commits only the reflog or `ORIG_HEAD` holds, are not listed, and the docs
+  say so.
+- **A path repo's `reset` rewrites every file, and neither it nor `sync` runs
+  under a container that mounts it read-write** (bugs review REPO-34, REPO-35). rsync's quick check kept an edit
+  whose size and time matched the source's, under a reset that said "clean";
+  and a volume a running container had attached `:rw` was mirrored over, the
+  agent's work gone, while the NOTE after it said `:rw` copies are not updated.
+  `reset` now passes `--ignore-times`, both refuse a volume mounted read-write
+  or one docker cannot say about, and the NOTE says a `:rw` attachment is the
+  base volume.
+- **`repo.sh reindex` keeps a bind-backend entry whose name a volume also has**
+  (bugs review REPO-36). It rewrote the entry from the volume's labels, so
+  `REPOS` mounted that volume, perhaps another repo's, in place of your
+  checkout, and said bind entries were left as they are.
 - **The tests no longer read your git configuration** (bugs review TST-69).
   Thirteen tests committed or tagged in repositories of their own with your
   whole git configuration read, so a `commit.gpgsign` or `tag.gpgSign` of yours

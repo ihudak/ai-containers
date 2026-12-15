@@ -21,7 +21,9 @@ usage() {
 Usage:
   ./repo.sh add  <name> <host-path | git-url>   Seed a repo volume and register it
   ./repo.sh sync <name | --all>                  Refresh a repo volume from its source
-  ./repo.sh reset <name | --all> [--yes]         Clean slate: primary branch, remote tip, other branches dropped
+  ./repo.sh reset <name | --all> [--yes]         Clean slate: primary branch, remote tip, other branches dropped;
+                                                 this home's :rwcopy working copies removed; another home's, and
+                                                 one made before owner labels, kept
   ./repo.sh list [--sizes] [--copies]            List repos (--copies lists :rwcopy working copies)
   ./repo.sh rm   <name> [--yes]                  Remove a repo volume + its working copies
   ./repo.sh gc   [--repo <name>] [--unused] [--all] [--yes]
@@ -159,9 +161,14 @@ seed_binds_check() {
 _seed_path_prog='cp -a /src/. /dst/ && chown -R "$1" /dst'
 # sync_from_path: rsync (a mirror, with deletions) if the image has it, else cp.
 # $1 = uid:gid.
+# $2, for reset: --ignore-times. rsync's quick check skips a file whose size and
+# modification time match the source's, and an agent with the volume attached
+# :rw can give its edit both (touch -r): the edit survived the mirror that reset
+# calls "a clean state" (bugs review REPO-35). reset rewrites every file, which
+# trusts no hash; sync, a refresh, keeps the quick check.
 _sync_path_prog='
       if command -v rsync >/dev/null 2>&1; then
-        rsync -a --delete /src/ /dst/
+        rsync -a --delete ${2:+"$2"} /src/ /dst/
       else
         echo "NOTE: rsync not in image; using cp -a (updates/adds only, no deletions)." >&2
         cp -a /src/. /dst/
@@ -202,9 +209,11 @@ seed_from_path() {
     "$seed_image" -c "$_seed_path_prog" _ "${host_uid}:${host_gid}"
 }
 
-# Refresh a volume from its local host path source.
+# Refresh a volume from its local host path source; a third argument, reset,
+# rewrites every file (REPO-35).
 sync_from_path() {
-  local vol="$1" src="$2"
+  local vol="$1" src="$2" how=""
+  [[ "${3:-}" != reset ]] || how=--ignore-times
   [[ -n "$src" ]] || { printf 'ERROR: no source path is recorded for this repo; refusing to sync it.\n' >&2; return 1; }
   local real; real="$(resolve_path "$src")"
   if [[ ! -d "$real" ]]; then
@@ -212,11 +221,23 @@ sync_from_path() {
     return 1
   fi
   local -a hb=(); docker_bind hb "$real" /src ro "The source path" || return 1
+  # The mirror deletes what the source does not hold: under a running container
+  # that has the volume attached :rw, the agent's work went mid-session, with no
+  # refusal, where a git repo's sync refuses (git_helper_run; bugs review REPO-34).
+  local mrw=0; docker_volume_mounted_rw "$vol" || mrw=$?
+  if (( mrw == 0 )); then
+    printf 'ERROR: volume %s is mounted read-write by a running container; stop it first:\n' "$vol" >&2
+    printf '       the mirror would overwrite what is written there.\n' >&2
+    return 1
+  elif (( mrw == 2 )); then
+    printf 'ERROR: docker could not say whether a running container mounts volume %s; refusing.\n' "$vol" >&2
+    return 1
+  fi
   printf 'Syncing volume "%s" from host path %s ...\n' "$vol" "$real"
   docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" \
     -v "$vol":/dst \
-    "$seed_image" -c "$_sync_path_prog" _ "${host_uid}:${host_gid}"
+    "$seed_image" -c "$_sync_path_prog" _ "${host_uid}:${host_gid}" ${how:+"$how"}
 }
 
 # Clone a git URL into a fresh volume, authenticating with the host ~/.ssh.
@@ -315,8 +336,12 @@ git_helper_run() {   # $1 = volume  $2... = repo-git-reset.sh arguments
   fi
   # An agent with the volume mounted read-write could rewrite its .git between
   # the helper's check and git reading it, so not while one runs.
-  if docker_volume_mounted_rw "$vol"; then
+  local mrw=0; docker_volume_mounted_rw "$vol" || mrw=$?
+  if (( mrw == 0 )); then
     printf "ERROR: volume %s is mounted read-write by a running container; stop it first.\n" "$vol" >&2
+    return 1
+  elif (( mrw == 2 )); then
+    printf "ERROR: docker could not say whether a running container mounts volume %s; refusing.\n" "$vol" >&2
     return 1
   fi
   # Bounded, so nothing the agent left in the volume can make git exhaust the
@@ -528,6 +553,7 @@ sync_one() {
   local now added; now="$(date +%s)"
   added="$(repo_record_field "$record" 4)"
   repo_registry_upsert "$name" "$type" "$source" "$added" "$now" "$backend" || return 1
+  SYNCED_VOLUME=1
   printf '  OK: %s synced.\n' "$name"
 }
 
@@ -569,11 +595,19 @@ cmd_sync() {
 
   # Each repo is tried, and each that fails is named: one refusal (uncommitted
   # changes, a stash) ended `sync --all` before the repos after it (REPO-24).
+  SYNCED_VOLUME=0
   local target; local -a failed=()
   for target in "${targets[@]}"; do
     sync_one "$target" || failed+=("$target")
   done
-  printf 'NOTE: :rw / :rwcopy working copies are NOT updated by sync — use ./repo.sh reset <name>, or remove the working-copy volumes to re-seed.\n'
+  # :rw attaches the base volume itself, which sync just updated (a path repo's
+  # mirrored over, a git repo's fast-forwarded); the NOTE said :rw was left
+  # alone (bugs review REPO-34). Only after a volume was synced: a bind-backend
+  # repo's :rw is the live host checkout, which sync does not touch.
+  if (( SYNCED_VOLUME )); then
+    printf 'NOTE: a :rw attachment is the base volume itself, which sync updates. :rwcopy working copies\n'
+    printf '      are NOT updated by sync — use ./repo.sh reset <name>, or remove the working-copy volumes to re-seed.\n'
+  fi
   if (( ${#failed[@]} )); then
     printf 'ERROR: not synced: %s (the reason for each is above).\n' "${failed[*]}" >&2
     exit 1
@@ -846,7 +880,7 @@ reset_one() {
     seed_binds_check "$type" "$source" || return 1
     seed_new_volume "$name" "$type" "$source" || return 1
   elif [[ "$type" != "git" ]]; then
-    sync_from_path "$vol" "$source" || return 1
+    sync_from_path "$vol" "$source" reset || return 1
   else
     reset_git "$vol" "$primary" || return 1
   fi
@@ -856,9 +890,22 @@ reset_one() {
   # that step then failed — a re-seed with no network, a path source gone, a
   # remote that refused the clone this time — and the repo was otherwise left
   # as it was (review of the REPO-22 fix).
-  local workcopies wc wc_left=0
+  local workcopies wc wc_left=0 wc_own wc_who
   workcopies="$(repo_workcopy_volumes "$name")"
+  wc_own="$(ai_containers_owner_known)" || wc_own=""
   for wc in $workcopies; do
+    # Another home's, and one made before owner labels, are kept, as gc keeps
+    # them, and named in the summary (GAP-36); and only a copy the summary
+    # listed is removed: one made while the question waited was removed unlisted
+    # (review of the GAP-36 fix).
+    wc_who="$(wc_owner "$wc" "$wc_own")"
+    if [[ "$wc_who" == unlabelled ]]; then
+      printf '  %s: kept working copy %s (made before owner labels)\n' "$name" "$wc"; continue
+    elif [[ "$wc_who" != 'this home' ]]; then
+      printf '  %s: kept working copy %s (another home'"'"'s)\n' "$name" "$wc"; continue
+    elif [[ " ${RESET_COPIES[$name]:-} " != *" $wc "* ]]; then
+      printf '  %s: kept working copy %s (made after the summary listed the copies)\n' "$name" "$wc"; continue
+    fi
     if docker volume rm "$wc" >/dev/null 2>&1; then
       printf '  %s: removed working copy %s\n' "$name" "$wc"
     else
@@ -883,11 +930,38 @@ reset_one() {
 # the branch named in the summary is the branch reset is handed — not a second
 # derivation that could disagree with what was approved.
 declare -A RESET_PRIMARY=()
+# The :rwcopy working copies of this home's the summary listed, per repo: the
+# only ones reset_one removes (GAP-36).
+declare -A RESET_COPIES=()
 # Why a git repo with a base volume has no primary: reset_one says it, and
 # leaves the repo untouched.
 declare -A RESET_SKIP=()
 RESET_SUMMARY=()
 RESET_AT_RISK=0
+
+# _reset_copies_summary <name>: each :rwcopy working copy of <name> that reset
+# removes, with where it was launched from, counted at risk since reset does not
+# inspect it, and each it keeps, as gc keeps them: another home's, and one made
+# before owner labels. reset removed every copy, another home's included, and
+# named none before the question (feature-gaps review GAP-36).
+_reset_copies_summary() {
+  local wc own owner ldir
+  own="$(ai_containers_owner_known)" || own=""
+  for wc in $(repo_workcopy_volumes "$1"); do
+    ldir="$(docker_volume_label "$wc" 'ai-containers.launch-dir')"; [[ -n "$ldir" ]] || ldir="?"
+    owner="$(wc_owner "$wc" "$own")"
+    case "$owner" in
+      'this home')
+        RESET_SUMMARY+=("      REMOVE working copy ${wc} (launched from $(_ac_term "$ldir")) — not inspected  <-- may hold uncommitted work")
+        RESET_COPIES["$1"]+="${wc} "
+        RESET_AT_RISK=$(( RESET_AT_RISK + 1 )) ;;
+      unlabelled)
+        RESET_SUMMARY+=("      KEEP working copy ${wc} (launched from $(_ac_term "$ldir")) — made before owner labels, maybe another home's; ./repo.sh gc --repo $1 --all removes it") ;;
+      *)
+        RESET_SUMMARY+=("      KEEP working copy ${wc} (launched from $(_ac_term "$ldir")) — another home's on this docker; ./repo.sh gc --repo $1 --all removes it") ;;
+    esac
+  done
+}
 
 collect_inspections() {   # $@ = repo names
   local name record type vol backend line kind rest br unpushed flags
@@ -912,15 +986,17 @@ collect_inspections() {   # $@ = repo names
     fi
     if [[ "$type" != "git" ]]; then
       RESET_SUMMARY+=("  - ${name}: re-mirrored from its host source (no branches)")
+      _reset_copies_summary "$name"
       continue
     fi
     if ! docker volume inspect "$vol" >/dev/null 2>&1; then
       RESET_SUMMARY+=("  - ${name}: base volume missing — will be re-cloned clean")
+      _reset_copies_summary "$name"
       continue
     fi
 
     ensure_seed_image
-    local branches=() tags=() nested=() modules=() primary="" stale="" stash_n="" nested_more="" modules_more="" detached="" ended=""
+    local branches=() tags=() nested=() modules=() refs=() wtheads=() primary="" stale="" stash_n="" nested_more="" modules_more="" refs_more="" wtheads_more="" detached="" ended=""
     while IFS= read -r line; do
       kind="${line%%|*}"; rest="${line#*|}"
       case "$kind" in
@@ -938,6 +1014,10 @@ collect_inspections() {   # $@ = repo names
         DETACHED) detached="$rest" ;;
         MODULE) modules+=("$rest") ;;
         MODULE-MORE) modules_more="$rest" ;;
+        REF) refs+=("$rest") ;;
+        REF-MORE) refs_more="$rest" ;;
+        WTHEAD) wtheads+=("$rest") ;;
+        WTHEAD-MORE) wtheads_more="$rest" ;;
         END) ended=1 ;;
       esac
     done < <(inspect_git "$vol")
@@ -1009,6 +1089,40 @@ collect_inspections() {   # $@ = repo names
         RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
       fi
     fi
+    # A ref outside branches and tags (git notes, refs/wip/*, refs/original/*),
+    # and a linked worktree's detached HEAD, go with .git, and with them the
+    # commits only they hold: the summary listed neither (bugs review REPO-33).
+    local rf rn ru
+    for rf in ${refs[@]+"${refs[@]}"}; do
+      rn="${rf%%|*}"; ru="${rf#*|}"
+      if [[ ! "$ru" =~ ^[0-9]+$ ]]; then
+        RESET_SUMMARY+=("      DROP ${rn} — unpushed count unknown  <-- may hold unpushed work")
+        RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
+      elif (( 10#$ru > 0 )); then
+        RESET_SUMMARY+=("      DROP ${rn} — ${ru} commit(s) not on any remote  <-- unpushed work")
+        RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
+      else
+        RESET_SUMMARY+=("      DROP ${rn} — its commits are on a remote")
+      fi
+    done
+    if [[ -n "$refs_more" ]]; then
+      RESET_SUMMARY+=("      DROP ${refs_more} more refs outside branches, tags and remote-tracking refs  <-- not listed")
+      [[ "$refs_more" =~ ^[0-9]+$ ]] && RESET_AT_RISK=$(( RESET_AT_RISK + refs_more )) || RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
+    fi
+    for rf in ${wtheads[@]+"${wtheads[@]}"}; do
+      rn="${rf%%|*}"; ru="${rf#*|}"
+      if [[ ! "$ru" =~ ^[0-9]+$ ]]; then
+        RESET_SUMMARY+=("      DROP linked worktree ${rn}'s detached HEAD — unpushed count unknown  <-- may hold unpushed work")
+        RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
+      elif (( 10#$ru > 0 )); then
+        RESET_SUMMARY+=("      DROP linked worktree ${rn}'s detached HEAD — ${ru} commit(s) not on any remote  <-- unpushed work")
+        RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
+      fi
+    done
+    if [[ -n "$wtheads_more" ]]; then
+      RESET_SUMMARY+=("      DROP ${wtheads_more} more linked worktrees' detached HEADs  <-- not listed")
+      [[ "$wtheads_more" =~ ^[0-9]+$ ]] && RESET_AT_RISK=$(( RESET_AT_RISK + wtheads_more )) || RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
+    fi
     # A submodule's repository in .git/modules goes with .git, and with it any
     # commit never pushed to the submodule's remote (bugs review REPO-20).
     local mp
@@ -1070,6 +1184,7 @@ collect_inspections() {   # $@ = repo names
         RESET_AT_RISK=$(( RESET_AT_RISK + 1 ))
       fi
     done
+    _reset_copies_summary "$name"
   done
 }
 
@@ -1120,10 +1235,11 @@ cmd_reset() {
   local l; for l in "${RESET_SUMMARY[@]}"; do printf '%s\n' "$l"; done
   printf 'This DISCARDS uncommitted changes and untracked/ignored files (git: reset --hard\n'
   printf '+ clean -ffdx; path: rsync mirror), DELETES the local branches, the stash, the\n'
-  printf 'tags and the nested repositories listed above, and removes any :rwcopy working\n'
-  printf 'copies. Cannot be undone.\n'
+  printf 'tags, the other refs, the linked worktrees'"'"' detached HEADs and the nested\n'
+  printf 'repositories listed above, and removes this home'"'"'s :rwcopy working copies listed above.\n'
+  printf 'Cannot be undone.\n'
   if (( RESET_AT_RISK > 0 )); then
-    printf '\nWARNING: %s item(s) above (branches, a stash, tags, repositories) hold work that is on no remote.\n' "$RESET_AT_RISK"
+    printf '\nWARNING: %s item(s) above (branches, a stash, tags, refs, repositories, working copies) hold work that is on no remote.\n' "$RESET_AT_RISK"
     printf '         Resetting discards it. Push it first if you want it.\n\n'
   fi
 
@@ -1287,6 +1403,17 @@ cmd_reindex() {
       continue
     fi
     record="$(repo_registry_lookup "$name" || true)"
+    # A bind-backend entry is the repo of this machine's checkout: a volume of its
+    # name (another home's on a shared daemon, one an earlier REPO_BACKEND made)
+    # replaced it, and REPOS=<name> then mounted that volume, perhaps another
+    # repo's, while this said bind entries were left as they are (bugs review
+    # REPO-36). It is kept, and the volume named.
+    if [[ -n "$record" && "$(repo_record_backend "$record")" == bind ]]; then
+      printf 'skip %s: a bind-backend entry (a checkout on this machine) has the name of volume "%s";\n' "$(_ac_term "$name")" "$(_ac_term "$vol")" >&2
+      printf '     the entry is kept. The volume may be another home'"'"'s, on a docker several homes share:\n' >&2
+      printf '     remove it (docker volume rm %s) only if you know it is not.\n' "$(_ac_term "$vol")" >&2
+      continue
+    fi
     added="$now"; synced="$now"
     if [[ -n "$record" ]]; then
       added="$(repo_record_field "$record" 4)"
