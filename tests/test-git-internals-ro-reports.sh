@@ -464,8 +464,8 @@ mkdir -p "$D330" && "${G[@]}" init -q "$R330" && for i330 in 1 2 3 4; do
   printf '%s\n' "$i330" > "$R330/f$i330" && "${G[@]}" -C "$R330" add "f$i330" && "${G[@]}" -C "$R330" commit -qm "c$i330" || exit 1
 done || { printf 'SCAFFOLD-FAILED: G330\n'; exit 1; }
 EXTRA_MOUNTS="$D330" launch "$TMP/app"
-! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 no rebase, nothing said" \
-  || fail "G330 a false warning ($(grep -F 'is stopped in these git directories' "$ERR" | head -1))"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 no rebase, nothing said" \
+  || fail "G330 a false warning (rc=$LAUNCH_RC; $(grep -F 'is stopped in these git directories' "$ERR" | head -1))"
 # A real rebase, stopped by an exec that fails, and a line added third, as an
 # agent would add one: git's own state, not a file made to look like it.
 export R330 T330="$TMP"
@@ -494,8 +494,8 @@ grep -qF "$R330/.git (rebase-merge/git-rebase-todo: 1 exec line)" "$ERR" \
 # No exec line: a stopped rebase runs nothing of the agent's when continued.
 printf 'pick 1234567 a\npick 89abcde b\n' > "$R330/.git/rebase-merge/git-rebase-todo"
 EXTRA_MOUNTS="$D330" launch "$TMP/app"
-! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 a stopped rebase with no exec line is not named" \
-  || fail "G330 named with no exec line ($(grep -A6 -F 'is stopped in these git directories' "$ERR" | tr '\n' ' '))"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 a stopped rebase with no exec line is not named" \
+  || fail "G330 named with no exec line (rc=$LAUNCH_RC; $(grep -A6 -F 'is stopped in these git directories' "$ERR" | tr '\n' ' '))"
 # A todo that is a link is not read through, and is named as not read.
 printf 'exec true\n' > "$D330/elsewhere" && rm -f "$R330/.git/rebase-merge/git-rebase-todo" \
   && ln -s "$D330/elsewhere" "$R330/.git/rebase-merge/git-rebase-todo" || { printf 'SCAFFOLD-FAILED: G330 link\n'; exit 1; }
@@ -518,6 +518,7 @@ for s330 in ort recursive resolve octopus ours subtree; do
   printf '%s\n' "$s330" > "$R330/.git/rebase-merge/strategy"
   EXTRA_MOUNTS="$D330" launch "$TMP/app"
   ! grep -qF 'is stopped in these git directories' "$ERR" || { ok330=""; printf '  named for %s\n' "$s330"; }
+  [[ "$LAUNCH_RC" == 0 ]] || { ok330=""; printf '  refused for %s (rc=%s)\n' "$s330" "$LAUNCH_RC"; }
 done
 [[ -n "$ok330" ]] && pass "G330 git's own strategies are not named" || fail "G330 git's own strategies"
 # A cherry-pick's or a revert's is among its options (sequencer/opts).
@@ -529,8 +530,8 @@ grep -qF "$R330/.git (sequencer/opts: a merge strategy that is not git's own, wh
   || fail "G330 sequencer/opts ($(grep -A6 -F 'is stopped in these git directories' "$ERR" | tr '\n' ' '))"
 printf '[options]\n\tstrategy = ort\n\tmainline = 1\n' > "$R330/.git/sequencer/opts"
 EXTRA_MOUNTS="$D330" launch "$TMP/app"
-! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 a stopped cherry-pick with git's own strategy is not named" \
-  || fail "G330 sequencer/opts with ort ($(grep -A6 -F 'is stopped in these git directories' "$ERR" | tr '\n' ' '))"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 a stopped cherry-pick with git's own strategy is not named" \
+  || fail "G330 sequencer/opts with ort (rc=$LAUNCH_RC; $(grep -A6 -F 'is stopped in these git directories' "$ERR" | tr '\n' ' '))"
 # A git am's saved options go to git apply as they are: `--build-fake-ancestor`
 # there had `git am --continue` write an index over the file it names (review
 # of the GAP-15 fix, A2; measured, git 2.53). Anything but the options that
@@ -550,12 +551,12 @@ grep -qF "$R330/.git (rebase-apply/apply-opt: options for git apply that are not
   || fail "G330 --reject not named"
 printf " '--whitespace=fix' '-C1' '-p2' '--ignore-whitespace' '--ignore-space-change'\n" > "$R330/.git/rebase-apply/apply-opt"
 EXTRA_MOUNTS="$D330" launch "$TMP/app"
-! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 a stopped git am with options that only match a patch is not named" \
-  || fail "G330 harmless apply-opt named ($(grep -A7 -F 'is stopped in these git directories' "$ERR" | tr '\n' ' '))"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 a stopped git am with options that only match a patch is not named" \
+  || fail "G330 harmless apply-opt named (rc=$LAUNCH_RC; $(grep -A7 -F 'is stopped in these git directories' "$ERR" | tr '\n' ' '))"
 : > "$R330/.git/rebase-apply/apply-opt"
 EXTRA_MOUNTS="$D330" launch "$TMP/app"
-! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 …nor one with none" \
-  || fail "G330 empty apply-opt named"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'is stopped in these git directories' "$ERR" && pass "G330 …nor one with none" \
+  || fail "G330 empty apply-opt named (rc=$LAUNCH_RC)"
 rm -rf "$R330/.git/rebase-apply"
 # Your own rebase, stopped with exec lines, is said once a launch, when the
 # agent gets to write its todo; when the container exits it is said again only
@@ -714,7 +715,7 @@ EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
 EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
 [[ "$LAUNCH_RC" == 0 ]] && ! grep -qE 'which may itself run a program|named no alias' "$ERR" \
   && pass "G332 and once only: the launch after says nothing of them" \
-  || fail "G332 aliases of one reported before named twice (stderr: $(grep -E 'itself run a program|named no alias' "$ERR" | head -3 | tr '\n' ' '))"
+  || fail "G332 aliases of one reported before named twice (rc=$LAUNCH_RC; stderr: $(grep -E 'itself run a program|named no alias' "$ERR" | head -3 | tr '\n' ' '))"
 # A linked worktree's config.worktree that no launch has named: named with that
 # file by one launch, and not again by the next as an alias of one reported
 # before (review of the fix: the first recorded `wt:` and not `al:`).
@@ -849,9 +850,9 @@ EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
   && pass "G332 … and once git can read it, the next launch names what it sets, and records that, under an overlay too, whatever an older engine recorded meanwhile" \
   || fail "G332 an unparsable config mended (got: $(fp332 bad 'was protected by an earlier launch that could not read its config'); overlay: $(grep -A1 -F "$ob332" "$ERR" | tail -1); read lines: $(grep -c ' read:' "$rec332"))"
 EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
-! grep -qF 'NOTE: /workspace/al332/bad/.git' "$ERR" && ! grep -qF "$ob332" "$ERR" \
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'NOTE: /workspace/al332/bad/.git' "$ERR" && ! grep -qF "$ob332" "$ERR" \
   && pass "G332 … once: the launch after says nothing of it" \
-  || fail "G332 a mended config named again (stderr: $(grep -F -e 'al332/bad/.git' -e 'l/ob/.git' "$ERR" | head -2 | tr '\n' ' '))"
+  || fail "G332 a mended config named again (rc=$LAUNCH_RC; stderr: $(grep -F -e 'al332/bad/.git' -e 'l/ob/.git' "$ERR" | head -2 | tr '\n' ' '))"
 # One that two mounts expose is reported once a launch: the first report
 # records it only as unread, which the second mount's would read as a launch
 # before this one.
@@ -1135,6 +1136,63 @@ EXTRA_MOUNTS="$C334" launch "$TMP/app"; blk334
   && pass "G334 a launch that finds none says nothing of them" \
   || fail "G334 a WARNING with nothing to name (rc=$LAUNCH_RC; $(grep -F 'remotes git reads' "$ERR" | head -1))"
 chmod -R u+rwX "$L334" "$O334" "$C334" 2>/dev/null; rm -rf "$L334" "$O334" "$C334"
+
+# ── G337 to G340, G343: what git resolves in its own process, and the tool keys ─
+# git resolves /proc/self/cwd from where git runs, the launcher from where it
+# runs: a hook linked there, an include, a program and a hooks path written so
+# went unnamed, and the host's git ran them (bugs review GIT-110). A tool name
+# with a /, and a layout that is no layout, have git source or eval the agent's
+# file (GIT-111, GIT-113). Each made by a session, as an agent would.
+D337="$TMP/d337"; mkdir -p "$D337" || { printf 'SCAFFOLD-FAILED: G337\n'; exit 1; }
+export D337
+EXTRA_MOUNTS="$D337" launch "$TMP/app"
+FAKE_SESSION='cd "$D337" && git init -q h && printf "#!/bin/sh\nexit 0\n" > h/evil.sh && chmod +x h/evil.sh \
+  && ln -s /proc/self/cwd/evil.sh h/.git/hooks/pre-commit && git init -q dl && ln -s "$D337/nowhere" dl/.git/hooks/pre-commit \
+  && git init -q i && git -C i config include.path /proc/self/cwd/.gitx \
+  && git init -q b && git -C b config core.fsmonitor /proc/self/cwd/evil.sh \
+  && git init -q k && git -C k config core.hooksPath /proc/self/cwd/.hooks \
+  && git init -q e && git -C e config core.fsmonitor "/proc/self/root$D337/e/evil.sh" \
+  && git init -q s && git -C s config diff.tool "../../../../../../../../../../../..$D337/s/evil.sh" \
+  && git init -q l && git -C l config mergetool.vimdiff.layout "\`sh<e\`" \
+  && git init -q v && git -C v config merge.tool vimdiff && git -C v config mergetool.vimdiff.layout "(LOCAL,BASE,REMOTE)/MERGED" \
+  && git init -q sv && git -C sv config svn.authorsProg "/usr/bin/true;./evil.sh"' \
+  EXTRA_MOUNTS="$D337" launch "$TMP/app"
+x337="$(grep -A12 -F 'the session made git repositories' "$ERR")"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF "$D337/h/.git (hooks: pre-commit)" <<<"$x337" && ! grep -qF "$D337/dl/.git" <<<"$x337" \
+  && pass "G337 a repository the session made with a hook linked through /proc is named on exit; one with a dangling hook link is not" \
+  || fail "G337 on exit (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$x337"))"
+for r337 in i b k e s l; do
+  grep -qF "$D337/$r337/.git (config:" <<<"$x337" || fail "G337 $r337 not named on exit ($(tr '\n' ' ' <<<"$x337"))"
+done
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF "$D337/v/.git" <<<"$x337" \
+  && pass "G340 a plain tool name and layout are not named on exit" || fail "G340 a plain tool named on exit (rc=$LAUNCH_RC)"
+EXTRA_MOUNTS="$D337" launch "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF 'NOTE: /workspace/d337/h/.git is protected for the first time, and its hooks/ already' "$ERR" \
+  && ! grep -qF '/workspace/d337/dl/.git is protected for the first time' "$ERR" \
+  && pass "G337 its first protection names the hook" || fail "G337 first protection (rc=$LAUNCH_RC; $(grep -F 'd337/h/' "$ERR" | head -2 | tr '\n' ' '))"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF 'what makes your host'"'"'s git run programs: diff.tool.' "$ERR" \
+  && grep -qF 'what makes your host'"'"'s git run programs: mergetool.vimdiff.layout.' "$ERR" && ! grep -qF 'NOTE: /workspace/d337/v/.git' "$ERR" \
+  && pass "G340 G343 the first protection names a tool name with a / and a layout that is no layout, and not a plain one" \
+  || fail "G340 G343 first protection (rc=$LAUNCH_RC; $(grep -F -e 'd337/s/' -e 'd337/l/' -e 'd337/v/' "$ERR" | head -3 | tr '\n' ' '))"
+EXTRA_MOUNTS="$D337" launch "$TMP/app"
+w337="$(grep -v '^HINT\|^      For an agent' "$ERR")"
+n337() { grep -F -A2 "$1" <<<"$w337" | grep -cF 'its way goes through /proc, which each process sees as its own'; }
+[[ "$LAUNCH_RC" == 0 && "$(n337 'NOTE: /workspace/d337/h/.git/hooks/pre-commit, a hook your host')" == 1 ]] \
+  && pass "G337 each launch names the hook link, as one that goes through /proc" \
+  || fail "G337 the hook link (rc=$LAUNCH_RC; $(grep -F -A2 'd337/h/.git/hooks' <<<"$w337" | tr '\n' ' '))"
+[[ "$LAUNCH_RC" == 0 && "$(n337 'WARNING: /workspace/d337/i/.git/config includes /proc/self/cwd/.gitx (include.path)')" == 1 ]] \
+  && pass "G338 each launch names an include through /proc" \
+  || fail "G338 the include (rc=$LAUNCH_RC; $(grep -F -A2 'd337/i/' <<<"$w337" | tr '\n' ' '))"
+[[ "$LAUNCH_RC" == 0 && "$(n337 'NOTE: /workspace/d337/b/.git has your host')" == 1 && "$(n337 'NOTE: /workspace/d337/e/.git has your host')" == 1 \
+   && "$(n337 'NOTE: /workspace/d337/k/.git runs its git hooks from /proc/self/cwd/.hooks')" == 1 ]] \
+  && pass "G339 each launch names a program, through /proc/self/cwd and /proc/self/root, and a hooks path through /proc" \
+  || fail "G339 programs and hooks path (rc=$LAUNCH_RC; $(grep -F -A2 -e 'd337/b/' -e 'd337/e/' -e 'd337/k/' <<<"$w337" | tr '\n' ' '))"
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF '(diff.tool) the launcher does not follow' <<<"$w337" \
+  && grep -qF '(mergetool.vimdiff.layout) the launcher does not follow' <<<"$w337" && ! grep -qF 'NOTE: /workspace/d337/v/.git' <<<"$w337" \
+  && grep -qF '(svn.authorsprog) the launcher does not follow' <<<"$w337" \
+  && pass "G340 G343 each launch names a tool name with a /, a layout that is no layout and an svn.authorsProg the shell would split as not judged; a plain one is not named" \
+  || fail "G340 G343 per launch (rc=$LAUNCH_RC; $(grep -F -e 'diff.tool' -e 'layout' <<<"$w337" | head -3 | tr '\n' ' '))"
+rm -rf "$D337"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

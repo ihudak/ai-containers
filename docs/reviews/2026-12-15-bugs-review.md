@@ -13,7 +13,7 @@
 
 ## Summary
 
-31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. GIT-113, found while fixing GIT-111, is in section 9, with GIT-114 and GIT-115 (LOW, OPEN), found by the second re-review of GIT-110's fix. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
 
 ### HIGH — fix first
 
@@ -64,10 +64,10 @@
 ## 1. Host-side launcher: git internals
 
 ### GIT-110: a hook link, include, program or `core.hooksPath` written through `/proc/self/cwd` is judged in the launcher's own process: a repository the session makes with such a hook is named by nothing, and the host's `git commit` runs the agent's file
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `sandbox.sh`: `_path_walk()` ends a walk that enters `/proc` or `/dev/fd` (on Linux a link into `/proc/self`; on macOS a filesystem of its own), from any base, `/` included, as not followed (`?`); every message for such a walk says the way goes through `/proc`, which each process sees as its own (`_walk_perproc_step()`), and the host-path refusal says the same. A hook counts as one git runs when it is a regular file the launcher can execute, or a link whose way it cannot follow as git does (`_hook_runs()`), so the check after the session and the first protection name it; a dangling link is no hook (G27), nor is one to `/dev/null`, while a link that loops is counted, as one the launcher cannot follow. The plan's review found the class wider: a `.git` file's `gitdir: /proc/self/cwd/.x` (or through a link to `/proc`, or past `/` with `..`) left the git directory git uses unprotected, and the host's `git status` ran its fsmonitor. So `_git_ptr_read()` refuses a `gitdir:`, `commondir` or linked worktree's `gitdir` whose way goes through `/proc` or `/dev/fd`, or cannot be followed to its end (the review of the fix padded one past the walk's 256 steps with slashes, and the host's `git status` ran the fsmonitor; the full suite then found a gitdir padded with 300 `./` and one through a link loop refused, both ways git takes or cannot use, so `.` and empty steps have a budget of their own, 1024, and a way past 40 links that the kernel cannot follow either is let be, G290; the second re-review found that budget let forty padded links cost 44 s a walk and end at a 41st link the exemption let through, so what is left to walk is cut at 8192 bytes after each link, at the directory, G344), and `_git_wt_perproc()` a `core.worktree` so written; git writes no such path. `tests/test-git-internals-ro-reports.sh` G337 to G339 and `tests/test-git-internals-ro-reads.sh` G342, each seen failing against the unfixed launcher. Was: OPEN (filed 2026-12-15).
 - **Severity:** HIGH. The reviewer filed it MEDIUM, beside GIT-39 and GIT-42. The coordinator raised it: for a repository the session makes, the `WARNING:` after the session is the only protection there is, and this passes it, the first protection and every later launch in silence, while an everyday `git commit` runs the agent's file.
 - **Confidence:** CONFIRMED
-- **Location:** `sandbox.sh`: `_path_walk()`, `_readlink_exact t "$cur/$c" || return 0`; `sandbox.sh`: `_link_walk()`; `sandbox.sh`: `_git_runs()`, `if [[ -f "$c/hooks/$e" && -x "$c/hooks/$e" ]]; then`
+- **Location:** `sandbox.sh`: `_path_walk()`, `_readlink_exact t "$cur/$c" || return 0`; `sandbox.sh`: `_link_walk()`; `sandbox.sh`: `_git_runs()`, whose hook test read `-f` and `-x` from the launcher's own directory (the fix moved it to `_hook_runs()`)
 - **Introduced:** before the window (`62f80a8a`, the walk; `71217415`, `_git_runs()`), next to the window's GIT-106 and GAP-15 work.
 - **What happens:** git resolves `/proc/self/cwd` in its own process, where it is the checkout the agent writes. The launcher resolves the same path in its helpers: `/proc/self` is then the pid of a `readlink` child that has already exited, so the walk ends at a `/proc/<pid>/cwd/…` that does not exist, which `_walk_exposed()` finds in no mount; and `_git_runs()` tests the hook's `-x` from the launcher's own working directory. Three shapes, each run:
   - **A hook.** The session makes a repository `h` whose `.git/hooks/pre-commit` is a link to `/proc/self/cwd/evil.sh`. It is not named after the session, at its first protection, or at any later launch: one line names it, its `READ-ONLY:` line. The control, h2, whose hook links to ../../evil.sh, is named after the session (its `WARNING:`) and in five lines of the next launch (the first protection's hooks `NOTE:`, its `READ-ONLY:` line, the link `NOTE:`). The host's `git commit` in `h` ran the agent's evil.sh.
@@ -86,7 +86,7 @@
 - **Suggested fix:** in `_path_walk()` and `_link_walk()`, end a walk that enters `/proc` or `/dev/fd` (which also covers `/dev/stdin` and the like) as not followed, judged as a way the agent can change; in `_git_runs()`, count a hook that is a link as one git may run, whatever `-x` says from the launcher's directory.
 
 ### GIT-111: a repository's `diff.tool` or `merge.tool` naming a path makes the host's `git difftool` or `git mergetool` source a file the agent wrote, and no launch names the key
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `diff.tool`, `merge.tool`, `diff.guitool` and `merge.guitool` are among the keys a launch names (`_git_prog_keys`), as is `mergetool.<tool>.layout` (GIT-113, found by the plan's review). A value with no `/`, a tool git ships, is not named (`_git_exec_keys()`); one with a `/` is named after the session and at the first protection, and at each launch as not judged: git resolves it under its own `mergetools` directory, never the checkout (`_git_prog()`). `svn.authorsProg` (judged as a path only where it is an absolute one of characters the shell takes as they are: git-svn hands any other to the shell, and `/usr/bin/true;./evil.sh` ran the evil.sh beside it, found by the review of the fix) and `instaweb.modulePath` (an absolute path, else not judged) are named too. `tests/test-git-internals-ro-reports.sh` G340, seen failing against the unfixed launcher; a plain tool name and layout are named nowhere. Was: OPEN (filed 2026-12-15).
 - **Severity:** MEDIUM. GIT-34 was the same class: a key that runs a program, missing from the list.
 - **Confidence:** CONFIRMED
 - **Location:** `sandbox.sh`: `_git_prog_keys='core\.(fsmonitor|sshcommand`; `sandbox.sh`: `_git_exec_keys()`; `sandbox.sh`: `_git_runs()`
@@ -97,7 +97,7 @@
 - **Suggested fix:** add `(diff|merge)\.(gui)?tool` to `_git_prog_keys`, and judge such a value where git resolves it: under git's own `mergetools` directory (`$(git --exec-path)/mergetools`), not the checkout. No tool git ships has a `/` in its name, so the simplest sound rule names any such value holding `/`, at the first protection and after the session, as one that can run a file of the agent's. The reviewer also names `instaweb.modulePath` and `svn.authorsProg`, read in git's source but not run here, as worth the same look.
 
 ### GIT-112: after a reboot that renumbers the device, every repository is named again as "protected by an earlier launch that did not report it", and the record grows a second copy of its lines
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `_git_id_split()` gives the inode alone as an identity's head, so `_git_id_same()`, `_git_rec_index()` and `_git_rec_has()` compare the inode and birth time, never the device; the check after the session still compares the whole identity (`_git_launch_seen`), which must tell two directories of one boot apart. G336's vectors that pinned the device now say the opposite. `tests/test-git-internals-ro-index.sh` G341, seen failing against the unfixed launcher. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. The message is false and repeated, which teaches a user to skip the first-protection `NOTE:`.
 - **Confidence:** CONFIRMED, with the reboot simulated by rewriting the device in the record.
 - **Location:** `sandbox.sh`: `_git_id_same()`, `[[ "$_gim_ha" == "$_gim_hb" && "$_gim_sa" == "$_gim_sb" ]] || return 1`; `sandbox.sh`: `_git_reported()`, `_git_rec_has "${3:-$(_git_ident "$1")}" "${2:+$2:}$p"`
@@ -418,7 +418,41 @@
   - AGENTS.md's "SELinux daemons" list of the `docker run`s that pass the option leaves out `cache_volume_copy_old()`, which passes it (its missing test is GAP-34).
 - **Suggested fix:** correct each.
 
-## 9. What each reviewer covered
+## 9. Found while fixing this review's findings
+
+### GIT-113: a repository's `mergetool.<tool>.layout` is handed to eval by git's vimdiff tool, and no launch names the key
+- **Status:** FIXED (2026-12-15, Linux agent), with GIT-111. `mergetool\..+\.layout` is among the keys a launch names; a layout of the characters a layout is written with (`_git_layout_plain()`) is not named, any other is named after the session, at the first protection, and at each launch as not judged. `tests/test-git-internals-ro-reports.sh` G343 (with G340), seen failing against the unfixed launcher. Was: OPEN (filed 2026-12-15).
+- **Severity:** MEDIUM, as GIT-111: git's vimdiff tool is the fallback `git mergetool` picks in a terminal.
+- **Confidence:** CONFIRMED (by the review of the plan for GIT-110 to GIT-112)
+- **Location:** `sandbox.sh`: `_git_prog_keys='core\.(fsmonitor|sshcommand`
+- **Introduced:** before the window, as GIT-111.
+- **What happens:** git's `mergetools/vimdiff` copies a layout it does not know into the command it runs with `eval`, inside double quotes. A repository config with ``mergetool.vimdiff.layout='`sh<e`'`` and `git -c mergetool.vimdiff.path=true mergetool --no-prompt --tool=vimdiff` on the host ran `e`.
+- **Expected:** as GIT-111.
+- **Suggested fix:** as done.
+
+### GIT-114: a pointer's way through a link behind a directory the walk cannot search is taken for a plain directory
+- **Status:** OPEN (filed 2026-12-15, by the second re-review of GIT-110's fix; for batch 5, the launcher)
+- **Severity:** LOW
+- **Confidence:** PLAUSIBLE (read)
+- **Location:** `sandbox.sh`: `_path_walk()`, whose `[[ -L "$cur/$c" ]]` is false for a name in a directory it cannot search
+- **Introduced:** before the window.
+- **What happens:** a `gitdir:`, `commondir` or `core.worktree` whose way runs through a directory the agent made unsearchable, and on through a link there to `/proc/self/cwd`, is walked as if the link were a directory, so `_walk_perproc()` finds no `/proc` step. `_gdi_blocked()` binds that directory read-only and names it with the `chmod` that restores it; once it is restored, the next launch refuses, but between the `chmod` and that launch the host's git follows the link from wherever it runs.
+- **Expected:** a step the walk cannot judge is not taken for a safe one.
+- **Suggested fix:** end the walk `?` at a name whose directory cannot be searched, and let `_gdi_blocked()`'s refusal or binding say why.
+
+### GIT-115: a second procfs, mounted elsewhere than /proc, is not seen as per-process
+- **Status:** OPEN (filed 2026-12-15, by the second re-review of GIT-110's fix; for batch 5, the launcher)
+- **Severity:** LOW
+- **Confidence:** PLAUSIBLE (read)
+- **Location:** `sandbox.sh`: `_walk_perproc_step()`, which matches `/proc` and `/dev/fd` by path
+- **Introduced:** with GIT-110's fix.
+- **What happens:** a host whose toolbox or distrobox setup mounts the host's procfs at another path (`/run/host/proc`) has a `self` there that, like `/proc/self`, names the process that follows it; a pointer through it is judged from the launcher's own directory, as GIT-110's were.
+- **Expected:** every procfs mount is per-process to the walk.
+- **Suggested fix:** take the procfs mount points from `/proc/self/mountinfo` (filesystem type `proc`) once a launch, and match them as `/proc` is matched.
+
+Looked into and not filed: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
+
+## 10. What each reviewer covered
 
 Each reviewer's account of what it checked and found sound, and what it could not cover. A "not filed" here is a lead, not a finding.
 

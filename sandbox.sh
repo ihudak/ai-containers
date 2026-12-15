@@ -1446,7 +1446,7 @@ launcher_ro_overlay() {
             ! _git_reported "$x" push || continue
             rh=""
             for f in "${git_hook_names[@]}"; do
-              if [[ -f "$x/$f" && -x "$x/$f" ]]; then rh+="${rh:+, }$f"; fi
+              if _hook_runs "$x/$f"; then rh+="${rh:+, }$f"; fi
             done
             if [[ -n "$rh" ]]; then
               printf 'NOTE: %s, where the core.hooksPath of %s has git look for the hooks\n' "$(_term "$x")" "$(_term "$at")" >&2
@@ -1779,7 +1779,8 @@ launcher_ro_overlay() {
           unsearched) printf '         %s has another name, and %s could not be searched for it in full.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           repoint) printf '         it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '         it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
-          unchecked) printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2 ;;
+          unchecked) if _walk_perproc_step "$q"; then printf '         its way goes through %s, which each process sees as its own: it is resolved\n         where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
+                     else printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
         esac
         printf '         Your host'\''s git reads it for the checkout mounted here. Replace the link on the host\n' >&2
         printf '         with what it names.\n' >&2
@@ -1918,7 +1919,8 @@ launcher_ro_overlay() {
           unsearched) printf '         %s has another name, and %s could not be searched for it in full.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           repoint) printf '         it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '         it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
-          unchecked) printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2 ;;
+          unchecked) if _walk_perproc_step "$q"; then printf '         its way goes through %s, which each process sees as its own: it is resolved\n         where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
+                     else printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
         esac
         printf '         It can set what your host'\''s git runs. Move what it sets into %s on the host.\n' "${f##*/}" >&2
       done
@@ -1996,6 +1998,7 @@ launcher_ro_overlay() {
           if [[ -n "${icnd[$f]:-}" ]]; then hcond=1; fi
           if [[ -z "${hseen[v:$v]:-}" ]]; then hseen[v:$v]=1; hps+=("$v"); fi
         fi
+        if [[ -n "$x" ]]; then _git_wt_perproc "$g" "$x" "$f"; fi
         if [[ -n "$x" && -z "${hseen[w:$x]:-}" ]]; then hseen[w:$x]=1; hb+=("$x"); fi
       done
     fi
@@ -2115,14 +2118,15 @@ launcher_ro_overlay() {
           if [[ -n "$hd" && ( "$hd" == "${bsrc[b]}" || "$hd" == "${bsrc[b]}"/* ) ]]; then x="${bdst[b]}${hd#"${bsrc[b]}"}"; break; fi
         done
         # Once per value where the way was not followed to the end, whatever the base.
-        if [[ "$how" == unchecked ]]; then x="$v"; q=""; fi
+        if [[ "$how" == unchecked ]]; then x="$v"; if ! _walk_perproc_step "$q"; then q=""; fi; fi
         [[ -z "${hseen[o:$how:$q:$x]:-}" ]] || continue
         hseen[o:$how:$q:$x]=1
         printf 'NOTE: %s runs its git hooks from %s (core.hooksPath), and the agent can change the way there:\n' "$(_term "$at")" "$(_term "$x")" >&2
         case "$how" in
           repoint) printf '      it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '      it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
-          unchecked) printf '      its way was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2 ;;
+          unchecked) if _walk_perproc_step "$q"; then printf '      its way goes through %s, which each process sees as its own: it is resolved\n      where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
+                     else printf '      its way was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
           *) printf '      it can change %s.\n' "$(_term "$q")" >&2 ;;
         esac
         printf '      %s\n' "$ck" >&2
@@ -2218,7 +2222,7 @@ launcher_ro_overlay() {
         for b in ${bsrc[@]+"${!bsrc[@]}"}; do
           if [[ -n "$hd" && ( "$hd" == "${bsrc[b]}" || "$hd" == "${bsrc[b]}"/* ) ]]; then x="${bdst[b]}${hd#"${bsrc[b]}"}"; break; fi
         done
-        if [[ "$how" == unchecked ]]; then x="$v"; q=""; fi
+        if [[ "$how" == unchecked ]]; then x="$v"; if ! _walk_perproc_step "$q"; then q=""; fi; fi
         [[ -z "${hseen[x:${hxq[i]}:$how:$q:$x]:-}" ]] || continue
         hseen[x:${hxq[i]}:$how:$q:$x]=1
         printf 'NOTE: %s has your host'\''s git run %s (%s), which leads somewhere the agent can change:\n' "$(_term "$at")" "$(_term "$x")" "$(_term "$(_git_key_shown "${hxq[i]}")")" >&2
@@ -2229,7 +2233,8 @@ launcher_ro_overlay() {
           unsearched) printf '      %s has another name, and %s could not be searched for it in full.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           repoint) printf '      it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '      it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
-          unchecked) printf '      its way was not followed to the end (too many steps, links or components), so it is not known to be safe.\n' >&2 ;;
+          unchecked) if _walk_perproc_step "$q"; then printf '      its way goes through %s, which each process sees as its own: it is resolved\n      where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
+                     else printf '      its way was not followed to the end (too many steps, links or components), so it is not known to be safe.\n' >&2; fi ;;
         esac
         printf '      Check it before a git command on the host runs it.\n' >&2
       done
@@ -2295,7 +2300,8 @@ launcher_ro_overlay() {
           unsearched) printf '      %s has another name, and %s could not be searched for it in full.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           repoint) printf '      it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '      it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
-          unchecked) printf '      its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2 ;;
+          unchecked) if _walk_perproc_step "$q"; then printf '      its way goes through %s, which each process sees as its own: it is resolved\n      where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
+                     else printf '      its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
         esac
         if [[ -L "$f" ]]; then
           printf '      Check it before a git commit on the host, or replace the link with what it names.\n' >&2
@@ -2382,7 +2388,8 @@ launcher_ro_overlay() {
         unsearched) printf '         %s has another name, and %s could not be searched for it in full.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
         repoint) printf '         it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
         replace) printf '         it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
-        unchecked) printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2 ;;
+        unchecked) if _walk_perproc_step "$q"; then printf '         its way goes through %s, which each process sees as its own: it is resolved\n         where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
+                     else printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
       esac
       printf '         Replace the link with what it names, or mount that directory :ro.\n' >&2
     done
@@ -3276,19 +3283,35 @@ _link_walk() {
 # <physical dir>, printed as _link_walk prints it — for a path that is not a
 # link's target, such as a file a git config includes.
 _path_walk() {
-  local cur="$1" rest c t n="${3:-0}" steps=0
+  local cur="$1" rest c t n="${3:-0}" steps=0 dots=0
   if [[ "$2" == /* ]]; then cur=""; rest="${2#/}"; else rest="$2"; fi
+  # /proc and /dev/fd (on Linux a link into /proc/self, on macOS a filesystem of
+  # its own) name another place for each process: git resolves /proc/self/cwd/x
+  # from where git runs, this launcher from where it runs, and a way through one
+  # judged here was judged somewhere git never goes (bugs review GIT-110). The
+  # walk ends there `?<where>`, unchecked; from / too, which a base can be.
+  if [[ "$cur" == / ]]; then cur=""; fi
+  if _walk_perproc_step "$cur"; then printf '?%s\0' "$cur"; return 0; fi
   while [[ -n "$rest" ]]; do
-    # One budget for every step, however it arrives: each link splices its target
-    # in, so a short value through 40 links of `./././…` cost 14 s (review of batch
-    # 9, finding 2). Cut short — here, or past 40 links — the walk ends `?<where>`,
-    # which _walk_exposed takes for a step the agent can change: a way not
-    # followed to the end is not known to be safe.
-    if (( ++steps > 256 )); then printf '?%s\0' "${cur:-/}"; return 0; fi
+    # Two budgets, for every step however it arrives: each link splices its
+    # target in, so a short value through 40 links of `./././…` cost 14 s (review
+    # of batch 9, finding 2). 256 steps that move the walk, and 1024 empty and
+    # `.` ones, which the kernel does not count: a gitdir padded with 300 `./` is
+    # an ordinary way (G290). Not more: each costs the slicing of what is left,
+    # so 4000 took 3.4 s, and a core.worktree too long to enter is refused
+    # before it is walked (_git_wt_long). And what is left is cut at 8192 bytes
+    # after each link splices its target in: 40 links of 4 KB of ./ each had
+    # every step copy 160 KB, 44 s a walk (the review of the second round). Cut short — by either, or past 40 links — the walk
+    # ends `?<where>`, which _walk_exposed takes for a step the agent can change:
+    # a way not followed to the end is not known to be safe.
     c="${rest%%/*}"
     if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+    if [[ -z "$c" || "$c" == . ]]; then
+      if (( ++dots > 1024 )); then printf '?%s\0' "${cur:-/}"; return 0; fi
+      continue
+    fi
+    if (( ++steps > 256 )); then printf '?%s\0' "${cur:-/}"; return 0; fi
     case "$c" in
-      ''|.) continue ;;
       ..) if [[ -n "$cur" ]]; then printf '^%s\0' "$cur"; fi; cur="${cur%/*}"; continue ;;
     esac
     if [[ -L "$cur/$c" ]]; then
@@ -3296,11 +3319,66 @@ _path_walk() {
       printf '%s\0' "$cur/$c"
       _readlink_exact t "$cur/$c" || return 0
       if [[ "$t" == /* ]]; then cur=""; rest="${t#/}${rest:+/$rest}"; else rest="$t${rest:+/$rest}"; fi
+      # At the directory, never the link: a cut is no way the kernel ends.
+      if (( ${#rest} > 8192 )); then printf '?%s\0' "${cur:-/}"; return 0; fi
     else
       cur="$cur/$c"
+      if _walk_perproc_step "$cur"; then printf '?%s\0' "$cur"; return 0; fi
     fi
   done
   printf '=%s\0' "${cur:-/}"
+}
+
+# _walk_perproc_step <path>: whether <path> lies in /proc or /dev/fd, which
+# name another place for each process (GIT-110). Without regard to case, as
+# macOS's root filesystem takes /Dev/fd for /dev/fd.
+_walk_perproc_step() {
+  local _wps="${1,,}"
+  [[ "$_wps" == /proc || "$_wps" == /proc/* || "$_wps" == /dev/fd || "$_wps" == /dev/fd/* ]]
+}
+
+# _walk_perproc <physical dir> <path>: whether the way to <path> from <dir>
+# cannot be followed as git follows it (_path_walk ending `?`): through /proc or
+# /dev/fd, which git resolves in its own process (GIT-110), or cut short by the
+# walk's budgets: a pointer padded past one with slashes or ./ reached /proc for
+# git and was resolved here from the launcher's own directory (review of the
+# GIT-110 fix). Not one cut short at a link past the 40th that the kernel cannot
+# follow either (ELOOP: its own limit is 40 on Linux, 32 on macOS): git cannot
+# follow it, and a link loop on a worktree's way is a broken worktree (G290).
+_walk_perproc() {
+  local -a _wpw=()
+  local _wpe _wpf="$2"
+  [[ "$_wpf" == /* ]] || _wpf="$1/$2"
+  mapfile -d '' -t _wpw < <(_path_walk "$1" "$2")
+  for _wpe in ${_wpw[@]+"${_wpw[@]}"}; do
+    [[ "$_wpe" == \?* ]] || continue
+    _wpe="${_wpe#\?}"
+    if [[ -L "$_wpe" ]] && ! _walk_perproc_step "$_wpe" && [[ ! -e "$_wpf" ]]; then continue; fi
+    return 0
+  done
+  # A walk ends `=` or `?`; one that ends otherwise stopped at a link it could not
+  # read, swapped as it was walked, and is not known to be safe (the review of
+  # the GIT-110 fix).
+  (( ${#_wpw[@]} )) || return 0
+  [[ "${_wpw[-1]}" == =* || "${_wpw[-1]}" == \?* ]] || return 0
+  return 1
+}
+
+# _hook_runs <path>: whether git may run the hook at <path>: a regular file it
+# can execute, as this launcher sees it, or a link whose way this launcher
+# cannot follow as git does (_link_walk ending `?`: through /proc or /dev/fd,
+# or cut short), whatever -x says from here (GIT-110). A dangling link, or one
+# to /dev/null, which disables a hook, is no hook.
+_hook_runs() {
+  [[ -f "$1" && -x "$1" ]] && return 0
+  [[ -L "$1" ]] || return 1
+  local -a _hrw=()
+  local _hre
+  mapfile -d '' -t _hrw < <(_link_walk "$1")
+  for _hre in ${_hrw[@]+"${_hrw[@]}"}; do
+    if [[ "$_hre" == \?* ]]; then return 0; fi
+  done
+  return 1
 }
 
 # _readlink_exact <var> <link>: a link's target, byte for byte — $(readlink)
@@ -4154,6 +4232,19 @@ _git_ptr_read() {
   fi
   while [[ "$_gpr_v" == *[$'\r\n'] ]]; do _gpr_v="${_gpr_v%?}"; done
   if [[ "${3:-}" == gitdir && "$_gpr_v" == *[$' \t'] ]]; then _rd_fail "$1" odd; return 1; fi
+  # A path through /proc or /dev/fd: git resolves it in its own process, where
+  # /proc/self/cwd is where git runs, and this launcher in its own, so the git
+  # directory git uses went unprotected and its config ran (bugs review GIT-110);
+  # and one padded with slashes or ./ past the walk's budgets, which hid such a
+  # step (the review of that fix). git writes no such path. Walked from the
+  # file's own directory, as git takes a relative one; the ./ placeholder needs
+  # no walk.
+  local _gpr_p="$_gpr_v" _gpr_b=""
+  case "${1##*/}" in [.][Gg][Ii][Tt]) _gpr_p="${_gpr_p#gitdir: }" ;; esac
+  if [[ -n "$_gpr_p" && "$_gpr_p" != ./ && "$_gpr_p" != . ]] && _cd_bash _gpr_b "${1%/*}" \
+     && _walk_perproc "$_gpr_b" "$_gpr_p"; then
+    _rd_fail "$1" proc; return 1
+  fi
   _gpr_out="$_gpr_v"
 }
 # _rd_fail <file> <fifo|slow|spent|odd> <seconds>: a bounded read that was cut off
@@ -4170,6 +4261,8 @@ _rd_fail() {
     norun) why="could not be read: the command that bounds the read ran nothing (it exited 125)" ;;
     spent) why="could not be read within ${3:-?} s, though it is a regular file, and this launch has no more time for slow reads" ;;
     long) why="sets a core.worktree of ${3:-?} bytes that this launcher cannot enter" ;;
+    proc) why="names a path this launcher cannot follow as git does (through /proc or /dev/fd, which git resolves in its own process, or too long a way to follow to its end), so what git reaches there would go unprotected; git writes no such path" ;;
+    procwt) why="sets a core.worktree this launcher cannot follow as git does (through /proc or /dev/fd, which git resolves where git runs, or too long a way to follow to its end), so the checkout git uses is not known" ;;
     *) why="could not be read within ${3:-its bound} s, and is not a regular file now (swapped for a FIFO, or removed)" ;;
   esac
   # To the launcher's own stderr: every caller sends its stderr to /dev/null, and
@@ -4182,7 +4275,9 @@ _rd_fail() {
     printf '       absolute path of any length, a component at a time, where this launcher enters a path in\n' >&"${_rd_errfd:-2}"
     printf '       one step, and what git uses there would go unprotected. If the directory is there, write\n' >&"${_rd_errfd:-2}"
     printf '       its real path in that file; if it is not, remove the core.worktree from it.\n' >&"${_rd_errfd:-2}"
-  elif [[ "${2:-}" == odd ]]; then
+  elif [[ "${2:-}" == procwt ]]; then
+    printf '       Write the real path of the checkout in its place, or remove the core.worktree, on the host.\n' >&"${_rd_errfd:-2}"
+  elif [[ "${2:-}" == odd || "${2:-}" == proc ]]; then
     why="${1##*/}"
     if [[ "${why,,}" == commondir ]]; then
       printf '       git writes one path and a newline there.\n' >&"${_rd_errfd:-2}"
@@ -5656,11 +5751,13 @@ git_dirs_in() {
       # An empty one, which every repository now has, sets none (GIT-81).
       [[ -s "$wcf" ]] || continue
       _git_config_get wt "$wcf" core.worktree || continue
-      if [[ -n "$wt" ]] && _cd_phys wtp "$g" "$wt"; then _gdi_add_top "$wtp"
+      if [[ -n "$wt" ]] && _cd_phys wtp "$g" "$wt"; then _git_wt_perproc "$g" "$wt" "$wcf"; _gdi_add_top "$wtp"
       elif [[ -n "$wt" ]]; then
-        # Too long to tell whether git reaches it: refused (GIT-101). The check
+        # Too long to tell whether git reaches it: refused (GIT-101), before the
+        # walk through /proc, whose budget such a value can exceed. The check
         # after a session, where a refusal only cuts the search short, goes on.
         if _git_wt_long "$wcf" "$wt"; then continue; fi
+        _git_wt_perproc "$g" "$wt" "$wcf"
         # Not reached for a directory on the way you cannot search (GIT-60).
         [[ "$wt" == /* ]] || wt="$g/$wt"
         _gdi_blocked "$wt" "$5" || true
@@ -5674,9 +5771,10 @@ git_dirs_in() {
       tgt=""; _git_ptr_read "$g/commondir" tgt || true
       if [[ -n "$tgt" && "$tgt" != ./ && "$tgt" != . ]] && _cd_phys wcf "$g" "$tgt" \
          && _git_config_get wt "$wcf/config" core.worktree && [[ -n "$wt" ]]; then
-        if _cd_phys wtp "$g" "$wt"; then _gdi_add_top "$wtp"
+        if _cd_phys wtp "$g" "$wt"; then _git_wt_perproc "$g" "$wt" "$wcf/config"; _gdi_add_top "$wtp"
         # One too long to enter from here is refused, as above (GIT-101).
         elif ! _git_wt_long "$wcf/config" "$wt"; then
+          _git_wt_perproc "$g" "$wt" "$wcf/config"
           # Not reached from here for a directory on the way you cannot search:
           # a relative one leads elsewhere from this directory than from the
           # repository's, which is all the place above asks about (GIT-60,
@@ -6280,7 +6378,7 @@ _git_kv() {
 # review GAP-16). And three of git's own that were missing: a remote's helper
 # (remote.<name>.vcs, run as git-remote-<vcs>), gc.recentObjectsHook, and
 # uploadpack.packObjectsHook (review of the fix, B4).
-_git_prog_keys='core\.(fsmonitor|sshcommand|editor|pager|askpass|gitproxy|alternaterefscommand)|sequence\.editor|pager\..+|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|filter\..+\.(clean|smudge|process)|credential\.(.+\.)?helper|gpg\.(.+\.)?program|remote\..+\.(uploadpack|receivepack)|(difftool|mergetool|man|browser)\..+\.(cmd|path)|web\.browser|alias\..+|submodule\..+\.update|trailer\..+\.(command|cmd)|gpg\.ssh\.defaultkeycommand|sendemail\.(.+\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)|imap\.tunnel|instaweb\.httpd|guitool\..+\.cmd|interactive\.difffilter|tar\..+\.command|hook\..+\.command|remote\..+\.vcs|gc\.recentobjectshook|uploadpack\.packobjectshook|lfs\.customtransfer\..+\.(path|args)|lfs\.(.+\.)?standalonetransferagent|lfs\.extension\..+\.(clean|smudge)'
+_git_prog_keys='core\.(fsmonitor|sshcommand|editor|pager|askpass|gitproxy|alternaterefscommand)|sequence\.editor|pager\..+|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|filter\..+\.(clean|smudge|process)|credential\.(.+\.)?helper|gpg\.(.+\.)?program|remote\..+\.(uploadpack|receivepack)|(difftool|mergetool|man|browser)\..+\.(cmd|path)|web\.browser|alias\..+|submodule\..+\.update|trailer\..+\.(command|cmd)|gpg\.ssh\.defaultkeycommand|sendemail\.(.+\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)|imap\.tunnel|instaweb\.httpd|guitool\..+\.cmd|interactive\.difffilter|tar\..+\.command|hook\..+\.command|remote\..+\.vcs|gc\.recentobjectshook|uploadpack\.packobjectshook|lfs\.customtransfer\..+\.(path|args)|lfs\.(.+\.)?standalonetransferagent|lfs\.extension\..+\.(clean|smudge)|(diff|merge)\.(gui)?tool|mergetool\..+\.layout|instaweb\.modulepath|svn\.authorsprog'
 
 # _git_key_shown <key>: a config key as it may be printed: a credential.<url>
 # key's user and password (`https://user:token@host`) blanked, since a NOTE
@@ -6490,6 +6588,14 @@ _git_prog_iopt() {
   return 0
 }
 
+# _git_layout_plain <value>: a mergetool layout of the characters a layout is
+# written with (windows, tabs and groups: LOCAL,BASE/MERGED, +, @, ()), nothing
+# git's vimdiff tool could hand to eval as code (GIT-113).
+_git_layout_plain() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[A-Za-z0-9@,/+()\ $'\t']*$ ]]
+}
+
 # _git_prog <key> <value> <out-array>: what a key that runs a program has git
 # run, as entries `p:<path>` to judge where it lies and `u:<why>` for a command
 # that cannot be followed, which says why and never what the value holds (a
@@ -6543,6 +6649,33 @@ _git_prog() {
     # git-lfs's keys that only choose its transfer program or hand it its
     # arguments: named at a first protection, and no program themselves.
     lfs.customtransfer.*.args|lfs.standalonetransferagent|lfs.*.standalonetransferagent) return 1 ;;
+    # The tool git-mergetool--lib sources as $MERGE_TOOLS_DIR/<name>, git's own
+    # mergetools directory (git --exec-path), never the checkout: no tool git
+    # ships has a / in its name, and one with a / is a path from there that ..
+    # leads anywhere, sourced before any prompt (bugs review GIT-111).
+    diff.tool|merge.tool|diff.guitool|merge.guitool)
+      [[ "$_gp_v" == */* ]] || return 1
+      _gp_o=("u:a tool name holding a /, which git sources as a file from its own mergetools directory"); return 0 ;;
+    # git's vimdiff tool copies a layout it does not know into the command it
+    # hands to eval, inside double quotes: `$(…)` or a backquote there runs at
+    # git mergetool (bugs review GIT-113).
+    mergetool.*.layout)
+      ! _git_layout_plain "$_gp_v" || return 1
+      _gp_o=("u:a layout holding what git's vimdiff tool hands to eval"); return 0 ;;
+    # git-svn runs the value from where it runs when that is an executable file,
+    # and through the shell otherwise (backquotes): only an absolute path of
+    # characters the shell takes as they are is the same program both ways;
+    # `/usr/bin/true;./evil.sh` ran ./evil.sh (review of the GIT-111 fix).
+    svn.authorsprog)
+      if [[ "$_gp_v" =~ ^/[A-Za-z0-9._/+@%=,:-]+$ ]]; then _gp_o=("p:$_gp_v")
+      else _gp_o=("u:a program git-svn runs from where it runs, or through the shell"); fi
+      return 0 ;;
+    # git-instaweb writes it into the Apache config it makes, unquoted, and
+    # Apache takes a relative one from a server root inside the git directory.
+    instaweb.modulepath)
+      if [[ "$_gp_v" == /* && "$_gp_v" != *$'\n'* ]]; then _gp_o=("p:$_gp_v")
+      else _gp_o=("u:a module directory git-instaweb takes relative to its server root, or one holding a newline"); fi
+      return 0 ;;
     # A remote's helper is the program git-remote-<vcs>: found on PATH, or,
     # with a / in the name, a path from where git runs (review of the fix, B4).
     remote.*.vcs)
@@ -6820,6 +6953,11 @@ _git_exec_keys() {
         submodule.*.update) if [[ "$v" != '!'* ]]; then continue; fi ;;
         # A path runs a program; a host name does not (review of the batch 10 branch).
         sendemail.smtpserver|sendemail.*.smtpserver) if [[ "$v" != /* ]]; then continue; fi ;;
+        # A tool name is a program git ships (no /), a layout one git's vimdiff
+        # tool reads as a layout (bugs review GIT-111, GIT-113): only the others
+        # make git run what the agent wrote.
+        diff.tool|merge.tool|diff.guitool|merge.guitool) if [[ "$v" != */* ]]; then continue; fi ;;
+        mergetool.*.layout) if _git_layout_plain "$v"; then continue; fi ;;
         core.worktree)
           [[ "${f##*/}" == config.worktree ]] || continue
           had[$k]=1; out+=("core.worktree (the checkout a relative hook path is taken from)"); continue ;;
@@ -7173,7 +7311,7 @@ _git_runs() {
   if [[ -L "$c/hooks" ]]; then _gr_h="hooks/, a link: what git runs through it is not checked"; return 0; fi
   if [[ -d "$c/hooks" ]]; then
     for e in "${git_hook_names[@]}"; do
-      if [[ -f "$c/hooks/$e" && -x "$c/hooks/$e" ]]; then _gr_h+="${_gr_h:+, }$e"; (( ++n )); fi
+      if _hook_runs "$c/hooks/$e"; then _gr_h+="${_gr_h:+, }$e"; (( ++n )); fi
     done
   fi
   return 0
@@ -7288,8 +7426,11 @@ _git_rec_add() {
 # record compares it (bugs review GIT-108): `[<device>|obs] <inode> <birth>`,
 # the birth time's whole seconds and the digits of its fraction apart, its
 # trailing zeros dropped (none where stat wrote none, or only zeros: GNU's and
-# BSD's write nine digits, another stat may write fewer), and the words before
-# it. Any separator: GNU's stat wrote the locale's (`,` in de_DE, `٫` in ps_AF)
+# BSD's write nine digits, another stat may write fewer), and the inode before
+# it, without the device: a reboot renumbers it on some hosts (a WSL disk, LVM,
+# btrfs, APFS), and every repository was named again, as protected by an
+# earlier launch that did not report it, and recorded twice (bugs review
+# GIT-112). The scan by path already compared without it (GIT-105). Any separator: GNU's stat wrote the locale's (`,` in de_DE, `٫` in ps_AF)
 # until _git_ident asked for the C locale, and the lines it wrote stay in the
 # record. rc 1 for any other form (`?`, a link's `… -> target`), which is
 # compared as it is written.
@@ -7297,11 +7438,11 @@ _git_id_split() {
   local LC_ALL=C _gis_re='^(((obs|[0-9]+) )?[0-9]+) ([0-9]+)([^0-9 ]+([0-9]+))?$'
   local -n _gis_h=$2 _gis_s=$3 _gis_f=$4
   [[ "$1" =~ $_gis_re ]] || return 1
-  _gis_h="${BASH_REMATCH[1]}"; _gis_s="${BASH_REMATCH[4]}"; _gis_f="${BASH_REMATCH[6]}"
+  _gis_h="${BASH_REMATCH[1]##* }"; _gis_s="${BASH_REMATCH[4]}"; _gis_f="${BASH_REMATCH[6]}"
   while [[ "$_gis_f" == *0 ]]; do _gis_f="${_gis_f%0}"; done
 }
 # _git_id_same <identity> <identity>: rc 0 when they are one directory's: the
-# same words before the birth time, the same whole seconds, and the same
+# same inode, whatever the device (GIT-112), the same whole seconds, and the same
 # fraction where both have one (_git_id_split). A stat that writes none
 # (uutils', PLAT-12), and a line one wrote, are compared in whole seconds: a
 # record written in one locale, or by one stat, held nothing for a launch in
@@ -7314,7 +7455,7 @@ _git_id_same() {
   [[ -z "$_gim_fa" || -z "$_gim_fb" || "$_gim_fa" == "$_gim_fb" ]]
 }
 # _git_rec_index <line>: a line of the record, kept for _git_rec_has under its
-# identity's words before the birth time, its whole seconds and the rest of the
+# identity's inode (not its device: GIT-112), its whole seconds and the rest of the
 # line, its fraction (`-` for none) among those of such lines.
 _git_rec_index() {
   local LC_ALL=C _gri_l="$1" _gri_i _gri_r _gri_h _gri_s _gri_f _gri_k
@@ -8379,6 +8520,17 @@ declare -A _git_watch_had=() _git_watch_cd=()
 _git_nocd=()
 # The directories taken under a git directory's worktrees/ (_gdi_wt_kids; GIT-78).
 declare -A _git_wt_kid=()
+# _git_wt_perproc <git dir> <core.worktree> <config file>: refuses the launch where
+# core.worktree reaches its checkout through /proc or /dev/fd, which git resolves
+# where git runs, or a way past the walk's budgets: the launcher took
+# <git dir>/W for the checkout of core.worktree=/proc/self/cwd/W, and git, run
+# in r, r/sub or r/W, took r/W, r/sub/W or r/W/W (bugs review GIT-110).
+# Relative to the git directory, as git takes it.
+_git_wt_perproc() {
+  [[ -n "$2" ]] || return 0
+  _walk_perproc "$1" "$2" || return 0
+  _rd_fail "$3" procwt
+}
 # _git_wt_cfg <git directory>: its config sets core.worktree, which git reads only
 # where there is no commondir. Not for a submodule's under .git/modules: git
 # reaches it through the .git file in its checkout and takes that directory for
@@ -8471,8 +8623,14 @@ _host_way_refuse() {
       printf 'ERROR: %s (%s) led somewhere else when the launch resolved it than it\n' "$1" "$(_term "$2")" >&2
       printf '       does now: something is changing it; refusing the launch.\n' >&2 ;;
     *)
-      printf 'ERROR: %s (%s) could not be followed to its end at %s\n' "$1" "$(_term "$2")" "$(_term "$4")" >&2
-      printf '       (too many links or steps), so it is not known to be safe; refusing the launch.\n' >&2 ;;
+      if _walk_perproc_step "$4"; then
+        printf 'ERROR: %s (%s) goes through %s, which each process sees as its own:\n' "$1" "$(_term "$2")" "$(_term "$4")" >&2
+        printf '       the docker daemon resolves it in a process of its own, not in this launcher, so it is\n' >&2
+        printf '       not known to be safe; refusing the launch. Give the real path (bugs review GIT-110).\n' >&2
+      else
+        printf 'ERROR: %s (%s) could not be followed to its end at %s\n' "$1" "$(_term "$2")" "$(_term "$4")" >&2
+        printf '       (too many links or steps), so it is not known to be safe; refusing the launch.\n' >&2
+      fi ;;
   esac
   exit 1
 }

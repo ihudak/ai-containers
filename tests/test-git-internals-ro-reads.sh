@@ -1533,5 +1533,68 @@ for k170 in fifo link gone char; do
 done
 rm -rf "$TMP/hook170"
 
+# ── G342: a pointer through /proc or /dev/fd refuses the launch ──────────────
+# git resolves a .git file's gitdir: and core.worktree in its own process, where
+# /proc/self/cwd is where git runs; the launcher took its own, protected
+# nothing there, and the host's git status ran the config's fsmonitor (bugs
+# review GIT-110). git writes no such path: the launch is refused, for each
+# way of spelling it (through a link to /proc, past / with ..), and for
+# core.worktree.
+# And padded with slashes or ./, which git reads as /proc/self/cwd/.x all the
+# same: past the walk's budgets, a walk cut short was taken for a safe one
+# (review of the GIT-110 fix); within them, the walk reaches /proc. The ..
+# climbs past / from wherever TMPDIR lies, its count taken from the depth.
+D342="$TMP/d342"; s342="${D342//[!\/]/}"
+up342="$(printf '../%.0s' $(seq 1 $(( ${#s342} + 3 ))))"
+p342s="$(printf '/%.0s' {1..300})"; p342d="$(printf './%.0s' {1..260})$up342"
+p342l="/$(printf './%.0s' {1..1100})"
+for s342 in "/proc/self/cwd/.x" "pl/self/cwd/.x" "${up342}proc/self/cwd/.x" \
+            "${p342s}proc/self/cwd/.x" "${p342d}proc/self/cwd/.x" "${p342l}proc/self/cwd/.x"; do
+  mkdir -p "$D342/c" && "${G[@]}" init -q --bare "$D342/c/.x" && ln -s /proc "$D342/c/pl" \
+    && printf 'gitdir: %s\n' "$s342" > "$D342/c/.git" || { printf 'SCAFFOLD-FAILED: G342\n'; exit 1; }
+  EXTRA_MOUNTS="$D342" launch "$TMP/app"
+  [[ "$LAUNCH_RC" != 0 ]] && grep -qF "$D342/c/.git names a path this launcher cannot follow as git does" "$ERR" && [[ ! -e "$CAPTURE" ]] \
+    && pass "G342 a .git file whose gitdir: goes through /proc (${s342:0:40}…) refuses the launch" \
+    || fail "G342 gitdir: ${s342:0:40}… (rc=$LAUNCH_RC; $(grep -m1 -F -e ERROR -e WARNING "$ERR"))"
+  rm -rf "$D342"
+done
+D342="$TMP/d342"; mkdir -p "$D342" && "${G[@]}" init -q "$D342/r" && "${G[@]}" -C "$D342/r" config core.worktree /proc/self/cwd/W \
+  || { printf 'SCAFFOLD-FAILED: G342 core.worktree\n'; exit 1; }
+EXTRA_MOUNTS="$D342" launch "$TMP/app"
+[[ "$LAUNCH_RC" != 0 ]] && grep -qF "$D342/r/.git/config sets a core.worktree this launcher cannot follow" "$ERR" && [[ ! -e "$CAPTURE" ]] \
+  && pass "G342 a core.worktree through /proc refuses the launch" \
+  || fail "G342 core.worktree (rc=$LAUNCH_RC; $(grep -m1 -F -e ERROR -e WARNING "$ERR"))"
+"${G[@]}" -C "$D342/r" config core.worktree "${p342s}proc/self/cwd/W"
+EXTRA_MOUNTS="$D342" launch "$TMP/app"
+[[ "$LAUNCH_RC" != 0 ]] && grep -qF "$D342/r/.git/config sets a core.worktree this launcher cannot follow" "$ERR" && [[ ! -e "$CAPTURE" ]] \
+  && pass "G342 … padded with slashes too" \
+  || fail "G342 a padded core.worktree (rc=$LAUNCH_RC; $(grep -m1 -F -e ERROR -e WARNING "$ERR"))"
+"${G[@]}" -C "$D342/r" config core.worktree ..
+EXTRA_MOUNTS="$D342" launch "$TMP/app"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'cannot follow as git does' "$ERR" \
+  && pass "G342 … and one that names its checkout plainly does not" \
+  || fail "G342 a plain core.worktree (rc=$LAUNCH_RC; $(grep -m1 -F ERROR "$ERR"))"
+rm -rf "$D342"
+
+# ── G344: a way that links splice into without end is cut, and refused ───────
+# Forty links, each to the next behind 2040 ./, and a loop past them: each step
+# of the walk copied what was left, the links' targets spliced in, and the way
+# then ended at a 41st link the kernel cannot follow either, which the
+# exemption for a link loop let through: 91 s a launch, refused never (the
+# second review of the GIT-110 fix). What is left is cut at 8192 bytes after a
+# link, at the directory, which no exemption covers.
+D344="$TMP/d344"; mkdir -p "$D344/E" && "${G[@]}" init -q "$D344/r" || { printf 'SCAFFOLD-FAILED: G344\n'; exit 1; }
+pad344="$(printf './%.0s' {1..2040})"
+for (( k = 1; k <= 40; k++ )); do ln -s "m$((k + 1))/$pad344" "$D344/E/m$k"; done
+ln -s m42 "$D344/E/m41"; ln -s m41 "$D344/E/m42"
+"${G[@]}" config --file "$D344/r/.git/config" core.worktree "$D344/E/m1/W"
+t344=$SECONDS
+EXTRA_MOUNTS="$D344" launch "$TMP/app"
+t344=$((SECONDS - t344))
+[[ "$LAUNCH_RC" != 0 && "$t344" -lt 30 ]] && grep -qF "$D344/r/.git/config sets a core.worktree this launcher cannot follow" "$ERR" \
+  && pass "G344 a core.worktree through forty padded links and a loop is refused, at once (${t344}s)" \
+  || fail "G344 forty padded links (rc=$LAUNCH_RC; ${t344}s; $(grep -m1 -F -e ERROR -e WARNING "$ERR"))"
+rm -rf "$D344"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

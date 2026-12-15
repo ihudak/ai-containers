@@ -3013,9 +3013,9 @@ EXTRA_MOUNTS="$B320" launch "$TMP/app"
 # The check after the session finds it too, so it is not taken for one the
 # session made, though its config runs a program.
 EXTRA_MOUNTS="$B320" launch "$TMP/app"
-! grep -qF 'the session made git repositories' "$ERR" \
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'the session made git repositories' "$ERR" \
   && pass "G320 the check after the session does not take it for a new repository" \
-  || fail "G320 taken for new ($(grep -A2 -F 'the session made' "$ERR" | tr '\n' ' '))"
+  || fail "G320 taken for new (rc=$LAUNCH_RC; $(grep -A2 -F 'the session made' "$ERR" | tr '\n' ' '))"
 # Its device is not part of what it is known by: a reboot gives a disk another
 # number on some hosts (a WSL disk, LVM, btrfs, APFS), and every record there
 # would go stale together.
@@ -3152,8 +3152,8 @@ EXTRA_MOUNTS="$B323" launch "$TMP/app"
   || fail "G323 the lost record (rc=$LAUNCH_RC; $(grep -c 'cannot be kept' "$ERR") warnings)"
 rmdir "$rec323" && mv "$rec323.kept" "$rec323"
 EXTRA_MOUNTS="$B323" launch "$TMP/app"
-! grep -qF 'cannot be kept' "$ERR" && pass "G323 a record that can be written says nothing" \
-  || fail "G323 a false warning ($(grep -F 'cannot be kept' "$ERR" | head -1))"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'cannot be kept' "$ERR" && pass "G323 a record that can be written says nothing" \
+  || fail "G323 a false warning (rc=$LAUNCH_RC; $(grep -F 'cannot be kept' "$ERR" | head -1))"
 rm -rf "$B323"
 
 # ── G324: a recorded git directory the session made unlistable is bound whole ─
@@ -3528,16 +3528,16 @@ if stat -c '%i' / >/dev/null 2>&1; then _launcher_stat_gnu=1; else _launcher_sta
 ok336=1
 for t336 in "5 100.000000001|5 100,000000001" $'5 100.000000001|5 100\xd9\xab000000001' "5 100|5 100.000000001" \
             "5 100.000000001|5 100" "5 100|5 100" "1 5 100.5|1 5 100,5" "obs 5 100|obs 5 100.5" "5 100 -> a|5 100 -> a" "?|?" \
-            "5 100.5|5 100.500000000" "5 100.000000000|5 100.7"; do
+            "5 100.5|5 100.500000000" "5 100.000000000|5 100.7" "1 5 100|2 5 100" "obs 5 100|1 5 100"; do
   _git_id_same "${t336%%|*}" "${t336#*|}" || { ok336=""; printf '  not the same: %s\n' "$t336"; }
 done
-for t336 in "5 100.000000001|5 100.000000002" "5 100|5 101" "5 100.5|5 101.5" "6 100.5|5 100.5" "1 5 100|2 5 100" \
+for t336 in "5 100.000000001|5 100.000000002" "5 100|5 101" "5 100.5|5 101.5" "6 100.5|5 100.5" "1 5 100|1 6 100" \
             "5 100 -> a|5 100 -> b" "5 100.5 -> a|5 100,5 -> a" "5 100 -> 7|5 100 -> 7.5" "?|5 100" "5 100.5|5 100.5x" \
-            "5 1.5.5|5 1.5" "x 5 100|x 5 100.5" "1 2 5 100|1 2 5 100.5" "obs 5 100|1 5 100" "5 100.05|5 100.5" \
+            "5 1.5.5|5 1.5" "x 5 100|x 5 100.5" "1 2 5 100|1 2 5 100.5" "obs 5 100|1 6 100" "5 100.05|5 100.5" \
             "5 100.5|5 100.50000001"; do
   ! _git_id_same "${t336%%|*}" "${t336#*|}" || { ok336=""; printf '  the same: %s\n' "$t336"; }
 done
-[[ -n "$ok336" ]] && pass "G336 two identities are one by the device and inode, the whole seconds, and the fraction where both have one, its trailing zeros aside" \
+[[ -n "$ok336" ]] && pass "G336 two identities are one by the inode, whatever the device (GIT-112), the whole seconds, and the fraction where both have one, its trailing zeros aside" \
   || fail "G336 identities compared"
 # What the record holds is found by such an identity, by the kind and path as
 # written; a line it writes is found so at once, and none is written for a
@@ -3549,10 +3549,10 @@ done
     '? /d 5 /e' '9 11 500,000000001 /x/.git' '9 11 500,000000002 /x/.git' > "$_git_reported_file"
   _git_reported_load; ok=1
   for t in "9 5 100.000000001|/a/.git" "9 5 100|/a/.git" "9 6 200.123456789|hooks:/b/.git" "obs 7 300|obsidian-id=x:/v/.obsidian" "?|/q/.git" \
-           "9 11 500.000000001|/x/.git" "9 11 500.000000002|/x/.git"; do
+           "9 11 500.000000001|/x/.git" "9 11 500.000000002|/x/.git" "8 5 100.000000001|/a/.git"; do
     _git_rec_has "${t%%|*}" "${t#*|}" || { ok=""; printf '  not found: %s\n' "$t"; }
   done
-  for t in "9 5 100.000000002|/a/.git" "8 5 100.000000001|/a/.git" "9 5 100.000000001|hooks:/a/.git" "9 6 201|hooks:/b/.git" "9 5 100.000000001|/a/.gi" \
+  for t in "9 5 100.000000002|/a/.git" "8 6 100.000000001|/a/.git" "9 5 100.000000001|hooks:/a/.git" "9 6 201|hooks:/b/.git" "9 5 100.000000001|/a/.gi" \
            "? /d 5.5|/e" "9 11 500.000000003|/x/.git"; do
     ! _git_rec_has "${t%%|*}" "${t#*|}" || { ok=""; printf '  found: %s\n' "$t"; }
   done
@@ -3564,6 +3564,26 @@ done
   && pass "G336 the record is looked up by such an identity, several lines of one directory each count, and a directory a line holds gets no second line" \
   || fail "G336 record lookups ($(tr '\n' '|' < "$TMP/rec336/git-reported.conf" 2>/dev/null))"
 rm -rf "$TMP/id336" "$TMP/rec336" "$S336"
+
+# ── G341: a reboot that renumbers the device names nothing again ──────────────
+# The record's lookups compared the device, which a reboot renumbers on some
+# hosts: every repository with keys was named again, as protected by an earlier
+# launch that did not report it, and recorded twice (bugs review GIT-112). The
+# rewrite stands in for the reboot.
+B341="$TMP/b341"; mkdir -p "$B341" && "${G[@]}" init -q "$B341/r" && "${G[@]}" -C "$B341/r" config core.hooksPath .husky/_ \
+  || { printf 'SCAFFOLD-FAILED: G341\n'; exit 1; }
+EXTRA_MOUNTS="$B341" launch "$TMP/app"
+EXTRA_MOUNTS="$B341" launch "$TMP/app"
+rec341="$HOME/.ai-containers/git-reported.conf"
+n341="$(grep -cF "$B341/r/.git" "$rec341")"
+awk '$1 ~ /^[0-9]+$/ && NF >= 4 { $1 = $1 + 1000 } { print }' "$rec341" > "$rec341.new" && mv "$rec341.new" "$rec341" \
+  || { printf 'SCAFFOLD-FAILED: G341 rewrite\n'; exit 1; }
+EXTRA_MOUNTS="$B341" launch "$TMP/app"
+[[ "$LAUNCH_RC" == 0 && "$n341" -ge 1 && "$(grep -cF "$B341/r/.git" "$rec341")" == "$n341" ]] \
+  && grep -qF 'runs its git hooks from' "$ERR" && ! grep -qF 'protected by an earlier launch that did not report it' "$ERR" \
+  && pass "G341 after the device is renumbered, a repository named once is not named again, and gets no second record line" \
+  || fail "G341 renumbered device (rc=$LAUNCH_RC; lines $(grep -cF "$B341/r/.git" "$rec341"), $n341 before; $(grep -F 'earlier launch' "$ERR" | head -1))"
+rm -rf "$B341"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
