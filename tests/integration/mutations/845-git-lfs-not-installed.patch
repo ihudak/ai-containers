@@ -1,0 +1,20 @@
+# case: 845-git-lfs-protected-repo
+# what: the git-lfs layer is skipped whatever INSTALL_GIT_LFS says, so
+#       git-lfs=ON builds an image with no git-lfs and no LFS filter: git in
+#       the container writes pointers, as the agent found on 2026-12-15.
+#
+#       Expected: assertions 1 (git lfs checkout), 2 (plain checkout), 4 (commit
+#       stores a pointer) and 5 (a missing object fails) FAIL; 3 (status) PASSes.
+diff --git a/Dockerfile b/Dockerfile
+index 8b1e5f5..1d92761 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -622,7 +622,7 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
+ # is root. Ubuntu's package writes the filter itself; `git lfs install --system`
+ # keeps that true if it ever stops, and --skip-repo touches no repository.
+ ARG INSTALL_GIT_LFS=0
+-RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
++RUN if false && [ "$INSTALL_GIT_LFS" = "1" ]; then \
+       apt-get update && apt-get install -y --no-install-recommends git-lfs && \
+       rm -rf /var/lib/apt/lists/* && \
+       git lfs install --system --skip-repo && \

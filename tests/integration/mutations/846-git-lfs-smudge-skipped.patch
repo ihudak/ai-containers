@@ -1,0 +1,20 @@
+# case: 845-git-lfs-protected-repo
+# what: git-lfs is installed with --skip-smudge, so the filter in /etc/gitconfig
+#       never fetches or writes an object on checkout: git writes pointers, the
+#       bug the agent hit, with git-lfs itself present and working.
+#
+#       Expected: assertions 2 (plain checkout) and 5 (a missing object fails)
+#       FAIL; 1 (git lfs checkout), 3 (status) and 4 (commit) PASS.
+diff --git a/Dockerfile b/Dockerfile
+index 8b1e5f5..bd7c720 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -625,7 +625,7 @@ ARG INSTALL_GIT_LFS=0
+ RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
+       apt-get update && apt-get install -y --no-install-recommends git-lfs && \
+       rm -rf /var/lib/apt/lists/* && \
+-      git lfs install --system --skip-repo && \
++      git lfs install --system --skip-repo --skip-smudge && \
+       git lfs version >/dev/null && \
+       git config --system --get filter.lfs.process >/dev/null; \
+     fi
