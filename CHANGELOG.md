@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`git-lfs=ON | OFF` installs Git LFS in the image.** Git in the container
+  had no LFS filter, so a checkout there wrote each LFS-tracked file's pointer
+  instead of the file, even when the file was already downloaded in
+  `.git/lfs`: an agent found the 361 design images of a specification to be
+  three lines of text each. `git-lfs=ON` installs Ubuntu's git-lfs with its
+  filter in the image's `/etc/gitconfig`, so checkouts write the files and
+  commits store pointers, in repositories the launcher protects too. GitHub
+  and gitlab.com need no allowlist change; a self-hosted LFS server goes in
+  `custom.txt`. `docs/components/git-lfs.md` covers pointers already in a
+  working tree (`git lfs checkout`), pushing from a protected repository, and
+  a host `~/.gitconfig` that sets the LFS filter. Case
+  `845-git-lfs-protected-repo` runs it, demonstrated failing by mutations 845
+  and 846.
 - **`bitbucket=ON | OFF` and `gitlab=ON | OFF` allowlist Bitbucket Cloud and
   GitLab.com in restricted mode.** GitHub has always been allowed; a project
   hosted on either of the others had its `git clone`, `fetch` and `push`

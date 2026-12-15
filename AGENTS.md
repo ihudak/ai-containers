@@ -24,7 +24,7 @@ A CLI-only Docker workspace for running AI coding agents (GitHub Copilot CLI, Ki
 
 `sandbox.conf` is the single source of truth for which optional components are included. Set a component to `ON` or `OFF` and rebuild. The format is strictly `component=ON` or `component=OFF`, one per line; comments start with `#`.
 
-Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `figma`, `google-fonts`, `bitbucket`, `gitlab`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
+Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `figma`, `google-fonts`, `bitbucket`, `gitlab`, `git-lfs`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
 
 **`c-toolchain=ON`** keeps a C compiler in the finished image — `build-essential`
 (gcc, g++, make, binutils, `libc6-dev`) plus `libyaml-dev zlib1g-dev libssl-dev`,
@@ -238,6 +238,22 @@ digest. `tesseract-languages` entries are tesseract codes (`^[a-z][a-z0-9_-]*$`)
 split without glob expansion, refused without `tesseract=ON`, and each
 `tesseract-ocr-<code>` is checked with `apt-cache show` before the install so a
 wrong code is named. User docs: `docs/components/media-tools.md`.
+
+**`git-lfs=ON | OFF`** bakes Ubuntu's git-lfs (3.4.1) into the image the same
+way (`INSTALL_GIT_LFS=1` only when on), with its filter in `/etc/gitconfig`
+(`git lfs install --system --skip-repo`; Ubuntu's install script writes it too):
+without it, git in the container writes an LFS file's pointer on checkout, which
+is how an agent found 361 design PNGs to be three lines of text each. It must be
+the image's system config, because the group's `~/.gitconfig` is copied from
+the host at every start. git-lfs writes neither `.git/config` nor `.git/hooks`,
+which the launcher binds read-only (measured); only `git lfs install` in a
+repository fails there, and it is not needed. A protected repository with no
+`pre-push` hook pushes commits without their objects: `git lfs push` first, or
+push from the host. No allowlist entry: GitHub's LFS hosts are in `base.txt`,
+gitlab.com serves LFS from `gitlab.com` (measured). The seed image has no
+git-lfs, so `repo.sh` volumes hold pointers. Case `845-git-lfs-protected-repo`,
+on the `services` variant, runs it in a protected repository; user docs:
+`docs/components/git-lfs.md`.
 
 Version-list components (`node`, `python`, `ruby`) accept comma-separated version values instead of `ON`/`OFF` (e.g., `node=22,20`); `rust` and `go` take a single value, and `build.sh` refuses a list for them. `ON` and `OFF` must be written in capitals for every key: they are compared literally, so `check_config` in sandbox-common.sh, which `build.sh` and `sandbox.sh` both run, refuses a lowercase `on`/`off` rather than read it as a version. Constraints:
 - `angular-cli` accepts only a **single version** (not a comma-separated list).
