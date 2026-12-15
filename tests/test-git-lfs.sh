@@ -62,5 +62,20 @@ bad 'git-lfs=on' 'git-lfs'
 # ── Part F: the shipped default ────────────────────────────────────────────────
 grep -qx 'git-lfs=OFF' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships git-lfs=OFF" || fail "sandbox.conf ships git-lfs=OFF"
 
+# ── Part E: the Dockerfile layer ───────────────────────────────────────────────
+DF="$REPO_DIR/Dockerfile"
+gl="$(awk '/^ARG INSTALL_GIT_LFS=0$/{g=1} g{print} g && /^$/{exit}' "$DF")"
+purge_at="$(grep -n '^# ── Cleanup: remove compile-time -dev packages' "$DF" | cut -d: -f1)"
+g_at="$(grep -n '^ARG INSTALL_GIT_LFS=0$' "$DF" | cut -d: -f1)"
+[[ -n "$gl" && -n "$purge_at" && -n "$g_at" && "$g_at" -gt "$purge_at" ]] \
+  && pass "E the layer exists, after the cleanup purge" || fail "E layer / order (purge=$purge_at git-lfs=$g_at)"
+grep -qF 'if [ "$INSTALL_GIT_LFS" = "1" ]; then' <<<"$gl" && grep -qF 'apt-get install -y --no-install-recommends git-lfs' <<<"$gl" \
+  && grep -qF 'rm -rf /var/lib/apt/lists/*' <<<"$gl" \
+  && pass "E skipped when off; Ubuntu's package; apt's lists are dropped" || fail "E git-lfs install"
+grep -qF 'git lfs install --system --skip-repo' <<<"$gl" \
+  && pass "E the filter goes in /etc/gitconfig (--system), with no repository touched (--skip-repo)" || fail "E git lfs install --system --skip-repo"
+grep -qF 'git lfs version >/dev/null' <<<"$gl" && grep -qF 'git config --system --get filter.lfs.process >/dev/null' <<<"$gl" \
+  && pass "E the build fails unless git-lfs runs and the filter is set" || fail "E final checks"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

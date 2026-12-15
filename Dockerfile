@@ -615,6 +615,21 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
       tesseract --list-langs >/dev/null; \
     fi
 
+# ── Optional: Git LFS ───────────────────────────────────────────────────────────
+# git-lfs=ON: Ubuntu's git-lfs, with its filter in /etc/gitconfig, so git in the
+# container writes an LFS-tracked file on checkout, not its pointer, and stores a
+# pointer on commit. A build-time layer because nothing in a running container
+# is root. Ubuntu's package writes the filter itself; `git lfs install --system`
+# keeps that true if it ever stops, and --skip-repo touches no repository.
+ARG INSTALL_GIT_LFS=0
+RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends git-lfs && \
+      rm -rf /var/lib/apt/lists/* && \
+      git lfs install --system --skip-repo && \
+      git lfs version >/dev/null && \
+      git config --system --get filter.lfs.process >/dev/null; \
+    fi
+
 # ── Optional: wkhtmltopdf runtime libs + standalone binary ───────────────────────
 # Installs the Qt/X11/font libraries the wkhtmltopdf binary links against (so a
 # gem-vendored binary can run) AND the official standalone binary (so non-Ruby
