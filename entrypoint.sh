@@ -416,16 +416,16 @@ apply_restricted_firewall() {
     ip6tables -A OUTPUT -m set --match-set "$ipv6_set_name" dst -j ACCEPT
     ip6tables -A OUTPUT -m set --match-set "${ipv6_set_name}_recent" dst -j ACCEPT
     ip6tables -A OUTPUT -j NFLOG --nflog-prefix "BLOCKED" --nflog-group 100
-  else
+  # ALLOW_IPV6_BYPASS=1 hides the whole warning, as it says and AGENTS.md says:
+  # it hid only the hint under the box (bugs review RT-23).
+  elif [[ "${ALLOW_IPV6_BYPASS:-0}" != "1" ]]; then
     printf '╔══════════════════════════════════════════════════════════════════╗\n' >&2
     printf '║  WARNING: ip6tables not available — IPv6 egress is UNRESTRICTED  ║\n' >&2
     printf '║  The firewall only covers IPv4. Any IPv6-capable destination     ║\n' >&2
     printf '║  can be reached without restriction.                             ║\n' >&2
     printf '║  To suppress: set ALLOW_IPV6_BYPASS=1                            ║\n' >&2
     printf '╚══════════════════════════════════════════════════════════════════╝\n' >&2
-    if [[ "${ALLOW_IPV6_BYPASS:-0}" != "1" ]]; then
-      printf 'Hint: set ALLOW_IPV6_BYPASS=1 to acknowledge this and hide the warning.\n' >&2
-    fi
+    printf 'Hint: set ALLOW_IPV6_BYPASS=1 to acknowledge this and hide the warning.\n' >&2
   fi
 
   # Background ipset refresh: runs as root, retains NET_ADMIN after exec capsh below.

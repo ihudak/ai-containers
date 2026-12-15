@@ -235,6 +235,27 @@ for kind in link fifo dir; do
   [[ "$RC" -eq 0 && "$OUT" == *'is not a regular file'* && ! -e "$d/sdk/cmdline-tools" ]] \
     && pass "a lock path that is a $kind is refused with a NOTE; nothing installed; rc 0" || fail "lock $kind (rc=$RC; out: $OUT)"
 done
+# RT-19: the lock path is tested and then opened, and another container of the
+# group can swap a FIFO in between: the write-only open then blocked for ever,
+# and every later start of the group with it. No test can time that swap (ten
+# starts against a swapping loop passed the old code), so a copy of the script
+# with the path test taken out meets the FIFO at the open, as the swap leaves
+# it: the start must still end, saying why it went on without the lock.
+rt19="$(mktemp -d "$TMP/rt19.XXXXXX")"
+pre='if [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]]; then'
+src="$(cat "$TESTED")"
+if [[ "$src" != *"$pre"* ]]; then
+  fail "SCAFFOLD: $TESTED has no lock path test to take out"
+else
+  printf '%s\n' "${src/"$pre"/if false; then}" > "$rt19/script.sh"
+  mkdir -p "$rt19/sdk"; mkfifo "$rt19/sdk/.reconcile.lock"
+  env PATH="$SANDBOX_PATH" HOME="$rt19" ANDROID_HOME="$rt19/sdk" timeout 10 bash "$rt19/script.sh" >"$rt19/out.log" 2>&1
+  rc19=$?
+  [[ "$rc19" -eq 0 ]] && grep -q 'is not a regular file; starting without installing the Android SDK' "$rt19/out.log" \
+    && pass "RT-19 a FIFO swapped in after the path test does not hold the start" \
+    || fail "RT-19 a FIFO met at the open: rc=$rc19 (124: it hung), out: $(tr '\n' ' ' < "$rt19/out.log" | cut -c1-300)"
+fi
+:
 
 # Real util-linux flock: a held lock with a short wait, and fd 9 never inherited.
 probe="$(mktemp "$TMP/probe.XXXXXX")"
@@ -265,7 +286,20 @@ OUT="$(env PATH="$SANDBOX_PATH" HOME="$TMP" timeout 20 bash "$TESTED" 2>&1)"; RC
 grep -qx "readonly CMDLINE_TOOLS_URL=$PIN_URL" "$SCRIPT" && grep -qx "readonly CMDLINE_TOOLS_SHA256=$PIN_SHA" "$SCRIPT" \
   && grep -qx 'readonly CMDLINE_TOOLS_REVISION=24.0' "$SCRIPT" \
   && pass "the pin is revision 24.0, Google's zip and its SHA-256 (verified 2026-12-11)" || fail "the pin"
-grep -qF 'curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors' "$SCRIPT" && pass "the download retries, failing on HTTP errors" || fail "curl flags"
+grep -qF 'curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 60 --retry 5 --retry-delay 2 --retry-all-errors' "$SCRIPT" \
+  && grep -qF -- '--retry-max-time 120 -o "$tmp/tools.zip"' "$SCRIPT" \
+  && pass "the download retries, failing on HTTP errors, and is bounded" || fail "curl flags"
+# Every download of the three reconciles is bounded: unbounded, one a dropping
+# firewall never answered held a start for its SYN timeouts, 13.5 minutes for the
+# SDK's six attempts (bugs review BLD-12). A curl with neither a total time nor a
+# connect timeout and a speed floor fails here.
+unb=""
+for f in android-sdk-reconcile.sh rvm-reconcile.sh agent-tools-reconcile.sh; do
+  while IFS= read -r l; do
+    [[ "$l" == *--max-time* || ( "$l" == *--connect-timeout* && "$l" == *--speed-time* ) ]] || unb+="$f: $l; "
+  done < <(grep -E '(^|[^[:alnum:]_-])curl -' "$REPO_DIR/$f" | grep -vE '^[[:space:]]*#')
+done
+[[ -z "$unb" ]] && pass "every download of the reconciles has a total time, or a connect timeout and a speed floor" || fail "unbounded downloads: $unb"
 grep -qE '^[[:space:]]*flock -w "\$lock_wait" -E 75 9' "$SCRIPT" && grep -qE '^\} 9>&-' "$SCRIPT" \
   && pass "the rvm reconcile's lock: a bounded wait, fd 9 closed for the body" || fail "lock shape"
 # ── Paths the mutation tier found untested (CI on #453) ──────────────────────

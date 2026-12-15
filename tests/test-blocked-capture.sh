@@ -244,6 +244,10 @@ launch() {   # $1 = scenario dir, $2 = domains file, $3 = proxy file, [NAME=valu
     export PATH="$FAKE_BIN:$PATH" BLOCKED_INTERNAL_DIR="$scn/int" \
       ALLOWLIST_DOMAINS_FILE="$2" ALLOWLIST_PROXY_DOMAINS_FILE="$3" FAKE_SCN="$scn"
     for kv in "${@:4}"; do export "${kv?}"; done
+    # fsize, when there: a limit on the size of the files the daemon writes, in
+    # KiB, with SIGXFSZ ignored, so a write past it fails as one at the largest
+    # size a filesystem holds does.
+    if [[ -f "$scn/fsize" ]]; then trap '' XFSZ; ulimit -f "$(cat "$scn/fsize")"; fi
     bash "$REPO_DIR/capture-blocked-traffic.sh" "$scn/cap" "$resolv"
   ) >"$scn/stdout" 2>&1 &
   LAUNCH_PGID=$!
@@ -897,6 +901,29 @@ notwild.example.test" "$(data_lines "$scn/cap/blocked-domains.txt")"
 grep -qxF '# old header' <<<"$(head -n 1 "$scn/cap/blocked-domains.txt")" \
   && pass "  … its own header kept, no second one written" \
   || fail "  … its own header kept — got: $(head -n 3 "$scn/cap/blocked-domains.txt")"
+# … and one that ends its last line gets no empty line before the new names
+# (_cbt_to_end ends a last line only where it has no newline).
+[[ "$(grep -c '^$' "$scn/cap/blocked-domains.txt")" == 1 ]] \
+  && pass "  … and no empty line is added after a last line that has its newline" \
+  || fail "  … empty lines in the kept list: $(grep -c '^$' "$scn/cap/blocked-domains.txt") (want the 1 it had)"
+
+# A kept log is never read, only moved to its end: the new rows go after its
+# last line, on a line of their own when that line has no newline, and with no
+# empty line before them when it has one.
+for nl in yes no; do
+  scn="$TMP/stale-log-$nl"
+  write_feeds "$scn"
+  mkdir -p "$scn/cap"
+  if [[ "$nl" == yes ]]; then printf 'OLD-ROW kept\n' > "$scn/cap/blocked.log"; else printf 'OLD-ROW kept' > "$scn/cap/blocked.log"; fi
+  launch "$scn" "$heal_domains" "$heal_proxy"
+  await_map "$scn" "${map_lines[@]}"
+  await_end "$scn"
+  l2="$(sed -n 2p "$scn/cap/blocked.log")"
+  [[ "$(head -n 1 "$scn/cap/blocked.log")" == 'OLD-ROW kept' && -n "$l2" && "$l2" != OLD-ROW* ]] \
+    && grep -qE 'TCP:443 +192\.0\.2\.12 +blocked\.example\.test' "$scn/cap/blocked.log" \
+    && pass "a kept log ($nl final newline) gets this session's rows after its last line, on lines of their own" \
+    || fail "a kept log ($nl final newline): $(head -n 3 "$scn/cap/blocked.log" | cat -A | tr '\n' '|' | cut -c1-200)"
+done
 
 # A kept list whose last line has no newline (edited by hand): the next name
 # goes on a line of its own, and that last line still deduplicates.
@@ -975,6 +1002,100 @@ if grep -qE 'grep[^|]*\|[[:space:]]*grep' \
 else
   pass "allowlist parsing uses no fail-prone grep|grep pipeline"
 fi
+
+
+# ── RT-22: a list or log kept from earlier sessions that the agent made huge ──
+# `truncate -s` costs no disk; the start read it all before either loop ran.
+# Started afresh instead, a blocked.log a noisy endpoint had grown lost the
+# user's history (the review of that fix). A list's first 1 MiB is read, each
+# descriptor is moved to its file's end, nothing is removed, and the start
+# returns at once; the new lines go after what was there. A name past the first
+# MiB is not read, so it is listed again: read whole, it was not. (dd, not
+# truncate, which macOS lacks, extends the files.)
+scn="$TMP/huge"
+write_feeds "$scn"
+mkdir -p "$scn/cap"
+{ printf '# old header\nkept.example.test\n'
+  awk 'BEGIN { l = "#"; for (j = 0; j < 998; j++) l = l "x"; for (i = 0; i < 1100; i++) print l }'
+  printf 'blocked.example.test\n'; } > "$scn/cap/blocked-domains.txt"
+printf 'OLD-ROW keep me\n' > "$scn/cap/blocked.log"
+printf '# old header\n198.51.100.7\n' > "$scn/cap/blocked-ips.txt"
+dd if=/dev/null of="$scn/cap/blocked-domains.txt" bs=1 count=0 seek=2147483648 2>/dev/null \
+  && dd if=/dev/null of="$scn/cap/blocked.log" bs=1 count=0 seek=2147483648 2>/dev/null \
+  && [[ "$(wc -c < "$scn/cap/blocked.log" | tr -d ' ')" == 2147483648 ]] \
+  || { printf 'SCAFFOLD-FAILED: RT-22 sparse files\n'; exit 1; }
+t22=$SECONDS
+launch "$scn" "$heal_domains" "$heal_proxy"
+t22=$((SECONDS - t22))
+await_map "$scn" "${map_lines[@]}"
+await_end "$scn" >/dev/null
+s22d="$(wc -c < "$scn/cap/blocked-domains.txt")"; s22l="$(wc -c < "$scn/cap/blocked.log")"
+end22d="$(tail -c 65536 "$scn/cap/blocked-domains.txt" | tr -d '\000')"
+end22l="$(tail -c 65536 "$scn/cap/blocked.log" | tr -d '\000')"
+# 25 s: the old start had not returned after 30; under a loaded host (the
+# falsify tier's twelve workers) the fixed one took 11 s.
+if (( t22 < 25 && s22d > 2147483648 && s22l > 2147483648 )); then
+  pass "a kept list and log the agent made huge are kept, and the start returns at once (RT-22)"
+else
+  fail "a huge kept list and log (${t22}s to return; sizes $s22d and $s22l)"
+fi
+[[ "$(head -n 1 "$scn/cap/blocked.log")" == 'OLD-ROW keep me' ]] \
+  && grep -qxF 'blocked.example.test' <<<"$end22d" && grep -qxF 'notwild.example.test' <<<"$end22d" \
+  && grep -qE 'TCP:443 +192\.0\.2\.12 +blocked\.example\.test' <<<"$end22l" \
+  && pass "  … the history is kept, and this session's lines go after it, a name past the first MiB listed again" \
+  || fail "  … where this session's lines went (log head: $(head -c 40 "$scn/cap/blocked.log" | tr -d '\000'); list end: $(tr '\n' '|' <<<"$end22d" | tail -c 200))"
+grep -qF 'blocked-domains.txt, kept from earlier sessions, is larger than this start reads (1 MiB): a name past its first 1 MiB may be listed again' "$scn/stdout" \
+  && ! grep -qF 'blocked-ips.txt, kept from earlier sessions' "$scn/stdout" && ! grep -qF 'blocked.log, kept' "$scn/stdout" \
+  && pass "  … the huge list is said, the small one and the log are not" \
+  || fail "  … the WARNINGs ($(grep WARNING "$scn/stdout" | tr '\n' '|'))"
+expect_eq "  … and the small kept list still deduplicates" \
+  "198.51.100.7
+198.51.100.9
+198.51.100.10" "$(data_lines "$scn/cap/blocked-ips.txt")"
+
+# A kept list over 1 MiB whose last byte is a NUL: its first MiB ends on a
+# newline, so what read_listed read says nothing of the end, and the last byte,
+# read through od, is a byte that is no newline: this session's names start on
+# lines of their own, not glued onto it (the review of the second fix).
+scn="$TMP/nul-end"
+write_feeds "$scn"
+mkdir -p "$scn/cap"
+{ awk 'BEGIN { l = "#"; for (j = 0; j < 1022; j++) l = l "x"; for (i = 0; i < 1024; i++) print l }'; printf 'abc\000'; } > "$scn/cap/blocked-domains.txt"
+[[ "$(head -c 1048576 "$scn/cap/blocked-domains.txt" | tail -c 1 | od -An -tx1 | tr -d ' \n')" == 0a ]] \
+  || { printf 'SCAFFOLD-FAILED: the first MiB does not end on a newline\n'; exit 1; }
+launch "$scn" "$heal_domains" "$heal_proxy"
+await_map "$scn" "${map_lines[@]}"
+await_end "$scn" >/dev/null
+endnul="$(tail -c 4096 "$scn/cap/blocked-domains.txt" | tr -d '\000')"
+grep -qx 'blocked.example.test' <<<"$endnul" && ! grep -q 'abcblocked' <<<"$endnul" \
+  && pass "a kept list whose last byte is a NUL gets this session's names on lines of their own" \
+  || fail "a kept list ending in a NUL: $(tail -c 120 "$scn/cap/blocked-domains.txt" | cat -v | tr '\n' '|')"
+
+# The review of the second fix: a kept list or log at the largest a file can be
+# (the agent extends it, at no cost in disk) made a write fail, and set -e ended
+# the start (a list's last newline) or the watcher (its first row). A write that
+# fails turns that output off with a WARNING; the rest goes on.
+for which in list log; do
+  scn="$TMP/efbig-$which"
+  write_feeds "$scn"
+  mkdir -p "$scn/cap"
+  if [[ "$which" == list ]]; then
+    f="$scn/cap/blocked-ips.txt"
+    { awk 'BEGIN { for (i = 0; i < 6553; i++) printf "# filler.\n" }'; printf 'abcdex'; } > "$f"
+  else
+    f="$scn/cap/blocked.log"
+    { awk 'BEGIN { for (i = 0; i < 6553; i++) printf "OLD-ROW..\n" }'; printf 'OLD-R\n'; } > "$f"
+  fi
+  [[ "$(wc -c < "$f" | tr -d ' ')" == 65536 ]] || { printf 'SCAFFOLD-FAILED: the %s is not 64 KiB\n' "$which"; exit 1; }
+  printf '64\n' > "$scn/fsize"
+  launch "$scn" "$heal_domains" "$heal_proxy"
+  await_map "$scn" "${map_lines[@]}"
+  await_end "$scn" >/dev/null
+  [[ "$LAUNCH_RC" == 0 && "$(grep -cF "WARNING: a write to $f failed" "$scn/stdout")" == 1 ]] \
+    && [[ "$(data_lines "$scn/cap/blocked-domains.txt")" == *notwild.example.test* ]] \
+    && pass "a kept $which at the largest a file can be turns that output off, said once, and logging goes on" \
+    || fail "a kept $which at the largest a file can be (rc=$LAUNCH_RC; $(grep -E 'WARNING|rror' "$scn/stdout" | head -2 | tr '\n' ' '); domains: $(data_lines "$scn/cap/blocked-domains.txt" | tr '\n' ' '))"
+done
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

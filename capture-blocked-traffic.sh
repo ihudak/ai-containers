@@ -199,21 +199,84 @@ fi
 
 # Every write goes to one of these descriptors, opened by open_output(), and
 # /dev/null for an output that could not be opened. The two lists' lines from
-# earlier sessions are read through their descriptors (which leaves each at its
-# end, where the next line is written) into listed[], which deduplicates them.
+# earlier sessions are read through their descriptors into listed[], which
+# deduplicates them, and each descriptor is then moved to its file's end, where
+# the next line is written (_cbt_to_end).
 fd_log="" fd_domains="" fd_ips="" fd_dns_err="" fd_nflog_err=""
 declare -A listed=()
 
-read_listed() {   # $1 = descriptor; its lines from the current offset to the end
-  local line="" partial=""
-  while IFS= read -r line <&"$1" || { [[ -n "$line" ]] && partial=1; }; do
-    [[ -z "$line" || "$line" == '#'* ]] || listed["$line"]=1
-  done
-  # A last line with no newline (an edit by hand) would have the next name
-  # written onto its end: end it first.
-  [[ -z "$partial" ]] || printf '\n' >&"$1"
+# The lists and the log are kept from earlier sessions in the agent's directory,
+# and `truncate -s 16T` costs it no disk: read whole, the start read zeros for
+# days before either loop ran, nothing logged or self-healed meanwhile (bugs
+# review RT-22). So no start reads past 1 MiB of a list, and none reads the log;
+# none removes either, since a log a noisy endpoint has grown is the user's
+# history (the review of that fix). The first MiB goes through awk, which drops
+# comments, empty lines and repeats and passes at most 20,000 names, so bash
+# reads each name once and few of them: bash reads a pipe a byte a call, and
+# 1 MiB of newlines read so took 10 s, of unique names 2 s (the reviews of the
+# second and third fix). A name past those is not known, and may be listed again.
+#
+# read_listed <descriptor>: the names in its file's first 1 MiB, into listed[];
+# _cbt_partial is 1 when what it read ended in a line with no newline. A newline
+# and a sentinel line are appended to what is read; awk's last line says
+# whether the line before the sentinel was empty, that is whether the stream
+# ended in a newline. Only the last line is taken for that answer.
+_cbt_partial=""
+read_listed() {
+  local -a _rl=()
+  local _rl_n _rl_i
+  mapfile -t _rl < <({ head -c 1048576 <&"$1" | tr -d '\000'; printf '\n\001\n'; } \
+    | awk '{ if (NR > 1) { if (q != "" && q !~ /^#/ && !s[q]++ && n++ < 20000) print q; r = q } q = $0 }
+           END { print "\001" (r == "" ? 0 : 1) }')
+  # awk's answer is its last line, which it prints whatever it read: nothing at
+  # all means awk did not run, and nothing is listed.
+  _cbt_partial=""
+  _rl_n=${#_rl[@]}
+  if (( _rl_n )); then
+    _cbt_partial="${_rl[_rl_n - 1]#$'\001'}"; [[ "$_cbt_partial" == 1 ]] || _cbt_partial=""
+    for (( _rl_i = 0; _rl_i < _rl_n - 1; _rl_i++ )); do listed["${_rl[_rl_i]}"]=1; done
+  fi
 }
-
+# _cbt_out <descriptor variable> <printf format> [<argument>...]: written to that
+# output. One that fails (a file the agent grew to the largest the filesystem
+# holds, a full disk) turns that output to /dev/null with one WARNING and never
+# ends the daemon: under set -e a failed printf ended the start, or the watcher
+# at its first blocked packet, silently (the review of the second RT-22 fix).
+_cbt_out() {
+  local _ov="$1" _on _ow
+  shift
+  # shellcheck disable=SC2059  # the format is the caller's literal
+  printf "$@" 1>&"${!_ov}" 2>/dev/null && return 0
+  case "$_ov" in fd_log) _ow="$blocked_log" ;; fd_domains) _ow="$blocked_domains" ;; fd_ips) _ow="$blocked_ips" ;; *) _ow="an output" ;; esac
+  printf 'WARNING: a write to %s failed (is it at its largest, or the disk full?); it is not written again this session\n' "$_ow" >&2
+  exec {_on}<>/dev/null; printf -v "$_ov" '%s' "$_on"
+  return 0
+}
+# _cbt_to_end <descriptor variable> [<partial>]: moved to its file's end without
+# reading the file: tail seeks a regular file's end and reads its last byte,
+# through the same open file, which leaves the descriptor there (GNU's and BSD's
+# tail; the image's is GNU's). A last line with no newline (an edit by hand)
+# would have the next line written onto its end: it is ended first. The byte is
+# read through od, so a NUL is a byte too. GNU tail reads on from where the
+# descriptor is, so after read_listed has read a list whole it gives no byte,
+# and <partial>, read_listed's _cbt_partial, says instead. /dev/null, for an
+# output not opened, gives none.
+_cbt_to_end() {
+  local last
+  last="$(tail -c 1 <&"${!1}" 2>/dev/null | od -An -tx1 | tr -d ' \n')" || last=""
+  if [[ -z "$last" ]]; then
+    [[ -z "${2:-}" ]] || _cbt_out "$1" '\n'
+  elif [[ "$last" != 0a ]]; then
+    _cbt_out "$1" '\n'
+  fi
+}
+# _cbt_warn_big <descriptor> <path>: a list larger than the start reads is said.
+_cbt_warn_big() {
+  local n
+  if (( _cbt_stat_gnu )); then n="$(stat -c %s - <&"$1" 2>/dev/null)"; else n="$(stat -f %z <&"$1" 2>/dev/null)"; fi
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n > 1048576 )) || return 0
+  printf 'WARNING: %s, kept from earlier sessions, is larger than this start reads (1 MiB): a name past its first 1 MiB may be listed again\n' "$2" >&2
+}
 init_output_files() {
   open_output fd_domains "$blocked_domains" || fd_domains=""
   open_output fd_ips "$blocked_ips" || fd_ips=""
@@ -227,25 +290,19 @@ init_output_files() {
   done
   # Empty: new, so its header first. Otherwise read to its end.
   if [[ -n "$(_cbt_empty "$fd_domains")" ]]; then
-    cat >&"$fd_domains" <<'HEADER'
-# Blocked domains — copy-paste these lines into allowlist-domains.txt
-# Generated automatically while the container runs in restricted mode.
-# Each domain below was attempted but rejected by the outbound firewall.
-
-HEADER
-  else read_listed "$fd_domains"; fi
+    _cbt_out fd_domains '%s\n%s\n%s\n\n' '# Blocked domains — copy-paste these lines into allowlist-domains.txt' \
+      '# Generated automatically while the container runs in restricted mode.' \
+      '# Each domain below was attempted but rejected by the outbound firewall.'
+  else read_listed "$fd_domains"; _cbt_to_end fd_domains "$_cbt_partial"; _cbt_warn_big "$fd_domains" "$blocked_domains"; fi
   if [[ -n "$(_cbt_empty "$fd_ips")" ]]; then
-    cat >&"$fd_ips" <<'HEADER'
-# Blocked IPs with no known domain — copy-paste into allowlist-cidrs.txt
-# If you can identify the owning service, prefer adding the domain to allowlist-domains.txt instead.
-# Generated automatically while the container runs in restricted mode.
-
-HEADER
-  else read_listed "$fd_ips"; fi
+    _cbt_out fd_ips '%s\n%s\n%s\n\n' '# Blocked IPs with no known domain — copy-paste into allowlist-cidrs.txt' \
+      '# If you can identify the owning service, prefer adding the domain to allowlist-domains.txt instead.' \
+      '# Generated automatically while the container runs in restricted mode.'
+  else read_listed "$fd_ips"; _cbt_to_end fd_ips "$_cbt_partial"; _cbt_warn_big "$fd_ips" "$blocked_ips"; fi
   if [[ -n "$(_cbt_empty "$fd_log")" ]]; then
-    printf '%-25s  %-10s  %-42s  %s\n' "TIMESTAMP" "PROTO:PORT" "IP" "DOMAIN" >&"$fd_log"
-    printf '%s\n' "$(printf '─%.0s' {1..100})" >&"$fd_log"
-  else cat <&"$fd_log" >/dev/null; fi
+    _cbt_out fd_log '%-25s  %-10s  %-42s  %s\n' "TIMESTAMP" "PROTO:PORT" "IP" "DOMAIN"
+    _cbt_out fd_log '%s\n' "$(printf '─%.0s' {1..100})"
+  else _cbt_to_end fd_log; fi
 }
 
 # _cbt_empty <fd>: prints something when the regular file open on <fd> is empty.
@@ -407,24 +464,24 @@ log_blocked() {
         2) note="auto-allowed until the next refresh: adding it to the recent set failed" ;;
         *) note="not auto-allowed: adding it to the ipset failed" ;;
       esac
-      printf '%-25s  %-10s  %-42s  %s (%s)\n' \
-        "$timestamp" "$proto:$dst_port" "$dst_ip" "$heal_name" "$note" >&"$fd_log"
+      _cbt_out fd_log '%-25s  %-10s  %-42s  %s (%s)\n' \
+        "$timestamp" "$proto:$dst_port" "$dst_ip" "$heal_name" "$note"
       return
     fi
     if (( listed_name )); then
-      printf '%-25s  %-10s  %-42s  %s (not auto-allowed: %s)\n' \
-        "$timestamp" "$proto:$dst_port" "$dst_ip" "$domain" "$not_healed_why" >&"$fd_log"
+      _cbt_out fd_log '%-25s  %-10s  %-42s  %s (not auto-allowed: %s)\n' \
+        "$timestamp" "$proto:$dst_port" "$dst_ip" "$domain" "$not_healed_why"
       return
     fi
   fi
 
-  printf '%-25s  %-10s  %-42s  %s\n' \
-    "$timestamp" "$proto:$dst_port" "$dst_ip" "${domain:-(no domain)}" >&"$fd_log"
+  _cbt_out fd_log '%-25s  %-10s  %-42s  %s\n' \
+    "$timestamp" "$proto:$dst_port" "$dst_ip" "${domain:-(no domain)}"
   local item="${domain:-$dst_ip}"
   if [[ -z "${listed["$item"]:-}" ]]; then
     listed["$item"]=1
-    if [[ -n "$domain" ]]; then printf '%s\n' "$domain" >&"$fd_domains"
-    else printf '%s\n' "$dst_ip" >&"$fd_ips"; fi
+    if [[ -n "$domain" ]]; then _cbt_out fd_domains '%s\n' "$domain"
+    else _cbt_out fd_ips '%s\n' "$dst_ip"; fi
   fi
 }
 

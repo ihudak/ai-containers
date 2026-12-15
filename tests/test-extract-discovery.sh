@@ -117,6 +117,15 @@ case "$*" in
     cat "$STUB_DIR/allow-proxy.txt"; exit 0 ;;
   *allowlist-domains.txt*)
     [[ "${STUB_CAT_FAIL:-0}" == "1" ]] && exit 1
+    # STUB_SWAP: a second container on the same launch directory swaps the DNS
+    # list after the script checked it (RT-21): `link` for one to the tree's
+    # payload, `fifo` for a FIFO a writer releases after 20 s, so a script that
+    # opens it blocks that long rather than for ever.
+    sw="$STUB_DIR/launch/.agent-discovery/agent-dns.txt"
+    case "${STUB_SWAP:-}" in
+      link) rm -f "$sw"; ln -s "$STUB_DIR/payload.txt" "$sw" ;;
+      fifo) rm -f "$sw"; mkfifo "$sw"; ( sleep 20; exec 3>"$sw" ) >/dev/null 2>&1 & echo "$!" > "$STUB_DIR/writer.pid" ;;
+    esac
     cat "$STUB_DIR/allow-domains.txt"; exit 0 ;;
 esac
 
@@ -138,6 +147,14 @@ done
 case "${STUB_LISTS:-}" in
   none) ;;
   link) ln -s "$STUB_DIR/payload.txt" "$src/agent-dns.txt"; cp "$STUB_DIR/sni-lines.txt" "$src/agent-sni.txt" ;;
+  # fifo: a FIFO a writer releases after 40 s; big: a 1 GB sparse list.
+  fifo) mkfifo "$src/agent-dns.txt"; ( sleep 40; exec 3>"$src/agent-dns.txt" ) >/dev/null 2>&1 & echo "$!" > "$STUB_DIR/writer.pid"
+        cp "$STUB_DIR/sni-lines.txt" "$src/agent-sni.txt" ;;
+  # big: a 1 GB sparse list, made beforehand (by dd, which macOS has) and
+  # moved in, so a file-size limit on the run does not stop its making.
+  big) mv "$STUB_DIR/big.dns" "$src/agent-dns.txt"; cp "$STUB_DIR/sni-lines.txt" "$src/agent-sni.txt" ;;
+  # dangle: a link to nothing, whose open fails.
+  dangle) ln -s "$STUB_DIR/nowhere" "$src/agent-dns.txt"; cp "$STUB_DIR/sni-lines.txt" "$src/agent-sni.txt" ;;
   *) cp "$STUB_DIR/dns-lines.txt" "$src/agent-dns.txt"; cp "$STUB_DIR/sni-lines.txt" "$src/agent-sni.txt" ;;
 esac
 printf 'DNS queries saved to %s/agent-dns.txt\n' "$src"
@@ -171,10 +188,10 @@ APPARMOR_DAEMON='["name=apparmor","name=seccomp,profile=builtin","name=cgroupns"
 SELINUX_DAEMON='["name=seccomp,profile=builtin","name=selinux","name=cgroupns"]'
 OUT=""; RC=0
 RUN_IMAGE=""; RUN_IMAGE_MISSING=0; RUN_EXTRACT_FAIL=0; RUN_CAT_FAIL=0; RUN_STDIN=/dev/null
-RUN_SECURITY_OPTIONS="$APPARMOR_DAEMON"; RUN_SELINUX_LABEL=""; RUN_LISTS=""
+RUN_SECURITY_OPTIONS="$APPARMOR_DAEMON"; RUN_SELINUX_LABEL=""; RUN_LISTS=""; RUN_SWAP=""; RUN_FSIZE=""
 reset_run_env() {
   RUN_IMAGE=""; RUN_IMAGE_MISSING=0; RUN_EXTRACT_FAIL=0; RUN_CAT_FAIL=0; RUN_STDIN=/dev/null
-  RUN_SECURITY_OPTIONS="$APPARMOR_DAEMON"; RUN_SELINUX_LABEL=""; RUN_LISTS=""
+  RUN_SECURITY_OPTIONS="$APPARMOR_DAEMON"; RUN_SELINUX_LABEL=""; RUN_LISTS=""; RUN_SWAP=""; RUN_FSIZE=""
 }
 run_in() {
   local tree="$1" cwd="$2"; shift 2
@@ -188,9 +205,12 @@ run_in() {
     export STUB_EXTRACT_FAIL="$RUN_EXTRACT_FAIL"
     export STUB_CAT_FAIL="$RUN_CAT_FAIL"
     export STUB_LISTS="$RUN_LISTS"
+    export STUB_SWAP="$RUN_SWAP"
     export STUB_SECURITY_OPTIONS="$RUN_SECURITY_OPTIONS"
     export SELINUX_LABEL="$RUN_SELINUX_LABEL"
     export PATH="$tree/bin:$PATH"
+    # RUN_FSIZE: a limit, in KiB, on the size of the files the run writes.
+    if [[ -n "$RUN_FSIZE" ]]; then ulimit -f "$RUN_FSIZE"; fi
     bash "$tree/engine/extract-discovery.sh" "$@" 2>&1 < "$RUN_STDIN"
   )"
   RC=$?
@@ -777,11 +797,103 @@ T="$(fresh)"; reset_run_env
 printf 'evil\033]0;OWNED\007host.example\n' > "$T/payload.txt"
 RUN_LISTS="link"
 run_in "$T" "$T/launch"
-if [[ "$RC" -eq 0 && "$OUT" == *"agent-dns.txt is not a regular file; not read."* && "$OUT" != *"$ESC"* && "$OUT" != *host.example* ]] \
+if [[ "$RC" -eq 0 && "$OUT" == *"agent-dns.txt is not a regular file of its own; not read."* && "$OUT" != *"$ESC"* && "$OUT" != *host.example* ]] \
    && [[ "$OUT" == *"0 DNS queries, 2 TLS SNI hostnames."* ]]; then
   pass "a list that is a link after the extract is named and not read (RT-16)"
 else
   fail "a link at agent-dns.txt after the extract (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
+fi
+# RT-21: the lists are read once, right after the check, into copies: a link a
+# second container swaps in two docker runs later is not followed (its target
+# was printed under "Not covered"), and a FIFO does not hold the script (it hung
+# it for good; here a writer releases it after 20 s).
+T="$(fresh)"; reset_run_env
+printf 'evil\033]0;OWNED\007host.example\n' > "$T/payload.txt"
+RUN_SWAP="link"
+run_in "$T" "$T/launch"
+if [[ "$RC" -eq 0 && "$OUT" != *host.example* && "$OUT" != *"$ESC"* && "$OUT" == *"TLS SNI hostnames."* ]]; then
+  pass "a list swapped for a link after the check is not read through it (RT-21)"
+else
+  fail "a list swapped for a link after the check (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
+fi
+T="$(fresh)"; reset_run_env
+RUN_SWAP="fifo"
+t21=$SECONDS
+run_in "$T" "$T/launch"
+t21=$((SECONDS - t21))
+# The stub's writer, if the script never opened the FIFO, is not left behind.
+[[ -s "$T/writer.pid" ]] && { pkill -P "$(cat "$T/writer.pid")" sleep 2>/dev/null; kill "$(cat "$T/writer.pid")" 2>/dev/null; }
+if [[ "$RC" -eq 0 && "$t21" -lt 15 && "$OUT" == *"TLS SNI hostnames."* ]]; then
+  pass "a list swapped for a FIFO after the check does not hold the script (RT-21)"
+else
+  fail "a list swapped for a FIFO after the check (rc=$RC; ${t21}s; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-200))"
+fi
+
+# The path test above can pass and the name be swapped before the open, which no
+# test can time: so a tree whose engine has the path test taken out meets the
+# link or FIFO at the open, as such a swap leaves it. The descriptor's identity
+# check refuses the link, and the 10 s bound ends the FIFO's open (the review of
+# the RT-21 fix: deleting either passed every test).
+ed_nocheck() {  # $1 = tree: its engine without the path test before the copy
+  local e="$1/engine/extract-discovery.sh" src pre='if [[ ! -L "$f" && -f "$f" ]]; then'
+  src="$(cat "$e")"
+  [[ "$src" == *"$pre"* ]] || { fail "SCAFFOLD: extract-discovery.sh has no path test to take out"; return 1; }
+  printf '%s\n' "${src/"$pre"/if true; then}" > "$e"
+}
+T="$(fresh)"; reset_run_env
+printf 'evil\033]0;OWNED\007host.example\n' > "$T/payload.txt"
+if ed_nocheck "$T"; then
+  RUN_LISTS="link"
+  run_in "$T" "$T/launch"
+  if [[ "$RC" -eq 0 && "$OUT" == *"agent-dns.txt is not a regular file of its own; not read."* && "$OUT" != *host.example* ]]; then
+    pass "a link met at the open is refused by the descriptor's identity check (RT-21)"
+  else
+    fail "a link met at the open (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
+  fi
+fi
+if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
+  T="$(fresh)"; reset_run_env
+  if ed_nocheck "$T"; then
+    RUN_LISTS="fifo"
+    t21=$SECONDS
+    run_in "$T" "$T/launch"
+    t21=$((SECONDS - t21))
+    [[ -s "$T/writer.pid" ]] && { pkill -P "$(cat "$T/writer.pid")" sleep 2>/dev/null; kill "$(cat "$T/writer.pid")" 2>/dev/null; }
+    if [[ "$RC" -eq 0 && "$t21" -lt 30 && "$OUT" == *"agent-dns.txt is not a regular file of its own; not read."* ]]; then
+      pass "a FIFO met at the open is given up on within the bound (RT-21; ${t21}s)"
+    else
+      fail "a FIFO met at the open (rc=$RC; ${t21}s; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-200))"
+    fi
+  fi
+else
+  printf 'SKIP: RT-21 the FIFO bound needs timeout(1) or gtimeout(1)\n'
+fi
+# A link to nothing met at the open: the open fails, and the list is named as
+# not read, not counted as an empty list.
+T="$(fresh)"; reset_run_env
+if ed_nocheck "$T"; then
+  RUN_LISTS="dangle"
+  run_in "$T" "$T/launch"
+  if [[ "$RC" -eq 0 && "$OUT" == *"agent-dns.txt is not a regular file of its own; not read."* ]]; then
+    pass "a list whose open fails is named as not read (RT-21)"
+  else
+    fail "a dangling link met at the open (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
+  fi
+fi
+# A list past 16 MiB (a sparse file costs the agent nothing) is not copied, and
+# the copy itself stops there: under a 64 MiB limit on the files the run
+# writes, a copy of the whole 1 GB dies, and the list is named as not a regular
+# file instead (the review of the RT-21 fix: the size check after the copy
+# alone passed every test).
+T="$(fresh)"; reset_run_env
+dd if=/dev/null of="$T/big.dns" bs=1 count=0 seek=1073741824 2>/dev/null || { printf 'SCAFFOLD-FAILED: big list\n'; exit 1; }
+RUN_LISTS="big"; RUN_FSIZE=65536
+run_in "$T" "$T/launch"
+if [[ "$RC" -eq 0 && "$OUT" == *"agent-dns.txt is larger than this script reads (16 MiB); not read."* \
+      && "$OUT" == *"0 DNS queries, 2 TLS SNI hostnames."* ]]; then
+  pass "a list past 16 MiB is not read (the review of RT-21)"
+else
+  fail "a list past 16 MiB (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
 fi
 
 # A name the agent queried holding an escape sequence is shown, rendered.

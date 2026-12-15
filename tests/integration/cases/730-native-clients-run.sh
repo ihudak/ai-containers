@@ -62,10 +62,12 @@
 # case's own SIX ASSERTIONS never touch the network at container run time —
 # that is the actual, checked reason external is omitted. The Ruby reconcile's
 # own wall-clock is a separate question: a DNS-absent machine does fail
-# rvm-reconcile.sh's bootstrap curl fast, but that curl
-# (rvm-reconcile.sh: `curl -fsSL https://get.rvm.io`) sets no `--connect-timeout`, so a machine with working DNS and a filtered route could
-# stall on that curl considerably longer than "a few seconds" — this is not
-# claimed to be fast, only that it cannot make the six assertions below fail.
+# rvm-reconcile.sh's bootstrap curl fast, and that curl
+# (rvm-reconcile.sh: `curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 60 https://get.rvm.io`) gives up on a connect after 10 s
+# and on a stall after 60 s (bugs review BLD-12), so a machine with working DNS
+# and a filtered route waits on it for about that, longer than "a few
+# seconds" — this is not claimed to be fast, only that it cannot make the six
+# assertions below fail.
 # netadmin IS required: launcher_up drives restricted mode, entrypoint.sh's
 # apply_restricted_firewall runs iptables/ipset under `set -euo pipefail`, and a
 # kernel that cannot do that kills the container before PID 1 ever hands over to

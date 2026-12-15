@@ -78,16 +78,22 @@ start_capture() {
   # not block on a FIFO, then used only if the descriptor is the regular file of
   # one link at that name now, not one a second container swapped in between.
   rm -f -- "$log_file" "$pcap_file" "$capture_dir/tcpdump.pid"
-  local lfd a b links type
-  exec {lfd}<>"$log_file"
-  a="$(_cad_id <&"$lfd")" || a=""
-  b="$(_cad_id "$log_file")" || b=""
-  IFS=: read -r _ _ links type <<<"$a"
-  if [[ -z "$a" || "$a" != "$b" || "$links" != 1 || "$type" != [Rr]egular* ]]; then
-    printf 'Refusing to start the capture: %s is not a regular file of its own\n' "$log_file" >&2
-    exit 1
-  fi
-  nohup tcpdump -i any -n -s 0 -U -w "$pcap_file" 'port 53 or port 443' </dev/null >&"$lfd" 2>&1 &
+  # The pcap the same way, and tcpdump writes it to that descriptor (-w -): it
+  # opened the pcap by name itself, tens of milliseconds after the removal, and a
+  # link put there meanwhile had root's tcpdump truncate and write its target
+  # (bugs review RT-20).
+  local lfd pfd a b links type f
+  for f in "$log_file" "$pcap_file"; do
+    if [[ "$f" == "$log_file" ]]; then exec {lfd}<>"$f"; a="$(_cad_id <&"$lfd")" || a=""
+    else exec {pfd}<>"$f"; a="$(_cad_id <&"$pfd")" || a=""; fi
+    b="$(_cad_id "$f")" || b=""
+    IFS=: read -r _ _ links type <<<"$a"
+    if [[ -z "$a" || "$a" != "$b" || "$links" != 1 || "$type" != [Rr]egular* ]]; then
+      printf 'Refusing to start the capture: %s is not a regular file of its own\n' "$f" >&2
+      exit 1
+    fi
+  done
+  nohup tcpdump -i any -n -s 0 -U -w - 'port 53 or port 443' </dev/null 1>&"$pfd" 2>&"$lfd" &
   local tcpdump_pid=$!
   disown "$tcpdump_pid" 2>/dev/null || true
   echo "$tcpdump_pid" > "$pid_file"

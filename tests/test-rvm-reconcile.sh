@@ -191,6 +191,27 @@ for kind in fifo unreadable; do
     || fail "a $kind lock path: rc=$rc, out: $(tr '\n' ' ' < "$home/out.log" | cut -c1-300)"
   chmod 600 "$home/.rvm/.reconcile.lock" 2>/dev/null; rm -rf "$home"; rm -f "$nonet/curl.log"
 done
+# RT-19: the lock path is tested and then opened, and another container of the
+# group can swap a FIFO in between: the write-only open then blocked for ever,
+# and every later start of the group with it. No test can time that swap (ten
+# starts against a swapping loop passed the old code), so a copy of the script
+# with the path test taken out meets the FIFO at the open, as the swap leaves
+# it: the start must still end, saying why it went on without the lock.
+rt19="$PATH_SCRATCH/lock-rt19"; mkdir -p "$rt19"
+pre='if [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]]; then'
+src="$(cat "$REPO_DIR/rvm-reconcile.sh")"
+if [[ "$src" != *"$pre"* ]]; then
+  fail "SCAFFOLD: rvm-reconcile.sh has no lock path test to take out"
+else
+  printf '%s\n' "${src/"$pre"/if false; then}" > "$rt19/script.sh"
+  mkdir -p "$rt19/.rvm"; mkfifo "$rt19/.rvm/.reconcile.lock"
+  HOME="$rt19" RUBY_VERSIONS=3.4.5 PATH="$SANDBOX_PATH" timeout 10 bash "$rt19/script.sh" >"$rt19/out.log" 2>&1
+  rc19=$?
+  [[ "$rc19" -eq 0 ]] && grep -q 'reconcile.lock is not a regular file; starting without installing Ruby' "$rt19/out.log" \
+    && pass "RT-19 a FIFO swapped in after the path test does not hold the start" \
+    || fail "RT-19 a FIFO met at the open: rc=$rc19 (124: it hung), out: $(tr '\n' ' ' < "$rt19/out.log" | cut -c1-300)"
+fi
+rm -rf "$rt19"; rm -f "$nonet/curl.log"
 
 # entrypoint wires the reconcile in all three modes, before agent-skill install.
 grep -q 'run_ruby_reconcile' "$REPO_DIR/entrypoint.sh" \

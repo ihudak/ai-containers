@@ -46,8 +46,17 @@ if [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]]; then
   printf 'NOTE: %s is not a regular file; starting without installing tools. Remove it, and the next start installs them.\n' "$lock" >&2
   exit 0
 fi
-if ! { exec 9>>"$lock"; } 2>/dev/null; then
+# Read-write, which does not block on a FIFO as a write-only open does, and
+# the descriptor checked, not the path: a FIFO another container of the group
+# swapped in between the test above and the open held this start, and every
+# later one, for ever (bugs review RT-19).
+if ! { exec 9<>"$lock"; } 2>/dev/null; then
   printf 'NOTE: cannot open %s; starting without installing tools.\n' "$lock" >&2
+  exit 0
+fi
+if [[ ! -f /dev/fd/9 ]]; then
+  exec 9>&-
+  printf 'NOTE: %s is not a regular file; starting without installing tools. Remove it, and the next start installs it.\n' "$lock" >&2
   exit 0
 fi
 # -E 75: held by another, apart from a filesystem with no lock support, on which
@@ -186,8 +195,15 @@ install_claude_native() {
   # is their tooling apparently misconfigured. Telling it the truth about the
   # shell that matters costs one export.
   export PATH="$HOME/.local/bin:$PATH"
-  curl -fsSL https://claude.ai/install.sh | bash \
-    || log "FAILED: native Claude Code install (skipped)"
+  # The installer is fetched whole, bounded (bugs review BLD-12), and then run,
+  # as Codex's is: piped into bash, a fetch cut off by the bound ran the part of
+  # the script that had arrived (the review of that fix). What it downloads
+  # itself comes from hosts the allowlist names.
+  local s
+  # Its stdin is /dev/null, as the pipe gave it: not the start's terminal under -it.
+  if ! s="$(curl -fsSL --connect-timeout 10 --max-time 120 https://claude.ai/install.sh)" || ! bash -c "$s" </dev/null; then
+    log "FAILED: native Claude Code install (skipped)"
+  fi
 }
 
 # Codex installs STANDALONE, from OpenAI's own installer, for the reason Claude Code
@@ -295,7 +311,7 @@ install_vale() {
   log "installing vale…"
   local arch ver
   arch="$(uname -m | sed 's/x86_64/64-bit/; s/aarch64/arm64/')"
-  ver="$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+  ver="$(curl -fsSLI --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' \
         https://github.com/vale-cli/vale/releases/latest 2>/dev/null | sed 's#.*/tag/v##')"
   # The sed only strips a `v`-prefixed tag. If upstream ever publishes an unprefixed tag
   # (or the redirect is intercepted) $ver would be a whole URL — non-empty, so an
@@ -303,7 +319,7 @@ install_vale() {
   if [[ ! "$ver" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
     log "FAILED: could not resolve latest Vale version (got '${ver:-<empty>}') (skipped)"; return 0
   fi
-  if curl -fsSL -o /tmp/vale.tar.gz \
+  if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 60 -o /tmp/vale.tar.gz \
        "https://github.com/vale-cli/vale/releases/download/v${ver}/vale_${ver}_Linux_${arch}.tar.gz" 2>/dev/null; then
     tar -xzf /tmp/vale.tar.gz -C "$home_root/bin" vale 2>/dev/null || log "FAILED: extract Vale (skipped)"
     rm -f /tmp/vale.tar.gz

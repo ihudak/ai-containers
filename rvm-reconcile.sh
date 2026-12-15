@@ -29,8 +29,17 @@ if [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]]; then
   printf 'NOTE: %s is not a regular file; starting without installing Ruby. Remove it, and the next start installs it.\n' "$lock" >&2
   exit 0
 fi
-if ! { exec 9>>"$lock"; } 2>/dev/null; then
+# Read-write, which does not block on a FIFO as a write-only open does, and
+# the descriptor checked, not the path: a FIFO another container of the group
+# swapped in between the test above and the open held this start, and every
+# later one, for ever (bugs review RT-19).
+if ! { exec 9<>"$lock"; } 2>/dev/null; then
   printf 'NOTE: cannot open %s; starting without installing Ruby.\n' "$lock" >&2
+  exit 0
+fi
+if [[ ! -f /dev/fd/9 ]]; then
+  exec 9>&-
+  printf 'NOTE: %s is not a regular file; starting without installing Ruby. Remove it, and the next start installs it.\n' "$lock" >&2
   exit 0
 fi
 # -E 75: held by another, apart from a filesystem with no lock support, on which
@@ -96,7 +105,8 @@ if [[ ! -s "$rvm_root/scripts/rvm" ]]; then
     log "no Ruby will be available in this container; it will be retried on the next start."
     exit 0
   fi
-  if ! curl -fsSL https://get.rvm.io -o "$installer" || [[ ! -s "$installer" ]]; then
+  # Bounded, as every download of the reconciles (bugs review BLD-12).
+  if ! curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 60 https://get.rvm.io -o "$installer" || [[ ! -s "$installer" ]]; then
     rm -f "$installer"
     log "FAILED: rvm bootstrap — could not download the installer from get.rvm.io."
     log "  get.rvm.io redirects to raw.githubusercontent.com, so restricted mode needs"
