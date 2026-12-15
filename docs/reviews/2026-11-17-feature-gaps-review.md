@@ -1,6 +1,7 @@
 # Feature-gaps review — 2026-11-17
 
 - **Review date:** 2026-11-17
+- **Updated 2026-12-15:** gaps found since, in `104fcc8..949705a`, are GAP-33 to GAP-38 in [2026-12-15-feature-gaps-review.md](2026-12-15-feature-gaps-review.md).
 - **Last reviewed commit:** `104fcc8` (`104fcc8f5db456c1aef4bb11737da4f30c056c8c`, main, 2026-11-16)
 - **Scope:** the window `bec1c57..104fcc8` (since the [2026-10-26 review](2026-10-26-feature-gaps-review.md)): every design, plan and backlog written or changed in it, the docs' promises, and the tests the code changed in it needs. Found by the same seven reviewers as the companion bugs review; GAP-1 to GAP-14 are known and not repeated.
 - **Companion:** [2026-11-17-bugs-review.md](2026-11-17-bugs-review.md), which holds the method, the numbering and each reviewer's coverage.

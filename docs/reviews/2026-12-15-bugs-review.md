@@ -1,0 +1,471 @@
+# Bugs review — 2026-12-15
+
+- **Review date:** 2026-12-15
+- **Last reviewed commit:** `949705a` (`949705abec6643b661eba9bc497295f79472162c`, main, 2026-12-15 — "Merge pull request #480 from ihudak/fix/tst69-git-config")
+- **Window reviewed:** everything changed since the last whole review ([2026-11-17](2026-11-17-bugs-review.md), which stopped at `104fcc8`), so `104fcc8..949705a`: 298 non-merge commits, 297 files, 35,912 lines added and 3,708 removed. In the window: the fixes of the 2026-11-17 findings; the group's persistent `~/.cache`, `~/.local/state` and `/var/tmp`; the vault's `.obsidian` protection; the `php=`, `android-sdk=`, `expo=`, `figma=`, `google-fonts=`, `bitbucket=`, `gitlab=`, `ffmpeg=` and `tesseract=` components; the firewall's hour-long address retention (#464) and IPv6 neighbour discovery (#472); GAP-2's activation of the falsify targets; and TST-69. Pre-window code was in scope where a reviewer hit a real defect next to the window's; such findings say "Introduced: before the window".
+- **Rule:** only defects present at `949705a`. A bug the window introduced and a later commit fixed is not filed. Nothing already in the 2026-10-26 or 2026-11-17 logs is filed again, nor any stated limit or closed decision there or in AGENTS.md's "Not covered" and "A limit, not mended" passages. A finding that an earlier fix left incomplete names that fix.
+- **Method:** eight area reviewers on Opus 5.5, run in parallel, each with the same brief and its own scope. Each worked in a clone of its own at `949705a`, and reproduced hermetically, as the suite does: a fake `docker`, a private `HOME` and `TMPDIR`, no real container, image, volume or network. Stubs of `docker`, `curl` and `wget` that record a call and fail sat first on `PATH` throughout; they recorded only what a repro was about: the downloads RT-19's repro makes the reconciles attempt, and the `docker` calls TST-72 is about. The coordinator (Opus 5.5) then re-ran every repro in a clone of its own at `949705a`, behind the same stubs, before logging it. Two parts were checked by reading rather than re-run: BLD-12's 13.5-minute stall (the reviewer's run, in a private user and network namespace with no route out, is quoted; the coordinator checked the flags at `949705a`), and the parts each entry marks so.
+- **Who picks up what:** assigned 2026-12-15 in the "Who picks up what" table of [2026-10-26-platform-issues.md](2026-10-26-platform-issues.md): every finding to the Linux agent, which can reproduce each one, except GAP-38's run on Colima, which is the Mac agent's.
+- **Companion:** [2026-12-15-feature-gaps-review.md](2026-12-15-feature-gaps-review.md) (GAP-33 to GAP-38).
+- **Numbering:** IDs continue the earlier series. GIT-109 stays reserved for the WSL native agent (2026-11-17 bugs review, Numbering), so this review's git findings start at GIT-110.
+- **Confidence:** CONFIRMED = reproduced, or unambiguous from the code. PLAUSIBLE = strong reasoning, not reproduced (it needs a real `tcpdump`, macOS, Colima or a platform not available here); verify before fixing.
+- **Citations** are by snippet, per AGENTS.md "Citing code". The repros ran in scratch directories that no longer exist; each entry describes its repro in full.
+
+## Summary
+
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+
+### HIGH — fix first
+
+| ID | Confidence | Summary |
+|---|---|---|
+| GIT-110 | CONFIRMED | a hook link, include, program or `core.hooksPath` written through `/proc/self/cwd` is judged in the launcher's own process: a repository the session makes with such a hook is named by nothing, and the host's `git commit` runs the agent's file |
+
+### MEDIUM
+
+| ID | Confidence | Summary |
+|---|---|---|
+| GIT-111 | CONFIRMED | a repository's `diff.tool` or `merge.tool` naming a path makes the host's `git difftool` or `git mergetool` source a file the agent wrote, and no launch names the key |
+| REPO-33 | CONFIRMED | `reset` drops commits held only by git notes, by a ref outside branches and tags, or by a linked worktree's detached HEAD, and lists none of them |
+| REPO-34 | CONFIRMED | `sync` of a path repo overwrites a volume a running container has attached `:rw`, with no in-use check, then says `:rw` copies are not updated by sync |
+| REPO-35 | CONFIRMED | `reset` and `sync` of a path repo keep an edit that has the source file's length and mtime, and report the repo "reset to a clean state" |
+
+### LOW
+
+| ID | Confidence | Summary |
+|---|---|---|
+| GIT-112 | CONFIRMED | after a reboot that renumbers the device, every repository is named again as "protected by an earlier launch that did not report it", and the record grows a second copy of its lines |
+| LNCH-37 | CONFIRMED | values from a committed `sandbox.env` reach the host terminal with their escape sequences |
+| LNCH-38 | CONFIRMED | the `rm -rf` printed for the group's old `.cache` (and for an old `~/.rvm`) is not quoted for the shell |
+| LNCH-39 | CONFIRMED | the temp, cache and Android SDK volume refusal offers `docker volume rm` for a volume labelled as another kind's or another group's |
+| PRJ-30 | CONFIRMED | `group.sh` takes another prefix's repo volume and `:rwcopy` working copy for Ruby volumes, and `gc` removes them |
+| PRJ-31 | CONFIRMED | `group.sh gc` exits 0 when docker refuses to remove a volume |
+| PRJ-32 | CONFIRMED | `project.sh mv` carries a half-seeded working copy to its new name, and the next launch from the new place mounts it as seeded |
+| PRJ-33 | CONFIRMED | `project-init.sh` accepts `$HOME` as the project path and writes the engine into `~/.ai-containers` |
+| PRJ-34 | CONFIRMED | `project-init.sh` glues its registration onto a `projects.conf` whose last line has no newline |
+| PRJ-35 | CONFIRMED | the image-name check of #456 accepts the seed image's name, which the loader then ignores in `sandbox.env` |
+| REPO-36 | CONFIRMED | `repo.sh reindex` replaces a bind-backend registry entry with a volume of the same name, then says bind entries were left as-is |
+| RT-19 | CONFIRMED | a second container of a group can make later starts of the group hang for ever by swapping a lock file for a FIFO |
+| RT-20 | CONFIRMED | the RT-13 and RT-15 fixes remove a name and then open it by name, so a link a second container puts there in between is followed by root |
+| RT-21 | CONFIRMED | `extract-discovery.sh` checks the hostname lists, then reads them by name after two more `docker run`s, so a swap meanwhile is followed on the host |
+| RT-22 | CONFIRMED | a huge sparse list left in `.agent-blocked` holds off blocked-traffic logging and self-healing in later sessions |
+| RT-23 | CONFIRMED | `ALLOW_IPV6_BYPASS=1` does not suppress the IPv6 warning box; it hides only the hint under it |
+| BLD-12 | CONFIRMED | with Google's download host dropped by the firewall, each start of an `android-sdk=ON` container waits about 13.5 minutes before the shell |
+| BLD-13 | CONFIRMED | the Android SDK's architecture check asks the launching shell's `uname -m`, not the docker daemon the image runs on |
+| TST-72 | CONFIRMED | `tests/test-integration-lib.sh` runs the host's `docker`, and under a mutant of its target sends `docker logs`, `inspect` and `exec` to the host's daemon |
+| TST-73 | CONFIRMED | a falsify ledger entry excuses a survivor no run can produce any more, and nothing can flag it as obsolete |
+| DOC-18 | CONFIRMED | AGENTS.md, docs/testing.md, `verify-on-host.sh` and the workflow give oracle sizes the targets no longer have |
+| DOC-19 | CONFIRMED | docs/getting-started.md and docs/multiple-projects.md say `project-init.sh` ignores its arguments; they prefill the path and the name |
+| DOC-20 | CONFIRMED | docs/components/README.md says corepack's downloads in `~/.cache` are lost at exit; they persist in the group's cache volume |
+| DOC-21 | CONFIRMED | AGENTS.md and docs/groups.md still count a group's Docker volumes as two or three; there can be four |
+| DOC-22 | CONFIRMED | docs/repos-and-mounts.md promises a primary-branch fallback "to whatever is checked out" that the code removed |
+| DOC-23 | CONFIRMED | four smaller statements no longer match the code: `make` after the build, the proxy fragment list, "every push", and AGENTS.md's SELinux callers |
+
+## 1. Host-side launcher: git internals
+
+### GIT-110: a hook link, include, program or `core.hooksPath` written through `/proc/self/cwd` is judged in the launcher's own process: a repository the session makes with such a hook is named by nothing, and the host's `git commit` runs the agent's file
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** HIGH. The reviewer filed it MEDIUM, beside GIT-39 and GIT-42. The coordinator raised it: for a repository the session makes, the `WARNING:` after the session is the only protection there is, and this passes it, the first protection and every later launch in silence, while an everyday `git commit` runs the agent's file.
+- **Confidence:** CONFIRMED
+- **Location:** `sandbox.sh`: `_path_walk()`, `_readlink_exact t "$cur/$c" || return 0`; `sandbox.sh`: `_link_walk()`; `sandbox.sh`: `_git_runs()`, `if [[ -f "$c/hooks/$e" && -x "$c/hooks/$e" ]]; then`
+- **Introduced:** before the window (`62f80a8a`, the walk; `71217415`, `_git_runs()`), next to the window's GIT-106 and GAP-15 work.
+- **What happens:** git resolves `/proc/self/cwd` in its own process, where it is the checkout the agent writes. The launcher resolves the same path in its helpers: `/proc/self` is then the pid of a `readlink` child that has already exited, so the walk ends at a `/proc/<pid>/cwd/…` that does not exist, which `_walk_exposed()` finds in no mount; and `_git_runs()` tests the hook's `-x` from the launcher's own working directory. Three shapes, each run:
+  - **A hook.** The session makes a repository `h` whose `.git/hooks/pre-commit` is a link to `/proc/self/cwd/evil.sh`. It is not named after the session, at its first protection, or at any later launch: one line names it, its `READ-ONLY:` line. The control, h2, whose hook links to ../../evil.sh, is named after the session (its `WARNING:`) and in five lines of the next launch (the first protection's hooks `NOTE:`, its `READ-ONLY:` line, the link `NOTE:`). The host's `git commit` in `h` ran the agent's evil.sh.
+  - **An include.** `include.path=/proc/self/cwd/.gitx` is named once, among the keys at the first protection; no later launch gives the "includes …, which the agent can redirect" `WARNING:` that the control `../.gitx` gets at every launch. A later session wrote `.gitx` with a `core.fsmonitor`, nothing was said, and the host's `git status` ran it.
+  - **A program or hooks path.** `core.fsmonitor=/proc/self/cwd/evil.sh`, `/proc/self/root<path>/evil.sh` and `core.hooksPath=/proc/self/cwd/.hooks` get no `NOTE:` at any launch; a relative ./evil.sh gets one at each.
+- **Repro:** (script kept nowhere; rebuild from this)
+  ```
+  source tests/lib-git-internals-ro.sh      # TMPDIR set to a scratch directory
+  launch ..; export P="$PROJ" T="$TMP"
+  FAKE_SESSION='mkdir -p "$P/h" && cd "$P/h" && git init -q . && printf "#!/bin/sh\necho RAN > %s/ran\n" "$T" > evil.sh && chmod +x evil.sh && ln -s /proc/self/cwd/evil.sh .git/hooks/pre-commit' launch ..
+  grep -c '/proj/h/' "$ERR"                 # 0: the check after the session says nothing
+  launch ..; grep -c '/proj/h/' "$ERR"      # 1: its READ-ONLY line only
+  ( cd "$PROJ/h" && echo x > f && git add f && git -c user.name=u -c user.email=u@x commit -qm x ); cat "$TMP/ran"   # RAN
+  ```
+- **Expected:** AGENTS.md: the check after the session names "each git directory new since launch … whose config or hooks make git run something"; an include that leads somewhere the agent can write "gets a `WARNING:`: git reads the included file as part of the config"; a program or a hook link the agent can change, or the way to it, gets a `NOTE:`. docs/security.md promises the same.
+- **Suggested fix:** in `_path_walk()` and `_link_walk()`, end a walk that enters `/proc` or `/dev/fd` (which also covers `/dev/stdin` and the like) as not followed, judged as a way the agent can change; in `_git_runs()`, count a hook that is a link as one git may run, whatever `-x` says from the launcher's directory.
+
+### GIT-111: a repository's `diff.tool` or `merge.tool` naming a path makes the host's `git difftool` or `git mergetool` source a file the agent wrote, and no launch names the key
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** MEDIUM. GIT-34 was the same class: a key that runs a program, missing from the list.
+- **Confidence:** CONFIRMED
+- **Location:** `sandbox.sh`: `_git_prog_keys='core\.(fsmonitor|sshcommand`; `sandbox.sh`: `_git_exec_keys()`; `sandbox.sh`: `_git_runs()`
+- **Introduced:** before the window (`809ee06e`, the key list, GIT-42). The window extended it for git-lfs (`49c4f0c1`, GAP-16) without these keys.
+- **What happens:** git's `git-mergetool--lib` sources `$MERGE_TOOLS_DIR/$tool` whenever that file exists, before any prompt, with `-y` or without. The tool's name comes from `diff.tool`, `merge.tool`, `diff.guitool` or `merge.guitool`, and the repository's value wins over the user's own; `../../../../../../../../../../../..<absolute path>/evil.sh` reaches any file. None of the four keys is in the lists the launcher reads, so a repository the session makes holding only them is not named after the session, and its first protection prints its `READ-ONLY:` line and nothing else. The host's `git difftool -y` after an edit sourced the agent's file; the reviewer saw `git mergetool` after a real conflict do the same.
+- **Repro:** through `tests/lib-git-internals-ro.sh`: a session runs, in a new repository `$P/sub` holding a committed evil.sh that writes `$T/ran`, `git config diff.tool "../../../../../../../../../../../..$P/sub/evil.sh"` and the same for `merge.tool`. The check after the session prints nothing about `sub`, and the next launch only its `READ-ONLY:` line. On the host: `echo b > "$PROJ/sub/f"; ( cd "$PROJ/sub" && git difftool -y )`, then `$TMP/ran` holds `SOURCED`.
+- **Expected:** AGENTS.md: the first protection names "the keys its config already sets that make git run a program", and the check after the session names a new repository "whose config or hooks make git run something".
+- **Suggested fix:** add `(diff|merge)\.(gui)?tool` to `_git_prog_keys`, and judge such a value where git resolves it: under git's own `mergetools` directory (`$(git --exec-path)/mergetools`), not the checkout. No tool git ships has a `/` in its name, so the simplest sound rule names any such value holding `/`, at the first protection and after the session, as one that can run a file of the agent's. The reviewer also names `instaweb.modulePath` and `svn.authorsProg`, read in git's source but not run here, as worth the same look.
+
+### GIT-112: after a reboot that renumbers the device, every repository is named again as "protected by an earlier launch that did not report it", and the record grows a second copy of its lines
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. The message is false and repeated, which teaches a user to skip the first-protection `NOTE:`.
+- **Confidence:** CONFIRMED, with the reboot simulated by rewriting the device in the record.
+- **Location:** `sandbox.sh`: `_git_id_same()`, `[[ "$_gim_ha" == "$_gim_hb" && "$_gim_sa" == "$_gim_sb" ]] || return 1`; `sandbox.sh`: `_git_reported()`, `_git_rec_has "${3:-$(_git_ident "$1")}" "${2:+$2:}$p"`
+- **Introduced:** before the window: the record's lookups compared the whole identity `_git_ident()` gives, device included, from the start. GIT-105's fix (`49c4f0c1`) left the device out of the scan's own comparison and GIT-108's (`d0eadf69`) kept it in these lookups, so both left this open; LNCH-36's `obs` lines leave it out because, as `sandbox.sh` says, every plugin would be named again after a reboot.
+- **What happens:** every "named once" lookup (keys and hooks, `al:`, `wt:`, `push:`) compares the head of the identity, which holds the device. On the hosts GIT-105 names (a WSL disk, LVM, btrfs, APFS) a reboot renumbers it, so after one every repository whose config sets a key is named again, with a reason that is not true, and a second set of lines is written beside the first.
+- **Repro:** through `tests/lib-git-internals-ro.sh`, with `git -C "$PROJ" config core.hooksPath .husky/_` set on the host: launch twice (the second prints the per-launch `core.hooksPath` `NOTE:` and no "protected by an earlier launch" one); rewrite the first field of each git line of `~/.ai-containers/git-reported.conf` (`awk '$1 ~ /^[0-9]+$/ { $1 = $1 + 1000 } { print }'`); launch 3 prints `NOTE: /workspace/proj/.git was protected by an earlier launch that did not report it, and its config sets … core.hookspath`, and the record goes from 2 lines to 4.
+- **Expected:** by analogy with AGENTS.md's read of the record by path (`_git_rec_add()`), which knows a git directory "by its inode and birth time, not its device, which is another number after a reboot on some hosts": what has been named once stays named across a reboot.
+- **Suggested fix:** compare without the device in `_git_rec_has()` and `_git_rec_index()`, as the scan's comparison does.
+
+## 2. Host-side launcher: mounts, group volumes and messages
+
+### LNCH-37: values from a committed `sandbox.env` reach the host terminal with their escape sequences
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. The launcher's twin of PRJ-15.
+- **Confidence:** CONFIRMED for `CONTAINER_NAME` and `SELINUX_LABEL`; PLAUSIBLE (read) for the `CONTAINER_MEMORY` warnings and the group-name error.
+- **Location:** `sandbox.sh`: `printf 'Container name: %s\n' "$container_name" >&2`; `sandbox-common.sh`: `printf 'ERROR: SELINUX_LABEL=%s — expected auto, disable or keep.\n' "$SELINUX_LABEL" >&2`; read only: `sandbox.sh`: `WARNING: CONTAINER_MEMORY="%s" is not a recognised memory value; skipping memory validation.` and `sandbox-common.sh`: `Invalid AI_CONTAINER_GROUP='$name'`
+- **Introduced:** before the window (`d139e5bf`, the container name). The window's `e4b1366d` passes the same value into the container as `AI_CONTAINER_NAME`.
+- **What happens:** these keys are portable, so whoever can commit to the project chooses them, and the launcher prints them as they are. With `CONTAINER_NAME=x<ESC>]0;PWNED<BEL><ESC>[2Ky` in `sandbox.env`, `od -c` of the launcher's stderr shows `Container name: x 033 ] 0 ; P W N E D \a 033 [ 2 K y`, before docker runs (a real docker then refuses the name). A `SELINUX_LABEL` holding `<ESC>[31m` comes out raw in the refusal, before anything else runs.
+- **Repro:** a project copy of the engine under a private `HOME`, a fake `docker` that records `run`; `printf 'CONTAINER_NAME=x\033]0;PWNED\007\033[2Ky\n' > sandbox.env`; `./sandbox.sh restricted .. 2>err`; `grep -a 'Container name' err | od -c`.
+- **Expected:** a value read from a committed file is rendered for the terminal, as `_term()` does for paths (LNCH-3, PRJ-15).
+- **Suggested fix:** print these through `_term()` or `_ac_term()`; and check `CONTAINER_NAME` against docker's name pattern in `env_value_portable()`.
+
+### LNCH-38: the `rm -rf` printed for the group's old `.cache` (and for an old `~/.rvm`) is not quoted for the shell
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `sandbox-common.sh`: `printf 'engine still use it. Once none does, remove it:\n  rm -rf %s\n' "$(_ac_term "$old")" >&2`; `sandbox-common.sh`: `printf 'Migrated. The old directory is now unused; remove it when satisfied:\n  rm -rf %s\n' "$legacy" >&2`
+- **Introduced:** `2e42fb6f` (the cache line); before the window (the rvm line).
+- **What happens:** with `HOME=".../my home"`, the launch that copies the old `.cache` prints `rm -rf .../my home/.ai-containers/default/.cache`. Pasted, that hands `rm` two operands, `.../my` and the relative `home/.ai-containers/default/.cache`. `_ac_term` also turns a control character into `?`, a glob character in a pasted command. The `.var-tmp` `NOTE:` printed beside it is quoted (`my\ home`). `tests/test-cache-volume.sh` pins the unquoted line (`rm -rf $G/.cache`).
+- **Repro:** a launch under `HOME="$W/my home"` with `$HOME/.ai-containers/default/.cache/qmd/index` present and a fake `docker`; the printed line, read back with `eval "set -- ${line#  rm -rf }"`, is two words.
+- **Expected:** a destructive command the user is told to paste names exactly the folder meant, as the launcher's `_q()` makes sure of everywhere else.
+- **Suggested fix:** quote both with `printf %q` (or move `_q()` into `sandbox-common.sh`), and update the test's expected line.
+
+### LNCH-39: the temp, cache and Android SDK volume refusal offers `docker volume rm` for a volume labelled as another kind's or another group's
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. It needs nested `REPO_VOLUME_PREFIX` values (REPO-11's shape); the launch is refused, so nothing is mounted, but the advice, followed, removes another prefix's live volume.
+- **Confidence:** CONFIRMED
+- **Location:** `sandbox-common.sh`: `_group_volume_ensure()`, `printf '       it is needed, clear the way with:\n         docker volume rm %s\n' "$_gve_vol" >&2`
+- **Introduced:** `16b5f869` (the temp volume), widened by `2e42fb6f` (cache) and `a9aaf4ad` (Android SDK).
+- **What happens:** the refusal reads only the label of the kind it wants. (a) Prefix `ai-containers-cache-x` made group `g`'s temp volume, `ai-containers-cache-x-vartmp-g` (label `ai-containers.vartmp-group=g`); group `x-vartmp-g` launches on the default prefix and is told the volume "has no cache volume label", was "made some other way: by a container started with -v", and to run `docker volume rm ai-containers-cache-x-vartmp-g`. (b) A volume `ai-containers-vartmp-x-vartmp-g` labelled `vartmp-group=g`: the refusal says it belongs to group "g", "under another REPO_VOLUME_PREFIX or by hand", and still offers `docker volume rm`. `rvm_volume_ensure()` reads all four labels and advises another group name or `REPO_VOLUME_PREFIX`; `group.sh`'s `_foreign_say()` offers no `rm` for a labelled volume. `group.sh`'s `_vol_not_ours()` has the blind spot of (a) for temp and cache too.
+- **Repro:** a fake `docker` with the tests' `tests/lib-fake-docker-volume.sh`; `volume create --label ai-containers.vartmp-group=g ai-containers-cache-x-vartmp-g`; `AI_CONTAINER_GROUP=x-vartmp-g ./sandbox.sh restricted ..` → the refusal above, rc 1.
+- **Expected:** AGENTS.md, for `group.sh rm`: such a volume is named and left, "with no `docker volume rm` to offer, since it is most likely that group's under its own prefix, in use there".
+- **Suggested fix:** read the other kinds' labels as `rvm_volume_ensure()` does, and offer `docker volume rm` only for a volume that carries none of them; otherwise give `rvm_volume_ensure()`'s advice.
+
+## 3. Host lifecycle scripts (group.sh, project.sh, init)
+
+### PRJ-30: `group.sh` takes another prefix's repo volume and `:rwcopy` working copy for Ruby volumes, and `gc` removes them
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. It needs a nested `REPO_VOLUME_PREFIX` of the form `<prefix>-rvm-<x>`, but what it removes can be a working copy holding unpushed commits, with no risk listing.
+- **Confidence:** CONFIRMED for `list` and `gc`; PLAUSIBLE (read) for `group.sh rm` and the launch.
+- **Location:** `group.sh`: `_vol_group()`, `[[ -n "$g" ]] || g="${2#"${repo_volume_prefix}"-rvm-}"`; `group.sh`: `_vol_not_ours()`; read only: `sandbox-common.sh`: `rvm_volume_ensure()`
+- **Introduced:** the name fallback, before the window. The window's guards against nested prefixes (`69485d7a`, `544b1244`, `4d253caf`, `a9aaf4ad`) exclude a volume with a temp, cache or Android SDK label, but not one with `ai-containers.repo` or `ai-containers.workcopy`.
+- **What happens:** under the default prefix the Ruby volumes are every `ai-containers-rvm-*`. Prefix `ai-containers-rvm-x`'s base volume `ai-containers-rvm-x-repo-app` and its working copy `ai-containers-rvm-x-repo-app--wc-proj_1` carry none of the excluded labels, so each is read as an unlabelled Ruby volume of a group (`x-repo-app…`) that has no directory: an orphan. `list` names both as orphaned Ruby volumes; `gc --yes` removed the working copy, which carries this home's `ai-containers.owner`; `gc --all --yes` removed the base volume. From the code: `group.sh rm x-repo-app` would remove the base volume, and a launch of group `x-repo-app` would mount it as `~/.rvm`.
+- **Repro:** `tests/test-group-lifecycle.sh`'s own fake `docker`; a base volume labelled `ai-containers.repo=app` and a working copy labelled `ai-containers.workcopy=1`, `ai-containers.repo=app` and this home's owner, named as above; `group.sh gc --yes` → `Removed ai-containers-rvm-x-repo-app--wc-proj_1`, rc 0; `gc --all --yes` → `Removed ai-containers-rvm-x-repo-app`, rc 0.
+- **Expected:** AGENTS.md says that `group.sh` "never touches repo volumes (global, `repo.sh` owns them)".
+- **Suggested fix:** treat a volume carrying `ai-containers.repo` or `ai-containers.workcopy` as no Ruby volume in `_vol_group()`, `_vol_not_ours()` and `rvm_volume_ensure()`, as the temp, cache and Android SDK labels already are.
+
+### PRJ-31: `group.sh gc` exits 0 when docker refuses to remove a volume
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `group.sh`: `cmd_gc()`, `|| printf 'WARNING: could not remove %s\n' "$v" >&2`
+- **Introduced:** before the window (`08ea7991`, Ruby volumes); the window copied it to the temp, cache and Android SDK volumes (`1b78ebd4`, `4d253caf`, `a9aaf4ad`).
+- **What happens:** `gc` looks for users with `docker ps` without `-a`, so a stopped container that references the volume is not seen; `docker volume rm` then fails, and `gc` prints `WARNING: could not remove <volume>`, with no reason and nothing to do, and exits 0. Its status is non-zero only when a volume's labels could not be read. The test `gc warns about a volume it could not remove` checks the message and not the status.
+- **Repro:** the test's fake `docker`; an orphaned Ruby volume of this home's with a `.rmfail` marker; `group.sh gc --yes` → the `WARNING:`, rc 0, the volume still there.
+- **Expected:** REPO-31 fixed this class in `repo.sh gc`, and `group.sh rm` already ends `(( failed == 0 )) || exit 1`.
+- **Suggested fix:** count the failures, name each kept volume with `docker ps -a --filter volume=<volume>` as the way to see what holds it, and exit 1; check the status in the test.
+
+### PRJ-32: `project.sh mv` carries a half-seeded working copy to its new name, and the next launch from the new place mounts it as seeded
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. LNCH-31's fix left incomplete.
+- **Confidence:** CONFIRMED for `mv`; the launch's half is read from `seed_workcopy_volume()`.
+- **Location:** `project.sh`: `cmd_mv()`, which reads nothing under `~/.ai-containers/.seeding/`; `sandbox.sh`: `seed_workcopy_volume()`
+- **Introduced:** `dbe100f7` and `8180e8f6` (LNCH-31's fix).
+- **What happens:** LNCH-31 marks a working copy whose seeding never finished (a host reboot, a stopped VM, a `kill -9`) with a record named after the volume. `mv` copies such a volume to the name the new launch directory gives it, checks the copy against the old one (they match), removes the old volume and leaves the record under the old name. The new name has no record, so `seed_workcopy_volume()` takes the volume as seeded and the next launch from the new place mounts the partial checkout, where git shows the missing files as deletions.
+- **Repro:** `tests/lib-project-tool.sh`'s world: a project `alpha` with a working copy `ai-containers-repo-app--wc-1` holding partial data and the record `~/.ai-containers/.seeding/unknown/ai-containers-repo-app--wc-1` (`999999 12345`); `project.sh mv alpha new --yes` → `OK: moved project …`; the new volume exists with the partial data, and the record is still under the old name.
+- **Expected:** AGENTS.md, LNCH-31: while a seeding record is left, "no launch mounts the volume".
+- **Suggested fix:** in `cmd_mv()`, refuse, or drop and seed again, a working copy that has a seeding record whose launcher is gone (or carry the record to the new name); let `rm` and `gc` drop a stale record.
+
+### PRJ-33: `project-init.sh` accepts `$HOME` as the project path and writes the engine into `~/.ai-containers`
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `project-init.sh`: `dest="${project_path}/.ai-containers"`, with no guard; compare `project.sh`: `_prj_guard()`
+- **Introduced:** before the window. `project.sh`'s guard came with `4bb77a42`; `project-init.sh` never got one.
+- **What happens:** `~` as the project path makes the project's `.ai-containers` the groups root. The engine's files, `sandbox.env`, `sandbox.local.env`, `runme.sh` and the `allowlist-*.d`, `tools.d` and `services.d` directories are written into it. `group.sh list` then shows `allowlist-cidrs.d`, `allowlist-domains.d`, `allowlist-proxy-domains.d`, `services.d` and `tools.d` as groups, and `project.sh rm ~` refuses, since the setup "is, holds or lies in" `~/.ai-containers`, and says to remove the line from `projects.conf` by hand. The engine's files have to be picked out of the groups root by hand.
+- **Repro:** an engine copy under a private `HOME`; `printf '%s\n\n\n\n\n\n\n\n\n\n' "$HOME" | bash project-init.sh` → rc 0; `ls ~/.ai-containers` lists the engine; `group.sh list` as above.
+- **Expected:** `project-init.sh` refuses what `project.sh rm` and `mv` refuse: a project at `$HOME`, or one whose `.ai-containers` is, holds or lies in `~/.ai-containers`.
+- **Suggested fix:** run the same check as `_prj_guard()` before the first write.
+
+### PRJ-34: `project-init.sh` glues its registration onto a `projects.conf` whose last line has no newline
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `project-init.sh`: `printf '%s\n' "$project_path" >> "$projects_conf"`
+- **Introduced:** before the window (`e979b0df`).
+- **What happens:** a `projects.conf` edited by hand and saved without a final newline ends `/…/old`; init then writes `/…/old/…/newproj`, one line. Both projects stop being registered: sync skips the line as "directory not found", the report shows "path does not exist", `project.sh rm` and `mv` say "not a registered project", and `project.sh gc` offers to drop the line. `project.sh`'s own add handles a missing final newline.
+- **Repro:** `printf '%s' "$W/old" > projects.conf`; init a project at `$W/newproj` → rc 0, `Registered …/newproj`; `cat -A projects.conf` is one line, the two paths glued.
+- **Suggested fix:** add a newline first when the file is not empty and does not end in one, or register through `project.sh`'s helper.
+
+### PRJ-35: the image-name check of #456 accepts the seed image's name, which the loader then ignores in `sandbox.env`
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `project-init.sh`: `valid_image_name()`; `sandbox-common.sh`: `env_value_portable()`
+- **Introduced:** `aaac2840` (#456).
+- **What happens:** the wizard accepts `ai-containers-seed` and `ai-containers-seed:latest` and writes them to `sandbox.env`. Every load then prints `WARNING: ignoring IMAGE_NAME=… — from a shared sandbox.env it must stay inside the project (not the seed image, not a registry name)`, and the project falls back to the default `ai-sandbox`, which other projects may share. The function's own comment says it takes only the kind of name `env_value_portable IMAGE_NAME` takes. A `REPO_SEED_IMAGE`'s name is accepted the same way.
+- **Repro:** `source project-init.sh; valid_image_name ai-containers-seed && echo accepted` → `accepted`; `load_env_defaults` of a `sandbox.env` holding it → the `WARNING:`, `IMAGE_NAME` unset.
+- **Suggested fix:** have `valid_image_name()` call `env_value_portable IMAGE_NAME` too.
+
+## 4. Repo volumes
+
+### REPO-33: `reset` drops commits held only by git notes, by a ref outside branches and tags, or by a linked worktree's detached HEAD, and lists none of them
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** MEDIUM
+- **Confidence:** CONFIRMED
+- **Location:** `repo-git-reset.sh`: `cmd_inspect()`; `repo.sh`: `collect_inspections()`; `project.sh`: `nothing at risk: every branch pushed, no stash`
+- **Introduced:** before the window. REPO-8 named notes among the losses, and its fix added the stash and tags only; REPO-21's fix covers the main HEAD only. Both are left incomplete.
+- **What happens:** a volume holds a note (`git notes add`), a commit held only by `refs/wip/save`, and a commit on a linked worktree's detached HEAD (`.git/worktrees/wt/HEAD`, its checkout outside the volume). `inspect` prints `PRIMARY|main`, `BRANCH|main|0|current`, `WORKTREE|clean` and `END|inspect`, nothing else, so the summary before the question names nothing at risk and `reset` exits 0 with the three commits gone. `project.sh`, reading the same records, calls such a working copy "nothing at risk" and removes it. The helper knows these refs hold work: `pull` already refuses them (`other_ref()`, and `.git/worktrees`).
+- **Repro:** (rebuild from this; under an empty global git configuration, give the commits an identity) a bare remote with `main` pushed; `git clone remote.git vol`; `git -C vol notes add -m x HEAD`; commit, `git -C vol update-ref refs/wip/save HEAD`, `git -C vol reset -q --hard HEAD~1`; `git -C vol worktree add -q --detach "$T/wt" HEAD`, commit there, remove `$T/wt`; `AI_REPO_URL=remote.git bash repo-git-reset.sh inspect vol` prints the four records above; `AI_REPO_URL=remote.git bash repo-git-reset.sh reset vol main` → rc 0 (without `AI_REPO_URL` the helper refuses: no recorded URL); `git -C vol cat-file -e <oid>` fails for all three.
+- **Expected:** docs/repos-and-mounts.md: "git notes and the repo's own config go with the branches", and "The summary before the question lists each of them that holds work on no remote"; AGENTS.md lists "the commits of a detached HEAD".
+- **Suggested fix:** have `inspect` emit a record for notes and for other refs, as `other_ref()` finds them, counted like branches, and one for each detached `.git/worktrees/*/HEAD`; render them at risk in `collect_inspections()` and `project.sh`; test it in `tests/test-repo-git-reset.sh`.
+
+### REPO-34: `sync` of a path repo overwrites a volume a running container has attached `:rw`, with no in-use check, then says `:rw` copies are not updated by sync
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** MEDIUM
+- **Confidence:** CONFIRMED (the program run on the host with a real `rsync`; the messages from `repo.sh sync` against the tests' fake `docker`)
+- **Location:** `repo.sh`: `sync_from_path()`, `rsync -a --delete /src/ /dst/`; `repo.sh`: `NOTE: :rw / :rwcopy working copies are NOT updated by sync`; compare `repo.sh`: `git_helper_run()`, `if docker_volume_mounted_rw "$vol"; then`
+- **Introduced:** before the window (`c0944113`). The window reworked `cmd_sync()` (REPO-24) and kept the `NOTE:`.
+- **What happens:** the mirror itself is documented: docs/repos-and-mounts.md calls a path repo's sync "an `rsync -a --delete` mirror" and says `:rw` on a volume-backed repo "writes to the shared base". Two things around it are wrong. `:rw` attaches the base volume itself, not a working copy (path repos are volumes by default on macOS), yet after `OK: app synced.` `sync` prints the `NOTE:` that `:rw` copies are not updated, so a user who just lost the agent's edits, new files, uncommitted work and the commits it made in the volume's `.git` is told they were left alone. And the git branch refuses while a running container mounts the volume read-write (`git_helper_run()`), while the path branch makes no such check, so `sync --all`, the documented start-of-day command, rewrites the files under a session in progress.
+- **Repro:** a path source with one commit; a volume seeded from it (`cp -a`) in which, at least a second later (rsync's quick check otherwise skips a same-size, same-second ref and leaves it naming deleted objects), the "agent" commits, adds `agent-new-file` and leaves `notes.txt`; `repo.sh`'s own `_sync_path_prog` with its paths replaced by the fixture's → the volume holds the source's commit and file only, the agent's commit is gone; `repo.sh sync app` with the fake `docker` prints `OK: app synced.` and the `NOTE:`.
+- **Expected:** a message that says what was overwritten, and the same in-use refusal the git branch has.
+- **Suggested fix:** in the path branch, refuse while a running container mounts the volume read-write, as `git_helper_run()` does; and make the `NOTE:` say that a `:rw` attachment is the base volume, which `sync` overwrites.
+
+### REPO-35: `reset` and `sync` of a path repo keep an edit that has the source file's length and mtime, and report the repo "reset to a clean state"
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** MEDIUM. `reset` is the documented way to undo what an agent did, and an agent can make its edit survive it.
+- **Confidence:** CONFIRMED
+- **Location:** `repo.sh`: `rsync -a --delete /src/ /dst/`; `repo.sh`: `printf '  OK: %s reset to a clean state.\n' "$name"`
+- **Introduced:** before the window.
+- **What happens:** rsync's quick check skips a file whose size and mtime match the source's. An agent with `:rw` changes a file keeping its length and runs `touch -r` (it can read the seed's mtime); the edit survives the "start clean" mirror, is seen by every project that attaches the repo `:ro`, and can be committed and pushed later. The git path rewrites every file.
+- **Repro:** source `README.md` = `Build with: make all`; the volume's copy rewritten to `Build with: make pwn` (same length) and `touch -r` to the source's; `repo.sh`'s `_sync_path_prog` → the volume still says `make pwn`.
+- **Expected:** docs/repos-and-mounts.md: `reset` "is the "start clean" button" and "For a path source it re-mirrors from the host source."; `reset_one()` prints `OK: … reset to a clean state.`
+- **Suggested fix:** `rsync -a --delete --checksum` (or `--ignore-times`), at least for `reset`.
+
+### REPO-36: `repo.sh reindex` replaces a bind-backend registry entry with a volume of the same name, then says bind entries were left as-is
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `repo.sh`: `cmd_reindex()`, `repo_registry_upsert "$name" "$type" "$source" "$added" "$synced" "volume"`; `repo.sh`: `Bind-backend entries left as-is.`
+- **Introduced:** before the window.
+- **What happens:** a labelled volume `ai-containers-repo-app` can exist beside a bind entry `app|path|<host dir>|…|bind`: another home made it on a shared daemon (Docker Desktop's WSL distros), or a re-`add` after a lost registry, or a change of `REPO_BACKEND`; `add`'s bind branch never checks for one. `reindex` then rewrites the entry's type, source and backend from the volume's labels and prints `OK: reindex complete (1 volume-backed repo(s)). Bind-backend entries left as-is.` From then on `REPOS=app:rw` mounts that volume, possibly another repo of the same name, in place of the user's checkout. The function's own comment says it does not touch bind-backend entries.
+- **Repro:** the fake `docker` of `tests/test-repo-destructive.sh`; a volume labelled `ai-containers.repo=app`, `type=git`, `source=git@elsewhere:other/app.git`; registry `app|path|<dir>|…|bind`; `repo.sh reindex` → the registry reads `app|git|git@elsewhere:other/app.git|…|volume`.
+- **Suggested fix:** skip, and name, a volume whose name has a bind-backend registry entry.
+
+## 5. Container-start runtime and the capture daemons
+
+### RT-19: a second container of a group can make later starts of the group hang for ever by swapping a lock file for a FIFO
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. RT-17's fix (and RT-9's, for the skills) left incomplete.
+- **Confidence:** CONFIRMED
+- **Location:** `agent-tools-reconcile.sh`: `if ! { exec 9>>"$lock"; } 2>/dev/null; then`, and the same line in `rvm-reconcile.sh` and `android-sdk-reconcile.sh`; `install-agent-skills.sh`: `take_lock()`, `{ exec 9>>"$lock"; } 2>/dev/null || return 0`
+- **Introduced:** `cd34614c` (RT-17's fix: the tools and Ruby reconciles); `84368358` (the Android SDK reconcile); before the window (`0056d522`, RT-9's fix: the skills lock).
+- **What happens:** each script checks that the lock path is a regular file and then opens it with `>>`, which is `O_WRONLY`. A FIFO swapped in between blocks that open until a reader comes, and none does; the entrypoint runs these steps with no bound, so the start never reaches the shell. `install-agent-skills.sh` runs at every start in every mode, and its lock lies in the always-mounted `~/.agents`, so any running container of a group can hold off the group's other starts by swapping the lock in a loop.
+- **Repro:** a swapper renames a FIFO and a regular file over the lock in turn; each script started 20 times under a private `HOME`, a start counted as stuck when its `/proc/<pid>/wchan` is `wait_for_partner` after 1 s. Coordinator's run: `agent-tools-reconcile.sh` 3 of 20, `rvm-reconcile.sh` 4, `android-sdk-reconcile.sh` 5, `install-agent-skills.sh` 2 (the reviewer's: 7, 4, 4, 7). Without the swapper each exits at once.
+- **Expected:** AGENTS.md: for the reconciles (RT-17), "a lock path that is no regular file is not used" and the wait is bounded; for the skills lock (RT-9), it is bounded "so it can never hold up a start".
+- **Suggested fix:** open with `9<>` (`O_RDWR` does not block on a FIFO), then check the descriptor rather than the path (a regular file, one link, the same file as the name), and close and go on without the lock otherwise.
+
+### RT-20: the RT-13 and RT-15 fixes remove a name and then open it by name, so a link a second container puts there in between is followed by root
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. It needs a second container on the same launch directory and a race of tens of milliseconds.
+- **Confidence:** CONFIRMED that the link is followed (with fakes); PLAUSIBLE that Ubuntu 24.04's real `tcpdump` still has the rights to write the target at its open (not run).
+- **Location:** `capture-agent-destinations.sh`: `start_capture()`, `rm -f -- "$log_file" "$pcap_file"` then `nohup tcpdump -i any -n -s 0 -U -w "$pcap_file"`; `capture-blocked-traffic.sh`: `open_output()`, `exec {fd}<>"$path"`
+- **Introduced:** `cd34614c` (the RT-13 to RT-17 fixes).
+- **What happens:** (a) `tcpdump` opens the pcap by name some tens of milliseconds after the `rm`; a link another container on the same launch directory puts there is followed, and `tcpdump`, as root or with the `CAP_DAC_OVERRIDE` it keeps for `-w`, truncates and writes the link's target, any file of the starting container's, root's scripts among them. The fix checks the log for exactly this swap, not the pcap. (b) `open_output()` opens with `O_CREAT` through links, so a link swapped in has its target created, empty and root's, before the identity check refuses the descriptor.
+- **Repro:** (a) a fake `rm` that puts a link at the pcap's name after removing it, and a fake `tcpdump` that writes `PCAP-BYTES` to its `-w` → the link's target holds `PCAP-BYTES`. (b) `tests/test-blocked-capture.sh`'s fakes with its `FAKE_RM_RELINK` → `made-through-the-link` exists beside the "not a regular file of its own" `WARNING:`.
+- **Expected:** RT-13's status: "a link swapped in between the removal and the open … is refused"; RT-15's status removes whatever is at the pcap's name and checks only the log's descriptor, which is the swap this leaves open.
+- **Suggested fix:** have `tcpdump` write `-w -` to the descriptor already checked (or into the root-only directory, moved into place afterwards); in `open_output()`, never create through the name: create the file in the root-only directory and rename it over the name.
+
+### RT-21: `extract-discovery.sh` checks the hostname lists, then reads them by name after two more `docker run`s, so a swap meanwhile is followed on the host
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. RT-16's fix left incomplete.
+- **Confidence:** CONFIRMED
+- **Location:** `extract-discovery.sh`: `lists+=("$f")`; `extract-discovery.sh`: `count_lines()`; `extract-discovery.sh`: `Each list read is a copy made here`
+- **Introduced:** `cd34614c` (RT-16's fix).
+- **What happens:** between the regular-file check and the reads, two `read_from_image()` calls run `docker`. Another container on the same launch directory can swap `agent-dns.txt` then. A link: the host reads the file it names and prints its lines under "Not covered by this image" (a link to `/dev/urandom` would make `awk` and `sort -u` read for ever, spilling into the host's `TMPDIR`; reasoned, not run). A FIFO: the host's script hangs. The comment says each list read is a copy made there; no copy is made.
+- **Repro:** a fake `docker` that, on the allowlist `cat`, replaces `agent-dns.txt` with a link to a file holding `secret-line-from-a-host-file.example` → that line printed under "Not covered", rc 0; with a FIFO in its place, still running after 10 s (rc 124 from `timeout`).
+- **Expected:** RT-16's status and AGENTS.md: the lists are read "only as regular files after" the extract.
+- **Suggested fix:** make the copy the comment describes: open each list once right after the check, compare the descriptor's identity with the name's, copy it into a private temporary file, and read only the copies.
+
+### RT-22: a huge sparse list left in `.agent-blocked` holds off blocked-traffic logging and self-healing in later sessions
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `capture-blocked-traffic.sh`: `read_listed()`; `capture-blocked-traffic.sh`: `init_output_files()`, `else cat <&"$fd_log" >/dev/null; fi`
+- **Introduced:** `cd34614c` (RT-13's fix read the old lists at start-up). Before the window, a `grep` per unhealed block was a milder form.
+- **What happens:** the root daemon reads the lists kept from earlier sessions with bash's `read` before it starts either `tshark` loop. `truncate -s 16T blocked-domains.txt` costs the agent no disk; every later launch from that directory then spends a root CPU reading zeros at about 50 MB/s, days for 16 TiB, and for all that time nothing is logged or self-healed, and nothing says why.
+- **Repro:** `tests/test-blocked-capture.sh`'s fakes; `truncate -s 256M cap/blocked-domains.txt` (0 KiB on disk) → the loops start 4 s late; 64 MiB took 2 s; it grows linearly.
+- **Expected:** logging and self-healing start at once, whatever the agent left in its directory.
+- **Suggested fix:** start the loops before the read, or read a bounded amount (the last MiB); position the log by seeking to its end rather than reading it through.
+
+### RT-23: `ALLOW_IPV6_BYPASS=1` does not suppress the IPv6 warning box; it hides only the hint under it
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED (read: the box's `printf` lines run before the test of the variable, whatever it holds)
+- **Location:** `entrypoint.sh`: `if [[ "${ALLOW_IPV6_BYPASS:-0}" != "1" ]]; then`
+- **Introduced:** before the window (`8c4bd081`). Found by the REPO reviewer, out of area.
+- **What happens:** where `ip6tables` is unavailable, the start prints the "IPv6 egress is UNRESTRICTED" box, which itself says "To suppress: set ALLOW_IPV6_BYPASS=1". Set, the variable removes only the `Hint:` line after the box.
+- **Expected:** AGENTS.md's table: `ALLOW_IPV6_BYPASS`, "Set `1` to suppress the `ip6tables`-unavailable warning".
+- **Suggested fix:** print the box only when the variable is not `1`, or say in the box and the table that it hides only the hint.
+
+## 6. Build and components
+
+### BLD-12: with Google's download host dropped by the firewall, each start of an `android-sdk=ON` container waits about 13.5 minutes before the shell
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED (the reviewer's run, in a private user and network namespace with no route out; the coordinator checked the flags at `949705a`)
+- **Location:** `android-sdk-reconcile.sh`: `curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$tmp/tools.zip" "$CMDLINE_TOOLS_URL"`
+- **Introduced:** `84368358`.
+- **What happens:** the download has no `--connect-timeout`, `--max-time` or `--speed-limit`. Restricted mode drops what the baked allowlist lacks, so a SYN is never answered: each attempt waits out the kernel's SYN timeout, about 133 s with the default `tcp_syn_retries=6`, and `--retry-all-errors` makes six attempts. The reconcile holds the group's lock all that time, so a second container of the group waits too, and since nothing is installed, every later start waits again. The usual way in: `android-sdk=ON` set and `./sandbox.sh restricted` run before `./build.sh`, which the launch warns about as stale settings without saying the start is about to stall. A peer that stops sending mid-transfer has no bound at all.
+- **Repro:** the real script, `ANDROID_HOME` in a scratch directory, `dl.google.com` pinned through a `curl --resolve` shim to an address on a dummy interface that drops everything, in `unshare -rn` → six `curl: (28) Failed to connect to dl.google.com:443 after 133157 ms`, then `FAILED: command-line tools`, `rc=0 elapsed=810s`.
+- **Expected:** `entrypoint.sh`'s comment on `run_android_sdk_reconcile()`: "Offline-tolerant, non-fatal — never blocks container start"; the design (docs/superpowers/specs/2026-12-10-android-sdk-expo-design.md): "A failure to install never blocks the shell". Two other downloads are bounded, `rvm-reconcile.sh`'s release lookup (`--max-time 10`) and `agent-tools-reconcile.sh`'s Codex installer (`--connect-timeout 10 --max-time 60`), but not all: `rvm-reconcile.sh`'s fetch of get.rvm.io and `agent-tools-reconcile.sh`'s Claude Code installer and Vale downloads have no bound either, and, with no `--retry`, wait about 133 s once each when their host is dropped.
+- **Suggested fix:** add `--connect-timeout 10` and a `--speed-limit`/`--speed-time` pair (or a `--retry-max-time`); `tests/test-android-sdk-reconcile.sh` pins the flags and changes with the fix. Bound the unbounded downloads of the other reconciles named above the same way.
+
+### BLD-13: the Android SDK's architecture check asks the launching shell's `uname -m`, not the docker daemon the image runs on
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED that only the shell is asked; the triggers below are reasoned, not run.
+- **Location:** `sandbox-common.sh`: `host_supports_android_sdk()`, `case "${AI_CONTAINERS_ARCH:-$(uname -m)}" in`; `build.sh`: `warn_android_sdk_arch()`
+- **Introduced:** `f2395f33`.
+- **What happens:** the design's D15 is about the image: on an arm64 image the build warns and each launch neither mounts the volume nor runs the reconcile. The code decides from the client's `uname -m`, in `build.sh` and at launch alike. On Apple silicon a bash under Rosetta (an Intel Homebrew bash in `/usr/local`, carried over by Migration Assistant) says `x86_64` while Docker Desktop's VM and images are arm64: no warning, the volume is mounted, x86-64 platform-tools are installed, and the build later fails in `aapt2` or `adb` with an error that names nothing useful, the failure D15 exists to replace. The reverse: Colima started with `--arch x86_64` on Apple silicon builds amd64 images, the shell says arm64, and the SDK is skipped.
+- **Repro:** a fake `docker` whose `info` reports `aarch64` and a `uname` shim that says `x86_64`; `source sandbox-common.sh; host_supports_android_sdk && echo yes` → `yes`, with no `docker` call made.
+- **Expected:** docs/components/android-sdk.md: "On an ARM host (Apple silicon, ARM Linux, Windows on ARM) a build cannot work", and there the build and each launch print a `WARNING:` and start without the SDK.
+- **Suggested fix:** decide from the daemon (`docker version --format '{{.Server.Arch}}'`, or `docker info`'s architecture), keeping `AI_CONTAINERS_ARCH` as the test seam.
+
+## 7. Test harness and CI
+
+### TST-72: `tests/test-integration-lib.sh` runs the host's `docker`, and under a mutant of its target sends `docker logs`, `inspect` and `exec` to the host's daemon
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW (tests only). TST-70's fix left incomplete: it closed the class for `tests/test-integration-runner.sh` and left this oracle out.
+- **Confidence:** CONFIRMED
+- **Location:** `tests/integration/lib.sh`: `IT_DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)"`; `tests/integration/lib.sh`: `trap 'it_cleanup' EXIT`; `tests/test-integration-lib.sh` puts no stub `docker` first on `PATH`.
+- **Introduced:** the test's reach is older; the falsify exposure dates from `dff7e42c`, which made `tests/integration/lib.sh` an active target with this test as its only oracle, `it_cleanup` among its functions.
+- **What happens:** the test sources `tests/integration/lib.sh` about nine times with the real `PATH` and `HOME`, and each source runs the host's `docker context inspect`. `it_cleanup` calls `it_diagnose`, which runs `docker logs`, `exec` and `inspect` through whatever `docker` is on `PATH`. Under the generated mutant that negates `if [[ "$it_fails" -gt 0 && -n "$IT_CID" ]]; then it_diagnose "$IT_CID"; fi`, every shell the test starts diagnoses an empty container id against the real daemon: in CI's `rest` shards, and in Phase 6 on a developer's host.
+- **Repro:** stubs of `docker`, `curl` and `wget` first on `PATH` that record and fail; `bash tests/test-integration-lib.sh` → 9 calls of `docker context inspect`; with the mutant applied the oracle exits 38 (killed) and the stubs record 27 calls each of `docker logs`, `docker inspect -f {{.State.Running}}` and three `docker exec` calls, all with an empty container name.
+- **Expected:** TST-70's status: "A docker that is no daemon and a curl that reaches nothing sit first on the test's `PATH`".
+- **Suggested fix:** put TST-70's guard (a recording `docker` and `curl` that fail) first on `PATH` at the top of the test, export `IT_DOCKER_HOST=` before the first source so `context inspect` is skipped, and assert the guard's log holds nothing unexpected.
+
+### TST-73: a falsify ledger entry excuses a survivor no run can produce any more, and nothing can flag it as obsolete
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW (tests only)
+- **Confidence:** CONFIRMED
+- **Location:** `tests/falsify/survivors.txt`: `install-agent-skills.sh:logic-flip:77eae5cd67f2b6d4e7ae5c6fc0a034f665a18a6b`; `tests/falsify/container-only.conf`: `install-agent-skills.sh|the image, run by entrypoint.sh at start`
+- **Introduced:** `25e91abd` added the entry, justified by both mutants surviving on a stock Mac; `cd5ab84f` (GAP-32), the same day, made macOS's Phase 6 skip every target in `tests/falsify/container-only.conf`, this one among them.
+- **What happens:** Linux always has `flock(1)`, and CI kills both mutants; macOS no longer runs the target. No environment can produce the survivor the entry excuses, and `ENV-DEPENDENT:` entries are exempt from the obsolete-entry check even under `--strict`. The entry also excuses in advance a real Linux regression: if RT-9's `flock` checks in `tests/test-agent-skills.sh` ever skip in CI, both mutants survive and the ratchet stays green.
+- **Repro:** the entry's group cut from `tests/falsify/survivors.txt` into a ledger of its own; two synthetic runs of the target, one with both mutants KILLED, one with both SURVIVED; `tests/falsify/check-ledger.sh --strict` → rc 0 for both. Without the entry the SURVIVED run gives rc 1.
+- **Expected:** an `ENV-DEPENDENT:` entry names an environment that still measures its target; an entry that has outlived the mutant it excused fails the gate.
+- **Suggested fix:** remove the entry, and have `tests/falsify/check-ledger.sh` (or `tests/test-falsify-shards.sh`, which already reads `tests/falsify/container-only.conf`) refuse an `ENV-DEPENDENT:` entry whose target is container-only and whose varying environment is macOS.
+
+## 8. Documentation vs code
+
+### DOC-18: AGENTS.md, docs/testing.md, `verify-on-host.sh` and the workflow give oracle sizes the targets no longer have
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `AGENTS.md`: `the 29 of them a measurement kept`; `AGENTS.md`: `the 16 of the 65 tests`; `docs/testing.md`: `its oracle is 29 measured files`; `docs/testing.md`: `its oracle is 17 measured files`; `verify-on-host.sh`: `four, 29, seven, 17, nine and eight`; `.github/workflows/hermetic-checks.yml`: `its oracle is 29 test files`; `.github/workflows/hermetic-checks.yml`: `its oracle is 17 test files`
+- **Introduced:** `f2395f33` added `tests/test-android-sdk.sh` to the rows of `sandbox-common.sh` and `build.sh`; `ec6eae42` and `685f6ba8` added `tests/test-php.sh` and `tests/test-media-tools.sh` to `build.sh`'s; `5dda8ef4` made `sync-to-projects.sh`'s oracle nine. None changed the prose.
+- **What happens:** `tests/falsify/targets.conf` now gives `sandbox-common.sh` 30 oracle tests and `build.sh` 20; the four texts still say 29 and 17 (AGENTS.md's "16 … and `tests/test-build-args.sh`"). `verify-on-host.sh` also says "eight" for `sync-to-projects.sh`, which has nine.
+- **Expected:** the counts match the rows, or are given as a dated measurement's.
+- **Suggested fix:** update the four places, or drop the present-tense counts and point at the `tests/falsify/targets.conf` row.
+
+### DOC-19: docs/getting-started.md and docs/multiple-projects.md say `project-init.sh` ignores its arguments; they prefill the path and the name
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `docs/getting-started.md`: `**It takes no arguments** — anything you pass is ignored.`; `docs/multiple-projects.md`: `takes no arguments — it prompts for the path and the name`
+- **Introduced:** before the window. DOC-3's fix (`09fe510f`, 2026-10-26 review) made the arguments prefill the prompts and changed AGENTS.md only; the window's image-name change edited the same getting-started.md sentence and kept the clause.
+- **What happens:** `project-init.sh` takes its first argument as the default answer to "Project path" and its second as the default name, and its own error says `./project-init.sh <path> [name] prefills the first two answers.`; AGENTS.md documents `./project.sh init /path/to/myproject [optional-name]`. Run with a directory and a name and two empty answers, it got past both prompts and stopped at "Image name" when its input ended.
+- **Suggested fix:** "`./project-init.sh [path] [name]` — the arguments prefill the first two prompts", in both files.
+
+### DOC-20: docs/components/README.md says corepack's downloads in `~/.cache` are lost at exit; they persist in the group's cache volume
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW
+- **Confidence:** CONFIRMED
+- **Location:** `docs/components/README.md`: `live in the container layer and are gone when it exits`
+- **Introduced:** `6c5e14ae` and `2e42fb6f` (`~/.cache` kept, then made the group's volume); the sentence is from `b3fe1eba`, before the window.
+- **What happens:** `sandbox.sh` mounts the group's cache volume at `~/.cache` at every launch, so the package managers corepack downloads into `~/.cache/node/corepack` persist and are shared by every project of the group; only the `~/bin` shims are lost. The text understates a sharing that docs/security.md warns of: a package manager one project's agent left there is run by another project's corepack.
+- **Suggested fix:** say they persist in the group's cache volume and are shared by the group's projects, and link docs/security.md.
+
+### DOC-21: AGENTS.md and docs/groups.md still count a group's Docker volumes as two or three; there can be four
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. Found by the DOC and PRJ reviewers alike.
+- **Confidence:** CONFIRMED
+- **Location:** `AGENTS.md`: `removes the directory and both volumes together`; `docs/groups.md`: `Three things a group owns are **not** in this directory`; `docs/groups.md`: `# List groups (and their Ruby and temp volumes)`; `docs/groups.md`: `which removes all three together`; `docs/groups.md`: `# Remove a group: its directory, its Ruby volume and its temp volume (irreversible)`
+- **Introduced:** `2e42fb6f` (the cache volume) and `a9aaf4ad` (the Android SDK volume), each of which changed other lines of these pages.
+- **What happens:** `group.sh` handles four kinds (`group.sh`: `for k in ruby temp cache android; do`), and AGENTS.md's Commands section says "up to four Docker volumes"; its Host directory mounts section, and docs/groups.md in several places (the paragraph that lists four after saying three, the `cp -a` note that names only an empty `/var/tmp` and Ruby home), still say two or three. A user deciding whether a bare `rm -rf` of a group is safe is told it orphans the Ruby and temp volumes, not the cache volume (Playwright's browsers, the qmd index) or the Android SDK volume.
+- **Suggested fix:** one count everywhere: temp and cache always, Ruby with `ruby=`, the Android SDK with `android-sdk=ON`; or "its volumes".
+
+### DOC-22: docs/repos-and-mounts.md promises a primary-branch fallback "to whatever is checked out" that the code removed
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. Found by the REPO reviewer.
+- **Confidence:** CONFIRMED
+- **Location:** `docs/repos-and-mounts.md`: `finally to whatever is checked out`; `docs/repos-and-mounts.md`: `git remote set-head origin -a`; `Dockerfile.seed`: `<IMAGE_NAME>-seed`
+- **Introduced:** before the window: `2a8d666b` (2026-10-26) removed `detect_primary()`, with its fall back to the checked-out branch and its `git remote set-head origin -a`, and rewrote the paragraphs around this one but not this one. The `main` and `master` fallbacks remain (`repo-git-reset.sh`: `remote_primary()`).
+- **What happens:** for a remote whose `HEAD` names an unborn branch, with only `develop` pushed and the volume on `develop`, `inspect` names no primary branch and `reset` leaves the repo untouched with a non-zero exit, as AGENTS.md says (the remote's `HEAD`, then `main`, then `master`, else untouched). The doc promises a reset onto `develop`, and says `git remote set-head origin -a` is run; the helper clones afresh instead. In the same class, `Dockerfile.seed`'s header says the seed image is cached as `"<IMAGE_NAME>-seed"`; it is the fixed `ai-containers-seed`.
+- **Suggested fix:** rewrite the paragraph to match AGENTS.md, and the header to name `ai-containers-seed` (or `REPO_SEED_IMAGE`).
+
+### DOC-23: four smaller statements no longer match the code
+- **Status:** OPEN (filed 2026-12-15)
+- **Severity:** LOW. Noted by the DOC reviewer, left unfiled; confirmed and filed by the coordinator.
+- **Confidence:** CONFIRMED
+- **Location:** `docs/troubleshooting.md`: `are removed after the image build to reduce image size`; `docs/security.md`: `Wildcard patterns used by the self-healing daemon`; `docs/contributing.md`: `every push and PR`; `AGENTS.md`: `The callers are`
+- **Introduced:** before the window, but for the last, which `2e42fb6f` made stale.
+- **What happens:**
+  - docs/troubleshooting.md lists `make` among the build tools removed after the build; the Dockerfile installs `make` on its own in the unconditional utilities layer (`Dockerfile`: `ripgrep fd-find tree file bsdextrautils bc make`), and AGENTS.md says it stays.
+  - docs/security.md's table lists the proxy-domain fragments by name and leaves out `allowlist-proxy-domains.d/atlassian.txt` and `allowlist-proxy-domains.d/graphify.txt`.
+  - docs/contributing.md says `.github/workflows/tests.yml` and `.github/workflows/integration.yml` run on "every push and PR"; they run on pushes to `main` and on pull requests.
+  - AGENTS.md's "SELinux daemons" list of the `docker run`s that pass the option leaves out `cache_volume_copy_old()`, which passes it (its missing test is GAP-34).
+- **Suggested fix:** correct each.
+
+## 9. What each reviewer covered
+
+Each reviewer's account of what it checked and found sound, and what it could not cover. A "not filed" here is a lead, not a finding.
+
+### GIT
+
+Checked and found sound: GAP-15's `_git_seq_exec()` (the `exec` line test matches git's `is_command`; the strategy read from `rebase-merge/strategy` and from `sequencer/opts` as git reads it; the `apply-opt` allow-list; no other `am` or rebase state file runs a program, checked against git's source; a stopped rebase in a linked worktree is named, run); the GIT-105 and GIT-108 record (paths with a newline `%q`'d and read back with no eval, no link identity written, `obs` and `?` lines never taken for git lines, `want:` growth per launch bounded by `SANDBOX_GIT_MAX`); GIT-106's `_git_prog()` (word splitting, quoting, `~`, every wrapper's and interpreter's options, how git runs credential, askpass, gitproxy, gpg and `remote.*.vcs` values; no silent pass found apart from GIT-110's `/proc` names); GAP-31's legacy-remote listing; every new `WARNING:` and `NOTE:` renders the agent's bytes; `init.templateDir` is not honoured from a repository's own config on a re-init (run), so not a gap. `tests/test-git-internals-ro-reports.sh` green at `949705a` (123 PASS).
+
+Not covered: macOS and APFS (firmlink spellings, BSD `stat` birth times); the full index, scan and config test files (only targeted repros and the reports file ran). Not filed: `http.cookieFile` with `http.saveCookies`, which can make git overwrite a host file, needs an HTTP server to confirm.
+
+### LNCH
+
+Checked and found sound: the vault's `.obsidian` (LNCH-36: the overlay in every writable mount that shows the vault, made where there is none, the link refusal, a vault root of mode 000 refused, an unlistable folder under `.obsidian` refused by the FIFO search, `_obs_plugins_name()`'s parsing in the C locale and its record lines, `_obs_read_prog`'s descriptor check); LNCH-35's `_pointer_ro_why()`, `_bind_who()` and `_bind_way_out()`; `_group_volume_ensure()`'s race loop and label checks never mount a foreign volume; `rvm_volume_ensure()`'s four-label check; the cache copy (`cp -dR` as the agent from a read-only `/src`, `--network none`, `--pull=never`), `cache_volume_copy_qmd()` copying only from a volume labelled for the source group; the `tmpslot` label and the filter on `AI_AGENT_TMP_RUNNING`; `_group_scratch_mount()`'s skip of `.local/state` (T93, G335); LNCH-29, LNCH-31, LNCH-32, LNCH-33 and LNCH-34's fixes; `container_env_filter()` refuses every launcher `-e` name, the Android, PHP and identity variables and `GIT_USER_INITIALS` among them; `GIT_USER_INITIALS` and `AI_MACHINE_NAME` ignored from `sandbox.env` and taken from `sandbox.local.env` (run). Hermetic tests green at `949705a`: `tests/test-identity-env.sh`, `tests/test-env-file.sh`, `tests/test-vartmp-volume.sh`, `tests/test-agent-tmp.sh`, `tests/test-cache-volume.sh`, `tests/test-launcher-dir-ro.sh` (314 PASS, 2 SKIP).
+
+Not covered: macOS, Colima, a real drvfs or casefold filesystem and an SELinux daemon (LNCH-32 and the Colima and Windows branches read only); the git half of `launcher_ro_overlay()` beyond where the vault and scratch code touch it.
+
+### PRJ
+
+Checked and found sound: `group.sh`'s `_vol_label()`, `_vol_group()` and `_vol_not_ours()` never take a failed label read for "no label", and temp, cache and Android SDK volumes are judged by label and exact name; `rm` refuses before acting when docker cannot be reached; `list` and `gc` with docker down show `unknown` and exit 1; `project.sh`'s window changes (PRJ-12 to PRJ-14, `prj_resolve()`, the DETACHED and MODULE records); `sync-to-projects.sh`'s `sync_one` under `set -e`; `project-files.sh`'s checked reads and writes; `migrate-runme.sh`'s and `multiline-env.sh`'s exit statuses; `bump-sandbox-version.sh`'s undo trap and base-10 marker; CI passes `BASE_REF`; `shared-files.sh` against the Dockerfile's `COPY` sources; `ai-containers-report.sh` renders every field. Hermetic tests green at `949705a`: `tests/test-group-lifecycle.sh`, `tests/test-project-{tool,rm,mv,gc}.sh`, `tests/test-project-init.sh`, `tests/test-project-init-wizard.sh`, `tests/test-project-files.sh`, `tests/test-sync-run.sh`, `tests/test-sync-project.sh`, `tests/test-sync-no-follow.sh`, `tests/test-sandbox-schema.sh`, `tests/test-report.sh`, `tests/test-multiline-env.sh`, `tests/test-migrate-runme.sh`, `tests/test-check-sandbox-version.sh`.
+
+Not covered: `project.sh mv` and `gc` beyond the window's diff; real docker's `system df -v` for `list --sizes`; the launch half of PRJ-30 (read only).
+
+### REPO
+
+Checked and found sound: `repo-git-reset.sh` runs no git on the volume's `.git` (a private clone with hooks, fsmonitor, replace refs and grafts off; alternates added only when the volume names none; no gitlink followed while a nested `.git` exists; `.gitmodules` not read); REPO-19 to REPO-23's fixes (`clean` before `checkout`, the DETACHED, MODULE and END records rendered and counted by both readers, STALE or no primary leaving the repo and its working copies untouched with a non-zero exit); `pull`'s refusals as AGENTS.md lists them, the 512 MiB bound and the REPO-6 undo; REPO-24, 25, 27, 28 and 31 (every `--all` step checked, failures named, exit 1); the registry (REPO-26, 29, 30, #430: names compared as strings in the C locale, an unreadable registry refused before any change); `docker_volume_labels_load()`; `ai_containers_owner_id()` and `ai_containers_owner_known()`; `version.sh`'s ENV-10 and ENV-11 fixes; the env layers against AGENTS.md. Hermetic tests green at `949705a`: `tests/test-repo-git-reset.sh` (214), `tests/test-repo-destructive.sh` (404), `tests/test-repo-registry.sh` (129), `tests/test-version.sh` (118), `tests/test-version-list-off.sh` (31), `tests/test-sandbox-env.sh` (60).
+
+Not covered: the macOS, BSD and uutils paths of `_ver_cat_own()`; `project.sh` beyond its reading of the inspect records.
+
+### RT
+
+Checked and found sound: #472's ICMPv6 rules (an unprivileged ICMPv6 socket here sends only echo requests, so only the kernel sends neighbour discovery, and the foreign-source drop now covers every protocol, closing the echo-reflection path); #464's `_recent` sets (only the refresh's lookups of baked names and self-heals add to them; the trusted map is keyed on an allowlisted question name and kept root-only; loopback, link-local and the container's own nameservers excluded; a forged IPv6 source dropped); `agent-tmp.sh`'s pruning (its own uid's folders only, links skipped, the running list honoured, nothing pruned for `?`, ctime, `--now` never from the environment; 200,000 matching folders cost 0.9 s); `setup_agent_tmp()`; the Android root steps (`chown_android_sdk_root()`'s `-h` and link guards, `_link_android_sdk_bins`); the cache copy's root steps; RT-18's watchdog fix; no `container.env` key reaches a root step. Hermetic tests green at `949705a`: `tests/test-refresh-ipset.sh`, `tests/test-blocked-capture.sh`, `tests/test-agent-tmp.sh`, `tests/test-entrypoint-wiring.sh`, `tests/test-agent-tools-reconcile.sh`, `tests/test-extract-discovery.sh`, `tests/test-capture-destinations.sh`, `tests/test-start-services.sh`, `tests/test-profile-scripts.sh`, `tests/test-cache-volume.sh`, `tests/test-vartmp-volume.sh`.
+
+Not covered: a real `tshark`, `tcpdump`, `ipset` or root (which decides how far RT-20's first half reaches); the inside of `android-sdk-reconcile.sh` beyond its lock; the PHP and media Dockerfile layers.
+
+### BLD
+
+Checked and found sound: `validate_config`'s patterns for `php-extensions`, `tesseract-languages` and `android-sdk-packages` admit no shell metacharacter, lists are split with `read`, and the Dockerfile's loops see validated words only; the new build args are emitted only when their key is on (driven through `build.sh` with a fake `docker`); the PHP layer (Surý's key compared with the pinned fingerprint, `Release` checked before apt sees the repository, `--error-on=any`, the series checked by name and the installed `php<ver>-cli` checked to be Surý's, the source and key removed in the same layer, `libpcre2` breaking no later layer, xdebug installed off, `php -r ''` required silent); every allowlist fragment against its design; provenance (#467: one fragment list behind `generate_allowlists` and `ai_containers_config_digest()`, runtime-only keys left out of the digest); the Android root steps; rvm by version number (#477). Every PHP, Android SDK, media and Figma design decision is implemented, and every component has its page, index row and AGENTS.md paragraph. Hermetic tests green at `949705a`: `tests/test-php.sh`, `tests/test-android-sdk.sh`, `tests/test-android-sdk-reconcile.sh`, `tests/test-media-tools.sh`, `tests/test-build-args.sh`, `tests/test-validate-config.sh`, `tests/test-allowlists.sh`, `tests/test-dockerfile-layers.sh`, `tests/test-provenance.sh`, `tests/test-rvm-reconcile.sh`.
+
+Not covered: no image was built and no integration case run; the Dockerfile's `RUN` lines were read, not executed; real-network behaviour of `sdkmanager`, Composer, the rvm installer and Surý's apt resolution was not measured.
+
+### TST
+
+Checked and found sound: `tests/run-all.sh`'s `RA_ORDER`, its bookkeeping of tests not run, `RA_STOP_AT_FAIL` (decided only on a log read to its end), `TEST-TIMEOUT:`, per-test clocks and process groups, TST-40 and TST-45; `tests/falsify/run.sh`'s `--slice` (identities dealt whole and deterministically, an empty slice refused, every identity dealt elsewhere recorded), the `ELSEWHERE|` skip in `tests/falsify/check-ledger.sh` (an identity in neither set is still stale), the mutant list on a descriptor of its own; CI's matrix and `FALSIFY_*_SLICES` cover the 58 targets exactly once, and Phase 6 runs the same targets with the same flags; `.github/workflows/update-nvm-version.yml` (TST-39); `.github/workflows/nightly.yml`'s Android step and every case run nightly; `git_config_isolate` and the floor canary (every test that commits or tags isolates its git configuration or uses a stub git); `tests/test-code-references.sh`'s three spellings; the build-guard sweep; `p_timeout` (TST-62); the integration harness (cases 087, 088, 090 and 520 each with a positive control and a patch that removes the protection). Green at `949705a`, several under `LC_ALL=de_DE.UTF-8` with the editor disabled: `tests/test-falsify-shards.sh`, `tests/test-layer-containment.sh`, `tests/test-integration-shim.sh`, `tests/test-integration-runner.sh`, `tests/test-verify-exit-code.sh`, `tests/test-lib-verify-repo.sh`, `tests/test-mutations.sh`, `tests/test-run-all.sh`, `tests/test-portability.sh`, `tests/test-code-references.sh`, `tests/test-git-config-isolation.sh`, `tests/test-build-guard.sh`, `tests/test-hermetic-env.sh`.
+
+Not covered: `tests/test-falsify-targets.sh` hit the reviewer's 900 s bound on the loaded host (6 PASS, 0 FAIL by then); `tests/test-falsify-run.sh`, the falsify runner and the integration runner were not run (the brief ruled them out); the new integration cases were read, not run; `fr_run_mutant`'s order rerun was read, not exercised.
+
+### DOC
+
+Checked and found sound: `tests/test-code-references.sh`, `tests/test-docs.sh`, `tests/test-sandbox-env.sh`, `tests/test-falsify-shards.sh` and `tests/test-cache-volume.sh` pass; every backticked `name()` in AGENTS.md, README.md and the docs is defined; every cited test, `services.d`, `tools.d` and workflow path exists; every integration case and mutation cited exists; every markdown link and anchor resolves; the CI shard list in AGENTS.md, docs/testing.md and docs/contributing.md matches `.github/workflows/hermetic-checks.yml`, and so does Phase 6's target list; `AI_CONTAINERS_SHARED_FILES`; every variable docs/configuration.md calls forwarded is passed with `-e`, defaults included; the portable and machine-only lists; every `sandbox.conf` key in AGENTS.md and the component index, each documented example value passing or failing `validate_config` as documented; docs/repos-and-mounts.md's mount table; the groups and troubleshooting texts against the code; self-healing and the hour-long sets in docs/security.md item 5; all 109 status lines of the 2026-11-17 logs name what exists, and the fixes spot-checked are in the code (DOC-14 to DOC-17, GIT-107, LNCH-30, LNCH-31, LNCH-35, RT-15, RT-17, REPO-29, PRJ-21, PRJ-23, PRJ-26, PRJ-29, GAP-16, GAP-27, GAP-29, GAP-2's `sandbox.sh` row); the project-tool design's amendment; the Mac re-check plan, report-only, its outcome recorded in the `/var/tmp` follow-up backlog.
+
+Not covered: the v0.11.0 CHANGELOG body beyond the window's edits; the component pages other reviewers owned; review-log fixes checked for presence in the code, not run.

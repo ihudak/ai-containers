@@ -1,6 +1,7 @@
 # Bugs review — 2026-11-17
 
 - **Review date:** 2026-11-17
+- **Updated 2026-12-15:** the next whole review, of `104fcc8..949705a`, is [2026-12-15-bugs-review.md](2026-12-15-bugs-review.md) (31 bugs: GIT-110 to GIT-112, LNCH-37 to LNCH-39, PRJ-30 to PRJ-35, REPO-33 to REPO-36, RT-19 to RT-23, BLD-12, BLD-13, TST-72, TST-73, DOC-18 to DOC-23) with [2026-12-15-feature-gaps-review.md](2026-12-15-feature-gaps-review.md) (GAP-33 to GAP-38). Findings made after 2026-12-15 go there.
 - **Last reviewed commit:** `104fcc8` (`104fcc8f5db456c1aef4bb11737da4f30c056c8c`, main, 2026-11-16 — "docs(reviews): GIT-102 is closed as a stated limit, the user's choice")
 - **Window reviewed:** everything changed since the last whole review ([2026-10-26](2026-10-26-bugs-review.md), which stopped at `bec1c57`), so `bec1c57..104fcc8`: 441 non-merge commits, 245 files, 51,320 lines added. Pre-window code was in scope where a reviewer hit a real defect; such findings say "Introduced: before the window". 24 of the 39 do, at least in part: the window's own reviews were narrow, one fix at a time, so older code next to it was rarely looked at again.
 - **Rule:** only defects present at `104fcc8`. Nothing already in the 2026-10-26 logs is filed again, nor any stated limit or closed decision there (GIT-12, GIT-13, LNCH-7, GIT-87, GIT-92, GIT-102, BLD-8's trade, PLAT-4, AGENTS.md's "Not covered" lists). A finding that an older fix left incomplete names that fix.
