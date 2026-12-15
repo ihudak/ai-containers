@@ -461,6 +461,14 @@ out="$(HOME="$TMP/homelink35" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOL
 [[ "$rc" -ne 0 && -d "$G35" && "$out" == *"the running container c35 binds"* ]] \
   && pass "GAP-35 … with HOME reached through a link, the real path docker reports is matched" \
   || fail "GAP-35 rm with HOME through a link (rc=$rc; got: $out)"
+# … and the path through the link, as the launch spelled it: a daemon that does
+# not resolve a bind's source (Docker Desktop's) reports it so.
+printf 'c35 %s/.ai-containers/gap35/.claude\n' "$TMP/homelink35" > "$TMP/binds35l"
+out="$(HOME="$TMP/homelink35" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FAKE_RUNNING_VOL="$FAKE_RUNNING_VOL" \
+  FAKE_RUNNING_BIND="$TMP/binds35l" bash "$REPO_DIR/group.sh" rm gap35 --yes 2>&1)"; rc=$?
+[[ "$rc" -ne 0 && -d "$G35" && "$out" == *"the running container c35 binds"* ]] \
+  && pass "GAP-35 … and so is the path through the link, as a daemon that does not resolve it reports" \
+  || fail "GAP-35 rm with HOME through a link, the bind reported through it (rc=$rc; got: $out)"
 rm -f "$TMP/homelink35"
 # With no owner key in this home, no label tells another home's container from
 # this one's: a labelled container that binds the directory is counted. And a
@@ -1079,7 +1087,8 @@ out="$(FAKE_LABEL_FAIL=ai-containers-rvm-tlf run_group rm tlf --yes)"; rc=$?
   && pass "rm refuses when docker cannot read the Ruby volume's labels, keeping another home's volume" \
   || fail "rm with the Ruby volume's labels unreadable (rc=$rc; got: $out)"
 # Each label rm judges a Ruby volume by, read alone and failing, refuses too.
-for key in ai-containers.vartmp-group ai-containers.android-sdk-group ai-containers.rvm-group ai-containers.owner; do
+for key in ai-containers.vartmp-group ai-containers.cache-group ai-containers.android-sdk-group ai-containers.repo \
+           ai-containers.workcopy ai-containers.rvm-group ai-containers.owner; do
   out="$(FAKE_LABEL_FAIL=ai-containers-rvm-tlf FAKE_LABEL_FAIL_KEY="$key" run_group rm tlf --yes)"; rc=$?
   [[ "$rc" -ne 0 && -d "$GR/tlf" && "$out" == *"docker could not say whose ai-containers-rvm-tlf is"* ]] \
     && tvol ai-containers-rvm-tlf && tvol ai-containers-vartmp-tlf \
@@ -1630,6 +1639,22 @@ out="$(run_group rm x-android-sdk-an --yes)"; rc=$?
   && pass "rm leaves a nested prefix's Android SDK volume that has the group's Ruby volume name, naming it" \
   || fail "rm, an Android SDK volume with a Ruby volume name (rc=$rc; got: $out)"
 tclean ai-containers-rvm-x-android-sdk-an
+# A temp, cache or Android SDK volume of the group's name with no label of its
+# kind is judged by the other kinds' labels (_vol_kind_said): each of those, read
+# alone and failing, refuses too, keeping the directory and the volume. Read as
+# none, the volume was one with no label, offered to docker volume rm.
+for kk in vartmp:ai-containers.vartmp-group cache:ai-containers.cache-group android-sdk:ai-containers.android-sdk-group; do
+  for key in ai-containers.vartmp-group ai-containers.cache-group ai-containers.android-sdk-group \
+             ai-containers.rvm-group ai-containers.repo ai-containers.workcopy; do
+    [[ "$key" != "${kk#*:}" ]] || continue
+    v="ai-containers-${kk%%:*}-kls"; mkdir -p "$GR/kls"; : > "$FAKE_VOLUMES_DIR/$v"
+    out="$(FAKE_LABEL_FAIL="$v" FAKE_LABEL_FAIL_KEY="$key" run_group rm kls --yes)"; rc=$?
+    [[ "$rc" -ne 0 && -d "$GR/kls" && "$out" == *"docker could not say whose $v is"* ]] && tvol "$v" \
+      && pass "rm refuses when docker cannot read the $key label alone of an unlabelled ${kk%%:*} volume" \
+      || fail "rm, an unlabelled ${kk%%:*} volume with its $key label unreadable (rc=$rc; got: $out)"
+    rm -rf "$GR/kls"; tclean "$v"
+  done
+done
 
 # With ~/.ai-containers itself gone (as for the cache volume above): a labelled
 # Android SDK volume is an orphan; an unlabelled one, or a nested prefix's, is
