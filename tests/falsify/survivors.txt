@@ -792,29 +792,12 @@ tests/portability.sh:return-flip:ab48601bc043d3f71135560f6f580cf13e73f33c
   here: its inversion survived on macOS too until test-portability.sh asserted
   `_P_PROC == 0` where there is no /proc, and it is now killed on both hosts.
 
-# ── 20 ────────────────────────────────────────────────────────────────────────
-GROUP: inspect's unpushed count is guarded twice, and either guard alone gives '?'
-repo-git-reset.sh:logic-flip:32431e659d38deead4af297715701e4c493d4218
-repo-git-reset.sh:logic-flip:7be89bf264a60fcf267bbbe164579af697e1d1be
-    if [[ -n "$cloned" && "$oid" != '?' ]]; then          (a branch's count)
-    if [[ -n "$cloned" && "$detached" != '?' ]]; then     (a detached HEAD's, REPO-21)
-  damaged:  `||` — the count is attempted when only one of the two holds.
-  EQUIVALENT: both ways out of the guard print the same `?`. With no clone, F
-  names a directory git clone removed when it failed, so `git -C "$F" rev-list`
-  fails and the count falls back to `?`. With an oid of `?`, `rev-list --count ?`
-  fails too. Not because `?` is no revision: git reads it as a pathspec (it holds a
-  glob character), and then refuses the `--not` that follows it ("option '--not'
-  must come before non-option arguments", 2.34 and 2.53). This verdict therefore
-  rests on ARGUMENT ORDER: with `--not --remotes=origin` before "$oid" the count
-  would be 0, the record would say so, and a test could kill the mutant. Reorder
-  that call and this entry must be re-measured. Either failure takes the `|| unpushed='?'` fallback,
-  and the regex check that follows does the same. So the BRANCH record is
-  byte-identical, and no test could tell the guard from its damage. The
-  DETACHED count (REPO-21) copies the call, argument order included, so the
-  same holds for its record. The guard
-  saves a doomed git call, not a wrong answer. A clone killed by a signal, which
-  leaves its directory behind, would still fail in rev-list: it has no refs
-  under origin and may lack the object.
+# ── 20 ──── removed 2026-12-15 ──────────────────────────────────────────────
+# inspect's three unpushed-count guards (branch, detached HEAD, REF) were
+# classed EQUIVALENT on the claim that a failed clone leaves no directory. A
+# clone SIGKILLed (the OOM killer: the helper runs under --memory) leaves it,
+# and the damaged guards then count from it; test-repo-git-reset.sh's killed-
+# clone check kills all three.
 
 # ── 21 ────────────────────────────────────────────────────────────────────────
 GROUP: env_var's skip rule for blank and comment lines is also implied by its match

@@ -235,7 +235,7 @@ if [[ "$1" == "run" ]]; then
       [[ -z "${HELPER_MODULES:-}" ]] || printf 'MODULE|sub\nMODULE-MORE|2\n'
       # HELPER_OTHER_REFS: refs outside branches and tags, and linked worktrees'
       # detached HEADs (REPO-33).
-      [[ -z "${HELPER_OTHER_REFS:-}" ]] || printf 'REF|refs/notes/commits|1\nREF|refs/original/refs/heads/main|0\nREF|refs/wip/x|?\nREF-MORE|2\nWTHEAD|wt|2\nWTHEAD|wt2|0\nWTHEAD-MORE|1\n'
+      [[ -z "${HELPER_OTHER_REFS:-}" ]] || printf 'REF|refs/notes/commits|1\nREF|refs/original/refs/heads/main|0\nREF|refs/wip/x|?\nREF-MORE|2\nWTHEAD|wt|2\nWTHEAD|wt2|0\nWTHEAD-MORE|3\n'
       # HELPER_MOVED: tags the remote has at another object (REPO-15).
       [[ -z "${HELPER_MOVED:-}" ]] || printf 'TAG|mvkept|moved|yes\nTAG|mvlost|moved|no\nTAG|mvmurky|moved|?\nTAG|retyped|same|yes\n'
       # HELPER_NO_END: the helper was cut short before its last record (REPO-16).
@@ -721,6 +721,16 @@ if [[ "$RC" != 0 ]] && grep -qF 'docker could not say whether a running containe
   pass "  … nor where docker cannot list the containers that mount it"
 else
   fail "reset with a failing docker ps (rc=$RC; stderr: $(tr '\n' ' ' < "$ERR"))"
+fi
+# … and sync of a git repo refuses the same way: the refusal read as success
+# would report the repo synced with nothing pulled.
+setup_world
+FAKE_PS_FAILS=1 run_repo sync docs
+if [[ "$RC" != 0 ]] && grep -qF 'docker could not say whether a running container mounts volume ai-containers-repo-docs' "$ERR" \
+   && ! grep -qF 'OK: docs synced' "$OUT" && ! grep -qF 'repo-git-reset.sh:/repo-git-reset.sh:ro' "$DOCKER_LOG"; then
+  pass "  … and sync of a git repo refuses the same way"
+else
+  fail "sync of a git repo with a failing docker ps (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); stderr: $(tr '\n' ' ' < "$ERR"))"
 fi
 run_repo reset docs --yes
 if ! grep -qF 'is mounted read-write' "$ERR" && grep -qF 'repo-git-reset.sh:/repo-git-reset.sh:ro' "$DOCKER_LOG"; then
@@ -1808,8 +1818,8 @@ grep -qF 'DROP refs/notes/commits — 1 commit(s) not on any remote  <-- unpushe
   && grep -qF 'DROP 2 more refs outside branches, tags and remote-tracking refs  <-- not listed' "$OUT" \
   && grep -qF "DROP linked worktree wt's detached HEAD — 2 commit(s) not on any remote  <-- unpushed work" "$OUT" \
   && ! grep -qF "worktree wt2's" "$OUT" \
-  && grep -qF "DROP 1 more linked worktrees' detached HEADs  <-- not listed" "$OUT" \
-  && grep -q 'WARNING: 9 item(s) above' "$OUT" \
+  && grep -qF "DROP 3 more linked worktrees' detached HEADs  <-- not listed" "$OUT" \
+  && grep -q 'WARNING: 11 item(s) above' "$OUT" \
   && pass "reset's summary names refs outside branches and tags, and linked worktrees' detached HEADs, and counts them (REPO-33)" \
   || fail "reset's summary of other refs ($(grep -E 'refs/|worktree|WARNING' "$OUT" | tr '\n' ';'))"
 

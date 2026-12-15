@@ -1882,6 +1882,36 @@ if [[ "$RC" == 0 && "$(grep -c '^WTHEAD|w[0-9]*|0$' <<<"$OUT")" == 50 ]] && grep
 else
   fail "inspect's worktree cap (rc=$RC; $(grep -c '^WTHEAD|' <<<"$OUT") records; $(grep '^WTHEAD-MORE' <<<"$OUT"))"
 fi
+# A worktree HEAD that names neither a branch nor an object id is not counted:
+# handed to rev-list in the clone, `HEAD` there is the remote's tip, and the
+# worktree's commits would have read as all pushed.
+W="$(mk_repo othwtodd)"
+mkdir -p "$W/.git/worktrees/odd" && printf 'HEAD\n' > "$W/.git/worktrees/odd/HEAD"
+run_script inspect "$W"
+[[ "$RC" == 0 ]] && grep -qx 'PRIMARY|main' <<<"$OUT" && grep -qx 'WTHEAD|odd|?' <<<"$OUT" \
+  && pass "  … and ? for a worktree HEAD that names neither a branch nor a commit" \
+  || fail "inspect over a worktree HEAD that names neither a branch nor a commit (rc=$RC; out: $(grep -E '^(PRIMARY|STALE|WTHEAD)' <<<"$OUT"))"
+# A clone the kernel killed (the helper runs under --memory, so the OOM killer
+# can) leaves its directory behind, git having no chance to remove it. inspect
+# says STALE, and no count comes from that leftover: there a branch, a detached
+# HEAD and a ref on pushed commits each read 0, all pushed.
+W="$(mk_repo killed)"
+g "$W" checkout -q -b tracked origin/shared >/dev/null 2>&1
+g "$W" update-ref refs/keep/pushed "$(g "$W" rev-parse origin/shared)" >/dev/null 2>&1
+g "$W" checkout -q --detach origin/shared >/dev/null 2>&1
+mkdir -p "$TMP/killed-bin"
+# The marker says the real clone ran and worked, so the check below is about a
+# clone left behind, not one that never happened.
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = clone ] && { "%s" "$@" && : > "%s"; exit 137; }; done\nexec "%s" "$@"\n' \
+  "$(command -v git)" "$TMP/killed-bin/cloned" "$(command -v git)" > "$TMP/killed-bin/git"
+chmod +x "$TMP/killed-bin/git"
+PATH="$TMP/killed-bin:$PATH" run_script inspect "$W"
+if [[ "$RC" == 0 && -e "$TMP/killed-bin/cloned" ]] && grep -q '^STALE|' <<<"$OUT" && grep -q '^BRANCH|tracked|?|' <<<"$OUT" \
+   && grep -qx 'DETACHED|?' <<<"$OUT" && grep -qx 'REF|refs/keep/pushed|?' <<<"$OUT"; then
+  pass "  … and a clone killed after it was made counts nothing: every count is ?"
+else
+  fail "inspect after a clone killed by a signal (rc=$RC; clone ran: $([[ -e "$TMP/killed-bin/cloned" ]] && echo yes || echo no); out: $(grep -E '^(STALE|BRANCH|DETACHED|REF)' <<<"$OUT" | tr '\n' ' '))"
+fi
 
 # REPO-23: the clone's index is empty, so a checkout over the volume's files
 # applied an untracked .gitattributes of the agent's to every file it wrote, and
