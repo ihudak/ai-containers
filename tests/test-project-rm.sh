@@ -114,6 +114,17 @@ ok "rm lists a detached HEAD's unpushed commits and a submodule's repository as 
 risk git $'PRIMARY|main\nBRANCH|main|0|current\nDETACHED|0\nWORKTREE|clean\nEND|inspect\n'
 ok "rm lists a detached HEAD whose commits are all on the remote as nothing at risk" \
   bash -c '[[ "$1" == *"nothing at risk"* ]]' _ "$(copy_line 1)"
+# REPO-33: a ref outside branches and tags, and a linked worktree's detached
+# HEAD, go with the copy too: at risk where they hold commits on no remote, or an
+# unknown count; nothing at risk where every commit is on a remote.
+risk git $'PRIMARY|main\nBRANCH|main|0|current\nREF|refs/notes/commits|1\nREF|refs/wip/x|?\nREF-MORE|2\nWTHEAD|wt|3\nWTHEAD-MORE|1\nWORKTREE|clean\nEND|inspect\n'
+ok "rm lists refs outside branches and tags, and a linked worktree's detached HEAD, as at risk (REPO-33)" \
+  bash -c '[[ "$1" == *"AT RISK"* && "$1" == *"refs/notes/commits: 1 unpushed"* && "$1" == *"refs/wip/x: unpushed count unknown"* \
+            && "$1" == *"2 more refs outside branches, tags and remote-tracking refs"* && "$1" == *"linked worktree wt'"'"'s detached HEAD: 3 unpushed"* \
+            && "$1" == *"1 more linked worktrees"* ]]' _ "$(copy_line 1)"
+risk git $'PRIMARY|main\nBRANCH|main|0|current\nREF|refs/original/refs/heads/main|0\nWTHEAD|wt|0\nWORKTREE|clean\nEND|inspect\n'
+ok "  … and such refs whose commits are all on the remote as nothing at risk" \
+  bash -c '[[ "$1" == *"nothing at risk"* ]]' _ "$(copy_line 1)"
 risk git $'PRIMARY|main\nBRANCH|main|0|current\n'
 ok "rm lists a copy whose inspection was cut short as not checked" \
   bash -c '[[ "$1" == *"NOT CHECKED"*"cut short"* ]] && grep -qxF "1 working cop(y/ies) at risk or not checked." "$2"' _ "$(copy_line 1)" "$TMP/out"

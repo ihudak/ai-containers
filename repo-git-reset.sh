@@ -57,6 +57,12 @@ inspect  Clone the recorded remote privately, then report on stdout, one
            STASH|<entries>                 only when the volume has a stash
            MODULE|<name>                   a submodule's repository in .git/modules
            MODULE-MORE|<n>                 how many more past the first 50
+           REF|<name>|<unpushed>           a ref outside branches, tags and remote-tracking
+                                           refs (notes, refs/wip/*, a linked worktree's
+                                           refs/worktree/*); ? for one that names no commit
+           REF-MORE|<n>                    how many more past the first 50
+           WTHEAD|<worktree>|<unpushed>    a linked worktree's detached HEAD
+           WTHEAD-MORE|<n>                 how many more past the first 50
            TAG|<name>|<kept>|<on-remote>   one per local tag of the volume:
                                            <kept> yes, no, moved (the remote has
                                            it on another commit), same (on the
@@ -304,6 +310,44 @@ other_ref() {
   done < <(cut -c1-4200 "$gd/packed-refs")
 }
 
+# volume_other_refs <dir>: "<name>\t<oid>" per ref outside refs/heads,
+# refs/tags and refs/remotes, and not refs/stash (the STASH record's): git notes,
+# refs/wip/*, refs/original/*, a tool's keep refs, and each linked worktree's own
+# refs (refs/worktree/*, refs/bisect/*, refs/rewritten/*, under
+# worktrees/<id>/refs, and not its reflog under worktrees/<id>/logs). Named from
+# .git, read as volume_refs reads a ref; a loose one wins over packed-refs.
+# Remote-tracking refs are not listed: the fresh clone brings origin's back as
+# origin has them now, and another remote's go (docs/repos-and-mounts.md says
+# so). Listed, every branch squash- or rebase-merged and deleted since the last
+# sync read as the user's unpushed work, and counting them made inspect slow on
+# a repository with thousands (the review of the REPO-33 fix).
+volume_other_refs() {
+  local gd="$1/.git" f name line oid ref rq
+  local -A seen=()
+  glob_quoted "$gd/refs" rq
+  while IFS= read -r -d '' f; do
+    name="${f#"$gd/"}"
+    line="$(head -c 200 "$f" 2>/dev/null)"; line="${line%%$'\n'*}"
+    if [[ "$line" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then oid="$line"; else oid='?'; fi
+    if [[ "$name" == *[$'\n\t']* ]]; then name="${name//[$'\n\t']/?}"; oid='?'; fi
+    seen[$name]=1
+    printf '%s\t%s\n' "$name" "$oid"
+  done < <(find "$gd/refs" -mindepth 1 -type f ! -path "$rq/heads/*" ! -path "$rq/tags/*" \
+             ! -path "$rq/remotes/*" ! -path "$rq/stash" -print0 2>/dev/null
+           find "$gd/worktrees" -mindepth 2 -maxdepth 2 -type d -name refs -exec find {} -type f -print0 \; 2>/dev/null)
+  [[ -f "$gd/packed-refs" ]] || return 0
+  while IFS=' ' read -r oid ref; do
+    [[ "$ref" == refs/* ]] || continue
+    case "$ref" in refs/heads/*|refs/tags/*|refs/remotes/*|refs/stash) continue ;; esac
+    name="$ref"
+    if [[ "$name" == *$'\t'* ]]; then name="${name//$'\t'/?}"; oid='?'; fi
+    [[ -z "${seen[$name]:-}" ]] || continue
+    seen[$name]=1
+    [[ "$oid" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || oid='?'
+    printf '%s\t%s\n' "$name" "$oid"
+  done < <(cut -c1-4200 "$gd/packed-refs")
+}
+
 # volume_head <dir>: the checked-out branch's name, from HEAD as text; nothing
 # for a detached or unreadable HEAD.
 volume_head() {
@@ -460,6 +504,46 @@ cmd_inspect() {
     (( n <= 50 )) && printf 'MODULE|%s\n' "$(shown "${m#"$gd/modules/"}")"
   done
   (( n > 50 )) && printf 'MODULE-MORE|%s\n' "$(( n - 50 ))"
+  # Refs outside refs/heads, refs/tags and refs/remotes (git notes, refs/wip/*,
+  # refs/original/*, a linked worktree's own refs), and each linked worktree's
+  # detached HEAD, hold commits
+  # that replacing .git drops, and the confirmation listed none: a reset took a
+  # note, a refs/wip/save commit and a worktree's commit, and exited 0 (bugs
+  # review REPO-33; REPO-8's fix listed the stash and tags only, REPO-21's the
+  # main HEAD only). Fifty of each, then a count.
+  local -a others=(); local r w wl
+  mapfile -t others < <(volume_other_refs "$dir")
+  n=0
+  for r in ${others[@]+"${others[@]}"}; do
+    n=$(( n + 1 )); (( n <= 50 )) || continue
+    name="${r%%$'\t'*}"; oid="${r#*$'\t'}"
+    unpushed='?'
+    # Counted only for a ref that names a commit: rev-list counts a blob or a
+    # tree as 0, and such a ref was called safe while its object went with .git
+    # (review of the REPO-33 fix).
+    if [[ -n "$cloned" && "$oid" != '?' ]] \
+       && [[ "$(git -C "$F" -c core.commitGraph=false cat-file -t "$oid^{}" 2>/dev/null)" == commit ]]; then
+      unpushed="$(git -C "$F" -c core.commitGraph=false -c core.multiPackIndex=false \
+        rev-list --count "$oid" --not --remotes=origin --tags 2>/dev/null)" || unpushed='?'
+      [[ "$unpushed" =~ ^[0-9]+$ ]] || unpushed='?'
+    fi
+    printf 'REF|%s|%s\n' "$(shown "$name")" "$unpushed"
+  done
+  (( n > 50 )) && printf 'REF-MORE|%s\n' "$(( n - 50 ))"
+  n=0
+  while IFS= read -r -d '' w; do
+    wl=""; [[ -f "$w/HEAD" ]] && wl="$(head -c 300 "$w/HEAD" 2>/dev/null)"; wl="${wl%%$'\n'*}"
+    [[ "$wl" == 'ref: refs/heads/'* ]] && continue
+    n=$(( n + 1 )); (( n <= 50 )) || continue
+    unpushed='?'
+    if [[ -n "$cloned" && "$wl" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+      unpushed="$(git -C "$F" -c core.commitGraph=false -c core.multiPackIndex=false \
+        rev-list --count "$wl" --not --remotes=origin --tags 2>/dev/null)" || unpushed='?'
+      [[ "$unpushed" =~ ^[0-9]+$ ]] || unpushed='?'
+    fi
+    printf 'WTHEAD|%s|%s\n' "$(shown "${w##*/}")" "$unpushed"
+  done < <(find "$gd/worktrees" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null)
+  (( n > 50 )) && printf 'WTHEAD-MORE|%s\n' "$(( n - 50 ))"
   while IFS=$'\t' read -r name oid; do
     [[ -n "$name" ]] || continue
     kept='?'; on='?'

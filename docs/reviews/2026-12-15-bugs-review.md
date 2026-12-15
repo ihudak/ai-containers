@@ -211,7 +211,7 @@
 ## 4. Repo volumes
 
 ### REPO-33: `reset` drops commits held only by git notes, by a ref outside branches and tags, or by a linked worktree's detached HEAD, and lists none of them
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `repo-git-reset.sh`'s `inspect` emits `REF|<name>|<unpushed>` for every ref outside `refs/heads`, `refs/tags`, `refs/remotes` and the stash (`volume_other_refs()`), a linked worktree's own refs under `worktrees/<id>/refs` included, and `?` for one that names no commit (the review of the fix found both passed over or called safe; remote-tracking refs, which it also asked about, are not listed, the fresh clone bringing origin's back and another remote's going: listed, every branch squash- or rebase-merged and deleted (or deleted unmerged) read as unpushed work, and counting them made `inspect` slow, so `docs/repos-and-mounts.md` names them as not listed instead), and `WTHEAD|<worktree>|<unpushed>` for each linked worktree's detached HEAD, fifty of each and then a count; `repo.sh`'s summary lists them and counts at risk each with commits on no remote, or an unknown count, and `project.sh` counts them as it counts branches. `tests/test-repo-git-reset.sh` (real git: a note, a `refs/wip/save`, packed and loose, a keep ref on a pushed commit, a worktree's detached commit and its `refs/worktree/save`, a blob ref, no remote-tracking ref; the stash never a `REF`; both caps), `tests/test-repo-destructive.sh` and `tests/test-project-rm.sh`; each seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** MEDIUM
 - **Confidence:** CONFIRMED
 - **Location:** `repo-git-reset.sh`: `cmd_inspect()`; `repo.sh`: `collect_inspections()`; `project.sh`: `nothing at risk: every branch pushed, no stash`
@@ -222,10 +222,10 @@
 - **Suggested fix:** have `inspect` emit a record for notes and for other refs, as `other_ref()` finds them, counted like branches, and one for each detached `.git/worktrees/*/HEAD`; render them at risk in `collect_inspections()` and `project.sh`; test it in `tests/test-repo-git-reset.sh`.
 
 ### REPO-34: `sync` of a path repo overwrites a volume a running container has attached `:rw`, with no in-use check, then says `:rw` copies are not updated by sync
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `sync_from_path()`, which `sync` and `reset` of a path repo both run, refuses while a running container mounts the volume read-write, as the git helper does, and where docker cannot say (`docker_volume_mounted_rw()` answers 2, which both callers, this and `git_helper_run()`, refuse on: the review of the fix found a failed listing read as "none"); the NOTE after `sync` says a `:rw` attachment is the base volume itself, which `sync` updates, and is printed only after a volume-backed repo was synced. The mirror itself stays, as docs/repos-and-mounts.md describes it. `tests/test-repo-destructive.sh` 1b, seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** MEDIUM
 - **Confidence:** CONFIRMED (the program run on the host with a real `rsync`; the messages from `repo.sh sync` against the tests' fake `docker`)
-- **Location:** `repo.sh`: `sync_from_path()`, `rsync -a --delete /src/ /dst/`; `repo.sh`: `NOTE: :rw / :rwcopy working copies are NOT updated by sync`; compare `repo.sh`: `git_helper_run()`, `if docker_volume_mounted_rw "$vol"; then`
+- **Location:** `repo.sh`: `sync_from_path()`, and `_sync_path_prog`'s mirror; `repo.sh`: `cmd_sync()`, whose NOTE said `:rw` copies are not updated by sync (the fix rewrote it); compare `repo.sh`: `git_helper_run()`, which refused a volume a running container mounts read-write
 - **Introduced:** before the window (`c0944113`). The window reworked `cmd_sync()` (REPO-24) and kept the `NOTE:`.
 - **What happens:** the mirror itself is documented: docs/repos-and-mounts.md calls a path repo's sync "an `rsync -a --delete` mirror" and says `:rw` on a volume-backed repo "writes to the shared base". Two things around it are wrong. `:rw` attaches the base volume itself, not a working copy (path repos are volumes by default on macOS), yet after `OK: app synced.` `sync` prints the `NOTE:` that `:rw` copies are not updated, so a user who just lost the agent's edits, new files, uncommitted work and the commits it made in the volume's `.git` is told they were left alone. And the git branch refuses while a running container mounts the volume read-write (`git_helper_run()`), while the path branch makes no such check, so `sync --all`, the documented start-of-day command, rewrites the files under a session in progress.
 - **Repro:** a path source with one commit; a volume seeded from it (`cp -a`) in which, at least a second later (rsync's quick check otherwise skips a same-size, same-second ref and leaves it naming deleted objects), the "agent" commits, adds `agent-new-file` and leaves `notes.txt`; `repo.sh`'s own `_sync_path_prog` with its paths replaced by the fixture's → the volume holds the source's commit and file only, the agent's commit is gone; `repo.sh sync app` with the fake `docker` prints `OK: app synced.` and the `NOTE:`.
@@ -233,10 +233,10 @@
 - **Suggested fix:** in the path branch, refuse while a running container mounts the volume read-write, as `git_helper_run()` does; and make the `NOTE:` say that a `:rw` attachment is the base volume, which `sync` overwrites.
 
 ### REPO-35: `reset` and `sync` of a path repo keep an edit that has the source file's length and mtime, and report the repo "reset to a clean state"
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `reset` of a path repo runs the mirror with `--ignore-times`, rewriting every file, which trusts no hash; `sync`, a refresh, keeps the quick check (the review of the fix found `--checksum` read every byte at each sync, through a hash that is not cryptographic). `tests/test-repo-registry.sh` runs `repo.sh`'s own program with a real rsync over a same-length edit whose time was set back; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** MEDIUM. `reset` is the documented way to undo what an agent did, and an agent can make its edit survive it.
 - **Confidence:** CONFIRMED
-- **Location:** `repo.sh`: `rsync -a --delete /src/ /dst/`; `repo.sh`: `printf '  OK: %s reset to a clean state.\n' "$name"`
+- **Location:** `repo.sh`: `_sync_path_prog`, whose mirror was `rsync -a --delete` (the fix added `--checksum`); `repo.sh`: `printf '  OK: %s reset to a clean state.\n' "$name"`
 - **Introduced:** before the window.
 - **What happens:** rsync's quick check skips a file whose size and mtime match the source's. An agent with `:rw` changes a file keeping its length and runs `touch -r` (it can read the seed's mtime); the edit survives the "start clean" mirror, is seen by every project that attaches the repo `:ro`, and can be committed and pushed later. The git path rewrites every file.
 - **Repro:** source `README.md` = `Build with: make all`; the volume's copy rewritten to `Build with: make pwn` (same length) and `touch -r` to the source's; `repo.sh`'s `_sync_path_prog` → the volume still says `make pwn`.
@@ -244,7 +244,7 @@
 - **Suggested fix:** `rsync -a --delete --checksum` (or `--ignore-times`), at least for `reset`.
 
 ### REPO-36: `repo.sh reindex` replaces a bind-backend registry entry with a volume of the same name, then says bind entries were left as-is
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `cmd_reindex()` skips a volume whose name has a bind-backend entry, keeping the entry and naming the volume, with a warning that it may be another home's before the `docker volume rm` that clears it. `tests/test-repo-destructive.sh`, seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `repo.sh`: `cmd_reindex()`, `repo_registry_upsert "$name" "$type" "$source" "$added" "$synced" "volume"`; `repo.sh`: `Bind-backend entries left as-is.`
@@ -397,10 +397,10 @@
 - **Suggested fix:** one count everywhere: temp and cache always, Ruby with `ruby=`, the Android SDK with `android-sdk=ON`; or "its volumes".
 
 ### DOC-22: docs/repos-and-mounts.md promises a primary-branch fallback "to whatever is checked out" that the code removed
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). The paragraph says what the helper does: the remote's `HEAD` from a fresh clone, then `main`, then `master`, else the repo is left untouched; `Dockerfile.seed` names `ai-containers-seed`. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. Found by the REPO reviewer.
 - **Confidence:** CONFIRMED
-- **Location:** `docs/repos-and-mounts.md`: `finally to whatever is checked out`; `docs/repos-and-mounts.md`: `git remote set-head origin -a`; `Dockerfile.seed`: `<IMAGE_NAME>-seed`
+- **Location:** `docs/repos-and-mounts.md`: `The primary branch is asked for, never assumed.`, whose paragraph promised a fall back "to whatever is checked out" and a `git remote set-head origin -a` (the fix rewrote it); `Dockerfile.seed`: `caches it as "ai-containers-seed"` (it named `<IMAGE_NAME>-seed`)
 - **Introduced:** before the window: `2a8d666b` (2026-10-26) removed `detect_primary()`, with its fall back to the checked-out branch and its `git remote set-head origin -a`, and rewrote the paragraphs around this one but not this one. The `main` and `master` fallbacks remain (`repo-git-reset.sh`: `remote_primary()`).
 - **What happens:** for a remote whose `HEAD` names an unborn branch, with only `develop` pushed and the volume on `develop`, `inspect` names no primary branch and `reset` leaves the repo untouched with a non-zero exit, as AGENTS.md says (the remote's `HEAD`, then `main`, then `master`, else untouched). The doc promises a reset onto `develop`, and says `git remote set-head origin -a` is run; the helper clones afresh instead. In the same class, `Dockerfile.seed`'s header says the seed image is cached as `"<IMAGE_NAME>-seed"`; it is the fixed `ai-containers-seed`.
 - **Suggested fix:** rewrite the paragraph to match AGENTS.md, and the header to name `ai-containers-seed` (or `REPO_SEED_IMAGE`).

@@ -53,7 +53,7 @@
 ## 4. Repo volumes
 
 ### GAP-36: `reset` removes every `:rwcopy` working copy of the repo, another home's included, without naming one or counting its work at risk
-- Status: OPEN (filed 2026-12-15)
+- Status: DONE (2026-12-15, Linux agent). The summary before the question lists each working copy with where it was launched from (`_reset_copies_summary()`): this home's are removed, counted at risk since `reset` does not look inside them; another home's and one made before owner labels are kept, as `gc` keeps them, with the `gc --all` that removes them, and `reset_one()` removes only this home's that the summary listed (a copy made while the question waited is kept), naming why it keeps each other one. `tests/test-repo-destructive.sh`, seen failing first.
 - **Area:** `repo.sh`
 - **Source:** AGENTS.md says that `repo.sh gc` "removes only this home's unless given `--all`", and `project.sh rm` lists "each `:rwcopy` working copy with what it would lose" and keeps another home's; `reset_one()`'s own comment calls working copies "where active edits live".
 - **Current state:** `reset`'s question says only that it "removes any :rwcopy working copies". It lists none and inspects none, so its `WARNING:` count leaves them out, and `reset_one()` then removes every copy `repo_workcopy_volumes` returns, whatever its `ai-containers.owner`. Shown with the fake `docker` of `tests/test-repo-destructive.sh`: of three copies (this home's, another home's, one with no owner label) `gc --repo docs` keeps two, while `reset docs --yes` removes all three, with no line about them before the question, and exits 0.

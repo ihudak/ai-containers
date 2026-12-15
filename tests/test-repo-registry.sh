@@ -850,6 +850,26 @@ else
   [[ "$SPRC" == 0 && ! -s "$B/err" && "$(sp_log "$B")" == "rsync -a --delete $B/src/ $B/dst/|chown -R 1000:1000 $B/dst|" ]] \
     && pass "sync_from_path's program mirrors with rsync, deletions included, where the image has it" \
     || fail "sync_from_path's program with rsync (rc=$SPRC; log: $(sp_log "$B"); err: $(tr '\n' ' ' < "$B/err"))"
+  # … and reset's, every file rewritten (--ignore-times), with a real rsync: an
+  # edit of the same length whose modification time was set back to the
+  # source's survived rsync's quick check, and the "clean" volume kept it (bugs
+  # review REPO-35).
+  B="$SP/p3b"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"
+  sp_run "${sp_progs[1]}" "$B" "$SP/bin" 1000:1000 --ignore-times
+  [[ "$SPRC" == 0 && "$(sp_log "$B")" == "rsync -a --delete --ignore-times $B/src/ $B/dst/|chown -R 1000:1000 $B/dst|" ]] \
+    && pass "reset's mirror passes --ignore-times" || fail "reset's mirror (log: $(sp_log "$B"))"
+  if rs_real="$(type -P rsync)"; then
+    sp_bin "$SP/bin-realrsync" 0; ln -s "$rs_real" "$SP/bin-realrsync/rsync"
+    B="$SP/p5"; mkdir -p "$B/src" "$B/dst"
+    printf 'Build with: make all\n' > "$B/src/README"; touch -d '2026-01-02 03:04:05' "$B/src/README"
+    printf 'Build with: make pwn\n' > "$B/dst/README"; touch -r "$B/src/README" "$B/dst/README"
+    sp_run "${sp_progs[1]}" "$B" "$SP/bin-realrsync" 1000:1000 --ignore-times
+    [[ "$SPRC" == 0 ]] && cmp -s "$B/src/README" "$B/dst/README" \
+      && pass "sync_from_path's program mirrors a same-length edit whose time was set back (REPO-35)" \
+      || fail "sync_from_path's program kept the edit (rc=$SPRC; dst: $(cat "$B/dst/README"); err: $(tr '\n' ' ' < "$B/err"))"
+  else
+    printf 'SKIP: the mirror by content, with a real rsync: none on this host\n'
+  fi
   # … and cp, said, where it has not: what the volume holds beyond the source stays.
   B="$SP/p4"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"; : > "$B/dst/old"
   sp_run "${sp_progs[1]}" "$B" "$SP/bin-norsync" 1000:1000

@@ -1297,15 +1297,24 @@ cache_volume_copy_old() {
 }
 
 # Returns 0 if any running container currently mounts docker volume $1.
-# docker_volume_mounted_rw <volume>: a running container mounts it read-write —
-# so an agent there can rewrite it while the host works on it.
+# docker_volume_mounted_rw <volume>: rc 0 when a running container mounts it
+# read-write — so an agent there can rewrite it while the host works on it — 1
+# when none does, 2 when docker cannot say (a listing or an inspect failed),
+# which the callers refuse on: read as "none", a sync mirrored over a volume
+# in use (review of the REPO-34 fix). A container listed and gone before its
+# inspect (they run --rm) mounts nothing: asked again by id, it is passed over.
 docker_volume_mounted_rw() {
-  local cid rw
+  local cid rw ids
+  ids="$(docker ps --quiet --filter "volume=$1" 2>/dev/null)" || return 2
   while IFS= read -r cid; do
     [[ -n "$cid" ]] || continue
-    rw="$(docker inspect --format '{{range .Mounts}}{{if eq .Name "'"$1"'"}}{{.RW}} {{end}}{{end}}' "$cid" 2>/dev/null || true)"
+    if ! rw="$(docker inspect --format '{{range .Mounts}}{{if eq .Name "'"$1"'"}}{{.RW}} {{end}}{{end}}' "$cid" 2>/dev/null)"; then
+      rw="$(docker ps --quiet --filter "id=$cid" 2>/dev/null)" || return 2
+      [[ -z "$rw" ]] || return 2
+      continue
+    fi
     [[ "$rw" == *true* ]] && return 0
-  done < <(docker ps --quiet --filter "volume=$1" 2>/dev/null || true)
+  done <<<"$ids"
   return 1
 }
 

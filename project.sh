@@ -595,6 +595,17 @@ prj_copy_risk() {
         fi ;;
       MODULE) items+=(".git/modules/$rest: a submodule's repository"); held+=(".git/modules/$rest: a submodule's repository") ;;
       MODULE-MORE) items+=("$rest more submodule repositories in .git/modules"); held+=("$rest more submodule repositories in .git/modules") ;;
+      # A ref outside branches and tags, and a linked worktree's detached HEAD,
+      # go with the copy too, and their commits with them (bugs review REPO-33).
+      REF|WTHEAD)
+        br="${rest%%|*}"; unpushed="${rest#*|}"
+        [[ "$kind" == REF ]] || br="linked worktree $br's detached HEAD"
+        if [[ ! "$unpushed" =~ ^[0-9]+$ ]]; then items+=("$br: unpushed count unknown")
+        elif (( 10#$unpushed > 0 )); then
+          items+=("$br: $unpushed unpushed commit(s)"); held+=("$br: $unpushed unpushed commit(s)")
+        fi ;;
+      REF-MORE) items+=("$rest more refs outside branches, tags and remote-tracking refs"); held+=("$rest more refs outside branches, tags and remote-tracking refs") ;;
+      WTHEAD-MORE) items+=("$rest more linked worktrees' detached HEADs"); held+=("$rest more linked worktrees' detached HEADs") ;;
       WORKTREE)
         wt_got=1
         case "$rest" in

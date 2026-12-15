@@ -1430,7 +1430,6 @@ sandbox-common.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
 sandbox-common.sh:logic-flip:b87a455145e454e0b23077c0d1d46eeb42a53570
 sandbox-common.sh:return-flip:ab16e807f67d6a822ad880f972f2c24df0b941ca
 sandbox-common.sh:return-flip:dc834ecb3784c77e14d7be55fb84b52bcfb07451
-sandbox-common.sh:logic-flip:7733fddee5e5a46a222ec0f4fd6fd1304e83b572
 sandbox-common.sh:logic-flip:8787918eb64241b7728a98c29c688107f2000c17
     return 0                (volumes_named, answering from the label table; the
                              last line of repo_base_volumes)
@@ -1439,8 +1438,6 @@ sandbox-common.sh:logic-flip:8787918eb64241b7728a98c29c688107f2000c17
     [[ "$stem" != "$1" ]] || { printf 'workcopy\n'; return 0; }
     [[ "$stem" == "$n" ]] && { printf 'base %s\n' "$n"; return 0; }
                                                 (unlabelled_owner)
-    done < <(docker ps --quiet --filter "volume=$1" 2>/dev/null || true)
-                                                (docker_volume_mounted_rw)
     awk -F'|' '!/^[[:space:]]*(#|$)/ && $1 != "" { print $1 }' … || true
                                                 (repo_registry_names)
   damaged:  each `return 0` becomes `return 1`; each `|| true` becomes `&& true`.

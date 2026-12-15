@@ -91,11 +91,19 @@ case "$1 $2" in
     fi
     printf '%s\n' "$name"; exit 0 ;;
   "ps "*|"ps")
+    # FAKE_PS_FAILS: docker cannot list the containers (review of REPO-34).
+    [[ -z "${FAKE_PS_FAILS:-}" ]] || exit 1
     v=""
-    for a in "$@"; do case "$a" in volume=*) v="${a#volume=}" ;; esac; done
+    for a in "$@"; do case "$a" in volume=*) v="${a#volume=}" ;; id=*)
+      # Asked by id after a failed inspect: FAKE_INSPECT_FAILS=gone, the
+      # container has exited; =fails, it is still running; =psfails, docker
+      # cannot list it.
+      [[ "${FAKE_INSPECT_FAILS:-}" != psfails ]] || exit 1
+      [[ "${FAKE_INSPECT_FAILS:-}" == gone ]] || printf '%s\n' "${a#id=}"; exit 0 ;; esac; done
     [[ -n "$v" ]] && grep -qx -- "$v" "$INUSE" 2>/dev/null && printf 'fake-container-id\n'
     exit 0 ;;
   "inspect fake-container-id"|"inspect --format"*)
+    [[ -z "${FAKE_INSPECT_FAILS:-}" ]] || exit 1
     # The mount query of docker_volume_mounted_rw: RW for every volume listed in
     # $INUSE_RW, false for the rest of $INUSE.
     fmt="$3"; vol="${fmt#*eq .Name \"}"; vol="${vol%%\"*}"
@@ -225,6 +233,9 @@ if [[ "$1" == "run" ]]; then
       [[ -z "${HELPER_DETACHED:-}" ]] || printf 'DETACHED|%s\n' "$HELPER_DETACHED"
       # HELPER_MODULES: submodule repositories in .git/modules (REPO-20).
       [[ -z "${HELPER_MODULES:-}" ]] || printf 'MODULE|sub\nMODULE-MORE|2\n'
+      # HELPER_OTHER_REFS: refs outside branches and tags, and linked worktrees'
+      # detached HEADs (REPO-33).
+      [[ -z "${HELPER_OTHER_REFS:-}" ]] || printf 'REF|refs/notes/commits|1\nREF|refs/original/refs/heads/main|0\nREF|refs/wip/x|?\nREF-MORE|2\nWTHEAD|wt|2\nWTHEAD|wt2|0\nWTHEAD-MORE|1\n'
       # HELPER_MOVED: tags the remote has at another object (REPO-15).
       [[ -z "${HELPER_MOVED:-}" ]] || printf 'TAG|mvkept|moved|yes\nTAG|mvlost|moved|no\nTAG|mvmurky|moved|?\nTAG|retyped|same|yes\n'
       # HELPER_NO_END: the helper was cut short before its last record (REPO-16).
@@ -249,6 +260,13 @@ if [[ "$1" == "run" ]]; then
       [[ -z "${HELPER_RESET_FAILS:-}" ]] || exit 1
       # HELPER_RESET_FAIL_VOL: it fails for this one volume only (REPO-24).
       [[ -z "${HELPER_RESET_FAIL_VOL:-}" || "$*" != *"$HELPER_RESET_FAIL_VOL:/dst"* ]] || exit 1
+      # HELPER_RESET_MAKES_COPY: a launch makes a working copy of docs while the
+      # reset runs, after the summary listed the copies (review of GAP-36).
+      # Its value is this home's owner id, which the copy is labelled with.
+      if [[ -n "${HELPER_RESET_MAKES_COPY:-}" ]]; then
+        : > "$VOLS/ai-containers-repo-docs--wc-late"
+        printf 'ai-containers.repo=docs\nai-containers.launch-dir=/tmp/late\nai-containers.owner=%s\n' "$HELPER_RESET_MAKES_COPY" > "$VOLS/ai-containers-repo-docs--wc-late.labels"
+      fi
       # The records repo.sh renders into prose. SOMETHING-NEW is deliberate: a
       # record type this version of repo.sh does not know must still reach the
       # user, because silence is the one thing a destructive command must never
@@ -419,8 +437,11 @@ for cmd in "rm docs --yes" "reset docs --yes" "gc --repo docs --all --yes"; do
   printf 'docs--wc-ui|git|git@x:docs--wc-ui.git|1700000000|1700000000|volume\n' >> "$HOME/.ai-containers/repos.conf"
   # shellcheck disable=SC2086  # the command's words, split on purpose
   run_repo $cmd
-  [[ -f "$VOLS/ai-containers-repo-docs--wc-ui" ]] && pass "  … $cmd leaves the legacy repo's base" \
-    || fail "$cmd removed docs--wc-ui's base (removed: $(removed))"
+  # reset keeps every unlabelled copy (GAP-36), so for it the base must not even
+  # be listed as one of docs' copies (review of the GAP-36 fix).
+  [[ -f "$VOLS/ai-containers-repo-docs--wc-ui" ]] && { [[ "$cmd" != reset* ]] || ! grep -qF 'working copy ai-containers-repo-docs--wc-ui (' "$OUT"; } \
+    && pass "  … $cmd leaves the legacy repo's base" \
+    || fail "$cmd removed, or listed as docs' copy, docs--wc-ui's base (removed: $(removed))"
 done
 # A legacy repo's own unlabelled working copy is its, not docs': the registered
 # repo with the longest base prefix owns it.
@@ -691,6 +712,16 @@ else
   fail "reset ran git on a read-write-mounted volume (stderr: $(tr '\n' ' ' < "$ERR"))"
 fi
 : > "$INUSE_RW"
+# … nor where docker cannot list the containers that mount it: a failed listing
+# read as "none" (review of the REPO-34 fix).
+setup_world
+FAKE_PS_FAILS=1 run_repo reset docs --yes
+if [[ "$RC" != 0 ]] && grep -qF 'docker could not say whether a running container mounts volume ai-containers-repo-docs' "$ERR" \
+   && ! grep -qF 'repo-git-reset.sh:/repo-git-reset.sh:ro' "$DOCKER_LOG"; then
+  pass "  … nor where docker cannot list the containers that mount it"
+else
+  fail "reset with a failing docker ps (rc=$RC; stderr: $(tr '\n' ' ' < "$ERR"))"
+fi
 run_repo reset docs --yes
 if ! grep -qF 'is mounted read-write' "$ERR" && grep -qF 'repo-git-reset.sh:/repo-git-reset.sh:ro' "$DOCKER_LOG"; then
   pass "… but a read-only mount does not stop it"
@@ -1021,6 +1052,23 @@ reg_after="$(cat "$HOME/.ai-containers/repos.conf")"
   && grep -q '^docs|git|git@x:docs.git|' "$HOME/.ai-containers/repos.conf" \
   && pass "reindex leaves out a volume whose labels the registry cannot hold, saying so, and indexes the rest" \
   || fail "reindex and labels the registry cannot hold (rc=$RC; err: $(tr '\n' '|' < "$ERR"); registry changed: $([[ "$reg_before" == "$reg_after" ]] && echo no || echo yes))"
+
+# REPO-36: a bind-backend entry (a checkout on this machine) whose name a
+# labelled volume also has — another home's, on a daemon several share — was
+# replaced by the volume's labels, and REPOS mounted that volume, while reindex
+# said bind entries were left as they are. It is kept, and the volume named.
+setup_world
+printf 'app|path|%s|1700000000|1700000000|bind\n' "$TMP/hostsrc" >> "$HOME/.ai-containers/repos.conf"
+: > "$VOLS/ai-containers-repo-app"
+printf 'ai-containers.repo=app\nai-containers.type=git\nai-containers.source=git@elsewhere:other/app.git\n' > "$VOLS/ai-containers-repo-app.labels"
+run_repo reindex
+grep -qx "app|path|$TMP/hostsrc|1700000000|1700000000|bind" "$HOME/.ai-containers/repos.conf" \
+  && ! grep -qF 'git@elsewhere' "$HOME/.ai-containers/repos.conf" \
+  && grep -qF 'skip app: a bind-backend entry (a checkout on this machine) has the name of volume "ai-containers-repo-app"' "$ERR" \
+  && grep -qF "may be another home's" "$ERR" \
+  && grep -qF 'indexed docs (git)' "$OUT" && grep -qF 'OK: reindex complete (3 volume-backed repo(s))' "$OUT" \
+  && pass "reindex keeps a bind-backend entry whose name a volume has, and names the volume (REPO-36)" \
+  || fail "reindex and a bind-backend entry (rc=$RC; out: $(tr '\n' '|' < "$OUT"); err: $(tr '\n' '|' < "$ERR"); registry: $(tr '\n' '|' < "$HOME/.ai-containers/repos.conf"))"
 
 # ── 17. gc refuses what it cannot scope ──────────────────────────────────────
 setup_world
@@ -1705,27 +1753,71 @@ else
   fail "  … reset --all with STALE remotes (rc=$RC; err: $(tr '\n' ' ' < "$ERR"))"
 fi
 
+# GAP-36: reset names each :rwcopy working copy before the question, removes
+# this home's, counted at risk since it is not inspected, and keeps another
+# home's and one made before owner labels, as gc does. (Every count below
+# includes docs' two working copies of this home's, projA and projB.)
+setup_world
+: > "$VOLS/ai-containers-repo-docs--wc-other"; : > "$VOLS/ai-containers-repo-docs--wc-legacy"
+printf 'ai-containers.repo=docs\nai-containers.launch-dir=/home/u/p2\nai-containers.owner=sha256:%064d\n' 7 > "$VOLS/ai-containers-repo-docs--wc-other.labels"
+printf 'ai-containers.repo=docs\nai-containers.launch-dir=/home/u/p3\n' > "$VOLS/ai-containers-repo-docs--wc-legacy.labels"
+run_repo reset docs --yes
+grep -qF 'REMOVE working copy ai-containers-repo-docs--wc-projA (launched from /tmp/docs--wc-projA) — not inspected  <-- may hold uncommitted work' "$OUT" \
+  && grep -qF "KEEP working copy ai-containers-repo-docs--wc-other (launched from /home/u/p2) — another home's on this docker" "$OUT" \
+  && grep -qF 'KEEP working copy ai-containers-repo-docs--wc-legacy (launched from /home/u/p3) — made before owner labels' "$OUT" \
+  && [[ ! -e "$VOLS/ai-containers-repo-docs--wc-projA" && -e "$VOLS/ai-containers-repo-docs--wc-other" && -e "$VOLS/ai-containers-repo-docs--wc-legacy" ]] \
+  && grep -qF "docs: kept working copy ai-containers-repo-docs--wc-other (another home's)" "$OUT" \
+  && grep -qF 'docs: kept working copy ai-containers-repo-docs--wc-legacy (made before owner labels)' "$OUT" \
+  && grep -q 'WARNING: 3 item(s) above' "$OUT" \
+  && pass "reset names every working copy first, removes this home's, and keeps another home's and an unlabelled one (GAP-36)" \
+  || fail "reset and working copies ($(grep -E 'working copy|WARNING' "$OUT" | tr '\n' ';'); left: $(n=0; for f in "$VOLS"/*--wc-*; do [[ -e "$f" && "$f" != *.labels ]] && n=$((n + 1)); done; echo "$n"))"
+
+# … and a copy made while the question waited, which the summary never listed, is
+# kept (review of the GAP-36 fix): the helper's reset run makes one here.
+setup_world
+HELPER_RESET_MAKES_COPY="$OWN_ID" run_repo reset docs --yes
+[[ -e "$VOLS/ai-containers-repo-docs--wc-late" ]] && grep -qF 'kept working copy ai-containers-repo-docs--wc-late (made after the summary listed the copies)' "$OUT" \
+  && pass "  … a copy made after the summary listed the copies is kept" \
+  || fail "a copy made during the reset ($(grep -E 'working copy' "$OUT" | tr '\n' ';'))"
+
 # REPO-21: commits on a detached HEAD go with .git, so the summary names them
 # and counts them at risk; one on pushed commits only is not listed.
 setup_world
 HELPER_DETACHED=2 run_repo reset docs --yes
-grep -qF 'DROP the detached HEAD — 2 commit(s) not on any remote  <-- unpushed work' "$OUT" && grep -q 'WARNING: 2 item(s) above' "$OUT" \
+grep -qF 'DROP the detached HEAD — 2 commit(s) not on any remote  <-- unpushed work' "$OUT" && grep -q 'WARNING: 4 item(s) above' "$OUT" \
   && pass "reset's summary names a detached HEAD's unpushed commits and counts them (REPO-21)" \
   || fail "reset's summary of a detached HEAD ($(grep -E 'detached|WARNING' "$OUT" | tr '\n' ';'))"
 setup_world
 HELPER_DETACHED='?' run_repo reset docs --yes
-grep -qF 'DROP the detached HEAD — unpushed count unknown' "$OUT" && grep -q 'WARNING: 2 item(s) above' "$OUT" \
+grep -qF 'DROP the detached HEAD — unpushed count unknown' "$OUT" && grep -q 'WARNING: 4 item(s) above' "$OUT" \
   && pass "  … an unknown count is at risk too" || fail "  … a detached HEAD with an unknown count ($(grep -E 'detached|WARNING' "$OUT" | tr '\n' ';'))"
 setup_world
 HELPER_DETACHED=0 run_repo reset docs --yes
-! grep -q 'detached HEAD' "$OUT" && grep -q 'WARNING: 1 item(s) above' "$OUT" \
+! grep -q 'DROP the detached HEAD' "$OUT" && grep -q 'WARNING: 3 item(s) above' "$OUT" \
   && pass "  … and one whose commits are all on the remote is not listed" || fail "  … a detached HEAD on pushed commits ($(grep -E 'detached|WARNING' "$OUT" | tr '\n' ';'))"
+
+# REPO-33: refs outside branches and tags (git notes, refs/wip/*,
+# refs/original/*) and linked worktrees' detached HEADs go with .git: the summary
+# names them and counts at risk each that holds commits on no remote, or an
+# unknown count; one whose commits are all on a remote is named and not counted.
+setup_world
+HELPER_OTHER_REFS=1 run_repo reset docs --yes
+grep -qF 'DROP refs/notes/commits — 1 commit(s) not on any remote  <-- unpushed work' "$OUT" \
+  && grep -qF 'DROP refs/original/refs/heads/main — its commits are on a remote' "$OUT" \
+  && grep -qF 'DROP refs/wip/x — unpushed count unknown  <-- may hold unpushed work' "$OUT" \
+  && grep -qF 'DROP 2 more refs outside branches, tags and remote-tracking refs  <-- not listed' "$OUT" \
+  && grep -qF "DROP linked worktree wt's detached HEAD — 2 commit(s) not on any remote  <-- unpushed work" "$OUT" \
+  && ! grep -qF "worktree wt2's" "$OUT" \
+  && grep -qF "DROP 1 more linked worktrees' detached HEADs  <-- not listed" "$OUT" \
+  && grep -q 'WARNING: 9 item(s) above' "$OUT" \
+  && pass "reset's summary names refs outside branches and tags, and linked worktrees' detached HEADs, and counts them (REPO-33)" \
+  || fail "reset's summary of other refs ($(grep -E 'refs/|worktree|WARNING' "$OUT" | tr '\n' ';'))"
 
 # REPO-20: a submodule's repository in .git/modules goes with .git.
 setup_world
 HELPER_MODULES=1 run_repo reset docs --yes
 grep -qF "REMOVE .git/modules/sub — a submodule's repository" "$OUT" \
-  && grep -qF 'REMOVE 2 more submodule repositories in .git/modules' "$OUT" && grep -q 'WARNING: 4 item(s) above' "$OUT" \
+  && grep -qF 'REMOVE 2 more submodule repositories in .git/modules' "$OUT" && grep -q 'WARNING: 6 item(s) above' "$OUT" \
   && pass "reset's summary names the submodule repositories in .git/modules, and counts them (REPO-20)" \
   || fail "reset's summary of .git/modules ($(grep -E 'modules|WARNING' "$OUT" | tr '\n' ';'))"
 
@@ -1878,7 +1970,7 @@ HELPER_LOSSES=1 run_repo reset docs --yes
 grep -qF 'DROP the stash (2 entr(y/ies))' "$OUT" && grep -qF 'DROP tag onpushed — not on the remote (the commit it marks is kept by the remote, on a branch or tag)' "$OUT" \
   && grep -qF 'DROP tag lonely — not on the remote, and the commit it marks is on no remote branch or tag' "$OUT" && ! grep -q 'tag v1' "$OUT" \
   && grep -qF 'DROP tag murky — whether the remote has it, or its commit, is unknown' "$OUT" \
-  && grep -q 'WARNING: 4 item(s) above' "$OUT" \
+  && grep -q 'WARNING: 6 item(s) above' "$OUT" \
   && pass "reset's summary names the stash and the tags it drops, and counts what is lost" \
   || fail "reset's summary of a stash and tags ($(grep -E 'DROP|WARNING' "$OUT" | tr '\n' ';'))"
 
@@ -1890,7 +1982,7 @@ grep -qF "REPLACE tag mvkept with the remote's, which marks another commit (this
   && grep -qF "REPLACE tag mvlost with the remote's, which marks another commit — this one's commit is on no remote branch or tag  <-- lost" "$OUT" \
   && grep -qF "REPLACE tag mvmurky with the remote's, which marks another commit — whether the remote keeps this one's commit is unknown" "$OUT" \
   && grep -qF "REPLACE tag retyped with the remote's, which marks the same commit" "$OUT" \
-  && ! grep -q 'DROP tag mv' "$OUT" && grep -q 'WARNING: 3 item(s) above' "$OUT" \
+  && ! grep -q 'DROP tag mv' "$OUT" && grep -q 'WARNING: 5 item(s) above' "$OUT" \
   && pass "reset's summary says a moved tag is replaced, and counts it only when its commit is lost" \
   || fail "reset's summary of moved tags ($(grep -E 'tag mv|WARNING' "$OUT" | tr '\n' ';'))"
 
@@ -1899,7 +1991,7 @@ grep -qF "REPLACE tag mvkept with the remote's, which marks another commit (this
 setup_world
 HELPER_NO_END=1 run_repo reset docs --yes
 grep -qF 'INSPECTION CUT SHORT — branches, the stash and tags it did not report are unknown' "$OUT" \
-  && grep -q 'WARNING: 2 item(s) above' "$OUT" \
+  && grep -q 'WARNING: 4 item(s) above' "$OUT" \
   && pass "reset's summary flags an inspection that was cut short, and counts it at risk" \
   || fail "reset's summary of a cut-short inspection ($(grep -E 'CUT|WARNING' "$OUT" | tr '\n' ';'))"
 setup_world
@@ -1912,7 +2004,7 @@ run_repo reset docs --yes
 setup_world
 HELPER_NESTED=1 run_repo reset docs --yes
 grep -qF 'REMOVE vendor/lib/.git — a git repository inside the checkout' "$OUT" \
-  && grep -qF 'REMOVE 3 more git repositories inside the checkout' "$OUT" && grep -q 'WARNING: 5 item(s) above' "$OUT" \
+  && grep -qF 'REMOVE 3 more git repositories inside the checkout' "$OUT" && grep -q 'WARNING: 7 item(s) above' "$OUT" \
   && pass "reset's summary names the nested repositories it removes, and counts them" \
   || fail "reset's summary of nested repositories ($(grep -E 'REMOVE|WARNING' "$OUT" | tr '\n' ';'))"
 
@@ -1920,7 +2012,7 @@ grep -qF 'REMOVE vendor/lib/.git — a git repository inside the checkout' "$OUT
 # are lost like a deleted branch's: named and counted, never skipped.
 setup_world
 HELPER_MAIN_UNPUSHED=2 run_repo reset docs --yes
-grep -qF "MOVE main to the remote's tip — 2 commit(s) not on any remote" "$OUT" && grep -q 'WARNING: 2 item(s) above' "$OUT" \
+grep -qF "MOVE main to the remote's tip — 2 commit(s) not on any remote" "$OUT" && grep -q 'WARNING: 4 item(s) above' "$OUT" \
   && pass "reset names and counts the primary branch's own unpushed commits" \
   || fail "reset's summary of the primary branch's unpushed commits ($(grep -E 'main|WARNING' "$OUT" | tr '\n' ';'))"
 setup_world
@@ -2134,6 +2226,86 @@ else
   fail "the source mount carries :ro — got: $(runs | head -1)"
 fi
 check "the host source file is untouched by a sync" "real content" "$(cat "$TMP/pathsrc/FILE" 2>/dev/null)"
+
+# 1b. REPO-34: a :rw attachment is the base volume itself, which the mirror
+#     rewrites: not while a running container mounts it read-write (as a git
+#     repo's helper refuses), for sync and reset alike, and the NOTE says sync
+#     updates a :rw attachment.
+setup_path_world
+export INUSE_RW="$TMP/inuse-rw.txt"
+printf 'ai-containers-repo-localvol\n' > "$INUSE"; printf 'ai-containers-repo-localvol\n' > "$INUSE_RW"
+run_repo sync localvol
+if [[ "$RC" != 0 ]] && grep -qF 'volume ai-containers-repo-localvol is mounted read-write by a running container' "$ERR" && ! has_run ":/dst"; then
+  pass "sync mirrors nothing over a path volume a running container mounts read-write (REPO-34)"
+else
+  fail "sync of a read-write-mounted path volume (rc=$RC; stderr: $(tr '\n' ' ' < "$ERR"); runs: $(runs_raw | head -1))"
+fi
+setup_path_world; printf 'ai-containers-repo-localvol\n' > "$INUSE"; printf 'ai-containers-repo-localvol\n' > "$INUSE_RW"
+run_repo reset localvol --yes
+if [[ "$RC" != 0 ]] && grep -qF 'is mounted read-write by a running container' "$ERR" && ! has_run ":/dst"; then
+  pass "  … nor does reset"
+else
+  fail "reset of a read-write-mounted path volume (rc=$RC; stderr: $(tr '\n' ' ' < "$ERR"))"
+fi
+setup_path_world; printf 'ai-containers-repo-localvol\n' > "$INUSE"; : > "$INUSE_RW"
+run_repo sync localvol
+if [[ "$RC" == 0 ]] && has_run ":/dst" && grep -qF 'NOTE: a :rw attachment is the base volume itself, which sync updates.' "$OUT" \
+   && ! grep -qF ':rw / :rwcopy working copies are NOT updated' "$OUT"; then
+  pass "  … a read-only mount does not stop it, and the NOTE says sync updates a :rw attachment"
+else
+  fail "a read-only-mounted path volume, or the NOTE (rc=$RC; out: $(tr '\n' ' ' < "$OUT"))"
+fi
+unset INUSE_RW
+# … nor where docker cannot say whether a container mounts it (a failed listing
+# read as "none" and the mirror ran; review of the REPO-34 fix).
+setup_path_world
+FAKE_PS_FAILS=1 run_repo sync localvol
+if [[ "$RC" != 0 ]] && grep -qF 'docker could not say whether a running container mounts volume ai-containers-repo-localvol' "$ERR" && ! has_run ":/dst"; then
+  pass "  … nor where docker cannot list the containers that mount it"
+else
+  fail "sync with a failing docker ps (rc=$RC; stderr: $(tr '\n' ' ' < "$ERR"))"
+fi
+# A container docker lists and then cannot inspect: still running, docker cannot
+# say, refused; gone (they run --rm), it mounts nothing, and the sync goes on
+# (the re-review of REPO-34).
+setup_path_world
+printf 'ai-containers-repo-localvol\n' > "$INUSE"
+FAKE_INSPECT_FAILS=fails run_repo sync localvol
+r1="$RC"; e1="$(cat "$ERR")"; h1=0; has_run ":/dst" && h1=1
+setup_path_world
+printf 'ai-containers-repo-localvol\n' > "$INUSE"
+FAKE_INSPECT_FAILS=psfails run_repo sync localvol
+r3="$RC"; h3=0; has_run ":/dst" && h3=1
+setup_path_world
+printf 'ai-containers-repo-localvol\n' > "$INUSE"
+FAKE_INSPECT_FAILS=gone run_repo sync localvol
+if [[ "$r1" != 0 && "$e1" == *'docker could not say whether a running container mounts volume ai-containers-repo-localvol'* && "$h1" == 0 ]] \
+   && [[ "$r3" != 0 && "$h3" == 0 ]] && [[ "$RC" == 0 ]] && has_run ":/dst"; then
+  pass "  … a container docker cannot inspect: refused while it runs or cannot be asked about, passed over once gone"
+else
+  fail "a container docker cannot inspect (running: rc=$r1, mirrored=$h1, err: $e1; unaskable: rc=$r3, mirrored=$h3; gone: rc=$RC, err: $(tr '\n' ' ' < "$ERR"))"
+fi
+: > "$INUSE"
+# reset of a path repo rewrites every file (--ignore-times); sync keeps rsync's
+# quick check (REPO-35, its re-review: nothing tested that reset asks for it).
+# (The program spans lines of the log; its arguments follow it.)
+setup_path_world
+run_repo reset localvol --yes
+ri=0; has_run ":/dst" && grep -qE -- ' --ignore-times$' "$DOCKER_LOG" && ri=1
+setup_path_world
+run_repo sync localvol
+si=1; has_run ":/dst" && ! grep -qF -- '--ignore-times' "$DOCKER_LOG" && si=0
+[[ "$ri" == 1 && "$si" == 0 ]] \
+  && pass "reset of a path repo asks the mirror to rewrite every file; sync does not (REPO-35)" \
+  || fail "the mirror's --ignore-times (reset asked: $ri; sync asked: $si)"
+
+# A bind-backend repo's :rw is the live checkout, which sync does not touch: no
+# NOTE about the base volume after it.
+setup_world
+run_repo sync localsrc
+[[ "$RC" == 0 ]] && ! grep -qF 'NOTE: a :rw attachment is the base volume itself' "$OUT" \
+  && pass "  … and the NOTE is not printed after a bind-backend repo's sync" \
+  || fail "the NOTE after a bind repo's sync (rc=$RC; out: $(tr '\n' ' ' < "$OUT"))"
 
 # 2. THE GUARD. Source gone → refuse, and above all run NOTHING: the mirror
 #    deletes, so mirroring from a vanished source is how a volume gets emptied
