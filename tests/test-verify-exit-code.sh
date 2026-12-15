@@ -688,8 +688,9 @@ fi
 
 # ── What the floor container runs ─────────────────────────────────────────────
 # The stub docker only records its arguments, so the command the container runs
-# (apt-get, two safe.directory entries, the bash version, the suite) was never
-# run, and a chain broken by one `||` could skip the suite and still pass. For
+# (apt-get, two safe.directory entries, the signing canary, the bash version,
+# the suite) was never run, and a chain broken by one `||` could skip the suite
+# and still pass. For
 # this run a docker first on PATH runs that command on the host: in the
 # checkout the -v names, with a HOME and git config of its own, an apt-get that
 # does nothing, LC_ALL=C, and only when that checkout's tests/run-all.sh is the
@@ -732,6 +733,28 @@ pl_runs="$(grep -c '^STUB:run-all\.sh$' "$WITNESS_LOG")"
 grep -qE '^STUB-TMPDIR:run-all\.sh .*/\./symlinked-tmp$' "$WITNESS_LOG" \
   && pass "phase 5: the symlinked-TMPDIR run gets TMPDIR spelled with a /./ before the link" \
   || fail "phase 5: the symlinked-TMPDIR run gets TMPDIR spelled with a /./ before the link -- $(grep '^STUB-TMPDIR:run-all' "$WITNESS_LOG" | tr '\n' ' ')"
+# The canary (bugs review TST-69): every commit and tag signs through a gpg and
+# an editor that record their calls and fail.
+pl_canary="$pl_home/.git-canary"
+pl_keys="$(for k in commit.gpgsign tag.gpgsign gpg.program core.editor; do
+  printf '%s=%s ' "$k" "$(git config --file "$pl_home/.gitconfig" --get "$k" 2>/dev/null)"; done)"
+[[ "$pl_keys" == "commit.gpgsign=true tag.gpgsign=true gpg.program=$pl_canary/fail core.editor=$pl_canary/fail " ]] \
+  && pass "phase 5: the floor container signs every commit and tag through the recording canary" \
+  || fail "phase 5: the floor container signs every commit and tag through the recording canary -- got '$pl_keys'"
+pl_rec_rc=0; ( cd "$TMP" && "$pl_canary/fail" -bsau probe ) >/dev/null 2>&1 || pl_rec_rc=$?
+[[ "$pl_rec_rc" == 1 ]] && grep -qxF "$TMP -bsau probe" "$pl_canary/calls" 2>/dev/null \
+  && pass "phase 5: the canary fails and records where it was called and with what" \
+  || fail "phase 5: the canary fails and records where it was called and with what -- rc=$pl_rec_rc, calls: $(cat "$pl_canary/calls" 2>/dev/null)"
+# A recorded call fails the arm: the record made just above stands for a test's.
+# The container's .gitconfig is made afresh, as a new container's would be.
+rm -f "$pl_home/.gitconfig"
+: > "$WITNESS_LOG"
+rc="$(run_verify "$r" 5 PATH="$pl_bin:$TMP/bin:$PATH")"
+expect_rc "phase 5: a test that reached the canary fails the floor arm, its suite green" 1 "$rc"
+grep -qF 'not one of its own (TST-69)' "$TMP/out.log" && grep -qF -- '-bsau probe' "$TMP/out.log" \
+  && pass "phase 5: ... naming the call" \
+  || fail "phase 5: ... naming the call -- $(grep -F 'floor' "$TMP/out.log" | tail -3 | tr '\n' ' ')"
+rm -rf "$pl_canary"
 
 # ── The floor container on an SELinux daemon ──────────────────────────────────
 # It bind-mounts the checkout, which an SELinux daemon refuses a container unless

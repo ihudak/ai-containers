@@ -41,6 +41,12 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
+# Every git this file runs reads only the configuration it makes (bugs review
+# TST-69): a `commit.gpgsign` of yours failed its fixture commits.
+# shellcheck source=lib-git-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+git_config_isolate "$TMP/gitconfig" \
+  || { printf 'SCAFFOLD-FAILED: could not give git a configuration of its own\n'; exit 1; }
 
 # shellcheck source=lib-layer-checks.sh
 source "$REPO_DIR/tests/lib-layer-checks.sh"

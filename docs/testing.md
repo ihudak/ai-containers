@@ -174,6 +174,40 @@ GNU coreutils and BSD/macOS userland disagree on several flags the hermetic suit
 
 They exist because Increment 4's local layer ran the hermetic suite on BSD userland for the first time ever — CI is ubuntu-only — and it found two classes of failure a static scan for GNU-only *commands* could never catch, because both are *path-shape* facts: **macOS canonicalises `/var/folders/…` to `/private/var/folders/…`** (`/var` is itself a symlink to `/private/var`), which broke 19 assertions across `tests/test-parsers.sh`, `tests/test-mutations.sh`, and `tests/test-tool-config-mounts.sh` — every one of them compared a resolved path against an unresolved expectation, not a product defect; and **`/bin/true` does not exist on macOS** (it ships at `/usr/bin/true`), which broke all 8 `tests/test-integration-lib.sh` assertions that hardcoded it as a stand-in executable. Both classes were fixed at the *test's* assumption, never the product: `p_realdir` supplies an independently-derived canonical path instead of comparing against the raw `mktemp -d` output, and the stand-in executable is now fabricated in the test's own scratch dir instead of assumed to exist at a fixed path.
 
+## Your git configuration (`tests/lib-git-config.sh`)
+
+A test that runs git in a repository of its own — a commit, a tag, a merge —
+calls `git_config_isolate "$TMP/gitconfig"` once its temporary directory
+exists, before its first git (bugs review TST-69). The file becomes the test's
+whole global configuration and no system file is read, so a `commit.gpgsign`,
+`tag.gpgSign`, `core.hooksPath` or `init.defaultBranch` of yours reaches none
+of its commits. It carries over one thing: the `safe.directory` entries git
+honours (system, global and command scope), because the floor job runs as root
+on a checkout another user owns, which git reads only through the entry in its
+global configuration, and these tests read the real checkout as well as their
+own. It is a file, not `GIT_CONFIG_COUNT`, because git drops the command scope
+for a clone's upload-pack (measured with git 2.34, the floor's). It also unsets
+what points git at another repository (`GIT_DIR` and the rest, as a suite run
+from a hook would have them) and what changes the repository `git init` makes
+(`GIT_TEMPLATE_DIR`, whose hooks ran at a fixture's first commit,
+`GIT_DEFAULT_HASH`, `GIT_DEFAULT_REF_FORMAT`), names `/dev/null` for the ignore
+and attributes files git reads from `~/.config/git` with no configuration
+naming them, and
+refuses a git that still reads anything else: one before 2.32 ignores
+`GIT_CONFIG_GLOBAL` without a word.
+
+What keeps this true is a canary, not a sweep of the test files. CI's
+suite-floor job and `verify-on-host.sh`'s floor container set `commit.gpgsign`
+and `tag.gpgSign` in their global configuration, with a `gpg.program` and a
+`core.editor` that record every call and fail, and a recorded call fails the
+run. A test that commits with that configuration is red whether its commit
+fails or it reads past the failure, as `tests/test-bash-dialect-lint.sh` did
+(it asked gpg to sign, and passed). Commits have no reliable text shape to
+sweep for: `git -C "$d" commit`, a merge, a tag, a commit inside the product a
+test drives. `tests/test-git-config-isolation.sh` hands the function every
+hostile scope and runs the CI step against stub suites;
+`tests/test-verify-exit-code.sh` runs the container's command.
+
 ## shellcheck: the pinned runner, and what the two layers differ on
 
 **The version of that gate comes from the runner image, which is therefore pinned.** Every job says `runs-on: ubuntu-24.04`, never `ubuntu-latest` — a label GitHub re-points at a new Ubuntu LTS on their schedule, not this repo's. The distro is what holds the toolchain still (24.04 freezes shellcheck at 0.9.0 and bash at 5.2 for the life of the release), so an unpinned runner is an unpinned toolchain underneath a blocking merge gate: what passes could change with nobody having edited this repo. That is not hypothetical here — `cd ""` is a silent no-op on bash 5.1 and 5.2 and an **error** on 5.3 (measured; `survivors.txt` entry 7 records all three), so a label rolled onto a bash-5.3 image changes what the falsify tier reports. The repo already pinned the one image whose bash version it cared about (the `suite-floor` container) and had left the host unpinned under the same reasoning. `tests/test-workflow-runner-pinned.sh` enforces it: every job either names a pinned image or is a reusable-workflow caller with no runner of its own, and all pinned jobs must name the *same* image, so "CI passed" keeps meaning one toolchain. Pinning costs maintenance — GitHub eventually retires an image label and CI breaks — and that is the point: it breaks loudly, at a named place, rather than a gate quietly starting to mean something else.

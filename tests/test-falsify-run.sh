@@ -42,6 +42,12 @@ TMP_OWNER="$BASHPID"
 # Its directories made writable first: the TST-49 checks below plant some that
 # are not, and a red run leaves them in $TMP.
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { find "$TMP" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$TMP"; }' EXIT
+# Every git this file runs reads only the configuration it makes (bugs review
+# TST-69): a `commit.gpgsign` of yours failed its fixture commits.
+# shellcheck source=lib-git-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+git_config_isolate "$TMP/gitconfig" \
+  || { printf 'SCAFFOLD-FAILED: could not give git a configuration of its own\n'; exit 1; }
 
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }

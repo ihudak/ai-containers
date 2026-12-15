@@ -23,8 +23,13 @@ bash -n "$SCRIPT" && pass "release-title.sh bash -n" || fail "release-title.sh b
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
-export GIT_CONFIG_GLOBAL="$TMP/gitconfig"; : > "$GIT_CONFIG_GLOBAL"
-export GIT_CONFIG_SYSTEM=/dev/null
+# Every git this file runs reads only the configuration it makes, but for the
+# safe.directory the floor job's checkout needs: section 8 reads this
+# repository's own tags (bugs review TST-69, TST-71).
+# shellcheck source=lib-git-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+git_config_isolate "$TMP/gitconfig" \
+  || { printf 'SCAFFOLD-FAILED: could not give git a configuration of its own\n'; exit 1; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
@@ -118,8 +123,13 @@ fi
 # Not a fixture: the convention this script assumes — that release tags are
 # annotated with a descriptive subject — is either true of this repo's history
 # or the script is built on sand.
-last_tag="$(git -C "$REPO_DIR" tag --sort=-v:refname 2>/dev/null | head -1)"
-if [[ -n "$last_tag" ]]; then
+# A git that cannot read the repository (dubious ownership, not a checkout) is
+# not "no tags": that passed in the floor job having checked nothing (TST-71).
+tags="$(git -C "$REPO_DIR" tag --sort=-v:refname 2>"$TMP/tags.err")"; tags_rc=$?
+last_tag="$(head -1 <<<"$tags")"
+if [[ "$tags_rc" -ne 0 ]]; then
+  fail "this repository's tags can be read (git exited $tags_rc: $(head -1 "$TMP/tags.err"))"
+elif [[ -n "$last_tag" ]]; then
   t="$(cd "$REPO_DIR" && bash "$SCRIPT" "$last_tag" 2>&1)"
   if [[ "$t" != "$last_tag" ]]; then
     pass "this repo's most recent tag ($last_tag) carries a descriptive message"
