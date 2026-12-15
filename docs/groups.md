@@ -37,8 +37,9 @@ The default group is named `default`. Its directory is `~/.ai-containers/default
 └── java-backend/       ← another custom group
 ```
 
-Three things a group owns are **not** in this directory: they are Docker
-volumes, on every platform. Its containers' `/var/tmp` is the volume
+Up to four things a group owns are **not** in this directory: they are Docker
+volumes, on every platform — the temp and cache volumes always, the Ruby one
+with `ruby=`, the Android SDK one with `android-sdk=ON`. Its containers' `/var/tmp` is the volume
 `ai-containers-vartmp-<group>` and their `~/.cache` the volume
 `ai-containers-cache-<group>`, which the group's first launch makes (see
 [What survives a restart](#what-survives-a-restart)), and its Ruby home
@@ -279,7 +280,7 @@ A group is mostly a plain directory, so standard shell tools still work for
 inspecting, backing up, and duplicating one:
 
 ```bash
-# List groups (and their Ruby and temp volumes)
+# List groups (and their Ruby, temp, cache and Android SDK volumes)
 ./group.sh list
 ./group.sh list --sizes   # each volume's size, and a GROUP DIR column: du -sh of the group directory
                           # ("at least <size>" where du cannot read all of it)
@@ -296,16 +297,19 @@ too, which can be large (not `/var/tmp` or `~/.cache`, which are volumes):
 `./group.sh list --sizes` shows how large, and
 [What survives a restart](#what-survives-a-restart) how to clear them first.
 
-**Deleting is the exception.** From its first launch the group also owns a
-Docker volume holding its `/var/tmp`, and once you have built with a `ruby=`
-version another holding its Ruby home (see
+**Deleting is the exception.** From its first launch the group also owns Docker
+volumes holding its `/var/tmp` and its `~/.cache` (Playwright's browsers, the
+qmd index), once you have built with a `ruby=` version another holding its Ruby
+home, and with `android-sdk=ON` one holding its Android SDK (see
 [What survives a restart](#what-survives-a-restart) and
-[Ruby (via rvm)](components/ruby.md) for why neither can be a directory), and a
+[Ruby (via rvm)](components/ruby.md) for why none can be a directory), and a
 bare `rm -rf` would orphan them — potentially several GB with nothing left
-pointing at them. Use `group.sh`, which removes all three together:
+pointing at them. Use `group.sh`, which removes the directory and its volumes
+together (refusing while a running container binds the directory or mounts a
+volume it would remove):
 
 ```bash
-# Remove a group: its directory, its Ruby volume and its temp volume (irreversible)
+# Remove a group: its directory and its volumes (irreversible)
 ./group.sh rm docs
 
 # Already deleted directories by hand? Collect the orphaned volumes:
@@ -345,8 +349,9 @@ clears the way. It never touches repo volumes — those are global and shared ac
 every group; manage them with [`repo.sh`](repos-and-mounts.md#shared-repo-volumes-native-speed--reposh-and-repos).
 
 `cp -a` duplicates the *directory* only. The copy starts with an empty
-`/var/tmp` and an empty Ruby home, and recompiles its configured versions on
-first use.
+`/var/tmp`, an empty `~/.cache`, an empty Ruby home, which recompiles its
+configured versions on first use, and an empty Android SDK volume, which the
+next start installs.
 
 ## Migration notes for upgrading users
 

@@ -699,7 +699,7 @@ FAKE_WC_MISSING=1 FAKE_LABELS="ai-containers-repo-good13=good13" run_sandbox "$T
   || fail "LNCH-31 a dead launcher's record (rc=$RC; $(grep -E '^(volume|run)' "$TMP/docker-calls.txt" | tr '\n' ';' | cut -c1-300); $(head -2 "$ERR" | tr '\n' ' '))"
 # A record whose launcher still runs: another launch is seeding it now, and
 # this one neither copies into nor removes it. This shell stands in for it.
-me31="$(bash -c 'eval "$(awk "/^_seed_proc\\(\\) \\{/,/^}\$/" "$1")"; _seed_proc "$2"' _ "$REPO_DIR/sandbox.sh" "$$")"
+me31="$(bash -c 'eval "$(awk "/^_seed_proc\\(\\) \\{/,/^}\$/" "$1")"; _seed_proc "$2"' _ "$REPO_DIR/sandbox-common.sh" "$$")"
 printf '%s\n' "$me31" > "$rec31"
 : > "$CAPTURE"; : > "$TMP/docker-calls.txt"
 FAKE_WC_MISSING=1 FAKE_LABELS="ai-containers-repo-good13=good13" run_sandbox "$TMP/app"

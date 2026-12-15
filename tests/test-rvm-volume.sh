@@ -185,6 +185,19 @@ vol_out="$(rvm_volume_ensure "x-rvm-g" "$TMP/nonexistent-group-root" "ai-sandbox
   && grep -qF 'ERROR: the volume ai-containers-rvm-x-rvm-g belongs to group "g", not "x-rvm-g".' "$TMP/err" \
   && pass "a Ruby volume of the name labelled for another group is refused" \
   || fail "a Ruby volume of the name labelled for another group (rc=$rc; out=$vol_out; err: $(cat "$TMP/err"))"
+# PRJ-30: prefix ai-containers-rvm-x's repo volume, and its working copy, have
+# the Ruby volume name of groups x-repo-app and x-repo-app--wc-p_1 here.
+: > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app"
+printf 'ai-containers.repo=app\n' > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app.labels"
+: > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app--wc-p_1"
+printf 'ai-containers.repo=app\nai-containers.workcopy=1\n' > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app--wc-p_1.labels"
+for g in x-repo-app x-repo-app--wc-p_1; do
+  vol_out="$(rvm_volume_ensure "$g" "$TMP/nonexistent-group-root" "ai-sandbox" 2>"$TMP/err")"; rc=$?
+  [[ "$rc" -ne 0 && -z "$vol_out" ]] \
+    && grep -qF "ERROR: the volume ai-containers-rvm-$g is a volume of repo \"app\", which repo.sh owns, not the Ruby volume of group \"$g\"." "$TMP/err" \
+    && pass "PRJ-30 a repo volume with group $g's Ruby volume name is refused, not mounted as ~/.rvm" \
+    || fail "PRJ-30 a repo volume with group $g's Ruby volume name (rc=$rc; out=$vol_out; err: $(cat "$TMP/err"))"
+done
 : > "$FAKE_VOLUMES_DIR/ai-containers-rvm-lf"
 printf 'ai-containers.rvm-group=lf\n' > "$FAKE_VOLUMES_DIR/ai-containers-rvm-lf.labels"
 vol_out="$(FAKE_LABEL_FAIL=ai-containers-rvm-lf rvm_volume_ensure "lf" "$TMP/nonexistent-group-root" "ai-sandbox" 2>"$TMP/err")"; rc=$?

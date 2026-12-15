@@ -955,12 +955,23 @@ rvm_volume_ensure() {
     # is refused, and so is one whose labels docker cannot read; the launch goes
     # on without Ruby. One with no label, made before labels, is still the
     # group's, as group.sh takes it.
-    local tl rl cl al
+    # A repo volume, or a :rwcopy working copy, is refused as well: prefix
+    # p-rvm-x's repo volume p-rvm-x-repo-app is group x-repo-app's Ruby volume
+    # name under prefix p (bugs review PRJ-30).
+    local tl rl cl al rp wc
     if ! tl="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.vartmp-group"}}{{end}}' "$vol" 2>/dev/null)" \
        || ! cl="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.cache-group"}}{{end}}' "$vol" 2>/dev/null)" \
        || ! al="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.android-sdk-group"}}{{end}}' "$vol" 2>/dev/null)" \
+       || ! rp="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.repo"}}{{end}}' "$vol" 2>/dev/null)" \
+       || ! wc="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.workcopy"}}{{end}}' "$vol" 2>/dev/null)" \
        || ! rl="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.rvm-group"}}{{end}}' "$vol" 2>/dev/null)"; then
       printf 'ERROR: docker could not say whose the volume %s is (is its daemon up?).\n' "$vol" >&2
+      return 1
+    fi
+    if [[ -n "$rp" || -n "$wc" ]]; then
+      printf 'ERROR: the volume %s is a volume of repo "%s", which repo.sh owns, not the Ruby volume of group "%s".\n' "$vol" "$(_ac_term "${rp:-?}")" "$group" >&2
+      printf '       It is most likely that repo'"'"'s, under another REPO_VOLUME_PREFIX. Give this group\n' >&2
+      printf '       another name, or this home its own REPO_VOLUME_PREFIX.\n' >&2
       return 1
     fi
     # Labels are anyone's to set, and are printed: made safe for the terminal.
@@ -1086,7 +1097,85 @@ cache_group_from_volume() {
   docker_volume_label "$1" 'ai-containers.cache-group'
 }
 
+# ── Seeding records of :rwcopy working copies ──────────────────────────────────
+# A launch records each working copy it is seeding (bugs review LNCH-31;
+# sandbox.sh: `seed_workcopy_volume()`). Read here as well, so that
+# `project.sh mv` judges a copy as a launch does: one whose seeding was cut
+# short is not carried to a new name, where no record would mark it (PRJ-32).
+_seed_dir="${ai_containers_root}/.seeding"
+# seed_record_path <volume>: where a launch keeps that working copy's seeding
+# record: per docker daemon, since another daemon's volume of that name is
+# another volume.
+seed_record_path() {
+  local daemon
+  daemon="$(docker info --format '{{.ID}}' 2>/dev/null | tr -cd 'A-Za-z0-9_.:-')" || daemon=""
+  printf '%s/%s/%s' "$_seed_dir" "${daemon:-unknown}" "$1"
+}
+# _seed_proc <pid>: "<pid> <start time>" of a running process, or nothing; the
+# start time tells a launcher still running from another process given its pid.
+# On Linux from /proc (its 22nd field; a minimal image has no ps), elsewhere
+# (macOS) from ps, in UTC and the C locale, its words joined by _ (review of the
+# LNCH-31 fix: a time zone or locale of another shell gave another string).
+_seed_proc() {
+  local t
+  local -a _sp_w=()
+  if [[ -r "/proc/$1/stat" ]]; then
+    t="$(head -c 4096 "/proc/$1/stat" 2>/dev/null)" || return 0
+    read -r -a _sp_w <<< "${t##*) }"
+    [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
+    return 0
+  fi
+  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || return 0
+  read -r -a _sp_w <<< "$t"
+  (( ${#_sp_w[@]} )) || return 0
+  t="${_sp_w[*]}"; printf '%s %s' "$1" "${t// /_}"
+  return 0
+}
+# _seed_rec_state <record>: 0 when there is none (or it vanished as it was read:
+# that seeding finished), 1 when its launcher runs, 2 when its launcher is gone.
+# A record is linked into place whole, so one that holds nothing is no launch's.
+_seed_rec_held=""
+_seed_rec_state() {
+  _seed_rec_held=""
+  [[ -e "$1" || -L "$1" ]] || return 0
+  _seed_rec_held="$(head -c 200 "$1" 2>/dev/null | head -n 1)" || _seed_rec_held=""
+  [[ -e "$1" || -L "$1" ]] || return 0
+  if [[ -n "$_seed_rec_held" && "$(_seed_proc "${_seed_rec_held%% *}")" == "$_seed_rec_held" ]]; then return 1; fi
+  return 2
+}
+
 # ── Ensuring a temp or cache volume ─────────────────────────────────────────────
+
+# _group_volume_other_kind <volume> <own label key>: what the volume is, printed
+# ("a cache volume of group \"x\"", "a volume of repo \"app\", which repo.sh
+# owns"), when it carries the label of a kind other than the one <own label
+# key> marks; nothing when it carries none; rc 1 when docker cannot read a
+# label. Under nested REPO_VOLUME_PREFIX values each kind's name can be another
+# prefix's volume of another kind (bugs review LNCH-39, PRJ-30).
+_group_volume_other_kind() {
+  local _gok_k _gok_l _gok_w
+  for _gok_k in ai-containers.vartmp-group ai-containers.cache-group ai-containers.android-sdk-group \
+                ai-containers.rvm-group ai-containers.repo; do
+    [[ "$_gok_k" != "$2" ]] || continue
+    _gok_l="$(docker volume inspect --format "{{if .Labels}}{{index .Labels \"$_gok_k\"}}{{end}}" "$1" 2>/dev/null)" || return 1
+    _gok_l="${_gok_l%$'\n'}"
+    if [[ "$_gok_k" == ai-containers.repo ]]; then
+      _gok_w="$(docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.workcopy"}}{{end}}' "$1" 2>/dev/null)" || return 1
+      _gok_w="${_gok_w%$'\n'}"
+      [[ -z "$_gok_l" && -z "$_gok_w" ]] || { printf 'a volume of repo "%s", which repo.sh owns' "$(_ac_term "${_gok_l:-?}")"; return 0; }
+      continue
+    fi
+    [[ -n "$_gok_l" ]] || continue
+    case "$_gok_k" in
+      ai-containers.vartmp-group)      printf 'a temp volume of group "%s"' "$(_ac_term "$_gok_l")" ;;
+      ai-containers.cache-group)       printf 'a cache volume of group "%s"' "$(_ac_term "$_gok_l")" ;;
+      ai-containers.android-sdk-group) printf 'an Android SDK volume of group "%s"' "$(_ac_term "$_gok_l")" ;;
+      ai-containers.rvm-group)         printf 'a Ruby volume of group "%s"' "$(_ac_term "$_gok_l")" ;;
+    esac
+    return 0
+  done
+  return 0
+}
 
 # _group_volume_ensure <kind> <group> <name-var> [<made-var>]: the group's volume
 # of <kind> — temp (/var/tmp) or cache (~/.cache), the two a group's label alone
@@ -1103,7 +1192,7 @@ cache_group_from_volume() {
 # variables are set with printf -v, which a local of the same name here would
 # take instead: every local starts _gve_, and no caller passes such a name.
 _group_volume_ensure() {
-  local _gve_kind="$1" _gve_group="$2" _gve_vol _gve_key _gve_out _gve_err _gve_lab _gve_asked=0 _gve_made=0
+  local _gve_kind="$1" _gve_group="$2" _gve_vol _gve_key _gve_out _gve_err _gve_lab _gve_other="" _gve_asked=0 _gve_made=0
   # How messages name the kind: "a temp volume", "an Android SDK volume".
   local _gve_word="$_gve_kind" _gve_a=a
   [[ "$_gve_kind" != android ]] || { _gve_word="Android SDK"; _gve_a=an; }
@@ -1131,15 +1220,30 @@ _group_volume_ensure() {
     if _gve_out="$(docker volume inspect --format "{{if .Labels}}{{index .Labels \"$_gve_key\"}}{{end}}" "$_gve_vol" 2>/dev/null)"; then
       _gve_lab="${_gve_out%$'\n'}"
       if [[ "$_gve_lab" != "$_gve_group" ]]; then
-        if [[ -z "$_gve_lab" ]]; then
-          printf 'ERROR: the volume %s exists but is not %s %s volume of group "%s": it has no %s volume label.\n' "$_gve_vol" "$_gve_a" "$_gve_word" "$_gve_group" "$_gve_word" >&2
-          printf '       A launch labels the volume it makes, so this one was made some other way: by a\n' >&2
-          printf '       container started with -v %s:<path> before the group'"'"'s first launch, say.\n' "$_gve_vol" >&2
-        else
+        # Only a volume that carries no label of any kind was made by hand (a
+        # `docker run -v`) and is offered a `docker volume rm`. One labelled for
+        # another group, or carrying another kind's label, is most likely that
+        # group's, or that repo's, under another REPO_VOLUME_PREFIX, in use there:
+        # the command, followed, removed it (bugs review LNCH-39).
+        if [[ -z "$_gve_lab" ]] && ! _gve_other="$(_group_volume_other_kind "$_gve_vol" "$_gve_key")"; then
+          printf 'ERROR: docker could not say whose the volume %s is (is its daemon up?).\n' "$_gve_vol" >&2
+          return 1
+        fi
+        if [[ -n "$_gve_other" ]]; then
+          printf 'ERROR: the volume %s exists but is not %s %s volume of group "%s": it is %s.\n' "$_gve_vol" "$_gve_a" "$_gve_word" "$_gve_group" "$_gve_other" >&2
+          printf '       It is most likely that one, under another REPO_VOLUME_PREFIX, in use there. Give\n' >&2
+          printf '       this group another name, or this home its own REPO_VOLUME_PREFIX.\n' >&2
+          return 1
+        elif [[ -n "$_gve_lab" ]]; then
           # The label is anyone's to set, and is printed: made safe for the terminal.
           printf 'ERROR: the volume %s exists but belongs to group "%s", not "%s".\n' "$_gve_vol" "$(_ac_term "$_gve_lab")" "$_gve_group" >&2
-          printf '       It was made for that group, under another REPO_VOLUME_PREFIX or by hand.\n' >&2
+          printf '       It is most likely that group'"'"'s, under another REPO_VOLUME_PREFIX. Give this group\n' >&2
+          printf '       another name, or this home its own REPO_VOLUME_PREFIX.\n' >&2
+          return 1
         fi
+        printf 'ERROR: the volume %s exists but is not %s %s volume of group "%s": it has no %s volume label.\n' "$_gve_vol" "$_gve_a" "$_gve_word" "$_gve_group" "$_gve_word" >&2
+        printf '       A launch labels the volume it makes, so this one was made some other way: by a\n' >&2
+        printf '       container started with -v %s:<path> before the group'"'"'s first launch, say.\n' "$_gve_vol" >&2
         printf '       A launch cannot use it: a volume'"'"'s labels cannot be changed, and group.sh, which\n' >&2
         printf '       knows a group'"'"'s %s volume by its label, would never take it for this group'"'"'s\n' "$_gve_word" >&2
         printf '       (list shows it as not the group'"'"'s; rm names it and leaves it). Once nothing in\n' >&2

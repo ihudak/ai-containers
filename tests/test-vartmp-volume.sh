@@ -156,8 +156,10 @@ out="$(vartmp_volume_ensure docs 2>"$TMP/err")"; rc=$?
 check "a volume labelled for another group returns 1" "1" "$rc"
 check "a volume labelled for another group prints nothing on stdout" "" "$out"
 err="$(cat "$TMP/err")"
-[[ "$err" == "ERROR: "*'"other"'* && "$err" == *"docker volume rm ai-containers-vartmp-docs"* ]] \
-  && pass "the other-group refusal names group other and the docker volume rm" \
+# Most likely that group's under another REPO_VOLUME_PREFIX, in use there: no
+# docker volume rm, which, followed, removed it (bugs review LNCH-39).
+[[ "$err" == "ERROR: "*'"other"'* && "$err" == *"under another REPO_VOLUME_PREFIX"* && "$err" != *"docker volume rm"* ]] \
+  && pass "the other-group refusal names group other, and offers no docker volume rm" \
   || fail "the other-group refusal is wrong (got: $err)"
 
 # The label is anyone's to set (docker volume create --label), and the refusal
@@ -243,9 +245,17 @@ ai-containers.owner=sha256:$(printf '%064d' 7)
   || fail "made by another home just before the create (rc=$rc; out: $out; err: $err)"
 race 3 "ai-containers.vartmp-group=other
 "
-[[ "$rc" -eq 1 && -z "$out" && "$err" == *'belongs to group "other"'* ]] \
-  && pass "made for another group just before the create: refused" \
+[[ "$rc" -eq 1 && -z "$out" && "$err" == *'belongs to group "other"'* && "$err" != *"docker volume rm"* ]] \
+  && pass "made for another group just before the create: refused, with no docker volume rm (LNCH-39)" \
   || fail "made for another group just before the create (rc=$rc; out: $out; err: $err)"
+# LNCH-39: a cache volume at the temp volume's name (prefix ai-containers-cache-x's
+# is group x-vartmp-g's here) is that one's: refused, with no docker volume rm.
+race 3 "ai-containers.cache-group=docs
+"
+[[ "$rc" -eq 1 && -z "$out" && "$err" == *'is not a temp volume of group "docs": it is a cache volume of group "docs".'* \
+   && "$err" != *"docker volume rm"* ]] \
+  && pass "LNCH-39 a cache volume of the temp volume's name: refused, with no docker volume rm" \
+  || fail "LNCH-39 a cache volume of the temp volume's name (rc=$rc; out: $out; err: $err)"
 # A volume that is there, then not, each time it is asked is asked about three
 # times, never forever.
 reset_volumes; : > "$FAKE_CALLS"; : > "$FAKE_VOLUMES_DIR/ai-containers-vartmp-docs"
