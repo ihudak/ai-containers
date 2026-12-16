@@ -473,6 +473,22 @@ ran28() {  # what ran since the last call, by the markers the programs leave
 }
 gq28() { git -C "$g28" -c core.fsmonitor=false -c filter.pwn28.clean=cat "$@" >/dev/null 2>&1; }
 want28() { git -C "$1" -c core.fsmonitor=false describe --tags 2>/dev/null; }   # git's own answer
+
+# rm as PATH finds it, under `ulimit -n 10`: 0 when it removes a directory
+# there, 1 when it cannot, 2 when there is no directory to try it with. The two
+# descriptor checks below need version.sh's cleanup to remove what it made under
+# that limit. Claude Code puts a `#!/bin/sh` stand-in for rm first on PATH for
+# its commands, and dash, Ubuntu's /bin/sh, cannot start a script with ten
+# descriptors, so there the cleanup fails whatever version.sh does (issue #484).
+# In a terminal and in CI, rm is a program and both checks run whole.
+rm_fd10_28() {
+  local d
+  d="$(mktemp -d "$TMP/rm-fd10.XXXXXX")" || return 2
+  bash -c 'ulimit -n 10; rm -rf "$1"' _ "$d" >/dev/null 2>&1
+  [[ -e "$d" ]] || return 0
+  rm -rf "$d"
+  return 1
+}
 # SIGINT reaches the check only where it is not ignored: a job started in the
 # background of a shell without job control ignores it, as the falsify tier's
 # oracles are started, and a bash cannot trap what it started ignoring. GNU
@@ -626,13 +642,21 @@ if mkrepo "$g28" v2.8.0; then
   # removed and left it behind.
   mkdir -p "$TMP/fd28"
   if bash -c 'ulimit -n 10' 2>/dev/null; then
-    for _ in 1 2 3; do
-      got="$(TMPDIR="$TMP/fd28" bash -c 'ulimit -n 10; source "$1/version.sh"; version_engine "$2"' _ "$REPO_DIR" "$g28" 2>&1)"
-    done
-    sleep 0.5
-    [[ "$got" == unknown && -z "$(ls -A "$TMP/fd28")" ]] \
-      && pass "GIT-28 with no descriptor to spare, the version is unknown, nothing else is said, and nothing is left in TMPDIR" \
-      || fail "GIT-28 with no descriptor to spare (got '$got'; left: $(ls -A "$TMP/fd28" | tr '\n' ' '))"
+    rm_fd10_28; rm28=$?
+    if (( rm28 == 0 )); then
+      for _ in 1 2 3; do
+        got="$(TMPDIR="$TMP/fd28" bash -c 'ulimit -n 10; source "$1/version.sh"; version_engine "$2"' _ "$REPO_DIR" "$g28" 2>&1)"
+      done
+      sleep 0.5
+      [[ "$got" == unknown && -z "$(ls -A "$TMP/fd28")" ]] \
+        && pass "GIT-28 with no descriptor to spare, the version is unknown, nothing else is said, and nothing is left in TMPDIR" \
+        || fail "GIT-28 with no descriptor to spare (got '$got'; left: $(ls -A "$TMP/fd28" | tr '\n' ' '))"
+    elif (( rm28 == 1 )); then
+      # The stand-in's own error would be what is said, and the directory what is left.
+      printf 'NOTE: rm (%s) cannot run under ulimit -n 10 here; the descriptor check is not applicable\n' "$(command -v rm)"
+    else
+      fail "GIT-28 scaffold: no directory to try rm in under ulimit -n 10"
+    fi
   else
     printf 'NOTE: ulimit -n 10 is refused here; the descriptor check is not applicable\n'
   fi
@@ -749,9 +773,19 @@ if bash -c 'ulimit -n 10' 2>/dev/null; then
            kill -0 "$j" 2>/dev/null && b=alive || b=gone
            [[ -z "$_ver_cur" ]] && u=clear || u=set
            kill "$j" "$s" 2>/dev/null; printf "%s %s %s %s %s" "$r" "$c" "$a" "$b" "$u"' _ "$REPO_DIR" 2>/dev/null)"
-  [[ "$got" == "1 started gone alive clear" && -z "$(ls -A "$TMP/fdr50")" ]] \
-    && pass "GIT-28 _ver_run with no descriptor kills the command it started, and not the caller's job, and leaves nothing behind" \
-    || fail "GIT-28 _ver_run with no descriptor (status, whether it started its command, that command, the caller's job, _ver_cur: '$got'; left in TMPDIR: $(ls -A "$TMP/fdr50" | head -1))"
+  [[ "$got" == "1 started gone alive clear" ]] \
+    && pass "GIT-28 _ver_run with no descriptor kills the command it started, and not the caller's job" \
+    || fail "GIT-28 _ver_run with no descriptor (status, whether it started its command, that command, the caller's job, _ver_cur: '$got')"
+  # Only what it leaves behind depends on rm working under the limit.
+  rm_fd10_28; rm28=$?
+  if (( rm28 == 0 )); then
+    [[ -z "$(ls -A "$TMP/fdr50")" ]] && pass "GIT-28 _ver_run with no descriptor leaves nothing behind" \
+      || fail "GIT-28 _ver_run with no descriptor left in TMPDIR: $(ls -A "$TMP/fdr50" | head -1)"
+  elif (( rm28 == 1 )); then
+    printf 'NOTE: rm (%s) cannot run under ulimit -n 10 here; whether _ver_run leaves nothing behind is not checked\n' "$(command -v rm)"
+  else
+    fail "GIT-28 scaffold: no directory to try rm in under ulimit -n 10"
+  fi
 else
   printf 'NOTE: ulimit -n 10 is refused here; the descriptor check is not applicable\n'
 fi

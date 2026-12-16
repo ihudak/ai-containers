@@ -331,6 +331,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`tests/test-version.sh` no longer fails its two GIT-28 descriptor checks
+  when the suite runs inside Claude Code.** They run `version.sh` under
+  `ulimit -n 10` and need its cleanup's `rm` to work there. Claude Code puts a
+  `#!/bin/sh` stand-in for `rm` first on PATH for its commands, and dash,
+  Ubuntu's `/bin/sh`, cannot start a script with ten descriptors, so the
+  directory stayed and the checks failed whatever `version.sh` did. They now
+  try `rm` under that limit first. Where it cannot run, the first check, and
+  the second's "nothing left behind", say so in a `NOTE:`, as they do where the
+  limit is refused; the second still checks what `_ver_run` returns, kills and
+  keeps. In a terminal and in CI both run whole (issue #484).
 - **`repo.sh reset` lists the refs and working copies it drops, and keeps
   another home's copies** (bugs review REPO-33, feature-gaps review GAP-36). A
   git note, a `refs/wip/*` save, a `refs/original/*` ref, a linked worktree's
