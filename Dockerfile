@@ -621,11 +621,18 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
 # pointer on commit. A build-time layer because nothing in a running container
 # is root. Ubuntu's package writes the filter itself; `git lfs install --system`
 # keeps that true if it ever stops, and --skip-repo touches no repository.
+# The limits: with git-lfs's own, a checkout needing an object from a server the
+# firewall drops waited past 12 minutes before failing; a connection whose
+# address self-healing admits connects in ~2 s within one attempt, so a 10 s dial
+# timeout loses it nothing (both measured 2026-12-16). A repository's config, or
+# ~/.gitconfig, overrides them.
 ARG INSTALL_GIT_LFS=0
 RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
       apt-get update && apt-get install -y --no-install-recommends git-lfs && \
       rm -rf /var/lib/apt/lists/* && \
       git lfs install --system --skip-repo && \
+      git config --system lfs.dialtimeout 10 && \
+      git config --system lfs.transfer.maxretries 2 && \
       git lfs version >/dev/null && \
       git config --system --get filter.lfs.process >/dev/null; \
     fi

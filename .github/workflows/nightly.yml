@@ -519,9 +519,8 @@ jobs:
   # `services`, which they make about 450 MB larger) and git-lfs (845 on
   # `services`) ride along. Their own variants rather than `native`: they need
   # no build toolchain, Ruby or Playwright, and native's job is already at its
-  # budget. Each image is the
-  # default one plus servers, so this job is two ordinary image builds and cases
-  # that take seconds.
+  # budget. Each image is the default one plus servers, so this job is two
+  # ordinary image builds and cases that take seconds.
   packages-services:
     name: Package installs — services variant (real allowlist)
     runs-on: ubuntu-24.04

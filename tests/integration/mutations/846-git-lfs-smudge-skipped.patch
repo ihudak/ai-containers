@@ -6,15 +6,15 @@
 #       Expected: assertions 2 (plain checkout) and 5 (a missing object fails)
 #       FAIL; 1 (git lfs checkout), 3 (status) and 4 (commit) PASS.
 diff --git a/Dockerfile b/Dockerfile
-index 8b1e5f5..bd7c720 100644
+index bd60ee5..eb5b078 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -625,7 +625,7 @@ ARG INSTALL_GIT_LFS=0
+@@ -630,7 +630,7 @@ ARG INSTALL_GIT_LFS=0
  RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
        apt-get update && apt-get install -y --no-install-recommends git-lfs && \
        rm -rf /var/lib/apt/lists/* && \
 -      git lfs install --system --skip-repo && \
 +      git lfs install --system --skip-repo --skip-smudge && \
+       git config --system lfs.dialtimeout 10 && \
+       git config --system lfs.transfer.maxretries 2 && \
        git lfs version >/dev/null && \
-       git config --system --get filter.lfs.process >/dev/null; \
-     fi

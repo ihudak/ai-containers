@@ -13,16 +13,24 @@
 #   1. `git lfs checkout` writes the file from the local store;
 #   2. a plain `git checkout` writes the file too, not the pointer (the filter is
 #      in /etc/gitconfig; without it a checkout writes pointers, the reported bug);
-#   3. `git status` is clean: the clean filter turns the file back into its pointer;
+#   3. with the file's content put in the working tree by hand, `git status` is
+#      clean: the clean filter turns the file back into its pointer;
 #   4. a commit stores a pointer, and the object lands in the host's .git/lfs;
-#   5. a pointer whose object is nowhere, with no server to fetch it from, fails
-#      the checkout rather than leaving the pointer in place (filter.lfs.required).
+#   5. a pointer whose object is not in .git/lfs, with its LFS server blocked by
+#      the firewall, fails the checkout rather than leaving the pointer in place
+#      (filter.lfs.required), and within the image's git-lfs limits
+#      (lfs.dialtimeout, lfs.transfer.maxretries in /etc/gitconfig): with
+#      git-lfs's own, the checkout was still waiting after 12 minutes
+#      (measured 2026-12-16). Bounded here at 300 s, so a lost limit fails the
+#      case rather than hanging it.
 #
-# The repository is made with plain git (hash-object, update-index), and the
-# pointers are written to the working tree only after the commit, so the host's
-# own git-lfs, if it has one, plays no part: a working-tree file the commit
-# re-reads goes through the host's clean filter, and git-lfs 3.7 then installs
-# its hooks in the repository. Nothing is downloaded.
+# The repository is made with plain git (hash-object, update-index), with no
+# global or system configuration, and the pointers are written to the working
+# tree only after the commit, so the host's own git-lfs, if it has one, plays
+# no part: a working-tree file the commit re-reads goes through the host's
+# clean filter, and git-lfs 3.7 then installs its hooks in the repository.
+# Its origin is a TEST-NET-1 address (RFC 5737), on no allowlist. Nothing is
+# downloaded.
 #
 # The hermetic half is tests/test-git-lfs.sh (key, build arg, layer shape).
 #
@@ -39,7 +47,10 @@ pointer() {  # $1=oid $2=size → an LFS pointer, as git-lfs writes one
 
 proj="$(it_scratch)/proj"
 launcher_engine_in "$proj" || it_finish
-hostgit() { git -C "$proj" -c user.email=host@example.invalid -c user.name=host -c commit.gpgsign=false "$@"; }
+hostgit() {  # plain git, reading none of the developer's configuration
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -C "$proj" -c user.email=host@example.invalid -c user.name=host -c commit.gpgsign=false "$@"
+}
 add_pointer() {  # $1=name $2=pointer text (its last newline cut by $(...)) → staged as a blob, as is
   local blob
   blob="$(printf '%s\n' "$2" | hostgit hash-object -w --stdin)" || return 1
@@ -50,12 +61,14 @@ content="$proj/.x.content"
 printf 'git-lfs case 845, %s-%s\n' "$$" "$RANDOM" > "$content"
 oid="$(sha256 < "$content")"; size="$(wc -c < "$content" | tr -d ' ')"
 gone_oid="$(printf 'no such object %s' "$RANDOM" | sha256)"
+blocked_origin=https://192.0.2.1/lfs-845.git
 if ! { hostgit init -q -b main \
        && printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > "$proj/.gitattributes" \
        && hostgit add .gitattributes \
        && add_pointer x.bin "$(pointer "$oid" "$size")" \
        && add_pointer gone.bin "$(pointer "$gone_oid" 42)" \
        && hostgit commit -qm 'two LFS pointers' \
+       && hostgit remote add origin "$blocked_origin" \
        && pointer "$oid" "$size" > "$proj/x.bin" \
        && pointer "$gone_oid" 42 > "$proj/gone.bin" \
        && mkdir -p "$proj/.git/lfs/objects/${oid:0:2}/${oid:2:2}" \
@@ -80,9 +93,13 @@ out="$(ash 'rm -f x.bin && git checkout -- x.bin' 2>&1)"
 [[ "$(asum x.bin)" == "$oid" ]] && pass "a plain git checkout writes the file, not its pointer" \
   || fail "git checkout: x.bin is not the file (sha256 $(asum x.bin), want $oid; head: $(agent_exec "$IT_CID" 'head -c 60 /workspace/proj/x.bin' 2>&1)): $out"
 
-# ── 3. status is clean ────────────────────────────────────────────────────────
-st="$(ash 'git status --porcelain --untracked-files=no' 2>&1)"
-[[ -z "$st" ]] && pass "git status is clean with the file in the working tree" || fail "git status: $st"
+# ── 3. status runs the clean filter ───────────────────────────────────────────
+# Copied in by hand, the file's stat changes, so status must hash it through the
+# clean filter, which gives back the pointer the index holds. Without the filter
+# git hashes the content itself, and the file shows as modified.
+st="$(ash "cp .git/lfs/objects/${oid:0:2}/${oid:2:2}/$oid x.bin && git status --porcelain --untracked-files=no" 2>&1)"
+[[ -z "$st" ]] && pass "git status is clean with the file's content in the working tree (the clean filter ran)" \
+  || fail "git status: $st"
 
 # ── 4. a commit stores a pointer and the object ───────────────────────────────
 out="$(ash "printf 'y %s\n' $RANDOM > y.bin && git add y.bin \
@@ -96,13 +113,15 @@ else
   fail "a commit stores a pointer and the object (HEAD:y.bin: $(head -3 <<<"$out" | tr '\n' '|'); object: ${y_oid:+$y_obj})"
 fi
 
-# ── 5. a missing object fails the checkout ────────────────────────────────────
-out="$(ash 'rm -f gone.bin && git checkout -- gone.bin' 2>&1)"; rc=$?
+# ── 5. a missing object, its server blocked, fails the checkout ──────────────
+start=$SECONDS
+out="$(ash 'rm -f gone.bin && timeout 300 git checkout -- gone.bin' 2>&1)"; rc=$?
+took=$((SECONDS - start))
 head="$(agent_exec "$IT_CID" 'head -c 40 /workspace/proj/gone.bin 2>/dev/null' 2>&1)"
-if [[ "$rc" -ne 0 && "$out" == *'smudge filter lfs failed'* && "$head" != version\ https://git-lfs* ]]; then
-  pass "a pointer whose object is nowhere fails the checkout (smudge filter lfs failed), leaving no pointer behind"
+if [[ "$rc" -ne 0 && "$rc" -ne 124 && "$out" == *'smudge filter lfs failed'* && "$head" != version\ https://git-lfs* ]]; then
+  pass "a missing object whose server the firewall blocks fails the checkout in ${took}s (smudge filter lfs failed), leaving no pointer behind"
 else
-  fail "a missing object: checkout rc=$rc, gone.bin starts '$head': $out"
+  fail "a missing object, server blocked: checkout rc=$rc after ${took}s, gone.bin starts '$head': $out"
 fi
 
 it_finish

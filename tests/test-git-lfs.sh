@@ -57,7 +57,7 @@ good 'git-lfs=ON'; good 'git-lfs=OFF'
 bad 'git-lfs=yes' 'git-lfs takes ON or OFF'
 bad 'git-lfs=1' 'git-lfs takes ON or OFF'
 # Review Focus 3: lowercase is check_config's refusal, by the key's name.
-bad 'git-lfs=on' 'git-lfs'
+bad 'git-lfs=on' 'git-lfs=on must be written in capitals'
 
 # ── Part F: the shipped default ────────────────────────────────────────────────
 grep -qx 'git-lfs=OFF' "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships git-lfs=OFF" || fail "sandbox.conf ships git-lfs=OFF"
@@ -76,6 +76,11 @@ grep -qF 'git lfs install --system --skip-repo' <<<"$gl" \
   && pass "E the filter goes in /etc/gitconfig (--system), with no repository touched (--skip-repo)" || fail "E git lfs install --system --skip-repo"
 grep -qF 'git lfs version >/dev/null' <<<"$gl" && grep -qF 'git config --system --get filter.lfs.process >/dev/null' <<<"$gl" \
   && pass "E the build fails unless git-lfs runs and the filter is set" || fail "E final checks"
+# A blocked LFS server: git-lfs's own limits kept a checkout waiting past 12
+# minutes; the image's fail it in about a minute, and 10 s outlasts the ~2 s
+# self-healing takes within one connection attempt (both measured 2026-12-16).
+grep -qF 'git config --system lfs.dialtimeout 10' <<<"$gl" && grep -qF 'git config --system lfs.transfer.maxretries 2' <<<"$gl" \
+  && pass "E the image caps git-lfs's dial timeout (10 s) and retries (2) in /etc/gitconfig" || fail "E git-lfs limits"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

@@ -248,8 +248,13 @@ the image's system config, because the group's `~/.gitconfig` is copied from
 the host at every start. git-lfs writes neither `.git/config` nor `.git/hooks`,
 which the launcher binds read-only (measured); only `git lfs install` in a
 repository fails there, and it is not needed. A protected repository with no
-`pre-push` hook pushes commits without their objects: `git lfs push` first, or
-push from the host. No allowlist entry: GitHub's LFS hosts are in `base.txt`,
+`pre-push` hook sends commits without their objects, which GitHub and GitLab
+refuse: `git lfs push` first, or push from the host. The layer also sets
+`lfs.dialtimeout 10` and `lfs.transfer.maxretries 2` there: the firewall drops
+a blocked connection unanswered, and with git-lfs's own limits a checkout whose
+LFS server was blocked was still waiting after 12 minutes, while a connection
+self-healing admits connects in ~2 s within one attempt (both measured
+2026-12-16; mutation 847 drops them). No allowlist entry: GitHub's LFS hosts are in `base.txt`,
 gitlab.com serves LFS from `gitlab.com` (measured). The seed image has no
 git-lfs, so `repo.sh` volumes hold pointers. Case `845-git-lfs-protected-repo`,
 on the `services` variant, runs it in a protected repository; user docs:

@@ -65,6 +65,12 @@ has to be a build-time key.
 - `Dockerfile`: a layer after tesseract's: `apt-get install git-lfs`,
   `git lfs install --system --skip-repo`, then the build fails unless
   `git lfs version` runs and `git config --system filter.lfs.process` is set.
+- Amended 2026-12-16 (the user's choice, after review): the layer also sets
+  `lfs.dialtimeout 10` and `lfs.transfer.maxretries 2` in `/etc/gitconfig`.
+  With git-lfs's own limits a checkout whose LFS server the firewall blocked
+  was still waiting after 12 minutes; a connection self-healing admits
+  connects in ~2 s within one attempt, so fewer retries cost it nothing.
+  Mutation 847 drops them.
 - No allowlist fragment.
 - Docs: `docs/components/git-lfs.md` (when to turn it on, the hosts, the push
   caveat, a missing object with its server blocked fails the checkout, repo

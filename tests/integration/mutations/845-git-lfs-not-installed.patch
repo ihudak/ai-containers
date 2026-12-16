@@ -3,15 +3,16 @@
 #       git-lfs=ON builds an image with no git-lfs and no LFS filter: git in
 #       the container writes pointers, as the agent found on 2026-12-15.
 #
-#       Expected: assertions 1 (git lfs checkout), 2 (plain checkout), 4 (commit
-#       stores a pointer) and 5 (a missing object fails) FAIL; 3 (status) PASSes.
+#       Expected: all five assertions FAIL — 1 (no git lfs), 2 (a pointer is
+#       written), 3 (the content shows as modified), 4 (the commit stores the
+#       content) and 5 (the checkout succeeds, writing a pointer).
 diff --git a/Dockerfile b/Dockerfile
-index 8b1e5f5..1d92761 100644
+index bd60ee5..73b9d81 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -622,7 +622,7 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
- # is root. Ubuntu's package writes the filter itself; `git lfs install --system`
- # keeps that true if it ever stops, and --skip-repo touches no repository.
+@@ -627,7 +627,7 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
+ # timeout loses it nothing (both measured 2026-12-16). A repository's config, or
+ # ~/.gitconfig, overrides them.
  ARG INSTALL_GIT_LFS=0
 -RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
 +RUN if false && [ "$INSTALL_GIT_LFS" = "1" ]; then \
