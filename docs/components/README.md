@@ -164,6 +164,7 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 |---|---|---|
 | `bitbucket` | ON / OFF | [Allowlists Bitbucket Cloud](bitbucket-gitlab.md): git over HTTPS and SSH (`ssh.bitbucket.org`, and port 443), the API; not Downloads or LFS objects, which live on shared S3; installs nothing |
 | `gitlab` | ON / OFF | [Allowlists GitLab.com](bitbucket-gitlab.md): git over HTTPS and SSH (and port 443), the API, its npm, PyPI, Maven and generic package registries; installs nothing |
+| `git-lfs` | ON / OFF | [Ubuntu's git-lfs](git-lfs.md), its filter set for all of git, so a checkout in the container writes LFS files, not their pointers |
 
 ### Web builds
 

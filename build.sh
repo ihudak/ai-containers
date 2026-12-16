@@ -254,11 +254,11 @@ validate_config() {
       exit 1
     fi
   done < <(android_sdk_package_names)
-  # ffmpeg and tesseract: ON or OFF. tesseract-languages are tesseract's own codes
-  # (deu, chi_sim, script-latn), each installed as tesseract-ocr-<code>; whether
-  # Ubuntu has the pack is the layer's check, by name.
+  # ffmpeg, tesseract and git-lfs: ON or OFF. tesseract-languages are tesseract's
+  # own codes (deu, chi_sim, script-latn), each installed as tesseract-ocr-<code>;
+  # whether Ubuntu has the pack is the layer's check, by name.
   local media_key media_val tess_code tess_re='^[a-z][a-z0-9_-]*$'
-  for media_key in ffmpeg tesseract; do
+  for media_key in ffmpeg tesseract git-lfs; do
     media_val=$(get_versions "$media_key")
     if [[ -n "$media_val" && "$media_val" != "ON" && "$media_val" != "OFF" ]]; then
       printf 'ERROR: %s takes ON or OFF (got: "%s").\n' "$media_key" "$media_val" >&2
@@ -591,9 +591,10 @@ build_args_from_config() {
   if [[ -n "$php_exts" ]] && is_active php; then
     _args+=(--build-arg "PHP_EXTENSIONS=${php_exts}")
   fi
-  # ffmpeg and tesseract: emitted only when on, never =0 — as an entry in
-  # bool_mappings they would add an arg to every project, moving its digest.
+  # ffmpeg, tesseract and git-lfs: emitted only when on, never =0 — as an entry
+  # in bool_mappings they would add an arg to every project, moving its digest.
   if is_enabled ffmpeg; then _args+=(--build-arg "INSTALL_FFMPEG=1"); fi
+  if is_enabled git-lfs; then _args+=(--build-arg "INSTALL_GIT_LFS=1"); fi
   if is_enabled tesseract; then
     _args+=(--build-arg "INSTALL_TESSERACT=1")
     local tess_langs; tess_langs="$(tesseract_language_names | tr '\n' ' ')"; tess_langs="${tess_langs% }"

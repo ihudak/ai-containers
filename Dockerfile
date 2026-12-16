@@ -615,6 +615,29 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
       tesseract --list-langs >/dev/null; \
     fi
 
+# ── Optional: Git LFS ───────────────────────────────────────────────────────────
+# git-lfs=ON: Ubuntu's git-lfs, with its filter in /etc/gitconfig, so git in the
+# container writes an LFS-tracked file on checkout, not its pointer, and stores a
+# pointer on commit. A build-time layer because nothing in a running container
+# is root. Ubuntu's package writes the filter itself; `git lfs install --system`
+# keeps that true if it ever stops, and --skip-repo touches no repository.
+# The limits: with git-lfs's own, a checkout needing an object from a server the
+# firewall drops waited past 12 minutes before failing; each try dials about four
+# times, so 10 s and 2 retries still took ~3 minutes. A connection whose address
+# self-healing admits connects in ~2 s within one attempt, and stays admitted for
+# the next dial, so a 5 s dial timeout loses it nothing (measured 2026-12-16).
+# A repository's config, or ~/.gitconfig, overrides them.
+ARG INSTALL_GIT_LFS=0
+RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends git-lfs && \
+      rm -rf /var/lib/apt/lists/* && \
+      git lfs install --system --skip-repo && \
+      git config --system lfs.dialtimeout 5 && \
+      git config --system lfs.transfer.maxretries 2 && \
+      git lfs version >/dev/null && \
+      git config --system --get filter.lfs.process >/dev/null; \
+    fi
+
 # ── Optional: wkhtmltopdf runtime libs + standalone binary ───────────────────────
 # Installs the Qt/X11/font libraries the wkhtmltopdf binary links against (so a
 # gem-vendored binary can run) AND the official standalone binary (so non-Ruby

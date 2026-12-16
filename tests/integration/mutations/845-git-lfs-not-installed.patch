@@ -1,0 +1,21 @@
+# case: 845-git-lfs-protected-repo
+# what: the git-lfs layer is skipped whatever INSTALL_GIT_LFS says, so
+#       git-lfs=ON builds an image with no git-lfs and no LFS filter: git in
+#       the container writes pointers, as the agent found on 2026-12-15.
+#
+#       Expected: all five assertions FAIL — 1 (no git lfs), 2 (a pointer is
+#       written), 3 (the content shows as modified), 4 (the commit stores the
+#       content) and 5 (the checkout succeeds, writing a pointer).
+diff --git a/Dockerfile b/Dockerfile
+index 7ff1ced..f72ac85 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -628,7 +628,7 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
+ # the next dial, so a 5 s dial timeout loses it nothing (measured 2026-12-16).
+ # A repository's config, or ~/.gitconfig, overrides them.
+ ARG INSTALL_GIT_LFS=0
+-RUN if [ "$INSTALL_GIT_LFS" = "1" ]; then \
++RUN if false && [ "$INSTALL_GIT_LFS" = "1" ]; then \
+       apt-get update && apt-get install -y --no-install-recommends git-lfs && \
+       rm -rf /var/lib/apt/lists/* && \
+       git lfs install --system --skip-repo && \
