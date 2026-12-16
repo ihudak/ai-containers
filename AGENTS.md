@@ -250,7 +250,7 @@ which the launcher binds read-only (measured); only `git lfs install` in a
 repository fails there, and it is not needed. A protected repository with no
 `pre-push` hook sends commits without their objects, which GitHub and GitLab
 refuse: `git lfs push` first, or push from the host. The layer also sets
-`lfs.dialtimeout 10` and `lfs.transfer.maxretries 2` there: the firewall drops
+`lfs.dialtimeout 5` and `lfs.transfer.maxretries 2` there: the firewall drops
 a blocked connection unanswered, and with git-lfs's own limits a checkout whose
 LFS server was blocked was still waiting after 12 minutes, while a connection
 self-healing admits connects in ~2 s within one attempt (both measured

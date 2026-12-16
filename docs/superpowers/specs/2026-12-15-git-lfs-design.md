@@ -66,7 +66,8 @@ has to be a build-time key.
   `git lfs install --system --skip-repo`, then the build fails unless
   `git lfs version` runs and `git config --system filter.lfs.process` is set.
 - Amended 2026-12-16 (the user's choice, after review): the layer also sets
-  `lfs.dialtimeout 10` and `lfs.transfer.maxretries 2` in `/etc/gitconfig`.
+  `lfs.dialtimeout 5` and `lfs.transfer.maxretries 2` in `/etc/gitconfig`
+  (10 s, tried first, still took ~3 minutes: git-lfs dials ~4 times a try).
   With git-lfs's own limits a checkout whose LFS server the firewall blocked
   was still waiting after 12 minutes; a connection self-healing admits
   connects in ~2 s within one attempt, so fewer retries cost it nothing.

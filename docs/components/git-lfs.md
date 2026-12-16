@@ -35,12 +35,12 @@ A checkout that needs an object it cannot download **fails** (`smudge filter lfs
 
 ```ini
 [lfs]
-	dialtimeout = 10        # seconds to open a connection
+	dialtimeout = 5         # seconds to open a connection
 [lfs "transfer"]
 	maxretries = 2
 ```
 
-They lose nothing to self-healing: a server whose address the allowlist admits by name or wildcard but not yet by address connects within a single attempt, in about 2 seconds (the first packet is dropped, the address is added, and the kernel's resend gets through; measured 2026-12-16). Fewer retries only matter for a server that is reachable but flaky. To raise them, set them in the repository (`git config lfs.transfer.maxretries 8`, on the host for a repository the launcher protects), in your host's `~/.gitconfig` (copied into the container group at every start), or for one command (`git -c lfs.transfer.maxretries=8 pull`).
+With them, the same blocked checkout fails in MEASURED_S seconds. git-lfs dials about four times per try, so the total is roughly (retries + 1) × 4 × the dial timeout: 10 s took about 3 minutes. They lose nothing to self-healing: a server whose address the allowlist admits by name or wildcard but not yet by address connects within a single attempt, in about 2 seconds (the first packet is dropped, the address is added, and the kernel's resend gets through), and the address stays admitted for any later dial (measured 2026-12-16). Fewer retries only matter for a server that is reachable but flaky. To raise them, set them in the repository (`git config lfs.transfer.maxretries 8`, on the host for a repository the launcher protects), in your host's `~/.gitconfig` (copied into the container group at every start), or for one command (`git -c lfs.transfer.maxretries=8 pull`).
 
 ## In a repository the launcher protects
 

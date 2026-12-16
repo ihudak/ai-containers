@@ -77,10 +77,10 @@ grep -qF 'git lfs install --system --skip-repo' <<<"$gl" \
 grep -qF 'git lfs version >/dev/null' <<<"$gl" && grep -qF 'git config --system --get filter.lfs.process >/dev/null' <<<"$gl" \
   && pass "E the build fails unless git-lfs runs and the filter is set" || fail "E final checks"
 # A blocked LFS server: git-lfs's own limits kept a checkout waiting past 12
-# minutes; the image's fail it in about a minute, and 10 s outlasts the ~2 s
+# minutes; the image's fail it in about a minute, and 5 s outlasts the ~2 s
 # self-healing takes within one connection attempt (both measured 2026-12-16).
-grep -qF 'git config --system lfs.dialtimeout 10' <<<"$gl" && grep -qF 'git config --system lfs.transfer.maxretries 2' <<<"$gl" \
-  && pass "E the image caps git-lfs's dial timeout (10 s) and retries (2) in /etc/gitconfig" || fail "E git-lfs limits"
+grep -qF 'git config --system lfs.dialtimeout 5' <<<"$gl" && grep -qF 'git config --system lfs.transfer.maxretries 2' <<<"$gl" \
+  && pass "E the image caps git-lfs's dial timeout (5 s) and retries (2) in /etc/gitconfig" || fail "E git-lfs limits"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

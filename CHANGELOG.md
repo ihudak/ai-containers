@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   filter in the image's `/etc/gitconfig`, so checkouts write the files and
   commits store pointers, in repositories the launcher protects too. GitHub
   and gitlab.com need no allowlist change; a self-hosted LFS server goes in
-  `custom.txt`. The image caps git-lfs's connection timeout (10 s) and
+  `custom.txt`. The image caps git-lfs's connection timeout (5 s) and
   retries (2): with git-lfs's own, a checkout whose LFS server the firewall
   blocked was still waiting after 12 minutes; self-healing needs about 2 s of
   one attempt. `docs/components/git-lfs.md` covers pointers already in a
