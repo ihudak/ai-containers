@@ -16,14 +16,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   filter in the image's `/etc/gitconfig`, so checkouts write the files and
   commits store pointers, in repositories the launcher protects too. GitHub
   and gitlab.com need no allowlist change; a self-hosted LFS server goes in
-  `custom.txt`. The image caps git-lfs's connection timeout (5 s) and
-  retries (2): with git-lfs's own, a checkout whose LFS server the firewall
-  blocked was still waiting after 12 minutes; self-healing needs about 2 s of
-  one attempt. `docs/components/git-lfs.md` covers pointers already in a
-  working tree (`git lfs checkout`), pushing from a protected repository,
-  raising the limits, and a host `~/.gitconfig` that sets the LFS filter.
-  Case `845-git-lfs-protected-repo` runs it, demonstrated failing by
-  mutations 845 to 847.
+  `custom.txt`. The image caps git-lfs's connection timeout (5 s) and retries
+  (2): with git-lfs's own, a checkout whose LFS server the firewall blocked
+  was still waiting after 12 minutes, with these it fails in 92 s;
+  self-healing needs about 2 s of one attempt. `docs/components/git-lfs.md`
+  covers pointers already in a working tree (`git lfs checkout`), pushing from
+  a protected repository, raising the limits, and a host `~/.gitconfig` that
+  sets the LFS filter. Case `845-git-lfs-protected-repo` runs it, demonstrated
+  failing by mutations 845 to 847.
 - **`bitbucket=ON | OFF` and `gitlab=ON | OFF` allowlist Bitbucket Cloud and
   GitLab.com in restricted mode.** GitHub has always been allowed; a project
   hosted on either of the others had its `git clone`, `fetch` and `push`
