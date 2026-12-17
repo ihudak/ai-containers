@@ -205,13 +205,17 @@ for f in tcpdump.log agent-traffic.pcap tcpdump.pid; do [[ "$(cat "$STATE/sent/$
   && pass "C10 … the log and the pcap are new regular files" || fail "C10 log/pcap: $(ls -l "$CAP")"
 run_cap "$BIN:$SYS" stop "$CAP" >/dev/null
 
+# C11 to C13's fake rm calls rm with the fake's own directory out of PATH: Claude
+# Code's rm stand-in, which `command -v rm` names there, runs the next rm on PATH
+# and wraps round to the entries before its own, so it found the fake again,
+# without end (bugs review TST-74).
 # ── C11: a link swapped in between the removal and the open is refused ───────
 # A second container writing the same directory could. A fake rm puts the link
 # back where it removed.
 STATE="$TMP/c11"; mkdir -p "$STATE/cap" "$STATE/sent"; CAP="$STATE/cap"
 printf 'SENTINEL' > "$STATE/sent/target"
 { printf '#!%s\n' "$BASH_BIN"; cat <<FAKE
-"$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0
+PATH="$BIN:$SYS" "$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0
 FAKE
 } > "$STATE/rm"; chmod +x "$STATE/rm"
 mkdir -p "$STATE/rmbin"; mv "$STATE/rm" "$STATE/rmbin/rm"
@@ -230,7 +234,7 @@ fi
 STATE="$TMP/c13"; mkdir -p "$STATE/cap" "$STATE/sent" "$STATE/rmbin"; CAP="$STATE/cap"
 printf 'SENTINEL' > "$STATE/sent/target"
 { printf '#!%s\n' "$BASH_BIN"; cat <<FAKE
-"$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */agent-traffic.pcap ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0
+PATH="$BIN:$SYS" "$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */agent-traffic.pcap ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0
 FAKE
 } > "$STATE/rmbin/rm"; chmod +x "$STATE/rmbin/rm"
 run_cap "$STATE/rmbin:$BIN:$SYS" start "$CAP"
@@ -247,7 +251,7 @@ fi
 # one link: only its type tells it from the log.
 STATE="$TMP/c12"; mkdir -p "$STATE/cap" "$STATE/rmbin"; CAP="$STATE/cap"
 { printf '#!%s\n' "$BASH_BIN"; cat <<FAKE
-"$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && mkfifo "\$a"; done; exit 0
+PATH="$BIN:$SYS" "$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && mkfifo "\$a"; done; exit 0
 FAKE
 } > "$STATE/rmbin/rm"; chmod +x "$STATE/rmbin/rm"
 ln -s "$(command -v mkfifo)" "$STATE/rmbin/mkfifo" 2>/dev/null

@@ -13,7 +13,7 @@
 
 ## Summary
 
-31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. GIT-113, found while fixing GIT-111, is in section 9, with GIT-114 and GIT-115 (LOW, OPEN), found by the second re-review of GIT-110's fix. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. GIT-113, found while fixing GIT-111, is in section 9, with GIT-114 and GIT-115 (LOW, OPEN), found by the second re-review of GIT-110's fix, and TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
 
 ### HIGH — fix first
 
@@ -449,6 +449,17 @@
 - **What happens:** a host whose toolbox or distrobox setup mounts the host's procfs at another path (`/run/host/proc`) has a `self` there that, like `/proc/self`, names the process that follows it; a pointer through it is judged from the launcher's own directory, as GIT-110's were.
 - **Expected:** every procfs mount is per-process to the walk.
 - **Suggested fix:** take the procfs mount points from `/proc/self/mountinfo` (filesystem type `proc`) once a launch, and match them as `/proc` is matched.
+
+### TST-74: under Claude Code's `rm` stand-in, `tests/test-capture-destinations.sh`'s fake `rm` forks without end
+- **Status:** FIXED (2026-12-17, Linux agent, batch 3). Found running batch 3's and batch 4's full suites inside Claude Code.
+- **Severity:** MEDIUM (tests only): the loop used up the process limit of the terminal Claude Code ran in (its cgroup's `pids.max`, 76,657), and every command started from that terminal, Claude Code's own included, failed until the loop was stopped.
+- **Confidence:** CONFIRMED
+- **Location:** `tests/test-capture-destinations.sh`: `"$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0`, and the two fakes like it (C11 to C13)
+- **Introduced:** the fakes are older; the loop needs Claude Code's `rm` stand-in, a `#!/bin/sh` `rm` it puts first on `PATH` for its commands, which runs the next `rm` on `PATH` and, past its own entry, wraps round to the entries before it.
+- **What happens:** the test links `rm` into its `SYS` directory by `command -v rm`, which under Claude Code names the stand-in, and C11 to C13 put a fake `rm` first on the capture script's `PATH` that calls that same path. The stand-in finds itself at `SYS`, the last entry, so its next `rm` is the fake, which calls the stand-in again: each round leaves one more process waiting. A suite run inside Claude Code never got past this file.
+- **Repro:** a fake `rm` first on `PATH` that counts its calls, stops at six and calls `"$(command -v rm)" "$@"`, with the stand-in reached only through a link in the last entry; `rm -f x` through that `PATH` enters the fake six times and removes nothing. Calling `rm` with the fake's directory out of `PATH`, it enters once and removes `x`.
+- **Expected:** a test's fake hands the real work on to something that cannot hand it back.
+- **Fix:** each fake calls `rm` with `PATH` set to the capture script's own, less the fake's directory. The stand-in is still what runs, and it finds no fake to go back to.
 
 Looked into and not filed: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
 

@@ -403,6 +403,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Claude Code installers and Vale's had no bound either. The Claude Code
   installer is fetched whole before it runs. What an installer then downloads
   itself comes from hosts the allowlist names, and is not bounded here.
+- **`tests/test-capture-destinations.sh` no longer forks without end inside
+  Claude Code** (bugs review TST-74). Its fake `rm` called the `rm` that
+  `command -v` named, which inside Claude Code is a stand-in that runs the next
+  `rm` on `PATH`; that was the fake again. A suite run there used up the
+  process limit of the terminal it ran in. The fake now calls `rm` with its own
+  directory out of `PATH`.
 - **The tests no longer read your git configuration** (bugs review TST-69).
   Thirteen tests committed or tagged in repositories of their own with your
   whole git configuration read, so a `commit.gpgsign` or `tag.gpgSign` of yours
