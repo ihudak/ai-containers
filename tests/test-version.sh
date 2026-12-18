@@ -586,7 +586,9 @@ if mkrepo "$g28" v2.8.0; then
   c1="$(ver28 "$TMP/cap28")"
   cap28; git -C "$TMP/cap28" pack-refs --all
   awk 'BEGIN { for (i = 0; i < 2097152; i++) printf "\n" }' >> "$TMP/cap28/.git/packed-refs"
-  c2="$(ver28 "$TMP/cap28")"
+  # 60 s, not ver28's 10: the 2 MiB are read a byte at a time (3 s idle), and a
+  # read cut off by the clock is `unknown` too, which would hide a missing bound.
+  c2="$(VER28_SECS=60 ver28 "$TMP/cap28")"
   cap28; mkdir -p "$TMP/cap28/.git/refs/tags/many28"
   for (( i28 = 0; i28 <= 2000; i28++ )); do : > "$TMP/cap28/.git/refs/tags/many28/t$i28"; done
   c3="$(ver28 "$TMP/cap28")"; rm -rf "$TMP/cap28"

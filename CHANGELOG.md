@@ -424,11 +424,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   volume that returned success; each is now killed by a test, or gone with an
   unread `return`.
 - **The falsify tier now damages what follows `${#` on a line** (bugs review
-  TST-76): its scan took the `#` for a comment and ended the line there, so 73
-  lines in 24 targets were never damaged past it. Of the 139 mutants it now
-  makes, the tests as they were kill 126, new assertions 12 (the project id's
-  key and digest checks, `version.sh`'s three size bounds, an address past a
-  DNS answer section, among others), and one is ledgered EQUIVALENT.
+  TST-76, TST-77): its scan took the `#` for a comment and ended the line
+  there, so 73 lines in 24 targets were never damaged past it, nor was one past
+  a regex's `(#` (nor, in principle, a `!#`). Of the 143 mutants it now makes,
+  the tests as they were kill 130, new assertions 12 (the project id's key and
+  digest checks, `version.sh`'s three size bounds, an address past a DNS
+  answer section, among others), and one is ledgered EQUIVALENT.
 - **`group.sh` never takes a repo volume for a Ruby volume** (bugs review
   PRJ-30). Under a nested `REPO_VOLUME_PREFIX` such as `ai-containers-rvm-x`,
   that prefix's repo volume and `:rwcopy` working copy are named like this

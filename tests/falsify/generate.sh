@@ -339,9 +339,19 @@ falsify_scan_line() {   # $1 = raw line text, $2 = incoming span depth (default 
         # `${f##*/}`, `${v%%[[:space:]]#*}` and `*#*` out of the comment logic.
         # A `{` just before it starts no word either: it is the reserved word
         # only with a blank after it, so `${#a[@]}` and `${#}` are lengths
-        # (bugs review TST-76: the rest of such a line was never mutated). Not
-        # at column 0, where ${line:i-1:1} would read the line's last character.
-        if (( i > 0 )) && [[ "${line:i-1:1}" == '{' ]]; then i=$((i + 1)); continue; fi
+        # (bugs review TST-76: the rest of such a line was never mutated). Nor
+        # a `!` (`${!#}`), nor a `(` that is a regex group in `[[ … =~ ]]` or an
+        # extglob, `]*(#|$)`, `@(#`: one that follows anything but a blank, an
+        # operator, `$`, `=` or `<`/`>`. After those it opens a subshell, a
+        # command or process substitution, an array or a function body, and
+        # the # after it is a comment, as bash reads it (TST-77). Not at
+        # column 0, where ${line:i-1:1} would read the line's last character.
+        if (( i > 0 )); then
+          case "${line:i-1:1}" in
+            '{'|'!') i=$((i + 1)); continue ;;
+            '(') if (( i > 1 )) && [[ "${line:i-2:1}" != [[:space:]\;\&\|\(\)\$\<\>=] ]]; then i=$((i + 1)); continue; fi ;;
+          esac
+        fi
         if _falsify_word_before "$line" "$i"; then code_end=$i; break; fi
         i=$((i + 1)); continue ;;
     esac
