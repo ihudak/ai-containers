@@ -190,6 +190,32 @@ grep -qE "^logic-flip${TAB}8${TAB}" <<<"$skip_out" \
   && pass "a <<< herestring is not read as a heredoc opener" \
   || fail "a <<< herestring is not read as a heredoc opener — line 8 yielded nothing"
 
+# ── 5b. `${#` is a length, not a comment (bugs review TST-76) ─────────────────
+# A '#' opens a comment only at the start of a word, and a `{` before it starts
+# none: `{` is the reserved word only with a blank after it. Taken for a
+# comment, the `#` of `${#` ended the line, and nothing after it was damaged.
+cat > "$TMP/len.sh" <<'LENEOF'
+# a comment from column 0 that ends in a brace, && return 0 in it {
+f() {
+  (( ${#a[@]} )) || return 0
+  x=${#a} && y=${#} && true
+  { true; } # a brace group's own comment, && return 0 in it
+}
+LENEOF
+len_out="$(gen "$TMP/len.sh")"
+grep -qE "^logic-flip${TAB}3${TAB}" <<<"$len_out" && grep -qE "^return-flip${TAB}3${TAB}" <<<"$len_out" \
+  && pass "TST-76: the || and the return after \${#a[@]} are mutated" \
+  || fail "TST-76: the || and the return after \${#a[@]} are mutated — line 3 yielded: $(grep -E "^[a-z-]+${TAB}3${TAB}" <<<"$len_out" | cut -f1 | tr '\n' ' ')"
+n4="$(grep -cE "^logic-flip${TAB}4${TAB}" <<<"$len_out" || true)"
+[[ "$n4" == 2 ]] \
+  && pass "TST-76: both && after \${#a} and \${#} are mutated (line 4: 2 mutants)" \
+  || fail "TST-76: both && after \${#a} and \${#} are mutated — line 4 yielded $n4"
+for l in 1 5; do
+  grep -qE "^[a-z-]+${TAB}$l${TAB}" <<<"$len_out" \
+    && fail "a comment, from column 0 ending in { or after a brace group, is still a comment — line $l yielded a mutant" \
+    || pass "a comment, from column 0 ending in { or after a brace group, is still a comment (line $l)"
+done
+
 # ── 6. the bash -n gate, DEMONSTRATED ────────────────────────────────────────
 # Driven through falsify_check_syntax — the same function falsify_generate's loop
 # calls — by sourcing the generator rather than re-implementing the check.
