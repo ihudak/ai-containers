@@ -13,7 +13,7 @@
 
 ## Summary
 
-31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. GIT-113, found while fixing GIT-111, is in section 9, with GIT-114 and GIT-115 (LOW, OPEN), found by the second re-review of GIT-110's fix. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. GIT-113, found while fixing GIT-111, is in section 9, with GIT-114 and GIT-115 (LOW, OPEN), found by the second re-review of GIT-110's fix, and TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
 
 ### HIGH — fix first
 
@@ -256,10 +256,10 @@
 ## 5. Container-start runtime and the capture daemons
 
 ### RT-19: a second container of a group can make later starts of the group hang for ever by swapping a lock file for a FIFO
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). The four locks (`agent-tools-reconcile.sh`, `rvm-reconcile.sh`, `android-sdk-reconcile.sh`, `install-agent-skills.sh`: `take_lock()`) are opened read-write (`9<>`), which does not block on a FIFO, and used only if the descriptor is a regular file. `tests/test-agent-tools-reconcile.sh`, `tests/test-rvm-reconcile.sh`, `tests/test-android-sdk-reconcile.sh` and `tests/test-agent-skills.sh` each run a copy of the script with the path test taken out against a FIFO at the lock, as a swap between the test and the open leaves it, and require the start to end with the NOTE; the old write-only open hung there every time (ten starts against a swapping loop never met the window, and passed the old code). Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. RT-17's fix (and RT-9's, for the skills) left incomplete.
 - **Confidence:** CONFIRMED
-- **Location:** `agent-tools-reconcile.sh`: `if ! { exec 9>>"$lock"; } 2>/dev/null; then`, and the same line in `rvm-reconcile.sh` and `android-sdk-reconcile.sh`; `install-agent-skills.sh`: `take_lock()`, `{ exec 9>>"$lock"; } 2>/dev/null || return 0`
+- **Location:** `agent-tools-reconcile.sh`, `rvm-reconcile.sh` and `android-sdk-reconcile.sh`, each at its lock's open, which was `exec 9>>"$lock"` (the fix made it read-write); `install-agent-skills.sh`: `take_lock()`
 - **Introduced:** `cd34614c` (RT-17's fix: the tools and Ruby reconciles); `84368358` (the Android SDK reconcile); before the window (`0056d522`, RT-9's fix: the skills lock).
 - **What happens:** each script checks that the lock path is a regular file and then opens it with `>>`, which is `O_WRONLY`. A FIFO swapped in between blocks that open until a reader comes, and none does; the entrypoint runs these steps with no bound, so the start never reaches the shell. `install-agent-skills.sh` runs at every start in every mode, and its lock lies in the always-mounted `~/.agents`, so any running container of a group can hold off the group's other starts by swapping the lock in a loop.
 - **Repro:** a swapper renames a FIFO and a regular file over the lock in turn; each script started 20 times under a private `HOME`, a start counted as stuck when its `/proc/<pid>/wchan` is `wait_for_partner` after 1 s. Coordinator's run: `agent-tools-reconcile.sh` 3 of 20, `rvm-reconcile.sh` 4, `android-sdk-reconcile.sh` 5, `install-agent-skills.sh` 2 (the reviewer's: 7, 4, 4, 7). Without the swapper each exits at once.
@@ -267,10 +267,10 @@
 - **Suggested fix:** open with `9<>` (`O_RDWR` does not block on a FIFO), then check the descriptor rather than the path (a regular file, one link, the same file as the name), and close and go on without the lock otherwise.
 
 ### RT-20: the RT-13 and RT-15 fixes remove a name and then open it by name, so a link a second container puts there in between is followed by root
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (a) and CLOSED (b) as a stated limit, the user's choice (2026-12-18), Linux agent. (a) `tcpdump` writes the pcap to a descriptor opened and checked as the log's is (`-w -`), so a link swapped in at the pcap refuses the start and nothing is written through it; `tests/test-capture-destinations.sh` C13, seen failing first. (b) a stated limit: `open_output()`, the log's open and now the pcap's (`exec {pfd}<>`) create the file by name with `<>`, so a dangling link swapped in between the removal and the open has root create an empty file at its target before the check refuses. Nothing is written into it and an existing file is left as it is; on the host it can land only in a mount the agent already writes (a read-only overlay refuses it), and it takes a second container on the same launch directory winning a race of tens of milliseconds. A fix (an exclusive create under a random name renamed into place, and a reopen through `/proc/self/fd` for a file already there) was weighed against its cost and left (2026-12-18). Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. It needs a second container on the same launch directory and a race of tens of milliseconds.
 - **Confidence:** CONFIRMED that the link is followed (with fakes); PLAUSIBLE that Ubuntu 24.04's real `tcpdump` still has the rights to write the target at its open (not run).
-- **Location:** `capture-agent-destinations.sh`: `start_capture()`, `rm -f -- "$log_file" "$pcap_file"` then `nohup tcpdump -i any -n -s 0 -U -w "$pcap_file"`; `capture-blocked-traffic.sh`: `open_output()`, `exec {fd}<>"$path"`
+- **Location:** `capture-agent-destinations.sh`: `start_capture()`, which removed the log and the pcap and then had `tcpdump` open the pcap by name (`-w` with the path; the fix gives it a checked descriptor); `capture-blocked-traffic.sh`: `open_output()`, `exec {fd}<>"$path"`
 - **Introduced:** `cd34614c` (the RT-13 to RT-17 fixes).
 - **What happens:** (a) `tcpdump` opens the pcap by name some tens of milliseconds after the `rm`; a link another container on the same launch directory puts there is followed, and `tcpdump`, as root or with the `CAP_DAC_OVERRIDE` it keeps for `-w`, truncates and writes the link's target, any file of the starting container's, root's scripts among them. The fix checks the log for exactly this swap, not the pcap. (b) `open_output()` opens with `O_CREAT` through links, so a link swapped in has its target created, empty and root's, before the identity check refuses the descriptor.
 - **Repro:** (a) a fake `rm` that puts a link at the pcap's name after removing it, and a fake `tcpdump` that writes `PCAP-BYTES` to its `-w` → the link's target holds `PCAP-BYTES`. (b) `tests/test-blocked-capture.sh`'s fakes with its `FAKE_RM_RELINK` → `made-through-the-link` exists beside the "not a regular file of its own" `WARNING:`.
@@ -278,10 +278,10 @@
 - **Suggested fix:** have `tcpdump` write `-w -` to the descriptor already checked (or into the root-only directory, moved into place afterwards); in `open_output()`, never create through the name: create the file in the root-only directory and rename it over the name.
 
 ### RT-21: `extract-discovery.sh` checks the hostname lists, then reads them by name after two more `docker run`s, so a swap meanwhile is followed on the host
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). Each list is read once, right after its check, through a descriptor checked to be the regular file of one link at its name, within 10 s (where `timeout` or `gtimeout` exists), into a private copy of at most 16 MiB (a list past that is not read), the copy run in the capture directory by the list's own name, so `timeout` is handed no path; only the copies are counted and compared. `tests/test-extract-discovery.sh` swaps the list for a link and for a FIFO during the allowlist read, and, with the path test taken out of its engine copy, puts a link and a FIFO at the open (the review of the fix found that deleting the identity check or the bound passed every test), and a sparse list of 1 GB (which filled TMPDIR at gigabytes a second) under a 64 MiB file-size limit, so an uncapped copy dies; sparse files made with `dd`, which macOS has, not `truncate`; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. RT-16's fix left incomplete.
 - **Confidence:** CONFIRMED
-- **Location:** `extract-discovery.sh`: `lists+=("$f")`; `extract-discovery.sh`: `count_lines()`; `extract-discovery.sh`: `Each list read is a copy made here`
+- **Location:** `extract-discovery.sh`: `count_lines()`, and the check of the two lists before it, whose comment said each list read was a copy made there (the fix made the copies: `_ed_copy()`)
 - **Introduced:** `cd34614c` (RT-16's fix).
 - **What happens:** between the regular-file check and the reads, two `read_from_image()` calls run `docker`. Another container on the same launch directory can swap `agent-dns.txt` then. A link: the host reads the file it names and prints its lines under "Not covered by this image" (a link to `/dev/urandom` would make `awk` and `sort -u` read for ever, spilling into the host's `TMPDIR`; reasoned, not run). A FIFO: the host's script hangs. The comment says each list read is a copy made there; no copy is made.
 - **Repro:** a fake `docker` that, on the allowlist `cat`, replaces `agent-dns.txt` with a link to a file holding `secret-line-from-a-host-file.example` → that line printed under "Not covered", rc 0; with a FIFO in its place, still running after 10 s (rc 124 from `timeout`).
@@ -289,10 +289,10 @@
 - **Suggested fix:** make the copy the comment describes: open each list once right after the check, compare the descriptor's identity with the name's, copy it into a private temporary file, and read only the copies.
 
 ### RT-22: a huge sparse list left in `.agent-blocked` holds off blocked-traffic logging and self-healing in later sessions
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). A kept list (`blocked-domains.txt`, `blocked-ips.txt`) is read for deduplication no further than its first 1 MiB, its NUL bytes dropped and its comments, empty lines and repeats dropped by awk, which passes at most 20,000 names, before bash reads them, so a start reads at most that, in well under a second (`read_listed()`), with a `WARNING:` past that, and `blocked.log` is not read at all: `tail -c 1` moves each descriptor to its file's end (`_cbt_to_end()`). Every write to an output goes through `_cbt_out()`: one that fails (a file the agent extended to the largest the filesystem holds) turns that output to `/dev/null` with a `WARNING:`, where `set -e` had ended the start or the watcher (the review of the second fix). Nothing is removed: the first fix started such a file afresh, which the review found deleted a log a noisy endpoint had legitimately grown, the user's history. `tests/test-blocked-capture.sh`, with a list and a log of 2 GiB, each beginning with a real line: kept, this session's lines after it, a name placed past the first MiB listed again (so an uncapped read fails); and a list and a log at a file-size limit, SIGXFSZ ignored, for a file at its largest; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
-- **Location:** `capture-blocked-traffic.sh`: `read_listed()`; `capture-blocked-traffic.sh`: `init_output_files()`, `else cat <&"$fd_log" >/dev/null; fi`
+- **Location:** `capture-blocked-traffic.sh`: `read_listed()`; `capture-blocked-traffic.sh`: `init_output_files()`, which read `blocked.log` whole to reach its end (the fix reads none of it)
 - **Introduced:** `cd34614c` (RT-13's fix read the old lists at start-up). Before the window, a `grep` per unhealed block was a milder form.
 - **What happens:** the root daemon reads the lists kept from earlier sessions with bash's `read` before it starts either `tshark` loop. `truncate -s 16T blocked-domains.txt` costs the agent no disk; every later launch from that directory then spends a root CPU reading zeros at about 50 MB/s, days for 16 TiB, and for all that time nothing is logged or self-healed, and nothing says why.
 - **Repro:** `tests/test-blocked-capture.sh`'s fakes; `truncate -s 256M cap/blocked-domains.txt` (0 KiB on disk) → the loops start 4 s late; 64 MiB took 2 s; it grows linearly.
@@ -300,7 +300,7 @@
 - **Suggested fix:** start the loops before the read, or read a bounded amount (the last MiB); position the log by seeking to its end rather than reading it through.
 
 ### RT-23: `ALLOW_IPV6_BYPASS=1` does not suppress the IPv6 warning box; it hides only the hint under it
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). The box and the hint are printed only when the variable is not `1`. `tests/test-entrypoint-wiring.sh`, which runs the firewall with an `ip6tables` that fails; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED (read: the box's `printf` lines run before the test of the variable, whatever it holds)
 - **Location:** `entrypoint.sh`: `if [[ "${ALLOW_IPV6_BYPASS:-0}" != "1" ]]; then`
@@ -312,10 +312,10 @@
 ## 6. Build and components
 
 ### BLD-12: with Google's download host dropped by the firewall, each start of an `android-sdk=ON` container waits about 13.5 minutes before the shell
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). The SDK's download has `--connect-timeout 10`, a speed floor (1 KiB/s for 60 s) and `--retry-max-time 120`; get.rvm.io and Vale's tarball the same floor, the Claude Code installer and Vale's version lookup a total time; the Claude Code installer is fetched whole and then run with `/dev/null` on its stdin, as the pipe gave it, since piped into `bash` a fetch the bound cut off ran the part that had arrived (`tests/test-agent-tools-reconcile.sh`). What an installer downloads itself comes from hosts the allowlist names and is not bounded here. `tests/test-android-sdk-reconcile.sh` pins the flags and fails on any download of the three reconciles with neither a total time nor a connect timeout and a speed floor. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED (the reviewer's run, in a private user and network namespace with no route out; the coordinator checked the flags at `949705a`)
-- **Location:** `android-sdk-reconcile.sh`: `curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$tmp/tools.zip" "$CMDLINE_TOOLS_URL"`
+- **Location:** `android-sdk-reconcile.sh`: the download of `$CMDLINE_TOOLS_URL`, which had `--retry 5 --retry-delay 2 --retry-all-errors` and no bound (the fix bounded it)
 - **Introduced:** `84368358`.
 - **What happens:** the download has no `--connect-timeout`, `--max-time` or `--speed-limit`. Restricted mode drops what the baked allowlist lacks, so a SYN is never answered: each attempt waits out the kernel's SYN timeout, about 133 s with the default `tcp_syn_retries=6`, and `--retry-all-errors` makes six attempts. The reconcile holds the group's lock all that time, so a second container of the group waits too, and since nothing is installed, every later start waits again. The usual way in: `android-sdk=ON` set and `./sandbox.sh restricted` run before `./build.sh`, which the launch warns about as stale settings without saying the start is about to stall. A peer that stops sending mid-transfer has no bound at all.
 - **Repro:** the real script, `ANDROID_HOME` in a scratch directory, `dl.google.com` pinned through a `curl --resolve` shim to an address on a dummy interface that drops everything, in `unshare -rn` → six `curl: (28) Failed to connect to dl.google.com:443 after 133157 ms`, then `FAILED: command-line tools`, `rc=0 elapsed=810s`.
@@ -449,6 +449,17 @@
 - **What happens:** a host whose toolbox or distrobox setup mounts the host's procfs at another path (`/run/host/proc`) has a `self` there that, like `/proc/self`, names the process that follows it; a pointer through it is judged from the launcher's own directory, as GIT-110's were.
 - **Expected:** every procfs mount is per-process to the walk.
 - **Suggested fix:** take the procfs mount points from `/proc/self/mountinfo` (filesystem type `proc`) once a launch, and match them as `/proc` is matched.
+
+### TST-74: under Claude Code's `rm` stand-in, `tests/test-capture-destinations.sh`'s fake `rm` forks without end
+- **Status:** FIXED (2026-12-17, Linux agent, batch 3). Found running batch 3's and batch 4's full suites inside Claude Code.
+- **Severity:** MEDIUM (tests only): the loop used up the process limit of the terminal Claude Code ran in (its cgroup's `pids.max`, 76,657), and every command started from that terminal, Claude Code's own included, failed until the loop was stopped.
+- **Confidence:** CONFIRMED
+- **Location:** `tests/test-capture-destinations.sh`: `"$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0`, and the two fakes like it (C11 to C13)
+- **Introduced:** the fakes are older; the loop needs Claude Code's `rm` stand-in, a `#!/bin/sh` `rm` it puts first on `PATH` for its commands, which runs the next `rm` on `PATH` and, past its own entry, wraps round to the entries before it.
+- **What happens:** the test links `rm` into its `SYS` directory by `command -v rm`, which under Claude Code names the stand-in, and C11 to C13 put a fake `rm` first on the capture script's `PATH` that calls that same path. The stand-in finds itself at `SYS`, the last entry, so its next `rm` is the fake, which calls the stand-in again: each round leaves one more process waiting. A suite run inside Claude Code never got past this file.
+- **Repro:** a fake `rm` first on `PATH` that counts its calls, stops at six and calls `"$(command -v rm)" "$@"`, with the stand-in reached only through a link in the last entry; `rm -f x` through that `PATH` enters the fake six times and removes nothing. Calling `rm` with the fake's directory out of `PATH`, it enters once and removes `x`.
+- **Expected:** a test's fake hands the real work on to something that cannot hand it back.
+- **Fix:** each fake calls `rm` with `PATH` set to the capture script's own, less the fake's directory. The stand-in is still what runs, and it finds no fake to go back to.
 
 Looked into and not filed: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
 

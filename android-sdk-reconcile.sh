@@ -43,8 +43,17 @@ if [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]]; then
   printf 'NOTE: %s is not a regular file; starting without installing the Android SDK. Remove it, and the next start installs it.\n' "$lock" >&2
   exit 0
 fi
-if ! { exec 9>>"$lock"; } 2>/dev/null; then
+# Read-write, which does not block on a FIFO as a write-only open does, and
+# the descriptor checked, not the path: a FIFO another container of the group
+# swapped in between the test above and the open held this start, and every
+# later one, for ever (bugs review RT-19).
+if ! { exec 9<>"$lock"; } 2>/dev/null; then
   printf 'NOTE: cannot open %s; starting without installing the Android SDK.\n' "$lock" >&2
+  exit 0
+fi
+if [[ ! -f /dev/fd/9 ]]; then
+  exec 9>&-
+  printf 'NOTE: %s is not a regular file; starting without installing the Android SDK. Remove it, and the next start installs it.\n' "$lock" >&2
   exit 0
 fi
 flock -n -E 75 9; lock_rc=$?
@@ -95,7 +104,11 @@ if (( need )); then
   if ! tmp="$(mktemp -d "$sdk/.cmdline-tools.XXXXXX" 2>/dev/null)"; then
     tools_fail "cannot make a temporary directory in $sdk"
   else
-    if ! curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$tmp/tools.zip" "$CMDLINE_TOOLS_URL"; then
+    # Bounded: restricted mode drops what the baked allowlist lacks, and each
+    # attempt waited out the kernel's SYN timeout, six of them about 13.5 minutes
+    # before the shell, at every start (bugs review BLD-12).
+    if ! curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 60 --retry 5 --retry-delay 2 --retry-all-errors \
+         --retry-max-time 120 -o "$tmp/tools.zip" "$CMDLINE_TOOLS_URL"; then
       tools_fail "the download from $CMDLINE_TOOLS_URL failed"
     elif ! printf '%s  %s\n' "$CMDLINE_TOOLS_SHA256" "$tmp/tools.zip" | sha256sum -c - >/dev/null 2>&1; then
       tools_fail "the download does not match the pinned SHA-256 ($CMDLINE_TOOLS_SHA256)"

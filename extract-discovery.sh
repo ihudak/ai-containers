@@ -280,27 +280,64 @@ fi
 
 # Only a regular file the extract wrote is read: one that is not (a second
 # container on the same directory swapped in a link or a FIFO) is named and
-# skipped. Each list read is a copy made here, so what is counted is what is
-# compared.
-lists=()
+# skipped. Each list is read ONCE, right here, through a descriptor checked to be
+# the regular file of one link at its name, within 10 s, into a copy in a
+# private directory, and only the copies are read after: read by name later, two
+# docker runs after the check, a link swapped in meanwhile had this script print
+# a host file of the agent's choosing, and a FIFO hung it (bugs review RT-21).
+# At most 16 MiB of each is copied, and a list past that is not read: a sparse
+# file another container swapped in filled TMPDIR at gigabytes a second (the
+# review of that fix). The copy runs in the capture directory, by the list's own
+# name: timeout(1) is handed no path, since uutils' refuses one that is not UTF-8.
+if stat -c '%i' / >/dev/null 2>&1; then _ed_gnu=1; else _ed_gnu=0; fi
+_ed_to=()
+if command -v timeout >/dev/null 2>&1; then _ed_to=(timeout 10)
+elif command -v gtimeout >/dev/null 2>&1; then _ed_to=(gtimeout 10); fi
+_ed_copies="$(mktemp -d)" || die "cannot make a temporary directory."
+trap 'rm -rf -- "$_ed_copies"' EXIT
+# _ed_copy <name> <copy>: run in the list's directory, the bytes of <name>
+# there, through a descriptor checked to be the name's own regular file of one
+# link: rc 1 for anything else (and for a read cut off by the bound), 3 for one
+# past 16 MiB.
+_ed_copy() {
+  ${_ed_to[@]+"${_ed_to[@]}"} bash -c '
+    if [[ "$2" == 1 ]]; then id() { stat -c "%d:%i:%h:%F" "$@" 2>/dev/null; }
+    else id() { stat -f "%d:%i:%l:%HT" "$@" 2>/dev/null; }; fi
+    exec 3< "$1" || exit 1
+    if [[ "$2" == 1 ]]; then a="$(id - <&3)"; else a="$(id <&3)"; fi
+    b="$(id -- "$1")"
+    IFS=: read -r _ _ links type <<<"$a"
+    [[ -n "$a" && "$a" == "$b" && "$links" == 1 && "$type" == [Rr]egular* ]] || exit 1
+    head -c 16777217 <&3' _ "$1" "$_ed_gnu" > "$2" || return 1
+  local n; n="$(wc -c < "$2")"; n="${n//[^0-9]/}"
+  (( ${n:-0} <= 16777216 )) || { : > "$2"; return 3; }
+}
+lists=(); dns_copy=""; sni_copy=""
 for f in "$dns_out" "$sni_out"; do
   [[ -e "$f" || -L "$f" ]] || continue
-  if [[ -L "$f" || ! -f "$f" ]]; then
-    printf 'NOTE: %s is not a regular file; not read.\n' "$(_ac_term "$f")" >&2
+  c="$_ed_copies/${f##*/}"
+  rc=1
+  if [[ ! -L "$f" && -f "$f" ]]; then
+    rc=0; ( cd -P -- "${f%/*}" 2>/dev/null && _ed_copy "./${f##*/}" "$c" ) 2>/dev/null || rc=$?
+  fi
+  if (( rc == 3 )); then
+    printf 'NOTE: %s is larger than this script reads (16 MiB); not read.\n' "$(_ac_term "$f")" >&2
+    continue
+  elif (( rc != 0 )); then
+    printf 'NOTE: %s is not a regular file of its own; not read.\n' "$(_ac_term "$f")" >&2
     continue
   fi
-  lists+=("$f")
+  lists+=("$c")
+  if [[ "$f" == "$dns_out" ]]; then dns_copy="$c"; else sni_copy="$c"; fi
 done
 
-count_lines() {  # $1 = path
-  local n=0 l
-  for l in ${lists[@]+"${lists[@]}"}; do
-    [[ "$l" == "$1" ]] && { n="$(wc -l < "$1")"; n="${n//[^0-9]/}"; }
-  done
+count_lines() {  # $1 = a copy, or empty
+  local n=0
+  [[ -n "$1" ]] && { n="$(wc -l < "$1")"; n="${n//[^0-9]/}"; }
   printf '%s' "${n:-0}"
 }
 
-printf '\n%s DNS queries, %s TLS SNI hostnames.\n' "$(count_lines "$dns_out")" "$(count_lines "$sni_out")"
+printf '\n%s DNS queries, %s TLS SNI hostnames.\n' "$(count_lines "$dns_copy")" "$(count_lines "$sni_copy")"
 
 # ── What this image would not already allow ───────────────────────────────────
 

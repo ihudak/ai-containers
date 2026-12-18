@@ -465,4 +465,28 @@ else
   fail "the restricted firewall's rules — got: $(tr '\n' '|' < "$fw_log")"
 fi
 
+# Where ip6tables cannot be used, the warning box is printed; ALLOW_IPV6_BYPASS=1
+# hides all of it, as the box and AGENTS.md say, where it hid only the hint
+# under the box (bugs review RT-23).
+fw6() {  # $1 = ALLOW_IPV6_BYPASS or empty; the run's stderr
+  # shellcheck disable=SC2069  # deliberate: stderr is what is captured, stdout dropped
+  FW_LOG="$fw_log" ALLOW_IPV6_BYPASS="$1" bash -c '
+    set -euo pipefail
+    iptables()  { :; }
+    ip6tables() { return 1; }
+    sleep() { return 1; }
+    domains_file=/d cidrs_file=/c ipv4_set_name=allowed_ipv4 ipv6_set_name=allowed_ipv6
+    . "$1"
+    apply_restricted_firewall
+    wait
+  ' _ "$TMP/fw-fn.sh" 2>&1 >/dev/null
+}
+fw6_plain="$(fw6 "")"; fw6_bypass="$(fw6 1)"
+if [[ "$fw6_plain" == *'IPv6 egress is UNRESTRICTED'* && "$fw6_plain" == *'Hint: set ALLOW_IPV6_BYPASS=1'* \
+      && "$fw6_bypass" != *IPv6* && "$fw6_bypass" != *ALLOW_IPV6_BYPASS* ]]; then
+  pass "with no ip6tables the IPv6 warning is printed, and ALLOW_IPV6_BYPASS=1 hides all of it"
+else
+  fail "the IPv6 warning (unset: $(tr '\n' '|' <<<"$fw6_plain"); set: $(tr '\n' '|' <<<"$fw6_bypass"))"
+fi
+
 printf '\n%d failure(s)\n' "$fails"; exit "$fails"

@@ -385,6 +385,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is looked up by the inode and birth time.
 - **Seven checks that nothing is named also check that the launch ran**
   (feature-gaps review GAP-33), as G320's and one more G332 check now do too.
+- **Root daemons and group locks can no longer be stalled or redirected by
+  what a second container leaves behind** (bugs review RT-19 to RT-22). A FIFO
+  swapped in for a group lock hung every later start of the group: the locks
+  are opened read-write and checked by their descriptor. The discovery capture's
+  `tcpdump` opened the pcap by name, so a link put there in time had root
+  overwrite its target: it now writes into a descriptor checked like the log's.
+  `extract-discovery.sh` reads each hostname list once, right after its check,
+  into a private copy of at most 16 MiB. A blocked-traffic list kept from
+  earlier sessions is read no further than 1 MiB, and the log not at all: a
+  sparse file of terabytes held logging and self-healing off for days.
+- **`ALLOW_IPV6_BYPASS=1` hides the whole IPv6 warning** (bugs review RT-23);
+  it hid only the hint under the box.
+- **The downloads the start-up reconciles make themselves are bounded** (bugs
+  review BLD-12). With Google's host dropped by the firewall, an `android-sdk=ON`
+  start waited about 13.5 minutes, at every start; the fetch of the rvm and
+  Claude Code installers and Vale's had no bound either. The Claude Code
+  installer is fetched whole before it runs. What an installer then downloads
+  itself comes from hosts the allowlist names, and is not bounded here.
+- **`tests/test-capture-destinations.sh` no longer forks without end inside
+  Claude Code** (bugs review TST-74). Its fake `rm` called the `rm` that
+  `command -v` named, which inside Claude Code is a stand-in that runs the next
+  `rm` on `PATH`; that was the fake again. A suite run there used up the
+  process limit of the terminal it ran in. The fake now calls `rm` with its own
+  directory out of `PATH`.
 - **The tests no longer read your git configuration** (bugs review TST-69).
   Thirteen tests committed or tagged in repositories of their own with your
   whole git configuration read, so a `commit.gpgsign` or `tag.gpgSign` of yours

@@ -192,4 +192,30 @@ else
   printf 'SKIP: RT-9 the stamp lock checks need flock(1)\n'
 fi
 
+
+# RT-19: the lock path is tested and then opened, and another container of the
+# group can swap a FIFO in between: the write-only open then blocked for ever,
+# and every later start of the group with it. No test can time that swap (ten
+# starts against a swapping loop passed the old code), so a copy of the script
+# with the path test taken out meets the FIFO at the open, as the swap leaves
+# it: the start must still end, saying why it went on without the lock.
+if command -v flock >/dev/null 2>&1; then
+  rt19="$TMP/rt19"; mkdir -p "$rt19"
+  pre='if [ -L "$lock" ] || { [ -e "$lock" ] && [ ! -f "$lock" ]; }; then'
+  src="$(cat "$REPO_DIR/install-agent-skills.sh")"
+  if [[ "$src" != *"$pre"* ]]; then
+    fail "SCAFFOLD: install-agent-skills.sh has no lock path test to take out"
+  else
+    printf '%s\n' "${src/"$pre"/if false; then}" > "$rt19/script.sh"
+    mkdir -p "$rt19/.agents"; mkfifo "$rt19/.agents/.ai-containers-skills.lock"
+    HOME="$rt19" AI_AGENTS_ENABLED=claude-code p_timeout 10 bash "$rt19/script.sh" >"$rt19/out.log" 2>&1
+    rc19=$?
+    [[ "$rc19" -eq 0 ]] && grep -q 'not a regular file; installing agent skills without the lock' "$rt19/out.log" \
+      && pass "RT-19 a FIFO swapped in after the path test does not hold the start" \
+      || fail "RT-19 a FIFO met at the open: rc=$rc19 (124: it hung), out: $(tr '\n' ' ' < "$rt19/out.log" | cut -c1-300)"
+  fi
+else
+  printf 'SKIP: RT-19 the lock check needs flock(1)\n'
+fi
+
 [[ "$fails" -eq 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

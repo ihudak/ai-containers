@@ -83,6 +83,11 @@ for a in "\$@"; do case "\$a" in *releases/latest) echo "https://github.com/vale
 # exits non-zero, which is how the offline case is exercised without a second stub.
 for a in "\$@"; do case "\$a" in *claude.ai/install.sh)
   if [[ "\${CLAUDE_FAIL:-0}" == "1" ]]; then echo 'exit 1'; exit 0; fi
+  # CLAUDE_FAIL=cut: the fetch cut off by its bound (curl exits 28) after the first
+  # part of the script arrived.
+  if [[ "\${CLAUDE_FAIL:-0}" == "cut" ]]; then echo 'touch "\$HOME/partial-ran"'; exit 28; fi
+  # CLAUDE_FAIL=stdin: an installer that reads its stdin, as one that prompts would.
+  if [[ "\${CLAUDE_FAIL:-0}" == "stdin" ]]; then echo 'read -r -t 2 x && touch "\$HOME/stdin-read"; exit 1'; exit 0; fi
   cat <<'INNER'
 install -d "\$HOME/.local/share/claude/versions/9.9.9" "\$HOME/.local/state/claude" "\$HOME/.local/bin"
 printf '#!/bin/sh\n' > "\$HOME/.local/bin/claude"; chmod +x "\$HOME/.local/bin/claude"
@@ -419,6 +424,28 @@ rm -rf "$bin"
   && pass "a partial download alone does not count as a native install" \
   || fail "a partial download alone does not count as a native install (got: $(readlink "$h/.local/bin/claude" 2>/dev/null || echo none))"
 rm -rf "$h"
+# A fetch cut off by its bound runs nothing of what arrived: piped into bash, the
+# part that had arrived ran (the review of the BLD-12 fix).
+h="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+bin="$(mktemp -d)"; mk_stubs "$bin" "$h"
+PATH="$bin:$PATH" HOME="$h" AI_RUNTIME_TOOLS="claude-code" CLAUDE_FAIL=cut \
+  bash "$REPO_DIR/agent-tools-reconcile.sh" >"$h/out.log" 2>&1
+rm -rf "$bin"
+[[ ! -e "$h/partial-ran" ]] && grep -q 'FAILED: native Claude Code install (skipped)' "$h/out.log" \
+  && pass "a Claude Code installer fetch cut off by its bound runs nothing (BLD-12)" \
+  || fail "a cut-off installer fetch (ran: $([[ -e "$h/partial-ran" ]] && echo yes || echo no); out: $(tr '\n' ' ' < "$h/out.log" | cut -c1-200))"
+rm -rf "$h"
+# … and the installer it runs reads /dev/null, as it did from the pipe: not the
+# start's own stdin, a terminal under docker run -it (the review of the fix).
+h="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+bin="$(mktemp -d)"; mk_stubs "$bin" "$h"
+PATH="$bin:$PATH" HOME="$h" AI_RUNTIME_TOOLS="claude-code" CLAUDE_FAIL=stdin \
+  bash "$REPO_DIR/agent-tools-reconcile.sh" >"$h/out.log" 2>&1 <<<"a line for whoever reads it"
+rm -rf "$bin"
+[[ ! -e "$h/stdin-read" ]] \
+  && pass "the Claude Code installer reads /dev/null, not the start's stdin (BLD-12)" \
+  || fail "the Claude Code installer read the start's stdin"
+rm -rf "$h"
 # Strict X.Y.Z: an entry with fewer or more dotted parts is not a version either,
 # neither as the launcher nor as proof of a native install.
 for name in 2 2.1 2.1.0.1; do
@@ -735,6 +762,29 @@ fi
 grep -qF 'npm_prefix="$home_root/npm"' "$REPO_DIR/agent-tools-reconcile.sh" \
   && pass "reconcile's npm_prefix resolves to \$home_root/npm (~/.ai-tools/npm)" \
   || fail "reconcile's npm_prefix resolves to \$home_root/npm (~/.ai-tools/npm)"
+
+
+# RT-19: the lock path is tested and then opened, and another container of the
+# group can swap a FIFO in between: the write-only open then blocked for ever,
+# and every later start of the group with it. No test can time that swap (ten
+# starts against a swapping loop passed the old code), so a copy of the script
+# with the path test taken out meets the FIFO at the open, as the swap leaves
+# it: the start must still end, saying why it went on without the lock.
+rt19="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: RT-19 mktemp\n'; exit 1; }
+pre='if [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]]; then'
+src="$(cat "$REPO_DIR/agent-tools-reconcile.sh")"
+if [[ "$src" != *"$pre"* ]]; then
+  fail "SCAFFOLD: agent-tools-reconcile.sh has no lock path test to take out"
+else
+  printf '%s\n' "${src/"$pre"/if false; then}" > "$rt19/script.sh"
+  mkdir -p "$rt19/.ai-tools"; mkfifo "$rt19/.ai-tools/.reconcile.lock"
+  HOME="$rt19" AI_RUNTIME_TOOLS=nosuch timeout 10 bash "$rt19/script.sh" >"$rt19/out.log" 2>&1
+  rc19=$?
+  [[ "$rc19" -eq 0 ]] && grep -q 'reconcile.lock is not a regular file; starting without installing tools' "$rt19/out.log" \
+    && pass "RT-19 a FIFO swapped in after the path test does not hold the start" \
+    || fail "RT-19 a FIFO met at the open: rc=$rc19 (124: it hung), out: $(tr '\n' ' ' < "$rt19/out.log" | cut -c1-300)"
+fi
+rm -rf "$rt19"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

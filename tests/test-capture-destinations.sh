@@ -40,7 +40,7 @@ BIN="$TMP/bin"; mkdir -p "$BIN"
 { printf '#!%s\n' "$BASH_BIN"; cat <<'FAKE'
 w=""; prev=""
 for a in "$@"; do [[ "$prev" == -w ]] && w="$a"; prev="$a"; done
-printf 'PCAP\n' > "$w"
+if [[ "$w" == - ]]; then printf 'PCAP\n'; else printf 'PCAP\n' > "$w"; fi
 printf '%s\n' "$$" > "$CAP_STATE/started.$$"
 # Last: the cases wait for tcpdump.args and then read the markers above, so
 # writing it first let a loaded runner look before they existed (C9 flaked).
@@ -93,7 +93,7 @@ grep -qF "Capture started with PID $pid" <<<"$out" && grep -qF "Writing pcap to 
   && pass "C1 start says which pid and which pcap" || fail "C1 start output: $out"
 wait_for "$STATE/tcpdump.args"
 args="$(cat "$STATE/tcpdump.args" 2>/dev/null)"
-[[ "$args" == "-i any -n -s 0 -U -w $CAP/agent-traffic.pcap port 53 or port 443" ]] \
+[[ "$args" == "-i any -n -s 0 -U -w - port 53 or port 443" && "$(cat "$CAP/agent-traffic.pcap" 2>/dev/null)" == PCAP ]] \
   && pass "C1 tcpdump captures DNS and TLS on every interface into the pcap" || fail "C1 tcpdump args: '$args'"
 [[ -f "$CAP/tcpdump.log" ]] && pass "C1 the capture log exists" || fail "C1 no tcpdump.log"
 
@@ -205,13 +205,17 @@ for f in tcpdump.log agent-traffic.pcap tcpdump.pid; do [[ "$(cat "$STATE/sent/$
   && pass "C10 … the log and the pcap are new regular files" || fail "C10 log/pcap: $(ls -l "$CAP")"
 run_cap "$BIN:$SYS" stop "$CAP" >/dev/null
 
+# C11 to C13's fake rm calls rm with the fake's own directory out of PATH: Claude
+# Code's rm stand-in, which `command -v rm` names there, runs the next rm on PATH
+# and wraps round to the entries before its own, so it found the fake again,
+# without end (bugs review TST-74).
 # ── C11: a link swapped in between the removal and the open is refused ───────
 # A second container writing the same directory could. A fake rm puts the link
 # back where it removed.
 STATE="$TMP/c11"; mkdir -p "$STATE/cap" "$STATE/sent"; CAP="$STATE/cap"
 printf 'SENTINEL' > "$STATE/sent/target"
 { printf '#!%s\n' "$BASH_BIN"; cat <<FAKE
-"$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0
+PATH="$BIN:$SYS" "$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0
 FAKE
 } > "$STATE/rm"; chmod +x "$STATE/rm"
 mkdir -p "$STATE/rmbin"; mv "$STATE/rm" "$STATE/rmbin/rm"
@@ -224,12 +228,30 @@ else
   fail "C11 rc=$rc target=$(cat "$STATE/sent/target"): $out"
 fi
 
+# ── C13: the same for the pcap, which tcpdump opened by name itself ──────────
+# tcpdump writes to the descriptor checked here (-w -): a link put at the pcap
+# after its removal had root's tcpdump truncate and write its target (RT-20).
+STATE="$TMP/c13"; mkdir -p "$STATE/cap" "$STATE/sent" "$STATE/rmbin"; CAP="$STATE/cap"
+printf 'SENTINEL' > "$STATE/sent/target"
+{ printf '#!%s\n' "$BASH_BIN"; cat <<FAKE
+PATH="$BIN:$SYS" "$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */agent-traffic.pcap ]] && ln -s "$STATE/sent/target" "\$a"; done; exit 0
+FAKE
+} > "$STATE/rmbin/rm"; chmod +x "$STATE/rmbin/rm"
+run_cap "$STATE/rmbin:$BIN:$SYS" start "$CAP"
+sleep 0.2
+if [[ $rc -eq 1 && "$(cat "$STATE/sent/target")" == SENTINEL ]] && grep -qF "agent-traffic.pcap is not a regular file of its own" <<<"$out" \
+   && ! ls "$STATE"/started.* >/dev/null 2>&1; then
+  pass "C13 a link swapped in at the pcap after its removal refuses the start, and tcpdump writes nothing through it (RT-20)"
+else
+  fail "C13 rc=$rc target=$(cat "$STATE/sent/target"): $out"
+fi
+
 # ── C12: a FIFO swapped in there is no regular file: refused too ─────────────
 # Opened read-write it does not block, and it is the file at that name, with
 # one link: only its type tells it from the log.
 STATE="$TMP/c12"; mkdir -p "$STATE/cap" "$STATE/rmbin"; CAP="$STATE/cap"
 { printf '#!%s\n' "$BASH_BIN"; cat <<FAKE
-"$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && mkfifo "\$a"; done; exit 0
+PATH="$BIN:$SYS" "$(command -v rm)" "\$@"; for a in "\$@"; do [[ "\$a" == */tcpdump.log ]] && mkfifo "\$a"; done; exit 0
 FAKE
 } > "$STATE/rmbin/rm"; chmod +x "$STATE/rmbin/rm"
 ln -s "$(command -v mkfifo)" "$STATE/rmbin/mkfifo" 2>/dev/null

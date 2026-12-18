@@ -108,7 +108,14 @@ take_lock() {
     echo "NOTE: $lock is not a regular file; installing agent skills without the lock." >&2
     return 0
   fi
-  { exec 9>>"$lock"; } 2>/dev/null || return 0
+  # Read-write, which does not block on a FIFO, and the descriptor checked: one
+  # swapped in after the test above held every later start (bugs review RT-19).
+  { exec 9<>"$lock"; } 2>/dev/null || return 0
+  if [[ ! -f /dev/fd/9 ]]; then
+    exec 9>&-
+    echo "NOTE: $lock is not a regular file; installing agent skills without the lock." >&2
+    return 0
+  fi
   # -E 75: "held by another" apart from any other failure (a filesystem with no
   # lock support), which must not be reported as a wait.
   flock -n -E 75 9; rc=$?

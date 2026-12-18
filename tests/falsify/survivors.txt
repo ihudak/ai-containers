@@ -929,10 +929,11 @@ install-agent-skills.sh:return-flip:36bfe8e34bc14ad19f4498b29c14b62a5f5c135a
 
 GROUP: install-agent-skills.sh — take_lock's returns
 install-agent-skills.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
-install-agent-skills.sh:return-flip:fb68522f5c68fe793d2aa10c99373a4eb50844ed
+install-agent-skills.sh:return-flip:05f38f169fa7f5134a6355e74a9cec866345c334
 install-agent-skills.sh:return-flip:37f4c2022e36769bc98697b59dac20c5e25f7615
-  return 0     (after each of the two NOTE: lines: no flock, not a regular file)
-  { exec 9>>"$lock"; } 2>/dev/null || return 0
+  return 0     (after each of the NOTE: lines: no flock, not a regular file by
+                its path, not a regular file by its descriptor)
+  { exec 9<>"$lock"; } 2>/dev/null || return 0
   (( rc == 0 )) && return 0     (after the first and the waited flock)
   the damage:  each `return 0` → `return 1`
   EQUIVALENT: take_lock returns at the same point with the same side effects
@@ -947,12 +948,14 @@ install-agent-skills.sh:logic-flip:77eae5cd67f2b6d4e7ae5c6fc0a034f665a18a6b
   damaged:  two mutants, one per operator. The `||` becomes `&&`, so a FIFO at
     the lock path is opened; or the `&&` becomes `||`, so a regular lock file
     is never used.
-  ENV-DEPENDENT: KILLED in CI by tests/test-agent-skills.sh's RT-9 checks: the
-    first by "a FIFO at the lock path is not opened", whose open blocks until
-    the test's timeout, the second by "the installer waits for the stamp lock,
-    and says so". Where there is no flock(1), take_lock returns before this
-    line and the RT-9 checks SKIP, so on a stock Mac both mutants survive
-    (PLAT-13, 2026-12-05).
+  ENV-DEPENDENT: KILLED where flock(1) exists by tests/test-agent-skills.sh:
+    the first by the RT-19 check, which no longer finds the path test it takes
+    out of its copy of the script (since RT-19 the descriptor check refuses a
+    FIFO the path test let through, with the same NOTE, so the RT-9 FIFO check
+    no longer tells them apart), the second by "the installer waits for the
+    stamp lock, and says so". Where there is no flock(1), take_lock returns
+    before this line and those checks SKIP, so on a stock Mac both mutants
+    survive (PLAT-13, 2026-12-05).
 
 GROUP: capture-agent-destinations.sh — `|| true` turned into `&& true`
 capture-agent-destinations.sh:logic-flip:88339d5b5b19b97fc7b99cc405add1c9d3b9ff55
@@ -1167,6 +1170,17 @@ capture-blocked-traffic.sh:logic-flip:ab3380775e7c771af14933f41af3da99bd5282e5
     directory and is only ever replaced by `mv`, so it is always there. A test
     could delete it mid-run, but the daemon never meets that state: nothing but
     root reaches that directory.
+
+GROUP: extract-discovery.sh — the gtimeout probe, behind the timeout one
+extract-discovery.sh:cond-negate:8fde051aad4593dfe5876b3edcb5a07ee9e85510
+    elif command -v gtimeout >/dev/null 2>&1; then _ed_to=(gtimeout 10); fi
+  damaged:  `elif command -v gtimeout` becomes `elif ! command -v gtimeout`.
+  ENV-DEPENDENT: the line is reached only where there is no `timeout`. Where
+    there is one (Linux, and so CI) the branch above is taken and the mutant
+    is the same program; on a Mac with only Homebrew's gtimeout it leaves the
+    copy unbounded, and the RT-21 FIFO check (given up on within the bound)
+    kills it there; on a Mac with neither, it sets a bound of a command that
+    is not there, the copy fails, and both lists are named as not read.
 
 # project.sh — move helpers (GAP-28)
 GROUP: project.sh — _prj_logical's stop at /, which no walk reaches
