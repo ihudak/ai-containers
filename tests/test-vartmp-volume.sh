@@ -69,6 +69,9 @@ case "$1" in
         [[ -f "$FAKE_VOLUMES_DIR/$name" ]] || { echo "Error response from daemon: get $name: No such volume: $name" >&2; exit 1; }
         if [[ "$fmt" == *Labels* ]]; then
           key="$(printf '%s' "$fmt" | sed -n 's/.*index \.Labels "\([^"]*\)".*/\1/p')"
+          # FAKE_INSPECT_FAIL_KEY: docker cannot answer for that one label.
+          [[ -n "${FAKE_INSPECT_FAIL_KEY:-}" && "$key" == "$FAKE_INSPECT_FAIL_KEY" ]] \
+            && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
           val=""
           [[ -f "$FAKE_VOLUMES_DIR/$name.labels" ]] && \
             val="$(grep "^${key}=" "$FAKE_VOLUMES_DIR/$name.labels" 2>/dev/null | head -1 | cut -d= -f2-)"
@@ -171,6 +174,32 @@ err="$(cat "$TMP/err")"
 [[ "$err" == *'"ot?]0;x?her"'* && "$err" != *$'\033'* && "$err" != *$'\a'* ]] \
   && pass "the refusal prints the label with its control characters as ?" \
   || fail "the refusal prints the label as it is (got: $(printf '%q' "$err"))"
+
+# An unlabelled volume of the name is asked what it is by each other kind's
+# label (sandbox-common.sh: `_group_volume_other_kind()`): a repo's base volume
+# carries ai-containers.repo alone and is that repo's, and a label docker cannot
+# read is said so, never met with the docker volume rm that would remove another
+# kind's volume (TST-75: batch 4 left both untested).
+printf 'ai-containers.repo=app\n' > "$FAKE_VOLUMES_DIR/ai-containers-vartmp-docs.labels"
+out="$(vartmp_volume_ensure docs 2>"$TMP/err")"; rc=$?
+err="$(cat "$TMP/err")"
+[[ "$rc" -eq 1 && -z "$out" && "$err" == *'it is a volume of repo "app", which repo.sh owns.'* && "$err" != *"docker volume rm"* ]] \
+  && pass "a repo's base volume of the name (its repo label alone) is that repo's: refused, with no docker volume rm (TST-75)" \
+  || fail "a repo's base volume of the name (rc=$rc; out: $out; err: $err)"
+: > "$FAKE_VOLUMES_DIR/ai-containers-vartmp-docs.labels"
+# The whole message, and _group_volume_ensure's own status: a refusal that
+# returned 0 left the name unset, which set -u turned into an exit of 1 of the
+# $( ) here, but which sandbox.sh's `cache_volume_ensure "$group" cache_vol
+# cache_made || exit 1` takes for a volume to mount.
+for k in ai-containers.cache-group ai-containers.workcopy; do
+  out="$(FAKE_INSPECT_FAIL_KEY=$k vartmp_volume_ensure docs 2>"$TMP/err")"; rc=$?
+  err="$(cat "$TMP/err")"
+  [[ "$rc" -eq 1 && -z "$out" && "$err" == "ERROR: docker could not say whose the volume ai-containers-vartmp-docs is (is its daemon up?)." ]] \
+    && pass "an unlabelled volume whose $k label docker cannot read: refused, with no docker volume rm (TST-75)" \
+    || fail "an unlabelled volume whose $k label docker cannot read (rc=$rc; out: $out; err: $err)"
+  gv=keep; FAKE_INSPECT_FAIL_KEY=$k _group_volume_ensure temp docs gv 2>/dev/null; rc=$?
+  check "  … and _group_volume_ensure itself fails, naming no volume ($k)" "1|keep" "$rc|$gv"
+done
 
 reset_volumes
 out="$(FAKE_INSPECT_DOWN=1 vartmp_volume_ensure docs 2>"$TMP/err")"; rc=$?

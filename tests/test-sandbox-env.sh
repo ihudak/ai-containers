@@ -14,7 +14,7 @@ bash -n "$REPO_DIR/sandbox.sh"        && pass "sandbox.sh bash -n"        || fai
 
 # Load the REAL load_env_defaults + its env_key_denied helper (extract just the
 # functions so the file's heavy top-level code does not run).
-eval "$(sed -n '/^env_key_denied()/,/^}/p;/^env_key_portable()/,/^}/p;/^env_key_machine_only()/,/^}/p;/^env_value_portable()/,/^}/p;/^_image_repo()/,/^}/p;/^env_portable_workdir()/,/^}/p;/^env_key_tool_config()/,/^}/p;/^load_env_defaults()/,/^}/p' "$REPO_DIR/sandbox-common.sh")"
+eval "$(sed -n '/^_ac_plain()/,/^}/p;/^env_key_denied()/,/^}/p;/^env_key_portable()/,/^}/p;/^env_key_machine_only()/,/^}/p;/^env_value_portable()/,/^}/p;/^_image_repo()/,/^}/p;/^env_portable_workdir()/,/^}/p;/^env_key_tool_config()/,/^}/p;/^load_env_defaults()/,/^}/p' "$REPO_DIR/sandbox-common.sh")"
 type load_env_defaults >/dev/null 2>&1 && pass "load_env_defaults defined" || { fail "load_env_defaults defined"; printf '\n%d failure(s)\n' "$fails"; exit "$fails"; }
 type env_key_denied >/dev/null 2>&1 && pass "env_key_denied defined" || { fail "env_key_denied defined"; printf '\n%d failure(s)\n' "$fails"; exit "$fails"; }
 
@@ -228,6 +228,22 @@ printf 'IMAGE_NAME=ai-containers-seeder\n' > "$PORTABLE"
 ( unset IMAGE_NAME REPO_SEED_IMAGE; apply; [[ "${IMAGE_NAME:-}" == ai-containers-seeder ]] ) 2>/dev/null || sbad+=" (refused)ai-containers-seeder"
 [[ -z "$sbad" ]] && pass "the seed image is recognised under any of its names, and only it" \
   || fail "seed image names:$sbad"
+# LNCH-37 (its review): a value in sandbox.env is printed in places no one can
+# list for good (IMAGE_NAME in a refusal, a limit in its error), so one holding a
+# control or bidi character is refused by its key, never shown; from
+# sandbox.local.env, this machine's, it is taken as written.
+cbad=""
+for v in $'proj\e[31m' $'proj\a' $'pr\xe2\x80\xaeoj' $'pr\xc2\x9boj'; do
+  printf 'IMAGE_NAME=%s\nCONTAINER_CPUS=%s\n' "$v" "$v" > "$PORTABLE"
+  o37="$( ( unset IMAGE_NAME CONTAINER_CPUS REPO_SEED_IMAGE; apply; printf 'GOT [%s%s]\n' "${IMAGE_NAME:-}" "${CONTAINER_CPUS:-}" ) 2>&1 )"
+  grep -qxF 'GOT []' <<<"$o37" && [[ "$(grep -c 'holds a control or bidi character' <<<"$o37")" == 2 ]] \
+    && ! LC_ALL=C grep -q $'[\x1b\x07]\|\xe2\x80\xae\|\xc2\x9b' <<<"$o37" || cbad+=" $(printf '%q' "$v")"
+done
+: > "$PORTABLE"; printf 'IMAGE_NAME=pr\xe2\x80\xaeoj\n' > "$LOCAL"
+( unset IMAGE_NAME REPO_SEED_IMAGE; apply; [[ "${IMAGE_NAME:-}" == $'pr\xe2\x80\xaeoj' ]] ) 2>/dev/null || cbad+=" (local refused)"
+: > "$LOCAL"
+[[ -z "$cbad" ]] && pass "LNCH-37 a sandbox.env value holding a control or bidi character is refused by its key, never shown" \
+  || fail "LNCH-37 odd values in sandbox.env:$cbad"
 printf 'REPOS=infra:rw\n' > "$LOCAL"; printf 'IMAGE_NAME=proj-ai\n' > "$PORTABLE"
 ( unset REPOS IMAGE_NAME REPO_SEED_IMAGE; apply; [[ "$REPOS" == infra:rw && "$IMAGE_NAME" == proj-ai ]] ) 2>/dev/null \
   && pass "sandbox.local.env still sets REPOS, and sandbox.env an ordinary IMAGE_NAME" \

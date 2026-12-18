@@ -551,26 +551,52 @@ printf '%s\n\n\n\n\n\n\n\n\n\n' "$P34" | bash "$SCRIPTS/project-init.sh" >/dev/n
 # As init registers it: the path cd reaches, which drops a /./ in TMPDIR.
 [[ "$rc34" -eq 0 && "$(cat "$SCRIPTS/projects.conf")" == "$TMP/old34"$'\n'"$(cd "$P34" && pwd)" ]] \
   && pass "PRJ-34: init registers on a line of its own after a last line with no newline" \
-  || fail "PRJ-34: projects.conf after init (rc=$rc34): $(cat -A "$SCRIPTS/projects.conf" | tr '\n' '|')"
+  || fail "PRJ-34: projects.conf after init (rc=$rc34): $(cat -e "$SCRIPTS/projects.conf" | tr '\n' '|')"
+# … and after one that has its newline, with no blank line between (TST-75).
+P34b="$TMP/proj34b"; mkdir -p "$P34b"; git -C "$P34b" init -q 2>/dev/null
+printf '%s\n' "$TMP/old34" > "$SCRIPTS/projects.conf"
+printf '%s\n\n\n\n\n\n\n\n\n\n' "$P34b" | bash "$SCRIPTS/project-init.sh" >/dev/null 2>&1; rc34=$?
+[[ "$rc34" -eq 0 && "$(cat "$SCRIPTS/projects.conf")" == "$TMP/old34"$'\n'"$(cd "$P34b" && pwd)" ]] \
+  && pass "PRJ-34: … and on the next line after a last line with its newline, no blank line between (TST-75)" \
+  || fail "PRJ-34: projects.conf after init, its last line ending in a newline (rc=$rc34): $(cat -e "$SCRIPTS/projects.conf" | tr '\n' '|')"
 cp "$TMP/projects.conf.34" "$SCRIPTS/projects.conf"
 
 # PRJ-35: the wizard took the seed image's name, which every load of sandbox.env
 # then ignored with a WARNING, leaving the project on the default image. It
 # takes exactly the names env_value_portable IMAGE_NAME takes.
 v35="$(bash -c 'source "$1/project-init.sh" >/dev/null 2>&1
-  for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2; do
+  for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2 reg.example; do
     if valid_image_name "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
   done' _ "$SCRIPTS" < /dev/null)"
-c35="$(REPO_SEED_IMAGE=myseed bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1
-  for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2; do
-    if env_value_portable IMAGE_NAME "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
-  done' _ "$SCRIPTS" < /dev/null)"
-v35b="$(REPO_SEED_IMAGE=myseed bash -c 'source "$1/project-init.sh" >/dev/null 2>&1
-  for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2; do
-    if valid_image_name "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
-  done' _ "$SCRIPTS" < /dev/null)"
-[[ "$v35" == *"ai-containers-seed=n ai-containers-seed:latest=n "* && "$v35" == *"proj-ai-container=y app:2=y "* && "$v35b" == "$c35" ]] \
-  && pass "PRJ-35: the wizard refuses the seed image's name, as the loader does (with REPO_SEED_IMAGE too)" \
-  || fail "PRJ-35: valid_image_name and env_value_portable disagree (wizard: $v35; wizard, REPO_SEED_IMAGE=myseed: $v35b; loader: $c35)"
+# With REPO_SEED_IMAGE too, however it is spelled: a tag, a digest, docker.io's
+# own prefixes, a registry with a port (TST-75: a tagged one was untested).
+bad35=""; v35t=""
+for seed35 in myseed myseed:v2 docker.io/library/myseed:v2 reg.example:5000/myseed MySeed@sha256:0123; do
+  c35="$(REPO_SEED_IMAGE="$seed35" bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1
+    for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2 reg.example; do
+      if env_value_portable IMAGE_NAME "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
+    done' _ "$SCRIPTS" < /dev/null)"
+  v35b="$(REPO_SEED_IMAGE="$seed35" bash -c 'source "$1/project-init.sh" >/dev/null 2>&1
+    for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2 reg.example; do
+      if valid_image_name "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
+    done' _ "$SCRIPTS" < /dev/null)"
+  [[ "$v35b" == "$c35" ]] || bad35+="REPO_SEED_IMAGE=$seed35: wizard $v35b, loader $c35; "
+  [[ "$seed35" != myseed:v2 ]] || v35t="$v35b"
+done
+[[ "$v35" == *"ai-containers-seed=n ai-containers-seed:latest=n "* && "$v35" == *"proj-ai-container=y app:2=y "* \
+   && -z "$bad35" && "$v35t" == *"myseed=n myseed:1=n "* ]] \
+  && pass "PRJ-35: the wizard refuses the seed image's name, as the loader does (with REPO_SEED_IMAGE too, however spelled)" \
+  || fail "PRJ-35: valid_image_name and env_value_portable disagree (wizard: $v35; ${bad35}wizard, REPO_SEED_IMAGE=myseed:v2: $v35t)"
+
+# init_dest_refused refuses only saying why: a path it cannot enter (the wizard
+# has entered it a moment before) is no refusal of its own, and it prints
+# nothing (TST-75).
+# In an if: project-init.sh sets -e, which a bare call failing would end on.
+o33="$(bash -c 'source "$1/project-init.sh" >/dev/null 2>&1
+  if init_dest_refused "$2" 2>&1; then echo rc=0; else echo "rc=$?"; fi' \
+  _ "$SCRIPTS" "$TMP/no-such-dir33" < /dev/null)"
+[[ "$o33" == "rc=1" ]] \
+  && pass "PRJ-33: init_dest_refused never refuses in silence: a path it cannot enter is not its refusal (TST-75)" \
+  || fail "PRJ-33: init_dest_refused on a path it cannot enter (got: $o33)"
 
 [[ "$fails" -eq 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

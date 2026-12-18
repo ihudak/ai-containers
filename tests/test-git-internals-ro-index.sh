@@ -1341,6 +1341,16 @@ rm -rf "$O152/node_modules/aw152/.git"; cp "$TMP/dotgit152" "$O152/node_modules/
 "${G[@]}" -C "$PROJ" worktree remove --force "$O152/node_modules/aw152" 2>/dev/null
 rm -rf "$O152" "$PROJ/.git/worktrees/aw152"; "${G[@]}" -C "$PROJ" branch -q -D aw152 2>/dev/null
 
+# refused114 <pointer file> <dir>: the launch was refused for a pointer whose way
+# runs through <dir>, a directory you cannot search, naming both and the chmod
+# that restores it, never the removal of the pointer (bugs review GIT-114).
+refused114() {
+  [[ "$LAUNCH_RC" != 0 && ! -e "$CAPTURE" ]] \
+    && grep -qF "$1 names a way through $2, a directory you cannot search" "$ERR" \
+    && grep -qF "Restore: chmod u+rx $2" "$ERR" && ! grep -qiF 'remove it' "$ERR"
+}
+why114() { printf 'rc=%s; %s' "$LAUNCH_RC" "$(grep -E '^(ERROR|WARNING)' "$ERR" | head -2 | cut -c1-200 | tr '\n' ' ')"; }
+
 # ── G153: a directory the agent made unsearchable on the way to a checkout ───
 # The agent owns the directories it can write and can `chmod 000` one in a
 # session. Where the scan looks for unlistable directories it finds that one and
@@ -1349,29 +1359,31 @@ rm -rf "$O152" "$PROJ/.git/worktrees/aw152"; "${G[@]}" -C "$PROJ" branch -q -D a
 # submodule's core.worktree) behind it was neither bound nor named. In the next
 # session the agent could restore the mode and point that checkout's .git at a
 # repository of its own (GIT-60). The first directory on the way that you cannot
-# search is now bound read-only whole, with the chmod that restores it named.
+# search was bound read-only whole, with the chmod that restores it named; for a
+# pointer (a worktree's gitdir, a core.worktree) the launch is now refused, naming
+# them, since a link into /proc past it could not be seen (GIT-114). A checkout
+# that only an index records is still bound so.
 if [[ "$(id -u)" != 0 ]]; then
   mkdir -p "$PROJ/node_modules" && "${G[@]}" -C "$PROJ" worktree add -q "$PROJ/node_modules/aw153" -b aw153 \
     || { printf 'SCAFFOLD-FAILED: G153\n'; exit 1; }
   chmod 000 "$PROJ/node_modules"; launch ..; chmod 755 "$PROJ/node_modules"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$PROJ/node_modules:/workspace/proj/node_modules:ro" \
-    && grep -qF "WARNING: $PROJ/node_modules cannot be listed by you" "$ERR" \
-    && pass "G153 a pruned directory made unsearchable before a worktree's checkout is read-only whole, and named" \
-    || fail "G153 unsearchable node_modules (rc=$LAUNCH_RC; $(mounts | grep -F node_modules | tr '\n' ' '); $(grep -F node_modules "$ERR" | head -2 | tr '\n' ' '))"
+  refused114 "$PROJ/.git/worktrees/aw153/gitdir" "$PROJ/node_modules" \
+    && pass "G153 a worktree's gitdir through a pruned directory made unsearchable refuses the launch, naming it and its chmod" \
+    || fail "G153 unsearchable node_modules ($(why114))"
   # ... and the checkout itself made unsearchable.
   chmod 000 "$PROJ/node_modules/aw153"; launch ..; chmod 755 "$PROJ/node_modules/aw153"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$PROJ/node_modules/aw153:/workspace/proj/node_modules/aw153:ro" \
-    && pass "G153 a worktree's checkout made unsearchable is read-only whole" \
-    || fail "G153 unsearchable checkout (rc=$LAUNCH_RC; $(mounts | grep -F aw153 | tr '\n' ' '); $(grep -F aw153 "$ERR" | head -2 | tr '\n' ' '))"
+  refused114 "$PROJ/.git/worktrees/aw153/gitdir" "$PROJ/node_modules/aw153" \
+    && pass "G153 a worktree's checkout made unsearchable refuses the launch too" \
+    || fail "G153 unsearchable checkout ($(why114))"
   # With an agent of another uid and gid, a directory of yours with no bits for
   # anyone still counts: on a share that remaps ownership (Docker Desktop,
   # Colima) what the agent made shows up as yours (LNCH-25). Another user's
   # directory the agent cannot enter is left alone: T25j in
   # tests/test-launcher-dir-ro.sh, since no unprivileged test can make one.
   chmod 000 "$PROJ/node_modules"; SANDBOX_UID=4242 SANDBOX_GID=4242 launch ..; chmod 755 "$PROJ/node_modules"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$PROJ/node_modules:/workspace/proj/node_modules:ro" \
-    && pass "G153 a directory of yours is read-only whole under another agent uid too (LNCH-25)" \
-    || fail "G153 a directory out of the agent's reach (rc=$LAUNCH_RC; $(mounts | grep -F node_modules | tr '\n' ' '))"
+  refused114 "$PROJ/.git/worktrees/aw153/gitdir" "$PROJ/node_modules" \
+    && pass "G153 a directory of yours counts under another agent uid too (LNCH-25)" \
+    || fail "G153 a directory out of the agent's reach ($(why114))"
   "${G[@]}" -C "$PROJ" worktree remove --force "$PROJ/node_modules/aw153" 2>/dev/null
   rm -rf "$PROJ/node_modules/aw153" "$PROJ/.git/worktrees/aw153"; "${G[@]}" -C "$PROJ" branch -q -D aw153 2>/dev/null
   # G22's embedded submodule, which only the index records, with vendor/ made
@@ -1395,9 +1407,9 @@ if [[ "$(id -u)" != 0 ]]; then
     && [[ -f "$PROJ/target/sm153/.git" ]] && "${G[@]}" -C "$PROJ" rm -q --cached target/sm153 >/dev/null \
     || { printf 'SCAFFOLD-FAILED: G153 absorbed\n'; exit 1; }
   chmod 000 "$PROJ/target"; launch ..; chmod 755 "$PROJ/target"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$PROJ/target:/workspace/proj/target:ro" \
-    && pass "G153 a pruned directory made unsearchable before an absorbed submodule's checkout is read-only whole" \
-    || fail "G153 unsearchable target (rc=$LAUNCH_RC; $(mounts | grep -F target | tr '\n' ' '); $(grep -F target "$ERR" | head -2 | tr '\n' ' '))"
+  refused114 "$PROJ/.git/modules/target/sm153/config" "$PROJ/target" \
+    && pass "G153 a core.worktree through a pruned directory made unsearchable refuses the launch" \
+    || fail "G153 unsearchable target ($(why114))"
   "${G[@]}" -C "$PROJ" rm -q --cached .gitmodules >/dev/null 2>&1
   rm -rf "$PROJ/target" "$PROJ/.git/modules/target" "$PROJ/.gitmodules" "$U153"
 else
@@ -2244,8 +2256,10 @@ rm -rf "$PROJ/b225" "$PROJ/lb225" "$TMP/realb225"
 # mount's source, and was neither bound nor named once the agent had made it
 # unsearchable; and a `..` after such a link was stepped by name, where the
 # kernel steps from where the link leads (bugs review GIT-96). The way is now
-# walked as the kernel walks it. One launch, a worktree for each way; a mode
-# stops nothing as root.
+# walked as the kernel walks it, and since GIT-114 a launch refuses a gitdir
+# whose way meets such a directory, naming the directory where the walk meets
+# it. A launch for each way, its directory alone made unsearchable; a link loop
+# leads nowhere and the launch goes ahead. A mode stops nothing as root.
 if [[ "$(id -u)" != 0 ]]; then
   nm290="$PROJ/node_modules"; o290="$TMP/o290"; wt290="$PROJ/.git/worktrees"
   mkdir -p "$nm290" "$o290" "$PROJ/sub290" "$PROJ/.venv/a/b" || { printf 'SCAFFOLD-FAILED: G290 dirs\n'; exit 1; }
@@ -2270,36 +2284,32 @@ if [[ "$(id -u)" != 0 ]]; then
   pad290="$(printf './%.0s' {1..300})" && printf '%s\n' "$PROJ/${pad290}node_modules/k6/.git" > "$wt290/k6/gitdir"
   # k7: a link loop on the way, which leads nowhere.
   ln -s lp290b "$TMP/lp290a" && ln -s lp290a "$TMP/lp290b" && printf '%s\n' "$TMP/lp290a/k7/.git" > "$wt290/k7/gitdir"
-  chmod 000 "$nm290/k1" "$nm290/k2" "$nm290/k3" "$nm290/k4" "$nm290/k6" "$PROJ/.venv"
-  launch_timed 120 ..
-  m290="$(mounts)"
-  [[ "$LAUNCH_RC" == 0 ]] && pass "G290 the launch goes ahead, a link loop on one way" \
-    || fail "G290 launch (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2 | tr '\n' ' '))"
-  for k290 in k1 k2 k3 k6; do
+  for k290 in k1 k2 k3 k4 k6 c5; do
     case "$k290" in
-      k1) w290="a checkout named through a link outside the mounts" ;;
+      k1) w290="a gitdir named through a link outside the mounts" ;;
       k2) w290="one where the link is the checkout itself" ;;
       k3) w290="one behind a .. that follows a link, stepped as the kernel steps it" ;;
+      k4) w290="one through a link inside the mount, which the agent could have planted" ;;
       k6) w290="one whose way is padded with ./" ;;
+      c5) w290="one that steps back out of a link inside the directory that blocks it" ;;
     esac
-    grep -qxF -- "$nm290/$k290:/workspace/proj/node_modules/$k290:ro" <<<"$m290" \
-      && grep -qF "WARNING: $nm290/$k290 cannot be listed by you" "$ERR" \
-      && pass "G290 $w290, made unsearchable, is read-only whole and named" \
-      || fail "G290 $k290: $w290 ($(grep -F "/$k290" <<<"$m290" | grep -vF /worktrees/ | tr '\n' ' '); $(grep -F "/$k290 cannot" "$ERR" | head -1))"
+    d290="$nm290/$k290"; [[ "$k290" != c5 ]] || d290="$PROJ/.venv"
+    chmod 000 "$d290"; launch_timed 120 ..; chmod 755 "$d290"
+    refused114 "$wt290/$k290/gitdir" "$d290" \
+      && pass "G290 $w290, its directory made unsearchable, refuses the launch, naming where the walk meets it" \
+      || fail "G290 $k290: $w290 ($(why114))"
   done
-  grep -qxF -- "$PROJ/.venv:/workspace/proj/.venv:ro" <<<"$m290" \
-    && pass "G290 a way that steps back out of a link inside the blocking directory is blocked at that directory" \
-    || fail "G290 c5: .venv not bound ($(grep -F '/.venv' <<<"$m290" | tr '\n' ' '))"
-  ! grep -qF -- "$nm290/k4:" <<<"$m290" \
-    && pass "G290 a link inside the mount on the way still ends the walk: nothing is bound for it" \
-    || fail "G290 k4 bound through a link the agent could have planted ($(grep -F '/k4:' <<<"$m290" | tr '\n' ' '))"
+  launch_timed 120 ..
+  [[ "$LAUNCH_RC" == 0 ]] && pass "G290 with every directory searchable the launch goes ahead, a link loop on one way" \
+    || fail "G290 launch with a link loop ($(why114))"
   # With an agent of another id, a directory of yours, mode 000, still counts
-  # (LNCH-25): bound whether a link names it or not. Another user's is T25j's.
-  SANDBOX_UID=4242 SANDBOX_GID=4242 launch_timed 120 ..
-  [[ "$LAUNCH_RC" == 0 ]] && grep -qxF -- "$nm290/k2:/workspace/proj/node_modules/k2:ro" <<<"$(mounts)" \
-    && grep -qxF -- "$nm290/k1:/workspace/proj/node_modules/k1:ro" <<<"$(mounts)" \
-    && pass "G290 one of yours under another agent uid is read-only whole, a link to it or not (LNCH-25)" \
-    || fail "G290 agent of another id (rc=$LAUNCH_RC; $(mounts | grep -F -e '/k1:' -e '/k2:' | tr '\n' ' '))"
+  # (LNCH-25), a link to it or not. Another user's is T25j's, and G349's.
+  for k290 in k1 k2; do
+    chmod 000 "$nm290/$k290"; SANDBOX_UID=4242 SANDBOX_GID=4242 launch_timed 120 ..; chmod 755 "$nm290/$k290"
+    refused114 "$wt290/$k290/gitdir" "$nm290/$k290" \
+      && pass "G290 one of yours under another agent uid counts too, $k290 (LNCH-25)" \
+      || fail "G290 agent of another id, $k290 ($(why114))"
+  done
   chmod 755 "$nm290/k1" "$nm290/k2" "$nm290/k3" "$nm290/k4" "$nm290/k6" "$PROJ/.venv"
   rm -rf "$nm290/k1" "$nm290/k2" "$nm290/k3" "$nm290/k4" "$nm290/k6" "$PROJ/.venv" "$PROJ/sub290" "$o290" \
     "$PROJ/lnk290" "$TMP/lk290" "$TMP/lk290b" "$TMP/lk290c" "$TMP/lp290a" "$TMP/lp290b"
@@ -2314,7 +2324,9 @@ fi
 # sources as the way spelled it. Where names ignore case (APFS by default), a
 # pointer written $TMP/PROJ/… for a mount of $TMP/proj, or through macOS's
 # /System/Volumes/Data firmlink, reached the same directory under no source, and
-# nothing was bound or said (bugs review GIT-98). Each way where this host has it.
+# nothing was bound or said (bugs review GIT-98). Each way where this host has it;
+# since GIT-114 such a gitdir refuses the launch, one launch for both ways, and
+# the refusal is what is checked.
 if [[ "$(id -u)" != 0 ]]; then
   nm293="$PROJ/node_modules"; wt293="$PROJ/.git/worktrees"; k293s=()
   [[ "$TMP/PROJ" -ef "$PROJ" ]] && k293s+=(k8)
@@ -2329,16 +2341,15 @@ if [[ "$(id -u)" != 0 ]]; then
     [[ " ${k293s[*]} " != *" k9 "* ]] || printf '%s\n' "/System/Volumes/Data$PROJ/node_modules/k9/.git" > "$wt293/k9/gitdir"
     for k293 in "${k293s[@]}"; do chmod 000 "$nm293/$k293"; done
     launch_timed 120 ..
-    m293="$(mounts)"
     for k293 in "${k293s[@]}"; do
       case "$k293" in
         k8) w293="a checkout named with the mount's directory in another case" ;;
         k9) w293="a checkout named through the /System/Volumes/Data firmlink" ;;
       esac
-      [[ "$LAUNCH_RC" == 0 ]] && grep -qxF -- "$nm293/$k293:/workspace/proj/node_modules/$k293:ro" <<<"$m293" \
-        && grep -qF "WARNING: $nm293/$k293 cannot be listed by you" "$ERR" \
-        && pass "G293 $w293, made unsearchable, is read-only whole and named" \
-        || fail "G293 $k293: $w293 (rc=$LAUNCH_RC; $(grep -F "/$k293" <<<"$m293" | grep -vF /worktrees/ | tr '\n' ' '); $(grep -F "/$k293 cannot" "$ERR" | head -1))"
+      [[ "$LAUNCH_RC" != 0 ]] && grep -qF "$wt293/$k293/gitdir names a way through" "$ERR" \
+        && grep -qF "a directory you cannot search" "$ERR" \
+        && pass "G293 $w293, made unsearchable, refuses the launch (GIT-114)" \
+        || fail "G293 $k293: $w293 (rc=$LAUNCH_RC; $(grep -m1 -F ERROR "$ERR"))"
     done
     for k293 in "${k293s[@]}"; do chmod 755 "$nm293/$k293"; rm -rf "${nm293:?}/$k293"; done
     "${G[@]}" -C "$PROJ" worktree prune 2>/dev/null
@@ -2361,7 +2372,7 @@ fi
 # components, walked in their order, and the first is itself a link, to an
 # absolute path: the second waits while that one is followed, and the way then
 # goes on. And a directory named `*` on the way, which the split must leave a
-# name. G290 and G292 check the walk through a launch. As root a mode stops
+# name. G290 and G292 check the refusal it leads to through a launch. As root a mode stops
 # nothing.
 if [[ "$(id -u)" != 0 ]]; then
   R291="$TMP/r291"; mkdir -p "$R291/node_modules/*/cw291" && ln -s lkb291/node_modules "$TMP/lk291" && ln -s "$R291" "$TMP/lkb291" \
@@ -2477,14 +2488,15 @@ if [[ -n "$u292" ]]; then
 else
   printf 'NOTE: no UTF-8 locale on this host; G292 does not check that the length is counted in bytes\n'
 fi
-# A short one behind a directory you cannot search: that directory is protected
-# whole, as before (GIT-60). As root a mode stops nothing.
+# A short one behind a directory you cannot search: refused, naming that
+# directory and its chmod (GIT-114; it was protected whole, GIT-60). As root a
+# mode stops nothing.
 if [[ "$(id -u)" != 0 ]]; then
   mk292; set292 "$G292/config" "$W292/sm"; chmod 000 "$W292"
   EXTRA_MOUNTS="$M292" launch "$TMP/app"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$W292:/workspace/m292/node_modules/w:ro" && grep -qF "WARNING: $W292 cannot be listed by you" "$ERR" \
-    && pass "G292 a short core.worktree behind a directory you cannot search has that directory read-only whole and named" \
-    || fail "G292 short and blocked (rc=$LAUNCH_RC; $(mounts | grep -F '/node_modules/w:' | tr '\n' ' '); $(grep -F 'cannot be listed' "$ERR" | head -1))"
+  refused114 "$G292/config" "$W292" \
+    && pass "G292 a short core.worktree behind a directory you cannot search refuses the launch, naming it" \
+    || fail "G292 short and blocked ($(why114))"
   chmod 755 "$W292"
 else
   pass "G292 skipped: as root a mode stops nothing"
@@ -2537,12 +2549,12 @@ why295() { printf 'rc=%s; %s; %s' "$LAUNCH_RC" "$(mounts | grep -F '/node_module
 if [[ "$(id -u)" != 0 ]]; then
   mk295 ../../../node_modules/w/co; "${G[@]}" config --file "$R295/.git/config" extensions.worktreeConfig true; chmod 000 "$W295"
   EXTRA_MOUNTS="$M295" launch "$TMP/app"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$W295:/workspace/m295/r/node_modules/w:ro" && grep -qF "WARNING: $W295 cannot be listed by you" "$ERR" \
-    && pass "G295 a directory that blocks a common core.worktree from the linked worktree's directory is read-only whole and named" \
+  refused114 "$R295/.git/config" "$W295" \
+    && pass "G295 a directory that blocks a common core.worktree from the linked worktree's directory refuses the launch, naming it" \
     || fail "G295 the linked worktree's place, blocked ($(why295))"
   mk295 ../../../node_modules/w/co; chmod 000 "$W295"
   EXTRA_MOUNTS="$M295" launch "$TMP/app"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$W295:/workspace/m295/r/node_modules/w:ro" && grep -qF "WARNING: $W295 cannot be listed by you" "$ERR" \
+  refused114 "$R295/.git/config" "$W295" \
     && pass "G295 … and with extensions.worktreeConfig off too, which anything of yours can turn on" \
     || fail "G295 the linked worktree's place, the extension off ($(why295))"
   chmod 755 "$W295"
@@ -2684,16 +2696,16 @@ for k248 in out in; do
 done
 
 # G249 (item 9): a directory you cannot list that only another writable mount
-# holds is read-only whole there, and named.
+# holds was read-only whole there, and named; a worktree's gitdir through it now
+# refuses the launch, naming it (GIT-114).
 if [[ "$(id -u)" != 0 ]]; then
   A249="$TMP/a249"; B249="$TMP/b249"; "${G[@]}" init -q "$A249/r" && "${G[@]}" -C "$A249/r" commit -q --allow-empty -m i \
     && mkdir -p "$B249/node_modules" && "${G[@]}" -C "$A249/r" worktree add -q "$B249/node_modules/co" -b co249 \
     && chmod 000 "$B249/node_modules/co" || { printf 'SCAFFOLD-FAILED: G249\n'; exit 1; }
   EXTRA_MOUNTS="$A249 $B249" launch "$TMP/app"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$B249/node_modules/co:/workspace/b249/node_modules/co:ro" \
-    && grep -qF "WARNING: $B249/node_modules/co cannot be listed by you" "$ERR" \
-    && pass "G249 a directory you cannot list that only another mount holds is read-only there, and named" \
-    || fail "G249 blocked in the other mount (rc=$LAUNCH_RC; $(grep -E 'WARNING|ERROR' "$ERR" | grep -F co | head -2 | tr '\n' ' '))"
+  refused114 "$A249/r/.git/worktrees/co/gitdir" "$B249/node_modules/co" \
+    && pass "G249 a directory you cannot search that only another mount holds, on a gitdir's way, refuses the launch, naming it" \
+    || fail "G249 blocked in the other mount ($(why114))"
   chmod 755 "$B249/node_modules/co"; rm -rf "$A249" "$B249"
 else skip_root G249; fi
 

@@ -200,18 +200,21 @@ EXTRA_MOUNTS="$TMP/cd" launch "$TMP/app"
   || fail "G15 foreign commondir (rc=$LAUNCH_RC; stderr: $(grep -E 'ERROR|WARNING' "$ERR" | tr '\n' ' '))"
 rm -rf "$TMP/cd"
 
-# ── G16: a directory inside .git you cannot list is mounted read-only whole ───
+# ── G16: a directory inside .git you cannot search refuses the launch ────────
 # The agent owns .git/modules and can `chmod 000` it in one session, to hide the
-# submodules' git directories from the next launch's scan.
+# submodules' git directories from the next launch's scan. It was mounted
+# read-only whole; but the submodule lib's .git file names its git directory
+# through it, and the walk cannot tell a link there (into /proc, say) from a
+# directory, so the launch is refused, naming it and its chmod (GIT-114).
 chmod 000 "$PROJ/.git/modules"
 if [[ -r "$PROJ/.git/modules" ]]; then
   printf 'SKIP: G16 — chmod does not constrain root\n'
 else
   launch ..
-  has_mount "$PROJ/.git/modules:/workspace/proj/.git/modules:ro" \
-    && grep -qF "WARNING: $PROJ/.git/modules cannot be listed by you" "$ERR" \
-    && pass "G16 an unlistable directory inside .git is read-only whole, with a WARNING" \
-    || fail "G16 unlistable .git/modules (git mounts: $(git_mounts | tr '\n' ' '))"
+  [[ "$LAUNCH_RC" != 0 ]] && grep -qF "$PROJ/lib/.git names a way through $PROJ/.git/modules, a directory you cannot search" "$ERR" \
+    && grep -qF "Restore: chmod u+rx $PROJ/.git/modules" "$ERR" \
+    && pass "G16 .git/modules made unsearchable, on a submodule's way, refuses the launch, naming it and its chmod" \
+    || fail "G16 unsearchable .git/modules (rc=$LAUNCH_RC; $(grep -m1 -F ERROR "$ERR"))"
 fi
 chmod 755 "$PROJ/.git/modules"
 

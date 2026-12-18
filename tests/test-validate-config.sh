@@ -58,6 +58,28 @@ vc 'ruby=off'
 L_OUT="$(SANDBOX_CONF="$TMP/sandbox.conf" bash -c "source '$ENGINE_DIR/sandbox-common.sh'; check_config" 2>&1)"; L_RC=$?
 [[ "$L_RC" != 0 && "$L_OUT" == *ruby* ]] && pass "check_config (which sandbox.sh runs) refuses ruby=off" \
   || fail "check_config accepted ruby=off (rc=$L_RC: $L_OUT)"
+# BLD-14: sandbox.conf is committed, and validate_config's errors print its
+# values: an escape sequence in one reached the terminal as it was. check_config,
+# which build.sh and sandbox.sh both run first, refuses a value holding a control
+# character (C0, DEL), a C1 control as UTF-8 encodes it, or a bidi override or
+# isolate, naming the key and never the value.
+for v14 in $'1,2\e[31mRED' $'1\a7' $'1\x7f2' $'1\xc2\x9b2' $'1\xe2\x80\xae2' $'1\xe2\x81\xa62'; do
+  vc "angular-cli=$v14"
+  if [[ "$VC_RC" != 0 && "$VC_OUT" == *"angular-cli's value"*"holds a control or bidi character"* ]] \
+     && ! LC_ALL=C grep -q $'[\x1b\x07\x7f]\|\xc2\x9b\|\xe2\x80\xae\|\xe2\x81\xa6' <<<"$VC_OUT"; then
+    pass "BLD-14 refuses angular-cli=$(printf '%q' "$v14"), naming the key, not the value"
+  else
+    fail "BLD-14 angular-cli=$(printf '%q' "$v14") (rc=$VC_RC: $(printf '%q' "$VC_OUT"))"
+  fi
+done
+# Other non-ASCII text, and a lone 0x9B byte (a UTF-8 continuation byte, which a
+# UTF-8 terminal takes for no control), are no control: what validates them decides.
+for v14 in $'v0.40.5\xc3\xa9' $'v0.40.5\x9b'; do
+  vc "nvm-version=$v14"
+  [[ "$VC_OUT" != *"holds a control or bidi character"* ]] \
+    && pass "BLD-14 does not call nvm-version=$(printf '%q' "$v14") a control" \
+    || fail "BLD-14 called nvm-version=$(printf '%q' "$v14") a control ($(printf '%q' "$VC_OUT"))"
+done
 
 # BLD-7: rust and go take ONE value; a list became a 404 URL or a toolchain
 # named "stable,nightly", neither naming the key.

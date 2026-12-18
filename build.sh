@@ -716,8 +716,8 @@ preflight_private_tools() {
 # serves a team on mixed machines. sandbox.sh skips the SDK there at launch.
 warn_android_sdk_arch() {
   if is_enabled android-sdk && ! host_supports_android_sdk; then
-    printf 'WARNING: android-sdk=ON: the Android SDK'"'"'s Linux tools are x86-64 only and this host is %s;\n' \
-      "${AI_CONTAINERS_ARCH:-$(uname -m)}" >&2
+    printf 'WARNING: android-sdk=ON: the Android SDK'"'"'s Linux tools are x86-64 only and docker here runs %s;\n' \
+      "$ANDROID_SDK_ARCH" >&2
     printf '         the image builds, and its containers start without the SDK.\n' >&2
   fi
   return 0

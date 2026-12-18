@@ -86,6 +86,35 @@ arch_case aarch64 warn
 arch_case arm64 warn
 arch_case x86_64 quiet
 arch_case amd64 quiet
+# BLD-13: the architecture judged is the docker daemon's, which the image runs
+# on, not the launching shell's `uname -m`: on Apple silicon a bash under Rosetta
+# says x86_64 while Docker Desktop's VM and its images are arm64. A fake docker
+# answers `version` with $1 (or fails, for an empty $1) and a fake uname says $2.
+ABIN="$TMP_ROOT/abin"; mkdir -p "$ABIN"
+cat > "$ABIN/docker" <<'DOCKER'
+#!/usr/bin/env bash
+[[ "$1 ${2-} ${3-}" == "version --format {{.Server.Arch}}" && -n "${FAKE_SERVER_ARCH:-}" ]] && { printf '%s\n' "$FAKE_SERVER_ARCH"; exit 0; }
+exit 1
+DOCKER
+printf '#!/bin/sh\n[ "$1" = -m ] && { printf "%%s\\n" "$FAKE_UNAME_M"; exit 0; }\nexit 1\n' > "$ABIN/uname"
+chmod +x "$ABIN/docker" "$ABIN/uname"
+daemon_case() {  # $1 = the daemon's arch ('' = docker does not answer), $2 = uname -m, $3 = warn|quiet, $4 = the arch named
+  local out rc
+  printf '# schema-version: 4\n%s\nandroid-sdk=ON\n' "$JDK" > "$VC_TMP/sandbox.conf"
+  out="$(cd "$VC_TMP" && env -u AI_CONTAINERS_ARCH PATH="$ABIN:$PATH" FAKE_SERVER_ARCH="$1" FAKE_UNAME_M="$2" \
+    SANDBOX_CONF="$VC_TMP/sandbox.conf" bash -c "source '$REPO_DIR/build.sh'; warn_android_sdk_arch" 2>&1)"; rc=$?
+  if [[ "$3" == warn ]]; then
+    [[ "$rc" -eq 0 && "$out" == *WARNING:*"$4"* ]] && pass "BLD-13 build.sh warns for daemon '${1:-none}', uname $2, naming $4" \
+      || fail "BLD-13 daemon '${1:-none}', uname $2 (rc=$rc, out='$out')"
+  else
+    [[ "$rc" -eq 0 && -z "$out" ]] && pass "BLD-13 build.sh is quiet for daemon '${1:-none}', uname $2" \
+      || fail "BLD-13 daemon '${1:-none}', uname $2: expected no warning (rc=$rc, out='$out')"
+  fi
+}
+daemon_case arm64 x86_64 warn arm64      # Rosetta's bash, Apple silicon's daemon
+daemon_case amd64 aarch64 quiet          # an arm64 client of an x86-64 daemon
+daemon_case '' aarch64 warn aarch64      # docker does not answer: the shell's
+daemon_case 'arm64 x' x86_64 quiet       # not an architecture name: the shell's
 
 # ── Part V: the group's volume (spec D2) ───────────────────────────────────────
 VOLS="$TMP_ROOT/volumes"; FBIN="$TMP_ROOT/vbin"; mkdir -p "$VOLS" "$FBIN"
@@ -135,6 +164,7 @@ sb_run() {  # $1 = sandbox.conf body, $2 = container.env body ('' = none), $3…
 #!/usr/bin/env bash
 [[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$d/volumes" "\$@"
 if [[ "\$1" == "run" ]]; then shift; printf '%s\n' "\$@" > "$d/argv"; exit 0; fi
+[[ "\$1" == version && -n "\${FAKE_SERVER_ARCH:-}" ]] && { printf '%s\n' "\$FAKE_SERVER_ARCH"; exit 0; }
 exit 1
 DOCKER
   chmod +x "$d/bin/docker"
@@ -179,6 +209,13 @@ if reached "$argv" "C aarch64"; then
     && [[ "$(grep -c 'WARNING: android-sdk=ON' "${argv%/argv}/out")" == 1 ]] && grep -q 'aarch64' "${argv%/argv}/out" \
     && pass "C on aarch64 the launch warns once, naming the architecture, and starts without the SDK" \
     || fail "C aarch64 (argv: $(sdk_bits "$argv" | tr '\n' ' '); out: $(grep -i android "${argv%/argv}/out" | tr '\n' ' '))"
+fi
+# BLD-13 at launch: the daemon says arm64, the shell x86_64 (this runner's): no SDK.
+argv="$(sb_run "$ON" '' FAKE_SERVER_ARCH=arm64)"
+if reached "$argv" "C daemon arm64"; then
+  [[ -z "$(sdk_bits "$argv")" ]] && grep -q 'WARNING: android-sdk=ON.*arm64' "${argv%/argv}/out" \
+    && pass "BLD-13 the launch judges the daemon's arm64, not the shell's uname: no SDK, one WARNING naming it" \
+    || fail "BLD-13 launch with an arm64 daemon (argv: $(sdk_bits "$argv" | tr '\n' ' '); out: $(grep -i android "${argv%/argv}/out" | tr '\n' ' '))"
 fi
 mem_case() {  # $1 = CONTAINER_MEMORY ('' = unset), $2 = note|none
   local argv
