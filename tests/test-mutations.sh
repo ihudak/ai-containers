@@ -710,6 +710,10 @@ printf 'alpha\nbeta\ngamma\n' > "$MG_REPO/base/target.txt"
 # only makes apply fail; with it, the patch has somewhere wrong to land, and the
 # assertion can read which file actually changed instead of only a status.
 printf 'alpha\nbeta\ngamma\n' > "$MG_REPO/target.txt"
+# And a patch whose one target lies at the root only (a tests/ patch, in the
+# real set): its paths do not all resolve under base/, so it gets no prefix.
+printf 'alpha\nbeta\ngamma\n' > "$MG_REPO/rootonly.txt"
+sed 's/target\.txt/rootonly.txt/g' "$MT_MUT/p-good.patch" > "$MG_REPO/tests/integration/mutations/p-root.patch"
 ( cd "$MG_REPO" && git init -q -b main . >/dev/null 2>&1 || git init -q . >/dev/null 2>&1
   git add -A && git -c user.email=t@example -c user.name=t commit -qm init ) >/dev/null 2>&1
 
@@ -728,6 +732,13 @@ grep -q 'BETA' "$MG_REPO/base/target.txt" \
 grep -q 'BETA' "$MG_REPO/target.txt" \
   && fail "the patch landed at the GIT ROOT instead of base/ — APPLY_PREFIX was not applied" \
   || pass "...and not at the git root, where an unprefixed apply would have put it"
+# The prefix is for a patch whose targets ALL resolve under base/ (bugs review
+# TST-76: a prefix given whenever a patch has targets was never tried).
+( cd "$tmp" && bash "$MG_REPO/tests/integration/mutate.sh" revert >/dev/null 2>&1 )
+out="$( cd "$tmp" && bash "$MG_REPO/tests/integration/mutate.sh" apply p-root 2>&1 )"; rc=$?
+[[ "$rc" -eq 0 ]] && grep -q 'BETA' "$MG_REPO/rootonly.txt" \
+  && pass "...and a patch whose target lies at the root only applies there, unprefixed" \
+  || fail "a patch whose target lies at the root only applies there, unprefixed (rc=$rc, out: $out)"
 
 # The other half of the same resolution: GIT_ROOT's fallback for a tree that is
 # not in a git repository at all. mutate.sh's header states outright that check

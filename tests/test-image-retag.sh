@@ -414,6 +414,21 @@ nolink="$(HOME="$TMP/home3" bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>
 [[ "$nolink" == sha256:* ]] && nolink="$(p_stat_mode "$TMP/home3/.ai-containers/project-id.key")"
 [[ -z "$bad" && "$nolink" == 600 ]] && pass "a key this tool did not make gives no id; with no hard links one is still made, 0600" \
   || fail "keys:$bad; with no hard links: $nolink"
+# A key is made only from a full read of /dev/urandom, and an id is given only
+# for a digest of 64 hex: a short read (od) makes no key and gives no id, and a
+# digest tool that prints anything else gives no id, project or owner (bugs
+# review TST-76: the generator never damaged these checks before).
+mkdir -p "$TMP/fk/od" "$TMP/fk/sha"
+printf '#!/bin/sh\necho " 01 02 03"\n' > "$TMP/fk/od/od"
+printf '#!/bin/sh\ncat >/dev/null; echo "abc  -"\n' > "$TMP/fk/sha/sha256sum"
+chmod +x "$TMP/fk/od/od" "$TMP/fk/sha/sha256sum"
+short="$(HOME="$TMP/home7" PATH="$TMP/fk/od:$PATH" bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1
+  ai_containers_project_id "$2"; echo "rc=$?"; [ -e "$HOME/.ai-containers/project-id.key" ] && echo made' _ "$ENGINE" "$ME" 2>/dev/null)"
+nohex="$(HOME="$TMP/home8" PATH="$TMP/fk/sha:$PATH" bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1
+  ai_containers_project_id "$2"; echo "rc=$?"; ai_containers_owner_id; echo "owner rc=$?"' _ "$ENGINE" "$ME" 2>/dev/null)"
+[[ "$short" == "rc=1" && "$nohex" == $'rc=1\nowner rc=1' ]] \
+  && pass "a short read of /dev/urandom makes no key, and a digest that is not 64 hex gives no id (TST-76)" \
+  || fail "a short urandom read: [$short]; a digest not 64 hex: [$nohex]"
 # With no id to give, the image records no project, and the build says so
 # (review of the fix, L1).
 nolab="$( ( ai_containers_sha256() { return 1; }; ai_containers_provenance_labels "$ME" 2026-01-01T00:00:00Z ) 2>&1)"

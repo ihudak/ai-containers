@@ -1647,6 +1647,16 @@ sync-to-projects.sh:logic-flip:8442dc1c855954d0dc3c3648f5af823dc3ffe7f4
     a list does not end the script, so the loop goes on in both forms, and
     nothing reads the list's status.
 
+GROUP: install-node-lts.sh — previous_lts's early return, whose status nothing reads
+install-node-lts.sh:return-flip:cedb770dd8498e0f96cef25309572f2ae29b0a0c
+    (( ${#all[@]} >= 2 )) || return 0                (previous_lts)
+  damaged:  `return 0` becomes `return 1`.
+  EQUIVALENT: the function prints nothing either way, and its one caller reads
+    it as `prev="$(… | previous_lts)" || prev=""`: a status of 1 gives the empty
+    answer that no output already gives, and the script runs with no errexit
+    (`set -uo pipefail`). A mutant the generator could make only once it read
+    past `${#` (bugs review TST-76).
+
 GROUP: install-tools.sh — install_repo_file's and install_url's returns, whose status nothing reads
 install-tools.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
 install-tools.sh:return-flip:7ee96cc67117b8224cc1c757e211cb99b2a2ee37

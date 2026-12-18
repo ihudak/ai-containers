@@ -32,6 +32,8 @@ ok "gc drops a projects.conf line whose project has no .ai-containers" \
 ok "  … listing each first, with --yes too" \
   bash -c 'grep -qxF "About to remove:" "$1" && grep -qxF "  registry    $2 (projects.conf: it has no .ai-containers)" "$1" \
            && grep -qxF "  registry    $3 (projects.conf: it has no .ai-containers)" "$1"' _ "$TMP/out" "$W/alpha" "$W/beta"
+ok "  … and, with no working copy to check, asks for no seed image (TST-76)" \
+  bash -c '! grep -qE "^docker (image inspect|build).*ai-containers-seed" "$1"' _ "$DOCKER_LOG"
 
 gcworld
 mkdir -p "$W/drive" "$W/mnt"; printf '%s\n%s\n' "$W/drive/proj" "$W/mnt" > "$ENG/projects.conf"
@@ -106,6 +108,11 @@ ok "gc lists working copies whose launch dir is gone, with their risk, and remov
            && grep -qxF "1 working cop(y/ies) at risk or not checked." "$3" \
            && [ "$(sed -n "s/^docker volume rm //p" "$4" | LC_ALL=C sort | tr "\n" " ")" = "ai-containers-repo-app--wc-1 ai-containers-repo-app--wc-2 " ] \
            && [ -d "$5/ai-containers-repo-app--wc-3" ]' _ "$rc" "$W" "$TMP/out" "$DOCKER_LOG" "$VOLS"
+# Each copy is checked in a subshell, so the seed image is resolved once, up
+# front, as rm does it, not once per copy (bugs review TST-76: the generator
+# never damaged that line before).
+ok "  … resolving the seed image once, not per copy" \
+  bash -c '[ "$(grep -c "^docker image inspect ai-containers-seed" "$1")" = 1 ]' _ "$DOCKER_LOG"
 
 gcworld; mkbase app; mkwc app 1 "$W/gone/.ai-containers" "$CLEAN"
 printf 'ctr-wc|some-image|/var/lib/docker/volumes/ai-containers-repo-app--wc-1/_data\n' > "$FAKE_RUNNING"

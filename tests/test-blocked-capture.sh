@@ -556,6 +556,7 @@ exact.example.test,other.test;;2001:db8::79,2001:db8::7a;192.0.2.53;;exact.examp
 exact.example.test|6.6.6.6||192.0.2.53||exact.example.test|0|1|1|1;6.6.6.6;;127.0.0.1;;exact.example.test|6.6.6.6||192.0.2.53||exact.example.test|0|1|1|1;4;772;1;1;
 exact.example.test;203.0.113.33;;192.0.2.53;;exact.example.test;0;1;08;1;
 exact.example.test;6.6.6.8;;;2001:db8::53;exact.example.test|0;4;772;1;1;
+exact.example.test,exact.example.test;203.0.113.34,203.0.113.35;;192.0.2.53;;exact.example.test;0;1;1;1,1;
 DNS
 # 203.0.113.30's names end in an allowlisted name and a wildcard's domain
 # without the dot: neither is that name or under it.
@@ -619,7 +620,8 @@ grep -qxF '  answers trusted from nameserver(s): 192.0.2.53 2001:db8::53' "$scn/
 # A name holding a space is not recorded: read back, its second word would be
 # taken for the time (awk reads "99999999999.evil.test" as 99999999999).
 # Not recorded either: one seen on loopback (.15) or leaving (.16), an address
-# past the answer section (.17, 2001:db8::78), one whose owner is no name on the
+# past the answer section (.17, 2001:db8::78, and .35, whose owner is the name
+# asked: bugs review TST-76), one whose owner is no name on the
 # way from the question (.19, .27, 2001:db8::7a), and any from a packet whose answer count is
 # not one number (.28). A CNAME's target's address is recorded as the name asked
 # (.25), and an answer count past the records is bounded by them (.29).
@@ -641,7 +643,8 @@ expect_eq "the trusted map holds each answer a trusted nameserver gave from the 
 203.0.113.26 exact.example.test
 203.0.113.29 exact.example.test
 2001:db8::79 exact.example.test
-203.0.113.33 exact.example.test" "$(awk '{ print $1, $2 }' "$scn/int/dns-map-trusted.txt" 2>/dev/null)"
+203.0.113.33 exact.example.test
+203.0.113.34 exact.example.test" "$(awk '{ print $1, $2 }' "$scn/int/dns-map-trusted.txt" 2>/dev/null)"
 expect_eq "an address a trusted answer from the last hour gave an allowlisted name is healed into both sets, and so is one the resolver gives" \
   "add allowed_ipv4 203.0.113.7 -exist
 add allowed_ipv4_recent 203.0.113.7 -exist

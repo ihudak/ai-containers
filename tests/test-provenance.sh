@@ -516,6 +516,13 @@ printf '%s\n' 'build_args_from_config() { local -n _cfa=$1; _cfa=(--build-arg X=
 check "the config digest fails, printing nothing, when build.sh defines no allowlist_fragments" "1|" \
   "$( unset -f build_args_from_config allowlist_fragments
       o="$(ai_containers_config_digest "$CDA" 2>/dev/null)"; printf '%s|%s' "$?" "$o" )"
+# ...and one whose build arguments come out empty: no digest of the fragments
+# alone (bugs review TST-76: the generator never damaged that check before).
+CDE="$TMP/cdfix-empty"; mkdir -p "$CDE"
+printf '%s\n' 'build_args_from_config() { local -n _cfa=$1; _cfa=(); }' 'allowlist_fragments() { printf "base\n"; }' > "$CDE/build.sh"
+check "the config digest fails, printing nothing, when build.sh derives no build argument" "1|" \
+  "$( unset -f build_args_from_config allowlist_fragments
+      o="$(ai_containers_config_digest "$CDE" 2>/dev/null)"; printf '%s|%s' "$?" "$o" )"
 # ai_containers_project_record: "Quiet, and never fails the build" — here where
 # its directory cannot be made (a file is in the way) and the key lies elsewhere.
 mkdir -p "$TMP/prkey"; printf '%064d\n' 0 > "$TMP/prkey/k"; : > "$TMP/prblock"

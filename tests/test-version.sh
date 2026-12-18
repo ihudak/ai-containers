@@ -575,6 +575,24 @@ if mkrepo "$g28" v2.8.0; then
   git -C "$g28" config --unset core.abbrev
   [[ "$got" == unknown ]] && pass "GIT-28 a config value with a newline in it is not decided on" \
     || fail "GIT-28 a config value with a newline (got '$got')"
+  # Nor is one that makes more than the three keys, each line a key it would
+  # take; nor a packed-refs past its 2 MiB, the refs at its top included; nor a
+  # refs/tags of more than 2000 files, empty ones too. Each on a copy, so the
+  # refs here stay as the tests below find them (bugs review TST-76: the
+  # generator never damaged these three bounds before).
+  cap28() { rm -rf "$TMP/cap28"; cp -a "$g28" "$TMP/cap28"; }
+  cap28; c0="$(ver28 "$TMP/cap28")"   # the control: a copy as it is gives a version
+  git -C "$TMP/cap28" config core.abbrev "$(printf '8\ncore.abbrev 8\ncore.abbrev 8\ncore.abbrev 8')"
+  c1="$(ver28 "$TMP/cap28")"
+  cap28; git -C "$TMP/cap28" pack-refs --all
+  awk 'BEGIN { for (i = 0; i < 2097152; i++) printf "\n" }' >> "$TMP/cap28/.git/packed-refs"
+  c2="$(ver28 "$TMP/cap28")"
+  cap28; mkdir -p "$TMP/cap28/.git/refs/tags/many28"
+  for (( i28 = 0; i28 <= 2000; i28++ )); do : > "$TMP/cap28/.git/refs/tags/many28/t$i28"; done
+  c3="$(ver28 "$TMP/cap28")"; rm -rf "$TMP/cap28"
+  [[ "$c0" == v2.8.0* && "$c1$c2$c3" == unknownunknownunknown ]] \
+    && pass "GIT-28 more than three config lines, a packed-refs past 2 MiB and over 2000 tags are not decided on" \
+    || fail "GIT-28 the bounds (a plain copy: '$c0'; four config lines: '$c1'; packed-refs past 2 MiB: '$c2'; 2001 tags: '$c3')"
   # Interrupted while it works: its temporary directory goes with it, and the
   # command it was running (a slow ln here).
   mkdir -p "$TMP/slow28" "$TMP/tmpsig28"
