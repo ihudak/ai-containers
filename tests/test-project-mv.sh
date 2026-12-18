@@ -116,6 +116,28 @@ ok "  … leaving one launched from elsewhere in the old root, which stays where
   bash -c 'grep -qxF "  working copy ai-containers-repo-app--wc-3 (app) — stays: launched from $1/sub, which does not move" "$2" \
            && grep -qxF "ai-containers.launch-dir=$1/sub" "$3/ai-containers-repo-app--wc-3/labels"' _ "$A" "$TMP/out" "$VOLS"
 
+# PRJ-32: a working copy whose seeding never finished (its record left under
+# ~/.ai-containers/.seeding, its launcher gone) was carried to its new name with
+# no record, and the next launch from the new place mounted the partial checkout
+# as seeded. It is not carried: it stays, said why, and the next launch from the
+# new place seeds a fresh one. One a launch is still seeding refuses mv.
+world
+A="$W/alpha"; mvproj "$A"; N="$W/beta"; nv="$(wcname app "$N/.ai-containers")"
+mkdir -p "$HOME/.ai-containers/.seeding/unknown"
+printf '999999 12345\n' > "$HOME/.ai-containers/.seeding/unknown/$OLDWC"
+mvrun "$A" "$N" --yes; rc=$?
+ok "PRJ-32 mv does not carry a working copy whose seeding never finished, and says why" \
+  bash -c '[ "$1" = 0 ] && [ ! -d "$2/$3" ] && [ -d "$2/$4" ] \
+           && grep -qF "  working copy $4 (app) — stays: its seeding was cut short" "$5"' _ "$rc" "$VOLS" "$nv" "$OLDWC" "$TMP/out"
+world
+A="$W/alpha"; mvproj "$A"; N="$W/beta"
+( source "$P" && _seed_proc "$$" ) > "$HOME/.ai-containers/.seeding/unknown/$OLDWC"
+mvrun "$A" "$N" --yes; rc=$?
+ok "PRJ-32 mv refuses while a launch is seeding a working copy it would carry" \
+  bash -c '[ "$1" != 0 ] && [ -d "$2/$3" ] && [ -d "$4/.ai-containers" ] \
+           && grep -qF "ERROR: the working copy $3 is being seeded by a launch" "$5"' _ "$rc" "$VOLS" "$OLDWC" "$A" "$TMP/out"
+rm -rf "$HOME/.ai-containers/.seeding"
+
 world
 A="$W/alpha"; mvproj "$A" $'IMAGE_NAME=img-alpha\n'; built "$A" img-alpha
 N="$W/beta"; nv="$(wcname app "$N/.ai-containers")"

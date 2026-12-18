@@ -159,6 +159,9 @@ check "AI_AGENT_TMPDIR names a per-container folder" \
   bash -c '[[ "$1" =~ ^[0-9]{6}-[0-9]{6}-[0-9]+$ ]]' _ "$slot"
 check "TMPDIR stays within 30 bytes" test $(( ${#slot} + 9 )) -le 30
 check "the container carries its folder as a label" grep -qxF "ai-containers.tmpslot=$slot" "$CAPTURE"
+own="$(bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1 && ai_containers_owner_id' _ "$REPO_DIR")"
+check "the container carries this home's owner label, by which group.sh rm tells another home's (GAP-35's review)" \
+  grep -qxF "ai-containers.owner=$own" "$CAPTURE"
 check "TMPDIR itself is never passed to docker" bash -c '! grep -qE "^TMPDIR=" "$1"' _ "$CAPTURE"
 check "docker ps is asked for the running containers' folders" test "$(ps_asked)" = 1
 run_sandbox

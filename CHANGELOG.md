@@ -409,6 +409,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `rm` on `PATH`; that was the fake again. A suite run there used up the
   process limit of the terminal it ran in. The fake now calls `rm` with its own
   directory out of `PATH`.
+- **`group.sh` never takes a repo volume for a Ruby volume** (bugs review
+  PRJ-30). Under a nested `REPO_VOLUME_PREFIX` such as `ai-containers-rvm-x`,
+  that prefix's repo volume and `:rwcopy` working copy are named like this
+  prefix's Ruby volumes: `list` named them as orphans, `gc` removed the working
+  copy and `gc --all` the base, and a launch of the group so named would have
+  mounted the base as `~/.rvm`. A volume carrying a repo volume's labels is now
+  none of a group's.
+- **`group.sh gc` exits 1 when docker would not remove a volume** (bugs review
+  PRJ-31), and names the `docker ps -a --filter volume=` that shows what holds
+  it, most often a stopped container.
+- **`group.sh rm` refuses while a running container binds the group's
+  directory** (feature-gaps review GAP-35). With every volume another home's,
+  none was checked, and the directory, credentials and all, went from under this
+  home's own running container. It names the container and asks again after its
+  question; a launch labels its container with its home's `ai-containers.owner`,
+  so another home's on a shared docker is passed over.
+- **The launch's refusal of a temp, cache or Android SDK volume offers
+  `docker volume rm` only for one with no label** (bugs review LNCH-39). One
+  labelled for another group, or as another kind of volume, is most likely
+  another `REPO_VOLUME_PREFIX`'s, in use there; the command, followed, removed it.
+- **`project.sh mv` does not carry a working copy whose seeding was cut short**
+  (bugs review PRJ-32). Carried to its new name, it lost the record that marks
+  it, and the next launch from the new place mounted the partial checkout as
+  seeded. It stays, said why, and that launch seeds a fresh one; one a launch
+  is still seeding refuses the move.
+- **`project.sh init` refuses `$HOME`, and the seed image's name** (bugs review
+  PRJ-33, PRJ-35). `$HOME` as the project wrote the engine into
+  `~/.ai-containers`, where `group.sh` listed its directories as groups; an
+  image name of `ai-containers-seed` was written to `sandbox.env`, which every
+  load then ignored. It also registers on a line of its own after a last line
+  with no newline, which glued two projects into one line (PRJ-34).
+- **The docs count a group's volumes as up to four** (bugs review DOC-21):
+  temp and cache always, Ruby with `ruby=`, the Android SDK with
+  `android-sdk=ON`.
+
 - **The tests no longer read your git configuration** (bugs review TST-69).
   Thirteen tests committed or tagged in repositories of their own with your
   whole git configuration read, so a `commit.gpgsign` or `tag.gpgSign` of yours

@@ -102,12 +102,36 @@ reset_volumes; fake_volume create ai-containers-cache-docs
 expect_refused "an unlabelled volume of the name" \
   'ERROR: the volume ai-containers-cache-docs exists but is not a cache volume of group "docs": it has no cache volume label.' \
   "knows a group's cache volume by its label" "docker volume rm ai-containers-cache-docs"
+# A volume labelled for another group, or carrying another kind's label, is
+# most likely that group's (or repo's) under another REPO_VOLUME_PREFIX, in use
+# there: refused with no `docker volume rm` to offer, which, followed, removed
+# that prefix's live volume (bugs review LNCH-39). Only a volume with no label at
+# all is offered one.
+no_rm() {  # $1 = label
+  [[ "$(cat "$TMP/err")" != *"docker volume rm"* ]] && pass "$1: no docker volume rm is offered" \
+    || fail "$1: a docker volume rm is offered (got: $(cat "$TMP/err"))"
+}
 reset_volumes; fake_volume create --label ai-containers.cache-group=other ai-containers-cache-docs
-expect_refused "a volume labelled for another group" 'belongs to group "other", not "docs"' "docker volume rm ai-containers-cache-docs"
-# Under nested prefixes the name can be another kind's volume: a temp volume of
-# this name has no cache label, and is refused as one without it.
+expect_refused "a volume labelled for another group" 'belongs to group "other", not "docs"' \
+  "It is most likely that group's, under another REPO_VOLUME_PREFIX."
+no_rm "a volume labelled for another group"
+# Under nested prefixes the name can be another kind's volume.
 reset_volumes; fake_volume create --label ai-containers.vartmp-group=docs ai-containers-cache-docs
-expect_refused "a temp volume of the cache volume's name" "it has no cache volume label"
+expect_refused "a temp volume of the cache volume's name" \
+  'exists but is not a cache volume of group "docs": it is a temp volume of group "docs".'
+no_rm "a temp volume of the cache volume's name"
+reset_volumes; fake_volume create --label ai-containers.android-sdk-group=docs ai-containers-cache-docs
+expect_refused "an Android SDK volume of the cache volume's name" \
+  'exists but is not a cache volume of group "docs": it is an Android SDK volume of group "docs".'
+no_rm "an Android SDK volume of the cache volume's name"
+reset_volumes; fake_volume create --label ai-containers.rvm-group=docs ai-containers-cache-docs
+expect_refused "a Ruby volume of the cache volume's name" \
+  'exists but is not a cache volume of group "docs": it is a Ruby volume of group "docs".'
+no_rm "a Ruby volume of the cache volume's name"
+reset_volumes; fake_volume create --label ai-containers.repo=app --label ai-containers.workcopy=1 ai-containers-cache-docs
+expect_refused "a repo working copy of the cache volume's name" \
+  'exists but is not a cache volume of group "docs": it is a volume of repo "app", which repo.sh owns.'
+no_rm "a repo working copy of the cache volume's name"
 reset_volumes
 vol=unset made=unset
 FAKE_CREATE_FAIL=1 cache_volume_ensure docs vol made 2>"$TMP/err"; rc=$?

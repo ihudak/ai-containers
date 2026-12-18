@@ -378,6 +378,24 @@ g "$HOME" "the new directory" move; rc=$?
 ok "_prj_guard refuses HOME unregistered, with no line to remove" \
   bash -c '[ "$1" = 1 ] && grep -qxF "       and the registries live; refusing." "$2"' _ "$rc" "$TMP/out"
 
+# The seeding records' helpers (sandbox-common.sh: `_seed_rec_state()`, moved
+# there for PRJ-32), against a record computed here as a launch writes one, on
+# its own: the launcher's pid and its start time (the 22nd field of /proc's
+# stat, or ps in UTC and the C locale). A mutant of the helper that wrote the
+# record and read it was its own oracle (the review of the PRJ-32 fix).
+if [[ -r "/proc/$$/stat" ]]; then
+  st="$(cat "/proc/$$/stat")"; st="${st##*) }"; read -r -a sw <<<"$st"; rec_me="$$ ${sw[19]}"
+else
+  st="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$$")"; read -r -a sw <<<"$st"; st="${sw[*]}"; rec_me="$$ ${st// /_}"
+fi
+mkdir -p "$TMP/seedrec"; printf '%s\n' "$rec_me" > "$TMP/seedrec/live"; printf '999999 12345\n' > "$TMP/seedrec/dead"
+got="$( source "$P" >/dev/null 2>&1
+  for r in live dead none; do rc=0; _seed_rec_state "$TMP/seedrec/$r" || rc=$?; printf '%s=%s ' "$r" "$rc"; done
+  printf '%s' "$(seed_record_path ai-containers-repo-app--wc-1)" )"
+want="live=1 dead=2 none=0 $HOME/.ai-containers/.seeding/unknown/ai-containers-repo-app--wc-1"
+ok "the seeding record of a running launcher is held, of a gone one not, and none is none (PRJ-32)" test "$got" = "$want"
+[[ "$got" == "$want" ]] || printf '  got:  %s\n  want: %s\n' "$got" "$want"
+
 echo
 # shellcheck disable=SC2154  # fails is the counter tests/lib-project-tool.sh defines
 [[ "$fails" == 0 ]] && { echo "ALL PASSED"; exit 0; } || { echo "$fails FAILED"; exit 1; }

@@ -8,12 +8,12 @@
 #       reports uid 0. No rebuild needed: sandbox.sh runs on the host.
 #
 diff --git a/sandbox.sh b/sandbox.sh
+index f9369947..8899ba25 100755
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -3312,8 +3312,7 @@
-   docker run -it --rm --pull=never \
-     --name "$container_name" \
+@@ -9780,7 +9780,6 @@ run_container() {
      --label "ai-containers.tmpslot=$agent_tmp_slot" \
+     ${_run_ownlab[@]+"${_run_ownlab[@]}"} \
      ${capabilities[@]+"${capabilities[@]}"} \
 -    --security-opt=no-new-privileges \
      ${selinux_opt:+"$selinux_opt"} \

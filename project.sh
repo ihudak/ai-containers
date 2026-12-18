@@ -1598,7 +1598,7 @@ cmd_mv() {
   # The working copies launched from under the old .ai-containers (or from under
   # an old root that is gone) take the name a launch from the new place uses.
   docker_volume_labels_load
-  local wc ldir nl repo i line own o
+  local wc ldir nl repo i line own o srst
   local -a wc_old=() wc_new=() wc_repo=() wc_ldir=() wc_was=() wc_done=() stay=() stay_why=()
   own="$(prj_owner)" || own=""
   while IFS= read -r line; do
@@ -1618,6 +1618,20 @@ cmd_mv() {
     fi
     if [[ -z "$repo" ]]; then
       stay+=("$wc"); stay_why+=("— stays: it carries no ai-containers.repo label, so its new name cannot be told"); continue
+    fi
+    # A copy a launch is seeding, or whose seeding was cut short: its record is
+    # kept by the volume's name, so a copy carried to a new name had none, and
+    # the next launch from the new place mounted the partial checkout as seeded
+    # (bugs review PRJ-32). Judged as a launch judges it: one still being seeded
+    # refuses the move, and one cut short, never mounted and so holding no work,
+    # stays, and the next launch from the new place seeds a fresh one.
+    srst=0; _seed_rec_state "$(seed_record_path "$wc")" || srst=$?
+    if (( srst == 1 )); then
+      printf 'ERROR: the working copy %s is being seeded by a launch (pid %s) that has not finished;\n' "$(_ac_term "$wc")" "$(_ac_term "${_seed_rec_held%% *}")" >&2
+      printf '       run this again once it has. Nothing was changed.\n' >&2
+      exit 1
+    elif (( srst == 2 )); then
+      stay+=("$wc"); stay_why+=("($(_ac_term "$repo")) — stays: its seeding was cut short (a launch stopped while copying it), so it holds nothing to carry; the next launch from the new place seeds a fresh one"); continue
     fi
     wc_old+=("$wc"); wc_repo+=("$repo"); wc_ldir+=("$nl"); wc_was+=("$ldir")
     wc_new+=("$(repo_workcopy_volume_name "$repo" "$(workcopy_tag "$nl")")"); wc_done+=("")

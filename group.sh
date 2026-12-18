@@ -155,6 +155,56 @@ _vol_busy() {
   [[ -n "$out" ]]
 }
 
+# _dir_busy <dir> [<this home's id>]: rc 0 when a running container has a mount
+# whose source, as docker reports it, is <dir> or lies in it (spelled as given
+# or resolved), its id in _dir_busy_cid; 1 when none has; 2 when docker cannot
+# say: a listing that fails, or a container it cannot inspect that is still
+# running. One gone before its inspect (they run --rm) mounts nothing
+# (feature-gaps review GAP-35). A launch labels its container with its home's
+# ai-containers.owner, and one labelled with another home's is passed over: on a
+# daemon several homes share (Docker Desktop's, by every WSL distro) a source
+# reads alike for two homes with one user name, and another home's container
+# binds that home's directory of this name, not this one (its review).
+_dir_busy_cid=""
+_dir_busy() {
+  local ids cid m out phys own="${2:-}" ol
+  phys="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || phys="$1"
+  ids="$(docker ps --quiet 2>/dev/null)" || return 2
+  while IFS= read -r cid; do
+    [[ -n "$cid" ]] || continue
+    if ! out="$(docker inspect --format '{{index .Config.Labels "ai-containers.owner"}}{{"\n"}}{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' "$cid" 2>/dev/null)"; then
+      out="$(docker ps --quiet --filter "id=$cid" 2>/dev/null)" || return 2
+      [[ -z "$out" ]] || return 2
+      continue
+    fi
+    ol="${out%%$'\n'*}"
+    # Only an owner id of the form ai_containers_owner_id() writes is another
+    # home's; anything else (docker's "<no value>", an empty label) counts as
+    # unlabelled, and so as possibly this home's.
+    if [[ -n "$own" && "$ol" =~ ^sha256:[0-9a-f]{64}$ && "$ol" != "$own" ]]; then continue; fi
+    while IFS= read -r m; do
+      [[ -n "$m" ]] || continue
+      if [[ "$m" == "$1" || "$m" == "$1"/* || "$m" == "$phys" || "$m" == "$phys"/* ]]; then _dir_busy_cid="$cid"; return 0; fi
+    done <<<"${out#*$'\n'}"
+  done <<<"$ids"
+  return 1
+}
+
+# _dir_refuse <dir> <this home's id>: rc 1, saying why, when a running container
+# binds <dir> or docker cannot say whether one does (_dir_busy).
+_dir_refuse() {
+  local rc=0
+  _dir_busy "$1" "$2" || rc=$?
+  if (( rc == 0 )); then
+    printf 'ERROR: the running container %s binds %s, or a path in it. Stop it first.\n' "$(_ac_term "$_dir_busy_cid")" "$1" >&2
+    return 1
+  elif (( rc == 2 )); then
+    printf 'ERROR: docker could not list or inspect the containers, so whether one binds %s cannot be told; refusing.\n' "$1" >&2
+    return 1
+  fi
+  return 0
+}
+
 # _group_vol <kind> <group>: the name of the group's volume of that kind, ruby,
 # temp or cache.
 _group_vol() {
@@ -186,18 +236,17 @@ _group_volumes() {
 # nested REPO_VOLUME_PREFIX values another prefix's volume carries a name of this
 # one's, which is how a name match took one repo's volume for another's
 # (REPO-11). One with no label was made outside a launch, and is no group's. A
-# cache volume's the same way, by its own label. A volume that carries a temp or
-# a cache volume's label is never a Ruby one: prefix p-rvm-x's temp volume
+# cache volume's the same way, by its own label. A volume that carries another
+# kind's label (_vol_kind_said) is never a Ruby one: prefix p-rvm-x's temp volume
 # p-rvm-x-vartmp-g is listed with prefix p's Ruby volumes, and with no Ruby
 # label its name made it group x-vartmp-g's, an orphan that gc removed; its
-# cache volume p-rvm-x-cache-g the same.
+# cache volume p-rvm-x-cache-g the same, and its repo volume p-rvm-x-repo-app
+# and :rwcopy working copy, which gc and rm removed (bugs review PRJ-30).
 _vol_group() {
-  local g tl cl al
+  local g tl cl al why
   case "$1" in
-    ruby)  tl="$(_vol_label "$2" 'ai-containers.vartmp-group')" || return 2
-           cl="$(_vol_label "$2" 'ai-containers.cache-group')" || return 2
-           al="$(_vol_label "$2" 'ai-containers.android-sdk-group')" || return 2
-           [[ -z "$tl" && -z "$cl" && -z "$al" ]] || return 1
+    ruby)  why="$(_vol_kind_said "$2" ruby)" || return 2
+           [[ -z "$why" ]] || return 1
            g="$(_vol_label "$2" 'ai-containers.rvm-group')" || return 2
            [[ -n "$g" ]] || g="${2#"${repo_volume_prefix}"-rvm-}"
            printf '%s\n' "$g" ;;
@@ -213,41 +262,63 @@ _vol_group() {
   esac
 }
 
-# _vol_not_ours <kind> <volume> <group>: why the volume of the group's Ruby, temp
-# or cache volume name is not the group's, printed; nothing when it is; rc 1 when
-# docker cannot read its labels. A temp or cache volume is the group's by its own
-# label alone (see _vol_group). A Ruby volume is the group's unless it carries a
-# temp or cache volume's label or another group's Ruby label: under nested
+# _vol_kind_said <volume> <kind>: what the volume is, printed, when it carries
+# the label of a kind other than <kind> — a temp, cache, Android SDK or Ruby
+# volume's, or a repo volume's or :rwcopy working copy's (repo.sh's); nothing
+# when it carries none; rc 1 when docker cannot read a label. Under nested
+# REPO_VOLUME_PREFIX values each kind's name can be another prefix's volume of
+# another kind (bugs review PRJ-30, LNCH-39).
+_vol_kind_said() {
+  local k l w
+  for k in temp cache android ruby repo; do
+    [[ "$k" != "$2" ]] || continue
+    case "$k" in
+      temp)    l="$(_vol_label "$1" 'ai-containers.vartmp-group')" || return 1
+               [[ -z "$l" ]] || { printf 'it is a temp volume, its label naming group "%s"' "$(_ac_term "$l")"; return 0; } ;;
+      cache)   l="$(_vol_label "$1" 'ai-containers.cache-group')" || return 1
+               [[ -z "$l" ]] || { printf 'it is a cache volume, its label naming group "%s"' "$(_ac_term "$l")"; return 0; } ;;
+      android) l="$(_vol_label "$1" 'ai-containers.android-sdk-group')" || return 1
+               [[ -z "$l" ]] || { printf 'it is an Android SDK volume, its label naming group "%s"' "$(_ac_term "$l")"; return 0; } ;;
+      ruby)    l="$(_vol_label "$1" 'ai-containers.rvm-group')" || return 1
+               [[ -z "$l" ]] || { printf 'it is a Ruby volume, its label naming group "%s"' "$(_ac_term "$l")"; return 0; } ;;
+      repo)    l="$(_vol_label "$1" 'ai-containers.repo')" || return 1
+               w="$(_vol_label "$1" 'ai-containers.workcopy')" || return 1
+               [[ -z "$l" && -z "$w" ]] || { printf 'it is a volume of repo "%s", which repo.sh owns' "$(_ac_term "${l:-?}")"; return 0; } ;;
+    esac
+  done
+  return 0
+}
+
+# _vol_not_ours <kind> <volume> <group>: why the volume of the group's Ruby, temp,
+# cache or Android SDK volume name is not the group's, printed; nothing when it
+# is; rc 1 when docker cannot read its labels. A temp, cache or Android SDK volume
+# is the group's by its own label alone (see _vol_group); one with none but
+# another kind's is that kind's (_vol_kind_said). A Ruby volume is the group's
+# unless it carries another kind's label (a temp, cache, Android SDK or repo
+# volume's) or another group's Ruby label: under nested
 # REPO_VOLUME_PREFIX values prefix p-rvm-x's temp volume p-rvm-x-vartmp-g has the
 # Ruby volume name of group x-vartmp-g under prefix p, its cache volume
 # p-rvm-x-cache-g that of group x-cache-g, and its Ruby volume of group g,
 # p-rvm-x-rvm-g, that of group x-rvm-g; by its name alone rm removed any. One
 # with no label, made before labels, is still the group's.
 _vol_not_ours() {
-  local tl cl rl al
+  local tl cl rl al why
   case "$1" in
-    ruby)  tl="$(_vol_label "$2" 'ai-containers.vartmp-group')" || return 1
-           if [[ -n "$tl" ]]; then
-             printf 'it is a temp volume, its label naming group "%s"' "$(_ac_term "$tl")"; return 0
-           fi
-           cl="$(_vol_label "$2" 'ai-containers.cache-group')" || return 1
-           if [[ -n "$cl" ]]; then
-             printf 'it is a cache volume, its label naming group "%s"' "$(_ac_term "$cl")"; return 0
-           fi
-           al="$(_vol_label "$2" 'ai-containers.android-sdk-group')" || return 1
-           if [[ -n "$al" ]]; then
-             printf 'it is an Android SDK volume, its label naming group "%s"' "$(_ac_term "$al")"; return 0
-           fi
+    ruby)  why="$(_vol_kind_said "$2" ruby)" || return 1
+           if [[ -n "$why" ]]; then printf '%s' "$why"; return 0; fi
            rl="$(_vol_label "$2" 'ai-containers.rvm-group')" || return 1
            [[ -z "$rl" || "$rl" == "$3" ]] || printf 'its label names group "%s"' "$(_ac_term "$rl")" ;;
+    # One with no label of its kind but another kind's is that kind's, most
+    # likely under another prefix, not one made by hand: no `docker volume rm`
+    # for it (bugs review LNCH-39).
     temp)  tl="$(_vol_label "$2" 'ai-containers.vartmp-group')" || return 1
-           if [[ -z "$tl" ]]; then printf 'it has no temp volume label'
+           if [[ -z "$tl" ]]; then why="$(_vol_kind_said "$2" temp)" || return 1; printf '%s' "${why:-it has no temp volume label}"
            elif [[ "$tl" != "$3" ]]; then printf 'its label names group "%s"' "$(_ac_term "$tl")"; fi ;;
     cache) cl="$(_vol_label "$2" 'ai-containers.cache-group')" || return 1
-           if [[ -z "$cl" ]]; then printf 'it has no cache volume label'
+           if [[ -z "$cl" ]]; then why="$(_vol_kind_said "$2" cache)" || return 1; printf '%s' "${why:-it has no cache volume label}"
            elif [[ "$cl" != "$3" ]]; then printf 'its label names group "%s"' "$(_ac_term "$cl")"; fi ;;
     android) al="$(_vol_label "$2" 'ai-containers.android-sdk-group')" || return 1
-           if [[ -z "$al" ]]; then printf 'it has no Android SDK volume label'
+           if [[ -z "$al" ]]; then why="$(_vol_kind_said "$2" android)" || return 1; printf '%s' "${why:-it has no Android SDK volume label}"
            elif [[ "$al" != "$3" ]]; then printf 'its label names group "%s"' "$(_ac_term "$al")"; fi ;;
   esac
   return 0
@@ -267,6 +338,9 @@ _foreign_say() {
   if [[ "$4" == "it has no $word volume label" ]]; then
     printf '  (volume %s is kept: %s, so it is not the %s volume of group "%s".\n' "$2" "$4" "$word" "$3"
     printf '   Once nothing in it is needed: docker volume rm %s)\n' "$2"
+  elif [[ "$4" == "it is a volume of repo "* ]]; then
+    printf '  (volume %s is kept: %s, so it is not the %s volume of group "%s";\n' "$2" "$4" "$word" "$3"
+    printf "   it is most likely that repo's under another REPO_VOLUME_PREFIX, in use there.)\n"
   else
     printf '  (volume %s is kept: %s, so it is not the %s volume of group "%s";\n' "$2" "$4" "$word" "$3"
     printf "   it may be that group's volume under another REPO_VOLUME_PREFIX, in use there.)\n"
@@ -523,6 +597,11 @@ cmd_rm() {
       bad=1
     fi
   done
+  # Nor the directory from under one: with every volume another home's (usual for
+  # `default` on a Docker Desktop that WSL distros share) none was checked, and rm
+  # deleted the group's credentials and agent state under this home's own running
+  # container (bugs review GAP-35).
+  if [[ "$has_dir" == "1" ]]; then _dir_refuse "$dir" "$own" || bad=1; fi
   (( bad == 0 )) || exit 1
 
   printf 'This will permanently remove group "%s":\n' "$name"
@@ -549,6 +628,8 @@ cmd_rm() {
   done
   if (( kept )); then _no_key_note "$own"; fi
   confirm "Remove it?" || { printf 'Aborted.\n'; exit 1; }
+  # Asked again: a launch can start while the question waits.
+  if [[ "$has_dir" == "1" ]]; then _dir_refuse "$dir" "$own" || exit 1; fi
 
   # Every volume is tried; one docker would not remove keeps the directory, whose
   # removal would orphan it.
@@ -629,11 +710,19 @@ cmd_gc() {
   printf 'Orphaned Ruby, temp, cache and Android SDK volume(s) (group directory no longer exists):\n'
   for v in $targets; do printf '  %s%s\n' "$v" "${whose[$v]:+  ($(_whose_say "${whose[$v]}"))}"; done
   confirm "Remove them?" || { printf 'Aborted.\n'; exit 1; }
+  # A volume docker would not remove is named with the command that shows what
+  # holds it (most often a stopped container: the check above sees only running
+  # ones), and gc exits 1, as rm does (bugs review PRJ-31).
+  local failed=0
   for v in $targets; do
-    docker volume rm "$v" >/dev/null 2>&1 && printf 'Removed %s\n' "$v" \
-      || printf 'WARNING: could not remove %s\n' "$v" >&2
+    if docker volume rm "$v" >/dev/null 2>&1; then
+      printf 'Removed %s\n' "$v"
+    else
+      printf 'WARNING: could not remove %s; what holds it: docker ps -a --filter volume=%s\n' "$v" "$v" >&2
+      failed=$(( failed + 1 ))
+    fi
   done
-  (( ! unknown )) || exit 1
+  (( ! unknown && ! failed )) || exit 1
 }
 
 case "${1:-}" in

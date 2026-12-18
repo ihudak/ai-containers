@@ -86,6 +86,17 @@ case "$1" in
     [[ -n "${FAKE_PS_FAIL:-}" ]] && exit 1
     # FAKE_PS_FAIL_VOL=<volume>: docker cannot list the containers of that one.
     for a in "$@"; do [[ "$a" == "volume=${FAKE_PS_FAIL_VOL:-}" ]] && exit 1; done
+    # FAKE_RUNNING_BIND=<file>: "<id> <source>" a line, the running containers'
+    # bind mounts, listed by a `ps` with no filter; `id=<id>` asks for one, gone
+    # under FAKE_BIND_GONE.
+    if [[ "$*" != *--filter* ]]; then
+      [[ -z "${FAKE_RUNNING_BIND:-}" ]] || cut -d' ' -f1 "$FAKE_RUNNING_BIND" | sort -u
+      [[ -z "${FAKE_BIND_LATER:-}" ]] || cut -d' ' -f1 "$FAKE_BIND_LATER" | sort -u
+      exit 0
+    fi
+    for a in "$@"; do
+      case "$a" in id=*) [[ -n "${FAKE_BIND_GONE:-}" ]] || printf '%s\n' "${a#id=}"; exit 0 ;; esac
+    done
     for a in "$@"; do
       case "$a" in
         volume=*)
@@ -104,6 +115,21 @@ case "$1" in
         [[ -f "$f" ]] && printf '%s %s\n' "$(basename "$f" .size)" "$(cat "$f")"
       done
     fi
+    exit 0 ;;
+  # A container's owner label (FAKE_BIND_OWNERS: "<id> <owner>" a line), then its
+  # mounts (FAKE_RUNNING_BIND); FAKE_BIND_INSPECT_FAIL: docker cannot inspect it;
+  # FAKE_BIND_LATER: a file whose binds take the place of FAKE_RUNNING_BIND's
+  # from the second inspect on (a launch that starts while rm asks).
+  inspect)
+    [[ -z "${FAKE_BIND_INSPECT_FAIL:-}" ]] || exit 1
+    id="${*: -1}"
+    o=""; [[ -z "${FAKE_BIND_OWNERS:-}" ]] || o="$(grep "^$id " "$FAKE_BIND_OWNERS" | cut -d' ' -f2-)"
+    printf '%s\n' "$o"
+    b="${FAKE_RUNNING_BIND:-}"
+    if [[ -n "${FAKE_BIND_LATER:-}" ]]; then
+      if [[ -e "$FAKE_BIND_LATER.seen" ]]; then b="$FAKE_BIND_LATER"; else : > "$FAKE_BIND_LATER.seen"; fi
+    fi
+    [[ -z "$b" ]] || grep "^$id " "$b" | cut -d' ' -f2-
     exit 0 ;;
   *) exit 0 ;;
 esac
@@ -387,6 +413,102 @@ out="$(run_group rm busy16 --yes)"; rc=$?
 [[ "$rc" -eq 0 && ! -d "$FAKE_HOME/.ai-containers/busy16" && -f "$FAKE_VOLUMES_DIR/ai-containers-rvm-busy16" && "$out" != *"Stop it first"* ]] \
   && pass "PRJ-16 rm of a group whose volume another home made and uses removes the directory, keeps the volume" \
   || fail "PRJ-16 rm with another home's volume in use (rc=$rc; got: $out)"
+# GAP-35: rm checked only the volumes it would remove. With all of them another
+# home's (usual for `default` on a Docker Desktop shared by WSL distros) it
+# deleted the group's directory, credentials and agent state, under this home's
+# own running container. It refuses while a running container binds the
+# directory or a path in it, and while docker cannot say.
+G35="$FAKE_HOME/.ai-containers/gap35"; B35="$TMP/binds35"
+mkdir -p "$G35/.claude" "$FAKE_HOME/.ai-containers/gap35x"
+printf 'c35 %s/.claude\n' "$G35" > "$B35"
+out="$(FAKE_RUNNING_BIND="$B35" run_group rm gap35 --yes)"; rc=$?
+[[ "$rc" -ne 0 && -d "$G35" && "$out" == *"the running container c35 binds $G35"* ]] \
+  && pass "GAP-35 rm refuses while a running container binds the group's directory, naming it" \
+  || fail "GAP-35 rm and a container binding the directory (rc=$rc; got: $out)"
+out="$(FAKE_RUNNING_BIND="$B35" FAKE_PS_FAIL=1 run_group rm gap35 --yes)"; rc=$?
+[[ "$rc" -ne 0 && -d "$G35" ]] \
+  && pass "GAP-35 … and when docker cannot list the containers" \
+  || fail "GAP-35 rm with docker ps failing (rc=$rc; got: $out)"
+out="$(FAKE_RUNNING_BIND="$B35" FAKE_BIND_INSPECT_FAIL=1 run_group rm gap35 --yes)"; rc=$?
+[[ "$rc" -ne 0 && -d "$G35" ]] \
+  && pass "GAP-35 … and when it cannot inspect a container still running" \
+  || fail "GAP-35 rm with docker inspect failing (rc=$rc; got: $out)"
+out="$(FAKE_RUNNING_BIND="$B35" run_group rm gap35x --yes)"; rc=$?
+[[ "$rc" -eq 0 && ! -d "$FAKE_HOME/.ai-containers/gap35x" ]] \
+  && pass "GAP-35 … but not for a group whose name only begins the same" \
+  || fail "GAP-35 rm of gap35x with gap35 bound (rc=$rc; got: $out)"
+# The review of the fix: a launch labels its container with this home's owner id,
+# and one labelled with another home's is passed over (on a daemon several homes
+# share, two homes with one user name report the same bind source); one with this
+# home's, and one with no label, are not. A HOME reached through a link is
+# compared by its real path too, as docker reports a bind's source. And rm asks
+# again after its question, as a launch can start while it waits.
+O35="$TMP/owners35"
+printf 'c35 sha256:%064d\n' 7 > "$O35"
+out="$(FAKE_RUNNING_BIND="$B35" FAKE_BIND_OWNERS="$O35" run_group rm gap35 --yes)"; rc=$?
+r_theirs="$rc"; d_theirs=0; [[ -d "$G35" ]] && d_theirs=1
+mkdir -p "$G35/.claude"
+printf 'c35 %s\n' "$OWN" > "$O35"
+out2="$(FAKE_RUNNING_BIND="$B35" FAKE_BIND_OWNERS="$O35" run_group rm gap35 --yes)"; rc2=$?
+[[ "$r_theirs" -eq 0 && "$d_theirs" == 0 && "$rc2" -ne 0 && -d "$G35" && "$out2" == *"the running container c35 binds"* ]] \
+  && pass "GAP-35 … another home's container is passed over, this home's is not" \
+  || fail "GAP-35 rm and the container's owner (theirs: rc=$r_theirs, dir left=$d_theirs; ours: rc=$rc2, out: $out2)"
+ln -s "$FAKE_HOME" "$TMP/homelink35"
+# The bind's source as docker reports it: the real path, wherever TMPDIR is a link.
+printf 'c35 %s/.claude\n' "$(p_realdir "$G35")" > "$TMP/binds35p"
+out="$(HOME="$TMP/homelink35" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FAKE_RUNNING_VOL="$FAKE_RUNNING_VOL" \
+  FAKE_RUNNING_BIND="$TMP/binds35p" bash "$REPO_DIR/group.sh" rm gap35 --yes 2>&1)"; rc=$?
+[[ "$rc" -ne 0 && -d "$G35" && "$out" == *"the running container c35 binds"* ]] \
+  && pass "GAP-35 … with HOME reached through a link, the real path docker reports is matched" \
+  || fail "GAP-35 rm with HOME through a link (rc=$rc; got: $out)"
+# … and the path through the link, as the launch spelled it: a daemon that does
+# not resolve a bind's source (Docker Desktop's) reports it so.
+printf 'c35 %s/.ai-containers/gap35/.claude\n' "$TMP/homelink35" > "$TMP/binds35l"
+out="$(HOME="$TMP/homelink35" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FAKE_RUNNING_VOL="$FAKE_RUNNING_VOL" \
+  FAKE_RUNNING_BIND="$TMP/binds35l" bash "$REPO_DIR/group.sh" rm gap35 --yes 2>&1)"; rc=$?
+[[ "$rc" -ne 0 && -d "$G35" && "$out" == *"the running container c35 binds"* ]] \
+  && pass "GAP-35 … and so is the path through the link, as a daemon that does not resolve it reports" \
+  || fail "GAP-35 rm with HOME through a link, the bind reported through it (rc=$rc; got: $out)"
+rm -f "$TMP/homelink35"
+# With no owner key in this home, no label tells another home's container from
+# this one's: a labelled container that binds the directory is counted. And a
+# label that is no owner id (docker's "<no value>") is no other home's.
+NK35="$TMP/nokey35"; mkdir -p "$NK35/.ai-containers/gap35/.claude"
+printf 'c35 %s/.claude\n' "$NK35/.ai-containers/gap35" > "$TMP/binds35n"
+printf 'c35 sha256:%064d\n' 7 > "$TMP/owners35n"
+out="$(HOME="$NK35" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FAKE_RUNNING_VOL="$FAKE_RUNNING_VOL" \
+  FAKE_RUNNING_BIND="$TMP/binds35n" FAKE_BIND_OWNERS="$TMP/owners35n" bash "$REPO_DIR/group.sh" rm gap35 --yes 2>&1)"; rc=$?
+r_nk="$rc"; d_nk=0; [[ -d "$NK35/.ai-containers/gap35" ]] && d_nk=1
+printf 'c35 <no value>\n' > "$O35"
+out2="$(FAKE_RUNNING_BIND="$B35" FAKE_BIND_OWNERS="$O35" run_group rm gap35 --yes)"; rc2=$?
+[[ "$r_nk" -ne 0 && "$d_nk" == 1 && "$rc2" -ne 0 && -d "$G35" ]] \
+  && pass "GAP-35 … with no owner key a labelled container counts, and so does one whose label is no owner id" \
+  || fail "GAP-35 rm, no key (rc=$r_nk, dir left=$d_nk) / a <no value> label (rc=$rc2, out: $out2)"
+: > "$TMP/none35"; printf 'c35l %s/.claude\n' "$G35" > "$TMP/later35"; rm -f "$TMP/later35.seen"
+out="$(FAKE_RUNNING_BIND="$TMP/none35" FAKE_BIND_LATER="$TMP/later35" run_group rm gap35 --yes)"; rc=$?
+[[ "$rc" -ne 0 && -d "$G35" && "$out" == *"the running container c35l binds"* ]] \
+  && pass "GAP-35 … and a container that starts while rm asks is seen when it asks again" \
+  || fail "GAP-35 rm and a container started during the question (rc=$rc; got: $out)"
+out="$(FAKE_RUNNING_BIND="$B35" FAKE_BIND_INSPECT_FAIL=1 FAKE_BIND_GONE=1 run_group rm gap35 --yes)"; rc=$?
+[[ "$rc" -eq 0 && ! -d "$G35" ]] \
+  && pass "GAP-35 … and a container gone before its inspect binds nothing" \
+  || fail "GAP-35 rm with a container gone before its inspect (rc=$rc; got: $out)"
+# LNCH-39 in group.sh: a volume of the group's temp name that carries another
+# kind's label is that kind's, most likely another prefix's: named and kept, with
+# no docker volume rm (only a volume with no label at all gets one).
+for k39 in cache rvm; do
+  mkdir -p "$FAKE_HOME/.ai-containers/tk39"
+  : > "$FAKE_VOLUMES_DIR/ai-containers-vartmp-tk39"
+  if [[ "$k39" == cache ]]; then lab39="ai-containers.cache-group=x"; want39='it is a cache volume, its label naming group "x"'
+  else lab39="ai-containers.rvm-group=x"; want39='it is a Ruby volume, its label naming group "x"'; fi
+  printf '%s\n' "$lab39" > "$FAKE_VOLUMES_DIR/ai-containers-vartmp-tk39.labels"
+  out="$(run_group rm tk39 --yes)"; rc=$?
+  [[ "$out" == *"$want39, so it is not the temp volume of group \"tk39\""* && "$out" != *"docker volume rm ai-containers-vartmp-tk39"* ]] \
+    && [[ -f "$FAKE_VOLUMES_DIR/ai-containers-vartmp-tk39" ]] \
+    && pass "LNCH-39 rm keeps a $k39-labelled volume of the group's temp name, offering no docker volume rm" \
+    || fail "LNCH-39 rm and a $k39-labelled volume of the temp name (rc=$rc; got: $out)"
+  rm -rf "$FAKE_HOME/.ai-containers/tk39"; rm -f "$FAKE_VOLUMES_DIR/ai-containers-vartmp-tk39" "$FAKE_VOLUMES_DIR/ai-containers-vartmp-tk39".*
+done
 NOKEY2="$TMP/nokey-home2"; mkdir -p "$NOKEY2/.ai-containers/busy16"
 out="$(HOME="$NOKEY2" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FAKE_RUNNING_VOL="$FAKE_RUNNING_VOL" bash "$REPO_DIR/group.sh" rm busy16 --yes 2>&1)"
 [[ "$out" == *"rvm volume ai-containers-rvm-busy16 is kept: another home on this docker, or this one before it lost its owner key, made it"* \
@@ -572,10 +694,13 @@ out="$(run_group gc --yes)"; rc=$?
   && pass "gc that removes every orphan prints no WARNING" \
   || fail "gc that removes every orphan prints no WARNING (rc=$rc; out: $out)"
 mkvol "ai-containers-rvm-stuck" "stuck"; : > "$FAKE_VOLUMES_DIR/ai-containers-rvm-stuck.rmfail"
-out="$(run_group gc --yes)"
-[[ "$out" == *"WARNING: could not remove ai-containers-rvm-stuck"* && "$out" != *"Removed ai-containers-rvm-stuck"* ]] \
-  && pass "gc warns about a volume it could not remove" \
-  || fail "gc warns about a volume it could not remove (got: $out)"
+# PRJ-31: a stopped container still referencing it (gc looks for running ones)
+# makes docker refuse; gc said so, gave nothing to do, and exited 0.
+out="$(run_group gc --yes)"; rc=$?
+[[ "$rc" -ne 0 && "$out" == *"WARNING: could not remove ai-containers-rvm-stuck"* && "$out" != *"Removed ai-containers-rvm-stuck"* ]] \
+  && [[ "$out" == *"docker ps -a --filter volume=ai-containers-rvm-stuck"* ]] \
+  && pass "gc warns about a volume it could not remove, names how to see what holds it, and exits non-zero (PRJ-31)" \
+  || fail "gc and a volume it could not remove (rc=$rc; got: $out)"
 rm -f "$FAKE_VOLUMES_DIR/ai-containers-rvm-stuck" "$FAKE_VOLUMES_DIR/ai-containers-rvm-stuck".*
 out="$(run_group gc --yes)"; rc=$?
 [[ "$rc" -eq 0 && "$out" == *"Nothing to collect"* ]] \
@@ -771,6 +896,39 @@ out="$(HOME="$EH" PATH="$FAKE_BIN:$PATH" FAKE_VOLUMES_DIR="$FAKE_VOLUMES_DIR" FA
 rmdir "$EH"
 tclean ai-containers-rvm-x-vartmp-tn
 
+# PRJ-30: prefix ai-containers-rvm-x's repo volume, and its :rwcopy working copy,
+# are named like this prefix's Ruby volumes (of groups x-repo-app…) and carry no
+# Ruby, temp, cache or Android SDK label: list named them as orphaned Ruby
+# volumes, gc removed the working copy (this home's) and gc --all the base, and
+# rm of group x-repo-app removed the base. group.sh never touches repo volumes.
+p30_mk() {
+  : > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app"
+  printf 'ai-containers.repo=app\nai-containers.type=git\nai-containers.source=git@x:app.git\n' > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app.labels"
+  : > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app--wc-proj_1"
+  printf 'ai-containers.repo=app\nai-containers.workcopy=1\nai-containers.launch-dir=/tmp/proj\nai-containers.owner=%s\n' "$OWN" > "$FAKE_VOLUMES_DIR/ai-containers-rvm-x-repo-app--wc-proj_1.labels"
+}
+p30_mk
+out="$(run_group list)"
+[[ "$out" != *ai-containers-rvm-x-repo-app* ]] \
+  && pass "PRJ-30 list does not take a nested prefix's repo volume or working copy for a Ruby orphan" \
+  || fail "PRJ-30 list names a nested prefix's repo volume as a Ruby orphan (got: $out)"
+for args in "gc --yes" "gc --all --yes"; do
+  # shellcheck disable=SC2086  # the command's words, split on purpose
+  out="$(run_group $args)"; rc=$?
+  [[ "$rc" -eq 0 && "$out" != *ai-containers-rvm-x-repo-app* ]] && tvol ai-containers-rvm-x-repo-app && tvol ai-containers-rvm-x-repo-app--wc-proj_1 \
+    && pass "PRJ-30 $args leaves a nested prefix's repo volume and working copy" \
+    || fail "PRJ-30 $args took a nested prefix's repo volume for a Ruby orphan (rc=$rc; got: $out)"
+  p30_mk
+done
+mkdir -p "$FAKE_HOME/.ai-containers/x-repo-app"
+out="$(run_group rm x-repo-app --yes)"; rc=$?
+[[ "$rc" -eq 0 && "$out" == *'it is a volume of repo "app", which repo.sh owns, so it is not the Ruby volume of group "x-repo-app";'* ]] \
+  && [[ "$out" != *"docker volume rm ai-containers-rvm-x-repo-app"* ]] && tvol ai-containers-rvm-x-repo-app \
+  && pass "PRJ-30 rm leaves a repo volume that has the group's Ruby volume name, naming it" \
+  || fail "PRJ-30 rm took a repo volume for the group's Ruby volume (rc=$rc; got: $out)"
+rm -rf "$FAKE_HOME/.ai-containers/x-repo-app"
+tclean ai-containers-rvm-x-repo-app ai-containers-rvm-x-repo-app--wc-proj_1
+
 # With ~/.ai-containers itself gone, every labelled temp volume is an orphan,
 # and a volume of the temp name with no label is still no group's: list does not
 # name it, and gc --all, which takes every orphan whoever made it, leaves it.
@@ -929,7 +1087,8 @@ out="$(FAKE_LABEL_FAIL=ai-containers-rvm-tlf run_group rm tlf --yes)"; rc=$?
   && pass "rm refuses when docker cannot read the Ruby volume's labels, keeping another home's volume" \
   || fail "rm with the Ruby volume's labels unreadable (rc=$rc; got: $out)"
 # Each label rm judges a Ruby volume by, read alone and failing, refuses too.
-for key in ai-containers.vartmp-group ai-containers.android-sdk-group ai-containers.rvm-group ai-containers.owner; do
+for key in ai-containers.vartmp-group ai-containers.cache-group ai-containers.android-sdk-group ai-containers.repo \
+           ai-containers.workcopy ai-containers.rvm-group ai-containers.owner; do
   out="$(FAKE_LABEL_FAIL=ai-containers-rvm-tlf FAKE_LABEL_FAIL_KEY="$key" run_group rm tlf --yes)"; rc=$?
   [[ "$rc" -ne 0 && -d "$GR/tlf" && "$out" == *"docker could not say whose ai-containers-rvm-tlf is"* ]] \
     && tvol ai-containers-rvm-tlf && tvol ai-containers-vartmp-tlf \
@@ -1480,6 +1639,22 @@ out="$(run_group rm x-android-sdk-an --yes)"; rc=$?
   && pass "rm leaves a nested prefix's Android SDK volume that has the group's Ruby volume name, naming it" \
   || fail "rm, an Android SDK volume with a Ruby volume name (rc=$rc; got: $out)"
 tclean ai-containers-rvm-x-android-sdk-an
+# A temp, cache or Android SDK volume of the group's name with no label of its
+# kind is judged by the other kinds' labels (_vol_kind_said): each of those, read
+# alone and failing, refuses too, keeping the directory and the volume. Read as
+# none, the volume was one with no label, offered to docker volume rm.
+for kk in vartmp:ai-containers.vartmp-group cache:ai-containers.cache-group android-sdk:ai-containers.android-sdk-group; do
+  for key in ai-containers.vartmp-group ai-containers.cache-group ai-containers.android-sdk-group \
+             ai-containers.rvm-group ai-containers.repo ai-containers.workcopy; do
+    [[ "$key" != "${kk#*:}" ]] || continue
+    v="ai-containers-${kk%%:*}-kls"; mkdir -p "$GR/kls"; : > "$FAKE_VOLUMES_DIR/$v"
+    out="$(FAKE_LABEL_FAIL="$v" FAKE_LABEL_FAIL_KEY="$key" run_group rm kls --yes)"; rc=$?
+    [[ "$rc" -ne 0 && -d "$GR/kls" && "$out" == *"docker could not say whose $v is"* ]] && tvol "$v" \
+      && pass "rm refuses when docker cannot read the $key label alone of an unlabelled ${kk%%:*} volume" \
+      || fail "rm, an unlabelled ${kk%%:*} volume with its $key label unreadable (rc=$rc; got: $out)"
+    rm -rf "$GR/kls"; tclean "$v"
+  done
+done
 
 # With ~/.ai-containers itself gone (as for the cache volume above): a labelled
 # Android SDK volume is an orphan; an unlabelled one, or a nested prefix's, is

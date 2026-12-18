@@ -132,7 +132,7 @@
 - **Suggested fix:** quote both with `printf %q` (or move `_q()` into `sandbox-common.sh`), and update the test's expected line.
 
 ### LNCH-39: the temp, cache and Android SDK volume refusal offers `docker volume rm` for a volume labelled as another kind's or another group's
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `_group_volume_ensure()` reads the other kinds' labels (`_group_volume_other_kind()`, a repo volume's too) and offers `docker volume rm` only for a volume with no label at all; a labelled one gets `rvm_volume_ensure()`'s advice. `group.sh`'s `_vol_not_ours()` names another kind's label too, so `_foreign_say()` offers no `rm` for it. `tests/test-cache-volume.sh` (another group's label, and a temp, Android SDK, Ruby and repo volume's at the cache name), `tests/test-vartmp-volume.sh` and `tests/test-group-lifecycle.sh` (`rm` and a cache or Ruby label at the temp name); seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. It needs nested `REPO_VOLUME_PREFIX` values (REPO-11's shape); the launch is refused, so nothing is mounted, but the advice, followed, removes another prefix's live volume.
 - **Confidence:** CONFIRMED
 - **Location:** `sandbox-common.sh`: `_group_volume_ensure()`, `printf '       it is needed, clear the way with:\n         docker volume rm %s\n' "$_gve_vol" >&2`
@@ -145,7 +145,7 @@
 ## 3. Host lifecycle scripts (group.sh, project.sh, init)
 
 ### PRJ-30: `group.sh` takes another prefix's repo volume and `:rwcopy` working copy for Ruby volumes, and `gc` removes them
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). A volume carrying `ai-containers.repo` or `ai-containers.workcopy` is no Ruby volume: `group.sh`'s `_vol_group()` and `_vol_not_ours()` ask `_vol_kind_said()`, which names any other kind's label (temp, cache, Android SDK, Ruby, repo), and `sandbox-common.sh`'s `rvm_volume_ensure()` refuses it. `tests/test-group-lifecycle.sh` (`list`, `gc`, `gc --all`, `rm`) and `tests/test-rvm-volume.sh`; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. It needs a nested `REPO_VOLUME_PREFIX` of the form `<prefix>-rvm-<x>`, but what it removes can be a working copy holding unpushed commits, with no risk listing.
 - **Confidence:** CONFIRMED for `list` and `gc`; PLAUSIBLE (read) for `group.sh rm` and the launch.
 - **Location:** `group.sh`: `_vol_group()`, `[[ -n "$g" ]] || g="${2#"${repo_volume_prefix}"-rvm-}"`; `group.sh`: `_vol_not_ours()`; read only: `sandbox-common.sh`: `rvm_volume_ensure()`
@@ -156,10 +156,10 @@
 - **Suggested fix:** treat a volume carrying `ai-containers.repo` or `ai-containers.workcopy` as no Ruby volume in `_vol_group()`, `_vol_not_ours()` and `rvm_volume_ensure()`, as the temp, cache and Android SDK labels already are.
 
 ### PRJ-31: `group.sh gc` exits 0 when docker refuses to remove a volume
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `cmd_gc()` counts each volume docker would not remove, names it with the `docker ps -a --filter volume=` that shows what holds it, and exits 1. `tests/test-group-lifecycle.sh` checks the status; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
-- **Location:** `group.sh`: `cmd_gc()`, `|| printf 'WARNING: could not remove %s\n' "$v" >&2`
+- **Location:** `group.sh`: `cmd_gc()`, whose removal loop only warned when `docker volume rm` failed (the fix counts each and exits 1)
 - **Introduced:** before the window (`08ea7991`, Ruby volumes); the window copied it to the temp, cache and Android SDK volumes (`1b78ebd4`, `4d253caf`, `a9aaf4ad`).
 - **What happens:** `gc` looks for users with `docker ps` without `-a`, so a stopped container that references the volume is not seen; `docker volume rm` then fails, and `gc` prints `WARNING: could not remove <volume>`, with no reason and nothing to do, and exits 0. Its status is non-zero only when a volume's labels could not be read. The test `gc warns about a volume it could not remove` checks the message and not the status.
 - **Repro:** the test's fake `docker`; an orphaned Ruby volume of this home's with a `.rmfail` marker; `group.sh gc --yes` → the `WARNING:`, rc 0, the volume still there.
@@ -167,7 +167,7 @@
 - **Suggested fix:** count the failures, name each kept volume with `docker ps -a --filter volume=<volume>` as the way to see what holds it, and exit 1; check the status in the test.
 
 ### PRJ-32: `project.sh mv` carries a half-seeded working copy to its new name, and the next launch from the new place mounts it as seeded
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). The seeding record's helpers (`_seed_proc()`, `_seed_rec_state()`, and `seed_record_path()`, new) moved from `sandbox.sh` to `sandbox-common.sh`; `cmd_mv()` judges each copy it would carry as a launch does: one still being seeded refuses the move, and one whose seeding was cut short stays where it is, with why, so the next launch from the new place seeds a fresh one. `tests/test-project-mv.sh`, and `tests/test-project-tool.sh`, which reads a record computed in the test on its own, so a damaged helper is not its own oracle (the review of the fix); seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. LNCH-31's fix left incomplete.
 - **Confidence:** CONFIRMED for `mv`; the launch's half is read from `seed_workcopy_volume()`.
 - **Location:** `project.sh`: `cmd_mv()`, which reads nothing under `~/.ai-containers/.seeding/`; `sandbox.sh`: `seed_workcopy_volume()`
@@ -178,7 +178,7 @@
 - **Suggested fix:** in `cmd_mv()`, refuse, or drop and seed again, a working copy that has a seeding record whose launcher is gone (or carry the record to the new name); let `rm` and `gc` drop a stale record.
 
 ### PRJ-33: `project-init.sh` accepts `$HOME` as the project path and writes the engine into `~/.ai-containers`
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `init_dest_refused()` refuses, at the path prompt and before anything is written, a project whose `.ai-containers` is, holds or lies in `~/.ai-containers` or holds the engine, by physical paths, as `project.sh: _prj_guard()` does. `tests/test-project-init.sh` (`$HOME`, a directory inside `~/.ai-containers`, a HOME with no `~/.ai-containers` yet, a HOME inside the project's `.ai-containers`, and an engine that is the project's `.ai-containers`); seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `project-init.sh`: `dest="${project_path}/.ai-containers"`, with no guard; compare `project.sh`: `_prj_guard()`
@@ -189,7 +189,7 @@
 - **Suggested fix:** run the same check as `_prj_guard()` before the first write.
 
 ### PRJ-34: `project-init.sh` glues its registration onto a `projects.conf` whose last line has no newline
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). A newline is written first when `projects.conf` is not empty and does not end in one. `tests/test-project-init.sh`; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `project-init.sh`: `printf '%s\n' "$project_path" >> "$projects_conf"`
@@ -199,7 +199,7 @@
 - **Suggested fix:** add a newline first when the file is not empty and does not end in one, or register through `project.sh`'s helper.
 
 ### PRJ-35: the image-name check of #456 accepts the seed image's name, which the loader then ignores in `sandbox.env`
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). `valid_image_name()` refuses the seed image's repository (`ai-containers-seed`, or `REPO_SEED_IMAGE`'s, normalised as `_image_repo()` normalises it); `project-init.sh` does not source `sandbox-common.sh`, so `tests/test-project-init.sh` checks that the two agree on a set of names, with and without `REPO_SEED_IMAGE`; seen failing first. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `project-init.sh`: `valid_image_name()`; `sandbox-common.sh`: `env_value_portable()`
@@ -388,10 +388,10 @@
 - **Suggested fix:** say they persist in the group's cache volume and are shared by the group's projects, and link docs/security.md.
 
 ### DOC-21: AGENTS.md and docs/groups.md still count a group's Docker volumes as two or three; there can be four
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-15, Linux agent). AGENTS.md and `docs/groups.md` count the volumes as up to four everywhere: temp and cache always, Ruby with `ruby=`, the Android SDK with `android-sdk=ON`. Was: OPEN (filed 2026-12-15).
 - **Severity:** LOW. Found by the DOC and PRJ reviewers alike.
 - **Confidence:** CONFIRMED
-- **Location:** `AGENTS.md`: `removes the directory and both volumes together`; `docs/groups.md`: `Three things a group owns are **not** in this directory`; `docs/groups.md`: `# List groups (and their Ruby and temp volumes)`; `docs/groups.md`: `which removes all three together`; `docs/groups.md`: `# Remove a group: its directory, its Ruby volume and its temp volume (irreversible)`
+- **Location:** AGENTS.md, Host directory mounts: its `group.sh rm` sentence said it removes the directory and both volumes; `docs/groups.md`: the paragraph that counted three things a group owns outside its directory, the two command comments that named the Ruby and temp volumes, and the sentence that said `group.sh` removes all three (the fix rewrote each)
 - **Introduced:** `2e42fb6f` (the cache volume) and `a9aaf4ad` (the Android SDK volume), each of which changed other lines of these pages.
 - **What happens:** `group.sh` handles four kinds (`group.sh`: `for k in ruby temp cache android; do`), and AGENTS.md's Commands section says "up to four Docker volumes"; its Host directory mounts section, and docs/groups.md in several places (the paragraph that lists four after saying three, the `cp -a` note that names only an empty `/var/tmp` and Ruby home), still say two or three. A user deciding whether a bare `rm -rf` of a group is safe is told it orphans the Ruby and temp volumes, not the cache volume (Playwright's browsers, the qmd index) or the Android SDK volume.
 - **Suggested fix:** one count everywhere: temp and cache always, Ruby with `ruby=`, the Android SDK with `android-sdk=ON`; or "its volumes".

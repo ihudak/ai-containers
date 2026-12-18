@@ -7977,28 +7977,7 @@ _git_walk_keys() {
 # (_seed_wc_drop) removes a volume this launch's copy did not finish. A record
 # is never in the volume itself: the agent could remove it there, and the next
 # launch would copy over its work.
-_seed_dir="${ai_containers_root}/.seeding"
 _seed_wc_vol="" _seed_wc_name="" _seed_wc_rec="" _seed_wc_pid=""
-# _seed_proc <pid>: "<pid> <start time>" of a running process, or nothing; the
-# start time tells a launcher still running from another process given its pid.
-# On Linux from /proc (its 22nd field; a minimal image has no ps), elsewhere
-# (macOS) from ps, in UTC and the C locale, its words joined by _ (review of the
-# LNCH-31 fix: a time zone or locale of another shell gave another string).
-_seed_proc() {
-  local t
-  local -a _sp_w=()
-  if [[ -r "/proc/$1/stat" ]]; then
-    t="$(head -c 4096 "/proc/$1/stat" 2>/dev/null)" || return 0
-    read -r -a _sp_w <<< "${t##*) }"
-    [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
-    return 0
-  fi
-  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || return 0
-  read -r -a _sp_w <<< "$t"
-  (( ${#_sp_w[@]} )) || return 0
-  t="${_sp_w[*]}"; printf '%s %s' "$1" "${t// /_}"
-  return 0
-}
 # _seed_vol_state <volume>: 0 when it exists, 1 when docker says there is no
 # such volume, 2 when docker could not say: one it could not find for another
 # reason (a busy daemon) is never taken for one that is not there.
@@ -8008,23 +7987,10 @@ _seed_vol_state() {
   [[ "${out,,}" == *"no such volume"* ]] && return 1
   return 2
 }
-# _seed_rec_state <record>: 0 when there is none (or it vanished as it was read:
-# that seeding finished), 1 when its launcher runs, 2 when its launcher is gone.
-# A record is linked into place whole, so one that holds nothing is no launch's.
-_seed_rec_held=""
-_seed_rec_state() {
-  _seed_rec_held=""
-  [[ -e "$1" || -L "$1" ]] || return 0
-  _seed_rec_held="$(head -c 200 "$1" 2>/dev/null | head -n 1)" || _seed_rec_held=""
-  [[ -e "$1" || -L "$1" ]] || return 0
-  if [[ -n "$_seed_rec_held" && "$(_seed_proc "${_seed_rec_held%% *}")" == "$_seed_rec_held" ]]; then return 1; fi
-  return 2
-}
 seed_workcopy_volume() {
   local base_vol="$1" wc_vol="$2" repo_name="${3:-}" launch="${4:-}" owner
-  local daemon dir rec me tmp vst=0 rst=0 crc=0
-  daemon="$(docker info --format '{{.ID}}' 2>/dev/null | tr -cd 'A-Za-z0-9_.:-')" || daemon=""
-  dir="$_seed_dir/${daemon:-unknown}"; rec="$dir/$wc_vol"
+  local dir rec me tmp vst=0 rst=0 crc=0
+  rec="$(seed_record_path "$wc_vol")"; dir="${rec%/*}"
   # The volume first, then the record: a seeding that began after the look at
   # the volume has its record by now, and is seen (review of the LNCH-31 fix).
   _seed_vol_state "$wc_vol" || vst=$?
@@ -9961,10 +9927,16 @@ run_container() {
   # `docker exec` session included, starts unable to gain privileges through a
   # setuid-root or file-capability binary. The entrypoint gives the agent shell
   # the same flag itself (RT-10); an exec session is outside that tree (RT-11).
-  local _run_rc=0
+  # ai-containers.owner, this HOME's id, as the volumes a launch makes carry it:
+  # group.sh rm, on a daemon several homes share, tells another home's container
+  # from this one's by it (the review of feature-gaps review GAP-35).
+  local _run_rc=0 _run_own
+  local -a _run_ownlab=()
+  if _run_own="$(ai_containers_owner_id 2>/dev/null)"; then _run_ownlab=(--label "ai-containers.owner=$_run_own"); fi
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
+    ${_run_ownlab[@]+"${_run_ownlab[@]}"} \
     ${capabilities[@]+"${capabilities[@]}"} \
     --security-opt=no-new-privileges \
     ${selinux_opt:+"$selinux_opt"} \

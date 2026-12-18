@@ -143,12 +143,45 @@ emit_env_list() {
 # valid_image_name NAME: docker accepts NAME as an image, and it is a local name,
 # the only kind the launcher takes from sandbox.env (env_value_portable
 # IMAGE_NAME): lowercase letters and digits, joined by ., _, __ or dashes, with
-# an optional :tag — no registry host, no namespace.
+# an optional :tag — no registry host, no namespace — and not the seed image
+# (ai-containers-seed, or REPO_SEED_IMAGE's), which that loader refuses: the
+# wizard wrote it, and every load then ignored it with a WARNING (bugs review
+# PRJ-35; tests/test-project-init.sh checks the two agree).
 valid_image_name() {
-  local name="$1" tag=""
+  local name="$1" tag="" seed="${REPO_SEED_IMAGE:-ai-containers-seed}"
   [[ "$name" == *:* ]] && { tag="${name##*:}"; name="${name%:*}"; }
+  seed="${seed,,}"; seed="${seed%%@*}"
+  if [[ "${seed##*/}" == *:* ]]; then seed="${seed%:*}"; fi
+  seed="${seed#docker.io/}"; seed="${seed#index.docker.io/}"; seed="${seed#library/}"
+  [[ "$name" != ai-containers-seed && "$name" != "$seed" ]] || return 1
   (( ${#name} <= 255 )) && [[ "$name" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]] \
     && { [[ -z "$tag" && "$1" != *: ]] || [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; }
+}
+
+# init_dest_refused <project path>: says why, and succeeds, when the project's
+# .ai-containers is, holds or lies in ~/.ai-containers (every group, the
+# project-id key and the registries live there) or holds this engine, as
+# project.sh: `_prj_guard()` refuses them for rm and mv. $HOME as the project
+# path wrote the engine and the env files into the groups root, where group.sh
+# listed the fragment directories as groups (bugs review PRJ-33). Physical paths,
+# so a link or another spelling of either counts.
+init_dest_refused() {
+  local dot_p acr_p eng_p
+  dot_p="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 1
+  dot_p="${dot_p%/}/.ai-containers"
+  if [[ -d "$HOME/.ai-containers" ]]; then acr_p="$(cd -P -- "$HOME/.ai-containers" && pwd -P)"
+  else acr_p="$(cd -P -- "$HOME" 2>/dev/null && pwd -P)"; acr_p="${acr_p%/}/.ai-containers"; fi
+  eng_p="$(cd -P -- "$script_dir" && pwd -P)"
+  if [[ "$dot_p" == "$acr_p" || "$dot_p" == "$acr_p"/* || "$acr_p" == "$dot_p"/* ]]; then
+    printf '  ERROR: %s/.ai-containers is, holds or lies in %s/.ai-containers, where every group,\n' "${1%/}" "$HOME" >&2
+    printf '  the project-id key and the registries live; give the project'"'"'s own directory.\n' >&2
+    return 0
+  fi
+  if [[ "$eng_p" == "$dot_p" || "$eng_p" == "$dot_p"/* ]]; then
+    printf '  ERROR: %s/.ai-containers holds this engine (%s); give the project'"'"'s own directory.\n' "${1%/}" "$script_dir" >&2
+    return 0
+  fi
+  return 1
 }
 
 # default_image_name PROJECT: <project>-ai-container, in the form docker takes:
@@ -307,6 +340,7 @@ while true; do
   fi
   expanded_path="$(expand_path "$project_path_input")"
   if project_path="$(cd "$expanded_path" 2>/dev/null && pwd)"; then
+    init_dest_refused "$project_path" && continue
     break
   fi
   printf '  ERROR: path does not exist: %s\n' "$expanded_path" >&2
@@ -741,6 +775,9 @@ fi
 if grep -qxF "$project_path" "$projects_conf" 2>/dev/null; then
   printf '  %s already registered in projects.conf.\n' "$project_path"
 else
+  # A file saved by hand with no final newline had this path glued onto its last
+  # line, and both projects stopped being registered (bugs review PRJ-34).
+  if [[ -s "$projects_conf" && -n "$(tail -c 1 "$projects_conf")" ]]; then printf '\n' >> "$projects_conf"; fi
   printf '%s\n' "$project_path" >> "$projects_conf"
   printf '  Registered %s in projects.conf.\n' "$project_path"
 fi

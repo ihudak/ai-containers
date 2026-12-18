@@ -505,4 +505,72 @@ printf '%s\n\n\n\n\n\n\n\n\n\n' "$P24" \
   && pass "PRJ-24: a sandbox.local.env that appears during an init does not end it half done" \
   || fail "PRJ-24: a sandbox.local.env that appears during an init (rc=$rc, raced=$([[ -e "$TMP/race24.done" ]] && echo yes || echo no)): $(tail -4 "$TMP/race24.out" | tr '\n' ' ')"
 
+# PRJ-33: $HOME as the project path made its .ai-containers the groups root, and
+# init wrote the engine, the env files and the fragment directories into it,
+# where group.sh listed them as groups. Refused, as project.sh rm and mv refuse
+# it, before anything is written; so is a path inside ~/.ai-containers.
+mkdir -p "$HOME/.ai-containers/default"
+for p33 in "$HOME" "$HOME/.ai-containers/default"; do
+  out33="$(printf '%s\n\n\n\n\n\n\n\n\n\n' "$p33" | bash "$SCRIPTS/project-init.sh" 2>&1)"; rc33=$?
+  [[ "$rc33" -ne 0 && "$out33" == *"lies in $HOME/.ai-containers"* \
+     && ! -e "$HOME/.ai-containers/sandbox.sh" && ! -e "$HOME/.ai-containers/default/.ai-containers" ]] \
+    && pass "PRJ-33: init refuses $p33, whose setup would be, hold or lie in ~/.ai-containers, before writing" \
+    || fail "PRJ-33: init of $p33 (rc=$rc33; $(printf '%s' "$out33" | grep -E 'ERROR|Registered' | head -2 | tr '\n' ' '))"
+done
+
+# … and the other shapes of it (the review of the fix): a HOME with no
+# ~/.ai-containers yet, a HOME inside the project's .ai-containers, and an
+# engine that is itself the project's .ai-containers.
+H33="$TMP/h33"; mkdir -p "$H33"
+out33="$(printf '%s\n\n\n\n\n\n\n\n\n\n' "$H33" | HOME="$H33" bash "$SCRIPTS/project-init.sh" 2>&1)"; rc33=$?
+[[ "$rc33" -ne 0 && "$out33" == *"lies in $H33/.ai-containers"* && ! -e "$H33/.ai-containers/sandbox.sh" ]] \
+  && pass "PRJ-33: … a HOME with no ~/.ai-containers yet" \
+  || fail "PRJ-33: a HOME with no ~/.ai-containers (rc=$rc33; $(printf '%s' "$out33" | grep -E 'ERROR|Registered' | head -2 | tr '\n' ' '))"
+P33="$TMP/p33"; mkdir -p "$P33/.ai-containers/home"
+out33="$(printf '%s\n\n\n\n\n\n\n\n\n\n' "$P33" | HOME="$P33/.ai-containers/home" bash "$SCRIPTS/project-init.sh" 2>&1)"; rc33=$?
+[[ "$rc33" -ne 0 && "$out33" == *"is, holds or lies in"* && ! -e "$P33/.ai-containers/sandbox.sh" ]] \
+  && pass "PRJ-33: … a HOME inside the project's .ai-containers" \
+  || fail "PRJ-33: a HOME inside the project's .ai-containers (rc=$rc33; $(printf '%s' "$out33" | grep -E 'ERROR|Registered' | head -2 | tr '\n' ' '))"
+E33n="$TMP/e33n"; mkdir -p "$E33n/.ai-containers"; cp -a "$SCRIPTS" "$E33n/.ai-containers/engine"
+out33="$(printf '%s\n\n\n\n\n\n\n\n\n\n' "$E33n" | bash "$E33n/.ai-containers/engine/project-init.sh" 2>&1)"; rc33=$?
+[[ "$rc33" -ne 0 && "$out33" == *"holds this engine"* && ! -e "$E33n/.ai-containers/runme.sh" ]] \
+  && pass "PRJ-33: … an engine inside the project's .ai-containers" \
+  || fail "PRJ-33: an engine inside the project's .ai-containers (rc=$rc33; $(printf '%s' "$out33" | grep -E 'ERROR|Registered' | head -2 | tr '\n' ' '))"
+E33="$TMP/e33"; mkdir -p "$E33"; cp -a "$SCRIPTS" "$E33/.ai-containers"
+out33="$(printf '%s\n\n\n\n\n\n\n\n\n\n' "$E33" | bash "$E33/.ai-containers/project-init.sh" 2>&1)"; rc33=$?
+[[ "$rc33" -ne 0 && "$out33" == *"holds this engine"* && ! -e "$E33/.ai-containers/runme.sh" ]] \
+  && pass "PRJ-33: … an engine that is the project's own .ai-containers" \
+  || fail "PRJ-33: the engine as the project's .ai-containers (rc=$rc33; $(printf '%s' "$out33" | grep -E 'ERROR|Registered' | head -2 | tr '\n' ' '))"
+
+# PRJ-34: a projects.conf saved without a final newline had the new project's
+# path glued onto its last line, and both stopped being registered.
+P34="$TMP/proj34"; mkdir -p "$P34"; git -C "$P34" init -q 2>/dev/null
+cp "$SCRIPTS/projects.conf" "$TMP/projects.conf.34" 2>/dev/null || : > "$TMP/projects.conf.34"
+printf '%s' "$TMP/old34" > "$SCRIPTS/projects.conf"
+printf '%s\n\n\n\n\n\n\n\n\n\n' "$P34" | bash "$SCRIPTS/project-init.sh" >/dev/null 2>&1; rc34=$?
+# As init registers it: the path cd reaches, which drops a /./ in TMPDIR.
+[[ "$rc34" -eq 0 && "$(cat "$SCRIPTS/projects.conf")" == "$TMP/old34"$'\n'"$(cd "$P34" && pwd)" ]] \
+  && pass "PRJ-34: init registers on a line of its own after a last line with no newline" \
+  || fail "PRJ-34: projects.conf after init (rc=$rc34): $(cat -A "$SCRIPTS/projects.conf" | tr '\n' '|')"
+cp "$TMP/projects.conf.34" "$SCRIPTS/projects.conf"
+
+# PRJ-35: the wizard took the seed image's name, which every load of sandbox.env
+# then ignored with a WARNING, leaving the project on the default image. It
+# takes exactly the names env_value_portable IMAGE_NAME takes.
+v35="$(bash -c 'source "$1/project-init.sh" >/dev/null 2>&1
+  for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2; do
+    if valid_image_name "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
+  done' _ "$SCRIPTS" < /dev/null)"
+c35="$(REPO_SEED_IMAGE=myseed bash -c 'source "$1/sandbox-common.sh" >/dev/null 2>&1
+  for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2; do
+    if env_value_portable IMAGE_NAME "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
+  done' _ "$SCRIPTS" < /dev/null)"
+v35b="$(REPO_SEED_IMAGE=myseed bash -c 'source "$1/project-init.sh" >/dev/null 2>&1
+  for n in ai-containers-seed ai-containers-seed:latest myseed myseed:1 proj-ai-container app:2; do
+    if valid_image_name "$n"; then printf "%s=y " "$n"; else printf "%s=n " "$n"; fi
+  done' _ "$SCRIPTS" < /dev/null)"
+[[ "$v35" == *"ai-containers-seed=n ai-containers-seed:latest=n "* && "$v35" == *"proj-ai-container=y app:2=y "* && "$v35b" == "$c35" ]] \
+  && pass "PRJ-35: the wizard refuses the seed image's name, as the loader does (with REPO_SEED_IMAGE too)" \
+  || fail "PRJ-35: valid_image_name and env_value_portable disagree (wizard: $v35; wizard, REPO_SEED_IMAGE=myseed: $v35b; loader: $c35)"
+
 [[ "$fails" -eq 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }
