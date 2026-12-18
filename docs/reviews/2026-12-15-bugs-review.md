@@ -13,7 +13,7 @@
 
 ## Summary
 
-31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. GIT-113, found while fixing GIT-111, is in section 9, with GIT-114 and GIT-115 (LOW, OPEN), found by the second re-review of GIT-110's fix, and TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. GIT-113, found while fixing GIT-111, is in section 9, with GIT-114 and GIT-115 (LOW, OPEN), found by the second re-review of GIT-110's fix, TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17, and BLD-14 (LOW), found while fixing LNCH-37. Twenty of them were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
 
 ### HIGH — fix first
 
@@ -110,7 +110,7 @@
 ## 2. Host-side launcher: mounts, group volumes and messages
 
 ### LNCH-37: values from a committed `sandbox.env` reach the host terminal with their escape sequences
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). `CONTAINER_NAME`, `SELINUX_LABEL`, the three `CONTAINER_MEMORY` values and the group name are rendered for the terminal (`_term()`, `_ac_term()`). `tests/test-container-name.sh` launches once per portable key, read from `env_key_portable()`, with ESC and BEL in its value, and no byte of either may reach stderr; it named exactly these six before the fix. `CONTAINER_NAME` is not checked against docker's name pattern: docker refuses such a name before anything runs, so the print was the only harm. The review of the fix found more: `SANDBOX_GIT_MAX` and `SANDBOX_LAUNCHER_MAX` were printed by `%q`, which passes a bidi override in a UTF-8 locale (now `_q()`), and `IMAGE_NAME` raw in `seed_workcopy_volume()` and `extract-discovery.sh` (now rendered); and since no list of prints stays whole, `load_env_defaults()` now refuses a `sandbox.env` value holding a control or bidi character by its key, before anything prints it (`tests/test-sandbox-env.sh`). The sweep's value carries U+202E too.
 - **Severity:** LOW. The launcher's twin of PRJ-15.
 - **Confidence:** CONFIRMED for `CONTAINER_NAME` and `SELINUX_LABEL`; PLAUSIBLE (read) for the `CONTAINER_MEMORY` warnings and the group-name error.
 - **Location:** `sandbox.sh`: `printf 'Container name: %s\n' "$container_name" >&2`; `sandbox-common.sh`: `printf 'ERROR: SELINUX_LABEL=%s — expected auto, disable or keep.\n' "$SELINUX_LABEL" >&2`; read only: `sandbox.sh`: `WARNING: CONTAINER_MEMORY="%s" is not a recognised memory value; skipping memory validation.` and `sandbox-common.sh`: `Invalid AI_CONTAINER_GROUP='$name'`
@@ -121,7 +121,7 @@
 - **Suggested fix:** print these through `_term()` or `_ac_term()`; and check `CONTAINER_NAME` against docker's name pattern in `env_value_portable()`.
 
 ### LNCH-38: the `rm -rf` printed for the group's old `.cache` (and for an old `~/.rvm`) is not quoted for the shell
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). Both are quoted by `_ac_q()` in `sandbox-common.sh`, which runs `printf %q` in the C locale, which writes every control and non-ASCII byte as `$'\NNN'` (bash 5.1 to 5.3, measured), so the line pastes as one operand. Tests: `tests/test-cache-volume.sh` (a HOME with a space) and `tests/test-rvm-volume.sh` (a group root with a space) read the printed line back as words.
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `sandbox-common.sh`: `printf 'engine still use it. Once none does, remove it:\n  rm -rf %s\n' "$(_ac_term "$old")" >&2`; `sandbox-common.sh`: `printf 'Migrated. The old directory is now unused; remove it when satisfied:\n  rm -rf %s\n' "$legacy" >&2`
@@ -323,7 +323,7 @@
 - **Suggested fix:** add `--connect-timeout 10` and a `--speed-limit`/`--speed-time` pair (or a `--retry-max-time`); `tests/test-android-sdk-reconcile.sh` pins the flags and changes with the fix. Bound the unbounded downloads of the other reconciles named above the same way.
 
 ### BLD-13: the Android SDK's architecture check asks the launching shell's `uname -m`, not the docker daemon the image runs on
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). `android_sdk_arch()` asks the daemon (`docker version --format '{{.Server.Arch}}'`), and the shell's `uname -m` only where docker gives no architecture name; `AI_CONTAINERS_ARCH` stays the seam. `host_supports_android_sdk()` keeps what it judged in `ANDROID_SDK_ARCH`, which both warnings name. `tests/test-android-sdk.sh`: a daemon saying arm64 under a shell saying x86_64 warns at build and launch, and the reverse is quiet.
 - **Severity:** LOW
 - **Confidence:** CONFIRMED that only the shell is asked; the triggers below are reasoned, not run.
 - **Location:** `sandbox-common.sh`: `host_supports_android_sdk()`, `case "${AI_CONTAINERS_ARCH:-$(uname -m)}" in`; `build.sh`: `warn_android_sdk_arch()`
@@ -379,7 +379,7 @@
 - **Suggested fix:** "`./project-init.sh [path] [name]` — the arguments prefill the first two prompts", in both files.
 
 ### DOC-20: docs/components/README.md says corepack's downloads in `~/.cache` are lost at exit; they persist in the group's cache volume
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). docs/components/README.md says the shims are lost at exit and the package managers persist in the group's cache volume, shared by the group's projects, linking docs/security.md.
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `docs/components/README.md`: `live in the container layer and are gone when it exits`
@@ -406,7 +406,7 @@
 - **Suggested fix:** rewrite the paragraph to match AGENTS.md, and the header to name `ai-containers-seed` (or `REPO_SEED_IMAGE`).
 
 ### DOC-23: four smaller statements no longer match the code
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). All four corrected: `make` stays in every image; the proxy-domains row says one file per component, as the domains row does, so it names no subset to go stale; the workflows run on pushes to `main` and on PRs; AGENTS.md lists `cache_volume_copy_old()` among the SELinux callers.
 - **Severity:** LOW. Noted by the DOC reviewer, left unfiled; confirmed and filed by the coordinator.
 - **Confidence:** CONFIRMED
 - **Location:** `docs/troubleshooting.md`: `are removed after the image build to reduce image size`; `docs/security.md`: `Wildcard patterns used by the self-healing daemon`; `docs/contributing.md`: `every push and PR`; `AGENTS.md`: `The callers are`
@@ -431,7 +431,7 @@
 - **Suggested fix:** as done.
 
 ### GIT-114: a pointer's way through a link behind a directory the walk cannot search is taken for a plain directory
-- **Status:** OPEN (filed 2026-12-15, by the second re-review of GIT-110's fix; for batch 5, the launcher)
+- **Status:** FIXED (2026-12-18, Linux agent). The user's choice: refuse. `_path_walk()` ends a walk `?` at a directory it cannot search, where `-L` is false for every name; `_walk_perproc()` takes it for a step not judged, unless it is another user's the agent cannot reach (`_agent_reaches()`), and keeps it in `_wpp_dir`; a `.git` file's `gitdir:`, a linked worktree's `gitdir`, a `commondir` or a `core.worktree` through it refuses the launch (`_rd_fail` `blocked`), naming the directory and the `chmod` that restores it and saying to launch again before running git there, never to remove the pointer. A checkout only an index records is still bound read-only whole (GIT-60). G346 to G349 (red before); G153, G249, G290, G292 and G295 now expect the refusal.
 - **Severity:** LOW
 - **Confidence:** PLAUSIBLE (read)
 - **Location:** `sandbox.sh`: `_path_walk()`, whose `[[ -L "$cur/$c" ]]` is false for a name in a directory it cannot search
@@ -441,7 +441,7 @@
 - **Suggested fix:** end the walk `?` at a name whose directory cannot be searched, and let `_gdi_blocked()`'s refusal or binding say why.
 
 ### GIT-115: a second procfs, mounted elsewhere than /proc, is not seen as per-process
-- **Status:** OPEN (filed 2026-12-15, by the second re-review of GIT-110's fix; for batch 5, the launcher)
+- **Status:** FIXED (2026-12-18, Linux agent). `_win_mounts()` keeps the mount points of every procfs but one at `/` (`_wm_proc`), read from `/proc/self/mountinfo` by `launcher_ro_overlay` before any walk, and `_walk_perproc_step()` matches them as it matches `/proc`. G345 tests it at function level on a given mountinfo (red before).
 - **Severity:** LOW
 - **Confidence:** PLAUSIBLE (read)
 - **Location:** `sandbox.sh`: `_walk_perproc_step()`, which matches `/proc` and `/dev/fd` by path
@@ -461,7 +461,16 @@
 - **Expected:** a test's fake hands the real work on to something that cannot hand it back.
 - **Fix:** each fake calls `rm` with `PATH` set to the capture script's own, less the fake's directory. The stand-in is still what runs, and it finds no fake to go back to.
 
-Looked into and not filed: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
+### BLD-14: `build.sh` prints `sandbox.conf` values with their escape sequences
+- **Status:** FIXED (2026-12-17, Linux agent). `check_config`, which `build.sh` and `sandbox.sh` both run first, refuses a value holding a C0 control, DEL, a C1 control as UTF-8 encodes it, or a bidi override or isolate, naming the key and never the value (`_ac_plain()`, which tests what `_ac_term()` would change without a fork: check_config reads every key, BLD-8). `tests/test-validate-config.sh`: six such values refused, and other non-ASCII text and a lone 0x9B byte not called a control.
+- **Severity:** LOW. The build's twin of LNCH-37, found while fixing it (batch 5).
+- **Confidence:** CONFIRMED
+- **Location:** `build.sh`: `validate_config()`, whose errors print the value they refuse (`printf 'ERROR: angular-cli only supports a single version (got: "%s").\n' "$angular_val" >&2` and about thirty more)
+- **Introduced:** before the window.
+- **What happens:** `sandbox.conf` is committed, so whoever can commit to the project chooses its values. With `angular-cli=1,2<ESC>[31mRED`, `./build.sh` prints the ESC to the terminal in its refusal; `postgres=1<ESC>]0;PW<BEL>7` sets the terminal's title.
+- **Expected:** a value read from a committed file reaches the terminal rendered, or not at all.
+
+Looked into and not filed: `android_sdk_arch()` (BLD-13's fix) asks the daemon with `docker version`, so under 8 mutants of `sandbox-common.sh` a test of its oracle reached a `docker version` behind a tripwire (2026-12-17); run as they are, the tests that name the Android SDK reach none (measured). It is a read-only query, as `docker context inspect` is for TST-72. Also: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
 
 ## 10. What each reviewer covered
 

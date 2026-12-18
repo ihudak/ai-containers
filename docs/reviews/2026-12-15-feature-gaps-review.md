@@ -33,7 +33,7 @@
 ## 2. Host-side launcher: mounts and group volumes
 
 ### GAP-34: nothing tests that the cache copy's `docker run` passes the SELinux option
-- Status: OPEN (filed 2026-12-15)
+- Status: DONE (2026-12-17, Linux agent). `tests/test-selinux-label.sh` launches with an old `.cache` and no cache volume, and asserts label=disable on the copy's run on an SELinux daemon and none on an AppArmor one; with the option taken out of `cache_volume_copy_old()` the first fails.
 - **Area:** tests / launcher (`sandbox-common.sh`: `cache_volume_copy_old()`)
 - **Source:** AGENTS.md, "SELinux daemons": "A new `docker run` with a host bind mount must pass the option too". `cache_volume_copy_old()` (`2e42fb6f`) is such a run; AGENTS.md's list of callers leaves it out (DOC-23).
 - **Current state:** with `${selinux_opt:+"$selinux_opt"}` removed from that `docker run`, `tests/test-cache-volume.sh` and `tests/test-selinux-label.sh` both stay green (rc 0, no `FAIL:`; re-run by the coordinator). Case 530 runs on CI's Ubuntu, which has no SELinux, so it cannot see the loss either. On openSUSE or Fedora the copy would then fail with "Permission denied", and the group's cache would start empty, with a `WARNING:`.

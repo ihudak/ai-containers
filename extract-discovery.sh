@@ -243,10 +243,10 @@ command -v docker >/dev/null 2>&1 || die "docker not found on PATH."
 
 image="${IMAGE_NAME:-ai-sandbox}"
 docker image inspect "$image" >/dev/null 2>&1 \
-  || die "image not found locally: $image
+  || die "image not found locally: $(_ac_term "$image")
        Build it with ./build.sh, or set IMAGE_NAME to the image you ran."
 
-printf 'image:   %s\n' "$image"
+printf 'image:   %s\n' "$(_ac_term "$image")"
 printf 'capture: %s\n\n' "$capture_dir"
 
 # The capture directory is mounted AT the in-container capture path, rather than

@@ -81,5 +81,24 @@ n="$(CONTAINER_NAME=pinned-one name_for myproj)"
 [[ "$n" == "pinned-one" ]] && pass "CONTAINER_NAME overrides the default" \
   || fail "CONTAINER_NAME overrides the default, got '$n'"
 
+# LNCH-37: whoever commits sandbox.env chooses every portable key's value, and the
+# launch printed some as they are: CONTAINER_NAME's "Container name:", the
+# SELINUX_LABEL and CONTAINER_MEMORY warnings, the group-name error. One launch
+# per portable key (read from env_key_portable(), so a new key is covered), its
+# value holding ESC, BEL and a bidi override (U+202E, which %q passes in a UTF-8
+# locale), set inline, which takes the same paths as the file: none may reach stderr.
+keys37="$(awk '/^env_key_portable\(\) \{/ {f = 1; next} f && /return 0 ;;/ {sub(/\).*/, ""); print; exit} f' "$ENGINE/sandbox-common.sh" \
+  | tr -d ' \\\n' | sed 's/^case"\$1"in//' | tr '|' '\n')"
+esc37=$'x\e]0;PWNED\a\e[2K\xe2\x80\xaey'; launch37="$TMP/p/esc/.ai-containers"; mkdir -p "$launch37"; n37=0; bad37=""
+while IFS= read -r k; do
+  [[ "$k" =~ ^[A-Z_][A-Z0-9_]*$ && "$k" != SANDBOX_WORKDIR ]] || continue
+  n37=$((n37 + 1))
+  ( cd "$launch37" && env "$k=$esc37" bash "$ENGINE/sandbox.sh" restricted "$TMP/app" ) >/dev/null 2>"$TMP/err37" </dev/null
+  LC_ALL=C grep -q $'[\x1b\x07]\|\xe2\x80\xae' "$TMP/err37" && bad37+=" $k"
+done <<<"$keys37"
+[[ "$n37" -ge 20 && -z "$bad37" ]] \
+  && pass "LNCH-37 no portable key's value reaches the terminal raw ($n37 keys)" \
+  || fail "LNCH-37 portable keys whose value reached stderr with ESC or BEL ($n37 keys):$bad37"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

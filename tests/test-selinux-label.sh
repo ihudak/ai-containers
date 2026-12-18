@@ -244,5 +244,32 @@ else
   fail "the rvm migration keeps its label on an AppArmor daemon (argv: ${RUNS:-none})"
 fi
 
+# ── 5. The cache copy ──────────────────────────────────────────────────────────
+# The launch that makes a group's cache volume fills it from the host folder the
+# bind was (sandbox-common.sh: cache_volume_copy_old()), a docker run with that
+# folder bound: without the option an SELinux daemon refuses the read, and the
+# cache starts empty (feature-gaps review GAP-34).
+copy_run() {  # $1=daemon → RUNS (the copy's argv line)
+  local g="$HOME/.ai-containers/default"
+  find "$FAKE_VARTMP_DIR" -maxdepth 1 -name 'ai-containers-cache-*' -exec rm -rf {} + 2>/dev/null
+  mkdir -p "$g/.cache/qmd"; printf i > "$g/.cache/qmd/index"
+  : > "$FAKE_RUN_LOG"
+  ( cd "$TMP/launch" && SELINUX_LABEL=auto FAKE_SECURITY_OPTIONS="$1" \
+      bash "$ENGINE_DIR/sandbox.sh" restricted "$TMP/app" ) >/dev/null 2>"$TMP/err" </dev/null
+  RUNS="$(grep -F '/.cache:/src:ro' "$FAKE_RUN_LOG")"
+}
+copy_run "$SELINUX_DAEMON"
+if [[ -n "$RUNS" ]] && has_label_disable "$RUNS"; then
+  pass "GAP-34 the cache copy binds the old .cache with label=disable on an SELinux daemon"
+else
+  fail "GAP-34 the cache copy on an SELinux daemon (argv: ${RUNS:-none}; err: $(tail -3 "$TMP/err" | tr '\n' ' '))"
+fi
+copy_run "$APPARMOR_DAEMON"
+if [[ -n "$RUNS" && "$RUNS" != *label=disable* ]]; then
+  pass "GAP-34 the cache copy keeps its label on an AppArmor daemon"
+else
+  fail "GAP-34 the cache copy on an AppArmor daemon (argv: ${RUNS:-none})"
+fi
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

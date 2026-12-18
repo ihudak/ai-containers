@@ -26,7 +26,7 @@ Three `*.d/` directories hold the source-of-truth fragment files. `build.sh` ass
 | Directory | Controls | Always included | Per-component |
 |-----------|----------|-----------------|---------------|
 | `allowlist-domains.d/` | Concrete FQDNs resolved to IPs at startup and every 60 s; an address stays allowed for an hour after the refresh's lookup last returned it | `base.txt`, `custom.txt` | one file per component |
-| `allowlist-proxy-domains.d/` | Wildcard patterns used by the self-healing daemon (e.g. `*.githubcopilot.com`) | `custom.txt` | `github-copilot.txt`, `kiro.txt`, `claude-code.txt`, `codex.txt`, `gemini.txt`, `dynatrace.txt` |
+| `allowlist-proxy-domains.d/` | Wildcard patterns used by the self-healing daemon (e.g. `*.githubcopilot.com`) | `custom.txt` | one file per component that needs one |
 | `allowlist-cidrs.d/` | Literal IP addresses and CIDR ranges added directly to ipset | `base.txt`, `custom.txt` | `github-copilot.txt` |
 
 **Where to put your additions:**

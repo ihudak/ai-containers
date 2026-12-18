@@ -242,15 +242,15 @@ validate_memory_limits() {
 
   local lim_b res_b swap_b
   if ! lim_b="$(mem_to_bytes "$mem_limit")"; then
-    printf 'WARNING: CONTAINER_MEMORY="%s" is not a recognised memory value; skipping memory validation.\n' "$mem_limit" >&2
+    printf 'WARNING: CONTAINER_MEMORY="%s" is not a recognised memory value; skipping memory validation.\n' "$(_term "$mem_limit")" >&2
     return
   fi
   if ! res_b="$(mem_to_bytes "$mem_reservation")"; then
-    printf 'WARNING: CONTAINER_MEMORY_RESERVATION="%s" is not a recognised memory value; skipping memory validation.\n' "$mem_reservation" >&2
+    printf 'WARNING: CONTAINER_MEMORY_RESERVATION="%s" is not a recognised memory value; skipping memory validation.\n' "$(_term "$mem_reservation")" >&2
     return
   fi
   if ! swap_b="$(mem_to_bytes "$mem_swap")"; then
-    printf 'WARNING: CONTAINER_MEMORY_SWAP="%s" is not a recognised memory value; skipping memory validation.\n' "$mem_swap" >&2
+    printf 'WARNING: CONTAINER_MEMORY_SWAP="%s" is not a recognised memory value; skipping memory validation.\n' "$(_term "$mem_swap")" >&2
     return
   fi
 
@@ -388,7 +388,7 @@ _group_scratch_mount() {
 launcher_ro_overlay() {
   # shellcheck disable=SC2178  # nameref: shellcheck does not model `local -n`
   local -n _ro=$1 _vrfy=$2
-  _rd_prep; _git_usable || true
+  _rd_prep; _git_usable || true; _win_mounts
   local reached="$3" self src rest dst opts l at pin path part r skip i k depth max=0 d p pp kind ok mf mv
   local _br_src _br_dst _br_opts
   local x f e q w c inner how fin
@@ -732,7 +732,7 @@ launcher_ro_overlay() {
   # the agent could have planted them (tests/test-launcher-dir-ro.sh T46).
   lmax="${SANDBOX_LAUNCHER_MAX:-50}"
   if [[ ! "$lmax" =~ ^[1-9][0-9]{0,5}$ ]]; then
-    printf 'ERROR: SANDBOX_LAUNCHER_MAX must be a whole number from 1 to 999999 (got %q).\n' "$lmax" >&2
+    printf 'ERROR: SANDBOX_LAUNCHER_MAX must be a whole number from 1 to 999999 (got %s).\n' "$(_q "$lmax")" >&2
     exit 1
   fi
   # Counted as overlays, not as finds: each place once, however many scans find
@@ -951,7 +951,7 @@ launcher_ro_overlay() {
   # Read before the scan, which stops following past it (GIT-9; G83).
   gitmax="${SANDBOX_GIT_MAX:-200}"
   if [[ ! "$gitmax" =~ ^[1-9][0-9]{0,5}$ ]]; then
-    printf 'ERROR: SANDBOX_GIT_MAX must be a whole number from 1 to 999999 (got %q).\n' "$gitmax" >&2
+    printf 'ERROR: SANDBOX_GIT_MAX must be a whole number from 1 to 999999 (got %s).\n' "$(_q "$gitmax")" >&2
     exit 1
   fi
   ug=(); usrc=(); udst=(); udep=(); ukind=(); gmax=0
@@ -1780,7 +1780,7 @@ launcher_ro_overlay() {
           repoint) printf '         it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '         it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           unchecked) if _walk_perproc_step "$q"; then printf '         its way goes through %s, which each process sees as its own: it is resolved\n         where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
-                     else printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
+                     else printf '         its way out was not followed to the end (too many steps or links, or a directory you cannot search), so it is not known to be safe.\n' >&2; fi ;;
         esac
         printf '         Your host'\''s git reads it for the checkout mounted here. Replace the link on the host\n' >&2
         printf '         with what it names.\n' >&2
@@ -1920,7 +1920,7 @@ launcher_ro_overlay() {
           repoint) printf '         it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '         it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           unchecked) if _walk_perproc_step "$q"; then printf '         its way goes through %s, which each process sees as its own: it is resolved\n         where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
-                     else printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
+                     else printf '         its way out was not followed to the end (too many steps or links, or a directory you cannot search), so it is not known to be safe.\n' >&2; fi ;;
         esac
         printf '         It can set what your host'\''s git runs. Move what it sets into %s on the host.\n' "${f##*/}" >&2
       done
@@ -2126,7 +2126,7 @@ launcher_ro_overlay() {
           repoint) printf '      it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '      it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           unchecked) if _walk_perproc_step "$q"; then printf '      its way goes through %s, which each process sees as its own: it is resolved\n      where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
-                     else printf '      its way was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
+                     else printf '      its way was not followed to the end (too many steps or links, or a directory you cannot search), so it is not known to be safe.\n' >&2; fi ;;
           *) printf '      it can change %s.\n' "$(_term "$q")" >&2 ;;
         esac
         printf '      %s\n' "$ck" >&2
@@ -2301,7 +2301,7 @@ launcher_ro_overlay() {
           repoint) printf '      it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           replace) printf '      it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
           unchecked) if _walk_perproc_step "$q"; then printf '      its way goes through %s, which each process sees as its own: it is resolved\n      where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
-                     else printf '      its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
+                     else printf '      its way out was not followed to the end (too many steps or links, or a directory you cannot search), so it is not known to be safe.\n' >&2; fi ;;
         esac
         if [[ -L "$f" ]]; then
           printf '      Check it before a git commit on the host, or replace the link with what it names.\n' >&2
@@ -2389,7 +2389,7 @@ launcher_ro_overlay() {
         repoint) printf '         it can repoint %s (at %s), a link on its way.\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
         replace) printf '         it can replace %s (at %s) with a link; the way steps out of it (..).\n' "$(_term "$q")" "$(_term "$w")" >&2 ;;
         unchecked) if _walk_perproc_step "$q"; then printf '         its way goes through %s, which each process sees as its own: it is resolved\n         where the program that follows it runs, not here, so it is not known to be safe.\n' "$(_term "$q")" >&2
-                     else printf '         its way out was not followed to the end (too many steps or links), so it is not known to be safe.\n' >&2; fi ;;
+                     else printf '         its way out was not followed to the end (too many steps or links, or a directory you cannot search), so it is not known to be safe.\n' >&2; fi ;;
       esac
       printf '         Replace the link with what it names, or mount that directory :ro.\n' >&2
     done
@@ -2934,7 +2934,13 @@ _walk_exposed() {
   shift 4
   for _we_e in "$@"; do
     case "$_we_e" in
-      \?*) _we_how=unchecked; _we_step="${_we_e#\?}"; _we_at="$_we_step"; return 0 ;;
+      # A walk that ends at a directory it cannot search (GIT-114) is a step not
+      # judged, unless the agent cannot reach that directory (another user's): then
+      # nothing past it is the agent's, and your git cannot pass it either.
+      \?*) _we_step="${_we_e#\?}"
+           if [[ -d "$_we_step" && ! -x "$_we_step" && -n "${uid:-}" && -n "${gid:-}" ]] \
+              && ! _agent_reaches "$_we_step" "$uid" "$gid" "$(id -u)"; then return 1; fi
+           _we_how=unchecked; _we_at="$_we_step"; return 0 ;;
       # Spelled as on disk, here in the launcher's own shell, where each directory
       # is read once: a link's target written in another case leads to the same
       # place, and is judged against mounts by its prefix (GIT-38).
@@ -3322,6 +3328,11 @@ _path_walk() {
       # At the directory, never the link: a cut is no way the kernel ends.
       if (( ${#rest} > 8192 )); then printf '?%s\0' "${cur:-/}"; return 0; fi
     else
+      # In a directory it cannot search, -L above is false for any name, so a
+      # link there would be walked as a directory: end at the directory, a step
+      # not judged (bugs review GIT-114). One that is not there is walked on, as
+      # git and the kernel would fail it.
+      if [[ -d "${cur:-/}" && ! -x "${cur:-/}" ]]; then printf '?%s\0' "${cur:-/}"; return 0; fi
       cur="$cur/$c"
       if _walk_perproc_step "$cur"; then printf '?%s\0' "$cur"; return 0; fi
     fi
@@ -3330,11 +3341,18 @@ _path_walk() {
 }
 
 # _walk_perproc_step <path>: whether <path> lies in /proc or /dev/fd, which
-# name another place for each process (GIT-110). Without regard to case, as
-# macOS's root filesystem takes /Dev/fd for /dev/fd.
+# name another place for each process (GIT-110), or in a procfs mounted
+# elsewhere (a toolbox's /run/host/proc, from mountinfo: _win_mounts, which
+# run_container and launcher_ro_overlay read before any walk; GIT-115). Without regard to case,
+# as macOS's root filesystem takes /Dev/fd for /dev/fd.
 _walk_perproc_step() {
-  local _wps="${1,,}"
-  [[ "$_wps" == /proc || "$_wps" == /proc/* || "$_wps" == /dev/fd || "$_wps" == /dev/fd/* ]]
+  local _wps="${1,,}" _wpm
+  [[ "$_wps" == /proc || "$_wps" == /proc/* || "$_wps" == /dev/fd || "$_wps" == /dev/fd/* ]] && return 0
+  for _wpm in ${_wm_proc[@]+"${_wm_proc[@]}"}; do
+    _wpm="${_wpm,,}"
+    [[ "$_wps" == "$_wpm" || "$_wps" == "$_wpm"/* ]] && return 0
+  done
+  return 1
 }
 
 # _walk_perproc <physical dir> <path>: whether the way to <path> from <dir>
@@ -3348,12 +3366,22 @@ _walk_perproc_step() {
 _walk_perproc() {
   local -a _wpw=()
   local _wpe _wpf="$2"
+  _wpp_dir=""
   [[ "$_wpf" == /* ]] || _wpf="$1/$2"
   mapfile -d '' -t _wpw < <(_path_walk "$1" "$2")
   for _wpe in ${_wpw[@]+"${_wpw[@]}"}; do
     [[ "$_wpe" == \?* ]] || continue
     _wpe="${_wpe#\?}"
     if [[ -L "$_wpe" ]] && ! _walk_perproc_step "$_wpe" && [[ ! -e "$_wpf" ]]; then continue; fi
+    # A directory the walk cannot search (GIT-114): what lies past it, a link
+    # into /proc among it, is not known. Left to the agent's reach: another
+    # user's the agent cannot enter hides nothing it planted (_agent_reaches;
+    # with the agent's identity unknown, as in pointer_already_mounted_as, every one counts).
+    # Named in _wpp_dir, for the refusal to name with the chmod that restores it.
+    if [[ -d "$_wpe" && ! -x "$_wpe" ]] && ! _walk_perproc_step "$_wpe"; then
+      if [[ -n "${uid:-}" && -n "${gid:-}" ]] && ! _agent_reaches "$_wpe" "$uid" "$gid" "$(id -u)"; then continue; fi
+      _wpp_dir="$_wpe"
+    fi
     return 0
   done
   # A walk ends `=` or `?`; one that ends otherwise stopped at a link it could not
@@ -4243,7 +4271,8 @@ _git_ptr_read() {
   case "${1##*/}" in [.][Gg][Ii][Tt]) _gpr_p="${_gpr_p#gitdir: }" ;; esac
   if [[ -n "$_gpr_p" && "$_gpr_p" != ./ && "$_gpr_p" != . ]] && _cd_bash _gpr_b "${1%/*}" \
      && _walk_perproc "$_gpr_b" "$_gpr_p"; then
-    _rd_fail "$1" proc; return 1
+    if [[ -n "$_wpp_dir" ]]; then _rd_fail "$1" blocked "$_wpp_dir"; else _rd_fail "$1" proc; fi
+    return 1
   fi
   _gpr_out="$_gpr_v"
 }
@@ -4263,6 +4292,7 @@ _rd_fail() {
     long) why="sets a core.worktree of ${3:-?} bytes that this launcher cannot enter" ;;
     proc) why="names a path this launcher cannot follow as git does (through /proc or /dev/fd, which git resolves in its own process, or too long a way to follow to its end), so what git reaches there would go unprotected; git writes no such path" ;;
     procwt) why="sets a core.worktree this launcher cannot follow as git does (through /proc or /dev/fd, which git resolves where git runs, or too long a way to follow to its end), so the checkout git uses is not known" ;;
+    blocked) why="names a way through $(_term "${3:-?}"), a directory you cannot search, so where git's way leads past it is not known (a link there into /proc would be resolved where git runs)" ;;
     *) why="could not be read within ${3:-its bound} s, and is not a regular file now (swapped for a FIFO, or removed)" ;;
   esac
   # To the launcher's own stderr: every caller sends its stderr to /dev/null, and
@@ -4277,6 +4307,12 @@ _rd_fail() {
     printf '       its real path in that file; if it is not, remove the core.worktree from it.\n' >&"${_rd_errfd:-2}"
   elif [[ "${2:-}" == procwt ]]; then
     printf '       Write the real path of the checkout in its place, or remove the core.worktree, on the host.\n' >&"${_rd_errfd:-2}"
+  elif [[ "${2:-}" == blocked ]]; then
+    # Never to remove the file: a gitdir or .git file the session did not make
+    # names a real checkout (bugs review GIT-114's plan review).
+    printf '       Make it searchable again (below), look inside it before you run git in that repository,\n' >&"${_rd_errfd:-2}"
+    printf '       and launch again: the next launch judges the whole way.\n' >&"${_rd_errfd:-2}"
+    _unlistable_hint "${3:-}" '       ' "${uid:-}" 2>&"${_rd_errfd:-2}"
   elif [[ "${2:-}" == odd || "${2:-}" == proc ]]; then
     why="${1##*/}"
     if [[ "${why,,}" == commondir ]]; then
@@ -4836,14 +4872,18 @@ _win_path() {
   done
 }
 
-# _win_mounts: /proc/self/mountinfo, once: every mount point (_wm_mp), whether
-# it is drvfs or SMB (_wm_is), and those that are (_wm_win); _wm_ok=1 if read.
-# Mount points are unescaped as the kernel escapes them (\040, \011, \012, \134).
+# _win_mounts [mountinfo]: /proc/self/mountinfo (or the file given, for tests),
+# once: every mount point (_wm_mp), whether it is drvfs or SMB (_wm_is), those
+# that are (_wm_win), and the procfs mounts other than / (_wm_proc, for
+# _walk_perproc_step); _wm_ok=1 if read. Mount points are unescaped as the
+# kernel escapes them (\040, \011, \012, \134).
+# shellcheck disable=SC2120  # [mountinfo] is the tests' (G345); the launcher reads its own
 _win_mounts() {
   [[ -z "${_wm_ok:-}" ]] || return 0
-  _wm_ok=0; _wm_mp=(); _wm_is=(); _wm_win=(); _wm_wsl=0
+  local _wm_src="${1:-/proc/self/mountinfo}"
+  _wm_ok=0; _wm_mp=(); _wm_is=(); _wm_win=(); _wm_proc=(); _wm_wsl=0
   case "$(cat /proc/sys/kernel/osrelease 2>/dev/null)" in *[Mm]icrosoft*|*WSL*) _wm_wsl=1 ;; esac
-  [[ -r /proc/self/mountinfo ]] || return 0
+  [[ -r "$_wm_src" ]] || return 0
   local _wm_l _wm_p _wm_t _wm_o _wm_j
   local -a _wm_f
   while IFS= read -r _wm_l; do
@@ -4860,7 +4900,8 @@ _win_mounts() {
       *) _wm_is+=(0) ;;
     esac
     [[ "${_wm_is[-1]}" == 0 ]] || _wm_win+=("$_wm_p")
-  done < /proc/self/mountinfo
+    [[ "$_wm_t" != proc || "$_wm_p" == / ]] || _wm_proc+=("$_wm_p")
+  done < "$_wm_src"
   _wm_ok=1
 }
 
@@ -5066,7 +5107,8 @@ _path_parts() {
 # directory that blocks the way is found where it is, which is how the mounts'
 # sources are spelled. Walked as written, a checkout named through a link
 # outside the mounts was found under no mount, and was neither bound nor named
-# (bugs review GIT-96; G290). Each directory is tested as it is entered, so
+# (bugs review GIT-96; a pointer through such a directory now refuses the launch
+# first, GIT-114, and G290 checks that). Each directory is tested as it is entered, so
 # nothing is asked about what lies below one that cannot be searched. A link in
 # a writable mount, which the agent could have planted, ends the walk, judging
 # nothing, before it is read; so do a name that is not there and more links
@@ -8021,7 +8063,7 @@ seed_workcopy_volume() {
   # The copy runs the project image, which --pull=never never fetches. An image
   # not built yet is named before any volume is made, not after (LNCH-31).
   if ! docker image inspect "$image_name" >/dev/null 2>&1; then
-    printf 'ERROR: the image "%s" is not built, so the working copy "%s" cannot be seeded.\n' "$image_name" "$wc_vol" >&2
+    printf 'ERROR: the image "%s" is not built, so the working copy "%s" cannot be seeded.\n' "$(_term "$image_name")" "$(_term "$wc_vol")" >&2
     printf '       Build it first: ./build.sh\n' >&2
     exit 1
   fi
@@ -8495,7 +8537,7 @@ declare -A _git_wt_kid=()
 _git_wt_perproc() {
   [[ -n "$2" ]] || return 0
   _walk_perproc "$1" "$2" || return 0
-  _rd_fail "$3" procwt
+  if [[ -n "$_wpp_dir" ]]; then _rd_fail "$3" blocked "$_wpp_dir"; else _rd_fail "$3" procwt; fi
 }
 # _git_wt_cfg <git directory>: its config sets core.worktree, which git reads only
 # where there is no commondir. Not for a submodule's under .git/modules: git
@@ -8595,7 +8637,8 @@ _host_way_refuse() {
         printf '       not known to be safe; refusing the launch. Give the real path (bugs review GIT-110).\n' >&2
       else
         printf 'ERROR: %s (%s) could not be followed to its end at %s\n' "$1" "$(_term "$2")" "$(_term "$4")" >&2
-        printf '       (too many links or steps), so it is not known to be safe; refusing the launch.\n' >&2
+        printf '       (too many links or steps, or a directory you cannot search),\n' >&2
+        printf '       so it is not known to be safe; refusing the launch.\n' >&2
       fi ;;
   esac
   exit 1
@@ -8717,7 +8760,10 @@ run_container() {
   validate_sandbox_ids
   # In the launcher's own shell, before any read: the pointer checks below read
   # a checkout's config in $(…), where neither answer would be kept (GIT-25).
-  _rd_prep; _git_usable || true
+  # The procfs mounts first (_wm_proc, GIT-115): pointer_already_mounted_as walks
+  # pointers here, before launcher_ro_overlay reads them, in <(…) subshells that
+  # could keep no cache of their own.
+  _rd_prep; _git_usable || true; _win_mounts
   # The group is checked before anything is made: a REPOS :rwcopy volume, the
   # output directories (review of batch 11). `host` is refused, and so is a group
   # directory that is a link: through one the container gets whatever it points
@@ -9372,8 +9418,8 @@ run_container() {
         printf 'WARNING: no Android SDK volume for group %s — the SDK will be unavailable.\n' "$group" >&2
       fi
     else
-      printf 'WARNING: android-sdk=ON: the Android SDK'"'"'s Linux tools are x86-64 only and this host is %s; starting without it.\n' \
-        "${AI_CONTAINERS_ARCH:-$(uname -m)}" >&2
+      printf 'WARNING: android-sdk=ON: the Android SDK'"'"'s Linux tools are x86-64 only and docker here runs %s; starting without it.\n' \
+        "$ANDROID_SDK_ARCH" >&2
     fi
   fi
   if [[ -n "$(runtime_tools_csv)" ]]; then
@@ -9626,7 +9672,7 @@ run_container() {
     [[ -z "$proj" ]] && proj="workspace"
     container_name="${proj}-$$"
   fi
-  printf 'Container name: %s\n' "$container_name" >&2
+  printf 'Container name: %s\n' "$(_term "$container_name")" >&2
   # This launch's folder under /var/tmp: date, time and the launcher's pid, so it
   # is unique per launch and TMPDIR (/var/tmp/<this>) stays short enough for the
   # 108-byte limit on a unix socket path.
