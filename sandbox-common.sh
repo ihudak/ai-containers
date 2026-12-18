@@ -1161,16 +1161,18 @@ seed_record_path() {
 # On Linux from /proc (its 22nd field; a minimal image has no ps), elsewhere
 # (macOS) from ps, in UTC and the C locale, its words joined by _ (review of the
 # LNCH-31 fix: a time zone or locale of another shell gave another string).
+# Always returns 0, a read that fails printing nothing: sandbox.sh reads it in
+# an assignment under set -e.
 _seed_proc() {
   local t
   local -a _sp_w=()
   if [[ -r "/proc/$1/stat" ]]; then
-    t="$(head -c 4096 "/proc/$1/stat" 2>/dev/null)" || return 0
+    t="$(head -c 4096 "/proc/$1/stat" 2>/dev/null)" || t=""
     read -r -a _sp_w <<< "${t##*) }"
     [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
     return 0
   fi
-  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || return 0
+  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || t=""
   read -r -a _sp_w <<< "$t"
   (( ${#_sp_w[@]} )) || return 0
   t="${_sp_w[*]}"; printf '%s %s' "$1" "${t// /_}"

@@ -1560,6 +1560,19 @@ sandbox-common.sh:return-flip:427cd72a05f3f225ef092e8f6a779a2ca4681369
     above refuses it first, the list is never reached, and the mutant
     survives; in the C locale it is killed there too (PLAT-13, 2026-12-05).
 
+GROUP: sandbox-common.sh — _seed_proc's /proc branch, which a host with no /proc never runs
+sandbox-common.sh:logic-flip:9facbeb819a8ec5579b16db764e0748b9fca1bb6
+sandbox-common.sh:cond-negate:64b13ed6c3e62d4c1882856437c554e06432a6f7
+sandbox-common.sh:logic-flip:64b13ed6c3e62d4c1882856437c554e06432a6f7
+    t="$(head -c 4096 "/proc/$1/stat" 2>/dev/null)" || t=""      (_seed_proc)
+    [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
+  damaged:  `|| t=""` becomes `&& t=""`; the start-time test negated, and its
+    `&&` made `||`.
+  ENV-DEPENDENT: KILLED on Linux by tests/test-project-tool.sh's seeding
+    record of a running launcher, whose start time is read from /proc there.
+    macOS has no /proc, so the branch never runs and the mutants survive;
+    the ps branch it takes instead is driven on both by a fake ps (TST-75).
+
 GROUP: repo.sh — the seed containers' copy of ~/.ssh, whose status nothing reads
 repo.sh:logic-flip:1253d1519491298016adefb01ab648e0ba983396
 repo.sh:logic-flip:23762c5f39ebeaf22ce975ab25abba83b4106c73
