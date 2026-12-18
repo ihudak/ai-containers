@@ -23,7 +23,7 @@
 ## 1. Host-side launcher: git internals
 
 ### GAP-33: G330's and G323's checks that nothing is named pass when the launch is refused
-- Status: OPEN (filed 2026-12-15)
+- Status: DONE (2026-12-15, Linux agent). The six G330 checks (inside the loop over git's own strategies) and G323's require `LAUNCH_RC` 0, and so do two more the plan's review found, G320's "does not take it for a new repository" and G332's "once: the launch after says nothing of it". Each was seen to pass on a launch that refuses before and to fail after: under a launcher copy that refuses every launch ("no rebase"), one that refuses where a stopped rebase has no `exec` line (three), one that refuses where `apply-opt` holds only harmless options (two), and, for G323, a refused launch forced in a copy of the test.
 - **Area:** tests / git internals
 - **Source:** the 2026-11-17 feature-gaps review, GAP-26: a check of an absence must also require the launch to have run (`LAUNCH_RC` 0); AGENTS.md: "Every case must have been seen failing".
 - **Current state:** seven negative checks of the window have no `LAUNCH_RC` test: in `tests/test-git-internals-ro-reports.sh`, six of G330's ("no rebase, nothing said", "with no exec line is not named", "git's own strategies", "cherry-pick with git's own strategy", "options that only match a patch", and the one with none), and in `tests/test-git-internals-ro-index.sh`, "G323 a record that can be written says nothing". G334 has one. Shown: a launcher copy damaged to refuse whenever a stopped rebase has no `exec` line gives `LAUNCH_RC=1`, and G330's condition still passes.

@@ -364,6 +364,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (bugs review REPO-36). It rewrote the entry from the volume's labels, so
   `REPOS` mounted that volume, perhaps another repo's, in place of your
   checkout, and said bind entries were left as they are.
+- **A hook, include, program or hooks path written through `/proc` is named,
+  and a git pointer through `/proc` refuses the launch** (bugs review GIT-110).
+  git resolves `/proc/self/cwd/x` from where git runs; the launcher resolved it
+  from where it runs, so a repository the session made with a `pre-commit`
+  linked there was named by no launch, and the host's `git commit` ran it. A
+  walk that enters `/proc` or `/dev/fd` is now not followed, and named as such;
+  a hook linked so counts as one git runs; and a `gitdir:`, `commondir`, linked
+  worktree's `gitdir` or `core.worktree` through `/proc`, or padded past what
+  the launcher follows, refuses the launch.
+- **`diff.tool`, `merge.tool` and their `guitool`s holding a `/`, and a
+  `mergetool.<tool>.layout` that is no layout, are named** (bugs review
+  GIT-111, GIT-113). git sources the first from its own `mergetools` directory,
+  where `..` leads anywhere, and git's vimdiff tool hands the second to eval;
+  neither key was among those a launch names. `svn.authorsProg` and
+  `instaweb.modulePath` are named too.
+- **A reboot that renumbers a disk no longer names every repository again**
+  (bugs review GIT-112). The record of what a launch named was looked up by
+  the device, which a reboot renumbers on a WSL disk, LVM, btrfs or APFS; it
+  is looked up by the inode and birth time.
+- **Seven checks that nothing is named also check that the launch ran**
+  (feature-gaps review GAP-33), as G320's and one more G332 check now do too.
 - **The tests no longer read your git configuration** (bugs review TST-69).
   Thirteen tests committed or tagged in repositories of their own with your
   whole git configuration read, so a `commit.gpgsign` or `tag.gpgSign` of yours
