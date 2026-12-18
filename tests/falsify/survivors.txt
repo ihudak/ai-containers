@@ -34,7 +34,8 @@
 #
 # "Nothing currently asserts it" is a GAP written as an EQUIVALENT, and it is
 # the way this file would rot. The gate can only check that a marker is present
-# and its reason non-empty (an empty reason suppresses nothing, exactly as with
+# and its reason non-empty, and that no ENV-DEPENDENT: entry names a target
+# tests/falsify/container-only.conf lists (an empty reason suppresses nothing, exactly as with
 # `# dialect-lint: allow RULE-ID: reason`); the distinction between the three is
 # a review obligation, enforced by a human reading the reason.
 #
@@ -941,21 +942,6 @@ install-agent-skills.sh:return-flip:37f4c2022e36769bc98697b59dac20c5e25f7615
   one caller, main's bare `take_lock` statement, discards it (no -e). Every
   path is still exercised by the RT-9 cases, which pass under either status
   because there is nothing that reads it.
-
-GROUP: install-agent-skills.sh — take_lock's test of the lock path, which needs flock(1)
-install-agent-skills.sh:logic-flip:77eae5cd67f2b6d4e7ae5c6fc0a034f665a18a6b
-  if [ -L "$lock" ] || { [ -e "$lock" ] && [ ! -f "$lock" ]; }; then   (take_lock)
-  damaged:  two mutants, one per operator. The `||` becomes `&&`, so a FIFO at
-    the lock path is opened; or the `&&` becomes `||`, so a regular lock file
-    is never used.
-  ENV-DEPENDENT: KILLED where flock(1) exists by tests/test-agent-skills.sh:
-    the first by the RT-19 check, which no longer finds the path test it takes
-    out of its copy of the script (since RT-19 the descriptor check refuses a
-    FIFO the path test let through, with the same NOTE, so the RT-9 FIFO check
-    no longer tells them apart), the second by "the installer waits for the
-    stamp lock, and says so". Where there is no flock(1), take_lock returns
-    before this line and those checks SKIP, so on a stock Mac both mutants
-    survive (PLAT-13, 2026-12-05).
 
 GROUP: capture-agent-destinations.sh — `|| true` turned into `&& true`
 capture-agent-destinations.sh:logic-flip:88339d5b5b19b97fc7b99cc405add1c9d3b9ff55

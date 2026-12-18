@@ -34,6 +34,29 @@ t_check() { if [[ "$2" == "$3" ]]; then t_pass "$1"; else t_fail "$1 (expected '
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
+# ── Nothing here reaches the host's docker or network (bugs review TST-72) ────
+# Each source of lib.sh resolved IT_DOCKER_HOST with the host's `docker context
+# inspect`, and under a mutant of it_cleanup's diagnose guard every shell this
+# test starts sent `docker logs`, `inspect` and `exec` to the host's daemon with
+# an empty container id. So, as in tests/test-integration-runner.sh (TST-70), a
+# docker that is no daemon and a curl that reaches nothing sit first on PATH,
+# behind any fake a check puts in front of them, and record each call; the last
+# check says what may reach them. IT_DOCKER_HOST is set empty, what lib.sh
+# leaves when resolution finds nothing, so a source asks nothing; the checks of
+# the resolution unset it for themselves.
+GUARD_BIN="$TMP/bin-guard"; mkdir -p "$GUARD_BIN"
+GUARD_LOG="$TMP/guard-calls.log"; : > "$GUARD_LOG"
+for _tool in docker curl; do
+  _rc=1; [[ "$_tool" == curl ]] && _rc=7
+  cat > "$GUARD_BIN/$_tool" <<GUARD_STUB_EOF
+#!/bin/sh
+printf '%s %s\n' $_tool "\$*" >> "$GUARD_LOG"
+exit $_rc
+GUARD_STUB_EOF
+  chmod +x "$GUARD_BIN/$_tool"
+done
+export PATH="$GUARD_BIN:$PATH" IT_DOCKER_HOST=
+
 # A fabricated stand-in for a "resolvable, executable docker binary" — the
 # assertions below only need a PATH that IS an executable file; they never run
 # it. `/bin/true` is not that path on every platform (macOS ships `true` at
@@ -1687,6 +1710,10 @@ t_check "launcher_engine_in returns 1 when tools.d cannot be copied" \
 mkdir -p "$SD_DIR/p-svcfile/.ai-containers"; : > "$SD_DIR/p-svcfile/.ai-containers/services.d"
 t_check "launcher_engine_in returns 1 when services.d cannot be copied" \
   "rc=1 dir=none" "$(se_call "$SD_DIR/eng-ok" "$SD_DIR/p-svcfile")"
+
+# What reached the guard: nothing. Each call it recorded is a check that would
+# have run the host's docker or curl (TST-72).
+t_check "nothing reached the host's docker or curl (TST-72)" "" "$(cat "$GUARD_LOG")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

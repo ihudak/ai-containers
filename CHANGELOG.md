@@ -403,6 +403,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Claude Code installers and Vale's had no bound either. The Claude Code
   installer is fetched whole before it runs. What an installer then downloads
   itself comes from hosts the allowlist names, and is not bounded here.
+- **`tests/test-integration-lib.sh` no longer runs the host's `docker`** (bugs
+  review TST-72): every source of `tests/integration/lib.sh` asked the host's
+  `docker context inspect`, and a mutant of its diagnose guard sent `docker
+  logs`, `inspect` and `exec` there. A recording `docker` and `curl` sit first on
+  its `PATH`, and its last check asserts nothing reached them.
+- **The falsify ledger refuses an `ENV-DEPENDENT:` entry for a container-only
+  target** (bugs review TST-73): only Linux measures such a target, so the entry
+  excused nothing any run could produce, and would have excused a regression in
+  CI in advance. The one there was is removed.
 - **`tests/test-capture-destinations.sh` no longer forks without end inside
   Claude Code** (bugs review TST-74). Its fake `rm` called the `rm` that
   `command -v` named, which inside Claude Code is a stand-in that runs the next

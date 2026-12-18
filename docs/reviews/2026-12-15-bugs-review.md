@@ -336,7 +336,7 @@
 ## 7. Test harness and CI
 
 ### TST-72: `tests/test-integration-lib.sh` runs the host's `docker`, and under a mutant of its target sends `docker logs`, `inspect` and `exec` to the host's daemon
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). A recording `docker` and `curl` that fail sit first on `tests/test-integration-lib.sh`'s `PATH`, as in `tests/test-integration-runner.sh` (TST-70); `IT_DOCKER_HOST` is set empty, what `tests/integration/lib.sh` leaves when resolution finds nothing, so a source asks nothing; and the last check asserts that nothing reached them. Without the export it records `docker context inspect`, and an outer tripwire records nothing from the fixed test.
 - **Severity:** LOW (tests only). TST-70's fix left incomplete: it closed the class for `tests/test-integration-runner.sh` and left this oracle out.
 - **Confidence:** CONFIRMED
 - **Location:** `tests/integration/lib.sh`: `IT_DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)"`; `tests/integration/lib.sh`: `trap 'it_cleanup' EXIT`; `tests/test-integration-lib.sh` puts no stub `docker` first on `PATH`.
@@ -347,7 +347,7 @@
 - **Suggested fix:** put TST-70's guard (a recording `docker` and `curl` that fail) first on `PATH` at the top of the test, export `IT_DOCKER_HOST=` before the first source so `context inspect` is skipped, and assert the guard's log holds nothing unexpected.
 
 ### TST-73: a falsify ledger entry excuses a survivor no run can produce any more, and nothing can flag it as obsolete
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). The entry is removed. `tests/falsify/check-ledger.sh` (`cl_check_classification()`) refuses an `ENV-DEPENDENT:` entry for a target that `tests/falsify/container-only.conf` lists, matched as `verify-on-host.sh` matches its rows; `tests/test-falsify-ledger.sh` demonstration 2a. Run over the ledger before the removal, it names this entry and no other.
 - **Severity:** LOW (tests only)
 - **Confidence:** CONFIRMED
 - **Location:** `tests/falsify/survivors.txt`: `install-agent-skills.sh:logic-flip:77eae5cd67f2b6d4e7ae5c6fc0a034f665a18a6b`; `tests/falsify/container-only.conf`: `install-agent-skills.sh|the image, run by entrypoint.sh at start`
@@ -360,7 +360,7 @@
 ## 8. Documentation vs code
 
 ### DOC-18: AGENTS.md, docs/testing.md, `verify-on-host.sh` and the workflow give oracle sizes the targets no longer have
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). The oracle sizes in AGENTS.md, docs/testing.md, `verify-on-host.sh` and `.github/workflows/hermetic-checks.yml` point at the target's row in `tests/falsify/targets.conf`, or are dated with the measurement they came from. `build.sh`'s oracle was already 21 when this was fixed, one more than when it was filed: a count in prose drifts.
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `AGENTS.md`: `the 29 of them a measurement kept`; `AGENTS.md`: `the 16 of the 65 tests`; `docs/testing.md`: `its oracle is 29 measured files`; `docs/testing.md`: `its oracle is 17 measured files`; `verify-on-host.sh`: `four, 29, seven, 17, nine and eight`; `.github/workflows/hermetic-checks.yml`: `its oracle is 29 test files`; `.github/workflows/hermetic-checks.yml`: `its oracle is 17 test files`
@@ -370,7 +370,7 @@
 - **Suggested fix:** update the four places, or drop the present-tense counts and point at the `tests/falsify/targets.conf` row.
 
 ### DOC-19: docs/getting-started.md and docs/multiple-projects.md say `project-init.sh` ignores its arguments; they prefill the path and the name
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). Both files show `./project-init.sh [path] [name]` and say the arguments prefill the path and name prompts.
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `docs/getting-started.md`: `**It takes no arguments** — anything you pass is ignored.`; `docs/multiple-projects.md`: `takes no arguments — it prompts for the path and the name`

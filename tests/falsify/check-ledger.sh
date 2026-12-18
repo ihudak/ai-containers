@@ -17,8 +17,9 @@
 #
 # ── THE FOUR HARD FAILURES ────────────────────────────────────────────────────
 #   A  an entry with no GAP:/EQUIVALENT: classification, or with a marker whose
-#      reason is EMPTY. Checked in every mode, because it is a property of the
-#      entry rather than of any run. In a full run every in-scope entry is a
+#      reason is EMPTY, or an ENV-DEPENDENT: one for a target that
+#      tests/falsify/container-only.conf lists (TST-73). Checked in every mode,
+#      because it is a property of the entry rather than of any run. In a full run every in-scope entry is a
 #      survivor (check D guarantees it), so A there is exactly "a survivor with
 #      no classification" — the ratchet.
 #   B  a SURVIVOR with no entry at all.
@@ -108,6 +109,7 @@ CL_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CL_LEDGER="$CL_HERE/survivors.txt"
 CL_GENERATE="$CL_HERE/generate.sh"
 CL_DEEP_CONF="${FALSIFY_DEEP_CONF:-$CL_HERE/deep.conf}"
+CL_CO_CONF="${FALSIFY_CONTAINER_ONLY_CONF:-$CL_HERE/container-only.conf}"
 
 # ENV-DEPENDENT is the third classification, added after Phase 6's first real
 # host run. GAP and EQUIVALENT both assert something about the CODE; this one
@@ -122,6 +124,16 @@ CL_DEEP_CONF="${FALSIFY_DEEP_CONF:-$CL_HERE/deep.conf}"
 # It is exempt from check D (obsolete amnesty) EVEN UNDER --strict, and only
 # from that one. It must still say why the verdict varies, in the same words a
 # reader can check.
+#
+# Never for a target in tests/falsify/container-only.conf: such a target is
+# measured only where Linux runs the tier, CI the reference, and a Mac's Phase 6
+# skips it (GAP-32), so the environment an entry would name as the one where its
+# mutants survive no longer measures it, and the exemption would excuse a real
+# regression in CI in advance (bugs review TST-73). A Linux host that differs
+# from CI (root, say) is not kept green either, as for sandbox-common.sh. Matched
+# as verify-on-host.sh matches that file's rows: the target is the row, or ends
+# in "/<row>" (mgd-ai-containers' base/services.d/redis.sh for a row
+# services.d/redis.sh).
 CL_MARKERS="GAP EQUIVALENT ENV-DEPENDENT"
 
 # Findings are counted BY cl_err itself rather than returned up a call chain: a
@@ -273,13 +285,28 @@ cl_parse_ledger() {   # <ledger file>
 
 # ── check A: classification is present and its reason is non-empty ────────────
 cl_check_classification() {   # <ledger file>
-  local ident idx
+  local ident idx row tgt
+  local -a co=()
+  if [[ -f "$CL_CO_CONF" ]]; then
+    while IFS='|' read -r row _ || [[ -n "$row" ]]; do
+      row="$(cl_trim "$row")"
+      [[ -n "$row" && "$row" != '#'* ]] && co+=("$row")
+    done < "$CL_CO_CONF"
+  fi
   for ident in "${CL_IDENTS[@]}"; do
     idx=$(( ${CL_IDENT_ENTRY[$ident]} - 1 ))
     if [[ -z "${CL_ENTRY_CLASS[idx]}" ]]; then
       cl_err "$ident ($1:${CL_IDENT_LINE[$ident]}) has no GAP:/EQUIVALENT:/ENV-DEPENDENT: classification — a survivor recorded without one is a hole landing silently"
     elif [[ -z "${CL_ENTRY_REASON[idx]}" ]]; then
       cl_err "$ident ($1:${CL_IDENT_LINE[$ident]}) has an empty ${CL_ENTRY_CLASS[idx]}: reason — an empty reason suppresses nothing"
+    elif [[ "${CL_ENTRY_CLASS[idx]}" == ENV-DEPENDENT ]]; then
+      tgt="${ident%%:*}"
+      for row in ${co[@]+"${co[@]}"}; do
+        if [[ "$tgt" == "$row" || "$tgt" == */"$row" ]]; then
+          cl_err "$ident ($1:${CL_IDENT_LINE[$ident]}) is ENV-DEPENDENT, but $tgt is container-only ($CL_CO_CONF): only Linux measures it, so classify it GAP: or EQUIVALENT:, or delete the entry where CI kills it"
+          break
+        fi
+      done
     fi
   done
 }
