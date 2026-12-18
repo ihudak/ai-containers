@@ -382,11 +382,17 @@ ok "rm finishes a project whose .ai-containers is already gone" \
 # what the agent can write reaches the terminal without its escapes
 ESC=$'\e'
 world
+# From sandbox.local.env, which the loader takes as written: rm renders it.
+mkproj "$W/a1" "" "AI_CONTAINER_GROUP=${ESC}[31mred"$'\n'
+rmrun "$W/a1" --yes; rc=$?
+ok "rm prints an AI_CONTAINER_GROUP holding an ESC byte without it" \
+  bash -c '[ "$1" = 0 ] && grep -q "^NOTE: group ?\[31mred " "$2" && ! grep -q "$3" "$2"' _ "$rc" "$TMP/out" "$ESC"
+world
+# From the committed sandbox.env the loader drops it (LNCH-37's review), before
+# anything can print it: the project's group is then the default one.
 mkproj "$W/a1" "AI_CONTAINER_GROUP=${ESC}[31mred"$'\n'
 rmrun "$W/a1" --yes; rc=$?
-# Since LNCH-37's review the loader refuses such a sandbox.env value, before
-# anything can print it: the project's group is then the default one.
-ok "rm never prints an AI_CONTAINER_GROUP holding an ESC byte: the loader drops it, and the group is default" \
+ok "… and from sandbox.env the loader drops it, and the group is default" \
   bash -c '[ "$1" = 0 ] && grep -q "^NOTE: group default " "$2" && ! grep -q "$3" "$2"' _ "$rc" "$TMP/out" "$ESC"
 world
 mkproj "$W/x/dup${ESC}[2Jn"; mkproj "$W/y/dup${ESC}[2Jn"
