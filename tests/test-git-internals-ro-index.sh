@@ -2341,7 +2341,6 @@ if [[ "$(id -u)" != 0 ]]; then
     [[ " ${k293s[*]} " != *" k9 "* ]] || printf '%s\n' "/System/Volumes/Data$PROJ/node_modules/k9/.git" > "$wt293/k9/gitdir"
     for k293 in "${k293s[@]}"; do chmod 000 "$nm293/$k293"; done
     launch_timed 120 ..
-    m293="$(mounts)"
     for k293 in "${k293s[@]}"; do
       case "$k293" in
         k8) w293="a checkout named with the mount's directory in another case" ;;
