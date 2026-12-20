@@ -132,6 +132,14 @@ else
   pass "a described change raises no alarm"
 fi
 check_rc "  … and --check exits 0" "0" "$(rc_of "$TMP/noted" --check)"
+# … and the report still names the merge the notes should account for (bugs
+# review TST-76: the generator never damaged that test before).
+if grep -qxF 'the non-docs merges these notes should account for:' <<< "$out" \
+   && grep -qE '^  [0-9a-f]+  Merge pull request #99 from x/work$' <<< "$out"; then
+  pass "  … and the report lists the non-docs merge the notes should account for"
+else
+  fail "  … and the report lists the non-docs merge the notes should account for (got: $(tr '\n' '|' <<< "$out"))"
+fi
 
 # ── 3. THE RELEASE COMMIT: docs-only work, empty Unreleased, no alarm ────────
 # This is the case that ruled out the per-PR gate. Immediately after a release
@@ -143,6 +151,11 @@ if grep -q "EMPTY UNRELEASED" <<< "$out"; then
   fail "docs-only merges with an empty Unreleased raise NO alarm — this is the release commit, and it fired"
 else
   pass "docs-only merges with an empty Unreleased raise no alarm (the release-commit case)"
+fi
+if grep -qF 'should account for' <<< "$out"; then
+  fail "  … and lists no merge to account for — it listed: $(tr '\n' '|' <<< "$out")"
+else
+  pass "  … and lists no merge to account for"
 fi
 check_rc "  … --check exits 0 there" "0" "$(rc_of "$TMP/docsonly" --check)"
 

@@ -301,7 +301,8 @@ jobs:
       # sandbox-common.sh (feature-gaps review GAP-2) has shards of its own by
       # the same rule, run as project.sh's are, with --select-oracles and
       # --stop-at-kill (verify-on-host.sh Phase 6 too, for the target named
-      # here): its oracle is 29 test files, 157 s a pass. Its 838 mutants took
+      # here): its oracle is the test files its tests/falsify/targets.conf row
+      # names. With the 29 of then, 157 s a pass, its 838 mutants took
       # 805 worker-minutes on 12 local workers (2026-11-30), half of them the
       # survivors, which run their whole selected set and are dealt by count,
       # so the slices are uneven: dealt as run.sh deals them, that run's times
@@ -325,9 +326,10 @@ jobs:
       # build.sh (feature-gaps review GAP-2) has a shard of its own by the
       # same rule, buildsh, run as repo.sh's are, with --select-oracles and
       # --stop-at-kill (verify-on-host.sh Phase 6 too, for the target named
-      # here): its oracle is 17 test files, and rest's arms pass neither
-      # flag. Its 230 mutants took 65 worker-minutes on 8 local workers
-      # (2026-12-08), every one killed, so one job runs it whole.
+      # here): its oracle is the test files its tests/falsify/targets.conf
+      # row names, and rest's arms pass neither flag. With the 17 of then, its
+      # 230 mutants took 65 worker-minutes on 8 local workers (2026-12-08),
+      # every one killed, so one job runs it whole.
       FALSIFY_BUILD_TARGET: build.sh
       # project-init.sh and sync-to-projects.sh (GAP-2) have a shard each by
       # the same rule, projinit and syncsh, run as build.sh's is: their

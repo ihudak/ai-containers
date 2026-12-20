@@ -190,6 +190,64 @@ grep -qE "^logic-flip${TAB}8${TAB}" <<<"$skip_out" \
   && pass "a <<< herestring is not read as a heredoc opener" \
   || fail "a <<< herestring is not read as a heredoc opener — line 8 yielded nothing"
 
+# ── 5b. `${#` is a length, not a comment (bugs review TST-76) ─────────────────
+# A '#' opens a comment only at the start of a word, and a `{` before it starts
+# none: `{` is the reserved word only with a blank after it. Taken for a
+# comment, the `#` of `${#` ended the line, and nothing after it was damaged.
+cat > "$TMP/len.sh" <<'LENEOF'
+# a comment from column 0 that ends in a brace, && return 0 in it {
+f() {
+  (( ${#a[@]} )) || return 0
+  x=${#a} && y=${#} && true
+  { true; } # a brace group's own comment, && return 0 in it
+}
+LENEOF
+len_out="$(gen "$TMP/len.sh")"
+grep -qE "^logic-flip${TAB}3${TAB}" <<<"$len_out" && grep -qE "^return-flip${TAB}3${TAB}" <<<"$len_out" \
+  && pass "TST-76: the || and the return after \${#a[@]} are mutated" \
+  || fail "TST-76: the || and the return after \${#a[@]} are mutated — line 3 yielded: $(grep -E "^[a-z-]+${TAB}3${TAB}" <<<"$len_out" | cut -f1 | tr '\n' ' ')"
+n4="$(grep -cE "^logic-flip${TAB}4${TAB}" <<<"$len_out" || true)"
+[[ "$n4" == 2 ]] \
+  && pass "TST-76: both && after \${#a} and \${#} are mutated (line 4: 2 mutants)" \
+  || fail "TST-76: both && after \${#a} and \${#} are mutated — line 4 yielded $n4"
+for l in 1 5; do
+  grep -qE "^[a-z-]+${TAB}$l${TAB}" <<<"$len_out" \
+    && fail "a comment, from column 0 ending in { or after a brace group, is still a comment — line $l yielded a mutant" \
+    || pass "a comment, from column 0 ending in { or after a brace group, is still a comment (line $l)"
+done
+# The generator skips a full-line comment before it scans, so line 1 above never
+# reaches the scan's own column-0 rule: asked directly, the scan must still end
+# a line that is a comment from its first character.
+n0="$(bash -c 'source "$1" >/dev/null 2>&1; falsify_scan_line "# x && return 0 {"; printf "%s" "${#SCAN_OPS[@]}"' _ "$GEN")"
+[[ "$n0" == 0 ]] \
+  && pass "the scan ends at a # in column 0, whatever the line ends with" \
+  || fail "the scan ends at a # in column 0, whatever the line ends with — it found $n0 mutation site(s)"
+# Nor does `!` start a word before a `#` (`${!#}`), nor a `(` that follows a
+# word character: a regex group in `[[ … =~ ]]` or an extglob, `*(#|$)`. A
+# subshell's `(` follows a blank or an operator (bugs review TST-77).
+cat > "$TMP/len2.sh" <<'LENEOF'
+f() {
+  [[ "$x" =~ ^[[:space:]]*(#|$) ]] && return 0
+  y=${!#} && true
+  ( true ) #c && return 0
+  x=$(#c && return 0
+    date)
+  a=(#c || true
+    1 2)
+}
+LENEOF
+len2_out="$(gen "$TMP/len2.sh")"
+grep -qE "^logic-flip${TAB}2${TAB}" <<<"$len2_out" && grep -qE "^logic-flip${TAB}3${TAB}" <<<"$len2_out" \
+  && pass "TST-77: the && after a regex's (# and after \${!#} are mutated" \
+  || fail "TST-77: the && after a regex's (# and after \${!#} are mutated — lines 2 and 3 yielded: $(grep -E "^[a-z-]+${TAB}[23]${TAB}" <<<"$len2_out" | cut -f1,2 | tr '\t\n' ': ')"
+# … but a `(` that opens a command substitution, an array or a subshell is no
+# pattern: the # after it opens a comment, as bash reads it.
+for l in 4 5 7; do
+  grep -qE "^logic-flip${TAB}$l${TAB}" <<<"$len2_out" \
+    && fail "a comment after a subshell, a \$( or an =( is still a comment — line $l yielded a logic-flip" \
+    || pass "a comment after a subshell, a \$( or an =( is still a comment (line $l)"
+done
+
 # ── 6. the bash -n gate, DEMONSTRATED ────────────────────────────────────────
 # Driven through falsify_check_syntax — the same function falsify_generate's loop
 # calls — by sourcing the generator rather than re-implementing the check.

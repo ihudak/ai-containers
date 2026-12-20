@@ -403,12 +403,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Claude Code installers and Vale's had no bound either. The Claude Code
   installer is fetched whole before it runs. What an installer then downloads
   itself comes from hosts the allowlist names, and is not bounded here.
+- **`tests/test-integration-lib.sh` no longer runs the host's `docker`** (bugs
+  review TST-72): every source of `tests/integration/lib.sh` asked the host's
+  `docker context inspect`, and a mutant of its diagnose guard sent `docker
+  logs`, `inspect` and `exec` there. A recording `docker` and `curl` sit first on
+  its `PATH`, and its last check asserts nothing reached them.
+- **The falsify ledger refuses an `ENV-DEPENDENT:` entry for a container-only
+  target** (bugs review TST-73): only Linux measures such a target, so the entry
+  excused nothing any run could produce, and would have excused a regression in
+  CI in advance. The one there was is removed.
 - **`tests/test-capture-destinations.sh` no longer forks without end inside
   Claude Code** (bugs review TST-74). Its fake `rm` called the `rm` that
   `command -v` named, which inside Claude Code is a stand-in that runs the next
   `rm` on `PATH`; that was the fake again. A suite run there used up the
   process limit of the terminal it ran in. The fake now calls `rm` with its own
   directory out of `PATH`.
+- **Main's falsify shards are green again** (bugs review TST-75). The fixes of
+  PRJ-30 to PRJ-35 and LNCH-39 left fourteen mutants of `sandbox-common.sh` and
+  `project-init.sh` that no test noticed, among them a refusal of a group's
+  volume that returned success; each is now killed by a test, or gone with an
+  unread `return`.
+- **The falsify tier now damages what follows `${#` on a line** (bugs review
+  TST-76, TST-77): its scan took the `#` for a comment and ended the line
+  there, so 73 lines in 24 targets were never damaged past it, nor was one past
+  a regex's `(#` (nor, in principle, a `!#`). Of the 143 mutants it now makes,
+  the tests as they were kill 130, new assertions 12 (the project id's key and
+  digest checks, `version.sh`'s three size bounds, an address past a DNS
+  answer section, among others), and one is ledgered EQUIVALENT.
 - **`group.sh` never takes a repo volume for a Ruby volume** (bugs review
   PRJ-30). Under a nested `REPO_VOLUME_PREFIX` such as `ai-containers-rvm-x`,
   that prefix's repo volume and `:rwcopy` working copy are named like this

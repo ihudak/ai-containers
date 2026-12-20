@@ -856,9 +856,10 @@ fi
 # FALSIFY_BUILD_TARGET (build.sh, GAP-2), its projinit shard
 # FALSIFY_PROJINIT_TARGET (project-init.sh, GAP-2) and its syncsh shard
 # FALSIFY_SYNC_TARGET (sync-to-projects.sh, GAP-2), with --select-oracles
-# --stop-at-kill: their oracles are four, 29, seven, 17, nine and eight test
-# files, and without the flags every mutant runs all of them to the end,
-# several times CI's cost. Every other shard runs without either flag. So
+# --stop-at-kill: their oracles are the test files their rows in
+# tests/falsify/targets.conf name, and without the flags every mutant runs
+# all of them to the end, several times CI's cost. Every other shard runs
+# without either flag. So
 # this phase runs the corpus without those targets (--exclude-target), then
 # each with the flags, each ratcheted on its own as CI's shards are (the
 # user's choice, 2026-11-27, and for sandbox-common.sh 2026-11-30; repo.sh,

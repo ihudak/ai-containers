@@ -13,7 +13,7 @@
 
 ## Summary
 
-31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Seven more are in section 9: GIT-113 (MEDIUM), found while fixing GIT-111; GIT-114 and GIT-115 (LOW), found by the second re-review of GIT-110's fix; TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17; BLD-14 (LOW), found while fixing LNCH-37; TST-75 (MEDIUM, tests and CI), batch 4's own, found when its Tests run came back red on 2026-12-18; and TST-76 (LOW, tests only), found by the review of TST-75's fix. With them, 38: 1 HIGH, 7 MEDIUM, 30 LOW. Twenty of the 31 were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Eight more are in section 9: GIT-113 (MEDIUM), found while fixing GIT-111; GIT-114 and GIT-115 (LOW), found by the second re-review of GIT-110's fix; TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17; BLD-14 (LOW), found while fixing LNCH-37; TST-75 (MEDIUM, tests and CI), batch 4's own, found when its Tests run came back red on 2026-12-18; TST-76 (LOW, tests only), found by the review of TST-75's fix; and TST-77 (LOW, tests only), found by the review of TST-76's fix. With them, 39: 1 HIGH, 7 MEDIUM, 31 LOW. Twenty of the 31 were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
 
 ### HIGH — fix first
 
@@ -336,7 +336,7 @@
 ## 7. Test harness and CI
 
 ### TST-72: `tests/test-integration-lib.sh` runs the host's `docker`, and under a mutant of its target sends `docker logs`, `inspect` and `exec` to the host's daemon
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). A recording `docker` and `curl` that fail sit first on `tests/test-integration-lib.sh`'s `PATH`, as in `tests/test-integration-runner.sh` (TST-70); `IT_DOCKER_HOST` is set empty, what `tests/integration/lib.sh` leaves when resolution finds nothing, so a source asks nothing; and the last check asserts that nothing reached them. Without the export it records `docker context inspect`, and an outer tripwire records nothing from the fixed test.
 - **Severity:** LOW (tests only). TST-70's fix left incomplete: it closed the class for `tests/test-integration-runner.sh` and left this oracle out.
 - **Confidence:** CONFIRMED
 - **Location:** `tests/integration/lib.sh`: `IT_DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)"`; `tests/integration/lib.sh`: `trap 'it_cleanup' EXIT`; `tests/test-integration-lib.sh` puts no stub `docker` first on `PATH`.
@@ -347,7 +347,7 @@
 - **Suggested fix:** put TST-70's guard (a recording `docker` and `curl` that fail) first on `PATH` at the top of the test, export `IT_DOCKER_HOST=` before the first source so `context inspect` is skipped, and assert the guard's log holds nothing unexpected.
 
 ### TST-73: a falsify ledger entry excuses a survivor no run can produce any more, and nothing can flag it as obsolete
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). The entry is removed. `tests/falsify/check-ledger.sh` (`cl_check_classification()`) refuses an `ENV-DEPENDENT:` entry for a target that `tests/falsify/container-only.conf` lists, matched as `verify-on-host.sh` matches its rows; `tests/test-falsify-ledger.sh` demonstration 2a. Run over the ledger before the removal, it names this entry and no other.
 - **Severity:** LOW (tests only)
 - **Confidence:** CONFIRMED
 - **Location:** `tests/falsify/survivors.txt`: `install-agent-skills.sh:logic-flip:77eae5cd67f2b6d4e7ae5c6fc0a034f665a18a6b`; `tests/falsify/container-only.conf`: `install-agent-skills.sh|the image, run by entrypoint.sh at start`
@@ -360,7 +360,7 @@
 ## 8. Documentation vs code
 
 ### DOC-18: AGENTS.md, docs/testing.md, `verify-on-host.sh` and the workflow give oracle sizes the targets no longer have
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). The oracle sizes in AGENTS.md, docs/testing.md, `verify-on-host.sh` and `.github/workflows/hermetic-checks.yml` point at the target's row in `tests/falsify/targets.conf`, or are dated with the measurement they came from. `build.sh`'s oracle was already 21 when this was fixed, one more than when it was filed: a count in prose drifts.
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `AGENTS.md`: `the 29 of them a measurement kept`; `AGENTS.md`: `the 16 of the 65 tests`; `docs/testing.md`: `its oracle is 29 measured files`; `docs/testing.md`: `its oracle is 17 measured files`; `verify-on-host.sh`: `four, 29, seven, 17, nine and eight`; `.github/workflows/hermetic-checks.yml`: `its oracle is 29 test files`; `.github/workflows/hermetic-checks.yml`: `its oracle is 17 test files`
@@ -370,7 +370,7 @@
 - **Suggested fix:** update the four places, or drop the present-tense counts and point at the `tests/falsify/targets.conf` row.
 
 ### DOC-19: docs/getting-started.md and docs/multiple-projects.md say `project-init.sh` ignores its arguments; they prefill the path and the name
-- **Status:** OPEN (filed 2026-12-15)
+- **Status:** FIXED (2026-12-17, Linux agent). Both files show `./project-init.sh [path] [name]` and say the arguments prefill the path and name prompts.
 - **Severity:** LOW
 - **Confidence:** CONFIRMED
 - **Location:** `docs/getting-started.md`: `**It takes no arguments** — anything you pass is ignored.`; `docs/multiple-projects.md`: `takes no arguments — it prompts for the path and the name`
@@ -481,13 +481,21 @@
 - **Fix:** `tests/test-project-tool.sh` (a fake `docker` that gives a daemon ID, a fake `head` that removes the record it reads, a fake `ps`), `tests/test-vartmp-volume.sh` (a fake `docker` that cannot read one label, `FAKE_INSPECT_FAIL_KEY`) and `tests/test-project-init.sh` (`REPO_SEED_IMAGE` with a tag, a digest, docker.io's prefixes and a registry port, checked against the loader; a `projects.conf` that ends in a newline; `init_dest_refused()` on a path it cannot enter) assert each. `_seed_proc()` always returns 0, since `sandbox.sh` reads it in an assignment under `set -e`; its two reads clear what they read when the read fails, rather than return.
 
 ### TST-76: the falsify tier makes no mutant of what follows `${#` on a line
-- **Status:** OPEN, for batch 6 (tests and CI). Found by the review of TST-75's fix.
+- **Status:** FIXED (2026-12-18, Linux agent, batch 6). Found by the review of TST-75's fix. A `#` just after a `{` no longer ends the scan (`tests/test-falsify-generate.sh`, section 5b, red against the old generator). The fix only adds mutants, none of the old ones goes: 139 in 24 targets under the default operators, and 3 more in `version.sh`'s deep pass. The tests as they were kill 129; the other 13 are killed by new assertions in `tests/test-image-retag.sh`, `tests/test-provenance.sh`, `tests/test-version.sh`, `tests/test-project-gc.sh`, `tests/test-blocked-capture.sh`, `tests/test-changelog-coverage.sh` and `tests/test-mutations.sh`, but for one: `previous_lts()`'s early `return 0` in `install-node-lts.sh`, whose status its caller reads as no answer, which an empty output already is (ledgered EQUIVALENT).
 - **Severity:** LOW (tests only): 100 lines of 27 active targets hold `${#`; where it is outside double quotes the scan ends there, and 73 lines of 24 targets lose at least one mutant (project.sh 14, sandbox-common.sh 12, repo.sh 7, project-init.sh 5, verify-on-host.sh and capture-blocked-traffic.sh 4 each), among them `(( ${#_sp_w[@]} )) || return 0` in `_seed_proc()`. A test that stopped covering what follows would not be noticed.
 - **Confidence:** CONFIRMED: `falsify_scan_line` finds no mutation site in `  (( ${#a[@]} )) || return 0`, and two in `  (( n )) || return 0`.
 - **Location:** `tests/falsify/generate.sh`: `_falsify_word_before()`, which counts `{` as the start of a word, so the scan takes the `#` of `${#` for a comment and ends the line there (`if _falsify_word_before "$line" "$i"; then code_end=$i; break; fi`).
 - **Introduced:** before the window.
 - **Expected:** the `#` of `${#name}` is part of the expansion; the operators after it are mutated like any other.
-- **Note:** the fix adds mutants to most targets, each to be killed by a test or written in the ledger, in the same batch.
+
+### TST-77: the falsify tier also ended a line at `!#` and at a regex's `(#`
+- **Status:** FIXED (2026-12-18, Linux agent, batch 6). Found by the review of TST-76's fix. A `#` after a `!`, or after a `(` of a regex group or an extglob, no longer ends the scan (`tests/test-falsify-generate.sh`, section 5b, red against TST-76's fix alone). It adds one mutant to the targets, the logic-flip of a line of `verify-on-host.sh`, which `tests/test-verify-exit-code.sh`'s GAP-32 checks already kill.
+- **Severity:** LOW (tests only): that one line, `[[ "$fl_t" =~ ^[[:space:]]*(#|$) ]] && continue`, was never damaged past its `(#`.
+- **Confidence:** CONFIRMED (bash takes neither `!#` nor a regex's `(#` for a comment: `echo !#x` prints `!#x`).
+- **Location:** `tests/falsify/generate.sh`: `_falsify_word_before()`, which counts `!` and `(` as the start of a word before a `#`.
+- **Introduced:** before the window.
+- **Expected:** a `#` opens a comment only after a blank or an operator. A `(` after a blank, an operator, `$`, `=`, `<` or `>` opens a subshell, a command or process substitution, an array or a function body, and a `#` after it is a comment; after anything else it is a regex group in `[[ … =~ ]]` or an extglob, and the `#` belongs to the pattern.
+- **Left as it is:** a `#` after a `|`, which a pipe may have before a comment; no target has a regex `|#`.
 
 Looked into and not filed: `android_sdk_arch()` (BLD-13's fix) asks the daemon with `docker version`, so under 8 mutants of `sandbox-common.sh` a test of its oracle reached a `docker version` behind a tripwire (2026-12-17); run as they are, the tests that name the Android SDK reach none (measured). It is a read-only query, as `docker context inspect` is for TST-72. Also: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
 

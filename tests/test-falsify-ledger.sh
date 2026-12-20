@@ -11,6 +11,7 @@
 #
 #   1  a SURVIVOR absent from the ledger
 #   2  an entry with no GAP:/EQUIVALENT: classification
+#   2a an ENV-DEPENDENT: entry for a target container-only.conf lists (TST-73)
 #   2b an entry whose marker carries an EMPTY reason (which suppresses nothing —
 #      the same trap `# dialect-lint: allow RULE-ID: reason` already guards)
 #   3  an entry whose identity matches no mutant this run generated  (stale)
@@ -127,6 +128,38 @@ check "2: an unclassified entry fails the gate" "1" "$rc"
 assert_has "2: exactly one finding" '1 problem(s)' "$out"
 assert_has "2: the failure names the mutant identity" "$ID_S" "$out"
 only_signature "2" "$SIG_NOCLASS"
+
+# ── DEMONSTRATION 2a: no ENV-DEPENDENT entry for a container-only target ──────
+# A container-only target (tests/falsify/container-only.conf) is measured only
+# where Linux runs the tier, CI the reference: a Mac's Phase 6 skips it (GAP-32).
+# An ENV-DEPENDENT entry for one names an environment that no longer measures it,
+# and since that class is exempt from the obsolete check even under --strict, it
+# would excuse in advance a real regression in CI (bugs review TST-73).
+CO_CONF="$TMP/container-only.conf"; printf 'alpha.sh|the image\n' > "$CO_CONF"
+DCO="$(mk_ledger dco "$ID_S
+  alpha.sh:10  a || b
+  ENV-DEPENDENT: survives on a Mac, where its test skips.")"
+out="$(FALSIFY_DEEP_CONF="$FIX_DEEP" FALSIFY_CONTAINER_ONLY_CONF="$CO_CONF" bash "$CHECK" --ledger "$DCO" --run-output "$RUN" --strict 2>/dev/null)"; rc=$?
+check "2a: an ENV-DEPENDENT entry for a container-only target fails the gate" "1" "$rc"
+assert_has "2a: exactly one finding" '1 problem(s)' "$out"
+assert_has "2a: the failure names the identity and says why" "$ID_S (" "$out"
+assert_has "2a: … that its target is container-only" "is ENV-DEPENDENT, but alpha.sh is container-only" "$out"
+# The fork's layout: its ledger names base/alpha.sh where the row says alpha.sh,
+# matched as verify-on-host.sh matches (the target ends in "/<row>"); a row
+# that only ends in the target's name is no match. The row file's last line
+# without its newline still counts.
+DCOB="$(mk_ledger dcob "base/$ID_S
+  alpha.sh:10  a || b
+  ENV-DEPENDENT: survives on a Mac, where its test skips.")"
+printf 'alpha.sh|the image' > "$CO_CONF"
+out="$(FALSIFY_DEEP_CONF="$FIX_DEEP" FALSIFY_CONTAINER_ONLY_CONF="$CO_CONF" bash "$CHECK" --ledger "$DCOB" --run-output "$RUN" --strict 2>/dev/null)"; rc=$?
+assert_has "2a: base/alpha.sh in the ledger, alpha.sh in the row, no newline: refused" "is ENV-DEPENDENT, but base/alpha.sh is container-only" "$out"
+printf 'x/alpha.sh|the image\n' > "$CO_CONF"
+out="$(FALSIFY_DEEP_CONF="$FIX_DEEP" FALSIFY_CONTAINER_ONLY_CONF="$CO_CONF" bash "$CHECK" --ledger "$DCO" --run-output "$RUN" --strict 2>/dev/null)"; rc=$?
+check "2a: a row x/alpha.sh is not the target alpha.sh" "0" "$rc"
+printf 'beta.sh|the image\n' > "$CO_CONF"
+out="$(FALSIFY_DEEP_CONF="$FIX_DEEP" FALSIFY_CONTAINER_ONLY_CONF="$CO_CONF" bash "$CHECK" --ledger "$DCO" --run-output "$RUN" --strict 2>/dev/null)"; rc=$?
+check "2a: the same entry for a target that is not container-only passes" "0" "$rc"
 
 # ── DEMONSTRATION 2b: a marker whose reason is empty suppresses NOTHING ───────
 D2B="$(mk_ledger d2b "$ID_S
