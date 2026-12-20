@@ -1,0 +1,16 @@
+# case: 530-old-cache-copied-into-volume
+# what: the old host .cache is copied into the cache volume as root with cp -a, keeping the owner root reads: on Colima, where root reads a bind's files as 0:0, what was copied is root's and the old 0700 folder is closed to the agent ('reads a file in a 0700 folder', 'is the agent's', 'writes into what was copied' and 'a later launch copies nothing again' go red); on a rootful Linux Engine root reads the host uid, the agent's, and the case stays green (feature-gaps review GAP-38)
+#
+diff --git a/sandbox-common.sh b/sandbox-common.sh
+index ad20034c..9354d710 100644
+--- a/sandbox-common.sh
++++ b/sandbox-common.sh
+@@ -1371,7 +1371,7 @@ _cache_copy_prog='set -u
+ u=$1 g=$2 s=/dst/.ai-containers-copying-$3 e=$4
+ [ -e "/src/$e" ] || [ -L "/src/$e" ] || exit 0
+ chown "$u:$g" /dst && install -d -o "$u" -g "$g" -m 0700 "$s" \
+-  && setpriv --reuid="$u" --regid="$g" --clear-groups -- cp -dR --preserve=mode,timestamps,links "/src/$e" "$s/"
++  && cp -a "/src/$e" "$s/"
+ rc=$?
+ if [ "$rc" -eq 0 ]; then
+   for e in "$s"/* "$s"/.[!.]* "$s"/..?*; do

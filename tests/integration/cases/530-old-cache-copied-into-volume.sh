@@ -11,8 +11,11 @@
 # makes is the agent's: on a Mac, root reads a host bind's files as its own, and
 # a copy as root left folders in the volume that the agent could not enter
 # (case 525's failure).
-# That half is seen only on a Mac; on Linux the files keep the host uid either
-# way, and mutation 530-old-cache-not-copied is what this case catches.
+# Mutation 530-cache-copied-by-root (a root copy that keeps no owner) shows that
+# half failing anywhere. The design's own, 530-cache-copy-as-root (a root
+# `cp -a`), can go red only on Colima, where root reads a bind's files as 0:0: on
+# a rootful Linux Engine root reads the host uid, the agent's, and `cp -a` keeps
+# it. Mutation 530-old-cache-not-copied takes the copy out.
 #
 # The old folder itself is never changed, and a later launch does not copy
 # again: by then the volume holds what the agent wrote since.

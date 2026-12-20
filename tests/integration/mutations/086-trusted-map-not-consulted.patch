@@ -1,0 +1,16 @@
+# case: 086-trusted-nameserver-answer-heals
+# what: a dropped connection's address is never looked up in the trusted map, so with the resolver gone nothing heals it: the trusted map still records the answer, and 'blocked.log records ... (auto-allowed), from the trusted answer alone', 'the retry reaches' and 'the heal put ... back in allowed_ipv4_recent' go red
+#
+diff --git a/capture-blocked-traffic.sh b/capture-blocked-traffic.sh
+index da10fcbd..3aa45458 100755
+--- a/capture-blocked-traffic.sh
++++ b/capture-blocked-traffic.sh
+@@ -453,7 +453,7 @@ log_blocked() {
+   if [[ "$self_healing" == "1" ]]; then
+     local heal_name="" listed_name=0
+     { is_allowlisted_domain "$domain" || matches_wildcard_domain "$domain"; } && listed_name=1
+-    heal_name="$(trusted_name_for "$dst_ip")" || heal_name=""
++    heal_name=""
+     if [[ -z "$heal_name" ]] && (( listed_name )) && resolves_to "$domain" "$dst_ip"; then
+       heal_name="$domain"
+     fi

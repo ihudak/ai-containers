@@ -1,0 +1,16 @@
+# case: 086-trusted-nameserver-answer-heals
+# what: the DNS-map builder takes a response for trusted only when tshark says it LEFT this host (sll.pkttype 4), so no answer arriving from the nameserver is recorded: the trusted-map assertion goes red, and the case ends there
+#
+diff --git a/capture-blocked-traffic.sh b/capture-blocked-traffic.sh
+index da10fcbd..c9231dc9 100755
+--- a/capture-blocked-traffic.sh
++++ b/capture-blocked-traffic.sh
+@@ -531,7 +531,7 @@ start_dns_map_builder() {
+       # dns.resp.name can return comma-separated duplicates; take the first.
+       local name="${raw_name%%,*}" src="${src4:-$src6}"
+       [[ -z "$name" ]] && continue
+-      if [[ -n "$src" && -n "${trusted_ns["$src"]:-}" && "$pkttype" == 0 && "$hatype" != 772 && "$qname" == "$name" ]]; then
++      if [[ -n "$src" && -n "${trusted_ns["$src"]:-}" && "$pkttype" == 4 && "$hatype" != 772 && "$qname" == "$name" ]]; then
+         trusted_answers "$qname" "$raw_name" "$rtypes" "$n_answers" "$a_list" "$aaaa_list" "$cnames"
+       fi
+       for ip in ${a_list//,/ }; do

@@ -168,7 +168,8 @@ strip_allowlist "$proxy_domains_file" "$wildcard_patterns_cache"
 # tshark prints it (uncompressed IPv6, leading zeros) is never matched: trusted
 # for nothing. So is one with a zone (fe80::1%eth0), link-local anyway. The
 # integration cases run on a user-defined network, whose resolv.conf names
-# Docker's 127.0.0.11, so none is trusted there.
+# Docker's 127.0.0.11, so none is trusted there, but in case 086, which mounts a
+# resolv.conf naming the harness resolver.
 declare -A trusted_ns=()
 load_trusted_nameservers() {
   local own kw addr _rest

@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Case `086-trusted-nameserver-answer-heals` runs the trusted-answer
+  self-healing of issue #464 against a real `tshark`** (feature-gaps review
+  GAP-37). Until now only a fake one fed the parser, and every integration
+  case ran where the daemon trusts no nameserver. The case mounts a
+  `resolv.conf` naming its resolver: an answer for an allowlisted name is
+  recorded, and after the resolver is gone and neither set holds the address,
+  a dropped connection to it is healed. It passed at its first run: the feature
+  works. Mutations `086-trusted-answer-pkttype-wrong` and
+  `086-trusted-map-not-consulted` fail it. Case 530 gets the copy-as-root
+  mutation its design named, `530-cache-copy-as-root`, which only Colima can
+  see fail, and `530-cache-copied-by-root`, which fails it on Linux too
+  (GAP-38).
 - **`git-lfs=ON | OFF` installs Git LFS in the image.** Git in the container
   had no LFS filter, so a checkout there wrote each LFS-tracked file's pointer
   instead of the file, even when the file was already downloaded in
