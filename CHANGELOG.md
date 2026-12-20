@@ -444,6 +444,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   temp and cache always, Ruby with `ruby=`, the Android SDK with
   `android-sdk=ON`.
 
+- **Values from a committed `sandbox.env` or `sandbox.conf` no longer reach the
+  terminal with their escape sequences** (bugs review LNCH-37, BLD-14). The
+  launch printed `CONTAINER_NAME`, `SELINUX_LABEL`, the `CONTAINER_MEMORY`
+  values and the group name as they were; they are rendered now. And a value
+  holding a control or bidi character is now refused by its key, before
+  anything prints it: from `sandbox.env` as it is read, and from `sandbox.conf`
+  at the build and at each launch (`build.sh`'s refusals printed those too).
+- **The `rm -rf` printed for a group's old `.cache` or `~/.rvm` is quoted for
+  the shell** (bugs review LNCH-38): under a home with a space in its path,
+  pasted, it handed `rm` two operands.
+- **A git pointer through a directory you cannot search refuses the launch**
+  (bugs review GIT-114). A `gitdir:`, a worktree's `gitdir` or a `core.worktree`
+  whose way runs through a directory the agent made unsearchable was bound
+  read-only and named; a link inside it, into `/proc`, went unseen, and your
+  git followed it once you restored the directory. The launch now names the
+  directory and the `chmod`, and the next launch judges the whole way. A procfs
+  mounted elsewhere than `/proc` (a toolbox's `/run/host/proc`) counts as
+  `/proc` does (GIT-115).
+- **`android-sdk=ON` is judged by the docker engine's architecture, not the
+  terminal's** (bugs review BLD-13): on Apple silicon, a bash running under
+  Rosetta said x86_64, and the launch mounted an SDK the arm64 image cannot run.
 - **The tests no longer read your git configuration** (bugs review TST-69).
   Thirteen tests committed or tagged in repositories of their own with your
   whole git configuration read, so a `commit.gpgsign` or `tag.gpgSign` of yours

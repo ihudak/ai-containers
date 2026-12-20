@@ -34,7 +34,7 @@ Extra `sdkmanager` package paths, comma-separated, installed at every start if m
 
 ## Platforms: x86-64 hosts only
 
-Google ships the SDK's Linux tools — `adb`, build-tools, the NDK, CMake, `aapt2`, React Native's `hermesc` — for x86-64 alone. On an ARM host (Apple silicon, ARM Linux, Windows on ARM) a build cannot work, so there `android-sdk=ON` neither fails the build nor the start: `./build.sh` prints a `WARNING:`, each launch prints one `WARNING:` line and starts without the SDK, and everything else in the container works. A team can share one `sandbox.conf`; build Android apps natively on an ARM machine.
+Google ships the SDK's Linux tools — `adb`, build-tools, the NDK, CMake, `aapt2`, React Native's `hermesc` — for x86-64 alone. Where docker runs ARM images (Apple silicon, ARM Linux, Windows on ARM; it is the docker engine's architecture that counts, not the terminal's, so a shell running under Rosetta changes nothing) a build cannot work, so there `android-sdk=ON` neither fails the build nor the start: `./build.sh` prints a `WARNING:`, each launch prints one `WARNING:` line and starts without the SDK, and everything else in the container works. A team can share one `sandbox.conf`; build Android apps natively on an ARM machine.
 
 ## Not included
 

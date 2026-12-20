@@ -396,6 +396,41 @@ want="live=1 dead=2 none=0 $HOME/.ai-containers/.seeding/unknown/ai-containers-r
 ok "the seeding record of a running launcher is held, of a gone one not, and none is none (PRJ-32)" test "$got" = "$want"
 [[ "$got" == "$want" ]] || printf '  got:  %s\n  want: %s\n' "$got" "$want"
 
+# … per docker daemon, by the ID `docker info` gives, kept to the characters a
+# path component may hold; a record that vanishes as it is read is a seeding
+# that finished, never a launcher's; and off Linux, where there is no /proc,
+# the start time is ps's, asked in UTC and the C locale, its words joined by _.
+# 4194305 is past the largest pid Linux gives (2^22), so it has no /proc entry
+# there either. TST-75: batch 4 left each of these untested.
+mkdir -p "$TMP/seedfake/id" "$TMP/seedfake/head" "$TMP/seedfake/ps"
+printf '#!/bin/sh\n[ "$1" = info ] && { echo "AB:12/../cd ef"; exit 0; }\nexit 1\n' > "$TMP/seedfake/id/docker"
+real_head="$(type -P head)"
+# The fake is first on PATH; it hands on with itself off it, so that a head
+# which calls head again (a wrapper, as Claude Code's rm is, TST-74) cannot
+# come back to it.
+cat > "$TMP/seedfake/head/head" <<EOF
+#!/bin/sh
+# head -c N FILE: the record, removed as it is read, as its seeding finishing
+# meanwhile removes it.
+if [ "\$1" = -c ] && [ -f "\$3" ]; then cat "\$3"; rm -f "\$3"; exit 0; fi
+PATH="\${PATH#*:}" exec "$real_head" "\$@"
+EOF
+cat > "$TMP/seedfake/ps/ps" <<'EOF'
+#!/bin/sh
+[ "$TZ" = UTC0 ] && [ "$LC_ALL" = C ] && [ "$*" = "-o lstart= -p 4194305" ] || exit 1
+echo 'Tue Dec  1 10:00:00 2026'
+EOF
+chmod +x "$TMP/seedfake/id/docker" "$TMP/seedfake/head/head" "$TMP/seedfake/ps/ps"
+printf '%s\n' "$rec_me" > "$TMP/seedrec/vanishing"
+got="$( source "$P" >/dev/null 2>&1
+  printf '%s ' "$(PATH="$TMP/seedfake/id:$PATH" seed_record_path ai-containers-repo-app--wc-1)"
+  rc=0; PATH="$TMP/seedfake/head:$PATH" _seed_rec_state "$TMP/seedrec/vanishing" || rc=$?; printf 'vanished=%s ' "$rc"
+  printf '[%s] ' "$(PATH="$TMP/seedfake/ps:$PATH" _seed_proc 4194305)"
+  rc=0; out="$(PATH="$TMP/seedfake/ps:$PATH" _seed_proc 4194306)" || rc=$?; printf '[%s] rc=%s' "$out" "$rc" )"
+want="$HOME/.ai-containers/.seeding/AB:12..cdef/ai-containers-repo-app--wc-1 vanished=0 [4194305 Tue_Dec_1_10:00:00_2026] [] rc=0"
+ok "a seeding record is kept per daemon, one that vanishes as it is read is none, and ps's start time is UTC's (TST-75)" test "$got" = "$want"
+[[ "$got" == "$want" ]] || printf '  got:  %s\n  want: %s\n' "$got" "$want"
+
 echo
 # shellcheck disable=SC2154  # fails is the counter tests/lib-project-tool.sh defines
 [[ "$fails" == 0 ]] && { echo "ALL PASSED"; exit 0; } || { echo "$fails FAILED"; exit 1; }

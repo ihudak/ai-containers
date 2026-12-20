@@ -187,6 +187,16 @@ env_key_tool_config() {
   return 1
 }
 
+# _ac_plain <text>: whether _ac_term would leave it as it is, tested without a
+# fork: no C0 control or DEL, no C1 control as UTF-8 encodes it, no bidi override
+# or isolate. check_config asks it of every key, where a fork each would cost a
+# launch tenths of a second (BLD-8).
+_ac_plain() {
+  local LC_ALL=C
+  [[ "$1" != *[[:cntrl:]]* && "$1" != *$'\xc2'[$'\x80'-$'\x9f']* \
+     && "$1" != *$'\xe2\x80'[$'\xaa'-$'\xae']* && "$1" != *$'\xe2\x81'[$'\xa6'-$'\xa9']* ]]
+}
+
 # load_env_defaults <file> [portable|local]: portable (the default, the strict
 # one) accepts only env_key_portable keys; local refuses env_key_tool_config ones.
 load_env_defaults() {
@@ -276,6 +286,15 @@ load_env_defaults() {
         printf '         the project (..); set any other working dir in sandbox.local.env.\n' >&2
         continue
       fi
+    fi
+    # Whoever commits sandbox.env chooses its values, and a value is printed in
+    # places no one can list for good (LNCH-37's review): one holding a control or
+    # bidi character is refused here, by its key, before anything prints it.
+    if [[ "$mode" != local ]] && ! _ac_plain "$val"; then
+      printf 'WARNING: ignoring %s=... in %s — it holds a control or bidi character (not shown);\n' \
+        "$key" "$file" >&2
+      printf '         set it in sandbox.local.env.\n' >&2
+      continue
     fi
     if [[ "$mode" != local ]] && ! env_value_portable "$key" "$val"; then
       printf 'WARNING: ignoring %s=... in %s — from a shared sandbox.env it must stay inside the\n' \
@@ -392,6 +411,14 @@ check_config() {
     _val="${_val%%#*}"
     _val="${_val#"${_val%%[![:space:]]*}"}"
     _val="${_val%"${_val##*[![:space:]]}"}"
+    # sandbox.conf is committed, and build.sh's validate_config prints the value
+    # it refuses: one holding an escape sequence reached the terminal as it was
+    # (bugs review BLD-14). Refused here, before anything prints it, by its key.
+    if ! _ac_plain "$_val"; then
+      printf "ERROR: %s's value in %s holds a control or bidi character (not shown); write it as plain text.\n" \
+        "$_key" "$(_ac_term "$config_file")" >&2
+      exit 1
+    fi
     if [[ "$_val" != ON && "$_val" != OFF ]] && [[ "${_val^^}" == ON || "${_val^^}" == OFF ]]; then
       printf 'ERROR: %s=%s must be written in capitals: %s=%s.\n' "$_key" "$_val" "$_key" "${_val^^}" >&2
       printf '       Lowercase is not the boolean: it is read as a version.\n' >&2
@@ -530,11 +557,29 @@ android_sdk_package_names() {
   return 0
 }
 
-# host_supports_android_sdk — 0 when this host can run the Android SDK's Linux
+# android_sdk_arch — the architecture the image runs on: the docker daemon's
+# (`docker version`'s Server.Arch), not the launching shell's `uname -m`, which a
+# bash under Rosetta answers x86_64 on Apple silicon, where Docker Desktop's VM
+# and its images are arm64 (bugs review BLD-13). Where docker gives no name of an
+# architecture, the shell's. AI_CONTAINERS_ARCH stands in for both in tests.
+android_sdk_arch() {
+  local a
+  if [[ -n "${AI_CONTAINERS_ARCH:-}" ]]; then
+    printf '%s' "$AI_CONTAINERS_ARCH"
+  elif a="$(docker version --format '{{.Server.Arch}}' 2>/dev/null)" && [[ "$a" =~ ^[A-Za-z0-9_]+$ ]]; then
+    printf '%s' "$a"
+  else
+    uname -m
+  fi
+}
+
+# host_supports_android_sdk — 0 when the image can run the Android SDK's Linux
 # tools, which Google ships for x86-64 only (adb, build-tools, the NDK, CMake,
-# aapt2): spec D15. AI_CONTAINERS_ARCH stands in for `uname -m` in tests.
+# aapt2): spec D15. The architecture judged is left in ANDROID_SDK_ARCH, for the
+# warning to name without asking docker again.
 host_supports_android_sdk() {
-  case "${AI_CONTAINERS_ARCH:-$(uname -m)}" in
+  ANDROID_SDK_ARCH="$(android_sdk_arch)"
+  case "$ANDROID_SDK_ARCH" in
     x86_64|amd64) return 0 ;;
     *) return 1 ;;
   esac
@@ -861,7 +906,7 @@ selinux_security_opt() {
       opts="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null)" || return 0
       [[ "$opts" == *'"name=selinux"'* ]] || return 0 ;;
     *)
-      printf 'ERROR: SELINUX_LABEL=%s — expected auto, disable or keep.\n' "$SELINUX_LABEL" >&2
+      printf 'ERROR: SELINUX_LABEL=%s — expected auto, disable or keep.\n' "$(_ac_term "$SELINUX_LABEL")" >&2
       return 1 ;;
   esac
   printf '%s\n' '--security-opt=label=disable'
@@ -1025,7 +1070,7 @@ rvm_volume_ensure() {
     if selinux_opt="$(selinux_security_opt)" && docker_bind lbind "$(resolve_path "$legacy")" /src ro "The group's old ~/.rvm" \
        && docker run --rm --pull=never ${selinux_opt:+"$selinux_opt"} "${lbind[@]}" -v "$vol:/dst" \
          --entrypoint bash "$image" -c 'cp -a /src/. /dst/' >/dev/null 2>&1; then
-      printf 'Migrated. The old directory is now unused; remove it when satisfied:\n  rm -rf %s\n' "$legacy" >&2
+      printf 'Migrated. The old directory is now unused; remove it when satisfied:\n  rm -rf %s\n' "$(_ac_q "$legacy")" >&2
     else
       printf 'WARNING: migrating %s failed — this group starts with an empty Ruby home\n' "$legacy" >&2
       printf '         and will recompile its configured versions on first use.\n' >&2
@@ -1116,16 +1161,18 @@ seed_record_path() {
 # On Linux from /proc (its 22nd field; a minimal image has no ps), elsewhere
 # (macOS) from ps, in UTC and the C locale, its words joined by _ (review of the
 # LNCH-31 fix: a time zone or locale of another shell gave another string).
+# Always returns 0, a read that fails printing nothing: sandbox.sh reads it in
+# an assignment under set -e.
 _seed_proc() {
   local t
   local -a _sp_w=()
   if [[ -r "/proc/$1/stat" ]]; then
-    t="$(head -c 4096 "/proc/$1/stat" 2>/dev/null)" || return 0
+    t="$(head -c 4096 "/proc/$1/stat" 2>/dev/null)" || t=""
     read -r -a _sp_w <<< "${t##*) }"
     [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
     return 0
   fi
-  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || return 0
+  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || t=""
   read -r -a _sp_w <<< "$t"
   (( ${#_sp_w[@]} )) || return 0
   t="${_sp_w[*]}"; printf '%s %s' "$1" "${t// /_}"
@@ -1388,7 +1435,7 @@ cache_volume_copy_old() {
      && err="$(docker run --rm --pull=never --network none ${selinux_opt:+"$selinux_opt"} "${obind[@]}" -v "$vol:/dst" \
           --entrypoint bash "$image" -c "$_cache_copy_prog" _ "$uid" "$gid" "$$" . 2>&1 >/dev/null)"; then
     printf 'Copied. %s is no longer mounted; projects of group "%s" not yet synced to this\n' "$(_ac_term "$old")" "$group" >&2
-    printf 'engine still use it. Once none does, remove it:\n  rm -rf %s\n' "$(_ac_term "$old")" >&2
+    printf 'engine still use it. Once none does, remove it:\n  rm -rf %s\n' "$(_ac_q "$old")" >&2
     return 0
   fi
   printf 'WARNING: copying %s into the docker volume %s failed: this group'"'"'s cache\n' "$(_ac_term "$old")" "$vol" >&2
@@ -1587,7 +1634,7 @@ validate_group_name() {
     exit 1
   fi
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || {
-    echo "Invalid AI_CONTAINER_GROUP='$name'. Allowed: lowercase letters, digits, dashes; 1-32 chars; must start with alphanum." >&2
+    echo "Invalid AI_CONTAINER_GROUP='$(_ac_term "$name")'. Allowed: lowercase letters, digits, dashes; 1-32 chars; must start with alphanum." >&2
     exit 1
   }
 }
@@ -2115,6 +2162,15 @@ _ac_removable_root() {
     /media/*|/run/media/*) [[ "${d#/*media/}" != */* ]] ;;
     *) return 1 ;;
   esac
+}
+
+# _ac_q <name>: a name quoted for the shell, to print in a command the user is
+# told to paste. In the C locale bash's %q writes every control and non-ASCII
+# byte as $'\NNN' (bash 5.1 to 5.3, measured), so nothing reaches the terminal
+# raw, and bash turns it back into exactly that name (LNCH-38).
+_ac_q() {
+  local LC_ALL=C
+  printf '%q' "$1"
 }
 
 # _ac_term <text>: an image's label or name rendered for the terminal, control

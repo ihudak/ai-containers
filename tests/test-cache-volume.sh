@@ -269,6 +269,16 @@ check "  the old folder is untouched" "i" "$(cat "$G/.cache/qmd/index")"
 lrun
 check "the next launch, the volume there: no copy, though the old folder is" "0|1" "$RC|$(nruns)"
 grep -qF Copying "$ERR" && fail "  it says it copies" || pass "  nothing said about a copy"
+# LNCH-38: the rm -rf it prints is quoted for the shell. Under a HOME with a
+# space in it, pasted, it handed rm two operands.
+SPH="$TMP/sp home"; mkdir -p "$SPH/.ai-containers/default/.cache/qmd"; SPH="$(p_realdir "$SPH")"
+printf i > "$SPH/.ai-containers/default/.cache/qmd/index"
+rm -rf "$LVOLS"; HOME="$SPH" lrun
+words() { eval "set -- $1"; printf '%s|%s' "$#" "${1:-}"; }
+l38="$(grep -a '^  rm -rf ' "$ERR")"
+check "LNCH-38 under a HOME with a space, the rm -rf names the old folder as one word" \
+  "0|1|$SPH/.ai-containers/default/.cache" "$RC|$(words "${l38#  rm -rf }")"
+rm -rf "$LVOLS"
 # An old folder that cannot be read is not copied, and the launch goes on: the
 # copy never refuses it (as root every folder can be read).
 if [[ "$(id -u)" != 0 ]]; then

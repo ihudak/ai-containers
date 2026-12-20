@@ -1596,5 +1596,111 @@ t344=$((SECONDS - t344))
   || fail "G344 forty padded links (rc=$LAUNCH_RC; ${t344}s; $(grep -m1 -F -e ERROR -e WARNING "$ERR"))"
 rm -rf "$D344"
 
+# ── G345: a procfs mounted elsewhere than /proc is per-process too ───────────
+# A toolbox or distrobox mounts the host's procfs at, say, /run/host/proc, whose
+# self names the process that follows it, as /proc/self does: a pointer through
+# it was judged from the launcher's own directory (bugs review GIT-115). The
+# procfs mount points come from mountinfo (_win_mounts(), given a file here),
+# unescaped; one at / is no way through procfs and is not taken.
+fns345="$TMP/fns345.sh"
+for f345 in _win_mounts _walk_perproc_step; do
+  awk -v f="$f345() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
+done > "$fns345"
+mi345="$TMP/mountinfo345"
+printf '%s\n' \
+  '22 1 0:21 / / rw,relatime shared:1 - ext4 /dev/sda1 rw' \
+  '23 22 0:5 / /proc rw,nosuid shared:2 - proc proc rw' \
+  '90 22 0:5 / /run/host/proc rw,nosuid shared:2 master:7 - proc proc rw' \
+  '91 22 0:5 / /mnt/my\040procs rw - proc proc rw' \
+  '92 22 0:31 / /tmp/notproc rw - tmpfs tmpfs rw' \
+  '93 1 0:5 / / rw - proc proc rw' > "$mi345"
+o345="$(bash -c 'source "$1"; _win_mounts "$2"
+  for p in /run/host/proc /run/host/proc/self/cwd/x "/mnt/my procs/1/root" /run/host/procfs /tmp/notproc/self /proc/self /dev/fd/3 /etc; do
+    if _walk_perproc_step "$p"; then printf "%s=y;" "$p"; else printf "%s=n;" "$p"; fi
+  done' _ "$fns345" "$mi345" 2>&1)"
+want345='/run/host/proc=y;/run/host/proc/self/cwd/x=y;/mnt/my procs/1/root=y;/run/host/procfs=n;/tmp/notproc/self=n;/proc/self=y;/dev/fd/3=y;/etc=n;'
+[[ "$o345" == "$want345" ]] \
+  && pass "G345 a procfs mounted at another path, its name unescaped, is per-process, and one at / is not taken" \
+  || fail "G345 procfs mount points (got: $o345)"
+
+# ── G346 to G349: a pointer's way through a directory you cannot search ──────
+# In a directory it cannot search, the walk's -L is false for every name, so a
+# link there was walked as a directory: a gitdir: through a directory the agent
+# made unsearchable, and on through a link there to /proc, reached no /proc step,
+# and the host's git followed it once the directory was restored (bugs review
+# GIT-114). The walk now ends at such a directory, and a pointer through it
+# refuses the launch, naming the directory and the chmod that restores it,
+# never the removal of the pointer. As root a mode stops nothing.
+if [[ "$(id -u)" != 0 ]]; then
+  D346="$TMP/d346"
+  mkdir -p "$D346/c/h" && "${G[@]}" init -q --bare "$D346/c/.x" && ln -s /proc "$D346/c/h/pl" \
+    && printf 'gitdir: %s\n' "$D346/c/h/pl/self/cwd/.x" > "$D346/c/.git" && chmod 000 "$D346/c/h" \
+    || { printf 'SCAFFOLD-FAILED: G346\n'; exit 1; }
+  EXTRA_MOUNTS="$D346" launch "$TMP/app"
+  chmod 755 "$D346/c/h"
+  [[ "$LAUNCH_RC" != 0 && ! -e "$CAPTURE" ]] \
+    && grep -qF "$D346/c/.git names a way through $D346/c/h, a directory you cannot search" "$ERR" \
+    && grep -qF "Restore: chmod u+rx $D346/c/h" "$ERR" && grep -qF 'launch again' "$ERR" && ! grep -qiF 'remove it' "$ERR" \
+    && pass "G346 a gitdir: through a directory you cannot search, a link to /proc inside, refuses the launch, naming it and its chmod" \
+    || fail "G346 gitdir: through an unsearchable directory (rc=$LAUNCH_RC; $(grep -F -e ERROR -e Restore -e remove "$ERR" | head -3 | tr '\n' ' '))"
+  rm -rf "$D346"
+  # G347: the same for core.worktree.
+  mkdir -p "$D346/h2/w" && "${G[@]}" init -q "$D346/r" && "${G[@]}" -C "$D346/r" config core.worktree "$D346/h2/w" \
+    && chmod 000 "$D346/h2" || { printf 'SCAFFOLD-FAILED: G347\n'; exit 1; }
+  EXTRA_MOUNTS="$D346" launch "$TMP/app"
+  chmod 755 "$D346/h2"
+  [[ "$LAUNCH_RC" != 0 && ! -e "$CAPTURE" ]] \
+    && grep -qF "$D346/r/.git/config names a way through $D346/h2, a directory you cannot search" "$ERR" \
+    && pass "G347 a core.worktree through a directory you cannot search refuses the launch" \
+    || fail "G347 core.worktree through an unsearchable directory (rc=$LAUNCH_RC; $(grep -m1 -F ERROR "$ERR"))"
+  # G348: one you can search but not list (0311), outside the writable mounts
+  # (inside one, the agent could write it, which refuses the launch by another
+  # rule), is walked as before, and so is a way through a directory that is not
+  # there.
+  O348="$TMP/o348"; mkdir -p "$O348/h3/w" && chmod 0311 "$O348/h3" \
+    && "${G[@]}" -C "$D346/r" config core.worktree "$O348/h3/w" || { printf 'SCAFFOLD-FAILED: G348\n'; exit 1; }
+  EXTRA_MOUNTS="$D346" launch "$TMP/app"
+  chmod 755 "$O348/h3"; rm -rf "$O348"
+  [[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'a directory you cannot search' "$ERR" \
+    && pass "G348 a core.worktree through a directory you can search but not list, outside the mounts, is walked as before" \
+    || fail "G348 a searchable, unlistable directory (rc=$LAUNCH_RC; $(grep -m1 -F ERROR "$ERR"))"
+  "${G[@]}" -C "$D346/r" config core.worktree "$D346/nowhere/x/w"
+  EXTRA_MOUNTS="$D346" launch "$TMP/app"
+  [[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'a directory you cannot search' "$ERR" \
+    && pass "G348 … and a core.worktree through a directory that is not there" \
+    || fail "G348 a way through a missing directory (rc=$LAUNCH_RC; $(grep -m1 -F ERROR "$ERR"))"
+  rm -rf "$D346"
+  # G349: the function. A directory the agent cannot reach (another user's, which
+  # no unprivileged test can make: _agent_reaches stands in) hides nothing it
+  # planted, and is no way the launch refuses (your git cannot pass it either); one it can, or any with its identity unknown,
+  # ends the walk and is named.
+  fns349="$TMP/fns349.sh"
+  for f349 in _path_walk _walk_perproc _walk_perproc_step _readlink_exact; do
+    awk -v f="$f349() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
+  done > "$fns349"
+  mkdir -p "$D346/b/w" && chmod 000 "$D346/b" || { printf 'SCAFFOLD-FAILED: G349\n'; exit 1; }
+  o349="$(bash -c 'source "$1"; _agent_reaches() { return "$AR"; }
+    uid=4242 gid=4242; AR=1; if _walk_perproc / "$2"; then printf "y:%s;" "$_wpp_dir"; else printf "n;"; fi
+    AR=0; if _walk_perproc / "$2"; then printf "y:%s;" "$_wpp_dir"; else printf "n;"; fi
+    unset uid gid; AR=1; if _walk_perproc / "$2"; then printf "y:%s;" "$_wpp_dir"; else printf "n;"; fi' _ "$fns349" "${D346#/}/b/w" 2>&1)"
+  # The warnings' side (_walk_exposed: a hook link, an include, a launcher link):
+  # a walk that ends at such a directory is a step not judged, unless the agent
+  # cannot reach it, which draws nothing (the review of batch 5).
+  fns350="$TMP/fns350.sh"
+  awk -v f="_walk_exposed() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh" > "$fns350"
+  o350="$(bash -c 'source "$1"; _agent_reaches() { return "$AR"; }; h="" st="" at=""
+    uid=4242 gid=4242; AR=1; if _walk_exposed h st at "" "?$2"; then printf "y:%s;" "$h"; else printf "n;"; fi
+    AR=0; if _walk_exposed h st at "" "?$2"; then printf "y:%s;" "$h"; else printf "n;"; fi' _ "$fns350" "$D346/b" 2>&1)"
+  chmod 755 "$D346/b"; rm -rf "$D346"
+  [[ "$o350" == "n;y:unchecked;" ]] \
+    && pass "G349 … and a warning's walk that ends at one the agent cannot reach draws nothing; one it can is not judged" \
+    || fail "G349 _walk_exposed and the agent's reach (got: $o350)"
+  [[ "$o349" == "n;y:$D346/b;y:$D346/b;" ]] \
+    && pass "G349 a directory the agent cannot reach is no refusal; one it can, or any with its identity unknown, is named" \
+    || fail "G349 _walk_perproc and the agent's reach (got: $o349)"
+else
+  pass "G346 to G349 skipped: as root a mode stops nothing"
+fi
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

@@ -257,6 +257,14 @@ fi
 [[ -f "$healthy/.rvm/scripts/rvm" ]] \
   && pass "migration leaves the legacy directory in place" \
   || fail "migration leaves the legacy directory in place"
+# LNCH-38: the rm -rf the migration prints is quoted for the shell. Under a group
+# root with a space in it, pasted, it handed rm two operands.
+rm -f "$FAKE_VOLUMES_DIR"/*; : > "$FAKE_RUN_LOG"
+sp="$TMP/group sp"; mkdir -p "$sp/.rvm/scripts"; printf 'rvm\n' > "$sp/.rvm/scripts/rvm"
+rvm_volume_ensure "sp" "$sp" "ai-sandbox" >/dev/null 2>"$TMP/err"
+words() { eval "set -- $1"; printf '%s|%s' "$#" "${1:-}"; }
+l38="$(grep -a '^  rm -rf ' "$TMP/err")"
+check "LNCH-38 the migration's rm -rf names the old ~/.rvm as one word" "1|$sp/.rvm" "$(words "${l38#  rm -rf }")"
 
 # docker_bind refuses a mode it does not know, rather than hand it on: only ro,
 # rw or none (sandbox-common.sh: docker_bind()). And a name holding ':' that
