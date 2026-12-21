@@ -13,7 +13,7 @@
 
 ## Summary
 
-31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Eight more are in section 9: GIT-113 (MEDIUM), found while fixing GIT-111; GIT-114 and GIT-115 (LOW), found by the second re-review of GIT-110's fix; TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17; BLD-14 (LOW), found while fixing LNCH-37; TST-75 (MEDIUM, tests and CI), batch 4's own, found when its Tests run came back red on 2026-12-18; TST-76 (LOW, tests only), found by the review of TST-75's fix; and TST-77 (LOW, tests only), found by the review of TST-76's fix. With them, 39: 1 HIGH, 7 MEDIUM, 31 LOW. Twenty of the 31 were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Ten more are in section 9: GIT-113 (MEDIUM), found while fixing GIT-111; GIT-114 and GIT-115 (LOW), found by the second re-review of GIT-110's fix; TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17; BLD-14 (LOW), found while fixing LNCH-37; TST-75 (MEDIUM, tests and CI), batch 4's own, found when its Tests run came back red on 2026-12-18; TST-76 (LOW, tests only), found by the review of TST-75's fix; TST-77 (LOW, tests only), found by the review of TST-76's fix; and DOC-24 and DOC-25 (LOW, review logs only), found on 2026-12-20 checking what was left open once batch 7 was merged. With them, 41: 1 HIGH, 7 MEDIUM, 33 LOW. Twenty of the 31 were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
 
 ### HIGH — fix first
 
@@ -496,6 +496,24 @@
 - **Introduced:** before the window.
 - **Expected:** a `#` opens a comment only after a blank or an operator. A `(` after a blank, an operator, `$`, `=`, `<` or `>` opens a subshell, a command or process substitution, an array or a function body, and a `#` after it is a comment; after anything else it is a regex group in `[[ … =~ ]]` or an extglob, and the `#` belongs to the pattern.
 - **Left as it is:** a `#` after a `|`, which a pipe may have before a comment; no target has a regex `|#`.
+
+### DOC-24: the platform issues' summary table still marks PLAT-10 open, which its entry closed on 2026-12-06
+- **Status:** FIXED (2026-12-20, Linux agent). The row says done, and how each of its three halves ended. Was: OPEN (filed 2026-12-20).
+- **Severity:** LOW. Found by the Linux agent, checking what was left open once batch 7 was merged.
+- **Confidence:** CONFIRMED
+- **Location:** `docs/reviews/2026-10-26-platform-issues.md`: `| PLAT-10 | macOS, WSL2 (Docker Desktop and a native Engine) |`, the summary table's row, against the entry's `- **Status: DONE** (2026-12-06).`
+- **Introduced:** `a14544ca` (2026-12-06), which recorded the last of PLAT-10's three halves, WSL with Docker Desktop, in the entry and the WSL agent's pickup row but left the summary row at `— **open**`.
+- **What happens:** an agent reading the summary table, which is where the file says what each item is, takes PLAT-10 for open work and may run the hermetic suite on macOS or WSL again for nothing. The entry says done (2026-12-06), and the Mac, WSL and WSL native agents' rows each record their half.
+- **Suggested fix:** mark the row done.
+
+### DOC-25: GAP-35's fix leaves a measurement "for the Mac agent", which the pickup table does not give it, and the Mac agent has no Docker Desktop
+- **Status:** FIXED (2026-12-20, Linux agent). GAP-35's status says what is measured and what is not; the Mac agent's row lists the Docker Desktop for Mac measurement among its deferred items, beside PLAT-3 and GIT-41 there. Was: OPEN (filed 2026-12-20).
+- **Severity:** LOW. Found by the Linux agent, checking what was left open once batch 7 was merged.
+- **Confidence:** CONFIRMED
+- **Location:** `docs/reviews/2026-12-15-feature-gaps-review.md`: `spelling of a host path it is not matched`, which ended `for the Mac agent to measure.`; `docs/reviews/2026-10-26-platform-issues.md`: `Deferred, no platform to test on`, in the Mac agent's row.
+- **Introduced:** batch 4's GAP-35 fix (#488, merged 2026-12-18).
+- **What happens:** `group.sh rm` matches a running container's mounts by the source path `docker inspect` reports (`group.sh`: `_dir_busy()`), as `project.sh`'s check does (PRJ-17). GAP-35's status hands the question of how Docker Desktop spells that source to the Mac agent, but no agent's row in the pickup table names it, so nobody picks it up. Nor could the Mac agent measure it: its row says its Mac has no Docker Desktop. WSL's Docker Desktop was measured for PRJ-17 on 2026-11-17 and reports the path given, so only Docker Desktop for Mac is unmeasured, which PRJ-17 left unmeasured too.
+- **Suggested fix:** say in GAP-35's status what PRJ-17 measured, and list the Docker Desktop for Mac half with the Mac agent's deferred items.
 
 Looked into and not filed: `android_sdk_arch()` (BLD-13's fix) asks the daemon with `docker version`, so under 8 mutants of `sandbox-common.sh` a test of its oracle reached a `docker version` behind a tripwire (2026-12-17); run as they are, the tests that name the Android SDK reach none (measured). It is a read-only query, as `docker context inspect` is for TST-72. Also: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
 
