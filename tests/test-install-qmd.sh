@@ -16,6 +16,8 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 TMP_OWNER="$BASHPID"; trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
+# Physical: the calls are logged by $PWD, which never spells the `/./` a TMPDIR may.
+TMP="$(cd "$TMP" && pwd -P)" || { printf 'SCAFFOLD-FAILED: cd to the scratch directory\n'; exit 1; }
 
 # The fake npm logs each call with the directory it ran in.
 #   FAKE_PLAIN=ok|broken|other  how the plain install ends
