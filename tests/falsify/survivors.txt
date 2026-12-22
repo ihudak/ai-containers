@@ -387,6 +387,25 @@ version.sh:return-flip:08e4e732b232c1723ce287026e119532b34913d0
   is not written because bash retries a failed fork for about 15 s before it
   gives up, which every mutant of this target would pay in its oracle's time.
 
+GROUP: version.sh — _ver_git_runs's macOS shim test, reached only where git is /usr/bin/git
+version.sh:cmp-flip:ba096113107e029eea2e32e41d28d604163b6d34
+version.sh:cond-negate:0fa24853fee95242de5a02da8edd4a093f7afba5
+version.sh:logic-flip:0fa24853fee95242de5a02da8edd4a093f7afba5
+  _ver_git_runs():  ! [[ "$g" -ef /usr/bin/git && "$(uname -s 2>/dev/null)" == Darwin ]] \
+                      || { p="$(xcode-select -p 2>/dev/null)" && [[ -n "$p" && -x "$p/usr/bin/git" ]]; }
+  the damages:  `!= Darwin`; on the second line `! -n "$p"`, or either `&&`
+    after `||` made `||`. Its leading `||` made `&&` makes a git that is not
+    /usr/bin/git ask xcode-select too, which test-version.sh's "a git other
+    than /usr/bin/git runs on a Mac without the Command Line Tools" kills on
+    every platform.
+  ENV-DEPENDENT: KILLED in CI, where the git on PATH is /usr/bin/git and
+    tests/test-version.sh's GIT-28 checks fake uname and xcode-select around
+    it. They run only where `command -v git` is /usr/bin/git: on a Mac whose
+    PATH finds Homebrew's git first they print `NOTE: git is not /usr/bin/git
+    here; the macOS shim checks are not applicable`, the first test is false,
+    the second line is never reached, and the mutants survive (PLAT-14,
+    2026-12-22).
+
 tests/lib-layer-checks.sh:logic-flip:b6554f5a51c19c07a987509d2872c86e54d554ea
   _wf_awk():    insteps && started && /^        [A-Za-z]/ {
   _wf_it_awk(): the same text, so the same identity
@@ -1009,6 +1028,18 @@ services.d/redis.sh:stmt-delete:c439266b023d2b833980108b498c67a9ca75ea25
     start-services.sh's `[[ -n "$(svc_installed_version)" ]]` and
     `installed="$(svc_installed_version)"`, read the output, never the status.
 
+GROUP: version.sh — _ver_git_version's INT trap, which a falsify oracle can test only with GNU env
+version.sh:stmt-delete:cb7f71eba11c7e2a32f16fd9c231752674a6076f
+  trap '_ver_stop; rm -rf "$tmp"; exit 130' INT      (_ver_git_version)
+  ENV-DEPENDENT: KILLED in CI by tests/test-version.sh's GIT-28 SIGINT checks.
+    The falsify tier starts its oracles as background jobs of a shell without
+    job control, so they start with SIGINT ignored, and a bash cannot trap
+    what it started ignoring; the test restores it with GNU env's
+    --default-signal. macOS's env has no such option, so on a Mac the test
+    prints `NOTE: SIGINT is ignored where this runs; the SIGINT check is not
+    applicable`, and the mutant survives. The TERM and HUP traps beside it
+    are killed there too (PLAT-14, 2026-12-22).
+
 # ── 26 ────────────────────────────────────────────────────────────────────────
 # entrypoint.sh as its functions (GAP-3, 2026-11-03): the EXECUTED-PARTIAL row
 # mutates only the functions four tests extract and run. 63 of 65 killed.
@@ -1089,6 +1120,42 @@ project-files.sh:logic-flip:5ffaadbde483568a0e7ae67f5c994beafbb15118
     nothing on Linux. On BSD, mv -h moves INTO a real directory and succeeds,
     which is what the guard stops.
 
+GROUP: project-files.sh — _proj_replace's GNU mv -T, which BSD mv does not take
+project-files.sh:return-flip:62d28f55408c85700f7026b05c20ed47b1892ea7
+  _proj_replace():  mv -T -f "$1" "$2" 2>/dev/null && return 0
+  the damages:  `return 1`, so a rename that worked reads as a failed write.
+  ENV-DEPENDENT: KILLED in CI, where GNU mv takes -T and every write
+    tests/test-project-files.sh makes returns here. BSD mv has no -T, so on a
+    Mac this mv always fails, the `mv -h` after it renames, and the mutant
+    survives: the mirror of the `mv -h` entry just above (PLAT-14,
+    2026-12-22).
+
+GROUP: project-files.sh — _proj_fd_is's answers on Linux, which macOS's fdescfs never gives
+project-files.sh:return-flip:84fcf7bd4b0d92dfe218bd780ca739d6ab0bf406
+project-files.sh:return-flip:f80f7e4628d862f6bd0167175948122bb62ce0ff
+  _proj_fd_is():  [[ "$1" -ef "$fd" ]] && return 0
+                  [[ -L "$fd" ]] && return 1
+  the damages:  `return 1` for the first, `return 0` for the second.
+  ENV-DEPENDENT: KILLED in CI: on Linux /dev/fd/N is a link into /proc, so
+    `-ef` matches the file open on it, and a file swapped in fails `-ef` and
+    returns at the `-L` test; tests/test-project-files.sh pins both answers.
+    On macOS /dev/fd/N is a node of fdescfs, which carries fdescfs's device,
+    so `-ef` never matches, and it is no link: neither line returns, the inode
+    comparison after them decides, and the mutants survive. The mirror of
+    the "_proj_fd_is's inode comparison" entry, whose lines only macOS
+    reaches (PLAT-14, 2026-12-22).
+
+GROUP: project-files.sh — _proj_write's refusal after a failed open, which BSD mktemp -u reaches first
+project-files.sh:return-flip:71c667c405966bfd0e8c889557c42b2a5d436ceb
+  _proj_write():  (( ok )) || return 1      (after the noclobber open of the mktemp -u name)
+  the damages:  `return 0`, so a file that could not be made reads as written.
+  ENV-DEPENDENT: KILLED in CI by tests/test-project-files.sh's "_proj_write
+    into a directory it cannot write fails": GNU mktemp -u only prints a
+    name, the open fails, and this line returns. BSD mktemp -u makes the file
+    and removes it, so in a directory it cannot write it fails itself,
+    _proj_write returns at its own `|| return 1`, this line is never reached,
+    and the mutant survives (PLAT-14, 2026-12-22).
+
 GROUP: project-files.sh — a name swapped between two calls
 project-files.sh:logic-flip:3f3968d0ada16cf54c089a2baef6d7d9ad8ea71d
 project-files.sh:logic-flip:06080bba1e9d201843d3cb6d383deb88f6d754e1
@@ -1168,6 +1235,19 @@ extract-discovery.sh:cond-negate:8fde051aad4593dfe5876b3edcb5a07ee9e85510
     kills it there; on a Mac with neither, it sets a bound of a command that
     is not there, the copy fails, and both lists are named as not read.
 
+GROUP: extract-discovery.sh — the timeout probe, which gtimeout stands in for where both are there
+extract-discovery.sh:cond-negate:25b99dd3ddccdd1705ea48f751b2bb666f076a5e
+    if command -v timeout >/dev/null 2>&1; then _ed_to=(timeout 10)
+  damaged:  `if ! command -v timeout`, so a host with timeout(1) goes on to
+    the gtimeout probe of the entry just above.
+  ENV-DEPENDENT: the mirror of that entry. KILLED in CI by
+    tests/test-extract-discovery.sh's "a FIFO met at the open is given up on
+    within the bound (RT-21)": Ubuntu has timeout(1) and no gtimeout, so the
+    damaged line leaves the copies unbounded. What decides it is whether
+    gtimeout is there too, not the platform: on the Mac of PLAT-14, with
+    macOS's own /usr/bin/timeout and Homebrew's coreutils, the gtimeout
+    branch sets the same 10 s bound and the mutant survives (2026-12-22).
+
 # project.sh — move helpers (GAP-28)
 GROUP: project.sh — _prj_logical's stop at /, which no walk reaches
 project.sh:return-flip:641a5342ec858006a3483dcfdaacc8b2b684617d
@@ -1219,15 +1299,38 @@ project.sh:logic-flip:dce541e32317dab6fb53d6cb85a38426554151dc
 
 GROUP: project.sh — _prj_mv_to's mv -T probe, which only GNU mv passes
 project.sh:cond-negate:02464449e8227e071306cc8e843cc8030daeb711
+project.sh:cond-negate:ce4851725ffebf471a63a4ff0e22bddf0e448412
+project.sh:logic-flip:ce4851725ffebf471a63a4ff0e22bddf0e448412
     if d="$(mktemp -d)"; then                  (_prj_mv_to)
+      if mkdir "$d/a" && mv -T "$d/a" "$d/b" 2>/dev/null && [[ -d "$d/b" && ! -e "$d/a" ]]; then _prj_mv_T=1; fi
   damaged:  `if ! d="$(mktemp -d)"`, so the probe never runs, _prj_mv_T stays
     0 and every move is a plain mv; the probe's temporary directory, made but
-    not entered, is not removed.
+    not entered, is not removed. In the probe itself: `! mkdir` and the first
+    `&&` made `||` (`mkdir … || mv -T …`), which never run mv -T, and
+    `! -d "$d/b"`, which turns down one that worked: each leaves _prj_mv_T
+    at 0 where GNU mv -T works. The probe's other two `&&`
+    made `||` take an mv -T that left its source, which
+    tests/test-project-mv.sh's fake mv -T checks kill on every platform.
   ENV-DEPENDENT: KILLED in CI, where GNU mv takes -T, the probe sets
     _prj_mv_T=1, and tests/test-project-mv.sh runs its mv -T checks. BSD mv
     has no -T, so on a Mac the probe fails and _prj_mv_T is 0 either way, the
-    test prints `SKIP: mv -T on this mv (it has none)`, and the mutant
-    survives (PLAT-13, 2026-12-05).
+    test prints `SKIP: mv -T on this mv (it has none)`, and the mutants
+    survive (PLAT-13, 2026-12-05; the probe's own line, PLAT-14, 2026-12-22).
+
+GROUP: project.sh — _prj_move_dot's "it is where it was", which only the mv -T case checks
+project.sh:cond-negate:e19941801c764ef61c69ded0974ec4b53cc1f4e2
+    if [[ -n "$where" && "$where" == "$(_prj_phys "$old")" ]]; then      (_prj_move_dot)
+  damaged:  `[[ ! -n "$where" && …`, so a failed rename that left the setup
+    where it was is reported as one that landed somewhere else. The whole
+    test negated (`! [[ … ]]`) is killed on every platform, by the plain-mv
+    case below.
+  ENV-DEPENDENT: KILLED in CI by tests/test-project-mv.sh's "with mv -T, a
+    directory that appears where the setup goes stops the move", the one
+    check of the "it is where it was" message: GNU mv -T refuses to move into
+    that directory, so the setup stays put. BSD mv has no -T, so on a Mac the
+    test prints `SKIP: mv -T on this mv (it has none)` and the mutant
+    survives; there a plain mv moves the setup into the directory, which the
+    other branch reports and the plain-mv case checks (PLAT-14, 2026-12-22).
 
 # project.sh — helpers before cmd_rm (GAP-28)
 GROUP: confirm's y/Y test needs util-linux script(1)
@@ -1545,6 +1648,29 @@ sandbox-common.sh:return-flip:427cd72a05f3f225ef092e8f6a779a2ca4681369
     macOS's libc does in a UTF-8 locale, so there the `*[[:space:]]` test just
     above refuses it first, the list is never reached, and the mutant
     survives; in the C locale it is killed there too (PLAT-13, 2026-12-05).
+
+GROUP: sandbox-common.sh — _mount_representable's refusal of a name that is not UTF-8, which APFS cannot hold
+sandbox-common.sh:return-flip:3176fad90f56907c85aaf94e0557598878c28ed5
+    if ! _utf8_valid "$v"; then return 1; fi        (_mount_representable)
+  damaged:  `return 1` becomes `return 0`, so a name that is not valid UTF-8
+    is taken as one docker would be handed intact.
+  ENV-DEPENDENT: KILLED in CI, where tests/test-host-binds.sh makes a source
+    directory named with a byte that is not UTF-8 and checks that `repo.sh add`
+    refuses it before any volume is made. APFS refuses such a name, so on a Mac
+    the test prints `SKIP: a name that is not UTF-8 — this filesystem refuses
+    it` and the mutant survives (PLAT-14, 2026-12-22).
+
+GROUP: sandbox-common.sh — repo_effective_backend's auto branch, whose path test decides only on Linux
+sandbox-common.sh:cmp-flip:ed1d99bac710e2d50092ed8f12fe2c3e8e0144c2
+            if [[ "$(uname -s)" == "Linux" && "$type" == "path" ]]; then      (repo_effective_backend)
+  damaged:  `"$type" != "path"`, so on Linux a path repo is a volume and a
+    git repo a bind. The other flip, `"$(uname -s)" != "Linux"`, makes a
+    path repo a bind off Linux, which the test below kills on a Mac.
+  ENV-DEPENDENT: KILLED in CI by tests/test-repo-registry.sh's
+    "repo_effective_backend: auto (default) on Linux yields bind for
+    type=path". On macOS the uname test on the left is false, so the type test
+    decides nothing: both lines give a volume, which the test's non-Linux
+    check asserts, and the mutant survives (PLAT-14, 2026-12-22).
 
 GROUP: sandbox-common.sh — _seed_proc's /proc branch, which a host with no /proc never runs
 sandbox-common.sh:logic-flip:9facbeb819a8ec5579b16db764e0748b9fca1bb6

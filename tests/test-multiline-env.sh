@@ -35,14 +35,13 @@ bash -n "$ENGINE_DIR/multiline-env.sh" && pass "multiline-env.sh bash -n" || fai
 # past the bound ends this test: SCAFFOLD-FAILED, never FAIL, because under
 # tests/falsify/run.sh a FAIL: line is a kill, and a damaged read loop that never
 # ends has failed no assertion (tests/test-bash-dialect-lint.sh records why).
-# CONVERT_TMPDIR is the run's TMPDIR and CONVERT_FSIZE its `ulimit -f`, set in the
-# run alone: p_timeout's own flag file keeps the caller's.
+# CONVERT_FSIZE is the run's `ulimit -f`, set in the run alone: p_timeout's own
+# flag file keeps the caller's.
 convert() {
   out="$(p_timeout 60 bash -c '
       [[ -z "$1" ]] || { trap "" XFSZ; ulimit -f "$1"; }
-      [[ -z "$2" ]] || export TMPDIR="$2"
-      shift 2; exec bash "$@"' \
-    _ "${CONVERT_FSIZE:-}" "${CONVERT_TMPDIR:-}" "$ENGINE_DIR/multiline-env.sh" "$@" </dev/null 2>&1)"; rc=$?
+      shift; exec bash "$@"' \
+    _ "${CONVERT_FSIZE:-}" "$ENGINE_DIR/multiline-env.sh" "$@" </dev/null 2>&1)"; rc=$?
   if (( rc == 124 || rc == 125 )); then
     printf 'SCAFFOLD-FAILED: a multiline-env.sh run passed 60 s or could not be bounded (%s): %s\n' "$rc" "$out"; exit 1
   fi
@@ -315,10 +314,20 @@ ends "… and its comment and blank line are no projects" 0 "Converted: 1  Skipp
 # PRJ-21: with no temporary directory to be had, the check of each project's
 # engine copy failed and was reported as an old copy ("run sync-to-projects.sh
 # first"), SKIPped, and the run exited 0. Now one directory is made before any
-# project, or the run stops there, converting nothing.
+# project, or the run stops there, converting nothing. A `mktemp` shim fails the
+# run's bare `mktemp -d` alone: a TMPDIR that is not there fails nothing on a Mac,
+# whose mktemp makes it in the user's temporary directory whatever TMPDIR says
+# (TST-78). p_timeout's own mktemp names a template and goes through.
 P21="$(new_project p21)"; printf '%s' "$FIXTURE" > "$P21/.ai-containers/sandbox.local.env"
 before21="$(cksum < "$P21/.ai-containers/sandbox.local.env")"
-CONVERT_TMPDIR="$TMP/no-such-dir" convert "$P21"; out21="$out"; rc21=$rc
+mkdir -p "$TMP/shim21"
+cat > "$TMP/shim21/mktemp" <<EOF21
+#!/usr/bin/env bash
+[[ \$# -eq 1 && "\$1" == -d ]] && exit 1
+exec "$(command -v mktemp)" "\$@"
+EOF21
+chmod +x "$TMP/shim21/mktemp"
+PATH="$TMP/shim21:$PATH" convert "$P21"; out21="$out"; rc21=$rc
 [[ $rc21 -eq 1 && "$out21" == *"ERROR: cannot make a temporary directory"* && "$out21" != *SKIP* \
    && "$(cksum < "$P21/.ai-containers/sandbox.local.env")" == "$before21" ]] \
   && pass "PRJ-21: no temporary directory stops the run (exit 1) before any project, not a SKIP" \
@@ -403,14 +412,21 @@ ends "… and the run exits 1" 1 "Converted: 0  Skipped: 0  Failed: 1"
 
 # The write of sandbox.local.env itself fails (a full disk): an error that names
 # the backup to restore it from, which holds the old file. A `cat` shim fails that
-# write alone, by what its output is, so it does as root too.
+# write alone, by what its output is, so it does as root too. Where its output's
+# /dev/fd node is no link (macOS's fdescfs, which carries its own device and only
+# the file's inode, so -ef never matches there), the inodes are compared alone, as
+# project-files.sh's _proj_fd_is does (TST-78). ls reads it as fd 3: in `<(…)` its
+# own fd 1 is the pipe.
 P25="$(new_project p25)"; F25="$P25/.ai-containers/sandbox.local.env"
 printf '%s' "$FIXTURE" > "$F25"
 mkdir -p "$TMP/shim25"
 cat > "$TMP/shim25/cat" <<EOF25
 #!/usr/bin/env bash
 [[ /dev/stdout -ef "$F25" ]] && exit 1
-exec "$(command -v cat)" "\$@"
+exec 3>&1
+if [[ ! -L /dev/fd/3 ]] && read -r a _ < <(ls -di /dev/fd/3 2>/dev/null) \\
+   && read -r b _ < <(ls -di "$F25" 2>/dev/null) && [[ -n "\$a" && "\$a" == "\$b" ]]; then exit 1; fi
+exec "$(command -v cat)" "\$@" 3>&-
 EOF25
 chmod +x "$TMP/shim25/cat"
 PATH="$TMP/shim25:$PATH" convert "$P25"

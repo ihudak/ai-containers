@@ -442,6 +442,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the tests as they were kill 130, new assertions 12 (the project id's key and
   digest checks, `version.sh`'s three size bounds, an address past a DNS
   answer section, among others), and one is ledgered EQUIVALENT.
+- **`tests/test-multiline-env.sh` and `tests/test-git-config-isolation.sh`
+  pass on a Mac** (bugs review TST-78, TST-79). macOS's `mktemp -d` ignores
+  `TMPDIR`, so a `TMPDIR` that is not there made nothing fail; fdescfs never
+  matches `-ef`, so a shim never failed the write it was for; and BSD `wc`
+  pads its count. A whole Phase 6 run on a Mac (PLAT-14) found both oracles
+  red on the pristine tree and skipped their targets; its survivors that only
+  macOS keeps alive are ledgered `ENV-DEPENDENT:`.
 - **`group.sh` never takes a repo volume for a Ruby volume** (bugs review
   PRJ-30). Under a nested `REPO_VOLUME_PREFIX` such as `ai-containers-rvm-x`,
   that prefix's repo volume and `:rwcopy` working copy are named like this
