@@ -143,7 +143,8 @@ has COMMIT-OK && pass "a commit works with every scope set to sign it" || fail "
 has ANNOTATED-OK && pass "an annotated tag works" || fail "an annotated tag works -- $out"
 check "a lightweight tag stays lightweight (tag.gpgSign would make it annotated, and open the editor)" \
   "LIGHT-commit" "$(grep -m1 '^LIGHT-' <<<"$out")"
-check "neither gpg, the editor nor a hook from your configuration or template ran" "0" "$(wc -l < "$CALLS")"
+# BSD wc pads its count with spaces (TST-79).
+check "neither gpg, the editor nor a hook from your configuration or template ran" "0" "$(wc -l < "$CALLS" | tr -d ' ')"
 check "the XDG ignore file is not read" "IGNORED-RC=1" "$(grep -m1 '^IGNORED-RC=' <<<"$out")"
 check "the XDG attributes file is not read" "ATTR=f: hostile-attr: unspecified" "$(grep -m1 '^ATTR=' <<<"$out")"
 check "git init makes a SHA-1 repository whatever GIT_DEFAULT_HASH said" "HASH=sha1" "$(grep -m1 '^HASH=' <<<"$out")"
