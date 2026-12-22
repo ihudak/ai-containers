@@ -1197,17 +1197,20 @@ ARG INSTALL_PNPM=0
 RUN if [ "$INSTALL_PNPM" = "1" ]; then npm install -g pnpm; fi
 
 ARG INSTALL_QMD=0
+COPY install-qmd.sh /tmp/install-qmd.sh
 # @tobilu/qmd pulls in tree-sitter, which compiles native addons via node-gyp.
 # build-essential was purged in the cleanup layer above, so reinstall the toolchain
 # just for this layer. Purge it again to keep the image lean — but ONLY when the
 # runtime toolchain isn't needed: ruby, db-clients or c-toolchain set KEEP_BUILD_TOOLCHAIN=1 and rely
 # on build-essential surviving for runtime native compilation, so keep it then.
+# The install is in install-qmd.sh, which works round a broken dependency release
+# (bugs review BLD-15), so tests/test-install-qmd.sh can drive it.
 RUN if [ "$INSTALL_QMD" = "1" ]; then \
       apt-get update && apt-get install -y --no-install-recommends build-essential && \
-      npm install -g @tobilu/qmd && \
+      bash /tmp/install-qmd.sh && \
       if [ "$KEEP_BUILD_TOOLCHAIN" != "1" ]; then apt-get purge -y --auto-remove build-essential; fi && \
       rm -rf /var/lib/apt/lists/*; \
-    fi
+    fi && rm -f /tmp/install-qmd.sh
 
 ARG INSTALL_BUN=0
 RUN if [ "$INSTALL_BUN" = "1" ]; then npm install -g bun; fi

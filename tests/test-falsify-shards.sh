@@ -228,6 +228,19 @@ caught rgrcount 's/FALSIFY_SPLIT_SLICES: [0-9]*/FALSIFY_SPLIT_SLICES: 3/' "a rep
 caught restdrop 's/ rest-2,//' "a matrix missing a slice of rest is caught"
 caught restcount 's/FALSIFY_REST_SLICES: [0-9]*/FALSIFY_REST_SLICES: 3/' "a rest slice count the matrix does not match is caught"
 caught restwhole 's/ --slice "${SHARD#rest-}\/$FALSIFY_REST_SLICES"//' "a rest arm that does not slice is caught"
+# group.sh's slices (bugs review TST-80), the same way, where the workflow cuts
+# it: a matrix without one, a count it does not match, an arm that runs every
+# slice whole, and a rest arm that runs it too.
+has_group=0
+grep -q '^FALSIFY_GROUP_SLICES=.' <(split_env "$WF") && has_group=1
+if (( has_group )); then
+  caught groupdrop 's/ group-2,//' "a matrix missing a slice of group.sh is caught"
+  caught groupcount 's/FALSIFY_GROUP_SLICES: [0-9]*/FALSIFY_GROUP_SLICES: 3/' "a group.sh slice count the matrix does not match is caught"
+  caught groupwhole 's/ --slice "${SHARD#group-}\/$FALSIFY_GROUP_SLICES"//' "a group arm that does not slice is caught"
+  caught groupforgot 's/ --exclude-target "$FALSIFY_GROUP_TARGET"//' "a rest shard that does not leave out group.sh is caught"
+else
+  printf 'SKIP: the workflow names no FALSIFY_GROUP_SLICES, so there are no group-K shards to damage\n'
+fi
 # sandbox-common.sh's slices (GAP-2): the same damages to theirs, and a rest arm
 # that runs it too. Only where the workflow names the target: mgd-ai-containers
 # runs this file against its own workflow, which may not.

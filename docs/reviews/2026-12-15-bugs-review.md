@@ -13,7 +13,7 @@
 
 ## Summary
 
-31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Twelve more are in section 9: GIT-113 (MEDIUM), found while fixing GIT-111; GIT-114 and GIT-115 (LOW), found by the second re-review of GIT-110's fix; TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17; BLD-14 (LOW), found while fixing LNCH-37; TST-75 (MEDIUM, tests and CI), batch 4's own, found when its Tests run came back red on 2026-12-18; TST-76 (LOW, tests only), found by the review of TST-75's fix; TST-77 (LOW, tests only), found by the review of TST-76's fix; and DOC-24 and DOC-25 (LOW, review logs only), found on 2026-12-20 checking what was left open once batch 7 was merged; and TST-78 and TST-79 (LOW, tests only), found by PLAT-14's Phase 6 run on a Mac on 2026-12-22. With them, 43: 1 HIGH, 7 MEDIUM, 35 LOW. Twenty of the 31 were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
+31 bugs: 1 HIGH, 4 MEDIUM, 26 LOW. Fifteen more are in section 9: GIT-113 (MEDIUM), found while fixing GIT-111; GIT-114 and GIT-115 (LOW), found by the second re-review of GIT-110's fix; TST-74 (MEDIUM, tests only), found running batch 3's and batch 4's full suites inside Claude Code on 2026-12-17; BLD-14 (LOW), found while fixing LNCH-37; TST-75 (MEDIUM, tests and CI), batch 4's own, found when its Tests run came back red on 2026-12-18; TST-76 (LOW, tests only), found by the review of TST-75's fix; TST-77 (LOW, tests only), found by the review of TST-76's fix; and DOC-24 and DOC-25 (LOW, review logs only), found on 2026-12-20 checking what was left open once batch 7 was merged; TST-78 and TST-79 (LOW, tests only), found by PLAT-14's Phase 6 run on a Mac on 2026-12-22; TST-80 (MEDIUM, CI) and BLD-15 (MEDIUM), found the same day in the Nightly; and TST-81 (LOW, tests only), found that day in main's Tests run. With them, 46: 1 HIGH, 9 MEDIUM, 36 LOW. Twenty of the 31 were introduced before the window, at least in part: GIT-110 to GIT-112, LNCH-37, LNCH-38, PRJ-30, PRJ-31, PRJ-33, PRJ-34, REPO-33 to REPO-36, RT-19, RT-22 (in a milder form), RT-23, TST-72 (the test's calls of the host's `docker`), DOC-19, DOC-22 and DOC-23. Eight leave an earlier fix incomplete: GIT-112 (GIT-105's and GIT-108's), PRJ-32 (LNCH-31's), REPO-33 (REPO-8's and REPO-21's), RT-19 (RT-17's and RT-9's), RT-20 (RT-13's and RT-15's), RT-21 (RT-16's), TST-72 (TST-70's) and DOC-19 (DOC-3's).
 
 ### HIGH — fix first
 
@@ -534,6 +534,34 @@
 - **What happens:** BSD `wc -l` pads its count with spaces, so the check compared `       0` with `0` and failed with nothing having run.
 - **Expected:** the count compared as a number, on every platform.
 - **Found by:** PLAT-14's Phase 6 run on macOS (`ERROR: oracle 'test-git-config-isolation.sh' is not green on the PRISTINE tree`).
+
+### TST-80: the `group` mutation job reaches its 90-minute limit
+- **Status:** FIXED (2026-12-22, Linux agent). `group.sh` runs as two slices, `group-1` and `group-2` (`.github/workflows/hermetic-checks.yml`: `FALSIFY_GROUP_SLICES: 2`), and `tests/test-falsify-shards.sh` catches a slice missing from the matrix, a count that does not match it, an arm that does not slice and a rest arm that runs it too. How long a slice takes is not measured yet.
+- **Severity:** MEDIUM. CI only, but it cancels the job at random, which leaves main without a green Tests run.
+- **Confidence:** CONFIRMED
+- **Location:** `.github/workflows/hermetic-checks.yml`: `FALSIFY_GROUP_TARGET: group.sh`
+- **Introduced:** by growth of `group.sh` and its test since its shard was made (2026-11-26, at 219 mutants).
+- **What happens:** the job, which ran the target whole, was cancelled at the limit on main (Tests run 50754796832, on 526853b3) and in the Nightly of 2026-12-22 (run 51029305783, the same commit). It took 87 minutes on the next pull request (#494), and 60 to 85 in the runs before.
+- **Suggested fix:** split it by slices, as TST-43 did `repo-git-reset.sh`, rather than raise the limit.
+
+### BLD-15: an image with `qmd=ON` no longer builds, because of a broken release of a dependency
+- **Status:** FIXED (2026-12-22, Linux agent). The qmd layer runs `install-qmd.sh`: where the plain install fails on that file, and only there, it installs qmd without install scripts, puts `stdout-update` back to 4.0.1 inside it, runs the scripts and checks that `node-llama-cpp` loads. It stops doing so by itself once a mended release is out. Its steps, run by hand in a `node:26` container on 2026-12-22, gave a working qmd 2.9.0 after the plain install had failed (hermetic `tests/test-install-qmd.sh`).
+- **Severity:** MEDIUM. Every new build with `qmd=ON` fails, unless docker still has the layer cached.
+- **Confidence:** CONFIRMED
+- **Location:** `Dockerfile`: `ARG INSTALL_QMD=0`
+- **Introduced:** upstream, on 2026-12-22: `stdout-update` 4.1.1 holds its code in `dist/` while its `package.json` names `lib/` (its issue #1161).
+- **What happens:** qmd 2.9.0 pins `node-llama-cpp` 3.22.3, which takes `stdout-update@^4.0.1` and imports it as it loads, so its install script dies with `ERR_MODULE_NOT_FOUND` and npm removes qmd again. The Nightly's `agents` image did not build, and cases 700, 710, 720 and 725 failed with it (run 51029305783). `ipull` 3.9.6, out the same day, pins 4.0.1 for itself only.
+- **Suggested fix:** npm ignores `overrides` for a global install, so put the older version in after an install without scripts, only where the plain one fails for this reason.
+
+### TST-81: the historical gate failed once in the floor job, and its message did not say why
+- **Status:** OPEN; the message is fixed (2026-12-22, Linux agent), the cause is not known. The failure line now carries the inner test's first `FAIL:` line, so the next occurrence names the assertion.
+- **Severity:** LOW. Tests only, seen once, but it turned main red.
+- **Confidence:** CONFIRMED that it happened; its cause is not established.
+- **Location:** `tests/test-falsify-historical.sh`: `expect_verdict()`
+- **Introduced:** not known.
+- **What happens:** in main's Tests run 51105079648 (on 5983c7a9) the bash-floor job failed on `#3 SURVIVED: the DEFECTIVE test does not notice the mutant`, "expected SURVIVED, got KILLED (signal=exit+failline)": the older form of `tests/test-integration-lib.sh`, green on the undamaged library a moment before, printed a `FAIL:` on the damaged one. The same job passed on #494, whose tree is the same. The gate printed the inner lines indented, which `tests/run-all.sh` leaves out of its output, so the log does not say which assertion it was.
+- **What was tried:** the same damage, applied to a clone, with today's `tests/test-integration-lib.sh` run 30 times, six at once, on a busy Linux host (bash there is newer than the floor's): each run printed only the one failure the damage must cause.
+- **Suggested fix:** when it happens again, read the assertion from the log and fix that.
 
 Looked into and not filed: `android_sdk_arch()` (BLD-13's fix) asks the daemon with `docker version`, so under 8 mutants of `sandbox-common.sh` a test of its oracle reached a `docker version` behind a tripwire (2026-12-17); run as they are, the tests that name the Android SDK reach none (measured). It is a read-only query, as `docker context inspect` is for TST-72. Also: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
 

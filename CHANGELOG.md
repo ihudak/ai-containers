@@ -343,6 +343,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **An image with `qmd=ON` builds again** (bugs review BLD-15). A dependency of
+  qmd, `stdout-update` 4.1.1, was published on 2026-12-22 without the files its
+  `package.json` names, and `npm install -g @tobilu/qmd` failed with
+  `ERR_MODULE_NOT_FOUND`. Where that is the failure, the build now installs qmd
+  with `stdout-update` 4.0.1, says so in a `WARNING:`, and checks that it loads;
+  it goes back to the plain install by itself once a mended release is out.
 - **`tests/test-version.sh` no longer fails its two GIT-28 descriptor checks
   when the suite runs inside Claude Code.** They run `version.sh` under
   `ulimit -n 10` and need its cleanup's `rm` to work there. Claude Code puts a
