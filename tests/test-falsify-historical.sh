@@ -234,7 +234,12 @@ expect_verdict() {   # <label> <expected>
     h_pass "$1 — $2 (signal=$V_SIGNAL)"
     return 0
   fi
-  h_fail "$1 — expected $2, got $V_VERDICT (signal=$V_SIGNAL)"
+  # The oracle's first failure goes in the line itself: run-all.sh shows only
+  # this file's own FAIL: lines, so CI's log named no inner assertion (bugs
+  # review TST-81).
+  local first
+  first="$(grep -m1 -E '(^|[[:space:]])FAIL:' "$ORACLE_LOG" | cut -c1-300)"
+  h_fail "$1 — expected $2, got $V_VERDICT (signal=$V_SIGNAL); the oracle's first: ${first:-none}"
   # Indented, so run-all.sh's `^FAIL:` gate counts this file's own failures and
   # not the oracle's transcript.
   grep -E '(^|[[:space:]])FAIL:' "$ORACLE_LOG" | head -5 | sed 's/^/       /'

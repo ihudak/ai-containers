@@ -259,14 +259,14 @@ jobs:
         # (`run.sh --slice K/N`, feature-gaps review GAP-28): its whole run
         # took 405 min on 4 workers, so it is split by mutant, not by target.
         # repo-git-reset-K and rest-K are slices too (bugs review TST-43), and
-        # common-K are sandbox-common.sh's and reposh-K repo.sh's (GAP-2;
+        # so are group-K, group.sh's (TST-80); common-K are sandbox-common.sh's and reposh-K repo.sh's (GAP-2;
         # not repo-K, which would read as repo-git-reset.sh's); buildsh,
         # projinit and syncsh run build.sh, project-init.sh and
         # sync-to-projects.sh whole, and verifyhost and itrun verify-on-host.sh
-        # and tests/integration/run.sh, as version and group run theirs. Each
+        # and tests/integration/run.sh, as version runs version.sh. Each
         # list here and its FALSIFY_*_SLICES below must agree;
         # tests/test-falsify-shards.sh checks that slices 1..N each run once.
-        shard: [repo-git-reset-1, repo-git-reset-2, version, group, project-1, project-2, project-3, project-4, project-5, project-6, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, verifyhost, itrun, rest-1, rest-2, deep]
+        shard: [repo-git-reset-1, repo-git-reset-2, version, group-1, group-2, project-1, project-2, project-3, project-4, project-5, project-6, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, verifyhost, itrun, rest-1, rest-2, deep]
     env:
       FALSIFY_SPLIT_TARGET: repo-git-reset.sh
       # repo-git-reset.sh, and rest below, run as two slices each (bugs review
@@ -297,7 +297,11 @@ jobs:
       # and 70 on 2026-11-26, group.sh 7 min of the 70 (186 mutants), and was
       # cancelled at the cap later that day, with group.sh at 219 mutants and,
       # by the run's timestamps, about twice the time.
+      # It runs as two slices now (bugs review TST-80): whole, it took 60 to 87
+      # min in the runs of 2026-12-20..22 and was cancelled at the cap on main
+      # and in the Nightly.
       FALSIFY_GROUP_TARGET: group.sh
+      FALSIFY_GROUP_SLICES: 2
       # sandbox-common.sh (feature-gaps review GAP-2) has shards of its own by
       # the same rule, run as project.sh's are, with --select-oracles and
       # --stop-at-kill (verify-on-host.sh Phase 6 too, for the target named
@@ -410,7 +414,7 @@ jobs:
             project-*) select=(--target "$FALSIFY_PROJECT_TARGET" --slice "${SHARD#project-}/$FALSIFY_PROJECT_SLICES"
                                --select-oracles --stop-at-kill) ;;
             version) select=(--target "$FALSIFY_VERSION_TARGET") ;;
-            group) select=(--target "$FALSIFY_GROUP_TARGET") ;;
+            group-*) select=(--target "$FALSIFY_GROUP_TARGET" --slice "${SHARD#group-}/$FALSIFY_GROUP_SLICES") ;;
             common-*) select=(--target "$FALSIFY_COMMON_TARGET" --slice "${SHARD#common-}/$FALSIFY_COMMON_SLICES" --select-oracles --stop-at-kill) ;;
             reposh-*) select=(--target "$FALSIFY_REPO_TARGET" --slice "${SHARD#reposh-}/$FALSIFY_REPO_SLICES" --select-oracles --stop-at-kill) ;;
             buildsh) select=(--target "$FALSIFY_BUILD_TARGET" --select-oracles --stop-at-kill) ;;
