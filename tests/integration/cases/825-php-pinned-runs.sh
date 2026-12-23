@@ -67,7 +67,9 @@ used="$(agent_exec "$IT_CID" 'composer config --global cache-dir --no-interactio
 [[ "$used" == "${cache#*|}" ]] && pass "Composer itself uses that cache directory" || fail "composer config cache-dir: '$used'"
 
 # ── 4. A project installs offline, autoloads, and reaches MariaDB ─────────────
-app="$(tar -C "$fixture" -cf - . | docker exec -i -u "$IT_LAUNCH_UID:$IT_LAUNCH_GID" "$IT_CID" \
+# --no-xattrs: macOS's tar writes extended attributes, which the container's warns
+# about on the stderr read here.
+app="$(tar --no-xattrs -C "$fixture" -cf - . | docker exec -i -u "$IT_LAUNCH_UID:$IT_LAUNCH_GID" "$IT_CID" \
          bash -c 'd="$(mktemp -d)" && tar -C "$d" -xf - && printf %s "$d"' 2>&1)"
 if [[ "$app" != /* ]]; then
   fail "could not copy the fixture into the container: $app"

@@ -16,8 +16,10 @@
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ -f "$REPO_DIR/sandbox.sh" ]] || REPO_DIR="$REPO_DIR/base"
+TESTS_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=portability.sh
-source "$REPO_DIR/tests/portability.sh"
+source "$TESTS_HERE/portability.sh"
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
@@ -120,7 +122,7 @@ daemon_case 'arm64 x' x86_64 quiet       # not an architecture name: the shell's
 VOLS="$TMP_ROOT/volumes"; FBIN="$TMP_ROOT/vbin"; mkdir -p "$VOLS" "$FBIN"
 cat > "$FBIN/docker" <<DOCKER
 #!/usr/bin/env bash
-[[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$VOLS" "\$@"
+[[ "\$1" == volume ]] && exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$VOLS" "\$@"
 exit 1
 DOCKER
 chmod +x "$FBIN/docker"
@@ -162,7 +164,7 @@ sb_run() {  # $1 = sandbox.conf body, $2 = container.env body ('' = none), $3…
   [[ -n "$cenv" ]] && printf '%s\n' "$cenv" > "$d/container.env"
   cat > "$d/bin/docker" <<DOCKER
 #!/usr/bin/env bash
-[[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$d/volumes" "\$@"
+[[ "\$1" == volume ]] && exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$d/volumes" "\$@"
 if [[ "\$1" == "run" ]]; then shift; printf '%s\n' "\$@" > "$d/argv"; exit 0; fi
 [[ "\$1" == version && -n "\${FAKE_SERVER_ARCH:-}" ]] && { printf '%s\n' "\$FAKE_SERVER_ARCH"; exit 0; }
 exit 1
