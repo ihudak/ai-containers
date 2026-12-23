@@ -33,7 +33,7 @@ export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
 unset SANDBOX_ENV_PASSTHROUGH CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
       SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE GITHUB_PERSONAL_ACCESS_TOKEN COPILOT_GITHUB_TOKEN \
-      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME
+      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME COLORTERM
 CAPTURE="$TMP/docker-args.txt"
 mkdir -p "$TMP/bin"
 # Records the run args one per line, and copies out what --env-file names while
@@ -233,10 +233,10 @@ warned 1 "the launcher sets AI_CONTAINER_NAME itself" && warned 2 "the launcher 
 # names in launcher_env, so a -e added to `docker run` outside it fails here.
 # The host knobs the launcher passes only when set are set, so theirs count too.
 printf 'APP=1\n' > "$CENV"
-SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t launch
+SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t TERM=xterm-256color COLORTERM=truecolor launch
 e5_names="$(sed -n '/^-e$/{n;s/=.*//;p;}' "$CAPTURE" 2>/dev/null | sort -u)"
 : > "$CENV"; for n in $e5_names; do printf '%s=from-file\n' "$n" >> "$CENV"; done
-SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t launch
+SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t TERM=xterm-256color COLORTERM=truecolor launch
 e5_bad=""; i=0
 for n in $e5_names; do i=$((i + 1)); warned "$i" "" || e5_bad+=" $n"; done
 [[ "$(wc -w <<<"$e5_names")" -ge 15 && -z "$e5_bad" && -z "$(envfile)" ]] \

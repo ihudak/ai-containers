@@ -344,6 +344,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Programs in a container draw the colours your terminal can.** docker says
+  `TERM=xterm` inside and nothing of 24-bit colour, so Claude Code fell back to 16
+  colours: on a light background part of the AI workflow plugins' status line was
+  white on white. The launcher passes `COLORTERM` on where it is `truecolor` or
+  `24bit`, and `TERM` where it is `xterm-256color`. No rebuild is needed; a
+  `COLORTERM` line kept in a `container.env` as a workaround is refused with a
+  warning now and can go.
 - **`tests/test-version.sh` no longer fails its two GIT-28 descriptor checks
   when the suite runs inside Claude Code.** They run `version.sh` under
   `ulimit -n 10` and need its cleanup's `rm` to work there. Claude Code puts a
