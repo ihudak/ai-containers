@@ -493,9 +493,10 @@ rm_fd10_28() {
 # background of a shell without job control ignores it, as the falsify tier's
 # oracles are started, and a bash cannot trap what it started ignoring. GNU
 # env's --default-signal restores it for the check; where env has no such
-# option (BSD's), the check is not applicable.
+# option (BSD's), the check is not applicable. SIGHUP the same, which nohup
+# ignores (bugs review TST-82).
 sigpre28=()
-if env --default-signal=INT true 2>/dev/null; then sigpre28=(env --default-signal=INT); fi
+if env "--default-signal=INT,HUP" true 2>/dev/null; then sigpre28=(env "--default-signal=INT,HUP"); fi
 g28="$TMP/g28"; mkdir -p "$g28"
 printf '*.c filter=pwn28\n' > "$g28/.gitattributes"; printf 'int x;\n' > "$g28/a.c"; printf 'f\n' > "$g28/f"
 if mkrepo "$g28" v2.8.0; then
@@ -600,8 +601,8 @@ if mkrepo "$g28" v2.8.0; then
   mkdir -p "$TMP/slow28" "$TMP/tmpsig28"
   printf '#!/bin/sh\necho "$$" > "%s"\nexec sleep 5\n' "$TMP/ln28.pid" > "$TMP/slow28/ln"; chmod +x "$TMP/slow28/ln"
   for sig28 in INT TERM HUP; do
-    if [[ "$sig28" == INT && -n "$(${sigpre28[@]+"${sigpre28[@]}"} bash -c 'trap -p INT')" ]]; then
-      printf 'NOTE: SIGINT is ignored where this runs; the SIGINT check is not applicable\n'
+    if [[ -n "$(${sigpre28[@]+"${sigpre28[@]}"} bash -c 'trap -p "$1"' _ "$sig28")" ]]; then
+      printf 'NOTE: SIG%s is ignored where this runs; the SIG%s check is not applicable\n' "$sig28" "$sig28"
       continue
     fi
     set -m
@@ -629,8 +630,8 @@ if mkrepo "$g28" v2.8.0; then
   mkdir -p "$TMP/slow28b"
   printf '#!/bin/sh\necho "$$ $PPID" > "%s"\nexec sleep 5\n' "$TMP/ln28b.pid" > "$TMP/slow28b/ln"; chmod +x "$TMP/slow28b/ln"
   for sig28 in INT TERM HUP; do
-    if [[ "$sig28" == INT && -n "$(${sigpre28[@]+"${sigpre28[@]}"} bash -c 'trap -p INT')" ]]; then
-      printf 'NOTE: SIGINT is ignored where this runs; the SIGINT check of the subshell alone is not applicable\n'
+    if [[ -n "$(${sigpre28[@]+"${sigpre28[@]}"} bash -c 'trap -p "$1"' _ "$sig28")" ]]; then
+      printf 'NOTE: SIG%s is ignored where this runs; the SIG%s check of the subshell alone is not applicable\n' "$sig28" "$sig28"
       continue
     fi
     set -m

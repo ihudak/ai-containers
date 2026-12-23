@@ -2107,41 +2107,50 @@ lg_tmp="$TMP/linger2-tmp"; mkdir -p "$lg_tmp"
 CONF_LINGER2="$(conf linger2 'fixture-lib.sh|EXECUTED-WHOLE|test-fx-linger.sh,test-fx-sel-bystander.sh')"
 # Under job control: a non-interactive shell starts a background job with INT
 # ignored (SigIgn 0x6), and a signal ignored on entry cannot be trapped, so
-# the run would never see the INT this case sends.
-set -m
-FALSIFY_REPO="$FX" FALSIFY_CONF="$CONF_LINGER2" TMPDIR="$lg_tmp" FX_LINGER_HARD=1 \
-FX_LINGER_PIDS="$lg_pids" FX_LINGER_COUNT="$TMP/linger2.count" \
-  bash "$RUN" --jobs 1 --controls 0 --timeout 300 --select-oracles > "$TMP/linger2.out" 2>&1 &
-lg_run=$!
-set +m
-for _ in $(seq 1 300); do
-  [[ "$(grep -c . "$lg_pids")" -ge 2 ]] && break
-  sleep 0.1
-done
-if [[ "$(grep -c . "$lg_pids")" -ge 2 ]]; then
-  kill -INT "$lg_run"
-  for _ in $(seq 1 100); do kill -0 "$lg_run" 2>/dev/null || break; sleep 0.1; done
-  if kill -0 "$lg_run" 2>/dev/null; then
-    kill -KILL "$lg_run" 2>/dev/null; wait "$lg_run" 2>/dev/null
-    lg_rc="still running 10s after the INT"
-  else
-    wait "$lg_run"; lg_rc=$?
-  fi
-  check "a run interrupted in its coverage pass exits on the signal (128+INT)" "130" "$lg_rc"
-  lg_alive=""
-  for _ in $(seq 1 50); do
-    lg_alive=""
-    while IFS= read -r p; do kill -0 "$p" 2>/dev/null && lg_alive+=" $p"; done < "$lg_pids"
-    [[ -z "$lg_alive" ]] && break
+# the run would never see the INT this case sends. `set -m` does not undo an
+# ignore this test inherited (started with `&` by a script, say): GNU env's
+# --default-signal does, and where env has none the case is not applicable
+# (bugs review TST-82, as TST-63).
+lg_sig=()
+if env --default-signal=INT true 2>/dev/null; then lg_sig=(env --default-signal=INT); fi
+if [[ -n "$(${lg_sig[@]+"${lg_sig[@]}"} bash -c 'trap -p INT')" ]]; then
+  printf 'NOTE: SIGINT is ignored where this runs; the interrupt checks of the coverage pass are not applicable\n'
+else
+  set -m
+  FALSIFY_REPO="$FX" FALSIFY_CONF="$CONF_LINGER2" TMPDIR="$lg_tmp" FX_LINGER_HARD=1 \
+  FX_LINGER_PIDS="$lg_pids" FX_LINGER_COUNT="$TMP/linger2.count" \
+    ${lg_sig[@]+"${lg_sig[@]}"} bash "$RUN" --jobs 1 --controls 0 --timeout 300 --select-oracles > "$TMP/linger2.out" 2>&1 &
+  lg_run=$!
+  set +m
+  for _ in $(seq 1 300); do
+    [[ "$(grep -c . "$lg_pids")" -ge 2 ]] && break
     sleep 0.1
   done
-  [[ -z "$lg_alive" ]] \
-    && pass "  … and the coverage oracle, deaf to TERM, is gone with its children" \
-    || fail "  … the coverage oracle outlived the run:$lg_alive"
-  check "  … and its scratch is gone" "" "$(find "$lg_tmp" -mindepth 1 -maxdepth 1 -name 'tmp.*' 2>/dev/null)"
-else
-  fail "the lingering coverage oracle never started (out: $(tail -3 "$TMP/linger2.out" | tr '\n' ' '))"
-  kill -TERM "$lg_run" 2>/dev/null; wait "$lg_run" 2>/dev/null
+  if [[ "$(grep -c . "$lg_pids")" -ge 2 ]]; then
+    kill -INT "$lg_run"
+    for _ in $(seq 1 100); do kill -0 "$lg_run" 2>/dev/null || break; sleep 0.1; done
+    if kill -0 "$lg_run" 2>/dev/null; then
+      kill -KILL "$lg_run" 2>/dev/null; wait "$lg_run" 2>/dev/null
+      lg_rc="still running 10s after the INT"
+    else
+      wait "$lg_run"; lg_rc=$?
+    fi
+    check "a run interrupted in its coverage pass exits on the signal (128+INT)" "130" "$lg_rc"
+    lg_alive=""
+    for _ in $(seq 1 50); do
+      lg_alive=""
+      while IFS= read -r p; do kill -0 "$p" 2>/dev/null && lg_alive+=" $p"; done < "$lg_pids"
+      [[ -z "$lg_alive" ]] && break
+      sleep 0.1
+    done
+    [[ -z "$lg_alive" ]] \
+      && pass "  … and the coverage oracle, deaf to TERM, is gone with its children" \
+      || fail "  … the coverage oracle outlived the run:$lg_alive"
+    check "  … and its scratch is gone" "" "$(find "$lg_tmp" -mindepth 1 -maxdepth 1 -name 'tmp.*' 2>/dev/null)"
+  else
+    fail "the lingering coverage oracle never started (out: $(tail -3 "$TMP/linger2.out" | tr '\n' ' '))"
+    kill -TERM "$lg_run" 2>/dev/null; wait "$lg_run" 2>/dev/null
+  fi
 fi
 while IFS= read -r p; do kill -KILL "$p" 2>/dev/null; done < "$lg_pids"
 

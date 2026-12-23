@@ -452,8 +452,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS keeps alive are ledgered `ENV-DEPENDENT:`.
 - **`tests/test-integration-lib.sh` no longer fails by chance** (bugs review
   TST-81). Two calls of a helper shared a scratch directory when they drew the
-  same random number, about one run in 8,000, and the later one could read the
-  earlier one's files.
+  same random number, and the later one could read the earlier one's files:
+  about one run in 8,000 failed on a library with nothing wrong.
+- **Three tests pass where SIGINT or SIGHUP is ignored** (bugs review TST-82),
+  as in a suite started with `&` by a script, or with `nohup`:
+  `tests/test-falsify-run.sh`, `tests/test-run-all.sh` and
+  `tests/test-version.sh` restore the signal for the program they interrupt, or
+  say the check does not apply.
 - **`group.sh` never takes a repo volume for a Ruby volume** (bugs review
   PRJ-30). Under a nested `REPO_VOLUME_PREFIX` such as `ai-containers-rvm-x`,
   that prefix's repo volume and `:rwcopy` working copy are named like this
