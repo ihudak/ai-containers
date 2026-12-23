@@ -6,20 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## v0.12.0 — 2026-12-23
+
+New `sandbox.conf` keys, all off by default. For the image: PHP with Composer,
+ffmpeg and tesseract, and Git LFS. For a group: the Android SDK, installed at its
+first start. For restricted mode: Bitbucket, GitLab, Figma, Google Fonts and
+Expo. And what an agent keeps in `~/.cache`, `/var/tmp` and `~/.local/state` now
+survives a restart.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`, then `./build.sh`
+in the project. A group's first launch copies its old `.cache` folder into a new
+Docker volume and prints the command that removes the old one. A project that
+reached Bitbucket only because `ruby=` was set now needs `bitbucket=ON`.
+
 ### Added
 
-- **Case `086-trusted-nameserver-answer-heals` runs the trusted-answer
-  self-healing of issue #464 against a real `tshark`** (feature-gaps review
-  GAP-37). Until now only a fake one fed the parser, and every integration
-  case ran where the daemon trusts no nameserver. The case mounts a
-  `resolv.conf` naming its resolver: an answer for an allowlisted name is
-  recorded, and after the resolver is gone and neither set holds the address,
-  a dropped connection to it is healed. It passed at its first run: the feature
-  works. Mutations `086-trusted-answer-pkttype-wrong` and
-  `086-trusted-map-not-consulted` fail it. Case 530 gets the copy-as-root
-  mutation its design named, `530-cache-copy-as-root`, which only Colima can
-  see fail, and `530-cache-copied-by-root`, which fails it on Linux too
-  (GAP-38).
 - **`git-lfs=ON | OFF` installs Git LFS in the image.** Git in the container
   had no LFS filter, so a checkout there wrote each LFS-tracked file's pointer
   instead of the file, even when the file was already downloaded in
@@ -175,6 +176,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`group.sh list --sizes` shows each group directory's size** in a `GROUP DIR`
   column; where `du` cannot read all of the directory (a folder the agent made
   unreadable), the total of what it read, as `at least <size>`.
+- **Case `086-trusted-nameserver-answer-heals` runs the trusted-answer
+  self-healing of issue #464 against a real `tshark`** (feature-gaps review
+  GAP-37). Until now only a fake one fed the parser, and every integration
+  case ran where the daemon trusts no nameserver. The case mounts a
+  `resolv.conf` naming its resolver: an answer for an allowlisted name is
+  recorded, and after the resolver is gone and neither set holds the address,
+  a dropped connection to it is healed. It passed at its first run: the feature
+  works. Mutations `086-trusted-answer-pkttype-wrong` and
+  `086-trusted-map-not-consulted` fail it. Case 530 gets the copy-as-root
+  mutation its design named, `530-cache-copy-as-root`, which only Colima can
+  see fail, and `530-cache-copied-by-root`, which fails it on Linux too
+  (GAP-38).
 
 ### Changed
 
@@ -183,7 +196,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Bitbucket (both answer `410` for it), so every image with Ruby could reach
   anyone's Bitbucket repositories from restricted mode, for nothing. A project
   that fetches a gem from a Bitbucket repository, a Gemfile `git:` source for
-  instance, now sets `bitbucket=ON` (below) and rebuilds (issues #474, #475).
+  instance, now sets `bitbucket=ON` (above) and rebuilds (issues #474, #475).
 - **An empty `git ls-files` in the test suite now says why.** Two places
   refused an empty listing without git's own error: `tests/test-bash-floor.sh`
   and the falsify tier's seed (`tests/falsify/run.sh: falsify_seed_tree()`). So
