@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## v0.12.1 — 2026-12-23
+
+One launcher fix, for Macs, and tests that now run there.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`, then `./build.sh`
+in the project (`./runme.sh` does it first). What the image installs is the same,
+so the build comes from cache; without it a launch warns that the image is older.
+
 ### Fixed
 
 - **On a Mac, a byte that is no UTF-8 in a vault's plugin list no longer hides
