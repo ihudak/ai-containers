@@ -2991,6 +2991,9 @@ rm -rf "$V96" "$V96b" "$V96c" "$TMP/v96e" "$V96f" "$V96g" "$TMP/e96" "$TMP/conf9
 # one directory for such a share (_ci_alias_fs, _ci_name), as T92's takes one
 # for a Windows filesystem: casefold tmpfs, which tests it for real, needs a
 # kernel CI's runner does not have.
+# Linux only, as the launcher's own check is (_ci_dir_aliases): where a Mac's
+# directory ignores case, so does its kernel.
+if [[ "$OSTYPE" == linux* ]]; then
 C97="$TMP/ci97"; L97="$TMP/l97/.ai-containers"
 mkdir -p "$C97/v/notes" "$C97/s" "$TMP/l97" && cp -R "$LAUNCHER" "$L97" \
   && awk -v w="$C97" 'index($0, "command=\"${1:-") == 1 {
@@ -3006,6 +3009,9 @@ m97="$(mounts)"
   && pass "T97 VAULT_PATH and SPECS_PATH where case is ignored and the kernel does not are mounted read-only" \
   || fail "T97 pointers on a case-aliasing share (rc=$LAUNCH_RC; $(grep -E 'ERROR|WARNING' "$ERR" | head -2 | tr '\n' ' '); mounts: $(grep -F -e /workspace/vault -e /workspace/specs <<<"$m97" | tr '\n' ' '))"
 rm -rf "$C97" "$TMP/l97"
+else
+  printf 'NOTE: T97 the case-aliasing share check not run: only a Linux kernel makes such a share\n'
+fi
 # _ci_dir_aliases judges a name that is no link: _ci_name takes no link for
 # another spelling, so a link first at the top (.claude before .git) made it
 # answer no, and GIT-41 refused instead (final review of 414e1fd).
@@ -3079,6 +3085,8 @@ VAULT_PATH="$V98" launch "$LAUNCHER" "$TMP/app"
 # have.
 mkdir -p "$TMP/comma98" && cat > "$TMP/comma98/stat" <<STAT98_EOF
 #!/usr/bin/env bash
+# pipefail: stat's own status, by which the launcher tells GNU's from BSD's.
+set -o pipefail
 if [[ "\${LC_ALL:-}" == C ]]; then exec $(command -v stat) "\$@"; fi
 $(command -v stat) "\$@" | sed -E 's/ ([0-9]+)\.([0-9]{9})( |\$)/ \1,\2\3/'
 STAT98_EOF

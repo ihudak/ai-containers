@@ -2325,8 +2325,9 @@ fi
 # pointer written $TMP/PROJ/… for a mount of $TMP/proj, or through macOS's
 # /System/Volumes/Data firmlink, reached the same directory under no source, and
 # nothing was bound or said (bugs review GIT-98). Each way where this host has it;
-# since GIT-114 such a gitdir refuses the launch, one launch for both ways, and
-# the refusal is what is checked.
+# since GIT-114 such a gitdir refuses the launch, and the refusal is what is
+# checked: at the first one met, so each way has a launch of its own (a Mac has
+# both, and one launch for the two named only one).
 if [[ "$(id -u)" != 0 ]]; then
   nm293="$PROJ/node_modules"; wt293="$PROJ/.git/worktrees"; k293s=()
   [[ "$TMP/PROJ" -ef "$PROJ" ]] && k293s+=(k8)
@@ -2339,9 +2340,8 @@ if [[ "$(id -u)" != 0 ]]; then
     # k8: the mount's own directory in another case. k9: through the firmlink.
     [[ " ${k293s[*]} " != *" k8 "* ]] || printf '%s\n' "$TMP/PROJ/node_modules/k8/.git" > "$wt293/k8/gitdir"
     [[ " ${k293s[*]} " != *" k9 "* ]] || printf '%s\n' "/System/Volumes/Data$PROJ/node_modules/k9/.git" > "$wt293/k9/gitdir"
-    for k293 in "${k293s[@]}"; do chmod 000 "$nm293/$k293"; done
-    launch_timed 120 ..
     for k293 in "${k293s[@]}"; do
+      chmod 000 "$nm293/$k293"; launch_timed 120 ..; chmod 755 "$nm293/$k293"
       case "$k293" in
         k8) w293="a checkout named with the mount's directory in another case" ;;
         k9) w293="a checkout named through the /System/Volumes/Data firmlink" ;;
@@ -2351,7 +2351,7 @@ if [[ "$(id -u)" != 0 ]]; then
         && pass "G293 $w293, made unsearchable, refuses the launch (GIT-114)" \
         || fail "G293 $k293: $w293 (rc=$LAUNCH_RC; $(grep -m1 -F ERROR "$ERR"))"
     done
-    for k293 in "${k293s[@]}"; do chmod 755 "$nm293/$k293"; rm -rf "${nm293:?}/$k293"; done
+    for k293 in "${k293s[@]}"; do rm -rf "${nm293:?}/$k293"; done
     "${G[@]}" -C "$PROJ" worktree prune 2>/dev/null
     for k293 in "${k293s[@]}"; do "${G[@]}" -C "$PROJ" branch -q -D "b293$k293" 2>/dev/null; done
   else
@@ -3569,7 +3569,8 @@ done
     ! _git_rec_has "${t%%|*}" "${t#*|}" || { ok=""; printf '  found: %s\n' "$t"; }
   done
   _git_report_record /a/.git "" "9 5 100.000000001"; _git_report_record /c/.git "" "9 10 400.000000004"
-  [[ -n "$ok" && "$(wc -l < "$_git_reported_file")" == 8 && "${#_git_reported_sec[@]}" == 5 ]] \
+  # -eq: macOS's wc pads its count with blanks.
+  [[ -n "$ok" && "$(wc -l < "$_git_reported_file")" -eq 8 && "${#_git_reported_sec[@]}" == 5 ]] \
     && grep -qxF '9 10 400.000000004 /c/.git' "$_git_reported_file" \
     && _git_rec_has "9 10 400" /c/.git \
     && [[ "${_git_rec_i[*]}" == "9 5 100,000000001 9 6 200 9 11 500,000000001 9 11 500,000000002 9 10 400.000000004" ]] ) \

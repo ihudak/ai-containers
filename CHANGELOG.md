@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **On a Mac, a byte that is no UTF-8 in a vault's plugin list no longer hides
+  the plugins' names.** The launcher reads `community-plugins.json` through
+  `tr`, which on macOS stops at such a byte, so it said the file "changed while
+  it was read" and named no plugin, at every launch. An agent that could write
+  the file could plant one. It reads the file in the C locale now.
+- **Six launcher checks work on a Mac** (tests only): `G293`, `G336`, `G342`,
+  `G344` and two of `T98` failed there on what only Linux has, and `T97`, about
+  a share only a Linux kernel makes, is not run there.
 - **Integration cases 820 and 825 run from a Mac.** macOS's `tar` writes
   extended attributes, the container's warned about each, and the cases read
   the warning as the directory they had copied the fixture to. They pass
