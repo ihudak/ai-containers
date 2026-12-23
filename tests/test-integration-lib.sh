@@ -1077,8 +1077,10 @@ chmod +x "$MB_BIN/docker"
 # lib.sh's source-time resolution never reaches the fake with a `context
 # inspect` it has no arm for (same reason ar_run below does it).
 mb_run() {
-  local scratch="$TMP/mb-scratch-$RANDOM"
-  mkdir -p "$scratch"
+  # mktemp, not a name with $RANDOM in it: two calls that drew one number shared
+  # the directory, and the `head -1` below then named the other call's (TST-81).
+  local scratch
+  scratch="$(mktemp -d "$TMP/mb-scratch.XXXXXX")" || return 1
   : > "$TMP/mb-calls.log"
   MB_CONTAINER="$1" MB_LOG="$TMP/mb-calls.log" IT_DOCKER_HOST="" PATH="$MB_BIN:$PATH" IT_SCRATCH="$scratch" \
     bash -c ". '$LIB'; dump_blocked_forensics fake-cid" >"$TMP/mb-report.txt" 2>&1

@@ -536,7 +536,7 @@
 - **Found by:** PLAT-14's Phase 6 run on macOS (`ERROR: oracle 'test-git-config-isolation.sh' is not green on the PRISTINE tree`).
 
 ### TST-80: the `group` mutation job reaches its 90-minute limit
-- **Status:** FIXED (2026-12-22, Linux agent). `group.sh` runs as two slices, `group-1` and `group-2` (`.github/workflows/hermetic-checks.yml`: `FALSIFY_GROUP_SLICES: 2`), and `tests/test-falsify-shards.sh` catches a slice missing from the matrix, a count that does not match it, an arm that does not slice and a rest arm that runs it too. How long a slice takes is not measured yet.
+- **Status:** FIXED (2026-12-22, Linux agent). `group.sh` runs as two slices, `group-1` and `group-2` (`.github/workflows/hermetic-checks.yml`: `FALSIFY_GROUP_SLICES: 2`), and `tests/test-falsify-shards.sh` catches a slice missing from the matrix, a count that does not match it, an arm that does not slice and a rest arm that runs it too. A slice took 30 to 52 minutes in its first three runs (two on #496, one on main, 2026-12-22 and 23).
 - **Severity:** MEDIUM. CI only, but it cancels the job at random, which leaves main without a green Tests run.
 - **Confidence:** CONFIRMED
 - **Location:** `.github/workflows/hermetic-checks.yml`: `FALSIFY_GROUP_TARGET: group.sh`
@@ -545,23 +545,22 @@
 - **Suggested fix:** split it by slices, as TST-43 did `repo-git-reset.sh`, rather than raise the limit.
 
 ### BLD-15: an image with `qmd=ON` no longer builds, because of a broken release of a dependency
-- **Status:** FIXED (2026-12-22, Linux agent). The qmd layer runs `install-qmd.sh`: where the plain install fails on that file, and only there, it installs qmd without install scripts, puts `stdout-update` back to 4.0.1 inside it, runs the scripts and checks that `node-llama-cpp` loads. It stops doing so by itself once a mended release is out. Its steps, run by hand in a `node:26` container on 2026-12-22, gave a working qmd 2.9.0 after the plain install had failed (hermetic `tests/test-install-qmd.sh`).
+- **Status:** FIXED upstream: `stdout-update` 4.1.2, out on 2026-12-22 at 22:02 UTC, holds the files its `package.json` names, and on 2026-12-23 the plain install in a `node:26` container gave a working qmd 2.9.0 with it. #496 (2026-12-22) had the qmd layer run a script that put 4.0.1 in where the plain install failed on that file. It was merged two hours after the mended release and never ran in a build of main, so it was removed on 2026-12-23, the user's choice: it knew this one release and no other.
 - **Severity:** MEDIUM. Every new build with `qmd=ON` fails, unless docker still has the layer cached.
 - **Confidence:** CONFIRMED
 - **Location:** `Dockerfile`: `ARG INSTALL_QMD=0`
 - **Introduced:** upstream, on 2026-12-22: `stdout-update` 4.1.1 holds its code in `dist/` while its `package.json` names `lib/` (its issue #1161).
 - **What happens:** qmd 2.9.0 pins `node-llama-cpp` 3.22.3, which takes `stdout-update@^4.0.1` and imports it as it loads, so its install script dies with `ERR_MODULE_NOT_FOUND` and npm removes qmd again. The Nightly's `agents` image did not build, and cases 700, 710, 720 and 725 failed with it (run 51029305783). `ipull` 3.9.6, out the same day, pins 4.0.1 for itself only.
-- **Suggested fix:** npm ignores `overrides` for a global install, so put the older version in after an install without scripts, only where the plain one fails for this reason.
+- **If it happens again:** npm ignores `overrides` for a global install, so put the older version in after an install without scripts, only where the plain one fails for this reason, as 46c3b4de did.
 
-### TST-81: the historical gate failed once in the floor job, and its message did not say why
-- **Status:** OPEN; the message is fixed (2026-12-22, Linux agent), the cause is not known. The failure line now carries the inner test's first `FAIL:` line, so the next occurrence names the assertion.
+### TST-81: the historical gate failed once in the floor job, because two calls in the test it runs can share a scratch directory
+- **Status:** FIXED (2026-12-23, Linux agent). `mb_run()` in `tests/test-integration-lib.sh` makes its directory with `mktemp -d`. That this is what failed on 2026-12-22 is inferred, not shown: that run's log does not name the assertion, which the gate's message has done since #496.
 - **Severity:** LOW. Tests only, seen once, but it turned main red.
-- **Confidence:** CONFIRMED that it happened; its cause is not established.
-- **Location:** `tests/test-falsify-historical.sh`: `expect_verdict()`
-- **Introduced:** not known.
-- **What happens:** in main's Tests run 51105079648 (on 5983c7a9) the bash-floor job failed on `#3 SURVIVED: the DEFECTIVE test does not notice the mutant`, "expected SURVIVED, got KILLED (signal=exit+failline)": the older form of `tests/test-integration-lib.sh`, green on the undamaged library a moment before, printed a `FAIL:` on the damaged one. The same job passed on #494, whose tree is the same. The gate printed the inner lines indented, which `tests/run-all.sh` leaves out of its output, so the log does not say which assertion it was.
-- **What was tried:** the same damage, applied to a clone, with today's `tests/test-integration-lib.sh` run 30 times, six at once, on a busy Linux host (bash there is newer than the floor's): each run printed only the one failure the damage must cause.
-- **Suggested fix:** when it happens again, read the assertion from the log and fix that.
+- **Confidence:** CONFIRMED for the defect (forced, below); LIKELY as the cause of that run.
+- **Location:** `tests/test-integration-lib.sh`: `mb_run()`
+- **Introduced:** 3cb0955d (2026-08-11), with one pair of calls that could fail; dff7e42c (2026-12-12) added three calls, and with them the other three pairs.
+- **What happens:** in main's Tests run 51105079648 (on 5983c7a9) the bash-floor job failed on `#3 SURVIVED: the DEFECTIVE test does not notice the mutant`, "expected SURVIVED, got KILLED (signal=exit+failline)": the inner test, green on the undamaged library a moment before, printed a `FAIL:` on the damaged one. The same job passed on #494, whose tree is the same. `mb_run()` named its scratch directory `mb-scratch-` and `$RANDOM`, and took the first `case-*` directory in it for its own. Where two of its five calls drew the same number, the later one could read the earlier one's directory, and the test failed on a library with nothing wrong.
+- **Evidence:** made to share a number, calls 1 and 2, 1 and 4, 2 and 4, and 3 and 4 each fail the test in 3 or 4 runs of 4, and the other six pairs never. Four pairs of 32,768 numbers make that about one run in 8,000, on a runner of any speed; the failed job was not slow (117 s, among 111 to 128 in the 24 runs around it), and it is the only failure of this gate in the 95 red Tests and Nightly runs before 2026-12-23. The gate's own step, run 1,249 times in `ubuntu:22.04` with 5983c7a9's tree, did not fail, which leaves no room for a common cause and is expected of this one.
 
 Looked into and not filed: `android_sdk_arch()` (BLD-13's fix) asks the daemon with `docker version`, so under 8 mutants of `sandbox-common.sh` a test of its oracle reached a `docker version` behind a tripwire (2026-12-17); run as they are, the tests that name the Android SDK reach none (measured). It is a read-only query, as `docker context inspect` is for TST-72. Also: `submodule.<name>.gitdir`, which git 2.56 reads under `extensions.submodulePathConfig` and the launcher does not. Pointed at a bare repository planted in the checkout, with a `post-checkout` hook, `git submodule update --init` refused it ("refusing to create/use … in another submodule's git dir"), and the hook did not run (git 2.56.1).
 
