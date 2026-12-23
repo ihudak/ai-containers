@@ -12,8 +12,10 @@
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ -f "$REPO_DIR/sandbox.sh" ]] || REPO_DIR="$REPO_DIR/base"
+TESTS_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=portability.sh
-source "$REPO_DIR/tests/portability.sh"
+source "$TESTS_HERE/portability.sh"
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
@@ -75,7 +77,7 @@ done
 for kv in 'ffmpeg=OFF' 'tesseract=OFF' 'tesseract-languages='; do
   grep -qx "$kv" "$REPO_DIR/sandbox.conf" && pass "sandbox.conf ships $kv" || fail "sandbox.conf ships $kv"
 done
-left="$(grep -rln 'SURY_PHP_KEY_FPR' "$REPO_DIR"/Dockerfile "$REPO_DIR"/*.sh "$REPO_DIR"/tests "$REPO_DIR"/docs/components "$REPO_DIR"/AGENTS.md 2>/dev/null | grep -v 'test-media-tools.sh')"
+left="$(grep -rln 'SURY_PHP_KEY_FPR' "$REPO_DIR"/Dockerfile "$REPO_DIR"/*.sh "$TESTS_HERE" "$REPO_DIR"/docs/components "$REPO_DIR"/AGENTS.md 2>/dev/null | grep -v 'test-media-tools.sh')"
 [[ -z "$left" ]] && pass "no SURY_PHP_KEY_FPR is left (BuildKit warned on KEY in an ARG name)" || fail "SURY_PHP_KEY_FPR still in: $left"
 
 # ── Part E: the Dockerfile layers ──────────────────────────────────────────────

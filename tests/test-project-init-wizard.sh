@@ -21,6 +21,7 @@ set -uo pipefail
 # Hermetic: the developer's own pointers must not reach a run.
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR WIZ_TMPDIR
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ -f "$REPO_DIR/sandbox.sh" ]] || REPO_DIR="$REPO_DIR/base"
 TESTS_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$TESTS_HERE/portability.sh"
 fails=0
