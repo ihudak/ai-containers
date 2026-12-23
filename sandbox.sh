@@ -9899,6 +9899,14 @@ run_container() {
   engine_version="$(version_engine "$script_dir" 2>/dev/null)" || engine_version=""
   [[ -n "$engine_version" ]] || engine_version="unknown"
 
+  # What the terminal this launch was started from can draw. docker's -t says `xterm`
+  # and nothing else, which a program inside reads as 16 colours. TERM goes in only as
+  # xterm-256color, which the image has a terminfo entry for: one it does not know
+  # breaks less, vim and top.
+  local term_env=()
+  [[ "${TERM:-}" != xterm-256color ]] || term_env+=(-e TERM="$TERM")
+  case "${COLORTERM:-}" in truecolor|24bit) term_env+=(-e COLORTERM="$COLORTERM") ;; esac
+
   # Every -e this launch passes, in one array: container_env_filter reads the names
   # from it, so a key added here is refused from container.env with no second edit.
   local launcher_env=(
@@ -9911,6 +9919,7 @@ run_container() {
     -e AI_CONTAINER_NAME="$container_name"
     -e AI_CONTAINER_VERSION="$engine_version"
     -e AI_MACHINE_NAME="$machine_name"
+    ${term_env[@]+"${term_env[@]}"}
     -e IMAGE_NAME="$image_name"
     -e SANDBOX_UID="${SANDBOX_UID:-$(id -u)}"
     -e SANDBOX_GID="${SANDBOX_GID:-$(id -g)}"

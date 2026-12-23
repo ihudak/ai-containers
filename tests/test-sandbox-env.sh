@@ -286,6 +286,18 @@ out_m="$( ( unset AI_MACHINE_NAME; apply; printf 'GOT %s\n' "${AI_MACHINE_NAME:-
 grep -qxF 'GOT ' <<<"$out_m" && pass "a committed sandbox.env cannot set AI_MACHINE_NAME" \
   || fail "sandbox.env set AI_MACHINE_NAME (got: $(grep GOT <<<"$out_m"))"
 rmk
+# COLORTERM and TERM say what your terminal draws: a committed sandbox.env cannot
+# say it for everyone's, sandbox.local.env can where the terminal does not (ssh).
+mk
+printf 'COLORTERM=truecolor\nTERM=xterm-256color\n' > "$PORTABLE"
+out_t="$( ( unset COLORTERM TERM; apply; printf 'GOT %s|%s\n' "${COLORTERM:-}" "${TERM:-}" ) 2>&1 )"
+grep -qxF 'GOT |' <<<"$out_t" && pass "a committed sandbox.env cannot set COLORTERM or TERM" \
+  || fail "sandbox.env set COLORTERM or TERM (got: $(grep GOT <<<"$out_t"))"
+printf 'COLORTERM=truecolor\n' > "$LOCAL"
+out_t="$( ( unset COLORTERM; apply; printf 'GOT %s\n' "${COLORTERM:-}" ) 2>&1 )"
+grep -qxF 'GOT truecolor' <<<"$out_t" && pass "COLORTERM comes from sandbox.local.env where the terminal says nothing" \
+  || fail "COLORTERM local-only (got: $(grep GOT <<<"$out_t"))"
+rmk
 # The allow-list must not drift from what the launcher documents: every variable
 # in AGENTS.md's sandbox.sh table is either accepted from sandbox.env or one of
 # the few kept to the machine (the tokens).
