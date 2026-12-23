@@ -32,7 +32,7 @@ source "$REPO_DIR/version.sh"
 source "$REPO_DIR/project-files.sh"
 # Set by project-files.sh, and the out-variable the helpers here write: named
 # for shellcheck, which does not follow the source.
-: "${_proj_dest_fd:=}" "${_proj_why:=}"; v=""
+: "${_proj_dest_fd:=}" "${_proj_why:=}" "${_proj_tracked:=}"; v=""
 
 # ── _proj_read ────────────────────────────────────────────────────────────────
 printf 'hello\n' > "$TMP/r1"; chmod 640 "$TMP/r1"
@@ -322,6 +322,74 @@ if mksparse "$P/sp" src && mksparse "$P/spc" .ai-containers; then
   check "a sparse index that lists the copy counts as tracking it" '[[ "$got" == 0 && ! -e "$P/spc/.gitignore" && ! -s "$TMP/eai.out" ]]' "got '$got': $(cat "$TMP/eai.out")"
 else
   printf 'NOTE: this git makes no sparse index; the sparse-index checks are not applicable\n'
+fi
+
+# ── proj_untracked_note ──────────────────────────────────────────────────────
+# A project that keeps the engine in git is told which synced files its index
+# lacks (GAP-39); every other one is told nothing, and every way out is a 0, for
+# a sync under set -e.
+U="$TMP/unt"
+mkeng() {  # DIR TRACKED-FILE... — a repository with a, b and Dockerfile there, those in its index
+  local d="$1" f; shift
+  mkrepo "$d" && mkdir -p "$d/.ai-containers/tools.d" || return 1
+  for f in Dockerfile a.sh b.sh tools.d/t.conf; do printf 'x\n' > "$d/.ai-containers/$f"; done
+  for f in "$@"; do git -C "$d" add -f -- ".ai-containers/$f" || return 1; done
+}
+unt() { local d="$1"; shift; ( set -e; proj_untracked_note "$d" "$@" ) > "$TMP/unt.out" 2>&1; echo $?; }
+mkeng "$U/two" Dockerfile a.sh
+got="$(unt "$U/two" a.sh b.sh Dockerfile tools.d/t.conf gone.sh)"
+check "untracked note: the synced files the index lacks are counted and named, each in the command" \
+  '[[ "$got" == 0 && "$(grep -c "NOTE: two keeps .ai-containers/ in git, but not 2 of the files" "$TMP/unt.out")" == 1 ]] && grep -qx "        git -C $U/two add -f -- .ai-containers/b.sh .ai-containers/tools.d/t.conf" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out")"
+git -C "$U/two" add -f -- .ai-containers/b.sh .ai-containers/tools.d/t.conf
+got="$(unt "$U/two" a.sh b.sh Dockerfile tools.d/t.conf gone.sh)"
+check "untracked note: nothing once they are staged" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"
+# A name that only starts or ends like one in the index is not in it.
+mkeng "$U/part" Dockerfile tools.d/t.conf; printf 'x\n' > "$U/part/.ai-containers/t.conf"; printf 'x\n' > "$U/part/.ai-containers/Docker"
+got="$(unt "$U/part" t.conf Docker)"
+check "untracked note: a name is matched whole" '[[ "$got" == 0 ]] && grep -qF "but not 2 of" "$TMP/unt.out" && grep -qF -- "-- .ai-containers/t.conf .ai-containers/Docker" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out")"
+# Each name is quoted for a paste, and one git would quote (a byte past ASCII)
+# is known by its own spelling.
+mkeng "$U/odd" Dockerfile; printf 'x\n' > "$U/odd/.ai-containers/my \$(x).txt"; printf 'x\n' > "$U/odd/.ai-containers/café.txt"
+git -C "$U/odd" add -f -- .ai-containers/café.txt
+got="$(unt "$U/odd" 'my $(x).txt' café.txt)"
+check "untracked note: a file's name is quoted, and one past ASCII is found in the index" \
+  '[[ "$got" == 0 ]] && grep -qF "but not 1 of" "$TMP/unt.out" && grep -qxF "        git -C $U/odd add -f -- .ai-containers/my\\ \\\$\\(x\\).txt" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out")"
+# An index the agent filled does not hold the sync up: each file is looked up
+# in it, not searched for (340 files in 40,000 names take over 10 s that way).
+mkeng "$U/huge" Dockerfile
+hb="$(printf x | git -C "$U/huge" hash-object -w --stdin)"
+awk -v b="$hb" 'BEGIN { for (i = 0; i < 40000; i++) printf "100644 %s\t.ai-containers/z/%06d\n", b, i }' | git -C "$U/huge" update-index --index-info
+many=(); for (( n = 0; n < 340; n++ )); do many+=("m$n"); printf 'x\n' > "$U/huge/.ai-containers/m$n"; done
+# The read has a minute, not version.sh's 10 s, and its answer then stands in
+# for it: what is timed is the lookup alone.
+vs="${_ver_secs:-}"; _ver_secs=60; _proj_index_tracks "$U/huge/.git" "$U/huge/.git"; _ver_secs="$vs"
+hn="$(grep -c . <<<"$_proj_tracked")"
+t6=$SECONDS; got="$( ( _hl="$_proj_tracked"; _proj_index_tracks() { _proj_tracked="$_hl"; }; proj_untracked_note "$U/huge" "${many[@]}" > "$TMP/unt.out"; echo $? ) )"; t6=$(( SECONDS - t6 ))
+check "untracked note: 340 files against an index of 40,000 names take a few seconds at most" \
+  '[[ "$got" == 0 && "$hn" == 40001 ]] && (( t6 < 6 )) && grep -qF "but not 340 of" "$TMP/unt.out"' "got '$got', $hn names, ${t6}s: $(head -c 200 "$TMP/unt.out")"
+mkeng "$U/conf" a.sh
+got="$(unt "$U/conf" b.sh Dockerfile)"
+check "untracked note: a project that versions some files but not the engine is left alone" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"
+mkdir -p "$U/none/.ai-containers"; : > "$U/none/.ai-containers/b.sh"
+got="$(unt "$U/none" b.sh)"
+check "untracked note: a project that is no repository gets none" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"
+mkrepo "$U/empty" && mkdir -p "$U/empty/.ai-containers" && : > "$U/empty/.ai-containers/b.sh"
+got="$(unt "$U/empty" b.sh)"
+check "untracked note: a repository that tracks none of it gets none" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"
+mkeng "$U/cd" Dockerfile && printf 'nowhere\n' > "$U/cd/.git/commondir"
+got="$(unt "$U/cd" b.sh)"
+check "untracked note: a commondir that cannot be read gives none, and a 0" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"
+# A .git file (a linked worktree, a submodule) is followed; the path is quoted.
+mkdir -p "$U/sp ace" && mv "$U/part/.ai-containers" "$U/sp ace/" && printf 'gitdir: %s\n' "$U/part/.git" > "$U/sp ace/.git"
+got="$(unt "$U/sp ace" a.sh)"
+check "untracked note: a .git file is followed, and the project's path quoted" \
+  '[[ "$got" == 0 ]] && grep -qF "NOTE: sp ace keeps" "$TMP/unt.out" && grep -qF "unt/sp\\ ace add -f -- .ai-containers/a.sh" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out")"
+# An index read only in part lists some of what is there: no claim is made.
+if [[ -d "$P/spc/.git" && "$("${G6[@]}" -C "$P/spc" config --get index.sparse 2>/dev/null)" == true ]]; then
+  : > "$P/spc/.ai-containers/Dockerfile"; : > "$P/spc/.ai-containers/b.sh"; "${G6[@]}" -C "$P/spc" add -f .ai-containers/Dockerfile
+  got="$(unt "$P/spc" b.sh)"
+  _proj_index_tracks "$P/spc/.git" "$P/spc/.git"; rc=$?
+  check "untracked note: an index read only in part gives none" '[[ "$got" == 0 && ! -s "$TMP/unt.out" && "$rc" == 0 && -z "$_proj_tracked" ]]' "got '$got', tracks $rc: $(cat "$TMP/unt.out")"
 fi
 # Ignored by your global excludes, as git takes them: core.excludesFile, also
 # relative (from the work tree's top, wherever the sync runs), and the XDG

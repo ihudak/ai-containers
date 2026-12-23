@@ -141,6 +141,41 @@ else
   fail "  … and the report lists the non-docs merge the notes should account for (got: $(tr '\n' '|' <<< "$out"))"
 fi
 
+# ── 2b. entries are counted, not the headings they stand under ───────────────
+# Unreleased is written as Added / Changed / Fixed with one bullet an entry. The
+# headings alone describe nothing, and counting them reported 111 entries as 3
+# and let --check pass a release with none (bugs review BLD-16).
+unreleased_is() {  # <dir> <printf-format> — a committed Unreleased of exactly this
+  mk_world "$1" "" "sandbox.sh"
+  # shellcheck disable=SC2059  # the body is the format
+  { printf '# Changelog\n\n## Unreleased\n\n'; printf "$2"; printf '\n## v1.0.0 — 2026-01-01\n\n### something\n\n- released.\n'; } > "$1/CHANGELOG.md"
+  git -C "$1" add -A >/dev/null; git -C "$1" commit -qm "docs: note it"
+}
+unreleased_is "$TMP/headings" '### Added\n\n### Changed\n\n### Fixed\n'
+out="$(run "$TMP/headings")"
+if grep -q "EMPTY UNRELEASED" <<< "$out" && grep -qx 'Unreleased: 0 entries' <<< "$out"; then
+  pass "headings with nothing under them are an empty Unreleased"
+else
+  fail "headings with nothing under them are an empty Unreleased (got: $(tr '\n' '|' <<< "$out"))"
+fi
+check_rc "  … and --check exits 1 on it" "1" "$(rc_of "$TMP/headings" --check)"
+unreleased_is "$TMP/bullets" '### Added\n\n- one,\n  over two lines\n- two\n\n### Changed\n\n### Fixed\n\n- three\n  - a detail of three\n- four\n'
+out="$(run "$TMP/bullets")"
+if grep -qx 'Unreleased: 4 entries' <<< "$out"; then
+  pass "each top-level bullet is one entry, its other lines and its own list none"
+else
+  fail "each top-level bullet is one entry, its other lines and its own list none (got: $(tr '\n' '|' <<< "$out"))"
+fi
+check_rc "  … and --check exits 0" "0" "$(rc_of "$TMP/bullets" --check)"
+# Prose counts too, one entry a heading, and so does prose with no heading.
+unreleased_is "$TMP/prose" 'Prose of its own,\nover two lines.\n\n### Fixed\n\nA fix told in prose.\n\nIn two paragraphs.\n'
+out="$(run "$TMP/prose")"
+if grep -qx 'Unreleased: 2 entries' <<< "$out"; then
+  pass "prose is one entry a heading, and one before the first"
+else
+  fail "prose is one entry a heading, and one before the first (got: $(tr '\n' '|' <<< "$out"))"
+fi
+
 # ── 3. THE RELEASE COMMIT: docs-only work, empty Unreleased, no alarm ────────
 # This is the case that ruled out the per-PR gate. Immediately after a release
 # the Unreleased section is empty BY CONSTRUCTION; if docs-only changes counted,

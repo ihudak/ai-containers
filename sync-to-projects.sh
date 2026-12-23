@@ -423,6 +423,20 @@ warn_host_group() {
   done
 }
 
+# sync_engine_files ENGINE-DIR OUTVAR — into OUTVAR, relative to .ai-containers/,
+# each file a sync copies from ENGINE-DIR, and the two it keeps that a clone also
+# needs: sandbox.conf, without which there is no build, and the .gitignore that
+# keeps sandbox.local.env out. Not sandbox.env or runme.sh, which a project may
+# keep to itself, and not custom.txt, which is never copied.
+sync_engine_files() {
+  local -n _sef_out=$2
+  local _sef_f
+  _sef_out=("${AI_CONTAINERS_SHARED_FILES[@]}" engine-version .gitignore sandbox.conf)
+  for _sef_f in "$1"/{allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d,tools.d,services.d}/*; do
+    if [[ -f "$_sef_f" && "${_sef_f##*/}" != custom.txt ]]; then _sef_out+=("${_sef_f#"$1/"}"); fi
+  done
+}
+
 sync_project() {
   local project_path="$1"
   local dest="${project_path}/.ai-containers"
@@ -505,6 +519,11 @@ sync_project() {
 
   # Keep the project's .ai-containers/ working copy out of the project's repo.
   ensure_ai_containers_ignored "$project_path"
+
+  # And where the project keeps it in its repo, name what a clone would lack (GAP-39).
+  local -a engine_files
+  sync_engine_files "$script_dir" engine_files
+  proj_untracked_note "$project_path" "${engine_files[@]}"
 
   proj_dest_unpin
   if (( _sync_errors > errors_before )); then printf '  INCOMPLETE (see ERROR above)\n'; else printf '  OK\n'; fi

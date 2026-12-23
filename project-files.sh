@@ -171,20 +171,9 @@ ensure_ai_containers_ignored() {
   local project_path="$1" gd="" cdir="" rc name
   [[ "${AI_CONTAINERS_NO_GITIGNORE:-0}" == "1" ]] && return 0
   name="$(basename "$project_path")"
-  if [[ -L "$project_path/.git" ]]; then
-    _proj_gi_note "its .git is a link, which is not followed" "$name"; return 0
-  elif [[ -d "$project_path/.git" ]]; then
-    gd="$project_path/.git"
-  elif [[ -f "$project_path/.git" ]]; then
-    rc=0; _proj_ptr "$project_path/.git" gd || rc=$?
-    if (( rc == 2 )); then _proj_gi_note "no temporary directory could be made" "$name"; return 0; fi
-    if (( rc != 0 )) || [[ "$gd" != "gitdir: "* ]] \
-       || ! _proj_resolve "$project_path" "${gd#gitdir: }" gd; then
-      _proj_gi_note "its .git names no git directory that can be read" "$name"; return 0
-    fi
-  else
-    return 0
-  fi
+  rc=0; _proj_gitdir "$project_path" gd || rc=$?
+  (( rc != 1 )) || return 0
+  if (( rc != 0 )); then _proj_gi_note "$_proj_why" "$name"; return 0; fi
   # The project's own file, in the agent's tree: built privately and renamed
   # in (PRJ-10). A link is left alone — git does not follow one either — and named.
   local gi="${project_path}/.gitignore" tmpd perms
@@ -272,6 +261,23 @@ _proj_resolve() {
   IFS= read -r -d '' _pr_out < <(cd -P -- "$_pr_p" 2>/dev/null && printf '%s\0' "$PWD") || { _pr_out=""; return 1; }
 }
 
+# _proj_gitdir PROJECT OUTVAR — the git directory of the repository whose top is
+# PROJECT: its .git, or the one its .git file names. 1 when it has no .git, 2
+# when it has one that is not followed or cannot be read, why in _proj_why.
+_proj_gitdir() {
+  local -n _pg_out=$2
+  local _pg_p="" _pg_rc=0
+  _pg_out="" _proj_why=""
+  if [[ -L "$1/.git" ]]; then _proj_why="its .git is a link, which is not followed"; return 2; fi
+  if [[ -d "$1/.git" ]]; then _pg_out="$1/.git"; return 0; fi
+  [[ -f "$1/.git" ]] || return 1
+  _proj_ptr "$1/.git" _pg_p || _pg_rc=$?
+  if (( _pg_rc == 2 )); then _proj_why="no temporary directory could be made"; return 2; fi
+  if (( _pg_rc != 0 )) || [[ "$_pg_p" != "gitdir: "* ]] || ! _proj_resolve "$1" "${_pg_p#gitdir: }" "$2"; then
+    _proj_why="its .git names no git directory that can be read"; return 2
+  fi
+}
+
 # _proj_common GITDIR OUTVAR — the common directory: the one GITDIR's commondir
 # names (a linked worktree's), or GITDIR itself. Fails when a commondir is there
 # but cannot be read as git reads it.
@@ -324,11 +330,12 @@ _proj_ignored_elsewhere() {
 # no installer on a Mac). One that is not a regular file — a FIFO hung every
 # sync — is not read, and neither is one git reads only in part: a sparse index
 # needs the objects, and git, without them, says error: and exits 0, as
-# sandbox.sh: `_git_index_read()` found.
-_proj_why=""
+# sandbox.sh: `_git_index_read()` found. What an index read whole records there
+# is left in _proj_tracked, one path a line; nothing is, after a read in part.
+_proj_why="" _proj_tracked=""
 _proj_index_tracks() {
   local gd="$1" idx cfg="$2/config" fmt=sha1 out="" tmpr si rc
-  _proj_why=""
+  _proj_why="" _proj_tracked=""
   if ! declare -F _ver_run >/dev/null || ! declare -F _ver_git_runs >/dev/null; then
     _proj_why="version.sh is not loaded"; return 2
   fi
@@ -359,15 +366,49 @@ _proj_index_tracks() {
   # bound's kill reaches git itself.
   rc=0; _ver_run out sh -c 'exec "$@" 2>"$0"' "$tmpr/err" "${_proj_git_env[@]}" LC_ALL=C GIT_DIR="$tmpr/r/.git" \
     GIT_INDEX_FILE="$idx" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
-    git -C "$tmpr/r" -c core.fsmonitor=false ls-files -- .ai-containers || rc=$?
+    git -C "$tmpr/r" -c core.fsmonitor=false -c core.quotePath=false ls-files -- .ai-containers || rc=$?
   if (( rc == 0 )) && grep -qE '^(error|fatal):' "$tmpr/err" 2>/dev/null; then rc=3; fi
   rm -rf "$tmpr"
   if (( rc == 124 )); then _proj_why="its index could not be read within ${_ver_secs:-10} s"; return 2; fi
   # What it lists is in the index, read in full or not: tracked (re-review L3).
+  if (( rc == 0 )); then _proj_tracked="$out"; fi
   if (( rc == 0 || rc == 3 )) && [[ -n "$out" ]]; then return 0; fi
   if (( rc == 3 )); then _proj_why="git could read its index only in part (a sparse index needs the repository)"; return 2; fi
   if (( rc != 0 )); then _proj_why="git could not read its index"; return 2; fi
   return 1
+}
+
+# proj_untracked_note PROJECT FILE... — where the project keeps the engine itself
+# in git (its index records .ai-containers/Dockerfile), name each FILE, relative
+# to .ai-containers/, that is there but that its index does not record: a clone
+# lacks it, and may not build. git status shows such a file only where no ignore
+# rule covers it, and a .ai-containers/ line in your global excludes file covers
+# every new one (feature-gaps review GAP-39). A project that versions only its
+# own settings is left alone, and so is one whose index cannot be read whole,
+# where which files it records is not known. The command printed names each file:
+# adding the directory with -f would take sandbox.local.env too.
+proj_untracked_note() {
+  local project_path="$1" gd="" cdir="" f
+  local -a lacks=()
+  local -A has=()
+  shift
+  _proj_gitdir "$project_path" gd || return 0
+  _proj_common "$gd" cdir || return 0
+  _proj_index_tracks "$gd" "$cdir" || return 0
+  # Looked up, not searched for: the index is the agent's to fill, and matching
+  # each file against the whole of a long listing took over ten seconds.
+  while IFS= read -r f; do has["x$f"]=1; done <<<"$_proj_tracked"
+  [[ -n "${has[x.ai-containers/Dockerfile]:-}" ]] || return 0
+  for f in "$@"; do
+    [[ -f "$project_path/.ai-containers/$f" ]] || continue
+    [[ -n "${has["x.ai-containers/$f"]:-}" ]] || lacks+=(".ai-containers/$f")
+  done
+  (( ${#lacks[@]} )) || return 0
+  printf '  NOTE: %s keeps .ai-containers/ in git, but not %d of the files synced there, so a clone lacks them. git status does not show a file an ignore rule covers, such as a .ai-containers/ line in your global gitignore. To add them:\n' \
+    "$(basename "$project_path")" "${#lacks[@]}"
+  printf '        git -C %q add -f --' "$project_path"
+  printf ' %q' "${lacks[@]}"
+  printf '\n'
 }
 
 # proj_dest_pin DEST / proj_dest_unpin — hold DEST (a project's .ai-containers,

@@ -9,7 +9,7 @@
 
 ## Summary
 
-6 gaps. Every design and plan of the window was checked against the code: the PHP (D1 to D14), Android SDK and Expo (D1 to D15), media-tools (D1 to D6) and Figma designs are implemented as decided, and so are the `/var/tmp` follow-up backlog's DONE items; what is missing is mostly tests, one of them for a whole feature never seen working (GAP-37), and two behaviours: an in-use check before a group's directory is removed (GAP-35), and a listing of the working copies `reset` removes (GAP-36).
+6 gaps, and GAP-39, found later (2026-12-23). Every design and plan of the window was checked against the code: the PHP (D1 to D14), Android SDK and Expo (D1 to D15), media-tools (D1 to D6) and Figma designs are implemented as decided, and so are the `/var/tmp` follow-up backlog's DONE items; what is missing is mostly tests, one of them for a whole feature never seen working (GAP-37), and two behaviours: an in-use check before a group's directory is removed (GAP-35), and a listing of the working copies `reset` removes (GAP-36).
 
 | ID | Area | Priority | Gap |
 |---|---|---|---|
@@ -19,6 +19,7 @@
 | GAP-36 | REPO | MEDIUM | `reset` removes every `:rwcopy` working copy of the repo, another home's included, without naming one or counting its work at risk |
 | GAP-37 | RT | MEDIUM | the trusted-nameserver self-healing of #464 has never run against a real `tshark` |
 | GAP-38 | RT | LOW | case 530 has no copy-as-root mutation, and the cache volume has no recorded Mac run |
+| GAP-39 | PRJ | LOW | a sync does not say which files it brought that a project tracking `.ai-containers/` lacks in git |
 
 ## 1. Host-side launcher: git internals
 
@@ -49,6 +50,13 @@
 - **Current state:** when another home made the group's volumes (usual for `default` on a Docker Desktop shared by WSL distros) all of them are kept, no in-use check runs, and `rm` deletes `~/.ai-containers/<group>`, its credentials and agent state, under this home's own running container. A group with no volumes was never covered either. Shown with the test's fake `docker`: a running container mounting the group's temp volume, both volumes another home's, `group.sh rm default --yes` → rc 0, the directory gone. The test "PRJ-16 rm of a group whose volume another home made and uses removes the directory" pins this on purpose, taking the container for the other home's.
 - **Value / priority:** LOW
 - **Suggested approach:** before removing the directory, refuse while any running container binds a path under it (`docker ps` with `--filter volume=` on the group's bind sources, or the mounts `docker inspect` reports).
+
+### GAP-39: a sync does not say which files it brought that a project tracking `.ai-containers/` lacks in git
+- Status: DONE (2026-12-23, Linux agent; the user's choice). Where a project's index records `.ai-containers/Dockerfile`, `sync-to-projects.sh` prints a `NOTE:` with the number of files the index does not record, and the `git add -f` that adds each by name (`project-files.sh`: `proj_untracked_note()`). It looks for each file a sync copies, `sandbox.conf` and the inner `.gitignore` (`sync-to-projects.sh`: `sync_engine_files()`), not for `sandbox.env` or `runme.sh`, which a project may keep to itself. The index is read as `ensure_ai_containers_ignored()` reads it, with nothing of the project's repository run (GIT-29); one that can be read only in part (a sparse index) gives no note. `tests/test-project-files.sh`, and in `tests/test-sync-project.sh` a sync whose printed command, run, leaves a clone nothing short; seen failing without it.
+- **Area:** `sync-to-projects.sh`, `project-files.sh`
+- **Source:** AGENTS.md lets a project version its copy ("Remove the line to version the portable config … with a team"), and PRJ-4 keeps an ignore line from hiding newly synced files there.
+- **Current state:** a `.ai-containers/` line in the user's global excludes file hides them all the same. Found on this machine: one project tracked 64 files of its copy, and 25 that later syncs brought were in no commit and not in `git status`; its Dockerfile, once committed, would have named files a clone does not have.
+- **Value / priority:** LOW. Only for a project that keeps the engine in git.
 
 ## 4. Repo volumes
 
