@@ -96,8 +96,9 @@ docker run --rm -v "$PWD:/w:ro" -w /w ubuntu:22.04 bash -c '
   - 2026-10-26 at `3ffc58d`: push run 40405940986 ran `Run` and skipped
     `Run (workflow_dispatch)`; dispatch run 40408666668 did the reverse and
     printed exactly that line. Both green.
-- [ ] **The nvm bump PR body** (TST-8). The next automated
+- [x] **The nvm bump PR body** (TST-8). The next automated
   `chore: update nvm to …` PR lists only `Dockerfile` under **Changed files**.
+  - 2026-12-23, read on #494 (nvm v0.42.0, opened by the workflow on 2026-12-22): it lists `Dockerfile` alone, the only file it changes.
 
 ### Docker host (Linux, or Colima / Docker Desktop on a Mac)
 
