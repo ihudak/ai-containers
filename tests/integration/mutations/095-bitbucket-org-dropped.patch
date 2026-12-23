@@ -2,12 +2,13 @@
 # what: bitbucket.txt no longer lists bitbucket.org, so git over HTTPS
 #       to Bitbucket is blocked and the ls-remote probe times out.
 diff --git a/allowlist-domains.d/bitbucket.txt b/allowlist-domains.d/bitbucket.txt
+index e8d6a78c..a6bfb9fd 100644
 --- a/allowlist-domains.d/bitbucket.txt
 +++ b/allowlist-domains.d/bitbucket.txt
 @@ -20,7 +20,6 @@
  # Those names resolve to S3's shared front ends, so allowing them reaches every
- # bucket behind them, and the image has no git-lfs. Nor Bitbucket Packages
- # (*.apkg.io), whose downloads could not be measured without a token.
+ # bucket behind them. Nor Bitbucket Packages (*.apkg.io), whose downloads could
+ # not be measured without a token.
 -bitbucket.org
  api.bitbucket.org
  ssh.bitbucket.org

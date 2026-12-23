@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- **`gitlab-cli=ON | x.y.z | OFF` installs `glab`, GitLab's command-line tool.**
+  It is to GitLab what `gh` is to GitHub: merge requests, issues, pipelines and
+  the API. The key allowlists GitLab.com by itself. Log in once per container
+  group, or set `GITLAB_TOKEN` (and `GITLAB_HOST` for a self-managed GitLab) in
+  your shell or a project's `sandbox.local.env`: both are passed into the
+  container, only for projects that have the key on. Each repository needs two
+  `git config` lines on the host first, because glab wants to write
+  `.git/config`, which is read-only in the container.
+  `docs/components/gitlab-cli.md` covers that, logging in, the variables and
+  who can read them, and pushing over HTTPS. Case `850-gitlab-cli-runs` runs it
+  in restricted mode, demonstrated failing by mutations 850 to 853.
+- **`latest_url=` in a `tools.d/` descriptor.** For a vendor whose download names
+  hold the version and which has no fixed "latest" file: an address that
+  redirects to one ending in the newest version. `ON` asks it first; a pin does
+  not. A pin for `install=url` may now be written with the tag's `v`.
+
+### Fixed
+
+- **Your tokens no longer show in the machine's process list.** The launcher
+  gave `docker run` the values of `GITHUB_PERSONAL_ACCESS_TOKEN` and
+  `COPILOT_GITHUB_TOKEN` as arguments, which every user of the machine could read
+  with `ps` while the container ran. They go in by name now. On a machine you
+  share, replace a token you have passed to a container before.
+- **The Bitbucket and GitLab allowlist notes no longer say the image has no
+  `git-lfs`.** `git-lfs=ON` has installed it since v0.12.0.
+
 ## v0.12.1 — 2026-12-23
 
 One launcher fix, for Macs, and tests that now run there.

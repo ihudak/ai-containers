@@ -506,6 +506,28 @@ done
   && pass "cidrs: a missing custom.txt is made from custom.txt.example, said, and included" \
   || fail "cidrs: custom.txt from its template (rc=$gen2_rc): $gen2_out"
 
+# ── gitlab-cli brings gitlab.txt itself, once ────────────────────────────────────
+# glab can do nothing without gitlab.com, so its descriptor names the fragment
+# the gitlab= key adds. With both keys on it is one fragment, not two: every
+# entry is looked up on every refresh. In copies, with a tools.d of their own.
+GLREPO="$TMP/repo-glab"; cp -a "$REPO" "$GLREPO"; mkdir -p "$GLREPO/glab-tools.d"
+cp "$REPO_DIR/tools.d/gitlab-cli.conf" "$GLREPO/glab-tools.d/" 2>/dev/null
+for pair in OFF:OFF:0 ON:OFF:1 1.141.0:OFF:1 OFF:ON:1 ON:ON:1; do
+  IFS=: read -r cli key want <<<"$pair"
+  { grep -v -e '^gitlab=' -e '^gitlab-cli=' "$CONF"; printf 'gitlab=%s\ngitlab-cli=%s\n' "$key" "$cli"; } > "$TMP/conf-glab"
+  rm -f "$GLREPO/allowlist-domains.txt"
+  gl_out="$(cd "$GLREPO" && TOOLS_D_DIR="$GLREPO/glab-tools.d" SANDBOX_CONF="$TMP/conf-glab" bash -c '
+    set -euo pipefail
+    source ./sandbox-common.sh
+    source ./build.sh
+    generate_allowlists
+  ' 2>&1)"; gl_rc=$?
+  got="$(grep -cxF 'gitlab-fragment.example' "$GLREPO/allowlist-domains.txt" 2>/dev/null)"
+  [[ "$gl_rc" -eq 0 && "$got" == "$want" ]] \
+    && pass "domains: gitlab-cli=$cli with gitlab=$key lists gitlab.txt $want time(s)" \
+    || fail "domains: gitlab-cli=$cli with gitlab=$key lists gitlab.txt ${got:-no file} time(s), want $want (rc=$gl_rc: $gl_out)"
+done
+
 # ── A third generation: php=ON ───────────────────────────────────────────────────
 sed -i.bak 's/^php=8.4$/php=ON/' "$CONF" && rm -f "$CONF.bak"
 gen3_out="$(cd "$REPO" && SANDBOX_CONF="$CONF" bash -c '

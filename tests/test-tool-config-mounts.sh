@@ -78,7 +78,15 @@ EOF
   cat > "$TMP/bin/docker" <<DOCKER
 #!/usr/bin/env bash
 [[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
-if [[ "\$1" == "run" ]]; then shift; printf '%s\n' "\$@" > "$CAPTURE"; exit 0; fi
+if [[ "\$1" == "run" ]]; then
+  shift; printf '%s\n' "\$@" > "$CAPTURE"
+  prev=""
+  for a in "\$@"; do
+    [[ "\$prev" == -e ]] && case "\$a" in *=*) printf '%s\n' "\$a" ;; *) printf '%s=%s\n' "\$a" "\${!a-}" ;; esac
+    prev="\$a"
+  done > "$CAPTURE.env"
+  exit 0
+fi
 exit 1
 DOCKER
   chmod +x "$TMP/bin/docker"
@@ -557,6 +565,40 @@ grep -qx -- 'ai-containers-rvm-default:/home/dev/.rvm' "$CAPTURE" && ! grep -qF 
   && pass "ruby on: the group's rvm volume is mounted at ~/.rvm" \
   || fail "ruby on: no rvm mount ($(grep -F rvm "$ERR" | head -1); $(grep -F rvm "$CAPTURE"))"
 teardown
+# GITLAB_TOKEN and GITLAB_HOST, which glab reads, go in only where the project
+# turned glab on: a token exported on the host for other tools is not handed to
+# every container. Each is a launcher -e like any other, so container.env can set
+# one only where the host does not (tests/test-env-file.sh: E5).
+setup
+unset CONTAINER_CPUS CONTAINER_MEMORY PREVIEW_PORTS SSH_SCOPE_DIR COPILOT_GITHUB_TOKEN REPO_VOLUME_PREFIX GITLAB_TOKEN GITLAB_HOST
+gl_passed() { [[ -s "$CAPTURE" ]] && grep -E '^GITLAB_(TOKEN|HOST)=' "$CAPTURE.env" | sort | tr '\n' ' '; }
+for v in ON 1.141.0; do
+  printf '# schema-version: 3\nalpha=OFF\nbeta=OFF\ngamma=OFF\ngitlab-cli=%s\n' "$v" > "$SANDBOX_CONF"
+  : > "$CAPTURE"; GITLAB_TOKEN=glpat-host GITLAB_HOST=gitlab.example.com run_sandbox "$TMP/app"
+  [[ "$RC" -eq 0 && "$(gl_passed)" == 'GITLAB_HOST=gitlab.example.com GITLAB_TOKEN=glpat-host ' ]] \
+    && ! grep -qF glpat-host "$CAPTURE" \
+    && pass "gitlab-cli=$v: the host's GITLAB_TOKEN and GITLAB_HOST are passed, the token's value in no argument of docker's" \
+    || fail "gitlab-cli=$v: passed '$(gl_passed)' (rc=$RC; $(grep -cF glpat-host "$CAPTURE") argument(s) hold the token)"
+done
+: > "$CAPTURE"; GITLAB_TOKEN=glpat-host run_sandbox "$TMP/app"
+[[ "$RC" -eq 0 && "$(gl_passed)" == 'GITLAB_HOST=gitlab.com GITLAB_TOKEN=glpat-host ' ]] \
+  && pass "gitlab-cli on: a token alone goes in with GITLAB_HOST=gitlab.com, not to whatever server a login made glab's default" \
+  || fail "gitlab-cli on, token only: passed '$(gl_passed)' (rc=$RC)"
+: > "$CAPTURE"; GITLAB_HOST=gitlab.example.com run_sandbox "$TMP/app"
+[[ "$RC" -eq 0 && "$(gl_passed)" == 'GITLAB_HOST=gitlab.example.com ' ]] \
+  && pass "gitlab-cli on: a GITLAB_HOST with no token is passed too" \
+  || fail "gitlab-cli on, GITLAB_HOST only: passed '$(gl_passed)' (rc=$RC)"
+: > "$CAPTURE"; GITLAB_TOKEN='' run_sandbox "$TMP/app"
+[[ "$RC" -eq 0 && -s "$CAPTURE" && -z "$(gl_passed)" ]] \
+  && pass "gitlab-cli on, no GITLAB_HOST and an empty GITLAB_TOKEN: neither is passed" || fail "gitlab-cli on, neither set: passed '$(gl_passed)' (rc=$RC)"
+for v in gitlab-cli=OFF gitlab=ON; do
+  printf '# schema-version: 3\nalpha=OFF\nbeta=OFF\ngamma=OFF\n%s\n' "$v" > "$SANDBOX_CONF"
+  : > "$CAPTURE"; GITLAB_TOKEN=glpat-host GITLAB_HOST=gitlab.example.com run_sandbox "$TMP/app"
+  [[ "$RC" -eq 0 && -s "$CAPTURE" && -z "$(gl_passed)" ]] \
+    && pass "$v, no glab: the host's GITLAB_TOKEN and GITLAB_HOST stay on the host" \
+    || fail "$v: passed '$(gl_passed)' (rc=$RC)"
+done
+teardown
 # COPILOT_GITHUB_TOKEN comes from the group's gh login when Copilot is on and
 # none is set; without one, a HINT says how to log in.
 setup
@@ -565,24 +607,24 @@ mkdir -p "$GROUP_ROOT/.config/gh"
 printf 'github.com:\n    oauth_token: gho_test8\n    user: me\n' > "$GROUP_ROOT/.config/gh/hosts.yml"
 printf '# schema-version: 3\nalpha=OFF\nbeta=OFF\ngamma=OFF\ncopilot=ON\n' > "$SANDBOX_CONF"
 : > "$CAPTURE"; run_sandbox "$TMP/app"
-grep -qx 'COPILOT_GITHUB_TOKEN=gho_test8' "$CAPTURE" && ! grep -qF 'No gh auth token' "$ERR" \
-  && pass "copilot on: the token comes from the group's gh hosts.yml, with no HINT" \
+grep -qx 'COPILOT_GITHUB_TOKEN=gho_test8' "$CAPTURE.env" && ! grep -qF gho_test8 "$CAPTURE" && ! grep -qF 'No gh auth token' "$ERR" \
+  && pass "copilot on: the token comes from the group's gh hosts.yml, its value in no argument of docker's (LNCH-40), with no HINT" \
   || fail "copilot on: no token from hosts.yml ($(grep -c COPILOT_GITHUB_TOKEN "$CAPTURE"); $(grep -F HINT "$ERR" | head -1))"
 : > "$CAPTURE"; COPILOT_GITHUB_TOKEN=gho_mine8 run_sandbox "$TMP/app"
-grep -qx 'COPILOT_GITHUB_TOKEN=gho_mine8' "$CAPTURE" && ! grep -qx 'COPILOT_GITHUB_TOKEN=gho_test8' "$CAPTURE" \
+grep -qx 'COPILOT_GITHUB_TOKEN=gho_mine8' "$CAPTURE.env" && ! grep -qF gho_ "$CAPTURE" && ! grep -qF gho_test8 "$CAPTURE.env" \
   && pass "copilot on: a COPILOT_GITHUB_TOKEN that is set wins over the group's" \
   || fail "copilot on: the token set was not the one passed"
 rm -f "$GROUP_ROOT/.config/gh/hosts.yml"
 : > "$CAPTURE"; run_sandbox "$TMP/app"
-[[ "$RC" -eq 0 ]] && ! grep -q '^COPILOT_GITHUB_TOKEN=' "$CAPTURE" && grep -qF 'No gh auth token found for group "default"' "$ERR" \
+[[ "$RC" -eq 0 ]] && ! grep -qE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE" && grep -qF 'No gh auth token found for group "default"' "$ERR" \
   && pass "copilot on, no gh login: no token, and a HINT to log in" \
-  || fail "copilot on without a login ($(grep -c '^COPILOT_GITHUB_TOKEN=' "$CAPTURE"); $(grep -F HINT "$ERR" | head -1))"
+  || fail "copilot on without a login ($(grep -cE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE"); $(grep -F HINT "$ERR" | head -1))"
 printf 'github.com:\n    oauth_token: gho_test8\n' > "$GROUP_ROOT/.config/gh/hosts.yml"
 printf '# schema-version: 3\nalpha=OFF\nbeta=OFF\ngamma=OFF\ncopilot=OFF\n' > "$SANDBOX_CONF"
 : > "$CAPTURE"; run_sandbox "$TMP/app"
-[[ "$RC" -eq 0 ]] && ! grep -q '^COPILOT_GITHUB_TOKEN=' "$CAPTURE" && ! grep -qF 'No gh auth token' "$ERR" \
+[[ "$RC" -eq 0 ]] && ! grep -qE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE" && ! grep -qF 'No gh auth token' "$ERR" \
   && pass "copilot off: the group's token is not passed, and no HINT" \
-  || fail "copilot off, yet ($(grep -c '^COPILOT_GITHUB_TOKEN=' "$CAPTURE"); $(grep -F HINT "$ERR" | head -1))"
+  || fail "copilot off, yet ($(grep -cE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE"); $(grep -F HINT "$ERR" | head -1))"
 rm -f "$GROUP_ROOT/.config/gh/hosts.yml"
 : > "$CAPTURE"; run_sandbox "$TMP/app"
 [[ "$RC" -eq 0 ]] && ! grep -qF 'No gh auth token' "$ERR" \
@@ -596,13 +638,13 @@ mkdir -p "$HOME/.config/gh"
 printf 'github.com:\n    oauth_token: gho_HOST8\n' > "$HOME/.config/gh/hosts.yml"
 ln -s "$HOME/.config/gh/hosts.yml" "$GROUP_ROOT/.config/gh/hosts.yml"
 : > "$CAPTURE"; run_sandbox "$TMP/app"
-[[ "$RC" -eq 0 && -s "$CAPTURE" ]] && ! grep -q '^COPILOT_GITHUB_TOKEN=' "$CAPTURE" \
+[[ "$RC" -eq 0 && -s "$CAPTURE" ]] && ! grep -qE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE" \
   && grep -qF "WARNING: $GROUP_ROOT/.config/gh/hosts.yml is a link or not a regular file" "$ERR" \
   && pass "LNCH-29: a hosts.yml that is a link is not followed: no token, a WARNING, the launch goes on" \
-  || fail "LNCH-29: a linked hosts.yml (rc=$RC; $(grep '^COPILOT_GITHUB_TOKEN=' "$CAPTURE"); $(grep -F hosts.yml "$ERR" | head -1))"
+  || fail "LNCH-29: a linked hosts.yml (rc=$RC; $(grep -cE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE"); $(grep -F hosts.yml "$ERR" | head -1))"
 rm -f "$GROUP_ROOT/.config/gh/hosts.yml"; mkfifo "$GROUP_ROOT/.config/gh/hosts.yml"
 : > "$CAPTURE"; run_sandbox "$TMP/app"
-[[ "$RC" -eq 0 && -s "$CAPTURE" ]] && ! grep -q '^COPILOT_GITHUB_TOKEN=' "$CAPTURE" \
+[[ "$RC" -eq 0 && -s "$CAPTURE" ]] && ! grep -qE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE" \
   && grep -qF "WARNING: $GROUP_ROOT/.config/gh/hosts.yml is a link or not a regular file" "$ERR" \
   && pass "LNCH-29: a hosts.yml that is a FIFO is not opened: no token, a WARNING, the launch goes on" \
   || fail "LNCH-29: a FIFO hosts.yml (rc=$RC; $(grep -F hosts.yml "$ERR" | head -1))"
@@ -613,7 +655,7 @@ if [[ -r "$GROUP_ROOT/.config/gh/hosts.yml" ]]; then
   printf 'SKIP: LNCH-29 the unreadable-hosts.yml check: mode 000 is still readable here (root)\n'
 else
   : > "$CAPTURE"; run_sandbox "$TMP/app"
-  [[ "$RC" -eq 0 && -s "$CAPTURE" ]] && ! grep -q '^COPILOT_GITHUB_TOKEN=' "$CAPTURE" \
+  [[ "$RC" -eq 0 && -s "$CAPTURE" ]] && ! grep -qE '^COPILOT_GITHUB_TOKEN(=|$)' "$CAPTURE" \
     && grep -qF "WARNING: $GROUP_ROOT/.config/gh/hosts.yml cannot be read" "$ERR" \
     && pass "LNCH-29: a hosts.yml that cannot be read is a WARNING, not the end of the launch" \
     || fail "LNCH-29: an unreadable hosts.yml (rc=$RC; $(tr '\n' ' ' < "$ERR" | cut -c1-300))"

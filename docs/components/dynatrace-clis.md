@@ -1,6 +1,6 @@
 # Dynatrace CLIs (dtctl / dtmgd)
 
-`dtctl` and `dtmgd` are the two tools currently shipped through the generic `tools.d/` descriptor mechanism (`tools.d/dtctl.conf`, `tools.d/dtmgd.conf` — see `AGENTS.md` for the field reference). Any future external CLI tool added the same way follows the identical `sandbox.conf` grammar, pinning guidance, and token behavior described here.
+`dtctl` and `dtmgd` are two of the tools shipped through the generic `tools.d/` descriptor mechanism (`tools.d/dtctl.conf`, `tools.d/dtmgd.conf` — see `AGENTS.md` for the field reference). A tool added the same way from GitHub releases follows the `sandbox.conf` grammar, pinning guidance and token behaviour described here; [`acli`](acli.md) and [`gitlab-cli`](gitlab-cli.md) come from their vendors and need no GitHub token.
 
 Each supports three modes:
 

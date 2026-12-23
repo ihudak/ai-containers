@@ -108,6 +108,7 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 | Key | Values | What it does |
 |---|---|---|
 | `github-cli` | ON / OFF | GitHub CLI (`gh`) |
+| `gitlab-cli` | ON / version / OFF | [GitLab CLI (`glab`)](gitlab-cli.md): merge requests, issues, pipelines; allowlists GitLab.com by itself; takes `GITLAB_TOKEN` and `GITLAB_HOST` from your machine |
 | `kubectl` | ON / OFF | Kubernetes CLI |
 | `aws-cli` | ON / OFF | AWS CLI |
 | `azure-cli` | ON / OFF | Azure CLI |

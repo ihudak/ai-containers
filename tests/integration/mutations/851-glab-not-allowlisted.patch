@@ -1,0 +1,15 @@
+# case: 850-gitlab-cli-runs
+# what: gitlab-cli no longer brings gitlab.txt, so with gitlab= off the
+#       restricted-mode firewall blocks gitlab.com and glab can do nothing.
+#
+#       Expected: assertions 2 and 4 FAIL; 1 and 3 PASS.
+diff --git a/tools.d/gitlab-cli.conf b/tools.d/gitlab-cli.conf
+index b2f85b2b..8702b394 100644
+--- a/tools.d/gitlab-cli.conf
++++ b/tools.d/gitlab-cli.conf
+@@ -20,5 +20,4 @@ install=url
+ url=https://gitlab.com/gitlab-org/cli/-/releases/v${VERSION}/downloads/glab_${VERSION}_${OS}_${ARCH}.tar.gz
+ latest_url=https://gitlab.com/gitlab-org/cli/-/releases/permalink/latest
+ config_dir=.config/glab-cli
+-allowlist_fragment=gitlab
+ skills=no

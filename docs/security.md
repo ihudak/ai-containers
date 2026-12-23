@@ -143,6 +143,12 @@ This keeps every other CLI tool authenticated automatically while preventing Cop
 
 Build-time rate-limit avoidance: `./build.sh` automatically uses `GITHUB_PERSONAL_ACCESS_TOKEN` as the GitHub API token when `GITHUB_TOKEN` is unset, so the recommended setup above is already sufficient for authenticated API calls (5000 req/h). No extra export is needed. If you explicitly want to use a *different* token for the build than the one in your shell profile, set `GITHUB_TOKEN` for that one invocation: `GITHUB_TOKEN=ghp_build_specific ./build.sh`. Either way, the value is consumed only by BuildKit and never lands in the image or the running container.
 
+## GitLab tokens at runtime
+
+`GITLAB_TOKEN` and `GITLAB_HOST` are passed into the container only for a project that has `gitlab-cli` on, so a GitLab token you export for other tools stays on the host everywhere else. The token always goes in with the server it is for. `sandbox.env` may set neither variable, and a `container.env` line that names another server for glab is refused or has no effect.
+
+That guards against a wrong or changed setting, not against the project. Its own `sandbox.conf` is what turns `gitlab-cli` on, its `container.env` can still make git run a command, and its code runs in the container, where it can read the token as it can `GITHUB_PERSONAL_ACCESS_TOKEN` or a login stored in the group. In restricted mode a token can only be sent to allowlisted addresses, but those include all of GitLab.com. Pass a token only to a project you trust, with no more access than the work needs. The other way in, a login stored in the container group, and how to set each up: [GitLab CLI](components/gitlab-cli.md#logging-in).
+
 ## Extracting discovery results
 
 After running in discovery mode, reproduce the AI agent interaction you want to observe, then exit the container (`Ctrl+D`). The pcap capture file persists on the host in the `.agent-discovery` directory of the **launch directory** — where you ran `sandbox.sh`, which is normally your project's `.ai-containers/`.

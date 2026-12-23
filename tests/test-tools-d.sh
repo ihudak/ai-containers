@@ -377,6 +377,13 @@ got="$(set -- $TOOL_config_dir; printf '%s|' "$@")"
 tools_read_descriptor foo
 [[ "$TOOL_install" == "release" ]] && pass "install defaults to release" || fail "install default ($TOOL_install)"
 [[ -z "$TOOL_repo_path" && -z "$TOOL_ref" ]] && pass "repo_path/ref do not leak" || fail "repo_path/ref leak"
+printf 'install=url\nlatest_url=https://vendor.example/latest\n' > "$TOOLS_D_DIR/ext.conf"
+scaffold_file "write ext.conf (latest_url)" "$TOOLS_D_DIR/ext.conf"
+tools_read_descriptor ext
+# shellcheck disable=SC2154  # TOOL_latest_url: set by tools_read_descriptor() in tools-lib.sh (sourced with source=/dev/null above)
+[[ "$TOOL_latest_url" == "https://vendor.example/latest" ]] && pass "latest_url parsed" || fail "latest_url parsed ($TOOL_latest_url)"
+tools_read_descriptor foo
+[[ -z "$TOOL_latest_url" ]] && pass "latest_url does not leak into the next descriptor" || fail "latest_url leaks ($TOOL_latest_url)"
 rm -f "$TOOLS_D_DIR/ext.conf"
 
 # Real descriptors: pin the dtctl/dtmgd cross-client invocations, which differ
@@ -414,6 +421,20 @@ grep -qx 'api.atlassian.com'  "$REPO_DIR/allowlist-domains.d/atlassian.txt" \
 grep -qx 'acli=OFF' "$REPO_DIR/sandbox.conf" \
   && pass "acli key present in sandbox.conf, default OFF" \
   || fail "acli key present in sandbox.conf, default OFF"
+# gitlab-cli: GitLab's glab. Its release files carry the version in their names,
+# so ON has to find the newest first (latest_url), and a pin needs no lookup.
+tools_read_descriptor gitlab-cli
+[[ "$TOOL_install" == "url" && "$TOOL_binary" == "glab" && -z "$TOOL_repo" && "$TOOL_private" == no && "$TOOL_skills" == no \
+   && "$TOOL_url" == 'https://gitlab.com/gitlab-org/cli/-/releases/v${VERSION}/downloads/glab_${VERSION}_${OS}_${ARCH}.tar.gz' \
+   && "$TOOL_latest_url" == 'https://gitlab.com/gitlab-org/cli/-/releases/permalink/latest' \
+   && "$TOOL_config_dir" == ".config/glab-cli" && "$TOOL_allowlist_fragment" == "gitlab" ]] \
+  && pass "gitlab-cli descriptor (glab, versioned URL, latest lookup, group-scoped config, gitlab.txt)" \
+  || fail "gitlab-cli descriptor ($TOOL_install / $TOOL_binary / $TOOL_url / $TOOL_latest_url / $TOOL_config_dir / $TOOL_allowlist_fragment / skills=$TOOL_skills)"
+grep -qx 'gitlab.com' "$REPO_DIR/allowlist-domains.d/gitlab.txt" \
+  && pass "gitlab-cli's fragment allows gitlab.com" || fail "gitlab-cli's fragment allows gitlab.com"
+grep -qx 'gitlab-cli=OFF' "$REPO_DIR/sandbox.conf" \
+  && pass "gitlab-cli key present in sandbox.conf, default OFF" \
+  || fail "gitlab-cli key present in sandbox.conf, default OFF"
 export TOOLS_D_DIR="$_saved_td"
 
 # --- install-tools.sh pure helpers ---------------------------------------------
@@ -756,6 +777,54 @@ PATH="$FAKEBIN:$PATH" install_one vend 2.5.0 >/dev/null 2>&1
 grep -qx 'https://vendor.example/v2.5.0/vend' "$CURL_LOG" \
   && pass "install=url: \${VERSION} expanded from the sandbox.conf value" \
   || fail "install=url: \${VERSION} ($(grep '^https' "$CURL_LOG" | head -1))"
+
+# latest_url=: a vendor whose file names carry the version, and whose "latest"
+# address redirects to a page that ends in it (GitLab). ON asks that address;
+# a pin never does. The fake curl prints CURL_LATEST for the lookup (its -w) and
+# exits CURL_LATEST_RC, and serves a bare binary for the download.
+printf 'binary=vend-cli\ninstall=url\nurl=https://vendor.example/v${VERSION}/vend_${VERSION}\nlatest_url=https://vendor.example/permalink/latest\n' > "$TOOLS_D_DIR/vend.conf"
+scaffold_file "write vend.conf (latest_url)" "$TOOLS_D_DIR/vend.conf"
+cat > "$FAKEBIN/curl" <<CURLLATEST
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >> "$CURL_LOG"
+out=""; prev=""; w=0
+for a in "\$@"; do [[ "\$prev" == "-o" ]] && out="\$a"; [[ "\$a" == -w ]] && w=1; prev="\$a"; done
+if (( w )); then printf '%s' "\${CURL_LATEST:-}"; exit "\${CURL_LATEST_RC:-0}"; fi
+printf '#!/bin/sh\necho latest-binary\n' > "\$out"
+CURLLATEST
+chmod +x "$FAKEBIN/curl"
+scaffold_exec "fake curl (latest_url)" "$FAKEBIN/curl"
+vend_urls() { grep '^https' "$CURL_LOG" | tr '\n' ' '; }
+
+: > "$CURL_LOG"; rm -f "$BIN_DIR/vend-cli"
+out="$(PATH="$FAKEBIN:$PATH" CURL_LATEST='https://vendor.example/releases/v3.10.2' install_one vend latest 2>&1)"
+[[ "$(vend_urls)" == 'https://vendor.example/permalink/latest https://vendor.example/v3.10.2/vend_3.10.2 ' && -x "$BIN_DIR/vend-cli" ]] \
+  && pass "latest_url: ON installs the version its address redirects to, without the tag's v" \
+  || fail "latest_url: ON (asked: $(vend_urls); $out)"
+[[ "$(grep -cx -- '-fsSL' "$CURL_LOG")" == 2 && "$(grep -cx -- '--retry' "$CURL_LOG")" == 2 ]] \
+  && pass "latest_url: the lookup follows redirects, uses -f and retries, as the download does" || fail "latest_url: curl flags ($(tr '\n' ' ' < "$CURL_LOG"))"
+
+for _pin in 2.5.0 v2.5.0; do
+  : > "$CURL_LOG"; rm -f "$BIN_DIR/vend-cli"
+  PATH="$FAKEBIN:$PATH" CURL_LATEST='https://vendor.example/releases/v3.10.2' install_one vend "$_pin" >/dev/null 2>&1
+  [[ "$(vend_urls)" == 'https://vendor.example/v2.5.0/vend_2.5.0 ' && -x "$BIN_DIR/vend-cli" ]] \
+    && pass "latest_url: a pin ($_pin) is downloaded as written, with no lookup" \
+    || fail "latest_url: pin $_pin (asked: $(vend_urls))"
+done
+
+# An answer that ends in no version, or none, installs nothing and says what to do.
+for _ans in 'https://vendor.example/users/sign_in' 'https://vendor.example/releases/latest' 'https://vendor.example/releases/v3.1/../x' ''; do
+  : > "$CURL_LOG"; rm -f "$BIN_DIR/vend-cli"
+  out="$(PATH="$FAKEBIN:$PATH" CURL_LATEST="$_ans" install_one vend latest 2>&1)"
+  [[ "$(vend_urls)" == 'https://vendor.example/permalink/latest ' && ! -e "$BIN_DIR/vend-cli" && "$out" == *"could not find the latest vend version"*"vend=1.2.3"* ]] \
+    && pass "latest_url: '$_ans' names no version: a warning, nothing downloaded" \
+    || fail "latest_url: '$_ans' (asked: $(vend_urls); $out)"
+done
+: > "$CURL_LOG"; rm -f "$BIN_DIR/vend-cli"
+out="$(PATH="$FAKEBIN:$PATH" CURL_LATEST='https://vendor.example/releases/v3.10.2' CURL_LATEST_RC=22 install_one vend latest 2>&1)"
+[[ "$(vend_urls)" == 'https://vendor.example/permalink/latest ' && ! -e "$BIN_DIR/vend-cli" && "$out" == *"could not find the latest vend version"* ]] \
+  && pass "latest_url: a lookup that fails is not believed, whatever it printed" \
+  || fail "latest_url: a failed lookup (asked: $(vend_urls); $out)"
 
 # An archive with no matching binary must warn, not install junk.
 printf 'binary=absent-cli\ninstall=url\nurl=https://vendor.example/x.tar.gz\n' > "$TOOLS_D_DIR/vend.conf"

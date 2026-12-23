@@ -1,8 +1,9 @@
-# GitLab.com (gitlab=ON) — see docs/components/bitbucket-gitlab.md.
+# GitLab.com (gitlab=ON, and gitlab-cli=ON, whose descriptor names this file) —
+# see docs/components/bitbucket-gitlab.md.
 #
 #   gitlab.com         git over HTTPS and over SSH (port 22), the web UI, the
 #                      REST API (/api/v4), repository archives, release
-#                      downloads, Git LFS objects (the image has no git-lfs),
+#                      downloads, Git LFS objects (for git-lfs=ON),
 #                      and the npm, PyPI, Maven, Conan and generic package
 #                      registries, all served there.
 #   altssh.gitlab.com  git over SSH on port 443, for a network that blocks 22.

@@ -8,7 +8,7 @@
 # Pure functions only — no side effects at source time.
 #
 # Fields: repo, binary, private, config_dir, allowlist_fragment, skills,
-# skills_crossclient, install, repo_path, ref, url.
+# skills_crossclient, install, repo_path, ref, url, latest_url.
 #
 # config_dir accepts SEVERAL space-separated paths, for a tool that splits its
 # state across more than one directory (e.g. config in one, credentials in
@@ -31,6 +31,12 @@
 # archive — vendors commonly nest it in a version-named directory — while any
 # other URL is treated as the binary itself. A tool whose vendor publishes only a
 # "latest" URL cannot be pinned, so its key grammar is ON | OFF.
+#
+# latest_url is for a vendor whose url needs ${VERSION} and which has no file
+# named "latest": an address that redirects to one ending in the newest version
+# (GitLab's /-/releases/permalink/latest ends at /-/releases/v1.141.0). It is
+# asked only for ON, and what it ends in becomes ${VERSION}, which is a version
+# without a leading v whether it was looked up or pinned (v1.2.3 gives 1.2.3).
 
 # Descriptor directory. Host scripts point this at the repo tree; container
 # scripts inherit the default.
@@ -57,7 +63,7 @@ tools_read_descriptor() {
   TOOL_name="$name"
   TOOL_repo="" TOOL_binary="" TOOL_private="no" TOOL_config_dir=""
   TOOL_allowlist_fragment="" TOOL_skills="no" TOOL_skills_crossclient=""
-  TOOL_install="release" TOOL_repo_path="" TOOL_ref="" TOOL_url=""
+  TOOL_install="release" TOOL_repo_path="" TOOL_ref="" TOOL_url="" TOOL_latest_url=""
   [[ -f "$file" ]] || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
     # Strip a trailing comment, but only when the '#' begins the line or follows
@@ -84,6 +90,7 @@ tools_read_descriptor() {
       repo_path)          TOOL_repo_path="$val" ;;
       ref)                TOOL_ref="$val" ;;
       url)                TOOL_url="$val" ;;
+      latest_url)         TOOL_latest_url="$val" ;;
     esac
   done < "$file"
   [[ -n "$TOOL_binary" ]] || TOOL_binary="$name"
