@@ -166,6 +166,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   leaves it. Emptying a group's cache is removing its cache volume while no
   container of the group runs.
 
+- **`sync-to-projects.sh` names the synced files a project's git lacks**
+  (feature-gaps review GAP-39). For a project that keeps the engine in git, a
+  `NOTE:` counts the engine files its index does not record, with the
+  `git add -f` that adds each by name. A `.ai-containers/` line in your
+  global excludes file kept every new one out of `git status`, so a commit left
+  them out and a clone could not build.
 - **`group.sh list --sizes` shows each group directory's size** in a `GROUP DIR`
   column; where `du` cannot read all of the directory (a folder the agent made
   unreadable), the total of what it read, as `at least <size>`.

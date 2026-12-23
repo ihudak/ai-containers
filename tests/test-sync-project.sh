@@ -382,6 +382,46 @@ grep -qxF '/.ai-containers/' "$TRACKED/.gitignore" 2>/dev/null \
   && pass "tracked .ai-containers/: root .gitignore left byte-identical" \
   || fail "tracked .ai-containers/: root .gitignore left byte-identical ($(cat "$TRACKED/.gitignore"))"
 
+# ── 6b2. … and is told which synced files its index lacks (GAP-39) ────────────
+# The files it is told of: those a sync copies, and never a custom.txt, which an
+# engine checkout may hold and a clean one does not.
+ENG2="$TMP/eng2"; mkdir -p "$ENG2"/{allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d,tools.d,services.d}
+for f in allowlist-domains.d/{a.txt,custom.txt,custom.txt.example} allowlist-proxy-domains.d/{custom.txt,p.txt} allowlist-cidrs.d/{base.txt,custom.txt} tools.d/t.conf services.d/s.sh; do printf 'x\n' > "$ENG2/$f"; done
+eng_list=(); sync_engine_files "$ENG2" eng_list
+eng_want=("${AI_CONTAINERS_SHARED_FILES[@]}" engine-version .gitignore sandbox.conf allowlist-domains.d/a.txt allowlist-domains.d/custom.txt.example allowlist-proxy-domains.d/p.txt allowlist-cidrs.d/base.txt tools.d/t.conf services.d/s.sh)
+[[ "${eng_list[*]}" == "${eng_want[*]}" ]] \
+  && pass "6b2 the files looked for are the ones a sync copies, sandbox.conf and .gitignore, and no custom.txt" \
+  || fail "6b2 the files looked for ($(diff <(printf '%s\n' "${eng_want[@]}") <(printf '%s\n' "${eng_list[@]}") | tr '\n' '|'))"
+# As fip was: the global excludes file holds .ai-containers/, so git status shows
+# none of the files a sync adds, and a clone of the project could not build.
+HID="$TMP/hidden-proj"; mkdir -p "$HID/.ai-containers"; git -C "$HID" init -q
+printf '.ai-containers/\n' > "$TMP/hid-ignore"; git config --file "$GIT_CONFIG_GLOBAL" core.excludesFile "$TMP/hid-ignore"
+printf 'old\n' > "$HID/.ai-containers/Dockerfile"; printf 'EXTRA_MOUNTS=/x\n' > "$HID/.ai-containers/sandbox.local.env"
+mkdir -p "$HID/.ai-containers/allowlist-domains.d"; printf 'x.example\n' > "$HID/.ai-containers/allowlist-domains.d/custom.txt"
+git -C "$HID" add -f .ai-containers/Dockerfile; git -C "$HID" -c user.email=t@example.com -c user.name=t commit -qm init
+hid_out="$(sync_project "$HID" 2>&1)"
+hid_cmd="$(grep -A1 'NOTE: hidden-proj keeps .ai-containers/ in git' <<< "$hid_out" | tail -1)"
+[[ -z "$(git -C "$HID" status --short | grep -v Dockerfile)" && "$hid_cmd" == *" add -f -- "* ]] \
+  && pass "6b2 a sync names the files git status does not show" \
+  || fail "6b2 a sync names the files git status does not show (status: $(git -C "$HID" status --short | tr '\n' '|'); out: $(tail -5 <<< "$hid_out" | tr '\n' '|'))"
+[[ -n "$hid_cmd" && "$hid_cmd " != *local.env* && "$hid_cmd " != *"/custom.txt "* && "$hid_cmd " != *"/Dockerfile "* ]] \
+  && pass "6b2 … never your own files, nor one it tracks" || fail "6b2 … never your own files, nor one it tracks ($hid_cmd)"
+( eval "$hid_cmd" ) 2>/dev/null
+# What a clone would hold: every file the sync wrote, read from the index.
+hid_miss=""
+for f in "${AI_CONTAINERS_SHARED_FILES[@]}" engine-version .gitignore sandbox.conf tools.d services.d allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
+  if [[ -d "$HID/.ai-containers/$f" ]]; then
+    for g in "$HID/.ai-containers/$f"/*; do [[ "$g" == */custom.txt || -n "$(git -C "$HID" ls-files -- "$g")" ]] || hid_miss+=" $f/${g##*/}"; done
+  elif [[ -e "$HID/.ai-containers/$f" && -z "$(git -C "$HID" ls-files -- ".ai-containers/$f")" ]]; then hid_miss+=" $f"; fi
+done
+[[ -z "$hid_miss" && -z "$(git -C "$HID" ls-files -- '*local.env' '*custom.txt')" ]] \
+  && pass "6b2 the command it prints, run, leaves a clone nothing short" \
+  || fail "6b2 the command it prints, run, leaves a clone nothing short (missing:${hid_miss:- none}; own files added: $(git -C "$HID" ls-files -- '*local.env' '*custom.txt' | tr '\n' ' '))"
+hid_out="$(sync_project "$HID" 2>&1)"
+[[ "$hid_out" != *"NOTE: hidden-proj"* && "$hid_out" == *"  OK" ]] \
+  && pass "6b2 the next sync has nothing to name" || fail "6b2 the next sync has nothing to name ($(tail -3 <<< "$hid_out" | tr '\n' '|'))"
+rm -f "$GIT_CONFIG_GLOBAL" "$TMP/hid-ignore"
+
 # ── 6c. Nothing of the project's repository is run (bugs review GIT-29) ───────
 # check-ignore and ls-files read the project's config, includes and all, ran its
 # core.fsmonitor, and hung on a FIFO index; on a Mac without the Command Line

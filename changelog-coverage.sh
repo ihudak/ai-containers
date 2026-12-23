@@ -84,9 +84,10 @@ nondocs=0
 docs_only=0
 declare -a landed=()
 unreleased="$(awk '/^## Unreleased/{f=1;next} /^## v[0-9]/{f=0} f' "$CHANGELOG")"
-# An entry is a top-level bullet, or the prose under a heading that has none
-# (or before the first heading). Not a heading: those are Added / Changed /
-# Fixed, and stand there with nothing under them too (bugs review BLD-16).
+# An entry is a top-level bullet, and so is prose that comes before the first
+# bullet under a heading, or before the first heading. Not a heading: those are
+# Added / Changed / Fixed, and stand there with nothing under them too (bugs
+# review BLD-16).
 entries="$(printf '%s\n' "$unreleased" | awk '
   BEGIN { open = 1 }
   /^### / { open = 1; next }

@@ -572,11 +572,11 @@
 - **Suggested fix:** TST-63's.
 
 ### BLD-16: the release check counts the changelog's headings, not its entries
-- **Status:** FIXED (2026-12-23, Linux agent). `changelog-coverage.sh` counts each top-level bullet under Unreleased, or the prose of a heading that has none. `tests/test-changelog-coverage.sh`: headings alone raise the alarm and fail `--check`; bullets and prose are counted; each seen failing on the old count.
+- **Status:** FIXED (2026-12-23, Linux agent). `changelog-coverage.sh` counts each top-level bullet under Unreleased, and prose that comes before a heading's first bullet. `tests/test-changelog-coverage.sh`: headings alone raise the alarm and fail `--check`; bullets and prose are counted; each seen failing on the old count.
 - **Severity:** LOW. A release tool, run by hand; no release was cut from an empty section.
 - **Confidence:** CONFIRMED
 - **Location:** `changelog-coverage.sh`: `entries="$(printf`
-- **Introduced:** 8a3af57d (2026-08-31), with the script.
+- **Introduced:** 8a3af57d (2026-08-31), with the script, for the blind `--check`. The count was right while each entry had a heading of its own, and wrong since they stand under Added, Changed and Fixed.
 - **What happens:** it counted the lines that start with three hashes. Unreleased is written as Added, Changed and Fixed with a bullet an entry, so on 4ad950e3 it reported 3 entries where there were 111, and `--check`, whose one job is to stop a release whose notes describe nothing, exited 0 on a section with those headings and nothing under them.
 - **Expected:** the number of entries, and exit 1 when there is none.
 
