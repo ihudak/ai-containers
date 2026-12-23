@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Integration cases 820 and 825 run from a Mac.** macOS's `tar` writes
+  extended attributes, the container's warned about each, and the cases read
+  the warning as the directory they had copied the fixture to. They pass
+  `--no-xattrs`, which GNU tar takes too.
 - **Six tests run where the engine is in `base/`**, as in mgd-ai-containers:
   `test-android-sdk-reconcile.sh`, `test-android-sdk.sh`, `test-git-lfs.sh`,
   `test-media-tools.sh`, `test-php.sh` and `test-project-init-wizard.sh` took
