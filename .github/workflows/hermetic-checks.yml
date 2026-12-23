@@ -259,7 +259,8 @@ jobs:
         # (`run.sh --slice K/N`, feature-gaps review GAP-28): its whole run
         # took 405 min on 4 workers, so it is split by mutant, not by target.
         # repo-git-reset-K and rest-K are slices too (bugs review TST-43), and
-        # so are group-K, group.sh's (TST-80); common-K are sandbox-common.sh's and reposh-K repo.sh's (GAP-2;
+        # so are group-K, group.sh's (TST-80); common-K are sandbox-common.sh's
+        # and reposh-K repo.sh's (GAP-2;
         # not repo-K, which would read as repo-git-reset.sh's); buildsh,
         # projinit and syncsh run build.sh, project-init.sh and
         # sync-to-projects.sh whole, and verifyhost and itrun verify-on-host.sh
@@ -299,7 +300,7 @@ jobs:
       # by the run's timestamps, about twice the time.
       # It runs as two slices now (bugs review TST-80): whole, it took 60 to 87
       # min in the runs of 2026-12-20..22 and was cancelled at the cap on main
-      # and in the Nightly.
+      # and in the Nightly. A slice took 30 to 52 in its first three runs.
       FALSIFY_GROUP_TARGET: group.sh
       FALSIFY_GROUP_SLICES: 2
       # sandbox-common.sh (feature-gaps review GAP-2) has shards of its own by

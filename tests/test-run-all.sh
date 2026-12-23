@@ -279,12 +279,20 @@ has "$out" '^PASS: env unset unset unset unset' \
 # on TERM (143) and INT (130) alike.
 rm -f "$CORPUS"/test-*.sh
 mkt ll-hang 'echo "PASS: before the hang"; sleep 30 & echo $! > "$HANG_PIDF"; sleep 30'
+# In its own job, so it does not start with SIGINT ignored, as a background
+# command of a script does. That does not undo an ignore this test inherited:
+# GNU env's --default-signal does, and where env has none the INT half is not
+# applicable (bugs review TST-82, as TST-63).
+drv_sig=()
+if env --default-signal=INT true 2>/dev/null; then drv_sig=(env --default-signal=INT); fi
 for sig in TERM:143 INT:130; do
+  if [[ "$sig" == INT:* && -n "$(${drv_sig[@]+"${drv_sig[@]}"} bash -c 'trap -p INT')" ]]; then
+    printf 'NOTE: SIGINT is ignored where this runs; the INT to the driver is not applicable\n'
+    continue
+  fi
   rm -f "$HANG_PIDF"
-  # In its own job, so it does not start with SIGINT ignored, as a background
-  # command of a script does (env --default-signal is GNU's only).
   set -m
-  ( cd "$CORPUS" && RA_TEST_CLOCK=60 TMPDIR="$TMP/tmpdir" exec bash ./run-all.sh ) >/dev/null 2>&1 &
+  ( cd "$CORPUS" && RA_TEST_CLOCK=60 TMPDIR="$TMP/tmpdir" exec ${drv_sig[@]+"${drv_sig[@]}"} bash ./run-all.sh ) >/dev/null 2>&1 &
   drv=$!
   set +m
   for _ in $(seq 1 100); do [[ -s "$HANG_PIDF" ]] && break; sleep 0.1; done

@@ -194,15 +194,6 @@ DF_PATH="$ENGINE/Dockerfile"
 # Line numbers of real (non-comment) lines; a comment that mentions either must not count.
 run_lines="$(awk '/^[[:space:]]*#/ {next} /bash \/tmp\/link-node-globals\.sh/ {print NR}' "$DF_PATH")"
 npm_lines="$(awk '/^[[:space:]]*#/ {next} /npm install -g/ {print NR}' "$DF_PATH")"
-npm_text="$(awk '/^[[:space:]]*#/ {next} {print}' "$DF_PATH")"
-# A layer may keep its npm install -g in a script it runs (install-qmd.sh, bugs
-# review BLD-15): the line that runs one counts as the install.
-while IFS=: read -r n script; do
-  [[ -n "$script" && -f "$ENGINE/$script" ]] || continue
-  body="$(awk '/^[[:space:]]*#/ {next} {print}' "$ENGINE/$script")"
-  [[ "$body" == *"npm install -g"* ]] || continue
-  npm_lines+=$'\n'"$n"; npm_text+=$'\n'"$body"
-done < <(awk '/^[[:space:]]*#/ {next} match($0, /bash \/tmp\/[A-Za-z0-9_-]+\.sh/) {print NR ":" substr($0, RSTART + 10, RLENGTH - 10)}' "$DF_PATH")
 if [[ "$(printf '%s\n' "$run_lines" | grep -c .)" -eq 1 ]]; then
   pass "the Dockerfile runs link-node-globals.sh exactly once"
 else
@@ -228,7 +219,7 @@ if [[ -z "$pins" ]]; then
   fail "the Dockerfile pins qmd to the default node (no --pin found)"
 else
   while IFS= read -r pin; do
-    if grep -qE -- "npm install -g \"?${pin}(@|\"|[[:space:]]|\$)" <<< "$npm_text"; then
+    if grep -qE -- "npm install -g \"?${pin}(@|\"|[[:space:]]|\$)" <<< "$(awk '/^[[:space:]]*#/ {next} {print}' "$DF_PATH")"; then
       pass "--pin $pin names a package an npm-global layer installs"
     else
       fail "--pin $pin names a package an npm-global layer installs"

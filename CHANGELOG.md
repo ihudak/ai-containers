@@ -232,7 +232,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **CI's falsify tier runs `group.sh` in a shard of its own**, as it already
   does `repo-git-reset.sh`, `version.sh` and `project.sh`: the shard for every
   other target was cancelled at its 90-minute cap once `group.sh` had grown to
-  219 mutants.
+  219 mutants. It is two slices since: whole, that shard reached the cap itself
+  (bugs review TST-80).
 - **CI's falsify tier runs `repo-git-reset.sh` and the shard for every other
   target in two slices each** (`run.sh --slice`, as for `project.sh`). On a
   slow runner they had taken up to 86 and 87 minutes against their 90-minute
@@ -343,12 +344,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **An image with `qmd=ON` builds again** (bugs review BLD-15). A dependency of
-  qmd, `stdout-update` 4.1.1, was published on 2026-12-22 without the files its
-  `package.json` names, and `npm install -g @tobilu/qmd` failed with
-  `ERR_MODULE_NOT_FOUND`. Where that is the failure, the build now installs qmd
-  with `stdout-update` 4.0.1, says so in a `WARNING:`, and checks that it loads;
-  it goes back to the plain install by itself once a mended release is out.
 - **`tests/test-version.sh` no longer fails its two GIT-28 descriptor checks
   when the suite runs inside Claude Code.** They run `version.sh` under
   `ulimit -n 10` and need its cleanup's `rm` to work there. Claude Code puts a
@@ -455,6 +450,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   pads its count. A whole Phase 6 run on a Mac (PLAT-14) found both oracles
   red on the pristine tree and skipped their targets; its survivors that only
   macOS keeps alive are ledgered `ENV-DEPENDENT:`.
+- **`tests/test-integration-lib.sh` no longer fails by chance** (bugs review
+  TST-81). Two calls of a helper shared a scratch directory when they drew the
+  same random number, and the later one could read the earlier one's files:
+  about one run in 8,000 failed on a library with nothing wrong.
+- **Three tests pass where SIGINT or SIGHUP is ignored** (bugs review TST-82),
+  as in a suite started with `&` by a script, or with `nohup`:
+  `tests/test-falsify-run.sh`, `tests/test-run-all.sh` and
+  `tests/test-version.sh` restore the signal for the program they interrupt, or
+  say the check does not apply.
 - **`group.sh` never takes a repo volume for a Ruby volume** (bugs review
   PRJ-30). Under a nested `REPO_VOLUME_PREFIX` such as `ai-containers-rvm-x`,
   that prefix's repo volume and `:rwcopy` working copy are named like this
