@@ -4648,8 +4648,11 @@ _obs_plugins_name() {
   elif [[ -e "$f" && ! -f "$f" ]]; then why="it is not a regular file"
   elif [[ -f "$f" && ! -r "$f" ]]; then why="you cannot read it"
   elif [[ -f "$f" ]]; then
-    # A NUL as a newline: the count is in bytes, and no NUL reaches bash.
-    if ! c="$(_rd_run "$f" bash -c "$_obs_read_prog" _ "$f" "$_launcher_stat_gnu" 2>/dev/null | tr '\0' '\n' && printf x)" \
+    # A NUL as a newline: the count is in bytes, and no NUL reaches bash. In the
+    # C locale, which this function's own LC_ALL does not reach when yours is
+    # not exported: macOS's tr stops at a byte that is no UTF-8, and one planted
+    # there kept every id from being named.
+    if ! c="$(_rd_run "$f" bash -c "$_obs_read_prog" _ "$f" "$_launcher_stat_gnu" 2>/dev/null | LC_ALL=C tr '\0' '\n' && printf x)" \
        || [[ "$c" != *x ]]; then
       why="it changed while it was read, or could not be opened"
     else

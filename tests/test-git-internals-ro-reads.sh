@@ -1564,12 +1564,16 @@ EXTRA_MOUNTS="$D342" launch "$TMP/app"
 [[ "$LAUNCH_RC" != 0 ]] && grep -qF "$D342/r/.git/config sets a core.worktree this launcher cannot follow" "$ERR" && [[ ! -e "$CAPTURE" ]] \
   && pass "G342 a core.worktree through /proc refuses the launch" \
   || fail "G342 core.worktree (rc=$LAUNCH_RC; $(grep -m1 -F -e ERROR -e WARNING "$ERR"))"
-"${G[@]}" -C "$D342/r" config core.worktree "${p342s}proc/self/cwd/W"
+# --file, not -C: where there is no /proc (macOS) git refuses to run in a
+# repository whose core.worktree goes through it, and the value stayed.
+"${G[@]}" config --file "$D342/r/.git/config" core.worktree "${p342s}proc/self/cwd/W" \
+  || { printf 'SCAFFOLD-FAILED: G342 padded core.worktree\n'; exit 1; }
 EXTRA_MOUNTS="$D342" launch "$TMP/app"
 [[ "$LAUNCH_RC" != 0 ]] && grep -qF "$D342/r/.git/config sets a core.worktree this launcher cannot follow" "$ERR" && [[ ! -e "$CAPTURE" ]] \
   && pass "G342 … padded with slashes too" \
   || fail "G342 a padded core.worktree (rc=$LAUNCH_RC; $(grep -m1 -F -e ERROR -e WARNING "$ERR"))"
-"${G[@]}" -C "$D342/r" config core.worktree ..
+"${G[@]}" config --file "$D342/r/.git/config" core.worktree .. \
+  || { printf 'SCAFFOLD-FAILED: G342 plain core.worktree\n'; exit 1; }
 EXTRA_MOUNTS="$D342" launch "$TMP/app"
 [[ "$LAUNCH_RC" == 0 ]] && ! grep -qF 'cannot follow as git does' "$ERR" \
   && pass "G342 … and one that names its checkout plainly does not" \
@@ -1577,15 +1581,19 @@ EXTRA_MOUNTS="$D342" launch "$TMP/app"
 rm -rf "$D342"
 
 # ── G344: a way that links splice into without end is cut, and refused ───────
-# Forty links, each to the next behind 2040 ./, and a loop past them: each step
+# Forty links, each to the next behind up to 2040 ./, and a loop past them: each step
 # of the walk copied what was left, the links' targets spliced in, and the way
 # then ended at a 41st link the kernel cannot follow either, which the
 # exemption for a link loop let through: 91 s a launch, refused never (the
 # second review of the GIT-110 fix). What is left is cut at 8192 bytes after a
 # link, at the directory, which no exemption covers.
 D344="$TMP/d344"; mkdir -p "$D344/E" && "${G[@]}" init -q "$D344/r" || { printf 'SCAFFOLD-FAILED: G344\n'; exit 1; }
-pad344="$(printf './%.0s' {1..2040})"
-for (( k = 1; k <= 40; k++ )); do ln -s "m$((k + 1))/$pad344" "$D344/E/m$k"; done
+# As long as a link's target can be: 2040 ./ on Linux, 504 on macOS, whose limit
+# is 1023 bytes and where the longer links were not made at all.
+pad344="$(printf './%.0s' $(seq 1 $(( ($(getconf PATH_MAX /) - 16) / 2 ))))"
+for (( k = 1; k <= 40; k++ )); do
+  ln -s "m$((k + 1))/$pad344" "$D344/E/m$k" || { printf 'SCAFFOLD-FAILED: G344 link %s\n' "$k"; exit 1; }
+done
 ln -s m42 "$D344/E/m41"; ln -s m41 "$D344/E/m42"
 "${G[@]}" config --file "$D344/r/.git/config" core.worktree "$D344/E/m1/W"
 t344=$SECONDS
