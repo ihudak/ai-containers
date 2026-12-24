@@ -88,8 +88,8 @@ grep -q 'useradd_matching_host_uid -M -s /bin/bash' "$REPO_DIR/entrypoint.sh" \
 grep -q '^run_services() {' "$REPO_DIR/entrypoint.sh" && pass "defines run_services" || fail "defines run_services"
 ns="$(grep -c '^[[:space:]]*run_services$' "$REPO_DIR/entrypoint.sh")"
 [[ "$ns" -ge 3 ]] && pass "run_services wired in 3 modes ($ns)" || fail "run_services wired in 3 modes ($ns)"
-grep -q 'runuser -u "$sandbox_user" -- env -u AI_SERVICES_DIR -u AI_SERVICES_STATE_ROOT -u AI_SERVICES_LOG_ROOT \\$' "$REPO_DIR/entrypoint.sh" \
-  && grep -qF '    ${start_env[@]+"${start_env[@]}"} /usr/local/bin/start-services.sh start || true' "$REPO_DIR/entrypoint.sh" \
+grep -q '^  as_sandbox_user env -u AI_SERVICES_DIR -u AI_SERVICES_STATE_ROOT -u AI_SERVICES_LOG_ROOT \\$' "$REPO_DIR/entrypoint.sh" \
+  && grep -qxF '    /usr/local/bin/start-services.sh start || true' "$REPO_DIR/entrypoint.sh" \
   && pass "the start phase runs as the sandbox user" \
   || fail "the start phase runs as the sandbox user"
 # The sandbox-user start strips the test-only path overrides; root's prepare
@@ -146,14 +146,19 @@ else
   ( # shellcheck source=/dev/null
     source "$rs_fn"
     eval "$(grep -m1 '^_user_step=' "$REPO_DIR/entrypoint.sh")"
+    eval "$(awk '/^as_sandbox_user\(\) \{/,/^\}/' "$REPO_DIR/entrypoint.sh")"
     setpriv() { local o=""; while (( $# )) && [[ "$1" != -- ]]; do o+=" $1"; shift; done; shift; echo "$o" >> "$TMP/setpriv.log"; "$@"; }
-    runuser() { [[ "${1:-}" == -u && "${2:-}" == alice && "${3:-}" == -- ]] || return 97; shift 3; "$@"; }
+    runuser() { printf '%s\n' "$@" >> "$TMP/runuser.args"; [[ "${1:-}" == -u && "${2:-}" == alice && "${3:-}" == -- ]] || return 97; shift 3; "$@"; }
+    # container.env as stash_app_env keeps it: what start needs, and the runner's
+    # test-only path overrides, which must not reach it from there either.
+    # shellcheck disable=SC2034  # read by the extracted as_sandbox_user
+    _aice_app_env=(POSTGRES_ROLES=app_user AI_SERVICES_DIR=/evil2 AI_SERVICES_STATE_ROOT=/evil2 AI_SERVICES_LOG_ROOT=/evil2)
     # shellcheck disable=SC2034  # read by the extracted run_services, which shellcheck cannot see
     sandbox_user=alice
     export AI_SERVICES=postgres=ON SANDBOX_UID=4242 SANDBOX_GID=4343 \
            AI_SERVICES_DIR=/evil AI_SERVICES_STATE_ROOT=/evil AI_SERVICES_LOG_ROOT=/evil \
            AI_SERVICES_PG_LIB_ROOT=/evil AI_SERVICES_PG_MAJOR_FILE=/evil AI_SERVICES_PG_SOCKET_DIR=/etc \
-           PG_LIB_ROOT=/evil POSTGRES_ROLES=app_user DATABASE_URL=postgres://app_user@localhost/myapp_test
+           PG_LIB_ROOT=/evil DATABASE_URL=postgres://app_user@localhost/myapp_test
     run_services ) >/dev/null 2>&1
   # A shell adds its own PWD/SHLVL/_ to whatever it was handed; those are the
   # fake's, not the caller's.
@@ -179,6 +184,9 @@ else
     grep -qx 'POSTGRES_ROLES=app_user' <<<"$start_env" \
       && pass "start still receives container.env (POSTGRES_ROLES), which it needs" \
       || fail "start still receives container.env (POSTGRES_ROLES)"
+    ! grep -qE 'app_user|evil2' "$TMP/runuser.args" \
+      && pass "… and none of its values is in an argument of runuser's (RT-24)" \
+      || fail "runuser's arguments hold container.env: $(grep -E 'app_user|evil2' "$TMP/runuser.args" | tr '\n' ' ')"
   fi
   # Nothing to start is a SUCCESS, under the entrypoint's own `set -e`: no
   # AI_SERVICES, or no runner in this image, returns 0 and runs nothing. A

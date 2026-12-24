@@ -8,14 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## v0.13.0 — 2026-12-24
 
-One security fix, for the tokens the launcher passes into a container, and a new
-key for GitLab's command-line tool, off by default.
+Two security fixes, for the tokens and the `container.env` values other users of
+the machine could read in its process list, and a new key for GitLab's
+command-line tool, off by default.
 
 **Upgrading an existing project:** run `./sync-to-projects.sh`. The token fix is
 in the launcher, so it holds from the next launch. Then run `./build.sh` in the
-project (`./runme.sh` does it first): most of the image comes from cache, and the
-command-line tools are downloaded again, so one without a pinned version may be
-newer than before.
+project (`./runme.sh` does it first), which brings the `container.env` fix: most
+of the image comes from cache, and `dtctl`, `dtmgd` and `acli`, where enabled, are
+downloaded again, so one without a pinned version may be newer than before.
 
 ### Added
 
@@ -42,6 +43,11 @@ newer than before.
   `COPILOT_GITHUB_TOKEN` as arguments, which every user of the machine could read
   with `ps` while the container ran. They go in by name now. On a machine you
   share, replace a token you have passed to a container before.
+- **The values of `container.env` no longer show there while a container starts.**
+  Each start-up step was given them as arguments of a process that stays until the
+  step ends, minutes for a first Ruby install, and on a Linux host every user of
+  the machine reads those with `ps`. That matters for a secret passed in through
+  `SANDBOX_ENV_PASSTHROUGH`. They go through a pipe now.
 - **The Bitbucket and GitLab allowlist notes no longer say the image has no
   `git-lfs`.** `git-lfs=ON` has installed it since v0.12.0.
 
