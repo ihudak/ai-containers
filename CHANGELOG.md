@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- **Claude Code gets room for twice as many skills in a container:
+  `SLASH_COMMAND_TOOL_CHAR_BUDGET` is 80000 by default, no longer 40000.** Past
+  that number Claude Code cuts skill descriptions or leaves them out, and Claude
+  then misses the skill that fits. At 40,000, one measured set of plugins lost
+  70 of its 148 descriptions. You pay only for what is listed. A new container
+  gets it once the project is synced (`./sync-to-projects.sh`), with no rebuild;
+  a value you export on the host still wins, so if yours is 40000, raise it.
+
 ## v0.14.0 — 2026-12-24
 
 A new key for Heroku's command-line tool, off by default, and a fix for syncs that
