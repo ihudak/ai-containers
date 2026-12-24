@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- **A sync, `project-init.sh` or `--version` no longer hangs now and then on
+  macOS.** Each asks git for the engine's version with a time limit, but the limit
+  did not cover the moment the two ends of a pipe were opened, where macOS can
+  leave one side waiting for good. A sync stopped by it is safe to run again.
+
+## v0.14.0 — 2026-12-24
+
+A new key for Heroku's command-line tool, off by default.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`, which adds
+`heroku-cli=OFF` to its `sandbox.conf`. Nothing else changes for a project that
+leaves it off. Its next `./build.sh` (`./runme.sh` does it first) takes most of
+the image from cache, but downloads Kiro, `dtctl`, `dtmgd`, `acli` and `glab`
+again where they are enabled, so one without a pinned version may be newer than
+before.
+
 ### Added
 
 - **`heroku-cli=ON | x.y.z | OFF` installs Heroku's CLI.** Apps, logs, config,
@@ -24,10 +42,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The GitLab CLI page says which `GITLAB_TOKEN` is used when one is empty.** An
   empty one in your shell hides the one in `sandbox.local.env`; the page said the
   first place with a value wins.
-- **A sync, `project-init.sh` or `--version` no longer hangs now and then on
-  macOS.** Each asks git for the engine's version with a time limit, but the limit
-  did not cover the moment the two ends of a pipe were opened, where macOS can
-  leave one side waiting for good. A sync stopped by it is safe to run again.
 
 ## v0.13.0 — 2026-12-24
 
