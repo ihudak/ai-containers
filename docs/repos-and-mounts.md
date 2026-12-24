@@ -238,6 +238,8 @@ Agent dotfile directories are sourced from the active container group (`~/.ai-co
 | `<group>/.config/dtmgd/` ² | `~/.config/dtmgd` | read-write | `dtmgd` |
 | `<group>/.config/acli/` ² | `~/.config/acli` | read-write | `acli` (its profiles and credentials) |
 | `<group>/.config/glab-cli/` ² | `~/.config/glab-cli` | read-write | `gitlab-cli` (its settings and login) |
+| `<group>/.netrc` ⁶ | `~/.netrc` | read-write | `heroku-cli` (its login), unless a `HEROKU_API_KEY` is passed |
+| `<group>/.local/share/heroku/` | `~/.local/share/heroku` | read-write | `heroku-cli` (its plugins) |
 | Docker volume `ai-containers-cache-<group>` ⁵ | `~/.cache` | read-write | always (`qmd`'s index, `playwright`'s browsers, every other tool's cache) |
 | `<group>/.local/state/` ⁵ | `~/.local/state` | read-write | always (`claude-code`'s updater state, anything else kept there) |
 | Docker volume `ai-containers-vartmp-<group>` ⁵ | `/var/tmp` | read-write | always |
@@ -257,6 +259,8 @@ Agent dotfile directories are sourced from the active container group (`~/.ai-co
 ⁴ Containers run with `--rm`, so before these two were mounted every start downloaded the Gradle wrapper's distribution and every dependency again. Any JVM key turns them on, because `./gradlew` and `./mvnw` need only a JDK, not the `gradle`/`maven` keys. They are caches, so a bootstrapped group does not copy them; a `gradle.properties` or `settings.xml` holding repository credentials goes in the group's copy (`~/.ai-containers/<group>/.gradle/`, `.m2/`). Two containers of one group building at the same moment share Gradle's file locks, but Gradle asks a lock's holder to release it over loopback, which does not reach another container, so the second build can fail after Gradle's 60-second lock timeout. Restarts are unaffected.
 
 ⁵ Mounted whole, whatever `sandbox.conf` says, so that what an agent or a tool leaves there survives the container. `/var/tmp` and `~/.cache` are the group's Docker volumes (`$REPO_VOLUME_PREFIX-vartmp-<group>` and `-cache-<group>` with that variable set), not folders of the group directory, on every platform: on a macOS file share GNU tar cannot unpack a link whose target holds `..`, and a cache's many small files are slow there; `~/.local/state`, which stays a folder, keeps the tar limit on a Mac. The group's first launch makes each volume, with a label; a volume of that name without it refuses the launch. The launch that makes the cache volume copies the group's old `.cache` folder into it once. Each launch works in a folder of its own, `/var/tmp/<YYMMDD-HHMMSS-pid>`, which the container's start-up makes and `TMPDIR` names for the agent's shell, and at each start folders of stopped containers that nothing has changed for 30 days are removed. A bootstrapped group copies none of the three, except qmd's index (`~/.cache/qmd`), as before. See [What survives a restart](groups.md#what-survives-a-restart).
+
+⁶ Made empty, never filled from your own `~/.netrc`, which can hold logins for any server: a group made `from:host` does not get it either. A group made `from:<group>` gets that group's.
 
 Nothing above is mounted from `$HOME` itself: the `host` group that did is gone, and a group bootstrapped `from:host` starts as a copy instead.
 

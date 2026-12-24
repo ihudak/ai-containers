@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- **`heroku-cli=ON | x.y.z | OFF` installs Heroku's CLI.** Apps, logs, config,
+  databases and deploys from the container. The key allowlists Heroku's hosts by
+  itself. Log in once per container group with `heroku login`, which prints an
+  address to open in your own browser, or set `HEROKU_API_KEY` in your shell or a
+  project's `sandbox.local.env`: it is passed only to projects that have the key
+  on, can be limited to reading, and leaves the group's login out of that
+  container. `git push` deploys with either.
+  `docs/components/heroku-cli.md` covers both, and what they let an agent do. Case
+  `855-heroku-cli-runs` runs it in restricted mode, demonstrated failing by
+  mutations 855 to 860.
+
+### Fixed
+
+- **The GitLab CLI page says which `GITLAB_TOKEN` is used when one is empty.** An
+  empty one in your shell hides the one in `sandbox.local.env`; the page said the
+  first place with a value wins.
+
 ## v0.13.0 — 2026-12-24
 
 Two security fixes, for the tokens and the `container.env` values other users of

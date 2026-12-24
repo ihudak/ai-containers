@@ -1,0 +1,18 @@
+# case: 855-heroku-cli-runs
+# what: the image's /etc/gitconfig no longer names the CLI as git's credential
+#       helper for git.heroku.com. The CLI sets that in ~/.gitconfig by itself, but
+#       the container's is the host's, read-only, so a deploy with a key has none.
+#
+#       Expected: the git credential assertion FAILs; the others PASS.
+diff --git a/Dockerfile b/Dockerfile
+index f5e73501..c2de15c6 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1221,7 +1221,6 @@ RUN if [ "$INSTALL_BUN" = "1" ]; then npm install -g bun; fi
+ ARG HEROKU_CLI_VERSION=""
+ RUN if [ -n "$HEROKU_CLI_VERSION" ]; then \
+       npm install -g "heroku@${HEROKU_CLI_VERSION}" && \
+-      git config --system credential.https://git.heroku.com.helper '!heroku git:credentials' && \
+       { npm cache clean --force >/dev/null 2>&1 || true; }; \
+     fi
+ 

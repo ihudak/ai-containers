@@ -1,0 +1,5 @@
+# Heroku's CLI: hosts whose names the API gives a command while it runs, so they
+# cannot be looked up beforehand — `heroku run`'s session, `heroku logs`' server.
+# The first connection to one is dropped and then let through (self-healing).
+*.heroku.com
+*.logplex.io

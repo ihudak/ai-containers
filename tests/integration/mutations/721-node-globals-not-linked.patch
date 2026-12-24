@@ -8,14 +8,14 @@
 #       assertions FAIL.
 #
 diff --git a/Dockerfile b/Dockerfile
-index c915a6b..8d5b67d 100644
+index f5e73501..5276a0a3 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -967,7 +967,7 @@ RUN if [ "$INSTALL_BUN" = "1" ]; then npm install -g bun; fi
- # and a project's `nvm use 20` must not take it away. It must stay AFTER every
+@@ -1253,7 +1253,7 @@ RUN if [ -n "$NPM_VERSION" ]; then \
+ # or later, heroku 20, and a project's `nvm use` must not take them away. It must stay AFTER every
  # `npm install -g` layer: tests/test-link-node-globals.sh checks the order.
  COPY link-node-globals.sh /tmp/link-node-globals.sh
--RUN bash /tmp/link-node-globals.sh --pin @tobilu/qmd && rm -f /tmp/link-node-globals.sh
+-RUN bash /tmp/link-node-globals.sh --pin @tobilu/qmd --pin heroku && rm -f /tmp/link-node-globals.sh
 +RUN rm -f /tmp/link-node-globals.sh  # MUTATION: the npm-global commands are never linked
  
  # ── Optional: Kiro CLI ──────────────────────────────────────────────────────────

@@ -228,6 +228,8 @@ else
 fi
 grep -qE -- '--pin @tobilu/qmd( |&|$)' <<< "$(grep -F 'bash /tmp/link-node-globals.sh' "$DF_PATH")" \
   && pass "qmd is pinned to the default node" || fail "qmd is pinned to the default node"
+grep -qE -- '--pin heroku( |&|$)' <<< "$(grep -F 'bash /tmp/link-node-globals.sh' "$DF_PATH")" \
+  && pass "Heroku's CLI is pinned to the default node" || fail "Heroku's CLI is pinned to the default node"
 
 # The Dockerfile COPYs it from the build context, which in a project is its
 # .ai-containers/ copy: a project without it cannot build.

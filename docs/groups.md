@@ -32,7 +32,9 @@ The default group is named `default`. Its directory is `~/.ai-containers/default
 │   ├── .cache/            ← only in a group older than its cache volume: copied into it once, then left alone
 │   ├── .local/state/      ← mounted at ~/.local/state, always
 │   ├── .config/dtctl/    ← tools.d config dir, seeded once from $HOME if present
-│   └── .config/dtmgd/    ← ditto
+│   ├── .config/dtmgd/    ← ditto
+│   ├── .netrc             ← Heroku login, when heroku-cli= is on (never copied from $HOME)
+│   └── .local/share/heroku/ ← its plugins, ditto (mounted, never copied)
 ├── docs/               ← custom group, same shape
 └── java-backend/       ← another custom group
 ```
@@ -215,7 +217,7 @@ Group 'docs' not found. Initialize from:
 
 Pick `1)` to copy the group-scoped dotfile slice from `default` (or whichever group is listed first). Pick `host` to copy from `$HOME`. Pick `<empty>` to start with an empty group (only `.ssh/` and `.agents/` are scaffolded). Pick `q` to abort.
 
-The slice is credentials and settings — the agent dotfile dirs, `.ssh`, `.agents`, the `tools.d` config dirs, and `.aws`/`.azure`/`.kube` — and, as before, qmd's index (`.cache/qmd`). Regenerable installs and caches are group-scoped but **not** copied (`.ai-tools`, `.rvm`, `.local/share/claude`, the cache volume except qmd's index, `.local/state`, `.yarn`, `.gradle`, `.m2`, and the `/var/tmp` volume): cloning a group should not clone gigabytes that each tool rebuilds by itself.
+The slice is credentials and settings — the agent dotfile dirs, `.ssh`, `.agents`, the `tools.d` config dirs, and `.aws`/`.azure`/`.kube` — and, as before, qmd's index (`.cache/qmd`). From another group it also brings `.netrc`, where a [Heroku login](components/heroku-cli.md#log-in-once-per-group) is kept; from `$HOME` it does not, because yours can hold logins for other servers. Regenerable installs and caches are group-scoped but **not** copied (`.ai-tools`, `.rvm`, `.local/share/claude`, the cache volume except qmd's index, `.local/state`, `.local/share/heroku`, `.yarn`, `.gradle`, `.m2`, and the `/var/tmp` volume): cloning a group should not clone gigabytes that each tool rebuilds by itself.
 
 **Non-interactive (no TTY or scripted use):**
 

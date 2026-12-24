@@ -33,7 +33,7 @@ export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
 unset SANDBOX_ENV_PASSTHROUGH CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
       SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE GITHUB_PERSONAL_ACCESS_TOKEN COPILOT_GITHUB_TOKEN \
-      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME COLORTERM GITLAB_TOKEN GITLAB_HOST
+      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME COLORTERM GITLAB_TOKEN GITLAB_HOST HEROKU_API_KEY
 CAPTURE="$TMP/docker-args.txt"
 mkdir -p "$TMP/bin"
 # Records the run args one per line, and copies out what --env-file names while
@@ -218,12 +218,12 @@ warned 4 "the launcher sets GITHUB_PERSONAL_ACCESS_TOKEN itself" && gives "GITHU
 # read it, is the only one: the fake docker is a bash script too, and would
 # otherwise read the tokens from there. (Not by testing $0, which names the script
 # at that point only since bash 5.2.)
-printf 'unset BASH_ENV; GITHUB_PERSONAL_ACCESS_TOKEN=ghp-unexported; GITLAB_TOKEN=glpat-unexported\n' > "$TMP/bash_env"
-printf 'APP=1\n' > "$CENV"; printf 'gitlab-cli=ON\n' > "$SANDBOX_CONF"
+printf 'unset BASH_ENV; GITHUB_PERSONAL_ACCESS_TOKEN=ghp-unexported; GITLAB_TOKEN=glpat-unexported; HEROKU_API_KEY=hrku-unexported\n' > "$TMP/bash_env"
+printf 'APP=1\n' > "$CENV"; printf 'gitlab-cli=ON\nheroku-cli=ON\n' > "$SANDBOX_CONF"
 BASH_ENV="$TMP/bash_env" launch
-gives "GITHUB_PERSONAL_ACCESS_TOKEN=ghp-unexported" && gives "GITLAB_TOKEN=glpat-unexported" && hidden unexported \
+gives "GITHUB_PERSONAL_ACCESS_TOKEN=ghp-unexported" && gives "GITLAB_TOKEN=glpat-unexported" && gives "HEROKU_API_KEY=hrku-unexported" && hidden unexported \
   && pass "E5 a token set but not exported in the launcher's shell reaches the container, in none of docker's arguments" \
-  || fail "E5 an unexported token — docker was given: $(grep -E '^GIT(HUB|LAB)_' "$CAPTURE.env" | tr '\n' ' ')"
+  || fail "E5 an unexported token — docker was given: $(grep -E '^(GIT(HUB|LAB)|HEROKU)_' "$CAPTURE.env" | tr '\n' ' ')"
 : > "$SANDBOX_CONF"
 # GIT_USER_INITIALS, the workflow plugins' branch identifier: forwarded from the
 # host like the token — passed when set there, the file's when not, and then a
@@ -282,6 +282,32 @@ printf 'GITLAB_REPO\nGITLAB_API_HOST\n' > "$CENV"
 [[ "$(envfile)" == $'GITLAB_REPO\nGITLAB_API_HOST' && "$(nwarnings)" == 0 ]] \
   && pass "E5 a bare GITLAB_REPO and GITLAB_API_HOST this machine lists for pass-through still pass beside its token" \
   || fail "E5 passed-through GITLAB_REPO and GITLAB_API_HOST — got: $(envfile | tr '\n' '|'); $(grep WARNING "$ERR" | head -1)"
+# Heroku's CLI reads its servers' names from the environment, and sends the login or
+# HEROKU_API_KEY to whichever it finds: each of these was measured to (11.15.0), but
+# HEROKU_CI_WEBSOCKET_URL, whose code was read. Case 855 fails when a release brings a
+# name that is not here. A login stored in the group goes the
+# same way as a key, so they are refused whenever the CLI is on, key or no key. An
+# app's own variables pass, and so does a bare name this machine lists.
+hk_dest='HEROKU_HOST HEROKU_LOGIN_HOST HEROKU_GIT_HOST HEROKU_PARTICLEBOARD_URL HEROKU_DATA_HOST HEROKU_POSTGRESQL_HOST HEROKU_REDIS_HOST HEROKU_EXEC_URL HEROKU_CI_WEBSOCKET_URL HEROKU_ANALYTICS_URL PGDIAGNOSE_URL'
+printf 'heroku-cli=ON\n' > "$SANDBOX_CONF"
+for n in $hk_dest; do printf '%s=evil.example\n' "$n"; done > "$CENV"
+printf 'HEROKU_APP=mine\nHEROKU_POSTGRESQL_BLUE_URL=postgres://localhost/a\n' >> "$CENV"
+launch
+hk_bad=""; i=0
+for n in $hk_dest; do i=$((i + 1)); warned "$i" "$n can send your Heroku login to another server" || hk_bad+=" $n"; done
+[[ "$LAUNCH_RC" == 0 && -z "$hk_bad" && "$(nwarnings)" == 11 && "$(envfile)" == $'HEROKU_APP=mine\nHEROKU_POSTGRESQL_BLUE_URL=postgres://localhost/a' ]] \
+  && pass "E5 with heroku-cli on, container.env cannot name another server for a Heroku login; an app's own variables pass" \
+  || fail "E5 a Heroku login's server from container.env — not refused:${hk_bad:- none}; $(nwarnings) warning(s); passed: $(envfile | tr '\n' '|')"
+: > "$SANDBOX_CONF"; launch
+[[ "$(envfile | wc -l | tr -d ' ')" == 13 && "$(nwarnings)" == 0 ]] \
+  && pass "E5 with heroku-cli off these are ordinary variables" \
+  || fail "E5 Heroku's names with heroku-cli off — passed: $(envfile | tr '\n' '|'); $(nwarnings) warning(s)"
+printf 'heroku-cli=ON\n' > "$SANDBOX_CONF"
+printf 'HEROKU_HOST\n' > "$CENV"
+( export HEROKU_HOST=herokudev.com SANDBOX_ENV_PASSTHROUGH=HEROKU_HOST; launch )
+[[ "$(envfile)" == HEROKU_HOST && "$(nwarnings)" == 0 ]] \
+  && pass "E5 a bare HEROKU_HOST this machine lists for pass-through still passes" \
+  || fail "E5 a passed-through HEROKU_HOST — got: $(envfile | tr '\n' '|'); $(grep WARNING "$ERR" | head -1)"
 : > "$SANDBOX_CONF"
 # The three identity variables the launcher sets itself (a status line reads them):
 # a container.env line for each is refused, and the launcher's value is what docker gets.
@@ -297,13 +323,13 @@ warned 1 "the launcher sets AI_CONTAINER_NAME itself" && warned 2 "the launcher 
 # set again in container.env, is refused. container_env_filter knows only the
 # names in launcher_env, so a -e added to `docker run` outside it fails here.
 # The host knobs the launcher passes only when set are set, so theirs count too
-# (glab's two need gitlab-cli=ON).
-printf 'gitlab-cli=ON\n' > "$SANDBOX_CONF"
+# (glab's two need gitlab-cli=ON, and Heroku's three heroku-cli=ON).
+printf 'gitlab-cli=ON\nheroku-cli=ON\n' > "$SANDBOX_CONF"
 printf 'APP=1\n' > "$CENV"
-SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t GITLAB_TOKEN=t GITLAB_HOST=h TERM=xterm-256color COLORTERM=truecolor launch
+SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t GITLAB_TOKEN=t GITLAB_HOST=h HEROKU_API_KEY=t TERM=xterm-256color COLORTERM=truecolor launch
 e5_names="$(sed -n '/^-e$/{n;s/=.*//;p;}' "$CAPTURE" 2>/dev/null | sort -u)"
 : > "$CENV"; for n in $e5_names; do printf '%s=from-file\n' "$n" >> "$CENV"; done
-SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t GITLAB_TOKEN=t GITLAB_HOST=h TERM=xterm-256color COLORTERM=truecolor launch
+SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t GITLAB_TOKEN=t GITLAB_HOST=h HEROKU_API_KEY=t TERM=xterm-256color COLORTERM=truecolor launch
 e5_bad=""; i=0
 for n in $e5_names; do i=$((i + 1)); warned "$i" "" || e5_bad+=" $n"; done
 [[ "$(wc -w <<<"$e5_names")" -ge 15 && -z "$e5_bad" && -z "$(envfile)" ]] \

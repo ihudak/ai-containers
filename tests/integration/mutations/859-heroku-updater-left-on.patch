@@ -1,0 +1,19 @@
+# case: 855-heroku-cli-runs
+# what: the launcher no longer turns the CLI's own updates off, so its first run
+#       leaves a process behind that waits up to an hour to replace what root
+#       installed, and cannot.
+#
+#       Expected: the updater assertion FAILs; the others PASS.
+diff --git a/sandbox.sh b/sandbox.sh
+index 401279c0..df4ccd63 100755
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -9978,7 +9978,7 @@ run_container() {
+   # (measured).
+   local heroku_env=()
+   if is_active heroku-cli; then
+-    heroku_env=(-e HEROKU_DISABLE_AUTOUPDATE=1 -e HEROKU_SKIP_NEW_VERSION_CHECK=1
++    heroku_env=(-e HEROKU_SKIP_NEW_VERSION_CHECK=1
+                 ${HEROKU_API_KEY:+-e HEROKU_API_KEY})
+   fi
+ 

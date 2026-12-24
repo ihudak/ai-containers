@@ -46,7 +46,7 @@ While `gitlab-cli` is on, the launcher passes these two variables from your mach
 | `GITLAB_TOKEN` | the token |
 | `GITLAB_HOST` | the GitLab it is for. Unset, the launcher passes `gitlab.com` with the token |
 
-Set them in one of these places. The first that has a value wins:
+Set them in one of these places. The first that sets one wins, even to nothing:
 
 | Where | Applies to |
 |---|---|

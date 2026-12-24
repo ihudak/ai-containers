@@ -149,6 +149,10 @@ Build-time rate-limit avoidance: `./build.sh` automatically uses `GITHUB_PERSONA
 
 That guards against a wrong or changed setting, not against the project. Its own `sandbox.conf` is what turns `gitlab-cli` on, its `container.env` can still make git run a command, and its code runs in the container, where it can read the token as it can `GITHUB_PERSONAL_ACCESS_TOKEN` or a login stored in the group. In restricted mode a token can only be sent to allowlisted addresses, but those include all of GitLab.com. Pass a token only to a project you trust, with no more access than the work needs. The other way in, a login stored in the container group, and how to set each up: [GitLab CLI](components/gitlab-cli.md#logging-in).
 
+## Heroku keys at runtime
+
+`HEROKU_API_KEY` is passed into the container only for a project that has `heroku-cli` on, on the same terms: `sandbox.env` may not set it, a `container.env` line that would send a key or a stored login to another server is refused, and none of that is a guard against the project itself. An ordinary Heroku login is worth more to an attacker than most tokens here: it can delete apps and databases and read every app's config vars. Prefer a key with a narrow scope for an agent, in a container group with no Heroku login: [Heroku CLI](components/heroku-cli.md#pass-a-key-in-heroku_api_key).
+
 ## Extracting discovery results
 
 After running in discovery mode, reproduce the AI agent interaction you want to observe, then exit the container (`Ctrl+D`). The pcap capture file persists on the host in the `.agent-discovery` directory of the **launch directory** — where you ran `sandbox.sh`, which is normally your project's `.ai-containers/`.

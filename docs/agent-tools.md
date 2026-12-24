@@ -4,7 +4,7 @@
 
 The AI agents (Copilot CLI, Claude Code, Codex CLI, Gemini CLI), `graphify`, `vale` and `mkdocs` are **not** baked into the image at all — see [Agent-tier tools (`~/.ai-tools`)](#agent-tier-tools-ai-tools) below for how they stay current without ever rebuilding.
 
-**Kiro CLI** and every `tools.d`-described tool (`dtctl`, `dtmgd`, `acli`, `gitlab-cli`) *are* baked into the image at build time, and Docker caches those layers — a plain `./build.sh` will *not* pick up a newer release of any of them. To refresh, from your project's `.ai-containers/` directory:
+**Kiro CLI**, Heroku's CLI and every `tools.d`-described tool (`dtctl`, `dtmgd`, `acli`, `gitlab-cli`) *are* baked into the image at build time, and Docker caches those layers — a plain `./build.sh` will *not* pick up a newer release of any of them. To refresh, from your project's `.ai-containers/` directory:
 
 ```bash
 ./build.sh --no-cache      # then ./runme.sh as usual
@@ -12,7 +12,7 @@ The AI agents (Copilot CLI, Claude Code, Codex CLI, Gemini CLI), `graphify`, `va
 
 (The generated `runme.sh` carries a commented-out `--no-cache` line for exactly this.)
 
-or, for the tools that support it (`dtctl`/`dtmgd`/`gitlab-cli` accept an exact `x.y.z` in `sandbox.conf`), bump the pinned version by hand instead of rebuilding everything.
+or, for the tools that support it (`dtctl`/`dtmgd`/`gitlab-cli`/`heroku-cli` accept an exact `x.y.z` in `sandbox.conf`), bump the pinned version by hand instead of rebuilding everything.
 
 Each rebuild that produces a new image also drops the image it replaced, so dangling layer sets do not accumulate per project. The cleanup is deliberately narrow: one explicit image ID, skipped if that image still carries a tag, and `docker rmi` without `--force` so an image a container still references is kept. On Docker Desktop's containerd image store the daemon has usually deleted the old image already, as the build moved its tag, and then there is nothing to remove or report. Build-cache records are never touched automatically — reclaim them yourself when needed:
 

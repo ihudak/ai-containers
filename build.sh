@@ -113,6 +113,13 @@ validate_config() {
     printf '       Use ON (newest at build time), a single version (e.g. 12.2.2), or OFF.\n' >&2
     exit 1
   fi
+  # heroku-cli, installed the same way, by one `npm install -g heroku@<ver>`.
+  local heroku_val; heroku_val=$(get_versions heroku-cli)
+  if [[ "$heroku_val" == *,* ]]; then
+    printf 'ERROR: heroku-cli only supports a single version (got: "%s").\n' "$heroku_val" >&2
+    printf '       Use ON (newest at build time), a single version (e.g. 11.15.0), or OFF.\n' >&2
+    exit 1
+  fi
   # postgres names ONE server major (spec D6/D7). Checked here because every
   # mistake below otherwise surfaces as an apt error inside the build — "Unable to
   # locate package postgresql-on" — which names neither this key nor this file.
@@ -415,6 +422,7 @@ allowlist_fragments() {
       if is_enabled google-fonts; then printf '%s\n' "$d/google-fonts.txt"; fi
       if is_enabled bitbucket; then printf '%s\n' "$d/bitbucket.txt"; fi
       if is_enabled gitlab; then printf '%s\n' "$d/gitlab.txt"; fi
+      if is_active heroku-cli; then printf '%s\n' "$d/heroku-cli.txt"; fi
       printf '%s\n' "$d/custom.txt"
       ;;
     proxy)
@@ -425,6 +433,7 @@ allowlist_fragments() {
       fragment_if_enabled  "$d/codex.txt"           codex
       fragment_if_enabled  "$d/gemini.txt"          gemini
       fragment_if_enabled  "$d/graphify.txt"        graphify
+      if is_active heroku-cli; then printf '%s\n' "$d/heroku-cli.txt"; fi
       while IFS= read -r f; do printf '%s\n' "$d/$f.txt"; done < <(active_tool_fragments)
       printf '%s\n' "$d/custom.txt"
       ;;
@@ -606,6 +615,13 @@ build_args_from_config() {
     _args+=(--build-arg "INSTALL_TESSERACT=1")
     local tess_langs; tess_langs="$(tesseract_language_names | tr '\n' ' ')"; tess_langs="${tess_langs% }"
     [[ -z "$tess_langs" ]] || _args+=(--build-arg "TESSERACT_LANGUAGES=${tess_langs}")
+  fi
+  # Heroku's CLI, from npm: nothing when it is off, for the same reason.
+  local heroku_raw; heroku_raw=$(get_versions heroku-cli)
+  if [[ "$heroku_raw" == "ON" ]]; then
+    _args+=(--build-arg "HEROKU_CLI_VERSION=latest")
+  elif [[ -n "$heroku_raw" && "$heroku_raw" != "OFF" ]]; then
+    _args+=(--build-arg "HEROKU_CLI_VERSION=${heroku_raw}")
   fi
 
   local jvm_keys=(openjdk graalvm-ce graalvm-oracle kotlin scala maven gradle)
