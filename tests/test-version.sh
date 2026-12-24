@@ -475,17 +475,19 @@ gq28() { git -C "$g28" -c core.fsmonitor=false -c filter.pwn28.clean=cat "$@" >/
 want28() { git -C "$1" -c core.fsmonitor=false describe --tags 2>/dev/null; }   # git's own answer
 
 # rm as PATH finds it, under `ulimit -n 10`: 0 when it removes a directory
-# there, 1 when it cannot, 2 when there is no directory to try it with. The two
-# descriptor checks below need version.sh's cleanup to remove what it made under
-# that limit. Claude Code puts a `#!/bin/sh` stand-in for rm first on PATH for
+# there and says nothing, 1 when it does not, 2 when there is no directory to
+# try it with. The two descriptor checks below need version.sh's cleanup to
+# remove what it made under that limit. Claude Code puts a `#!/bin/sh` stand-in for rm first on PATH for
 # its commands, and dash, Ubuntu's /bin/sh, cannot start a script with ten
 # descriptors, so there the cleanup fails whatever version.sh does (issue #484).
+# macOS's /bin/sh starts it, and it removes the directory, but complains of the
+# limit on stderr, which the first check would take for version.sh's (TST-84).
 # In a terminal and in CI, rm is a program and both checks run whole.
 rm_fd10_28() {
-  local d
+  local d said
   d="$(mktemp -d "$TMP/rm-fd10.XXXXXX")" || return 2
-  bash -c 'ulimit -n 10; rm -rf "$1"' _ "$d" >/dev/null 2>&1
-  [[ -e "$d" ]] || return 0
+  said="$(bash -c 'ulimit -n 10; rm -rf "$1"' _ "$d" 2>&1)"
+  [[ -e "$d" || -n "$said" ]] || return 0
   rm -rf "$d"
   return 1
 }
@@ -674,7 +676,7 @@ if mkrepo "$g28" v2.8.0; then
         || fail "GIT-28 with no descriptor to spare (got '$got'; left: $(ls -A "$TMP/fd28" | tr '\n' ' '))"
     elif (( rm28 == 1 )); then
       # The stand-in's own error would be what is said, and the directory what is left.
-      printf 'NOTE: rm (%s) cannot run under ulimit -n 10 here; the descriptor check is not applicable\n' "$(command -v rm)"
+      printf 'NOTE: rm (%s) cannot run, or not silently, under ulimit -n 10 here; the descriptor check is not applicable\n' "$(command -v rm)"
     else
       fail "GIT-28 scaffold: no directory to try rm in under ulimit -n 10"
     fi
@@ -802,7 +804,7 @@ if bash -c 'ulimit -n 10' 2>/dev/null; then
     [[ -z "$(ls -A "$TMP/fdr50")" ]] && pass "GIT-28 _ver_run with no descriptor leaves nothing behind" \
       || fail "GIT-28 _ver_run with no descriptor left in TMPDIR: $(ls -A "$TMP/fdr50" | head -1)"
   elif (( rm28 == 1 )); then
-    printf 'NOTE: rm (%s) cannot run under ulimit -n 10 here; whether _ver_run leaves nothing behind is not checked\n' "$(command -v rm)"
+    printf 'NOTE: rm (%s) cannot run, or not silently, under ulimit -n 10 here; whether _ver_run leaves nothing behind is not checked\n' "$(command -v rm)"
   else
     fail "GIT-28 scaffold: no directory to try rm in under ulimit -n 10"
   fi
@@ -1107,13 +1109,15 @@ printf '#!/bin/sh\necho Darwin\n' > "$TMP/mac28/uname"
 printf '#!/bin/sh\necho /nonexistent/CommandLineTools\n' > "$TMP/xcs28/xcode-select"
 chmod +x "$TMP/mac28/uname" "$TMP/xcs28/xcode-select"
 # Only that git: one installed elsewhere (Homebrew's) runs on such a Mac, and
-# off macOS what xcode-select says does not matter.
+# off macOS, which a uname of its own says on a Mac too (TST-83), what
+# xcode-select says does not matter.
 printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v git)" > "$TMP/brew28/git"; chmod +x "$TMP/brew28/git"
 got="$(PATH="$TMP/brew28:$TMP/mac28:$TMP/xcs28:$PATH" ver28 "$gtag")"
 [[ "$got" == v1.0.0* ]] \
   && pass "GIT-28 a git other than /usr/bin/git runs on a Mac without the Command Line Tools" \
   || fail "GIT-28 a Homebrew git on a Mac without the Command Line Tools (got '$got')"
-got="$(PATH="$TMP/xcs28:$PATH" ver28 "$gtag")"
+mkdir -p "$TMP/linux28"; printf '#!/bin/sh\necho Linux\n' > "$TMP/linux28/uname"; chmod +x "$TMP/linux28/uname"
+got="$(PATH="$TMP/linux28:$TMP/xcs28:$PATH" ver28 "$gtag")"
 [[ "$got" == v1.0.0* ]] \
   && pass "GIT-28 off macOS, xcode-select's answer does not stop git" \
   || fail "GIT-28 off macOS, xcode-select stopped git (got '$got')"
