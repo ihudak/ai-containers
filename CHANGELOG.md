@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## v0.13.0 — 2026-12-24
+
+One security fix, for the tokens the launcher passes into a container, and a new
+key for GitLab's command-line tool, off by default.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`. The token fix is
+in the launcher, so it holds from the next launch. Then run `./build.sh` in the
+project (`./runme.sh` does it first): most of the image comes from cache, and the
+command-line tools are downloaded again, so one without a pinned version may be
+newer than before.
+
 ### Added
 
 - **`gitlab-cli=ON | x.y.z | OFF` installs `glab`, GitLab's command-line tool.**
