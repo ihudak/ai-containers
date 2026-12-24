@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- **A sync, `project-init.sh` or `--version` no longer hangs now and then on
+  macOS.** Each asks git for the engine's version with a time limit, but the limit
+  did not cover the moment the two ends of a pipe were opened, where macOS can
+  leave one side waiting for good. A sync stopped by it is safe to run again.
+
 ## v0.14.0 — 2026-12-24
 
 A new key for Heroku's command-line tool, off by default.
