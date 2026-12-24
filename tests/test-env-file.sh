@@ -411,8 +411,11 @@ EP="$TMP/ep.sh"
 grep -q '^stash_app_env()' "$EP" && grep -q '^as_sandbox_user()' "$EP" && grep -q '^_aice_app_env=()' "$EP" \
   || { printf 'SCAFFOLD-FAILED: cannot extract stash_app_env/as_sandbox_user from entrypoint.sh\n'; exit 1; }
 # A fake runuser: drops `-u <user> --` and runs the rest, as the sandbox user would.
+# It records its arguments: runuser stays until the command it runs has ended, and
+# on a Linux host every user reads them with ps (bugs review RT-24).
 cat > "$TMP/bin/runuser" <<'RU'
 #!/usr/bin/env bash
+printf '%s\n' "$@" >> "$RU_ARGS"
 while [[ $# -gt 0 && "$1" != -- ]]; do shift; done; shift
 exec "$@"
 RU
@@ -426,12 +429,17 @@ sandbox_user=tester
 printf 'user-A:%s\n' "$(as_sandbox_user printenv A)"
 printf 'user-NL:%s\n' "$(as_sandbox_user printenv NL | tr '\n' '|')"
 printf 'user-k:%s\n' "$(as_sandbox_user printenv k)"
+printf 'user-status:%s\n' "$(as_sandbox_user sh -c 'exit 7' || echo $?)"
+printf 'user-stdin:%s\n' "$(echo typed | as_sandbox_user cat)"
+printf 'user-fds:%s\n' "$(as_sandbox_user bash -c 'for fd in {3..9} {20..99}; do { : <&"$fd"; } 2>/dev/null && printf "%s " "$fd"; done; echo end')"
+printf 'user-none:%s\n' "$(_aice_app_env=(); as_sandbox_user sh -c 'echo "ran, A=${A-unset}"')"
 printf 'reached the end\n'
 DRIVE
 # The list names the readonly PPID, a glob, a bad name, an unset key, names the
 # stash itself might use (k, v, set, keys, app_env), a TMOUT that would time out
 # a `read`, and a function's name (as_sandbox_user, unset as a variable).
-out="$(cd "$TMP/cwd" && env AI_CONTAINER_ENV_KEYS='A B NL GONE PPID * bad.name k v set keys app_env TMOUT as_sandbox_user' \
+: > "$TMP/ru.args"
+out="$(cd "$TMP/cwd" && env RU_ARGS="$TMP/ru.args" AI_CONTAINER_ENV_KEYS='A B NL GONE PPID * bad.name k v set keys app_env TMOUT as_sandbox_user' \
         A=1 B='two words' NL=$'x\ny' GLOBBED=1 k=kk v=vv set=ss keys=ks app_env=ae TMOUT=0.000001 \
         bash "$TMP/drive.sh" "$EP" 2>&1)"
 grep -qx 'reached the end' <<<"$out" \
@@ -446,9 +454,20 @@ grep -qx 'reached the end' <<<"$out" \
 grep -qx 'user-A:1' <<<"$out" && grep -qx 'user-NL:x|y|' <<<"$out" && grep -qx 'user-k:kk' <<<"$out" \
   && pass "E11 a process run as the sandbox user gets them back, exactly — and a key named for a function left it alone" \
   || fail "E11 the sandbox user gets them back — got: $(grep '^user-' <<<"$out" | tr '\n' ' ')"
+# RT-24: they get there on a descriptor, in none of runuser's arguments, and the
+# command holds no descriptor of the hand-over's: a server a step leaves running
+# would keep it. (From 10 up bash parks its own while the probe redirects.)
+[[ -s "$TMP/ru.args" ]] && ! grep -qE 'two words|0\.000001|^(A|B|NL|k|v|set|keys|app_env|TMOUT)=' "$TMP/ru.args" \
+  && pass "E11 no value of container.env, nor its name, is in an argument of runuser's (RT-24)" \
+  || fail "E11 runuser's arguments hold container.env: $(grep -E 'two words|^[A-Za-z_]+=' "$TMP/ru.args" | sort -u | tr '\n' ' ')"
+grep -qx 'user-fds:end' <<<"$out" \
+  && pass "E11 the command is left no descriptor of the hand-over's" || fail "E11 descriptors left open in the command — $(grep '^user-fds:' <<<"$out")"
+grep -qx 'user-status:7' <<<"$out" && grep -qx 'user-stdin:typed' <<<"$out" && grep -qx 'user-none:ran, A=unset' <<<"$out" \
+  && pass "E11 the command keeps its exit status and its stdin, and runs with an empty container.env too" \
+  || fail "E11 status, stdin or an empty container.env — got: $(grep -E '^user-(status|stdin|none):' <<<"$out" | tr '\n' ' ')"
 # And every place the entrypoint hands over to the sandbox user gives them back:
-# each runuser line carries the stash (as_sandbox_user's) or run_services' start
-# copy of it, and all three modes' final shells pass it through capsh.
+# through as_sandbox_user, whose runuser is the only one but agent-tmp.sh's, and in
+# all three modes' final shells, which capsh starts.
 n_shell="$(grep -cF -- "-- -c 'exec env \"\$@\" /bin/bash -l' bash \${_aice_app_env[@]+\"\${_aice_app_env[@]}\"}" "$ENGINE/entrypoint.sh")"
 # setup_agent_tmp's is the one deliberate exception: it runs agent-tmp.sh under
 # `env -i` with a fixed PATH and is given no container.env (var-tmp volume design).
@@ -457,12 +476,13 @@ joined="$(awk '{ if (sub(/\\$/, "")) { buf = buf $0; next } print buf $0; buf = 
 # Only that exact form is excepted, once: a runuser line that merely names the
 # script, without `env -i` and the fixed PATH, is not.
 at_form='runuser -u "\$sandbox_user" -- +env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin +bash /usr/local/bin/agent-tmp\.sh '
-bare="$(grep -E '^[^#]*runuser ' <<<"$joined" | grep -vF '_aice_app_env[@]' | grep -vF 'start_env[@]' | grep -vE "$at_form")"
+asu_form='"\$\{_user_step\[@\]\}" runuser -u "\$sandbox_user" -- bash -c '
+bare="$(grep -E '^[^#]*runuser ' <<<"$joined" | grep -vE "$asu_form" | grep -vE "$at_form")"
 n_ru="$(grep -cE '^[^#]*runuser ' <<<"$joined")"
 n_at="$(grep -E '^[^#]*runuser ' <<<"$joined" | grep -cE "$at_form")"
-[[ "$n_shell" == 3 && -z "$bare" && "$n_at" == 1 && "$n_ru" -ge 2 ]] \
-  && pass "E11 all three modes' shells, and all $(( n_ru - 1 )) other runuser hand-overs, give container.env back; agent-tmp.sh's alone runs under env -i" \
-  || fail "E11 hand-overs give container.env back (final shells: $n_shell of 3; runuser without it: ${bare:-none}; agent-tmp.sh env -i lines: $n_at of 1; runuser lines: $n_ru)"
+[[ "$n_shell" == 3 && -z "$bare" && "$n_at" == 1 && "$n_ru" == 2 ]] \
+  && pass "E11 all three modes' shells give container.env back, and every other hand-over is as_sandbox_user's; agent-tmp.sh's alone runs under env -i" \
+  || fail "E11 hand-overs give container.env back (final shells: $n_shell of 3; another runuser: ${bare:-none}; agent-tmp.sh env -i lines: $n_at of 1; runuser lines: $n_ru of 2)"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

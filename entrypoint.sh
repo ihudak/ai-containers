@@ -47,8 +47,18 @@ stash_app_env
 _user_step=(setpriv '--bounding-set=-net_admin,-net_raw' --no-new-privs --)
 
 # runuser … -- <command> as the sandbox user, with container.env given back.
+# The values go through a pipe on descriptor 3, never as arguments: runuser stays
+# until the command ends, minutes for a first Ruby, and on a Linux host every user
+# reads its arguments with `ps` (bugs review RT-24). Nor in runuser's environment,
+# since it is root and a key of container.env must reach no root process. A bash on
+# the user's side reads them, closes the descriptor, so that nothing a step leaves
+# running keeps it, and becomes env, which becomes the command. The leading `--`
+# keeps the list from being empty, which printf would send as one empty name.
 as_sandbox_user() {
-  "${_user_step[@]}" runuser -u "$sandbox_user" -- env ${_aice_app_env[@]+"${_aice_app_env[@]}"} "$@"
+  { printf '%s\0' -- ${_aice_app_env[@]+"${_aice_app_env[@]}"} \
+      | "${_user_step[@]}" runuser -u "$sandbox_user" -- bash -c \
+          'mapfile -d "" -t _aice_e <&3; exec 3<&-; exec env "${_aice_e[@]}" "$@"' bash "$@" 3<&0 <&4 4<&-
+  } 4<&0
 }
 
 mode="${DEV_CONTAINER_MODE:-restricted}"
@@ -236,23 +246,16 @@ link_agent_tools() {
 # reaching root — container.env is set aside from root already (stash_app_env),
 # and prepare does not depend on that alone. `start` runs as the sandbox user
 # with container.env given back, since it needs its POSTGRES_* — minus the
-# runner's test-only path overrides, so prepare and start agree on the
-# directories.
+# runner's test-only path overrides, which `env -u` drops after they are given,
+# so prepare and start agree on the directories.
 run_services() {
   [[ -n "${AI_SERVICES:-}" ]] || return 0
   [[ -x /usr/local/bin/start-services.sh ]] || return 0
   env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     AI_SERVICES="$AI_SERVICES" SANDBOX_UID="${SANDBOX_UID:-1000}" SANDBOX_GID="${SANDBOX_GID:-1000}" \
     /usr/local/bin/start-services.sh prepare || true
-  local kv start_env=()
-  for kv in ${_aice_app_env[@]+"${_aice_app_env[@]}"}; do
-    case "${kv%%=*}" in
-      AI_SERVICES_DIR|AI_SERVICES_STATE_ROOT|AI_SERVICES_LOG_ROOT) ;;
-      *) start_env+=("$kv") ;;
-    esac
-  done
-  "${_user_step[@]}" runuser -u "$sandbox_user" -- env -u AI_SERVICES_DIR -u AI_SERVICES_STATE_ROOT -u AI_SERVICES_LOG_ROOT \
-    ${start_env[@]+"${start_env[@]}"} /usr/local/bin/start-services.sh start || true
+  as_sandbox_user env -u AI_SERVICES_DIR -u AI_SERVICES_STATE_ROOT -u AI_SERVICES_LOG_ROOT \
+    /usr/local/bin/start-services.sh start || true
 }
 
 # Create the sandbox user at startup with the host user's name, UID, and GID so
