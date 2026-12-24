@@ -12,14 +12,16 @@
 #                                   listed by name only. One measured plugin set
 #                                   needs about 22,700. The launcher passes 25000.
 #   SLASH_COMMAND_TOOL_CHAR_BUDGET  Claude Code. Without it the budget is
-#                                   context tokens x 4 x skillListingBudgetFraction
-#                                   (0.01 by default: 8,000 characters at a 200K
-#                                   window, every 200K subagent included), and over
-#                                   budget every description is shortened. A set
-#                                   value replaces that computation outright —
-#                                   including a fraction in the user's own
-#                                   settings, which is why a host value must win.
-#                                   The launcher passes 40000, the 1M default.
+#                                   context tokens x 3 x skillListingBudgetFraction
+#                                   (0.01 by default: 30,000 characters at a 1M
+#                                   window, 6,000 at 200K; measured on 2.1.358),
+#                                   and over budget descriptions are cut or, far
+#                                   over it, left out. A set value replaces that
+#                                   computation outright — including a fraction in
+#                                   the user's own settings, which is why a host
+#                                   value must win. The launcher passes 80000: one
+#                                   list of 99 skills needs 39,756, and at 40000
+#                                   another lost 70 of its 148 descriptions.
 #
 # WHY A LAUNCHER -e AND NOT THE IMAGE OR THE PROFILE. The same reasons as
 # REPOS_PATH (tests/test-repos-path.sh): a default in sandbox.sh reaches every
@@ -125,7 +127,7 @@ budget_cases() {
 }
 
 budget_cases SKILL_CHAR_BUDGET 25000 40000
-budget_cases SLASH_COMMAND_TOOL_CHAR_BUDGET 40000 60000
+budget_cases SLASH_COMMAND_TOOL_CHAR_BUDGET 80000 60000
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
