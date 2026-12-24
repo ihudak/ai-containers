@@ -92,6 +92,10 @@ accepts 'go=1.24.2' 'rust=stable'
 refuses 'acli' 'acli=1.3.22'
 accepts 'acli=ON' 'dtctl=0.25.0'
 accepts 'acli=latest'   # latest is not a pin; install_url treats it as unpinned
+# gitlab-cli's URL holds the version, so it can be pinned.
+accepts 'gitlab-cli=ON'
+accepts 'gitlab-cli=1.141.0'
+refuses 'gitlab-cli' 'gitlab-cli=on'
 
 # BLD-8: an unreadable sandbox.conf is refused, not read as one with every key
 # unset. Root reads any file, so this is a non-root check.

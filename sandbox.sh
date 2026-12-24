@@ -194,6 +194,9 @@ Environment variables:
   COPILOT_GITHUB_TOKEN  Forwarded for Copilot CLI auth. When unset, auto-extracted from
                         the group's gh hosts.yml so concurrent containers don't revoke
                         each other's Copilot sessions.
+  GITLAB_TOKEN          Forwarded for glab, only when gitlab-cli is on in sandbox.conf.
+  GITLAB_HOST           The GitLab that token is for (gitlab.com when unset).
+                        Forwarded on the same condition.
   SKILL_CHAR_BUDGET     Characters Copilot CLI may spend listing skills to the model;
                         a skill past the budget is listed by name only, without its
                         description (default: 25000; Copilot's own default is 15000).
@@ -3441,7 +3444,10 @@ _readlink_exact() {
 #   - knobs only root reads (SELF_HEALING_ENABLED, ALLOW_IPV6_BYPASS, the allowlist
 #     and capture settings): from here they would silently do nothing, so the
 #     warning says so, and where the two user-facing ones belong;
-#   - the names stash_app_env uses itself (_aice_*), which it could not set aside.
+#   - the names stash_app_env uses itself (_aice_*), which it could not set aside;
+#   - what sends the host's GITLAB_TOKEN to another server than GITLAB_HOST names,
+#     while this launch passes one, and what redirects a stored login too
+#     (GITLAB_API_HOST, CI auto-login) whenever glab is on.
 #
 # Parsed exactly as docker parses an env-file (measured against the docker CLI): a BOM
 # is dropped from line 1, leading Unicode whitespace (Go's unicode.IsSpace) from every
@@ -3506,7 +3512,9 @@ container_env_filter() {
     elif [[ "$name" == *[[:blank:]]* ]]; then why="its name holds whitespace"
     elif ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then why="its name is not a shell variable name"
     elif env_key_denied "$name"; then why="$name acts on the container's first process before it can be set aside"
-    elif [[ -n "${launcher[$name]:-}" ]]; then why="the launcher sets $name itself"
+    elif [[ -n "${launcher[$name]:-}" ]]; then
+      why="the launcher sets $name itself"
+      [[ "$name" != GITLAB_HOST ]] || why+=": set it beside GITLAB_TOKEN, in sandbox.local.env or your shell"
     elif [[ "$line" != *=* && -z "${passthrough[$name]:-}" ]]; then
       why="$name takes its value from this machine's environment; list it in SANDBOX_ENV_PASSTHROUGH (sandbox.local.env) to pass it"
     else
@@ -3535,6 +3543,21 @@ container_env_filter() {
         # itself when android-sdk=ON, and with it off they must not arrive at all.
         ANDROID_HOME|AI_ANDROID_SDK_PACKAGES)
           why="the launcher sets $name when android-sdk=ON in sandbox.conf, and container.env does not reach the container's root setup" ;;
+        # Each of these sends glab's token to another server although this launch
+        # passes GITLAB_HOST with it (measured one by one, glab 1.141.0), and
+        # whoever commits container.env would choose that server. GITLAB_API_HOST and
+        # CI auto-login do so with a login stored in the group too. A bare name takes
+        # this machine's value. Only what names glab's server: container.env can still
+        # run a command in the agent's shell (GIT_CONFIG_*), as the project's own
+        # code can, and that code reads the token (docs/security.md).
+        GITLAB_API_HOST|GLAB_ENABLE_CI_AUTOLOGIN)
+          if [[ "$line" == *=* ]] && is_active gitlab-cli; then
+            why="$name can send a GitLab login to another server (for a separate API host, use 'glab auth login --api-host')"
+          fi ;;
+        GITLAB_REPO|GLAB_CONFIG_DIR|XDG_CONFIG_HOME|XDG_CONFIG_DIRS)
+          if [[ "$line" == *=* && -n "${launcher[GITLAB_TOKEN]:-}" ]]; then
+            why="$name can send your GITLAB_TOKEN to another server than GITLAB_HOST names"
+          fi ;;
       esac
     fi
     if [[ -n "$why" ]]; then
@@ -9910,8 +9933,27 @@ run_container() {
   [[ "${TERM:-}" != xterm-256color ]] || term_env+=(-e TERM="$TERM")
   case "${COLORTERM:-}" in truecolor|24bit) term_env+=(-e COLORTERM="$COLORTERM") ;; esac
 
+  # glab's token, and the GitLab it is for. The host always goes in with the token:
+  # without it glab sends the token to its default server, which the group's first
+  # login to a self-managed GitLab changes (measured). Only for a project that turned
+  # glab on, so a token you export for host-side tools is not handed to every container.
+  local gitlab_env=()
+  if is_active gitlab-cli; then
+    if [[ -n "${GITLAB_TOKEN:-}" ]]; then
+      gitlab_env=(-e GITLAB_HOST="${GITLAB_HOST:-gitlab.com}" -e GITLAB_TOKEN)
+    elif [[ -n "${GITLAB_HOST:-}" ]]; then
+      gitlab_env=(-e GITLAB_HOST="$GITLAB_HOST")
+    fi
+  fi
+
   # Every -e this launch passes, in one array: container_env_filter reads the names
   # from it, so a key added here is refused from container.env with no second edit.
+  # A token goes in by name alone, and docker takes its value from this shell's
+  # environment: docker's arguments stay readable by every user of the machine
+  # (`ps`) for as long as the container runs (bugs review LNCH-40).
+  # Exported here: one set without `export` would reach docker as nothing.
+  [[ -z "$copilot_token" ]] || export COPILOT_GITHUB_TOKEN="$copilot_token"
+  export GITHUB_PERSONAL_ACCESS_TOKEN GITLAB_TOKEN
   local launcher_env=(
     -e DEV_CONTAINER_MODE="$mode"
     -e DISCOVERY_CAPTURE_ENABLED="$capture_enabled"
@@ -9952,11 +9994,12 @@ run_container() {
     ${git_optional_locks_env[@]+"${git_optional_locks_env[@]}"}
     ${SELF_HEALING_ENABLED:+-e SELF_HEALING_ENABLED="$SELF_HEALING_ENABLED"}
     ${ALLOW_IPV6_BYPASS:+-e ALLOW_IPV6_BYPASS="$ALLOW_IPV6_BYPASS"}
-    ${GITHUB_PERSONAL_ACCESS_TOKEN:+-e GITHUB_PERSONAL_ACCESS_TOKEN="$GITHUB_PERSONAL_ACCESS_TOKEN"}
+    ${GITHUB_PERSONAL_ACCESS_TOKEN:+-e GITHUB_PERSONAL_ACCESS_TOKEN}
     # The workflow plugins' branch identifier (the ai-workflows README has you
     # export it on the host), forwarded like the token: only when set here.
     ${GIT_USER_INITIALS:+-e GIT_USER_INITIALS="$GIT_USER_INITIALS"}
-    ${copilot_token:+-e COPILOT_GITHUB_TOKEN="$copilot_token"}
+    ${copilot_token:+-e COPILOT_GITHUB_TOKEN}
+    ${gitlab_env[@]+"${gitlab_env[@]}"}
     ${vault_env_args[@]+"${vault_env_args[@]}"}
     ${specs_env_args[@]+"${specs_env_args[@]}"}
     ${docs_env_args[@]+"${docs_env_args[@]}"}

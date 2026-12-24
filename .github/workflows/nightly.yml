@@ -516,8 +516,8 @@ jobs:
   # The in-container database servers: cases 785, 790 and 800 on the `services`
   # variant, 810 on `mariadb` (MySQL and MariaDB cannot share an image); PHP
   # (820, 828 on `services`, 825 on `mariadb`), ffmpeg/tesseract (840 on
-  # `services`, which they make about 450 MB larger) and git-lfs (845 on
-  # `services`) ride along. Their own variants rather than `native`: they need
+  # `services`, which they make about 450 MB larger), git-lfs (845 on
+  # `services`) and glab (850 on `services`) ride along. Their own variants rather than `native`: they need
   # no build toolchain, Ruby or Playwright, and native's job is already at its
   # budget. Each image is the default one plus servers, so this job is two
   # ordinary image builds and cases that take seconds.

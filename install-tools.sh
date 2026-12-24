@@ -197,6 +197,18 @@ expand_placeholders() {
   printf '%s' "$t"
 }
 
+# latest_from_url — the version latest_url= ends at once its redirects are
+# followed, without a leading v. Prints nothing and returns 1 when the lookup
+# fails or ends anywhere else (a sign-in page, say), so nothing is built from it.
+latest_from_url() {
+  local at
+  # shellcheck disable=SC2154  # TOOL_latest_url: set by tools_read_descriptor() in tools-lib.sh (sourced)
+  at="$(curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o /dev/null -w '%{url_effective}' "$TOOL_latest_url")" || return 1
+  at="${at##*/}"; at="${at#v}"
+  [[ "$at" =~ ^[0-9]+(\.[0-9]+)+$ ]] || return 1
+  printf '%s' "$at"
+}
+
 # install_url <name> <version> — install from a vendor-hosted URL (install=url).
 #
 # For tools distributed outside GitHub (Atlassian's acli, for example), so there
@@ -208,6 +220,17 @@ install_url() {
   local name="$1" version="$2"
   # shellcheck disable=SC2154  # TOOL_binary: set by tools_read_descriptor() in tools-lib.sh (sourced)
   local binary="$TOOL_binary" url
+
+  if [ "$version" = "latest" ] && [ -n "$TOOL_latest_url" ]; then
+    if ! version="$(latest_from_url)"; then
+      echo "WARNING: could not find the latest ${name} version at ${TOOL_latest_url} — skipping." >&2
+      echo "         Try the build again, or pin a version in sandbox.conf (e.g. ${name}=1.2.3)." >&2
+      return 0
+    fi
+  fi
+  # A pin may be written as the tag is (v1.2.3), as install=release takes it.
+  case "$version" in v[0-9]*) version="${version#v}" ;; esac
+
   # shellcheck disable=SC2154  # TOOL_url: set by tools_read_descriptor() in tools-lib.sh (sourced)
   url="$(expand_placeholders "$TOOL_url" "$version")"
 

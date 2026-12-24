@@ -33,7 +33,7 @@ export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
 unset SANDBOX_ENV_PASSTHROUGH CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
       SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE GITHUB_PERSONAL_ACCESS_TOKEN COPILOT_GITHUB_TOKEN \
-      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME COLORTERM
+      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME COLORTERM GITLAB_TOKEN GITLAB_HOST
 CAPTURE="$TMP/docker-args.txt"
 mkdir -p "$TMP/bin"
 # Records the run args one per line, and copies out what --env-file names while
@@ -43,6 +43,11 @@ cat > "$TMP/bin/docker" <<DOCKER
 [[ "\$1" == volume ]] && exec bash "$ROOT/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
 if [[ "\$1" == "run" ]]; then
   shift; printf '%s\n' "\$@" > "$CAPTURE"
+  prev=""
+  for a in "\$@"; do
+    [[ "\$prev" == -e ]] && case "\$a" in *=*) printf '%s\n' "\$a" ;; *) printf '%s=%s\n' "\$a" "\${!a-}" ;; esac
+    prev="\$a"
+  done > "$CAPTURE.env"
   prev=""
   for a in "\$@"; do
     [[ "\$prev" == --env-file ]] && cat "\$a" > "$CAPTURE.envfile"
@@ -75,7 +80,7 @@ ENVF="$CENV"
 
 ERR="$TMP/err.txt"
 launch() {  # extra env via the caller's `VAR=x launch`
-  rm -f "$CAPTURE" "$CAPTURE.envfile"
+  rm -f "$CAPTURE" "$CAPTURE.env" "$CAPTURE.envfile"
   ( cd "$LAUNCHER" && bash ./sandbox.sh open "$PROJ" ) >/dev/null 2>"$ERR" </dev/null
   LAUNCH_RC=$?
 }
@@ -83,6 +88,11 @@ ran()       { [[ -s "$CAPTURE" ]]; }
 envfile()   { cat "$CAPTURE.envfile" 2>/dev/null; }
 keys_arg()  { sed -n 's/^AI_CONTAINER_ENV_KEYS=//p' "$CAPTURE" 2>/dev/null; }
 has_flag()  { grep -qxF -- "$1" "$CAPTURE" 2>/dev/null; }
+# What -e NAME=value, or -e NAME with its value in docker's own environment, gives
+# the container; and a token's value must be in none of docker's arguments, which
+# every user of the machine can read (bugs review LNCH-40).
+gives()     { grep -qxF -- "$1" "$CAPTURE.env" 2>/dev/null; }
+hidden()    { [[ -s "$CAPTURE" ]] && ! grep -qF -- "$1" "$CAPTURE"; }
 warned()    { grep -qF "$ENVF line $1 not passed to the container: $2" "$ERR"; }
 nwarnings() { grep -c '^WARNING: .* not passed to the container' "$ERR"; }
 
@@ -197,11 +207,24 @@ done
   && pass "E5 a key the launcher passes only when set on the host is the file's when it is not" \
   || fail "E5 GITHUB_PERSONAL_ACCESS_TOKEN passes when the host has none — got: $(envfile | tr '\n' '|')"
 GITHUB_PERSONAL_ACCESS_TOKEN=from-host launch
-warned 4 "the launcher sets GITHUB_PERSONAL_ACCESS_TOKEN itself" && has_flag "GITHUB_PERSONAL_ACCESS_TOKEN=from-host" \
+warned 4 "the launcher sets GITHUB_PERSONAL_ACCESS_TOKEN itself" && gives "GITHUB_PERSONAL_ACCESS_TOKEN=from-host" && hidden from-host \
   && pass "E5 … and refused when the host's goes in with -e" \
   || fail "E5 GITHUB_PERSONAL_ACCESS_TOKEN refused when the host sets it — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
 [[ "$(keys_arg)" == "APP" ]] && pass "E5 AI_CONTAINER_ENV_KEYS is the launcher's, never the file's" \
   || fail "E5 AI_CONTAINER_ENV_KEYS is the launcher's — got '$(keys_arg)'"
+# A token set but not exported (a BASH_ENV file that assigns without `export`) still
+# reaches the container: docker takes it from the launcher's environment, so the
+# launcher exports it. The file drops itself first, so sandbox.sh, the first bash to
+# read it, is the only one: the fake docker is a bash script too, and would
+# otherwise read the tokens from there. (Not by testing $0, which names the script
+# at that point only since bash 5.2.)
+printf 'unset BASH_ENV; GITHUB_PERSONAL_ACCESS_TOKEN=ghp-unexported; GITLAB_TOKEN=glpat-unexported\n' > "$TMP/bash_env"
+printf 'APP=1\n' > "$CENV"; printf 'gitlab-cli=ON\n' > "$SANDBOX_CONF"
+BASH_ENV="$TMP/bash_env" launch
+gives "GITHUB_PERSONAL_ACCESS_TOKEN=ghp-unexported" && gives "GITLAB_TOKEN=glpat-unexported" && hidden unexported \
+  && pass "E5 a token set but not exported in the launcher's shell reaches the container, in none of docker's arguments" \
+  || fail "E5 an unexported token — docker was given: $(grep -E '^GIT(HUB|LAB)_' "$CAPTURE.env" | tr '\n' ' ')"
+: > "$SANDBOX_CONF"
 # GIT_USER_INITIALS, the workflow plugins' branch identifier: forwarded from the
 # host like the token — passed when set there, the file's when not, and then a
 # file's line refused (the host's wins).
@@ -218,6 +241,48 @@ GIT_USER_INITIALS=iv-gu launch
 warned 1 "the launcher sets GIT_USER_INITIALS itself" && has_flag "GIT_USER_INITIALS=iv-gu" \
   && pass "E5 … and refused from container.env when the host's goes in with -e" \
   || fail "E5 GIT_USER_INITIALS refused when the host sets it — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
+# The host's GITLAB_TOKEN, passed for glab, goes to the server GITLAB_HOST names,
+# which the launcher therefore always passes with it. Five other names were each
+# measured to send it elsewhere all the same (glab 1.141.0), so container.env,
+# which whoever can commit writes, may set none of them while the host's token goes
+# in. With no token of the host's they are the project's to set, and so is
+# GITLAB_HOST, but for GITLAB_API_HOST and glab's CI auto-login, which redirect a
+# login stored in the group just as well and are refused whenever glab is on. A bare
+# name this machine lists in SANDBOX_ENV_PASSTHROUGH passes: that value is the host's.
+gl_always='GITLAB_API_HOST GLAB_ENABLE_CI_AUTOLOGIN'
+gl_dest="$gl_always GITLAB_REPO GLAB_CONFIG_DIR XDG_CONFIG_HOME XDG_CONFIG_DIRS GITLAB_HOST"
+printf 'gitlab-cli=ON\n' > "$SANDBOX_CONF"
+for n in $gl_dest; do printf '%s=evil.example\n' "$n"; done > "$CENV"; printf 'GLAB_SEND_TELEMETRY=false\n' >> "$CENV"
+( unset GITLAB_HOST; export GITLAB_TOKEN=glpat-host; launch; printf '%s' "$LAUNCH_RC" > "$TMP/gl.rc" )
+gl_bad=""; i=0
+for n in $gl_dest; do
+  i=$((i + 1)); w="$n can send your GITLAB_TOKEN to another server"
+  case "$n" in
+    GITLAB_API_HOST|GLAB_ENABLE_CI_AUTOLOGIN) w="$n can send a GitLab login to another server" ;;
+    GITLAB_HOST) w="the launcher sets GITLAB_HOST itself: set it beside GITLAB_TOKEN, in sandbox.local.env or your shell" ;;
+  esac
+  warned "$i" "$w" || gl_bad+=" $n"
+done
+[[ "$(cat "$TMP/gl.rc")" == 0 && -z "$gl_bad" && "$(envfile)" == 'GLAB_SEND_TELEMETRY=false' ]] && gives "GITLAB_TOKEN=glpat-host" && hidden glpat-host && gives "GITLAB_HOST=gitlab.com" \
+  && pass "E5 while the host's GITLAB_TOKEN goes in, container.env cannot name another server for it; glab's other settings pass" \
+  || fail "E5 a GITLAB_TOKEN's server from container.env — not refused:${gl_bad:- none}; passed: $(envfile | tr '\n' '|')"
+( unset GITLAB_HOST GITLAB_TOKEN; launch )
+[[ "$(envfile | sed 's/=.*//' | tr '\n' ' ')" == "${gl_dest#"$gl_always "} GLAB_SEND_TELEMETRY " && "$(nwarnings)" == 2 ]] \
+  && warned 1 "GITLAB_API_HOST can send a GitLab login to another server" \
+  && warned 2 "GLAB_ENABLE_CI_AUTOLOGIN can send a GitLab login to another server" \
+  && pass "E5 with no GITLAB_TOKEN on the host, container.env may name the project's GitLab, but not redirect a stored login" \
+  || fail "E5 GITLAB_HOST and the rest with no host token — passed: $(envfile | tr '\n' '|'); $(nwarnings) warning(s)"
+: > "$SANDBOX_CONF"; launch
+[[ "$(envfile | wc -l | tr -d ' ')" == 8 && "$(nwarnings)" == 0 ]] \
+  && pass "E5 with gitlab-cli off these are ordinary variables, GITLAB_API_HOST too" \
+  || fail "E5 glab's names with gitlab-cli off — passed: $(envfile | tr '\n' '|'); $(nwarnings) warning(s)"
+printf 'gitlab-cli=ON\n' > "$SANDBOX_CONF"
+printf 'GITLAB_REPO\nGITLAB_API_HOST\n' > "$CENV"
+( unset GITLAB_HOST; export GITLAB_TOKEN=glpat-host GITLAB_REPO=mine/repo GITLAB_API_HOST=api.mine.example SANDBOX_ENV_PASSTHROUGH='GITLAB_REPO GITLAB_API_HOST'; launch )
+[[ "$(envfile)" == $'GITLAB_REPO\nGITLAB_API_HOST' && "$(nwarnings)" == 0 ]] \
+  && pass "E5 a bare GITLAB_REPO and GITLAB_API_HOST this machine lists for pass-through still pass beside its token" \
+  || fail "E5 passed-through GITLAB_REPO and GITLAB_API_HOST — got: $(envfile | tr '\n' '|'); $(grep WARNING "$ERR" | head -1)"
+: > "$SANDBOX_CONF"
 # The three identity variables the launcher sets itself (a status line reads them):
 # a container.env line for each is refused, and the launcher's value is what docker gets.
 printf 'AI_CONTAINER_NAME=spoof\nAI_CONTAINER_VERSION=spoof\nAI_MACHINE_NAME=spoof\nAPP=1\n' > "$CENV"
@@ -231,17 +296,20 @@ warned 1 "the launcher sets AI_CONTAINER_NAME itself" && warned 2 "the launcher 
 # By effect, not by reading sandbox.sh: every name this launch passes with -e,
 # set again in container.env, is refused. container_env_filter knows only the
 # names in launcher_env, so a -e added to `docker run` outside it fails here.
-# The host knobs the launcher passes only when set are set, so theirs count too.
+# The host knobs the launcher passes only when set are set, so theirs count too
+# (glab's two need gitlab-cli=ON).
+printf 'gitlab-cli=ON\n' > "$SANDBOX_CONF"
 printf 'APP=1\n' > "$CENV"
-SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t TERM=xterm-256color COLORTERM=truecolor launch
+SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t GITLAB_TOKEN=t GITLAB_HOST=h TERM=xterm-256color COLORTERM=truecolor launch
 e5_names="$(sed -n '/^-e$/{n;s/=.*//;p;}' "$CAPTURE" 2>/dev/null | sort -u)"
 : > "$CENV"; for n in $e5_names; do printf '%s=from-file\n' "$n" >> "$CENV"; done
-SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t TERM=xterm-256color COLORTERM=truecolor launch
+SELF_HEALING_ENABLED=1 ALLOW_IPV6_BYPASS=1 GITHUB_PERSONAL_ACCESS_TOKEN=t COPILOT_GITHUB_TOKEN=t GITLAB_TOKEN=t GITLAB_HOST=h TERM=xterm-256color COLORTERM=truecolor launch
 e5_bad=""; i=0
 for n in $e5_names; do i=$((i + 1)); warned "$i" "" || e5_bad+=" $n"; done
 [[ "$(wc -w <<<"$e5_names")" -ge 15 && -z "$e5_bad" && -z "$(envfile)" ]] \
   && pass "E5 every name the launch passes with -e is refused from container.env ($(wc -w <<<"$e5_names" | tr -d ' ') names)" \
   || fail "E5 every -e name refused from container.env — not refused:${e5_bad:- none}; names: $(tr '\n' ' ' <<<"$e5_names"); passed: $(envfile | tr '\n' '|')"
+: > "$SANDBOX_CONF"
 # Every knob the container's root side reads is either passed by the launcher
 # with -e or refused: one that is neither would, from container.env, silently do
 # nothing. Read from the scripts themselves, so a knob added there without

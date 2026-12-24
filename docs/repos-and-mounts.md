@@ -237,6 +237,7 @@ Agent dotfile directories are sourced from the active container group (`~/.ai-co
 | `<group>/.config/dtctl/` ² | `~/.config/dtctl` | read-write | `dtctl` |
 | `<group>/.config/dtmgd/` ² | `~/.config/dtmgd` | read-write | `dtmgd` |
 | `<group>/.config/acli/` ² | `~/.config/acli` | read-write | `acli` (its profiles and credentials) |
+| `<group>/.config/glab-cli/` ² | `~/.config/glab-cli` | read-write | `gitlab-cli` (its settings and login) |
 | Docker volume `ai-containers-cache-<group>` ⁵ | `~/.cache` | read-write | always (`qmd`'s index, `playwright`'s browsers, every other tool's cache) |
 | `<group>/.local/state/` ⁵ | `~/.local/state` | read-write | always (`claude-code`'s updater state, anything else kept there) |
 | Docker volume `ai-containers-vartmp-<group>` ⁵ | `/var/tmp` | read-write | always |
@@ -249,7 +250,7 @@ Agent dotfile directories are sourced from the active container group (`~/.ai-co
 
 ¹ `sandbox.sh` copies these files from `$HOME` into the group directory on every container start and mounts from the copy. This avoids a macOS VirtioFS issue where atomically replacing a file on the host (as git and most editors do) causes the bind-mounted view inside the container to become unreadable. If you edit either file while a container is running, restart the container to pick up the changes.
 
-² Tool config dirs declared via `tools.d/` (`config_dir=` in the tool's descriptor — currently `dtctl`, `dtmgd`, `acli`) are group-scoped like agent dotfiles. The first time a group needs one, it is seeded once from the host's copy at `$HOME` if one exists (otherwise created empty); every later run mounts the group's copy instead, so a sandboxed agent never writes to your real host config. A descriptor may list several space-separated paths in `config_dir=`, for a tool that splits its config and its credentials across two directories; each path is group-scoped and mounted.
+² Tool config dirs declared via `tools.d/` (`config_dir=` in the tool's descriptor — currently `dtctl`, `dtmgd`, `acli`, `gitlab-cli`) are group-scoped like agent dotfiles. The first time a group needs one, it is seeded once from the host's copy at `$HOME` if one exists (otherwise created empty); every later run mounts the group's copy instead, so a sandboxed agent never writes to your real host config. A descriptor may list several space-separated paths in `config_dir=`, for a tool that splits its config and its credentials across two directories; each path is group-scoped and mounted.
 
 ³ `.aws`, `.azure`, `.kube` and `.yarn` were mounted straight from `$HOME` until they joined the group — they predate the group system. The first three are part of the slice a new group inherits when you bootstrap it `from:host` or `from:<group>`; `.yarn` is mounted but deliberately **not** copied, because it is a regenerable package cache (berry's reaches gigabytes) rather than a credential, the same call made for `.ai-tools`, `.rvm` and `.cache/ms-playwright`. A group that **already existed** before this change inherits nothing — it gets an empty directory, and the container starts with no AWS credentials and no kubeconfig until you copy them across once: `cp -a ~/.aws ~/.azure ~/.kube ~/.ai-containers/<group>/`.
 

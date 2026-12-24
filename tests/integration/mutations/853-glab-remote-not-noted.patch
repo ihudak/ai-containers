@@ -1,0 +1,20 @@
+# case: 850-gitlab-cli-runs
+# what: the case no longer writes the two settings the docs have the user write on
+#       the host, so glab wants to write them itself, into a .git/config that is
+#       read-only in the container, and stops. (It damages the case, not the
+#       engine: what is guarded is a recipe in the docs.)
+#
+#       Expected: assertion 4 FAILs; 1 to 3 PASS.
+diff --git a/tests/integration/cases/850-gitlab-cli-runs.sh b/tests/integration/cases/850-gitlab-cli-runs.sh
+index 39ae06e0..fccd09c3 100755
+--- a/tests/integration/cases/850-gitlab-cli-runs.sh
++++ b/tests/integration/cases/850-gitlab-cli-runs.sh
+@@ -44,8 +44,6 @@ if ! { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q "$proj" \
+   fail "could not make the repository on the host"; it_finish
+ fi
+ # What the docs have the user write.
+-hostgit config remote.origin.glab-resolved-base base
+-hostgit config remote.origin.glab-resolved-head head
+ 
+ launcher_up restricted "$proj" || it_finish
+ 
