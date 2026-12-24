@@ -339,6 +339,7 @@ printf 'aws-host\n'   > "$HOME/.aws/credentials"
 printf 'azure-host\n' > "$HOME/.azure/msal_token_cache.json"
 printf 'kube-host\n'  > "$HOME/.kube/config"
 printf 'yarn-host\n'  > "$HOME/.yarn/marker"
+printf 'machine example.com login me password host-secret\n' > "$HOME/.netrc"
 export AI_CONTAINER_GROUP_INIT=from:host
 run_sandbox "$TMP/app"
 for _d in .aws/credentials .azure/msal_token_cache.json .kube/config; do
@@ -347,6 +348,10 @@ for _d in .aws/credentials .azure/msal_token_cache.json .kube/config; do
 done
 if [[ ! -e "$GROUP_ROOT/.yarn/marker" ]]; then
   pass "from:host bootstrap does NOT copy the .yarn cache"; else fail "from:host bootstrap does NOT copy the .yarn cache"; fi
+# ~/.netrc is not one tool's file: yours can hold a login for any server, so it is
+# never copied, although a group keeps one of its own for heroku-cli=ON.
+if [[ ! -e "$GROUP_ROOT/.netrc" ]]; then
+  pass "from:host bootstrap does NOT copy ~/.netrc, which can hold logins for any server"; else fail "from:host bootstrap copied ~/.netrc"; fi
 teardown
 
 # ── Case 12: a group bootstrapped from ANOTHER GROUP inherits the same slice ──
@@ -363,6 +368,7 @@ printf 'azure-from-src\n' > "$SRC_ROOT/.azure/msal_token_cache.json"
 printf 'kube-from-src\n'  > "$SRC_ROOT/.kube/config"
 printf 'claude-from-src\n' > "$SRC_ROOT/.claude/SECRET"
 printf 'yarn-from-src\n'  > "$SRC_ROOT/.yarn/marker"
+printf 'netrc-from-src\n' > "$SRC_ROOT/.netrc"
 # The host's copies must NOT be what lands in the derived group: from:<group>
 # names a source, and silently preferring $HOME would defeat the whole point of
 # keeping one group's credentials out of another's.
@@ -371,7 +377,7 @@ export AI_CONTAINER_GROUP=derived
 export AI_CONTAINER_GROUP_INIT=from:src
 run_sandbox "$TMP/app"
 for _pair in ".aws/credentials:aws-from-src" ".azure/msal_token_cache.json:azure-from-src" \
-             ".kube/config:kube-from-src" ".claude/SECRET:claude-from-src"; do
+             ".kube/config:kube-from-src" ".claude/SECRET:claude-from-src" ".netrc:netrc-from-src"; do
   _f="${_pair%%:*}"; _want="${_pair##*:}"
   if [[ "$(cat "$DST_ROOT/$_f" 2>/dev/null)" == "$_want" ]]; then
     pass "from:<group> bootstrap copies $_f from the source group"; else fail "from:<group> bootstrap copies $_f from the source group"; fi
@@ -598,6 +604,53 @@ for v in gitlab-cli=OFF gitlab=ON; do
     && pass "$v, no glab: the host's GITLAB_TOKEN and GITLAB_HOST stay on the host" \
     || fail "$v: passed '$(gl_passed)' (rc=$RC)"
 done
+teardown
+# heroku-cli: `heroku login` writes ~/.netrc, a file directly in the home, so the
+# group keeps that one file, and its plugins' folder. Yours is not touched: it can
+# hold logins for other servers.
+setup
+unset CONTAINER_CPUS CONTAINER_MEMORY PREVIEW_PORTS SSH_SCOPE_DIR COPILOT_GITHUB_TOKEN REPO_VOLUME_PREFIX HEROKU_API_KEY
+printf 'machine example.com login me password host-secret\n' > "$HOME/.netrc"
+hk_passed() { [[ -s "$CAPTURE" ]] && grep -E '^HEROKU_' "$CAPTURE.env" | sort | tr '\n' ' '; }
+hk_quiet='HEROKU_DISABLE_AUTOUPDATE=1 HEROKU_SKIP_NEW_VERSION_CHECK=1 '
+for v in ON 11.15.0; do
+  printf '# schema-version: 3\nalpha=OFF\nbeta=OFF\ngamma=OFF\nheroku-cli=%s\n' "$v" > "$SANDBOX_CONF"
+  rm -f "$GROUP_ROOT/.netrc"; : > "$CAPTURE"; ( umask 022; run_sandbox "$TMP/app"; printf '%s' "$RC" > "$TMP/hk.rc" )
+  [[ "$(cat "$TMP/hk.rc")" == 0 && -f "$GROUP_ROOT/.netrc" && ! -s "$GROUP_ROOT/.netrc" && "$(p_stat_mode "$GROUP_ROOT/.netrc")" == 600 ]] \
+    && grep -qx -- "$GROUP_ROOT/.netrc:/home/dev/.netrc:rw" "$CAPTURE" \
+    && pass "heroku-cli=$v: the group gets an empty ~/.netrc of its own, mode 600, mounted writable" \
+    || fail "heroku-cli=$v: ~/.netrc (rc=$(cat "$TMP/hk.rc"); $(ls -l "$GROUP_ROOT/.netrc" 2>&1); $(grep -F netrc "$CAPTURE"))"
+  mounted "$GROUP_ROOT/.local/share/heroku" "/home/dev/.local/share/heroku" \
+    && pass "heroku-cli=$v: the CLI's plugins live in the group" || fail "heroku-cli=$v: ~/.local/share/heroku is not the group's"
+  [[ "$(hk_passed)" == "$hk_quiet" ]] \
+    && pass "heroku-cli=$v: its background updater and its advice to run npm are off, with no key to pass" \
+    || fail "heroku-cli=$v: passed '$(hk_passed)'"
+done
+printf 'machine api.heroku.com login a password kept\n' > "$GROUP_ROOT/.netrc"
+: > "$CAPTURE"; HEROKU_API_KEY='' run_sandbox "$TMP/app"
+[[ "$RC" -eq 0 && "$(cat "$GROUP_ROOT/.netrc")" == 'machine api.heroku.com login a password kept' && "$(hk_passed)" == "$hk_quiet" ]] \
+  && grep -qx -- "$GROUP_ROOT/.netrc:/home/dev/.netrc:rw" "$CAPTURE" \
+  && pass "heroku-cli on, an empty HEROKU_API_KEY: a login already in the group is kept, and mounted" \
+  || fail "heroku-cli on: the group's login ($(cat "$GROUP_ROOT/.netrc"); $(grep -F netrc "$CAPTURE"); passed '$(hk_passed)')"
+# With a key, the group's login stays out: git reads ~/.netrc before it asks the CLI
+# for the key, so a deploy would use the login, and the agent could read it: a key
+# with fewer rights would limit nothing.
+: > "$CAPTURE"; HEROKU_API_KEY=HRKU-host run_sandbox "$TMP/app"
+[[ "$RC" -eq 0 && -s "$CAPTURE" && "$(cat "$GROUP_ROOT/.netrc")" == 'machine api.heroku.com login a password kept' ]] && ! grep -qF netrc "$CAPTURE" \
+  && pass "heroku-cli on with a HEROKU_API_KEY: the group's login is not mounted, and is kept for the others" \
+  || fail "heroku-cli on with a key: the group's login ($(cat "$GROUP_ROOT/.netrc"); $(grep -F netrc "$CAPTURE"))"
+mounted "$GROUP_ROOT/.local/share/heroku" "/home/dev/.local/share/heroku" \
+  && pass "heroku-cli on with a HEROKU_API_KEY: the plugins are still the group's" || fail "heroku-cli on with a key: ~/.local/share/heroku is not the group's"
+[[ "$(hk_passed)" == "HEROKU_API_KEY=HRKU-host $hk_quiet" ]] && ! grep -qF HRKU-host "$CAPTURE" \
+  && pass "heroku-cli on: the host's HEROKU_API_KEY is passed, its value in no argument of docker's" \
+  || fail "heroku-cli on: passed '$(hk_passed)' ($(grep -cF HRKU-host "$CAPTURE") argument(s) hold the key)"
+[[ "$(cat "$HOME/.netrc")" == 'machine example.com login me password host-secret' ]] && ! grep -qF "$HOME/.netrc:" "$CAPTURE" \
+  && pass "heroku-cli on: your own ~/.netrc is neither mounted nor changed" || fail "heroku-cli on: the host's ~/.netrc was used"
+printf '# schema-version: 3\nalpha=OFF\nbeta=OFF\ngamma=OFF\nheroku-cli=OFF\n' > "$SANDBOX_CONF"
+: > "$CAPTURE"; HEROKU_API_KEY=HRKU-host run_sandbox "$TMP/app"
+[[ "$RC" -eq 0 && -s "$CAPTURE" && -z "$(hk_passed)" ]] && ! grep -qF -e netrc -e share/heroku "$CAPTURE" \
+  && pass "heroku-cli=OFF: the key stays on the host, and the group's login is not mounted" \
+  || fail "heroku-cli=OFF: passed '$(hk_passed)'; $(grep -F -e netrc -e share/heroku "$CAPTURE" | tr '\n' ' ') (rc=$RC)"
 teardown
 # COPILOT_GITHUB_TOKEN comes from the group's gh login when Copilot is on and
 # none is set; without one, a HINT says how to log in.

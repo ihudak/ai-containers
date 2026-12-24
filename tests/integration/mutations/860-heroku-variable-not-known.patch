@@ -1,0 +1,19 @@
+# case: 855-heroku-cli-runs
+# what: the case no longer knows one of the variables the CLI takes a server's name
+#       from, as when a newer release brings one. (It damages the case, not the
+#       engine: what is guarded is the list in container_env_filter.)
+#
+#       Expected: assertion 7 FAILs, naming PGDIAGNOSE_URL; 1 to 6 PASS.
+diff --git a/tests/integration/cases/855-heroku-cli-runs.sh b/tests/integration/cases/855-heroku-cli-runs.sh
+index d22b0af7..14a4af1b 100755
+--- a/tests/integration/cases/855-heroku-cli-runs.sh
++++ b/tests/integration/cases/855-heroku-cli-runs.sh
+@@ -101,7 +101,7 @@ who="$(whoami_out "$IT_CID")"
+   || fail "the next container is not logged in: '$who'"
+ 
+ # ── 7. The variables that name a server ───────────────────────────────────────
+-known=' HEROKU_HOST HEROKU_LOGIN_HOST HEROKU_GIT_HOST HEROKU_PARTICLEBOARD_URL HEROKU_DATA_HOST HEROKU_POSTGRESQL_HOST HEROKU_REDIS_HOST HEROKU_EXEC_URL HEROKU_CI_WEBSOCKET_URL HEROKU_ANALYTICS_URL PGDIAGNOSE_URL '
++known=' HEROKU_HOST HEROKU_LOGIN_HOST HEROKU_GIT_HOST HEROKU_PARTICLEBOARD_URL HEROKU_DATA_HOST HEROKU_POSTGRESQL_HOST HEROKU_REDIS_HOST HEROKU_EXEC_URL HEROKU_CI_WEBSOCKET_URL HEROKU_ANALYTICS_URL '
+ known+='HEROKU_BUILDPACK_REGISTRY_URL HEROKU_STATUS_HOST SSO_URL '   # these get no login
+ names="$(agent_exec "$IT_CID" 'cd "$(dirname "$(readlink -f /usr/local/bin/node)")/../lib/node_modules/heroku" \
+   && grep -rhoE "process\.env(\.|\[.)[A-Za-z0-9_]*(HOST|URL|URI|ENDPOINT|DOMAIN)[A-Za-z0-9_]*" dist node_modules/@heroku* --include="*.js" | sed "s/.*[^A-Za-z0-9_]//" | sort -u' 2>&1)"

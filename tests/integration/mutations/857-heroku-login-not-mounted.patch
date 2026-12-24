@@ -1,0 +1,17 @@
+# case: 855-heroku-cli-runs
+# what: ~/.netrc is the container's own file, not the group's, so a login goes
+#       with the container.
+#
+#       Expected: the two login assertions FAIL; the others PASS.
+diff --git a/sandbox.sh b/sandbox.sh
+index 401279c0..2cbab213 100755
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -9439,7 +9439,6 @@ run_container() {
+     # with fewer rights would limit nothing.
+     if [[ -z "${HEROKU_API_KEY:-}" ]]; then
+       [[ -e "$group_root/.netrc" ]] || ( umask 077; : > "$group_root/.netrc" )
+-      add_file_mount_if_exists config_mount_flags "$group_root/.netrc" "$dev_home/.netrc"
+     fi
+   fi
+   if is_active ruby; then

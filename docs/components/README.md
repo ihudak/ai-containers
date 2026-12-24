@@ -109,6 +109,7 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 |---|---|---|
 | `github-cli` | ON / OFF | GitHub CLI (`gh`) |
 | `gitlab-cli` | ON / version / OFF | [GitLab CLI (`glab`)](gitlab-cli.md): merge requests, issues, pipelines; allowlists GitLab.com by itself; takes `GITLAB_TOKEN` and `GITLAB_HOST` from your machine |
+| `heroku-cli` | ON / version / OFF | [Heroku CLI](heroku-cli.md): apps, logs, config, databases, deploys; allowlists Heroku's hosts by itself; a login per container group, or `HEROKU_API_KEY` from your machine |
 | `kubectl` | ON / OFF | Kubernetes CLI |
 | `aws-cli` | ON / OFF | AWS CLI |
 | `azure-cli` | ON / OFF | Azure CLI |

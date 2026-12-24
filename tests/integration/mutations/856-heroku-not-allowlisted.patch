@@ -1,0 +1,27 @@
+# case: 855-heroku-cli-runs
+# what: heroku-cli no longer brings its allowlist fragments, by name or by
+#       wildcard, so the restricted-mode firewall blocks Heroku's API.
+#
+#       Expected: assertions 2 and 6 FAIL. The stand-in for 6 is on loopback, but
+#       auth:whoami also waits, for a minute, on Heroku's own server of account
+#       notices, which is blocked too. The others PASS.
+diff --git a/build.sh b/build.sh
+index b6bc3340..dbebaf49 100755
+--- a/build.sh
++++ b/build.sh
+@@ -422,7 +422,6 @@ allowlist_fragments() {
+       if is_enabled google-fonts; then printf '%s\n' "$d/google-fonts.txt"; fi
+       if is_enabled bitbucket; then printf '%s\n' "$d/bitbucket.txt"; fi
+       if is_enabled gitlab; then printf '%s\n' "$d/gitlab.txt"; fi
+-      if is_active heroku-cli; then printf '%s\n' "$d/heroku-cli.txt"; fi
+       printf '%s\n' "$d/custom.txt"
+       ;;
+     proxy)
+@@ -433,7 +432,6 @@ allowlist_fragments() {
+       fragment_if_enabled  "$d/codex.txt"           codex
+       fragment_if_enabled  "$d/gemini.txt"          gemini
+       fragment_if_enabled  "$d/graphify.txt"        graphify
+-      if is_active heroku-cli; then printf '%s\n' "$d/heroku-cli.txt"; fi
+       while IFS= read -r f; do printf '%s\n' "$d/$f.txt"; done < <(active_tool_fragments)
+       printf '%s\n' "$d/custom.txt"
+       ;;

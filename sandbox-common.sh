@@ -105,7 +105,7 @@ env_key_portable() {
 # path to mount (EXTRA_MOUNTS, the *_PATH pointers), the agent's identity
 # (SANDBOX_UID=0 is a root shell), the file container.env is read from, a
 # group's bootstrap (from:host copies your $HOME's), the tokens (the committer's
-# identity for the agent) and GITLAB_HOST (where glab sends yours),
+# identity for the agent; HEROKU_API_KEY is one) and GITLAB_HOST (where glab sends yours),
 # GIT_USER_INITIALS (yours, in every branch the workflow
 # plugins create), AI_MACHINE_NAME (this machine's name, shown in the container's
 # status line), COLORTERM and TERM (what your terminal draws), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
@@ -117,7 +117,7 @@ env_key_machine_only() {
     SANDBOX_UID|SANDBOX_GID|SANDBOX_USER|SANDBOX_GROUP|SANDBOX_ENV_FILE|SANDBOX_ENV_PASSTHROUGH|\
     AI_CONTAINER_GROUP_INIT|\
     COPILOT_GITHUB_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|GITHUB_TOKEN|REPO_SEED_IMAGE|\
-    GITLAB_TOKEN|GITLAB_HOST|\
+    GITLAB_TOKEN|GITLAB_HOST|HEROKU_API_KEY|\
     GIT_USER_INITIALS|AI_MACHINE_NAME|COLORTERM|TERM|\
     REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_CONF) return 0 ;;
   esac
@@ -1680,6 +1680,9 @@ _copy_group_slice() {
     read -ra _cdirs <<< "$TOOL_config_dir"
     paths+=("${_cdirs[@]}")
   done < <(tools_list_names)
+  # A group's ~/.netrc is where heroku-cli=ON keeps a login. Yours is not one tool's
+  # file: it can hold a login for any server, so from:host leaves it behind.
+  [[ "$src" == "$HOME" ]] || paths+=(.netrc)
   local p from
   for p in "${paths[@]}"; do
     from="$src/$p"

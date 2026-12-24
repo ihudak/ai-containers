@@ -197,6 +197,7 @@ Environment variables:
   GITLAB_TOKEN          Forwarded for glab, only when gitlab-cli is on in sandbox.conf.
   GITLAB_HOST           The GitLab that token is for (gitlab.com when unset).
                         Forwarded on the same condition.
+  HEROKU_API_KEY        Forwarded for Heroku's CLI, only when heroku-cli is on in sandbox.conf.
   SKILL_CHAR_BUDGET     Characters Copilot CLI may spend listing skills to the model;
                         a skill past the budget is listed by name only, without its
                         description (default: 25000; Copilot's own default is 15000).
@@ -3447,7 +3448,8 @@ _readlink_exact() {
 #   - the names stash_app_env uses itself (_aice_*), which it could not set aside;
 #   - what sends the host's GITLAB_TOKEN to another server than GITLAB_HOST names,
 #     while this launch passes one, and what redirects a stored login too
-#     (GITLAB_API_HOST, CI auto-login) whenever glab is on.
+#     (GITLAB_API_HOST, CI auto-login) whenever glab is on; and the servers Heroku's
+#     CLI would send its login to, whenever that is on.
 #
 # Parsed exactly as docker parses an env-file (measured against the docker CLI): a BOM
 # is dropped from line 1, leading Unicode whitespace (Go's unicode.IsSpace) from every
@@ -3557,6 +3559,14 @@ container_env_filter() {
         GITLAB_REPO|GLAB_CONFIG_DIR|XDG_CONFIG_HOME|XDG_CONFIG_DIRS)
           if [[ "$line" == *=* && -n "${launcher[GITLAB_TOKEN]:-}" ]]; then
             why="$name can send your GITLAB_TOKEN to another server than GITLAB_HOST names"
+          fi ;;
+        # The same for Heroku's CLI (11.15.0), each measured to send the login or
+        # HEROKU_API_KEY to the server it names, but HEROKU_CI_WEBSOCKET_URL, whose
+        # code was read. With no key passed too: a login stored in the group goes the
+        # same way. Case 855 fails when a release brings a name that is not here.
+        HEROKU_HOST|HEROKU_LOGIN_HOST|HEROKU_GIT_HOST|HEROKU_PARTICLEBOARD_URL|HEROKU_DATA_HOST|HEROKU_POSTGRESQL_HOST|HEROKU_REDIS_HOST|HEROKU_EXEC_URL|HEROKU_CI_WEBSOCKET_URL|HEROKU_ANALYTICS_URL|PGDIAGNOSE_URL)
+          if [[ "$line" == *=* ]] && is_active heroku-cli; then
+            why="$name can send your Heroku login to another server"
           fi ;;
       esac
     fi
@@ -9416,6 +9426,22 @@ run_container() {
     install -d "$group_root/.gemini"
     add_mount_if_exists config_mount_flags "$group_root/.gemini" "$dev_home/.gemini"
   fi
+  if is_active heroku-cli; then
+    # The plugins `heroku plugins:install` adds.
+    install -d "$group_root/.local/share/heroku"
+    add_mount_if_exists config_mount_flags "$group_root/.local/share/heroku" "$dev_home/.local/share/heroku"
+    # `heroku login` writes ~/.netrc (the container has no keyring), a file directly
+    # in the home, so the group keeps that one file, as it does ~/.claude.json. Made
+    # here, or docker would make a directory of the name; 0600 from the start. Never
+    # filled from yours, which can hold a login for any server.
+    # Not with a HEROKU_API_KEY: git reads ~/.netrc before it asks the CLI for the key
+    # (measured), so a deploy would use the login, and the agent could read it. A key
+    # with fewer rights would limit nothing.
+    if [[ -z "${HEROKU_API_KEY:-}" ]]; then
+      [[ -e "$group_root/.netrc" ]] || ( umask 077; : > "$group_root/.netrc" )
+      add_file_mount_if_exists config_mount_flags "$group_root/.netrc" "$dev_home/.netrc"
+    fi
+  fi
   if is_active ruby; then
     # A docker volume, never a bind mount — a bind mount cannot host an rvm
     # install on macOS at all. rvm_volume_ensure creates it on first use and
@@ -9946,6 +9972,16 @@ run_container() {
     fi
   fi
 
+  # Heroku's CLI: your key, on the same condition, and its own updates off. It was
+  # installed by root, so it cannot replace itself: left on, it leaves a process
+  # waiting for up to an hour and then says to run an npm command that fails here
+  # (measured).
+  local heroku_env=()
+  if is_active heroku-cli; then
+    heroku_env=(-e HEROKU_DISABLE_AUTOUPDATE=1 -e HEROKU_SKIP_NEW_VERSION_CHECK=1
+                ${HEROKU_API_KEY:+-e HEROKU_API_KEY})
+  fi
+
   # Every -e this launch passes, in one array: container_env_filter reads the names
   # from it, so a key added here is refused from container.env with no second edit.
   # A token goes in by name alone, and docker takes its value from this shell's
@@ -9953,7 +9989,7 @@ run_container() {
   # (`ps`) for as long as the container runs (bugs review LNCH-40).
   # Exported here: one set without `export` would reach docker as nothing.
   [[ -z "$copilot_token" ]] || export COPILOT_GITHUB_TOKEN="$copilot_token"
-  export GITHUB_PERSONAL_ACCESS_TOKEN GITLAB_TOKEN
+  export GITHUB_PERSONAL_ACCESS_TOKEN GITLAB_TOKEN HEROKU_API_KEY
   local launcher_env=(
     -e DEV_CONTAINER_MODE="$mode"
     -e DISCOVERY_CAPTURE_ENABLED="$capture_enabled"
@@ -10000,6 +10036,7 @@ run_container() {
     ${GIT_USER_INITIALS:+-e GIT_USER_INITIALS="$GIT_USER_INITIALS"}
     ${copilot_token:+-e COPILOT_GITHUB_TOKEN}
     ${gitlab_env[@]+"${gitlab_env[@]}"}
+    ${heroku_env[@]+"${heroku_env[@]}"}
     ${vault_env_args[@]+"${vault_env_args[@]}"}
     ${specs_env_args[@]+"${specs_env_args[@]}"}
     ${docs_env_args[@]+"${docs_env_args[@]}"}

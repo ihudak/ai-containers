@@ -1,0 +1,44 @@
+# Heroku's CLI (heroku-cli=ON or a version) — see docs/components/heroku-cli.md.
+#
+#   api.heroku.com                 the Platform API, which nearly every command calls.
+#   cli-auth.heroku.com            `heroku login`: the CLI waits there while you log in
+#                                  in your own browser.
+#   git.heroku.com                 deploying: git push over HTTPS.
+#   api.data.heroku.com            Postgres and Redis (heroku pg, heroku redis).
+#   pgdiagnose.herokai.com         heroku pg:diagnose; Heroku's, under another name.
+#   particleboard.heroku.com       account notices. A command that reads your account or a
+#                                  team (heroku apps, heroku auth:whoami) waits for the
+#                                  answer: blocked, it takes a minute longer (measured).
+#   build-output, release-output   what a build and a release phase print.
+#   1.us.logplex.io                heroku logs.
+#   the rest                       pipelines, ps:exec, autoscaling, notifications,
+#                                  buildpacks, heroku status.
+#
+# Taken from the CLI's code (11.15.0) and looked up 2026-12-24. The hosts the API
+# hands out while a command runs (a one-off dyno's session, another log server) are
+# in allowlist-proxy-domains.d/heroku-cli.txt.
+#
+# api.heroku.com and others are served by CloudFront, whose addresses answer for
+# other CloudFront sites as well (measured: docs.aws.amazon.com at api.heroku.com's
+# address), so these reach more than Heroku.
+#
+# Not listed: herokuapp.com, whose addresses are every Heroku app's, anyone's
+# included; a database's own host, which is on AWS and differs per database; the
+# address `heroku ci:run` uploads the source to when it is not on GitHub, which the
+# API picks per run; and registry.heroku.com, which needs a docker the container
+# does not have.
+api.heroku.com
+cli-auth.heroku.com
+git.heroku.com
+api.data.heroku.com
+pgdiagnose.herokai.com
+particleboard.heroku.com
+build-output.heroku.com
+release-output.heroku.com
+1.us.logplex.io
+kolkrabbi.heroku.com
+exec-manager.heroku.com
+api.metrics.heroku.com
+telex.heroku.com
+buildpack-registry.heroku.com
+status.heroku.com

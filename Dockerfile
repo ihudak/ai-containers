@@ -1212,6 +1212,19 @@ RUN if [ "$INSTALL_QMD" = "1" ]; then \
 ARG INSTALL_BUN=0
 RUN if [ "$INSTALL_BUN" = "1" ]; then npm install -g bun; fi
 
+# heroku-cli= in sandbox.conf: Heroku's CLI, from npm rather than Heroku's own
+# archive, which carries a second Node (470 MB unpacked, against 380) and, for a
+# version, has a commit id in its address. Empty skips the layer.
+# Git's credential helper for Heroku goes in /etc/gitconfig: the CLI writes it into
+# ~/.gitconfig by itself, which is the host's and read-only in the container, and
+# without it a HEROKU_API_KEY would do for every command but `git push`.
+ARG HEROKU_CLI_VERSION=""
+RUN if [ -n "$HEROKU_CLI_VERSION" ]; then \
+      npm install -g "heroku@${HEROKU_CLI_VERSION}" && \
+      git config --system credential.https://git.heroku.com.helper '!heroku git:credentials' && \
+      { npm cache clean --force >/dev/null 2>&1 || true; }; \
+    fi
+
 # ── npm= in sandbox.conf: the default Node's npm ────────────────────────────────
 # Nothing in the container can replace it later: the Node install is root's and
 # the agent shell never is root. Only the default Node: a version from node= keeps
@@ -1236,11 +1249,11 @@ RUN if [ -n "$NPM_VERSION" ]; then \
 # They land in the default node's bin directory, which only nvm puts on PATH:
 # not in a non-interactive `docker exec … bash -c`, and not after `nvm use` to
 # another version. link-node-globals.sh links each onto /usr/local/bin, and runs
-# qmd under the default node whatever nvm selects: it requires node 22 or later,
-# and a project's `nvm use 20` must not take it away. It must stay AFTER every
+# qmd and heroku under the default node whatever nvm selects: qmd requires node 22
+# or later, heroku 20, and a project's `nvm use` must not take them away. It must stay AFTER every
 # `npm install -g` layer: tests/test-link-node-globals.sh checks the order.
 COPY link-node-globals.sh /tmp/link-node-globals.sh
-RUN bash /tmp/link-node-globals.sh --pin @tobilu/qmd && rm -f /tmp/link-node-globals.sh
+RUN bash /tmp/link-node-globals.sh --pin @tobilu/qmd --pin heroku && rm -f /tmp/link-node-globals.sh
 
 # ── Optional: Kiro CLI ──────────────────────────────────────────────────────────
 ARG INSTALL_KIRO=0
