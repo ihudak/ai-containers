@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## v0.14.0 — 2026-12-24
+
+A new key for Heroku's command-line tool, off by default.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`, which adds
+`heroku-cli=OFF` to its `sandbox.conf`. Nothing else changes for a project that
+leaves it off. Its next `./build.sh` (`./runme.sh` does it first) takes most of
+the image from cache, but downloads Kiro, `dtctl`, `dtmgd`, `acli` and `glab`
+again where they are enabled, so one without a pinned version may be newer than
+before.
+
 ### Added
 
 - **`heroku-cli=ON | x.y.z | OFF` installs Heroku's CLI.** Apps, logs, config,
