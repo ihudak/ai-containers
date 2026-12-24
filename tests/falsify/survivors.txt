@@ -375,9 +375,9 @@ version.sh:logic-flip:9afb91ee98f1cddd278a3e14a10f165bc2ed3fb7
   statement is added after it or the `return 0` moves.
 
 GROUP: version.sh GIT-50, a background job bash could not start
-version.sh:return-flip:08e4e732b232c1723ce287026e119532b34913d0
-  _ver_run():   if [[ "${!:-}" == "$_vr_was" ]]; then _ver_run_done; return 1; fi
-  the damages:  if [[ "${!:-}" == "$_vr_was" ]]; then _ver_run_done; return 0; fi
+version.sh:return-flip:5d75d54ab8fdc155a4b483d1208a58503af2aff2
+  _ver_run():   if [[ "${!:-}" == "$_vr_was" ]]; then exec {_vr_fd}<&-; _ver_run_done; return 1; fi
+  the damages:  if [[ "${!:-}" == "$_vr_was" ]]; then exec {_vr_fd}<&-; _ver_run_done; return 0; fi
   GAP: the branch runs only when bash could not fork the background job, after
   the mktemp and mkfifo before it forked fine; damaged, that call reports
   success with no output, and the callers take it for an empty answer (a version

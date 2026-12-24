@@ -779,11 +779,10 @@ if mkrepo "$sh28" v2.8.4 && git -C "$sh28" commit -q --allow-empty -m a && git -
 else
   fail "GIT-28 scaffold: could not make a shallow clone"
 fi
-# _ver_run whose exec has no descriptor left kills what it started, and only
-# that: a job of the caller's, running since before, is left alone. What it
-# started is $!, as _ver_run itself finds it: a pid file the command wrote is
-# not, since dash (Ubuntu's sh) writes nothing with ten descriptors, and the
-# check passed with the kill removed (CI, cd36db1).
+# _ver_run with no descriptor left for its FIFO starts nothing, and leaves a job
+# of the caller's, running since before, alone. What it started would be $!, as
+# _ver_run itself finds it: a pid file the command wrote is not, since dash
+# (Ubuntu's sh) writes nothing with ten descriptors (CI, cd36db1).
 if bash -c 'ulimit -n 10' 2>/dev/null; then
   mkdir -p "$TMP/fdr50"
   got="$(TMPDIR="$TMP/fdr50" bash -c 'source "$1/version.sh"; sleep 30 & j=$!; ulimit -n 10
@@ -794,9 +793,9 @@ if bash -c 'ulimit -n 10' 2>/dev/null; then
            kill -0 "$j" 2>/dev/null && b=alive || b=gone
            [[ -z "$_ver_cur" ]] && u=clear || u=set
            kill "$j" "$s" 2>/dev/null; printf "%s %s %s %s %s" "$r" "$c" "$a" "$b" "$u"' _ "$REPO_DIR" 2>/dev/null)"
-  [[ "$got" == "1 started gone alive clear" ]] \
-    && pass "GIT-28 _ver_run with no descriptor kills the command it started, and not the caller's job" \
-    || fail "GIT-28 _ver_run with no descriptor (status, whether it started its command, that command, the caller's job, _ver_cur: '$got')"
+  [[ "$got" == "1 not-started alive alive clear" ]] \
+    && pass "GIT-28 _ver_run with no descriptor starts nothing, and leaves the caller's job alone" \
+    || fail "GIT-28 _ver_run with no descriptor (status, whether it started a command, the job \$! names, the caller's job, _ver_cur: '$got')"
   # Only what it leaves behind depends on rm working under the limit.
   rm_fd10_28; rm28=$?
   if (( rm28 == 0 )); then
@@ -1040,6 +1039,49 @@ got="$(cat "$TMP/out28r")"
 [[ "$got" == "124 0 x 0 unset [][]" ]] \
   && pass "GIT-28 _ver_run: a read cut off does not spoil the next, its descriptor is closed, its variables are its own" \
   || fail "GIT-28 _ver_run (cut-off status, next status, next output, descriptors left, _vr_p, _ver_cur after each: '$got')"
+# ENV-12: _ver_run waits for its command only in the read, which is bounded. It
+# opened the FIFO by name after starting the command, an open that waits until
+# the command has it open too: a command gone by then left it waiting for good.
+# On macOS a command that merely finished first did that now and then (5 of 6
+# loops within 40 s, bash 5.3), and hung a sync. Killed as soon as it is started, which
+# the DEBUG trap sees by $!, the command is gone before that open everywhere.
+: > "$TMP/out12e"
+set -m
+bash -c 'source "$1/version.sh"; o="" k=""; set -T
+         trap '\''if [[ -z "$k" && -n "${!:-}" ]]; then k=1; kill -KILL "$!"; sleep 0.3; fi'\'' DEBUG
+         _ver_run o sleep 30; r=$?; trap - DEBUG; printf "%s [%s]" "$r" "$o"' _ "$REPO_DIR" > "$TMP/out12e" 2>/dev/null &
+p28=$!
+set +m
+job28 "$p28"
+w28=0; while kill -0 "$p28" 2>/dev/null && (( w28 < 150 )); do sleep 0.1; w28=$(( w28 + 1 )); done
+hung=""; if kill -0 "$p28" 2>/dev/null; then hung=" still waiting after 15 s"; kill -KILL -"$p28" 2>/dev/null || kill -KILL "$p28" 2>/dev/null; fi
+wait "$p28" 2>/dev/null
+got="$(cat "$TMP/out12e")$hung"
+[[ "$got" == "137 []" ]] \
+  && pass "ENV-12 _ver_run returns when its command is killed before it wrote anything" \
+  || fail "ENV-12 _ver_run whose command is killed as it starts (status and output: '$got')"
+# The command has the end it writes and no other: with the end that reads too,
+# one that went on writing past what _ver_run reads would wait for itself, not
+# die of SIGPIPE.
+got="$(bash -c 'source "$1/version.sh"; _ver_run o bash -c '\''n=""; for f in {0..30}; do if [[ -p /dev/fd/$f ]]; then n+="$f "; fi; done; printf "%s" "$n"'\''; printf "%s [%s]" "$?" "$o"' _ "$REPO_DIR" </dev/null 2>&1)"
+[[ "$got" == "0 [1 ]" ]] && pass "ENV-12 _ver_run's command holds its FIFO as its output alone" \
+  || fail "ENV-12 the descriptors _ver_run's command holds a FIFO on (status and list: '$got')"
+# However many descriptors are left, all it needs or some of them, it answers or
+# fails, and keeps none.
+if bash -c 'ulimit -n 10' 2>/dev/null; then
+  mkdir -p "$TMP/fdn12"; bad="" oks=0 nos=0
+  for n in 10 11 12 13 14 15 16 17 18; do
+    got="$(TMPDIR="$TMP/fdn12" bash -c 'source "$1/version.sh"; o=""; ulimit -n "$2"
+             a=(/dev/fd/*); _ver_run o printf x; r=$?; b=(/dev/fd/*)
+             printf "%s [%s] %s" "$r" "$o" "$(( ${#b[@]} - ${#a[@]} ))"' _ "$REPO_DIR" "$n" 2>/dev/null </dev/null)"
+    case "$got" in "0 [x] 0") oks=$(( oks + 1 )) ;; "1 [] 0") nos=$(( nos + 1 )) ;; *) bad+="$n: '$got'; " ;; esac
+  done
+  [[ -z "$bad" ]] && (( oks > 0 && nos > 0 )) \
+    && pass "ENV-12 _ver_run with some of the descriptors it needs fails and keeps none, and answers with all of them" \
+    || fail "ENV-12 _ver_run under ulimit -n 10 to 18 (answered $oks, failed $nos; wrong status, output or descriptors kept: ${bad:-none})"
+else
+  printf 'NOTE: ulimit -n 10 is refused here; the check with some descriptors left is not applicable\n'
+fi
 # The caller killed alone, while git is slow but answering: the subshell asking
 # git goes on, and died of SIGPIPE at its answer, which came before its
 # temporary directory was removed (seventh review of the GIT-28 fix).

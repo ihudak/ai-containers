@@ -76,13 +76,16 @@ _ver_git_runs() {
 # status comes from a wait on a job. Not from a wait on a process substitution:
 # once one has finished, bash 5.1 to 5.3 report that wait failed now and then
 # under load (7 of 48,000 in bash 5.2.21), and the version came out unknown
-# (bugs review GIT-50, TST-29). The FIFO is made in _ver_dir, a directory the
+# (bugs review GIT-50, TST-29). Both ends of the FIFO are opened here, before
+# <command> starts, which inherits the one it writes: opened by name on each
+# side, this side's open waited, with no bound, for a <command> that could be
+# gone by then (bugs review ENV-12). The FIFO is made in _ver_dir, a directory the
 # caller removes, where it set one, and otherwise in a directory made and
 # removed here: one fewer program for each of _ver_git_version's calls. No
 # directory, no answer.
 _ver_run() {
   local -n _vr_out=$1
-  local _vr_fd _vr_p _vr_f _vr_rc=0 _vr_was="${!:-}"
+  local _vr_rw="" _vr_fd="" _vr_w="" _vr_p _vr_f _vr_rc=0 _vr_was="${!:-}"
   shift
   if [[ -n "$_ver_dir" ]]; then
     _ver_n=$(( _ver_n + 1 ))
@@ -92,20 +95,28 @@ _ver_run() {
     _vr_f="$_ver_cur_dir/fifo"
   fi
   if ! mkfifo -m 600 "$_vr_f" 2>/dev/null; then _ver_run_done; return 1; fi
-  # The job opens the FIFO to write, which waits for this end to open it to read.
-  "$@" > "$_vr_f" 2>/dev/null &
-  # A shell that could not start it leaves $! as it was, naming no job of this call's.
-  if [[ "${!:-}" == "$_vr_was" ]]; then _ver_run_done; return 1; fi
-  _vr_p=$!
-  # The command running now, for the INT, TERM and HUP traps; cleared once it is done.
-  _ver_cur="$_vr_p"
-  # A shell with no descriptor left for {fd} says why on stderr, silenced; the
-  # caller says unknown. The command it started is killed and reaped.
-  if ! { exec {_vr_fd}< "$_vr_f"; } 2>/dev/null; then
-    kill -KILL "$_vr_p" 2>/dev/null; wait "$_vr_p" 2>/dev/null
+  # An open of a FIFO for reading and writing waits for no other end, and while
+  # it is held neither do the two after it. On macOS an open that does wait can
+  # miss a writer that came and went, and then waits for good (ENV-12). A shell
+  # with no descriptor left for one of them says why on stderr, silenced; the
+  # caller says unknown.
+  if ! { exec {_vr_rw}<> "$_vr_f" {_vr_fd}< "$_vr_f" {_vr_w}> "$_vr_f"; } 2>/dev/null; then
+    if [[ -n "$_vr_rw" ]]; then exec {_vr_rw}>&-; fi
+    if [[ -n "$_vr_fd" ]]; then exec {_vr_fd}<&-; fi
     _ver_run_done
     return 1
   fi
+  exec {_vr_rw}>&-
+  # The job keeps the end it writes, as its output, and not the one that reads:
+  # with that, a write once this side has stopped reading would wait for good,
+  # not end it by SIGPIPE.
+  "$@" >&"$_vr_w" 2>/dev/null {_vr_fd}<&- {_vr_w}>&- &
+  exec {_vr_w}>&-
+  # A shell that could not start it leaves $! as it was, naming no job of this call's.
+  if [[ "${!:-}" == "$_vr_was" ]]; then exec {_vr_fd}<&-; _ver_run_done; return 1; fi
+  _vr_p=$!
+  # The command running now, for the INT, TERM and HUP traps; cleared once it is done.
+  _ver_cur="$_vr_p"
   # At most 16 MiB of it: a find over a directory the agent fills is the
   # largest output here.
   IFS= read -r -N 16777216 -t "$_ver_secs" -u "$_vr_fd" _vr_out || _vr_rc=$?
