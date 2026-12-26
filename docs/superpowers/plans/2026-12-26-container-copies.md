@@ -44,7 +44,7 @@ This plan is the design's first step, host folders. Repo volumes get a plan of t
 - Modify: `tests/falsify/targets.conf` (a DEFERRED row, made ACTIVE in Task 11)
 
 **Interfaces:**
-- Produces: `copy-judge.sh <dir> [--ignored-since <epoch>]`. Records on stdout, one per line, fields split by a tab, a newline or tab in a name printed as `?`:
+- Produces: `copy-judge.sh <dir> [--first] [--ignored-since <epoch>]`. With `--first` it stops at the first `WORK`, the cheapest questions asked first (operation, branch, stash, commits, then the files), and ends without `DONE`. Records on stdout, one per line, fields split by a tab, a newline or tab in a name printed as `?`:
 
       HEAD	<where>	<branch, or "-" where detached>
       WORK	<where>	<change|untracked|stash|operation|commits|branch|unread>	<detail>
@@ -87,9 +87,9 @@ This plan is the design's first step, host folders. Repo volumes get a plan of t
 **Files:**
 - Create: `docs/superpowers/2026-12-26-container-copies-measurements.md`
 
-- [ ] **Step 1: Measure** on macOS with Colima (needs the user's word to start it) and on Linux, for a repository of about 6,000 files and one of about 50,000: `docker run --rm --network none -v <copy>:<its path in the container>:ro ai-containers-seed copy-judge.sh`, five times each, the first apart from the others; once after a container worked in the copy, once after the host's editor touched ten files.
-- [ ] **Step 2: Write the numbers down** with machine, versions and commands.
-- [ ] **Step 3: Decide.** At most 2 s for the common case (6,000 files, not the first time): go on. Above it: stop and bring the user the numbers with these two ways out. (a) `sandbox.sh` judges when the container ends and keeps the answer beside a fingerprint of `HEAD`, the index and the refs, so that a launch only judges a set whose fingerprint differs. (b) Judging runs before the prompt of the next container for sets that are not wanted, so that no launch waits for it.
+- [x] **Step 1: Measure** on macOS with Colima (needs the user's word to start it) and on Linux, for a repository of about 6,000 files and one of about 50,000: `docker run --rm --network none -v <copy>:<its path in the container>:ro ai-containers-seed copy-judge.sh`, five times each, the first apart from the others; once after a container worked in the copy, once after the host's editor touched ten files.
+- [x] **Step 2: Write the numbers down** with machine, versions and commands.
+- [x] **Step 3: Decide.** Done 2026-12-26: way (a), refined, see the page. As planned: at most 2 s for the common case (6,000 files, not the first time): go on. Above it: stop and bring the user the numbers with these two ways out. (a) `sandbox.sh` judges when the container ends and keeps the answer beside a fingerprint of `HEAD`, the index and the refs, so that a launch only judges a set whose fingerprint differs. (b) Judging runs before the prompt of the next container for sets that are not wanted, so that no launch waits for it.
 - [ ] **Step 4: Commit** `docs(copies): what judging a set costs`.
 
 ### Task 3: `copy-make.sh`, one copy of one original
@@ -141,12 +141,13 @@ This plan is the design's first step, host folders. Repo volumes get a plan of t
       copies_holder <n>                             # prints who has it (container name or "a launch"); rc 1 where nobody
       copies_repos <n>                              # "<repository>\0<original>\0" for each finished copy
       copies_ensure <n> <original> <path in container>   # makes the copy where it is missing; sets COPIES_PATH, its folder on the host; rc 3 as copy-make.sh, word in COPIES_WHY
-      copies_judge <n>                              # copy-judge.sh for each repository of the set; records prefixed "<repository>\t"
-      copies_work <n>                               # one short line of what is unfinished; rc 0 where the set is free, 1 where not
+      copies_judge <n> [--first] [--ignored]        # copy-judge.sh for each repository of the set; records prefixed "<repository>\t"
+      copies_remember <n>                           # judges the set and keeps the answer; what sandbox.sh calls when its container has ended
+      copies_work <n>                               # one short line of what is unfinished; rc 0 where the set is free, 1 where not; by the kept answer where nothing has changed since
       copies_pick <"" | new | number>               # sets COPIES_SET and COPIES_NEW, holds it; says what it passed over
       copies_drop <n>                               # removes the set, its records last; rc 1 where somebody has it
 
-- Records in `<project>/.sets/`: `project` (the launcher directory's physical path), `<n>/launch` (`_seed_proc`'s line), `<n>/making.<repository>`, `<n>/original.<repository>` (the original's physical path; there only once the copy is finished), `<n>/path.<repository>` (where the set's container has it), `<n>/made.<repository>` (its mtime is when). `<repository>` is the original's basename; a second original of that name in one set gets the suffix `workcopy_tag()` gives, since a specs repository and a working directory may well be named alike.
+- Records in `<project>/.sets/`: `project` (the launcher directory's physical path), `<n>/launch` (`_seed_proc`'s line), `<n>/making.<repository>`, `<n>/original.<repository>` (the original's physical path; there only once the copy is finished), `<n>/path.<repository>` (where the set's container has it), `<n>/made.<repository>` (its mtime is when), `<n>/judged` (the kept answer; its mtime is the moment before it was asked, on the host's clock). `<repository>` is the original's basename; a second original of that name in one set gets the suffix `workcopy_tag()` gives, since a specs repository and a working directory may well be named alike.
 - `copies_judge` makes one `docker run --rm --network none --user <uid>:<gid>` of the seed helper image for the whole set: `copy-judge.sh` and each copy mounted read-only, each copy at its recorded path in the container, because a linked worktree names its place by an absolute one; the file that the user's `core.excludesFile` names, else `~/.config/git/ignore`, mounted and set the same way, without which what it hides would count as unfinished. It is ended after 30 s.
 - `ensure_seed_image()` moves from `repo.sh` to `sandbox-common.sh`, unchanged, for both to use.
 - `copies_ensure` hands `--no-ignored` on where `SANDBOX_COPIES_IGNORED=off`.
@@ -167,6 +168,9 @@ This plan is the design's first step, host folders. Repo volumes get a plan of t
   - `seed_image_missing`: it is built once, with a line that says so; where that fails, every set counts as unfinished and the launch makes a new one.
   - `two_projects_one_name`: the second gets the suffix; each finds its own again.
   - `number_given`: 3 with work: taken; 3 held: refused, by whom; 9: `there is no set 9`; `x`, `0`, `03`: refused as no number.
+  - `remembered`: judged once, two launches later docker was asked no more; `remembered_unfinished`: the same for a set with work, and its line is the one of the first time.
+  - `changed_since`: an edit that keeps size and date, a file made and removed again, a `git fetch`, an ignored file, a folder renamed: each is judged anew. `changed_while_judged`: an edit during the judging is not missed by the next launch.
+  - `not_remembered`: a kept answer without `DONE` and without `WORK`, an empty one, one that is a link; a copies' folder on a Windows drive (`_win_mounts`).
   - `drop`: a held one is refused; an interrupted drop leaves no set that looks finished.
   - `odd_names`; `copies_dir_is_a_link`, `copies_dir_not_writable`, `copies_dir_in_an_original`: refused with the reason.
 - [ ] **Step 2: Run it.** Expected: FAIL.
@@ -217,7 +221,7 @@ Order within `run_container()`: resolve each original as today; judge its way ag
   - `planted_launcher`: `.ai-containers` of a copy is mounted read-only; one that the project tracks is overlaid as today.
   - `git_internals`: the copy's `.git/config` and `hooks` are mounted read-only.
   - `label_and_name`: the label, and two projects of one name running at once.
-  - `record_until_the_end`: the set is held while `_git_after_session` runs, and released after it, also where docker fails and on `ctrl_c` in each phase.
+  - `record_until_the_end`: the set is held while `_git_after_session` and `copies_remember` run, and released after them, also where docker fails and on `ctrl_c` in each phase; a Ctrl-C during `copies_remember` keeps no answer and is no error.
   - `messages`: the lines of the design's *Launching*, word for word; the count and size from the fourth set on.
 - [ ] **Step 2: Run, see them fail. Step 3: Write it. Step 4: Run the whole hermetic suite:** `bash tests/run-all.sh`. Expected: all pass, `off_is_today` among them.
 - [ ] **Step 5: Commit** `feat(copies): a launch works in its own set`.

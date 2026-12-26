@@ -238,8 +238,18 @@ the copies mounted read-only at the paths they have in the set's own container
 (a linked worktree names its place by an absolute path), with the user's global
 ignore file, no network, as the user, with a time limit, and a FIFO or a device
 refused first. That is new code: `repo-git-reset.sh inspect` compares with a
-fresh clone from the network and never opens the `.git` at hand. What was judged
-is not remembered from one launch to the next.
+fresh clone from the network and never opens the `.git` at hand.
+
+**What was judged is remembered, as long as nothing has changed** (amended after
+measuring, 2026-12-26: `docs/superpowers/2026-12-26-container-copies-measurements.md`).
+On a Mac the first look at a copy after Docker's VM has started takes 15 to 70
+seconds, and one while its files are in the cache about one. So a set is judged
+when its container ends, before the launcher gives it up. A later launch believes
+the answer where no file or folder of the set has changed since the moment before
+it was asked, which `find -cnewer` tells on the host in a quarter of a second,
+without git: it goes by a time nobody can set back. Anything else, a launcher that
+was killed and a copy edited on the host among it, is judged anew. On a Windows
+drive, where that time means something else, nothing is remembered.
 
 **Making a copy** runs the host's git in the original alone, where the user runs
 it as well, with its hooks and `core.fsmonitor` off and `GIT_OPTIONAL_LOCKS=0`,
@@ -332,10 +342,8 @@ before it ships, and what they stumble over is mended.
 - **By hand:** macOS with Colima, Linux, WSL. On the machine where the user runs
   many containers, a day of real work before it is called done.
 - **Measured early, not guessed:** what judging a set adds to a launch, on a Mac
-  above all. git reads every file again where its index does not fit the mount,
-  about 3 seconds for 3,000 files in a first trial, and a read-only mount can
-  never keep the result. More than two seconds in ordinary use is a reason to
-  think again before the rest is built.
+  above all. Done on 2026-12-26, before the rest was built; the numbers changed
+  the design (*What was judged is remembered*).
 
 ## Left to the builder
 
