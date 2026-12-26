@@ -33,3 +33,35 @@ the moment it was asked. A launch believes it as long as nothing in the set has
 changed since, by the look above, and judges anew otherwise. And a launch that
 only wants to know whether a set is free stops at the first thing it finds, the
 branches first, since most sets that are not free stand on one.
+
+# What making a copy costs
+
+2026-12-26, Task 3. `copy-make.sh` as it was first committed, on the Mac itself
+(M1 Max, macOS 27.2.1, git 2.54, APFS), no container. The repository takes 422 MB:
+5,806 files, 173,000 objects in one pack of 293 MB, 2,136 refs.
+
+| | Time |
+|---|---|
+| a copy | 2.0 s, five times (2.3 s the first) |
+| the same with 11,152 ignored files (a `node_modules`) | 5.7 to 6.1 s |
+| the same with `--no-ignored` | 2.0 s |
+| for comparison, `git clone --no-hardlinks` of it | 1.2 to 1.3 s |
+
+Up to one second of each is spent waiting: the copy's index has to be younger than
+its files by the second, or every later look at the copy reads all of them.
+
+APFS lets a copy share the blocks of the original, so the 293 MB of history are there
+after 0.04 s and take no room. A copy takes 120 MB of the disk, which are the files
+that git writes anew. What takes time is the number of files: the 11,959 entries of
+that `node_modules` needed 3.3 to 7.8 s with macOS's own `cp`. GNU's `cp`, where it
+comes first on the `PATH`, needed 44 and 51 s for them on this Mac.
+
+Two other ways were measured and not taken. A `git fetch` of the refs into copied
+objects took 12 s, since git asks for each ref whether its history is whole; the
+script writes the refs itself. A `git clone` is faster, and is no copy: the
+original's own branches come as the remote's, and settings, hooks and ignored files
+stay behind.
+
+**Linux: not measured yet.** Docker was not running. Task 11 takes the same numbers
+there, on a disk that can share blocks (btrfs, XFS) and on one that cannot (ext4),
+where the first copy is a full one.
