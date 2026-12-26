@@ -36,15 +36,16 @@ branches first, since most sets that are not free stand on one.
 
 # What making a copy costs
 
-2026-12-26, Task 3. `copy-make.sh` as it was first committed, on the Mac itself
-(M1 Max, macOS 27.2.1, git 2.54, APFS), no container. The repository takes 422 MB:
-5,806 files, 173,000 objects in one pack of 293 MB, 2,136 refs.
+2026-12-26, Task 3. `copy-make.sh` after its first review, on the Mac itself (M1 Max,
+macOS 27.2.1, git 2.54, APFS), no container. The repository takes 422 MB: 5,806 files,
+173,000 objects in one pack of 293 MB, 2,136 refs.
 
 | | Time |
 |---|---|
-| a copy | 2.0 s, five times (2.3 s the first) |
-| the same with 11,152 ignored files (a `node_modules`) | 5.7 to 6.1 s |
-| the same with `--no-ignored` | 2.0 s |
+| a copy | 1.9 to 2.1 s, five times |
+| the same with a `node_modules` of 11,152 files | 4.9 to 5.0 s |
+| the same with 3,000 `__pycache__` of three files each, beside 3,000 tracked files | 9.0 s, three times |
+| that one with `--no-ignored` | 2.0 s |
 | for comparison, `git clone --no-hardlinks` of it | 1.2 to 1.3 s |
 
 Up to one second of each is spent waiting: the copy's index has to be younger than
@@ -52,9 +53,13 @@ its files by the second, or every later look at the copy reads all of them.
 
 APFS lets a copy share the blocks of the original, so the 293 MB of history are there
 after 0.04 s and take no room. A copy takes 120 MB of the disk, which are the files
-that git writes anew. What takes time is the number of files: the 11,959 entries of
-that `node_modules` needed 3.3 to 7.8 s with macOS's own `cp`. GNU's `cp`, where it
-comes first on the `PATH`, needed 44 and 51 s for them on this Mac.
+that git writes anew.
+
+What takes time is the number of ignored files, and on a Mac each one a little: one
+`cp` for 9,000 small files took 14 s, eight side by side 3 s. So the script opens big
+folders and hands them out to eight. With a `mkdir` and a `cp` for one folder after the
+other, as it was first, the 3,000 `__pycache__` took 59 s. GNU's `cp`, where it comes
+first on the `PATH`, is some ten times slower here than macOS's own.
 
 Two other ways were measured and not taken. A `git fetch` of the refs into copied
 objects took 12 s, since git asks for each ref whether its history is whole; the

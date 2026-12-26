@@ -32,7 +32,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make-test.XXXXXX")" || { printf 'SCAFFOLD
 # Owned by this shell only: p_timeout forks, and a child's EXIT must not delete
 # the fixture this script is still using.
 TMP_OWNER="$BASHPID" TMP_REAL="$(p_realdir "$TMP")"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chflags -R nouchg "${TMP:?}" 2>/dev/null; chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
 
 export HOME="$TMP/home"; mkdir -p "$HOME" "$TMP/orig" "$TMP/remote" "$TMP/copies" "$TMP/bin"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
@@ -132,6 +132,11 @@ refused() {
 is() {  # <what> <expected> <got>
   if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [$2], got [$3]"; fi
 }
+# advice: runs in O what the last run said to run there.
+advice() {
+  local line; line="$(grep -o ': git .*' "$TMP/err" | head -n 1)"
+  (cd "$O" && bash -c "${line#: }") >"$TMP/g.out" 2>&1 || fail "the advice does not work: ${line#: }: $(tr '\n' ' ' < "$TMP/g.out")"
+}
 no_file() { if [[ ! -e "$C/$2" && ! -L "$C/$2" ]]; then pass "$1"; else fail "$1: $2 is in the copy"; fi; }
 c() { git -C "$C" "$@" 2>&1; }
 
@@ -191,6 +196,17 @@ g "$O" push -q origin main; g "$O" checkout -q feat/x; g_stops "$O" rebase main
 make
 stands "original_is_busy: a rebase half done"
 
+# git gives the shared part of a split index a new date each time it reads it.
+world split_index; clone "$TMP/world.git" "$TMP/leaf0"; git init -q --bare "$TMP/remote/leaf0.git"; g "$TMP/leaf0" push -q "$TMP/remote/leaf0.git" main
+g "$O" submodule add -q "$TMP/remote/leaf0.git" sub; g "$O" commit -qm sub; g "$O" push -q origin main
+g "$O" config core.splitIndex true
+for f in "$O" "$O/sub"; do g "$f" update-index --split-index; printf 'x\n' > "$f/its.env"; done
+for f in "$O/.git" "$O/.git/modules/sub"; do ls "$f"/sharedindex.* >/dev/null 2>&1 || fail "split_index: the premise, an index in two parts"; touch -t 202001010000 "$f"/sharedindex.*; done
+make
+is "split_index: the copy's is in one" "" "$(find "$C/.git" -name 'sharedindex.*')"
+stands "split_index: an index in two parts, here and in a submodule" 'HEAD|.|main' 'HEAD|sub|-'
+is "split_index: the ignored files are there" "xx" "$(cat "$C/its.env" "$C/sub/its.env" | tr -d '\n')"
+
 # ── The default branch ───────────────────────────────────────────────────────
 
 world default_named_develop; g "$O" checkout -qb develop; commit_in "$O" b.txt; g "$O" push -q origin develop; g "$O" remote set-head origin develop
@@ -209,15 +225,31 @@ stands "no_origin_head: master where it has no main" 'HEAD|.|master'
 g "$O" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
 make
 stands "no_origin_head: where it names a branch that is gone" 'HEAD|.|master'
+is "no_origin_head: of which nothing is said" "" "$(said)"
 g "$O" remote set-head origin -d; g "$O" push -q origin main:main
 make
 refused "no_origin_head: both" 1 "" 'git remote set-head origin -a'
+advice; make
+stands "no_origin_head: both, after what it says to run"
+g "$O" remote set-head origin -d
 g "$O" push -q origin :main :master main:trunk; g "$O" remote prune origin
 make
 refused "no_origin_head: neither" 1 "" ': git remote set-head origin -a'
 world never_fetched; g "$O" update-ref -d refs/remotes/origin/main; g "$O" remote set-head origin -d
 make
 refused "no_origin_head: nothing was fetched yet" 1 "" 'git fetch origin && git remote set-head origin -a'
+advice; make
+stands "no_origin_head: nothing was fetched yet, after what it says to run"
+world single_branch; g "$O" push -q origin main:develop; O="$TMP/orig/single_branch_of"; clone "$R" "$O" --single-branch -b develop
+make
+refused "no_origin_head: a clone of another branch alone" 1 "" "git remote set-branches origin '*' && git fetch origin && git remote set-head origin -a"
+advice; make
+stands "no_origin_head: a clone of another branch alone, after what it says to run"
+
+world broken_refs; printf 'garbage\n' > "$O/.git/refs/remotes/origin/bad"
+make
+stands "broken_refs: one that git cannot read"
+[[ "$(said)" == NOTE:*refs/remotes/origin/bad* ]] && pass "broken_refs: which is said" || fail "broken_refs: which is said: $(said)"
 
 # ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -242,18 +274,73 @@ is "settings: a hook and its mode" "750" "$(p_stat_mode "$C/.git/hooks/pre-commi
 is "settings: a filter was at work" "SMALL" "$(cat "$C/b.up")"
 is "settings: a file that only info/exclude hides" "x" "$(cat "$C/local-notes")"
 
-# What an included file says counts while the files are written; the copy names the
-# file as the original does, and does not hold it where git does not.
-world included; g "$O" config include.path ../mine.conf; printf '[filter "up"]\n\tclean = tr A-Z a-z\n\tsmudge = tr a-z A-Z\n' > "$O/mine.conf"
+# ── Filters ──────────────────────────────────────────────────────────────────
+
+# An agent can write in the working tree and in a submodule's git directory, so what
+# is set up there does not run on the host. .git/config itself it cannot write.
+printf '#!/bin/sh\necho "$0 $*" >> "%s"\ncat\n' "$TMP/ran" > "$TMP/bin/spy"; chmod +x "$TMP/bin/spy"
+spied() { git config --file "$1" filter.up.clean cat; git config --file "$1" filter.up.smudge "$TMP/bin/spy $2"; }     # <configuration> <who>
+unspied() { [[ ! -e "$TMP/ran" ]] && pass "$1" || fail "$1: $(sort -u "$TMP/ran" | tr '\n' ' ')"; rm -f "${TMP:?}/ran"; }
+world included; g "$O" config include.path ../mine.conf; spied "$O/mine.conf" included
+g "$O" config extensions.worktreeConfig true; g "$O" config --worktree filter.up.smudge "$TMP/bin/spy worktree"
+commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; commit_in "$O" c.up small; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
+make
+unspied "included: a filter from a file that .git/config includes, or from config.worktree, does not run"
+stands "included"
+[[ "$(said)" == NOTE:*up*b.up*'1 more'* ]] && pass "included: which is said, with a file" || fail "included: which is said, with a file: $(said)"
+is "included: the file is as git stores it, the setting as it was" "small ../mine.conf" "$(cat "$C/b.up") $(c config --local include.path)"
+is "included: its settings are not in the copy's own" "" "$(git config --file "$C/.git/config" --get-regexp '^filter\.up\.clean')"
+g "$O" rm -q b.up c.up; g "$O" commit -qm less; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
+make
+is "included: where no file asks for it, nothing is said" "" "$(said)"
+world config_link; mv "$O/.git/config" "$O/config.env"; ln -s ../config.env "$O/.git/config"; spied "$O/config.env" linked
+commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
+make
+unspied "config_link: nor one from a .git/config that is a link into the working tree"
+stands "config_link"
+# The user's own configuration, its includes among it, is nobody else's.
+world users; cp "$TMP/gitconfig" "$TMP/gitconfig.was"; git config --file "$TMP/gitconfig" include.path "$TMP/more.conf"
+git config --file "$TMP/more.conf" filter.up.smudge 'tr a-z A-Z'; git config --file "$TMP/more.conf" filter.up.clean 'tr A-Z a-z'
 commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main
 make
-stands "included: a filter from an included file"
-is "included: it was at work" "SMALL ../mine.conf" "$(cat "$C/b.up") $(c config --local include.path)"
-is "included: its settings are not in the copy's own" "" "$(c config --local --get-regexp '^filter')"
+cp "$TMP/gitconfig.was" "$TMP/gitconfig"
+is "users: a filter from the user's own configuration, by an include" "0 SMALL " "$RC $(cat "$C/b.up") $(said)"
+
+# As git does it, a filter that is not `required` and fails leaves the file as it is
+# stored. That has to be said.
+filtered() {  # <name> <smudge> [<required>]: a world with b.up and a.txt filtered by it
+  world "$1"; g "$O" config filter.up.clean cat; g "$O" config filter.up.smudge "$2"; [[ -z "${3:-}" ]] || g "$O" config filter.up.required true
+  commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; commit_in "$O" z/smudge.sh $'#!/bin/sh\ntr a-z A-Z'; g "$O" update-index --chmod=+x z/smudge.sh; g "$O" commit -qm x; g "$O" push -q origin main
+}
+filtered filter_fails 'echo no key here >&2; exit 3'
+make
+stands "filter_fails: one that is not required"
+[[ "$(said)" == WARNING:*b.up*'no key here'* ]] && pass "filter_fails: which is said, with the file and its words" || fail "filter_fails: which is said, with the file and its words: $(said)"
+filtered filter_inside ./z/smudge.sh
+make
+stands "filter_inside: one whose program is a file of the repository"
+[[ "$(said)" == WARNING:*b.up* || "$(cat "$C/b.up")" == SMALL ]] && pass "filter_inside: it was at work, or that is said" || fail "filter_inside: it was at work, or that is said: $(cat "$C/b.up"), $(said)"
+filtered filter_clean_only ''
+make
+is "filter_clean_only: one that is set to nothing" "0 small " "$RC $(cat "$C/b.up") $(said)"
+g "$O" config --unset filter.up.smudge
+make
+is "filter_clean_only: one with nothing to do here" "0 small " "$RC $(cat "$C/b.up") $(said)"
+filtered filter_asks 'sed "s/small/v=$(git config my.value)/"'; g "$O" config my.value 42
+make
+stands "filter_asks: one that asks git for a setting"
+is "filter_asks: gets it" "v=42" "$(cat "$C/b.up")"
+
+# As git-crypt has it: a filter that must work, with its key in the git directory.
+filtered git_crypt 'sed "s/small/$(cat "$(git rev-parse --git-dir)/git-crypt/keys/default")/"' required
+mkdir -p "$O/.git/git-crypt/keys"; printf 'open' > "$O/.git/git-crypt/keys/default"; chmod 600 "$O/.git/git-crypt/keys/default"
+make
+stands "git_crypt: a filter with its key in .git/git-crypt"
+is "git_crypt: the file is readable, the key there with its mode" "open 600" "$(cat "$C/b.up") $(p_stat_mode "$C/.git/git-crypt/keys/default")"
 
 # What the user's git would run in a checkout: only filters may, since without
 # them the files are not what they should be.
-world runs; printf '#!/bin/sh\necho "$0 $*" >> "%s"\ncat\n' "$TMP/ran" > "$TMP/bin/spy"; chmod +x "$TMP/bin/spy"
+world runs
 for h in post-checkout post-index-change reference-transaction post-merge fsmonitor-watchman; do cp "$TMP/bin/spy" "$O/.git/hooks/$h"; done
 for k in core.fsmonitor core.sshCommand core.gitProxy core.pager credential.helper core.alternateRefsCommand submodule.lib.update; do g "$O" config "$k" "$TMP/bin/spy $k"; done
 for e in post-checkout post-index-change reference-transaction; do g "$O" config "hook.$e.event" "$e"; g "$O" config "hook.$e.command" "$TMP/bin/spy configured"; done
@@ -265,6 +352,13 @@ cp "$TMP/gitconfig.was" "$TMP/gitconfig"
 [[ ! -e "$TMP/ran" ]] && pass "runs: no hook, monitor or other program" || fail "runs: $(sort -u "$TMP/ran" | tr '\n' ' ')"
 rm -rf "${C:?}/.git/hooks"; for k in $(git -C "$C" config --name-only --get-regexp '^(hook|core\.(fsm|git|pag))'); do git -C "$C" config --unset "$k"; done
 stands "runs: and the copy stands"
+# So that a git of tomorrow that asks a monitor or a hook where today's does not finds
+# none: every call says so.
+world every_git; mkdir "$TMP/stubgit"; printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$TMP/calls" "$(command -v git)" > "$TMP/stubgit/git"; chmod +x "$TMP/stubgit/git"
+g "$O" submodule add -q "$TMP/remote/leaf0.git" sub; g "$O" commit -qm sub; g "$O" push -q origin main; printf 'x\n' > "$O/its.env"
+WAS="$PATH"; PATH="$TMP/stubgit:$PATH"; make; PATH="$WAS"
+(( $(wc -l < "$TMP/calls") > 20 )) || fail "every_git: the premise, the calls are recorded"
+is "every_git: each call goes without hooks and monitor" "" "$(grep -v 'core.hooksPath=/dev/null -c core.fsmonitor=false' "$TMP/calls" | sort -u | head -n 5)"
 
 world exclude_link; printf 'linked-notes\n' > "$TMP/shared.exclude"; ln -sf "$TMP/shared.exclude" "$O/.git/info/exclude"; ln -s "$TMP/nowhere" "$O/.git/info/attributes"
 printf 'x\n' > "$O/linked-notes"
@@ -306,7 +400,7 @@ fill_ignored() {
   printf 'SECRET\n' > "$O/.env"; chmod 600 "$O/.env"; mkdir -p "$O/node_modules/.bin" "$O/node_modules/x" "$O/.claude/worktrees" "$O/vendor" "$O/sub/deep"
   printf 'x\n' > "$O/node_modules/x/cli.js"; ln -s ../x/cli.js "$O/node_modules/.bin/x"; printf 'x\n' > "$O/.claude/settings.local.json"
   printf 'x\n' > "$O/sub/deep/its.env"; touch -t 202001010000 "$O/sub/deep/its.env"
-  printf 'x\n' > "$O/vendor/file"
+  printf 'x\n' > "$O/vendor/file"; chmod 700 "$O/vendor"
 }
 world ignored; fill_ignored; g "$O" worktree add -q .claude/worktrees/x -b wt-x; git init -q "$O/vendor/y"; commit_in "$O/vendor/y" z.txt
 git init -q --bare "$O/vendor/deep/b.git"; printf 'x\n' > "$O/vendor/deep/beside"; mkdir -p "$O/vendor/mod"; printf 'gitdir: /nowhere\n' > "$O/vendor/mod/.git"
@@ -314,17 +408,55 @@ mkdir "$O/vendor/up"; cp -Rp "$O/vendor/y/.git" "$O/vendor/up/.GIT"
 printf 'x\n' > "$O/vendor/HEAD"
 make
 stands "ignored"
-is "ignored: nothing is said" "" "$(said)"
+is "ignored: the repositories left out are said, the first by name" "NOTE: not in the copy, since they are repositories of their own: vendor/deep/b.git and 3 more " "$(said)"
 is "ignored: .env and its mode" "SECRET 600" "$(cat "$C/.env") $(p_stat_mode "$C/.env")"
 is "ignored: a link in node_modules" "../x/cli.js x" "$(readlink "$C/node_modules/.bin/x") $(cat "$C/node_modules/.bin/x")"
 is "ignored: a file's time" "$(p_stat_meta "$O/sub/deep/its.env" | awk '{ print $NF }')" "$(p_stat_meta "$C/sub/deep/its.env" | awk '{ print $NF }')"
 no_file "ignored: a linked worktree stays out" .claude/worktrees/x
 is "ignored: what lies beside its folder comes" "x" "$(cat "$C/.claude/settings.local.json")"
 for f in y deep/b.git mod up; do no_file "ignored: a repository inside stays out" "vendor/$f"; done
+is "ignored: a folder that is copied in part has its mode" "700" "$(p_stat_mode "$C/vendor")"
 is "ignored: what lies beside them comes" "xxx" "$(cat "$C/vendor/file" "$C/vendor/deep/beside" "$C/vendor/HEAD" | tr -d '\n')"
 make --no-ignored
 stands "ignored: --no-ignored"
+is "ignored: --no-ignored has nothing to say of them" "" "$(said)"
 is "ignored: --no-ignored leaves out all of them" ".ai-containers .git .gitignore a.txt" "$(cd "$C" && ls -A | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+
+world own_worktrees; mkdir -p "$O/.claude/worktrees"; g "$O" worktree add -q .claude/worktrees/x -b wt-x; g "$O" worktree add -q .claude/worktrees/y -b wt-y
+printf 'gitdir: ../../../.git/worktrees/y\n' > "$O/.claude/worktrees/y/.git"; printf 'x\n' > "$O/.claude/beside"
+make
+stands "own_worktrees: the original's own"
+is "own_worktrees: of them nothing is said" " x" "$(said) $(cat "$C/.claude/beside")"
+
+# Many folders with few ignored files in each, as Python leaves them, one with a hole
+# in it. Not a process for each step of each: 3,000 took 26 s.
+world many_folders; for (( i = 0; i < 120; i++ )); do mkdir -p "$O/pkg/$i/node_modules/deep"; for (( f = 0; f <= i % 3; f++ )); do printf '%s\n' "$i" > "$O/pkg/$i/node_modules/$f"; printf '%s\n' "$i" > "$O/pkg/$i/$f.env"; done; done
+git init -q "$O/pkg/7/node_modules/repo"; mkdir "$TMP/stubdir"; printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' "$TMP/mkdirs" "$(command -v mkdir)" > "$TMP/stubdir/mkdir"; chmod +x "$TMP/stubdir/mkdir"
+WAS="$PATH"; PATH="$TMP/stubdir:$PATH"; make; PATH="$WAS"
+stands "many_folders"
+is "many_folders: all of it is there" "$(cd "$O" && find pkg -path pkg/7/node_modules/repo -prune -o -print | LC_ALL=C sort)" "$(cd "$C" && find pkg | LC_ALL=C sort)"
+(( $(wc -l < "$TMP/mkdirs") < 30 )) && pass "many_folders: folders are made many at once" || fail "many_folders: mkdir ran $(wc -l < "$TMP/mkdirs") times"
+
+# One big folder is shared out as well; it is made anew then, down to a few levels, and
+# has to look as before: modes, folders with nothing in them, and one that is a link.
+world big_folder; mkdir -p "$O/node_modules/a/lib/deep/er" "$O/node_modules/empty" "$O/node_modules/ro/x" "$O/node_modules/.bin" "$O/ignored/none"
+for (( i = 0; i < 40; i++ )); do printf '%s\n' "$i" > "$O/node_modules/a/$i"; printf '%s\n' "$i" > "$O/node_modules/a/lib/deep/er/$i"; done
+ln -s "$O/a.txt" "$O/node_modules/ro/x/abs"; ln -s ../a "$O/node_modules/.bin/a"; ln -s a "$O/node_modules/b"; printf 'x\n' > "$O/node_modules/-n"
+chmod 700 "$O/node_modules" "$O/node_modules/a/lib"; chmod 555 "$O/node_modules/ro/x" "$O/node_modules/ro"; chmod 750 "$O/node_modules/empty"; chmod 444 "$O/node_modules/a/1"
+make
+stands "big_folder"
+listed() { (cd "$1" && find node_modules ignored | LC_ALL=C sort | while IFS= read -r f; do if [[ -L "$f" ]]; then printf 'link %s\n' "$f"; else printf '%s %s\n' "$(p_stat_mode "$f")" "$f"; fi; done); }
+is "big_folder: each name in it, with its mode" "$(listed "$O")" "$(listed "$C")"
+is "big_folder: links in it" "../a a ../../../a.txt" "$(readlink "$C/node_modules/.bin/a") $(readlink "$C/node_modules/b") $(readlink "$C/node_modules/ro/x/abs")"
+is "big_folder: and all that is in the files" "" "$(diff -r "$O/node_modules/a" "$C/node_modules/a" 2>&1)"
+chmod 755 "$O/node_modules/ro" "$O/node_modules/ro/x"
+# A folder that nobody may write to, and that the default branch does not ignore.
+world ro_elsewhere; g "$O" checkout -qb feat/x; commit_in "$O" .gitignore '/cache/
+*.env'; mkdir -p "$O/cache/mod"; printf 'x\n' > "$O/cache/mod/1"; chmod 555 "$O/cache/mod" "$O/cache"
+make
+stands "ro_elsewhere: a folder nobody may write to, which main does not ignore"
+no_file "ro_elsewhere: it is not in the copy" cache
+chmod 755 "$O/cache" "$O/cache/mod"
 
 # What the original ignores is not always what the default branch does.
 world ignored_elsewhere; commit_in "$O" kept.env ours; commit_in "$O" 'data/x' ours; g "$O" push -q origin main; g "$O" checkout -qb feat/x
@@ -354,7 +486,7 @@ perl -MIO::Socket::UNIX -e 'chdir shift; IO::Socket::UNIX->new(Local => "sock", 
 printf 'x\n' > "$O/ignored/ro/f"; mkdir -p "$O/envs/ro"; printf 'x\n' > "$O/envs/ro/x.env"; chmod 555 "$O/ignored/ro" "$O/envs/ro"
 printf 'x\n' > "$TMP/store"; ln "$TMP/store" "$O/ignored/second_name"
 ln -s "$O/a.txt" "$O/ignored/deep/er/abs"; ln -s "$O" "$O/top.env"; ln -s "$O/ignored" "$O/ignored/deep/up"; ln -s /usr/bin/env "$O/ignored/deep/system"; ln -s ../run/pid "$O/ignored/deep/rel"
-ln -s "$O/a.txt" "$O/.git/hooks/post-commit"; ln -s ../../a.txt "$O/.git/hooks/post-merge"
+ln -s "$O/a.txt" "$O/.git/hooks/post-commit"; ln -s ../../a.txt "$O/.git/hooks/post-merge"; mkdir "$O/.git/hooks/lib"; ln -s "$O/a.txt" "$O/.git/hooks/lib/a"
 make
 stands "odd_files: a pipe, a socket, a folder nobody may write to, a file with a second name, links by absolute paths"
 is "odd_files: nothing is said" "" "$(said)"
@@ -364,7 +496,7 @@ is "odd_files: a link into the original leads to the same place in the copy" "..
   "$(readlink "$C/ignored/deep/er/abs") $(cat "$C/ignored/deep/er/abs") $(readlink "$C/ignored/deep/up") $(readlink "$C/top.env")"
 is "odd_files: other links are as they were" "/usr/bin/env ../run/pid ../../a.txt" \
   "$(readlink "$C/ignored/deep/system") $(readlink "$C/ignored/deep/rel") $(readlink "$C/.git/hooks/post-merge")"
-is "odd_files: a hook that is such a link" "../../a.txt" "$(readlink "$C/.git/hooks/post-commit")"
+is "odd_files: a hook that is such a link, also in a folder" "../../a.txt ../../../a.txt" "$(readlink "$C/.git/hooks/post-commit") $(readlink "$C/.git/hooks/lib/a")"
 chmod 755 "$O/ignored/ro" "$O/envs/ro"
 # The user may come by a link, and what made the links may have come so too.
 ln -s "$O" "$TMP/orig/by_link"; WATCH=("$O"); O="$TMP/orig/by_link"; ln -s "$O/a.txt" "$O/ignored/by_link"; ln -s "$O/ignored/not/there" "$O/ignored/dangling"
@@ -374,6 +506,40 @@ stands "odd_files: an original that is named by a link"
 is "odd_files: and links that name it so, or by its real path" "../a.txt ../ignored/not/there ../a.txt" \
   "$(readlink "$C/ignored/by_link") $(readlink "$C/ignored/dangling") $(readlink "$C/ignored/real")"
 
+# One folder can have several spellings, which only the file system can compare.
+spellings() { local p; for p in "$TMP_REAL/ORIG/spelled" "/System/Volumes/Data$TMP_REAL/orig/spelled"; do [[ ! "$p" -ef "$O" ]] || printf '%s\n' "$p"; done; }
+world spelled; mkdir "$O/ignored"; mapfile -t names < <(spellings); i=0
+for f in "${names[@]}"; do ln -s "$f/a.txt" "$O/ignored/$(( i++ ))"; done
+ln -s "$TMP/orig" "$TMP/orig/spelled.parent"; ln -s "$TMP/orig/spelled.parent/spelled/a.txt" "$O/ignored/by_parent"; ln -s "$O/../spelled.not/x" "$O/ignored/not_inside"
+mkdir "$O/ignored/deep"; ln -s "$O/ignored/deep" "$TMP/orig/spelled.deep"; ln -s "$TMP/orig/spelled.deep/x" "$O/ignored/by_deep"; ln -s "$O/ignored/../a.txt" "$O/ignored/back_up"
+make
+want=""; for f in "${!names[@]}"; do want+="../a.txt "; done
+is "spelled: ${#names[@]} spellings, one by a link, and one that only looks like it" "0 $want../a.txt $O/../spelled.not/x ../ignored/deep/x ../a.txt" \
+  "$RC $(for f in "${!names[@]}"; do printf '%s ' "$(readlink "$C/ignored/$f")"; done)$(readlink "$C/ignored/by_parent") $(readlink "$C/ignored/not_inside") $(readlink "$C/ignored/by_deep") $(readlink "$C/ignored/back_up")"
+for f in "${names[@]}" "$TMP/orig/spelled.parent/spelled"; do
+  "$SCRIPT" "$O" "$f/ignored/copy" >"$TMP/out" 2>"$TMP/err"
+  is "dest: one inside the original by another spelling is refused" "1 ERROR:  " "$? $(cut -c1-6 "$TMP/err") $(ls -d "$O/ignored/copy" 2>/dev/null) "
+done
+
+world mode
+for f in 700 750 755; do
+  chmod "$f" "$O"
+  make
+  is "mode: the copy's folder has the original's" "0 $f" "$RC $(p_stat_mode "$C")"
+done
+
+# macOS can lock a file, and cp takes the lock along.
+if command -v chflags >/dev/null 2>&1; then
+  world locked; mkdir -p "$O/ignored/lib"; for f in ignored/lib/f x.env kept.env .git/hooks/post-merge; do printf 'x\n' > "$O/$f"; done; ln -s f "$O/ignored/lib/l"
+  commit_in "$O" .gitignore '/ignored/
+x.env'; g "$O" push -q origin main; g "$O" checkout -qb feat/x; commit_in "$O" .gitignore '/ignored/
+*.env'; chflags uchg "$O/ignored/lib/f" "$O/x.env" "$O/kept.env" "$O/.git/hooks/post-merge"; chflags -h uchg "$O/ignored/lib/l"; chflags uchg "$O/ignored/lib"
+  make
+  stands "locked: files that are locked, one of them not ignored by main"
+  rm -rf "${C:?}" 2>/dev/null; [[ ! -e "$C" ]] && pass "locked: the copy can be removed" || fail "locked: the copy cannot be removed: $(find "$C" | head -n 3 | tr '\n' ' ')"
+  is "locked: the original's are locked as before" "uchg" "$(ls -ldO "$O/ignored/lib/f" | awk '{ print $5 }')"
+else pass "locked: skipped, files cannot be locked so here"; fi
+
 if [[ "$(id -u)" != 0 ]]; then
   world unreadable; mkdir -p "$O/ignored/db"; printf 'x\n' > "$O/ignored/db/1"; printf 'x\n' > "$O/ignored/key"; printf 'x\n' > "$O/ignored/ok"; chmod 000 "$O/ignored/db" "$O/ignored/key"
   make
@@ -381,6 +547,15 @@ if [[ "$(id -u)" != 0 ]]; then
   [[ "$(said)" == WARNING:*ignored* ]] && pass "unreadable: which is said" || fail "unreadable: which is said: $(said)"
   is "unreadable: what lies beside them comes" "x" "$(cat "$C/ignored/ok")"
   chmod 755 "$O/ignored/db"
+  world unreadable_folder; mkdir -p "$O/ignored/db"; chmod 000 "$O/ignored/db"
+  make
+  stands "unreadable: a folder and nothing else"
+  [[ "$(said)" == WARNING:*ignored/db* ]] && pass "unreadable: which is said too" || fail "unreadable: which is said too: $(said)"
+  chmod 755 "$O/ignored/db"
+  world unreadable_line; printf 'x\n' > "$O/two"$'\n'"lines.env"; printf 'x\n' > "$O/ok.env"; chmod 000 "$O/two"$'\n'"lines.env"
+  make
+  stands "unreadable: one whose name has two lines"
+  [[ "$(said)" == WARNING:*two*lines.env* && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "unreadable: which is said on one line" || fail "unreadable: which is said on one line: $(said)"
 else pass "unreadable: skipped, root may read everything"; fi
 
 # ── Submodules, LFS ──────────────────────────────────────────────────────────
@@ -390,6 +565,7 @@ world lib; commit_in "$O" b.txt; g "$O" push -q origin main; g "$O" submodule ad
 LIB="$O"
 world submodule; g "$O" submodule add -q "$TMP/remote/lib.git" 'libs/my lib'; g "$O" commit -qm lib; g "$O" push -q origin main; g "$O" submodule update -q --init --recursive
 SUB="$O/libs/my lib"; printf 'x\n' > "$SUB/its.env"; at="$(git -C "$SUB" rev-parse HEAD)"
+g "$O" config submodule.recurse true
 g "$O" checkout -qb feat/x; g "$SUB" checkout -qb work; commit_in "$SUB" mine.txt; g "$SUB" tag mine; g "$O" commit -qam moved
 modules=('HEAD|.|main' 'HEAD|libs/my lib|-' 'HEAD|libs/my lib/deep/leaf|-')
 make
@@ -437,6 +613,16 @@ git config --file "$O/.git/modules/abs/config" core.worktree "$O/abs"; printf 'g
 make
 stands "submodule: tied by absolute paths, or with its own .git folder and a relative URL" 'HEAD|.|main' 'HEAD|abs|-' 'HEAD|old|-'
 
+# What an agent can write: a submodule's configuration, and a .git in its checkout.
+world module_filter; git init -q "$TMP/filtered"; commit_in "$TMP/filtered" .gitattributes '*.up filter=up'; commit_in "$TMP/filtered" b.up small; git init -q --bare "$TMP/remote/filtered.git"; g "$TMP/filtered" push -q "$TMP/remote/filtered.git" main
+g "$O" submodule add -q "$TMP/remote/filtered.git" one; clone "$TMP/remote/filtered.git" "$O/two"; g "$O" submodule add -q "$TMP/remote/filtered.git" two; g "$O" commit -qm two; g "$O" push -q origin main
+spied "$O/.git/modules/one/config" module; spied "$O/two/.git/config" planted; rm -f "${TMP:?}/ran"
+make
+unspied "submodule: a filter of its own configuration does not run"
+stands "submodule: with filters of their own" 'HEAD|.|main' 'HEAD|one|-' 'HEAD|two|-'
+is "submodule: which is said of each" "2" "$(grep -c '^NOTE:.*filter up.*b\.up' "$TMP/err")"
+rm -f "${TMP:?}/ran"
+
 # The original's submodule is a partial clone without the commit that main names now.
 # git would fetch it, and so write into the original.
 world module_partial; git -C "$TMP/remote/lib.git" config uploadpack.allowFilter true; git -C "$TMP/remote/lib.git" config uploadpack.allowAnySHA1InWant true
@@ -483,11 +669,12 @@ if command -v git-lfs >/dev/null 2>&1; then
   g "$O" add .; g "$O" commit -qm lfs; g "$O" push -q --no-verify origin main
   gone="$(git -C "$O" cat-file blob :2.bin | sed -n 's/^oid sha256://p')"; mv "$O/.git/lfs/objects/${gone:0:2}/${gone:2:2}/$gone" "$TMP/lost"
   printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-spy"; chmod +x "$TMP/bin/ssh-spy"
-  rm -f "$TMP/ran"; export GIT_SSH_COMMAND="$TMP/bin/ssh-spy"
+  g "$O" config lfs.standalonetransferagent own; g "$O" config lfs.customtransfer.own.path "$TMP/bin/ssh-spy"
+  rm -f "${TMP:?}/ran"; export GIT_SSH_COMMAND="$TMP/bin/ssh-spy"
   make
   unset GIT_SSH_COMMAND
   stands "lfs_real: git-lfs itself"
-  [[ ! -e "$TMP/ran" ]] && pass "lfs_real: the server is not asked" || fail "lfs_real: the server is not asked: $(cat "$TMP/ran")"
+  [[ ! -e "$TMP/ran" ]] && pass "lfs_real: the server is not asked, by a program of the original's neither" || fail "lfs_real: the server is not asked: $(cat "$TMP/ran")"
   is "lfs_real: a file whose object is there" "one" "$(cat "$C/1.bin")"
   is "lfs_real: one whose object is not stays a pointer" "oid sha256:$gone" "$(sed -n 2p "$C/2.bin")"
   [[ "$(said)" == NOTE:*LFS* ]] && pass "lfs_real: which is said" || fail "lfs_real: which is said: $(said)"
@@ -513,6 +700,8 @@ stands "linked_worktree_as_original: one of a bare repository"
 world separate; mv "$O/.git" "$TMP/orig/separate.git"; printf 'gitdir: %s\n' "$TMP/orig/separate.git" > "$O/.git"; WATCH=("$TMP/orig/separate.git")
 make
 stands "separate: its git directory lies elsewhere"
+"$SCRIPT" "$O" "$TMP/orig/separate.git/copy" >"$TMP/out" 2>"$TMP/err"
+is "dest: one inside the original's git directory is refused" "1 ERROR:  " "$? $(cut -c1-6 "$TMP/err") $(ls -d "$TMP/orig/separate.git/copy" 2>/dev/null) "
 
 world linked_parts; mkdir "$TMP/orig/parts"; for f in objects hooks info; do mv "$O/.git/$f" "$TMP/orig/parts/$f"; ln -s "$TMP/orig/parts/$f" "$O/.git/$f"; done; WATCH=("$TMP/orig/parts")
 for f in "$O"/.git/objects/[0-9a-f][0-9a-f]; do mv "$f" "$TMP/orig/parts/${f##*/}"; ln -s "$TMP/orig/parts/${f##*/}" "$O/.git/objects/"; done
@@ -606,7 +795,7 @@ refused "no such original" 1 "" "ERROR:"
 
 world dest; C="$TMP/copies/there"; mkdir "$C"; printf 'mine\n' > "$C/x"
 "$SCRIPT" "$O" "$C" >"$TMP/out" 2>"$TMP/err"; is "dest: one that is there is refused and left alone" "1 mine ERROR:" "$? $(cat "$C/x") $(cut -c1-6 "$TMP/err")"
-"$SCRIPT" "$O" "$TMP/copies/no/such" >"$TMP/out" 2>"$TMP/err"; is "dest: its folder has to be there" "1 ERROR:" "$? $(cut -c1-6 "$TMP/err")"
+"$SCRIPT" "$O" "$TMP/copies/no/such" >"$TMP/out" 2>"$TMP/err"; is "dest: its folder has to be there, and is named" "1 ERROR: $TMP/copies/no/" "$? $(cut -c1-6 "$TMP/err") $(sed 's/.*: //' "$TMP/err")"
 "$SCRIPT" "$O" "$O/ignored/copy" >"$TMP/out" 2>"$TMP/err"; rc=$?; mkdir "$O/ignored"
 "$SCRIPT" "$O" "$O/ignored/copy" >"$TMP/out" 2>"$TMP/err"; is "dest: one inside the original is refused" "1 1 ERROR:  " "$rc $? $(cut -c1-6 "$TMP/err") $(ls -A "$O/ignored") "
 "$SCRIPT" --help >"$TMP/out" 2>"$TMP/err"; is "--help" "0 Usage" "$? $(cut -c1-5 "$TMP/out" | head -n 1)"
@@ -630,6 +819,13 @@ stub '"$REAL" "$@" || exit; case "$*" in *ignored*) echo "cp: x: No space left o
 with_stub
 refused "no_space: while the ignored files are copied" 1 "" "No space left on device"
 chmod 755 "$O/ignored/ro"
+
+if command -v chflags >/dev/null 2>&1; then
+  world locked_half; mkdir "$O/ignored"; printf 'x\n' > "$O/ignored/1"; chflags uchg "$O/ignored/1"
+  stub '"$REAL" "$@" || exit; case "$*" in *ignored*) echo "cp: x: No space left on device" >&2; exit 1 ;; esac'
+  with_stub
+  refused "locked: half a copy with a locked file in it" 1 "" "No space left on device"
+fi
 
 # git packs the original's objects between cp's look at the packs and at the
 # single files, so that cp finds them in neither place.
@@ -661,27 +857,77 @@ stands "committing: while another process commits in the original"
 # signal that this test was started to ignore (nohup, a job in the background), no
 # bash can trap; env can undo that, where it is GNU's.
 sigpre=(); if env --default-signal=INT true 2>/dev/null; then sigpre=(env '--default-signal=INT,TERM,HUP'); fi
-stopped() {  # <signal> <expected status>
-  [[ -z "$("${sigpre[@]}" bash -c "trap -p $1")" ]] || { pass "stopped: skipped for $1, which is ignored where this runs"; return; }
-  world "stopped_$1"; mkdir -p "$O/ignored"; printf 'x\n' > "$O/ignored/1"; C="$TMP/copies/stopped_$1"; rm -f "$TMP/reached"
-  stub 'case "$*" in *ignored*) : > "$TMP/reached"; sleep 20 ;; esac; exec "$REAL" "$@"'
+# start <signal>: runs the script on O and C in a group of its own, its id in PID, and
+# waits until a stub or a filter has written to $TMP/reached. 1 where the signal is
+# ignored.
+start() {
+  [[ -z "$("${sigpre[@]}" bash -c "trap -p $1")" ]] || { pass "stopped: skipped for $1, which is ignored where this runs"; return 1; }
+  local i; rm -f "${TMP:?}/reached"
   set -m
   PATH="$TMP/stub:$PATH" TMPDIR="$TMP/half" "${sigpre[@]}" "$SCRIPT" "$O" "$C" >"$TMP/out" 2>"$TMP/err" &
-  local pid=$! i
+  PID=$!
   set +m
-  for (( i = 0; i < 200; i++ )); do [[ ! -e "$TMP/reached" ]] || break; sleep 0.1; done
-  [[ -e "$TMP/reached" && -d "$C/.git" ]] || fail "stopped: the premise, a copy half made"
-  kill "-$1" -- "-$pid"
-  for (( i = 0; i < 100; i++ )); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  (( i < 100 )) || kill -KILL -- "-$pid"
-  wait "$pid"; RC=$?; OUT="$(cat "$TMP/out")"
+  for (( i = 0; i < 200; i++ )); do [[ ! -s "$TMP/reached" ]] || break; sleep 0.1; done
+  [[ -s "$TMP/reached" && -d "$C" ]] || fail "stopped: the premise, a copy half made: $(said)"
+}
+# ended <seconds>: waits for the script, RC its status; killed after that time.
+ended() {
+  local i
+  for (( i = 0; i < $1 * 10; i++ )); do kill -0 "$PID" 2>/dev/null || break; sleep 0.1; done
+  (( i < $1 * 10 )) || kill -KILL -- "-$PID" 2>/dev/null
+  wait "$PID" 2>/dev/null; RC=$?; OUT="$(cat "$TMP/out")"
+}
+stopped() {  # <signal> <expected status>
+  world "stopped_$1"; mkdir -p "$O/ignored"; printf 'x\n' > "$O/ignored/1"; C="$TMP/copies/stopped_$1"
+  stub 'case "$*" in *ignored*) echo $$ > "$TMP/reached"; sleep 20 ;; esac; exec "$REAL" "$@"'
+  start "$1" || return 0
+  kill "-$1" -- "-$PID"; ended 10
   refused "stopped: $1 in the middle" "$2" "" ""
-  is "stopped: nothing is left in the temporary folder either" "" "$(ls -A "$TMP/half")"
+  is "stopped: nothing is left in the temporary folder either, and nothing is said" "" "$(ls -A "$TMP/half")$(said)"
 }
 mkdir "$TMP/half"
 stopped INT 130
 stopped TERM 143
 stopped HUP 129
+
+# A filter that never ends, does not mind being asked to, and writes all the time: the
+# script's own end has to be its end too, also where nobody else is told of it.
+gone() { local i; for (( i = 0; i < 50; i++ )); do kill -0 "$1" 2>/dev/null && ! p_zombie "$1" || return 0; sleep 0.1; done; return 1; }
+rm -f "${TMP:?}/stub/cp"
+for sig in TERM KILL; do
+  filtered "hanging_$sig" 'trap "" TERM INT HUP; echo $$ > '"$TMP/reached"'; while :; do mkdir -p '"$TMP/copies/hanging_$sig/again"'; done' required; C="$TMP/copies/hanging_$sig"
+  start TERM || continue
+  kill "-$sig" "$PID"; ended 5
+  if [[ "$sig" == TERM ]]; then refused "hanging: TERM to the script alone ends it, and the copy is gone" 143 "" ""; fi
+  gone "$(cat "$TMP/reached")" && pass "hanging: the filter is gone after $sig" || { fail "hanging: the filter is gone after $sig"; kill -KILL "$(cat "$TMP/reached")"; }
+done
+
+# Where the work got no process group of its own, which happens on a busy Mac, nothing
+# may be ended in its place: that would be the launcher.
+world no_group; printf '#!/bin/sh\necho 1\n' > "$TMP/stub/ps"; chmod +x "$TMP/stub/ps"
+with_stub
+refused "no_group: a copy without a process group of its own" 1 "" "process group"
+rm -f "${TMP:?}/stub/ps"
+
+# A filter that asks for something on the terminal gets no answer, and nobody waits.
+filtered asking 'read -r key < /dev/tty || { echo no terminal >&2; exit 3; }; cat' required; C="$TMP/copies/asking"
+OUT="$(p_timeout 15 p_pty "$SCRIPT" "$O" "$C" 2>&1 < <(sleep 30))"; RC=$?
+[[ "$RC" == 1 && "$OUT" == *'b.up'* && ! -e "$C" ]] && pass "asking: a filter that asks on the terminal is a failure, no wait" || fail "asking: a filter that asks on the terminal is a failure, no wait (rc=$RC): $OUT"
+
+# The moment <dest> is made: who made it decides who may remove it.
+stubdir() { printf '#!/usr/bin/env bash\nREAL=%q TMP=%q C=%q\nif [[ "${!#}" == "$C" ]]; then\n%s\nfi\nexec "$REAL" "$@"\n' "$(command -v mkdir)" "$TMP" "$TMP_REAL/copies/$1" "$2" > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"; }
+tell='kill -TERM -- "-$(ps -o pgid= -p $$ | tr -d " ")"; echo x > "$TMP/reached"; sleep 1'
+world made_meanwhile; C="$TMP/copies/made_meanwhile"
+stubdir made_meanwhile '"$REAL" "$C"; echo theirs > "$C/x"; '"$tell"'; exit 1'
+if start TERM; then
+  ended 10
+  is "made_meanwhile: a stop while somebody else makes <dest> leaves theirs" "143 theirs" "$RC $(cat "$C/x" 2>&1)"
+  world stopped_early; C="$TMP/copies/stopped_early"
+  stubdir stopped_early '"$REAL" "$@"; '"$tell"'; exit 0'
+  start TERM; ended 10
+  refused "stopped: right after <dest> was made" 143 "" ""
+fi
+rm -f "${TMP:?}/stub/mkdir"
 
 (( CHANGED == 0 )) && pass "same_original: nothing in an original changed, in $RUNS runs"
 if [[ "$fails" -eq 0 ]]; then
