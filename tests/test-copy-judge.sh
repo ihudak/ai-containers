@@ -56,19 +56,21 @@ commit_in() {  # <repository> <file> [<content>]
   g "$1" commit -qm "add $2"
 }
 # world <name>: sets W, a clone on main of the bare remote $TMP/<name>.git, with
-# one commit pushed (a.txt, .gitignore) and origin/HEAD set.
+# one commit pushed (a.txt, .gitignore) and origin/HEAD set. Made once with git and
+# copied from then on: there are more than a hundred.
 world() {
-  local seed="$TMP/$1.seed"
   W="$TMP/$1"
-  git init -q --bare "$TMP/$1.git" && git init -q "$seed" || { printf 'SCAFFOLD-FAILED: git init\n'; exit 1; }
-  printf '/ignored/\n/.claude/\n/vendor/\n*.env\n' > "$seed/.gitignore"
-  g "$seed" add .gitignore
-  commit_in "$seed" a.txt
-  g "$seed" push -q "$TMP/$1.git" main
-  git clone -q "$TMP/$1.git" "$W" 2>/dev/null || { printf 'SCAFFOLD-FAILED: git clone\n'; exit 1; }
-  [[ "$(git -C "$W" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null)" == refs/remotes/origin/main ]] \
-    || { printf 'SCAFFOLD-FAILED: origin/HEAD is not set in %s\n' "$W"; exit 1; }
+  cp -Rp "$TMP/world.git" "$W.git" && cp -Rp "$TMP/world" "$W" \
+    && git config --file "$W/.git/config" remote.origin.url "$W.git" || { printf 'SCAFFOLD-FAILED: a world for %s\n' "$1"; exit 1; }
 }
+git init -q --bare "$TMP/world.git" && git init -q "$TMP/seed" || { printf 'SCAFFOLD-FAILED: git init\n'; exit 1; }
+printf '/ignored/\n/.claude/\n/vendor/\n*.env\n' > "$TMP/seed/.gitignore"
+g "$TMP/seed" add .gitignore
+commit_in "$TMP/seed" a.txt
+g "$TMP/seed" push -q "$TMP/world.git" main
+git clone -q "$TMP/world.git" "$TMP/world" 2>/dev/null
+[[ "$(git -C "$TMP/world" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null)" == refs/remotes/origin/main ]] \
+  || { printf 'SCAFFOLD-FAILED: a clone with origin/HEAD\n'; exit 1; }
 
 OUT="" RC=0
 judge() {  # <dir> [<arguments>]; a run that hangs is killed after 20 s (rc 124)
@@ -120,6 +122,9 @@ expect "renamed: a file gone and a file new" 'HEAD|.|main' 'WORK|.|change|2' DON
 world untracked; printf 'x\n' > "$W/new.txt"
 judge "$W"
 expect "untracked: a file git does not know" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
+mkdir "$W/folder"; printf 'x\n' > "$W/folder/1"; printf 'x\n' > "$W/folder/2"
+judge "$W"
+expect "untracked: a new folder counts by its files" 'HEAD|.|main' 'WORK|.|untracked|3' DONE
 
 world stash; printf 'x\n' >> "$W/a.txt"; g "$W" stash
 judge "$W"
@@ -204,14 +209,14 @@ unset TZ
 
 # ── What cannot be read ──────────────────────────────────────────────────────
 
-judge_fifo() {  # <what> <the FIFO's path>
+judge_fifo() {  # <what> <the FIFO's path> [<record>…]
   OUT="$(p_timeout 5 "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?
-  expect "fifo: $1, within 5 s" 'WORK|.|unread|*'
+  expect "fifo: $1, within 5 s" "${@:3}" 'WORK|.|unread|*'
   # Lets a git go that waits in open, where the code under test regressed.
   ( exec 3<>"$2" ) 2>/dev/null
 }
 world fifo; mkdir -p "$W/ignored"; mkfifo "$W/ignored/pipe"
-judge_fifo "one in an ignored folder" "$W/ignored/pipe"
+judge_fifo "one in an ignored folder" "$W/ignored/pipe" 'HEAD|.|main'
 world fifo_index; mv "$W/.git/index" "$W/.git/index.was"; mkfifo "$W/.git/index"
 judge_fifo "one as .git/index" "$W/.git/index"
 world fifo_link; mv "$W/.git/index" "$W/.git/index.was"; mkfifo "$TMP/pipe"; ln -s "$TMP/pipe" "$W/.git/index"
@@ -223,6 +228,10 @@ expect "no_git: a folder with no .git" 'WORK|.|unread|it has no .git directory'
 world no_git_dir; mv "$W/.git" "$W.moved"; printf 'gitdir: %s\n' "$W.moved" > "$W/.git"
 judge "$W"
 expect "no_git: one whose .git is a file that names another place" 'WORK|.|unread|it has no .git directory'
+
+world common_elsewhere; printf '../../clean/.git\n' > "$W/.git/commondir"
+judge "$W"
+expect "no_git: one whose .git keeps its refs elsewhere" 'WORK|.|unread|it keeps its refs in another folder'
 
 world broken_head; printf 'garbage\n' > "$W/.git/HEAD"
 judge "$W"
@@ -303,6 +312,13 @@ mv "$W/dir/1" "$W/dir/2"; touch -t 202001010000 "$W/dir" "$W"
 judge "$W"
 expect "cached: a file put in place of another, the folder's time as before" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
 
+# What git's file system monitor said is unchanged is asked again.
+world monitored; printf '#!/bin/sh\nprintf "token\\0"\n' > "$TMP/monitor.sh"; chmod +x "$TMP/monitor.sh"
+g "$W" config core.fsmonitorHookVersion 2; g "$W" config core.fsmonitor "$TMP/monitor.sh"; g "$W" update-index --fsmonitor; g "$W" status; g "$W" status
+printf 'x\n' >> "$W/a.txt"; [[ -z "$(git -C "$W" status --porcelain)" ]] || fail "monitored: the premise, git itself does not see the edit"
+judge "$W"
+expect "monitored: an edit that git's file system monitor missed" 'HEAD|.|main' 'WORK|.|change|1' DONE
+
 world skipped; g "$W" update-index --skip-worktree a.txt
 judge "$W"
 expect "skipped: a file marked skip-worktree and left alone is no change" 'HEAD|.|main' DONE
@@ -320,6 +336,7 @@ judge "$W"
 expect "sparse: an edit in one that is there all the same" 'HEAD|.|main' 'WORK|.|change|1' DONE
 
 world config_hides; printf 'x\n' > "$W/new.txt"
+printf 'new.txt\n' > "$TMP/repo.ignore"; g "$W" config core.excludesFile "$TMP/repo.ignore"
 g "$W" config status.showUntrackedFiles no; g "$W" config core.worktree "$TMP/clean"; g "$W" config core.bare true
 judge "$W"
 expect "config_hides: the repository's own settings do not hide a file" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
@@ -393,6 +410,11 @@ expect "broken_ref: a branch that git passes over with a warning" 'HEAD|.|main' 
 world broken_remote; printf 'garbage\n' > "$W/.git/refs/remotes/origin/x"
 judge "$W"
 expect "broken_remote: a damaged remote-tracking ref, so nothing says what was pushed" 'HEAD|.|main' 'WORK|.|unread|main: *'
+# A local branch with such a name is not one.
+mv "$W/.git/refs/remotes/origin/x" "$TMP/ref.was"; mkdir -p "$W/.git/refs/heads/refs/remotes/origin"; mv "$TMP/ref.was" "$W/.git/refs/heads/refs/remotes/origin/x"
+judge "$W"
+expect "broken_remote: a damaged branch that is named like one" 'HEAD|.|main' 'WORK|.|unread|its refs: *'
+rm -rf "${W:?}/.git/refs/heads/refs"
 # git ends its list at one whose object is gone, before the stash and the tags,
 # or crashes there: nothing is read out of what it did print.
 printf '%040d\n' 7 > "$W/.git/refs/remotes/origin/x"
@@ -409,6 +431,12 @@ expect "lost_parent: a branch whose commits cannot be counted" 'HEAD|.|main' 'WO
 world lost_parent_tag; lost_parent; g "$W" tag v1 "$LONE"
 judge "$W"
 expect "lost_parent: a tag whose commits cannot be counted" 'HEAD|.|main' 'WORK|.|unread|refs/tags/v1 and other refs: *'
+world lost_parent_left; lost_parent
+judge "$W"
+expect "lost_parent: a detached HEAD that was left" 'HEAD|.|main' 'WORK|.|unread|(left behind): *'
+world lost_parent_here; lost_parent; g "$W" checkout -q --detach "$LONE"
+judge "$W"
+expect "lost_parent: a detached HEAD" 'HEAD|.|-' 'WORK|.|unread|(detached): *'
 
 world no_origin_head; g "$W" remote set-head origin -d
 judge "$W"
@@ -521,7 +549,16 @@ expect "nested_no_head: a clone inside with no origin/HEAD" 'HEAD|.|main' 'HEAD|
 world bare; git init -q --bare "$W/vendor/b.git"; lone_commit
 g "$W" remote add near "$W/vendor/b.git"; g "$W" push -q near "$LONE:refs/heads/lone"
 judge "$W"
-expect "bare: a bare repository in an ignored folder" 'HEAD|.|main' 'WORK|vendor/b.git|commits|lone: 2' DONE
+expect "bare: a bare repository in an ignored folder, which is no remote" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' \
+  'WORK|vendor/b.git|commits|lone: 2' DONE
+
+world files_elsewhere; git clone -q "$TMP/files_elsewhere.git" "$W/vendor/y" 2>/dev/null; mv "$W/vendor/y/.git" "$W/vendor/gd"
+g "$W" --git-dir="$W/vendor/gd" config core.worktree ../y; printf 'x\n' >> "$W/vendor/y/a.txt"
+judge "$W"
+expect "files_elsewhere: a git directory whose files no .git ties to it" 'HEAD|.|main' 'WORK|vendor/gd|unread|its files are in *'
+rm -f "${W:?}/vendor/y/a.txt" "${W:?}/vendor/y/.gitignore"
+judge "$W"
+expect "files_elsewhere: the same with none there, as a removed submodule leaves it" 'HEAD|.|main' DONE
 
 world git_file; git init -q "$TMP/elsewhere"; mkdir -p "$W/vendor/z"; printf 'gitdir: %s\n' "$TMP/elsewhere/.git" > "$W/vendor/z/.git"
 judge "$W"
@@ -549,6 +586,247 @@ g "$W" submodule deinit -f lib
 judge "$W"
 expect "submodule: the same when it is no longer checked out" 'HEAD|.|main' 'WORK|.git/modules/lib|commits|main: 1' DONE
 
+# ── Submodules that are not checked out ──────────────────────────────────────
+
+# A clone has an empty folder for each, and so has every linked worktree. What is
+# put there git status passes over in silence.
+git clone -q "$TMP/module.git" "$TMP/hollow" 2>/dev/null; W="$TMP/hollow"
+[[ -d "$W/lib" && ! -e "$W/lib/.git" ]] || fail "hollow: the premise, lib/ is an empty folder"
+g "$W" worktree add -q --detach .claude/worktrees/x
+judge "$W"
+expect "hollow: one with nothing in its folder" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' DONE
+mkdir -p "$W/lib/deep"; printf 'x\n' > "$W/lib/deep/new.txt"; printf 'x\n' > "$W/lib/[a]*"; printf 'x\n' > "$W/lib/its.env"
+printf 'x\n' > "$W/.claude/worktrees/x/lib/new.txt"
+g "$W" update-index --add --cacheinfo "160000,$(git -C "$W" rev-parse HEAD),:odd"; g "$W" commit -qm odd; g "$W" push -q origin main
+mkdir "$W/:odd"; printf 'x\n' > "$W/:odd/1"
+judge "$W" --ignored-since 1700000000
+expect "hollow: files in its folder" 'HEAD|.|main' 'WORK|.|untracked|3' 'IGNORED|lib/its.env' \
+  'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|untracked|1' DONE
+
+# ── Commits only the log of HEAD has ─────────────────────────────────────────
+
+world left; lone_commit
+judge "$W"
+expect "left: a commit made on a detached HEAD, which a checkout left" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+g "$W" branch keep "$LONE"
+judge "$W"
+expect "left: one that a branch has since" 'HEAD|.|main' 'WORK|.|branch|keep' 'WORK|.|commits|keep: 1' DONE
+
+two_sides left_others; g "$W" checkout -q --detach; g "$W" cherry-pick -X theirs feat/x; g "$W" revert --no-edit HEAD
+commit_in "$W" b.txt; git -C "$W" format-patch -1 --stdout > "$TMP/b.patch"; g "$W" reset -q --hard HEAD~1; g "$W" am "$TMP/b.patch"
+g "$W" checkout -q main
+judge "$W"
+expect "left: what cherry-pick, revert and am made" 'HEAD|.|main' 'WORK|.|branch|feat/x' 'WORK|.|commits|(left behind): 3' DONE
+
+world left_given_up; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" commit -q --amend -m again; commit_in "$W" c.txt
+g "$W" reset -q --hard main; g "$W" checkout -q main
+judge "$W"
+expect "left: commits a reset gave up on purpose are none" 'HEAD|.|main' DONE
+g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" switch -qc feat/x; commit_in "$W" c.txt; g "$W" checkout -q main; g "$W" branch -D feat/x
+judge "$W"
+expect "left: nor those of a branch that was removed on purpose" 'HEAD|.|main' DONE
+
+# HEAD went to a branch that has no commit yet, which the log does not say.
+world left_symbolic; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" symbolic-ref HEAD refs/heads/main; g "$W" reset -q --hard
+judge "$W"
+expect "left: by a move that gave no reason" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+
+world left_orphan; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" switch -q --orphan bare
+judge "$W"
+expect "left: for an orphan branch" 'HEAD|.|bare' 'WORK|.|commits|(left behind): 1' DONE
+commit_in "$W" c.txt; g "$W" checkout -q main; g "$W" branch -D bare
+judge "$W"
+expect "left: the same with a first commit there, given up since" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+
+# git gc drops the lines of a log that are older than 90 days.
+world left_cut; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" checkout -q main; g "$W" checkout -q --detach HEAD@{1}
+sed '1,3d' "$W/.git/logs/HEAD" > "$TMP/log.cut"; cp "$TMP/log.cut" "$W/.git/logs/HEAD"
+judge "$W"
+expect "left: a detached HEAD whose log has lost its beginning" 'HEAD|.|-' 'WORK|.|commits|(detached): 1' DONE
+g "$W" checkout -q main
+judge "$W"
+expect "left: the same after a checkout" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+
+# A pull request's head is on the remote, under no name a clone fetches.
+world pull; git clone -q "$TMP/pull.git" "$TMP/pull.other" 2>/dev/null; commit_in "$TMP/pull.other" theirs.txt; commit_in "$TMP/pull.other" more.txt
+g "$TMP/pull.other" push -q origin HEAD:refs/pull/1/head
+g "$W" fetch -q origin refs/pull/1/head; g "$W" checkout -q --detach FETCH_HEAD
+judge "$W"
+expect "pull: a detached HEAD at somebody else's commits" 'HEAD|.|-' DONE
+commit_in "$W" mine.txt
+judge "$W"
+expect "pull: with one of our own on top" 'HEAD|.|-' 'WORK|.|commits|(detached): 1' DONE
+g "$W" checkout -q main
+judge "$W"
+expect "pull: the same after a checkout" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world pull_wt; g "$W" remote set-url origin "$TMP/pull.git"; g "$W" fetch -q origin refs/pull/1/head
+g "$W" worktree add -q --detach .claude/worktrees/x FETCH_HEAD
+judge "$W"
+expect "pull: a new worktree at them" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' DONE
+world pull_only; git clone -q "$TMP/pull.git" "$W/vendor/y" 2>/dev/null; g "$W/vendor/y" fetch -q origin refs/pull/1/head
+g "$W/vendor/y" checkout -q --detach FETCH_HEAD; g "$W/vendor/y" merge -q --ff-only FETCH_HEAD; g "$W/vendor/y" checkout -q main
+judge "$W"
+expect "pull: looked at and left" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+g "$W/vendor/y" checkout -q --detach FETCH_HEAD; mv "$W/vendor/y/.git/logs" "$TMP/logs.was"
+judge "$W"
+expect "pull: with no log to tell whose they are, they count" 'HEAD|.|main' 'HEAD|vendor/y|-' 'WORK|vendor/y|commits|(detached): 2' DONE
+
+world left_wt; g "$W" worktree add -q --detach .claude/worktrees/x; commit_in "$W/.claude/worktrees/x" b.txt
+g "$W/.claude/worktrees/x" checkout -q --detach main
+judge "$W"
+expect "left: in a linked worktree" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|commits|(left behind): 1' DONE
+rm -rf "${W:?}/.claude/worktrees/x"
+judge "$W"
+expect "left: in one whose folder is gone" 'HEAD|.|main' 'WORK|.claude/worktrees/x|commits|(left behind): 1' DONE
+
+# ── What a remote has ────────────────────────────────────────────────────────
+
+g "$TMP/pull.other" tag v9; g "$TMP/pull.other" push -q origin v9
+world shallow; git clone -q --depth 1 --branch v9 "file://$TMP/pull.git" "$W/vendor/y" 2>/dev/null; mv "$W/vendor/y/.git/logs" "$TMP/logs.was2"
+judge "$W"
+expect "shallow: a clone of a tag, as deep as that" 'HEAD|.|main' 'HEAD|vendor/y|-' DONE
+commit_in "$W/vendor/y" b.txt
+judge "$W"
+expect "shallow: with a commit on top" 'HEAD|.|main' 'HEAD|vendor/y|-' 'WORK|vendor/y|commits|(detached): 1' DONE
+
+world known; lone_commit; g "$W" tag v1 "$LONE"; g "$W" update-ref refs/ai-containers/known/tags/v1 "$LONE"
+judge "$W"
+expect "known: a tag the copy was made with" 'HEAD|.|main' DONE
+b="$(printf 'key\n' | git -C "$W" hash-object -w --stdin)"; g "$W" tag key "$b"; g "$W" update-ref refs/ai-containers/known/tags/key "$b"
+judge "$W"
+expect "known: one on a file, not on a commit" 'HEAD|.|main' DONE
+g "$W" checkout -q --detach v1; commit_in "$W" b.txt; g "$W" tag v2; g "$W" checkout -q main
+judge "$W"
+expect "known: and one made since" 'HEAD|.|main' 'WORK|.|commits|refs/tags/v2: 1' DONE
+
+# A folder in a container is gone with it, and what was pushed there as well.
+world near; commit_in "$W" b.txt; git init -q --bare "$TMP/near.other"; g "$W" remote add near "$TMP/near.other"; g "$W" push -q near main
+judge "$W"
+expect "near: a commit pushed to a remote that is a folder" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
+g "$W" remote set-url near "file://$TMP/near.other"
+judge "$W"
+expect "near: the same by file://" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
+g "$W" remote set-url near git@example.invalid:x/y.git
+judge "$W"
+expect "near: a remote on another machine" 'HEAD|.|main' DONE
+g "$W" config remote.near.pushurl "$TMP/near.other"
+judge "$W"
+expect "near: one that pushes to a folder" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
+
+# ── Settings that say how files are to be read ───────────────────────────────
+
+world settings; g "$W" config core.autocrlf true; mv "$W/a.txt" "$TMP/a.was"; g "$W" checkout -q a.txt; touch -t 202001010000 "$W/a.txt"
+grep -q $'\r' "$W/a.txt" || fail "settings: the premise, a.txt was written with CRLF"
+chmod +x "$W/.gitignore"; g "$W" config core.fileMode false
+judge "$W"
+expect "settings: line ends and modes the repository says not to mind" 'HEAD|.|main' DONE
+g "$W" config core.fileMode true
+judge "$W"
+expect "settings: a mode that was changed" 'HEAD|.|main' 'WORK|.|change|1' DONE
+# Whether A.txt and a.txt are one file is the file system's to say.
+world letter_case; mv "$W/a.txt" "$W/tmp.x"; mv "$W/tmp.x" "$W/A.txt"
+if [[ -e "$W/a.txt" ]]; then
+  g "$W" config core.ignoreCase false; judge "$W"
+  expect "settings: a file in other letters, where that is the same file" 'HEAD|.|main' DONE
+else
+  g "$W" config core.ignoreCase true; judge "$W"
+  expect "settings: a file in other letters, where that is another file" 'HEAD|.|main' 'WORK|.|change|1' 'WORK|.|untracked|1' DONE
+fi
+world format; git init -q --object-format=sha256 "$W/vendor/y"; commit_in "$W/vendor/y" b.txt
+judge "$W"
+expect "format: a repository inside with longer hashes" 'HEAD|.|main' 'HEAD|vendor/y|main' 'WORK|vendor/y|commits|main: 1' DONE
+g "$W" config core.repositoryFormatVersion 1; g "$W" config extensions.tomorrow true
+judge "$W"
+expect "format: one from a later git" 'WORK|.|unread|*' 'HEAD|vendor/y|main' 'WORK|vendor/y|commits|main: 1'
+
+# ── Nothing it finds makes it wait ───────────────────────────────────────────
+
+# Its input stays open and says nothing. Its output goes to a file: a git that
+# waits, where the code under test regressed, outlives it and would hold a pipe
+# open. That git is ended by its folder's name, which is in its arguments.
+mkdir -p "$TMP/soon"; mkfifo "$TMP/quiet"
+judge_soon() {  # <what> <record>…
+  # Opened in the command itself: p_timeout runs it in the background, where bash
+  # gives it /dev/null.
+  TMPDIR="$TMP/soon" p_timeout 5 bash -c 'exec "$1" "$2" <>"$3"' _ "$SCRIPT" "$W" "$TMP/quiet" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  OUT="$(cat "$TMP/out")"
+  expect "waits: $1" "${@:2}"
+  [[ "$RC" != 124 ]] || pkill -KILL -f "${TMP##*/}/(soon|${W##*/})/" 2>/dev/null
+}
+# From outside the repository: in it, git reads what is there first.
+plant() { git -C / config --file "$W/.git/config" "$@" || { printf 'SCAFFOLD-FAILED: git config --file\n'; exit 1; }; }
+world waits; plant include.path /dev/stdin
+judge_soon "an include of the caller's input" 'HEAD|.|main' DONE
+plant include.path /dev/ptmx; judge_soon "an include of a device" 'HEAD|.|main' DONE
+cd "$W" || exit 1; judge_soon "the same, started in that very folder" 'HEAD|.|main' DONE; cd "$TMP" || exit 1
+world waits_refs; mkdir "$TMP/refs"; ln -s /dev/ptmx "$TMP/refs/x"; ln -s "$TMP/refs" "$W/.git/refs/heads/dir"
+judge_soon "a folder of refs that is a link to another one" 'WORK|.|unread|*'
+# The files of HEAD, which no question before git status needs.
+world waits_tree; h="$(git -C "$W" rev-parse 'HEAD^{tree}')"; o="$W/.git/objects/${h:0:2}/${h:2}"; mv "$o" "$TMP/tree.was"; ln -s /dev/ptmx "$o"
+judge_soon "an object that is a link to a device" 'HEAD|.|main' 'WORK|.|unread|*'
+world waits_attributes; plant core.attributesFile /dev/zero
+judge_soon "attributes from a device" 'HEAD|.|main' DONE
+world waits_nested; git init -q "$W/vendor/y"; printf '[include]\n\tpath = /dev/ptmx\n' >> "$W/vendor/y/.git/config"
+judge_soon "an include in a repository inside" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+world waits_link; git init -q --bare "$W/vendor/b"; mv "$W/vendor/b/config" "$TMP/config.was"; ln -s /dev/ptmx "$W/vendor/b/config"
+judge_soon "a configuration that is a link to a device" 'HEAD|.|main' 'WORK|vendor/b|unread|*'
+world waits_untracked; git init -q "$W/inner"; mv "$W/inner/.git/config" "$TMP/config.was2"; ln -s /dev/ptmx "$W/inner/.git/config"
+judge_soon "the same where git status would look into it" 'HEAD|.|main' 'WORK|inner|unread|*'
+
+world waits_alternates; git init -q "$W/vendor/y"; commit_in "$W/vendor/y" b.txt; mkdir -p "$W/vendor/evil/info" "$W/vendor/evil/pack"
+ln -s /dev/ptmx "$W/vendor/evil/info/alternates"; printf '%s\n' "$W/vendor/evil" > "$W/vendor/y/.git/objects/info/alternates"
+judge_soon "objects from a folder that sends on to a device" 'HEAD|.|main' 'WORK|vendor/y|unread|*'
+# A folder in the place of a submodule, whose .git leads to a worktree that no
+# repository has; git status would open what that one names.
+world waits_worktree; g "$W" update-index --add --cacheinfo "160000,$(git -C "$W" rev-parse HEAD),inner"; g "$W" commit -qm link; g "$W" push -q origin main
+mkdir -p "$W/inner" "$W/vendor/gd" "$W/vendor/common/objects" "$W/vendor/common/refs"; printf 'gitdir: ../vendor/gd\n' > "$W/inner/.git"
+printf '../common\n' > "$W/vendor/gd/commondir"; printf 'ref: refs/heads/main\n' > "$W/vendor/gd/HEAD"; ln -s /dev/ptmx "$W/vendor/common/config"
+judge_soon "a repository that only git status would open" 'HEAD|.|main' 'WORK|inner|unread|*'
+
+world waits_files; ln -s /dev/ptmx "$W/.gitattributes"; mkdir "$W/dir"; ln -s /dev/zero "$W/dir/.gitignore"; mv "$W/.gitignore" "$TMP/ignore.was"
+ln -s /dev/ptmx "$W/.gitignore"; ln -s /dev/ptmx "$W/.gitmodules"; printf 'A.txt\n' > "$W/a.txt"
+judge_soon "files git reads in a checkout that are links to devices" 'HEAD|.|main' 'WORK|.|change|2' 'WORK|.|untracked|3' DONE
+
+world off; ln -s /dev/null "$W/.git/hooks/pre-commit"; mkdir -p "$W/ignored"; ln -s /dev/null "$W/ignored/.gitattributes"
+judge "$W"
+expect "off: a file switched off by a link to /dev/null" 'HEAD|.|main' DONE
+
+# ── --first ──────────────────────────────────────────────────────────────────
+
+# A walk through the files that never ends: git status and find are not reached.
+mkdir -p "$TMP/slow"; printf '#!/bin/sh\nexec sleep 30\n' > "$TMP/slow/find"
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in status|ls-files) exec sleep 30 ;; esac; done\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/slow/git"
+chmod +x "$TMP/slow/find" "$TMP/slow/git"
+judge_first() {  # <what> <record>…; within 5 s
+  OUT="$(PATH="$TMP/slow:$PATH" p_timeout 5 "$SCRIPT" "$W" --first 2>"$TMP/err")"; RC=$?
+  expect "first: $1" "${@:2}"
+}
+world first; g "$W" checkout -qb feat/x; printf 'x\n' >> "$W/a.txt"
+judge_first "a branch, without a walk through the files" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x'
+mkfifo "$W/.git/refs/heads/pipe"
+judge_first "a FIFO in the git directory" 'WORK|.|unread|*'
+( exec 3<>"$W/.git/refs/heads/pipe" ) 2>/dev/null
+world first_stash; printf 'x\n' >> "$W/a.txt"; g "$W" stash
+judge_first "a stash" 'HEAD|.|main' 'WORK|.|stash|1'
+world first_commit; commit_in "$W" b.txt
+judge_first "a commit" 'HEAD|.|main' 'WORK|.|commits|main: 1'
+two_sides first_operation; g_stops "$W" merge feat/x
+judge_first "an operation, before the branch" 'HEAD|.|main' 'WORK|.|operation|merge'
+world first_files; printf 'x\n' >> "$W/a.txt"; printf 'x\n' > "$W/new.txt"
+judge "$W" --first
+expect "first: the files come last" 'HEAD|.|main' 'WORK|.|change|1'
+world first_none
+judge "$W" --first --ignored-since 1700000000
+expect "first: nothing unfinished" 'HEAD|.|main' DONE
+
+# The one object that every question needs, before the search came to it.
+if command -v timeout >/dev/null 2>&1; then
+  world object_pipe; h="$(git -C "$W" rev-parse HEAD)"; o="$W/.git/objects/${h:0:2}/${h:2}"; mv "$o" "$TMP/object.was"; mkfifo "$o"
+  judge "$W" --first
+  expect "fifo: one in place of an object" 'HEAD|.|main' 'WORK|.|unread|*'
+  ( exec 3<>"$o" ) 2>/dev/null
+else pass "fifo: one in place of an object (no timeout command here)"; fi
+
 # ── Nothing it finds is run, and nothing is written ──────────────────────────
 
 # Edits that keep the size, so that git has to read the files, through a filter
@@ -562,18 +840,20 @@ touch -t 202001010000 "$W/a.txt" "$W/b.txt"
 g "$W" config filter.evil.clean "$TMP/evil.sh"; g "$W" config filter.evil.required true
 g "$W" config filter.evil2.process "$TMP/evil.sh"; g "$W" config filter.evil2.required true
 g "$W" config core.fsmonitor "$TMP/evil.sh"; g "$W" config core.hooksPath "$TMP"
-judge "$W"
+# Configured hooks came with git 2.54. The one in the user's own configuration
+# would run as well, on the copy of the index.
+for h in post-index-change reference-transaction; do g "$W" config --add hook.evil.event "$h"; done
+g "$W" config hook.evil.command "$TMP/evil.sh"
+git config --file "$TMP/hook.conf" hook.own.event post-index-change; git config --file "$TMP/hook.conf" hook.own.command "$TMP/evil.sh"
+for h in status update-index config ls-files rev-list for-each-ref symbolic-ref log; do g "$W" config "pager.$h" "$TMP/evil.sh"; done
+g "$W" config core.pager "$TMP/evil.sh"; g "$W" config gpg.program "$TMP/evil.sh"; g "$W" config log.showSignature true
+mv "$TMP/ran" "$TMP/ran.setup" 2>/dev/null
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=include.path GIT_CONFIG_VALUE_0="$TMP/hook.conf" judge "$W"
 expect "hostile: edits in files with a filter" 'HEAD|.|main' 'WORK|.|change|2' DONE
+p_pty "$SCRIPT" "$W" >/dev/null 2>&1      # a pager runs on a terminal alone
 [[ ! -e "$TMP/ran" ]] && pass "hostile: no program its configuration names was run" || fail "hostile: a program of its configuration ran $(grep -c . "$TMP/ran") time(s)"
 
-# The time of a split index's shared part is left out: git sets it whenever it
-# reads one that it may write to, which in a container it may not.
-listing() {
-  ( cd "$1" && find . -print | LC_ALL=C sort | while IFS= read -r f; do
-      if [[ "$f" == */sharedindex.* ]]; then printf '%s\n' "$f"; else p_stat_meta "$f"; fi
-      [[ ! -f "$f" ]] || p_sha1 "$f"
-    done )
-}
+listing() { ( cd "$1" && find . -print | LC_ALL=C sort | while IFS= read -r f; do p_stat_meta "$f"; [[ ! -f "$f" ]] || p_sha1 "$f"; done ); }
 two_sides untouched; g "$W" worktree add -q .claude/worktrees/x feat/x; printf 'x\n' >> "$W/.claude/worktrees/x/a.txt"
 printf 'x\n' > "$W/new.txt"; g "$W" config core.splitIndex true
 g "$W" config splitIndex.maxPercentChange 0; g "$W" update-index --assume-unchanged a.txt
@@ -589,7 +869,7 @@ else fail "untouched: judging changed the repository: $(diff "$TMP/before" "$TMP
 if [[ "$(id -u)" != 0 ]]; then
   world unreadable; mkdir -p "$W/ignored/shut"; chmod 000 "$W/ignored/shut"
   judge "$W"; chmod 755 "$W/ignored/shut"
-  expect "unreadable: a folder nobody may look into" 'WORK|.|unread|*'
+  expect "unreadable: a folder nobody may look into" 'HEAD|.|main' 'WORK|.|unread|*'
 else pass "unreadable: root may look into every folder"; fi
 
 world "it's ö path"; printf 'x\n' >> "$W/a.txt"
@@ -608,7 +888,7 @@ expect "user_ignore: what the user's own ignore file names is ignored" 'HEAD|.|m
 
 judge "$TMP/not-there"
 expect "arguments: no such folder" 'WORK|.|unread|*'
-for bad in '' "$W --ignored-since" "$W --ignored-since yesterday" "$W --other"; do
+for bad in '' "$W --ignored-since" "$W --ignored-since yesterday" "$W --first --other"; do
   # shellcheck disable=SC2086 # split on purpose: each is a command line
   judge $bad
   [[ "$RC" == 1 && -z "$OUT" ]] && grep -q '^Usage:' "$TMP/err" && pass "arguments: refused, with the usage: '${bad/"$W"/<dir>}'" \
