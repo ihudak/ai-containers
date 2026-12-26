@@ -24,8 +24,12 @@
 # directory of the repository, but a folder in $TMPDIR in its place: links to its
 # refs, logs, objects and the like, each looked at first, a copy of HEAD and of
 # the index, and a configuration this script writes, with the few settings that
-# say how the files are to be read. What its includes, its config.worktree and its
-# core.excludesFile say is left out: that can only show more as changed.
+# say how the files are to be read. What its includes and its core.excludesFile
+# say is left out: that can only show more as changed. git status would go into a
+# repository inside by itself, to compare its commit with the one on record, so
+# the entries of the index that have one in their place are taken out of its hands
+# and compared here. All that git still asks of a folder it does not know is
+# whether it is a repository, which takes no configuration.
 #
 # ── WHY MORE THAN `git status` AND A LIST OF BRANCHES ────────────────────────
 # Work also sits where neither shows it, and tests/test-copy-judge.sh has a case
@@ -46,8 +50,12 @@
 # ── WHAT IT DOES NOT SEE ─────────────────────────────────────────────────────
 #   - a commit that a reset, an amend or the removal of its branch gave up: those
 #     were done on purpose;
-#   - a commit made on a detached HEAD in a linked worktree that `git worktree
-#     remove` took away: the log went with it, and git asked nobody;
+#   - a commit that only a log of HEAD could tell of, where that log is gone: it
+#     was emptied, or not kept, or `git worktree remove` took it away with the
+#     worktree, which asks nobody about commits on a detached HEAD. Nor one made
+#     on a branch in such a worktree, once the branch was deleted, even while
+#     another HEAD stands on it: it then looks like somebody else's;
+#   - files that a core.worktree in an included configuration file leads to;
 #   - a tag that was never pushed, on a commit that was: only the remote knows;
 #   - what was staged, not committed, in a worktree whose folder was removed;
 #   - an edit that kept a file's size and its modification time: git is told to
@@ -176,7 +184,7 @@ UNSAFE=""                          # set where a git directory may not be opened
 # asked for one by one on a Mac, so for those there are LIMIT and the survey.
 plain() {
   local f
-  for f in "$1"/{HEAD,index,config,commondir,gitdir,packed-refs,shallow,objects,refs,logs,info,reftable} \
+  for f in "$1"/{HEAD,index,config,config.worktree,commondir,gitdir,packed-refs,shallow,objects,refs,logs,info,reftable} \
            "$1"/sharedindex.* "$1"/{info,reftable,objects/pack}/* "$1"/objects/info/** "$1"/refs/** "$1"/logs/{HEAD,refs,refs/stash}; do
     [[ ! -L "$f" && ( ! -e "$f" || -f "$f" || -d "$f" ) ]] && continue
     UNSAFE=1
@@ -228,6 +236,7 @@ settings() {
 stand_in() {
   local s="$TMP/git.$(( ++STANDS ))" f
   local -a links=()
+  FILES_IN=""
   plain "$1" || return 1
   [[ -f "$1/HEAD" ]] || { because "it has no HEAD"; return 1; }
   { mkdir "$s" && cp "$1/HEAD" "$s/HEAD"; } 2>"$TMP/err" || return 1
@@ -241,6 +250,7 @@ stand_in() {
   else
     printf '%s\n' "${STAND[$2]}" > "$s/commondir"
   fi
+  if [[ -e "$1/config.worktree" ]]; then settings "$s/config.worktree" "$1/config.worktree" || return 1; fi
   for f in "$1"/{refs,logs,info,reftable}; do [[ ! -e "$f" ]] || links+=("$f"); done
   if (( ${#links[@]} > 0 )); then ln -s "${links[@]}" "$s/" 2>"$TMP/err" || return 1; fi
   STAND[$1]="$s"
@@ -311,14 +321,15 @@ operation() {
 # log gives no reason for (git symbolic-ref) or says nothing about (git switch
 # --orphan). CUT is set where the beginning of
 # a log is gone (git gc drops lines after 90 days), so that a commit it does not
-# name may have been made here all the same.
+# name may have been made here all the same. Returns 1 where the log cannot be read.
 declare -A MADE=() LEFT=() LAST=()
 CUT=""
 NOT_MADE='^(checkout: |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
 read_log() {
-  local line was old="" new what
+  local line was old="" new what rc=""
   local -A left=()
   while IFS= read -r line; do
+    if [[ "$line" == 'status '* ]]; then rc="${line#status }"; continue; fi
     what=""; [[ "$line" == *$'\t'* ]] && what="${line#*$'\t'}"
     line="${line%%$'\t'*}"; new="${line%% *}" was="${line#* }"
     [[ "$new" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
@@ -330,16 +341,19 @@ read_log() {
     fi
     [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1
     old="$new"
-  done < <(log_lines "$1")
+  done < <(log_lines "$1"; printf 'status %s\n' "$?")
   LAST[$1]="$old" LEFT[$1]="${!left[*]}"
+  [[ "$rc" == 0 ]]
 }
 # log_lines <git directory>: "<commit> <the one before> TAB <reason>", the oldest
-# first; with - for the one before in the reftable format, where git does not say.
+# first; with - for the one before in the reftable format, where git does not say,
+# and gives no log at all for a branch without a commit.
 log_lines() {
   if [[ -d "$1/reftable" ]]; then
-    g "$1" log -g --format='%H -%x09%gs' HEAD -- 2>/dev/null | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
+    (( ${#TIP[@]} > 0 )) || return 0                       # nothing was committed
+    g "$1" log -g --format='%H -%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
   elif [[ -f "$1/logs/HEAD" ]]; then
-    awk '{ i = index($0, "\t"); print $2, $1 (i ? substr($0, i) : "") }' "$1/logs/HEAD"
+    awk '{ i = index($0, "\t"); print $2, $1 (i ? substr($0, i) : "") }' "$1/logs/HEAD" 2>"$TMP/err"
   fi
 }
 
@@ -470,15 +484,31 @@ head_of() {
   operation "$1" "$2"
 }
 
+# files_elsewhere <git directory> <where> [<checkout>], after stand_in: whether its
+# core.worktree leads anywhere but to the checkout. Work with this repository then
+# changes other files than those looked at here. Without a checkout an empty folder
+# is what a submodule leaves that is no longer checked out.
+files_elsewhere() {
+  local dir="" content=()
+  [[ -n "$FILES_IN" ]] || return 0
+  [[ "$FILES_IN" == /* ]] || FILES_IN="$1/$FILES_IN"
+  if physical "$FILES_IN" dir; then
+    [[ "$dir" != "${3:-}" ]] || return 0
+    content=("$dir"/*)
+  fi
+  [[ -z "${3:-}" && "${#content[@]}" == 0 ]] || unread "$2" "core.worktree says that its files are in ${dir:-$FILES_IN}"
+}
+
 # judge_repository <git directory> <where> [<checkout>]: with the linked worktrees
 # it has on record, each where it is recorded. The cheapest questions first.
 declare -A JUDGED=()               # git directories that were asked
 judge_repository() {
   local c="$1" gd path named w b n default="" folder
   local -a gds=() wheres=() branches=()
-  CHECKED_OUT=() FAR=() MADE=() TIP=() SHALLOW=() CUT="" FILES_IN=""
+  CHECKED_OUT=() FAR=() MADE=() TIP=() SHALLOW=() CUT=""
   JUDGED[$c]=1
   stand_in "$c" "$c" || { unread "$2" "$(reason)"; return; }
+  files_elsewhere "$c" "$2" "${3:-}"
   ON_REMOTE=(--glob='refs/ai-containers/known/*' --glob='refs/remotes/origin/*')
   for n in "${!FAR[@]}"; do
     # A folder in a container is gone with it: what was pushed there does not count.
@@ -500,6 +530,7 @@ judge_repository() {
       if [[ -f "$path/.git" ]] && git_dir_of "$path" named && [[ "$named" == "$gd" ]]; then folder="$path"
       elif [[ -e "$path" ]]; then unread "$w" "its .git does not name the linked worktree it is recorded as"; fi
     fi
+    [[ -z "$folder" ]] || files_elsewhere "$gd" "$w" "$folder"
     head_of "$gd" "$w" "$folder" || continue
     gds+=("$gd") wheres+=("$w") branches+=("$HEAD_BRANCH")
   done
@@ -521,7 +552,9 @@ judge_repository() {
   # its commits count.
   [[ -n "$default" || ( "$2" != . && -z "$TRACKED" ) ]] || unread "$2" "origin/HEAD is not set"
 
-  for gd in "${gds[@]}"; do read_log "$gd"; done
+  for n in "${!gds[@]}"; do
+    read_log "${gds[n]}" || unread "${wheres[n]}" "the log of its HEAD: $(reason)"
+  done
   for n in "${!gds[@]}"; do
     [[ -n "${branches[n]}" ]] || detached "${gds[n]}" "${wheres[n]}"
   done
@@ -556,10 +589,14 @@ survey() {
     if [[ "$p" == 'status '* ]]; then rc="${p#status }"
     elif [[ ! -L "$p" && ( -p "$p" || -b "$p" || -c "$p" ) ]]; then
       unread . "${p#"$ROOT/"} is a pipe or a device, which git could wait for without end"; return 1
-    elif [[ "$p" == */.git ]]; then [[ "$p" == "$ROOT/.git" ]] || FOUND+=("${p%/.git}")
-    elif [[ "$p" == */HEAD && -d "${p%/HEAD}/objects" && -d "${p%/HEAD}/refs" ]]; then GIT_DIRS+=("${p%/HEAD}")
+    elif [[ "${p##*/}" == .[gG][iI][tT] ]]; then
+      # In other letters it is git's where the file system does not tell them apart.
+      [[ "${p%/*}" == "$ROOT" ]] || [[ "$p" != */.git && ! "$p" -ef "${p%/*}/.git" ]] || FOUND+=("${p%/*}")
+    elif [[ "$p" == */HEAD && -d "${p%/HEAD}/objects" && -d "${p%/HEAD}/refs" ]]; then
+      p="${p%/HEAD}"; [[ ! "$p" -ef "${p%/*}/.git" ]] || p="${p%/*}/.git"
+      GIT_DIRS+=("$p")
     fi
-  done < <(find "$ROOT" \( -type p -o -type b -o -type c -o -name .git -o -name HEAD \) -print0 2>"$TMP/err"
+  done < <(find "$ROOT" \( -type p -o -type b -o -type c -o -iname .git -o -name HEAD \) -print0 2>"$TMP/err"
            printf 'status %s\0' "$?")
   [[ "$rc" == 0 ]] || { unread . "not all of it could be searched: $(reason)"; return 1; }
 }
@@ -567,7 +604,7 @@ survey() {
 # judge_found: asks each repository the survey found what ROOT's own was asked.
 judge_found() {
   local i dir gd common w
-  local -a dirs=() gits=() dirs_in
+  local -a dirs=() gits=()
   for dir in "${FOUND[@]}"; do
     where_of "$dir" w
     if ! git_dir_of "$dir" gd || ! common_dir_of "$gd" common; then
@@ -581,12 +618,6 @@ judge_found() {
     [[ -z "${JUDGED[$gd]:-}" ]] || continue
     where_of "$gd" w
     judge_repository "$gd" "$w"
-    # No .git leads here, but its files may be somewhere all the same. A submodule
-    # that is no longer checked out names an empty folder.
-    [[ "$FILES_IN" == /* ]] || FILES_IN="$gd/$FILES_IN"
-    [[ "$FILES_IN" != "$gd/" ]] && physical "$FILES_IN" dir || continue
-    dirs_in=("$dir"/*)
-    (( ${#dirs_in[@]} == 0 )) || unread "$w" "its files are in $dir, where no .git says so"
   done
   # What is left are linked worktrees: at the place on record, and known by now,
   # or moved, or a second checkout with the same git directory.
@@ -607,20 +638,47 @@ judge_found() {
 # Sets HOLLOW to the submodules that are not checked out but whose folder holds
 # something, which git status does not look into, and makes a second index
 # without them, for which that is as any other file.
+#
+# An entry with a repository in its place, a submodule as a rule, is marked
+# skip-worktree instead, so that git status leaves that repository alone. Whether
+# it stands at the commit on record is asked of its stand-in; MOVED gets a key,
+# "/<path>", for each that does not, or whose entry is no submodule at all or in
+# conflict. git cannot mark one in conflict, so all entries of its path make way
+# for an ordinary one.
 HOLLOW=()
+declare -A MOVED=()
 take_index() {
-  local entry path s="${STAND[$2]}"
-  local -a assumed=() skipped=() index=("$2"/index "$2"/sharedindex.*) content
-  HOLLOW=()
+  local entry path oid gd head s="${STAND[$2]}"
+  local -a assumed=() skipped=() taken=() merged=() index=("$2"/index "$2"/sharedindex.*) content
+  local -A inner=() conflict=()
+  HOLLOW=() MOVED=()
   [[ -e "${index[0]}" ]] || return 0
+  for path in "${FOUND[@]}"; do
+    [[ "$path" != "$1"/* ]] || { path="${path#"$1"}"; inner["${path,,}"]=1; }
+  done
   cp -p "${index[@]}" "$s/" 2>"$TMP/err" || return 1
   entry="$(gw "$2" "$1" ls-files -s -v -z 2>"$TMP/err" | tr '\n\000' '?\n' | awk '!/^H 1[02]/ { n++ } END { print n + 0 }')" || return 1
-  (( entry > 0 )) || return 0
+  (( entry + ${#inner[@]} > 0 )) || return 0
   while IFS= read -r -d '' entry; do
-    [[ "$entry" == 'H 1'[02]* ]] && continue
     path="${entry#*$'\t'}"
+    # The file system says whether they are one name: it may not mind the letters.
+    if [[ ( "${entry:2:6}" == 160000 || -n "${inner["/${path,,}"]:-}" ) && ( -e "$1/$path/.git" || -L "$1/$path/.git" ) ]]; then
+      entry="${entry%%$'\t'*}" oid="${entry:9}"; oid="${oid%% *}"
+      if [[ "$entry" != *' 0' ]]; then
+        [[ -n "${conflict["/$path"]:-}" ]] || { merged+=("0 ${oid//?/0}"$'\t'"$path" "160000 $oid 0"$'\t'"$path"); taken+=("$path"); }
+        conflict["/$path"]=1 MOVED["/$path"]=1
+        continue
+      fi
+      taken+=("$path")
+      if [[ "${entry:2:6}" != 160000 ]]; then MOVED["/$path"]=1
+      elif git_dir_of "$1/$path" gd && [[ -n "${STAND[$gd]:-}" ]] && head="$(g "$gd" rev-parse -q --verify HEAD 2>/dev/null)"; then
+        [[ "$head" == "$oid" ]] || MOVED["/$path"]=1
+      fi
+      continue
+    fi
+    [[ "$entry" == 'H 1'[02]* ]] && continue
     if [[ "${entry:2:6}" == 160000 ]]; then
-      if [[ -d "$1/$path" && ! -L "$1/$path" && ! -e "$1/$path/.git" && ! -L "$1/$path/.git" ]]; then
+      if [[ -d "$1/$path" && ! -L "$1/$path" ]]; then
         content=("$1/$path"/*); (( ${#content[@]} == 0 )) || HOLLOW+=("$path")
       fi
     fi
@@ -629,8 +687,12 @@ take_index() {
     skipped+=("$path")
     [[ "$entry" == s* ]] && assumed+=("$path")
   done < <(gw "$2" "$1" ls-files -s -v -z 2>/dev/null)
+  if (( ${#merged[@]} > 0 )); then
+    printf '%s\0' "${merged[@]}" | GIT_INDEX_FILE="$s/index" gw "$2" "$1" update-index -z --index-info >/dev/null 2>"$TMP/err" || return 1
+  fi
   update_index "$1" "$2" index --no-assume-unchanged "${assumed[@]}" \
-    && update_index "$1" "$2" index --no-skip-worktree "${skipped[@]}" || return 1
+    && update_index "$1" "$2" index --no-skip-worktree "${skipped[@]}" \
+    && update_index "$1" "$2" index --skip-worktree "${taken[@]}" || return 1
   (( ${#HOLLOW[@]} == 0 )) || { cp -p "$s/index" "$s/index.hollow" && update_index "$1" "$2" index.hollow --force-remove "${HOLLOW[@]}"; }
 }
 update_index() {  # <checkout> <git directory> <index> <option> [<path>…]
@@ -659,9 +721,7 @@ unknown() {
 }
 
 # files <checkout> <git directory> <where>: what git status sees, every option of
-# it named. Of a submodule only its commit is compared: it is a checkout of its
-# own here, and git would otherwise run a git status in it, with that
-# repository's configuration.
+# it named, and what take_index found moved, each path once.
 files() {
   local entry rc="" change=0 untracked=0
   take_index "$1" "$2" || { unread "$3" "the index: $(reason)"; return; }
@@ -669,13 +729,14 @@ files() {
     case "$entry" in
       'status '*) rc="${entry#status }" ;;
       '?? '*) untracked=$(( untracked + 1 )) ;;
-      *) change=$(( change + 1 )) ;;
+      *) change=$(( change + 1 )); [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
     esac
   done < <(gw "$2" "$1" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=dirty --no-renames 2>"$TMP/err"
            printf 'status %s\0' "$?")
   [[ "$rc" == 0 ]] || unread "$3" "git status: $(reason)"
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
   untracked=$(( untracked + ${#LIST[@]} ))
+  for entry in "${MOVED[@]}"; do [[ -z "$entry" ]] || change=$(( change + 1 )); done
   (( change == 0 )) || work "$3" change "$change"
   (( untracked == 0 )) || work "$3" untracked "$untracked"
 }

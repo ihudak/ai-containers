@@ -339,7 +339,10 @@ world config_hides; printf 'x\n' > "$W/new.txt"
 printf 'new.txt\n' > "$TMP/repo.ignore"; g "$W" config core.excludesFile "$TMP/repo.ignore"
 g "$W" config status.showUntrackedFiles no; g "$W" config core.worktree "$TMP/clean"; g "$W" config core.bare true
 judge "$W"
-expect "config_hides: the repository's own settings do not hide a file" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
+expect "config_hides: the repository's own settings do not hide a file" 'HEAD|.|main' 'WORK|.|untracked|1' 'WORK|.|unread|core.worktree *'
+g "$W" config --unset core.worktree
+judge "$W"
+expect "config_hides: the same without core.worktree" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
 
 world lock; : > "$W/.git/index.lock"; : > "$W/.git/HEAD.lock"
 judge "$W"
@@ -463,6 +466,15 @@ if git init -q --ref-format=reftable "$TMP/reftable-probe" 2>/dev/null; then
   g "$W" cherry-pick --abort; g "$W" branch feat/y; commit_in "$W" b.txt
   judge "$W"
   expect "reftable: branches and commits there" 'HEAD|.|main' 'WORK|.|commits|main: 1' 'WORK|.|branch|feat/y' DONE
+  world reftable_inside; git init -q --ref-format=reftable "$W/vendor/y"
+  judge "$W"
+  expect "reftable: a repository nothing was put into" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+  W="$TMP/reftable"; g "$W" checkout -q --detach origin/main; commit_in "$W" c.txt; g "$W" checkout -q main
+  judge "$W"
+  expect "reftable: a commit left behind there" 'HEAD|.|main' 'WORK|.|commits|main: 1' 'WORK|.|branch|feat/y' 'WORK|.|commits|(left behind): 1' DONE
+  g "$W" switch -q --orphan bare
+  judge "$W"
+  expect "reftable: a log that git does not give there" 'HEAD|.|bare' 'WORK|.|commits|main: 1' 'WORK|.|branch|feat/y' 'WORK|.|unread|the log of its HEAD: *'
 else pass "reftable: this git does not know the format"; fi
 
 # ── More linked worktrees ────────────────────────────────────────────────────
@@ -537,6 +549,12 @@ world nested_empty; git init -q "$W/vendor/y"
 judge "$W"
 expect "nested_empty: a repository nothing was put into" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
 
+# .GIT is .git to git where the file system does not tell letters apart.
+world nested_letters; git init -q "$W/vendor/y"; commit_in "$W/vendor/y" b.txt; mv "$W/vendor/y/.git" "$W/vendor/y/x"; mv "$W/vendor/y/x" "$W/vendor/y/.GIT"
+judge "$W"
+if [[ -e "$W/vendor/y/.git" ]]; then where=vendor/y; set -- 'HEAD|vendor/y|main'; else where=vendor/y/.GIT; set --; fi
+expect "nested_letters: a repository whose .git is written .GIT" 'HEAD|.|main' "$@" "WORK|$where|commits|main: 1" DONE
+
 world nested_broken; git init -q "$W/vendor/y"; printf 'garbage\n' > "$W/vendor/y/.git/HEAD"
 judge "$W"
 expect "nested_broken: git would go up and judge the folder around it" 'HEAD|.|main' 'WORK|vendor/y|unread|*'
@@ -555,10 +573,28 @@ expect "bare: a bare repository in an ignored folder, which is no remote" 'HEAD|
 world files_elsewhere; git clone -q "$TMP/files_elsewhere.git" "$W/vendor/y" 2>/dev/null; mv "$W/vendor/y/.git" "$W/vendor/gd"
 g "$W" --git-dir="$W/vendor/gd" config core.worktree ../y; printf 'x\n' >> "$W/vendor/y/a.txt"
 judge "$W"
-expect "files_elsewhere: a git directory whose files no .git ties to it" 'HEAD|.|main' 'WORK|vendor/gd|unread|its files are in *'
+expect "files_elsewhere: a git directory whose files no .git ties to it" 'HEAD|.|main' 'WORK|vendor/gd|unread|core.worktree *'
 rm -f "${W:?}/vendor/y/a.txt" "${W:?}/vendor/y/.gitignore"
 judge "$W"
 expect "files_elsewhere: the same with none there, as a removed submodule leaves it" 'HEAD|.|main' DONE
+
+world files_other; git clone -q "$TMP/files_other.git" "$W/vendor/y"; mkdir "$W/vendor/real"; cp -p "$W/vendor/y/a.txt" "$W/vendor/y/.gitignore" "$W/vendor/real/"
+g "$W/vendor/y" config core.worktree "$W/vendor/real"; printf 'x\n' >> "$W/vendor/real/a.txt"
+judge "$W"
+expect "files_other: a clone whose edits go to another folder" 'HEAD|.|main' 'HEAD|vendor/y|main' 'WORK|vendor/y|unread|core.worktree *'
+g "$W/vendor/y" config --unset core.worktree; g "$W/vendor/y" config extensions.worktreeConfig true; g "$W/vendor/y" config --worktree core.worktree "$W/vendor/real"
+judge "$W"
+expect "files_other: the same in config.worktree" 'HEAD|.|main' 'HEAD|vendor/y|main' 'WORK|vendor/y|unread|core.worktree *'
+g "$W/vendor/y" config --worktree core.worktree "../../y"
+judge "$W"
+expect "files_other: core.worktree that leads to the checkout itself" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+
+world files_other_wt; g "$W" config extensions.worktreeConfig true; mkdir -p "$W/ignored"
+g "$W" worktree add -q --detach .claude/worktrees/a; g "$W" worktree add -q --detach .claude/worktrees/b
+g "$W/.claude/worktrees/a" config --worktree core.worktree "$W/ignored"
+judge "$W"
+expect "files_other: one linked worktree of two whose edits go elsewhere" 'HEAD|.|main' 'HEAD|.claude/worktrees/a|-' 'HEAD|.claude/worktrees/b|-' \
+  'WORK|.claude/worktrees/a|unread|core.worktree *'
 
 world git_file; git init -q "$TMP/elsewhere"; mkdir -p "$W/vendor/z"; printf 'gitdir: %s\n' "$TMP/elsewhere/.git" > "$W/vendor/z/.git"
 judge "$W"
@@ -585,6 +621,25 @@ expect "submodule: a commit in it, and the repository told to say nothing" 'HEAD
 g "$W" submodule deinit -f lib
 judge "$W"
 expect "submodule: the same when it is no longer checked out" 'HEAD|.|main' 'WORK|.git/modules/lib|commits|main: 1' DONE
+
+# A submodule that moved is compared with the commit on record, however it was put
+# there, and counts once.
+world gitlink; git clone -q "$TMP/world.git" "$W/inner"; git -C "$W" -c advice.addEmbeddedRepo=false add inner; g "$W" commit -qm inner; g "$W" push -q origin main
+judge "$W"
+expect "gitlink: a clone that was added, with no .gitmodules, untouched" 'HEAD|.|main' 'HEAD|inner|main' DONE
+git clone -q "$TMP/world.git" "$TMP/inner2"; commit_in "$TMP/inner2" b.txt; g "$TMP/inner2" push -q origin main:refs/heads/more
+g "$W/inner" fetch -q origin; g "$W/inner" checkout -q --detach origin/more
+judge "$W"
+expect "gitlink: one that moved" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|inner|-' DONE
+g "$W" update-index --assume-unchanged inner
+judge "$W"
+expect "gitlink: one that moved and is marked assume-unchanged" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|inner|-' DONE
+g "$W" update-index --no-assume-unchanged inner; g "$W" add inner
+judge "$W"
+expect "gitlink: one that moved and was staged" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|inner|-' DONE
+g "$W/inner" checkout -q --detach main; printf 'x\n' >> "$W/a.txt"
+judge "$W"
+expect "gitlink: one staged and moved again counts once" 'HEAD|.|main' 'WORK|.|change|2' 'HEAD|inner|-' DONE
 
 # ── Submodules that are not checked out ──────────────────────────────────────
 
@@ -768,6 +823,35 @@ world waits_attributes; plant core.attributesFile /dev/zero
 judge_soon "attributes from a device" 'HEAD|.|main' DONE
 world waits_nested; git init -q "$W/vendor/y"; printf '[include]\n\tpath = /dev/ptmx\n' >> "$W/vendor/y/.git/config"
 judge_soon "an include in a repository inside" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+# git status compares the commit of a repository that lies where the index has an
+# entry, and to find it opens that repository's own configuration.
+world lib2; world waits_module; g "$W" submodule add -q "$TMP/lib2.git" lib; g "$W" commit -qm lib; g "$W" push -q origin main
+git -C / config --file "$W/.git/modules/lib/config" include.path /dev/ptmx
+judge_soon "an include in a submodule" 'HEAD|.|main' 'HEAD|lib|main' DONE
+world waits_gitlink; git clone -q "$TMP/world.git" "$W/inner"; h="$(git -C "$W" rev-parse HEAD)"
+g "$W" update-index --add --cacheinfo "160000,$h,inner"; g "$W" commit -qm inner; g "$W" push -q origin main
+git -C / config --file "$W/inner/.git/config" include.path /dev/ptmx
+judge_soon "one in a clone that was added without .gitmodules" 'HEAD|.|main' 'HEAD|inner|main' DONE
+if [[ -e "$W/A.TXT" ]]; then       # a file system that does not mind the letters
+  mv "$W/inner" "$W/x"; mv "$W/x" "$W/INNER"
+  judge_soon "the same, its folder written in other letters" 'HEAD|.|main' 'HEAD|INNER|main' DONE
+  mv "$W/INNER" "$W/x"; mv "$W/x" "$W/inner"
+fi
+# In conflict: three entries, none of which git can mark.
+conflict() {  # <line to begin with>
+  printf '%s160000 %s 1\tinner\n160000 %s 2\tinner\n160000 %s 3\tinner\n' "$1" "$h" "${h//[a-f]/0}" "${h//[a-f]/1}" \
+    | git -C "$W" update-index --index-info || { printf 'SCAFFOLD-FAILED: a submodule in conflict\n'; exit 1; }
+}
+g "$W" update-index --cacheinfo "160000,${h//[a-f]/2},inner"; conflict ""
+judge_soon "one in a submodule in conflict, the old entry still there" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|inner|main' DONE
+conflict "0 ${h//?/0}"$'\tinner\n'
+[[ "$(git -C "$W" ls-files -s inner | grep -c .)" == 3 ]] || fail "waits: the premise, three entries for inner"
+judge_soon "one in a submodule in conflict" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|inner|main' DONE
+world waits_file; mv "$W/a.txt" "$TMP/a.was2"; git clone -q "$TMP/world.git" "$W/a.txt"
+git -C / config --file "$W/a.txt/.git/config" include.path /dev/ptmx
+judge_soon "one in a repository in the place of a file" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|a.txt|main' DONE
+world waits_folder; git clone -q "$TMP/world.git" "$W/new"; git -C / config --file "$W/new/.git/config" include.path /dev/ptmx
+judge_soon "one in a repository in a new folder" 'HEAD|.|main' 'WORK|.|untracked|1' 'HEAD|new|main' DONE
 world waits_link; git init -q --bare "$W/vendor/b"; mv "$W/vendor/b/config" "$TMP/config.was"; ln -s /dev/ptmx "$W/vendor/b/config"
 judge_soon "a configuration that is a link to a device" 'HEAD|.|main' 'WORK|vendor/b|unread|*'
 world waits_untracked; git init -q "$W/inner"; mv "$W/inner/.git/config" "$TMP/config.was2"; ln -s /dev/ptmx "$W/inner/.git/config"
@@ -867,6 +951,9 @@ else fail "untouched: judging changed the repository: $(diff "$TMP/before" "$TMP
 # ── The folder, the arguments, the surroundings ──────────────────────────────
 
 if [[ "$(id -u)" != 0 ]]; then
+  world unreadable_log; lone_commit; chmod 000 "$W/.git/logs/HEAD"
+  judge "$W"; chmod 644 "$W/.git/logs/HEAD"
+  expect "unreadable: a log of HEAD nobody may read" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *'
   world unreadable; mkdir -p "$W/ignored/shut"; chmod 000 "$W/ignored/shut"
   judge "$W"; chmod 755 "$W/ignored/shut"
   expect "unreadable: a folder nobody may look into" 'HEAD|.|main' 'WORK|.|unread|*'
