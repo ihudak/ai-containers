@@ -168,6 +168,18 @@ fetch is capped at 30 seconds; the move is not, since a move that is killed
 leaves a lock and half its files behind. Where the fetch fails, one line says so,
 with the date of the last commit there is.
 
+**A copy shows a container nothing that the original does not show it today**
+(amended after the review of 2026-12-26). Most of a `.git` is writable for an
+agent, and a link it leaves there names a place on the host which its container
+cannot see, but the host's copy could read. So what a link or a pointer inside
+the repository names counts only where it lies in the original or in its own git
+directory (for a linked worktree also the main repository's). Anything else is
+left out, with a `WARNING:` that names it. `core.excludesFile` counts only where
+it stands in the original's own `.git/config`. Objects borrowed from another
+repository (`objects/info/alternates`) are the one exception: git hands over
+those that the copied branches and tags name and no others, and a `NOTE:` names
+that repository.
+
 **What is not copied, and stays shared with one line that says so:** a folder
 that is no git repository, or lies inside one without being its top, and a
 repository with no remote. Nothing would bring the work back. An original that is
