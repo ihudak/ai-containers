@@ -1,0 +1,346 @@
+# Container copies — each container works in a copy of its own
+
+**Status:** APPROVED by the user, 2026-12-26; nothing is built yet. Checked before
+that by a reader who was to plan from it; what that found is worked in.
+
+Date: 2026-12-26.
+
+## Why
+
+Many containers run at once, and every one of them works in the same specs
+repository; several work in the same code repository. They share one checkout,
+so a branch one agent switches to changes the files under all the others, and
+two of them writing at once can stop each other at a git lock. The user's way
+round it today is to make N copies of the specs and of the code repositories by
+hand, and to keep them apart, up to date and tidy by hand too: "a real pain".
+
+`:rwcopy` does half of this for a repository in a Docker volume. Its copy is
+named after the launch directory alone, so two containers of one project still
+share it, and a host folder cannot have one.
+
+## What the user decided (2026-12-26)
+
+- The copies of host folders are **ordinary folders on the host**, which an
+  editor or Obsidian can open, not Docker volumes.
+- They are **optional**: a huge repository can stay shared.
+- Copied are **the specs repository and the working directory**. Other
+  `EXTRA_MOUNTS`, docs and vault stay shared, unless one of them is the working
+  directory.
+- A single `EXTRA_MOUNTS` entry can be **marked** to be copied too.
+- A repository in a Docker volume is copied **to another volume**, never to a
+  plain folder.
+- The working directory carries its set's number in its path in the container.
+
+## Goals, and what this is not
+
+- A second container of a project starts with one command and no preparation.
+- Work in a copy is never lost without a question, and never taken over by
+  another container.
+- With the setting off, a launch composes the `docker run` it composes today.
+- Not a sync tool: work gets from one copy to another, and to the user's own
+  folder, by commit, push and pull.
+
+## Terms
+
+- The **original** is the folder the user names today (`SANDBOX_WORKDIR`,
+  `SPECS_PATH`, a marked `EXTRA_MOUNTS` entry). Nothing here writes to it.
+- A **set** holds one copy of each original that its launches asked to copy. Sets
+  belong to a project and are numbered from 1. One running container has one set.
+
+## What the user sees
+
+### Switching it on
+
+| `SANDBOX_COPIES` | Copied |
+|---|---|
+| unset or `off` | nothing: as today |
+| `specs` | the specs repository |
+| `on` | the specs repository and the working directory |
+
+It can stand in `sandbox.env`, `sandbox.local.env` or inline.
+`EXTRA_MOUNTS="~/dev/ui:copy ~/dev/lib:ro"` marks one entry; the mark works with
+`specs` and with `on`. With copies off the entry is mounted read-write, and the
+launch says that the mark had no effect.
+
+### Launching
+
+    $ ./runme.sh
+    COPIES: set 1 is in use by bookstore-1-48211
+    COPIES: set 2, new: specs, bookstore (6 s)
+
+    $ ./runme.sh
+    COPIES: set 3 holds unfinished work (bookstore: feat/PRD-12-3, 2 commits not
+            pushed) and is left alone. To go on there: ./runme.sh --copy 3
+    COPIES: set 1: specs, bookstore
+
+- `./runme.sh` takes the lowest set that is **free**, or makes a new one.
+- `./runme.sh --copy 3` takes set 3 as it stands, unfinished work and all, also
+  where copies are off for the project. It is refused while a launch has it.
+- `./runme.sh --copy new` always makes one.
+- `./runme.sh --no-copies` shares the originals for this launch.
+- The container's name holds its set, `bookstore-3-<pid>`; the prompt and the
+  status line show `bookstore-3`.
+- There is no limit on sets. From the fourth on, a launch that makes one says how
+  many there are and what they take.
+
+### When a set is free
+
+No launch has it, and **every repository in it**, whether this launch asks for it
+or not, has nothing unfinished. Unfinished is:
+
+- a change that is not committed, a file git does not know, a stash, or an
+  operation half done (a merge, a rebase);
+- a commit that is on no remote;
+- any local branch besides the default one, pushed or not. Nothing would be lost
+  there, but the user will come back to it: its pull request may still be open.
+  `/workflows-core:after-merge` deletes a merged one, and so frees the set;
+- any of these in a **linked worktree** or a **repository inside** the copy, in
+  ignored folders too: agents put worktrees under `.claude/worktrees/`, where the
+  main checkout's `git status` says nothing of them;
+- anything that could not be checked.
+
+Other files that git ignores (`.env`, a local database, notes) do not hold a set
+back: they stay in it when it is taken again. They go only when the set is
+removed, and then those that are new or changed since the set was made are
+listed first.
+
+### Looking and tidying: `./copies.sh`
+
+    $ ./copies.sh list
+    SET  CONTAINER          REPOSITORY  BRANCH         STATE
+    1    bookstore-1-48211  specs       main           in use
+                            bookstore   feat/PRD-12-4  in use
+    2    -                  specs       main           free
+                            bookstore   main           free
+    3    -                  specs       main           free
+                            bookstore   feat/PRD-12-3  2 commits not pushed
+
+- `./copies.sh list [--sizes]`: the table, with the folder of each set.
+- `./copies.sh rm <n>…`: removes sets. It prints first what each would lose, and
+  asks; a set that a launch has is refused.
+- `./copies.sh gc`: offers every free set, and never one with unfinished work.
+
+### Where the copies are
+
+`~/ai-containers-copies/<project>/<n>/<repository>`, for example
+`~/ai-containers-copies/bookstore/3/specs`. In plain sight, since the user opens
+them; under `$HOME`, since Colima mounts nothing else by default.
+`SANDBOX_COPIES_DIR` names another place; it is a path of this machine, so it
+stands in `sandbox.local.env` or inline and never in `sandbox.env`.
+
+A project's folder there belongs to one launcher directory, which a file in it
+names; a second project of the same name gets the suffix that a working copy's
+volume has today (`workcopy_tag()`). Each set keeps, outside the folders a
+container sees, which original each copy was made from. A copy is never used for
+another original of the same name.
+
+## What a copy is
+
+A repository of its own, made from the original without the network:
+
+- **History:** all of it, sharing nothing with the original: no hard links, no
+  alternates, no linked worktree. A container can write to every object file it
+  owns, and a shared one would let it damage the original. Where the disk can
+  copy without writing (APFS, btrfs, XFS), it does; elsewhere the first copy is
+  a full one.
+- **Branches:** the remote's, and the default branch at the remote's tip, set up
+  to pull from and push to it. The agent could not set that up itself: `.git/config`
+  is read-only in the container. The original's own branches, stashes and
+  uncommitted changes stay in the original, which is the user's.
+- **`origin`** is the original's own remote, never the original's folder.
+- **Settings:** the original's `.git/config` without its other `branch.*`
+  sections, `.git/hooks`, and `.git/info`, without whose `exclude` files the
+  original ignores would make every new set look unfinished.
+- **Files git ignores** (`.env`, `node_modules`, `.venv`) come along, so that the
+  project runs at once. Left out is every ignored folder that holds a repository
+  or a linked worktree. `SANDBOX_COPIES_IGNORED=off` leaves out all of them.
+- **`.ai-containers`** is there, empty and mounted read-only, unless the project
+  has it in git. Without it an agent could put a `runme.sh` there, unseen by
+  `git status`, in a folder the user opens on the host.
+- **LFS objects and submodules** come along where the original has them.
+
+**Bringing it up to date.** Every set, new or taken again, is brought up to date
+when its container starts: each repository on its default branch is fetched and
+moved forward, and nothing else. A new one needs it as much, since no container
+fetches in the original any more. It runs in the container, before the prompt, as
+the agent, with the group's own login and within the network mode's rules. The
+fetch is capped at 30 seconds; the move is not, since a move that is killed
+leaves a lock and half its files behind. Where the fetch fails, one line says so,
+with the date of the last commit there is.
+
+**What is not copied, and stays shared with one line that says so:** a folder
+that is no git repository, or lies inside one without being its top, and a
+repository with no remote. Nothing would bring the work back. An original that is
+itself a linked worktree becomes a whole repository.
+
+## The working directory's name in the container
+
+Set 3 sees the project as `/workspace/bookstore-3`, not as `/workspace/bookstore`.
+Claude Code and the other agents keep their conversations by that path, in the
+group's shared home: with one path for every set, `claude --continue` in one
+container could go on with the conversation of another. The price is the other
+side of the same coin: each set has its own conversations and its own project
+memory, and Claude Code asks once per set whether to trust the folder. A Python
+`.venv` that was made under the old path has to be made again. Copies made by
+hand under different names behave so today. `/workspace/specs` keeps its name in
+every set, since `SPECS_PATH` names it and no agent is started there. A launch
+with no working directory starts in `/workspace`, as today.
+
+## Approaches considered
+
+| | What it trades off |
+|---|---|
+| **Folders on the host, made by the launcher** (chosen) | Visible in an editor, no registration, today's speed on a Mac |
+| Docker volumes for everything | Fast on a Mac; invisible on the host, every repository has to be registered first, and Docker's disk has a fixed size |
+| Linked git worktrees | Little disk; every container would need the original's `.git` writable, only one could have the default branch, and git 2.43 in the image refuses relative worktree paths |
+
+## How it fits in
+
+**One launch, one set.**
+
+- Taking a set is recorded before anything is made, so that two launches at one
+  moment get two sets. The record is this home's, not a docker daemon's: the
+  copies are folders, and a launch through another docker context sees neither
+  the container nor its label. It holds until `sandbox.sh` ends, which still
+  works on the repositories after the container is gone (`_ro_files_restore`,
+  `_git_after_session`). A record whose launcher is gone counts for nothing,
+  unless a container that carries the set's label still runs.
+- "Being made" is recorded for each copy, outside the folders a container sees.
+  A launch that finds such a record of one that was stopped removes that copy,
+  and nothing else in the set.
+- A launch that asks for more than a set holds adds what is missing.
+
+**Mounts.**
+
+- Each original's way is judged first, as today's mounts are (`_host_way_add()`):
+  an agent that turned a link on the way in an earlier session could otherwise
+  have the launch copy any repository it names, its `.env` included. Only then is
+  the copy made and put in the original's place.
+- One original has one copy in a set, whichever setting names it. Where the specs
+  repository is also the working directory, or `DOCS_PATH` names the working
+  directory, both point at the same copy, as they point at the same mount today.
+  A pointer to a copy is never pointed at a repo volume of the same remote.
+- An original that `REPOS` attaches as well stays shared, with a line that says
+  so: it was attached on purpose.
+- An original that is still visible through another writable mount, a parent
+  folder in `EXTRA_MOUNTS` or the vault, is named in a `WARNING:`.
+- A writable mount of any kind that shows the copies' folder would give a
+  container every other set. With copies on, the launch is refused; with copies
+  off, it says so in a `WARNING:` and goes on.
+- On a copy itself, the protections of a host bind apply as they are: launcher
+  folders and git internals read-only (`launcher_ro_overlay()`) and the mount
+  verification.
+
+**Judging a set** reads repositories an agent has written, so the host's git
+never does it, for the reasons in `repo-git-reset.sh`'s header. It runs in a
+short-lived container of the seed helper image, which exists without a project's:
+the copies mounted read-only at the paths they have in the set's own container
+(a linked worktree names its place by an absolute path), with the user's global
+ignore file, no network, as the user, with a time limit, and a FIFO or a device
+refused first. That is new code: `repo-git-reset.sh inspect` compares with a
+fresh clone from the network and never opens the `.git` at hand. What was judged
+is not remembered from one launch to the next.
+
+**Making a copy** runs the host's git in the original alone, where the user runs
+it as well, with its hooks and `core.fsmonitor` off and `GIT_OPTIONAL_LOCKS=0`,
+without which even `git status` rewrites the original's index.
+
+**Volumes, as a second step.** `@name` with a bind backend is a host folder and
+copied as one. A repo volume gets a volume for each set, named and labelled with
+the set. Its seeding copies the base as it stands, other branches and uncommitted
+edits included, so the copy is then brought to what *What a copy is* describes.
+`repo.sh gc`, `reset` and `rm` remove working copies without looking into them:
+they have to leave a set's alone. `project.sh mv` names a moved copy without a
+set number and has to learn it. Until this step is in, `@name` with copies on
+stays shared, with a line that says so. An explicit `REPOS=name:rwcopy` keeps
+today's meaning and name throughout.
+
+**`project.sh`:** `rm` lists a project's sets with what each would lose, and
+removes them with the project; `mv` takes them along; `gc` offers those of
+projects that are gone. Before `rm` and `mv` act they look for running
+containers by the set's label too: `prj_running()` finds a container by its
+mounts under the project's `.ai-containers`, and one that works in a copy in
+`open` mode has none. `:copy` joins the mount options it knows.
+
+**New shared files:** `copies.sh`, its library, and the script that brings a set
+up to date in the container, all in `AI_CONTAINERS_SHARED_FILES`.
+
+**Arguments:** `--copy` and `--no-copies` are read by `sandbox.sh`, before or
+after the mode. `runme.sh` hands its arguments on since launcher template 2; for
+an older one the launch prints the `sandbox.sh` line to use.
+
+**The sibling repository** gets the same change, as the contribution rules ask.
+
+## What it means for Shipwright
+
+No code has to change there. `/workflows-core:after-merge` cleans up a set's own
+checkouts and so frees the set. One limit it documents already applies to the
+specs, which have one path in every set: records of pushed branches are shared
+through the group's home, and once a merge has reached every copy, the first run
+uses the record up. In the other set the command is then run from its own specs
+folder, where it finds the merged branches by itself. Shipwright's
+getting-started page describes this setup in place of copies made by hand, and
+says that; it is a change of its own, after this one.
+
+## Documentation
+
+The user asked for this by name: "make sure this is well documented". It ships
+with the feature, in the same pull request, and is written for somebody who runs
+several containers and has never read this design.
+
+- **A page of its own, `docs/container-copies.md`,** linked from the index, from
+  `README.md` and from every page below. In this order: what it solves, with a
+  drawing of today's shared folder and of three containers with a set each;
+  switching it on in three lines; a day with three containers, from the first
+  `./runme.sh` over a pull request to the set being free again, with the output a
+  user sees at each step; what counts as unfinished, as a table with what to do
+  about each; going back to a set; looking and tidying; what a copy holds and what
+  it does not; where the copies are and how to open them; speed and disk space,
+  with the measured numbers for a Mac and for Linux; **moving over from copies
+  made by hand**; questions and answers; limits.
+- **`docs/getting-started.md`:** a short section on running a second container.
+- **`docs/repos-and-mounts.md`:** which of the ways to attach a repository to
+  take, with this one beside a mount, `:rw` and `:rwcopy`; the `:copy` mark.
+- **`docs/multiple-projects.md`:** what `project.sh rm`, `mv` and `gc` do with sets.
+- **`docs/configuration.md`:** the three variables and the two arguments.
+- **`docs/security.md`:** what a container can and cannot reach of the original
+  and of other sets, and why judging runs without network and read-only.
+- **`docs/troubleshooting.md`:** a set that never becomes free, an update that
+  failed, a disk that fills up, a `.venv` that names the old path.
+- **`sandbox.sh --help`, `copies.sh --help`, `AGENTS.md`, `CHANGELOG.md`,** and the
+  commented lines `project-init.sh` writes into `sandbox.local.env`.
+
+A reader who knows nothing of the feature follows the page on a scratch project
+before it ships, and what they stumble over is mended.
+
+## Testing
+
+- **Hermetic**, against real git repositories and the fake docker: what a copy
+  holds and what it does not; that `git pull` and `git push` work on its default
+  branch; that nothing in the original changes, compared file by file; one case
+  for each kind of unfinished work, in the main checkout, in a linked worktree
+  and in a nested repository, and for each way in which reading one fails; that
+  a set just made is free; two launches at one moment; a launch stopped while it
+  makes a set and while it adds to one; a link on the way to an original; `rm`
+  and `gc`; every combination of the pointers; that a launch with copies off
+  composes the `docker run` it composes today, byte for byte.
+- **Integration:** two containers of one project at once, each on its own branch;
+  a commit and push from each; a set taken again and brought up to date; a fetch
+  that hangs; in the second step, volumes.
+- **Mutants** for the choice of a set and for what counts as unfinished: a wrong
+  answer there costs the user work.
+- **By hand:** macOS with Colima, Linux, WSL. On the machine where the user runs
+  many containers, a day of real work before it is called done.
+- **Measured early, not guessed:** what judging a set adds to a launch, on a Mac
+  above all. git reads every file again where its index does not fit the mount,
+  about 3 seconds for 3,000 files in a first trial, and a read-only mount can
+  never keep the result. More than two seconds in ordinary use is a reason to
+  think again before the rest is built.
+
+## Left to the builder
+
+How a copy is made fastest on each system, by a plain clone or by copying the
+object folder and then fetching the refs (on an M-series Mac, a repository of
+422 MB: 1.6 s and 6.8 s; one 4 GB file copies in 0.13 s without being written);
+the names of functions and labels; the exact words of the messages, by the
+repository's own rules.
