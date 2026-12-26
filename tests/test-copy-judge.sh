@@ -207,6 +207,26 @@ judge "$W" --ignored-since 1698543000
 expect "ignored_since: fifty minutes earlier" 'HEAD|.|main' DONE
 unset TZ
 
+# ── No step for each file ────────────────────────────────────────────────────
+
+# A repository inside, a linked worktree or a submodule is no reason for bash to go
+# through the whole index: with 50,000 files that took two seconds. Counted in
+# steps of the script, not in time, which depends on the machine.
+world many; mkdir "$W/many"; for (( i = 0; i < 3000; i++ )); do : > "$W/many/$i"; done
+g "$W" add many; git clone -q "$TMP/world.git" "$W/sub" 2>/dev/null; g "$W" update-index --add --cacheinfo "160000,$(git -C "$W" rev-parse HEAD),sub"
+g "$W" commit -qm many; g "$W" push -q origin main; g "$W" worktree add -q --detach .claude/worktrees/x; git init -q "$W/vendor/y"
+g "$W" update-index --assume-unchanged many/7; printf 'x\n' > "$W/many/7"
+# The trace gets a descriptor of its own: the script reads what its gits say.
+OUT="$(bash -c 'exec 9>"$1"; BASH_XTRACEFD=9; set -x; . "$2" "$3"' _ "$TMP/steps" "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?
+steps="$(grep -c '^+' "$TMP/steps")"
+expect "many: one edit among 3000 files" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|.claude/worktrees/x|-' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
+(( steps > 100 && steps < 3000 )) && pass "many: the script takes no step for each file ($steps in all)" || fail "many: $steps steps for 3000 files"
+# A name with a newline or its stand-in, \001, in it is found all the same.
+world many_odd; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do printf 'x\n' > "$W/$f"; g "$W" add -- "$f"; done
+g "$W" commit -qm odd; g "$W" push -q origin main; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do g "$W" update-index --assume-unchanged -- "$f"; printf 'y\n' >> "$W/$f"; done
+judge "$W"
+expect "many: marked files with odd names" 'HEAD|.|main' 'WORK|.|change|3' DONE
+
 # ── What cannot be read ──────────────────────────────────────────────────────
 
 judge_fifo() {  # <what> <the FIFO's path> [<record>…]
@@ -475,7 +495,24 @@ if git init -q --ref-format=reftable "$TMP/reftable-probe" 2>/dev/null; then
   g "$W" switch -q --orphan bare
   judge "$W"
   expect "reftable: a log that git does not give there" 'HEAD|.|bare' 'WORK|.|commits|main: 1' 'WORK|.|branch|feat/y' 'WORK|.|unread|the log of its HEAD: *'
-else pass "reftable: this git does not know the format"; fi
+  # No local branch: a clone of a tag. Then no ref at all, and HEAD on a branch
+  # without a commit.
+  world reftable_tag; g "$W" tag v1; g "$W" push -q origin v1
+  git clone -q --ref-format=reftable --depth 1 --branch v1 "file://$W.git" "$W/vendor/y" 2>/dev/null
+  commit_in "$W/vendor/y" b.txt; g "$W/vendor/y" checkout -q v1
+  [[ -d "$W/vendor/y/.git/reftable" && -z "$(git -C "$W/vendor/y" branch --format='%(refname)' | grep '^refs/heads/')" ]] \
+    || fail "reftable: the premise, no local branch there"
+  judge "$W"
+  expect "reftable: a commit left behind where no local branch is" 'HEAD|.|main' 'HEAD|vendor/y|-' \
+    'WORK|vendor/y|commits|(left behind): 1' DONE
+  world reftable_bare; git init -q --ref-format=reftable "$W/vendor/y"; commit_in "$W/vendor/y" a.txt; g "$W/vendor/y" checkout -q --detach
+  commit_in "$W/vendor/y" b.txt; g "$W/vendor/y" branch -D main; g "$W/vendor/y" switch -q --orphan bare
+  [[ -z "$(git -C "$W/vendor/y" for-each-ref)" ]] || fail "reftable: the premise, no ref at all"
+  judge "$W"
+  expect "reftable: one left behind where no ref is at all" 'HEAD|.|main' 'HEAD|vendor/y|bare' 'WORK|vendor/y|unread|the log of its HEAD: *'
+else
+  pass "reftable: skipped, this git does not know the format"
+fi
 
 # ── More linked worktrees ────────────────────────────────────────────────────
 
@@ -847,9 +884,9 @@ judge_soon "one in a submodule in conflict, the old entry still there" 'HEAD|.|m
 conflict "0 ${h//?/0}"$'\tinner\n'
 [[ "$(git -C "$W" ls-files -s inner | grep -c .)" == 3 ]] || fail "waits: the premise, three entries for inner"
 judge_soon "one in a submodule in conflict" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|inner|main' DONE
-world waits_file; mv "$W/a.txt" "$TMP/a.was2"; git clone -q "$TMP/world.git" "$W/a.txt"
-git -C / config --file "$W/a.txt/.git/config" include.path /dev/ptmx
-judge_soon "one in a repository in the place of a file" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|a.txt|main' DONE
+world waits_file; commit_in "$W" READ.me; g "$W" push -q origin main; mv "$W/READ.me" "$TMP/read.was"; git clone -q "$TMP/world.git" "$W/READ.me"
+git -C / config --file "$W/READ.me/.git/config" include.path /dev/ptmx
+judge_soon "one in a repository in the place of a file" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|READ.me|main' DONE
 world waits_folder; git clone -q "$TMP/world.git" "$W/new"; git -C / config --file "$W/new/.git/config" include.path /dev/ptmx
 judge_soon "one in a repository in a new folder" 'HEAD|.|main' 'WORK|.|untracked|1' 'HEAD|new|main' DONE
 world waits_link; git init -q --bare "$W/vendor/b"; mv "$W/vendor/b/config" "$TMP/config.was"; ln -s /dev/ptmx "$W/vendor/b/config"

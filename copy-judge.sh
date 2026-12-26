@@ -346,11 +346,12 @@ read_log() {
   [[ "$rc" == 0 ]]
 }
 # log_lines <git directory>: "<commit> <the one before> TAB <reason>", the oldest
-# first; with - for the one before in the reftable format, where git does not say,
-# and gives no log at all for a branch without a commit.
+# first; with - for the one before in the reftable format, where git does not say.
+# There it shows no log for a branch without a commit either, but tells whether
+# there is one: a log it does not show is one that cannot be read.
 log_lines() {
   if [[ -d "$1/reftable" ]]; then
-    (( ${#TIP[@]} > 0 )) || return 0                       # nothing was committed
+    g "$1" reflog exists HEAD 2>"$TMP/err"; (( $? != 1 )) || return 0
     g "$1" log -g --format='%H -%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
   elif [[ -f "$1/logs/HEAD" ]]; then
     awk '{ i = index($0, "\t"); print $2, $1 (i ? substr($0, i) : "") }' "$1/logs/HEAD" 2>"$TMP/err"
@@ -653,13 +654,12 @@ take_index() {
   local -A inner=() conflict=()
   HOLLOW=() MOVED=()
   [[ -e "${index[0]}" ]] || return 0
-  for path in "${FOUND[@]}"; do
-    [[ "$path" != "$1"/* ]] || { path="${path#"$1"}"; inner["${path,,}"]=1; }
-  done
   cp -p "${index[@]}" "$s/" 2>"$TMP/err" || return 1
-  entry="$(gw "$2" "$1" ls-files -s -v -z 2>"$TMP/err" | tr '\n\000' '?\n' | awk '!/^H 1[02]/ { n++ } END { print n + 0 }')" || return 1
-  (( entry + ${#inner[@]} > 0 )) || return 0
-  while IFS= read -r -d '' entry; do
+  for path in "${FOUND[@]}"; do
+    [[ "$path" != "$1"/* ]] || { path="${path#"$1"/}"; inner["/${path,,}"]=1; }
+  done
+  odd_entries "$1" "$2" "${!inner[@]}" || return 1
+  for entry in "${ENTRIES[@]}"; do
     path="${entry#*$'\t'}"
     # The file system says whether they are one name: it may not mind the letters.
     if [[ ( "${entry:2:6}" == 160000 || -n "${inner["/${path,,}"]:-}" ) && ( -e "$1/$path/.git" || -L "$1/$path/.git" ) ]]; then
@@ -676,7 +676,6 @@ take_index() {
       fi
       continue
     fi
-    [[ "$entry" == 'H 1'[02]* ]] && continue
     if [[ "${entry:2:6}" == 160000 ]]; then
       if [[ -d "$1/$path" && ! -L "$1/$path" ]]; then
         content=("$1/$path"/*); (( ${#content[@]} == 0 )) || HOLLOW+=("$path")
@@ -686,7 +685,7 @@ take_index() {
     [[ "$entry" == [Ss]' '* && ( -e "$1/$path" || -L "$1/$path" ) ]] || continue
     skipped+=("$path")
     [[ "$entry" == s* ]] && assumed+=("$path")
-  done < <(gw "$2" "$1" ls-files -s -v -z 2>/dev/null)
+  done
   if (( ${#merged[@]} > 0 )); then
     printf '%s\0' "${merged[@]}" | GIT_INDEX_FILE="$s/index" gw "$2" "$1" update-index -z --index-info >/dev/null 2>"$TMP/err" || return 1
   fi
@@ -694,6 +693,28 @@ take_index() {
     && update_index "$1" "$2" index --no-skip-worktree "${skipped[@]}" \
     && update_index "$1" "$2" index --skip-worktree "${taken[@]}" || return 1
   (( ${#HOLLOW[@]} == 0 )) || { cp -p "$s/index" "$s/index.hollow" && update_index "$1" "$2" index.hollow --force-remove "${HOLLOW[@]}"; }
+}
+# odd_entries <checkout> <git directory> [</path>…]: sets ENTRIES to those entries
+# of the index, as `git ls-files -s -v` prints them, that carry a mark, are a
+# submodule or in conflict, or have one of these paths, given in small letters. awk
+# picks them: bash takes seconds for the 50,000 lines of a large repository. It
+# works by lines, so a newline in a name becomes \001 on the way; where one of
+# those picked holds that, all entries are taken as git gave them.
+ENTRIES=()
+odd_entries() {
+  local entry
+  local -a list=(ls-files -s -v -z) paths=("${@:3}")
+  printf '%s\n' "${paths[@]//$'\n'/$'\001'}" > "$TMP/paths"
+  mapfile -t ENTRIES < <(gw "$2" "$1" "${list[@]}" 2>"$TMP/err" | tr '\n\000' '\001\n' | WANTED="$TMP/paths" awk '
+    BEGIN { while ((getline path < ENVIRON["WANTED"]) > 0) wanted[path] = 1 }
+    !/^H 1[02]/ || ("/" tolower(substr($0, index($0, "\t") + 1))) in wanted'; printf 'status %s\n' "$?")
+  for entry in "${ENTRIES[@]}"; do
+    [[ "$entry" == *$'\001'* ]] || continue
+    mapfile -t -d '' ENTRIES < <(gw "$2" "$1" "${list[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
+    break
+  done
+  [[ "${ENTRIES[-1]}" == 'status 0' ]] || return 1
+  unset 'ENTRIES[-1]'
 }
 update_index() {  # <checkout> <git directory> <index> <option> [<path>…]
   (( $# > 4 )) || return 0
