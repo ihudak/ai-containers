@@ -181,6 +181,10 @@ engine_in() {
   own "$1"; mkdir -p "$1"
   command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copies}.sh "$ENGINE_DIR/Dockerfile.seed" "$1/" \
     && command cp -R "$ENGINE_DIR/tools.d" "$1/" || scaffold "a copy of the engine"
+  # A look has 30 s, in a container on Linux. Here it runs on this machine, and a busy Mac needs
+  # more, since each process takes long to start there; see tests/test-copies-lib.sh.
+  sed 's/^_copies_limit=30 /_copies_limit=150 /' "$ENGINE_DIR/copies-lib.sh" > "$1/copies-lib.sh"
+  grep -q '^_copies_limit=150 ' "$1/copies-lib.sh" || scaffold "the limit of a look"
 }
 O="$TMP/orig" LAUNCHER="$TMP/orig/bookstore/.ai-containers"
 original "$O/bookstore"; original "$O/specs"
@@ -213,6 +217,8 @@ world() {
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
+  # What a case does next has a later change time than the moment on record: Linux goes by ticks.
+  (( $# == 0 )) || sleep 0.02
   rm -f "${FAKE:?}"/{silent,ps-hangs,dies,during}
   : > "$FAKE/log"; : > "$FAKE/containers"
 }
@@ -236,7 +242,7 @@ remember() {
 # cli <argument>…: without a terminal. OUT is what it said, ERR the other stream, RC its status.
 OUT="" ERR="" RC=0
 cli() {
-  (cd "$LAUNCHER" && p_timeout 90 bash ./copies.sh "$@") >"$TMP/out" 2>"$TMP/err" </dev/null; RC=$?
+  (cd "$LAUNCHER" && p_timeout 700 bash ./copies.sh "$@") >"$TMP/out" 2>"$TMP/err" </dev/null; RC=$?
   OUT="$(cat "$TMP/out")" ERR="$(cat "$TMP/err")"
 }
 # tty <answer> <code> <argument>…: with a terminal. Once the question is there, <code> runs
@@ -244,12 +250,13 @@ cli() {
 # in the background, where macOS's script(1) leaves Ctrl-C ignored: answer() has an end.
 answer() {  # <answer> <code>
   local i
-  for (( i = 0; i < 1200; i++ )); do grep -q 'confirm:' "$TMP/tty" && break; [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
+  for (( i = 0; i < 6000; i++ )); do grep -q 'confirm:' "$TMP/tty" && break; [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
+  (( i < 6000 )) || return 0
   : > "$TMP/asked"
   eval "$2"
   printf '%b' "$1"
   # Held open until it is over: closed at once, the answer can get lost under load.
-  for (( i = 0; i < 1200; i++ )); do [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
+  for (( i = 0; i < 6000; i++ )); do [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
 }
 tty() {
   local answer="$1" code="$2"; shift 2
@@ -318,7 +325,7 @@ is "list: and keeps no answer about the one in use" "2 3" "$(cd "$P/.sets" && fo
 # What it says before it looks, in the words of a launch.
 edit 2
 LOOKING="$(bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; copies_pick ""; copies_release' _ "$LAUNCHER" 2>&1 >/dev/null | grep '^COPIES: looking')"
-[[ "$LOOKING" == *' s for each set' ]] || scaffold "a launch does not say that it looks: $LOOKING"
+[[ "$LOOKING" == *' up to 150 s for each set' ]] || scaffold "a launch does not say that it looks: $LOOKING"
 world 1 2 3; remember 1; before="$(looks)"; cli list
 is "list_looks: at those without a kept answer, once each" "$(( before + 2 ))" "$(looks)"
 is "list_looks: it says so once, as a launch does" "$LOOKING" "$ERR"
@@ -383,15 +390,16 @@ is "list_wide: a long name is whole, the others keep their columns" "1    -     
      $P/1
 2    -          specs       main    free" "$(sed -n '2,6p' <<< "$OUT")"
 # A letter and its mark, as macOS writes names, take one column.
-world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
 HEADS="SET  CONTAINER  REPOSITORY  BRANCH  STATE"
-LC_ALL=C cli list; is "list_wide: nor does it in a shell without UTF-8" "$HEADS
-                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
-world 1; branch 1 zürich 1; LC_ALL=C cli list
-is "list_wide: a letter is one column there too" "$HEADS
-                bookstore   zürich  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
-world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
-is "list_wide: a mark over a letter takes no column" "                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n 3p <<< "$OUT")"
+for name in $'zu\xcc\x88rich' zürich; do
+  world 1; branch 1 "$name" 1
+  name="$(git -C "$P/1/bookstore" symbolic-ref --short HEAD)"    # macOS's git puts the two into one
+  for where in C C.UTF-8; do
+    LC_ALL="$where" cli list
+    is "list_wide: six letters take six columns, in the locale $where [$name]" "$HEADS
+                bookstore   $name  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
+  done
+done
 world 1; rm "$P/.sets/1/path.specs"; cli list
 is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked: its place in the container is not on record" \
   "$(sed -n '2,$p' <<< "$OUT" | cut -c 37- | sed '/^$/d' | head -n 2 | paste -sd ' ' -)"
@@ -427,6 +435,10 @@ HELD=$!
 for (( i = 0; i < 400; i++ )); do [[ ! -e "$TMP/held" ]] || break; sleep 0.05; done
 cli list
 is "list_making: a launch that makes its first copy" "4    a launch   -           -       in use" "$(sed -n 2p <<< "$OUT")"
+cp "$P/.sets/4/launch" "$P/.sets/4/making.specs"; cli list
+is "list_making: which nobody has stopped" "4    a launch   -           -       in use
+     $P/4" "$(sed -n '2,$p' <<< "$OUT")"
+rm "${P:?}/.sets/4/making.specs"
 cli rm 4; is "rm_held: by a launch" 1 "$RC"; says "rm_held: it says by whom" "set 4 is in use by a launch, and stays"
 { stop "$HELD"; wait "$HELD"; } 2>/dev/null
 
@@ -525,10 +537,10 @@ is "rm_no: nothing of its own stays behind" "" "$(ls -A "$TMPDIR")"
 closed_early=0
 for i in 1 2 3 4 5; do
   : > "$TMP/tty"
-  if [[ "$_P_PTY_GNU" == 1 ]]; then (cd "$LAUNCHER" && exec script -qefc "bash ./copies.sh rm 3" /dev/null) < <(exec sleep 60) > "$TMP/tty" 2>&1 &
-  else (cd "$LAUNCHER" && exec script -q /dev/null bash ./copies.sh rm 3) < <(exec sleep 60) > "$TMP/tty" 2>&1 & fi
+  if [[ "$_P_PTY_GNU" == 1 ]]; then (cd "$LAUNCHER" && exec script -qefc "bash ./copies.sh rm 3" /dev/null) < <(exec sleep 400) > "$TMP/tty" 2>&1 &
+  else (cd "$LAUNCHER" && exec script -q /dev/null bash ./copies.sh rm 3) < <(exec sleep 400) > "$TMP/tty" 2>&1 & fi
   HELD=$!
-  for (( j = 0; j < 1200; j++ )); do ! grep -q 'confirm:' "$TMP/tty" || break; sleep 0.05; done
+  for (( j = 0; j < 6000; j++ )); do ! grep -q 'confirm:' "$TMP/tty" || break; sleep 0.05; done
   { stop "$HELD"; wait "$HELD"; } 2>/dev/null
   for (( j = 0; j < 100; j++ )); do [[ -e "$P/.sets/3/launch" || -n "$(ls -A "$TMPDIR")" ]] || break; sleep 0.1; done
   (( j < 100 )) || closed_early=$(( closed_early + 1 ))
