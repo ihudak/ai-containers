@@ -219,6 +219,16 @@ expect "allowed: .claude/settings.local.json is an ignored file, in any folder" 
 for f in .claude/settings.json .claude/settings.local.json.bak settings.local.json pkg/claude/settings.local.json; do mkdir -p "$(dirname "$W/$f")"; printf '{}\n' > "$W/$f"; done
 judge "$W"
 expect "allowed: nothing else like it is" 'HEAD|.|main' 'HEAD|x.env|-' 'HEAD|y.env|main' 'WORK|.|untracked|4' DONE
+# A folder of that name is none, nor is any rule of the repository's own lost: git passes over
+# a byte order mark where the file begins.
+world allowed_folder; commit_in "$W" .gitignore '*.env'; g "$W" push -q origin main; mkdir -p "$W/pkg/.claude/settings.local.json"; for f in 1 2 3; do printf 'x\n' > "$W/pkg/.claude/settings.local.json/$f"; done
+printf '\357\273\277notes\nmore' > "$W/.git/info/exclude"; printf 'x\n' > "$W/notes"; printf 'x\n' > "$W/more"; mkdir "$W/.claude"; printf '{}\n' > "$W/.claude/settings.local.json"
+judge "$W"
+expect "allowed: what lies in a folder of that name counts, and no rule is lost" 'HEAD|.|main' 'WORK|.|untracked|3' DONE
+# Nor is anything of info/ lost in silence.
+world info_lost; printf '*.txt -text\n' > "$W/.git/info/attributes"; mkdir "$TMP/no_ln"; printf '#!/bin/sh\ncase "$*" in */info/*) echo "ln: no room" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v ln)" > "$TMP/no_ln/ln"; chmod +x "$TMP/no_ln/ln"
+PATH="$TMP/no_ln:$PATH" judge "$W"
+expect "allowed: info/ that cannot be had is unread" 'WORK|.|unread|ln: no room'
 world allowed_tracked; mkdir "$W/.claude"; printf '{}\n' > "$W/.claude/settings.local.json"; g "$W" add -f .claude/settings.local.json; g "$W" commit -qm allowed; g "$W" push -q origin main; printf 'x\n' > "$W/.claude/settings.local.json"
 judge "$W"
 expect "allowed: one that is tracked counts" 'HEAD|.|main' 'WORK|.|change|1' DONE
@@ -992,7 +1002,8 @@ else pass "expired: skipped for the reftable format, which this git does not kno
 # A branch whose commits were amended, that was merged and removed on purpose since. The
 # lines of the amended ones are gone, and what stands before and after such a gap is work
 # that the branch had.
-amended() { local i; for i in "$@"; do GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" "a$i"; GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" "b$i"; GIT_COMMITTER_DATE="$(days_ago 40)" g "$W" commit -q --amend -m "b$i again"; done; }
+AGE=40
+amended() { local i; for i in "$@"; do GIT_COMMITTER_DATE="$(days_ago $AGE)" commit_in "$W" "a$i"; GIT_COMMITTER_DATE="$(days_ago $AGE)" commit_in "$W" "b$i"; GIT_COMMITTER_DATE="$(days_ago $AGE)" g "$W" commit -q --amend -m "b$i again"; done; }
 merged() {  # squashed into main, and feat/x removed there and here
   g "$W" push -q origin feat/x; g "$W" checkout -q main; g "$W" merge -q --squash feat/x; g "$W" commit -qm squashed; g "$W" push -q origin main :feat/x; g "$W" fetch -q --prune; g "$W" branch -D feat/x
   ! grep -q amend "$W/.git/logs/HEAD" && grep -q 'commit: add a1' "$W/.git/logs/HEAD" || fail "merged: the premise, lines between others are gone"
@@ -1006,6 +1017,12 @@ world merged_main; amended 1; expire; g "$W" branch feat/x; g "$W" reset -q --ha
 expect "merged: one that was begun on main" 'HEAD|.|main' DONE
 world merged_renamed; g "$W" checkout -qb y; g "$W" branch -m feat/x; amended 1; expire; merged
 expect "merged: one that was renamed" 'HEAD|.|main' DONE
+world merged_renamed_later; g "$W" checkout -qb y; amended 1; expire; g "$W" branch -m feat/x; merged
+expect "merged: one that was renamed after that" 'HEAD|.|main' DONE
+# A repository can have its log expire sooner. A gap after a line that git gc would not have
+# reached is no proof, and the set is free once that line is 30 days old.
+world merged_soon; g "$W" checkout -qb feat/x; AGE=20 amended 1; g "$W" reflog expire --expire=90.days --expire-unreachable=10.days HEAD; merged
+expect "merged: a gap that came too soon for git gc" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 # Where no checkout says it, nobody can tell a branch from a detached HEAD.
 world gap_unsaid; amended 1; expire; g "$W" reset -q --hard origin/main
 judge "$W"
@@ -1014,6 +1031,13 @@ expect "merged: with no checkout in the log, so that nobody can tell" 'HEAD|.|ma
 world left_tag; g "$W" tag v1; g "$W" push -q origin v1; g "$W" checkout -q v1; commit_in "$W" b.txt; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard; g "$W" checkout -qb y; g "$W" checkout -q main; g "$W" branch -D y
 judge "$W"
 expect "left: a commit on top of a tag, by a move that git did not make" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+# So it can be the branch's own, where --detach was said, and a new worktree logs no name.
+world left_detach; g "$W" checkout -q --detach main; commit_in "$W" b.txt; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard; g "$W" checkout -qb y; g "$W" checkout -q main; g "$W" branch -D y
+judge "$W"
+expect "left: a commit after checkout --detach main, by such a move" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world left_wt_written; g "$W" worktree add -q --detach .claude/worktrees/x; X="$W/.claude/worktrees/x"; commit_in "$X" b.txt; g "$W" branch w; printf 'ref: refs/heads/w\n' > "$W/.git/worktrees/x/HEAD"; g "$X" reset -q --hard; g "$X" checkout -q --detach main; g "$W" branch -D w
+judge "$W"
+expect "left: in a linked worktree, by such a move" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|commits|(left behind): 1' DONE
 # The commit itself has gone: nobody can save that, but maybe the one it was made on.
 drop() { mv "$W/.git/objects/${1:0:2}/${1:2}" "$TMP/dropped"; }
 world thrown_away; lone_commit; drop "$LONE"

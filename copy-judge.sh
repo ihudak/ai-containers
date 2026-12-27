@@ -63,6 +63,10 @@
 #     worktree, which asks nobody about commits on a detached HEAD. Nor one made
 #     on a branch in such a worktree, once the branch was deleted, even while
 #     another HEAD stands on it: it then looks like somebody else's;
+#   - a commit made on a detached HEAD more than 30 days ago, where HEAD was then written
+#     without git, and the log around it names one branch: it reads like a branch whose
+#     amended commits git gc has dropped from the log;
+#   - what the log of HEAD says wrongly: an agent can write a sound line, or take one out;
 #   - files that a core.worktree in an included configuration file leads to;
 #   - a tag that was never pushed, on a commit that was: only the remote knows;
 #   - what was staged, not committed, in a worktree whose folder was removed;
@@ -257,7 +261,7 @@ placeholder() {
 # stand_in <git directory> <its common directory>: makes STAND of it.
 stand_in() {
   local s="$TMP/git.$(( ++STANDS ))" f
-  local -a links=()
+  local -a links=() info=()
   FILES_IN=""
   plain "$1" || return 1
   [[ -f "$1/HEAD" ]] || { because "it has no HEAD"; return 1; }
@@ -277,8 +281,12 @@ stand_in() {
   if [[ "$1" != "$2" ]]; then [[ ! -e "$1/info" ]] || links+=("$1/info")
   else
     # In the container Claude Code has the settings of its home ignore this file of its own.
-    { mkdir "$s/info" && for f in "$1"/info/*; do [[ "$f" == */exclude ]] || ln -s "$f" "$s/info/" || break; done \
-        && { printf '**/.claude/settings.local.json\n'; [[ ! -f "$1/info/exclude" ]] || cat "$1/info/exclude"; } > "$s/info/exclude"; } 2>"$TMP/err" || return 1
+    # The rule goes behind the repository's, whose beginning means something to git (a byte
+    # order mark), and is for no folder of that name.
+    for f in "$1"/info/*; do [[ "$f" == */exclude ]] || info+=("$f"); done
+    { mkdir "$s/info" && { (( ${#info[@]} == 0 )) || ln -s "${info[@]}" "$s/info/"; } \
+        && { [[ ! -f "$1/info/exclude" ]] || cat "$1/info/exclude"; } > "$s/info/exclude" \
+        && printf '\n**/.claude/settings.local.json\n!**/.claude/settings.local.json/\n' >> "$s/info/exclude"; } 2>"$TMP/err" || return 1
   fi
   if (( ${#links[@]} > 0 )); then ln -s "${links[@]}" "$s/" 2>"$TMP/err" || return 1; fi
   STAND[$1]="$s"
@@ -360,28 +368,34 @@ operation() {
 #     there, and nobody can say whether it was made here, so it counts as that. What the
 #     line before had left it at is left behind as well, unless HEAD was on a branch then:
 #     that branch had it, and was given up on purpose where it is gone. The next checkout
-#     tells, "moving from <branch>", or from the id where HEAD was detached; the last one
-#     has to have gone to the same name, since "to v1" can be a tag.
+#     says "moving from <branch>", or from the id where HEAD was detached; the last one has
+#     to have gone to the same name, if it says one, since "to v1" can be a tag. But
+#     checkout --detach main says "to main" too, a new worktree nothing, and HEAD can have
+#     been written without git, which leaves such a gap. So the line before the gap has to
+#     be older than 30 days as well, or it was not git gc that made it.
 # BASE[a commit made here] is the one it was made on: see still_there.
 declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
 NOT_MADE='^(checkout: |Branch: renamed |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
 read_log() {
-  local line was old="" new from to="" what rc="" bad=""
+  local line was old="" new from to="" when at="" now what rc="" bad=""
   local -A left=()
+  printf -v now '%(%s)T' -1
   while IFS= read -r line; do
     if [[ "$line" == 'status '* ]]; then rc="${line#status }"; continue; fi
     what=""; [[ "$line" == *$'\t'* ]] && what="${line#*$'\t'}"
-    line="${line%%$'\t'*}"; new="${line%% *}" line="${line#* }"; was="${line%% *}" from="${line#* }"
+    line="${line%%$'\t'*}"; new="${line%% *}" line="${line#* }"; was="${line%% *}" line="${line#* }"; from="${line%% *}" when="${line#* }"
     [[ "$new" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
     # An agent can write the log. Nothing but an id becomes a subscript, or goes to git; and
     # unset expands a subscript itself, so it gets each in single quotes.
     [[ "$was" =~ ^(-|[0-9a-f]{40}([0-9a-f]{24})?)$ ]] || { bad=1; continue; }
     if [[ "$was" == *[1-9a-f]* && "$was" != "$old" ]]; then
       if [[ -z "$old" ]]; then CUT=1
-      elif [[ "$from" == - || "$from" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || "${to:-"$from"}" != "$from" ]]; then left[$old]=1; fi
+      elif [[ "$from" == - || "$from" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || "${to:-"$from"}" != "$from" || ! "$at" =~ ^[0-9]{1,11}$ ]] \
+        || (( now - 10#$at <= 30 * 86400 )); then left[$old]=1; fi
       MADE[$was]=1 old="$was"; unset 'left[$was]'
     elif [[ -z "$old" && "$was" == - ]]; then CUT=1; fi
+    at="$when"
     [[ "$new" == *[1-9a-f]* ]] || continue
     if [[ -n "$old" && "$was" =~ ^0+$ ]]; then left[$old]=1; unset 'left[$new]'
     elif [[ -n "$old" && "$new" != "$old" ]]; then
@@ -399,18 +413,22 @@ read_log() {
   [[ -z "$bad" ]] || { because "a line of it does not say where HEAD came from"; return 1; }
   [[ "$rc" == 0 ]]
 }
-# log_lines <git directory>: "<commit> <the one before> <from> TAB <reason>", the oldest
-# first. From is what the next checkout, this line or one after it, says that HEAD was moved
-# from, and - where there is none. The one before is - in the reftable format, where git does
+# log_lines <git directory>: "<commit> <the one before> <from> <seconds> TAB <reason>", the
+# oldest first. From is what the next checkout, this line or one after it, says that HEAD was
+# moved from, by the name the branch had at this line, and - where there is none. The one before is - in the reftable format, where git does
 # not say, but for a checkout from a detached HEAD, whose reason has the id.
 # There it shows no log for a branch without a commit either, but tells whether
 # there is one: a log it does not show is one that cannot be read.
 log_lines() {
   if [[ -d "$1/reftable" ]]; then
     g "$1" reflog exists HEAD 2>"$TMP/err"; (( $? != 1 )) || return 0
-    g "$1" log -g --format='- %H%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
+    g "$1" log -g --date=unix --format='- %H %gd +0000%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
   elif [[ -f "$1/logs/HEAD" ]]; then cat "$1/logs/HEAD" 2>"$TMP/err"; fi | awk '
-    { i = index($0, "\t"); why[NR] = i ? substr($0, i) : ""; id[NR] = $2; was[NR] = $1 }
+    {
+      i = index($0, "\t"); why[NR] = i ? substr($0, i) : ""; id[NR] = $2; was[NR] = $1
+      n = split(i ? substr($0, 1, i - 1) : $0, word, " "); when[NR] = n > 1 ? word[n - 1] : ""
+      gsub(/[^0-9]/, "", when[NR])                         # HEAD@{<seconds>} in a reftable
+    }
     END {
       from = "-"
       for (i = NR; i > 0; i--) {
@@ -419,8 +437,11 @@ log_lines() {
           if (was[i] == "-" && from ~ /^[0-9a-f]+$/ && (length(from) == 40 || length(from) == 64)) was[i] = from
         }
         next_from[i] = from
+        if (why[i] ~ /^\tBranch: renamed refs\/heads\/[^ ]+ to refs\/heads\/[^ ]+$/) {
+          split(why[i], word, " "); if (from == substr(word[5], 12)) from = substr(word[3], 12)
+        }
       }
-      for (i = 1; i <= NR; i++) print id[i], was[i], next_from[i] why[i]
+      for (i = 1; i <= NR; i++) print id[i], was[i], next_from[i], (when[i] == "" ? "-" : when[i]) why[i]
     }'
 }
 
