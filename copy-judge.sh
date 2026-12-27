@@ -618,6 +618,7 @@ judge_repository() {
     gd="${gd%/}" w="$2" folder=""
     JUDGED[$gd]=1
     stand_in "$gd" "$c" || { unread "$2" "the linked worktree ${gd##*/}: $(reason)"; continue; }
+    common_dir_of "$gd" named && [[ "$named" == "$c" ]] || unread "$2" "the linked worktree ${gd##*/}: it keeps its refs in another folder"
     if ! path_in "$gd/gitdir" "$gd" path; then unread "$2" "the linked worktree ${gd##*/}: its folder is not recorded"
     elif path="${path%/.git}"; ! inside "$path"; then unread "$2" "a linked worktree outside this folder: $path"
     else
@@ -742,14 +743,15 @@ judge_found() {
 # for an ordinary one.
 #
 # Of a file whose change time is not the one in the index, git shall compare the contents:
-# see touched(). FILTERED gets a key, "/<path>", for each where it cannot.
+# see touched(). $TMP/filtered gets a line for each where it cannot.
 HOLLOW=()
-declare -A MOVED=() FILTERED=()
+declare -A MOVED=()
 take_index() {
   local entry path oid gd head s="${STAND[$2]}"
   local -a assumed=() skipped=() taken=() merged=() index=("$2"/index "$2"/sharedindex.*) content
   local -A inner=() conflict=()
-  HOLLOW=() MOVED=() FILTERED=()
+  HOLLOW=() MOVED=()
+  : > "$TMP/filtered"
   [[ -e "${index[0]}" ]] || return 0
   cp -p "${index[@]}" "$s/" 2>"$TMP/err" || return 1
   for path in "${FOUND[@]}"; do
@@ -794,32 +796,38 @@ take_index() {
 # touched <checkout> <git directory>, for take_index, last: enters each file anew whose change
 # time is not the one in the index, by what the index says of it, but without a time or a
 # size, so that git reads it. Those with a filter that does not run here stay, and go into
-# FILTERED. A fraction of zero is none: some disks, and some that write an index, keep whole
-# seconds; and no time at all is another one, also where stat failed: of a file that is gone
-# git says so itself. awk does it, by lines, as in odd_entries; a name with a newline or a \001
-# in it is left to git each time. 1 where git's list cannot be read, whose form it does not
-# promise.
+# $TMP/filtered; a link has none, whatever the attributes say. A fraction of zero is none:
+# some disks, and some that write an index, keep whole seconds; and no time at all is another
+# one, also where stat failed: of a file that is gone git says so itself. awk does it, by
+# lines, as in odd_entries; bash takes a step for a name alone that has a newline or a \001 in
+# it. 1 where git's list cannot be read, whose form it does not promise.
 touched() {
-  local entry path stat=stat
+  local i entry stat=stat
   local -A odd=()
-  local -a list=()
+  local -a list=() filters=() anew=()
   ! command -v gnustat >/dev/null || stat=gnustat           # uutils', beside it, rounds the time
   if "$stat" --printf '' / 2>/dev/null; then
     gw "$2" "$1" ls-files -z 2>/dev/null | (cd -- "$1" && xargs -0 "$stat" --printf '%.9Z %n\0' -- 2>/dev/null) | tr '\n\000' '\001\n'
-  else gw "$2" "$1" ls-files -z 2>/dev/null | (cd -- "$1" && xargs -0 stat -f '%Fc %N' -- 2>/dev/null); fi > "$TMP/times"
-  : > "$TMP/odd"; : > "$TMP/filtered"
+  else gw "$2" "$1" ls-files -z 2>/dev/null | (cd -- "$1" && xargs -0 stat -n -f $'%Fc %N\001' -- 2>/dev/null) | tr '\n\001' '\001\n'; fi > "$TMP/times"
+  : > "$TMP/odd"
   gw "$2" "$1" ls-files -s -v -z --debug 2>"$TMP/err" | tr '\n\000' '\001\n' | TIMES="$TMP/times" ODD="$TMP/odd" awk '
-    BEGIN { while ((getline line < ENVIRON["TIMES"]) > 0) { i = index(line, " "); times[substr(line, i + 1)] = substr(line, 1, i - 1) } }
+    BEGIN {
+      while ((getline line < ENVIRON["TIMES"]) > 0) {
+        i = index(line, " "); path = substr(line, i + 1)
+        if (path in times) twice[path] = 1                 # one with a newline, one with a \001
+        times[path] = substr(line, 1, i - 1)
+      }
+    }
     NR > 1 {
       if (!match($0, /^  ctime: [0-9]+:[0-9]+\001/)) exit bad = 1
       split(substr($0, 10, RLENGTH - 10), kept, ":")
       if (!match($0, /flags: [0-9a-f]+\001/)) exit bad = 1
       path = substr(entry, index(entry, "\t") + 1)
       if (entry ~ /^H 1[02][0-7]+ [0-9a-f]+ 0\t/) {
-        if (index(path, "\001")) print substr(entry, 3) > ENVIRON["ODD"]
-        else {
-          split(times[path], found, ".")
-          if (kept[1] "" != found[1] "" || (kept[2] + 0 != found[2] + 0 && kept[2] * found[2] != 0)) print substr(entry, 3)
+        split(times[path], found, ".")
+        if ((path in twice) || kept[1] "" != found[1] "" || (kept[2] + 0 != found[2] + 0 && kept[2] * found[2] != 0)) {
+          if (index(path, "\001")) print path > ENVIRON["ODD"]
+          else print substr(entry, 3)
         }
       }
       $0 = substr($0, RSTART + RLENGTH)
@@ -834,21 +842,27 @@ touched() {
       | TOUCHED="$TMP/touched" FILTERED="$TMP/filtered" awk '
         NR % 3 == 0 {
           if ((getline entry < ENVIRON["TOUCHED"]) <= 0) exit bad = 1
-          if ($0 ~ /^(unspecified|unset|set|lfs)$/) print entry
+          if (entry ~ /^120000 / || $0 ~ /^(unspecified|unset|set|lfs)$/) print entry
           else print substr(entry, index(entry, "\t") + 1) > ENVIRON["FILTERED"]
         }
         END { if (bad || (getline entry < ENVIRON["TOUCHED"]) > 0) exit 1 }' > "$TMP/anew" \
       && tr '\n' '\000' < "$TMP/anew" | enter_anew "$1" "$2" || return 1
-    while IFS= read -r path; do FILTERED["/$path"]=1; done < "$TMP/filtered"
   fi
   [[ -s "$TMP/odd" ]] || return 0
   while IFS= read -r entry; do odd[$entry]=1; done < "$TMP/odd"
   list=()
   while IFS= read -r -d '' entry; do
-    [[ -z "${odd["${entry//$'\n'/$'\001'}"]:-}" ]] || list+=("$entry")
-  done < <(gw "$2" "$1" ls-files -s -z 2>/dev/null)
-  (( ${#list[@]} == 0 )) || printf '%s\0' "${list[@]}" | enter_anew "$1" "$2"
+    [[ "$entry" != 'H '* || -z "${odd["$(encoded "${entry#*$'\t'}")"]:-}" ]] || list+=("${entry:2}")
+  done < <(gw "$2" "$1" ls-files -s -v -z -- $'*\n*' $'*\001*' 2>/dev/null)
+  mapfile -t -d '' filters < <(printf '%s\0' "${list[@]#*$'\t'}" | gw "$2" "$1" check-attr -z --stdin filter 2>"$TMP/err")
+  (( ${#list[@]} > 0 && ${#filters[@]} == 3 * ${#list[@]} )) || { because "the filters of files with a newline in their name cannot be told"; return 1; }
+  for i in "${!list[@]}"; do
+    if [[ "${list[i]}" == '120000 '* || "${filters[3 * i + 2]}" =~ ^(unspecified|unset|set|lfs)$ ]]; then anew+=("${list[i]}")
+    else encoded "${list[i]#*$'\t'}" >> "$TMP/filtered"; fi
+  done
+  (( ${#anew[@]} == 0 )) || printf '%s\0' "${anew[@]}" | enter_anew "$1" "$2"
 }
+encoded() { printf '%s\n' "${@//$'\n'/$'\001'}"; }         # <name>…: as awk has them, a line each
 enter_anew() { GIT_INDEX_FILE="${STAND[$2]}/index" gw "$2" "$1" update-index -z --index-info >/dev/null 2>"$TMP/err"; }   # <checkout> <git directory>
 # odd_entries <checkout> <git directory> [</path>…]: sets ENTRIES to those entries
 # of the index, as `git ls-files -s -v` prints them, that carry a mark, are a
@@ -901,12 +915,13 @@ unknown() {
 # it named, and what take_index found moved, each path once.
 files() {
   local entry rc="" change=0 untracked=0
+  local -a loose=()
   take_index "$1" "$2" || { unread "$3" "the index: $(reason)"; return; }
   while IFS= read -r -d '' entry; do
     case "$entry" in
       'status '*) rc="${entry#status }" ;;
       '?? '*) untracked=$(( untracked + 1 )) ;;
-      *) change=$(( change + 1 )); FILTERED["/${entry:3}"]=""; [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
+      *) change=$(( change + 1 )); [[ ! -s "$TMP/filtered" ]] || loose+=("${entry:3}"); [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
     esac
   done < <(gw "$2" "$1" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=dirty --no-renames 2>"$TMP/err"
            printf 'status %s\0' "$?")
@@ -914,9 +929,11 @@ files() {
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
   untracked=$(( untracked + ${#LIST[@]} ))
   for entry in "${MOVED[@]}"; do [[ -z "$entry" ]] || change=$(( change + 1 )); done
-  for entry in "${!FILTERED[@]}"; do
-    [[ -z "${FILTERED[$entry]}" ]] || { unread "$3" "${entry#/} was touched, and nobody can say whether it changed, since its filter does not run here"; break; }
-  done
+  if [[ -s "$TMP/filtered" ]]; then                         # one that git found changed is one
+    entry="$(encoded "${loose[@]}" | FILTERED="$TMP/filtered" awk '
+      { changed[$0] = 1 } END { while ((getline path < ENVIRON["FILTERED"]) > 0) if (!(path in changed)) { print path; exit } }')"
+    [[ -z "$entry" ]] || unread "$3" "${entry//$'\001'/?} was touched, and nobody can say whether it changed, since its filter does not run here"
+  fi
   (( change == 0 )) || work "$3" change "$change"
   (( untracked == 0 )) || work "$3" untracked "$untracked"
 }

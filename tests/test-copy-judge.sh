@@ -72,6 +72,8 @@ git clone -q "$TMP/world.git" "$TMP/world" 2>/dev/null
 [[ "$(git -C "$TMP/world" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null)" == refs/remotes/origin/main ]] \
   || { printf 'SCAFFOLD-FAILED: a clone with origin/HEAD\n'; exit 1; }
 
+# What waits for something waits for good, so this limit is for a busy machine.
+SOON=20
 OUT="" RC=0
 judge() {  # <dir> [<arguments>]; a run that hangs is killed after 20 s (rc 124)
   OUT="$(p_timeout 20 "$SCRIPT" "$@" 2>"$TMP/err")"; RC=$?
@@ -239,6 +241,11 @@ expect "many: one edit among 3000 files" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|.
 g "$W" worktree remove --force .claude/worktrees/x; cp -Rp "$W" "$TMP/many_touched"; W="$TMP/many_touched"; traced
 expect "many: the same, each file with another change time" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
 (( steps > 100 && steps < 3000 )) && pass "many: nor for each file it has compared ($steps in all)" || fail "many: $steps steps for 3000 files to be compared"
+# Nor for each of those whose filter does not run there, or because of one odd name.
+world many_filtered; printf '*.bin filter=crypt\n' > "$W/.gitattributes"; for (( i = 0; i < 3000; i++ )); do : > "$W/$i.bin"; done; printf 'x\n' > "$W/two"$'\n'"lines"; g "$W" add .; g "$W" commit -qm many; g "$W" push -q origin main
+cp -Rp "$W" "$TMP/many_filtered2"; W="$TMP/many_filtered2"; traced
+expect "many: 3000 files with a filter that does not run, all touched" 'HEAD|.|main' 'WORK|.|unread|0.bin was touched*'
+(( steps > 100 && steps < 3000 )) && pass "many: nor for each of them ($steps in all)" || fail "many: $steps steps for 3000 files with a filter"
 # A name with a newline or its stand-in, \001, in it is found all the same.
 world many_odd; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do printf 'x\n' > "$W/$f"; g "$W" add -- "$f"; done
 g "$W" commit -qm odd; g "$W" push -q origin main; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do g "$W" update-index --assume-unchanged -- "$f"; printf 'y\n' >> "$W/$f"; done
@@ -248,8 +255,8 @@ expect "many: marked files with odd names" 'HEAD|.|main' 'WORK|.|change|3' DONE
 # ── What cannot be read ──────────────────────────────────────────────────────
 
 judge_fifo() {  # <what> <the FIFO's path> [<record>…]
-  OUT="$(p_timeout 5 "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?
-  expect "fifo: $1, within 5 s" "${@:3}" 'WORK|.|unread|*'
+  OUT="$(p_timeout "$SOON" "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?
+  expect "fifo: $1, within $SOON s" "${@:3}" 'WORK|.|unread|*'
   # Lets a git go that waits in open, where the code under test regressed.
   ( exec 3<>"$2" ) 2>/dev/null
 }
@@ -466,6 +473,21 @@ expect "other_filter: one that was touched, nobody knows how" 'HEAD|.|main' 'WOR
 printf 'other\n' >> "$W/x.bin"
 judge "$W"
 expect "other_filter: one with another size is a change" 'HEAD|.|main' 'WORK|.|change|1' DONE
+# Of two checkouts the one where that is so.
+filtered_world other_filter_wt crypt; g "$W" worktree add -q --detach .claude/worktrees/x; sleep 1.1; g "$W/.claude/worktrees/x" -c "filter.crypt.clean=cat '$TMP/pointer'" status
+printf 'LARGE\ncontent\n' > "$W/x.bin"; touch -t 202001010000 "$W/x.bin"
+judge "$W"
+expect "other_filter: one checkout of two" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.|unread|x.bin was touched*'
+# A name with a newline in it goes the same way, and a link has no filter.
+world other_filter_odd; printf '*.bin filter=crypt\n' > "$W/.gitattributes"; g "$W" config filter.crypt.clean "cat '$TMP/pointer'"; printf 'x\n' > "$W/two"$'\n'"lines.bin"; ln -s a.txt "$W/link.bin"; ln -s a.txt "$W/two"$'\n'"links.bin"; touch -t 202001010000 "$W/two"$'\n'"lines.bin"
+g "$W" add .; g "$W" commit -qm odd; g "$W" push -q origin main; g "$W" config --remove-section filter.crypt
+judge "$W"
+expect "other_filter: a name with a newline, not touched" 'HEAD|.|main' DONE
+cp -Rp "$W" "$TMP/other_filter_odd2"; W="$TMP/other_filter_odd2"; judge "$W"
+expect "other_filter: the same, touched" 'HEAD|.|main' 'WORK|.|unread|two?lines.bin was touched*'
+world other_filter_link; printf '*.bin filter=crypt\n' > "$W/.gitattributes"; ln -s a.txt "$W/link.bin"; ln -s a.txt "$W/two"$'\n'"links.bin"; g "$W" add .; g "$W" commit -qm link; g "$W" push -q origin main
+cp -Rp "$W" "$TMP/other_filter_link2"; W="$TMP/other_filter_link2"; judge "$W"
+expect "other_filter: links that were touched" 'HEAD|.|main' DONE
 # What git lfs pull did not get is a pointer in the checkout as well.
 filtered_world lfs_pointer lfs; cp "$TMP/pointer" "$W/x.bin"; g "$W" -c include.path="$TMP/lfs.conf" add x.bin; cp -Rp "$W" "$TMP/lfs_pointer2"; W="$TMP/lfs_pointer2"
 judge "$W"
@@ -726,6 +748,11 @@ expect "wt_outside: a worktree in a folder that nobody shows us" 'HEAD|.|main' '
 world wt_no_link; g "$W" worktree add -q --detach .claude/worktrees/x; mv "$W/.claude/worktrees/x/.git" "$TMP/link.was"
 judge "$W"
 expect "wt_no_link: a worktree whose folder lost its .git file" 'HEAD|.|main' 'WORK|.claude/worktrees/x|unread|*'
+
+world wt_commondir; g "$W" worktree add -q --detach .claude/worktrees/x; git clone -q "$TMP/world.git" "$W/vendor/y" 2>/dev/null
+printf '%s\n' "$(p_realdir "$W")/vendor/y/.git" > "$W/.git/worktrees/x/commondir"
+judge "$W"
+expect "wt_commondir: a worktree whose git directory says that it is another repository's" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'HEAD|vendor/y|main' 'WORK|.|unread|the linked worktree x: *'
 
 world wt_pruned; g "$W" worktree add -q --detach .claude/worktrees/x; mv "$W/.git/worktrees" "$TMP/worktrees.was"
 judge "$W"
@@ -1116,7 +1143,7 @@ mkdir -p "$TMP/soon"; mkfifo "$TMP/quiet"
 judge_soon() {  # <what> <record>…
   # Opened in the command itself: p_timeout runs it in the background, where bash
   # gives it /dev/null.
-  TMPDIR="$TMP/soon" p_timeout 5 bash -c 'exec "$1" "$2" <>"$3"' _ "$SCRIPT" "$W" "$TMP/quiet" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  TMPDIR="$TMP/soon" p_timeout "$SOON" bash -c 'exec "$1" "$2" <>"$3"' _ "$SCRIPT" "$W" "$TMP/quiet" >"$TMP/out" 2>"$TMP/err"; RC=$?
   OUT="$(cat "$TMP/out")"
   expect "waits: $1" "${@:2}"
   [[ "$RC" != 124 ]] || pkill -KILL -f "${TMP##*/}/(soon|${W##*/})/" 2>/dev/null
@@ -1194,8 +1221,8 @@ expect "off: a file switched off by a link to /dev/null" 'HEAD|.|main' DONE
 mkdir -p "$TMP/slow"; printf '#!/bin/sh\nexec sleep 30\n' > "$TMP/slow/find"
 printf '#!/bin/sh\nfor a in "$@"; do case "$a" in status|ls-files) exec sleep 30 ;; esac; done\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/slow/git"
 chmod +x "$TMP/slow/find" "$TMP/slow/git"
-judge_first() {  # <what> <record>…; within 5 s
-  OUT="$(PATH="$TMP/slow:$PATH" p_timeout 5 "$SCRIPT" "$W" --first 2>"$TMP/err")"; RC=$?
+judge_first() {  # <what> <record>…; within $SOON s
+  OUT="$(PATH="$TMP/slow:$PATH" p_timeout "$SOON" "$SCRIPT" "$W" --first 2>"$TMP/err")"; RC=$?
   expect "first: $1" "${@:2}"
 }
 world first; g "$W" checkout -qb feat/x; printf 'x\n' >> "$W/a.txt"
