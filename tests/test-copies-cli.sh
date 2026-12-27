@@ -325,6 +325,23 @@ cli list; is "list_altered: nothing is said of a copy as it was made" "" "$ERR"
 git config --file "$git/config" core.fsmonitor ./planted
 cli list; says "list_altered: what is new in the settings that the host's git goes by" "WARNING: $git is not as it was made. New in it: \"core.fsmonitor\"." "./runme.sh --copy 2"
 is "list_altered: and the list is there all the same" 0 "$RC"
+cli list; says "list_altered: each time" "WARNING: $git is not as it was made."
+# What it gives to look runs nothing: neither what the settings name nor what they include, on a
+# terminal, in the copy. git starts a pager there, and a copy's settings can name one.
+for key in core.pager pager.config; do git config --file "$git/config" "$key" "touch $TMP/ran-$key; cat"; done
+git config --file "$git/config" alias.config "!touch $TMP/ran-alias"; git config --file "$git/config" include.path "$TMP/included"; printf '[a]\n\tincluded = 1\n' > "$TMP/included"
+cli list; look="$(sed -n 's/.* runs nothing: //p' <<< "$ERR")"
+on_a_terminal() {  # <command>: in the copy's folder
+  if [[ "$_P_PTY_GNU" == 1 ]]; then (cd "$git/.." && script -qefc "bash -c $(printf '%q' "$1")" /dev/null); else (cd "$git/.." && script -q /dev/null bash -c "$1"); fi < /dev/null 2>&1
+}
+said="$(on_a_terminal "$look")"
+[[ "$said" == *core.fsmonitor=./planted* && "$said" != *a.included* ]] && pass "list_altered: the command shows the settings, and reads no others" || fail "list_altered: the command shows the settings, and reads no others: [$look] $said"
+is "list_altered: and runs nothing" "" "$(cd "$TMP" && ls -d ran-* 2>/dev/null)"
+on_a_terminal "git config --file $(printf '%q' "$git/config") --list" >/dev/null || true
+is "list_altered: the premise: without cat it would" "ran-pager.config" "$(cd "$TMP" && ls -d ran-* 2>/dev/null)"
+end="$(sed -n 's/.*take out what nobody needs: //p' <<< "$ERR")"
+for key in core.fsmonitor core.pager pager.config alias.config include.path; do bash -c "${end/<key>/"$key"}"; done
+cli list; is "list_altered: and with the other one it ends" "" "$(grep -v '^COPIES: looking' <<< "$ERR")"
 
 world 1 2 3; remember 1; before="$(looks)"; cli list
 is "list_looks: at those without a kept answer, once each" "$(( before + 2 ))" "$(looks)"
@@ -480,7 +497,7 @@ worktree() {
   mv "$WS/bookstore-$1" "$P/$1/bookstore"
 }
 world 1 2; worktree 1 "$WS/bookstore-1/.claude/worktrees/it's" feat/w; cli list
-says "worktree: the state names it and its branch" "branch feat/w in" ".claude/worktrees/it's"
+says "worktree: the state names it and its branch" "branch feat/w in" ".claude/worktrees/it?s"
 says "worktree: it says what comes before them" "Push what is in there first"
 is "worktree: the two commands that free the set" "  ./runme.sh --copy 1, then in the folder of bookstore:
     git -C .claude/worktrees/it\\'s checkout --detach origin/HEAD
@@ -771,7 +788,7 @@ cli list
 says "odd_names: list" "Bücher & 'mehr' 1" "feat/x?y" "all pushed, branch remains" "$P/1"
 no_controls "odd_names: list prints no control character"
 tty 'yes\n' '' rm 1
-is "odd_names: rm" 0 "$RC"; says "odd_names: rm shows the files" "a?b?c.env" "?d.env" "\\ e  f.env" "branch feat/z?w"
+is "odd_names: rm" 0 "$RC"; says "odd_names: rm shows the files" "a?b?c.env" "?d.env" "??e??f.env" "branch feat/z?w"
 no_controls "odd_names: rm prints no control character"
 not_there "odd_names: the set is gone" "$P/1"; there "odd_names: the original is not" "$odd/a.txt"
 LAUNCHER="$was"

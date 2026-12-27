@@ -10218,17 +10218,20 @@ run_container() {
   # ai-containers.owner, this HOME's id, as the volumes a launch makes carry it:
   # group.sh rm, on a daemon several homes share, tells another home's container
   # from this one's by it (the review of feature-gaps review GAP-35).
-  local _run_rc=0 _run_own
+  local _run_rc=0 _run_own _run_sets=""
   local -a _run_ownlab=()
   if _run_own="$(ai_containers_owner_id 2>/dev/null)"; then _run_ownlab=(--label "ai-containers.owner=$_run_own"); fi
   # The set of copies this container has: by this, a launch sees that it is taken also
   # where this launcher is gone (copies-lib.sh). One moment is open: where this launcher
   # alone is killed (SIGKILL) while docker still creates the container, nothing shows the
   # set as taken until the container runs (_launch_copies_give_back waits for that).
-  # A launch without copies that mounts a set by hand has it as well. The label can name one:
-  # of several, the others are taken only as long as this launcher runs.
+  # A launch without copies that mounts sets by hand has them as well. All of them are in the one
+  # label, a comma between them: of two with one name docker keeps the last.
   if [[ -n "$_launch_set" ]]; then _run_ownlab+=(--label "ai-containers.copyset=${COPIES_PROJECT##*/}/$_launch_set")
-  elif (( ${#_launch_held[@]} > 0 )); then _run_ownlab+=(--label "ai-containers.copyset=${_launch_held[0]##*/}/${_launch_held[1]}"); fi
+  elif (( ${#_launch_held[@]} > 0 )); then
+    printf -v _run_sets '%s/%s,' "${_launch_held[@]##*/}"
+    _run_ownlab+=(--label "ai-containers.copyset=${_run_sets%,}")
+  fi
   _run_name="$container_name"
   docker run -it --rm --pull=never \
     --name "$container_name" \
@@ -10485,7 +10488,7 @@ _launch_in_copies() {
   # Of every set, also of those that this launch passed over: a container on a Mac reaches a
   # copy's own settings as .git/CONFIG, past the mount, and where its launcher was killed nobody
   # has put them back (_ro_files_restore).
-  copies_altered || true
+  copies_altered --once || true
   if (( ${#_copied_to[@]} == 0 )); then
     [[ -z "$_copies_want" ]] || _launch_copies_none
     copies_release
@@ -10740,14 +10743,16 @@ _launch_copies_judge() {
 # One that holds no set has nothing to show, but for this launch's own with copies on, which is
 # about to.
 _launch_copies_dirs() {
-  local dir owners rc began=$SECONDS
-  local -a others=("$HOME/ai-containers-copies") more=() alive=()
+  local dir owners rc i at fd end=$(( SECONDS + _ac_read_secs ))
+  local -a others=("$HOME/ai-containers-copies") more=() alive=() ask=() fds pids
+  local -A line_of=() asked=()
   if [[ -e "$copies_dirs_file" || -L "$copies_dirs_file" ]]; then
     if [[ -f "$copies_dirs_file" && ! -L "$copies_dirs_file" ]] && { mapfile -t -n 1001 more < "$copies_dirs_file"; } 2>/dev/null; then
       if (( ${#more[@]} > 1000 )); then
         printf 'COPIES: %s has more than 1000 lines, and what comes behind them is not looked at. Take out those whose folder is gone\n' "$(_term "$copies_dirs_file")" >&2
       fi
       others+=("${more[@]:0:1000}")
+      for i in "${!more[@]}"; do line_of["/${more[i]}"]=$(( i + 1 )); done
     else
       printf 'COPIES: %s cannot be read, so this launch does not know where other projects have copies\n' "$(_term "$copies_dirs_file")" >&2
     fi
@@ -10755,17 +10760,35 @@ _launch_copies_dirs() {
   dirs=() whose=() silent=()
   if [[ -z "${2:-}" ]]; then dirs+=("$1"); whose+=(""); alive+=("$1"); fi
   for dir in "$1" "${others[@]}"; do
-    [[ "$dir" == /* && -z "${silent["/$dir"]:-}" ]] && ! _is_word "$dir" ${dirs[@]+"${dirs[@]}"} || continue
-    owners="" rc=0
-    # Ten seconds for all of them: behind each can be a disk that is not there any more.
-    if (( SECONDS - began >= 10 )); then rc=2
-    else _ac_read_bounded owners "${BASH:-bash}" -c "$_launch_copies_owners" _ "$dir" || rc=$?; fi
-    if (( rc == 2 )); then
-      silent["/$dir"]=1
-      printf 'COPIES: %s, where launches have kept copies, does not answer. Whether this launch shows it to a container goes by its name alone\n' "$(_term "$dir")" >&2
-    elif (( rc != 0 )) || _is_one_of "$dir" ${alive[@]+"${alive[@]}"}; then continue
-    else alive+=("$dir"); fi
-    dirs+=("$dir"); whose+=("$owners")
+    [[ "$dir" == /* && -z "${asked["/$dir"]:-}" ]] && ! _is_word "$dir" ${dirs[@]+"${dirs[@]}"} || continue
+    asked["/$dir"]=1; ask+=("$dir")
+  done
+  # Behind each can be a disk that is not there any more, so they are asked side by side, and
+  # there is one time limit for all. As _ac_read_bounded asks; no more than a hundred at once,
+  # since a Mac gives a program 256 open files.
+  for (( at = 0; at < ${#ask[@]}; at += 100 )); do
+    fds=() pids=()
+    for dir in "${ask[@]:at:100}"; do
+      exec {fd}< <(exec "${BASH:-bash}" -c "$_launch_copies_owners" _ "$dir" 2>/dev/null)
+      fds+=("$fd"); pids+=("$!")
+    done
+    for i in "${!fds[@]}"; do
+      dir="${ask[at + i]}" fd="${fds[i]}" owners="" rc=0
+      IFS= read -r -d '' -t "$(( end > SECONDS ? end - SECONDS : 0 )).01" -u "$fd" owners || rc=$?
+      exec {fd}<&-
+      if (( rc > 128 )); then
+        kill -KILL "${pids[i]}" 2>/dev/null || true
+        silent["/$dir"]=1 owners=""
+        printf 'COPIES: %s, where launches have kept copies, does not answer. Whether this launch shows it to a container goes by its name alone.' "$(_term "$dir")" >&2
+        [[ -z "${line_of["/$dir"]:-}" ]] || printf ' If it is gone for good, take line %s out of %s' "${line_of["/$dir"]}" "$(_term "$copies_dirs_file")" >&2
+        printf '\n' >&2
+      else
+        while [[ "$owners" == *[$'\r\n'] ]]; do owners="${owners%?}"; done
+        [[ -n "$owners" ]] && ! _is_one_of "$dir" ${alive[@]+"${alive[@]}"} || continue
+        alive+=("$dir")
+      fi
+      dirs+=("$dir"); whose+=("$owners")
+    done
   done
 }
 _is_word() { local other; for other in "${@:2}"; do [[ "$1" != "$other" ]] || return 0; done; return 1; }   # <text> <text>…
@@ -10993,7 +11016,7 @@ _launch_copies_for_container() {
   [[ -d "$copy/.git" && ! -L "$copy/.git" ]] && _cd_phys g "$copy/.git" || _launch_copies_unfit "$copy" "it has no folder .git"
   mapfile -t lines < "$list"
   for line in "${lines[@]}"; do
-    _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(_term "${line:0:200}")"
+    _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(_copies_shown "$line")"
     if [[ "$line" == *hooks && ! -e "$g/$line" && ! -L "$g/$line" ]] && _launch_copies_plain "$g" "${line%hooks}config"; then
       mkdir -- "$g/$line" 2>/dev/null || true
     fi
@@ -11189,9 +11212,11 @@ _launch_copies_remember() {
     local answer=1 mend
     trap - INT
     # Right after the session is when you may open the set in an editor.
-    copies_altered "$_launch_set" || true
+    copies_altered --once "$_launch_set" || true
     _copies_found=()                 # what a look at another set found, before the launch
     copies_remember "$_launch_set" || answer=""
+    # Once more, for the repositories that this look has found in the copies.
+    copies_altered --once "$_launch_set" || true
     mend="$(_copies_say_mend "$_launch_set" 2>&1)"
     mend="${mend//"./runme.sh --copy $_launch_set"/"$(_launch_copies_again)"}"
     [[ -n "$answer$mend" ]] || exit 0

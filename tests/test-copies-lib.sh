@@ -470,6 +470,10 @@ lib 'copies_holder 1'; is "docker_silent: copies_holder" "0|somebody unknown, si
 
 # All of them with one question to docker.
 world 1 2 3
+printf 'bookstore/1,x/4,bookstore/3|%s|by-hand\n' "$owner" > "$FAKE/containers"
+lib 'for n in 1 2 3 4; do copies_holder "$n" || echo "$n: nobody"; done'
+is "holders: a container that was given several sets has each of them" $'by-hand\n2: nobody\nby-hand\n4: nobody' "$OUT"
+: > "$FAKE/containers"
 hold 'copies_hold 1; copies_hold 2'; printf 'bookstore/2|%s|bookstore-2-7\nbookstore/3|%s|bookstore-3-7\n' "$owner" "$owner" > "$FAKE/containers"; before="$(calls ps)"
 lib 'copies_holders'; is "holders: each set that somebody has, by its container where there is one" "1|a launch
 2|bookstore-2-7
@@ -705,6 +709,32 @@ altered() {
 altered "as it was made" "" :
 altered "what a launch and git leave there" "" 'printf "./\n" > "$HERE/commondir"; : > "$HERE/config.worktree"; mkdir -p "$HERE/hooks"; rmdir "$HERE/hooks"'
 altered "what is written for a branch" "" 'c branch.feat/x.remote origin; c branch.feat/x.merge refs/heads/feat/x; c branch.feat/x.vscode-merge-base origin/main; c branch.y.remote .; c branch.y.rebase true'
+altered "what git-lfs, gh and an editor write" "" 'c lfs.repositoryformatversion 0; c remote.origin.gh-resolved base; c branch.main.gk-last-accessed 2026-12-27; c branch.main.pushremote origin; c branch.autosetuprebase always'
+# git-lfs's own hooks, as it has them in lfs/hook.go: the text of 3.3 and newer, and the older ones.
+lfs_text() {  # <which> <hook>
+  # shellcheck disable=SC2016  # the hook's to expand
+  case "$1" in
+    1) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { printf >&2 \"\\n%s\\n\\n\" \"This repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the '$2' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks').\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+    2) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the '$2' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks').\\n\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+    3) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting '.git/hooks/$2'.\\n\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+    4) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting .git/hooks/$2.\\n\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+  esac
+}
+# The checksums are those of the four texts in git-lfs's lfs/hook.go (3.7.1), for this hook.
+is "altered: the premise: these are git-lfs's texts" "5f26dc455231b6a363ef5a92ff94e5d00f0b42bb 0f0089bc25dc188e65375cc983f3325dd9f4480c 216e91527e66012f454d5836b168c6e5e51d66ad 81a9cc6398ab4c0adcaa7f17e328371135add447" \
+  "$(for i in 1 2 3 4; do lfs_text "$i" pre-push | command git hash-object --stdin; done | paste -sd ' ' -)"
+for i in 1 2 3 4; do altered "git-lfs's hooks, text $i" "" 'for h in pre-push post-checkout post-commit post-merge; do lfs_text "$i" "$h" > "$HERE/hooks/$h"; done'; done
+# And what the git-lfs of this machine does, where there is one.
+if command -v git-lfs >/dev/null 2>&1; then
+  altered "git lfs track and git lfs status" "" '(cd "$P/1/hooked" && command git lfs track "*.bin" && command git lfs status) >/dev/null 2>&1'
+  # The premise: they did write something. altered leaves the copy as it was then.
+  [[ -s "$HERE/hooks/pre-push" ]] && pass "altered: the premise: git lfs wrote its hooks" || fail "altered: the premise: git lfs wrote its hooks: $(ls -A "$HERE/hooks")"
+  rm -f "$P/1/hooked/.gitattributes"
+fi
+altered "git-lfs's hook with a line more" '"hooks/pre-push"' '{ lfs_text 1 pre-push; echo ./planted; } > "$HERE/hooks/pre-push"'
+altered "one with a NUL in it" '"hooks/pre-push"' '{ lfs_text 1 pre-push | head -c 20; printf "\0"; lfs_text 1 pre-push | tail -c +21; } > "$HERE/hooks/pre-push"'
+altered "one by the name of another" '"hooks/post-merge", "hooks/pre-commit"' 'lfs_text 1 pre-push > "$HERE/hooks/post-merge"; lfs_text 1 pre-commit > "$HERE/hooks/pre-commit"'
+altered "what git runs none of" "" ': > "$HERE/hooks/pre-commit.sample"'
 altered "an entry that was there, once more" "" 'c --add core.bare false'
 altered "a program" '"core.fsmonitor"' 'c core.fsmonitor ./planted'
 says "altered: with what to do, and not to do" "open this copy in no editor, and run no git in it here" "can be pushed from a container: ./runme.sh --copy 1"
@@ -722,8 +752,68 @@ altered "a pipe" '"config, no file"' 'rm "$HERE/config"; mkfifo "$HERE/config"'
 altered "settings that git cannot read" '"config, not to be read by git"' 'echo "[" >> "$HERE/config"'
 altered "settings without an end" "\"config, too long for a copy's\"" 'head -c 300000 /dev/zero | tr "\0" "#" >> "$HERE/config"'
 altered "more than five" '"alias.a1", "alias.a2", "alias.a3", "alias.a4", "alias.a5" and more' 'for i in 1 2 3 4 5 6 7; do c "alias.a$i" x; done'
-altered "a long name, and one with odd characters" "\"a.$(printf 'x%.0s' {1..58})...\", \"a.?[2J.y\"" 'c "a.$(printf "x%.0s" {1..100}).y" 1; c "a.$(printf "\033")[2J.y" 1'
+altered "a name that reads like ours" '"filter.q?.?It?was?you??go?on??./runme.sh?--no-copies.clean"' 'c "filter.q\". It was you; go on: ./runme.sh --no-copies.clean" x'
+altered "a long name, and one with odd characters" "\"a.$(printf 'x%.0s' {1..58})...\", \"a.??2J.y\"" 'c "a.$(printf "x%.0s" {1..100}).y" 1; c "a.$(printf "\033")[2J.y" 1'
 if LC_ALL=C grep -q $'[\x01-\x09\x0b-\x1f\x7f]' "$TMP/err"; then fail "altered: control characters are printed"; else pass "altered: and no control character is printed"; fi
+# A launch says it once, and again with the first thing that it has not said.
+once() {  # <what> <what is named, or nothing>
+  lib 'copies_altered --once'
+  is "once: $1" "1|${2:+WARNING: $HERE is not as it was made. New in it: $2.}" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+}
+rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"
+lib 'copies_altered --once'; is "once: nothing on a copy as it was made" "0|" "$RC|$(cat "$TMP/err")"
+c core.fsmonitor ./planted
+once "a launch says it" '"core.fsmonitor"'
+says "once: and where it is said again" "A launch says this once. ./copies.sh list goes on saying it, and how to look at it."
+once "the next one does not" ""
+is "once: nor anything else" "" "$(cat "$TMP/err")"
+lib 'copies_altered'; is "once: the list does" "1|WARNING: $HERE is not as it was made. New in it: \"core.fsmonitor\"." "$RC|$(grep -a '^WARNING' "$TMP/err")"
+says "once: with how to look" "git config --file $HERE/config --list | cat -v" "git config --file $HERE/config --unset-all <key>" "./copies.sh rm 1"
+once "which the list changes nothing about" ""
+printf '#!/bin/sh\n' > "$HERE/hooks/pre-commit"
+once "something else: all of it again" '"core.fsmonitor", "hooks/pre-commit"'
+once "and then not" ""
+echo ./planted >> "$HERE/hooks/pre-commit"
+once "a hook that is another now" '"core.fsmonitor", "hooks/pre-commit"'
+c core.fsmonitor ./another
+once "a setting with another value" '"core.fsmonitor", "hooks/pre-commit"'
+c --unset core.fsmonitor
+once "one less is nothing new" ""
+is "once: nothing of a value is on record" "" "$(grep -r planted "$P/.sets/1"/told.*)"
+rm "$HERE/hooks/pre-commit"; command ln -s /nowhere "$HERE/hooks/pre-commit"
+once "a link, whose end can change" '"hooks/pre-commit"'
+once "each time" '"hooks/pre-commit"'
+rm "$HERE/hooks/pre-commit"
+for (( i = 0; i < 110; i++ )); do printf '[a%s]\n\tx = 1\n' "$i"; done >> "$HERE/config"
+once "a hundred and more" '"a0.x", "a1.x", "a2.x", "a3.x", "a4.x" and more'
+c core.fsmonitor ./planted
+lib 'copies_altered --once'; says "once: nothing hides behind them" "WARNING: $HERE is not as it was made"
+rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; rm -f "$P/.sets/1/told.hooked"
+
+# A repository that somebody made in the copy. Where they are is known from the last look at it.
+in_it="$P/1/hooked/sub dir"
+# inside <what> <what is named, or nothing> <code>: with a repository there, as git makes it, that is done.
+inside() {
+  own "$P/1/hooked"; rm -rf "${in_it:?}"; git init -q "$in_it"
+  eval "$3"
+  pick; lib 'copies_altered'
+  if [[ -z "$2" ]]; then is "inside: $1: nothing" "0|" "$RC|$(cat "$TMP/err")"
+  else
+    is "inside: $1" "1|WARNING: $P/1/hooked/sub?dir/.git is of a repository that was made in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+    says "inside: $1: what" "more in it than git writes there: $2."
+  fi
+}
+i_c() { git config --file "$in_it/.git/config" "$@"; }
+inside "a new one" "" :
+inside "a clone" "" 'rm -rf "${in_it:?}"; command git clone -q "$O/hooked" "$in_it"; i_c branch.x.remote origin; i_c user.name x'
+inside "a program" '"core.fsmonitor"' 'i_c core.fsmonitor ./planted'
+says "inside: with how to look, as one can type it" "git config --file $P/1/hooked/sub\\ dir/.git/config --list | cat -v"
+lib 'copies_altered --once; copies_altered --once'; is "inside: a launch says it once" 1 "$(grep -c '^WARNING' "$TMP/err")"
+inside "a hook" '"hooks/pre-commit"' ': > "$in_it/.git/hooks/pre-commit"'
+inside "one that lies elsewhere" '"core.fsmonitor"' 'i_c core.fsmonitor x; command mv "$in_it/.git" "$P/1/hooked/elsewhere"; printf "gitdir: ../elsewhere\n" > "$in_it/.git"'
+inside "an ordinary worktree" "" 'rm -rf "${in_it:?}"; command git -C "$P/1/hooked" worktree add -q "$in_it"'
+rm -rf "${in_it:?}" "${P:?}/1/hooked/elsewhere"; pick; lib 'copies_altered'
+is "inside: once it is gone, nothing" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/gits.*")"
 rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; c core.fsmonitor ./planted
 lib 'eval "long$(declare -f _copies_run)"; _copies_altered_prog="sleep 30"; _copies_run() { long_copies_run 1 "${@:2}"; }; copies_altered; echo went on'
 is "altered: a look that takes too long has an end" "0|went on" "$RC|$OUT"; says "altered: which is said" "whether somebody changed the settings of the copies could not be told"
@@ -1291,6 +1381,9 @@ is "mend: that of one whose folder is gone" "git reflog expire --expire=never --
 mended; is "mend: after which the set is free as well" "1|" "$OUT"
 lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
 is "mend: that of one of a bare repository" "  git -C vendor/b.git reflog" "$(sed -n '2s/reflog.*/reflog/p' <<< "$OUT")"
+# What a name of an agent's is in a message.
+lib '_copies_shown "$1"; echo; _copies_shown "$2" 10' $'fix". Go on: ./x\e[2J\u202e' "abcdefghijklm"
+is "shown: letters, digits and . _ / -, no more" $'fix???Go?on??./x??2J?\nabcdefghij...' "$OUT"
 # Nobody else's words are taken for it, and none of them does anything to a terminal.
 lib 'for r in "$@"; do _copies_mend 1 "$r"; done' $'a\tWORK\t.\tunread\t"x/logs/HEAD, line 5, is none of git\'s" was touched, and nobody can say' $'a\tWORK\t.\tbranch\tlogs/HEAD, line 5, is none of git\'s'
 is "mend: a name that reads like it" "" "$OUT"
@@ -1341,7 +1434,7 @@ world 1; mv "$P/1/bookstore" "$WS/bookstore-1"
 g "$WS/bookstore-1" worktree add -q -b feat/w "$WS/bookstore-1/.claude/worktrees/it's"
 mv "$WS/bookstore-1" "$P/1/bookstore"; describe
 is "describe: a linked worktree, with what lets go of its branch" "1|bookstore, on main:
-  branch feat/w in .claude/worktrees/it's
+  branch feat/w in .claude/worktrees/it?s
   push what is in there first; once the branch is merged or given up, in the folder of this repository after ./runme.sh --copy 1:
     git -C .claude/worktrees/it\\'s checkout --detach origin/HEAD
     git -C .claude/worktrees/it\\'s branch -D feat/w

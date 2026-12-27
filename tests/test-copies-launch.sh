@@ -1120,6 +1120,10 @@ case_copies_exposed() {
     "         lies in set 1 in the folder for the copies, $SETS: no launch with copies gets that until this one has ended."
   has "copies_exposed: and the container has its label" ai-containers.copyset=bookstore/1
   is "copies_exposed: afterwards nobody has it" "" "$(held bookstore)"
+  mkdir -p "$SETS/bookstore/2" "$SETS/bookstore/.sets/2"
+  launch EXTRA_MOUNTS="$SETS/bookstore" restricted "$DEV/ui"
+  has "copies_exposed: with several sets, the label has them all" ai-containers.copyset=bookstore/1,bookstore/2
+  rmdir "$SETS/bookstore/2" "$SETS/bookstore/.sets/2"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
   refused "copies_exposed: which is refused with copies on" "lies in the folder for the copies"
   # With copies off as well while somebody has it: a launch, by its record, or a container.
@@ -1162,7 +1166,7 @@ case_copies_exposed() {
 case_copies_of_others() {
   # The project two has its copies in a folder of its own, which bookstore's settings do not name.
   local dev="$DEV" data="$HOME_DIR/data" book="$DEV/bookstore/.ai-containers" two="$HOME_DIR/other/two/.ai-containers"
-  local list="$HOME_DIR/.ai-containers/copies-dirs.conf" copies i
+  local list="$HOME_DIR/.ai-containers/copies-dirs.conf" copies i took
   world
   mkdir -p "$HOME_DIR/other" "$data"; ln -s data "$HOME_DIR/linked"
   DEV="$HOME_DIR/other"; project two; DEV="$dev"
@@ -1233,13 +1237,21 @@ case_copies_of_others() {
     done
     chmod 600 "$list"
   fi
-  printf '%s\n' "$HOME_DIR/dead/copies" "$data/copies" > "$list"; mkdir -p "$HOME_DIR/dead/copies"
+  { printf '%s\n' "$HOME_DIR/dead/copies" "$data/copies"; for i in 1 2 3 4 5; do echo "$HOME_DIR/dead/$i"; done; } > "$list"; mkdir -p "$HOME_DIR/dead"/{copies,1,2,3,4,5}
   # shellcheck disable=SC2016  # the launcher's to expand
   in_the_launcher '_launch_copies_owners='"'"'[[ "$1" != */dead/* ]] || exec sleep 60
 '"'"'"$_launch_copies_owners"'
   launch EXTRA_MOUNTS="$DEV/ui" restricted ..
-  is "copies_of_others: a folder that does not answer holds nobody up" 0 "$RC"
-  says_once "copies_of_others: and it is said" "COPIES: $HOME_DIR/dead/copies, where launches have kept copies, does not answer."
+  is "copies_of_others: folders that do not answer hold nobody up" 0 "$RC"
+  says "copies_of_others: and it is said, with the line to take out" "COPIES: $HOME_DIR/dead/copies, where launches have kept copies, does not answer. Whether this launch shows it to a container goes by its name alone. If it is gone for good, take line 1 out of $list" \
+    "COPIES: $HOME_DIR/dead/5, where launches have kept copies, does not answer. Whether this launch shows it to a container goes by its name alone. If it is gone for good, take line 7 out of $list"
+  # Six of them, and one time limit for all.
+  # shellcheck disable=SC2016  # the launcher's to expand
+  in_the_launcher 'eval "timed$(declare -f _launch_copies_dirs)"; _launch_copies_dirs() { local t=${EPOCHREALTIME/[.,]/}; timed_launch_copies_dirs "$@"; echo "$(( (${EPOCHREALTIME/[.,]/} - t) / 1000 ))" > "$HOME/took"; }
+'
+  launch EXTRA_MOUNTS="$DEV/ui" restricted ..
+  took="$(cat "$HOME_DIR/took")"
+  if (( took < 4500 )); then pass "copies_of_others: all of them in the time of one"; else fail "copies_of_others: all of them in the time of one: $took ms"; fi
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR/dead" restricted ..
   refused "copies_of_others: by its name it is still kept from a container" "ERROR: $HOME_DIR/dead, mounted writable at" "shows the folder for the copies of other projects, $HOME_DIR/dead/copies:"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data" restricted ..
@@ -1438,7 +1450,10 @@ case_own_settings() {
   silent_on "own_settings: nothing of its own" "WARNING: $SETS/bookstore/2"
   launch SANDBOX_COPIES=on restricted .. --copy 1
   has "own_settings: who goes on in that set" ai-containers.copyset=bookstore/1
-  is "own_settings: is told before, and when the container has ended" 2 "$(grep -cF "WARNING: $git is not as it was made" "$ERR")"
+  silent_on "own_settings: is not told again what a launch has said" "WARNING: $git is not as it was made"
+  git config --file "$git/config" core.fsmonitor ./another
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "own_settings: something new is told, and once in a launch" 1 "$(grep -cF "WARNING: $git is not as it was made" "$ERR")"
   git config --file "$git/config" --unset core.fsmonitor
   git config --file "$git/modules/lib/config" alias.x '!y'
   launch SANDBOX_COPIES=on restricted .. --copy 2
@@ -1451,6 +1466,21 @@ case_own_settings() {
   rm "$FAKE/session" "$git/hooks/pre-commit"
   launch SANDBOX_COPIES=on restricted .. --copy 1
   silent_on "own_settings: and then nothing any more" "WARNING: $SETS"
+
+  # A repository of its own in the copy: said when that container has ended, or by the next
+  # launch where its launcher was killed.
+  # shellcheck disable=SC2016  # the session's to expand
+  printf 'git init -q %q/../sub; git config --file %q/../sub/.git/config core.fsmonitor ./planted\n' "$git" "$git" > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  says_once "own_settings: a repository that the container made in the copy" "WARNING: ${git%/.git}/sub/.git is of a repository that was made in this copy, and has"
+  says "own_settings: with what is in it" '         more in it than git writes there: "core.fsmonitor".'
+  rm -rf "${git:?}/../sub"; rm "$FAKE/session"
+  # shellcheck disable=SC2016  # the session's to expand
+  printf 'git init -q %q/../other; git config --file %q/../other/.git/config core.fsmonitor ./planted; : > %q; exec sleep 20\n' "$git" "$git" "$FAKE/planted-2" > "$FAKE/session"
+  if start planted-2 SANDBOX_COPIES=on restricted .. --copy 1; then signal KILL; wait "$STARTED" 2>/dev/null; fi
+  rm "$FAKE/session"; rm -f "$FAKE/state"
+  launch SANDBOX_COPIES=on restricted ..
+  says_once "own_settings: and by the next launch, where the launcher was killed" "WARNING: ${git%/.git}/other/.git is of a repository that was made in this copy, and has"
 }
 case_settings_first() {
   world

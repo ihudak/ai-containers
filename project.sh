@@ -445,12 +445,17 @@ _prj_sets_unnamed() {
 # count, unless with any. rc 1 when docker could not list them.
 _prj_sets_containers() {
   local out label owner name own
+  local -a labels
   out="$(docker ps --filter label=ai-containers.copyset \
     --format '{{.Label "ai-containers.copyset"}}|{{.Label "ai-containers.owner"}}|{{.Names}}' 2>/dev/null)" || return 1
   own="$(prj_owner)" || own=""
   while IFS='|' read -r label owner name; do
-    [[ -n "$name" && "${label%/*}" == "${COPIES_PROJECT##*/}" ]] || continue
-    if [[ -n "${1:-}" || -z "$owner" || -z "$own" || "$owner" == "$own" ]]; then printf '%s|%s\n' "${label##*/}" "$name"; fi
+    [[ -n "$name" ]] && [[ -n "${1:-}" || -z "$owner" || -z "$own" || "$owner" == "$own" ]] || continue
+    # Several sets, with a comma between them, where a launch without copies was given them.
+    IFS=, read -r -a labels <<< "$label"
+    for label in "${labels[@]}"; do
+      [[ "${label%/*}" != "${COPIES_PROJECT##*/}" ]] || printf '%s|%s\n' "${label##*/}" "$name"
+    done
   done <<< "$out"
 }
 
