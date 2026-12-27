@@ -65,7 +65,10 @@ Look at the reason first. The launch says it in brackets, and `./copies.sh list`
 - **`main` was rewritten on the server** (a "force push"). Then your copy has commits that the server no longer has, and they count as not pushed. If nothing in them is yours: in the container, `git fetch origin`, then `git reset --hard origin/main`. This throws away every commit and every change on `main` that is only in this copy.
 - **Files that git ignores in your own folder are new files in the set.** Perhaps your private ignore list, `.git/info/exclude`, is a link to a file somewhere else, or `core.excludesFile` in the settings of the repository names a file outside it. Neither is followed, and the launch that made the set said so in a `WARNING:`. Write the lines into a real file `.git/info/exclude` in your own folder, and remove the set.
 - **A brand-new set is not free.** Perhaps the repository has two files whose names differ only in upper and lower case, and your disk takes them for one. The launch says so: `set 1 will not be handed out again once this launch is over`. Such a set works. Remove it when you have finished.
-- **`could not be checked`, or `not checked` in the list.** The reason stands behind it. The launcher needs Docker and its helper image to look at a set, and it stops after 30 seconds. Try again when your machine is less busy. `./copies.sh rm` says of such a set that it `can hold work that is not listed here`: look into the folder yourself before you say yes.
+- **`could not be checked`, or `not checked` in the list.** The reason stands behind it. The launcher needs Docker and its helper image to look at a set, and it stops each step after 30 seconds. Try again when your machine is less busy. `./copies.sh rm` says of such a set that it `can hold work that is not listed here`: look into the folder yourself before you say yes.
+- **`.git/logs/HEAD, line 2, is none of git's`.** Git writes a list of what was checked out when. In this set, the list is damaged, for example because the disk was full. The launch, and `./copies.sh list`, print the command that takes out the damaged lines. Type it in the container of this set. Nothing else is lost.
+- **`.git/logs/HEAD has more than 20000 lines`,** or `is larger than 16 MB, and not read`. The same list is too long to be looked through. The launch, and `./copies.sh list`, print two commands. The first one shows the list. Look there for commits that you still need, and give each of them a branch: `git branch <name> <id of the commit>`. The second one takes out what is older than 30 days.
+- **`put aside until this Mac is started anew`.** See [the table below](#warnings-about-copies).
 
 If nothing helps, save what you need by pushing it, and remove the set: `./copies.sh rm 3` shows what is left in it, and asks. The next launch makes a new one.
 
@@ -96,7 +99,7 @@ Where the table gives a `git` command and does not say "in your own folder", typ
 
 - **The container cannot log in to your git server.** It uses the logins of its [container group](groups.md), not those of your machine. Try `git fetch` in the container, and look at the message.
 - **The server is not allowed** in `restricted` mode. Then each start waits the full 30 seconds. [Reviewing blocked traffic](security.md#reviewing-blocked-traffic) shows what was blocked, and how to allow it.
-- **The server is slow or cannot be reached.** After 3 seconds a line says `is still being fetched; Ctrl-C goes on without it`.
+- **The server is slow or cannot be reached.** After 3 seconds a line says `is still being fetched; Ctrl-C goes on without it`. If nothing happens after Ctrl-C, press it again.
 
 When it works again, run `git pull` in the container.
 
@@ -122,48 +125,59 @@ python3 -m venv .venv
 
 You need this once for each set.
 
+### Warnings about copies
+
+A `WARNING:` does not stop the launch. It names something that you should look at.
+
+| The message says | What it means | What to do |
+|---|---|---|
+| `is not as it was made. New in it: "core.pager", "hooks/pre-commit"` | In this copy there are settings or hooks that were not there when it was made. You wrote them on your machine, or a container did. Git on your machine would follow them. | Until you know more, do not open this copy in an editor, and run no git in it on your machine. In a container you can go on working with it. See [below](#settings-or-hooks-that-were-not-there). |
+| `is of a repository that was made in this copy, and has more in it than git writes there` | An agent made a repository of its own inside the copy, and it has unusual settings. That can be harmless, for example a test of your project. | The same. |
+| `mounted writable at /workspace/data`, and then `shows the folder for the copies`, and `this container can write to every set` | With copies off: one of your mounts contains a folder with copies, of this project or of another one. | Take this folder out of `EXTRA_MOUNTS`, or mount a smaller one. With copies on, the same mount stops the launch. |
+| `mounted read-only at /workspace/data`, and then `this container can read every set` | The same with a read-only mount. | The same, if the container should not see the other sets. |
+| `set 1 is put aside until this Mac is started anew` | The program that copies was killed, and something of it may still run. | Nothing. The next launch takes another set. After a restart of your Mac you can use this one again. [Why](container-copies.md#the-second-wall). |
+| `copies are made without the wall that keeps the copying to its own folder` | Your machine cannot build the second wall. The reason stands in the same line. | See [The second wall](container-copies.md#the-second-wall). |
+
+A line about something that is `not in the copy` is explained in [What a copy holds](container-copies.md#what-a-copy-holds).
+
+#### Settings or hooks that were not there
+
+A launch says this once. `./copies.sh list` says it as long as it is so, and prints the commands for your folder. In this example it is set 1 of the project `bookstore`.
+
+1. **Look at the settings.** This only shows the file, and runs nothing:
+
+   ```bash
+   cat -v ~/ai-containers-copies/bookstore/1/bookstore/.git/config
+   ```
+
+2. **Did you do this yourself,** with `git config` in the copy on your machine, or with a program that installs hooks? Then it does no harm. But it does not count in the container.
+3. **If not, take it out.** Use the names from the message. `core.pager` is a setting, and `hooks/pre-commit` is a file:
+
+   ```bash
+   GIT_DIR=/dev/null git config --file ~/ai-containers-copies/bookstore/1/bookstore/.git/config --unset-all core.pager
+   rm ~/ai-containers-copies/bookstore/1/bookstore/.git/hooks/pre-commit
+   ```
+
+   Please do not leave out `GIT_DIR=/dev/null`. With it, git does not follow the settings that you want to remove.
+4. **Or remove the whole set.** This is the simplest way. First push what you still need, from a container: `./runme.sh --copy 1`. Then, on your machine: `./copies.sh rm 1`.
+
 ### A launch with copies stops
 
-The launch says `ERROR:` and the reason. Your own folder is unchanged. To start a container without waiting for a solution, share your own folders this time: `./runme.sh --no-copies`.
+The launch says `ERROR:` and the reason. Your own folder is unchanged.
 
-- **`origin/HEAD is not set, so the default branch is not known`.** Your own folder does not know which branch is the default one. Look at the page of the repository on your git server, which says it. The message gives you a command for the branch that it takes for the default one. If that is the right one, copy the command and run it. If not, run `git remote set-head origin -a` in the folder that the message names. Then launch again.
-- **`git 2.32 or newer is needed, and this is 2.25.1`.** Install a newer git on your machine, or work without copies.
-- **`somebody keeps changing ...; try again later`.** A program is writing in your own folder while the copy is made. Wait until it has finished, and launch again.
-- **`.git is a link that leads out of the original`,** or `.git` names a repository somewhere else that does not name this folder in turn. The launcher does not copy from there, because an agent could have written that. The message tells you which command makes it right. Run it **only** if you know that this other folder belongs to your repository. If you do not know it, change nothing there, and make a fresh clone in another folder.
-- **`borrows objects from another repository`.** Your own folder was made with `git clone --shared` or `--reference`, so it needs the files of another folder. There is no copy of such a repository. If you made it so yourself, the message gives you the command that brings everything into your folder. If you did not, an agent can have written this: do what the message says for that case.
-- **`git had not ended after ... seconds`.** Git waits for something in your own folder, for example for a file that is no ordinary file. The message shows what git was asked to do.
+**If a copy cannot be made,** because git is too old, the disk is full, `origin/HEAD` is not set, or for a similar reason: [When a copy cannot be made](container-copies.md#when-a-copy-cannot-be-made) has a table with each message, and what to do.
+
+A launch with copies can also stop for these reasons:
+
 - **`shows the folder for the copies`.** One of your mounts, for example `EXTRA_MOUNTS=~`, would let the container write to all sets, of this project or of another one. Mount a smaller folder, or keep the copies somewhere else with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them).
 - **`is a copy itself, and is not copied`.** You started from a folder in `~/ai-containers-copies`. Start from your own project folder.
 - **`that set has no copy of what this launch mounts`,** after `--copy 1`: the set holds copies of other folders than the ones this launch names. Perhaps `SPECS_PATH` or `SANDBOX_WORKDIR` has changed.
-- **`there is no image ... to run, so nothing is copied`.** Build it first: `./build.sh`, or start with `./runme.sh`.
-
-### The wall around the copying
-
-The launcher makes a copy behind a wall: what works there can write only to the new copy, and has no network ([why](security.md#what-runs-on-your-machine-when-a-copy-is-made)).
-
-**`WARNING: copies are made without the wall that keeps the copying to its own folder`.** Your machine cannot build the wall. The copy is made all the same. The reason stands in the same line:
-
-| The reason | What you can do |
-|---|---|
-| `docker cannot mount folders read-only with all that is in them` | Your Docker or your Linux is too old for it. The wall needs Docker 25 and Linux 5.12, or newer. |
-| `this runs inside another sandbox` | You started the launch from inside another protected program, for example from the shell of an agent on your Mac. Launch from a terminal of your own. |
-| something else about Docker | Docker runs on another machine, or without the rights of the administrator ("rootless"). There can be no wall then. |
-
-If you do not want to see this line, set `SANDBOX_COPIES_WALL=off` in `sandbox.local.env`. If you want no copy without the wall, set `SANDBOX_COPIES_WALL=must`.
-
-**A filter of your own does not work.** The launch says `a filter did not work`, or stops with an `ERROR:` that names the filter. Behind the wall, a filter has no network, reaches no key agent (`ssh-agent`, `gpg-agent`), and cannot write to your home directory. If you know this filter, and it is in your own git settings, make the copy without the wall this one time:
-
-```bash
-SANDBOX_COPIES_WALL=off ./runme.sh
-```
-
-Do this only for a filter that you set up yourself.
-
-<!-- CHECK(copies): the lines about the wall go by copy-wall.sh and copies-lib.sh on feat/copies-wall (741dddf5); compare them once it is merged -->
+- **`there is no image ... to run, so nothing is copied`.** Build it first: `./build.sh`, or start with `./runme.sh`. If the message also says `Cannot connect to the Docker daemon`, start Docker first.
+- **`the folder for the copies cannot be written`.** You may not write there. Name another folder: [`SANDBOX_COPIES_DIR`](container-copies.md#another-place-for-the-copies).
 
 ### Making a copy takes very long
 
-After 5 seconds a line says `still copying`. Usually there are very many ignored files. A program that git uses to write the files, such as git-lfs, can also wait for something. Ctrl-C stops it, and the next launch removes the half copy.
+After 5 seconds a line says `still copying`. Usually there are very many ignored files. A program that git uses to write the files, such as git-lfs, can also wait for something. Ctrl-C stops it, and the next launch removes the half copy. [Speed and disk space](container-copies.md#speed-and-disk-space) says which times are usual.
 
 ## Claude Code bug: `--dangerously-skip-permissions` still asks for permission
 

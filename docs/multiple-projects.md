@@ -133,7 +133,7 @@ With [container copies](container-copies.md), a project also owns sets of copies
 
 ```
 $ ./project.sh rm ~/dev/bookstore
-COPIES: looking for unfinished work; this can take up to 30 s for each set
+COPIES: looking for unfinished work; this can take up to 120 s for each set
 About to remove project /home/you/dev/bookstore:
   directory   /home/you/dev/bookstore/.ai-containers
   registry    /home/you/dev/bookstore (projects.conf)

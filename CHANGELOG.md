@@ -20,40 +20,25 @@ working directory.
 - **`SANDBOX_COPIES=on` gives each container a copy of its own of the specs
   repository and the project.** Until now all containers of a project worked in
   one checkout, so a branch one agent switched to changed the files under all the
-  others. Now `./runme.sh` takes the lowest set of copies that is free, or makes a
-  new one, and brings it up to date. A set with unfinished work is left alone:
-  changes, commits that are not pushed, a stash or a branch, in a linked worktree
-  too, and the launch says what it found. `./runme.sh --copy 3` goes back to one, `--copy new` always makes one, and
-  `--no-copies` shares your own folders this time. `SANDBOX_COPIES=specs` copies
-  the specs alone, for a project that is too big, and `:copy` after an
-  `EXTRA_MOUNTS` entry adds that one. The copies are ordinary folders in
-  `~/ai-containers-copies` (`SANDBOX_COPIES_DIR`), which your editor can open.
-  They hold the files git ignores as well, so the project runs at once;
-  `SANDBOX_COPIES_IGNORED=off` leaves those out. Off by default. Repo volumes
-  (`@name`) stay shared for now.
-- **A copy is made without running anything an agent can have chosen.** No
-  program that the repository's own settings name runs on your machine, but Git
-  LFS and git-crypt work. What makes the copy can write to that copy alone and has
-  no network; `SANDBOX_COPIES_WALL=must` stops a launch where your machine cannot
-  do that, `off` does without. In a copy that you open in an editor, git finds
-  harmless settings and no hooks; the container gets the full ones, read-only. A
-  repository that borrows commits from another one (`git clone --shared`) is not
-  copied, and the message says how to end that.
-- **`./copies.sh` lists and removes sets of copies.** `list` shows who has each
-  set and what is unfinished in it, `rm` says what would be lost and asks, and
-  `gc` offers the free ones. `./project.sh rm`, `mv` and `gc` take care of a
-  project's sets too.
-- **`docs/container-copies.md`** goes through a day with three containers, and
-  shows how to move over from copies made by hand without losing work.
-  `docs/security.md` says what a container can reach, what comes along in a copy,
-  and what runs on your machine while one is made; `docs/troubleshooting.md` has a
-  table of the lines about the update at the start.
+  others. Now `./runme.sh` takes a free set of copies, or makes a new one, and
+  brings it up to date. A set with unfinished work is left alone, and the launch
+  says what it found. `./runme.sh --copy 3` goes back to one, and `./copies.sh`
+  lists and removes them. The copies are ordinary folders in
+  `~/ai-containers-copies`, which your editor can open.
 
+  To use it: have git 2.32 or newer on your machine, sync the project, let the
+  next `./runme.sh` rebuild the image, and write `SANDBOX_COPIES=on` into the
+  project's `sandbox.local.env`. `docs/container-copies.md` goes through a day
+  with three containers, and shows how to move over from copies made by hand
+  without losing work.
+
+  Making a copy runs nothing that the repository names. Where your machine allows
+  it, what makes the copy can write to that copy alone and has no network.
+  `docs/security.md` says what this keeps apart and what stays open. Repo volumes
+  (`@name`) stay shared for now.
   With real containers, cases `660-copies-two-at-once`, `661-copies-taken-again`,
   `662-copies-refresh-hangs` and `663-copies-planted-repository` hold it, each
   demonstrated failing by the mutations of its number.
-
-<!-- CHECK(copies): the entry on how a copy is made, once feat/copies-wall, feat/copies-filters and feat/copies-container-git are merged -->
 
 ### Changed
 
