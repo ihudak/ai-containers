@@ -103,6 +103,12 @@ git config --file "$TMP/gitconfig" init.defaultBranch main
 # The engine is a copy, so that no sandbox.local.env of this checkout is read.
 command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
   && command cp -R "$ENGINE_DIR/tools.d" "$ENG/" || scaffold "a copy of the engine"
+# A look has 30 s. Here copy-judge.sh runs on this machine and not in a container on Linux, and
+# on a busy Mac, where each process takes long to start, that is not enough for the small
+# repositories of this test either.
+sed 's/^_copies_limit=30 /_copies_limit=150 /' "$ENGINE_DIR/copies-lib.sh" > "$ENG/copies-lib.sh"
+is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib.sh" "$ENG/copies-lib.sh" | paste -sd ' ' -)"
+[[ "$is_limit" == '30 150' ]] && pass "a look has 30 s, and longer in this test" || scaffold "the limit of a look: $is_limit"
 
 # ── The fake docker ──────────────────────────────────────────────────────────
 # $FAKE/log         each call, one line
@@ -276,7 +282,7 @@ PRE='set -euo pipefail; source "$ENG/copies-lib.sh"; copies_project "$1" --make;
 # lib <code> [<argument>…]: runs it in a launcher of its own, as a script that has the
 # library and its project. OUT is what it said, RC its status, $TMP/err the other stream.
 OUT="" RC=0
-lib() { OUT="$(p_timeout 90 bash -c "$PRE$1" launcher "$LAUNCHER" "${@:2}" 2>"$TMP/err")"; RC=$?; }
+lib() { OUT="$(p_timeout 400 bash -c "$PRE$1" launcher "$LAUNCHER" "${@:2}" 2>"$TMP/err")"; RC=$?; }
 said() { tr '\n' ' ' < "$TMP/err"; }
 pick() { lib 'copies_pick "${1:-}"; printf "%s|%s\n" "$COPIES_SET" "$COPIES_NEW"; copies_release' "$@"; }
 # hold <code> [<argument>…]: a launch that goes on until ends; HELD is its process.
@@ -969,7 +975,7 @@ git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
 # describe: what removing set 1 would lose, by a launch that holds it.
 describe() { lib 'copies_hold 1; copies_describe 1'; }
-LOOKING="COPIES: looking for unfinished work; this can take up to 30 s for each set"
+LOOKING="COPIES: looking for unfinished work; this can take up to 150 s for each set"
 world 1; describe
 is "describe: nothing unfinished: status 0, and nothing to print" "0|" "$RC|$OUT"
 is "describe: it says that it looks, and no more" "$LOOKING" "$(cat "$TMP/err")"

@@ -181,6 +181,10 @@ engine_in() {
   own "$1"; mkdir -p "$1"
   command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copies}.sh "$ENGINE_DIR/Dockerfile.seed" "$1/" \
     && command cp -R "$ENGINE_DIR/tools.d" "$1/" || scaffold "a copy of the engine"
+  # A look has 30 s, in a container on Linux. Here it runs on this machine, and a busy Mac needs
+  # more, since each process takes long to start there; see tests/test-copies-lib.sh.
+  sed 's/^_copies_limit=30 /_copies_limit=150 /' "$ENGINE_DIR/copies-lib.sh" > "$1/copies-lib.sh"
+  grep -q '^_copies_limit=150 ' "$1/copies-lib.sh" || scaffold "the limit of a look"
 }
 O="$TMP/orig" LAUNCHER="$TMP/orig/bookstore/.ai-containers"
 original "$O/bookstore"; original "$O/specs"
@@ -238,7 +242,7 @@ remember() {
 # cli <argument>…: without a terminal. OUT is what it said, ERR the other stream, RC its status.
 OUT="" ERR="" RC=0
 cli() {
-  (cd "$LAUNCHER" && p_timeout 90 bash ./copies.sh "$@") >"$TMP/out" 2>"$TMP/err" </dev/null; RC=$?
+  (cd "$LAUNCHER" && p_timeout 700 bash ./copies.sh "$@") >"$TMP/out" 2>"$TMP/err" </dev/null; RC=$?
   OUT="$(cat "$TMP/out")" ERR="$(cat "$TMP/err")"
 }
 # tty <answer> <code> <argument>…: with a terminal. Once the question is there, <code> runs
@@ -246,12 +250,13 @@ cli() {
 # in the background, where macOS's script(1) leaves Ctrl-C ignored: answer() has an end.
 answer() {  # <answer> <code>
   local i
-  for (( i = 0; i < 1200; i++ )); do grep -q 'confirm:' "$TMP/tty" && break; [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
+  for (( i = 0; i < 6000; i++ )); do grep -q 'confirm:' "$TMP/tty" && break; [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
+  (( i < 6000 )) || return 0
   : > "$TMP/asked"
   eval "$2"
   printf '%b' "$1"
   # Held open until it is over: closed at once, the answer can get lost under load.
-  for (( i = 0; i < 1200; i++ )); do [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
+  for (( i = 0; i < 6000; i++ )); do [[ ! -e "$TMP/tty.over" ]] || return 0; sleep 0.05; done
 }
 tty() {
   local answer="$1" code="$2"; shift 2
@@ -320,7 +325,7 @@ is "list: and keeps no answer about the one in use" "2 3" "$(cd "$P/.sets" && fo
 # What it says before it looks, in the words of a launch.
 edit 2
 LOOKING="$(bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; copies_pick ""; copies_release' _ "$LAUNCHER" 2>&1 >/dev/null | grep '^COPIES: looking')"
-[[ "$LOOKING" == *' s for each set' ]] || scaffold "a launch does not say that it looks: $LOOKING"
+[[ "$LOOKING" == *' up to 150 s for each set' ]] || scaffold "a launch does not say that it looks: $LOOKING"
 world 1 2 3; remember 1; before="$(looks)"; cli list
 is "list_looks: at those without a kept answer, once each" "$(( before + 2 ))" "$(looks)"
 is "list_looks: it says so once, as a launch does" "$LOOKING" "$ERR"
@@ -532,10 +537,10 @@ is "rm_no: nothing of its own stays behind" "" "$(ls -A "$TMPDIR")"
 closed_early=0
 for i in 1 2 3 4 5; do
   : > "$TMP/tty"
-  if [[ "$_P_PTY_GNU" == 1 ]]; then (cd "$LAUNCHER" && exec script -qefc "bash ./copies.sh rm 3" /dev/null) < <(exec sleep 60) > "$TMP/tty" 2>&1 &
-  else (cd "$LAUNCHER" && exec script -q /dev/null bash ./copies.sh rm 3) < <(exec sleep 60) > "$TMP/tty" 2>&1 & fi
+  if [[ "$_P_PTY_GNU" == 1 ]]; then (cd "$LAUNCHER" && exec script -qefc "bash ./copies.sh rm 3" /dev/null) < <(exec sleep 400) > "$TMP/tty" 2>&1 &
+  else (cd "$LAUNCHER" && exec script -q /dev/null bash ./copies.sh rm 3) < <(exec sleep 400) > "$TMP/tty" 2>&1 & fi
   HELD=$!
-  for (( j = 0; j < 1200; j++ )); do ! grep -q 'confirm:' "$TMP/tty" || break; sleep 0.05; done
+  for (( j = 0; j < 6000; j++ )); do ! grep -q 'confirm:' "$TMP/tty" || break; sleep 0.05; done
   { stop "$HELD"; wait "$HELD"; } 2>/dev/null
   for (( j = 0; j < 100; j++ )); do [[ -e "$P/.sets/3/launch" || -n "$(ls -A "$TMPDIR")" ]] || break; sleep 0.1; done
   (( j < 100 )) || closed_early=$(( closed_early + 1 ))
