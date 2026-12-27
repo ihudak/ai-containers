@@ -86,7 +86,7 @@ shift
 closed="${TMPDIR%/own}/closed"
 if [[ -e "$FAKE/how" ]]; then source "$FAKE/how"; fi
 chmod 500 "$closed" "$HOME"
-"$entry" "$@" <&0 & program=$!
+set -m; "$entry" "$@" <&0 & program=$!; set +m              # with SIGINT as a container has it
 wait "$program"; rc=$?
 chmod 700 "$closed" "$HOME"
 exit "$rc"
@@ -238,9 +238,8 @@ start() {
   for (( i = 0; i < 600; i++ )); do [[ ! -d "$D" ]] || return 0; sleep 0.05; done
   fail "SCAFFOLD: it did not start: $(cat "$TMP/err")"
 }
-running() { pgrep -f "$1" >/dev/null 2>&1; }
+running() { [[ "$(ps -eo args 2>/dev/null)" == *"$1"* ]]; }
 goes() { local i; for (( i = 0; i < 100; i++ )); do running "$1" || return 0; sleep 0.05; done; return 1; }   # <text of its command>
-if ! command -v pgrep >/dev/null 2>&1; then running() { ps -eo args | grep -F -- "$1" | grep -qv grep; }; fi
 for sig in HUP:129 TERM:143 INT:130; do
   program 'for s in HUP INT TERM; do trap "echo $s: cleans up >&2; sleep 0.3; rmdir \"\$1\"; exit 200" "$s"; done; mkdir "$1"; for (( i = 0; i < 400; i++ )); do sleep 0.05; done'
   # A job in the background ignores SIGINT, so this one is started by a shell that does not.
@@ -262,15 +261,15 @@ is "stopped: while it waits for what never ends" "143 " "$RC $(ls -A "${D%/*}")"
 (( SECONDS - began < 15 )) && pass "stopped: while it waits for what never ends: at once" || fail "stopped: while it waits for what never ends: after $(( SECONDS - began )) s"
 # Before there is anything inside to be told.
 bad=""
-for (( i = 0; i < 8; i++ )); do
+for (( i = 0; i < ${WALL_STOPS:-24}; i++ )); do
   program 'mkdir "$1"; sleep 30'
   "$BASH" "$WALL" --from "$TMP/from" --write "$D" -- "$BASH" "$P" "$D" >"$TMP/out" 2>"$TMP/err" & WALLED=$!
-  sleep "$(awk -v i="$i" 'BEGIN { print i * 0.04 }')"; began=$SECONDS
+  sleep "$(awk -v i="$i" 'BEGIN { print i * 0.015 }')"; began=$SECONDS
   kill -TERM "$WALLED" 2>/dev/null; wait "$WALLED"; RC=$?
   if [[ "$RC" != 143 ]] || (( SECONDS - began > 12 )); then bad+="; $i: status $RC after $(( SECONDS - began )) s: $(cat "$TMP/err")"; fi
   goes "$P" || bad+="; $i: somebody is left"
   # A signal that comes before bash has read the script ends it as any program.
-  [[ -z "$(ls -A "$TMPDIR")" ]] || bad+="; $i: left: $(ls -A "$TMPDIR")"
+  [[ -z "$(ls -A "$TMPDIR")" ]] || { bad+="; $i: left: $(ls -A "$TMPDIR" "$TMPDIR"/* | tr '\n' ' ')"; rm -rf "${TMPDIR:?}"/copy-wall.*; }
 done
 is "stopped: before it has begun" "" "$bad"
 # Nobody is there to wait: at once, and without cleaning up, since the next launch may do it.

@@ -757,7 +757,7 @@ paper 'mkdir "${@: -1}"; : > "${@: -1}/half"; kill -KILL "$$"'
 world; printf 'c1\nc1\n' > "$FAKE/copying-for"
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
 is "wall: killed: its status, and nothing of the half copy" "137|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
-if [[ "$OSTYPE" == linux* ]]; then is "wall: killed: not before its container was gone" "3 " "$(grep -c '^ps --filter label=ai-containers.copying=' "$FAKE/log") $(cat "$FAKE/copying-for")"; fi
+if [[ "$OSTYPE" == linux* && -z "$REAL_DOCKER" ]]; then is "wall: killed: not before its container was gone" "3 " "$(grep -c '^ps --filter label=ai-containers.copying=' "$FAKE/log") $(cat "$FAKE/copying-for")"; fi
 # A launch that is gone with its records, while such a container still runs.
 world 1; printf 'bookstore/1|%s|ai-containers-copying-77-1\n' "$owner" > "$FAKE/containers"
 pick; is "wall: a set that something is still copying into is in use" "2|1" "$OUT"; says "wall: by a launch" "set 1 is in use by a launch"

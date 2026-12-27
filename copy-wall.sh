@@ -79,10 +79,11 @@ if [[ "${1:-}" == --inside ]]; then
   set +m
   end() { kill "-$1" -- "-$program" || kill "-$1" "$program"; }
   # Told to end, or left alone. In a process of its own, since bash can wait for a program
-  # or for a pipe, not for both. It is told again every two seconds: bash 5.2 loses a signal
-  # that comes while it reads a command substitution.
+  # or for a pipe, not for both. It is told again every two seconds, by TERM: bash 5.2 loses a
+  # signal that comes while it reads a command substitution, and SIGINT can be one that was
+  # ignored from the start, which no bash can change.
   ( if read -r signal <&"$life"; then
-      while end "$signal"; read -r -t 2 _ <&"$life"; (( $? != 1 )); do :; done
+      while end "$signal"; read -r -t 2 _ <&"$life"; (( $? != 1 )); do signal=TERM; done
     fi
     end KILL ) >/dev/null 2>&1 &
   watch=$!
@@ -176,16 +177,23 @@ done
 #         err is docker's and what the program's, and no process of its own is needed.
 OWN="" CHILD="" LIFE="" STOP="" BOX="" START=() WITHOUT=() CLOSED=()
 leave() {
+  local i
   [[ "$BASHPID" == "$$" && -n "$OWN" ]] || return
   trap '' INT TERM HUP
-  rm -f -- "${OWN:?}"/{life,out,err,seccomp.json,closed/probe}
-  # Emptied inside. Where that did not come to its end, something the program started can
-  # still be at work in there on a Mac, so it is not from out here that it is removed.
-  rmdir "$OWN/own" 2>/dev/null || {
-    if [[ "$OSTYPE" == darwin* ]]; then "${START[@]}" /bin/chmod -R u+rwX "$OWN/own"; "${START[@]}" /bin/rm -rf -- "${OWN:?}/own"
-    else chmod -R u+rwX "$OWN/own"; rm -rf -- "${OWN:?}/own"; fi
-  } </dev/null >/dev/null 2>&1
-  rmdir "$OWN/closed" "$OWN" 2>/dev/null
+  # More than once: where a signal ended this process, a mkdir or mkfifo of its own can still
+  # be at it.
+  for (( i = 0; i < 20; i++ )); do
+    rm -f -- "${OWN:?}"/{life,out,err,seccomp.json,closed/probe}
+    # Emptied inside. Where that did not come to its end, something the program started can
+    # still be at work in there on a Mac, so it is not from out here that it is removed.
+    [[ ! -d "$OWN/own" ]] || rmdir "$OWN/own" || {
+      if [[ "$OSTYPE" == darwin* ]]; then "${START[@]}" /bin/chmod -R u+rwX "$OWN/own"; "${START[@]}" /bin/rm -rf -- "${OWN:?}/own"
+      else chmod -R u+rwX "$OWN/own"; rm -rf -- "${OWN:?}/own"; fi
+    }
+    rmdir "$OWN/closed"
+    ! rmdir "$OWN" || break
+    sleep 0.05
+  done </dev/null >/dev/null 2>&1
 }
 stop() {  # <status> <signal>: passes it on inside, once
   [[ -z "$STOP" ]] || return
@@ -193,8 +201,13 @@ stop() {  # <status> <signal>: passes it on inside, once
   { printf '%s\n' "$2" >&"$LIFE"; } 2>/dev/null            # it is closed once all is over
 }
 trap leave EXIT
-OWN="$(mktemp -d "${TMPDIR:-/tmp}/copy-wall.XXXXXX" 2>/dev/null)" && physical "$OWN" OWN && mkdir -m 700 "$OWN/own" "$OWN/closed" && mkfifo -m 600 "$OWN/life" \
-  || cannot "no temporary folder can be made in $(_ac_term "${TMPDIR:-/tmp}")" "Name another one with TMPDIR."
+# Not by mktemp: where a signal came before its answer, nobody would know what to remove.
+physical "${TMPDIR:-/tmp}" folder && OWN="${folder%/}/copy-wall.$$.$SRANDOM"
+if [[ -z "$OWN" ]] || ! mkdir -m 700 -- "$OWN" 2>/dev/null; then
+  OWN=""
+  cannot "no temporary folder can be made in $(_ac_term "${TMPDIR:-/tmp}")" "Name another one with TMPDIR."
+fi
+mkdir -m 700 "$OWN/own" "$OWN/closed" && mkfifo -m 600 "$OWN/life" 2>/dev/null || cannot "no pipe can be made in $(_ac_term "$folder")" "Name another folder with TMPDIR."
 
 # ── macOS ────────────────────────────────────────────────────────────────────
 
