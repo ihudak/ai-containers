@@ -67,6 +67,8 @@
 #     without git, and the log around it names one branch: it reads like a branch whose
 #     amended commits git gc has dropped from the log;
 #   - what the log of HEAD says wrongly: an agent can write a sound line, or take one out;
+#   - a commit that a remote-tracking ref reaches which somebody wrote by hand (git
+#     update-ref refs/remotes/origin/x): it counts as pushed, since nobody asks the remote;
 #   - files that a core.worktree in an included configuration file leads to;
 #   - a tag that was never pushed, on a commit that was: only the remote knows;
 #   - what was staged, not committed, in a worktree whose folder was removed;
@@ -123,7 +125,8 @@ cp -p bring old ones. A folder that was moved in has a new change time and its f
 old ones, so a file also counts where a folder that it lies in, below <dir>, has a later one:
 where something was made or removed in that, too. A repository with a checkout in an ignored
 folder is asked as one, with its own files, and they are not in <n>. Where <seconds> are
-still to come, the ignored files are unread.
+still to come, the ignored files are unread. In each checkout, what is named for its folder's
+sake alone comes last.
 
 --first stops at the first WORK, without DONE. What needs no look at the files
 (operations, branches, stashes, commits) is asked first, also without it.
@@ -270,6 +273,14 @@ placeholder() {
   ! IFS= read -r -d '' -n 4 text < "$1" && [[ "$text" == ./$'\n' ]]
 } 2>/dev/null
 
+# small <file> <MB>: whether a file is no larger; else 1, for reason. An agent can write one
+# without end, and what is copied to $TMP takes the memory of the container.
+small() {
+  local size
+  size="$(wc -c < "$1" 2>"$TMP/err")" || return 1
+  (( size <= $2 * 1048576 )) || because "${1#"$ROOT/"} is larger than $2 MB, and not read"
+}
+
 # stand_in <git directory> <its common directory>: makes STAND of it.
 stand_in() {
   local s="$TMP/git.$(( ++STANDS ))" f
@@ -295,6 +306,7 @@ stand_in() {
     # In the container Claude Code has the settings of its home ignore this file of its own.
     # The rule goes behind the repository's, whose beginning means something to git (a byte
     # order mark), and is for no folder of that name.
+    [[ ! -f "$1/info/exclude" ]] || small "$1/info/exclude" 1 || return 1
     for f in "$1"/info/*; do [[ "$f" == */exclude ]] || info+=("$f"); done
     { mkdir "$s/info" && { (( ${#info[@]} == 0 )) || ln -s "${info[@]}" "$s/info/"; } \
         && { [[ ! -f "$1/info/exclude" ]] || cat "$1/info/exclude"; } > "$s/info/exclude" \
@@ -386,75 +398,88 @@ operation() {
 #     been written without git, which leaves such a gap. So the line before the gap has to
 #     be older than 30 days as well, or it was not git gc that made it.
 # BASE[a commit made here] is the one it was made on: see still_there.
+#
+# awk does it, line by line, and hands on what it found, one to a line. An agent can write the
+# log, so nothing but an id gets from there to bash or to git. A line is cut after 10,000
+# bytes: some megabytes in one took bash minutes.
 declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
-NOT_MADE='^(checkout: |Branch: renamed |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
 read_log() {
-  local line was old="" new from to="" when at="" now what rc="" bad=""
-  local -A left=()
+  local kind id base now rc bad=""
+  local -a left=()
+  LAST[$1]="" LEFT[$1]=""
+  [[ -d "$1/reftable" || ! -f "$1/logs/HEAD" ]] || small "$1/logs/HEAD" 16 || return 1
   printf -v now '%(%s)T' -1
-  while IFS= read -r line; do
-    if [[ "$line" == 'status '* ]]; then rc="${line#status }"; continue; fi
-    what=""; [[ "$line" == *$'\t'* ]] && what="${line#*$'\t'}"
-    line="${line%%$'\t'*}"; new="${line%% *}" line="${line#* }"; was="${line%% *}" line="${line#* }"; from="${line%% *}" when="${line#* }"
-    [[ "$new" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
-    # An agent can write the log. Nothing but an id becomes a subscript, or goes to git; and
-    # unset expands a subscript itself, so it gets each in single quotes.
-    [[ "$was" =~ ^(-|[0-9a-f]{40}([0-9a-f]{24})?)$ ]] || { bad=1; continue; }
-    if [[ "$was" == *[1-9a-f]* && "$was" != "$old" ]]; then
-      if [[ -z "$old" ]]; then CUT=1
-      elif [[ "$from" == - || "$from" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || "${to:-"$from"}" != "$from" || ! "$at" =~ ^[0-9]{1,11}$ ]] \
-        || (( now - 10#$at <= 30 * 86400 )); then left[$old]=1; fi
-      MADE[$was]=1 old="$was"; unset 'left[$was]'
-    elif [[ -z "$old" && "$was" == - ]]; then CUT=1; fi
-    at="$when"
-    [[ "$new" == *[1-9a-f]* ]] || continue
-    if [[ -n "$old" && "$was" =~ ^0+$ ]]; then left[$old]=1; unset 'left[$new]'
-    elif [[ -n "$old" && "$new" != "$old" ]]; then
-      unset 'left[$new]' 'left[$old]'
-      [[ -n "$what" && "$what" != "checkout: moving from $old to "* ]] || left[$old]=1
-    fi
-    [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1 BASE[$new]="$old"
-    case "$what" in
-      'checkout: moving from '*' to '*) to="${what##* to }" ;;
-      'Branch: renamed '*) to="${what##*refs/heads/}" ;;
+  log_lines "$1" | NOW="$now" awk '
+    function is_id(text) { return text ~ /^[0-9a-f]+$/ && (length(text) == 40 || length(text) == 64) }
+    { i = index($0, "\t"); why[NR] = i ? substr($0, i + 1) : ""; id[NR] = $2; was[NR] = $1
+      n = split(i ? substr($0, 1, i - 1) : $0, word, " "); when[NR] = n > 1 ? word[n - 1] : ""
+      gsub(/[^0-9]/, "", when[NR]) }                       # HEAD@{<seconds>} in a reftable
+    END {
+      # From the end: next_from is what the next checkout, this line or one after it, says that
+      # HEAD was moved from, by the name the branch had at this line.
+      from = ""
+      for (i = NR; i > 0; i--) {
+        if (why[i] ~ /^checkout: moving from [^ ]+ to /) {
+          split(why[i], word, " "); from = word[4]
+          if (was[i] == "-" && is_id(from)) was[i] = from
+        }
+        next_from[i] = from
+        if (why[i] ~ /^Branch: renamed refs\/heads\/[^ ]+ to refs\/heads\/[^ ]+$/) {
+          split(why[i], word, " "); if (from == substr(word[5], 12)) from = substr(word[3], 12)
+        }
+      }
+      for (i = 1; i <= NR; i++) {
+        if (!is_id(id[i])) continue
+        if (was[i] != "-" && !is_id(was[i])) { print "bad"; continue }
+        if (was[i] ~ /[1-9a-f]/ && was[i] != old) {
+          from = next_from[i]
+          if (old == "") print "cut"
+          else if (from == "" || is_id(from) || (to != "" && to != from) || at == "" || length(at) > 11 || ENVIRON["NOW"] - at <= 30 * 86400) left[old] = 1
+          print "made", was[i]; old = was[i]; delete left[old]
+        } else if (old == "" && was[i] == "-") print "cut"
+        at = when[i]
+        if (id[i] !~ /[1-9a-f]/) continue
+        if (old != "" && was[i] ~ /^0+$/) { left[old] = 1; delete left[id[i]] }
+        else if (old != "" && id[i] != old) {
+          delete left[id[i]]; delete left[old]
+          if (why[i] == "" || index(why[i], "checkout: moving from " old " to ") == 1) left[old] = 1
+        }
+        # What a line that made no commit begins with.
+        if (why[i] !~ /^(checkout: |Branch: renamed |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )/ \
+            && (why[i] != "" || old != "")) print "made", id[i], old
+        if (why[i] ~ /^checkout: moving from .* to /) { n = split(why[i], word, " "); to = word[n] }
+        else if (why[i] ~ /^Branch: renamed /) { to = why[i]; sub(/^.*refs\/heads\//, "", to) }
+        old = id[i]
+      }
+      for (i in left) print "left", i
+      if (old != "") print "last", old
+    }' > "$TMP/log"
+  rc=$?
+  while read -r kind id base; do
+    [[ "$id$base" != *[!0-9a-f]* ]] || { bad=1; continue; }
+    case "$kind" in
+      made) MADE[$id]=1; [[ -z "$base" ]] || BASE[$id]="$base" ;;
+      left) left+=("$id") ;;
+      last) LAST[$1]="$id" ;;
+      cut) CUT=1 ;;
+      *) bad=1 ;;
     esac
-    old="$new"
-  done < <(log_lines "$1"; printf 'status %s\n' "$?")
-  LAST[$1]="$old" LEFT[$1]="${!left[*]}"
+  done < "$TMP/log"
+  LEFT[$1]="${left[*]}"
   [[ -z "$bad" ]] || { because "a line of it does not say where HEAD came from"; return 1; }
   [[ "$rc" == 0 ]]
 }
-# log_lines <git directory>: "<commit> <the one before> <from> <seconds> TAB <reason>", the
-# oldest first. From is what the next checkout, this line or one after it, says that HEAD was
-# moved from, by the name the branch had at this line, and - where there is none. The one before is - in the reftable format, where git does
-# not say, but for a checkout from a detached HEAD, whose reason has the id.
+# log_lines <git directory>: the lines of the log of its HEAD, the oldest first: "<the one
+# before> <commit> … <seconds> <zone> TAB <reason>". The one before is - in the reftable format,
+# where git does not say, but for a checkout from a detached HEAD, whose reason has the id.
 # There it shows no log for a branch without a commit either, but tells whether
 # there is one: a log it does not show is one that cannot be read.
 log_lines() {
   if [[ -d "$1/reftable" ]]; then
     g "$1" reflog exists HEAD 2>"$TMP/err"; (( $? != 1 )) || return 0
     g "$1" log -g --date=unix --format='- %H %gd +0000%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
-  elif [[ -f "$1/logs/HEAD" ]]; then cat "$1/logs/HEAD" 2>"$TMP/err"; fi | awk '
-    {
-      i = index($0, "\t"); why[NR] = i ? substr($0, i) : ""; id[NR] = $2; was[NR] = $1
-      n = split(i ? substr($0, 1, i - 1) : $0, word, " "); when[NR] = n > 1 ? word[n - 1] : ""
-      gsub(/[^0-9]/, "", when[NR])                         # HEAD@{<seconds>} in a reftable
-    }
-    END {
-      from = "-"
-      for (i = NR; i > 0; i--) {
-        if (why[i] ~ /^\tcheckout: moving from [^ ]+ to /) {
-          split(why[i], word, " "); from = word[4]
-          if (was[i] == "-" && from ~ /^[0-9a-f]+$/ && (length(from) == 40 || length(from) == 64)) was[i] = from
-        }
-        next_from[i] = from
-        if (why[i] ~ /^\tBranch: renamed refs\/heads\/[^ ]+ to refs\/heads\/[^ ]+$/) {
-          split(why[i], word, " "); if (from == substr(word[5], 12)) from = substr(word[3], 12)
-        }
-      }
-      for (i = 1; i <= NR; i++) print id[i], was[i], next_from[i], (when[i] == "" ? "-" : when[i]) why[i]
-    }'
+  elif [[ -f "$1/logs/HEAD" ]]; then cut -b 1-10000 "$1/logs/HEAD" 2>"$TMP/err"; fi
 }
 
 # ── Commits ──────────────────────────────────────────────────────────────────
@@ -1055,14 +1080,14 @@ ignored() {
         if (name in inside) next
         folder = above(name); in_folder = (name in listed) ? name : folder == "" ? "" : of(folder)
         if (in_folder != "") { if (later(time)) n[in_folder]++ }
-        else if (came(folder) || later(time)) print "IGNORED\t" clean(prefix name)
+        else if (later(time)) print "IGNORED\t" clean(prefix name)
+        else if (came(folder)) came_with[++with] = name
       }
       END {
-        for (i = 1; i <= folders; i++) {
-          if (order[i] in inside) continue
-          if (!(order[i] in n) && came(above(order[i]))) n[order[i]] = 1     # it came with a folder that has it
-          if (order[i] in n) print "IGNORED\t" clean(prefix order[i]) "/\t" n[order[i]]
-        }
+        # What is named for the sake of a folder on its way alone comes last.
+        for (i = 1; i <= folders; i++) if (order[i] in n && !(order[i] in inside)) print "IGNORED\t" clean(prefix order[i]) "/\t" n[order[i]]
+        for (i = 1; i <= with; i++) print "IGNORED\t" clean(prefix came_with[i])
+        for (i = 1; i <= folders; i++) if (!(order[i] in n) && !(order[i] in inside) && came(above(order[i]))) print "IGNORED\t" clean(prefix order[i]) "/\t1"
       }'
   [[ "${PIPESTATUS[*]}" == '0 0 0' ]] || unread "$3" "the ignored files: not all of them could be asked for their change time"
 }

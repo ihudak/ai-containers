@@ -229,6 +229,14 @@ mkdir -p "$TMP/from/two"$'\n'"lines/deep"; printf 'x\n' > "$TMP/from/two"$'\n'"l
 mv "$TMP/from/notes" "$W/ignored/notes"; for f in conf app far $'two\nlines'; do mv "$TMP/from/$f" "$W/$f"; done; mv "$TMP/from/y" "$W/vendor/y"
 judge "$W" --ignored "$made"
 expect "ignored: folders that were moved in" 'HEAD|.|main' 'HEAD|vendor/y|main' 'IGNORED|ignored/|2' 'IGNORED|conf/prod.env' 'IGNORED|app/node_modules/|1' 'IGNORED|far/deep/er/prod.env' 'IGNORED|two?lines/deep/prod.env' 'IGNORED|vendor/|1' 'IGNORED|vendor/y/its.env' DONE
+# Whoever shows them has room for some. What is later by itself comes before what is named for
+# its folder's sake alone, as an old file is where a pull made another one beside it.
+world ignored_order; commit_in "$W" .gitignore $'node_modules/\n*.env\n'; mkdir -p "$W/pkg/api/node_modules" "$W/web/node_modules" "$W/zz"; for f in pkg/api/1.env pkg/api/2.env pkg/api/node_modules/old web/node_modules/old; do printf 'x\n' > "$W/$f"; done
+commit_in "$W" zz/tracked; g "$W" push -q origin main; sleep 0.05; printf 'x\n' > "$TMP/made"; made="$(changed_at "$TMP/made")"; sleep 0.05
+commit_in "$W" pkg/api/newfile; g "$W" push -q origin main; printf 'x\n' > "$W/web/node_modules/new"; printf 'x\n' > "$W/zz/own.env"
+judge "$W" --ignored "$made"
+is_order="$(sed -n $'s/^IGNORED\t//p' <<< "$OUT" | tr '\t\n' '= ')"
+[[ "$is_order" == 'zz/own.env web/node_modules/=2 pkg/api/1.env pkg/api/2.env pkg/api/node_modules/=1 ' ]] && pass "ignored: the user's own come first" || fail "ignored: the user's own come first: $is_order"
 # The moment is a text of digits: as a number, .999999999 is the next second.
 world ignored_moment; printf 'x\n' > "$W/x.env"; made="$(changed_at "$W/x.env")"
 judge "$W" --ignored "$(( ${made%.*} - 1 )).999999999"
@@ -998,6 +1006,23 @@ sed '1d' "$W/.git/logs/HEAD" > "$TMP/log.cut"; cp "$TMP/log.cut" "$W/.git/logs/H
 judge "$W"
 expect "left: a commit from before the log's beginning, visited since" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 
+# What an agent can write has an end: a line, and the whole.
+world log_line; lone_commit; { cat "$W/.git/logs/HEAD"; head -c 3000000 /dev/zero | tr '\0' 0; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
+judge "$W"
+expect "log: one endless line" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world log_long_reason; g "$W" checkout -q --detach; printf 'x\n' > "$W/b.txt"; g "$W" add b.txt; head -c 60000 /dev/zero | tr '\0' x > "$TMP/subject"; g "$W" commit -qF "$TMP/subject"; g "$W" checkout -q main
+judge "$W"
+expect "log: a commit whose first line is very long" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world log_large; lone_commit; { cat "$W/.git/logs/HEAD"; head -c 16777217 /dev/zero; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
+judge "$W"
+expect "log: one that is too large" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: .git/logs/HEAD is larger than*'
+world exclude_large; { printf 'notes\n'; yes '# x' | head -c 1000000; } > "$W/.git/info/exclude"; printf 'x\n' > "$W/notes"
+judge "$W"
+expect "log: an info/exclude of a size that can be" 'HEAD|.|main' DONE
+yes '# x' | head -c 100000 >> "$W/.git/info/exclude"
+judge "$W"
+expect "log: one that is too large as well" 'WORK|.|unread|.git/info/exclude is larger than*'
+
 # Lines of the log that name no commit. A branch that is renamed, also to the name it has
 # (GitHub tells everybody to run git branch -M main), leaves zeros.
 world renamed_same; g "$W" branch -M main; g "$W" checkout -qb feat/x; commit_in "$W" b.txt
@@ -1076,9 +1101,13 @@ world gap_unsaid; amended 1; expire; g "$W" reset -q --hard origin/main
 judge "$W"
 expect "merged: with no checkout in the log, so that nobody can tell" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 # The name a checkout went to can be a tag's, and HEAD is detached then.
-world left_tag; g "$W" tag v1; g "$W" push -q origin v1; g "$W" checkout -q v1; commit_in "$W" b.txt; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard; g "$W" checkout -qb y; g "$W" checkout -q main; g "$W" branch -D y
+world left_tag; g "$W" tag v1; g "$W" push -q origin v1; g "$W" checkout -q v1; GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" b.txt; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard; g "$W" checkout -qb y; g "$W" checkout -q main; g "$W" branch -D y
 judge "$W"
 expect "left: a commit on top of a tag, by a move that git did not make" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+# Nor is an id, where the next checkout says one, the name of a branch.
+world left_written_id; g "$W" worktree add -q --detach .claude/worktrees/x; X="$W/.claude/worktrees/x"; GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$X" b.txt; git -C "$W" rev-parse main > "$W/.git/worktrees/x/HEAD"; g "$X" reset -q --hard; commit_in "$W" c.txt; g "$W" push -q origin main; g "$X" checkout -q --detach main
+judge "$W"
+expect "left: a commit in a linked worktree, and HEAD written to another id" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|commits|(left behind): 1' DONE
 # So it can be the branch's own, where --detach was said, and a new worktree logs no name.
 world left_detach; g "$W" checkout -q --detach main; commit_in "$W" b.txt; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard; g "$W" checkout -qb y; g "$W" checkout -q main; g "$W" branch -D y
 judge "$W"
