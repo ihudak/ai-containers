@@ -850,6 +850,7 @@ judge "$W" --ignored-since 1700000000
 expect "hollow: files in its folder" 'HEAD|.|main' 'WORK|.|untracked|3' 'IGNORED|lib/its.env' \
   'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|untracked|1' DONE
 
+n_log=0
 # ── Commits only the log of HEAD has ─────────────────────────────────────────
 
 world left; lone_commit
@@ -949,6 +950,21 @@ expect "thrown_away: the last of two" 'HEAD|.|main' 'WORK|.|commits|(left behind
 world damaged; lone_commit; drop "$LONE"; : > "$W/.git/objects/${LONE:0:2}/${LONE:2}"
 judge "$W"
 expect "thrown_away: one that is there and damaged" 'HEAD|.|main' 'WORK|.|unread|*'
+
+# An agent can write the log. Its old ids are subscripts in the script, where bash runs what
+# stands in $( ) once it expands one a second time; and ^<id> would tell git to leave out
+# what that commit has.
+for f in '$(touch${IFS}'"$TMP/ran_log)" 'x[$(touch${IFS}'"$TMP/ran_log)]" '`touch${IFS}'"$TMP/ran_log\`"; do
+  world "log_runs$(( ++n_log ))"; lone_commit; h="$(git -C "$W" rev-parse main)"; printf '%s %s t <t@example.invalid> 1700000000 +0000\tcommit: x\n' "$f" "$h" >> "$W/.git/logs/HEAD"
+  judge "$W"
+  expect "log: an old id that is a command" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *' 'WORK|.|commits|(left behind): 1'
+done
+[[ ! -e "$TMP/ran_log" ]] && pass "log: which did not run" || fail "log: a command in the log of HEAD ran"
+for f in '^LONE' '--all' 'main'; do
+  world "log_hides$(( ++n_log ))"; lone_commit; h="$(git -C "$W" rev-parse main)"; printf '%s %s t <t@example.invalid> 1700000000 +0000\n' "${f/LONE/$LONE}" "$h" >> "$W/.git/logs/HEAD"
+  judge "$W"
+  expect "log: '$f' as an old id hides no commit" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *' 'WORK|.|commits|(left behind): 1'
+done
 
 # A pull request's head is on the remote, under no name a clone fetches.
 world pull; git clone -q "$TMP/pull.git" "$TMP/pull.other" 2>/dev/null; commit_in "$TMP/pull.other" theirs.txt; commit_in "$TMP/pull.other" more.txt
@@ -1184,6 +1200,18 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=include.path GIT_CONFIG_VALUE_0="$TMP/hook.c
 expect "hostile: edits in files with a filter" 'HEAD|.|main' 'WORK|.|change|2' DONE
 p_pty "$SCRIPT" "$W" >/dev/null 2>&1      # a pager runs on a terminal alone
 [[ ! -e "$TMP/ran" ]] && pass "hostile: no program its configuration names was run" || fail "hostile: a program of its configuration ran $(grep -c . "$TMP/ran") time(s)"
+
+# Names that are commands, wherever a repository has names: none of them is run.
+run='$(touch${IFS}ran_name)' sub='x[$(touch${IFS}ran_name)]'; mkdir "$TMP/here"
+world names_run; for f in "$run" "$sub" "a$run" "b$sub" $'c\n'"$run"; do commit_in "$W" "$f"; done; g "$W" push -q origin main; aged "$run" "b$sub" $'c\n'"$run"
+g "$W" update-index --assume-unchanged -- "$sub"; for f in "$run" "$sub" "a$run" $'c\n'"$run"; do printf 'x\n' > "$W/$f"; done; printf 'x\n' > "$W/new$sub"; printf 'x\n' > "$W/$sub.env"
+git init -q "$W/vendor/$sub"; commit_in "$W/vendor/$sub" "$run"; g "$W" worktree add -q --detach ".claude/worktrees/$run"; g "$W" worktree add -q --detach ".claude/worktrees/$sub"
+g "$W" branch "feat/$run"; g "$W" tag "$run"; g "$W" remote add "$run" "$TMP/near.other"; g "$W" config "remote.$sub.url" git@example.invalid:x.git; g "$W" config "filter.$run.clean" cat; g "$W" config "x.$run.y" z
+g "$W" clone -q "$TMP/world.git" "$W/mod$sub"; git -C "$W" -c advice.addEmbeddedRepo=false add "mod$sub"
+cd "$TMP/here" || exit 1; judge "$W" --ignored-since 1700000000; cd "$TMP" || exit 1
+expect "names: that are commands" 'HEAD|.|main' "WORK|.|branch|feat/$run" 'WORK|.|change|5' 'WORK|.|untracked|1' "IGNORED|$sub.env" "HEAD|.claude/worktrees/$run|-" "HEAD|.claude/worktrees/$sub|-" \
+  "HEAD|mod$sub|main" "HEAD|vendor/$sub|main" "WORK|vendor/$sub|commits|main: 1" DONE
+is_run="$(find "$TMP" -name ran_name)"; [[ -z "$is_run" ]] && pass "names: which did not run" || fail "names: a command in a name ran: $is_run"
 
 listing() { ( cd "$1" && find . -print | LC_ALL=C sort | while IFS= read -r f; do p_stat_meta "$f"; [[ ! -f "$f" ]] || p_sha1 "$f"; done ); }
 two_sides untouched; g "$W" worktree add -q .claude/worktrees/x feat/x; printf 'x\n' >> "$W/.claude/worktrees/x/a.txt"

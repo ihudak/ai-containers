@@ -21,7 +21,8 @@
 #   - a filter that fails: git-lfs is not in the image, or cannot get a file. So all new
 #     files go through their filters once before git writes any;
 #   - a submodule that is checked out. Its files would stay at the old commit, which
-#     counts as a change, and that would hold the set back for good.
+#     counts as a change, and that would hold the set back for good. So would what lies
+#     already where a new one comes.
 # A copy on another branch is somebody's work, and is not even fetched: a push with
 # --force-with-lease goes by what was fetched last, and overwrites what nobody saw.
 #
@@ -33,13 +34,15 @@
 # hangs holds up no other.
 #   Nobody answers before the prompt, so git runs in a session of its own, which has no
 # terminal: ssh and whatever else asks there fails at once. A Ctrl-C does not reach it
-# either. It comes here, ends what has written nothing yet, and waits for a move.
+# either, nor does the SIGHUP of a terminal that is closed. They come here, end what has
+# written nothing yet, and wait for a move, which is said. So is a fetch that takes 3 s.
 #
 # ── WHAT IT RUNS ─────────────────────────────────────────────────────────────
 # What the agent's own `git pull` would run, as the same user: the ssh command, the
 # credential helpers and the filters that the settings name. An earlier agent of the set or
 # of the group can have written some of these. It is less than git pull does: no hook, no
-# monitor, and no tidying up that would go on after the prompt.
+# monitor, and no tidying up that would go on after the prompt. Variables that point git at
+# another repository do not count: container.env can set them.
 set -uo pipefail
 unset CDPATH
 shopt -s nullglob dotglob
@@ -47,9 +50,16 @@ exec </dev/null                    # nothing here may wait for the caller's inpu
 
 [[ -n "${AI_CONTAINER_COPIES:-}" ]] || exit 0
 
-LIMIT="${AI_CONTAINERS_COPIES_FETCH_LIMIT:-30}"            # seconds; a test knob
-[[ "$LIMIT" =~ ^[1-9][0-9]{0,4}$ ]] || LIMIT=30
-export GIT_TERMINAL_PROMPT=0
+# A test knob, in seconds. It comes from container.env as well, which whoever can commit to
+# the project writes, so it only makes the time shorter.
+LIMIT="${AI_CONTAINERS_COPIES_FETCH_LIMIT:-30}"
+[[ "$LIMIT" =~ ^([1-9]|[12][0-9])$ ]] || LIMIT=30
+# So can what points git at another repository than the one named.
+unset GIT_CONFIG GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+  GIT_NAMESPACE GIT_SHALLOW_FILE GIT_PREFIX GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+# The launcher sets the second to 0 where it attaches a repository read-only; move() needs
+# git status to write the index.
+export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=1
 
 # ── Lines ────────────────────────────────────────────────────────────────────
 
@@ -129,23 +139,46 @@ sweep() {
 } 2>/dev/null
 give_up() {
   trap '' TERM
+  patient
   if [[ -n "$JOB" ]]; then { kill -TERM -- "-$JOB" "$JOB"; wait "$JOB"; } 2>/dev/null; sweep; fi
   exit
+}
+# impatient: has a line printed after 3 s, unless patient comes first.
+CLOCK=""
+impatient() {
+  (
+    nap=""; trap '[[ -z "$nap" ]] || kill "$nap"; exit' TERM
+    sleep 3 & nap=$!; wait "$nap"
+    say "is still being fetched; Ctrl-C goes on without it"
+  ) 2>/dev/null &
+  CLOCK=$!
+}
+patient() {
+  local clock="$CLOCK"
+  CLOCK=""
+  [[ -z "$clock" ]] || { kill -TERM "$clock"; wait "$clock"; } 2>/dev/null
 }
 
 # ── One repository ───────────────────────────────────────────────────────────
 
-# fetch <branch> <git arguments>: runs git with the time limit; 1 where that failed, which
-# is said.
+# fetch <default branch> <git arguments>: runs git with the time limit; 1 where that failed,
+# which is said.
 fetch() {
   local why rc
   HAD=(fetching "$FOLDER"/.git/objects/*/tmp_*)
+  impatient
   apart timeout -k 2 "$LIMIT" "${GIT[@]}" -C "$FOLDER" "${@:2}"; rc=$?
+  patient
   (( rc == 0 )) || sweep
   HAD=()
   (( rc != 0 )) || return 0
-  if (( rc == 124 || rc == 137 )); then why="was ended after $LIMIT s"; else why="failed ($(reason))"; fi
-  g for-each-ref --format='%(committerdate:short)' "$1"
+  if (( rc == 124 || rc == 137 )); then why="was ended after $LIMIT s"
+  else
+    why="$(reason)"
+    [[ "$why" != "couldn't find remote ref refs/heads/$(_ac_term "$1")" ]] || { left "origin has no branch $(_ac_term "$1") any more"; return 1; }
+    why="failed ($why)"
+  fi
+  g for-each-ref --format='%(committerdate:short)' "refs/heads/$1"
   left "the fetch $why; its last commit is of $GOT"
   return 1
 }
@@ -163,6 +196,10 @@ fits() {
     if [[ "${list[i]}" == :160000* ]]; then
       inside=("$FOLDER/$path"/*)
       (( ${#inside[@]} == 0 )) || { left "the submodule $(_ac_term "$path") changes with them"; return 1; }
+    elif [[ "${list[i]}" == :??????' 160000 '* ]]; then
+      # A new one. git leaves what is there and is not its own, which would lie in it.
+      g --literal-pathspecs ls-files --others -- "$path" || { left "$(reason)"; return 1; }
+      [[ -z "$GOT" ]] || { left "$(_ac_term "$path") is in the way"; return 1; }
     fi
     dir="$FOLDER/${path%"${path##*/}"}"; dir="${dir%/}"
     until [[ "$dir" == "$FOLDER" || ( -d "$dir" && ! -L "$dir" ) ]]; do dir="${dir%/*}"; done
@@ -182,11 +219,14 @@ fits() {
 move() {
   local line first="" more=-1
   if g merge -q --ff-only --no-squash --no-autostash --no-overwrite-ignore "$1"; then
-    say "was brought up to date: ${WITHOUT#, without } on $(_ac_term "$2")"
     # An index no younger than its files, by a second, says little to copy-judge.sh. It reads
     # them then, without their filters, and a set with one LFS file would never be free
-    # again. git status looks once more and writes the index anew.
-    sleep 1; changes
+    # again. git status looks once more and writes the index anew. What it finds now came
+    # with the move: a file not stored as .gitattributes says, or two names that are one here.
+    line="was brought up to date: ${WITHOUT#, without } on $(_ac_term "$2")"
+    sleep 1
+    if changes && [[ -z "$GOT" ]]; then say "$line"
+    else say "$line; but git status shows changes there now, so it counts as unfinished"; fi
     return
   fi
   while IFS= read -r line; do
@@ -203,6 +243,7 @@ refresh() {  # <folder>, in a shell of its own
   local branch default new count own f
   FOLDER="$1" NAME="$(_ac_term "${1##*/}")" ERR="$TMP/$BASHPID"
   export GIT_CEILING_DIRECTORIES="${1%/*}"                 # no repository around it is meant
+  trap '' HUP INT                                          # they reach stop(), which sends TERM
   trap give_up TERM
 
   g symbolic-ref -q HEAD || [[ $? == 1 ]] || { left "$(reason)"; return; }
@@ -211,14 +252,16 @@ refresh() {  # <folder>, in a shell of its own
   [[ -n "$default" ]] || { left "its default branch is not known, which git remote set-head origin -a finds out"; return; }
   [[ -n "$branch" ]] || { left "it is on no branch"; return; }
   [[ "$branch" == "refs/heads/$default" ]] || { left "it is on $(_ac_term "${branch#refs/heads/}"), not on $(_ac_term "$default")"; return; }
-  fetch "$branch" fetch -q --no-recurse-submodules origin || return
+  # The branch is asked for by name as well, beside what the settings say. Else a remote that
+  # has given it another name would look like one with nothing new, for good.
+  fetch "$default" -c "remote.origin.fetch=+refs/heads/$default:refs/remotes/origin/$default" fetch -q --no-recurse-submodules origin || return
 
-  g rev-parse -q --verify "refs/remotes/origin/$default^{commit}" || { left "origin has no branch $(_ac_term "$default") any more"; return; }
+  g rev-parse -q --verify "refs/remotes/origin/$default^{commit}" || { left "$(reason)"; return; }
   new="$GOT"
   g rev-list --left-right --count "HEAD...$new" || { left "$(reason)"; return; }
   own="${GOT%%$'\t'*}" count="${GOT##*$'\t'}"
   (( count == 0 )) || WITHOUT=", without $(commits "$count" " new")"
-  (( own == 0 )) || { left "$(_ac_term "$default") has $(commits "$own") not pushed"; return; }
+  (( own == 0 )) || { left "$(_ac_term "$default") has $(commits "$own") that origin's $(_ac_term "$default") does not have"; return; }
   (( count > 0 )) || return
 
   for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer/todo BISECT_LOG; do
@@ -228,18 +271,22 @@ refresh() {  # <folder>, in a shell of its own
   [[ -z "$GOT" ]] || { left "it has changes that are not committed"; return; }
   # A partial clone got no files with the commits, and git would fetch them when it writes
   # them, without a limit.
-  ! g config --get-regexp '^remote\..*\.promisor$' || fetch "$branch" diff-tree -r --numstat HEAD "$new" || return
+  ! g config --get-regexp '^remote\..*\.promisor$' || fetch "$default" diff-tree -r --numstat HEAD "$new" || return
   fits "$new" || return
   trap '' TERM                                             # from here on it is finished
+  printf '%s' "$NAME" > "$ERR.moving"                      # for stop()
   move "$new" "$default"
+  rm -f "$ERR.moving"
 }
 
 # ── All of them ──────────────────────────────────────────────────────────────
 
 stop() {
+  local f
   trap '' HUP INT TERM
   # shellcheck disable=SC2046  # numbers, and none is no argument
   kill -TERM $(jobs -pr) 2>/dev/null
+  for f in "$TMP"/*.moving; do NAME="$(<"$f")"; say "is being brought up to date, which is finished first"; done
   wait
   exit 130
 }
@@ -247,8 +294,12 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copies-refresh.XXXXXX")" || { printf 'COPIES: 
 OWNER="$BASHPID"
 trap '[[ "$BASHPID" != "$OWNER" ]] || rm -rf -- "${TMP:?}"' EXIT
 trap stop HUP INT TERM
+declare -A SEEN=()
 while IFS= read -r folder; do
-  [[ "$folder" != /* ]] || refresh "${folder%/}" &
+  while [[ "$folder" == */ ]]; do folder="${folder%/}"; done
+  [[ "$folder" == /* && -z "${SEEN["$folder"]:-}" ]] || continue
+  SEEN["$folder"]=1
+  refresh "$folder" &
 done <<< "$AI_CONTAINER_COPIES"
 wait
 exit 0

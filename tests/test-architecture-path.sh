@@ -42,7 +42,7 @@ setup() {
   # Isolate from anything the invoking shell exports — this pointer is meant to
   # be exported once in a host profile, so the developer running this suite is
   # exactly the person most likely to have it set.
-  unset ARCHITECTURE_REPO_PATH VAULT_PATH SPECS_PATH DOCS_PATH REPOS EXTRA_MOUNTS SANDBOX_CONF
+  unset SANDBOX_COPIES ARCHITECTURE_REPO_PATH VAULT_PATH SPECS_PATH DOCS_PATH REPOS EXTRA_MOUNTS SANDBOX_CONF
   CAPTURE="$TMP/docker-args.txt"; : > "$CAPTURE"
   mkdir -p "$TMP/bin"
   cat > "$TMP/bin/docker" <<DOCKER

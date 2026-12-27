@@ -12,10 +12,13 @@
 set -uo pipefail
 # Hermetic: the developer's own pointers must not reach a launch — sandbox.sh
 # mounts them writable and writes into the git repositories it protects there.
-unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
+unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 
 cases=(off_is_today args settings bad_value mark_when_off old_runme
-  on specs_only label_and_name record_until_the_end free_again)
+  on specs_only label_and_name record_until_the_end free_again
+  one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
+  copy_turns_on link_on_the_way parent_mounted copies_exposed planted_launcher git_internals
+  settings_first refused_makes_nothing windows_drive messages work_left ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -58,6 +61,7 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 # $FAKE/run         the arguments of the launch's `docker run`, one a line
 # $FAKE/containers  what `docker ps` finds
 # $FAKE/sets        the same, asked for sets of copies: <label>|<owner>|<name>
+# $FAKE/asked       a script that runs once it has answered that
 # $FAKE/session     a script that runs while the container does, as its agent; its status is
 #                   the container's
 # $FAKE/looks       a line for each look at a set (copies_judge), written before
@@ -112,7 +116,8 @@ case "$1 ${2:-}" in
               [[ ! -e "$FAKE/session" ]] || exec bash "$FAKE/session" ;;
   'run --rm') shift; echo look >> "$FAKE/looks"; look "$@" ;;
   'rm -f') ;;
-  'ps '*)     if [[ "$*" == *label=ai-containers.copyset* ]]; then cat "$FAKE/sets"; else cat "$FAKE/containers"; fi ;;
+  'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
+              else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
   'image inspect') if [[ -e "$FAKE/no-image" ]]; then echo "Error: No such image: $3" >&2; exit 1; fi ;;
   'info '*|'context '*) ;;
   *) bad "$@" ;;
@@ -181,10 +186,11 @@ world() {
 
 # launch [NAME=value]… [argument]…: ./sandbox.sh in $LAUNCHER, with these settings and
 # nothing of the environment this test runs in. RC is its status, $ERR what it said, $RUN
-# the `docker run` it composed, empty where it did not get so far.
+# the `docker run` it composed, empty where it did not get so far. LC_ALL: with no locale
+# set, Homebrew's bash asks macOS for the user's languages, and a fork of it can crash there.
 RC=0 ERR="$TMP/err" RUN="$TMP/run"
 launcher() {  # the process of a launch: this shell becomes it
-  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb
+  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL=C
     AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
   while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
@@ -367,7 +373,7 @@ case_off_is_today() {
 # <copies: off, specs or on>|<the set asked for>|<what is left, each in brackets>.
 OUT=""
 parsed() {
-  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH")
+  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" LC_ALL=C)
   while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
   # shellcheck disable=SC2016  # for the other shell
   OUT="$(cd "$LAUNCHER" && env -i "${settings[@]}" bash -c '
@@ -395,16 +401,15 @@ refused() {
 # and did not start in the originals as if they were copies. A set that is asked for by its
 # number is not there, which is said; else the copies of these launches are mounted.
 asked() {
-  local project
+  local at
   if [[ -n "${3:-}" ]]; then refused "$1" "there is no set $3"; return; fi
-  project="${LAUNCHER%/.ai-containers}"; project="${project##*/}"
-  if [[ "$2" == specs ]]; then grep -qx "$SETS/.*/1/specs:/workspace/specs:rw" "$RUN"
-  else grep -qxF "/workspace/$project-1" "$RUN" && grep -qF "/1/$project:/workspace/$project-1:rw" "$RUN"; fi \
-    && pass "$1" || fail "$1: it does not work in copies ($2; status $RC): $(said)"
+  if [[ "$2" == specs ]]; then at=/workspace/specs; else at="$(grep -A1 -x -e -w "$RUN" | tail -n 1)"; fi
+  if [[ ( "$at" == /workspace/?*-1 || "$2" == specs ) && "$(grep -F -e ":$at:rw" "$RUN")" == "$SETS"/*/1/* ]]; then pass "$1"
+  else fail "$1: it does not work in copies ($2; status $RC): $(said)"; fi
 }
 
 case_args() {
-  local number
+  local number word
   world
   takes "--copy before the mode" "off|3|[restricted][..]" --copy 3 restricted ..
   takes "--copy between the two" "off|3|[restricted][..]" restricted --copy 3 ..
@@ -427,9 +432,31 @@ case_args() {
   launch --copies restricted ..;             refused "an unknown option before the mode" "unknown option: --copies"
   launch $'--\e]0;x\a' restricted ..;        refused "an unknown option with control characters" "unknown option: --?]0;x?"
 
+  takes "--copy twice, the same" "off|3|[open]" --copy 3 open --copy=3
+  launch restricted --copy 3 .. --copy 4;    refused "--copy twice, and not the same" "3 and 4"
+
+  # A web page or a text field makes one long dash of two; none of these is an option.
+  for word in -copy -no-copies —copy –no-copies ‐copy −copy -h; do
+    launch restricted .. "$word" 3;          refused "$word behind the working directory" "unknown option: $word"
+  done
+  launch SANDBOX_COPIES=on restricted .. -no-copies
+  refused "one such word alone" "unknown option: -no-copies"
+  launch restricted .. copy $'3\e]0;x\a'
+  as_before workdir "with words behind the working directory"
+  if grep -q '^WARNING: .*: copy 3?]0;x?$' "$ERR"; then pass "and a line names them"; else fail "a line names them: $(said)"; fi
+  for word in SANDBOX_COPIES=on SANDBOX_COPIES=specs --copy=3 --no-copies; do
+    launch "$word" restricted .. copy 3;     refused "$word and words behind the working directory" "ERROR: nothing is read behind the working directory" ": copy 3"
+  done
+
   launch restricted --copy 3 ..;             asked "--copy 3 where copies are off" off 3
-  launch --help
-  if (( RC == 0 )) && grep -q -e '--copy <n>' "$TMP/out" && grep -q -e '--no-copies' "$TMP/out" && grep -q SANDBOX_COPIES "$TMP/out"
+  for word in "restricted .." "--copy" "--copy 3 --no-copies"; do
+    # shellcheck disable=SC2086  # several arguments
+    launch $word --version
+    if (( RC == 0 )) && [[ ! -s "$RUN" ]] && grep -q v0.0.0 "$TMP/out"; then pass "--version answers behind $word"
+    else fail "--version answers behind $word (status $RC): $(said)"; fi
+  done
+  launch restricted .. --help
+  if (( RC == 0 )) && [[ ! -s "$RUN" ]] && grep -q -e '--copy <n>' "$TMP/out" && grep -q -e '--no-copies' "$TMP/out" && grep -q SANDBOX_COPIES "$TMP/out"
   then pass "--help names them"; else fail "--help names them (status $RC)"; fi
 }
 
@@ -485,9 +512,24 @@ case_mark_when_off() {
     refused ":$mark" "$DEV/ui:$mark" "copy stands alone"
   done
 
+  # Nothing is said to be mounted where the launch then ends.
+  mkdir -p "$DEV/more/ui"
+  launch EXTRA_MOUNTS="$DEV/gone:copy" restricted ..; refused "a marked folder that is not there" "does not exist: $DEV/gone"
+  if grep -q COPIES "$ERR"; then fail "and it is not said to be mounted: $(said)"; else pass "and it is not said to be mounted"; fi
+  launch EXTRA_MOUNTS="$DEV/ui $DEV/more/ui:copy" restricted ..; refused "a marked folder whose name is taken" "name 'ui' (EXTRA_MOUNTS) collides"
+  if grep -q COPIES "$ERR"; then fail "nor is that one: $(said)"; else pass "nor is that one"; fi
+  launch EXTRA_MOUNTS="$DEV/"$'gone\e]0;x\a' restricted ..; refused "a missing folder with control characters" "does not exist: $DEV/gone?]0;x?"
+
+  # A folder whose own name ends in :copy, alone and beside one without it.
   mkdir "$DEV/odd:copy" "$DEV/"$'bad\e]0;x\a'
+  launch EXTRA_MOUNTS="$DEV/odd:copy" restricted ..
+  refused "a folder whose name ends so" "does not exist: $DEV/odd" "$DEV/odd:copy:rw"
+  mkdir "$DEV/odd"
+  launch EXTRA_MOUNTS="$DEV/odd:copy" restricted ..
+  if (( RC == 0 )) && grep -qxF "$DEV/odd:/workspace/odd:rw" "$RUN" && grep -qF "$DEV/odd:copy:rw" "$ERR"; then pass "beside one without it, the way to mount it is said"
+  else fail "beside one without it, the way to mount it is said (status $RC): $(said)"; fi
   launch EXTRA_MOUNTS="$DEV/odd:copy:rw" restricted ..
-  if (( RC == 0 )) && grep -qF "$DEV/odd:copy" "$RUN" && ! grep -q COPIES "$ERR"; then pass "a folder whose name ends so is mounted with its mode behind it"
+  if (( RC == 0 )) && grep -qF "$DEV/odd:copy" "$RUN" && ! grep -q -e COPIES -e odd:copy:rw "$ERR"; then pass "a folder whose name ends so is mounted with its mode behind it"
   else fail "a folder whose name ends so (status $RC): $(said)"; fi
   launch EXTRA_MOUNTS="$DEV/"$'bad\e]0;x\a:copy' restricted ..
   if grep -q 'COPIES: the mark in .*/bad?]0;x?:copy' "$ERR"; then pass "control characters of a marked name are not printed"
@@ -514,30 +556,65 @@ runme() {
   chmod +x "$LAUNCHER/runme.sh" "$LAUNCHER/build.sh"
   STARTER=./runme.sh
 }
+# noted, not_noted <what>: whether the last launch said that this runme.sh hands nothing on.
+noted() { if grep -q 'hands no arguments on' "$ERR"; then pass "$1"; else fail "$1: nothing is said: $(said)"; fi; }
+not_noted() { if grep -q 'hands no arguments on' "$ERR"; then fail "$1: $(said)"; else pass "$1"; fi; }
 case_old_runme() {
-  local newest=1 name="Bücher & 'mehr'" line
+  local newest=1 name="Bücher & 'mehr'" line form
   world
   project "$name"
+  repository "$DEV/a b"
   runme 1 "$name"
   launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=..
-  if (( RC == 0 )) && [[ -s "$RUN" ]] && ! grep -q 'hands no arguments on' "$ERR"; then pass "template 1, copies off: it is launched, and nothing is said"
+  if (( RC == 0 )) && [[ -s "$RUN" ]]; then not_noted "template 1, copies off: it is launched, and nothing is said"
   else fail "template 1, copies off (status $RC): $(said)"; fi
 
-  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
-  asked "template 1: SANDBOX_COPIES=on ./runme.sh gets there" on
-  line="$(sed -n "s/^ *Give them to sandbox.sh instead, for example: //p" "$ERR")"
-  if [[ -n "$line" ]] && grep -q 'runme.sh hands no arguments on' "$ERR"; then pass "and the line to use for --copy is there"
-  else fail "the line to use for --copy: $(said)"; fi
-  # The line as it is printed, from another folder.
-  STARTER=bash launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on -c "cd / && $line"
-  asked "that line does what it says" on 3
-  if grep -q 'hands no arguments on' "$ERR"; then fail "who gave --copy is not told of it: $(said)"; else pass "who gave --copy is not told of it"; fi
+  for form in generated synced; do
+    # An earlier sync wrote ./sandbox.sh for ./runme.sh, in comments too, and put a line in.
+    [[ "$form" == generated ]] || { awk '{ gsub(/\.\/runme\.sh/, "./sandbox.sh"); print } $0 == "set -euo pipefail" { print "unset CDPATH" }' "$LAUNCHER/runme.sh" > "$TMP/synced" \
+      && cat "$TMP/synced" > "$LAUNCHER/runme.sh"; } || scaffold "template 1 as synced"
+    launch SANDBOX_MODE=restricted SANDBOX_WORKDIR="$DEV/a b" SANDBOX_COPIES=on
+    asked "template 1, $form: SANDBOX_COPIES=on ./runme.sh gets there" on
+    noted "template 1, $form: and it is said"
+    line="$(sed -n "s/^ *Give them to sandbox.sh instead, for example: //p" "$ERR")"
+    if [[ "$line" == *" && ./sandbox.sh --copy 3 restricted $DEV/a\\ b" ]]; then pass "template 1, $form: with the line to use"
+    else fail "template 1, $form: with the line to use: $(said)"; fi
+    # As it is printed, from another folder and with no setting beside it.
+    STARTER=bash launch -c "cd / && ${line:-false}"
+    asked "template 1, $form: that line does what it says" off 3
+    not_noted "template 1, $form: who gave --copy is not told"
+  done
+  STARTER=bash launch SANDBOX_COPIES=on -c 'cd .. && .ai-containers/sandbox.sh restricted .'
+  asked "sandbox.sh by hand, from elsewhere" on
+  not_noted "who does that does not use template 1, and is not told"
 
-  # Any other is known by the same sign: no "$@", which one in a comment does not make up for.
-  # shellcheck disable=SC2016  # its text
-  printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\n#./sandbox.sh "$@"\n./sandbox.sh restricted ..\n' > "$LAUNCHER/runme.sh"
-  launch SANDBOX_COPIES=specs
-  if grep -q 'hands no arguments on' "$ERR"; then pass "an edited runme.sh that hands nothing on"; else fail "an edited runme.sh that hands nothing on: $(said)"; fi
+  # An edited one can hold settings that a line for sandbox.sh would lose, so it is to be mended.
+  edited() { printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\nexport SANDBOX_COPIES=on\n%s\n' "$1" > "$LAUNCHER/runme.sh"; }
+  # shellcheck disable=SC2016  # the text of a script, here and below
+  edited '#./sandbox.sh "$@"
+./sandbox.sh restricted ..'
+  launch; noted "an edited runme.sh that hands nothing on"
+  line="$(sed -n 's/^ *Put "$@" behind its call of sandbox.sh, as in: //p' "$ERR")"
+  if [[ -n "$line" ]] && ! grep -q 'cd ' "$ERR"; then pass "and how to mend it is said"; else fail "how to mend it is said: $(said)"; fi
+  edited "${line:-false}"
+  launch --copy 3; asked "mended as it says, it hands --copy on" on 3
+  launch; not_noted "and nothing more is said"
+  while IFS= read -r line; do
+    edited "$line"; launch; noted "nothing handed on: $line"
+  done <<'DROPS'
+./sandbox.sh restricted .. # "$@"
+build() { ./build.sh "$@"; }; build; ./sandbox.sh restricted "$PWD/.."
+./sandbox.sh restricted "$1"
+DROPS
+  while IFS= read -r line; do
+    edited "${line//|/$'\n'}"; launch
+    asked "it is launched: $line" on
+    not_noted "handed on: $line"
+  done <<'HANDS_ON'
+if (( $# )); then ./sandbox.sh "$@"; else ./sandbox.sh restricted ..; fi
+args=(restricted .. "$@")|exec ./sandbox.sh "${args[@]}"
+./sandbox.sh restricted .. \|  "${@}"
+HANDS_ON
 
   while [[ -f "$ENGINE_DIR/launcher-templates/$(( newest + 1 )).tmpl" ]]; do newest=$(( newest + 1 )); done
   for (( ; newest > 1; newest-- )); do
@@ -545,7 +622,7 @@ case_old_runme() {
     launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on --copy 3
     asked "template $newest hands --copy on" on 3
     launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
-    if grep -q 'hands no arguments on' "$ERR"; then fail "template $newest is taken for an old one: $(said)"; else pass "template $newest is not taken for an old one"; fi
+    not_noted "template $newest is not taken for an old one"
   done
 }
 
@@ -633,6 +710,490 @@ case_free_again() {
   printf 'x\n' > "$SETS/bookstore/1/specs/note.txt"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   has "free_again: one that left a new file does not" ai-containers.copyset=bookstore/2
+}
+
+# binds <source>: the places where the container has it, on one line.
+binds() { local line; while IFS= read -r line; do [[ "$line" != "$1":* ]] || { line="${line#"$1":}"; printf '%s ' "${line%:*}"; }; done < "$RUN"; }
+says_once() {  # <what> <text>
+  local n; n="$(grep -cF -e "$2" "$ERR")"
+  if [[ "$n" == 1 ]]; then pass "$1"; else fail "$1: said ${n:-0} times: [$2]: $(said 2500)"; fi
+}
+silent_on() { if grep -qF -e "$2" "$ERR"; then fail "$1: it says: $(grep -F -e "$2" "$ERR" | head -3)"; else pass "$1"; fi; }  # <what> <text>
+nothing_made() {  # <what>: no set, and nobody has one
+  if [[ -z "$(find "$SETS" -mindepth 2 -maxdepth 2 ! -name .sets 2>/dev/null)" && -z "$(held bookstore)" ]]; then pass "$1"
+  else fail "$1: $(find "$SETS" -mindepth 1 -maxdepth 3 | tr '\n' ' ')"; fi
+}
+
+case_one_copy_for_two_names() {
+  local copy="$SETS/bookstore/1/bookstore" mode
+  for mode in on specs; do
+    world
+    launch SANDBOX_COPIES="$mode" SPECS_PATH="$DEV/bookstore" DOCS_PATH='~/dev/bookstore' VAULT_PATH="$DEV/bookstore" \
+      ARCHITECTURE_REPO_PATH="$DEV/bookstore" REPOS_PATH="$DEV/bookstore/libs" restricted ..
+    is "one_copy_for_two_names: $mode: one copy, at one place" "/workspace/bookstore-1 " "$(binds "$copy")"
+    has "one_copy_for_two_names: $mode: every pointer is there" SPECS_PATH=/workspace/bookstore-1 DOCS_PATH=/workspace/bookstore-1 \
+      VAULT_PATH=/workspace/bookstore-1 ARCHITECTURE_REPO_PATH=/workspace/bookstore-1 REPOS_PATH=/workspace/bookstore-1/libs \
+      AI_CONTAINER_COPIES=/workspace/bookstore-1
+    names_no "one_copy_for_two_names: $mode: and none at the original" "$DEV/bookstore"
+    has_not "one_copy_for_two_names: $mode: a vault that is the working directory keeps its .obsidian writable, as today" .obsidian
+    is "one_copy_for_two_names: $mode: the set holds that alone" bookstore "$(ls "$SETS/bookstore/1")"
+  done
+  world; mark
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" DOCS_PATH="$DEV/specs" VAULT_PATH="$DEV/specs" restricted ..
+  is "one_copy_for_two_names: the specs, named by others too" "/workspace/specs " "$(binds "$SETS/bookstore/1/specs")"
+  has "one_copy_for_two_names: which point there" SPECS_PATH=/workspace/specs DOCS_PATH=/workspace/specs VAULT_PATH=/workspace/specs
+  has "one_copy_for_two_names: a vault's .obsidian is read-only in its copy" "$SETS/bookstore/1/specs/.obsidian:/workspace/specs/.obsidian:ro"
+  unchanged "one_copy_for_two_names: and is not made in the original" "$DEV/specs"
+}
+
+case_marked_mount() {
+  local mode
+  for mode in on specs; do
+    world
+    launch SANDBOX_COPIES="$mode" EXTRA_MOUNTS="~/dev/ui:copy $DEV/lib:ro" DOCS_PATH="$DEV/ui" restricted ..
+    has "marked_mount: $mode: the marked entry is a copy, the other is not" "$SETS/bookstore/1/ui:/workspace/ui:rw" "$DEV/lib:/workspace/lib:ro"
+    is "marked_mount: $mode: a pointer to it points at the copy, which is mounted once" "DOCS_PATH=/workspace/ui /workspace/ui " \
+      "$(grep ^DOCS_PATH= "$RUN") $(binds "$SETS/bookstore/1/ui")"
+    names_no "marked_mount: $mode: the original is not named" "$DEV/ui"
+    silent_on "marked_mount: $mode: and nobody says that the mark has no effect" "no effect"
+  done
+}
+
+case_marked_and_specs() {
+  world
+  launch SANDBOX_COPIES=specs EXTRA_MOUNTS="$DEV/specs:copy" SPECS_PATH="$DEV/specs" restricted ..
+  is "marked_and_specs: one copy, once" "/workspace/specs " "$(binds "$SETS/bookstore/1/specs")"
+  has "marked_and_specs: SPECS_PATH is there" SPECS_PATH=/workspace/specs AI_CONTAINER_COPIES=/workspace/specs
+  names_no "marked_and_specs: the original is not named" "$DEV/specs"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui:copy" SPECS_PATH="$DEV/ui" restricted ..
+  is "marked_and_specs: under another name" "/workspace/ui " "$(binds "$SETS/bookstore/1/ui")"
+  has "marked_and_specs: SPECS_PATH goes along" SPECS_PATH=/workspace/ui
+
+  # Named by an entry without the mark: the same copy, and never the original beside it.
+  launch SANDBOX_COPIES=specs EXTRA_MOUNTS="$DEV/ui:ro" SPECS_PATH="$DEV/ui" restricted ..
+  is "marked_and_specs: an entry without the mark has the copy too" "/workspace/ui /workspace/specs " "$(binds "$SETS/bookstore/1/ui")"
+  names_no "marked_and_specs: and not the original" "$DEV/ui"
+  has "marked_and_specs: with its own mode" "$SETS/bookstore/1/ui:/workspace/ui:ro" "$SETS/bookstore/1/ui:/workspace/specs:rw"
+  launch SANDBOX_COPIES=specs EXTRA_MOUNTS="$DEV/specs" SPECS_PATH="$DEV/specs" restricted ..
+  is "marked_and_specs: also where it has the name of the specs" "0 /workspace/specs " "$RC $(binds "$SETS/bookstore/1/specs")"
+}
+
+case_shared_with_a_line() {
+  world
+  launch SANDBOX_COPIES=on restricted "$DEV/vault"
+  has "shared_with_a_line: no repository: it is mounted as ever" "$DEV/vault:/workspace/vault:rw" /workspace/vault
+  says_once "shared_with_a_line: which is said" "COPIES: $DEV/vault is shared, not copied: it is not a git repository"
+  has_not "shared_with_a_line: a launch without a copy has no set" copyset AI_CONTAINER_COPIES bookstore-1
+  nothing_made "shared_with_a_line: and leaves none behind"
+
+  mkdir "$DEV/docs/sub"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/docs/sub" restricted ..
+  has "shared_with_a_line: a folder in a repository is shared, the working directory is copied" \
+    "$DEV/docs/sub:/workspace/specs:rw" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" AI_CONTAINER_COPIES=/workspace/bookstore-1
+  says_once "shared_with_a_line: a folder in one" "COPIES: $DEV/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it"
+
+  own "$DEV/alone"; git init -q "$DEV/alone" || scaffold "git init"
+  printf 'x\n' > "$DEV/alone/a"; g "$DEV/alone" add a; g "$DEV/alone" commit -qm a
+  launch SANDBOX_COPIES=on restricted "$DEV/alone"
+  has "shared_with_a_line: no remote: shared" "$DEV/alone:/workspace/alone:rw"
+  says_once "shared_with_a_line: no remote" "COPIES: $DEV/alone is shared, not copied: it has no remote named origin"
+
+  launch SANDBOX_COPIES=on SPECS_PATH=@lib restricted @app
+  has "shared_with_a_line: @name: as ever" "$DEV/app:/workspace/app:rw" SPECS_PATH=/workspace/lib
+  says_once "shared_with_a_line: @app" "COPIES: @app is shared, not copied: it is a registered repository"
+  says_once "shared_with_a_line: @lib" "COPIES: @lib is shared, not copied: it is a registered repository"
+  launch SANDBOX_COPIES=on SPECS_PATH=@app restricted @app
+  says_once "shared_with_a_line: one line for one repository" "COPIES: @app is shared"
+  launch SANDBOX_COPIES=specs restricted @app
+  silent_on "shared_with_a_line: nothing on what nobody wants copied" COPIES
+
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/app" REPOS=app:rw restricted ..
+  has "shared_with_a_line: one that REPOS attaches as well" "$DEV/app:/workspace/app:rw" SPECS_PATH=/workspace/app
+  says_once "shared_with_a_line: which is said too" "COPIES: $DEV/app is shared, not copied: it is attached as the repository app as well"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/lib" REPOS=lib:rw restricted ..
+  has "shared_with_a_line: also one that REPOS has in a volume" SPECS_PATH=/workspace/lib
+  says_once "shared_with_a_line: with its line" "COPIES: $DEV/lib is shared, not copied: it is attached as the repository lib as well"
+  has_not "shared_with_a_line: and no copy of it" "$SETS/bookstore/1/lib"
+
+  world
+  launch SANDBOX_COPIES=on restricted "$DEV/vault" --copy new
+  refused "shared_with_a_line: who asks for a new set does not get your own folder" "it is not a git repository" "--copy new: this launch mounts nothing that can be copied"
+  nothing_made "shared_with_a_line: and the number is given back"
+  launch --copy new restricted @app; refused "shared_with_a_line: nor @app" "--copy new: this launch mounts nothing"
+}
+
+case_pointer_not_to_volume() {
+  local url
+  world
+  url="$(git -C "$DEV/specs" remote get-url origin)"
+  printf 'theirs|git|%s|0|0|volume\n' "$url" >> "$HOME_DIR/.ai-containers/repos.conf"
+  "$TMP/bin/docker" volume create --label ai-containers.repo=theirs ai-containers-repo-theirs >/dev/null || scaffold "the volume of theirs"
+  launch SPECS_PATH="$DEV/specs" REPOS=theirs:rw restricted ..
+  has "pointer_not_to_volume: the premise: without copies the pointer goes to the volume of that remote" SPECS_PATH=/workspace/theirs
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" REPOS=theirs:rw restricted ..
+  has "pointer_not_to_volume: the copy is where SPECS_PATH points" SPECS_PATH=/workspace/specs "$SETS/bookstore/1/specs:/workspace/specs:rw" ai-containers-repo-theirs:/workspace/theirs
+}
+
+case_copy_turns_on() {
+  world
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
+  printf 'x\n' > "$SETS/bookstore/1/bookstore/work.txt"
+  launch SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/ui $DEV/lib" restricted .. --copy 1
+  has "copy_turns_on: with copies off, --copy 1 works in what set 1 has" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" \
+    "$SETS/bookstore/1/specs:/workspace/specs:rw" "$SETS/bookstore/1/ui:/workspace/ui:rw" "$DEV/lib:/workspace/lib:rw" /workspace/bookstore-1
+  is "copy_turns_on: unfinished work and all" x "$(cat "$SETS/bookstore/1/bookstore/work.txt")"
+  says "copy_turns_on: and says which set it is" "COPIES: set 1: specs, bookstore, ui"
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted .. --copy 1
+  has "copy_turns_on: nor does SANDBOX_COPIES=specs leave a copy out that the set has" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw"
+
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/docs" restricted .. --copy new
+  launch SPECS_PATH="$DEV/docs" EXTRA_MOUNTS="$DEV/ui:copy" restricted .. --copy 2
+  has "copy_turns_on: nothing is added to a set while copies are off" "$SETS/bookstore/2/docs:/workspace/specs:rw" "$DEV/bookstore:/workspace/bookstore:rw" "$DEV/ui:/workspace/ui:rw"
+  says_once "copy_turns_on: a mark that has no effect then is named" "COPIES: $DEV/ui is shared, not copied: set 2 has no copy of it, and copies are off"
+  launch restricted .. --copy 2
+  refused "copy_turns_on: a set with nothing of this launch is no launch in your own folders" "--copy 2: that set has no copy of what this launch mounts"
+  is "copy_turns_on: which gives the set back" "" "$(held bookstore)"
+
+  launch SPECS_PATH="$DEV/specs" restricted .. --copy new
+  has "copy_turns_on: --copy new works as SANDBOX_COPIES=on" "$SETS/bookstore/3/bookstore:/workspace/bookstore-3:rw" "$SETS/bookstore/3/specs:/workspace/specs:rw"
+}
+
+case_link_on_the_way() {
+  local copies
+  world
+  ln -s ../specs "$DEV/bookstore/to-specs"; ln -s ../../vault "$DEV/ui/to-vault"
+  mkdir "$DEV/bookstore/deep"; g "$DEV/ui" checkout -q -b mine
+  for copies in off on; do
+    launch SANDBOX_COPIES=$copies SPECS_PATH="$DEV/bookstore/to-specs" restricted ..
+    refused "link_on_the_way: $copies: specs behind a link that an agent could turn" "is reached through the link $DEV/bookstore/to-specs"
+    launch SANDBOX_COPIES=$copies EXTRA_MOUNTS="$DEV/ui" VAULT_PATH="$DEV/ui/to-vault" restricted ..
+    refused "link_on_the_way: $copies: a vault, which is never copied, behind one" "is reached through the link $DEV/ui/to-vault"
+    launch SANDBOX_COPIES=$copies DOCS_PATH="$DEV/bookstore/deep/../../docs" restricted ..
+    refused "link_on_the_way: $copies: a step out of a folder that an agent could turn into a link" "steps out (..) of $DEV/bookstore/deep"
+  done
+  is "link_on_the_way: and nothing was made, not even the folder for the copies" "" "$(ls -d "$SETS" 2>/dev/null)"
+
+  # A container that runs meanwhile, and turns a folder into a link after it was judged.
+  printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
+  is "link_on_the_way: the premise: it is a link by the time the copy is made" "$DEV/architecture" "$(cat "$SETS/bookstore/.sets/1/original."* 2>&1)"
+  refused "link_on_the_way: a copy of something else is not mounted" "$DEV/specs led somewhere else while it was copied" "refusing the launch"
+}
+
+case_parent_mounted() {
+  world
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV" SPECS_PATH="$DEV/specs" restricted ..
+  has "parent_mounted: it is launched" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" "$DEV:/workspace/dev:rw"
+  says "parent_mounted: each original that can still be written is named, with what shows it" \
+    "WARNING: $DEV/bookstore is copied, and this container can write to the original all the same:" \
+    "WARNING: $DEV/specs is copied, and this container can write to the original all the same:" \
+    "         $DEV is mounted writable at /workspace/dev by EXTRA_MOUNTS."
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV:ro" SPECS_PATH="$DEV/specs" restricted ..
+  silent_on "parent_mounted: not where it is read-only" "can write to the original"
+  mkdir -p "$DEV/bookstore/notes/.obsidian"
+  launch SANDBOX_COPIES=on VAULT_PATH="$DEV/bookstore/notes" restricted ..
+  says "parent_mounted: a vault in the original, which stays shared" \
+    "WARNING: $DEV/bookstore is copied, and this container can write to a part of the original all the same:" \
+    "         $DEV/bookstore/notes is mounted writable at /workspace/vault by VAULT_PATH."
+  launch SANDBOX_COPIES=on restricted ..
+  silent_on "parent_mounted: nothing on the agent's output folders" "can write to"
+}
+
+case_copies_exposed() {
+  local before="$DEV/bookstore/.ai-containers"
+  world
+  printf 'home|path|%s|0|0|bind\n' "$HOME_DIR" >> "$HOME_DIR/.ai-containers/repos.conf"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR" restricted ..
+  refused "copies_exposed: a writable mount that shows the folder for the copies" "$HOME_DIR, mounted writable at /workspace/home by EXTRA_MOUNTS," "shows the folder for the copies, $SETS"
+  launch SANDBOX_COPIES=on VAULT_PATH="$HOME_DIR" restricted ..
+  refused "copies_exposed: the vault" "by VAULT_PATH," "shows the folder for the copies"
+  launch SANDBOX_COPIES=on REPOS=home:rw restricted ..
+  refused "copies_exposed: a repository of the host" "by REPOS (repo home)," "shows the folder for the copies"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/.ai-containers/default/.agents/copies" restricted ..
+  refused "copies_exposed: a folder of the group, before there is one" "lies in the folder of the container group"
+  mkdir -p "$HOME_DIR/.ai-containers/default/.agents"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/.ai-containers/default/.agents/copies" restricted ..
+  refused "copies_exposed: and once there is" "as a directory of the container group," "shows the folder for the copies"
+  is "copies_exposed: and nothing was made" "" "$(ls -d "$SETS" "$HOME_DIR/.ai-containers/default/.agents/copies" 2>/dev/null)"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR:ro" restricted ..
+  is "copies_exposed: a read-only one is launched" 0 "$RC"
+  says_once "copies_exposed: and named" "WARNING: $HOME_DIR, mounted read-only at /workspace/home by EXTRA_MOUNTS,"
+  says "copies_exposed: with both paths" "         shows the folder for the copies, $SETS: this container can read every set."
+
+  launch EXTRA_MOUNTS="$HOME_DIR" restricted ..
+  is "copies_exposed: with copies off it is launched" 0 "$RC"
+  has "copies_exposed: as ever" "$HOME_DIR:/workspace/home:rw"
+  says "copies_exposed: and says so" "WARNING: $HOME_DIR, mounted writable at /workspace/home by EXTRA_MOUNTS," \
+    "         shows the folder for the copies, $SETS: this container can write to every set."
+  launch EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
+  says "copies_exposed: a set mounted by hand" "         lies in the folder for the copies, $SETS: this container can write to a set that another one may have."
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
+  refused "copies_exposed: which is refused with copies on" "lies in the folder for the copies"
+  launch EXTRA_MOUNTS="$HOME_DIR:ro" restricted ..
+  silent_on "copies_exposed: with copies off, nothing on a read-only one" "folder for the copies"
+  rm -rf "${SETS:?}"
+  launch EXTRA_MOUNTS="$HOME_DIR" restricted ..
+  silent_on "copies_exposed: nor where there are no copies" "folder for the copies"
+  is "copies_exposed: the premise: the launcher is still there" yes "$([[ -d "$before" ]] && echo yes)"
+}
+
+case_planted_launcher() {
+  local copy="$SETS/bookstore/1"
+  world
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
+  has "planted_launcher: .ai-containers of every copy is read-only" "$copy/bookstore/.ai-containers:/workspace/bookstore-1/.ai-containers:ro" \
+    "$copy/specs/.ai-containers:/workspace/specs/.ai-containers:ro" "$copy/ui/.ai-containers:/workspace/ui/.ai-containers:ro"
+  is "planted_launcher: and empty" "" "$(ls -A "$copy/bookstore/.ai-containers")"
+  says "planted_launcher: which is said" "READ-ONLY: /workspace/bookstore-1/.ai-containers  (this is a copy; launch from your own folder)"
+  rmdir "$copy/specs/.ai-containers"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  has "planted_launcher: where somebody removed it, too" ai-containers.copyset=bookstore/1 "$copy/specs/.ai-containers:/workspace/specs/.ai-containers:ro"
+
+  world
+  printf 'keep\n' > "$DEV/bookstore/.gitignore"
+  g "$DEV/bookstore" add -f .gitignore .ai-containers; g "$DEV/bookstore" commit -qm launcher; g "$DEV/bookstore" push -q
+  launch SANDBOX_COPIES=on restricted ..
+  is "planted_launcher: the premise: the project has it in git" yes "$([[ -f "$copy/bookstore/.ai-containers/sandbox.sh" ]] && echo yes)"
+  has "planted_launcher: then it is overlaid as today" "$copy/bookstore/.ai-containers:/workspace/bookstore-1/.ai-containers:ro"
+  is "planted_launcher: once" 1 "$(grep -c '/.ai-containers:/workspace/bookstore-1/.ai-containers:' "$RUN")"
+  says "planted_launcher: as a launcher" "READ-ONLY: /workspace/bookstore-1/.ai-containers  (launcher files; edit them on the host)"
+}
+
+case_git_internals() {
+  local copy="$SETS/bookstore/1/bookstore/.git"
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  has "git_internals: what the host's git runs is read-only in a copy" "$copy/config:/workspace/bookstore-1/.git/config:ro" \
+    "$copy/hooks:/workspace/bookstore-1/.git/hooks:ro" "$copy/commondir:/workspace/bookstore-1/.git/commondir:ro" "$copy/config.worktree:/workspace/bookstore-1/.git/config.worktree:ro"
+  is "git_internals: and a copy's place is checked again before the agent starts" yes \
+    "$(printf 'd="$(sed -n "s#^\\(.*/.verify-[^:]*\\):/run/ai-launcher:ro\\$#\\1#p" %q)"; tr "\\0" "\\n" < "$d/manifest" > %q\n' "$FAKE/run" "$FAKE/manifest" > "$FAKE/session"
+      launch SANDBOX_COPIES=on restricted ..; grep -qx /workspace/bookstore-1 "$FAKE/manifest" && echo yes)"
+}
+
+case_settings_first() {
+  world
+  g "$DEV/bookstore" config filter.up.smudge 'tr a-z A-Z'
+  g "$DEV/bookstore" config filter.up.clean 'tr A-Z a-z'
+  launch SANDBOX_COPIES=on restricted ..
+  is "settings_first: a program that the settings name is named before the copy is made" "NOTE COPIES" \
+    "$(grep -E "^(NOTE: $DEV/bookstore/.git is about to be copied, and its config sets|COPIES: set 1, new)" "$ERR" | cut -d: -f1 | tr '\n' ' ' | sed 's/ $//')"
+  says_once "settings_first: which program" "filter.up.smudge"
+  silent_on "settings_first: the copy, which has the same settings, is not reported again" "is protected for the first time"
+  launch SANDBOX_COPIES=on restricted ..
+  silent_on "settings_first: nor by the next launch" filter.up
+  launch SANDBOX_COPIES=on restricted .. --copy new
+  silent_on "settings_first: nor with another set" filter.up
+}
+
+case_refused_makes_nothing() {
+  local old
+  world
+  mkdir "$TMP/old-git"
+  old="$TMP/old-git/git"
+  printf '#!/bin/sh\nfor last; do :; done\n[ "$last" != version ] || { echo "git version 2.31.9"; exit 0; }\nexec %q "$@"\n' "$(command -v git)" > "$old"; chmod +x "$old"
+  launch PATH="$TMP/old-git:$TMP/bin:$PATH" SANDBOX_COPIES=on restricted ..
+  refused "refused_makes_nothing: a git older than 2.32" "git 2.32 or newer is needed, and this is 2.31.9" "./runme.sh --no-copies, or SANDBOX_COPIES=off"
+  nothing_made "refused_makes_nothing: which leaves nothing behind"
+  launch PATH="$TMP/old-git:$TMP/bin:$PATH" restricted ..
+  is "refused_makes_nothing: which is no matter with copies off" 0 "$RC"
+  sed -i.bak 's/2\.31\.9/2.32.0/' "$old"
+  launch PATH="$TMP/old-git:$TMP/bin:$PATH" SANDBOX_COPIES=on restricted ..
+  is "refused_makes_nothing: 2.32 is enough" 0 "$RC"
+  rm -rf "${SETS:?}"
+
+  : > "$FAKE/no-image"
+  launch SANDBOX_COPIES=on restricted ..
+  refused "refused_makes_nothing: no image to run" "there is no image ai-sandbox to run, so nothing is copied: Error: No such image: ai-sandbox" "./build.sh"
+  rm "$FAKE/no-image"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/vault/../specs $DEV/ui" REPOS=tool:rw restricted ..
+  is "refused_makes_nothing: the premise: this one is launched" 0 "$RC"
+  rm -rf "${SETS:?}"
+  mkdir "$DEV/other" "$DEV/other/specs" "$DEV/other/bookstore-1"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/other/specs" restricted ..
+  refused "refused_makes_nothing: another folder has the name of the specs" "name 'specs' is used by EXTRA_MOUNTS"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/bookstore" EXTRA_MOUNTS="$DEV/other/specs" restricted ..
+  is "refused_makes_nothing: which is no matter where the specs are the working directory" 0 "$RC"
+  rm -rf "${SETS:?}"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/other/bookstore-1" restricted ..
+  refused "refused_makes_nothing: another folder has the name of the working directory in its set" "/workspace/bookstore-1 in the container, and that name is" "used by EXTRA_MOUNTS"
+  nothing_made "refused_makes_nothing: none of them left anything"
+
+  # Killed, by a system short of memory for one: nobody pressed Ctrl-C, so it has to be said.
+  mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
+  printf '#!/usr/bin/env bash\nmkdir "$2"; kill -KILL $$\n' > "$LAUNCHER/copy-make.sh"
+  launch SANDBOX_COPIES=on restricted ..
+  refused "refused_makes_nothing: a copying that was killed" "ERROR: the copying of $DEV/bookstore was stopped by a signal (status 137), so nothing is launched."
+  nothing_made "refused_makes_nothing: and half a copy does not stay"
+  mv "$LAUNCHER/real-make.sh" "$LAUNCHER/copy-make.sh"
+
+  mv "$DEV/bookstore/.git/config" "$DEV/vault/config"; ln -s "$DEV/vault/config" "$DEV/bookstore/.git/config"
+  launch SANDBOX_COPIES=on restricted ..
+  if (( RC != 0 )); then
+    refused "refused_makes_nothing: settings that are a link out of the original" "./runme.sh --no-copies, or SANDBOX_COPIES=off"
+    is "refused_makes_nothing: which is said once" 1 "$(grep -c '^ERROR' "$ERR")"
+    nothing_made "refused_makes_nothing: and leaves nothing"
+  else fail "refused_makes_nothing: settings that are a link out of the original: it was launched: $(said)"; fi
+}
+
+case_windows_drive() {
+  # The launcher takes the folder for the copies for one on a drive that Windows looks names
+  # up on: nothing in there can be protected, so the specs are read-only, as yours would be.
+  local engine
+  world
+  engine="$(cat "$LAUNCHER/sandbox.sh")"
+  printf '%s\n' "${engine/$'\ncommand="${1:-'/$'\n_win_fs() { [[ "$1" == "$HOME/ai-containers-copies"* ]]; }\ncommand="${1:-'}" > "$LAUNCHER/sandbox.sh"
+  grep -q '^_win_fs() { \[\[ "$1" == "$HOME' "$LAUNCHER/sandbox.sh" || scaffold "a launcher with a Windows drive"
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
+  has "windows_drive: the copy of the specs is mounted read-only" "$SETS/bookstore/1/specs:/workspace/specs:ro" SPECS_PATH=/workspace/specs
+  says_once "windows_drive: which is said" "WARNING: SPECS_PATH ($SETS/bookstore/1/specs) is mounted read-only at /workspace/specs:"
+}
+
+case_messages() {
+  local lines
+  world
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  is "messages: the first set" "COPIES: set 1, new: specs, bookstore (N s)" "$(grep '^COPIES' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
+  printf 'bookstore/1||bookstore-1-48211\n' > "$FAKE/sets"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  lines="$(grep '^COPIES' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
+  is "messages: a set in use, and a new one" $'COPIES: set 1 is in use by bookstore-1-48211\nCOPIES: set 2, new: specs, bookstore (N s)' "$lines"
+
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy new
+  g "$SETS/bookstore/3/bookstore" checkout -q -b feat/PRD-12-3
+  g "$SETS/bookstore/3/bookstore" commit -q --allow-empty -m one; g "$SETS/bookstore/3/bookstore" commit -q --allow-empty -m two
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy 3                 # which leaves an answer behind
+  : > "$FAKE/sets"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  is "messages: one with unfinished work, and one that is taken again" \
+    $'COPIES: set 3 holds unfinished work (bookstore: feat/PRD-12-3, 2 commits not pushed) and is left alone. To go on there: ./runme.sh --copy 3\nCOPIES: set 1: specs, bookstore' \
+    "$(grep '^COPIES' "$ERR")"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
+  is "messages: something is added to a set" "COPIES: set 1: bookstore, ui; new in it: ui (N s)" "$(grep '^COPIES: set 1' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
+
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy new
+  is "messages: from the fourth set on, how many there are and what they take" "COPIES: this project has 4 sets now, which take up to N MB. ./copies.sh list shows them, and ./copies.sh gc offers to remove the free ones" \
+    "$(grep '^COPIES: this' "$ERR" | sed 's/up to [0-9.]* [MG]B/up to N MB/')"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  silent_on "messages: only where a set is made" "COPIES: this project has"
+
+  # A copy that takes its time, and a look that does.
+  world
+  mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
+  printf '#!/usr/bin/env bash\nsleep 6\nexec bash "%s/real-make.sh" "$@"\n' "$LAUNCHER" > "$LAUNCHER/copy-make.sh"
+  printf 'sleep 4\n' > "$FAKE/look"
+  launch SANDBOX_COPIES=on restricted ..
+  is "messages: a long copy, and a long look after the session" \
+    "$(printf 'COPIES: still copying %s\nCOPIES: set 1, new: bookstore (N s)\nCOPIES: looking for unfinished work in set 1, for the next launch; Ctrl-C skips that' "$DEV/bookstore")" \
+    "$(grep '^COPIES' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
+}
+
+# What a container leaves unfinished is said when it ends, in the words of the next launch.
+case_work_left() {
+  local newest=1 line words="COPIES: set 1 holds unfinished work (bookstore: 1 new file). To go on there: "
+  world
+  while [[ -f "$ENGINE_DIR/launcher-templates/$(( newest + 1 )).tmpl" ]]; do newest=$(( newest + 1 )); done
+  runme "$newest" bookstore
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+  is "work_left: the premise: it is launched, and leaves nothing" "0 " "$RC $(GIT_OPTIONAL_LOCKS=0 git -C "$SETS/bookstore/1/bookstore" status --porcelain)"
+  silent_on "work_left: nothing is said of a free set" "holds unfinished work"
+
+  printf 'echo x > "%s/bookstore/1/bookstore/note.txt"; exit 5\n' "$SETS" > "$FAKE/session"
+  rm -f "${FAKE:?}/looks"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+  says "work_left: what is left is said, and how to go on there" "$words./runme.sh --copy 1"
+  is "work_left: last of all" "$words./runme.sh --copy 1" "$(tail -n 1 "$ERR")"
+  is "work_left: the launch ends as its container did" 5 "$RC"
+  is "work_left: and has looked once" 1 "$(grep -c . "$FAKE/looks")"
+
+  # A look that does not come to an answer: the next launch says so, and this one ends as ever.
+  printf 'exit 1\n' > "$FAKE/look"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on --copy 1
+  is "work_left: without an answer nothing changes" "5 " "$RC $(grep -e 'holds unfinished' -e ERROR "$ERR")"
+  rm "$FAKE/look"
+
+  # A runme.sh that hands no arguments on, and none at all: the line for sandbox.sh.
+  runme 1 bookstore
+  STARTER="" launch --copy 1 restricted "$DEV/bookstore"
+  line="$(sed -n "s/^COPIES: set 1 holds .* To go on there: //p" "$ERR")"
+  is "work_left: template 1: the line for sandbox.sh" "cd $LAUNCHER && ./sandbox.sh --copy 1 restricted $DEV/bookstore" "$line"
+  rm "$FAKE/session"
+  STARTER=bash launch -c "cd / && ${line:-false}"
+  has "work_left: which takes that set again" ai-containers.copyset=bookstore/1 /workspace/bookstore-1
+  STARTER=bash launch -c 'cd .. && .ai-containers/sandbox.sh --copy 1 restricted .'
+  line="$(sed -n "s/^COPIES: set 1 holds .* To go on there: //p" "$ERR")"
+  STARTER=bash launch -c "cd / && ${line:-false}"
+  has "work_left: also where it was launched from elsewhere" ai-containers.copyset=bookstore/1 /workspace/bookstore-1
+  STARTER=""
+}
+
+# A Ctrl-C, or a terminal that is closed, in each phase of a launch: it ends, and the set is
+# nobody's afterwards.
+case_ctrl_c() {
+  local signal began
+  if [[ -n "$("${sigpre[@]}" bash -c 'trap -p INT')" ]]; then pass "ctrl_c: skipped, since SIGINT is ignored where this runs"; return; fi
+  ended() {  # <what>, after the signal
+    ends
+    if (( RC != 0 )); then pass "ctrl_c: $1: the launch is over"; else fail "ctrl_c: $1: the launch is over (status 0): $(said)"; fi
+    is "ctrl_c: $1: nobody has the set" "" "$(held bookstore)$(ls "$SETS"/bookstore/.sets/*/launch 2>/dev/null)"
+  }
+  for signal in INT HUP; do
+    world
+    # While a copy is made.
+    mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
+    printf '#!/usr/bin/env bash\nmkdir "$2"; : > "$2/half"; : > "%s/copying"; sleep 20\n' "$FAKE" > "$LAUNCHER/copy-make.sh"
+    if start copying SANDBOX_COPIES=on restricted ..; then
+      is "ctrl_c: the premise: the set is held while a copy is made" "1 " "$(held bookstore)"
+      signal "$signal"; ended "$signal while a copy is made"
+      is "ctrl_c: $signal while a copy is made: there is no container" "" "$(cat "$RUN")"
+    fi
+    mv "$LAUNCHER/real-make.sh" "$LAUNCHER/copy-make.sh"
+    launch SANDBOX_COPIES=on restricted ..
+    has "ctrl_c: $signal while a copy is made: the next launch has set 1, whole" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" ai-containers.copyset=bookstore/1
+    is "ctrl_c: $signal while a copy is made: with nothing of the half one" "" "$(ls -d "$SETS/bookstore/1/bookstore/half" 2>/dev/null)"
+
+    # While a set is looked at, before and after the session.
+    rm -f "${SETS:?}/bookstore/.sets/1/judged"
+    printf ': > "%s/looking"; sleep 20; exit 1\n' "$FAKE" > "$FAKE/look"
+    if start looking SANDBOX_COPIES=on restricted ..; then
+      signal "$signal"; ended "$signal while it looks for a free set"
+    fi
+    rm "$FAKE/look"
+
+    # While the container runs.
+    printf ': > "%s/running"; sleep 20\n' "$FAKE" > "$FAKE/session"
+    if start running SANDBOX_COPIES=on restricted ..; then
+      is "ctrl_c: the premise: the set is held while the container runs" "1 " "$(held bookstore)"
+      signal "$signal"; ended "$signal while the container runs"
+    fi
+    rm "$FAKE/session"
+  done
+
+  # After the session: no answer is kept, and that is no error.
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  is "ctrl_c: the premise: an answer is kept" yes "$([[ -s "$SETS/bookstore/.sets/1/judged" ]] && echo yes)"
+  # This docker does not mind the Ctrl-C, and the launch does not wait for it.
+  printf 'trap "" INT; : > "%s/looking"; sleep 15; : > "%s/looked"\n' "$FAKE" "$FAKE" > "$FAKE/look"
+  printf 'exit 7\n' > "$FAKE/session"
+  if start looking SANDBOX_COPIES=on restricted ..; then
+    is "ctrl_c: the set is still held then" "1 " "$(held bookstore)"
+    began=$SECONDS
+    signal INT; ends
+    is "ctrl_c: during the look after the session: the launch ends as its container did" 7 "$RC"
+    if [[ ! -e "$FAKE/looked" ]]; then pass "ctrl_c: during that look: at once"; else fail "ctrl_c: during that look: only after $(( SECONDS - began )) s, with the look"; fi
+    is "ctrl_c: during that look: no answer is kept, and nobody has the set" "" "$(ls "$SETS"/bookstore/.sets/1/{judged,launch} 2>/dev/null)"
+    is "ctrl_c: during that look: and no word of an error" "" "$(grep -iE 'error|line [0-9]+:' "$ERR")"
+  fi
+  for (( began = 0; began < 400; began++ )); do [[ ! -e "$FAKE/looked" ]] || break; sleep 0.05; done     # it is no child of this shell
+  rm "$FAKE/look" "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  has "ctrl_c: and the next launch looks for itself, and has the set" ai-containers.copyset=bookstore/1
+
+  # Where docker fails, and where the launch is refused once it has its set.
+  printf 'exit 125\n' > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  is "ctrl_c: docker fails: the launch fails with it, and nobody has the set" "125 " "$RC $(held bookstore)"
+  rm "$FAKE/session"
 }
 
 for c in "${cases[@]}"; do

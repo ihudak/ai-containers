@@ -64,7 +64,7 @@ setup() {
   # Isolate from anything the invoking shell exports — a host profile, or this
   # repo's own dev container, which since this change exports both budgets
   # itself — so each case sees only what it sets.
-  unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH REPOS EXTRA_MOUNTS SKILL_CHAR_BUDGET SLASH_COMMAND_TOOL_CHAR_BUDGET
+  unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH REPOS EXTRA_MOUNTS SKILL_CHAR_BUDGET SLASH_COMMAND_TOOL_CHAR_BUDGET
   CAPTURE="$TMP/docker-args.txt"; : > "$CAPTURE"
   mkdir -p "$TMP/bin"
   cat > "$TMP/bin/docker" <<DOCKER
