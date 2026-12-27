@@ -9236,7 +9236,7 @@ run_container() {
   # ── Copies: this launch's own, in the place of your folders ─────────────────
   # From here on the working directory, a marked EXTRA_MOUNTS entry and the specs
   # are the copies, wherever this launch has one.
-  if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then _launch_in_copies; fi
+  if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then _launch_in_copies; else _launch_copies_off; fi
 
   # Corpus names collected for one consolidated qmd nudge (see below).
   local qmd_corpora=()
@@ -10163,7 +10163,9 @@ run_container() {
   local -a _run_ownlab=()
   if _run_own="$(ai_containers_owner_id 2>/dev/null)"; then _run_ownlab=(--label "ai-containers.owner=$_run_own"); fi
   # The set of copies this container has: by this, a launch sees that it is taken also
-  # where this launcher is gone (copies-lib.sh).
+  # where this launcher is gone (copies-lib.sh). One moment is open: where this launcher
+  # alone is killed (SIGKILL) while docker still creates the container, neither its record
+  # nor `docker ps` shows the set as taken, until the container runs.
   if [[ -n "$_launch_set" ]]; then _run_ownlab+=(--label "ai-containers.copyset=${COPIES_PROJECT##*/}/$_launch_set"); fi
   docker run -it --rm --pull=never \
     --name "$container_name" \
@@ -10330,16 +10332,17 @@ _runme_drops_args() {
 # - The set is this launch's from copies_pick to the EXIT trap, so until the checks
 #   after the session are done with it (_launch_copies_give_back).
 
-# What this launch copies: each original as the launch resolved it, its copy, and where
-# the container has that. Only the numbers in _copied_to have a copy.
-_copied_from=() _copied_to=() _copied_at=()
+# What this launch copies: each original as the launch resolved it, and as cd -P gave it at
+# that moment (_launch_copies_same); its copy; and where the container has that. Only the
+# numbers in _copied_to have a copy.
+_copied_from=() _copied_real=() _copied_to=() _copied_at=()
 _copied_launchers=()    # the folder .ai-containers of each copy, for launcher_ro_overlay
 _copies_marked=()       # the EXTRA_MOUNTS entries marked :copy, resolved
 _copies_env=()          # what the container is told of its copies
 _launch_set=""          # the number of this launch's set; empty where nothing is copied
 
 _launch_in_copies() {
-  local number="" rc=0 i base
+  local number="" rc=0 i base dir
   # The host binds of this launch as it would be without copies: source, place in the
   # container, and how it is mounted (_bind_who). Writable ones, then read-only ones.
   local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
@@ -10357,9 +10360,11 @@ _launch_in_copies() {
     [[ -z "$number" ]] || copies_pick "$number" || exit 1
     _launch_copies_none
   fi
-  _launch_copies_tools
+  _launch_copies_image
   _launch_would_mount
   _launch_copies_judge
+  dir="$(copies_dir)" || exit 1
+  _launch_copies_exposed "$dir"
   [[ -n "$number" ]] || copies_project "$_here" --make "${_copied_from[@]}" || exit 1
   copies_pick "$_copies_want" || exit 1
   _launch_set="$COPIES_SET"
@@ -10382,7 +10387,19 @@ _launch_in_copies() {
     _launch_set=""
     return 0
   fi
+  _launch_copies_visible
   _launch_copies_mount
+}
+
+# _launch_copies_off: what a launch without copies says of them: nothing, but where it
+# shows a container the folder they are in.
+_launch_copies_off() {
+  local dir="${SANDBOX_COPIES_DIR:-$HOME/ai-containers-copies}"
+  local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
+  [[ "$dir" != \~/* ]] || dir="$HOME/${dir#\~/}"
+  [[ "$dir" == /* && -d "$dir" ]] || return 0
+  _launch_would_mount
+  _launch_copies_exposed "$dir" off
 }
 
 # _launch_copies_none: a launch that was asked for a set by name does not start in your own
@@ -10454,33 +10471,26 @@ _is_one_of() {
   return 1
 }
 _launch_copies_add() {  # <original> <where the container has it>
-  local name
+  local name real
   for name in "${!repo_source_real[@]}"; do
     [[ "${repo_source_real[$name]}" -ef "$1" ]] || continue
     _launch_copies_shared "$1" "it is attached as the repository $name as well"
     return 0
   done
   ! _is_one_of "$1" ${_copied_from[@]+"${_copied_from[@]}"} || return 0
-  _copied_from+=("$1"); _copied_at+=("$2")
+  _cd_bash real "$1" || real="$1"
+  _copied_from+=("$1"); _copied_real+=("$real"); _copied_at+=("$2")
 }
 
-# _launch_copies_tools: what a launch in copies needs before one is made for nothing: a git
-# that keeps to the settings copy-make.sh gives it (GIT_CONFIG_GLOBAL came with 2.32), and
-# an image to run.
-_launch_copies_tools() {
-  local v="" said
-  ! _git_usable || v="$(GIT_DIR=/dev/null git version 2>/dev/null)" || v=""
-  if [[ ! "$v" =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]] \
-     || (( BASH_REMATCH[1] < 2 || ( BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 32 ) )); then
-    printf 'ERROR: copies need git 2.32 or newer on this machine, which has %s.\n' "$(_term "${v:-no git that runs}")" >&2
-    printf '       Update it, or launch without copies: SANDBOX_COPIES=off.\n' >&2
-    exit 1
-  fi
-  if ! said="$(docker image inspect "$image_name" 2>&1 >/dev/null)"; then
-    printf 'ERROR: there is no image %s to run, so nothing is copied: %s\n' "$(_term "$image_name")" "$(_term "${said%%$'\n'*}")" >&2
-    printf '       Build it first: ./build.sh\n' >&2
-    exit 1
-  fi
+# _launch_copies_image: refuses a launch that docker would not run, for want of the image or
+# because it does not answer, before a copy is made for it. (Which git copies need,
+# copy-make.sh says.)
+_launch_copies_image() {
+  local said
+  ! said="$(docker image inspect "$image_name" 2>&1 >/dev/null)" || return 0
+  printf 'ERROR: there is no image %s to run, so nothing is copied: %s\n' "$(_term "$image_name")" "$(_term "${said%%$'\n'*}")" >&2
+  printf '       Build it first: ./build.sh\n' >&2
+  exit 1
 }
 
 # _launch_would_mount: fills bsrc and the others of _launch_in_copies, and pointers: name,
@@ -10527,6 +10537,95 @@ _launch_copies_judge() {
   _host_ways=(${_host_ways[@]+"${_host_ways[@]:0:ways}"})
 }
 
+# _launch_copies_exposed <the folder for the copies> [off]: a container that is shown that
+# folder, or something in it, has the sets of others before it. A writable mount of it
+# refuses the launch, a read-only one is named. With copies off a writable one is named.
+_launch_copies_exposed() {
+  local i group="" copies="" how what
+  for i in "${!bsrc[@]}"; do
+    _launch_copies_shown "${bsrc[i]}" "$1" || continue
+    if [[ -n "${2:-}" ]]; then
+      printf 'WARNING: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+      printf '         %s the folder for the copies, %s: this container can write to %s.\n' "$how" "$(_term "$1")" "$what" >&2
+      continue
+    fi
+    printf 'ERROR: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+    printf '       %s the folder for the copies, %s: this container could write to %s.\n' "$how" "$(_term "$1")" "$what" >&2
+    printf '       Leave it out, or mount a narrower folder, or have the copies elsewhere\n' >&2
+    printf '       (SANDBOX_COPIES_DIR in sandbox.local.env).\n' >&2
+    exit 1
+  done
+  [[ -z "${2:-}" ]] || return 0
+  # The group's folders are made by the first launch of the group, after this.
+  _canon_lex group "$_gr"; _canon_lex copies "$1"
+  if [[ "$copies" == "$group"/* ]]; then
+    printf 'ERROR: the folder for the copies, %s, lies in the folder of the container group,\n' "$(_term "$1")" >&2
+    printf '       which every container of the group has. Name another one: SANDBOX_COPIES_DIR in sandbox.local.env\n' >&2
+    exit 1
+  fi
+  for i in "${!rsrc[@]}"; do
+    _launch_copies_shown "${rsrc[i]}" "$1" || continue
+    printf 'WARNING: %s, mounted read-only at %s %s,\n' "$(_term "${rsrc[i]}")" "$(_term "${rdst[i]}")" "${rwho[i]}" >&2
+    printf '         %s the folder for the copies, %s: this container can read %s.\n' "$how" "$(_term "$1")" "$what" >&2
+  done
+}
+# _launch_copies_shown <mounted folder> <the folder for the copies>, in _launch_copies_exposed:
+# whether the one shows the other; how and what are the words for it then.
+_launch_copies_shown() {
+  if _folder_in "$2" "$1"; then how=shows what="every set"
+  elif _folder_in "$1" "$2"; then how="lies in" what="a set that another one may have"
+  else return 1; fi
+}
+# _folder_in <folder> <other>: whether the one is the other, or lies in it. The disk
+# compares, not the text, since one can take x and X for the same; and <folder> need not
+# be there yet.
+_folder_in() {
+  local way="${1%/}"
+  while :; do
+    [[ ! "${way:-/}" -ef "$2" ]] || return 0
+    [[ -n "$way" ]] || return 1
+    way="${way%/*}"
+  done
+}
+
+# _launch_copies_visible: names each original that this container can still write to, whole
+# or in part, through a mount that shows it under another name.
+_launch_copies_visible() {
+  local i k part
+  local -A named=()
+  for i in "${!_copied_to[@]}"; do
+    for k in "${!bsrc[@]}"; do
+      # The agent's output goes to the launch directory, which lies in the project.
+      case "${bdst[k]}" in /workspace/.agent-blocked|/workspace/.agent-discovery) continue ;; esac
+      [[ -z "${named["$i ${bsrc[k]}"]:-}" ]] && ! _is_one_of "${bsrc[k]}" "${_copied_from[@]}" || continue
+      if _folder_in "${_copied_from[i]}" "${bsrc[k]}"; then part=""
+      elif _folder_in "${bsrc[k]}" "${_copied_from[i]}"; then part="a part of "
+      else continue; fi
+      named["$i ${bsrc[k]}"]=1
+      printf 'WARNING: %s is copied, and this container can write to %sthe original all the same:\n' "$(_term "${_copied_from[i]}")" "$part" >&2
+      printf '         %s is mounted writable at %s %s.\n' "$(_term "${bsrc[k]}")" "$(_term "${bdst[k]}")" "${bwho[k]}" >&2
+    done
+  done
+}
+
+# _launch_copies_settings <original>: names, once, what makes git run programs there
+# (_git_report_once), before copy-make.sh runs the filters among them. The copy has the
+# same settings, so it is recorded as named by _launch_copies_reported and is not again.
+_launch_copies_settings() {
+  local g=""
+  [[ -e "$1/.git" ]] && _git_usable || return 0
+  g="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+    GIT_OPTIONAL_LOCKS=0 git -C "$1" -c core.hooksPath=/dev/null -c core.fsmonitor=false rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+    && _cd_phys g "$g" && ! _git_reported "$g" || return 0
+  _git_report_once "$g" "$g" "is about to be copied" ""
+}
+_launch_copies_reported() {  # <copy>
+  local g=""
+  _cd_phys g "$1/.git" || return 0
+  _git_rep_now[$g]=named
+  _git_report_record "$g"
+}
+
 # _launch_copies_make: the copies that the set does not have yet, and what the launch says of
 # it all. One that cannot be a copy stays shared, and leaves _copied_from.
 _launch_copies_make() {
@@ -10536,7 +10635,10 @@ _launch_copies_make() {
   for i in "${!_copied_from[@]}"; do
     from="${_copied_from[i]}" had="" rc=0
     for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ ! "${have[k]}" -ef "$from" ]] || had=1; done
-    [[ -n "$had" ]] || _say_after 5 "COPIES: still copying $(_term "$from")"
+    if [[ -z "$had" ]]; then
+      _launch_copies_settings "$from"
+      _say_after 5 "COPIES: still copying $(_term "$from")"
+    fi
     copies_ensure "$_launch_set" "$from" "${_copied_at[i]}" || rc=$?
     _say_no_more
     if (( rc == 3 )); then
@@ -10552,15 +10654,46 @@ _launch_copies_make() {
     # What it was, it has said.
     (( rc <= 128 )) || exit "$rc"
     (( rc == 0 )) || exit 1
+    [[ -n "$had" ]] || _launch_copies_same "$i"
     _copied_to[i]="$COPIES_PATH"
     listed+="${listed:+, }${COPIES_PATH##*/}"
-    [[ -n "$had" ]] || added+="${added:+, }${COPIES_PATH##*/}"
+    [[ -n "$had" ]] || { added+="${added:+, }${COPIES_PATH##*/}"; _launch_copies_reported "$COPIES_PATH"; }
   done
   (( ${#_copied_to[@]} > 0 )) || return 0
   t0=$(( SECONDS - t0 )); (( t0 > 0 )) || t0=1
   if [[ -n "$COPIES_NEW" ]]; then printf 'COPIES: set %s, new: %s (%s s)\n' "$_launch_set" "$(_term "$listed")" "$t0" >&2
   elif [[ -n "$added" ]]; then printf 'COPIES: set %s: %s; new in it: %s (%s s)\n' "$_launch_set" "$(_term "$listed")" "$(_term "$added")" "$t0" >&2
   else printf 'COPIES: set %s: %s\n' "$_launch_set" "$(_term "$listed")" >&2; fi
+  [[ -z "$COPIES_NEW" ]] || _launch_copies_many
+}
+# _launch_copies_same <i>: refuses the launch where the new copy at COPIES_PATH was made from
+# another folder than the one whose way was judged: a container that still runs can put a
+# link in the place of a folder on the way for a moment.
+_launch_copies_same() {
+  local k
+  local -a made=()
+  mapfile -d '' -t made < <(copies_repos "$_launch_set")
+  for (( k = 0; k + 1 < ${#made[@]}; k += 2 )); do
+    [[ "${made[k]}" != "${COPIES_PATH##*/}" || "${made[k+1]}" != "${_copied_real[$1]}" ]] || return 0
+  done
+  printf 'ERROR: %s led somewhere else while it was copied than when the launch looked:\n' "$(_term "${_copied_from[$1]}")" >&2
+  printf '       something is changing it; refusing the launch. What was copied is no use: %s\n' "$(_term "$COPIES_PATH")" >&2
+  exit 1
+}
+# _launch_copies_many: from the fourth set on, how many there are and what they take. On a disk
+# where copies share blocks (APFS, btrfs, XFS) du counts those in each, so it is a bound.
+_launch_copies_many() {
+  local n kb size=""
+  n="$(copies_sets | wc -l)"; n="${n//[[:space:]]/}"
+  (( n >= 4 )) || return 0
+  _copies_run 10 du -sk "$COPIES_PROJECT" || true
+  if [[ "${_copies_out[*]: -1}" =~ ^([0-9]+)[[:space:]] ]]; then
+    kb="${BASH_REMATCH[1]}"
+    if (( kb < 1024 * 1024 )); then size="$(( kb / 1024 + 1 )) MB"
+    else size="$(( kb / 1024 / 1024 )).$(( kb / 1024 % 1024 * 10 / 1024 )) GB"; fi
+  fi
+  printf 'COPIES: this project has %s sets now%s. ./copies.sh list shows them, and ./copies.sh gc offers to remove the free ones\n' \
+    "$n" "${size:+, which take up to $size}" >&2
 }
 
 # _launch_copies_mount: puts the copies in the place of the originals, in what run_container
