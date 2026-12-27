@@ -717,6 +717,9 @@ printf '  Wrote sandbox.env (portable config).\n'
 #   SANDBOX_WORKDIR=@app                   # named-volume working dir (macOS)
 #   AI_CONTAINER_GROUP_INIT=from:host      # one-time group bootstrap: clean|from:host|from:<group>
 #   REPOS_PATH=/workspace                  # where in-container tools look for repos (default /workspace)
+#   SANDBOX_COPIES=on                      # each container works in copies of its own: on|specs|off
+#   SANDBOX_COPIES_DIR=/abs/path           # where those copies are (default ~/ai-containers-copies)
+#   SANDBOX_COPIES_IGNORED=off             # without the files git ignores (.env, node_modules)
 #
 # SANDBOX_MODE overrides the portable default (currently "open" in sandbox.env). Options:
 #   restricted  firewall enabled, NET_ADMIN/NET_RAW dropped from the agent shell

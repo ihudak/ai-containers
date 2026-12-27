@@ -88,6 +88,12 @@ Usage:
   ./sandbox.sh open       [primary]
   ./sandbox.sh --version
 
+Options, anywhere among the arguments (see SANDBOX_COPIES):
+  --copy <n>    Work in set <n> of this project's copies as it stands, unfinished work
+                and all, also where copies are off.
+  --copy new    Work in a new set.
+  --no-copies   Share your own folders for this launch.
+
 Commands:
   restricted  Run the container with the firewall enabled (agent runs as non-root, NET_ADMIN/NET_RAW dropped)
   discovery   Run the container with unrestricted egress and background capture (runs as sandbox user)
@@ -156,7 +162,10 @@ Environment variables:
                       /workspace/<basename> (virtiofs; slower, but live-visible on the host
                       and needs no registration). Append :ro or :rw (default: rw), or
                       another -v option list such as :ro,z. Any other ':' is part of the
-                      path, and a path holding one takes only :ro or :rw.
+                      path, and a path holding one takes only :ro, :rw or :copy.
+                      :copy marks an entry to be copied as SANDBOX_COPIES copies the specs
+                      repository; with copies off it is mounted :rw. A folder whose own name
+                      ends in one of these is given with its mode behind it: /src/x:copy:rw.
                       A name appearing in both EXTRA_MOUNTS and REPOS is an error.
   VAULT_PATH          Host personal knowledge base (Obsidian vault or any markdown KB) mounted
                       at /workspace/vault (also re-exported as VAULT_PATH=/workspace/vault);
@@ -184,6 +193,17 @@ Environment variables:
                       re-point rules as DOCS_PATH: @<name> (→ /workspace/<name>), a :ro/:rw
                       suffix (default :ro), and the existing mount when that directory is
                       already the working dir or a repo in REPOS.
+  SANDBOX_COPIES      Whether each container works in copies of its own, so that several can
+                      run at once without sharing a checkout:
+                        off    no copies (default)
+                        specs  a copy of the specs repository (SPECS_PATH)
+                        on     and one of the working directory
+                      Anything else refuses the launch.
+  SANDBOX_COPIES_DIR  The folder the copies are made in (default: ~/ai-containers-copies).
+                      From sandbox.local.env or your shell, never sandbox.env.
+  SANDBOX_COPIES_IGNORED
+                      off leaves the files git ignores (.env, node_modules) out of the copies
+                      (default: on).
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container
                       (default: <script_dir>/container.env if present). For
                       in-container app env (DB_HOST, REDIS_URL, ...). Not for secrets.
@@ -532,21 +552,8 @@ launcher_ro_overlay() {
   # decided, so that none counts: a launcher's read-only overlay is the agent's
   # to arrange around a link whose target it chose the session before (ro_dsts
   # and pinned are empty; a mount's own root still counts as a mount point).
-  # The walk's last record, where the way ends, is not judged: that directory
-  # being writable is what the mount is for. It is compared with what the launch
-  # resolved and bound, for a link swapped for a directory in between.
   for (( i = 0; i + 3 < ${#_host_ways[@]}; i += 4 )); do
-    walk=(); mapfile -d '' -t walk < <(_path_walk "" "${_host_ways[i+2]}")
-    fin=""
-    if (( ${#walk[@]} )) && [[ "${walk[${#walk[@]}-1]}" == =* ]]; then
-      fin="${walk[${#walk[@]}-1]#=}"; unset "walk[${#walk[@]}-1]"
-    fi
-    if _walk_exposed how q w "" ${walk[@]+"${walk[@]}"}; then
-      _host_way_refuse "${_host_ways[i]}" "${_host_ways[i+1]}" "$how" "$q" "$w"
-    fi
-    if [[ -d "${_host_ways[i+3]}" ]] && ! [[ -n "$fin" && "$fin" -ef "${_host_ways[i+3]}" ]]; then
-      _host_way_refuse "${_host_ways[i]}" "${_host_ways[i+1]}" changed "" ""
-    fi
+    _host_way_judge "$i"; fin="$_host_way_end"
     # Each bind of what this way was resolved to joins the verify manifest, by
     # where the way ends: docker resolves the source again, and a concurrent
     # container can swap it for a link in between (LNCH-27; T90). Marked, so that
@@ -648,6 +655,12 @@ launcher_ro_overlay() {
     if ! _group_scratch_mount "$src" "$dst"; then
       launcher_dirs_in found unreadable "$src" "$uid" "$gid" "$you"
     fi
+    # The launcher folder of a copy, empty where the project does not have it in git: a
+    # runme.sh the agent put there would show in no git status, in a folder you open on
+    # the host. Behind the launchers found, so that one with a launcher in it counts as that.
+    for l in ${_copied_launchers[@]+"${_copied_launchers[@]}"}; do
+      if [[ "$l" == "$src"/* ]]; then unreadable+=("$l"); fi
+    done
     cand=(${found[@]+"${found[@]}"} ${unreadable[@]+"${unreadable[@]}"})
     # The vault's .obsidian, wherever this mount exposes it (LNCH-36): overlaid
     # as a launcher is, its kind telling it apart.
@@ -657,6 +670,9 @@ launcher_ro_overlay() {
       kind=launcher
       if (( k >= ${#found[@]} )); then kind=unreadable; fi
       if [[ -n "$obs_l" && "$l" == "$obs_l" ]]; then kind=obsidian; fi
+      if (( k >= ${#found[@]} )); then
+        for x in ${_copied_launchers[@]+"${_copied_launchers[@]}"}; do if [[ "$l" == "$x" ]]; then kind=copy; fi; done
+      fi
       if [[ "$l" == "$src" ]]; then at="$dst"
       elif [[ "$l" == "$src"/* ]]; then at="$dst/${l#"$src"/}"
       else continue; fi
@@ -736,10 +752,7 @@ launcher_ro_overlay() {
   # SANDBOX_LAUNCHER_MAX, refuse — as SANDBOX_GIT_MAX does — naming where, since
   # the agent could have planted them (tests/test-launcher-dir-ro.sh T46).
   lmax="${SANDBOX_LAUNCHER_MAX:-50}"
-  if [[ ! "$lmax" =~ ^[1-9][0-9]{0,5}$ ]]; then
-    printf 'ERROR: SANDBOX_LAUNCHER_MAX must be a whole number from 1 to 999999 (got %s).\n' "$(_q "$lmax")" >&2
-    exit 1
-  fi
+  _limit_ok SANDBOX_LAUNCHER_MAX "$lmax"
   # Counted as overlays, not as finds: each place once, however many scans find
   # it, and none nested in another candidate that IS overlaid — its
   # overlay covers it (review of 643d9bd). A mount root that holds a launcher is
@@ -906,6 +919,8 @@ launcher_ro_overlay() {
         # bind does not cover (_ro_fifo_search, as GIT-31 for git's files).
         _ro_links_check[$l]="tree"
         printf 'READ-ONLY: %s  (Obsidian settings and plugins; edit them in Obsidian on the host)\n' "$(_term "$at")" >&2
+      elif [[ "$kind" == copy ]]; then
+        printf 'READ-ONLY: %s  (this is a copy; launch from your own folder)\n' "$(_term "$at")" >&2
       else
         printf 'READ-ONLY: %s  (launcher files; edit them on the host)\n' "$(_term "$at")" >&2
       fi
@@ -955,10 +970,7 @@ launcher_ro_overlay() {
   # list that exempted fixtures could name one you push to (GIT-11, LNCH-16; G79).
   # Read before the scan, which stops following past it (GIT-9; G83).
   gitmax="${SANDBOX_GIT_MAX:-200}"
-  if [[ ! "$gitmax" =~ ^[1-9][0-9]{0,5}$ ]]; then
-    printf 'ERROR: SANDBOX_GIT_MAX must be a whole number from 1 to 999999 (got %s).\n' "$(_q "$gitmax")" >&2
-    exit 1
-  fi
+  _limit_ok SANDBOX_GIT_MAX "$gitmax"
   ug=(); usrc=(); udst=(); udep=(); ukind=(); gmax=0
   _git_ro_dsts=(${ro_dsts[@]+"${ro_dsts[@]}"}); _gdi_nro=0; _gdi_rof=()
   for i in ${bsrc[@]+"${!bsrc[@]}"}; do
@@ -3103,7 +3115,8 @@ _bind_way_out() {
 }
 
 # _bind_opts_ok <text>: is it a list of options `-v` takes after a bind's
-# destination? Read by EXTRA_MOUNTS, whose entries may end in one.
+# destination, or EXTRA_MOUNTS' own `copy`? Read by EXTRA_MOUNTS alone, whose entries
+# may end in one; `copy` never reaches docker.
 _bind_opts_ok() {
   local o
   local -a os
@@ -3111,7 +3124,7 @@ _bind_opts_ok() {
   IFS=, read -r -a os <<<"$1"
   for o in "${os[@]}"; do
     case "$o" in
-      ro|rw|z|Z|cached|delegated|consistent|nocopy|shared|slave|private|rshared|rslave|rprivate) ;;
+      ro|rw|copy|z|Z|cached|delegated|consistent|nocopy|shared|slave|private|rshared|rslave|rprivate) ;;
       *) return 1 ;;
     esac
   done
@@ -3546,6 +3559,9 @@ container_env_filter() {
         # itself when android-sdk=ON, and with it off they must not arrive at all.
         ANDROID_HOME|AI_ANDROID_SDK_PACKAGES)
           why="the launcher sets $name when android-sdk=ON in sandbox.conf, and container.env does not reach the container's root setup" ;;
+        # The same for the entrypoint's refresh of the container's copies.
+        AI_CONTAINER_COPIES)
+          why="the launcher sets $name when a container works in copies, and container.env does not reach the container's root setup" ;;
         # Each of these sends glab's token to another server although this launch
         # passes GITLAB_HOST with it (measured one by one, glab 1.141.0), and
         # whoever commits container.env would choose that server. GITLAB_API_HOST and
@@ -4583,6 +4599,18 @@ _pointer_ro_warn() {
       printf '         its .obsidian cannot be listed by you, so it cannot be checked (bugs review LNCH-36).\n' >&2
       printf '         Make it listable (chmod u+rx).\n' >&2 ;;
   esac
+}
+
+# _obs_link_refuse <path>: the refusal for a vault whose .obsidian is a link (LNCH-36).
+_obs_link_refuse() {
+  printf 'ERROR: the vault'"'"'s .obsidian (%s) is a link. Obsidian runs the plugins where it\n' "$(_term "$1")" >&2
+  printf '       leads, unsandboxed, with your rights, and the launch cannot keep that from the agent\n' >&2
+  printf '       (bugs review LNCH-36). Refusing the launch. Make .obsidian a folder of the vault (copy\n' >&2
+  printf '       what it leads to into it), or launch with the vault as the working directory (a host\n' >&2
+  printf '       path, or an @repo registered as a bind of it, not a volume copy), or mount the vault\n' >&2
+  printf '       read-only through EXTRA_MOUNTS instead of VAULT_PATH, keeping the vault, and where\n' >&2
+  printf '       .obsidian leads, out of every writable mount.\n' >&2
+  exit 1
 }
 
 # _obs_show <name>: a name the vault's .obsidian holds, as a NOTE prints it: as
@@ -8315,6 +8343,13 @@ _checkout_origin_url() {
 # $1 = resolved host directory. Echoes the repo name and returns 0 when found.
 pointer_already_mounted_as() {
   local want="$1" name
+  # 0. A copy: where this launch mounted it, never a repo volume of the same remote.
+  for name in "${!_copied_to[@]}"; do
+    if [[ "${_copied_to[$name]}" == "$want" ]]; then
+      printf '%s' "${_copied_at[$name]#/workspace/}"
+      return 0
+    fi
+  done
   # 1. The same DIRECTORY, for a path-sourced repo. Exact identity.
   if (( ${#repo_source_real[@]} )); then
     for name in "${!repo_source_real[@]}"; do
@@ -8371,6 +8406,13 @@ repos_path_in_container() {
   esac
   local host arg prev="" _br_src _br_dst _br_opts
   host="$(resolve_path "${val/#\~/$HOME}")"
+  # One in a folder that this launch copied is in the copy.
+  for arg in "${!_copied_to[@]}"; do
+    if [[ "$host" == "${_copied_from[$arg]}" || "$host" == "${_copied_from[$arg]}"/* ]]; then
+      printf '%s%s' "${_copied_at[$arg]}" "${host#"${_copied_from[$arg]}"}"
+      return 0
+    fi
+  done
   for arg in "$@"; do
     # A host bind is `-v /src:/workspace/<name>[:mode]`, or `--mount` for a name
     # holding ':' (_bind_add; LNCH-22); a volume's source does not start with
@@ -8622,7 +8664,34 @@ _git_watch_add() {
   [[ -z "${_git_watch_had[$1]:-}" ]] || return 0
   _git_watch_had[$1]=1; _git_watch+=("$1")
 }
-trap '_seed_wc_drop || true; rm -rf "${_launcher_verify_dir:-}" "${_gir_tmp:-}" "${_rd_dir:-}" "${_fs_ml_dir:-}" "${_ro_snap_dir:-}" 2>/dev/null' EXIT
+# _launch_copies_give_back: the set of copies that this launch has, last of all: until then
+# the launcher can still be at work in it. Nothing where copies are off.
+#   Where this launch ends while docker still starts the container (_run_name: a closed
+# terminal), neither would show the set as taken for a moment: this launch's record counts
+# only while it runs, and `docker ps` lists only a container that does. So it stays until
+# docker says that the container runs or is over, 5 s at most.
+_run_name=""
+_launch_copies_give_back() {
+  local end=$(( SECONDS + 5 ))
+  declare -F copies_release >/dev/null || return 0
+  if [[ -n "$_run_name" && -n "$_launch_set" ]]; then
+    while (( SECONDS < end )); do
+      _copies_run 2 docker ps -a --filter "name=^/$_run_name\$" --format '{{.State}}' || true
+      case "${_copies_out[0]:-}" in running|exited) break ;; esac
+      sleep 0.5
+    done
+  fi
+  copies_release || true
+}
+trap '_seed_wc_drop || true; rm -rf "${_launcher_verify_dir:-}" "${_gir_tmp:-}" "${_rd_dir:-}" "${_fs_ml_dir:-}" "${_ro_snap_dir:-}" 2>/dev/null; _launch_copies_give_back' EXIT
+
+# _limit_ok <variable> <value>: refuses the launch where a limit is no whole number.
+_limit_ok() {
+  if [[ ! "$2" =~ ^[1-9][0-9]{0,5}$ ]]; then
+    printf 'ERROR: %s must be a whole number from 1 to 999999 (got %s).\n' "$1" "$(_q "$2")" >&2
+    exit 1
+  fi
+}
 
 # _host_way_add <what> <path as set> <what the launch resolved it to>: records a
 # host path the launch mounts, for launcher_ro_overlay to judge the way to it
@@ -8645,6 +8714,29 @@ _host_way_add() {
     w="$base/$w"
   fi
   _host_ways+=("$1" "$2" "$w" "$3")
+}
+
+# _host_way_judge <i>: refuses the launch where the agent can change the way to the
+# host path that starts at <i> in _host_ways, judged against its caller's writable
+# mounts and overlays (_walk_exposed: bsrc, bdst, ro_dsts, pinned). Sets
+# _host_way_end, where the way ends. The walk's last record, that end, is not
+# judged: that directory being writable is what the mount is for. It is compared
+# with what the launch resolved, for a link swapped for a directory in between.
+_host_way_end=""
+_host_way_judge() {
+  local how="" step="" at=""
+  local -a walk=()
+  _host_way_end=""
+  mapfile -d '' -t walk < <(_path_walk "" "${_host_ways[$1+2]}")
+  if (( ${#walk[@]} )) && [[ "${walk[${#walk[@]}-1]}" == =* ]]; then
+    _host_way_end="${walk[${#walk[@]}-1]#=}"; unset "walk[${#walk[@]}-1]"
+  fi
+  if _walk_exposed how step at "" ${walk[@]+"${walk[@]}"}; then
+    _host_way_refuse "${_host_ways[$1]}" "${_host_ways[$1+1]}" "$how" "$step" "$at"
+  fi
+  if [[ -d "${_host_ways[$1+3]}" ]] && ! [[ -n "$_host_way_end" && "$_host_way_end" -ef "${_host_ways[$1+3]}" ]]; then
+    _host_way_refuse "${_host_ways[$1]}" "${_host_ways[$1+1]}" changed "" ""
+  fi
 }
 
 # _host_way_refuse <what> <path as set> <how> <step> <where the agent sees it>:
@@ -8944,7 +9036,7 @@ run_container() {
   local extra_mount_flags=()
   if [[ -n "${EXTRA_MOUNTS:-}" ]]; then
     while IFS= read -r entry; do
-      local dir opt real_dir base
+      local dir opt real_dir base marked=""
       # A trailing `:<options>` is the mode, as `-v` reads it (`:ro`, `:rw`,
       # `:ro,z`, …); anything else after a ':' is part of the path, a directory
       # named `a:b` say (bugs review LNCH-22).
@@ -8952,9 +9044,20 @@ run_container() {
       if [[ "$entry" == *:* ]] && _bind_opts_ok "${entry##*:}"; then
         dir="${entry%:*}"; opt="${entry##*:}"
       fi
+      # `:copy` marks the entry to be copied, and a copy is there to be written to.
+      if [[ ",$opt," == *,copy,* ]]; then
+        if [[ "$opt" != copy ]]; then
+          printf 'ERROR: EXTRA_MOUNTS entry %s: copy stands alone, since a copy is always read-write.\n' "$(_term "$entry")" >&2
+          exit 1
+        fi
+        opt="rw"; marked=1
+      fi
       real_dir="$(resolve_path "${dir/#\~/$HOME}")"
       if [[ ! -d "$real_dir" ]]; then
-        printf 'ERROR: EXTRA_MOUNTS path does not exist: %s\n' "$dir" >&2
+        printf 'ERROR: EXTRA_MOUNTS path does not exist: %s\n' "$(_term "$dir")" >&2
+        if [[ -n "$marked" && -d "${entry/#\~/$HOME}" ]]; then
+          printf '       :copy at the end is a mark. For the folder of that name put its mode behind it: %s:rw\n' "$(_term "$entry")" >&2
+        fi
         exit 1
       fi
       _host_way_add "EXTRA_MOUNTS entry" "${dir/#\~/$HOME}" "$real_dir"
@@ -8964,6 +9067,16 @@ run_container() {
         exit 1
       fi
       repos_used["$base"]="EXTRA_MOUNTS"
+      if [[ -n "$marked" ]]; then
+        _copies_marked+=("$real_dir")
+        if [[ -d "${entry/#\~/$HOME}" ]]; then
+          printf 'WARNING: %s is taken for %s with the mark :copy, and there is a folder of the whole name too.\n' "$(_term "$entry")" "$(_term "$dir")" >&2
+          printf '         For that one put its mode behind it: %s:rw\n' "$(_term "$entry")" >&2
+        fi
+        if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then
+          printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "$entry")" >&2
+        fi
+      fi
       _bind_add extra_mount_flags "$real_dir" "/workspace/$base" "$opt" "EXTRA_MOUNTS entry"
     done < <(split_env_list "$EXTRA_MOUNTS")
   fi
@@ -9153,6 +9266,12 @@ run_container() {
     esac
   fi
 
+  # ── Copies: this launch's own, in the place of your folders ─────────────────
+  # From here on the working directory, a marked EXTRA_MOUNTS entry and the specs
+  # are the copies, wherever this launch has one.
+  if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then _launch_in_copies; trap - INT
+  else _launch_copies_off; fi
+
   # Corpus names collected for one consolidated qmd nudge (see below).
   local qmd_corpora=()
 
@@ -9163,6 +9282,7 @@ run_container() {
     local vault_real
     vault_real="$(resolve_path "${VAULT_PATH/#\~/$HOME}")"
     _host_way_add VAULT_PATH "${VAULT_PATH/#\~/$HOME}" "$vault_real"
+    _copy_instead vault_real
     if [[ -d "$vault_real" ]]; then
       local vault_at vault_wd="" vault_mode=rw vault_why="" vault_obs="$vault_real/.obsidian"
       # The vault IS the working directory: a host path, or an @repo bound from
@@ -9189,14 +9309,7 @@ run_container() {
       if [[ -z "$vault_wd" ]]; then
         _obs_vault="$vault_real"
         if [[ -L "$vault_obs" ]]; then
-          printf 'ERROR: the vault'"'"'s .obsidian (%s) is a link. Obsidian runs the plugins where it\n' "$(_term "$vault_obs")" >&2
-          printf '       leads, unsandboxed, with your rights, and the launch cannot keep that from the agent\n' >&2
-          printf '       (bugs review LNCH-36). Refusing the launch. Make .obsidian a folder of the vault (copy\n' >&2
-          printf '       what it leads to into it), or launch with the vault as the working directory (a host\n' >&2
-          printf '       path, or an @repo registered as a bind of it, not a volume copy), or mount the vault\n' >&2
-          printf '       read-only through EXTRA_MOUNTS instead of VAULT_PATH, keeping the vault, and where\n' >&2
-          printf '       .obsidian leads, out of every writable mount.\n' >&2
-          exit 1
+          _obs_link_refuse "$vault_obs"
         elif [[ -e "$vault_obs" && ! -d "$vault_obs" ]]; then _obs_bad="notdir"
         elif [[ -d "$vault_obs" && ( ! -r "$vault_obs" || ! -x "$vault_obs" ) ]]; then _obs_bad="unlist"
         fi
@@ -9242,6 +9355,7 @@ run_container() {
       local specs_real
       specs_real="$(resolve_path "${specs_src/#\~/$HOME}")"
       _host_way_add SPECS_PATH "${specs_src/#\~/$HOME}" "$specs_real"
+      _copy_instead specs_real
       if [[ -d "$specs_real" ]]; then
         local specs_at
         if [[ -n "$primary_path" && "$specs_real" == "$primary_path" ]]; then
@@ -9284,6 +9398,7 @@ run_container() {
       local docs_real
       docs_real="$(resolve_path "${docs_src/#\~/$HOME}")"
       _host_way_add DOCS_PATH "${docs_src/#\~/$HOME}" "$docs_real"
+      _copy_instead docs_real
       if [[ -n "$primary_path" && "$docs_real" == "$primary_path" ]]; then
         # Docs repo IS the working dir: already mounted rw by the primary at
         # $workdir. Re-point DOCS_PATH there; any :ro/:rw suffix is moot.
@@ -9331,6 +9446,7 @@ run_container() {
       local arch_real
       arch_real="$(resolve_path "${arch_src/#\~/$HOME}")"
       _host_way_add ARCHITECTURE_REPO_PATH "${arch_src/#\~/$HOME}" "$arch_real"
+      _copy_instead arch_real
       if [[ -n "$primary_path" && "$arch_real" == "$primary_path" ]]; then
         # It IS the working dir: already mounted rw at $workdir, so the :ro
         # default and any suffix are moot — authoring an ADR there just works.
@@ -9723,7 +9839,7 @@ run_container() {
     # nothing alphanumeric is left, fall back to a plain default.
     proj="$(printf '%s' "$proj" | sed -E 's/^[^a-zA-Z0-9]+//')"
     [[ -z "$proj" ]] && proj="workspace"
-    container_name="${proj}-$$"
+    container_name="${proj}${_launch_set:+-$_launch_set}-$$"
   fi
   printf 'Container name: %s\n' "$(_term "$container_name")" >&2
   # This launch's folder under /var/tmp: date, time and the launcher's pid, so it
@@ -10038,6 +10154,7 @@ run_container() {
     ${copilot_token:+-e COPILOT_GITHUB_TOKEN}
     ${gitlab_env[@]+"${gitlab_env[@]}"}
     ${heroku_env[@]+"${heroku_env[@]}"}
+    ${_copies_env[@]+"${_copies_env[@]}"}
     ${vault_env_args[@]+"${vault_env_args[@]}"}
     ${specs_env_args[@]+"${specs_env_args[@]}"}
     ${docs_env_args[@]+"${docs_env_args[@]}"}
@@ -10072,6 +10189,12 @@ run_container() {
   local _run_rc=0 _run_own
   local -a _run_ownlab=()
   if _run_own="$(ai_containers_owner_id 2>/dev/null)"; then _run_ownlab=(--label "ai-containers.owner=$_run_own"); fi
+  # The set of copies this container has: by this, a launch sees that it is taken also
+  # where this launcher is gone (copies-lib.sh). One moment is open: where this launcher
+  # alone is killed (SIGKILL) while docker still creates the container, nothing shows the
+  # set as taken until the container runs (_launch_copies_give_back waits for that).
+  if [[ -n "$_launch_set" ]]; then _run_ownlab+=(--label "ai-containers.copyset=${COPIES_PROJECT##*/}/$_launch_set"); fi
+  _run_name="$container_name"
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
@@ -10102,8 +10225,688 @@ run_container() {
     -w "$workdir" \
     "$image_name" || _run_rc=$?
   _ro_files_restore
+  _run_name=""
   _git_after_session
+  _launch_copies_remember
   return "$_run_rc"
+}
+
+# ── Copies: what this launch is asked for ────────────────────────────────────────
+
+# _launch_args <argument>...: takes --copy and --no-copies out of the arguments,
+# wherever they stand, and leaves the others, the mode and the primary, in
+# _launch_rest. _copies_want is then the set asked for: "" (any that is free, or a
+# new one), `new`, or its number. --help and --version answer in any place.
+_copies_mode=off _copies_want="" _copies_none="" _launch_rest=()
+_launch_args() {
+  local want arg
+  _copies_want="" _copies_none="" _launch_rest=()
+  for arg in "$@"; do
+    case "$arg" in --help|--version) _launch_rest=("$arg"); return 0 ;; esac
+  done
+  while (( $# )); do
+    case "$1" in
+      --copy|--copy=*)
+        if [[ "$1" == --copy=* ]]; then want="${1#*=}"
+        elif (( $# > 1 )); then want="$2"; shift
+        else want=""; fi
+        if [[ -z "$want" ]]; then
+          printf 'ERROR: --copy needs the number of a set behind it, or new.\n' >&2
+          exit 1
+        elif [[ "$want" != new && ! "$want" =~ ^[1-9][0-9]{0,5}$ ]]; then
+          printf 'ERROR: --copy takes the number of a set, or new; it was given: %s\n' "$(_term "$want")" >&2
+          exit 1
+        elif [[ -n "$_copies_want" && "$want" != "$_copies_want" ]]; then
+          printf 'ERROR: a launch works in one set, and --copy was given %s and %s.\n' "$_copies_want" "$want" >&2
+          exit 1
+        fi
+        _copies_want="$want" ;;
+      --no-copies) _copies_none=1 ;;
+      --*) _launch_unknown "$1" ;;
+      *) _launch_rest+=("$1") ;;
+    esac
+    shift
+  done
+  if [[ -n "$_copies_want" && -n "$_copies_none" ]]; then
+    printf 'ERROR: --copy and --no-copies ask for opposite things; give one of them.\n' >&2
+    exit 1
+  fi
+  # Behind the mode and the primary nothing is read. It can be an option mistyped, and
+  # the launch would work in the originals in place of a copy.
+  case "${_launch_rest[0]:-}" in restricted|discovery|open) ;; *) return 0 ;; esac
+  (( ${#_launch_rest[@]} > 2 )) || return 0
+  for arg in "${_launch_rest[@]:2}"; do
+    if _dashed "$arg"; then _launch_unknown "$arg"; fi
+  done
+  if [[ "${SANDBOX_COPIES:-off}" == off && -z "$_copies_want$_copies_none" ]]; then
+    printf 'WARNING: nothing is read behind the working directory, and this is ignored: %s\n' "$(_term "${_launch_rest[*]:2}")" >&2
+  else
+    printf 'ERROR: nothing is read behind the working directory, and this launch was given: %s\n' "$(_term "${_launch_rest[*]:2}")" >&2
+    exit 1
+  fi
+}
+# _launch_unknown <argument>: refuses the launch over an option there is not.
+_launch_unknown() {
+  printf 'ERROR: unknown option: %s\n' "$(_term "$1")" >&2
+  printf '       ./sandbox.sh --help lists them; each begins with two plain dashes.\n' >&2
+  exit 1
+}
+# _dashed <text>: whether it begins with a dash, or with one of the longer ones that a
+# text field or a web page puts in its place (U+2010 to U+2015, U+2212).
+_dashed() {
+  local LC_ALL=C
+  [[ "$1" == -* || "$1" == $'\xe2\x80'[$'\x90'-$'\x95']* || "$1" == $'\xe2\x88\x92'* ]]
+}
+
+# _copies_setting: sets _copies_mode, what is copied: `off`, `specs` (the specs
+# repository) or `on` (and the working directory). SANDBOX_COPIES says it, and after
+# _launch_args a --no-copies turns it off.
+_copies_setting() {
+  case "${SANDBOX_COPIES:-off}" in
+    off|specs|on) _copies_mode="${SANDBOX_COPIES:-off}" ;;
+    *)
+      printf 'ERROR: SANDBOX_COPIES is %s; it takes one of three values:\n' "$(_term "$SANDBOX_COPIES")" >&2
+      printf '         off    no copies (the default)\n' >&2
+      printf '         specs  each container gets a copy of the specs repository\n' >&2
+      printf '         on     and one of the working directory\n' >&2
+      exit 1 ;;
+  esac
+  if [[ -n "$_copies_none" ]]; then _copies_mode=off; fi
+}
+
+# _copies_runme_note: with copies on, says how to give --copy where this project's
+# runme.sh hands no arguments on. Launcher template 1 ends in a bare ./sandbox.sh, so
+# `./runme.sh --copy 3` arrives here as `./runme.sh`, and nothing here can tell. That
+# one adds nothing to a launch but a build, so the line to use is one for sandbox.sh.
+# Any other can hold settings, which that line would lose, and is to be mended.
+_copies_runme_note() {
+  local f="$_here/runme.sh" launch="$command" primary="${_launch_rest[1]:-${SANDBOX_WORKDIR:-}}" runs
+  local note="NOTE: this project's runme.sh hands no arguments on, so --copy and --no-copies do nothing there."
+  [[ "$_copies_mode" != off && -z "$_copies_want" && -f "$f" ]] || return 0
+  _runme_drops_args "$f" || return 0
+  [[ -z "$primary" ]] || launch+=" $(_q "$primary")"
+  # Template 1 is known by what it runs. An earlier sync could add the unset to it.
+  runs="$(grep -vE '^[[:space:]]*(#|$)|^unset CDPATH$' "$f" | cksum)" || runs=""
+  if [[ "$runs" != "873705002 202" ]]; then
+    printf '%s\n      Put "$@" behind its call of sandbox.sh, as in: ./sandbox.sh %s "$@"\n' "$note" "$launch" >&2
+  # It changes to its own folder first, so a launch from elsewhere is none of its.
+  elif [[ "$PWD" -ef "$_here" ]]; then
+    printf '%s\n      Give them to sandbox.sh instead, for example: cd %s && ./sandbox.sh --copy 3 %s\n' "$note" "$(_q "$_here")" "$launch" >&2
+  fi
+}
+# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it
+# was given itself ("$@", or an array). A line that goes on after a backslash is one; a
+# # begins a comment at the start of a line or behind a blank, and not in $#.
+_runme_drops_args() {
+  awk '
+    line == "" && /^[[:space:]]*#/ { next }
+    { line = line $0 }
+    /\\$/ { sub(/\\$/, "", line); next }
+    line ~ /^([^#]|[^[:space:]]#+)*sandbox\.sh/ { calls = 1 }
+    line ~ /^([^#]|[^[:space:]]#+)*sandbox\.sh([^#]|[^[:space:]]#+)*[$]([{]([A-Za-z0-9_]+\[)?)?[@*]/ { hands = 1 }
+    { line = "" }
+    END { exit !(calls && !hands) }' "$1" 2>/dev/null
+}
+
+# ── Copies: a launch in its own set ──────────────────────────────────────────────
+#
+# With copies on, run_container resolves what you named as ever, and then
+# _launch_in_copies puts the copy of each original in the original's place. What comes
+# after it, the pointers, the read-only overlays, the verify manifest, the checks after
+# the session, takes the copy for the folder you named. The order matters:
+# - Every way is judged before anything is copied, and against the writable mounts this
+#   launch would have WITHOUT copies: an agent of an earlier session had those, and
+#   through a link it turned the launch would copy whatever that leads to now.
+# - What is known by then to refuse the launch does so before a copy is made
+#   (_launch_copies_sure). What comes later (a group that is not there, a cache or temp
+#   volume that is another's, what launcher_ro_overlay finds) leaves a set behind, free,
+#   that the next launch takes.
+# - The set is this launch's from copies_pick to the EXIT trap, so until the checks
+#   after the session are done with it (_launch_copies_give_back).
+
+# What this launch copies: each original as the launch resolved it, and its physical path at
+# that moment (_launch_copies_same); its copy; and where the container has that. Only the
+# numbers in _copied_to have a copy.
+_copied_from=() _copied_real=() _copied_to=() _copied_at=()
+_copied_launchers=()    # the folder .ai-containers of each copy, for launcher_ro_overlay
+_copies_marked=()       # the EXTRA_MOUNTS entries marked :copy, resolved
+_copies_env=()          # what the container is told of its copies
+_launch_set=""          # the number of this launch's set; empty where nothing is copied
+
+_launch_in_copies() {
+  local number="" rc=0 i base dir
+  # The host binds of this launch as it would be without copies: source, place in the
+  # container, and how it is mounted (_bind_who). Writable ones, then read-only ones.
+  local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
+  if [[ "$_copies_want" == new ]]; then
+    [[ "$_copies_mode" != off ]] || _copies_mode=on
+  else number="$_copies_want"; fi
+  if [[ -n "$number" ]]; then
+    copies_project "$_here" || rc=$?
+    (( rc != 2 )) || exit 1
+  fi
+  _launch_copies_choose "$number"
+  _launch_copies_no_copy "$_here" ${_copied_from[@]+"${_copied_from[@]}"}
+  dir="$(copies_dir)" || exit 1
+  _launch_would_mount
+  # Also where nothing is copied: other launches have sets there.
+  _launch_copies_exposed "$dir"
+  if (( ${#_copied_from[@]} == 0 )); then
+    [[ -n "$_copies_want" ]] || return 0
+    # Says so where there is no such set, or somebody has it.
+    [[ -z "$number" ]] || copies_pick "$number" || exit 1
+    _launch_copies_none
+  fi
+  _launch_copies_sure
+  _launch_copies_judge "$dir"
+  # A Ctrl-C ends the launch from here on, whatever it hits: a docker client that catches
+  # it ends as one that failed does, and the launch would go on without what it was to do.
+  # run_container takes this back.
+  trap 'exit 130' INT
+  [[ -n "$number" ]] || copies_project "$_here" --make "${_copied_from[@]}" || exit 1
+  copies_pick "$_copies_want" || exit 1
+  _launch_set="$COPIES_SET"
+
+  # The working directory has the set's number in its name: agents keep their
+  # conversations by that path, in a home that all containers of a group share.
+  for i in "${!_copied_from[@]}"; do
+    [[ -n "$primary_path" && "${_copied_from[i]}" -ef "$primary_path" ]] || continue
+    _copied_at[i]="$workdir-$_launch_set"; base="${workdir##*/}-$_launch_set"
+    if [[ -n "${repos_used[$base]:-}" ]]; then
+      printf 'ERROR: the working directory of set %s is /workspace/%s in the container, and that name is\n' "$_launch_set" "$(_term "$base")" >&2
+      printf '       used by %s. Leave that out of this launch.\n' "${repos_used[$base]}" >&2
+      exit 1
+    fi
+  done
+  _launch_copies_make
+  if (( ${#_copied_to[@]} == 0 )); then
+    [[ -z "$_copies_want" ]] || _launch_copies_none
+    copies_release
+    _launch_set=""
+    return 0
+  fi
+  # The image that the set is looked at in afterwards, built now where it is missing: after
+  # the session nobody waits for a build, and to end it with Ctrl-C would look like lost
+  # work. The library asks for it once: where that failed, here or for a look before, it
+  # is not tried again by this launch, nor after the session.
+  _copies_image \
+    || printf 'COPIES: set %s cannot be looked at when this container has ended, so the next launch counts it as unfinished unless it can look then\n' "$_launch_set" >&2
+  _launch_copies_visible
+  _launch_copies_mount
+}
+
+# _launch_copies_off: what a launch without copies says of them: nothing, but where it
+# shows a container the folder they are in.
+_launch_copies_off() {
+  local dir
+  local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
+  dir="$(_launch_copies_dir_set)"
+  # One that holds no set has nothing to show.
+  local -a projects=("$dir"/*/.sets/project)
+  [[ "$dir" == /* && -e "${projects[0]:-}" ]] || return 0
+  _launch_would_mount
+  _launch_copies_exposed "$dir" off
+}
+
+# _launch_copies_dir_set: the folder for the copies as it was set, ~ read as your home.
+_launch_copies_dir_set() {
+  local dir="${SANDBOX_COPIES_DIR:-$HOME/ai-containers-copies}"
+  printf '%s' "${dir/#\~/$HOME}"
+}
+
+# _launch_copies_no_copy <folder>…: refuses to copy a copy, or to launch from one, as a
+# project can be whose launcher is in git: git would run in what an agent wrote. A copy is
+# known by the records above it (copies-lib.sh), whatever SANDBOX_COPIES_DIR says now.
+_launch_copies_no_copy() {
+  local folder way copy
+  for folder; do
+    _cd_bash folder "$folder" || continue
+    way="${folder%/*}"
+    while [[ -n "$way" ]]; do
+      if [[ -f "$way/.sets/project" ]]; then
+        # <the project's folder>/<n>/<repository>, and what is below that
+        copy="${folder#"$way"/*/}"
+        if [[ "$copy" == "$folder" ]]; then copy="$folder"; else copy="${folder%"$copy"}${copy%%/*}"; fi
+        printf 'ERROR: %s is a copy itself, and is not copied. Launch from the repository it was made from, or without copies: ./runme.sh --no-copies\n' "$(_term "$copy")" >&2
+        exit 1
+      fi
+      way="${way%/*}"
+    done
+  done
+}
+
+# _launch_copies_none: a launch that was asked for a set by name does not start in your own
+# folders instead.
+_launch_copies_none() {
+  if [[ "$_copies_want" == new ]]; then printf 'ERROR: --copy new: this launch mounts nothing that can be copied, so it would work in\n' >&2
+  else printf 'ERROR: --copy %s: that set has no copy of what this launch mounts, so it would work in\n' "$_copies_want" >&2; fi
+  printf '       your own folders. To have that, launch without --copy.\n' >&2
+  exit 1
+}
+
+# _launch_copies_shared <folder or @name> <why>: says once that it is not copied.
+declare -A _copies_shared=()
+_launch_copies_shared() {
+  [[ -z "${_copies_shared[$1]:-}" ]] || return 0
+  _copies_shared[$1]=1
+  printf 'COPIES: %s is shared, not copied: %s\n' "$(_term "$1")" "$2" >&2
+}
+
+# _launch_copies_choose <number>: what is to be copied, into _copied_from and _copied_at: what
+# SANDBOX_COPIES names, the marked entries, and with --copy <number> what that set has a
+# copy of already. One original is copied once, whatever names it, and has one place.
+_launch_copies_choose() {
+  local i specs="" there="" registered="it is a registered repository (@name), and those are not copied"
+  local _br_src _br_dst _br_opts
+  local -a held=() marked=()
+  [[ -z "$1" || -z "$COPIES_PROJECT" ]] || mapfile -d '' -t held < <(copies_repos "$1")
+  if [[ "$specs_kind" == path ]]; then
+    specs="$(resolve_path "${specs_src/#\~/$HOME}")"
+    # One that is not there is named where the pointers are resolved.
+    [[ -d "$specs" ]] && { [[ "$_copies_mode" != off ]] || _launch_copies_has "$specs"; } || specs=""
+  elif [[ "$specs_kind" == volume && "$_copies_mode" != off ]]; then _launch_copies_shared "@$specs_src" "$registered"; fi
+  if [[ -n "$primary_repo" && "$_copies_mode" == on ]]; then _launch_copies_shared "@$primary_repo" "$registered"; fi
+
+  for (( i = 0; i + 1 < ${#extra_mount_flags[@]}; i += 2 )); do
+    _bind_read "${extra_mount_flags[i]}" "${extra_mount_flags[i+1]}" || continue
+    [[ -z "$primary_path" || "$_br_dst" != "$workdir" ]] || continue
+    [[ "$_br_dst" != /workspace/specs || "$_br_opts" == ro || ! "$_br_src" -ef "${specs:-/nonexistent}" ]] || there=1
+    if _launch_copies_has "$_br_src"; then marked+=("$_br_src" "$_br_dst")
+    elif _is_one_of "$_br_src" ${_copies_marked[@]+"${_copies_marked[@]}"}; then
+      if [[ "$_copies_mode" != off ]]; then marked+=("$_br_src" "$_br_dst")
+      else _launch_copies_shared "$_br_src" "set $1 has no copy of it, and copies are off"; fi
+    fi
+  done
+  # The specs have a place of their own only where no other setting names them.
+  if [[ -n "$specs" && ! "$specs" -ef "${primary_path:-/nonexistent}" ]] && ! _is_one_of "$specs" ${marked[@]+"${marked[@]}"}; then
+    _launch_copies_add "$specs" /workspace/specs
+    if _is_one_of "$specs" ${_copied_from[@]+"${_copied_from[@]}"} && [[ -n "${repos_used[specs]:-}" && -z "$there" ]]; then
+      _launch_name_taken specs SPECS_PATH
+    fi
+  fi
+  if [[ -n "$primary_path" ]] && { [[ "$_copies_mode" == on || ( -n "$specs" && "$specs" -ef "$primary_path" ) ]] || _launch_copies_has "$primary_path"; }; then
+    _launch_copies_add "$primary_path" "$workdir"
+  fi
+  for (( i = 0; i < ${#marked[@]}; i += 2 )); do _launch_copies_add "${marked[i]}" "${marked[i+1]}"; done
+}
+# _launch_copies_has <folder>, in _launch_copies_choose: whether the set asked for has a copy of it.
+_launch_copies_has() {
+  local k
+  for (( k = 1; k < ${#held[@]}; k += 2 )); do [[ ! "${held[k]}" -ef "$1" ]] || return 0; done
+  return 1
+}
+# _is_one_of <folder> <folder>…: whether the first is one of the others, by the disk's word.
+_is_one_of() {
+  local other
+  for other in "${@:2}"; do [[ ! "$1" -ef "$other" ]] || return 0; done
+  return 1
+}
+_launch_copies_add() {  # <original> <where the container has it>
+  local name real
+  for name in "${!repo_source_real[@]}"; do
+    [[ "${repo_source_real[$name]}" -ef "$1" ]] || continue
+    _launch_copies_shared "$1" "it is attached as the repository $name as well"
+    return 0
+  done
+  ! _is_one_of "$1" ${_copied_from[@]+"${_copied_from[@]}"} || return 0
+  _cd_phys real "$1" || real="$1"
+  _copied_from+=("$1"); _copied_real+=("$real"); _copied_at+=("$2")
+}
+
+# _launch_copies_sure: refuses a launch that would be refused later, or that docker would
+# not run, before a copy is made for it. Which git copies need, copy-make.sh says; but where
+# none runs, to ask it opens an installer on a Mac.
+_launch_copies_sure() {
+  local i dir name said
+  if ! _git_usable; then
+    printf 'ERROR: copies are made with git, and it does not run on this machine.\n' >&2
+    printf '       Install it (on a Mac: xcode-select --install), or launch without copies: SANDBOX_COPIES=off.\n' >&2
+    exit 1
+  fi
+  _limit_ok SANDBOX_LAUNCHER_MAX "${SANDBOX_LAUNCHER_MAX:-50}"
+  _limit_ok SANDBOX_GIT_MAX "${SANDBOX_GIT_MAX:-200}"
+  # A pointer that is mounted under a name of its own, which something else has.
+  for (( i = 0; i < ${#pointers[@]}; i += 4 )); do
+    dir="$(resolve_path "${pointers[i+1]}")" name="${pointers[i+2]#/workspace/}"
+    [[ -d "$dir" ]] && ! _is_one_of "$dir" "${primary_path:-/nonexistent}" "${_copied_from[@]}" \
+      && ! pointer_already_mounted_as "$dir" >/dev/null || continue
+    if [[ "$name" == vault && -L "$dir/.obsidian" ]]; then _obs_link_refuse "$dir/.obsidian"; fi
+    [[ -z "${repos_used[$name]:-}" ]] || _launch_name_taken "$name" "${pointers[i]}"
+  done
+  ! said="$(docker image inspect "$image_name" 2>&1 >/dev/null)" || return 0
+  printf 'ERROR: there is no image %s to run, so nothing is copied: %s\n' "$(_term "$image_name")" "$(_term "${said%%$'\n'*}")" >&2
+  printf '       Build it first: ./build.sh\n' >&2
+  exit 1
+}
+_launch_name_taken() {  # <name> <pointer>
+  printf "ERROR: name '%s' is used by %s, but %s also mounts at /workspace/%s.\n" "$1" "${repos_used[$1]}" "$2" "$1" >&2
+  printf "       They are different directories; rename the repo or point %s elsewhere.\n" "$2" >&2
+  exit 1
+}
+
+# _launch_would_mount: fills bsrc and the others of _launch_in_copies, and pointers: name,
+# value, place and mode of each pointer to a host folder. Those are resolved only after
+# this, and the group's folders mounted; of the group, every folder counts.
+_launch_would_mount() {
+  local i d _br_src _br_dst _br_opts
+  local -a flags=(${output_mount_flags[@]+"${output_mount_flags[@]}"} ${extra_mount_flags[@]+"${extra_mount_flags[@]}"} ${repo_mount_flags[@]+"${repo_mount_flags[@]}"})
+  for (( i = 0; i + 1 < ${#flags[@]}; i += 2 )); do
+    _bind_read "${flags[i]}" "${flags[i+1]}" || continue
+    [[ "$_br_src" != /* ]] || _launch_would_add "$_br_src" "$_br_dst" "$_br_opts" "$(_bind_who "$_br_dst")"
+  done
+  [[ -z "${VAULT_PATH:-}" ]] || pointers+=(VAULT_PATH "${VAULT_PATH/#\~/$HOME}" /workspace/vault rw)
+  [[ "$specs_kind" != path ]] || pointers+=(SPECS_PATH "${specs_src/#\~/$HOME}" /workspace/specs rw)
+  [[ "$docs_kind" != path ]] || pointers+=(DOCS_PATH "${docs_src/#\~/$HOME}" /workspace/docs "$docs_mode")
+  [[ "$arch_kind" != path ]] || pointers+=(ARCHITECTURE_REPO_PATH "${arch_src/#\~/$HOME}" /workspace/architecture "$arch_mode")
+  for (( i = 0; i < ${#pointers[@]}; i += 4 )); do
+    _launch_would_add "$(resolve_path "${pointers[i+1]}")" "${pointers[i+2]}" "${pointers[i+3]}" "by ${pointers[i]}"
+  done
+  for d in "$_gr"/*/ "$_gr"/.[!.]*/; do
+    d="${d%/}"; _launch_would_add "$d" "$dev_home/${d##*/}" rw "as a directory of the container group"
+  done
+}
+_launch_would_add() {  # <source> <place> <mode> <how>
+  local dir
+  [[ -d "$1" ]] && _cd_phys dir "$1" || return 0
+  if [[ ",$3," == *,ro,* ]]; then rsrc+=("$dir") rdst+=("$2") rwho+=("$4")
+  else bsrc+=("$dir") bdst+=("$2") bwho+=("$4"); fi
+}
+
+# _launch_copies_judge <the folder for the copies>: refuses the launch where the agent could
+# have turned a way to what it mounts, copied or not, as launcher_ro_overlay does with the
+# mounts of the launch as it is; or the way to that folder, which would put the sets there
+# are, and the work in them, out of sight.
+_launch_copies_judge() {
+  local i ways=${#_host_ways[@]}
+  local uid="${SANDBOX_UID:-$(id -u)}" gid="${SANDBOX_GID:-$(id -g)}"
+  local -a ro_dsts=()
+  local -A pinned=()
+  for (( i = 0; i < ${#pointers[@]}; i += 4 )); do
+    _host_way_add "${pointers[i]}" "${pointers[i+1]}" "$(resolve_path "${pointers[i+1]}")"
+  done
+  _host_way_add "the folder for the copies" "$(_launch_copies_dir_set)" "$1"
+  for (( i = 0; i + 3 < ${#_host_ways[@]}; i += 4 )); do _host_way_judge "$i"; done
+  # run_container records the pointers' own when it comes to them.
+  _host_ways=(${_host_ways[@]+"${_host_ways[@]:0:ways}"})
+}
+
+# _launch_copies_exposed <the folder for the copies> [off]: a container that is shown that
+# folder, or something in it, has the sets of others before it. A writable mount of it
+# refuses the launch, a read-only one is named. With copies off a writable one is named.
+_launch_copies_exposed() {
+  local i group="" copies="" how what
+  if [[ -z "${2:-}" ]]; then
+    # By their paths: the group's folders are made by its first launch, after this.
+    _canon_lex group "$_gr"; _canon_lex copies "$1"
+    if [[ "$copies/" == "$group"/* || "$group" == "$copies"/* ]]; then
+      printf 'ERROR: the folder for the copies, %s, and the folder of the container group, %s, lie\n' "$(_term "$1")" "$(_term "$_gr")" >&2
+      printf '       in one another, and that one every container of the group has. Name another one for the\n' >&2
+      printf '       copies: SANDBOX_COPIES_DIR in sandbox.local.env\n' >&2
+      exit 1
+    fi
+  fi
+  for i in "${!bsrc[@]}"; do
+    _launch_copies_shown "${bsrc[i]}" "$1" || continue
+    if [[ -n "${2:-}" ]]; then
+      printf 'WARNING: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+      printf '         %s the folder for the copies, %s: this container can write to %s.\n' "$how" "$(_term "$1")" "$what" >&2
+      continue
+    fi
+    printf 'ERROR: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+    printf '       %s the folder for the copies, %s: this container could write to %s.\n' "$how" "$(_term "$1")" "$what" >&2
+    printf '       Leave it out, or mount a narrower folder, or have the copies elsewhere\n' >&2
+    printf '       (SANDBOX_COPIES_DIR in sandbox.local.env).\n' >&2
+    exit 1
+  done
+  [[ -z "${2:-}" ]] || return 0
+  for i in "${!rsrc[@]}"; do
+    _launch_copies_shown "${rsrc[i]}" "$1" || continue
+    printf 'WARNING: %s, mounted read-only at %s %s,\n' "$(_term "${rsrc[i]}")" "$(_term "${rdst[i]}")" "${rwho[i]}" >&2
+    printf '         %s the folder for the copies, %s: this container can read %s.\n' "$how" "$(_term "$1")" "$what" >&2
+  done
+}
+# _launch_copies_shown <mounted folder> <the folder for the copies>, in _launch_copies_exposed:
+# whether the one shows the other; how and what are the words for it then.
+_launch_copies_shown() {
+  if _folder_in "$2" "$1"; then how=shows what="every set"
+  elif _folder_in "$1" "$2"; then how="lies in" what="a set that another one may have"
+  else return 1; fi
+}
+# _folder_in <folder> <other>: whether the one is the other, or lies in it. The disk
+# compares, not the text, since one can take x and X for the same; and <folder> need not
+# be there yet.
+_folder_in() {
+  local way="${1%/}"
+  while :; do
+    [[ ! "${way:-/}" -ef "$2" ]] || return 0
+    [[ -n "$way" ]] || return 1
+    way="${way%/*}"
+  done
+}
+
+# _launch_copies_visible: names each original that this container can still write to, whole
+# or in part, through a mount that shows it under another name.
+_launch_copies_visible() {
+  local i k part
+  local -A named=()
+  for i in "${!_copied_to[@]}"; do
+    for k in "${!bsrc[@]}"; do
+      # The agent's output goes to the launch directory, which lies in the project.
+      case "${bdst[k]}" in /workspace/.agent-blocked|/workspace/.agent-discovery) continue ;; esac
+      [[ -z "${named["$i ${bsrc[k]}"]:-}" ]] && ! _is_one_of "${bsrc[k]}" "${_copied_from[@]}" || continue
+      if _folder_in "${_copied_from[i]}" "${bsrc[k]}"; then part=""
+      elif _folder_in "${bsrc[k]}" "${_copied_from[i]}"; then part="a part of "
+      else continue; fi
+      named["$i ${bsrc[k]}"]=1
+      printf 'WARNING: %s is copied, and this container can write to %sthe original all the same:\n' "$(_term "${_copied_from[i]}")" "$part" >&2
+      printf '         %s is mounted writable at %s %s.\n' "$(_term "${bsrc[k]}")" "$(_term "${bdst[k]}")" "${bwho[k]}" >&2
+    done
+  done
+}
+
+# _launch_copies_settings <original>: names, once, what makes git run programs there
+# (_git_report_once), before copy-make.sh runs the filters among them. The copy has the
+# same settings, so it is recorded as named by _launch_copies_reported and is not again.
+#   The git directory is found from the files, whose reads are bounded: git itself would read
+# the settings with all they include, and wait for ever for a pipe among those.
+_launch_copies_settings() {
+  local g="$1/.git" to=""
+  if [[ -f "$g" ]]; then
+    _git_ptr_read "$g" to || true
+    [[ "$to" == "gitdir: "* ]] && _cd_phys g "$1" "${to#gitdir: }" || return 0
+  fi
+  if [[ -f "$g/commondir" ]]; then
+    _git_ptr_read "$g/commondir" to || true
+    _cd_phys g "$g" "$to" || return 0
+  fi
+  [[ -d "$g" ]] && _cd_phys g "$g" && ! _git_reported "$g" || return 0
+  _git_report_once "$g" "$g" "is about to be copied" ""
+}
+_launch_copies_reported() {  # <copy>
+  local g=""
+  _cd_phys g "$1/.git" || return 0
+  _git_rep_now[$g]=named
+  _git_report_record "$g"
+}
+
+# _launch_copies_make: the copies that the set does not have yet, and what the launch says of
+# it all. One that cannot be a copy stays shared, and leaves _copied_from.
+_launch_copies_make() {
+  local i rc from why k t0=$SECONDS added="" listed="" had
+  local -a have=()
+  mapfile -d '' -t have < <(copies_repos "$_launch_set")
+  for i in "${!_copied_from[@]}"; do
+    from="${_copied_from[i]}" had="" rc=0
+    for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ ! "${have[k]}" -ef "$from" ]] || had=1; done
+    if [[ -z "$had" ]]; then
+      _launch_copies_settings "$from"
+      _say_after 5 "COPIES: still copying $(_term "$from")"
+    fi
+    copies_ensure "$_launch_set" "$from" "${_copied_at[i]}" || rc=$?
+    _say_no_more
+    if (( rc == 3 )); then
+      case "$COPIES_WHY" in
+        not-git) why="it is not a git repository" ;;
+        not-top) why="it is a folder in a git repository, not the whole of it" ;;
+        *) why="it has no remote named origin, so nothing would bring the work back" ;;
+      esac
+      _launch_copies_shared "$from" "$why"
+      unset '_copied_from[i]' '_copied_at[i]'
+      continue
+    fi
+    if (( rc > 128 )); then
+      printf 'ERROR: the copying of %s was stopped by a signal (status %s), so nothing is launched.\n' "$(_term "$from")" "$rc" >&2
+      exit "$rc"
+    fi
+    # Anything else it has said itself.
+    (( rc == 0 )) || exit 1
+    _launch_copies_same "$i" "$had"
+    _copied_to[i]="$COPIES_PATH"
+    listed+="${listed:+, }${COPIES_PATH##*/}"
+    [[ -n "$had" ]] || { added+="${added:+, }${COPIES_PATH##*/}"; _launch_copies_reported "$COPIES_PATH"; }
+  done
+  (( ${#_copied_to[@]} > 0 )) || return 0
+  t0=$(( SECONDS - t0 )); (( t0 > 0 )) || t0=1
+  if [[ -n "$COPIES_NEW" ]]; then printf 'COPIES: set %s, new: %s (%s s)\n' "$_launch_set" "$(_term "$listed")" "$t0" >&2
+  elif [[ -n "$added" ]]; then printf 'COPIES: set %s: %s; new in it: %s (%s s)\n' "$_launch_set" "$(_term "$listed")" "$(_term "$added")" "$t0" >&2
+  else printf 'COPIES: set %s: %s\n' "$_launch_set" "$(_term "$listed")" >&2; fi
+  [[ -z "$COPIES_NEW" ]] || _launch_copies_many
+}
+# _launch_copies_same <i> <whether it was there before>: refuses the launch where the copy at
+# COPIES_PATH is one of another folder than that whose way was judged: a container that
+# still runs can put a link in the place of a folder on the way for a moment.
+_launch_copies_same() {
+  local k from what="What was copied is removed."
+  local -a made=()
+  mapfile -d '' -t made < <(copies_repos "$_launch_set")
+  for (( k = 0; k + 1 < ${#made[@]}; k += 2 )); do
+    [[ "${made[k]}" == "${COPIES_PATH##*/}" ]] && _cd_phys from "${made[k+1]}" || continue
+    [[ "$from" != "${_copied_real[$1]}" ]] || return 0
+  done
+  if [[ -n "$2" ]]; then what=""
+  # A set that this launch began holds nothing else.
+  elif [[ -z "$COPIES_NEW" ]] || ! copies_drop "$_launch_set"; then
+    what="What was copied is no use: $(_term "$COPIES_PATH")"$'\n'"       To remove it with set $_launch_set: ./copies.sh rm $_launch_set"
+  fi
+  printf 'ERROR: %s led somewhere else when its copy was taken than when the launch looked:\n' "$(_term "${_copied_from[$1]}")" >&2
+  printf '       something is changing it; refusing the launch. %s\n' "$what" >&2
+  exit 1
+}
+# _launch_copies_many: from the fourth set on, how many there are and what they take. On a disk
+# where copies share blocks (APFS, btrfs, XFS) du counts those in each, so it is a bound.
+_launch_copies_many() {
+  local n kb size=""
+  n="$(copies_sets | wc -l)"; n="${n//[[:space:]]/}"
+  (( n >= 4 )) || return 0
+  _copies_run 2 du -sk "$COPIES_PROJECT" || true
+  if [[ "${_copies_out[*]: -1}" =~ ^([0-9]+)[[:space:]] ]]; then
+    kb="${BASH_REMATCH[1]}"
+    if (( kb < 1024 * 1024 )); then size="$(( kb / 1024 + 1 )) MB"
+    else size="$(( kb / 1024 / 1024 )).$(( kb / 1024 % 1024 * 10 / 1024 )) GB"; fi
+  fi
+  printf 'COPIES: this project has %s sets now%s. ./copies.sh list shows them, and ./copies.sh gc offers to remove the free ones\n' \
+    "$n" "${size:+, which take up to $size}" >&2
+}
+
+# _launch_copies_mount: puts the copies in the place of the originals, in what run_container
+# has composed so far and in what it reads from here on.
+_launch_copies_mount() {
+  local i k at dir why mode mounted="" _br_src _br_dst _br_opts
+  local -a flags=(${extra_mount_flags[@]+"${extra_mount_flags[@]}"})
+  local -A bound=()
+  extra_mount_flags=()
+  for (( k = 0; k + 1 < ${#flags[@]}; k += 2 )); do
+    _bind_read "${flags[k]}" "${flags[k+1]}"
+    for i in "${!_copied_to[@]}"; do
+      [[ "$_br_src" -ef "${_copied_from[i]}" ]] || continue
+      at="$_br_dst"
+      [[ -z "$primary_path" || "$at" != "$workdir" ]] || at="${_copied_at[i]}"
+      _bind_add extra_mount_flags "${_copied_to[i]}" "$at" "$_br_opts" "${_bind_what[$_br_dst]:-}"
+      bound[$at]=1
+      continue 2
+    done
+    extra_mount_flags+=("${flags[k]}" "${flags[k+1]}")
+  done
+  for i in "${!_copied_to[@]}"; do
+    at="${_copied_at[i]}"
+    # The specs, which nothing else names. Read-only where nothing in them can be
+    # protected, as a folder of yours would be.
+    if [[ -z "${bound[$at]:-}" ]]; then
+      mode=rw; why="$(_pointer_ro_why "${_copied_to[i]}")"
+      if [[ -n "$why" ]]; then mode=ro; _pointer_ro_warn SPECS_PATH "${_copied_to[i]}" "$at" "$why"; fi
+      _bind_add extra_mount_flags "${_copied_to[i]}" "$at" "$mode" SPECS_PATH
+    fi
+    repos_used["${at#/workspace/}"]="${repos_used["${at#/workspace/}"]:-a copy}"
+    _host_way_add "the copy" "${_copied_to[i]}" "${_copied_to[i]}"
+    dir="${_copied_to[i]}/.ai-containers"
+    if [[ ! -e "$dir" && ! -L "$dir" ]] && ! mkdir -- "$dir" 2>/dev/null; then
+      printf 'ERROR: %s cannot be made, so the agent could make it, with files in it that you\n' "$(_term "$dir")" >&2
+      printf '       would launch; refusing the launch. Take another set: ./runme.sh --copy new\n' >&2
+      exit 1
+    fi
+    if [[ -d "$dir" && ! -L "$dir" ]] && _cd_phys dir "$dir"; then _copied_launchers+=("$dir"); fi
+    mounted+="${mounted:+$'\n'}$at"
+  done
+  _copies_env=(-e "AI_CONTAINER_COPIES=$mounted")
+  for i in "${!_copied_to[@]}"; do
+    [[ -n "$primary_path" && "${_copied_from[i]}" -ef "$primary_path" ]] || continue
+    primary_path="${_copied_to[i]}" workdir="${_copied_at[i]}"
+    break
+  done
+}
+
+# _copy_instead <variable>: the folder in it, or where this launch copied that, the copy.
+_copy_instead() {
+  local -n _ci_dir=$1
+  local i
+  for i in "${!_copied_to[@]}"; do
+    if [[ "${_copied_from[i]}" -ef "$_ci_dir" ]]; then _ci_dir="${_copied_to[i]}"; return 0; fi
+  done
+}
+
+# _launch_copies_remember: looks what is unfinished in the set, now that its container is
+# gone and while its files are still in the cache, keeps the answer for the next launch
+# (copies-lib.sh), and says it in that one's words. Where no answer could be kept nothing
+# is said: the next launch looks for itself. A Ctrl-C ends the look alone, and the
+# container's status stays the launch's either way. Every call of docker in there has a
+# limit of the library's, and none is made outside of it.
+_launch_copies_remember() {
+  [[ -n "$_launch_set" ]] || return 0
+  _say_after 3 "COPIES: looking for unfinished work in set $_launch_set, for the next launch; Ctrl-C skips that"
+  trap : INT
+  (
+    trap - INT
+    copies_remember "$_launch_set" || exit 0
+    # What it has just found, in the library's words; empty where the set is free.
+    [[ -z "$_copies_line" ]] \
+      || printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(_launch_copies_again)" >&2
+  ) || true
+  trap - INT
+  _say_no_more
+}
+# _launch_copies_again: the command that takes this launch's set again: ./runme.sh, or where that
+# hands no arguments on, or is not there, sandbox.sh with what this launch was given.
+_launch_copies_again() {
+  local call=./sandbox.sh
+  if [[ -f "$_here/runme.sh" ]] && ! _runme_drops_args "$_here/runme.sh"; then
+    printf './runme.sh --copy %s' "$_launch_set"
+    return 0
+  fi
+  [[ "$launch_dir" -ef "$_here" ]] || call="$_here/sandbox.sh"
+  printf 'cd %s && %s --copy %s %s' "$(_q "$launch_dir")" "$(_q "$call")" "$_launch_set" "$mode"
+  [[ -z "$primary_arg" ]] || printf ' %s' "$(_q "$primary_arg")"
+}
+
+# _say_after <seconds> <line>: prints the line once that time has passed, if _say_no_more has
+# not come by then. The wait is for the end of a pipe that this launch holds open, so it
+# ends with the launch, however that ends.
+_say_fd=""
+_say_after() {
+  exec {_say_fd}> >(rc=0; IFS= read -r -t "$1" _ || rc=$?; (( rc <= 128 )) || printf '%s\n' "$2" >&2)
+}
+_say_no_more() {
+  [[ -z "$_say_fd" ]] || exec {_say_fd}>&-
+  _say_fd=""
 }
 
 # ── Entry point ──────────────────────────────────────────────────────────────────
@@ -10112,11 +10915,20 @@ run_container() {
 # sandbox.env / sandbox.local.env by sandbox-common.sh) when the positional args are
 # omitted — so a bare `./sandbox.sh` launches from config. A positional arg always wins;
 # with no arg and no env value, mode → usage (help) and workdir → the /workspace umbrella.
+_launch_args "$@"
+set -- ${_launch_rest[@]+"${_launch_rest[@]}"}
 command="${1:-${SANDBOX_MODE:-usage}}"
 
 case "$command" in
   restricted|discovery|open)
     host_checkout_preflight "$_here" || exit 1
+    _copies_setting
+    _copies_runme_note
+    if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then
+      # Out here, since in a function its declarations would be that function's alone.
+      # shellcheck source=SCRIPTDIR/copies-lib.sh
+      source "$_here/copies-lib.sh"
+    fi
     run_container "$command" "${2:-${SANDBOX_WORKDIR:-}}"
     ;;
   build)

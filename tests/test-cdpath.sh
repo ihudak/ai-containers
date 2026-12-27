@@ -35,7 +35,7 @@ ENTRY_POINTS=(sandbox.sh build.sh repo.sh group.sh project.sh project-init.sh sy
   extract-discovery.sh migrate-runme.sh multiline-env.sh ai-containers-report.sh release-title.sh
   changelog-coverage.sh changelog-section.sh check-sandbox-version.sh bump-sandbox-version.sh copy-make.sh)
 # Sourced only, from entry points above that already unset CDPATH.
-LIBS=(sandbox-common.sh version.sh)
+LIBS=(sandbox-common.sh version.sh copies-lib.sh)
 
 # Every root script that resolves its own directory is listed, so a new entry
 # point fails here rather than going unchecked.

@@ -30,6 +30,9 @@
 # the entries of the index that have one in their place are taken out of its hands
 # and compared here. All that git still asks of a folder it does not know is
 # whether it is a repository, which takes no configuration.
+#   No filter runs either, but one of this script's own: of a file that git-lfs keeps,
+# git has the checksum, which can be taken here. What another filter (git-crypt's) made
+# of a file cannot be compared with the file, so of one that may have changed that is said.
 #
 # ── WHY MORE THAN `git status` AND A LIST OF BRANCHES ────────────────────────
 # Work also sits where neither shows it, and tests/test-copy-judge.sh has a case
@@ -42,6 +45,11 @@
 #     has no -z in git 2.34, the bash floor's;
 #   - a file marked assume-unchanged or skip-worktree, and one in the folder of a
 #     submodule that is not checked out;
+#   - an edit that kept a file's size and its modification time. git is told to go by
+#     these two alone (checkStat=minimal), since a file has another inode on the other
+#     side of a Mac's mount, and git would read all of them there: minutes for 11,000.
+#     The change time is the same on both sides, and nobody can set it. git has it in
+#     its index, so it is compared here, and where it differs git reads the file;
 #   - a tag, a note or another ref that alone holds a commit;
 #   - a commit made on a detached HEAD that a checkout then left: only the log of
 #     HEAD has it;
@@ -58,9 +66,8 @@
 #   - files that a core.worktree in an included configuration file leads to;
 #   - a tag that was never pushed, on a commit that was: only the remote knows;
 #   - what was staged, not committed, in a worktree whose folder was removed;
-#   - an edit that kept a file's size and its modification time: git is told to
-#     go by these two alone (checkStat=minimal), since the others differ on the
-#     two sides of a mount. The launcher sees such an edit by the change time.
+#   - an edit that kept a file's size and its modification time, on a disk or through
+#     a mount that keeps whole seconds, in the second in which git last looked at it.
 set -uo pipefail
 shopt -s nullglob dotglob globstar
 export LC_ALL=C
@@ -232,6 +239,16 @@ settings() {
   done
 }
 
+# placeholder <commondir>, after plain: whether it is what a launch leaves in each git
+# directory it protects (launcher_ro_overlay() in sandbox.sh): one that names that very
+# directory, which to git is as none. Nothing else counts as none, whatever it leads to:
+# git writes one in a linked worktree's directory alone, and the launcher's own check
+# (_git_cd_check()) refuses any other as well. Read no further than it takes to tell.
+placeholder() {
+  local text=""
+  ! IFS= read -r -d '' -n 4 text < "$1" && [[ "$text" == ./$'\n' ]]
+} 2>/dev/null
+
 # stand_in <git directory> <its common directory>: makes STAND of it.
 stand_in() {
   local s="$TMP/git.$(( ++STANDS ))" f
@@ -241,7 +258,7 @@ stand_in() {
   [[ -f "$1/HEAD" ]] || { because "it has no HEAD"; return 1; }
   { mkdir "$s" && cp "$1/HEAD" "$s/HEAD"; } 2>"$TMP/err" || return 1
   if [[ "$1" == "$2" ]]; then
-    [[ ! -e "$1/commondir" ]] || { because "it keeps its refs in another folder"; return 1; }
+    [[ ! -e "$1/commondir" ]] || placeholder "$1/commondir" || { because "it keeps its refs in another folder"; return 1; }
     settings "$s/config" "$1/config" || return 1
     # Asked of the file system, not of the configuration: where that says so and
     # the system does not, git takes a new A.txt for the a.txt it knows.
@@ -322,27 +339,44 @@ operation() {
 # --orphan). CUT is set where the beginning of
 # a log is gone (git gc drops lines after 90 days), so that a commit it does not
 # name may have been made here all the same. Returns 1 where the log cannot be read.
-declare -A MADE=() LEFT=() LAST=()
+#
+# What names no commit, or one that no other line does:
+#   - zeros as the new id: HEAD's branch is being renamed, the next line has the end of it,
+#     or was removed under HEAD. HEAD left nothing yet, so the line is passed over;
+#   - zeros as the old id: HEAD was at no commit: a new repository, an orphan branch;
+#   - an old id that is not where the line before had left HEAD. Lines between them are
+#     gone, as git gc drops those of commits that no branch has after 30 days. HEAD stood
+#     there, and nobody can say whether it was made here, so it counts as that.
+# BASE[a commit made here] is the one it was made on: see still_there.
+declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
-NOT_MADE='^(checkout: |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
+NOT_MADE='^(checkout: |Branch: renamed |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
 read_log() {
-  local line was old="" new what rc=""
+  local line was old="" new what rc="" bad=""
   local -A left=()
   while IFS= read -r line; do
     if [[ "$line" == 'status '* ]]; then rc="${line#status }"; continue; fi
     what=""; [[ "$line" == *$'\t'* ]] && what="${line#*$'\t'}"
     line="${line%%$'\t'*}"; new="${line%% *}" was="${line#* }"
     [[ "$new" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
-    if [[ -z "$old" ]]; then [[ "$was" =~ ^0+$ ]] || CUT=1
-    elif [[ "$was" != "$old" && "$was" != - ]]; then left[$old]=1; unset "left[$new]"
-    elif [[ "$new" != "$old" ]]; then
-      unset "left[$new]" "left[$old]"
+    # An agent can write the log. Nothing but an id becomes a subscript, or goes to git; and
+    # unset expands a subscript itself, so it gets each in single quotes.
+    [[ "$was" =~ ^(-|[0-9a-f]{40}([0-9a-f]{24})?)$ ]] || { bad=1; continue; }
+    if [[ "$was" == *[1-9a-f]* && "$was" != "$old" ]]; then
+      if [[ -n "$old" ]]; then left[$old]=1; else CUT=1; fi
+      MADE[$was]=1 old="$was"; unset 'left[$was]'
+    elif [[ -z "$old" && "$was" == - ]]; then CUT=1; fi
+    [[ "$new" == *[1-9a-f]* ]] || continue
+    if [[ -n "$old" && "$was" =~ ^0+$ ]]; then left[$old]=1; unset 'left[$new]'
+    elif [[ -n "$old" && "$new" != "$old" ]]; then
+      unset 'left[$new]' 'left[$old]'
       [[ -n "$what" && "$what" != "checkout: moving from $old to "* ]] || left[$old]=1
     fi
-    [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1
+    [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1 BASE[$new]="$old"
     old="$new"
   done < <(log_lines "$1"; printf 'status %s\n' "$?")
   LAST[$1]="$old" LEFT[$1]="${!left[*]}"
+  [[ -z "$bad" ]] || { because "a line of it does not say where HEAD came from"; return 1; }
   [[ "$rc" == 0 ]]
 }
 # log_lines <git directory>: "<commit> <the one before> TAB <reason>", the oldest
@@ -405,9 +439,34 @@ left_behind() {
   for n in "${gone[@]}"; do [[ -n "${TIP[$n]:-}" ]] || tips+=("$n"); done
   (( ${#tips[@]} > 0 )) || return 0
   [[ -n "$3" ]] || reached+=(HEAD)
-  unpushed "$1" "${tips[@]}" "${reached[@]/#/^}" || { unread "$2" "(left behind): $(reason)"; return; }
+  if ! unpushed "$1" "${tips[@]}" "${reached[@]/#/^}"; then
+    still_there "$1" || { unread "$2" "(left behind): $(reason)"; return; }
+    (( ${#tips[@]} > 0 )) || return 0
+    unpushed "$1" "${tips[@]}" "${reached[@]/#/^}" || { unread "$2" "(left behind): $(reason)"; return; }
+  fi
   n="$(made_here)"
   (( n == 0 )) || work "$2" commits "(left behind): $n"
+}
+
+# still_there <git directory>, for left_behind: takes out of tips what git has thrown away
+# since the log was written: nobody can save that. The commit it was made on may be there,
+# and comes in its place. 1 where one is there and cannot be read, of which git complains.
+still_there() {
+  local i
+  local -a ask=("${tips[@]}") said=() next=()
+  local -A asked=()
+  tips=()
+  while (( ${#ask[@]} > 0 )); do
+    mapfile -t said < <(printf '%s\n' "${ask[@]}" | g "$1" cat-file --batch-check='%(objecttype)' 2>"$TMP/err"; printf 'status %s\n' "$?")
+    [[ ! -s "$TMP/err" && "${said[-1]}" == 'status 0' ]] || return 1
+    next=()
+    for i in "${!ask[@]}"; do
+      if [[ "${said[i]}" != *' missing' ]]; then tips+=("${ask[i]}"); continue; fi
+      i="${BASE[${ask[i]}]:-}"
+      [[ -z "$i" || -n "${asked[$i]:-}" ]] || { next+=("$i"); asked[$i]=1; }
+    done
+    ask=("${next[@]}")
+  done
 }
 
 # ── Refs ─────────────────────────────────────────────────────────────────────
@@ -506,7 +565,7 @@ declare -A JUDGED=()               # git directories that were asked
 judge_repository() {
   local c="$1" gd path named w b n default="" folder
   local -a gds=() wheres=() branches=()
-  CHECKED_OUT=() FAR=() MADE=() TIP=() SHALLOW=() CUT=""
+  CHECKED_OUT=() FAR=() MADE=() BASE=() TIP=() SHALLOW=() CUT=""
   JUDGED[$c]=1
   stand_in "$c" "$c" || { unread "$2" "$(reason)"; return; }
   files_elsewhere "$c" "$2" "${3:-}"
@@ -646,13 +705,16 @@ judge_found() {
 # "/<path>", for each that does not, or whose entry is no submodule at all or in
 # conflict. git cannot mark one in conflict, so all entries of its path make way
 # for an ordinary one.
+#
+# Of a file whose change time is not the one in the index, git shall compare the contents:
+# see touched(). FILTERED gets a key, "/<path>", for each where it cannot.
 HOLLOW=()
-declare -A MOVED=()
+declare -A MOVED=() FILTERED=()
 take_index() {
   local entry path oid gd head s="${STAND[$2]}"
   local -a assumed=() skipped=() taken=() merged=() index=("$2"/index "$2"/sharedindex.*) content
   local -A inner=() conflict=()
-  HOLLOW=() MOVED=()
+  HOLLOW=() MOVED=() FILTERED=()
   [[ -e "${index[0]}" ]] || return 0
   cp -p "${index[@]}" "$s/" 2>"$TMP/err" || return 1
   for path in "${FOUND[@]}"; do
@@ -691,9 +753,68 @@ take_index() {
   fi
   update_index "$1" "$2" index --no-assume-unchanged "${assumed[@]}" \
     && update_index "$1" "$2" index --no-skip-worktree "${skipped[@]}" \
-    && update_index "$1" "$2" index --skip-worktree "${taken[@]}" || return 1
+    && update_index "$1" "$2" index --skip-worktree "${taken[@]}" && touched "$1" "$2" || return 1
   (( ${#HOLLOW[@]} == 0 )) || { cp -p "$s/index" "$s/index.hollow" && update_index "$1" "$2" index.hollow --force-remove "${HOLLOW[@]}"; }
 }
+# touched <checkout> <git directory>, for take_index, last: enters each file anew whose change
+# time is not the one in the index, by what the index says of it, but without a time or a
+# size, so that git reads it. Those with a filter that does not run here stay, and go into
+# FILTERED. A fraction of zero is none: some disks, and some that write an index, keep whole
+# seconds; and no time at all is another one, also where stat failed: of a file that is gone
+# git says so itself. awk does it, by lines, as in odd_entries; a name with a newline or a \001
+# in it is left to git each time. 1 where git's list cannot be read, whose form it does not
+# promise.
+touched() {
+  local entry path stat=stat
+  local -A odd=()
+  local -a list=()
+  ! command -v gnustat >/dev/null || stat=gnustat           # uutils', beside it, rounds the time
+  if "$stat" --printf '' / 2>/dev/null; then
+    gw "$2" "$1" ls-files -z 2>/dev/null | (cd -- "$1" && xargs -0 "$stat" --printf '%.9Z %n\0' -- 2>/dev/null) | tr '\n\000' '\001\n'
+  else gw "$2" "$1" ls-files -z 2>/dev/null | (cd -- "$1" && xargs -0 stat -f '%Fc %N' -- 2>/dev/null); fi > "$TMP/times"
+  : > "$TMP/odd"; : > "$TMP/filtered"
+  gw "$2" "$1" ls-files -s -v -z --debug 2>"$TMP/err" | tr '\n\000' '\001\n' | TIMES="$TMP/times" ODD="$TMP/odd" awk '
+    BEGIN { while ((getline line < ENVIRON["TIMES"]) > 0) { i = index(line, " "); times[substr(line, i + 1)] = substr(line, 1, i - 1) } }
+    NR > 1 {
+      if (!match($0, /^  ctime: [0-9]+:[0-9]+\001/)) exit bad = 1
+      split(substr($0, 10, RLENGTH - 10), kept, ":")
+      if (!match($0, /flags: [0-9a-f]+\001/)) exit bad = 1
+      path = substr(entry, index(entry, "\t") + 1)
+      if (entry ~ /^H 1[02][0-7]+ [0-9a-f]+ 0\t/) {
+        if (index(path, "\001")) print substr(entry, 3) > ENVIRON["ODD"]
+        else {
+          split(times[path], found, ".")
+          if (kept[1] "" != found[1] "" || (kept[2] + 0 != found[2] + 0 && kept[2] * found[2] != 0)) print substr(entry, 3)
+        }
+      }
+      $0 = substr($0, RSTART + RLENGTH)
+    }
+    { entry = $0 }
+    END { if (bad || entry != "") exit 1 }' > "$TMP/touched"
+  list=("${PIPESTATUS[@]}")
+  [[ "${list[2]}" == 0 ]] || { because "git ls-files --debug prints something that is not known here"; return 1; }
+  [[ "${list[0]}" == 0 ]] || return 1
+  if [[ -s "$TMP/touched" ]]; then
+    cut -f 2- "$TMP/touched" | tr '\n' '\000' | gw "$2" "$1" check-attr -z --stdin filter 2>"$TMP/err" | tr '\000' '\n' \
+      | TOUCHED="$TMP/touched" FILTERED="$TMP/filtered" awk '
+        NR % 3 == 0 {
+          if ((getline entry < ENVIRON["TOUCHED"]) <= 0) exit bad = 1
+          if ($0 ~ /^(unspecified|unset|set|lfs)$/) print entry
+          else print substr(entry, index(entry, "\t") + 1) > ENVIRON["FILTERED"]
+        }
+        END { if (bad || (getline entry < ENVIRON["TOUCHED"]) > 0) exit 1 }' > "$TMP/anew" \
+      && tr '\n' '\000' < "$TMP/anew" | enter_anew "$1" "$2" || return 1
+    while IFS= read -r path; do FILTERED["/$path"]=1; done < "$TMP/filtered"
+  fi
+  [[ -s "$TMP/odd" ]] || return 0
+  while IFS= read -r entry; do odd[$entry]=1; done < "$TMP/odd"
+  list=()
+  while IFS= read -r -d '' entry; do
+    [[ -z "${odd["${entry//$'\n'/$'\001'}"]:-}" ]] || list+=("$entry")
+  done < <(gw "$2" "$1" ls-files -s -z 2>/dev/null)
+  (( ${#list[@]} == 0 )) || printf '%s\0' "${list[@]}" | enter_anew "$1" "$2"
+}
+enter_anew() { GIT_INDEX_FILE="${STAND[$2]}/index" gw "$2" "$1" update-index -z --index-info >/dev/null 2>"$TMP/err"; }   # <checkout> <git directory>
 # odd_entries <checkout> <git directory> [</path>…]: sets ENTRIES to those entries
 # of the index, as `git ls-files -s -v` prints them, that carry a mark, are a
 # submodule or in conflict, or have one of these paths, given in small letters. awk
@@ -750,7 +871,7 @@ files() {
     case "$entry" in
       'status '*) rc="${entry#status }" ;;
       '?? '*) untracked=$(( untracked + 1 )) ;;
-      *) change=$(( change + 1 )); [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
+      *) change=$(( change + 1 )); FILTERED["/${entry:3}"]=""; [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
     esac
   done < <(gw "$2" "$1" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=dirty --no-renames 2>"$TMP/err"
            printf 'status %s\0' "$?")
@@ -758,6 +879,9 @@ files() {
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
   untracked=$(( untracked + ${#LIST[@]} ))
   for entry in "${MOVED[@]}"; do [[ -z "$entry" ]] || change=$(( change + 1 )); done
+  for entry in "${!FILTERED[@]}"; do
+    [[ -z "${FILTERED[$entry]}" ]] || { unread "$3" "${entry#/} was touched, and nobody can say whether it changed, since its filter does not run here"; break; }
+  done
   (( change == 0 )) || work "$3" change "$change"
   (( untracked == 0 )) || work "$3" untracked "$untracked"
 }
@@ -801,6 +925,19 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
 declare -A FAR=()
 settings "$TMP/user" || { unread . "the caller's git configuration: $(reason)"; finish; }
 unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+# What git-lfs would make of a file, which git asks for where it has to compare contents:
+# the pointer. An empty file stays as it is, and one that is a pointer already. git starts
+# it at the top of the checkout, and quotes the name.
+export POINTER="$TMP/pointer"
+cat > "$POINTER" <<'SH'
+spec='version https://git-lfs.github.com/spec/v1'
+size="$(wc -c < "./$1")" && size=$(( size )) || exit 1
+[ "$size" -gt 0 ] || exit 0
+if [ "$size" -lt 1024 ] && [ "$(head -n 1 < "./$1" | tr -d '\000')" = "$spec" ]; then exec cat < "./$1"; fi
+if command -v sha256sum >/dev/null 2>&1; then sum="$(sha256sum < "./$1")"; else sum="$(shasum -a 256 < "./$1")"; fi || exit 1
+printf '%s\noid sha256:%s\nsize %s\n' "$spec" "${sum%% *}" "$size"
+SH
+printf '[filter "lfs"]\n\tclean = sh \\"$POINTER\\" %%f\n' >> "$TMP/user"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TMP/user" GIT_PAGER=cat
 # Nothing is written or fetched, and no replace ref or graft makes a commit that
 # is on no remote look like an ancestor of one that is.
@@ -822,6 +959,7 @@ judge_found
 LIMIT=()                           # git status takes as long as the files do
 for i in "${!CO_DIR[@]}"; do
   where_of "${CO_DIR[i]}" where
+  # shellcheck disable=SC2154  # where: set by where_of(), through a nameref
   files "${CO_DIR[i]}" "${CO_GIT[i]}" "$where"
   [[ -z "$SINCE" ]] || ignored "${CO_DIR[i]}" "${CO_GIT[i]}" "$where"
 done

@@ -217,10 +217,14 @@ g "$W" add many; git clone -q "$TMP/world.git" "$W/sub" 2>/dev/null; g "$W" upda
 g "$W" commit -qm many; g "$W" push -q origin main; g "$W" worktree add -q --detach .claude/worktrees/x; git init -q "$W/vendor/y"
 g "$W" update-index --assume-unchanged many/7; printf 'x\n' > "$W/many/7"
 # The trace gets a descriptor of its own: the script reads what its gits say.
-OUT="$(bash -c 'exec 9>"$1"; BASH_XTRACEFD=9; set -x; . "$2" "$3"' _ "$TMP/steps" "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?
-steps="$(grep -c '^+' "$TMP/steps")"
+traced() { OUT="$(bash -c 'exec 9>"$1"; BASH_XTRACEFD=9; set -x; . "$2" "$3"' _ "$TMP/steps" "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?; steps="$(grep -c '^+' "$TMP/steps")"; }
+traced
 expect "many: one edit among 3000 files" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|.claude/worktrees/x|-' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
 (( steps > 100 && steps < 3000 )) && pass "many: the script takes no step for each file ($steps in all)" || fail "many: $steps steps for 3000 files"
+# All of them with another change time than in the index, as after a cp -Rp.
+g "$W" worktree remove --force .claude/worktrees/x; cp -Rp "$W" "$TMP/many_touched"; W="$TMP/many_touched"; traced
+expect "many: the same, each file with another change time" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
+(( steps > 100 && steps < 3000 )) && pass "many: nor for each file it has compared ($steps in all)" || fail "many: $steps steps for 3000 files to be compared"
 # A name with a newline or its stand-in, \001, in it is found all the same.
 world many_odd; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do printf 'x\n' > "$W/$f"; g "$W" add -- "$f"; done
 g "$W" commit -qm odd; g "$W" push -q origin main; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do g "$W" update-index --assume-unchanged -- "$f"; printf 'y\n' >> "$W/$f"; done
@@ -276,21 +280,155 @@ world lost_object; h="$(git -C "$W" rev-parse HEAD)"; mv "$W/.git/objects/${h:0:
 judge "$W"
 expect "lost_object: a commit whose object is gone" 'HEAD|.|main' 'WORK|.|unread|git status: *' 'WORK|.|unread|its refs: *'
 
-# ── Git LFS without its client, and names ────────────────────────────────────
+# ── After a launch ───────────────────────────────────────────────────────────
 
-# The index entry holds the pointer, and the size and time of the real file, as
-# git-lfs leaves them; whoever judges has no client to turn one into the other.
-lfs_world() {
-  world "$1"
-  git config --file "$TMP/lfs.conf" filter.lfs.clean "sed -n '1s/.*/pointer/p'"
-  printf '*.bin filter=lfs -text\n' > "$W/.gitattributes"; printf 'large\ncontent\n' > "$W/x.bin"
-  touch -t 202001010000 "$W/x.bin"
+# A launch leaves files of its own in every git directory it protects, among them a
+# commondir, which git itself writes in a linked worktree's directory alone.
+# launched <repository>: one launch with it as the working directory, by the launcher
+# itself, with the docker of tests/lib-git-internals-ro.sh, which does nothing.
+launched() {
+  ( # The helper image runs this as root, which no launch is for.
+    [[ "$(id -u)" != 0 ]] || export SANDBOX_UID=1000 SANDBOX_GID=1000
+    exec bash -c 'source "$1"; launch "$2"; [[ "$LAUNCH_RC" == 0 ]] || { cat "$ERR"; exit 1; }' _ \
+      "$REPO_DIR/tests/lib-git-internals-ro.sh" "$1" ) >"$TMP/launch.out" 2>&1 && return 0
+  printf 'SCAFFOLD-FAILED: a launch in %s: %s\n' "$1" "$(tail -5 "$TMP/launch.out" | tr '\n' ' ')"; exit 1
+}
+# A checkout of each kind, all of them pushed: the repository, a linked worktree, a
+# repository inside, a submodule; and one that has no checkout. (Not in vendor/, which
+# the launcher's search leaves out.)
+world launch; g "$W" submodule add -q "$TMP/world.git" lib; g "$W" commit -qm lib; g "$W" push -q origin main
+g "$W" worktree add -q --detach .claude/worktrees/x; git clone -q "$TMP/launch.git" "$W/ignored/y" 2>/dev/null; git init -q --bare "$W/ignored/b.git"
+all_free=('HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'HEAD|ignored/y|main' 'HEAD|lib|main' DONE)
+judge "$W"
+expect "launch: the premise, nothing is unfinished before one" "${all_free[@]}"
+launched "$W"
+for d in .git .git/modules/lib ignored/y/.git ignored/b.git; do
+  [[ "$(cat "$W/$d/commondir" 2>/dev/null)" == ./ && -e "$W/$d/config.worktree" ]] || fail "launch: the premise, $d has what a launch leaves"
+done
+[[ -e "$W/.git/worktrees/x/config.worktree" ]] || fail "launch: the premise, the linked worktree's directory has what a launch leaves"
+judge "$W"
+expect "launch: what one leaves in the git directories is nothing unfinished" "${all_free[@]}"
+launched "$W"
+judge "$W" --first
+expect "launch: nor is it after the next one" "${all_free[@]}"
+printf 'x\n' >> "$W/a.txt"; commit_in "$W/.claude/worktrees/x" b.txt; commit_in "$W/ignored/y" b.txt; commit_in "$W/lib" b.txt
+judge "$W"
+expect "launch: work done after it is seen in each of them" 'HEAD|.|main' 'WORK|.|change|2' \
+  'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|commits|(detached): 1' 'HEAD|lib|main' 'WORK|lib|commits|main: 1' \
+  'HEAD|ignored/y|main' 'WORK|ignored/y|commits|main: 1' DONE
+# Only what a launch writes counts as none, whatever else would lead to the same place.
+world launch_other; git init -q "$W/vendor/y"
+for text in '' '.' '../.git' 'HEAD/..' "$W/.git" './\n./' './\0/../../clean/.git' './\n\0'; do
+  printf '%b' "$text" > "$W/.git/commondir"
+  judge "$W"
+  expect "launch: a commondir that holds '${text/"$W"/<dir>}' is not one of a launch's" 'WORK|.|unread|it keeps its refs in another folder' 'HEAD|vendor/y|main'
+done
+rm -f "${W:?}/.git/commondir"; printf '../../../.git\n' > "$W/vendor/y/.git/commondir"
+judge "$W"
+expect "launch: nor one in a repository inside that names the one around it" 'HEAD|.|main' 'WORK|vendor/y/.git|unread|it keeps its refs in another folder' \
+  'WORK|vendor/y|unread|*'
+printf './\n' > "$TMP/dot"; rm -f "${W:?}/vendor/y/.git/commondir"; ln -s "$TMP/dot" "$W/.git/commondir"
+judge "$W"
+expect "launch: nor a link to such a file" 'WORK|.|unread|.git/commondir is a link*'
+rm -f "${W:?}/.git/commondir"; mkfifo "$W/.git/commondir"
+judge_fifo "one as .git/commondir" "$W/.git/commondir"
+
+# ── Edits that keep a file's size and date ───────────────────────────────────
+
+# git goes by what its index keeps of a file, and keeps times by the second.
+aged() { local f; for f in "$@"; do touch -t 202001010000 "$W/$f"; done; g "$W" update-index --refresh; sleep 1.1; }     # <file>…: known to git since a second
+world kept_date; aged a.txt; printf 'A.txt\n' > "$W/a.txt"; touch -t 202001010000 "$W/a.txt"
+[[ -z "$(git -C "$W" -c core.checkStat=minimal status --porcelain)" ]] || fail "kept_date: the premise, by size and date nothing changed"
+judge "$W"
+expect "kept_date: an edit that kept both" 'HEAD|.|main' 'WORK|.|change|1' DONE
+printf 'a.txt\n' > "$W/a.txt"; touch -t 202001010000 "$W/a.txt"
+judge "$W"
+expect "kept_date: one that was taken back" 'HEAD|.|main' DONE
+names=($'a\nb' $'c\001d' ' -e' '"ü'); for f in "${names[@]}"; do printf 'x\n' > "$W/$f"; g "$W" add -- "$f"; done; g "$W" commit -qm odd; g "$W" push -q origin main
+cp -Rp "$W" "$TMP/kept_date_odd"; W="$TMP/kept_date_odd"; judge "$W"
+expect "kept_date: files with odd names that were touched, not changed" 'HEAD|.|main' DONE
+aged "${names[@]}"; for f in "${names[@]}"; do printf 'y\n' > "$W/$f"; touch -t 202001010000 "$W/$f"; done
+judge "$W"
+expect "kept_date: in files with odd names" 'HEAD|.|main' 'WORK|.|change|4' DONE
+world kept_date_wt; g "$W" worktree add -q --detach .claude/worktrees/x; W="$W/.claude/worktrees/x" aged a.txt; printf 'A.txt\n' > "$W/.claude/worktrees/x/new"
+touch -t 202001010000 "$W/.claude/worktrees/x/new"; mv "$W/.claude/worktrees/x/new" "$W/.claude/worktrees/x/a.txt"
+judge "$W"
+expect "kept_date: another file in its place, in a linked worktree" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|change|1' DONE
+
+edit_kept() { printf 'A.txt\n' > "$W/a.txt"; touch -t 202001010000 "$W/a.txt"; }
+for f in assume-unchanged skip-worktree; do
+  world "kept_date_$f"; aged a.txt; g "$W" update-index "--$f" a.txt; edit_kept
+  judge "$W"
+  expect "kept_date: in a file marked $f" 'HEAD|.|main' 'WORK|.|change|1' DONE
+done
+world kept_date_split; g "$W" config core.splitIndex true; g "$W" update-index --split-index; aged a.txt; ls "$W/.git"/sharedindex.* >/dev/null 2>&1 || fail "kept_date: the premise, an index in two parts"
+judge "$W"
+expect "kept_date: an index in two parts, nothing changed" 'HEAD|.|main' DONE
+edit_kept; judge "$W"
+expect "kept_date: with an index in two parts" 'HEAD|.|main' 'WORK|.|change|1' DONE
+two_sides kept_date_conflict; commit_in "$W" b.txt; g "$W" push -q origin main; aged b.txt; g_stops "$W" merge feat/x; printf 'B.txt\n' > "$W/b.txt"; touch -t 202001010000 "$W/b.txt"
+judge "$W"
+expect "kept_date: beside a file in conflict" 'HEAD|.|main' 'WORK|.|operation|merge' 'WORK|.|change|2' 'WORK|.|branch|feat/x' DONE
+# ctimes <index> <change time> [<path>]: writes that time into an index of git's version 2,
+# for one file or for all.
+ctimes() {
+  WANTED="${3:-}" TIME="$2" perl -MDigest::SHA=sha1 -0777 -i -pe '$_ = substr($_, 0, -20); my ($n, $at) = (unpack("N", substr($_, 8, 4)), 12); my @t = split /\./, $ENV{TIME};
+    for my $i (1 .. $n) {
+      my $len = unpack("n", substr($_, $at + 60, 2)) & 0xfff;
+      substr($_, $at, 8) = pack("NN", @t) if $ENV{WANTED} eq "" || $ENV{WANTED} eq substr($_, $at + 62, $len);
+      $at += (62 + $len + 8) & ~7;
+    } $_ .= sha1($_)' "$1"
+}
+if perl -MDigest::SHA -e 1 2>/dev/null; then
+  # Of two such edits the index has the change time of the one: git shall read the other alone.
+  # It would find both if it read every file, and that takes minutes through a Mac's mount.
+  world kept_date_exact; commit_in "$W" b.txt; g "$W" push -q origin main; aged a.txt b.txt; edit_kept; printf 'B.txt\n' > "$W/b.txt"; touch -t 202001010000 "$W/b.txt"
+  judge "$W"
+  expect "kept_date: two of them" 'HEAD|.|main' 'WORK|.|change|2' DONE
+  at="$({ gnustat -c %.9Z "$W/b.txt" || stat -c %.9Z "$W/b.txt" || stat -f %Fc "$W/b.txt"; } 2>/dev/null)"; ctimes "$W/.git/index" "$at" b.txt
+  judge "$W"
+  expect "kept_date: a file is read where its change time is not the one in the index, and no other is" 'HEAD|.|main' 'WORK|.|change|1' DONE
+  ctimes "$W/.git/index" "${at%.*}.0" b.txt
+  judge "$W"
+  expect "kept_date: a fraction of zero is none, as where whole seconds are kept" 'HEAD|.|main' 'WORK|.|change|1' DONE
+  # In the same second is another time as well.
+  ctimes "$W/.git/index" "${at%.*}.$(( 10#${at#*.} % 999999998 + 1 ))" b.txt
+  judge "$W"
+  expect "kept_date: nor is the second enough" 'HEAD|.|main' 'WORK|.|change|2' DONE
+  # Some tools write an index without change times: each file is read then.
+  world kept_date_none; aged a.txt; ctimes "$W/.git/index" 0.0
+  [[ "$(git -C "$W" ls-files --debug a.txt | grep ctime)" == '  ctime: 0:0' ]] || fail "kept_date: the premise, an index without change times"
+  judge "$W"
+  expect "kept_date: an index without change times, nothing changed" 'HEAD|.|main' DONE
+  edit_kept; judge "$W"
+  expect "kept_date: with an index without change times" 'HEAD|.|main' 'WORK|.|change|1' DONE
+else pass "kept_date: skipped, no perl to write change times into an index"; fi
+# Where nothing says when the files changed, all of them are read.
+world kept_date_no_stat; aged a.txt; edit_kept; mkdir "$TMP/no_stat"; printf '#!/bin/sh\nexit 1\n' > "$TMP/no_stat/stat"; chmod +x "$TMP/no_stat/stat"; cp "$TMP/no_stat/stat" "$TMP/no_stat/gnustat"
+PATH="$TMP/no_stat:$PATH" judge "$W"
+expect "kept_date: with a stat that fails" 'HEAD|.|main' 'WORK|.|change|1' DONE
+# And where git prints something else than it does today, nothing is said to be unchanged.
+world kept_date_format; mkdir "$TMP/other_git"; printf '#!/bin/sh\ncase " $* " in *" --debug "*) "%s" "$@" | sed s/ctime/changed/ ;; *) exec "%s" "$@" ;; esac\n' "$(command -v git)" "$(command -v git)" > "$TMP/other_git/git"; chmod +x "$TMP/other_git/git"
+PATH="$TMP/other_git:$PATH" judge "$W"
+expect "kept_date: with a git that lists its index in another way" 'HEAD|.|main' 'WORK|.|unread|the index: git ls-files --debug*'
+
+# ── Filters that cannot run, and names ───────────────────────────────────────
+
+# With git-lfs the index entry holds the pointer, and the size and time of the real file.
+# Whoever judges has no client to turn one into the other, but the pointer has a checksum.
+# filtered_world <name> <filter>: with x.bin, stored as what is in $TMP/pointer.
+filtered_world() {
+  world "$1"; printf 'large\ncontent\n' > "$W/x.bin"
+  printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize 14\n' 0b089617807c54b07397ffb6fd76a43d135216ba765964049c1b258c12016e61 > "$TMP/pointer"
+  git config --file "$TMP/lfs.conf" "filter.$2.clean" "cat '$TMP/pointer'"
+  printf '*.bin filter=%s -text\n' "$2" > "$W/.gitattributes"; touch -t 202001010000 "$W/x.bin"
   g "$W" -c include.path="$TMP/lfs.conf" add .gitattributes x.bin
   g "$W" -c include.path="$TMP/lfs.conf" commit -qm lfs
   g "$W" push -q origin main
-  [[ "$(git -C "$W" cat-file blob :x.bin)" == pointer ]] || { printf 'SCAFFOLD-FAILED: no pointer in the index\n'; exit 1; }
+  [[ "$(git -C "$W" cat-file blob :x.bin)" == "$(cat "$TMP/pointer")" ]] || { printf 'SCAFFOLD-FAILED: no pointer in the index\n'; exit 1; }
+  sleep 1.1
 }
-lfs_world lfs
+filtered_world lfs lfs
 judge "$W"
 expect "lfs_without_client: a file whose index entry fits is no change" 'HEAD|.|main' DONE
 # On the other side of a mount: another inode, another ctime, the size and the
@@ -298,9 +436,26 @@ expect "lfs_without_client: a file whose index entry fits is no change" 'HEAD|.|
 cp -Rp "$W" "$TMP/lfs_mounted"; W="$TMP/lfs_mounted"
 judge "$W"
 expect "lfs_without_client: the same through a mount" 'HEAD|.|main' DONE
+printf 'LARGE\ncontent\n' > "$W/x.bin"; touch -t 202001010000 "$W/x.bin"
+judge "$W"
+expect "lfs_without_client: an edit that kept its size and date is a change" 'HEAD|.|main' 'WORK|.|change|1' DONE
 printf 'other\n' >> "$W/x.bin"
 judge "$W"
 expect "lfs_without_client: an edited one is a change" 'HEAD|.|main' 'WORK|.|change|1' DONE
+# git-crypt's files, say, have nothing to compare.
+filtered_world other_filter crypt; aged a.txt
+judge "$W"
+expect "other_filter: a file whose index entry fits is no change" 'HEAD|.|main' DONE
+printf 'LARGE\ncontent\n' > "$W/x.bin"; touch -t 202001010000 "$W/x.bin"
+judge "$W"
+expect "other_filter: one that was touched, nobody knows how" 'HEAD|.|main' 'WORK|.|unread|x.bin was touched*'
+printf 'other\n' >> "$W/x.bin"
+judge "$W"
+expect "other_filter: one with another size is a change" 'HEAD|.|main' 'WORK|.|change|1' DONE
+# What git lfs pull did not get is a pointer in the checkout as well.
+filtered_world lfs_pointer lfs; cp "$TMP/pointer" "$W/x.bin"; g "$W" -c include.path="$TMP/lfs.conf" add x.bin; cp -Rp "$W" "$TMP/lfs_pointer2"; W="$TMP/lfs_pointer2"
+judge "$W"
+expect "lfs_without_client: a file that is its pointer, through a mount" 'HEAD|.|main' DONE
 
 # A newline or a tab in a name would split a record, or make one up.
 world odd_names; two="$W/vendor/two"$'\n'"lines"$'\n'; odd="feat/ü 'x'"; odd="${odd// /-}"
@@ -489,7 +644,7 @@ if git init -q --ref-format=reftable "$TMP/reftable-probe" 2>/dev/null; then
   world reftable_inside; git init -q --ref-format=reftable "$W/vendor/y"
   judge "$W"
   expect "reftable: a repository nothing was put into" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
-  W="$TMP/reftable"; g "$W" checkout -q --detach origin/main; commit_in "$W" c.txt; g "$W" checkout -q main
+  W="$TMP/reftable"; g "$W" checkout -q --detach origin/main; commit_in "$W" c.txt; g "$W" checkout -q main; g "$W" branch -M main
   judge "$W"
   expect "reftable: a commit left behind there" 'HEAD|.|main' 'WORK|.|commits|main: 1' 'WORK|.|branch|feat/y' 'WORK|.|commits|(left behind): 1' DONE
   g "$W" switch -q --orphan bare
@@ -695,6 +850,7 @@ judge "$W" --ignored-since 1700000000
 expect "hollow: files in its folder" 'HEAD|.|main' 'WORK|.|untracked|3' 'IGNORED|lib/its.env' \
   'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|untracked|1' DONE
 
+n_log=0
 # ── Commits only the log of HEAD has ─────────────────────────────────────────
 
 world left; lone_commit
@@ -731,13 +887,84 @@ judge "$W"
 expect "left: the same with a first commit there, given up since" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 
 # git gc drops the lines of a log that are older than 90 days.
-world left_cut; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" checkout -q main; g "$W" checkout -q --detach HEAD@{1}
+world left_cut; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" checkout -q main; g "$W" checkout -q --detach 'HEAD@{1}'
 sed '1,3d' "$W/.git/logs/HEAD" > "$TMP/log.cut"; cp "$TMP/log.cut" "$W/.git/logs/HEAD"
 judge "$W"
 expect "left: a detached HEAD whose log has lost its beginning" 'HEAD|.|-' 'WORK|.|commits|(detached): 1' DONE
 g "$W" checkout -q main
 judge "$W"
 expect "left: the same after a checkout" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+sed '1d' "$W/.git/logs/HEAD" > "$TMP/log.cut"; cp "$TMP/log.cut" "$W/.git/logs/HEAD"
+judge "$W"
+expect "left: a commit from before the log's beginning, visited since" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+
+# Lines of the log that name no commit. A branch that is renamed, also to the name it has
+# (GitHub tells everybody to run git branch -M main), leaves zeros.
+world renamed_same; g "$W" branch -M main; g "$W" checkout -qb feat/x; commit_in "$W" b.txt
+grep -Eq '^[0-9a-f]{40} 0{40} ' "$W/.git/logs/HEAD" || fail "renamed: the premise, zeros as a new id"
+judge "$W"
+expect "renamed: a branch to its own name, then work" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'WORK|.|commits|feat/x: 1' DONE
+g "$W" push -q origin feat/x; g "$W" checkout -q main; g "$W" branch -D feat/x; g "$W" branch -m other; g "$W" branch -m main
+judge "$W"
+expect "renamed: there and back, with nothing left" 'HEAD|.|main' DONE
+lone_commit; g "$W" branch -M main; g "$W" branch -M main
+judge "$W"
+expect "renamed: after a commit that was left behind" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world renamed_long
+if git init -q --object-format=sha256 "$W/vendor/y" 2>/dev/null; then
+  commit_in "$W/vendor/y" b.txt; g "$W/vendor/y" branch -M main; g "$W/vendor/y" checkout -q --detach; commit_in "$W/vendor/y" c.txt; g "$W/vendor/y" checkout -q main; g "$W/vendor/y" branch -M main
+  judge "$W"
+  expect "renamed: where ids are longer" 'HEAD|.|main' 'HEAD|vendor/y|main' 'WORK|vendor/y|commits|main: 1' 'WORK|vendor/y|commits|(left behind): 1' DONE
+fi
+# Looked at under a name of its own, which was changed: no commit is made by that.
+world renamed_theirs; clone_other() { git clone -q "$W.git" "$W.other" 2>/dev/null; commit_in "$W.other" theirs.txt; g "$W.other" push -q origin HEAD:refs/pull/1/head; }
+clone_other; g "$W" fetch -q origin refs/pull/1/head:x; g "$W" checkout -q x; g "$W" branch -m y; g "$W" checkout -q --detach; g "$W" branch -D y; g "$W" checkout -q main
+judge "$W"
+expect "renamed: a branch with somebody else's commit" 'HEAD|.|main' DONE
+# The branch HEAD is on, removed under it: zeros are the end of the log.
+for f in "" "gone"; do
+  world "removed_head$f"; commit_in "$W" b.txt; g "$W" update-ref ${f:+-m "$f"} -d HEAD
+  judge "$W"
+  expect "removed_head: a commit made on it, all its files staged${f:+, with a reason}" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' 'WORK|.|change|3' DONE
+done
+
+# git gc drops the lines of commits that no branch has after 30 days. What is left of one
+# is its id in a younger line, as the one that HEAD came from; also at the log's beginning.
+days_ago() { printf '%s +0000' "$(( $(date +%s) - $1 * 86400 ))"; }
+for f in 90 35; do
+  world "expired_$f"; g "$W" checkout -q --detach; GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" b.txt; g "$W" checkout -q main
+  sed -E "1,2s/> [0-9]+ /> $(( $(date +%s) - 41 * 86400 )) /" "$W/.git/logs/HEAD" > "$TMP/log.aged"; cp "$TMP/log.aged" "$W/.git/logs/HEAD"
+  g "$W" reflog expire "--expire=$f.days" --expire-unreachable=30.days HEAD
+  ! grep -q 'commit: add b' "$W/.git/logs/HEAD" && grep -q 'checkout: moving from .* to main' "$W/.git/logs/HEAD" || fail "expired: the premise, the line of the commit is gone, the checkout's is there: $(cut -d '>' -f 2 "$W/.git/logs/HEAD" | tr '\n\t' '| ')"
+  judge "$W"
+  expect "expired: a commit whose line in the log has gone, older than $f days as well" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+done
+# The commit itself has gone: nobody can save that, but maybe the one it was made on.
+drop() { mv "$W/.git/objects/${1:0:2}/${1:2}" "$TMP/dropped"; }
+world thrown_away; lone_commit; drop "$LONE"
+judge "$W"
+expect "thrown_away: a commit that is not there any more" 'HEAD|.|main' DONE
+world thrown_away_top; g "$W" checkout -q --detach; commit_in "$W" b.txt; commit_in "$W" c.txt; drop "$(git -C "$W" rev-parse HEAD)"; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard
+judge "$W"
+expect "thrown_away: the last of two" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world damaged; lone_commit; drop "$LONE"; : > "$W/.git/objects/${LONE:0:2}/${LONE:2}"
+judge "$W"
+expect "thrown_away: one that is there and damaged" 'HEAD|.|main' 'WORK|.|unread|*'
+
+# An agent can write the log. Its old ids are subscripts in the script, where bash runs what
+# stands in $( ) once it expands one a second time; and ^<id> would tell git to leave out
+# what that commit has.
+for f in '$(touch${IFS}'"$TMP/ran_log)" 'x[$(touch${IFS}'"$TMP/ran_log)]" '`touch${IFS}'"$TMP/ran_log\`"; do
+  world "log_runs$(( ++n_log ))"; lone_commit; h="$(git -C "$W" rev-parse main)"; printf '%s %s t <t@example.invalid> 1700000000 +0000\tcommit: x\n' "$f" "$h" >> "$W/.git/logs/HEAD"
+  judge "$W"
+  expect "log: an old id that is a command" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *' 'WORK|.|commits|(left behind): 1'
+done
+[[ ! -e "$TMP/ran_log" ]] && pass "log: which did not run" || fail "log: a command in the log of HEAD ran"
+for f in '^LONE' '--all' 'main'; do
+  world "log_hides$(( ++n_log ))"; lone_commit; h="$(git -C "$W" rev-parse main)"; printf '%s %s t <t@example.invalid> 1700000000 +0000\n' "${f/LONE/$LONE}" "$h" >> "$W/.git/logs/HEAD"
+  judge "$W"
+  expect "log: '$f' as an old id hides no commit" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *' 'WORK|.|commits|(left behind): 1'
+done
 
 # A pull request's head is on the remote, under no name a clone fetches.
 world pull; git clone -q "$TMP/pull.git" "$TMP/pull.other" 2>/dev/null; commit_in "$TMP/pull.other" theirs.txt; commit_in "$TMP/pull.other" more.txt
@@ -973,6 +1200,18 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=include.path GIT_CONFIG_VALUE_0="$TMP/hook.c
 expect "hostile: edits in files with a filter" 'HEAD|.|main' 'WORK|.|change|2' DONE
 p_pty "$SCRIPT" "$W" >/dev/null 2>&1      # a pager runs on a terminal alone
 [[ ! -e "$TMP/ran" ]] && pass "hostile: no program its configuration names was run" || fail "hostile: a program of its configuration ran $(grep -c . "$TMP/ran") time(s)"
+
+# Names that are commands, wherever a repository has names: none of them is run.
+run='$(touch${IFS}ran_name)' sub='x[$(touch${IFS}ran_name)]'; mkdir "$TMP/here"
+world names_run; for f in "$run" "$sub" "a$run" "b$sub" $'c\n'"$run"; do commit_in "$W" "$f"; done; g "$W" push -q origin main; aged "$run" "b$sub" $'c\n'"$run"
+g "$W" update-index --assume-unchanged -- "$sub"; for f in "$run" "$sub" "a$run" $'c\n'"$run"; do printf 'x\n' > "$W/$f"; done; printf 'x\n' > "$W/new$sub"; printf 'x\n' > "$W/$sub.env"
+git init -q "$W/vendor/$sub"; commit_in "$W/vendor/$sub" "$run"; g "$W" worktree add -q --detach ".claude/worktrees/$run"; g "$W" worktree add -q --detach ".claude/worktrees/$sub"
+g "$W" branch "feat/$run"; g "$W" tag "$run"; g "$W" remote add "$run" "$TMP/near.other"; g "$W" config "remote.$sub.url" git@example.invalid:x.git; g "$W" config "filter.$run.clean" cat; g "$W" config "x.$run.y" z
+g "$W" clone -q "$TMP/world.git" "$W/mod$sub"; git -C "$W" -c advice.addEmbeddedRepo=false add "mod$sub"
+cd "$TMP/here" || exit 1; judge "$W" --ignored-since 1700000000; cd "$TMP" || exit 1
+expect "names: that are commands" 'HEAD|.|main' "WORK|.|branch|feat/$run" 'WORK|.|change|5' 'WORK|.|untracked|1' "IGNORED|$sub.env" "HEAD|.claude/worktrees/$run|-" "HEAD|.claude/worktrees/$sub|-" \
+  "HEAD|mod$sub|main" "HEAD|vendor/$sub|main" "WORK|vendor/$sub|commits|main: 1" DONE
+is_run="$(find "$TMP" -name ran_name)"; [[ -z "$is_run" ]] && pass "names: which did not run" || fail "names: a command in a name ran: $is_run"
 
 listing() { ( cd "$1" && find . -print | LC_ALL=C sort | while IFS= read -r f; do p_stat_meta "$f"; [[ ! -f "$f" ]] || p_sha1 "$f"; done ); }
 two_sides untouched; g "$W" worktree add -q .claude/worktrees/x feat/x; printf 'x\n' >> "$W/.claude/worktrees/x/a.txt"
