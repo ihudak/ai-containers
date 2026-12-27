@@ -160,5 +160,15 @@ else
 fi
 rm -rf "$d"
 
+# A partial clone names the file and does not have it, and this fetches nothing: that is no
+# "nothing to compare", which would let a removal through.
+d="$(make_repo)"
+grep -v '^kubectl=' "$d/sandbox.conf" > "$d/tmp" && mv "$d/tmp" "$d/sandbox.conf"
+blob="$(git -C "$d" rev-parse HEAD:sandbox.conf)"; rm -f "$d/.git/objects/${blob:0:2}/${blob:2}"
+out="$(cd "$d" && bash ./check-sandbox-version.sh --check 2>&1)"; rc=$?
+if [[ $rc -eq 1 && "$out" == *'is not in this clone'* ]]; then pass "a base ref whose sandbox.conf is not in the clone is refused"
+else fail "a base ref whose sandbox.conf is not in the clone (rc=$rc, out=$out)"; fi
+rm -rf "$d"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

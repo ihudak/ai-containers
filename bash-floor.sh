@@ -60,3 +60,28 @@ _whole_paths() {
   PATH="${kept#:}"; PATH="${PATH:-/usr/bin:/bin}"
 }
 _whole_paths
+
+# own_git <git argument>…: git in the checkout of ai-containers itself, for the scripts that its
+# maintainers run. Agents work in that checkout, and git goes by the settings it holds. Those
+# by which these commands would start a program are off: core.fsmonitor, log.showSignature, and a
+# fetch of what a partial clone lacks. None of these commands runs a hook. After 30 s it is
+# ended, with 124 as timeout(1) says it, since git waits for ever where a pipe is among the
+# settings. bash alone keeps the time: a Mac need not have timeout(1). Not covered: a version
+# manager that stands in for git, which reads in the folder one is in which git to run; the
+# scripts for users start theirs from / (sandbox.sh: `_rd_run()`).
+_own_git_secs=30
+own_git() {
+  local pid rc=0 watch
+  GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
+    git --no-pager -c core.fsmonitor=false -c log.showSignature=false "$@" &
+  pid=$!
+  # It waits for a line that says git has ended. Without one, after that time or because this
+  # shell is gone, it ends git, whose number is its own till then. Neither of the two hears a
+  # Ctrl-C, which ends this shell alone.
+  exec {watch}> >(exec >/dev/null 2>&1; IFS= read -r -t "$_own_git_secs" _ || kill -KILL "$pid")
+  wait "$pid" 2>/dev/null || rc=$?
+  ( printf '\n' >&"$watch" ) 2>/dev/null || true
+  exec {watch}>&-
+  (( rc != 137 )) || rc=124
+  return "$rc"
+}

@@ -16,6 +16,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gets it once the project is synced (`./sync-to-projects.sh`), with no rebuild;
   a value you export on the host still wins, so if yours is 40000, raise it.
 
+### Fixed
+
+- **Building the image no longer runs git in your project's repository.** `docker
+  build` notes in each image which commit it was built from, and starts git for
+  that, on your computer and with all settings of the repository. `./runme.sh`
+  builds first, before the launch looks at any of them. So in a project that was in
+  no git repository, a session could make one whose settings had the next
+  `./runme.sh` start a program as you, outside the container; and one file in any
+  project could keep the build waiting for good. So since v0.3.0, with a Docker that
+  builds with buildx 0.10 or newer. Nothing here read that note. The seed image that
+  `repo.sh` builds is covered too. After you sync a project, look once at a `.git`
+  in it that you did not make.
+- **The warning about repositories that a session made said that the next launch
+  protects them.** It keeps containers from changing them further, but takes nothing
+  out of them. The warning says so now, and how to look at them.
+- **The commands that a launch prints for you to look at a repository's settings
+  start no git.** Typed inside that repository, git went by the very settings you
+  were to check, the program that shows long output among them. They are `cat -v
+  <file>` now, and the one that removes a setting has git know of no repository. So
+  since v0.10.0. `./sync-to-projects.sh` and `./repo.sh reset`, which print a `git
+  add` and a `git reset` for your own repository, now say what to read first where
+  an agent can have written to it.
+- **A launch no longer waits for good on a Mac without `timeout`.** It reads the
+  files in `.git` that an agent can write with a time limit, but only where that
+  program is installed: macOS has it since version 27, and Homebrew's coreutils
+  bring it. Perl, which every Mac has, keeps the time now where it is missing. So
+  since v0.11.0, and in `extract-discovery.sh` since v0.12.0.
+- **The scripts look for programs in whole paths alone.** With an empty entry in
+  your `PATH`, or one such as `.`, a script that you started in a project's folder
+  took programs from there that your system does not have, such as `gtimeout` or
+  `greadlink`. An agent can put them there. So since v0.3.0. Such entries are passed
+  over now.
+- **A launch, a sync and `--version` start git in `/`, no longer in the project's
+  folder.** A version manager that stands in for git, such as asdf or mise, reads in
+  the folder it is started in, and in those above, which git to run. `gh`, which
+  `runme.sh` asks for a token, is still started in `.ai-containers`.
+- **The checks that this project's maintainers run no longer start programs that the
+  settings of the checkout name**, and end after 30 seconds: `verify-on-host.sh`,
+  `changelog-coverage.sh`, `check-sandbox-version.sh` and `release-title.sh`. They
+  fetch nothing any more, so in a clone that does not have every file
+  `check-sandbox-version.sh` refuses, and `changelog-coverage.sh` lists a merge that
+  it cannot look into.
+
 ## v0.14.0 — 2026-12-24
 
 A new key for Heroku's command-line tool, off by default, and a fix for syncs that

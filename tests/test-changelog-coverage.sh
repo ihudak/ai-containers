@@ -277,6 +277,14 @@ else
   fail "  … and a floor that refuses stops the tool before it reports anything (rc=$rc, out: $(tr '\n' '|' <<< "$out"))"
 fi
 
+# A CLONE WITHOUT ALL TREES cannot say which files a merge touched, and nothing is fetched to
+# find out. That merge counts as one to write about, not as docs.
+mk_world "$TMP/partial" "" "docs/x.md"
+tree="$(git -C "$TMP/partial" rev-parse 'HEAD^1^{tree}')"; rm -f "$TMP/partial/.git/objects/${tree:0:2}/${tree:2}"
+rc="$(rc_of "$TMP/partial" --check)"
+if [[ "$rc" == 1 ]]; then pass "a merge whose files git cannot tell is not taken for docs"
+else fail "a merge whose files git cannot tell is not taken for docs (rc=$rc, out: $(run "$TMP/partial" | tr '\n' '|'))"; fi
+
 # AND NO WORLD ABOVE WAS MISSING IT. The report is the point: an assertion that
 # greps for one phrase passes happily while bash writes a sourcing error beside
 # it, which is exactly what happened here.
