@@ -2325,18 +2325,18 @@ rm -f "${TMP:?}"/stub/{stat,gnustat}; [[ -e "$TMP/seconds" ]] || fail "whole_sec
 is "whole_seconds: nothing of what the link led to is in the copy" "0 mine " "$RC $(cat "$C/ignored/2") $(leaks)$(said)"
 
 # An agent in another container turns a folder while cp is about to read in it.
-world turned; mkdir -p "$O/.git/git-crypt" "$O/pkg" "$O/late" "$OUTSIDE/turned"; printf 'key\n' > "$O/.git/git-crypt/key"
+world turned; mkdir -p "$O/.git/git-crypt/keys" "$O/pkg" "$O/late" "$OUTSIDE/turned"; printf 'key\n' > "$O/.git/git-crypt/keys/key"
 commit_in "$O" pkg/tracked; commit_in "$O" late/tracked; g "$O" push -q origin main; for f in pkg/1.env late/2.env; do printf 'mine\n' > "$O/$f"; done
 for f in key 1.env 2.env; do printf 'LEAK\n' > "$OUTSIDE/turned/$f"; done
 turn='turn() { [[ -e "$1.was" ]] || { mv "$1" "$1.was"; ln -s "$TMP/outside/turned" "$1"; }; }'
 stub "$turn"'
-case "$*" in *git-crypt*) turn "$O/.git/git-crypt" ;; *1.env*) turn "$O/pkg" ;; esac; exec "$REAL" "$@"'
+case "$*" in *git-crypt*) turn "$O/.git/git-crypt/keys" ;; *1.env*) turn "$O/pkg" ;; esac; exec "$REAL" "$@"'
 sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^case .*,case "$*" in */.ai-containers*) turn "$O/late" ;; esac; exec "$REAL" "$@",' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stubs changed it
 rm -f "${TMP:?}/stub/mkdir"
-for f in .git/git-crypt pkg late; do [[ -L "$O/$f" ]] || fail "turned: the premise, $f was turned"; done
+for f in .git/git-crypt/keys pkg late; do [[ -L "$O/$f" ]] || fail "turned: the premise, $f was turned"; done
 swept "turned: folders that become links while they are copied" 'git-crypt' 'late' 'pkg'
-for f in pkg/1.env late/2.env .git/git-crypt/key; do no_file "turned: nothing is taken from there" "$f"; done
+for f in pkg/1.env late/2.env .git/git-crypt/keys/key; do no_file "turned: nothing is taken from there" "$f"; done
 
 # The whole .git, exchanged for a link once the script has found it: what that leads to lies
 # elsewhere, whatever its name says.
@@ -2399,10 +2399,10 @@ swept "turned_above: a folder further up becomes a link after the first look" 'i
 # what cp gets then is what the link leads to, and the name is back when it ends. Once
 # for each, so that a second try finds them quiet.
 world exchanged; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main
-mkdir -p "$O"/ignored/1/2/3/4/5/6 "$O"/.git/{git-crypt/keys,lfs/objects/aa/bb} "$O/.git/modules/lib/git-crypt" "$OUTSIDE/exchanged"; printf '[x]\n\ty = LEAK\n' > "$OUTSIDE/exchanged/file"; printf 'LEAK\n' > "$OUTSIDE/exchanged/name-LEAK"
+printf -v i 'aabb%060d' 0; mkdir -p "$O"/ignored/1/2/3/4/5/6 "$O"/.git/{git-crypt/keys,lfs/objects/aa/bb} "$O/.git/modules/lib/git-crypt/keys" "$OUTSIDE/exchanged"; printf '[x]\n\ty = LEAK\n' > "$OUTSIDE/exchanged/file"; printf 'LEAK\n' > "$OUTSIDE/exchanged/name-LEAK"
 object="$(git -C "$O" rev-parse HEAD)"; object=".git/objects/${object:0:2}/${object:2}"; [[ -f "$O/$object" ]] || fail "exchanged: the premise, a single object"
 g "$O" config extensions.worktreeConfig true; printf '[x]\n\ty = mine\n' > "$O/.git/config.worktree"
-printf 'its.env\n' > "$O/.git/info/exclude"; exchanged=(.git/config.worktree top.env ignored/1/one ignored/1/2/3/4/5/six .git/info/exclude .git/git-crypt/keys/default .git/lfs/objects/aa/bb/cc .git/modules/lib/git-crypt/key "$object")
+printf 'its.env\n' > "$O/.git/info/exclude"; exchanged=(.git/config.worktree top.env ignored/1/one ignored/1/2/3/4/5/six .git/info/exclude .git/git-crypt/keys/default ".git/lfs/objects/aa/bb/$i" .git/modules/lib/git-crypt/keys/other "$object")
 for f in "${exchanged[@]}"; do [[ -e "$O/$f" ]] || printf 'mine\n' > "$O/$f"; done; printf 'deep\n' > "$O/ignored/1/2/3/4/5/6/seven"; mkdir "$TMP/done"
 stub 'exchange() { # <path> <what a link in its place leads to>
   : > "$TMP/done/${1//\//_}"; mv "$O/$1" "$O/$1.was"; ln -s "$2" "$O/$1"
@@ -2419,7 +2419,7 @@ exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 is "exchanged: names that are links while cp reads them: nothing of it is in the copy" "0 " "$RC $(leaks | tr '\n' ' ')"
 is "exchanged: they are what they were" "mine mine mine mine mine mine deep" \
-  "$(for f in top.env ignored/1/one ignored/1/2/3/4/5/six .git/git-crypt/keys/default .git/lfs/objects/aa/bb/cc .git/modules/lib/git-crypt/key ignored/1/2/3/4/5/6/seven; do cat "$C/$f" 2>&1; done | tr '\n' ' ' | sed 's/ $//')"
+  "$(for f in top.env ignored/1/one ignored/1/2/3/4/5/six .git/git-crypt/keys/default ".git/lfs/objects/aa/bb/$i" .git/modules/lib/git-crypt/keys/other ignored/1/2/3/4/5/6/seven; do cat "$C/$f" 2>&1; done | tr '\n' ' ' | sed 's/ $//')"
 is "exchanged: a setting is" "mine" "$(s x.y)"
 is "exchanged: and nothing is said, since the second try found them quiet" "" "$(said)"
 is "exchanged: and git finds nothing wrong" "" "$(c fsck --full --no-dangling --no-progress)"
@@ -2439,12 +2439,12 @@ is "replaced: a folder that was away for a moment is there, one that git named a
 # Also one that git named a file in, and those of the hooks and of git-crypt. git-lfs may
 # take its folders away itself, so of those nothing is said.
 world comes_and_goes; mkdir -p "$O"/ignored/{pkg/lib,early} "$O/.git/hooks/lib" "$O/.git/git-crypt/keys" "$O/.git/lfs/objects/ab"; commit_in "$O" mixed/tracked; g "$O" push -q origin main
-for f in ignored/pkg/f ignored/pkg/lib/g ignored/early/f mixed/1.env .git/hooks/lib/h .git/hooks/pre-push .git/git-crypt/keys/k .git/git-crypt/beside .git/lfs/objects/ab/o; do printf 'mine\n' > "$O/$f"; done; stub 'exec "$REAL" "$@"'
+for f in ignored/pkg/f ignored/pkg/lib/g ignored/early/f mixed/1.env .git/hooks/lib/h .git/hooks/pre-push .git/git-crypt/keys/k .git/lfs/objects/ab/o; do printf 'mine\n' > "$O/$f"; done; stub 'exec "$REAL" "$@"'
 sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; away() { [[ "$all" != *"$1 "* ]] || mv "$O/$2" "$TMP/away.${2//\\//_}"; }; all="$* "; away /ignored/pkg/lib ignored/pkg/lib; away /ignored ignored/early; away /.ai-containers mixed; away /hooks/lib .git/hooks/lib; away /git-crypt/keys .git/git-crypt/keys; away /objects/ab .git/lfs/objects/ab,' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 rm -f "${TMP:?}/stub/mkdir"; is "comes_and_goes: the premise, each went" 6 "$(find "$TMP" -maxdepth 1 -name 'away.*' | wc -l | tr -d ' ')"
 stands "comes_and_goes: a folder that is away each time"
-is "comes_and_goes: what lies beside them is there" "mine mine mine mixed/tracked " "$(cat "$C/ignored/pkg/f" "$S/hooks/pre-push" "$C/.git/git-crypt/beside" "$C/mixed/tracked" | tr '\n' ' ')"
+is "comes_and_goes: what lies beside them is there" "mine mine mixed/tracked " "$(cat "$C/ignored/pkg/f" "$S/hooks/pre-push" "$C/mixed/tracked" | tr '\n' ' ')"
 is "comes_and_goes: they are said, of the ignored ones the first and how many, and of the others nothing" ".git/git-crypt/keys .git/hooks/lib mixed and 1 more" \
   "$(sed -n 's,^WARNING: .*/comes_and_goes/,,p' "$TMP/err" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 is "comes_and_goes: with nothing else" 3 "$(wc -l < "$TMP/err" | tr -d ' ')"
@@ -2485,18 +2485,18 @@ if [[ "$O/.git" -ef "$O/.GIT" ]]; then
   done
 else skip "other_spelling: this disk tells x from X"; fi
 
-# Somebody at work all the time, in one folder of the ignored ones, and in .git/git-crypt:
+# Somebody at work all the time, in one folder of the ignored ones, and in that of the keys:
 # there is a copy, and what never was quiet is said. A writer by
 # himself would pause now and then, so it is each cp from there that finds one at work.
-world busy; mkdir -p "$O/ignored/busy/sub" "$O/.git/git-crypt/busy"; for f in ignored/quiet ignored/busy/f ignored/busy/sub/g .git/git-crypt/key .git/git-crypt/busy/f; do printf 'x\n' > "$O/$f"; done
+world busy; mkdir -p "$O/ignored/busy/sub" "$O/.git/git-crypt/keys"; for f in ignored/quiet ignored/busy/f ignored/busy/sub/g .git/git-crypt/keys/k; do printf 'x\n' > "$O/$f"; done
 object="$(git -C "$O" rev-parse HEAD)"; object="objects/${object:0:2}"
 stub 'at_work() { : > "$1/tmp_a"; rm -f "$1/tmp_a"; }
-case "${!#}" in */ignored/busy/) at_work "$O/ignored/busy" ;; */git-crypt/busy/) at_work "$O/.git/git-crypt/busy" ;; */'"$object"'/) [[ ! -e "$O/of_objects.env" ]] || at_work "$O/.git/'"$object"'" ;; */refs/tags/) at_work "$O/.git/refs/tags" ;; esac
+case "${!#}" in */ignored/busy/) at_work "$O/ignored/busy" ;; */git-crypt/keys/) at_work "$O/.git/git-crypt/keys" ;; */'"$object"'/) [[ ! -e "$O/of_objects.env" ]] || at_work "$O/.git/'"$object"'" ;; */refs/tags/) at_work "$O/.git/refs/tags" ;; esac
 exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 stands "busy: with somebody who never stops"
-is "busy: what lies beside it is there" "xxx" "$(cat "$C/ignored/quiet" "$C/ignored/busy/sub/g" "$C/.git/git-crypt/key" | tr -d '\n')"
-for f in ignored/busy git-crypt/busy; do grep -q "^WARNING:.*$f" "$TMP/err" && pass "busy: $f is said" || fail "busy: $f is said: $(said)"; done
+is "busy: what lies beside it is there" "xx" "$(cat "$C/ignored/quiet" "$C/ignored/busy/sub/g" | tr -d '\n')"
+for f in ignored/busy git-crypt/keys; do grep -q "^WARNING:.*$f" "$TMP/err" && pass "busy: $f is said" || fail "busy: $f is said: $(said)"; done
 is "busy: the history is whole" "" "$(c fsck --full --no-dangling --no-progress)"
 
 # Where there is no copy without what never rests, there is none.

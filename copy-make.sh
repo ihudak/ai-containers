@@ -2276,8 +2276,9 @@ is_vetted() {
 # takes for .git.
 strays() {
   local folder top="${TOPS[$DEST]}"
-  ( cd -P -- "$top" && find . -mindepth 1 -print0 > "$TMP/all" && find .git ! -type d ! -type f -print0 > "$TMP/odd" ) || return 1
-  { printf '%s\n' "${R_TO[@]#"$DEST/"}" ''; tr '\n\000' '\001\n' < "$TMP/all"; } | LC_ALL=C awk '
+  # Their paths in the copy, from a folder elsewhere: see ENGINE.
+  below "$top" "" > "$TMP/all" && below "$top" /.git ! -type d ! -type f > "$TMP/odd" || return 1
+  { printf '%s\n' "${R_TO[@]#"$DEST/"}" ''; cat "$TMP/all"; } | LC_ALL=C awk '
     function hex(s, n) { return length(s) == n && s !~ /[^0-9a-f]/ }
     function object(s) { return hex(s, 40) || hex(s, 64) }
     # The one list: what this script writes into a git directory, of all that git, git-lfs and
@@ -2302,7 +2303,7 @@ strays() {
     }
     !names { if ($0 == "") { names = 1; next } p = $0; own[p] = 1; while (sub(/\/[^\/]*$/, "", p)) above[p] = 1; next }
     {
-      p = substr($0, 3); b = p; sub(/.*\//, "", b)
+      p = $0; b = p; sub(/.*\//, "", b)
       if (dot_git(b)) print "named " p
       d = p; if (!sub(/\/[^\/]*$/, "", d)) d = "."
       if (!(d in seen)) { seen[d] = 1; print "in " d }
@@ -2317,7 +2318,12 @@ strays() {
       is_free "$top/$folder/.git" || printf 'named %s/.git\0' "$folder"
       ! git_takes "$top/$folder" || printf 'takes %s\0' "$folder"
     done
-  while IFS= read -r -d '' folder; do printf 'stray %s\0' "$folder"; done < "$TMP/odd"
+  while IFS= read -r folder; do printf 'stray %s\0' "${folder//$'\001'/$'\n'}"; done < "$TMP/odd"
+}
+# below <held folder> <a folder in it, after a slash, or nothing> [<condition>]…: a line for each
+# thing in that, by its path in the first, with another letter for the end of a line in a name.
+below() {
+  find "$1/.$2" -mindepth 1 "${@:3}" -print0 | tr '\n\000' '\001\n' | AT="$1" LC_ALL=C awk '{ print substr($0, length(ENVIRON["AT"]) + 4) }'
 }
 # branches, for last_look(): prints the paths in the copy of all that the branch and those of
 # the submodules have, and of what is there for each of them.
@@ -2336,11 +2342,11 @@ of_the_branch() { [[ "$1" != ?(*/).git ]] && LC_ALL=C grep -qxF -e "${1//$'\n'/$
 not_the_branches() {
   local fold=""
   [[ ! "$DEST/.git" -ef "$DEST/.GIT" ]] || fold=1
-  { cat "$TMP/branches"; printf '\n'; tr '\n\000' '\001\n' < "$TMP/all"; } | AT="${1//$'\n'/$'\001'}/" FOLD="$fold" LC_ALL=C awk '
+  { cat "$TMP/branches"; printf '\n'; cat "$TMP/all"; } | AT="${1//$'\n'/$'\001'}/" FOLD="$fold" LC_ALL=C awk '
     function same(q) { return ENVIRON["FOLD"] ? tolower(q) : q }
     !all { if ($0 == "") { all = 1; next } p = same($0); do has[p] = 1; while (sub(/\/[^\/]*$/, "", p)); next }
     {
-      p = substr($0, 3); if (index(p, ENVIRON["AT"]) != 1) next
+      p = $0; if (index(p, ENVIRON["AT"]) != 1) next
       d = p; sub(/\/[^\/]*$/, "", d)
       if (d in out) out[p] = 1; else if (!(same(p) in has)) { out[p] = 1; print p }
     }' | tr '\n\001' '\000\n'
