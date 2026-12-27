@@ -10852,7 +10852,7 @@ _launch_copies_exposed() {
         (( rc != 2 )) || exit 1
         if (( rc == 1 )); then
           printf 'ERROR: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
-          printf '       lies in set %s in %s, which is in use by %s: two containers would write to it.\n' "${taken%%/*}" "$which" "${taken#*/}" >&2
+          printf '       lies in set %s in %s, which is %s: two containers would write to it.\n' "${taken%%/*}" "$which" "$(copies_is "${taken#*/}")" >&2
           printf '       End that one first, or launch from the repository that the copy was made from.\n' >&2
           exit 1
         fi

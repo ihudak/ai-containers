@@ -1094,7 +1094,12 @@ says "wall: something may still be at work, on a Mac: what became of the set" "E
 is "wall: something may still be at work, on a Mac: after the reason for it" "ERROR: something that the copying started may still be at work" "$(grep -B1 'is put aside' "$TMP/err" | head -n 1)"
 is "wall: something may still be at work, on a Mac: the record is process 1's" 1 "$(sed 's/ .*//' "$P/.sets/1/making.specs")"
 pick; is "wall: something may still be at work, on a Mac: nobody gets that set" "2|1" "$OUT"
+says "wall: something may still be at work, on a Mac: and why" "set 1 is put aside until this Mac is started anew"
 pick 1; is "wall: something may still be at work, on a Mac: nor by its number" "1|" "$RC|$OUT"
+says "wall: something may still be at work, on a Mac: which it is told" "set 1 is put aside until this Mac is started anew. Take another set"
+lib 'copies_drop 1'; says "wall: something may still be at work, on a Mac: it is not removed either" "set 1 is put aside until this Mac is started anew, and stays"
+lib 'copies_is "$(copies_holder 1)"'; is "wall: something may still be at work, on a Mac: as other scripts say it" "put aside until this Mac is started anew" "$OUT"
+lib 'copies_is "a launch"'; is "wall: one that somebody has is in use" "in use by a launch" "$OUT"
 is "wall: something may still be at work, on a Mac: and nothing in it is touched" "half" "$(ls -A "$P/1/specs")"
 echo "1 before_the_last_start" > "$P/.sets/1/making.specs"
 pick; is "wall: something may still be at work, on a Mac: after a new start it is free again" "1|" "$OUT"
@@ -1107,6 +1112,52 @@ is "wall: something may still be at work: there is no second try, whatever was s
 # Where the system does not say when it began, it lives all the same: it is always there.
 is "wall: process 1 lives where ps says nothing" "alive gone" \
   "$(bash -c 'cd "$1"; source ./copies-lib.sh; _seed_proc() { :; }; _copies_alive "1 x" && echo alive || echo dead; _copies_alive "99999999 x" && echo alive || echo gone' _ "$ENGINE_DIR" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+
+# How the wall itself ends, on a Mac. After a signal that it does not hand on nobody says that all
+# is over, and as little where the launch was killed with it. Where the launch alone is gone, by
+# SIGKILL or with its terminal, whoever stands beside the wall takes the record back.
+for how in "KILL:exit 137:2|1" "KILL:kill -KILL \$\$:2|1" "KILL:exit 126:2|1" "KILL:exit 0:1|" "KILL:exit 1:1|" "HUP:exit 129:1|" "TERM:exit 143:1|"; do
+  IFS=: read -r sig ends next <<< "$how"
+  paper 'echo half > "${@: -2:1}/half"; echo yes > "$TMP/at-it"; for (( i = 0; i < 600; i++ )); do [[ ! -e "$TMP/go-on" ]] || break; sleep 0.05; done; '"$ends"
+  world 1; rm -rf "${P:?}/1/specs" "${P:?}/.sets/1/"{container,as-made}/specs "${P:?}/.sets/1/"*.specs; rm -f "${TMP:?}"/{at-it,go-on}
+  OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on bash -c "$PRE"'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/specs' launcher "$LAUNCHER" "$O" >/dev/null 2>&1 & HELD=$!
+  for (( i = 0; i < 400; i++ )); do [[ ! -s "$TMP/at-it" ]] || break; sleep 0.05; done
+  before="$(sed 's/ .*//' "$P/.sets/1/making.specs")"
+  [[ $'\n'"$(jobs -pr)"$'\n' != *$'\n'"$HELD"$'\n'* ]] || kill "-$sig" "$HELD"
+  wait "$HELD" 2>/dev/null; : > "$TMP/go-on"
+  # Until that one is done; where the record stays, a second has to do.
+  for (( i = 0; i < 20; i++ )); do [[ "$(cat "$P/.sets/1/making.specs")" == "1 "* ]] || break; sleep 0.05; done
+  sleep 0.3; pick; is "wall: on a Mac, the launch gets $sig, and the wall ends by [$ends]" "1|$next" "$before|$OUT"
+done
+paper ': > "${@: -2:1}/half"; kill -KILL "$$"'
+world; OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
+is "wall: killed, on a Mac: status 1, and all stays" "1|half|1" "$RC|$(ls -A "$P/1/specs")|$(sed 's/ .*//' "$P/.sets/1/making.specs")"
+says "wall: killed, on a Mac: and it is said" "set 1 is put aside until this Mac is started anew"
+
+# "Nothing to copy" comes from inside too, and the container gets the original then. So where
+# there is a .git it is not believed, but for an origin that is not there by its settings.
+none_there() { bash -c 'source "$ENG/copies-lib.sh"; _copies_none_there "$1" "$2" && echo yes || echo no' _ "$1" "$2"; }
+rm -rf "${TMP:?}/look"; mkdir "$TMP/look"
+look() { rm -rf "${TMP:?}/look/r"; mkdir "$TMP/look/r"; [[ -z "${1:-}" ]] || { git init -q "$TMP/look/r"; printf '%s\n' "$1" >> "$TMP/look/r/.git/config"; }; }
+look; for word in not-git not-top no-origin; do is "none_there: no .git: $word" yes "$(none_there "$TMP/look/r" "$word")"; done
+look '[user]'
+is "none_there: a .git without an origin: no-origin" yes "$(none_there "$TMP/look/r" no-origin)"
+for word in not-git not-top "" "no-origin "; do is "none_there: a .git without an origin: [$word]" no "$(none_there "$TMP/look/r" "$word")"; done
+: > "$TMP/look/r/.git/commondir"; is "none_there: branches elsewhere" no "$(none_there "$TMP/look/r" no-origin)"
+look '[user]'; : > "$TMP/look/r/.git/config.worktree"; is "none_there: settings in another file" no "$(none_there "$TMP/look/r" no-origin)"
+for text in $'[remote "origin"]\n\turl = /x' $'[Remote "Origin"]' $'[include]\n\tpath = x' $'[IncludeIf "gitdir:/"]\n\tpath = x' "$(printf '#%0300000d' 0)"; do
+  look "$text"; is "none_there: settings with ${text:0:12}" no "$(none_there "$TMP/look/r" no-origin)"
+done
+look '[user]'; mv "$TMP/look/r/.git/config" "$TMP/look/c"; ln -s "$TMP/look/c" "$TMP/look/r/.git/config"; is "none_there: settings that are a link" no "$(none_there "$TMP/look/r" no-origin)"
+rm "$TMP/look/r/.git/config"; mkfifo "$TMP/look/r/.git/config"; is "none_there: settings that are a pipe" no "$(none_there "$TMP/look/r" no-origin)"
+look; echo "gitdir: /x" > "$TMP/look/r/.git"; is "none_there: a .git that is a file" no "$(none_there "$TMP/look/r" no-origin)"
+look; ln -s "$TMP/look/none" "$TMP/look/r/.git"; is "none_there: a .git that is a link to nothing" no "$(none_there "$TMP/look/r" not-git)"
+for word in not-git not-top no-origin; do
+  paper "echo $word; exit 3"
+  world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/specs" /workspace/specs || rc=$?; echo "$rc|$COPIES_PATH"' "$O"
+  is "wall: $word, of a repository with an origin: nothing is launched" "1||" "$OUT|$(ls -A "$P/1" 2>/dev/null)"
+  says "wall: $word, of a repository with an origin: and why" "has a .git, but" "nothing is launched"; silent_on "wall: $word, of a repository with an origin: no word of going on without copies" "--no-copies"
+done
 
 # What copy-make.sh says and how it ends comes through, 125 being nobody else's.
 paper "$through"
@@ -1124,7 +1175,7 @@ silent_on "wall: a filter that must work and does not: anybody can print that, s
 paper ': > "${@: -2:1}/half"; kill -KILL "$$"'
 world; printf 'c1\nc1\n' > "$FAKE/copying-for"
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
-is "wall: killed: its status, and nothing of the half copy" "137|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+[[ "$OSTYPE" == darwin* ]] || is "wall: killed: its status, and nothing of the half copy" "137|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
 if [[ "$OSTYPE" == linux* && -z "$REAL_DOCKER" ]]; then is "wall: killed: not before its container was gone" "3 " "$(grep -c '^ps --filter label=ai-containers.copying=' "$FAKE/log") $(cat "$FAKE/copying-for")"; fi
 # A launch that is gone with its records, while such a container still runs.
 world 1; printf 'bookstore/1|%s|ai-containers-copying-77-1\n' "$owner" > "$FAKE/containers"

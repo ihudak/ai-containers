@@ -772,6 +772,11 @@ says_not "odd_record: and does not call the set free" "free"
 is "odd_record: nobody looks into it" 0 "$(looks)"
 cli rm 1; is "odd_record: rm refuses" 1 "$RC"; there "odd_record: the set stays" "$P/1/bookstore/a.txt"
 
+# One that a copying may still write to, as copies_ensure leaves it on a Mac.
+world 1; bash -c 'source "$1/sandbox-common.sh"; _seed_proc 1' _ "$ENGINE_DIR" > "$P/.sets/1/making.x"; cli list
+says "resting: list says so" "put aside until this Mac is started anew"; says_not "resting: and of nobody that it is in use by" "in use by"
+cli rm 1; is "resting: rm refuses" 1 "$RC"; says "resting: rm says why" "set 1 is put aside until this Mac is started anew, and stays"; there "resting: the set stays" "$P/1/bookstore/a.txt"
+
 # ── Names ────────────────────────────────────────────────────────────────────
 
 was="$LAUNCHER" odd="$TMP/orig/Bücher & 'mehr' 1"

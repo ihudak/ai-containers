@@ -203,7 +203,7 @@ cmd_list() {
       size="  ($size)"
     fi
     note "$COPIES_PROJECT/$n$size"
-    [[ -z "$unknown" || -n "$silent" ]] || note "in use by $unknown"
+    [[ -z "$unknown" || -n "$silent" ]] || note "$(copies_is "$unknown")"
     mapfile -t found < <(printf '%s\n' "${!COPIES_HALF[@]}" | LC_ALL=C sort)
     for name in "${found[@]#/}"; do
       # A launch that is at work here is making it.
@@ -250,7 +250,7 @@ hold() {
   copies_hold "$1" || rc=$?
   (( rc != 0 )) || return 0
   if (( rc == 2 )); then why="cannot be recorded as taken"
-  else why="$(copies_holder "$1")" || why="somebody who has just let go of it"; why="is in use by $why"; fi
+  else why="$(copies_holder "$1")" || why="somebody who has just let go of it"; why="is $(copies_is "$why")"; fi
   return 1
 }
 # describe <n>, of a set that this process holds: what removing it would lose. Its state, as
