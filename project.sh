@@ -467,13 +467,13 @@ _prj_sets_look() {
 # _prj_sets_until_exit: the sets that this run takes in COPIES_PROJECT from here on
 # are let go when it ends, however it does: _prj_sets_release is then its EXIT
 # trap, for each folder of _prj_sets_held. Not a child's that a fork left with it.
-# Sets that mv had carried go back first, unless .ai-containers has followed them.
-# Where nothing can be written any more, each printf in it fails, and it goes on.
+# Sets that mv had carried go back first, unless .ai-containers has followed them:
+# as _prj_mv_interrupted does it, with no signal and no failed printf in its way.
 _prj_sets_held=() _prj_sets_shell=""
 _prj_sets_until_exit() { _prj_sets_held+=("$COPIES_PROJECT"); _prj_sets_shell="$BASHPID"; trap _prj_sets_release EXIT; }
 _prj_sets_release() {
   [[ "$BASHPID" == "$_prj_sets_shell" ]] || return 0
-  set +e; trap '' PIPE
+  set +e; trap '' PIPE INT TERM HUP
   _prj_mv_has_landed || _prj_sets_back
   for COPIES_PROJECT in "${_prj_sets_held[@]}"; do copies_release; done
   [[ -z "$_prj_sets_tmp" ]] || rm -f -- "$_prj_sets_tmp"
@@ -545,13 +545,23 @@ _prj_sets_unchanged() {
 
 # _prj_sets_drop <n>...: removes those sets of COPIES_PROJECT, which this run has
 # taken, then the folder once no set is left; it stays when it holds anything
-# else. rc 1 when a set could not be removed, which is said.
+# else. Each is asked once more right before it goes, since removing the ones
+# before it can take a while. rc 1 when one has changed or could not be removed:
+# that and those after it stay, and what is gone and what is not is said.
 _prj_sets_drop() {
-  local n
+  local n gone="" rc=0
   for n in "$@"; do
-    copies_drop "$n" || return 1
-    printf 'Removed set %s of the copies.\n' "$n"
+    # copies_unchanged says that nothing is removed, which holds no longer.
+    if ! copies_unchanged "$n" "${_prj_set_was["$COPIES_PROJECT/$n"]}" 2>/dev/null; then
+      printf 'ERROR: set %s has changed since it was listed, and stays. Look at it, and run this again.\n' "$n" >&2; rc=1
+    elif ! copies_drop "$n"; then rc=1; fi
+    (( rc == 0 )) || break
+    gone+="${gone:+ }$n"; printf 'Removed set %s of the copies.\n' "$n"
   done
+  if (( rc )); then
+    printf '       Sets of copies removed: %s. Still there: %s.\n' "${gone:-none}" "$(copies_sets | paste -sd ' ' -)" >&2
+    return 1
+  fi
   [[ -z "$(copies_sets)" ]] || return 0
   rm -rf -- "${COPIES_PROJECT:?}/.sets"
   rm -f -- "${COPIES_PROJECT:?}/.DS_Store"
@@ -1519,10 +1529,10 @@ _prj_sets_place() {
 # _prj_sets_carry <to> <dot>: gives COPIES_PROJECT the name <to> and to the project
 # whose launcher directory <dot> is. rc 1 when either fails; _prj_sets_back then
 # undoes what was done, as it does for a move that fails or is interrupted later.
-# _prj_mv_sets is what it goes by, and does all of again when it is interrupted:
-# the old name, the new one, the folder's inode and the launcher directory that
-# stood in it.
-_prj_mv_sets=()
+# _prj_mv_sets is what it goes by, until the sets are back: the old name, the new
+# one, the folder's inode and the launcher directory that stood in it. Where it
+# fails, which it says once, the EXIT trap tries it again.
+_prj_mv_sets=() _prj_mv_sets_told=""
 _prj_sets_carry() {
   local ino
   _copies_read "$COPIES_PROJECT/.sets/project" && ino="$(_prj_ino "$COPIES_PROJECT")" || return 1
@@ -1551,9 +1561,10 @@ _prj_sets_back() {
       return 0
     fi
   fi
+  [[ -z "$_prj_mv_sets_told" ]] || return 0
+  _prj_mv_sets_told=1
   printf 'ERROR: the sets of copies could not be put back. They are in %s, and belong in\n' "$(_ac_term "${now:-$to}")" >&2
   printf '       %s, whose file .sets/project has to say %s.\n' "$(_ac_term "$from")" "$(_ac_term "$owner")" >&2
-  _prj_mv_sets=()
 }
 
 # _prj_sets_rebase <from> <to>: a copy whose original lay in <from>, is not there
@@ -2279,7 +2290,7 @@ cmd_mv() {
   # go, the copies this run made, and gives the sets of copies back
   # (_prj_mv_undo). Set here and put back before this returns: project.sh is
   # sourced by tests, so never a global trap.
-  _prj_mv_made=(); _prj_mv_making=""; _prj_mv_first=""; _prj_mv_undo=1; _prj_mv_landed=""; _prj_mv_cino=""; _prj_mv_sets=()
+  _prj_mv_made=(); _prj_mv_making=""; _prj_mv_first=""; _prj_mv_undo=1; _prj_mv_landed=""; _prj_mv_cino=""; _prj_mv_sets=(); _prj_mv_sets_told=""
   _prj_mv_new="$new_root"; _prj_mv_cmd="./project.sh mv $q_old $q_new"
   old_int="$(trap -p INT)"; old_term="$(trap -p TERM)"; old_hup="$(trap -p HUP)"
   trap '_prj_mv_interrupted 130' INT
@@ -2448,8 +2459,10 @@ _prj_mv_has_landed() { [[ -n "$_prj_mv_landed" ]] && _prj_landed "$_prj_mv_cino"
 _prj_mv_interrupted() {
   local -a undo=()
   # This has to come to its end, or a project is left in two places: also where the
-  # terminal is gone, so that each printf fails, and where another signal comes.
-  set +e; trap '' PIPE; trap ':' INT TERM HUP
+  # terminal is gone, so that each printf fails, and where another signal comes. That
+  # is ignored, not caught: Ctrl-C signals the whole group, and the mv and the rm that
+  # do the work here would get the default action back, and die of it.
+  set +e; trap '' PIPE INT TERM HUP
   if [[ -n "$_prj_mv_tmp" ]]; then rm -rf -- "$_prj_mv_tmp"; _prj_mv_tmp=""; fi
   printf '\nERROR: interrupted; what was done is listed above, and no temporary copy is left in %s.\n' "$(_ac_term "$_prj_mv_new")" >&2
   # The checked copy had landed and the old directory was being removed: the

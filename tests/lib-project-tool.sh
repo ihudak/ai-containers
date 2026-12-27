@@ -38,7 +38,7 @@ TMP="$_tmp_spelled"
 # All of a test runs in here: a path that came out empty, or a cd that failed, must
 # not lead to the folder the test was started from, which can be the checkout it
 # belongs to; and git looks for no repository above it.
-mkdir "$TMP/here" && cd "$TMP/here" || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP/here"; exit 1; }
+mkdir "$TMP/started-in" && cd "$TMP/started-in" || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP/started-in"; exit 1; }
 export GIT_CEILING_DIRECTORIES="$TMP"
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED

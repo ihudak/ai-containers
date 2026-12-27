@@ -669,6 +669,21 @@ setproj; MEANWHILE='printf "new\n" > "$D/1/alpha/written-meanwhile"' asked y rm 
 ok "rm removes nothing where something was written into a set while the question stood" \
   bash -c '[ "$1" = 1 ] && grep -qF "ERROR: set 1 has changed since it was listed, so nothing is removed." "$2" && [ -f "$3/1/alpha/written-meanwhile" ]' _ "$ASKED" "$TMP/out" "$D"
 ok "  … nothing at all" kept_all
+# late: an rm that, once it has removed <set 1>, lets something be written into set 3
+mkdir -p "$TMP/bin-late"
+printf '#!/usr/bin/env bash\n%q "$@"; rc=$?\nif [[ "${!#}" == "$LATE/1" ]]; then echo new > "$LATE/3/alpha/written-late"; fi\nexit "$rc"\n' "$(command -v rm)" > "$TMP/bin-late/rm"; chmod +x "$TMP/bin-late/rm"
+setproj
+LATE="$D" PATH="$TMP/bin-late:$PATH" rmrun "$A" --yes; rc=$?
+ok "rm stops at a set into which something was written while it removed another" \
+  bash -c '[ "$1" = 1 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-late" ] && [ -f "$2/3/specs/file" ] && [ -d "$3/.ai-containers" ] && grep -qxF "$3" "$4"' \
+  _ "$rc" "$D" "$A" "$ENG/projects.conf"
+ok "  … and says what is gone and what is not, and nothing that is untrue" \
+  bash -c 'grep -qxF "ERROR: set 3 has changed since it was listed, and stays. Look at it, and run this again." "$1" \
+           && grep -qxF "       Sets of copies removed: 1. Still there: 3." "$1" && ! grep -q "nothing is removed" "$1"' _ "$TMP/out"
+setproj; mkbase app; mkwc app 1 "$A/.ai-containers" "$CLEAN"
+( export PATH="$TMP/hook:$PATH" HOOK_VOLRM="echo new > '$D/1/alpha/written-late'"; rmrun "$A" --yes ); rc=$?
+ok "  … also where that is the first of them" \
+  bash -c '[ "$1" = 1 ] && [ -f "$2/1/alpha/written-late" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "       Sets of copies removed: none. Still there: 1 3." "$3"' _ "$rc" "$D" "$TMP/out"
 setproj; work3; MEANWHILE='printf "new\n" > "$D/3/alpha/written-meanwhile"' asked y rm "$A"
 ok "  … also in one with unfinished work" bash -c '[ "$1" = 1 ] && [ -f "$2/3/alpha/written-meanwhile" ]' _ "$ASKED" "$D"
 
