@@ -2,15 +2,15 @@
 # what: the container of a set does not carry its label, so only the launcher's own record shows the set as taken, and nothing does once that launcher is gone: the refusal of --copy says 'in use by a launch' and names no container
 #
 diff --git a/sandbox.sh b/sandbox.sh
-index 2f08e80..1ae6800 100755
+index 77c8e0f1..6c8372dd 100755
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -10193,7 +10193,7 @@ run_container() {
-   # where this launcher is gone (copies-lib.sh). One moment is open: where this launcher
-   # alone is killed (SIGKILL) while docker still creates the container, nothing shows the
+@@ -10227,7 +10227,7 @@ run_container() {
    # set as taken until the container runs (_launch_copies_give_back waits for that).
--  if [[ -n "$_launch_set" ]]; then _run_ownlab+=(--label "ai-containers.copyset=${COPIES_PROJECT##*/}/$_launch_set"); fi
-+  : # MUTATION: the container does not say which set it has
+   # A launch without copies that mounts a set by hand has it as well. The label can name one:
+   # of several, the others are taken only as long as this launcher runs.
+-  if [[ -n "$_launch_set" ]]; then _run_ownlab+=(--label "ai-containers.copyset=${COPIES_PROJECT##*/}/$_launch_set")
++  if [[ -n "$_launch_set" ]]; then : # MUTATION: the container does not say which set it has
+   elif (( ${#_launch_held[@]} > 0 )); then _run_ownlab+=(--label "ai-containers.copyset=${_launch_held[0]##*/}/${_launch_held[1]}"); fi
    _run_name="$container_name"
    docker run -it --rm --pull=never \
-     --name "$container_name" \

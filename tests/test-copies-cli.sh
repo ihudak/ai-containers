@@ -176,11 +176,13 @@ original() {  # <folder>: a clone of a bare remote of its own, one commit on mai
   mkdir -p "$(dirname "$1")"
   git clone -q "$remote" "$1" 2>"$TMP/g.out" || scaffold "git clone: $(cat "$TMP/g.out")"
 }
+# shellcheck source=lib-copy-make-for-container.sh
+source "$REPO_DIR/tests/lib-copy-make-for-container.sh"
 # engine_in <folder>: what a project's .ai-containers has of the engine for this.
 engine_in() {
   own "$1"; mkdir -p "$1"
   command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copies}.sh "$ENGINE_DIR/Dockerfile.seed" "$1/" \
-    && command cp -R "$ENGINE_DIR/tools.d" "$1/" || scaffold "a copy of the engine"
+    && command cp -R "$ENGINE_DIR/tools.d" "$1/" && copy_make_for_container "$1" || scaffold "a copy of the engine"
 }
 O="$TMP/orig" LAUNCHER="$TMP/orig/bookstore/.ai-containers"
 original "$O/bookstore"; original "$O/specs"
@@ -188,6 +190,9 @@ printf 'secret\n' > "$O/bookstore/local.env"
 mkdir "$TMP/template"
 for r in bookstore specs; do
   "$ENGINE_DIR/copy-make.sh" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+  # These cases fetch and push in a copy on this machine, where copy-make.sh leaves no address
+  # that leads to no other one.
+  git -C "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
 done
 engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"
@@ -319,6 +324,14 @@ is "list: and keeps no answer about the one in use" "2 3" "$(cd "$P/.sets" && fo
 edit 2
 LOOKING="$(bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; copies_pick ""; copies_release' _ "$LAUNCHER" 2>&1 >/dev/null | grep '^COPIES: looking')"
 [[ "$LOOKING" == *' s for each set' ]] || scaffold "a launch does not say that it looks: $LOOKING"
+# Settings that were not there when the copy was made, of any set.
+world 1 2; git="$P/2/specs/.git"; rm -rf "${git:?}/hooks"; mkdir "$git/hooks"; remember 1 2
+mkdir -p "$P/.sets/2"/{container,as-made}/specs; printf 'config\nhooks\n' > "$P/.sets/2/container/specs/mounts"; cp "$git/config" "$P/.sets/2/as-made/specs/config"
+cli list; is "list_altered: nothing is said of a copy as it was made" "" "$ERR"
+git config --file "$git/config" core.fsmonitor ./planted
+cli list; says "list_altered: what is new in the settings that the host's git goes by" "WARNING: $git is not as it was made. New in it: \"core.fsmonitor\"." "./runme.sh --copy 2"
+is "list_altered: and the list is there all the same" 0 "$RC"
+
 world 1 2 3; remember 1; before="$(looks)"; cli list
 is "list_looks: at those without a kept answer, once each" "$(( before + 2 ))" "$(looks)"
 is "list_looks: it says so once, as a launch does" "$LOOKING" "$ERR"

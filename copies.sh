@@ -218,6 +218,7 @@ cmd_list() {
     done
   done
   print_table
+  copies_altered || true
 
   if [[ -n "$sizes" ]]; then
     printf '\nA size holds every block of the set, also those that it shares with the\noriginals (on macOS, btrfs and XFS), so removing the set can free less.\n'

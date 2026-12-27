@@ -987,14 +987,14 @@ case_link_on_the_way() {
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   is "link_on_the_way: the premise: it was a link when the copy was made" "$DEV/architecture" "$(readlink "$DEV/specs")"
-  refused "link_on_the_way: something else is not copied" "$DEV/architecture is another folder than the one this launch looked at" "Something is changing it, so nothing is launched"
+  refused "link_on_the_way: something else is not copied" "$DEV/architecture is another folder than the one that was to be copied" "Something is changing it, so nothing is launched"
   silent_on "link_on_the_way: and to launch without copies is no way out of that" "--no-copies"
   is "link_on_the_way: nothing of it stays" "" "$(ls "$SETS/bookstore/1" "$SETS/bookstore/.sets/1" 2>/dev/null)"
   rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
   launch SANDBOX_COPIES=on restricted ..
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
-  refused "link_on_the_way: in a set that has other copies" "$DEV/architecture is another folder than the one this launch looked at"
+  refused "link_on_the_way: in a set that has other copies" "$DEV/architecture is another folder than the one that was to be copied"
   is "link_on_the_way: which has no more than those afterwards" bookstore "$(ls "$SETS/bookstore/1")"
   rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/architecture:copy" restricted ..
@@ -1012,24 +1012,45 @@ case_turned_meanwhile() {
     "$DEV/specs" "$DEV/moved" "$DEV/architecture" "$DEV/specs" "$DEV/specs" "$DEV/moved" "$DEV/specs" "$FAKE/turned" > "$LAUNCHER/copy-make.sh"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   is "turned_meanwhile: the premise: it was a link, and is a folder again" "yes" "$([[ -e "$FAKE/turned" && -d "$DEV/specs" && ! -L "$DEV/specs" ]] && echo yes)"
-  refused "turned_meanwhile: another repository is not shown for the specs" "is another folder than the one this launch looked at" "Something is changing it, so nothing is launched"
+  refused "turned_meanwhile: another repository is not shown for the specs" "is another folder than the one that was to be copied" "Something is changing it, so nothing is launched"
   nothing_made "turned_meanwhile: nor does its copy stay for the next launch"
   mv "$LAUNCHER/copy-make-behind.sh" "$LAUNCHER/copy-make.sh"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
-  is "turned_meanwhile: which gets the specs" "$(git -C "$DEV/specs" remote get-url origin)" "$(git -C "$SETS/bookstore/1/specs" remote get-url origin)"
+  is "turned_meanwhile: which gets the specs" "$(git -C "$DEV/specs" remote get-url origin)" "$(git config --file "$SETS/bookstore/.sets/1/container/specs/config" remote.origin.url)"
+
+  # The same at two moments: when the launch takes the folder's number, and when the copy is
+  # made. Every look in between sees the folder.
+  world
+  mkdir "$DEV/x" "$HOME_DIR/private"; repository "$DEV/x/specs"; repository "$HOME_DIR/private/specs"
+  in_the_launcher "turn() { mv '$DEV/x' '$DEV/x.r'; ln -s '$HOME_DIR/private' '$DEV/x'; }; back() { rm '$DEV/x'; mv '$DEV/x.r' '$DEV/x'; }
+"'eval "real$(declare -f _launch_copies_add)"; _launch_copies_add() { turn; real_launch_copies_add "$@"; back; }
+eval "real$(declare -f _launch_copies_make)"; _launch_copies_make() { eval "real_$(declare -f copies_ensure)"; copies_ensure() { local r=0; turn; real_copies_ensure "$@" || r=$?; back; return "$r"; }; real_launch_copies_make; }'
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/x/specs" restricted ..
+  refused "turned_meanwhile: a link at two moments" "ERROR: which folder $DEV/x/specs is cannot be told for sure: it led elsewhere"
+  nothing_made "turned_meanwhile: and nothing is copied"
+
+  # Or when the path is resolved, so that the launch takes the other folder for the one that was
+  # named, and it is gone again when the way is judged.
+  world
+  mkdir "$DEV/x" "$HOME_DIR/private"; repository "$DEV/x/specs"; repository "$HOME_DIR/private/specs"
+  in_the_launcher "turn() { mv '$DEV/x' '$DEV/x.r'; ln -s '$HOME_DIR/private' '$DEV/x'; }; back() { rm '$DEV/x'; mv '$DEV/x.r' '$DEV/x'; }
+"'eval "real$(declare -f _launch_copies_choose)"; _launch_copies_choose() { turn; real_launch_copies_choose "$@"; back; }'
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/x/specs" restricted ..
+  refused "turned_meanwhile: a link when the path is resolved" "$HOME_DIR/private/specs) led somewhere else when the launch resolved it than it" "refusing the launch"
+  nothing_made "turned_meanwhile: and nothing of that is copied"
 
   # Where no number tells one folder from another.
   world
   in_the_launcher '_launcher_dev_ino() { return 1; }'
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
-  refused "turned_meanwhile: a system that does not say which folder it is" "ERROR: the system does not say which folder $DEV/specs is" "Nothing is copied; refusing the launch"
+  refused "turned_meanwhile: a system that does not say which folder it is" "ERROR: which folder $DEV/specs is cannot be told for sure" "Nothing is copied; refusing the"
   nothing_made "turned_meanwhile: and nothing is copied then"
 
   # A copy that fails a check once it is there: it goes, and what the set had before stays.
   world
   launch SANDBOX_COPIES=on restricted ..
   in_the_launcher '_launch_copies_is_place() { return 1; }'
-  own "$SETS/bookstore/.sets/1/container.bookstore"; rm -rf "${SETS:?}/bookstore/.sets/1/container.bookstore"
+  own "$SETS/bookstore/.sets/1/container/bookstore"; rm -rf "${SETS:?}/bookstore/.sets/1/container/bookstore"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   refused "turned_meanwhile: a new copy with a list that is none" "cannot be put into the copy $SETS/bookstore/1/specs:" "What was copied is removed."
   is "turned_meanwhile: it does not stay, and its neighbour does" "bookstore|made.bookstore original.bookstore path.bookstore" \
@@ -1094,7 +1115,10 @@ case_copies_exposed() {
   says "copies_exposed: and says so" "WARNING: $HOME_DIR, mounted writable at /workspace/home by EXTRA_MOUNTS," \
     "         shows the folder for the copies, $SETS: this container can write to every set."
   launch EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
-  says "copies_exposed: a set mounted by hand" "         lies in the folder for the copies, $SETS: this container can write to a set that another one may have."
+  says "copies_exposed: a set mounted by hand" "WARNING: $SETS/bookstore/1/bookstore, mounted writable at /workspace/bookstore by EXTRA_MOUNTS," \
+    "         lies in set 1 in the folder for the copies, $SETS: no launch with copies gets that until this one has ended."
+  has "copies_exposed: and the container has its label" ai-containers.copyset=bookstore/1
+  is "copies_exposed: afterwards nobody has it" "" "$(held bookstore)"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
   refused "copies_exposed: which is refused with copies on" "lies in the folder for the copies"
   # With copies off as well while somebody has it: a launch, by its record, or a container.
@@ -1111,6 +1135,17 @@ case_copies_exposed() {
   launch EXTRA_MOUNTS="$SETS/bookstore/1/bookstore:ro" restricted "$DEV/ui"
   is "copies_exposed: nor does a read-only mount write to it" 0 "$RC"
   rm "$SETS/bookstore/.sets/1/launch"; rmdir "$SETS/bookstore/2"
+  # The other way round: first the launch without copies, and then one with them.
+  printf ': > "%s/running"; until [[ -e "%s/enough" ]]; do sleep 0.1; done\n' "$FAKE" "$FAKE" > "$FAKE/session"
+  if start running EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"; then
+    is "copies_exposed: a launch without copies has the set that it mounts" "1 " "$(held bookstore)"
+    rm "$FAKE/session"; folder="$ERR" ERR="$TMP/err.other"
+    launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+    has "copies_exposed: so one with copies gets another" ai-containers.copyset=bookstore/2
+    says "copies_exposed: and says why" "COPIES: set 1 is in use by a launch"
+    ERR="$folder"; : > "$FAKE/enough"; ends
+  fi
+  rm -f "$FAKE/session" "$FAKE/enough"
   launch EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
   is "copies_exposed: and once it has ended, it is launched again" 0 "$RC"
   launch EXTRA_MOUNTS="$HOME_DIR:ro" restricted ..
@@ -1126,7 +1161,7 @@ case_copies_exposed() {
 case_copies_of_others() {
   # The project two has its copies in a folder of its own, which bookstore's settings do not name.
   local dev="$DEV" data="$HOME_DIR/data" book="$DEV/bookstore/.ai-containers" two="$HOME_DIR/other/two/.ai-containers"
-  local list="$HOME_DIR/.ai-containers/copies-dirs.conf" copies
+  local list="$HOME_DIR/.ai-containers/copies-dirs.conf" copies i
   world
   mkdir -p "$HOME_DIR/other" "$data"; ln -s data "$HOME_DIR/linked"
   DEV="$HOME_DIR/other"; project two; DEV="$dev"
@@ -1177,6 +1212,39 @@ case_copies_of_others() {
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data" restricted ..
   refused "copies_of_others: of who knows" "shows the folder for the copies of other projects, $data/copies:"
 
+  # A launch that makes nothing notes its folder, too.
+  mv "$list" "$TMP/list.kept"; printf '%s\n' "$two" > "$data/copies/two/.sets/project"; rm -rf "${data:?}/copies"/{x,y}
+  LAUNCHER="$two"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$data/copies" restricted .. --copy 1
+  is "copies_of_others: with --copy 1 alone" "$data/copies" "$(cat "$list" 2>&1)"
+  LAUNCHER="$book"
+
+  # A list that is too long, one that may not be read, a disk that is not there any more.
+  { for (( i = 0; i < 1000; i++ )); do echo "/nowhere/$i"; done; echo "$data/copies"; } > "$list"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui" restricted ..
+  says "copies_of_others: a list that is cut says so" "COPIES: $list has more than 1000 lines, and what comes behind them is not looked at. Take out those whose folder is gone"
+  if [[ "$(id -u)" != 0 ]]; then
+    chmod 0 "$list"
+    for copies in on off; do
+      launch SANDBOX_COPIES=$copies restricted ..
+      is "copies_of_others: $copies: a list that may not be read ends no launch" 0 "$RC"
+      says_once "copies_of_others: $copies: and it is said" "COPIES: $list cannot be read, so this launch does not know where other projects have copies"
+    done
+    chmod 600 "$list"
+  fi
+  printf '%s\n' "$HOME_DIR/dead/copies" "$data/copies" > "$list"; mkdir -p "$HOME_DIR/dead/copies"
+  # shellcheck disable=SC2016  # the launcher's to expand
+  in_the_launcher '_launch_copies_owners='"'"'[[ "$1" != */dead/* ]] || exec sleep 60
+'"'"'"$_launch_copies_owners"'
+  launch EXTRA_MOUNTS="$DEV/ui" restricted ..
+  is "copies_of_others: a folder that does not answer holds nobody up" 0 "$RC"
+  says_once "copies_of_others: and it is said" "COPIES: $HOME_DIR/dead/copies, where launches have kept copies, does not answer."
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR/dead" restricted ..
+  refused "copies_of_others: by its name it is still kept from a container" "ERROR: $HOME_DIR/dead, mounted writable at" "shows the folder for the copies of other projects, $HOME_DIR/dead/copies:"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data" restricted ..
+  refused "copies_of_others: and those behind it are looked at" "shows the folder for the copies of ${two%/*}, $data/copies:"
+  rm -rf "${HOME_DIR:?}/dead"; mv "$TMP/list.kept" "$list"
+
   # The list itself, where a container is given what it lies in.
   rm -rf "${SETS:?}"
   launch EXTRA_MOUNTS="$HOME_DIR/.ai-containers" restricted ..
@@ -1212,7 +1280,7 @@ case_planted_launcher() {
 }
 
 case_git_internals() {
-  local copy="$SETS/bookstore/1/bookstore/.git" theirs="$SETS/bookstore/.sets/1/container.bookstore"
+  local copy="$SETS/bookstore/1/bookstore/.git" theirs="$SETS/bookstore/.sets/1/container/bookstore"
   world
   launch SANDBOX_COPIES=on restricted ..
   has "git_internals: settings and hooks are read-only in a copy, and are those made for the container" \
@@ -1226,6 +1294,7 @@ case_git_internals() {
   has "git_internals: in an older set all of it is the copy's own" "$copy/config:/workspace/bookstore-1/.git/config:ro" \
     "$copy/hooks:/workspace/bookstore-1/.git/hooks:ro" "$copy/commondir:/workspace/bookstore-1/.git/commondir:ro" "$copy/config.worktree:/workspace/bookstore-1/.git/config.worktree:ro"
   has_not "git_internals: and nothing else is mounted for it" "$SETS/bookstore/.sets"
+  says_once "git_internals: which is said, with how to have it otherwise" "COPIES: set 1 has no record of the settings and hooks of bookstore, so the container gets those that the copy itself has. A new set has them all: ./runme.sh --copy new"
   says "git_internals: which is said as ever" "READ-ONLY: /workspace/bookstore-1/.git: config, config.worktree, commondir, hooks  (what your host's git runs; change them on the host)"
   is "git_internals: and a copy's place is checked again before the agent starts" yes \
     "$(printf 'd="$(sed -n "s#^\\(.*/.verify-[^:]*\\):/run/ai-launcher:ro\\$#\\1#p" %q)"; tr "\\0" "\\n" < "$d/manifest" > %q\n' "$FAKE/run" "$FAKE/manifest" > "$FAKE/session"
@@ -1245,7 +1314,7 @@ with_submodule() {
 }
 hooks_in() { (cd "$1" && for f in *; do case "$f" in '*'|*.sample) ;; *) printf '%s ' "$f" ;; esac; done); }   # <folder>
 case_for_container() {
-  local copy="$SETS/bookstore/1/bookstore/.git" theirs="$SETS/bookstore/.sets/1/container.bookstore" at=/workspace/bookstore-1/.git
+  local copy="$SETS/bookstore/1/bookstore/.git" theirs="$SETS/bookstore/.sets/1/container/bookstore" at=/workspace/bookstore-1/.git
   local git="$DEV/bookstore/.git" id
   world; with_submodule
   g "$DEV/bookstore" config core.hooksPath .husky/_
@@ -1281,7 +1350,7 @@ case_for_container() {
   has "for_container: the set is free, and the next launch has the same" ai-containers.copyset=bookstore/1 "$theirs/config:$at/config:ro" "$theirs/modules/lib/hooks:$at/modules/lib/hooks:ro"
   silent_on "for_container: which names no program again" "NOTE: "
   launch SANDBOX_COPIES=on restricted .. --copy new
-  has "for_container: nor does another set, which has its own" "$SETS/bookstore/.sets/2/container.bookstore/config:/workspace/bookstore-2/.git/config:ro"
+  has "for_container: nor does another set, which has its own" "$SETS/bookstore/.sets/2/container/bookstore/config:/workspace/bookstore-2/.git/config:ro"
   silent_on "for_container: about the same original" "NOTE: "
 }
 case_read_only_copy() {
@@ -1293,12 +1362,12 @@ case_read_only_copy() {
   printf 'd="$(sed -n "s#^\\(.*/.verify-[^:]*\\):/run/ai-launcher:ro\\$#\\1#p" %q)"; tr "\\0" "\\n" < "$d/manifest" > %q\n' "$FAKE/run" "$FAKE/manifest" > "$FAKE/session"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   has "read_only_copy: the container has the original's settings and hooks there, too" "$SETS/bookstore/1/specs:/workspace/specs:ro" \
-    "$SETS/bookstore/.sets/1/container.specs/config:/workspace/specs/.git/config:ro" "$SETS/bookstore/.sets/1/container.specs/hooks:/workspace/specs/.git/hooks:ro"
+    "$SETS/bookstore/.sets/1/container/specs/config:/workspace/specs/.git/config:ro" "$SETS/bookstore/.sets/1/container/specs/hooks:/workspace/specs/.git/hooks:ro"
   is "read_only_copy: checked again as well" "2" "$(grep -cxE '/workspace/specs/.git/(config|hooks)' "$FAKE/manifest")"
   rm "$FAKE/session"
 }
 case_mounts_file() {
-  local theirs="$SETS/bookstore/.sets/1/container.bookstore" copy="$SETS/bookstore/1/bookstore/.git" kept="$TMP/kept" line
+  local theirs="$SETS/bookstore/.sets/1/container/bookstore" copy="$SETS/bookstore/1/bookstore/.git" kept="$TMP/kept" line
   world; with_submodule
   launch SANDBOX_COPIES=on restricted ..
   own "$theirs"; own "$copy"; own "$kept"
@@ -1314,17 +1383,17 @@ case_mounts_file() {
   for line in ../../../2/bookstore/.git/config modules/../config modules/lib/../../config ./config modules/./lib/config /etc/passwd "$copy/config" \
     modules//config info/exclude commondir hooks/pre-commit 'config ' 'config:rw' 'modules/a b/config' '' $'modules/\e[2J/config' modules/config; do
     printf '%s\n' "$line" >> "$theirs/mounts"
-    no "the line [${line//[^a-zA-Z0-9 .:\/]/?}]" "container.bookstore/mounts has a line that none of its kind has: "
+    no "the line [${line//[^a-zA-Z0-9 .:\/]/?}]" "container/bookstore/mounts has a line that none of its kind has: "
   done
   printf 'config' >> "$theirs/mounts"                    # twice, and without an end: that is the same line
   launch SANDBOX_COPIES=on restricted ..
   has "mounts_file: a line that is there twice is one mount" "$theirs/config:/workspace/bookstore-1/.git/config:ro"
   back
   printf 'modules/gone/config\nmodules/gone/hooks\n' >> "$theirs/mounts"
-  no "a line for something that is not there" "container.bookstore/mounts names modules/gone/config, which is no file in $theirs, or behind a link"
-  grep -vx hooks "$theirs/mounts" > "$TMP/fewer"; cat "$TMP/fewer" > "$theirs/mounts"; no "a line that is missing" "container.bookstore/mounts does not name hooks"
-  grep -vx modules/lib/config "$theirs/mounts" > "$TMP/fewer"; cat "$TMP/fewer" > "$theirs/mounts"; no "one of a submodule" "container.bookstore/mounts does not name modules/lib/config"
-  : > "$theirs/mounts"; no "an empty list" "container.bookstore/mounts does not name config"
+  no "a line for something that is not there" "container/bookstore/mounts names modules/gone/config, which is no file in $theirs, or behind a link"
+  grep -vx hooks "$theirs/mounts" > "$TMP/fewer"; cat "$TMP/fewer" > "$theirs/mounts"; no "a line that is missing" "container/bookstore/mounts does not name hooks"
+  grep -vx modules/lib/config "$theirs/mounts" > "$TMP/fewer"; cat "$TMP/fewer" > "$theirs/mounts"; no "one of a submodule" "container/bookstore/mounts does not name modules/lib/config"
+  : > "$theirs/mounts"; no "an empty list" "container/bookstore/mounts does not name config"
   rm "$theirs/mounts"; no "no list" "$theirs has no list of them (mounts)"
   mv "$theirs/mounts" "$TMP/list"; ln -s "$TMP/list" "$theirs/mounts"; no "a link in its place" "$theirs has no list of them (mounts)"
   rm "$TMP/list"
@@ -1337,6 +1406,12 @@ case_mounts_file() {
   # In the copy itself: docker would make what is not there, and follow what leads elsewhere.
   rm -rf "${copy:?}/modules/lib"; no "a submodule that somebody removed from the copy" "names modules/lib/config, which is no file in $copy, or behind a link"
   mv "$copy/hooks" "$copy/hooks.old"; ln -s hooks.old "$copy/hooks"; no "a link in the copy" "names hooks, which is no folder in $copy, or behind a link"
+  # git makes no hooks folder for itself, and other programs drop an empty one.
+  rmdir "$copy/hooks" "$copy/modules/lib/hooks"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  has "mounts_file: an empty hooks folder that went is made again" "$theirs/hooks:/workspace/bookstore-1/.git/hooks:ro" "$theirs/modules/lib/hooks:/workspace/bookstore-1/.git/modules/lib/hooks:ro"
+  is "mounts_file: in the copy" "hooks hooks" "$(cd "$copy" && ls -d hooks) $(cd "$copy/modules/lib" && ls -d hooks)"
+  back
   # The overlay does not come by one of them: then it would not be protected.
   # shellcheck disable=SC2016  # the launcher's to expand
   in_the_launcher 'eval "all_$(declare -f git_dirs_in)"; git_dirs_in() { local -n _few=$1; local _d; local -a _keep=(); all_git_dirs_in "$@"; for _d in ${_few[@]+"${_few[@]}"}; do [[ "$_d" == */modules/* ]] || _keep+=("$_d"); done; _few=(${_keep[@]+"${_keep[@]}"}); }'
@@ -1347,28 +1422,34 @@ case_own_settings() {
   # A container on a Mac reaches the copy's own settings as .git/CONFIG, past the mount. When
   # it ends they are put back, but not where the launcher was killed.
   local git="$SETS/bookstore/1/bookstore/.git"
-  world
+  world; with_submodule
   launch SANDBOX_COPIES=on restricted ..
-  silent_on "own_settings: nothing is said of a copy as it was made" "WARNING"
+  silent_on "own_settings: nothing is said of a copy as it was made" "WARNING: $SETS"
+  # It leaves work as well, so the next launch passes over the set.
   # shellcheck disable=SC2016  # the session's to expand
-  printf 'f=%q/CONFIG; [[ "$f" -ef %q/config ]] || f=%q/config\nprintf "[core]\\n\\tfsmonitor = ./planted\\n" >> "$f"; : > %q; exec sleep 20\n' "$git" "$git" "$git" "$FAKE/planted" > "$FAKE/session"
+  printf 'f=%q/CONFIG; [[ "$f" -ef %q/config ]] || f=%q/config\nprintf "[core]\\n\\tfsmonitor = ./planted\\n" >> "$f"; echo x > %q/../new; : > %q; exec sleep 20\n' "$git" "$git" "$git" "$git" "$FAKE/planted" > "$FAKE/session"
   if start planted SANDBOX_COPIES=on restricted ..; then signal KILL; wait "$STARTED" 2>/dev/null; fi
   rm "$FAKE/session"; rm -f "$FAKE/state"
   is "own_settings: the premise: it is still there" ./planted "$(git config --file "$git/config" core.fsmonitor)"
   launch SANDBOX_COPIES=on restricted ..
-  has "own_settings: the next launch has the set" ai-containers.copyset=bookstore/1
-  says_once "own_settings: and says what the host's git would run there" "WARNING: $git makes your host's git run programs (config: core.fsmonitor),"
-  says "own_settings: with where to look" "           git config --file $git/config --list"
-  silent_on "own_settings: once, and not as a first protection" "is protected for the first time"
-  launch SANDBOX_COPIES=on restricted ..
-  says_once "own_settings: at every launch, until it is gone" "WARNING: $git makes your host's git run programs (config: core.fsmonitor),"
+  has "own_settings: the next launch has another set" ai-containers.copyset=bookstore/2
+  says_once "own_settings: and names what is new in the one it passed over" "WARNING: $git is not as it was made. New in it: \"core.fsmonitor\"."
+  silent_on "own_settings: nothing of its own" "WARNING: $SETS/bookstore/2"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  has "own_settings: who goes on in that set" ai-containers.copyset=bookstore/1
+  is "own_settings: is told before, and when the container has ended" 2 "$(grep -cF "WARNING: $git is not as it was made" "$ERR")"
   git config --file "$git/config" --unset core.fsmonitor
-  printf '#!/bin/sh\n' > "$git/hooks/pre-commit"; chmod +x "$git/hooks/pre-commit"
-  launch SANDBOX_COPIES=on restricted ..
-  says_once "own_settings: a hook as well" "WARNING: $git makes your host's git run programs (hooks: pre-commit),"
-  rm "$git/hooks/pre-commit"
-  launch SANDBOX_COPIES=on restricted ..
-  silent_on "own_settings: and then nothing any more" "WARNING"
+  git config --file "$git/modules/lib/config" alias.x '!y'
+  launch SANDBOX_COPIES=on restricted .. --copy 2
+  says_once "own_settings: a submodule's settings as well, whichever set a launch has" "WARNING: $git/modules/lib is not as it was made. New in it: \"alias.x\"."
+  git config --file "$git/modules/lib/config" --remove-section alias
+  # What the session itself left, and nobody put back.
+  printf 'printf "#!/bin/sh\\n" > %q/hooks/pre-commit\n' "$git" > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  says_once "own_settings: right after the container" "WARNING: $git is not as it was made. New in it: \"hooks/pre-commit\"."
+  rm "$FAKE/session" "$git/hooks/pre-commit"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  silent_on "own_settings: and then nothing any more" "WARNING: $SETS"
 }
 case_settings_first() {
   world
@@ -1645,7 +1726,7 @@ case_in_a_copy() {
   launch restricted .. --no-copies
   is "in_a_copy: and with nobody there it is launched" 0 "$RC"
   says "in_a_copy: with a word on it" "WARNING: $copy, mounted writable at /workspace/bookstore as the working directory," \
-    "         lies in the folder for the copies, $SETS: this container can write to a set that another one may have."
+    "         lies in set 1 in the folder for the copies, $SETS: no launch with copies gets that until this one has ended."
   LAUNCHER="$DEV/bookstore/.ai-containers"
   launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$other" restricted "$copy"
   refused "in_a_copy: a copy as the working directory of the project" "$copy is a copy itself"
@@ -1662,15 +1743,18 @@ case_in_a_copy() {
   done
 }
 
-# A setting that git waits for, a pipe that nobody writes to, does not make a launch silent.
+# A setting that names a pipe that nobody writes to holds up nothing that the launch reads by
+# itself; and while copy-make.sh waits, for whatever it is, the launch is not silent.
 case_says_it_is_at_work() {
   world
   g "$DEV/bookstore" config include.path ../inc
   mkfifo "$DEV/bookstore/inc" || scaffold "mkfifo"
+  printf '#!/usr/bin/env bash\nexec sleep 60\n' > "$LAUNCHER/copy-make.sh"
   if start said:"COPIES: still copying $DEV/bookstore" SANDBOX_COPIES=on restricted ..; then
     pass "says_it_is_at_work: a launch that waits says for what"
     signal INT; ends
     is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
+    is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(cd "$SETS/bookstore" && ls -A 1/bookstore .sets/1/container/bookstore 2>/dev/null | grep -v ':$' | tr -d '\n'; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
   fi
 }
 

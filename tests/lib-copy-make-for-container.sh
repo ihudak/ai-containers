@@ -34,13 +34,18 @@ done
 copy="${args[1]}"
 if [[ -n "$id" && -d "${args[0]}" ]]; then
   [[ "$(stat -L -c '%d %i' -- "${args[0]}" 2>/dev/null || stat -L -f '%d %i' -- "${args[0]}")" == "$id" ]] \
-    || die "${args[0]} is another folder than the one this launch looked at"
+    || { printf 'ERROR: %s is another folder than the one that was to be copied\n' "${args[0]}" >&2; exit 4; }
 fi
-if [[ -n "$into" ]]; then
-  [[ ! -e "$into" && ! -L "$into" ]] || die "$into is there already"
-  [[ -d "${into%/*}" ]] || die "${into%/*} is not there"
-fi
-bash "$here/copy-make-as-it-is.sh" "${args[@]}" ${flags[@]+"${flags[@]}"} || exit
+# Both folders can be there already, empty and for the user alone, and are empty again after a
+# failure. The script that is there makes the first by itself.
+ready=()
+for dir in "$copy" ${into:+"$into"}; do
+  [[ -e "$dir" || -L "$dir" ]] || continue
+  [[ -d "$dir" && ! -L "$dir" && "$(stat -c %a -- "$dir" 2>/dev/null || stat -f %Lp -- "$dir")" == 700 ]] && rmdir -- "$dir" 2>/dev/null \
+    || die "$dir is there, and is no empty folder with mode 700"
+  ready+=("$dir")
+done
+bash "$here/copy-make-as-it-is.sh" "${args[@]}" ${flags[@]+"${flags[@]}"} || { rc=$?; for dir in ${ready[@]+"${ready[@]}"}; do mkdir -m 700 "$dir"; done; exit "$rc"; }
 [[ -n "$into" ]] || exit 0
 mkdir -m 700 "$into" || die "$into cannot be made"
 
