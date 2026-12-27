@@ -1486,7 +1486,7 @@ case_own_settings() {
   # shellcheck disable=SC2016  # the session's to expand
   printf 'git init -q %q/../sub; git config --file %q/../sub/.git/config core.fsmonitor ./planted\n' "$git" "$git" > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted .. --copy 1
-  says_once "own_settings: a repository that the container made in the copy" "WARNING: ${git%/.git}/sub/.git is of a repository that was made in this copy, and has"
+  says_once "own_settings: a repository that the container made in the copy" "WARNING: ${git%/.git}/sub/.git is of another repository in this copy, and has"
   says "own_settings: with what is in it" '         more in it than git writes there: "core.fsmonitor".'
   rm -rf "${git:?}/../sub"; rm "$FAKE/session"
   # shellcheck disable=SC2016  # the session's to expand
@@ -1494,7 +1494,7 @@ case_own_settings() {
   if start planted-2 SANDBOX_COPIES=on restricted .. --copy 1; then signal KILL; wait "$STARTED" 2>/dev/null; fi
   rm "$FAKE/session"; rm -f "$FAKE/state"
   launch SANDBOX_COPIES=on restricted ..
-  says_once "own_settings: and by the next launch, where the launcher was killed" "WARNING: ${git%/.git}/other/.git is of a repository that was made in this copy, and has"
+  says_once "own_settings: and by the next launch, where the launcher was killed" "WARNING: ${git%/.git}/other/.git is of another repository in this copy, and has"
 }
 case_settings_first() {
   world
@@ -1730,6 +1730,11 @@ case_work_mend() {
   line="cd $LAUNCHER && ./sandbox.sh --copy 1 restricted $DEV/bookstore"
   says "work_mend: template 1: the line for sandbox.sh" "COPIES: set 1 holds unfinished work ($unread, 1 new file). To go on there: $line" "COPIES: To mend it: $line, and in the folder of bookstore:"
   silent_on "work_mend: and no other" "runme.sh --copy"
+  # Before a launch too, of a set that it passes over.
+  line="cd $LAUNCHER && ./sandbox.sh --copy 1 restricted $DEV/bookstore"
+  STARTER="" launch SANDBOX_COPIES=on restricted "$DEV/bookstore"
+  says "work_mend: template 1: of a set that is passed over" "COPIES: set 1 holds unfinished work ($unread, 1 new file) and is left alone. To go on there: $line" "COPIES: To mend it: $line, and in the folder of bookstore:"
+  silent_on "work_mend: and no other there" "runme.sh --copy"
   rm "$FAKE/session"
 }
 

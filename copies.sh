@@ -31,7 +31,9 @@ Notes:
   - A set is free when no launch has it and nothing in it is unfinished: no change, no
     new file, no stash, no commit that is not pushed, and no branch besides the default
     one. The next launch takes a free set again, so gc is there to save disk space.
-  - To go on in a set, whatever is in it: ./runme.sh --copy <n>
+EOF
+  printf '  - To go on in a set, whatever is in it: %s\n' "$(copies_again '<n>')"
+  cat <<'EOF'
   - Files that git ignores (.env, a local database) do not keep a set from being free.
     rm and gc list those that are new or changed since the copy was made.
   - A set that a launch has is never removed, and none is while docker does not answer.
@@ -214,7 +216,7 @@ cmd_list() {
     for name in "${COPIES_NAMES[@]}"; do
       [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
       [[ -z "${COPIES_COMMANDS[/$name]:-}" ]] \
-        || hints+="  ./runme.sh --copy $n, then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
+        || hints+="  $(copies_again "$n"), then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
       [[ -z "${COPIES_MEND[/$name]:-}" ]] || mend+="${COPIES_MEND[/$name]}"
     done
   done
