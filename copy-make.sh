@@ -1564,11 +1564,24 @@ repository() {
   INDEXES+=("$to/index")
   submodules
 
-  # No git runs in this repository from here on. Links among the hooks stay links.
-  { mkdir "$to/hooks" && { [[ ! -d "$stand.hooks" ]] || cpy -PR "$stand.hooks/." "$to/hooks/"; }; } || die "the hooks cannot be copied: $(reason)"
-  unlock "$to"
-  while IFS= read -r -d '' line; do relink "${line#"$DEST/"}"; done < <(find "$to/hooks" -type l -lname '/*' -print0)
+  # No git runs in this repository from here on.
+  HOOKS+=("$stand.hooks" "$to")
   mv -f "$to/config.kept" "$to/config" || die "the settings cannot be written"
+}
+# hooks: puts them into the git directories, after everything else in all of them: links
+# among them stay links, and nothing may be written where one could be on the way.
+HOOKS=()
+hooks() {
+  local i to line
+  for (( i = 0; i < ${#HOOKS[@]}; i += 2 )); do
+    to="${HOOKS[i + 1]}"
+    { mkdir "$to/hooks" && { [[ ! -d "${HOOKS[i]}" ]] || cpy -PR "${HOOKS[i]}/." "$to/hooks/"; }; } || die "the hooks cannot be copied: $(reason)"
+  done
+  for (( i = 0; i < ${#HOOKS[@]}; i += 2 )); do
+    to="${HOOKS[i + 1]}"
+    unlock "$to"
+    while IFS= read -r -d '' line; do relink "${line#"$DEST/"}"; done < <(find "$to/hooks" -type l -lname '/*' -print0)
+  done
 }
 
 # counts <folder> <variable> [<file>]: whether a folder is there and lies in HELD, and its
@@ -1596,6 +1609,18 @@ git_dir_of() {
     GIT_OBJECT_DIRECTORY="$base/objects" into "$to" "$folder" cat-file -e "$at^{commit}" 2>/dev/null || continue
     source="$real" shared="$base"
     return
+  done
+}
+# module_place <name>, for submodules(): whether that is a place of its own in the copy's
+# .git/modules. The branch chooses the name, and could have it lead through a link, or into
+# another submodule's git directory. git itself refuses the second.
+module_place() {
+  local way="$to" rest="modules/$1/" step
+  while [[ -n "$rest" ]]; do
+    step="${rest%%/*}" rest="${rest#*/}" way+="/$step"
+    [[ -n "$step" && "$step" != . && "$step" != .. && ! -L "$way" ]] || return 1
+    [[ -e "$way" ]] || return 0
+    [[ -n "$rest" && -d "$way" && ! -e "$way/HEAD" ]] || return 1
   done
 }
 # submodules, for repository(): makes each one that the commit checked out names, that
@@ -1631,6 +1656,10 @@ submodules() {
       take "$work/.git" "$TMP/pointer" && pointed "$TMP/pointer" "$work" place && places+=("$place") pointer="$work/.git"
     fi
     git_dir_of "${places[@]}"
+    if [[ -n "$source" ]] && ! module_place "$name"; then
+      say WARNING "the submodule $(_ac_term "$path") is not in the copy, since its name leads into another's git directory: $(_ac_term "$name")"
+      continue
+    fi
     if [[ -n "$source" && -n "$(ls -A "$folder/$path")" ]]; then
       { remove "$folder/$path" && mkdir "$folder/$path"; } 2>"$ERR" || die "a submodule's folder cannot be emptied: $(reason)"
       say NOTE "not in the copy, since its branch has a submodule there: $(_ac_term "${in_copy:+$in_copy/}$path")"
@@ -1669,6 +1698,7 @@ work() {
   local written now
   copier "$its_common/config"
   repository "$its_git" "$its_common" "$ORIGINAL" .git ""
+  hooks
   # The launcher mounts this folder read-only. Were it not there, an agent could make it,
   # with a runme.sh in it that git status does not show.
   [[ -e "$DEST/.ai-containers" || -L "$DEST/.ai-containers" ]] || mkdir "$DEST/.ai-containers" || die "the folder .ai-containers cannot be made"

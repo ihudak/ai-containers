@@ -1189,6 +1189,28 @@ world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up
 make
 is "shown: the text of a filter that did not run is in the NOTE, without what a terminal obeys" "1 1" "$(grep -c '^NOTE: the filter up did not run.*: tr a-z A-Z; echo?\[2K?second\. Read that first' "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ')"
 
+# A submodule's name is a path in .git/modules, and the branch chooses it. One that leads
+# through what another submodule has there, its hooks for one, with a link among them, would
+# have the script write where that leads.
+names_into() {  # <world> <first name> <second name> <link in .git/modules>: both submodules in use
+  world "$1"; for f in one two; do clone "$TMP/remote/lib0.git" "$O/$f"; g "$O" update-index --add --cacheinfo "160000,$(git -C "$O/$f" rev-parse HEAD),$f"; done
+  git config --file "$O/.gitmodules" "submodule.$2.path" one; git config --file "$O/.gitmodules" "submodule.$3.path" two; for f in "$2" "$3"; do git config --file "$O/.gitmodules" "submodule.$f.url" "$TMP/remote/lib0.git"; g "$O" config "submodule.$f.url" "$TMP/remote/lib0.git"; done
+  g "$O" add .gitmodules; g "$O" commit -qm names; g "$O" push -q origin main; mkdir -p "$O/.git/modules" "$OUTSIDE/names/objects"; mv "$O/one/.git" "$O/.git/modules/one"; printf 'gitdir: ../.git/modules/one\n' > "$O/one/.git"
+  printf 'theirs\n' | tee "$OUTSIDE/names/config" > "$OUTSIDE/names/objects/x"; mkdir -p "$O/.git/modules/one/${4%/*}"; ln -s "$OUTSIDE/names" "$O/.git/modules/one/$4"; WATCH=("$OUTSIDE/names")
+}
+for f in 'a|a/hooks/lib' 'a/hooks/lib|a' 'a|a//hooks/lib' 'a|a/./hooks/lib' 'a|A/hooks/lib'; do
+  [[ "$f" != *A* || "$TMP/bin" -ef "$TMP/BIN" ]] || continue             # two names on this disk
+  names_into "names_$(( RUNS ))" "${f%|*}" "${f#*|}" hooks/lib
+  make
+  is "names_into: $f: nothing outside is touched" "theirs theirs ./config ./objects ./objects/x" "$(cat "$OUTSIDE/names/config" "$OUTSIDE/names/objects/x" 2>&1 | tr '\n' ' ')$(cd "$OUTSIDE/names" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  is "names_into: $f: there is a copy, and what is not in it is said" "0 1" "$RC $(grep -c '^WARNING: the submodule two is not in the copy' "$TMP/err")"
+  mv "$OUTSIDE/names" "$OUTSIDE/names.$RUNS"
+done
+# The hooks come all the same, with the links among them, in a submodule too.
+world module_hooks; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; for f in .git .git/modules/lib; do printf '#!/bin/sh\n' > "$O/$f/hooks/pre-push"; ln -s pre-push "$O/$f/hooks/pre-commit"; done
+make
+is "names_into: hooks come, here and in a submodule" "0 pre-push pre-push yes yes" "$RC $(readlink "$C/.git/hooks/pre-commit") $(readlink "$C/.git/modules/lib/hooks/pre-commit") $([[ -f "$C/.git/hooks/pre-push" ]] && echo yes) $([[ -f "$C/.git/modules/lib/hooks/pre-push" ]] && echo yes)"
+
 # The branch has a link or a file in the place of an ignored folder: the mode of that is for
 # neither, and least of all for what a link leads to. Folders that all may write to, and ones
 # that nobody may, by a link itself and by one on the way.
