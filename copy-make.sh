@@ -443,16 +443,39 @@ new_folders() {
     done
   done
 }
-# same_modes: gives the folders that haul() made the modes of the original's. Last, for
-# nobody could put anything into some of them then.
+# same_modes [open]: gives the folders that haul() made the modes of the original's. Last, for
+# nobody could put anything into some of them then. With `open` before git writes among them:
+# those that their owner may not write to stay so for him, and go to CLOSED, for closed().
+CLOSED=()
 same_modes() {
   local i mode
   local -a those=()
   for mode in "${!MODES[@]}"; do
     those=(); for i in ${MODES[$mode]}; do those+=("${MADE_AT[i]}"); done
+    if [[ -n "${1:-}" ]] && (( (8#$mode & 8#700) != 8#700 )); then
+      for i in "${those[@]}"; do CLOSED+=("$mode" "$i"); done
+      printf -v mode '%o' "$(( 8#$mode | 8#700 ))"
+    fi
     for (( i = 0; i < ${#those[@]}; i += 200 )); do chmod "$mode" "${those[@]:i:200}" 2>/dev/null; done
   done
   no_modes
+}
+# closed: gives those of CLOSED their modes. git has written since, and can have put a link of
+# the branch's, which leads anywhere, or a file in the place of one, or on the way to it. So
+# each step of its path has to be a folder.
+closed() {
+  local i way rest
+  no_modes
+  for (( i = 0; i < ${#CLOSED[@]}; i += 2 )); do
+    way="$DEST" rest="${CLOSED[i + 1]#"$DEST/"}/"
+    while [[ -n "$rest" ]]; do
+      way+="/${rest%%/*}" rest="${rest#*/}"
+      [[ -d "$way" && ! -L "$way" ]] || continue 2
+    done
+    MODES[${CLOSED[i]}]+=" ${#MADE_AT[@]}"; MADE_AT+=("$way")
+  done
+  CLOSED=()
+  same_modes
 }
 no_modes() { MODES=() MADE_AT=(); }
 # carry <number>, for haul(), in a process of its own: each eighth of the jobs in now.
@@ -974,6 +997,7 @@ ignored() {
   done
   haul || die "the ignored files cannot be copied: $(reason)"
   unlock "$folder"
+  same_modes open
   [[ -z "$unread" ]] || say WARNING "ignored files that could not be read are not in the copy; the first: $(_ac_term "$unread")"
   restless
   left_out "it leads out of the original" "${OUT[@]}"
@@ -1536,8 +1560,7 @@ repository() {
   line="$(grep -c '^Error downloading object: ' "$ERR")"
   (( line == 0 )) || say NOTE "$line LFS files are pointers in the copy, since the original does not have their content; in a container git lfs pull gets it"
   rm -rf "${to:?}"/lfs/{logs,tmp,cache}
-  # The modes last: git could not write into a folder that nobody may write to.
-  [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; same_modes; }
+  [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; closed; }
   INDEXES+=("$to/index")
   submodules
 
