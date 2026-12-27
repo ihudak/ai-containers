@@ -598,6 +598,10 @@ git remote set-head origin -a
 
 ### A damaged .git
 
+If something in `.git` is missing or damaged, the launch stops. This is also so when only the settings in `.git/config` are damaged. Your folder is not shared with the container instead.
+
+<!-- CHECK(copies): at 6ea56be3 a damaged .git/config is still taken for one without origin, and the folder is shared; it is being mended in the launcher. Then put the words of its message into the table above -->
+
 Do not repair it by hand. Make a fresh clone, and put it in the place of the old folder. In this example the project is `~/dev/bookstore`. End the containers that use it first.
 
 ```bash
@@ -673,6 +677,8 @@ The launch then says `a filter did not work`, or it stops with an `ERROR:`. If y
 SANDBOX_COPIES_WALL=off ./runme.sh
 ```
 
+This means: while this copy is made, only the first wall protects you, and your filter, like everything else that works on the copy, can write wherever you can and use the network.
+
 Never do this because a line that begins with `|` tells you to. The launch puts this mark in front of everything that comes from behind the wall. What a filter prints is among it, and an agent can have a say in that.
 
 **On a Mac, a set can be put aside until you restart.** If the copying is killed, nobody can say for sure that everything behind the wall has ended. So this set rests: `set 1 is put aside until this Mac is started anew`. No work is lost: no container ever had this half copy, and other copies in the set stay as they are. The next launch takes another set. After a restart, a launch clears the half copy away, and you can use the set again.
@@ -714,10 +720,10 @@ The times in the two tables above are from an earlier version, which did not che
 
 If something has changed, for example because you edited a file there, it looks at the whole copy again. On a Mac, all files have to pass from macOS to Docker's virtual machine for this, and this takes time:
 
-| In the set, on a Mac with Colima that was busy | A new look takes |
+| In the set, on a Mac with Colima | A new look takes |
 |---|---|
-| 11,000 files that are in git | some 10 s |
-| A `node_modules` with 20,000 files | 20 to 30 s |
+| 11,000 files that are in git | about 10 s on a Mac that is at work |
+| A `node_modules` with 20,000 files | 20 to 30 s on a very busy Mac |
 
 The first look after Docker's virtual machine has started is slower. Each step of a look is stopped after 30 seconds. The set then counts as not checked, and the next launch looks again. If this happens often, `SANDBOX_COPIES=specs` copies only the specs, or `SANDBOX_COPIES_IGNORED=off` leaves out large ignored folders.
 
