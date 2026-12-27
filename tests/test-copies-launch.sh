@@ -18,7 +18,7 @@ cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
   copy_turns_on link_on_the_way parent_mounted copies_exposed planted_launcher git_internals
-  settings_first refused_makes_nothing windows_drive messages work_left ctrl_c)
+  settings_first refused_makes_nothing windows_drive messages work_left seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -62,10 +62,17 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 # $FAKE/containers  what `docker ps` finds
 # $FAKE/sets        the same, asked for sets of copies: <label>|<owner>|<name>
 # $FAKE/asked       a script that runs once it has answered that
+# $FAKE/state       what `docker ps -a` says of the container; `running` once it is asked to
+#                   run one, but where $FAKE/slow is there. $FAKE/hangs: it does not answer
 # $FAKE/session     a script that runs while the container does, as its agent; its status is
 #                   the container's
 # $FAKE/looks       a line for each look at a set (copies_judge), written before
 # $FAKE/look        a script that runs in such a look, before copy-judge.sh
+# $FAKE/no-image, $FAKE/no-seed, $FAKE/build-fails   switches: there is no image, not the one
+#                   to look at sets in, and that one cannot be built
+# $FAKE/build-slow  building takes long, and a Ctrl-C ends it with the status in there
+# $FAKE/dead        docker does not answer any more, whatever it is asked
+# $FAKE/built       a line for each time that was built: before or after the docker run
 # $FAKE/bad         calls that it refused
 # $FAKE/volumes/    the volumes there are (lib-fake-docker-volume.sh)
 mkdir "$TMP/bin"
@@ -75,6 +82,23 @@ FAKE="$TMP/fake" REPO_DIR="$REPO_DIR"
 FAKE_DOCKER
 cat >> "$TMP/bin/docker" <<'FAKE_DOCKER'
 bad() { printf '%s\n' "$*" >> "$FAKE/bad"; echo "docker: a command nobody knows: $*" >&2; exit 125; }
+# mounts <argument>…: what the real one does not take: two mounts at one place, a folder of
+# the host that is not there.
+mounts() {
+  local flag="" a from to
+  local -A at=()
+  for a in "$@"; do
+    case "$flag" in
+      -v) from="${a%%:*}" to="${a#*:}"; to="${to%%:*}" ;;
+      --mount) from="${a#*source=}" to="${a#*destination=}"; from="${from%%\"*}" to="${to%%\"*}" ;;
+      *) flag="$a"; continue ;;
+    esac
+    flag="$a"
+    [[ -z "${at[$to]:-}" ]] || bad "Duplicate mount point: $to"
+    at[$to]=1
+    [[ "$from" != /* || -e "$from" ]] || bad "bind source path does not exist: $from"
+  done
+}
 # look <argument>…: what copies_judge hands to `docker run`, on this machine: each copy is
 # laid out under a folder of its own, where the container has it, and copy-judge.sh looks
 # at it there.
@@ -85,7 +109,7 @@ look() {
   while [[ "$1" == -* ]]; do
     case "$1" in
       --rm|--pull=never|--read-only) shift ;;
-      --name|--network|--tmpfs|--memory|--memory-swap|--pids-limit|--user|--entrypoint|-e) shift 2 ;;
+      --name|--network|--tmpfs|--memory|--memory-swap|--pids-limit|--user|--entrypoint|--label|-e) shift 2 ;;
       --label) [[ "$2" == ai-containers.judge=* || "$2" == ai-containers.owner=* ]] || bad "a look with a label nobody knows: $2"; shift 2 ;;
       -v)
         IFS=: read -r from to how <<< "$2"; shift 2
@@ -110,15 +134,32 @@ look() {
   chmod -R u+rwX "${vm:?}"; rm -rf "${vm:?}"
   exit "$rc"
 }
+[[ ! -e "$FAKE/dead" ]] || exec sleep 300
 case "$1 ${2:-}" in
   'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$FAKE/volumes" "$@" ;;
-  'run -it')  shift; printf '%s\n' "$@" > "$FAKE/run.new"; mv "$FAKE/run.new" "$FAKE/run"
-              [[ ! -e "$FAKE/session" ]] || exec bash "$FAKE/session" ;;
+  'run -it')  shift; mounts "$@"; [[ -e "$FAKE/slow" ]] || echo running > "$FAKE/state"
+              printf '%s\n' "$@" > "$FAKE/run.new"; mv "$FAKE/run.new" "$FAKE/run"
+              rc=0; [[ ! -e "$FAKE/session" ]] || bash "$FAKE/session" || rc=$?
+              rm -f "$FAKE/state"                          # --rm
+              exit "$rc" ;;
   'run --rm') shift; echo look >> "$FAKE/looks"; look "$@" ;;
   'rm -f') ;;
+  'ps -a')    [[ "$*" == *'--filter name=^/bookstore-'*'$ --format {{.State}}' ]] || bad "$@"
+              echo asked >> "$FAKE/state-asked"
+              [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
+              cat "$FAKE/state" 2>/dev/null ;;
+  'ps --all') [[ "$*" == *label=ai-containers.judge* ]] || bad "$@" ;;   # looks that never ran: none
   'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
               else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
-  'image inspect') if [[ -e "$FAKE/no-image" ]]; then echo "Error: No such image: $3" >&2; exit 1; fi ;;
+  'image inspect')
+    if [[ -e "$FAKE/no-image" || ( "$3" == ai-containers-seed && -e "$FAKE/no-seed" ) ]]; then echo "Error: No such image: $3" >&2; exit 1; fi ;;
+  'build -t')
+    [[ "$3" == ai-containers-seed ]] || bad "$@"
+    if [[ -e "$FAKE/run" ]]; then echo after; else echo before; fi >> "$FAKE/built"
+    # As the real client does: it catches a Ctrl-C, and ends with a status of its own.
+    [[ ! -s "$FAKE/build-slow" ]] || { trap "exit $(cat "$FAKE/build-slow")" INT; : > "$FAKE/building"; sleep 20 & wait; }
+    [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
+    rm -f "$FAKE/no-seed" ;;
   'info '*|'context '*) ;;
   *) bad "$@" ;;
 esac
@@ -205,13 +246,15 @@ launch() {
 said() { head -c "${1:-900}" "$ERR" | tr '\n' ' '; }
 
 # start <file> [NAME=value]… [argument]…: a launch that goes on beside this test, in a
-# process group of its own as at a terminal, once it or what it runs has made <file> in $FAKE.
+# process group of its own as at a terminal, once it or what it runs has made <file> in $FAKE,
+# or with said:<text>, once it has said that.
 # STARTED is its process. Its docker run is in $FAKE/run; ends waits for it.
 STARTED="" sigpre=()
 # A signal that this test was started to ignore no bash can trap; GNU's env can undo that.
 if env --default-signal=INT true 2>/dev/null; then sigpre=(env '--default-signal=INT,TERM,HUP'); fi
 start() {
-  local i file="$FAKE/$1"
+  local i text="" file="$FAKE/$1"
+  if [[ "$1" == said:* ]]; then text="${1#said:}" file="$FAKE/none"; fi
   shift
   rm -f "${FAKE:?}/run" "${file:?}"
   set -m
@@ -220,10 +263,12 @@ start() {
   set +m
   for (( i = 0; i < 1200; i++ )); do
     [[ ! -e "$file" ]] || return 0
+    [[ -z "$text" ]] || ! grep -qF -e "$text" "$ERR" || return 0
     running || break
     sleep 0.05
   done
-  fail "SCAFFOLD: the launch did not get as far as ${file##*/}: $(said)"
+  fail "SCAFFOLD: the launch did not get as far as ${text:-${file##*/}}: $(said)"
+  signal KILL; wait "$STARTED" 2>/dev/null                    # its home goes with the next world
   return 1
 }
 running() { [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$STARTED"$'\n'* ]]; }
@@ -361,6 +406,9 @@ case_off_is_today() {
     pass "$which is written"
   done
   [[ -z "$make_fixtures" ]] || return 0
+  mkdir -p "$SETS/bookstore/1/bookstore" "$SETS/bookstore/.sets/1"
+  printf '%s\n' "$LAUNCHER" > "$SETS/bookstore/.sets/project"
+  for which in "${nine[@]}"; do nine_launch "$which"; as_before "$which" "beside sets that are there"; done
   nine_launch workdir SANDBOX_COPIES=off; as_before workdir "SANDBOX_COPIES=off"
   nine_launch specs SANDBOX_COPIES=; as_before specs "SANDBOX_COPIES empty"
   nine_launch extra_mounts SANDBOX_COPIES=specs --no-copies; as_before extra_mounts "specs and --no-copies"
@@ -691,6 +739,7 @@ case_record_until_the_end() {
   is "record_until_the_end: and while it is looked at afterwards" "$(cat "$FAKE/while-running")" "$(cat "$FAKE/while-looking" 2>&1)"
   is "record_until_the_end: then it is given back" "gone" "$([[ -e "$SETS/bookstore/.sets/1/launch" ]] || echo gone)"
   is "record_until_the_end: and what was found is kept" "1" "$(grep -c . "$FAKE/looks")"
+  is "record_until_the_end: with no word to docker on a container that has ended as it should" "" "$(ls "$FAKE/state-asked" 2>/dev/null)"
   rm "$FAKE/session" "$FAKE/look"
 }
 
@@ -871,13 +920,27 @@ case_link_on_the_way() {
     launch SANDBOX_COPIES=$copies DOCS_PATH="$DEV/bookstore/deep/../../docs" restricted ..
     refused "link_on_the_way: $copies: a step out of a folder that an agent could turn into a link" "steps out (..) of $DEV/bookstore/deep"
   done
-  is "link_on_the_way: and nothing was made, not even the folder for the copies" "" "$(ls -d "$SETS" 2>/dev/null)"
+  mkdir "$HOME_DIR/disk"; ln -s ../../disk "$DEV/ui/far"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$DEV/ui/far/copies" EXTRA_MOUNTS="$DEV/ui" restricted ..
+  refused "link_on_the_way: the folder for the copies behind one" "the folder for the copies ($DEV/ui/far/copies) is reached through the link $DEV/ui/far"
+  is "link_on_the_way: and nothing was made, not even the folder for the copies" "" "$(ls -d "$SETS" "$HOME_DIR/disk/copies" 2>/dev/null)"
 
   # A container that runs meanwhile, and turns a folder into a link after it was judged.
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
-  is "link_on_the_way: the premise: it is a link by the time the copy is made" "$DEV/architecture" "$(cat "$SETS/bookstore/.sets/1/original."* 2>&1)"
-  refused "link_on_the_way: a copy of something else is not mounted" "$DEV/specs led somewhere else while it was copied" "refusing the launch"
+  is "link_on_the_way: the premise: it was a link when the copy was made" "$DEV/architecture" "$(readlink "$DEV/specs")"
+  refused "link_on_the_way: a copy of something else is not mounted" "$DEV/specs led somewhere else when its copy was taken" "refusing the launch" "What was copied is removed."
+  is "link_on_the_way: nor does it stay" "" "$(ls "$SETS/bookstore/1" 2>/dev/null)"
+  rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
+  launch SANDBOX_COPIES=on restricted ..
+  printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  refused "link_on_the_way: in a set that has other copies" "$DEV/specs led somewhere else when its copy was taken" "To remove it with set 1: ./copies.sh rm 1"
+  rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
+  printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  refused "link_on_the_way: nor is one mounted that is there already" "$DEV/specs led somewhere else when its copy was taken"
+  is "link_on_the_way: those stay" main "$(git -C "$SETS/bookstore/1/bookstore" rev-parse --abbrev-ref HEAD)"
 }
 
 case_parent_mounted() {
@@ -900,7 +963,7 @@ case_parent_mounted() {
 }
 
 case_copies_exposed() {
-  local before="$DEV/bookstore/.ai-containers"
+  local before="$DEV/bookstore/.ai-containers" how folder
   world
   printf 'home|path|%s|0|0|bind\n' "$HOME_DIR" >> "$HOME_DIR/.ai-containers/repos.conf"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR" restricted ..
@@ -910,11 +973,23 @@ case_copies_exposed() {
   launch SANDBOX_COPIES=on REPOS=home:rw restricted ..
   refused "copies_exposed: a repository of the host" "by REPOS (repo home)," "shows the folder for the copies"
   launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/.ai-containers/default/.agents/copies" restricted ..
-  refused "copies_exposed: a folder of the group, before there is one" "lies in the folder of the container group"
-  mkdir -p "$HOME_DIR/.ai-containers/default/.agents"
-  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/.ai-containers/default/.agents/copies" restricted ..
-  refused "copies_exposed: and once there is" "as a directory of the container group," "shows the folder for the copies"
+  refused "copies_exposed: a folder of the group, before there is one" "$HOME_DIR/.ai-containers/default/.agents/copies, and the folder of the container group"
+  for how in before after; do
+    [[ "$how" == before ]] || mkdir -p "$HOME_DIR/.ai-containers/default/.agents"
+    for folder in default/.agents/copies default ''; do
+      launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/.ai-containers${folder:+/$folder}" restricted ..
+      refused "copies_exposed: ~/.ai-containers/$folder, $how the group is there" "and the folder of the container group, $HOME_DIR/.ai-containers/default, lie" "every container of the group has"
+    done
+  done
   is "copies_exposed: and nothing was made" "" "$(ls -d "$SETS" "$HOME_DIR/.ai-containers/default/.agents/copies" 2>/dev/null)"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR" restricted @app
+  refused "copies_exposed: also where there is nothing to copy: @app" "by EXTRA_MOUNTS," "shows the folder for the copies"
+  launch SANDBOX_COPIES=specs EXTRA_MOUNTS="$HOME_DIR" restricted ..
+  refused "copies_exposed: no specs" "by EXTRA_MOUNTS," "shows the folder for the copies"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR" restricted
+  refused "copies_exposed: no working directory" "by EXTRA_MOUNTS," "shows the folder for the copies"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR:ro" restricted @app
+  says_once "copies_exposed: nothing to copy, and read-only" "WARNING: $HOME_DIR, mounted read-only at /workspace/home by EXTRA_MOUNTS,"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$HOME_DIR:ro" restricted ..
   is "copies_exposed: a read-only one is launched" 0 "$RC"
   says_once "copies_exposed: and named" "WARNING: $HOME_DIR, mounted read-only at /workspace/home by EXTRA_MOUNTS,"
@@ -934,6 +1009,8 @@ case_copies_exposed() {
   rm -rf "${SETS:?}"
   launch EXTRA_MOUNTS="$HOME_DIR" restricted ..
   silent_on "copies_exposed: nor where there are no copies" "folder for the copies"
+  launch SANDBOX_COPIES_DIR="$HOME_DIR" restricted ..
+  silent_on "copies_exposed: nor for a folder that holds no set" "folder for the copies"
   is "copies_exposed: the premise: the launcher is still there" yes "$([[ -d "$before" ]] && echo yes)"
 }
 
@@ -1018,6 +1095,32 @@ case_refused_makes_nothing() {
   refused "refused_makes_nothing: another folder has the name of the working directory in its set" "/workspace/bookstore-1 in the container, and that name is" "used by EXTRA_MOUNTS"
   nothing_made "refused_makes_nothing: none of them left anything"
 
+  mkdir "$DEV/other/vault" "$DEV/other/docs" "$DEV/other/architecture"
+  launch SANDBOX_COPIES=on VAULT_PATH="$DEV/vault" EXTRA_MOUNTS="$DEV/other/vault" restricted ..
+  refused "refused_makes_nothing: another folder has the name of the vault" "name 'vault' is used by EXTRA_MOUNTS, but VAULT_PATH also mounts at /workspace/vault"
+  launch SANDBOX_COPIES=on DOCS_PATH="$DEV/docs" EXTRA_MOUNTS="$DEV/other/docs" restricted ..
+  refused "refused_makes_nothing: of the docs" "name 'docs' is used by EXTRA_MOUNTS, but DOCS_PATH also mounts at /workspace/docs"
+  launch SANDBOX_COPIES=on ARCHITECTURE_REPO_PATH="$DEV/architecture" EXTRA_MOUNTS="$DEV/other/architecture" restricted ..
+  refused "refused_makes_nothing: of the architecture repository" "name 'architecture' is used by EXTRA_MOUNTS, but ARCHITECTURE_REPO_PATH also mounts at /workspace/architecture"
+  mv "$DEV/vault/.obsidian" "$DEV/other/obsidian"; ln -s ../other/obsidian "$DEV/vault/.obsidian"
+  launch SANDBOX_COPIES=on VAULT_PATH="$DEV/vault" restricted ..
+  refused "refused_makes_nothing: a vault whose .obsidian is a link" "the vault's .obsidian ($DEV/vault/.obsidian) is a link"
+  launch SANDBOX_COPIES=on SANDBOX_GIT_MAX=x restricted ..
+  refused "refused_makes_nothing: a bad SANDBOX_GIT_MAX" "SANDBOX_GIT_MAX must be a whole number from 1 to 999999"
+  launch SANDBOX_COPIES=on SANDBOX_LAUNCHER_MAX=0 restricted ..
+  refused "refused_makes_nothing: a bad SANDBOX_LAUNCHER_MAX" "SANDBOX_LAUNCHER_MAX must be a whole number from 1 to 999999"
+  nothing_made "refused_makes_nothing: nor did these leave anything"
+  launch SANDBOX_COPIES=on VAULT_PATH="$DEV/docs" DOCS_PATH="$DEV/bookstore" EXTRA_MOUNTS="$DEV/other/docs" restricted ..
+  is "refused_makes_nothing: a pointer that needs no name of its own is no clash" 0 "$RC"
+  rm -rf "${SETS:?}"
+
+  # A Mac without the developer tools has a git that only opens their installer.
+  mkdir "$TMP/no-git"
+  printf '#!/bin/sh\necho asked >> "%s/no-git-asked"\nexit 1\n' "$TMP" > "$TMP/no-git/git"; chmod +x "$TMP/no-git/git"
+  launch PATH="$TMP/no-git:$TMP/bin:$PATH" SANDBOX_COPIES=on restricted ..
+  refused "refused_makes_nothing: a git that does not run" "copies are made with git, and it does not run on this machine" "SANDBOX_COPIES=off"
+  nothing_made "refused_makes_nothing: which leaves nothing"
+
   # Killed, by a system short of memory for one: nobody pressed Ctrl-C, so it has to be said.
   mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
   printf '#!/usr/bin/env bash\nmkdir "$2"; kill -KILL $$\n' > "$LAUNCHER/copy-make.sh"
@@ -1049,7 +1152,7 @@ case_windows_drive() {
 }
 
 case_messages() {
-  local lines
+  local lines began
   world
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   is "messages: the first set" "COPIES: set 1, new: specs, bookstore (N s)" "$(grep '^COPIES' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
@@ -1075,6 +1178,15 @@ case_messages() {
     "$(grep '^COPIES: this' "$ERR" | sed 's/up to [0-9.]* [MG]B/up to N MB/')"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   silent_on "messages: only where a set is made" "COPIES: this project has"
+
+  # A disk that takes long to count is not waited for.
+  printf '#!/bin/sh\nsleep 20\n' > "$TMP/bin/du"; chmod +x "$TMP/bin/du"
+  began=$SECONDS
+  launch SANDBOX_COPIES=on restricted .. --copy new
+  began=$(( SECONDS - began ))
+  rm "$TMP/bin/du"
+  says "messages: without the size, where that takes long" "COPIES: this project has 5 sets now. ./copies.sh list shows them, and ./copies.sh gc offers to remove the free ones"
+  if (( began < 15 )); then pass "messages: and it is not waited for"; else fail "messages: and it is not waited for: the launch took $began s"; fi
 
   # A copy that takes its time, and a look that does.
   world
@@ -1105,6 +1217,19 @@ case_work_left() {
   is "work_left: the launch ends as its container did" 5 "$RC"
   is "work_left: and has looked once" 1 "$(grep -c . "$FAKE/looks")"
 
+  # Somebody saves a file of the set while it is looked at: no second look, and no word of
+  # work that nobody saw.
+  world
+  runme "$newest" bookstore
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+  printf 'touch "%s/bookstore/1/bookstore/.gitignore"\n' "$SETS" > "$FAKE/look"
+  rm -f "${FAKE:?}/looks"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+  is "work_left: a file saved meanwhile: one look, and nothing is claimed" "0 1 " "$RC $(grep -c . "$FAKE/looks") $(grep 'holds unfinished' "$ERR")"
+  rm "$FAKE/look"
+  printf 'echo x > "%s/bookstore/1/bookstore/note.txt"; exit 5\n' "$SETS" > "$FAKE/session"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+
   # A look that does not come to an answer: the next launch says so, and this one ends as ever.
   printf 'exit 1\n' > "$FAKE/look"
   launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on --copy 1
@@ -1126,10 +1251,119 @@ case_work_left() {
   STARTER=""
 }
 
+# The image that a set is looked at in is there before the container starts. After `exit`
+# nothing is built any more: a Ctrl-C there would look like lost work.
+case_seed_image() {
+  local cannot="COPIES: set 1 cannot be looked at when this container has ended, so the next launch counts it as unfinished unless it can look then"
+  world
+  : > "$FAKE/no-seed"
+  launch SANDBOX_COPIES=on restricted ..
+  is "seed_image: it is built, once, before the container starts" "0 before" "$RC $(cat "$FAKE/built" 2>&1)"
+  is "seed_image: and the set is looked at afterwards" "1 yes" "$(grep -c . "$FAKE/looks") $([[ -s "$SETS/bookstore/.sets/1/judged" ]] && echo yes)"
+  silent_on "seed_image: with no word of what could not be done" "cannot be looked at"
+  launch SANDBOX_COPIES=on restricted ..
+  is "seed_image: one that is there is not built again" before "$(cat "$FAKE/built")"
+
+  # It is removed while the container runs.
+  printf ': > "%s/no-seed"; exit 5\n' "$FAKE" > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  is "seed_image: gone by the end: nothing is built, and the launch ends as its container did" "5 before" "$RC $(cat "$FAKE/built")"
+  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
+
+  world
+  : > "$FAKE/no-seed"; : > "$FAKE/build-fails"
+  printf 'exit 5\n' > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  has "seed_image: it cannot be built: the launch goes on" ai-containers.copyset=bookstore/1 "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw"
+  says_once "seed_image: it cannot be built: which is said" "$cannot"
+  is "seed_image: it cannot be built: it was tried once, and not after the container" "5 before" "$RC $(cat "$FAKE/built")"
+  rm "$FAKE/build-fails" "$FAKE/built" "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  has "seed_image: once it can be, the next launch looks for itself, and has the set" ai-containers.copyset=bookstore/1
+
+  # Tried once also where a set is there already, which is looked at before.
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  rm "$SETS/bookstore/.sets/1/judged"
+  : > "$FAKE/no-seed"; : > "$FAKE/build-fails"
+  launch SANDBOX_COPIES=on restricted ..
+  has "seed_image: a set that cannot be looked at is passed over" ai-containers.copyset=bookstore/2
+  is "seed_image: it cannot be built: tried once for both looks, with one ERROR" "before 1" "$(cat "$FAKE/built") $(grep -c '^ERROR' "$ERR")"
+
+  world
+  : > "$FAKE/no-seed"
+  launch restricted ..; launch SANDBOX_COPIES=on restricted "$DEV/vault"
+  is "seed_image: a launch without a copy does not need it" "" "$(cat "$FAKE/built" 2>/dev/null)"
+}
+
+# A project that has its launcher in git has it in its copies too, and somebody starts it there.
+case_in_a_copy() {
+  local copy="$SETS/bookstore/1/bookstore" other="$HOME_DIR/other-copies"
+  world
+  printf 'keep\n' > "$DEV/bookstore/.gitignore"
+  g "$DEV/bookstore" add -f .gitignore .ai-containers; g "$DEV/bookstore" commit -qm launcher; g "$DEV/bookstore" push -q
+  launch SANDBOX_COPIES=on restricted ..
+  is "in_a_copy: the premise: the copy has a launcher" "0 yes" "$RC $([[ -f "$copy/.ai-containers/sandbox.sh" ]] && echo yes)"
+  LAUNCHER="$copy/.ai-containers"
+  launch SANDBOX_COPIES=on restricted ..
+  refused "in_a_copy: a launch from a copy" "$copy is a copy itself, and is not copied. Launch from the repository it was made from"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$other" restricted ..
+  refused "in_a_copy: also where the copies have another folder now" "$copy is a copy itself, and is not copied. Launch from the repository it was made from"
+  launch SANDBOX_COPIES=on restricted @app
+  refused "in_a_copy: also with nothing to copy" "$copy is a copy itself"
+  LAUNCHER="$DEV/bookstore/.ai-containers"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$other" restricted "$copy"
+  refused "in_a_copy: a copy as the working directory of the project" "$copy is a copy itself"
+  launch SANDBOX_COPIES=specs SANDBOX_COPIES_DIR="$other" SPECS_PATH="$copy" restricted ..
+  refused "in_a_copy: or as its specs" "$copy is a copy itself"
+  is "in_a_copy: no copy of a copy was made" "" "$(ls -d "$other" 2>/dev/null)"
+}
+
+# A setting that git waits for, a pipe that nobody writes to, does not make a launch silent.
+case_says_it_is_at_work() {
+  world
+  g "$DEV/bookstore" config include.path ../inc
+  mkfifo "$DEV/bookstore/inc" || scaffold "mkfifo"
+  if start said:"COPIES: still copying $DEV/bookstore" SANDBOX_COPIES=on restricted ..; then
+    pass "says_it_is_at_work: a launch that waits says for what"
+    signal INT; ends
+    is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
+  fi
+}
+
+# The terminal is closed in the second in which docker starts the container: neither the
+# launch nor `docker ps` would show the set as taken, were it given back at once.
+case_terminal_gone() {
+  local began how
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  : > "$FAKE/slow"; rm -f "${FAKE:?}/state"
+  printf 'trap "" HUP; : > "%s/running"; sleep 2; echo "bookstore/1||bookstore-1-first" > "%s/sets"; echo running > "%s/state"; sleep 4; : > "%s/over"\n' \
+    "$FAKE" "$FAKE" "$FAKE" "$FAKE" > "$FAKE/session"
+  if start running SANDBOX_COPIES=on restricted ..; then
+    signal HUP; sleep 1
+    is "terminal_gone: the set stays taken until docker shows the container" "1 " "$(held bookstore)"
+    ends
+    is "terminal_gone: then it is given back, and the container has it" "bookstore/1||bookstore-1-first gone" "$(cat "$FAKE/sets") $([[ -e "$SETS/bookstore/.sets/1/launch" ]] || echo gone)"
+    for (( began = 0; began < 400; began++ )); do [[ ! -e "$FAKE/over" ]] || break; sleep 0.05; done
+  fi
+  # One that never comes, and a docker that does not answer: 5 s, and no more.
+  printf ': > "%s/running"; sleep 20\n' "$FAKE" > "$FAKE/session"
+  for how in never hangs; do
+    : > "$FAKE/sets"; rm -f "${FAKE:?}/state"; [[ "$how" == never ]] || : > "$FAKE/hangs"
+    if start running SANDBOX_COPIES=on restricted ..; then
+      began=$SECONDS; signal HUP; ends; began=$(( SECONDS - began ))
+      if (( began < 12 )); then pass "terminal_gone: $how: the launch does not wait for ever"; else fail "terminal_gone: $how: it took $began s"; fi
+      is "terminal_gone: $how: and nobody has the set" "" "$(held bookstore)"
+    fi
+  done
+  rm "$FAKE/session" "$FAKE/slow" "$FAKE/hangs"
+}
+
 # A Ctrl-C, or a terminal that is closed, in each phase of a launch: it ends, and the set is
 # nobody's afterwards.
 case_ctrl_c() {
-  local signal began
+  local signal began status when
   if [[ -n "$("${sigpre[@]}" bash -c 'trap -p INT')" ]]; then pass "ctrl_c: skipped, since SIGINT is ignored where this runs"; return; fi
   ended() {  # <what>, after the signal
     ends
@@ -1155,7 +1389,8 @@ case_ctrl_c() {
     rm -f "${SETS:?}/bookstore/.sets/1/judged"
     printf ': > "%s/looking"; sleep 20; exit 1\n' "$FAKE" > "$FAKE/look"
     if start looking SANDBOX_COPIES=on restricted ..; then
-      signal "$signal"; ended "$signal while it looks for a free set"
+      began=$SECONDS; signal "$signal"; ended "$signal while it looks for a free set"
+      if (( SECONDS - began < 10 )); then pass "ctrl_c: $signal while it looks for a free set: at once"; else fail "ctrl_c: $signal while it looks for a free set: after $(( SECONDS - began )) s"; fi
     fi
     rm "$FAKE/look"
 
@@ -1163,10 +1398,50 @@ case_ctrl_c() {
     printf ': > "%s/running"; sleep 20\n' "$FAKE" > "$FAKE/session"
     if start running SANDBOX_COPIES=on restricted ..; then
       is "ctrl_c: the premise: the set is held while the container runs" "1 " "$(held bookstore)"
+      rm -f "${FAKE:?}/state-asked"
       signal "$signal"; ended "$signal while the container runs"
+      is "ctrl_c: $signal while the container runs: docker shows it at once, and is asked no more" 1 "$(grep -c . "$FAKE/state-asked" 2>/dev/null)"
     fi
     rm "$FAKE/session"
   done
+
+  # While the image to look at sets in is built, before the look for a free set or after the
+  # copying: docker catches the Ctrl-C and ends as if something went wrong.
+  for when in first later; do
+    for status in 1 130; do
+      world
+      if [[ "$when" == later ]]; then
+        launch SANDBOX_COPIES=on restricted ..
+        rm "$SETS/bookstore/.sets/1/judged"
+      fi
+      : > "$FAKE/no-seed"; echo "$status" > "$FAKE/build-slow"
+      if start building SANDBOX_COPIES=on restricted ..; then
+        signal INT; ended "INT while the image is built ($when, $status)"
+        is "ctrl_c: INT while the image is built ($when, $status): there is no container" "" "$(cat "$RUN")"
+        is "ctrl_c: INT while the image is built ($when, $status): no other set is begun" "" "$(ls -d "$SETS/bookstore/2" 2>/dev/null)"
+      fi
+    done
+  done
+
+  # A docker that stops answering when the container ends.
+  world
+  printf ': > "%s/dead"; exit 5\n' "$FAKE" > "$FAKE/session"
+  if start said:"COPIES: looking for unfinished work in set 1, for the next launch" SANDBOX_COPIES=on restricted ..; then
+    pass "ctrl_c: a docker that does not answer any more: what the launch waits for is said"
+    began=$SECONDS; signal INT; ends
+    is "ctrl_c: a docker that does not answer any more: the launch ends as its container did" 5 "$RC"
+    if (( SECONDS - began < 10 )); then pass "ctrl_c: a docker that does not answer any more: at once"; else fail "ctrl_c: a docker that does not answer any more: after $(( SECONDS - began )) s"; fi
+  fi
+  # And with nobody there to press it. The library's limit is 30 s, and here 2.
+  rm "$FAKE/dead"
+  sed 's/^_copies_limit=30 /_copies_limit=2 /' "$ENGINE_DIR/copies-lib.sh" > "$LAUNCHER/copies-lib.sh"
+  grep -q '^_copies_limit=2 ' "$LAUNCHER/copies-lib.sh" || scaffold "a library with another limit"
+  began=$SECONDS
+  launch SANDBOX_COPIES=on restricted .. --copy new
+  began=$(( SECONDS - began ))
+  is "ctrl_c: a docker that does not answer any more, and nobody there: the launch ends all the same" 5 "$RC"
+  if (( began < 120 )); then pass "ctrl_c: a docker that does not answer any more, and nobody there: in a time"; else fail "ctrl_c: a docker that does not answer any more, and nobody there: after $began s"; fi
+  rm "$FAKE/dead" "$FAKE/session"
 
   # After the session: no answer is kept, and that is no error.
   world
