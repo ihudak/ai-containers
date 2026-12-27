@@ -380,6 +380,27 @@ world head_folder; mkdir -p "$W/ignored/x/HEAD" "$W/ignored/x/objects" "$W/ignor
 judge "$W"
 expect "git_dir: a folder called HEAD" 'HEAD|.|main' DONE
 walked "git_dir: a folder called HEAD"
+# At the top of a checkout such names are files like any others: git finds its .git first.
+named() { mkdir -p "$1/objects" "$1/refs"; for f in HEAD objects/x refs/x; do printf 'x\n' > "$1/$f"; done; ln -s a.txt "$1/config"; g "$1" add HEAD objects refs config; g "$1" commit -qm names; g "$1" push -q origin main; }   # <checkout>
+world top_own; named "$W"
+judge "$W"
+expect "git_dir: the repository's own top with files of such names" 'HEAD|.|main' DONE
+walked "git_dir: the repository's own top with files of such names"
+world top_submodule; git clone -q --bare "$W.git" "$W.sub.git"; g "$W" -c protocol.file.allow=always submodule --quiet add "$W.sub.git" sub; g "$W/sub" config user.name t; g "$W/sub" config user.email t@example.invalid; named "$W/sub"; g "$W" add sub; g "$W" commit -qm sub; g "$W" push -q origin main
+[[ -f "$W/sub/.git" ]] || fail "git_dir: the premise, a submodule's .git is a file"
+judge "$W"
+expect "git_dir: the top of a submodule" 'HEAD|.|main' 'HEAD|sub|main' DONE
+walked "git_dir: the top of a submodule"
+# Below it a repository is one, and so is what git takes the top for, where its .git is none.
+git clone -q --bare "$W.git" "$W/sub/ignored/deep"; git clone -q --bare "$W.git" "$W/ignored/deep"
+judge "$W"
+expect "git_dir: repositories in folders below them" 'HEAD|.|main' 'HEAD|sub|main' 'WORK|sub/ignored/deep|commits|main: 2' 'WORK|ignored/deep|commits|main: 2' DONE
+walked "git_dir: repositories in folders below them"
+world top_none; git clone -q --bare "$W.git" "$W/ignored/b"; mkdir "$W/ignored/b/.git"
+[[ "$(git -C "$W/ignored/b" rev-parse --is-bare-repository 2>/dev/null)" == true ]] || fail "git_dir: the premise, git takes the folder where its .git is none"
+judge "$W"
+expect "git_dir: a bare repository with a .git that is none" 'HEAD|.|main' 'WORK|ignored/b|unread|it has no HEAD' 'WORK|ignored/b|commits|main: 1'
+walked "git_dir: a bare repository with a .git that is none"
 
 # ── The lists of the launcher's find ─────────────────────────────────────────
 
