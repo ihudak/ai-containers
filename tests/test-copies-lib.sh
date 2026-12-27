@@ -103,6 +103,12 @@ git config --file "$TMP/gitconfig" init.defaultBranch main
 # The engine is a copy, so that no sandbox.local.env of this checkout is read.
 command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
   && command cp -R "$ENGINE_DIR/tools.d" "$ENG/" || scaffold "a copy of the engine"
+# A look has 30 s. Here copy-judge.sh runs on this machine and not in a container on Linux, and
+# on a busy Mac, where each process takes long to start, that is not enough for the small
+# repositories of this test either.
+sed 's/^_copies_limit=30 /_copies_limit=150 /' "$ENGINE_DIR/copies-lib.sh" > "$ENG/copies-lib.sh"
+is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib.sh" "$ENG/copies-lib.sh" | paste -sd ' ' -)"
+[[ "$is_limit" == '30 150' ]] && pass "a look has 30 s, and longer in this test" || scaffold "the limit of a look: $is_limit"
 # shellcheck source=lib-copy-make-for-container.sh
 source "$REPO_DIR/tests/lib-copy-make-for-container.sh"
 copy_make_for_container "$ENG" || scaffold "a copy-make.sh with --for-container"
@@ -269,6 +275,8 @@ world() {
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
+  # What a case does next has a later change time than the moment on record: Linux goes by ticks.
+  (( $# == 0 )) || sleep 0.02
   rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
   : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"
 }
@@ -280,7 +288,7 @@ PRE='set -euo pipefail; source "$ENG/copies-lib.sh"; copies_project "$1" --make;
 # lib <code> [<argument>…]: runs it in a launcher of its own, as a script that has the
 # library and its project. OUT is what it said, RC its status, $TMP/err the other stream.
 OUT="" RC=0
-lib() { OUT="$(p_timeout 90 bash -c "$PRE$1" launcher "$LAUNCHER" "${@:2}" 2>"$TMP/err")"; RC=$?; }
+lib() { OUT="$(p_timeout 400 bash -c "$PRE$1" launcher "$LAUNCHER" "${@:2}" 2>"$TMP/err")"; RC=$?; }
 said() { tr '\n' ' ' < "$TMP/err"; }
 pick() { lib 'copies_pick "${1:-}"; printf "%s|%s\n" "$COPIES_SET" "$COPIES_NEW"; copies_release' "$@"; }
 # hold <code> [<argument>…]: a launch that goes on until ends; HELD is its process.
@@ -472,14 +480,15 @@ lib 'copies_holder 1'; is "docker_silent: copies_holder" "0|somebody unknown, si
 
 # All of them with one question to docker.
 world 1 2 3
-hold 'copies_hold 1'; printf 'bookstore/3|%s|bookstore-3-7\n' "$owner" > "$FAKE/containers"; before="$(calls ps)"
-lib 'copies_holders'; is "holders: each set that somebody has" "1|a launch
+hold 'copies_hold 1; copies_hold 2'; printf 'bookstore/2|%s|bookstore-2-7\nbookstore/3|%s|bookstore-3-7\n' "$owner" "$owner" > "$FAKE/containers"; before="$(calls ps)"
+lib 'copies_holders'; is "holders: each set that somebody has, by its container where there is one" "1|a launch
+2|bookstore-2-7
 3|bookstore-3-7" "$(tr '\t' '|' <<< "$OUT")"
 is "holders: docker is asked once" "$(( before + 1 ))" "$(calls ps)"
 : > "$FAKE/silent"; lib 'copies_holders'
 is "holders: a docker that does not answer: also as set 0" "0|somebody unknown, since docker does not answer
 1|a launch
-2|somebody unknown, since docker does not answer
+2|a launch
 3|somebody unknown, since docker does not answer" "$(tr '\t' '|' <<< "$OUT")"
 rm "${FAKE:?}/silent"; ends
 
@@ -943,6 +952,7 @@ is "copies_judge: --ignored: the moment is what the record says" "specs|IGNORED|
 for said_then in '' "$O/bookstore" '12 34' 99999999999.000000000; do
   world 1; echo "$said_then" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
   is "copies_judge: --ignored: where the record says [${said_then##*/}], everything is listed" "bookstore|IGNORED|local.env" "$(piped | grep IGNORED)"
+  is "copies_judge: --ignored: [${said_then##*/}]: the judge is given 1 for that copy, and the moment for the other" 1 "$(grep -cE ' bookstore [^ ]+ 1 specs [^ ]+ [0-9]{10}\.[0-9]{9} $' "$FAKE/log")"
 done
 : > "$FAKE/dies"
 lib 'copies_judge 1'
@@ -1146,7 +1156,7 @@ git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
 # describe: what removing set 1 would lose, by a launch that holds it.
 describe() { lib 'copies_hold 1; copies_describe 1'; }
-LOOKING="COPIES: looking for unfinished work; this can take up to 30 s for each set"
+LOOKING="COPIES: looking for unfinished work; this can take up to 150 s for each set"
 world 1; describe
 is "describe: nothing unfinished: status 0, and nothing to print" "0|" "$RC|$OUT"
 is "describe: it says that it looks, and no more" "$LOOKING" "$(cat "$TMP/err")"
@@ -1203,11 +1213,18 @@ is "describe: then ten folders, and how many more" "    dist/: 1,000 new or chan
     packages/p01/node_modules/: 1 new or changed
     packages/p02/node_modules/: 2 new or changed" "$(sed -n '34,37p' <<< "$OUT")"
 is "describe: the last line" "    and 4 more folders" "$(tail -n 1 <<< "$OUT")"
+is "describe: ten, and no more" 10 "$(grep -c '/: .* new or changed$' <<< "$OUT")"
 is "describe: ignored files alone leave a set finished" 0 "$RC"
 awk 'BEGIN { for (i = 1; i <= 100000; i++) print "IGNORED\tfolder/of/somebody/file-" i ".env" }' > "$TMP/said"
 world 1; ENG="$TMP/says" describe
 is "describe: a hundred thousand single files are read within the time limit" "0|    and 99,970 more" "$RC|$(tail -n 1 <<< "$OUT")"
 is "describe: since the container writes into a file, and not into a pipe" "file" "$(sort -u "$FAKE/writes-to")"
+left=("$P/.sets"/.asked*); is "describe: which does not stay, with the names in it" "$P/.sets/.asked*" "${left[*]}"
+printf '#!/usr/bin/env bash\n[[ "$*" != *"--ignored 1" ]] || exit 1\nprintf "HEAD\\t.\\tmain\\nDONE\\n"\n' > "$TMP/says/copy-judge.sh"
+world 1; ENG="$TMP/says" describe
+is "describe: where nobody can say what only the copy has: status 2" "2|specs, on main:
+  not checked: which ignored files the original does not have" "$RC|$(head -n 2 <<< "$OUT")"
+printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\n"; [[ "$1" != */specs ]] || cat "$TMP/said"; printf "DONE\\n"\n' > "$TMP/says/copy-judge.sh"
 for tool in awk sort; do
   printf 'IGNORED\tx.env\n' > "$TMP/said"
   world 1; ENG="$TMP/says" lib 'copies_hold 1; '"$tool"'() { return 1; }; copies_describe 1'
@@ -1304,6 +1321,9 @@ for how in ': > "$FAKE/dies"' 'echo note > "$P/1/note.txt"'; do
   unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"' "$how"
   is "unchanged: but what comes after the listing was not, there either [$how]" "2 1" "$OUT"
 done
+world 1; printf 'echo more >> %q\n' "$P/1/bookstore/a.txt" > "$FAKE/during"
+lib 'copies_hold 1; copies_describe 1 || true; copies_unchanged 1'; is "unchanged: nor was what came while it was being looked at" 1 "$RC"
+rm "${FAKE:?}/during"
 lib 'copies_hold 1; copies_unchanged 1'; is "unchanged: of a set that was not described in this run nobody can say" 1 "$RC"
 world 1; lib 'copies_hold 1; copies_describe 1; copies_release'; not_there "unchanged: nothing of it stays once the set is given back" "$P/.sets/1/described"
 world; mkdir "$P/.sets/3"; lib 'copies_hold 3; copies_describe 3; copies_unchanged 3; copies_release'
