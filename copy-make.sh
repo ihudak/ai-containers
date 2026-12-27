@@ -48,7 +48,7 @@
 #     goes by a tick of some milliseconds, so there is a pause after the question, and a
 #     longer one where a disk keeps whole seconds, or stat shows no others.
 #       git reads what was copied, in a stand-in for the git directory with settings written
-#     here, as in copy-judge.sh. It opens three things in place: HEAD,
+#     here, as in copy-judge.sh. It opens three things in place, each with a time limit: HEAD,
 #     for the user's settings that ask where they are; a file of the user's own settings, should
 #     that lie in the original; and the .gitignore files of the checkout, for the names of what
 #     is ignored.
@@ -104,7 +104,8 @@
 #     by whom its mode lets, where the folders above it let him through. All else that `cp -p`
 #     keeps files keep.
 # There is no copy where the original borrows objects of another repository, where its disk
-# has no lasting name for a folder, or where git's own files are links. A tracked file is as git has it, a link by an absolute path among them; and a setting
+# has no lasting name for a folder, or where git's own files are links or larger than any git
+# writes. A tracked file is as git has it, a link by an absolute path among them; and a setting
 # that names a file by one keeps naming it, though in the container nothing is there.
 set -uo pipefail
 unset CDPATH                       # a relative cd follows it, and prints the folder
@@ -275,12 +276,26 @@ put() {
   is_free "$1" || { [[ -f "$1" && ! -L "$1" ]] || breach "$1"; rm -f -- "${1:?}" || return 1; }
   ( set -C; cat > "$1" ) 2>"$ERR"
 }
-# reads <command>…: runs one that opens something in the original; what it says is in $ERR, in C,
-# and what it prints in $PRINTED.
-PRINTED=/dev/null
-reads() {
-  local rc=0
-  { LC_ALL=C "$@" >"$PRINTED" 2>"$ERR"; } 2>/dev/null || rc=$?         # bash tells of one that was ended
+# watched <command>…: runs one that opens something in the original; what it says is in $ERR,
+# in C, and what it prints in $PRINTED. A pipe that takes the place of a file while the command
+# looks at it would have it wait for good. So where a folder is held, WATCHED is its open number
+# and what ask() said of it, and the command is ended where that is not so any more: what it
+# would bring does not count then. The pipe here tells its process, and by its end the command's.
+WATCHED=() PRINTED=/dev/null
+watched() {
+  local rc=0 pid now
+  {
+    { printf '%s\n' "$BASHPID"; LC_ALL=C exec "$@" 9>&1 >"$PRINTED" 2>"$ERR"; } | {
+      IFS= read -r pid
+      until IFS= read -r -t 3 now || (( $? <= 128 )); do
+        (( ${#WATCHED[@]} > 0 )) || continue
+        now="$(ask "${WATCHED[0]}")"
+        # Of the first of the two bash does not tell, but somebody can have told cp to ignore it.
+        [[ "${now% *}" == "${WATCHED[1]% *}" ]] || { kill -PIPE "$pid"; sleep 0.1; kill -KILL "$pid"; break; }
+      done
+    }
+    rc="${PIPESTATUS[0]}"
+  } 2>/dev/null
   (( rc <= 128 )) || printf '%s: it was ended by a signal\n' "$1" >> "$ERR"
   return "$rc"
 }
@@ -290,9 +305,9 @@ bring() {
   local to="$1" name; shift
   gate "$to/x"
   for name in "$@"; do is_free "$to/$name" || breach "$to/$name"; done
-  reads "${CP[@]}" -pPR "${@/#/./}" "$to/"
+  watched "${CP[@]}" -pPR "${@/#/./}" "$to/"
 }
-bring_as() { gate "$2"; is_free "$2" || breach "$2"; reads "${CP[@]}" -pPR "./$1" "$2"; }
+bring_as() { gate "$2"; is_free "$2" || breach "$2"; watched "${CP[@]}" -pPR "./$1" "$2"; }
 # unlock <path>: takes off what cp takes along and nobody could remove: macOS's locks, and
 # its access lists, which can deny it. Only a find that knows such lists knows -acl. Not
 # through links, as chmod -R -N would: what they lead to is not the copy's.
@@ -327,7 +342,7 @@ copier() {
   [[ "$OSTYPE" != darwin* ]] || flags=(-c --reflink=auto)
   for flag in "${flags[@]}"; do
     CP=(cp "$flag"); no_jobs; job "$its_common" "$DEST" config probe
-    ! git_haul || [[ ! -f "$DEST/probe" ]] || break
+    ! LIMIT=4096 git_haul || [[ ! -f "$DEST/probe" ]] || break
     CP=(cp)
   done
   : | put "$DEST/probe" && : | put "$TMP/probe" || die "the copy cannot be written: $(reason)"
@@ -504,6 +519,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 #   TRIES    how often a folder is copied that somebody changes meanwhile;
 #   HOLES    set for ignored files: links come as links, and a repository in there stays out;
 #   FOLDERS  the names (by number) that git listed as whole folders;
+#   LIMIT    how large a file may be, in KB;
 #   SKIP     a function that says of a place whether nothing goes there.
 # And what it sets anew (all but the last, to which it adds):
 #   STILL    folders that were never quiet;      OUT    folders that lie elsewhere;
@@ -517,7 +533,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # before those of the folders in it, which are not looked at until it was quiet. For
 # where the copy's disk takes two names for one, as macOS's do with x and X, a file of
 # the second name would else be written through a link of the first.
-WITHIN=() TRIES=8 HOLES="" FOLDERS=() SKIP="" STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() unread=""
+WITHIN=() TRIES=8 HOLES="" FOLDERS=() LIMIT="" SKIP="" STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() unread=""
 declare -A MODES=()
 MADE_AT=()
 haul() {
@@ -575,6 +591,8 @@ haul() {
 carry() {
   local i j fd ERR="$TMP/err.$1"
   local -a held=() mine=()
+  # cp says itself then that a file is too large.
+  [[ -z "$LIMIT" ]] || { trap '' XFSZ; ulimit -S -f "$LIMIT"; }
   for (( i = $1; i < ${#now[@]}; i += 8 )); do
     j="${now[i]}"
     if ! enter "${JOB_AT[j]}"; then
@@ -629,14 +647,14 @@ ask() {
 # the one that was copied from, and its number and time have to be those of the first.
 carry_held() {
   local k j fd p unread fatal quiet last
-  local -a before=() after=() again=() did=() from=() told=() since=() unreads=() fatals=() paths=() names=()
+  local -a before=() after=() again=() did=() from=() told=() since=() unreads=() fatals=() paths=() names=() WATCHED=()
   local -A modes=()
   (( ${#held[@]} > 0 )) || return 0
   mapfile -t before < <(ask "${held[@]}")
   [[ "$OSTYPE" == darwin* ]] || sleep 0.012
   [[ "${before[*]}" == *.* && "${before[*]}" != *.000000000\ * ]] || sleep 1.1
   for k in "${!mine[@]}"; do
-    j="${mine[k]}" unread="" fatal="" from+=("${#did[@]}") since+=("${#told[@]}")
+    j="${mine[k]}" unread="" fatal="" from+=("${#did[@]}") since+=("${#told[@]}") WATCHED=("${held[k]}" "${before[k]:-}")
     if { enter "${JOB_AT[j]}" && exec {fd}<.; } 2>/dev/null; then carry_one "$j"
     else fatal=again; exec {fd}</dev/null; fi
     again+=("$fd") fatals+=("$fatal") unreads+=("$unread")
@@ -739,7 +757,7 @@ carry_name() {  # <name> <its name there>, for carry_one()
   elif [[ ! -f "./$1" ]]; then told+=("odd $1"); return; fi
   if ! is_free "$to/$2" || [[ -n "${folded["/${2,,}"]:-}" ]]; then told+=("same $1"); return; fi
   [[ -z "$FOLDS" ]] || folded["/${2,,}"]=1
-  if [[ "$1" != "$2" ]]; then did+=("$2"); bring_as "$1" "$to/$2" || complaints
+  if [[ "$1" != "$2" ]]; then did+=("$2"); bring_as "$1" "$to/$2" || complaints; bulky "$2" "$1"; fatal="${fatal/#"$2 is larger"/$1 is larger}"
   elif [[ -L "./$1" ]]; then links+=("$1")
   else files+=("$1"); fi
 }
@@ -751,19 +769,36 @@ carry_files() {
   did+=("$@")
   for (( i = 1; i <= $#; i += 200 )); do
     some=("${@:i:200}")
-    if (( $# <= 200 )); then bring "$to" "${some[@]}" || complaints; return; fi
+    if (( $# <= 200 )); then bring "$to" "${some[@]}" || complaints; bulky "$@"; return; fi
     k="${#pids[@]}"
     ERR="$err.$k" bring "$to" "${some[@]}" & pids+=("$!")
     (( k == 7 || i + 200 > $# )) || continue
     for k in "${!pids[@]}"; do ERR="$err.$k"; wait "${pids[k]}" || complaints; done
     ERR="$err" pids=()
   done
+  bulky "$@"
+}
+# bulky <name>…, for the two above: sees to LIMIT, and says which file it is. Asked of what
+# came, for a cp that shares blocks writes nothing that ulimit would count; and of what is
+# here, where cp has said that it is too large.
+bulky() {
+  local big="" place i
+  local -a some=()
+  [[ -n "$LIMIT" ]] || return 0
+  for (( i = 1; i <= $#; i += 200 )); do
+    some=("${@:i:200}")
+    for place in "$to" .; do
+      [[ -z "$big" && ( "$place" != . || "$fatal" == *'too large'* ) ]] || continue
+      big="$(cd -- "$place" && find "${some[@]/#/./}" -prune -type f -size "+$(( LIMIT * 1024 ))c" 2>/dev/null)"
+    done
+  done
+  [[ -z "$big" ]] || { big="${big%%$'\n'*}"; fatal="${big#./} is larger than $(( LIMIT / 1024 )) MB, as git makes none"; }
 }
 # own_worktree <.git>: whether this is the file of a linked worktree of the repository
 # itself, $common, which is known to stay there.
 own_worktree() {
   local line="" PRINTED="$TMP/named.$BASHPID"
-  [[ -f "$1" && ! -L "$1" ]] && reads head -c 4200 "./$1" && IFS= read -r line < "$PRINTED"
+  [[ -f "$1" && ! -L "$1" ]] && watched head -c 4200 "./$1" && IFS= read -r line < "$PRINTED"
   line="${line#gitdir: }"; [[ -n "$line" && "${line%/*}" -ef "$common/worktrees" ]]
 }
 # git_haul: haul() for what git has in its directories. What did not come is for whole() or
@@ -821,7 +856,7 @@ HELD=()
 take() {
   local folder="${1%/*}"
   no_jobs; job "${folder:-/}" "${2%/*}" "${1##*/}" "${2##*/}"
-  git_haul && whole
+  LIMIT=4096 git_haul && whole
 }
 # pointed <file> <folder> <variable>: the path that a file of git's names, of which take()
 # has brought a copy, relative to the folder unless absolute. git writes one line.
@@ -837,6 +872,17 @@ pointed() {
 
 # there <arguments>: git for a file of settings, and to say its version.
 there() { LC_ALL=C git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+# within <seconds> <function>, which ends as another command: ends that after so long, with
+# status 124.
+within() {
+  local pid end=$(( SECONDS + $1 ))
+  "$2" & pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    (( SECONDS < end )) || { { kill -KILL "$pid"; wait "$pid"; } 2>/dev/null; return 124; }
+    sleep 0.05
+  done
+  wait "$pid"
+}
 # records <array> <command>…: its output, split at NUL, goes into the array; 1 where
 # it failed.
 records() {
@@ -913,7 +959,7 @@ users_settings() {
   way_to "$cond/objects" "$cond/refs" || return 1
   SECTION=""
   { for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do [[ "${OWN[i + 1]}" != remote.*.url$'\n'* ]] || ! typed_entry "${OWN[i + 1]}" || setting "$KEY" "$VALUE"; done; } > "$cond/config" || return 1
-  ( their_list ) > "$TMP/list" 2>"$ERR" || return 1
+  within 20 their_list > "$TMP/list" 2>"$ERR" || { (( $? != 124 )) || printf 'git has not read your own settings within 20 seconds. A file that they include, or %s, can be a pipe or without an end\n' "$its_git/HEAD" > "$ERR"; return 1; }
   mapfile -t -d '' list < "$TMP/list"
   SECTION=""
   for (( i = 0; i + 2 < ${#list[@]}; i += 3 )); do
@@ -1246,7 +1292,7 @@ not_run() {
 # other of these. Nor is there one with objects that lie in another repository or behind a link:
 # a container can have named any repository of the host's there.
 gather() {
-  local SKIP=locked TRIES=60 p borrowed
+  local SKIP=locked TRIES=60 LIMIT=4096 p borrowed
   no_jobs; job "$common" "$stand" refs refs
   git_haul && whole && way_to "$stand/refs" || die "the branches and tags cannot be read: $(reason)"
   for p in objects objects/info; do [[ ! -L "$common/$p" ]] || { a_link "$common/$p"; die "the objects cannot be copied: $(reason)"; }; done
@@ -1262,7 +1308,7 @@ gather() {
       && { [[ ! -f "$stand/its/info/sparse-checkout" ]] || { way_to "$stand/info" && put "$stand/info/sparse-checkout" < "$stand/its/info/sparse-checkout"; }; } \
       || die "the temporary folder cannot be written: $(reason)"
   fi
-  SKIP=""
+  SKIP="" LIMIT=262144
   no_jobs; job "$common" "$stand" packed-refs packed-refs reftable reftable hooks hooks; job "$gd" "$stand" index index 'sharedindex.*' /
   git_haul || die "$(_ac_term "$common") cannot be read: $(reason)"
   for p in "${!LINKED[@]}"; do
@@ -1540,10 +1586,16 @@ no_link() {  # <folder> <path in it>: 1 where a link is on that way, which goes 
 # matches a rule would count as ignored, and come with the user's changes. So no ignored file is
 # taken then, and that is said.
 wanted() {
-  local i p way rest inner="" full="" rc=0
+  local i p way rest inner="" full="" slow rc=0
   local -a list=() asked=() filled=() left=()
   local -A yes=() taken=()
-  ( listing ) > "$TMP/list" 2>"$ERR" || rc=$?
+  within 10 listing > "$TMP/list" 2>"$ERR" || rc=$?
+  if (( rc == 124 )); then
+    slow="$(enter "$checkout" && here_in "$HERE" && find . -name .gitignore ! -type l ! -type d \( ! -type f -o -size +2048 \) 2>/dev/null)"
+    [[ -z "$slow" ]] || die "git cannot list the ignored files, since this is a pipe, or larger than any list of patterns, and a container can have made it: $(_ac_term "$checkout/${slow%%$'\n'*}")"
+    rc=0; within 600 listing > "$TMP/list" 2>"$ERR" || rc=$?
+    (( rc != 124 )) || die "git has not listed the ignored files in ten minutes. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(_ac_term "$checkout")"
+  fi
   (( rc != 3 )) || { left_out "it leads out of the original" "$checkout"; return; }
   (( rc == 0 )) || die "the ignored files cannot be listed: $(reason)"
   mapfile -t -d '' list < "$TMP/list"
@@ -1830,7 +1882,7 @@ NOT_YOURS="If you did not set this up, remove $(_ac_term "$ORIGINAL/.git"), and 
   || die "$(_ac_term "$ORIGINAL/.git") is a link to $(_ac_term "$its_git"), and a container can have made that. $NOT_YOURS put a file in its place with this line: gitdir: $(_ac_term "$its_git")"
 HELD+=("$COMMON")
 no_jobs; job "$its_common" "$TMP/its" config config; job "$its_git" "$TMP/its" config.worktree config.worktree
-git_haul && whole || die "the settings cannot be read: $(reason)"
+LIMIT=4096 git_haul && whole || die "the settings cannot be read: $(reason)"
 if ! its_own; then
   [[ "$its_git" == "$its_common" || ! -d "$HERE/.git" || -L "$HERE/.git" ]] \
     || die "$(_ac_term "$ORIGINAL/.git/commondir") sends git to another repository, $(_ac_term "$its_common"), for this one's branches, objects and settings, and a container can have written that: git has such a file only for a linked worktree. $READ_FIRST Then remove that one file, and nothing else: it is a single line, and no branch, stash or setting of yours goes with it."

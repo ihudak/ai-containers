@@ -1164,6 +1164,15 @@ make
 stands "pipes: in .git, and settings here and in a submodule that include one" 'HEAD|.|main' 'HEAD|lib|-'
 for f in info/attributes git-crypt/pipe; do grep -q "^WARNING:.*$f" "$TMP/err" && pass "pipes: $f is said" || fail "pipes: $f is said: $(said)"; done
 is "pipes: none is in the copy" "" "$(find "$C" "$S" -type p)"
+for f in index config HEAD refs/tags/x packed-refs commondir objects/pack/pack-1.pack; do
+  world "pipes_$(( RUNS ))"; rm -f "${O:?}/.git/${f:?}"; mkfifo "$O/.git/$f"
+  LIMIT=30 make
+  refused "pipes: .git/$f" 1 "" ".git/$f"
+done
+world pipe_git; rm -rf "${O:?}/.git"; mkfifo "$O/.git"
+LIMIT=30 make
+refused "pipes: .git itself" 3 not-git ""
+
 # What a message says to run runs in a repository that a container can have written.
 world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
 g "$O" push -q "$R" main:master; git -C "$O" -c core.hooksPath=/dev/null update-ref refs/remotes/origin/master origin/main; git -C "$O" -c core.hooksPath=/dev/null symbolic-ref -d refs/remotes/origin/HEAD; rm -f "${TMP:?}/ran" "${O:?}/.git/refs/remotes/origin/HEAD"
@@ -1869,6 +1878,41 @@ world variables; printf 'x\n' > "$O/1.env"; commit_in "$O" .gitattributes '*.up 
 stands "variables: with everything set that talks, or names a program"
 unspied "variables: none of the programs runs"
 is "variables: nothing is said, and the settings that they give count" " SMALL" "$(said) $(cat "$C/b.up")"
+
+# ── Files without an end, and ones that wait ─────────────────────────────────
+
+# A file of 500 GB takes no room at all, and to read it hours. Without make(), which would read
+# the original itself.
+huge() { perl -e 'open my $f, ">", $ARGV[0] or die; truncate $f, 500 * 2**30 or die' "$1" 2>/dev/null; }
+huge_one() { C="$TMP/copies/huge.$(( ++RUNS ))" S=""; OUT="$(p_timeout 60 "$SCRIPT" "$O" "$C" 2>"$TMP/err")"; RC=$?; }
+if huge "$TMP/huge"; then
+  rm -f "$TMP/huge"
+  world huge; mkdir -p "$O/ignored/x"; huge "$O/ignored/x/.git"; printf 'x\n' > "$O/ignored/f"
+  huge_one
+  is "huge: a .git file in an ignored folder" "0 x NOTE" "$RC $(cat "$C/ignored/f") $(cut -c1-4 "$TMP/err")"
+  for f in config commondir packed-refs shallow index config.worktree info/exclude info/sparse-checkout refs/tags/x hooks/pre-commit objects/info/alternates; do
+    world "huge_$(( RUNS + 1 ))"; rm -f "${O:?}/.git/${f:?}"; huge "$O/.git/$f"
+    huge_one
+    refused "huge: .git/$f" 1 "" "${f##*/} is larger than"
+  done
+  world huge_git; mv "$O/.git" "$O/.git.d"; huge "$O/.git"
+  huge_one
+  refused "huge: .git itself" 1 "" ".git is larger than"
+else pass "huge: skipped, no such file can be made here"; fi
+# git reads the lists of patterns where they stand.
+world pipe_patterns; mkdir "$O/new"; mkfifo "$O/new/.gitignore"
+make
+refused "pipe_patterns: a .gitignore that is a pipe" 1 "" "/new/.gitignore"
+# A pipe that takes the place of a file while cp looks at it.
+world pipe_meanwhile; mkdir "$O/ignored"; printf 'mine\n' > "$O/ignored/f"
+stub 'if [[ "$*" == *"./f "*ignored* && ! -e "$TMP/piped" ]]; then
+  : > "$TMP/piped"; mv "$O/ignored/f" "$O/f.was"; mkfifo "$O/ignored/f"
+  (sleep 1; mv -f "$O/f.was" "$O/ignored/f") >/dev/null 2>&1 9>&- &
+  exec cat "$O/ignored/f"
+fi; exec "$REAL" "$@"'
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+[[ -e "$TMP/piped" ]] || fail "pipe_meanwhile: the premise, it was one"
+is "pipe_meanwhile: cp does not wait for good, and the next try has the file" "0 mine " "$RC $(cat "$C/ignored/f" 2>&1) $(said)"
 
 # ── The two options ──────────────────────────────────────────────────────────
 
