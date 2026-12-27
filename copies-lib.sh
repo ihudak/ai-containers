@@ -85,6 +85,29 @@
 #       0 where the set is free. 1 where not, and prints one short line of what is
 #       unfinished. By the kept answer where nothing changed since, and keeps a new one.
 #       It does not ask who has the set.
+#   copies_inspect <n> [--kept | --outside]
+#       Looks at the set and sets, in your shell, what a listing of it needs: COPIES_NAMES,
+#       its repositories, the project's own last; and by "/<repository>" COPIES_FROM, the
+#       original; COPIES_ON, the branch it stands on, "-" for none, unset where that is not
+#       known; COPIES_READ, set where all of it was read; COPIES_LEFT, what is unfinished, a
+#       line for each thing, what was not checked among it; COPIES_COMMANDS, the commands that
+#       let go of its branches in linked worktrees, a line each. The last two are safe for a
+#       terminal, the others are not. 0 where nothing is unfinished, 1 where something is, 2
+#       where not all of it was read. Says once that it looks.
+#       --kept goes by the kept answer; 3 where none holds. --outside is for a set that
+#       somebody has: only its repositories, and .git/HEAD read as text.
+#   copies_describe <n>
+#       For whoever asks the user before a set goes, which this launch has to hold: prints
+#       what would be lost, safe for a terminal: for each repository with something to tell
+#       a line with its name and branch, and below it, two spaces in, what is unfinished, the
+#       commands for its linked worktrees, that its original is gone, and the ignored files
+#       that are new or changed. Status and variables as copies_inspect. Looks once, and keeps
+#       the answer. What to say of the set as a whole is the caller's: 0 can come with ignored
+#       files, and 2 means that there can be work that is not listed.
+#   copies_unchanged <n> <status of copies_describe>
+#       After the user's yes: 0 where nothing in the set changed since it was described, or
+#       where the status was 2, so that they know that nobody can say. 1 where something did,
+#       which it says: then nothing may be removed.
 #   copies_pick <"" | new | number>
 #       Takes a set and holds it: the lowest that is free, or else a new one; always a
 #       new one; that one as it stands. Sets COPIES_SET, and COPIES_NEW where there is
@@ -105,6 +128,8 @@ _copies_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$_copies_here/sandbox-common.sh"
 
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
+COPIES_NAMES=()
+declare -A COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=()
 _copies_limit=30                   # seconds that a look at a set may take
 
 _copies_say() { printf 'COPIES: %s\n' "$1" >&2; }
@@ -867,13 +892,26 @@ _copies_kept() {
     -cnewer "$file" -print -quit 2>/dev/null)" || return 1
   [[ -z "$newer" ]]
 }
-# _copies_ask_anew <n> [--first]: judges the set, into _copies_found, and keeps the answer
-# with the date of the moment before. 1 where there is none to keep.
+# _copies_split: moves the records of ignored files, which can be very many and are no part of
+# the answer, from _copies_found to _copies_files.
+_copies_files=()
+_copies_split() {
+  local record
+  local -a rest=()
+  _copies_files=()
+  for record in "${_copies_found[@]}"; do
+    if [[ "$record" == *$'\tIGNORED\t'* ]]; then _copies_files+=("$record"); else rest+=("$record"); fi
+  done
+  _copies_found=("${rest[@]}")
+}
+# _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
+# the answer with the date of the moment before. 1 where there is none to keep.
 _copies_ask_anew() {
   local file="$COPIES_PROJECT/.sets/$1/judged" rc=0
   local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   _copies_stamp "$stamp" || rc=1
   _copies_look "$@" || true
+  _copies_split
   if (( rc == 0 )) && _copies_settled; then
     { { printf 'IGNORE\t%s\n' "$_copies_ignored_by"; printf '%s\n' "${_copies_found[@]}"; } > "$stamp.new" \
       && touch -r "$stamp" "$stamp.new" && [[ ! -d "$file" ]] && mv -f -- "$stamp.new" "$file"; } 2>/dev/null || rc=1
@@ -912,6 +950,148 @@ copies_work() {
   return 1
 }
 
+# ── A set for people to read ─────────────────────────────────────────────────
+
+# _copies_looking: says once what takes so long.
+_copies_told=""
+_copies_looking() {
+  [[ -n "$_copies_told" ]] || _copies_say "looking for unfinished work; this can take up to $_copies_limit s for each set"
+  _copies_told=1
+}
+_copies_count() { if [[ "$1" == 1 ]]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }   # <n> <one> <more>
+# _copies_word <word>: as it is typed in a command.
+_copies_word() { _ac_term "$(printf '%q' "$1")"; }
+# _copies_tell <n>: sets the variables of copies_inspect from _copies_found; its status, too. In
+# the lists a / comes before each name, since @ and * alone would stand for all of a list.
+_copies_tell() {
+  local i root name own="" record kind where what detail place main text id rc=0
+  local -A told=() stands=()
+  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=()
+  _copies_read "$COPIES_PROJECT/.sets/project" || true
+  root="${_copies_text%/*}"
+  _copies_list "$1"
+  for i in "${!_copies_names[@]}"; do
+    name="${_copies_names[i]}"
+    COPIES_FROM[/$name]="${_copies_originals[i]}"
+    if [[ -n "$root" && "${_copies_originals[i]}" -ef "$root" ]]; then own="$name"; else COPIES_NAMES+=("$name"); fi
+  done
+  [[ -z "$own" ]] || COPIES_NAMES+=("$own")
+  # First what the words for the rest depend on.
+  for record in "${_copies_found[@]}"; do
+    IFS=$'\t' read -r name kind where what detail <<< "$record"
+    case "$kind/$what" in
+      DONE/*) COPIES_READ[/$name]=1 ;;
+      HEAD/*) stands[$name/$where]="$what"; [[ "$where" != . ]] || COPIES_ON[/$name]="$what" ;;
+      WORK/commits) told[$name/$where/${detail%: *}]=1 ;;
+    esac
+  done
+  for record in "${_copies_found[@]}"; do
+    IFS=$'\t' read -r name kind where what detail <<< "$record"
+    [[ "$kind" == WORK || "$kind/$where/$what" == HEAD/./- ]] || continue
+    # Something in the set's folder that no launch made.
+    [[ -n "${COPIES_FROM[/$name]+x}" ]] || { COPIES_NAMES+=("$name"); COPIES_FROM[/$name]=""; }
+    place=""; [[ "$where" == . ]] || place=" in $where"
+    main=""; [[ "$where" != . ]] || main="${COPIES_ON[/$name]:-}"
+    case "$kind/$what" in
+      HEAD/*) text="stands on no branch" ;;
+      WORK/unread) text="not checked: $detail" ;;
+      WORK/change) text="$(_copies_count "$detail" "file changed" "files changed")" ;;
+      WORK/untracked) text="$(_copies_count "$detail" "new file" "new files")" ;;
+      WORK/stash) text="$(_copies_count "$detail" stash stashes)" ;;
+      WORK/operation) text="$detail half done"; [[ "$detail" != *.lock ]] || text="$detail left by a git that was stopped" ;;
+      WORK/commits)
+        text="$(_copies_count "${detail##*: }" commit commits)"
+        case "${detail%: *}" in
+          "$main") ;;
+          '(detached)') text+=" on no branch" ;;
+          '(left behind)'*)
+            text+=" on no branch, left behind by a checkout" id="${detail%: *}" id="${id#'(left behind)'}"
+            text+="${id:+ (${id# })}," ;;
+          *) text+=" of ${detail%: *}" ;;
+        esac
+        text+=" not pushed" ;;
+      WORK/branch)
+        # Checked out beside the main checkout: git cannot remove that folder in a later
+        # container. The same two commands do for a repository inside the copy.
+        [[ -z "$place" || "${stands[$name/$where]:-}" != "$detail" ]] \
+          || COPIES_COMMANDS[/$name]+="git -C $(_copies_word "$where") checkout --detach origin/HEAD"$'\n'"git -C $(_copies_word "$where") branch -D $(_copies_word "$detail")"$'\n'
+        # Its commits that are not pushed say its name already.
+        [[ -z "${told[$name/$where/$detail]:-}" ]] || continue
+        text="branch $detail"
+        [[ "$detail" != "$main" ]] || { text="branch remains"; [[ -z "${COPIES_READ[/$name]:-}" ]] || text="all pushed, $text"; } ;;
+      *) text="$what $detail" ;;
+    esac
+    COPIES_LEFT[/$name]+="$(_ac_term "$text$place")"$'\n'
+    rc=1
+  done
+  for name in "${COPIES_NAMES[@]}"; do [[ -n "${COPIES_READ[/$name]:-}" && -n "${COPIES_ON[/$name]:-}" ]] || rc=2; done
+  return "$rc"
+}
+copies_inspect() {
+  local rc=0 name dir text
+  _copies_found=()
+  case "${2:-}" in
+    --kept) copies_judge "$1" --kept >/dev/null || return 3 ;;
+    --outside) ;;
+    *) _copies_looking; _copies_look "$1" || true ;;
+  esac
+  _copies_tell "$1" || rc=$?
+  [[ "${2:-}" == --outside ]] || return "$rc"
+  # A container can have put anything there: links are not followed, the reading has a time
+  # limit, and only the name of a branch or a commit counts.
+  for name in "${COPIES_NAMES[@]}"; do
+    dir="$COPIES_PROJECT/$1/$name/.git"
+    [[ -d "$dir" && ! -L "$dir" && -f "$dir/HEAD" && ! -L "$dir/HEAD" ]] \
+      && _ac_read_bounded text head -c 4096 -- "$dir/HEAD" || continue
+    if [[ "$text" == 'ref: refs/heads/'[!.]* ]]; then COPIES_ON[/$name]="${text#ref: refs/heads/}"
+    elif [[ "$text" =~ ^[0-9a-f]{40,64}$ ]]; then COPIES_ON[/$name]=-; fi
+  done
+  return 2
+}
+# _copies_lines <text> <indent>: each line of it, that far in.
+_copies_lines() { local line; while IFS= read -r line; do printf '%s%s\n' "$2" "$line"; done <<< "${1%$'\n'}"; }
+copies_describe() {
+  local n="${1:?}" rc=0 name gone i
+  local -a files
+  _copies_looking
+  _copies_ask_anew "$n" --ignored || true
+  _copies_tell "$n" || rc=$?
+  for name in "${COPIES_NAMES[@]}"; do
+    # Those near the top first, or an .env could hide behind a whole node_modules.
+    files=()
+    (( ${#_copies_files[@]} == 0 )) || mapfile -t files < <(
+      export LC_ALL=C NAME="$name"
+      printf '%s\n' "${_copies_files[@]}" | awk -F'\t' '$1 == ENVIRON["NAME"] { print gsub("/", "/", $3) "\t" $3 }' | sort -n -k1,1 | cut -f2-)
+    gone=""; [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || gone=1
+    [[ -n "${COPIES_LEFT[/$name]:-}$gone" || ${#files[@]} -gt 0 ]] || continue
+    _ac_term "$name"
+    [[ "${COPIES_ON[/$name]:--}" == - ]] || printf ', on %s' "$(_ac_term "${COPIES_ON[/$name]}")"
+    printf ':\n'
+    [[ -z "${COPIES_LEFT[/$name]:-}" ]] || _copies_lines "${COPIES_LEFT[/$name]}" '  '
+    if [[ -n "${COPIES_COMMANDS[/$name]:-}" ]]; then
+      printf '  once such a branch is merged or given up, in the folder of this repository after ./runme.sh --copy %s:\n' "$n"
+      _copies_lines "${COPIES_COMMANDS[/$name]}" '    '
+    fi
+    # What is not listed below is as it was when the copy was made, so the original has it.
+    [[ -z "$gone" ]] || printf '  made from %s, which is not there: files that git ignores here may be the only ones left\n' "$(_ac_term "${COPIES_FROM[/$name]}")"
+    (( ${#files[@]} > 0 )) || continue
+    printf '  ignored files that are new or changed since the copy was made:\n'
+    for (( i = 0; i < ${#files[@]} && i < 10; i++ )); do printf '    %s\n' "$(_ac_term "${files[i]}")"; done
+    (( ${#files[@]} <= 10 )) || printf '    and %s more\n' "$(( ${#files[@]} - 10 ))"
+  done
+  return "$rc"
+}
+copies_unchanged() {
+  # Of a set that could not be read whole no whole answer is kept.
+  [[ "$2" != 2 ]] && ! copies_judge "$1" --kept >/dev/null || return 0
+  if [[ ! -e "$COPIES_PROJECT/.sets/$1/judged" ]]; then
+    # A disk on which nothing is kept, as a Windows drive.
+    [[ "$2" == 0 ]] && ! copies_work "$1" >/dev/null || return 0
+  fi
+  _copies_error "set $1 has changed since it was listed, so nothing is removed. Look at it and run this again"
+  return 1
+}
+
 # ── Which set a launch gets ──────────────────────────────────────────────────
 
 _copies_say_work() {  # <n>, after _copies_known or _copies_see
@@ -926,7 +1106,7 @@ _copies_got() {
   ! _copies_blank "$1" || COPIES_NEW=1
 }
 copies_pick() {
-  local want="${1:-}" n rc known told=""
+  local want="${1:-}" n rc known
   local -a sets=()
   COPIES_SET="" COPIES_NEW=""
   mapfile -t sets < <(copies_sets)
@@ -964,9 +1144,7 @@ copies_pick() {
       # Held before it is judged, or another launch could work there in between.
       rc=0; _copies_take "$n" || rc=$?
       (( rc != 2 )) || return 1
-      if (( rc == 0 && known == 2 )) && [[ -z "$told" ]]; then
-        told=1; _copies_say "looking for unfinished work; this can take up to $_copies_limit s for each set"
-      fi
+      (( rc != 0 || known != 2 )) || _copies_looking
       if (( rc == 1 )); then _copies_say "set $n is in use by $(_ac_term "$_copies_who")"
       elif _copies_see "$n"; then _copies_got "$n"
       else _copies_let_go "$n"; _copies_say_work "$n"; fi

@@ -917,6 +917,103 @@ for how in nothing edit ignored new-ignore other-ignore judge record stranger cl
 done
 git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
+# ── A set for people to read ─────────────────────────────────────────────────
+
+# describe: what removing set 1 would lose, by a launch that holds it.
+describe() { lib 'copies_hold 1; copies_describe 1'; }
+LOOKING="COPIES: looking for unfinished work; this can take up to 30 s for each set"
+old() { touch -t 200001010000 "$P/.sets/1/"made.*; touch -t 199901010000 "$P/1/bookstore/local.env"; }   # no ignored file is new
+world 1; old; describe
+is "describe: nothing unfinished: status 0, and nothing to print" "0|" "$RC|$OUT"
+is "describe: it says that it looks, and no more" "$LOOKING" "$(cat "$TMP/err")"
+is "describe: it looks once" 1 "$(calls run)"
+world 1; old
+g "$P/1/bookstore" checkout -qb feat/PRD-12-3; commit_in "$P/1/bookstore" b.txt; commit_in "$P/1/bookstore" c.txt
+edit 1; echo x > "$P/1/bookstore/n"; g "$P/1/bookstore" branch other; echo new > "$P/1/bookstore/local.env"
+describe
+is "describe: all that is unfinished, and the ignored files, of the repositories that have some" "1|bookstore, on feat/PRD-12-3:
+  2 commits not pushed
+  2 commits of other not pushed
+  1 file changed
+  1 new file
+  ignored files that are new or changed since the copy was made:
+    local.env" "$RC|$OUT"
+lib 'copies_judge 1 --kept'; is "describe: the answer is kept, without the ignored files" "0|0" "$RC|$(grep -c IGNORED <<< "$OUT")"
+world 1 2; lib 'for n in 1 2; do copies_hold "$n"; copies_describe "$n"; done'
+is "describe: for several sets it says once that it looks" "$LOOKING" "$(cat "$TMP/err")"
+
+world 1; old; mkdir -p "$P/1/specs/.claude/deep/er"; for (( i = 1; i <= 12; i++ )); do echo x > "$P/1/specs/.claude/deep/er/f$i"; done
+echo x > "$P/1/specs/z.env"; describe
+is "describe: nothing unfinished, but new ignored files: ten, those near the top first, then how many more" "0|specs, on main:
+  ignored files that are new or changed since the copy was made:
+    z.env
+    .claude/deep/er/f1
+    .claude/deep/er/f10
+    .claude/deep/er/f11
+    .claude/deep/er/f12
+    .claude/deep/er/f2
+    .claude/deep/er/f3
+    .claude/deep/er/f4
+    .claude/deep/er/f5
+    .claude/deep/er/f6
+    and 3 more" "$RC|$OUT"
+world 1; old; mv "$O/specs" "$O/specs.gone"; describe; mv "$O/specs.gone" "$O/specs"
+is "describe: an original that is gone" "0|specs, on main:
+  made from $O/specs, which is not there: files that git ignores here may be the only ones left" "$RC|$OUT"
+
+world 1; old; mv "$P/1/bookstore" "$WS/bookstore-1"
+g "$WS/bookstore-1" worktree add -q -b feat/w "$WS/bookstore-1/.claude/worktrees/it's"
+mv "$WS/bookstore-1" "$P/1/bookstore"; describe
+is "describe: a linked worktree, with what lets go of its branch" "1|bookstore, on main:
+  branch feat/w in .claude/worktrees/it's
+  once such a branch is merged or given up, in the folder of this repository after ./runme.sh --copy 1:
+    git -C .claude/worktrees/it\\'s checkout --detach origin/HEAD
+    git -C .claude/worktrees/it\\'s branch -D feat/w" "$RC|$OUT"
+
+world 1; old; : > "$FAKE/dies"; describe
+is "describe: what could not be looked at: status 2" "2|specs:
+  not checked: OCI runtime create failed
+bookstore:
+  not checked: OCI runtime create failed" "$RC|$OUT"
+world 1; old; edit 1; echo note > "$P/1/note.txt"; describe
+is "describe: unfinished, and something that no launch made: status 2" "2|bookstore, on main:
+  1 file changed
+note.txt:
+  not checked: it is no copy that a launch has finished, or its record is lost" "$RC|$OUT"
+world 1; g "$P/1/specs" checkout -q --detach; commit_in "$P/1/specs" d.txt; old; describe
+is "describe: on no branch" "1|specs:
+  stands on no branch
+  1 commit on no branch not pushed" "$RC|$OUT"
+world 1; g "$P/1/specs" checkout -q --detach; commit_in "$P/1/specs" d.txt; g "$P/1/specs" checkout -q main; old; describe
+[[ "$RC|$OUT" =~ ^'1|specs, on main:'$'\n''  1 commit on no branch, left behind by a checkout'(\ \([0-9a-f]+\))?', not pushed'$ ]] \
+  && pass "describe: a commit left behind" || fail "describe: a commit left behind: $RC|$OUT"
+mkdir "$TMP/named"; cp -R "$ENG/." "$TMP/named/"
+printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\nWORK\\t.\\tcommits\\t(left behind) 1a2b3c4d5e6f: 2\\nDONE\\n"\n' > "$TMP/named/copy-judge.sh"
+world 1; old; ENG="$TMP/named" describe
+is "describe: a commit left behind, with its name, since its owner has to decide by it" \
+  "  2 commits on no branch, left behind by a checkout (1a2b3c4d5e6f), not pushed" "$(sed -n 2p <<< "$OUT")"
+world 1; old; g "$P/1/specs" branch $'feat/x\xe2\x80\xaey'; printf x > "$P/1/specs/"$'a\tb.env'; describe
+is "describe: safe for a terminal" "1|specs, on main:
+  branch feat/x?y
+  ignored files that are new or changed since the copy was made:
+    a?b.env" "$RC|$OUT"
+
+# After the question: nothing goes that changed since it was described.
+unchanged() {  # <what happens in between> [<before the description>]
+  world 1; old; eval "${2:-:}"
+  lib 'copies_hold 1; rc=0; copies_describe 1 >/dev/null || rc=$?; echo "$rc"; eval "$1"; rc2=0; copies_unchanged 1 "$rc" || rc2=$?; echo "$rc2"' "$1"
+  OUT="$(paste -sd ' ' - <<< "$OUT")"
+}
+unchanged :; is "unchanged: nothing happened" "0 0" "$OUT"
+is "unchanged: without another look" 1 "$(calls run)"
+for how in 'echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"' 'echo x > "$COPIES_PROJECT/1/specs/x.env"' 'echo x > "$COPIES_PROJECT/1/note"'; do
+  unchanged "$how"; is "unchanged: after [$how]" "0 1" "$OUT"
+  says "unchanged: which is said" "ERROR: set 1 has changed since it was listed"
+done
+unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/b"' 'edit 1'; is "unchanged: nor does what was not told of an unfinished set" "1 1" "$OUT"
+unchanged : 'edit 1'; is "unchanged: an unfinished set as it was" "1 0" "$OUT"
+unchanged : ': > "$FAKE/dies"'; is "unchanged: of a set that could not be checked, that was said" "2 0" "$OUT"
+
 REAL_STAT="$(command -v stat)"; export REAL_STAT
 cat > "$TMP/bin/stat" <<'FAKE_STAT'
 #!/usr/bin/env bash
@@ -930,6 +1027,13 @@ for DISK in v9fs fuseblk '' ext2/ext3; do
   if [[ "$DISK" == ext2/ext3 ]]; then is "remembered: on a disk of Linux's own" 1 "$(calls run)"
   else is "not_remembered: on a Windows drive [$DISK]" 2 "$(calls run)"; fi
 done
+# Nothing is kept there, so a finished set is looked at once more, and has to be finished.
+export DISK=v9fs
+unchanged 'OSTYPE=linux-gnu'; is "unchanged: on a Windows drive, finished: it is looked at again" "0 0" "$OUT"
+world 1; lib 'OSTYPE=linux-gnu; copies_hold 1; copies_describe 1; echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"; copies_unchanged 1 0'
+is "unchanged: on a Windows drive, and changed" 1 "$RC"
+world 1; edit 1; lib 'OSTYPE=linux-gnu; copies_hold 1; rc=0; copies_describe 1 || rc=$?; copies_unchanged 1 "$rc"'
+is "unchanged: on a Windows drive, unfinished: it was told what is in it" 0 "$RC"
 rm "${TMP:?}/bin/stat"; hash -r
 
 # ── Whose folder it is ───────────────────────────────────────────────────────
