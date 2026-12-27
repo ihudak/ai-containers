@@ -127,7 +127,7 @@ set -uo pipefail
 bad() { printf '%s\n' "$1" >> "$FAKE/bad"; printf 'docker: %s\n' "$1" >&2; exit 125; }
 if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' >&2; exit 1; fi
 if [[ -n "$REAL_DOCKER" ]]; then
-  case "$*" in *' ai-containers-copying-'*|'info --format {{.DockerRootDir}}'|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
 fi
 case "$1" in
   info) printf '[]\n' ;;
@@ -705,16 +705,19 @@ says "ensure: somebody at work there: later" "somebody keeps changing it" "try a
 # ── The wall around the copying ──────────────────────────────────────────────
 
 # An engine whose wall is a script of the case's: $TMP/walled says what it was handed.
-mkdir "$TMP/paper"; cp -R "$ENG/." "$TMP/paper/"
+# The folder of the copy is there by then, and copy-make.sh here is one that takes that.
+mkdir "$TMP/paper"; cp -R "$ENG/." "$TMP/paper/"; mv "$TMP/paper/copy-make.sh" "$TMP/paper/make.sh"
+printf '#!/usr/bin/env bash\nif [[ -d "$2" ]]; then stat -c %%a "$2" 2>/dev/null || stat -f %%Lp "$2"; ls -A "$2"; rmdir "$2"; fi > "$TMP/folder"\nexec "$BASH" "${0%%/*}/make.sh" "$@"\n' > "$TMP/paper/copy-make.sh"
 paper() { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$TMP/walled"\n%s\n' "$1" > "$TMP/paper/copy-wall.sh"; rm -f "${TMP:?}/walled"; }
 through='while [[ "$1" != -- ]]; do shift; done; shift; exec "$@"'
 paper "$through"
 world
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
 is "wall: on: the copy is made through it" "0 specs" "$RC $(ls "$P/1")"
+is "wall: on: in a folder that is there, empty, and nobody else's" 700 "$(cat "$TMP/folder")"
 line="$(tr '\n' ' ' < "$TMP/walled")"
 is "wall: what it is handed: where to write, and whose the container is" \
-  "--from $O/specs --write $P/1/specs --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner -- $BASH $TMP/paper/copy-make.sh $O/specs $P/1/specs " \
+  "--from $O/specs --write $P/1/specs --hide $SANDBOX_COPIES_DIR --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner -- $BASH $TMP/paper/copy-make.sh $O/specs $P/1/specs " \
   "$(sed "s|\(copying=bookstore/$OUT\) [^ ]*|\1 N|" <<< "$line")"
 rm -f "${TMP:?}/walled"
 ENG="$TMP/paper" SANDBOX_COPIES_WALL="" lib 'copies_hold 2; copies_ensure 2 "$1/specs" /workspace/specs' "$O"
@@ -741,19 +744,43 @@ is "no_wall: must: nothing is copied, and nothing stays" "1|" "$RC|$(ls -A "$P/1
 says "no_wall: must: why, and how to go on" "ERROR: " "SANDBOX_COPIES_WALL is must" "docker has gone. Bring it back." "./runme.sh --no-copies"
 silent_on "no_wall: must: no word of going on without" "WARNING"
 
+# Whatever says that nothing was started: where something is there, it was, and nothing is
+# started once more without the wall.
+for how in ': > "$copy/x"' 'rmdir "$copy"; ln -s /nonexistent "$copy"' 'rmdir "$copy"; : > "$copy"' 'rmdir "$copy"'; do
+  paper 'copy="${@: -1}"; '"$how"'; printf "it is busy\nWait.\n" >&2; exit 125'; : > "$TMP/folder"
+  world
+  ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  is "no_wall: something was made all the same [$how]: status 1, and nothing stays" "1|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+  silent_on "no_wall: something was made all the same [$how]: no word of going on without" "WARNING"
+done
+# There is none only now: no copy, whatever the setting, and no advice about it.
+paper 'echo "ERROR: there is no wall around the copying now: docker does not answer. Try again." >&2; exit 1'
+for how in on must; do
+  world
+  ENG="$TMP/paper" SANDBOX_COPIES_WALL="$how" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  is "no_wall_now: $how: no copy, and nothing stays" "1|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+  says "no_wall_now: $how: why" "docker does not answer. Try again."; silent_on "no_wall_now: $how: not that it could be done without" "SANDBOX_COPIES_WALL"
+done
+# Something may still be at work there: nobody touches it, and the set is not handed out.
+paper 'echo half > "${@: -1}/half"; echo "ERROR: something that the copying started may still be at work" >&2; exit 126'
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "wall: something may still be at work: status 1, and it stays, on record as half made" "1|half|making.specs" "$RC|$(ls -A "$P/1/specs")|$(cd "$P/.sets/1" && echo making.*)"
+
 # What copy-make.sh says and how it ends comes through, 125 being nobody else's.
 paper "$through"
 world
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/plain" /workspace/x || rc=$?; echo "$rc|$COPIES_WHY"' "$O"
 is "wall: nothing to copy: status 3 and the word" "3|not-git" "$OUT"
-paper 'mkdir "${@: -1}"; echo "ERROR: the files cannot be written: a.txt: smudge filter vault failed" >&2; exit 1'
+paper 'echo "ERROR: the files cannot be written: a.txt: smudge filter vault failed" >&2; exit 1'
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
 is "wall: a filter that must work and does not: no copy" "1|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
-says "wall: a filter that must work and does not: its name, and the setting for this launch" "smudge filter vault failed" "SANDBOX_COPIES_WALL=off ./runme.sh"
+says "wall: a filter that must work and does not: its name" "smudge filter vault failed"
+silent_on "wall: a filter that must work and does not: anybody can print that, so no advice to do without the wall" "SANDBOX_COPIES_WALL"
 
 # The one that started it is killed. On Linux its container ends a moment later, and only
 # then is what it left removed.
-paper 'mkdir "${@: -1}"; : > "${@: -1}/half"; kill -KILL "$$"'
+paper ': > "${@: -1}/half"; kill -KILL "$$"'
 world; printf 'c1\nc1\n' > "$FAKE/copying-for"
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
 is "wall: killed: its status, and nothing of the half copy" "137|" "$RC|$(ls -A "$P/1" 2>/dev/null)"

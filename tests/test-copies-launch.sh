@@ -142,7 +142,7 @@ look() {
 }
 [[ ! -e "$FAKE/dead" ]] || exec sleep 300
 if [[ -n "$REAL_DOCKER" ]]; then
-  case "$*" in *' ai-containers-copying-'*|'info --format {{.DockerRootDir}}'|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
 fi
 case "$1 ${2:-}" in
   'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$FAKE/volumes" "$@" ;;

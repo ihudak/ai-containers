@@ -69,9 +69,9 @@
 #       Makes the copy where it is missing, in a set that this launch holds, and sets
 #       COPIES_PATH, its folder on the host. 3 where there is nothing to copy, with the
 #       word of copy-make.sh in COPIES_WHY. 1 where it could not be made, which it says;
-#       above 128 where a signal stopped it. Where this system has no wall to put around the
+#       above 128 where a signal stopped it. Where this machine can have no wall around the
 #       copying, it says so once in a launch and goes on; with SANDBOX_COPIES_WALL=must it
-#       makes no copy, and with off it asks for no wall.
+#       makes no copy, and with off it asks for no wall. Where there is none only now, it is 1.
 #   copies_judge <n> [--first] [--ignored]
 #       Prints what copy-judge.sh says of each copy, "<repository>\t" before each
 #       record, and a record `WORK . unread <why>` for each that could not be looked at
@@ -1016,8 +1016,8 @@ _copies_free_name() {
 _copies_how_to_go_on() { printf '       To go on without copies: ./runme.sh --no-copies, or SANDBOX_COPIES=off in sandbox.local.env\n' >&2; }
 
 # _copies_no_wall <what is missing> <what to do about it>: says that copies are made without
-# the wall, or 1 where that is not to be. Nothing that the original holds leads here: see
-# copy-wall.sh, pointed().
+# the wall, or 1 where that is not to be. Nothing that the original holds leads here, nor
+# anything that ran inside: see copy-wall.sh.
 _copies_wall_less=""
 _copies_no_wall() {
   if [[ "${SANDBOX_COPIES_WALL:-on}" == must ]]; then
@@ -1089,7 +1089,7 @@ copies_ensure() {
   copy="$COPIES_PROJECT/$n/$name"
   if [[ "${SANDBOX_COPIES_WALL:-on}" != off && -z "$_copies_wall_less" ]]; then
     label="ai-containers.copying=${COPIES_PROJECT##*/}/$_copies_me"
-    wall=("$_copies_here/copy-wall.sh" --from "$original" --write "$copy" --label "$label" --label "ai-containers.copyset=${COPIES_PROJECT##*/}/$n")
+    wall=("$_copies_here/copy-wall.sh" --from "$original" --write "$copy" --hide "$dir" --label "$label" --label "ai-containers.copyset=${COPIES_PROJECT##*/}/$n")
     if i="$(ai_containers_owner_id 2>/dev/null)"; then wall+=(--label "ai-containers.owner=$i"); fi
     wall+=(-- "${BASH:-bash}")
     # On Linux the wall is a container of that image, which is built where it is missing.
@@ -1106,17 +1106,25 @@ copies_ensure() {
       i="$BASHPID"; i="$(_seed_proc "$i")"
       [[ -n "$i" ]] || { _copies_error "the system does not say when the copying began (ps), so it cannot be recorded. Try again"; exit 1; }
       _copies_put "$recs/making.$name" "$i" || { _copies_unrecorded; exit 1; }
+      # What is written to inside the wall has to be there, so that nothing beside it is.
+      (( ${#wall[@]} == 0 )) || mkdir -m 700 -- "$copy" || exit 1
       exec "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
     )" || rc=$?
-    # Nothing was started: what is missing, and what to do about it.
-    if (( rc == 125 && ${#wall[@]} > 0 )); then
+    # Nothing was started: what is missing, and what to do about it. Not by the word of the
+    # wall alone: where the folder is not the empty one from above, something was.
+    if (( rc == 125 && ${#wall[@]} > 0 )) && rmdir "$copy" 2>/dev/null; then
       rm -f -- "${recs:?}/making.$name"
       why="${said%$'\n'*}"
       _copies_no_wall "${why##*$'\n'}" "${said##*$'\n'}" || { rmdir "${COPIES_PROJECT:?}/${n:?}" 2>/dev/null || true; return 1; }
       wall=()
       continue
     fi
-    if (( rc != 0 )); then
+    (( rc != 125 )) || rc=1
+    if (( rc == 126 && ${#wall[@]} > 0 )); then
+      # It may still be written to, so it stays, on record as half made, and a later launch
+      # removes it.
+      rc=1
+    elif (( rc != 0 )); then
       # Where copy-make.sh itself was killed, what it started ends a moment later. What
       # cannot be removed keeps its record, and the next launch tries again.
       (( rc <= 128 )) || sleep 0.5
@@ -1129,10 +1137,6 @@ copies_ensure() {
   done
   if (( rc == 3 )); then COPIES_WHY="${said##*$'\n'}"; said="${said%"$COPIES_WHY"}"; said="${said%$'\n'}"; fi
   [[ -z "$said" ]] || printf '%s\n' "$said" >&2
-  if (( ${#wall[@]} > 0 )) && [[ "$said" == *' filter '*' failed'* ]]; then
-    printf '       A filter has no network there, and writes to the copy alone. If it is one of yours, and needs more\n' >&2
-    printf '       than that, for this launch: SANDBOX_COPIES_WALL=off ./runme.sh\n' >&2
-  fi
   if (( rc != 0 )); then
     if (( rc == 1 )); then
       [[ "$said" != *'keeps changing'* ]] || printf '       Something is at work there now; try again later.\n' >&2
