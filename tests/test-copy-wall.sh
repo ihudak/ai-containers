@@ -352,6 +352,26 @@ HALVES
   PATH="$TMP/halves:$PATH" wall; is "halves: with the program's status" "4 |" "$RC |$OUT$ERR"
 fi
 
+# ── A docker that fails for a moment ─────────────────────────────────────────
+
+# As it does where a closed file is replaced just when it is to be covered. Nothing was started,
+# so it is tried once more, and as it was: what a linked worktree needs is not left out for that.
+if [[ "$SYSTEM" == linux && -z "$REAL" ]]; then
+  mkdir "$TMP/moment"
+  cat > "$TMP/moment/docker" <<MOMENT
+#!/usr/bin/env bash
+[[ "\$1" != run ]] || { printf '%s\n' "\$*" >> "$TMP/moment/runs"; (( \$(wc -l < "$TMP/moment/runs") > \$(cat "$TMP/moment/fails") )) || { echo "docker: Error response from daemon: error mounting" >&2; exit 125; }; }
+exec "$(command -v docker)" "\$@"
+MOMENT
+  chmod +x "$TMP/moment/docker"
+  for how in "1:0 done|:2" "9:1 |ERROR:2"; do
+    program 'mkdir "$1"; echo done > "$1/x"'
+    IFS=: read -r times want runs <<< "$how"; echo "$times" > "$TMP/moment/fails"; rm -f "$TMP/moment/runs"
+    PATH="$TMP/moment:$PATH" wall; is "moment: docker fails $times times" "$want $runs" "$RC $(cat "$D/x" 2>/dev/null)|${ERR%%:*} $(wc -l < "$TMP/moment/runs" | tr -d ' ')"
+    is "moment: docker fails $times times: the second try is the first" 1 "$(sort -u "$TMP/moment/runs" | wc -l | tr -d ' ')"
+  done
+fi
+
 # ── The sweep ────────────────────────────────────────────────────────────────
 
 # What ends processes by their number, taken out of the file and asked whom it would end: no

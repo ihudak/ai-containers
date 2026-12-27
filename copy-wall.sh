@@ -775,6 +775,9 @@ through() {
 # caught, and there is no command substitution before the wait, or bash 5.2 could lose it.
 trap 'stop 129 HUP' HUP; trap 'stop 130 INT' INT; trap 'stop 143 TERM' TERM
 through
+# Docker can fail for a moment. So it does where a file of the home that is closed is replaced
+# by its owner just when it is to be covered. Nothing was started, so it is tried once more.
+[[ -n "$GO$STOP" || -z "$BOX" ]] || through
 if [[ -z "$GO$STOP" && ${#POINTED[@]} -gt 0 ]]; then
   START=("${WITHOUT[@]}")
   through
