@@ -704,7 +704,7 @@ last_word() { case "$line" in "over $word") OVER=1 ;; "left $word "*) LEFT="${li
 #   In a process group of its own, so that a Ctrl-C comes to this process alone, which
 # passes it on. What the caller has open, some of it for writing, stays outside.
 through() {
-  local line="" waited=0 both in from to
+  local line="" waited=0 came ended="" both in from to
   rc=1 OVER="" HALF=""
   rm -f -- "${OWN:?}"/{life,said}
   { mkfifo -m 600 "$OWN/life" "$OWN/said" && exec {both}<>"$OWN/said" && exec {from}<"$OWN/said" && exec {to}>"$OWN/said" && exec {both}>&- \
@@ -754,14 +754,18 @@ through() {
   while runs; do
     rc=0; heard || rc=$?
     last_word
-    (( rc == 0 || rc > 128 )) || break
+    (( rc == 0 || rc > 128 )) || { ended=1; break; }
     [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || { kill -KILL "$CHILD"; break; }
   done
   while wait "$CHILD" 2>/dev/null; rc=$?; runs; do [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || kill -KILL "$CHILD"; done
-  # What it said last can still be in the pipe. Nobody else can say anything there, so there is
-  # an end; the limit is for what nobody has thought of.
-  for (( waited = 0; waited < 20; waited++ )); do
-    if heard; then last_word; elif (( $? <= 128 )); then last_word; break; fi
+  # What it said last can still be in the pipe, all of it by now. Not where its end was seen: a
+  # Mac tells that once, and whoever looks again waits his time out. The limit is for a program
+  # that has found a way to that pipe.
+  for (( waited = 0; waited < 5; waited++ )); do
+    [[ -z "$ended" ]] || break
+    came=0; heard || came=$?
+    last_word
+    (( came == 0 )) || [[ "$came" -gt 128 && -n "$HALF" ]] || ended=1
   done
   exec {from}<&-
   [[ -z "$LIFE" ]] || exec {LIFE}>&-
