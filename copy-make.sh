@@ -1602,10 +1602,12 @@ standing() {
   local i
   SECTION=""
   setting core.repositoryformatversion 1; setting core.bare false
+  # Asked of the disk: by the original's word for it git would list .GIT as any other file.
+  setting core.ignorecase "$(timed 20 same_folder "$common/config" "$common/CONFIG" && printf true || printf false)"
   for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do
     [[ "${OWN[i]}" == local ]] || continue
     case "${OWN[i + 1]%%$'\n'*}" in
-      core.filemode|core.symlinks|core.ignorecase|core.precomposeunicode|extensions.objectformat|extensions.refstorage) ! typed_entry "${OWN[i + 1]}" || setting "$KEY" "$VALUE" ;;
+      core.filemode|core.symlinks|core.precomposeunicode|extensions.objectformat|extensions.refstorage) ! typed_entry "${OWN[i + 1]}" || setting "$KEY" "$VALUE" ;;
     esac
   done
   [[ ! -f "$stand/excludes" ]] || setting core.excludesfile "$stand/excludes"
@@ -1682,7 +1684,14 @@ no_object() {
     /??/*) name="${name/\/}"; name="${name/\/}"; [[ ( ${#name} != 40 && ${#name} != 64 ) || "$name" == *$hex* ]] ;;
   esac
 }
-not_lfs_objects() { [[ "$1" == "$place"/* && "$1" != "$place"/objects?(/*) ]]; }
+not_lfs_objects() {  # nor the keys of git-crypt
+  local name="${1#"$place/"}"
+  case "$name" in
+    lfs|lfs/objects|git-crypt|git-crypt/keys) return 1 ;;
+    lfs/objects/*) name="${name#lfs/objects/}"; [[ "$name" == *[!/0123456789abcdef]* || "$name" != @(??|??/??|??/??/????????????????????????????????????????????????????????????????) ]] ;;
+    git-crypt/keys/*) [[ "${name#git-crypt/keys/}" == *[!A-Za-z0-9_-]* ]] ;;
+  esac
+}
 
 # repository <git directory> <its common directory> <checkout, or nothing> <git
 # directory in the copy> <folder in the copy> [<commit>]: the last three as paths in the
@@ -1750,7 +1759,7 @@ repository() {
   # What git-lfs and git-crypt need, the second its key. Of a folder of git-lfs that went
   # nothing is said here: where a file needs what was in it, there is a NOTE below.
   no_jobs; job "$common" "$to" lfs lfs git-crypt git-crypt
-  place="$to/lfs" SKIP=not_lfs_objects git_haul 8 || failed "the files of git-lfs and git-crypt cannot be copied: $(reason)"
+  place="$to" SKIP=not_lfs_objects git_haul 8 || failed "the files of git-lfs and git-crypt cannot be copied: $(reason)"
   for i in "${!WENT[@]}"; do [[ "${WENT[i]}/" != "$common"/lfs/* ]] || unset 'WENT[i]'; done
   spare
   # for-each-ref fails where the object of one of them is not there.
@@ -1764,6 +1773,7 @@ repository() {
   } 2>"$ERR" || failed "the branches and tags cannot be written: $(reason)"$'\n'"An object that one of them needs can be missing in the original. $READ_FIRST Then this says which, in $(shown "${checkout:-$gd}"): git fsck --connectivity-only"
 
   if [[ -n "$commit" ]]; then ups "$in_copy" up; printf 'gitdir: %s%s\n' "$up" "$4" | put "$folder/.git" || die "the copy's folder cannot be written: $(reason)"; fi
+  VETTED["/$4"]=1 VETTED["/${in_copy:+$in_copy/}.git"]="${commit:+gitdir: $up}$4"
   if ! files; then
     why="the files cannot be written: $(reason)"
     [[ -z "$PARTIAL" ]] || why+=$'\n'"The original is a partial clone, and what only the remote has is not fetched. $READ_FIRST Then this gets it, in $(shown "${checkout:-$gd}"): git diff --stat HEAD $(_ac_q "${commit:-origin/$default}")"
@@ -1989,9 +1999,9 @@ branch_has() {
 # folders that they lie in. No git runs in the copy any more.
 plant() {
   local folder="${R_FOLDER[$1]}" checkout="${R_CHECKOUT[$1]}" common="${R_COMMON[$1]}" stand="$TMP/git.$1"
-  local i p name text HOLES=1
+  local i p name text way top HOLES=1
   local -a far=() list=() names=() texts=() places=() crowded=() WHOLE=() WITHIN=("$HERE")
-  local -A members=()
+  local -A members=() is_one=()
   [[ -s "$stand/wanted" ]] || return 0
   mapfile -t -d '' list < "$stand/wanted"
   for i in "${!list[@]}"; do
@@ -2016,10 +2026,23 @@ plant() {
     ! is_free "$p/.git" || git_takes "$p" || continue
     gone "$p" || die "a repository cannot be removed again"; REPOS+=("$p")
   done
+  # So each folder on the way to them is asked, and what came does not stay below one.
   for p in "${places[@]}"; do
-    [[ -n "$p" ]] && git_takes "$folder/$p" || continue
-    names=(); for i in ${members["/$p"]}; do names+=("$folder/${list[i]%/}"); done
-    gone "${names[@]}" || die "a repository cannot be removed again"; REPOS+=("$folder/$p")
+    way="$p" top=""
+    while [[ -n "$way" ]]; do
+      if [[ -z "${is_one["/$way"]:-}" ]]; then
+        is_free "$folder/$way/.git" || { gone "$folder/$way/.git" || die "a repository cannot be removed again"; REPOS+=("$folder/$way/.git"); }
+        if git_takes "$folder/$way"; then is_one["/$way"]=yes; else is_one["/$way"]=no; fi
+      fi
+      [[ "${is_one["/$way"]}" == no ]] || top="$way"
+      [[ "$way" == */* ]] || break
+      way="${way%/*}"
+    done
+    [[ -n "$top" ]] || continue
+    names=(); for i in ${members["/$p"]}; do is_free "$folder/${list[i]%/}" || names+=("$folder/${list[i]%/}"); done
+    gone "${names[@]}" || die "a repository cannot be removed again"
+    way="$p"; while empty "$folder/$way" && [[ "$way" != "$top" ]]; do way="${way%/*}"; done
+    [[ -n "${is_one["said /$top"]:-}" ]] || REPOS+=("$folder/$top"); is_one["said /$top"]=1
   done
   [[ -z "$unread" ]] || say WARNING "ignored files that could not be read are not in the copy; the first: ${unread:0:2000}"
   ODD=() SAME+=("${crowded[@]}")                           # of pipes and devices in there nothing is said
@@ -2102,6 +2125,141 @@ own_places() {
   done
 }
 
+# ── The last look ────────────────────────────────────────────────────────────
+#
+# Three times a git directory had got into a copy by a road that nobody had thought of: by a
+# name that the disk takes for .git, or by a file that made one of a folder of the branch's. So
+# when all has come this looks at the copy as it lies on the disk, and knows nothing of roads.
+#   - What the disk, or git on any system, takes for .git has to be one of VETTED.
+#   - A folder that git takes for a git directory has to be one of those, or have nothing in it
+#     but what the branch has, as in any clone.
+#   - In .git there is nothing but what is on one list, that of strays().
+# All else goes, and is said; then it is all asked again, and there is no copy where something
+# is still there.
+
+# What this script has made: .git, and the file .git of each submodule with its line. By their
+# paths in the copy.
+declare -A VETTED=()
+last_look() {
+  local round kind path other rc
+  local -a list=() named=() stray=() bad=() folders=()
+  for round in 1 2; do
+    named=() stray=() bad=() folders=() rc=0
+    timed 900 strays > "$TMP/list" 2>"$ERR" || rc=$?
+    (( rc != 124 )) || refuse "the copy has so many files that they could not be looked at in 15 minutes"
+    (( rc == 0 )) || failed "the copy cannot be looked at: $(reason)"
+    mapfile -t -d '' list < "$TMP/list"
+    for path in "${list[@]}"; do
+      kind="${path%% *}" path="${path#* }"
+      case "$kind" in
+        named) is_vetted "$path" || named+=("$path") ;;
+        stray) stray+=("$path") ;;
+        # Where it has a .git of ours, git finds that one first.
+        takes) [[ -n "${VETTED["/$path"]:-}${VETTED["/$path/.git"]:-}" ]] || folders+=("$path") ;;
+      esac
+    done
+    (( ${#named[@]} + ${#folders[@]} == 0 )) || branches > "$TMP/branches"
+    for path in "${named[@]}"; do of_the_branch "$path" || bad+=("$path"); done
+    for path in "${folders[@]}"; do
+      [[ "$path" != .git/* ]] || { stray+=("$path"); continue; }
+      not_the_branches "$path" > "$TMP/list" || failed "the copy cannot be compared with its branch: $(reason)"
+      mapfile -t -d '' list < "$TMP/list"
+      bad+=("${list[@]}")
+      (( ${#list[@]} == 0 )) || continue
+      for other in "${TRACKED[@]}"; do [[ "${other,,}" != "${path,,}" ]] || continue 2; done
+      TRACKED+=("$path")
+    done
+    (( ${#bad[@]} + ${#stray[@]} > 0 )) || return 0
+    (( round == 1 )) || refuse "there is no copy, since git on the host would take something in it for a repository, with settings that a container can have written: $(shown "${bad[0]:-${stray[0]}}")"
+    for path in "${bad[@]}" "${stray[@]}"; do is_free "$DEST/$path" || gone "$DEST/$path" || refuse "something cannot be removed from the copy: $(shown "$path")"; done
+    MADE_ONE+=("${bad[@]}") STRAY+=("${stray[@]}")
+  done
+}
+MADE_ONE=() STRAY=()
+# is_vetted <path>: whether it is one of VETTED, and still what was made there.
+is_vetted() {
+  local line=""
+  [[ -n "${VETTED["/$1"]:-}" && ! -L "$DEST/$1" ]] || return 1
+  [[ "$1" != .git ]] || { [[ -d "$DEST/.git" ]]; return; }
+  [[ -f "$DEST/$1" ]] && { IFS= read -r line; ! IFS= read -r _; } < "$DEST/$1" && [[ "$line" == "${VETTED["/$1"]}" ]]
+}
+# strays, for last_look(), by timed(): prints what it has to look at, each with a word before
+# it: `named` for what can be .git, `takes` for a folder that git_takes(), and `stray` for what
+# is in .git and not on the list. awk reads the names, a line for each, with another letter for
+# the end of a line in one. And each folder is asked, for only the disk itself knows all that it
+# takes for .git.
+strays() {
+  local folder top="${TOPS[$DEST]}"
+  ( cd -P -- "$top" && find . -mindepth 1 -print0 > "$TMP/all" && find .git ! -type d ! -type f -print0 > "$TMP/odd" ) || return 1
+  { printf '%s\n' "${R_TO[@]#"$DEST/"}" ''; tr '\n\000' '\001\n' < "$TMP/all"; } | LC_ALL=C awk '
+    function hex(s, n) { return length(s) == n && s !~ /[^0-9a-f]/ }
+    function object(s) { return hex(s, 40) || hex(s, 64) }
+    # The one list: what this script writes into a git directory, of all that git, git-lfs and
+    # git-crypt keep there.
+    function good(q,   n, s) {
+      if (q ~ /^(HEAD|config|packed-refs|index|shallow|hooks|info|logs|refs|objects|lfs|git-crypt)$/) return 1
+      if (q ~ /^(info\/(exclude|attributes|sparse-checkout)|logs\/HEAD|objects\/(info|pack)|lfs\/objects|git-crypt\/keys)$/) return 1
+      if (q ~ /^(logs\/)?refs\// || q == "logs/refs") return 1
+      n = split(q, s, "/")
+      if (s[1] == "objects" && s[2] == "pack") return n == 3 && s[3] ~ /^pack-[0-9a-f]*\.(pack|idx|rev|bitmap|mtimes|promisor)$/ && object(substr(s[3], 6, index(s[3], ".") - 6))
+      if (s[1] == "objects") return hex(s[2], 2) && (n == 2 || (n == 3 && object(s[2] s[3])))
+      if (s[1] == "lfs" && s[2] == "objects") return hex(s[3], 2) && (n == 3 || (hex(s[4], 2) && (n == 4 || (n == 5 && hex(s[5], 64)))))
+      return s[1] == "git-crypt" && s[2] == "keys" && n == 3 && s[3] !~ /[^A-Za-z0-9_-]/
+    }
+    # .git as git compares it for the disks of a Mac and of Windows, whatever this one is: letters
+    # that do not count, a short name, and what may stand at the end.
+    BEGIN { none = "\342\200\214|\342\200\215|\342\200\216|\342\200\217|\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|\342\201\252|\342\201\253|\342\201\254|\342\201\255|\342\201\256|\342\201\257|\357\273\277" }
+    function dot_git(b) {
+      b = tolower(b); if (b !~ /g/) return 0
+      gsub(none, "", b); sub(/[ .]*(:.*)?$/, "", b)
+      return b == ".git" || b ~ /^git~[0-9]+$/
+    }
+    !names { if ($0 == "") { names = 1; next } p = $0; own[p] = 1; while (sub(/\/[^\/]*$/, "", p)) above[p] = 1; next }
+    {
+      p = substr($0, 3); b = p; sub(/.*\//, "", b)
+      if (dot_git(b)) print "named " p
+      d = p; if (!sub(/\/[^\/]*$/, "", d)) d = "."
+      if (!(d in seen)) { seen[d] = 1; print "in " d }
+      if (p !~ /^\.git\// || (p in own) || (p in above)) next
+      if (d in out) { out[p] = 1; next }
+      while (!(d in own)) if (!sub(/\/[^\/]*$/, "", d)) break
+      if (!good(substr(p, length(d) + 2))) { out[p] = 1; print "stray " p }
+    }' | tr '\n\001' '\000\n' | while IFS= read -r -d '' folder; do
+      [[ "$folder" == "in "* ]] || { printf '%s\0' "$folder"; continue; }
+      folder="${folder#in }"
+      if [[ "$folder" == . ]]; then is_free "$top/.git" || printf 'named .git\0'; continue; fi
+      is_free "$top/$folder/.git" || printf 'named %s/.git\0' "$folder"
+      ! git_takes "$top/$folder" || printf 'takes %s\0' "$folder"
+    done
+  while IFS= read -r -d '' folder; do printf 'stray %s\0' "$folder"; done < "$TMP/odd"
+}
+# branches, for last_look(): prints the paths in the copy of all that the branch and those of
+# the submodules have, and of what is there for each of them.
+branches() {
+  local i place
+  for i in "${!R_FOLDER[@]}"; do
+    place="${R_FOLDER[i]#"$DEST"}"; place="${place#/}"; place="${place:+$place/}"
+    UNDER="${place//$'\n'/$'\001'}" LC_ALL=C awk '{ sub(/^[^\t]*\t/, ""); print ENVIRON["UNDER"] $0 } END { print ENVIRON["UNDER"] ".git" }' "$TMP/git.$i/files"
+  done
+}
+# of_the_branch <path>: whether the branch has that very name, where the disk does not take it
+# for .git.
+of_the_branch() { [[ "$1" != ?(*/).git ]] && LC_ALL=C grep -qxF -e "${1//$'\n'/$'\001'}" "$TMP/branches"; }
+# not_the_branches <folder>: prints what is in it and the branch does not have, but of a folder
+# that it does not have only the name.
+not_the_branches() {
+  local fold=""
+  [[ ! "$DEST/.git" -ef "$DEST/.GIT" ]] || fold=1
+  { cat "$TMP/branches"; printf '\n'; tr '\n\000' '\001\n' < "$TMP/all"; } | AT="${1//$'\n'/$'\001'}/" FOLD="$fold" LC_ALL=C awk '
+    function same(q) { return ENVIRON["FOLD"] ? tolower(q) : q }
+    !all { if ($0 == "") { all = 1; next } p = same($0); do has[p] = 1; while (sub(/\/[^\/]*$/, "", p)); next }
+    {
+      p = substr($0, 3); if (index(p, ENVIRON["AT"]) != 1) next
+      d = p; sub(/\/[^\/]*$/, "", d)
+      if (d in out) out[p] = 1; else if (!(same(p) in has)) { out[p] = 1; print p }
+    }' | tr '\n\001' '\000\n'
+}
+
 # ── The whole ────────────────────────────────────────────────────────────────
 
 # no_git: ends where there is nothing to copy, with the word for that.
@@ -2181,7 +2339,10 @@ work() {
   # with a runme.sh in it that git status does not show.
   ! is_free "$DEST/.ai-containers" || way_to "$DEST/.ai-containers" || die "the folder .ai-containers cannot be made: $(reason)"
   for i in "${!R_TO[@]}"; do plant "$i"; done
+  last_look
   some WARNING "links in the original's git directory are not followed, and what they lead to is not in the copy. If you did not make them, remove the links, and nothing else; only if you made them, put what they lead to in their place" "${GIT_LINKS[@]}"
+  some WARNING "not in the copy, since git on the host would have taken it, or by it a folder of the branch's, for a repository, with settings that a container can have written" "${MADE_ONE[@]}"
+  some WARNING "not in the copy, since it was in .git, and is nothing that belongs there" "${STRAY[@]}"
   some WARNING "hooks that are links do not run in a copy; if you made them, a file in their place does. This one does not" "${HOOK_LINKS[@]}"
   if (( ${#TRACKED[@]} > 0 )); then
     these=""; for i in "${TRACKED[@]:0:3}"; do these+="${these:+, }$(shown "$i")"; done
