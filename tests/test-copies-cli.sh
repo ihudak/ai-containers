@@ -107,7 +107,7 @@ case "$1" in
   image|rm) ;;
   run)
     shift
-    placed=() judge=""
+    placed=() judge="" lists=""
     while [[ "$1" != timeout && $# -gt 0 ]]; do
       from="" to=""
       case "$1" in
@@ -119,6 +119,7 @@ case "$1" in
       shift
       case "$to" in
         /copy-judge.sh) judge="$from" ;;
+        /walked) lists="$from" ;;
         "$WS"/*) placed+=("$from"$'\t'"$to") ;;
       esac
     done
@@ -131,21 +132,9 @@ case "$1" in
     mkdir "$FAKE/vm/tmp"; TMPDIR="$FAKE/vm/tmp"; unset HOME
     cp "$judge" "$FAKE/vm/judge.sh"; judge="$FAKE/vm/judge.sh"   # a path without a space
     [[ ! -e "$FAKE/during" ]] || bash "$FAKE/during"
-    args=("${@//\/copy-judge.sh/$judge}")
-    # A mount shows the same files; here they are copied, and so all changed just now. What was
-    # changed after the moment asked for is touched once more, and that moment is a new one.
-    changed() { stat -c %.9Z -- "$1" 2>/dev/null || stat -f %Fc -- "$1"; }
-    : > "$FAKE/vm/copied"; sleep 0.02
-    for (( i = 6; i < ${#args[@]}; i += 3 )); do
-      [[ -n "${args[i+2]}" ]] || continue
-      for p in "${placed[@]}"; do
-        [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
-        while IFS= read -r -d '' f; do
-          ! awk -v a="$(changed "${p%%$'\t'*}/$f")" -v b="${args[i+2]}" 'BEGIN { exit !(a + 0 > b + 0) }' || touch -h -r "${p#*$'\t'}/$f" "${p#*$'\t'}/$f"
-        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o ! -path . -print0)
-      done
-      args[i+2]="$(changed "$FAKE/vm/copied")"
-    done
+    # A mount shows the same files; here they are copied, and so all changed just now. What is
+    # later than a moment is in the lists, so nobody asks the copies for that.
+    args=("${@//\/copy-judge.sh/$judge}"); args=("${args[@]/#\/walked\//$lists/}")
     "${args[@]}" ;;
   *) echo "a command nobody knows: $*" >&2; exit 125 ;;
 esac
@@ -193,7 +182,7 @@ engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"
 
 # moment: this one, as the disk has it, in seconds with their fraction.
-moment() { : > "$TMP/now"; stat -c %.9Y "$TMP/now" 2>/dev/null || stat -f %Fm "$TMP/now"; }
+moment() { : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"

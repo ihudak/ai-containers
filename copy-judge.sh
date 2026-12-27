@@ -16,6 +16,22 @@
 # tests/test-copy-judge.sh drives it against real repositories. It writes to
 # $TMPDIR alone.
 #
+# ── WHO GOES THROUGH THE FOLDERS ─────────────────────────────────────────────
+# Through a Mac's mount each folder costs some 10 ms, a node_modules of 6,600 a
+# minute. So copies-lib.sh has the host's find do it, which opens nothing, and hands
+# over two lists, <path>.found and <path>.later, with --walked <path>. Without it this
+# script searches by itself. A NUL ends each record: a name, from ./ on, links as
+# such, and at last what no name can be:
+#   found   each .git and each HEAD, in any letters, each pipe and device; then END, or
+#           FAILED and why, where find did not see everything
+#   later   with --ignored: whatever has a later change time than <seconds>, folders
+#           too, but no sockets; then END <seconds>
+# They say where to look and what is new, never what is in order: each .git and HEAD is
+# looked at here as if it had been found here. A list without its end, for another
+# moment, or without this folder's own .git is none, and then that is unread. A folder
+# that the user may look into and the container may not is not in them: git warns of it.
+# Nor is what came after the walk, which whoever keeps an answer has to date before it.
+#
 # ── WHY GIT GETS A STAND-IN FOR EACH GIT DIRECTORY ───────────────────────────
 # A repository's configuration can name programs that git then runs (filters,
 # hooks, a pager, fsmonitor) and files it opens (includes, attributes), of which
@@ -82,10 +98,12 @@ set -uo pipefail
 shopt -s nullglob dotglob globstar
 export LC_ALL=C
 exec </dev/null                    # nothing here may wait for the caller's input
+# No program is looked for in the folder one is in: from here on an agent wrote what is there.
+PATH="$(set -f; IFS=:; kept=""; for entry in $PATH; do [[ "$entry" != /* ]] || kept+=":$entry"; done; printf '%s' "${kept#:}")"
 
 usage() {
   cat <<'USAGE'
-Usage: copy-judge.sh <dir> [--first] [--ignored <seconds>]
+Usage: copy-judge.sh <dir> [--first] [--ignored <seconds> [--singles]] [--walked <path>]
 
 Says what is unfinished in the git repository <dir>. Records on stdout, one per
 line, fields split by a tab; a newline or tab in a name is printed as ?:
@@ -111,6 +129,9 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
                                  say, and how many such files, links and folders it
                                  has, itself among them, if any. Only a folder ends in
                                  a /, and only it has <n>
+  SINGLE <path>                  with --singles: an ignored file or link in no such
+                                 folder that is neither new nor changed, so that with
+                                 those of IGNORED they are all there are
   DONE                           the last line, only when everything was read
 
 <where> is . or the path, inside <dir>, of a linked worktree, of a repository,
@@ -127,6 +148,9 @@ where something was made or removed in that, too. A repository with a checkout i
 folder is asked as one, with its own files, and they are not in <n>. Where <seconds> are
 still to come, the ignored files are unread. In each checkout, what is named for its folder's
 sake alone comes last.
+
+--walked <path> has the lists <path>.found and, with --ignored, <path>.later of what is in
+<dir>, as the head of this script describes them. Then it searches no folder itself.
 
 --first stops at the first WORK, without DONE. What needs no look at the files
 (operations, branches, stashes, commits) is asked first, also without it.
@@ -209,6 +233,14 @@ declare -A STAND=()                # git directory → its stand-in
 STANDS=0
 UNSAFE=""                          # set where a git directory may not be opened
 
+# head_link <git directory>: whether its HEAD is a link that git takes for one, by its text alone:
+# an older git made it so, and a newer one with core.preferSymlinkRefs. HEAD_TO is that text.
+HEAD_TO=""
+head_link() {
+  [[ -L "$1/HEAD" ]] && HEAD_TO="$(readlink "$1/HEAD" && printf .)" || return 1
+  HEAD_TO="${HEAD_TO%$'\n'.}"
+  [[ "$HEAD_TO" == refs/* && "$HEAD_TO" != *[[:cntrl:]]* ]]
+}
 # plain <git directory>: whether all that git opens in it are files and folders.
 # git blocks opening a FIFO and never comes to the end of some devices, and a
 # link can lead to either. Not the loose objects: they can be thousands, each
@@ -218,6 +250,7 @@ plain() {
   for f in "$1"/{HEAD,index,config,config.worktree,commondir,gitdir,packed-refs,shallow,objects,refs,logs,info,reftable} \
            "$1"/sharedindex.* "$1"/{info,reftable,objects/pack}/* "$1"/objects/info/** "$1"/refs/** "$1"/logs/{HEAD,refs,refs/stash}; do
     [[ ! -L "$f" && ( ! -e "$f" || -f "$f" || -d "$f" ) ]] && continue
+    [[ "$f" != "$1/HEAD" ]] || ! head_link "$1" || continue
     UNSAFE=1
     because "${f#"$ROOT/"} is a link, a pipe or a device, which git could wait for without end"; return 1
   done
@@ -287,14 +320,18 @@ stand_in() {
   local -a links=() info=()
   FILES_IN=""
   plain "$1" || return 1
-  [[ -f "$1/HEAD" ]] || { because "it has no HEAD"; return 1; }
-  { mkdir "$s" && cp "$1/HEAD" "$s/HEAD"; } 2>"$TMP/err" || return 1
+  mkdir "$s" 2>"$TMP/err" || return 1
+  if head_link "$1"; then printf 'ref: %s\n' "$HEAD_TO" > "$s/HEAD"
+  else
+    [[ -f "$1/HEAD" ]] || { because "it has no HEAD"; return 1; }
+    cp "$1/HEAD" "$s/HEAD" 2>"$TMP/err" || return 1
+  fi
   if [[ "$1" == "$2" ]]; then
     [[ ! -e "$1/commondir" ]] || placeholder "$1/commondir" || { because "it keeps its refs in another folder"; return 1; }
     settings "$s/config" "$1/config" || return 1
     # Asked of the file system, not of the configuration: where that says so and
     # the system does not, git takes a new A.txt for the a.txt it knows.
-    [[ ! "$1/head" -ef "$1/HEAD" ]] || printf '[core]\n\tignorecase = true\n' >> "$s/config"
+    [[ -L "$1/OBJECTS" || ! "$1/OBJECTS" -ef "$1/objects" ]] || printf '[core]\n\tignorecase = true\n' >> "$s/config"
     for f in "$1"/{objects,packed-refs,shallow}; do [[ ! -e "$f" ]] || links+=("$f"); done
   else
     printf '%s\n' "${STAND[$2]}" > "$s/commondir"
@@ -660,6 +697,7 @@ judge_repository() {
   local -a gds=() wheres=() branches=()
   CHECKED_OUT=() FAR=() MADE=() BASE=() TIP=() SHALLOW=() CUT=""
   JUDGED[$c]=1
+  for gd in "$c"/worktrees/*/; do JUDGED[${gd%/}]=1; done    # also where it cannot be read, which says it for them
   stand_in "$c" "$c" || { unread "$2" "$(reason)"; return; }
   files_elsewhere "$c" "$2" "${3:-}"
   ON_REMOTE=(--glob='refs/ai-containers/known/*' --glob='refs/remotes/origin/*')
@@ -674,7 +712,6 @@ judge_repository() {
   gds=("$c") wheres=("$2") branches=("$HEAD_BRANCH")
   for gd in "$c"/worktrees/*/; do
     gd="${gd%/}" w="$2" folder=""
-    JUDGED[$gd]=1
     stand_in "$gd" "$c" || { unread "$2" "the linked worktree ${gd##*/}: $(reason)"; continue; }
     common_dir_of "$gd" named && [[ "$named" == "$c" ]] || unread "$2" "the linked worktree ${gd##*/}: it keeps its refs in another folder"
     if ! path_in "$gd/gitdir" "$gd" path; then unread "$2" "the linked worktree ${gd##*/}: its folder is not recorded"
@@ -730,29 +767,59 @@ judge_repository() {
 
 # ── The walk through the whole folder ────────────────────────────────────────
 
+# like_git <folder>: whether git can take it for a git directory. Something in it is called HEAD,
+# and something commondir, or objects and refs, which can be links that lead anywhere. A plain
+# file called objects or refs holds nothing: a remote's branches can have these names, beside
+# its HEAD. With a commondir the refs are somewhere else, as a linked worktree's are.
+there() { [[ -e "$1" || -L "$1" ]]; }
+like_git() {
+  there "$1/HEAD" || return 1
+  ! there "$1/commondir" || return 0
+  there "$1/objects" && there "$1/refs" && [[ ( -L "$1/objects" || ! -f "$1/objects" ) && ( -L "$1/refs" || ! -f "$1/refs" ) ]]
+}
 # survey: finds each .git below ROOT's own (FOUND) and each folder that looks like
 # a git directory (GIT_DIRS), in ignored folders too, and makes sure that git can
 # open all there is: no FIFO or device, and no folder that may not be entered,
 # which hides what is in it and which git status only warns about. find follows no
 # link, and one to a device is no danger outside a git directory: git does not
-# follow it, or asks for its size first, which is none.
+# follow it, or asks for its size first, which is none. With --walked somebody else had find
+# do it, which printed whatever is neither a .git nor a HEAD for being a pipe or a device.
 FOUND=() GIT_DIRS=()
 survey() {
-  local p rc=""
+  local p end="" own="" told="$TMP/found"
+  if [[ -n "$WALKED" ]]; then told="$WALKED.found"
+  elif (cd -- "$ROOT" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$told" 2>"$TMP/err"; then printf 'END\0' >> "$told"
+  else printf 'FAILED %s\0' "$(reason)" >> "$told"; fi
+  [[ -r "$told" ]] || { unread . "not all of it could be searched: there is no list of what is in it"; return 1; }
   while IFS= read -r -d '' p; do
-    if [[ "$p" == 'status '* ]]; then rc="${p#status }"
-    elif [[ ! -L "$p" && ( -p "$p" || -b "$p" || -c "$p" ) ]]; then
+    [[ -z "$end" ]] || { end="FAILED the list of what is in it goes on after its end"; break; }
+    [[ "$p" == ./* ]] || { end="$p"; continue; }
+    p="$ROOT/${p#./}"
+    if [[ ! -L "$p" && ( -p "$p" || -b "$p" || -c "$p" ) ]] || [[ "${p##*/}" != .[gG][iI][tT] && "${p##*/}" != [hH][eE][aA][dD] ]]; then
       unread . "${p#"$ROOT/"} is a pipe or a device, which git could wait for without end"; return 1
     elif [[ "${p##*/}" == .[gG][iI][tT] ]]; then
       # In other letters it is git's where the file system does not tell them apart.
-      [[ "${p%/*}" == "$ROOT" ]] || [[ "$p" != */.git && ! "$p" -ef "${p%/*}/.git" ]] || FOUND+=("${p%/*}")
-    elif [[ "$p" == */HEAD && -d "${p%/HEAD}/objects" && -d "${p%/HEAD}/refs" ]]; then
-      p="${p%/HEAD}"; [[ ! "$p" -ef "${p%/*}/.git" ]] || p="${p%/*}/.git"
+      if [[ "${p%/*}" == "$ROOT" ]]; then [[ ! "$p" -ef "$ROOT/.git" ]] || own=1
+      elif [[ "$p" == */.git || "$p" -ef "${p%/*}/.git" ]]; then FOUND+=("${p%/*}"); fi
+    elif like_git "${p%/*}"; then
+      p="${p%/*}"; [[ ! "$p" -ef "${p%/*}/.git" ]] || p="${p%/*}/.git"
       GIT_DIRS+=("$p")
     fi
-  done < <(find "$ROOT" \( -type p -o -type b -o -type c -o -iname .git -o -name HEAD \) -print0 2>"$TMP/err"
-           printf 'status %s\0' "$?")
-  [[ "$rc" == 0 ]] || { unread . "not all of it could be searched: $(reason)"; return 1; }
+  done < "$told"
+  if [[ "$end" == END && -z "$own" ]]; then end="FAILED the list of what is in it is one of another folder"; fi
+  [[ "$end" == END ]] && return
+  [[ "$end" == 'FAILED '* ]] || end="FAILED the list of what is in it was cut short"
+  unread . "not all of it could be searched: ${end#FAILED }"; return 1
+}
+# read_later: makes $TMP/later of the list of what is later, a line for each name, as awk has
+# them: see touched(). Once; 1 where it is not whole, or for another moment.
+read_later() {
+  [[ ! -e "$TMP/later" ]] || return 0
+  [[ -r "$WALKED.later" ]] && tr '\n\000' '\001\n' < "$WALKED.later" | END="END $SINCE" awk '
+    ended { exit bad = 1 }
+    /^\.(\/|$)/ { print; next }
+    { if ($0 != ENVIRON["END"]) exit bad = 1; ended = 1 }
+    END { exit bad || !ended }' > "$TMP/later.new" && mv "$TMP/later.new" "$TMP/later"
 }
 
 # judge_found: asks each repository the survey found what ROOT's own was asked.
@@ -768,10 +835,15 @@ judge_found() {
     elif [[ "$gd" == "$common" && -z "${JUDGED[$gd]:-}" ]]; then judge_repository "$gd" "$w" "$dir"
     else dirs+=("$dir") gits+=("$gd"); fi
   done
-  for gd in "${GIT_DIRS[@]}"; do
-    [[ -z "${JUDGED[$gd]:-}" ]] || continue
-    where_of "$gd" w
-    judge_repository "$gd" "$w"
+  # Those with a commondir last: a linked worktree's is known once its repository was asked.
+  # Any other is unread, since its refs are somewhere else.
+  for i in 1 2; do
+    for gd in "${GIT_DIRS[@]}"; do
+      [[ -z "${JUDGED[$gd]:-}" ]] || continue
+      [[ "$i" == 2 ]] || ! there "$gd/commondir" || continue
+      where_of "$gd" w
+      judge_repository "$gd" "$w"
+    done
   done
   # What is left are linked worktrees: at the place on record, and known by now,
   # or moved, or a second checkout with the same git directory.
@@ -964,8 +1036,16 @@ unknown() {
                             gw "$2" "$1" ls-files -z --others --exclude-standard -- "${HOLLOW[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
   [[ "${LIST[-1]}" == 'status 0' ]] || return 1
   unset 'LIST[-1]'
+  entered
 }
 
+# entered, after a git that went through the files: whether it could look into every folder. It
+# only warns of one that it could not, and says nothing of what is in there.
+entered() {
+  local line
+  line="$(grep -m 1 '^warning: could not open directory' "$TMP/err")" || return 0
+  because "$line"
+}
 # files <checkout> <git directory> <where>: what git status sees, every option of
 # it named, and what take_index found moved, each path once. With --ignored it also lists
 # the ignored files, last, and a folder alone where a rule matches the folder itself: those
@@ -985,7 +1065,7 @@ files() {
       *) change=$(( change + 1 )); [[ ! -s "$TMP/filtered" ]] || loose+=("${entry:3}"); [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
     esac
   done < "$TMP/status"
-  if [[ "$rc" == 0 ]]; then LISTED=1; else unread "$3" "git status: $(reason)"; fi
+  if [[ "$rc" == 0 ]] && entered; then LISTED=1; else unread "$3" "git status: $(reason)"; fi
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
   untracked=$(( untracked + ${#LIST[@]} ))
   for entry in "${MOVED[@]}"; do [[ -z "$entry" ]] || change=$(( change + 1 )); done
@@ -1002,17 +1082,20 @@ files() {
 # a step only for a name with a newline or a \001 in it, which it fetches from git's list by its
 # number. A file belongs to the folder in the list that it lies in, if to any; or to a
 # repository inside with a checkout, which is asked by itself. The ways are the folders that
-# lead to what is in the list, from ROOT on, which is not one of them.
+# lead to what is in the list, from ROOT on, which is not one of them. With --walked nothing of
+# it is asked for its change time, and no ignored folder looked into: what is in the list of
+# what is later is later. awk gets that as a change time of 2, or of 0, and a moment of 1.
 ignored() {
-  local prefix="" i way up=.
+  local prefix="" i way up=. since="$SINCE"
   local -a one=() files=() folders=() ways=()
   [[ "$3" == . ]] || prefix="${1#"$ROOT/"}/"
   [[ -n "$LISTED" ]] || { unread "$3" "the ignored files: git could not list them"; return; }
   printf -v i '%(%s)T' -1
   (( 10#${SINCE%%.*} <= i )) || { unread "$3" "the ignored files: the moment to compare them with is still to come"; return; }
+  if [[ -n "$WALKED" ]]; then read_later || { unread "$3" "the ignored files: the list of what is later is not there, was cut short, or is for another moment"; return; }; since=1; fi
   if (( ${#HOLLOW[@]} > 0 )); then
     GIT_INDEX_FILE="${STAND[$2]}/index.hollow" GIT_LITERAL_PATHSPECS=1 gw "$2" "$1" status --porcelain=v1 -z --untracked-files=all \
-      --ignore-submodules=all --no-renames --ignored=matching -- "${HOLLOW[@]}" >> "$TMP/status" 2>"$TMP/err" || { unread "$3" "the ignored files: $(reason)"; return; }
+      --ignore-submodules=all --no-renames --ignored=matching -- "${HOLLOW[@]}" >> "$TMP/status" 2>"$TMP/err" && entered || { unread "$3" "the ignored files: $(reason)"; return; }
   fi
   for i in files folders ways odd listed; do : > "$TMP/$i"; done
   tr '\n\000' '\001\n' < "$TMP/status" | FILES="$TMP/files" FOLDERS="$TMP/folders" WAYS="$TMP/ways" ODD="$TMP/odd" LISTED="$TMP/listed" awk '
@@ -1034,13 +1117,16 @@ ignored() {
     way="${1:0:i}"; way="${way%/*}"; i=${#way}
   done
   encoded "${FOUND[@]#"$1"/}" > "$TMP/inside"
-  { (( ${#ways[@]} == 0 )) || printf '%s\0' "${ways[@]}"; tr '\n' '\000' < "$TMP/ways"; } | change_times "$1" > "$TMP/way_times" \
+  { (( ${#ways[@]} == 0 )) || printf '%s\0' "${ways[@]}"; tr '\n' '\000' < "$TMP/ways"; } | times "$1" "$prefix" > "$TMP/way_times" \
     || { unread "$3" "the ignored files: not all of their folders could be asked for their change time"; return; }
-  { (( ${#files[@]} == 0 )) || printf '%s\0' "${files[@]}"
-    tr '\n' '\000' < "$TMP/files"
-    { (( ${#folders[@]} == 0 )) || printf '%s\0' "${folders[@]}"; tr '\n' '\000' < "$TMP/folders"; } \
-      | (cd -- "$1" && xargs -0 -r sh -c 'exec find "$@" \( -type f -o -type l -o -type d \) -print0' sh 2>/dev/null)
-  } | change_times "$1" | LISTED="$TMP/listed" INSIDE="$TMP/inside" WAYS="$TMP/way_times" SINCE="$SINCE" PREFIX="$(encoded "$prefix")" awk '
+  {
+    { (( ${#files[@]} == 0 )) || printf '%s\0' "${files[@]}"
+      tr '\n' '\000' < "$TMP/files"
+      [[ -n "$WALKED" ]] || { (( ${#folders[@]} == 0 )) || printf '%s\0' "${folders[@]}"; tr '\n' '\000' < "$TMP/folders"; } \
+        | (cd -- "$1" && xargs -0 -r sh -c 'exec find "$@" \( -type f -o -type l -o -type d \) -print0' sh 2>/dev/null)
+    } | times "$1" "$prefix" && { [[ -z "$WALKED" ]] || PREFIX="./$(encoded "$prefix")" awk '
+      index($0, ENVIRON["PREFIX"]) == 1 { print "- ./" substr($0, length(ENVIRON["PREFIX"]) + 1) }' "$TMP/later"; }
+  } | LISTED="$TMP/listed" INSIDE="$TMP/inside" WAYS="$TMP/way_times" SINCE="$since" PREFIX="$(encoded "$prefix")" SINGLES="$SINGLES" awk '
       # As text and whole numbers: a number with a point loses the last digits. In the same
       # second, one without a fraction can be later.
       function later(time,   part, fraction) {
@@ -1079,9 +1165,11 @@ ignored() {
         i = index($0, " "); time = substr($0, 1, i - 1); name = substr($0, i + 3)
         if (name in inside) next
         folder = above(name); in_folder = (name in listed) ? name : folder == "" ? "" : of(folder)
-        if (in_folder != "") { if (later(time)) n[in_folder]++ }
+        if (time == "-") { if (in_folder != "") n[in_folder]++ }          # from the list of what is later: all it has
+        else if (in_folder != "") { if (later(time)) n[in_folder]++ }
         else if (later(time)) print "IGNORED\t" clean(prefix name)
         else if (came(folder)) came_with[++with] = name
+        else if (ENVIRON["SINGLES"] != "") print "SINGLE\t" clean(prefix name)
       }
       END {
         # What is named for the sake of a folder on its way alone comes last.
@@ -1089,12 +1177,28 @@ ignored() {
         for (i = 1; i <= with; i++) print "IGNORED\t" clean(prefix came_with[i])
         for (i = 1; i <= folders; i++) if (!(order[i] in n) && !(order[i] in inside) && came(above(order[i]))) print "IGNORED\t" clean(prefix order[i]) "/\t1"
       }'
-  [[ "${PIPESTATUS[*]}" == '0 0 0' ]] || unread "$3" "the ignored files: not all of them could be asked for their change time"
+  [[ "${PIPESTATUS[*]}" == '0 0' ]] || unread "$3" "the ignored files: not all of them could be asked for their change time"
+}
+
+# times <checkout> <its path in ROOT, with a / at its end, or nothing>: change_times, or with
+# --walked "2 <name>" for what is in the list of what is later, and "0 <name>" for all else.
+times() {
+  [[ -n "$WALKED" ]] || { change_times "$1"; return; }
+  tr '\n\000' '\001\n' | LATER="$TMP/later" PREFIX="$(encoded "$2")" awk '
+    BEGIN { prefix = ENVIRON["PREFIX"]; while ((getline line < ENVIRON["LATER"]) > 0) later[substr(line, 3)] = 1 }
+    {
+      name = prefix substr($0, 3)
+      if ($0 ~ /^\.\/\.(\.(\/\.\.)*)?$/) {                 # the checkout, or what it lies in
+        name = substr(prefix, 1, length(prefix) - 1)
+        for (up = $0; sub(/\.\.$/, "", up); sub(/\/$/, "", up)) sub(/\/[^\/]*$/, "", name)
+      }
+      print (name in later ? 2 : 0) " " $0
+    }'
 }
 
 # ── The whole ────────────────────────────────────────────────────────────────
 
-DIR="${1:-}" SINCE=""
+DIR="${1:-}" SINCE="" SINGLES="" WALKED=""
 case "$DIR" in
   -h|--help) usage; exit 0 ;;
   ''|-*) usage >&2; exit 1 ;;
@@ -1103,6 +1207,8 @@ shift
 while (( $# > 0 )); do
   if [[ "$1" == --first ]]; then FIRST=1; shift
   elif [[ "$1" == --ignored && "${2:-}" =~ ^[0-9]{1,11}(\.[0-9]{1,9})?$ ]]; then SINCE="$2"; shift 2
+  elif [[ "$1" == --singles && -n "$SINCE" ]]; then SINGLES=1; shift
+  elif [[ "$1" == --walked && -n "${2:-}" ]]; then WALKED="$2"; shift 2
   else usage >&2; exit 1; fi
 done
 

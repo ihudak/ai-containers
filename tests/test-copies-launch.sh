@@ -116,6 +116,7 @@ look() {
         [[ "$how" == ro && -e "$from" ]] || bad "a look with a mount that is not read-only, or of nothing: $from:$to:$how"
         case "$to" in
           /copy-judge.sh) cp "$from" "$vm/copy-judge.sh" ;;
+          /walked) cp -R "$from" "$vm/walked" ;;
           /workspace/*) mkdir -p "$vm${to%/*}" && cp -Rp "$from" "$vm$to" || exit 125 ;;
           *) bad "a look with a mount nobody knows: $from:$to" ;;
         esac ;;
@@ -126,7 +127,7 @@ look() {
   shift 4                                                  # the image, -k 2 <seconds>
   for a in "$@"; do
     a="${a//\/copy-judge.sh/"$vm/copy-judge.sh"}"
-    [[ "$a" != /workspace/* ]] || a="$vm$a"
+    [[ "$a" != /workspace/* && "$a" != /walked/* ]] || a="$vm$a"
     args+=("$a")
   done
   [[ ! -e "$FAKE/look" ]] || bash "$FAKE/look" || exit

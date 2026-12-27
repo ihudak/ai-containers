@@ -128,13 +128,13 @@ elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
   first="$2" every="$3"; shift 3
   while (( $# )); do
     src="${at["$2"]}"; set="${src%/*}"; recs=$'HEAD\t.\tmain\nDONE'
-    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" ${first:+"$first"} ${3:+--ignored "$3"})"
+    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" --walked "${at[/walked]}/${4##*/}" ${first:+"$first"} ${3:+--ignored "$3"})"
     elif [[ -f "$JUDGED/${set##*/}.$1" ]]; then recs="$(cat "$JUDGED/${set##*/}.$1")"; fi
     while IFS= read -r l; do
       [[ "$l" == IGNORED* && -z "$3" ]] || printf '%s\t%s\n' "$1" "$l"
     done <<< "$recs"
     [[ -z "$every" ]] || printf '%s\tSINGLES\n' "$1"    # no single file that the original lacks
-    shift 3
+    shift 4
   done
   exit 0
 fi

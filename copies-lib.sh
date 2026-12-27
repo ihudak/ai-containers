@@ -142,7 +142,7 @@ source "$_copies_here/sandbox-common.sh"
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
 COPIES_NAMES=()
 declare -A COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_HALF=()
-_copies_limit=30                   # seconds that a look at a set may take
+_copies_limit=30                   # seconds that a look at a set may take; as many for the walk before it
 
 _copies_say() { printf 'COPIES: %s\n' "$1" >&2; }
 _copies_error() { printf 'ERROR: %s\n' "$1" >&2; }
@@ -472,6 +472,7 @@ _copies_take() {
     # launch can be in use.
     find "${COPIES_PROJECT:?}/.sets" -maxdepth 1 -type f \( -name '.new.*' -o -name '.asked.*' \) \
       \( -mmin +1440 ! -name '*.now' -o -cmin +1440 \) -exec rm -f -- {} + 2>/dev/null || true
+    find "${COPIES_PROJECT:?}/.sets" -maxdepth 1 -type d -name '.asked.*' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
     [[ -n "$_copies_silent" ]] || _copies_sweep
     return 0
   done
@@ -704,33 +705,81 @@ _copies_ignore() {
   _copies_ignored_by="${folder%/}/${file##*/}"
 }
 # _copies_moment: this one, in seconds with their fraction, as the copies' disk has it: what
-# changes from now on has a later change time. 1 where the system does not say. Asked as GNU's
-# stat takes it, or macOS's.
+# changes from now on has a later change time. 1 where the system does not say.
 _copies_moment() {
   local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" now
   { : > "$file"; } 2>/dev/null || return 1
-  now="$(LC_ALL=C stat -c %.9Y -- "$file" 2>/dev/null || LC_ALL=C stat -f %Fm -- "$file" 2>/dev/null)" || now=""
+  now="$(_copies_date "$file")" || now=""
   rm -f -- "${file:?}"
   _copies_is_moment "$now" && printf '%s' "$now"
 }
+# _copies_date <file>: its date, in seconds with their fraction, as GNU's stat takes that, or
+# macOS's. uutils' stat, which Ubuntu has since 25.10 with GNU's beside it, cuts a fraction to
+# 100 ns: what changed just before the moment would be later than it.
+_copies_date() { LC_ALL=C gnustat -c %.9Y -- "$1" 2>/dev/null || LC_ALL=C stat -c %.9Y -- "$1" 2>/dev/null || LC_ALL=C stat -f %Fm -- "$1" 2>/dev/null; }
 _copies_is_moment() { [[ "$1" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]]; }
+# _copies_dated <file> <moment>: makes it, with that date, so that find can tell what is later.
+# 1 where it did not get it. A date a little before is as good, as of a touch that rounds: then
+# more is later. Where the moment has no fraction the disk may keep none, and what changed in
+# the same second counts, so it gets the second before.
+_copies_dated() {
+  local second="${2%.*}" fraction="${2#*.}" at is
+  [[ "$fraction" != 000000000 ]] || second=$(( second - 1 ))
+  TZ=UTC0 printf -v at '%(%Y-%m-%dT%H:%M:%S)T' "$second"
+  { : > "$1" && LC_ALL=C touch -d "$at.${fraction}Z" -- "$1"; } 2>/dev/null || return 1
+  is="$(_copies_date "$1")" && _copies_is_moment "$is" || return 1
+  [[ "${is%.*}" == "$second" ]] && ! _copies_later "$is" "$second.$fraction"
+}
 _copies_later() { (( ${1%.*} > ${2%.*} || ( ${1%.*} == ${2%.*} && 10#${1#*.} > 10#${2#*.} ) )); }   # <moment> <moment>
 
-# What runs in the container: $1 is --first or empty; $2 is set where all single files that git
-# ignores are wanted as well, the unchanged ones among them; then a repository, its place and the
-# moment to compare ignored files with, for each. What the script says on stderr can hold
+# _copies_walk <folder> <list> ["" | all | <file>]: for _copies_run, has find write what
+# copy-judge.sh has to know of a copy's folders, into <list>.found and, with a third argument,
+# <list>.later: everything, or what has a later change time than that file's date. The head of
+# copy-judge.sh says what is in them, and why the host does it. find opens no file and follows
+# no link. It goes through once, since that can take twenty seconds on a busy Mac; the few names
+# for the first list are written by a shell, so that two do not write to one file.
+_copies_walk() {
+  local -a wanted=(\( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \)) later=(-type s -o -print0)
+  # In the copy, find and its shell are not to be looked for in the folder one is in.
+  PATH="$(set -f; IFS=:; kept=""; for entry in $PATH; do [[ "$entry" != /* ]] || kept+=":$entry"; done; printf '%s' "${kept#:}")"
+  cd -- "$1" && : > "$2.found" || exit 1
+  export LC_ALL=C
+  [[ -n "${3:-}" ]] || exec find . "${wanted[@]}" -print0 > "$2.found"
+  [[ "$3" == all ]] || later=(! -cnewer "$3" -o "${later[@]}")
+  # shellcheck disable=SC2016  # the shell that find starts expands it
+  exec find . \( "${later[@]}" \) "${wanted[@]}" -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.found" {} + > "$2.later"
+}
+# _copies_lists <folder> <list> <moment, or ""> <seconds>: the lists of a copy, each with its end.
+# With 1 for the moment everything is later. A walk that did not see everything is one that
+# copy-judge.sh says of what it was; so is a list that cannot be written, which has no end.
+_copies_lists() {
+  local rc=0 than="${3:+$2.date}"
+  [[ "$3" != 1 ]] || than=all
+  _copies_run "$4" _copies_walk "$1" "$2" "$than" || rc=$?
+  {
+    case "$rc" in
+      0) [[ -z "$3" ]] || printf 'END %s\0' "$3" >> "$2.later"
+         printf 'END\0' >> "$2.found" ;;
+      124) printf 'FAILED it took more than %s s\0' "$_copies_limit" >> "$2.found" ;;
+      *) printf 'FAILED %s\0' "${_copies_out[0]:-find failed and did not say why}" >> "$2.found" ;;
+    esac
+  } 2>/dev/null || true
+}
+
+# What runs in the container: $1 is --first or empty; $2 is set where the unchanged ones of the
+# single files that git ignores are wanted as well; then a repository, its place, the moment to
+# compare ignored files with, and its lists, for each. What the script says on stderr can hold
 # any name an agent gave a file, so it gets no repository's name before it.
 # shellcheck disable=SC2016  # the container's bash expands it
 _copies_judge_prog='
 first="$1" all="$2"; shift 2
 while (( $# > 0 )); do
-  bash /copy-judge.sh "$2" ${first:+"$first"} ${3:+--ignored "$3"} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() }"
+  bash /copy-judge.sh "$2" --walked "$4" ${first:+"$first"} ${3:+--ignored "$3"} ${all:+--singles} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() }"
   rc="${PIPESTATUS[0]}"
   while IFS= read -r line; do printf "\t%s\n" "$line"; done < "$TMPDIR/err"
   [[ -z "$first" || "$rc" == 0 ]] || break
-  [[ -z "$all" || "$rc" != 0 ]] || bash /copy-judge.sh "$2" --ignored 1 2>/dev/null | NAME="$1" awk -F"\t" \
-    "\$1 == \"IGNORED\" && NF == 2 { print ENVIRON[\"NAME\"] \"\tSINGLE\t\" \$2 } \$1 == \"DONE\" { print ENVIRON[\"NAME\"] \"\tSINGLES\" }"
-  shift 3
+  [[ -z "$all" || "$rc" != 0 ]] || printf "%s\tSINGLES\n" "$1"
+  shift 4
 done'
 
 # _copies_into <file> <command>…: for _copies_run, what the command says goes to the file. bash
@@ -738,11 +787,18 @@ done'
 _copies_into() { exec "${@:2}" > "$1"; }
 # _copies_look <n> [--first] [--ignored [--all]]: judges the set, into _copies_found, and what
 # git ignores and is new or changed into _copies_files, which can be very much; with --all
-# every single file that git ignores into _copies_singles, and /<repository> into
-# _copies_singles_of where that is complete. 0 where all of it was read. One container for the
-# whole set; a second one only for copies that had the same place in the set's container, one
-# after the other.
+# each single file that git ignores and that is neither into _copies_singles, and /<repository>
+# into _copies_singles_of where those two have all of them. 0 where all of it was read. One
+# container for the whole set; a second one only for copies that had the same place in the set's
+# container, one after the other. Before it, each copy's folders are walked through here.
 _copies_look() {
+  local rc=0 lists="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.lists"
+  _copies_look_by "$lists" "$@" || rc=$?
+  rm -rf -- "${lists:?}"
+  return "$rc"
+}
+_copies_look_by() {
+  local lists="$1" until=$(( SECONDS + _copies_limit )) k=0; shift
   local n="$1" first="" ignored="" all="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
   local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" known
   local -a todo asked tools=() mounts later marks=() lines
@@ -759,7 +815,8 @@ _copies_look() {
   why=""
   if [[ ! "$mem" =~ ^[1-9][0-9]*[kKmMgG]?$ ]]; then why="REPO_HELPER_MEMORY is not a size such as 4g: $mem"
   elif ! _copies_image; then why="the image $seed_image is not there"
-  elif ! docker_bind tools "$_copies_here/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" \
+  elif ! mkdir -m 700 -- "$lists" 2>/dev/null; then why="nothing can be written to $COPIES_PROJECT/.sets"
+  elif ! docker_bind tools "$_copies_here/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" || ! docker_bind tools "$lists" /walked ro "The folder for the copies" \
     || { [[ -n "$_copies_ignored_by" ]] && ! docker_bind tools "$_copies_ignored_by" /git-ignore ro "Your git ignore file"; }; then
     why="docker cannot be given what judges it"
   fi
@@ -789,9 +846,10 @@ _copies_look() {
         # a set of an older version, or one that is still to come, since the clock was set back.
         since=1
         if [[ -n "$now" ]] && _copies_read "$COPIES_PROJECT/.sets/$n/made.$name" && _copies_is_moment "$_copies_text" \
-          && ! _copies_later "$_copies_text" "$now"; then since="$_copies_text"; fi
+          && ! _copies_later "$_copies_text" "$now" && _copies_dated "$lists/$k.date" "$_copies_text"; then since="$_copies_text"; fi
       fi
-      asked+=("$name" "$place" "$since") looked[$name]=1
+      _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))"
+      asked+=("$name" "$place" "$since" "/walked/$k") looked[$name]=1 k=$(( k + 1 ))
     done
     todo=("${later[@]}")
     [[ -z "$first" || "$rc" == 0 ]] || return 1
@@ -832,7 +890,7 @@ _copies_look() {
       why="looking at it took more than $_copies_limit s, and was ended"
       _copies_run 10 docker rm -f "$box" || true
     fi
-    for (( i = 0; i < ${#asked[@]}; i += 3 )); do
+    for (( i = 0; i < ${#asked[@]}; i += 4 )); do
       name="${asked[i]}"
       [[ -z "${read[$name]:-}" ]] || continue
       rc=1
@@ -1019,7 +1077,7 @@ copies_work() {
 # _copies_looking: says once what takes so long.
 _copies_told=""
 _copies_looking() {
-  [[ -n "$_copies_told" ]] || _copies_say "looking for unfinished work; this can take up to $_copies_limit s for each set"
+  [[ -n "$_copies_told" ]] || _copies_say "looking for unfinished work; this can take up to $(( 2 * _copies_limit )) s for each set"
   _copies_told=1
 }
 _copies_count() { if [[ "$1" == 1 ]]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }   # <n> <one> <more>
@@ -1129,7 +1187,7 @@ copies_inspect() {
 # _copies_lines <text> <indent>: each line of it, that far in.
 _copies_lines() { local line; while IFS= read -r line; do printf '%s%s\n' "$2" "$line"; done <<< "${1%$'\n'}"; }
 # _copies_lack <repository>: the single files of _copies_singles that its original does not
-# have, whether they changed or not, into _copies_lacking: nobody else has them. A name with a
+# have, into _copies_lacking: they did not change, but nobody else has them. A name with a
 # newline or a tab in it comes with a ? there, and is listed rather than passed over.
 _copies_lacking=()
 _copies_lack() {
