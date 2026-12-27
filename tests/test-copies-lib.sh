@@ -108,8 +108,9 @@ command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-ju
 # $FAKE/log         each call, one line
 # $FAKE/containers  what `docker ps` finds: <label>|<owner>|<name>
 # $FAKE/bad         runs that it refused
-# and switches: silent, no-image, build-fails, dies, hangs, no-done, during (run
-# after the judge, before the container ends)
+# $FAKE/hanging     the process of a run that hangs
+# and switches: silent, no-image, build-fails, dies, killed, hangs, no-done, during
+# (run after the judge, before the container ends)
 cat > "$TMP/bin/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -126,7 +127,7 @@ case "$1" in
   rm) ;;
   run)
     shift
-    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" ignore=""
+    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" ignore="" mem="" swap="" pids=""
     while (( $# > 0 )); do
       from="" to="" how=""
       case "$1" in
@@ -138,6 +139,9 @@ case "$1" in
         --user) user="$2"; shift 2 ;;
         --name) name="$2"; shift 2 ;;
         --entrypoint) entry="$2"; shift 2 ;;
+        --memory) mem="$2"; shift 2 ;;
+        --memory-swap) swap="$2"; shift 2 ;;
+        --pids-limit) pids="$2"; shift 2 ;;
         -e) export "${2?}"; shift 2 ;;
         -v) IFS=: read -r from to how <<< "$2"; shift 2 ;;
         --mount) [[ "$2" =~ ^type=bind,\"source=(.*)\",\"destination=(.*)\",readonly$ ]] || bad "--mount $2"
@@ -161,10 +165,12 @@ case "$1" in
     fi
     [[ -n "$gone" && "$net" == none && -n "$ro" && "$tmpfs" == /tmp && "$user" == "$(id -u):$(id -g)" && -n "$name" && -n "$judge" ]] \
       || bad "not shut in: $gone,$net,$ro,$tmpfs,$user,$name"
+    [[ "$mem" == "${REPO_HELPER_MEMORY:-4g}" && "$swap" == "$mem" && "$pids" == 512 ]] || bad "not bounded: memory $mem, with swap $swap, processes $pids"
     [[ "$1" == ai-containers-seed && "$entry $2 $3" == 'timeout -k 2' && "$4" =~ ^[0-9]+$ ]] || bad "no time limit inside: $entry $*"
     shift 4
     [[ ! -e "$FAKE/dies" ]] || { echo 'OCI runtime create failed' >&2; exit 126; }
-    [[ ! -e "$FAKE/hangs" ]] || { trap '' TERM; sleep 60; exit 1; }
+    [[ ! -e "$FAKE/killed" ]] || exit 137
+    [[ ! -e "$FAKE/hangs" ]] || { echo $$ > "$FAKE/hanging"; trap '' TERM; exec sleep 60; }
     until mkdir "$FAKE/vm" 2>/dev/null; do sleep 0.02; done
     owner="$BASHPID"
     trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
@@ -231,7 +237,7 @@ world() {
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
-  rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,hangs,no-done,during}
+  rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
   : > "$FAKE/log"; : > "$FAKE/containers"
 }
 calls() { local n; n="$(grep -c "^$1 " "$FAKE/log")"; printf '%s' "${n:-0}"; }   # <docker command>
@@ -330,14 +336,32 @@ for how in dies no-done; do
 done
 world 1; : > "$FAKE/dies"; pick
 says "judge_fails: with docker's reason" "OCI runtime create failed"
+world 1; : > "$FAKE/killed"; pick
+is "judge_killed: for want of memory, say: passed over" "2|1" "$OUT"
+says "judge_killed: it says what can be done" "set 1 could not be checked" "REPO_HELPER_MEMORY"
+world 1; REPO_HELPER_MEMORY=9g pick
+is "judge_bounded: the memory can be raised, as for repo.sh" "1| 1" "$OUT $(grep -c -e '--memory 9g --memory-swap 9g ' "$FAKE/log")"
+world 1; REPO_HELPER_MEMORY='4g --privileged' pick
+is "judge_bounded: what is no size never gets to docker" "2|1 0" "$OUT $(calls run)"
+says "judge_bounded: and is named" "REPO_HELPER_MEMORY"
+# The client is ended also where there is no ps to ask whose child it is.
 world 1; : > "$FAKE/hangs"; SECONDS=0
-lib '_copies_limit=2; copies_pick ""; echo "$COPIES_SET"'
+lib '_copies_limit=2; ps() { [[ "$*" != *ppid* ]] && command ps "$@"; }; copies_pick ""; echo "$COPIES_SET"'
 is "judge_hangs: passed over" 2 "$OUT"
 says "judge_hangs: it says so" "took more than 2 s"
-if (( SECONDS < 30 )); then pass "judge_hangs: it was ended"; else fail "judge_hangs: it took $SECONDS s"; fi
+if (( SECONDS < 30 )); then pass "judge_hangs: the launch goes on"; else fail "judge_hangs: it took $SECONDS s"; fi
+hanging="$(cat "$FAKE/hanging")"
+if [[ -n "$hanging" && -z "$(line_of "$hanging")" ]]; then pass "judge_hangs: its client is ended"; else fail "judge_hangs: its client still runs: $(line_of "$hanging")"; fi
 name="$(sed -n 's/^run .*--name \([^ ]*\) .*/\1/p' "$FAKE/log")"
 if [[ -n "$name" ]] && grep -q "^rm -f $name " "$FAKE/log"; then pass "judge_hangs: its container is removed"
 else fail "judge_hangs: the container [$name] is not removed: $(cat "$FAKE/log")"; fi
+
+world 1 2 3; edit 1; edit 2
+pick; is "told: two sets are looked at before the third" "3|" "$OUT"
+is "told: one line says that it can take a while" 1 "$(grep -c '^COPIES: looking for unfinished work' "$TMP/err")"
+is "told: before anything else" "COPIES: looking for unfinished work" "$(head -n 1 "$TMP/err" | cut -c1-35)"
+pick 3; silent_on "told: not where nothing is looked at" "looking for"
+world 1; edit 1; pick; pick; silent_on "told: nor where the kept answer is enough" "looking for"
 
 world 1 2
 : > "$FAKE/no-image"
@@ -565,6 +589,14 @@ world 1
 gone_line > "$P/.sets/1/making.specs"; edit 1 specs
 pick; is "stopped_while_making: a copy that was finished is none that was stopped" "2|1" "$OUT"
 is "stopped_while_making: and keeps its work" more "$(tail -n 1 "$P/1/specs/a.txt")"
+world 1
+for f in .new.1.2 .asked.1.2 .asked.1.2.new; do
+  : > "$P/.sets/$f"; touch -t 202001010000 "$P/.sets/$f"; : > "$P/.sets/${f/1.2/3.4}"
+done
+: > "$P/.sets/.asked.3.4.now"; touch -t 200001010000 "$P/.sets/.asked.3.4.now"   # one in use
+lib 'copies_hold 1'
+is "leftovers: small files of launches that were stopped go after a day, others stay" ".asked.3.4 .asked.3.4.new .asked.3.4.now .new.3.4" "$(cd "$P/.sets" && echo .[an]*)"
+there "leftovers: and nothing else" "$P/.sets/project"
 for how in making. making.. making...; do
   world 1; gone_line > "$P/.sets/1/$how"
   pick; there "stopped_while_making: a record called $how removes nothing" "$P/1/bookstore/a.txt"
@@ -576,6 +608,11 @@ world 1
 rm "${P:?}/.sets/1/original.specs"; : > "$P/.sets/1/making.specs"
 pick; is "stopped_while_making: with a record that says nothing: in doubt" "2|1" "$OUT"
 lib 'copies_hold 1'; there "stopped_while_making: and it stays, also once a launch has the set" "$P/1/specs/a.txt"
+for odd_line in 'no line of a process' "$O/specs" 7; do
+  world 1; rm "${P:?}/.sets/1/original.specs"; printf '%s\n' "$odd_line" > "$P/.sets/1/making.specs"
+  pick; is "stopped_while_making: a record that names no process [${odd_line##*/}]: in doubt" "2|1" "$OUT"
+  lib 'copies_hold 1'; there "stopped_while_making: [${odd_line##*/}]: and the copy stays" "$P/1/specs/a.txt"
+done
 
 # The launcher alone is killed, and copy-make.sh goes on by itself.
 mkdir "$TMP/slow"; cp -R "$ENG/." "$TMP/slow/"
@@ -701,6 +738,12 @@ mkdir -p "$HOME/.config/git"; printf '.mine/\n' > "$HOME/.config/git/ignore"
 pick; is "global_ignore: ~/.config/git/ignore where none is named" "1|" "$OUT"
 printf '#\n' > "$HOME/.config/git/ignore"
 pick; is "global_ignore: once it says something else, the set is looked at again" "2|1" "$OUT"
+# A link that is turned to a file that was there before: no change time says so.
+printf '#\n' > "$TMP/older"; printf '.mine/\n' > "$TMP/hides"
+rm "${HOME:?}/.config/git/ignore"; ln -s "$TMP/hides" "$HOME/.config/git/ignore"
+sleep 1; lib 'copies_remember 1; copies_work 1'; is "global_ignore: through a link" "0|" "$RC|$OUT"
+ln -sfn "$TMP/older" "$HOME/.config/git/ignore"
+work_of; is "global_ignore: a link that leads to another file now" "1|specs: 1 new file" "$RC|$OUT"
 rm "${HOME:?}/.config/git/ignore"
 git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
@@ -708,21 +751,31 @@ git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
 world 1
 lib 'copies_remember 1'; is "remembered: judged once" "0|1" "$RC|$(calls run)"
-pick; pick; is "remembered: two launches later" "1|" "$OUT"
+pick; is "remembered: the next launch gets it" "1|" "$OUT"
 is "remembered: docker was not asked again" 1 "$(calls run)"
+not_there "remembered: the answer goes with the set: a launch that is killed keeps none" "$P/.sets/1/judged"
+lib 'copies_remember 1'; pick; is "remembered: and so on, once for each launch" "1| 2" "$OUT $(calls run)"
+lib 'copies_remember 1'; pick 1; not_there "remembered: also where the set was asked for" "$P/.sets/1/judged"
+# The clock was ahead when it was asked, and is right now: what is changed since is older.
+world 1; lib 'copies_remember 1'
+touch -t 209901010000 "$P/.sets/1/judged"; edit 1
+pick; is "remembered: an answer from the future is none" "2|1" "$OUT"
+lib 'copies_remember 1'; touch -t 209901010000 "$P/.sets/1/judged"; before="$(calls run)"
+work_of; is "remembered: whatever it says" "1|bookstore: 1 file changed $(( before + 1 ))" "$RC|$OUT $(calls run)"
 world 1; edit 1
-pick; first="$(said)"; pick
+pick; first="$(grep 'set 1' "$TMP/err")"; pick
 is "remembered_unfinished: also where a launch looked" 1 "$(calls run)"
-is "remembered_unfinished: with the same line" "$first" "$(said)"
+is "remembered_unfinished: with the same line, and no other" "$first" "$(cat "$TMP/err")"
 
 before=0
 kept() { world 1; lib 'copies_remember 1'; before="$(calls run)"; }
-changed() {  # <what> [<expected>]: judged anew, once
-  pick; is "changed_since: $1" "${2:-$OUT} $(( before + 1 ))" "$OUT $(calls run)"
+changed() {  # <what> <expected>: judged anew, once
+  pick; is "changed_since: $1" "$2 $(( before + 1 ))" "$OUT $(calls run)"
 }
-# copy-judge.sh does not see this one, and says so in its header; it is asked, though.
+# RED UNTIL feat/copies-fixes IS HERE: the library asks copy-judge.sh again, as it should,
+# and that one, which goes by size and date, has to compare the contents then.
 kept; touch -r "$P/1/bookstore/a.txt" "$TMP/date"; printf 'A.txt\n' > "$P/1/bookstore/a.txt"; touch -r "$TMP/date" "$P/1/bookstore/a.txt"
-changed "an edit that keeps size and date"
+changed "an edit that keeps size and date (needs the copy-judge.sh of feat/copies-fixes)" "2|1"
 kept; echo x > "$P/1/specs/x"; rm "${P:?}/1/specs/x"; changed "a file made and removed again" "1|"
 kept; g "$P/1/specs" fetch -q origin; changed "a git fetch" "1|"
 kept; echo other > "$P/1/bookstore/local.env"; changed "an ignored file" "1|"
@@ -745,14 +798,14 @@ pick; is "changed_while_judged: the next launch sees it" "2|1" "$OUT"
 
 for how in none empty link one-missing; do
   kept
-  judged="$P/.sets/1/judged"
+  judged="$P/.sets/1/judged"; touch -r "$judged" "$TMP/date"
   case "$how" in
     none) grep -v DONE "$judged" > "$TMP/answer"; cat "$TMP/answer" > "$judged" ;;
     empty) : > "$judged" ;;
     link) mv "$judged" "$TMP/answer"; ln -s "$TMP/answer" "$judged" ;;
     one-missing) grep -v '^specs' "$judged" > "$TMP/answer"; cat "$TMP/answer" > "$judged" ;;
   esac
-  touch -t 209901010000 "$TMP/answer" "$judged"
+  touch -r "$TMP/date" "$judged"
   pick; is "not_remembered ($how): judged anew" "1| $(( before + 1 ))" "$OUT $(calls run)"
 done
 world 1; : > "$FAKE/dies"; lib 'copies_remember 1'; is "not_remembered: an answer that failed" 1 "$RC"
@@ -776,7 +829,7 @@ is "judge_kept: and it stays theirs" "$(line_of "$HELD")" "$(cat "$P/.sets/1/lau
 edit 1; only_kept; is "judge_kept: once they changed something: nothing" "1|" "$RC|$OUT"
 ends
 printf '*.tmp\n' > "$TMP/their-ignore"
-for how in nothing edit ignored new-ignore other-ignore judge record stranger; do
+for how in nothing edit ignored new-ignore other-ignore judge record stranger clock; do
   git config --file "$TMP/gitconfig" core.excludesFile "$TMP/their-ignore"
   kept
   case "$how" in
@@ -788,6 +841,7 @@ for how in nothing edit ignored new-ignore other-ignore judge record stranger; d
     judge) cp "$ENG/copy-judge.sh" "$TMP/judge"; cat "$TMP/judge" > "$ENG/copy-judge.sh" ;;
     record) rm "${P:?}/.sets/1/original.specs" ;;
     stranger) echo note > "$P/1/note.txt" ;;
+    clock) touch -t 209901010000 "$P/.sets/1/judged" ;;   # set back since
   esac
   only_kept
   if [[ "$how" == nothing ]]; then is "judge_kept: nothing changed" 0 "$RC"
@@ -826,6 +880,19 @@ is "two_projects_one_name: each finds its own again" "0|bookstore $second" "$(fi
 is "two_projects_one_name: a third has none" "1|" "$(find_it "$TMP/three/bookstore/.ai-containers")"
 rm -rf "${P:?}"
 is "two_projects_one_name: the second keeps its own where the name is free again" "$second" "$(find_it "$TMP/two/bookstore/.ai-containers" --make)"
+# Two first launches at one moment: the other one makes the folder after this one has found
+# none of its own, and before it asks whether the name can be had.
+world; rm -rf "${SANDBOX_COPIES_DIR:?}"
+first_two="$(p_timeout 60 bash -c 'set -euo pipefail; source "$ENG/copies-lib.sh"
+  eval "as_it_is$(declare -f _copies_claimable)"
+  _copies_claimable() {
+    [[ -e "$1/.sets/project" ]] || bash -c "source \"\$ENG/copies-lib.sh\"; copies_project \"\$1\" --make" _ "$launcher"
+    as_it_is_copies_claimable "$1"
+  }
+  launcher="$1"; copies_project "$1" --make; echo "${COPIES_PROJECT##*/}"' _ "$LAUNCHER" 2>"$TMP/err")"
+is "two_first_launches: both get the one folder" "bookstore" "$first_two"
+is "two_first_launches: and there is no other" "bookstore" "$(ls "$SANDBOX_COPIES_DIR")"
+world; rm -rf "${SANDBOX_COPIES_DIR:?}"
 mkdir -p "$P"; echo mine > "$P/file"
 [[ "$(find_it "$LAUNCHER" --make)" =~ ^0\|bookstore_[0-9]+$ ]] && pass "two_projects_one_name: a folder of the user's own is not taken" || fail "a folder of the user's own is taken"
 is "two_projects_one_name: nor written to" file "$(ls -A "$P")"

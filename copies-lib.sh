@@ -26,7 +26,7 @@
 #     <n>/path.<repository>    where the set's container has it
 #     <n>/made.<repository>    its date is when the copy was finished
 #     <n>/judged               what was found in the set; its date is the moment
-#                              before it was asked
+#                              before it was asked. Gone once a launch gets the set
 # <repository> is the original's own name, or where that is taken in the set or cannot
 # be used, the name workcopy_tag() gives. All folders have mode 700: a copy holds what
 # the original's permissions may keep from others.
@@ -71,7 +71,8 @@
 #       record, and a record `WORK . unread <why>` for each that could not be looked at
 #       and for anything in the set's folder that no launch made. 0 where all of it was
 #       read. --first ends at the first WORK; --ignored lists the ignored files that are
-#       new or changed since the copy was made, which can be very many.
+#       new or changed since the copy was made, which can be very many. The container gets
+#       REPO_HELPER_MEMORY, or 4g.
 #   copies_judge <n> --kept
 #       The same records from the kept answer, without docker, and nothing else. 1 and no
 #       output where there is none, where it is not of every copy to its end, or where
@@ -207,6 +208,9 @@ _copies_put() {
 # _copies_unrecorded: says why the last _copies_put failed.
 _copies_unrecorded() { _copies_error "nothing can be recorded in $(_ac_term "$COPIES_PROJECT/.sets"): $(_ac_term "${_copies_text##*: }")"; }
 
+# _copies_is_line <text>: whether it is one of _seed_proc's. A record that says anything else
+# names no process, so nobody can say that its process is gone.
+_copies_is_line() { [[ "$1" =~ ^[0-9]+\ [^[:space:]]+$ ]]; }
 # _copies_self: sets _copies_me, the line that names this launch; 1 where the system does
 # not say when it began.
 _copies_me=""
@@ -260,11 +264,12 @@ _copies_unlock() { rm -f -- "${COPIES_PROJECT:?}/.sets/.lock/${_copies_me:?}"; }
 # _copies_out. Its status, or 124 where it was ended after that time.
 _copies_out=()
 _copies_run() {
-  local end=$(( SECONDS + $1 )) fd process line rc parent
+  local end=$(( SECONDS + $1 )) fd process born line rc
   shift
   _copies_out=()
   exec {fd}< <(exec "$@" 2>&1 </dev/null)
   process=$!
+  born="$(_seed_proc "$process")"
   while :; do
     rc=0 line=""
     (( SECONDS < end )) || { rc=142; break; }
@@ -274,9 +279,8 @@ _copies_run() {
   done
   exec {fd}<&-
   if (( rc > 128 )); then
-    # Only while it is this shell's own: were it gone, its number could be anybody's by now.
-    parent="$(ps -o ppid= -p "$process" 2>/dev/null)" || parent=""
-    [[ "${parent//[[:space:]]/}" != "$BASHPID" ]] || kill -KILL "$process" 2>/dev/null || true
+    # Only while it is still that process: were it gone, its number could be anybody's by now.
+    [[ -z "$born" || "$(_seed_proc "$process")" != "$born" ]] || kill -KILL "$process" 2>/dev/null || true
     return 124
   fi
   rc=0; wait "$process" || rc=$?
@@ -320,7 +324,7 @@ _copies_busy() {
   _copies_who="" _copies_was="" _copies_own=""
   _copies_self || true
   _copies_read "$rec" || rc=$?
-  if (( rc == 2 )) || [[ -n "$_copies_text" && ! "$_copies_text" =~ ^[0-9]+\ [^[:space:]]+$ ]]; then
+  if (( rc == 2 )) || { (( rc == 0 )) && ! _copies_is_line "$_copies_text"; }; then
     _copies_who="somebody unknown, since this record says nothing: $rec (remove it if no container has the set)"
     return 0
   elif [[ -n "$_copies_text" ]]; then
@@ -366,6 +370,10 @@ _copies_take() {
     fi
     _copies_who=""
     _copies_tidy "$1"
+    # Small files of launches that were stopped while they wrote. A *.now has a false date,
+    # and one of another launch can be in use.
+    find "${COPIES_PROJECT:?}/.sets" -maxdepth 1 -type f \( -name '.new.*' -o -name '.asked.*' \) \
+      \( -mtime +1 ! -name '*.now' -o -ctime +1 \) -exec rm -f -- {} + 2>/dev/null || true
     return 0
   done
   return 1
@@ -409,7 +417,7 @@ _copies_tidy() {
   for rec in "$recs"/making.*; do
     name="${rec##*/making.}"
     _copies_named "$name" && _copies_read "$rec" || continue
-    [[ "$_copies_text" != "$_copies_me" ]] && ! _copies_alive "$_copies_text" || continue
+    _copies_is_line "$_copies_text" && [[ "$_copies_text" != "$_copies_me" ]] && ! _copies_alive "$_copies_text" || continue
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]]; then
       half="$COPIES_PROJECT/$1/$name"
       if [[ -e "$half" || -L "$half" ]]; then
@@ -470,6 +478,8 @@ copies_project() {
   if [[ -d "$dir" ]] || why="$(mkdir -p -m 700 -- "$dir" 2>&1)"; then
     for name in "$base" "$tag"; do
       if ! _copies_claimable "$dir/$name"; then
+        # Another first launch of this project can have made it since the look above.
+        ! _copies_is_mine "$dir/$name" "$launcher" || { COPIES_PROJECT="$dir/$name"; return 0; }
         rc=0; _copies_read "$dir/$name/.sets/project" || rc=$?
         (( rc != 2 )) || _copies_say "$(_ac_term "$dir/$name") does not say whose sets it holds, and is left alone: its file .sets/project should name a launcher directory"
         continue
@@ -559,7 +569,7 @@ _copies_strange() {
     [[ "$name" != .DS_Store ]] || continue
     for known in "${_copies_names[@]}"; do [[ "$known" != "$name" ]] || continue 2; done
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]] && _copies_read "$recs/making.$name" \
-      && ! _copies_alive "$_copies_text"; then continue; fi
+      && _copies_is_line "$_copies_text" && ! _copies_alive "$_copies_text"; then continue; fi
     _copies_unread "$name" "it is no copy that a launch has finished, or its record is lost"
   done
 }
@@ -575,14 +585,15 @@ _copies_image() {
 }
 # _copies_ignore: sets _copies_ignored_by, the user's own ignore file, without which what
 # it hides would count as unfinished; empty where there is none. As git finds it, in the
-# user's configuration alone. /dev/null and other devices are none.
+# user's configuration alone, and without links, so that a link which leads to another file
+# now gives another name. /dev/null and other devices are none.
 _copies_ignored_by=""
 _copies_ignore() {
   local file
   file="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG; git -C / config --type=path --get core.excludesFile 2>/dev/null)" \
     || file="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
   _copies_ignored_by=""
-  [[ "$file" != /* || ! -f "$file" || ! -r "$file" ]] || _copies_ignored_by="$file"
+  [[ "$file" != /* || ! -f "$file" || ! -r "$file" ]] || _copies_ignored_by="$(resolve_path "$file")"
 }
 _copies_date() { stat -c %Y -- "$1" 2>/dev/null || stat -f %m -- "$1" 2>/dev/null; }   # <file>: in seconds, asked as GNU's stat takes it, or macOS's
 
@@ -604,7 +615,7 @@ done'
 # of it was read. One container for the whole set; a second one only for copies that had
 # the same place in the set's container, one after the other.
 _copies_look() {
-  local n="$1" first="" ignored="" arg i rc=0 name place since box why ended line rest
+  local n="$1" first="" ignored="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
   local -a todo asked tools=() mounts later
   local -A places looked read worked
   for arg in "${@:2}"; do
@@ -617,7 +628,8 @@ _copies_look() {
   (( ${#_copies_names[@]} > 0 )) || return "$rc"
   _copies_ignore
   why=""
-  if ! _copies_image; then why="the image $seed_image is not there"
+  if [[ ! "$mem" =~ ^[1-9][0-9]*[kKmMgG]?$ ]]; then why="REPO_HELPER_MEMORY is not a size such as 4g: $mem"
+  elif ! _copies_image; then why="the image $seed_image is not there"
   elif ! docker_bind tools "$_copies_here/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" \
     || { [[ -n "$_copies_ignored_by" ]] && ! docker_bind tools "$_copies_ignored_by" /git-ignore ro "Your git ignore file"; }; then
     why="docker cannot be given what judges it"
@@ -648,13 +660,19 @@ _copies_look() {
     [[ -z "$first" || "$rc" == 0 ]] || return 1
     (( ${#asked[@]} > 0 )) || continue
 
-    # The time limit inside is for where this launch does not live to see the end.
+    # Bounded as git_helper_run() bounds its container, since git runs on what an agent wrote;
+    # what lands in /tmp counts as memory too. The time limit inside is for where this launch
+    # does not live to see the end.
     box="ai-containers-judge-$$-$RANDOM" why="" ended=""
     _copies_run "$_copies_limit" docker run --rm --pull=never --name "$box" --network none --read-only --tmpfs /tmp \
+      --memory "$mem" --memory-swap "$mem" --pids-limit 512 \
       --user "${SANDBOX_UID:-$(id -u)}:${SANDBOX_GID:-$(id -g)}" ${_copies_image_opt:+"$_copies_image_opt"} \
       -e TMPDIR=/tmp "${tools[@]}" "${mounts[@]}" --entrypoint timeout "$seed_image" \
       -k 2 "$(( _copies_limit + 5 ))" bash -c "$_copies_judge_prog" _ "$first" "${asked[@]}" || {
-      [[ "$?" != 124 ]] || ended=1
+      case "$?" in
+        124) ended=1 ;;
+        137) why="it was killed, most likely for more memory than $mem; REPO_HELPER_MEMORY=8g allows more" ;;
+      esac
     }
     for line in "${_copies_out[@]}"; do
       name="${line%%$'\t'*}" rest="${line#*$'\t'}"
@@ -778,7 +796,7 @@ _copies_settled() { _copies_sum || [[ -n "$_copies_certain" ]]; }
 # copy-judge.sh. find goes by the change time, which nobody can set back; a folder's
 # changes with each name that is made or removed in it.
 _copies_kept() {
-  local file="$COPIES_PROJECT/.sets/$1/judged" newer
+  local file="$COPIES_PROJECT/.sets/$1/judged" newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   local -a kept=()
   [[ -f "$file" && ! -L "$file" && -s "$file" ]] || return 1
   { mapfile -t kept < "$file"; } 2>/dev/null || return 1
@@ -786,6 +804,11 @@ _copies_kept() {
   [[ "${kept[0]:-}" == "IGNORE"$'\t'"$_copies_ignored_by" ]] || return 1
   _copies_found=("${kept[@]:1}")
   _copies_settled && ! _copies_on_windows || return 1
+  # Where the clock was set back since, the answer is dated later than what changed after it.
+  { : > "$now"; } 2>/dev/null || return 1
+  newer="$(find "$now" -cnewer "$file" 2>/dev/null)" || newer=""
+  rm -f -- "${now:?}"
+  [[ -n "$newer" ]] || return 1
   newer="$(find -H "$COPIES_PROJECT/$1" "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
     -cnewer "$file" -print -quit 2>/dev/null)" || return 1
   [[ -z "$newer" ]]
@@ -841,12 +864,15 @@ _copies_say_work() {  # <n>, after _copies_known or _copies_see
   if [[ -n "$_copies_certain" ]]; then _copies_say "set $1 holds unfinished work ($_copies_line) and is left alone. To go on there: ./runme.sh --copy $1"
   else _copies_say "set $1 could not be checked ($_copies_line), so it is left alone. To go on there: ./runme.sh --copy $1"; fi
 }
-_copies_got() {  # <n>
+# _copies_got <n>: this launch has it. The answer that was kept goes: from here on somebody
+# works in the set, and where this launch is killed nobody asks again when it ends.
+_copies_got() {
   COPIES_SET="$1"
+  rm -f -- "${COPIES_PROJECT:?}/.sets/${1:?}/judged" 2>/dev/null || true
   ! _copies_blank "$1" || COPIES_NEW=1
 }
 copies_pick() {
-  local want="${1:-}" n rc
+  local want="${1:-}" n rc known told=""
   local -a sets=()
   COPIES_SET="" COPIES_NEW=""
   mapfile -t sets < <(copies_sets)
@@ -876,13 +902,16 @@ copies_pick() {
         [[ -n "$COPIES_SET" ]] || _copies_say "set $n is in use by $(_ac_term "${_copies_with[$n]:-$_copies_who}")"
         continue
       fi
-      rc=0; _copies_known "$n" || rc=$?
-      if (( rc == 1 )) && [[ -z "$COPIES_SET" || -n "$_copies_certain" ]]; then _copies_say_work "$n"; continue; fi
+      known=0; _copies_known "$n" || known=$?
+      if (( known == 1 )) && [[ -z "$COPIES_SET" || -n "$_copies_certain" ]]; then _copies_say_work "$n"; continue; fi
       # Above the one it takes only what is known already is said, as a reminder.
       [[ -z "$COPIES_SET" ]] || continue
       # Held before it is judged, or another launch could work there in between.
       rc=0; _copies_take "$n" || rc=$?
       (( rc != 2 )) || return 1
+      if (( rc == 0 && known == 2 )) && [[ -z "$told" ]]; then
+        told=1; _copies_say "looking for unfinished work; this can take up to $_copies_limit s for each set"
+      fi
       if (( rc == 1 )); then _copies_say "set $n is in use by $(_ac_term "$_copies_who")"
       elif _copies_see "$n"; then _copies_got "$n"
       else _copies_let_go "$n"; _copies_say_work "$n"; fi
