@@ -801,10 +801,11 @@ own_worktree() {
   [[ -f "$1" && ! -L "$1" ]] && watched head -c 4200 "./$1" && IFS= read -r line < "$PRINTED"
   line="${line#gitdir: }"; [[ -n "$line" && "${line%/*}" -ef "$common/worktrees" ]]
 }
-# git_haul: haul() for what git has in its directories. What did not come is for whole() or
-# for spare() to see to. Nothing is no failure: not everything is there in every repository.
+# git_haul [<tries>]: haul() for what git has in its directories. What did not come is for
+# whole() or for spare() to see to. Nothing is no failure: not everything is there in every
+# repository. Many tries, for a git that commits all the time renews .git with each lock.
 git_haul() {
-  local HOLES=""
+  local HOLES="" TRIES="${1:-60}"
   local -a WITHIN=("${HELD[@]}")
   haul || return 1
   [[ -z "$unread" ]] || { printf '%s\n' "$unread" > "$ERR"; return 1; }
@@ -1292,7 +1293,7 @@ not_run() {
 # other of these. Nor is there one with objects that lie in another repository or behind a link:
 # a container can have named any repository of the host's there.
 gather() {
-  local SKIP=locked TRIES=60 LIMIT=4096 p borrowed
+  local SKIP=locked LIMIT=4096 p borrowed
   no_jobs; job "$common" "$stand" refs refs
   git_haul && whole && way_to "$stand/refs" || die "the branches and tags cannot be read: $(reason)"
   for p in objects objects/info; do [[ ! -L "$common/$p" ]] || { a_link "$common/$p"; die "the objects cannot be copied: $(reason)"; }; done
@@ -1421,7 +1422,7 @@ objects() {
   git_haul && whole || return 1
   SKIP=unfinished
   no_jobs; job "$common/objects" "$to/objects" pack pack
-  TRIES=4 git_haul && whole && way_to "$to/objects/info" "$to/objects/pack"
+  git_haul 4 && whole && way_to "$to/objects/info" "$to/objects/pack"
 }
 unfinished_or_packed() { [[ "$1" == "$place/pack" || "$1" == "$place"/info/@(alternates|http-alternates) ]] || unfinished "$1"; }
 not_lfs_objects() { [[ "$1" == "$place"/* && "$1" != "$place"/objects?(/*) ]]; }
@@ -1491,7 +1492,7 @@ repository() {
   # What git-lfs and git-crypt need, the second its key. Of a folder of git-lfs that went
   # nothing is said here: where a file needs what was in it, there is a NOTE below.
   no_jobs; job "$common" "$to" lfs lfs git-crypt git-crypt
-  place="$to/lfs" SKIP=not_lfs_objects git_haul || die "the files of git-lfs and git-crypt cannot be copied: $(reason)"
+  place="$to/lfs" SKIP=not_lfs_objects git_haul 8 || die "the files of git-lfs and git-crypt cannot be copied: $(reason)"
   for line in "${!WENT[@]}"; do [[ "${WENT[line]}/" != "$common"/lfs/* ]] || unset 'WENT[line]'; done
   spare
   # for-each-ref fails where the object of one of them is not there.
