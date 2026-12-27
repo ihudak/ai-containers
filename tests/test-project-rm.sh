@@ -578,6 +578,200 @@ ok "rm exits 1 when its projects.conf line cannot be dropped" \
   _ "$rc" "$TMP/out" "$A" "$ENG/projects.conf"
 rm -f "$TMP/bin/mktemp"
 
+# ── rm: the project's sets of copies ──
+# setproj: a registered project alpha, a repository beside it, and sets 1 and 3 with a copy
+# of each; what a launch would never touch is there to be seen untouched.
+setproj() {
+  world; A="$W/alpha"; mkproj "$A" "${1-}" "${2-}"; printf 'mine\n' > "$A/README"; mkdir -p "$W/specs"; printf 'mine\n' > "$W/specs/README"
+  PA="$(phys "$A")"; PS="$(phys "$W/specs")"; D="$COP/alpha"
+  mkset "$A" 1 "$PA" "$PS"; mkset "$A" 3 "$PA" "$PS"
+}
+kept_all() {  # neither set lost anything, the project is as it was, and nobody has a set
+  [[ -f "$D/1/alpha/file" && -f "$D/3/specs/file" && -f "$D/.sets/3/original.alpha" && -d "$A/.ai-containers" ]] \
+    && grep -qxF -- "$A" "$ENG/projects.conf" && ! logged '^docker (volume rm|rmi)' && no_records "$D"
+}
+WORK3='UNFINISHED WORK: alpha: branch feat/x, 2 unpushed commit(s) of feat/x; specs: 1 new file(s) in .claude/worktrees/a, 3 file(s) changed, 1 stash(es), merge half done'
+work3() {
+  judged 3.alpha 'HEAD\t.\tfeat/x' 'WORK\t.\tbranch\tfeat/x' 'WORK\t.\tcommits\tfeat/x: 2' DONE
+  judged 3.specs 'HEAD\t.\tmain' 'WORK\t.claude/worktrees/a\tuntracked\t1' 'WORK\t.\tchange\t3' 'WORK\t.\tstash\t1' 'WORK\t.\toperation\tmerge' DONE
+}
+
+setproj; mkset "$W/specs" 1 "$PS"; : > "$D/.DS_Store"
+rmrun "$A" --yes; rc=$?
+ok "rm --yes removes the project's sets, and its folder of copies" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
+ok "  … another project's sets and the originals are as they were" \
+  bash -c '[ -f "$1/specs/1/specs/file" ] && [ "$(cat "$2/README" "$3/README")" = "$(printf "mine\nmine")" ]' _ "$COP" "$A" "$W/specs"
+sets_listed() {
+  hasx "  copies      $D (its sets of copies)" && hasx "  set 1       $D/1 (alpha, specs) — nothing unfinished" \
+    && hasx "  set 3       $D/3 (alpha, specs) — nothing unfinished" && lacks "unfinished work or not checked"
+}
+ok "  … having listed each set with its folder and what is in it" sets_listed
+ok "  … and says what it removed" bash -c 'grep -qxF "Removed set 1 of the copies." "$1" && grep -qxF "Removed set 3 of the copies." "$1" && grep -qxF "Removed $2." "$1"' _ "$TMP/out" "$D"
+
+setproj; work3
+rmrun "$A"; rc=$?
+ok "rm lists all that a set with unfinished work holds" hasx "  set 3       $D/3 (alpha, specs) — $WORK3"
+ok "  … and says which sets those are" hasx "1 set(s) of copies with unfinished work or not checked: 3."
+ok "  … without a terminal and --yes, it removes nothing, and lets the sets go" bash -c '[ "$1" = 1 ] && grep -qxF "Nothing was removed." "$2"' _ "$rc" "$TMP/out"
+ok "  … none of it" kept_all
+rmrun "$A" --yes; rc=$?
+ok "rm --yes refuses where a set holds unfinished work, and names it with what it holds" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: --yes does not remove unfinished work, and set(s) 3 of the copies hold some, or could" "$2" && grep -qxF "$3" "$2"' \
+  _ "$rc" "$TMP/out" "  set 3       $D/3 (alpha, specs) — $WORK3"
+ok "  … and says the two ways on" \
+  bash -c 'grep -qxF "         ./project.sh rm $1" "$2" && grep -qxF "         cd $1/.ai-containers && ./copies.sh rm 3" "$2"' _ "$A" "$TMP/out"
+ok "  … before it has removed anything" kept_all
+asked n rm "$A"
+ok "rm asks once, also about unfinished work, and no keeps everything" bash -c '[ "$1" = 1 ] && [ "$(grep -oF "[y/N]" "$2" | wc -l)" -eq 1 ]' _ "$ASKED" "$TMP/out"
+ok "  … all of it" kept_all
+asked y rm "$A"
+ok "  … yes removes the sets with the project" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ ! -e "$3/.ai-containers" ] && ! grep -qxF "$3" "$4"' _ "$ASKED" "$D" "$A" "$ENG/projects.conf"
+
+setproj; judged 1.specs 'HEAD\t.\tmain' 'WORK\t.\tunread\tthe index'
+rmrun "$A" --yes; rc=$?
+ok "rm --yes refuses where a set could not be read to its end" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "$3" "$2" && grep -qF "set(s) 1 of the copies" "$2"' _ "$rc" "$TMP/out" "  set 1       $D/1 (alpha, specs) — NOT CHECKED: specs: not checked: the index"
+ok "  … nothing is removed" kept_all
+setproj; export FAKE_NO_SEED=1
+rmrun "$A" --yes; rc=$?
+unset FAKE_NO_SEED
+ok "rm --yes refuses where the image that looks at the sets cannot be had" \
+  bash -c '[ "$1" = 1 ] && grep -qF "set(s) 1 3 of the copies" "$2" && grep -qxF "$3" "$2" && [ "$(grep -c "^docker build" "$4")" = 1 ]' \
+  _ "$rc" "$TMP/out" "  set 1       $D/1 (alpha, specs) — NOT CHECKED: the seed helper image (ai-containers-seed) could not be had" "$DOCKER_LOG"
+ok "  … nothing is removed" kept_all
+setproj; mkdir -p "$D/3/notes"
+rmrun "$A" --yes; rc=$?
+ok "rm --yes refuses where something is in a set that no launch made" \
+  bash -c '[ "$1" = 1 ] && grep -qF "  set 3       $3/3 (alpha, specs) — NOT CHECKED: notes: " "$2"' _ "$rc" "$TMP/out" "$D"
+
+# files that git ignores go with a set, and hold nothing back
+setproj; judged 1.alpha 'HEAD\t.\tmain' 'IGNORED\t.env' 'IGNORED\tdata/local.db' DONE
+judged 3.specs 'HEAD\t.\tmain' "$(printf 'IGNORED\\tf%s\\n' 1 2 3 4 5 6 7 8 9 10 11 12)DONE"
+rmrun "$A" --yes; rc=$?
+printf '%s\n' "  set 1       $D/1 (alpha, specs) — nothing unfinished" \
+  "              These ignored files, new or changed since the copy was made, go with it:" \
+  "                alpha: .env" "                alpha: data/local.db" > "$TMP/expect"
+ok "rm lists the ignored files that are new or changed since a copy was made, and --yes goes on" \
+  bash -c '[ "$1" = 0 ] && [ "$(grep -A3 -F "  set 1 " "$2")" = "$(cat "$3")" ]' _ "$rc" "$TMP/out" "$TMP/expect"
+ok "  … ten of them at most, then how many more" \
+  bash -c 'grep -qxF "                specs: f10" "$1" && ! grep -qF "specs: f11" "$1" && grep -qxF "                and 2 more" "$1"' _ "$TMP/out"
+
+# a real copy, looked at by the real copy-judge.sh
+if command -v git >/dev/null 2>&1; then
+  setproj; G="$D/3/alpha"
+  ( cd "$G" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CEILING_DIRECTORIES="$D/3" \
+      GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+    git init -q -b main . && printf '.env\n' > .gitignore && git add . && git commit -qm one \
+      && git remote add origin https://example.invalid/alpha.git && git update-ref refs/remotes/origin/main HEAD \
+      && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main && git checkout -qb feat/PRD-12-3 \
+      && git commit -q --allow-empty -m two && git commit -q --allow-empty -m three ) >"$TMP/git.out" 2>&1 || fail "SCAFFOLD: git: $(cat "$TMP/git.out")"
+  touch -t 202001010000 "$D/.sets/3/made.alpha"; printf 'x\n' > "$G/.env"
+  rmrun "$A"
+  ok "rm says of a real repository which branch is unfinished, and which ignored file is new" \
+    bash -c 'grep -qxF "$1" "$2" && grep -qxF "                alpha: .env" "$2"' \
+    _ "  set 3       $D/3 (alpha, specs) — UNFINISHED WORK: alpha: branch feat/PRD-12-3, 2 unpushed commit(s) of feat/PRD-12-3" "$TMP/out"
+else printf 'SKIP: a real repository in a set (no git here)\n'; fi
+
+# somebody has a set
+setproj; printf 'alpha/3|%s|bookstore-3-4711\n' "$OWN" > "$FAKE_SETS"; printf 'bookstore-3-4711|some-image|%s/3/alpha\n' "$D" > "$FAKE_RUNNING"
+rmrun "$A" --yes; rc=$?
+ok "rm refuses while a container works in a set, which nothing but its label tells, naming both" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: a container of this project is running: bookstore-3-4711 (set 3). Stop it first; nothing was removed." "$2"' _ "$rc" "$TMP/out"
+ok "  … nothing is removed" kept_all
+setproj; holds "$A" 3
+rmrun "$A" --yes; rc=$?
+ok "rm refuses while a launch has a set, naming it" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: set 3 of this project'"'"'s copies is in use by a launch. End that first; nothing was removed." "$2" && ! grep -q "About to remove" "$2"' _ "$rc" "$TMP/out"
+let_go; rm -f "$D/.sets/3/launch"
+ok "  … nothing is removed, and set 1 is let go again" kept_all
+setproj; rm -f "$TMP/taken"
+export FAKE_DURING="source '$ENG/copies-lib.sh'; copies_project '$A/.ai-containers'; copies_hold 1; echo \$? > '$TMP/taken'"
+rmrun "$A" --yes; rc=$?
+unset FAKE_DURING
+ok "no launch can take a set while rm looks at it" bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = 1 ]' _ "$rc" "$TMP/taken"
+setproj
+export FAKE_DURING="source '$ENG/copies-lib.sh'; copies_project '$A/.ai-containers'; copies_pick new; mkdir -p '$D/2/alpha'; copies_release"
+rmrun "$A" --yes; rc=$?
+unset FAKE_DURING
+ok "rm removes no set that a launch made after the listing: it stops there" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: a launch has made a set of copies since the listing" "$2" && [ -d "$3/2/alpha" ]' _ "$rc" "$TMP/out" "$D"
+ok "  … nothing is removed" kept_all
+
+# where they are found
+world; A="$W/alpha"; mkproj "$A"; mkproj "$W/x/alpha"; mkset "$W/x/alpha" 1
+T="$(bash -c 'source "$1/copies-lib.sh"; copies_names "$2"' _ "$ENG" "$(phys "$A")/.ai-containers" | tail -1)"
+SETS_AS="$T" mkset "$A" 1 "$(phys "$A")"
+rmrun "$A" --yes; rc=$?
+ok "rm finds a folder of copies whose name has the tag, and leaves the plain one to the project it belongs to" \
+  bash -c '[ "$1" = 0 ] && [[ "$2" == alpha_[0-9]* ]] && [ ! -e "$3/$2" ] && [ -d "$3/alpha/1" ]' _ "$rc" "$T" "$COP"
+setproj; rm -rf "$A/.ai-containers"
+rmrun "$A" --yes; rc=$?
+ok "rm removes the sets of a project whose .ai-containers is already gone" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
+ok "  … saying that mv would carry them" hasx "              The same goes for its sets of copies."
+setproj; work3; rm -rf "$A/.ai-containers"
+rmrun "$A" --yes; rc=$?
+ok "  … but not unfinished ones, and names no copies.sh where there is none" \
+  bash -c '[ "$1" = 1 ] && [ -f "$2/3/alpha/file" ] && grep -qF "run this without --yes:" "$3" && ! grep -qF "copies.sh" "$3"' _ "$rc" "$D" "$TMP/out"
+world; A="$W/alpha"; mkproj "$A" '' "SANDBOX_COPIES_DIR=$W/elsewhere"$'\n'; PA="$(phys "$A")"
+was="$COP" COP="$W/elsewhere"; mkset "$A" 1 "$PA"; COP="$was"
+rmrun "$A" --yes; rc=$?
+ok "rm looks where the project's sandbox.local.env puts the copies" bash -c '[ "$1" = 0 ] && [ -d "$2" ] && [ -z "$(ls -A "$2")" ]' _ "$rc" "$W/elsewhere"
+setproj '' "SANDBOX_COPIES_DIR=$W/elsewhere"$'\n'; mv "$COP" "$W/shell"
+SANDBOX_COPIES_DIR="$W/shell" rmrun "$A" --yes; rc=$?
+ok "  … or where the shell does, which the launcher reads first" bash -c '[ "$1" = 0 ] && [ -d "$2" ] && [ ! -e "$2/alpha" ]' _ "$rc" "$W/shell"
+setproj '' $'SANDBOX_COPIES_DIR=copies\n'
+rmrun "$A" --yes; rc=$?
+ok "rm refuses where the folder for the copies cannot be told, saying why" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: SANDBOX_COPIES_DIR has to be an absolute path" "$2" && grep -qF "whether this project has sets of copies cannot be told; refusing. Nothing was removed." "$2"' _ "$rc" "$TMP/out"
+ok "  … nothing is removed" kept_all
+
+# what stops it, and what stays
+setproj; printf 'mine\n' > "$D/notes.txt"; : > "$D/.DS_Store"
+rmrun "$A" --yes; rc=$?
+ok "rm keeps a folder of copies that holds something of the user's" \
+  bash -c '[ "$1" = 0 ] && [ "$(ls "$2")" = notes.txt ] && grep -qxF "NOTE: $2 holds more than sets of copies, and is kept." "$3"' _ "$rc" "$D" "$TMP/out"
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a set that cannot be removed, a folder for the copies that cannot be read (running as root)\n'
+else
+  setproj; chmod 000 "$COP"
+  rmrun "$A" --yes; rc=$?
+  chmod 700 "$COP"
+  ok "rm refuses where the folder for the copies cannot be read" \
+    bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: the folder for the copies may not be read: $3" "$2"' _ "$rc" "$TMP/out" "$COP"
+  ok "  … nothing is removed" kept_all
+  setproj; chmod 555 "$D"
+  rmrun "$A" --yes; rc=$?
+  chmod 755 "$D"
+  ok "rm stops where a set cannot be removed, keeps the project, and says how to go on" \
+    bash -c '[ "$1" = 1 ] && grep -qF "ERROR: set 1 cannot be removed whole" "$2" && grep -qF "run ./project.sh rm $3 again" "$2" && [ -d "$3/.ai-containers" ] && grep -qxF "$3" "$4" && [ -f "$5/3/alpha/file" ]' \
+    _ "$rc" "$TMP/out" "$A" "$ENG/projects.conf" "$D"
+  rmrun "$A" --yes; rc=$?
+  ok "  … and run again, finishes" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ ! -e "$3/.ai-containers" ]' _ "$rc" "$D" "$A"
+fi
+setproj; export FAKE_FAIL_VOLUME_RM='*'; mkbase app; mkwc app 1 "$A/.ai-containers" "$CLEAN"
+rmrun "$A" --yes; rc=$?
+unset FAKE_FAIL_VOLUME_RM
+ok "rm that cannot remove a working copy has removed no set" bash -c '[ "$1" = 1 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ]' _ "$rc" "$D"
+setproj; mkbase app; mkwc app 1 "$A/.ai-containers" "$CLEAN"
+( export PATH="$TMP/hook:$PATH" HOOK_VOLRM="mkdir -p '$D/7/alpha'"; rmrun "$A" --yes ); rc=$?
+ok "rm keeps the project where a launch made a set while the others were removed" \
+  bash -c '[ "$1" = 1 ] && [ -d "$2/7/alpha" ] && [ -f "$2/.sets/project" ] && [ -d "$3/.ai-containers" ] && grep -qF "run ./project.sh rm $3 again" "$4"' _ "$rc" "$D" "$A" "$TMP/out"
+world; A="$W/alpha"; mkproj "$A"; mkset "$A" 1; rm -rf "$COP/alpha/1" "$COP/alpha/.sets/1"
+rmrun "$A" --yes; rc=$?
+ok "rm removes a folder of copies that has no set left" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && grep -qxF "  copies      $2 (no set of copies is left in it)" "$3"' _ "$rc" "$COP/alpha" "$TMP/out"
+setproj; judged 3.alpha "HEAD\\t.\\tmain" "WORK\\t.\\tbranch\\tx${ESC}[31m\xe2\x80\xaey" DONE
+mkdir -p "$D/3/o${ESC}dd"; judged 1.specs 'HEAD\t.\tmain' "IGNORED\t${ESC}[2Jy.env" DONE
+mkset "$A" 1 "$W/r"$'\xe2\x80\xae'epo
+rmrun "$A"
+ok "rm prints the name of a branch, a folder or a file without its control characters" \
+  bash -c 'grep -qF "branch x?[31m?y" "$1" && grep -qF "o?dd" "$1" && grep -qF "specs: ?[2Jy.env" "$1" && grep -qF "r?epo" "$1" && ! LC_ALL=C grep -q "$2\|$3" "$1"' _ "$TMP/out" "$ESC" $'\xe2\x80\xae'
+
+# without copies
+world; mkproj "$W/beta"; mkset "$W/beta" 1; A="$W/alpha"; mkproj "$A"
+rmrun "$A" --yes; rc=$?
+ok "rm of a project without copies asks docker nothing about them, and says nothing" \
+  bash -c '[ "$1" = 0 ] && ! grep -q "copyset\|copy-judge" "$2" && ! grep -qi "copies\|set " "$3" && [ -f "$4/beta/.sets/project" ]' _ "$rc" "$DOCKER_LOG" "$TMP/out" "$COP"
+
 echo
 # shellcheck disable=SC2154  # fails is the counter tests/lib-project-tool.sh defines
 [[ "$fails" == 0 ]] && { echo "ALL PASSED"; exit 0; } || { echo "$fails FAILED"; exit 1; }
