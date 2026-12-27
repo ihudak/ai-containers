@@ -773,6 +773,21 @@ is "two_projects_one_name: the second keeps its own where the name is free again
 mkdir -p "$P"; echo mine > "$P/file"
 [[ "$(find_it "$LAUNCHER" --make)" =~ ^0\|bookstore_[0-9]+$ ]] && pass "two_projects_one_name: a folder of the user's own is not taken" || fail "a folder of the user's own is taken"
 is "two_projects_one_name: nor written to" file "$(ls -A "$P")"
+# names: before a project moves, project.sh has to know what its folder can be called at a
+# place that is not there yet; copies_project looks for no other names.
+names_of() { bash -c 'set -euo pipefail; source "$ENG/copies-lib.sh"; copies_names "$1"' _ "$1" 2>"$TMP/err" | tr '\n' '|'; }
+digits() { printf '%s' "$1" | cksum | tr -cd '0-9' | cut -c1-8; }
+for f in "$TMP/not/there/bookstore|bookstore" "$TMP/not/_- My B\"ch 1|My_B_ch_1" "$TMP/not/+++|workspace"; do
+  name="${f##*|}" f="${f%|*}/.ai-containers"
+  is "names: of ${f#"$TMP"/}, the plain one first" "$name|${name}_$(digits "$f")|" "$(names_of "$f")"
+done
+f="$TMP/not/Bücher/.ai-containers"
+is "names: letters are counted as the C locale counts them" "B__cher|B__cher_$(digits "$f")|" "$(names_of "$f")"
+f="$TMP/four/Bücher & mehr/.ai-containers"; mkdir -p "$f"
+world; rm -rf "${SANDBOX_COPIES_DIR:?}"
+first="$(find_it "$f" --make)"; echo else > "$SANDBOX_COPIES_DIR/${first#*|}/.sets/project"
+is "names: copies_project takes these two, in this order" "$(names_of "$f")" "${first#0|}|$(find_it "$f" --make | sed 's/^0|//')|"
+
 world 1; : > "$P/.sets/project"
 [[ "$(find_it "$LAUNCHER" --make)" =~ ^0\|bookstore_[0-9]+$ ]] && pass "two_projects_one_name: nor one that does not say whose it is" || fail "a folder with an empty record is taken"
 says "two_projects_one_name: which is said" "$P does not say whose sets it holds"

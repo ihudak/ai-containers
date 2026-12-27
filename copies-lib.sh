@@ -35,7 +35,7 @@
 # ai-containers.copyset=<name of the project's folder>/<n>, beside ai-containers.owner.
 #
 # ── THE FUNCTIONS ────────────────────────────────────────────────────────────
-# Errors and what the user is to know go to stderr. All but the first two need
+# Errors and what the user is to know go to stderr. All but the first three need
 # COPIES_PROJECT, which copies_project sets. They work under `set -euo pipefail` and
 # set no trap: whoever holds a set calls copies_release in the EXIT trap.
 #
@@ -46,6 +46,9 @@
 #       Sets COPIES_PROJECT, the project's folder there. 1 where there is none; with
 #       --make it is made. 2 where it cannot be: also where the copies would lie in the
 #       project or in one of the originals, so name those that the launch is to copy.
+#   copies_names <launcher directory>
+#       Prints the two names that copies_project looks for, one a line: the plain one, then
+#       the one with the tag. Give the directory's path without links; it need not be there.
 #   copies_sets
 #       Prints the numbers of the project's sets, ascending, one per line.
 #   copies_hold <n>
@@ -438,6 +441,13 @@ _copies_is_mine() {
   [[ ! -L "$1" && ! -L "$1/.sets" ]] && _copies_read "$1/.sets/project" || return 1
   [[ "$_copies_text" == "$2" || "$_copies_text" -ef "$2" ]]
 }
+# In the C locale: tr, which replaces the letters, counts them by the locale.
+copies_names() (
+  export LC_ALL=C
+  name="${1%/*}"; name="$(sanitize_volume_token "${name##*/}")"; name="${name#"${name%%[A-Za-z0-9]*}"}"
+  tag="$(workcopy_tag "$1")"
+  printf '%s\n' "${name:-workspace}" "${name:-workspace}_${tag##*_}"
+)
 copies_project() {
   local launcher="" dir name base tag original real="" make="${2:-}" why="" rc
   COPIES_PROJECT=""
@@ -448,10 +458,7 @@ copies_project() {
       ! _copies_physical "$original" real || _copies_apart "$real" "$dir" || return 2
     done
   fi
-  # In the C locale: tr, which replaces the letters, counts them by the locale.
-  base="$(export LC_ALL=C; name="${launcher%/*}"; name="$(sanitize_volume_token "${name##*/}")"; printf '%s' "${name#"${name%%[A-Za-z0-9]*}"}")"
-  base="${base:-workspace}"
-  tag="$(LC_ALL=C workcopy_tag "$launcher")"; tag="${base}_${tag##*_}"
+  { IFS= read -r base; IFS= read -r tag; } < <(copies_names "$launcher")
   for name in "$base" "$tag"; do
     ! _copies_is_mine "$dir/$name" "$launcher" || { COPIES_PROJECT="$dir/$name"; return 0; }
   done
