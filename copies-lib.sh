@@ -1091,8 +1091,9 @@ copies_describe() {
 copies_unchanged() {
   # Of a set that could not be read whole no whole answer is kept.
   [[ "$2" != 2 ]] && ! copies_judge "$1" --kept >/dev/null || return 0
-  if [[ ! -e "$COPIES_PROJECT/.sets/$1/judged" ]]; then
-    # A disk on which nothing is kept, as a Windows drive.
+  _copies_list "$1"
+  if [[ ! -e "$COPIES_PROJECT/.sets/$1/judged" ]] || (( ${#_copies_names[@]} == 0 )); then
+    # A disk on which nothing is kept, as a Windows drive, or a set with no copy left.
     [[ "$2" == 0 ]] && ! copies_work "$1" >/dev/null || return 0
   fi
   _copies_error "set $1 has changed since it was listed, so nothing is removed. Look at it and run this again"

@@ -1013,6 +1013,16 @@ done
 unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/b"' 'edit 1'; is "unchanged: nor does what was not told of an unfinished set" "1 1" "$OUT"
 unchanged : 'edit 1'; is "unchanged: an unfinished set as it was" "1 0" "$OUT"
 unchanged : ': > "$FAKE/dies"'; is "unchanged: of a set that could not be checked, that was said" "2 0" "$OUT"
+# A removal that broke off leaves a number without a copy; the next has to come to its end.
+none='rm -rf "${P:?}/1/bookstore" "${P:?}/1/specs"; rm -f "${P:?}"/.sets/1/original.*'
+unchanged : "$none"; is "unchanged: a set with no copy left" "0 0" "$OUT"
+unchanged 'echo x > "$COPIES_PROJECT/1/note"' "$none"; is "unchanged: and one that somebody has put a note in since" "0 1" "$OUT"
+unchanged : "$none"'; echo x > "$P/1/note"'; is "unchanged: a note that was there before was told of" "2 0" "$OUT"
+half='mkdir "$COPIES_PROJECT/1/x"; printf "%s\n" "$HALF" > "$COPIES_PROJECT/.sets/1/making.x"'
+HALF="$(gone_line)"; export HALF
+unchanged "$half" "$none"; is "unchanged: half a copy whose maker is gone is nothing" "0 0" "$OUT"
+unchanged "${half/'"$HALF"'/'"$_copies_me"'}" "$none"; is "unchanged: but not one that is being made" "0 1" "$OUT"
+unset HALF
 
 REAL_STAT="$(command -v stat)"; export REAL_STAT
 cat > "$TMP/bin/stat" <<'FAKE_STAT'
