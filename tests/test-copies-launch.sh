@@ -9,10 +9,16 @@
 #                                                     with the engine in DIR (off_is_today)
 #
 # A case is a function case_<name>, listed in $cases, and starts in a world of its own.
+#
+# Copies are made without copy-wall.sh, which has a test of its own. TEST_COPIES_WALL=on makes
+# them inside: on a Mac, or with a real docker, which the fake one then asks for that alone.
 set -uo pipefail
 # Hermetic: the developer's own pointers must not reach a launch — sandbox.sh
 # mounts them writable and writes into the git repositories it protects there.
 unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
+
+export SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
+REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)"
 
 cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
@@ -78,7 +84,7 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 mkdir "$TMP/bin"
 cat > "$TMP/bin/docker" <<FAKE_DOCKER
 #!/usr/bin/env bash
-FAKE="$TMP/fake" REPO_DIR="$REPO_DIR"
+FAKE="$TMP/fake" REPO_DIR="$REPO_DIR" REAL_DOCKER="$REAL_DOCKER"
 FAKE_DOCKER
 cat >> "$TMP/bin/docker" <<'FAKE_DOCKER'
 bad() { printf '%s\n' "$*" >> "$FAKE/bad"; echo "docker: a command nobody knows: $*" >&2; exit 125; }
@@ -135,6 +141,9 @@ look() {
   exit "$rc"
 }
 [[ ! -e "$FAKE/dead" ]] || exec sleep 300
+if [[ -n "$REAL_DOCKER" ]]; then
+  case "$*" in *' ai-containers-copying-'*|'info --format {{.DockerRootDir}}'|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+fi
 case "$1 ${2:-}" in
   'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$FAKE/volumes" "$@" ;;
   'run -it')  shift; mounts "$@"; [[ -e "$FAKE/slow" ]] || echo running > "$FAKE/state"
@@ -148,7 +157,7 @@ case "$1 ${2:-}" in
               echo asked >> "$FAKE/state-asked"
               [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
               cat "$FAKE/state" 2>/dev/null ;;
-  'ps --all') [[ "$*" == *label=ai-containers.judge* ]] || bad "$@" ;;   # looks that never ran: none
+  'ps --all') [[ "$*" == *label=ai-containers.judge* || "$*" == *label=ai-containers.copying* ]] || bad "$@" ;;   # looks and copyings that never ran: none
   'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
               else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
   'image inspect')
@@ -551,6 +560,7 @@ case_bad_value() {
   launch SANDBOX_COPIES=yes restricted .. --no-copies
   refused "a wrong value, whatever --no-copies says" "SANDBOX_COPIES is yes"
   launch SANDBOX_COPIES=$'\e]0;x\a' restricted ..; refused "a value with control characters" "SANDBOX_COPIES is ?]0;x?"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_WALL=yes restricted ..; refused "SANDBOX_COPIES_WALL=yes" "SANDBOX_COPIES_WALL takes on, off or must; it is: yes"
   launch SANDBOX_COPIES=yes --version
   if (( RC == 0 )) && grep -q v0.0.0 "$TMP/out"; then pass "--version answers all the same"; else fail "--version answers all the same (status $RC): $(said)"; fi
 }

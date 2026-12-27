@@ -6,7 +6,8 @@
 # With SANDBOX_COPIES each container works in copies of its own of the user's
 # repositories. A SET holds one copy of each repository that its launches asked for;
 # sets belong to a project and are numbered from 1; one running container has one.
-# copy-make.sh makes a copy, copy-judge.sh says what is unfinished in one.
+# copy-make.sh makes a copy, copy-judge.sh says what is unfinished in one. The first runs
+# inside copy-wall.sh, where it can write to that copy alone.
 #
 # What must hold: no unfinished work is lost or handed to another container, two
 # launches never have one set, and no kept answer counts once anything changed. So
@@ -34,6 +35,9 @@
 # A container of a set carries the label
 # ai-containers.copyset=<name of the project's folder>/<n>, beside ai-containers.owner. One
 # that judges carries ai-containers.judge=<that name>/<the line of the launch that looks>.
+# One that copies, copy-wall.sh's on Linux, carries that of the set, since it can write there
+# for a moment after the process on record is gone, and
+# ai-containers.copying=<that name>/<the line of the launch>.
 #
 # ── THE FUNCTIONS ────────────────────────────────────────────────────────────
 # Errors and what the user is to know go to stderr. All but the first two need
@@ -65,7 +69,9 @@
 #       Makes the copy where it is missing, in a set that this launch holds, and sets
 #       COPIES_PATH, its folder on the host. 3 where there is nothing to copy, with the
 #       word of copy-make.sh in COPIES_WHY. 1 where it could not be made, which it says;
-#       above 128 where a signal stopped it.
+#       above 128 where a signal stopped it. Where this system has no wall to put around the
+#       copying, it says so once in a launch and goes on; with SANDBOX_COPIES_WALL=must it
+#       makes no copy, and with off it asks for no wall.
 #   copies_judge <n> [--first] [--ignored]
 #       Prints what copy-judge.sh says of each copy, "<repository>\t" before each
 #       record, and a record `WORK . unread <why>` for each that could not be looked at
@@ -326,6 +332,7 @@ _copies_ask() {
     IFS='|' read -r label owner name <<< "$line"
     [[ "${label%/*}" == "${COPIES_PROJECT##*/}" ]] && _copies_is_number "${label##*/}" || continue
     [[ -z "$owner" || -z "$mine" || "$owner" == "$mine" ]] || continue
+    [[ "$name" != ai-containers-copying-* ]] || name="a launch"
     _copies_with[${label##*/}]="${name:-a container}"
   done
 }
@@ -367,24 +374,27 @@ copies_holder() {
 # _copies_name_it <n>, after _copies_take: puts the container's name into _copies_who where
 # there is one. A record is looked at first and says "a launch" alone.
 _copies_name_it() { _copies_who="$(copies_holder "$1" || printf '%s' "$_copies_who")"; }
-# _copies_sweep: removes the containers of looks that were interrupted. `docker run --rm`
-# removes one that has run; where its client was ended between making and starting it, it
-# stays for ever. Only one of this home and project, whose launch is gone, so that nobody
-# waits for it; and never with -f, so that docker refuses one that runs. Once in a launch.
+# _copies_sweep: removes the containers of looks and copyings that were interrupted. `docker
+# run --rm` removes one that has run; where its client was ended between making and starting
+# it, it stays for ever. Only one of this home and project, whose launch is gone, so that
+# nobody waits for it; and never with -f, so that docker refuses one that runs. Once in a
+# launch.
 _copies_swept=""
 _copies_sweep() {
-  local line id owner label mine
+  local line id owner label mine kind
   local -a left=()
   [[ -z "$_copies_swept" ]] || return 0
   _copies_swept=1
   mine="$(ai_containers_owner_known)" || return 0
-  _copies_run 10 docker ps --all --filter label=ai-containers.judge --filter status=created --filter status=exited \
-    --format '{{.ID}}|{{.Label "ai-containers.owner"}}|{{.Label "ai-containers.judge"}}' || return 0
-  for line in "${_copies_out[@]}"; do
-    IFS='|' read -r id owner label <<< "$line"
-    [[ "$owner" == "$mine" && "${label%%/*}" == "${COPIES_PROJECT##*/}" ]] && _copies_is_line "${label#*/}" \
-      && ! _copies_alive "${label#*/}" || continue
-    left+=("$id")
+  for kind in judge copying; do
+    _copies_run 10 docker ps --all --filter "label=ai-containers.$kind" --filter status=created --filter status=exited \
+      --format '{{.ID}}|{{.Label "ai-containers.owner"}}|{{.Label "ai-containers.'"$kind"'"}}' || return 0
+    for line in "${_copies_out[@]}"; do
+      IFS='|' read -r id owner label <<< "$line"
+      [[ "$owner" == "$mine" && "${label%%/*}" == "${COPIES_PROJECT##*/}" ]] && _copies_is_line "${label#*/}" \
+        && ! _copies_alive "${label#*/}" || continue
+      left+=("$id")
+    done
   done
   (( ${#left[@]} == 0 )) || _copies_run 10 docker rm "${left[@]}" || true
 }
@@ -1005,14 +1015,44 @@ _copies_free_name() {
 }
 _copies_how_to_go_on() { printf '       To go on without copies: ./runme.sh --no-copies, or SANDBOX_COPIES=off in sandbox.local.env\n' >&2; }
 
+# _copies_no_wall <what is missing> <what to do about it>: says that copies are made without
+# the wall, or 1 where that is not to be. Nothing that the original holds leads here: see
+# copy-wall.sh, pointed().
+_copies_wall_less=""
+_copies_no_wall() {
+  if [[ "${SANDBOX_COPIES_WALL:-on}" == must ]]; then
+    _copies_error "nothing is copied, since SANDBOX_COPIES_WALL is must and there can be no wall around the copying here: $1. $2"
+    _copies_how_to_go_on
+    return 1
+  fi
+  _copies_wall_less=1
+  printf 'WARNING: copies are made without the wall that keeps the copying to its own folder: %s. %s\n' "$1" "$2" >&2
+  printf '         With SANDBOX_COPIES_WALL=off in sandbox.local.env this is not said; with must such a launch is refused.\n' >&2
+}
+# _copies_wall_over <label>: whether no container with it runs any more. Where the process
+# that started it was killed, it ends by itself a moment later.
+_copies_wall_over() {
+  local i
+  for (( i = 0; i < 20; i++ )); do
+    _copies_run 10 docker ps --filter "label=$1" --format '{{.ID}}' || return 1
+    (( ${#_copies_out[@]} > 0 )) || return 0
+    sleep 0.5
+  done
+  return 1
+}
+
 copies_ensure() {
-  local n="${1:?}" place="$3" recs="${COPIES_PROJECT:?}/.sets/$1" original="" dir copy name="" said rc i
-  local -a flags=()
+  local n="${1:?}" place="$3" recs="${COPIES_PROJECT:?}/.sets/$1" original="" dir copy name="" said rc i tries=0 why label
+  local -a flags=() wall=()
   COPIES_PATH="" COPIES_WHY=""
   case "${SANDBOX_COPIES_IGNORED:-on}" in
     on) ;;
     off) flags=(--no-ignored) ;;
     *) _copies_error "SANDBOX_COPIES_IGNORED takes on or off; it is: $(_ac_term "$SANDBOX_COPIES_IGNORED")"; return 1 ;;
+  esac
+  case "${SANDBOX_COPIES_WALL:-on}" in
+    on|off|must) ;;
+    *) _copies_error "SANDBOX_COPIES_WALL takes on, off or must; it is: $(_ac_term "$SANDBOX_COPIES_WALL")"; return 1 ;;
   esac
   if _copies_busy "$n" || [[ -z "$_copies_own" ]]; then
     _copies_error "set $n is not this launch's, so nothing is made in it"
@@ -1047,8 +1087,16 @@ copies_ensure() {
     return 1
   fi
   copy="$COPIES_PROJECT/$n/$name"
+  if [[ "${SANDBOX_COPIES_WALL:-on}" != off && -z "$_copies_wall_less" ]]; then
+    label="ai-containers.copying=${COPIES_PROJECT##*/}/$_copies_me"
+    wall=("$_copies_here/copy-wall.sh" --from "$original" --write "$copy" --label "$label" --label "ai-containers.copyset=${COPIES_PROJECT##*/}/$n")
+    if i="$(ai_containers_owner_id 2>/dev/null)"; then wall+=(--label "ai-containers.owner=$i"); fi
+    wall+=(-- "${BASH:-bash}")
+    # On Linux the wall is a container of that image, which is built where it is missing.
+    [[ "$OSTYPE" != linux* ]] || _copies_image || true
+  fi
 
-  for i in 1 2; do
+  while :; do
     # The record names the process that copies, not this one: where this one alone is
     # killed, that one goes on, and nobody may remove the folder under it.
     rc=0
@@ -1058,20 +1106,33 @@ copies_ensure() {
       i="$BASHPID"; i="$(_seed_proc "$i")"
       [[ -n "$i" ]] || { _copies_error "the system does not say when the copying began (ps), so it cannot be recorded. Try again"; exit 1; }
       _copies_put "$recs/making.$name" "$i" || { _copies_unrecorded; exit 1; }
-      exec "${BASH:-bash}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
+      exec "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
     )" || rc=$?
+    # Nothing was started: what is missing, and what to do about it.
+    if (( rc == 125 && ${#wall[@]} > 0 )); then
+      rm -f -- "${recs:?}/making.$name"
+      why="${said%$'\n'*}"
+      _copies_no_wall "${why##*$'\n'}" "${said##*$'\n'}" || { rmdir "${COPIES_PROJECT:?}/${n:?}" 2>/dev/null || true; return 1; }
+      wall=()
+      continue
+    fi
     if (( rc != 0 )); then
       # Where copy-make.sh itself was killed, what it started ends a moment later. What
       # cannot be removed keeps its record, and the next launch tries again.
       (( rc <= 128 )) || sleep 0.5
-      if [[ ! -e "$copy" && ! -L "$copy" ]] || _copies_rm "$copy" 2>/dev/null; then rm -f -- "${recs:?}/making.$name"; fi
+      if (( rc > 128 && ${#wall[@]} > 0 )) && [[ "$OSTYPE" == linux* ]] && ! _copies_wall_over "$label"; then :
+      elif [[ ! -e "$copy" && ! -L "$copy" ]] || _copies_rm "$copy" 2>/dev/null; then rm -f -- "${recs:?}/making.$name"; fi
       rmdir "${COPIES_PROJECT:?}/${n:?}" 2>/dev/null || true
     fi
     # On a busy Mac bash cannot always give the copying a process group.
-    [[ "$rc" == 1 && "$said" == *'no process group of its own'* ]] || break
+    [[ "$rc" == 1 && "$said" == *'no process group of its own'* ]] && (( ++tries < 2 )) || break
   done
   if (( rc == 3 )); then COPIES_WHY="${said##*$'\n'}"; said="${said%"$COPIES_WHY"}"; said="${said%$'\n'}"; fi
   [[ -z "$said" ]] || printf '%s\n' "$said" >&2
+  if (( ${#wall[@]} > 0 )) && [[ "$said" == *' filter '*' failed'* ]]; then
+    printf '       A filter has no network there, and writes to the copy alone. If it is one of yours, and needs more\n' >&2
+    printf '       than that, for this launch: SANDBOX_COPIES_WALL=off ./runme.sh\n' >&2
+  fi
   if (( rc != 0 )); then
     if (( rc == 1 )); then
       [[ "$said" != *'keeps changing'* ]] || printf '       Something is at work there now; try again later.\n' >&2

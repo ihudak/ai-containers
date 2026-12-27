@@ -204,6 +204,10 @@ Environment variables:
   SANDBOX_COPIES_IGNORED
                       off leaves the files git ignores (.env, node_modules) out of the copies
                       (default: on).
+  SANDBOX_COPIES_WALL Whether a copy is made by a program that can write to it alone and has no
+                      network: on (default) goes on without that where this system cannot do
+                      it, and says so; must refuses such a launch; off does without it.
+                      From sandbox.local.env or your shell, never sandbox.env.
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container
                       (default: <script_dir>/container.env if present). For
                       in-container app env (DB_HOST, REDIS_URL, ...). Not for secrets.

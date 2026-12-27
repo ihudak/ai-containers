@@ -9,8 +9,12 @@
 # Each case has a copies' folder of its own, filled from one pair of copies that
 # copy-make.sh made once, with the records written here by hand: the layout is a
 # contract, since later scripts read it.
+#
+# Copies are made without copy-wall.sh, which has a test of its own, but for the cases on
+# how the library starts it. TEST_COPIES_WALL=on makes all of them inside: on a Mac, or with
+# a real docker, which the fake one then asks for that alone.
 set -uo pipefail
-unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
+unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_COPIES_WALL SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
   REPO_SEED_IMAGE SELINUX_LABEL XDG_CONFIG_HOME CDPATH
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -95,19 +99,23 @@ git() {
   esac
   command git "$@"
 }
+export SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}" REAL_DOCKER=""
+[[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)" || scaffold "no docker for TEST_COPIES_WALL"
 cd "$TMP/here" || scaffold "cd"
 export GIT_CEILING_DIRECTORIES="$TMP"
 git config --file "$TMP/gitconfig" protocol.file.allow always
 git config --file "$TMP/gitconfig" init.defaultBranch main
 
 # The engine is a copy, so that no sandbox.local.env of this checkout is read.
-command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
+command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copy-wall}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
   && command cp -R "$ENGINE_DIR/tools.d" "$ENG/" || scaffold "a copy of the engine"
 
 # ── The fake docker ──────────────────────────────────────────────────────────
 # $FAKE/log         each call, one line
 # $FAKE/containers  what `docker ps` finds: <label>|<owner>|<name>
 # $FAKE/judges      containers of judges: <state><tab><id>|<owner>|<label>
+# $FAKE/copyings    the same of those that copy
+# $FAKE/copying-for  how often one of those is still there when it is asked: a line each time
 # $FAKE/bad         runs that it refused
 # $FAKE/hanging     the process of a run that hangs
 # and switches: silent, no-image, build-fails, dies, killed, hangs, no-done, during
@@ -118,6 +126,9 @@ set -uo pipefail
 { printf '%q ' "$@"; echo; } >> "$FAKE/log"
 bad() { printf '%s\n' "$1" >> "$FAKE/bad"; printf 'docker: %s\n' "$1" >&2; exit 125; }
 if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' >&2; exit 1; fi
+if [[ -n "$REAL_DOCKER" ]]; then
+  case "$*" in *' ai-containers-copying-'*|'info --format {{.DockerRootDir}}'|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+fi
 case "$1" in
   info) printf '[]\n' ;;
   ps) [[ "$*" == *--format* ]] || bad "ps: $*"
@@ -126,6 +137,11 @@ case "$1" in
         # <id>|<owner>|<label> of each judge's container, after its state, as --filter status= asks
         *'--filter label=ai-containers.judge '*)
           while IFS=$'\t' read -r state line; do [[ "$*" != *"--filter status=$state "* ]] || printf '%s\n' "$line"; done < "$FAKE/judges" ;;
+        # Containers that copy, which ran out or never ran, and those that run.
+        *'--all --filter label=ai-containers.copying '*)
+          while IFS=$'\t' read -r state line; do [[ "$*" != *"--filter status=$state "* ]] || printf '%s\n' "$line"; done < "$FAKE/copyings" ;;
+        'ps --filter label=ai-containers.copying='*)
+          [[ ! -s "$FAKE/copying-for" ]] || { cat "$FAKE/copying-for"; sed -i.old 1d "$FAKE/copying-for"; } ;;
         *) bad "ps: $*" ;;
       esac ;;
   image) [[ ! -e "$FAKE/no-image" ]] ;;
@@ -247,7 +263,7 @@ world() {
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
   rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
-  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"
+  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"; : > "$FAKE/copyings"; : > "$FAKE/copying-for"
 }
 calls() { local n; n="$(grep -c "^$1 " "$FAKE/log")"; printf '%s' "${n:-0}"; }   # <docker command>
 
@@ -656,11 +672,12 @@ for odd_line in 'no line of a process' "$O/specs" 7; do
   lib 'copies_hold 1'; there "stopped_while_making: [${odd_line##*/}]: and the copy stays" "$P/1/specs/a.txt"
 done
 
-# The launcher alone is killed, and copy-make.sh goes on by itself.
+# The launcher alone is killed, and copy-make.sh goes on by itself. (These stand-ins write
+# beside the copy, which nothing inside the wall can.)
 mkdir "$TMP/slow"; cp -R "$ENG/." "$TMP/slow/"
 printf '#!/usr/bin/env bash\nmkdir -p "$2"; echo half > "$2/half"; echo $$ > "$TMP/maker"\nfor (( i = 0; i < 1200; i++ )); do [[ ! -e "$TMP/enough" ]] || kill -KILL $$; sleep 0.05; done\n' > "$TMP/slow/copy-make.sh"
 world; rm -f "${TMP:?}/maker" "${TMP:?}/enough"
-ENG="$TMP/slow" bash -c "$PRE"'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' launcher "$LAUNCHER" "$O" 2>/dev/null &
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off bash -c "$PRE"'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' launcher "$LAUNCHER" "$O" 2>/dev/null &
 HELD=$!
 for (( i = 0; i < 400; i++ )); do [[ ! -s "$TMP/maker" ]] || break; sleep 0.05; done
 maker="$(line_of "$(cat "$TMP/maker")")"
@@ -677,13 +694,77 @@ not_there "stopped_while_making: and the half copy is gone" "$P/1/specs/half"
 # "no process group of its own": once more, and no more than that.
 printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: the copying has no process group of its own; try again" >&2; exit 1\n' > "$TMP/slow/copy-make.sh"
 world; rm -f "${TMP:?}/tries"
-ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: no process group: tried twice, then given up" "1|2" "$RC|$(grep -c . "$TMP/tries")"
 printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: objects/ cannot be read: somebody keeps changing it" >&2; exit 1\n' > "$TMP/slow/copy-make.sh"
 rm -f "${TMP:?}/tries"
-ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: another reason is not tried again" "1|1" "$RC|$(grep -c . "$TMP/tries")"
 says "ensure: somebody at work there: later" "somebody keeps changing it" "try again later"
+
+# ── The wall around the copying ──────────────────────────────────────────────
+
+# An engine whose wall is a script of the case's: $TMP/walled says what it was handed.
+mkdir "$TMP/paper"; cp -R "$ENG/." "$TMP/paper/"
+paper() { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$TMP/walled"\n%s\n' "$1" > "$TMP/paper/copy-wall.sh"; rm -f "${TMP:?}/walled"; }
+through='while [[ "$1" != -- ]]; do shift; done; shift; exec "$@"'
+paper "$through"
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
+is "wall: on: the copy is made through it" "0 specs" "$RC $(ls "$P/1")"
+line="$(tr '\n' ' ' < "$TMP/walled")"
+is "wall: what it is handed: where to write, and whose the container is" \
+  "--from $O/specs --write $P/1/specs --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner -- $BASH $TMP/paper/copy-make.sh $O/specs $P/1/specs " \
+  "$(sed "s|\(copying=bookstore/$OUT\) [^ ]*|\1 N|" <<< "$line")"
+rm -f "${TMP:?}/walled"
+ENG="$TMP/paper" SANDBOX_COPIES_WALL="" lib 'copies_hold 2; copies_ensure 2 "$1/specs" /workspace/specs' "$O"
+there "wall: not set is on" "$TMP/walled"
+rm -f "${TMP:?}/walled"
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=off lib 'copies_hold 3; copies_ensure 3 "$1/specs" /workspace/specs' "$O"
+is "wall: off: without it, and nothing is said" "0|" "$RC|$(said)"; not_there "wall: off: it is not asked" "$TMP/walled"
+for how in yes ON 1 ' on'; do
+  ENG="$TMP/paper" SANDBOX_COPIES_WALL="$how" lib 'copies_hold 4; copies_ensure 4 "$1/specs" /workspace/specs' "$O"
+  is "wall: [$how] is refused" "1|" "$RC|$(ls -A "$P/4" 2>/dev/null)"; says "wall: [$how]: and named" "ERROR: SANDBOX_COPIES_WALL takes on, off or must; it is: $how"
+done
+
+# No wall to be had here.
+paper 'printf "docker has gone\nBring it back.\n" >&2; exit 125'
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; copies_ensure 1 "$1/bookstore" /workspace/bookstore' "$O"
+is "no_wall: on: the copies are made" "0 bookstore specs" "$RC $(ls "$P/1" | tr '\n' ' ' | sed 's/ $//')"
+says "no_wall: on: what is missing, what to do, and the setting" "WARNING: copies are made without the wall" "docker has gone. Bring it back." "SANDBOX_COPIES_WALL=off in sandbox.local.env"
+is "no_wall: on: once in a launch" "1 1" "$(grep -c WARNING "$TMP/err") $(grep -c 'docker has gone' "$TMP/err")"
+is "no_wall: on: no record of a copy half made" "$P/.sets/1/making.*" "$(echo "$P/.sets/1"/making.*)"
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/specs" /workspace/specs || rc=$?; copies_release; exit "$rc"' "$O"
+is "no_wall: must: nothing is copied, and nothing stays" "1|" "$RC|$(ls -A "$P/1" "$P/.sets/1" 2>/dev/null)"
+says "no_wall: must: why, and how to go on" "ERROR: " "SANDBOX_COPIES_WALL is must" "docker has gone. Bring it back." "./runme.sh --no-copies"
+silent_on "no_wall: must: no word of going on without" "WARNING"
+
+# What copy-make.sh says and how it ends comes through, 125 being nobody else's.
+paper "$through"
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/plain" /workspace/x || rc=$?; echo "$rc|$COPIES_WHY"' "$O"
+is "wall: nothing to copy: status 3 and the word" "3|not-git" "$OUT"
+paper 'mkdir "${@: -1}"; echo "ERROR: the files cannot be written: a.txt: smudge filter vault failed" >&2; exit 1'
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
+is "wall: a filter that must work and does not: no copy" "1|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+says "wall: a filter that must work and does not: its name, and the setting for this launch" "smudge filter vault failed" "SANDBOX_COPIES_WALL=off ./runme.sh"
+
+# The one that started it is killed. On Linux its container ends a moment later, and only
+# then is what it left removed.
+paper 'mkdir "${@: -1}"; : > "${@: -1}/half"; kill -KILL "$$"'
+world; printf 'c1\nc1\n' > "$FAKE/copying-for"
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
+is "wall: killed: its status, and nothing of the half copy" "137|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+if [[ "$OSTYPE" == linux* ]]; then is "wall: killed: not before its container was gone" "3 " "$(grep -c '^ps --filter label=ai-containers.copying=' "$FAKE/log") $(cat "$FAKE/copying-for")"; fi
+# A launch that is gone with its records, while such a container still runs.
+world 1; printf 'bookstore/1|%s|ai-containers-copying-77-1\n' "$owner" > "$FAKE/containers"
+pick; is "wall: a set that something is still copying into is in use" "2|1" "$OUT"; says "wall: by a launch" "set 1 is in use by a launch"
+world 1; dead="$(gone_line)"
+printf 'created\tccc1|%s|bookstore/%s\nexited\tccc2|%s|bookstore/%s\nrunning\tddd1|%s|bookstore/%s\n' "$owner" "$dead" "$owner" "$dead" "$owner" "$dead" > "$FAKE/copyings"
+lib 'copies_hold 1; copies_hold 3; copies_release'
+is "wall: containers that never ran are cleared, as a judge's are" "rm ccc1 ccc2 " "$(grep '^rm ' "$FAKE/log")"
 
 # ── Judging ──────────────────────────────────────────────────────────────────
 
