@@ -527,7 +527,8 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 #   LINKED   links, where they are not to come;  REPOS  the places of the repositories;
 #   WENT     folders that were seen, or are in FOLDERS, and were away when their turn came;
 #   unread   the first that could not be read;
-#   MODES    the folders of each mode in the copy, by their number in MADE_AT, for modes().
+#   MODES    the folders of each mode in the copy, by their number in MADE_AT, for modes();
+#   WHOLE    those of them that came with all that is in them.
 #
 # A name goes only where nothing is yet, files before links, and a folder's own things
 # before those of the folders in it, which are not looked at until it was quiet. For
@@ -535,7 +536,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # the second name would else be written through a link of the first.
 WITHIN=() TRIES=8 HOLES="" FOLDERS=() LIMIT="" SKIP="" STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() unread=""
 declare -A MODES=()
-MADE_AT=()
+MADE_AT=() WHOLE=()
 haul() {
   local w n p at to record kind text fatal="" failed first=1 last
   local -a now=("${!JOB_AT[@]}") next=() pids=() places=() TWICE=()
@@ -566,7 +567,7 @@ haul() {
           folder) next+=("${#JOB_AT[@]}"); job "$at/${text%/*}" "$to/${text#*/}"; JOB_COUNT[-1]=-2 ;;
           changed) JOB_TRY[n]=$(( JOB_TRY[n] + 1 )); next+=("$n") ;;
           still) STILL+=("$at") ;;
-          mode) MODES[$text]+=" ${#MADE_AT[@]}"; MADE_AT+=("$to") ;;
+          mode) MODES[$text]+=" ${#MADE_AT[@]}"; MADE_AT+=("$to"); (( JOB_COUNT[n] >= 0 )) || WHOLE+=("$to") ;;
           unread) unread="${unread:-$text}" ;;
           fatal) fatal="${fatal:-$text}" ;;
           odd) ODD+=("$at/$text") ;;
@@ -731,8 +732,8 @@ carry_one() {
   if (( JOB_COUNT[$1] < 0 )); then
     names=(*)
     if [[ -n "$HOLES" ]]; then
-      for name in "${names[@]}"; do
-        [[ "$name" == .[gG][iI][tT] ]] || continue
+      for name in .git "${names[@]}"; do
+        [[ "$name" == .[gG][iI][tT] ]] && ! is_free "./$name" || continue
         if own_worktree "$name"; then told+=("worktree "); else told+=("repository "); fi
         return
       done
@@ -1321,10 +1322,11 @@ gather() {
   spare "$common/hooks" && whole || die "$(_ac_term "$common") cannot be read: $(reason)"
 }
 HOOK_LINKS=()
-# What another git is still writing, or has locked.
-locked() { [[ "$1" == *.lock ]]; }
-unfinished() { case "${1##*/}" in tmp_*|.tmp-*|incoming-*|*.lock) ;; *) return 1 ;; esac; }
-no_rules() { [[ "$1" == */info/* && "$1" != */info/@(exclude|attributes|sparse-checkout) ]]; }
+# What SKIP names says yes to all but a list of good names. A list of bad ones would be one of
+# texts, and the disk can take another text for one of them: x for X, and on macOS also the
+# long s for an s.
+locked() { [[ "$1" == *.lock ]]; }                         # another git is at work on that
+no_rules() { [[ "$1" == "$stand"?(/its)/info/* && "$1" != "$stand"?(/its)/info/@(exclude|attributes|sparse-checkout) ]]; }
 # excludes, for repository(): brings the file that core.excludesFile names to
 # $stand/excludes, and sets named to its name as it is written. It counts where it
 # stands in the original's own .git/config and lies in the original. One outside does not: a
@@ -1415,16 +1417,28 @@ default_branch() {
 # objects, for repository(): all of them, as files. Another git may pack the original's
 # meanwhile: it takes a single file away once a pack has it. So the packs come last: what is no
 # single file any more is in one. For the same reason nothing is said of folders that went.
+#   Only what has a name that git gives to an object or a pack comes, and nothing of
+# objects/info: gather() has looked there, but by now somebody can have put the list there by
+# which git takes objects from any repository of the host's. git makes the rest of it anew.
 objects() {
-  local SKIP=unfinished_or_packed place="$to/objects"
-  gone "$to/objects" || return 1                           # what `git init` made
+  local SKIP=no_object place="$to/objects" packs=""
+  gone "$place" || return 1                                # what `git init` made
   no_jobs; job "$common" "$to" objects objects
   git_haul && whole || return 1
-  SKIP=unfinished
-  no_jobs; job "$common/objects" "$to/objects" pack pack
-  git_haul 4 && whole && way_to "$to/objects/info" "$to/objects/pack"
+  packs=1
+  no_jobs; job "$common/objects" "$place" pack pack
+  git_haul 4 && whole && is_free "$place/info" && way_to "$place/info" "$place/pack"
 }
-unfinished_or_packed() { [[ "$1" == "$place/pack" || "$1" == "$place"/info/@(alternates|http-alternates) ]] || unfinished "$1"; }
+no_object() {
+  local name="${1#"$place"}" hex='[!0123456789abcdef]'
+  case "$name" in
+    "") return 1 ;;                                        # the folder itself
+    /pack) [[ -z "$packs" ]]; return ;;
+    /pack/pack-*.pack|/pack/pack-*.idx|/pack/pack-*.rev|/pack/pack-*.bitmap|/pack/pack-*.mtimes|/pack/pack-*.promisor) name="${name#/pack/pack-}"; name="${name%.*}"; [[ ( ${#name} != 40 && ${#name} != 64 ) || "$name" == *$hex* ]] ;;
+    /??) [[ "$name" == /*$hex* ]] ;;
+    /??/*) name="${name/\/}"; name="${name/\/}"; [[ ( ${#name} != 40 && ${#name} != 64 ) || "$name" == *$hex* ]] ;;
+  esac
+}
 not_lfs_objects() { [[ "$1" == "$place"/* && "$1" != "$place"/objects?(/*) ]]; }
 
 # repository <git directory> <its common directory> <checkout, or nothing> <git
@@ -1671,7 +1685,7 @@ branch_has() {
 plant() {
   local folder="${R_FOLDER[$1]}" checkout="${R_CHECKOUT[$1]}" common="${R_COMMON[$1]}" stand="$TMP/git.$1"
   local i p name text HOLES=1
-  local -a list=() names=() places=() crowded=() WITHIN=("$HERE")
+  local -a list=() names=() places=() crowded=() WHOLE=() WITHIN=("$HERE")
   local -A members=()
   [[ -s "$stand/wanted" ]] || return 0
   mapfile -t -d '' list < "$stand/wanted"
@@ -1691,6 +1705,10 @@ plant() {
     job "$checkout${p:+/$p}" "$folder${p:+/$p}" "${names[@]}"
   done
   haul || die "the ignored files cannot be copied: $(reason)"
+  # No repository came, by the names in the original. The copy's disk can read them otherwise.
+  for p in "${WHOLE[@]}"; do
+    is_free "$p/.git" && [[ ! -e "$p/HEAD" || ! -d "$p/objects" || ! -d "$p/refs" ]] || is_free "$p" || { gone "$p" || die "a repository cannot be removed again"; REPOS+=("$p"); }
+  done
   [[ -z "$unread" ]] || say WARNING "ignored files that could not be read are not in the copy; the first: $(_ac_term "$unread")"
   ODD=() SAME+=("${crowded[@]}")                           # of pipes and devices in there nothing is said
   spare

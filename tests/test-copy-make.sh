@@ -180,6 +180,8 @@ newest() {  # <folder> <pattern> <pattern to leave out>: the youngest file's tim
 }
 (( $(newest "$C" '*/index' x) > $(newest "$C" '*' '*/.git/*') )) && pass "index_newer: by a second at least" \
   || fail "index_newer: the index is no newer than the files"
+# The settings are the last that is written once git is done.
+(( $(newest "$C" '*/.git/index' x) > $(newest "$C" '*/.git/config' x) )) && pass "index_newer: also than what came after git" || fail "index_newer: the index has the date that git gave it"
 
 clone "$R" "$TMP/other"; commit_in "$TMP/other" theirs.txt; g "$TMP/other" push -q origin main
 g "$C" pull -q; is "pull_and_push: git pull brings the remote's commit" "theirs.txt" "$(cat "$C/theirs.txt")"
@@ -791,6 +793,11 @@ make
 stands "launcher_dir: with a file the project tracks"
 is "launcher_dir: that is there, and nothing beside it" "runme.sh tracked" "$(ls -A "$C/.ai-containers") $(cat "$C/.ai-containers/runme.sh")"
 
+# A repository in an ignored folder, by names that this disk or the copy's takes for git's.
+world spelled_repos; mkdir -p "$O"/ignored/{a,b,c,d}; for f in a:HEAD:objects:refs b:head:Objects:REFS c:HEAD:object$'\u017f':ref$'\u017f'; do i="$O/ignored/${f%%:*}"; IFS=: read -r _ x y z <<< "$f"; printf 'ref: refs/heads/main\n' > "$i/$x"; mkdir "$i/$y" "$i/$z"; printf '[core]\n\tfsmonitor = x\n' > "$i/config"; done; printf 'x\n' > "$O/ignored/d/HEAD"; printf 'x\n' > "$O/ignored/beside"
+make
+is "spelled_repos: what git would take for a repository in the copy is not there, the rest is" "0 beside d/HEAD " "$RC $(cd "$C/ignored" && for f in a b c d; do [[ -e "$f/HEAD" && -d "$f/objects" && -d "$f/refs" ]] && printf 'a repository: %s ' "$f"; done; ls beside d/HEAD | tr '\n' ' ')"
+
 # Things in an ignored folder that cp waits for, cannot copy, or that lead back.
 world odd_files; mkdir -p "$O/ignored/run" "$O/ignored/ro" "$O/ignored/deep/er"; mkfifo "$O/ignored/run/pipe"; printf 'x\n' > "$O/ignored/run/pid"
 perl -MIO::Socket::UNIX -e 'chdir shift; IO::Socket::UNIX->new(Local => "sock", Listen => 1) or die' "$O/ignored/run" 2>/dev/null
@@ -1201,6 +1208,22 @@ done
 world pipe_git; rm -rf "${O:?}/.git"; mkfifo "$O/.git"
 LIMIT=30 make
 refused "pipes: .git itself" 3 not-git ""
+
+# The list by which git takes objects from any repository of the host's, put there once the
+# script has looked for it, under the names that a disk takes for its own; and a commit of
+# that repository in the place of the remote's. Of objects/ nothing comes but objects.
+world others_objects; commit_in "$O" secret.txt LEAK; other="$O" theirs="$(git -C "$O" rev-parse HEAD)"
+for f in Alternates alternates ALTERNATES alternate$'\u017f' HTTP-alternates; do
+  world "planted_$(( RUNS ))"; printf '%s\n' "$theirs" > "$O/.git/refs/remotes/origin/main"; mkdir -p "$O/.git/objects/info" "$O/.git/objects/zz" "$TMP/plants"
+  for i in info/commit-graph zz/x pack/x.sh pack/tmp_pack_x AB; do printf 'x\n' > "$O/.git/objects/$i"; done
+  printf '#!/usr/bin/env bash\n[[ "$*" != *" init "* ]] || printf "%%s\\n" "%s/.git/objects" > "%s/.git/objects/info/%s"\nexec "%s" "$@"\n' "$other" "$O" "$f" "$(command -v git)" > "$TMP/plants/git"; chmod +x "$TMP/plants/git"
+  WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/plants:$PATH"; make >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+  [[ -e "$O/.git/objects/info/$f" ]] || fail "others_objects: the premise, $f was planted"
+  is "others_objects: $f, planted while the copy is made, brings nothing of another repository" "1 no " "$RC $([[ -e "$C" ]] || echo no) $(leaks | head -n 3)"
+  g "$O" update-ref refs/remotes/origin/main refs/heads/main; rm -f "${O:?}/.git/objects/info/${f:?}"
+  WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/plants:$PATH"; make >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS
+  is "others_objects: with a commit of its own there is a copy, and nothing in objects/ but objects" "0 " "$RC $(cd "$C/.git/objects" 2>&1 && find . -type f | grep -v '^\./[0-9a-f][0-9a-f]/[0-9a-f]*$\|^\./pack/pack-[0-9a-f]*\.[a-z]*$' | head -n 3)$([[ ! -d "$C/.git/objects/zz" && ! -d "$C/.git/objects/AB" ]] || echo zz)"
+done
 
 # What a message says to run runs in a repository that a container can have written.
 world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
@@ -1907,6 +1930,9 @@ for f in "$O/tmp.env" tmp.env "$TMP/tmp_link" "$TMP/no/such"; do
 done
 mkdir "$TMP/half2"; rm -f "${TMP:?}/asked"; C="$TMP/copies/tmp_inside.$(( ++RUNS ))"; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/half2" "$SCRIPT" "$O" "$C" 2>"$TMP/err"
 is "tmp_inside: one that lies elsewhere does" "-d $TMP/half2/copy-make.XXXXXX" "$(cat "$TMP/asked")"; rm -f "${TMP:?}/stub/mktemp"
+# One whose own path has a name in it that git's directories have too.
+mkdir -p "$TMP/info/lfs/objects"; C="$TMP/copies/tmp_inside.$(( ++RUNS ))"; TMPDIR="$TMP/info/lfs/objects" "$SCRIPT" "$O" "$C" 2>"$TMP/err"; RC=$?
+is "tmp_inside: one below a folder named info" "0 $R" "$RC $(c remote get-url origin)"
 # A path to the user's settings that is not whole goes from the original for git.
 world config_relative; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; cp "$TMP/gitconfig" "$O/mine.env"; spied "$O/mine.env" relative; rm -f "${TMP:?}/ran"
 for f in GLOBAL SYSTEM; do
