@@ -10389,6 +10389,10 @@ _launch_in_copies() {
     _launch_set=""
     return 0
   fi
+  # The image that the set is looked at in afterwards, built now where it is missing: after
+  # the session nobody waits for a build, and to end it with Ctrl-C would look like lost work.
+  ( ensure_seed_image ) \
+    || printf 'COPIES: set %s cannot be looked at when this container has ended, so the next launch counts it as unfinished unless it can look then\n' "$_launch_set" >&2
   _launch_copies_visible
   _launch_copies_mount
 }
@@ -10762,8 +10766,9 @@ _copy_instead() {
 # (copies-lib.sh), and says it in that one's words. Where there is no answer nothing is
 # said, since to ask again could take as long again. A Ctrl-C ends the look alone, and the
 # next launch looks for itself; the container's status stays the launch's either way.
+# Without the image there is no look, or the library would build it now.
 _launch_copies_remember() {
-  [[ -n "$_launch_set" ]] || return 0
+  [[ -n "$_launch_set" ]] && docker image inspect "$seed_image" >/dev/null 2>&1 || return 0
   _say_after 3 "COPIES: looking for unfinished work in set $_launch_set, for the next launch; Ctrl-C skips that"
   trap : INT
   (
@@ -10778,13 +10783,13 @@ _launch_copies_remember() {
 # _launch_copies_again: the command that takes this launch's set again: ./runme.sh, or where that
 # hands no arguments on, or is not there, sandbox.sh with what this launch was given.
 _launch_copies_again() {
-  local run=./sandbox.sh
+  local call=./sandbox.sh
   if [[ -f "$_here/runme.sh" ]] && ! _runme_drops_args "$_here/runme.sh"; then
     printf './runme.sh --copy %s' "$_launch_set"
     return 0
   fi
-  [[ "$launch_dir" -ef "$_here" ]] || run="$_here/sandbox.sh"
-  printf 'cd %s && %s --copy %s %s' "$(_q "$launch_dir")" "$(_q "$run")" "$_launch_set" "$mode"
+  [[ "$launch_dir" -ef "$_here" ]] || call="$_here/sandbox.sh"
+  printf 'cd %s && %s --copy %s %s' "$(_q "$launch_dir")" "$(_q "$call")" "$_launch_set" "$mode"
   [[ -z "$primary_arg" ]] || printf ' %s' "$(_q "$primary_arg")"
 }
 

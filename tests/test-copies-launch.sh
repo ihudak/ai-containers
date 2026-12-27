@@ -18,7 +18,7 @@ cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
   copy_turns_on link_on_the_way parent_mounted copies_exposed planted_launcher git_internals
-  settings_first refused_makes_nothing windows_drive messages work_left ctrl_c)
+  settings_first refused_makes_nothing windows_drive messages work_left seed_image ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -66,6 +66,9 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 #                   the container's
 # $FAKE/looks       a line for each look at a set (copies_judge), written before
 # $FAKE/look        a script that runs in such a look, before copy-judge.sh
+# $FAKE/no-image, $FAKE/no-seed, $FAKE/build-fails   switches: there is no image, not the one
+#                   to look at sets in, and that one cannot be built
+# $FAKE/built       a line for each time that was built: before or after the docker run
 # $FAKE/bad         calls that it refused
 # $FAKE/volumes/    the volumes there are (lib-fake-docker-volume.sh)
 mkdir "$TMP/bin"
@@ -117,7 +120,13 @@ case "$1 ${2:-}" in
   'rm -f') ;;
   'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
               else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
-  'image inspect') if [[ -e "$FAKE/no-image" ]]; then echo "Error: No such image: $3" >&2; exit 1; fi ;;
+  'image inspect')
+    if [[ -e "$FAKE/no-image" || ( "$3" == ai-containers-seed && -e "$FAKE/no-seed" ) ]]; then echo "Error: No such image: $3" >&2; exit 1; fi ;;
+  'build -t')
+    [[ "$3" == ai-containers-seed ]] || bad "$@"
+    if [[ -e "$FAKE/run" ]]; then echo after; else echo before; fi >> "$FAKE/built"
+    [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
+    rm -f "$FAKE/no-seed" ;;
   'info '*|'context '*) ;;
   *) bad "$@" ;;
 esac
@@ -1123,6 +1132,42 @@ case_work_left() {
   STARTER=bash launch -c "cd / && ${line:-false}"
   has "work_left: also where it was launched from elsewhere" ai-containers.copyset=bookstore/1 /workspace/bookstore-1
   STARTER=""
+}
+
+# The image that a set is looked at in is there before the container starts. After `exit`
+# nothing is built any more: a Ctrl-C there would look like lost work.
+case_seed_image() {
+  local cannot="COPIES: set 1 cannot be looked at when this container has ended, so the next launch counts it as unfinished unless it can look then"
+  world
+  : > "$FAKE/no-seed"
+  launch SANDBOX_COPIES=on restricted ..
+  is "seed_image: it is built, once, before the container starts" "0 before" "$RC $(cat "$FAKE/built" 2>&1)"
+  is "seed_image: and the set is looked at afterwards" "1 yes" "$(grep -c . "$FAKE/looks") $([[ -s "$SETS/bookstore/.sets/1/judged" ]] && echo yes)"
+  silent_on "seed_image: with no word of what could not be done" "cannot be looked at"
+  launch SANDBOX_COPIES=on restricted ..
+  is "seed_image: one that is there is not built again" before "$(cat "$FAKE/built")"
+
+  # It is removed while the container runs.
+  printf ': > "%s/no-seed"; exit 5\n' "$FAKE" > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  is "seed_image: gone by the end: nothing is built, and the launch ends as its container did" "5 before" "$RC $(cat "$FAKE/built")"
+  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
+
+  world
+  : > "$FAKE/no-seed"; : > "$FAKE/build-fails"
+  printf 'exit 5\n' > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  has "seed_image: it cannot be built: the launch goes on" ai-containers.copyset=bookstore/1 "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw"
+  says_once "seed_image: it cannot be built: which is said" "$cannot"
+  is "seed_image: it cannot be built: it was tried once, and not after the container" "5 before" "$RC $(cat "$FAKE/built")"
+  rm "$FAKE/build-fails" "$FAKE/built" "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  has "seed_image: once it can be, the next launch looks for itself, and has the set" ai-containers.copyset=bookstore/1
+
+  world
+  : > "$FAKE/no-seed"
+  launch restricted ..; launch SANDBOX_COPIES=on restricted "$DEV/vault"
+  is "seed_image: a launch without a copy does not need it" "" "$(cat "$FAKE/built" 2>/dev/null)"
 }
 
 # A Ctrl-C, or a terminal that is closed, in each phase of a launch: it ends, and the set is
