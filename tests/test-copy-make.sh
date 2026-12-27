@@ -532,6 +532,10 @@ is "ignored: what lies beside its folder comes" "x" "$(cat "$C/.claude/settings.
 for f in y deep/b.git mod up; do no_file "ignored: a repository inside stays out" "vendor/$f"; done
 is "ignored: a folder that is copied in part has its mode" "700" "$(p_stat_mode "$C/vendor")"
 is "ignored: what lies beside them comes" "xxx" "$(cat "$C/vendor/file" "$C/vendor/deep/beside" "$C/vendor/HEAD" | tr -d '\n')"
+# What is asked before a set is removed: the folders are new, but older than the copy.
+printf 'x\n' > "$TMP/made"; made="$({ gnustat -c %.9Z "$TMP/made" || stat -c %.9Z "$TMP/made" || stat -f %Fc "$TMP/made"; } 2>/dev/null)"
+is "ignored: nothing in a fresh copy is newer than it" "" "$("$JUDGE" "$C" --ignored "$made" | grep -v '^HEAD\|^DONE$')"
+is "ignored: which the judge can tell" "DONE" "$("$JUDGE" "$C" --ignored "$made" | tail -n 1)"
 make --no-ignored
 stands "ignored: --no-ignored"
 is "ignored: --no-ignored has nothing to say of them" "" "$(said)"

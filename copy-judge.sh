@@ -106,8 +106,9 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
   IGNORED <path>                 with --ignored: an ignored file or link that is new
                                  or changed since <seconds>
   IGNORED <path>/ <n>            a folder that a rule ignores as a whole, node_modules
-                                 say, and how many such files and links are in it, if
-                                 any. Only a folder ends in a /, and only it has <n>
+                                 say, and how many such files, links and folders it
+                                 has, itself among them, if any. Only a folder ends in
+                                 a /, and only it has <n>
   DONE                           the last line, only when everything was read
 
 <where> is . or the path, inside <dir>, of a linked worktree, of a repository,
@@ -118,8 +119,11 @@ refs/ai-containers/known/, where copy-make.sh keeps what the remote had.
 
 <seconds> are those of a change time, 1798367722.568609449 say, with or without the
 fraction: what has a later one counts. A modification time tells nothing, since tar and
-cp -p bring old ones. A repository in an ignored folder is asked as one, with its own
-files, and they are not in <n>.
+cp -p bring old ones. A folder that was moved in has a new change time and its files have
+old ones, so a file also counts where a folder that it lies in, below <dir>, has a later one:
+where something was made or removed in that, too. A repository with a checkout in an ignored
+folder is asked as one, with its own files, and they are not in <n>. Where <seconds> are
+still to come, the ignored files are unread.
 
 --first stops at the first WORK, without DONE. What needs no look at the files
 (operations, branches, stashes, commits) is asked first, also without it.
@@ -925,14 +929,14 @@ update_index() {  # <checkout> <git directory> <index> <option> [<path>…]
   printf '%s\0' "${@:5}" | GIT_INDEX_FILE="${STAND[$2]}/$3" gw "$2" "$1" update-index "$4" -z --stdin >/dev/null 2>"$TMP/err"
 }
 
-# unknown <checkout> <git directory> [--ignored]: sets LIST to the files git does
-# not know, or to those it ignores, in the submodules of HOLLOW.
+# unknown <checkout> <git directory>: sets LIST to the files git does not know in the
+# submodules of HOLLOW.
 LIST=()
 unknown() {
   LIST=()
   (( ${#HOLLOW[@]} > 0 )) || return 0
   mapfile -t -d '' LIST < <(export GIT_INDEX_FILE="${STAND[$2]}/index.hollow" GIT_LITERAL_PATHSPECS=1
-                            gw "$2" "$1" ls-files -z --others ${3+"$3"} --exclude-standard -- "${HOLLOW[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
+                            gw "$2" "$1" ls-files -z --others --exclude-standard -- "${HOLLOW[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
   [[ "${LIST[-1]}" == 'status 0' ]] || return 1
   unset 'LIST[-1]'
 }
@@ -972,53 +976,94 @@ files() {
 # There can be very many, so tr, awk, find and stat do it, by lines, as in touched; bash takes
 # a step only for a name with a newline or a \001 in it, which it fetches from git's list by its
 # number. A file belongs to the folder in the list that it lies in, if to any; or to a
-# repository inside, which is asked by itself.
+# repository inside with a checkout, which is asked by itself. The ways are the folders that
+# lead to what is in the list, from ROOT on, which is not one of them.
 ignored() {
-  local prefix="" i
-  local -a one=() files=() folders=()
+  local prefix="" i way up=.
+  local -a one=() files=() folders=() ways=()
   [[ "$3" == . ]] || prefix="${1#"$ROOT/"}/"
   [[ -n "$LISTED" ]] || { unread "$3" "the ignored files: git could not list them"; return; }
-  unknown "$1" "$2" --ignored || { unread "$3" "the ignored files: $(reason)"; return; }
-  files=("${LIST[@]/#/./}")
-  : > "$TMP/files"; : > "$TMP/folders"; : > "$TMP/odd"; : > "$TMP/listed"
-  tr '\n\000' '\001\n' < "$TMP/status" | FILES="$TMP/files" FOLDERS="$TMP/folders" ODD="$TMP/odd" LISTED="$TMP/listed" awk '
+  printf -v i '%(%s)T' -1
+  (( 10#${SINCE%%.*} <= i )) || { unread "$3" "the ignored files: the moment to compare them with is still to come"; return; }
+  if (( ${#HOLLOW[@]} > 0 )); then
+    GIT_INDEX_FILE="${STAND[$2]}/index.hollow" GIT_LITERAL_PATHSPECS=1 gw "$2" "$1" status --porcelain=v1 -z --untracked-files=all \
+      --ignore-submodules=all --no-renames --ignored=matching -- "${HOLLOW[@]}" >> "$TMP/status" 2>"$TMP/err" || { unread "$3" "the ignored files: $(reason)"; return; }
+  fi
+  for i in files folders ways odd listed; do : > "$TMP/$i"; done
+  tr '\n\000' '\001\n' < "$TMP/status" | FILES="$TMP/files" FOLDERS="$TMP/folders" WAYS="$TMP/ways" ODD="$TMP/odd" LISTED="$TMP/listed" awk '
     !sub(/^!! /, "") { next }
     { folder = sub(/\/$/, ""); if (folder) print > ENVIRON["LISTED"] }
     index($0, "\001") { print NR > ENVIRON["ODD"]; next }
-    { print "./" $0 > (folder ? ENVIRON["FOLDERS"] : ENVIRON["FILES"]) }' || { unread "$3" "the ignored files: git's list cannot be read"; return; }
+    {
+      print "./" $0 > (folder ? ENVIRON["FOLDERS"] : ENVIRON["FILES"])
+      while (sub(/\/[^\/]*$/, "") && !($0 in seen)) { seen[$0] = 1; print "./" $0 > ENVIRON["WAYS"] }
+    }' || { unread "$3" "the ignored files: git's list cannot be read"; return; }
   while IFS= read -r i; do
     mapfile -t -d '' -s "$(( i - 1 ))" -n 1 one < "$TMP/status"
-    if [[ "${one[0]}" == */ ]]; then i="${one[0]#'!! '}"; folders+=("./${i%/}"); else files+=("./${one[0]#'!! '}"); fi
+    way="./${one[0]#'!! '}"
+    if [[ "$way" == */ ]]; then way="${way%/}"; folders+=("$way"); else files+=("$way"); fi
+    while way="${way%/*}"; [[ "$way" != . ]]; do ways+=("$way"); done
   done < "$TMP/odd"
-  encoded "${FOUND[@]#"$1"/}" "${GIT_DIRS[@]#"$1"/}" > "$TMP/inside"
+  for (( i = ${#1}; i > ${#ROOT}; )); do                   # the checkout itself, and what it lies in
+    ways+=("./$up"); [[ "$up" == . ]] && up=.. || up+=/..
+    way="${1:0:i}"; way="${way%/*}"; i=${#way}
+  done
+  encoded "${FOUND[@]#"$1"/}" > "$TMP/inside"
+  { (( ${#ways[@]} == 0 )) || printf '%s\0' "${ways[@]}"; tr '\n' '\000' < "$TMP/ways"; } | change_times "$1" > "$TMP/way_times" \
+    || { unread "$3" "the ignored files: not all of their folders could be asked for their change time"; return; }
   { (( ${#files[@]} == 0 )) || printf '%s\0' "${files[@]}"
     tr '\n' '\000' < "$TMP/files"
     { (( ${#folders[@]} == 0 )) || printf '%s\0' "${folders[@]}"; tr '\n' '\000' < "$TMP/folders"; } \
-      | (cd -- "$1" && xargs -0 -r sh -c 'exec find "$@" \( -type f -o -type l \) -print0' sh 2>/dev/null)
-  } | change_times "$1" | LISTED="$TMP/listed" INSIDE="$TMP/inside" SINCE="$SINCE" PREFIX="$(encoded "$prefix")" awk '
-      function fraction(time) { return index(time, ".") ? substr(substr(time, index(time, ".") + 1) "000000000", 1, 9) : "000000000" }
+      | (cd -- "$1" && xargs -0 -r sh -c 'exec find "$@" \( -type f -o -type l -o -type d \) -print0' sh 2>/dev/null)
+  } | change_times "$1" | LISTED="$TMP/listed" INSIDE="$TMP/inside" WAYS="$TMP/way_times" SINCE="$SINCE" PREFIX="$(encoded "$prefix")" awk '
+      # As text and whole numbers: a number with a point loses the last digits. In the same
+      # second, one without a fraction can be later.
+      function later(time,   part, fraction) {
+        split(time, part, "."); fraction = substr(part[2] "000000000", 1, 9)
+        if (part[1] + 0 != second) return part[1] + 0 > second
+        return fraction == "000000000" || (fraction "") > (since_fraction "")
+      }
       function of(folder,   up) {                          # whose a file in it is: "/" for a repository
         if (folder in whose) return whose[folder]
-        up = folder
-        if (folder in inside) whose[folder] = "/"
-        else if (folder in listed) whose[folder] = folder
-        else whose[folder] = sub(/\/[^\/]*$/, "", up) ? of(up) : ""
-        return whose[folder]
+        if (folder in inside) up = "/"
+        else if (folder in listed) up = folder
+        else { up = above(folder); if (up != "") up = of(up) }
+        whose[folder] = up
+        return up
+      }
+      function above(name) { return sub(/\/[^\/]*$/, "", name) ? name : "" }
+      function came(folder,   is) {                        # whether it, or one on the way to it, is later
+        if (folder == "") return outside
+        if (folder in known) return known[folder]
+        is = (folder in later_way) ? 1 : came(above(folder))
+        known[folder] = is
+        return is
       }
       function clean(name) { gsub(/[\001\t]/, "?", name); return name }
       BEGIN {
+        split(ENVIRON["SINCE"], since, "."); second = since[1] + 0; since_fraction = substr(since[2] "000000000", 1, 9)
         while ((getline line < ENVIRON["INSIDE"]) > 0) inside[line] = 1
         while ((getline line < ENVIRON["LISTED"]) > 0) { listed[line] = 1; order[++folders] = line }
-        since = ENVIRON["SINCE"] + 0; since_fraction = fraction(ENVIRON["SINCE"]); prefix = ENVIRON["PREFIX"]
+        while ((getline line < ENVIRON["WAYS"]) > 0) {
+          i = index(line, " "); name = substr(line, i + 3)
+          if (later(substr(line, 1, i - 1))) { if (name ~ /^\.(\.(\/\.\.)*)?$/) outside = 1; else later_way[name] = 1 }
+        }
+        prefix = ENVIRON["PREFIX"]
       }
       {
-        i = index($0, " "); time = substr($0, 1, i - 1); name = substr($0, i + 3); folder = name
-        if (int(time) < int(since) || (int(time) == int(since) && fraction(time) "" <= since_fraction "")) next
-        in_folder = sub(/\/[^\/]*$/, "", folder) ? of(folder) : ""
-        if (in_folder == "") print "IGNORED\t" clean(prefix name)
-        else n[in_folder]++
+        i = index($0, " "); time = substr($0, 1, i - 1); name = substr($0, i + 3)
+        if (name in inside) next
+        folder = above(name); in_folder = (name in listed) ? name : folder == "" ? "" : of(folder)
+        if (in_folder != "") { if (later(time)) n[in_folder]++ }
+        else if (came(folder) || later(time)) print "IGNORED\t" clean(prefix name)
       }
-      END { for (i = 1; i <= folders; i++) if (order[i] in n && !(order[i] in inside)) print "IGNORED\t" clean(prefix order[i]) "/\t" n[order[i]] }'
+      END {
+        for (i = 1; i <= folders; i++) {
+          if (order[i] in inside) continue
+          if (!(order[i] in n) && came(above(order[i]))) n[order[i]] = 1     # it came with a folder that has it
+          if (order[i] in n) print "IGNORED\t" clean(prefix order[i]) "/\t" n[order[i]]
+        }
+      }'
   [[ "${PIPESTATUS[*]}" == '0 0 0' ]] || unread "$3" "the ignored files: not all of them could be asked for their change time"
 }
 
