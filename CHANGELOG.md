@@ -32,6 +32,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   already. What the image installs is the same, so it comes from cache; without it a
   launch warns that the image is older. Look once at a `.git` in a project that you
   did not make.
+- **The check of repositories after a session no longer misses a setting that stands
+  behind a damaged one.** It names each repository that a session made whose
+  settings have git on your computer run a program. Where the value before such a
+  setting ended in half a letter, the setting was read as a part of it, and nothing
+  was said; nor did a launch name it. So since v0.10.0, on a computer with bash 5.1
+  or 5.2, as Ubuntu 22.04 and 24.04 have them, in a UTF-8 language. The same in four
+  other places where a launch reads what a repository holds. To have it, update and
+  sync as for the entry above; it holds from the next launch, with no build of its
+  own.
 
 ## v0.14.0 — 2026-12-24
 

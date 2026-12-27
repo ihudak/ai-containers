@@ -1194,5 +1194,48 @@ n337() { grep -F -A2 "$1" <<<"$w337" | grep -cF 'its way goes through /proc, whi
   || fail "G340 G343 per launch (rc=$LAUNCH_RC; $(grep -F -e 'diff.tool' -e 'layout' <<<"$w337" | head -3 | tr '\n' ' '))"
 rm -rf "$D337"
 
+# ── G350: a value that ends in half a letter hides nothing ──────────────────
+# bash before 5.3 takes the byte after an unfinished UTF-8 letter for its rest, the NUL that
+# ends the value too, and read then gave two records as one: the second was in no list. A value
+# is the agent's to write, so one that names no program could stand before one that does, and the
+# check after the session, or the launch, named nothing. Only under a UTF-8 language.
+mkdir -p "$TMP/ps350"
+sess350="cd '$TMP/ps350' && git init -q a && printf '[submodule \"x\"]\n\tupdate = \351\n[core]\n\tfsmonitor = ./x350\n' >> a/.git/config
+git init -q b && printf '[core]\n\tfsmonitor = ./x350\n' >> b/.git/config"
+for l350 in C.UTF-8 C; do
+  rm -rf "$TMP/ps350"; mkdir -p "$TMP/ps350"
+  LC_ALL="$l350" FAKE_SESSION="$sess350" EXTRA_MOUNTS="$TMP/ps350" launch "$TMP/app"
+  w350="$(LC_ALL=C sed -n '/WARNING: the session made git repositories/,/Review them on the host/p' "$ERR")"
+  [[ "$LAUNCH_RC" == 0 && "$w350" == *"$TMP/ps350/b/.git (config: core.fsmonitor)"* && "$w350" == *"$TMP/ps350/a/.git (config: core.fsmonitor)"* ]] \
+    && pass "G350 a repository of the session whose key stands behind such a value is named (LC_ALL=$l350)" \
+    || fail "G350 a key behind such a value, after the session (LC_ALL=$l350, rc=$LAUNCH_RC; warning: $(LC_ALL=C tr '\n\351' ' ?' <<<"$w350"))"
+done
+LC_ALL=C.UTF-8 EXTRA_MOUNTS="$TMP/ps350" launch "$TMP/app"
+LC_ALL=C grep -a -A1 -F "/workspace/ps350/a/.git " "$ERR" | LC_ALL=C grep -qaF 'programs: core.fsmonitor.' \
+  && pass "G350 … and at the next launch" \
+  || fail "G350 a key behind such a value, at a launch (rc=$LAUNCH_RC; $(LC_ALL=C grep -a -A1 -F 'ps350/a' "$ERR" | head -3 | tr '\n' ' '))"
+rm -rf "$TMP/ps350"
+# The others that read what a repository holds up to a NUL: one value of a config, the address of
+# origin, files that name a remote, and where a directory lies.
+R350="$TMP/r350"; mkdir -p "$R350/.git/remotes" "$R350/"$'d\351' 2>/dev/null || true
+printf '[core]\n\thooksPath = h\351\n[remote "origin"]\n\turl = u\351\n\turl =\n' > "$R350/.git/config"
+for n350 in $'a\351' $'b\351' c; do : > "$R350/.git/remotes/$n350" 2>/dev/null || true; done
+got350="$(load_fn _git_config_get; load_fn _checkout_origin_url; load_fn _git_legacy_list; load_fn _cd_bash
+  _git_usable() { return 0; }; _timeout_prefix() { :; }; _git_file_config() { local f="$1"; shift; git config --file "$f" "$@"; }
+  declare -A _git_legacy_seen=() _git_legacy_full=()
+  export LC_ALL=C.UTF-8
+  _git_config_get v "$R350/.git/config" core.hooksPath || v="unset"; printf '%s|' "$v"
+  _checkout_origin_url "$R350" || printf unknown; printf '|'
+  _git_legacy_list "$R350/.git" l || l="none"; LC_ALL=C; l="${l//[!,]/}"; LC_ALL=C.UTF-8; printf '%s|' "$(( ${#l} + 1 ))"
+  _cd_bash d "$R350/"$'d\351' || d="failed"; printf '%s' "${d##*/}")"
+if [[ -d "$R350/"$'d\351' ]]; then
+  # An empty address behind another one empties the list, as git reads it.
+  [[ "$got350" == $'h\351|unknown|3|d\351' ]] && pass "G350 … nor does one hide another value, a file, or where a directory lies" \
+    || fail "G350 the other reads (got: $(printf %q "$got350"))"
+else
+  printf 'SKIP: G350 the other reads: this disk takes no name that is not UTF-8\n'
+fi
+rm -rf "$R350"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
