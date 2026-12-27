@@ -71,6 +71,11 @@
 #   THE LAST LOOK. When all is there, the copy is looked at as it lies on the disk: whatever git
 #     would take for a repository in it has to be one that this script has made, or has nothing
 #     in it but what the branch has. See last_look().
+#   That the branch is what origin has nobody can tell without the network: a container can have
+#     made a commit, and refs/remotes/origin/main name it. But the files are what that commit says:
+#     each object of it is compared with its name, see proven(). Those of the older history are
+#     not. `git fsck --full` does that, and a `git checkout <commit> -- <file>` in the copy can
+#     give another text than the one that was committed.
 # All this is at work in a process group of its own, which ends when this script does, however
 # that ends, and with it a filter that hangs. The terminal answers nobody there. Until it ends
 # well all lies in folders with mode 700, which go if it does not.
@@ -1473,7 +1478,7 @@ in_repository() { [[ -n "$checkout" && -e "$checkout/$1" ]] || into "$to" "$fold
 # nothing in the copy by a name, whatever the shell and the disk make of that; nor do programs
 # that look in the folder they are in, as npx, make and python -m do. The copy's git directory
 # it knows, for the settings and keys.
-ASIDE='cd "$COPY_MAKE_EMPTY" && export GIT_WORK_TREE="$PWD" && unset OLDPWD GIT_PREFIX COPY_MAKE_EMPTY || exit 1; '
+ASIDE='cd "$COPY_MAKE_EMPTY" && export GIT_WORK_TREE="$PWD" && unset OLDPWD GIT_PREFIX COPY_MAKE_EMPTY GIT_OBJECT_DIRECTORY || exit 1; '
 # allowed_filters, for files(): prints the filters that may run, as settings. Nothing that
 # the repository's own settings name does, whatever file they stand in: a container can have
 # written that, also .git/config, where the repository was made in a session or was not
@@ -1555,7 +1560,7 @@ files() {
 tree() {  # and sets lacking to how many LFS files the original does not have
   local rc=0 LASTS=3600                                    # there can be very many
   (( ${#filters[@]} == 0 )) || LASTS=""
-  into "$to" "$folder" -c checkout.workers=0 read-tree --reset -u HEAD 2>"$ERR" || rc=1
+  GIT_OBJECT_DIRECTORY="$store/objects" into "$to" "$folder" -c checkout.workers=0 read-tree --reset -u HEAD 2>"$ERR" || rc=1
   lacking="$(grep -c '^Error downloading object: ' "$ERR")"
   return "$rc"
 }
@@ -1793,7 +1798,7 @@ not_lfs_objects() {  # nor the keys of git-crypt
 STANDS=0 INDEXES=() R_TO=() R_FOLDER=() R_CHECKOUT=() R_COMMON=()
 repository() {
   local gd="$1" common="$2" checkout="$3" to="$DEST/$4" folder="$DEST${5:+/$5}" in_copy="$5" commit="${6:-}"
-  local number="$STANDS" stand="$TMP/git.$STANDS" format=sha1 place default asked ref which why lacking=0 up="" named="" PARTIAL="" INCLUDES=""
+  local number="$STANDS" stand="$TMP/git.$STANDS" store="$DEST/.git/proven.$STANDS" format=sha1 place default asked ref which why lacking=0 up="" named="" PARTIAL="" INCLUDES=""
   local i
   local -a refs=() broken=() OWN=() links=()
   local -A USED=()
@@ -1853,6 +1858,7 @@ repository() {
   place="$to" SKIP=not_lfs_objects git_haul 8 || failed "the files of git-lfs and git-crypt cannot be copied: $(reason)"
   for i in "${!WENT[@]}"; do [[ "${WENT[i]}/" != "$common"/lfs/* ]] || unset 'WENT[i]'; done
   spare
+  true_lfs
   # for-each-ref fails where the object of one of them is not there.
   {
     if [[ -n "$commit" ]]; then into "$to" "$folder" update-ref --no-deref -m 'clone: a copy by ai-containers' HEAD "$commit"
@@ -1865,6 +1871,7 @@ repository() {
 
   if [[ -n "$commit" ]]; then ups "$in_copy" up; printf 'gitdir: %s%s\n' "$up" "$4" | put "$folder/.git" || die "the copy's folder cannot be written: $(reason)"; fi
   VETTED["/$4"]=1 VETTED["/${in_copy:+$in_copy/}.git"]="${commit:+gitdir: $up}$4"
+  proven
   if ! files; then
     why="the files cannot be written: $(reason)"
     [[ -z "$PARTIAL" ]] || why+=$'\n'"The original is a partial clone, and what only the remote has is not fetched. $READ_FIRST Then this gets it, in $(shown "${checkout:-$gd}"):"$'\n'"  $ASKS diff --stat --ignore-submodules --no-ext-diff --no-textconv HEAD $(_ac_q "${commit:-origin/$default}")"
@@ -1885,6 +1892,47 @@ repository() {
   R_TO[number]="$to" R_FOLDER[number]="$folder" R_CHECKOUT[number]="$checkout" R_COMMON[number]="$common"
   if [[ -z "$commit" ]]; then submodules
   elif (( ${#USED[@]} > 0 )); then for i in "${links[@]}"; do NESTED+=("$in_copy/$i") NESTED_IN="${NESTED_IN:-$in_copy}"; done; fi
+  gone "$store" || die "a folder in the copy's .git cannot be removed again"
+}
+# proven, for repository(): puts the objects of the commit that HEAD names into $store, a
+# repository of its own that has no others, each by the name that belongs to its content. git
+# does not compare the two when it writes files: a container can have put a text of its own
+# under the name of the user's, and git would say of the file that it is unchanged. One that is
+# missing there then had another content, or a wrong one below it.
+#   The files are written from there, not from the copy's own objects once these are found to be
+# right: of two with one name, in two packs, git takes whichever comes first. What the older
+# history has is not looked at, for that takes as long as the history is.
+proven() {
+  local LASTS=3600 oid path
+  local -a partly=()
+  [[ -z "$PARTIAL" ]] || partly=(--missing=print)          # what the sparse checkout leaves out was never fetched
+  new_git "$store" "$folder" "$format" || die "no repository can be made in the copy: $(reason)"
+  {
+    into "$to" "$folder" rev-list --objects --no-walk --no-object-names "${partly[@]}" HEAD | grep -v '^?' > "$TMP/names" \
+      && into "$to" "$folder" pack-objects -q --stdout --window=0 < "$TMP/names" | into "$store" "$folder" index-pack --stdin > /dev/null \
+      && into "$store" "$folder" cat-file --batch-check='%(objectname)' < "$TMP/names" > "$TMP/proven"
+  } 2>"$ERR" || failed "the objects of the branch cannot be read: $(reason). Some are missing or broken in the original, or are not what their names say, and a container can have written them. $(what_then)"
+  oid="$(LC_ALL=C awk '$2 == "missing" { print $1; exit }' "$TMP/proven")"
+  [[ -n "$oid" ]] || return 0
+  path="$(into "$to" "$folder" ls-tree -r HEAD 2>/dev/null | LC_ALL=C awk -v oid="$oid" '$3 == oid { sub(/^[^\t]*\t/, ""); print; exit }')"
+  refuse "$(shown "$common") has something under the name of an object that is not its content, $oid${path:+, the file $(shown "${in_copy:+$in_copy/}$path")}: a container can have written it, and git would say of the file that it is unchanged. $(what_then)"
+}
+what_then() {  # what to do about it
+  printf 'This names all of them, and runs nothing that a container can have written there. A fresh clone has the true ones:\n  %s -C %s fsck --full' "$OFF" "$(_ac_q "${checkout:-$gd}")"
+}
+# true_lfs, for repository(): the same for the files of git-lfs, whose names say what they have
+# in them as well: takes those away from the copy that have something else.
+true_lfs() {
+  local -a list=() sum=(sha256sum)
+  is_free "$to/lfs/objects" && return
+  command -v sha256sum >/dev/null 2>&1 || sum=(shasum -a 256)
+  { find "$to/lfs/objects" -type f -print0 | xargs -0 -n 50 -P 8 "${sum[@]}" \
+    | LC_ALL=C awk '{ name = $0; sub(/.*\//, "", name); if ($1 != name) { sub(/^[^ ]* [ *]/, ""); printf "%s\n", $0 } }' > "$TMP/list"; } 2>"$ERR" \
+    || failed "the files of git-lfs cannot be compared with their names: $(reason)"
+  mapfile -t list < "$TMP/list"
+  (( ${#list[@]} > 0 )) || return 0
+  gone "${list[@]}" || die "what a container put among the files of git-lfs cannot be removed"
+  some WARNING "files of git-lfs are not in the copy, since they are not what their names say, and a container can have written them; in a container git lfs pull gets the true ones" "${list[@]#"$to/"}"
 }
 # repositories_in <list>, for repository(): the folders among git's own files that git_takes()
 # would name, by the names in the list alone, however they are spelled.
@@ -1912,9 +1960,9 @@ NESTED=() NESTED_IN="" ODD_NAMES=() ELSEWHERE=() NOT_HERE=()
 submodules() {
   local entry name path at place work there_is all=""
   local -a list=() found=() places=()
-  into "$to" "$folder" cat-file -s HEAD:.gitmodules > "$TMP/size" 2>/dev/null || return 0
+  GIT_OBJECT_DIRECTORY="$store/objects" into "$to" "$folder" cat-file -s HEAD:.gitmodules > "$TMP/size" 2>/dev/null || return 0
   (( $(<"$TMP/size") <= 1048576 )) || refuse "the branch's .gitmodules is larger than 1 MB, as nobody has one, and a container can have made that branch"
-  records list into "$to" "$folder" config --blob HEAD:.gitmodules --no-includes -z --get-regexp '^submodule\..*\.path$' || return 0
+  GIT_OBJECT_DIRECTORY="$store/objects" records list into "$to" "$folder" config --blob HEAD:.gitmodules --no-includes -z --get-regexp '^submodule\..*\.path$' || return 0
   for entry in "${list[@]}"; do name="${entry%%$'\n'*}"; name="${name#submodule.}"; all+="/${name%.path}"$'\n'; done
   for entry in "${list[@]}"; do
     name="${entry%%$'\n'*}" path="${entry#*$'\n'}"; name="${name#submodule.}"; name="${name%.path}"
@@ -2254,7 +2302,7 @@ own_places() {
 # when all has come this looks at the copy as it lies on the disk, and knows nothing of roads.
 #   - What the disk, or git on any system, takes for .git has to be one of VETTED.
 #   - A folder that git takes for a git directory has to be one of those, or have nothing in it
-#     but what the branch has, as in any clone.
+#     but what the branch has.
 #   - In .git there is nothing but what is on one list, that of strays().
 # All else goes, and is said; then it is all asked again, and there is no copy where something
 # is still there.
@@ -2497,7 +2545,7 @@ work() {
   some WARNING "hooks that are links do not run in a copy; if you made them, a file in their place does. This one does not" "${HOOK_LINKS[@]}"
   if (( ${#TRACKED[@]} > 0 )); then
     these=""; for i in "${TRACKED[@]:0:3}"; do these+="${these:+, }$(shown "$i")"; done
-    say WARNING "the branch has folders that git takes for repositories (${#TRACKED[@]}), with settings of their own, by which git on the host goes in there, as in any clone$( (( ${#TRACKED[@]} <= 3 )) || printf '; the first three'): $these"
+    say WARNING "the branch, as it is on this machine, has folders that git takes for repositories (${#TRACKED[@]}), with settings of their own, by which git on the host goes in there. Whether origin has it so was not asked$( (( ${#TRACKED[@]} <= 3 )) || printf '; the first three'): $these"
   fi
   some WARNING "settings of more than 8000 letters do not count, and the container does not have them either" "${TOO_LONG[@]%%$'\n'*}"
   some WARNING "push from the container, not from the copy on the host: an address there that does not plainly lead to another machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
