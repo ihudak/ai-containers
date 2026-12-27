@@ -873,7 +873,8 @@ case_shared_with_a_line() {
   launch SANDBOX_COPIES=on restricted "$DEV/vault"
   has "shared_with_a_line: no repository: it is mounted as ever" "$DEV/vault:/workspace/vault:rw" /workspace/vault
   says_once "shared_with_a_line: which is said" "COPIES: $DEV/vault is shared, not copied: it is not a git repository"
-  has_not "shared_with_a_line: a launch without a copy has no set" copyset AI_CONTAINER_COPIES bookstore-1
+  has_not "shared_with_a_line: a launch without a copy has no set" copyset AI_CONTAINER_COPIES /workspace/bookstore-1
+  is "shared_with_a_line: nor has its name one" "" "$(sed -n 's/^AI_CONTAINER_NAME=bookstore-[0-9]*//p' "$RUN")"
   nothing_made "shared_with_a_line: and leaves none behind"
 
   mkdir "$DEV/docs/sub"
