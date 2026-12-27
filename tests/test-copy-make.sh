@@ -1506,6 +1506,17 @@ turns "$O" "$other"
 is "turns: the original itself: nothing of another is copied" "1 " "$RC $(leaks | head -n 3 | tr '\n' ' ')"
 rm -f "${TMP:?}/stubgit/git"
 
+# What hold() names is the folder that it has opened, also where its path leads elsewhere by
+# the time it has a name. By the path that would be compared again, as if nothing were held.
+mkdir -p "$TMP/held/one" "$TMP/held/two"
+named="$(cd "$TMP/held" && PATH="$TMP/held/bin:$PATH" bash -c '
+  '"$(sed -n '/^hold() {/,/^}/p; /^STAT=(/,/^fi$/p' "$SCRIPT" | sed '/^ask() {/,$d')"'
+  mkdir bin; for f in stat gnustat; do r="$(command -v "$f")" || continue; printf "#!/bin/sh\n[ -e one.was ] || { mv one one.was; ln -s two one; }\nexec \"%s\" \"\$@\"\n" "$r" > "bin/$f"; chmod +x "bin/$f"; done; hash -r
+  hold "$PWD/one" name && [[ -e one.was || "$OSTYPE" != darwin* ]] && printf "%s" "$name"')"
+if [[ "$(uname -s)" == Darwin ]]; then what='/.vol/*'; else what='/dev/fd/*'; fi
+# shellcheck disable=SC2053  # a pattern
+[[ "$named" == $what ]] && pass "held: by a name of its own, whatever comes to its path" || fail "held: by a name of its own, whatever comes to its path: $named"
+
 # One further up, turned after the folder in it was entered for the first time: that one
 # does not change at all, but the second way to it leads elsewhere.
 world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"

@@ -320,7 +320,8 @@ hold() {
   if [[ "$OSTYPE" == darwin* ]]; then
     if [[ "${STAT[1]}" == -c ]]; then _ho_out="/.vol/$("${STAT[0]}" -c %d/%i - <&"$_ho_fd")"; else _ho_out="/.vol/$("${STAT[0]}" -f %d/%i <&"$_ho_fd")"; fi 2>/dev/null
   fi
-  [[ "$_ho_out" -ef "$1" ]] || _ho_out="$1"
+  # Not compared with the path: that can lead elsewhere at this moment.
+  [[ -d "$_ho_out" && "$_ho_out" != /.vol/ ]] || _ho_out="$1"
 }
 # here_in <folder>…: whether the working directory is one of them or lies in one. By
 # going up, since $PWD and pwd -P go by the path, and that may lead elsewhere by now. The
@@ -1696,7 +1697,10 @@ if ! its_own; then
 fi
 # No entry for what lies in the original, as .git does.
 BASES=("$ORIGINAL") HELD=("$HERE")
-way_from "$ORIGINAL" "$its_common" rest || { BASES+=("$its_common"); HELD+=("$COMMON"); }
+if ! way_from "$ORIGINAL" "$its_common" rest; then
+  [[ "$COMMON" != "$its_common" ]] || die "$(_ac_term "$its_common") lies outside the original, and its disk has no lasting name for it. A container could put another directory in its place"
+  BASES+=("$its_common") HELD+=("$COMMON")
+fi
 
 DEST="${ARGS[1]%/}" parent=. into_dir=""
 [[ "$DEST" != */* ]] || parent="${DEST%/*}/"
