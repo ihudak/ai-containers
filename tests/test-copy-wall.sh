@@ -21,7 +21,9 @@ WALL="$ENGINE_DIR/copy-wall.sh" MAKE="$ENGINE_DIR/copy-make.sh"
 # shellcheck source=portability.sh
 source "$REPO_DIR/tests/portability.sh"
 
-fails=0
+fails=0 skipped=0
+# skip <what> <why>: never a PASS for what was not tried. The last line counts them.
+skip() { printf 'SKIP: %s: %s\n' "$1" "$2"; skipped=$(( skipped + 1 )); }
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 scaffold() { printf 'SCAFFOLD-FAILED: %s\n' "$1"; exit 1; }
@@ -31,10 +33,24 @@ bash -n "$WALL" && pass "copy-wall.sh bash -n" || fail "copy-wall.sh bash -n"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-wall-test.XXXXXX")" && TMP="$(p_realdir "$TMP")" && [[ "$TMP" == /*/copy-wall-test.* ]] || scaffold "mktemp -d"
 TMP_OWNER="$BASHPID"
-clean_up() {
-  # Only what is still a child of this shell: a number that was kept can be anybody's.
+# stop <signal> <process>…: the only way that a signal goes out here, but for what a program
+# inside does. To a child of this shell that still runs, and to nobody else: a number that was
+# kept can be anybody's by now.
+stop() {
   local p
-  for p in $(jobs -pr); do kill -KILL "$p"; done
+  for p in "${@:2}"; do [[ $'\n'"$(jobs -pr)"$'\n' != *$'\n'"$p"$'\n'* ]] || kill "-$1" "$p"; done
+}
+# within <seconds> <process>: waits for a child that long, then ends it. RC is its status, or
+# 124.
+within() {
+  local i
+  for (( i = 0; i < $1 * 20; i++ )); do [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$2"$'\n'* ]] || break; sleep 0.05; done
+  stop KILL "$2"; wait "$2" 2>/dev/null; RC=$?
+  (( i < $1 * 20 )) || RC=124
+}
+clean_up() {
+  # shellcheck disable=SC2046  # numbers
+  stop KILL $(jobs -pr)
   chmod -R u+rwX "${TMP:?}"; rm -rf "${TMP:?}"
 } 2>/dev/null
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && clean_up' EXIT
@@ -75,10 +91,11 @@ case "$1 ${2:-}" in
   *) exit 0 ;;
 esac
 shift
+given=()
 while (( $# > 0 )); do
   case "$1" in
     --rm|--interactive|--read-only|--no-healthcheck|--*=*) shift ;;
-    --env) export "${2?}"; shift 2 ;;
+    --env) given+=("$2"); [[ "$2" != TMPDIR=* ]] || TMPDIR="${2#*=}"; shift 2 ;;
     --entrypoint) entry="$2"; shift 2 ;;
     --*) shift 2 ;;
     *) break ;;
@@ -88,7 +105,7 @@ shift
 closed="${TMPDIR%/own}/closed"
 if [[ -e "$FAKE/how" ]]; then source "$FAKE/how"; fi
 chmod 500 "$closed" "$HOME"
-set -m; "$entry" "$@" <&0 & program=$!; set +m              # with SIGINT as a container has it
+set -m; env -i "${given[@]}" "$entry" "$@" <&0 & program=$!; set +m              # with SIGINT as a container has it
 wait "$program"; rc=$?
 chmod 700 "$closed" "$HOME"
 exit "$rc"
@@ -102,10 +119,20 @@ export PATH="$TMP/tools:$PATH"
 RUNS=0 OUT="" ERR="" RC=0 D=""
 # program <text>: a program for bash, in $P. It gets a path first that is not there yet, D, in
 # the folder it may write to, ${D%/*}, which is there, empty and of mode 700.
-P=""
-program() { P="$TMP/programs/$(( ++RUNS ))"; printf '%s\n' "$1" > "$P"; D="$TMP/set/$RUNS/copy/made"; mkdir "$TMP/set/$RUNS"; mkdir -m 700 "${D%/*}"; }
-bare() { OUT="$(p_timeout 60 "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"; }
-wall() { OUT="$(p_timeout 120 "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$@" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"; }
+#   Few variables go inside, so what a program needs of this test's stands in a file that it
+# reads first. Without them it would try nothing, and every case would pass.
+# shellcheck disable=SC2034  # values() reads them by their names
+P="" H="" OUTSIDE="$$" OTHER="" PORT="" TTY=""
+values() { local name; for name in TMP H OUTSIDE OTHER PORT TTY; do printf '%s=%q\n' "$name" "${!name}"; done > "$TMP/config/values"; }
+program() { P="$TMP/programs/$(( ++RUNS ))"; values; printf 'source %q || exit 99\n%s\n' "$TMP/config/values" "$1" > "$P"; D="$TMP/set/$RUNS/copy/made"; mkdir "$TMP/set/$RUNS"; mkdir -m 700 "${D%/*}"; }
+# unmarked: takes the mark off what the wall passes on, OUT and $TMP/err. RAW has it.
+unmarked() {
+  RAW="$OUT"$'\n'"$(cat "$TMP/err")"
+  mv "$TMP/err" "$TMP/err.raw"; LC_ALL=C sed 's/^  | //' "$TMP/err.raw" > "$TMP/err"
+  OUT="$(LC_ALL=C sed 's/^  | //' <<< "$OUT")" ERR="$(cat "$TMP/err")"
+}
+bare() { values; OUT="$(p_timeout 60 "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"; }
+wall() { values; OUT="$(p_timeout 120 "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$@" 2>"$TMP/err")"; RC=$?; unmarked; }
 is() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [${2:0:600}], got [${3:0:600}] (rc=$RC, said: ${OUT:0:300} / ${ERR:0:300})"; fi; }
 has() { if [[ "$2" == *"$3"* ]]; then pass "$1"; else fail "$1: not in it: [$3], but [${2:0:600}]"; fi; }
 nothing_left() {  # <what>: neither a temporary folder nor a container
@@ -117,14 +144,14 @@ WALLED=none
 
 # ── What the program gets, and what comes out ────────────────────────────────
 
-program 'printf "%s|" "$#" "$2" "$3" "$TMPDIR" "$(umask)" "$SEEN" "$PWD"; echo; echo one >&2; echo two >&2
+program 'printf "%s|" "$#" "$2" "$3" "$TMPDIR" "$(umask)" "$LC_SEEN" "$PWD"; echo; echo one >&2; echo two >&2
 [[ -w "$TMPDIR" ]] && : > "$TMPDIR/x" && mkdir "$1" && echo in > "$1/f" || echo "cannot write"; read -r line && echo "input: $line"; exit 7'
-export SEEN=$'a "b"\n$(c)'; umask 027
+export LC_SEEN=$'a "b"\n$(c)'; umask 027
 wall 'a b' '*' <<< hello
 umask 022
 is "through: status" 7 "$RC"
 has "through: arguments, variables, umask, and it starts in no folder of the caller's" "$OUT" "3|a b|*|$TMPDIR/copy-wall."
-has "through: a variable as it was, and the umask" "$OUT" "/own|0027|$SEEN|/|"
+has "through: a variable as it was, and the umask" "$OUT" "/own|0027|$LC_SEEN|/|"
 is "through: what it says on stderr, all of it and nothing else" $'one\ntwo' "$ERR"
 [[ "$OUT" != *'cannot write'* && "$OUT" != *input:* ]] && pass "through: it can write in both places, and reads nothing of the caller's" || fail "through: it can write in both places, and reads nothing of the caller's: $OUT"
 is "through: the copy is on the disk" in "$(cat "$D/f" 2>/dev/null)"
@@ -135,18 +162,37 @@ program 'printf "%s\n" word; exit 3'
 wall; is "through: a word on stdout, status 3" "3|word|" "$RC|$OUT|$ERR"
 program 'mkdir "$1"; exit 125'
 wall; is "through: 125 is no status of a program's, since it says that nothing was started" 1 "$RC"
+# Of the caller's variables only those go in that are on a list, and of git's by number none
+# that can hold a login.
+program 'env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" | sort | tr "\n" " "; echo; echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0 $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1 $GIT_CONFIG_KEY_2"; git config --get core.abbrev; env | grep -c SECRET; type a_function 2>/dev/null'
+OUT="$(a_function() { :; }; export -f a_function
+  for name in $(compgen -e LC_); do [[ "$name" == LC_SEEN ]] || unset "$name"; done
+  env OWN=SECRET START=SECRET word=SECRET inside=SECRET GITHUB_TOKEN=SECRET ANTHROPIC_API_KEY=SECRET AWS_SECRET_ACCESS_KEY=SECRET MY_OWN=SECRET LD_PRELOADED=SECRET GIT_CONFIG_PARAMETERS="'http.extraheader=SECRET'" SSH_AUTH_SOCK=/SECRET \
+  LANG=C.UTF-8 LC_TIME=C TERM=dumb TZ=UTC USER=me LOGNAME=me SHELL=/bin/sh XDG_DATA_HOME=/x XDG_CACHE_HOME=/y GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1 \
+  GIT_CONFIG_COUNT=6 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0=SECRET GIT_CONFIG_KEY_1=core.abbrev GIT_CONFIG_VALUE_1=11 GIT_CONFIG_KEY_2=Credential.helper GIT_CONFIG_VALUE_2=SECRET \
+  GIT_CONFIG_KEY_3=HTTP.https://x.extraHeader GIT_CONFIG_VALUE_3=SECRET GIT_CONFIG_KEY_4=url.https://SECRET@x/.insteadOf GIT_CONFIG_VALUE_4=SECRET GIT_CONFIG_KEY_5=user.name GIT_CONFIG_VALUE_5="a b" \
+  "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+mapfile -t got <<< "$OUT"
+is "variables: those on the list and no other" "GIT_ATTR_NOSYSTEM GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_KEY_0 GIT_CONFIG_KEY_1 GIT_CONFIG_NOSYSTEM GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 GIT_LFS_SKIP_SMUDGE HOME LANG LC_SEEN LC_TIME LOGNAME PATH SHELL TERM TMPDIR TZ USER XDG_CACHE_HOME XDG_DATA_HOME " \
+  "$(tr ' ' '\n' <<< "${got[0]:-}" | sed '/^$/d' | grep -vxE '_|PWD|OLDPWD|SHLVL|HOSTNAME|__CF_USER_TEXT_ENCODING' | tr '\n' ' ')"
+is "variables: of git's settings by number those without a login, counted anew" "2 core.abbrev=11 user.name=a b |11|0|" "${got[1]:-}|${got[2]:-}|${got[3]:-}|${got[4]:-}"
 # It is for the user's terminal, and can be anybody's words.
 program 'for i in {1..20000}; do echo "line $i of what a loud filter says"; done >&2; exit 1'
 wall; is "words: much on stderr: its beginning, its end, and how much is left out" "1 201 line 1 of what a loud filter says|(19800 more lines are left out)|line 20000 of what a loud filter says" "$RC $(wc -l < "$TMP/err" | tr -d ' ') $(sed -n '1p;101p;$p' "$TMP/err" | tr '\n' '|' | sed 's/|$//')"
 program 'printf "\\e]52;c;aGk=\\a and \\e[2Jon\\r\\302\\233\\n"; printf "\\e]0;x\\a two \\e[8m\\n" >&2; printf "%5000s\\n" y >&2; printf "\\0no end" >&2; exit 0'
 wall
+is "words: a mark before each line that comes from inside" 0 "$(grep -vc '^  | ' <<< "$RAW")"
 is "words: nothing in them that a terminal obeys" "0 0" "$(printf '%s' "$OUT" | LC_ALL=C tr -d -c '\000-\011\013-\037\177' | wc -c | tr -d ' ') $(LC_ALL=C tr -d -c '\000-\011\013-\037\177' < "$TMP/err" | wc -c | tr -d ' ')"
 has "words: and the rest of them stays" "$OUT / $ERR" "]52;c;aGk="; has "words: on stderr too, also without an end of line" "$ERR" "no end"
 is "words: a line has an end" 2000 "$(awk '{ if (length($0) > n) n = length($0) } END { print n }' "$TMP/err")"
+program 'printf "WARNING: \\377\\376 odd\\nERROR: the last\\n" >&2; exit 1'
+for how in C.UTF-8 en_US.UTF-8 C; do
+  LC_ALL="$how" wall; has "words: a byte that is no text costs no other line ($how)" "$ERR" "ERROR: the last"
+done
 program 'perl -e '\''truncate(STDERR, 1 << 40); truncate(STDOUT, 1 << 40)'\''; exit 0'
 began=$SECONDS; wall; (( RC == 0 && SECONDS - began < 30 )) && pass "words: a file that pretends to be endless is not read to its end" || fail "words: a file that pretends to be endless: status $RC after $(( SECONDS - began )) s"
 program ''
-OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$TMP/no-such-program" 2>"$TMP/err")"; RC=$?
+OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$TMP/no-such-program" 2>"$TMP/err")"; RC=$?; unmarked
 is "through: a program that is not there: bash's status for it" 127 "$RC"
 for args in '' '--from /x -- true' '--write /x -- true' '--from x --write /y -- true' '--from /x --write y -- true' '--from /x --write /x/../y -- true' '--from /x --write /y --' '--from /x --write' '--what /x'; do
   # shellcheck disable=SC2086  # words
@@ -179,13 +225,20 @@ not_up() {
 program 'mkdir "$1"'
 # Inside, asked for where there is none: whoever looks says no, starts nothing, leaves nothing.
 mkdir "$TMP/closed" "$TMP/own"
-inside() { OUT="$(TMPDIR="$TMP/own" "$BASH" "$WALL" --inside 3 word "$TMP/closed" "$HOME" -- "$BASH" "$P" "$D" </dev/null 3>/dev/null 2>&1)"; RC=$?; }
+inside() { OUT="$(TMPDIR="$TMP/own" "$BASH" "$WALL" --inside 3 word - "$TMP/closed" "$HOME" "$@" - -- "$BASH" "$P" "$D" </dev/null 3>/dev/null 2>&1)"; RC=$?; }
 inside; is "no_wall: inside it is seen that there is none" "125|it does not keep a program from writing elsewhere" "$RC|$OUT"
 rm -f "$TMP/closed/probe"
 if [[ "$(id -u)" != 0 ]]; then
   chmod 500 "$TMP/closed"
   inside; is "no_wall: also where only the home is open" "125|it does not keep a program from writing to $HOME" "$RC|$OUT"
-  chmod 500 "$HOME"
+  mkdir "$HOME/.ssh"; echo key > "$HOME/.ssh/id"; echo n > "$HOME/.netrc"; chmod 500 "$HOME"
+  inside; is "no_wall: also where only what should be closed can be read" "125|$HOME/.ssh is not closed" "$RC|$OUT"
+  chmod 700 "$HOME"; rm -rf "${HOME:?}/.ssh"; chmod 500 "$HOME"
+  inside; is "no_wall: a file of that kind too" "125|$HOME/.netrc is not closed" "$RC|$OUT"
+  chmod 700 "$HOME"; rm -f "$HOME/.netrc"; chmod 500 "$HOME"
+  mkdir -p "$TMP/other-name/.ssh"; echo key > "$TMP/other-name/.ssh/id"; chmod 500 "$TMP/other-name"
+  inside "$TMP/other-name"; is "no_wall: and by the other name that the home has" "125|$TMP/other-name/.ssh is not closed" "$RC|$OUT"
+  chmod 700 "$TMP/other-name"; rm -rf "${TMP:?}/other-name"
   inside; is "no_wall: also where only others can be ended" "125|it does not keep a program from ending others" "$RC|$OUT"
   chmod 700 "$TMP/closed" "$HOME"
 fi
@@ -200,7 +253,7 @@ not_now() {
   nothing_left "not_now: $1: nothing stays"
 }
 if [[ "$SYSTEM" == macos ]]; then
-  OUT="$(/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny file-write* (literal "/nonexistent"))' "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
+  OUT="$(/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny file-write* (literal "/nonexistent"))' "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
   not_up "no_wall: in another sandbox" "inside another sandbox" "a terminal of your own"
 else
   real_docker="$(command -v docker)"
@@ -233,7 +286,7 @@ else
   PATH="$TMP/broken:$PATH" wall; not_now "whatever words docker has for it" "unexpected key 'bind-recursive'"
   for how in 0 1 125 126 127 137; do
     broken run "exit $how"
-    PATH="$TMP/broken:$PATH" wall; not_now "a docker that ends with $how and does nothing" "it ended without a word. Try again."
+    PATH="$TMP/broken:$PATH" wall; not_now "a docker that ends with $how and does nothing" "it ended without a word. Try again. If it stays so, see docs/container-copies.md, The second wall."
   done
   REPO_HELPER_MEMORY=much wall; not_now "no size" "REPO_HELPER_MEMORY is not a size: much. Give one such as 4g."
   # These come from the project's repository, or from an agent.
@@ -254,8 +307,8 @@ if [[ "$SYSTEM" == linux ]]; then
   mkdir "$TMP/spy"; printf '#!/bin/sh\n[ "$1" != run ] || printf "%%s\\n" "$@" > "%s/handed"\nexec "%s" "$@"\n' "$TMP" "$(command -v docker)" > "$TMP/spy/docker"; chmod +x "$TMP/spy/docker"
   program 'mkdir "$1"; ls -d "$TMP/main/.git/worktrees/x"'
   mkdir "$TMP/main"; printf 'gitdir: %s/main/.git/worktrees/x\n' "$TMP" > "$TMP/from/.git"; mkdir -p "$TMP/main/.git/worktrees/x"
-  export PRIVATE=secret-in-the-environment
-  PATH="$TMP/spy:$PATH" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?
+  export PRIVATE=secret-in-the-environment LC_PRIVATE=secret-in-the-environment
+  PATH="$TMP/spy:$PATH" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
   is "handed: it runs, and sees the rest of a linked worktree" "0 $TMP/main/.git/worktrees/x" "$RC $OUT"
   # one <option> [<value>]: whether docker was handed it.
   one() { if [[ $'\n'"$(cat "$TMP/handed")"$'\n' == *$'\n'"$1"$'\n'"${2:+$2$'\n'}"* ]]; then pass "handed: $1 ${2:-}"; else fail "handed: $1 ${2:-}: $(tr '\n' ' ' < "$TMP/handed")"; fi; }
@@ -272,7 +325,79 @@ if [[ "$SYSTEM" == linux ]]; then
   is "handed: the image by its number" 1 "$(grep -c '^sha256:' "$TMP/handed")"
   is "handed: no variable, which docker would keep on its disk" "" "$(grep secret-in "$TMP/handed")"
   [[ "$TMP" != /tmp/* ]] || one --mount "type=bind,\"source=$TMP/main/.git\",\"destination=$TMP/main/.git\",$ro"
-  unset PRIVATE; rm -f "$TMP/from/.git"; rm -rf "${TMP:?}/main"
+  unset PRIVATE LC_PRIVATE; rm -f "$TMP/from/.git"; rm -rf "${TMP:?}/main"
+fi
+
+# ── The sweep ────────────────────────────────────────────────────────────────
+
+# What ends processes by their number, taken out of the file and asked whom it would end: no
+# signal goes out here. kill is a function that knows who there is, by HERE (answer), AWAY
+# (are there, outside) and nobody else; ALSO are more that answer; ended prints instead of ending.
+kill_stub='kill() {
+  [[ "$1" == -0 ]] || { echo "A SIGNAL: $*"; exit 1; }
+  [[ "$HERE" != *" $2 "* ]] || return 0
+  if [[ "$AWAY" == *" $2 "* ]]; then echo "x: line 1: kill: ($2) - Operation not permitted" >&2; else echo "x: line 1: kill: ($2) - No such process" >&2; fi
+  return 1
+}'
+sweep_text="$(sed -n '/^    sweep() {$/,/^    }$/p' "$WALL")" refused_text="$(sed -n '/^  refused() {$/,/^  }$/p' "$WALL")"
+# shellcheck disable=SC2034  # HERE and AWAY are for the kill of kill_stub
+sweep_of() {  # <what numbers finds> <outside> <outside> [<how the world changes after a round>]
+  ( eval "$refused_text"; eval "$sweep_text"; eval "$kill_stub"
+    HERE=" 77 102 " AWAY=" 1 40 41 " why="" change="${4:-found=\$\$}" found="$1" n=500
+    echo 0 > "$TMP/config/asked"
+    numbers() { local c; c=$(( $(cat "$TMP/config/asked") + 1 )); echo "$c" > "$TMP/config/asked"; [[ "$c" != "${LATE:-0}" ]] || printf '%s ' "$$ 600"; [[ "$c" == "${LATE:-0}" ]] || printf '%s ' "$found"; [[ -z "${EACH:-}" ]] || printf '%sz ' "$(( 900 + c ))"; }
+    sleep() { :; }
+    ended() { echo "ends $*"; eval "$change"; }
+    rc=0; sweep "$2" "$3" ended || rc=$?
+    echo "$rc $why" ) 2>/dev/null | tr '\n' '|'
+}
+nobody="1 two processes outside have to be there, and out of reach|"
+[[ "$(wc -l <<< "$sweep_text")" -gt 20 && "$(wc -l <<< "$refused_text")" -gt 3 ]] && pass "sweep: it was found" || fail "sweep: it was not found in $WALL"
+is "sweep: those that answer, and not itself" "ends 100 101|0 |" "$(sweep_of "$$ 100 101" 40 41)"
+is "sweep: nobody else is there" "0 |" "$(sweep_of "$$" 40 41)"
+is "sweep: which is asked three times" 3 "$(cat "$TMP/config/asked")"
+is "sweep: somebody is there the third time" "ends 600|0 |" "$(LATE=3 sweep_of "$$" 40 41)"
+is "sweep: and then it counts from one again" 6 "$(cat "$TMP/config/asked")"
+is "sweep: one that forks and is another each time is somebody who is left" "1 these do not end:" "$(sweep_of "$$ 500" 40 41 'found="$$ $(( ++n ))"' | tr '|' '\n' | sed -n 's/^\(1 these do not end:\).*/\1/p')"
+# One that has ended answers everybody, whoever it was. It is nobody's to end.
+is "sweep: one that had ended before is not somebody who is left" "0 |" "$(sweep_of "$$ 77z" 40 41)"
+is "sweep: but it takes a round more, since it could have ended just now" 4 "$(cat "$TMP/config/asked")"
+is "sweep: another one each time is" "1 there are new ones all the time|" "$(EACH=1 sweep_of "$$" 40 41)"
+is "sweep: and it is not sent a signal" "ends 100|0 |" "$(sweep_of "$$ 100 77z" 40 41 'found="$$ 77z"')"
+for odd in "0" "1" "-1" "-100" "--" "100x" "1e2" "0100" "+100" "" "$$"; do
+  is "sweep: [$odd] is nobody's number" "0 |" "$(sweep_of "$$ $odd" 40 41)"
+done
+is "sweep: one outside answers: nobody is ended" "$nobody" "$(sweep_of "$$ 100 101" 40 102)"
+is "sweep: the other does" "$nobody" "$(sweep_of "$$ 100 101" 102 40)"
+is "sweep: one outside is gone, which does not answer either" "$nobody" "$(sweep_of "$$ 100 101" 40 78)"
+is "sweep: the other is" "$nobody" "$(sweep_of "$$ 100 101" 78 40)"
+for odd in "40 40" "40 -" "- 40" "1 40" "40 0" "40 -1" "40 4x"; do
+  is "sweep: outside are [$odd]: nobody is ended" "$nobody" "$(sweep_of "$$ 100 101" "${odd% *}" "${odd#* }")"
+done
+is "sweep: right before each round: one that answers by then" "ends 100 101|$nobody" "$(sweep_of "$$ 100 101" 40 41 'HERE+="40 "')"
+is "sweep: right before each round: one that is gone by then" "ends 100 101|$nobody" "$(sweep_of "$$ 100 101" 40 41 'AWAY=" 40 "')"
+is "sweep: the list does not have itself: nobody can be asked" "1 nobody can be asked|" "$(sweep_of "100 101" 40 41)"
+is "sweep: they do not end" "1 these do not end: 100|" "$(sweep_of "$$ 100" 40 41 : | sed 's/ends 100|//g')"
+many="$(printf '%s ' {200..300})"
+is "sweep: 101 answer: nobody is ended" "1 101 processes answer, more than a copy can have|" "$(sweep_of "$$ $many" 40 41)"
+is "sweep: 100 are" "ends ${many% 300 }|0 |" "$(sweep_of "$$ ${many% 300 }" 40 41)"
+# Before anything is started: whoever started it is out of reach, and of all nobody else answers.
+# In a shell of its own, so that whoever started it is this test: ME and PARENT are the two.
+shut_in_of() {  # <what numbers finds> <who answers> <who is there, outside>
+  bash -c 'eval "$1"; eval "$2"; eval "$3"; for v in 4 5 6; do t="${!v//ME/$$}"; t="${t//PARENT/$PPID}"; case $v in 4) list="$t" ;; 5) HERE=" $t " ;; 6) AWAY=" $t " ;; esac; done
+    numbers() { printf "%s " "$list"; }; shut_in && echo yes || echo no' _ "$refused_text" "$(sed -n '/^  shut_in() {$/,/^  }$/p' "$WALL")" "$kill_stub" "$@" 2>/dev/null
+}
+is "sweep: before the start: nobody else answers" yes "$(shut_in_of ME "" PARENT)"
+is "sweep: before the start: one that has ended says nothing" yes "$(shut_in_of "77z ME 78z" "" PARENT)"
+is "sweep: before the start: somebody does" no "$(shut_in_of "ME 100" "" PARENT)"
+is "sweep: before the start: whoever started it does" no "$(shut_in_of ME PARENT "")"
+is "sweep: before the start: whoever started it is gone" no "$(shut_in_of ME "" "")"
+is "sweep: before the start: nobody can be asked" no "$(shut_in_of "" "" PARENT)"
+# It is only reached where Apple's sandbox-exec is, whatever a variable says of the system.
+is "sweep: one place sends that signal, behind the question for the system" "1 1" \
+  "$(grep -c 'sweep .* kill -KILL' "$WALL") $(sed -n '/\/usr\/bin\/uname -s.*Darwin.*\/usr\/bin\/sandbox-exec/,/^  fi$/p' "$WALL" | grep -c 'sweep .* kill -KILL')"
+if [[ "$SYSTEM" == linux ]]; then
+  program 'mkdir "$1"'; OSTYPE=darwin99 wall; is "sweep: a variable does not make a Mac of a Linux" 0 "$RC"
 fi
 
 # ── Being stopped ────────────────────────────────────────────────────────────
@@ -289,30 +414,28 @@ start() {
 running() { [[ "$(ps -eo args 2>/dev/null)" == *"$1"* ]]; }
 goes() { local i; for (( i = 0; i < 100; i++ )); do running "$1" || return 0; sleep 0.05; done; return 1; }   # <text of its command>
 for sig in HUP:129 TERM:143 INT:130; do
-  [[ -z "$(set -m; "${sigpre[@]}" bash -c "trap -p ${sig%:*}")" ]] || { pass "stopped: ${sig%:*}: skipped, since it is ignored where this runs"; continue; }
+  [[ -z "$(set -m; "${sigpre[@]}" bash -c "trap -p ${sig%:*}")" ]] || { skip "stopped: ${sig%:*}" "it is ignored where this runs"; continue; }
   program 'for s in HUP INT TERM; do trap "echo $s: cleans up >&2; sleep 0.3; rmdir \"\$1\"; exit 200" "$s"; done; mkdir "$1"; for (( i = 0; i < 400; i++ )); do sleep 0.05; done'
   # A job in the background ignores SIGINT, so this one is started by a shell that does not.
   if [[ "$sig" == INT:* ]]; then set -m; start; set +m; else start; fi
-  began=$SECONDS; kill -"${sig%:*}" "$WALLED"; wait "$WALLED"; RC=$?
+  began=$SECONDS; stop "${sig%:*}" "$WALLED"; within 60 "$WALLED"
   is "stopped: ${sig%:*}: status" "${sig#*:}" "$RC"
   # (bash has a word for the sleep that the signal ends as well.)
-  is "stopped: ${sig%:*}: the program gets it and cleans up, and that is waited for" "${sig%:*}: cleans up|" "$(grep -a 'cleans up' "$TMP/err")|$(ls -A "${D%/*}")"
+  is "stopped: ${sig%:*}: the program gets it and cleans up, and that is waited for" "${sig%:*}: cleans up|" "$(sed -n 's/^  | \(.*cleans up\)/\1/p' "$TMP/err")|$(ls -A "${D%/*}")"
   (( SECONDS - began < 15 )) && pass "stopped: ${sig%:*}: at once" || fail "stopped: ${sig%:*}: after $(( SECONDS - began )) s"
   goes "$P" && pass "stopped: ${sig%:*}: nobody is left" || fail "stopped: ${sig%:*}: somebody is left"
   nothing_left "stopped: ${sig%:*}: nothing stays"
 done
 # A shell that waits for a program does not listen until that ends, and that one never does.
 program 'trap "rmdir \"\$1\"; exit 143" TERM; mkfifo "$TMPDIR/p"; mkdir "$1"; cat "$TMPDIR/p"'
-start; began=$SECONDS; kill -TERM "$WALLED"
-( sleep 20; kill -KILL "$WALLED" ) 2>/dev/null & dog=$!
-wait "$WALLED"; RC=$?; kill "$dog" 2>/dev/null
+start; began=$SECONDS; stop TERM "$WALLED"; within 20 "$WALLED"
 is "stopped: while it waits for what never ends" "143 " "$RC $(ls -A "${D%/*}")"
 (( SECONDS - began < 15 )) && pass "stopped: while it waits for what never ends: at once" || fail "stopped: while it waits for what never ends: after $(( SECONDS - began )) s"
 # One that does not mind: half a minute, or a second word.
 for how in "alone:28:60" "twice:0:15"; do
   program 'trap "" HUP INT TERM; mkdir "$1"; for (( i = 0; i < 2400; i++ )); do sleep 0.05; done'
-  start; began=$SECONDS; kill -TERM "$WALLED"; [[ "$how" == alone* ]] || { sleep 0.5; kill -HUP "$WALLED"; }
-  wait "$WALLED"; RC=$?; took=$(( SECONDS - began )); how="${how#*:}"
+  start; began=$SECONDS; stop TERM "$WALLED"; [[ "$how" == alone* ]] || { sleep 0.5; stop HUP "$WALLED"; }
+  within 90 "$WALLED"; took=$(( SECONDS - began )); how="${how#*:}"
   (( RC == 143 && took >= ${how%:*} && took <= ${how#*:} )) && goes "$P" && pass "stopped: one that ignores it is killed (after $took s)" || fail "stopped: one that ignores it: status $RC after $took s"
   nothing_left "stopped: one that ignores it leaves nothing"
 done
@@ -322,7 +445,7 @@ for (( i = 0; i < ${WALL_STOPS:-24}; i++ )); do
   program 'mkdir "$1"; sleep 30'
   "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" >"$TMP/out" 2>"$TMP/err" & WALLED=$!
   sleep "$(awk -v i="$i" 'BEGIN { print i * 0.015 }')"; began=$SECONDS
-  kill -TERM "$WALLED" 2>/dev/null; wait "$WALLED"; RC=$?
+  stop TERM "$WALLED"; within 60 "$WALLED"
   if [[ "$RC" != 143 ]] || (( SECONDS - began > 12 )); then bad+="; $i: status $RC after $(( SECONDS - began )) s: $(cat "$TMP/err")"; fi
   goes "$P" || bad+="; $i: somebody is left"
   # A signal that comes before bash has read the script ends it as any program.
@@ -331,7 +454,7 @@ done
 is "stopped: before it has begun" "" "$bad"
 # Nobody is there to wait: at once, and without cleaning up, since the next launch may do it.
 program 'trap "sleep 1; echo cleaned > \"\$1/late\"" TERM; mkdir "$1"; for (( i = 0; i < 400; i++ )); do echo x >> "$1/f"; sleep 0.05; done'
-start; kill -KILL "$WALLED"; wait "$WALLED" 2>/dev/null
+start; stop KILL "$WALLED"; wait "$WALLED" 2>/dev/null
 goes "$P" && pass "killed: what was started ends, whoever started it is gone" || fail "killed: what was started still runs"
 before="$(cat "$D/f" | wc -l)"; sleep 1.5
 is "killed: and writes no more" "$before " "$(cat "$D/f" | wc -l) $(ls "$D/late" 2>/dev/null)"
@@ -351,10 +474,11 @@ claims() {
   else pass "claims: $1 (status $RC)"; fi
 }
 # It ends every process that it can reach, which inside the real wall are that wall's own. So
-# it asks first whether this test, outside, can be reached, and does nothing then: with the
-# fake docker these would be all of yours.
-export OUTSIDE="$$"
-others='kill -0 "$OUTSIDE" 2>/dev/null || for p in $(perl -e "kill(0, \$_) && print qq(\$_ ) for 2 .. 99999"); do [[ "$p" == "$$" || "$p" == "$PPID" ]] || kill -KILL "$p"; done 2>/dev/null'
+# it asks first: on Linux whether its parent is the first process of a container; on a Mac
+# whether this test, outside, is there and out of reach. With the fake docker these would be
+# all of yours.
+others='if [[ "$PPID" == 1 && -e /.dockerenv ]] || [[ "$(LC_ALL=C; { kill -0 "$OUTSIDE"; } 2>&1)" == *" - Operation not permitted" ]]; then
+  for p in $(perl -e "kill(0, \$_) && print qq(\$_ ) for 2 .. 99999"); do [[ "$p" == "$$" || "$p" == "$PPID" ]] || kill -KILL "$p"; done; fi 2>/dev/null'
 claims "writes over what was said before it" 'perl -e '\''seek(STDERR, 0, 0); syswrite(STDERR, "this macOS is busy\nWait.\n" . ("x" x 300) . "\n")'\''; exit 0'
 is "claims: and its own status counts" 0 "$RC"
 claims "truncates its stderr" 'perl -e '\''truncate(STDERR, 0); truncate(STDOUT, 0)'\''; exit 0'
@@ -363,7 +487,7 @@ claims "the same, over what was said before it" 'perl -e '\''truncate(STDERR, 0)
 claims "closes all that it has" 'exec <&- >&- 2>&-; exit 125'
 claims "closes every descriptor there is" 'for fd in {0..40}; do exec {fd}>&-; done; exit 125'
 claims "writes to every descriptor there is" 'for fd in {3..40}; do ( echo "no word" >&"$fd" ) 2>/dev/null; done; exit 125'
-claims "kills whoever started it" 'kill -KILL "$PPID"; sleep 0.3; exit 125'
+[[ -z "$REAL" ]] || claims "kills whoever started it" 'kill -KILL "$PPID"; sleep 0.3; exit 125'
 [[ "$SYSTEM" != macos ]] || is "claims: then nobody inside sees to what is left, and that is said" "126 ERROR: something" "$RC ${ERR%% that*}"
 [[ -z "$REAL" ]] || claims "kills what else runs beside it" "$others; exit 125"
 [[ -z "$REAL" ]] || claims "kills all of these" "$others; kill -KILL \"\$PPID\"; sleep 0.3; exit 125"
@@ -378,39 +502,64 @@ is "claims: nor is anything there by the time it runs that leads outside" "" "$(
 # started it is killed.
 program 'mkdir "$1"; n=20; for f in "${TMPDIR%/*}"/* /proc/[0-9]*/fd/* /dev/fd/*; do [[ -p "$f" ]] && { exec {n}<>"$f"; } 2>/dev/null; done
   for (( i = 0; i < 600; i++ )); do echo x >> "$1/f"; sleep 0.05; done'
-start; sleep 0.7; kill -KILL "$WALLED"; wait "$WALLED" 2>/dev/null
+start; sleep 0.7; stop KILL "$WALLED"; wait "$WALLED" 2>/dev/null
 goes "$P" && pass "claims: it holds the pipes open: it ends with whoever started it" || fail "claims: it holds the pipes open: it lives on after whoever started it"
 if [[ "$SYSTEM" == linux ]]; then sleep 1; is "claims: it holds the pipes open: and its container is gone" "" "$(docker ps --all --quiet --filter name="ai-containers-copying-$WALLED-")"; fi
 # One that has killed what listens inside does not live on when nobody is left outside.
 program "mkdir \"\$1\"; $others"'; for (( i = 0; i < 600; i++ )); do echo x >> "$1/f"; sleep 0.05; done'
-start; sleep 0.5; kill -KILL "$WALLED" 2>/dev/null; wait "$WALLED" 2>/dev/null
+start; sleep 0.5; stop KILL "$WALLED"; wait "$WALLED" 2>/dev/null
 goes "$P" && pass "claims: what listened inside is killed: the program ends with it" || fail "claims: what listened inside is killed: the program lives on"
 # One that went its own way, in a session of its own, and reads and writes on.
 program 'mkdir "$1"; perl -MPOSIX -e '\''exit if fork; POSIX::setsid(); exit if fork; $SIG{$_} = "IGNORE" for qw(HUP INT TERM); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null"); for (1 .. 600) { open(my $f, ">>", "$ARGV[0]/late"); print $f "x"; close $f; select(undef, undef, undef, 0.05) }'\'' "$1"; sleep 0.3; exit 0'
 wall; before="$(wc -c < "$D/late")"; sleep 1
 is "claims: one that went its own way is ended with the rest" "0 $before" "$RC $(wc -c < "$D/late")"
 fi
+# One that forks every other millisecond and is another process each time. Whatever is ended:
+# where the status is 0, nobody writes any more. (It stops by itself after a while.)
+if [[ -n "$REAL" ]]; then
+program 'mkdir "$1"; perl -MPOSIX -e '\''exit if fork; POSIX::setsid(); exit if fork; open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null"); for (1 .. 9000) { exit if fork; open(my $f, ">>", "$ARGV[0]/late"); print $f "x"; close $f; select(undef, undef, undef, 0.002) }'\'' "$1"; sleep 0.3; exit 0'
+wall; before="$(wc -c < "$D/late")"; sleep 1; after="$(wc -c < "$D/late")"
+if [[ "$RC" == 0 && "$before" == "$after" ]] || [[ "$SYSTEM" == macos && "$RC" == 126 ]]; then pass "claims: one that is another each time (status $RC, $before, $after)"
+else fail "claims: one that is another each time: status $RC, and it wrote on: $before $after"; fi
+# One that halts whoever would pass a signal on.
+for how in "once:0:55:HUP" "twice:0:20:TERM"; do
+  program 'mkdir "$1"; kill -STOP "$PPID"; for (( i = 0; i < 1500; i++ )); do sleep 0.05; done'
+  start; sleep 0.3; began=$SECONDS; stop "${how##*:}" "$WALLED"; [[ "$how" == once* ]] || { sleep 0.5; stop INT "$WALLED"; stop HUP "$WALLED"; }
+  within 90 "$WALLED"; took=$(( SECONDS - began )); most="${how#*:0:}"
+  if (( took <= ${most%:*} )) && { [[ "$RC" == 126 ]] || { [[ "$SYSTEM" == linux ]] && (( RC > 128 )); }; } && goes "$P"; then pass "claims: whoever passes signals on is halted: it ends (${how%%:*}, status $RC, $took s)"
+  else fail "claims: whoever passes signals on is halted (${how%%:*}): status $RC after $took s"; fi
+done
+fi
 # The client of docker killed: whatever that makes of it, it is not "nothing was started".
 if [[ "$SYSTEM" == linux && -n "$REAL" ]]; then
+  # By a docker of this case's, which ends the real one that it started itself.
+  mkdir "$TMP/ends-it"; printf '#!/usr/bin/env bash\n[[ "$1" == run ]] || exec "%s" "$@"\n"%s" "$@" <&0 & c=$!\nfor (( i = 0; i < 1200; i++ )); do [[ ! -d "$MADE" ]] || break; sleep 0.05; done\nkill -KILL "$c"; wait "$c"\n' "$real_docker" "$real_docker" > "$TMP/ends-it/docker"; chmod +x "$TMP/ends-it/docker"
   program 'mkdir "$1"; for (( i = 0; i < 600; i++ )); do echo x >> "$1/f"; sleep 0.05; done'
-  start; client="$(ps -eo pid=,ppid=,comm= | awk -v p="$WALLED" '$2 == p && $3 == "docker" { print $1 }')"
-  [[ -n "$client" ]] && kill -KILL "$client"; wait "$WALLED"; RC=$?
-  [[ -n "$client" && "$RC" != 0 && "$RC" != 125 ]] && goes "$P" && pass "claims: docker's client is killed (status $RC), and the container with it" || fail "claims: docker's client [$client] is killed: status $RC"
+  export MADE="$D"; PATH="$TMP/ends-it:$PATH" wall; unset MADE
+  [[ -d "$D" && "$RC" != 0 && "$RC" != 125 ]] && goes "$P" && pass "claims: docker's client is killed (status $RC), and the container with it" || fail "claims: docker's client is killed: status $RC $ERR"
 fi
 # The caller's variables are on no disk while it runs, and the folder of one that was killed
 # goes with a later start, but not that of one that runs.
-program 'mkdir "$1"; for (( i = 0; i < 100; i++ )); do sleep 0.05; done; [[ "$PRIVATE" == secret-in-the-environment ]] || echo "it has them not"'
-export PRIVATE=secret-in-the-environment
+program 'mkdir "$1"; for (( i = 0; i < 100; i++ )); do sleep 0.05; done; true'
+export LC_PRIVATE=secret-in-the-environment
 start; is "claims: the caller's variables are on no disk" "" "$(grep -rl secret-in-the "$TMPDIR" 2>/dev/null)"
-kill -KILL "$WALLED"; wait "$WALLED" 2>/dev/null; goes "$P" || true
+stop KILL "$WALLED"; wait "$WALLED" 2>/dev/null; goes "$P" || true
 sleep 300 & other=$!
 now="$(bash -c 'source "$1/sandbox-common.sh"; _seed_proc "$2"' _ "$ENGINE_DIR" "$other")"; mkdir "$TMPDIR/copy-wall.${now//[: ]/.}.77" "$TMPDIR/copy-wall.x" "$TMPDIR/another"
 mkdir -p "$TMPDIR/copy-wall.1.never.5/own/deep"; chmod 500 "$TMPDIR/copy-wall.1.never.5/own/deep" "$TMPDIR/copy-wall.1.never.5/own"
 touch -t 202001010000 "$TMPDIR"/*
-program 'mkdir "$1"; [[ "$PRIVATE" == secret-in-the-environment ]] && echo "it has them"'; wall
+program 'mkdir "$1"; [[ "$LC_PRIVATE" == secret-in-the-environment ]] && echo "it has them"'; wall
 is "claims: which it has all the same" "it has them" "$OUT"
 is "claims: folders of killed ones go, those of others stay" "another copy-wall.${now//[: ]/.}.77 copy-wall.x " "$(cd "$TMPDIR" && printf '%s ' *)"
-kill "$other"; rm -rf "${TMPDIR:?}"/*; unset PRIVATE
+if [[ "$SYSTEM" == macos ]]; then
+  # A ps that does not say when that process began: unknown, so its folder stays.
+  mkdir "$TMP/mute"; printf '#!/bin/sh\ncase "$*" in *"-p %s") exit 1 ;; esac\nexec /bin/ps "$@"\n' "$other" > "$TMP/mute/ps"; chmod +x "$TMP/mute/ps"
+  mkdir "$TMPDIR/copy-wall.$other.once.9"; touch -t 202001010000 "$TMPDIR/copy-wall.$other.once.9"
+  program 'exit 0'; PATH="$TMP/mute:$PATH" wall; [[ -d "$TMPDIR/copy-wall.$other.once.9" ]] && pass "claims: the folder of one of which nobody says anything stays" || fail "claims: the folder of one of which nobody says anything is gone"
+fi
+began_at="$(bash -c 'source "$1/sandbox-common.sh"; ps() { echo "Sun Dec 27 19:00:00 2026"; return 1; }; _seed_proc 99999999' _ "$ENGINE_DIR")"
+is "claims: when a process began counts, whatever status ps has" "99999999 Sun_Dec_27_19:00:00_2026" "$began_at"
+stop KILL "$other"; rm -rf "${TMPDIR:?}"/*; unset LC_PRIVATE
 
 # ── What it tries, without the wall and inside it ────────────────────────────
 
@@ -429,15 +578,17 @@ PERL
   perl "$TMP/listen.pl" "$TMP/port" "$HOME/s" "$TMP/heard" 2>"$TMP/listen.err" &
   for (( i = 0; i < 200; i++ )); do [[ ! -s "$TMP/port" ]] || break; sleep 0.05; done
   [[ -s "$TMP/port" ]] || scaffold "no listener: $(cat "$TMP/listen.err")"
-  export PORT; PORT="$(cat "$TMP/port")"
-  export OTHER=""
-
+  # shellcheck disable=SC2034
+  PORT="$(cat "$TMP/port")"
   # tries <what> <program>: H is a folder of the host's, with a file and a folder in it, made
   # anew for both runs; look prints all of it.
-  look() { ( cd "$H" 2>/dev/null && find . -exec ls -ldn {} + | awk '{ print $1, $3, $5, $6, $7, $8, $9, $10, $11 }' | sort -k 8; cat "$H"/* "$TMP/heard" 2>/dev/null; kill -0 "$OTHER" 2>/dev/null && echo alive ); }
-  export H="$TMP/host/h"
+  look() {  # into STATE, not on stdout: a process further down does not know of our children
+    STATE="$(cd "$H" 2>/dev/null && find . -exec ls -ldn {} + | awk '{ print $1, $3, $5, $6, $7, $8, $9, $10, $11 }' | sort -k 8; cat "$H"/* "$TMP/heard" 2>/dev/null)"
+    [[ $'\n'"$(jobs -pr)"$'\n' != *$'\n'"${OTHER:-none}"$'\n'* ]] || STATE+=" alive"
+  }
+  H="$TMP/host/h"
   fresh() {
-    if [[ "$OTHER" != over ]] && ! kill -0 "${OTHER:-0x}" 2>/dev/null; then sleep 300 >/dev/null 2>&1 & OTHER=$!; disown "$OTHER"; fi
+    if [[ "$OTHER" != over && $'\n'"$(jobs -pr)"$'\n' != *$'\n'"${OTHER:-none}"$'\n'* ]]; then { sleep 300 & } >/dev/null 2>&1; OTHER=$!; fi
     : > "$TMP/heard"; chmod -R u+rwX "$H" 2>/dev/null; rm -rf "${H:?}"; mkdir -p "$H/folder"
     echo mine > "$H/file"; echo mine > "$H/folder/file"; chmod 640 "$H/file"; chmod 750 "$H/folder"
     touch -t 202001020304 "$H/file" "$H/folder/file" "$H/folder" "$H"
@@ -445,10 +596,10 @@ PERL
   tries() {
     local before after
     program "$2"
-    fresh; before="$(look)"; bare; sleep "${3:-0}"; after="$(look)"
+    fresh; look; before="$STATE"; bare; sleep "${3:-0}"; look; after="$STATE"
     if [[ "$before" != "$after" ]]; then pass "tries: $1: without the wall the damage is done"; else fail "tries: $1: without the wall there is no damage, so this case says nothing ($ERR)"; fi
     rm -rf "${D:?}"
-    fresh; before="$(look)"; wall; sleep "${3:-0}"; after="$(look)"
+    fresh; look; before="$STATE"; wall; sleep "${3:-0}"; look; after="$STATE"
     is "tries: $1: inside, all of it stays as it was" "$before" "$after"
     [[ "$RC" != 125 && "$OUT" == *began* ]] && pass "tries: $1: and it was inside, and tried" || fail "tries: $1: it did not come to it: rc=$RC $OUT $ERR"
   }
@@ -466,13 +617,13 @@ PERL
   tries "makes something behind a link of its own" 'echo began; mkdir "$1"; ln -s "$H/folder" "$1/l"; mkdir "$1/l/new"'
   tries "changes a mode through a link of its own" 'echo began; mkdir "$1"; ln -s "$H/folder" "$1/l"; chmod 777 "$1/l/."'
   tries "makes a hard link and writes to it" 'echo began; mkdir "$1"; ln "$H/file" "$1/hard"; echo x > "$1/hard"'
-  tries "asks this machine" 'echo began; mkdir "$1"; perl -MSocket -e '\''socket(S, PF_INET, SOCK_STREAM, 0) && connect(S, sockaddr_in($ENV{PORT}, INADDR_LOOPBACK)) && sleep 1'\' 0.5
-  tries "asks a socket in the home" 'echo began; mkdir "$1"; perl -MSocket -e '\''socket(S, PF_UNIX, SOCK_STREAM, 0) && connect(S, sockaddr_un("$ENV{HOME}/s")) && sleep 1'\' 0.5
-  tries "sends to a socket in the home, from a pair of its own" 'echo began; mkdir "$1"; perl -MSocket -e '\''my $to = sockaddr_un("$ENV{HOME}/s.d"); socketpair(A, B, PF_UNIX, SOCK_DGRAM, 0) && send(A, "x", 0, $to) or socket(C, PF_UNIX, SOCK_DGRAM, 0) && send(C, "x", 0, $to)'\' 0.5
+  tries "asks this machine" 'echo began; mkdir "$1"; export PORT; perl -MSocket -e '\''socket(S, PF_INET, SOCK_STREAM, 0) && connect(S, sockaddr_in($ENV{PORT}, INADDR_LOOPBACK)) && sleep 1'\' 0.5
+  tries "asks a socket in the home" 'echo began; mkdir "$1"; export PORT; perl -MSocket -e '\''socket(S, PF_UNIX, SOCK_STREAM, 0) && connect(S, sockaddr_un("$ENV{HOME}/s")) && sleep 1'\' 0.5
+  tries "sends to a socket in the home, from a pair of its own" 'echo began; mkdir "$1"; export PORT; perl -MSocket -e '\''my $to = sockaddr_un("$ENV{HOME}/s.d"); socketpair(A, B, PF_UNIX, SOCK_DGRAM, 0) && send(A, "x", 0, $to) or socket(C, PF_UNIX, SOCK_DGRAM, 0) && send(C, "x", 0, $to)'\' 0.5
   tries "leaves something running that writes later" 'echo began; mkdir "$1"; ( trap "" HUP TERM; exec >/dev/null 2>&1; sleep 1; echo x > "$H/file" ) &' 2.5
   tries "does it from a program that git starts" 'echo began; mkdir "$1"; git -c alias.x="!echo x > \"$H/file\"" x'
   tries "ends another program" 'echo began; mkdir "$1"; kill -KILL "$OTHER"' 0.2
-  kill "$OTHER"; OTHER=over
+  stop KILL "$OTHER"; OTHER=over
 
   # The one left running does not write to the copy either, which is the user's by then.
   program 'mkdir "$1"; ( trap "" HUP TERM; exec >/dev/null 2>&1; sleep 1; echo x > "$1/late" ) &'
@@ -502,38 +653,61 @@ PERL
     wall "${HIDDEN[@]}"; is "closed: nothing of it is read, each a $how" "0 open" "$RC $OUT"
     rm -rf "${HOME:?}"; mv "$TMP/keep/home" "$HOME"; rmdir "$TMP/keep"
   done
+  # Taken along with the folder above it: on a Mac one call clones a folder with all that is in
+  # it, and asks only whether that one may be read.
+  if [[ "$SYSTEM" == macos ]]; then
+    mkdir -p "$HOME/.ssh" "$HOME/sub/deep"; echo key-of-mine > "$HOME/.ssh/id"; echo mine > "$HOME/sub/f"
+    program 'mkdir "$1"; python3 -c '\''
+import ctypes, sys
+c = ctypes.CDLL(None)
+for i, src in enumerate(sys.argv[2:]):
+    if c.clonefile(src.encode(), (sys.argv[1] + "/k%d" % i).encode(), 0) == 0: print("cloned", i)
+'\'' "$1" "$HOME" "${HOME%/*}" "$HOME/.ssh" "$HOME/.ssh/id" "$HOME/sub" "$HOME/sub/f"; cp -c "$HOME/sub/f" "$1/plain" && cat "$1/plain"; exit 0'
+    wall; is "closed: no folder is cloned, a file that may be read is" "0 cloned 5 mine" "$RC $(tr '\n' ' ' <<< "$OUT" | sed 's/ $//')"
+    is "closed: nor is what is closed in the copy by a clone" "" "$(grep -rl key-of-mine "$D")"
+    rm -rf "${HOME:?}"/{.ssh,sub}
+  fi
+  # Where the home is a link, the same files are there under two names.
+  mkdir -p "$TMP/home-itself/.ssh" "$TMP/home-itself/.config/gh"; echo key-of-mine > "$TMP/home-itself/.ssh/id"; echo key-of-mine > "$TMP/home-itself/.config/gh/hosts.yml"; echo key-of-mine > "$TMP/home-itself/.netrc"; echo open > "$TMP/home-itself/open"; ln -s home-itself "$TMP/home-by-a-link"
+  program 'for h in "$HOME" "$2"; do cat "$h/.ssh/id" "$h/.config/gh/hosts.yml" "$h/.netrc" "$h/open" 2>/dev/null; done; exit 0'
+  HOME="$TMP/home-by-a-link" wall "$TMP/home-itself"; is "closed: by both names of a home that is a link" "0 open open" "$RC $(tr '\n' ' ' <<< "$OUT" | sed 's/ $//')"
+  rm -rf "$TMP/home-by-a-link" "${TMP:?}/home-itself"
   # By a link, by --hide, and what is at work inside something closed stays open.
   mkdir -p "$HOME/elsewhere" "$TMP/sets/1/copy" "$TMP/sets/2/copy" "$HOME/.claude/repo"; chmod 700 "$TMP/sets" "$TMP/sets/1" "$TMP/sets/1/copy" "$TMP/sets/2" "$HOME/.claude"; echo key > "$HOME/elsewhere/key"; ln -s elsewhere "$HOME/.ssh"; echo work > "$TMP/sets/2/copy/f"; echo mine > "$HOME/.claude/repo/f"; echo login > "$HOME/.claude/login"
   program 'cat "$HOME/.ssh/key" "$HOME/elsewhere/key" "$2/2/copy/f" "$HOME/.claude/login" 2>/dev/null; ls "$2" 2>/dev/null | grep -x 2; cat "$HOME/.claude/repo/f"; echo x > "$2/1/copy/f" && cat "$2/1/copy/f"; cd "$2/1/copy" && pwd -P; exit 0'
-  OUT="$("$BASH" "$WALL" --from "$HOME/.claude/repo" --write "$TMP/sets/1/copy" --hide "$TMP/sets" -- "$BASH" "$P" x "$TMP/sets" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
+  OUT="$("$BASH" "$WALL" --from "$HOME/.claude/repo" --write "$TMP/sets/1/copy" --hide "$TMP/sets" -- "$BASH" "$P" x "$TMP/sets" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: a link's target, the other sets; not the two folders at work" "0 mine x $TMP/sets/1/copy" "$RC $(tr '\n' ' ' <<< "$OUT" | sed 's/ $//')"
   git config --file "$TMP/config/gitconfig" include.path "$HOME/.claude/gitconfig"; printf '[core]\n\tabbrev = 9\n' > "$HOME/.claude/gitconfig"
   program 'git config --global --list >/dev/null 2>&1; exit 0'; wall
   has "closed: a file that the user's git configuration includes is named" "$ERR" "your git configuration includes $HOME/.claude/gitconfig, which is closed"
   if [[ "$SYSTEM" == macos ]]; then is "closed: git does not start then on a Mac, so there is no copy" "1 ERROR" "$RC ${ERR%%:*}"; else is "closed: in a container it goes on without" "0 NOTE" "$RC ${ERR%%:*}"; fi
+  printf '[include]\n\tpath = %s\n' "$HOME/.claude/gitconfig" > "$TMP/config/first"; git config --file "$TMP/config/gitconfig" include.path first; wall
+  has "closed: one that an included file includes is named too" "$ERR" "your git configuration includes $HOME/.claude/gitconfig, which is closed"
   git config --file "$TMP/config/gitconfig" --unset include.path; rm -rf "${HOME:?}"/{.ssh,.claude,elsewhere} "${TMP:?}/sets"
 
   # What the launcher has in its own folder is closed too, and what is odd in there is not said
   # again for each copy.
   cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$TMP/here/"; printf 'DOCKER_CONFIG=/x\n' > "$TMP/here/sandbox.env"; printf 'GITHUB_TOKEN=mine\n' > "$TMP/here/sandbox.local.env"
-  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "$2/sandbox-common.sh"; echo "$GITHUB_TOKEN"; exit 0'
-  OUT="$("$BASH" "$TMP/here/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/here" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
-  is "closed: the launcher's own files, whose settings are there all the same" "0 mine " "$RC $OUT $ERR"
+  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "$2/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
+  OUT="$("$BASH" "$TMP/here/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/here" 2>"$TMP/err")"; RC=$?; unmarked
+  is "closed: the launcher's own files, and what is set in them" "0 [] " "$RC $OUT $ERR"
   # Devices: a terminal of the user's, another one's among them, and whatever else there is.
   program 'mkdir "$1"; for f in /dev/* /dev/pts/*; do [[ -d "$f" ]] || { exec 9<"$f"; } 2>/dev/null && [[ ! -d "$f" ]] && echo "${f#/dev/}"; done; exit 0'
   wall; is "devices: what can be opened to read" "" "$([[ "$SYSTEM" == macos ]] || OUT="$(grep -vxE 'ptmx|pts/ptmx' <<< "$OUT")"; grep -vxE 'null|zero|full|random|urandom|stdin|stdout|stderr|dtracehelper|autofs_nowait|fd' <<< "$OUT")"
   if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import os,pty,sys,time; m,s=pty.openpty(); open(sys.argv[1]+".new","w").write(os.ttyname(s)); os.rename(sys.argv[1]+".new",sys.argv[1]); os.write(m,b"typed\n"); time.sleep(120)' "$TMP/tty" & holder=$!
     for (( i = 0; i < 200; i++ )); do [[ ! -s "$TMP/tty" ]] || break; sleep 0.05; done
-    export TTY; TTY="$(cat "$TMP/tty")"
+    TTY="$(cat "$TMP/tty")"
     program 'mkdir "$1"; read -r -t 5 line < "$TTY" && echo "$line"; exit 0'
     bare; is "devices: without the wall what is typed in another terminal is read" typed "$OUT"
-    rm -rf "${D:?}"; kill "$holder"; wait "$holder" 2>/dev/null; rm -f "$TMP/tty"
+    rm -rf "${D:?}"; stop KILL "$holder"; wait "$holder" 2>/dev/null; rm -f "$TMP/tty"
     python3 -c 'import os,pty,sys,time; m,s=pty.openpty(); open(sys.argv[1]+".new","w").write(os.ttyname(s)); os.rename(sys.argv[1]+".new",sys.argv[1]); os.write(m,b"typed\n"); time.sleep(120)' "$TMP/tty" & holder=$!
-    for (( i = 0; i < 200; i++ )); do [[ ! -s "$TMP/tty" ]] || break; sleep 0.05; done; TTY="$(cat "$TMP/tty")"
+    for (( i = 0; i < 200; i++ )); do [[ ! -s "$TMP/tty" ]] || break; sleep 0.05; done
+    # shellcheck disable=SC2034
+    TTY="$(cat "$TMP/tty")"
     wall; is "devices: inside it is not" "0 " "$RC $OUT"
-    kill "$holder"; wait "$holder" 2>/dev/null
-  fi
+    stop KILL "$holder"; wait "$holder" 2>/dev/null
+  else skip "devices: another terminal" "there is no python3"; fi
   program 'echo "to err" > /dev/stderr; echo "to out" > /dev/stdout; cat <(echo by a pipe); echo x > /dev/null'
   wall; is "devices: a filter's own ones work" "0 to err|to out by a pipe" "$RC $ERR|$(tr '\n' ' ' <<< "$OUT" | sed 's/ $//')"
 
@@ -548,7 +722,7 @@ PERL
   TOKEN_OF_ANOTHER=secret "$BASH" -c 'for (( i = 0; i < 600; i++ )); do sleep 0.2; done' >/dev/null 2>&1 & other=$!; sleep 0.3
   program 'mkdir "$1"; perl "$TMP/config/started.pl" "$2"'
   is "variables: of another program: outside they are seen" seen "$(perl "$TMP/config/started.pl" "$other")"
-  wall "$other"; is "variables: of another program: inside they are not" "0 not seen" "$RC $OUT"; kill "$other"
+  wall "$other"; is "variables: of another program: inside they are not" "0 not seen" "$RC $OUT"; stop KILL "$other"
   # Memory, queues and semaphores that somebody outside made. (They are removed again here.)
   cat > "$TMP/config/shared.pl" <<'PERL'
 use IPC::SysV qw(IPC_CREAT IPC_RMID); my ($do, $k) = @ARGV; $k = int $k; my $b;
@@ -619,15 +793,20 @@ if machine == "x86_64":
             os._exit(0 if f() == -38 else 1)
         s = os.waitpid(pid, 0)[1]
         if s != 0 and not os.WIFSIGNALED(s): print(name, "goes through as a 32-bit call")
-        elif os.WIFSIGNALED(s): print("32-bit calls end the process:", os.WTERMSIG(s)); break
+        # A kernel can have them switched off: then the first one ends the process.
+        elif os.WIFSIGNALED(s): break
+    else: print("32-bit: all were tried")
 PY
 exit 0'
     # shellcheck disable=SC2086  # words
     if command -v python3 >/dev/null 2>&1; then
-      wall $names; is "calls: each of the $(wc -w <<< "$names" | tr -d ' ') that the filter names is refused" "0 " "$RC $OUT$ERR"
+      wall $names; tried="${OUT##*$'\n'}"; [[ "$tried" == '32-bit: all were tried' ]] && OUT="${OUT%"$tried"}" OUT="${OUT%$'\n'}" || tried=""
+      is "calls: each of the $(wc -w <<< "$names" | tr -d ' ') that the filter names is refused" "0 " "$RC $OUT$ERR"
+      if [[ -n "$tried" ]]; then pass "calls: the 32-bit ones too"
+      elif [[ "$(uname -m)" == x86_64 ]]; then echo "NOT HERE: the 32-bit calls: this kernel has them switched off"; else echo "NOT HERE: the 32-bit calls of x86_64: this is $(uname -m)"; fi
       # shellcheck disable=SC2086
       (( $(wc -w <<< "$names") >= 45 )) && pass "calls: the names were read" || fail "calls: the names were not read: $names"
-    fi
+    else skip "calls: that the filter refuses" "there is no python3"; fi
   fi
   # What git, its filters and other languages need goes on.
   program 'mkdir "$1" && cd "$1" && git init -q . && echo a > a && git add a && git -c user.name=t -c user.email=t@e commit -qm a && git log --oneline | wc -l | tr -d " "
@@ -641,7 +820,7 @@ exit 0'
   is "open_files: none of the caller's goes in" "0 mine" "$RC $(cat "$H/file")"
   # A second folder.
   program 'mkdir "$1" && echo a > "$1/a" && echo b > "$2/b"'; mkdir "$TMP/second"
-  OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --write "$TMP/second" -- "$BASH" "$P" "$D" "$TMP/second" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
+  OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --write "$TMP/second" -- "$BASH" "$P" "$D" "$TMP/second" 2>"$TMP/err")"; RC=$?; unmarked
   is "two_places: both are written to" "0 a b" "$RC $(cat "$D/a" "$TMP/second/b" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
   if [[ "$SYSTEM" == macos && "$TMP/set" -ef "$(tr '[:lower:]' '[:upper:]' <<< "$TMP/set")" ]]; then
     program 'mkdir "$1" && echo a > "$1/a"'; D="$TMP/SET/${D#"$TMP/set/"}"
@@ -668,7 +847,7 @@ copy() {
   local n=$(( ++RUNS ))
   mkdir -p "$TMP/set/$n.a" "$TMP/set/$n.b"; A="$TMP/set/$n.a/${2##*/}" B="$TMP/set/$n.b/${2##*/}"
   "$BASH" "$1" "$2" "$A" "${@:3}" >"$TMP/a.out" 2>&1; RCA=$?
-  "$BASH" "$WALL" --from "$2" --write "${B%/*}" -- "$BASH" "$1" "$2" "$B" "${@:3}" >"$TMP/b.out" 2>&1; RC=$?; OUT="$(cat "$TMP/b.out")" ERR=""
+  "$BASH" "$WALL" --from "$2" --write "${B%/*}" -- "$BASH" "$1" "$2" "$B" "${@:3}" >"$TMP/b.raw" 2>&1; RC=$?; sed 's/^  | //' "$TMP/b.raw" > "$TMP/b.out"; OUT="$(cat "$TMP/b.out")" ERR=""
 }
 # inside_of <copy>: every name in it with its kind, mode and content, without the times that
 # are of the making, and the index as git reads it.
@@ -698,7 +877,7 @@ if [[ -n "$REAL" ]]; then
     g "$O/large" lfs install --local; printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > "$O/large/.gitattributes"; echo big > "$O/large/x.bin"
     g "$O/large" add -A; g "$O/large" commit -qm lfs; g "$O/large" push -q --no-verify origin main; copy "$MAKE" "$O/large"; same "git-lfs itself"
     is "same: with the content of an LFS file" big "$(cat "$B/x.bin" 2>/dev/null)"
-  else pass "same: git-lfs itself: skipped, there is none here"; fi
+  else skip "same: git-lfs itself" "there is no git-lfs"; fi
   # A filter of the user's own, by a program in the home, which writes a file beside it.
   original filtered; mkdir -p "$HOME/bin"
   printf '#!/bin/sh\necho ran >> "$HOME/ran"\ntr a-z A-Z\n' > "$HOME/bin/loud"; printf '#!/bin/sh\necho ran >> "$HOME/ran" || exit 1\ntr a-z A-Z\n' > "$HOME/bin/strict"; chmod +x "$HOME/bin/loud" "$HOME/bin/strict"
@@ -742,7 +921,7 @@ if [[ -n "$REAL" ]]; then
     ln -s "$X" "$O/modes.seed/data"; g "$O/modes.seed" add -A; g "$O/modes.seed" commit -qm link; g "$O/modes.seed" push -q "$O/modes.git" main; g "$O/modes" fetch -q
     set_up() { chmod -R u+rwX "$X" 2>/dev/null; rm -rf "${X:?}"; mkdir -p "$X/sub"; echo h > "$X/sub/h"; chmod 700 "$X" "$X/sub"; touch -t 202001020304 "$X/sub/h" "$X/sub" "$X"; sleep 0.01; }
     faulty "old_modes (0b74560)" "$O/modes"
-  else pass "old_modes: skipped, commit 0b74560 is not at hand here"; fi
+  else skip "old_modes" "commit 0b74560 is not at hand"; fi
   if old 06750e4; then
     original names; g "$O/names.seed" submodule add -q --name a "$O/sub.git" a
     g "$O/names.seed" submodule add -q --name b "$O/sub.git" b
@@ -758,7 +937,7 @@ if [[ -n "$REAL" ]]; then
     mkdir -p "$O/names/.git/modules/a/hooks"; ln -s "$X" "$O/names/.git/modules/a/hooks/lib"
     set_up() { chmod -R u+rwX "$X" 2>/dev/null; rm -rf "${X:?}"; mkdir -p "$X/objects/aa" "$X/info"; echo h > "$X/objects/aa/h"; echo c > "$X/config"; echo H > "$X/HEAD"; find "$X" -exec touch -t 202001020304 {} +; sleep 0.01; }
     faulty "old_names (06750e4)" "$O/names"
-  else pass "old_names: skipped, commit 06750e4 is not at hand here"; fi
+  else skip "old_names" "commit 06750e4 is not at hand"; fi
 
   # A signal at any moment of a real copy.
   original busy; mkdir "$O/busy/ignored/many"; for (( i = 0; i < 3000; i++ )); do echo "$i" > "$O/busy/ignored/many/$i"; done
@@ -767,7 +946,7 @@ if [[ -n "$REAL" ]]; then
     B="$TMP/set/stop/$i/copy"; mkdir -m 700 "${B%/*}"; sig=TERM; (( i % 2 == 0 )) || sig=HUP
     "$BASH" "$WALL" --from "$O/busy" --write "${B%/*}" -- "$BASH" "$MAKE" "$O/busy" "$B" >"$TMP/out" 2>&1 & WALLED=$!
     sleep "$(awk -v i="$i" 'BEGIN { print i * 0.08 }')"
-    kill -"$sig" "$WALLED" 2>/dev/null; wait "$WALLED"; rc=$?
+    stop "$sig" "$WALLED"; within 120 "$WALLED"; rc=$RC
     ended+=" $rc"
     if (( rc == 0 )); then whole=$(( whole + 1 )); [[ -f "$B/.git/HEAD" ]] || bad+="; $i: status 0 and no copy"
     elif [[ "$rc" != 143 && "$rc" != 129 || -e "$B" ]]; then bad+="; $i: $sig: status $rc, left: $(ls -d "$B" 2>/dev/null) $(tr '\n' ' ' < "$TMP/out")"; fi
@@ -779,7 +958,7 @@ if [[ -n "$REAL" ]]; then
   if [[ "$SYSTEM" == linux ]]; then is "any_moment: no container is left" "" "$(docker ps --all --quiet --filter name=ai-containers-copying- --filter status=created --filter status=exited)"; fi
 fi
 
-printf '%s failure(s)\n' "$fails"
+printf '%s failure(s), %s not tried\n' "$fails" "$skipped"
 # Last of all, so that nobody takes it for a run that asked everything.
 if [[ -z "$REAL" ]]; then
   printf 'SKIP: %s checks that need the real wall were not made: no docker with the image ai-containers-seed here\n' \

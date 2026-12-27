@@ -9,11 +9,17 @@
 #   - have no network, neither to other machines nor to this one, and reach no socket of
 #     the user's: docker's, an ssh or gpg agent's, a terminal multiplexer's;
 #   - can signal nothing outside, and neither read nor write a terminal;
-#   - find closed what HIDDEN names. Other files the user may read they can read as well: this
-#     is a wall for writing. It keeps the usual keys out of a copy, not every secret.
-# What it cannot do: on Linux a named pipe that somebody has in the home can be written into,
-# since that is no writing to the disk. On a Mac ps does not start inside, for it would start
-# outside the wall, and show what the user's other programs were started with, tokens among it.
+# That is the promise: writing, and the network. Reading is another matter. What HIDDEN names
+# is closed, and of the caller's variables only those go in that ADMITTED names: a help, not a
+# protection. Programs inside cannot read the usual places of keys by the usual ways; do not
+# count on it. All else that the user may read they can read, and on a Mac there are ways to
+# learn the names of what is closed (fsgetpath).
+# What it cannot do besides: inside, one program can take over another, the one that ends them
+# all among them (by its memory in /proc, on some systems): they are of one user, and the wall
+# is around all of them. On Linux a named pipe that somebody has in the home can be written
+# into, since that is no writing to the disk. On a Mac ps does not start inside, for it would
+# start outside the wall, and show what the user's other programs were started with, tokens
+# among it.
 #
 # ── HOW ──────────────────────────────────────────────────────────────────────
 # macOS: sandbox-exec, with a profile that denies everything and allows what is needed.
@@ -58,24 +64,33 @@
 set -uo pipefail
 unset CDPATH
 
-# Closed for reading, contents and names: in the home, what logs in somewhere or tells what
-# was typed. One hole in copy-make.sh is enough to bring a file into a copy, and a container
-# with network has the copy next. None of it is needed to make one.
+# Closed for reading: in the home, what logs in somewhere or tells what was typed. One hole
+# in copy-make.sh is enough to bring a file into a copy, and a container with network has the
+# copy next. None of it is needed to make one. A help, no more: see above.
 HIDDEN=(.ssh .aws .gnupg .azure .kube .docker .netrc .git-credentials .password-store .npmrc .pypirc .vault-token
+  .pgpass .my.cnf .terraform.d .m2/settings.xml .gradle/gradle.properties .config/rclone .config/containers .config/sops .config/op
   .config/git/credentials .config/gh .config/glab-cli .config/gcloud .config/github-copilot .cargo/credentials .cargo/credentials.toml
   .local/share/keyrings .local/share/kwalletd .pki
-  .bash_history .zsh_history .zsh_sessions .local/share/fish .python_history .node_repl_history .psql_history .mysql_history .lesshst .viminfo
-  .claude .claude.json .codex .copilot .gemini .ai-containers
+  .bash_history .zsh_history .zsh_sessions .local/share/fish .python_history .node_repl_history .psql_history .mysql_history .lesshst .viminfo .local/share/atuin
+  .claude .claude.json .codex .copilot .gemini .cursor .config/Code .config/Cursor .ai-containers
   .mozilla .thunderbird .config/google-chrome .config/chromium .config/BraveSoftware .config/microsoft-edge .config/vivaldi snap/firefox snap/chromium
-  Library/Keychains "Library/Application Support" Library/Cookies Library/Safari Library/Mail Library/Messages Library/Containers "Library/Group Containers")
+  Library/Preferences/rclone Library/Keychains "Library/Application Support" Library/Cookies Library/Safari Library/Mail Library/Messages Library/Containers "Library/Group Containers")
+
+# The caller's variables that go in, names or their beginnings: what is closed above is often
+# in a variable as well (GITHUB_TOKEN, what sandbox.local.env sets). git's settings by number
+# go in without those that can hold a login: see vars_in().
+ADMITTED=' PATH HOME USER LOGNAME SHELL LANG LC_* TERM TZ XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
+  GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR '
 
 # ── Inside ───────────────────────────────────────────────────────────────────
-# copy-wall.sh --inside <3, or the pipe that leads out> <word> <folder that may not be written to>… -- <program> [<argument>…]
+# copy-wall.sh --inside <3, or the pipe that leads out> <word> <two processes outside, or -> <folder that may not be written to>… - <what is at work>… -- <program> [<argument>…]
 if [[ "${1:-}" == --inside ]]; then
   no() { printf '%s\n' "$1" >&2; exit 125; }
-  say="$2" word="$3" closed=() own="${TMPDIR:?}" vars="" line="" over=1
-  shift 3
-  while [[ "$1" != -- ]]; do closed+=("$1"); shift; done
+  say="$2" word="$3" outside="$4" closed=() work=() own="${TMPDIR:?}" vars="" line="" over=1
+  shift 4
+  while [[ "$1" != - ]]; do closed+=("$1"); shift; done
+  shift
+  while [[ "$1" != -- ]]; do work+=("$1"); shift; done
   shift
   { : > "$own/probe" && rm -f -- "${own:?}/probe"; } 2>/dev/null || no "the temporary folder cannot be written to inside"
   # The first of them is empty, and goes with all that is in it, so there it is tried.
@@ -84,8 +99,44 @@ if [[ "${1:-}" == --inside ]]; then
     [[ -d "$folder" ]] || no "$folder is not to be seen inside"
     [[ ! -w "$folder" ]] || no "it does not keep a program from writing to $folder"
   done
-  # On a Mac whoever started this is outside. What is done at the end rests on this.
-  [[ "$say" != 3 ]] || ! kill -0 "$PPID" 2>/dev/null || no "it does not keep a program from ending others"
+  # What is closed in the home, by each name that it has. What is at work can lie in there.
+  at_work() {  # <path>
+    local way
+    for way in ${work[@]+"${work[@]}"}; do
+      while [[ -n "$way" ]]; do [[ ! "$way" -ef "$1" ]] || return 0; way="${way%/*}"; done
+    done
+    return 1
+  }
+  shopt -s nullglob dotglob
+  for folder in "${closed[@]:1}"; do
+    for path in "${HIDDEN[@]}"; do
+      path="$folder/$path" found=()
+      if [[ -d "$path" ]]; then found=("$path"/*); elif [[ -f "$path" ]]; then found=("$(head -c 1 "$path" 2>/dev/null | tr '\000' 0)"); fi
+      for i in ${found[@]+"${found[@]}"}; do [[ -z "$i" ]] || at_work "$i" || no "$path is not closed"; done
+    done
+  done
+  # What is done at the end on a Mac rests on this: that signals do not get out.
+  # refused <number>: whether there is such a process, and it is out of reach. One that is gone
+  # does not answer either, and says nothing of a wall.
+  refused() {
+    local said
+    [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]] && (( $1 > 1 )) || return 1
+    ! said="$(LC_ALL=C; { kill -0 "$1"; } 2>&1)" && [[ "$said" == *' - Operation not permitted' ]]
+  }
+  # numbers: those of all processes that a signal gets to, but for the ones that ask. One that
+  # has ended and that nobody has asked about yet answers everybody, through any wall: it gets
+  # a z behind it. It is told by having no group any more (3 is ESRCH).
+  numbers() {
+    /usr/bin/perl -e 'my $by = getppid; $by = 0 if $by == $ARGV[0]; for (2 .. 99999) { next if $_ == $$ || $_ == $by || !kill(0, $_); print $_, getpgrp($_) < 0 && $! == 3 ? "z " : " " }' "$$" \
+      || for (( p = 2; p < 100000; p++ )); do (( p == BASHPID )) || ! kill -0 "$p" || printf '%s ' "$p"; done
+  }
+  # shut_in: whether whoever started this is out of reach, and of all processes only this answers.
+  shut_in() {
+    local n all=""
+    for n in $(numbers 2>/dev/null); do [[ "$n" == *z ]] || all+="$n "; done
+    refused "$PPID" && [[ "$all" == "$$ " ]]
+  }
+  [[ "$say" != 3 ]] || shut_in || no "it does not keep a program from ending others"
   git --version >/dev/null 2>&1 || no "git does not start inside"
 
   # Open for both, since to open a pipe that nobody reads any more would not come to an end.
@@ -130,24 +181,51 @@ if [[ "${1:-}" == --inside ]]; then
   wait -n -p who "$program" "$watch" 2>/dev/null; rc=$?
   exec 2>/dev/null
   [[ "$who" == "$program" ]] || { end KILL; wait "$program"; rc=137; }
-  kill -KILL "$watch"; wait "$watch"
-  # What it left running: a container ends with this process, and a Mac's wall does not. There
-  # each number that a process can have is asked with signal 0, which only one inside this very
-  # wall answers (seen above, and not another wall's either), until none but this one does.
-  if [[ "$say" == 3 ]]; then
-    over=""
-    numbers() { /usr/bin/perl -e 'kill(0, $_) && print "$_ " for 2 .. 99999' || for (( p = 2; p < 100000; p++ )); do ! kill -0 "$p" || printf '%s ' "$p"; done; }
-    for (( i = 0; i < 100; i++ )); do
-      left="" all=" $(numbers)"
-      [[ "$all" == *" $$ "* ]] || break
-      for p in $all; do [[ "$p" == "$$" ]] || ! kill -0 "$p" || { left=1; kill -KILL "$p"; }; done
-      [[ -n "$left" ]] || { over=1; break; }
-      sleep 0.05
-    done
+  [[ "$who" == "$watch" ]] || { kill -KILL "$watch"; wait "$watch"; }
+  # What it left running: a container ends with this process, and a Mac's wall does not. A
+  # program that made a session of its own would read on in a copy that a container has by
+  # then. So all is over only where three times in a row nobody answers. A number that did and
+  # is gone is somebody who is left: one that forks all the time is never met twice. So is one
+  # that has just ended; one that had by the time before is not, and it can be anybody's.
+  #   This is the one place that ends processes by their number alone, and without a wall
+  # around it those would be all that the user has. So it is only there where Apple's
+  # sandbox-exec is at its place, and right before each round two processes that are known to
+  # be outside, one of them started for nothing else, have to be there and out of reach. Nor
+  # is anybody ended where more answer than a copy can have.
+  why=""
+  if [[ "$say" == 3 && "$(/usr/bin/uname -s 2>/dev/null)" == Darwin && -x /usr/bin/sandbox-exec ]]; then
+    # sweep <one outside> <another> <what ends them>…: 1 and a reason in why where not all is
+    # over. The test has it print them instead.
+    sweep() {
+      local one="$1" two="$2" round p all quiet=0 ended="" before new
+      local -a whom=()
+      shift 2
+      for (( round = 0; round < 60; round++ )); do
+        all=" $(numbers)" whom=() before="$ended" ended=" " new=""
+        [[ "$all" == *" $$ "* ]] || { why="nobody can be asked"; return 1; }
+        for p in $all; do
+          if [[ "$p" == *z ]]; then ended+="$p "; [[ "$before" == *" $p "* ]] || new=1; continue; fi
+          [[ "$p" =~ ^[1-9][0-9]{0,9}$ ]] && (( p > 1 && p != $$ && p != BASHPID )) || continue
+          whom+=("$p")
+        done
+        if (( ${#whom[@]} == 0 )); then
+          [[ -z "$new" ]] || quiet=-1
+          (( ++quiet < 3 )) || return 0
+          continue
+        fi
+        quiet=0
+        (( ${#whom[@]} <= 100 )) || { why="${#whom[@]} processes answer, more than a copy can have"; return 1; }
+        [[ "$one" != "$two" ]] && refused "$one" && refused "$two" || { why="two processes outside have to be there, and out of reach"; return 1; }
+        "$@" "${whom[@]}"
+        sleep 0.05
+      done
+      if (( ${#whom[@]} > 0 )); then why="these do not end: ${whom[*]}"; else why="there are new ones all the time"; fi
+      return 1
+    }
+    sweep "${outside%% *}" "${outside##* }" kill -KILL || over=""
   fi
-  shopt -s nullglob dotglob
   rm -rf -- "${own:?}"/* || { chmod -R u+rwX "$own"; rm -rf -- "${own:?}"/*; }
-  [[ -z "$over" ]] || printf 'over %s\n' "$word" >&"$out"
+  if [[ -n "$over" ]]; then printf 'over %s\n' "$word" >&"$out"; else printf 'left %s %s\n' "$word" "$why" >&"$out"; fi
   exit "$rc"
 fi
 
@@ -162,7 +240,8 @@ link, and to a temporary folder of its own, and has no network. All paths are ab
 
   --from <folder>  what it reads, and what may not have a say here: no program is taken
                    from in there
-  --hide <folder>  closed for reading, but for what is named by the others
+  --hide <folder>  closed for the usual ways of reading, as the usual places of keys are, but
+                   for what is named by the others: a help, not to be counted on
   --label <label>  for the container, on Linux
 
 Exit status: the program's, but
@@ -170,11 +249,13 @@ Exit status: the program's, but
              125  there can be no wall on this machine. Nothing was started, and stderr has
                   two lines: what is missing, and what to do about it
              126  something that it started may still be at work: ERROR: on stderr
-What the program says is shortened to 200 lines, and has no control characters.
+What the program says is shortened to 200 lines, has no control characters, and "  | "
+before each line.
 USAGE
 }
+STAYS_SO="Try again. If it stays so, see docs/container-copies.md, The second wall."
 cannot() { printf '%s\n%s\n' "$1" "$2" >&2; exit 125; }     # <what is missing> <what to do>
-later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-Try again.}" >&2; exit 1; }
+later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-$STAYS_SO}" >&2; exit 1; }
 
 FROM="" HIDE="" WRITE=() LABELS=() odd=""
 while (( $# > 0 )); do
@@ -207,6 +288,8 @@ apart() {  # <folder>, in a process of its own
 ( apart "${TMPDIR:-/tmp}" ) || TMPDIR=/tmp
 PATH="$(set -f; IFS=: kept=""; for entry in $PATH; do ! ( apart "$entry" ) || kept+=":$entry"; done; printf '%s' "${kept#:}")"
 export PATH
+# Not OSTYPE, which bash takes from its caller's variables where it is set there.
+SYSTEM="$(uname -s)"
 
 # What it has to say of sandbox.env the launcher has said.
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
@@ -230,7 +313,7 @@ physical() {
       _ph_at="$_ph_to" _ph_name=""
     else _ph_at="${_ph_at%/*}/"; fi
   done
-  _ph_out="$(cd -P -- "$_ph_at" 2>/dev/null && if [[ "$OSTYPE" == darwin* ]]; then /bin/pwd -P; else pwd -P; fi && printf .)" || return 1
+  _ph_out="$(cd -P -- "$_ph_at" 2>/dev/null && if [[ "$SYSTEM" == Darwin ]]; then /bin/pwd -P; else pwd -P; fi && printf .)" || return 1
   _ph_out="${_ph_out%$'\n'.}"; _ph_out="${_ph_out%/}$_ph_name"; _ph_out="${_ph_out:-/}"
 }
 for i in "${!WRITE[@]}"; do physical "${WRITE[i]}" "WRITE[$i]" || { usage >&2; exit 2; }; done
@@ -241,7 +324,23 @@ within() {
   return 1
 }
 
-# ── What is closed ───────────────────────────────────────────────────────────
+# ── What goes in, and what is closed ─────────────────────────────────────────
+
+admitted() { [[ "$ADMITTED" == *[[:space:]]"$1"[[:space:]]* || "$1" == LC_* ]]; }     # <name>
+# vars_in: the variables that go in, as bash reads them.
+vars_in() {
+  local name key value i n=0
+  for name in $(compgen -e); do ! admitted "$name" || printf 'export %s=%q\n' "$name" "${!name}"; done
+  [[ "${GIT_CONFIG_COUNT:-}" =~ ^[0-9]{1,4}$ ]] || return 0
+  for (( i = 0; i < 10#$GIT_CONFIG_COUNT; i++ )); do
+    key="GIT_CONFIG_KEY_$i" value="GIT_CONFIG_VALUE_$i"
+    [[ -n "${!key:-}" ]] || continue
+    case "${!key,,}" in http.*|credential.*|url.*) continue ;; esac
+    printf 'export GIT_CONFIG_KEY_%s=%q GIT_CONFIG_VALUE_%s=%q\n' "$n" "${!key}" "$n" "${!value:-}"
+    n=$(( n + 1 ))
+  done
+  printf 'export GIT_CONFIG_COUNT=%s\n' "$n"
+}
 
 # SHUT: the paths of HIDDEN and --hide that are there, without links. What the launcher has
 # in its own folder is among them: what is set in there is in the variables by now.
@@ -264,7 +363,7 @@ included() {
     case "$to" in \~/*) to="$HOME/${to:2}" ;; /*) ;; *) to="${origin%/*}/$to" ;; esac
     physical "$to" real && within "$real" ${SHUT[@]+"${SHUT[@]}"} || continue
     printf '%s\n' "$(_ac_term "$to")"
-  done < <(git config --global --show-origin -z --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
+  done < <(git config --global --includes --show-origin -z --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
 }
 
 # ── The temporary folder, and the end ────────────────────────────────────────
@@ -272,15 +371,17 @@ included() {
 # closed/   empty; nothing.  an empty file, in the place of one that is closed
 # life, said  the pipes, in and out
 # out, err  what came from inside, passed on when it is over
+# SENTRY is the pipe that a process lives by which does nothing but stand outside, on a Mac
+# (OUTSIDE has its number, and this one's): see sweep().
 # GO is set before the program is told to go, and nothing takes it back. OVER is set once
 # nothing of it runs any more.
-OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" GO="" OVER="" BOX="" GUARD="" VARS="" START=() WITHOUT=() CLOSED=()
+OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" ENDS_AT=0 GO="" OVER="" LEFT="" BOX="" GUARD="" SENTRY="" OUTSIDE=- VARS="" START=() WITHOUT=() CLOSED=()
 # emptied <folder>: removes it with all that is in it. On a Mac from inside a wall of its own:
 # something the program started can still be at work in there, and lead a removal astray.
 emptied() {
   local in=()
   [[ ! -d "$1" || -L "$1" ]] || rmdir "$1" || {
-    [[ "$OSTYPE" != darwin* ]] || in=(/usr/bin/sandbox-exec -D "OWN=$1" -p '(version 1)(allow default)(deny file-write*)(allow file-write* (subpath (param "OWN")))')
+    [[ "$SYSTEM" != Darwin ]] || in=(/usr/bin/sandbox-exec -D "OWN=$1" -p '(version 1)(allow default)(deny file-write*)(allow file-write* (subpath (param "OWN")))')
     ${in[@]+"${in[@]}"} /bin/rm -rf -- "$1" || { ${in[@]+"${in[@]}"} /bin/chmod -R u+rwX "$1"; ${in[@]+"${in[@]}"} /bin/rm -rf -- "$1"; }
   }
 } </dev/null >/dev/null 2>&1
@@ -293,7 +394,7 @@ leave() {
   # More than once: where a signal ended this process, a mkdir or mkfifo of its own can still
   # be at it.
   for (( i = 0; i < 20; i++ )); do
-    rm -f -- "${OWN:?}"/{life,said,out,err,nothing,seccomp.json,closed/probe}
+    rm -f -- "${OWN:?}"/{life,said,out,err,jobs,nothing,seccomp.json,closed/probe}
     emptied "$OWN/own"
     rmdir "$OWN/closed"
     ! rmdir "$OWN" || break
@@ -302,7 +403,8 @@ leave() {
 }
 stop() {  # <status> <signal>: passes it on inside; the second time there is no more asking
   local word="$2"
-  [[ -z "$STOP" ]] || word=KILL
+  if [[ -z "$STOP" ]]; then ENDS_AT=$(( SECONDS + 40 ))
+  else word=KILL; (( ENDS_AT <= SECONDS + 5 )) || ENDS_AT=$(( SECONDS + 5 )); fi
   STOP="${STOP:-$1}" SIGNAL="$word"
   [[ -n "$LIFE" ]] || return
   trap '' PIPE
@@ -310,7 +412,7 @@ stop() {  # <status> <signal>: passes it on inside; the second time there is no 
   trap - PIPE
 }
 trap leave EXIT
-if [[ "$OSTYPE" == darwin* ]]; then
+if [[ "$SYSTEM" == Darwin ]]; then
   [[ -x /usr/bin/sandbox-exec ]] || cannot "this macOS has no sandbox-exec" "Nothing can be done about that here."
   # Before ps is asked for anything, which does not start in a sandbox.
   [[ "$(/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>&1)" != 'sandbox-exec: sandbox_apply: Operation not permitted' ]] \
@@ -324,8 +426,12 @@ physical "${TMPDIR:-/tmp}" base && [[ -d "$base" ]] || later "there is no folder
 [[ -n "$mine" ]] || later "the system does not say when this process began (ps)"
 while IFS= read -r -d '' path; do
   i="${path##*/copy-wall.}"
-  [[ -O "$path" && ! -L "$path" && "$i" == +([0-9]).* && "$i" != "$(me "${i%%.*}")".* ]] || continue
-  rm -f -- "${path:?}"/{life,said,out,err,nothing,seccomp.json,closed/probe}
+  [[ -O "$path" && ! -L "$path" && "$i" == +([0-9]).* ]] || continue
+  # Its process is another one by now, or none. Where the system does not say, it stays.
+  now="$(me "${i%%.*}")"
+  if [[ -n "$now" ]]; then [[ "$i" != "$now".* ]] || continue
+  else [[ "$(LC_ALL=C; { kill -0 "${i%%.*}"; } 2>&1)" == *' - No such process' ]] || continue; fi
+  rm -f -- "${path:?}"/{life,said,out,err,jobs,nothing,seccomp.json,closed/probe}
   emptied "$path"
 done < <(find "$base" -maxdepth 1 -type d -name 'copy-wall.*' -mmin +1 -print0 2>/dev/null)
 OWN="${base%/}/copy-wall.$mine.$SRANDOM"
@@ -335,7 +441,8 @@ mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" ||
 # ── macOS ────────────────────────────────────────────────────────────────────
 
 # The two services are asked for a user's name and for the folders of the developer tools' git.
-# Of /dev only what gives nothing of anybody's: a terminal of the user's can be read by any
+# Only files are cloned, one by one, as cp does it: a folder is cloned with all that is in it,
+# and what is closed in there is not asked about. Of /dev only what gives nothing of anybody's: a terminal of the user's can be read by any
 # program of his. What the user's other programs were started with, their variables among it,
 # is kept away by two things together, neither of which does it alone: a list of what may be
 # asked of the system, after a rule that denies all of it by name, and no word about processes
@@ -347,6 +454,7 @@ wall_macos() {
   local i path rules
   rules='(version 1)(deny default)
 (allow file-read*)
+(deny file-clone)(allow file-clone (vnode-type REGULAR-FILE))
 (deny file-read-data file-write* (subpath "/dev"))
 (allow file-read-data (literal "/dev") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper") (literal "/dev/autofs_nowait"))
 (allow file-write-data file-ioctl (literal "/dev/null"))
@@ -413,7 +521,8 @@ JSON
 # show <folder>: mounts it read-only at its own path, and at the one it has without links, but
 # where one of SHOWN has it already. One that docker keeps its own data in cannot be mounted
 # so: then what is beside that.
-SHOWN=()
+# IS has what each of SHOWN is without links.
+SHOWN=() IS=()
 show() {
   local folder path real=""
   physical "$1" real && [[ -d "$real" ]] || return 0
@@ -426,7 +535,7 @@ show() {
       done
       continue
     fi
-    SHOWN+=("$path")
+    SHOWN+=("$path") IS+=("$real")
     mount_ro "$path"
   done
 }
@@ -444,6 +553,20 @@ handed() {  # <variable>: what is in AT, for docker, which sorts them itself
   local -n _ha_out="$1"
   local _ha_at
   for _ha_at in "${!AT[@]}"; do _ha_out+=(--mount "${AT["$_ha_at"]}"); done
+}
+# covered: what is closed is an empty folder that nothing can be written to, or an empty file,
+# by each way that it is shown: where the home is a link, that is two. The folder is root's,
+# and would keep the mode of what it covers.
+covered() {
+  local path at i
+  for path in ${SHUT[@]+"${SHUT[@]}"}; do
+    for i in "${!SHOWN[@]}"; do
+      within "$path" "${IS[i]}" || continue
+      at="${SHOWN[i]}${path#"${IS[i]}"}"
+      if [[ -d "$path" ]]; then mounted "$at"; AT["$at"]="type=tmpfs,\"destination=${at//\"/\"\"}\",tmpfs-mode=0755,readonly"
+      else mount_ro "$at" "$OWN/nothing"; fi
+    done
+  done
 }
 # mounts <program> [<argument>…]: what there is inside: the system, what the user's PATH and
 # home name, and what a repository can lie in. Not /run and not /var, where a system keeps
@@ -468,14 +591,8 @@ mounts() {
       show "$path"
     done
   done
-  # What is closed is an empty folder that nothing can be written to, or an empty file. On top
-  # of it what is at work in there; the folder is root's then, and would keep the mode of what
-  # it covers.
-  for path in ${SHUT[@]+"${SHUT[@]}"}; do
-    within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || continue
-    if [[ -d "$path" ]]; then mounted "$path"; AT["$path"]="type=tmpfs,\"destination=${path//\"/\"\"}\",tmpfs-mode=0755,readonly"
-    else mount_ro "$path" "$OWN/nothing"; fi
-  done
+  covered
+  # On top of that what is at work in there.
   for path in "$FROM" "$here"; do ! within "$path" ${SHUT[@]+"${SHUT[@]}"} || mount_ro "$path"; done
   mount_ro "$OWN"; mounted "$OWN/own"
   for path in "${WRITE[@]}"; do mounted "$path"; done
@@ -498,6 +615,7 @@ pointed() {
       show "$real"
     done < <(head -c 4200 "$path" 2>/dev/null)
   done
+  (( ${#AT[@]} == 0 )) || covered
   handed POINTED
 }
 # wall_linux <program> [<argument>…]. What docker says of itself tells whether it can be done
@@ -531,7 +649,7 @@ wall_linux() {
   image="$(timeout 20 docker image inspect --format '{{.Id}}' "$seed_image" 2>/dev/null)" && [[ "$image" == sha256:* ]] \
     || later "the image $(_ac_term "$seed_image") is not there" "Build it: docker build -t $(_ac_q "$seed_image") -f $(_ac_q "$here/Dockerfile.seed") $(_ac_q "$here")"
   seccomp > "$OWN/seccomp.json" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
-  VARS="$(export -p; umask -p)"
+  VARS="$(vars_in; umask -p)"
   mounts "$@"; handed inside; pointed
   for id in $(id -G); do rest+=(--group-add "$id"); done
   # Root without these could not read what is somebody else's, as it can outside.
@@ -551,27 +669,41 @@ wall_linux() {
 
 # ── The whole ────────────────────────────────────────────────────────────────
 
-case "$OSTYPE" in
-  darwin*) wall_macos ;;
-  linux*) wall_linux "$@" ;;
+case "$SYSTEM" in
+  Darwin) wall_macos ;;
+  Linux) wall_linux "$@" ;;
   *) cannot "there is no wall for this system" "Nothing can be done about that here." ;;
 esac
-CLOSED=("$OWN/closed" "$HOME")
+# The home by both its names, where it is a link: inside nobody can tell that they are one.
+CLOSED=("$OWN/closed" "$HOME") real=""
+! physical "$HOME" real || [[ "$real" == "$HOME" ]] || CLOSED+=("$real")
 missed="$(included)"; missed="${missed//$'\n'/, }"
-[[ -z "$missed" || "$OSTYPE" != darwin* ]] \
+[[ -z "$missed" || "$SYSTEM" != Darwin ]] \
   || later "your git configuration includes $missed, which is closed to what makes a copy, since logins are usual there, and git does not start without it" "Keep that file in another folder."
 
 word="$SRANDOM$SRANDOM"
 # On a Mac by a descriptor, which the program does not get. A container gets none but the
 # three, so there by its name, which is gone when the program starts.
-say=3; [[ "$OSTYPE" == darwin* ]] || say="$OWN/said"
-inside=("$self" --inside "$say" "$word" "${CLOSED[@]}" -- "$@")
-[[ "$OSTYPE" != darwin* ]] || inside=("$BASH" "${inside[@]}")
+say=3; [[ "$SYSTEM" == Darwin ]] || say="$OWN/said"
 # Before there is any pipe, or it would hold that open.
+if [[ "$SYSTEM" == Darwin ]]; then
+  # shellcheck disable=SC2034  # what counts is that it stays open
+  exec {SENTRY}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _)
+  OUTSIDE="$! $$"
+fi
+inside=("$self" --inside "$say" "$word" "$OUTSIDE" "${CLOSED[@]}" - "$FROM" "$here" "${WRITE[@]}" -- "$@")
+[[ "$SYSTEM" != Darwin ]] || inside=("$BASH" "${inside[@]}")
 if [[ -n "$BOX" ]]; then
   exec {GUARD}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _ || timeout 20 docker kill "$BOX")
 fi
-runs() { [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$CHILD"$'\n'* ]]; }
+# runs: whether what was started still does, halted or not. By a file, for a command substitution can cost a
+# signal: see the traps.
+runs() {
+  local number
+  { jobs -pr; jobs -ps; } > "$OWN/jobs"
+  while read -r number; do [[ "$number" != "$CHILD" ]] || return 0; done < "$OWN/jobs"
+  return 1
+}
 # tell <text>: says it inside, where nobody may be listening any more.
 tell() { trap '' PIPE; { printf '%s\n' "$1" >&"$LIFE"; } 2>/dev/null; trap - PIPE; }
 # through: starts it, tells it to go, waits for its end, and sets rc. 1 where that cannot be
@@ -589,6 +721,14 @@ through() {
   { (
     set +m
     trap - EXIT INT TERM HUP
+    # On a Mac they are handed on as they are, so the others are taken back first, functions as
+    # well. In a container there are none.
+    if [[ "$SYSTEM" == Darwin ]]; then
+      keep="$(vars_in)"
+      for name in $(compgen -A function); do export -nf "${name?}"; done
+      for name in $(compgen -e); do export -n "${name?}"; done
+      eval "$keep"
+    fi 2>/dev/null
     export TMPDIR="$OWN/own"
     exec 3>&"$to"
     for fd in /dev/fd/*; do fd="${fd##*/}"; [[ "$fd" == *[!0-9]* ]] || (( fd < 4 || fd == 255 )) || exec {fd}>&-; done
@@ -615,9 +755,20 @@ through() {
     exec {LIFE}>&-
     LIFE=""
   fi
-  while wait "$CHILD" 2>/dev/null; rc=$?; runs; do :; done
-  line=""; read -r -t 1 line <&"$from"
-  [[ "$line" != "over $word" ]] || OVER=1
+  # Its last word, or the end of all that could say one. A program can halt whoever would pass
+  # a signal on, so there is an end to waiting for that: 40 s after the first, 5 s after the
+  # second.
+  while runs; do
+    rc=0 line=""; read -r -t 1 line <&"$from" || rc=$?
+    case "$line" in "over $word") OVER=1 ;; "left $word "*) LEFT="${line#"left $word "}" ;; esac
+    (( rc == 0 || rc > 128 )) || break
+    [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || { kill -KILL "$CHILD"; break; }
+  done
+  while wait "$CHILD" 2>/dev/null; rc=$?; runs; do [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || kill -KILL "$CHILD"; done
+  # What it said last can still be in the pipe.
+  while read -r -t 1 line <&"$from"; do
+    case "$line" in "over $word") OVER=1 ;; "left $word "*) LEFT="${line#"left $word "}" ;; esac
+  done
   exec {from}<&-
   [[ -z "$LIFE" ]] || exec {LIFE}>&-
   LIFE=""
@@ -640,23 +791,31 @@ if [[ -z "$GO" ]]; then
   [[ -z "$STOP" ]] || exit "$STOP"
   why="$(grep -v '^$' "$OWN/err" | head -n 1)"
   why="${why#docker: }"; why="${why#Error response from daemon: }"
-  later "$(_ac_term "${why:-it ended without a word}")"
+  [[ -z "$why" ]] || why="\"$(_ac_term "${why:0:200}")\""
+  later "${why:-it ended without a word}"
 fi
-# passed_on <file>: what the program said. It can have made the file as long as it likes.
+# passed_on <file>: what the program said, with a mark, so that none of it looks like the
+# launcher's own. It can have made the file as long as it likes, and of any bytes.
 passed_on() {
   local i
   local -a lines=()
-  mapfile -t lines < <(head -c 1000000 "$1" | tr -d '\000')
+  mapfile -t lines < <(head -c 1000000 "$1" | LC_ALL=C tr -d '\000')
   for i in "${!lines[@]}"; do
     if (( ${#lines[@]} > 200 && i >= 100 && i < ${#lines[@]} - 100 )); then
-      (( i > 100 )) || printf '(%s more lines are left out)\n' "$(( ${#lines[@]} - 200 ))"
-    else _ac_term "${lines[i]:0:2000}"; printf '\n'; fi
+      (( i > 100 )) || printf '  | (%s more lines are left out)\n' "$(( ${#lines[@]} - 200 ))"
+    else printf '  | %s\n' "$(_ac_term "${lines[i]:0:2000}")"; fi
   done
 }
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
 if [[ -z "$OVER" ]]; then
+  if [[ -n "$LEFT" ]]; then
+    printf 'WARNING: what the copying left running was not ended: %s\n' "$(_ac_term "$LEFT")" >&2
+    if [[ "$LEFT" == 'these do not end: '* ]]; then
+      ps -o pid=,stat=,etime=,command= -p "$(tr -c '0-9\n' ',' <<< "${LEFT##*: }")" 2>/dev/null | head -n 10 | while IFS= read -r line; do printf '         %s\n' "$(_ac_term "${line:0:200}")"; done >&2
+    fi
+  fi
   printf 'ERROR: something that the copying started may still be at work, and write to what it was making\n' >&2
   exit 126
 fi

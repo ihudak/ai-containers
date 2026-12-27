@@ -1215,7 +1215,8 @@ _seed_proc() {
     [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
     return 0
   fi
-  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || t=""
+  # Its answer counts, whatever its status: on a busy Mac one goes without the other.
+  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || true
   read -r -a _sp_w <<< "$t"
   (( ${#_sp_w[@]} )) || return 0
   t="${_sp_w[*]}"; printf '%s %s' "$1" "${t// /_}"
