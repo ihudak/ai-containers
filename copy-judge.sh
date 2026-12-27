@@ -67,7 +67,11 @@
 #   - a tag that was never pushed, on a commit that was: only the remote knows;
 #   - what was staged, not committed, in a worktree whose folder was removed;
 #   - an edit that kept a file's size and its modification time, on a disk or through
-#     a mount that keeps whole seconds, in the second in which git last looked at it.
+#     a mount that keeps whole seconds, in the second in which git last looked at it;
+#     or one after which somebody wrote the file's new change time into the index;
+#   - .claude/settings.local.json, in any folder, where it is not tracked. Claude Code
+#     writes it when something is allowed for good, and has git ignore it by the settings
+#     of its container's home, which are not here. It counts as an ignored file.
 set -uo pipefail
 shopt -s nullglob dotglob globstar
 export LC_ALL=C
@@ -269,7 +273,13 @@ stand_in() {
     printf '%s\n' "${STAND[$2]}" > "$s/commondir"
   fi
   if [[ -e "$1/config.worktree" ]]; then settings "$s/config.worktree" "$1/config.worktree" || return 1; fi
-  for f in "$1"/{refs,logs,info,reftable}; do [[ ! -e "$f" ]] || links+=("$f"); done
+  for f in "$1"/{refs,logs,reftable}; do [[ ! -e "$f" ]] || links+=("$f"); done
+  if [[ "$1" != "$2" ]]; then [[ ! -e "$1/info" ]] || links+=("$1/info")
+  else
+    # In the container Claude Code has the settings of its home ignore this file of its own.
+    { mkdir "$s/info" && for f in "$1"/info/*; do [[ "$f" == */exclude ]] || ln -s "$f" "$s/info/" || break; done \
+        && { printf '**/.claude/settings.local.json\n'; [[ ! -f "$1/info/exclude" ]] || cat "$1/info/exclude"; } > "$s/info/exclude"; } 2>"$TMP/err" || return 1
+  fi
   if (( ${#links[@]} > 0 )); then ln -s "${links[@]}" "$s/" 2>"$TMP/err" || return 1; fi
   STAND[$1]="$s"
 }

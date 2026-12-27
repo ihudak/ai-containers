@@ -208,6 +208,19 @@ judge "$W" --ignored-since 1698543000
 expect "ignored_since: fifty minutes earlier" 'HEAD|.|main' DONE
 unset TZ
 
+# What Claude Code writes in a container when something is allowed for good.
+world allowed; commit_in "$W" .gitignore '*.env'; g "$W" push -q origin main; g "$W" worktree add -q --detach "$W/x.env"; git clone -q "$W.git" "$W/y.env"; printf 'notes\n' > "$W/.git/info/exclude"; printf 'x\n' > "$W/notes"
+for f in "" pkg/deep/ x.env/ y.env/; do mkdir -p "$W/$f.claude"; printf '{}\n' > "$W/$f.claude/settings.local.json"; done
+judge "$W" --ignored-since 1700000000
+expect "allowed: .claude/settings.local.json is an ignored file, in any folder" 'HEAD|.|main' 'HEAD|x.env|-' 'HEAD|y.env|main' 'IGNORED|notes' 'IGNORED|.claude/settings.local.json' 'IGNORED|pkg/deep/.claude/settings.local.json' \
+  'IGNORED|x.env/.claude/settings.local.json' 'IGNORED|y.env/.claude/settings.local.json' DONE
+for f in .claude/settings.json .claude/settings.local.json.bak settings.local.json pkg/claude/settings.local.json; do mkdir -p "$(dirname "$W/$f")"; printf '{}\n' > "$W/$f"; done
+judge "$W"
+expect "allowed: nothing else like it is" 'HEAD|.|main' 'HEAD|x.env|-' 'HEAD|y.env|main' 'WORK|.|untracked|4' DONE
+world allowed_tracked; mkdir "$W/.claude"; printf '{}\n' > "$W/.claude/settings.local.json"; g "$W" add -f .claude/settings.local.json; g "$W" commit -qm allowed; g "$W" push -q origin main; printf 'x\n' > "$W/.claude/settings.local.json"
+judge "$W"
+expect "allowed: one that is tracked counts" 'HEAD|.|main' 'WORK|.|change|1' DONE
+
 # ── No step for each file ────────────────────────────────────────────────────
 
 # A repository inside, a linked worktree or a submodule is no reason for bash to go
