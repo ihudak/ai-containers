@@ -225,10 +225,10 @@ expect "ignored: a file in the folder of a bare repository" 'HEAD|.|main' 'IGNOR
 # A folder that is moved in brings files with old change times; it alone gets a new one.
 world ignored_moved; mkdir -p "$W/ignored" "$W/stays" "$TMP/from/"{notes,conf,app/node_modules,far/deep/er}; for f in ignored/old stays/prod.env; do printf 'x\n' > "$W/$f"; done; git clone -q "$W.git" "$TMP/from/y" 2>/dev/null
 for f in notes/diary conf/prod.env app/node_modules/1 far/deep/er/prod.env y/its.env; do printf 'x\n' > "$TMP/from/$f"; done; mkdir "$W/vendor"; commit_in "$W" .gitignore $'/ignored/\n/vendor/\nnode_modules/\n*.env\n'; g "$W" push -q origin main
-sleep 0.05; printf 'x\n' > "$TMP/made"; made="$(changed_at "$TMP/made")"; sleep 0.05
-mv "$TMP/from/notes" "$W/ignored/notes"; for f in conf app far; do mv "$TMP/from/$f" "$W/$f"; done; mv "$TMP/from/y" "$W/vendor/y"
+mkdir -p "$TMP/from/two"$'\n'"lines/deep"; printf 'x\n' > "$TMP/from/two"$'\n'"lines/deep/prod.env"; sleep 0.05; printf 'x\n' > "$TMP/made"; made="$(changed_at "$TMP/made")"; sleep 0.05
+mv "$TMP/from/notes" "$W/ignored/notes"; for f in conf app far $'two\nlines'; do mv "$TMP/from/$f" "$W/$f"; done; mv "$TMP/from/y" "$W/vendor/y"
 judge "$W" --ignored "$made"
-expect "ignored: folders that were moved in" 'HEAD|.|main' 'HEAD|vendor/y|main' 'IGNORED|ignored/|2' 'IGNORED|conf/prod.env' 'IGNORED|app/node_modules/|1' 'IGNORED|far/deep/er/prod.env' 'IGNORED|vendor/|1' 'IGNORED|vendor/y/its.env' DONE
+expect "ignored: folders that were moved in" 'HEAD|.|main' 'HEAD|vendor/y|main' 'IGNORED|ignored/|2' 'IGNORED|conf/prod.env' 'IGNORED|app/node_modules/|1' 'IGNORED|far/deep/er/prod.env' 'IGNORED|two?lines/deep/prod.env' 'IGNORED|vendor/|1' 'IGNORED|vendor/y/its.env' DONE
 # The moment is a text of digits: as a number, .999999999 is the next second.
 world ignored_moment; printf 'x\n' > "$W/x.env"; made="$(changed_at "$W/x.env")"
 judge "$W" --ignored "$(( ${made%.*} - 1 )).999999999"
