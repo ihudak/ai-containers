@@ -136,7 +136,7 @@ case "$1" in
     # changed after the moment asked for is touched once more, and that moment is a new one.
     changed() { stat -c %.9Z -- "$1" 2>/dev/null || stat -f %Fc -- "$1"; }
     : > "$FAKE/vm/copied"; sleep 0.02
-    for (( i = 5; i < ${#args[@]}; i += 3 )); do
+    for (( i = 6; i < ${#args[@]}; i += 3 )); do
       [[ -n "${args[i+2]}" ]] || continue
       for p in "${placed[@]}"; do
         [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
@@ -192,6 +192,8 @@ done
 engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"
 
+# moment: this one, as the disk has it, in seconds with their fraction.
+moment() { : > "$TMP/now"; stat -c %.9Y "$TMP/now" 2>/dev/null || stat -f %Fm "$TMP/now"; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"
@@ -206,7 +208,7 @@ world() {
     for r in bookstore specs; do
       cp -Rp "$TMP/template/$r" "$P/$n/$r"
       printf '%s\n' "$O/$r" > "$P/.sets/$n/original.$r"
-      : > "$P/.sets/$n/made.$r"
+      moment > "$P/.sets/$n/made.$r"
     done
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
@@ -382,6 +384,10 @@ is "list_wide: a long name is whole, the others keep their columns" "1    -     
 2    -          specs       main    free" "$(sed -n '2,6p' <<< "$OUT")"
 # A letter and its mark, as macOS writes names, take one column.
 world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
+LC_ALL=C cli list; is "list_wide: nor does it in a shell without UTF-8" "                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n 3p <<< "$OUT")"
+world 1; branch 1 zürich 1; LC_ALL=C cli list
+is "list_wide: a letter is one column there too" "                bookstore   zürich  1 commit not pushed" "$(sed -n 3p <<< "$OUT")"
+world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
 is "list_wide: a mark over a letter takes no column" "                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n 3p <<< "$OUT")"
 world 1; rm "$P/.sets/1/path.specs"; cli list
 is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked: its place in the container is not on record" \
@@ -494,7 +500,7 @@ Set 3, $P/3 (specs, bookstore): unfinished work
   bookstore, on feat/PRD-12-3:
     2 commits not pushed
     1 file changed
-    ignored files that are new or changed since the copy was made:
+    ignored files that are new or changed since the copy was made, or not in the original:
       other.env (not in the original)
 Remove set 3 with all that is in it? Type 'yes' to confirm: no
 Aborted. Nothing was removed." "$OUT"
@@ -608,6 +614,24 @@ world 1; lossy 1; tty 'yes\n' 'edit 1 specs' rm 1
 is "changed_meanwhile: rm: also in a set with unfinished work: status 1" 1 "$RC"; there "changed_meanwhile: rm: which stays" "$P/1/bookstore/other.env"
 world 1 2; tty 'yes\n' 'edit 1' gc
 is "changed_meanwhile: gc: status 1" 1 "$RC"; there "changed_meanwhile: gc: the set stays" "$P/1/bookstore/a.txt"; there "changed_meanwhile: gc: with the other" "$P/2/bookstore/a.txt"
+# Nor what is written into one set while the one before it is being removed.
+REAL_RM="$(type -P rm)"; export REAL_RM
+for how in 'rm 1 2 3' gc; do
+  world 1 2 3; export LATE="$P/2/bookstore/late.env" FIRST="$P/1"
+  cat > "$TMP/bin/rm" <<'FAKE_RM'
+#!/usr/bin/env bash
+[[ "${!#}" != "$FIRST" ]] || echo x > "$LATE"
+exec "$REAL_RM" "$@"
+FAKE_RM
+  chmod +x "$TMP/bin/rm"
+  # shellcheck disable=SC2086  # the words of one command line
+  tty 'yes\n' '' $how; rm "${TMP:?}/bin/rm"
+  is "changed_meanwhile: $how: while another set goes: status 1" 1 "$RC"
+  there "changed_meanwhile: $how: while another set goes: it stays" "$LATE"
+  there "changed_meanwhile: $how: and the ones after it" "$P/3/bookstore/a.txt"; not_there "changed_meanwhile: $how: the one before is gone" "$P/1"
+  says "changed_meanwhile: $how: what is gone and what is not is said" "Removed set 1." "ERROR: set 2 has changed since it was listed" "Not removed: 2, 3."
+done
+hash -r
 world 1; : > "$FAKE/dies"; tty 'yes\n' '' rm 1
 is "rm_not_checked: a yes counts: they were told" 0 "$RC"; not_there "rm_not_checked: the set is gone" "$P/1"
 
@@ -629,7 +653,7 @@ Kept:
 About to remove:
 Set 2, $P/2 (specs, bookstore): nothing unfinished
   bookstore, on main:
-    ignored files that are new or changed since the copy was made:
+    ignored files that are new or changed since the copy was made, or not in the original:
       new.env (not in the original)
 Set 4, $P/4 (specs, bookstore): nothing unfinished
 Remove sets 2, 4 with all that is in them? Type 'yes' to confirm: no

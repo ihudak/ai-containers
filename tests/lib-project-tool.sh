@@ -123,14 +123,15 @@ elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
     elif [[ "$1" == --mount && "$2" =~ \"source=(.*)\",\"destination=(.*)\" ]]; then at["${BASH_REMATCH[2]}"]="${BASH_REMATCH[1]}"; fi
     shift
   done
-  first="$2"; shift 2
+  first="$2" every="$3"; shift 3
   while (( $# )); do
     src="${at["$2"]}"; set="${src%/*}"; recs=$'HEAD\t.\tmain\nDONE'
-    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" ${first:+"$first"} ${3:+--ignored-since "$3"})"
+    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" ${first:+"$first"} ${3:+--ignored "$3"})"
     elif [[ -f "$JUDGED/${set##*/}.$1" ]]; then recs="$(cat "$JUDGED/${set##*/}.$1")"; fi
     while IFS= read -r l; do
       [[ "$l" == IGNORED* && -z "$3" ]] || printf '%s\t%s\n' "$1" "$l"
     done <<< "$recs"
+    [[ -z "$every" ]] || printf '%s\tSINGLES\n' "$1"    # no single file that the original lacks
     shift 3
   done
   exit 0

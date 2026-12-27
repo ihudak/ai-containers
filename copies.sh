@@ -48,6 +48,14 @@ error() { printf 'ERROR: %s\n' "$1" >&2; }
 sets=()
 scratch=""                         # a folder for what the library prints: called in a $( ), it
                                    # could not remember what it has asked and said already
+# clean_up: gives the sets back, and removes the folder. '' shuts further signals out, for what
+# runs in here as well.
+clean_up() {
+  [[ "$BASHPID" == "$$" ]] || return 0
+  trap '' HUP INT TERM
+  copies_release
+  rm -rf -- "${scratch:?}"
+}
 # open_project: finds the project's sets. 1 where there are none, which it says.
 open_project() {
   local rc=0 dir way from=""
@@ -74,8 +82,12 @@ open_project() {
     return 1
   fi
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-copies.XXXXXX")" || exit 1
-  # Where the terminal was closed, more than one signal comes, and the next would end this too.
-  trap '[[ "$BASHPID" != "$$" ]] || { trap "" HUP INT TERM; copies_release; rm -rf -- "${scratch:?}"; }' EXIT
+  # A terminal that is closed sends more than one signal, and each can come at any moment, also
+  # while this ends. So each of them runs the clean-up from its beginning.
+  trap clean_up EXIT
+  trap 'clean_up; exit 129' HUP
+  trap 'clean_up; exit 130' INT
+  trap 'clean_up; exit 143' TERM
 }
 # docker_answers: whether docker says who has a set. No set has the number 0, so the only
 # answer there can be for it is that nobody knows.
@@ -93,11 +105,15 @@ row() {  # <set> <container> <repository> <branch> <state>
   rows+=("$line")
 }
 note() { rows+=($'\x1e'"$(_ac_term "$1")"); }
-# columns <text>: sets width to the columns it takes. A mark that is written over the letter
-# before it, as macOS has them in the names of files, takes none.
+# columns <text>: sets width to the columns it takes: one for each letter, also in a shell
+# without UTF-8, and none for a mark that is written over the letter before it, as macOS has
+# them in the names of files.
 width=0
-columns() { local bare; unmarked "$1"; width=${#bare}; }
-unmarked() { local LC_ALL=C; bare="${1//$'\xcc'[$'\x80'-$'\xbf']/}"; bare="${bare//$'\xcd'[$'\x80'-$'\xaf']/}"; }
+columns() {
+  local LC_ALL=C bare="${1//$'\xcc'[$'\x80'-$'\xbf']/}"
+  bare="${bare//$'\xcd'[$'\x80'-$'\xaf']/}"; bare="${bare//[$'\x80'-$'\xbf']/}"
+  width=${#bare}
+}
 # print_table: each column as wide as its names, up to 24. A longer name stands out of its
 # column, and what follows it goes to the next line; a state goes on below itself. So
 # nothing is cut, and ordinary names fit 80 columns.
@@ -267,13 +283,20 @@ all_of() {
   else printf 'sets %s with all that is in them' "${list%, }"; fi
 }
 # drop <n>…: removes them, where all are as they were described: somebody may have written into
-# one in an editor meanwhile. 1 where one of them stays, about which the library has said why.
+# one in an editor meanwhile, also while the one before it is being removed. 1 where one of
+# them stays, about which the library has said why.
 drop() {
-  local n rc=0
-  for n in "$@"; do copies_unchanged "$n" "${states[$n]}" || rc=1; done
+  local n rc=0 list
+  for n in "$@"; do copies_unchanged "$n" || rc=1; done
   (( rc == 0 )) || { say "Nothing was removed."; return 1; }
-  for n in "$@"; do
-    if copies_drop "$n"; then printf 'Removed set %s.\n' "$n"; else rc=1; fi
+  while (( $# > 0 )); do
+    if ! copies_unchanged "$1"; then
+      printf -v list '%s, ' "$@"
+      say "Not removed: ${list%, }."
+      return 1
+    fi
+    if copies_drop "$1"; then printf 'Removed set %s.\n' "$1"; else rc=1; fi
+    shift
   done
   return "$rc"
 }
