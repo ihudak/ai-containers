@@ -207,3 +207,135 @@ docker run --rm -v "$PWD:/w:ro" -w /w ubuntu:22.04 bash -c '
     follow-up fixes (`bf820bd`, `4cdd310`): the floor command without a filter
     gives 106 tests, 106 passed. At `3ffc58d`, CI's floor job had 20 failures,
     the 19 above plus test-repo-git-reset.sh.
+
+## Container copies — `SANDBOX_COPIES` (2026-12-27)
+
+Made on macOS 27.2 (arm64, Colima) and by hand on openSUSE Tumbleweed (x86-64,
+native Docker, SELinux enforcing), with scratch projects, scratch home folders
+and bare repositories on the same disk as remotes. Four integration cases repeat
+the most important of it: `660-copies-two-at-once`, `661-copies-taken-again`,
+`662-copies-refresh-hangs` and `663-copies-planted-repository`. What is below
+needs your own machines, projects and remotes. No machine waits for another: each
+one that switches over does its own part.
+
+What a machine needs first: this version of ai-containers, git 2.32 or newer, the
+project synced (`./sync-to-projects.sh`) and its image built again
+(`./runme.sh` does that). Copies you made by hand can stay beside it.
+
+### Every machine (macOS with Colima, Linux, WSL)
+
+- [ ] **A day with several containers.** `SANDBOX_COPIES=on` in the project's
+  `sandbox.local.env`. In the morning, in the project's and in the specs'
+  own folder: `git status --short; git for-each-ref`, kept in a file for each.
+  Then `./runme.sh` in two or three terminals, and real work in each: a branch,
+  commits, a push, a pull request. Expected:
+  - the first says `COPIES: set 1, new: …`, the next ones `COPIES: set 1 is in
+    use by …` and a set of their own;
+  - on leaving with work in the set, `COPIES: set 1 holds unfinished work (…). To
+    go on there: ./runme.sh --copy 1`, and that command does go on there;
+  - in the evening the same two git commands print what they printed in the
+    morning, in both folders;
+  - `./copies.sh list` shows each set with its branch and state, and nothing you
+    did is missing from it.
+  Note how long the first launch and the later ones take to the prompt.
+- [ ] **A set used again after `/workflows-core:after-merge`.** Work in set 1
+  until its pull request is merged, specs and code. In that container run
+  `/workflows-core:after-merge`, then `exit`. Expected: no `COPIES: set 1 holds
+  unfinished work` on leaving; the next `./runme.sh` says `COPIES: set 1: …`
+  without `new`, and `COPIES: … was brought up to date: …` where the remote moved
+  on. Two things to look at:
+  - a linked worktree under `.claude/worktrees/` that was there when the container
+    started cannot be removed in it, and holds the set. `git -C <worktree>
+    checkout --detach origin/<default branch>` and then `git branch -D <branch>`
+    must free it;
+  - with specs work of one pull request in two sets, the command uses the record
+    of the pushed branch up in the first set. In the other one, run from
+    `/workspace/specs`, it must find the merged branch by itself.
+- [ ] **Your own home folder and settings.** The tests have a scratch `$HOME` and a
+  git configuration of three lines. With yours (filters, `core.excludesFile`,
+  `includeIf`, commit signing, a credential helper, an ssh agent) and your largest
+  project: `./runme.sh`, leave it without having done anything, `./runme.sh`
+  again. Expected: the second launch takes set 1 (a set that counts as unfinished
+  although nobody touched it means that a setting of yours is read otherwise in
+  the copy: note the line, and `git config --list --show-origin` for the key it
+  points to); no `NOTE: the filter …` for a filter that is yours; `du -sh
+  ~/ai-containers-copies` and the seconds in `COPIES: set 1, new: … (… s)`.
+- [ ] **Remotes over ssh.** A project whose `origin` is `git@…`, in `restricted`
+  mode, once somebody else has pushed to its default branch. Expected: `COPIES: …
+  was brought up to date: …`. With a key that asks for its passphrase, or an
+  unknown host key: a line `COPIES: … was left as it is: the fetch failed (…)`
+  within seconds and then the prompt, never a question or a launch that hangs.
+  Tried so far: remotes on the disk, over HTTP and over HTTPS.
+- [ ] **git-lfs.** A project with LFS files, `git-lfs=ON` in `sandbox.conf`, git-lfs
+  on the host. Expected: in the copy the files are the files and not pointers of
+  130 bytes; `git status` there is empty; the set is free after a launch in which
+  nothing was done; a new LFS file on the remote's default branch arrives at the
+  next start. Then once with `git-lfs=OFF` and the image built again: the copy
+  stays where it was, with a line that says why, and is not left half updated.
+
+### macOS with Colima
+
+- [ ] **The first launch after the VM was started.** With two or three free sets of
+  a large project: `colima stop`, `colima start`, `./runme.sh`. Reading a copy then
+  took 15 to 70 s in the measurements, and a look at a set may take 30 s. Expected:
+  a set whose answer was kept is taken at once; one that has to be looked at and
+  takes longer is `could not be checked (…), so it is left alone`, and the launch
+  goes on with another. Note whether a set that was free is passed over so.
+
+### WSL
+
+- [ ] **The four cases and the feature's own tests.** On WSL2, from a checkout on
+  the Linux disk (not under `/mnt/c`):
+  `bash tests/run-all.sh test-copy-judge.sh test-copy-make.sh test-copies-lib.sh test-copies-launch.sh test-copies-refresh.sh`
+  and
+  `bash tests/integration/run.sh --cases 660-copies-two-at-once,661-copies-taken-again,662-copies-refresh-hangs,663-copies-planted-repository`
+  → all PASS.
+- [ ] **Copies on a Windows drive.** `SANDBOX_COPIES_DIR=/mnt/c/Users/<you>/copies` in
+  `sandbox.local.env`, two launches one after the other. Nothing is remembered
+  there, since a change time means something else on that drive. Expected: the
+  second launch says `COPIES: looking for unfinished work; …`, and takes set 1; a
+  file changed from Windows in between makes it `holds unfinished work (…: 1 file
+  changed)`. Note the times: if they are bad, the page should say so.
+
+### Linux with native Docker
+
+- [ ] **The four integration cases.**
+  `bash tests/integration/run.sh --cases 660-copies-two-at-once,661-copies-taken-again,662-copies-refresh-hangs,663-copies-planted-repository`
+  → all PASS. They ran on Colima, where a bind mount goes through virtiofs and
+  its owner is made up; native Docker shows the real owners and SELinux labels.
+
+### The port to `mgd-ai-containers`
+
+- [ ] **Port the feature** (`docs/contributing.md`, rule 4). It is done in that
+  checkout, `~/dev/dt-utils/mgd-ai-containers`, which has the engine in `base/` and
+  `tests/` at its root. Best as one pull request, in this order, so that the suite
+  can run after each step:
+  1. `base/`: the new files as they are: `copy-judge.sh`, `copy-make.sh`,
+     `copies-lib.sh`, `copies-refresh.sh`, `copies.sh`, with their file modes.
+  2. `base/`: what they lean on: `sandbox-common.sh` (the three `SANDBOX_COPIES*`
+     keys; the seed image's block, which came from `repo.sh`), `repo.sh` (that
+     block gone), `Dockerfile.seed`, `shared-files.sh`.
+  3. `tests/`: `test-copy-judge.sh`, `test-copy-make.sh`, `test-copies-lib.sh`,
+     `test-copies-refresh.sh`, `test-copies-cli.sh`; their rows and the reasons in
+     `tests/falsify/targets.conf`. `bash tests/run-all.sh copies copy` must pass here.
+  4. `base/sandbox.sh`: by hand, not as a file: the two differ. From the bottom up:
+     the section from *Copies: what this launch is asked for* to the end, the
+     lines in `run_container()` (`_launch_in_copies`, `_copy_instead`,
+     `_copies_env`, the label, `_launch_copies_remember`), the kind `copy` in
+     `launcher_ro_overlay()`, `:copy` in the `EXTRA_MOUNTS` parser, the EXIT trap,
+     the help. With it `test-copies-launch.sh` and `tests/fixtures/copies-off/`,
+     which has to be recorded anew there, from the commit before the port.
+  5. `base/entrypoint.sh` (`run_copies_refresh`, in all three modes) and the
+     `COPY` in `base/Dockerfile`, with `test-entrypoint-wiring.sh`.
+  6. `base/project.sh` and `base/project-init.sh` with their tests.
+  7. The one-line changes to the other launcher tests, which clear the new
+     variables: `git diff --stat` of this feature's merge lists them.
+  8. `tests/integration/`: `docker-shim.sh`, `lib.sh`, `lib-copies.sh`, the four
+     cases and their patches (`mutate.sh` finds `base/` by itself), and
+     `test-integration-shim.sh`, `test-integration-lib.sh`.
+  9. The documentation: `docs/container-copies.md` and what links to it, `AGENTS.md`,
+     `CHANGELOG.md`.
+
+  Then there: `bash tests/run-all.sh`, `bash tests/integration/mutate.sh verify`, and
+  the four cases with an image built from `base/`. Expected: what passes here
+  passes there; a difference in a shared file is a finding for both.
