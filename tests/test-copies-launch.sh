@@ -1162,6 +1162,11 @@ case_copies_of_others() {
   refused "copies_of_others: two may not have bookstore's either, in the usual folder" "shows the folder for the copies of $DEV/bookstore, $SETS" "every set"
   is "copies_of_others: both are on the list" "$data/copies $SETS" "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
 
+  mv "$list" "$TMP/list.kept"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$data/copies" EXTRA_MOUNTS="$SETS" restricted ..
+  refused "copies_of_others: the usual folder is known without the list" "shows the folder for the copies of $DEV/bookstore, $SETS"
+  mv "$TMP/list.kept" "$list"
+
   # More than one project there; and one that does not say whose it is.
   mkdir -p "$data/copies/x/.sets/1" "$data/copies/y/.sets"; printf '/some/where/.ai-containers\n' > "$data/copies/x/.sets/project"
   LAUNCHER="$book"
