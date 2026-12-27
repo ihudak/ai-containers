@@ -861,7 +861,8 @@ if [[ -n "$REAL" ]]; then
   g "$O/outer.seed" -c protocol.file.allow=always submodule add -q "$O/sub.git" lib; g "$O/outer.seed" commit -qm sub; g "$O/outer.seed" push -q "$O/outer.git" main
   g "$O/outer" pull -q; g "$O/outer" -c protocol.file.allow=always submodule update -q --init; copy "$MAKE" "$O/outer"; same "a submodule"
   is "same: with the submodule's files" a "$(cat "$B/lib/a.txt" 2>/dev/null)"
-  g "$O" clone -q --shared "$O/plain" "$O/borrower"; g "$O/borrower" remote set-url origin "$O/plain.git"; copy "$MAKE" "$O/borrower"; same "borrowed objects"
+  g "$O" clone -q --shared "$O/plain" "$O/borrower"; g "$O/borrower" remote set-url origin "$O/plain.git"; copy "$MAKE" "$O/borrower"
+  is "same: borrowed objects: refused, as without the wall" "5 5 " "$RCA $RC $(ls -A "${B%/*}")"
   original large
   if command -v git-lfs >/dev/null 2>&1; then
     g "$O/large" lfs install --local; printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > "$O/large/.gitattributes"; echo big > "$O/large/x.bin"
@@ -880,7 +881,7 @@ if [[ -n "$REAL" ]]; then
   is "filter: one that fails for it: the file as git stores it" "0 word" "$RC $(cat "$B/x.up")"; has "filter: which is said" "$OUT" "smudge filter up failed"
   git config --file "$TMP/config/gitconfig" filter.up.required true
   copy "$MAKE" "$O/filtered"
-  is "filter: one that must work ends the copy, and nothing of it stays" "1 " "$RC $(ls -A "${B%/*}")"; has "filter: which names it" "$OUT" "smudge filter up failed"
+  is "filter: one that must work ends the copy, and nothing of it stays" "5 " "$RC $(ls -A "${B%/*}")"; has "filter: which names it" "$OUT" "smudge filter up failed"
   git config --file "$TMP/config/gitconfig" --remove-section filter.up
 
   # Two faults that copy-make.sh had, with the script as it was then.

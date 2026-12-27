@@ -213,6 +213,8 @@ if [[ "${1:-}" == --inside ]]; then
   fi
   rm -rf -- "${own:?}"/* || { chmod -R u+rwX "$own"; rm -rf -- "${own:?}"/*; }
   if [[ -n "$over" ]]; then printf 'over %s\n' "$word" >&"$out"; else printf 'left %s %s\n' "$word" "$why" >&"$out"; fi
+  # That one is docker's own.
+  (( rc != 125 )) || rc=1
   exit "$rc"
 fi
 
@@ -744,8 +746,9 @@ through() {
   exec {from}<&-
   [[ -z "$LIFE" ]] || exec {LIFE}>&-
   LIFE=""
+  # Docker, or its client, went away while the program ran.
+  [[ -z "$BOX" || -z "$GO" || -n "$STOP" ]] || [[ -n "$OVER" && "$rc" != 125 ]] || BROKEN=1
   if [[ -n "$BOX" && -z "$OVER" ]]; then
-    [[ -z "$GO" || -n "$STOP" ]] || BROKEN=1
     timeout 20 docker rm --force "$BOX" >/dev/null 2>&1
     line="$(timeout 20 docker ps --quiet --filter "name=^/$BOX\$" 2>/dev/null)" && [[ -z "$line" ]] && OVER=1
   fi
