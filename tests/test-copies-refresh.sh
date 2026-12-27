@@ -71,7 +71,9 @@ commit_in() {  # <repository> <file> [<content>]
   g "$1" commit -qm "$2"
 }
 clone() { git clone -q "${@:3}" "$1" "$2" 2>"$TMP/g.out" || { printf 'SCAFFOLD-FAILED: clone of %s: %s\n' "$1" "$(cat "$TMP/g.out")"; exit 1; }; }
-copy() { "$MAKE" "$1" "$2" 2>"$TMP/g.out" || { printf 'SCAFFOLD-FAILED: a copy of %s: %s\n' "$1" "$(cat "$TMP/g.out")"; exit 1; }; }
+# The address of its remote is the one that a container has: the copy's own settings have none
+# on this machine.
+copy() { "$MAKE" "$1" "$2" 2>"$TMP/g.out" && git config --file "$2/.git/config" remote.origin.url "$(git -C "$1" config remote.origin.url)" || { printf 'SCAFFOLD-FAILED: a copy of %s: %s\n' "$1" "$(cat "$TMP/g.out")"; exit 1; }; }
 
 # world <name>: sets C, a copy as a launch hands it to a container, R, its remote, and
 # W, somebody else's clone. Made once, then copied.

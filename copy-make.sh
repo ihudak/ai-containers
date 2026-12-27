@@ -58,7 +58,7 @@
 #   RUNNING. A launch asks nobody before the filters run, without which files are not what
 #     they should be. What runs is a filter of the user's own configuration, global or
 #     system, and git-lfs and git-crypt, where the original's settings have exactly what these
-#     write there themselves: then a text of this script's runs, not that one. The user's own
+#     write there themselves: then a text of this script's runs, not that one. All of them
 #     start in an empty folder, not in the copy, where an agent can have committed any program
 #     under any name. Programs are looked up in the user's PATH without the folders in it that
 #     lie in the original. A filter that decrypts does so with whatever an agent has committed
@@ -132,9 +132,16 @@ apart() {  # <folder>, in a process of its own: goes there; 1 where it is not th
 }
 [[ -z "${TMPDIR:-}" ]] || ( apart "$TMPDIR" ) || export TMPDIR=/tmp
 PATH="$(set -f; IFS=: kept=""; for entry in $PATH; do ! apart "$entry" || kept+=":$entry"; done; printf '%s' "${kept#:}")"
+# A program in the PATH can be one that looks in the folder it is started in for what to run, as
+# those of version managers do (.tool-versions). So from here on that is no folder of the
+# original's or of the copy's, but for cp, head and find where carry() has to be in one: these
+# are looked up here, once.
+ENGINE="${BASH_SOURCE[0]%/*}"; [[ "$ENGINE" != "${BASH_SOURCE[0]}" ]] || ENGINE=.
+ENGINE="$(cd -P -- "$ENGINE" && pwd -P)" && START="$(pwd -P)" && cd / || exit 1
+hash cp head find 2>/dev/null
 
 # shellcheck source=sandbox-common.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox-common.sh"
+source "$ENGINE/sandbox-common.sh"
 shopt -s nullglob dotglob
 shopt -s lastpipe                  # so that the end of a pipe can end the script, and set variables
 exec </dev/null                    # nothing here may wait for the caller's input
@@ -292,7 +299,7 @@ watched() {
       IFS= read -r pid
       until IFS= read -r -t 3 now || (( $? <= 128 )); do
         (( ${#WATCHED[@]} > 0 )) || continue
-        now="$(ask "${WATCHED[0]}")"
+        now="$(cd / && ask "${WATCHED[0]}")"
         # Of the first of the two bash does not tell, but somebody can have told cp to ignore it.
         [[ "${now% *}" == "${WATCHED[1]% *}" ]] || { kill -PIPE "$pid"; sleep 0.1; kill -KILL "$pid"; break; }
       done
@@ -391,7 +398,7 @@ as_git() {  # the same in place of this process
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TMP/user" GIT_DEFAULT_REF_FORMAT=files COPY_MAKE_EMPTY="$TMP/empty"
   export LC_CTYPE="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" LC_MESSAGES=C
   unset LC_ALL LANGUAGE
-  exec git -C "$2" --git-dir="$1" --work-tree="$2" -c core.hooksPath=/dev/null -c core.fsmonitor=false "${@:3}"
+  exec git -C "$2" --git-dir="$1" --work-tree=. -c core.hooksPath=/dev/null -c core.fsmonitor=false "${@:3}"
 }
 # new_git <git directory> <checkout> <object format>: makes one, where nothing is yet. What is
 # on the way from the copy's own to that of a submodule was made here too, and for this alone:
@@ -492,18 +499,26 @@ complaint() {  # <message>, which some versions of uutils' cp end with the syste
     *) [[ -n "$fatal" && "$fatal" != again ]] || fatal="$1" ;;
   esac
 }
-# enter <path>: goes to that folder, from what is held of the original or of its git directory
-# on, wherever the path of those leads at this moment. Step by step where the way is longer than
-# the system takes at once. Below them it can lead elsewhere: that has to be asked then, see
-# here_in().
+# from_held <path> <variable>: the same path from what is held of the original or of its git
+# directory on, wherever the path of those leads at this moment.
+from_held() {
+  local -n _fh_out="$2"
+  _fh_out="$1"
+  if [[ "$1/" == "$ORIGINAL"/* ]]; then _fh_out="$HERE${1#"$ORIGINAL"}"
+  elif [[ -n "$its_common" && "$1/" == "$its_common"/* ]]; then _fh_out="$COMMON${1#"$its_common"}"; fi
+}
+# enter <path>: goes to that folder, from what is held on. Step by step where the way is longer
+# than the system takes at once. Below what is held it can lead elsewhere: that has to be asked
+# then, see here_in().
 enter() {
-  local from="" rest="$1"
-  if [[ "$1/" == "$ORIGINAL"/* ]]; then from="$HERE" rest="${1#"$ORIGINAL"}"
-  elif [[ -n "$its_common" && "$1/" == "$its_common"/* ]]; then from="$COMMON" rest="${1#"$its_common"}"; fi
-  ! cd -P -- "$from$rest" 2>/dev/null || return 0
-  cd -P -- "${from:-/}" 2>/dev/null || return 1
-  rest="${rest#/}"; rest="${rest:+$rest/}"
-  while [[ -n "$rest" ]]; do cd -P -- "./${rest%%/*}" 2>/dev/null || return 1; rest="${rest#*/}"; done
+  local way rest=""
+  from_held "$1" way
+  ! cd -P -- "$way" 2>/dev/null || return 0
+  while [[ "$way" == */* ]]; do
+    rest="${way##*/}/$rest" way="${way%/*}"
+    ! cd -P -- "${way:-/}" 2>/dev/null || break
+  done
+  while [[ -n "$rest" ]]; do [[ -z "${rest%%/*}" ]] || cd -P -- "./${rest%%/*}" 2>/dev/null || return 1; rest="${rest#*/}"; done
 }
 # What is to be copied: a job is a folder in the original and its place, with some names in
 # it and what they are called there, or without any for all that is in it (JOB_COUNT -1). Its
@@ -655,6 +670,7 @@ carry_held() {
   local -a before=() after=() again=() did=() from=() told=() since=() unreads=() fatals=() paths=() names=() WATCHED=()
   local -A modes=()
   (( ${#held[@]} > 0 )) || return 0
+  cd / || return
   mapfile -t before < <(ask "${held[@]}")
   [[ "$OSTYPE" == darwin* ]] || sleep 0.012
   [[ "${before[*]}" == *.* && "${before[*]}" != *.000000000\ * ]] || sleep 1.1
@@ -663,6 +679,7 @@ carry_held() {
     if { enter "${JOB_AT[j]}" && exec {fd}<.; } 2>/dev/null; then carry_one "$j"
     else fatal=again; exec {fd}</dev/null; fi
     again+=("$fd") fatals+=("$fatal") unreads+=("$unread")
+    cd / || return
   done
   from+=("${#did[@]}") since+=("${#told[@]}")
   mapfile -t after < <(ask "${again[@]}")
@@ -1217,8 +1234,8 @@ shown() { _ac_term "${1:0:300}"; (( ${#1} <= 300 )) || printf '…'; }      # <c
 # in_repository <path>, for names_inside(): whether the original's checkout has that, or the
 # commit that is checked out here.
 in_repository() { [[ -n "$checkout" && -e "$checkout/$1" ]] || into "$to" "$folder" cat-file -e "HEAD:$1" 2>/dev/null; }
-# What goes before a command of the user's own: it starts in an empty folder, and that is the
-# checkout as far as git tells it. So it comes to nothing in the copy by a name, whatever the
+# What goes before each command, the user's own and those of ours for git-lfs and git-crypt: it
+# starts in an empty folder, and that is the checkout as far as git tells it. So it comes to nothing in the copy by a name, whatever the
 # shell and the disk make of that; nor do programs that look in the folder they are in, as
 # npx, make and python -m do. The copy's git directory it knows, for the settings and keys.
 ASIDE='cd "$COPY_MAKE_EMPTY" && export GIT_WORK_TREE="$PWD" && unset OLDPWD GIT_PREFIX COPY_MAKE_EMPTY || exit 1; '
@@ -1248,8 +1265,8 @@ allowed_filters() {
       if ! written "$name" "$smudge" "$process"; then
         LEFT["/$name"]="the repository's own settings name its program, and a container can have written them: $(shown "${process:-$smudge}"). Read that first: set in your global git configuration, as filter.$(_ac_term "$name").$([[ -n "$process" ]] && printf process || printf smudge), it runs for every repository that asks for a filter of this name"
       elif path="$(type -P "$PROGRAM")" && outside "$path"; then
-        [[ -z "$PROCESS" ]] || setting "$key.process" "$PROCESS"
-        setting "$key.smudge" "$SMUDGE"; setting "$key.required" true
+        [[ -z "$PROCESS" ]] || setting "$key.process" "$ASIDE$PROCESS"
+        setting "$key.smudge" "$ASIDE$SMUDGE"; setting "$key.required" true
         continue
       else LEFT["/$name"]="$PROGRAM is not in your PATH, or is there from the original"; fi
     fi
@@ -1261,7 +1278,8 @@ allowed_filters() {
       if path="$(type -P "$PROGRAM")" && ! outside "$path"; then LEFT["/$name"]="$PROGRAM in your PATH leads into the original"; continue; fi
     elif names_inside "$smudge" || names_inside "$process"; then
       LEFT["/$name"]="its command in your own git configuration names something in the repository, which a container can have written: $(_ac_term "$WORD")"; continue
-    else smudge="${smudge:+$ASIDE$smudge}" process="${process:+$ASIDE$process}"; fi
+    fi
+    smudge="${smudge:+$ASIDE$smudge}" process="${process:+$ASIDE$process}"
     [[ -z "$process" ]] || setting "$key.process" "$process"
     [[ -z "$smudge" ]] || setting "$key.smudge" "$smudge"
     [[ -z "$required" ]] || setting "$key.required" "$required"
@@ -1606,7 +1624,7 @@ repositories_in() {
   LC_ALL=C awk '{
     sub(/^[^\t]*\t/, ""); p = tolower($0)
     if (p !~ /(^|\/)(head|commondir|objects|refs)(\/|$)/) next
-    for (at = 1; (n = index(substr(p, at), "/")) > 0; at += n) note(substr(p, 1, at + n - 2), 0)
+    for (at = 1; (n = index(substr(p, at), "/")); at += n) note(substr(p, 1, at + n - 2), 0)
     note(p, 1)
   }
   function note(q, file,   d, b) {
@@ -1684,14 +1702,15 @@ wanted() {
   local i p way rest inner="" full="" slow rc=0
   local -a list=() asked=() filled=() left=()
   local -A yes=() taken=()
+  ( enter "$checkout" && here_in "$HERE" ) || { left_out "it leads out of the original" "$checkout"; return; }
+  from_held "$checkout" way
   within 10 listing > "$TMP/list" 2>"$ERR" || rc=$?
   if (( rc == 124 )); then
-    slow="$(enter "$checkout" && here_in "$HERE" && find . -name .gitignore ! -type l ! -type d \( ! -type f -o -size +2048 \) 2>/dev/null)"
-    [[ -z "$slow" ]] || die "git cannot list the ignored files, since this is a pipe, or larger than any list of patterns, and a container can have made it: $(_ac_term "$checkout/${slow%%$'\n'*}")"
+    slow="$(find "$way/." -name .gitignore ! -type l ! -type d \( ! -type f -o -size +2048 \) 2>/dev/null)"
+    [[ -z "$slow" ]] || die "git cannot list the ignored files, since this is a pipe, or larger than any list of patterns, and a container can have made it: $(slow="${slow%%$'\n'*}"; _ac_term "$checkout/${slow#"$way/./"}")"
     rc=0; within 600 listing > "$TMP/list" 2>"$ERR" || rc=$?
     (( rc != 124 )) || die "git has not listed the ignored files in ten minutes. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(_ac_term "$checkout")"
   fi
-  (( rc != 3 )) || { left_out "it leads out of the original" "$checkout"; return; }
   (( rc == 0 )) || die "the ignored files cannot be listed: $(reason)"
   mapfile -t -d '' list < "$TMP/list"
   if [[ "$(<"$ERR")" == *'error: Could not read '* ]]; then
@@ -1744,10 +1763,11 @@ fill() {
   [[ -z "$full" || "$1" != "$full"* ]] || return 0
   filled+=("$1"); [[ "$1" != */ ]] || full="$1"
 }
+# git goes there by itself. Should another folder take the place of a submodule's at this moment,
+# it lists the names of that, and haul() finds none of them.
 listing() {
-  enter "$checkout" && here_in "$HERE" || exit 3
   export GIT_OBJECT_DIRECTORY="$to/objects"
-  as_git "$stand" . ls-files -o -i --exclude-standard --directory -z
+  as_git "$stand" "$way" ls-files -o -i --exclude-standard --directory -z
 }
 # branch_has <file>, for wanted(): reads the branch's paths, and prints the number (from 0) of
 # each line of the file that is one of them, a folder on the way to one, or behind one.
@@ -2013,8 +2033,9 @@ HELD=("$HERE"); through "$its_common" "$HERE" || HELD+=("$COMMON")
 # there and does not lie in the original.
 new_place() {
   local -n _np_out="$2"
-  local _np_way="${1%/}" _np_from=. _np_in=""
+  local _np_way="${1%/}" _np_from="" _np_in=""
   [[ "$_np_way" != */* ]] || _np_from="${_np_way%/*}/"
+  [[ "$_np_from" == /* ]] || _np_from="$START/$_np_from"
   physical "$_np_from" _np_in || die "the folder the copy goes into is not there, or may not be entered: $(_ac_term "$_np_from")"
   _np_out="${_np_in%/}/${_np_way##*/}"
   ! through "$_np_in" "$HERE" "$GITDIR" "$COMMON" || die "the copy would lie inside the original: $(_ac_term "$_np_out")"

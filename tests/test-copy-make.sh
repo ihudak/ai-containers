@@ -1334,7 +1334,7 @@ cp "$TMP/pushes.config" "$O/.git/config"; make; mounted; printf 'x\n' >> "$C/a.t
 is "pushes: from a container a push reaches origin" "$(c rev-parse HEAD)" "$(git -C "$R" rev-parse main)"
 g "$O" config remote.origin.url https://example.invalid/x.git; g "$O" config remote.origin.pushurl git@example.invalid:x.git
 make
-is "pushes: addresses of another machine are there, and nothing is said" "0 https://example.invalid/x.git git@example.invalid:x.git " "$RC $(c remote get-url origin) $(c remote get-url --push origin) $(said)$(cat "$TMP/push")"
+is "pushes: addresses of another machine are there, and nothing is said" "0 https://example.invalid/x.git git@example.invalid:x.git " "$RC $(c remote get-url origin) $(c remote get-url --push origin) $(grep -v '^WARNING: the branch has folders' "$TMP/err")$(cat "$TMP/push")"
 g "$O" config remote.origin.pushurl git@other.invalid:x.git
 make
 is "pushes: that they go to another one than fetches come from is said" 1 "$(grep -c '^WARNING: pushes from the copy go to another place.*: remote\.origin\.pushurl$' "$TMP/err")"
@@ -2043,6 +2043,25 @@ for f in GLOBAL SYSTEM; do
   unspied "config_relative: GIT_CONFIG_$f=mine.env, a file of the original's"
   is "config_relative: there is a copy, as git stores the file" "0 small" "$RC $(cat "$C/b.up")"
 done
+# A program in the PATH can look in the folder it is started in, and above, for what to run, as
+# those of version managers do. Stand-ins for all that is used, which tell where they were
+# started with such a file about: in no folder of the original's or the copy's, but for cp and
+# head, which have to be where they copy from.
+world shims; mkdir -p "$TMP/shims" "$TMP/crypts" "$O/.git/git-crypt/keys" "$O/node_modules/a"; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; for f in . lib node_modules/a; do ln -s "$TMP/crypts/versions" "$O/$f/.tool-versions"; done
+printf '#!/bin/sh\n[ "$1" = smudge ] || exit 1\nsed "s/small/$(cat "$(git rev-parse --git-dir)/git-crypt/keys/default")/"\n' > "$TMP/crypts/git-crypt"; chmod +x "$TMP/crypts/git-crypt"; printf open > "$O/.git/git-crypt/keys/default"
+printf '*.up filter=git-crypt\n*.one filter=mine\n*.bin filter=lfs\n' > "$O/.gitattributes"; for f in b.up b.one b.bin its.env node_modules/a/1; do printf 'small\n' > "$O/$f"; done; g "$O" add .; g "$O" commit -qm all; g "$O" push -q origin main
+globally filter.mine.smudge 'cat; git config my.value'; globally my.value mine; g "$O" config filter.git-crypt.smudge '"git-crypt" smudge'; g "$O" config filter.git-crypt.required true
+if command -v git-lfs >/dev/null 2>&1; then g "$O" config filter.lfs.smudge 'git-lfs smudge -- %f'; g "$O" config filter.lfs.process 'git-lfs filter-process'; g "$O" config filter.lfs.required true; fi
+tools=(git git-lfs git-crypt stat ls find sleep sort awk sed tr grep cat mkdir mv rm rmdir chmod readlink touch mktemp ps mkfifo dirname basename id uname)
+for f in "${tools[@]}"; do r="$(PATH="$TMP/crypts:$PATH" type -P "$f")" || continue
+  printf '#!/bin/sh\nd="$(pwd -P)"; while [ -n "$d" ]; do if [ -L "$d/.tool-versions" ] || [ -e "$d/.tool-versions" ]; then echo "%s in $(pwd -P)" >> "%s"; break; fi; d="${d%%/*}"; done\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$f" "$TMP/ran" "$f" "$TMP/shimmed" "$r" > "$TMP/shims/$f"; chmod +x "$TMP/shims/$f"; done
+rm -f "${TMP:?}/ran" "${TMP:?}/shimmed"; WAS="$PATH"; PATH="$TMP/shims:$PATH"
+C="$TMP/copies/shims.$(( ++RUNS ))/shims" S="$TMP/copies/shims.$RUNS/side"; mkdir -p "${C%/*}"; ( cd "$O" && "$SCRIPT" --for-container="../../copies/shims.$RUNS/side" . "../../copies/shims.$RUNS/shims" ) >"$TMP/out" 2>"$TMP/err"; RC=$? OUT=""; PATH="$WAS"; apart
+unspied "shims: no program is started where the branch or a container says which one that is"
+stands "shims: started in the original, with paths that are not whole" 'HEAD|.|main' 'HEAD|lib|-'
+is "shims: the filters worked, and the files are there" "open small mine small small small" "$(cat "$C/b.up" "$C/b.one" "$C/its.env" "$C/node_modules/a/1" "$C/b.bin" | tr '\n' ' ' | sed 's/ $//')"
+is "shims: the premise, they were used" "" "$(for f in git git-crypt stat ls mkdir rm $(type -P git-lfs >/dev/null && echo git-lfs); do grep -qx "$f" "$TMP/shimmed" || printf '%s ' "$f"; done)"
+
 # git's own variables: none of them has a say, but where the user's settings are.
 world variables; printf 'x\n' > "$O/1.env"; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
 ( export GIT_TRACE=1 GIT_TRACE_SETUP=1 GIT_TRACE2=1 GIT_CURL_VERBOSE=1 GIT_EXTERNAL_DIFF="$TMP/bin/spy" GIT_PAGER="$TMP/bin/spy" GIT_SSH_COMMAND="$TMP/bin/spy" GIT_EXEC_PATH="$TMP/no/such" GIT_ATTR_SOURCE=nothing GIT_CEILING_DIRECTORIES="$TMP/orig" GIT_REF_PARANOIA=1 GIT_ATTR_NOSYSTEM=1 GIT_FLUSH=1 GIT_ICASE_PATHSPECS=1 GIT_REPLACE_REF_BASE=refs/heads/ GIT_ALLOW_PROTOCOL=ext \
