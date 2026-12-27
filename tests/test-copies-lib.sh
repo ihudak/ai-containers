@@ -657,6 +657,21 @@ if [[ "$O/folds/.git/HEAD" -ef "$O/folds/.git/head" ]]; then
   says "never_free_again: it says that and why" "COPIES: set 1 will not be handed out again" "folds" "README.md" "readme.md"
   is "never_free_again: once" 1 "$(grep -c 'handed out again' "$TMP/err")"
 else silent_on "never_free_again: nothing is said where the disk keeps both" "handed out again"; fi
+# Which files those are is asked in the copy, by its own settings. The original's can include a
+# pipe, where git waits for ever; and more of them can name a program than anybody lists. On a
+# disk that keeps both names, hard links stand for what another disk does by itself.
+mkfifo "$TMP/its-pipe"; git config --file "$O/folds/.git/config" include.path "$TMP/its-pipe"
+world
+lib 'copies_pick ""; copies_ensure 1 "$1/folds" /workspace/x &
+  copying=$!; for (( i = 0; i < 1200; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
+  [[ -z "$(jobs -pr)" ]] || echo hangs; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$copying"
+  copy="$COPIES_PROJECT/1/folds"
+  [[ "$copy/.git/HEAD" -ef "$copy/.git/head" ]] || { command ln "$copy/.git/HEAD" "$copy/.git/head"; command rm -f "$copy/readme.md"; command ln "$copy/README.md" "$copy/readme.md"; }
+  _copies_one_file "$1/folds" "$copy" & asking=$!
+  for (( i = 0; i < 200; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
+  [[ -z "$(jobs -pr)" ]] || echo waits; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$asking"; echo "found $?"' "$O" "$TMP/its-pipe"
+is "never_free_again: a pipe among the original's settings holds up nothing" "found 0" "$OUT"
+git config --file "$O/folds/.git/config" --unset include.path; rm -f "$TMP/its-pipe"
 
 # ── What the container gets in the place of a copy's settings and hooks ──────
 

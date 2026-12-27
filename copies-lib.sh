@@ -1852,7 +1852,9 @@ _copies_altered_say() {  # <n> <repository> <place> <the copy's own> <names> <on
 
 # _copies_one_file <original> <copy>: sets _copies_text to two files of the default branch
 # that the copy's disk takes for one, "x and X"; 1 where there are none. git finds a change
-# there for ever, so a set with such a copy is never free. git is asked in the original.
+# there for ever, so a set with such a copy is never free. git is asked in the copy, which
+# copy-make.sh has just made with settings of ours and no container has had. In the original
+# it would go by what an agent can have written, and wait for ever at an include that is a pipe.
 _copies_one_file() {
   local head="" one other
   [[ "$2/.git/HEAD" -ef "$2/.git/head" ]] || return 1
@@ -1864,7 +1866,7 @@ _copies_one_file() {
   done < <(
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE
     export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none
-    git -C "$1" -c core.hooksPath=/dev/null -c core.fsmonitor=false ls-tree -r -z --name-only "refs/remotes/origin/${head#ref: refs/heads/}" 2>/dev/null \
+    cd / && git -C "$2" -c core.hooksPath=/dev/null -c core.fsmonitor=false ls-tree -r -z --name-only "refs/remotes/origin/${head#ref: refs/heads/}" 2>/dev/null \
       | tr '\n\0' '?\n' | awk '{ key = tolower($0); if (key in seen) { print seen[key]; print $0 } else seen[key] = $0 }')
   return 1
 }
