@@ -135,7 +135,8 @@ case "$1" in
         *) bad "ps: $*" ;;
       esac ;;
   image) [[ ! -e "$FAKE/no-image" ]] ;;
-  build) [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
+  build) printf '%s|%s\n' "${BUILDX_GIT_INFO-}" "${BUILDX_GIT_LABELS-}" > "$FAKE/buildx"
+         [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
          rm -f "${FAKE:?}/no-image" ;;
   rm) ;;
   run)
@@ -423,6 +424,7 @@ world 1 2
 : > "$FAKE/no-image"
 pick; is "seed_image_missing: the set is looked at once it is built" "1|" "$OUT"
 is "seed_image_missing: it is built once" 1 "$(calls build)"
+is "seed_image_missing: buildx is told to start no git in the project's repository" "0|0" "$(cat "$FAKE/buildx")"
 says "seed_image_missing: a line says so" "building it"
 world 1 2 3
 : > "$FAKE/no-image"; : > "$FAKE/build-fails"

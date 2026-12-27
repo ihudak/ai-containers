@@ -8025,7 +8025,8 @@ _git_after_session() {
     printf '         not protect, and your host'\''s git could run what they hold:\n' >&2
     for rec in "${run[@]:0:20}"; do printf '           %s\n' "$rec" >&2; done
     if (( ${#run[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#run[@]} - 20 ))" >&2; fi
-    printf '         Review them on the host before you run git there; the next launch protects them.\n' >&2
+    printf '         Review them on the host before you run git there: cat -v <the folder>/config, and what is in\n' >&2
+    printf '         its hooks. The next launch keeps containers from changing them, but takes nothing out.\n' >&2
   fi
   if (( ${#away[@]} )); then
     printf 'WARNING: the session made .git files or links in a writable mount; each can send your\n' >&2
@@ -8046,7 +8047,7 @@ _git_after_session() {
   if [[ -n "$_gas_cut" ]]; then
     printf 'WARNING: the writable mounts could not all be searched for git repositories the session\n' >&2
     printf '         made (past SANDBOX_GIT_MAX, a refusal, a read cut off, or the time limit). Launch\n' >&2
-    printf '         again before you run git in them: the next launch protects, or refuses, what is there.\n' >&2
+    printf '         again before you run git in them: the next launch names, or refuses, what is there.\n' >&2
   fi
   return 0
 }

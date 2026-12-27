@@ -933,6 +933,13 @@ seed_dockerfile="${script_dir}/Dockerfile.seed"
 # or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
 # shellcheck disable=SC2034  # read by repo.sh, project.sh and copies-lib.sh
 seed_selinux_opt=""
+# docker build of today (buildx) starts git in the folder it builds from, which lies in the
+# project's repository, to note its commit and address in the image: with all of that
+# repository's settings, and before a launch has looked at any of them. Nothing here reads
+# those notes, so buildx is told not to ask, whatever the shell says. BUILDX_GIT_CHECK_DIRTY
+# counts only where one of these is on; the builder before buildx asks git nothing. Read
+# in buildx 0.10.0, the first that does it, to 0.39.1.
+export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 ensure_seed_image() {
   # shellcheck disable=SC2034  # as above
   seed_selinux_opt="$(selinux_security_opt)" || exit 1

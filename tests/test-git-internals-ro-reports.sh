@@ -341,6 +341,10 @@ a94="$(sed -n '/WARNING: the session made .git files or links/,/Check where each
 [[ "$r94" == *"$TMP/ps/hook/.git"* && "$r94" != *"$TMP/ps/wt/.git"* && "$a94" == *"$TMP/ps/wt/.git"* && "$a94" != *"$TMP/ps/hook/.git"* ]] \
   && pass "G94 a new repository and a new .git file are named under their own WARNINGs" \
   || fail "G94 records under the wrong WARNING (repositories: $(tr '\n' ' ' <<<"$r94"); files: $(tr '\n' ' ' <<<"$a94"))"
+# It takes nothing out, and says so: "the next launch protects them" was read as if it did.
+[[ "$w94" == *"cat -v <the folder>/config"*"The next launch keeps containers from changing them, but takes nothing out."* && "$w94" != *'launch protects'* ]] \
+  && pass "G94 how to look at them is said, and that the next launch leaves in what they hold" \
+  || fail "G94 the end of the WARNING (warning: $(tr '\n' ' ' <<<"$w94"))"
 [[ "$w94" == *"$TMP/ps/rl/.git"* ]] \
   && pass "G94 a .git link there at launch and repointed in the session is named" \
   || fail "G94 repointed .git link not named (warning: $(tr '\n' ' ' <<<"$w94"))"
