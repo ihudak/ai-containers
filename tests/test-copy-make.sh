@@ -32,7 +32,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make-test.XXXXXX")" || { printf 'SCAFFOLD
 # Owned by this shell only: p_timeout forks, and a child's EXIT must not delete
 # the fixture this script is still using.
 TMP_OWNER="$BASHPID" TMP_REAL="$(p_realdir "$TMP")"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chflags -R nouchg,nouappnd "${TMP:?}" 2>/dev/null; chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chflags -R nouchg,nouappnd "${TMP:?}" 2>/dev/null; /usr/bin/find "${TMP:?}" -acl ! -type l -exec /bin/chmod -N {} + 2>/dev/null; chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
 
 export HOME="$TMP/home"; mkdir -p "$HOME" "$TMP/orig" "$TMP/remote" "$TMP/copies" "$TMP/bin"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
@@ -433,6 +433,24 @@ if git -C "$O" sparse-checkout set --cone --sparse-index in >/dev/null 2>&1; the
   stands "sparse_index: a change in a file that is left out"
   no_file "sparse_index: it is not in the copy" out/deep/t.env
 else pass "sparse_index: skipped, this git has none"; fi
+# The same where the objects are another repository's. To unfold the index git asks for the
+# folders' objects, and gives their files a new date. And where only a commit that was not
+# pushed has such a folder, git cannot see that a changed file in there is a tracked one.
+world sparse_lender; mkdir -p "$O/in" "$O/out/deep"; commit_in "$O" in/a; commit_in "$O" out/deep/t.env; g "$O" push -q origin main; lender="$O"
+for f in pushed ours; do
+  O="$TMP/orig/sparse_$f" WATCH=("$lender"); clone "$lender" "$O" --shared; g "$O" remote set-url origin "$R"; g "$O" fetch -q; g "$O" remote set-head origin main
+  [[ "$f" == pushed ]] || { commit_in "$O" out/deep/new.env ours; commit_in "$O" out/deep/b ours; }
+  # Some gits begin with one after init alone; sdir is its mark in the file.
+  if { git -C "$O" sparse-checkout init --cone --sparse-index && git -C "$O" sparse-checkout set in; } >/dev/null 2>&1 && LC_ALL=C grep -q sdir "$O/.git/index"; then
+    mkdir -p "$O/out/deep"; for i in deep/t.env deep/new.env 1.env; do printf 'a change\n' > "$O/out/$i"; done; [[ "$f" == ours ]] || rm -f "${O:?}/out/deep/new.env"
+    make
+    stands "sparse_$f: a sparse index, and objects of another repository"
+    no_file "sparse_$f: a change in a tracked file is not in the copy" out/deep/t.env; no_file "sparse_$f: nor in another" out/deep/new.env
+    if [[ "$f" == pushed ]]; then is "sparse_pushed: an ignored file is" "a change" "$(cat "$C/out/1.env" 2>&1)"; is "sparse_pushed: of which nothing is said" "" "$(grep -v '^NOTE:.*takes objects' "$TMP/err")"
+    else [[ "$(said)" == *WARNING:*'cannot tell them from tracked ones'* ]] && pass "sparse_ours: that the ignored files are missing is said" || fail "sparse_ours: that the ignored files are missing is said: $(said)"; fi
+    is "sparse_$f: git finds nothing wrong with it" "" "$(c -c advice.sparseIndexExpanded=false fsck --full --no-dangling --no-progress)"
+  else pass "sparse_$f: skipped, this git has none"; fi
+done
 # 3. Every way to say yes.
 for f in yes on 1 True; do
   world "sparse_$f"; mkdir -p "$O/in" "$O/out"; commit_in "$O" in/a; commit_in "$O" out/b; g "$O" push -q origin main; g "$O" sparse-checkout set in
@@ -524,6 +542,26 @@ if [[ -n "$gnu_chmod" ]]; then
   is "chmod_link: what they lead to has its modes" "400 555 555" "$(p_stat_mode "$TMP/orig/kept/one") $(p_stat_mode "$TMP/orig/kept/sub") $(p_stat_mode "$TMP/orig/kept")"
   chmod 755 "$TMP/orig/kept" "$TMP/orig/kept/sub"
 else pass "chmod_link: skipped, no GNU chmod here"; fi
+
+# A name that is a pattern for a shell.
+world star; printf '\\*\n' >> "$O/.git/info/exclude"; mkdir "$O/odd" "$O/.git/git-crypt"; for f in '*' 'odd/*' odd/untracked .git/key; do printf '%s\n' "$f" > "$O/$f"; done; ln -s ../key "$O/.git/git-crypt/*"
+make
+stands "star: a file named *"
+is "star: it is there, the one beside it is not, and nothing is said" "* odd/* .git/key * " "$(cat "$C/*" "$C/odd/*" "$C/.git/git-crypt/*" | tr '\n' ' ')$(ls -A "$C/odd") $(said)"
+
+# A path can be longer than the system takes at once. Where the copy's own is shorter, what
+# lies there comes: a whole folder, and a single file that git names.
+world long_path; mkdir -p "$TMP/orig/$(printf 'p%.0s' {1..200})/$(printf 'q%.0s' {1..200})"; mv "$O" "$TMP/orig"/p*/q*/; O="$(echo "$TMP/orig"/p*/q*/long_path)"
+max="$(getconf PATH_MAX / 2>/dev/null)" || max=4096
+for f in ignored mixed; do
+  ( mkdir "$O/$f"; cd "$O/$f" || exit; n=$(( ${#O} + 10 )); while (( n <= max + 200 )); do printf 'x\n' > 1.env; printf 'x\n' > 2.txt; mkdir "$(printf 'd%.0s' {1..100})"; cd ./d* || exit; n=$(( n + 101 )); done; printf 'x\n' > last.env; printf 'x\n' > last.txt; chmod 700 . ) 2>/dev/null
+done
+want="$(cd "$O" && find ignored mixed ! -path 'mixed/*.txt' | LC_ALL=C sort)"
+[[ ! -e "$O/$(tail -n 1 <<< "$want")" && "$want" == *last.env* ]] || fail "long_path: the premise, a path beyond $max"
+make
+stands "long_path"
+is "long_path: all of it is there, and nothing is said" "" "$(diff <(printf '%s\n' "$want") <(cd "$C" && find ignored mixed | LC_ALL=C sort) | tr -s d)$(said)"
+is "long_path: with its mode" 700 "$(p_stat_mode "$C/$(sed -n 's,/last.txt$,,p' <<< "$want")")"
 
 # What the original ignores is not always what the default branch does.
 world ignored_elsewhere; commit_in "$O" kept.env ours; commit_in "$O" 'data/x' ours; g "$O" push -q origin main; g "$O" checkout -qb feat/x
@@ -1045,7 +1083,45 @@ if command -v chflags >/dev/null 2>&1; then
   stub '"$REAL" "$@" || exit; case "$*" in *ignored*) echo "cp: x: No space left on device" >&2; exit 1 ;; esac'
   with_stub
   refused "locked: half a copy with a locked file in it" 1 "" "No space left on device"
+  # A link that is locked, in a folder that changes once: it goes, and comes again.
+  world locked_link; mkdir "$O/ignored"; ln -s 2 "$O/ignored/l"; chflags -h uchg "$O/ignored/l"
+  stub '"$REAL" "$@" || exit; [[ "$*" != *./l\ * || -e "$TMP/locked_link" ]] || { : > "$TMP/locked_link"; : > "$O/ignored/tmp_a"; rm -f "$O/ignored/tmp_a"; }'
+  CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+  [[ -e "$TMP/locked_link" ]] || fail "locked: the premise, the folder changed"
+  is "locked: a link that came while its folder changed" "0 2 " "$RC $(readlink "$C/ignored/l") $(said)"
 fi
+
+# macOS has access lists too, and one can say that a file may not be removed. cp takes it
+# along where it does not share the file's blocks, as between two disks. What a link leads
+# to keeps its own.
+: > "$TMP/denied"
+if /bin/chmod +a 'everyone deny delete' "$TMP/denied" 2>/dev/null; then
+  world denied; mkdir -p "$O/ignored/lib" "$OUTSIDE/denied/d"; for f in ignored/1 x.env .git/hooks/post-merge ../../outside/denied/f; do printf 'x\n' > "$O/$f"; done; printf 'LEAK\n' > "$OUTSIDE/denied/leak"; printf 'mine\n' > "$O/ignored/lib/2"
+  denied=("$O/ignored/1" "$O/x.env" "$O/.git/hooks/post-merge" "$OUTSIDE"/denied/{f,d,leak}); /bin/chmod +a 'everyone deny delete' "${denied[@]}"
+  ln -s "$OUTSIDE/denied/f" "$O/ignored/lib/f"; ln -s "$OUTSIDE/denied/d" "$O/ignored/lib/d"; ln -s "$O/x.env" "$O/ignored/lib/x"; WATCH=("$OUTSIDE/denied")
+  stub '[[ "$1" != -c ]] || exit 64; exec "$REAL" "$@"'
+  with_stub
+  stands "denied: files with a list that says so"
+  rm -rf "${C:?}" 2>/dev/null; [[ ! -e "$C" ]] && pass "denied: the copy can be removed" || fail "denied: the copy cannot be removed: $(find "$C" -type f | head -n 3 | tr '\n' ' ')"
+  is "denied: what is not the copy's has its list as before" "${#denied[@]}" "$(ls -led "${denied[@]}" | awk '/deny delete/ { n++ } END { print n + 0 }')"
+  # One that came through a link, for a moment, has to go again.
+  stub '[[ "$1" != -c ]] || exit 64
+case "$* " in *"./2 "*) if [[ ! -e "$TMP/was_denied" ]]; then : > "$TMP/was_denied"
+  mv "$O/ignored/lib/2" "$O/2.was"; ln -s "$TMP/outside/denied/leak" "$O/ignored/lib/2"; "$REAL" "${@/#-PR/-LR}"; rm -f "$O/ignored/lib/2"; mv "$O/2.was" "$O/ignored/lib/2"; exit; fi ;; esac
+exec "$REAL" "$@"'
+  CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+  [[ -e "$TMP/was_denied" ]] || fail "denied: the premise, a name was exchanged"
+  is "denied: one that came through a link goes again" "0 mine " "$RC $(cat "$C/ignored/lib/2") $(leaks)$(said)"
+  /bin/chmod -N "$TMP/denied" "${denied[@]}"
+else pass "denied: skipped, no such lists here"; fi
+
+# What came of a folder that changed, and cannot be removed, may be anything.
+world not_undone; mkdir "$O/ignored"; printf 'x\n' > "$O/ignored/2"; printf 'x\n' > "$O/ignored/3"; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v rm)," "$TMP/stub/cp" | sed 's,^exec .*,case "$*" in */ignored/2*) exit 1 ;; esac; exec "$REAL" "$@",' > "$TMP/stub/rm"; chmod +x "$TMP/stub/rm"
+stub 'case "${!#}" in */ignored/) : > "$O/ignored/tmp_a"; rm -f "$O/ignored/tmp_a" ;; esac; exec "$REAL" "$@"'
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}/stub/rm"
+refused "not_undone: a file that came while its folder changed, and cannot be removed" 1 "" "cannot be taken away"
 
 # git packs the original's objects between cp's look at the packs and at the
 # single files, so that cp finds them in neither place.
@@ -1097,6 +1173,15 @@ for f in .git/git-crypt .git/parts pkg late; do [[ -L "$O/$f" ]] || fail "turned
 swept "turned: folders that become links while they are copied" 'git-crypt' 'late' 'pkg' 'info/held'
 for f in pkg/1.env late/2.env .git/info/held .git/git-crypt/key; do no_file "turned: nothing is taken from there" "$f"; done
 
+# The whole .git, exchanged for a link once the script has found it: what that leads to lies
+# elsewhere, whatever its name says.
+world git_turned; git clone -q "$R" "$OUTSIDE/turned.d" 2>/dev/null; cp -Rp "$OUTSIDE/turned.d/.git" "$OUTSIDE/turned.git"; mkdir "$OUTSIDE/turned.git/git-crypt"; printf 'LEAK\n' > "$OUTSIDE/turned.git/git-crypt/key"
+stub '[[ -e "$O/.git.was" ]] || { mv "$O/.git" "$O/.git.was"; ln -s "$TMP/outside/turned.git" "$O/.git"; }; exec "$REAL" "$@"'
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+[[ -L "$O/.git" ]] || fail "git_turned: the premise, it was turned"
+refused "git_turned: .git becomes a link that leads out" 1 "" "leads out of the original"
+is "git_turned: nothing of it is in a copy" "" "$(leaks)"
+
 # One further up, turned after the folder in it was entered for the first time: that one
 # does not change at all, but the second way to it leads elsewhere.
 world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"
@@ -1144,6 +1229,16 @@ sed "s,^REAL=[^ ]*,REAL=$(command -v sleep)," "$TMP/stub/cp" | sed 's,^exec .*,[
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stubs changed it
 rm -f "${TMP:?}"/stub/{mkdir,sleep}; [[ -e "$TMP/was_away" ]] || fail "replaced: the premise, it was away"
 is "replaced: a folder that was away for a moment is there, and nothing is said" "mine " "$(cat "$C/ignored/pkg/f" 2>&1) $(said)"
+
+# One that is never there when its turn comes, although the folder it is in had it. One
+# that went before that folder was looked at is no loss.
+world comes_and_goes; mkdir -p "$O"/ignored/pkg/lib "$O"/ignored/early; for f in pkg/f pkg/lib/g early/f; do printf 'mine\n' > "$O/ignored/$f"; done; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; case "$*" in */ignored/pkg/lib*) mv "$O/ignored/pkg/lib" "$TMP/away.lib" ;; */ignored) mv "$O/ignored/early" "$TMP/away.early" ;; esac,' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}/stub/mkdir"; [[ -d "$TMP/away.lib" && -d "$TMP/away.early" ]] || fail "comes_and_goes: the premise, both went"
+stands "comes_and_goes: a folder that is away each time"
+is "comes_and_goes: what lies beside it is there" "mine" "$(cat "$C/ignored/pkg/f")"
+[[ "$(said)" == WARNING:*ignored/pkg/lib* && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "comes_and_goes: it is said, and of the other nothing" || fail "comes_and_goes: it is said, and of the other nothing: $(said)"
 
 # One that goes when its files are copied, just before the modes are asked for. Nine, so that
 # the first and the last are asked for together.
