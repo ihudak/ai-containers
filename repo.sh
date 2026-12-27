@@ -88,43 +88,9 @@ fmt_epoch() {
     || printf '%s' "$e"
 }
 
-# The repo-volume seeding helper image (`seed_image`) is defined in
-# sandbox-common.sh as a fixed, project-independent name (default
-# "ai-containers-seed", override with REPO_SEED_IMAGE). It is built on demand
-# from Dockerfile.seed below — independent of the (large, slow) sandbox image,
-# which typically does not exist yet when repos are first seeded.
-seed_dockerfile="${_here}/Dockerfile.seed"
-
-# Ensure the seed helper image exists, building it on demand from Dockerfile.seed.
-# If REPO_SEED_IMAGE points at an image that is already present we use it as-is
-# (and never try to build it).
-#
-# Also resolves seed_selinux_opt, which every seed container passes: each one
-# bind-mounts a host path — the source tree, or ~/.ssh for a git repo — and an
-# SELinux daemon denies that to a labelled container
-# (sandbox-common.sh: selinux_security_opt()). Here because every path that runs
-# one comes through here after its arguments are validated and before it creates
-# or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
-seed_selinux_opt=""
-ensure_seed_image() {
-  seed_selinux_opt="$(selinux_security_opt)" || exit 1
-  if docker image inspect "$seed_image" >/dev/null 2>&1; then
-    return
-  fi
-  if [[ -n "${REPO_SEED_IMAGE:-}" ]]; then
-    printf 'ERROR: REPO_SEED_IMAGE="%s" not found. Pull or build it first.\n' "$seed_image" >&2
-    exit 1
-  fi
-  if [[ ! -f "$seed_dockerfile" ]]; then
-    printf 'ERROR: seed helper Dockerfile not found at %s\n' "$seed_dockerfile" >&2
-    exit 1
-  fi
-  printf 'Seed helper image "%s" not found — building it (one-time, ~40MB) ...\n' "$seed_image" >&2
-  if ! docker build -t "$seed_image" -f "$seed_dockerfile" "$_here" >&2; then
-    printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2
-    exit 1
-  fi
-}
+# The helper image (`seed_image`) and ensure_seed_image(), which builds it on
+# demand and sets seed_selinux_opt, are in sandbox-common.sh: copies-lib.sh judges
+# copies in the same image.
 
 is_git_url() {
   case "$1" in
