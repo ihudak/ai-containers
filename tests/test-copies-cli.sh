@@ -107,7 +107,7 @@ case "$1" in
   image|rm) ;;
   run)
     shift
-    placed=() judge=""
+    placed=() judge="" lists=""
     while [[ "$1" != timeout && $# -gt 0 ]]; do
       from="" to=""
       case "$1" in
@@ -119,6 +119,7 @@ case "$1" in
       shift
       case "$to" in
         /copy-judge.sh) judge="$from" ;;
+        /walked) lists="$from" ;;
         "$WS"/*) placed+=("$from"$'\t'"$to") ;;
       esac
     done
@@ -131,21 +132,9 @@ case "$1" in
     mkdir "$FAKE/vm/tmp"; TMPDIR="$FAKE/vm/tmp"; unset HOME
     cp "$judge" "$FAKE/vm/judge.sh"; judge="$FAKE/vm/judge.sh"   # a path without a space
     [[ ! -e "$FAKE/during" ]] || bash "$FAKE/during"
-    args=("${@//\/copy-judge.sh/$judge}")
-    # A mount shows the same files; here they are copied, and so all changed just now. What was
-    # changed after the moment asked for is touched once more, and that moment is a new one.
-    changed() { stat -c %.9Z -- "$1" 2>/dev/null || stat -f %Fc -- "$1"; }
-    : > "$FAKE/vm/copied"; sleep 0.02
-    for (( i = 6; i < ${#args[@]}; i += 3 )); do
-      [[ -n "${args[i+2]}" ]] || continue
-      for p in "${placed[@]}"; do
-        [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
-        while IFS= read -r -d '' f; do
-          ! awk -v a="$(changed "${p%%$'\t'*}/$f")" -v b="${args[i+2]}" 'BEGIN { exit !(a + 0 > b + 0) }' || touch -h -r "${p#*$'\t'}/$f" "${p#*$'\t'}/$f"
-        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o ! -path . -print0)
-      done
-      args[i+2]="$(changed "$FAKE/vm/copied")"
-    done
+    # A mount shows the same files; here they are copied, and so all changed just now. What is
+    # later than a moment is in the lists, so nobody asks the copies for that.
+    args=("${@//\/copy-judge.sh/$judge}"); args=("${args[@]/#\/walked\//$lists/}")
     "${args[@]}" ;;
   *) echo "a command nobody knows: $*" >&2; exit 125 ;;
 esac
@@ -197,7 +186,7 @@ engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"
 
 # moment: this one, as the disk has it, in seconds with their fraction.
-moment() { : > "$TMP/now"; stat -c %.9Y "$TMP/now" 2>/dev/null || stat -f %Fm "$TMP/now"; }
+moment() { : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"
@@ -325,7 +314,7 @@ is "list: and keeps no answer about the one in use" "2 3" "$(cd "$P/.sets" && fo
 # What it says before it looks, in the words of a launch.
 edit 2
 LOOKING="$(bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; copies_pick ""; copies_release' _ "$LAUNCHER" 2>&1 >/dev/null | grep '^COPIES: looking')"
-[[ "$LOOKING" == *' up to 150 s for each set' ]] || scaffold "a launch does not say that it looks: $LOOKING"
+[[ "$LOOKING" == *' up to 600 s for each set' ]] || scaffold "a launch does not say that it looks: $LOOKING"
 world 1 2 3; remember 1; before="$(looks)"; cli list
 is "list_looks: at those without a kept answer, once each" "$(( before + 2 ))" "$(looks)"
 is "list_looks: it says so once, as a launch does" "$LOOKING" "$ERR"
@@ -403,6 +392,13 @@ done
 world 1; rm "$P/.sets/1/path.specs"; cli list
 is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked: its place in the container is not on record" \
   "$(sed -n '2,$p' <<< "$OUT" | cut -c 37- | sed '/^$/d' | head -n 2 | paste -sd ' ' -)"
+# What nobody can guess is said in full.
+world 1; own "$P/1"; printf 'garbage\n' >> "$P/1/bookstore/.git/logs/HEAD"; cli list
+[[ "$(tr -s ' \n' ' ' <<< "$OUT")" == *"not checked: .git/logs/HEAD, line 2, is none of git's"* ]] && pass "list_mend: a damaged log, and where" || fail "list_mend: a damaged log, and where: $OUT"
+is "list_mend: and what to do about it" "A set with a log of HEAD that cannot be read is never free until somebody mends that.
+  To mend it: ./runme.sh --copy 1, and in the folder of bookstore:
+    git reflog expire --expire=never --expire-unreachable=never HEAD
+  It drops the damaged lines and nothing else." "$(sed -n '/^A set with a log/,$p' <<< "$OUT")"
 
 world; rm -rf "${SANDBOX_COPIES_DIR:?}"
 cli list
