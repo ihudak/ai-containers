@@ -32,7 +32,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make-test.XXXXXX")" || { printf 'SCAFFOLD
 # Owned by this shell only: p_timeout forks, and a child's EXIT must not delete
 # the fixture this script is still using.
 TMP_OWNER="$BASHPID" TMP_REAL="$(p_realdir "$TMP")"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chflags -R nouchg "${TMP:?}" 2>/dev/null; chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chflags -R nouchg,nouappnd "${TMP:?}" 2>/dev/null; chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
 
 export HOME="$TMP/home"; mkdir -p "$HOME" "$TMP/orig" "$TMP/remote" "$TMP/copies" "$TMP/bin"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
@@ -326,6 +326,25 @@ is "filter_clean_only: one that is set to nothing" "0 small " "$RC $(cat "$C/b.u
 g "$O" config --unset filter.up.smudge
 make
 is "filter_clean_only: one with nothing to do here" "0 small " "$RC $(cat "$C/b.up") $(said)"
+if perl -e 1 2>/dev/null; then
+  # speaks <what it can> <the answer to a smudge>: git's protocol for a filter's process.
+  cat > "$TMP/bin/speaks" <<'PL'
+#!/usr/bin/env perl
+binmode STDIN; binmode STDOUT; $| = 1; my ($can, $status) = @ARGV;
+sub rd { my $h; read(STDIN, $h, 4) == 4 or exit 0; my $n = hex $h; return undef if !$n; read(STDIN, my $d, $n - 4); $d }
+sub wr { printf "%04x%s", length($_[0]) + 4, $_[0] } sub fl { print "0000" }
+1 while defined rd(); wr("git-filter-server\n"); wr("version=2\n"); fl();
+1 while defined rd(); wr("capability=$can\n"); fl();
+while (1) { 1 while defined rd(); 1 while defined rd(); wr("status=$status\n"); fl(); }
+PL
+  chmod +x "$TMP/bin/speaks"
+  filtered filter_cleans ''; g "$O" config --unset filter.up.smudge; g "$O" config filter.up.process "$TMP/bin/speaks clean error"
+  make
+  is "filter_cleans: a process that only cleans has nothing to do here" "0 small " "$RC $(cat "$C/b.up") $(said)"
+  filtered filter_quiet ''; g "$O" config --unset filter.up.smudge; g "$O" config filter.up.process "$TMP/bin/speaks smudge error"
+  make
+  [[ "$RC" == 0 && "$(said)" == WARNING:*b.up* ]] && pass "filter_quiet: a process that fails without a word is said" || fail "filter_quiet: a process that fails without a word is said: $RC $(said)"
+else pass "filter_cleans: skipped, no perl"; fi
 filtered filter_asks 'sed "s/small/v=$(git config my.value)/"'; g "$O" config my.value 42
 make
 stands "filter_asks: one that asks git for a setting"
@@ -363,8 +382,12 @@ is "every_git: each call goes without hooks and monitor" "" "$(grep -v 'core.hoo
 world exclude_link; printf 'linked-notes\n' > "$TMP/shared.exclude"; ln -sf "$TMP/shared.exclude" "$O/.git/info/exclude"; ln -s "$TMP/nowhere" "$O/.git/info/attributes"
 printf 'x\n' > "$O/linked-notes"
 make
-stands "exclude_link: an info/exclude that is a link"
-[[ -f "$C/.git/info/exclude" && ! -L "$C/.git/info/exclude" ]] && pass "exclude_link: it is a file in the copy" || fail "exclude_link: it is a file in the copy"
+stands "exclude_link: an info/exclude that leads out of the original does not count, as in a container"
+no_file "exclude_link: so the file it hides stays out" linked-notes
+mkdir "$O/shared"; printf 'linked-notes\nshared\n' > "$O/shared/exclude"; ln -sf ../../shared/exclude "$O/.git/info/exclude"; rm -f "${O:?}/.git/info/attributes"
+make
+stands "exclude_link: one that leads to a file in the original"
+is "exclude_link: counts, is a file in the copy, and nothing is said" "x file " "$(cat "$C/linked-notes") $([[ -f "$C/.git/info/exclude" && ! -L "$C/.git/info/exclude" ]] && echo file) $(said)"
 
 # The file core.excludesFile names in the repository's own configuration counts
 # less than info/exclude, so its lines have to come first there.
@@ -458,6 +481,19 @@ stands "ro_elsewhere: a folder nobody may write to, which main does not ignore"
 no_file "ro_elsewhere: it is not in the copy" cache
 chmod 755 "$O/cache" "$O/cache/mod"
 
+# GNU's chmod -R follows a link that it is given by name.
+gnu_chmod="$(command -v gchmod)" || { ! chmod --version >/dev/null 2>&1 || gnu_chmod="$(command -v chmod)"; }
+if [[ -n "$gnu_chmod" ]]; then
+  world chmod_link; g "$O" checkout -qb feat/x; commit_in "$O" .gitignore '/data
+/one
+*.env'; mkdir -p "$TMP/orig/kept/sub"; printf 'x\n' > "$TMP/orig/kept/one"; chmod 400 "$TMP/orig/kept/one"; chmod 555 "$TMP/orig/kept/sub" "$TMP/orig/kept"
+  ln -s "$TMP/orig/kept" "$O/data"; ln -s "$TMP/orig/kept/one" "$O/one"; WATCH=("$TMP/orig/kept"); mkdir "$TMP/gnu"; ln -s "$gnu_chmod" "$TMP/gnu/chmod"
+  WAS="$PATH"; PATH="$TMP/gnu:$PATH"; make; PATH="$WAS"
+  stands "chmod_link: links that main does not ignore, with GNU's chmod"
+  is "chmod_link: what they lead to has its modes" "400 555 555" "$(p_stat_mode "$TMP/orig/kept/one") $(p_stat_mode "$TMP/orig/kept/sub") $(p_stat_mode "$TMP/orig/kept")"
+  chmod 755 "$TMP/orig/kept" "$TMP/orig/kept/sub"
+else pass "chmod_link: skipped, no GNU chmod here"; fi
+
 # What the original ignores is not always what the default branch does.
 world ignored_elsewhere; commit_in "$O" kept.env ours; commit_in "$O" 'data/x' ours; g "$O" push -q origin main; g "$O" checkout -qb feat/x
 g "$O" rm -q --cached kept.env data/x; commit_in "$O" .gitignore '/cache/
@@ -533,7 +569,7 @@ if command -v chflags >/dev/null 2>&1; then
   world locked; mkdir -p "$O/ignored/lib"; for f in ignored/lib/f x.env kept.env .git/hooks/post-merge; do printf 'x\n' > "$O/$f"; done; ln -s f "$O/ignored/lib/l"
   commit_in "$O" .gitignore '/ignored/
 x.env'; g "$O" push -q origin main; g "$O" checkout -qb feat/x; commit_in "$O" .gitignore '/ignored/
-*.env'; chflags uchg "$O/ignored/lib/f" "$O/x.env" "$O/kept.env" "$O/.git/hooks/post-merge"; chflags -h uchg "$O/ignored/lib/l"; chflags uchg "$O/ignored/lib"
+*.env'; printf 'x\n' > "$O/ignored/log"; chflags uappnd "$O/ignored/log"; chflags uchg "$O/ignored/lib/f" "$O/x.env" "$O/kept.env" "$O/.git/hooks/post-merge"; chflags -h uchg "$O/ignored/lib/l"; chflags uchg "$O/ignored/lib"
   make
   stands "locked: files that are locked, one of them not ignored by main"
   rm -rf "${C:?}" 2>/dev/null; [[ ! -e "$C" ]] && pass "locked: the copy can be removed" || fail "locked: the copy cannot be removed: $(find "$C" | head -n 3 | tr '\n' ' ')"
@@ -550,7 +586,7 @@ if [[ "$(id -u)" != 0 ]]; then
   world unreadable_folder; mkdir -p "$O/ignored/db"; chmod 000 "$O/ignored/db"
   make
   stands "unreadable: a folder and nothing else"
-  [[ "$(said)" == WARNING:*ignored/db* ]] && pass "unreadable: which is said too" || fail "unreadable: which is said too: $(said)"
+  [[ "$(said)" == WARNING:*ignored*db* ]] && pass "unreadable: which is said too" || fail "unreadable: which is said too: $(said)"
   chmod 755 "$O/ignored/db"
   world unreadable_line; printf 'x\n' > "$O/two"$'\n'"lines.env"; printf 'x\n' > "$O/ok.env"; chmod 000 "$O/two"$'\n'"lines.env"
   make
@@ -683,6 +719,147 @@ if command -v git-lfs >/dev/null 2>&1; then
   git config --file "$TMP/gitconfig" --remove-section filter.lfs
 else pass "lfs_real: skipped, no git-lfs here"; fi
 
+# ── What a container can plant ───────────────────────────────────────────────
+
+# Most of .git is writable in a container, and a link that is left there names a place
+# on the host. Each thing the script reads is such a link here, to something outside
+# with a word in it that must not turn up.
+OUTSIDE="$TMP/outside"; mkdir -p "$OUTSIDE"
+leaks() { grep -rl LEAK "$C" 2>/dev/null; find "$C" -name '*LEAK*' 2>/dev/null; }
+# plant <git directory> <file or folder>…: puts a link in the place of each; a folder,
+# which ends in a /, holds a file that is a sound ref as well.
+plant() {
+  local gd="$1" f out; shift
+  for f in "$@"; do
+    out="$OUTSIDE/$(( ++PLANTED ))"; mkdir -p "$gd/$(dirname "$f")"
+    if [[ "$f" == */ ]]; then mkdir "$out"; printf '%s\n' "$at" > "$out/LEAK-name"; printf 'LEAK in %s\n' "$f" > "$out/LEAK-file"
+    else printf 'LEAK in %s\n' "$f" > "$out"; fi
+    [[ "$f" != packed-refs ]] || printf '%s refs/tags/LEAK-packed\n' "$at" > "$out"
+    [[ "$f" != config.worktree ]] || printf '[user]\n\tname = LEAK\n' > "$out"
+    mv "$gd/${f%/}" "$out.was" 2>/dev/null; ln -s "$out" "$gd/${f%/}"
+  done
+}
+PLANTED=0
+# swept <what> <path as it is said>…: nothing of it is in the copy, and each is said.
+swept() {
+  local what="$1" f missing=""; shift
+  is "$what: nothing of it is in the copy" "0 " "$RC $(leaks | tr '\n' ' ')"
+  for f in "$@"; do grep -q "^WARNING:.*${f%/}" "$TMP/err" || missing+=" $f"; done
+  is "$what: each is said" "" "$missing"
+}
+single=(info/exclude info/attributes info/sparse-checkout packed-refs shallow index sharedindex.0 config.worktree refs/tags/one refs/tags/many/
+  refs/remotes/origin/more/ objects/info/commit-graph objects/zz/ lfs/objects/ab/ lfs/objects/cd/one git-crypt/keys/)
+whole=(info/ lfs/ git-crypt/ refs/tags/ hooks/)
+world lib0; clone "$TMP/remote/lib0.git" "$OUTSIDE/fork"; commit_in "$OUTSIDE/fork" private.txt LEAK; private="$(git -C "$OUTSIDE/fork" rev-parse HEAD)"; printf 'LEAK\n' > "$OUTSIDE/fork/its.env"; at="$(git -C "$O" rev-parse HEAD)"
+# swept_world <name>: an original with loose refs and a submodule lib with loose refs.
+swept_world() {
+  local gd
+  world "$1"; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; printf 'x\n' > "$O/its.env"
+  for gd in "$O/.git" "$O/.git/modules/lib"; do
+    printf '%s\n' "$(git --git-dir="$gd" rev-parse origin/main)" > "$TMP/main"; rm -f "${gd:?}/packed-refs"; mkdir -p "$gd/refs/remotes/origin"; mv "$TMP/main" "$gd/refs/remotes/origin/main"
+    git config --file "$gd/config" extensions.worktreeConfig true
+  done
+}
+swept_world sweep_single; plant "$O/.git" "${single[@]}"
+make
+swept "sweep: single things of .git" "${single[@]}"
+is "sweep: the rest is there" "x a.txt" "$(cat "$C/its.env") $(cat "$C/lib/a.txt")"
+swept_world sweep_whole; plant "$O/.git" "${whole[@]}"
+make
+swept "sweep: whole folders of .git" "${whole[@]}"
+stands "sweep: whole folders of .git" 'HEAD|.|main' 'HEAD|lib|-'
+swept_world sweep_module; plant "$O/.git/modules/lib" "${single[@]}"
+make
+swept "sweep: single things of a submodule" "${single[@]/#/modules/lib/}"
+swept_world sweep_module_whole; plant "$O/.git/modules/lib" "${whole[@]}"
+make
+swept "sweep: whole folders of a submodule" "${whole[@]/#/modules/lib/}"
+stands "sweep: whole folders of a submodule" 'HEAD|.|main' 'HEAD|lib|-'
+
+# Without these there is no copy: its settings, its git directory, or where that keeps
+# its refs and objects.
+swept_world sweep_config; cp "$O/.git/config" "$OUTSIDE/config"; git config --file "$OUTSIDE/config" user.name LEAK; rm -f "${O:?}/.git/config"; ln -s "$OUTSIDE/config" "$O/.git/config"
+make
+refused "sweep: .git/config" 1 "" ".git/config"
+world sweep_git; mv "$O/.git" "$OUTSIDE/moved.git"; ln -s "$OUTSIDE/moved.git" "$O/.git"
+make
+refused "sweep: .git itself, as a link" 1 "" "gitdir:"
+rm -f "${O:?}/.git"; mv "$OUTSIDE/moved.git" "$O/.git.d"; ln -s .git.d "$O/.git"; printf '.git.d\n' >> "$O/.git/info/exclude"
+make
+is "sweep: .git as a link that stays in the original" "0 main" "$RC $(c branch --format='%(refname:short)')"
+world sweep_commondir; printf '%s\n' "$OUTSIDE/fork/.git" > "$O/.git/commondir"
+make
+refused "sweep: a commondir in .git" 1 "" "another repository"
+
+# holds <commit>: whether any object folder of the copy has it.
+holds() { local d; while IFS= read -r d; do GIT_OBJECT_DIRECTORY="$d" git -C "$C" cat-file -e "$1" 2>/dev/null && return 0; done < <(find "$C" -type d -name objects); return 1; }
+# Five ways to have a submodule taken from a private fork that has its commit too.
+world forks; for f in link common dir file folder; do g "$O" submodule add -q "$TMP/remote/lib0.git" "$f"; done; g "$O" commit -qm forks; g "$O" push -q origin main
+mv "$O/.git/modules/link" "$OUTSIDE/link.was"; ln -s "$OUTSIDE/fork/.git" "$O/.git/modules/link"
+printf '%s\n' "$OUTSIDE/fork/.git" > "$O/.git/modules/common/commondir"
+for f in dir file folder; do mv "$O/.git/modules/$f" "$OUTSIDE/$f.was"; done
+rm -f "${O:?}/dir/.git" "${O:?}/file/.git"; ln -s "$OUTSIDE/fork/.git" "$O/dir/.git"; printf 'gitdir: %s\n' "$OUTSIDE/fork/.git" > "$O/file/.git"
+mv "$O/folder" "$OUTSIDE/folder.d"; ln -s "$OUTSIDE/fork" "$O/folder"; WATCH=("$OUTSIDE/fork")
+make
+swept "forks: a submodule that leads to another repository" 'modules/link' 'modules/common/commondir' 'dir/.git' 'file/.git' '/folder'
+holds "$private" && fail "forks: a commit of that repository's own came along" || pass "forks: nothing of that repository came along"
+is "forks: they are not checked out" "" "$(find "$C"/{link,common,dir,file,folder} -mindepth 1 | head -n 5)"
+
+# Objects that lie outside are handed over by git, those that are wanted alone.
+world objects_out; secret="$(printf 'LEAK\n' | git -C "$O" hash-object -w --stdin)"; mkdir "$OUTSIDE/objects"
+for f in "$O"/.git/objects/[0-9a-f][0-9a-f]; do mv "$f" "$OUTSIDE/objects/"; ln -s "$OUTSIDE/objects/${f##*/}" "$f"; done; WATCH=("$OUTSIDE/objects")
+make
+stands "objects_out: folders of objects that lie outside"
+swept "objects_out: folders of objects that lie outside" 'objects/'
+is "objects_out: the history is there" "" "$(c fsck --full --no-dangling --no-progress)"
+holds "$secret" && fail "objects_out: an object nobody asked for came along" || pass "objects_out: and no other object"
+
+# core.excludesFile is a pointer too. Where the user's own .git/config names a file
+# outside, that is the user's word.
+world excludes_out; printf 'LEAK\n*.mine\n' > "$OUTSIDE/ignore"; g "$O" config include.path ../mine.conf; git config --file "$O/mine.conf" core.excludesFile "$OUTSIDE/ignore"
+g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; git config --file "$O/.git/modules/lib/config" core.excludesFile "$OUTSIDE/ignore"
+make
+swept "excludes_out: named by an included file, and by a submodule" "core.excludesFile.*$OUTSIDE/ignore"
+is "excludes_out: said of both" "2" "$(grep -c '^WARNING:.*core.excludesFile' "$TMP/err")"
+g "$O" config --unset include.path; git config --file "$O/.git/modules/lib/config" --unset core.excludesFile; ln -s "$OUTSIDE/ignore" "$O/ignore.env"
+g "$O" config core.excludesFile ignore.env
+make
+swept "excludes_out: a file in the original that is a link" 'ignore.env'
+ln -s "$O/ignore.env" "$TMP/home/to.original"; g "$O" config core.excludesFile "$TMP/home/to.original"
+make
+swept "excludes_out: a link of the user's to such a one" 'ignore.env'
+printf '*.mine\n' > "$TMP/home/ignore"; printf 'x\n' > "$O/a.mine"
+for f in "$TMP/home/ignore" "$(cd "$O" && f=; d="$PWD"; while [[ ! "$d" -ef "$TMP" ]]; do f+=../; d="${d%/*}"; done; printf '%shome/ignore' "$f")"; do
+  g "$O" config core.excludesFile "$f"
+  make
+  is "excludes_out: a file outside that .git/config names counts" "0 x " "$RC $(cat "$C/a.mine" 2>&1) $(said)"
+done
+
+# Links to a folder they lie in, and to each other's: four of them filled the copy
+# without end.
+world circles; mkdir -p "$O"/.git/git-crypt/{a,b}; printf 'key\n' > "$O/.git/git-crypt/a/key"
+ln -s . "$O/.git/git-crypt/self"; ln -s ../b "$O/.git/git-crypt/a/x"; ln -s ../a "$O/.git/git-crypt/b/y"; ln -s ../.. "$O/.git/git-crypt/b/up"; ln -s loop "$O/.git/git-crypt/loop"
+mkdir "$O"/.git/git-crypt/{c,d}; ln -s "$O/.git/git-crypt/d" "$O/.git/git-crypt/c/x"; ln -s "$O/.git/git-crypt/c" "$O/.git/git-crypt/d/y"
+make
+stands "circles: links that lead round"
+is "circles: what lies beside them is there, and nothing twice on one way" "key " "$(cat "$C/.git/git-crypt/a/key") $(find "$C/.git/git-crypt" \( -path '*/x/y*' -o -path '*/y/x*' -o -path '*self*' -o -path '*up*' \) | head -n 3)"
+for f in self b/up loop; do grep -q "^WARNING:.*git-crypt/$f" "$TMP/err" && pass "circles: $f is said" || fail "circles: $f is said: $(said)"; done
+# More links than anybody has.
+world too_many; mkdir -p "$O/.git/git-crypt/to"; for (( i = 0; i < 1100; i++ )); do ln -s to "$O/.git/git-crypt/$i"; done
+make
+is "too_many: 1100 links to a folder are followed up to a point, and few lines say so" "0 1 1" "$RC $(( $(find "$C/.git/git-crypt" | wc -l) <= 1003 )) $(( $(wc -l < "$TMP/err") < 30 ))"
+
+# A pipe in the place of a file, or named by a submodule's settings, and a device.
+world pipes; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; mkfifo "$TMP/pipe"; mkdir "$O/.git/git-crypt"
+rm -f "${O:?}/.git/index"; for f in .git/index .git/info/attributes .git/git-crypt/pipe .git/modules/lib/packed-refs.x; do mkfifo "$O/$f"; done
+git config --file "$O/.git/modules/lib/config" include.path "$TMP/pipe"; git config --file "$O/.git/modules/lib/config" --add include.path /dev/ptmx
+make
+# Not by git status: the copy's settings are the original's, and git would wait here too.
+is "pipes: one in .git, and a submodule whose settings include one" "0 HEAD|.|main HEAD|lib|- DONE " "$RC $("$JUDGE" "$C" 2>&1 | tr '\t\n' '| ')"
+[[ "$(said)" == *WARNING:*lib*include* ]] && pass "pipes: that its includes do not count is said" || fail "pipes: that its includes do not count is said: $(said)"
+is "pipes: none is in the copy" "" "$(find "$C" -type p)"
+( exec 3<>"$TMP/pipe" ) 2>/dev/null          # lets a git go that waits there
+
 # ── Originals that are not a plain clone ─────────────────────────────────────
 
 world main_of_wt; O="$TMP/orig/main_of_wt"; printf '/notes\n' >> "$O/.git/info/exclude"; g "$O" worktree add -q "$TMP/orig/linked_worktree" -b wt-x
@@ -703,16 +880,22 @@ stands "separate: its git directory lies elsewhere"
 "$SCRIPT" "$O" "$TMP/orig/separate.git/copy" >"$TMP/out" 2>"$TMP/err"
 is "dest: one inside the original's git directory is refused" "1 ERROR:  " "$? $(cut -c1-6 "$TMP/err") $(ls -d "$TMP/orig/separate.git/copy" 2>/dev/null) "
 
-world linked_parts; mkdir "$TMP/orig/parts"; for f in objects hooks info; do mv "$O/.git/$f" "$TMP/orig/parts/$f"; ln -s "$TMP/orig/parts/$f" "$O/.git/$f"; done; WATCH=("$TMP/orig/parts")
-for f in "$O"/.git/objects/[0-9a-f][0-9a-f]; do mv "$f" "$TMP/orig/parts/${f##*/}"; ln -s "$TMP/orig/parts/${f##*/}" "$O/.git/objects/"; done
+# By an absolute path, by a relative one, and by another link.
+world linked_parts; mkdir "$O/.git/parts" "$O/.git/git-crypt"; printf 'key\n' > "$O/.git/parts/key"; ln -s ../parts/key "$O/.git/git-crypt/one"; ln -s one "$O/.git/git-crypt/two"
+printf '#!/bin/sh\n' > "$O/.git/hooks/pre-commit"
+for f in objects hooks info; do mv "$O/.git/$f" "$O/.git/parts/$f"; ln -s "$O/.git/parts/$f" "$O/.git/$f"; done
+for f in "$O"/.git/parts/objects/[0-9a-f][0-9a-f]; do mv "$f" "$O/.git/parts/${f##*/}"; ln -s "../${f##*/}" "$f"; done
 make
-stands "linked_parts: parts of its git directory are links"
+stands "linked_parts: links that stay in the git directory"
+is "linked_parts: all of it is there, and nothing is said" "key key #!/bin/sh " "$(cat "$C/.git/git-crypt/one" "$C/.git/git-crypt/two" "$C/.git/hooks/pre-commit" 2>&1 | tr '\n' ' ')$(said)"
+is "linked_parts: as files" "" "$(find "$C/.git" -type l)"
 
 world lender; commit_in "$O" b.txt; g "$O" push -q origin main; commit_in "$O" private.txt; private="$(git -C "$O" rev-parse HEAD)"
 git clone -q --shared "$O" "$TMP/orig/borrower" 2>/dev/null; WATCH=("$O"); O="$TMP/orig/borrower"; g "$O" remote set-url origin "$R"; g "$O" fetch -q; g "$O" remote set-head origin main; g "$O" tag -am ann v1 origin/main
 [[ -s "$O/.git/objects/info/alternates" ]] || fail "borrowed: the premise, objects taken from another repository"
 make
 stands "borrowed: an original that takes objects from another repository"
+[[ "$(said)" == NOTE:*"$TMP/orig/lender/.git/objects"* ]] && pass "borrowed: which is said, by its name" || fail "borrowed: which is said, by its name: $(said)"
 is "borrowed: and all of its history is there" "" "$(c fsck --full --no-dangling --no-progress)"
 git -C "$C" cat-file -e "$private" 2>/dev/null && fail "borrowed: a commit of that repository's own came along" || pass "borrowed: nothing else of that repository came along"
 
@@ -842,6 +1025,38 @@ stands "vanished: a file git took away while the objects are copied"
 printf 'x\n' > "$O/1.env"; stub '"$REAL" "$@" || exit; case "$*" in *1.env*) echo "cp: $O/2.env: No such file or directory" >&2; exit 1 ;; esac'
 with_stub
 stands "vanished: an ignored file that went meanwhile"
+
+# Each message of a cp counts for itself, and one that ends without a word has failed.
+world cp_says; printf 'x\n' > "$O/1.env"
+says() { stub '"$REAL" "$@" || exit; case "$*" in *1.env*) '"$1"' ;; esac'; with_stub; }
+says 'echo "cp: ./1.env: Bad moon rising" >&2; echo "cp: ./2.env: No such file or directory" >&2; exit 1'
+refused "cp_says: a trouble before a file that went" 1 "" "Bad moon rising"
+says 'echo "cp: ./1.env: Bad moon rising" >&2; echo "cp: ./2.env: Permission denied" >&2; exit 1'
+refused "cp_says: a trouble before a file that may not be read" 1 "" "Bad moon rising"
+says 'echo "cp: ./2.env: Permission denied" >&2; echo "cp: ./1.env: Bad moon rising" >&2; exit 1'
+refused "cp_says: a trouble after one" 1 "" "Bad moon rising"
+says 'exit 1'
+refused "cp_says: nothing, and a status" 1 "" "ignored files"
+says 'kill -KILL $$'
+refused "cp_says: nothing, since it was ended" 1 "" "ignored files"
+says 'echo "cp: ./2.env: No such file or directory" >&2; kill -KILL $$'
+refused "cp_says: something harmless, and then it was ended" 1 "" "ignored files"
+
+# An agent in another container turns a folder while cp is about to read in it.
+world turned; mkdir -p "$O"/.git/{git-crypt,parts,lfs} "$O/pkg" "$O/late" "$OUTSIDE/turned"; printf 'key\n' > "$O/.git/git-crypt/key"
+printf 'held\n' > "$O/.git/parts/held"; ln -s ../parts "$O/.git/lfs/objects"; ln -s ../../parts/held "$O/.git/info/held"
+commit_in "$O" pkg/tracked; commit_in "$O" late/tracked; g "$O" push -q origin main; for f in pkg/1.env late/2.env; do printf 'mine\n' > "$O/$f"; done
+for f in key held 1.env 2.env; do printf 'LEAK\n' > "$OUTSIDE/turned/$f"; done; ln -sf ../parts/held "$O/.git/info/held"
+turn='turn() { [[ -e "$1.was" ]] || { mv "$1" "$1.was"; ln -s "$TMP/outside/turned" "$1"; }; }'
+stub "$turn"'
+case "$*" in *git-crypt*) turn "$O/.git/git-crypt" ;; */held\ *) turn "$O/.git/parts" ;; *1.env*) turn "$O/pkg" ;; esac; exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^case .*,case "$*" in */late*) turn "$O/late" ;; esac; exec "$REAL" "$@",' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stubs changed it
+rm -f "${TMP:?}/stub/mkdir"
+for f in .git/git-crypt .git/parts pkg late; do [[ -L "$O/$f" ]] || fail "turned: the premise, $f was turned"; done
+swept "turned: folders that become links while they are copied" 'git-crypt' 'late'
+is "turned: a file is the one of the folder it was" "mine held" "$(cat "$C/pkg/1.env") $(cat "$C/.git/info/held")"
+no_file "turned: one that was turned before is not entered" late/2.env
 
 # A cp that knows no flag for copying without writing.
 world old_cp; printf 'x\n' > "$O/1.env"; stub 'for a; do case "$a" in --reflink*|-c*) echo "cp: illegal option" >&2; exit 64 ;; esac; done; exec "$REAL" "$@"'
