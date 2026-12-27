@@ -79,6 +79,12 @@ if [[ -z "$missing" ]]; then
 else
   fail "AI_CONTAINERS_SHARED_FILES includes copies-lib.sh and the three scripts it runs — missing:$missing"
 fi
+# The messages of a launch and the documentation send the user to ./copies.sh.
+if is_member copies.sh "${AI_CONTAINERS_SHARED_FILES[@]}"; then
+  pass "AI_CONTAINERS_SHARED_FILES includes copies.sh"
+else
+  fail "AI_CONTAINERS_SHARED_FILES includes copies.sh — a project without it has no way to see or remove its sets"
+fi
 
 # ── The re-entry guard, on the paths that sourcing alone never reaches ───────
 # `return 0 2>/dev/null || exit 0` behaves differently depending on how the file

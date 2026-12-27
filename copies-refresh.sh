@@ -78,7 +78,7 @@ _ac_term() {
 NAME="" WITHOUT="" PART="" ERR=""
 say() { printf 'COPIES: %s %s\n' "$NAME" "$1"; }
 # tell: the last word on a repository. A Ctrl-C has nothing to add to it.
-tell() { trap '' TERM; say "$1$PART"; }
+tell() { trap '' TERM; rm -f "$ERR.moving"; say "$1$PART"; }
 left() { tell "was left as it is$WITHOUT: $1"; }
 commits() { if (( $1 == 1 )); then printf '1%s commit' "${2:-}"; else printf '%s%s commits' "$1" "${2:-}"; fi; }     # <how many> [<" new">]
 # reason: what the last command gave up at, from $ERR: the fatal: line, or the first error:,
@@ -143,12 +143,18 @@ sweep() {
 # may belong to somebody else by now.
 at_work() { local p; for p in $(jobs -pr); do [[ "$p" != "$1" ]] || return 0; done; return 1; }
 # give_up: at SIGTERM. It goes by what runs, since the number of what was started this very
-# moment may not be noted yet.
+# moment may not be noted yet. All are told first and then waited for together, never one
+# alone: where a signal takes bash out of `wait` at the moment a child ends, bash forgets
+# that end, and would wait for that child until another one ends, which is the fetch.
 give_up() {
-  local p
+  local p mine
   trap '' TERM
-  patient
-  for p in $(jobs -pr); do { kill -TERM -- "-$p" "$p"; wait "$p"; kill -KILL -- "-$p"; } 2>/dev/null; done
+  mine="$(jobs -pr)"
+  {
+    for p in $mine; do kill -TERM -- "-$p" "$p"; done
+    wait
+    for p in $mine; do [[ "$p" == "$CLOCK" ]] || kill -KILL -- "-$p"; done             # what did not want to end
+  } 2>/dev/null
   sweep
   say "was not brought up to date"
   exit
@@ -298,9 +304,8 @@ refresh() {  # <folder>, in a shell of its own
   ! g config --get-regexp '^remote\..*\.promisor$' || fetch "$default" diff-tree -r --numstat HEAD "$new" || return
   fits "$new" || return
   trap '' TERM                                             # from here on it is finished
-  printf '%s' "$NAME" > "$ERR.moving"                      # for stop()
+  printf '%s' "$NAME" > "$ERR.moving"                      # for stop(), until tell()
   move "$new" "$default"
-  rm -f "$ERR.moving"
 }
 
 # ── All of them ──────────────────────────────────────────────────────────────

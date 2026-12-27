@@ -1,0 +1,16 @@
+# case: 662-copies-refresh-hangs
+# what: the fetch before the prompt has no time limit: git waits for the silent remote for ever, and there is no prompt
+#
+diff --git a/copies-refresh.sh b/copies-refresh.sh
+index e5b5e92..c43f959 100755
+--- a/copies-refresh.sh
++++ b/copies-refresh.sh
+@@ -177,7 +177,7 @@ fetch() {
+   local why rc
+   HAD=(fetching "$FOLDER"/.git/objects/*/tmp_*)
+   impatient "being fetched"
+-  apart timeout -k 2 "$LIMIT" "${GIT[@]}" -C "$FOLDER" "${@:2}"; rc=$?
++  apart "${GIT[@]}" -C "$FOLDER" "${@:2}"; rc=$?
+   patient
+   (( rc == 0 )) || { kill -KILL -- "-$GROUP" 2>/dev/null; sweep; }        # what did not want to end
+   HAD=()
