@@ -383,15 +383,16 @@ is "list_wide: a long name is whole, the others keep their columns" "1    -     
      $P/1
 2    -          specs       main    free" "$(sed -n '2,6p' <<< "$OUT")"
 # A letter and its mark, as macOS writes names, take one column.
-world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
 HEADS="SET  CONTAINER  REPOSITORY  BRANCH  STATE"
-LC_ALL=C cli list; is "list_wide: nor does it in a shell without UTF-8" "$HEADS
-                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
-world 1; branch 1 zürich 1; LC_ALL=C cli list
-is "list_wide: a letter is one column there too" "$HEADS
-                bookstore   zürich  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
-world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
-is "list_wide: a mark over a letter takes no column" "                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n 3p <<< "$OUT")"
+for name in $'zu\xcc\x88rich' zürich; do
+  world 1; branch 1 "$name" 1
+  name="$(git -C "$P/1/bookstore" symbolic-ref --short HEAD)"    # macOS's git puts the two into one
+  for where in C C.UTF-8; do
+    LC_ALL="$where" cli list
+    is "list_wide: six letters take six columns, in the locale $where [$name]" "$HEADS
+                bookstore   $name  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
+  done
+done
 world 1; rm "$P/.sets/1/path.specs"; cli list
 is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked: its place in the container is not on record" \
   "$(sed -n '2,$p' <<< "$OUT" | cut -c 37- | sed '/^$/d' | head -n 2 | paste -sd ' ' -)"

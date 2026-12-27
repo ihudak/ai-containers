@@ -765,6 +765,7 @@ is "copies_judge: --ignored: the moment is what the record says" "specs|IGNORED|
 for said_then in '' "$O/bookstore" '12 34' 99999999999.000000000; do
   world 1; echo "$said_then" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
   is "copies_judge: --ignored: where the record says [${said_then##*/}], everything is listed" "bookstore|IGNORED|local.env" "$(piped | grep IGNORED)"
+  is "copies_judge: --ignored: [${said_then##*/}]: the judge is given 1 for that copy, and the moment for the other" 1 "$(grep -cE ' bookstore [^ ]+ 1 specs [^ ]+ [0-9]{10}\.[0-9]{9} $' "$FAKE/log")"
 done
 : > "$FAKE/dies"
 lib 'copies_judge 1'
@@ -1027,6 +1028,11 @@ awk 'BEGIN { for (i = 1; i <= 100000; i++) print "IGNORED\tfolder/of/somebody/fi
 world 1; ENG="$TMP/says" describe
 is "describe: a hundred thousand single files are read within the time limit" "0|    and 99,970 more" "$RC|$(tail -n 1 <<< "$OUT")"
 is "describe: since the container writes into a file, and not into a pipe" "file" "$(sort -u "$FAKE/writes-to")"
+printf '#!/usr/bin/env bash\n[[ "$*" != *"--ignored 1" ]] || exit 1\nprintf "HEAD\\t.\\tmain\\nDONE\\n"\n' > "$TMP/says/copy-judge.sh"
+world 1; ENG="$TMP/says" describe
+is "describe: where nobody can say what only the copy has: status 2" "2|specs, on main:
+  not checked: which ignored files the original does not have" "$RC|$(head -n 2 <<< "$OUT")"
+printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\n"; [[ "$1" != */specs ]] || cat "$TMP/said"; printf "DONE\\n"\n' > "$TMP/says/copy-judge.sh"
 for tool in awk sort; do
   printf 'IGNORED\tx.env\n' > "$TMP/said"
   world 1; ENG="$TMP/says" lib 'copies_hold 1; '"$tool"'() { return 1; }; copies_describe 1'
@@ -1123,6 +1129,9 @@ for how in ': > "$FAKE/dies"' 'echo note > "$P/1/note.txt"'; do
   unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"' "$how"
   is "unchanged: but what comes after the listing was not, there either [$how]" "2 1" "$OUT"
 done
+world 1; printf 'echo more >> %q\n' "$P/1/bookstore/a.txt" > "$FAKE/during"
+lib 'copies_hold 1; copies_describe 1 || true; copies_unchanged 1'; is "unchanged: nor was what came while it was being looked at" 1 "$RC"
+rm "${FAKE:?}/during"
 lib 'copies_hold 1; copies_unchanged 1'; is "unchanged: of a set that was not described in this run nobody can say" 1 "$RC"
 world 1; lib 'copies_hold 1; copies_describe 1; copies_release'; not_there "unchanged: nothing of it stays once the set is given back" "$P/.sets/1/described"
 world; mkdir "$P/.sets/3"; lib 'copies_hold 3; copies_describe 3; copies_unchanged 3; copies_release'
