@@ -207,13 +207,14 @@ USAGE
 TMP="" ERR="" DEST="" SIDE="" MADE=() GIVEN=() WORKER="" OWNER="$BASHPID"
 exec {VOICE}>&2                    # also where stderr goes to $ERR at this moment
 say() { printf '%s: %s\n' "$1" "$2" >&"$VOICE"; }         # ERROR|WARNING|NOTE <text>
-die() { say ERROR "$1"; exit 1; }
+die() { not_stuck; say ERROR "$1"; exit 1; }
 # refuse <text>: the same for what a container can have brought about, by whatever it wrote into
 # the original or took away there: status 5. Whoever is told of a way to do without copies then
 # would be told so by the container. failed <text>, with what $ERR says: the same, but where a
 # disk is full.
-refuse() { say ERROR "$1"; exit 5; }
+refuse() { not_stuck; say ERROR "$1"; exit 5; }
 failed() {
+  not_stuck
   say ERROR "$1"
   ! disk_full || exit 1
   exit 5
@@ -294,14 +295,14 @@ timed() {
   return "${ended[0]}"
 }
 # stuck <seconds> <arguments of git>: the end, where that has waited for so long. Any process
-# of the script's can say so, and WORK, which has started them, ends with it: by a signal, and
-# since some versions of bash lose one that comes while they read what a process prints, by a
-# file as well, which not_stuck asks for.
+# of the script's can find that, two in one pipe at the same moment, and WORK, which has started
+# them, ends with it: by a signal, and since some versions of bash lose one that comes while
+# they read what a process prints, by a file as well, which not_stuck asks for. leave() says what
+# is in it, so that it is said once.
 WORK="$BASHPID"
-not_stuck() { [[ ! -e "$TMP/stuck" ]] || exit 5; }
+not_stuck() { [[ -z "$TMP" || ! -s "$TMP/stuck" ]] || exit 5; }
 stuck() {
-  : > "$TMP/stuck"
-  say ERROR "git had not ended after $1 seconds, so there is no copy. A file that it opens by itself can be a pipe, or its disk does not answer. It was: git $(shown "${*:2}")"
+  ( set -C; printf '%s\n' "git had not ended after $1 seconds, so there is no copy. A file that it opens by itself can be a pipe, or its disk does not answer. It was: git $(shown "${*:2}")" > "$TMP/stuck" ) 2>/dev/null
   [[ "$BASHPID" == "$WORK" ]] || kill -USR1 "$WORK"
   exit 5
 }
@@ -324,6 +325,7 @@ leave() {
   [[ "$rc" == 0 ]] || for half in "${MADE[@]}"; do
     undone "$half" || say ERROR "half a copy is left, which could not be removed: $(_ac_term "$half")"
   done
+  [[ "$rc" == 0 || -z "$TMP" || ! -s "$TMP/stuck" ]] || say ERROR "$(<"$TMP/stuck")"
   # A folder that was there stays: whoever made it can count on it, and one that something is
   # mounted on cannot be removed.
   [[ "$rc" == 0 ]] || for half in "${GIVEN[@]}"; do
@@ -1401,6 +1403,8 @@ kept() {
     case "$key" in
       # By these git asks a remote by itself, wherever it lacks an object, for a history too.
       remote.*.promisor|remote.*.partialclonefilter|extensions.partialclone) continue ;;
+      # These run nothing, and git does without them.
+      core.logallrefupdates|core.longpaths|core.safecrlf|submodule.*.url|submodule.*.active|lfs.repositoryformatversion|workflows.sessionbranch) continue ;;
       remote.*.url|remote.*.pushurl)
         NO_ADDRESS+=("${in_copy:+$in_copy: }$key")
         ! plain "$name" || { setting "$key" "$NOWHERE"; [[ "$key" != remote.*.url ]] || remotes["/$name"]+=" "; }
