@@ -1114,6 +1114,10 @@ world dest; C="$TMP/copies/there"; mkdir "$C"; printf 'mine\n' > "$C/x"
 "$SCRIPT" "$O" "$TMP/copies/no/such" >"$TMP/out" 2>"$TMP/err"; is "dest: its folder has to be there, and is named" "1 ERROR: $TMP/copies/no/" "$? $(cut -c1-6 "$TMP/err") $(sed 's/.*: //' "$TMP/err")"
 "$SCRIPT" "$O" "$O/ignored/copy" >"$TMP/out" 2>"$TMP/err"; rc=$?; mkdir "$O/ignored"
 "$SCRIPT" "$O" "$O/ignored/copy" >"$TMP/out" 2>"$TMP/err"; is "dest: one inside the original is refused" "1 1 ERROR:  " "$rc $? $(cut -c1-6 "$TMP/err") $(ls -A "$O/ignored") "
+# An empty path, which a plain cd takes for the folder it is in: here a repository.
+C="$TMP/copies/of_nothing"
+( cd "$O" && "$SCRIPT" "" "$C" ) >"$TMP/out" 2>"$TMP/err"; is "an original without a name is refused, and that is said" "1 ERROR: empty " "$? $(cut -c1-6 "$TMP/err") $(grep -o empty "$TMP/err") $(cat "$TMP/out")$(ls -d "$C" 2>/dev/null)"
+( cd "$TMP/copies" && "$SCRIPT" "$O" "" ) >"$TMP/out" 2>"$TMP/err"; is "dest: one without a name is refused, and that is said" "1 ERROR: empty" "$? $(cut -c1-6 "$TMP/err") $(grep -o empty "$TMP/err")"
 "$SCRIPT" --help >"$TMP/out" 2>"$TMP/err"; is "--help" "0 Usage" "$? $(cut -c1-5 "$TMP/out" | head -n 1)"
 "$SCRIPT" "$O" >"$TMP/out" 2>"$TMP/err"; is "dest: none is given" "1 Usage" "$? $(cut -c1-5 "$TMP/err" | head -n 1)"
 
@@ -1387,6 +1391,12 @@ refused "busy: somebody who never stops among the tags" 1 "" "somebody keeps cha
 world old_cp; printf 'x\n' > "$O/1.env"; stub 'for a; do case "$a" in --reflink*|-c*) echo "cp: illegal option" >&2; exit 64 ;; esac; done; exec "$REAL" "$@"'
 with_stub
 stands "old_cp: one that refuses the flags for copying without writing"
+
+# A git that is too old, by what it says of itself.
+gits() { printf '#!/bin/sh\ncase " $* " in *" version "*) echo "git version %s" ;; *) exec "%s" "$@" ;; esac\n' "$1" "$(command -v git)" > "$TMP/stub/git"; chmod +x "$TMP/stub/git"; with_stub; rm -f "${TMP:?}/stub/git"; }
+world old_git; rm -f "${TMP:?}/stub/cp"
+for f in 1.8.3.1 2.30.2 '2.31.8 (Apple Git-1)'; do gits "$f"; refused "old_git: $f" 1 "" "git 2.32 or newer is needed, and this is $f"; done
+O="$TMP/orig/not_git"; for f in 2.32.0 '2.39.5 (Apple Git-154)' 2.100.GIT 3.0.1 next; do gits "$f"; refused "old_git: not $f" 3 not-git ""; done
 
 # Another process commits all the time.
 world committing; ( for (( i = 0; i < 60; i++ )); do git -C "$O" commit -q --allow-empty -m "$i"; printf '%s\n' "$i" > "$O/a.txt"; git -C "$O" add a.txt; done ) >/dev/null 2>&1 &

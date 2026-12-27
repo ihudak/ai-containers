@@ -29,6 +29,7 @@
 # ── WHAT RUNS ON THE HOST ────────────────────────────────────────────────────
 # git only reads in the original: it takes no lock, runs no hook and no monitor,
 # and no protocol is allowed, so that it fetches nothing for a partial clone either.
+# It has to be 2.32 or newer: see below, where its version is asked for.
 #
 # In the copy git runs filters, git-lfs and git-crypt among them: without them the
 # files are not what they should be. A launch does that without being asked, so it
@@ -1464,10 +1465,18 @@ for arg in "$@"; do
   esac
 done
 (( ${#ARGS[@]} == 2 )) || { usage >&2; exit 1; }
+[[ -n "${ARGS[0]}" ]] || die "the original's path is empty"
+[[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" || die "no temporary folder can be made"
 ERR="$TMP/err"
+# GIT_CONFIG_GLOBAL, by which into() keeps the user's own settings away from the copy, came
+# with git 2.32, and an older one passes over it in silence.
+version="$(there / version 2>"$ERR")" || die "git does not work: $(reason)"
+version="${version#git version }"
+[[ ! "$version" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 2 || ( BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 32 ) )) \
+  || die "git 2.32 or newer is needed, and this is $(_ac_term "$version")"
 # What points git at another repository, should the caller have it set.
 unset GIT_CONFIG GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
   GIT_NAMESPACE GIT_SHALLOW_FILE GIT_PREFIX GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
