@@ -2481,6 +2481,10 @@ _prj_mv_interrupted() {
     exit "$1"
   fi
   _prj_sets_back
+  # What follows asks docker, which can hang. A signal has to end that again, and that
+  # alone: this goes on, and names the working copy that stays. The EXIT trap ignores
+  # signals anew.
+  trap ':' INT TERM HUP
   if (( _prj_mv_undo )); then
     _prj_mv_undo=0
     undo=(${_prj_mv_made[@]+"${_prj_mv_made[@]}"})
