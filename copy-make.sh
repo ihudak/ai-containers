@@ -82,8 +82,9 @@
 #     own in their place or on their way, also where a sparse checkout leaves that out. (But a
 #     folder that hides itself, by a .gitignore of its own in it, comes: see hidden());
 #   - all of them, where git cannot tell them from tracked ones: see wanted();
-#   - ignored links into the original, by a whole path, or by a relative one that leads there
-#     from where the copy lies; and those of which nobody could tell;
+#   - ignored links into the original, or to a folder above it, by a whole path, or by a
+#     relative one that leads there from where the copy lies; and those of which nobody could
+#     tell. (This is for whoever works in a copy on the host. An agent can make any link later);
 #   - settings of more than 8000 letters;
 #   - ignored files that may not be read, and the files of folders that somebody kept
 #     changing, or that went meanwhile;
@@ -571,15 +572,15 @@ through() {
     way="${way%/*}"
   done
 }
-# leads_into <path> <folder>…: the same, also by links or .. on the way, and where not all of
-# the way is there. In a process of its own, which goes there itself: by timed(), for anybody
-# can have written the path.
-leads_into() {
-  local way="$1" real
-  [[ "$1/" == */../* ]] || ! through "$@" || return 0
+# leads_back <path>: whether it leads into the original, by links or .. on the way too and where
+# not all of the way is there; or to a folder above it, from which each way in there is open. In
+# a process of its own, which goes there itself: by timed(), for anybody can have written it.
+leads_back() {
+  local way="$1"
+  [[ "$1/" == */../* ]] || ! through "$1" "$HERE" || return 0
   until cd -P -- "${way:-/}" 2>/dev/null; do way="${way%/*}"; done
-  real="$(pwd -P && printf .)"; real="${real%$'\n'.}"
-  through "$real" "${@:2}"
+  ! through "$PWD" "$HERE" || return 0
+  [[ "$way" == "$1" ]] && through "$ORIGINAL" .
 }
 # ups <path in the copy> <variable>: the way from that folder up to the copy's top.
 ups() {
@@ -1999,8 +2000,8 @@ branch_has() {
 # folders that they lie in. No git runs in the copy any more.
 plant() {
   local folder="${R_FOLDER[$1]}" checkout="${R_CHECKOUT[$1]}" common="${R_COMMON[$1]}" stand="$TMP/git.$1"
-  local i p name text way top HOLES=1
-  local -a far=() list=() names=() texts=() places=() crowded=() WHOLE=() WITHIN=("$HERE")
+  local i p name text way top gone_now=0 HOLES=1
+  local -a far=() near=() list=() names=() texts=() places=() crowded=() WHOLE=() WITHIN=("$HERE")
   local -A members=() is_one=()
   [[ -s "$stand/wanted" ]] || return 0
   mapfile -t -d '' list < "$stand/wanted"
@@ -2062,39 +2063,50 @@ plant() {
     names=("${list[@]:i:200}")
     mapfile -t texts < <(readlink "${names[@]}")
     (( ${#texts[@]} == ${#names[@]} )) || { texts=(); for p in "${names[@]}"; do text="$(readlink "$p"; printf .)"; texts+=("${text%$'\n'.}"); done; }
-    for p in "${!names[@]}"; do stays "${names[p]}" "${texts[p]}" || far+=("${names[p]}" "${texts[p]}"); done
+    for p in "${!names[@]}"; do if stays "${names[p]}" "${texts[p]}"; then near+=("${names[p]}" "${texts[p]}"); else far+=("${names[p]}" "${texts[p]}"); fi; done
   done
-  # Where the others lead only the disk knows, and one can name a disk that does not answer.
-  # Then nobody can say it of that one, and the rest is not worth another wait.
-  for (( i = 0; i < ${#far[@]}; i += 400 )); do
-    names=("${far[@]:i:400}")
+  follow far
+  # The text of the others is true as long as no link on their way leaves the copy. Mostly there is
+  # none, and there can be thousands of these.
+  (( gone_now * 2 == ${#far[@]} )) && ! LC_ALL=C grep -q '^120000 ' "$stand/files" || follow near
+}
+# follow <array of links in the copy, each with its text>, for plant(): takes those away that
+# leads_back(). Where a link leads only the disk knows, and one can name a disk that does not
+# answer. Then nobody can say it of that one, and the rest is not worth another wait.
+follow() {
+  local -n _fo_all="$1"
+  local i p
+  local -a names=() texts=()
+  gone_now=0
+  for (( i = 0; i < ${#_fo_all[@]}; i += 400 )); do
+    names=("${_fo_all[@]:i:400}")
     timed 60 lead_back "${names[@]}" > "$TMP/list"
     mapfile -t texts < "$TMP/list"
-    for p in "${!texts[@]}"; do [[ "${texts[p]}" != 0 ]] || { gone "${names[2 * p]}" || die "a link into the original cannot be removed"; INTO+=("${names[2 * p]#"$DEST/"}"); }; done
+    for p in "${!texts[@]}"; do [[ "${texts[p]}" != 0 ]] || { gone "${names[2 * p]}" || die "a link into the original cannot be removed"; INTO+=("${names[2 * p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); }; done
     (( 2 * ${#texts[@]} < ${#names[@]} )) || continue
-    for (( p = i + 2 * ${#texts[@]}; p < ${#far[@]}; p += 2 )); do gone "${far[p]}" || die "a link cannot be removed"; NO_ANSWER+=("${far[p]#"$DEST/"}"); done
+    for (( p = i + 2 * ${#texts[@]}; p < ${#_fo_all[@]}; p += 2 )); do gone "${_fo_all[p]}" || die "a link cannot be removed"; NO_ANSWER+=("${_fo_all[p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); done
     break
   done
 }
 # stays <link in the copy> <its text>, for plant(): whether the steps tell that it leads to
-# something in the copy, as most do.
+# something in the copy, as most do. A step up after a name tells nothing: that can be a link.
 stays() {
-  local rest="${1#"$DEST/"}" depth
+  local rest="${1#"$DEST/"}" depth named=""
   [[ "$2" != /* ]] || return 1
-  [[ "$2/" == */../* || "$2" == ../* || "$2" == .. ]] || return 0
+  [[ "$2/" == */../* || "$2/" == ../* ]] || return 0
   depth="${rest//[!\/]/}" depth="${#depth}" rest="$2/"
   while [[ -n "$rest" ]]; do
-    case "${rest%%/*}" in ..) (( --depth >= 0 )) || return 1 ;; ''|.) ;; *) (( ++depth )) ;; esac
+    case "${rest%%/*}" in ..) [[ -z "$named" ]] && (( --depth >= 0 )) || return 1 ;; ''|.) ;; *) named=1 ;; esac
     rest="${rest#*/}"
   done
 }
-# lead_back [<link in the copy> <its text>]…, by timed(): a line for each, 0 where it leads into the
-# original.
+# lead_back [<link in the copy> <its text>]…, by timed(): a line for each, 0 where it
+# leads_back().
 lead_back() {
   local path
   while (( $# > 0 )); do
     path="$2"; [[ "$path" == /* ]] || path="${1%/*}/$path"
-    if leads_into "$path" "$HERE"; then printf '0\n'; else printf '1\n'; fi
+    if leads_back "$path"; then printf '0\n'; else printf '1\n'; fi
     shift 2
   done
 }
@@ -2357,7 +2369,7 @@ work() {
   some WARNING "submodules are not in the copy whose name is not plain (letters, digits, . _ - /), or leads through another's$(in_container "${ODD_NAMES[@]}"). They are" "${ODD_NAMES[@]}"
   some WARNING "submodules are not in the copy whose git directory is not in .git/modules$(in_container "${ELSEWHERE[@]}"). Or, in the original, git submodule absorbgitdirs moves it there. $READ_FIRST They are" "${ELSEWHERE[@]}"
   some NOTE "submodules are not in the copy whose commit the original does not have$(in_container "${NOT_HERE[@]}"). They are" "${NOT_HERE[@]}"
-  some NOTE "ignored links into the original are not in the copy" "${INTO[@]}"
+  some NOTE "ignored links into the original are not in the copy, nor to a folder above it" "${INTO[@]}"
   some WARNING "ignored links are not in the copy, since the disk that the first names did not answer within a minute, and any can lead into the original" "${NO_ANSWER[@]}"
   finish "$(mode_of "$HERE")"
 }
