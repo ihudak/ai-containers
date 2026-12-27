@@ -431,6 +431,34 @@ want="$HOME/.ai-containers/.seeding/AB:12..cdef/ai-containers-repo-app--wc-1 van
 ok "a seeding record is kept per daemon, one that vanishes as it is read is none, and ps's start time is UTC's (TST-75)" test "$got" = "$want"
 [[ "$got" == "$want" ]] || printf '  got:  %s\n  want: %s\n' "$got" "$want"
 
+# ── sets of copies ──
+world; mkproj "$W/pr"; mkset "$W/pr" 2 "$W/pr"
+printf 'pr-2-4711|img|%s/2/pr\nplain|img|/elsewhere\nstranger|img|/elsewhere\ntheirs|img|/elsewhere\nold|img|/elsewhere\n' "$COP/pr" > "$FAKE_RUNNING"
+printf 'pr/2|%s|pr-2-4711\nprx/2|%s|stranger\npr/3|%s|theirs\npr/4||old\n' "$OWN" "$OWN" "$OTHER" > "$FAKE_SETS"
+r="$( source "$P"; if prj_running "$W/pr"; then printf 'rc=0'; else printf 'rc=%s' "$?"; fi )"
+ok "prj_running finds a container that works in a set by its label alone, unless another project's or another home's" \
+  [ "$r" = $'old (set 4)\npr-2-4711 (set 2)\nrc=0' ]
+ok "  … with one question to docker" bash -c '[ "$(grep -c "label=ai-containers.copyset" "$1")" = 1 ]' _ "$DOCKER_LOG"
+printf 'pr-2-4711|img|%s/.ai-containers/.agent-blocked\n' "$W/pr" > "$FAKE_RUNNING"
+r="$( source "$P"; prj_running "$W/pr" )"
+ok "  … and names one that mounts the project's .ai-containers too once" [ "$r" = $'old (set 4)\npr-2-4711 (set 2)' ]
+r="$( PATH="$TMP/bin-nosets:$PATH"; source "$P"; if prj_running "$W/pr" >/dev/null; then printf 'rc=0'; else printf 'rc=%s' "$?"; fi )"
+ok "prj_running is rc 2 where docker does not say which sets are in use, never none" [ "$r" = rc=2 ]
+world; mkproj "$W/pr"; mkproj "$W/other"; mkset "$W/other" 1
+( source "$P"; prj_running "$W/pr" || true )
+ok "prj_running of a project without copies does not ask for them" bash -c '! grep -q copyset "$1"' _ "$DOCKER_LOG"
+
+world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"
+rm -rf "$W/pr/.ai-containers"; mv "$COP/pr/.sets/project" "$W/record"
+found() { ( source "$P"; if prj_sets_find "$W/pr/.ai-containers"; then printf '%s' "$COPIES_PROJECT"; else printf 'rc=%s' "$?"; fi ); }
+r="$(found)"; ln -s "$COP/pr" "$COP/aaa"; ln -s "$W/record" "$COP/pr/.sets/project"; r+=" $(found)"
+rm -f "$COP/pr/.sets/project"; mv "$W/record" "$COP/pr/.sets/project"; r+=" $(found)"
+ok "prj_sets_find takes the folder of a project that is gone by its record, and nothing that is a link" [ "$r" = "rc=1 rc=1 $COP/pr" ]
+
+r="$( source "$P"; for e in /x/ui:copy /x/ui:copy/lib /x/ui:rw,copy /x/ui:copies /x/ui; do printf '%s ' "$(_prj_mount_dir "$e")"; done; if _prj_mount_ro /x/ui:copy; then printf ro; else printf rw; fi )"
+ok "_prj_mount_dir takes :copy for an option of an EXTRA_MOUNTS entry, which is not read-only" \
+  [ "$r" = "/x/ui /x/ui:copy/lib /x/ui /x/ui:copies /x/ui rw" ]
+
 echo
 # shellcheck disable=SC2154  # fails is the counter tests/lib-project-tool.sh defines
 [[ "$fails" == 0 ]] && { echo "ALL PASSED"; exit 0; } || { echo "$fails FAILED"; exit 1; }

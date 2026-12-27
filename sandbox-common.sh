@@ -91,7 +91,7 @@ env_key_denied() {
 env_key_portable() {
   case "$1" in
     IMAGE_NAME|AI_CONTAINER_GROUP|SANDBOX_MODE|SANDBOX_WORKDIR|\
-    SANDBOX_GIT_MAX|SANDBOX_LAUNCHER_MAX|\
+    SANDBOX_GIT_MAX|SANDBOX_LAUNCHER_MAX|SANDBOX_COPIES|SANDBOX_COPIES_IGNORED|\
     CONTAINER_CPUS|CONTAINER_MEMORY|CONTAINER_MEMORY_RESERVATION|CONTAINER_MEMORY_SWAP|\
     CONTAINER_NOFILE|CONTAINER_SHM_SIZE|CONTAINER_NAME|\
     REPO_BACKEND|REPOS_PATH|PREVIEW_PORTS|\
@@ -109,7 +109,8 @@ env_key_portable() {
 # GIT_USER_INITIALS (yours, in every branch the workflow
 # plugins create), AI_MACHINE_NAME (this machine's name, shown in the container's
 # status line), COLORTERM and TERM (what your terminal draws), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
-# checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_CONF (a
+# checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_COPIES_DIR
+# (where the copies of your repositories are made, and removed), SANDBOX_CONF (a
 # per-invocation override: it is read before these files load).
 env_key_machine_only() {
   case "$1" in
@@ -119,7 +120,7 @@ env_key_machine_only() {
     COPILOT_GITHUB_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|GITHUB_TOKEN|REPO_SEED_IMAGE|\
     GITLAB_TOKEN|GITLAB_HOST|HEROKU_API_KEY|\
     GIT_USER_INITIALS|AI_MACHINE_NAME|COLORTERM|TERM|\
-    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_CONF) return 0 ;;
+    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_COPIES_DIR|SANDBOX_CONF) return 0 ;;
   esac
   return 1
 }
@@ -912,6 +913,45 @@ selinux_security_opt() {
       return 1 ;;
   esac
   printf '%s\n' '--security-opt=label=disable'
+}
+
+# ── The seed helper image ────────────────────────────────────────────────────────
+
+# Built on demand from Dockerfile.seed, independent of the (large, slow) sandbox
+# image, which typically does not exist yet when repos are first seeded.
+seed_dockerfile="${script_dir}/Dockerfile.seed"
+
+# Ensure the seed helper image exists, building it on demand from Dockerfile.seed.
+# If REPO_SEED_IMAGE points at an image that is already present we use it as-is
+# (and never try to build it).
+#
+# Also resolves seed_selinux_opt, which every seed container passes: each one
+# bind-mounts a host path — the source tree, or ~/.ssh for a git repo, or a copy to
+# judge — and an SELinux daemon denies that to a labelled container
+# (selinux_security_opt()). Here because every path that runs
+# one comes through here after its arguments are validated and before it creates
+# or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
+# shellcheck disable=SC2034  # read by repo.sh, project.sh and copies-lib.sh
+seed_selinux_opt=""
+ensure_seed_image() {
+  # shellcheck disable=SC2034  # as above
+  seed_selinux_opt="$(selinux_security_opt)" || exit 1
+  if docker image inspect "$seed_image" >/dev/null 2>&1; then
+    return
+  fi
+  if [[ -n "${REPO_SEED_IMAGE:-}" ]]; then
+    printf 'ERROR: REPO_SEED_IMAGE="%s" not found. Pull or build it first.\n' "$seed_image" >&2
+    exit 1
+  fi
+  if [[ ! -f "$seed_dockerfile" ]]; then
+    printf 'ERROR: seed helper Dockerfile not found at %s\n' "$seed_dockerfile" >&2
+    exit 1
+  fi
+  printf 'Seed helper image "%s" not found — building it (one-time, ~40MB) ...\n' "$seed_image" >&2
+  if ! docker build -t "$seed_image" -f "$seed_dockerfile" "$script_dir" >&2; then
+    printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2
+    exit 1
+  fi
 }
 
 # ── Ruby home (~/.rvm) volume ───────────────────────────────────────────────────

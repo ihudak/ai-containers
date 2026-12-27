@@ -1,5 +1,6 @@
-# Dockerfile.seed — lightweight helper image used ONLY by repo.sh to seed and
-# sync repo volumes (cp / chown / git clone / git pull / rsync / du).
+# Dockerfile.seed — lightweight helper image used by repo.sh to seed and sync repo
+# volumes (cp / chown / git clone / git pull / rsync / du), and by copies-lib.sh to
+# judge what is unfinished in a container's copies, without network and read-only.
 #
 # This image is intentionally decoupled from the main sandbox Dockerfile: seeding
 # a repo volume needs only basic POSIX tools plus git/ssh/rsync, and it happens

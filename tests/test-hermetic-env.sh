@@ -4,7 +4,8 @@
 # REPOS: the launch mounts those real directories writable, and WRITES into the
 # git repositories it protects there (sandbox.sh: launcher_ro_overlay(), the
 # commondir placeholder). On 2026-10-06 a suite run did exactly that to a real
-# vault, through a test that never unset them.
+# vault, through a test that never unset them. Nor their SANDBOX_COPIES, which would
+# have that launch work in copies.
 #
 # Two layers, both checked: tests/run-all.sh unsets them for every test it runs,
 # and every test that runs sandbox.sh unsets them itself, for a run on its own.
@@ -14,7 +15,7 @@ fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
-need=(VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS)
+need=(VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_COPIES)
 # scrubs <file>: one `unset` line names every variable in $need.
 scrubs() {
   local v line

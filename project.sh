@@ -6,11 +6,12 @@ unset CDPATH  # a relative cd follows it and prints the directory (bugs review G
 #
 # A project's setup is several things in several places: its .ai-containers/
 # working copy, its line in this checkout's projects.conf, its line in
-# ~/.ai-containers/image-projects.conf, its image, and the :rwcopy working-copy
-# volumes made for it. project-init.sh makes them; nothing removed or moved
-# them, so deleting or relocating a project left every other piece behind.
-# 'rm', 'mv' and 'gc' keep the pieces in step; 'init', 'report' and 'sync' are
-# the tools that already existed, reached from here.
+# ~/.ai-containers/image-projects.conf, its image, the :rwcopy working-copy
+# volumes made for it, and with SANDBOX_COPIES its sets of copies.
+# project-init.sh makes them; nothing removed or moved them, so deleting or
+# relocating a project left every other piece behind. 'rm', 'mv' and 'gc' keep
+# the pieces in step; 'init', 'report' and 'sync' are the tools that already
+# existed, reached from here.
 #
 # Scope: a project's own setup ONLY. Groups (~/.ai-containers/<group>/, their
 # Ruby and temp volumes) are group.sh's, and repo volumes are repo.sh's; neither is
@@ -22,7 +23,7 @@ _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # launcher reads the shell's value first (load_env_defaults() fills only what is
 # unset), and never this engine's files (prj_launch_env).
 declare -gA _prj_shell=()
-for _prj_k in VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH REPO_VOLUME_PREFIX EXTRA_MOUNTS REPOS; do
+for _prj_k in VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH REPO_VOLUME_PREFIX EXTRA_MOUNTS REPOS SANDBOX_COPIES_DIR; do
   if [[ -n "${!_prj_k+x}" ]]; then _prj_shell["$_prj_k"]="${!_prj_k}"; fi
 done
 unset _prj_k
@@ -42,6 +43,9 @@ source "${_here}/repo.sh"
 source "${_here}/project-files.sh"
 # shellcheck source=version.sh
 source "${_here}/version.sh"
+# The sets of copies a project has with SANDBOX_COPIES (copies_*).
+# shellcheck source=copies-lib.sh
+source "${_here}/copies-lib.sh"
 
 prj_conf="${_here}/projects.conf"
 
@@ -71,6 +75,9 @@ Notes:
     registries know; gc --all offers those too: copies made before owner labels,
     or from a distro or user that no longer exists. rm and mv never take another
     home's.
+  - A project's sets of copies (SANDBOX_COPIES) go with it: rm removes them, mv
+    takes them along, and gc offers those of projects that are gone. --yes never
+    removes one with unfinished work: rm then refuses, and gc leaves it.
 EOF2
 }
 
@@ -376,15 +383,219 @@ _prj_only_dot() (
   exit 0
 )
 
+# ── sets of copies (SANDBOX_COPIES) ──
+# copies-lib.sh knows what a set is, who has one and what is unfinished in it.
+# Here: which sets a project has, also one that is gone, and what rm, mv and gc
+# do with them.
+
+# _prj_sets_of <folder for the copies> <launcher directory, without links>: sets
+# COPIES_PROJECT to the folder in it that says it belongs to that directory, which
+# need not be there any more; rc 1 when there is none. It goes by _copies_read, as copies_project does.
+_prj_sets_of() {
+  local f
+  for f in "$1"/*/; do
+    f="${f%/}"
+    [[ ! -L "$f" && ! -L "$f/.sets" ]] && _copies_read "$f/.sets/project" || continue
+    if [[ "$_copies_text" == "$2" ]]; then COPIES_PROJECT="$f"; return 0; fi
+  done
+  return 1
+}
+
+# prj_sets_find <dot> [<dot with its settings>]: sets COPIES_PROJECT, the folder
+# that holds the sets of the project whose launcher directory is <dot>, or was:
+# one that is gone is known by the path that stands in the folder. rc 1 when it
+# has none, 2 when that cannot be told, which is said. A folder for the copies
+# that cannot be used, a link say, is nothing to a project without copies: one
+# whose settings ask for none, and that has none behind it or in the default one.
+prj_sets_find() {
+  local dot="$1" phys dir named
+  COPIES_PROJECT=""
+  SANDBOX_COPIES_DIR="$(prj_launch_env "${2:-$dot}" SANDBOX_COPIES_DIR)"
+  phys="$(_prj_phys "$dot")"
+  if ! dir="$(copies_dir 2>/dev/null)"; then
+    named="${SANDBOX_COPIES_DIR/#\~/$HOME}"
+    if [[ "$(prj_env "${2:-$dot}" SANDBOX_COPIES off)" == off ]] && ! _prj_sets_of "$HOME/ai-containers-copies" "$phys" \
+       && ! { [[ "$named" == /* ]] && _prj_sets_of "$named" "$phys"; }; then return 1; fi
+    COPIES_PROJECT=""
+    copies_dir >/dev/null || return 2
+  fi
+  [[ -d "$dir" ]] || return 1
+  if [[ ! -r "$dir" || ! -x "$dir" ]]; then
+    printf 'ERROR: the folder for the copies may not be read: %s\n' "$(_ac_term "$dir")" >&2
+    return 2
+  fi
+  if [[ -d "$dot" ]]; then copies_project "$dot"; else _prj_sets_of "$dir" "$phys"; fi
+}
+
+# _prj_sets_unnamed <dot>: the folders, one a line, that have a name of that
+# project's (copies_names) and sets in them, but do not say whose they are: no
+# launch uses such a one, and nothing else would name it. After prj_sets_find.
+_prj_sets_unnamed() {
+  local dir name
+  dir="$(copies_dir 2>/dev/null)" || return 0
+  while IFS= read -r name; do
+    [[ -d "$dir/$name/.sets" && ! -L "$dir/$name" ]] || continue
+    if ! _copies_read "$dir/$name/.sets/project" || [[ "$_copies_text" != /* ]]; then printf '%s\n' "$dir/$name"; fi
+  done < <(copies_names "$(_prj_phys "$1")")
+}
+
+# _prj_sets_containers [any]: the running containers that work in a set of
+# COPIES_PROJECT, by their label, `<set>|<name>` a line. Another home on this
+# docker has copies of its own under the same names, so its containers do not
+# count, unless with any. rc 1 when docker could not list them.
+_prj_sets_containers() {
+  local out label owner name own
+  out="$(docker ps --filter label=ai-containers.copyset \
+    --format '{{.Label "ai-containers.copyset"}}|{{.Label "ai-containers.owner"}}|{{.Names}}' 2>/dev/null)" || return 1
+  own="$(prj_owner)" || own=""
+  while IFS='|' read -r label owner name; do
+    [[ -n "$name" && "${label%/*}" == "${COPIES_PROJECT##*/}" ]] || continue
+    if [[ -n "${1:-}" || -z "$owner" || -z "$own" || "$owner" == "$own" ]]; then printf '%s|%s\n' "${label##*/}" "$name"; fi
+  done <<< "$out"
+}
+
+# _prj_sets_look <removed|changed> <dot> [<dot with its settings>]: prj_sets_find,
+# with no folder being fine; exit 1 when it cannot be told.
+_prj_sets_look() {
+  local rc=0
+  prj_sets_find "${@:2}" || rc=$?
+  (( rc == 2 )) || return 0
+  printf '       So whether this project has sets of copies cannot be told; refusing. Nothing was %s.\n' "$1" >&2
+  exit 1
+}
+
+# _prj_sets_until_exit: the sets that this run takes in COPIES_PROJECT from here on
+# are let go when it ends, however it does: _prj_sets_release is then its EXIT
+# trap, for each folder of _prj_sets_held. Not a child's that a fork left with it.
+# Sets that mv had carried go back first, unless .ai-containers has followed them:
+# as _prj_mv_interrupted does it, with no signal and no failed printf in its way.
+_prj_sets_held=() _prj_sets_shell=""
+_prj_sets_until_exit() { _prj_sets_held+=("$COPIES_PROJECT"); _prj_sets_shell="$BASHPID"; trap _prj_sets_release EXIT; }
+_prj_sets_release() {
+  [[ "$BASHPID" == "$_prj_sets_shell" ]] || return 0
+  set +e; trap '' PIPE INT TERM HUP
+  _prj_mv_has_landed || _prj_sets_back
+  for COPIES_PROJECT in "${_prj_sets_held[@]}"; do copies_release; done
+  [[ -z "$_prj_sets_tmp" ]] || rm -f -- "$_prj_sets_tmp"
+}
+
+# _prj_sets_take <removed|changed>: takes every set in COPIES_PROJECT, so that no
+# launch gets one between the listing and what is done with it; exit 1 when
+# somebody has one, naming both.
+_prj_sets_listed=""
+_prj_sets_take() {
+  local n rc who
+  local -a sets=()
+  mapfile -t sets < <(copies_sets)
+  _prj_sets_listed="$COPIES_PROJECT|${sets[*]}"
+  if (( ${#sets[@]} )); then _prj_sets_until_exit; fi
+  for n in "${sets[@]}"; do
+    rc=0; copies_hold "$n" || rc=$?
+    case "$rc" in
+      0) continue ;;
+      1) who="$(copies_holder "$n")" || who="a launch"
+         printf 'ERROR: set %s of this project'"'"'s copies is in use by %s. End that first; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
+      *) printf '       Nothing was %s.\n' "$1" >&2 ;;
+    esac
+    exit 1
+  done
+}
+
+# _prj_sets_again <removed|changed> <dot> [<dot with its settings>]: exit 1 when a
+# launch has made a set since _prj_sets_take: it was not listed.
+_prj_sets_again() {
+  local -a sets=()
+  _prj_sets_look "$@"
+  mapfile -t sets < <(copies_sets)
+  [[ "$COPIES_PROJECT|${sets[*]}" != "$_prj_sets_listed" ]] || return 0
+  printf 'ERROR: a launch has made a set of copies since the listing. Run this again; nothing was %s.\n' "$1" >&2
+  exit 1
+}
+
+# _prj_set_look <n>: looks at set <n> of COPIES_PROJECT, which this run has taken.
+# _prj_set_text is then what a listing shows of it: its folder, its copies, what
+# holds of it as a whole, and below that what copies_describe says. rc 1 unless
+# all of it was read and nothing unfinished found. Its status is kept for
+# _prj_sets_unchanged. In this shell, and through a file: copies_describe says
+# once that it looks, and tries once to build the image it needs.
+_prj_set_text="" _prj_sets_tmp=""
+declare -A _prj_set_was=()
+_prj_set_look() {
+  local n="$1" rc=0 whole names=""
+  [[ -n "$_prj_sets_tmp" ]] || _prj_sets_tmp="$(mktemp)" || exit 1
+  copies_describe "$n" > "$_prj_sets_tmp" || rc=$?
+  _prj_set_was["$COPIES_PROJECT/$n"]="$rc"
+  case "$rc" in
+    0) whole="nothing unfinished" ;;
+    1) whole="UNFINISHED WORK" ;;
+    *) whole="NOT CHECKED, so it can hold work that is not listed" ;;
+  esac
+  if (( ${#COPIES_NAMES[@]} )); then printf -v names '%s, ' "${COPIES_NAMES[@]}"; else names="empty, "; fi
+  _prj_set_text="$(printf '  %-11s %s (%s) — %s\n' "set $n" "$(_ac_term "$COPIES_PROJECT/$n")" "$(_ac_term "${names%, }")" "$whole"
+    sed 's/^/              /' "$_prj_sets_tmp")"
+  (( rc == 0 ))
+}
+# _prj_sets_unchanged <n>...: after the question, before anything goes: exit 1 when
+# one of those sets is not as _prj_set_look found it, which is said: somebody can
+# have written into it on this machine.
+_prj_sets_unchanged() {
+  local n
+  for n in "$@"; do copies_unchanged "$n" "${_prj_set_was["$COPIES_PROJECT/$n"]}" || exit 1; done
+}
+
+# _prj_sets_drop <n>...: removes those sets of COPIES_PROJECT, which this run has
+# taken, then the folder once no set is left; it stays when it holds anything
+# else. Each is asked once more right before it goes, since removing the ones
+# before it can take a while. rc 1 when one has changed or could not be removed:
+# that and those after it stay, and what is gone and what is not is said.
+_prj_sets_drop() {
+  local n gone="" rc=0
+  for n in "$@"; do
+    # copies_unchanged says that nothing is removed, which holds no longer.
+    if ! copies_unchanged "$n" "${_prj_set_was["$COPIES_PROJECT/$n"]}" 2>/dev/null; then
+      printf 'ERROR: set %s has changed since it was listed, and stays. Look at it, and run this again.\n' "$n" >&2; rc=1
+    elif ! copies_drop "$n"; then rc=1; fi
+    (( rc == 0 )) || break
+    gone+="${gone:+ }$n"; printf 'Removed set %s of the copies.\n' "$n"
+  done
+  if (( rc )); then
+    printf '       Sets of copies removed: %s. Still there: %s.\n' "${gone:-none}" "$(copies_sets | paste -sd ' ' -)" >&2
+    return 1
+  fi
+  [[ -z "$(copies_sets)" ]] || return 0
+  rm -rf -- "${COPIES_PROJECT:?}/.sets"
+  rm -f -- "${COPIES_PROJECT:?}/.DS_Store"
+  if rmdir -- "$COPIES_PROJECT" 2>/dev/null; then printf 'Removed %s.\n' "$(_ac_term "$COPIES_PROJECT")"
+  else printf 'NOTE: %s holds more than sets of copies, and is kept.\n' "$(_ac_term "$COPIES_PROJECT")" >&2; fi
+}
+
+# _prj_sets_have <dir>: a set of COPIES_PROJECT holds a copy of that repository.
+_prj_sets_have() {
+  local n i phys
+  local -a sets=() repos=()
+  phys="$(_prj_phys "$1")"
+  mapfile -t sets < <(copies_sets)
+  for n in "${sets[@]}"; do
+    mapfile -d '' -t repos < <(copies_repos "$n")      # name, original, name, original, …
+    for (( i = 1; i < ${#repos[@]}; i += 2 )); do
+      if [[ "${repos[i]}" == "$phys" || "${repos[i]}" -ef "$1" ]]; then return 0; fi
+    done
+  done
+  return 1
+}
+
 # prj_running <root>: the running containers of that project, one name per line:
 # those that bind-mount its .ai-containers or anything under it (a launch from
 # runme.sh mounts its output directories there, and its launcher read-only), in
-# either spelling of the path, and those whose image is its IMAGE_NAME. rc 0 when
-# it named any, 1 when none runs, 2 when docker could not list them: that is
-# never read as "none". With no settings to read, by mounts only: the default
-# image name is no evidence that a container is this project's.
+# either spelling of the path, those whose image is its IMAGE_NAME, and those
+# whose label says that they work in one of its sets of copies, which is then
+# named behind them: in `open` mode such a container has no mount of
+# .ai-containers. rc 0 when it named any, 1 when none runs, 2 when docker could
+# not list them: that is never read as "none". With no settings to read, not by
+# the image: the default image name is no evidence that a container is this
+# project's.
 prj_running() {
-  local dot phys name src names
+  local dot phys name src names n
   local -A seen=()
   dot="$(_prj_strip "$1")/.ai-containers"
   phys="$(_prj_phys "$dot")"
@@ -402,6 +613,12 @@ prj_running() {
     names="$(docker ps --filter "ancestor=$(prj_env "$dot" IMAGE_NAME ai-sandbox)" --format '{{.Names}}' 2>/dev/null)" || return 2
     while IFS= read -r name; do
       if [[ -n "$name" ]]; then seen["$name"]=1; fi
+    done <<< "$names"
+  fi
+  if prj_sets_find "$dot" 2>/dev/null; then
+    names="$(_prj_sets_containers)" || return 2
+    while IFS='|' read -r n name; do
+      if [[ -n "$name" ]]; then unset "seen[$name]"; seen["$name (set $n)"]=1; fi
     done <<< "$names"
   fi
   (( ${#seen[@]} )) || return 1
@@ -833,10 +1050,11 @@ _prj_guard() {
 }
 
 # cmd_rm <project> [--yes]: remove a project's setup — its working copies, its
-# image, its .ai-containers, its records — after listing all of it and what each
-# working copy would lose. Ordered so that a failure part-way leaves the
-# projects.conf line (a re-run finds the project and finishes) until nothing
-# else is left to point at.
+# sets of copies, its image, its .ai-containers, its records — after listing all
+# of it and what each working copy and each set would lose. --yes is no answer
+# for unfinished work in a set: then nothing is removed. Ordered so that a
+# failure part-way leaves the projects.conf line (a re-run finds the project and
+# finishes) until nothing else is left to point at.
 cmd_rm() {
   local arg="" assume_yes=0 a
   for a in "$@"; do
@@ -860,6 +1078,8 @@ cmd_rm() {
     exit 1
   fi
   _prj_refuse_running "" "$PRJ_ROOT" removed
+  _prj_sets_look removed "$PRJ_DOT"
+  _prj_sets_take removed
 
   # What is there, and what removing it would lose — gathered before anything goes.
   # img stays empty when nothing says which image the project used.
@@ -885,6 +1105,16 @@ cmd_rm() {
     if risk="$(prj_copy_risk "${copies[i]}")"; then :; else at_risk=$((at_risk + 1)); fi
     risks[i]="$risk"
   done
+  local n text
+  local -a sets=() set_texts=() sets_work=()
+  while IFS= read -r line; do
+    kept+=("  copies      $(_ac_term "$line") — kept: its file .sets/project does not say which project it belongs to")
+  done < <(_prj_sets_unnamed "$PRJ_DOT")
+  mapfile -t sets < <(copies_sets)
+  for n in "${sets[@]}"; do
+    _prj_set_look "$n" || sets_work+=("$n")
+    set_texts+=("$_prj_set_text")
+  done
   local notes; notes="$(prj_unused_shared "$PRJ_ROOT")"
   # The root goes only if .ai-containers is all it holds now (a setup kept in a
   # directory of its own); a repository it was added to stays.
@@ -906,6 +1136,7 @@ cmd_rm() {
     fi
     printf '              If %s was moved rather than deleted, answer no and run ./project.sh mv %s <new-dir>:\n' "$t_root" "$q_root"
     printf '              rm would remove its working copies, which mv carries to the new place.\n'
+    if (( ${#sets[@]} )); then printf '              The same goes for its sets of copies.\n'; fi
   fi
   if (( rm_root )); then printf '  directory   %s (it holds nothing else)\n' "$(_ac_term "$root")"; fi
   printf '  registry    %s (projects.conf)\n' "$t_root"
@@ -923,8 +1154,26 @@ cmd_rm() {
     printf '  working copy %s — %s\n' "$(_prj_copy_desc "${copies[i]}")" "${risks[i]}"
   done
   if (( at_risk )); then printf '%d working cop(y/ies) at risk or not checked.\n' "$at_risk"; fi
+  if [[ -n "$COPIES_PROJECT" ]]; then
+    text="its sets of copies"; if (( ! ${#sets[@]} )); then text="no set of copies is left in it"; fi
+    printf '  copies      %s (%s)\n' "$(_ac_term "$COPIES_PROJECT")" "$text"
+    for text in "${set_texts[@]}"; do printf '%s\n' "$text"; done
+  fi
+  if (( ${#sets_work[@]} )); then
+    printf '%d set(s) of copies with unfinished work or not checked: %s.\n' "${#sets_work[@]}" "${sets_work[*]}"
+  fi
   if (( ${#kept[@]} )); then printf 'Kept:\n'; printf '%s\n' "${kept[@]}"; fi
 
+  if (( assume_yes && ${#sets_work[@]} )); then
+    printf 'ERROR: --yes does not remove unfinished work, and set(s) %s of the copies hold some, or could\n' "${sets_work[*]}" >&2
+    printf '       not be checked (see above). To be asked about them, run this without --yes:\n' >&2
+    printf '         ./project.sh rm %s\n' "$q_root" >&2
+    if [[ -d "$PRJ_DOT" ]]; then
+      printf '       Or remove them first:\n         cd %s && ./copies.sh rm %s\n' "$(_prj_q "$PRJ_DOT")" "${sets_work[*]}" >&2
+    fi
+    printf '       Nothing was removed.\n' >&2
+    exit 1
+  fi
   if ! confirm "Remove all of the above?"; then
     printf 'Nothing was removed.\n' >&2
     exit 1
@@ -932,6 +1181,8 @@ cmd_rm() {
   # A launch during the question (runme.sh started in another terminal) would
   # find its setup gone under it.
   _prj_refuse_running " (it started after the listing)" "$PRJ_ROOT" removed
+  _prj_sets_again removed "$PRJ_DOT"
+  _prj_sets_unchanged "${sets[@]}"
 
   # 1. The working copies. A failure stops everything: the line stays, so a
   #    re-run finds the project and the copies it has left.
@@ -943,6 +1194,13 @@ cmd_rm() {
     fi
     printf 'Removed the working copy %s.\n' "$(_ac_term "$wc")"
   done
+  #    The sets of copies, by the same rule.
+  #    One that a launch has made meanwhile stops it too.
+  if [[ -n "$COPIES_PROJECT" ]] && { ! _prj_sets_drop "${sets[@]}" || [[ -n "$(copies_sets)" ]]; }; then
+    printf 'ERROR: not every set of copies could be removed (see above), or a launch has made one meanwhile.\n' >&2
+    printf '       The project is kept; run ./project.sh rm %s again once they can be.\n' "$q_root" >&2
+    exit 1
+  fi
   # 2. The image, only if the listing said it goes (prj_image_remove checks again).
   if (( img_ok )); then prj_image_remove "$img" "$id"; fi
   # 3. The directory. rm -rf removes a link it meets inside, never what it points
@@ -1241,6 +1499,88 @@ prj_copy_volume() {
   return 1
 }
 
+# _prj_sets_place <dot>: prints where the folder COPIES_PROJECT goes once <dot> is
+# the project's launcher directory. A launch from there looks for two names
+# (copies_names): a folder that has one of them stays, else it takes the first
+# that is free. rc 1, said, when neither is, or when the folder for the copies and
+# the new place lie one in the other, which a launch refuses.
+_prj_sets_place() {
+  local dot root dir="${COPIES_PROJECT%/*}" name
+  local -a names=()
+  dot="$(_prj_phys "$1")"; root="${dot%/.ai-containers}"
+  if _prj_within "$dir" "$root" || _prj_within "$root" "$dir"; then
+    printf 'ERROR: %s, the folder for the copies, and %s lie one in the other, which a\n' "$(_ac_term "$dir")" "$(_ac_term "$root")" >&2
+    printf '       launch refuses. Choose another <new-dir>. Nothing was changed.\n' >&2
+    return 1
+  fi
+  mapfile -t names < <(copies_names "$dot")
+  for name in "${names[@]}"; do
+    if [[ "${COPIES_PROJECT##*/}" == "$name" ]]; then printf '%s' "$COPIES_PROJECT"; return 0; fi
+  done
+  for name in "${names[@]}"; do
+    if [[ ! -e "$dir/$name" && ! -L "$dir/$name" ]]; then printf '%s' "$dir/$name"; return 0; fi
+  done
+  printf 'ERROR: %s and %s are both taken, and a launch from the\n' "$(_ac_term "$dir/${names[0]}")" "$(_ac_term "$dir/${names[1]}")" >&2
+  printf '       new place looks for the sets of copies nowhere else. Move one of them away, or choose\n' >&2
+  printf '       another <new-dir>. Nothing was changed.\n' >&2
+  return 1
+}
+
+# _prj_sets_carry <to> <dot>: gives COPIES_PROJECT the name <to> and to the project
+# whose launcher directory <dot> is. rc 1 when either fails; _prj_sets_back then
+# undoes what was done, as it does for a move that fails or is interrupted later.
+# _prj_mv_sets is what it goes by, until the sets are back: the old name, the new
+# one, the folder's inode and the launcher directory that stood in it. Where it
+# fails, which it says once, the EXIT trap tries it again.
+_prj_mv_sets=() _prj_mv_sets_told=""
+_prj_sets_carry() {
+  local ino
+  _copies_read "$COPIES_PROJECT/.sets/project" && ino="$(_prj_ino "$COPIES_PROJECT")" || return 1
+  _prj_mv_sets=("$COPIES_PROJECT" "$1" "$ino" "$_copies_text")
+  if [[ "$1" != "$COPIES_PROJECT" ]]; then
+    _prj_mv_to "$COPIES_PROJECT" "$1" && _prj_landed "$ino" "$1" || return 1
+  fi
+  COPIES_PROJECT="$1"; _prj_sets_held=("$1")
+  _copies_put "$1/.sets/project" "$(_prj_phys "$2")" replace
+}
+_prj_sets_back() {
+  local from to ino owner now
+  (( ${#_prj_mv_sets[@]} )) || return 0
+  from="${_prj_mv_sets[0]}" to="${_prj_mv_sets[1]}" ino="${_prj_mv_sets[2]}" owner="${_prj_mv_sets[3]}"
+  # The last is where a mv without -T puts it when something took the name.
+  for now in "$from" "$to" "$to/${from##*/}"; do
+    if [[ -d "$now" && "$(_prj_ino "$now")" == "$ino" ]]; then break; fi
+    now=""
+  done
+  if [[ -n "$now" && ( "$now" == "$from" || ( ! -e "$from" && ! -L "$from" ) ) ]] \
+     && { [[ "$now" == "$from" ]] || _prj_mv_to "$now" "$from"; }; then
+    COPIES_PROJECT="$from"; _prj_sets_held=("$from")
+    if _copies_put "$from/.sets/project" "$owner" replace; then
+      _prj_mv_sets=()
+      printf 'The sets of copies are in %s again.\n' "$(_ac_term "$from")" >&2
+      return 0
+    fi
+  fi
+  [[ -z "$_prj_mv_sets_told" ]] || return 0
+  _prj_mv_sets_told=1
+  printf 'ERROR: the sets of copies could not be put back. They are in %s, and belong in\n' "$(_ac_term "${now:-$to}")" >&2
+  printf '       %s, whose file .sets/project has to say %s.\n' "$(_ac_term "$from")" "$(_ac_term "$owner")" >&2
+}
+
+# _prj_sets_rebase <from> <to>: a copy whose original lay in <from>, is not there
+# any more and is in the same place under <to> belongs to that one now: the next
+# launch would take it for another repository's, and make a second copy. rc 1
+# when that cannot be written.
+_prj_sets_rebase() {
+  local rec now
+  for rec in "$COPIES_PROJECT"/.sets/[1-9]*/original.*; do
+    _copies_read "$rec" && [[ "$_copies_text" == /* && ! -e "$_copies_text" ]] || continue
+    now="$(_prj_rebase "$_copies_text" "$1" "$2")"
+    [[ -n "$now" && -d "$now" ]] || continue
+    _copies_put "$rec" "$(_prj_phys "$now")" replace || return 1
+  done
+}
+
 # _prj_unmake <volume>...: remove the copies this run made, before anything old
 # went, so that a failure leaves the project as it was.
 _prj_unmake() {
@@ -1272,7 +1612,7 @@ _prj_load_init() {
 # only when each option is one `-v` takes; any other ':' belongs to the path.
 # The options below are the list in sandbox.sh's `_bind_opts_ok()`, and must stay
 # that list: an option one has and the other lacks splits an entry differently.
-_prj_mount_opt='(ro|rw|z|Z|cached|delegated|consistent|nocopy|shared|slave|private|rshared|rslave|rprivate)'
+_prj_mount_opt='(ro|rw|copy|z|Z|cached|delegated|consistent|nocopy|shared|slave|private|rshared|rslave|rprivate)'
 _prj_mount_dir() {
   local ent="$1"
   if [[ "$ent" == *:* && "${ent##*:}" =~ ^${_prj_mount_opt}(,${_prj_mount_opt})*$ ]]; then ent="${ent%:*}"; fi
@@ -1344,7 +1684,7 @@ _prj_mounts_rewrite() {
   if (( ! done )); then emit_env_list EXTRA_MOUNTS "$2"; fi
 }
 
-# prj_add_mount <dot> <path> [check]: add <path> to EXTRA_MOUNTS in
+# prj_add_mount <dot> <path> [check|write] [copy]: add <path> to EXTRA_MOUNTS in
 # <dot>/sandbox.local.env, made if absent, unless an entry already covers it —
 # is it or a directory above it, its :<options> aside, either spelling, and not
 # read-only — which is then named in PRJ_MOUNT_COVER and nothing is written. A
@@ -1354,9 +1694,12 @@ _prj_mounts_rewrite() {
 # or several, is replaced by emit_env_list's lines for the old entries and
 # <path>, and the result read back as the launcher reads it: the list must be the
 # old one plus <path>, and every other key as it was, or the file is not written
-# (rc 1). Read by _proj_read and written by _proj_write: the project directory is
-# the agent's to write, and a link planted there is refused, never followed. With
-# check, all of it but the write. A path holding whitespace, unless an entry
+# (rc 1). With copy, <path> is added as <path>:copy, for the launcher to mount a
+# copy of it (SANDBOX_COPIES), and only an entry for <path> itself covers it:
+# through one for a directory above it the container sees the original. Read by
+# _proj_read and written by _proj_write: the project directory is the agent's to
+# write, and a link planted there is refused, never followed. With check, all of
+# it but the write. A path holding whitespace, unless an entry
 # covers it, is rc 1: it cannot be an entry, since they are separated by it.
 PRJ_MOUNT_COVER=""
 PRJ_MOUNT_RO=""
@@ -1381,8 +1724,20 @@ _prj_mounts_cover() {
   done
   return 1
 }
+# _prj_mounts_cover_copy <path> <entry>...: the same, by entries for <path> itself.
+_prj_mounts_cover_copy() {
+  local path="$1" phys e d
+  local -a same=()
+  shift
+  phys="$(_prj_phys "$path")"
+  for e in "$@"; do
+    d="$(_prj_mount_dir "$e")"
+    if [[ "$(_prj_phys "${d/#\~/$HOME}")" == "$phys" ]]; then same+=("$e"); fi
+  done
+  _prj_mounts_cover "$path" "${same[@]}"
+}
 prj_add_mount() {
-  local dot="$1" path file mode="${3:-}" tmpd perms entry list bad=0
+  local dot="$1" path file mode="${3:-}" copy="${4:-}" tmpd perms entry list bad=0
   local -a ents=() got=()
   path="$(_prj_strip "$2")"; file="$dot/sandbox.local.env"; PRJ_MOUNT_COVER=""; PRJ_MOUNT_RO=""
   if ! _prj_load_init; then
@@ -1401,7 +1756,7 @@ prj_add_mount() {
     perms="$_proj_perms"
   fi
   read -r -a ents <<<"$(_prj_env_get "$tmpd/old" EXTRA_MOUNTS)" || true
-  if _prj_mounts_cover "$path" ${ents[@]+"${ents[@]}"}; then rm -rf "$tmpd"; return 0; fi
+  if "_prj_mounts_cover${copy:+_copy}" "$path" ${ents[@]+"${ents[@]}"}; then rm -rf "$tmpd"; return 0; fi
   if [[ "$path" == *[[:space:]]* ]]; then
     rm -rf "$tmpd"
     printf 'ERROR: %s holds whitespace, which separates EXTRA_MOUNTS entries; it cannot be one.\n' "$(_ac_term "$path")" >&2
@@ -1409,7 +1764,7 @@ prj_add_mount() {
   fi
   # A path holding ':' takes its mode: sandbox.sh would read a last part such as
   # `ro` as one.
-  entry="$path"; if [[ "$path" == *:* ]]; then entry="$path:rw"; fi
+  entry="$path"; if [[ -n "$copy" ]]; then entry="$path:copy"; elif [[ "$path" == *:* ]]; then entry="$path:rw"; fi
   list="${ents[*]-}"; list="${list:+$list }$entry"
   if ! _prj_mounts_rewrite "$tmpd/old" "$list" > "$tmpd/new"; then bad=1; fi
   if [[ "$(_prj_env_dump "$tmpd/old" EXTRA_MOUNTS)" != "$(_prj_env_dump "$tmpd/new" EXTRA_MOUNTS)" ]]; then bad=1; fi
@@ -1455,13 +1810,19 @@ _prj_tracks_dot() {
 # or mount twice under one name. A project already moved by hand (<project>
 # holds no .ai-containers, <new-dir> does) gets all of that but the move, its old
 # path registered or not (gc may have dropped its line, and with it removed the
-# copies, which are then gone). Everything is listed first. Nothing old goes
-# before what replaces it is checked: the working copies are copied and checked,
+# copies, which are then gone). Its sets of copies (SANDBOX_COPIES) go along:
+# their folder takes a name that a launch from the new place looks for, and says
+# whose it is; and where a set holds a copy of the directory it leaves, or the
+# project's settings say SANDBOX_COPIES=on, that directory is added as one to be
+# copied, or later launches would leave the copies, and the work in them, unused.
+# Everything is listed first. Nothing old goes before what replaces it is
+# checked: the working copies are copied and checked, the sets of copies carried,
 # then the directory moved (across filesystems: copied, checked, and only then
 # removed), then the old copies removed. A failure or an interrupt before the
-# checked copy of .ai-containers has landed undoes the copies made; one after it
-# keeps them, and leaves what a re-run — which then finds the project already
-# moved, once what is left of the old directory is removed — finishes (PRJ-12).
+# checked copy of .ai-containers has landed undoes the copies made, and gives the
+# sets back to the old place; one after it keeps them, and leaves what a re-run —
+# which then finds the project already moved, once what is left of the old
+# directory is removed — finishes (PRJ-12).
 cmd_mv() {
   local arg="" narg="" assume_yes=0 a
   for a in "$@"; do
@@ -1582,6 +1943,24 @@ cmd_mv() {
   fi
   _prj_refuse_running "" "$old_root" changed
   _prj_refuse_running "" "$new_root" changed
+  # Its sets of copies: sets_from, the folder that belongs to the old place, and
+  # sets_to, the one the new place gets. It has one already where a run was cut
+  # short after it had carried them, or where another project once lived: launches
+  # from there will use that one, whoever made it.
+  local sets_from="" sets_to="" sets_dot="$old_dot" as_copy="" n_sets
+  _prj_sets_look changed "$new_dot" "$src_dot"
+  sets_to="$COPIES_PROJECT"
+  _prj_sets_look changed "$old_dot" "$src_dot"
+  sets_from="$COPIES_PROJECT"
+  if [[ -n "$sets_from" && -n "$sets_to" ]]; then
+    printf 'ERROR: both %s and %s hold sets of copies of this project,\n' "$(_ac_term "$sets_from")" "$(_ac_term "$sets_to")" >&2
+    printf '       made at the old place and at the new one, and only one folder can go on. Finish the work in\n' >&2
+    printf '       one of them, remove that folder, then run this again. Nothing was changed.\n' >&2
+    exit 1
+  fi
+  if [[ -z "$sets_from" && -n "$sets_to" ]]; then COPIES_PROJECT="$sets_to"; sets_dot="$new_dot"; fi
+  _prj_sets_take changed
+  if [[ -n "$sets_from" ]]; then sets_to="$(_prj_sets_place "$new_dot")" || exit 1; fi
 
   # What there is, and what becomes of it — gathered before anything changes.
   # The image: only one whose label is the old place's id goes (img_ok).
@@ -1700,12 +2079,17 @@ cmd_mv() {
   # The directory left behind: gone, left empty (removed once the rest is done),
   # inside <new-dir> (the container mounts it there), or added to EXTRA_MOUNTS —
   # unless an entry covers it. One that cannot be an entry (whitespace) is
-  # refused: it is usually the project's code, and no edit could mount it.
-  local rm_old_root=0 add_mount=0 cover="" cover_ro="" inside=0 sh_miss=0 sh_ro=""
+  # refused: it is usually the project's code, and no edit could mount it. With
+  # as_copy it is added to be copied, also where the container would see the
+  # original without it; not where it cannot be an entry (no_copy): then what is
+  # said here of a project without copies goes for it, with a WARNING.
+  local rm_old_root=0 add_mount=0 cover="" cover_ro="" inside=0 sh_miss=0 sh_ro="" sh_plain="" no_copy=""
   if [[ -d "$old_root" ]]; then
+    if [[ "$(prj_env "$src_dot" SANDBOX_COPIES)" == on ]] || _prj_sets_have "$old_root"; then as_copy=1; fi
+    if [[ -n "$as_copy" && "$old_root" == *[[:space:]]* ]]; then as_copy="" no_copy=1; fi
     if [[ ! -L "$old_root" ]] && _prj_only_dot "$old_root"; then rm_old_root=1
-    elif _prj_within "$old_root" "$new_root" || _prj_within "$(_prj_phys "$old_root")" "$(_prj_phys "$new_root")"; then inside=1
-    elif ! prj_add_mount "$src_dot" "$old_root" check; then
+    elif [[ -z "$as_copy" ]] && { _prj_within "$old_root" "$new_root" || _prj_within "$(_prj_phys "$old_root")" "$(_prj_phys "$new_root")"; }; then inside=1
+    elif ! prj_add_mount "$src_dot" "$old_root" check "${as_copy:+copy}"; then
       if [[ "$old_root" == *[[:space:]]* ]]; then
         printf '       It would have to be one for the container to still see it once its setup moves; rename\n' >&2
         printf '       that directory, or choose a <new-dir> that holds it.\n' >&2
@@ -1716,8 +2100,10 @@ cmd_mv() {
       cover="$PRJ_MOUNT_COVER"; cover_ro="$PRJ_MOUNT_RO"
       if [[ -z "$cover" ]]; then add_mount=1; fi
       # The shell's list is the one the launcher reads, and mv cannot write it.
-      if [[ -n "${_prj_shell[EXTRA_MOUNTS]+x}" ]] && ! _prj_mounts_cover "$old_root" ${em_sh[@]+"${em_sh[@]}"}; then
-        sh_miss=1; sh_ro="$PRJ_MOUNT_RO"
+      if [[ -n "${_prj_shell[EXTRA_MOUNTS]+x}" ]]; then
+        if ! "_prj_mounts_cover${as_copy:+_copy}" "$old_root" ${em_sh[@]+"${em_sh[@]}"}; then
+          sh_miss=1; sh_ro="$PRJ_MOUNT_RO"
+        elif [[ -n "$as_copy" && "$PRJ_MOUNT_COVER" != *:copy ]]; then sh_miss=1; sh_plain="$PRJ_MOUNT_COVER"; fi
       fi
     fi
   fi
@@ -1828,23 +2214,52 @@ cmd_mv() {
       "$(_ac_term "${wc_new[i]}")" "${wc_done[i]:+ (copied already; the old one is removed)}"
   done
   for i in "${!stay[@]}"; do printf '  working copy %s %s\n' "$(_ac_term "${stay[i]}")" "${stay_why[i]}"; done
+  if [[ -n "$sets_to" ]]; then
+    n_sets="$(copies_sets | wc -l)"
+    if [[ -z "$sets_from" ]]; then
+      printf '  copies      %s (%d set(s) of copies, which belong to the new place already)\n' "$(_ac_term "$sets_to")" "$n_sets"
+    elif [[ "$sets_from" == "$sets_to" ]]; then
+      printf '  copies      %s (its %d set(s) of copies; the folder keeps its name)\n' "$(_ac_term "$sets_from")" "$n_sets"
+    else printf '  copies      %s → %s (its %d set(s) of copies)\n' "$(_ac_term "$sets_from")" "$(_ac_term "$sets_to")" "$n_sets"; fi
+  fi
+  while IFS= read -r line; do
+    printf '  copies      %s — stays: its file .sets/project does not say which project it belongs to\n' "$(_ac_term "$line")"
+  done < <(_prj_sets_unnamed "$old_dot")
   # gc removes the copies of a launch directory that is gone, and a project
   # moved by hand has one: run between the move and this, it took them.
   if (( ! reg && ! ${#wc_old[@]} )); then
     printf '  working copy none launched from %s is left to carry (./project.sh gc, run since the\n' "$t_old"
     printf '              move, would have removed them); mv registers the new place\n'
   fi
+  # What goes into EXTRA_MOUNTS, as it is printed.
+  local t_add="$t_old${as_copy:+:copy}"
   if (( add_mount )); then
-    printf '  EXTRA_MOUNTS + %s (in %s/sandbox.local.env)\n' "$t_old" "$t_ndot"
+    printf '  EXTRA_MOUNTS + %s (in %s/sandbox.local.env)\n' "$t_add" "$t_ndot"
+    if [[ -n "$as_copy" ]]; then printf '              :copy, so that its containers go on working in copies of it\n'; fi
     if [[ -n "$cover_ro" ]]; then
       printf '              %s covers it read-only, and it was the read-write working directory\n' "$(_ac_term "$cover_ro")"
     fi
-  elif [[ -n "$cover" ]]; then printf '  EXTRA_MOUNTS %s is already covered by %s\n' "$t_old" "$(_ac_term "$cover")"
+  elif [[ -n "$cover" ]]; then
+    printf '  EXTRA_MOUNTS %s is already covered by %s\n' "$t_old" "$(_ac_term "$cover")"
+    if [[ -n "$as_copy" && "$cover" != *:copy ]]; then
+      printf 'WARNING: with that entry, %s is shared, and copies of it that sets hold stay unused: write %s\n' "$t_old" "$t_add"
+      printf '         in its place.\n'
+    fi
   elif (( inside )); then printf '  EXTRA_MOUNTS %s lies inside %s, which the container mounts: nothing to add\n' "$t_old" "$t_new"
+  fi
+  if [[ -n "$no_copy" ]] && (( ! rm_old_root )); then
+    printf 'WARNING: %s holds whitespace, so that no EXTRA_MOUNTS entry can ask for a copy of it: containers\n' "$t_old"
+    printf '         launched from the new place work in the directory itself, and copies that sets hold stay unused.\n'
   fi
   if (( sh_miss )); then
     printf 'WARNING: your shell exports EXTRA_MOUNTS, which the launcher reads instead of sandbox.local.env,\n'
-    if [[ -n "$sh_ro" ]]; then
+    if [[ -n "$sh_plain" ]]; then
+      printf '         and its entry %s shares that directory: write %s in its place, or launches from\n' "$(_ac_term "$sh_plain")" "$t_add"
+      printf '         this shell leave the copies of it unused. mv cannot change your shell.\n'
+    elif [[ -n "$as_copy" ]]; then
+      printf '         and it does not hold %s: add it there, or launches from this shell leave the copies\n' "$t_add"
+      printf '         of that directory unused. mv cannot change your shell.\n'
+    elif [[ -n "$sh_ro" ]]; then
       printf '         and mounts %s only read-only (%s): add %s to it, or the container\n' "$t_old" "$(_ac_term "$sh_ro")" "$t_old"
       printf '         will not see that directory read-write. mv cannot change your shell.\n'
     else
@@ -1852,7 +2267,7 @@ cmd_mv() {
       printf '         directory. mv cannot change your shell.\n'
     fi
     for e in ${em_sh[@]+"${em_sh[@]}"}; do
-      if [[ "$(_prj_base "$(_prj_mount_dir "$e")")" == "$ob" ]]; then
+      if [[ -z "$sh_plain" && "$(_prj_base "$(_prj_mount_dir "$e")")" == "$ob" ]]; then
         printf '         Its entry %s has the same basename, /workspace/%s: the launcher would refuse\n' "$(_ac_term "$e")" "$(_ac_term "$ob")"
         printf '         both, so that one has to go or be renamed first.\n'
         break
@@ -1867,17 +2282,20 @@ cmd_mv() {
   # A launch during the question would find its setup gone under it.
   _prj_refuse_running " (it started after the listing)" "$old_root" changed
   _prj_refuse_running " (it started after the listing)" "$new_root" changed
+  _prj_sets_again changed "$sets_dot" "$src_dot"
 
-  local fail=0 leftover=0 mrc=0 up2 old_int old_term
-  # An interrupt removes the temp copy a move across filesystems makes in
+  local fail=0 leftover=0 mrc=0 up2 old_int old_term old_hup
+  # An interrupt, or a terminal that is closed (HUP), removes the temp copy a move across filesystems makes in
   # <new-dir> (it holds sandbox.local.env), and, until the old copies start to
-  # go, the copies this run made (_prj_mv_undo). Set here and put back before
-  # this returns: project.sh is sourced by tests, so never a global trap.
-  _prj_mv_made=(); _prj_mv_making=""; _prj_mv_first=""; _prj_mv_undo=1; _prj_mv_landed=""; _prj_mv_cino=""
+  # go, the copies this run made, and gives the sets of copies back
+  # (_prj_mv_undo). Set here and put back before this returns: project.sh is
+  # sourced by tests, so never a global trap.
+  _prj_mv_made=(); _prj_mv_making=""; _prj_mv_first=""; _prj_mv_undo=1; _prj_mv_landed=""; _prj_mv_cino=""; _prj_mv_sets=(); _prj_mv_sets_told=""
   _prj_mv_new="$new_root"; _prj_mv_cmd="./project.sh mv $q_old $q_new"
-  old_int="$(trap -p INT)"; old_term="$(trap -p TERM)"
+  old_int="$(trap -p INT)"; old_term="$(trap -p TERM)"; old_hup="$(trap -p HUP)"
   trap '_prj_mv_interrupted 130' INT
   trap '_prj_mv_interrupted 143' TERM
+  trap '_prj_mv_interrupted 129' HUP
   # 1. Copy the working copies, each checked. A failure undoes the copies made.
   for i in "${!wc_old[@]}"; do
     [[ -z "${wc_done[i]}" ]] || continue
@@ -1889,6 +2307,15 @@ cmd_mv() {
     _prj_mv_made+=("${wc_new[i]}"); _prj_mv_making=""
     printf 'Copied the working copy %s to %s, and checked the copy.\n' "$(_ac_term "${wc_old[i]}")" "$(_ac_term "${wc_new[i]}")"
   done
+  #    Carry the sets of copies, undone the same way.
+  if [[ -n "$sets_from" ]]; then
+    if ! _prj_sets_carry "$sets_to" "$new_dot"; then
+      _prj_mv_undo=0; _prj_sets_back; _prj_unmake ${_prj_mv_made[@]+"${_prj_mv_made[@]}"}
+      printf 'ERROR: the sets of copies in %s could not be carried to %s; nothing else was changed.\n' "$(_ac_term "$sets_from")" "$(_ac_term "$sets_to")" >&2
+      exit 1
+    fi
+    printf 'Carried the sets of copies: they are in %s, and belong to the new place.\n' "$(_ac_term "$sets_to")"
+  fi
   # 2. Move the directory. A failure undoes the copies, and the directories
   #    mkdir -p made: the first of them is recorded, and all from <new-dir> up to
   #    it go, each only while empty.
@@ -1896,14 +2323,14 @@ cmd_mv() {
     up2="$new_root"
     while [[ ! -e "$up2" && ! -L "$up2" && "$up2" != / ]]; do _prj_mv_first="$up2"; up2="${up2%/*}"; up2="${up2:-/}"; done
     if ! mkdir -p -- "$new_root"; then
-      _prj_mv_undo=0; _prj_rmdirs "$new_root" "$_prj_mv_first"
+      _prj_mv_undo=0; _prj_sets_back; _prj_rmdirs "$new_root" "$_prj_mv_first"
       _prj_unmake ${_prj_mv_made[@]+"${_prj_mv_made[@]}"}
       printf 'ERROR: could not make %s; nothing was changed.\n' "$t_new" >&2
       exit 1
     fi
     _prj_move_dot "$old_dot" "$new_root" || mrc=$?
     if (( mrc == 1 )); then
-      _prj_mv_undo=0; _prj_rmdirs "$new_root" "$_prj_mv_first"
+      _prj_mv_undo=0; _prj_sets_back; _prj_rmdirs "$new_root" "$_prj_mv_first"
       _prj_unmake ${_prj_mv_made[@]+"${_prj_mv_made[@]}"}
       printf 'ERROR: %s is not at %s (see above); the registry and the working copies are as they were.\n' "$t_odot" "$t_ndot" >&2
       exit 1
@@ -1915,7 +2342,12 @@ cmd_mv() {
     fi
   fi
   # From here a new copy may be the only one: an interrupt leaves them.
-  _prj_mv_undo=0
+  _prj_mv_undo=0; _prj_mv_sets=()
+  if [[ -n "$sets_to" ]] && ! _prj_sets_rebase "$old_root" "$new_root"; then
+    printf 'ERROR: %s cannot be written, so that the next launch would make copies anew. Fix that\n' "$(_ac_term "$sets_to/.sets")" >&2
+    printf '       and run ./project.sh mv %s %s again.\n' "$q_old" "$q_new" >&2
+    exit 1
+  fi
   # 3. The old working copies, each now copied and checked.
   for i in "${!wc_old[@]}"; do
     if docker volume rm "${wc_old[i]}" >/dev/null; then
@@ -1928,7 +2360,7 @@ cmd_mv() {
   done
   # 4. The directory it left, in EXTRA_MOUNTS.
   if (( add_mount )); then
-    if ! prj_add_mount "$new_dot" "$old_root"; then
+    if ! prj_add_mount "$new_dot" "$old_root" write "${as_copy:+copy}"; then
       printf 'ERROR: %s is not in EXTRA_MOUNTS yet (see above), and the registry is not changed;\n' "$t_old" >&2
       printf '       fix that and run ./project.sh mv %s %s again.\n' "$q_old" "$q_new" >&2
       exit 1
@@ -1936,12 +2368,14 @@ cmd_mv() {
     if [[ -n "$PRJ_MOUNT_COVER" ]]; then
       printf 'EXTRA_MOUNTS already covers %s (%s).\n' "$t_old" "$(_ac_term "$PRJ_MOUNT_COVER")"
     else
-      printf 'Added %s to EXTRA_MOUNTS in %s/sandbox.local.env.\n' "$t_old" "$t_ndot"
+      printf 'Added %s to EXTRA_MOUNTS in %s/sandbox.local.env.\n' "$t_add" "$t_ndot"
     fi
   fi
   # Said again here, not at the end, which a later failure would skip.
   if (( sh_miss )); then
-    printf 'WARNING: add %s to the EXTRA_MOUNTS your shell exports: the launcher reads that one, not\n' "$t_old" >&2
+    if [[ -n "$sh_plain" ]]; then
+      printf 'WARNING: write %s for %s in the EXTRA_MOUNTS your shell exports: the launcher reads that one, not\n' "$t_add" "$(_ac_term "$sh_plain")" >&2
+    else printf 'WARNING: add %s to the EXTRA_MOUNTS your shell exports: the launcher reads that one, not\n' "$t_add" >&2; fi
     printf '         %s/sandbox.local.env.\n' "$t_ndot" >&2
   fi
   # 5. The registry.
@@ -2005,28 +2439,36 @@ cmd_mv() {
     printf '       ./project.sh mv %s %s again to remove them.\n' "$q_old" "$q_new" >&2
   fi
   if (( fail || leftover )); then exit 1; fi
-  eval "${old_int:-trap - INT}"; eval "${old_term:-trap - TERM}"
+  eval "${old_int:-trap - INT}"; eval "${old_term:-trap - TERM}"; eval "${old_hup:-trap - HUP}"
   printf 'OK: moved project %s to %s.\n' "$t_old" "$t_new"
 }
 
-# _prj_mv_interrupted <status>: cmd_mv's INT and TERM trap — the temp copy a move
+# _prj_mv_interrupted <status>: cmd_mv's INT, TERM and HUP trap — the temp copy a move
 # across filesystems was making in <new-dir> goes. Once the checked copy of
 # .ai-containers is at <new-dir> (_prj_mv_landed, confirmed by its inode), it is
 # the setup: the copies stay, and what is left of the old directory is named as
-# a leftover (PRJ-12). Before that, while no old working copy has gone yet
+# a leftover (PRJ-12). Before that, the sets of copies, which are carried and not
+# copied, go back to the old place; and while no old working copy has gone yet
 # (_prj_mv_undo), the copies this run made go too, the one it was making
 # included, and the directories mkdir -p made while they are empty: the old
 # copies hold the work, and a run again makes them anew. What was done before
 # is above.
 _prj_mv_made=(); _prj_mv_making=""; _prj_mv_first=""; _prj_mv_undo=0; _prj_mv_new=""; _prj_mv_cmd=""; _prj_mv_landed=""; _prj_mv_cino=""
+# _prj_mv_has_landed: .ai-containers, or its checked copy, is at <new-dir>.
+_prj_mv_has_landed() { [[ -n "$_prj_mv_landed" ]] && _prj_landed "$_prj_mv_cino" "${_prj_mv_new%/}/.ai-containers"; }
 _prj_mv_interrupted() {
   local -a undo=()
+  # This has to come to its end, or a project is left in two places: also where the
+  # terminal is gone, so that each printf fails, and where another signal comes. That
+  # is ignored, not caught: Ctrl-C signals the whole group, and the mv and the rm that
+  # do the work here would get the default action back, and die of it.
+  set +e; trap '' PIPE INT TERM HUP
   if [[ -n "$_prj_mv_tmp" ]]; then rm -rf -- "$_prj_mv_tmp"; _prj_mv_tmp=""; fi
   printf '\nERROR: interrupted; what was done is listed above, and no temporary copy is left in %s.\n' "$(_ac_term "$_prj_mv_new")" >&2
   # The checked copy had landed and the old directory was being removed: the
   # copy is the setup, and its working copies stay; a run again takes them as
   # done once the leftover is gone (PRJ-12).
-  if [[ -n "$_prj_mv_landed" ]] && _prj_landed "$_prj_mv_cino" "${_prj_mv_new%/}/.ai-containers"; then
+  if _prj_mv_has_landed; then
     if [[ -e "$_prj_mv_landed" || -L "$_prj_mv_landed" ]]; then
       printf '       %s is in place, the checked copy of %s, which is now a\n' "$(_ac_term "${_prj_mv_new%/}/.ai-containers")" "$(_ac_term "$_prj_mv_landed")" >&2
       printf '       leftover, whole or in part. Remove it, then run %s\n' "$_prj_mv_cmd" >&2
@@ -2036,7 +2478,10 @@ _prj_mv_interrupted() {
       printf '       %s is in place. Run %s again to finish whatever is left of\n' "$(_ac_term "${_prj_mv_new%/}/.ai-containers")" "$_prj_mv_cmd" >&2
       printf '       the move.\n' >&2
     fi
-  elif (( _prj_mv_undo )); then
+    exit "$1"
+  fi
+  _prj_sets_back
+  if (( _prj_mv_undo )); then
     _prj_mv_undo=0
     undo=(${_prj_mv_made[@]+"${_prj_mv_made[@]}"})
     if [[ -n "$_prj_mv_making" ]] && docker volume inspect "$_prj_mv_making" >/dev/null 2>&1; then undo+=("$_prj_mv_making"); fi
@@ -2144,11 +2589,32 @@ _prj_id_images() {
   return 0
 }
 
+# _prj_copies_dirs: each folder for the copies that this home uses, one a line,
+# once: the one this run's settings name, the default, and
+# those of registered projects. Two can be one, spelled in two ways, on a disk
+# that takes x and X for one. One that a launch would refuse is left out.
+_prj_copies_dirs() {
+  local r d known
+  local -a dirs=()
+  while IFS= read -r d; do
+    for known in ${dirs[@]+"${dirs[@]}"}; do [[ ! "$known" -ef "$d" ]] || continue 2; done
+    dirs+=("$d"); printf '%s\n' "$d"
+  done < <({
+    copies_dir || true
+    SANDBOX_COPIES_DIR="" copies_dir || true
+    while IFS= read -r r; do
+      r="$(_prj_strip "$r")/.ai-containers"
+      if [[ -d "$r" ]]; then SANDBOX_COPIES_DIR="$(prj_env "$r" SANDBOX_COPIES_DIR)" copies_dir || true; fi
+    done < <(prj_roots)
+  } 2>/dev/null)
+}
+
 # cmd_gc [--all] [--yes]: remove what points at projects that are gone — the
 # projects.conf lines whose project has no .ai-containers, this home's working
 # copies launched from a directory that is gone, and the images built for a
 # path image-projects.conf maps that is gone, then those lines once no image
-# carries their id — after listing all of it, with what each working copy would
+# carries their id, and the sets of copies (SANDBOX_COPIES) whose launcher
+# directory is gone — after listing all of it, with what each working copy would
 # lose, and what is kept: a path that may only look gone (a drive not mounted, a
 # directory that cannot be searched), a working copy a container uses, a
 # .ai-containers that is a link. A docker daemon can be shared by several homes
@@ -2156,11 +2622,14 @@ _prj_id_images() {
 # be there in another: a copy whose ai-containers.owner is another home's is
 # kept, and one with no owner label (made before there was one) is offered only
 # under a path this home's registries know — a projects.conf root, gone or not,
-# or a project image-projects.conf maps. --all offers those too. An
+# or a project image-projects.conf maps. --all offers those too. A set of copies
+# with unfinished work, or that could not be looked at, is asked about by itself,
+# and --yes leaves it. One that a container works in is kept, whichever home
+# started that: two WSL distros can have their copies on one disk. An
 # image-projects.conf line's id is the one it records: the path it maps is
 # gone, and the id is what the images carry. Ordered as rm is, so a failure
-# part-way leaves what a re-run needs: the working copies (one that cannot be
-# removed stops it), the images, the image-projects.conf lines, the
+# part-way leaves what a re-run needs: the working copies and the sets (one that
+# cannot be removed stops it), the images, the image-projects.conf lines, the
 # projects.conf lines.
 cmd_gc() {
   local assume_yes=0 all=0 a
@@ -2318,15 +2787,72 @@ cmd_gc() {
     risks[i]="$risk"
   done
 
+  # 4. The sets of copies whose launcher directory is gone, unless it may only look
+  #    gone or somebody has the set. sf: their folders. sf_go and sf_work: the
+  #    numbers with nothing unfinished in them, and the others. sf_gone: the listing
+  #    of what goes, sf_ask: of what is asked about by itself.
+  local dir f n rc who text held hint nodocker
+  local -A with=()
+  local -a sets=() sf=() sf_go=() sf_work=() sf_gone=() sf_ask=()
+  while IFS= read -r dir; do
+    for f in "$dir"/*/; do
+      f="${f%/}"; t="$(_ac_term "$f")"
+      [[ -d "$f/.sets" && ! -L "$f" && ! -L "$f/.sets" ]] || continue
+      if ! _copies_read "$f/.sets/project" || [[ "$_copies_text" != /* ]]; then
+        kept+=("  copies      $t — kept: its file .sets/project does not say which project it belongs to"); continue
+      fi
+      path="$_copies_text"
+      if [[ -e "$path" || -L "$path" ]]; then continue; fi
+      root="${path%/.ai-containers}"
+      if why="$(_prj_maybe_unmounted "$path")"; then kept+=("  copies      $t (of $(_ac_term "$root")) — kept: $why"); continue; fi
+      COPIES_PROJECT="$f"; held=""
+      i="${#sf[@]}"; sf+=("$f"); sf_go+=(""); sf_work+=(""); sf_gone+=(""); sf_ask+=("")
+      mapfile -t sets < <(copies_sets)
+      with=() nodocker=""
+      if (( ${#sets[@]} )); then
+        _prj_sets_until_exit
+        users="$(_prj_sets_containers any)" || nodocker=1
+        while IFS='|' read -r n who; do if [[ -n "$n" ]]; then with["$n"]="$who"; fi; done <<< "$users"
+      fi
+      for n in "${sets[@]}"; do
+        why=""
+        if [[ -n "$nodocker" ]]; then why="docker could not list the running containers, so whether one uses it cannot be told"
+        elif [[ -n "${with["$n"]:-}" ]]; then why="in use by $(_ac_term "${with["$n"]}")"
+        else
+          rc=0; copies_hold "$n" || rc=$?
+          if (( rc != 0 )); then
+            why="it could not be taken"
+            if who="$(copies_holder "$n")"; then why="in use by $who"; fi
+          fi
+        fi
+        if [[ -n "$why" ]]; then
+          held=1; kept+=("$(printf '  %-11s %s — kept: %s' "set $n" "$t/$n" "$why")"); continue
+        fi
+        if _prj_set_look "$n"; then sf_go[i]+=" $n"; sf_gone[i]+="$_prj_set_text"$'\n'
+        else sf_work[i]+=" $n"; sf_ask[i]+="$_prj_set_text"$'\n'; fi
+      done
+      why="which is gone"; if [[ -d "$root" ]]; then why="whose .ai-containers is gone"; fi
+      text="  copies      $t (the sets of copies of $(_ac_term "$root"), $why)"$'\n'
+      hint="              If $(_ac_term "$root") was moved rather than deleted, answer no and run ./project.sh mv $(_prj_q "$root") <new-dir>,"$'\n'
+      hint+="              which carries its sets of copies to the new place."$'\n'
+      if [[ -n "${sf_ask[i]}" ]]; then sf_ask[i]="$text${sf_ask[i]}$hint"; fi
+      if [[ -n "${sf_gone[i]}" || ( -z "${sf_ask[i]}" && -z "$held" ) ]]; then sf_gone[i]="$text${sf_gone[i]}$hint"; fi
+    done
+  done < <(_prj_copies_dirs)
+  local ask_gone ask_work="" take_work=""
+  ask_gone="$(printf '%s' ${sf_gone[@]+"${sf_gone[@]}"})"; ask_work="$(printf '%s' ${sf_ask[@]+"${sf_ask[@]}"})"
+
   if (( ${#kept[@]} )); then
     printf 'Kept:\n'
     printf '%s\n' "${kept[@]}"
   fi
-  if (( ${#pdrop[@]} + ${#imgs[@]} + ${#ipd[@]} + ${#copies[@]} == 0 )); then
+  local go=1
+  if (( ${#pdrop[@]} + ${#imgs[@]} + ${#ipd[@]} + ${#copies[@]} == 0 )) && [[ -z "$ask_gone" ]]; then go=0; fi
+  if (( ! go )) && [[ -z "$ask_work" ]]; then
     printf 'Nothing to collect.\n'
     return 0
   fi
-  printf 'About to remove:\n'
+  if (( go )); then printf 'About to remove:\n'; fi
   for r in ${pdrop[@]+"${pdrop[@]}"}; do
     t="$(_ac_term "$r")"
     printf '  registry    %s (projects.conf: it has no .ai-containers)\n' "$t"
@@ -2346,11 +2872,25 @@ cmd_gc() {
     fi
   done
   if (( at_risk )); then printf '%d working cop(y/ies) at risk or not checked.\n' "$at_risk"; fi
+  if [[ -n "$ask_gone" ]]; then printf '%s\n' "$ask_gone"; fi
+  if [[ -n "$ask_work" ]]; then
+    printf 'With unfinished work, or not checked, and so asked about by themselves:\n%s\n' "$ask_work"
+  fi
 
-  if ! confirm "Remove everything listed under About to remove?"; then
+  if (( go )) && ! confirm "Remove everything listed under About to remove?"; then
     printf 'Nothing was removed.\n' >&2
     exit 1
   fi
+  if [[ -n "$ask_work" ]]; then
+    if (( assume_yes )); then
+      printf -- '--yes does not remove unfinished work: these sets stay. Run ./project.sh gc without it to be asked about them.\n'
+    elif confirm "Remove the sets with unfinished work too?"; then take_work=1
+    elif (( ! go )); then
+      printf 'Nothing was removed.\n' >&2
+      exit 1
+    fi
+  fi
+  if (( ! go )) && [[ -z "$take_work" ]]; then return 0; fi
   # A launch during the question (a project moved by hand, launched from where
   # it is now, reattaching nothing — or a sibling container) would lose its copy.
   for v in ${copies[@]+"${copies[@]}"}; do
@@ -2367,6 +2907,25 @@ cmd_gc() {
     esac
   done
 
+  # A container of another home does not see that this run has the set.
+  for i in "${!sf[@]}"; do
+    COPIES_PROJECT="${sf[i]}"; text=" ${sf_go[i]}${take_work:+${sf_work[i]}} "
+    [[ "$text" == *[0-9]* ]] || continue
+    if ! users="$(_prj_sets_containers any)"; then
+      printf 'ERROR: docker could not list the running containers, so whether one works in the sets of copies in\n' >&2
+      printf '       %s cannot be told; refusing. Nothing was removed.\n' "$(_ac_term "$COPIES_PROJECT")" >&2
+      exit 1
+    fi
+    while IFS='|' read -r n who; do
+      [[ -n "$n" && "$text" == *" $n "* ]] || continue
+      printf 'ERROR: a container started using set %s of %s after the listing: %s. Stop it first;\n' "$n" "$(_ac_term "$COPIES_PROJECT")" "$(_ac_term "$who")" >&2
+      printf '       nothing was removed.\n' >&2
+      exit 1
+    done <<< "$users"
+    read -r -a sets <<< "$text"
+    _prj_sets_unchanged "${sets[@]}"
+  done
+
   # 1. The working copies. A failure stops everything: the images and registry
   #    lines stay, so a re-run lists them again.
   for v in ${copies[@]+"${copies[@]}"}; do
@@ -2376,6 +2935,16 @@ cmd_gc() {
       exit 1
     fi
     printf 'Removed the working copy %s.\n' "$(_ac_term "$v")"
+  done
+  #    The sets of copies, by the same rule.
+  for i in "${!sf[@]}"; do
+    COPIES_PROJECT="${sf[i]}"
+    read -r -a sets <<< "${sf_go[i]}${take_work:+${sf_work[i]}}" || true
+    if ! _prj_sets_drop "${sets[@]}"; then
+      printf 'ERROR: not every set of copies could be removed (see above). The images and registry lines\n' >&2
+      printf '       listed are kept; run ./project.sh gc again once they can be.\n' >&2
+      exit 1
+    fi
   done
   # 2. The images (prj_image_remove checks each label again).
   for i in "${!imgs[@]}"; do prj_image_remove "${imgs[i]}" "${img_ids[i]}"; done

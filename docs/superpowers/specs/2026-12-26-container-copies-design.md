@@ -175,10 +175,22 @@ cannot see, but the host's copy could read. So what a link or a pointer inside
 the repository names counts only where it lies in the original or in its own git
 directory (for a linked worktree also the main repository's). Anything else is
 left out, with a `WARNING:` that names it. `core.excludesFile` counts only where
-it stands in the original's own `.git/config`. Objects borrowed from another
+the original's own `.git/config` names a file inside it. Objects borrowed from another
 repository (`objects/info/alternates`) are the one exception: git hands over
 those that the copied branches and tags name and no others, and a `NOTE:` names
-that repository.
+that repository. A `.git` file that names another repository counts only where that
+one names this folder in turn, as a linked worktree's and a submodule's do.
+
+**Making a copy runs nothing that a container can have chosen** (amended after the
+first launches with real containers, 2026-12-27). `.git/config` is read-only only in
+a container that found the repository there. A folder that is no repository is shared,
+and an agent can make one of it, with a filter that the next launch would run on the
+host. So nothing the original's own settings name runs while the copy is made,
+whatever file they stand in, and no program is taken from inside the original. Two
+texts are the exception, and then the launcher's own form of them runs: what
+`git lfs install` and git-crypt write. A filter of the user's own configuration runs,
+unless its command names something in the repository. Of any other filter the file is
+as git stores it, and a `NOTE:` says so.
 
 **What is not copied, and stays shared with one line that says so:** a folder
 that is no git repository, or lies inside one without being its top, and a
