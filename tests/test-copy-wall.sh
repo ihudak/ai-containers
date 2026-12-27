@@ -161,9 +161,9 @@ nothing_left "through: no temporary folder stays"
 program 'printf "%s\n" word; exit 3'
 wall; is "through: a word on stdout, status 3" "3|word|" "$RC|$OUT|$ERR"
 program 'mkdir "$1"; exit 125'
-wall; is "through: 125 is no status of a program's, since it says that nothing was started" 124 "$RC"; has "through: which is said" "$ERR" "ERROR: what was started inside ended with a status that says nothing here"
+wall; is "through: 125 is no status of a program's, since it says that nothing was started" 1 "$RC"; has "through: which is said" "$ERR" "ERROR: what was started inside ended with a status that says nothing here"
 program 'mkdir "$1"; exit 126'
-wall; is "through: nor is 126" 124 "$RC"; has "through: which is said too" "$ERR" "ERROR: what was started inside ended with a status that says nothing here"
+wall; is "through: nor is 126" 1 "$RC"; has "through: which is said too" "$ERR" "ERROR: what was started inside ended with a status that says nothing here"
 # Of the caller's variables only those go in that are on a list, and of git's by number none
 # that can hold a login.
 program 'env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" | sort | tr "\n" " "; echo; echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0 $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1 $GIT_CONFIG_KEY_2"; git config --get core.abbrev; env | grep -c SECRET; type a_function 2>/dev/null'
@@ -242,7 +242,7 @@ is "no_wall: nor left anything" "" "$(ls -A "$HOME")$(ls -A "$TMP/own")"
 
 # not_now <what> <words>: no wall at the moment, which is never a reason to do without.
 not_now() {
-  is "not_now: $1: status 124" 124 "$RC"
+  is "not_now: $1: status 1" 1 "$RC"
   has "not_now: $1: what is missing" "$ERR" "ERROR: there is no wall around the copying now: "; has "not_now: $1: and what of it" "$ERR" "$2"
   is "not_now: $1: nothing was started" "" "$(ls -A "${D%/*}")"
   nothing_left "not_now: $1: nothing stays"
@@ -281,7 +281,7 @@ else
   PATH="$TMP/broken:$PATH" wall; not_now "whatever words docker has for it" "unexpected key 'bind-recursive'"
   for how in 0 1 125 126 127 137; do
     broken run "exit $how"
-    PATH="$TMP/broken:$PATH" wall; not_now "a docker that ends with $how and does nothing" "it ended without a word. Try again. If it stays so, see docs/container-copies.md, The second wall."
+    PATH="$TMP/broken:$PATH" wall; not_now "a docker that ends with $how and does nothing" "it ended without a word. Try again."
   done
   REPO_HELPER_MEMORY=much wall; not_now "no size" "REPO_HELPER_MEMORY is not a size: much. Give one such as 4g."
   # These come from the project's repository, or from an agent.
@@ -537,7 +537,7 @@ if [[ "$SYSTEM" == linux && -n "$REAL" ]]; then
   grep -q 'exit 125' "$TMP/ends-it/docker" || scaffold "the docker that goes away"
   program 'mkdir "$1"; for (( i = 0; i < 600; i++ )); do echo x >> "$1/f"; sleep 0.05; done'
   export MADE="$D"; PATH="$TMP/ends-it:$PATH" wall; unset MADE
-  is "claims: docker goes away: status" 124 "$RC"; has "claims: docker goes away: whose word that is" "$RAW" "  | error waiting for container: unexpected EOF"; has "claims: docker goes away: and that it was docker" "$RAW" $'\n''ERROR: docker ended the copying before it was over'
+  is "claims: docker goes away: status" 1 "$RC"; has "claims: docker goes away: whose word that is" "$RAW" "  | error waiting for container: unexpected EOF"; has "claims: docker goes away: and that it was docker" "$RAW" $'\n''ERROR: docker ended the copying before it was over'
 fi
 # The caller's variables are on no disk while it runs. What stays of one that was killed is its
 # temporary folder, and no later start removes any: it could be somebody else's by its name.
@@ -681,7 +681,7 @@ for i, src in enumerate(sys.argv[2:]):
   git config --file "$TMP/config/gitconfig" include.path "$HOME/.claude/gitconfig"; printf '[core]\n\tabbrev = 9\n' > "$HOME/.claude/gitconfig"
   program 'git config --global --list >/dev/null 2>&1; exit 0'; wall
   has "closed: a file that the user's git configuration includes is named" "$ERR" "your git configuration includes $HOME/.claude/gitconfig, which is closed"
-  if [[ "$SYSTEM" == macos ]]; then is "closed: git does not start then on a Mac, so there is no copy" "124 ERROR" "$RC ${ERR%%:*}"; else is "closed: in a container it goes on without" "0 NOTE" "$RC ${ERR%%:*}"; fi
+  if [[ "$SYSTEM" == macos ]]; then is "closed: git does not start then on a Mac, so there is no copy" "1 ERROR" "$RC ${ERR%%:*}"; else is "closed: in a container it goes on without" "0 NOTE" "$RC ${ERR%%:*}"; fi
   printf '[include]\n\tpath = %s\n' "$HOME/.claude/gitconfig" > "$TMP/config/first"; git config --file "$TMP/config/gitconfig" include.path first; wall
   has "closed: one that an included file includes is named too" "$ERR" "your git configuration includes $HOME/.claude/gitconfig, which is closed"
   git config --file "$TMP/config/gitconfig" --unset include.path; rm -rf "${HOME:?}"/{.ssh,.claude,elsewhere} "${TMP:?}/sets"

@@ -234,8 +234,8 @@ link, and to a temporary folder of its own, and has no network. All paths are ab
   --label <label>  for the container, on Linux
 
 Exit status: the program's, but
-             124  the wall cannot be put up now, or docker ended the copying: ERROR: on
-                  stderr. Also for a program that ended with one of these three itself
+             1    also where the wall cannot be put up now, where docker ended the
+                  program, and for one that ended with 125 or 126 itself: ERROR: on stderr
              125  there can be no wall on this machine. Nothing was started, and stderr has
                   two lines: what is missing, and what to do about it
              126  something that it started may still be at work: ERROR: on stderr
@@ -243,9 +243,8 @@ What the program says is shortened to 200 lines, has no control characters, and 
 before each line.
 USAGE
 }
-STAYS_SO="Try again. If it stays so, see docs/container-copies.md, The second wall."
 cannot() { printf '%s\n%s\n' "$1" "$2" >&2; exit 125; }     # <what is missing> <what to do>
-later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-$STAYS_SO}" >&2; exit 124; }
+later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-Try again.}" >&2; exit 1; }
 
 FROM="" HIDE="" WRITE=() LABELS=() odd=""
 while (( $# > 0 )); do
@@ -268,7 +267,7 @@ here="$(cd -P -- "$here/" && pwd -P)"
 self="$here/${BASH_SOURCE[0]##*/}"
 # As copy-make.sh does it, which says why: no program and no temporary file from in there.
 # Relative folders in the PATH lead nowhere from here on.
-cd / || exit 124
+cd / || exit 1
 apart() {  # <folder>, in a process of its own
   local way
   [[ "$1" == /* ]] && cd -P -- "$1" 2>/dev/null || return 1
@@ -788,7 +787,7 @@ trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
-[[ -z "$BROKEN" || "$rc" == 137 ]] || printf 'ERROR: docker ended the copying before it was over. What docker says of it is among the lines above, with their mark\n' >&2
+[[ -z "$BROKEN" || "$rc" == 137 ]] || printf 'ERROR: docker ended the copying before it was over. What docker says of it is among the lines above, with their mark. Try again once it runs\n' >&2
 if [[ -z "$OVER" ]]; then
   if [[ -n "$LEFT" ]]; then
     printf 'WARNING: what the copying left running was not ended: %s\n' "$(_ac_term "$LEFT")" >&2
@@ -803,6 +802,6 @@ fi
 if [[ -n "$STOP" ]] && (( rc > 128 || rc == 125 )); then exit "$STOP"; fi
 if [[ -n "$BOX" && "$rc" == 137 ]]; then printf 'ERROR: it was killed, most likely for more memory than %s; REPO_HELPER_MEMORY=8g allows more\n' "${REPO_HELPER_MEMORY:-4g}" >&2; fi
 # These two say something else here: 125 comes from docker, and 126 for either from inside.
-[[ "$rc" != 126 ]] || printf 'ERROR: what was started inside ended with a status that says nothing here (125 or 126)\n' >&2
-(( rc != 125 && rc != 126 )) || rc=124
+[[ "$rc" != 126 ]] || printf 'ERROR: what was started inside ended with a status that says nothing here (125 or 126). Try again\n' >&2
+(( rc != 125 && rc != 126 )) || rc=1
 exit "$rc"

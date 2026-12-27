@@ -1513,7 +1513,8 @@ case_refused_makes_nothing() {
   old="$TMP/old-git/git"
   printf '#!/bin/sh\nfor last; do :; done\n[ "$last" != version ] || { echo "git version 2.31.9"; exit 0; }\nexec %q "$@"\n' "$(command -v git)" > "$old"; chmod +x "$old"
   launch PATH="$TMP/old-git:$TMP/bin:$PATH" SANDBOX_COPIES=on restricted ..
-  refused "refused_makes_nothing: a git older than 2.32" "git 2.32 or newer is needed, and this is 2.31.9" "./runme.sh --no-copies, or SANDBOX_COPIES=off"
+  refused "refused_makes_nothing: a git older than 2.32" "git 2.32 or newer is needed, and this is 2.31.9" "read on in docs/container-copies.md: When a copy cannot be made"
+  silent_on "refused_makes_nothing: a git older than 2.32: no way round copies is named" "SANDBOX_COPIES"
   nothing_made "refused_makes_nothing: which leaves nothing behind"
   launch PATH="$TMP/old-git:$TMP/bin:$PATH" restricted ..
   is "refused_makes_nothing: which is no matter with copies off" 0 "$RC"
@@ -1562,7 +1563,8 @@ case_refused_makes_nothing() {
   mkdir "$TMP/no-git"
   printf '#!/bin/sh\necho asked >> "%s/no-git-asked"\nexit 1\n' "$TMP" > "$TMP/no-git/git"; chmod +x "$TMP/no-git/git"
   launch PATH="$TMP/no-git:$TMP/bin:$PATH" SANDBOX_COPIES=on restricted ..
-  refused "refused_makes_nothing: a git that does not run" "copies are made with git, and it does not run on this machine" "SANDBOX_COPIES=off"
+  refused "refused_makes_nothing: a git that does not run" "copies are made with git, and it does not run on this machine" "Install it" "read on in docs/container-copies.md: When a copy cannot be made"
+  silent_on "refused_makes_nothing: a git that does not run: no way round copies is named" "SANDBOX_COPIES"
   nothing_made "refused_makes_nothing: which leaves nothing"
 
   # Killed, by a system short of memory for one: nobody pressed Ctrl-C, so it has to be said.

@@ -108,6 +108,9 @@
 #       above 128 where a signal stopped it. Where this machine can have no wall around the
 #       copying, it says so once in a launch and goes on; with SANDBOX_COPIES_WALL=must it
 #       makes no copy, and with off it asks for no wall. Where there is none only now, it is 1.
+#   copies_read_on
+#       Prints the line that says where to read on when a copy cannot be made. copies_ensure
+#       does it itself.
 #   copies_judge <n> [--first] [--ignored]
 #       Prints what copy-judge.sh says of each copy, "<repository>\t" before each record, and a
 #       record `WORK . unread <why>` for each that could not be looked at and for anything in
@@ -1911,6 +1914,19 @@ _copies_none_there() {
 }
 
 copies_ensure() {
+  local rc=0
+  _copies_make "$@" || rc=$?
+  # Each failure ends with where to read on. No message of a failed launch names a way round
+  # copies: a container would work in the original itself then, and whoever is inside the wall can
+  # bring each of these failures about. The page has it, where nobody inside can speak along.
+  case "$rc" in
+    0|3|129|130|143) ;;                                       # no failure, or somebody stopped it
+    *) copies_read_on ;;
+  esac
+  return "$rc"
+}
+copies_read_on() { printf '       If it stays so, read on in docs/container-copies.md: When a copy cannot be made\n' >&2; }
+_copies_make() {
   local n="${1:?}" place="$3" recs="${COPIES_PROJECT:?}/.sets/$1" original="" dir copy name="" said rc i tries=0 why label rests="" one
   local -a flags=() wall=()
   COPIES_PATH="" COPIES_WHY=""
@@ -1928,7 +1944,7 @@ copies_ensure() {
     return 1
   fi
   if ! _copies_physical "$2" original; then
-    _copies_error "the folder to be copied is not there, or may not be entered: $(_ac_term "$2")"
+    _copies_error "the folder to be copied is not there, or may not be entered: $(_ac_term "$2"). See to that, and launch again"
     return 1
   fi
   dir="$(copies_dir)" && _copies_apart "$original" "$dir" || return 1
@@ -1978,24 +1994,23 @@ copies_ensure() {
     # that copies only once the wall has said that all is over. That one stays to do it, also
     # where a signal has ended this launch. Half a copy goes after a new start as after any
     # launch that was stopped, and the other copies of the set are as they were.
-    #   124 is for what went wrong here or in the wall, so that 1 is copy-make.sh's own: see below.
     rests=""; [[ "$OSTYPE" != darwin* ]] || (( ${#wall[@]} == 0 )) || rests=1
     rc=0
     said="$(
       exec 2>&1
-      for dir in "$COPIES_PROJECT/$n" "$recs/container"; do [[ -d "$dir" && ! -L "$dir" ]] || mkdir -m 700 -- "$dir" || exit 124; done
+      for dir in "$COPIES_PROJECT/$n" "$recs/container"; do [[ -d "$dir" && ! -L "$dir" ]] || mkdir -m 700 -- "$dir" || exit 1; done
       i="$BASHPID"; i="$(_seed_proc "$i")" one="$i"
       if [[ -n "$rests" ]]; then
         trap : HUP INT TERM                                  # not '', which the wall would get as well
         one="$(_seed_proc 1)"
       fi
-      [[ -n "$i" && -n "$one" ]] || { _copies_error "the system does not say when the copying began (ps), so it cannot be recorded. Try again"; exit 124; }
-      _copies_put "$recs/making.$name" "$one" || { _copies_unrecorded; exit 124; }
+      [[ -n "$i" && -n "$one" ]] || { _copies_error "the system does not say when the copying began (ps), so it cannot be recorded. Try again"; exit 1; }
+      _copies_put "$recs/making.$name" "$one" || { _copies_unrecorded; exit 1; }
       # Both folders are made here, and copy-make.sh fills them: so nothing above them has to be
       # writable for it (copy-wall.sh). After the record: a launch that is killed in between
       # leaves half a copy, or a record alone, and either goes with the next one. The other way
       # round it would leave a folder that nobody can tell anything of.
-      mkdir -m 700 -- "$copy" "$recs/container/$name" || exit 124
+      mkdir -m 700 -- "$copy" "$recs/container/$name" || exit 1
       [[ -n "$rests" ]] || exec "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
       "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}" || rc=$?
       ! _copies_over "$rc" || _copies_put "$recs/making.$name" "$i" replace || _copies_unrecorded
@@ -2010,11 +2025,12 @@ copies_ensure() {
       wall=()
       continue
     fi
-    (( rc != 125 )) || rc=124
+    (( rc != 125 )) || rc=1
     if (( ${#wall[@]} > 0 )) && { (( rc == 126 )) || { [[ -n "$rests" ]] && ! _copies_over "$rc"; }; }; then
       # So nothing is removed, and it is not tried again, whatever was said: that comes from inside.
-      [[ -z "$rests" ]] || said+=$'\n'"ERROR: set $n is $_copies_resting, since something that made a copy there may still run. The next launch takes another one"
-      rc=124
+      if [[ -n "$rests" ]]; then said+=$'\n'"ERROR: set $n is $_copies_resting, since something that made a copy there may still run. The next launch takes another one"
+      else said+=$'\n'"       Launch again: set $n is in use for as long as its container runs"; fi
+      rc=1
       break
     elif (( rc != 0 )); then
       # Where copy-make.sh itself was killed, what it started ends a moment later. What
@@ -2036,18 +2052,13 @@ copies_ensure() {
   if (( rc == 3 )) && ! _copies_none_there "$original" "$COPIES_WHY"; then
     i="" why=""
     [[ ! "$COPIES_WHY" =~ ^(not-git|not-top|no-origin)$ ]] || i=" ($COPIES_WHY)"
-    [[ "$COPIES_WHY" != no-origin ]] || why="give the repository a remote named origin, and it is copied; or "
-    _copies_error "$(_ac_term "$original") has a .git, but what was to copy it says that there is nothing to copy$i. A container can have brought that about, and would get the folder itself then, so nothing is launched. See what stands in $(_ac_term "$original/.git") first"
-    printf '       If all of that is yours, it is for you to decide: %sdo without copies in this project (the setting SANDBOX_COPIES), and then every container works in the folder itself.\n' "$why" >&2
+    [[ "$COPIES_WHY" != no-origin ]] || why=". If all of that is yours, give the repository a remote named origin, and it is copied"
+    _copies_error "$(_ac_term "$original") has a .git, but what was to copy it says that there is nothing to copy$i. A container can have brought that about, and would get the folder itself then, so nothing is launched. See what stands in $(_ac_term "$original/.git")$why"
     rc=5
   fi
   if (( rc != 0 )); then
-    [[ -n "$said" ]] || (( rc == 3 || rc > 128 )) || _copies_error "the copying of $(_ac_term "$original") ended without a word (status $rc), so nothing is launched"
+    [[ -n "$said" ]] || (( rc == 3 || rc > 128 )) || _copies_error "the copying of $(_ac_term "$original") ended without a word (status $rc), so nothing is launched. Try again"
     case "$rc" in
-      # The one place that names a way to go on without copies. A container would work in the
-      # original itself then, so it is said only of what no container can have brought about, and
-      # that is this status of copy-make.sh's, and no other.
-      1) printf '       To go on without copies: ./runme.sh --no-copies, or SANDBOX_COPIES=off in sandbox.local.env\n' >&2 ;;
       # Another folder than the launch judged.
       4) printf '       Something is changing it, so nothing is launched. See what stands there before you try again.\n' >&2; rc=1 ;;
       3) ;;

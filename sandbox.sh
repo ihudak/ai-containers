@@ -10647,7 +10647,8 @@ _launch_copies_sure() {
   local i dir name said
   if ! _git_usable; then
     printf 'ERROR: copies are made with git, and it does not run on this machine.\n' >&2
-    printf '       Install it (on a Mac: xcode-select --install), or launch without copies: SANDBOX_COPIES=off.\n' >&2
+    printf '       Install it (on a Mac: xcode-select --install).\n' >&2
+    copies_read_on
     exit 1
   fi
   _limit_ok SANDBOX_LAUNCHER_MAX "${SANDBOX_LAUNCHER_MAX:-50}"
