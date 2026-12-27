@@ -799,10 +799,27 @@ make
 stands "launcher_dir: with a file the project tracks"
 is "launcher_dir: that is there, and nothing beside it" "runme.sh tracked" "$(ls -A "$C/.ai-containers") $(cat "$C/.ai-containers/runme.sh")"
 
-# A repository in an ignored folder, by names that this disk or the copy's takes for git's.
-world spelled_repos; mkdir -p "$O"/ignored/{a,b,c,d}; for f in a:HEAD:objects:refs b:head:Objects:REFS c:HEAD:object$'\u017f':ref$'\u017f'; do i="$O/ignored/${f%%:*}"; IFS=: read -r _ x y z <<< "$f"; printf 'ref: refs/heads/main\n' > "$i/$x"; mkdir "$i/$y" "$i/$z"; printf '[core]\n\tfsmonitor = x\n' > "$i/config"; done; printf 'x\n' > "$O/ignored/d/HEAD"; printf 'x\n' > "$O/ignored/beside"
+# What git takes for a repository on its way up from any folder: one in an ignored folder has
+# settings that a container wrote, and an editor on the host starts git in there. By names that
+# this disk or the copy's takes for git's; with links; with a commondir; and one that ignored
+# files make with those that the branch has.
+gitlike() {  # <folder> <HEAD> [<objects> <refs>]: with settings that start a program at git status
+  mkdir -p "$1"; printf 'ref: refs/heads/main\n' > "$1/$2"; [[ -z "${3:-}" ]] || mkdir -p "$1/$3" "$1/$4"
+  printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = %s\n' "$TMP/bin/spy" > "$1/config"
+}
+world gitlikes; commit_in "$O" mixed/HEAD 'ref: refs/heads/main'; commit_in "$O" mixed/refs/keep x; commit_in "$O" half/HEAD 'ref: refs/heads/main'; g "$O" push -q origin main; printf '/mixed/objects/\n/mixed/config\n/half/commondir\n/half/config\n' >> "$O/.git/info/exclude"
+i="$O/ignored"; gitlike "$i/plain" HEAD objects refs; gitlike "$i/small" head Objects REFS; gitlike "$i/long_s" HEAD object$'\u017f' ref$'\u017f'; gitlike "$i/linked" H objects refs; rm -f "${i:?}/linked/H"; ln -s refs/heads/main "$i/linked/HEAD"
+gitlike "$i/links" HEAD; mkdir "$i/there"; ln -s ../there "$i/links/objects"; ln -s nowhere "$i/links/refs"; gitlike "$i/common" HEAD; mv "$i/common/config" "$i/common/config.worktree"; printf '../store\n' > "$i/common/commondir"; gitlike "$i/store" H objects refs; rm -f "${i:?}/store/H"; printf '[extensions]\n\tworktreeConfig = true\n' >> "$i/store/config"
+gitlike "$i/files" HEAD; for f in objects refs; do printf 'x\n' > "$i/files/$f"; chmod +x "$i/files/$f"; done; gitlike "$O/mixed" HEAD objects refs; gitlike "$O/half" HEAD; printf '../ignored/store\n' > "$O/half/commondir"; mkdir "$i/none"; printf 'x\n' | tee "$i/none/HEAD" "$i/none/objects" > "$i/beside"
 make
-is "spelled_repos: what git would take for a repository in the copy is not there, the rest is" "0 beside d/HEAD " "$RC $(cd "$C/ignored" && for f in a b c d; do [[ -e "$f/HEAD" && -d "$f/objects" && -d "$f/refs" ]] && printf 'a repository: %s ' "$f"; done; ls beside d/HEAD | tr '\n' ' ')"
+while IFS= read -r f; do ( cd "$f" && GIT_CONFIG_GLOBAL=/dev/null git status ) >/dev/null 2>&1; done < <(find "$C" -name .git -prune -o -type d -print)
+unspied "gitlikes: git status in no folder of the copy runs anything"
+is "gitlikes: they are not there, what is none is, and the first is said" "0 beside none store there HEAD HEAD refs NOTE: not in the copy, since they are repositories of their own: half and $([[ "$O/.git" -ef "$O/.GIT" ]] && echo 8 || echo 6) more " "$RC $(cd "$C/ignored" && for f in *; do [[ "$f" == @(small|long_s) ]] || printf '%s ' "$f"; done; cd ../half && printf '%s ' *; cd ../mixed && printf '%s ' *)$(said)"
+# The branch itself can have one, file by file. A copy has it, as any clone, and says so.
+world tracked_repo; gitlike "$O/deep/srv" HEAD objects refs; for f in objects refs; do : > "$O/deep/srv/$f/keep"; done; mkdir "$O/names"; for f in HEAD objects; do printf 'x\n' > "$O/names/$f"; done; g "$O" add -f .; g "$O" commit -qm srv; g "$O" push -q origin main
+make
+is "tracked_repo: there is a copy, with all of it" "0 HEAD config objects refs " "$RC $(cd "$C/deep/srv" && printf '%s ' *)$(c status --porcelain)"
+[[ "$(said)" == "WARNING: the branch has folders that git takes for repositories, "*": deep/srv " ]] && pass "tracked_repo: which is said" || fail "tracked_repo: which is said: $(said)"
 
 # Things in an ignored folder that cp waits for, cannot copy, or that lead back.
 world odd_files; mkdir -p "$O/ignored/run" "$O/ignored/ro" "$O/ignored/deep/er"; mkfifo "$O/ignored/run/pipe"; printf 'x\n' > "$O/ignored/run/pid"

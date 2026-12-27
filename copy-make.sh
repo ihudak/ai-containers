@@ -107,7 +107,8 @@
 #     keeps files keep.
 # There is no copy where the original borrows objects of another repository, where its disk
 # has no lasting name for a folder, or where git's own files are links or larger than any git
-# writes. A tracked file is as git has it, a link by an absolute path among them; and a setting
+# writes. A tracked file is as git has it, a link by an absolute path among them, and a bare
+# repository that is tracked file by file, of which a WARNING tells; and a setting
 # that names a file by one keeps naming it, though in the container nothing is there.
 set -uo pipefail
 unset CDPATH                       # a relative cd follows it, and prints the folder
@@ -740,7 +741,7 @@ carry_one() {
         if own_worktree "$name"; then told+=("worktree "); else told+=("repository "); fi
         return
       done
-      if [[ -e HEAD && -d objects && -d refs ]]; then told+=("repository "); return; fi
+      if git_takes .; then told+=("repository "); return; fi
     fi
     for name in "${names[@]}"; do carry_name "$name" "$name"; done
   else
@@ -797,6 +798,15 @@ bulky() {
     done
   done
   [[ -z "$big" ]] || { big="${big%%$'\n'*}"; fatal="${big#./} is larger than $(( LIMIT / 1024 )) MB, as git makes none"; }
+}
+# git_takes <folder>: whether git takes it for a git directory, as it looks for one in each
+# folder on its way up: something named HEAD, be it a link that leads nowhere; and beside it
+# objects and refs, or a commondir that says where those are. As _is_git_dir() in sandbox.sh,
+# which has more to find: one whose HEAD a session has moved away, for git takes none without;
+# and which passes over loose refs of these names, where nothing else is lost here.
+git_takes() {
+  [[ -L "$1/HEAD" || ( -e "$1/HEAD" && ! -d "$1/HEAD" ) ]] || return 1
+  [[ -L "$1/commondir" || ( -e "$1/commondir" && ! -d "$1/commondir" ) ]] || { ! is_free "$1/objects" && ! is_free "$1/refs"; }
 }
 # own_worktree <.git>: whether this is the file of a linked worktree of the repository
 # itself, $common, which is known to stay there.
@@ -1581,12 +1591,30 @@ repository() {
   is_free "$to/lfs" || { gone "$to"/lfs/{logs,tmp,cache} || die "what git-lfs left cannot be removed"; empty "$to/lfs"; }
   INDEXES+=("$to/index")
   # The submodules that are checked out here: none in a submodule.
-  into "$to" "$folder" ls-files -s -z 2>"$ERR" | tr '\n\000' '\001\n' | LC_ALL=C sed -n $'s/^160000 [^\t]*\t//p' > "$stand/links" || die "the copy's files cannot be listed: $(reason)"
-  mapfile -t links < "$stand/links"; links=("${links[@]//$'\001'/$'\n'}")
+  into "$to" "$folder" ls-files -s -z 2>"$ERR" | tr '\n\000' '\001\n' > "$stand/files" || die "the copy's files cannot be listed: $(reason)"
+  mapfile -t links < <(LC_ALL=C sed -n $'s/^160000 [^\t]*\t//p' "$stand/files"); links=("${links[@]//$'\001'/$'\n'}")
+  while IFS= read -r line; do TRACKED+=("${in_copy:+$in_copy/}$line"); done < <(repositories_in "$stand/files")
   [[ -z "$IGNORED" || -z "$checkout" ]] || wanted
   R_TO[number]="$to" R_FOLDER[number]="$folder" R_CHECKOUT[number]="$checkout" R_COMMON[number]="$common"
   if [[ -z "$commit" ]]; then submodules
   elif (( ${#USED[@]} > 0 )); then for line in "${links[@]}"; do NESTED+=("$in_copy/$line"); done; fi
+}
+# repositories_in <list>, for repository(): the folders among git's own files that git_takes()
+# would name, by the names in the list alone, however they are spelled.
+TRACKED=()
+repositories_in() {
+  LC_ALL=C awk '{
+    sub(/^[^\t]*\t/, ""); p = tolower($0)
+    if (p !~ /(^|\/)(head|commondir|objects|refs)(\/|$)/) next
+    for (at = 1; (n = index(substr(p, at), "/")) > 0; at += n) note(substr(p, 1, at + n - 2), 0)
+    note(p, 1)
+  }
+  function note(q, file,   d, b) {
+    if (!match(q, /\/[^\/]*$/)) return
+    d = substr(q, 1, RSTART - 1); b = substr(q, RSTART + 1)
+    if (file && b == "head") head[d] = substr($0, 1, length(d)); else if (file && b == "commondir") common[d] = 1; else if (b == "objects") objects[d] = 1; else if (b == "refs") refs[d] = 1
+  }
+  END { for (d in head) if (d in common || (d in objects && d in refs)) print head[d] }' "$1" | LC_ALL=C sort
 }
 # submodules, for repository(): makes each one that the commit checked out names, that
 # the original uses and whose commit it has, and none of those in them. git is asked for the
@@ -1757,9 +1785,16 @@ plant() {
     job "$checkout${p:+/$p}" "$folder${p:+/$p}" "${names[@]}"
   done
   haul || die "the ignored files cannot be copied: $(reason)"
-  # No repository came, by the names in the original. The copy's disk can read them otherwise.
+  # No repository came, by the names in the original. The copy's disk can read them otherwise,
+  # and some of the files can make one with those that the branch has beside them.
   for p in "${WHOLE[@]}"; do
-    is_free "$p/.git" && [[ ! -e "$p/HEAD" || ! -d "$p/objects" || ! -d "$p/refs" ]] || is_free "$p" || { gone "$p" || die "a repository cannot be removed again"; REPOS+=("$p"); }
+    ! is_free "$p/.git" || git_takes "$p" || continue
+    gone "$p" || die "a repository cannot be removed again"; REPOS+=("$p")
+  done
+  for p in "${places[@]}"; do
+    [[ -n "$p" ]] && git_takes "$folder/$p" || continue
+    names=(); for i in ${members["/$p"]}; do names+=("$folder/${list[i]%/}"); done
+    gone "${names[@]}" || die "a repository cannot be removed again"; REPOS+=("$folder/$p")
   done
   [[ -z "$unread" ]] || say WARNING "ignored files that could not be read are not in the copy; the first: $(_ac_term "$unread")"
   ODD=() SAME+=("${crowded[@]}")                           # of pipes and devices in there nothing is said
@@ -1874,6 +1909,7 @@ work() {
   for i in "${!R_TO[@]}"; do plant "$i"; done
   some WARNING "links in the original's git directory are not followed, and what they lead to is not in the copy. Put it in their place, if you made them" "${GIT_LINKS[@]}"
   some WARNING "hooks that are links do not run in a copy; a file in their place does. This one does not" "${HOOK_LINKS[@]}"
+  some WARNING "the branch has folders that git takes for repositories, with settings of their own, by which git on the host goes in there, as in any clone" "${TRACKED[@]}"
   some WARNING "push from the container, not from the copy on the host: an address there that leads to no other machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
   some WARNING "pushes from the copy go to another place than its fetches come from, and a container can have set that: look at git remote -v" "${OTHER_PUSH[@]}"
   [[ -n "$SIDE" ]] || some WARNING "not in the copy, since git on the host would run what they name; --for-container keeps them for a container" "${UNSET[@]}" "${NOT_KEPT[@]}"
