@@ -1674,6 +1674,24 @@ lib 'for r in "$@"; do _copies_why "$r"; echo; done' $'"; go on: "ü/.git/logs/H
 is "mend: also one that begins with a quote" $'???go?on????/.git/logs/HEAD, line 5, is none of git\'s\n"a/logs/HEAD" is a link' "$OUT"
 mkdir -p "$P/1/a"$'\e[2J/b\e[2J;x'; lib '_copies_mend 1 "$1"' $'a\e[2J\tWORK\tb\e[2J;x\tunread\tb\e[2J;x/.git/logs/HEAD, line 5, is none of git\'s'; [[ -n "$OUT" && "$OUT" != *$'\e'* && "$OUT" != *' b'*';x reflog'* ]] && pass "mend: safe to print and to type" || fail "mend: safe to print and to type: $(printf %q "$OUT")"
 
+# A name that ends in half a letter, as old Latin-1 ones do, hides nothing that comes after it.
+u8="$(p_utf8)" e=$'\xe9'
+if [[ -z "$u8" ]] || ! p_half_names "$TMP"; then pass "half: no UTF-8 language here, or a disk that takes no such name"
+else
+  renamed() { local f; own "$P/1"; mv "$P/1/specs" "$P/1/caf$e"; for f in original path made; do mv "$P/.sets/1/$f.specs" "$P/.sets/1/$f.caf$e"; done; }
+  world 1 2; renamed; edit 1; LC_ALL="$u8" pick
+  is "half: a set with a copy of such a name beside one with unfinished work is not free" "2|" "$OUT"
+  world 1 2; renamed; g "$P/1/caf$e" branch other; LC_ALL="$u8" pick
+  is "half: nor one with unfinished work in it" "2|" "$OUT"
+  world 1; g "$P/1/specs" branch "feat/caf$e"; g "$P/1/specs" branch feat/other; LC_ALL="$u8" lib 'copies_judge 1'
+  is "half: each branch is told" "feat/cafM-i feat/other" "$(sed -n $'s/^specs\tWORK\t.\tbranch\t//p' <<< "$OUT" | LC_ALL=C sort | cat -v | tr '\n' ' ' | sed 's/ $//')"
+  world 1; in_place; g "$WS/bookstore-1" worktree add -q -b "feat/caf$e" "$WS/bookstore-1/.claude/worktrees/x"; and_back
+  LC_ALL="$u8" lib 'copies_inspect 1 || true; printf "%s" "${COPIES_COMMANDS[/bookstore]}"'
+  is "half: the command that lets go of one has its name" "git -C .claude/worktrees/x branch -D \$'feat/caf\\351'" "$(tail -n 1 <<< "$OUT")"
+  world 1; mkdir -p "$P/1/specs/.claude/y/.git"; printf './x%s\0./.claude/y/.git\0END x\0' "$e" > "$TMP/half.found"; LC_ALL="$u8" lib '_copies_inside 1 specs "$1"' "$TMP/half.found"
+  is "half: a repository in a copy, behind one, is noted" ".claude/y/.git" "$(tr -d '\000' < "$P/.sets/1/gits.specs" 2>&1)"
+fi
+
 # From here to the end of this part copy-judge.sh says what a case needs.
 mkdir "$TMP/says"; cp -R "$ENG/." "$TMP/says/"
 printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\n"; [[ "$1" != */specs ]] || cat "$TMP/said"; printf "DONE\\n"\n' > "$TMP/says/copy-judge.sh"

@@ -77,7 +77,7 @@ target_conf="${projects_conf_arg:-$default_projects_conf}"
 
 if [[ ${#paths[@]} -eq 0 ]]; then
   [[ -f "$target_conf" ]] || { printf 'ERROR: no projects.conf at %s and no paths given\n' "$target_conf" >&2; exit 1; }
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     [[ -z "$line" || "$line" == \#* ]] && continue
     paths+=("$line")
   done < "$target_conf"
@@ -123,7 +123,7 @@ count_skipped=0
 count_failed=0
 
 process_project() {
-  local project_path="$1"
+  local LC_ALL=C project_path="$1"                         # else =~ matches no list with a Latin-1 letter in it
   local dest="${project_path}/.ai-containers"
   local file="${dest}/sandbox.local.env"
   local line prefix key value new changed=0 inval=0 t

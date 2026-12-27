@@ -296,7 +296,7 @@ trap 'rm -f "$rows" "$notes" "$seen"' EXIT
 
 proj_count=0
 
-printf '%s\n' "$bases" | while IFS= read -r base_raw; do
+printf '%s\n' "$bases" | while LC_ALL=C IFS= read -r base_raw; do
   [ -n "$base_raw" ] || continue
   base="$(canon_path "$base_raw")"
   base_local="$(local_path "$base")"
@@ -308,7 +308,7 @@ printf '%s\n' "$bases" | while IFS= read -r base_raw; do
   base_label="$(display_path "$base")"
 
   # Registry lines: skip comments/blanks, tolerate a missing trailing newline.
-  sed -e 's/[[:space:]]*$//' "$reg" | awk 'NF && $0 !~ /^[[:space:]]*#/' | while IFS= read -r line; do
+  sed -e 's/[[:space:]]*$//' "$reg" | awk 'NF && $0 !~ /^[[:space:]]*#/' | while LC_ALL=C IFS= read -r line; do
     proj="$(canon_path "$line")"
     proj_local="$(local_path "$proj")"
     name="$(basename "$proj")"

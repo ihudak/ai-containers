@@ -2105,7 +2105,7 @@ ai_containers_project_record() {
 ai_containers_project_path() {
   local line=""
   [[ -f "$image_projects_file" && -r "$image_projects_file" ]] || return 1
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     [[ "${line%%|*}" == "$1" ]] || continue
     if [[ "$(ai_containers_project_id "${line#*|}")" == "$1" ]]; then printf '%s' "${line#*|}"; return 0; fi
   done < "$image_projects_file"
@@ -2319,7 +2319,7 @@ _ac_read_bounded() {
 # fix). Fails when <ref> is not there; returns 2 when the bound was reached.
 _ac_packed_ref() {
   local -n _apr_out=$1
-  local _apr_fd _apr_p _apr_l _apr_rc=0 _apr_end=$(( SECONDS + _ac_read_secs ))
+  local LC_ALL=C _apr_fd _apr_p _apr_l _apr_rc=0 _apr_end=$(( SECONDS + _ac_read_secs ))
   _apr_out=""
   exec {_apr_fd}< <(exec cat -- "$2" 2>/dev/null) || return 1
   _apr_p=$!

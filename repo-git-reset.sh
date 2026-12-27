@@ -37,6 +37,9 @@
 # reads the volume's objects as an alternate store — objects, not config or
 # refs — with the commit-graph off.
 set -uo pipefail
+# Names are bytes. In a UTF-8 language bash 5.1 and 5.2 read on past a name that ends in half a
+# letter, as old Latin-1 ones do, and lose the next one; and =~ matches none that holds one.
+export LC_ALL=C
 
 usage() {
   cat <<'EOF'

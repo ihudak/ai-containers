@@ -258,7 +258,7 @@ _proj_resolve() {
   local _pr_p="$2"
   _pr_out=""
   [[ "$_pr_p" == /* ]] || _pr_p="$1/$_pr_p"
-  IFS= read -r -d '' _pr_out < <(cd -P -- "$_pr_p" 2>/dev/null && printf '%s\0' "$PWD") || { _pr_out=""; return 1; }
+  LC_ALL=C IFS= read -r -d '' _pr_out < <(cd -P -- "$_pr_p" 2>/dev/null && printf '%s\0' "$PWD") || { _pr_out=""; return 1; }
 }
 
 # _proj_gitdir PROJECT OUTVAR — the git directory of the repository whose top is
@@ -397,7 +397,7 @@ proj_untracked_note() {
   _proj_index_tracks "$gd" "$cdir" || return 0
   # Looked up, not searched for: the index is the agent's to fill, and matching
   # each file against the whole of a long listing took over ten seconds.
-  while IFS= read -r f; do has["x$f"]=1; done <<<"$_proj_tracked"
+  while LC_ALL=C IFS= read -r f; do has["x$f"]=1; done <<<"$_proj_tracked"
   [[ -n "${has[x.ai-containers/Dockerfile]:-}" ]] || return 0
   for f in "$@"; do
     [[ -f "$project_path/.ai-containers/$f" ]] || continue

@@ -1194,5 +1194,27 @@ n337() { grep -F -A2 "$1" <<<"$w337" | grep -cF 'its way goes through /proc, whi
   || fail "G340 G343 per launch (rc=$LAUNCH_RC; $(grep -F -e 'diff.tool' -e 'layout' <<<"$w337" | head -3 | tr '\n' ' '))"
 rm -rf "$D337"
 
+# A value that ends in half a letter, as a Latin-1 é is, hides no key behind it. In a UTF-8
+# language bash 5.1 and 5.2 read past it and lost the next, core.fsmonitor say, so a repository
+# that the session made went without its WARNING, and `git status` there ran the program.
+u350="$(p_utf8)"; D350="$TMP/d350"; mkdir -p "$D350"
+if [[ -z "$u350" ]]; then printf 'SKIP: G350 G351 G352 a name that ends in half a letter: no UTF-8 language here\n'
+else
+  s350="git init -q '$D350/new'; printf '[submodule \"x\"]\n\tupdate = foo\351\n[core]\n\tfsmonitor = ./run-350\n' >> '$D350/new/.git/config'"
+  LC_ALL="$u350" FAKE_SESSION="$s350" EXTRA_MOUNTS="$D350" launch "$TMP/app"
+  w350="$(sed -n '/WARNING: the session made/,$p' "$ERR")"
+  [[ "$w350" == *"$D350/new/.git (config: core.fsmonitor)"* ]] && pass "G350 after the session, a program behind a value that ends in half a letter is named" \
+    || fail "G350 after the session (rc=$LAUNCH_RC; stderr: $(tail -6 "$ERR" | tr '\n' ' '))"
+  f350=$'a\xe9'; p_half_names "$TMP" || f350=a
+  mkdir "$D350/new/.git/remotes"; for f350 in "$f350" b c; do printf 'URL: x\n' > "$D350/new/.git/remotes/$f350"; done
+  LC_ALL="$u350" EXTRA_MOUNTS="$D350" launch "$TMP/app"
+  LC_ALL=C grep -aqF 'programs: core.fsmonitor' "$ERR" && pass "G351 at the first launch that protects it as well" \
+    || fail "G351 at the launch (rc=$LAUNCH_RC; stderr: $(LC_ALL=C grep -a -A2 'protected for the first' "$ERR" | tr '\n' ' '))"
+  l350="$(LC_ALL=C grep -a "$D350/new/.git (" "$ERR")"
+  [[ "$l350" == *remotes/a* && "$l350" == *remotes/b* && "$l350" == *remotes/c* ]] && pass "G352 a file in remotes/ behind such a name is in the list" \
+    || fail "G352 remotes/ (rc=$LAUNCH_RC; $(LC_ALL=C cat -v <<<"$l350"))"
+fi
+rm -rf "$D350"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
