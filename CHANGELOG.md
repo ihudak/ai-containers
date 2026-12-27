@@ -6,8 +6,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+Several containers of one project can now work at the same time without changing
+files under each other.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`. The next
+`./runme.sh` rebuilds the image first, since a script that runs in the container
+is new. Container copies are off until you switch them on, and need git 2.32 on
+the host. One change reaches everybody: see *Changed* for words behind the
+working directory.
+
+### Added
+
+- **`SANDBOX_COPIES=on` gives each container a copy of its own of the specs
+  repository and the project.** Until now all containers of a project worked in
+  one checkout, so a branch one agent switched to changed the files under all the
+  others. Now `./runme.sh` takes a free set of copies, or makes a new one, and
+  brings it up to date. A set with unfinished work is left alone, and the launch
+  says what it found. `./runme.sh --copy 3` goes back to one, and `./copies.sh`
+  lists and removes them. The copies are ordinary folders in
+  `~/ai-containers-copies`, which your editor can open.
+
+  To use it: have git 2.32 or newer on your machine, sync the project, let the
+  next `./runme.sh` rebuild the image, and write `SANDBOX_COPIES=on` into the
+  project's `sandbox.local.env`. `docs/container-copies.md` goes through a day
+  with three containers, and shows how to move over from copies made by hand
+  without losing work.
+
+  Making a copy runs nothing that the repository names. Where your machine allows
+  it, what makes the copy can write to that copy alone and has no network.
+  `docs/security.md` says what this keeps apart and what stays open. Repo volumes
+  (`@name`) stay shared for now.
+  With real containers, cases `660-copies-two-at-once`, `661-copies-taken-again`,
+  `662-copies-refresh-hangs` and `663-copies-planted-repository` hold it, each
+  demonstrated failing by the mutations of its number.
+
 ### Changed
 
+- **A launch no longer passes over words behind the working directory in
+  silence.** `./sandbox.sh restricted .. extra` used to ignore `extra` without a
+  word; it is still ignored, and a `WARNING:` names it. A word there that begins
+  with a dash of any kind stops the launch as an `unknown option`, since a
+  mistyped `--copy` would decide which folders an agent writes to; so does any
+  other word where the launch is to work in copies. `--help` and `--version`
+  answer in any place. If your own launcher hands such a word on, take it out.
 - **Claude Code gets room for twice as many skills in a container:
   `SLASH_COMMAND_TOOL_CHAR_BUDGET` is 80000 by default, no longer 40000.** Past
   that number Claude Code cuts skill descriptions or leaves them out, and Claude
