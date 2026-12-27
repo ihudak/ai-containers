@@ -720,6 +720,7 @@ printf '  Wrote sandbox.env (portable config).\n'
 #   SANDBOX_COPIES=on                      # each container works in copies of its own: on|specs|off
 #   SANDBOX_COPIES_DIR=/abs/path           # where those copies are (default ~/ai-containers-copies)
 #   SANDBOX_COPIES_IGNORED=off             # without the files git ignores (.env, node_modules)
+#   SANDBOX_COPIES_WALL=must               # no copies where the copying cannot be confined: on|must|off
 #
 # SANDBOX_MODE overrides the portable default (currently "open" in sandbox.env). Options:
 #   restricted  firewall enabled, NET_ADMIN/NET_RAW dropped from the agent shell

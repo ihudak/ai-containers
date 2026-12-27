@@ -445,12 +445,17 @@ _prj_sets_unnamed() {
 # count, unless with any. rc 1 when docker could not list them.
 _prj_sets_containers() {
   local out label owner name own
+  local -a labels
   out="$(docker ps --filter label=ai-containers.copyset \
     --format '{{.Label "ai-containers.copyset"}}|{{.Label "ai-containers.owner"}}|{{.Names}}' 2>/dev/null)" || return 1
   own="$(prj_owner)" || own=""
   while IFS='|' read -r label owner name; do
-    [[ -n "$name" && "${label%/*}" == "${COPIES_PROJECT##*/}" ]] || continue
-    if [[ -n "${1:-}" || -z "$owner" || -z "$own" || "$owner" == "$own" ]]; then printf '%s|%s\n' "${label##*/}" "$name"; fi
+    [[ -n "$name" ]] && [[ -n "${1:-}" || -z "$owner" || -z "$own" || "$owner" == "$own" ]] || continue
+    # Several sets, with a comma between them, where a launch without copies was given them.
+    IFS=, read -r -a labels <<< "$label"
+    for label in "${labels[@]}"; do
+      [[ "${label%/*}" != "${COPIES_PROJECT##*/}" ]] || printf '%s|%s\n' "${label##*/}" "$name"
+    done
   done <<< "$out"
 }
 
@@ -494,7 +499,9 @@ _prj_sets_take() {
     case "$rc" in
       0) continue ;;
       1) who="$(copies_holder "$n")" || who="a launch"
-         printf 'ERROR: set %s of this project'"'"'s copies is in use by %s. End that first; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
+         who="$(copies_is "$who")"
+         [[ "$who" != 'in use by '* ]] || who+=". End that first"
+         printf 'ERROR: set %s of this project'"'"'s copies is %s; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
       *) printf '       Nothing was %s.\n' "$1" >&2 ;;
     esac
     exit 1
@@ -2481,6 +2488,10 @@ _prj_mv_interrupted() {
     exit "$1"
   fi
   _prj_sets_back
+  # What follows asks docker, which can hang. A signal has to end that again, and that
+  # alone: this goes on, and names the working copy that stays. The EXIT trap ignores
+  # signals anew.
+  trap ':' INT TERM HUP
   if (( _prj_mv_undo )); then
     _prj_mv_undo=0
     undo=(${_prj_mv_made[@]+"${_prj_mv_made[@]}"})
@@ -2822,7 +2833,7 @@ cmd_gc() {
           rc=0; copies_hold "$n" || rc=$?
           if (( rc != 0 )); then
             why="it could not be taken"
-            if who="$(copies_holder "$n")"; then why="in use by $who"; fi
+            if who="$(copies_holder "$n")"; then why="$(copies_is "$who")"; fi
           fi
         fi
         if [[ -n "$why" ]]; then
