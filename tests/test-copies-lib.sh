@@ -1088,6 +1088,16 @@ done
 unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/b"' 'edit 1'; is "unchanged: nor does what was not told of an unfinished set" "1 1" "$OUT"
 unchanged : 'edit 1'; is "unchanged: an unfinished set as it was" "1 0" "$OUT"
 unchanged : ': > "$FAKE/dies"'; is "unchanged: of a set that could not be checked, that was said" "2 0" "$OUT"
+# A removal that broke off leaves a number without a copy; the next has to come to its end.
+none='rm -rf "${P:?}/1/bookstore" "${P:?}/1/specs"; rm -f "${P:?}"/.sets/1/original.*'
+unchanged : "$none"; is "unchanged: a set with no copy left" "0 0" "$OUT"
+unchanged 'echo x > "$COPIES_PROJECT/1/note"' "$none"; is "unchanged: and one that somebody has put a note in since" "0 1" "$OUT"
+unchanged : "$none"'; echo x > "$P/1/note"'; is "unchanged: a note that was there before was told of" "2 0" "$OUT"
+half='mkdir "$COPIES_PROJECT/1/x"; printf "%s\n" "$HALF" > "$COPIES_PROJECT/.sets/1/making.x"'
+HALF="$(gone_line)"; export HALF
+unchanged "$half" "$none"; is "unchanged: half a copy whose maker is gone is nothing" "0 0" "$OUT"
+unchanged "${half/'"$HALF"'/'"$_copies_me"'}" "$none"; is "unchanged: but not one that is being made" "0 1" "$OUT"
+unset HALF
 
 REAL_STAT="$(command -v stat)"; export REAL_STAT
 cat > "$TMP/bin/stat" <<'FAKE_STAT'
@@ -1144,6 +1154,21 @@ world; rm -rf "${SANDBOX_COPIES_DIR:?}"
 mkdir -p "$P"; echo mine > "$P/file"
 [[ "$(find_it "$LAUNCHER" --make)" =~ ^0\|bookstore_[0-9]+$ ]] && pass "two_projects_one_name: a folder of the user's own is not taken" || fail "a folder of the user's own is taken"
 is "two_projects_one_name: nor written to" file "$(ls -A "$P")"
+# names: before a project moves, project.sh has to know what its folder can be called at a
+# place that is not there yet; copies_project looks for no other names.
+names_of() { bash -c 'set -euo pipefail; source "$ENG/copies-lib.sh"; copies_names "$1"' _ "$1" 2>"$TMP/err" | tr '\n' '|'; }
+digits() { printf '%s' "$1" | cksum | tr -cd '0-9' | cut -c1-8; }
+for f in "$TMP/not/there/bookstore|bookstore" "$TMP/not/_- My B\"ch 1|My_B_ch_1" "$TMP/not/+++|workspace"; do
+  name="${f##*|}" f="${f%|*}/.ai-containers"
+  is "names: of ${f#"$TMP"/}, the plain one first" "$name|${name}_$(digits "$f")|" "$(names_of "$f")"
+done
+f="$TMP/not/Bücher/.ai-containers"
+is "names: letters are counted as the C locale counts them" "B__cher|B__cher_$(digits "$f")|" "$(names_of "$f")"
+f="$TMP/four/Bücher & mehr/.ai-containers"; mkdir -p "$f"
+world; rm -rf "${SANDBOX_COPIES_DIR:?}"
+first="$(find_it "$f" --make)"; echo else > "$SANDBOX_COPIES_DIR/${first#*|}/.sets/project"
+is "names: copies_project takes these two, in this order" "$(names_of "$f")" "${first#0|}|$(find_it "$f" --make | sed 's/^0|//')|"
+
 world 1; : > "$P/.sets/project"
 [[ "$(find_it "$LAUNCHER" --make)" =~ ^0\|bookstore_[0-9]+$ ]] && pass "two_projects_one_name: nor one that does not say whose it is" || fail "a folder with an empty record is taken"
 says "two_projects_one_name: which is said" "$P does not say whose sets it holds"

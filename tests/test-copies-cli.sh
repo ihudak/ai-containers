@@ -434,6 +434,15 @@ is "list_half: a copy that was never finished, beside one that is" "2    -      
      $P/2
      making specs was stopped; the next launch clears it away, or ./copies.sh rm 2" "$(sed -n '6,8p' <<< "$OUT")"
 
+for how in 'rm 1' 'gc --yes'; do
+  world 1; remember 1
+  { bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; _copies_rm() { kill -KILL $$; }; copies_drop 1' _ "$LAUNCHER"; } 2>/dev/null
+  # shellcheck disable=SC2086  # the words of one command line
+  tty 'yes\n' '' $how
+  is "removal_again: $how finishes what was stopped" 0 "$RC"
+  not_there "removal_again: $how: the folder is gone" "$P/1"; not_there "removal_again: $how: and the records" "$P/.sets/1"
+done
+
 # ── A linked worktree holds its set ──────────────────────────────────────────
 
 # worktree <n> <folder in the container> <branch>: an agent's, made at the paths of the container.
