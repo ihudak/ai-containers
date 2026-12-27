@@ -31,6 +31,10 @@ scrubs "$REPO_DIR/tests/run-all.sh" \
   && pass "run-all.sh unsets the developer's pointers for every test" \
   || fail "run-all.sh unsets ${need[*]} before running tests"
 
+( need=(SANDBOX_COPIES); scrubs "$REPO_DIR/tests/run-all.sh" ) \
+  && pass "and the developer's SANDBOX_COPIES" \
+  || fail "run-all.sh unsets SANDBOX_COPIES before running tests"
+
 # A test that EXECUTES sandbox.sh (not one that only reads its text): only the
 # lines that run — no comment, no heredoc body (a fixture runme.sh written to a
 # file), no single-quoted string (a `grep -qxF './sandbox.sh "$@"'`) — and

@@ -276,6 +276,59 @@ world lost_object; h="$(git -C "$W" rev-parse HEAD)"; mv "$W/.git/objects/${h:0:
 judge "$W"
 expect "lost_object: a commit whose object is gone" 'HEAD|.|main' 'WORK|.|unread|git status: *' 'WORK|.|unread|its refs: *'
 
+# ── After a launch ───────────────────────────────────────────────────────────
+
+# A launch leaves files of its own in every git directory it protects, among them a
+# commondir, which git itself writes in a linked worktree's directory alone.
+# launched <repository>: one launch with it as the working directory, by the launcher
+# itself, with the docker of tests/lib-git-internals-ro.sh, which does nothing.
+launched() {
+  ( # The helper image runs this as root, which no launch is for.
+    [[ "$(id -u)" != 0 ]] || export SANDBOX_UID=1000 SANDBOX_GID=1000
+    exec bash -c 'source "$1"; launch "$2"; [[ "$LAUNCH_RC" == 0 ]] || { cat "$ERR"; exit 1; }' _ \
+      "$REPO_DIR/tests/lib-git-internals-ro.sh" "$1" ) >"$TMP/launch.out" 2>&1 && return 0
+  printf 'SCAFFOLD-FAILED: a launch in %s: %s\n' "$1" "$(tail -5 "$TMP/launch.out" | tr '\n' ' ')"; exit 1
+}
+# A checkout of each kind, all of them pushed: the repository, a linked worktree, a
+# repository inside, a submodule; and one that has no checkout. (Not in vendor/, which
+# the launcher's search leaves out.)
+world launch; g "$W" submodule add -q "$TMP/world.git" lib; g "$W" commit -qm lib; g "$W" push -q origin main
+g "$W" worktree add -q --detach .claude/worktrees/x; git clone -q "$TMP/launch.git" "$W/ignored/y" 2>/dev/null; git init -q --bare "$W/ignored/b.git"
+all_free=('HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'HEAD|ignored/y|main' 'HEAD|lib|main' DONE)
+judge "$W"
+expect "launch: the premise, nothing is unfinished before one" "${all_free[@]}"
+launched "$W"
+for d in .git .git/modules/lib ignored/y/.git ignored/b.git; do
+  [[ "$(cat "$W/$d/commondir" 2>/dev/null)" == ./ && -e "$W/$d/config.worktree" ]] || fail "launch: the premise, $d has what a launch leaves"
+done
+[[ -e "$W/.git/worktrees/x/config.worktree" ]] || fail "launch: the premise, the linked worktree's directory has what a launch leaves"
+judge "$W"
+expect "launch: what one leaves in the git directories is nothing unfinished" "${all_free[@]}"
+launched "$W"
+judge "$W" --first
+expect "launch: nor is it after the next one" "${all_free[@]}"
+printf 'x\n' >> "$W/a.txt"; commit_in "$W/.claude/worktrees/x" b.txt; commit_in "$W/ignored/y" b.txt; commit_in "$W/lib" b.txt
+judge "$W"
+expect "launch: work done after it is seen in each of them" 'HEAD|.|main' 'WORK|.|change|2' \
+  'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|commits|(detached): 1' 'HEAD|lib|main' 'WORK|lib|commits|main: 1' \
+  'HEAD|ignored/y|main' 'WORK|ignored/y|commits|main: 1' DONE
+# Only what a launch writes counts as none, whatever else would lead to the same place.
+world launch_other; git init -q "$W/vendor/y"
+for text in '' '.' '../.git' 'HEAD/..' "$W/.git" './\n./' './\0/../../clean/.git' './\n\0'; do
+  printf '%b' "$text" > "$W/.git/commondir"
+  judge "$W"
+  expect "launch: a commondir that holds '${text/"$W"/<dir>}' is not one of a launch's" 'WORK|.|unread|it keeps its refs in another folder' 'HEAD|vendor/y|main'
+done
+rm -f "${W:?}/.git/commondir"; printf '../../../.git\n' > "$W/vendor/y/.git/commondir"
+judge "$W"
+expect "launch: nor one in a repository inside that names the one around it" 'HEAD|.|main' 'WORK|vendor/y/.git|unread|it keeps its refs in another folder' \
+  'WORK|vendor/y|unread|*'
+printf './\n' > "$TMP/dot"; rm -f "${W:?}/vendor/y/.git/commondir"; ln -s "$TMP/dot" "$W/.git/commondir"
+judge "$W"
+expect "launch: nor a link to such a file" 'WORK|.|unread|.git/commondir is a link*'
+rm -f "${W:?}/.git/commondir"; mkfifo "$W/.git/commondir"
+judge_fifo "one as .git/commondir" "$W/.git/commondir"
+
 # ── Git LFS without its client, and names ────────────────────────────────────
 
 # The index entry holds the pointer, and the size and time of the real file, as
