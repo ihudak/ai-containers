@@ -41,7 +41,11 @@ working directory.
   and what runs on your machine while one is made; `docs/troubleshooting.md` has a
   table of the lines about the update at the start.
 
-<!-- CHECK(copies): copies.sh and project.sh against these entries, and the tests, integration cases and mutations to name, as the other entries do. Waits for parts 8, 9 and 11 -->
+  With real containers, cases `660-copies-two-at-once`, `661-copies-taken-again`,
+  `662-copies-refresh-hangs` and `663-copies-planted-repository` hold it, each
+  demonstrated failing by the mutations of its number.
+
+<!-- CHECK(copies): comes in the last pass: the wall around the making of a copy and its setting SANDBOX_COPIES_WALL, and what a copy leaves out (rulings 55 to 63) -->
 
 ### Changed
 

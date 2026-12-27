@@ -50,14 +50,14 @@ To write the files of the copy, git sometimes needs a **filter**: a program that
 
 - **No program runs that the repository's own settings name,** whatever file they stand in. `.git/config` is one of them: it is read-only only in a container that found the repository there. An agent can also make a new repository in a shared folder, and write its settings.
 - **Git LFS and git-crypt work all the same.** If the settings hold exactly what `git lfs install` or git-crypt writes there, the launcher runs its own form of that command, with the program from your `PATH`.
-- **A filter in your own git settings runs** (`git config --global`), unless its command names something inside the repository.
-- **Every other filter does not run.** A `NOTE:` names it, and the files are in the copy as git stores them. If the filter is yours, set it in your own git settings: `git config --global`.
+- **A filter in your own git settings runs** (`git config --global`), unless its command names something inside the repository. It starts in an empty folder, not in the copy.
+- **Every other filter does not run.** A `NOTE:` names it and its command, and the files are in the copy as git stores them. If you know the command and want it, set it in your own git settings: `git config --global`. It then runs for every repository that asks for a filter of this name.
 
 Before it makes the first copy, the launch also lists what in the repository's settings can make git start programs, so that you can look at it.
 
 Know this about filters in your own git settings: they do their work on whatever the repository gives them. If you have one that **decrypts** files, an agent that has an encrypted file from somewhere else can put it into the repository, and the next copy holds it in plain text.
 
-<!-- CHECK(copies): this part on filters goes by ruling 46 and copy-make.sh at 8cd5502; the last points (a user's own filter starts in an empty folder, TMPDIR in the original, messages) are still being built. Waits for filters-report.md -->
+<!-- CHECK(copies): comes in the last pass: a second wall around all this. A copy is made by a program that can write to the copy alone and has no network: sandbox-exec on macOS, a short-lived container on Linux. SANDBOX_COPIES_WALL = on, must, off. It does not keep that program from reading (rulings 56 and 60) -->
 
 ### What an agent can prepare in your own folder
 
@@ -66,6 +66,8 @@ This is about a container that works in your own folder: before you switched cop
 - **A link that leads out of the repository** could name a file that the container cannot see but the launcher can. So the launcher follows a link or a pointer only as far as it stays in your folder or in its git directory. Everything else is left out of the copy, with a `WARNING:`. The same is true for your own links, for example if `.git/info/exclude` is a link to a file in your home directory, and for `core.excludesFile` in the settings of the repository if it names a file outside.
 - **A `.git` that leads to another repository.** `.git` can be a small file that names a git directory somewhere else, as in a second checkout or a submodule. An agent could write one that names any repository of yours. So there is a copy only if that other place names this folder in turn. If not, the launch stops. Its message gives a command that makes the two fit together: run it only if you know that they belong together.
 - **Borrowed commits are the one exception.** A repository can take commits from another repository on the same machine (`git clone --shared` does this, with the file `.git/objects/info/alternates`). An agent that knows the path of another repository of yours, and the id of a commit in it, can name them there. That commit and its history then get into the next copy. A `NOTE:` names the other repository. If you do not know why, leave the container, remove the set, and look at that file in your own folder: each line is a folder that your repository takes commits from. Take out a line that you do not know, and run `git fsck`. If git then reports missing objects, your repository does need that line, so put it back.
+
+  <!-- CHECK(copies): comes in the last pass: such a repository is not copied at all any more, and the message says how to end the borrowing (ruling 59) -->
 - **If `.git` is a link to another place inside your folder,** an agent can put another link in its place, and with it other settings. Use an ordinary `.git` folder.
 
 ### What runs in the container before you get the prompt
@@ -79,6 +81,8 @@ To find out whether a set is free, somebody has to run git in it. But an agent w
 This is what the launcher does. You can still run git yourself in a copy on your machine. Then the same care is needed as in any folder that an agent wrote to (item 8 above).
 
 **Editors and Obsidian:** a copy that you open there is a folder an agent wrote to. The launcher keeps the plugins of Obsidian read-only for the vault in `VAULT_PATH` alone (item 9 above), also when the vault is copied. In a copy of your specs, an agent can write to `.obsidian`, as it can in your own specs folder today. If you open such a copy as a vault, do not switch community plugins on in it.
+
+<!-- CHECK(copies): comes in the last pass: what git on your machine finds in a copy that an editor opens: plain settings and no hooks (ruling 58) -->
 
 ## Allowlist structure
 

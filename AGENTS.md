@@ -833,9 +833,9 @@ What has to stay true, whatever is changed here:
 - **A set is remembered as judged only while `find -cnewer` sees no change in it.** The change time is the one nobody can set back. The judge goes by it as well: git compares size and date alone, and a file whose change time differs from the index's is read. The first look on a Mac after Docker's VM started takes 15 to 70 s, which is why a set is judged when its container ends.
 - **The working directory of set `n` is `/workspace/<basename>-<n>`; the specs stay `/workspace/specs`.** The agents keep conversations by path in the group's shared home, so one path for all sets would mix them.
 
-Known limits are in the headers of `copy-judge.sh` (what it does not see) and `copy-make.sh` (what is left out, or different). Repo volumes (`@name`) stay shared; giving each set a volume of its own is the design's second step. Hermetic: `tests/test-copy-judge.sh`, `tests/test-copy-make.sh`, `tests/test-copies-lib.sh`, `tests/test-copies-launch.sh`, `tests/test-copies-refresh.sh`, `tests/test-copies-cli.sh`; on a real daemon: integration cases 660 to 662.
+Known limits are in the headers of `copy-judge.sh` (what it does not see) and `copy-make.sh` (what is left out, or different). Repo volumes (`@name`) stay shared; giving each set a volume of its own is the design's second step. Hermetic: `tests/test-copy-judge.sh`, `tests/test-copy-make.sh`, `tests/test-copies-lib.sh`, `tests/test-copies-launch.sh`, `tests/test-copies-refresh.sh`, `tests/test-copies-cli.sh`; on a real daemon: integration cases `660-copies-two-at-once`, `661-copies-taken-again`, `662-copies-refresh-hangs` and `663-copies-planted-repository`. The four scripts have DEFERRED rows in `tests/falsify/targets.conf`, with what a run would cost.
 
-<!-- CHECK(copies): copies.sh, tests/test-copies-cli.sh and the integration cases against the tree, and the filters' last points. Waits for parts 8, 9 and 11 and for filters-report.md -->
+<!-- CHECK(copies): comes in the last pass: the wall around copy-make.sh (copy-wall.sh, SANDBOX_COPIES_WALL), the copy's own plain settings beside the container's full ones (--for-container), --original-id, borrowed objects refused; and the walk on the host for the judge (rulings 55 to 63). The points above on filters, git directories and borrowed objects change with it -->
 
 ### Network enforcement
 

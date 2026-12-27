@@ -65,6 +65,8 @@ container:
 | `SANDBOX_GIT_MAX` | How many git repositories (and submodule or worktree git directories) a launch protects before it refuses. Each adds a little to every container start; raise it for a tree that legitimately holds more. | `200` | — |
 | `SANDBOX_ENV_FILE` | Path to a `KEY=VALUE` env-file for non-secret in-container **application** env (e.g. `DB_HOST`, `REDIS_URL`), not credentials. Its variables reach your shell and the tools you run in it, never the container's root setup; read as `docker run --env-file` reads a file (values are literal: quotes and `#` are kept), except that a line which acts on the container's start (`PATH`, any `LD_*`, `BASH_ENV`, …), names a variable the launcher sets itself (`SANDBOX_UID`, `IMAGE_NAME`, …), one bash sets itself (`PWD`, `SHLVL`, `RANDOM`, …) or `HOME`/`USER`/`LOGNAME`, or which docker would refuse (`export NAME=…`, a space in the name) is skipped with a `WARNING:` naming its line, and the rest still apply. `SELF_HEALING_ENABLED` and `ALLOW_IPV6_BYPASS` configure the container's root setup, so they belong in `sandbox.env`, not here. It is also where [`POSTGRES_ROLES` / `POSTGRES_DATABASES`](components/postgres.md#roles-and-databases) and [`MYSQL_USERS` / `MYSQL_DATABASES`](components/mysql.md#users-and-databases) go (MariaDB reads the MySQL ones). | `<project>/.ai-containers/container.env` if present, else unset | — |
 
+<!-- CHECK(copies): comes in the last pass, as a row of the table: SANDBOX_COPIES_WALL (on, must, off; machine-only) says whether a copy is made behind a wall that keeps everything but the copy from being written (rulings 56 and 60) -->
+
 ### `GITHUB_TOKEN` — build time, strongly recommended
 
 Not in the table above: it is read by `build.sh`, never forwarded into the

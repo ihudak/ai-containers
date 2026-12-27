@@ -127,17 +127,59 @@ If you deleted projects by hand, `./project.sh gc` collects what they left: `pro
 
 ### A project with container copies
 
-With [container copies](container-copies.md), a project also owns sets of copies, by default in `~/ai-containers-copies/<project>/`. They can hold work that is on no server, so the three commands take care of them:
+With [container copies](container-copies.md), a project also owns sets of copies, by default in `~/ai-containers-copies/<project>/`. They can hold work that is on no server, so `rm`, `mv` and `gc` take care of them. They need Docker for that, and say `looking for unfinished work` while they look.
 
-- **`rm`** lists the sets of the project, each with what you would lose, and removes them together with the project once you have said yes.
-- **`mv`** takes the sets along. It adds the folder that the project leaves to `EXTRA_MOUNTS` with the mark `:copy`, so that containers go on working in the copies of it. Finish the work in second checkouts (`git worktree`) in the sets before you move a project, because they still name the old place afterwards.
-- **`gc`** offers the sets of projects that are gone. It asks twice: once for everything that is finished, and once for the sets with unfinished work alone.
+**`rm`** lists the sets of the project, each with what you would lose, and removes them together with the project once you have said yes:
 
-`--yes` never removes unfinished work: `rm --yes` stops before it removes anything, and `gc --yes` leaves these sets and names them. `rm` and `mv` refuse while a container works in one of the sets.
+```
+$ ./project.sh rm ~/dev/bookstore
+COPIES: looking for unfinished work; this can take up to 30 s for each set
+About to remove project /home/you/dev/bookstore:
+  directory   /home/you/dev/bookstore/.ai-containers
+  registry    /home/you/dev/bookstore (projects.conf)
+  registry    /home/you/dev/bookstore/.ai-containers (image-projects.conf, once no image carries its id)
+  image       bookstore
+  copies      /home/you/ai-containers-copies/bookstore (its sets of copies)
+  set 1       /home/you/ai-containers-copies/bookstore/1 (specs, bookstore) — nothing unfinished
+  set 2       /home/you/ai-containers-copies/bookstore/2 (specs, bookstore) — nothing unfinished
+  set 3       /home/you/ai-containers-copies/bookstore/3 (specs, bookstore) — UNFINISHED WORK
+              bookstore, on feat/PRD-12-3:
+                2 commits not pushed
+                1 file changed
+                ignored files that are new or changed since the copy was made, or not in the original:
+                  .env
+1 set(s) of copies with unfinished work or not checked: 3.
+Remove all of the above? [y/N] n
+Nothing was removed.
+```
 
-<!-- CHECK(copies): paste the listing of ./project.sh rm for a project with one free and one unfinished set. Waits for part 9 -->
-<!-- CHECK(copies): paste the listing of ./project.sh mv; what mends a linked worktree in a set after it: the log says git worktree repair, AGENTS.md says that this fails in a container (Read-only file system). Waits for part 9 -->
-<!-- CHECK(copies): paste what ./project.sh gc and gc --yes say of an unfinished set of a project that is gone (rulings 30 and 36). Waits for part 9 -->
+[How to read what is listed under a set](container-copies.md#looking-and-tidying) is the same as for `./copies.sh rm`. Your own folders, `~/dev/bookstore` and `~/dev/specs`, are not on this list, and they stay.
+
+**`mv`** takes the sets along. The folder that the project leaves is added to `EXTRA_MOUNTS` with the mark `:copy`, so that containers go on working in the copies of it. Finish the work in second checkouts (`git worktree`) in the sets before you move a project, because they still name the old place afterwards.
+
+```
+$ ./project.sh mv ~/dev/bookstore ~/aic/shop
+About to move project /home/you/dev/bookstore to /home/you/aic/shop:
+  ...
+  copies      /home/you/ai-containers-copies/bookstore → /home/you/ai-containers-copies/shop (its 3 set(s) of copies)
+  EXTRA_MOUNTS + /home/you/dev/bookstore:copy (in /home/you/aic/shop/.ai-containers/sandbox.local.env)
+              :copy, so that its containers go on working in copies of it
+```
+
+The next `./runme.sh` in `~/aic/shop/.ai-containers` uses the same sets. In the container, the copy of the old project folder is now at `/workspace/bookstore`, without a number.
+
+**`gc`** offers the sets of projects that are gone. It asks twice: once for everything that is finished, and once for the sets with unfinished work alone:
+
+```
+Remove everything listed under About to remove? [y/N] y
+Remove the sets with unfinished work too? [y/N] n
+```
+
+**`--yes` never removes unfinished work.** `rm --yes` stops before it removes anything, and tells you how to go on. `gc --yes` removes the rest, leaves these sets, and says so.
+
+**A container that still runs:** `rm` and `mv` stop, and name it: `ERROR: a container of this project is running: bookstore-2-48211 (set 2). Stop it first; nothing was removed.`
+
+**Two users, or two WSL distributions, on one Docker** must not share one folder for the copies. `gc` of the one takes the projects of the other for gone, because their folders are not there. It keeps a set in which a container works, and asks about unfinished work, but it offers all other sets. Give each its own folder with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them); the usual one in the home directory is right.
 
 To remove single sets and keep the project, use [`./copies.sh rm`](container-copies.md#looking-and-tidying).
 
