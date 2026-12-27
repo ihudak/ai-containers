@@ -18,7 +18,7 @@ cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
   copy_turns_on link_on_the_way parent_mounted copies_exposed planted_launcher git_internals
-  settings_first refused_makes_nothing windows_drive messages ctrl_c)
+  settings_first refused_makes_nothing windows_drive messages work_left ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -734,6 +734,7 @@ case_one_copy_for_two_names() {
       VAULT_PATH=/workspace/bookstore-1 ARCHITECTURE_REPO_PATH=/workspace/bookstore-1 REPOS_PATH=/workspace/bookstore-1/libs \
       AI_CONTAINER_COPIES=/workspace/bookstore-1
     names_no "one_copy_for_two_names: $mode: and none at the original" "$DEV/bookstore"
+    has_not "one_copy_for_two_names: $mode: a vault that is the working directory keeps its .obsidian writable, as today" .obsidian
     is "one_copy_for_two_names: $mode: the set holds that alone" bookstore "$(ls "$SETS/bookstore/1")"
   done
   world; mark
@@ -942,6 +943,7 @@ case_planted_launcher() {
   has "planted_launcher: .ai-containers of every copy is read-only" "$copy/bookstore/.ai-containers:/workspace/bookstore-1/.ai-containers:ro" \
     "$copy/specs/.ai-containers:/workspace/specs/.ai-containers:ro" "$copy/ui/.ai-containers:/workspace/ui/.ai-containers:ro"
   is "planted_launcher: and empty" "" "$(ls -A "$copy/bookstore/.ai-containers")"
+  says "planted_launcher: which is said" "READ-ONLY: /workspace/bookstore-1/.ai-containers  (this is a copy; launch from your own folder)"
   rmdir "$copy/specs/.ai-containers"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   has "planted_launcher: where somebody removed it, too" ai-containers.copyset=bookstore/1 "$copy/specs/.ai-containers:/workspace/specs/.ai-containers:ro"
@@ -1008,9 +1010,20 @@ case_refused_makes_nothing() {
   mkdir "$DEV/other" "$DEV/other/specs" "$DEV/other/bookstore-1"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/other/specs" restricted ..
   refused "refused_makes_nothing: another folder has the name of the specs" "name 'specs' is used by EXTRA_MOUNTS"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/bookstore" EXTRA_MOUNTS="$DEV/other/specs" restricted ..
+  is "refused_makes_nothing: which is no matter where the specs are the working directory" 0 "$RC"
+  rm -rf "${SETS:?}"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/other/bookstore-1" restricted ..
   refused "refused_makes_nothing: another folder has the name of the working directory in its set" "/workspace/bookstore-1 in the container, and that name is" "used by EXTRA_MOUNTS"
   nothing_made "refused_makes_nothing: none of them left anything"
+
+  # Killed, by a system short of memory for one: nobody pressed Ctrl-C, so it has to be said.
+  mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
+  printf '#!/usr/bin/env bash\nmkdir "$2"; kill -KILL $$\n' > "$LAUNCHER/copy-make.sh"
+  launch SANDBOX_COPIES=on restricted ..
+  refused "refused_makes_nothing: a copying that was killed" "ERROR: the copying of $DEV/bookstore was stopped by a signal (status 137), so nothing is launched."
+  nothing_made "refused_makes_nothing: and half a copy does not stay"
+  mv "$LAUNCHER/real-make.sh" "$LAUNCHER/copy-make.sh"
 
   mv "$DEV/bookstore/.git/config" "$DEV/vault/config"; ln -s "$DEV/vault/config" "$DEV/bookstore/.git/config"
   launch SANDBOX_COPIES=on restricted ..
@@ -1073,10 +1086,49 @@ case_messages() {
     "$(grep '^COPIES' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
 }
 
+# What a container leaves unfinished is said when it ends, in the words of the next launch.
+case_work_left() {
+  local newest=1 line words="COPIES: set 1 holds unfinished work (bookstore: 1 new file). To go on there: "
+  world
+  while [[ -f "$ENGINE_DIR/launcher-templates/$(( newest + 1 )).tmpl" ]]; do newest=$(( newest + 1 )); done
+  runme "$newest" bookstore
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+  is "work_left: the premise: it is launched, and leaves nothing" "0 " "$RC $(GIT_OPTIONAL_LOCKS=0 git -C "$SETS/bookstore/1/bookstore" status --porcelain)"
+  silent_on "work_left: nothing is said of a free set" "holds unfinished work"
+
+  printf 'echo x > "%s/bookstore/1/bookstore/note.txt"; exit 5\n' "$SETS" > "$FAKE/session"
+  rm -f "${FAKE:?}/looks"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+  says "work_left: what is left is said, and how to go on there" "$words./runme.sh --copy 1"
+  is "work_left: last of all" "$words./runme.sh --copy 1" "$(tail -n 1 "$ERR")"
+  is "work_left: the launch ends as its container did" 5 "$RC"
+  is "work_left: and has looked once" 1 "$(grep -c . "$FAKE/looks")"
+
+  # A look that does not come to an answer: the next launch says so, and this one ends as ever.
+  printf 'exit 1\n' > "$FAKE/look"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on --copy 1
+  is "work_left: without an answer nothing changes" "5 " "$RC $(grep -e 'holds unfinished' -e ERROR "$ERR")"
+  rm "$FAKE/look"
+
+  # A runme.sh that hands no arguments on, and none at all: the line for sandbox.sh.
+  runme 1 bookstore
+  STARTER="" launch --copy 1 restricted "$DEV/bookstore"
+  line="$(sed -n "s/^COPIES: set 1 holds .* To go on there: //p" "$ERR")"
+  is "work_left: template 1: the line for sandbox.sh" "cd $LAUNCHER && ./sandbox.sh --copy 1 restricted $DEV/bookstore" "$line"
+  rm "$FAKE/session"
+  STARTER=bash launch -c "cd / && ${line:-false}"
+  has "work_left: which takes that set again" ai-containers.copyset=bookstore/1 /workspace/bookstore-1
+  STARTER=bash launch -c 'cd .. && .ai-containers/sandbox.sh --copy 1 restricted .'
+  line="$(sed -n "s/^COPIES: set 1 holds .* To go on there: //p" "$ERR")"
+  STARTER=bash launch -c "cd / && ${line:-false}"
+  has "work_left: also where it was launched from elsewhere" ai-containers.copyset=bookstore/1 /workspace/bookstore-1
+  STARTER=""
+}
+
 # A Ctrl-C, or a terminal that is closed, in each phase of a launch: it ends, and the set is
 # nobody's afterwards.
 case_ctrl_c() {
-  local signal
+  local signal began
   if [[ -n "$("${sigpre[@]}" bash -c 'trap -p INT')" ]]; then pass "ctrl_c: skipped, since SIGINT is ignored where this runs"; return; fi
   ended() {  # <what>, after the signal
     ends
@@ -1119,15 +1171,19 @@ case_ctrl_c() {
   world
   launch SANDBOX_COPIES=on restricted ..
   is "ctrl_c: the premise: an answer is kept" yes "$([[ -s "$SETS/bookstore/.sets/1/judged" ]] && echo yes)"
-  printf ': > "%s/looking"; sleep 20\n' "$FAKE" > "$FAKE/look"
+  # This docker does not mind the Ctrl-C, and the launch does not wait for it.
+  printf 'trap "" INT; : > "%s/looking"; sleep 15; : > "%s/looked"\n' "$FAKE" "$FAKE" > "$FAKE/look"
   printf 'exit 7\n' > "$FAKE/session"
   if start looking SANDBOX_COPIES=on restricted ..; then
     is "ctrl_c: the set is still held then" "1 " "$(held bookstore)"
+    began=$SECONDS
     signal INT; ends
     is "ctrl_c: during the look after the session: the launch ends as its container did" 7 "$RC"
+    if [[ ! -e "$FAKE/looked" ]]; then pass "ctrl_c: during that look: at once"; else fail "ctrl_c: during that look: only after $(( SECONDS - began )) s, with the look"; fi
     is "ctrl_c: during that look: no answer is kept, and nobody has the set" "" "$(ls "$SETS"/bookstore/.sets/1/{judged,launch} 2>/dev/null)"
     is "ctrl_c: during that look: and no word of an error" "" "$(grep -iE 'error|line [0-9]+:' "$ERR")"
   fi
+  for (( began = 0; began < 400; began++ )); do [[ ! -e "$FAKE/looked" ]] || break; sleep 0.05; done     # it is no child of this shell
   rm "$FAKE/look" "$FAKE/session"
   launch SANDBOX_COPIES=on restricted ..
   has "ctrl_c: and the next launch looks for itself, and has the set" ai-containers.copyset=bookstore/1

@@ -10328,7 +10328,9 @@ _runme_drops_args() {
 # - Every way is judged before anything is copied, and against the writable mounts this
 #   launch would have WITHOUT copies: an agent of an earlier session had those, and
 #   through a link it turned the launch would copy whatever that leads to now.
-# - What refuses the launch without a look at a copy is asked before one is made.
+# - What is known by then to refuse the launch does so before a copy is made. What
+#   comes later (the name a pointer clashes with, a group that is not there, what
+#   launcher_ro_overlay finds) leaves a set behind that the next launch takes.
 # - The set is this launch's from copies_pick to the EXIT trap, so until the checks
 #   after the session are done with it (_launch_copies_give_back).
 
@@ -10651,8 +10653,11 @@ _launch_copies_make() {
       unset '_copied_from[i]' '_copied_at[i]'
       continue
     fi
-    # What it was, it has said.
-    (( rc <= 128 )) || exit "$rc"
+    if (( rc > 128 )); then
+      printf 'ERROR: the copying of %s was stopped by a signal (status %s), so nothing is launched.\n' "$(_term "$from")" "$rc" >&2
+      exit "$rc"
+    fi
+    # Anything else it has said itself.
     (( rc == 0 )) || exit 1
     [[ -n "$had" ]] || _launch_copies_same "$i"
     _copied_to[i]="$COPIES_PATH"
@@ -10753,16 +10758,34 @@ _copy_instead() {
 }
 
 # _launch_copies_remember: looks what is unfinished in the set, now that its container is
-# gone and while its files are still in the cache, and keeps the answer for the next
-# launch (copies-lib.sh). A Ctrl-C ends the look alone: there is no answer then, and the
-# next launch looks for itself.
+# gone and while its files are still in the cache, keeps the answer for the next launch
+# (copies-lib.sh), and says it in that one's words. Where there is no answer nothing is
+# said, since to ask again could take as long again. A Ctrl-C ends the look alone, and the
+# next launch looks for itself; the container's status stays the launch's either way.
 _launch_copies_remember() {
   [[ -n "$_launch_set" ]] || return 0
   _say_after 3 "COPIES: looking for unfinished work in set $_launch_set, for the next launch; Ctrl-C skips that"
   trap : INT
-  ( trap - INT; copies_remember "$_launch_set" ) || true
+  (
+    trap - INT
+    copies_remember "$_launch_set" || exit 0
+    left="$(copies_work "$_launch_set")" \
+      || printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$left" "$(_launch_copies_again)" >&2
+  ) || true
   trap - INT
   _say_no_more
+}
+# _launch_copies_again: the command that takes this launch's set again: ./runme.sh, or where that
+# hands no arguments on, or is not there, sandbox.sh with what this launch was given.
+_launch_copies_again() {
+  local run=./sandbox.sh
+  if [[ -f "$_here/runme.sh" ]] && ! _runme_drops_args "$_here/runme.sh"; then
+    printf './runme.sh --copy %s' "$_launch_set"
+    return 0
+  fi
+  [[ "$launch_dir" -ef "$_here" ]] || run="$_here/sandbox.sh"
+  printf 'cd %s && %s --copy %s %s' "$(_q "$launch_dir")" "$(_q "$run")" "$_launch_set" "$mode"
+  [[ -z "$primary_arg" ]] || printf ' %s' "$(_q "$primary_arg")"
 }
 
 # _say_after <seconds> <line>: prints the line once that time has passed, if _say_no_more has
