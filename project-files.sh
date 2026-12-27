@@ -225,8 +225,9 @@ _proj_line_re=$'/?\\.ai-containers/? *\r?'
 
 # Every git run here: none of the repository-locating or -c variables of the
 # shell that started the sync (a git hook exports GIT_DIR), which would point
-# the throwaway repository at another.
-_proj_git_env=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE
+# the throwaway repository at another. And from /, not from the folder the sync
+# was started in (sandbox.sh: `_rd_run()` says why).
+_proj_git_env=(sh -c 'cd / && exec env "$@"' _ -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE
   -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE
   -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_CEILING_DIRECTORIES)
 
@@ -357,6 +358,7 @@ _proj_index_tracks() {
   fi
   if [[ ! "$fmt" =~ ^[a-z0-9]{1,16}$ ]]; then _proj_why="its object format is not one git knows"; return 2; fi
   tmpr="$(mktemp -d)" || { _proj_why="no temporary directory"; return 2; }
+  [[ "$tmpr" == /* ]] || tmpr="$PWD/$tmpr"
   rc=0; _ver_run out "${_proj_git_env[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     git init -q --object-format="$fmt" "$tmpr/r" || rc=$?
   if (( rc != 0 )); then

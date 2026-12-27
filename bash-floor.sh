@@ -44,3 +44,19 @@ if (( BASH_VERSINFO[0] < AI_CONTAINERS_BASH_FLOOR_MAJOR \
   echo "       On macOS: brew install bash, then run the scripts with the newer bash." >&2
   exit 1
 fi
+
+# ── What every entry point needs besides, since it sources this file first ───
+# Only whole paths in PATH. An empty entry, or one like `.` or `bin`, is the folder the
+# script was started in, which an agent can have written: these scripts ask for programs that
+# many systems lack (gtimeout, greadlink), and took them from there. Not covered: bash itself
+# and what runs before this line, which such an entry at the front of PATH can replace.
+_whole_paths() {
+  local entry rest="$PATH:" kept=""
+  while [[ -n "$rest" ]]; do
+    entry="${rest%%:*}" rest="${rest#*:}"
+    [[ "$entry" != /* ]] || kept+=":$entry"
+  done
+  # Never left empty: that too would be the folder one is in.
+  PATH="${kept#:}"; PATH="${PATH:-/usr/bin:/bin}"
+}
+_whole_paths

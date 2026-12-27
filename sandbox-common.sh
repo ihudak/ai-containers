@@ -2298,6 +2298,11 @@ ai_containers_provenance_labels() {   # <dir> [<iso-8601 utc>] → one --label a
 # review GIT-26). The command is exec'd in the process substitution, so the kill
 # reaches the process blocked in open, not a shell above it.
 _ac_read_secs=3
+# What timeout(1) does, for perl -e: <seconds> <command>…, with its status, or 124 where it was
+# ended. For a system without timeout(1), as a Mac before macOS 27 that has no coreutils of
+# Homebrew's: perl is there on each. No blank in it, since callers split it into words.
+# shellcheck disable=SC2016  # perl's variables
+_ac_perl_timeout='$t=shift;$p=fork;exit(125)if(!defined($p));if(!$p){exec{$ARGV[0]}(@ARGV);exit(127)}$SIG{ALRM}=sub{kill(9,$p);waitpid($p,0);exit(124)};alarm($t);waitpid($p,0);exit($?&127?128+($?&127):$?>>8)'
 _ac_read_bounded() {
   local -n _arb_out=$1
   local _arb_fd _arb_p _arb_l="" _arb_rc=0

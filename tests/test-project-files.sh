@@ -344,6 +344,12 @@ check "untracked note: what to read before git runs there is said" 'grep -qF "wi
 git -C "$U/two" add -f -- .ai-containers/b.sh .ai-containers/tools.d/t.conf
 got="$(unt "$U/two" a.sh b.sh Dockerfile tools.d/t.conf gone.sh)"
 check "untracked note: nothing once they are staged" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"
+# git is started in /, not in the folder the sync was: a version manager that stands in for it
+# reads there which git to run, and an agent writes there.
+mkdir "$TMP/unt-bin"; printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$PWD" "$1" >> "%s"\nexec "%s" "$@"\n' "$TMP/unt-ran" "$(command -v git)" > "$TMP/unt-bin/git"; chmod +x "$TMP/unt-bin/git"
+mkeng "$U/slash" Dockerfile
+got="$(cd "$U/slash" && PATH="$TMP/unt-bin:$PATH" unt "$U/slash" a.sh)"
+check "untracked note: git is started in /" '[[ "$got" == 0 && "$(wc -l < "$TMP/unt-ran")" -ge 3 && -z "$(grep -v $'"'"'^/\t'"'"' "$TMP/unt-ran")" ]] && grep -qF "but not 1 of" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out"); ran: $(tr '\n' ' ' < "$TMP/unt-ran")"
 # A name that only starts or ends like one in the index is not in it.
 mkeng "$U/part" Dockerfile tools.d/t.conf; printf 'x\n' > "$U/part/.ai-containers/t.conf"; printf 'x\n' > "$U/part/.ai-containers/Docker"
 got="$(unt "$U/part" t.conf Docker)"

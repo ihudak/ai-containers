@@ -868,6 +868,32 @@ if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; th
 else
   printf 'SKIP: RT-21 the FIFO bound needs timeout(1) or gtimeout(1)\n'
 fi
+# …and with no timeout(1), as on a Mac before macOS 27: perl keeps the time. The folder of the
+# list is the agent's, and with an entry like . in PATH its programs were run there.
+if command -v perl >/dev/null 2>&1; then
+  T="$(fresh)"; reset_run_env
+  mkdir "$T/no-timeout" && for p in /usr/bin/* /bin/* "$(command -v bash)"; do
+    case "${p##*/}" in timeout|gtimeout|gnutimeout) continue ;; esac
+    [[ -e "$T/no-timeout/${p##*/}" ]] || ln -s "$p" "$T/no-timeout/${p##*/}"
+  done
+  for p in stat head; do printf '#!/bin/sh\necho %s >> "%s"\nexit 1\n' "$p" "$T/ran-there" > "$T/launch/.agent-discovery/$p"; chmod +x "$T/launch/.agent-discovery/$p"; done
+  if ed_nocheck "$T"; then
+    RUN_LISTS="fifo"
+    t21=$SECONDS
+    ( PATH=".:$T/no-timeout"; run_in "$T" "$T/launch"; printf '%s\n%s\n' "$RC" "$OUT" > "$T/said" )
+    t21=$((SECONDS - t21))
+    [[ -s "$T/writer.pid" ]] && { pkill -P "$(cat "$T/writer.pid")" sleep 2>/dev/null; kill "$(cat "$T/writer.pid")" 2>/dev/null; }
+    if [[ "$(head -n 1 "$T/said")" == 0 && "$t21" -lt 30 && "$(cat "$T/said")" == *"agent-dns.txt is not a regular file of its own; not read."* ]]; then
+      pass "with no timeout(1), such a FIFO is given up on as well (${t21}s)"
+    else
+      fail "a FIFO met at the open with no timeout(1) (${t21}s; $(cat -v "$T/said" | tr '\n' ' ' | cut -c1-200))"
+    fi
+    if [[ ! -e "$T/ran-there" ]]; then pass "no program in the capture folder is run, with . in PATH"
+    else fail "programs in the capture folder were run: $(tr '\n' ' ' < "$T/ran-there")"; fi
+  fi
+else
+  printf 'SKIP: a FIFO with no timeout(1): no perl here\n'
+fi
 # A link to nothing met at the open: the open fails, and the list is named as
 # not read, not counted as an empty list.
 T="$(fresh)"; reset_run_env

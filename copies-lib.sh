@@ -770,7 +770,7 @@ _copies_image() {
 _copies_ignored_by=""
 _copies_ignore() {
   local file to folder=""
-  file="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG; git -C / config --type=path --get core.excludesFile 2>/dev/null)" \
+  file="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG; cd / && git config --type=path --get core.excludesFile 2>/dev/null)" \
     || file="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
   _copies_ignored_by=""
   [[ "$file" == /* && -f "$file" && -r "$file" ]] || return 0

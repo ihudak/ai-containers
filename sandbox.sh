@@ -3757,10 +3757,12 @@ _git_index_read() {
       fi
       return 1
     }
+    [[ "$_gir_tmp" == /* ]] || _gir_tmp="$PWD/$_gir_tmp"
   fi
+  # From /, as _rd_run() starts it.
   if [[ ! -d "$_gir_tmp/$fmt/.git" ]]; then
-    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-      git init -q --object-format="$fmt" "$_gir_tmp/$fmt" >/dev/null 2>&1 || return 1
+    ( cd / && GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+      exec git init -q --object-format="$fmt" "$_gir_tmp/$fmt" ) >/dev/null 2>&1 || return 1
   fi
   # LC_ALL=C keeps git's error:/fatal: prefixes untranslated (d39480b). The
   # marker starts with a NUL: a git that dies mid-record, printing nothing on
@@ -3768,8 +3770,7 @@ _git_index_read() {
   # Bounded where timeout(1) exists: the FIFO checks above are check-then-use, and
   # a concurrent container could swap the index for a FIFO after them, which
   # blocked the launch for ever (review of the batch 1 hotfix; GIT-4, G44). A
-  # timeout is a read that failed. macOS has no timeout(1): there it is bounded
-  # only where Homebrew coreutils put gtimeout on PATH, and unbounded otherwise.
+  # timeout is a read that failed.
   # Read once per launch, into a file: ls-files lists the same whatever worktree
   # it is given, so a second mount reading one index reuses the first read, and
   # mapfile reads a file in blocks where it read a pipe a byte at a time — 100k
@@ -3781,9 +3782,9 @@ _git_index_read() {
   if [[ -z "$_gir_f" ]]; then
     _gir_f="$_gir_tmp/idx.${#_gir_cache[@]}"; _gir_cache[$g]="$_gir_f"
     _gir_rc=0
-    LC_ALL=C GIT_DIR="$_gir_tmp/$fmt/.git" GIT_INDEX_FILE="$g/index" \
+    ( cd / && LC_ALL=C GIT_DIR="$_gir_tmp/$fmt/.git" GIT_INDEX_FILE="$g/index" \
       GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
-      ${_gir_t[@]+"${_gir_t[@]}"} git -C "$top" -c core.fsmonitor=false --work-tree="$top" ls-files -s -z \
+      exec ${_gir_t[@]+"${_gir_t[@]}"} git -C "$top" -c core.fsmonitor=false --work-tree="$top" ls-files -s -z ) \
       >"$_gir_f" 2>"$_gir_f.err" || _gir_rc=$?
     if (( _gir_rc == 0 )) && grep -qE '^(error|fatal):' "$_gir_f.err" 2>/dev/null; then _gir_rc=1; fi
     printf '%s' "$_gir_rc" > "$_gir_f.rc"
@@ -4205,7 +4206,9 @@ _git_cd_check() {
 # so every bounded read of a path holding such a byte read as empty, and the
 # agent names the directories (bugs review GIT-66; G167). Ubuntu ships GNU's
 # beside it as gnutimeout; with none that takes the byte, nothing bounds the
-# read, as on a Mac without Homebrew's coreutils. Asked once per PATH.
+# read. Where none of the three is, as on a Mac before macOS 27 without Homebrew's
+# coreutils, perl keeps the time (sandbox-common.sh: `_ac_perl_timeout`): an endless
+# file for a config held a launch for ever there. Asked once per PATH.
 _tp_cmd="" _tp_path=$'\n'
 _timeout_prefix() {
   local c
@@ -4217,8 +4220,13 @@ _timeout_prefix() {
       command -v "$c" >/dev/null 2>&1 || continue
       if "$c" -k 2 5 "${BASH:-/bin/sh}" -c : $'\xff' >/dev/null 2>&1; then _tp_cmd="$c"; break; fi
     done
+    if [[ -z "$_tp_cmd" && -n "${_ac_perl_timeout:-}" ]] && command -v perl >/dev/null 2>&1; then _tp_cmd=perl; fi
   fi
-  if [[ -n "${_tp_cmd:-}" ]]; then printf '%s -k 2 %s' "$_tp_cmd" "${1:-10}"; fi
+  case "${_tp_cmd:-}" in
+    '') ;;
+    perl) printf 'perl -e %s %s' "$_ac_perl_timeout" "${1:-10}" ;;
+    *) printf '%s -k 2 %s' "$_tp_cmd" "${1:-10}" ;;
+  esac
 }
 
 # Bounded reads (GIT-10, GIT-23). A small file the agent can write — a .git
@@ -4290,7 +4298,11 @@ _rd_run() {
   if (( ${#_rd_tp[@]} )); then t=("${_rd_tp[@]}" "$lim"); fi
   # Digits only: the decimal point is the locale's, and not always . or ,.
   t0="${EPOCHREALTIME//[!0-9]/}"
-  "${t[@]}" "$@" || rc=$?
+  # From /: a version manager that stands in for git (asdf, mise) reads, in the folder it is
+  # started in and in those above, which version to run, and an agent writes there. exec, so
+  # that this is no process more. gh, which runme.sh asks for a token, is started in the
+  # launcher's folder still: that line is in every project's own runme.sh.
+  ( cd / && exec ${t[@]+"${t[@]}"} "$@" ) || rc=$?
   ms=$(( (${EPOCHREALTIME//[!0-9]/} - t0) / 1000 ))
   if (( ms > _rd_secs * 1000 )) && [[ -n "$_rd_dir" ]]; then
     c="$_rd_dir/spent"
@@ -6308,7 +6320,7 @@ _git_usable() {
       # --type=bool, which every read here uses, and would read every key as
       # unset (re-review of the GIT-24 fix).
       read -r -a t <<< "$(_timeout_prefix 10) "
-      if [[ "$(GIT_DIR=/dev/null "${t[@]}" git config --file /dev/null --type=bool --default true \
+      if [[ "$(cd / && GIT_DIR=/dev/null "${t[@]}" git config --file /dev/null --type=bool --default true \
               --get ai-launcher.probe 2>/dev/null)" == true ]]; then
         _git_ok=1
       fi
@@ -8337,7 +8349,7 @@ _checkout_origin_url() {
   [[ -n "$u" ]] || return 1
   # `--`: the URL is the agent's to write, and is never read as an option.
   read -r -a tp <<< "$(_timeout_prefix 10) "
-  if t="$(GIT_DIR=/dev/null "${tp[@]}" git ls-remote --get-url -- "$u" 2>/dev/null)" && [[ -n "$t" ]]; then
+  if t="$(cd / && GIT_DIR=/dev/null "${tp[@]}" git ls-remote --get-url -- "$u" 2>/dev/null)" && [[ -n "$t" ]]; then
     u="$t"
   fi
   printf '%s' "$u"
@@ -8874,8 +8886,7 @@ validate_sandbox_ids() {
 # So only a regular file that is not a link is read, through one open checked
 # to be the very file judged so, as project-files.sh: `_proj_read()` reads a
 # project's files. The open and the read run in a child under a time bound
-# where a timeout(1) is installed (_timeout_prefix; a Mac needs Homebrew's
-# coreutils, as for every bounded read here): a sibling container of the group shares that directory and
+# (_timeout_prefix): a sibling container of the group shares that directory and
 # can swap a FIFO in between the check and the open, where the open blocks
 # (review of the LNCH-29 fix). Anything else is a WARNING, never the end of the
 # launch.
