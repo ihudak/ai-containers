@@ -2233,6 +2233,41 @@ _ac_q() {
   printf '%q' "$1"
 }
 
+# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it was
+# given itself: "$@", $*, a second one ($2), or a variable that was given one of the first
+# two. sandbox.sh can stand in a variable as well. It goes by the text and not by what bash
+# would make of it, so it can be wrong. A line that goes on after a backslash is one; a #
+# begins a comment at the start of a line or behind a blank, and not in $#.
+_runme_drops_args() {
+  LC_ALL=C awk '
+    function used(name) { return "[$]([{]" name "[^A-Za-z0-9_]|" name "([^A-Za-z0-9_]|$))" }
+    function behind_a_call(text,   name) {
+      sub(/;.*/, "", text)
+      if (text ~ /[$][{]?([@*]|2([^0-9]|$))/) hands = 1
+      for (name in given) if (text ~ used(name)) hands = 1
+    }
+    line == "" && /^[[:space:]]*#/ { next }
+    { line = line $0 }
+    /\\$/ { sub(/\\$/, "", line); next }
+    {
+      sub(/(^|[[:space:]])#.*/, "", line)
+      rest = line
+      while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
+        name = substr(rest, RSTART, RLENGTH); sub(/[+]?=$/, "", name)
+        rest = value = substr(rest, RSTART + RLENGTH)
+        sub(/;.*/, "", value)
+        if (value !~ /^["\047(]/) sub(/[[:space:]].*/, "", value)
+        if (value ~ /sandbox\.sh/) path[name] = 1
+        if (value ~ /[$][{]?[@*]/) given[name] = 1
+      }
+      rest = line
+      while ((at = index(rest, "sandbox.sh")) > 0) { calls = 1; rest = substr(rest, at + 10); behind_a_call(rest) }
+      for (name in path) if (match(line, used(name))) behind_a_call(substr(line, RSTART + RLENGTH - 1))
+      line = ""
+    }
+    END { exit !(calls && !hands) }' "$1" 2>/dev/null
+}
+
 # _ac_term <text>: an image's label or name rendered for the terminal, control
 # and bidi characters replaced (labels are whoever built the image's to write).
 _ac_term() {

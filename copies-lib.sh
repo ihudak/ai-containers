@@ -95,6 +95,9 @@
 #       Prints the folder with the settings and hooks that a container gets in the place of
 #       the copy's own, as copy-make.sh describes it. 1 where the copy has none: the container
 #       gets the copy's own then.
+#   copies_again <n>|new
+#       Prints the command that takes this set again, or a new one, for a message: ./runme.sh,
+#       or where the project's hands no arguments on, or is not there, its sandbox.sh.
 #   copies_altered [--once] [<n>…]
 #       Says of each copy in these sets, or in all, whose own git directory has what it was not
 #       made with and git on the host would go by: a setting, a hook. 1 where there is one. A
@@ -1251,6 +1254,16 @@ _copies_why() {
     printf '%s%s' "${path//$odd/?}" "$rest"
   else printf '%s' "$1"; fi
 }
+# COPIES_CALL and COPIES_GIVEN: how a launch called sandbox.sh, and with what; sandbox.sh sets them.
+COPIES_CALL="" COPIES_GIVEN=""
+copies_again() {
+  local launcher="$_copies_here"
+  # project.sh has the library of another folder than the project's.
+  if [[ -n "${COPIES_PROJECT:-}" ]] && _copies_read "$COPIES_PROJECT/.sets/project" && [[ -d "$_copies_text" ]]; then launcher="$_copies_text"; fi
+  if [[ ! -f "$launcher/sandbox.sh" ]] || { [[ -f "$launcher/runme.sh" ]] && ! _runme_drops_args "$launcher/runme.sh"; }; then
+    printf './runme.sh --copy %s' "$1"
+  else printf '%s --copy %s%s' "${COPIES_CALL:-cd $(_ac_term "$(_ac_q "$launcher")") && ./sandbox.sh}" "$1" "$COPIES_GIVEN"; fi
+}
 # _copies_mend <n> <record>: for a log of HEAD that copy-judge.sh did not read, by its words,
 # what the user can do, safe for a terminal; for any other record nothing. The commands are for
 # the set's own container, since the host's git opens no copy. A linked worktree whose folder is
@@ -1272,10 +1285,10 @@ _copies_mend() {
   look="$git reflog"; [[ "$head" == HEAD ]] || look+=" show $head"
   name="$(_ac_term "$name")"
   if [[ "$detail" =~ logs/HEAD,\ line\ [0-9]+,\ is\ none\ of\ git\'s$ ]]; then
-    printf 'To mend it: ./runme.sh --copy %s, and in the folder of %s:\n  %s reflog expire --expire=never --expire-unreachable=never %s\n' "$1" "$name" "$git" "$head"
+    printf 'To mend it: %s, and in the folder of %s:\n  %s reflog expire --expire=never --expire-unreachable=never %s\n' "$(copies_again "$1")" "$name" "$git" "$head"
     printf 'It drops the damaged lines and nothing else.\n'
   elif [[ "$detail" =~ logs/HEAD(\ has\ more\ than\ [0-9]+\ lines|\ is\ larger\ than\ [0-9]+\ MB,\ and\ not\ read|,\ line\ [0-9]+,\ is\ longer\ than\ 64\ KB)$ ]]; then
-    printf 'To shorten it: ./runme.sh --copy %s, and in the folder of %s look through it for commits that you still need:\n  %s\nthen:\n' "$1" "$name" "$look"
+    printf 'To shorten it: %s, and in the folder of %s look through it for commits that you still need:\n  %s\nthen:\n' "$(copies_again "$1")" "$name" "$look"
     printf '  %s reflog expire --expire=30.days --expire-unreachable=30.days %s\n' "$git" "$head"
     printf 'What is older is then no longer looked for. Where that is not enough, take fewer days.\n'
   fi
@@ -1438,7 +1451,7 @@ _copies_describe() {
     printf ':\n'
     [[ -z "${COPIES_LEFT[/$name]:-}" ]] || _copies_lines "${COPIES_LEFT[/$name]}" '  '
     if [[ -n "${COPIES_COMMANDS[/$name]:-}" ]]; then
-      printf '  push what is in there first; once the branch is merged or given up, in the folder of this repository after ./runme.sh --copy %s:\n' "$n"
+      printf '  push what is in there first; once the branch is merged or given up, in the folder of this repository after %s:\n' "$(copies_again "$n")"
       _copies_lines "${COPIES_COMMANDS[/$name]}" '    '
     fi
     # Of a folder that is ignored as a whole nobody says whether the original still has it.
@@ -1495,8 +1508,8 @@ copies_unchanged() {
 # ── Which set a launch gets ──────────────────────────────────────────────────
 
 _copies_say_work() {  # <n>, after _copies_known or _copies_see
-  if [[ -n "$_copies_certain" ]]; then _copies_say "set $1 holds unfinished work ($_copies_line) and is left alone. To go on there: ./runme.sh --copy $1"
-  else _copies_say "set $1 could not be checked ($_copies_line), so it is left alone. To go on there: ./runme.sh --copy $1"; fi
+  if [[ -n "$_copies_certain" ]]; then _copies_say "set $1 holds unfinished work ($_copies_line) and is left alone. To go on there: $(copies_again "$1")"
+  else _copies_say "set $1 could not be checked ($_copies_line), so it is left alone. To go on there: $(copies_again "$1")"; fi
   _copies_say_mend "$1"
 }
 # _copies_say_mend <n>, after a look at it: what to do about each log that was not read.
@@ -1524,15 +1537,15 @@ copies_pick() {
       _copies_error "--copy takes the number of a set, or new; it was given: $(_ac_term "$want")"
       return 1
     elif [[ " ${sets[*]} " != *" $want "* ]]; then
-      if (( ${#sets[@]} == 0 )); then _copies_error "there is no set $want, nor any other yet. To make one: ./runme.sh --copy new"
-      else _copies_error "there is no set $want. There are: ${sets[*]}. To make one: ./runme.sh --copy new"; fi
+      if (( ${#sets[@]} == 0 )); then _copies_error "there is no set $want, nor any other yet. To make one: $(copies_again new)"
+      else _copies_error "there is no set $want. There are: ${sets[*]}. To make one: $(copies_again new)"; fi
       return 1
     fi
     rc=0; _copies_take "$want" || rc=$?
     (( rc != 1 )) || _copies_name_it "$want"
     if (( rc == 1 )); then
       if [[ "$_copies_who" == "$_copies_resting" ]]; then way="Take"; else way="End that first, or take"; fi
-      _copies_error "set $want is $(copies_is "$(_ac_term "$_copies_who")"). $way another set: ./runme.sh --copy new"
+      _copies_error "set $want is $(copies_is "$(_ac_term "$_copies_who")"). $way another set: $(copies_again new)"
     fi
     (( rc == 0 )) || return 1
     _copies_got "$want"
@@ -1860,13 +1873,15 @@ _copies_altered_say() {  # <n> <repository> <place> <the copy's own> <names> <on
     git+="/.git${3:+/${3%/}}"
     printf 'WARNING: %s is not as it was made. New in it: %s.\n' "$(_ac_term "$git")" "$5" >&2
   else
-    printf 'WARNING: %s/%s is of a repository that was made in this copy, and has\n' "$(_ac_term "$git")" "$(_copies_shown "$3")" >&2
+    printf 'WARNING: %s/%s is of another repository in this copy, and has\n' "$(_ac_term "$git")" "$(_copies_shown "$3")" >&2
     printf '         more in it than git writes there: %s.\n' "$5" >&2
     git+="/$3"
   fi
-  printf '         Git on this computer goes by that, and an editor runs git by itself. If it was not you, a\n' >&2
+  if [[ -n "$4" ]]; then printf '         Git on this computer goes by that, and an editor runs git by itself. If it was not you, a\n' >&2
+  # Somebody made it there, or the project itself has it among its files, as test data.
+  else printf '         Git goes by that there. If it is not yours, nor from the files of the project itself, a\n' >&2; fi
   printf '         container did it: open this copy in no editor, and run no git in it here. What work is in it\n' >&2
-  printf '         can be pushed from a container: ./runme.sh --copy %s\n' "$1" >&2
+  printf '         can be pushed from a container: %s\n' "$(copies_again "$1")" >&2
   if [[ -n "$6" ]]; then
     printf '         A launch says this once. ./copies.sh list goes on saying it, and how to look at it.\n' >&2
     return 0
@@ -2012,7 +2027,7 @@ _copies_make() {
       COPIES_PATH="$copy"
       return 0
     elif [[ -e "$copy" || -L "$copy" ]]; then
-      _copies_error "a link or a file is in the place of a copy: $(_ac_term "$copy"). Put the copy back, or take another set: ./runme.sh --copy new"
+      _copies_error "a link or a file is in the place of a copy: $(_ac_term "$copy"). Put the copy back, or take another set: $(copies_again new)"
       return 1
     fi
     _copies_parts "$n" "$name"
@@ -2021,7 +2036,7 @@ _copies_make() {
     _copies_forget "$n" "$name"
   done
   if ! _copies_free_name "$n" "$original" name; then
-    _copies_error "something else is in the place of the copy of $(_ac_term "$original"): $(_ac_term "$COPIES_PROJECT/$n/$name"). Take another set: ./runme.sh --copy new"
+    _copies_error "something else is in the place of the copy of $(_ac_term "$original"): $(_ac_term "$COPIES_PROJECT/$n/$name"). Take another set: $(copies_again new)"
     return 1
   fi
   flags+=(--for-container="$recs/container/$name" ${4:+--original-id="$4"})
@@ -2107,9 +2122,10 @@ _copies_make() {
     [[ "$COPIES_WHY" != no-origin ]] || why=". If all of that is yours, give the repository a remote named origin, and it is copied"
     _copies_error "$(_ac_term "$original") has a .git, but what was to copy it says that there is nothing to copy$i. A container can have brought that about, and would get the folder itself then, so nothing is launched. See what stands in $(_ac_term "$original/.git")$why"
     rc=5
+  elif [[ -z "$said" ]] && (( rc != 0 && rc != 3 && rc <= 128 )); then
+    _copies_error "the copying of $(_ac_term "$original") ended without a word (status $rc), so nothing is launched. Try again"
   fi
   if (( rc != 0 )); then
-    [[ -n "$said" ]] || (( rc == 3 || rc > 128 )) || _copies_error "the copying of $(_ac_term "$original") ended without a word (status $rc), so nothing is launched. Try again"
     case "$rc" in
       # Another folder than the launch judged.
       4) printf '       Something is changing it, so nothing is launched. See what stands there before you try again.\n' >&2; rc=1 ;;

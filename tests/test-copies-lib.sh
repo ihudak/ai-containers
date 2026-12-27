@@ -854,8 +854,8 @@ inside() {
   pick; lib 'copies_altered'
   if [[ -z "$2" ]]; then is "inside: $1: nothing" "0|" "$RC|$(cat "$TMP/err")"
   else
-    is "inside: $1" "1|WARNING: $P/1/hooked/${4:-sub?dir/.git} is of a repository that was made in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
-    says "inside: $1: what" "more in it than git writes there: $2."
+    is "inside: $1" "1|WARNING: $P/1/hooked/${4:-sub?dir/.git} is of another repository in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+    says "inside: $1: what" "more in it than git writes there: $2." "nor from the files of the project itself, a"
   fi
 }
 i_c() { git config --file "$in_it/.git/config" "$@"; }
@@ -877,7 +877,7 @@ by_name() {  # <what> <what is named, or nothing> <code>
   pick; lib 'copies_altered'
   if [[ -z "$2" ]]; then is "by_name: $1: nothing" "0|" "$RC|$(cat "$TMP/err")"
   else
-    is "by_name: $1" "1|WARNING: $P/1/hooked/x is of a repository that was made in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+    is "by_name: $1" "1|WARNING: $P/1/hooked/x is of another repository in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
     says "by_name: $1: what" "more in it than git writes there: $2."
   fi
 }
@@ -1224,6 +1224,7 @@ for word in not-git not-top no-origin; do
   world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/specs" /workspace/specs || rc=$?; echo "$rc|$COPIES_PATH"' "$O"
   is "wall: $word, of a repository with an origin: nothing is launched" "1||" "$OUT|$(ls -A "$P/1" 2>/dev/null)"
   says "wall: $word, of a repository with an origin: and why" "has a .git, but" "nothing is launched"
+  is "wall: $word, of a repository with an origin: which is the one ERROR" 1 "$(grep -c '^ERROR' "$TMP/err")"
   says "wall: $word, of a repository with an origin: what the user does" "See what stands in $O/specs/.git" "$read_on"
   if [[ "$word" == no-origin ]]; then says "wall: $word: or an origin" "If all of that is yours, give the repository a remote named origin, and it is copied"; else silent_on "wall: $word: of an origin nothing is said" "a remote named"; fi
   silent_on "wall: $word, of a repository with an origin: no way round copies is named" "SANDBOX_COPIES"
@@ -1638,6 +1639,22 @@ is "describe: a changed one is named once" "    local.env (not in the original)"
 mv "$TMP/local.env" "$O/bookstore/local.env"
 world 1; describe
 is "describe: one look at each repository tells both" 2 "$(wc -l < "$FAKE/judged" | tr -d ' ')"
+
+# The command that takes a set: the project's runme.sh, or where that hands no arguments on, or
+# is not there, its sandbox.sh.
+mkdir -p "$TMP/again/it's" "$TMP/again/set/.sets"; printf '%s\n' "$TMP/again/it's" > "$TMP/again/set/.sets/project"
+again() {  # <what> <launcher template, or none> <expected> [<code before>]
+  rm -f "$TMP/again/it's/runme.sh"; [[ "$2" == none ]] || cat "$ENGINE_DIR/launcher-templates/$2.tmpl" > "$TMP/again/it's/runme.sh"
+  lib "${4:-:}"'; COPIES_PROJECT="$1"; copies_again 3; echo; copies_again new' "$TMP/again/set"
+  is "again: $1" "${3//@/3}"$'\n'"${3//@/new}" "$OUT"
+}
+again "a folder without sandbox.sh" 1 "./runme.sh --copy @"
+: > "$TMP/again/it's/sandbox.sh"
+again "one that hands them on" 4 "./runme.sh --copy @"
+again "one that does not" 1 "cd $TMP/again/it\\'s && ./sandbox.sh --copy @"
+again "none" none "cd $TMP/again/it\\'s && ./sandbox.sh --copy @"
+again "with what a launch was given" 1 "cd /x && ./sandbox.sh --copy @ restricted /y" 'COPIES_CALL="cd /x && ./sandbox.sh" COPIES_GIVEN=" restricted /y"'
+is "again: no message names it in another way" "" "$(grep -nE 'runme\.sh --copy' "$ENGINE_DIR"/{sandbox,copies-lib,copies,project}.sh | grep -vE ":[0-9]+: *#" | grep -vF "printf './runme.sh --copy %s' ")"
 
 # A log of HEAD that is not read holds the set until somebody mends it, which nobody can guess.
 spoil() { printf 'garbage\n' >> "$1/logs/HEAD"; }                                                       # <git directory>

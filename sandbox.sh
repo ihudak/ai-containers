@@ -10391,41 +10391,6 @@ _copies_runme_note() {
     printf '%s\n      Give them to sandbox.sh instead, for example: cd %s && ./sandbox.sh --copy 3 %s\n' "$note" "$(_q "$_here")" "$launch" >&2
   fi
 }
-# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it was
-# given itself: "$@", $*, a second one ($2), or a variable that was given one of the first
-# two. sandbox.sh can stand in a variable as well. It goes by the text and not by what bash
-# would make of it, so it can be wrong. A line that goes on after a backslash is one; a #
-# begins a comment at the start of a line or behind a blank, and not in $#.
-_runme_drops_args() {
-  LC_ALL=C awk '
-    function used(name) { return "[$]([{]" name "[^A-Za-z0-9_]|" name "([^A-Za-z0-9_]|$))" }
-    function behind_a_call(text,   name) {
-      sub(/;.*/, "", text)
-      if (text ~ /[$][{]?([@*]|2([^0-9]|$))/) hands = 1
-      for (name in given) if (text ~ used(name)) hands = 1
-    }
-    line == "" && /^[[:space:]]*#/ { next }
-    { line = line $0 }
-    /\\$/ { sub(/\\$/, "", line); next }
-    {
-      sub(/(^|[[:space:]])#.*/, "", line)
-      rest = line
-      while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
-        name = substr(rest, RSTART, RLENGTH); sub(/[+]?=$/, "", name)
-        rest = value = substr(rest, RSTART + RLENGTH)
-        sub(/;.*/, "", value)
-        if (value !~ /^["\047(]/) sub(/[[:space:]].*/, "", value)
-        if (value ~ /sandbox\.sh/) path[name] = 1
-        if (value ~ /[$][{]?[@*]/) given[name] = 1
-      }
-      rest = line
-      while ((at = index(rest, "sandbox.sh")) > 0) { calls = 1; rest = substr(rest, at + 10); behind_a_call(rest) }
-      for (name in path) if (match(line, used(name))) behind_a_call(substr(line, RSTART + RLENGTH - 1))
-      line = ""
-    }
-    END { exit !(calls && !hands) }' "$1" 2>/dev/null
-}
-
 # ── Copies: a launch in its own set ──────────────────────────────────────────────
 #
 # With copies on, run_container resolves what you named as ever, and then
@@ -10462,6 +10427,9 @@ _launch_in_copies() {
   # The host binds of this launch as it would be without copies: source, place in the
   # container, and how it is mounted (_bind_who). Writable ones, then read-only ones.
   local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
+  # For copies_again: how this launch was called, from where, and what it was given.
+  COPIES_CALL=./sandbox.sh; [[ "$launch_dir" -ef "$_here" ]] || COPIES_CALL="$(_q "$_here/sandbox.sh")"
+  COPIES_CALL="cd $(_q "$launch_dir") && $COPIES_CALL" COPIES_GIVEN=" $mode${primary_arg:+ $(_q "$primary_arg")}"
   if [[ "$_copies_want" == new ]]; then
     [[ "$_copies_mode" != off ]] || _copies_mode=on
   else number="$_copies_want"; fi
@@ -11025,8 +10993,8 @@ _launch_copies_for_container() {
   local copy="${_copied_to[$1]}" from="${_copied_from[$1]}" had="$2" dir g="" list line d k
   local -a lines=()
   if ! dir="$(copies_for_container "$_launch_set" "${copy##*/}")"; then
-    printf 'COPIES: set %s has no record of the settings and hooks of %s, so the container gets those that the copy itself has. A new set has them all: ./runme.sh --copy new\n' \
-      "$_launch_set" "$(_term "${copy##*/}")" >&2
+    printf 'COPIES: set %s has no record of the settings and hooks of %s, so the container gets those that the copy itself has. A new set has them all: %s\n' \
+      "$_launch_set" "$(_term "${copy##*/}")" "$(copies_again new)" >&2
     return 0
   fi
   list="$dir/mounts"
@@ -11080,7 +11048,7 @@ _launch_copies_unfit() {  # <copy> <why>, in _launch_copies_for_container
   exit 1
 }
 _launch_copies_another() {
-  printf '       To work in another set: ./runme.sh --copy new\n' >&2
+  printf '       To work in another set: %s\n' "$(copies_again new)" >&2
   printf '       To be rid of this one, which asks first: ./copies.sh rm %s\n' "$_launch_set" >&2
 }
 
@@ -11193,7 +11161,7 @@ _launch_copies_mount() {
     dir="${_copied_to[i]}/.ai-containers"
     if [[ ! -e "$dir" && ! -L "$dir" ]] && ! mkdir -- "$dir" 2>/dev/null; then
       printf 'ERROR: %s cannot be made, so the agent could make it, with files in it that you\n' "$(_term "$dir")" >&2
-      printf '       would launch; refusing the launch. Take another set: ./runme.sh --copy new\n' >&2
+      printf '       would launch; refusing the launch. Take another set: %s\n' "$(copies_again new)" >&2
       exit 1
     fi
     if [[ -d "$dir" && ! -L "$dir" ]] && _cd_phys dir "$dir"; then _copied_launchers+=("$dir"); fi
@@ -11237,33 +11205,19 @@ _launch_copies_remember() {
     # Once more, for the repositories that this look has found in the copies.
     copies_altered --once "$_launch_set" || true
     mend="$(_copies_say_mend "$_launch_set" 2>&1)"
-    mend="${mend//"./runme.sh --copy $_launch_set"/"$(_launch_copies_again)"}"
     [[ -n "$answer$mend" ]] || exit 0
     # What it has just found, in the library's words; empty where the set is free.
     _copies_sum || true
     if [[ -n "$_copies_certain" ]]; then
-      printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(_launch_copies_again)" >&2
+      printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(copies_again "$_launch_set")" >&2
     elif [[ -n "$_copies_line" ]]; then
-      printf 'COPIES: set %s could not be checked (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(_launch_copies_again)" >&2
+      printf 'COPIES: set %s could not be checked (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(copies_again "$_launch_set")" >&2
     fi
     [[ -z "$mend" ]] || printf '%s\n' "$mend" >&2
   ) || true
   trap - INT
   _say_no_more
 }
-# _launch_copies_again: the command that takes this launch's set again: ./runme.sh, or where that
-# hands no arguments on, or is not there, sandbox.sh with what this launch was given.
-_launch_copies_again() {
-  local call=./sandbox.sh
-  if [[ -f "$_here/runme.sh" ]] && ! _runme_drops_args "$_here/runme.sh"; then
-    printf './runme.sh --copy %s' "$_launch_set"
-    return 0
-  fi
-  [[ "$launch_dir" -ef "$_here" ]] || call="$_here/sandbox.sh"
-  printf 'cd %s && %s --copy %s %s' "$(_q "$launch_dir")" "$(_q "$call")" "$_launch_set" "$mode"
-  [[ -z "$primary_arg" ]] || printf ' %s' "$(_q "$primary_arg")"
-}
-
 # _say_after <seconds> <line>: prints the line once that time has passed, if _say_no_more has
 # not come by then. The wait is for the end of a pipe that this launch holds open, so it
 # ends with the launch, however that ends.

@@ -520,6 +520,17 @@ mv "$WS/bookstore-1" "$P/1/bookstore"
 cli list; says_not "worktree: then the set is free" "feat/w" "git -C"
 is "worktree: with nothing more to say" "1    -          specs       main    free
                 bookstore   main    free" "$(sed -n '2,3p' <<< "$OUT")"
+# With a runme.sh that hands no arguments on, each line names what does.
+cat "$ENGINE_DIR/launcher-templates/1.tmpl" > "$LAUNCHER/runme.sh"; : > "$LAUNCHER/sandbox.sh"
+world 1; worktree 1 "$WS/bookstore-1/.claude/worktrees/x" feat/w; own "$P/1"; printf 'garbage\n' >> "$P/1/bookstore/.git/logs/HEAD"
+mkdir -p "$P/.sets/1"/{container,as-made}/specs; printf 'config\nhooks\n' > "$P/.sets/1/container/specs/mounts"; cp "$P/1/specs/.git/config" "$P/.sets/1/as-made/specs/config"
+git config --file "$P/1/specs/.git/config" core.fsmonitor ./planted
+cli list; line="cd $LAUNCHER && ./sandbox.sh --copy 1"
+is "list_again: a branch in a worktree, a log to be mended, new settings" "1 1 1 0" \
+  "$(grep -cF "  $line, then in the folder of bookstore:" "$TMP/out") $(grep -cF "To mend it: $line, and" "$TMP/out") $(grep -cF "from a container: $line" "$TMP/err") $(cat "$TMP/out" "$TMP/err" | grep -c 'runme.sh --copy')"
+cli help; says "list_again: help" "whatever is in it: cd $LAUNCHER && ./sandbox.sh --copy <n>"; is "list_again: help names no other" 0 "$(grep -c 'runme.sh --copy' "$TMP/out")"
+rm "$LAUNCHER/runme.sh" "$LAUNCHER/sandbox.sh"
+cli help; says "list_again: help, where it does" "./runme.sh --copy <n>"
 world 1; worktree 1 "$WS/bookstore-1/.claude/worktrees/x" feat/w
 echo more >> "$P/1/bookstore/.claude/worktrees/x/a.txt"; container 1 bookstore-1-7; cli list
 says_not "worktree: nothing of it while somebody is at work in the set" "git -C"

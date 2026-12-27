@@ -1316,7 +1316,7 @@ case_git_internals() {
   has "git_internals: in an older set all of it is the copy's own" "$copy/config:/workspace/bookstore-1/.git/config:ro" \
     "$copy/hooks:/workspace/bookstore-1/.git/hooks:ro" "$copy/commondir:/workspace/bookstore-1/.git/commondir:ro" "$copy/config.worktree:/workspace/bookstore-1/.git/config.worktree:ro"
   has_not "git_internals: and nothing else is mounted for it" "$SETS/bookstore/.sets"
-  says_once "git_internals: which is said, with how to have it otherwise" "COPIES: set 1 has no record of the settings and hooks of bookstore, so the container gets those that the copy itself has. A new set has them all: ./runme.sh --copy new"
+  says_once "git_internals: which is said, with how to have it otherwise" "COPIES: set 1 has no record of the settings and hooks of bookstore, so the container gets those that the copy itself has. A new set has them all: cd $LAUNCHER && ./sandbox.sh --copy new restricted .."
   says "git_internals: which is said as ever" "READ-ONLY: /workspace/bookstore-1/.git: config, config.worktree, commondir, hooks  (what your host's git runs; change them on the host)"
   is "git_internals: and a copy's place is checked again before the agent starts" yes \
     "$(printf 'd="$(sed -n "s#^\\(.*/.verify-[^:]*\\):/run/ai-launcher:ro\\$#\\1#p" %q)"; tr "\\0" "\\n" < "$d/manifest" > %q\n' "$FAKE/run" "$FAKE/manifest" > "$FAKE/session"
@@ -1398,7 +1398,7 @@ case_mounts_file() {
   no() {  # <what> <text>…: a launch in this set is refused with that, and says how to go on
     launch SANDBOX_COPIES=on restricted .. --copy 1
     refused "mounts_file: $1" "ERROR: the settings and hooks for the container cannot be put into the copy $SETS/bookstore/1/bookstore:" "${@:2}" \
-      "refusing the launch" "./runme.sh --copy new" "./copies.sh rm 1"
+      "refusing the launch" "To work in another set: cd $LAUNCHER && ./sandbox.sh --copy new restricted .." "./copies.sh rm 1"
     is "mounts_file: $1: nobody has the set" "" "$(held bookstore)"
     back
   }
@@ -1486,7 +1486,7 @@ case_own_settings() {
   # shellcheck disable=SC2016  # the session's to expand
   printf 'git init -q %q/../sub; git config --file %q/../sub/.git/config core.fsmonitor ./planted\n' "$git" "$git" > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted .. --copy 1
-  says_once "own_settings: a repository that the container made in the copy" "WARNING: ${git%/.git}/sub/.git is of a repository that was made in this copy, and has"
+  says_once "own_settings: a repository that the container made in the copy" "WARNING: ${git%/.git}/sub/.git is of another repository in this copy, and has"
   says "own_settings: with what is in it" '         more in it than git writes there: "core.fsmonitor".'
   rm -rf "${git:?}/../sub"; rm "$FAKE/session"
   # shellcheck disable=SC2016  # the session's to expand
@@ -1494,7 +1494,7 @@ case_own_settings() {
   if start planted-2 SANDBOX_COPIES=on restricted .. --copy 1; then signal KILL; wait "$STARTED" 2>/dev/null; fi
   rm "$FAKE/session"; rm -f "$FAKE/state"
   launch SANDBOX_COPIES=on restricted ..
-  says_once "own_settings: and by the next launch, where the launcher was killed" "WARNING: ${git%/.git}/other/.git is of a repository that was made in this copy, and has"
+  says_once "own_settings: and by the next launch, where the launcher was killed" "WARNING: ${git%/.git}/other/.git is of another repository in this copy, and has"
 }
 case_settings_first() {
   world
@@ -1621,7 +1621,7 @@ case_messages() {
   : > "$FAKE/sets"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   is "messages: one with unfinished work, and one that is taken again" \
-    $'COPIES: set 3 holds unfinished work (bookstore: feat/PRD-12-3, 2 commits not pushed) and is left alone. To go on there: ./runme.sh --copy 3\nCOPIES: set 1: specs, bookstore' \
+    $'COPIES: set 3 holds unfinished work (bookstore: feat/PRD-12-3, 2 commits not pushed) and is left alone. To go on there: '"cd $LAUNCHER && ./sandbox.sh --copy 3 restricted .."$'\nCOPIES: set 1: specs, bookstore' \
     "$(in_time)"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
   is "messages: something is added to a set" "COPIES: set 1: bookstore, ui; new in it: ui (N s)" "$(grep '^COPIES: set 1' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
@@ -1730,6 +1730,11 @@ case_work_mend() {
   line="cd $LAUNCHER && ./sandbox.sh --copy 1 restricted $DEV/bookstore"
   says "work_mend: template 1: the line for sandbox.sh" "COPIES: set 1 holds unfinished work ($unread, 1 new file). To go on there: $line" "COPIES: To mend it: $line, and in the folder of bookstore:"
   silent_on "work_mend: and no other" "runme.sh --copy"
+  # Before a launch too, of a set that it passes over.
+  line="cd $LAUNCHER && ./sandbox.sh --copy 1 restricted $DEV/bookstore"
+  STARTER="" launch SANDBOX_COPIES=on restricted "$DEV/bookstore"
+  says "work_mend: template 1: of a set that is passed over" "COPIES: set 1 holds unfinished work ($unread, 1 new file) and is left alone. To go on there: $line" "COPIES: To mend it: $line, and in the folder of bookstore:"
+  silent_on "work_mend: and no other there" "runme.sh --copy"
   rm "$FAKE/session"
 }
 
