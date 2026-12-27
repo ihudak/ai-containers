@@ -404,8 +404,8 @@ proj_untracked_note() {
     [[ -n "${has["x.ai-containers/$f"]:-}" ]] || lacks+=(".ai-containers/$f")
   done
   (( ${#lacks[@]} )) || return 0
-  printf '  NOTE: %s keeps .ai-containers/ in git, but not %d of the files synced there, so a clone lacks them. git status does not show a file an ignore rule covers, such as a .ai-containers/ line in your global gitignore. To add them:\n' \
-    "$(basename "$project_path")" "${#lacks[@]}"
+  printf '  NOTE: %s keeps .ai-containers/ in git, but not %d of the files synced there, so a clone lacks them. git status does not show a file an ignore rule covers, such as a .ai-containers/ line in your global gitignore. git add runs programs that the settings of the repository name; where an agent can have written there, read them first, with no git: cat -v %q. To add them:\n' \
+    "$(basename "$project_path")" "${#lacks[@]}" "$cdir/config"
   printf '        git -C %q add -f --' "$project_path"
   printf ' %q' "${lacks[@]}"
   printf '\n'

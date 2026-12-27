@@ -340,6 +340,7 @@ mkeng "$U/two" Dockerfile a.sh
 got="$(unt "$U/two" a.sh b.sh Dockerfile tools.d/t.conf gone.sh)"
 check "untracked note: the synced files the index lacks are counted and named, each in the command" \
   '[[ "$got" == 0 && "$(grep -c "NOTE: two keeps .ai-containers/ in git, but not 2 of the files" "$TMP/unt.out")" == 1 ]] && grep -qx "        git -C $U/two add -f -- .ai-containers/b.sh .ai-containers/tools.d/t.conf" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out")"
+check "untracked note: what to read before git runs there is said" 'grep -qF "with no git: cat -v $U/two/.git/config. To add them:" "$TMP/unt.out"' "$(cat "$TMP/unt.out")"
 git -C "$U/two" add -f -- .ai-containers/b.sh .ai-containers/tools.d/t.conf
 got="$(unt "$U/two" a.sh b.sh Dockerfile tools.d/t.conf gone.sh)"
 check "untracked note: nothing once they are staged" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"

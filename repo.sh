@@ -813,7 +813,9 @@ reset_one() {
 
   if [[ "$backend" == "bind" ]]; then
     printf '  %s: bind-mount backend — host source %s is live; not touching host files.\n' "$name" "$source"
-    printf '         Clean it directly, e.g.: git -C %s reset --hard && git -C %s clean -ffdx\n' "$source" "$source"
+    printf '         git there runs programs that the settings of the repository name. Where an agent can have\n'
+    printf '         written to it, read them first, with no git: cat -v %s\n' "$(_ac_q "$source/.git/config")"
+    printf '         Then clean it directly, e.g.: git -C %s reset --hard && git -C %s clean -ffdx\n' "$(_ac_q "$source")" "$(_ac_q "$source")"
     return 0
   fi
 

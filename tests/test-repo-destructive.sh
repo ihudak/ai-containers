@@ -868,6 +868,9 @@ check "  … removing no volumes" "" "$(removed)"
 grep -q 'not touching host files' "$OUT" \
   && pass "  … and saying so, with the command to do it by hand" \
   || fail "  … and saying so (got: $(tr '\n' ' ' < "$OUT"))"
+grep -qF "with no git: cat -v $TMP/hostsrc/.git/config" "$OUT" \
+  && pass "  … and what to read before git runs there" \
+  || fail "  … and what to read before git runs there (got: $(tr '\n' ' ' < "$OUT"))"
 
 # ── 12. reset refuses what it cannot scope ───────────────────────────────────
 setup_world

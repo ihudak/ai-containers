@@ -1424,7 +1424,7 @@ launcher_ro_overlay() {
             printf '      git reads it while extensions.worktreeConfig is on (it is %s), and an earlier\n' "$x" >&2
             printf '      launch made none where that was off, so a session could write one.\n' >&2
             printf '      If you did not set them yourself, review them on the host:\n' >&2
-            printf '        git config --file %s --list\n' "$(_q "$g/config.worktree")" >&2
+            printf '        cat -v %s\n' "$(_q "$g/config.worktree")" >&2
             # Not one git could not read: the launch that can names what it sets.
             if ! _git_keys_unread "${ek[@]}"; then _git_report_record "$g" wt; awt=1; fi
           fi
@@ -1974,7 +1974,7 @@ launcher_ro_overlay() {
       if [[ "$f" == "$g/config.worktree" ]]; then hcfw+=("${ifile[@]}"); fi
       if [[ -n "$icut" ]]; then
         printf 'WARNING: not every include of %s was followed (100 entries, 1000 keys that run a program and 20 files per config; 1000 entries and files, and 5000 such keys of 256 K characters in all, per launch; keys of 256 characters; 128 path components);\n' "$(_q "$at/${f##*/}")" >&2
-        printf '         what the rest set was not checked. Review them: git config --file %s --list --show-origin --includes\n' "$(_q "$f")" >&2
+        printf '         what the rest set was not checked. Review them, with no git: cat -v %s, and each file that it includes\n' "$(_q "$f")" >&2
       fi
     done
 
@@ -2177,7 +2177,7 @@ launcher_ro_overlay() {
     done
     if [[ -n "$hcut" ]]; then
       printf 'WARNING: not every core.hooksPath of %s was judged (1000 ways per launch, with its includes);\n' "$(_q "$at")" >&2
-      printf '         check its hooks before a git commit on the host: git -C %s rev-parse --git-path hooks\n' "$(_q "$g")" >&2
+      printf '         check its hooks before a git commit on the host: core.hooksPath in %s and in what that includes\n' "$(_q "$cfg")" >&2
     fi
     # A program a key in these files has the host's git run (core.fsmonitor, a
     # filter, a diff driver, a credential helper, a `!` alias, …), named by a
@@ -2284,8 +2284,8 @@ launcher_ro_overlay() {
     done
     if [[ -n "$hxcut" ]]; then
       printf 'WARNING: not every program the git config of %s has git run was judged (50 a git\n' "$(_q "$at")" >&2
-      printf '         directory, 1000 ways per launch with its includes and hooks). Review them:\n' >&2
-      printf '         git config --file %s --list --includes\n' "$(_q "$cfg")" >&2
+      printf '         directory, 1000 ways per launch with its includes and hooks). Review them, with no git:\n' >&2
+      printf '         cat -v %s, and each file that it includes\n' "$(_q "$cfg")" >&2
     fi
     # hooks/ where git may run it: no core.hooksPath, one an includeIf may not
     # apply, or one git falls back from (:(optional)).
@@ -6427,7 +6427,7 @@ _git_push_hooks() {
           printf '       has your host'\''s git look for the hooks a push into the repository runs,\n' >&2
           printf '       so it cannot be held read-only; refusing the launch. If you did not make it,\n' >&2
           printf '       remove it on the host (rm %s); if you did not set that value, remove that:\n' "$(_q "$dir")" >&2
-          printf '         git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
+          printf '         GIT_DIR=/dev/null git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
           exit 1
         fi
         [[ -d "$dir" ]] || break
@@ -6445,7 +6445,7 @@ _git_push_hooks() {
           printf '       host'\''s git look for the hooks a push into the repository runs, to hold it\n' >&2
           printf '       read-only; refusing the launch. Make %s writable for you (chmod u+w),\n' "$(_q "$g")" >&2
           printf '       or, on a read-only filesystem, mount the repository :ro;\n' >&2
-          printf '       or, if you did not set that value, remove it: git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
+          printf '       or, if you did not set that value, remove it: GIT_DIR=/dev/null git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
           exit 1
         fi
         printf 'WARNING: cannot make %s, where the core.hooksPath of %s has git look for\n' "$(_term "$cur")" "$(_term "$at")" >&2
@@ -7198,7 +7198,7 @@ _git_alias_once() {
       done
       if (( ${#cmd[@]} )); then
         printf '      If you did not set them yourself, review them on the host:\n' >&2
-        for f in "${cmd[@]}"; do printf '        git config --file %s --get-regexp '\''^alias\\.'\''\n' "$(_q "$f")" >&2; done
+        for f in "${cmd[@]}"; do printf '        cat -v %s\n' "$(_q "$f")" >&2; done
       fi
       # Only aliases are named here, so the whole file is the host's to read.
       if [[ -n "$un" ]]; then
@@ -7338,8 +7338,10 @@ _git_report_once() {
       if [[ -f "$f" && "$_git_runs_unread" != *" ${f##*/} "* ]]; then cmd+=("$f"); fi
     done
     if (( ${#cmd[@]} )); then
+      # cat, not git: git would go by these very settings in the repository's own folder, start
+      # the pager that they name, and wait for ever where they include a pipe.
       printf '      If you did not set them yourself, review them on the host:\n' >&2
-      for f in "${cmd[@]}"; do printf '        git config --file %s --list\n' "$(_q "$f")" >&2; done
+      for f in "${cmd[@]}"; do printf '        cat -v %s\n' "$(_q "$f")" >&2; done
     fi
     if [[ -n "$_git_runs_unread" ]]; then
       _git_unread_say "$_git_runs_unread" 'read it before you' 'run git there; the next launch names what it sets.'
