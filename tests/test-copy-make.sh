@@ -1290,6 +1290,99 @@ world module_hooks; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" c
 make
 is "names_into: hooks come, here and in a submodule, and no links" "0 0 more/x pre-push" "$RC $(find "$C/.git" "$S" -type l | wc -l | tr -d ' ') $(cd "$S/hooks" && find . "$S/modules/lib/hooks" -type f ! -name '*.sample' | sed 's,^.*/hooks/,,; s,^\./,,' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
 is "names_into: which hook does not run is said" 1 "$(grep -c '^WARNING: hooks that are links do not run.*: \(more/y\|pre-commit\) and 3 more$' "$TMP/err")"
+# For a repository on this machine git runs the hooks there, for a push from the copy too. An
+# agent can have one among the branch's files, and an address that leads to it, by the path or
+# by a remote's name, which git takes for a path where no address is known.
+world pushes; for f in tools/srv up gone; do mkdir -p "$O/$f"/{objects,refs,hooks}; printf 'ref: refs/heads/main\n' > "$O/$f/HEAD"; printf '[core]\n\tbare = true\n\trepositoryformatversion = 0\n' > "$O/$f/config"; : > "$O/$f/objects/keep"; : > "$O/$f/refs/keep"; cp "$TMP/bin/spy" "$O/$f/hooks/pre-receive"; chmod 755 "$O/$f/hooks/pre-receive"; done
+g "$O" add -f .; g "$O" commit -qm servers; g "$O" push -q origin main; cp "$O/.git/config" "$TMP/pushes.config"; real="$(p_realdir "$O")"
+pushed() {  # <remote>…: commits in the copy as an editor would, and pushes
+  local r; rm -f "${TMP:?}/ran"; printf 'x\n' >> "$C/a.txt"
+  ( export GIT_CONFIG_GLOBAL=/dev/null; git -C "$C" commit -qam x; git -C "$C" push -q; for r in "$@"; do git -C "$C" push -q "$r" "HEAD:refs/heads/x$RUNS"; done ) >/dev/null 2>&1
+}
+for f in ./tools/srv tools/srv "$O/tools/srv" "$real/tools/srv" "file://$O/tools/srv" "$O/up/../tools/srv" "$TMP/orig/pushes_link" "$TMP/orig/../orig/pushes/tools/srv"; do
+  cp "$TMP/pushes.config" "$O/.git/config"; ln -sfn "$O/tools/srv" "$TMP/orig/pushes_link"; g "$O" config remote.origin.pushurl "$f"; g "$O" config remote.up.url "$f"; g "$O" config remote.gone.fetch '+refs/heads/*:refs/remotes/gone/*'
+  make; pushed origin up gone
+  unspied "pushes: ${f/"$TMP"/…} as an address: a push from the copy runs nothing of the repository's"
+  is "pushes: which is said, and origin gets the push" "0 1 x$RUNS" "$RC $(grep -c "^WARNING: an address is not in the copy's settings.*: remote\.[a-z]*\.[a-z]* and 1 more$" "$TMP/err") $(git -C "$R" for-each-ref --format='%(refname:lstrip=2)' "refs/heads/x$RUNS")"
+done
+is "pushes: the premise, such an address runs one" 1 "$(git -C "$C" push -q "$C/tools/srv" HEAD:refs/heads/y >/dev/null 2>&1; [[ -s "$TMP/ran" ]] && echo 1)"; rm -f "${TMP:?}/ran"
+for f in ./tools/srv "$O/tools/srv" 'hg::/x/y'; do
+  cp "$TMP/pushes.config" "$O/.git/config"; g "$O" config remote.origin.url "$f"
+  make
+  refused "pushes: ${f/"$TMP"/…} as origin's own address: there is no copy, and the message says why" 1 "" "the copy would have no address for origin"
+done
+cp "$TMP/pushes.config" "$O/.git/config"
+for f in git@example.invalid:x/y.git "$TMP/remote/lib0.git"; do
+  g "$O" config remote.up.url "$f"; g "$O" config remote.origin.pushurl "$f"
+  make
+  is "pushes: ${f/"$TMP"/…} is one, and that pushes go elsewhere is said" "0 $f 1" "$RC $(c config remote.up.url) $(grep -c '^WARNING: pushes from the copy go to another place.*: remote\.origin\.pushurl$' "$TMP/err")"
+done
+# Each form of an address, and what comes of it: the machine it leads to, `here` for a path that
+# counts, or no.
+mkdir -p "$TMP/forms"/{orig/srv,dest,copies/.sets,copies/2/x,out/r.git}; ln -s ../orig/srv "$TMP/forms/out/link"; t="$TMP/forms" me="$(id -un)"
+while IFS='|' read -r want f; do
+  got="$(USER="$me" bash -c "$(sed -n '/^physical() {/,/^}/p; /^through() {/,/^}/p; /^leads_into() {/,/^}/p; /^address() {/,/^}/p' "$SCRIPT")"' ; declare -A TOPS=([d]="$2/dest"); HELD=("$2/orig"); if address "$1"; then printf "%s" "${MACHINE:-here}"; else printf no; fi' x "$f" "$t")"
+  is "address: ${f//"$TMP"/…}" "$want" "$got"
+done <<FORMS
+github.com|https://github.com/a/b.git
+host.example|http://user:token@host.example:8080/x
+localhost|http://localhost:3000/a.git
+host|git://host/x
+host|ssh://git@host:2222/x
+host|git+ssh://git@host/x
+host|ssh+git://host/x
+github.com|git@github.com:a/b.git
+github.com|github.com:a/b
+host|git@host:my repo
+c|C:/x
+[2001:db8::1]|git@[2001:db8::1]:x
+localhost|ssh://git@localhost:2222/x
+no|localhost:x
+no|$me@localhost:$t/orig/srv
+no|ssh://$me@127.0.0.1/x
+no|LOCALHOST.:x
+no|${HOSTNAME%%.*}:x
+no|[::1]:x
+no|2130706433:x
+no|hg::/x/y
+no|codecommit::eu://x
+no|ext::sh -c x
+no|EXT::sh -c x
+no|host::x
+no|a.b-c+d::x
+no|HTTPS://h/x
+no|Ssh://h/x
+no|FILE://$t/out/r.git
+no|ftp://h/x
+no|foo://h/x
+no|file://h$t/out/r.git
+no|ssh://-oProxyCommand=x/y
+no|-h:x
+no|https:///x
+no|:x
+no| host:x
+no|origin
+no|tools/srv
+no|./tools/srv
+no|../x.git
+no|~/x
+no|./a:b
+no|a/b:c
+here|$t/out/r.git
+here|$t/out/a:b.git
+here|file://$t/out/r.git
+no|file://$t/orig%2Fsrv
+no|$t/out/link
+no|$t/out/link/new
+no|$t/orig/srv
+no|$t/out/../orig/srv
+no|$t/out/./r.git
+no|$t/dest/x
+no|$t/copies/2/x
+no|$t/copies/2/not/there
+no|
+FORMS
+
 # Everything that stands in the settings the host reads is of a kind of its own, and nothing in
 # it means more to a shell, should it ever be read by one.
 world typed; bad='$(echo x >> "'"$TMP/ran"'")'; commit_in "$O" b.txt; g "$O" push -q origin main; rm -f "${TMP:?}/ran"; i=0
@@ -1298,7 +1391,7 @@ for k in core.sparseCheckout core.sparseCheckoutCone core.autocrlf core.eol core
 done; git config --file "$O/.git/config" remote.semi.url 'a;b'; git config --file "$O/.git/config" remote.two.url $'a\nb'; git config --file "$O/.git/config" remote.dash.url '--upload-pack=x'; git config --file "$O/.git/config" "remote.$bad.pushurl" https://example.invalid/x; git config --file "$O/.git/config" 'submodule.`id`.active' true; git config --file "$O/.git/config" core.longPaths maybe; git config --file "$O/.git/config" core.autocrlf lf
 make
 stands "typed: settings with a text for a shell in them"
-is "typed: the copy has none of them" "$(printf '%s\n' core.repositoryformatversion=0 core.logallrefupdates=true "remote.origin.url=$R" 'remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*' branch.main.remote=origin branch.main.merge=refs/heads/main | grep -v logall | LC_ALL=C sort)" "$(keys "$C/.git/config" | grep -v '^core\.\(bare\|filemode\|ignorecase\|precomposeunicode\|symlinks\)=')"
+is "typed: the copy has none of them" "$(printf '%s\n' core.repositoryformatversion=0 core.logallrefupdates=true "remote.origin.url=$R" 'remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*' branch.main.remote=origin branch.main.merge=refs/heads/main | grep -v logall | LC_ALL=C sort)" "$(keys "$C/.git/config" | grep -v '^core\.\(bare\|filemode\|ignorecase\|precomposeunicode\|symlinks\)=\|=file:///nonexistent/ai-containers$')"
 ( cd "$TMP" && bash "$C/.git/config"; sh "$C/.git/config" ) >/dev/null 2>&1 </dev/null; unspied "typed: nor does it run anything that a shell makes of the file"
 is "typed: a container has them" "$bad" "$(s core.sparseCheckout)"
 
