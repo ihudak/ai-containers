@@ -9,9 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Several containers of one project can now work at the same time without changing
 files under each other.
 
-**Upgrading an existing project:** run `./sync-to-projects.sh`. Nothing changes
-for a project until you switch container copies on. The next `./runme.sh`
-rebuilds the image first, since a script that runs in the container is new.
+**Upgrading an existing project:** run `./sync-to-projects.sh`. The next
+`./runme.sh` rebuilds the image first, since a script that runs in the container
+is new. Container copies are off until you switch them on, and need git 2.32 on
+the host. One change reaches everybody: see *Changed* for words behind the
+working directory.
 
 ### Added
 
@@ -21,7 +23,7 @@ rebuilds the image first, since a script that runs in the container is new.
   others. Now `./runme.sh` takes the lowest set of copies that is free, or makes a
   new one, and brings it up to date. A set with unfinished work is left alone:
   changes, commits that are not pushed, a stash or a branch, in a linked worktree
-  too. `./runme.sh --copy 3` goes back to one, `--copy new` always makes one, and
+  too, and the launch says what it found. `./runme.sh --copy 3` goes back to one, `--copy new` always makes one, and
   `--no-copies` shares your own folders this time. `SANDBOX_COPIES=specs` copies
   the specs alone, for a project that is too big, and `:copy` after an
   `EXTRA_MOUNTS` entry adds that one. The copies are ordinary folders in
@@ -35,13 +37,21 @@ rebuilds the image first, since a script that runs in the container is new.
   project's sets too.
 - **`docs/container-copies.md`** goes through a day with three containers, and
   shows how to move over from copies made by hand without losing work.
-  `docs/security.md` says what a container can reach, and what comes along in a
-  copy.
+  `docs/security.md` says what a container can reach, what comes along in a copy,
+  and what runs on your machine while one is made; `docs/troubleshooting.md` has a
+  table of the lines about the update at the start.
 
-<!-- CHECK(copies): what parts 4 to 9 and 11 shipped against these entries, with the tests, integration cases and mutations to name, as the other entries do -->
+<!-- CHECK(copies): copies.sh and project.sh against these entries, and the tests, integration cases and mutations to name, as the other entries do. Waits for parts 8, 9 and 11 -->
 
 ### Changed
 
+- **A launch no longer passes over words behind the working directory in
+  silence.** `./sandbox.sh restricted .. extra` used to ignore `extra` without a
+  word; it is still ignored, and a `WARNING:` names it. A word there that begins
+  with a dash of any kind stops the launch as an `unknown option`, since a
+  mistyped `--copy` would decide which folders an agent writes to; so does any
+  other word where the launch is to work in copies. `--help` and `--version`
+  answer in any place. If your own launcher hands such a word on, take it out.
 - **Claude Code gets room for twice as many skills in a container:
   `SLASH_COMMAND_TOOL_CHAR_BUDGET` is 80000 by default, no longer 40000.** Past
   that number Claude Code cuts skill descriptions or leaves them out, and Claude

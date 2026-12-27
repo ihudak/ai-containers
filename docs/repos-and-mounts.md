@@ -26,7 +26,7 @@ bash ./sandbox.sh restricted /path/to/myproject-backend
 
 Each path is mounted at `/workspace/<basename>` inside the container.
 
-With [container copies](container-copies.md) switched on, these folders stay shared between all containers. `:copy` after a path (`~/dev/myproject-ui:copy`) gives each container a copy of its own of that one. It cannot be combined with another option, and has no effect while copies are off.
+With [container copies](container-copies.md) switched on, these folders stay shared between all containers. `:copy` after a path (`~/dev/myproject-ui:copy`) gives each container a copy of its own of that one. It cannot be combined with another option. While copies are off, the folder is mounted read-write, and the launch says that the mark has no effect. A folder whose own name ends in `:copy` needs its mode behind it: `~/dev/x:copy:rw`.
 
 A long list is easier to read one entry per line. In `sandbox.local.env`, where the lists belong, a double-quoted value may span lines; blank lines and `#` comment lines inside it are skipped, and the entries are joined with single spaces, so the result is exactly the one-line form. The same works for `REPOS` and every other list.
 

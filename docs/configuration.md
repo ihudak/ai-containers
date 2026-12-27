@@ -25,13 +25,13 @@ container:
 | `AI_CONTAINER_GROUP_INIT` | Non-interactive first-time group bootstrap: `clean` \| `from:host` (a one-time copy of your `$HOME`'s credentials) \| `from:<name>`. | interactive prompt | — |
 | `SANDBOX_MODE` | Default network mode for a bare `./sandbox.sh` (`open` \| `discovery` \| `restricted`). Set in `sandbox.env`; a positional arg or inline env wins. | `open` (via `sandbox.env`) | — |
 | `SANDBOX_WORKDIR` | Default primary working dir for a bare `./sandbox.sh` (`..`, a host path, or `@repo`). Set in `sandbox.env`; override per-machine in `sandbox.local.env`. | `..` (via `sandbox.env`) | — |
-| `SANDBOX_COPIES` | Gives each container a copy of its own to work in: `specs` copies the specs repository, `on` that and the working directory, `off` nothing. Any other value stops the launch. See [Container copies](container-copies.md). | `off` | — |
+| `SANDBOX_COPIES` | Gives each container a copy of its own to work in: `specs` copies the specs repository, `on` that and the working directory, `off` (or an empty value) nothing. Any other value stops the launch. It needs git 2.32 on your machine. See [Container copies](container-copies.md). | `off` | — |
 | `SANDBOX_COPIES_DIR` | The folder on this machine where the copies are, as a full path. Machine-only: set it in `sandbox.local.env` or the shell; `sandbox.env` cannot. | `~/ai-containers-copies` | — |
 | `SANDBOX_COPIES_IGNORED` | `off` leaves the files that git ignores (`.env`, `node_modules`) out of new copies. | `on` | — |
 | `SANDBOX_UID` / `SANDBOX_GID` / `SANDBOX_USER` / `SANDBOX_GROUP` | Override the container user identity. | detected from host (`id`) | forwarded |
 | `REPOS` | Space-separated **registered** repo volumes to attach under `/workspace/<name>`; append `:ro` (default), `:rw`, or `:rwcopy`. Register first with `./repo.sh add`. | none | mount |
 | `REPO_BACKEND` | How a repo is backed: `auto` \| `volume` \| `bind` (chosen at `repo.sh add` time). | `auto` | — |
-| `EXTRA_MOUNTS` | Space-separated extra host directories bind-mounted under `/workspace/<basename>`; append `:ro`/`:rw` (or another option list `-v` takes, such as `:ro,z`), or `:copy` to give each container [a copy of its own](container-copies.md#switching-it-on). Any other `:` is part of the path, and a path holding one takes only `:ro` or `:rw`. | none | mount |
+| `EXTRA_MOUNTS` | Space-separated extra host directories bind-mounted under `/workspace/<basename>`; append `:ro`/`:rw` (or another option list `-v` takes, such as `:ro,z`), or `:copy` to give each container [a copy of its own](container-copies.md#switching-it-on). Any other `:` is part of the path, and a path holding one takes only `:ro`, `:rw` or `:copy`. A folder whose own name ends in one of these is given with its mode behind it (`/src/x:copy:rw`). | none | mount |
 | `VAULT_PATH` | Host directory mounted read-write at `/workspace/vault` — your **personal** knowledge base (an Obsidian vault is typical, but any markdown corpus works, e.g. imported Jira tickets under `$VAULT_PATH/jira-products`, read heavily by several workflows). Pair with `qmd=ON` for in-container search. Unless the vault is the working directory, its `.obsidian` is read-only and a `.obsidian` that is a link refuses the launch; on a Windows drive (WSL's `/mnt/<drive>`) the whole vault is read-only: see [repos-and-mounts.md](repos-and-mounts.md#mounting-an-obsidian-vault). | host `$VAULT_PATH` export | → `/workspace/vault` |
 | `SPECS_PATH` | Host repo of AI-ready specifications, design documents, and development plans — the **team/shared** knowledge base — mounted read-write at `/workspace/specs`. Consumed by spec-driven workflows (e.g. the dev-workflows plugin). Accepts `@<name>` for a registered repo volume (mounted at `/workspace/<name>`; fast on macOS). A host path on a Windows drive (WSL's `/mnt/<drive>`) is mounted read-only. | host `$SPECS_PATH` export | → `/workspace/specs` |
 | `DOCS_PATH` | Host **product-documentation** repo mounted **read-only** by default at `/workspace/docs`, re-exported as `DOCS_PATH=/workspace/docs`. Grounding for plugin workflows (idea / VI / release-notes). Accepts `@<name>` (→ `/workspace/<name>`) and a `:ro`/`:rw` suffix (default `:ro`). When the docs repo is the working dir, `DOCS_PATH` re-points to that writable mount; to edit docs otherwise use `:rw`. | host `$DOCS_PATH` export | → `/workspace/docs` |
@@ -44,7 +44,7 @@ container:
 | `CONTAINER_MEMORY_SWAP` | Memory + swap total (≥ `CONTAINER_MEMORY`; set equal to disable swap, `-1` for unlimited). | `4g` | — |
 | `CONTAINER_NOFILE` | Open-file-descriptor limit, `soft[:hard]`. | `1048576:1048576` | — |
 | `CONTAINER_SHM_SIZE` | Size of `/dev/shm` (`--shm-size`). Its size is not governed by `CONTAINER_MEMORY` (whose 4g default leaves a 64m `/dev/shm` that crashes headless Chromium), though its pages are charged to that cgroup. Passed automatically as `1g` when `playwright` is active. | Docker's `64m`; `1g` with `playwright` | — |
-| `CONTAINER_NAME` | Container name (`--name`), printed at launch. Default: `<project-folder>-<PID>` — the parent of the launch dir, sanitised to Docker's `[a-zA-Z0-9][a-zA-Z0-9_.-]*` (`workspace` if nothing usable is left) — so concurrent containers, even several against the very same workspace, get distinct, legible names instead of Docker's random `adjective_surname`. With [container copies](container-copies.md) on, the number of the set stands in it: `<project-folder>-<set>-<PID>`. Set it **inline, for one run**: persisted in `sandbox.env`/`sandbox.local.env` it applies to every launch, and the second concurrent container fails on the name conflict. | derived (see left) | — |
+| `CONTAINER_NAME` | Container name (`--name`), printed at launch. Default: `<project-folder>-<PID>` — the parent of the launch dir, sanitised to Docker's `[a-zA-Z0-9][a-zA-Z0-9_.-]*` (`workspace` if nothing usable is left) — so concurrent containers, even several against the very same workspace, get distinct, legible names instead of Docker's random `adjective_surname`. With [container copies](container-copies.md) on, the number of the set stands in it: `<project-folder>-<set>-<PID>`. A name that you set yourself stays as it is. Set it **inline, for one run**: persisted in `sandbox.env`/`sandbox.local.env` it applies to every launch, and the second concurrent container fails on the name conflict. | derived (see left) | — |
 | `SELF_HEALING_ENABLED` | Set `0` to disable reactive IP auto-allowing (logging only). | `1` | forwarded |
 | `ALLOW_IPV6_BYPASS` | Set `1` to suppress the `ip6tables`-unavailable warning (WSL2/nf_tables). | `0` | forwarded |
 | `COPILOT_GITHUB_TOKEN` | Copilot CLI auth token; bypasses device-flow OAuth. Auto-extracted from the group's `gh` `hosts.yml` when unset. | auto from `gh` | forwarded |
@@ -117,15 +117,15 @@ See [Mounting an Obsidian vault](repos-and-mounts.md#mounting-an-obsidian-vault)
 ./runme.sh [--copy <n|new>] [--no-copies] [mode] [primary]
 ```
 
-`mode` and `primary` win over `SANDBOX_MODE` and `SANDBOX_WORKDIR`. The other two choose the [set of copies](container-copies.md#going-back-to-a-set) for this launch, and may stand before or after the mode:
+`mode` and `primary` win over `SANDBOX_MODE` and `SANDBOX_WORKDIR`. The other two choose the [set of copies](container-copies.md#going-back-to-a-set) for this launch, and may stand anywhere among the arguments:
 
 | Argument | Effect |
 |---|---|
 | `--copy <n>` | Takes set `<n>` as it is, also where `SANDBOX_COPIES` is `off`. |
-| `--copy new` | Makes a new set. |
+| `--copy new` | Makes a new set. Where `SANDBOX_COPIES` is `off`, this launch works as with `on`. |
 | `--no-copies` | Shares your own folders for this launch, whatever `SANDBOX_COPIES` says. |
 
-<!-- CHECK(copies): what --copy new does where SANDBOX_COPIES is off; the design says it of a number alone -->
+Nothing is read behind `primary`. A word there that begins with a dash stops the launch as an `unknown option`, so that a mistyped `--copy` does not pass unseen. Any other word there is named in a `WARNING:` and ignored, or stops the launch if it is to work in copies.
 
 ## Reporting versions
 

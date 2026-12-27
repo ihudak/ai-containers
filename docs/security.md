@@ -27,13 +27,11 @@ With [container copies](container-copies.md) switched on, each container works i
 
 - **Its own set, and it can write there.** A copy shares nothing with your own folder: no file, no link, no git object. Whatever an agent does in its copy, your folder stays as it is.
 - **Not your own folders**, as long as nothing else shows them. If another writable mount shows one of them, such as a parent folder in `EXTRA_MOUNTS` or the vault, the launch goes on and names it in a `WARNING:`. The agent can then write to your own folder through that mount.
-- **Not the other sets**, and not the launcher's records of who has which set. If a writable mount of any kind shows the folder with the copies, the launch is refused. With copies off, it goes on with a `WARNING:`. Only writable mounts are looked at: if you mount a folder above it with `:ro`, a container can read all sets.
-
-<!-- CHECK(copies): a read-only mount that shows the copies' folder: refused, warned about, or silent? The design speaks of writable mounts alone -->
+- **Not the other sets**, and not the launcher's records of who has which set. If a writable mount of any kind shows the folder with the copies, the launch is refused. If a read-only mount shows it, the launch goes on with a `WARNING:`, because the container can then read every set. With copies off, a writable mount that shows the folder gets a `WARNING:` too, and a read-only one is not named.
 
 **Sets keep folders apart, and nothing else.** All containers of a group still share its home, with its logins, settings and caches (item 10 above), and they reach your git server with the same rights. An agent in set 1 can push to the branch of set 2.
 
-**In a copy, the same protections hold as in your own folder:** `.git/config` and `.git/hooks` are read-only (item 8 above), and so is the empty `.ai-containers`. Without that empty folder, an agent could put a `runme.sh` there, in a folder that you open on your machine.
+**In a copy, the same protections hold as in your own folder:** `.git/config` and `.git/hooks` are read-only (item 8 above), and so is the empty `.ai-containers`. Without that, an agent could put a `runme.sh` there, in a folder that you open on your machine. The launch says so in a line: `READ-ONLY: /workspace/bookstore-1/.ai-containers  (this is a copy; launch from your own folder)`.
 
 ### What comes along in a copy
 
@@ -48,33 +46,39 @@ A copy is not a cleaned version of your repository. A container sees all this in
 
 The launcher makes a copy with the git of your machine. Git only reads in your folder. It runs no hook there, and it does not use the network.
 
-To write the files of the copy, git runs the **filters** that the repository needs. Git LFS and git-crypt work in this way. The launcher runs only filters that a container cannot have set up: those in your own git settings, and those that stand in `.git/config` of your folder itself. A filter from another place, for example from a file that `.git/config` includes or from the settings of a submodule, does not run. A `NOTE:` names it, and the files stay as git stores them.
+To write the files of the copy, git sometimes needs a **filter**: a program that changes a file on its way out of git, as Git LFS and git-crypt do. Which program that is stands in the settings of git. An agent may have written the settings of a repository. So this is the rule:
 
-One case needs your attention. If the command of such a filter names a program **inside the repository**, for example `./tools/clean`, that program runs on your machine, and an agent may have changed it. Your own `git checkout` runs it as well. The first copy is made before the launch lists the settings that run programs, so look at them before you switch copies on. In your project folder, and in your specs folder, this command prints them, or nothing if there are none. Look for a command that begins with `./` or with a folder of the project:
+- **No program runs that the repository's own settings name,** whatever file they stand in. `.git/config` is one of them: it is read-only only in a container that found the repository there. An agent can also make a new repository in a shared folder, and write its settings.
+- **Git LFS and git-crypt work all the same.** If the settings hold exactly what `git lfs install` or git-crypt writes there, the launcher runs its own form of that command, with the program from your `PATH`.
+- **A filter in your own git settings runs** (`git config --global`), unless its command names something inside the repository.
+- **Every other filter does not run.** A `NOTE:` names it, and the files are in the copy as git stores them. If the filter is yours, set it in your own git settings: `git config --global`.
 
-```bash
-git config --file .git/config --get-regexp '^filter\.'
-```
+Before it makes the first copy, the launch also lists what in the repository's settings can make git start programs, so that you can look at it.
 
-<!-- CHECK(copies): whether the launch names such filters before it makes the first copy; the controller's log leaves it open for the part that builds the launch -->
+Know this about filters in your own git settings: they do their work on whatever the repository gives them. If you have one that **decrypts** files, an agent that has an encrypted file from somewhere else can put it into the repository, and the next copy holds it in plain text.
+
+<!-- CHECK(copies): this part on filters goes by ruling 46 and copy-make.sh at 8cd5502; the last points (a user's own filter starts in an empty folder, TMPDIR in the original, messages) are still being built. Waits for filters-report.md -->
 
 ### What an agent can prepare in your own folder
 
 This is about a container that works in your own folder: before you switched copies on, with `--no-copies`, or in another project. It can write to most of `.git` there, and the next copy is made from what it left.
 
-- **A link that leads out of the repository** could name a file that the container cannot see but the launcher can. So the launcher follows a link or a pointer only as far as it stays in your folder or in its git directory. Everything else is left out of the copy, with a `WARNING:`. The same is true for your own links, for example if `.git/info/exclude` is a link to a file in your home directory.
+- **A link that leads out of the repository** could name a file that the container cannot see but the launcher can. So the launcher follows a link or a pointer only as far as it stays in your folder or in its git directory. Everything else is left out of the copy, with a `WARNING:`. The same is true for your own links, for example if `.git/info/exclude` is a link to a file in your home directory, and for `core.excludesFile` in the settings of the repository if it names a file outside.
+- **A `.git` that leads to another repository.** `.git` can be a small file that names a git directory somewhere else, as in a second checkout or a submodule. An agent could write one that names any repository of yours. So there is a copy only if that other place names this folder in turn. If not, the launch stops. Its message gives a command that makes the two fit together: run it only if you know that they belong together.
 - **Borrowed commits are the one exception.** A repository can take commits from another repository on the same machine (`git clone --shared` does this, with the file `.git/objects/info/alternates`). An agent that knows the path of another repository of yours, and the id of a commit in it, can name them there. That commit and its history then get into the next copy. A `NOTE:` names the other repository. If you do not know why, leave the container, remove the set, and look at that file in your own folder: each line is a folder that your repository takes commits from. Take out a line that you do not know, and run `git fsck`. If git then reports missing objects, your repository does need that line, so put it back.
 - **If `.git` is a link to another place inside your folder,** an agent can put another link in its place, and with it other settings. Use an ordinary `.git` folder.
 
+### What runs in the container before you get the prompt
+
+When a container starts, it fetches what is new in its copies. Git then runs what `git pull` would run, as the same user as the agent and with the same rights: the ssh command, the helpers for logins, and filters. An earlier agent of the same set or the same group can have written some of these settings. No hook runs, and nothing runs as root. A repository can bring such programs to run before you have looked at it, so do not share a group between projects that should not trust each other (item 10 above).
+
 ### How the launcher looks into a set
 
-To find out whether a set is free, somebody has to run git in it. But an agent wrote these folders, and the settings of a repository can make git start programs. So the git of your machine never runs in a copy after it has been made. The look happens in a small container of its own: it has no network, it sees the copies read-only, it runs as you and not as root, and it is stopped after 30 seconds. If it cannot read everything, the set counts as unfinished.
+To find out whether a set is free, somebody has to run git in it. But an agent wrote these folders, and the settings of a repository can make git start programs. So the git of your machine never runs in a copy after it has been made. The look happens in a small container of its own: it has no network, it sees the copies read-only, it runs as you and not as root, and it is stopped after 30 seconds. If it cannot read everything, the set counts as not checked, and is left alone.
 
 This is what the launcher does. You can still run git yourself in a copy on your machine. Then the same care is needed as in any folder that an agent wrote to (item 8 above).
 
-**Editors and Obsidian:** a copy that you open there is a folder an agent wrote to. The launcher keeps the plugins of Obsidian read-only only for the vault in `VAULT_PATH` (item 9 above), not for a copy of your specs. If you open such a copy as a vault, do not switch community plugins on in it.
-
-<!-- CHECK(copies): .obsidian in a copy of the specs, and in a copy of a vault that is the working directory: protected or not? The design does not say -->
+**Editors and Obsidian:** a copy that you open there is a folder an agent wrote to. The launcher keeps the plugins of Obsidian read-only for the vault in `VAULT_PATH` alone (item 9 above), also when the vault is copied. In a copy of your specs, an agent can write to `.obsidian`, as it can in your own specs folder today. If you open such a copy as a vault, do not switch community plugins on in it.
 
 ## Allowlist structure
 

@@ -691,7 +691,10 @@ The four pointers form a personal / team / product / architecture tier:
 
 In all three modes `run_services` is the last step before the `capsh` exec, so the
 in-container servers' ready lines are the last output before the prompt — see
-[In-container database servers](#in-container-database-servers).
+[In-container database servers](#in-container-database-servers). Just before it,
+`run_copies_refresh` brings the container's copies up to date where it works in
+some (`AI_CONTAINER_COPIES`), as the sandbox user and never fatal — see
+[Container copies](#container-copies).
 
 Background daemons are forked **before** `exec capsh` so they retain root capabilities despite the exec. The user-level steps that also run before it — `agent-tmp.sh`, the skill installs, the reconciles, services' `start`, `link-default-ruby.sh`'s probes — run agent-controlled code, and whatever they leave running outlives them (a `setsid` child escapes a `timeout`), so each starts through `setpriv --bounding-set=-net_admin,-net_raw --no-new-privs -- runuser …` (`entrypoint.sh: as_sandbox_user()`, and the same prefix in `setup_agent_tmp()`, which runs `agent-tmp.sh` without `container.env`): nothing it starts can regain those two capabilities through a setuid or file-capability binary (bugs review RT-8; measured in ubuntu:24.04: `CapBnd` loses bits 12 and 13, `NoNewPrivs: 1`, inherited by a `setsid` child). The agent shell itself starts with `no_new_privs` too: each mode's `exec capsh` passes `--no-new-privs` before `--user=`, so no setuid-root binary the image ships (`passwd`, `chsh`, `mount`, `su`, …) can make it euid 0, which could rewrite the root-owned `/tmp/allowlist-cidrs.txt` the refresh loop reloads (RT-10; cases `070`, `230`, `240` assert `NoNewPrivs: 1` on PID 1). `ping` loses its file capability and falls back to an unprivileged ICMP socket, which Docker's `net.ipv4.ping_group_range` allows, so discovery mode keeps it (measured); restricted and open mode already refused to run it. A `docker exec` session is a fresh process outside the shell's tree, so `sandbox.sh` also passes `--security-opt=no-new-privileges`, which the daemon applies to every process in the container, exec sessions included (RT-11; case `250`, launched through `sandbox.sh` itself). It goes on the container agent code runs in, the launch's own `docker run`; the other runs of the project image (`extract-discovery.sh`, the working-copy seed, the rvm migration) are short root-only processes with no agent user, for which it would change nothing. The harness's `sandbox_up` deliberately does **not** mirror it, unlike `--cap-add`: the option sets the flag on PID 1 by itself, and cases `070`, `230` and `240` would no longer see the entrypoint's own `--no-new-privs` go missing. `run_agent_skill_install` runs as the sandbox user (via `runuser`) in all three modes, right before the `capsh` exec — see [Automatic Agent Skill installation](#automatic-agent-skill-installation) below.
 
@@ -806,29 +809,33 @@ With `SANDBOX_COPIES=specs|on` a launch gives its container a **set**: one copy 
 ./copies.sh list         # also: rm <n>..., gc
 ```
 
+In a launch (`sandbox.sh`: `_launch_in_copies()`) every way to an original is judged against the writable mounts first, then a set is taken and held, then what is missing in it is copied, and only then the copies take the originals' place among the mounts; the pointers, the read-only overlays and the verify manifest work on the copies as on any host folder. The container carries the label `ai-containers.copyset=<project's folder>/<n>`, and `AI_CONTAINER_COPIES` hands the in-container paths, one per line, to the update at the start. When the container ends, the set is judged, the answer kept and the set given back, last of all. What a user is told begins with `COPIES:`.
+
 | Script | Runs | Job |
 |---|---|---|
 | `copy-make.sh` | on the host | makes one copy of one original, or says why there is none (exit 3 and a word) |
 | `copy-judge.sh` | in the seed helper image | says what is unfinished in one repository; `DONE` comes last, only once everything was read |
 | `copies-lib.sh` | sourced on the host | sets, records, who has a set, which one a launch gets |
-| `copies-refresh.sh` | in the container, before the prompt, as the agent | fetches and moves forward what stands on its default branch |
+| `copies-refresh.sh` | in the container, before the prompt, as the agent | fetches and moves forward what stands on its default branch, and says in a line why where it does not; the fetch ends after 30 s (`AI_CONTAINERS_COPIES_FETCH_LIMIT`, a test knob, only shortens that) |
 | `copies.sh` | on the host | lists and removes sets |
 
 What has to stay true, whatever is changed here:
 
 - **With copies off, the `docker run` a launch composes is the one from before the feature**, byte for byte.
 - **Nothing writes to an original.** Host git there runs with `GIT_OPTIONAL_LOCKS=0`, without hooks and without `core.fsmonitor`; even a plain `git status` rewrites an index. Every case of `tests/test-copy-make.sh` compares the original before and after.
-- **The host's git never runs in a copy once it was made**, not even to look: an agent wrote it, and a repository's settings name programs git runs. `copy-judge.sh` runs in a container with no network, the copies read-only, as the user, under a time limit, and even there hands git a stand-in for each git directory with settings of its own.
+- **The host's git never runs in a copy once it was made**, not even to look: an agent wrote it, and a repository's settings name programs git runs. `copy-judge.sh` runs in a container with no network, the copies read-only, as the user, under a time limit, and even there hands git a stand-in for each git directory with settings of its own. What a launch leaves in a git directory (`commondir` with `./`, an empty `config.worktree`) counts as nothing there; a change to those placeholders in `sandbox.sh` has to reach `copy-judge.sh` too, or no set is ever free again.
 - **What cannot be checked counts as unfinished**, and what cannot be told about who has a set counts as in use. A wrong "free" costs the user work. So a new way for work to hide needs a case in `tests/test-copy-judge.sh` first.
 - **Nothing unfinished is removed without being listed and asked about.**
 - **A copy shows a container nothing that the original does not.** A link or a pointer in the original counts only where it stays in the original or in its git directory, since an agent can plant one that the container cannot follow but the host's copy could. `copy-make.sh` copies folder by folder and asks each for its change time before and after, because a name can be exchanged for a link while `cp` reads (`copy-make.sh`: `haul()`). Objects borrowed through `objects/info/alternates` are the one exception, named in a `NOTE:`.
-- **Only filters that no container can have set up run while a copy is made**: those of the user's own configuration and those in the original's `.git/config` itself. Not those of an included file, `config.worktree` or a submodule.
-- **A set is remembered as judged only while `find -cnewer` sees no change in it.** The change time is the one nobody can set back. The first look on a Mac after Docker's VM started takes 15 to 70 s, which is why a set is judged when its container ends.
+- **Making a copy runs nothing that a container can have chosen.** `.git/config` is read-only only in a container that found the repository there: an agent can make one in a shared folder, with a filter that the next launch would run on the host. So nothing the original's own settings name runs, whatever file they stand in, and no program is taken from inside the original. The exceptions are exact texts, what `git lfs install` and git-crypt write, and then this script's own form of them runs (`copy-make.sh`: `allowed_filters`). A filter of the user's own configuration runs unless its command names something in the repository. A `NOTE:` names every other one.
+- **There is a copy only of a git directory that is the original's own.** A `.git` file or a `commondir` can name any repository of the host's, so it counts only where that one names this folder in turn.
+- **git on the host has to be 2.32 or newer for a copy**, since an older one passes over `GIT_CONFIG_GLOBAL` in silence and would bring the user's settings to the git that works in the copy. A launch without copies needs no more than before.
+- **A set is remembered as judged only while `find -cnewer` sees no change in it.** The change time is the one nobody can set back. The judge goes by it as well: git compares size and date alone, and a file whose change time differs from the index's is read. The first look on a Mac after Docker's VM started takes 15 to 70 s, which is why a set is judged when its container ends.
 - **The working directory of set `n` is `/workspace/<basename>-<n>`; the specs stay `/workspace/specs`.** The agents keep conversations by path in the group's shared home, so one path for all sets would mix them.
 
 Known limits are in the headers of `copy-judge.sh` (what it does not see) and `copy-make.sh` (what is left out, or different). Repo volumes (`@name`) stay shared; giving each set a volume of its own is the design's second step. Hermetic: `tests/test-copy-judge.sh`, `tests/test-copy-make.sh`, `tests/test-copies-lib.sh`, `tests/test-copies-launch.sh`, `tests/test-copies-refresh.sh`, `tests/test-copies-cli.sh`; on a real daemon: integration cases 660 to 662.
 
-<!-- CHECK(copies): the scripts, tests and case numbers named here against the tree, once parts 4 to 9 and 11 are in -->
+<!-- CHECK(copies): copies.sh, tests/test-copies-cli.sh and the integration cases against the tree, and the filters' last points. Waits for parts 8, 9 and 11 and for filters-report.md -->
 
 ### Network enforcement
 

@@ -130,14 +130,14 @@ If you deleted projects by hand, `./project.sh gc` collects what they left: `pro
 With [container copies](container-copies.md), a project also owns sets of copies, by default in `~/ai-containers-copies/<project>/`. They can hold work that is on no server, so the three commands take care of them:
 
 - **`rm`** lists the sets of the project, each with what you would lose, and removes them together with the project once you have said yes.
-- **`mv`** takes the sets along. The next launch from the new place finds them.
-- **`gc`** offers the sets of projects that are gone. A set with unfinished work is listed with what is in it.
+- **`mv`** takes the sets along. It adds the folder that the project leaves to `EXTRA_MOUNTS` with the mark `:copy`, so that containers go on working in the copies of it. Finish the work in second checkouts (`git worktree`) in the sets before you move a project, because they still name the old place afterwards.
+- **`gc`** offers the sets of projects that are gone. It asks twice: once for everything that is finished, and once for the sets with unfinished work alone.
 
-`rm` and `mv` refuse while a container works in one of the sets.
+`--yes` never removes unfinished work: `rm --yes` stops before it removes anything, and `gc --yes` leaves these sets and names them. `rm` and `mv` refuse while a container works in one of the sets.
 
-<!-- CHECK(copies): paste the listing of ./project.sh rm for a project with one free and one unfinished set -->
-<!-- CHECK(copies): a launch after ./project.sh mv really uses the moved sets: mv adds the old project folder to EXTRA_MOUNTS, and without :copy there it would be shared from then on -->
-<!-- CHECK(copies): what ./project.sh gc --yes does with an unfinished set of a project that is gone -->
+<!-- CHECK(copies): paste the listing of ./project.sh rm for a project with one free and one unfinished set. Waits for part 9 -->
+<!-- CHECK(copies): paste the listing of ./project.sh mv; what mends a linked worktree in a set after it: the log says git worktree repair, AGENTS.md says that this fails in a container (Read-only file system). Waits for part 9 -->
+<!-- CHECK(copies): paste what ./project.sh gc and gc --yes say of an unfinished set of a project that is gone (rulings 30 and 36). Waits for part 9 -->
 
 To remove single sets and keep the project, use [`./copies.sh rm`](container-copies.md#looking-and-tidying).
 
