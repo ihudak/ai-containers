@@ -232,6 +232,16 @@ settings() {
   done
 }
 
+# placeholder <commondir>, after plain: whether it is what a launch leaves in each git
+# directory it protects (launcher_ro_overlay() in sandbox.sh): one that names that very
+# directory, which to git is as none. Nothing else counts as none, whatever it leads to:
+# git writes one in a linked worktree's directory alone, and the launcher's own check
+# (_git_cd_check()) refuses any other as well. Read no further than it takes to tell.
+placeholder() {
+  local text=""
+  ! IFS= read -r -d '' -n 4 text < "$1" && [[ "$text" == ./$'\n' ]]
+} 2>/dev/null
+
 # stand_in <git directory> <its common directory>: makes STAND of it.
 stand_in() {
   local s="$TMP/git.$(( ++STANDS ))" f
@@ -241,7 +251,7 @@ stand_in() {
   [[ -f "$1/HEAD" ]] || { because "it has no HEAD"; return 1; }
   { mkdir "$s" && cp "$1/HEAD" "$s/HEAD"; } 2>"$TMP/err" || return 1
   if [[ "$1" == "$2" ]]; then
-    [[ ! -e "$1/commondir" ]] || { because "it keeps its refs in another folder"; return 1; }
+    [[ ! -e "$1/commondir" ]] || placeholder "$1/commondir" || { because "it keeps its refs in another folder"; return 1; }
     settings "$s/config" "$1/config" || return 1
     # Asked of the file system, not of the configuration: where that says so and
     # the system does not, git takes a new A.txt for the a.txt it knows.
