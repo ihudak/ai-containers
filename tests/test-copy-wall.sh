@@ -225,20 +225,13 @@ not_up() {
 program 'mkdir "$1"'
 # Inside, asked for where there is none: whoever looks says no, starts nothing, leaves nothing.
 mkdir "$TMP/closed" "$TMP/own"
-inside() { OUT="$(TMPDIR="$TMP/own" "$BASH" "$WALL" --inside 3 word - "$TMP/closed" "$HOME" "$@" - -- "$BASH" "$P" "$D" </dev/null 3>/dev/null 2>&1)"; RC=$?; }
+inside() { OUT="$(TMPDIR="$TMP/own" "$BASH" "$WALL" --inside 3 word - "$TMP/closed" "$HOME" -- "$BASH" "$P" "$D" </dev/null 3>/dev/null 2>&1)"; RC=$?; }
 inside; is "no_wall: inside it is seen that there is none" "125|it does not keep a program from writing elsewhere" "$RC|$OUT"
 rm -f "$TMP/closed/probe"
 if [[ "$(id -u)" != 0 ]]; then
   chmod 500 "$TMP/closed"
   inside; is "no_wall: also where only the home is open" "125|it does not keep a program from writing to $HOME" "$RC|$OUT"
-  mkdir "$HOME/.ssh"; echo key > "$HOME/.ssh/id"; echo n > "$HOME/.netrc"; chmod 500 "$HOME"
-  inside; is "no_wall: also where only what should be closed can be read" "125|$HOME/.ssh is not closed" "$RC|$OUT"
-  chmod 700 "$HOME"; rm -rf "${HOME:?}/.ssh"; chmod 500 "$HOME"
-  inside; is "no_wall: a file of that kind too" "125|$HOME/.netrc is not closed" "$RC|$OUT"
-  chmod 700 "$HOME"; rm -f "$HOME/.netrc"; chmod 500 "$HOME"
-  mkdir -p "$TMP/other-name/.ssh"; echo key > "$TMP/other-name/.ssh/id"; chmod 500 "$TMP/other-name"
-  inside "$TMP/other-name"; is "no_wall: and by the other name that the home has" "125|$TMP/other-name/.ssh is not closed" "$RC|$OUT"
-  chmod 700 "$TMP/other-name"; rm -rf "${TMP:?}/other-name"
+  chmod 500 "$HOME"
   inside; is "no_wall: also where only others can be ended" "125|it does not keep a program from ending others" "$RC|$OUT"
   chmod 700 "$TMP/closed" "$HOME"
 fi
@@ -537,29 +530,26 @@ if [[ "$SYSTEM" == linux && -n "$REAL" ]]; then
   program 'mkdir "$1"; for (( i = 0; i < 600; i++ )); do echo x >> "$1/f"; sleep 0.05; done'
   export MADE="$D"; PATH="$TMP/ends-it:$PATH" wall; unset MADE
   [[ -d "$D" && "$RC" != 0 && "$RC" != 125 ]] && goes "$P" && pass "claims: docker's client is killed (status $RC), and the container with it" || fail "claims: docker's client is killed: status $RC $ERR"
+  # Docker goes away in the middle: its client says so and ends with 125.
+  sed 's/^kill -KILL "$c"; .*/kill -KILL "$c"; wait "$c"; echo "error waiting for container: unexpected EOF" >\&2; exit 125/' "$TMP/ends-it/docker" > "$TMP/ends-it/d2"; mv "$TMP/ends-it/d2" "$TMP/ends-it/docker"; chmod +x "$TMP/ends-it/docker"
+  grep -q 'exit 125' "$TMP/ends-it/docker" || scaffold "the docker that goes away"
+  program 'mkdir "$1"; for (( i = 0; i < 600; i++ )); do echo x >> "$1/f"; sleep 0.05; done'
+  export MADE="$D"; PATH="$TMP/ends-it:$PATH" wall; unset MADE
+  is "claims: docker goes away: status" 1 "$RC"; has "claims: docker goes away: whose word that is" "$RAW" "  | error waiting for container: unexpected EOF"; has "claims: docker goes away: and that it was docker" "$RAW" $'\n''ERROR: docker ended the copying before it was over'
 fi
-# The caller's variables are on no disk while it runs, and the folder of one that was killed
-# goes with a later start, but not that of one that runs.
+# The caller's variables are on no disk while it runs. What stays of one that was killed is its
+# temporary folder, and no later start removes any: it could be somebody else's by its name.
 program 'mkdir "$1"; for (( i = 0; i < 100; i++ )); do sleep 0.05; done; true'
 export LC_PRIVATE=secret-in-the-environment
 start; is "claims: the caller's variables are on no disk" "" "$(grep -rl secret-in-the "$TMPDIR" 2>/dev/null)"
 stop KILL "$WALLED"; wait "$WALLED" 2>/dev/null; goes "$P" || true
-sleep 300 & other=$!
-now="$(bash -c 'source "$1/sandbox-common.sh"; _seed_proc "$2"' _ "$ENGINE_DIR" "$other")"; mkdir "$TMPDIR/copy-wall.${now//[: ]/.}.77" "$TMPDIR/copy-wall.x" "$TMPDIR/another"
-mkdir -p "$TMPDIR/copy-wall.1.never.5/own/deep"; chmod 500 "$TMPDIR/copy-wall.1.never.5/own/deep" "$TMPDIR/copy-wall.1.never.5/own"
-touch -t 202001010000 "$TMPDIR"/*
+mkdir "$TMPDIR/copy-wall.1.77"; touch -t 202001010000 "$TMPDIR"/*; before="$(ls -A "$TMPDIR")"
 program 'mkdir "$1"; [[ "$LC_PRIVATE" == secret-in-the-environment ]] && echo "it has them"'; wall
 is "claims: which it has all the same" "it has them" "$OUT"
-is "claims: folders of killed ones go, those of others stay" "another copy-wall.${now//[: ]/.}.77 copy-wall.x " "$(cd "$TMPDIR" && printf '%s ' *)"
-if [[ "$SYSTEM" == macos ]]; then
-  # A ps that does not say when that process began: unknown, so its folder stays.
-  mkdir "$TMP/mute"; printf '#!/bin/sh\ncase "$*" in *"-p %s") exit 1 ;; esac\nexec /bin/ps "$@"\n' "$other" > "$TMP/mute/ps"; chmod +x "$TMP/mute/ps"
-  mkdir "$TMPDIR/copy-wall.$other.once.9"; touch -t 202001010000 "$TMPDIR/copy-wall.$other.once.9"
-  program 'exit 0'; PATH="$TMP/mute:$PATH" wall; [[ -d "$TMPDIR/copy-wall.$other.once.9" ]] && pass "claims: the folder of one of which nobody says anything stays" || fail "claims: the folder of one of which nobody says anything is gone"
-fi
+is "claims: no folder but its own is removed" "$before" "$(ls -A "$TMPDIR")"
 began_at="$(bash -c 'source "$1/sandbox-common.sh"; ps() { echo "Sun Dec 27 19:00:00 2026"; return 1; }; _seed_proc 99999999' _ "$ENGINE_DIR")"
 is "claims: when a process began counts, whatever status ps has" "99999999 Sun_Dec_27_19:00:00_2026" "$began_at"
-stop KILL "$other"; rm -rf "${TMPDIR:?}"/*; unset LC_PRIVATE
+rm -rf "${TMPDIR:?}"/*; unset LC_PRIVATE
 
 # ── What it tries, without the wall and inside it ────────────────────────────
 

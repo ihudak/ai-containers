@@ -49,6 +49,10 @@ fi
 mkdir "$work/tmp"
 TMPDIR="$work/tmp" bash "$tests/test-copy-wall.sh" 2>&1 | tee "$work/log"
 check "tests/test-copy-wall.sh ends well" 0 "${PIPESTATUS[0]}"
+# A system with SELinux is one that this is run on for that.
+if [[ "$OSTYPE" == linux* && -d /sys/fs/selinux && "$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null)" != *name=selinux* ]]; then
+  echo "SKIP: whether the wall holds with SELinux: this system has it, and docker runs without" | tee -a "$work/log"
+fi
 skipped="$(grep -acE '^(SKIP|NOTE: no docker)' "$work/log")"
 check "no temporary folder stays" "" "$(ls -A "$work/tmp")"
 if [[ "$OSTYPE" == linux* ]]; then

@@ -12,14 +12,19 @@
 # That is the promise: writing, and the network. Reading is another matter. What HIDDEN names
 # is closed, and of the caller's variables only those go in that ADMITTED names: a help, not a
 # protection. Programs inside cannot read the usual places of keys by the usual ways; do not
-# count on it. All else that the user may read they can read, and on a Mac there are ways to
-# learn the names of what is closed (fsgetpath).
+# count on it. All else that the user may read they can read; on Linux a single file that is
+# closed opens again where its owner puts another in its place meanwhile, as programs do that
+# save one; and on a Mac there are ways to learn the names of what is closed (fsgetpath).
 # What it cannot do besides: inside, one program can take over another, the one that ends them
 # all among them (by its memory in /proc, on some systems): they are of one user, and the wall
 # is around all of them. On Linux a named pipe that somebody has in the home can be written
 # into, since that is no writing to the disk. On a Mac ps does not start inside, for it would
 # start outside the wall, and show what the user's other programs were started with, tokens
 # among it.
+#   Where whoever started it is ended by SIGKILL, its temporary folder stays (copy-wall.* in
+# TMPDIR), with what the program said and had in its own; none of the caller's variables. On a
+# Mac what the program left running can go on for some seconds then, or for as long as it
+# likes, inside the wall. Nobody is left to say so: copies_ensure() reckons with it.
 #
 # ── HOW ──────────────────────────────────────────────────────────────────────
 # macOS: sandbox-exec, with a profile that denies everything and allows what is needed.
@@ -83,14 +88,12 @@ ADMITTED=' PATH HOME USER LOGNAME SHELL LANG LC_* TERM TZ XDG_CONFIG_HOME XDG_DA
   GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR '
 
 # ── Inside ───────────────────────────────────────────────────────────────────
-# copy-wall.sh --inside <3, or the pipe that leads out> <word> <two processes outside, or -> <folder that may not be written to>… - <what is at work>… -- <program> [<argument>…]
+# copy-wall.sh --inside <3, or the pipe that leads out> <word> <two processes outside, or -> <folder that may not be written to>… -- <program> [<argument>…]
 if [[ "${1:-}" == --inside ]]; then
   no() { printf '%s\n' "$1" >&2; exit 125; }
-  say="$2" word="$3" outside="$4" closed=() work=() own="${TMPDIR:?}" vars="" line="" over=1
+  say="$2" word="$3" outside="$4" closed=() own="${TMPDIR:?}" vars="" line="" over=1
   shift 4
-  while [[ "$1" != - ]]; do closed+=("$1"); shift; done
-  shift
-  while [[ "$1" != -- ]]; do work+=("$1"); shift; done
+  while [[ "$1" != -- ]]; do closed+=("$1"); shift; done
   shift
   { : > "$own/probe" && rm -f -- "${own:?}/probe"; } 2>/dev/null || no "the temporary folder cannot be written to inside"
   # The first of them is empty, and goes with all that is in it, so there it is tried.
@@ -98,22 +101,6 @@ if [[ "${1:-}" == --inside ]]; then
   for folder in "${closed[@]}"; do
     [[ -d "$folder" ]] || no "$folder is not to be seen inside"
     [[ ! -w "$folder" ]] || no "it does not keep a program from writing to $folder"
-  done
-  # What is closed in the home, by each name that it has. What is at work can lie in there.
-  at_work() {  # <path>
-    local way
-    for way in ${work[@]+"${work[@]}"}; do
-      while [[ -n "$way" ]]; do [[ ! "$way" -ef "$1" ]] || return 0; way="${way%/*}"; done
-    done
-    return 1
-  }
-  shopt -s nullglob dotglob
-  for folder in "${closed[@]:1}"; do
-    for path in "${HIDDEN[@]}"; do
-      path="$folder/$path" found=()
-      if [[ -d "$path" ]]; then found=("$path"/*); elif [[ -f "$path" ]]; then found=("$(head -c 1 "$path" 2>/dev/null | tr '\000' 0)"); fi
-      for i in ${found[@]+"${found[@]}"}; do [[ -z "$i" ]] || at_work "$i" || no "$path is not closed"; done
-    done
   done
   # What is done at the end on a Mac rests on this: that signals do not get out.
   # refused <number>: whether there is such a process, and it is out of reach. One that is gone
@@ -375,7 +362,7 @@ included() {
 # (OUTSIDE has its number, and this one's): see sweep().
 # GO is set before the program is told to go, and nothing takes it back. OVER is set once
 # nothing of it runs any more.
-OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" ENDS_AT=0 GO="" OVER="" LEFT="" BOX="" GUARD="" SENTRY="" OUTSIDE=- VARS="" START=() WITHOUT=() CLOSED=()
+OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" ENDS_AT=0 GO="" OVER="" LEFT="" BROKEN="" BOX="" GUARD="" SENTRY="" OUTSIDE=- VARS="" START=() WITHOUT=() CLOSED=()
 # emptied <folder>: removes it with all that is in it. On a Mac from inside a wall of its own:
 # something the program started can still be at work in there, and lead a removal astray.
 emptied() {
@@ -418,23 +405,10 @@ if [[ "$SYSTEM" == Darwin ]]; then
   [[ "$(/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>&1)" != 'sandbox-exec: sandbox_apply: Operation not permitted' ]] \
     || cannot "this runs inside another sandbox, and macOS puts none into another" "Launch from a terminal of your own."
 fi
-# Not by mktemp: where a signal came before its answer, nobody would know what to remove. The
-# name says whose it is, so that one whose process is gone, by SIGKILL, goes at a later start.
-me() { local proc; proc="$(_seed_proc "$1")"; proc="${proc//[: ]/.}"; printf '%s' "$proc"; }
-base="" mine="$(me "$$")"
+# Not by mktemp: where a signal came before its answer, nobody would know what to remove.
+base=""
 physical "${TMPDIR:-/tmp}" base && [[ -d "$base" ]] || later "there is no folder for temporary files: $(_ac_term "${TMPDIR:-/tmp}")" "Name another one with TMPDIR."
-[[ -n "$mine" ]] || later "the system does not say when this process began (ps)"
-while IFS= read -r -d '' path; do
-  i="${path##*/copy-wall.}"
-  [[ -O "$path" && ! -L "$path" && "$i" == +([0-9]).* ]] || continue
-  # Its process is another one by now, or none. Where the system does not say, it stays.
-  now="$(me "${i%%.*}")"
-  if [[ -n "$now" ]]; then [[ "$i" != "$now".* ]] || continue
-  else [[ "$(LC_ALL=C; { kill -0 "${i%%.*}"; } 2>&1)" == *' - No such process' ]] || continue; fi
-  rm -f -- "${path:?}"/{life,said,out,err,jobs,nothing,seccomp.json,closed/probe}
-  emptied "$path"
-done < <(find "$base" -maxdepth 1 -type d -name 'copy-wall.*' -mmin +1 -print0 2>/dev/null)
-OWN="${base%/}/copy-wall.$mine.$SRANDOM"
+OWN="${base%/}/copy-wall.$$.$SRANDOM"
 mkdir -m 700 -- "$OWN" 2>/dev/null || { OWN=""; later "no temporary folder can be made in $(_ac_term "$base")" "Name another one with TMPDIR."; }
 mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" || later "nothing can be written in $(_ac_term "$base")" "Name another one with TMPDIR."
 
@@ -442,14 +416,14 @@ mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" ||
 
 # The two services are asked for a user's name and for the folders of the developer tools' git.
 # Only files are cloned, one by one, as cp does it: a folder is cloned with all that is in it,
-# and what is closed in there is not asked about. Of /dev only what gives nothing of anybody's: a terminal of the user's can be read by any
-# program of his. What the user's other programs were started with, their variables among it,
-# is kept away by two things together, neither of which does it alone: a list of what may be
-# asked of the system, after a rule that denies all of it by name, and no word about processes
-# outside. ps is setuid, and starts in no wall; copy-make.sh does without it there. Shared
-# memory, queues and semaphores that somebody else made are out of reach; one of its own a
-# program can make, which stays until the machine is started anew. A later rule counts before
-# an earlier one.
+# and what is closed in there is not asked about. Of /dev only what gives nothing of
+# anybody's: a terminal of the user's can be read by any program of his. What the user's other
+# programs were started with, their variables among it, is kept away by two things together,
+# neither of which does it alone: a list of what may be asked of the system, after a rule that
+# denies all of it by name, and no word about processes outside. ps is setuid, and starts in
+# no wall; copy-make.sh does without it there. Shared memory, queues and semaphores that
+# somebody else made are out of reach; one of its own a program can make, which stays until
+# the machine is started anew. A later rule counts before an earlier one.
 wall_macos() {
   local i path rules
   rules='(version 1)(deny default)
@@ -674,9 +648,7 @@ case "$SYSTEM" in
   Linux) wall_linux "$@" ;;
   *) cannot "there is no wall for this system" "Nothing can be done about that here." ;;
 esac
-# The home by both its names, where it is a link: inside nobody can tell that they are one.
-CLOSED=("$OWN/closed" "$HOME") real=""
-! physical "$HOME" real || [[ "$real" == "$HOME" ]] || CLOSED+=("$real")
+CLOSED=("$OWN/closed" "$HOME")
 missed="$(included)"; missed="${missed//$'\n'/, }"
 [[ -z "$missed" || "$SYSTEM" != Darwin ]] \
   || later "your git configuration includes $missed, which is closed to what makes a copy, since logins are usual there, and git does not start without it" "Keep that file in another folder."
@@ -691,7 +663,7 @@ if [[ "$SYSTEM" == Darwin ]]; then
   exec {SENTRY}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _)
   OUTSIDE="$! $$"
 fi
-inside=("$self" --inside "$say" "$word" "$OUTSIDE" "${CLOSED[@]}" - "$FROM" "$here" "${WRITE[@]}" -- "$@")
+inside=("$self" --inside "$say" "$word" "$OUTSIDE" "${CLOSED[@]}" -- "$@")
 [[ "$SYSTEM" != Darwin ]] || inside=("$BASH" "${inside[@]}")
 if [[ -n "$BOX" ]]; then
   exec {GUARD}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _ || timeout 20 docker kill "$BOX")
@@ -773,6 +745,7 @@ through() {
   [[ -z "$LIFE" ]] || exec {LIFE}>&-
   LIFE=""
   if [[ -n "$BOX" && -z "$OVER" ]]; then
+    [[ -z "$GO" || -n "$STOP" ]] || BROKEN=1
     timeout 20 docker rm --force "$BOX" >/dev/null 2>&1
     line="$(timeout 20 docker ps --quiet --filter "name=^/$BOX\$" 2>/dev/null)" && [[ -z "$line" ]] && OVER=1
   fi
@@ -806,9 +779,12 @@ passed_on() {
     else printf '  | %s\n' "$(_ac_term "${lines[i]:0:2000}")"; fi
   done
 }
+# Whoever started this can be gone. What it ends with has to come out all the same.
+trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
+[[ -z "$BROKEN" || "$rc" == 137 ]] || printf 'ERROR: docker ended the copying before it was over. What docker says of it is among the lines above, with their mark\n' >&2
 if [[ -z "$OVER" ]]; then
   if [[ -n "$LEFT" ]]; then
     printf 'WARNING: what the copying left running was not ended: %s\n' "$(_ac_term "$LEFT")" >&2
