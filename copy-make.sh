@@ -485,7 +485,7 @@ no_list() {
   [[ "$OSTYPE" != darwin* ]] || list=(/bin/ls -ldeinLq)
   PLAIN=()
   while read -r number mode rest; do
-    if [[ "$number" == *: ]]; then unset "PLAIN[$last]"
+    if [[ "$number" == *: ]]; then unset 'PLAIN[$last]'
     else last="$number"; [[ "$mode" == *+ ]] || PLAIN[$number]=1; fi
   done < <(LC_ALL=C "${list[@]}" -- "$@" 2>/dev/null)
 }
