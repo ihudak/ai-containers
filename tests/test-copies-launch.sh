@@ -1383,8 +1383,8 @@ case_in_a_copy() {
 # A setting that git waits for, a pipe that nobody writes to, does not make a launch silent.
 case_says_it_is_at_work() {
   world
-  g "$DEV/bookstore" config include.path ../inc
-  mkfifo "$DEV/bookstore/inc" || scaffold "mkfifo"
+  # git waits for that where it lists what is ignored, for ten seconds.
+  mkdir "$DEV/bookstore/new" && mkfifo "$DEV/bookstore/new/.gitignore" || scaffold "mkfifo"
   if start said:"COPIES: still copying $DEV/bookstore" SANDBOX_COPIES=on restricted ..; then
     pass "says_it_is_at_work: a launch that waits says for what"
     signal INT; ends
