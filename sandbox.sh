@@ -3564,6 +3564,9 @@ container_env_filter() {
         # itself when android-sdk=ON, and with it off they must not arrive at all.
         ANDROID_HOME|AI_ANDROID_SDK_PACKAGES)
           why="the launcher sets $name when android-sdk=ON in sandbox.conf, and container.env does not reach the container's root setup" ;;
+        # The same for the entrypoint's refresh of the container's copies.
+        AI_CONTAINER_COPIES)
+          why="the launcher sets $name when a container works in copies, and container.env does not reach the container's root setup" ;;
         # Each of these sends glab's token to another server although this launch
         # passes GITLAB_HOST with it (measured one by one, glab 1.141.0), and
         # whoever commits container.env would choose that server. GITLAB_API_HOST and
