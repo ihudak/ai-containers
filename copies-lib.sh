@@ -60,6 +60,9 @@
 #   copies_holder <n>
 #       Prints who has it, to go after "in use by": a container's name, "a launch", or
 #       "somebody unknown, …" with the reason. 1 where nobody has it.
+#   copies_holders
+#       Asks docker once and prints "<n>\t<who has it>" for each set that somebody has; for
+#       set 0 as well, which there is none of, where docker does not answer.
 #   copies_repos <n>
 #       Prints "<repository>\0<original>\0" for each finished copy.
 #   copies_ensure <n> <original> <path in the container>
@@ -71,8 +74,9 @@
 #       Prints what copy-judge.sh says of each copy, "<repository>\t" before each
 #       record, and a record `WORK . unread <why>` for each that could not be looked at
 #       and for anything in the set's folder that no launch made. 0 where all of it was
-#       read. --first ends at the first WORK; --ignored lists the ignored files that are
-#       new or changed since the copy was made, which can be very many. The container gets
+#       read. --first ends at the first WORK; --ignored lists what git ignores and is new or
+#       changed since the copy was made, which can be very much: single files, and for a
+#       folder that is ignored as a whole the number of such files in it. The container gets
 #       REPO_HELPER_MEMORY, or 4g.
 #   copies_judge <n> --kept
 #       The same records from the kept answer, without docker, and nothing else. 1 and no
@@ -91,8 +95,9 @@
 #       original; COPIES_ON, the branch it stands on, "-" for none, unset where that is not
 #       known; COPIES_READ, set where all of it was read; COPIES_LEFT, what is unfinished, a
 #       line for each thing, what was not checked among it; COPIES_COMMANDS, the commands that
-#       let go of its branches in linked worktrees, a line each. The last two are safe for a
-#       terminal, the others are not. 0 where nothing is unfinished, 1 where something is, 2
+#       let go of its branches in linked worktrees, a line each. These two are safe for a
+#       terminal, the others are not. COPIES_HALF has the copies of which only half is there,
+#       since making them was stopped (made) or removing them (removed). 0 where nothing is unfinished, 1 where something is, 2
 #       where not all of it was read. Says once that it looks.
 #       --kept goes by the kept answer; 3 where none holds. --outside is for a set that
 #       somebody has: only its repositories, and .git/HEAD read as text.
@@ -100,8 +105,9 @@
 #       For whoever asks the user before a set goes, which this launch has to hold: prints
 #       what would be lost, safe for a terminal: for each repository with something to tell
 #       a line with its name and branch, and below it, two spaces in, what is unfinished, the
-#       commands for its linked worktrees, that its original is gone, and the ignored files
-#       that are new or changed. Status and variables as copies_inspect. Looks once, and keeps
+#       commands for its linked worktrees, that its original is gone, and what git ignores and
+#       is new or changed: up to 30 files, then up to 10 folders that are ignored as a whole,
+#       and how many more of each. Status and variables as copies_inspect. Looks once, and keeps
 #       the answer. What to say of the set as a whole is the caller's: 0 can come with ignored
 #       files, and 2 means that there can be work that is not listed.
 #   copies_unchanged <n> <status of copies_describe>
@@ -129,7 +135,7 @@ source "$_copies_here/sandbox-common.sh"
 
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
 COPIES_NAMES=()
-declare -A COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=()
+declare -A COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_HALF=()
 _copies_limit=30                   # seconds that a look at a set may take
 
 _copies_say() { printf 'COPIES: %s\n' "$1" >&2; }
@@ -393,6 +399,21 @@ copies_holder() {
   [[ -n "$_copies_who" ]] || return 1
   _ac_term "$_copies_who"; printf '\n'
 }
+copies_holders() {
+  local n silent=""
+  local -a sets=() who=()
+  mapfile -t sets < <(copies_sets)
+  # The records first, as above.
+  for n in "${sets[@]}"; do
+    if ! _copies_busy "$n" && [[ -n "$_copies_own" ]]; then _copies_who="a launch"; fi
+    who[n]="$_copies_who"
+  done
+  _copies_ask || silent="somebody unknown, since docker does not answer"
+  for n in 0 "${sets[@]}"; do
+    _copies_who="${_copies_with[$n]:-${who[n]:-$silent}}"
+    [[ -z "$_copies_who" ]] || printf '%s\t%s\n' "$n" "$(_ac_term "$_copies_who")"
+  done
+}
 
 # _copies_name_it <n>, after _copies_take: puts the container's name into _copies_who where
 # there is one. A record is looked at first and says "a launch" alone.
@@ -622,8 +643,8 @@ _copies_blank() {
 
 # ── What is unfinished in a set ──────────────────────────────────────────────
 
-# _copies_found: records as copies_judge prints them.
-_copies_found=()
+# _copies_found: records as copies_judge prints them; those of ignored files in _copies_files.
+_copies_found=() _copies_files=()
 _copies_unread() { _copies_found+=("${1//[$'\n\t']/?}"$'\tWORK\t.\tunread\t'"${2//[$'\n\t']/?}"); }   # <repository> <why>
 
 # _copies_strange <n>, after _copies_list: a record for each thing in the set's folder that
@@ -671,33 +692,48 @@ _copies_ignore() {
   _copies_physical "${file%/*}/" folder || return 0
   _copies_ignored_by="${folder%/}/${file##*/}"
 }
-_copies_date() { stat -c %Y -- "$1" 2>/dev/null || stat -f %m -- "$1" 2>/dev/null; }   # <file>: in seconds, asked as GNU's stat takes it, or macOS's
+# _copies_moment <record>: from when on something in a copy counts as changed: when the record
+# was written, right after the copying, in seconds with their fraction. Its change time, or
+# its date where that is earlier: brought back from a backup, all has a new change time, the
+# record as well, and then too much is listed rather than nothing. 1 where the system does not
+# say. Asked as GNU's stat takes it, or macOS's.
+_copies_moment() {
+  local one other
+  read -r one other < <(LC_ALL=C stat -c '%.9Y %.9Z' -- "$1" 2>/dev/null || LC_ALL=C stat -f '%Fm %Fc' -- "$1" 2>/dev/null) || return 1
+  [[ "$one $other" =~ ^[1-9][0-9]*\.[0-9]{9}\ [1-9][0-9]*\.[0-9]{9}$ ]] || return 1
+  if (( ${one%.*} > ${other%.*} || ( ${one%.*} == ${other%.*} && 10#${one#*.} > 10#${other#*.} ) )); then one="$other"; fi
+  printf '%s' "$one"
+}
 
 # What runs in the container: $1 is --first or empty, then a repository, its place and the
-# date to compare ignored files with, for each. What the script says on stderr can hold
+# moment to compare ignored files with, for each. What the script says on stderr can hold
 # any name an agent gave a file, so it gets no repository's name before it.
 # shellcheck disable=SC2016  # the container's bash expands it
 _copies_judge_prog='
 first="$1"; shift
 while (( $# > 0 )); do
-  bash /copy-judge.sh "$2" ${first:+"$first"} ${3:+--ignored-since "$3"} 2>"$TMPDIR/err" | while IFS= read -r line; do printf "%s\t%s\n" "$1" "$line"; done
+  bash /copy-judge.sh "$2" ${first:+"$first"} ${3:+--ignored "$3"} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() }"
   rc="${PIPESTATUS[0]}"
   while IFS= read -r line; do printf "\t%s\n" "$line"; done < "$TMPDIR/err"
   [[ -z "$first" || "$rc" == 0 ]] || break
   shift 3
 done'
 
-# _copies_look <n> [--first] [--ignored]: judges the set, into _copies_found. 0 where all
-# of it was read. One container for the whole set; a second one only for copies that had
+# _copies_into <file> <command>…: for _copies_run, what the command says goes to the file. bash
+# reads a pipe byte by byte, which takes a minute for the names of a large folder.
+_copies_into() { exec "${@:2}" > "$1"; }
+# _copies_look <n> [--first] [--ignored]: judges the set, into _copies_found, and what git
+# ignores into _copies_files, which can be very much. 0 where all of it was read. One container for the whole set; a second one only for copies that had
 # the same place in the set's container, one after the other.
 _copies_look() {
   local n="$1" first="" ignored="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
-  local -a todo asked tools=() mounts later marks=()
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" known
+  local -a todo asked tools=() mounts later marks=() lines
   local -A places looked read worked
   for arg in "${@:2}"; do
     case "$arg" in --first) first=--first ;; --ignored) ignored=1 ;; esac
   done
-  _copies_found=()
+  _copies_found=() _copies_files=()
   _copies_list "$n"; _copies_strange "$n"
   (( ${#_copies_found[@]} == 0 )) || rc=1
   [[ -z "$first" || "$rc" == 0 ]] || return 1
@@ -731,7 +767,7 @@ _copies_look() {
       places[$place]=1
       docker_bind mounts "$COPIES_PROJECT/$n/$name" "$place" ro "The copy" || { _copies_unread "$name" "docker cannot be given its name"; rc=1; continue; }
       if [[ -n "$ignored" ]]; then
-        since="$(_copies_date "$COPIES_PROJECT/.sets/$n/made.$name")" && [[ "$since" == [1-9]* ]] || since=1
+        since="$(_copies_moment "$COPIES_PROJECT/.sets/$n/made.$name")" || since=1
       fi
       asked+=("$name" "$place" "$since") looked[$name]=1
     done
@@ -743,7 +779,7 @@ _copies_look() {
     # what lands in /tmp counts as memory too. The time limit inside is for where this launch
     # does not live to see the end.
     box="ai-containers-judge-$$-$RANDOM" why="" ended=""
-    _copies_run "$_copies_limit" docker run --rm --pull=never --name "$box" --network none --read-only --tmpfs /tmp \
+    _copies_run "$_copies_limit" _copies_into "$file" docker run --rm --pull=never --name "$box" --network none --read-only --tmpfs /tmp \
       --memory "$mem" --memory-swap "$mem" --pids-limit 512 "${marks[@]}" \
       --user "${SANDBOX_UID:-$(id -u)}:${SANDBOX_GID:-$(id -g)}" ${_copies_image_opt:+"$_copies_image_opt"} \
       -e TMPDIR=/tmp "${tools[@]}" "${mounts[@]}" --entrypoint timeout "$seed_image" \
@@ -753,13 +789,18 @@ _copies_look() {
         137) why="it was killed, most likely for more memory than $mem; REPO_HELPER_MEMORY=8g allows more" ;;
       esac
     }
-    for line in "${_copies_out[@]}"; do
+    lines=() known=""
+    { mapfile -t lines < "$file"; } 2>/dev/null || true
+    rm -f -- "${file:?}"
+    for line in "${lines[@]}" "${_copies_out[@]}"; do
+      if [[ -n "$known" && "$line" == "$known"$'\tIGNORED\t'* ]]; then _copies_files+=("$line"); continue; fi
       name="${line%%$'\t'*}" rest="${line#*$'\t'}"
       if _copies_named "$name" && [[ -n "${looked[$name]:-}" && "$rest" =~ ^(DONE$|(HEAD|WORK|IGNORED)$'\t') ]]; then
         [[ "$rest" != DONE ]] || read[$name]=1
         [[ "$rest" != WORK* ]] || worked[$name]=1
-        _copies_found+=("$line")
-      else why="${why:-$rest}"; fi
+        known="$name"
+        if [[ "$rest" == IGNORED* ]]; then _copies_files+=("$line"); else _copies_found+=("$line"); fi
+      elif [[ -n "$rest" ]]; then why="${why:-$rest}"; fi
     done
     if [[ -n "$ended" ]]; then
       why="looking at it took more than $_copies_limit s, and was ended"
@@ -784,7 +825,10 @@ copies_judge() {
     all="$(printf '\n%s' "${_copies_found[@]}")"$'\n'
     for name in "${_copies_names[@]}"; do [[ "$all" == *$'\n'"$name"$'\tDONE\n'* ]] || return 1; done
     rc=0
-  else _copies_look "$@" || rc=$?; fi
+  else
+    _copies_look "$@" || rc=$?
+    (( ${#_copies_files[@]} == 0 )) || printf '%s\n' "${_copies_files[@]}"
+  fi
   (( ${#_copies_found[@]} == 0 )) || printf '%s\n' "${_copies_found[@]}"
   return "$rc"
 }
@@ -892,18 +936,6 @@ _copies_kept() {
     -cnewer "$file" -print -quit 2>/dev/null)" || return 1
   [[ -z "$newer" ]]
 }
-# _copies_split: moves the records of ignored files, which can be very many and are no part of
-# the answer, from _copies_found to _copies_files.
-_copies_files=()
-_copies_split() {
-  local record
-  local -a rest=()
-  _copies_files=()
-  for record in "${_copies_found[@]}"; do
-    if [[ "$record" == *$'\tIGNORED\t'* ]]; then _copies_files+=("$record"); else rest+=("$record"); fi
-  done
-  _copies_found=("${rest[@]}")
-}
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
 _copies_ask_anew() {
@@ -911,7 +943,6 @@ _copies_ask_anew() {
   local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   _copies_stamp "$stamp" || rc=1
   _copies_look "$@" || true
-  _copies_split
   if (( rc == 0 )) && _copies_settled; then
     { { printf 'IGNORE\t%s\n' "$_copies_ignored_by"; printf '%s\n' "${_copies_found[@]}"; } > "$stamp.new" \
       && touch -r "$stamp" "$stamp.new" && [[ ! -d "$file" ]] && mv -f -- "$stamp.new" "$file"; } 2>/dev/null || rc=1
@@ -961,12 +992,18 @@ _copies_looking() {
 _copies_count() { if [[ "$1" == 1 ]]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }   # <n> <one> <more>
 # _copies_word <word>: as it is typed in a command.
 _copies_word() { _ac_term "$(printf '%q' "$1")"; }
+# _copies_linked <folder>: whether it is a linked worktree: its .git is a file that names one. A
+# container can have put anything there, so it is read as copies_inspect reads HEAD.
+_copies_linked() {
+  local text=""
+  [[ -f "$1/.git" && ! -L "$1/.git" ]] && _ac_read_bounded text head -c 4096 -- "$1/.git" && [[ "$text" == 'gitdir: '*/worktrees/* ]]
+}
 # _copies_tell <n>: sets the variables of copies_inspect from _copies_found; its status, too. In
 # the lists a / comes before each name, since @ and * alone would stand for all of a list.
 _copies_tell() {
   local i root name own="" record kind where what detail place main text id rc=0
-  local -A told=() stands=()
-  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=()
+  local -A not_pushed=() stands=()
+  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_HALF=()
   _copies_read "$COPIES_PROJECT/.sets/project" || true
   root="${_copies_text%/*}"
   _copies_list "$1"
@@ -976,13 +1013,21 @@ _copies_tell() {
     if [[ -n "$root" && "${_copies_originals[i]}" -ef "$root" ]]; then own="$name"; else COPIES_NAMES+=("$name"); fi
   done
   [[ -z "$own" ]] || COPIES_NAMES+=("$own")
+  # copies_drop leaves the other records in place until all is gone; copies_ensure writes them
+  # once the copy is whole.
+  for record in "$COPIES_PROJECT/.sets/$1"/making.*; do
+    name="${record##*/making.}"
+    _copies_named "$name" && [[ -e "$record" && ! -e "$COPIES_PROJECT/.sets/$1/original.$name" ]] || continue
+    COPIES_HALF[/$name]=made
+    [[ ! -e "$COPIES_PROJECT/.sets/$1/path.$name" ]] || COPIES_HALF[/$name]=removed
+  done
   # First what the words for the rest depend on.
   for record in "${_copies_found[@]}"; do
     IFS=$'\t' read -r name kind where what detail <<< "$record"
     case "$kind/$what" in
       DONE/*) COPIES_READ[/$name]=1 ;;
       HEAD/*) stands[$name/$where]="$what"; [[ "$where" != . ]] || COPIES_ON[/$name]="$what" ;;
-      WORK/commits) told[$name/$where/${detail%: *}]=1 ;;
+      WORK/commits) not_pushed[$name/$where/${detail%: *}]=1 ;;
     esac
   done
   for record in "${_copies_found[@]}"; do
@@ -1011,12 +1056,12 @@ _copies_tell() {
         esac
         text+=" not pushed" ;;
       WORK/branch)
-        # Checked out beside the main checkout: git cannot remove that folder in a later
-        # container. The same two commands do for a repository inside the copy.
-        [[ -z "$place" || "${stands[$name/$where]:-}" != "$detail" ]] \
+        # git cannot remove a linked worktree in a later container; a repository inside the
+        # copy anybody can.
+        [[ -z "$place" || "${stands[$name/$where]:-}" != "$detail" ]] || ! _copies_linked "$COPIES_PROJECT/$1/$name/$where" \
           || COPIES_COMMANDS[/$name]+="git -C $(_copies_word "$where") checkout --detach origin/HEAD"$'\n'"git -C $(_copies_word "$where") branch -D $(_copies_word "$detail")"$'\n'
         # Its commits that are not pushed say its name already.
-        [[ -z "${told[$name/$where/$detail]:-}" ]] || continue
+        [[ -z "${not_pushed[$name/$where/$detail]:-}" ]] || continue
         text="branch $detail"
         [[ "$detail" != "$main" ]] || { text="branch remains"; [[ -z "${COPIES_READ[/$name]:-}" ]] || text="all pushed, $text"; } ;;
       *) text="$what $detail" ;;
@@ -1050,34 +1095,65 @@ copies_inspect() {
 }
 # _copies_lines <text> <indent>: each line of it, that far in.
 _copies_lines() { local line; while IFS= read -r line; do printf '%s%s\n' "$2" "$line"; done <<< "${1%$'\n'}"; }
+# _copies_ignored <repository>: what _copies_files has of it, a line each: file<TAB><path>,
+# folder<TAB><path><TAB><how many files>, or more<TAB><text>; what is near the top comes first.
+# The last line is the status of what sorted them, so that a tool that fails does not look like
+# no files.
+_copies_ignored() {
+  set +e
+  export LC_ALL=C NAME="$1"
+  printf '%s\n' "${_copies_files[@]}" \
+    | awk -F'\t' '$1 == ENVIRON["NAME"] { path = $3; folder = NF > 3 ? 1 : 0; depth = gsub("/", "/", path); print folder " " depth "\t" $3 "\t" $4 }' \
+    | sort -t ' ' -k1,1n -k2,2n \
+    | awk -F'\t' '
+        function commas(n, s) { n = n ""; while (length(n) > 3) { s = "," substr(n, length(n) - 2) s; n = substr(n, 1, length(n) - 3) } return n s }
+        { folder = substr($1, 1, 1) + 0 }
+        folder && !folders && files > 30 { print "more\tand " commas(files - 30) " more" }
+        !folder { if (++files <= 30) print "file\t" $2 }
+        folder { if (++folders <= 10) print "folder\t" $2 "\t" commas($3) ($3 == 1 ? " file" : " files") }
+        END {
+          if (!folders && files > 30) print "more\tand " commas(files - 30) " more"
+          if (folders > 10) print "more\tand " commas(folders - 10) " more folder" (folders == 11 ? "" : "s")
+        }'
+  printf 'status %s\n' "${PIPESTATUS[*]}"
+}
 copies_describe() {
-  local n="${1:?}" rc=0 name gone i
+  local n="${1:?}" rc=0 name gone kind path many from
   local -a files
   _copies_looking
   _copies_ask_anew "$n" --ignored || true
   _copies_tell "$n" || rc=$?
   for name in "${COPIES_NAMES[@]}"; do
-    # Those near the top first, or an .env could hide behind a whole node_modules.
-    files=()
-    (( ${#_copies_files[@]} == 0 )) || mapfile -t files < <(
-      export LC_ALL=C NAME="$name"
-      printf '%s\n' "${_copies_files[@]}" | awk -F'\t' '$1 == ENVIRON["NAME"] { print gsub("/", "/", $3) "\t" $3 }' | sort -n -k1,1 | cut -f2-)
-    gone=""; [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || gone=1
+    files=() from="${COPIES_FROM[/$name]}"
+    if (( ${#_copies_files[@]} > 0 )); then
+      mapfile -t files < <(_copies_ignored "$name")
+      if [[ "${files[-1]:-}" == 'status 0 0 0 0' ]]; then unset 'files[-1]'
+      else files=() rc=2 COPIES_LEFT[/$name]+=$'not checked: the ignored files could not be listed\n'; fi
+    fi
+    gone=""; [[ -z "$from" || -e "$from" ]] || gone=1
     [[ -n "${COPIES_LEFT[/$name]:-}$gone" || ${#files[@]} -gt 0 ]] || continue
     _ac_term "$name"
     [[ "${COPIES_ON[/$name]:--}" == - ]] || printf ', on %s' "$(_ac_term "${COPIES_ON[/$name]}")"
     printf ':\n'
     [[ -z "${COPIES_LEFT[/$name]:-}" ]] || _copies_lines "${COPIES_LEFT[/$name]}" '  '
     if [[ -n "${COPIES_COMMANDS[/$name]:-}" ]]; then
-      printf '  once such a branch is merged or given up, in the folder of this repository after ./runme.sh --copy %s:\n' "$n"
+      printf '  push what is in there first; once the branch is merged or given up, in the folder of this repository after ./runme.sh --copy %s:\n' "$n"
       _copies_lines "${COPIES_COMMANDS[/$name]}" '    '
     fi
-    # What is not listed below is as it was when the copy was made, so the original has it.
-    [[ -z "$gone" ]] || printf '  made from %s, which is not there: files that git ignores here may be the only ones left\n' "$(_ac_term "${COPIES_FROM[/$name]}")"
+    # What is not listed below is as it was when the copy was made, and the original had it then.
+    [[ -z "$gone" ]] || printf '  made from %s, which is not there: files that git ignores here may be the only ones left\n' "$(_ac_term "$from")"
     (( ${#files[@]} > 0 )) || continue
     printf '  ignored files that are new or changed since the copy was made:\n'
-    for (( i = 0; i < ${#files[@]} && i < 10; i++ )); do printf '    %s\n' "$(_ac_term "${files[i]}")"; done
-    (( ${#files[@]} <= 10 )) || printf '    and %s more\n' "$(( ${#files[@]} - 10 ))"
+    for path in "${files[@]}"; do
+      IFS=$'\t' read -r kind path many <<< "$path"
+      case "$kind" in
+        folder) printf '    %s: %s\n' "$(_ac_term "$path")" "$many" ;;
+        # A name with a newline or a tab in it has a ? there.
+        file) [[ -n "$gone" || -z "$from" || "$path" == *'?'* || -e "$from/$path" || -L "$from/$path" ]] || many=" (not in the original)"
+              printf '    %s%s\n' "$(_ac_term "$path")" "$many" ;;
+        *) printf '    %s\n' "$path" ;;
+      esac
+    done
   done
   return "$rc"
 }

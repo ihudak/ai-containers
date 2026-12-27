@@ -50,19 +50,32 @@ scratch=""                         # a folder for what the library prints: calle
                                    # could not remember what it has asked and said already
 # open_project: finds the project's sets. 1 where there are none, which it says.
 open_project() {
-  local rc=0
+  local rc=0 dir way from=""
   copies_project "$_here" || rc=$?
   (( rc != 2 )) || exit 1
   (( rc != 0 )) || mapfile -t sets < <(copies_sets)
+  dir="$(copies_dir)"
+  # A project that has its .ai-containers in git has this script in each of its copies. Only
+  # a folder right in the copies' folder counts: a container can make a .sets elsewhere.
+  way="${_here%/*}"
+  while (( rc == 1 )) && [[ -n "$way" ]]; do
+    if [[ -f "$way/.sets/project" && "${way%/*}/" -ef "$dir" ]]; then
+      IFS= read -r from < "$way/.sets/project" || true
+      error "$(_ac_term "$_here") lies in a copy. Run the one of the project it was made from: $(_ac_term "$from")/copies.sh"
+      exit 1
+    fi
+    way="${way%/*}"
+  done
   if (( rc == 1 )) && [[ "${_here##*/}" != .ai-containers ]]; then
-    error "$(_ac_term "$_here") is no project's folder, and no launch from it made copies. Run the one that lies in your project: <project>/.ai-containers/copies.sh"
+    error "$(_ac_term "$_here") is no project's folder, and no launch from it made copies in $(_ac_term "$dir"). Run the one that lies in your project: <project>/.ai-containers/copies.sh"
     exit 1
   elif (( ${#sets[@]} == 0 )); then
-    printf 'There are no copies of %s yet. With SANDBOX_COPIES=on in\nsandbox.local.env each of its containers works in copies of its own.\n' "$(_ac_term "${_here%/*}")"
+    printf 'There are no copies of %s\nin %s yet. With SANDBOX_COPIES=on in\nsandbox.local.env each of its containers works in copies of its own.\n' "$(_ac_term "${_here%/*}")" "$(_ac_term "$dir")"
     return 1
   fi
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-copies.XXXXXX")" || exit 1
-  trap '[[ "$BASHPID" != "$$" ]] || { copies_release; rm -rf -- "${scratch:?}"; }' EXIT
+  # Where the terminal was closed, more than one signal comes, and the next would end this too.
+  trap '[[ "$BASHPID" != "$$" ]] || { trap "" HUP INT TERM; copies_release; rm -rf -- "${scratch:?}"; }' EXIT
 }
 # docker_answers: whether docker says who has a set. No set has the number 0, so the only
 # answer there can be for it is that nobody knows.
@@ -80,23 +93,28 @@ row() {  # <set> <container> <repository> <branch> <state>
   rows+=("$line")
 }
 note() { rows+=($'\x1e'"$(_ac_term "$1")"); }
+# columns <text>: sets width to the columns it takes. A mark that is written over the letter
+# before it, as macOS has them in the names of files, takes none.
+width=0
+columns() { local bare; unmarked "$1"; width=${#bare}; }
+unmarked() { local LC_ALL=C; bare="${1//$'\xcc'[$'\x80'-$'\xbf']/}"; bare="${bare//$'\xcd'[$'\x80'-$'\xaf']/}"; }
 # print_table: each column as wide as its names, up to 24. A longer name stands out of its
 # column, and what follows it goes to the next line; a state goes on below itself. So
 # nothing is cut, and ordinary names fit 80 columns.
 print_table() {
-  local entry line rest piece i room
+  local entry line rest piece i room end
   local -a cells wide=(3 9 10 6) at=(0)
   for entry in "${rows[@]}"; do
     [[ "$entry" != $'\x1e'* ]] || continue
     IFS=$'\x1f' read -r -a cells <<< "$entry"
-    for i in 0 1 2 3; do (( ${#cells[i]} <= wide[i] || ${#cells[i]} > 24 )) || wide[i]=${#cells[i]}; done
+    for i in 0 1 2 3; do columns "${cells[i]}"; (( width <= wide[i] || width > 24 )) || wide[i]=$width; done
   done
   for i in 0 1 2 3; do at[i+1]=$(( at[i] + wide[i] + 2 )); done
   room=$(( 80 - at[4] )); (( room >= 24 )) || room=24
   for entry in $'SET\x1fCONTAINER\x1fREPOSITORY\x1fBRANCH\x1fSTATE\x1f' "${rows[@]}"; do
     if [[ "$entry" == $'\x1e'* ]]; then printf '     %s\n' "${entry:1}"; continue; fi
     IFS=$'\x1f' read -r -a cells <<< "$entry"
-    line=""
+    line="" end=0
     for i in 0 1 2 3 4; do
       rest="${cells[i]:-}"
       while [[ -n "$rest" ]]; do
@@ -106,8 +124,9 @@ print_table() {
           if [[ "$piece" == *' '* ]]; then piece="${piece% *}"; else piece="${rest%% *}"; fi
         fi
         rest="${rest:${#piece}}"; rest="${rest# }"
-        (( i == 0 || ${#line} <= at[i] - 2 )) || { printf '%s\n' "$line"; line=""; }
-        printf -v line '%s%*s%s' "$line" "$(( at[i] - ${#line} ))" "" "$piece"
+        (( i == 0 || end <= at[i] - 2 )) || { printf '%s\n' "$line"; line="" end=0; }
+        printf -v line '%s%*s%s' "$line" "$(( at[i] - end ))" "" "$piece"
+        columns "$piece"; end=$(( at[i] + width ))
       done
     done
     printf '%s\n' "$line"
@@ -116,7 +135,7 @@ print_table() {
 
 cmd_list() {
   local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints=""
-  local -a found outside=()
+  local -a found outside=() holders=()
   for arg in "$@"; do
     case "$arg" in
       --sizes) sizes=1 ;;
@@ -124,13 +143,11 @@ cmd_list() {
     esac
   done
   open_project || return 0
-  # All at once: a docker that hangs is given its time once then, not for each set.
-  for n in 0 "${sets[@]}"; do copies_holder "$n" > "$scratch/holder.$n" & done
-  wait
-  [[ ! -s "$scratch/holder.0" ]] || silent=1
+  while IFS=$'\t' read -r n who; do holders[n]="$who"; done < <(copies_holders)
+  [[ -z "${holders[0]:-}" ]] || silent=1
 
   for n in "${sets[@]}"; do
-    who="$(< "$scratch/holder.$n")" in_use="" unknown="" rc=0
+    who="${holders[n]:-}" in_use="" unknown="" rc=0
     case "$who" in
       '') copies_inspect "$n" --kept || rc=$?
           (( rc != 3 )) || copies_inspect "$n" || true ;;
@@ -142,6 +159,8 @@ cmd_list() {
       *)  in_use=1; copies_inspect "$n" --outside || true ;;
     esac
     shown="$n" state="nothing in it"
+    [[ "${COPIES_HALF[*]}" != *made* ]] || state="half made"
+    [[ "${COPIES_HALF[*]}" != *removed* ]] || state="half removed"
     [[ -z "$in_use" ]] || state="in use"
     (( ${#COPIES_NAMES[@]} > 0 )) || row "$n" "${who:--}" - - "$state"
     for name in "${COPIES_NAMES[@]}"; do
@@ -169,6 +188,13 @@ cmd_list() {
     fi
     note "$COPIES_PROJECT/$n$size"
     [[ -z "$unknown" || -n "$silent" ]] || note "in use by $unknown"
+    mapfile -t found < <(printf '%s\n' "${!COPIES_HALF[@]}" | LC_ALL=C sort)
+    for name in "${found[@]#/}"; do
+      # A launch that is at work here is making it.
+      [[ -n "$name" && -z "$in_use" ]] || continue
+      state=making; [[ "${COPIES_HALF[/$name]}" == made ]] || state=removing
+      note "$state $name was stopped; the next launch clears it away, or ./copies.sh rm $n"
+    done
     for name in "${COPIES_NAMES[@]}"; do
       [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
       [[ -z "${COPIES_COMMANDS[/$name]:-}" ]] \
@@ -181,7 +207,7 @@ cmd_list() {
     printf '\nA size holds every block of the set, also those that it shares with the\noriginals (on macOS, btrfs and XFS), so removing the set can free less.\n'
   fi
   if [[ -n "$hints" ]]; then
-    printf '\nA branch that is checked out beside the main checkout, as in a linked worktree,\nholds its set, and a later container cannot remove that folder. Once the branch\nis merged, or its work is not needed (branch -D also drops what is not pushed),\ntwo commands let go of it:\n'
+    printf '\nA branch that is checked out in a linked worktree holds its set, and a later\ncontainer cannot remove that folder. Push what is in there first: what is changed\nthere stays, and holds the set too. Once the branch is merged, or its work is not\nneeded (branch -D also drops what is not pushed), two commands let go of it:\n'
     while IFS= read -r thing; do [[ -z "${thing// }" ]] || printf '%s\n' "$thing"; done <<< "$hints"
   fi
   for n in "${outside[@]}"; do
