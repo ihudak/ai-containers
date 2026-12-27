@@ -406,6 +406,34 @@ PL
   make
   [[ "$RC" == 0 && "$(said)" == WARNING:*b.up* ]] && pass "filter_quiet: a process that fails without a word is said" || fail "filter_quiet: a process that fails without a word is said: $RC $(said)"
 else pass "filter_cleans: skipped, no perl"; fi
+# What the texts do not show: a program that the user's own filter comes to in the copy. An
+# agent has committed it, by names that only the disk or the shell puts together, and with a
+# filter of its own, so that it is written first.
+world leads_back; mkdir "$O/aaa"; printf '#!/bin/sh\necho "$0" >> "%s"\ncat\n' "$TMP/ran" > "$O/aaa/s.sh"; cp "$O/aaa/s.sh" "$O/aaa.sh"; ln -s aaa "$O/aab"; printf '*.up filter=up\naaa/* filter=up\naaa.sh filter=up\n' > "$O/.gitattributes"; printf 'small\n' > "$O/b.up"
+g "$O" add .; g "$O" commit -qm s; g "$O" push -q origin main; g "$O" checkout -q --detach; g "$O" rm -rq aaa aab aaa.sh; g "$O" commit -qm less
+printf '#!/bin/sh\n# as python3 -m does\n[ ! -f aaa.sh ] || exec sh aaa.sh\ncat\n' > "$TMP/bin/looks"; chmod +x "$TMP/bin/looks"
+for f in 'sh aab/s.sh' 'sh AAA/s.sh' 'sh $PWD/aab/s.sh' 'T=aaa/s; sh $T.sh' 'sh "$(git rev-parse --show-toplevel)"/aab/s.sh' "$TMP/bin/looks" 'sh "$OLDPWD"/aab/s.sh' 'cd - >/dev/null; sh aab/s.sh' 'sh "$GIT_WORK_TREE/aab/s.sh"' 'sh "$GIT_DIR/../aab/s.sh"' \
+  'cd "$(git rev-parse --show-cdup)." && sh aab/s.sh' 'false; sh aab/s.sh' 'test -f %f; sh "$(dirname %f)/aab/s.sh"'; do
+  globally filter.up.smudge "$f"; rm -f "${TMP:?}/ran"
+  make
+  [[ ! -e "$TMP/ran" ]] && pass "leads_back: $f" || fail "leads_back: $f: $(sort -u "$TMP/ran" | tr '\n' ' ')"
+done
+is "leads_back: the copy is made all the same, and that a filter did not work is said" "0 small WARNING" "$RC $(cat "$C/b.up") $(cut -d: -f1 "$TMP/err")"
+# As a process, and in a submodule, whose git directory names its folder.
+if perl -e 1 2>/dev/null; then
+  git config --file "$TMP/gitconfig" --unset filter.up.smudge; globally filter.up.process "sh aab/s.sh; $TMP/bin/speaks smudge error"; rm -f "${TMP:?}/ran"
+  make
+  unspied "leads_back: a process"
+  git config --file "$TMP/gitconfig" --unset filter.up.process
+fi
+git clone -q "$O" "$TMP/leads" 2>/dev/null; g "$TMP/leads" checkout -q origin/main; git init -q --bare "$TMP/remote/leads.git"; g "$TMP/leads" push -q "$TMP/remote/leads.git" HEAD:refs/heads/main
+world leads_module; g "$O" submodule add -q "$TMP/remote/leads.git" sub; g "$O" commit -qm sub; g "$O" push -q origin main; g "$O/sub" rm -rq aaa aab aaa.sh
+for f in 'sh "$(git rev-parse --show-toplevel)"/aab/s.sh' 'sh aab/s.sh' 'sh ../sub/aab/s.sh'; do
+  globally filter.up.smudge "$f"; rm -f "${TMP:?}/ran"
+  make
+  unspied "leads_back: in a submodule: $f"
+done
+
 # What a filter's program is told by git: the user's settings, and of the repository's own
 # none that names a program or a file. Those of files a container writes alone, too.
 filtered filter_asks 'git config --list >> '"$TMP/told"'; sed "s/small/v=$(git config my.value)/"'; globally my.value 42; globally core.autocrlf false; rm -f "${TMP:?}/told"
@@ -982,8 +1010,12 @@ if command -v git-lfs >/dev/null 2>&1; then
     is "lfs_local: another text does not: $f" "0 version 1" "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -c '^NOTE: the filter lfs did not run' "$TMP/err")"
   done
   unspied "lfs_local: nor is it run"
-  g "$O" lfs install --local --skip-smudge --force
+  # The user's own way to write it, which starts in an empty folder as any of the user's does.
+  globally filter.lfs.smudge "'$(command -v git-lfs)' smudge -- %f"; globally filter.lfs.process "'$(command -v git-lfs)' filter-process"; globally filter.lfs.required true; g "$O" config --unset filter.lfs.smudge; g "$O" config --unset filter.lfs.process
   make
+  is "lfs_local: by its whole path in the global configuration" "0 one oid sha256:$gone" "$RC $(cat "$C/1.bin") $(sed -n 2p "$C/2.bin")"
+  unspied "lfs_local: which starts none of the programs either"
+  g "$O" lfs install --local --skip-smudge --force; make
   is "lfs_local: with --skip-smudge they are pointers, as in the original, and nothing is said" "0 version " "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -v 'pointers in the copy' "$TMP/err")"
 else pass "lfs_real: skipped, no git-lfs here"; fi
 

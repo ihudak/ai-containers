@@ -38,15 +38,16 @@
 # not in one whose agent made the repository, nor in those of before there was protection.
 # What runs:
 #   - filters from the user's own configuration, global and system, unless the command names
-#     something in the repository, or stands in a file there;
+#     something in the repository, or stands in a file there. They start in an empty folder,
+#     not in the copy: an agent can have committed any program under any name;
 #   - git-lfs and git-crypt, where the original's settings have what `git lfs install` or
 #     git-crypt itself writes. What runs then is a text of this script's, not that one.
 # Programs are looked up in the user's PATH without the folders in it that lie in the
 # original. Of any other filter the files are as git stores them, and a NOTE says so. What
 # a filter's program is told by git are the user's settings, and of the original's which
-# files a sparse checkout has and how lines end; git-lfs has no server. A program of the
-# user's that looks by itself in the folder it is in for something to run (npx, make,
-# a formatter with its plug-ins) finds what is tracked there.
+# files a sparse checkout has and how lines end; git-lfs has no server, and none of the
+# user's extensions. A filter that decrypts does so with whatever an agent has committed for
+# it, and the container sees the plain text.
 #
 # All this is at work in a process group of its own, which ends when this script
 # does, however that ends, and with it a filter that hangs. The terminal answers
@@ -768,7 +769,7 @@ there() { LC_ALL=C git -C "$1" -c core.hooksPath=/dev/null -c core.fsmonitor=fal
 into() {
   (
     unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TMP/user" GIT_DEFAULT_REF_FORMAT=files
+    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TMP/user" GIT_DEFAULT_REF_FORMAT=files COPY_MAKE_EMPTY="$TMP/empty"
     export LC_CTYPE="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" LC_MESSAGES=C
     unset LC_ALL LANGUAGE
     exec git -C "$2" --git-dir="$1" --work-tree="$2" -c core.hooksPath=/dev/null -c core.fsmonitor=false "${@:3}"
@@ -810,7 +811,8 @@ entry() {  # <key, and after a newline its value, where it has one>: as git list
 withheld() {
   case "$1" in
     hook.*|core.hookspath|core.fsmonitor|include.*|includeif.*|core.worktree|url.*|remote.*.promisor|remote.*.partialclonefilter) ;;
-    filter.*|lfs.extension.*) ;;                           # see allowed_filters()
+    filter.*) ;;                                           # see allowed_filters()
+    lfs.extension.*) ;;                                    # git-lfs would start them in the copy
     lfs.storage|lfs.customtransfer.*|lfs.standalonetransferagent|lfs.*.standalonetransferagent) ;;
     extensions.*|core.repositoryformatversion|core.bare|core.filemode|core.symlinks|core.ignorecase|core.precomposeunicode) ;;
     *) return 1 ;;
@@ -1097,8 +1099,8 @@ written() {
 }
 # names_inside <command>: whether a command of the user's own names something in the
 # repository, or a program that is a link into it; sets WORD to that. A container can have
-# put anything there. Only what is written out can be seen, not where a program looks by
-# itself, as npx, make and python -m do in the folder they are in.
+# put anything there. This is for the NOTE alone: it sees what is written out, but not what
+# the shell puts together, nor another name that the disk has for a file. See ASIDE.
 names_inside() {
   local said="$1" path
   local -a words=()
@@ -1109,7 +1111,7 @@ names_inside() {
     [[ "$WORD" != \~/* ]] || WORD="$HOME/${WORD:2}"
     case "$WORD" in
       ''|-*|.|..) ;;
-      ./*|../*) return 0 ;;
+      ./*|../*|*/../*) return 0 ;;
       /*)
         # One that is not there can be the end of a path that the shell puts together.
         if [[ -e "$WORD" || -L "$WORD" ]]; then outside "$WORD" || return 0
@@ -1125,6 +1127,11 @@ names_inside() {
 # in_repository <path>, for names_inside(): whether the original's checkout has that, or the
 # commit that is checked out here.
 in_repository() { [[ -n "$checkout" && -e "$checkout/$1" ]] || into "$to" "$folder" cat-file -e "HEAD:$1" 2>/dev/null; }
+# What goes before a command of the user's own: it starts in an empty folder, and that is the
+# checkout as far as git tells it. So it comes to nothing in the copy by a name, whatever the
+# shell and the disk make of that; nor do programs that look in the folder they are in, as
+# npx, make and python -m do. The copy's git directory it knows, for the settings and keys.
+ASIDE='cd "$COPY_MAKE_EMPTY" && export GIT_WORK_TREE="$PWD" && unset OLDPWD GIT_PREFIX COPY_MAKE_EMPTY || exit 1; '
 # allowed_filters, for files(): prints the filters that may run, as settings. Nothing that
 # the repository's own settings name does, whatever file they stand in: a container can have
 # written that, also .git/config, where the repository was made in a session or was not
@@ -1166,14 +1173,10 @@ allowed_filters() {
       if path="$(type -P "$PROGRAM")" && ! outside "$path"; then LEFT["/$name"]="$PROGRAM in your PATH leads into the original"; continue; fi
     elif names_inside "$smudge" || names_inside "$process"; then
       LEFT["/$name"]="its command in your own git configuration names something in the repository, which a container can have written: $(_ac_term "$WORD")"; continue
-    fi
+    else smudge="${smudge:+$ASIDE$smudge}" process="${process:+$ASIDE$process}"; fi
     [[ -z "$process" ]] || setting "$key.process" "$process"
     [[ -z "$smudge" ]] || setting "$key.smudge" "$smudge"
     [[ -z "$required" ]] || setting "$key.required" "$required"
-  done
-  for key in "${!USERS[@]}"; do
-    [[ "$key" == lfs.extension.* ]] && ! names_inside "${USERS["$key"]}" || continue
-    setting "$key" "${USERS["$key"]}"
   done
 }
 
@@ -1293,7 +1296,7 @@ own_settings() {
       item="${list[i + 2]}"; ALL+=("$scope" "$item")
       [[ "$scope" != command ]] || COMMAND+=(command "$item")
       [[ "$scope" == local || "$scope" == worktree ]] || case "$item" in
-        filter.*|lfs.extension.*) if [[ "$item" == *$'\n'* ]]; then USERS["${item%%$'\n'*}"]="${item#*$'\n'}"; else USERS["$item"]=true; fi ;;
+        filter.*) if [[ "$item" == *$'\n'* ]]; then USERS["${item%%$'\n'*}"]="${item#*$'\n'}"; else USERS["$item"]=true; fi ;;
       esac
     done
     user_settings > "$TMP/user" || return 1
@@ -1658,7 +1661,7 @@ done
 [[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" || die "no temporary folder can be made"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" && mkdir -m 500 "$TMP/empty" || die "no temporary folder can be made"
 ERR="$TMP/err"
 # GIT_CONFIG_GLOBAL, by which into() keeps the user's own settings away from the copy, came
 # with git 2.32, and an older one passes over it in silence.
