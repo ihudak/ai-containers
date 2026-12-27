@@ -542,7 +542,7 @@ if git init -q --ref-format=reftable "$TMP/reftable-probe" 2>/dev/null; then
   world reftable_inside; git init -q --ref-format=reftable "$W/vendor/y"
   judge "$W"
   expect "reftable: a repository nothing was put into" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
-  W="$TMP/reftable"; g "$W" checkout -q --detach origin/main; commit_in "$W" c.txt; g "$W" checkout -q main
+  W="$TMP/reftable"; g "$W" checkout -q --detach origin/main; commit_in "$W" c.txt; g "$W" checkout -q main; g "$W" branch -M main
   judge "$W"
   expect "reftable: a commit left behind there" 'HEAD|.|main' 'WORK|.|commits|main: 1' 'WORK|.|branch|feat/y' 'WORK|.|commits|(left behind): 1' DONE
   g "$W" switch -q --orphan bare
@@ -791,6 +791,62 @@ expect "left: a detached HEAD whose log has lost its beginning" 'HEAD|.|-' 'WORK
 g "$W" checkout -q main
 judge "$W"
 expect "left: the same after a checkout" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+sed '1d' "$W/.git/logs/HEAD" > "$TMP/log.cut"; cp "$TMP/log.cut" "$W/.git/logs/HEAD"
+judge "$W"
+expect "left: a commit from before the log's beginning, visited since" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+
+# Lines of the log that name no commit. A branch that is renamed, also to the name it has
+# (GitHub tells everybody to run git branch -M main), leaves zeros.
+world renamed_same; g "$W" branch -M main; g "$W" checkout -qb feat/x; commit_in "$W" b.txt
+grep -Eq '^[0-9a-f]{40} 0{40} ' "$W/.git/logs/HEAD" || fail "renamed: the premise, zeros as a new id"
+judge "$W"
+expect "renamed: a branch to its own name, then work" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'WORK|.|commits|feat/x: 1' DONE
+g "$W" push -q origin feat/x; g "$W" checkout -q main; g "$W" branch -D feat/x; g "$W" branch -m other; g "$W" branch -m main
+judge "$W"
+expect "renamed: there and back, with nothing left" 'HEAD|.|main' DONE
+lone_commit; g "$W" branch -M main; g "$W" branch -M main
+judge "$W"
+expect "renamed: after a commit that was left behind" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world renamed_long
+if git init -q --object-format=sha256 "$W/vendor/y" 2>/dev/null; then
+  commit_in "$W/vendor/y" b.txt; g "$W/vendor/y" branch -M main; g "$W/vendor/y" checkout -q --detach; commit_in "$W/vendor/y" c.txt; g "$W/vendor/y" checkout -q main; g "$W/vendor/y" branch -M main
+  judge "$W"
+  expect "renamed: where ids are longer" 'HEAD|.|main' 'HEAD|vendor/y|main' 'WORK|vendor/y|commits|main: 1' 'WORK|vendor/y|commits|(left behind): 1' DONE
+fi
+# Looked at under a name of its own, which was changed: no commit is made by that.
+world renamed_theirs; clone_other() { git clone -q "$W.git" "$W.other" 2>/dev/null; commit_in "$W.other" theirs.txt; g "$W.other" push -q origin HEAD:refs/pull/1/head; }
+clone_other; g "$W" fetch -q origin refs/pull/1/head:x; g "$W" checkout -q x; g "$W" branch -m y; g "$W" checkout -q --detach; g "$W" branch -D y; g "$W" checkout -q main
+judge "$W"
+expect "renamed: a branch with somebody else's commit" 'HEAD|.|main' DONE
+# The branch HEAD is on, removed under it: zeros are the end of the log.
+for f in "" "gone"; do
+  world "removed_head$f"; commit_in "$W" b.txt; g "$W" update-ref ${f:+-m "$f"} -d HEAD
+  judge "$W"
+  expect "removed_head: a commit made on it, all its files staged${f:+, with a reason}" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' 'WORK|.|change|3' DONE
+done
+
+# git gc drops the lines of commits that no branch has after 30 days. What is left of one
+# is its id in a younger line, as the one that HEAD came from; also at the log's beginning.
+days_ago() { printf '%s +0000' "$(( $(date +%s) - $1 * 86400 ))"; }
+for f in 90 35; do
+  world "expired_$f"; g "$W" checkout -q --detach; GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" b.txt; g "$W" checkout -q main
+  sed -E "1,2s/> [0-9]+ /> $(( $(date +%s) - 41 * 86400 )) /" "$W/.git/logs/HEAD" > "$TMP/log.aged"; cp "$TMP/log.aged" "$W/.git/logs/HEAD"
+  g "$W" reflog expire "--expire=$f.days" --expire-unreachable=30.days HEAD
+  ! grep -q 'commit: add b' "$W/.git/logs/HEAD" && grep -q 'checkout: moving from .* to main' "$W/.git/logs/HEAD" || fail "expired: the premise, the line of the commit is gone, the checkout's is there: $(cut -d '>' -f 2 "$W/.git/logs/HEAD" | tr '\n\t' '| ')"
+  judge "$W"
+  expect "expired: a commit whose line in the log has gone, older than $f days as well" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+done
+# The commit itself has gone: nobody can save that, but maybe the one it was made on.
+drop() { mv "$W/.git/objects/${1:0:2}/${1:2}" "$TMP/dropped"; }
+world thrown_away; lone_commit; drop "$LONE"
+judge "$W"
+expect "thrown_away: a commit that is not there any more" 'HEAD|.|main' DONE
+world thrown_away_top; g "$W" checkout -q --detach; commit_in "$W" b.txt; commit_in "$W" c.txt; drop "$(git -C "$W" rev-parse HEAD)"; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard
+judge "$W"
+expect "thrown_away: the last of two" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world damaged; lone_commit; drop "$LONE"; : > "$W/.git/objects/${LONE:0:2}/${LONE:2}"
+judge "$W"
+expect "thrown_away: one that is there and damaged" 'HEAD|.|main' 'WORK|.|unread|*'
 
 # A pull request's head is on the remote, under no name a clone fetches.
 world pull; git clone -q "$TMP/pull.git" "$TMP/pull.other" 2>/dev/null; commit_in "$TMP/pull.other" theirs.txt; commit_in "$TMP/pull.other" more.txt

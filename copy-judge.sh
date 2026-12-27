@@ -332,9 +332,18 @@ operation() {
 # --orphan). CUT is set where the beginning of
 # a log is gone (git gc drops lines after 90 days), so that a commit it does not
 # name may have been made here all the same. Returns 1 where the log cannot be read.
-declare -A MADE=() LEFT=() LAST=()
+#
+# What names no commit, or one that no other line does:
+#   - zeros as the new id: HEAD's branch is being renamed, the next line has the end of it,
+#     or was removed under HEAD. HEAD left nothing yet, so the line is passed over;
+#   - zeros as the old id: HEAD was at no commit: a new repository, an orphan branch;
+#   - an old id that is not where the line before had left HEAD. Lines between them are
+#     gone, as git gc drops those of commits that no branch has after 30 days. HEAD stood
+#     there, and nobody can say whether it was made here, so it counts as that.
+# BASE[a commit made here] is the one it was made on: see still_there.
+declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
-NOT_MADE='^(checkout: |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
+NOT_MADE='^(checkout: |Branch: renamed |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
 read_log() {
   local line was old="" new what rc=""
   local -A left=()
@@ -343,13 +352,17 @@ read_log() {
     what=""; [[ "$line" == *$'\t'* ]] && what="${line#*$'\t'}"
     line="${line%%$'\t'*}"; new="${line%% *}" was="${line#* }"
     [[ "$new" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
-    if [[ -z "$old" ]]; then [[ "$was" =~ ^0+$ ]] || CUT=1
-    elif [[ "$was" != "$old" && "$was" != - ]]; then left[$old]=1; unset "left[$new]"
-    elif [[ "$new" != "$old" ]]; then
+    if [[ "$was" == *[1-9a-f]* && "$was" != "$old" ]]; then
+      if [[ -n "$old" ]]; then left[$old]=1; else CUT=1; fi
+      MADE[$was]=1 old="$was"; unset "left[$was]"
+    elif [[ -z "$old" && "$was" == - ]]; then CUT=1; fi
+    [[ "$new" == *[1-9a-f]* ]] || continue
+    if [[ -n "$old" && "$was" =~ ^0+$ ]]; then left[$old]=1; unset "left[$new]"
+    elif [[ -n "$old" && "$new" != "$old" ]]; then
       unset "left[$new]" "left[$old]"
       [[ -n "$what" && "$what" != "checkout: moving from $old to "* ]] || left[$old]=1
     fi
-    [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1
+    [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1 BASE[$new]="$old"
     old="$new"
   done < <(log_lines "$1"; printf 'status %s\n' "$?")
   LAST[$1]="$old" LEFT[$1]="${!left[*]}"
@@ -415,9 +428,34 @@ left_behind() {
   for n in "${gone[@]}"; do [[ -n "${TIP[$n]:-}" ]] || tips+=("$n"); done
   (( ${#tips[@]} > 0 )) || return 0
   [[ -n "$3" ]] || reached+=(HEAD)
-  unpushed "$1" "${tips[@]}" "${reached[@]/#/^}" || { unread "$2" "(left behind): $(reason)"; return; }
+  if ! unpushed "$1" "${tips[@]}" "${reached[@]/#/^}"; then
+    still_there "$1" || { unread "$2" "(left behind): $(reason)"; return; }
+    (( ${#tips[@]} > 0 )) || return 0
+    unpushed "$1" "${tips[@]}" "${reached[@]/#/^}" || { unread "$2" "(left behind): $(reason)"; return; }
+  fi
   n="$(made_here)"
   (( n == 0 )) || work "$2" commits "(left behind): $n"
+}
+
+# still_there <git directory>, for left_behind: takes out of tips what git has thrown away
+# since the log was written: nobody can save that. The commit it was made on may be there,
+# and comes in its place. 1 where one is there and cannot be read, of which git complains.
+still_there() {
+  local i
+  local -a ask=("${tips[@]}") said=() next=()
+  local -A asked=()
+  tips=()
+  while (( ${#ask[@]} > 0 )); do
+    mapfile -t said < <(printf '%s\n' "${ask[@]}" | g "$1" cat-file --batch-check='%(objecttype)' 2>"$TMP/err"; printf 'status %s\n' "$?")
+    [[ ! -s "$TMP/err" && "${said[-1]}" == 'status 0' ]] || return 1
+    next=()
+    for i in "${!ask[@]}"; do
+      if [[ "${said[i]}" != *' missing' ]]; then tips+=("${ask[i]}"); continue; fi
+      i="${BASE[${ask[i]}]:-}"
+      [[ -z "$i" || -n "${asked[$i]:-}" ]] || { next+=("$i"); asked[$i]=1; }
+    done
+    ask=("${next[@]}")
+  done
 }
 
 # ── Refs ─────────────────────────────────────────────────────────────────────
@@ -516,7 +554,7 @@ declare -A JUDGED=()               # git directories that were asked
 judge_repository() {
   local c="$1" gd path named w b n default="" folder
   local -a gds=() wheres=() branches=()
-  CHECKED_OUT=() FAR=() MADE=() TIP=() SHALLOW=() CUT=""
+  CHECKED_OUT=() FAR=() MADE=() BASE=() TIP=() SHALLOW=() CUT=""
   JUDGED[$c]=1
   stand_in "$c" "$c" || { unread "$2" "$(reason)"; return; }
   files_elsewhere "$c" "$2" "${3:-}"
