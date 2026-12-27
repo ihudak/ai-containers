@@ -36,16 +36,16 @@ branches first, since most sets that are not free stand on one.
 
 # What making a copy costs
 
-2026-12-26, Task 3. `copy-make.sh` after its first review, on the Mac itself (M1 Max,
+2026-12-27, Task 3. `copy-make.sh` after its third review, on the Mac itself (M1 Max,
 macOS 27.2.1, git 2.54, APFS), no container. The repository takes 422 MB: 5,806 files,
 173,000 objects in one pack of 293 MB, 2,136 refs.
 
 | | Time |
 |---|---|
-| a copy | 1.9 to 2.1 s, five times |
-| the same with a `node_modules` of 11,152 files | 4.9 to 5.0 s |
-| the same with 3,000 `__pycache__` of three files each, beside 3,000 tracked files | 9.0 s, three times |
-| that one with `--no-ignored` | 2.0 s |
+| a copy | 2.3 to 2.4 s, seven times |
+| the same with a `node_modules` of 11,152 files | 5.1 to 5.3 s, seven times |
+| the same with 3,000 `__pycache__` of three files each, beside 3,000 tracked files | 10.9 to 11.1 s, seven times |
+| that one with `--no-ignored` | 2.9 to 3.1 s, six times |
 | for comparison, `git clone --no-hardlinks` of it | 1.2 to 1.3 s |
 
 Up to one second of each is spent waiting: the copy's index has to be younger than
@@ -56,9 +56,17 @@ after 0.04 s and take no room. A copy takes 120 MB of the disk, which are the fi
 that git writes anew.
 
 What takes time is the number of ignored files, and on a Mac each one a little: one
-`cp` for 9,000 small files took 14 s, eight side by side 3 s. So the script opens big
-folders and hands them out to eight. With a `mkdir` and a `cp` for one folder after the
-other, as it was first, the 3,000 `__pycache__` took 59 s. GNU's `cp`, where it comes
+`cp` for 9,000 small files took 14 s, eight side by side 3 s. So the script goes folder
+by folder, eight at a time. With a `mkdir` and a `cp` for one folder after the other, as
+it was first, the 3,000 `__pycache__` took 59 s.
+
+Each folder is asked for its change time before its files are copied and after, so that
+nothing comes along that somebody put in a file's place for a moment. For the 6,000
+folders of the `__pycache__` that costs 2 to 3 s. Without it the four rows took 1.9 to
+2.5, 4.3 to 5.4, 8.1 to 9.2 and 1.9 to 2.8 s on the same day. One `stat` asks for 32
+folders at once; one for each would cost far more.
+
+GNU's `cp`, where it comes
 first on the `PATH`, is some ten times slower here than macOS's own.
 
 Two other ways were measured and not taken. A `git fetch` of the refs into copied

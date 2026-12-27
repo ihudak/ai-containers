@@ -384,6 +384,7 @@ printf 'x\n' > "$O/linked-notes"
 make
 stands "exclude_link: an info/exclude that leads out of the original does not count, as in a container"
 no_file "exclude_link: so the file it hides stays out" linked-notes
+is "exclude_link: each of the two is said once" 2 "$(grep -c '^WARNING' "$TMP/err")"
 mkdir "$O/shared"; printf 'linked-notes\nshared\n' > "$O/shared/exclude"; ln -sf ../../shared/exclude "$O/.git/info/exclude"; rm -f "${O:?}/.git/info/attributes"
 make
 stands "exclude_link: one that leads to a file in the original"
@@ -404,6 +405,17 @@ make
 stands "excludes_file: named by a path in the original"
 is "excludes_file: and its files are there" "x" "$(cat "$C/near-notes")"
 
+# One that names no file overrules the user's own ignore file nevertheless.
+world excludes_missing; cp "$TMP/gitconfig" "$TMP/gitconfig.was"; printf '*.glob\n' > "$HOME/glob.ignore"; git config --file "$TMP/gitconfig" core.excludesFile "$HOME/glob.ignore"; printf 'x\n' > "$O/1.glob"
+for f in "$TMP/nowhere" ""; do
+  g "$O" config core.excludesFile "$f"
+  [[ -n "$(git -C "$O" status --porcelain)" ]] || fail "excludes_missing: the premise, the file is untracked in the original"
+  make
+  stands "excludes_missing: core.excludesFile that names ${f:-nothing}"
+  no_file "excludes_missing: an untracked file stays out" 1.glob
+done
+cp "$TMP/gitconfig.was" "$TMP/gitconfig"
+
 # Settings of the original's git directory and of this machine's file system.
 world formats; g "$O" config extensions.worktreeConfig true; g "$O" config core.repositoryformatversion 1
 mkdir -p "$O/in" "$O/out"; commit_in "$O" in/a; commit_in "$O" out/b; g "$O" push -q origin main; g "$O" sparse-checkout set in
@@ -412,6 +424,25 @@ make
 stands "sparse: a sparse checkout"
 [[ ! -e "$O/out" ]] || fail "sparse: the premise, out/ is not checked out"
 is "sparse: stays one" "$(ls -A "$O")" "$(rmdir "$C/.ai-containers"; ls -A "$C")"
+# With the folders it leaves out in one entry each: a file in one that an ignore rule
+# matches is tracked all the same.
+world sparse_index; mkdir -p "$O/in" "$O/out/deep"; commit_in "$O" in/a; commit_in "$O" out/deep/t.env; g "$O" push -q origin main
+if git -C "$O" sparse-checkout set --cone --sparse-index in >/dev/null 2>&1; then
+  mkdir -p "$O/out/deep"; printf 'a change\n' > "$O/out/deep/t.env"
+  make
+  stands "sparse_index: a change in a file that is left out"
+  no_file "sparse_index: it is not in the copy" out/deep/t.env
+else pass "sparse_index: skipped, this git has none"; fi
+# 3. Every way to say yes.
+for f in yes on 1 True; do
+  world "sparse_$f"; mkdir -p "$O/in" "$O/out"; commit_in "$O" in/a; commit_in "$O" out/b; g "$O" push -q origin main; g "$O" sparse-checkout set in
+  git config --file "$O/.git/config" extensions.worktreeConfig "$f"
+  make
+  no_file "sparse: extensions.worktreeConfig = $f counts" out
+done
+git config --file "$O/.git/config" extensions.worktreeConfig no
+make
+[[ -e "$C/out/b" ]] && pass "sparse: extensions.worktreeConfig = no does not" || fail "sparse: extensions.worktreeConfig = no does not: no out/b in the copy"
 git init -q "$TMP/probe"
 for k in core.ignoreCase core.fileMode; do
   is "formats: $k is this file system's" "$(git -C "$TMP/probe" config --local "$k")" "$(c config --local "$k")"; done
@@ -699,6 +730,11 @@ g "$O" config filter.large.smudge false
 make
 refused "lfs: a filter that must work and does not" 1 "" "x.bin"
 
+g "$O" config remote.origin.promisor false
+make
+refused "lfs: the same, and the repository says that it is no partial clone" 1 "" "x.bin"
+[[ "$(said)" != *'partial clone'* ]] && pass "lfs: which is believed" || fail "lfs: which is believed: $(said)"
+
 if command -v git-lfs >/dev/null 2>&1; then
   world lfs_real; for k in 'clean:git-lfs clean -- %f' 'smudge:git-lfs smudge -- %f' 'process:git-lfs filter-process' required:true; do git config --file "$TMP/gitconfig" "filter.lfs.${k%%:*}" "${k#*:}"; done
   printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > "$O/.gitattributes"; printf 'one\n' > "$O/1.bin"; printf 'two\n' > "$O/2.bin"; printf '[lfs]\n\turl = ssh://git@example.invalid/x.git\n' > "$O/.lfsconfig"
@@ -857,6 +893,7 @@ make
 # Not by git status: the copy's settings are the original's, and git would wait here too.
 is "pipes: one in .git, and a submodule whose settings include one" "0 HEAD|.|main HEAD|lib|- DONE " "$RC $("$JUDGE" "$C" 2>&1 | tr '\t\n' '| ')"
 [[ "$(said)" == *WARNING:*lib*include* ]] && pass "pipes: that its includes do not count is said" || fail "pipes: that its includes do not count is said: $(said)"
+for f in .git/index info/attributes git-crypt/pipe; do grep -q "^WARNING:.*$f" "$TMP/err" && pass "pipes: $f is said" || fail "pipes: $f is said: $(said)"; done
 is "pipes: none is in the copy" "" "$(find "$C" -type p)"
 ( exec 3<>"$TMP/pipe" ) 2>/dev/null          # lets a git go that waits there
 
@@ -1013,7 +1050,7 @@ fi
 # git packs the original's objects between cp's look at the packs and at the
 # single files, so that cp finds them in neither place.
 world packed_meanwhile; commit_in "$O" b.txt; g "$O" push -q origin main
-stub 'if [[ "$*" == *objects* && ! -e "$TMP/packed" ]]; then : > "$TMP/packed"; to="${!#}"; mkdir -p "$to/pack"; git -C "$O" gc -q --prune=now; for d in "$O"/.git/objects/[0-9a-f][0-9a-f]; do "$REAL" -R "$d" "$to/"; done; exit 0; fi; exec "$REAL" "$@"'
+stub 'if [[ "$*" == */objects/* && ! -e "$TMP/packed" ]]; then : > "$TMP/packed"; git -C "$O" gc -q --prune=now; fi; exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the gc changed the original, not the script
 [[ -e "$TMP/packed" ]] || fail "packed_meanwhile: the premise, cp was asked for the objects"
 stands "packed_meanwhile: git gc in the original while its objects are copied"
@@ -1041,6 +1078,9 @@ says 'kill -KILL $$'
 refused "cp_says: nothing, since it was ended" 1 "" "ignored files"
 says 'echo "cp: ./2.env: No such file or directory" >&2; kill -KILL $$'
 refused "cp_says: something harmless, and then it was ended" 1 "" "ignored files"
+says 'echo "cp: ./1.env: No such file or directory" >&2; exit 1'
+stands "cp_says: that a file went, each time"
+[[ ! -e "$C/1.env" && "$(said)" == "WARNING: "*"kept changing"* ]] && pass "cp_says: then it is left out, and said" || fail "cp_says: then it is left out, and said: $(said), $(ls "$C/1.env" 2>&1)"
 
 # An agent in another container turns a folder while cp is about to read in it.
 world turned; mkdir -p "$O"/.git/{git-crypt,parts,lfs} "$O/pkg" "$O/late" "$OUTSIDE/turned"; printf 'key\n' > "$O/.git/git-crypt/key"
@@ -1054,9 +1094,97 @@ sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^case .*,c
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stubs changed it
 rm -f "${TMP:?}/stub/mkdir"
 for f in .git/git-crypt .git/parts pkg late; do [[ -L "$O/$f" ]] || fail "turned: the premise, $f was turned"; done
-swept "turned: folders that become links while they are copied" 'git-crypt' 'late'
-is "turned: a file is the one of the folder it was" "mine held" "$(cat "$C/pkg/1.env") $(cat "$C/.git/info/held")"
-no_file "turned: one that was turned before is not entered" late/2.env
+swept "turned: folders that become links while they are copied" 'git-crypt' 'late' 'pkg' 'info/held'
+for f in pkg/1.env late/2.env .git/info/held .git/git-crypt/key; do no_file "turned: nothing is taken from there" "$f"; done
+
+# One further up, turned after the folder in it was entered for the first time: that one
+# does not change at all, but the second way to it leads elsewhere.
+world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"
+stub 'if [[ "$(pwd -P)" == */ignored/above/a/b && ! -e "$O/ignored/above.was" ]]; then mv "$O/ignored/above" "$O/ignored/above.was"; ln -s "$TMP/outside/above" "$O/ignored/above"; fi; exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v stat)," "$TMP/stub/cp" > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"; stub 'exec "$REAL" "$@"'
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}/stub/stat"; [[ -L "$O/ignored/above" ]] || fail "turned_above: the premise, it was turned"
+swept "turned_above: a folder further up becomes a link after the first look" 'ignored/above/a/b'
+
+# The same for one name, exchanged for a link between a cp's look at it and its reading:
+# what cp gets then is what the link leads to, and the name is back when it ends. Once
+# for each, so that a second try finds them quiet.
+world exchanged; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main
+mkdir -p "$O"/ignored/1/2/3/4/5/6 "$O"/.git/{git-crypt/keys,lfs/objects/aa/bb} "$O/.git/modules/lib/git-crypt" "$OUTSIDE/exchanged"; printf '[x]\n\ty = LEAK\n' > "$OUTSIDE/exchanged/file"; printf 'LEAK\n' > "$OUTSIDE/exchanged/name-LEAK"
+object="$(git -C "$O" rev-parse HEAD)"; object=".git/objects/${object:0:2}/${object:2}"; [[ -f "$O/$object" ]] || fail "exchanged: the premise, a single object"
+g "$O" config extensions.worktreeConfig true; printf '[x]\n\ty = mine\n' > "$O/.git/config.worktree"
+printf 'its.env\n' > "$O/.git/info/exclude"; exchanged=(.git/config.worktree top.env ignored/1/one ignored/1/2/3/4/5/six .git/info/exclude .git/git-crypt/keys/default .git/lfs/objects/aa/bb/cc .git/modules/lib/git-crypt/key "$object")
+for f in "${exchanged[@]}"; do [[ -e "$O/$f" ]] || printf 'mine\n' > "$O/$f"; done; printf 'deep\n' > "$O/ignored/1/2/3/4/5/6/seven"; mkdir "$TMP/done"
+stub 'exchange() { # <path> <what a link in its place leads to>
+  : > "$TMP/done/${1//\//_}"; mv "$O/$1" "$O/$1.was"; ln -s "$2" "$O/$1"
+  "$REAL" "${@:3}"; rc=$?; rm -f "$O/$1"; mv "$O/$1.was" "$O/$1"; exit "$rc"
+}
+args=("${@/#-PR/-LR}"); out="$TMP/outside/exchanged"
+for f in '"$(printf '%q ' "${exchanged[@]}")"'; do
+  dir="${f%/*}/"; [[ "$f" == */* ]] || dir=""; dir="${dir#.git/}"
+  case "$* " in *"./${f##*/} "*"$dir"*|*"./${f##*/} "*pointer*|*"./info "*exclude*) [[ -e "$TMP/done/${f//\//_}" ]] || exchange "$f" "$out/file" "${args[@]}" ;; esac
+done
+# A folder below the one that is copied.
+case "$* " in *"./5 "*|*"./six "*) [[ -e "$TMP/done/ignored_1_2_3_4_5_6" ]] || exchange ignored/1/2/3/4/5/6 "$out" "${args[@]}" ;; esac
+exec "$REAL" "$@"'
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+is "exchanged: names that are links while cp reads them: nothing of it is in the copy" "0 " "$RC $(leaks | tr '\n' ' ')"
+is "exchanged: they are what they were" "mine mine mine mine mine mine deep" \
+  "$(for f in top.env ignored/1/one ignored/1/2/3/4/5/six .git/git-crypt/keys/default .git/lfs/objects/aa/bb/cc .git/modules/lib/git-crypt/key ignored/1/2/3/4/5/6/seven; do cat "$C/$f" 2>&1; done | tr '\n' ' ' | sed 's/ $//')"
+is "exchanged: a setting is" "mine" "$(c config x.y)"
+is "exchanged: and nothing is said, since the second try found them quiet" "" "$(said)"
+is "exchanged: and git finds nothing wrong" "" "$(c fsck --full --no-dangling --no-progress)"
+is "exchanged: the premise, each of them was" "$(( ${#exchanged[@]} + 1 ))" "$(find "$TMP/done" -type f | wc -l | tr -d ' ')"
+
+# A folder that is replaced, as npm does it, is away for a moment. Here from when its
+# place is made until the script waits for the first time.
+world replaced; mkdir -p "$O/ignored/pkg"; printf 'mine\n' > "$O/ignored/pkg/f"; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; case "$*" in */ignored/pkg*) mv "$O/ignored/pkg" "$TMP/away"; : > "$TMP/was_away" ;; esac,' > "$TMP/stub/mkdir"
+sed "s,^REAL=[^ ]*,REAL=$(command -v sleep)," "$TMP/stub/cp" | sed 's,^exec .*,[[ ! -d "$TMP/away" ]] || mv "$TMP/away" "$O/ignored/pkg"; exec "$REAL" "$@",' > "$TMP/stub/sleep"; chmod +x "$TMP/stub/mkdir" "$TMP/stub/sleep"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stubs changed it
+rm -f "${TMP:?}"/stub/{mkdir,sleep}; [[ -e "$TMP/was_away" ]] || fail "replaced: the premise, it was away"
+is "replaced: a folder that was away for a moment is there, and nothing is said" "mine " "$(cat "$C/ignored/pkg/f" 2>&1) $(said)"
+
+# One that goes when its files are copied, just before the modes are asked for. Nine, so that
+# the first and the last are asked for together.
+world went_late; for f in 1 2 3 4 5 6 7 8 9; do mkdir -p "$O/ignored/n$f"; printf 'x\n' > "$O/ignored/n$f/f"; done; chmod 700 "$O/ignored/n9"; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v stat)," "$TMP/stub/cp" | sed 's,^exec .*,case "$*" in */ignored/n1/.*) mv "$O/ignored/n1" "$TMP/went" ;; esac; exec "$REAL" "$@",' > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}/stub/stat"; [[ -d "$TMP/went" ]] || fail "went_late: the premise, it went"
+stands "went_late: a folder that goes before its mode is asked for"
+is "went_late: the others have theirs" "x 700" "$(cat "$C/ignored/n9/f") $(p_stat_mode "$C/ignored/n9")"
+
+# The launcher's folder has one name, also where the disk takes others for it.
+world other_spelling; mkdir -p "$O/.AI-Containers/sub"; printf 'planted\n' > "$O/.AI-Containers/runme.sh"; printf 'planted\n' > "$O/.AI-Containers/sub/runme.sh"
+if [[ "$O/.git" -ef "$O/.GIT" ]]; then
+  # In the second round git names the file in it, not the folder.
+  printf 'x\n' > "$O/.AI-Containers/note"
+  for f in '.AI-Containers/' 'runme.sh'; do
+    printf '%s\n' "$f" > "$O/.git/info/exclude"
+    make
+    stands "other_spelling: .ai-containers by another spelling, where $f is ignored"
+    is "other_spelling: nothing of the original's is in it" "" "$(ls -A "$C/.ai-containers")"
+  done
+else pass "other_spelling: skipped, this disk tells x from X"; fi
+
+# Somebody at work all the time, in one folder of the ignored ones, in .git/git-crypt, and
+# where the objects are: there is a copy, and what never was quiet is said. A writer by
+# himself would pause now and then, so it is each cp from there that finds one at work.
+world busy; mkdir -p "$O/ignored/busy/sub" "$O/.git/git-crypt/busy"; for f in ignored/quiet ignored/busy/f ignored/busy/sub/g .git/git-crypt/key .git/git-crypt/busy/f; do printf 'x\n' > "$O/$f"; done
+object="$(git -C "$O" rev-parse HEAD)"; object="objects/${object:0:2}"
+stub 'at_work() { : > "$1/tmp_a"; rm -f "$1/tmp_a"; }
+case "${!#}" in */ignored/busy/) at_work "$O/ignored/busy" ;; */git-crypt/busy/) at_work "$O/.git/git-crypt/busy" ;; */'"$object"'/) at_work "$O/.git/'"$object"'" ;; */refs/tags/) at_work "$O/.git/refs/tags" ;; esac
+exec "$REAL" "$@"'
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+stands "busy: with somebody who never stops"
+is "busy: what lies beside it is there" "xxx" "$(cat "$C/ignored/quiet" "$C/ignored/busy/sub/g" "$C/.git/git-crypt/key" | tr -d '\n')"
+for f in ignored/busy git-crypt/busy; do grep -q "^WARNING:.*$f" "$TMP/err" && pass "busy: $f is said" || fail "busy: $f is said: $(said)"; done
+is "busy: the history is whole" "" "$(c fsck --full --no-dangling --no-progress)"
+
+# Where there is no copy without what never rests, there is none.
+g "$O" tag one
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS
+refused "busy: somebody who never stops among the tags" 1 "" "somebody keeps changing"
 
 # A cp that knows no flag for copying without writing.
 world old_cp; printf 'x\n' > "$O/1.env"; stub 'for a; do case "$a" in --reflink*|-c*) echo "cp: illegal option" >&2; exit 64 ;; esac; done; exec "$REAL" "$@"'
@@ -1094,8 +1222,11 @@ ended() {
 }
 stopped() {  # <signal> <expected status>
   world "stopped_$1"; mkdir -p "$O/ignored"; printf 'x\n' > "$O/ignored/1"; C="$TMP/copies/stopped_$1"
-  stub 'case "$*" in *ignored*) echo $$ > "$TMP/reached"; sleep 20 ;; esac; exec "$REAL" "$@"'
+  # With a file in the copy that is to go again: what a link led to that was there for a moment.
+  printf 'LEAK\n' > "$OUTSIDE/for_a_moment"
+  stub 'case "$*" in *ignored*) "$REAL" "$TMP/outside/for_a_moment" "${!#}/1"; echo $$ > "$TMP/reached"; sleep 20 ;; esac; exec "$REAL" "$@"'
   start "$1" || return 0
+  is "stopped: the premise, there is something in the half copy that must go" LEAK "$(cat "$C/ignored/1" 2>&1)"
   kill "-$1" -- "-$PID"; ended 10
   refused "stopped: $1 in the middle" "$2" "" ""
   is "stopped: nothing is left in the temporary folder either, and nothing is said" "" "$(ls -A "$TMP/half")$(said)"
