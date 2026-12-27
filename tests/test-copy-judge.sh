@@ -479,7 +479,7 @@ expect "many: the same, each file with another change time" 'HEAD|.|main' 'WORK|
 # Nor for each of those whose filter does not run there, or because of one odd name.
 world many_filtered; printf '*.bin filter=crypt\n' > "$W/.gitattributes"; for (( i = 0; i < 3000; i++ )); do : > "$W/$i.bin"; done; printf 'x\n' > "$W/two"$'\n'"lines"; g "$W" add .; g "$W" commit -qm many; g "$W" push -q origin main
 cp -Rp "$W" "$TMP/many_filtered2"; W="$TMP/many_filtered2"; traced
-expect "many: 3000 files with a filter that does not run, all touched" 'HEAD|.|main' 'WORK|.|unread|0.bin was touched*'
+expect "many: 3000 files with a filter that does not run, all touched" 'HEAD|.|main' 'WORK|.|unread|"0.bin" was touched*'
 (( steps > 100 && steps < 3000 )) && pass "many: nor for each of them ($steps in all)" || fail "many: $steps steps for 3000 files with a filter"
 # Nor for each ignored file.
 world many_ignored; mkdir "$W/ignored" "$W/logs"; for (( i = 0; i < 3000; i++ )); do : > "$W/ignored/$i"; : > "$W/logs/$i.env"; done; traced --ignored 1
@@ -708,25 +708,30 @@ judge "$W"
 expect "other_filter: a file whose index entry fits is no change" 'HEAD|.|main' DONE
 printf 'LARGE\ncontent\n' > "$W/x.bin"; touch -t 202001010000 "$W/x.bin"
 judge "$W"
-expect "other_filter: one that was touched, nobody knows how" 'HEAD|.|main' 'WORK|.|unread|x.bin was touched*'
+expect "other_filter: one that was touched, nobody knows how" 'HEAD|.|main' 'WORK|.|unread|"x.bin" was touched*'
 printf 'other\n' >> "$W/x.bin"
 judge "$W"
 expect "other_filter: one with another size is a change" 'HEAD|.|main' 'WORK|.|change|1' DONE
 filtered_world other_filter_two crypt; cp "$W/x.bin" "$W/y.bin"; touch -t 202001010000 "$W/y.bin"; g "$W" -c include.path="$TMP/lfs.conf" -c filter.crypt.clean="cat '$TMP/pointer'" add y.bin; g "$W" commit -qm two; g "$W" push -q origin main; cp -Rp "$W" "$TMP/other_filter_two2"; W="$TMP/other_filter_two2"; printf 'x\n' >> "$W/x.bin"
 judge "$W"
-expect "other_filter: one that changed, and another that was touched" 'HEAD|.|main' 'WORK|.|unread|y.bin was touched*' 'WORK|.|change|1'
+expect "other_filter: one that changed, and another that was touched" 'HEAD|.|main' 'WORK|.|unread|"y.bin" was touched*' 'WORK|.|change|1'
 # Of two checkouts the one where that is so.
 filtered_world other_filter_wt crypt; g "$W" worktree add -q --detach .claude/worktrees/x; sleep 1.1; g "$W/.claude/worktrees/x" -c "filter.crypt.clean=cat '$TMP/pointer'" status
 printf 'LARGE\ncontent\n' > "$W/x.bin"; touch -t 202001010000 "$W/x.bin"
 judge "$W"
-expect "other_filter: one checkout of two" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.|unread|x.bin was touched*'
+expect "other_filter: one checkout of two" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.|unread|"x.bin" was touched*'
 # A name with a newline in it goes the same way, and a link has no filter.
 world other_filter_odd; printf '*.bin filter=crypt\n' > "$W/.gitattributes"; g "$W" config filter.crypt.clean "cat '$TMP/pointer'"; printf 'x\n' > "$W/two"$'\n'"lines.bin"; ln -s a.txt "$W/link.bin"; ln -s a.txt "$W/two"$'\n'"links.bin"; touch -t 202001010000 "$W/two"$'\n'"lines.bin"
 g "$W" add .; g "$W" commit -qm odd; g "$W" push -q origin main; g "$W" config --remove-section filter.crypt
 judge "$W"
 expect "other_filter: a name with a newline, not touched" 'HEAD|.|main' DONE
 cp -Rp "$W" "$TMP/other_filter_odd2"; W="$TMP/other_filter_odd2"; judge "$W"
-expect "other_filter: the same, touched" 'HEAD|.|main' 'WORK|.|unread|two?lines.bin was touched*'
+expect "other_filter: the same, touched" 'HEAD|.|main' 'WORK|.|unread|"two?lines.bin" was touched*'
+# Nor is one whose name is of spaces alone.
+filtered_world other_filter_spaces crypt; for f in '  ' ' x '; do cp "$W/x.bin" "$W/$f"; touch -t 202001010000 "$W/$f"; done; printf '[[:space:]][[:space:]] filter=crypt\n?x? filter=crypt\n' >> "$W/.gitattributes"; g "$W" -c filter.crypt.clean="cat '$TMP/pointer'" add .; g "$W" commit -qm spaces; g "$W" push -q origin main; aged a.txt
+printf 'LARGE\ncontent\n' > "$W/  "; touch -t 202001010000 "$W/  "
+judge "$W"
+expect "other_filter: a name of spaces alone" 'HEAD|.|main' 'WORK|.|unread|"  " was touched*'
 world other_filter_link; printf '*.bin filter=crypt\n' > "$W/.gitattributes"; ln -s a.txt "$W/link.bin"; ln -s a.txt "$W/two"$'\n'"links.bin"; g "$W" add .; g "$W" commit -qm link; g "$W" push -q origin main
 cp -Rp "$W" "$TMP/other_filter_link2"; W="$TMP/other_filter_link2"; judge "$W"
 expect "other_filter: links that were touched" 'HEAD|.|main' DONE
@@ -1191,13 +1196,13 @@ expect "left: a commit from before the log's beginning, visited since" 'HEAD|.|m
 # What an agent can write has an end: a line, and the whole.
 world log_line; lone_commit; { cat "$W/.git/logs/HEAD"; head -c 3000000 /dev/zero | tr '\0' 0; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
 judge "$W"
-expect "log: one endless line" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: a line of it is longer than*'
+expect "log: one endless line" 'HEAD|.|main' 'WORK|.|unread|.git/logs/HEAD, line 5, is longer than 64 KB'
 world log_long_reason; g "$W" checkout -q --detach; printf 'x\n' > "$W/b.txt"; g "$W" add b.txt; head -c 60000 /dev/zero | tr '\0' x > "$TMP/subject"; g "$W" commit -qF "$TMP/subject"; g "$W" checkout -q main
 judge "$W"
 expect "log: a commit whose first line is very long" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 world log_large; lone_commit; { cat "$W/.git/logs/HEAD"; head -c 16777217 /dev/zero; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
 judge "$W"
-expect "log: one that is too large" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: .git/logs/HEAD is larger than*'
+expect "log: one that is too large" 'HEAD|.|main' 'WORK|.|unread|.git/logs/HEAD is larger than 16 MB, and not read'
 world exclude_large; { printf 'notes\n'; yes '# x' | head -c 1000000; } > "$W/.git/info/exclude"; printf 'x\n' > "$W/notes"
 judge "$W"
 expect "log: an info/exclude of a size that can be" 'HEAD|.|main' DONE
@@ -1315,13 +1320,13 @@ expect "thrown_away: one that is there and damaged" 'HEAD|.|main' 'WORK|.|unread
 for f in '$(touch${IFS}'"$TMP/ran_log)" 'x[$(touch${IFS}'"$TMP/ran_log)]" '`touch${IFS}'"$TMP/ran_log\`"; do
   world "log_runs$(( ++n_log ))"; lone_commit; h="$(git -C "$W" rev-parse main)"; printf '%s %s t <t@example.invalid> 1700000000 +0000\tcommit: x\n' "$f" "$h" >> "$W/.git/logs/HEAD"
   judge "$W"
-  expect "log: an old id that is a command" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *' 'WORK|.|commits|(left behind): 1'
+  expect "log: an old id that is a command" 'HEAD|.|main' 'WORK|.|unread|.git/logs/HEAD, line 5, is none of git*' 'WORK|.|commits|(left behind): 1'
 done
 [[ ! -e "$TMP/ran_log" ]] && pass "log: which did not run" || fail "log: a command in the log of HEAD ran"
 for f in '^LONE' '--all' 'main'; do
   world "log_hides$(( ++n_log ))"; lone_commit; h="$(git -C "$W" rev-parse main)"; printf '%s %s t <t@example.invalid> 1700000000 +0000\n' "${f/LONE/$LONE}" "$h" >> "$W/.git/logs/HEAD"
   judge "$W"
-  expect "log: '$f' as an old id hides no commit" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *' 'WORK|.|commits|(left behind): 1'
+  expect "log: '$f' as an old id hides no commit" 'HEAD|.|main' 'WORK|.|unread|.git/logs/HEAD, line 5, is none of git*' 'WORK|.|commits|(left behind): 1'
 done
 
 # A pull request's head is on the remote, under no name a clone fetches.
@@ -1433,20 +1438,23 @@ judge "$W"
 expect "large: the same, made on one that is there" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 world large_lines; lines 20001 > "$W/.git/logs/HEAD"
 judge "$W"
-expect "large: a log of more lines than are read" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: it has more than*'
+expect "large: a log of more lines than are read" 'HEAD|.|main' 'WORK|.|unread|.git/logs/HEAD has more than 20000 lines'
 # What is no line of git's is none that says nothing: a crash can leave zeros there.
 world large_zeros; lone_commit; big 5000 '\000' >> "$W/.git/logs/HEAD"
 judge "$W"
-expect "large: zeros at the end of a log" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: a line of it is none of git*'
+expect "large: zeros at the end of a log" 'HEAD|.|main' "WORK|.|unread|.git/logs/HEAD, line 5, is none of git's"
 world large_garbage; { cat "$W/.git/logs/HEAD"; printf 'garbage\n'; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
 judge "$W"
-expect "large: a line of a log that is none" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: a line of it is none of git*'
+expect "large: a line of a log that is none" 'HEAD|.|main' "WORK|.|unread|.git/logs/HEAD, line 2, is none of git's"
+g "$W" worktree add -q --detach .claude/worktrees/x; printf 'garbage\n' >> "$W/.git/worktrees/x/logs/HEAD"; : > "$W/.git/logs/HEAD"
+judge "$W"
+expect "large: the same in a linked worktree's" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' "WORK|.claude/worktrees/x|unread|.git/worktrees/x/logs/HEAD, line 2, is none of git's"
 world large_config; { printf '[remote "x"]\n\turl = git@h:'; big 16000000; echo; } >> "$W/.git/config"
 judge "$W"
 expect "large: a configuration" 'WORK|.|unread|.git/config is larger than*'
 world large_setting; { printf '[remote "x"]\n\turl = git@h:'; big 2000000; echo; } >> "$W/.git/config"
 judge "$W"
-expect "large: a setting" 'WORK|.|unread|its configuration: a setting is longer than*'
+expect "large: a setting" 'WORK|.|unread|its configuration: "remote.x.url" is longer than 8192 bytes'
 world large_other; { printf '[alias]\n\tx = '; big 2000000; echo; } >> "$W/.git/config"
 judge "$W"
 expect "large: one that nobody here asks for" 'HEAD|.|main' DONE
@@ -1461,7 +1469,7 @@ judge "$W"
 expect "large: a line of a shallow that is no commit" 'WORK|.|unread|.git/shallow has a line that names no commit'
 world large_ref; h="$(git -C "$W" rev-parse main)"; { printf '# pack-refs with: peeled fully-peeled sorted \n%s refs/tags/' "$h"; big 16000000; echo; } > "$W/.git/packed-refs"
 judge "$W"
-expect "large: the name of a ref" 'HEAD|.|main' 'WORK|.|unread|its refs: one has a longer name than*'
+expect "large: the name of a ref" 'HEAD|.|main' "WORK|.|unread|its refs: the name \"refs/tags/$(big 50)...\" is longer than 8192 bytes"
 world large_refs; h="$(git -C "$W" rev-parse main)"; { cat "$W/.git/packed-refs" 2>/dev/null; awk -v h="$h" 'BEGIN { for (i = 100000; i < 200000; i++) print h " refs/tags/t" i }'; } > "$TMP/refs.long"; cp "$TMP/refs.long" "$W/.git/packed-refs"
 judge "$W"
 expect "large: 100,000 tags" 'HEAD|.|main' DONE
@@ -1470,7 +1478,7 @@ judge "$W"
 expect "large: the line of a revert" 'HEAD|.|main' 'WORK|.|operation|revert' DONE
 world large_name; o="$(git -C "$W" rev-parse HEAD:a.txt)"; { printf '100644 %s 0\t' "$o"; big 4000000; printf '\0'; } | git -C "$W" update-index -z --index-info
 judge "$W"
-expect "large: a name in the index" 'HEAD|.|main' 'WORK|.|unread|the index: a name in it is longer than*'
+expect "large: a name in the index" 'HEAD|.|main' "WORK|.|unread|the index: the name \"$(big 60)...\" is longer than 8192 bytes"
 world large_path; walk "$W"; { printf './'; big 9000; printf '/HEAD\0'; cat "$TMP/walk/0.found"; } > "$TMP/walk/1.found"
 judge "$W" --walked "$TMP/walk/1"
 expect "large: a path" 'HEAD|.|main' 'WORK|.|unread|a path in it is longer than*'
@@ -1655,12 +1663,19 @@ listing "$W" > "$TMP/after"
 if grep -qx DONE <<<"$OUT" && cmp -s "$TMP/before" "$TMP/after"; then pass "untouched: judging writes nothing"
 else fail "untouched: judging changed the repository: $(diff "$TMP/before" "$TMP/after" | head -5 | tr '\n' ' ')$OUT"; fi
 
+# In the container nobody can write to it, and a git that wants to, as 2.98 does where files are
+# entered in an index, must not make every copy one that cannot be read.
+two_sides unwritable; g "$W" worktree add -q --detach .claude/worktrees/x; two=$'two\nlines'; git init -q "$W/ignored/$two"; commit_in "$W/ignored/$two" b.txt; touch "$W/.gitignore" "$W/.claude/worktrees/x/a.txt" "$W/ignored/$two/b.txt"
+judge "$W" --ignored 1; is_open="$OUT"; chmod -R a-w "$W"; judge "$W" --ignored 1; chmod -R u+w "$W"
+if [[ "$OUT" == "$is_open" && "$OUT" == *$'\nDONE' ]]; then pass "untouched: one that nobody may write to is read all the same"
+else fail "untouched: one that nobody may write to is read all the same: $(tr '\t\n' '|~' <<< "$OUT") before: $(tr '\t\n' '|~' <<< "$is_open")"; fi
+
 # ── The folder, the arguments, the surroundings ──────────────────────────────
 
 if [[ "$(id -u)" != 0 ]]; then
   world unreadable_log; lone_commit; chmod 000 "$W/.git/logs/HEAD"
   judge "$W"; chmod 644 "$W/.git/logs/HEAD"
-  expect "unreadable: a log of HEAD nobody may read" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: *'
+  expect "unreadable: a log of HEAD nobody may read" 'HEAD|.|main' 'WORK|.|unread|.git/logs/HEAD may not be read'
   world unreadable; mkdir -p "$W/ignored/shut"; chmod 000 "$W/ignored/shut"
   judge "$W"
   expect "unreadable: a folder nobody may look into" 'HEAD|.|main' 'WORK|.|unread|*'

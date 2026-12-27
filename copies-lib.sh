@@ -99,8 +99,9 @@
 #       COPIES_ON, the branch it stands on, "-" for none, unset where that is not known;
 #       COPIES_READ, set where all of it was read; COPIES_LEFT, what is unfinished, a line for
 #       each thing, what was not checked among it; COPIES_COMMANDS, the commands that let go of
-#       its branches in linked worktrees, a line each. COPIES_LEFT and COPIES_COMMANDS are safe
-#       for a terminal, the others are not. COPIES_HALF has the copies of which only half is
+#       its branches in linked worktrees, a line each; COPIES_MEND, what to do about a log of
+#       HEAD that was not read, for else the set is never free, as lines to print. COPIES_LEFT,
+#       COPIES_COMMANDS and COPIES_MEND are safe for a terminal, the others are not. COPIES_HALF has the copies of which only half is
 #       there, since making them was stopped (made) or removing them (removed). 0 where nothing
 #       is unfinished, 1 where something is, 2 where not all of it was read. Says once that it
 #       looks.
@@ -141,8 +142,8 @@ source "$_copies_here/sandbox-common.sh"
 
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
 COPIES_NAMES=()
-declare -A COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_HALF=()
-_copies_limit=30                   # seconds that a look at a set may take; as many for the walk before it
+declare -A COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_MEND=() COPIES_HALF=()
+_copies_limit=30                   # seconds that a look at a set may take, and each walk through its folders
 
 _copies_say() { printf 'COPIES: %s\n' "$1" >&2; }
 _copies_error() { printf 'ERROR: %s\n' "$1" >&2; }
@@ -1006,8 +1007,8 @@ _copies_stamp() {
 _copies_settled() { _copies_sum || [[ -n "$_copies_certain" ]]; }
 # _copies_kept <n>, after _copies_list: the kept answer, into _copies_found. 1 where there
 # is none, or where anything changed since: in the set, in the user's ignore file, or in
-# copy-judge.sh. find goes by the change time, which nobody can set back; a folder's
-# changes with each name that is made or removed in it.
+# copy-judge.sh. 2 where that took too long to tell. find goes by the change time, which
+# nobody can set back; a folder's changes with each name that is made or removed in it.
 _copies_kept() {
   local file="$COPIES_PROJECT/.sets/$1/judged"
   local -a kept=()
@@ -1020,17 +1021,19 @@ _copies_kept() {
   _copies_as_then "$1" "$file"
 }
 # _copies_as_then <n> <file>, after _copies_ignore: whether nothing has changed since the date of
-# that file: in the set, in the user's ignore file, or in copy-judge.sh.
+# that file: in the set, in the user's ignore file, or in copy-judge.sh. 2 where find did not
+# come to its end in time.
 _copies_as_then() {
-  local newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  local rc=0 newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   # Where the clock was set back since, the file is dated later than what changed after it.
   { : > "$now"; } 2>/dev/null || return 1
   newer="$(find "$now" -cnewer "$2" 2>/dev/null)" || newer=""
   rm -f -- "${now:?}"
   [[ -n "$newer" ]] || return 1
-  newer="$(find -H "$COPIES_PROJECT/$1" "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
-    -cnewer "$2" -print -quit 2>/dev/null)" || return 1
-  [[ -z "$newer" ]]
+  _copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
+    -cnewer "$2" -print -quit || rc=$?
+  (( rc != 124 )) || return 2
+  (( rc == 0 && ${#_copies_out[@]} == 0 ))
 }
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
@@ -1070,8 +1073,14 @@ _copies_see() {
   (( rc == 2 )) || return "$rc"
   rc=0; _copies_ask_anew "$1" --first || rc=1
   _copies_sum || return 1
-  # That was up to a minute ago. Where no answer could be kept, nobody can say.
-  (( rc != 0 )) || _copies_kept "$1" || { _copies_found=(); _copies_unread "${_copies_names[-1]}" "it changed while it was looked at"; _copies_sum || return 1; }
+  # That was up to a minute ago. Where no answer could be kept, nobody can say. What changed
+  # can be in any copy, or beside them, so it is said of the set.
+  (( rc == 0 )) || return 0
+  _copies_kept "$1" || rc=$?
+  (( rc != 0 )) || return 0
+  _copies_found=() _copies_certain="" _copies_line="it changed while it was looked at"
+  (( rc != 2 )) || _copies_line="to see whether it changed meanwhile took more than $_copies_limit s"
+  return 1
 }
 copies_work() {
   ! _copies_see "$1" || return 0
@@ -1081,10 +1090,11 @@ copies_work() {
 
 # ── A set for people to read ─────────────────────────────────────────────────
 
-# _copies_looking: says once what takes so long.
+# _copies_looking: says once what takes so long: whether the kept answer holds, the walk through
+# the folders, the container, and whether anything changed meanwhile, each with its limit.
 _copies_told=""
 _copies_looking() {
-  [[ -n "$_copies_told" ]] || _copies_say "looking for unfinished work; this can take up to $(( 2 * _copies_limit )) s for each set"
+  [[ -n "$_copies_told" ]] || _copies_say "looking for unfinished work; this can take up to $(( 4 * _copies_limit )) s for each set"
   _copies_told=1
 }
 _copies_count() { if [[ "$1" == 1 ]]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }   # <n> <one> <more>
@@ -1096,12 +1106,39 @@ _copies_linked() {
   local text=""
   [[ -f "$1/.git" && ! -L "$1/.git" ]] && _ac_read_bounded text head -c 4096 -- "$1/.git" && [[ "$text" == 'gitdir: '*/worktrees/* ]]
 }
+# _copies_mend <n> <record>: for a log of HEAD that copy-judge.sh did not read, by its words,
+# what the user can do, safe for a terminal; for any other record nothing. The commands are for
+# the set's own container, since the host's git opens no copy. A linked worktree whose folder is
+# gone has its log all the same, and the record its old place: git calls its HEAD
+# worktrees/<name>/HEAD in the repository.
+_copies_mend() {
+  local name kind where what detail git=git head=HEAD log look
+  IFS=$'\t' read -r name kind where what detail <<< "$2"
+  [[ "$kind/$what" == WORK/unread && "$detail" == *logs/HEAD* ]] || return 0
+  log="${detail%%/logs/HEAD*}"
+  if [[ "$log" == */worktrees/* ]] && [[ "$where" == . || ! -e "$COPIES_PROJECT/$1/$name/$where/.git" ]]; then
+    head="$(_copies_word "worktrees/${log##*/worktrees/}/HEAD")" where="${log%/worktrees/*}"
+    # The checkout, or a bare repository, whose own name can end so.
+    if [[ "$where" == .git ]]; then where=.; else where="${where%/.git}"; fi
+  fi
+  [[ "$where" == . ]] || git+=" -C $(_copies_word "$where")"
+  look="$git reflog"; [[ "$head" == HEAD ]] || look+=" show $head"
+  name="$(_ac_term "$name")"
+  if [[ "$detail" =~ logs/HEAD,\ line\ [0-9]+,\ is\ none\ of\ git\'s$ ]]; then
+    printf 'To mend it: ./runme.sh --copy %s, and in the folder of %s:\n  %s reflog expire --expire=never --expire-unreachable=never %s\n' "$1" "$name" "$git" "$head"
+    printf 'It drops the damaged lines and nothing else.\n'
+  elif [[ "$detail" =~ logs/HEAD(\ has\ more\ than\ [0-9]+\ lines|\ is\ larger\ than\ [0-9]+\ MB,\ and\ not\ read|,\ line\ [0-9]+,\ is\ longer\ than\ 64\ KB)$ ]]; then
+    printf 'To shorten it: ./runme.sh --copy %s, and in the folder of %s look through it for commits that you still need:\n  %s\nthen:\n' "$1" "$name" "$look"
+    printf '  %s reflog expire --expire=30.days --expire-unreachable=30.days %s\n' "$git" "$head"
+    printf 'What is older is then no longer looked for. Where that is not enough, take fewer days.\n'
+  fi
+}
 # _copies_tell <n>: sets the variables of copies_inspect from _copies_found; its status, too. In
 # the lists a / comes before each name, since @ and * alone would stand for all of a list.
 _copies_tell() {
   local i root name own="" record kind where what detail place main text id rc=0
   local -A not_pushed=() stands=()
-  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_HALF=()
+  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_MEND=() COPIES_HALF=()
   _copies_read "$COPIES_PROJECT/.sets/project" || true
   root="${_copies_text%/*}"
   _copies_list "$1"
@@ -1137,7 +1174,7 @@ _copies_tell() {
     main=""; [[ "$where" != . ]] || main="${COPIES_ON[/$name]:-}"
     case "$kind/$what" in
       HEAD/*) text="stands on no branch" ;;
-      WORK/unread) text="not checked: $detail" ;;
+      WORK/unread) text="not checked: $detail"; COPIES_MEND[/$name]+="$(_copies_mend "$1" "$record" && printf .)"; COPIES_MEND[/$name]="${COPIES_MEND[/$name]%.}" ;;
       WORK/change) text="$(_copies_count "$detail" "file changed" "files changed")" ;;
       WORK/untracked) text="$(_copies_count "$detail" "new file" "new files")" ;;
       WORK/stash) text="$(_copies_count "$detail" stash stashes)" ;;
@@ -1310,8 +1347,13 @@ copies_unchanged() {
 # ── Which set a launch gets ──────────────────────────────────────────────────
 
 _copies_say_work() {  # <n>, after _copies_known or _copies_see
+  local record text
   if [[ -n "$_copies_certain" ]]; then _copies_say "set $1 holds unfinished work ($_copies_line) and is left alone. To go on there: ./runme.sh --copy $1"
   else _copies_say "set $1 could not be checked ($_copies_line), so it is left alone. To go on there: ./runme.sh --copy $1"; fi
+  for record in "${_copies_found[@]}"; do
+    text="$(_copies_mend "$1" "$record")"
+    [[ -z "$text" ]] || _copies_say "${text//$'\n'/$'\n'        }"
+  done
 }
 # _copies_got <n>: this launch has it. The answer that was kept goes: from here on somebody
 # works in the set, and where this launch is killed nobody asks again when it ends.

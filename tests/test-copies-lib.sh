@@ -817,7 +817,13 @@ lib '_copies_dated "$COPIES_PROJECT/.sets/ref" 1798383960.000000000 && _copies_d
 # What changed while a set was looked at makes no free one, whatever the look found.
 world 1; echo 'echo late > "$P/1/specs/late.txt"' > "$FAKE/during"; P="$P" pick
 is "lists: a set that changed during the look is passed over" "2|1" "$OUT"
-says "lists: which is said" "set 1 could not be checked" "changed while it was looked at"
+says "lists: which is said" "set 1 could not be checked (it changed while it was looked at)"
+# The walk that tells it has a limit too: over it the set is not free.
+printf '#!/usr/bin/env bash\ncase "$*" in *-quit*) exec sleep 60 ;; esac\nexec %q "$@"\n' "$(type -P find)" > "$TMP/finds/find"
+world 1; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f _copies_run)"; _copies_run() { local s="$1"; shift; [[ " $* " != *" -quit "* ]] || s=2; whole__copies_run "$s" "$@"; }; copies_pick; echo "$COPIES_SET|$COPIES_NEW"'
+is "lists: a set of which nobody can say in time whether it changed is passed over" "2|1" "$OUT"
+says "lists: and that is said" "set 1 could not be checked (to see whether it changed meanwhile took more than 30 s)"
+if (( SECONDS < 40 )); then pass "lists: that walk ends as well"; else fail "lists: it took $SECONDS s"; fi
 : > "$FAKE/dies"
 lib 'copies_judge 1'
 is "copies_judge: 1 where not, and a record for each" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
@@ -1017,7 +1023,7 @@ git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
 # describe: what removing set 1 would lose, by a launch that holds it.
 describe() { lib 'copies_hold 1; copies_describe 1'; }
-LOOKING="COPIES: looking for unfinished work; this can take up to 60 s for each set"
+LOOKING="COPIES: looking for unfinished work; this can take up to 120 s for each set"
 world 1; describe
 is "describe: nothing unfinished: status 0, and nothing to print" "0|" "$RC|$OUT"
 is "describe: it says that it looks, and no more" "$LOOKING" "$(cat "$TMP/err")"
@@ -1060,6 +1066,47 @@ is "describe: a changed one is named once" "    local.env (not in the original)"
 mv "$TMP/local.env" "$O/bookstore/local.env"
 world 1; describe
 is "describe: one look at each repository tells both" 2 "$(wc -l < "$FAKE/judged" | tr -d ' ')"
+
+# A log of HEAD that is not read holds the set until somebody mends it, which nobody can guess.
+spoil() { printf 'garbage\n' >> "$1/logs/HEAD"; }                                                       # <git directory>
+many_lines() { own "$1"; awk -v h="$(git -C "$1" rev-parse main)" -v t="$(( $(date +%s) - 60 * 86400 ))" 'BEGIN { for (i = 0; i < 20001; i++) print h, h, "t <t@example.invalid> " t " +0100\tcheckout: moving from main to main" }' > "$1/logs/HEAD"; }   # <git directory>
+# type_in <folder>: runs in it what was said, as the user would. This test's own git wants a folder
+# named, but the command has none.
+type_in() { own "$1"; ( cd "$1" && unset -f git && eval "$typed" ) || fail "mend: that command failed: $typed"; }
+mends() { sed -n 's/^ *\(git .*reflog expire .*\)$/\1/p' "$TMP/err"; }                                    # the command it said
+world 1; spoil "$P/1/bookstore/.git"; pick
+is "mend: a set with a damaged log is passed over" "2|1" "$OUT"
+is "mend: which is said, with the place and what to do, in full" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD, line 2, is none of git's), so it is left alone. To go on there: ./runme.sh --copy 1
+COPIES: To mend it: ./runme.sh --copy 1, and in the folder of bookstore:
+          git reflog expire --expire=never --expire-unreachable=never HEAD
+        It drops the damaged lines and nothing else." "$(grep -v 'looking for' "$TMP/err")"
+typed="$(mends)"; type_in "$P/1/bookstore"
+pick; is "mend: after it the set is free" "1|" "$OUT"
+world 1; many_lines "$P/1/bookstore/.git"; pick
+is "mend: a log of more lines than are read, the same" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD has more than 20000 lines), so it is left alone. To go on there: ./runme.sh --copy 1
+COPIES: To shorten it: ./runme.sh --copy 1, and in the folder of bookstore look through it for commits that you still need:
+          git reflog
+        then:
+          git reflog expire --expire=30.days --expire-unreachable=30.days HEAD
+        What is older is then no longer looked for. Where that is not enough, take fewer days." "$(grep -v 'looking for' "$TMP/err")"
+typed="$(mends)"; type_in "$P/1/bookstore"
+pick; is "mend: after it the set is free too" "1|" "$OUT"
+# In a linked worktree, and in one whose folder is gone. git runs where the container has the copy.
+in_place() { mkdir -p "$WS"; own "$P/1/bookstore" "$WS/bookstore-1"; mv "$P/1/bookstore" "$WS/bookstore-1"; }
+and_back() { own "$P/1" "$WS/bookstore-1"; mv "$WS/bookstore-1" "$P/1/bookstore"; }
+mended() { in_place; type_in "$WS/bookstore-1"; and_back; pick; }
+world 1; in_place; g "$WS/bookstore-1" worktree add -q --detach "$WS/bookstore-1/.claude/worktrees/it's"; spoil "$WS/bookstore-1/.git/worktrees/it's"; and_back; pick; typed="$(mends)"
+is "mend: a linked worktree's log" "git -C .claude/worktrees/it\\'s reflog expire --expire=never --expire-unreachable=never HEAD" "$typed"
+mended; is "mend: after which the set is free" "1|" "$OUT"
+world 1; in_place; g "$WS/bookstore-1" worktree add -q --detach "$WS/bookstore-1/.claude/worktrees/x"; rm -rf "${WS:?}/bookstore-1/.claude/worktrees/x"; spoil "$WS/bookstore-1/.git/worktrees/x"; and_back; pick; typed="$(mends)"
+is "mend: that of one whose folder is gone" "git reflog expire --expire=never --expire-unreachable=never worktrees/x/HEAD" "$typed"
+mended; is "mend: after which the set is free as well" "1|" "$OUT"
+lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
+is "mend: that of one of a bare repository" "  git -C vendor/b.git reflog" "$(sed -n '2s/reflog.*/reflog/p' <<< "$OUT")"
+# Nobody else's words are taken for it, and none of them does anything to a terminal.
+lib 'for r in "$@"; do _copies_mend 1 "$r"; done' $'a\tWORK\t.\tunread\t"x/logs/HEAD, line 5, is none of git\'s" was touched, and nobody can say' $'a\tWORK\t.\tbranch\tlogs/HEAD, line 5, is none of git\'s'
+is "mend: a name that reads like it" "" "$OUT"
+lib '_copies_mend 1 "$1"' $'a\e[2J\tWORK\tb\e[2J;x\tunread\tb\e[2J;x/.git/logs/HEAD, line 5, is none of git\'s'; [[ -n "$OUT" && "$OUT" != *$'\e'* && "$OUT" != *' b'*';x reflog'* ]] && pass "mend: safe to print and to type" || fail "mend: safe to print and to type: $(printf %q "$OUT")"
 
 # From here to the end of this part copy-judge.sh says what a case needs.
 mkdir "$TMP/says"; cp -R "$ENG/." "$TMP/says/"

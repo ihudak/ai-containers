@@ -384,6 +384,13 @@ is "list_wide: a mark over a letter takes no column" "                bookstore 
 world 1; rm "$P/.sets/1/path.specs"; cli list
 is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked: its place in the container is not on record" \
   "$(sed -n '2,$p' <<< "$OUT" | cut -c 37- | sed '/^$/d' | head -n 2 | paste -sd ' ' -)"
+# What nobody can guess is said in full.
+world 1; own "$P/1"; printf 'garbage\n' >> "$P/1/bookstore/.git/logs/HEAD"; cli list
+[[ "$(tr -s ' \n' ' ' <<< "$OUT")" == *"not checked: .git/logs/HEAD, line 2, is none of git's"* ]] && pass "list_mend: a damaged log, and where" || fail "list_mend: a damaged log, and where: $OUT"
+is "list_mend: and what to do about it" "A set with a log of HEAD that cannot be read is never free until somebody mends that.
+  To mend it: ./runme.sh --copy 1, and in the folder of bookstore:
+    git reflog expire --expire=never --expire-unreachable=never HEAD
+  It drops the damaged lines and nothing else." "$(sed -n '/^A set with a log/,$p' <<< "$OUT")"
 
 world; rm -rf "${SANDBOX_COPIES_DIR:?}"
 cli list

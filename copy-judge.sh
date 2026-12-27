@@ -40,7 +40,7 @@
 # /dev/ptmx never ends; and every git brings new keys for it: configured hooks
 # came with 2.54. No list of them stays complete. So git never sees a git
 # directory of the repository, but a folder in $TMPDIR in its place: links to its
-# refs, logs, objects and the like, each looked at first, a copy of HEAD and of
+# refs, logs and the like, each looked at first, its objects as an alternate, a copy of HEAD and of
 # the index, and a configuration this script writes, with the few settings that
 # say how the files are to be read. What its includes and its core.excludesFile
 # say is left out: that can only show more as changed. git status would go into a
@@ -204,8 +204,17 @@ LONG=8192
 small() {
   local size most="$2 KB"
   (( $2 % 1024 )) || most="$(( $2 / 1024 )) MB"
+  [[ -r "$1" ]] || { because "${1#"$ROOT/"} may not be read"; return 1; }
   size="$(wc -c < "$1" 2>"$TMP/err")" || return 1
   (( size <= $2 * 1024 )) || because "${1#"$ROOT/"} is larger than $most, and not read"
+}
+
+# too_long <what>: 1, for reason, after an awk that ended since something was longer than LONG
+# and left its name in $TMP/which, cut after 60 bytes.
+too_long() {
+  local which=""
+  { IFS= read -r which < "$TMP/which"; } 2>/dev/null
+  because "$1\"${which//$'\001'/?}\" is longer than $LONG bytes"
 }
 
 # ── Folders ──────────────────────────────────────────────────────────────────
@@ -295,12 +304,12 @@ settings() {
     from=(--file "$2" --no-includes)
   fi
   "${LIMIT[@]}" git -C / config "${from[@]}" -z --list > "$TMP/list" 2>"$TMP/err" || return 1
-  tr '\n\000' '\001\n' < "$TMP/list" | LONG="$LONG" awk '
+  tr '\n\000' '\001\n' < "$TMP/list" | LONG="$LONG" WHICH="$TMP/which" awk '
     { i = index($0, "\001"); key = i ? substr($0, 1, i - 1) : $0 }
     key ~ /^(core\.(repositoryformatversion|filemode|symlinks|precomposeunicode|autocrlf|eol|excludesfile|worktree)|extensions\..*|remote\..*\.(url|pushurl))$/ {
-      if (length($0) > ENVIRON["LONG"]) exit 1
+      if (length($0) > ENVIRON["LONG"]) { print (length(key) > 60 ? substr(key, 1, 60) "..." : key) > ENVIRON["WHICH"]; exit 1 }
       print
-    }' > "$TMP/wanted" || { because "its configuration: a setting is longer than $LONG bytes"; return 1; }
+    }' > "$TMP/wanted" || { too_long "its configuration: "; return 1; }
   mapfile -t list < "$TMP/wanted"
   for entry in "${list[@]}"; do
     key="${entry%%$'\001'*}" value=true
@@ -357,7 +366,13 @@ stand_in() {
       small "$1/shallow" 1024 || return 1
       awk '!/^[0-9a-f]+$/ || (length($0) != 40 && length($0) != 64) { exit 1 }' "$1/shallow" 2>"$TMP/err" || { because "${1#"$ROOT/"}/shallow has a line that names no commit"; return 1; }
     fi
-    for f in "$1"/{objects,packed-refs,shallow}; do [[ ! -e "$f" ]] || links+=("$f"); done
+    for f in "$1"/{packed-refs,shallow}; do [[ ! -e "$f" ]] || links+=("$f"); done
+    # git 2.98 makes a folder in objects/ where it enters files in an index, and gives up where
+    # it cannot. So it has one of its own here, and the repository's as an alternate, by a link:
+    # a path with a newline would be two there.
+    if [[ -d "$1/objects" ]]; then
+      { mkdir -p "$s/objects/info" && ln -s "$1/objects" "$s/theirs" && printf '../theirs\n' > "$s/objects/info/alternates"; } 2>"$TMP/err" || return 1
+    fi
   else
     printf '%s\n' "${STAND[$2]}" > "$s/commondir"
   fi
@@ -443,7 +458,9 @@ operation() {
 # log gives no reason for (git symbolic-ref) or says nothing about (git switch
 # --orphan). CUT is set where the beginning of
 # a log is gone (git gc drops lines after 90 days), so that a commit it does not
-# name may have been made here all the same. Returns 1 where the log cannot be read.
+# name may have been made here all the same. Returns 1 where the log cannot be read, and 2
+# where the reason says already which log it is, and in which line: copies-lib.sh knows these
+# words, and tells the user what to do.
 #
 # What names no commit, or one that no other line does:
 #   - zeros as the new id: HEAD's branch is being renamed, the next line has the end of it,
@@ -469,17 +486,18 @@ LINES_READ=20000
 declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
 read_log() {
-  local kind id base now rc bad=""
+  local kind id base now rc bad="" log="${1#"$ROOT/"}/logs/HEAD"
   local -a left=()
   LAST[$1]="" LEFT[$1]=""
-  [[ -d "$1/reftable" || ! -f "$1/logs/HEAD" ]] || small "$1/logs/HEAD" 16384 || return 1
+  if [[ -d "$1/reftable" ]]; then log="the log of its HEAD"
+  elif [[ -f "$1/logs/HEAD" ]]; then small "$1/logs/HEAD" 16384 || return 2; fi
   printf -v now '%(%s)T' -1
   log_lines "$1" | cut -b 1-65537 | tr '\000' '\001' | NOW="$now" MOST="$LINES_READ" awk '
     function is_id(text) { return text ~ /^[0-9a-f]+$/ && (length(text) == 40 || length(text) == 64) }
-    function no(why) { print "no", why; refused = 1; exit }
-    length($0) > 65536 { no("a line of it is longer than 64 KB") }
-    NR > ENVIRON["MOST"] { no("it has more than " ENVIRON["MOST"] " lines") }
-    !is_id($2) { no("a line of it is none of git" sprintf("%c", 39) "s") }
+    function no(why) { print why, NR; refused = 1; exit }
+    length($0) > 65536 { no("long") }
+    NR > ENVIRON["MOST"] { no("many") }
+    !is_id($2) { no("none") }
     { i = index($0, "\t"); why[NR] = i ? substr($0, i + 1) : ""; id[NR] = $2; was[NR] = $1
       n = split(i ? substr($0, 1, i - 1) : $0, word, " "); when[NR] = n > 1 ? word[n - 1] : ""
       gsub(/[^0-9]/, "", when[NR]) }                       # HEAD@{<seconds>} in a reftable
@@ -499,7 +517,7 @@ read_log() {
         }
       }
       for (i = 1; i <= NR; i++) {
-        if (was[i] != "-" && !is_id(was[i])) { print "bad"; continue }
+        if (was[i] != "-" && !is_id(was[i])) { print "none", i; continue }
         if (was[i] ~ /[1-9a-f]/ && was[i] != old) {
           from = next_from[i]
           if (old == "") print "cut"
@@ -525,18 +543,19 @@ read_log() {
     }' > "$TMP/log"
   rc=$?
   while read -r kind id base; do
-    [[ "$kind" != no ]] || { because "$id $base"; return 1; }
-    [[ "$id$base" != *[!0-9a-f]* ]] || { bad=1; continue; }
+    [[ "$id$base" != *[!0-9a-f]* ]] || continue            # awk hands on nothing else
     case "$kind" in
+      long) because "$log, line $id, is longer than 64 KB"; return 2 ;;
+      many) because "$log has more than $LINES_READ lines"; return 2 ;;
+      none) bad="${bad:-$id}" ;;
       made) MADE[$id]=1; [[ -z "$base" ]] || BASE[$id]="$base" ;;
       left) left+=("$id") ;;
       last) LAST[$1]="$id" ;;
       cut) CUT=1 ;;
-      *) bad=1 ;;
     esac
   done < "$TMP/log"
   LEFT[$1]="${left[*]}"
-  [[ -z "$bad" ]] || { because "a line of it does not say where HEAD came from"; return 1; }
+  [[ -z "$bad" ]] || { because "$log, line $bad, is none of git's"; return 2; }
   [[ "$rc" == 0 ]]
 }
 # log_lines <git directory>: the lines of the log of its HEAD, the oldest first: "<the one
@@ -647,7 +666,8 @@ read_refs() {
   local -A known=()
   BRANCHES=() OTHERS=() STASH="" TRACKED="" ORIGIN_HEAD=""
   g "$1" for-each-ref --format='%(refname) %(objectname) %(objecttype) %(*objectname) %(*objecttype)' ${3+"$3"} > "$TMP/list" 2>"$TMP/err"; rc=$?
-  LONG="$LONG" awk 'length($0) > ENVIRON["LONG"] { exit 1 }' "$TMP/list" || { unread "$2" "its refs: one has a longer name than $LONG bytes"; return 1; }
+  LONG="$LONG" WHICH="$TMP/which" awk 'length($0) > ENVIRON["LONG"] { print substr($0, 1, 60) "..." > ENVIRON["WHICH"]; exit 1 }' "$TMP/list" \
+    || { too_long "its refs: the name "; unread "$2" "$(reason)"; return 1; }
   while IFS=' ' read -r name oid type peeled peeled_type; do
     case "$name" in
       refs/heads/*) BRANCHES+=("${name#refs/heads/}"); TIP[$oid]=1 ;;
@@ -778,7 +798,8 @@ judge_repository() {
   [[ -n "$default" || ( "$2" != . && -z "$TRACKED" ) ]] || unread "$2" "origin/HEAD is not set"
 
   for n in "${!gds[@]}"; do
-    read_log "${gds[n]}" || unread "${wheres[n]}" "the log of its HEAD: $(reason)"
+    read_log "${gds[n]}"
+    case "$?" in 0) ;; 2) unread "${wheres[n]}" "$(reason)" ;; *) unread "${wheres[n]}" "the log of its HEAD: $(reason)" ;; esac
   done
   for n in "${!gds[@]}"; do
     [[ -n "${branches[n]}" ]] || detached "${gds[n]}" "${wheres[n]}"
@@ -1051,10 +1072,10 @@ odd_entries() {
   local -a list=(ls-files -s -v -z) paths=("${@:3}")
   printf '%s\n' "${paths[@]//$'\n'/$'\001'}" > "$TMP/paths"
   gw "$2" "$1" "${list[@]}" > "$TMP/list" 2>"$TMP/err" || return 1
-  tr '\n\000' '\001\n' < "$TMP/list" | WANTED="$TMP/paths" LONG="$LONG" awk '
+  tr '\n\000' '\001\n' < "$TMP/list" | WANTED="$TMP/paths" LONG="$LONG" WHICH="$TMP/which" awk '
     BEGIN { while ((getline path < ENVIRON["WANTED"]) > 0) wanted[path] = 1 }
-    length($0) > ENVIRON["LONG"] { exit 1 }
-    !/^H 1[02]/ || ("/" tolower(substr($0, index($0, "\t") + 1))) in wanted' > "$TMP/wanted" || { because "a name in it is longer than $LONG bytes"; return 1; }
+    length($0) > ENVIRON["LONG"] { print substr($0, index($0, "\t") + 1, 60) "..." > ENVIRON["WHICH"]; exit 1 }
+    !/^H 1[02]/ || ("/" tolower(substr($0, index($0, "\t") + 1))) in wanted' > "$TMP/wanted" || { too_long "the name "; return 1; }
   mapfile -t ENTRIES < "$TMP/wanted"
   for entry in "${ENTRIES[@]}"; do
     [[ "$entry" == *$'\001'* ]] || continue
@@ -1108,10 +1129,12 @@ files() {
       while ((getline path < ENVIRON["MOVED"]) > 0) if (path != "" && !(substr(path, 2) in changed)) change++
       path = ""
       while ((getline path < ENVIRON["FILTERED"]) > 0) if (!(path in changed)) break
-      print change + 0, untracked + 0, ((path in changed) ? "" : path)
+      print change + 0, untracked + 0
+      if (path != "" && !(path in changed)) print path
     }' > "$TMP/counted" || unread "$3" "git status: its list cannot be read"
-  IFS=' ' read -r change untracked entry < "$TMP/counted"
-  [[ -z "$entry" ]] || unread "$3" "${entry//$'\001'/?} was touched, and nobody can say whether it changed, since its filter does not run here"
+  # The path on a line of its own, as it is: one can be of spaces alone.
+  { IFS=' ' read -r change untracked; IFS= read -r entry; } < "$TMP/counted"
+  [[ -z "$entry" ]] || unread "$3" "\"${entry//$'\001'/?}\" was touched, and nobody can say whether it changed, since its filter does not run here"
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
   untracked=$(( untracked + UNKNOWN ))
   (( change == 0 )) || work "$3" change "$change"
@@ -1119,11 +1142,12 @@ files() {
 }
 # ignored <checkout> <git directory> <where>, after files: the records of its ignored files.
 # There can be very many, so tr, awk, find and stat do it, by lines, as in touched; bash takes
-# a step only for a name with a newline or a \001 in it, which it fetches from git's list. A file belongs to the folder in the list that it lies in, if to any; or to a
-# repository inside with a checkout, which is asked by itself. The ways are the folders that
-# lead to what is in the list, from ROOT on, which is not one of them. With --walked nothing of
-# it is asked for its change time, and no ignored folder looked into: what is in the list of
-# what is later is later. awk gets that as a change time of 2, or of 0, and a moment of 1.
+# a step only for a name with a newline or a \001 in it, which it fetches from git's list. A
+# file belongs to the folder in the list that it lies in, if to any; or to a repository inside
+# with a checkout, which is asked by itself. The ways are the folders that lead to what is in
+# the list, from ROOT on, which is not one of them. With --walked nothing of it is asked for
+# its change time, and no ignored folder looked into: what is in the list of what is later is
+# later. awk gets that as a change time of 2, or of 0, and a moment of 1.
 ignored() {
   local prefix="" i way up=. since="$SINCE"
   local -a odd=() files=() folders=() ways=()
