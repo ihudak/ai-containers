@@ -12,7 +12,7 @@
 set -uo pipefail
 # Hermetic: the developer's own pointers must not reach a launch — sandbox.sh
 # mounts them writable and writes into the git repositories it protects there.
-unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
+unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 
 cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again)
@@ -180,10 +180,11 @@ world() {
 
 # launch [NAME=value]… [argument]…: ./sandbox.sh in $LAUNCHER, with these settings and
 # nothing of the environment this test runs in. RC is its status, $ERR what it said, $RUN
-# the `docker run` it composed, empty where it did not get so far.
+# the `docker run` it composed, empty where it did not get so far. LC_ALL: with no locale
+# set, Homebrew's bash asks macOS for the user's languages, and a fork of it can crash there.
 RC=0 ERR="$TMP/err" RUN="$TMP/run"
 launcher() {  # the process of a launch: this shell becomes it
-  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb
+  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL=C
     AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
   while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
@@ -366,7 +367,7 @@ case_off_is_today() {
 # <copies: off, specs or on>|<the set asked for>|<what is left, each in brackets>.
 OUT=""
 parsed() {
-  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH")
+  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" LC_ALL=C)
   while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
   # shellcheck disable=SC2016  # for the other shell
   OUT="$(cd "$LAUNCHER" && env -i "${settings[@]}" bash -c '
@@ -394,16 +395,15 @@ refused() {
 # and did not start in the originals as if they were copies. A set that is asked for by its
 # number is not there, which is said; else the copies of these launches are mounted.
 asked() {
-  local project
+  local at
   if [[ -n "${3:-}" ]]; then refused "$1" "there is no set $3"; return; fi
-  project="${LAUNCHER%/.ai-containers}"; project="${project##*/}"
-  if [[ "$2" == specs ]]; then grep -qx "$SETS/.*/1/specs:/workspace/specs:rw" "$RUN"
-  else grep -qxF "/workspace/$project-1" "$RUN" && grep -qF "/1/$project:/workspace/$project-1:rw" "$RUN"; fi \
-    && pass "$1" || fail "$1: it does not work in copies ($2; status $RC): $(said)"
+  if [[ "$2" == specs ]]; then at=/workspace/specs; else at="$(grep -A1 -x -e -w "$RUN" | tail -n 1)"; fi
+  if [[ ( "$at" == /workspace/?*-1 || "$2" == specs ) && "$(grep -F -e ":$at:rw" "$RUN")" == "$SETS"/*/1/* ]]; then pass "$1"
+  else fail "$1: it does not work in copies ($2; status $RC): $(said)"; fi
 }
 
 case_args() {
-  local number
+  local number word
   world
   takes "--copy before the mode" "off|3|[restricted][..]" --copy 3 restricted ..
   takes "--copy between the two" "off|3|[restricted][..]" restricted --copy 3 ..
@@ -426,9 +426,31 @@ case_args() {
   launch --copies restricted ..;             refused "an unknown option before the mode" "unknown option: --copies"
   launch $'--\e]0;x\a' restricted ..;        refused "an unknown option with control characters" "unknown option: --?]0;x?"
 
+  takes "--copy twice, the same" "off|3|[open]" --copy 3 open --copy=3
+  launch restricted --copy 3 .. --copy 4;    refused "--copy twice, and not the same" "3 and 4"
+
+  # A web page or a text field makes one long dash of two; none of these is an option.
+  for word in -copy -no-copies —copy –no-copies ‐copy −copy -h; do
+    launch restricted .. "$word" 3;          refused "$word behind the working directory" "unknown option: $word"
+  done
+  launch SANDBOX_COPIES=on restricted .. -no-copies
+  refused "one such word alone" "unknown option: -no-copies"
+  launch restricted .. copy $'3\e]0;x\a'
+  as_before workdir "with words behind the working directory"
+  if grep -q '^WARNING: .*: copy 3?]0;x?$' "$ERR"; then pass "and a line names them"; else fail "a line names them: $(said)"; fi
+  for word in SANDBOX_COPIES=on SANDBOX_COPIES=specs --copy=3 --no-copies; do
+    launch "$word" restricted .. copy 3;     refused "$word and words behind the working directory" "ERROR: nothing is read behind the working directory" ": copy 3"
+  done
+
   launch restricted --copy 3 ..;             asked "--copy 3 where copies are off" off 3
-  launch --help
-  if (( RC == 0 )) && grep -q -e '--copy <n>' "$TMP/out" && grep -q -e '--no-copies' "$TMP/out" && grep -q SANDBOX_COPIES "$TMP/out"
+  for word in "restricted .." "--copy" "--copy 3 --no-copies"; do
+    # shellcheck disable=SC2086  # several arguments
+    launch $word --version
+    if (( RC == 0 )) && [[ ! -s "$RUN" ]] && grep -q v0.0.0 "$TMP/out"; then pass "--version answers behind $word"
+    else fail "--version answers behind $word (status $RC): $(said)"; fi
+  done
+  launch restricted .. --help
+  if (( RC == 0 )) && [[ ! -s "$RUN" ]] && grep -q -e '--copy <n>' "$TMP/out" && grep -q -e '--no-copies' "$TMP/out" && grep -q SANDBOX_COPIES "$TMP/out"
   then pass "--help names them"; else fail "--help names them (status $RC)"; fi
 }
 
@@ -484,9 +506,24 @@ case_mark_when_off() {
     refused ":$mark" "$DEV/ui:$mark" "copy stands alone"
   done
 
+  # Nothing is said to be mounted where the launch then ends.
+  mkdir -p "$DEV/more/ui"
+  launch EXTRA_MOUNTS="$DEV/gone:copy" restricted ..; refused "a marked folder that is not there" "does not exist: $DEV/gone"
+  if grep -q COPIES "$ERR"; then fail "and it is not said to be mounted: $(said)"; else pass "and it is not said to be mounted"; fi
+  launch EXTRA_MOUNTS="$DEV/ui $DEV/more/ui:copy" restricted ..; refused "a marked folder whose name is taken" "name 'ui' (EXTRA_MOUNTS) collides"
+  if grep -q COPIES "$ERR"; then fail "nor is that one: $(said)"; else pass "nor is that one"; fi
+  launch EXTRA_MOUNTS="$DEV/"$'gone\e]0;x\a' restricted ..; refused "a missing folder with control characters" "does not exist: $DEV/gone?]0;x?"
+
+  # A folder whose own name ends in :copy, alone and beside one without it.
   mkdir "$DEV/odd:copy" "$DEV/"$'bad\e]0;x\a'
+  launch EXTRA_MOUNTS="$DEV/odd:copy" restricted ..
+  refused "a folder whose name ends so" "does not exist: $DEV/odd" "$DEV/odd:copy:rw"
+  mkdir "$DEV/odd"
+  launch EXTRA_MOUNTS="$DEV/odd:copy" restricted ..
+  if (( RC == 0 )) && grep -qxF "$DEV/odd:/workspace/odd:rw" "$RUN" && grep -qF "$DEV/odd:copy:rw" "$ERR"; then pass "beside one without it, the way to mount it is said"
+  else fail "beside one without it, the way to mount it is said (status $RC): $(said)"; fi
   launch EXTRA_MOUNTS="$DEV/odd:copy:rw" restricted ..
-  if (( RC == 0 )) && grep -qF "$DEV/odd:copy" "$RUN" && ! grep -q COPIES "$ERR"; then pass "a folder whose name ends so is mounted with its mode behind it"
+  if (( RC == 0 )) && grep -qF "$DEV/odd:copy" "$RUN" && ! grep -q -e COPIES -e odd:copy:rw "$ERR"; then pass "a folder whose name ends so is mounted with its mode behind it"
   else fail "a folder whose name ends so (status $RC): $(said)"; fi
   launch EXTRA_MOUNTS="$DEV/"$'bad\e]0;x\a:copy' restricted ..
   if grep -q 'COPIES: the mark in .*/bad?]0;x?:copy' "$ERR"; then pass "control characters of a marked name are not printed"
@@ -513,30 +550,65 @@ runme() {
   chmod +x "$LAUNCHER/runme.sh" "$LAUNCHER/build.sh"
   STARTER=./runme.sh
 }
+# noted, not_noted <what>: whether the last launch said that this runme.sh hands nothing on.
+noted() { if grep -q 'hands no arguments on' "$ERR"; then pass "$1"; else fail "$1: nothing is said: $(said)"; fi; }
+not_noted() { if grep -q 'hands no arguments on' "$ERR"; then fail "$1: $(said)"; else pass "$1"; fi; }
 case_old_runme() {
-  local newest=1 name="Bücher & 'mehr'" line
+  local newest=1 name="Bücher & 'mehr'" line form
   world
   project "$name"
+  repository "$DEV/a b"
   runme 1 "$name"
   launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=..
-  if (( RC == 0 )) && [[ -s "$RUN" ]] && ! grep -q 'hands no arguments on' "$ERR"; then pass "template 1, copies off: it is launched, and nothing is said"
+  if (( RC == 0 )) && [[ -s "$RUN" ]]; then not_noted "template 1, copies off: it is launched, and nothing is said"
   else fail "template 1, copies off (status $RC): $(said)"; fi
 
-  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
-  asked "template 1: SANDBOX_COPIES=on ./runme.sh gets there" on
-  line="$(sed -n "s/^ *Give them to sandbox.sh instead, for example: //p" "$ERR")"
-  if [[ -n "$line" ]] && grep -q 'runme.sh hands no arguments on' "$ERR"; then pass "and the line to use for --copy is there"
-  else fail "the line to use for --copy: $(said)"; fi
-  # The line as it is printed, from another folder.
-  STARTER=bash launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on -c "cd / && $line"
-  asked "that line does what it says" on 3
-  if grep -q 'hands no arguments on' "$ERR"; then fail "who gave --copy is not told of it: $(said)"; else pass "who gave --copy is not told of it"; fi
+  for form in generated synced; do
+    # An earlier sync wrote ./sandbox.sh for ./runme.sh, in comments too, and put a line in.
+    [[ "$form" == generated ]] || { awk '{ gsub(/\.\/runme\.sh/, "./sandbox.sh"); print } $0 == "set -euo pipefail" { print "unset CDPATH" }' "$LAUNCHER/runme.sh" > "$TMP/synced" \
+      && cat "$TMP/synced" > "$LAUNCHER/runme.sh"; } || scaffold "template 1 as synced"
+    launch SANDBOX_MODE=restricted SANDBOX_WORKDIR="$DEV/a b" SANDBOX_COPIES=on
+    asked "template 1, $form: SANDBOX_COPIES=on ./runme.sh gets there" on
+    noted "template 1, $form: and it is said"
+    line="$(sed -n "s/^ *Give them to sandbox.sh instead, for example: //p" "$ERR")"
+    if [[ "$line" == *" && ./sandbox.sh --copy 3 restricted $DEV/a\\ b" ]]; then pass "template 1, $form: with the line to use"
+    else fail "template 1, $form: with the line to use: $(said)"; fi
+    # As it is printed, from another folder and with no setting beside it.
+    STARTER=bash launch -c "cd / && ${line:-false}"
+    asked "template 1, $form: that line does what it says" off 3
+    not_noted "template 1, $form: who gave --copy is not told"
+  done
+  STARTER=bash launch SANDBOX_COPIES=on -c 'cd .. && .ai-containers/sandbox.sh restricted .'
+  asked "sandbox.sh by hand, from elsewhere" on
+  not_noted "who does that does not use template 1, and is not told"
 
-  # Any other is known by the same sign: no "$@", which one in a comment does not make up for.
-  # shellcheck disable=SC2016  # its text
-  printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\n#./sandbox.sh "$@"\n./sandbox.sh restricted ..\n' > "$LAUNCHER/runme.sh"
-  launch SANDBOX_COPIES=specs
-  if grep -q 'hands no arguments on' "$ERR"; then pass "an edited runme.sh that hands nothing on"; else fail "an edited runme.sh that hands nothing on: $(said)"; fi
+  # An edited one can hold settings that a line for sandbox.sh would lose, so it is to be mended.
+  edited() { printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\nexport SANDBOX_COPIES=on\n%s\n' "$1" > "$LAUNCHER/runme.sh"; }
+  # shellcheck disable=SC2016  # the text of a script, here and below
+  edited '#./sandbox.sh "$@"
+./sandbox.sh restricted ..'
+  launch; noted "an edited runme.sh that hands nothing on"
+  line="$(sed -n 's/^ *Put "$@" behind its call of sandbox.sh, as in: //p' "$ERR")"
+  if [[ -n "$line" ]] && ! grep -q 'cd ' "$ERR"; then pass "and how to mend it is said"; else fail "how to mend it is said: $(said)"; fi
+  edited "${line:-false}"
+  launch --copy 3; asked "mended as it says, it hands --copy on" on 3
+  launch; not_noted "and nothing more is said"
+  while IFS= read -r line; do
+    edited "$line"; launch; noted "nothing handed on: $line"
+  done <<'DROPS'
+./sandbox.sh restricted .. # "$@"
+build() { ./build.sh "$@"; }; build; ./sandbox.sh restricted "$PWD/.."
+./sandbox.sh restricted "$1"
+DROPS
+  while IFS= read -r line; do
+    edited "${line//|/$'\n'}"; launch
+    asked "it is launched: $line" on
+    not_noted "handed on: $line"
+  done <<'HANDS_ON'
+if (( $# )); then ./sandbox.sh "$@"; else ./sandbox.sh restricted ..; fi
+args=(restricted .. "$@")|exec ./sandbox.sh "${args[@]}"
+./sandbox.sh restricted .. \|  "${@}"
+HANDS_ON
 
   while [[ -f "$ENGINE_DIR/launcher-templates/$(( newest + 1 )).tmpl" ]]; do newest=$(( newest + 1 )); done
   for (( ; newest > 1; newest-- )); do
@@ -544,7 +616,7 @@ case_old_runme() {
     launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on --copy 3
     asked "template $newest hands --copy on" on 3
     launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
-    if grep -q 'hands no arguments on' "$ERR"; then fail "template $newest is taken for an old one: $(said)"; else pass "template $newest is not taken for an old one"; fi
+    not_noted "template $newest is not taken for an old one"
   done
 }
 

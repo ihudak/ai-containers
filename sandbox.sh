@@ -162,9 +162,10 @@ Environment variables:
                       /workspace/<basename> (virtiofs; slower, but live-visible on the host
                       and needs no registration). Append :ro or :rw (default: rw), or
                       another -v option list such as :ro,z. Any other ':' is part of the
-                      path, and a path holding one takes only :ro or :rw.
+                      path, and a path holding one takes only :ro, :rw or :copy.
                       :copy marks an entry to be copied as SANDBOX_COPIES copies the specs
-                      repository; with copies off it is mounted :rw.
+                      repository; with copies off it is mounted :rw. A folder whose own name
+                      ends in one of these is given with its mode behind it: /src/x:copy:rw.
                       A name appearing in both EXTRA_MOUNTS and REPOS is an error.
   VAULT_PATH          Host personal knowledge base (Obsidian vault or any markdown KB) mounted
                       at /workspace/vault (also re-exported as VAULT_PATH=/workspace/vault);
@@ -9002,7 +9003,7 @@ run_container() {
   local extra_mount_flags=()
   if [[ -n "${EXTRA_MOUNTS:-}" ]]; then
     while IFS= read -r entry; do
-      local dir opt real_dir base
+      local dir opt real_dir base marked=""
       # A trailing `:<options>` is the mode, as `-v` reads it (`:ro`, `:rw`,
       # `:ro,z`, …); anything else after a ':' is part of the path, a directory
       # named `a:b` say (bugs review LNCH-22).
@@ -9016,14 +9017,14 @@ run_container() {
           printf 'ERROR: EXTRA_MOUNTS entry %s: copy stands alone, since a copy is always read-write.\n' "$(_term "$entry")" >&2
           exit 1
         fi
-        opt="rw"
-        if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then
-          printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "$entry")" >&2
-        fi
+        opt="rw"; marked=1
       fi
       real_dir="$(resolve_path "${dir/#\~/$HOME}")"
       if [[ ! -d "$real_dir" ]]; then
-        printf 'ERROR: EXTRA_MOUNTS path does not exist: %s\n' "$dir" >&2
+        printf 'ERROR: EXTRA_MOUNTS path does not exist: %s\n' "$(_term "$dir")" >&2
+        if [[ -n "$marked" && -d "${entry/#\~/$HOME}" ]]; then
+          printf '       :copy at the end is a mark. For the folder of that name put its mode behind it: %s:rw\n' "$(_term "$entry")" >&2
+        fi
         exit 1
       fi
       _host_way_add "EXTRA_MOUNTS entry" "${dir/#\~/$HOME}" "$real_dir"
@@ -9033,7 +9034,16 @@ run_container() {
         exit 1
       fi
       repos_used["$base"]="EXTRA_MOUNTS"
-      if [[ "$entry" == *:copy ]]; then _copies_marked+=("$real_dir"); fi
+      if [[ -n "$marked" ]]; then
+        _copies_marked+=("$real_dir")
+        if [[ -d "${entry/#\~/$HOME}" ]]; then
+          printf 'WARNING: %s is taken for %s with the mark :copy, and there is a folder of the whole name too.\n' "$(_term "$entry")" "$(_term "$dir")" >&2
+          printf '         For that one put its mode behind it: %s:rw\n' "$(_term "$entry")" >&2
+        fi
+        if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then
+          printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "$entry")" >&2
+        fi
+      fi
       _bind_add extra_mount_flags "$real_dir" "/workspace/$base" "$opt" "EXTRA_MOUNTS entry"
     done < <(split_env_list "$EXTRA_MOUNTS")
   fi
@@ -10195,11 +10205,14 @@ run_container() {
 # _launch_args <argument>...: takes --copy and --no-copies out of the arguments,
 # wherever they stand, and leaves the others, the mode and the primary, in
 # _launch_rest. _copies_want is then the set asked for: "" (any that is free, or a
-# new one), `new`, or its number.
+# new one), `new`, or its number. --help and --version answer in any place.
 _copies_mode=off _copies_want="" _copies_none="" _launch_rest=()
 _launch_args() {
-  local want
+  local want arg
   _copies_want="" _copies_none="" _launch_rest=()
+  for arg in "$@"; do
+    case "$arg" in --help|--version) _launch_rest=("$arg"); return 0 ;; esac
+  done
   while (( $# )); do
     case "$1" in
       --copy|--copy=*)
@@ -10212,14 +10225,13 @@ _launch_args() {
         elif [[ "$want" != new && ! "$want" =~ ^[1-9][0-9]{0,5}$ ]]; then
           printf 'ERROR: --copy takes the number of a set, or new; it was given: %s\n' "$(_term "$want")" >&2
           exit 1
+        elif [[ -n "$_copies_want" && "$want" != "$_copies_want" ]]; then
+          printf 'ERROR: a launch works in one set, and --copy was given %s and %s.\n' "$_copies_want" "$want" >&2
+          exit 1
         fi
         _copies_want="$want" ;;
       --no-copies) _copies_none=1 ;;
-      --help|--version) _launch_rest+=("$1") ;;
-      --*)
-        printf 'ERROR: unknown option: %s\n' "$(_term "$1")" >&2
-        printf '       ./sandbox.sh --help lists them.\n' >&2
-        exit 1 ;;
+      --*) _launch_unknown "$1" ;;
       *) _launch_rest+=("$1") ;;
     esac
     shift
@@ -10228,6 +10240,31 @@ _launch_args() {
     printf 'ERROR: --copy and --no-copies ask for opposite things; give one of them.\n' >&2
     exit 1
   fi
+  # Behind the mode and the primary nothing is read. It can be an option mistyped, and
+  # the launch would work in the originals in place of a copy.
+  case "${_launch_rest[0]:-}" in restricted|discovery|open) ;; *) return 0 ;; esac
+  (( ${#_launch_rest[@]} > 2 )) || return 0
+  for arg in "${_launch_rest[@]:2}"; do
+    if _dashed "$arg"; then _launch_unknown "$arg"; fi
+  done
+  if [[ "${SANDBOX_COPIES:-off}" == off && -z "$_copies_want$_copies_none" ]]; then
+    printf 'WARNING: nothing is read behind the working directory, and this is ignored: %s\n' "$(_term "${_launch_rest[*]:2}")" >&2
+  else
+    printf 'ERROR: nothing is read behind the working directory, and this launch was given: %s\n' "$(_term "${_launch_rest[*]:2}")" >&2
+    exit 1
+  fi
+}
+# _launch_unknown <argument>: refuses the launch over an option there is not.
+_launch_unknown() {
+  printf 'ERROR: unknown option: %s\n' "$(_term "$1")" >&2
+  printf '       ./sandbox.sh --help lists them; each begins with two plain dashes.\n' >&2
+  exit 1
+}
+# _dashed <text>: whether it begins with a dash, or with one of the longer ones that a
+# text field or a web page puts in its place (U+2010 to U+2015, U+2212).
+_dashed() {
+  local LC_ALL=C
+  [[ "$1" == -* || "$1" == $'\xe2\x80'[$'\x90'-$'\x95']* || "$1" == $'\xe2\x88\x92'* ]]
 }
 
 # _copies_setting: sets _copies_mode, what is copied: `off`, `specs` (the specs
@@ -10248,14 +10285,36 @@ _copies_setting() {
 
 # _copies_runme_note: with copies on, says how to give --copy where this project's
 # runme.sh hands no arguments on. Launcher template 1 ends in a bare ./sandbox.sh, so
-# `./runme.sh --copy 3` arrives here as `./runme.sh`, and nothing here can tell. Any
-# other one is known by the same sign: it has no "$@" outside its comments.
+# `./runme.sh --copy 3` arrives here as `./runme.sh`, and nothing here can tell. That
+# one adds nothing to a launch but a build, so the line to use is one for sandbox.sh.
+# Any other can hold settings, which that line would lose, and is to be mended.
 _copies_runme_note() {
-  local f="$_here/runme.sh"
+  local f="$_here/runme.sh" launch="$command" primary="${_launch_rest[1]:-${SANDBOX_WORKDIR:-}}" runs
+  local note="NOTE: this project's runme.sh hands no arguments on, so --copy and --no-copies do nothing there."
   [[ "$_copies_mode" != off && -z "$_copies_want" && -f "$f" ]] || return 0
-  if grep -qE '^[^#]*\$\{?[@*]' "$f" 2>/dev/null; then return 0; fi
-  printf "NOTE: this project's runme.sh hands no arguments on, so --copy and --no-copies do nothing there.\n" >&2
-  printf '      Give them to sandbox.sh instead, for example: cd %s && ./sandbox.sh --copy 3\n' "$(_q "$_here")" >&2
+  _runme_drops_args "$f" || return 0
+  [[ -z "$primary" ]] || launch+=" $(_q "$primary")"
+  # Template 1 is known by what it runs. An earlier sync could add the unset to it.
+  runs="$(grep -vE '^[[:space:]]*(#|$)|^unset CDPATH$' "$f" | cksum)" || runs=""
+  if [[ "$runs" != "873705002 202" ]]; then
+    printf '%s\n      Put "$@" behind its call of sandbox.sh, as in: ./sandbox.sh %s "$@"\n' "$note" "$launch" >&2
+  # It changes to its own folder first, so a launch from elsewhere is none of its.
+  elif [[ "$PWD" -ef "$_here" ]]; then
+    printf '%s\n      Give them to sandbox.sh instead, for example: cd %s && ./sandbox.sh --copy 3 %s\n' "$note" "$(_q "$_here")" "$launch" >&2
+  fi
+}
+# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it
+# was given itself ("$@", or an array). A line that goes on after a backslash is one; a
+# # begins a comment at the start of a line or behind a blank, and not in $#.
+_runme_drops_args() {
+  awk '
+    line == "" && /^[[:space:]]*#/ { next }
+    { line = line $0 }
+    /\\$/ { sub(/\\$/, "", line); next }
+    line ~ /^([^#]|[^[:space:]]#+)*sandbox\.sh/ { calls = 1 }
+    line ~ /^([^#]|[^[:space:]]#+)*sandbox\.sh([^#]|[^[:space:]]#+)*[$]([{]([A-Za-z0-9_]+\[)?)?[@*]/ { hands = 1 }
+    { line = "" }
+    END { exit !(calls && !hands) }' "$1" 2>/dev/null
 }
 
 # ── Copies: a launch in its own set ──────────────────────────────────────────────

@@ -220,8 +220,8 @@ export PATH
 # protects there (sandbox.sh: launcher_ro_overlay(), the commondir placeholder).
 # On 2026-10-06 a suite run did exactly that to a real vault. Unset for every
 # test here; each test that launches sandbox.sh unsets them too, for a run on its
-# own, and tests/test-hermetic-env.sh fails if one does not. SANDBOX_COPIES would have
-# each of those launches work in copies.
+# own, and tests/test-hermetic-env.sh fails if one does not. So with SANDBOX_COPIES,
+# which would have each launch work in copies.
 unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS \
       SANDBOX_ENV_FILE SANDBOX_WORKDIR
 
