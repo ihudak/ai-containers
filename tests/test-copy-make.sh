@@ -1189,6 +1189,22 @@ world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up
 make
 is "shown: the text of a filter that did not run is in the NOTE, without what a terminal obeys" "1 1" "$(grep -c '^NOTE: the filter up did not run.*: tr a-z A-Z; echo?\[2K?second\. Read that first' "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ')"
 
+# An ignored folder that nobody may write to, with a file of the branch in it.
+world closed_folder; printf '/dist/\n' >> "$O/.gitignore"; g "$O" add .gitignore; for f in dist/keep.txt dist/deep/keep.txt; do commit_in "$O" "$f" main; done; g "$O" push -q origin main; g "$O" checkout -qb feat/x; g "$O" rm -rq --cached dist; g "$O" commit -qm less
+for f in dist/keep.txt dist/deep/keep.txt dist/deep/other; do printf 'mine\n' > "$O/$f"; done; chmod 500 "$O/dist/deep"; chmod 555 "$O/dist"
+make
+stands "closed_folder: a folder nobody may write to, with files of the branch in it"
+is "closed_folder: its files are the branch's, beside the ignored one, and the modes the original's" "main main mine 555 500" "$(cat "$C/dist/keep.txt" "$C/dist/deep/keep.txt" "$C/dist/deep/other" 2>&1 | tr '\n' ' ')$(p_stat_mode "$C/dist") $(p_stat_mode "$C/dist/deep")"
+chmod 755 "$O/dist" "$O/dist/deep"
+
+# In the place of a submodule the original's branch has a folder of its own.
+world in_module; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" submodule add -q "$TMP/remote/lib0.git" unused; g "$O" commit -qm lib; g "$O" push -q origin main; g "$O" checkout -qb feat/x; g "$O" config --unset submodule.unused.url
+g "$O" rm -rqf lib unused; g "$O" config submodule.lib.url x; g "$O" commit -qm less; mkdir -p "$O/lib/node_modules" "$O/unused"; printf 'node_modules/\n' >> "$O/.git/info/exclude"; for f in lib/node_modules/f lib/untracked unused/1.env; do printf 'x\n' > "$O/$f"; done
+make
+stands "in_module: ignored files where the branch has submodules" 'HEAD|.|main' 'HEAD|lib|-'
+is "in_module: none is in the submodule, and where it is not in use they are" ".git .gitignore a.txt x" "$(ls -A "$C/lib" | LC_ALL=C sort | tr '\n' ' ')$(cat "$C/unused/1.env")"
+is "in_module: which is said" 1 "$(grep -c '^NOTE: not in the copy, since its branch has a submodule there: lib$' "$TMP/err")"
+
 # ── Originals that are not a plain clone ─────────────────────────────────────
 
 world main_of_wt; O="$TMP/orig/main_of_wt"; printf '/notes\n' >> "$O/.git/info/exclude"; g "$O" worktree add -q "$TMP/orig/linked_worktree" -b wt-x

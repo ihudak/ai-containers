@@ -974,7 +974,6 @@ ignored() {
   done
   haul || die "the ignored files cannot be copied: $(reason)"
   unlock "$folder"
-  same_modes
   [[ -z "$unread" ]] || say WARNING "ignored files that could not be read are not in the copy; the first: $(_ac_term "$unread")"
   restless
   left_out "it leads out of the original" "${OUT[@]}"
@@ -1537,7 +1536,8 @@ repository() {
   line="$(grep -c '^Error downloading object: ' "$ERR")"
   (( line == 0 )) || say NOTE "$line LFS files are pointers in the copy, since the original does not have their content; in a container git lfs pull gets it"
   rm -rf "${to:?}"/lfs/{logs,tmp,cache}
-  [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; }
+  # The modes last: git could not write into a folder that nobody may write to.
+  [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; same_modes; }
   INDEXES+=("$to/index")
   submodules
 
@@ -1608,6 +1608,10 @@ submodules() {
       take "$work/.git" "$TMP/pointer" && pointed "$TMP/pointer" "$work" place && places+=("$place") pointer="$work/.git"
     fi
     git_dir_of "${places[@]}"
+    if [[ -n "$source" && -n "$(ls -A "$folder/$path")" ]]; then
+      { remove "$folder/$path" && mkdir "$folder/$path"; } 2>"$ERR" || die "a submodule's folder cannot be emptied: $(reason)"
+      say NOTE "not in the copy, since its branch has a submodule there: $(_ac_term "${in_copy:+$in_copy/}$path")"
+    fi
     if [[ -n "$source" ]]; then repository "$source" "$shared" "$work" "${to#"$DEST/"}/modules/$name" "${in_copy:+$in_copy/}$path" "$at"
     else say NOTE "the submodule $(_ac_term "$path") is not checked out in the copy, since the original does not have its commit; in a container git submodule update --init gets it"; fi
   done
