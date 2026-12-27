@@ -784,7 +784,7 @@ judge "$W"
 expect "left: the same with a first commit there, given up since" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 
 # git gc drops the lines of a log that are older than 90 days.
-world left_cut; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" checkout -q main; g "$W" checkout -q --detach HEAD@{1}
+world left_cut; g "$W" checkout -q --detach; commit_in "$W" b.txt; g "$W" checkout -q main; g "$W" checkout -q --detach 'HEAD@{1}'
 sed '1,3d' "$W/.git/logs/HEAD" > "$TMP/log.cut"; cp "$TMP/log.cut" "$W/.git/logs/HEAD"
 judge "$W"
 expect "left: a detached HEAD whose log has lost its beginning" 'HEAD|.|-' 'WORK|.|commits|(detached): 1' DONE

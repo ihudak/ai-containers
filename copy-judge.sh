@@ -832,6 +832,7 @@ judge_found
 LIMIT=()                           # git status takes as long as the files do
 for i in "${!CO_DIR[@]}"; do
   where_of "${CO_DIR[i]}" where
+  # shellcheck disable=SC2154  # where: set by where_of(), through a nameref
   files "${CO_DIR[i]}" "${CO_GIT[i]}" "$where"
   [[ -z "$SINCE" ]] || ignored "${CO_DIR[i]}" "${CO_GIT[i]}" "$where"
 done
