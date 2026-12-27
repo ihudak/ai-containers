@@ -29,6 +29,7 @@
 # ── WHAT RUNS ON THE HOST ────────────────────────────────────────────────────
 # git only reads in the original: it takes no lock, runs no hook and no monitor,
 # and no protocol is allowed, so that it fetches nothing for a partial clone either.
+# It has to be 2.32 or newer: see below, where its version is asked for.
 #
 # In the copy git runs filters, git-lfs and git-crypt among them: without them the
 # files are not what they should be. A launch does that without being asked, so it
@@ -69,8 +70,9 @@
 # with it.
 #   The check needs a disk that gives a change after the question another time than one
 # before it. macOS's does. Linux goes by a tick of some milliseconds, so there is a
-# pause after the question, and a longer one where a disk keeps whole seconds. Both
-# times come from the one disk, so its clock may differ from this machine's.
+# pause after the question, and a longer one where a disk keeps whole seconds, or stat
+# shows no others. Both times come from the one disk, so its clock may differ from this
+# machine's.
 #   git reads what was copied, in a stand-in for the git directory with settings written
 # here, as in copy-judge.sh. Three things are read in place: the original's settings, with
 # what they include, for the user's own; a file outside that core.excludesFile names in
@@ -88,7 +90,9 @@
 #     And a folder that went, or is away each time it is looked for, with all that is in
 #     it. For ignored files, hooks and git-crypt that is said.
 #   - Every folder is made anew. It has the original's mode, but a new date, and no
-#     extended attributes, flags or access list. Files keep what `cp -p` keeps.
+#     extended attributes, flags or access list. Where the original's has such a list, the
+#     copy's gives rights to its owner alone: with a list, the mode does not say who may do
+#     what. Files keep what `cp -p` keeps.
 #   - Of two names that the copy's disk takes for one, as macOS's do with x and X, the
 #     second. So nothing gets into its .git or .ai-containers by another spelling.
 #   - A submodule whose commit the original does not have, and an LFS object
@@ -276,8 +280,8 @@ complaints() {
   done < "$ERR"
   complaint "${text:-it failed, and did not say why}"
 }
-complaint() {  # <message>
-  case "$1" in
+complaint() {  # <message>, which some versions of uutils' cp end with the system's number
+  case "${1%' (os error '*')'}" in
     *'No such file or directory'|*' (not copied).'|*'replaced while being copied') fatal="${fatal:-again}" ;;
     *'Permission denied'|*'Operation not permitted') unread="${unread:-$1}" ;;
     *) [[ -n "$fatal" && "$fatal" != again ]] || fatal="$1" ;;
@@ -308,7 +312,7 @@ enter() {
 # it and what they are called there, or without any for all that is in it (JOB_COUNT -1). Its
 # files are copied, links as links; each of its folders is a job of its own (-2).
 JOB_AT=() JOB_TO=() JOB_TRY=() JOB_FROM=() JOB_COUNT=() NAMES=() AS=()
-no_jobs() { JOB_AT=() JOB_TO=() JOB_TRY=() JOB_FROM=() JOB_COUNT=() NAMES=() AS=() ROOT_AT=() ROOT_TO=(); }
+no_jobs() { JOB_AT=() JOB_TO=() JOB_TRY=() JOB_FROM=() JOB_COUNT=() NAMES=() AS=() ROOT_AT=() ROOT_TO=() FOLDERS=(); }
 job() {  # <folder> <place> [<name> <its name there>]…; with / for the second, which no name can be: a pattern
   JOB_AT+=("$1") JOB_TO+=("$2") JOB_TRY+=(0)
   shift 2
@@ -321,13 +325,14 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 #   WITHIN   the folders that count, one of which a job's has to lie in;
 #   TRIES    how often a folder is copied that somebody changes meanwhile;
 #   HOLES    set for ignored files: a repository in there stays out;
+#   FOLDERS  the names (by number) that git listed as whole folders;
 #   AIMED    set by settle(), which sees to AWAY: names are not in OUT as well;
 #   SKIP     a function that says of a place whether nothing goes there.
 # And what it adds to:
 #   STILL    folders that were never quiet;      OUT    folders that lie elsewhere;
 #   SAME     what found its place taken;         ODD    pipes and devices;
 #   AWAY     names (by number) that are not there, also those of such folders;
-#   WENT     folders that were seen, and were away each time their turn came;
+#   WENT     folders that were seen, or are in FOLDERS, and were away when their turn came;
 #   REPOS    the places of the repositories;     unread the first that could not be read;
 #   MODES    the folders of each mode, by their number in MADE_AT, for same_modes().
 #
@@ -335,7 +340,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # before those of the folders in it, which are not looked at until it was quiet. For
 # where the copy's disk takes two names for one, as macOS's do with x and X, a file of
 # the second name would else be written through a link of the first.
-WITHIN=() TRIES=8 HOLES="" AIMED="" SKIP="" STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() REPOS=() unread=""
+WITHIN=() TRIES=8 HOLES="" FOLDERS=() AIMED="" SKIP="" STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() REPOS=() unread=""
 declare -A MODES=()
 MADE_AT=()
 haul() {
@@ -374,7 +379,7 @@ haul() {
           fatal) fatal="${fatal:-$text}" ;;
           odd) ODD+=("$at/$text") ;;
           same) SAME+=("$at/$text") ;;
-          absent) AWAY+=("$text") ;;
+          absent) AWAY+=("$text"); [[ -z "${FOLDERS[text]:-}" ]] || WENT+=("$at/${NAMES[text]}") ;;
           gone|out)
             rmdir "$to" 2>/dev/null
             for (( i = JOB_FROM[n]; i < JOB_FROM[n] + JOB_COUNT[n]; i++ )); do AWAY+=("$i"); done
@@ -449,12 +454,19 @@ tell() { printf '%s %s %s\0' "$1" "$2" "${3:-}"; }        # <what> <job> [<more>
 # ask <descriptor>…: a line for each open folder: its number and change time, and a mode,
 # which macOS's /dev/fd makes up. Nothing where one of them did not answer. There one is
 # forgotten now and then while many ask, so it is asked again; one alone is asked as the
-# input of stat, which does without /dev/fd.
-STAT=(stat -f '%i %Fc %Lp'); ! stat -c %a / >/dev/null 2>&1 || STAT=(stat -c '%i %.9Z %a')
+# input of stat there, which does without /dev/fd. Elsewhere it is not: for that, uutils'
+# stat looks up the folder's path, and answers for something else where that is too long.
+STAT=(stat -f '%i %Fc %Lp') probe="$(stat -c '%i %.9Z %a' / 2>/dev/null)"
+if [[ -n "$probe" ]]; then
+  STAT=(stat -c '%i %.9Z %a')
+  # uutils' stat 0.2.2, Ubuntu 25.10's, leaves out the fraction of the time. GNU's is beside
+  # it there. Where it is not, carry_held() waits for the next second.
+  [[ "$probe" == *.* || "$(gnustat -c '%i %.9Z %a' / 2>/dev/null)" != *.* ]] || STAT[0]=gnustat
+fi
 ask() {
   local try fd
   local -a paths=() lines=()
-  if (( $# == 1 )); then
+  if (( $# == 1 )) && [[ "$OSTYPE" == darwin* ]]; then
     if [[ "${STAT[1]}" == -c ]]; then "${STAT[@]}" - <&"$1"; else "${STAT[@]}" <&"$1"; fi 2>/dev/null
     return
   fi
@@ -464,6 +476,21 @@ ask() {
     (( ${#lines[@]} < $# )) || { printf '%s\n' "${lines[@]}"; return; }
   done
 }
+# no_list <folder>…: sets PLAIN[<its number>] for each of them that has no access list. No
+# stat knows of them, but ls does: GNU's and uutils' show a + after the mode, and
+# macOS's, where an @ can stand in its place, a line for each entry when asked to.
+declare -A PLAIN=()
+no_list() {
+  local number mode rest last="" list=(ls -ldinLq)
+  [[ "$OSTYPE" != darwin* ]] || list=(/bin/ls -ldeinLq)
+  PLAIN=()
+  while read -r number mode rest; do
+    if [[ "$number" == *: ]]; then unset "PLAIN[$last]"
+    else last="$number"; [[ "$mode" == *+ ]] || PLAIN[$number]=1; fi
+  done < <(LC_ALL=C "${list[@]}" -- "$@" 2>/dev/null)
+}
+# owners <mode> <variable>: what of a mode is its owner's.
+owners() { printf -v "$2" '%o' "$(( 8#$1 & 8#7700 ))"; }
 # carry_held, for carry(): copies the jobs of mine, whose folders are held, and empties
 # both. Entering a folder for the second time it is held anew: the last question goes to
 # the one that was copied from, and its number and time have to be those of the first.
@@ -474,7 +501,7 @@ carry_held() {
   (( ${#held[@]} > 0 )) || return 0
   mapfile -t before < <(ask "${held[@]}")
   [[ "$OSTYPE" == darwin* ]] || sleep 0.012
-  [[ "${before[*]}" != *.000000000\ * ]] || sleep 1.1
+  [[ "${before[*]}" == *.* && "${before[*]}" != *.000000000\ * ]] || sleep 1.1
   for j in "${mine[@]}"; do
     unread="" fatal="" from+=("${#did[@]}") since+=("${#told[@]}")
     if { enter "${JOB_AT[j]}" && exec {fd}<.; } 2>/dev/null; then carry_one "$j"
@@ -483,9 +510,16 @@ carry_held() {
   done
   from+=("${#did[@]}") since+=("${#told[@]}")
   mapfile -t after < <(ask "${again[@]}")
-  # By their paths, so a mode counts only for the folder that has the number and the time.
-  for j in "${mine[@]}"; do paths+=("${JOB_AT[j]}/."); done
-  while read -r p fd k; do modes["$p $fd"]="$k"; done < <("${STAT[@]}" "${paths[@]}" 2>/dev/null)
+  # On macOS by their paths, so a mode counts only for the folder that has the number and the
+  # time; and for one whose path is too long nobody says whether it has an access list.
+  if [[ "$OSTYPE" == darwin* ]]; then
+    for j in "${mine[@]}"; do paths+=("${JOB_AT[j]}/."); done
+    while read -r p fd k; do modes["$p $fd"]="$k"; done < <("${STAT[@]}" "${paths[@]}" 2>/dev/null)
+  else
+    paths=("${again[@]/#//dev/fd/}")
+    for p in "${after[@]}"; do modes["${p% *}"]="${p##* }"; done
+  fi
+  no_list "${paths[@]}"
   for k in "${!mine[@]}"; do
     j="${mine[k]}" fatal="${fatals[k]}" quiet="" last=""
     [[ -z "${before[k]:-}" || "${before[k]}" != "${after[k]:-}" || "$fatal" == again ]] || quiet=1
@@ -502,6 +536,7 @@ carry_held() {
     if [[ -n "$quiet" && "${JOB_COUNT[j]}" -lt 0 ]]; then
       p="${modes["${after[k]% *}"]:-}"
       [[ -n "$p" ]] || { p="$(ask "${again[k]}")"; p="${p##* }"; }      # too long a path
+      [[ -z "$p" || -n "${PLAIN["${after[k]%% *}"]:-}" ]] || owners "$p" p
       [[ -z "$p" ]] || tell mode "$j" "$p"
     fi
     for fd in "${held[k]}" "${again[k]}"; do exec {fd}<&-; done
@@ -847,8 +882,13 @@ locked() { [[ "$1" == *.lock ]]; }
 
 # ── Files git ignores ────────────────────────────────────────────────────────
 
-# mode_of <path>: its mode.
-mode_of() { if [[ "${STAT[1]}" == -c ]]; then stat -c %a -- "$1"; else stat -f %Lp -- "$1"; fi; }
+# mode_of <folder>: the mode for its copy, which has no access list.
+mode_of() {
+  local mode
+  if [[ "${STAT[1]}" == -c ]]; then mode="$(stat -c %a -- "$1")"; else mode="$(stat -f %Lp -- "$1")"; fi
+  no_list "$1/."; (( ${#PLAIN[@]} > 0 )) || owners "$mode" mode
+  printf '%s\n' "$mode"
+}
 # ignored, for repository(): copies what git ignores in the checkout. git gets a copy of
 # the index in the stand-in, also since it gives the shared part of one that is split a
 # new date each time it reads it. For one that has whole folders in it, a sparse one, it
@@ -859,7 +899,7 @@ mode_of() { if [[ "${STAT[1]}" == -c ]]; then stat -c %a -- "$1"; else stat -f %
 # with the user's changes. So no ignored file is taken then, and that is said.
 ignored() {
   local i p inner="" HOLES=1
-  local -a list=() names=() places=() WITHIN=("$ORIGINAL")
+  local -a list=() names=() places=() whole=() WITHIN=("$ORIGINAL")
   local -A members=()
   (
     cd -P -- "$checkout" 2>/dev/null && here_in "$ORIGINAL" || exit 3
@@ -879,7 +919,7 @@ ignored() {
   for i in "${!list[@]}"; do
     p="${list[i]}"
     [[ ( -z "$inner" || "$p" != "$inner"* ) && ( -n "$in_copy" || "$p/" != .ai-containers/* ) ]] || continue
-    [[ "$p" != */ ]] || inner="$p"
+    [[ "$p" != */ ]] || inner="$p" whole[i]=1
     p="${p%/}"; list[i]="${p##*/}"
     p="${p%"${p##*/}"}"; p="${p%/}"
     [[ -n "${members["/$p"]:-}" ]] || places+=("$p")
@@ -887,7 +927,11 @@ ignored() {
   done
   own_places
   for p in "${places[@]}"; do
-    names=(); for i in ${members["/$p"]}; do names+=("${list[i]}" "${list[i]}"); done
+    names=()
+    for i in ${members["/$p"]}; do
+      [[ -z "${whole[i]:-}" ]] || FOLDERS[${#NAMES[@]} + ${#names[@]} / 2]=1
+      names+=("${list[i]}" "${list[i]}")
+    done
     job "$checkout${p:+/$p}" "$folder${p:+/$p}" "${names[@]}"
   done
   haul || die "the ignored files cannot be copied: $(reason)"
@@ -1421,10 +1465,18 @@ for arg in "$@"; do
   esac
 done
 (( ${#ARGS[@]} == 2 )) || { usage >&2; exit 1; }
+[[ -n "${ARGS[0]}" ]] || die "the original's path is empty"
+[[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" || die "no temporary folder can be made"
 ERR="$TMP/err"
+# GIT_CONFIG_GLOBAL, by which into() keeps the user's own settings away from the copy, came
+# with git 2.32, and an older one passes over it in silence.
+version="$(there / version 2>"$ERR")" || die "git does not work: $(reason)"
+version="${version#git version }"
+[[ ! "$version" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 2 || ( BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 32 ) )) \
+  || die "git 2.32 or newer is needed, and this is $(_ac_term "$version")"
 # What points git at another repository, should the caller have it set.
 unset GIT_CONFIG GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
   GIT_NAMESPACE GIT_SHALLOW_FILE GIT_PREFIX GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS

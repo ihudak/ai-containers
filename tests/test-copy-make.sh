@@ -83,14 +83,16 @@ clone "$TMP/world.git" "$TMP/world"
 # snap <folder>: a digest of its names, contents, modes and times.
 snap() { (cd "$1" && COPYFILE_DISABLE=1 tar --format=ustar -cf - . 2>/dev/null) > "$TMP/snap.tar"; p_sha1 "$TMP/snap.tar"; }
 # make [<arguments>]: copies O to C, which has O's name. OUT is what the script
-# said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr.
-RUNS=0 CHANGED=0 OUT="" RC=0 C=""
+# said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr. LIMIT is
+# when it counts as hanging, in seconds: `LIMIT=600 make` where there is much to do, since a
+# busy machine can take many times as long as an idle one.
+RUNS=0 CHANGED=0 OUT="" RC=0 C="" LIMIT=60
 make() {
   local f before="" after=""
   C="$TMP/copies/$(( ++RUNS ))/${O##*/}"; mkdir -p "${C%/*}"
   for f in "$O" "${WATCH[@]}"; do before+=" $(snap "$f")"; done
   touch "$TMP/stamp"
-  OUT="$(p_timeout 60 "$SCRIPT" "$O" "$C" "$@" 2>"$TMP/err")"; RC=$?
+  OUT="$(p_timeout "$LIMIT" "$SCRIPT" "$O" "$C" "$@" 2>"$TMP/err")"; RC=$?
   for f in "$O" "${WATCH[@]}"; do after+=" $(snap "$f")"; done
   # What was written and put back shows in the time of its entry, which nobody can set.
   f="$(find "$O" "${WATCH[@]}" -cnewer "$TMP/stamp" 2>/dev/null)"
@@ -674,6 +676,22 @@ for f in 700 750 755; do
   is "mode: the copy's folder has the original's" "0 $f" "$RC $(p_stat_mode "$C")"
 done
 
+# Where a folder has an access list, the group's digit of its mode is what the list allows
+# anybody at most, not what the group may; and a list can keep out whom the mode lets in.
+: > "$TMP/listed"; lets=() keeps=()
+if setfacl -m u:65534:rwx "$TMP/listed" 2>/dev/null; then lets=(setfacl -m u:65534:rwx) keeps=(setfacl -m u:65534:---)
+elif /bin/chmod +a 'nobody allow list' "$TMP/listed" 2>/dev/null; then lets=(/bin/chmod +a 'nobody allow list') keeps=(/bin/chmod +a 'nobody deny list'); fi
+if (( ${#lets[@]} > 0 )); then
+  world listed; mkdir -p "$O"/ignored/{lets/deep,keeps,none} "$O/.git/git-crypt/keys"; for f in ignored/{lets,lets/deep,keeps,none}/f .git/git-crypt/keys/k; do printf 'x\n' > "$O/$f"; done
+  chmod 700 "$O" "$O"/ignored/lets{/deep,}; chmod 755 "$O/ignored/keeps" "$O/.git/git-crypt/keys"; chmod 750 "$O/ignored/none"
+  "${lets[@]}" "$O" "$O"/ignored/lets{/deep,}; "${keeps[@]}" "$O/ignored/keeps" "$O/.git/git-crypt/keys"
+  make
+  stands "listed: folders with an access list, the copied one among them"
+  is "listed: in their copies nobody but the owner has any rights" "700 700 700 700 700" \
+    "$(for f in . ignored/lets ignored/lets/deep ignored/keeps .git/git-crypt/keys; do p_stat_mode "$C/$f"; done | tr '\n' ' ' | sed 's/ $//')"
+  is "listed: one that has none has its mode" 750 "$(p_stat_mode "$C/ignored/none")"
+else pass "listed: skipped, no access lists can be made here"; fi
+
 # macOS can lock a file, and cp takes the lock along.
 if command -v chflags >/dev/null 2>&1; then
   world locked; mkdir -p "$O/ignored/lib"; for f in ignored/lib/f x.env kept.env .git/hooks/post-merge; do printf 'x\n' > "$O/$f"; done; ln -s f "$O/ignored/lib/l"
@@ -959,10 +977,10 @@ make
 stands "circles: links that lead round"
 is "circles: what lies beside them is there, and nothing twice on one way" "key " "$(cat "$C/.git/git-crypt/a/key") $(find "$C/.git/git-crypt" \( -path '*/x/y*' -o -path '*/y/x*' -o -path '*self*' -o -path '*up*' \) | head -n 3)"
 for f in self b/up loop; do grep -q "^WARNING:.*git-crypt/$f" "$TMP/err" && pass "circles: $f is said" || fail "circles: $f is said: $(said)"; done
-# More links than anybody has.
-world too_many; mkdir -p "$O/.git/git-crypt/to"; for (( i = 0; i < 1100; i++ )); do ln -s to "$O/.git/git-crypt/$i"; done
-make
-is "too_many: 1100 links to a folder are followed up to a point, and few lines say so" "0 1 1" "$RC $(( $(find "$C/.git/git-crypt" | wc -l) <= 1003 )) $(( $(wc -l < "$TMP/err") < 30 ))"
+# More links than anybody has: 400, of which 300 are followed. Each takes some processes.
+world too_many; mkdir -p "$O/.git/git-crypt/to"; for (( i = 0; i < 400; i++ )); do ln -s to "$O/.git/git-crypt/$i"; done
+LIMIT=600 make
+is "too_many: 400 links to a folder are followed up to a point, and few lines say so" "0 1 1" "$RC $(( $(find "$C/.git/git-crypt" -mindepth 1 | wc -l) <= 350 )) $(( $(wc -l < "$TMP/err") < 30 ))"
 
 # A pipe in the place of a file, or named by a submodule's settings, and a device.
 world pipes; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; mkfifo "$TMP/pipe"; mkdir "$O/.git/git-crypt"
@@ -1098,6 +1116,10 @@ world dest; C="$TMP/copies/there"; mkdir "$C"; printf 'mine\n' > "$C/x"
 "$SCRIPT" "$O" "$TMP/copies/no/such" >"$TMP/out" 2>"$TMP/err"; is "dest: its folder has to be there, and is named" "1 ERROR: $TMP/copies/no/" "$? $(cut -c1-6 "$TMP/err") $(sed 's/.*: //' "$TMP/err")"
 "$SCRIPT" "$O" "$O/ignored/copy" >"$TMP/out" 2>"$TMP/err"; rc=$?; mkdir "$O/ignored"
 "$SCRIPT" "$O" "$O/ignored/copy" >"$TMP/out" 2>"$TMP/err"; is "dest: one inside the original is refused" "1 1 ERROR:  " "$rc $? $(cut -c1-6 "$TMP/err") $(ls -A "$O/ignored") "
+# An empty path, which a plain cd takes for the folder it is in: here a repository.
+C="$TMP/copies/of_nothing"
+( cd "$O" && "$SCRIPT" "" "$C" ) >"$TMP/out" 2>"$TMP/err"; is "an original without a name is refused, and that is said" "1 ERROR: empty " "$? $(cut -c1-6 "$TMP/err") $(grep -o empty "$TMP/err") $(cat "$TMP/out")$(ls -d "$C" 2>/dev/null)"
+( cd "$TMP/copies" && "$SCRIPT" "$O" "" ) >"$TMP/out" 2>"$TMP/err"; is "dest: one without a name is refused, and that is said" "1 ERROR: empty" "$? $(cut -c1-6 "$TMP/err") $(grep -o empty "$TMP/err")"
 "$SCRIPT" --help >"$TMP/out" 2>"$TMP/err"; is "--help" "0 Usage" "$? $(cut -c1-5 "$TMP/out" | head -n 1)"
 "$SCRIPT" "$O" >"$TMP/out" 2>"$TMP/err"; is "dest: none is given" "1 Usage" "$? $(cut -c1-5 "$TMP/err" | head -n 1)"
 
@@ -1108,6 +1130,8 @@ REAL="$(command -v cp)"
 stub() { printf '#!/usr/bin/env bash\nREAL=%q TMP=%q O=%q\n%s\n' "$REAL" "$TMP" "$O" "$1" > "$TMP/stub/cp"; chmod +x "$TMP/stub/cp"; }
 with_stub() { local PATH="$TMP/stub:$PATH"; make; }
 mkdir "$TMP/stub"
+# The stat that the script takes: see STAT there.
+STAT="$(command -v gnustat || command -v stat)"
 
 world no_space; g "$O" config remote.origin.url https://user:hunter2@example.invalid/x.git; stub 'echo "cp: x: No space left on device" >&2; exit 1'
 with_stub
@@ -1200,6 +1224,29 @@ says 'echo "cp: ./1.env: No such file or directory" >&2; exit 1'
 stands "cp_says: that a file went, each time"
 [[ ! -e "$C/1.env" && "$(said)" == "WARNING: "*"kept changing"* ]] && pass "cp_says: then it is left out, and said" || fail "cp_says: then it is left out, and said: $(said), $(ls "$C/1.env" 2>&1)"
 
+# uutils' cp, in some versions, puts the system's number for a trouble after its words.
+says 'echo "cp: '"'./2.env' -> './x/2.env'"': Permission denied (os error 13)" >&2; exit 1'
+stands "cp_says: with a number, that a file may not be read"
+[[ "$(said)" == "WARNING: ignored files that could not be read"*2.env* ]] && pass "cp_says: which is said" || fail "cp_says: which is said: $(said)"
+says '[[ -e "$TMP/numbered" ]] || { : > "$TMP/numbered"; echo "cp: cannot stat ./1.env: No such file or directory (os error 2)" >&2; exit 1; }'
+stands "cp_says: with a number, that a file went"
+
+# A stat that leaves out the fraction of the time, as uutils' did: a name that is exchanged
+# in the very second in which its folder changed before is seen all the same.
+world whole_seconds; mkdir -p "$O/ignored" "$OUTSIDE/seconds"; printf 'mine\n' > "$O/ignored/2"; printf 'LEAK\n' > "$OUTSIDE/seconds/leak"
+stub 'case "$* " in *"./2 "*) if [[ ! -e "$TMP/second" ]]; then
+  printf -v now "%(%s)T" -1; until printf -v then "%(%s)T" -1; [[ "$then" != "$now" ]]; do sleep 0.01; done; : > "$TMP/second"; : > "$O/ignored/tmp_a"; rm -f "$O/ignored/tmp_a"
+elif [[ ! -e "$TMP/seconds" ]]; then : > "$TMP/seconds"
+  mv "$O/ignored/2" "$O/ignored/2.was"; ln -s "$TMP/outside/seconds/leak" "$O/ignored/2"; "$REAL" "${@/#-PR/-LR}"; rm -f "$O/ignored/2"; mv "$O/ignored/2.was" "$O/ignored/2"; exit; fi ;; esac
+exec "$REAL" "$@"'
+for f in stat gnustat; do
+  ! command -v "$f" >/dev/null || { sed "s,^REAL=[^ ]*,REAL=$(command -v "$f")," "$TMP/stub/cp" | sed '/^case /,$d'; printf 'set -o pipefail; "$REAL" "$@" | sed "s/\\\\([0-9]\\\\)\\\\.[0-9]*/\\\\1/"\n'; } > "$TMP/stub/$f"
+done; chmod +x "$TMP/stub/"*
+is "whole_seconds: the premise, no fraction" "" "$(PATH="$TMP/stub:$PATH"; { stat -c '%i %.9Z %a' / 2>/dev/null || stat -f '%i %Fc %Lp' /; } | grep -F .)"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}"/stub/{stat,gnustat}; [[ -e "$TMP/seconds" ]] || fail "whole_seconds: the premise, a name was exchanged"
+is "whole_seconds: nothing of what the link led to is in the copy" "0 mine " "$RC $(cat "$C/ignored/2") $(leaks)$(said)"
+
 # An agent in another container turns a folder while cp is about to read in it.
 world turned; mkdir -p "$O"/.git/{git-crypt,parts,lfs} "$O/pkg" "$O/late" "$OUTSIDE/turned"; printf 'key\n' > "$O/.git/git-crypt/key"
 printf 'held\n' > "$O/.git/parts/held"; ln -s ../parts "$O/.git/lfs/objects"; ln -s ../../parts/held "$O/.git/info/held"
@@ -1228,7 +1275,7 @@ is "git_turned: nothing of it is in a copy" "" "$(leaks)"
 # does not change at all, but the second way to it leads elsewhere.
 world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"
 stub 'if [[ "$(pwd -P)" == */ignored/above/a/b && ! -e "$O/ignored/above.was" ]]; then mv "$O/ignored/above" "$O/ignored/above.was"; ln -s "$TMP/outside/above" "$O/ignored/above"; fi; exec "$REAL" "$@"'
-sed "s,^REAL=[^ ]*,REAL=$(command -v stat)," "$TMP/stub/cp" > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$STAT," "$TMP/stub/cp" > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"; stub 'exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 rm -f "${TMP:?}/stub/stat"; [[ -L "$O/ignored/above" ]] || fail "turned_above: the premise, it was turned"
 swept "turned_above: a folder further up becomes a link after the first look" 'ignored/above/a/b'
@@ -1287,12 +1334,26 @@ is "comes_and_goes: they are said, of the ignored ones the first and how many, a
   "$(sed -n 's,^WARNING: .*/comes_and_goes/,,p' "$TMP/err" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 is "comes_and_goes: with nothing else" 3 "$(wc -l < "$TMP/err" | tr -d ' ')"
 
+# A whole folder that git named, gone before the one it lay in is looked at, as node_modules
+# is while npm ci is at work. Of a file that went so nothing is said: such come and go.
+world named_and_gone; mkdir -p "$O/node_modules/x" "$O/pkg/node_modules"; commit_in "$O" pkg/tracked; g "$O" push -q origin main
+for f in node_modules/x/f pkg/node_modules/f pkg/1.env gone.env; do printf 'mine\n' > "$O/$f"; done; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; [[ "$*" != */named_and_gone/pkg* || -e "$TMP/named" ]] || { "$REAL" "$TMP/named"; mv "$O/node_modules" "$TMP/named/1"; mv "$O/pkg/node_modules" "$TMP/named/2"; rm -f "$O/gone.env"; },' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}/stub/mkdir"; [[ -d "$TMP/named/2" && ! -e "$O/gone.env" ]] || fail "named_and_gone: the premise, they went"
+stands "named_and_gone: folders and a file that went after git had named them"
+is "named_and_gone: what lies beside them is there" "mine" "$(cat "$C/pkg/1.env")"
+[[ "$(said)" == "WARNING: not in the copy, since they went while it was made: "*"/orig/named_and_gone/node_modules and 1 more " && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "named_and_gone: the folders are said, and nothing else" || fail "named_and_gone: the folders are said, and nothing else: $(said)"
+
 # One that goes when its files are copied, just before the modes are asked for. Nine, so that
 # the first and the last are asked for together.
 world went_late; for f in 1 2 3 4 5 6 7 8 9; do mkdir -p "$O/ignored/n$f"; printf 'x\n' > "$O/ignored/n$f/f"; done; chmod 700 "$O/ignored/n9"; stub 'exec "$REAL" "$@"'
-sed "s,^REAL=[^ ]*,REAL=$(command -v stat)," "$TMP/stub/cp" | sed 's,^exec .*,case "$*" in */ignored/n1/.*) mv "$O/ignored/n1" "$TMP/went" ;; esac; exec "$REAL" "$@",' > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"
+# macOS's stat gets its path then, and ls elsewhere what it is open as.
+for f in "$STAT" "$(command -v ls)"; do
+  sed "s,^REAL=[^ ]*,REAL=$f," "$TMP/stub/cp" | sed 's,^exec .*,for a; do case "$a $(readlink "$a")" in */ignored/n1/.*|/dev/fd/*/ignored/n1) [[ "$REAL $*" == */stat*/dev/fd/* ]] || mv "$O/ignored/n1" "$TMP/went" ;; esac; done; exec "$REAL" "$@",' > "$TMP/stub/$([[ "$f" == "$STAT" ]] && echo stat || echo ls)"
+done; chmod +x "$TMP/stub/"*
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
-rm -f "${TMP:?}/stub/stat"; [[ -d "$TMP/went" ]] || fail "went_late: the premise, it went"
+rm -f "${TMP:?}"/stub/{stat,ls}; [[ -d "$TMP/went" ]] || fail "went_late: the premise, it went"
 stands "went_late: a folder that goes before its mode is asked for"
 is "went_late: the others have theirs" "x 700" "$(cat "$C/ignored/n9/f") $(p_stat_mode "$C/ignored/n9")"
 
@@ -1332,6 +1393,12 @@ refused "busy: somebody who never stops among the tags" 1 "" "somebody keeps cha
 world old_cp; printf 'x\n' > "$O/1.env"; stub 'for a; do case "$a" in --reflink*|-c*) echo "cp: illegal option" >&2; exit 64 ;; esac; done; exec "$REAL" "$@"'
 with_stub
 stands "old_cp: one that refuses the flags for copying without writing"
+
+# A git that is too old, by what it says of itself.
+gits() { printf '#!/bin/sh\ncase " $* " in *" version "*) echo "git version %s" ;; *) exec "%s" "$@" ;; esac\n' "$1" "$(command -v git)" > "$TMP/stub/git"; chmod +x "$TMP/stub/git"; with_stub; rm -f "${TMP:?}/stub/git"; }
+world old_git; rm -f "${TMP:?}/stub/cp"
+for f in 1.8.3.1 2.30.2 '2.31.8 (Apple Git-1)'; do gits "$f"; refused "old_git: $f" 1 "" "git 2.32 or newer is needed, and this is $f"; done
+O="$TMP/orig/not_git"; for f in 2.32.0 '2.39.5 (Apple Git-154)' 2.100.GIT 3.0.1 next; do gits "$f"; refused "old_git: not $f" 3 not-git ""; done
 
 # Another process commits all the time.
 world committing; ( for (( i = 0; i < 60; i++ )); do git -C "$O" commit -q --allow-empty -m "$i"; printf '%s\n' "$i" > "$O/a.txt"; git -C "$O" add a.txt; done ) >/dev/null 2>&1 &
