@@ -1189,6 +1189,19 @@ world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up
 make
 is "shown: the text of a filter that did not run is in the NOTE, without what a terminal obeys" "1 1" "$(grep -c '^NOTE: the filter up did not run.*: tr a-z A-Z; echo?\[2K?second\. Read that first' "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ')"
 
+# The branch has a link or a file in the place of an ignored folder: the mode of that is for
+# neither, and least of all for what a link leads to. Folders that all may write to, and ones
+# that nobody may, by a link itself and by one on the way.
+world modes_through; mkdir -p "$OUTSIDE"/theirs/{open,closed,way}/sub/x; printf 'x\n' > "$OUTSIDE/theirs/open/sub/f"; chmod 600 "$OUTSIDE/theirs/open/sub/f"; chmod 700 "$OUTSIDE"/theirs/{open,closed,way}{/sub/x,/sub,}; WATCH=("$OUTSIDE/theirs")
+mkdir "$O/deep"; for f in open closed; do ln -s "$OUTSIDE/theirs/$f" "$O/$f"; done; ln -s "$OUTSIDE/theirs/way" "$O/deep/way"; for f in file_open file_closed deep/kept; do printf 'main\n' > "$O/$f"; done; g "$O" add -f .; g "$O" commit -qm links; g "$O" push -q origin main
+g "$O" checkout -qb feat/x; g "$O" rm -rq --cached open closed deep/way file_open file_closed; rm -f "${O:?}"/{open,closed,deep/way,file_open,file_closed}; printf '/open/\n/closed/\n/file_open/\n/file_closed/\n/deep/way/\n' >> "$O/.gitignore"; g "$O" add .gitignore; g "$O" commit -qm less
+mkdir -p "$O"/{open,closed,deep/way,file_open,file_closed}/sub/x; for f in open closed deep/way file_open file_closed; do printf 'x\n' > "$O/$f/sub/x/f"; done; chmod 777 "$O"/{open,file_open}{/sub/x,/sub,}; chmod 555 "$O"/{closed,deep/way,file_closed}{/sub/x,/sub,}
+make
+stands "modes_through: links and files of the branch in the place of ignored folders"
+is "modes_through: what the links lead to has its modes" "700 700 700 700 700 700 700 700 700" "$(for f in open closed way; do for i in /sub/x /sub ""; do p_stat_mode "$OUTSIDE/theirs/$f$i"; done; done | tr '\n' ' ' | sed 's/ $//')"
+is "modes_through: the files are as git has them" "main main 644 644" "$(cat "$C/file_open" "$C/file_closed" | tr '\n' ' ')$(p_stat_mode "$C/file_open") $(p_stat_mode "$C/file_closed")"
+chmod 755 "$O"/{closed,deep/way,file_closed}{,/sub,/sub/x}
+
 # An ignored folder that nobody may write to, with a file of the branch in it.
 world closed_folder; printf '/dist/\n' >> "$O/.gitignore"; g "$O" add .gitignore; for f in dist/keep.txt dist/deep/keep.txt; do commit_in "$O" "$f" main; done; g "$O" push -q origin main; g "$O" checkout -qb feat/x; g "$O" rm -rq --cached dist; g "$O" commit -qm less
 for f in dist/keep.txt dist/deep/keep.txt dist/deep/other; do printf 'mine\n' > "$O/$f"; done; chmod 500 "$O/dist/deep"; chmod 555 "$O/dist"
