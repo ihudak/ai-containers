@@ -14,7 +14,8 @@ set -uo pipefail
 # mounts them writable and writes into the git repositories it protects there.
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 
-cases=(off_is_today args settings bad_value mark_when_off old_runme)
+cases=(off_is_today args settings bad_value mark_when_off old_runme
+  on specs_only label_and_name record_until_the_end free_again)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -56,18 +57,64 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 # ── The fake docker ──────────────────────────────────────────────────────────
 # $FAKE/run         the arguments of the launch's `docker run`, one a line
 # $FAKE/containers  what `docker ps` finds
+# $FAKE/sets        the same, asked for sets of copies: <label>|<owner>|<name>
+# $FAKE/session     a script that runs while the container does, as its agent; its status is
+#                   the container's
+# $FAKE/looks       a line for each look at a set (copies_judge), written before
+# $FAKE/look        a script that runs in such a look, before copy-judge.sh
 # $FAKE/bad         calls that it refused
 # $FAKE/volumes/    the volumes there are (lib-fake-docker-volume.sh)
 mkdir "$TMP/bin"
 cat > "$TMP/bin/docker" <<FAKE_DOCKER
 #!/usr/bin/env bash
-FAKE="$TMP/fake"
-case "\$1 \${2:-}" in
-  'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "\$FAKE/volumes" "\$@" ;;
-  'run -it')  shift; printf '%s\n' "\$@" > "\$FAKE/run" ;;
-  'ps '*)     cat "\$FAKE/containers" ;;
-  'image inspect'|'info '*|'context '*) ;;
-  *)          printf '%s\n' "\$*" >> "\$FAKE/bad"; echo "docker: a command nobody knows: \$*" >&2; exit 125 ;;
+FAKE="$TMP/fake" REPO_DIR="$REPO_DIR"
+FAKE_DOCKER
+cat >> "$TMP/bin/docker" <<'FAKE_DOCKER'
+bad() { printf '%s\n' "$*" >> "$FAKE/bad"; echo "docker: a command nobody knows: $*" >&2; exit 125; }
+# look <argument>…: what copies_judge hands to `docker run`, on this machine: each copy is
+# laid out under a folder of its own, where the container has it, and copy-judge.sh looks
+# at it there.
+look() {
+  local vm from to how a rc=0
+  local -a args=()
+  vm="$(mktemp -d "$FAKE/vm.XXXXXX")" && mkdir "$vm/tmp" || exit 125
+  while [[ "$1" == -* ]]; do
+    case "$1" in
+      --rm|--pull=never|--read-only) shift ;;
+      --name|--network|--tmpfs|--memory|--memory-swap|--pids-limit|--user|--entrypoint|-e) shift 2 ;;
+      -v)
+        IFS=: read -r from to how <<< "$2"; shift 2
+        [[ "$how" == ro && -e "$from" ]] || bad "a look with a mount that is not read-only, or of nothing: $from:$to:$how"
+        case "$to" in
+          /copy-judge.sh) cp "$from" "$vm/copy-judge.sh" ;;
+          /workspace/*) mkdir -p "$vm${to%/*}" && cp -Rp "$from" "$vm$to" || exit 125 ;;
+          *) bad "a look with a mount nobody knows: $from:$to" ;;
+        esac ;;
+      *) bad "a look with an option nobody knows: $1" ;;
+    esac
+  done
+  [[ "$1 $2" == 'ai-containers-seed -k' ]] || bad "a look at a set: $*"
+  shift 4                                                  # the image, -k 2 <seconds>
+  for a in "$@"; do
+    a="${a//\/copy-judge.sh/"$vm/copy-judge.sh"}"
+    [[ "$a" != /workspace/* ]] || a="$vm$a"
+    args+=("$a")
+  done
+  [[ ! -e "$FAKE/look" ]] || bash "$FAKE/look" || exit
+  TMPDIR="$vm/tmp" "${args[@]}" || rc=$?
+  chmod -R u+rwX "${vm:?}"; rm -rf "${vm:?}"
+  exit "$rc"
+}
+case "$1 ${2:-}" in
+  'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$FAKE/volumes" "$@" ;;
+  'run -it')  shift; printf '%s\n' "$@" > "$FAKE/run.new"; mv "$FAKE/run.new" "$FAKE/run"
+              [[ ! -e "$FAKE/session" ]] || exec bash "$FAKE/session" ;;
+  'run --rm') shift; echo look >> "$FAKE/looks"; look "$@" ;;
+  'rm -f') ;;
+  'ps '*)     if [[ "$*" == *label=ai-containers.copyset* ]]; then cat "$FAKE/sets"; else cat "$FAKE/containers"; fi ;;
+  'image inspect') if [[ -e "$FAKE/no-image" ]]; then echo "Error: No such image: $3" >&2; exit 1; fi ;;
+  'info '*|'context '*) ;;
+  *) bad "$@" ;;
 esac
 FAKE_DOCKER
 # runme.sh asks gh for a token, and yours is none of this test's business.
@@ -118,7 +165,7 @@ world() {
   rm -rf "${HOME_DIR:?}" "${FAKE:?}"
   mkdir -p "$FAKE" "$DEV/vault/.obsidian" "$HOME_DIR/.ai-containers"
   LAUNCHER="$DEV/bookstore/.ai-containers"
-  : > "$FAKE/containers"
+  : > "$FAKE/containers"; : > "$FAKE/sets"
   printf '%064d\n' 0 > "$HOME_DIR/.ai-containers/project-id.key"     # else a new one for each home
   project bookstore
   for r in specs docs architecture ui lib; do repository "$DEV/$r"; done
@@ -135,17 +182,113 @@ world() {
 # nothing of the environment this test runs in. RC is its status, $ERR what it said, $RUN
 # the `docker run` it composed, empty where it did not get so far.
 RC=0 ERR="$TMP/err" RUN="$TMP/run"
-launch() {
+launcher() {  # the process of a launch: this shell becomes it
   local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb
     AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
   while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
+  cd "$LAUNCHER" && exec ${sigpre[@]+"${sigpre[@]}"} env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@"
+}
+launch() {
   rm -f "${FAKE:?}/run"
-  ( cd "$LAUNCHER" && exec env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@" ) >"$TMP/out" 2>"$ERR" </dev/null
+  ( launcher "$@" ) >"$TMP/out" 2>"$ERR" </dev/null
   RC=$?
   if [[ -e "$FAKE/run" ]]; then cp "$FAKE/run" "$RUN"; else : > "$RUN"; fi
 }
-said() { head -c 600 "$ERR" | tr '\n' ' '; }
+said() { head -c "${1:-900}" "$ERR" | tr '\n' ' '; }
+
+# start <file> [NAME=value]… [argument]…: a launch that goes on beside this test, in a
+# process group of its own as at a terminal, once it or what it runs has made <file> in $FAKE.
+# STARTED is its process. Its docker run is in $FAKE/run; ends waits for it.
+STARTED="" sigpre=()
+# A signal that this test was started to ignore no bash can trap; GNU's env can undo that.
+if env --default-signal=INT true 2>/dev/null; then sigpre=(env '--default-signal=INT,TERM,HUP'); fi
+start() {
+  local i file="$FAKE/$1"
+  shift
+  rm -f "${FAKE:?}/run" "${file:?}"
+  set -m
+  launcher "$@" >"$TMP/out" 2>"$ERR" </dev/null &
+  STARTED=$!
+  set +m
+  for (( i = 0; i < 1200; i++ )); do
+    [[ ! -e "$file" ]] || return 0
+    running || break
+    sleep 0.05
+  done
+  fail "SCAFFOLD: the launch did not get as far as ${file##*/}: $(said)"
+  return 1
+}
+running() { [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$STARTED"$'\n'* ]]; }
+# signal <name>: to the whole group of the launch that start began, as a terminal does it, and
+# only while that is still this shell's own: a number that was kept can be anybody's.
+signal() { ! running || kill "-$1" -- "-$STARTED"; }
+ends() {  # RC is its status; it is ended after a minute
+  local i
+  for (( i = 0; i < 1200; i++ )); do running || break; sleep 0.05; done
+  (( i < 1200 )) || { signal KILL; fail "SCAFFOLD: the launch did not come to an end: $(said)"; }
+  wait "$STARTED" 2>/dev/null; RC=$?
+  if [[ -e "$FAKE/run" ]]; then cp "$FAKE/run" "$RUN"; else : > "$RUN"; fi
+}
+
+# ── What a launch mounted ────────────────────────────────────────────────────
+
+SETS="$HOME_DIR/ai-containers-copies"
+has() {  # <what> <line>…: each is an argument of the docker run
+  local line what="$1"; shift
+  for line in "$@"; do
+    grep -qxF -e "$line" "$RUN" \
+      || { fail "$what: not in the docker run: $line (status $RC): $(grep -e /workspace -e copyset "$RUN" | head -30 | tr '\n' ' '); said: $(said)"; return; }
+  done
+  pass "$what"
+}
+has_not() {  # <what> <text>…: none is anywhere in the docker run, which there was
+  local text what="$1"; shift
+  [[ -s "$RUN" ]] || { fail "$what: it was not launched (status $RC): $(said)"; return; }
+  for text in "$@"; do
+    ! grep -qF -e "$text" "$RUN" || { fail "$what: in the docker run: $(grep -F -e "$text" "$RUN" | head -5 | tr '\n' ' ')"; return; }
+  done
+  pass "$what"
+}
+# names_no <what> <original>…: no argument names one, nor anything in it. Its launcher folder
+# is where the launch itself runs, and where the agent's output directories are.
+names_no() {
+  local original line what="$1"; shift
+  [[ -s "$RUN" ]] || { fail "$what: it was not launched (status $RC): $(said)"; return; }
+  for original in "$@"; do
+    while IFS= read -r line; do
+      line="${line//"$original/.ai-containers"/}"
+      [[ "$line" != *"$original"* ]] || { fail "$what: the docker run names $original: $line"; return; }
+    done < "$RUN"
+  done
+  pass "$what"
+}
+# mark, unchanged <what> <original>…: nothing in there was written, made or removed since
+# mark, by the change time, which nobody can set back.
+mark() { : > "$TMP/marked"; sleep 0.05; }
+unchanged() {
+  local original found what="$1"; shift
+  for original in "$@"; do
+    found="$(find "$original" -path "$original/.ai-containers" -prune -o -cnewer "$TMP/marked" -print | head -5)"
+    [[ -z "$found" ]] || { fail "$what: changed: $found"; return; }
+  done
+  pass "$what"
+}
+says() {  # <what> <line>…: each is a whole line of what the launch said
+  local line what="$1"; shift
+  for line in "$@"; do grep -qxF -e "$line" "$ERR" || { fail "$what: not said: [$line], but: $(said 2000)"; return; }; done
+  pass "$what"
+}
+is() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [$2], got [$3] (status $RC): $(said)"; fi; }  # <what> <expected> <got>
+# held <project's folder>: the sets that a launch which still runs has, on one line.
+held() {
+  local record pid
+  for record in "$SETS/$1"/.sets/[1-9]*/launch; do
+    [[ -e "$record" ]] || continue
+    read -r pid _ < "$record"
+    ! kill -0 "$pid" 2>/dev/null || { record="${record%/launch}"; printf '%s ' "${record##*/}"; }
+  done
+}
 
 # ── off_is_today ─────────────────────────────────────────────────────────────
 
@@ -248,11 +391,15 @@ refused() {
   pass "$1"
 }
 # asked <what> <SANDBOX_COPIES> [<set>]: the last launch was to work in copies as said here,
-# and did not start in the originals as if they were copies.
-# Task 6 of docs/superpowers/plans/2026-12-26-container-copies.md puts what that launch
-# mounts in place of this check, as it puts the copies in place of _copies_not_yet.
+# and did not start in the originals as if they were copies. A set that is asked for by its
+# number is not there, which is said; else the copies of these launches are mounted.
 asked() {
-  refused "$1" "to work in copies (SANDBOX_COPIES=$2${3:+, --copy $3})"
+  local project
+  if [[ -n "${3:-}" ]]; then refused "$1" "there is no set $3"; return; fi
+  project="${LAUNCHER%/.ai-containers}"; project="${project##*/}"
+  if [[ "$2" == specs ]]; then grep -qx "$SETS/.*/1/specs:/workspace/specs:rw" "$RUN"
+  else grep -qxF "/workspace/$project-1" "$RUN" && grep -qF "/1/$project:/workspace/$project-1:rw" "$RUN"; fi \
+    && pass "$1" || fail "$1: it does not work in copies ($2; status $RC): $(said)"
 }
 
 case_args() {
@@ -287,16 +434,19 @@ case_args() {
 
 case_settings() {
   world
-  launch SANDBOX_COPIES=specs restricted ..;       asked "SANDBOX_COPIES=specs" specs
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..; asked "SANDBOX_COPIES=specs" specs
   launch SANDBOX_COPIES=on restricted .. --copy 3; asked "SANDBOX_COPIES=on --copy 3" on 3
   printf 'SANDBOX_COPIES=specs\n' > "$LAUNCHER/sandbox.local.env"
   takes "sandbox.local.env" "specs||"
   takes "the shell wins over it" "off||" SANDBOX_COPIES=off
   printf 'SANDBOX_MODE=open\n' >> "$LAUNCHER/sandbox.local.env"
-  launch; asked "sandbox.local.env, mode and all" specs
+  launch SPECS_PATH="$DEV/specs"; asked "sandbox.local.env, mode and all" specs
   launch --no-copies
   if (( RC == 0 )) && grep -qx DEV_CONTAINER_MODE=open "$RUN"; then pass "--no-copies alone, with the mode of the file"
   else fail "--no-copies alone, with the mode of the file (status $RC): $(said)"; fi
+  rm "$LAUNCHER/sandbox.local.env"
+  printf 'SANDBOX_COPIES=specs\n' > "$LAUNCHER/sandbox.env"
+  launch SPECS_PATH="$DEV/specs" restricted ..; asked "sandbox.env" specs
 }
 
 case_bad_value() {
@@ -396,6 +546,92 @@ case_old_runme() {
     launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
     if grep -q 'hands no arguments on' "$ERR"; then fail "template $newest is taken for an old one: $(said)"; else pass "template $newest is not taken for an old one"; fi
   done
+}
+
+# ── A launch in copies ───────────────────────────────────────────────────────
+
+case_on() {
+  world; mark
+  launch SANDBOX_COPIES=on SPECS_PATH='~/dev/specs' restricted ..
+  is "on: it is launched" 0 "$RC"
+  has "on: the working directory and the specs are the copies" \
+    "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" "$SETS/bookstore/1/specs:/workspace/specs:rw"
+  is "on: the container starts in the copy" "-w /workspace/bookstore-1" "$(grep -A1 -x -e -w "$RUN" | tr '\n' ' ' | sed 's/ $//')"
+  has "on: the specs keep their place" SPECS_PATH=/workspace/specs
+  names_no "on: no argument names an original" "$DEV/bookstore" "$DEV/specs"
+  unchanged "on: nothing in the originals changed" "$DEV/bookstore" "$DEV/specs"
+  is "on: the container is told where its copies are" "AI_CONTAINER_COPIES=/workspace/specs /workspace/bookstore-1" \
+    "$(grep -A1 -e '^AI_CONTAINER_COPIES=' "$RUN" | tr '\n' ' ' | sed 's/ $//')"
+  is "on: the copy is a repository of its own, on the default branch" "main $(git -C "$DEV/bookstore" rev-parse main)" \
+    "$(git -C "$SETS/bookstore/1/bookstore" rev-parse --abbrev-ref HEAD main | tr '\n' ' ' | cut -d' ' -f1) $(git -C "$SETS/bookstore/1/bookstore" rev-parse main)"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  has "on: the next launch has the same copies" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" "$SETS/bookstore/1/specs:/workspace/specs:rw"
+}
+
+case_specs_only() {
+  world
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
+  has "specs_only: the specs are a copy, the working directory is not" \
+    "$SETS/bookstore/1/specs:/workspace/specs:rw" "$DEV/bookstore:/workspace/bookstore:rw" /workspace/bookstore SPECS_PATH=/workspace/specs
+  has "specs_only: only the copy is named as one" AI_CONTAINER_COPIES=/workspace/specs
+  has_not "specs_only: there is no copy of the working directory" "$SETS/bookstore/1/bookstore" /workspace/bookstore-1
+  names_no "specs_only: the original of the specs is not named" "$DEV/specs"
+  launch SANDBOX_COPIES=specs restricted ..
+  has "specs_only: without specs there is nothing to copy, and the launch is as ever" "$DEV/bookstore:/workspace/bookstore:rw"
+  has_not "specs_only: with no set" copyset AI_CONTAINER_COPIES
+}
+
+case_label_and_name() {
+  local pid name dev="$DEV"
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  has "label_and_name: the label names project and set" --label ai-containers.copyset=bookstore/1
+  name="$(sed -n 's/^AI_CONTAINER_NAME=//p' "$RUN")" pid="${name##*-}"
+  is "label_and_name: the name holds the set" "bookstore-1-$pid|$name" "$name|$(grep -A1 -x -e --name "$RUN" | tail -n 1)"
+  is "label_and_name: and ends in a process number" "" "${pid//[0-9]/}"
+  launch SANDBOX_COPIES=on CONTAINER_NAME=mine restricted ..
+  has "label_and_name: a name of yours stays, and the label names the set" mine AI_CONTAINER_NAME=mine ai-containers.copyset=bookstore/1
+
+  # Another project of that name, while a container of the first runs.
+  printf 'bookstore/1||mine\n' > "$FAKE/sets"
+  mkdir -p "$HOME_DIR/other"
+  DEV="$HOME_DIR/other"; project bookstore; LAUNCHER="$DEV/bookstore/.ai-containers"
+  launch SANDBOX_COPIES=on restricted ..
+  is "label_and_name: another project of that name has a folder of its own, and set 1 there" yes \
+    "$(grep -qE '^ai-containers\.copyset=bookstore_[0-9]+/1$' "$RUN" && grep -qE "^$SETS/bookstore_[0-9]+/1/bookstore:/workspace/bookstore-1:rw$" "$RUN" && echo yes)"
+  DEV="$dev"
+}
+
+case_record_until_the_end() {
+  world
+  # While the container runs, and while what it left is looked at, the set is this launch's.
+  printf 'cat "%s"/bookstore/.sets/1/launch > "%s/while-running"; exit 7\n' "$SETS" "$FAKE" > "$FAKE/session"
+  printf 'cat "%s"/bookstore/.sets/1/launch > "%s/while-looking"\n' "$SETS" "$FAKE" > "$FAKE/look"
+  launch SANDBOX_COPIES=on restricted ..
+  is "record_until_the_end: the container's status is the launch's" 7 "$RC"
+  is "record_until_the_end: the set is held while the container runs" "$(sed -n 's/^AI_CONTAINER_NAME=bookstore-1-//p' "$RUN")" "$(cut -d' ' -f1 "$FAKE/while-running")"
+  is "record_until_the_end: and while it is looked at afterwards" "$(cat "$FAKE/while-running")" "$(cat "$FAKE/while-looking" 2>&1)"
+  is "record_until_the_end: then it is given back" "gone" "$([[ -e "$SETS/bookstore/.sets/1/launch" ]] || echo gone)"
+  is "record_until_the_end: and what was found is kept" "1" "$(grep -c . "$FAKE/looks")"
+  rm "$FAKE/session" "$FAKE/look"
+}
+
+case_free_again() {
+  local git="$SETS/bookstore/1/bookstore/.git"
+  world
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  is "free_again: the premise, a launch leaves things in the copy's git directory" "commondir config.worktree" \
+    "$(cd "$git" && ls commondir config.worktree 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+  rm "$FAKE/looks"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  has "free_again: a session that changed nothing leaves the set free" ai-containers.copyset=bookstore/1
+  is "free_again: which is known without another look, but for the one at the end" 1 "$(grep -c . "$FAKE/looks")"
+  rm "$SETS/bookstore/.sets/1/judged"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  has "free_again: also where it is looked at anew" ai-containers.copyset=bookstore/1
+  printf 'x\n' > "$SETS/bookstore/1/specs/note.txt"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  has "free_again: one that left a new file does not" ai-containers.copyset=bookstore/2
 }
 
 for c in "${cases[@]}"; do
