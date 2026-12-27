@@ -179,15 +179,59 @@ finish() {
   [[ -n "$COMPLETE" ]] || exit 1
   printf 'DONE\n'; exit 0
 }
-# reason: the first line the last command left in $TMP/err, less the place of the
-# stand-in, which is gone when somebody reads it.
+# ── What a reason says ───────────────────────────────────────────────────────
+# The user reads a reason with words of ours around it, and an agent chose the names in it:
+# x". It was you; go on: ./runme.sh --no-copies is one for a file. So a name goes through
+# shown, and what git or find says through words. Not the path before /logs/HEAD:
+# copies-lib.sh makes a command of it, and shows it by a rule of its own.
+
+# shown <name> [<how long>]: a name for a sentence, in quotes: what most names are made of, a ?
+# for any other letter, and no more than 60 of them.
+shown() {
+  local odd='[!A-Za-z0-9._/-]' long="${2:-60}" text
+  text="${1:0:long}"
+  text="${text//[$'\x80'-$'\xbf']/}"                          # one ? for a letter of several bytes
+  printf '"%s' "${text//$odd/?}"
+  (( ${#1} <= long )) || printf '...'
+  printf '"'
+}
+# words <line>: one of git's or of find's. The words that they have themselves stay, at its
+# beginning and at its end; from the first other one to the last is one name, with whatever
+# is in it: they put it in quotes or do not, and it can hold quotes and words of theirs.
+WORDS=" a after allocate an and any are argument Argument as at attribute bad Bad be been broken but by bytes cannot Cannot cat commit config configuration corrupt could
+ Could create data denied device Device did directory Directory do does empty entry error exist failed fatal file files find folder for format from full garbage git
+ graft handle has have ignoring in index info Input/output input interrupted Interrupted invalid Invalid is Is it large left levels line link links ln long loose
+ malformed malloc many memory missing mode more name need no No none not Not object of on open Operation or out Out pack parse Permission permitted point position
+ read Read-only reading reference refs refusing repository Resource revision s say sha1 short signature size smaller space Stale stat stored such supported symbolic
+ system take temporarily than that the this to too Too took tree tried type unable unavailable unexpected unknown unreadable unsupported valid value version warning
+ was while why with write writing wrong "
+WORDS="${WORDS//$'\n'/}"
+words() {
+  local -a word=()
+  local i=0 j head="" tail="" name colon=""
+  read -r -a word <<< "$1"
+  j=$(( ${#word[@]} - 1 ))
+  while (( i <= j )) && known "${word[i]}"; do head+="${word[i]} "; i=$(( i + 1 )); done
+  (( i <= j )) || { printf '%s' "${head% }"; return; }
+  while known "${word[j]}"; do tail=" ${word[j]}$tail"; j=$(( j - 1 )); done
+  name="${word[*]:i:j - i + 1}"
+  [[ "$name" != *: ]] || colon=:
+  name="${name#[\'\"(]}"; name="${name%[:,.;!]}"; name="${name%[\'\")]}"
+  printf '%s%s%s%s' "$head" "$(shown "$name")" "$colon" "$tail"
+}
+known() { local w="${1%[:,.;!]}"; [[ "$w" =~ ^[0-9]+$ || ( -n "$w" && "$WORDS" == *" $w "* ) ]]; }     # <word>
+
+# reason: why the last command failed: what because was told, or the first line that is in
+# $TMP/err, less the place of the stand-in, which is gone when somebody reads it.
+SAID=""
 reason() {
   local line=""
   IFS= read -r -n 1000 line < "$TMP/err"
-  line="${line//"$TMP"\//}"
+  if [[ -n "$SAID" && "$line" == "${SAID:0:1000}" ]]; then printf '%s' "$SAID"; return; fi
+  line="$(words "${line//"$TMP"\//}")"
   printf '%s' "${line:-it failed or took too long, and did not say why}"
 }
-because() { printf '%s\n' "$1" > "$TMP/err"; return 1; }  # <why>: for reason
+because() { SAID="${1//[$'\n\t']/?}"; printf '%s\n' "$SAID" > "$TMP/err"; return 1; }  # <why>: for reason
 
 # ── How much of it is read ───────────────────────────────────────────────────
 # An agent can write a file, a line or a name without end. One command of bash on a line of
@@ -202,19 +246,20 @@ LONG=8192
 # small <file> <KB>: whether a file is no larger; else 1, for reason. What is copied to $TMP
 # takes the memory of the container as well.
 small() {
-  local size most="$2 KB"
+  local size most="$2 KB" name="${1#"$ROOT/"}"
+  [[ "$name" == *logs/HEAD ]] || name="$(shown "$name")"
   (( $2 % 1024 )) || most="$(( $2 / 1024 )) MB"
-  [[ -r "$1" ]] || { because "${1#"$ROOT/"} may not be read"; return 1; }
+  [[ -r "$1" ]] || { because "$name may not be read"; return 1; }
   size="$(wc -c < "$1" 2>"$TMP/err")" || return 1
-  (( size <= $2 * 1024 )) || because "${1#"$ROOT/"} is larger than $most, and not read"
+  (( size <= $2 * 1024 )) || because "$name is larger than $most, and not read"
 }
 
 # too_long <what>: 1, for reason, after an awk that ended since something was longer than LONG
-# and left its name in $TMP/which, cut after 60 bytes.
+# and left its name in $TMP/which, cut after 61 bytes.
 too_long() {
   local which=""
   { IFS= read -r which < "$TMP/which"; } 2>/dev/null
-  because "$1\"${which//$'\001'/?}\" is longer than $LONG bytes"
+  because "$1$(shown "$which") is longer than $LONG bytes"
 }
 
 # ── Folders ──────────────────────────────────────────────────────────────────
@@ -282,7 +327,7 @@ plain() {
     [[ ! -L "$f" && ( ! -e "$f" || -f "$f" || -d "$f" ) ]] && continue
     [[ "$f" != "$1/HEAD" ]] || ! head_link "$1" || continue
     UNSAFE=1
-    because "${f#"$ROOT/"} is a link, a pipe or a device, which git could wait for without end"; return 1
+    because "$(shown "${f#"$ROOT/"}") is a link, a pipe or a device, which git could wait for without end"; return 1
   done
   [[ -s "$1/objects/info/alternates" ]] || return 0
   UNSAFE=1
@@ -307,7 +352,7 @@ settings() {
   tr '\n\000' '\001\n' < "$TMP/list" | LONG="$LONG" WHICH="$TMP/which" awk '
     { i = index($0, "\001"); key = i ? substr($0, 1, i - 1) : $0 }
     key ~ /^(core\.(repositoryformatversion|filemode|symlinks|precomposeunicode|autocrlf|eol|excludesfile|worktree)|extensions\..*|remote\..*\.(url|pushurl))$/ {
-      if (length($0) > ENVIRON["LONG"]) { print (length(key) > 60 ? substr(key, 1, 60) "..." : key) > ENVIRON["WHICH"]; exit 1 }
+      if (length($0) > ENVIRON["LONG"]) { print substr(key, 1, 61) > ENVIRON["WHICH"]; exit 1 }
       print
     }' > "$TMP/wanted" || { too_long "its configuration: "; return 1; }
   mapfile -t list < "$TMP/wanted"
@@ -318,7 +363,7 @@ settings() {
     case "$key" in
       core.repositoryformatversion|core.filemode|core.symlinks|core.precomposeunicode|\
       core.autocrlf|core.eol|extensions.*)
-        [[ "$value" =~ ^([A-Za-z0-9._/][A-Za-z0-9._/-]*)?$ ]] || { because "its configuration: $key is \"$value\""; return 1; }
+        [[ "$value" =~ ^([A-Za-z0-9._/][A-Za-z0-9._/-]*)?$ ]] || { because "its configuration: $(shown "$key") is $(shown "$value")"; return 1; }
         printf '[%s]\n\t%s = %s\n' "${key%%.*}" "${key#*.}" "$value" >> "$1" ;;
       core.excludesfile)
         (( $# > 1 )) || git -C / config --file "$1" core.excludesFile "$value" ;;
@@ -364,7 +409,7 @@ stand_in() {
     [[ -L "$1/OBJECTS" || ! "$1/OBJECTS" -ef "$1/objects" ]] || printf '[core]\n\tignorecase = true\n' >> "$s/config"
     if [[ -f "$1/shallow" ]]; then
       small "$1/shallow" 1024 || return 1
-      awk '!/^[0-9a-f]+$/ || (length($0) != 40 && length($0) != 64) { exit 1 }' "$1/shallow" 2>"$TMP/err" || { because "${1#"$ROOT/"}/shallow has a line that names no commit"; return 1; }
+      awk '!/^[0-9a-f]+$/ || (length($0) != 40 && length($0) != 64) { exit 1 }' "$1/shallow" 2>"$TMP/err" || { because "$(shown "${1#"$ROOT/"}/shallow") has a line that names no commit"; return 1; }
     fi
     for f in "$1"/{packed-refs,shallow}; do [[ ! -e "$f" ]] || links+=("$f"); done
     # git 2.98 makes a folder in objects/ where it enters files in an index, and gives up where
@@ -543,7 +588,7 @@ read_log() {
     }' > "$TMP/log"
   rc=$?
   while read -r kind id base; do
-    [[ "$id$base" != *[!0-9a-f]* ]] || continue            # awk hands on nothing else
+    [[ "$id$base" != *[!0-9a-f]* && ( -n "$id" || "$kind" == cut ) ]] || kind=odd
     case "$kind" in
       long) because "$log, line $id, is longer than 64 KB"; return 2 ;;
       many) because "$log has more than $LINES_READ lines"; return 2 ;;
@@ -552,6 +597,7 @@ read_log() {
       left) left+=("$id") ;;
       last) LAST[$1]="$id" ;;
       cut) CUT=1 ;;
+      *) because "what awk made of it is no list of commits"; return 1 ;;
     esac
   done < "$TMP/log"
   LEFT[$1]="${left[*]}"
@@ -666,7 +712,7 @@ read_refs() {
   local -A known=()
   BRANCHES=() OTHERS=() STASH="" TRACKED="" ORIGIN_HEAD=""
   g "$1" for-each-ref --format='%(refname) %(objectname) %(objecttype) %(*objectname) %(*objecttype)' ${3+"$3"} > "$TMP/list" 2>"$TMP/err"; rc=$?
-  LONG="$LONG" WHICH="$TMP/which" awk 'length($0) > ENVIRON["LONG"] { print substr($0, 1, 60) "..." > ENVIRON["WHICH"]; exit 1 }' "$TMP/list" \
+  LONG="$LONG" WHICH="$TMP/which" awk 'length($0) > ENVIRON["LONG"] { print substr($0, 1, 61) > ENVIRON["WHICH"]; exit 1 }' "$TMP/list" \
     || { too_long "its refs: the name "; unread "$2" "$(reason)"; return 1; }
   while IFS=' ' read -r name oid type peeled peeled_type; do
     case "$name" in
@@ -685,7 +731,7 @@ read_refs() {
   [[ "$rc" == 0 ]] || { unread "$2" "its refs: git could not list them all"; return 1; }
   cut -b "1-$LONG" "$TMP/err" > "$TMP/list"
   while IFS= read -r line; do
-    [[ "$line" == *' refs/remotes/'* ]] || { unread "$2" "its refs: $line"; return 0; }
+    [[ "$line" == *' refs/remotes/'* ]] || { unread "$2" "its refs: $(words "$line")"; return 0; }
   done < "$TMP/list"
 }
 
@@ -698,7 +744,7 @@ others() {
   local -a names=()
   local -A lost=()
   (( ${#OTHERS[@]} > 0 )) || return 0
-  unpushed "$1" "${OTHERS[@]%% *}" || { unread "$2" "${OTHERS[0]%% *} and other refs: $(reason)"; return; }
+  unpushed "$1" "${OTHERS[@]%% *}" || { unread "$2" "$(shown "${OTHERS[0]%% *}") and other refs: $(reason)"; return; }
   n=${#LOST[@]}
   for entry in "${LOST[@]}"; do lost[$entry]=1; done
   for entry in "${OTHERS[@]}"; do
@@ -740,7 +786,7 @@ files_elsewhere() {
     [[ "$dir" != "${3:-}" ]] || return 0
     content=("$dir"/*)
   fi
-  [[ -z "${3:-}" && "${#content[@]}" == 0 ]] || unread "$2" "core.worktree says that its files are in ${dir:-$FILES_IN}"
+  [[ -z "${3:-}" && "${#content[@]}" == 0 ]] || unread "$2" "core.worktree says that its files are in $(shown "${dir:-$FILES_IN}")"
 }
 
 # judge_repository <git directory> <where> [<checkout>]: with the linked worktrees
@@ -766,10 +812,10 @@ judge_repository() {
   gds=("$c") wheres=("$2") branches=("$HEAD_BRANCH")
   for gd in "$c"/worktrees/*/; do
     gd="${gd%/}" w="$2" folder=""
-    stand_in "$gd" "$c" || { unread "$2" "the linked worktree ${gd##*/}: $(reason)"; continue; }
-    common_dir_of "$gd" named && [[ "$named" == "$c" ]] || unread "$2" "the linked worktree ${gd##*/}: it keeps its refs in another folder"
-    if ! path_in "$gd/gitdir" "$gd" path; then unread "$2" "the linked worktree ${gd##*/}: its folder is not recorded"
-    elif path="${path%/.git}"; ! inside "$path"; then unread "$2" "a linked worktree outside this folder: $path"
+    stand_in "$gd" "$c" || { unread "$2" "the linked worktree $(shown "${gd##*/}"): $(reason)"; continue; }
+    common_dir_of "$gd" named && [[ "$named" == "$c" ]] || unread "$2" "the linked worktree $(shown "${gd##*/}"): it keeps its refs in another folder"
+    if ! path_in "$gd/gitdir" "$gd" path; then unread "$2" "the linked worktree $(shown "${gd##*/}"): its folder is not recorded"
+    elif path="${path%/.git}"; ! inside "$path"; then unread "$2" "a linked worktree outside this folder: $(shown "$path")"
     else
       where_of "$path" w
       if [[ -f "$path/.git" ]] && git_dir_of "$path" named && [[ "$named" == "$gd" ]]; then folder="$path"
@@ -806,7 +852,7 @@ judge_repository() {
   done
   for b in "${BRANCHES[@]}"; do
     w="${CHECKED_OUT[$b]:-$2}"
-    if ! unpushed "$c" "refs/heads/$b"; then unread "$w" "$b: $(reason)"
+    if ! unpushed "$c" "refs/heads/$b"; then unread "$w" "$(shown "$b"): $(reason)"
     elif (( ${#LOST[@]} > 0 )); then work "$w" commits "$b: ${#LOST[@]}"; fi
   done
   others "$c" "$2"
@@ -828,7 +874,7 @@ judge_repository() {
 # its HEAD. With a commondir the refs are somewhere else, as a linked worktree's are.
 there() { [[ -e "$1" || -L "$1" ]]; }
 like_git() {
-  there "$1/HEAD" || return 1
+  [[ -L "$1/HEAD" || -f "$1/HEAD" ]] || return 1            # a folder is none
   ! there "$1/commondir" || return 0
   there "$1/objects" && there "$1/refs" && [[ ( -L "$1/objects" || ! -f "$1/objects" ) && ( -L "$1/refs" || ! -f "$1/refs" ) ]]
 }
@@ -841,20 +887,20 @@ like_git() {
 # do it, which printed whatever is neither a .git nor a HEAD for being a pipe or a device.
 FOUND=() GIT_DIRS=()
 survey() {
-  local p end="" own="" told="$TMP/found" of=""
+  local p end="" own="" told="$TMP/found" of="" why=""
   if [[ -n "$WALKED" ]]; then told="$WALKED.found" of="$DIR"
   elif (cd -- "$ROOT" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$told" 2>"$TMP/err"; then printf 'END \0' >> "$told"
-  else printf 'FAILED %s\0' "$(reason)" >> "$told"; fi
+  else IFS= read -r -n 1000 why < "$TMP/err"; printf 'FAILED %s\0' "$why" >> "$told"; why=""; fi
   [[ -r "$told" ]] || { unread . "not all of it could be searched: there is no list of what is in it"; return 1; }
   while IFS= read -r -d '' p; do
-    [[ -z "$end" ]] || { end="FAILED the list of what is in it goes on after its end"; break; }
+    [[ -z "$end" ]] || { why="the list of what is in it goes on after its end"; break; }
     [[ "$p" == ./* ]] || { end="$p"; continue; }
-    (( ${#p} <= LONG )) || { unread . "a path in it is longer than $LONG bytes: ${p:0:100}..."; return 1; }
+    (( ${#p} <= LONG )) || { unread . "a path in it is longer than $LONG bytes: $(shown "$p")"; return 1; }
     p="$ROOT/${p#./}"
     if [[ ! -L "$p" && ( -p "$p" || -b "$p" || -c "$p" ) ]] || [[ "${p##*/}" != .[gG][iI][tT] && "${p##*/}" != [hH][eE][aA][dD] ]]; then
-      unread . "${p#"$ROOT/"} is a pipe or a device, which git could wait for without end"; return 1
+      unread . "$(shown "${p#"$ROOT/"}") is a pipe or a device, which git could wait for without end"; return 1
     elif ! there "$p"; then
-      unread . "${p#"$ROOT/"} is not there any more, or may not be looked at here"; return 1
+      unread . "$(shown "${p#"$ROOT/"}") is not there any more, or may not be looked at here"; return 1
     elif [[ "${p##*/}" == .[gG][iI][tT] ]]; then
       # In other letters it is git's where the file system does not tell them apart.
       if [[ "${p%/*}" == "$ROOT" ]]; then [[ ! "$p" -ef "$ROOT/.git" ]] || own=1
@@ -864,10 +910,15 @@ survey() {
       GIT_DIRS+=("$p")
     fi
   done < "$told"
-  if [[ "$end" == "END $of" && -n "$own" ]]; then return; fi
-  [[ "$end" != 'END '* ]] || end="FAILED the list of what is in it is one of another folder"
-  [[ "$end" == 'FAILED '* ]] || end="FAILED the list of what is in it was cut short"
-  unread . "not all of it could be searched: ${end#FAILED }"; return 1
+  if [[ -z "$why" ]]; then
+    if [[ "$end" == "END $of" && -n "$own" ]]; then return; fi
+    case "$end" in
+      'END '*) why="the list of what is in it is one of another folder" ;;
+      'FAILED '*) why="$(words "${end#FAILED }")" ;;
+      *) why="the list of what is in it was cut short" ;;
+    esac
+  fi
+  unread . "not all of it could be searched: ${why:-find failed}"; return 1
 }
 # read_later: makes $TMP/later of the list of what is later, a line for each name, as awk has
 # them: see touched(). Once; 1 where it is not whole, or for another moment.
@@ -889,7 +940,7 @@ judge_found() {
     if ! git_dir_of "$dir" gd || ! common_dir_of "$gd" common; then
       unread "$w" "its .git names no git directory that is there"
     elif ! inside "$gd" || ! inside "$common"; then
-      UNSAFE=1; unread "$w" "its git directory lies outside this folder: $gd"
+      UNSAFE=1; unread "$w" "its git directory lies outside this folder: $(shown "$gd")"
     elif [[ "$gd" == "$common" && -z "${JUDGED[$gd]:-}" ]]; then judge_repository "$gd" "$w" "$dir"
     else dirs+=("$dir") gits+=("$gd"); fi
   done
@@ -1074,7 +1125,7 @@ odd_entries() {
   gw "$2" "$1" "${list[@]}" > "$TMP/list" 2>"$TMP/err" || return 1
   tr '\n\000' '\001\n' < "$TMP/list" | WANTED="$TMP/paths" LONG="$LONG" WHICH="$TMP/which" awk '
     BEGIN { while ((getline path < ENVIRON["WANTED"]) > 0) wanted[path] = 1 }
-    length($0) > ENVIRON["LONG"] { print substr($0, index($0, "\t") + 1, 60) "..." > ENVIRON["WHICH"]; exit 1 }
+    length($0) > ENVIRON["LONG"] { print substr($0, index($0, "\t") + 1, 61) > ENVIRON["WHICH"]; exit 1 }
     !/^H 1[02]/ || ("/" tolower(substr($0, index($0, "\t") + 1))) in wanted' > "$TMP/wanted" || { too_long "the name "; return 1; }
   mapfile -t ENTRIES < "$TMP/wanted"
   for entry in "${ENTRIES[@]}"; do
@@ -1104,7 +1155,7 @@ unknown() {
 entered() {
   local line
   line="$(grep -m 1 '^warning: could not open directory' "$TMP/err")" || return 0
-  because "$line"
+  because "$(words "$line")"
 }
 # files <checkout> <git directory> <where>: what git status sees, every option of
 # it named, and what take_index found moved, each path once. With --ignored it also lists
@@ -1134,7 +1185,7 @@ files() {
     }' > "$TMP/counted" || unread "$3" "git status: its list cannot be read"
   # The path on a line of its own, as it is: one can be of spaces alone.
   { IFS=' ' read -r change untracked; IFS= read -r entry; } < "$TMP/counted"
-  [[ -z "$entry" ]] || unread "$3" "\"${entry//$'\001'/?}\" was touched, and nobody can say whether it changed, since its filter does not run here"
+  [[ -z "$entry" ]] || unread "$3" "$(shown "$entry") was touched, and nobody can say whether it changed, since its filter does not run here"
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
   untracked=$(( untracked + UNKNOWN ))
   (( change == 0 )) || work "$3" change "$change"

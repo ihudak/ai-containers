@@ -101,10 +101,10 @@
 #       each thing, what was not checked among it; COPIES_COMMANDS, the commands that let go of
 #       its branches in linked worktrees, a line each; COPIES_MEND, what to do about a log of
 #       HEAD that was not read, for else the set is never free, as lines to print. COPIES_LEFT,
-#       COPIES_COMMANDS and COPIES_MEND are safe for a terminal, the others are not. COPIES_HALF has the copies of which only half is
-#       there, since making them was stopped (made) or removing them (removed). 0 where nothing
-#       is unfinished, 1 where something is, 2 where not all of it was read. Says once that it
-#       looks.
+#       COPIES_COMMANDS and COPIES_MEND are safe for a terminal, the others are not.
+#       COPIES_HALF has the copies of which only half is there, since making them was stopped
+#       (made) or removing them (removed). 0 where nothing is unfinished, 1 where something is,
+#       2 where not all of it was read. Says once that it looks.
 #       --kept goes by the kept answer; 3 where none holds. --outside is for a set that
 #       somebody has: only its repositories, and .git/HEAD read as text; always 2.
 #   copies_describe <n>
@@ -773,14 +773,15 @@ _copies_lists() {
 # What runs in the container: $1 is --first or empty; $2 is set where the unchanged ones of the
 # single files that git ignores are wanted as well; then a repository, its place, the moment to
 # compare ignored files with, and its lists, for each. What the script says on stderr can hold
-# any name an agent gave a file, so it gets no repository's name before it.
+# any name an agent gave a file, so it gets no repository's name before it, and a ? for all that
+# could make a sentence of it.
 # shellcheck disable=SC2016  # the container's bash expands it
 _copies_judge_prog='
 first="$1" all="$2"; shift 2
 while (( $# > 0 )); do
   bash /copy-judge.sh "$2" --walked "$4" ${first:+"$first"} ${3:+--ignored "$3"} ${all:+--singles} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() }"
   rc="${PIPESTATUS[0]}"
-  while IFS= read -r line; do printf "\t%s\n" "$line"; done < "$TMPDIR/err"
+  tr -c "A-Za-z0-9._/\n-" "?" < "$TMPDIR/err" | cut -b 1-160 | while IFS= read -r line; do printf "\t%s\n" "$line"; done
   [[ -z "$first" || "$rc" == 0 ]] || break
   [[ -z "$all" || "$rc" != 0 ]] || printf "%s\tSINGLES\n" "$1"
   shift 4
@@ -942,7 +943,7 @@ _copies_sum() {
         head[$name]=1
         # Nothing would be lost, but the next container would start on an old commit.
         [[ "$what" != - ]] || item="stands on no branch" ;;
-      WORK/unread) item="not checked: $detail" ;;
+      WORK/unread) item="not checked: $(_copies_why "$detail")" ;;
       WORK/change) item="$detail files changed"; [[ "$detail" != 1 ]] || item="1 file changed" ;;
       WORK/untracked) item="$detail new files"; [[ "$detail" != 1 ]] || item="1 new file" ;;
       WORK/stash) item="$detail stashes"; [[ "$detail" != 1 ]] || item="1 stash" ;;
@@ -1106,21 +1107,33 @@ _copies_linked() {
   local text=""
   [[ -f "$1/.git" && ! -L "$1/.git" ]] && _ac_read_bounded text head -c 4096 -- "$1/.git" && [[ "$text" == 'gitdir: '*/worktrees/* ]]
 }
+# _copies_why <reason of copy-judge.sh>: as it is shown. The names in it are safe to read there, but
+# for the path of a log, which stands before these words as it is, for _copies_mend.
+_copies_why() {
+  local LC_ALL=C odd='[!A-Za-z0-9._/-]' path rest
+  if [[ "$1" =~ ^(.*)(/logs/HEAD(,\ line\ [0-9]+,\ is\ (none\ of\ git\'s|longer\ than\ 64\ KB)|\ has\ more\ than\ [0-9]+\ lines|\ is\ larger\ than\ [0-9]+\ MB,\ and\ not\ read|\ may\ not\ be\ read))$ ]]; then
+    path="${BASH_REMATCH[1]}" rest="${BASH_REMATCH[2]}"
+    path="${path//[$'\x80'-$'\xbf']/}"                        # one ? for a letter of several bytes
+    printf '%s%s' "${path//$odd/?}" "$rest"
+  else printf '%s' "$1"; fi
+}
 # _copies_mend <n> <record>: for a log of HEAD that copy-judge.sh did not read, by its words,
 # what the user can do, safe for a terminal; for any other record nothing. The commands are for
 # the set's own container, since the host's git opens no copy. A linked worktree whose folder is
 # gone has its log all the same, and the record its old place: git calls its HEAD
-# worktrees/<name>/HEAD in the repository.
+# worktrees/<name>/HEAD in the repository. Where the place in the record is not there, as one
+# with a ? for a letter that a line cannot have, no command would do.
 _copies_mend() {
   local name kind where what detail git=git head=HEAD log look
   IFS=$'\t' read -r name kind where what detail <<< "$2"
   [[ "$kind/$what" == WORK/unread && "$detail" == *logs/HEAD* ]] || return 0
-  log="${detail%%/logs/HEAD*}"
-  if [[ "$log" == */worktrees/* ]] && [[ "$where" == . || ! -e "$COPIES_PROJECT/$1/$name/$where/.git" ]]; then
+  log="${detail%/logs/HEAD*}"
+  if [[ "$log" =~ (^|/)worktrees/[^/]+$ ]] && [[ "$where" == . || ! -e "$COPIES_PROJECT/$1/$name/$where/.git" ]]; then
     head="$(_copies_word "worktrees/${log##*/worktrees/}/HEAD")" where="${log%/worktrees/*}"
     # The checkout, or a bare repository, whose own name can end so.
     if [[ "$where" == .git ]]; then where=.; else where="${where%/.git}"; fi
   fi
+  [[ "$where" == . || -e "$COPIES_PROJECT/$1/$name/$where" ]] || return 0
   [[ "$where" == . ]] || git+=" -C $(_copies_word "$where")"
   look="$git reflog"; [[ "$head" == HEAD ]] || look+=" show $head"
   name="$(_ac_term "$name")"
@@ -1174,7 +1187,7 @@ _copies_tell() {
     main=""; [[ "$where" != . ]] || main="${COPIES_ON[/$name]:-}"
     case "$kind/$what" in
       HEAD/*) text="stands on no branch" ;;
-      WORK/unread) text="not checked: $detail"; COPIES_MEND[/$name]+="$(_copies_mend "$1" "$record" && printf .)"; COPIES_MEND[/$name]="${COPIES_MEND[/$name]%.}" ;;
+      WORK/unread) text="not checked: $(_copies_why "$detail")"; COPIES_MEND[/$name]+="$(_copies_mend "$1" "$record" && printf .)"; COPIES_MEND[/$name]="${COPIES_MEND[/$name]%.}" ;;
       WORK/change) text="$(_copies_count "$detail" "file changed" "files changed")" ;;
       WORK/untracked) text="$(_copies_count "$detail" "new file" "new files")" ;;
       WORK/stash) text="$(_copies_count "$detail" stash stashes)" ;;
