@@ -1328,6 +1328,17 @@ is "comes_and_goes: they are said, of the ignored ones the first and how many, a
   "$(sed -n 's,^WARNING: .*/comes_and_goes/,,p' "$TMP/err" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 is "comes_and_goes: with nothing else" 3 "$(wc -l < "$TMP/err" | tr -d ' ')"
 
+# A whole folder that git named, gone before the one it lay in is looked at, as node_modules
+# is while npm ci is at work. Of a file that went so nothing is said: such come and go.
+world named_and_gone; mkdir -p "$O/node_modules/x" "$O/pkg/node_modules"; commit_in "$O" pkg/tracked; g "$O" push -q origin main
+for f in node_modules/x/f pkg/node_modules/f pkg/1.env gone.env; do printf 'mine\n' > "$O/$f"; done; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; [[ "$*" != */named_and_gone/pkg* || -e "$TMP/named" ]] || { "$REAL" "$TMP/named"; mv "$O/node_modules" "$TMP/named/1"; mv "$O/pkg/node_modules" "$TMP/named/2"; rm -f "$O/gone.env"; },' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}/stub/mkdir"; [[ -d "$TMP/named/2" && ! -e "$O/gone.env" ]] || fail "named_and_gone: the premise, they went"
+stands "named_and_gone: folders and a file that went after git had named them"
+is "named_and_gone: what lies beside them is there" "mine" "$(cat "$C/pkg/1.env")"
+[[ "$(said)" == "WARNING: not in the copy, since they went while it was made: "*"/orig/named_and_gone/node_modules and 1 more " && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "named_and_gone: the folders are said, and nothing else" || fail "named_and_gone: the folders are said, and nothing else: $(said)"
+
 # One that goes when its files are copied, just before the modes are asked for. Nine, so that
 # the first and the last are asked for together.
 world went_late; for f in 1 2 3 4 5 6 7 8 9; do mkdir -p "$O/ignored/n$f"; printf 'x\n' > "$O/ignored/n$f/f"; done; chmod 700 "$O/ignored/n9"; stub 'exec "$REAL" "$@"'

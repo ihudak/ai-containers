@@ -311,7 +311,7 @@ enter() {
 # it and what they are called there, or without any for all that is in it (JOB_COUNT -1). Its
 # files are copied, links as links; each of its folders is a job of its own (-2).
 JOB_AT=() JOB_TO=() JOB_TRY=() JOB_FROM=() JOB_COUNT=() NAMES=() AS=()
-no_jobs() { JOB_AT=() JOB_TO=() JOB_TRY=() JOB_FROM=() JOB_COUNT=() NAMES=() AS=() ROOT_AT=() ROOT_TO=(); }
+no_jobs() { JOB_AT=() JOB_TO=() JOB_TRY=() JOB_FROM=() JOB_COUNT=() NAMES=() AS=() ROOT_AT=() ROOT_TO=() FOLDERS=(); }
 job() {  # <folder> <place> [<name> <its name there>]…; with / for the second, which no name can be: a pattern
   JOB_AT+=("$1") JOB_TO+=("$2") JOB_TRY+=(0)
   shift 2
@@ -324,13 +324,14 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 #   WITHIN   the folders that count, one of which a job's has to lie in;
 #   TRIES    how often a folder is copied that somebody changes meanwhile;
 #   HOLES    set for ignored files: a repository in there stays out;
+#   FOLDERS  the names (by number) that git listed as whole folders;
 #   AIMED    set by settle(), which sees to AWAY: names are not in OUT as well;
 #   SKIP     a function that says of a place whether nothing goes there.
 # And what it adds to:
 #   STILL    folders that were never quiet;      OUT    folders that lie elsewhere;
 #   SAME     what found its place taken;         ODD    pipes and devices;
 #   AWAY     names (by number) that are not there, also those of such folders;
-#   WENT     folders that were seen, and were away each time their turn came;
+#   WENT     folders that were seen, or are in FOLDERS, and were away when their turn came;
 #   REPOS    the places of the repositories;     unread the first that could not be read;
 #   MODES    the folders of each mode, by their number in MADE_AT, for same_modes().
 #
@@ -338,7 +339,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # before those of the folders in it, which are not looked at until it was quiet. For
 # where the copy's disk takes two names for one, as macOS's do with x and X, a file of
 # the second name would else be written through a link of the first.
-WITHIN=() TRIES=8 HOLES="" AIMED="" SKIP="" STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() REPOS=() unread=""
+WITHIN=() TRIES=8 HOLES="" FOLDERS=() AIMED="" SKIP="" STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() REPOS=() unread=""
 declare -A MODES=()
 MADE_AT=()
 haul() {
@@ -377,7 +378,7 @@ haul() {
           fatal) fatal="${fatal:-$text}" ;;
           odd) ODD+=("$at/$text") ;;
           same) SAME+=("$at/$text") ;;
-          absent) AWAY+=("$text") ;;
+          absent) AWAY+=("$text"); [[ -z "${FOLDERS[text]:-}" ]] || WENT+=("$at/${NAMES[text]}") ;;
           gone|out)
             rmdir "$to" 2>/dev/null
             for (( i = JOB_FROM[n]; i < JOB_FROM[n] + JOB_COUNT[n]; i++ )); do AWAY+=("$i"); done
@@ -897,7 +898,7 @@ mode_of() {
 # with the user's changes. So no ignored file is taken then, and that is said.
 ignored() {
   local i p inner="" HOLES=1
-  local -a list=() names=() places=() WITHIN=("$ORIGINAL")
+  local -a list=() names=() places=() whole=() WITHIN=("$ORIGINAL")
   local -A members=()
   (
     cd -P -- "$checkout" 2>/dev/null && here_in "$ORIGINAL" || exit 3
@@ -917,7 +918,7 @@ ignored() {
   for i in "${!list[@]}"; do
     p="${list[i]}"
     [[ ( -z "$inner" || "$p" != "$inner"* ) && ( -n "$in_copy" || "$p/" != .ai-containers/* ) ]] || continue
-    [[ "$p" != */ ]] || inner="$p"
+    [[ "$p" != */ ]] || inner="$p" whole[i]=1
     p="${p%/}"; list[i]="${p##*/}"
     p="${p%"${p##*/}"}"; p="${p%/}"
     [[ -n "${members["/$p"]:-}" ]] || places+=("$p")
@@ -925,7 +926,11 @@ ignored() {
   done
   own_places
   for p in "${places[@]}"; do
-    names=(); for i in ${members["/$p"]}; do names+=("${list[i]}" "${list[i]}"); done
+    names=()
+    for i in ${members["/$p"]}; do
+      [[ -z "${whole[i]:-}" ]] || FOLDERS[${#NAMES[@]} + ${#names[@]} / 2]=1
+      names+=("${list[i]}" "${list[i]}")
+    done
     job "$checkout${p:+/$p}" "$folder${p:+/$p}" "${names[@]}"
   done
   haul || die "the ignored files cannot be copied: $(reason)"
