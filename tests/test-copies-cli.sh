@@ -329,18 +329,26 @@ cli list; says "list_altered: each time" "WARNING: $git is not as it was made."
 # What it gives to look runs nothing: neither what the settings name nor what they include, on a
 # terminal, in the copy. git starts a pager there, and a copy's settings can name one.
 for key in core.pager pager.config; do git config --file "$git/config" "$key" "touch $TMP/ran-$key; cat"; done
+command -v timeout >/dev/null 2>&1 || timeout() { shift; "$@"; }
 git config --file "$git/config" alias.config "!touch $TMP/ran-alias"; git config --file "$git/config" include.path "$TMP/included"; printf '[a]\n\tincluded = 1\n' > "$TMP/included"
 cli list; look="$(sed -n 's/.* runs nothing: //p' <<< "$ERR")"
 on_a_terminal() {  # <command>: in the copy's folder
   if [[ "$_P_PTY_GNU" == 1 ]]; then (cd "$git/.." && script -qefc "bash -c $(printf '%q' "$1")" /dev/null); else (cd "$git/.." && script -q /dev/null bash -c "$1"); fi < /dev/null 2>&1
 }
 said="$(on_a_terminal "$look")"
-[[ "$said" == *core.fsmonitor=./planted* && "$said" != *a.included* ]] && pass "list_altered: the command shows the settings, and reads no others" || fail "list_altered: the command shows the settings, and reads no others: [$look] $said"
+[[ "$said" == *'fsmonitor = ./planted'* && "$said" != *'included = 1'* ]] && pass "list_altered: the command shows the settings, and reads no others" || fail "list_altered: the command shows the settings, and reads no others: [$look] $said"
 is "list_altered: and runs nothing" "" "$(cd "$TMP" && ls -d ran-* 2>/dev/null)"
 on_a_terminal "git config --file $(printf '%q' "$git/config") --list" >/dev/null || true
-is "list_altered: the premise: without cat it would" "ran-pager.config" "$(cd "$TMP" && ls -d ran-* 2>/dev/null)"
+is "list_altered: the premise: git would" "ran-pager.config" "$(cd "$TMP" && ls -d ran-* 2>/dev/null)"
+# Nor does either wait where the settings include a pipe, which git reads in the copy's folder.
+mkfifo "$TMP/pipe"; git config --file "$git/config" --replace-all include.path "$TMP/pipe"
+cli list; look="$(sed -n 's/.* runs nothing: //p' <<< "$ERR")"
 end="$(sed -n 's/.*take out what nobody needs: //p' <<< "$ERR")"
-for key in core.fsmonitor core.pager pager.config alias.config include.path; do bash -c "${end/<key>/"$key"}"; done
+timed() { (cd "$git/.." && timeout 20 bash -c "$1" < /dev/null) > /dev/null 2>&1; }
+timed "$look"; is "list_altered: a pipe among them: to look does not wait" 0 "$?"
+for key in core.fsmonitor core.pager pager.config alias.config include.path; do
+  timed "${end/<key>/"$key"}"; is "list_altered: nor does taking out $key" 0 "$?"
+done
 cli list; is "list_altered: and with the other one it ends" "" "$(grep -v '^COPIES: looking' <<< "$ERR")"
 
 world 1 2 3; remember 1; before="$(looks)"; cli list
