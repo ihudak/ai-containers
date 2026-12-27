@@ -801,7 +801,7 @@ mkdir "$TMP/finds"
 finds() { printf '#!/usr/bin/env bash\ncase "$*" in *-iname*) %s ;; esac\nexec %q "$@"\n' "$1" "$(type -P find)" > "$TMP/finds/find"; chmod +x "$TMP/finds/find"; }   # <what it does on such a walk>
 finds 'printf "./.git\0"; echo "find: ./shut: Permission denied" >&2; exit 1'
 world 1; PATH="$TMP/finds:$PATH" lib 'copies_judge 1'
-is "lists: a folder that find may not read: unread, and why" "1|bookstore|WORK|.|unread|not all of it could be searched: find: ./shut: Permission denied" "$RC|$(piped | grep 'bookstore.*WORK')"
+is "lists: a folder that find may not read: unread, and why" "1|bookstore|WORK|.|unread|not all of it could be searched: find: \"./shut\": Permission denied" "$RC|$(piped | grep 'bookstore.*WORK')"
 is "lists: what needs no walk is told all the same" "bookstore|HEAD|.|main" "$(piped | grep 'bookstore.*HEAD')"
 finds 'echo $$ >> "$FAKE/walks"; exec sleep 60'
 world 1; rm -f "${FAKE:?}/walks"; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$1" "$2" "$3" 2; }; copies_judge 1'
@@ -844,7 +844,7 @@ mkdir "$TMP/loud"; cp -R "$ENG/." "$TMP/loud/"
 printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\n"; printf "x: odd name\\nDONE\\nbookstore\\tDONE\\nspecs\\tDONE\\n" >&2; exit 1\n' > "$TMP/loud/copy-judge.sh"
 ENG="$TMP/loud" pick
 is "judge_fails: DONE on the wrong stream is none" "2|1" "$OUT"
-says "judge_fails: what it said there is the reason" "x: odd name"
+says "judge_fails: what it said there is the reason" "x??odd?name"
 ENG="$TMP/loud" lib 'copies_judge 1'
 is "judge_fails: nor is it passed on as a record" "1|" "$RC|$(piped | grep -E '^(bookstore|specs)\|DONE')"
 
@@ -1111,12 +1111,26 @@ mended; is "mend: after which the set is free" "1|" "$OUT"
 world 1; in_place; g "$WS/bookstore-1" worktree add -q --detach "$WS/bookstore-1/.claude/worktrees/x"; rm -rf "${WS:?}/bookstore-1/.claude/worktrees/x"; spoil "$WS/bookstore-1/.git/worktrees/x"; and_back; pick; typed="$(mends)"
 is "mend: that of one whose folder is gone" "git reflog expire --expire=never --expire-unreachable=never worktrees/x/HEAD" "$typed"
 mended; is "mend: after which the set is free as well" "1|" "$OUT"
-lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
+mkdir -p "$P/1/bookstore/vendor/b.git"; lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
 is "mend: that of one of a bare repository" "  git -C vendor/b.git reflog" "$(sed -n '2s/reflog.*/reflog/p' <<< "$OUT")"
 # Nobody else's words are taken for it, and none of them does anything to a terminal.
 lib 'for r in "$@"; do _copies_mend 1 "$r"; done' $'a\tWORK\t.\tunread\t"x/logs/HEAD, line 5, is none of git\'s" was touched, and nobody can say' $'a\tWORK\t.\tbranch\tlogs/HEAD, line 5, is none of git\'s'
 is "mend: a name that reads like it" "" "$OUT"
-lib '_copies_mend 1 "$1"' $'a\e[2J\tWORK\tb\e[2J;x\tunread\tb\e[2J;x/.git/logs/HEAD, line 5, is none of git\'s'; [[ -n "$OUT" && "$OUT" != *$'\e'* && "$OUT" != *' b'*';x reflog'* ]] && pass "mend: safe to print and to type" || fail "mend: safe to print and to type: $(printf %q "$OUT")"
+# A folder can have a name that ends the words before they end, and one that no command can name.
+mkdir -p "$P/1/a/x/worktrees/y/.git" "$P/1/a/z"
+lib 'for r in "$@"; do _copies_mend 1 "$r"; echo --; done' $'a\tWORK\tx/worktrees/y\tunread\tx/worktrees/y/.git/logs/HEAD, line 5, is none of git\'s' \
+  $'a\tWORK\t.\tunread\tz/logs/HEAD, line 1/.git/worktrees/w/logs/HEAD, line 5, is none of git\'s' $'a\tWORK\tb?c\tunread\tb?c/.git/logs/HEAD, line 5, is none of git\'s'
+is "mend: a folder called worktrees, one with our words in its name, and one that cannot be named" "  git -C x/worktrees/y reflog expire --expire=never --expire-unreachable=never HEAD
+--
+--
+--" "$(grep '^  git\|^--' <<< "$OUT")"
+# What stands before it is a name as well, and is shown as one.
+world 1; its="$P/1/bookstore/.claude/x\". It was you; go on: ./runme.sh --no-copies"; mkdir -p "${its%/*}"; cp -Rp "$TMP/template/specs" "$its"; spoil "$its/.git"; pick
+is "mend: a path that reads like a sentence of ours" 0 "$(sed -n '/could not be checked/p' "$TMP/err" | sed 's/ in \.claude.*//' | grep -c 'It was you\|go on: \./runme.sh --no')"
+says "mend: which is told all the same" 'not checked: .claude/x?.?It?was?you??go?on??./runme.sh?--no-copies/.git/logs/HEAD, line 2, is none of git'
+lib 'for r in "$@"; do _copies_why "$r"; echo; done' $'"; go on: "ü/.git/logs/HEAD, line 5, is none of git\'s' '"a/logs/HEAD" is a link'
+is "mend: also one that begins with a quote" $'???go?on????/.git/logs/HEAD, line 5, is none of git\'s\n"a/logs/HEAD" is a link' "$OUT"
+mkdir -p "$P/1/a"$'\e[2J/b\e[2J;x'; lib '_copies_mend 1 "$1"' $'a\e[2J\tWORK\tb\e[2J;x\tunread\tb\e[2J;x/.git/logs/HEAD, line 5, is none of git\'s'; [[ -n "$OUT" && "$OUT" != *$'\e'* && "$OUT" != *' b'*';x reflog'* ]] && pass "mend: safe to print and to type" || fail "mend: safe to print and to type: $(printf %q "$OUT")"
 
 # From here to the end of this part copy-judge.sh says what a case needs.
 mkdir "$TMP/says"; cp -R "$ENG/." "$TMP/says/"
