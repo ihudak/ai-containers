@@ -83,7 +83,9 @@
 #   - of two names that the copy's disk takes for one, as macOS's do with x and X, the second.
 #     So nothing gets into the copy's .git by another spelling;
 #   - the content of LFS files that the original does not have; they are pointers then;
-#   - what a filter would have made of files, where it does not run.
+#   - what a filter would have made of files, where it does not run;
+#   - from the settings that the host goes by, addresses that lead to no other machine. The
+#     container has them, and pushes there.
 # In ignored folders, with a NOTE for the repositories alone:
 #   - every repository and linked worktree, and pipes, sockets and devices.
 # Without a word:
@@ -1021,43 +1023,36 @@ typed() {
     *) return 1 ;;
   esac
 }
-# address <address>: whether a remote in the copy may have it; sets MACHINE to where it leads. For
-# a repository on this machine git starts a program in that, for a push and for a fetch, which
-# runs the hooks there. So one here counts only by its whole path, and only where no container
-# of this set can have written: neither in the original nor in any copy. All others lead to
-# another machine, as git itself reads them. For a scheme that it does not know it starts
-# git-remote-<scheme> from the PATH, with an address that a container chose, and what stands
-# before two colons names such a program too: so of schemes only these, in small letters, for a
-# disk can find the program for HTTPS as well. Without a colon, or with a slash before it, there
-# is no machine, but a path.
+# address <address>: whether it leads to another machine; sets MACHINE to that. For a repository
+# on this one git starts a program, for a push and for a fetch, which runs the hooks there, and
+# there can be one that a container has written wherever containers share a folder. So none here
+# counts, whatever it names; the container has them all in its own settings, and pushes there.
+#   The forms are git's own. For a scheme that it does not know it starts git-remote-<scheme>
+# from the PATH, with an address that a container chose, and what stands before two colons names
+# such a program too: so of schemes only these, in small letters, for a disk can find the
+# program for HTTPS as well. Without a colon, or with a slash before it, there is no machine,
+# but a path.
 MACHINE=""
 address() {
-  local rest user="" way name="${HOSTNAME,,}"
+  local rest name="${HOSTNAME,,}"
   MACHINE="" name="${name%%.*}"
   case "$1" in
     http://*|https://*|git://*|ssh://*|git+ssh://*|ssh+git://*) rest="${1#*://}"; rest="${rest%%/*}" ;;
-    file:///*) [[ "$1" != *%* ]] && address "${1#file://}"; return ;;      # git would decode it
-    /*)
-      [[ "$1/" != */../* && "$1/" != */./* ]] && ! leads_into "$1" "${HELD[@]}" "${TOPS[@]}" || return 1
-      # A folder for copies is known by the records in it.
-      way="$1"; while [[ -n "$way" ]]; do [[ ! -e "$way/.sets" ]] || return 1; way="${way%/*}"; done
-      return ;;
     *://*|*::*) [[ "$1" =~ ^([^][/:@]*@)?(\[[0-9A-Fa-f:.]+\]):[^:] ]] && rest="${BASH_REMATCH[0]%:*}" || return 1 ;;
     *:*) rest="${1%%:*}"; [[ "$rest" != */* ]] || return 1 ;;
     *) return 1 ;;
   esac
-  [[ "$rest" != *@* ]] || { user="${rest%@*}" user="${user%%:*}"; rest="${rest##*@}"; }
+  rest="${rest##*@}"
   if [[ "$rest" == \[*\]* ]]; then MACHINE="${rest%%\]*}]"; else MACHINE="${rest%%:*}"; fi
   MACHINE="${MACHINE,,}"; MACHINE="${MACHINE%.}"
   [[ -n "$MACHINE" && "$MACHINE" != -* && "$MACHINE" != *[[:space:]]* ]] || return 1
-  # By ssh to this machine, as the user: that is a repository here after all. A server that has
-  # a user of its own for all, as git@localhost, is none of the kind.
+  # By ssh to this one git starts the same program. A web server here is as good as any other.
   [[ "$1" != http://* && "$1" != https://* && "$1" != git://* ]] || return 0
   case "$MACHINE" in
-    localhost|*.localhost|127.*|0.*|0x*|'[::1]'|'[::]'|'[::ffff:'*|"$name"|"$name".*) ;;
-    *[!0-9]*) return 0 ;;                                  # but for a number that means one
+    localhost|*.localhost|127.*|0.*|0x*|'[::1]'|'[::]'|'[::ffff:'*|"$name"|"$name".*) return 1 ;;
+    *[!0-9]*) ;;
+    *) return 1 ;;                                         # one number, which means an address
   esac
-  [[ -n "$user" && "$user" != "${USER:-}" && "$user" != "${LOGNAME:-}" && "$user" != root ]]
 }
 yes_or_no() {  # for typed(): makes VALUE one of git's two words for these; 1 where it is neither
   case "${VALUE,,}" in true|yes|on|1) VALUE=true ;; false|no|off|0|'') VALUE=false ;; *) return 1 ;; esac
@@ -1082,23 +1077,15 @@ making() {
   setting lfs.url file:///nonexistent/ai-containers; setting lfs.skipdownloaderrors true
   setting submodule.recurse false; setting core.splitindex false
 }
-# origin_known: whether an address of origin's counts; else ORIGIN is one that does not.
-origin_known() {
-  local i
-  for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do
-    [[ "${OWN[i + 1]}" != remote.origin.url$'\n'* ]] || { ORIGIN="${OWN[i + 1]#*$'\n'}"; ! typed_entry "${OWN[i + 1]}" || return 0; }
-  done
-  return 1
-}
-ORIGIN=""
 # kept <all|good> <branch, or nothing>: prints the copy's configuration for good: what stands
 # in the repository's own files, its includes as they are written; or of that what typed()
 # lets through, and the filters of git-lfs and git-crypt by our text; the rest goes to NOT_KEPT. Of the
 # settings of branches only that branch's, which follows origin. Extensions say how a git
 # directory is built, and the copy's is built anew, but for the objects.
-#   A remote whose address does not count gets one that leads nowhere: without any git would take
-# its name for a path, and there can be a repository of that name in the copy.
-NOT_KEPT=() NO_ADDRESS=() OTHER_PUSH=()
+#   In the place of an address that does not count stands one that leads nowhere, and a remote
+# without any gets it too: git would take the remote's name for a path, and there can be a
+# repository of that name in the copy.
+NOT_KEPT=() NO_ADDRESS=() OTHER_PUSH=() NOWHERE=file:///nonexistent/ai-containers
 kept() {
   local i key name PROGRAM CLEAN SMUDGE PROCESS
   local -a pushes=()
@@ -1118,10 +1105,15 @@ kept() {
     [[ "$key" != remote.*.* ]] || ! plain "$name" || remotes["/$name"]="${remotes["/$name"]:-}"
     if typed_entry "${OWN[i + 1]}"; then
       setting "$key" "$VALUE"
-      case "$key" in remote.*.url) remotes["/$name"]+=" ${MACHINE:-$VALUE} " ;; remote.*.pushurl) pushes+=("$name" "${MACHINE:-$VALUE}") ;; esac
+      case "$key" in remote.*.url) remotes["/$name"]+=" $MACHINE " ;; remote.*.pushurl) pushes+=("$name" "$MACHINE") ;; esac
       continue
     fi
-    case "$key" in remote.*.url|remote.*.pushurl|submodule.*.url) NO_ADDRESS+=("${in_copy:+$in_copy: }$key"); continue ;; esac
+    case "$key" in
+      remote.*.url|remote.*.pushurl|submodule.*.url)
+        NO_ADDRESS+=("${in_copy:+$in_copy: }$key")
+        ! plain "$name" || { setting "$key" "$NOWHERE"; [[ "$key" != remote.*.url ]] || remotes["/$name"]+=" "; }
+        continue ;;
+    esac
     if [[ "$key" == filter.*.* ]] && written "$name" "${own["filter.$name.smudge"]:-}" "${own["filter.$name.process"]:-}"; then
       [[ -z "${ours["/$name"]:-}" ]] || continue
       ours["/$name"]=1
@@ -1130,7 +1122,7 @@ kept() {
       setting "filter.$name.required" true
     else NOT_KEPT+=("the setting $key"); fi
   done
-  for name in "${!remotes[@]}"; do [[ -n "${remotes[$name]}" ]] || setting "remote.${name#/}.url" file:///nonexistent/ai-containers; done
+  for name in "${!remotes[@]}"; do [[ -n "${remotes[$name]}" ]] || setting "remote.${name#/}.url" "$NOWHERE"; done
   for (( i = 0; i < ${#pushes[@]}; i += 2 )); do
     [[ "${remotes["/${pushes[i]}"]}" == *" ${pushes[i + 1]} "* ]] || OTHER_PUSH+=("${in_copy:+$in_copy: }remote.${pushes[i]}.pushurl")
   done
@@ -1522,8 +1514,6 @@ repository() {
   gather
   own_settings || die "the settings cannot be read: $(reason)"
   [[ -n "$commit" ]] || users_settings || die "the settings cannot be read: $(reason)"
-  [[ -n "$commit" ]] || origin_known \
-    || die "the copy would have no address for origin, and nobody could push from it: $(_ac_term "$ORIGIN"). For a repository on this machine git runs the hooks there, and a container can have written both. So an address counts that leads to another machine (https://..., ssh://..., git@host:path), or the whole path of a folder outside of the original and of all copies. $READ_FIRST Then: git -C $(_ac_q "$ORIGINAL") remote set-url origin <address>"
   excludes || die "the file core.excludesFile names cannot be read: $(reason)"
   standing > "$stand/config" || die "the settings cannot be written"
 
@@ -1884,7 +1874,7 @@ work() {
   for i in "${!R_TO[@]}"; do plant "$i"; done
   some WARNING "links in the original's git directory are not followed, and what they lead to is not in the copy. Put it in their place, if you made them" "${GIT_LINKS[@]}"
   some WARNING "hooks that are links do not run in a copy; a file in their place does. This one does not" "${HOOK_LINKS[@]}"
-  some WARNING "an address is not in the copy's settings, since it leads to a repository on this machine that a container can have written, and git would run the hooks there" "${NO_ADDRESS[@]}"
+  some WARNING "push from the container, not from the copy on the host: an address there that leads to no other machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
   some WARNING "pushes from the copy go to another place than its fetches come from, and a container can have set that: look at git remote -v" "${OTHER_PUSH[@]}"
   [[ -n "$SIDE" ]] || some WARNING "not in the copy, since git on the host would run what they name; --for-container keeps them for a container" "${UNSET[@]}" "${NOT_KEPT[@]}"
   some WARNING "submodules in submodules are not in the copy; in a container git submodule update --init --recursive gets them" "${NESTED[@]}"

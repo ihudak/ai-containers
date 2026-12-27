@@ -188,6 +188,8 @@ printf 'secret\n' > "$O/bookstore/local.env"
 mkdir "$TMP/template"
 for r in bookstore specs; do
   "$ENGINE_DIR/copy-make.sh" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+  # As a container has it: the copy's own settings have no address on this machine.
+  g "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
 done
 engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"

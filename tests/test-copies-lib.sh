@@ -240,6 +240,8 @@ printf 'secret\n' > "$O/bookstore/local.env"
 mkdir "$TMP/template"
 for r in bookstore specs; do
   "$ENG/copy-make.sh" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+  # As a container has it: the copy's own settings have no address on this machine.
+  g "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
 done
 
 # moment: this one, as the disk has it, in seconds with their fraction.
@@ -631,7 +633,7 @@ mapfile -t got <<< "$OUT"
 is "same_name_other_original: two copies" "$P/1/api" "${got[0]}"
 [[ "${got[1]:-}" =~ ^"$P"/1/api_[0-9]+$ ]] && pass "same_name_other_original: the second with a suffix" || fail "same_name_other_original: the second is ${got[1]:-}"
 is "same_name_other_original: each is found again by its original" "${got[0]} ${got[1]:-}" "${got[2]:-} ${got[3]:-}"
-is "same_name_other_original: and is of its own remote" "$(git -C "$O/b/api" remote get-url origin)" "$(git -C "${got[1]:-}" remote get-url origin 2>&1)"
+is "same_name_other_original: and is of its own original" "$O/b/api" "$(cat "$P/.sets/1/made.${got[1]##*/}" 2>&1)"
 
 # On a disk that takes x and X for one, as macOS's do.
 original "$O/folds"
