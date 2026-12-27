@@ -190,30 +190,46 @@ expect "nested: a repository with a commit and no remote in an ignored folder" '
 
 # ── Ignored files ────────────────────────────────────────────────────────────
 
-world since; mkdir -p "$W/ignored/deep"
-printf 'x\n' > "$W/old.env"; printf 'x\n' > "$W/new.env"; printf 'x\n' > "$W/ignored/deep/old"; printf 'x\n' > "$W/ignored/deep/new"
-touch -t 202001010000 "$W/old.env" "$W/ignored/deep/old"
-g "$W" worktree add -q --detach .claude/worktrees/x; printf 'x\n' > "$W/.claude/worktrees/x/its.env"
-judge "$W" --ignored-since 1700000000
-expect "ignored_since: the newer ones alone" 'HEAD|.|main' 'IGNORED|new.env' 'IGNORED|ignored/deep/new' \
-  'HEAD|.claude/worktrees/x|-' 'IGNORED|.claude/worktrees/x/its.env' DONE
+# changed_at <file>: its change time, as the library hands on that of a file it wrote.
+changed_at() { { gnustat -c %.9Z "$1" || stat -c %.9Z "$1" || stat -f %Fc "$1"; } 2>/dev/null; }
+# A folder that a rule ignores as a whole is one record with a number, so that somebody's own
+# file is not lost among those of a package manager. By the change time, since what tar or cp -p
+# brings has an old date; git's own time is of no use there.
+world ignored; commit_in "$W" .gitignore $'node_modules/\n/vendor/\n/.claude/\n*.env\n'; mkdir -p "$W/packages/api/node_modules/x" "$W/node_modules/a/b" "$W/vendor/old" "$W/conf" "$W/packages/api/src"
+printf 'x\n' > "$W/packages/api/src/tracked"; g "$W" add packages; g "$W" commit -qm api; g "$W" push -q origin main
+for f in old.env node_modules/old packages/api/node_modules/x/old vendor/old/1; do printf 'x\n' > "$W/$f"; done; sleep 0.05; printf 'x\n' > "$TMP/made"; made="$(changed_at "$TMP/made")"; sleep 0.05
+for f in new.env conf/prod.env packages/api/prod.env node_modules/1 node_modules/a/b/2 packages/api/node_modules/x/3; do printf 'x\n' > "$W/$f"; done; ln -s 1 "$W/node_modules/link"; printf 'x\n' > "$W/arrived.env"; printf 'x\n' > "$W/node_modules/arrived"; touch -t 202001010000 "$W/arrived.env" "$W/node_modules/arrived"
+judge "$W" --ignored "$made"
+expect "ignored: the newer ones alone, a folder that is ignored as a whole with its number" 'HEAD|.|main' 'IGNORED|new.env' 'IGNORED|arrived.env' 'IGNORED|conf/prod.env' 'IGNORED|packages/api/prod.env' \
+  'IGNORED|node_modules/|4' 'IGNORED|packages/api/node_modules/|1' DONE
 judge "$W"
-expect "ignored_since: none without the option" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' DONE
-
-# The hour that comes twice when summer time ends: 02:30 is 00:30 UTC and again
-# 01:30 UTC, and the file is of 00:40 UTC.
-world since_twice; printf 'x\n' > "$W/x.env"; TZ=UTC0 touch -t 202310290040 "$W/x.env"
-export TZ='CET-1CEST,M3.5.0,M10.5.0/3'
-judge "$W" --ignored-since 1698539400
-expect "ignored_since: ten minutes later, as summer time ends" 'HEAD|.|main' 'IGNORED|x.env' DONE
-judge "$W" --ignored-since 1698543000
-expect "ignored_since: fifty minutes earlier" 'HEAD|.|main' DONE
-unset TZ
+expect "ignored: none without the option" 'HEAD|.|main' DONE
+judge "$W" --ignored 1
+expect "ignored: all of them" 'HEAD|.|main' 'IGNORED|new.env' 'IGNORED|arrived.env' 'IGNORED|old.env' 'IGNORED|conf/prod.env' 'IGNORED|packages/api/prod.env' 'IGNORED|node_modules/|5' 'IGNORED|packages/api/node_modules/|2' 'IGNORED|vendor/|1' DONE
+printf 'x\n' >> "$W/old.env"; touch -t 202001010000 "$W/old.env"; made="$(changed_at "$W/old.env")"
+judge "$W" --ignored "$made"
+expect "ignored: nothing is newer than itself" 'HEAD|.|main' DONE
+sleep 0.05; printf 'x\n' > "$W/soon.env"
+judge "$W" --ignored "$made"
+expect "ignored: a moment later is later" 'HEAD|.|main' 'IGNORED|soon.env' DONE
+# What is a repository of its own there is asked as one, with its own files.
+world ignored_inside; printf 'x\n' > "$TMP/made"; made="$(changed_at "$TMP/made")"; sleep 0.05; git clone -q "$W.git" "$W/vendor/y" 2>/dev/null; git init -q --bare "$W/vendor/deep/b.git"; g "$W" worktree add -q --detach .claude/worktrees/x
+for f in vendor/beside vendor/deep/too vendor/y/its.env vendor/y/ignored/1 .claude/worktrees/x/its.env .claude/notes; do mkdir -p "$(dirname "$W/$f")"; printf 'x\n' > "$W/$f"; done
+judge "$W" --ignored "$made"
+expect "ignored: with repositories inside" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'HEAD|vendor/y|main' 'IGNORED|vendor/|2' 'IGNORED|.claude/|1' 'IGNORED|vendor/y/its.env' 'IGNORED|vendor/y/ignored/|1' 'IGNORED|.claude/worktrees/x/its.env' DONE
+# Names that would make up a record, or a folder.
+world ignored_names; commit_in "$W" .gitignore $'*.d/\n*.env\n'; g "$W" push -q origin main; mkdir -p "$W/two"$'\n'"lines.d/a"$'\t'"tab" "$W/-n.d" "$W/ .d"; printf 'x\n' > "$W/two"$'\n'"lines.d/a"$'\t'"tab/"$'\n'; printf 'x\n' > "$W/-n.d/1"; printf 'x\n' > "$W/ .d/2"; printf 'x\n' > "$W/-type f.env"; printf 'x\n' > "$W/x"$'\n'"IGNORED.env"; printf 'x\n' > "$W/a\\b * ?.env"; mkdir "$W/[a] \\*.d"; printf 'x\n' > "$W/[a] \\*.d/1"
+judge "$W" --ignored 1
+expect "ignored: odd names" 'HEAD|.|main' 'IGNORED|two?lines.d/|1' 'IGNORED|-n.d/|1' 'IGNORED| .d/|1' 'IGNORED|-type f.env' 'IGNORED|x?IGNORED.env' 'IGNORED|a\b * ?.env' 'IGNORED|[a] \*.d/|1' DONE
+# What cannot be told is not nothing.
+mkdir "$TMP/no_time"; printf '#!/bin/sh\nexit 1\n' > "$TMP/no_time/stat"; chmod +x "$TMP/no_time/stat"; cp "$TMP/no_time/stat" "$TMP/no_time/gnustat"
+PATH="$TMP/no_time:$PATH" judge "$W" --ignored 1
+expect "ignored: with a stat that fails" 'HEAD|.|main' 'WORK|.|unread|the ignored files: *'
 
 # What Claude Code writes in a container when something is allowed for good.
 world allowed; commit_in "$W" .gitignore '*.env'; g "$W" push -q origin main; g "$W" worktree add -q --detach "$W/x.env"; git clone -q "$W.git" "$W/y.env"; printf 'notes\n' > "$W/.git/info/exclude"; printf 'x\n' > "$W/notes"
 for f in "" pkg/deep/ x.env/ y.env/; do mkdir -p "$W/$f.claude"; printf '{}\n' > "$W/$f.claude/settings.local.json"; done
-judge "$W" --ignored-since 1700000000
+judge "$W" --ignored 1
 expect "allowed: .claude/settings.local.json is an ignored file, in any folder" 'HEAD|.|main' 'HEAD|x.env|-' 'HEAD|y.env|main' 'IGNORED|notes' 'IGNORED|.claude/settings.local.json' 'IGNORED|pkg/deep/.claude/settings.local.json' \
   'IGNORED|x.env/.claude/settings.local.json' 'IGNORED|y.env/.claude/settings.local.json' DONE
 for f in .claude/settings.json .claude/settings.local.json.bak settings.local.json pkg/claude/settings.local.json; do mkdir -p "$(dirname "$W/$f")"; printf '{}\n' > "$W/$f"; done
@@ -243,7 +259,7 @@ g "$W" add many; git clone -q "$TMP/world.git" "$W/sub" 2>/dev/null; g "$W" upda
 g "$W" commit -qm many; g "$W" push -q origin main; g "$W" worktree add -q --detach .claude/worktrees/x; git init -q "$W/vendor/y"
 g "$W" update-index --assume-unchanged many/7; printf 'x\n' > "$W/many/7"
 # The trace gets a descriptor of its own: the script reads what its gits say.
-traced() { OUT="$(bash -c 'exec 9>"$1"; BASH_XTRACEFD=9; set -x; . "$2" "$3"' _ "$TMP/steps" "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?; steps="$(grep -c '^+' "$TMP/steps")"; }
+traced() { OUT="$(bash -c 'exec 9>"$1"; BASH_XTRACEFD=9; set -x; . "${@:2}"' _ "$TMP/steps" "$SCRIPT" "$W" "$@" 2>"$TMP/err")"; RC=$?; steps="$(grep -c '^+' "$TMP/steps")"; }
 traced
 expect "many: one edit among 3000 files" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|.claude/worktrees/x|-' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
 (( steps > 100 && steps < 3000 )) && pass "many: the script takes no step for each file ($steps in all)" || fail "many: $steps steps for 3000 files"
@@ -256,6 +272,9 @@ world many_filtered; printf '*.bin filter=crypt\n' > "$W/.gitattributes"; for ((
 cp -Rp "$W" "$TMP/many_filtered2"; W="$TMP/many_filtered2"; traced
 expect "many: 3000 files with a filter that does not run, all touched" 'HEAD|.|main' 'WORK|.|unread|0.bin was touched*'
 (( steps > 100 && steps < 3000 )) && pass "many: nor for each of them ($steps in all)" || fail "many: $steps steps for 3000 files with a filter"
+# Nor for each ignored file.
+world many_ignored; mkdir "$W/ignored" "$W/logs"; for (( i = 0; i < 3000; i++ )); do : > "$W/ignored/$i"; : > "$W/logs/$i.env"; done; traced --ignored 1
+[[ "$RC" == 0 && "$(grep -c $'^IGNORED\tlogs/[0-9]*\\.env$' <<< "$OUT")" == 3000 && "$OUT" == *$'\nIGNORED\tignored/\t3000\n'* ]] && (( steps < 3000 )) && pass "many: nor for each ignored file ($steps in all)" || fail "many: 6000 ignored files, $steps steps, rc=$RC, $(grep -c IGNORED <<< "$OUT") records"
 # A name with a newline or its stand-in, \001, in it is found all the same.
 world many_odd; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do printf 'x\n' > "$W/$f"; g "$W" add -- "$f"; done
 g "$W" commit -qm odd; g "$W" push -q origin main; for f in $'a\nb' $'c\001d' $'e\001f\ng'; do g "$W" update-index --assume-unchanged -- "$f"; printf 'y\n' >> "$W/$f"; done
@@ -295,7 +314,7 @@ expect "broken_head: HEAD holds garbage" 'WORK|.|unread|*'
 world broken_index; printf 'garbage\n' > "$W/.git/index"
 judge "$W"
 expect "broken_index: the index holds garbage" 'HEAD|.|main' 'WORK|.|unread|the index: *'
-judge "$W" --ignored-since 1700000000
+judge "$W" --ignored 1
 expect "broken_index: nor can the ignored files be told" 'HEAD|.|main' 'WORK|.|unread|the index: *' 'WORK|.|unread|the ignored files: *'
 
 # HEAD names a commit whose files only the remote has. git would fetch them, and
@@ -508,7 +527,7 @@ world odd_names; two="$W/vendor/two"$'\n'"lines"$'\n'; odd="feat/ü 'x'"; odd="$
 g "$W" checkout -qb "$odd"
 printf 'x\n' > "$W/a"$'\n'"WORK.env"; printf 'x\n' > "$W/b"$'\t'"c.env"
 git init -q "$two"; commit_in "$two" b.txt
-judge "$W" --ignored-since 1700000000
+judge "$W" --ignored 1
 expect "odd_names: one line per record" "HEAD|.|$odd" "WORK|.|branch|$odd" 'IGNORED|a?WORK.env' 'IGNORED|b?c.env' \
   'HEAD|vendor/two?lines?|main' 'WORK|vendor/two?lines?|commits|main: 1' DONE
 
@@ -897,8 +916,11 @@ mkdir -p "$W/lib/deep"; printf 'x\n' > "$W/lib/deep/new.txt"; printf 'x\n' > "$W
 printf 'x\n' > "$W/.claude/worktrees/x/lib/new.txt"
 g "$W" update-index --add --cacheinfo "160000,$(git -C "$W" rev-parse HEAD),:odd"; g "$W" commit -qm odd; g "$W" push -q origin main
 mkdir "$W/:odd"; printf 'x\n' > "$W/:odd/1"
-judge "$W" --ignored-since 1700000000
+judge "$W" --ignored 1
 expect "hollow: files in its folder" 'HEAD|.|main' 'WORK|.|untracked|3' 'IGNORED|lib/its.env' \
+  'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|untracked|1' DONE
+git init -q "$W/lib/repo.env"; judge "$W" --ignored 1
+expect "hollow: a repository there is no ignored folder" 'HEAD|.|main' 'WORK|.|untracked|3' 'IGNORED|lib/its.env' 'HEAD|lib/repo.env|main' \
   'HEAD|.claude/worktrees/x|-' 'WORK|.claude/worktrees/x|untracked|1' DONE
 
 n_log=0
@@ -1264,7 +1286,7 @@ world first_files; printf 'x\n' >> "$W/a.txt"; printf 'x\n' > "$W/new.txt"
 judge "$W" --first
 expect "first: the files come last" 'HEAD|.|main' 'WORK|.|change|1'
 world first_none
-judge "$W" --first --ignored-since 1700000000
+judge "$W" --first --ignored 1
 expect "first: nothing unfinished" 'HEAD|.|main' DONE
 
 # The one object that every question needs, before the search came to it.
@@ -1308,7 +1330,7 @@ g "$W" update-index --assume-unchanged -- "$sub"; for f in "$run" "$sub" "a$run"
 git init -q "$W/vendor/$sub"; commit_in "$W/vendor/$sub" "$run"; g "$W" worktree add -q --detach ".claude/worktrees/$run"; g "$W" worktree add -q --detach ".claude/worktrees/$sub"
 g "$W" branch "feat/$run"; g "$W" tag "$run"; g "$W" remote add "$run" "$TMP/near.other"; g "$W" config "remote.$sub.url" git@example.invalid:x.git; g "$W" config "filter.$run.clean" cat; g "$W" config "x.$run.y" z
 g "$W" clone -q "$TMP/world.git" "$W/mod$sub"; git -C "$W" -c advice.addEmbeddedRepo=false add "mod$sub"
-cd "$TMP/here" || exit 1; judge "$W" --ignored-since 1700000000; cd "$TMP" || exit 1
+cd "$TMP/here" || exit 1; judge "$W" --ignored 1; cd "$TMP" || exit 1
 expect "names: that are commands" 'HEAD|.|main' "WORK|.|branch|feat/$run" 'WORK|.|change|5' 'WORK|.|untracked|1' "IGNORED|$sub.env" "HEAD|.claude/worktrees/$run|-" "HEAD|.claude/worktrees/$sub|-" \
   "HEAD|mod$sub|main" "HEAD|vendor/$sub|main" "WORK|vendor/$sub|commits|main: 1" DONE
 is_run="$(find "$TMP" -name ran_name)"; [[ -z "$is_run" ]] && pass "names: which did not run" || fail "names: a command in a name ran: $is_run"
@@ -1319,7 +1341,7 @@ printf 'x\n' > "$W/new.txt"; g "$W" config core.splitIndex true
 g "$W" config splitIndex.maxPercentChange 0; g "$W" update-index --assume-unchanged a.txt
 touch "$W/.gitignore"; printf 'x\n' >> "$W/a.txt"
 listing "$W" > "$TMP/before"
-judge "$W" --ignored-since 1700000000
+judge "$W" --ignored 1
 listing "$W" > "$TMP/after"
 if grep -qx DONE <<<"$OUT" && cmp -s "$TMP/before" "$TMP/after"; then pass "untouched: judging writes nothing"
 else fail "untouched: judging changed the repository: $(diff "$TMP/before" "$TMP/after" | head -5 | tr '\n' ' ')$OUT"; fi
@@ -1351,7 +1373,7 @@ expect "user_ignore: what the user's own ignore file names is ignored" 'HEAD|.|m
 
 judge "$TMP/not-there"
 expect "arguments: no such folder" 'WORK|.|unread|*'
-for bad in '' "$W --ignored-since" "$W --ignored-since yesterday" "$W --first --other"; do
+for bad in '' "$W --ignored" "$W --ignored yesterday" "$W --ignored 5." "$W --ignored 5.x" "$W --ignored -5" "$W --ignored-since 5" "$W --first --other"; do
   # shellcheck disable=SC2086 # split on purpose: each is a command line
   judge $bad
   [[ "$RC" == 1 && -z "$OUT" ]] && grep -q '^Usage:' "$TMP/err" && pass "arguments: refused, with the usage: '${bad/"$W"/<dir>}'" \

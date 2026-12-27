@@ -83,7 +83,7 @@ exec </dev/null                    # nothing here may wait for the caller's inpu
 
 usage() {
   cat <<'USAGE'
-Usage: copy-judge.sh <dir> [--first] [--ignored-since <epoch>]
+Usage: copy-judge.sh <dir> [--first] [--ignored <seconds>]
 
 Says what is unfinished in the git repository <dir>. Records on stdout, one per
 line, fields split by a tab; a newline or tab in a name is printed as ?:
@@ -103,8 +103,11 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
                                    and 2 more: 5")
          branch     <name>         a local branch besides the default one
          unread     <why>          something that could not be checked
-  IGNORED <path>                 with --ignored-since: an ignored file changed
-                                 after <epoch> (a link counts by its target)
+  IGNORED <path>                 with --ignored: an ignored file or link that is new
+                                 or changed since <seconds>
+  IGNORED <path>/ <n>            a folder that a rule ignores as a whole, node_modules
+                                 say, and how many such files and links are in it, if
+                                 any. Only a folder ends in a /, and only it has <n>
   DONE                           the last line, only when everything was read
 
 <where> is . or the path, inside <dir>, of a linked worktree, of a repository,
@@ -112,6 +115,11 @@ or of a git directory without a checkout. The default branch is the one
 refs/remotes/origin/HEAD names. A commit is on a remote when a remote-tracking
 ref of origin, or of a remote that is no local folder, reaches it, or a ref under
 refs/ai-containers/known/, where copy-make.sh keeps what the remote had.
+
+<seconds> are those of a change time, 1798367722.568609449 say, with or without the
+fraction: what has a later one counts. A modification time tells nothing, since tar and
+cp -p bring old ones. A repository in an ignored folder is asked as one, with its own
+files, and they are not in <n>.
 
 --first stops at the first WORK, without DONE. What needs no look at the files
 (operations, branches, stashes, commits) is asked first, also without it.
@@ -823,13 +831,10 @@ take_index() {
 # lines, as in odd_entries; bash takes a step for a name alone that has a newline or a \001 in
 # it. 1 where git's list cannot be read, whose form it does not promise.
 touched() {
-  local i entry stat=stat
+  local i entry
   local -A odd=()
   local -a list=() filters=() anew=()
-  ! command -v gnustat >/dev/null || stat=gnustat           # uutils', beside it, rounds the time
-  if "$stat" --printf '' / 2>/dev/null; then
-    gw "$2" "$1" ls-files -z 2>/dev/null | (cd -- "$1" && xargs -0 "$stat" --printf '%.9Z %n\0' -- 2>/dev/null) | tr '\n\000' '\001\n'
-  else gw "$2" "$1" ls-files -z 2>/dev/null | (cd -- "$1" && xargs -0 stat -n -f $'%Fc %N\001' -- 2>/dev/null) | tr '\n\001' '\001\n'; fi > "$TMP/times"
+  gw "$2" "$1" ls-files -z 2>/dev/null | change_times "$1" > "$TMP/times"
   : > "$TMP/odd"
   gw "$2" "$1" ls-files -s -v -z --debug 2>"$TMP/err" | tr '\n\000' '\001\n' | TIMES="$TMP/times" ODD="$TMP/odd" awk '
     BEGIN {
@@ -883,6 +888,14 @@ touched() {
   done
   (( ${#anew[@]} == 0 )) || printf '%s\0' "${anew[@]}" | enter_anew "$1" "$2"
 }
+# change_times <checkout>: for the names in it on its input, a NUL after each, a line each:
+# "<change time> <name>", the name as awk has it. 1 where one of them could not be asked.
+change_times() {
+  local stat=stat
+  ! command -v gnustat >/dev/null || stat=gnustat           # uutils', beside it, rounds the time
+  if "$stat" --printf '' / 2>/dev/null; then (cd -- "$1" && xargs -0 -r "$stat" --printf '%.9Z %n\0' -- 2>/dev/null) | tr '\n\000' '\001\n'
+  else (cd -- "$1" && xargs -0 -r stat -n -f $'%Fc %N\001' -- 2>/dev/null) | tr '\n\001' '\001\n'; fi
+}
 encoded() { printf '%s\n' "${@//$'\n'/$'\001'}"; }         # <name>…: as awk has them, a line each
 enter_anew() { GIT_INDEX_FILE="${STAND[$2]}/index" gw "$2" "$1" update-index -z --index-info >/dev/null 2>"$TMP/err"; }   # <checkout> <git directory>
 # odd_entries <checkout> <git directory> [</path>…]: sets ENTRIES to those entries
@@ -913,40 +926,37 @@ update_index() {  # <checkout> <git directory> <index> <option> [<path>…]
 }
 
 # unknown <checkout> <git directory> [--ignored]: sets LIST to the files git does
-# not know, or to those it ignores, in the submodules of HOLLOW; for the ignored
-# ones, in the rest of the checkout as well.
+# not know, or to those it ignores, in the submodules of HOLLOW.
 LIST=()
 unknown() {
-  local -a one=() options=(ls-files -z --others ${3+"$3"} --exclude-standard)
   LIST=()
-  if (( $# > 2 )); then
-    mapfile -t -d '' LIST < <(gw "$2" "$1" "${options[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
-    [[ "${LIST[-1]}" == 'status 0' ]] || return 1
-    unset 'LIST[-1]'
-  fi
   (( ${#HOLLOW[@]} > 0 )) || return 0
-  mapfile -t -d '' one < <(export GIT_INDEX_FILE="${STAND[$2]}/index.hollow" GIT_LITERAL_PATHSPECS=1
-                           gw "$2" "$1" "${options[@]}" -- "${HOLLOW[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
-  [[ "${one[-1]}" == 'status 0' ]] || return 1
-  unset 'one[-1]'
-  LIST+=("${one[@]}")
+  mapfile -t -d '' LIST < <(export GIT_INDEX_FILE="${STAND[$2]}/index.hollow" GIT_LITERAL_PATHSPECS=1
+                            gw "$2" "$1" ls-files -z --others ${3+"$3"} --exclude-standard -- "${HOLLOW[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
+  [[ "${LIST[-1]}" == 'status 0' ]] || return 1
+  unset 'LIST[-1]'
 }
 
 # files <checkout> <git directory> <where>: what git status sees, every option of
-# it named, and what take_index found moved, each path once.
+# it named, and what take_index found moved, each path once. With --ignored it also lists
+# the ignored files, last, and a folder alone where a rule matches the folder itself: those
+# are for ignored(). LISTED says that git's list is whole; it is in $TMP/status.
+LISTED=""
 files() {
-  local entry rc="" change=0 untracked=0
-  local -a loose=()
+  local entry rc change=0 untracked=0
+  local -a loose=() options=(--porcelain=v1 -z --untracked-files=all --ignore-submodules=dirty --no-renames)
+  LISTED=""
   take_index "$1" "$2" || { unread "$3" "the index: $(reason)"; return; }
+  [[ -z "$SINCE" ]] || options+=(--ignored=matching)
+  gw "$2" "$1" status "${options[@]}" > "$TMP/status" 2>"$TMP/err"; rc=$?
   while IFS= read -r -d '' entry; do
     case "$entry" in
-      'status '*) rc="${entry#status }" ;;
+      '!! '*) break ;;
       '?? '*) untracked=$(( untracked + 1 )) ;;
       *) change=$(( change + 1 )); [[ ! -s "$TMP/filtered" ]] || loose+=("${entry:3}"); [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
     esac
-  done < <(gw "$2" "$1" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=dirty --no-renames 2>"$TMP/err"
-           printf 'status %s\0' "$?")
-  [[ "$rc" == 0 ]] || unread "$3" "git status: $(reason)"
+  done < "$TMP/status"
+  if [[ "$rc" == 0 ]]; then LISTED=1; else unread "$3" "git status: $(reason)"; fi
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
   untracked=$(( untracked + ${#LIST[@]} ))
   for entry in "${MOVED[@]}"; do [[ -z "$entry" ]] || change=$(( change + 1 )); done
@@ -958,14 +968,58 @@ files() {
   (( change == 0 )) || work "$3" change "$change"
   (( untracked == 0 )) || work "$3" untracked "$untracked"
 }
-ignored() {  # <checkout> <git directory> <where>
-  local f prefix=""
+# ignored <checkout> <git directory> <where>, after files: the records of its ignored files.
+# There can be very many, so tr, awk, find and stat do it, by lines, as in touched; bash takes
+# a step only for a name with a newline or a \001 in it, which it fetches from git's list by its
+# number. A file belongs to the folder in the list that it lies in, if to any; or to a
+# repository inside, which is asked by itself.
+ignored() {
+  local prefix="" i
+  local -a one=() files=() folders=()
   [[ "$3" == . ]] || prefix="${1#"$ROOT/"}/"
-  unknown "$1" "$2" --ignored || unread "$3" "the ignored files: $(reason)"
-  for f in "${LIST[@]}"; do
-    # A folder in this list is a repository of its own, judged as one.
-    [[ "$f" != */ && "$1/$f" -nt "$TMP/since" ]] && record IGNORED "$prefix$f"
-  done
+  [[ -n "$LISTED" ]] || { unread "$3" "the ignored files: git could not list them"; return; }
+  unknown "$1" "$2" --ignored || { unread "$3" "the ignored files: $(reason)"; return; }
+  files=("${LIST[@]/#/./}")
+  : > "$TMP/files"; : > "$TMP/folders"; : > "$TMP/odd"; : > "$TMP/listed"
+  tr '\n\000' '\001\n' < "$TMP/status" | FILES="$TMP/files" FOLDERS="$TMP/folders" ODD="$TMP/odd" LISTED="$TMP/listed" awk '
+    !sub(/^!! /, "") { next }
+    { folder = sub(/\/$/, ""); if (folder) print > ENVIRON["LISTED"] }
+    index($0, "\001") { print NR > ENVIRON["ODD"]; next }
+    { print "./" $0 > (folder ? ENVIRON["FOLDERS"] : ENVIRON["FILES"]) }' || { unread "$3" "the ignored files: git's list cannot be read"; return; }
+  while IFS= read -r i; do
+    mapfile -t -d '' -s "$(( i - 1 ))" -n 1 one < "$TMP/status"
+    if [[ "${one[0]}" == */ ]]; then i="${one[0]#'!! '}"; folders+=("./${i%/}"); else files+=("./${one[0]#'!! '}"); fi
+  done < "$TMP/odd"
+  encoded "${FOUND[@]#"$1"/}" "${GIT_DIRS[@]#"$1"/}" > "$TMP/inside"
+  { (( ${#files[@]} == 0 )) || printf '%s\0' "${files[@]}"
+    tr '\n' '\000' < "$TMP/files"
+    { (( ${#folders[@]} == 0 )) || printf '%s\0' "${folders[@]}"; tr '\n' '\000' < "$TMP/folders"; } \
+      | (cd -- "$1" && xargs -0 -r sh -c 'exec find "$@" \( -type f -o -type l \) -print0' sh 2>/dev/null)
+  } | change_times "$1" | LISTED="$TMP/listed" INSIDE="$TMP/inside" SINCE="$SINCE" PREFIX="$(encoded "$prefix")" awk '
+      function fraction(time) { return index(time, ".") ? substr(substr(time, index(time, ".") + 1) "000000000", 1, 9) : "000000000" }
+      function of(folder,   up) {                          # whose a file in it is: "/" for a repository
+        if (folder in whose) return whose[folder]
+        up = folder
+        if (folder in inside) whose[folder] = "/"
+        else if (folder in listed) whose[folder] = folder
+        else whose[folder] = sub(/\/[^\/]*$/, "", up) ? of(up) : ""
+        return whose[folder]
+      }
+      function clean(name) { gsub(/[\001\t]/, "?", name); return name }
+      BEGIN {
+        while ((getline line < ENVIRON["INSIDE"]) > 0) inside[line] = 1
+        while ((getline line < ENVIRON["LISTED"]) > 0) { listed[line] = 1; order[++folders] = line }
+        since = ENVIRON["SINCE"] + 0; since_fraction = fraction(ENVIRON["SINCE"]); prefix = ENVIRON["PREFIX"]
+      }
+      {
+        i = index($0, " "); time = substr($0, 1, i - 1); name = substr($0, i + 3); folder = name
+        if (int(time) < int(since) || (int(time) == int(since) && fraction(time) "" <= since_fraction "")) next
+        in_folder = sub(/\/[^\/]*$/, "", folder) ? of(folder) : ""
+        if (in_folder == "") print "IGNORED\t" clean(prefix name)
+        else n[in_folder]++
+      }
+      END { for (i = 1; i <= folders; i++) if (order[i] in n && !(order[i] in inside)) print "IGNORED\t" clean(prefix order[i]) "/\t" n[order[i]] }'
+  [[ "${PIPESTATUS[*]}" == '0 0 0' ]] || unread "$3" "the ignored files: not all of them could be asked for their change time"
 }
 
 # ── The whole ────────────────────────────────────────────────────────────────
@@ -978,17 +1032,12 @@ esac
 shift
 while (( $# > 0 )); do
   if [[ "$1" == --first ]]; then FIRST=1; shift
-  elif [[ "$1" == --ignored-since && "${2:-}" =~ ^[1-9][0-9]{0,10}$ ]]; then SINCE="$2"; shift 2
+  elif [[ "$1" == --ignored && "${2:-}" =~ ^[0-9]{1,11}(\.[0-9]{1,9})?$ ]]; then SINCE="$2"; shift 2
   else usage >&2; exit 1; fi
 done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-judge.XXXXXX")" || { printf 'copy-judge: cannot make a private directory\n' >&2; exit 1; }
 trap 'rm -rf "${TMP:?}"' EXIT
-if [[ -n "$SINCE" ]]; then         # a file of that time, for -nt; touch -t reads local time
-  export TZ=UTC0
-  printf -v SINCE '%(%Y%m%d%H%M.%S)T' "$SINCE"
-  touch -t "$SINCE" "$TMP/since" || { printf 'copy-judge: cannot set a time to compare with\n' >&2; exit 1; }
-fi
 
 # What points git at another repository, should the caller have it set, and what
 # makes `cd` print.
