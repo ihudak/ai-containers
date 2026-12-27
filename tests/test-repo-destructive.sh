@@ -1286,6 +1286,14 @@ localsrc path bind $b1_date 0 $TMP/hostsrc
 orphan path present - 0 /srv/orphan"
 check "list: each repo's type, state, last sync, working copies and source, from its labels or its record" "$b1_want" "$b1_rows"
 check "  … and a plain list does not touch the seed image" "" "$(grep -E '^(image inspect|build)' "$DOCKER_LOG")"
+# Where that image has to be built, buildx is told to start no git in the repository it is built
+# from, whatever the shell says (tests/test-build-args.sh has the same of build.sh).
+mkdir -p "$TMP/no-seed"
+printf '#!/bin/sh\ncase "$1" in image) exit 1 ;; build) echo "$BUILDX_GIT_INFO|$BUILDX_GIT_LABELS" > "%s"; exit 1 ;; esac\nexec "%s" "$@"\n' "$TMP/no-seed/had" "$FAKE_BIN/docker" > "$TMP/no-seed/docker"
+chmod +x "$TMP/no-seed/docker"
+BUILDX_GIT_INFO=1 PATH="$TMP/no-seed:$PATH" bash "$REPO_SH" list --sizes >/dev/null 2>&1 </dev/null
+check "  … and buildx starts no git where the seed image is built" "0|0" "$(cat "$TMP/no-seed/had" 2>/dev/null)"
+rm -rf "$TMP/no-seed"
 rm -rf "$TMP/hostsrc"
 TZ=UTC run_repo list
 check "list: a bind repo whose host source is gone is bind!" "localsrc path bind! $b1_date 0 $TMP/hostsrc" "$(list_rows | grep '^localsrc ')"

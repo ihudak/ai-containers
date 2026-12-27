@@ -16,6 +16,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gets it once the project is synced (`./sync-to-projects.sh`), with no rebuild;
   a value you export on the host still wins, so if yours is 40000, raise it.
 
+### Fixed
+
+- **Building an image no longer runs git in your project's repository.** `docker
+  build` notes in each image which commit it was built from, and starts git for
+  that, on your computer and with all settings of the repository. `./runme.sh`
+  builds first, before the launch looks at any of them. So in a project that was in
+  no git repository, a session could make one whose settings had the next
+  `./runme.sh` start a program as you, outside the container; and one file in any
+  project could keep the build waiting for good. So since v0.3.0, with a Docker that
+  builds with buildx 0.10 or newer. Nothing here read that note; if you set
+  `BUILDX_GIT_INFO` or `BUILDX_GIT_LABELS` yourself, these builds no longer go by
+  it. To have it, update this repository, run `./sync-to-projects.sh`, and then
+  `./build.sh` in each project (`./runme.sh` does it first): that build is covered
+  already. What the image installs is the same, so it comes from cache; without it a
+  launch warns that the image is older. Look once at a `.git` in a project that you
+  did not make.
+
 ## v0.14.0 — 2026-12-24
 
 A new key for Heroku's command-line tool, off by default, and a fix for syncs that

@@ -33,6 +33,7 @@ cat > "$TMP/bin/docker" <<'FAKE_DOCKER_EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 [[ "$1" == build ]] && printf '%s\n' "${GITHUB_TOKEN-<unset>}" >> "$DOCKER_ENV_LOG"
+[[ "$1" == build ]] && printf '%s|%s\n' "${BUILDX_GIT_INFO-<unset>}" "${BUILDX_GIT_LABELS-<unset>}" > "$DOCKER_ENV_LOG.buildx"
 [[ "$1 ${2:-}" == "image inspect" ]] && { printf '\n'; exit 1; }
 exit 0
 FAKE_DOCKER_EOF
@@ -135,6 +136,16 @@ build_run -- other:tag
    && "$BUILD_TOKEN" == '<unset>' ]] \
   && pass "a plain build passes neither --no-cache nor a --secret" \
   || fail "a plain build (rc=$BR_RC: $BUILD_LINE; $(head -n 2 "$TMP/build.err" | tr '\n' ' '))"
+
+# buildx asks git about the project's repository, by all of that repository's settings,
+# unless both of these say no, whatever the shell has them at.
+is_buildx() {
+  [[ "$BR_RC" == 0 && "$(cat "$DOCKER_ENV_LOG.buildx" 2>/dev/null)" == '0|0' ]] && pass "$1" \
+    || fail "$1 (rc=$BR_RC; the build had: $(cat "$DOCKER_ENV_LOG.buildx" 2>/dev/null))"
+}
+is_buildx "docker build has buildx start no git in the project's repository"
+rm -f "$DOCKER_ENV_LOG.buildx"; build_run BUILDX_GIT_INFO=1 BUILDX_GIT_LABELS=full -- other:tag
+is_buildx "nor where the shell asks it to"
 
 build_run -- --no-cache other:tag
 [[ "$BR_RC" == 0 && "$BUILD_LINE" == *--no-cache* ]] && pass "./build.sh --no-cache passes --no-cache to docker build" \
