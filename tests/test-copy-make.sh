@@ -1660,7 +1660,7 @@ $2 != "C" { next }
 {
   text = $0; sub(/^[0-9]+ C /, "", text)
   for (a in only) if (index(text, a) == 1) { seen[a] = 1; next }
-  bad = !($3 in allowed) || $3 ~ /^(remove|unlock|as_git|watched)$/
+  bad = !($3 in allowed) || $3 ~ /^(remove|emptied|unlock|as_git|watched)$/
   if ($3 == "watched" && $4 == "head") bad = 0
   if ($3 == "find" && text ~ / -(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)( |$)/) bad = 1
   if ($3 == "sort" && text ~ / (-[a-zA-Z]*o|--output)/) bad = 1
@@ -1678,6 +1678,7 @@ mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX"
 mkfifo "$TMP/life"
 remove "$half"
 remove "$TMP"
+emptied "${TOPS["$half"]}"
 as_git "$stand" "$way" ls-files
 as_git "$stand" "$way" check-ignore
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
@@ -1746,7 +1747,7 @@ unset alone readers builtins variables
 fi
 gate_section="$(sed -n '/^# ── The gate ─/,/^# ── Paths ─/p' "$SCRIPT")"
 # And in the section each function that writes asks the gate, or is one that only those use.
-is "gate: in its section" "" "$(awk '/^[a-z_]+\(\) \{/ { name = $1; sub(/\(.*/, "", name); body[name] = "" } name { body[name] = body[name] $0 "\n" } END { for (n in body) if (body[n] ~ /(^|[ (;{!])(mkdir|rmdir|rm|chmod|chflags|touch|cat) / && body[n] !~ /gate|breach / && n !~ /^(remove|unlock)$/) print n }' <<< "$gate_section")"
+is "gate: in its section" "" "$(awk '/^[a-z_]+\(\) \{/ { name = $1; sub(/\(.*/, "", name); body[name] = "" } name { body[name] = body[name] $0 "\n" } END { for (n in body) if (body[n] ~ /(^|[ (;{!])(mkdir|rmdir|rm|chmod|chflags|touch|cat) / && body[n] !~ /gate|breach / && n !~ /^(remove|emptied|unlock)$/) print n }' <<< "$gate_section")"
 
 # Each function of the section by itself, with a link on the way, a step back, and a folder that
 # is none of the script's: nothing is done there, and the copy ends.
@@ -2542,7 +2543,49 @@ for f in '' unknown '1' '1  2' '1 2x'; do
   make --original-id="$f"
   refused "numbered: no number: ${f:-nothing}" 1 "" "--original-id takes two numbers"
 done
-mkdir "$TMP/taken"; for f in "$TMP/taken" "$O/ignored/side" "$O/.git/side" "$TMP/no/such/side" ""; do
+# Both folders can be there: empty, the user's own, and closed to all others. Then they stay,
+# whatever happens, and are empty again if there is no copy.
+given_copy() {  # [<mode>]: makes both, for the next run
+  C="$TMP/copies/given.$(( ++RUNS ))/${O##*/}" S="$TMP/copies/given.$RUNS/side"; mkdir "${C%/*}"; mkdir -m "${1:-700}" "$C" "$S"; both="$(number "$C") $(number "$S")"
+}
+into_given() { p_timeout 60 "$SCRIPT" --for-container="$S" "$O" "$C" >"$TMP/out" 2>"$TMP/err"; RC=$? OUT="$(cat "$TMP/out")"; apart; }
+as_given() {  # <what>: both are there, the same as before, and empty
+  is "$1" "$both 700 700 " "$(number "$C") $(number "$S") $(p_stat_mode "$C") $(p_stat_mode "$S") $(find "$C" "$S" -mindepth 1)"
+}
+declare -A which=([C]="the copy's" [S]="the container's")
+world given; printf 'x\n' > "$O/1.env"; mkdir "$O/ro.env"; printf 'x\n' > "$O/ro.env/f"; chmod 555 "$O/ro.env"; chmod 750 "$O"
+given_copy; into_given
+stands "given: both are there, and empty"
+is "given: they are the same folders, with all that belongs there" "$both 750 x config hooks mounts" "$(number "$C") $(number "$S") $(p_stat_mode "$C") $(cat "$C/1.env") $(ls "$S" | tr '\n' ' ' | sed 's/ $//')"
+into_given; is "given: a second time they are not empty, and stay as they are" "1 $both x" "$RC $(number "$C") $(number "$S") $(cat "$C/1.env")"
+for f in file .hidden; do for i in C S; do
+  given_copy; printf 'mine\n' > "${!i}/$f"; into_given
+  is "given: $f in ${which[$i]}: nothing is touched" "1 $both mine 1 ERROR:" "$RC $(number "$C") $(number "$S") $(cat "${!i}/$f") $(find "$C" "$S" -mindepth 1 | grep -c .) $(cut -c1-6 "$TMP/err")"
+done; done
+for i in C S; do
+  given_copy; f="${!i}"; mv "$f" "$f.real"; ln -s "$f.real" "$f"; into_given
+  is "given: ${which[$i]} is a link to an empty folder" "1  yes" "$RC $(ls -A "$f.real") $([[ -L "$f" ]] && echo yes)"
+  given_copy; f="${!i}"; rmdir "$f"; mkfifo "$f"; into_given
+  is "given: ${which[$i]} is a pipe" "1 yes" "$RC $([[ -p "$f" ]] && echo yes)"
+done
+for f in 755 750 500; do
+  given_copy "$f"; into_given
+  is "given: mode $f" "1 $both $f " "$RC $(number "$C") $(number "$S") $(p_stat_mode "$C") $(find "$C" "$S" -mindepth 1)"
+done
+if [[ "$(id -u)" == 0 ]]; then given_copy; chown 12345 "$C"; into_given; is "given: another user's" "1 $both" "$RC $(number "$C") $(number "$S")"
+else skip "given: another user's: only root can make one"; fi
+given_copy; for f in "$C" "$C/side"; do S="$f"; into_given; is "given: one in the other: ${f##*/}" "1  " "$RC $(ls -A "$C") "; done
+stub "[[ \"\$*\" != *1.env* ]] || { echo 'cp: ./1.env: No space left on device' >&2; exit 1; }; exec \"\$REAL\" \"\$@\""
+given_copy; PATH="$TMP/stub:$PATH" into_given
+is "given: the copy fails" "1 1" "$RC $(grep -c 'No space left on device' "$TMP/err")"; as_given "given: both are there then, and empty"
+for i in TERM HUP; do
+  stub "[[ \"\$*\" != *1.env* ]] || { : > '$TMP/at_work'; exec sleep 30; }; exec \"\$REAL\" \"\$@\""; rm -f "${TMP:?}/at_work"
+  given_copy; PATH="$TMP/stub:$PATH" bash -c 'trap - INT TERM HUP; exec "$@"' x "$SCRIPT" --for-container="$S" "$O" "$C" >/dev/null 2>"$TMP/err" & pid=$!
+  for (( n = 0; n < 600; n++ )); do [[ ! -e "$TMP/at_work" ]] || break; sleep 0.1; done
+  kill -"$i" "$pid"; wait "$pid"; RC=$?; is "given: stopped by $i in the middle" "$(( 128 + $(kill -l "$i") ))" "$RC"; as_given "given: both are there after that, and empty"
+done
+stub 'exec "$REAL" "$@"'; chmod 755 "$O/ro.env"
+mkdir "$TMP/taken"; printf 'x\n' > "$TMP/taken/x"; for f in "$TMP/taken" "$O/ignored/side" "$O/.git/side" "$TMP/no/such/side" ""; do
   S="$TMP/no_side"; make_bare --for-container="$f"
   refused "side: ${f/"$TMP"/…} cannot be made" 1 "" ""
 done

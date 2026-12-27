@@ -159,7 +159,9 @@ usage() {
 Usage: copy-make.sh [<option>…] <original> <dest>
 
 Makes <dest>, a separate copy of the git repository <original>, without the
-network. <dest> must not be there yet; the folder it goes into must.
+network. The folder that <dest> goes into has to be there. <dest> itself is not, or it is
+an empty folder of yours with mode 700: that one stays, and is empty again if the copy
+cannot be made. The same holds for the folder of --for-container.
 
   --no-ignored              leaves out the files that git ignores
   --original-id='<n> <n>'   the device and inode numbers of the folder that <original>
@@ -185,7 +187,7 @@ USAGE
 
 # ── Messages, and the end ────────────────────────────────────────────────────
 
-TMP="" ERR="" DEST="" SIDE="" MADE=() WORKER="" OWNER="$BASHPID"
+TMP="" ERR="" DEST="" SIDE="" MADE=() GIVEN=() WORKER="" OWNER="$BASHPID"
 exec {VOICE}>&2                    # also where stderr goes to $ERR at this moment
 say() { printf '%s: %s\n' "$1" "$2" >&"$VOICE"; }         # ERROR|WARNING|NOTE <text>
 die() { say ERROR "$1"; exit 1; }
@@ -292,6 +294,11 @@ leave() {
   [[ "$rc" == 0 || -z "$WORKER" ]] || end_worker
   [[ "$rc" == 0 ]] || for half in "${MADE[@]}"; do
     remove "$half" || say ERROR "half a copy is left, which could not be removed: $(_ac_term "$half")"
+  done
+  # A folder that was there stays: whoever made it can count on it, and one that something is
+  # mounted on cannot be removed.
+  [[ "$rc" == 0 ]] || for half in "${GIVEN[@]}"; do
+    emptied "${TOPS["$half"]}" || say ERROR "half a copy is left, which could not be removed, in $(_ac_term "$half")"
   done
   [[ -z "$TMP" ]] || remove "$TMP"
   [[ "$rc" == [15] && -n "$ID_ASKED" ]] || return
@@ -411,6 +418,14 @@ remove() {
   unlock "${1:?}"
   [[ -L "$1" ]] || chmod -R u+rwX "${1:?}" 2>/dev/null     # GNU's would follow a link
   rm -rf -- "${1:?}"
+}
+# emptied <held folder>: removes all that is in it, wherever its path leads by now. For leave()
+# alone too, and for one that was empty when this script got it, with this mode.
+emptied() {
+  (
+    cd -P -- "${1:?}" 2>/dev/null && chmod 700 . || exit 1
+    for entry in *; do remove "./${entry:?}" || exit 1; done
+  )
 }
 gone() {  # <path>…: removes them; 1 where one stays
   local i p
@@ -2290,7 +2305,18 @@ new_place() {
 }
 new_place "${ARGS[1]}" DEST
 [[ -z "$SIDE_ASKED" ]] || new_place "$SIDE_ASKED" SIDE
+[[ -z "$SIDE" ]] || ! { through "$SIDE" "$DEST" || through "$DEST" "$SIDE"; } || die "the copy and the folder of --for-container lie in one another: $(_ac_term "$SIDE")"
 
+# is_given <path> <its held name>: whether a folder that is there already is one to work in:
+# empty, the user's own, nobody else's to enter, and none that this script has already. What is
+# held is asked, and that the path leads to it without a link; new_place() has seen to the way.
+is_given() {
+  local top state
+  [[ ! -L "$1" && "$1" -ef "$2" && -O "$2/." ]] || return 1
+  for top in "${TOPS[@]}"; do [[ ! "$2" -ef "$top" ]] || return 1; done
+  state="$("${STAT[0]}" -L "${STAT[@]:1}" "$2/." 2>/dev/null)"
+  [[ "${state##* }" == ?(2)700 ]] && ( cd -P -- "$2" 2>/dev/null && set -- * && (( $# == 0 )) )
+}
 # While <dest> is made a stop has to wait, or nobody could tell whose folder it is:
 # somebody else may have made it at the same moment. mkdir itself is kept from it too.
 #
@@ -2305,10 +2331,17 @@ new_place "${ARGS[1]}" DEST
 STOP="" half="" name=""
 trap 'STOP=129' HUP; trap 'STOP=130' INT; trap 'STOP=143' TERM
 for half in "$DEST" ${SIDE:+"$SIDE"}; do
-  ( trap '' HUP INT TERM; mkdir -m 700 -- "$half" ) 2>"$ERR" || break
-  MADE+=("$half")
-  hold "$half" name || { STOP="${STOP:-nameless}"; break; }
-  TOPS["$half"]="$name" half=""
+  if is_free "$half"; then
+    ( trap '' HUP INT TERM; mkdir -m 700 -- "$half" ) 2>"$ERR" || break
+    MADE+=("$half")
+    hold "$half" name || { STOP="${STOP:-nameless}"; break; }
+    TOPS["$half"]="$name"
+  else
+    printf 'something is there, and it is no empty folder of yours with mode 700\n' > "$ERR"
+    [[ -d "$half" && ! -L "$half" ]] && hold "$half" name && is_given "$half" "$name" || break
+    TOPS["$half"]="$name" GIVEN+=("$half")
+  fi
+  half=""
 done
 if [[ -z "$half" ]]; then
   set -m
