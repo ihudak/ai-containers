@@ -92,7 +92,8 @@ export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
 # its --label values, and leaves one that exists as it is, as docker does.
 #
 # Sets of copies (SANDBOX_COPIES): a `ps` that asks for their label gets the lines of
-# $FAKE_SETS, `<label>|<owner>|<name>`, and is not counted. Where copies-lib.sh has a set
+# $FAKE_SETS, `<label>|<owner>|<name>`, and is not counted, nor is one that asks for looks
+# that were interrupted: there are none. Where copies-lib.sh has a set
 # judged, each copy that is a git repository is looked at by the real copy-judge.sh; of
 # any other the records are those in $JUDGED/<set>.<copy>, or that nothing is unfinished.
 # FAKE_DURING is a command that runs meanwhile, which a launch could do as well.
@@ -115,6 +116,7 @@ cmd="$1"; shift; sub=""
 if [[ "$cmd" == ps && "$*" == *label=ai-containers.copyset* && -z "${FAKE_PS_FAIL:-}" ]]; then
   cat "$FAKE_SETS" 2>/dev/null
   exit 0
+elif [[ "$cmd" == ps && "$*" == *label=ai-containers.judge* ]]; then exit 0   # no look was interrupted
 elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
   [[ -z "${FAKE_DURING:-}" ]] || bash -c "$FAKE_DURING" >/dev/null 2>&1
   declare -A at=()
@@ -424,7 +426,8 @@ let_go() { rm -f "$TMP/held"; wait "$LAUNCH"; }
 # no_records <folder of a project>: nobody is recorded as having one of its sets
 no_records() { local f; for f in "$1"/.sets/*/launch; do [[ ! -e "$f" ]] || return 1; done; }
 # asked <answers> <argument>…: project.sh at a terminal, each answer given once its question
-# is there. What it says is in $TMP/out, its status in ASKED.
+# is there. What it says is in $TMP/out, its status in ASKED. MEANWHILE is a command that runs
+# while the first question stands.
 # shellcheck source=tests/portability.sh
 source "$TESTS_HERE/portability.sh"
 ASKED=""
@@ -440,6 +443,7 @@ asked() {
         (( $(grep -oF '[y/N]' "$TMP/out.raw" | wc -l) < n )) || break
         sleep 0.05
       done
+      [[ -z "${MEANWHILE:-}" || "$n" != 1 ]] || eval "$MEANWHILE"
       printf '%s\n' "$a"
     done
     for (( i = 0; i < 600; i++ )); do [[ ! -e "$TMP/status" ]] || break; sleep 0.05; done

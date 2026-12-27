@@ -476,6 +476,7 @@ _prj_sets_release() {
   set +e; trap '' PIPE
   _prj_mv_has_landed || _prj_sets_back
   for COPIES_PROJECT in "${_prj_sets_held[@]}"; do copies_release; done
+  [[ -z "$_prj_sets_tmp" ]] || rm -f -- "$_prj_sets_tmp"
 }
 
 # _prj_sets_take <removed|changed>: takes every set in COPIES_PROJECT, so that no
@@ -511,48 +512,35 @@ _prj_sets_again() {
   exit 1
 }
 
-# _prj_set_text <n>: set <n> of COPIES_PROJECT, which this run has taken, as a
-# listing shows it: its folder, its copies, and what removing it would lose, by
-# copy-judge.sh's records. What it says after the em dash begins with "nothing
-# unfinished" only when all of it was read and nothing found; rc 1 otherwise.
-# Not being able to look is never read as nothing.
-_prj_set_text() {
-  local n="$1" recs="" rc=0 repo kind where what detail item text="" last="" found="" names="" i
-  local -a ignored=()
-  while IFS= read -r -d '' repo && IFS= read -r -d '' _; do names+="${names:+, }$repo"; done < <(copies_repos "$n")
-  if [[ "$_prj_seed_state" != ok ]]; then
-    rc=1; text="the seed helper image ($seed_image) could not be had"
-  else
-    recs="$(copies_judge "$n" --ignored)" || rc=1
-  fi
-  while IFS=$'\t' read -r repo kind where what detail; do
-    case "$kind/$what" in
-      IGNORED/*) ignored+=("$repo: $where"); continue ;;
-      WORK/unread) item="not checked: $detail" ;;
-      WORK/change) item="$detail file(s) changed" ;;
-      WORK/untracked) item="$detail new file(s)" ;;
-      WORK/stash) item="$detail stash(es)" ;;
-      WORK/operation) item="$detail half done" ;;
-      WORK/commits) item="${detail##*: } unpushed commit(s) of ${detail%: *}" ;;
-      WORK/*) item="$what $detail" ;;
-      *) continue ;;
-    esac
-    rc=1
-    if [[ "$what" != unread ]]; then found=1; fi
-    if [[ "$where" != . ]]; then item+=" in $where"; fi
-    if [[ "$repo" == "$last" ]]; then text+=", $item"; else text+="${text:+; }$repo: $item"; fi
-    last="$repo"
-  done <<< "$recs"
-  if (( rc == 0 )); then text="nothing unfinished"
-  elif [[ -n "$found" ]]; then text="UNFINISHED WORK: $text"
-  else text="NOT CHECKED: ${text:-the look at it was cut short}"; fi
-  printf '  %-11s %s (%s) — %s\n' "set $n" "$(_ac_term "$COPIES_PROJECT/$n")" "$(_ac_term "${names:-empty}")" "$(_ac_term "$text")"
-  if (( ${#ignored[@]} )); then
-    printf '              These ignored files, new or changed since the copy was made, go with it:\n'
-    for (( i = 0; i < ${#ignored[@]} && i < 10; i++ )); do printf '                %s\n' "$(_ac_term "${ignored[i]}")"; done
-    if (( ${#ignored[@]} > 10 )); then printf '                and %d more\n' "$(( ${#ignored[@]} - 10 ))"; fi
-  fi
-  return "$rc"
+# _prj_set_look <n>: looks at set <n> of COPIES_PROJECT, which this run has taken.
+# _prj_set_text is then what a listing shows of it: its folder, its copies, what
+# holds of it as a whole, and below that what copies_describe says. rc 1 unless
+# all of it was read and nothing unfinished found. Its status is kept for
+# _prj_sets_unchanged. In this shell, and through a file: copies_describe says
+# once that it looks, and tries once to build the image it needs.
+_prj_set_text="" _prj_sets_tmp=""
+declare -A _prj_set_was=()
+_prj_set_look() {
+  local n="$1" rc=0 whole names=""
+  [[ -n "$_prj_sets_tmp" ]] || _prj_sets_tmp="$(mktemp)" || exit 1
+  copies_describe "$n" > "$_prj_sets_tmp" || rc=$?
+  _prj_set_was["$COPIES_PROJECT/$n"]="$rc"
+  case "$rc" in
+    0) whole="nothing unfinished" ;;
+    1) whole="UNFINISHED WORK" ;;
+    *) whole="NOT CHECKED, so it can hold work that is not listed" ;;
+  esac
+  if (( ${#COPIES_NAMES[@]} )); then printf -v names '%s, ' "${COPIES_NAMES[@]}"; else names="empty, "; fi
+  _prj_set_text="$(printf '  %-11s %s (%s) — %s\n' "set $n" "$(_ac_term "$COPIES_PROJECT/$n")" "$(_ac_term "${names%, }")" "$whole"
+    sed 's/^/              /' "$_prj_sets_tmp")"
+  (( rc == 0 ))
+}
+# _prj_sets_unchanged <n>...: after the question, before anything goes: exit 1 when
+# one of those sets is not as _prj_set_look found it, which is said: somebody can
+# have written into it on this machine.
+_prj_sets_unchanged() {
+  local n
+  for n in "$@"; do copies_unchanged "$n" "${_prj_set_was["$COPIES_PROJECT/$n"]}" || exit 1; done
 }
 
 # _prj_sets_drop <n>...: removes those sets of COPIES_PROJECT, which this run has
@@ -1113,10 +1101,9 @@ cmd_rm() {
     kept+=("  copies      $(_ac_term "$line") — kept: its file .sets/project does not say which project it belongs to")
   done < <(_prj_sets_unnamed "$PRJ_DOT")
   mapfile -t sets < <(copies_sets)
-  if (( ${#sets[@]} )); then prj_seed_ready; fi
   for n in "${sets[@]}"; do
-    if text="$(_prj_set_text "$n")"; then :; else sets_work+=("$n"); fi
-    set_texts+=("$text")
+    _prj_set_look "$n" || sets_work+=("$n")
+    set_texts+=("$_prj_set_text")
   done
   local notes; notes="$(prj_unused_shared "$PRJ_ROOT")"
   # The root goes only if .ai-containers is all it holds now (a setup kept in a
@@ -1185,6 +1172,7 @@ cmd_rm() {
   # find its setup gone under it.
   _prj_refuse_running " (it started after the listing)" "$PRJ_ROOT" removed
   _prj_sets_again removed "$PRJ_DOT"
+  _prj_sets_unchanged "${sets[@]}"
 
   # 1. The working copies. A failure stops everything: the line stays, so a
   #    re-run finds the project and the copies it has left.
@@ -2809,7 +2797,7 @@ cmd_gc() {
       mapfile -t sets < <(copies_sets)
       with=() nodocker=""
       if (( ${#sets[@]} )); then
-        prj_seed_ready; _prj_sets_until_exit
+        _prj_sets_until_exit
         users="$(_prj_sets_containers any)" || nodocker=1
         while IFS='|' read -r n who; do if [[ -n "$n" ]]; then with["$n"]="$who"; fi; done <<< "$users"
       fi
@@ -2827,8 +2815,8 @@ cmd_gc() {
         if [[ -n "$why" ]]; then
           held=1; kept+=("$(printf '  %-11s %s — kept: %s' "set $n" "$t/$n" "$why")"); continue
         fi
-        if text="$(_prj_set_text "$n")"; then sf_go[i]+=" $n"; sf_gone[i]+="$text"$'\n'
-        else sf_work[i]+=" $n"; sf_ask[i]+="$text"$'\n'; fi
+        if _prj_set_look "$n"; then sf_go[i]+=" $n"; sf_gone[i]+="$_prj_set_text"$'\n'
+        else sf_work[i]+=" $n"; sf_ask[i]+="$_prj_set_text"$'\n'; fi
       done
       why="which is gone"; if [[ -d "$root" ]]; then why="whose .ai-containers is gone"; fi
       text="  copies      $t (the sets of copies of $(_ac_term "$root"), $why)"$'\n'
@@ -2921,6 +2909,8 @@ cmd_gc() {
       printf '       nothing was removed.\n' >&2
       exit 1
     done <<< "$users"
+    read -r -a sets <<< "$text"
+    _prj_sets_unchanged "${sets[@]}"
   done
 
   # 1. The working copies. A failure stops everything: the images and registry
