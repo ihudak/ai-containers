@@ -93,10 +93,12 @@
 #   - The files of a folder that somebody kept changing; what is in its folders comes.
 #     And a folder that went, or is away each time it is looked for, with all that is in
 #     it. For ignored files, hooks and git-crypt that is said.
-#   - Every folder is made anew. It has the original's mode, but a new date, and no
-#     extended attributes, flags or access list. Where the original's has such a list, the
-#     copy's gives rights to its owner alone: with a list, the mode does not say who may do
-#     what. Files keep what `cp -p` keeps.
+#   - Every folder is made anew. One that is ignored, or has ignored files in it, has the
+#     original's mode (its owner can always write into the second kind); any other that is
+#     git's has the mode git gives it. None has the original's date, extended attributes,
+#     flags or access list. Where the original's has such a list, the copy's gives rights to
+#     its owner alone: with a list, the mode does not say who may do what. Files keep what
+#     `cp -p` keeps.
 #   - Of two names that the copy's disk takes for one, as macOS's do with x and X, the
 #     second. So nothing gets into its .git or .ai-containers by another spelling.
 #   - A submodule whose commit the original does not have, and an LFS object
@@ -113,7 +115,9 @@
 #     one in the original (core.hooksPath, say). In the container nothing is there.
 #   - A tracked file is as git has it, a link by an absolute path among them.
 #   - No file is locked (macOS's uchg and uappnd) or has an access list of macOS's, which
-#     can say the same, or nobody could remove the copy.
+#     can say the same, or nobody could remove the copy. So on macOS a file that a list
+#     keeps somebody from reading can be read by whom its mode lets, where the folders
+#     above it let him through.
 set -uo pipefail
 unset CDPATH                       # a relative cd follows it, and prints the folder
 # PATH without the folders a container can have put a program into: those in the original,
@@ -494,17 +498,19 @@ ask() {
     (( ${#lines[@]} < $# )) || { printf '%s\n' "${lines[@]}"; return; }
   done
 }
-# no_list <folder>…: sets PLAIN[<its number>] for each of them that has no access list. No
-# stat knows of them, but ls does: GNU's and uutils' show a + after the mode, and
-# macOS's, where an @ can stand in its place, a line for each entry when asked to.
+# no_list <folder>…: sets PLAIN[<its number>] to 1 for each of them that has no access list.
+# No stat knows of them, but ls does: GNU's and uutils' show a + after the mode, and
+# macOS's, where an @ can stand in its place, a line for each entry when asked to. Two folders
+# can have one number, as all btrfs subvolumes do: a list of either counts for both.
 declare -A PLAIN=()
 no_list() {
   local number mode rest last="" list=(ls -ldinLq)
   [[ "$OSTYPE" != darwin* ]] || list=(/bin/ls -ldeinLq)
   PLAIN=()
   while read -r number mode rest; do
-    if [[ "$number" == *: ]]; then unset 'PLAIN[$last]'
-    else last="$number"; [[ "$mode" == *+ ]] || PLAIN[$number]=1; fi
+    if [[ "$number" == *: ]]; then PLAIN[$last]=""; continue; fi
+    last="$number"
+    if [[ "$mode" == *+ ]]; then PLAIN[$number]=""; else PLAIN[$number]="${PLAIN[$number]-1}"; fi
   done < <(LC_ALL=C "${list[@]}" -- "$@" 2>/dev/null)
 }
 # owners <mode> <variable>: what of a mode is its owner's.
@@ -551,10 +557,13 @@ carry_held() {
     elif [[ -n "${unreads[k]}" ]]; then tell unread "$j" "in ${JOB_AT[j]}: ${unreads[k]#cp: }"; fi
     # Of one that is given up as well: nothing will be put in the places of its folders.
     [[ -z "$quiet$last" ]] || for p in "${told[@]:since[k]:since[k + 1] - since[k]}"; do tell "${p%% *}" "$j" "${p#* }"; done
-    if [[ -n "$quiet" && "${JOB_COUNT[j]}" -lt 0 ]]; then
+    if [[ -n "$quiet" && ( "${JOB_COUNT[j]}" -lt 0 || ( -n "$HOLES" && "${JOB_TO[j]}" != "$DEST" ) ) ]]; then
       p="${modes["${after[k]% *}"]:-}"
       [[ -n "$p" ]] || { p="$(ask "${again[k]}")"; p="${p##* }"; }      # too long a path
       [[ -z "$p" || -n "${PLAIN["${after[k]%% *}"]:-}" ]] || owners "$p" p
+      # git has to write its own files into one that holds some of the ignored ones alone.
+      # Not the copy's top folder: that stays closed until the script is done.
+      [[ -z "$p" || "${JOB_COUNT[j]}" -lt 0 ]] || printf -v p '%o' "$(( 8#$p | 8#700 ))"
       [[ -z "$p" ]] || tell mode "$j" "$p"
     fi
     for fd in "${held[k]}" "${again[k]}"; do exec {fd}<&-; done
@@ -905,7 +914,7 @@ locked() { [[ "$1" == *.lock ]]; }
 mode_of() {
   local mode
   if [[ "${STAT[1]}" == -c ]]; then mode="$(stat -c %a -- "$1")"; else mode="$(stat -f %Lp -- "$1")"; fi
-  no_list "$1/."; (( ${#PLAIN[@]} > 0 )) || owners "$mode" mode
+  no_list "$1/."; [[ -n "${PLAIN[*]}" ]] || owners "$mode" mode
   printf '%s\n' "$mode"
 }
 # ignored, for repository(): copies what git ignores in the checkout. git gets a copy of
@@ -1625,7 +1634,7 @@ ERR="$TMP/err"
 # GIT_CONFIG_GLOBAL, by which into() keeps the user's own settings away from the copy, came
 # with git 2.32, and an older one passes over it in silence.
 version="$(there / version 2>"$ERR")" || die "git does not work: $(reason)"
-version="${version#git version }"
+version="${version##*git version }"                       # a wrapper can have said something before
 [[ ! "$version" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 2 || ( BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 32 ) )) \
   || die "git 2.32 or newer is needed, and this is $(_ac_term "$version")"
 # What points git at another repository, should the caller have it set.
