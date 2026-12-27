@@ -112,6 +112,7 @@ _it_resources=""
 # comes from a mktemp template and cannot contain one, and the delimiter that
 # would survive it needs an array, which this cannot be while it stays a plain
 # string that callers append to.
+_it_launches=""                # names of launcher_start's, which it_cleanup ends first
 it_track() { _it_resources="${_it_resources}${_it_resources:+$'\n'}$1"; }
 it_cleanup() {
   local r
@@ -120,16 +121,14 @@ it_cleanup() {
   if [[ "$it_fails" -gt 0 && -n "$IT_CID" ]]; then it_diagnose "$IT_CID"; fi
   # A sandbox.sh that still runs (launcher_start) goes first: it makes a container, or
   # writes into the directories below, for as long as it lives.
-  while IFS= read -r r; do
-    [[ "$r" == launch:* ]] || continue
-    r="${r#launch:}"
+  for r in $_it_launches; do
     if [[ "$it_fails" -gt 0 ]]; then
       printf '── sandbox.sh of %s: stderr, then what its terminal showed ──\n' "$r"
       tail -n 15 "$IT_SCRATCH/$r.err" "$IT_SCRATCH/$r.out" 2>/dev/null | sed 's/^/     /'
     fi
-    it_wait "$IT_SETTLE" _it_launch_over "$r" || true
-    rm -f "${IT_SCRATCH:?}/$r.in" || true          # a pipe would hold up whoever collects the logs
-  done <<< "$_it_resources"
+    it_wait "$IT_SETTLE" _it_launch_over "$r"
+    rm -f "${IT_SCRATCH:?}/$r.in"                  # a pipe would hold up whoever collects the logs
+  done
   # `IFS= read -r`, not `for r in $…`: see it_track. An empty registry feeds one
   # empty line through the here-string, which the guard drops.
   while IFS= read -r r; do
@@ -576,7 +575,7 @@ launcher_start() {  # as launcher_run → IT_LAUNCH_NAME
   _it_launch_next
   local at="$IT_SCRATCH/$IT_LAUNCH_NAME"
   mkfifo "$at.in" || { fail "launcher_start: no pipe for the agent's shell"; return 1; }
-  it_track "launch:$IT_LAUNCH_NAME"
+  _it_launches+=" $IT_LAUNCH_NAME"
   # Opened both ways, the pipe always has a writer: the agent's shell reads on, and
   # comes to no end of its input before launcher_leave.
   {

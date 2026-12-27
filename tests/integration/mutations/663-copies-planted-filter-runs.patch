@@ -1,0 +1,18 @@
+# case: 663-copies-planted-repository
+# what: the filter that the repository's own settings name runs on the host while the copy is made: 'runs none of what the agent planted on the host' goes red
+#
+diff --git a/copy-make.sh b/copy-make.sh
+index 878d07e..e393036 100755
+--- a/copy-make.sh
++++ b/copy-make.sh
+@@ -1151,7 +1151,9 @@ allowed_filters() {
+     smudge="${own["$key.smudge"]:-}" process="${own["$key.process"]:-}"
+     if [[ -n "$smudge$process" ]]; then
+       if ! written "$name" "$smudge" "$process"; then
+-        LEFT["/$name"]="the repository's own settings name its program, and a container can have written them. If it is yours, set it in your global git configuration, for the copies to come"
++        [[ -z "$process" ]] || setting "$key.process" "$process" # MUTATION: it runs
++        [[ -z "$smudge" ]] || setting "$key.smudge" "$smudge"
++        continue
+       elif path="$(type -P "$PROGRAM")" && outside "$path"; then
+         [[ -z "$PROCESS" ]] || setting "$key.process" "$PROCESS"
+         setting "$key.smudge" "$SMUDGE"; setting "$key.required" true
