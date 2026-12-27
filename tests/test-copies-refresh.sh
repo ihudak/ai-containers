@@ -482,6 +482,12 @@ export AI_CONTAINERS_COPIES_FETCH_LIMIT=5; ssh_is 'exec sleep 100'; BASH_ENV="$T
 is "still: after 3 s it is said, once" "COPIES: hangs is still being fetched; Ctrl-C goes on without it" "$WAITED"
 is "still: no signal goes to the number of what has ended" "" "$(cat "$TMP/not_mine" 2>/dev/null)"
 
+# What a fetch leaves in the background, a daemon that keeps passwords, say, is not waited for.
+printf '#!/bin/sh\n(sleep 40; echo over > "%s") >/dev/null 2>&1 &\nexec git-upload-pack "$@"\n' "$TMP/daemon.over" > "$TMP/bin/daemon"; chmod +x "$TMP/bin/daemon"
+world daemon; theirs b.txt; set_in remote.origin.uploadpack "$TMP/bin/daemon"
+moves "daemon: a fetch that leaves something in the background" "1 new commit"
+[[ ! -e "$TMP/daemon.over" ]] && pass "daemon: which is not waited for" || fail "daemon: which is not waited for"
+
 # The first half of a pack: at each launch another one would lie there.
 half="perl -e 'while (sysread STDIN, \$b, 65536) { syswrite STDOUT, \$b; \$n += length \$b; last if \$n > 300000 }'"
 for kind in hangs breaks stops; do
@@ -588,17 +594,17 @@ is "stopped: without bash's wait" "130 COPIES: no_wait was not brought up to dat
 is "stopped: and what was being fetched is ended" "" "$(gone "$TMP/no_wait.pid")"
 
 # Nor is its read, where a line comes just as the time it was given is over: it says that
-# none came, and has part of it. Here each that tells of a signal or of an end is lost so.
+# none came, and has part of it. Here each by which a repository says that it is done is lost so.
 cat > "$TMP/bin/read.sh" <<'EOF'
 read() {
   local rc; builtin read "$@"; rc=$?
-  [[ "$rc" != 0 || "${RING:-}" != @(stop|over*) ]] || { RING="${RING:0:1}"; return 142; }
+  [[ "$rc" != 0 || "$*" != "-r -t 1 _" ]] || return 142
   return "$rc"
 }
 EOF
 world lost_ring; theirs b.txt; ssh_is "echo \$\$ > '$TMP/lost_ring.pid'; exec sleep 100"
 BASH_ENV="$TMP/bin/read.sh" start "$C"; until_there "$TMP/lost_ring.pid"; kill -TERM "$STARTED"; finish 15
-is "stopped: which nobody was heard to say" "130 COPIES: lost_ring was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
+is "stopped: where the repository was not heard to be done" "130 COPIES: lost_ring was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
 is "stopped: and what was being fetched is ended then too" "" "$(gone "$TMP/lost_ring.pid")"
 
 # What has only just been started does not hear the first signal, and is no group yet.
@@ -612,6 +618,45 @@ chmod +x "$TMP/deaf/setsid"
 world deaf; theirs b.txt; PATH="$TMP/deaf:$PATH" start "$C"; until_there "$TMP/deaf.began"; kill -TERM "$STARTED"; finish 15
 is "stopped: just as the fetch is started" "130 COPIES: deaf was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
 [[ -e "$TMP/deaf.heard" ]] && pass "stopped: which is told until it hears" || fail "stopped: which is told until it hears"
+
+# git needs a moment to clear up when it is told to end, and one that is killed leaves a lock,
+# with which its copy cannot move any more. This one takes a lock, hangs, and clears up for as
+# many ms as the copy's name says, in the command that the name says. 2 s is what it gets.
+mkdir "$TMP/slow"; cat > "$TMP/slow/git" <<EOF
+#!/usr/bin/env perl
+use Time::HiRes qw(time);
+my (\$c) = map { \$ARGV[\$_ + 1] } grep { \$ARGV[\$_] eq "-C" } 0 .. \$#ARGV;
+if ((\$c // "") =~ m{/slow_([a-z]+)_(\d+)\$} && grep { \$_ eq \$1 } @ARGV) {
+  my (\$what, \$ms, \$lock) = (\$1, \$2, "\$c/.git/index.lock");
+  open my \$l, ">", \$lock; close \$l;
+  \$SIG{TERM} = sub { \$SIG{TERM} = "IGNORE"; my \$end = time + \$ms / 1000; select undef, undef, undef, 0.02 while time < \$end; unlink \$lock; exit 143 };
+  open my \$b, ">", "$TMP/slow_\${what}_\$ms.pid"; print \$b "\$\$\n"; close \$b;
+  sleep 1 while 1;
+}
+exec "$(command -v git)", @ARGV;
+EOF
+chmod +x "$TMP/slow/git"
+slow=(); for n in fetch_300 fetch_1000 fetch_3000 status_1000 status_3000 archive_1000; do world "slow_$n"; theirs b.txt; slow+=("$C"); done
+# locks: which of them have a lock.
+locks() { local c; for c in "${slow[@]}"; do [[ ! -e "$c/.git/index.lock" ]] || printf '%s ' "${c##*/slow_}"; rm -f "${c:?}/.git/index.lock"; done; }
+PATH="$TMP/slow:$PATH" start "${slow[@]}"; for f in "${slow[@]}"; do until_there "$TMP/${f##*/}.pid"; done; kill -TERM "$STARTED"; finish 15
+is "slow: at a Ctrl-C each is given up" "130 6" "$RC $(grep -c '^COPIES: slow_.* was not brought up to date$' <<< "$OUT")"
+is "slow: git has 2 s to clear up then" "fetch_3000 status_3000 " "$(locks)"
+is "slow: and is killed after them" "" "$(gone "$TMP/slow_fetch_3000.pid")$(gone "$TMP/slow_status_3000.pid")"
+slow=("${slow[@]:0:3}"); rm -f "${TMP:?}"/slow_*.pid
+PATH="$TMP/slow:$PATH" AI_CONTAINERS_COPIES_FETCH_LIMIT=1 refresh "${slow[@]}"
+is "slow: at the time limit" "0 3" "$RC $(grep -c "^COPIES: slow_.* was left as it is: the fetch was ended after 1 s; its last commit is of $old\$" <<< "$OUT")"
+is "slow: git has as long then" "fetch_3000 " "$(locks)"
+is "slow: and no longer" "" "$(gone "$TMP/slow_fetch_3000.pid")"
+
+# On a full disk no new file can be made, no more than in a folder one may not write to.
+if [[ "$(id -u)" != 0 ]]; then
+  world full; theirs b.txt; ssh_is "echo \$\$ > '$TMP/full.pid'; exec sleep 100"
+  start "$C"; until_there "$TMP/full.pid"; chmod a-w "$TMP/tmp"/copies-refresh.*; kill -TERM "$STARTED"; finish 15
+  is "stopped: with a disk that is full, and said once" "130 COPIES: full was not brought up to date" "$RC $OUT"
+  is "stopped: and what was being fetched is ended there too" "" "$(gone "$TMP/full.pid")"
+  chmod -R u+w "$TMP/tmp"; rm -rf "${TMP:?}/tmp"; mkdir "$TMP/tmp"
+else pass "stopped: with a disk that is full: skipped, root writes everywhere"; fi
 
 world over; theirs b.txt; rm -f "${TMP:?}/stopped.pid"; start "$hanging" "$C"; until_there "$TMP/stopped.pid"
 until_there "$TMP/out" 'over was brought'; kill -TERM "$STARTED"; finish

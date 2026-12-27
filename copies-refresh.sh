@@ -109,26 +109,17 @@ reason() {
 # as a child ends makes it forget that end: 5.1 and 5.2 then wait until some other child ends,
 # the fetch, and 5.3 goes round without end. And 5.2 now and then cannot read the text of a
 # trap that comes while it reads a $( ).
-#   So the shells of the repositories have no trap and take no signal. Each reads its bell, a
-# pipe: what it started rings there when it has ended, and so does the main shell at a
-# Ctrl-C. The main shell alone has traps. It reads a bell too, where the others ring when
-# they are done, and has no $( ) while a signal can come.
-#   A bell only wakes, since `read` loses part of a ring that comes just as its second is
-# over. That there was a Ctrl-C, or that a shell is done, is told by a file, made before the
-# ring: $TMP/stop and $TMP/<number>.over. And whether a process has ended the system is
-# asked, not bash, once a second, in case nobody could ring.
+#   So the main shell alone has a trap, and no $( ) while a signal can come. The shells of the
+# repositories take no signal. Ten times a second each looks whether there was a Ctrl-C, and
+# whether what it started has ended. That holds the write end of a pipe, and so does all that
+# it starts itself: end of file comes when the last of them has ended. Something can stay
+# behind in the background, so the system is asked for the first one as well.
+#   The main shell waits at its bell, a pipe where the others ring when they are done. A ring
+# only wakes, since `read` loses part of one that comes just as its second is over.
+#   What has happened is told by files that are there from the start and are then emptied, as
+# can be done on a full disk too: $TMP/going at a Ctrl-C, $TMP/<number>.going when that
+# shell is done.
 
-BELL="" MAIN=""                    # where this shell reads its own bell, and the main shell's
-# bell: makes one, and opens it as BELL.
-bell() { mkfifo "$TMP/bell" && exec {BELL}<>"$TMP/bell" && rm -f "$TMP/bell"; }
-# heard: waits for a ring, a second at most, and sets RING to what it said; 1 where none came.
-RING=""
-heard() {
-  local rc
-  RING=""
-  read -r -t 1 RING <&"$BELL"; rc=$?
-  (( rc == 0 )) || { RING=""; (( rc > 128 )) || sleep 1; return 1; }     # no pipe: not without end at full speed
-}
 # gone <number>: whether that is no child of this shell any more, or has ended. Its number
 # may be somebody else's by then.
 gone() {
@@ -148,29 +139,29 @@ GIT=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto
 # apart <command>…: runs it in a session of its own, with this one's input, and what it
 # says goes to $ERR and $ERR.out. LIMITED holds what limits its time. After 3 s it is said
 # that this one is still at LONG. GROUP is the number of its first process, and of the group
-# which all it starts belongs to; AT_WORK is set while it runs.
-GROUP="" AT_WORK="" COUNT=0 LIMITED=() LONG=""
+# which all it starts belongs to; END is where their pipe is read.
+GROUP="" END="" LIMITED=() LONG=""
 apart() {
-  local seconds=0 quiet rc
-  COUNT=$(( COUNT + 1 ))
-  # shellcheck disable=SC2016  # expanded by sh
-  { trap - TERM; exec setsid "${LIMITED[@]}" sh -c 'n="$1"; shift; "$@" 3>&-; rc=$?; echo "ended $n" >&3; exit "$rc"' \
-      sh "$COUNT" "$@" 3>&"$BELL" {BELL}>&- {MAIN}>&- >"$ERR.out" 2>"$ERR"; } <&0 &
-  GROUP=$! AT_WORK=1
-  while :; do
-    heard; quiet=$?
-    [[ ! -e "$TMP/stop" ]] || told_to_stop
-    if (( quiet == 0 )); then [[ "$RING" != "ended $COUNT" ]] || break
-    elif gone "$GROUP"; then break                         # its time was up, and it with it
+  local tenths=0 write rc
+  exec {write}<>"$ERR.end" {END}<"$ERR.end"
+  { trap - TERM; exec setsid "${LIMITED[@]}" "$@" {END}<&- {BELL}>&- >"$ERR.out" 2>"$ERR"; } <&0 &
+  GROUP=$!
+  exec {write}>&-
+  until gone "$GROUP"; do
+    if ended 0.1; then gone "$GROUP" || sleep 0.02         # it is about to
     else
-      seconds=$(( seconds + 1 ))
-      [[ "$seconds" != 3 || -z "$LONG" ]] || say "is still $LONG; Ctrl-C goes on without it"
+      tenths=$(( tenths + 1 ))
+      [[ "$tenths" != 30 || -z "$LONG" ]] || say "is still $LONG; Ctrl-C goes on without it"
     fi
+    [[ -s "$TMP/going" ]] || told_to_stop
   done
   wait "$GROUP"; rc=$?                                     # it has ended, and no signal comes here
-  AT_WORK="" LONG=""
+  exec {END}<&-
+  LONG=""
   return "$rc"
 } 2>/dev/null                                              # bash has a word for a job that was killed
+# ended <seconds>: whether all that apart started have ended, now or within that time.
+ended() { read -r -t "$1" <&"$END"; (( $? == 1 )); }
 # g <git arguments>: sets GOT to what it says. All git goes this way, so that a Ctrl-C ends
 # any that hangs, also one that reads a pipe somebody put in the place of a .gitignore.
 GOT=""
@@ -201,25 +192,26 @@ MOVING=""
 told_to_stop() {
   [[ "$MOVING" != said ]] || return 0
   [[ -z "$MOVING" ]] || { MOVING=said; say "is being brought up to date, which is finished first"; return 0; }
-  [[ -z "$AT_WORK" ]] || end_group
+  end_group
   sweep
   say "was not brought up to date"
   over
 }
-# end_group: ends what runs. It is told more than once, since what has only just been started
-# does not hear the first time, and after 2 s it is not asked any more.
+# end_group: ends what runs. It has 2 s to clear up: a git that is killed leaves its lock, and
+# with that the copy cannot move any more. It is told more than once, since what has only just
+# been started does not hear the first time.
 end_group() {
   local i
   for (( i = 0; i < 40; i++ )); do
-    ! gone "$GROUP" || break
-    (( i % 5 != 0 )) || kill -TERM -- "-$GROUP" "$GROUP"
-    sleep 0.05
+    (( i % 5 != 0 )) || { kill -TERM -- "-$GROUP"; gone "$GROUP" || kill -TERM "$GROUP"; }
+    ! ended 0.05 || break
   done
   gone "$GROUP" || kill -KILL "$GROUP"
   kill -KILL -- "-$GROUP"                                  # what did not want to end
 } 2>/dev/null
 # over: tells the main shell that this one is done, and ends it.
-over() { : > "$ERR.over"; printf 'over\n' >&"$MAIN"; exit 0; }
+BELL=""
+over() { : > "$ERR.going"; printf 'over\n' >&"$BELL"; exit 0; }
 
 # ── One repository ───────────────────────────────────────────────────────────
 
@@ -357,24 +349,24 @@ stop() {
   trap '' HUP INT TERM
   STOPPED=1
   [[ ! -t 1 ]] || printf '\n'                              # the cursor stands behind ^C
-  : > "$TMP/stop"
-  for n in "${BELLS[@]}"; do printf 'stop\n' >&"$n"; done
+  : > "$TMP/going"
   # The one that was started this very moment may not be noted yet.
   for n in "${!LEFT[@]}"; do [[ "${LEFT[n]}" != none ]] || { LEFT[n]="${!:-none}"; break; }; done
   until_over
   exit 130
 }
 # until_over: waits for the shells of the repositories. LEFT holds the number of each that is
-# not known to be done, or none before it has one. One that was killed has left no file.
+# not known to be done, or none before it has one. One that was killed has emptied no file.
 LEFT=()
 until_over() {
-  local n quiet
+  local n rc
   while (( ${#LEFT[@]} > 0 )); do
-    heard; quiet=$?
+    read -r -t 1 _ <&"$BELL"; rc=$?
+    (( rc == 0 || rc > 128 )) || sleep 1                   # no pipe: not without end at full speed
     for n in "${!LEFT[@]}"; do
-      [[ -e "$TMP/$n.over" ]] || { (( quiet != 0 )) && gone "${LEFT[n]}"; } || continue
+      [[ ! -s "$TMP/$n.going" ]] || { (( rc != 0 )) && gone "${LEFT[n]}"; } || continue
       unset "LEFT[$n]"; NAME="${NAMES[n]}"
-      [[ -z "$STOPPED" || -e "$TMP/$n.over" ]] || say "was not brought up to date"
+      [[ -z "$STOPPED" || ! -s "$TMP/$n.going" ]] || say "was not brought up to date"
     done
   done
 }
@@ -383,26 +375,26 @@ cannot() { printf 'COPIES: not brought up to date, since no %s can be made\n' "$
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copies-refresh.XXXXXX")" || cannot "temporary folder"
 OWNER="$BASHPID"
 trap '[[ "$BASHPID" != "$OWNER" ]] || rm -rf -- "${TMP:?}"' EXIT
-FOLDERS=() NAMES=() BELLS=()
+# mark <name>: makes that file, with something in it.
+mark() { printf 'x\n' > "$TMP/$1" && [[ -s "$TMP/$1" ]]; }
+FOLDERS=() NAMES=()
 declare -A SEEN=()
 while IFS= read -r folder; do
   while [[ "$folder" == */ ]]; do folder="${folder%/}"; done
   [[ "$folder" == /* && -z "${SEEN["$folder"]:-}" ]] || continue
-  bell || cannot pipe
-  SEEN["$folder"]=1 FOLDERS+=("$folder") NAMES+=("$(_ac_term "${folder##*/}")") BELLS+=("$BELL")
+  { mark "${#FOLDERS[@]}.going" && mkfifo "$TMP/${#FOLDERS[@]}.end"; } || cannot "temporary file"
+  SEEN["$folder"]=1 FOLDERS+=("$folder") NAMES+=("$(_ac_term "${folder##*/}")")
 done <<< "$AI_CONTAINER_COPIES"
-bell || cannot pipe
-MAIN="$BELL"
+{ mark going && mkfifo "$TMP/bell" && exec {BELL}<>"$TMP/bell"; } || cannot "temporary file"
 
 # From here on a signal can come, so there is no $( ), and nothing of this file is left to read.
 main() {
-  local n b
+  local n
   for n in "${!FOLDERS[@]}"; do LEFT[n]=none; done         # until it has a number
   trap stop HUP INT TERM
   for n in "${!FOLDERS[@]}"; do
     { trap '' HUP INT TERM
-      BELL="${BELLS[n]}" FOLDER="${FOLDERS[n]}" NAME="${NAMES[n]}" ERR="$TMP/$n"
-      for b in "${BELLS[@]}"; do [[ "$b" == "$BELL" ]] || exec {b}>&-; done
+      FOLDER="${FOLDERS[n]}" NAME="${NAMES[n]}" ERR="$TMP/$n"
       refresh; over; } &
     LEFT[n]=$!
   done
