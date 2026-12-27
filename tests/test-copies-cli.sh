@@ -213,6 +213,8 @@ world() {
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
+  # What a case does next has a later change time than the moment on record: Linux goes by ticks.
+  (( $# == 0 )) || sleep 0.02
   rm -f "${FAKE:?}"/{silent,ps-hangs,dies,during}
   : > "$FAKE/log"; : > "$FAKE/containers"
 }
@@ -428,6 +430,10 @@ HELD=$!
 for (( i = 0; i < 400; i++ )); do [[ ! -e "$TMP/held" ]] || break; sleep 0.05; done
 cli list
 is "list_making: a launch that makes its first copy" "4    a launch   -           -       in use" "$(sed -n 2p <<< "$OUT")"
+cp "$P/.sets/4/launch" "$P/.sets/4/making.specs"; cli list
+is "list_making: which nobody has stopped" "4    a launch   -           -       in use
+     $P/4" "$(sed -n '2,$p' <<< "$OUT")"
+rm "${P:?}/.sets/4/making.specs"
 cli rm 4; is "rm_held: by a launch" 1 "$RC"; says "rm_held: it says by whom" "set 4 is in use by a launch, and stays"
 { stop "$HELD"; wait "$HELD"; } 2>/dev/null
 

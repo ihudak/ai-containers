@@ -263,6 +263,8 @@ world() {
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
+  # What a case does next has a later change time than the moment on record: Linux goes by ticks.
+  (( $# == 0 )) || sleep 0.02
   rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
   : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"
 }
@@ -466,14 +468,15 @@ lib 'copies_holder 1'; is "docker_silent: copies_holder" "0|somebody unknown, si
 
 # All of them with one question to docker.
 world 1 2 3
-hold 'copies_hold 1'; printf 'bookstore/3|%s|bookstore-3-7\n' "$owner" > "$FAKE/containers"; before="$(calls ps)"
-lib 'copies_holders'; is "holders: each set that somebody has" "1|a launch
+hold 'copies_hold 1; copies_hold 2'; printf 'bookstore/2|%s|bookstore-2-7\nbookstore/3|%s|bookstore-3-7\n' "$owner" "$owner" > "$FAKE/containers"; before="$(calls ps)"
+lib 'copies_holders'; is "holders: each set that somebody has, by its container where there is one" "1|a launch
+2|bookstore-2-7
 3|bookstore-3-7" "$(tr '\t' '|' <<< "$OUT")"
 is "holders: docker is asked once" "$(( before + 1 ))" "$(calls ps)"
 : > "$FAKE/silent"; lib 'copies_holders'
 is "holders: a docker that does not answer: also as set 0" "0|somebody unknown, since docker does not answer
 1|a launch
-2|somebody unknown, since docker does not answer
+2|a launch
 3|somebody unknown, since docker does not answer" "$(tr '\t' '|' <<< "$OUT")"
 rm "${FAKE:?}/silent"; ends
 
@@ -1023,11 +1026,13 @@ is "describe: then ten folders, and how many more" "    dist/: 1,000 new or chan
     packages/p01/node_modules/: 1 new or changed
     packages/p02/node_modules/: 2 new or changed" "$(sed -n '34,37p' <<< "$OUT")"
 is "describe: the last line" "    and 4 more folders" "$(tail -n 1 <<< "$OUT")"
+is "describe: ten, and no more" 10 "$(grep -c '/: .* new or changed$' <<< "$OUT")"
 is "describe: ignored files alone leave a set finished" 0 "$RC"
 awk 'BEGIN { for (i = 1; i <= 100000; i++) print "IGNORED\tfolder/of/somebody/file-" i ".env" }' > "$TMP/said"
 world 1; ENG="$TMP/says" describe
 is "describe: a hundred thousand single files are read within the time limit" "0|    and 99,970 more" "$RC|$(tail -n 1 <<< "$OUT")"
 is "describe: since the container writes into a file, and not into a pipe" "file" "$(sort -u "$FAKE/writes-to")"
+left=("$P/.sets"/.asked*); is "describe: which does not stay, with the names in it" "$P/.sets/.asked*" "${left[*]}"
 printf '#!/usr/bin/env bash\n[[ "$*" != *"--ignored 1" ]] || exit 1\nprintf "HEAD\\t.\\tmain\\nDONE\\n"\n' > "$TMP/says/copy-judge.sh"
 world 1; ENG="$TMP/says" describe
 is "describe: where nobody can say what only the copy has: status 2" "2|specs, on main:
