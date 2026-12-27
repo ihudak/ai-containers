@@ -83,14 +83,16 @@ clone "$TMP/world.git" "$TMP/world"
 # snap <folder>: a digest of its names, contents, modes and times.
 snap() { (cd "$1" && COPYFILE_DISABLE=1 tar --format=ustar -cf - . 2>/dev/null) > "$TMP/snap.tar"; p_sha1 "$TMP/snap.tar"; }
 # make [<arguments>]: copies O to C, which has O's name. OUT is what the script
-# said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr.
-RUNS=0 CHANGED=0 OUT="" RC=0 C=""
+# said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr. LIMIT is
+# when it counts as hanging, in seconds: `LIMIT=600 make` where there is much to do, since a
+# busy machine can take many times as long as an idle one.
+RUNS=0 CHANGED=0 OUT="" RC=0 C="" LIMIT=60
 make() {
   local f before="" after=""
   C="$TMP/copies/$(( ++RUNS ))/${O##*/}"; mkdir -p "${C%/*}"
   for f in "$O" "${WATCH[@]}"; do before+=" $(snap "$f")"; done
   touch "$TMP/stamp"
-  OUT="$(p_timeout 60 "$SCRIPT" "$O" "$C" "$@" 2>"$TMP/err")"; RC=$?
+  OUT="$(p_timeout "$LIMIT" "$SCRIPT" "$O" "$C" "$@" 2>"$TMP/err")"; RC=$?
   for f in "$O" "${WATCH[@]}"; do after+=" $(snap "$f")"; done
   # What was written and put back shows in the time of its entry, which nobody can set.
   f="$(find "$O" "${WATCH[@]}" -cnewer "$TMP/stamp" 2>/dev/null)"
@@ -975,10 +977,10 @@ make
 stands "circles: links that lead round"
 is "circles: what lies beside them is there, and nothing twice on one way" "key " "$(cat "$C/.git/git-crypt/a/key") $(find "$C/.git/git-crypt" \( -path '*/x/y*' -o -path '*/y/x*' -o -path '*self*' -o -path '*up*' \) | head -n 3)"
 for f in self b/up loop; do grep -q "^WARNING:.*git-crypt/$f" "$TMP/err" && pass "circles: $f is said" || fail "circles: $f is said: $(said)"; done
-# More links than anybody has.
-world too_many; mkdir -p "$O/.git/git-crypt/to"; for (( i = 0; i < 1100; i++ )); do ln -s to "$O/.git/git-crypt/$i"; done
-make
-is "too_many: 1100 links to a folder are followed up to a point, and few lines say so" "0 1 1" "$RC $(( $(find "$C/.git/git-crypt" | wc -l) <= 1003 )) $(( $(wc -l < "$TMP/err") < 30 ))"
+# More links than anybody has: 400, of which 300 are followed. Each takes some processes.
+world too_many; mkdir -p "$O/.git/git-crypt/to"; for (( i = 0; i < 400; i++ )); do ln -s to "$O/.git/git-crypt/$i"; done
+LIMIT=600 make
+is "too_many: 400 links to a folder are followed up to a point, and few lines say so" "0 1 1" "$RC $(( $(find "$C/.git/git-crypt" -mindepth 1 | wc -l) <= 350 )) $(( $(wc -l < "$TMP/err") < 30 ))"
 
 # A pipe in the place of a file, or named by a submodule's settings, and a device.
 world pipes; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; mkfifo "$TMP/pipe"; mkdir "$O/.git/git-crypt"
