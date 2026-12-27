@@ -519,7 +519,7 @@ make
 is "runs: the premise, the copy was made and the user's own filter ran" "0 SMALL" "$RC $(cat "$C/b.up")"
 unspied "runs: no hook, monitor, helper, driver or other program"
 # A container gets them as they stood. In the copy itself, which an editor opens, there is none.
-is "runs: a container has them" "$TMP/bin/spy config core.sshCommand 6" "$(s --get-all core.sshCommand | head -n 1) $(ls "$S/hooks" | grep -vc 'sample$')"
+is "runs: a container has them" "$TMP/bin/spy config core.sshCommand 6" "$(s --get-all core.sshCommand | head -n 1) $(find "$S/hooks" -type f ! -name '*.sample' | wc -l | tr -d ' ')"
 is "runs: the copy has none" "" "$(grep -r bin/spy "$C/.git")$(ls -A "$C/.git/hooks")"
 rm -f "${TMP:?}/ran"; for f in status diff log 'checkout -q --detach' 'commit -q --allow-empty -m x' 'pack-refs --all' gc; do GIT_CONFIG_GLOBAL=/dev/null git -C "$C" $f; done >/dev/null 2>&1
 unspied "runs: nor does a git that anybody starts in the copy on the host"
@@ -1356,8 +1356,8 @@ mkdir -p "$TMP/gated"/{copy/a/b,tmp,from} "$OUTSIDE/gated/deep"; printf 'theirs\
 d="$TMP/gated/copy" was="$(snap "$OUTSIDE/gated")" bad=""
 for f in "$d/link/f" "$d/link/deep/f" "$d/a/link/new" "$d/a/link/new/er" "$d/../copy/a/b/f" "$d/a/../../../f" "$d/a//b/f" "$d/a/./b/f" "$d/a/.." "$d/a/" "$d" "$OUTSIDE/gated/f" "$TMP/gated/from/n" "$TMP/gated/copyist/f" "gated/copy/a/f" ""; do
   for i in "put" "gone" "folders" "way_to" "empty" "bring" "bring_as n" "into"; do
-    what=("$i" "$f"); case "$i" in way_to|bring) [[ "$f" != "$d/a/" && "$f" != "$d" ]] || continue; [[ "$i" == way_to ]] || what+=(n) ;; "bring_as n") what=(bring_as n "$f") ;; into) [[ "$f" != "$d/a/" && "$f" != "$d" && "$f" != "$d/a/.." ]] || continue; what=(into "$f" "$f" init -q) ;; esac
-    ! through_gate "${what[@]}" || bad+=" $i:${f#"$TMP"}"; [[ "$(<"$TMP/err")" == *'on the way to'* ]] || bad+=" $i:${f#"$TMP"}:$(head -c 90 "$TMP/err")"
+    call=("$i" "$f"); case "$i" in way_to|bring) [[ "$f" != "$d/a/" && "$f" != "$d" ]] || continue; [[ "$i" == way_to ]] || call+=(n) ;; "bring_as n") call=(bring_as n "$f") ;; into) [[ "$f" != "$d/a/" && "$f" != "$d" && "$f" != "$d/a/.." ]] || continue; call=(into "$f" "$f" init -q) ;; esac
+    ! through_gate "${call[@]}" || bad+=" $i:${f#"$TMP"}"; [[ "$(<"$TMP/err")" == *'on the way to'* ]] || bad+=" $i:${f#"$TMP"}:$(head -c 90 "$TMP/err")"
   done
 done
 is "gate: no function goes through a link, back, or elsewhere" "" "$bad"
