@@ -68,6 +68,24 @@ else
   pass "AI_CONTAINERS_SHARED_FILES excludes shared-files.sh"
 fi
 
+# copies-lib.sh runs the other two by their place beside it, on the host and in the
+# container that judges a copy: a project with one of them alone has no copies.
+missing=""
+for f in copies-lib.sh copy-make.sh copy-judge.sh; do
+  is_member "$f" "${AI_CONTAINERS_SHARED_FILES[@]}" || missing+=" $f"
+done
+if [[ -z "$missing" ]]; then
+  pass "AI_CONTAINERS_SHARED_FILES includes copies-lib.sh and the two scripts it runs"
+else
+  fail "AI_CONTAINERS_SHARED_FILES includes copies-lib.sh and the two scripts it runs — missing:$missing"
+fi
+# The messages of a launch and the documentation send the user to ./copies.sh.
+if is_member copies.sh "${AI_CONTAINERS_SHARED_FILES[@]}"; then
+  pass "AI_CONTAINERS_SHARED_FILES includes copies.sh"
+else
+  fail "AI_CONTAINERS_SHARED_FILES includes copies.sh — a project without it has no way to see or remove its sets"
+fi
+
 # ── The re-entry guard, on the paths that sourcing alone never reaches ───────
 # `return 0 2>/dev/null || exit 0` behaves differently depending on how the file
 # is entered, and the ordinary path exercises only one of the two ways. SOURCED

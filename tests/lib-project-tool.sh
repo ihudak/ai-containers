@@ -24,7 +24,10 @@ ok()   { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 # chmod first: a mutant can leave a directory here that its owner cannot
 # enter, and a bare rm -rf then leaves the whole tree behind in TMPDIR.
-trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+# Only in this process: a child that a fork left with the trap (holds() below)
+# must not remove what this shell still uses.
+TMP_OWNER="$BASHPID"
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"; }' EXIT
 # Spelled as `cd … && pwd` spells it (bugs review TST-51): the scripts under
 # test name paths that way, which resolves `.`, `..` and a doubled `/`, so a
 # TMPDIR holding one left every expected path spelled apart from the printed
@@ -32,7 +35,13 @@ trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 _tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
   || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
 TMP="$_tmp_spelled"
+# All of a test runs in here: a path that came out empty, or a cd that failed, must
+# not lead to the folder the test was started from, which can be the checkout it
+# belongs to; and git looks for no repository above it.
+mkdir "$TMP/started-in" && cd "$TMP/started-in" || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP/started-in"; exit 1; }
+export GIT_CEILING_DIRECTORIES="$TMP"
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
+unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED
 # SIGPIPE ignored, as GitHub's hosted runners start every step, and as it stays
 # in what they start: a loop that stops reading a pipe early then makes its
 # writer fail with EPIPE rather than end quietly, and bash prints "write error:
@@ -81,6 +90,14 @@ export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
 # send TERM to the shell that ran docker, and FAKE_VOLRM_TERM=<volume> does so
 # once that volume is removed. `volume create` makes a volume with
 # its --label values, and leaves one that exists as it is, as docker does.
+#
+# Sets of copies (SANDBOX_COPIES): a `ps` that asks for their label gets the lines of
+# $FAKE_SETS, `<label>|<owner>|<name>`, and is not counted, nor is one that asks for looks
+# that were interrupted: there are none. Where copies-lib.sh has a set
+# judged, each copy that is a git repository is looked at by the real copy-judge.sh; of
+# any other the records are those in $JUDGED/<set>.<copy>, or that nothing is unfinished.
+# FAKE_DURING is a command that runs meanwhile, which a launch could do as well.
+export FAKE_SETS="$TMP/sets" JUDGED="$TMP/judged"
 export VOLS="$TMP/vols" IMGS="$TMP/imgs" FAKE_RUNNING="$TMP/running" FAKE_STOPPED="$TMP/stopped"
 mkdir -p "$VOLS" "$IMGS"; : > "$FAKE_RUNNING"
 cat > "$TMP/bin/docker" <<'FAKE'
@@ -96,6 +113,31 @@ lbl() {  # <labels file> <key> → its value; rc 1 when it has none
   return 1
 }
 cmd="$1"; shift; sub=""
+if [[ "$cmd" == ps && "$*" == *label=ai-containers.copyset* && -z "${FAKE_PS_FAIL:-}" ]]; then
+  cat "$FAKE_SETS" 2>/dev/null
+  exit 0
+elif [[ "$cmd" == ps && "$*" == *label=ai-containers.judge* ]]; then exit 0   # no look was interrupted
+elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
+  [[ -z "${FAKE_DURING:-}" ]] || bash -c "$FAKE_DURING" >/dev/null 2>&1
+  declare -A at=()
+  while [[ "$1" != _ ]]; do
+    if [[ "$1" == -v ]]; then IFS=: read -r src dst _ <<< "$2"; at["$dst"]="$src"
+    elif [[ "$1" == --mount && "$2" =~ \"source=(.*)\",\"destination=(.*)\" ]]; then at["${BASH_REMATCH[2]}"]="${BASH_REMATCH[1]}"; fi
+    shift
+  done
+  first="$2" every="$3"; shift 3
+  while (( $# )); do
+    src="${at["$2"]}"; set="${src%/*}"; recs=$'HEAD\t.\tmain\nDONE'
+    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" ${first:+"$first"} ${3:+--ignored "$3"})"
+    elif [[ -f "$JUDGED/${set##*/}.$1" ]]; then recs="$(cat "$JUDGED/${set##*/}.$1")"; fi
+    while IFS= read -r l; do
+      [[ "$l" == IGNORED* && -z "$3" ]] || printf '%s\t%s\n' "$1" "$l"
+    done <<< "$recs"
+    [[ -z "$every" ]] || printf '%s\tSINGLES\n' "$1"    # no single file that the original lacks
+    shift 3
+  done
+  exit 0
+fi
 case "$cmd" in volume|image) sub="$1"; shift ;; esac
 fmt=""; filt=(); vs=(); pos=(); labs=(); all=0
 while (( $# )); do
@@ -262,6 +304,10 @@ exit 0
 FAKE
 chmod +x "$TMP/bin/docker"
 export PATH="$TMP/bin:$PATH"
+# bin-nosets, for a PATH of its own: a docker that does not say which sets are in use
+mkdir -p "$TMP/bin-nosets"
+printf '#!/usr/bin/env bash\nif [[ "$1" == ps && " $* " == *copyset* ]]; then echo "Error: cannot list containers" >&2; exit 1; fi\nexec %q "$@"\n' "$TMP/bin/docker" > "$TMP/bin-nosets/docker"
+chmod +x "$TMP/bin-nosets/docker"
 STUBLOG="$TMP/stub.log"; : > "$STUBLOG"
 for s in project-init ai-containers-report sync-to-projects; do
   printf '#!/bin/sh\necho "%s.sh $*" >> "%s"\nexit 7\n' "$s" "$STUBLOG" > "$ENG/$s.sh"
@@ -311,9 +357,11 @@ world() {   # nothing registered, built, recorded, running or logged
   [[ -d "$W" ]] && chmod -R u+rwx "$W" 2>/dev/null
   rm -rf "$VOLS" "$IMGS" "$W"; mkdir -p "$VOLS" "$IMGS" "$W"
   : > "$FAKE_RUNNING"; : > "$DOCKER_LOG"
+  chmod -R u+rwX "$HOME/ai-containers-copies" 2>/dev/null
+  rm -rf "$HOME/ai-containers-copies" "$JUDGED" "$FAKE_SETS"; mkdir -p "$JUDGED"
   rm -f "$ENG/projects.conf" "$IP" "$FAKE_RUNNING.count" "$FAKE_RUNNING.vcount" "$FAKE_RUNNING.later" "$FAKE_STOPPED" "$VOLS.rcount"
   unset FAKE_FAIL_VOLUME_RM FAKE_FAIL_RMI FAKE_DOCKER_DOWN FAKE_PS_FAIL FAKE_RUNNING_AFTER FAKE_VOLPS_AFTER FAKE_NO_SEED
-  unset FAKE_COPY_BAD FAKE_CP_CORRUPT AI_CONTAINERS_MV_COPY FAKE_MV_PLANT FAKE_MV_PLANT_TO FAKE_CP_TERM FAKE_RUN_TERM
+  unset FAKE_DURING FAKE_COPY_BAD FAKE_CP_CORRUPT AI_CONTAINERS_MV_COPY FAKE_MV_PLANT FAKE_MV_PLANT_TO FAKE_CP_TERM FAKE_RUN_TERM
 }
 # mkproj <root> [<sandbox.env text>] [<sandbox.local.env text>]: a registered project
 mkproj() {
@@ -339,6 +387,73 @@ mkwc() {
   mkvol "$v" "ai-containers.workcopy=1" "ai-containers.repo=$1" "ai-containers.launch-dir=$3" ${o:+"ai-containers.owner=$o"}
   if [[ -n "${4-}" ]]; then printf '%s' "$4" > "$VOLS/$v/inspect"; fi
 }
+# Sets of copies, laid out here by hand, as copies-lib.sh's header describes them.
+phys() { [[ -n "$1" ]] && ( cd "$1" && pwd -P ); }             # <existing dir>
+COP="$(phys "$HOME")/ai-containers-copies"
+# mkset <root> <n> <original>…: set <n> of the project at <root>, with a copy of each original.
+# SETS_AS names the project's folder otherwise than <root> does.
+mkset() {
+  local d o r n="$2"
+  d="$COP/${SETS_AS:-$(basename "$1")}"
+  mkdir -p "$d/$n" "$d/.sets/$n"
+  printf '%s\n' "$(phys "$1")/.ai-containers" > "$d/.sets/project"
+  for o in "${@:3}"; do
+    r="$(basename "$o")"; mkdir -p "$d/$n/$r"; printf 'work\n' > "$d/$n/$r/file"
+    printf '%s\n' "$o" > "$d/.sets/$n/made.$r"
+    printf '/workspace/%s\n' "$r" > "$d/.sets/$n/path.$r"
+    printf '%s\n' "$o" > "$d/.sets/$n/original.$r"
+  done
+}
+judged() { printf '%b\n' "${@:2}" > "$JUDGED/$1"; }               # <set>.<copy> <record>…
+# launch <root> <code> [<argument>…]: runs that as a launch of the project does, with
+# copies-lib.sh and the project's folder of copies, which is made where there is none.
+launch() {
+  # shellcheck disable=SC2016  # the launch's shell expands it
+  bash -c 'set -euo pipefail; source "$1/copies-lib.sh"; copies_project "$2" --make; code="$3"; shift 3; eval "$code"' \
+    launch "$ENG" "$1/.ai-containers" "${@:2}" 2>"$TMP/launch.err"
+}
+# holds <root> <n>: a launch that has that set until let_go. It ends by itself, once the file
+# it waits for is gone, so nothing here has to be signalled.
+LAUNCH=""
+holds() {
+  local i
+  rm -f "$TMP/held"
+  launch "$1" 'copies_hold "$1"; : > "$2"; while [[ -e "$2" ]]; do sleep 0.1; done' "$2" "$TMP/held" &
+  LAUNCH=$!
+  for (( i = 0; i < 400; i++ )); do [[ ! -e "$TMP/held" ]] || return 0; sleep 0.05; done
+  fail "SCAFFOLD: the launch has not got set $2: $(cat "$TMP/launch.err")"
+}
+let_go() { rm -f "$TMP/held"; wait "$LAUNCH"; }
+# no_records <folder of a project>: nobody is recorded as having one of its sets
+no_records() { local f; for f in "$1"/.sets/*/launch; do [[ ! -e "$f" ]] || return 1; done; }
+# asked <answers> <argument>…: project.sh at a terminal, each answer given once its question
+# is there. What it says is in $TMP/out, its status in ASKED. MEANWHILE is a command that runs
+# while the first question stands.
+# shellcheck source=tests/portability.sh
+source "$TESTS_HERE/portability.sh"
+ASKED=""
+asked() {
+  : > "$TMP/out.raw"; rm -f "$TMP/status"
+  # shellcheck disable=SC2016  # expanded by the shell at the terminal
+  (
+    n=0
+    for a in $1; do
+      n=$(( n + 1 ))
+      for (( i = 0; i < 600; i++ )); do
+        [[ ! -e "$TMP/status" ]] || exit 0
+        (( $(grep -oF '[y/N]' "$TMP/out.raw" | wc -l) < n )) || break
+        sleep 0.05
+      done
+      [[ -z "${MEANWHILE:-}" || "$n" != 1 ]] || eval "$MEANWHILE"
+      printf '%s\n' "$a"
+    done
+    for (( i = 0; i < 600; i++ )); do [[ ! -e "$TMP/status" ]] || break; sleep 0.05; done
+  ) | ( cd "$TMP" && p_pty bash -c 'f="$1"; shift; bash "$@"; echo $? > "$f"' _ "$TMP/status" "$P" "${@:2}" ) > "$TMP/out.raw" 2>&1
+  tr -d '\r' < "$TMP/out.raw" > "$TMP/out"
+  # shellcheck disable=SC2034  # read by the test files that source this
+  ASKED="$(cat "$TMP/status" 2>/dev/null)"
+}
+
 # shellcheck disable=SC2034  # read by the test files that source this
 CLEAN=$'PRIMARY|main\nBRANCH|main|0|current\nWORKTREE|clean\nEND|inspect\n'
 rmrun() { ( cd "$TMP" && bash "$P" rm "$@" ) > "$TMP/out" 2>&1 < /dev/null; }
