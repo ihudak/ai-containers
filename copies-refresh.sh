@@ -11,7 +11,8 @@
 # ── WHAT MOVES ───────────────────────────────────────────────────────────────
 # A copy that stands on its default branch is fetched, and that branch moves forward to
 # the remote's: git's own fast-forward, all of it or nothing. One line says so, and one
-# says why where it stays as it is. Where there is nothing new, nothing is said.
+# says why where it stays as it is. Where there is nothing new, nothing is said. Another
+# branch or a tag that git could not fetch does not hold it back, but is said.
 #   It stays where anything is unfinished, or an ignored file is in the way of a new one:
 # git itself would put its own in that place without a word. And where git would stop
 # halfway, with some files new and the branch where it was. It looks for files in the way
@@ -35,7 +36,8 @@
 #   Nobody answers before the prompt, so git runs in a session of its own, which has no
 # terminal: ssh and whatever else asks there fails at once. A Ctrl-C does not reach it
 # either, nor does the SIGHUP of a terminal that is closed. They come here, end what has
-# written nothing yet, and wait for a move, which is said. So is a fetch that takes 3 s.
+# written nothing yet, and wait for a move; a line says which it was. So does one where the
+# fetch or the filters take longer than 3 s.
 #
 # ── WHAT IT RUNS ─────────────────────────────────────────────────────────────
 # What the agent's own `git pull` would run, as the same user: the ssh command, the
@@ -71,23 +73,28 @@ _ac_term() {
   s="${s//$'\xe2\x80'[$'\xaa'-$'\xae']/?}"; s="${s//$'\xe2\x81'[$'\xa6'-$'\xa9']/?}"
   printf '%s' "$s"
 }
-# For the repository at work: its name, how many commits it goes without, and where git's
-# messages go.
-NAME="" WITHOUT="" ERR=""
+# For the repository at work: its name, how many commits it goes without, what of the rest
+# could not be fetched, and where git's messages go.
+NAME="" WITHOUT="" PART="" ERR=""
 say() { printf 'COPIES: %s %s\n' "$NAME" "$1"; }
-left() { say "was left as it is$WITHOUT: $1"; }
+# tell: the last word on a repository. A Ctrl-C has nothing to add to it.
+tell() { trap '' TERM; say "$1$PART"; }
+left() { tell "was left as it is$WITHOUT: $1"; }
 commits() { if (( $1 == 1 )); then printf '1%s commit' "${2:-}"; else printf '%s%s commits' "$1" "${2:-}"; fi; }     # <how many> [<" new">]
-# reason: what the last command gave up at, from $ERR: the fatal: line, or the first error:.
+# reason: what the last command gave up at, from $ERR: the fatal: line, or the first error:,
+# or the first branch or tag that was refused, as in " ! [rejected]  v1 -> v1  (why)".
 # Where it was ssh that failed, git knows no more than that, and the line before says it. No
 # password is shown.
 reason() {
   local line last="" error=""
+  local -a words=()
   while IFS= read -r line; do
     line="${line%$'\r'}"
     case "$line" in
       'fatal: Could not read from remote'*) last="${last:-$line}"; break ;;
       'fatal: '*) last="${line#fatal: }" error=""; break ;;
       'error: '*) error="${error:-${line#error: }}" ;;
+      ' ! '*) read -ra words <<< "${line# ! }"; error="${error:-${words[*]}}" ;;
       " 'git "*) [[ "$error" != *' try running' ]] || error+="$line" ;;      # the other half of that sentence
       ?*) last="$line" ;;
     esac
@@ -103,16 +110,13 @@ FOLDER=""
 GIT=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto=false)
 
 # apart <command>…: runs it in a session of its own, with this one's input, and what it
-# says goes to $ERR and $ERR.out. JOB is the number of its first process while it runs, and
-# GROUP that of the group which all it starts belongs to.
-JOB="" GROUP=""
+# says goes to $ERR and $ERR.out. GROUP is the number of its first process, and of the group
+# which all it starts belongs to.
+GROUP=""
 apart() {
-  local rc
   setsid "$@" <&0 >"$ERR.out" 2>"$ERR" &
-  JOB=$! GROUP=$!
-  wait "$JOB"; rc=$?
-  JOB=""
-  return "$rc"
+  GROUP=$!
+  wait "$GROUP"
 } 2>/dev/null                                              # bash has a word for a job that was killed
 # g <git arguments>: sets GOT to what it says. All git goes this way, so that a Ctrl-C ends
 # any that hangs, also one that reads a pipe somebody put in the place of a .gitignore.
@@ -124,39 +128,45 @@ g() {
   return "$rc"
 }
 changes() { g status --porcelain --untracked-files=normal --ignore-submodules=none; }
-# sweep: ends what is left of the last command, and removes what a fetch left half done:
-# what lies there now and did not before. HAD holds that, after a word that says a fetch is
-# on; else it is empty.
+# sweep: removes what a fetch left half done: what lies there now and did not before. HAD
+# holds that, after a word that says a fetch is on; else it is empty.
 HAD=()
 sweep() {
   local f h
-  kill -KILL -- "-$GROUP"
   (( ${#HAD[@]} > 0 )) || return
   for f in "$FOLDER"/.git/objects/*/tmp_*; do
     for h in "${HAD[@]}"; do [[ "$f" != "$h" ]] || continue 2; done
     rm -f -- "$f"
   done
-} 2>/dev/null
+}
+# at_work <number>: whether that is a child of this shell that still runs. Another number
+# may belong to somebody else by now.
+at_work() { local p; for p in $(jobs -pr); do [[ "$p" != "$1" ]] || return 0; done; return 1; }
+# give_up: at SIGTERM. It goes by what runs, since the number of what was started this very
+# moment may not be noted yet.
 give_up() {
+  local p
   trap '' TERM
   patient
-  if [[ -n "$JOB" ]]; then { kill -TERM -- "-$JOB" "$JOB"; wait "$JOB"; } 2>/dev/null; sweep; fi
+  for p in $(jobs -pr); do { kill -TERM -- "-$p" "$p"; wait "$p"; kill -KILL -- "-$p"; } 2>/dev/null; done
+  sweep
+  say "was not brought up to date"
   exit
 }
-# impatient: has a line printed after 3 s, unless patient comes first.
+# impatient <text>: has a line printed after 3 s, unless patient comes first. Where this
+# script has ended without that, its folder is gone, and nothing is said behind the prompt.
 CLOCK=""
 impatient() {
   (
-    nap=""; trap '[[ -z "$nap" ]] || kill "$nap"; exit' TERM
+    nap=""; trap '! at_work "$nap" || kill "$nap"; exit' TERM
     sleep 3 & nap=$!; wait "$nap"
-    say "is still being fetched; Ctrl-C goes on without it"
+    [[ ! -d "$TMP" ]] || say "is still $1; Ctrl-C goes on without it"
   ) 2>/dev/null &
   CLOCK=$!
 }
 patient() {
-  local clock="$CLOCK"
+  ! at_work "$CLOCK" || { kill -TERM "$CLOCK"; wait "$CLOCK"; } 2>/dev/null
   CLOCK=""
-  [[ -z "$clock" ]] || { kill -TERM "$clock"; wait "$clock"; } 2>/dev/null
 }
 
 # ── One repository ───────────────────────────────────────────────────────────
@@ -166,29 +176,41 @@ patient() {
 fetch() {
   local why rc
   HAD=(fetching "$FOLDER"/.git/objects/*/tmp_*)
-  impatient
+  impatient "being fetched"
   apart timeout -k 2 "$LIMIT" "${GIT[@]}" -C "$FOLDER" "${@:2}"; rc=$?
   patient
-  (( rc == 0 )) || sweep
+  (( rc == 0 )) || { kill -KILL -- "-$GROUP" 2>/dev/null; sweep; }        # what did not want to end
   HAD=()
   (( rc != 0 )) || return 0
   if (( rc == 124 || rc == 137 )); then why="was ended after $LIMIT s"
   else
     why="$(reason)"
     [[ "$why" != "couldn't find remote ref refs/heads/$(_ac_term "$1")" ]] || { left "origin has no branch $(_ac_term "$1") any more"; return 1; }
+    # With 1 git says that a branch or a tag could not be written, one that was moved on the
+    # remote, say. The others are.
+    if (( rc == 1 )) && arrived "$1"; then PART="; not all could be fetched: $why"; return 0; fi
     why="failed ($why)"
   fi
   g for-each-ref --format='%(committerdate:short)' "refs/heads/$1"
   left "the fetch $why; its last commit is of $GOT"
   return 1
 }
+# arrived <branch>: whether what the last fetch found of it on the remote is in its place.
+arrived() {
+  local line
+  g rev-parse -q --verify "refs/remotes/origin/$1" || return 1
+  while IFS= read -r line; do
+    [[ "$line" != "$GOT"$'\t'*"branch '$1' of "* ]] || return 0
+  done < "$FOLDER/.git/FETCH_HEAD"
+  return 1
+} 2>/dev/null
 
 # fits <commit>: whether git can go there without stopping halfway; 1 where not, which is
 # said.
 fits() {
   local -a list=() inside=() written=()
   local -A may=()
-  local i path dir
+  local i path dir rc
   apart "${GIT[@]}" -C "$FOLDER" diff-tree -r -z --no-renames --ignore-submodules=none HEAD "$1" || { left "$(reason)"; return 1; }
   mapfile -t -d '' list < "$ERR.out"
   for (( i = 0; i < ${#list[@]}; i += 2 )); do             # ":<mode> <mode> <object> <object> <what>", path
@@ -211,8 +233,10 @@ fits() {
   # git archive writes files as a checkout does, through the filters that the new state
   # asks for, and here to nowhere.
   printf '%s\0' "${written[@]}" > "$ERR.paths"
-  apart env GIT_LITERAL_PATHSPECS=1 xargs -0 "${GIT[@]}" -C "$FOLDER" archive --format=tar --output=/dev/null "$1" -- < "$ERR.paths" \
-    || { left "$(reason)"; return 1; }
+  impatient "getting its new files through their filters, such as git-lfs"
+  apart env GIT_LITERAL_PATHSPECS=1 xargs -0 "${GIT[@]}" -C "$FOLDER" archive --format=tar --output=/dev/null "$1" -- < "$ERR.paths"; rc=$?
+  patient
+  (( rc == 0 )) || { left "$(reason)"; return 1; }
 }
 
 # move <commit> <branch's name>: where git refuses, it names what is in the way.
@@ -225,8 +249,8 @@ move() {
     # with the move: a file not stored as .gitattributes says, or two names that are one here.
     line="was brought up to date: ${WITHOUT#, without } on $(_ac_term "$2")"
     sleep 1
-    if changes && [[ -z "$GOT" ]]; then say "$line"
-    else say "$line; but git status shows changes there now, so it counts as unfinished"; fi
+    if changes && [[ -z "$GOT" ]]; then tell "$line"
+    else tell "$line; but git status shows changes there now, so it counts as unfinished"; fi
     return
   fi
   while IFS= read -r line; do
@@ -236,7 +260,7 @@ move() {
   if (( more == 0 )); then left "$(_ac_term "$first") is in the way"; return; fi
   line="$(reason)"
   if changes && [[ -z "$GOT" ]]; then left "$line"
-  else say "stopped halfway to ${WITHOUT#, without }, which git status there shows: $line"; fi
+  else tell "stopped halfway to ${WITHOUT#, without }, which git status there shows: $line"; fi
 }
 
 refresh() {  # <folder>, in a shell of its own
@@ -254,7 +278,7 @@ refresh() {  # <folder>, in a shell of its own
   [[ "$branch" == "refs/heads/$default" ]] || { left "it is on $(_ac_term "${branch#refs/heads/}"), not on $(_ac_term "$default")"; return; }
   # The branch is asked for by name as well, beside what the settings say. Else a remote that
   # has given it another name would look like one with nothing new, for good.
-  fetch "$default" -c "remote.origin.fetch=+refs/heads/$default:refs/remotes/origin/$default" fetch -q --no-recurse-submodules origin || return
+  fetch "$default" -c "remote.origin.fetch=+refs/heads/$default:refs/remotes/origin/$default" fetch --no-recurse-submodules origin || return
 
   g rev-parse -q --verify "refs/remotes/origin/$default^{commit}" || { left "$(reason)"; return; }
   new="$GOT"
@@ -262,7 +286,7 @@ refresh() {  # <folder>, in a shell of its own
   own="${GOT%%$'\t'*}" count="${GOT##*$'\t'}"
   (( count == 0 )) || WITHOUT=", without $(commits "$count" " new")"
   (( own == 0 )) || { left "$(_ac_term "$default") has $(commits "$own") that origin's $(_ac_term "$default") does not have"; return; }
-  (( count > 0 )) || return
+  (( count > 0 )) || { [[ -z "$PART" ]] || tell "has nothing new on $(_ac_term "$default")"; return; }
 
   for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer/todo BISECT_LOG; do
     [[ ! -e "$FOLDER/.git/$f" ]] || { left "a merge, a rebase or the like is half done"; return; }
@@ -284,9 +308,13 @@ refresh() {  # <folder>, in a shell of its own
 stop() {
   local f
   trap '' HUP INT TERM
+  [[ ! -t 1 ]] || printf '\n'                              # the cursor stands behind ^C
   # shellcheck disable=SC2046  # numbers, and none is no argument
   kill -TERM $(jobs -pr) 2>/dev/null
-  for f in "$TMP"/*.moving; do NAME="$(<"$f")"; say "is being brought up to date, which is finished first"; done
+  for f in "$TMP"/*.moving; do
+    { NAME="$(<"$f")"; } 2>/dev/null
+    [[ -z "$NAME" ]] || say "is being brought up to date, which is finished first"
+  done                                                     # no name: that one has just ended
   wait
   exit 130
 }

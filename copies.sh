@@ -42,175 +42,58 @@ EOF
 
 say() { printf '%s\n' "$1" >&2; }
 error() { printf 'ERROR: %s\n' "$1" >&2; }
-# _q <word>: a word of a command that is printed to be typed.
-_q() { _ac_term "$(printf '%q' "$1")"; }
 
 # ── The project, and its sets ────────────────────────────────────────────────
 
 sets=()
-scratch=""                         # a folder for what the library prints; see look()
+scratch=""                         # a folder for what the library prints: called in a $( ), it
+                                   # could not remember what it has asked and said already
+# clean_up: gives the sets back, and removes the folder. '' shuts further signals out, for what
+# runs in here as well.
+clean_up() {
+  [[ "$BASHPID" == "$$" ]] || return 0
+  trap '' HUP INT TERM
+  copies_release
+  rm -rf -- "${scratch:?}"
+}
 # open_project: finds the project's sets. 1 where there are none, which it says.
 open_project() {
-  local rc=0
+  local rc=0 dir way from=""
   copies_project "$_here" || rc=$?
   (( rc != 2 )) || exit 1
   (( rc != 0 )) || mapfile -t sets < <(copies_sets)
+  dir="$(copies_dir)"
+  # A project that has its .ai-containers in git has this script in each of its copies. Only
+  # a folder right in the copies' folder counts: a container can make a .sets elsewhere.
+  way="${_here%/*}"
+  while (( rc == 1 )) && [[ -n "$way" ]]; do
+    if [[ -f "$way/.sets/project" && "${way%/*}/" -ef "$dir" ]]; then
+      IFS= read -r from < "$way/.sets/project" || true
+      error "$(_ac_term "$_here") lies in a copy. Run the one of the project it was made from: $(_ac_term "$from")/copies.sh"
+      exit 1
+    fi
+    way="${way%/*}"
+  done
   if (( rc == 1 )) && [[ "${_here##*/}" != .ai-containers ]]; then
-    error "$(_ac_term "$_here") is no project's folder, and no launch from it made copies. Run the one that lies in your project: <project>/.ai-containers/copies.sh"
+    error "$(_ac_term "$_here") is no project's folder, and no launch from it made copies in $(_ac_term "$dir"). Run the one that lies in your project: <project>/.ai-containers/copies.sh"
     exit 1
   elif (( ${#sets[@]} == 0 )); then
-    printf 'There are no copies of %s yet. With SANDBOX_COPIES=on in\nsandbox.local.env each of its containers works in copies of its own.\n' "$(_ac_term "${_here%/*}")"
+    printf 'There are no copies of %s\nin %s yet. With SANDBOX_COPIES=on in\nsandbox.local.env each of its containers works in copies of its own.\n' "$(_ac_term "${_here%/*}")" "$(_ac_term "$dir")"
     return 1
   fi
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-copies.XXXXXX")" || exit 1
-  trap '[[ "$BASHPID" != "$$" ]] || { copies_release; rm -rf -- "${scratch:?}"; }' EXIT
+  # A terminal that is closed sends more than one signal, and each can come at any moment, also
+  # while this ends. So each of them runs the clean-up from its beginning.
+  trap clean_up EXIT
+  trap 'clean_up; exit 129' HUP
+  trap 'clean_up; exit 130' INT
+  trap 'clean_up; exit 143' TERM
 }
 # docker_answers: whether docker says who has a set. No set has the number 0, so the only
 # answer there can be for it is that nobody knows.
 docker_answers() { ! copies_holder 0 >/dev/null; }
 need_docker() {
   docker_answers || { error "docker does not answer, so nobody can tell who has a set, nor what is in it. Start Docker and run this again. Nothing was removed."; exit 1; }
-}
-
-# ── What is in a set ─────────────────────────────────────────────────────────
-
-# Of the set that was read last. A / before each name, since @ and * alone would stand for
-# all of a list.
-names=()                           # its repositories, the project's own at the end
-declare -A made_from=()            # /name → the original
-declare -A on_branch=()            # /name → what is checked out, - for nothing; unset: not known
-declare -A was_read=()             # /name → set where all of it was read
-declare -A things=()               # /name → what is unfinished, a line for each thing
-elsewhere=()                       # <name>, folder and branch, split by \x1f, of each branch
-                                   # that is checked out beside the main checkout
-whole=""                           # set where all of it was read
-free=""                            # set where nothing is unfinished either
-
-# look <n> [--ignored]: has set n looked at, which nobody else may have at this time. Not in
-# a $( ): the library remembers for this shell whether its image could be had.
-told=""
-look() {
-  local rc=0
-  # In the words of a launch that looks.
-  [[ -n "$told" ]] || say "COPIES: looking for unfinished work; this can take up to 30 s for each set"
-  told=1
-  copies_judge "$@" > "$scratch/records" || rc=$?
-  read_set "$1"
-  (( rc == 0 )) || whole="" free=""
-}
-# look_kept <n>: by the kept answer; 1 where there is none that still holds.
-look_kept() {
-  copies_judge "$1" --kept > "$scratch/records" || return 1
-  read_set "$1"
-}
-# look_from_outside <n>: the repositories of a set that somebody has or can have, and what
-# each stands on. Nobody looks into such a set, so this reads .git/HEAD as text. A container
-# can have put anything there: links are not followed, the reading has a time limit, and only
-# the name of a branch or a commit counts.
-look_from_outside() {
-  local name dir text
-  : > "$scratch/records"
-  read_set "$1"
-  for name in "${names[@]}"; do
-    dir="$COPIES_PROJECT/$1/$name/.git"
-    [[ -d "$dir" && ! -L "$dir" && -f "$dir/HEAD" && ! -L "$dir/HEAD" ]] \
-      && _ac_read_bounded text head -c 4096 -- "$dir/HEAD" || continue
-    if [[ "$text" == 'ref: refs/heads/'[!.]* ]]; then on_branch[/$name]="${text#ref: refs/heads/}"
-    elif [[ "$text" =~ ^[0-9a-f]{40,64}$ ]]; then on_branch[/$name]=-; fi
-  done
-}
-
-count() { if [[ "$1" == 1 ]]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }   # <n> <one> <more>
-# read_set <n>: reads $scratch/records, what copies_judge printed of set n.
-read_set() {
-  local name original own="" record kind where what detail place text main
-  local -a records=()
-  local -A told=()
-  names=() elsewhere=() made_from=() on_branch=() was_read=() things=() whole=1
-  while IFS= read -r -d '' name && IFS= read -r -d '' original; do
-    made_from[/$name]="$original"
-    if [[ "$original" -ef "${_here%/*}" ]]; then own="$name"; else names+=("$name"); fi
-  done < <(copies_repos "$1")
-  [[ -z "$own" ]] || names+=("$own")
-  mapfile -t records < <(LC_ALL=C awk -F'\t' '$2 != "IGNORED"' "$scratch/records")
-
-  # First what the words for the rest depend on.
-  local -A stands=()
-  for record in "${records[@]}"; do
-    IFS=$'\t' read -r name kind where what detail <<< "$record"
-    case "$kind/$what" in
-      DONE/*) was_read[/$name]=1 ;;
-      HEAD/*) stands[$name/$where]="$what"; [[ "$where" != . ]] || on_branch[/$name]="$what" ;;
-      WORK/commits) told[$name/$where/${detail%: *}]=1 ;;
-    esac
-  done
-  for record in "${records[@]}"; do
-    IFS=$'\t' read -r name kind where what detail <<< "$record"
-    [[ "$kind" == WORK || "$kind/$where/$what" == HEAD/./- ]] || continue
-    # Something in the set's folder that no launch made.
-    [[ -n "${made_from[/$name]+x}" ]] || { names+=("$name"); made_from[/$name]=""; }
-    place=""; [[ "$where" == . ]] || place=" in $where"
-    main=""; [[ "$where" != . ]] || main="${on_branch[/$name]:-}"
-    case "$kind/$what" in
-      HEAD/*) text="stands on no branch" ;;
-      WORK/unread) text="not checked: $detail" ;;
-      WORK/change) text="$(count "$detail" "file changed" "files changed")" ;;
-      WORK/untracked) text="$(count "$detail" "new file" "new files")" ;;
-      WORK/stash) text="$(count "$detail" stash stashes)" ;;
-      WORK/operation) text="$detail half done"; [[ "$detail" != *.lock ]] || text="$detail left by a git that was stopped" ;;
-      WORK/commits)
-        text="$(count "${detail##*: }" commit commits)"
-        case "${detail%: *}" in
-          "$main") ;;
-          '(detached)') text+=" on no branch" ;;
-          '(left behind)') text+=" on no branch, left behind by a checkout," ;;
-          *) text+=" of ${detail%: *}" ;;
-        esac
-        text+=" not pushed" ;;
-      WORK/branch)
-        [[ -z "$place" || "${stands[$name/$where]:-}" != "$detail" ]] || elsewhere+=("$name"$'\x1f'"$where"$'\x1f'"$detail")
-        # Its commits that are not pushed say its name already.
-        [[ -z "${told[$name/$where/$detail]:-}" ]] || continue
-        text="branch $detail"
-        [[ "$detail" != "$main" ]] || { text="branch remains"; [[ -z "${was_read[/$name]:-}" ]] || text="all pushed, $text"; } ;;
-      *) text="$what $detail" ;;
-    esac
-    things[/$name]+="$(_ac_term "$text$place")"$'\n'
-  done
-  for name in "${names[@]}"; do [[ -n "${was_read[/$name]:-}" && -n "${on_branch[/$name]:-}" ]] || whole=""; done
-  free="$whole"
-  (( ${#things[@]} == 0 )) || free=""
-}
-# headed <name>: the repository, and the branch it stands on.
-headed() {
-  _ac_term "$1"
-  [[ "${on_branch[/$1]:--}" == - ]] || printf ', on %s' "$(_ac_term "${on_branch[/$1]}")"
-}
-
-# describe <n>: all that removing the set would lose.
-describe() {
-  local name thing i
-  local -a files
-  printf 'Set %s, %s:\n' "$1" "$(_ac_term "$COPIES_PROJECT/$1")"
-  (( ${#names[@]} > 0 )) || printf '  there is nothing in it\n'
-  for name in "${names[@]}"; do
-    if [[ -n "${things[/$name]:-}" ]]; then
-      printf '  %s:\n' "$(headed "$name")"
-      while IFS= read -r thing; do printf '    %s\n' "$thing"; done <<< "${things[/$name]%$'\n'}"
-    elif [[ -n "${was_read[/$name]:-}" ]]; then printf '  %s: nothing unfinished\n' "$(headed "$name")"
-    else printf '  %s: not checked\n' "$(headed "$name")"; fi
-    # What is not listed below is as it was when the copy was made, so the original has it.
-    [[ -z "${made_from[/$name]}" || -e "${made_from[/$name]}" ]] \
-      || printf '    made from %s, which is not there: files that git ignores here may be the only ones left\n' "$(_ac_term "${made_from[/$name]}")"
-    # Those near the top first, or an .env could hide behind a whole node_modules.
-    mapfile -t files < <(
-      export LC_ALL=C NAME="$name"
-      awk -F'\t' '$1 == ENVIRON["NAME"] && $2 == "IGNORED" { print gsub("/", "/", $3) "\t" $3 }' "$scratch/records" | sort -n -k1,1 | cut -f2-)
-    (( ${#files[@]} > 0 )) || continue
-    printf '    ignored files that are new or changed since the copy was made:\n'
-    for (( i = 0; i < ${#files[@]} && i < 10; i++ )); do printf '      %s\n' "$(_ac_term "${files[i]}")"; done
-    (( ${#files[@]} <= 10 )) || printf '      and %s more\n' "$(( ${#files[@]} - 10 ))"
-  done
 }
 
 # ── list ─────────────────────────────────────────────────────────────────────
@@ -222,23 +105,32 @@ row() {  # <set> <container> <repository> <branch> <state>
   rows+=("$line")
 }
 note() { rows+=($'\x1e'"$(_ac_term "$1")"); }
+# columns <text>: sets width to the columns it takes: one for each letter, also in a shell
+# without UTF-8, and none for a mark that is written over the letter before it, as macOS has
+# them in the names of files.
+width=0
+columns() {
+  local LC_ALL=C bare="${1//$'\xcc'[$'\x80'-$'\xbf']/}"
+  bare="${bare//$'\xcd'[$'\x80'-$'\xaf']/}"; bare="${bare//[$'\x80'-$'\xbf']/}"
+  width=${#bare}
+}
 # print_table: each column as wide as its names, up to 24. A longer name stands out of its
 # column, and what follows it goes to the next line; a state goes on below itself. So
 # nothing is cut, and ordinary names fit 80 columns.
 print_table() {
-  local entry line rest piece i room
+  local entry line rest piece i room end
   local -a cells wide=(3 9 10 6) at=(0)
   for entry in "${rows[@]}"; do
     [[ "$entry" != $'\x1e'* ]] || continue
     IFS=$'\x1f' read -r -a cells <<< "$entry"
-    for i in 0 1 2 3; do (( ${#cells[i]} <= wide[i] || ${#cells[i]} > 24 )) || wide[i]=${#cells[i]}; done
+    for i in 0 1 2 3; do columns "${cells[i]}"; (( width <= wide[i] || width > 24 )) || wide[i]=$width; done
   done
   for i in 0 1 2 3; do at[i+1]=$(( at[i] + wide[i] + 2 )); done
   room=$(( 80 - at[4] )); (( room >= 24 )) || room=24
   for entry in $'SET\x1fCONTAINER\x1fREPOSITORY\x1fBRANCH\x1fSTATE\x1f' "${rows[@]}"; do
     if [[ "$entry" == $'\x1e'* ]]; then printf '     %s\n' "${entry:1}"; continue; fi
     IFS=$'\x1f' read -r -a cells <<< "$entry"
-    line=""
+    line="" end=0
     for i in 0 1 2 3 4; do
       rest="${cells[i]:-}"
       while [[ -n "$rest" ]]; do
@@ -248,8 +140,9 @@ print_table() {
           if [[ "$piece" == *' '* ]]; then piece="${piece% *}"; else piece="${rest%% *}"; fi
         fi
         rest="${rest:${#piece}}"; rest="${rest# }"
-        (( i == 0 || ${#line} <= at[i] - 2 )) || { printf '%s\n' "$line"; line=""; }
-        printf -v line '%s%*s%s' "$line" "$(( at[i] - ${#line} ))" "" "$piece"
+        (( i == 0 || end <= at[i] - 2 )) || { printf '%s\n' "$line"; line="" end=0; }
+        printf -v line '%s%*s%s' "$line" "$(( at[i] - end ))" "" "$piece"
+        columns "$piece"; end=$(( at[i] + width ))
       done
     done
     printf '%s\n' "$line"
@@ -257,8 +150,8 @@ print_table() {
 }
 
 cmd_list() {
-  local arg sizes="" measuring="" silent="" n who in_use unknown size name branch state thing shown hint folder last=""
-  local -a found hints=() outside=()
+  local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints=""
+  local -a found outside=() holders=()
   for arg in "$@"; do
     case "$arg" in
       --sizes) sizes=1 ;;
@@ -266,34 +159,38 @@ cmd_list() {
     esac
   done
   open_project || return 0
-  # All at once: a docker that hangs is given its time once then, not for each set.
-  for n in 0 "${sets[@]}"; do copies_holder "$n" > "$scratch/holder.$n" & done
-  wait
-  [[ ! -s "$scratch/holder.0" ]] || silent=1
+  while IFS=$'\t' read -r n who; do holders[n]="$who"; done < <(copies_holders)
+  [[ -z "${holders[0]:-}" ]] || silent=1
 
   for n in "${sets[@]}"; do
-    who="$(< "$scratch/holder.$n")" in_use="" unknown=""
+    who="${holders[n]:-}" in_use="" unknown="" rc=0
     case "$who" in
-      '') look_kept "$n" || look "$n" ;;
+      '') copies_inspect "$n" --kept || rc=$?
+          (( rc != 3 )) || copies_inspect "$n" || true ;;
       # Nobody can say whether somebody works there, so nobody looks.
-      "somebody unknown"*) unknown="$who" who="?"; look_kept "$n" || look_from_outside "$n" ;;
-      *) in_use=1; look_from_outside "$n" ;;
+      "somebody unknown"*)
+          unknown="$who" who="?"
+          copies_inspect "$n" --kept || rc=$?
+          (( rc != 3 )) || copies_inspect "$n" --outside || true ;;
+      *)  in_use=1; copies_inspect "$n" --outside || true ;;
     esac
     shown="$n" state="nothing in it"
+    [[ "${COPIES_HALF[*]}" != *made* ]] || state="half made"
+    [[ "${COPIES_HALF[*]}" != *removed* ]] || state="half removed"
     [[ -z "$in_use" ]] || state="in use"
-    (( ${#names[@]} > 0 )) || row "$n" "${who:--}" - - "$state"
-    for name in "${names[@]}"; do
-      branch="${on_branch[/$name]:-?}" found=()
+    (( ${#COPIES_NAMES[@]} > 0 )) || row "$n" "${who:--}" - - "$state"
+    for name in "${COPIES_NAMES[@]}"; do
+      found=()
       if [[ -n "$in_use" ]]; then state="in use"
-      elif [[ -n "${things[/$name]:-}" ]]; then
-        mapfile -t found <<< "${things[/$name]%$'\n'}"
+      elif [[ -n "${COPIES_LEFT[/$name]:-}" ]]; then
+        mapfile -t found <<< "${COPIES_LEFT[/$name]%$'\n'}"
         (( ${#found[@]} <= 5 )) || found=("${found[@]:0:5}" "and $(( ${#found[@]} - 5 )) more (shown by ./copies.sh rm $n)")
         state="${found[0]}"
-        [[ "${things[/$name]}" != *'a linked worktree outside this folder'* || " ${outside[*]} " == *" $n "* ]] || outside+=("$n")
-      elif [[ -z "${was_read[/$name]:-}" ]]; then state="not checked"
+        [[ "${COPIES_LEFT[/$name]}" != *'a linked worktree outside this folder'* || " ${outside[*]} " == *" $n "* ]] || outside+=("$n")
+      elif [[ -z "${COPIES_READ[/$name]:-}" ]]; then state="not checked"
       elif [[ -n "$unknown" ]]; then state="nothing unfinished"
       else state=free; fi
-      row "$shown" "${shown:+${who:--}}" "$name" "$branch" "$state"
+      row "$shown" "${shown:+${who:--}}" "$name" "${COPIES_ON[/$name]:-?}" "$state"
       for thing in "${found[@]:1}"; do row "" "" "" "" "$thing"; done
       shown=""
     done
@@ -307,25 +204,27 @@ cmd_list() {
     fi
     note "$COPIES_PROJECT/$n$size"
     [[ -z "$unknown" || -n "$silent" ]] || note "in use by $unknown"
-    for name in "${names[@]}"; do
-      [[ -z "${made_from[/$name]}" || -e "${made_from[/$name]}" ]] || note "$name was made from ${made_from[/$name]}, which is not there"
+    mapfile -t found < <(printf '%s\n' "${!COPIES_HALF[@]}" | LC_ALL=C sort)
+    for name in "${found[@]#/}"; do
+      # A launch that is at work here is making it.
+      [[ -n "$name" && -z "$in_use" ]] || continue
+      state=making; [[ "${COPIES_HALF[/$name]}" == made ]] || state=removing
+      note "$state $name was stopped; the next launch clears it away, or ./copies.sh rm $n"
     done
-    for hint in "${elsewhere[@]}"; do hints+=("$n"$'\x1f'"$hint"); done
+    for name in "${COPIES_NAMES[@]}"; do
+      [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
+      [[ -z "${COPIES_COMMANDS[/$name]:-}" ]] \
+        || hints+="  ./runme.sh --copy $n, then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
+    done
   done
   print_table
 
   if [[ -n "$sizes" ]]; then
     printf '\nA size holds every block of the set, also those that it shares with the\noriginals (on macOS, btrfs and XFS), so removing the set can free less.\n'
   fi
-  if (( ${#hints[@]} > 0 )); then
-    printf '\nA branch that is checked out beside the main checkout, as in a linked worktree,\nholds its set, and a later container cannot remove that folder. Once the branch\nis merged, or its work is not needed (branch -D also drops what is not pushed),\ntwo commands let go of it:\n'
-    for hint in "${hints[@]}"; do
-      IFS=$'\x1f' read -r n name folder branch <<< "$hint"
-      [[ "$n/$name" == "$last" ]] || printf '  ./runme.sh --copy %s, then in the folder of %s:\n' "$n" "$(_ac_term "$name")"
-      last="$n/$name"
-      printf '    git -C %s checkout --detach origin/HEAD\n' "$(_q "$folder")"
-      printf '    git -C %s branch -D %s\n' "$(_q "$folder")" "$(_q "$branch")"
-    done
+  if [[ -n "$hints" ]]; then
+    printf '\nA branch that is checked out in a linked worktree holds its set, and a later\ncontainer cannot remove that folder. Push what is in there first: what is changed\nthere stays, and holds the set too. Once the branch is merged, or its work is not\nneeded (branch -D also drops what is not pushed), two commands let go of it:\n'
+    while IFS= read -r thing; do [[ -z "${thing// }" ]] || printf '%s\n' "$thing"; done <<< "$hints"
   fi
   for n in "${outside[@]}"; do
     printf '\nSet %s has a linked worktree outside the copy, where nobody can look, so it is\nnever free. When nothing there is needed any more: ./copies.sh rm %s\n' "$n" "$n"
@@ -348,6 +247,22 @@ hold() {
   else why="$(copies_holder "$1")" || why="somebody who has just let go of it"; why="is in use by $why"; fi
   return 1
 }
+# describe <n>, of a set that this process holds: what removing it would lose. Its state, as
+# copies_describe has it, goes into states.
+states=()
+describe() {
+  local name names=""
+  states[$1]=0
+  copies_describe "$1" > "$scratch/text" || states[$1]=$?
+  for name in "${COPIES_NAMES[@]}"; do names+="${names:+, }$name"; done
+  printf 'Set %s, %s (%s): ' "$1" "$(_ac_term "$COPIES_PROJECT/$1")" "$(_ac_term "${names:-empty}")"
+  case "${states[$1]}" in
+    0) printf 'nothing unfinished\n' ;;
+    1) printf 'unfinished work\n' ;;
+    *) printf 'it could not be checked whole, and can hold work that is not listed here\n' ;;
+  esac
+  LC_ALL=C sed 's/^/  /' "$scratch/text"
+}
 # confirm <question> <what to say of it where there is no terminal>
 confirm() {
   local reply=""
@@ -367,18 +282,28 @@ all_of() {
   if (( $# == 1 )); then printf 'set %s with all that is in it' "$1"
   else printf 'sets %s with all that is in them' "${list%, }"; fi
 }
-# drop <n>…: 1 where one of them stays, about which the library has said why.
+# drop <n>…: removes them, where all are as they were described: somebody may have written into
+# one in an editor meanwhile, also while the one before it is being removed. 1 where one of
+# them stays, about which the library has said why.
 drop() {
-  local n rc=0
-  for n in "$@"; do
-    if copies_drop "$n"; then printf 'Removed set %s.\n' "$n"; else rc=1; fi
+  local n rc=0 list
+  for n in "$@"; do copies_unchanged "$n" || rc=1; done
+  (( rc == 0 )) || { say "Nothing was removed."; return 1; }
+  while (( $# > 0 )); do
+    if ! copies_unchanged "$1"; then
+      printf -v list '%s, ' "$@"
+      say "Not removed: ${list%, }."
+      return 1
+    fi
+    if copies_drop "$1"; then printf 'Removed set %s.\n' "$1"; else rc=1; fi
+    shift
   done
   return "$rc"
 }
 
 cmd_rm() {
   local arg n rc=0
-  local -a wanted=() held=() unsure=()
+  local -a wanted=() held=()
   for arg in "$@"; do
     case "$arg" in
       --yes|-y) error "rm always asks, since a set can hold unfinished work; --yes is for gc"; exit 1 ;;
@@ -397,30 +322,28 @@ cmd_rm() {
   for n in "${wanted[@]}"; do
     hold "$n" || { error "set $n $why, and stays"; rc=1; continue; }
     held+=("$n")
-    look "$n" --ignored
     describe "$n"
-    [[ -n "$whole" ]] || unsure+=("$n")
   done
   (( ${#held[@]} > 0 )) || { say "Nothing was removed."; exit 1; }
-  for n in "${unsure[@]}"; do printf 'Set %s could not be checked whole: it can hold work that is not listed above.\n' "$n"; done
   confirm "Remove $(all_of "${held[@]}")?" ", and rm always asks" || exit 1
   drop "${held[@]}" || rc=1
   return "$rc"
 }
 
-# in_short <n>: what is unfinished in the set, in one line.
+# in_short: what is unfinished in the set that was read last, in one line.
 in_short() {
   local name text=""
-  for name in "${names[@]}"; do
-    if [[ -n "${things[/$name]:-}" ]]; then
-      text+="$(headed "$name"): ${things[/$name]%$'\n'}; "
-    elif [[ -z "${was_read[/$name]:-}" ]]; then text+="$(headed "$name"): not checked; "; fi
+  for name in "${COPIES_NAMES[@]}"; do
+    [[ -n "${COPIES_LEFT[/$name]:-}" ]] || continue
+    text+="$(_ac_term "$name")"
+    [[ "${COPIES_ON[/$name]:--}" == - ]] || text+=", on $(_ac_term "${COPIES_ON[/$name]}")"
+    text+=": ${COPIES_LEFT[/$name]%$'\n'}; "
   done
   text="${text//$'\n'/, }"
   printf '%s' "${text%; }"
 }
 cmd_gc() {
-  local arg n yes="" offers=""
+  local arg n rc yes="" offers=""
   local -a kept=() held=()
   for arg in "$@"; do
     case "$arg" in
@@ -434,9 +357,9 @@ cmd_gc() {
   for n in "${sets[@]}"; do
     hold "$n" || { kept+=("  set $n: ${why#is }"); continue; }
     # Where the kept answer says that it is not free, that is enough.
-    look_kept "$n" || free=1
-    [[ -z "$free" ]] || look "$n" --ignored
-    if [[ -n "$free" ]]; then held+=("$n"); offers+="$(describe "$n")"$'\n'
+    rc=0; copies_inspect "$n" --kept || rc=$?
+    if (( rc != 1 )); then describe "$n" > "$scratch/offer"; rc="${states[$n]}"; fi
+    if (( rc == 0 )); then held+=("$n"); offers+="$(< "$scratch/offer")"$'\n'
     else kept+=("  set $n: $(in_short)"); copies_release "$n"; fi
   done
   if (( ${#kept[@]} > 0 )); then printf 'Kept:\n'; printf '%s\n' "${kept[@]}"; fi

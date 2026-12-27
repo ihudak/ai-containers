@@ -131,7 +131,22 @@ case "$1" in
     mkdir "$FAKE/vm/tmp"; TMPDIR="$FAKE/vm/tmp"; unset HOME
     cp "$judge" "$FAKE/vm/judge.sh"; judge="$FAKE/vm/judge.sh"   # a path without a space
     [[ ! -e "$FAKE/during" ]] || bash "$FAKE/during"
-    "${@//\/copy-judge.sh/$judge}" ;;
+    args=("${@//\/copy-judge.sh/$judge}")
+    # A mount shows the same files; here they are copied, and so all changed just now. What was
+    # changed after the moment asked for is touched once more, and that moment is a new one.
+    changed() { stat -c %.9Z -- "$1" 2>/dev/null || stat -f %Fc -- "$1"; }
+    : > "$FAKE/vm/copied"; sleep 0.02
+    for (( i = 6; i < ${#args[@]}; i += 3 )); do
+      [[ -n "${args[i+2]}" ]] || continue
+      for p in "${placed[@]}"; do
+        [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
+        while IFS= read -r -d '' f; do
+          ! awk -v a="$(changed "${p%%$'\t'*}/$f")" -v b="${args[i+2]}" 'BEGIN { exit !(a + 0 > b + 0) }' || touch -h -r "${p#*$'\t'}/$f" "${p#*$'\t'}/$f"
+        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o ! -path . -print0)
+      done
+      args[i+2]="$(changed "$FAKE/vm/copied")"
+    done
+    "${args[@]}" ;;
   *) echo "a command nobody knows: $*" >&2; exit 125 ;;
 esac
 FAKE_DOCKER
@@ -177,6 +192,8 @@ done
 engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"
 
+# moment: this one, as the disk has it, in seconds with their fraction.
+moment() { : > "$TMP/now"; stat -c %.9Y "$TMP/now" 2>/dev/null || stat -f %Fm "$TMP/now"; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"
@@ -191,7 +208,7 @@ world() {
     for r in bookstore specs; do
       cp -Rp "$TMP/template/$r" "$P/$n/$r"
       printf '%s\n' "$O/$r" > "$P/.sets/$n/original.$r"
-      : > "$P/.sets/$n/made.$r"
+      moment > "$P/.sets/$n/made.$r"
     done
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
@@ -284,7 +301,7 @@ TABLE='SET  CONTAINER          REPOSITORY  BRANCH         STATE
                         bookstore   feat/PRD-12-3  2 commits not pushed'
 world 1 2 3
 container 1 bookstore-1-48211; branch 1 feat/PRD-12-4 1; branch 3 feat/PRD-12-3 2
-remember 2 3; before="$(looks)"
+remember 2 3; before="$(looks)" asked_before="$(grep -c '^ps ' "$FAKE/log")"
 cli list
 is "list: the design's table" "$TABLE" "$(grep -v "^     $P/" <<< "$OUT")"
 is "list: status 0" 0 "$RC"
@@ -295,6 +312,7 @@ if [[ -z "$(grep -v "^     $P/" <<< "$OUT" | awk 'length($0) > 80')" ]]; then pa
 is "list: nobody looks into a set that is in use, nor into one whose kept answer holds" "$before" "$(looks)"
 is "list: so there is nothing more to say" "" "$ERR"
 nobody_has "list: it holds no set" 1 2 3
+is "list: docker is asked once who has them" 1 "$(( $(grep -c '^ps ' "$FAKE/log") - asked_before ))"
 is "list: and keeps no answer about the one in use" "2 3" "$(cd "$P/.sets" && for n in 1 2 3; do [[ ! -e "$n/judged" ]] || echo "$n"; done | paste -sd ' ' -)"
 
 # What it says before it looks, in the words of a launch.
@@ -336,9 +354,9 @@ is "list_states: pushed, and an edit on main" "1    -          specs       main 
 world 1; g "$P/1/bookstore" checkout -q --detach; commit_in "$P/1/bookstore" d.txt
 g "$P/1/specs" checkout -q --detach; commit_in "$P/1/specs" d.txt; g "$P/1/specs" checkout -q main; cli list
 is "list_states: commits on no branch" "1    -          specs       main    1 commit on no branch, left behind by a
-                                    checkout, not pushed
+                                    checkout (its name), not pushed
                 bookstore   -       stands on no branch
-                                    1 commit on no branch not pushed" "$(sed -n '2,5p' <<< "$OUT")"
+                                    1 commit on no branch not pushed" "$(sed -n '2,5p' <<< "$OUT" | sed -E 's/\([0-9a-f]{12}\)/(its name)/')"
 world 1; branch 1 feat/x 1; g "$P/1/bookstore" checkout -q main; g "$P/1/bookstore" checkout -q --detach
 echo x > "$P/1/bookstore/n1"; echo x > "$P/1/bookstore/n2"; cli list
 is "list_states: several things, each on a line of its own; and no branch" "                bookstore   -       stands on no branch
@@ -364,6 +382,16 @@ is "list_wide: a long name is whole, the others keep their columns" "1    -     
                                     1 commit not pushed
      $P/1
 2    -          specs       main    free" "$(sed -n '2,6p' <<< "$OUT")"
+# A letter and its mark, as macOS writes names, take one column.
+world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
+HEADS="SET  CONTAINER  REPOSITORY  BRANCH  STATE"
+LC_ALL=C cli list; is "list_wide: nor does it in a shell without UTF-8" "$HEADS
+                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
+world 1; branch 1 zürich 1; LC_ALL=C cli list
+is "list_wide: a letter is one column there too" "$HEADS
+                bookstore   zürich  1 commit not pushed" "$(sed -n '1p;3p' <<< "$OUT")"
+world 1; branch 1 $'zu\xcc\x88rich' 1; cli list
+is "list_wide: a mark over a letter takes no column" "                bookstore   "$'zu\xcc\x88rich'"  1 commit not pushed" "$(sed -n 3p <<< "$OUT")"
 world 1; rm "$P/.sets/1/path.specs"; cli list
 is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked: its place in the container is not on record" \
   "$(sed -n '2,$p' <<< "$OUT" | cut -c 37- | sed '/^$/d' | head -n 2 | paste -sd ' ' -)"
@@ -371,7 +399,7 @@ is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked
 world; rm -rf "${SANDBOX_COPIES_DIR:?}"
 cli list
 is "list_none: status 0" 0 "$RC"
-says "list_none: it says so, and how to get one" "$O/bookstore" "no copies" "SANDBOX_COPIES"
+says "list_none: it says so, where it looked, and how to get one" "no copies of $O/bookstore" "in $SANDBOX_COPIES_DIR" "SANDBOX_COPIES=on"
 not_there "list_none: and makes nothing" "$SANDBOX_COPIES_DIR"
 world; cli list; is "list_none: a project whose sets are all removed" 0 "$RC"; says "list_none: the same" "no copies"
 
@@ -394,13 +422,35 @@ says_not "original_gone: nothing is said of the other" "bookstore was made from"
 
 # A set in which nothing was made yet, held by a launch that still runs.
 world; mkdir "$P/.sets/4"
-bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; copies_hold 4; : > "$2"; while :; do sleep 0.1; done' _ "$LAUNCHER" "$TMP/held" 2>/dev/null &
+bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; copies_hold 4; : > "$2"; for (( i = 0; i < 1200; i++ )); do sleep 0.1; done' _ "$LAUNCHER" "$TMP/held" 2>/dev/null &
 HELD=$!
 for (( i = 0; i < 400; i++ )); do [[ ! -e "$TMP/held" ]] || break; sleep 0.05; done
 cli list
 is "list_making: a launch that makes its first copy" "4    a launch   -           -       in use" "$(sed -n 2p <<< "$OUT")"
 cli rm 4; is "rm_held: by a launch" 1 "$RC"; says "rm_held: it says by whom" "set 4 is in use by a launch, and stays"
 { stop "$HELD"; wait "$HELD"; } 2>/dev/null
+
+# A removal that was stopped, and a copying.
+world 1 2
+{ bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; _copies_rm() { kill -KILL $$; }; copies_drop 1' _ "$LAUNCHER"; } 2>/dev/null
+bash -c 'source "$1/sandbox-common.sh"; _seed_proc "$$"' _ "$LAUNCHER" > "$P/.sets/2/making.specs"; rm "${P:?}/.sets/2"/{original,made,path}.specs
+cli list
+is "list_half: what is left of a set, and that its removal was stopped" "1    -          -           -       half removed
+     $P/1
+     removing bookstore was stopped; the next launch clears it away, or ./copies.sh rm 1
+     removing specs was stopped; the next launch clears it away, or ./copies.sh rm 1" "$(sed -n '2,5p' <<< "$OUT")"
+is "list_half: a copy that was never finished, beside one that is" "2    -          bookstore   main    free
+     $P/2
+     making specs was stopped; the next launch clears it away, or ./copies.sh rm 2" "$(sed -n '6,8p' <<< "$OUT")"
+
+for how in 'rm 1' 'gc --yes'; do
+  world 1; remember 1
+  { bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; _copies_rm() { kill -KILL $$; }; copies_drop 1' _ "$LAUNCHER"; } 2>/dev/null
+  # shellcheck disable=SC2086  # the words of one command line
+  tty 'yes\n' '' $how
+  is "removal_again: $how finishes what was stopped" 0 "$RC"
+  not_there "removal_again: $how: the folder is gone" "$P/1"; not_there "removal_again: $how: and the records" "$P/.sets/1"
+done
 
 # ── A linked worktree holds its set ──────────────────────────────────────────
 
@@ -412,12 +462,16 @@ worktree() {
 }
 world 1 2; worktree 1 "$WS/bookstore-1/.claude/worktrees/it's" feat/w; cli list
 says "worktree: the state names it and its branch" "branch feat/w in" ".claude/worktrees/it's"
+says "worktree: it says what comes before them" "Push what is in there first"
 is "worktree: the two commands that free the set" "  ./runme.sh --copy 1, then in the folder of bookstore:
     git -C .claude/worktrees/it\\'s checkout --detach origin/HEAD
     git -C .claude/worktrees/it\\'s branch -D feat/w" "$(tail -n 3 <<< "$OUT")"
 # They do what is said, typed in the copy as in its container.
 mv "$P/1/bookstore" "$WS/bookstore-1"
-(cd "$WS/bookstore-1" && eval "$(tail -n 2 <<< "$OUT" | sed 's/^ *git/command git/')") >/dev/null 2>&1; is "worktree: the commands run" 0 "$?"
+typed="$(tail -n 2 <<< "$OUT")"
+if [[ "$typed" == "    git -C .claude/worktrees/it\\'s checkout --detach origin/HEAD"$'\n'"    git -C .claude/worktrees/it\\'s branch -D feat/w" ]]; then
+  (cd "$WS/bookstore-1" && eval "${typed//    git/command git}") >/dev/null 2>&1; is "worktree: the commands run" 0 "$?"
+else fail "worktree: the commands run: other commands, which are not typed: $typed"; fi
 mv "$WS/bookstore-1" "$P/1/bookstore"
 cli list; says_not "worktree: then the set is free" "feat/w" "git -C"
 is "worktree: with nothing more to say" "1    -          specs       main    free
@@ -436,10 +490,8 @@ says_not "list_states: is not called pushed" "all pushed"
 
 # ── rm ───────────────────────────────────────────────────────────────────────
 
-# lossy <n>: a set with unfinished work, and ignored files of which two are new.
+# lossy <n>: a set with unfinished work, and an ignored file that is new.
 lossy() {
-  touch -t 200001010000 "$P/.sets/$1/made.bookstore"
-  touch -t 199901010000 "$P/$1/bookstore/local.env"
   branch "$1" feat/PRD-12-3 2; edit "$1"
   echo x > "$P/$1/bookstore/other.env"
 }
@@ -447,13 +499,12 @@ world 1 3; lossy 3
 tty 'no\n' '' rm 3
 asked "rm: it asks"
 is "rm: what would be lost, before the question" "$LOOKING
-Set 3, $P/3:
-  specs, on main: nothing unfinished
+Set 3, $P/3 (specs, bookstore): unfinished work
   bookstore, on feat/PRD-12-3:
     2 commits not pushed
     1 file changed
-    ignored files that are new or changed since the copy was made:
-      other.env
+    ignored files that are new or changed since the copy was made, or not in the original:
+      other.env (not in the original)
 Remove set 3 with all that is in it? Type 'yes' to confirm: no
 Aborted. Nothing was removed." "$OUT"
 is "rm_no: status 1" 1 "$RC"
@@ -470,6 +521,21 @@ if [[ -z "$(bash -c 'trap -p INT')" ]]; then
   nobody_has "rm_no: Ctrl-C: nobody has it" 3
 else pass "rm_no: Ctrl-C: skipped, which is ignored where this runs"; fi
 is "rm_no: nothing of its own stays behind" "" "$(ls -A "$TMPDIR")"
+# A terminal that is closed: script(1) is ended, and its terminal goes with it.
+closed_early=0
+for i in 1 2 3 4 5; do
+  : > "$TMP/tty"
+  if [[ "$_P_PTY_GNU" == 1 ]]; then (cd "$LAUNCHER" && exec script -qefc "bash ./copies.sh rm 3" /dev/null) < <(exec sleep 60) > "$TMP/tty" 2>&1 &
+  else (cd "$LAUNCHER" && exec script -q /dev/null bash ./copies.sh rm 3) < <(exec sleep 60) > "$TMP/tty" 2>&1 & fi
+  HELD=$!
+  for (( j = 0; j < 1200; j++ )); do ! grep -q 'confirm:' "$TMP/tty" || break; sleep 0.05; done
+  { stop "$HELD"; wait "$HELD"; } 2>/dev/null
+  for (( j = 0; j < 100; j++ )); do [[ -e "$P/.sets/3/launch" || -n "$(ls -A "$TMPDIR")" ]] || break; sleep 0.1; done
+  (( j < 100 )) || closed_early=$(( closed_early + 1 ))
+  command rm -rf "${TMPDIR:?}"/ai-containers-copies.*
+done
+is "rm_no: a terminal that is closed, five times: nothing stays behind, and nobody has it" 0 "$closed_early"
+there "rm_no: a terminal that is closed: the set stays" "$P/3/bookstore/other.env"
 
 tty 'yes\n' '' rm 3
 is "rm_yes: status 0" 0 "$RC"; says "rm_yes: it says so" "Removed set 3."
@@ -479,17 +545,8 @@ there "rm_yes: the other one stays" "$P/1/bookstore/a.txt"
 world 1; lossy 1
 for (( i = 1; i <= 12; i++ )); do mkdir -p "$P/1/bookstore/cache/a/b"; echo x > "$P/1/bookstore/cache/a/b/f$i"; done
 cli rm 1
-is "rm_many_ignored: ten, those near the top first, then how many more" "      other.env
-      cache/a/b/f1
-      cache/a/b/f10
-      cache/a/b/f11
-      cache/a/b/f12
-      cache/a/b/f2
-      cache/a/b/f3
-      cache/a/b/f4
-      cache/a/b/f5
-      cache/a/b/f6
-      and 3 more" "$(grep '^      ' <<< "$OUT")"
+is "rm_many_ignored: the file first, then the folder that is ignored as a whole" "      other.env (not in the original)
+      cache/: 15 new or changed" "$(grep '^      ' <<< "$OUT")"
 is "rm_no_terminal: status 1" 1 "$RC"
 says "rm_no_terminal: it says why" "ERROR: " "not a TTY" "rm always asks" "Nothing was removed."
 there "rm_no_terminal: the set stays" "$P/1/bookstore/other.env"
@@ -533,8 +590,8 @@ says_not "rm_held: alone: there is nothing to ask" "Remove set"
 
 world 1; : > "$FAKE/dies"; tty 'no\n' '' rm 1
 asked "rm_not_checked: it asks"
-says "rm_not_checked: and says that nobody knows what is in it" "not checked:" "OCI runtime" "Set 1 could not be checked whole: it can hold work that is not listed above."
-world 1; tty 'no\n' '' rm 1; says_not "rm_not_checked: only then" "could not be checked"
+says "rm_not_checked: and says that nobody knows what is in it" "not checked:" "OCI runtime" "(specs, bookstore): it could not be checked whole, and can hold work that is not listed here"
+world 1; tty 'no\n' '' rm 1; says "rm_not_checked: only then" "(specs, bookstore): nothing unfinished"
 
 world 1 2
 for args in '' 'x' '0' '1 9' '1 --yes' '-y 1' '1 -x' '03' '99999999999999999999'; do
@@ -547,7 +604,39 @@ done
 tty 'yes\n' '' rm 1 9; says "rm_arguments: which one is not there, and which are" "there is no set 9" "There are: 1 2"
 tty 'yes\n' '' rm 1 --yes; says "rm_arguments: --yes is for gc" "rm always asks"
 tty 'yes\n' '' rm 1 1; is "rm_arguments: one named twice" 0 "$RC"; says "rm_arguments: is one" "Remove set 1 with"
-world 1; rm -rf "${P:?}/1"; cli rm 1; says "rm: a set whose folder somebody removed" "there is nothing in it"
+world 1; rm -rf "${P:?}/1"; cli rm 1; says "rm: a set whose folder somebody removed" "Set 1, $P/1 (empty): nothing unfinished"
+
+# What somebody writes into a copy on the host while the question stands was not listed.
+world 1 2; tty 'yes\n' 'echo x > "$P/2/bookstore/late.env"' rm 1 2
+is "changed_meanwhile: rm: status 1" 1 "$RC"
+says "changed_meanwhile: rm: it says so" "ERROR: set 2 has changed since it was listed" "Nothing was removed."
+there "changed_meanwhile: rm: the set stays" "$P/2/bookstore/late.env"
+there "changed_meanwhile: rm: and so does the one that is as it was" "$P/1/bookstore/a.txt"
+nobody_has "changed_meanwhile: rm: nobody has them" 1 2
+world 1; lossy 1; tty 'yes\n' 'edit 1 specs' rm 1
+is "changed_meanwhile: rm: also in a set with unfinished work: status 1" 1 "$RC"; there "changed_meanwhile: rm: which stays" "$P/1/bookstore/other.env"
+world 1 2; tty 'yes\n' 'edit 1' gc
+is "changed_meanwhile: gc: status 1" 1 "$RC"; there "changed_meanwhile: gc: the set stays" "$P/1/bookstore/a.txt"; there "changed_meanwhile: gc: with the other" "$P/2/bookstore/a.txt"
+# Nor what is written into one set while the one before it is being removed.
+REAL_RM="$(type -P rm)"; export REAL_RM
+for how in 'rm 1 2 3' gc; do
+  world 1 2 3; export LATE="$P/2/bookstore/late.env" FIRST="$P/1"
+  cat > "$TMP/bin/rm" <<'FAKE_RM'
+#!/usr/bin/env bash
+[[ "${!#}" != "$FIRST" ]] || echo x > "$LATE"
+exec "$REAL_RM" "$@"
+FAKE_RM
+  chmod +x "$TMP/bin/rm"
+  # shellcheck disable=SC2086  # the words of one command line
+  tty 'yes\n' '' $how; rm "${TMP:?}/bin/rm"
+  is "changed_meanwhile: $how: while another set goes: status 1" 1 "$RC"
+  there "changed_meanwhile: $how: while another set goes: it stays" "$LATE"
+  there "changed_meanwhile: $how: and the ones after it" "$P/3/bookstore/a.txt"; not_there "changed_meanwhile: $how: the one before is gone" "$P/1"
+  says "changed_meanwhile: $how: what is gone and what is not is said" "Removed set 1." "ERROR: set 2 has changed since it was listed" "Not removed: 2, 3."
+done
+hash -r
+world 1; : > "$FAKE/dies"; tty 'yes\n' '' rm 1
+is "rm_not_checked: a yes counts: they were told" 0 "$RC"; not_there "rm_not_checked: the set is gone" "$P/1"
 
 if [[ "$(id -u)" != 0 ]]; then
   world 1 2; chmod 500 "$P"; tty 'yes\n' '' rm 1; chmod 700 "$P"
@@ -557,8 +646,7 @@ fi
 # ── gc ───────────────────────────────────────────────────────────────────────
 
 world 1 2 3 4; container 1 bookstore-1-7; branch 3 feat/PRD-12-3 2; edit 3; edit 3 specs
-touch -t 200001010000 "$P/.sets/2/made.bookstore"; echo x > "$P/2/bookstore/new.env"
-touch -t 199901010000 "$P/2/bookstore/local.env"
+echo x > "$P/2/bookstore/new.env"
 remember 2 3 4; before="$(looks)"
 tty 'no\n' 'ls "$P/.sets"/*/launch > "$TMP/holds"' gc
 is "gc: the free ones, and of the others why not" "$LOOKING
@@ -566,14 +654,11 @@ Kept:
   set 1: in use by bookstore-1-7
   set 3: specs, on main: 1 file changed; bookstore, on feat/PRD-12-3: 2 commits not pushed, 1 file changed
 About to remove:
-Set 2, $P/2:
-  specs, on main: nothing unfinished
-  bookstore, on main: nothing unfinished
-    ignored files that are new or changed since the copy was made:
-      new.env
-Set 4, $P/4:
-  specs, on main: nothing unfinished
-  bookstore, on main: nothing unfinished
+Set 2, $P/2 (specs, bookstore): nothing unfinished
+  bookstore, on main:
+    ignored files that are new or changed since the copy was made, or not in the original:
+      new.env (not in the original)
+Set 4, $P/4 (specs, bookstore): nothing unfinished
 Remove sets 2, 4 with all that is in them? Type 'yes' to confirm: no
 Aborted. Nothing was removed." "$OUT"
 is "gc_no: status 1" 1 "$RC"; there "gc_no: a free one stays" "$P/2/bookstore/a.txt"
@@ -600,8 +685,8 @@ is "taken_meanwhile: gc: status 1" 1 "$RC"; there "taken_meanwhile: gc: the laun
 # Files that are as they were when the copy was made are not listed, since the original has
 # them. Where that is gone, nobody else may.
 world 1; cli gc; says_not "original_gone: gc: an original that is there is not mentioned" "made from"
-mv "$O/specs" "$O/specs.gone"; cli gc; is "original_gone: gc says that its ignored files may be the last ones" "  specs, on main: nothing unfinished
-    made from $O/specs, which is not there: files that git ignores here may be the only ones left" "$(sed -n '/specs/,/left/p' <<< "$OUT" | sed '/^  bookstore/,$d')"
+mv "$O/specs" "$O/specs.gone"; cli gc; is "original_gone: gc says that its ignored files may be the last ones" "  specs, on main:
+    made from $O/specs, which is not there: files that git ignores here may be the only ones left" "$(sed -n '/^  specs/,/left$/p' <<< "$OUT")"
 cli rm 1; says "original_gone: and so does rm" "    made from $O/specs, which is not there"
 mv "$O/specs.gone" "$O/specs"
 
@@ -663,7 +748,6 @@ copy="$P/1/$(basename "$odd")"
 g "$copy" checkout -qb $'feat/x\xe2\x80\xaey'
 g "$copy" branch $'feat/z\xe2\x80\xaew'
 printf x > "$copy/"$'a\tb\nc.env'; printf x > "$copy/"$'\xe2\x80\xaed.env'; printf x > "$copy/\\ e  f.env"
-touch -t 200001010000 "$P/.sets/1/"made.*
 cli list
 says "odd_names: list" "Bücher & 'mehr' 1" "feat/x?y" "all pushed, branch remains" "$P/1"
 no_controls "odd_names: list prints no control character"
@@ -683,6 +767,17 @@ for how in list 'rm 1' gc; do
   says "outside_a_project: $how: it says where to run it" "ERROR: $TMP/engine" ".ai-containers/copies.sh"
 done
 LAUNCHER="$was"; there "outside_a_project: nothing is removed" "$P/1"
+# A project that has its .ai-containers in git has a copies.sh in each copy too.
+world 1; engine_in "$P/1/bookstore/.ai-containers"; was="$LAUNCHER" LAUNCHER="$P/1/bookstore/.ai-containers"
+for how in list 'rm 1' gc; do
+  # shellcheck disable=SC2086  # the words of one command line
+  cli $how; is "in_a_copy: $how: status 1" 1 "$RC"
+  says "in_a_copy: $how: it says so, and which one to run" "ERROR: " "lies in a copy" "$was/copies.sh"
+done
+LAUNCHER="$was"
+# Not by a folder that a container can have made.
+mkdir "$O/bookstore/.sets"; echo /planted > "$O/bookstore/.sets/project"; world; rm -rf "${SANDBOX_COPIES_DIR:?}"; cli list
+says_not "in_a_copy: a planted .sets counts for nothing" "planted" "lies in a copy"; rm -rf "${O:?}/bookstore/.sets"
 SANDBOX_COPIES_DIR=x cli list; is "copies_dir_unusable: status 1" 1 "$RC"; says "copies_dir_unusable: why" "SANDBOX_COPIES_DIR has to be an absolute path"
 for how in --help -h help ''; do
   # shellcheck disable=SC2086  # the words of one command line

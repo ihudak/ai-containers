@@ -94,11 +94,11 @@ clone "$TMP/world.git" "$TMP/orig"; copy "$TMP/orig" "$TMP/world.copy"
 
 # refresh [<folder>…]: runs the script for these, by default for C. OUT is what it
 # said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr. What it
-# said of a fetch that takes long goes to WAITED: any does on a machine that is busy.
+# said while it waited goes to WAITED: anything takes long on a machine that is busy.
 OUT="" RC=0 WAITED=""
 heard() {  # <what it said>
-  WAITED="$(grep 'is still being fetched' <<< "$1")"
-  OUT="$(grep -v 'is still being fetched' <<< "$1")"
+  WAITED="$(grep ' is still .*; Ctrl-C goes on without it$' <<< "$1")"
+  OUT="$(grep -v ' is still .*; Ctrl-C goes on without it$' <<< "$1")"
 }
 refresh() {
   (( $# > 0 )) || set -- "$C"
@@ -407,11 +407,24 @@ stays "no_network: a password in the address is not shown" \
 ssh_is 'exit 255'
 stays "no_network: an ssh that does not say why" ": the fetch failed (fatal: Could not read from remote repository.); its last commit is of $old"
 
-# git has no fatal: line for it. Newer ones name the way out, in two lines, and not the branch.
-world renamed; g "$W" push -q origin main:x; g "$C" fetch -q origin; g "$W" push -q origin :x; g "$W" push -q origin main:x/y
-refresh; [[ "$OUT" == "COPIES: renamed was left as it is: the fetch failed (cannot lock ref 'refs/remotes/origin/x/y': "*"); its last commit is of $old" \
-  || "$OUT" == "COPIES: renamed was left as it is: the fetch failed (some local refs could not be updated; try running 'git remote prune origin' to remove any old, conflicting branches); its last commit is of $old" ]] \
-  && pass "renamed: a branch in the way of another is said by the first error" || fail "renamed: a branch in the way of another is said by the first error: $OUT"
+# git then takes the rest, the default branch among it, and exits with 1.
+world moved_tag; g "$W" tag v1; g "$W" push -q origin v1; g "$C" fetch -q origin; set_in remote.origin.tagOpt --tags
+theirs b.txt; g "$W" tag -f v1; g "$W" push -qf origin v1; part="; not all could be fetched: [rejected] v1 -> v1 (would clobber existing tag)"
+refresh; well "moved_tag: a tag that the remote has moved does not hold the branch back" "COPIES: moved_tag was brought up to date: 1 new commit on main$part" "$(whole)"
+was="$(picture "$C")"; refresh; well "moved_tag: which is said also where the branch has nothing new" "COPIES: moved_tag has nothing new on main$part" "$([[ "$was" == "$(picture "$C")" ]] || echo "something moved")"
+printf 'mine\n' > "$C/new.txt"; theirs c.txt; stays "moved_tag: and where it stays" ", without 1 new commit: it has changes that are not committed$part"
+
+# Newer versions of git name the way out, in two lines, and not the branch.
+world renamed; g "$W" push -q origin main:x; g "$C" fetch -q origin; g "$W" push -q origin :x; g "$W" push -q origin main:x/y; theirs b.txt; refresh
+[[ "$OUT" == "COPIES: renamed was brought up to date: 1 new commit on main; not all could be fetched: cannot lock ref 'refs/remotes/origin/x/y': "* \
+  || "$OUT" == "COPIES: renamed was brought up to date: 1 new commit on main; not all could be fetched: some local refs could not be updated; try running 'git remote prune origin' to remove any old, conflicting branches" ]] \
+  && pass "renamed: nor does a branch in the way of another, and the first error is said" || fail "renamed: nor does a branch in the way of another, and the first error is said: $OUT"
+is "renamed: the move is whole" "" "$(whole)"
+
+world not_fetched; theirs b.txt; mkdir -p "$C/.git/refs/remotes/origin"; : > "$C/.git/refs/remotes/origin/main.lock"; was="$(picture "$C")"; refresh; rm "$C/.git/refs/remotes/origin/main.lock"
+[[ "$OUT" == "COPIES: not_fetched was left as it is: the fetch failed (cannot lock ref 'refs/remotes/origin/main': "*"); its last commit is of $old" || "$OUT" == "COPIES: not_fetched was left as it is: the fetch failed (some local refs could not be updated"*"); its last commit is of $old" ]] \
+  && pass "not_fetched: where it is the default branch, the fetch has failed" || fail "not_fetched: where it is the default branch, the fetch has failed: $OUT"
+is "not_fetched: and nothing moved" "$was" "$(picture "$C")"
 
 export AI_CONTAINERS_COPIES_FETCH_LIMIT=1
 world hangs; theirs b.txt; ssh_is "echo \$\$ > '$TMP/hangs.pid'; exec sleep 100"
@@ -421,8 +434,17 @@ is "still: nothing is said of waiting before 3 s" "" "$WAITED"
 rm -f "${TMP:?}/hangs.pid"; ssh_is "trap '' TERM; echo \$\$ > '$TMP/hangs.pid'; for i in {1..1000}; do sleep 0.1; done"
 stays "hangs: one that does not want to end" ": the fetch was ended after 1 s; its last commit is of $old"
 is "hangs: is ended all the same" "" "$(gone "$TMP/hangs.pid")"
-export AI_CONTAINERS_COPIES_FETCH_LIMIT=5; ssh_is 'exec sleep 100'; refresh
+# Once a child has ended, its number can be somebody else's. The script takes this for kill.
+cat > "$TMP/bin/kill.sh" <<EOF
+kill() {
+  local a
+  for a in "\$@"; do [[ "\$a" == -* || " \$(jobs -pr | tr '\\n' ' ')" == *" \$a "* ]] || printf '%s\\n' "\$a" >> "$TMP/not_mine"; done
+  builtin kill "\$@"
+}
+EOF
+export AI_CONTAINERS_COPIES_FETCH_LIMIT=5; ssh_is 'exec sleep 100'; BASH_ENV="$TMP/bin/kill.sh" refresh
 is "still: after 3 s it is said, once" "COPIES: hangs is still being fetched; Ctrl-C goes on without it" "$WAITED"
+is "still: no signal goes to the number of what has ended" "" "$(cat "$TMP/not_mine" 2>/dev/null)"
 
 # The first half of a pack: at each launch another one would lie there.
 export AI_CONTAINERS_COPIES_FETCH_LIMIT=5
@@ -436,7 +458,7 @@ for kind in hangs breaks stops; do
   if [[ "$kind" == stops ]]; then AI_CONTAINERS_COPIES_FETCH_LIMIT=20; start "$C"; until_there "$TMP/half.$kind"; sleep 0.5; kill -TERM "$STARTED"; finish; else refresh; fi
   is "half_a_pack: the premise, it came halfway and the fetch $kind" there "$(cat "$TMP/half.$kind" 2>&1)"
   is "half_a_pack: what a fetch that $kind left there is gone, and what somebody else has there is not" "tmp_pack_theirs" "$(find "$C/.git" -name 'tmp_*' | sed 's,.*/,,')"
-  [[ "$kind" != stops ]] || { is "half_a_pack: nothing is said where a Ctrl-C ended it" "130 " "$RC $OUT"; continue; }
+  [[ "$kind" != stops ]] || { is "half_a_pack: where a Ctrl-C ended it, that it was not brought up to date" "130 COPIES: $(name) was not brought up to date" "$RC $OUT"; continue; }
   [[ "$OUT" == "COPIES: $(name) was left as it is: the fetch "* ]] && pass "half_a_pack: which is said ($kind)" || fail "half_a_pack: which is said ($kind): $OUT"
 done
 
@@ -475,10 +497,11 @@ is "not_a_repository: the one around it stays as it is" "$was" "$(picture "$oute
 # ── The move ─────────────────────────────────────────────────────────────────
 
 export AI_CONTAINERS_COPIES_FETCH_LIMIT=3
-world move_not_capped; up_is 'sleep 3.5'; theirs a.txt new; theirs m.up m; theirs z.txt
+world move_not_capped; up_is 'sleep 4'; theirs a.txt new; theirs m.up m; theirs z.txt
 moves "move_not_capped: a slow filter takes longer than a fetch may, and the move is whole" "3 new commits"
 is "move_not_capped: the file went through it" M "$(cat "$C/m.up")"
-is "still: nothing is said of a fetch that is over" "" "$WAITED"
+is "still: of filters that take long it is said, and of a fetch that is over no more" \
+  "COPIES: move_not_capped is still getting its new files through their filters, such as git-lfs; Ctrl-C goes on without it" "$WAITED"
 
 # What the copy's settings say does not get between, and no hook runs. Nothing goes on
 # after the prompt either.
@@ -495,15 +518,16 @@ unset AI_CONTAINERS_COPIES_FETCH_LIMIT
 
 # ── Ctrl-C ───────────────────────────────────────────────────────────────────
 
-world stopped; theirs b.txt; ssh_is "echo \$\$ > '$TMP/stopped.pid'; exec sleep 100"; hanging="$C" was="$(picture "$C")"
+world stopped; theirs b.txt; ssh_is "trap '' TERM; echo \$\$ > '$TMP/stopped.pid'; for i in {1..1000}; do sleep 0.1; done"; hanging="$C" was="$(picture "$C")"
 world moving; up_is '(( N < 2 )) || sleep 2'; theirs a.txt new; theirs m.up m; theirs z.txt
 # A terminal sends SIGINT at a Ctrl-C, and SIGHUP when it is closed, to every process there.
 for f in TERM HUP INT; do
   start "$hanging" "$C"; until_there "$TMP/stopped.pid"; until_there "$TMP/ran/moving/2"
   if [[ "$f" == TERM ]]; then kill -TERM "$STARTED"; else kill "-$f" -- "-$STARTED"; fi; finish
   is "stopped: SIG$f, a move that has begun is finished" "" "$(whole)"
-  is "stopped: SIG$f, and is said, and nothing else" "130 COPIES: moving is being brought up to date, which is finished first
-COPIES: moving was brought up to date: 3 new commits on main" "$RC $OUT$(cat "$TMP/err")"
+  is "stopped: SIG$f, and is said, and of the other one that it was not brought up to date" "130 COPIES: moving is being brought up to date, which is finished first
+COPIES: moving was brought up to date: 3 new commits on main
+COPIES: stopped was not brought up to date" "$RC $(LC_ALL=C sort <<< "$OUT")$(cat "$TMP/err")"
   is "stopped: SIG$f, what was being fetched is ended" "" "$(gone "$TMP/stopped.pid")$(rubbish "$hanging")"
   is "stopped: SIG$f, and stays as it is" "$was" "$(picture "$hanging")"
   rm -rf "${TMP:?}/ran/moving"; rm -f "${TMP:?}/stopped.pid"; theirs a.txt "$f"; theirs m.up "m-${f,,}"; theirs z.txt "$f"; mkdir "$TMP/ran/moving"
@@ -511,25 +535,38 @@ done
 
 world over; theirs b.txt; rm -f "${TMP:?}/stopped.pid"; start "$hanging" "$C"; until_there "$TMP/stopped.pid"
 for (( i = 0; i < 200; i++ )); do grep -q 'over was brought' "$TMP/out" && break; sleep 0.1; done; sleep 0.5; kill -TERM "$STARTED"; finish
-is "stopped: of a move that is over nothing more is said" "130 COPIES: over was brought up to date: 1 new commit on main" "$RC $OUT$(cat "$TMP/err")"
+is "stopped: of a move that is over nothing more is said" "130 COPIES: over was brought up to date: 1 new commit on main
+COPIES: stopped was not brought up to date" "$RC $(LC_ALL=C sort <<< "$OUT")$(cat "$TMP/err")"
 
 world not_begun; up_is "(( N > 1 )) || { : > '$C/.git/objects/pack/tmp_pack_theirs'; sleep 4; }"; theirs a.txt new; theirs m.up m; was="$(picture "$C")"
 start "$C"; until_there "$TMP/ran/not_begun/1"; kill -TERM "$STARTED"; finish; sleep 4.5
 is "stopped: a move that has not begun does not begin, nor later on" "$was" "$(picture "$C")"
-is "stopped: nothing is said of it" "130 " "$RC $OUT$(cat "$TMP/err")"
+is "stopped: which is said" "130 COPIES: not_begun was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
 [[ -e "$C/.git/objects/pack/tmp_pack_theirs" ]] && pass "stopped: what another git writes there meanwhile stays" || fail "stopped: what another git writes there meanwhile stays"
 
 # git reads a pipe that somebody put in the place of a file for as long as nobody writes.
 world reads_a_pipe; theirs b.txt; rm "$C/.gitignore"; mkfifo "$C/.gitignore"; g "$C" update-index --skip-worktree .gitignore
 start "$C"; sleep 2; kill -TERM "$STARTED"; finish
-is "stopped: a git that waits for a file" "130 " "$RC $OUT$(cat "$TMP/err")"
+is "stopped: a git that waits for a file" "130 COPIES: reads_a_pipe was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
 
-# At a terminal the signal goes to every process there, and git would be one of them.
+# At a terminal the signal goes to every process there, and git would be one of them. The
+# terminal writes ^C where the cursor is.
+# at_terminal <path to wait for> <line to wait for>: presses Ctrl-C once the path is there.
+at_terminal() {
+  { until_there "$1"; printf '\003'; for (( i = 0; i < 100; i++ )); do grep -q "$2" "$TMP/out" && break; sleep 0.1; done; sleep 0.5; } | AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" \
+    p_pty perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$SCRIPT" > "$TMP/out" 2>&1
+  OUT="$(tr -d '\r' < "$TMP/out")"
+}
+said_line() { grep -qxF "$2" <<< "$OUT" && pass "$1" || fail "$1: $OUT"; }     # <what> <line, which has to stand by itself>
 world ctrl_c; up_is '(( N < 2 )) || sleep 2'; theirs a.txt new; theirs m.up m; theirs z.txt
-{ until_there "$TMP/ran/ctrl_c/2"; printf '\003'; for (( i = 0; i < 100; i++ )); do grep -q 'was brought' "$TMP/out" && break; sleep 0.1; done; sleep 0.5; } | AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" \
-  p_pty perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$SCRIPT" > "$TMP/out" 2>&1
+at_terminal "$TMP/ran/ctrl_c/2" 'was brought'
 is "ctrl_c: a move that has begun is finished" "" "$(whole)$(rubbish "$C")"
-grep -q 'COPIES: ctrl_c is being brought up to date, which is finished first' "$TMP/out" && grep -q 'COPIES: ctrl_c was brought up to date: 3 new commits on main' "$TMP/out" && pass "ctrl_c: and is said" || fail "ctrl_c: and is said: $(tr '\n' ' ' < "$TMP/out")"
+said_line "ctrl_c: which is said" "COPIES: ctrl_c is being brought up to date, which is finished first"
+said_line "ctrl_c: and its end" "COPIES: ctrl_c was brought up to date: 3 new commits on main"
+world ctrl_c_early; theirs b.txt; ssh_is "echo \$\$ > '$TMP/ctrl_c.pid'; exec sleep 100"; was="$(picture "$C")"
+at_terminal "$TMP/ctrl_c.pid" 'was not'
+said_line "ctrl_c: during the fetch it is said that nothing came of it" "COPIES: ctrl_c_early was not brought up to date"
+is "ctrl_c: and nothing did" "$was" "$(picture "$C")$(gone "$TMP/ctrl_c.pid")$(rubbish "$C")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"
