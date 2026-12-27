@@ -32,7 +32,8 @@
 # the original's permissions may keep from others.
 #
 # A container of a set carries the label
-# ai-containers.copyset=<name of the project's folder>/<n>, beside ai-containers.owner.
+# ai-containers.copyset=<name of the project's folder>/<n>, beside ai-containers.owner. One
+# that judges carries ai-containers.judge=<that name>/<the line of the launch that looks>.
 #
 # ── THE FUNCTIONS ────────────────────────────────────────────────────────────
 # Errors and what the user is to know go to stderr. All but the first two need
@@ -257,14 +258,28 @@ _copies_unlock() { rm -f -- "${COPIES_PROJECT:?}/.sets/.lock/${_copies_me:?}"; }
 
 # _copies_run <seconds> <command>…: what it says on both streams, by lines, into
 # _copies_out. Its status, or 124 where it was ended after that time.
+#   bash loses the status of a process substitution that ends before it is on bash's list,
+# which happens about once in a thousand short ones: `wait` then fails, and a docker that did
+# well counts as one that does not answer. So nobody waits for it here. A shell stands
+# between: it says first which process it is, runs the command as an ordinary job, and says
+# last how that ended. Told to end, it ends its own job first.
 _copies_out=()
 _copies_run() {
-  local end=$(( SECONDS + $1 )) fd process born line rc
+  local end=$(( SECONDS + $1 )) fd process born="" line rc
   shift
   _copies_out=()
-  exec {fd}< <(exec "$@" 2>&1 </dev/null)
+  exec {fd}< <(
+    trap - EXIT
+    exec 2>/dev/null
+    trap 'for rc in $(jobs -pr); do kill -KILL "$rc"; done; exit' TERM
+    rc="$BASHPID"; printf '%s\n' "$(_seed_proc "$rc")"
+    rc=0
+    "$@" 2>&1 </dev/null &
+    wait "$!" || rc=$?
+    printf '\nstatus %s %s\n' "$BASHPID" "$rc"
+  )
   process=$!
-  born="$(_seed_proc "$process")"
+  IFS= read -r -t "$(( end - SECONDS ))" -u "$fd" born || true
   while :; do
     rc=0 line=""
     (( SECONDS < end )) || { rc=142; break; }
@@ -275,10 +290,15 @@ _copies_run() {
   exec {fd}<&-
   if (( rc > 128 )); then
     # Only while it is still that process: were it gone, its number could be anybody's by now.
-    [[ -z "$born" || "$(_seed_proc "$process")" != "$born" ]] || kill -KILL "$process" 2>/dev/null || true
+    [[ -z "$born" || "$(_seed_proc "$process")" != "$born" ]] || kill -TERM "$process" 2>/dev/null || true
     return 124
   fi
-  rc=0; wait "$process" || rc=$?
+  # Without its last line somebody ended the shell between, and nobody knows of the command.
+  rc=1
+  if (( ${#_copies_out[@]} > 0 )) && [[ "${_copies_out[-1]}" == "status $process "* ]]; then
+    rc="${_copies_out[-1]##* }"
+    unset '_copies_out[-1]'
+  fi
   return "$rc"
 }
 
@@ -344,6 +364,31 @@ copies_holder() {
   _ac_term "$_copies_who"; printf '\n'
 }
 
+# _copies_name_it <n>, after _copies_take: puts the container's name into _copies_who where
+# there is one. A record is looked at first and says "a launch" alone.
+_copies_name_it() { _copies_who="$(copies_holder "$1" || printf '%s' "$_copies_who")"; }
+# _copies_sweep: removes the containers of looks that were interrupted. `docker run --rm`
+# removes one that has run; where its client was ended between making and starting it, it
+# stays for ever. Only one of this home and project, whose launch is gone, so that nobody
+# waits for it; and never with -f, so that docker refuses one that runs. Once in a launch.
+_copies_swept=""
+_copies_sweep() {
+  local line id owner label mine
+  local -a left=()
+  [[ -z "$_copies_swept" ]] || return 0
+  _copies_swept=1
+  mine="$(ai_containers_owner_known)" || return 0
+  _copies_run 10 docker ps --all --filter label=ai-containers.judge --filter status=created --filter status=exited \
+    --format '{{.ID}}|{{.Label "ai-containers.owner"}}|{{.Label "ai-containers.judge"}}' || return 0
+  for line in "${_copies_out[@]}"; do
+    IFS='|' read -r id owner label <<< "$line"
+    [[ "$owner" == "$mine" && "${label%%/*}" == "${COPIES_PROJECT##*/}" ]] && _copies_is_line "${label#*/}" \
+      && ! _copies_alive "${label#*/}" || continue
+    left+=("$id")
+  done
+  (( ${#left[@]} == 0 )) || _copies_run 10 docker rm "${left[@]}" || true
+}
+
 # _copies_take <n> [new]: copies_hold, with who has it in _copies_who. With `new` also
 # where docker does not answer, since nobody has a set that was not there.
 _copies_take() {
@@ -365,10 +410,12 @@ _copies_take() {
     fi
     _copies_who=""
     _copies_tidy "$1"
-    # Small files of launches that were stopped while they wrote. A *.now has a false date,
-    # and one of another launch can be in use.
+    # Small files of launches that were stopped while they wrote, after a day; in minutes,
+    # since not every find counts days alike. A *.now has a false date, and one of another
+    # launch can be in use.
     find "${COPIES_PROJECT:?}/.sets" -maxdepth 1 -type f \( -name '.new.*' -o -name '.asked.*' \) \
-      \( -mtime +1 ! -name '*.now' -o -ctime +1 \) -exec rm -f -- {} + 2>/dev/null || true
+      \( -mmin +1440 ! -name '*.now' -o -cmin +1440 \) -exec rm -f -- {} + 2>/dev/null || true
+    [[ -n "$_copies_silent" ]] || _copies_sweep
     return 0
   done
   return 1
@@ -580,11 +627,15 @@ _copies_image() {
 # now gives another name. /dev/null and other devices are none.
 _copies_ignored_by=""
 _copies_ignore() {
-  local file
+  local file to folder=""
   file="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG; git -C / config --type=path --get core.excludesFile 2>/dev/null)" \
     || file="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
   _copies_ignored_by=""
-  [[ "$file" != /* || ! -f "$file" || ! -r "$file" ]] || _copies_ignored_by="$(resolve_path "$file")"
+  [[ "$file" == /* && -f "$file" && -r "$file" ]] || return 0
+  # Not by resolve_path(), which leaves links in where the system has no `readlink -f`.
+  while [[ -L "$file" ]]; do to="$(readlink "$file")"; [[ "$to" == /* ]] || to="${file%/*}/$to"; file="$to"; done
+  _copies_physical "${file%/*}/" folder || return 0
+  _copies_ignored_by="${folder%/}/${file##*/}"
 }
 _copies_date() { stat -c %Y -- "$1" 2>/dev/null || stat -f %m -- "$1" 2>/dev/null; }   # <file>: in seconds, asked as GNU's stat takes it, or macOS's
 
@@ -607,7 +658,7 @@ done'
 # the same place in the set's container, one after the other.
 _copies_look() {
   local n="$1" first="" ignored="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
-  local -a todo asked tools=() mounts later
+  local -a todo asked tools=() mounts later marks=()
   local -A places looked read worked
   for arg in "${@:2}"; do
     case "$arg" in --first) first=--first ;; --ignored) ignored=1 ;; esac
@@ -630,6 +681,9 @@ _copies_look() {
     return 1
   fi
   [[ -z "$_copies_ignored_by" ]] || tools+=(-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=core.excludesFile -e GIT_CONFIG_VALUE_0=/git-ignore)
+  _copies_self || true
+  marks=(--label "ai-containers.judge=${COPIES_PROJECT##*/}/$_copies_me")
+  if arg="$(ai_containers_owner_id 2>/dev/null)"; then marks+=(--label "ai-containers.owner=$arg"); fi
   todo=("${!_copies_names[@]}")
   while (( ${#todo[@]} > 0 )); do
     asked=() mounts=() later=() places=() looked=() read=() worked=()
@@ -656,7 +710,7 @@ _copies_look() {
     # does not live to see the end.
     box="ai-containers-judge-$$-$RANDOM" why="" ended=""
     _copies_run "$_copies_limit" docker run --rm --pull=never --name "$box" --network none --read-only --tmpfs /tmp \
-      --memory "$mem" --memory-swap "$mem" --pids-limit 512 \
+      --memory "$mem" --memory-swap "$mem" --pids-limit 512 "${marks[@]}" \
       --user "${SANDBOX_UID:-$(id -u)}:${SANDBOX_GID:-$(id -g)}" ${_copies_image_opt:+"$_copies_image_opt"} \
       -e TMPDIR=/tmp "${tools[@]}" "${mounts[@]}" --entrypoint timeout "$seed_image" \
       -k 2 "$(( _copies_limit + 5 ))" bash -c "$_copies_judge_prog" _ "$first" "${asked[@]}" || {
@@ -871,6 +925,7 @@ copies_pick() {
       return 1
     fi
     rc=0; _copies_take "$want" || rc=$?
+    (( rc != 1 )) || _copies_name_it "$want"
     (( rc != 1 )) || _copies_error "set $want is in use by $(_ac_term "$_copies_who"). End that first, or take another set: ./runme.sh --copy new"
     (( rc == 0 )) || return 1
     _copies_got "$want"
@@ -1046,6 +1101,7 @@ copies_drop() {
     return 2
   fi
   _copies_take "$n" || rc=$?
+  (( rc != 1 )) || _copies_name_it "$n"
   (( rc != 1 )) || _copies_error "set $n is in use by $(_ac_term "$_copies_who"), and stays"
   (( rc == 0 )) || return "$rc"
   # First each copy becomes a half one: where this is stopped, none looks finished, and
