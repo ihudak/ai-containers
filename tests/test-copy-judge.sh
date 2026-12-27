@@ -78,13 +78,14 @@ judge() {  # <dir> [<arguments>]; a run that hangs is killed after 20 s (rc 124)
 }
 # expect <what> <record>…: the last judge printed exactly these records, in any
 # order, fields split by `|`. A record that ends in `*` matches by its beginning.
-# DONE among them: it is the last line and the exit status is 0; else 1.
+# DONE among them: it is the last line and the exit status is 0; else 1. The id of a commit
+# that was left behind is not compared: "left: its id" is the case for that.
 expect() {
   local what="$1" ok=1 i want_rc=1 r; shift
   local -a want=() have=()
   for r in "$@"; do [[ "$r" == DONE ]] && want_rc=0; done
   mapfile -t want < <(printf '%s\n' "$@" | LC_ALL=C sort)
-  mapfile -t have < <(printf '%s\n' "$OUT" | tr '\t' '|' | LC_ALL=C sort)
+  mapfile -t have < <(printf '%s\n' "$OUT" | tr '\t' '|' | sed -E 's/\(left behind\) [0-9a-f]{12}: /(left behind): /' | LC_ALL=C sort)
   [[ "$RC" == "$want_rc" && "${#want[@]}" == "${#have[@]}" ]] || ok=0
   [[ "$want_rc" == 1 || "${OUT##*$'\n'}" == DONE ]] || ok=0
   for (( i = 0; ok && i < ${#want[@]}; i++ )); do
@@ -856,6 +857,7 @@ n_log=0
 world left; lone_commit
 judge "$W"
 expect "left: a commit made on a detached HEAD, which a checkout left" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+[[ "$OUT" == *"(left behind) ${LONE:0:12}: 1"* ]] && pass "left: its id" || fail "left: its id: $OUT"
 g "$W" branch keep "$LONE"
 judge "$W"
 expect "left: one that a branch has since" 'HEAD|.|main' 'WORK|.|branch|keep' 'WORK|.|commits|keep: 1' DONE
@@ -939,6 +941,39 @@ for f in 90 35; do
   judge "$W"
   expect "expired: a commit whose line in the log has gone, older than $f days as well" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 done
+expire() { g "$W" reflog expire --expire=90.days --expire-unreachable=30.days HEAD; }
+if git init -q --ref-format=reftable "$TMP/reftable-probe2" 2>/dev/null; then
+  git clone -q --ref-format=reftable "$TMP/world.git" "$TMP/expired_reftable" 2>/dev/null; W="$TMP/expired_reftable"
+  GIT_COMMITTER_DATE="$(days_ago 40)" g "$W" checkout -q --detach; GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" b.txt; GIT_COMMITTER_DATE="$(days_ago 20)" g "$W" checkout -q main; expire
+  git -C "$W" log -g --format=%gs HEAD | grep -q 'commit: add b' && fail "expired: the premise, the line of the commit is gone from the reftable"
+  judge "$W"
+  expect "expired: such a commit in the reftable format" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+else pass "expired: skipped for the reftable format, which this git does not know"; fi
+# A branch whose commits were amended, that was merged and removed on purpose since. The
+# lines of the amended ones are gone, and what stands before and after such a gap is work
+# that the branch had.
+amended() { local i; for i in "$@"; do GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" "a$i"; GIT_COMMITTER_DATE="$(days_ago 40)" commit_in "$W" "b$i"; GIT_COMMITTER_DATE="$(days_ago 40)" g "$W" commit -q --amend -m "b$i again"; done; }
+merged() {  # squashed into main, and feat/x removed there and here
+  g "$W" push -q origin feat/x; g "$W" checkout -q main; g "$W" merge -q --squash feat/x; g "$W" commit -qm squashed; g "$W" push -q origin main :feat/x; g "$W" fetch -q --prune; g "$W" branch -D feat/x
+  ! grep -q amend "$W/.git/logs/HEAD" && grep -q 'commit: add a1' "$W/.git/logs/HEAD" || fail "merged: the premise, lines between others are gone"
+  judge "$W"
+}
+world merged_one; g "$W" checkout -qb feat/x; amended 1; expire; merged
+expect "merged: a branch with an amended commit" 'HEAD|.|main' DONE
+world merged_two; g "$W" checkout -qb feat/x; amended 1 2; expire; merged
+expect "merged: one with two of them" 'HEAD|.|main' DONE
+world merged_main; amended 1; expire; g "$W" branch feat/x; g "$W" reset -q --hard origin/main; g "$W" checkout -q feat/x; merged
+expect "merged: one that was begun on main" 'HEAD|.|main' DONE
+world merged_renamed; g "$W" checkout -qb y; g "$W" branch -m feat/x; amended 1; expire; merged
+expect "merged: one that was renamed" 'HEAD|.|main' DONE
+# Where no checkout says it, nobody can tell a branch from a detached HEAD.
+world gap_unsaid; amended 1; expire; g "$W" reset -q --hard origin/main
+judge "$W"
+expect "merged: with no checkout in the log, so that nobody can tell" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+# The name a checkout went to can be a tag's, and HEAD is detached then.
+world left_tag; g "$W" tag v1; g "$W" push -q origin v1; g "$W" checkout -q v1; commit_in "$W" b.txt; printf 'ref: refs/heads/main\n' > "$W/.git/HEAD"; g "$W" reset -q --hard; g "$W" checkout -qb y; g "$W" checkout -q main; g "$W" branch -D y
+judge "$W"
+expect "left: a commit on top of a tag, by a move that git did not make" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
 # The commit itself has gone: nobody can save that, but maybe the one it was made on.
 drop() { mv "$W/.git/objects/${1:0:2}/${1:2}" "$TMP/dropped"; }
 world thrown_away; lone_commit; drop "$LONE"
@@ -978,6 +1013,7 @@ expect "pull: with one of our own on top" 'HEAD|.|-' 'WORK|.|commits|(detached):
 g "$W" checkout -q main
 judge "$W"
 expect "pull: the same after a checkout" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+[[ "$OUT" == *"(left behind) $(git -C "$W" rev-parse --short=12 'HEAD@{1}'): 1"* ]] && pass "left: the id of ours, not of theirs under it" || fail "left: the id of ours: $OUT"
 world pull_wt; g "$W" remote set-url origin "$TMP/pull.git"; g "$W" fetch -q origin refs/pull/1/head
 g "$W" worktree add -q --detach .claude/worktrees/x FETCH_HEAD
 judge "$W"

@@ -89,9 +89,10 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
                                    half done; index.lock or HEAD.lock, a git
                                    that was stopped while it wrote
          commits    <name>: <n>    commits on no remote, of a branch, of the
-                                   (detached) HEAD, of one that was (left behind)
-                                   by a checkout, or of other refs by their full
-                                   name ("refs/tags/v1 and 2 more: 5")
+                                   (detached) HEAD, of one that was left behind
+                                   by a checkout ("(left behind) <id>: 2"), or of
+                                   other refs by their full name ("refs/tags/v1
+                                   and 2 more: 5")
          branch     <name>         a local branch besides the default one
          unread     <why>          something that could not be checked
   IGNORED <path>                 with --ignored-since: an ignored file changed
@@ -346,24 +347,29 @@ operation() {
 #   - zeros as the old id: HEAD was at no commit: a new repository, an orphan branch;
 #   - an old id that is not where the line before had left HEAD. Lines between them are
 #     gone, as git gc drops those of commits that no branch has after 30 days. HEAD stood
-#     there, and nobody can say whether it was made here, so it counts as that.
+#     there, and nobody can say whether it was made here, so it counts as that. What the
+#     line before had left it at is left behind as well, unless HEAD was on a branch then:
+#     that branch had it, and was given up on purpose where it is gone. The next checkout
+#     tells, "moving from <branch>", or from the id where HEAD was detached; the last one
+#     has to have gone to the same name, since "to v1" can be a tag.
 # BASE[a commit made here] is the one it was made on: see still_there.
 declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
 NOT_MADE='^(checkout: |Branch: renamed |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
 read_log() {
-  local line was old="" new what rc="" bad=""
+  local line was old="" new from to="" what rc="" bad=""
   local -A left=()
   while IFS= read -r line; do
     if [[ "$line" == 'status '* ]]; then rc="${line#status }"; continue; fi
     what=""; [[ "$line" == *$'\t'* ]] && what="${line#*$'\t'}"
-    line="${line%%$'\t'*}"; new="${line%% *}" was="${line#* }"
+    line="${line%%$'\t'*}"; new="${line%% *}" line="${line#* }"; was="${line%% *}" from="${line#* }"
     [[ "$new" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
     # An agent can write the log. Nothing but an id becomes a subscript, or goes to git; and
     # unset expands a subscript itself, so it gets each in single quotes.
     [[ "$was" =~ ^(-|[0-9a-f]{40}([0-9a-f]{24})?)$ ]] || { bad=1; continue; }
     if [[ "$was" == *[1-9a-f]* && "$was" != "$old" ]]; then
-      if [[ -n "$old" ]]; then left[$old]=1; else CUT=1; fi
+      if [[ -z "$old" ]]; then CUT=1
+      elif [[ "$from" == - || "$from" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || "${to:-"$from"}" != "$from" ]]; then left[$old]=1; fi
       MADE[$was]=1 old="$was"; unset 'left[$was]'
     elif [[ -z "$old" && "$was" == - ]]; then CUT=1; fi
     [[ "$new" == *[1-9a-f]* ]] || continue
@@ -373,23 +379,39 @@ read_log() {
       [[ -n "$what" && "$what" != "checkout: moving from $old to "* ]] || left[$old]=1
     fi
     [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1 BASE[$new]="$old"
+    case "$what" in
+      'checkout: moving from '*' to '*) to="${what##* to }" ;;
+      'Branch: renamed '*) to="${what##*refs/heads/}" ;;
+    esac
     old="$new"
   done < <(log_lines "$1"; printf 'status %s\n' "$?")
   LAST[$1]="$old" LEFT[$1]="${!left[*]}"
   [[ -z "$bad" ]] || { because "a line of it does not say where HEAD came from"; return 1; }
   [[ "$rc" == 0 ]]
 }
-# log_lines <git directory>: "<commit> <the one before> TAB <reason>", the oldest
-# first; with - for the one before in the reftable format, where git does not say.
+# log_lines <git directory>: "<commit> <the one before> <from> TAB <reason>", the oldest
+# first. From is what the next checkout, this line or one after it, says that HEAD was moved
+# from, and - where there is none. The one before is - in the reftable format, where git does
+# not say, but for a checkout from a detached HEAD, whose reason has the id.
 # There it shows no log for a branch without a commit either, but tells whether
 # there is one: a log it does not show is one that cannot be read.
 log_lines() {
   if [[ -d "$1/reftable" ]]; then
     g "$1" reflog exists HEAD 2>"$TMP/err"; (( $? != 1 )) || return 0
-    g "$1" log -g --format='%H -%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
-  elif [[ -f "$1/logs/HEAD" ]]; then
-    awk '{ i = index($0, "\t"); print $2, $1 (i ? substr($0, i) : "") }' "$1/logs/HEAD" 2>"$TMP/err"
-  fi
+    g "$1" log -g --format='- %H%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
+  elif [[ -f "$1/logs/HEAD" ]]; then cat "$1/logs/HEAD" 2>"$TMP/err"; fi | awk '
+    { i = index($0, "\t"); why[NR] = i ? substr($0, i) : ""; id[NR] = $2; was[NR] = $1 }
+    END {
+      from = "-"
+      for (i = NR; i > 0; i--) {
+        if (why[i] ~ /^\tcheckout: moving from [^ ]+ to /) {
+          split(why[i], word, " "); from = word[4]
+          if (was[i] == "-" && from ~ /^[0-9a-f]+$/ && (length(from) == 40 || length(from) == 64)) was[i] = from
+        }
+        next_from[i] = from
+      }
+      for (i = 1; i <= NR; i++) print id[i], was[i], next_from[i] why[i]
+    }'
 }
 
 # ── Commits ──────────────────────────────────────────────────────────────────
@@ -433,7 +455,7 @@ detached() {
 # the log is one of them where HEAD went to a branch with no commit yet.
 REACHED=()
 left_behind() {
-  local n
+  local n c
   local -a gone tips=() reached=("${REACHED[@]}")
   read -r -a gone <<< "${LEFT[$1]} ${LAST[$1]}"
   for n in "${gone[@]}"; do [[ -n "${TIP[$n]:-}" ]] || tips+=("$n"); done
@@ -445,7 +467,10 @@ left_behind() {
     unpushed "$1" "${tips[@]}" "${reached[@]/#/^}" || { unread "$2" "(left behind): $(reason)"; return; }
   fi
   n="$(made_here)"
-  (( n == 0 )) || work "$2" commits "(left behind): $n"
+  (( n > 0 )) || return 0
+  # Its id, the newest one's: nothing else has it, and who wants it back or gone needs it.
+  for c in "${LOST[@]}"; do [[ -z "$CUT" && -z "${MADE[$c]:-}" ]] || break; done
+  work "$2" commits "(left behind) ${c:0:12}: $n"
 }
 
 # still_there <git directory>, for left_behind: takes out of tips what git has thrown away
