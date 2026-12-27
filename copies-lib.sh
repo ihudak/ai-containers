@@ -53,8 +53,9 @@
 #       what is left in it of a copy that was never finished. 0 also where this launch
 #       has it already. 1 where somebody else has it, or docker does not say; 2 where
 #       nothing can be recorded, which it says.
-#   copies_release
-#       Drops this launch's record. Always 0, also where it has no set.
+#   copies_release [<n>]
+#       Drops this launch's record, of set n or of every set. Always 0, also where it has
+#       none.
 #   copies_holder <n>
 #       Prints who has it, to go after "in use by": a container's name, "a launch", or
 #       "somebody unknown, …" with the reason. 1 where nobody has it.
@@ -71,6 +72,10 @@
 #       and for anything in the set's folder that no launch made. 0 where all of it was
 #       read. --first ends at the first WORK; --ignored lists the ignored files that are
 #       new or changed since the copy was made, which can be very many.
+#   copies_judge <n> --kept
+#       The same records from the kept answer, without docker, and nothing else. 1 and no
+#       output where there is none, where it is not of every copy to its end, or where
+#       anything changed since.
 #   copies_remember <n>
 #       Judges the set and keeps the answer. 1 where there is none to keep, which it does
 #       not say.
@@ -390,6 +395,10 @@ _copies_let_go() {
 copies_release() {
   local n
   [[ -n "$COPIES_PROJECT" ]] && _copies_self || return 0
+  if [[ -n "${1:-}" ]]; then
+    ! _copies_is_number "$1" || _copies_let_go "$1" || true
+    return 0
+  fi
   while IFS= read -r n; do _copies_let_go "$n"; done < <(copies_sets)
 }
 
@@ -671,8 +680,14 @@ _copies_look() {
   return "$rc"
 }
 copies_judge() {
-  local rc=0
-  _copies_look "$@" || rc=$?
+  local rc=0 name all
+  if [[ "${2:-}" == --kept ]]; then
+    _copies_known "$1" || rc=$?
+    (( rc != 2 && ${#_copies_names[@]} > 0 )) || return 1
+    all="$(printf '\n%s' "${_copies_found[@]}")"$'\n'
+    for name in "${_copies_names[@]}"; do [[ "$all" == *$'\n'"$name"$'\tDONE\n'* ]] || return 1; done
+    rc=0
+  else _copies_look "$@" || rc=$?; fi
   (( ${#_copies_found[@]} == 0 )) || printf '%s\n' "${_copies_found[@]}"
   return "$rc"
 }

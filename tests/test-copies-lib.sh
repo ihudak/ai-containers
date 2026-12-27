@@ -388,6 +388,24 @@ silent_on "docker_silent: once, not for each set" "set 1"
 pick 1; is "docker_silent: also one that is asked for" "1|" "$RC|$OUT"
 lib 'copies_holder 1'; is "docker_silent: copies_holder" "0|somebody unknown, since docker does not answer" "$RC|$OUT"
 
+# One set given back, and the others kept.
+world 1 2
+held_now='for n in 1 2 3; do [[ ! -e "$COPIES_PROJECT/.sets/$n/launch" ]] || printf "%s " "$n"; done'
+lib 'copies_hold 1; copies_hold 2; copies_hold 3; copies_release 1; echo "$?"; '"$held_now"
+is "release: one set alone, status 0" "0
+2 3 " "$OUT"
+lib 'copies_hold 2; copies_hold 3; copies_release 3; ls -d "$COPIES_PROJECT/.sets/3" 2>/dev/null || echo gone'
+is "release: a number that nothing was made for goes with it" gone "$OUT"
+for n in 1 7 x 1/../2; do
+  lib 'copies_hold 2; copies_release "$1"; echo "$?"; '"$held_now" "$n"
+  is "release: [$n], which this launch does not have: status 0, and its own stays" "0
+2 " "$OUT"
+done
+hold 'copies_hold 1'
+lib 'copies_release 1'; is "release: one that somebody else has stays theirs" "0|$(line_of "$HELD")" "$RC|$(cat "$P/.sets/1/launch")"
+ends
+lib 'copies_hold 1; copies_hold 2; copies_release; '"$held_now"; is "release: without a number all of them" "" "$OUT"
+
 for how in empty link folder words; do
   world 1
   case "$how" in
@@ -739,6 +757,44 @@ for how in none empty link one-missing; do
 done
 world 1; : > "$FAKE/dies"; lib 'copies_remember 1'; is "not_remembered: an answer that failed" 1 "$RC"
 not_there "not_remembered: is not kept" "$P/.sets/1/judged"
+# copies_judge --kept: the kept answer alone, and only while it holds.
+only_kept() { lib 'copies_judge 1 --kept'; }
+world 1; only_kept
+is "judge_kept: nothing where nobody has looked yet, and nobody looks now" "1|||0" "$RC|$OUT|$(said)|$(calls run)"
+for how in free unfinished; do
+  world 1; [[ "$how" == free ]] || edit 1
+  lib 'copies_judge 1'; all="$OUT"
+  lib 'copies_remember 1'; before="$(calls run)"; : > "$FAKE/silent"
+  only_kept; is "judge_kept: $how: the records that a look gives, and no other word" "0|$all|" "$RC|$OUT|$(said)"
+  is "judge_kept: $how: without docker" "$before" "$(calls run)"
+done
+world 1; edit 1; pick; there "judge_kept: an answer that ended at the first thing is kept" "$P/.sets/1/judged"
+only_kept; is "judge_kept: but is not whole, so it says nothing" "1||" "$RC|$OUT|$(said)"
+world 1; lib 'copies_remember 1'; hold 'copies_hold 1'
+only_kept; is "judge_kept: of a set that somebody has: the same, while nothing in it changed" "0|specs|DONE" "$RC|$(tail -n 1 <<< "$OUT" | tr '\t' '|')"
+is "judge_kept: and it stays theirs" "$(line_of "$HELD")" "$(cat "$P/.sets/1/launch")"
+edit 1; only_kept; is "judge_kept: once they changed something: nothing" "1|" "$RC|$OUT"
+ends
+printf '*.tmp\n' > "$TMP/their-ignore"
+for how in nothing edit ignored new-ignore other-ignore judge record stranger; do
+  git config --file "$TMP/gitconfig" core.excludesFile "$TMP/their-ignore"
+  kept
+  case "$how" in
+    nothing) ;;
+    edit) edit 1 ;;
+    ignored) echo other > "$P/1/bookstore/local.env" ;;
+    new-ignore) printf '*.tmp2\n' >> "$TMP/their-ignore" ;;
+    other-ignore) git config --file "$TMP/gitconfig" core.excludesFile /dev/null ;;
+    judge) cp "$ENG/copy-judge.sh" "$TMP/judge"; cat "$TMP/judge" > "$ENG/copy-judge.sh" ;;
+    record) rm "${P:?}/.sets/1/original.specs" ;;
+    stranger) echo note > "$P/1/note.txt" ;;
+  esac
+  only_kept
+  if [[ "$how" == nothing ]]; then is "judge_kept: nothing changed" 0 "$RC"
+  else is "judge_kept: changed since ($how): nothing" "1||" "$RC|$OUT|$(said)"; fi
+done
+git config --file "$TMP/gitconfig" core.excludesFile /dev/null
+
 REAL_STAT="$(command -v stat)"; export REAL_STAT
 cat > "$TMP/bin/stat" <<'FAKE_STAT'
 #!/usr/bin/env bash
