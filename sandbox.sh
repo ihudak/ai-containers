@@ -10224,8 +10224,8 @@ run_container() {
     ${launcher_verify_flags[@]+"${launcher_verify_flags[@]}"} \
     -w "$workdir" \
     "$image_name" || _run_rc=$?
-  _run_name=""
   _ro_files_restore
+  _run_name=""
   _git_after_session
   _launch_copies_remember
   return "$_run_rc"

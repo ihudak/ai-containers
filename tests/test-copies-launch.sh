@@ -109,7 +109,7 @@ look() {
   while [[ "$1" == -* ]]; do
     case "$1" in
       --rm|--pull=never|--read-only) shift ;;
-      --name|--network|--tmpfs|--memory|--memory-swap|--pids-limit|--user|--entrypoint|-e) shift 2 ;;
+      --name|--network|--tmpfs|--memory|--memory-swap|--pids-limit|--user|--entrypoint|--label|-e) shift 2 ;;
       --label) [[ "$2" == ai-containers.judge=* || "$2" == ai-containers.owner=* ]] || bad "a look with a label nobody knows: $2"; shift 2 ;;
       -v)
         IFS=: read -r from to how <<< "$2"; shift 2
@@ -145,9 +145,10 @@ case "$1 ${2:-}" in
   'run --rm') shift; echo look >> "$FAKE/looks"; look "$@" ;;
   'rm -f') ;;
   'ps -a')    [[ "$*" == *'--filter name=^/bookstore-'*'$ --format {{.State}}' ]] || bad "$@"
-              : > "$FAKE/state-asked"
+              echo asked >> "$FAKE/state-asked"
               [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
               cat "$FAKE/state" 2>/dev/null ;;
+  'ps --all') [[ "$*" == *label=ai-containers.judge* ]] || bad "$@" ;;   # looks that never ran: none
   'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
               else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
   'image inspect')
@@ -1397,7 +1398,9 @@ case_ctrl_c() {
     printf ': > "%s/running"; sleep 20\n' "$FAKE" > "$FAKE/session"
     if start running SANDBOX_COPIES=on restricted ..; then
       is "ctrl_c: the premise: the set is held while the container runs" "1 " "$(held bookstore)"
+      rm -f "${FAKE:?}/state-asked"
       signal "$signal"; ended "$signal while the container runs"
+      is "ctrl_c: $signal while the container runs: docker shows it at once, and is asked no more" 1 "$(grep -c . "$FAKE/state-asked" 2>/dev/null)"
     fi
     rm "$FAKE/session"
   done
@@ -1429,6 +1432,15 @@ case_ctrl_c() {
     is "ctrl_c: a docker that does not answer any more: the launch ends as its container did" 5 "$RC"
     if (( SECONDS - began < 10 )); then pass "ctrl_c: a docker that does not answer any more: at once"; else fail "ctrl_c: a docker that does not answer any more: after $(( SECONDS - began )) s"; fi
   fi
+  # And with nobody there to press it. The library's limit is 30 s, and here 2.
+  rm "$FAKE/dead"
+  sed 's/^_copies_limit=30 /_copies_limit=2 /' "$ENGINE_DIR/copies-lib.sh" > "$LAUNCHER/copies-lib.sh"
+  grep -q '^_copies_limit=2 ' "$LAUNCHER/copies-lib.sh" || scaffold "a library with another limit"
+  began=$SECONDS
+  launch SANDBOX_COPIES=on restricted .. --copy new
+  began=$(( SECONDS - began ))
+  is "ctrl_c: a docker that does not answer any more, and nobody there: the launch ends all the same" 5 "$RC"
+  if (( began < 120 )); then pass "ctrl_c: a docker that does not answer any more, and nobody there: in a time"; else fail "ctrl_c: a docker that does not answer any more, and nobody there: after $began s"; fi
   rm "$FAKE/dead" "$FAKE/session"
 
   # After the session: no answer is kept, and that is no error.
