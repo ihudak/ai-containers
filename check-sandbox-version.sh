@@ -48,8 +48,11 @@ fi
 
 # Previous committed sandbox.conf. If the base ref has none (first commit), skip.
 if ! prev_conf="$(own_git -C "$script_dir" show "${base_ref}:sandbox.conf" 2>/dev/null)"; then
-  # own_git fetches nothing: in a partial clone the file can be named there and not be here.
-  if [[ -n "$(own_git -C "$script_dir" ls-tree --name-only "$base_ref" -- sandbox.conf 2>/dev/null)" ]]; then
+  # own_git fetches nothing, so in a partial clone the file, or the list of files that names it,
+  # can be missing here alone. Nothing to compare is only where the commit is here and has none,
+  # or is not here at all.
+  if own_git -C "$script_dir" rev-parse --verify -q "${base_ref}^{commit}" >/dev/null 2>&1 \
+     && { ! listed="$(own_git -C "$script_dir" ls-tree --full-tree --name-only "$base_ref" -- sandbox.conf 2>/dev/null)" || [[ -n "$listed" ]]; }; then
     echo "ERROR: sandbox.conf at ${base_ref} is not in this clone — nothing was verified. Run this in a full clone." >&2
     exit 1
   fi

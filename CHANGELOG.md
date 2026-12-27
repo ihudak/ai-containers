@@ -25,9 +25,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   no git repository, a session could make one whose settings had the next
   `./runme.sh` start a program as you, outside the container; and one file in any
   project could keep the build waiting for good. So since v0.3.0, with a Docker that
-  builds with buildx 0.10 or newer. Nothing here read that note. The seed image that
-  `repo.sh` builds is covered too. After you sync a project, look once at a `.git`
-  in it that you did not make.
+  builds with buildx 0.10 or newer. Nothing here read that note; if you set
+  `BUILDX_GIT_INFO` or `BUILDX_GIT_LABELS` yourself, these builds no longer go by
+  it. The seed image that `repo.sh` builds is covered too. After you sync a project,
+  look once at a `.git` in it that you did not make.
 - **The warning about repositories that a session made said that the next launch
   protects them.** It keeps containers from changing them further, but takes nothing
   out of them. The warning says so now, and how to look at them.
@@ -57,7 +58,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `changelog-coverage.sh`, `check-sandbox-version.sh` and `release-title.sh`. They
   fetch nothing any more, so in a clone that does not have every file
   `check-sandbox-version.sh` refuses, and `changelog-coverage.sh` lists a merge that
-  it cannot look into.
+  it cannot look into, and says so.
 
 ## v0.14.0 — 2026-12-24
 

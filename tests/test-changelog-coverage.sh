@@ -282,7 +282,7 @@ fi
 mk_world "$TMP/partial" "" "docs/x.md"
 tree="$(git -C "$TMP/partial" rev-parse 'HEAD^1^{tree}')"; rm -f "$TMP/partial/.git/objects/${tree:0:2}/${tree:2}"
 rc="$(rc_of "$TMP/partial" --check)"
-if [[ "$rc" == 1 ]]; then pass "a merge whose files git cannot tell is not taken for docs"
+if [[ "$rc" == 1 && "$(run "$TMP/partial")" == *'(which files, this clone does not say)'* ]]; then pass "a merge whose files git cannot tell is not taken for docs, and is marked"
 else fail "a merge whose files git cannot tell is not taken for docs (rc=$rc, out: $(run "$TMP/partial" | tr '\n' '|'))"; fi
 
 # AND NO WORLD ABOVE WAS MISSING IT. The report is the point: an assertion that

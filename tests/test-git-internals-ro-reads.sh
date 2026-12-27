@@ -155,6 +155,28 @@ if command -v perl >/dev/null 2>&1; then
   [[ "$got351" == $'perl 4|a  b,\xff,,0|3|137|127|in|124|1' ]] \
     && pass "G351 with no timeout(1), perl bounds a read as it would" \
     || fail "G351 the bound with no timeout(1) (got: $(printf %q "$got351"))"
+  # With what the command has started itself, as timeout(1) does; and Ctrl-C still ends all of it,
+  # though the command is in a process group of its own then.
+  left351() { ps -axo args= 2>/dev/null | grep -cxF -- "sleep $1"; }
+  mapfile -t t351 < <(PATH="$TMP/bin351"; source "$ENGINE/sandbox-common.sh" >/dev/null 2>&1; _tp_cmd="" _tp_path=$'\n'
+    read -r -a t <<< "$(_timeout_prefix 1)"; printf '%s\n' "${t[@]}")
+  "${t351[@]}" sh -c 'sleep 351 & wait'; rc351=$?
+  for (( i = 0; i < 100; i++ )); do (( $(left351 351) )) || break; sleep 0.05; done
+  [[ "$rc351 $(left351 351)" == '124 0' ]] && pass "G351 … and what the command has started goes with it" \
+    || fail "G351 what the command has started (rc=$rc351, left: $(left351 351))"
+  # The script that waits for it has to end too, and bash goes on after a command that has dealt
+  # with a Ctrl-C itself. A test that runs in the background would hand on that it is ignored.
+  set -m
+  # shellcheck disable=SC2016  # for the other shell, and for perl
+  perl -e '$SIG{INT}=q(DEFAULT);exec(@ARGV)' bash -c '"$@"; echo went on > "$0"' "$TMP/on351" \
+    "${t351[@]:0:${#t351[@]}-1}" 60 sh -c 'sleep 352 & wait' & c351=$!; set +m
+  for (( i = 0; i < 200; i++ )); do (( ! $(left351 352) )) || break; sleep 0.05; done
+  up351="$(left351 352)"
+  if [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$c351"$'\n'* ]]; then kill -INT -- "-$c351"; fi
+  wait "$c351" 2>/dev/null
+  for (( i = 0; i < 100; i++ )); do (( $(left351 352) )) || break; sleep 0.05; done
+  [[ "$up351 $(left351 352)" == '1 0' && ! -e "$TMP/on351" ]] && pass "G351 … and with a Ctrl-C, which ends the script as well" \
+    || fail "G351 a Ctrl-C (there before: $up351, left: $(left351 352); the script $(cat "$TMP/on351" 2>/dev/null || echo ended))"
   got351="$(PATH="$TMP/bin351"; source "$ENGINE/sandbox-common.sh" >/dev/null 2>&1; _tp_cmd="" _tp_path=$'\n' _rd_init="" _rd_dir="" _rd_tp=()
     SECONDS=0; TMPDIR="$TMP" _rd_run "$TMP/f351" cat "$TMP/f351"; printf '%s|%s' "$?" "$(( SECONDS < 20 ))"; rm -rf "$_rd_dir")"
   [[ "$got351" == '1|1' ]] && pass "G351 … and a launch's read of a FIFO is cut off with it" \

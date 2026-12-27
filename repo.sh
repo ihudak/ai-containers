@@ -795,6 +795,26 @@ cmd_rm() {
   printf 'OK: removed repo "%s".\n' "$name"
 }
 
+# _settings_of <checkout>: the file of settings that git goes by in there, from the files, as git
+# finds it: the nearest .git at or above; a file there (a linked worktree, a submodule) names
+# the git directory, and its commondir the one that has the settings. Never by git, which would
+# go by them. 1 where there is none, or it cannot be read.
+_settings_of() {
+  local d="$1" gd t=""
+  while [[ ! -e "$d/.git" && ! -L "$d/.git" ]]; do [[ -n "$d" ]] || return 1; d="${d%/*}"; done
+  gd="$d/.git"
+  if [[ ! -d "$gd" ]]; then
+    [[ -f "$gd" ]] && _ac_read_bounded t head -c 4096 -- "$gd" && [[ "$t" == "gitdir: "* ]] || return 1
+    gd="${t#gitdir: }"; [[ "$gd" == /* ]] || gd="$d/$gd"
+  fi
+  if [[ -f "$gd/commondir" ]]; then
+    _ac_read_bounded t head -c 4096 -- "$gd/commondir" || return 1
+    [[ "$t" == /* ]] || t="$gd/$t"
+    gd="$t"
+  fi
+  gd="$(cd -P -- "$gd" 2>/dev/null && pwd -P)" && [[ -f "$gd/config" ]] && printf '%s' "$gd/config"
+}
+
 # Reset a single registered repo to a clean state (used by cmd_reset).
 reset_one() {
   local name="$1" primary="${2:-}"
@@ -814,7 +834,8 @@ reset_one() {
   if [[ "$backend" == "bind" ]]; then
     printf '  %s: bind-mount backend — host source %s is live; not touching host files.\n' "$name" "$source"
     printf '         git there runs programs that the settings of the repository name. Where an agent can have\n'
-    printf '         written to it, read them first, with no git: cat -v %s\n' "$(_ac_q "$source/.git/config")"
+    local settings; settings="$(_settings_of "$source")" || settings=""
+    printf '         written to it, read them first, with no git%s\n' "${settings:+: cat -v $(_ac_q "$settings")}"
     printf '         Then clean it directly, e.g.: git -C %s reset --hard && git -C %s clean -ffdx\n' "$(_ac_q "$source")" "$(_ac_q "$source")"
     return 0
   fi

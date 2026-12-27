@@ -58,6 +58,11 @@ path_after() { PATH="$1" "$BASH" -c 'source "$1"; printf "%s" "$PATH"' _ "$ENGIN
 is "PATH: whole paths stay, in their order" "/a b:/usr/bin:/bin" "$(path_after '/a b:/usr/bin:/bin')"
 is "PATH: an empty entry goes, wherever it is" "/x:/usr/bin:/bin" "$(path_after ':/x::/usr/bin:/bin:')"
 is "PATH: so do . and other relative ones" "/x:/bin" "$(path_after '.:/x:bin:./node_modules/.bin:../y:/bin')"
+# A ~ that nobody expanded, as in PATH="~/bin:$PATH", bash takes for the home folder by itself; the
+# programs that it starts do not, and look in a folder of that name where they are.
+is "PATH: ~ and ~/bin are the home folder, as they are to bash" "/h m:/h m/bin:/x" "$(HOME="/h m" path_after '~:~/bin:/x')"
+is "PATH: not with a home that is no whole path, or none" "/x /x" "$(HOME=h path_after '~/bin:/x') $(unset HOME; path_after '~/bin:/x')"
+is "PATH: a ~ elsewhere, and another's home, go" "/x" "$(HOME=/h path_after 'a~/bin:~nobody-of-that-name/bin:~root/bin:/x')"
 is "PATH: one with no whole path is not left empty" "/usr/bin:/bin" "$(path_after '.:')"
 mkdir "$TMP/there"; printf '#!/bin/sh\necho ran >> "%s"\n' "$TMP/ran" > "$TMP/there/gtimeout"; chmod +x "$TMP/there/gtimeout"
 is "PATH: a program that lies in the folder one is in is not found" "none" \

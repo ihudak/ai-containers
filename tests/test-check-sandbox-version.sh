@@ -160,15 +160,29 @@ else
 fi
 rm -rf "$d"
 
-# A partial clone names the file and does not have it, and this fetches nothing: that is no
-# "nothing to compare", which would let a removal through.
-d="$(make_repo)"
-grep -v '^kubectl=' "$d/sandbox.conf" > "$d/tmp" && mv "$d/tmp" "$d/sandbox.conf"
-blob="$(git -C "$d" rev-parse HEAD:sandbox.conf)"; rm -f "$d/.git/objects/${blob:0:2}/${blob:2}"
-out="$(cd "$d" && bash ./check-sandbox-version.sh --check 2>&1)"; rc=$?
-if [[ $rc -eq 1 && "$out" == *'is not in this clone'* ]]; then pass "a base ref whose sandbox.conf is not in the clone is refused"
-else fail "a base ref whose sandbox.conf is not in the clone (rc=$rc, out=$out)"; fi
-rm -rf "$d"
+# A partial clone names the file and does not have it, or does not even have the list of files,
+# and this fetches nothing: that is no "nothing to compare", which would let a removal through.
+# With all of it, and with a commit that has no such file or is not there, it is as it was.
+s="$(make_repo)"
+grep -v '^kubectl=' "$s/sandbox.conf" > "$s/tmp" && mv "$s/tmp" "$s/sandbox.conf"
+git -C "$s" -c user.email=t@t -c user.name=t commit -qam 'without kubectl'
+git -C "$s" config uploadpack.allowFilter true; git -C "$s" config uploadpack.allowAnySHA1InWant true
+for f in blob:none tree:0 none; do
+  d="$TMP/clone-${f/:/-}"
+  if [[ "$f" == none ]]; then git clone -q "file://$s" "$d"; else git clone -q --filter="$f" "file://$s" "$d"; fi 2>/dev/null \
+    || { fail "SCAFFOLD: a clone with the filter $f"; continue; }
+  out="$(cd "$d" && BASE_REF=HEAD^ bash ./check-sandbox-version.sh --check 2>&1)"; rc=$?
+  if [[ "$f" == none ]]; then
+    [[ $rc -eq 1 && "$out" == *'schema-version was not bumped'* ]] && pass "a whole clone: the removal is found" || fail "a whole clone (rc=$rc, out=$out)"
+  elif [[ $rc -eq 1 && "$out" == *'is not in this clone'* ]]; then pass "a clone with --filter=$f is refused, not passed"
+  else fail "a clone with --filter=$f (rc=$rc, out=$out)"; fi
+done
+git -C "$s" rm -q --cached sandbox.conf; git -C "$s" -c user.email=t@t -c user.name=t commit -qm 'no conf'
+for ref in HEAD 1234567890123456789012345678901234567890 no-such-ref; do
+  out="$(cd "$s" && BASE_REF="$ref" bash ./check-sandbox-version.sh --check 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *'nothing to compare'* ]] && pass "no sandbox.conf at $ref: nothing to compare" || fail "no sandbox.conf at $ref (rc=$rc, out=$out)"
+done
+rm -rf "$s"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

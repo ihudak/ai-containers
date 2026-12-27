@@ -101,7 +101,8 @@ for m in "${merges[@]}"; do
   # diff of its own, so `git show --name-only` on one prints nothing and would
   # silently classify every merge as docs-only.
   # Files that git cannot tell, as in a clone without all trees, count as more than docs.
-  files="$(own_git -C "$here" diff --name-only "${sha}^1" "$sha" 2>/dev/null)" || files="(not known)"
+  files="$(own_git -C "$here" diff --name-only "${sha}^1" "$sha" 2>/dev/null)" \
+    || { files="(not known)"; subj+="  (which files, this clone does not say)"; }
   # A HERE-STRING, NOT A PIPE. `producer | grep -q` under `pipefail` can report
   # the opposite of what it observed: grep -q exits on its first match, the
   # producer dies of SIGPIPE, and the pipeline status becomes 141 (backlog F34,

@@ -50,10 +50,14 @@ fi
 # script was started in, which an agent can have written: these scripts ask for programs that
 # many systems lack (gtimeout, greadlink), and took them from there. Not covered: bash itself
 # and what runs before this line, which such an entry at the front of PATH can replace.
+#   A ~ that nobody expanded, as in PATH="~/bin:$PATH", bash takes for your home folder all the
+# same, so it is written out here; what bash starts would look for a folder of that name where
+# it is. Another user's, ~name/bin, which bash takes too, is left out.
 _whole_paths() {
   local entry rest="$PATH:" kept=""
   while [[ -n "$rest" ]]; do
     entry="${rest%%:*}" rest="${rest#*:}"
+    if [[ "$entry" == \~ || "$entry" == \~/* ]] && [[ "${HOME:-}" == /* ]]; then entry="$HOME${entry#\~}"; fi
     [[ "$entry" != /* ]] || kept+=":$entry"
   done
   # Never left empty: that too would be the folder one is in.
