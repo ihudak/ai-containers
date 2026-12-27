@@ -1397,6 +1397,17 @@ else
   GROUP="$GROUP" PATH="$TMP/bin-rm:$PATH" AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=INT mvgroup "$A" "$N" --yes; rc=$?
   ok "two of INT came to all of mv's processes, one as it removed the temporary copy" bash -c '[ ! -e "$1.refused" ] && [ "$(wc -l < "$1.sent")" -eq 2 ]' _ "$GROUP"
   undone "mv leaves no temporary copy where a second INT comes while it removes it"
+  # But a docker that hangs while it removes the new working copy has to be ended by one.
+  mkdir -p "$TMP/bin-hangs"
+  printf '#!/usr/bin/env bash\nif [[ "$1 $2" == "volume rm" ]]; then "$GROUP" INT; kill -INT "$$"; : > "$GROUP.held"; exit 1; fi\nexec %q "$@"\n' "$TMP/bin/docker" > "$TMP/bin-hangs/docker"
+  chmod +x "$TMP/bin-hangs/docker"
+  mvsets_wc; rm -f "$GROUP.held"
+  GROUP="$GROUP" PATH="$TMP/bin-hangs:$PATH" AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=TERM mvgroup "$A" "$N" --yes; rc=$?
+  ok "a docker that hangs while mv undoes the move is ended by a second Ctrl-C" \
+    bash -c '[ "$1" = 143 ] && [ "$(tail -1 "$2.sent")" = INT ] && [ ! -e "$2.held" ] && [ ! -e "$2.refused" ]' _ "$rc" "$GROUP"
+  ok "  … mv comes to its end all the same, and names the working copy that is left" \
+    bash -c 'grep -qF "could not remove the new copy $1;" "$2" && grep -qF "The old working copies are as they were" "$2" && [ ! -e "$3" ]' _ "$nv" "$TMP/out" "$W/new"
+  ok "  … with the sets back" sets_as_before
   # … or while the EXIT trap puts the sets back, since nothing can be written any more
   mvsets; N="$W/new/beta"; mkfifo "$TMP/fifo"
   ( goes_away < "$TMP/fifo" ) & reader=$!

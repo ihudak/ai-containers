@@ -652,13 +652,16 @@ rmrun "$A" --yes; rc=$?
 ok "rm --yes refuses where something is in a set that no launch made" \
   bash -c '[ "$1" = 1 ] && grep -qxF "  set 3       $3/3 (specs, alpha, notes) — NOT CHECKED, so it can hold work that is not listed" "$2"' _ "$rc" "$TMP/out" "$D"
 
-# files that git ignores go with a set, and hold nothing back
+# files that git ignores go with a set, and hold nothing back. The words are copies_describe's
+# and its own test's; here it matters that the user is told of the file.
+tells_of() { grep -qE -- "^ +$1( |\$)" "$TMP/out"; }              # <file, as a pattern>
 setproj; judged 1.alpha 'HEAD\t.\tmain' 'IGNORED\t.env' DONE
-judged 3.specs 'HEAD\t.\tmain' "$(printf 'IGNORED\\tbuild/%s.o\\n' 01 02 03 04 05 06 07 08 09 10 11 12 13 14)IGNORED\tnotes.txt" DONE
+judged 3.specs 'HEAD\t.\tmain' "$(printf 'IGNORED\\tbuild/%s.o\\n' {1..60})IGNORED\tnotes.txt" DONE
 rmrun "$A" --yes; rc=$?
 ok "rm lists the ignored files that are new or changed since a copy was made, and --yes goes on" \
-  bash -c '[ "$1" = 0 ] && grep -qxF "  set 1       $3/1 (specs, alpha) — nothing unfinished" "$2" && grep -qxF "                  .env" "$2"' _ "$rc" "$TMP/out" "$D"
-ok "  … the user's own file, too, where a build has left many" bash -c 'grep -qxF "                  notes.txt" "$1"' _ "$TMP/out"
+  bash -c '[ "$1" = 0 ] && grep -qxF "  set 1       $3/1 (specs, alpha) — nothing unfinished" "$2" && [ ! -e "$3" ]' _ "$rc" "$TMP/out" "$D"
+ok "  … by its name" tells_of '\.env'
+ok "  … the user's own file, too, where a build has left many" tells_of 'notes\.txt'
 setproj; rm -rf "$W/specs"
 rmrun "$A" --yes; rc=$?
 ok "rm says where the original of a copy is gone, so that the files that git ignores there may be the last" \
@@ -699,9 +702,10 @@ if command -v git >/dev/null 2>&1; then
       && git commit -q --allow-empty -m two && git commit -q --allow-empty -m three ) >"$TMP/git.out" 2>&1 || fail "SCAFFOLD: git: $(cat "$TMP/git.out")"
   touch -t 202001010000 "$D/.sets/3/made.alpha"; printf 'x\n' > "$G/.env"
   rmrun "$A"
-  ok "rm says of a real repository which branch is unfinished, and which ignored file is new" \
-    bash -c 'grep -qxF "$1" "$2" && grep -qxF "              alpha, on feat/PRD-12-3:" "$2" && grep -qxF "                2 commits not pushed" "$2" && grep -qxF "                  .env" "$2"' \
+  ok "rm says of a real repository which branch is unfinished" \
+    bash -c 'grep -qxF "$1" "$2" && grep -qxF "              alpha, on feat/PRD-12-3:" "$2" && grep -q "^ *2 commits" "$2"' \
     _ "  set 3       $D/3 (specs, alpha) — UNFINISHED WORK" "$TMP/out"
+  ok "  … and which ignored file is new" tells_of '\.env'
 else printf 'SKIP: a real repository in a set (no git here)\n'; fi
 
 # somebody has a set
