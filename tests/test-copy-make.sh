@@ -874,6 +874,12 @@ is "by_another: none leads there, the others are as they were" ".. ../../fine/a 
 is "by_another: which is said" 1 "$(grep -c '^NOTE: ignored links into the original are not in the copy, nor to a folder above it: node_modules/.* and 3 more$' "$TMP/err")"
 is "by_another: nothing in the copy reaches the original" "" "$(cd "$C" && find . -name .git -prune -o -type l -print | while IFS= read -r f; do [[ ! "$f" -ef "$O/a.txt" && ! "$f/a.txt" -ef "$O/a.txt" && ! "$f/by_another" -ef "$O" ]] || printf '%s ' "$f"; done)"
 
+# The same where no link leaves the copy, so that only the text of this one tells it.
+world by_a_name; mkdir -p "$O/node_modules/deep/dir"; ln -s ../../.. "$O/node_modules/deep/dir/top"; ln -s top/../../../orig/by_a_name/a.txt "$O/node_modules/deep/dir/b"; ln -s ../dir "$O/node_modules/deep/dir/fine"
+make
+stands "by_a_name"
+is "by_a_name: a step up behind a name that is a link" "0 fine top NOTE: ignored links into the original are not in the copy, nor to a folder above it: node_modules/deep/dir/b " "$RC $(ls "$C/node_modules/deep/dir" | LC_ALL=C sort | tr '\n' ' ')$(said)"
+
 # An ignored file or link by a name that a disk or git takes for .git, in a folder that has
 # tracked files as well, so that it is copied by its name. What it leads to can lie in the
 # original's own .git. A Mac's disk makes .git of .GIT, and Windows' has git~1 for it.
