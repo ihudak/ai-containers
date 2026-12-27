@@ -33,7 +33,7 @@ done
 
 ENTRY_POINTS=(sandbox.sh build.sh repo.sh group.sh project.sh project-init.sh sync-to-projects.sh
   extract-discovery.sh migrate-runme.sh multiline-env.sh ai-containers-report.sh release-title.sh
-  changelog-coverage.sh changelog-section.sh check-sandbox-version.sh bump-sandbox-version.sh copy-make.sh copies.sh)
+  changelog-coverage.sh changelog-section.sh check-sandbox-version.sh bump-sandbox-version.sh copy-make.sh copy-wall.sh copies.sh)
 # Sourced only, from entry points above that already unset CDPATH.
 LIBS=(sandbox-common.sh version.sh copies-lib.sh)
 

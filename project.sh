@@ -499,7 +499,9 @@ _prj_sets_take() {
     case "$rc" in
       0) continue ;;
       1) who="$(copies_holder "$n")" || who="a launch"
-         printf 'ERROR: set %s of this project'"'"'s copies is in use by %s. End that first; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
+         who="$(copies_is "$who")"
+         [[ "$who" != 'in use by '* ]] || who+=". End that first"
+         printf 'ERROR: set %s of this project'"'"'s copies is %s; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
       *) printf '       Nothing was %s.\n' "$1" >&2 ;;
     esac
     exit 1
@@ -2831,7 +2833,7 @@ cmd_gc() {
           rc=0; copies_hold "$n" || rc=$?
           if (( rc != 0 )); then
             why="it could not be taken"
-            if who="$(copies_holder "$n")"; then why="in use by $who"; fi
+            if who="$(copies_holder "$n")"; then why="$(copies_is "$who")"; fi
           fi
         fi
         if [[ -n "$why" ]]; then
