@@ -76,7 +76,7 @@
 #       and for anything in the set's folder that no launch made. 0 where all of it was
 #       read. --first ends at the first WORK; --ignored lists what git ignores and is new or
 #       changed since the copy was made, which can be very much: single files, and for a
-#       folder that is ignored as a whole the number of such files in it. The container gets
+#       folder that is ignored as a whole the number of such files and folders in it. The container gets
 #       REPO_HELPER_MEMORY, or 4g.
 #   copies_judge <n> --kept
 #       The same records from the kept answer, without docker, and nothing else. 1 and no
@@ -1096,7 +1096,7 @@ copies_inspect() {
 # _copies_lines <text> <indent>: each line of it, that far in.
 _copies_lines() { local line; while IFS= read -r line; do printf '%s%s\n' "$2" "$line"; done <<< "${1%$'\n'}"; }
 # _copies_ignored <repository>: what _copies_files has of it, a line each: file<TAB><path>,
-# folder<TAB><path><TAB><how many files>, or more<TAB><text>; what is near the top comes first.
+# folder<TAB><path><TAB><how many>, or more<TAB><text>; what is near the top comes first.
 # The last line is the status of what sorted them, so that a tool that fails does not look like
 # no files.
 _copies_ignored() {
@@ -1110,7 +1110,7 @@ _copies_ignored() {
         { folder = substr($1, 1, 1) + 0 }
         folder && !folders && files > 30 { print "more\tand " commas(files - 30) " more" }
         !folder { if (++files <= 30) print "file\t" $2 }
-        folder { if (++folders <= 10) print "folder\t" $2 "\t" commas($3) ($3 == 1 ? " file" : " files") }
+        folder { if (++folders <= 10) print "folder\t" $2 "\t" commas($3) " new or changed" }
         END {
           if (!folders && files > 30) print "more\tand " commas(files - 30) " more"
           if (folders > 10) print "more\tand " commas(folders - 10) " more folder" (folders == 11 ? "" : "s")

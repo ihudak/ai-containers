@@ -142,7 +142,7 @@ case "$1" in
         [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
         while IFS= read -r -d '' f; do
           ! awk -v a="$(changed "${p%%$'\t'*}/$f")" -v b="${args[i+2]}" 'BEGIN { exit !(a + 0 > b + 0) }' || touch -h -r "${p#*$'\t'}/$f" "${p#*$'\t'}/$f"
-        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o \( -type f -o -type l \) -print0)
+        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o ! -path . -print0)
       done
       args[i+2]="$(changed "$FAKE/vm/copied")"
     done
@@ -528,7 +528,7 @@ world 1; lossy 1
 for (( i = 1; i <= 12; i++ )); do mkdir -p "$P/1/bookstore/cache/a/b"; echo x > "$P/1/bookstore/cache/a/b/f$i"; done
 cli rm 1
 is "rm_many_ignored: the file first, then the folder that is ignored as a whole" "      other.env (not in the original)
-      cache/: 12 files" "$(grep '^      ' <<< "$OUT")"
+      cache/: 15 new or changed" "$(grep '^      ' <<< "$OUT")"
 is "rm_no_terminal: status 1" 1 "$RC"
 says "rm_no_terminal: it says why" "ERROR: " "not a TTY" "rm always asks" "Nothing was removed."
 there "rm_no_terminal: the set stays" "$P/1/bookstore/other.env"
@@ -740,7 +740,7 @@ for how in list 'rm 1' gc; do
 done
 LAUNCHER="$was"
 # Not by a folder that a container can have made.
-mkdir "$O/bookstore/.sets"; echo /planted > "$O/bookstore/.sets/project"; world; cli list
+mkdir "$O/bookstore/.sets"; echo /planted > "$O/bookstore/.sets/project"; world; rm -rf "${SANDBOX_COPIES_DIR:?}"; cli list
 says_not "in_a_copy: a planted .sets counts for nothing" "planted" "lies in a copy"; rm -rf "${O:?}/bookstore/.sets"
 SANDBOX_COPIES_DIR=x cli list; is "copies_dir_unusable: status 1" 1 "$RC"; says "copies_dir_unusable: why" "SANDBOX_COPIES_DIR has to be an absolute path"
 for how in --help -h help ''; do

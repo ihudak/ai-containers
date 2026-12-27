@@ -181,6 +181,7 @@ case "$1" in
     [[ ! -e "$FAKE/killed" ]] || exit 137
     [[ ! -e "$FAKE/hangs" ]] || { echo $$ > "$FAKE/hanging"; trap '' TERM; exec sleep 60; }
     until mkdir "$FAKE/vm" 2>/dev/null; do sleep 0.02; done
+    if [[ -f /dev/stdout ]]; then echo file; else echo pipe; fi >> "$FAKE/writes-to"
     owner="$BASHPID"
     trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
     for p in "${placed[@]}"; do mkdir -p "$(dirname "${p#*$'\t'}")"; cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1; done
@@ -196,7 +197,7 @@ case "$1" in
         [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
         while IFS= read -r -d '' f; do
           ! awk -v a="$(changed "${p%%$'\t'*}/$f")" -v b="${args[i+2]}" 'BEGIN { exit !(a + 0 > b + 0) }' || touch -h -r "${p#*$'\t'}/$f" "${p#*$'\t'}/$f"
-        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o \( -type f -o -type l \) -print0)
+        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o ! -path . -print0)
       done
       args[i+2]="$(changed "$FAKE/vm/copied")"
     done
@@ -753,6 +754,9 @@ is "copies_judge: --ignored: what came after the copy, by each one's own date, w
 specs|IGNORED|new.env" "$(piped | grep IGNORED | sort)"
 is "copies_judge: --ignored: DONE is still the last word" "specs|DONE" "$(piped | tail -n 1)"
 world 1; lib 'copies_judge 1 --ignored'; is "copies_judge: --ignored: what came along with the copy is not new" "" "$(piped | grep IGNORED)"
+# Brought back from a backup, all of a set changed at that moment, its records last.
+world 1; echo x > "$P/1/specs/new.env"; sleep 0.05; touch -t 200001010000 "$P/.sets/1/made.specs"; lib 'copies_judge 1 --ignored'
+is "copies_judge: --ignored: a record that changed later than the files goes by its own date" "specs|IGNORED|new.env" "$(piped | grep IGNORED)"
 : > "$FAKE/dies"
 lib 'copies_judge 1'
 is "copies_judge: 1 where not, and a record for each" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
@@ -981,7 +985,7 @@ is "describe: single files first, then each folder that is ignored as a whole" "
   ignored files that are new or changed since the copy was made:
     z.env (not in the original)
     packages/api/prod.env (not in the original)
-    .claude/: 12 files" "$RC|$OUT"
+    .claude/: 15 new or changed" "$RC|$OUT"
 world 1; echo new > "$P/1/bookstore/local.env"; describe
 is "describe: one that the original has too" "    local.env" "$(tail -n 1 <<< "$OUT")"
 
@@ -995,15 +999,16 @@ world 1; ENG="$TMP/says" describe
 is "describe: thirty files, those near the top first, then how many more" "    f01.env (not in the original)
     f30.env (not in the original)
     and 5 more" "$(sed -n '3p;32p;33p' <<< "$OUT")"
-is "describe: then ten folders, and how many more" "    dist/: 1,000 files
-    node_modules/: 1,234,567 files
-    packages/p01/node_modules/: 1 file
-    packages/p02/node_modules/: 2 files" "$(sed -n '34,37p' <<< "$OUT")"
+is "describe: then ten folders, and how many more" "    dist/: 1,000 new or changed
+    node_modules/: 1,234,567 new or changed
+    packages/p01/node_modules/: 1 new or changed
+    packages/p02/node_modules/: 2 new or changed" "$(sed -n '34,37p' <<< "$OUT")"
 is "describe: the last line" "    and 4 more folders" "$(tail -n 1 <<< "$OUT")"
 is "describe: ignored files alone leave a set finished" 0 "$RC"
 awk 'BEGIN { for (i = 1; i <= 100000; i++) print "IGNORED\tfolder/of/somebody/file-" i ".env" }' > "$TMP/said"
 world 1; ENG="$TMP/says" describe
 is "describe: a hundred thousand single files are read within the time limit" "0|    and 99,970 more" "$RC|$(tail -n 1 <<< "$OUT")"
+is "describe: since the container writes into a file, and not into a pipe" "file" "$(sort -u "$FAKE/writes-to")"
 for tool in awk sort; do
   printf 'IGNORED\tx.env\n' > "$TMP/said"
   world 1; ENG="$TMP/says" lib 'copies_hold 1; '"$tool"'() { return 1; }; copies_describe 1'
@@ -1021,11 +1026,15 @@ is "describe: a linked worktree, with what lets go of its branch" "1|bookstore, 
   branch feat/w in .claude/worktrees/it's
   push what is in there first; once the branch is merged or given up, in the folder of this repository after ./runme.sh --copy 1:
     git -C .claude/worktrees/it\\'s checkout --detach origin/HEAD
-    git -C .claude/worktrees/it\\'s branch -D feat/w" "$RC|$OUT"
+    git -C .claude/worktrees/it\\'s branch -D feat/w
+  ignored files that are new or changed since the copy was made:
+    .claude/: 2 new or changed" "$RC|$OUT"       # the two folders above it
 
 world 1; git clone -q "$TMP/remote/1.git" "$P/1/bookstore/.claude/inside" 2>/dev/null; g "$P/1/bookstore/.claude/inside" checkout -qb feat/i; describe
 is "describe: a repository inside the copy can be removed, and gets no such commands" "1|bookstore, on main:
-  branch feat/i in .claude/inside" "$RC|$OUT"
+  branch feat/i in .claude/inside
+  ignored files that are new or changed since the copy was made:
+    .claude/: 1 new or changed" "$RC|$OUT"
 
 # What is left of a set whose removal was stopped, or whose making was.
 world 1 2
