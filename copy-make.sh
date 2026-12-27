@@ -89,7 +89,9 @@
 #     And a folder that went, or is away each time it is looked for, with all that is in
 #     it. For ignored files, hooks and git-crypt that is said.
 #   - Every folder is made anew. It has the original's mode, but a new date, and no
-#     extended attributes, flags or access list. Files keep what `cp -p` keeps.
+#     extended attributes, flags or access list. Where the original's has such a list, the
+#     copy's gives rights to its owner alone: with a list, the mode does not say who may do
+#     what. Files keep what `cp -p` keeps.
 #   - Of two names that the copy's disk takes for one, as macOS's do with x and X, the
 #     second. So nothing gets into its .git or .ai-containers by another spelling.
 #   - A submodule whose commit the original does not have, and an LFS object
@@ -472,6 +474,21 @@ ask() {
     (( ${#lines[@]} < $# )) || { printf '%s\n' "${lines[@]}"; return; }
   done
 }
+# no_list <folder>…: sets PLAIN[<its number>] for each of them that has no access list. No
+# stat knows of them, but ls does: GNU's and uutils' show a + after the mode, and
+# macOS's, where an @ can stand in its place, a line for each entry when asked to.
+declare -A PLAIN=()
+no_list() {
+  local number mode rest last="" list=(ls -ldinLq)
+  [[ "$OSTYPE" != darwin* ]] || list=(/bin/ls -ldeinLq)
+  PLAIN=()
+  while read -r number mode rest; do
+    if [[ "$number" == *: ]]; then unset "PLAIN[$last]"
+    else last="$number"; [[ "$mode" == *+ ]] || PLAIN[$number]=1; fi
+  done < <(LC_ALL=C "${list[@]}" -- "$@" 2>/dev/null)
+}
+# owners <mode> <variable>: what of a mode is its owner's.
+owners() { printf -v "$2" '%o' "$(( 8#$1 & 8#7700 ))"; }
 # carry_held, for carry(): copies the jobs of mine, whose folders are held, and empties
 # both. Entering a folder for the second time it is held anew: the last question goes to
 # the one that was copied from, and its number and time have to be those of the first.
@@ -491,9 +508,16 @@ carry_held() {
   done
   from+=("${#did[@]}") since+=("${#told[@]}")
   mapfile -t after < <(ask "${again[@]}")
-  # By their paths, so a mode counts only for the folder that has the number and the time.
-  for j in "${mine[@]}"; do paths+=("${JOB_AT[j]}/."); done
-  while read -r p fd k; do modes["$p $fd"]="$k"; done < <("${STAT[@]}" "${paths[@]}" 2>/dev/null)
+  # On macOS by their paths, so a mode counts only for the folder that has the number and the
+  # time; and for one whose path is too long nobody says whether it has an access list.
+  if [[ "$OSTYPE" == darwin* ]]; then
+    for j in "${mine[@]}"; do paths+=("${JOB_AT[j]}/."); done
+    while read -r p fd k; do modes["$p $fd"]="$k"; done < <("${STAT[@]}" "${paths[@]}" 2>/dev/null)
+  else
+    paths=("${again[@]/#//dev/fd/}")
+    for p in "${after[@]}"; do modes["${p% *}"]="${p##* }"; done
+  fi
+  no_list "${paths[@]}"
   for k in "${!mine[@]}"; do
     j="${mine[k]}" fatal="${fatals[k]}" quiet="" last=""
     [[ -z "${before[k]:-}" || "${before[k]}" != "${after[k]:-}" || "$fatal" == again ]] || quiet=1
@@ -510,6 +534,7 @@ carry_held() {
     if [[ -n "$quiet" && "${JOB_COUNT[j]}" -lt 0 ]]; then
       p="${modes["${after[k]% *}"]:-}"
       [[ -n "$p" ]] || { p="$(ask "${again[k]}")"; p="${p##* }"; }      # too long a path
+      [[ -z "$p" || -n "${PLAIN["${after[k]%% *}"]:-}" ]] || owners "$p" p
       [[ -z "$p" ]] || tell mode "$j" "$p"
     fi
     for fd in "${held[k]}" "${again[k]}"; do exec {fd}<&-; done
@@ -855,8 +880,13 @@ locked() { [[ "$1" == *.lock ]]; }
 
 # ── Files git ignores ────────────────────────────────────────────────────────
 
-# mode_of <path>: its mode.
-mode_of() { if [[ "${STAT[1]}" == -c ]]; then stat -c %a -- "$1"; else stat -f %Lp -- "$1"; fi; }
+# mode_of <folder>: the mode for its copy, which has no access list.
+mode_of() {
+  local mode
+  if [[ "${STAT[1]}" == -c ]]; then mode="$(stat -c %a -- "$1")"; else mode="$(stat -f %Lp -- "$1")"; fi
+  no_list "$1/."; (( ${#PLAIN[@]} > 0 )) || owners "$mode" mode
+  printf '%s\n' "$mode"
+}
 # ignored, for repository(): copies what git ignores in the checkout. git gets a copy of
 # the index in the stand-in, also since it gives the shared part of one that is split a
 # new date each time it reads it. For one that has whole folders in it, a sparse one, it

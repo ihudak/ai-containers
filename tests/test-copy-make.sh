@@ -674,6 +674,22 @@ for f in 700 750 755; do
   is "mode: the copy's folder has the original's" "0 $f" "$RC $(p_stat_mode "$C")"
 done
 
+# Where a folder has an access list, the group's digit of its mode is what the list allows
+# anybody at most, not what the group may; and a list can keep out whom the mode lets in.
+: > "$TMP/listed"; lets=() keeps=()
+if setfacl -m u:65534:rwx "$TMP/listed" 2>/dev/null; then lets=(setfacl -m u:65534:rwx) keeps=(setfacl -m u:65534:---)
+elif /bin/chmod +a 'nobody allow list' "$TMP/listed" 2>/dev/null; then lets=(/bin/chmod +a 'nobody allow list') keeps=(/bin/chmod +a 'nobody deny list'); fi
+if (( ${#lets[@]} > 0 )); then
+  world listed; mkdir -p "$O"/ignored/{lets/deep,keeps,none} "$O/.git/git-crypt/keys"; for f in ignored/{lets,lets/deep,keeps,none}/f .git/git-crypt/keys/k; do printf 'x\n' > "$O/$f"; done
+  chmod 700 "$O" "$O"/ignored/lets{/deep,}; chmod 755 "$O/ignored/keeps" "$O/.git/git-crypt/keys"; chmod 750 "$O/ignored/none"
+  "${lets[@]}" "$O" "$O"/ignored/lets{/deep,}; "${keeps[@]}" "$O/ignored/keeps" "$O/.git/git-crypt/keys"
+  make
+  stands "listed: folders with an access list, the copied one among them"
+  is "listed: in their copies nobody but the owner has any rights" "700 700 700 700 700" \
+    "$(for f in . ignored/lets ignored/lets/deep ignored/keeps .git/git-crypt/keys; do p_stat_mode "$C/$f"; done | tr '\n' ' ' | sed 's/ $//')"
+  is "listed: one that has none has its mode" 750 "$(p_stat_mode "$C/ignored/none")"
+else pass "listed: skipped, no access lists can be made here"; fi
+
 # macOS can lock a file, and cp takes the lock along.
 if command -v chflags >/dev/null 2>&1; then
   world locked; mkdir -p "$O/ignored/lib"; for f in ignored/lib/f x.env kept.env .git/hooks/post-merge; do printf 'x\n' > "$O/$f"; done; ln -s f "$O/ignored/lib/l"
@@ -1315,9 +1331,12 @@ is "comes_and_goes: with nothing else" 3 "$(wc -l < "$TMP/err" | tr -d ' ')"
 # One that goes when its files are copied, just before the modes are asked for. Nine, so that
 # the first and the last are asked for together.
 world went_late; for f in 1 2 3 4 5 6 7 8 9; do mkdir -p "$O/ignored/n$f"; printf 'x\n' > "$O/ignored/n$f/f"; done; chmod 700 "$O/ignored/n9"; stub 'exec "$REAL" "$@"'
-sed "s,^REAL=[^ ]*,REAL=$(command -v stat)," "$TMP/stub/cp" | sed 's,^exec .*,case "$*" in */ignored/n1/.*) mv "$O/ignored/n1" "$TMP/went" ;; esac; exec "$REAL" "$@",' > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"
+# macOS's stat gets its path then, and ls elsewhere what it is open as.
+for f in "$STAT" "$(command -v ls)"; do
+  sed "s,^REAL=[^ ]*,REAL=$f," "$TMP/stub/cp" | sed 's,^exec .*,for a; do case "$a $(readlink "$a")" in */ignored/n1/.*|/dev/fd/*/ignored/n1) [[ "$REAL $*" == */stat*/dev/fd/* ]] || mv "$O/ignored/n1" "$TMP/went" ;; esac; done; exec "$REAL" "$@",' > "$TMP/stub/$([[ "$f" == "$STAT" ]] && echo stat || echo ls)"
+done; chmod +x "$TMP/stub/"*
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
-rm -f "${TMP:?}/stub/stat"; [[ -d "$TMP/went" ]] || fail "went_late: the premise, it went"
+rm -f "${TMP:?}"/stub/{stat,ls}; [[ -d "$TMP/went" ]] || fail "went_late: the premise, it went"
 stands "went_late: a folder that goes before its mode is asked for"
 is "went_late: the others have theirs" "x 700" "$(cat "$C/ignored/n9/f") $(p_stat_mode "$C/ignored/n9")"
 
