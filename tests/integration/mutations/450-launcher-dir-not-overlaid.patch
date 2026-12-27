@@ -28,4 +28,4 @@ diff --git a/sandbox.sh b/sandbox.sh
 -    ${launcher_verify_flags[@]+"${launcher_verify_flags[@]}"} \
      -w "$workdir" \
      "$image_name" || _run_rc=$?
-   _ro_files_restore
+   _run_name=""

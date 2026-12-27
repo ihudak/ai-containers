@@ -31,6 +31,9 @@
 # directory while the entrypoint is reading it (see the wait below).
 # With IT_KEEP_MANIFEST set, that directory's manifest is first copied to the
 # file it names, for a case that asserts what the launcher recorded.
+# With IT_LAUNCH_ATTACHED set, -it becomes -i alone: sandbox.sh stays for as long
+# as the container runs, as in a person's terminal, and does its work after the
+# session once there was one (lib.sh: `launcher_start()`). Nothing is held then.
 #
 # And it labels every `docker volume create` / `docker network create` so the
 # runner's sweep can find volumes the launcher creates on its own (the rvm
@@ -117,13 +120,15 @@ case "${1:-}" in
         elif [[ "$a" == *'"destination=/run/ai-launcher"'* ]]; then
           verify=1
         fi
-        if [[ "$a" == "-it" || "$a" == "-ti" ]]; then args+=(-d -i); else args+=("$a"); fi
+        if [[ "$a" != "-it" && "$a" != "-ti" ]]; then args+=("$a")
+        elif [[ -n "${IT_LAUNCH_ATTACHED:-}" ]]; then args+=(-i)
+        else args+=(-d -i); fi
       done
       # Nothing to wait for: exec, as before. With the self-reference guard
       # above mutated, a child call here recurses into a chain of shims that
       # outlives p_timeout's kill of the first (the oracle hung past 120 s,
       # measured); exec loops in one process, which it can kill.
-      if [[ "$verify" -eq 0 || -z "${IT_LAUNCH_NAME:-}" ]]; then
+      if [[ "$verify" -eq 0 || -z "${IT_LAUNCH_NAME:-}" || -n "${IT_LAUNCH_ATTACHED:-}" ]]; then
         exec "$real" run ${pre[@]+"${pre[@]}"} "${args[@]}"
       fi
       "$real" run ${pre[@]+"${pre[@]}"} "${args[@]}"

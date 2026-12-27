@@ -125,7 +125,7 @@ launcher_up restricted || it_finish
 #
 # it_diagnose is deliberately NOT called here. it_cleanup already dumps it
 # automatically, exactly once, for any case that ends with it_fails > 0
-# (lib.sh: `trap 'it_cleanup' EXIT`) — calling it again here would duplicate several
+# (lib.sh: `it_cleanup()`) — calling it again here would duplicate several
 # dozen lines of firewall/ipset/capture diagnostics that have nothing to do
 # with Ruby, and interleave them BETWEEN this failure and the
 # version-presence loop that follows, burying the one piece of information

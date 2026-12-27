@@ -8673,6 +8673,8 @@ _git_watch_add() {
 _run_name=""
 _launch_copies_give_back() {
   local end=$(( SECONDS + 5 ))
+  # A closed terminal can send more than one, and another would end the wait.
+  trap '' HUP INT TERM
   declare -F copies_release >/dev/null || return 0
   if [[ -n "$_run_name" && -n "$_launch_set" ]]; then
     while (( SECONDS < end )); do
@@ -9063,7 +9065,7 @@ run_container() {
       _host_way_add "EXTRA_MOUNTS entry" "${dir/#\~/$HOME}" "$real_dir"
       base="$(basename "$dir")"
       if [[ -n "${repos_used[$base]:-}" ]]; then
-        printf "ERROR: name '%s' (EXTRA_MOUNTS) collides with %s at /workspace/%s.\n" "$base" "${repos_used[$base]}" "$base" >&2
+        printf "ERROR: name '%s' (EXTRA_MOUNTS) collides with %s at /workspace/%s.\n" "$(_term "$base")" "${repos_used[$base]}" "$(_term "$base")" >&2
         exit 1
       fi
       repos_used["$base"]="EXTRA_MOUNTS"
@@ -9085,7 +9087,7 @@ run_container() {
   if [[ -n "$primary_path" ]]; then
     local pbase; pbase="$(basename "$primary_path")"
     if [[ -n "${repos_used[$pbase]:-}" ]]; then
-      printf "ERROR: primary path basename '%s' collides with %s at /workspace/%s.\n" "$pbase" "${repos_used[$pbase]}" "$pbase" >&2
+      printf "ERROR: primary path basename '%s' collides with %s at /workspace/%s.\n" "$(_term "$pbase")" "${repos_used[$pbase]}" "$(_term "$pbase")" >&2
       exit 1
     fi
     repos_used["$pbase"]="primary"
@@ -10224,8 +10226,8 @@ run_container() {
     ${launcher_verify_flags[@]+"${launcher_verify_flags[@]}"} \
     -w "$workdir" \
     "$image_name" || _run_rc=$?
-  _ro_files_restore
   _run_name=""
+  _ro_files_restore
   _git_after_session
   _launch_copies_remember
   return "$_run_rc"
@@ -10239,7 +10241,7 @@ run_container() {
 # new one), `new`, or its number. --help and --version answer in any place.
 _copies_mode=off _copies_want="" _copies_none="" _launch_rest=()
 _launch_args() {
-  local want arg
+  local want arg more=""
   _copies_want="" _copies_none="" _launch_rest=()
   for arg in "$@"; do
     case "$arg" in --help|--version) _launch_rest=("$arg"); return 0 ;; esac
@@ -10273,15 +10275,16 @@ _launch_args() {
   fi
   # Behind the mode and the primary nothing is read. It can be an option mistyped, and
   # the launch would work in the originals in place of a copy.
-  case "${_launch_rest[0]:-}" in restricted|discovery|open) ;; *) return 0 ;; esac
-  (( ${#_launch_rest[@]} > 2 )) || return 0
-  for arg in "${_launch_rest[@]:2}"; do
+  case "${_launch_rest[0]:-${SANDBOX_MODE:-}}" in restricted|discovery|open) ;; *) return 0 ;; esac
+  for arg in ${_launch_rest[@]+"${_launch_rest[@]:2}"}; do
     if _dashed "$arg"; then _launch_unknown "$arg"; fi
+    more+="${arg:+ $arg}"
   done
+  [[ -n "$more" ]] || return 0
   if [[ "${SANDBOX_COPIES:-off}" == off && -z "$_copies_want$_copies_none" ]]; then
-    printf 'WARNING: nothing is read behind the working directory, and this is ignored: %s\n' "$(_term "${_launch_rest[*]:2}")" >&2
+    printf 'WARNING: nothing is read behind the working directory, and this is ignored: %s\n' "$(_term "${more# }")" >&2
   else
-    printf 'ERROR: nothing is read behind the working directory, and this launch was given: %s\n' "$(_term "${_launch_rest[*]:2}")" >&2
+    printf 'ERROR: nothing is read behind the working directory, and this launch was given: %s\n' "$(_term "${more# }")" >&2
     exit 1
   fi
 }
@@ -10321,12 +10324,12 @@ _copies_setting() {
 # Any other can hold settings, which that line would lose, and is to be mended.
 _copies_runme_note() {
   local f="$_here/runme.sh" launch="$command" primary="${_launch_rest[1]:-${SANDBOX_WORKDIR:-}}" runs
-  local note="NOTE: this project's runme.sh hands no arguments on, so --copy and --no-copies do nothing there."
+  local note="NOTE: this project's runme.sh seems to hand no arguments on, so --copy and --no-copies do nothing there."
   [[ "$_copies_mode" != off && -z "$_copies_want" && -f "$f" ]] || return 0
   _runme_drops_args "$f" || return 0
   [[ -z "$primary" ]] || launch+=" $(_q "$primary")"
   # Template 1 is known by what it runs. An earlier sync could add the unset to it.
-  runs="$(grep -vE '^[[:space:]]*(#|$)|^unset CDPATH$' "$f" | cksum)" || runs=""
+  runs="$(LC_ALL=C grep -avE '^[[:space:]]*(#|$)|^unset CDPATH$' -- "$f" 2>/dev/null | cksum)" || runs=""
   if [[ "$runs" != "873705002 202" ]]; then
     printf '%s\n      Put "$@" behind its call of sandbox.sh, as in: ./sandbox.sh %s "$@"\n' "$note" "$launch" >&2
   # It changes to its own folder first, so a launch from elsewhere is none of its.
@@ -10334,17 +10337,38 @@ _copies_runme_note() {
     printf '%s\n      Give them to sandbox.sh instead, for example: cd %s && ./sandbox.sh --copy 3 %s\n' "$note" "$(_q "$_here")" "$launch" >&2
   fi
 }
-# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it
-# was given itself ("$@", or an array). A line that goes on after a backslash is one; a
-# # begins a comment at the start of a line or behind a blank, and not in $#.
+# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it was
+# given itself: "$@", $*, a second one ($2), or a variable that was given one of the first
+# two. sandbox.sh can stand in a variable as well. It goes by the text and not by what bash
+# would make of it, so it can be wrong. A line that goes on after a backslash is one; a #
+# begins a comment at the start of a line or behind a blank, and not in $#.
 _runme_drops_args() {
-  awk '
+  LC_ALL=C awk '
+    function used(name) { return "[$]([{]" name "[^A-Za-z0-9_]|" name "([^A-Za-z0-9_]|$))" }
+    function behind_a_call(text,   name) {
+      sub(/;.*/, "", text)
+      if (text ~ /[$][{]?([@*]|2([^0-9]|$))/) hands = 1
+      for (name in given) if (text ~ used(name)) hands = 1
+    }
     line == "" && /^[[:space:]]*#/ { next }
     { line = line $0 }
     /\\$/ { sub(/\\$/, "", line); next }
-    line ~ /^([^#]|[^[:space:]]#+)*sandbox\.sh/ { calls = 1 }
-    line ~ /^([^#]|[^[:space:]]#+)*sandbox\.sh([^#]|[^[:space:]]#+)*[$]([{]([A-Za-z0-9_]+\[)?)?[@*]/ { hands = 1 }
-    { line = "" }
+    {
+      sub(/(^|[[:space:]])#.*/, "", line)
+      rest = line
+      while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
+        name = substr(rest, RSTART, RLENGTH); sub(/[+]?=$/, "", name)
+        rest = value = substr(rest, RSTART + RLENGTH)
+        sub(/;.*/, "", value)
+        if (value !~ /^["\047(]/) sub(/[[:space:]].*/, "", value)
+        if (value ~ /sandbox\.sh/) path[name] = 1
+        if (value ~ /[$][{]?[@*]/) given[name] = 1
+      }
+      rest = line
+      while ((at = index(rest, "sandbox.sh")) > 0) { calls = 1; rest = substr(rest, at + 10); behind_a_call(rest) }
+      for (name in path) if (match(line, used(name))) behind_a_call(substr(line, RSTART + RLENGTH - 1))
+      line = ""
+    }
     END { exit !(calls && !hands) }' "$1" 2>/dev/null
 }
 
@@ -10364,10 +10388,10 @@ _runme_drops_args() {
 # - The set is this launch's from copies_pick to the EXIT trap, so until the checks
 #   after the session are done with it (_launch_copies_give_back).
 
-# What this launch copies: each original as the launch resolved it, and its physical path at
-# that moment (_launch_copies_same); its copy; and where the container has that. Only the
+# What this launch copies: each original as the launch resolved it, and its device and inode
+# at that moment (_launch_copies_same); its copy; and where the container has that. Only the
 # numbers in _copied_to have a copy.
-_copied_from=() _copied_real=() _copied_to=() _copied_at=()
+_copied_from=() _copied_id=() _copied_to=() _copied_at=()
 _copied_launchers=()    # the folder .ai-containers of each copy, for launcher_ro_overlay
 _copies_marked=()       # the EXTRA_MOUNTS entries marked :copy, resolved
 _copies_env=()          # what the container is told of its copies
@@ -10456,21 +10480,20 @@ _launch_copies_dir_set() {
 
 # _launch_copies_no_copy <folder>…: refuses to copy a copy, or to launch from one, as a
 # project can be whose launcher is in git: git would run in what an agent wrote. A copy is
-# known by the records above it (copies-lib.sh), whatever SANDBOX_COPIES_DIR says now.
+# known by its path, <the project's folder>/<number>/<name>, and by the records of that
+# number beside it (copies-lib.sh), whatever SANDBOX_COPIES_DIR says now. By a file
+# .sets/project alone any folder that an agent can write to would pass for one.
 _launch_copies_no_copy() {
-  local folder way copy
+  local folder way rest number name
   for folder; do
     _cd_bash folder "$folder" || continue
     way="${folder%/*}"
-    while [[ -n "$way" ]]; do
-      if [[ -f "$way/.sets/project" ]]; then
-        # <the project's folder>/<n>/<repository>, and what is below that
-        copy="${folder#"$way"/*/}"
-        if [[ "$copy" == "$folder" ]]; then copy="$folder"; else copy="${folder%"$copy"}${copy%%/*}"; fi
-        printf 'ERROR: %s is a copy itself, and is not copied. Launch from the repository it was made from, or without copies: ./runme.sh --no-copies\n' "$(_term "$copy")" >&2
-        exit 1
-      fi
-      way="${way%/*}"
+    while [[ "$way" == */* ]]; do
+      number="${way##*/}" rest="${folder#"$way"/}"; name="${rest%%/*}" way="${way%/*}"
+      [[ "$number" =~ ^[1-9][0-9]{0,5}$ && -f "$way/.sets/project" && -d "$way/.sets/$number" ]] || continue
+      printf 'ERROR: %s is a copy itself, and is not copied (by the record %s).\n' "$(_term "$way/$number/$name")" "$(_term "$way/.sets/project")" >&2
+      printf '       Launch from the repository it was made from, or without copies: ./runme.sh --no-copies\n' >&2
+      exit 1
     done
   done
 }
@@ -10542,15 +10565,15 @@ _is_one_of() {
   return 1
 }
 _launch_copies_add() {  # <original> <where the container has it>
-  local name real
+  local name id
   for name in "${!repo_source_real[@]}"; do
     [[ "${repo_source_real[$name]}" -ef "$1" ]] || continue
     _launch_copies_shared "$1" "it is attached as the repository $name as well"
     return 0
   done
   ! _is_one_of "$1" ${_copied_from[@]+"${_copied_from[@]}"} || return 0
-  _cd_phys real "$1" || real="$1"
-  _copied_from+=("$1"); _copied_real+=("$real"); _copied_at+=("$2")
+  id="$(_launcher_dev_ino "$1")" || id=unknown
+  _copied_from+=("$1"); _copied_id+=("$id"); _copied_at+=("$2")
 }
 
 # _launch_copies_sure: refuses a launch that would be refused later, or that docker would
@@ -10774,14 +10797,14 @@ _launch_copies_make() {
 }
 # _launch_copies_same <i> <whether it was there before>: refuses the launch where the copy at
 # COPIES_PATH is one of another folder than that whose way was judged: a container that
-# still runs can put a link in the place of a folder on the way for a moment.
+# still runs can put a link in the place of a folder on the way for a moment. By device and
+# inode, since one folder can have two paths (a bind mount).
 _launch_copies_same() {
-  local k from what="What was copied is removed."
+  local k what="What was copied is removed."
   local -a made=()
   mapfile -d '' -t made < <(copies_repos "$_launch_set")
   for (( k = 0; k + 1 < ${#made[@]}; k += 2 )); do
-    [[ "${made[k]}" == "${COPIES_PATH##*/}" ]] && _cd_phys from "${made[k+1]}" || continue
-    [[ "$from" != "${_copied_real[$1]}" ]] || return 0
+    [[ "${made[k]}" != "${COPIES_PATH##*/}" || "$(_launcher_dev_ino "${made[k+1]}")" != "${_copied_id[$1]}" ]] || return 0
   done
   if [[ -n "$2" ]]; then what=""
   # A set that this launch began holds nothing else.
