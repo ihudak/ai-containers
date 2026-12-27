@@ -93,11 +93,17 @@ clone "$TMP/world.git" "$TMP/orig"; copy "$TMP/orig" "$TMP/world.copy"
 # ── Asking ───────────────────────────────────────────────────────────────────
 
 # refresh [<folder>…]: runs the script for these, by default for C. OUT is what it
-# said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr.
-OUT="" RC=0
+# said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr. What it
+# said of a fetch that takes long goes to WAITED: any does on a machine that is busy.
+OUT="" RC=0 WAITED=""
+heard() {  # <what it said>
+  WAITED="$(grep 'is still being fetched' <<< "$1")"
+  OUT="$(grep -v 'is still being fetched' <<< "$1")"
+}
 refresh() {
   (( $# > 0 )) || set -- "$C"
   OUT="$(AI_CONTAINER_COPIES="$(printf '%s\n' "$@")" TMPDIR="$TMP/tmp" p_timeout 60 bash "$SCRIPT" 2>"$TMP/err")"; RC=$?
+  heard "$OUT"
 }
 is() {  # <what> <expected> <got>
   if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [$2], got [$3]"; fi
@@ -168,13 +174,17 @@ gone() {
   for (( i = 0; i < 20; i++ )); do kill -0 "$pid" 2>/dev/null && ! p_zombie "$pid" || return 0; sleep 0.1; done
   printf 'process %s still runs' "$pid"
 }
-# start <folder>…: the script, in the background. finish: waits for it, 20 s at most.
-start() { AI_CONTAINER_COPIES="$(printf '%s\n' "$@")" TMPDIR="$TMP/tmp" bash "$SCRIPT" > "$TMP/out" 2>"$TMP/err" & STARTED=$!; }
+# start <folder>…: the script, in the background, as the first of a process group, and with
+# SIGINT not ignored: as a terminal has it. finish: waits for it, 20 s at most.
+start() {
+  AI_CONTAINER_COPIES="$(printf '%s\n' "$@")" TMPDIR="$TMP/tmp" setsid perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$SCRIPT" > "$TMP/out" 2>"$TMP/err" &
+  STARTED=$!
+}
 finish() {
   local i
   for (( i = 0; i < 200; i++ )); do kill -0 "$STARTED" 2>/dev/null && ! p_zombie "$STARTED" || break; sleep 0.1; done
   (( i < 200 )) || { fail "$(name): it does not stop"; kill -KILL "$STARTED"; }
-  wait "$STARTED" 2>/dev/null; RC=$?; OUT="$(cat "$TMP/out")"
+  wait "$STARTED" 2>/dev/null; RC=$?; heard "$(cat "$TMP/out")"
 }
 old=2026-03-04                                                     # the date of every commit here
 
@@ -183,7 +193,7 @@ old=2026-03-04                                                     # the date of
 world without; theirs b.txt; was="$(picture "$C")"
 OUT="$(cd "$C" && env -u AI_CONTAINER_COPIES bash "$SCRIPT" 2>&1)"; is "without: no variable, nothing said" "0 " "$? $OUT"
 OUT="$(cd "$C" && AI_CONTAINER_COPIES="" bash "$SCRIPT" 2>&1)"; is "without: an empty one" "0 " "$? $OUT"
-OUT="$(cd "$C" && AI_CONTAINER_COPIES=$'\n.\n' bash "$SCRIPT" 2>&1)"; is "without: a blank line, and one that is no path" "0 " "$? $OUT"
+for f in '' . / // relative; do OUT="$(cd "$C" && AI_CONTAINER_COPIES="$f"$'\n' bash "$SCRIPT" 2>&1)"; is "without: a line that names no folder: [$f]" "0 " "$? $OUT"; done
 is "without: nothing moved in the folder it was started in" "$was" "$(picture "$C")"
 
 # ── Moving forward ───────────────────────────────────────────────────────────
@@ -204,6 +214,18 @@ is "up_to_date: but it is fetched" "$(git -C "$R" rev-parse main)" "$(git -C "$C
 
 world new_set; O="$TMP/orig.new_set"; clone "$R" "$O"; theirs b.txt; rm -rf "${C:?}"; copy "$O" "$C"
 moves "new_set: a copy just made is brought up to date as well" "1 new commit"
+
+world twice; theirs b.txt; refresh "$C" "$C" "$C/"
+well "twice: a repository that is named again is brought up to date once" "COPIES: twice was brought up to date: 1 new commit on main" "$(whole)"
+
+# container.env can hold variables that point git at another repository. And the launcher
+# itself sets GIT_OPTIONAL_LOCKS=0 where a repository is attached read-only.
+world elsewhere; other="$C"; theirs b.txt
+for f in "GIT_DIR=$other/.git" "GIT_WORK_TREE=$other" "GIT_INDEX_FILE=$other/.git/index" "GIT_OBJECT_DIRECTORY=$other/.git/objects" GIT_OPTIONAL_LOCKS=0; do
+  world "environment_${f%%=*}"; up_is ''; theirs b.txt; theirs m.up m; was="$(picture "$other")"; export "${f?}"; refresh; unset "${f%%=*}"
+  well "environment: ${f%%=*} is not followed" "COPIES: $(name) was brought up to date: 2 new commits on main" "$(whole)"
+  is "environment: ${f%%=*} leaves the other one as it is" "$was" "$(picture "$other")"
+done
 
 # The default branch has another name, and all names are odd.
 world $'it\'s a s\xc3\xb6und \e[31m$(x) copy'; other=$'rel/\xc3\xbc\'$1\xe2\x80\xaey'
@@ -228,9 +250,13 @@ stays "on_a_branch: nor where it stands on none" ": it is on no branch"
 g "$C" checkout -q main; g "$C" symbolic-ref --delete refs/remotes/origin/HEAD
 stays "on_a_branch: nor where the default branch is not known" ": its default branch is not known, which git remote set-head origin -a finds out"
 world default_goes; odd=$'m\xe2\x80\xae'; g "$W" push -q origin "main:$odd"; g "$C" fetch -q origin; g "$C" checkout -q "$odd"; g "$C" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$odd"
-commit_in "$C" ours.txt; stays "odd_names: nor a default branch with something not pushed" ": m? has 1 commit not pushed"
-g "$W" push -q origin ":$odd"; set_in fetch.prune true
-stays "default_goes: the remote gave the branch up" ": origin has no branch m? any more"
+commit_in "$C" ours.txt; stays "odd_names: nor a default branch with a commit of its own" ": m? has 1 commit that origin's m? does not have"
+g "$W" push -q origin ":$odd"
+stays "default_goes: the remote gave the branch up, or another name" ": origin has no branch m? any more"
+set_in fetch.prune true
+stays "default_goes: also where git tidies such branches up" ": origin has no branch m? any more"
+world one_branch; g "$W" push -q origin main:x; theirs b.txt; set_in remote.origin.fetch '+refs/heads/x:refs/remotes/origin/x'
+moves "one_branch: where the settings name another branch alone" "1 new commit"
 
 for kind in edited staged unknown hidden; do
   world "changed_$kind"; theirs b.txt
@@ -255,9 +281,11 @@ stays "half_done: a git am that stopped" ", without 1 new commit: a merge, a reb
 g "$C" am --abort; moves "half_done: once it is given up" "1 new commit"
 
 world ahead; commit_in "$C" ours.txt; commit_in "$C" ours2.txt
-stays "ahead" ": main has 2 commits not pushed"
+stays "ahead" ": main has 2 commits that origin's main does not have"
 theirs b.txt
-stays "diverged" ", without 1 new commit: main has 2 commits not pushed"
+stays "diverged" ", without 1 new commit: main has 2 commits that origin's main does not have"
+world rewritten; theirs b.txt; moves "rewritten: the premise" "1 new commit"; g "$W" commit -q --amend -m other; g "$W" push -qf origin main
+stays "rewritten: by a push with force" ", without 1 new commit: main has 1 commit that origin's main does not have"
 
 # A git that was stopped while it wrote. Nobody can tell here whether it still runs.
 world locked; theirs b.txt; : > "$C/.git/index.lock"; was="$(picture "$C")"; refresh; rm "$C/.git/index.lock"
@@ -316,6 +344,17 @@ if command -v git-lfs >/dev/null 2>&1; then
   stays "lfs: one the remote does not have" ", without 2 new commits: two.big: smudge filter lfs failed"
 else pass "lfs: skipped, no git-lfs here"; fi
 
+# Moved, and yet git status shows something, which holds the set back.
+world unclean; printf '*.txt -text\n' > "$W/.gitattributes"; g "$W" add .gitattributes; theirs c.txt $'one\r'; theirs .gitattributes '*.txt text'; refresh
+well "unclean: a file that is not stored as .gitattributes says" \
+  "COPIES: unclean was brought up to date: 2 new commits on main; but git status shows changes there now, so it counts as unfinished" ""
+world letters
+if [[ "$C/a.txt" -ef "$C/A.txt" ]]; then
+  printf 'other\n' > "$TMP/A"; f="$(git -C "$W" hash-object -w "$TMP/A")"; g "$W" update-index --add --cacheinfo "100644,$f,A.txt"; g "$W" commit -qm A; g "$W" push -q origin main; refresh
+  well "unclean: a name that this disk takes for another" \
+    "COPIES: letters was brought up to date: 1 new commit on main; but git status shows changes there now, so it counts as unfinished" ""
+else pass "unclean: skipped, this disk tells a from A"; fi
+
 # Somebody edits a file after git status was asked. merge.autoStash would put it away.
 world meanwhile; up_is "printf 'mine\n' > '$C/a.txt'"; set_in merge.autoStash true; theirs a.txt new; theirs m.up; refresh
 well "meanwhile: an edit made while it looks" "COPIES: meanwhile was left as it is, without 2 new commits: a.txt is in the way" ""
@@ -337,7 +376,27 @@ stays "submodule: nor that it was edited" ", without 2 new commits: it has chang
 g "$C/$sub" checkout -q s.txt; g "$W" rm -qf "$sub"; theirs f.txt
 stays "submodule: or goes" ", without 3 new commits: the submodule libs/s?b changes with them"
 
+# And one that is new has no place where something lies already.
+world arrives; g "$W" submodule add -q -f -b main "$TMP/remote/sub.git" build; g "$W" commit -qm sub; g "$W" push -q origin main
+git init -q "$C/build"; commit_in "$C/build" mine.txt
+stays "submodule: a new one, where an ignored repository lies" ", without 1 new commit: build is in the way"
+rm -rf "${C:?}/build"; mkdir "$C/build"; printf 'mine\n' > "$C/build/o"
+stays "submodule: or ignored files" ", without 1 new commit: build is in the way"
+rm -r "${C:?}/build"; moves "submodule: once they are gone" "1 new commit"
+g "$W" rm -qr dir; g "$W" submodule add -q -b main "$TMP/remote/sub.git" dir; g "$W" commit -qm dir; g "$W" push -q origin main; printf 'mine\n' > "$C/dir/x.env"
+stays "submodule: a folder that becomes one, with an ignored file" ", without 1 new commit: dir is in the way"
+rm "$C/dir/x.env"; moves "submodule: a folder that becomes one" "1 new commit"
+
 # ── The fetch ────────────────────────────────────────────────────────────────
+
+# The limit, as timeout gets it. The variable comes from container.env as well, so it can
+# make it shorter, not longer.
+world limit; mkdir "$TMP/spy"; printf '#!/bin/sh\necho "$1 $2 $3" >> "%s"\nexec "%s" "$@"\n' "$TMP/limits" "$(command -v timeout)" > "$TMP/spy/timeout"; chmod +x "$TMP/spy/timeout"
+for f in :30 30:30 31:30 45:30 99999:30 7:7 0:30 007:30 1e9:30; do
+  rm -f "${TMP:?}/limits"
+  if [[ "$f" == :* ]]; then PATH="$TMP/spy:$PATH" refresh; else AI_CONTAINERS_COPIES_FETCH_LIMIT="${f%:*}" PATH="$TMP/spy:$PATH" refresh; fi
+  is "limit: the variable says [${f%:*}]" "-k 2 ${f#*:}" "$(cat "$TMP/limits" 2>&1)"
+done
 
 world no_network; theirs b.txt; ssh_is 'printf "ssh: Could not resolve hostname example.invalid: Name or service not known\r\n" >&2; exit 255'
 stays "no_network: one line, with the date of the last commit" \
@@ -358,9 +417,12 @@ export AI_CONTAINERS_COPIES_FETCH_LIMIT=1
 world hangs; theirs b.txt; ssh_is "echo \$\$ > '$TMP/hangs.pid'; exec sleep 100"
 stays "hangs: the fetch is ended, and no lock is left" ": the fetch was ended after 1 s; its last commit is of $old"
 is "hangs: with all it started" "" "$(gone "$TMP/hangs.pid")"
+is "still: nothing is said of waiting before 3 s" "" "$WAITED"
 rm -f "${TMP:?}/hangs.pid"; ssh_is "trap '' TERM; echo \$\$ > '$TMP/hangs.pid'; for i in {1..1000}; do sleep 0.1; done"
 stays "hangs: one that does not want to end" ": the fetch was ended after 1 s; its last commit is of $old"
 is "hangs: is ended all the same" "" "$(gone "$TMP/hangs.pid")"
+export AI_CONTAINERS_COPIES_FETCH_LIMIT=5; ssh_is 'exec sleep 100'; refresh
+is "still: after 3 s it is said, once" "COPIES: hangs is still being fetched; Ctrl-C goes on without it" "$WAITED"
 
 # The first half of a pack: at each launch another one would lie there.
 export AI_CONTAINERS_COPIES_FETCH_LIMIT=5
@@ -416,6 +478,7 @@ export AI_CONTAINERS_COPIES_FETCH_LIMIT=3
 world move_not_capped; up_is 'sleep 3.5'; theirs a.txt new; theirs m.up m; theirs z.txt
 moves "move_not_capped: a slow filter takes longer than a fetch may, and the move is whole" "3 new commits"
 is "move_not_capped: the file went through it" M "$(cat "$C/m.up")"
+is "still: nothing is said of a fetch that is over" "" "$WAITED"
 
 # What the copy's settings say does not get between, and no hook runs. Nothing goes on
 # after the prompt either.
@@ -434,11 +497,21 @@ unset AI_CONTAINERS_COPIES_FETCH_LIMIT
 
 world stopped; theirs b.txt; ssh_is "echo \$\$ > '$TMP/stopped.pid'; exec sleep 100"; hanging="$C" was="$(picture "$C")"
 world moving; up_is '(( N < 2 )) || sleep 2'; theirs a.txt new; theirs m.up m; theirs z.txt
-start "$hanging" "$C"; until_there "$TMP/stopped.pid"; until_there "$TMP/ran/moving/2"; kill -TERM "$STARTED"; finish
-is "stopped: a move that has begun is finished" "" "$(whole)"
-is "stopped: and is said, and nothing else" "130 COPIES: moving was brought up to date: 3 new commits on main" "$RC $OUT$(cat "$TMP/err")"
-is "stopped: what was being fetched is ended" "" "$(gone "$TMP/stopped.pid")$(rubbish "$hanging")"
-is "stopped: and stays as it is" "$was" "$(picture "$hanging")"
+# A terminal sends SIGINT at a Ctrl-C, and SIGHUP when it is closed, to every process there.
+for f in TERM HUP INT; do
+  start "$hanging" "$C"; until_there "$TMP/stopped.pid"; until_there "$TMP/ran/moving/2"
+  if [[ "$f" == TERM ]]; then kill -TERM "$STARTED"; else kill "-$f" -- "-$STARTED"; fi; finish
+  is "stopped: SIG$f, a move that has begun is finished" "" "$(whole)"
+  is "stopped: SIG$f, and is said, and nothing else" "130 COPIES: moving is being brought up to date, which is finished first
+COPIES: moving was brought up to date: 3 new commits on main" "$RC $OUT$(cat "$TMP/err")"
+  is "stopped: SIG$f, what was being fetched is ended" "" "$(gone "$TMP/stopped.pid")$(rubbish "$hanging")"
+  is "stopped: SIG$f, and stays as it is" "$was" "$(picture "$hanging")"
+  rm -rf "${TMP:?}/ran/moving"; rm -f "${TMP:?}/stopped.pid"; theirs a.txt "$f"; theirs m.up "m-${f,,}"; theirs z.txt "$f"; mkdir "$TMP/ran/moving"
+done
+
+world over; theirs b.txt; rm -f "${TMP:?}/stopped.pid"; start "$hanging" "$C"; until_there "$TMP/stopped.pid"
+for (( i = 0; i < 200; i++ )); do grep -q 'over was brought' "$TMP/out" && break; sleep 0.1; done; sleep 0.5; kill -TERM "$STARTED"; finish
+is "stopped: of a move that is over nothing more is said" "130 COPIES: over was brought up to date: 1 new commit on main" "$RC $OUT$(cat "$TMP/err")"
 
 world not_begun; up_is "(( N > 1 )) || { : > '$C/.git/objects/pack/tmp_pack_theirs'; sleep 4; }"; theirs a.txt new; theirs m.up m; was="$(picture "$C")"
 start "$C"; until_there "$TMP/ran/not_begun/1"; kill -TERM "$STARTED"; finish; sleep 4.5
@@ -453,10 +526,10 @@ is "stopped: a git that waits for a file" "130 " "$RC $OUT$(cat "$TMP/err")"
 
 # At a terminal the signal goes to every process there, and git would be one of them.
 world ctrl_c; up_is '(( N < 2 )) || sleep 2'; theirs a.txt new; theirs m.up m; theirs z.txt
-{ until_there "$TMP/ran/ctrl_c/2"; printf '\003'; sleep 3; } | AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" \
+{ until_there "$TMP/ran/ctrl_c/2"; printf '\003'; for (( i = 0; i < 100; i++ )); do grep -q 'was brought' "$TMP/out" && break; sleep 0.1; done; sleep 0.5; } | AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" \
   p_pty perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$SCRIPT" > "$TMP/out" 2>&1
 is "ctrl_c: a move that has begun is finished" "" "$(whole)$(rubbish "$C")"
-grep -q 'COPIES: ctrl_c was brought up to date: 3 new commits on main' "$TMP/out" && pass "ctrl_c: and is said" || fail "ctrl_c: and is said: $(tr '\n' ' ' < "$TMP/out")"
+grep -q 'COPIES: ctrl_c is being brought up to date, which is finished first' "$TMP/out" && grep -q 'COPIES: ctrl_c was brought up to date: 3 new commits on main' "$TMP/out" && pass "ctrl_c: and is said" || fail "ctrl_c: and is said: $(tr '\n' ' ' < "$TMP/out")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"
