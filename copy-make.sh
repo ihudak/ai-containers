@@ -86,8 +86,8 @@
 #     So nothing gets into the copy's .git by another spelling;
 #   - the content of LFS files that the original does not have; they are pointers then;
 #   - what a filter would have made of files, where it does not run;
-#   - from the settings that the host goes by, addresses that lead to no other machine. The
-#     container has them, and pushes there.
+#   - from the settings that the host goes by, addresses that lead to no other machine, and
+#     what makes a partial clone of it. The container has them, and pushes and asks there.
 # In ignored folders, with a NOTE for the repositories alone:
 #   - every repository and linked worktree, and pipes, sockets and devices.
 # Without a word:
@@ -958,6 +958,7 @@ entry() {  # <key, and after a newline its value, where it has one>: as git list
 # and an entry each. What a file says that these include is not known here: a container can
 # have written it, and nothing of it counts on the host. own_settings, for repository(), sets
 # OWN, and by it format, PARTIAL for a partial clone, INCLUDES, and USED, the submodules in use.
+ANY_PARTIAL=""
 own_settings() {
   local item key linked=""
   local -a list=()
@@ -976,6 +977,7 @@ own_settings() {
   [[ "$format" == @(sha1|sha256) ]] || { printf 'its object format is unknown: %s\n' "$format" > "$ERR"; return 1; }
   [[ -z "$linked" ]] || says_yes 'extensions\.worktreeconfig' || linked=""
   [[ -z "$PARTIAL" ]] || says_yes 'remote\..*\.promisor' || PARTIAL=""
+  ANY_PARTIAL+="$PARTIAL"
   [[ -n "$linked" && -f "$stand/own.worktree" ]] || return 0
   records list there config --file "$stand/own.worktree" --no-includes --list -z || return 1
   for item in "${list[@]}"; do
@@ -1046,7 +1048,7 @@ typed() {
   if [[ "$1" == *.*.* ]]; then name="${1#*.}"; name="${name%.*}"; key="${1%%.*}.*.${1##*.}"; plain "$name" || return 1; fi
   [[ "$VALUE" != *[[:cntrl:]\`\$\"\\\;\|\<\>\&]* && "$VALUE" != -* && ${#VALUE} -le 4096 ]] || return 1
   case "$key" in
-    core.sparsecheckout|core.sparsecheckoutcone|core.longpaths|user.useconfigonly|remote.*.promisor|submodule.*.active) yes_or_no ;;
+    core.sparsecheckout|core.sparsecheckoutcone|core.longpaths|user.useconfigonly|submodule.*.active) yes_or_no ;;
     core.filemode|core.symlinks|core.ignorecase|core.precomposeunicode) yes_or_no ;;
     core.autocrlf) yes_or_no || [[ "$VALUE" == input ]] ;;
     core.safecrlf) yes_or_no || [[ "$VALUE" == warn ]] ;;
@@ -1055,10 +1057,10 @@ typed() {
     core.repositoryformatversion|lfs.repositoryformatversion) [[ "$VALUE" == [01] ]] ;;
     extensions.objectformat) [[ "$VALUE" == @(sha1|sha256) ]] ;;
     extensions.refstorage) [[ "$VALUE" == @(files|reftable) ]] ;;
-    extensions.partialclone|workflows.sessionbranch) plain "$VALUE" ;;
+    workflows.sessionbranch) plain "$VALUE" ;;
     user.name|user.email|author.name|author.email|committer.name|committer.email) ;;
     'remote.*.url'|'remote.*.pushurl'|'submodule.*.url') address "$VALUE" ;;
-    'remote.*.fetch'|'remote.*.push'|'remote.*.partialclonefilter') [[ -n "$VALUE" && "$VALUE" != *[[:space:]\'\(\)]* ]] ;;
+    'remote.*.fetch'|'remote.*.push') [[ -n "$VALUE" && "$VALUE" != *[[:space:]\'\(\)]* ]] ;;
     *) return 1 ;;
   esac
 }
@@ -1148,6 +1150,8 @@ kept() {
       continue
     fi
     case "$key" in
+      # By these git asks a remote by itself, wherever it lacks an object, for a history too.
+      remote.*.promisor|remote.*.partialclonefilter|extensions.partialclone) continue ;;
       remote.*.url|remote.*.pushurl|submodule.*.url)
         NO_ADDRESS+=("${in_copy:+$in_copy: }$key")
         ! plain "$name" || { setting "$key" "$NOWHERE"; [[ "$key" != remote.*.url ]] || remotes["/$name"]+=" "; }
@@ -1974,6 +1978,7 @@ work() {
   some WARNING "hooks that are links do not run in a copy; if you made them, a file in their place does. This one does not" "${HOOK_LINKS[@]}"
   some WARNING "the branch has folders that git takes for repositories, with settings of their own, by which git on the host goes in there, as in any clone" "${TRACKED[@]}"
   some WARNING "push from the container, not from the copy on the host: an address there that leads to no other machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
+  [[ -z "$ANY_PARTIAL" ]] || say WARNING "a partial clone: git on the host cannot show older versions here; the container can, for it asks the remote for what is missing"
   some WARNING "pushes from the copy go to another place than its fetches come from, and a container can have set that: look at git remote -v" "${OTHER_PUSH[@]}"
   [[ -n "$SIDE" ]] || some WARNING "not in the copy, since git on the host would run what they name; --for-container keeps them for a container" "${UNSET[@]}" "${NOT_KEPT[@]}"
   some WARNING "submodules in submodules are not in the copy. In a container this gets those in the first: git -C $(_ac_q "$NESTED_IN") submodule update --init. They are" "${NESTED[@]}"

@@ -1859,8 +1859,14 @@ world partial_from; mkdir "$O/d"; for f in 1 2 3; do commit_in "$O" "d/$f" "$f";
 O="$TMP/orig/partial"; clone "file://$R" "$O" --filter=blob:none
 make
 stands "partial_clone"
-is "partial_clone: it is one too" "true blob:none" "$(c config remote.origin.promisor) $(c config remote.origin.partialCloneFilter)"
-mounted; is "partial_clone: and gets what it does not have" "a.txt" "$(c show HEAD~4:a.txt)"
+is "partial_clone: it is one too, for a container" "true blob:none" "$(s remote.origin.promisor) $(s remote.origin.partialCloneFilter)"
+# git asks a promisor by itself, wherever it lacks an object: an editor's history would start ssh
+# to an address that a container can have written.
+printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-asks"; chmod +x "$TMP/bin/ssh-asks"; rm -f "${TMP:?}/ran"; git config --file "$C/.git/config" remote.origin.url ssh://git@example.invalid/x.git
+for f in 'log -1 --stat' 'log -p' 'blame a.txt' 'show HEAD~4:a.txt' status 'diff HEAD~3' 'fsck' 'gc'; do GIT_CONFIG_GLOBAL=/dev/null GIT_SSH_COMMAND="$TMP/bin/ssh-asks" git -C "$C" $f; done >/dev/null 2>&1
+unspied "partial_clone: on the host git asks nobody for what is missing"
+[[ "$(said)" == "WARNING: a partial clone: git on the host cannot show older versions here; the container can"*" " && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "partial_clone: which is said" || fail "partial_clone: which is said: $(said)"
+mounted; is "partial_clone: a container gets what it does not have" "a.txt" "$(c show HEAD~4:a.txt)"
 commit_in "$TMP/orig/partial_from" a.txt newest; g "$TMP/orig/partial_from" push -q origin main; g "$O" fetch -q
 make
 refused "partial_clone: files of the default branch that only the remote has" 1 "" "git diff --stat HEAD origin/main"
