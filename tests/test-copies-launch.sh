@@ -110,6 +110,7 @@ look() {
     case "$1" in
       --rm|--pull=never|--read-only) shift ;;
       --name|--network|--tmpfs|--memory|--memory-swap|--pids-limit|--user|--entrypoint|-e) shift 2 ;;
+      --label) [[ "$2" == ai-containers.judge=* || "$2" == ai-containers.owner=* ]] || bad "a look with a label nobody knows: $2"; shift 2 ;;
       -v)
         IFS=: read -r from to how <<< "$2"; shift 2
         [[ "$how" == ro && -e "$from" ]] || bad "a look with a mount that is not read-only, or of nothing: $from:$to:$how"

@@ -352,27 +352,31 @@ declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
 NOT_MADE='^(checkout: |Branch: renamed |reset: |clone: |(merge|pull).*: Fast-forward$|cherry-pick: fast-forward$|(rebase|pull)[^(:]*\((start|finish|abort)\): )'
 read_log() {
-  local line was old="" new what rc=""
+  local line was old="" new what rc="" bad=""
   local -A left=()
   while IFS= read -r line; do
     if [[ "$line" == 'status '* ]]; then rc="${line#status }"; continue; fi
     what=""; [[ "$line" == *$'\t'* ]] && what="${line#*$'\t'}"
     line="${line%%$'\t'*}"; new="${line%% *}" was="${line#* }"
     [[ "$new" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
+    # An agent can write the log. Nothing but an id becomes a subscript, or goes to git; and
+    # unset expands a subscript itself, so it gets each in single quotes.
+    [[ "$was" =~ ^(-|[0-9a-f]{40}([0-9a-f]{24})?)$ ]] || { bad=1; continue; }
     if [[ "$was" == *[1-9a-f]* && "$was" != "$old" ]]; then
       if [[ -n "$old" ]]; then left[$old]=1; else CUT=1; fi
-      MADE[$was]=1 old="$was"; unset "left[$was]"
+      MADE[$was]=1 old="$was"; unset 'left[$was]'
     elif [[ -z "$old" && "$was" == - ]]; then CUT=1; fi
     [[ "$new" == *[1-9a-f]* ]] || continue
-    if [[ -n "$old" && "$was" =~ ^0+$ ]]; then left[$old]=1; unset "left[$new]"
+    if [[ -n "$old" && "$was" =~ ^0+$ ]]; then left[$old]=1; unset 'left[$new]'
     elif [[ -n "$old" && "$new" != "$old" ]]; then
-      unset "left[$new]" "left[$old]"
+      unset 'left[$new]' 'left[$old]'
       [[ -n "$what" && "$what" != "checkout: moving from $old to "* ]] || left[$old]=1
     fi
     [[ "$what" =~ $NOT_MADE || ( -z "$what" && -z "$old" ) ]] || MADE[$new]=1 BASE[$new]="$old"
     old="$new"
   done < <(log_lines "$1"; printf 'status %s\n' "$?")
   LAST[$1]="$old" LEFT[$1]="${!left[*]}"
+  [[ -z "$bad" ]] || { because "a line of it does not say where HEAD came from"; return 1; }
   [[ "$rc" == 0 ]]
 }
 # log_lines <git directory>: "<commit> <the one before> TAB <reason>", the oldest
