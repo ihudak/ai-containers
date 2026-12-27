@@ -2009,6 +2009,12 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
 image_projects_file="${ai_containers_root}/image-projects.conf"
 project_id_key_file="${ai_containers_root}/project-id.key"
 
+# Each folder that a launch of this home has kept container copies in, one a line
+# (copies-lib.sh: `copies_project()`). SANDBOX_COPIES_DIR is each project's own setting, and a
+# launch has to know the others' as well, so that it shows no container their sets.
+# shellcheck disable=SC2034  # consumed by copies-lib.sh and sandbox.sh, which source this file
+copies_dirs_file="${ai_containers_root}/copies-dirs.conf"
+
 # _ac_project_key: the key, 64 hex, made on first use (0600). A complete file is
 # linked into place, so a concurrent build reads all of it or none; where the
 # filesystem has no hard links it is created exclusively instead, and a build

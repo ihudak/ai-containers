@@ -836,7 +836,7 @@ mkdir -p "$D/3/o${ESC}dd"; judged 1.specs 'HEAD\t.\tmain' "IGNORED\t${ESC}[2Jy.e
 mkset "$A" 1 "$W/r"$'\xe2\x80\xae'epo
 rmrun "$A"
 ok "rm prints the name of a branch, a folder or a file without its control characters" \
-  bash -c 'grep -qF "branch x?[31m?y" "$1" && grep -qF "o?dd" "$1" && grep -qF " ?[2Jy.env" "$1" && grep -qF "r?epo" "$1" && ! LC_ALL=C grep -q "$2\|$3" "$1"' _ "$TMP/out" "$ESC" $'\xe2\x80\xae'
+  bash -c 'grep -qF "branch x??31m?y" "$1" && grep -qF "o?dd" "$1" && grep -qF " ??2Jy.env" "$1" && grep -qF "r?epo" "$1" && ! LC_ALL=C grep -q "$2\|$3" "$1"' _ "$TMP/out" "$ESC" $'\xe2\x80\xae'
 
 # without copies
 world; mkproj "$W/beta"; mkset "$W/beta" 1; A="$W/alpha"; mkproj "$A"
