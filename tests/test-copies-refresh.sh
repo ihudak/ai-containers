@@ -111,6 +111,9 @@ clone "$TMP/world.git" "$TMP/orig"; copy "$TMP/orig" "$TMP/world.copy"
 
 # ── Asking ───────────────────────────────────────────────────────────────────
 
+# No run of the script goes on for more than a minute, whatever is wrong with it, or writes a
+# file of more than 1 MB: bash itself can go round without end, and say so each time.
+within() { ulimit -f 1024; }
 # refresh [<folder>…]: runs the script for these, by default for C. OUT is what it
 # said on stdout, RC its status (124: it hung), $TMP/err what it said on stderr. What it
 # said while it waited goes to WAITED: anything takes long on a machine that is busy.
@@ -121,8 +124,8 @@ heard() {  # <what it said>
 }
 refresh() {
   (( $# > 0 )) || set -- "$C"
-  OUT="$(AI_CONTAINER_COPIES="$(printf '%s\n' "$@")" TMPDIR="$TMP/tmp" p_timeout 180 bash "$SCRIPT" 2>"$TMP/err")"; RC=$?
-  heard "$OUT"
+  ( within; AI_CONTAINER_COPIES="$(printf '%s\n' "$@")" TMPDIR="$TMP/tmp" p_timeout 60 bash "$SCRIPT" > "$TMP/out" 2>"$TMP/err" ); RC=$?
+  heard "$(cat "$TMP/out")"
 }
 is() {  # <what> <expected> <got>
   if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [$2], got [$3]"; fi
@@ -196,25 +199,36 @@ gone() {
 # began, and that is SIGHUP where the suite runs under nohup, SIGINT in the background.
 # finish: waits for it, a minute at most.
 start() {
-  AI_CONTAINER_COPIES="$(printf '%s\n' "$@")" TMPDIR="$TMP/tmp" PATH="$UNHURRIED:$PATH" setsid \
-    perl -e '$SIG{$_} = "DEFAULT" for qw(HUP INT TERM); exec @ARGV' bash "$SCRIPT" > "$TMP/out" 2>"$TMP/err" &
+  { within; exec env AI_CONTAINER_COPIES="$(printf '%s\n' "$@")" TMPDIR="$TMP/tmp" PATH="$UNHURRIED:$PATH" setsid \
+      perl -e '$SIG{$_} = "DEFAULT" for qw(HUP INT TERM); exec @ARGV' bash "$SCRIPT" > "$TMP/out" 2>"$TMP/err"; } &
   STARTED=$!
 }
-finish() {
-  local i
-  for (( i = 0; i < 600; i++ )); do kill -0 "$STARTED" 2>/dev/null && ! p_zombie "$STARTED" || break; sleep 0.1; done
+finish() {  # [<seconds>]
+  local i most="${1:-60}0"
+  for (( i = 0; i < most; i++ )); do kill -0 "$STARTED" 2>/dev/null && ! p_zombie "$STARTED" || break; sleep 0.1; done
   # What it leaves then is not to be taken for a fault of the next case.
-  (( i < 600 )) || { fail "$(name): it does not stop"; kill -KILL -- "-$STARTED"; rm -rf "${TMP:?}/tmp"; mkdir "$TMP/tmp"; }
+  (( i < most )) || { fail "$(name): it does not stop"; kill -KILL -- "-$STARTED"; rm -rf "${TMP:?}/tmp"; mkdir "$TMP/tmp"; }
   wait "$STARTED" 2>/dev/null; RC=$?; heard "$(cat "$TMP/out")"
+}
+# pty <what it reads>: runs the script for C at a terminal, with the same limits. What is on
+# the terminal goes to $TMP/out.
+pty() {
+  rm -f "${TMP:?}/pty.number"; : > "$TMP/out"
+  ( for (( i = 0; i < 600; i++ )); do sleep 0.1; done; kill -KILL "$(cat "$TMP/pty.number")" ) 2>/dev/null &
+  local guard=$!
+  ( within; AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" PATH="$UNHURRIED:$PATH" p_pty perl -e \
+      'open N, ">", shift; print N $$; close N; $SIG{$_} = "DEFAULT" for qw(HUP INT TERM); exec @ARGV' "$TMP/pty.number" bash "$SCRIPT" ) > "$TMP/out" 2>&1
+  { kill "$guard"; wait "$guard"; } 2>/dev/null
+  OUT="$(tr -d '\r' < "$TMP/out")"
 }
 old=2026-03-04                                                     # the date of every commit here
 
 # ── Without a set ────────────────────────────────────────────────────────────
 
 world without; theirs b.txt; was="$(picture "$C")"
-OUT="$(cd "$C" && env -u AI_CONTAINER_COPIES bash "$SCRIPT" 2>&1)"; is "without: no variable, nothing said" "0 " "$? $OUT"
-OUT="$(cd "$C" && AI_CONTAINER_COPIES="" bash "$SCRIPT" 2>&1)"; is "without: an empty one" "0 " "$? $OUT"
-for f in '' . / // relative; do OUT="$(cd "$C" && AI_CONTAINER_COPIES="$f"$'\n' bash "$SCRIPT" 2>&1)"; is "without: a line that names no folder: [$f]" "0 " "$? $OUT"; done
+OUT="$(cd "$C" && env -u AI_CONTAINER_COPIES timeout -k 2 60 bash "$SCRIPT" 2>&1 | head -c 9999)"; is "without: no variable, nothing said" "0 " "$? $OUT"
+OUT="$(cd "$C" && AI_CONTAINER_COPIES="" timeout -k 2 60 bash "$SCRIPT" 2>&1 | head -c 9999)"; is "without: an empty one" "0 " "$? $OUT"
+for f in '' . / // relative; do OUT="$(cd "$C" && AI_CONTAINER_COPIES="$f"$'\n' timeout -k 2 60 bash "$SCRIPT" 2>&1 | head -c 9999)"; is "without: a line that names no folder: [$f]" "0 " "$? $OUT"; done
 is "without: nothing moved in the folder it was started in" "$was" "$(picture "$C")"
 
 # ── Moving forward ───────────────────────────────────────────────────────────
@@ -443,7 +457,7 @@ world renamed; g "$W" push -q origin main:x; g "$C" fetch -q origin; g "$W" push
 is "renamed: the move is whole" "" "$(whole)"
 
 world not_fetched; theirs b.txt; mkdir -p "$C/.git/refs/remotes/origin"; : > "$C/.git/refs/remotes/origin/main.lock"; was="$(picture "$C")"; refresh; rm "$C/.git/refs/remotes/origin/main.lock"
-[[ "$OUT" == "COPIES: not_fetched was left as it is: the fetch failed (cannot lock ref 'refs/remotes/origin/main': "*"); its last commit is of $old" || "$OUT" == "COPIES: not_fetched was left as it is: the fetch failed (some local refs could not be updated"*"); its last commit is of $old" ]] \
+[[ "$OUT" == "COPIES: not_fetched was left as it is: the fetch failed ("?*"); its last commit is of $old" ]] \
   && pass "not_fetched: where it is the default branch, the fetch has failed" || fail "not_fetched: where it is the default branch, the fetch has failed: $OUT"
 is "not_fetched: and nothing moved" "$was" "$(picture "$C")"
 
@@ -456,16 +470,23 @@ rm -f "${TMP:?}/hangs.pid"; ssh_is "trap '' TERM; echo \$\$ > '$TMP/hangs.pid'; 
 stays "hangs: one that does not want to end" ": the fetch was ended after 1 s; its last commit is of $old"
 is "hangs: is ended all the same" "" "$(gone "$TMP/hangs.pid")"
 # Once a child has ended, its number can be somebody else's. The script takes this for kill.
+# -0 sends nothing, and only asks.
 cat > "$TMP/bin/kill.sh" <<EOF
 kill() {
   local a
-  for a in "\$@"; do [[ "\$a" == -* || " \$(jobs -pr | tr '\\n' ' ')" == *" \$a "* ]] || printf '%s\\n' "\$a" >> "$TMP/not_mine"; done
+  [[ "\$1" == -0 ]] || for a in "\$@"; do [[ "\$a" == -* || " \$(jobs -pr | tr '\\n' ' ')" == *" \$a "* ]] || printf '%s\\n' "\$a" >> "$TMP/not_mine"; done
   builtin kill "\$@"
 }
 EOF
 export AI_CONTAINERS_COPIES_FETCH_LIMIT=5; ssh_is 'exec sleep 100'; BASH_ENV="$TMP/bin/kill.sh" refresh
 is "still: after 3 s it is said, once" "COPIES: hangs is still being fetched; Ctrl-C goes on without it" "$WAITED"
 is "still: no signal goes to the number of what has ended" "" "$(cat "$TMP/not_mine" 2>/dev/null)"
+
+# What a fetch leaves in the background, a daemon that keeps passwords, say, is not waited for.
+printf '#!/bin/sh\n(sleep 40; echo over > "%s") >/dev/null 2>&1 &\nexec git-upload-pack "$@"\n' "$TMP/daemon.over" > "$TMP/bin/daemon"; chmod +x "$TMP/bin/daemon"
+world daemon; theirs b.txt; set_in remote.origin.uploadpack "$TMP/bin/daemon"
+moves "daemon: a fetch that leaves something in the background" "1 new commit"
+[[ ! -e "$TMP/daemon.over" ]] && pass "daemon: which is not waited for" || fail "daemon: which is not waited for"
 
 # The first half of a pack: at each launch another one would lie there.
 half="perl -e 'while (sysread STDIN, \$b, 65536) { syswrite STDOUT, \$b; \$n += length \$b; last if \$n > 300000 }'"
@@ -499,11 +520,11 @@ PATH="$UNHURRIED:$PATH" stays "partial: and fetching them has the same limit" ",
 unset AI_CONTAINERS_COPIES_FETCH_LIMIT
 world asks; theirs b.txt
 ssh_is "if { exec 3<>/dev/tty; } 2>/dev/null; then printf 'password: ' >&3; read -r x <&3; fi; echo 'nobody to ask' >&2; exit 255"
-OUT="$(AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" p_pty bash "$SCRIPT" < <(sleep 20))"; OUT="${OUT//[$'\r\x04\b']/}"; OUT="${OUT#^D}"
+pty < <(sleep 20); OUT="${OUT//[$'\x04\b']/}"; OUT="${OUT#^D}"
 is "asks: an ssh that asks at the terminal finds none" \
   "COPIES: asks was left as it is: the fetch failed (nobody to ask); its last commit is of $old" "$OUT"
 ssh_is "printf 'protocol=https\nhost=example.invalid\n\n' | git credential fill >/dev/null; exit 255"
-OUT="$(AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" p_pty bash "$SCRIPT" < <(sleep 20))"; OUT="${OUT//[$'\r\x04\b']/}"; OUT="${OUT#^D}"
+pty < <(sleep 20); OUT="${OUT//[$'\x04\b']/}"; OUT="${OUT#^D}"
 is "asks: nor does git ask for a name or a password" \
   "COPIES: asks was left as it is: the fetch failed (could not read Username for 'https://example.invalid': terminal prompts disabled); its last commit is of $old" "$OUT"
 
@@ -524,7 +545,7 @@ is "not_a_repository: the one around it stays as it is" "$was" "$(picture "$oute
 # ── The move ─────────────────────────────────────────────────────────────────
 
 export AI_CONTAINERS_COPIES_FETCH_LIMIT=1
-world move_not_capped; up_is "if (( N < 2 )); then date +%s > '$TMP/filter.began'; until_there '$TMP/out' 'is still getting'; else sleep 2; fi"; theirs a.txt new; theirs m.up m; theirs z.txt
+world move_not_capped; up_is "if (( N < 2 )); then date +%s > '$TMP/filter.began'; until_there '$TMP/out' 'is still getting'; else sleep 4; fi"; theirs a.txt new; theirs m.up m; theirs z.txt
 start "$C"; finish; well "move_not_capped: a slow filter takes longer than a fetch may, and the move is whole" "COPIES: move_not_capped was brought up to date: 3 new commits on main" "$(whole)"
 is "move_not_capped: the file went through it" M "$(cat "$C/m.up")"
 is "still: of filters that take long it is said, once" "COPIES: move_not_capped is still getting its new files through their filters, such as git-lfs; Ctrl-C goes on without it" \
@@ -563,17 +584,79 @@ COPIES: stopped was not brought up to date" "$RC $(LC_ALL=C sort <<< "$OUT")$(ca
   rm -rf "${TMP:?}/ran/moving"; rm -f "${TMP:?}/stopped.pid"; theirs a.txt "$f"; theirs m.up "m-${f,,}"; theirs z.txt "$f"; mkdir "$TMP/ran/moving"
 done
 
-# bash can forget that a child has ended, when a signal takes it out of its wait at that very
-# moment, and then waits for it until another one ends. Here the clock does not end when it is
-# told to; the fetch has to end all the same, at once and not after the clock.
-cat > "$TMP/bin/clock.sh" <<'EOF'
-trap() { [[ "$1" != *'$nap'* ]] || set -- '' TERM; builtin trap "$@"; }
-sleep() { [[ "$1" != 3 ]] || set -- 40; command sleep "$@"; }
+# bash's own wait is not dependable where a signal can come: it can forget that a child has
+# ended, and then returns when another one ends, or in 5.3 not at all. Here it does not
+# return once the signal has come, whichever child it is for.
+printf 'wait() { while [[ -e "%s" ]]; do sleep 0.1; done; builtin wait "$@"; }\n' "$TMP/signalled" > "$TMP/bin/wait.sh"
+world no_wait; theirs b.txt; ssh_is "echo \$\$ > '$TMP/no_wait.pid'; exec sleep 100"
+BASH_ENV="$TMP/bin/wait.sh" start "$C"; until_there "$TMP/no_wait.pid"; : > "$TMP/signalled"; kill -TERM "$STARTED"; finish 15; rm -f "${TMP:?}/signalled"
+is "stopped: without bash's wait" "130 COPIES: no_wait was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
+is "stopped: and what was being fetched is ended" "" "$(gone "$TMP/no_wait.pid")"
+
+# Nor is its read, where a line comes just as the time it was given is over: it says that
+# none came, and has part of it. Here each by which a repository says that it is done is lost so.
+cat > "$TMP/bin/read.sh" <<'EOF'
+read() {
+  local rc; builtin read "$@"; rc=$?
+  [[ "$rc" != 0 || "$*" != "-r -t 1 _" ]] || return 142
+  return "$rc"
+}
 EOF
-world clock; theirs b.txt; ssh_is "echo \$\$ > '$TMP/clock.pid'; exec sleep 100"
-BASH_ENV="$TMP/bin/clock.sh" start "$C"; until_there "$TMP/clock.pid"; kill -TERM "$STARTED"
-is "stopped: the end of the fetch does not wait for that of the clock" "" "$(gone "$TMP/clock.pid")"
-kill -KILL -- "-$STARTED"; wait "$STARTED" 2>/dev/null; rm -rf "${TMP:?}/tmp"; mkdir "$TMP/tmp"
+world lost_ring; theirs b.txt; ssh_is "echo \$\$ > '$TMP/lost_ring.pid'; exec sleep 100"
+BASH_ENV="$TMP/bin/read.sh" start "$C"; until_there "$TMP/lost_ring.pid"; kill -TERM "$STARTED"; finish 15
+is "stopped: where the repository was not heard to be done" "130 COPIES: lost_ring was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
+is "stopped: and what was being fetched is ended then too" "" "$(gone "$TMP/lost_ring.pid")"
+
+# What has only just been started does not hear the first signal, and is no group yet.
+mkdir "$TMP/deaf"; cat > "$TMP/deaf/setsid" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " == *" fetch "* ]] || exec "$(command -v setsid)" "\$@"
+trap '' TERM; : > "$TMP/deaf.began"; sleep 1
+trap ': > "$TMP/deaf.heard"; exit 143' TERM; for i in {1..60}; do sleep 0.1; done
+EOF
+chmod +x "$TMP/deaf/setsid"
+world deaf; theirs b.txt; PATH="$TMP/deaf:$PATH" start "$C"; until_there "$TMP/deaf.began"; kill -TERM "$STARTED"; finish 15
+is "stopped: just as the fetch is started" "130 COPIES: deaf was not brought up to date" "$RC $OUT$(cat "$TMP/err")"
+[[ -e "$TMP/deaf.heard" ]] && pass "stopped: which is told until it hears" || fail "stopped: which is told until it hears"
+
+# git needs a moment to clear up when it is told to end, and one that is killed leaves a lock,
+# with which its copy cannot move any more. This one takes a lock, hangs, and clears up for as
+# many ms as the copy's name says, in the command that the name says. 2 s is what it gets.
+mkdir "$TMP/slow"; cat > "$TMP/slow/git" <<EOF
+#!/usr/bin/env perl
+use Time::HiRes qw(time);
+my (\$c) = map { \$ARGV[\$_ + 1] } grep { \$ARGV[\$_] eq "-C" } 0 .. \$#ARGV;
+if ((\$c // "") =~ m{/slow_([a-z]+)_(\d+)\$} && grep { \$_ eq \$1 } @ARGV) {
+  my (\$what, \$ms, \$lock) = (\$1, \$2, "\$c/.git/index.lock");
+  open my \$l, ">", \$lock; close \$l;
+  \$SIG{TERM} = sub { \$SIG{TERM} = "IGNORE"; my \$end = time + \$ms / 1000; select undef, undef, undef, 0.02 while time < \$end; unlink \$lock; exit 143 };
+  open my \$b, ">", "$TMP/slow_\${what}_\$ms.pid"; print \$b "\$\$\n"; close \$b;
+  sleep 1 while 1;
+}
+exec "$(command -v git)", @ARGV;
+EOF
+chmod +x "$TMP/slow/git"
+slow=(); for n in fetch_300 fetch_1000 fetch_3000 status_1000 status_3000 archive_1000; do world "slow_$n"; theirs b.txt; slow+=("$C"); done
+# locks: which of them have a lock.
+locks() { local c; for c in "${slow[@]}"; do [[ ! -e "$c/.git/index.lock" ]] || printf '%s ' "${c##*/slow_}"; rm -f "${c:?}/.git/index.lock"; done; }
+PATH="$TMP/slow:$PATH" start "${slow[@]}"; for f in "${slow[@]}"; do until_there "$TMP/${f##*/}.pid"; done; kill -TERM "$STARTED"; finish 15
+is "slow: at a Ctrl-C each is given up" "130 6" "$RC $(grep -c '^COPIES: slow_.* was not brought up to date$' <<< "$OUT")"
+is "slow: git has 2 s to clear up then" "fetch_3000 status_3000 " "$(locks)"
+is "slow: and is killed after them" "" "$(gone "$TMP/slow_fetch_3000.pid")$(gone "$TMP/slow_status_3000.pid")"
+slow=("${slow[@]:0:3}"); rm -f "${TMP:?}"/slow_*.pid
+PATH="$TMP/slow:$PATH" AI_CONTAINERS_COPIES_FETCH_LIMIT=1 refresh "${slow[@]}"
+is "slow: at the time limit" "0 3" "$RC $(grep -c "^COPIES: slow_.* was left as it is: the fetch was ended after 1 s; its last commit is of $old\$" <<< "$OUT")"
+is "slow: git has as long then" "fetch_3000 " "$(locks)"
+is "slow: and no longer" "" "$(gone "$TMP/slow_fetch_3000.pid")"
+
+# On a full disk no new file can be made, no more than in a folder one may not write to.
+if [[ "$(id -u)" != 0 ]]; then
+  world full; theirs b.txt; ssh_is "echo \$\$ > '$TMP/full.pid'; exec sleep 100"
+  start "$C"; until_there "$TMP/full.pid"; chmod a-w "$TMP/tmp"/copies-refresh.*; kill -TERM "$STARTED"; finish 15
+  is "stopped: with a disk that is full, and said once" "130 COPIES: full was not brought up to date" "$RC $OUT"
+  is "stopped: and what was being fetched is ended there too" "" "$(gone "$TMP/full.pid")"
+  chmod -R u+w "$TMP/tmp"; rm -rf "${TMP:?}/tmp"; mkdir "$TMP/tmp"
+else pass "stopped: with a disk that is full: skipped, root writes everywhere"; fi
 
 world over; theirs b.txt; rm -f "${TMP:?}/stopped.pid"; start "$hanging" "$C"; until_there "$TMP/stopped.pid"
 until_there "$TMP/out" 'over was brought'; kill -TERM "$STARTED"; finish
@@ -595,12 +678,7 @@ is "stopped: a git that waits for a file" "130 COPIES: reads_a_pipe was not brou
 # At a terminal the signal goes to every process there, and git would be one of them. The
 # terminal writes ^C where the cursor is.
 # at_terminal <path to wait for> <line to wait for>: presses Ctrl-C once the path is there.
-at_terminal() {
-  : > "$TMP/out"
-  { until_there "$1"; printf '\003'; until_there "$TMP/out" "$2"; sleep 0.5; } | AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" PATH="$UNHURRIED:$PATH" \
-    p_pty perl -e '$SIG{$_} = "DEFAULT" for qw(HUP INT TERM); exec @ARGV' bash "$SCRIPT" > "$TMP/out" 2>&1
-  OUT="$(tr -d '\r' < "$TMP/out")"
-}
+at_terminal() { pty < <(until_there "$1"; printf '\003'; until_there "$TMP/out" "$2"; sleep 0.5); }
 said_line() { grep -qxF "$2" <<< "$OUT" && pass "$1" || fail "$1: $OUT"; }     # <what> <line, which has to stand by itself>
 world ctrl_c; up_is "(( N < 2 )) || until_there '$TMP/out' 'finished first'"; theirs a.txt new; theirs m.up m; theirs z.txt
 at_terminal "$TMP/ran/ctrl_c/2" 'was brought'

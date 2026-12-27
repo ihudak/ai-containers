@@ -77,8 +77,7 @@ _ac_term() {
 # could not be fetched, and where git's messages go.
 NAME="" WITHOUT="" PART="" ERR=""
 say() { printf 'COPIES: %s %s\n' "$NAME" "$1"; }
-# tell: the last word on a repository. A Ctrl-C has nothing to add to it.
-tell() { trap '' TERM; rm -f "$ERR.moving"; say "$1$PART"; }
+tell() { say "$1$PART"; }                                  # the last word on a repository
 left() { tell "was left as it is$WITHOUT: $1"; }
 commits() { if (( $1 == 1 )); then printf '1%s commit' "${2:-}"; else printf '%s%s commits' "$1" "${2:-}"; fi; }     # <how many> [<" new">]
 # reason: what the last command gave up at, from $ERR: the fatal: line, or the first error:,
@@ -104,20 +103,65 @@ reason() {
   _ac_term "${last:-git failed, and did not say why}"
 }
 
+# ── Waiting ──────────────────────────────────────────────────────────────────
+#
+# bash does not wait dependably where a signal can come. One that takes it out of `wait` just
+# as a child ends makes it forget that end: 5.1 and 5.2 then wait until some other child ends,
+# the fetch, and 5.3 goes round without end. And 5.2 now and then cannot read the text of a
+# trap that comes while it reads a $( ).
+#   So the main shell alone has a trap, and no $( ) while a signal can come. The shells of the
+# repositories take no signal. Ten times a second each looks whether there was a Ctrl-C, and
+# whether what it started has ended. That holds the write end of a pipe, and so does all that
+# it starts itself: end of file comes when the last of them has ended. Something can stay
+# behind in the background, so the system is asked for the first one as well.
+#   The main shell waits at its bell, a pipe where the others ring when they are done. A ring
+# only wakes, since `read` loses part of one that comes just as its second is over.
+#   What has happened is told by files that are there from the start and are then emptied, as
+# can be done on a full disk too: $TMP/going at a Ctrl-C, $TMP/<number>.going when that
+# shell is done.
+
+# gone <number>: whether that is no child of this shell any more, or has ended. Its number
+# may be somebody else's by then.
+gone() {
+  local s=""
+  if [[ -r /proc/self/stat ]]; then
+    { read -r s < "/proc/$1/stat"; } 2>/dev/null
+    s="${s##*) }"                                          # <number> (<name>) <state> <parent> …
+    [[ "$s" != [!ZX]" $BASHPID "* ]]
+  else ! kill -0 "$1" 2>/dev/null; fi                      # a Mac, where only the tests run
+}
+
 # ── git ──────────────────────────────────────────────────────────────────────
 
 FOLDER=""
 GIT=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto=false)
 
 # apart <command>…: runs it in a session of its own, with this one's input, and what it
-# says goes to $ERR and $ERR.out. GROUP is the number of its first process, and of the group
-# which all it starts belongs to.
-GROUP=""
+# says goes to $ERR and $ERR.out. LIMITED holds what limits its time. After 3 s it is said
+# that this one is still at LONG. GROUP is the number of its first process, and of the group
+# which all it starts belongs to; END is where their pipe is read.
+GROUP="" END="" LIMITED=() LONG=""
 apart() {
-  setsid "$@" <&0 >"$ERR.out" 2>"$ERR" &
+  local tenths=0 write rc
+  exec {write}<>"$ERR.end" {END}<"$ERR.end"
+  { trap - TERM; exec setsid "${LIMITED[@]}" "$@" {END}<&- {BELL}>&- >"$ERR.out" 2>"$ERR"; } <&0 &
   GROUP=$!
-  wait "$GROUP"
+  exec {write}>&-
+  until gone "$GROUP"; do
+    if ended 0.1; then gone "$GROUP" || sleep 0.02         # it is about to
+    else
+      tenths=$(( tenths + 1 ))
+      [[ "$tenths" != 30 || -z "$LONG" ]] || say "is still $LONG; Ctrl-C goes on without it"
+    fi
+    [[ -s "$TMP/going" ]] || told_to_stop
+  done
+  wait "$GROUP"; rc=$?                                     # it has ended, and no signal comes here
+  exec {END}<&-
+  LONG=""
+  return "$rc"
 } 2>/dev/null                                              # bash has a word for a job that was killed
+# ended <seconds>: whether all that apart started have ended, now or within that time.
+ended() { read -r -t "$1" <&"$END"; (( $? == 1 )); }
 # g <git arguments>: sets GOT to what it says. All git goes this way, so that a Ctrl-C ends
 # any that hangs, also one that reads a pipe somebody put in the place of a .gitignore.
 GOT=""
@@ -139,41 +183,35 @@ sweep() {
     rm -f -- "$f"
   done
 }
-# at_work <number>: whether that is a child of this shell that still runs. Another number
-# may belong to somebody else by now.
-at_work() { local p; for p in $(jobs -pr); do [[ "$p" != "$1" ]] || return 0; done; return 1; }
-# give_up: at SIGTERM. It goes by what runs, since the number of what was started this very
-# moment may not be noted yet. All are told first and then waited for together, never one
-# alone: where a signal takes bash out of `wait` at the moment a child ends, bash forgets
-# that end, and would wait for that child until another one ends, which is the fetch.
-give_up() {
-  local p mine
-  trap '' TERM
-  mine="$(jobs -pr)"
-  {
-    for p in $mine; do kill -TERM -- "-$p" "$p"; done
-    wait
-    for p in $mine; do [[ "$p" == "$CLOCK" ]] || kill -KILL -- "-$p"; done             # what did not want to end
-  } 2>/dev/null
+
+# ── A Ctrl-C ─────────────────────────────────────────────────────────────────
+
+# told_to_stop: there was a Ctrl-C. A move is finished, which is said once, and anything else
+# is given up.
+MOVING=""
+told_to_stop() {
+  [[ "$MOVING" != said ]] || return 0
+  [[ -z "$MOVING" ]] || { MOVING=said; say "is being brought up to date, which is finished first"; return 0; }
+  end_group
   sweep
   say "was not brought up to date"
-  exit
+  over
 }
-# impatient <text>: has a line printed after 3 s, unless patient comes first. Where this
-# script has ended without that, its folder is gone, and nothing is said behind the prompt.
-CLOCK=""
-impatient() {
-  (
-    nap=""; trap '! at_work "$nap" || kill "$nap"; exit' TERM
-    sleep 3 & nap=$!; wait "$nap"
-    [[ ! -d "$TMP" ]] || say "is still $1; Ctrl-C goes on without it"
-  ) 2>/dev/null &
-  CLOCK=$!
-}
-patient() {
-  ! at_work "$CLOCK" || { kill -TERM "$CLOCK"; wait "$CLOCK"; } 2>/dev/null
-  CLOCK=""
-}
+# end_group: ends what runs. It has 2 s to clear up: a git that is killed leaves its lock, and
+# with that the copy cannot move any more. It is told more than once, since what has only just
+# been started does not hear the first time.
+end_group() {
+  local i
+  for (( i = 0; i < 40; i++ )); do
+    (( i % 5 != 0 )) || { kill -TERM -- "-$GROUP"; gone "$GROUP" || kill -TERM "$GROUP"; }
+    ! ended 0.05 || break
+  done
+  gone "$GROUP" || kill -KILL "$GROUP"
+  kill -KILL -- "-$GROUP"                                  # what did not want to end
+} 2>/dev/null
+# over: tells the main shell that this one is done, and ends it.
+BELL=""
+over() { : > "$ERR.going"; printf 'over\n' >&"$BELL"; exit 0; }
 
 # ── One repository ───────────────────────────────────────────────────────────
 
@@ -182,9 +220,9 @@ patient() {
 fetch() {
   local why rc
   HAD=(fetching "$FOLDER"/.git/objects/*/tmp_*)
-  impatient "being fetched"
-  apart timeout -k 2 "$LIMIT" "${GIT[@]}" -C "$FOLDER" "${@:2}"; rc=$?
-  patient
+  LIMITED=(timeout -k 2 "$LIMIT") LONG="being fetched"
+  apart "${GIT[@]}" -C "$FOLDER" "${@:2}"; rc=$?
+  LIMITED=()
   (( rc == 0 )) || { kill -KILL -- "-$GROUP" 2>/dev/null; sweep; }        # what did not want to end
   HAD=()
   (( rc != 0 )) || return 0
@@ -216,7 +254,7 @@ arrived() {
 fits() {
   local -a list=() inside=() written=()
   local -A may=()
-  local i path dir rc
+  local i path dir
   apart "${GIT[@]}" -C "$FOLDER" diff-tree -r -z --no-renames --ignore-submodules=none HEAD "$1" || { left "$(reason)"; return 1; }
   mapfile -t -d '' list < "$ERR.out"
   for (( i = 0; i < ${#list[@]}; i += 2 )); do             # ":<mode> <mode> <object> <object> <what>", path
@@ -239,10 +277,9 @@ fits() {
   # git archive writes files as a checkout does, through the filters that the new state
   # asks for, and here to nowhere.
   printf '%s\0' "${written[@]}" > "$ERR.paths"
-  impatient "getting its new files through their filters, such as git-lfs"
-  apart env GIT_LITERAL_PATHSPECS=1 xargs -0 "${GIT[@]}" -C "$FOLDER" archive --format=tar --output=/dev/null "$1" -- < "$ERR.paths"; rc=$?
-  patient
-  (( rc == 0 )) || { left "$(reason)"; return 1; }
+  LONG="getting its new files through their filters, such as git-lfs"
+  apart env GIT_LITERAL_PATHSPECS=1 xargs -0 "${GIT[@]}" -C "$FOLDER" archive --format=tar --output=/dev/null "$1" -- < "$ERR.paths" \
+    || { left "$(reason)"; return 1; }
 }
 
 # move <commit> <branch's name>: where git refuses, it names what is in the way.
@@ -269,13 +306,9 @@ move() {
   else tell "stopped halfway to ${WITHOUT#, without }, which git status there shows: $line"; fi
 }
 
-refresh() {  # <folder>, in a shell of its own
+refresh() {
   local branch default new count own f
-  FOLDER="$1" NAME="$(_ac_term "${1##*/}")" ERR="$TMP/$BASHPID"
-  export GIT_CEILING_DIRECTORIES="${1%/*}"                 # no repository around it is meant
-  trap '' HUP INT                                          # they reach stop(), which sends TERM
-  trap give_up TERM
-
+  export GIT_CEILING_DIRECTORIES="${FOLDER%/*}"            # no repository around it is meant
   g symbolic-ref -q HEAD || [[ $? == 1 ]] || { left "$(reason)"; return; }
   branch="$GOT"
   g symbolic-ref -q refs/remotes/origin/HEAD; default="${GOT#refs/remotes/origin/}"
@@ -303,36 +336,69 @@ refresh() {  # <folder>, in a shell of its own
   # them, without a limit.
   ! g config --get-regexp '^remote\..*\.promisor$' || fetch "$default" diff-tree -r --numstat HEAD "$new" || return
   fits "$new" || return
-  trap '' TERM                                             # from here on it is finished
-  printf '%s' "$NAME" > "$ERR.moving"                      # for stop(), until tell()
+  MOVING=1                                                 # from here on it is finished
   move "$new" "$default"
 }
 
 # ── All of them ──────────────────────────────────────────────────────────────
 
+# stop: at a Ctrl-C, or when the terminal is closed.
+STOPPED=""
 stop() {
-  local f
+  local n
   trap '' HUP INT TERM
+  STOPPED=1
   [[ ! -t 1 ]] || printf '\n'                              # the cursor stands behind ^C
-  # shellcheck disable=SC2046  # numbers, and none is no argument
-  kill -TERM $(jobs -pr) 2>/dev/null
-  for f in "$TMP"/*.moving; do
-    { NAME="$(<"$f")"; } 2>/dev/null
-    [[ -z "$NAME" ]] || say "is being brought up to date, which is finished first"
-  done                                                     # no name: that one has just ended
-  wait
+  : > "$TMP/going"
+  # The one that was started this very moment may not be noted yet.
+  for n in "${!LEFT[@]}"; do [[ "${LEFT[n]}" != none ]] || { LEFT[n]="${!:-none}"; break; }; done
+  until_over
   exit 130
 }
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/copies-refresh.XXXXXX")" || { printf 'COPIES: not brought up to date, since no temporary folder can be made\n'; exit 0; }
+# until_over: waits for the shells of the repositories. LEFT holds the number of each that is
+# not known to be done, or none before it has one. One that was killed has emptied no file.
+LEFT=()
+until_over() {
+  local n rc
+  while (( ${#LEFT[@]} > 0 )); do
+    read -r -t 1 _ <&"$BELL"; rc=$?
+    (( rc == 0 || rc > 128 )) || sleep 1                   # no pipe: not without end at full speed
+    for n in "${!LEFT[@]}"; do
+      [[ ! -s "$TMP/$n.going" ]] || { (( rc != 0 )) && gone "${LEFT[n]}"; } || continue
+      unset "LEFT[$n]"; NAME="${NAMES[n]}"
+      [[ -z "$STOPPED" || ! -s "$TMP/$n.going" ]] || say "was not brought up to date"
+    done
+  done
+}
+
+cannot() { printf 'COPIES: not brought up to date, since no %s can be made\n' "$1"; exit 0; }
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/copies-refresh.XXXXXX")" || cannot "temporary folder"
 OWNER="$BASHPID"
 trap '[[ "$BASHPID" != "$OWNER" ]] || rm -rf -- "${TMP:?}"' EXIT
-trap stop HUP INT TERM
+# mark <name>: makes that file, with something in it.
+mark() { printf 'x\n' > "$TMP/$1" && [[ -s "$TMP/$1" ]]; }
+FOLDERS=() NAMES=()
 declare -A SEEN=()
 while IFS= read -r folder; do
   while [[ "$folder" == */ ]]; do folder="${folder%/}"; done
   [[ "$folder" == /* && -z "${SEEN["$folder"]:-}" ]] || continue
-  SEEN["$folder"]=1
-  refresh "$folder" &
+  { mark "${#FOLDERS[@]}.going" && mkfifo "$TMP/${#FOLDERS[@]}.end"; } || cannot "temporary file"
+  SEEN["$folder"]=1 FOLDERS+=("$folder") NAMES+=("$(_ac_term "${folder##*/}")")
 done <<< "$AI_CONTAINER_COPIES"
-wait
-exit 0
+{ mark going && mkfifo "$TMP/bell" && exec {BELL}<>"$TMP/bell"; } || cannot "temporary file"
+
+# From here on a signal can come, so there is no $( ), and nothing of this file is left to read.
+main() {
+  local n
+  for n in "${!FOLDERS[@]}"; do LEFT[n]=none; done         # until it has a number
+  trap stop HUP INT TERM
+  for n in "${!FOLDERS[@]}"; do
+    { trap '' HUP INT TERM
+      FOLDER="${FOLDERS[n]}" NAME="${NAMES[n]}" ERR="$TMP/$n"
+      refresh; over; } &
+    LEFT[n]=$!
+  done
+  until_over
+  exit 0
+}
+main
