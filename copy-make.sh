@@ -143,6 +143,8 @@ Makes <dest>, a separate copy of the git repository <original>, without the
 network. <dest> must not be there yet; the folder it goes into must.
 
   --no-ignored              leaves out the files that git ignores
+  --original-id='<n> <n>'   the device and inode numbers of the folder that <original>
+                            has to be, or there is no copy
   --for-container=<folder>  makes this folder too, with the original's own settings and
                             hooks, which are not in the copy: git on the host would run
                             what they name. Each line of <folder>/mounts is a path that
@@ -1758,11 +1760,12 @@ work() {
   finish "$(mode_of "$HERE")"
 }
 
-IGNORED=1 ARGS=() SIDE_ASKED=""
+IGNORED=1 ARGS=() SIDE_ASKED="" ID_ASKED=""
 for arg in "$@"; do
   case "$arg" in
     -h|--help) usage; exit 0 ;;
     --no-ignored) IGNORED="" ;;
+    --original-id=*) ID_ASKED="${arg#*=}"; [[ "$ID_ASKED" =~ ^[0-9]+\ [0-9]+$ ]] || die "--original-id takes two numbers with a blank between them: $(_ac_term "$ID_ASKED")" ;;
     --for-container=*) SIDE_ASKED="${arg#*=}"; [[ -n "$SIDE_ASKED" ]] || die "--for-container takes a folder" ;;
     -*) usage >&2; exit 1 ;;
     *) ARGS+=("$arg") ;;
@@ -1783,9 +1786,23 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" && mkdir -m 500 "$TMP/empt
 ERR="$TMP/err"
 hold "$TMP" HELD_TMP || nameless "$TMP"
 TOPS["$TMP"]="$HELD_TMP"
+# A launch says which folder it has looked at, and before anything is read this has to be that
+# one.
 [[ -n "$HERE" ]] || die "the original is not there, or may not be entered: $(_ac_term "${ARGS[0]}")"
 [[ -d "$HERE" && "$HERE" != /.vol/ ]] || nameless "${ARGS[0]}"
 physical "$HERE" ORIGINAL || die "the original may not be entered: $(_ac_term "${ARGS[0]}")"
+if [[ -n "$ID_ASKED" ]]; then
+  if [[ "${STAT[1]}" == -c ]]; then state="$("${STAT[0]}" -L -c '%d %i' "$HERE/.")"; else state="$("${STAT[0]}" -L -f '%d %i' "$HERE/.")"; fi 2>"$ERR"
+  [[ "$state" == "$ID_ASKED" ]] || die "$(_ac_term "$ORIGINAL") is another folder than the one that was to be copied ($ID_ASKED, and this is ${state:-unknown}): something took its place meanwhile"
+fi
+# GIT_CONFIG_GLOBAL, by which into() keeps the user's own settings away from the copy, came
+# with git 2.32, and an older one passes over it in silence.
+version="$(there version 2>"$ERR")" || die "git does not work: $(reason)"
+version="${version##*git version }"                       # a wrapper can have said something before
+[[ ! "$version" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 2 || ( BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 32 ) )) \
+  || die "git 2.32 or newer is needed, and this is $(_ac_term "$version")"
+export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_PAGER=cat GIT_TERMINAL_PROMPT=0
+
 # A container can have written .git, whether a folder, a link or a file, and what the git
 # directory says of where the branches are, and it can make another thing of each at any
 # moment. So each is asked for once, held, and its_own() looks at what is held.

@@ -1042,7 +1042,7 @@ if command -v git-lfs >/dev/null 2>&1; then
   is "lfs_local: with --skip-smudge they are pointers, as in the original, and nothing is said" "0 version " "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -v 'pointers in the copy' "$TMP/err")"
 else pass "lfs_real: skipped, no git-lfs here"; fi
 
-
+number() { if stat -c '%d %i' / >/dev/null 2>&1; then stat -c '%d %i' "$1"; else stat -f '%d %i' "$1"; fi; }
 
 # ── What a container can plant ───────────────────────────────────────────────
 
@@ -1430,15 +1430,15 @@ make
 refused "common: a submodule's directory whose commondir names another repository" 1 "" "another repository"
 
 # The same for a moment only, again and again: the original's own path, its .git, or the
-# commondir in that leads to another repository for some milliseconds. There is a copy of the
-# original then, or none.
-world whose; commit_in "$O" mine.txt; g "$O" push -q origin main; made=0
-for f in /.git /.git/commondir; do
+# commondir in that leads to another repository for some milliseconds. A launch says which folder
+# it has looked at. There is a copy of that one then, or none.
+world whose; commit_in "$O" mine.txt; g "$O" push -q origin main; id="$(number "$O")"; made=0
+for f in "" /.git /.git/commondir; do
   if [[ "$f" == */commondir ]]; then there="printf '%s\n' '$other/.git' > '$O$f'" back="rm -f '$O$f'"
   else there="mv '$O$f' '$O.was' && ln -s '$other$f' '$O$f'" back="rm -f '$O$f' && mv '$O.was' '$O$f'"; fi
   for (( i = 0; i < 12; i++ )); do
     rm -f "${TMP:?}/enough"; bash -c "while [[ ! -e '$TMP/enough' ]]; do $there; sleep 0.0$(( i % 4 + 1 )); $back; sleep 0.0$(( i * 7 % 9 + 1 )); done" & turner=$!
-    C="$TMP/copies/whose.$(( ++RUNS ))" S="$TMP/copies/whose.$RUNS.side"; p_timeout 60 "$SCRIPT" --for-container="$S" "$O" "$C" >"$TMP/out" 2>"$TMP/err"; RC=$?
+    C="$TMP/copies/whose.$(( ++RUNS ))" S="$TMP/copies/whose.$RUNS.side"; p_timeout 60 "$SCRIPT" --original-id="$id" --for-container="$S" "$O" "$C" >"$TMP/out" 2>"$TMP/err"; RC=$?
     : > "$TMP/enough"; wait "$turner"
     [[ -z "$(leaks)" ]] || fail "whose: ${f:-the original itself} leads elsewhere now and then: something of that is in the copy: $(leaks | head -n 3 | tr '\n' ' ')"
     [[ "$RC" != 0 ]] || { made=$(( made + 1 )); [[ "$(cat "$C/mine.txt")" == mine.txt ]] || fail "whose: ${f:-the original itself}: a copy without its files"; }
@@ -1870,9 +1870,17 @@ stands "variables: with everything set that talks, or names a program"
 unspied "variables: none of the programs runs"
 is "variables: nothing is said, and the settings that they give count" " SMALL" "$(said) $(cat "$C/b.up")"
 
-# ── What is for a container ──────────────────────────────────────────────────
+# ── The two options ──────────────────────────────────────────────────────────
 
-world sided
+world numbered
+make --original-id="$(number "$O")"
+stands "numbered: the folder that it has to be"
+make --original-id="$(number "$TMP/orig")"
+refused "numbered: another folder" 1 "" "is another folder than the one that was to be copied"
+for f in '' unknown '1' '1  2' '1 2x'; do
+  make --original-id="$f"
+  refused "numbered: no number: ${f:-nothing}" 1 "" "--original-id takes two numbers"
+done
 mkdir "$TMP/taken"; for f in "$TMP/taken" "$O/ignored/side" "$O/.git/side" "$TMP/no/such/side" ""; do
   S="$TMP/no_side"; make_bare --for-container="$f"
   refused "side: ${f/"$TMP"/…} cannot be made" 1 "" ""
