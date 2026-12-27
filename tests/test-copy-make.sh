@@ -263,21 +263,21 @@ stands "no_origin_head: where it names a branch that is gone" 'HEAD|.|master'
 is "no_origin_head: of which nothing is said" "" "$(said)"
 g "$O" remote set-head origin -d; g "$O" push -q origin main:main
 make
-refused "no_origin_head: both" 1 "" "This says that it is main, without starting git"
+refused "no_origin_head: both" 5 "" "This says that it is main, without starting git"
 advice; make
 stands "no_origin_head: both, after what it says to run"
 g "$O" remote set-head origin -d
 g "$O" push -q origin :main :master main:trunk; g "$O" remote prune origin
 make
-refused "no_origin_head: neither" 1 "" "This says that it is trunk, without starting git"
+refused "no_origin_head: neither" 5 "" "This says that it is trunk, without starting git"
 world never_fetched; g "$O" update-ref -d refs/remotes/origin/main; g "$O" remote set-head origin -d
 make
-refused "no_origin_head: nothing was fetched yet" 1 "" 'git fetch origin && git remote set-head origin -a'
+refused "no_origin_head: nothing was fetched yet" 5 "" 'git fetch origin && git remote set-head origin -a'
 advice; make
 stands "no_origin_head: nothing was fetched yet, after what it says to run"
 world single_branch; g "$O" push -q origin main:develop; O="$TMP/orig/single_branch_of"; clone "$R" "$O" --single-branch -b develop
 make
-refused "no_origin_head: a clone of another branch alone" 1 "" "git remote set-branches origin '*' && git fetch origin && git remote set-head origin -a"
+refused "no_origin_head: a clone of another branch alone" 5 "" "git remote set-branches origin '*' && git fetch origin && git remote set-head origin -a"
 advice; make
 stands "no_origin_head: a clone of another branch alone, after what it says to run"
 
@@ -361,7 +361,7 @@ world config_link; mv "$O/.git/config" "$O/config.env"; ln -s ../config.env "$O/
 commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
 make
 unspied "config_link: nor one from a .git/config that is a link into the working tree"
-refused "config_link: without its settings there is no copy" 1 "" ".git/config is a link"
+refused "config_link: without its settings there is no copy" 5 "" ".git/config is a link"
 # The user's own configuration, its includes among it, is nobody else's.
 world users; cp "$TMP/gitconfig" "$TMP/gitconfig.was"; git config --file "$TMP/gitconfig" include.path "$TMP/more.conf"
 git config --file "$TMP/more.conf" filter.up.smudge 'tr a-z A-Z'; git config --file "$TMP/more.conf" filter.up.clean 'tr A-Z a-z'
@@ -626,14 +626,14 @@ else pass "sparse_index: skipped, this git has none"; fi
 # and what the message says to run ends that.
 world lender; commit_in "$O" b.txt; g "$O" push -q origin main; lender="$O"; O="$TMP/orig/borrower" WATCH=("$lender"); clone "$lender" "$O" --shared; g "$O" remote set-url origin "$R"; printf 'x\n' > "$O/1.env"
 make
-refused "borrowed: objects of another repository" 1 "" "borrows objects from another repository, "
+refused "borrowed: objects of another repository" 5 "" "borrows objects from another repository, "
 advice; [[ ! -e "$O/.git/objects/info/alternates" ]] || fail "borrowed: the advice leaves them borrowed"
 make
 stands "borrowed: after what it says to run"
 is "borrowed: with its history and its ignored files" "2 x" "$(c rev-list --count HEAD) $(cat "$C/1.env")"
 g "$O" submodule add -q "$TMP/remote/leaf0.git" sub; g "$O" commit -qm sub; g "$O" push -q origin main; printf '%s\n' "$lender/.git/objects" > "$O/.git/modules/sub/objects/info/alternates"
 make
-refused "borrowed: in a submodule" 1 "" "modules/sub borrows objects from another repository, "
+refused "borrowed: in a submodule" 5 "" "modules/sub borrows objects from another repository, "
 # What main tracks and the original's branch does not, and ignores, in a folder that is left
 # out: git writes nothing there, so what came as ignored would stand in the copy as a change.
 # The file itself, with other content and with main's, a folder in its place, and a link on
@@ -1083,11 +1083,11 @@ is "lfs: the objects are there, and what was half done is not" "objects" "$(ls -
 is "lfs: the file is whole" "large content" "$(tr '\n' ' ' < "$C/x.bin" | sed 's/ $//')"
 globally filter.large.smudge false
 make
-refused "lfs: a filter that must work and does not" 1 "" "x.bin"
+refused "lfs: a filter that must work and does not" 5 "" "x.bin"
 
 g "$O" config remote.origin.promisor false
 make
-refused "lfs: the same, and the repository says that it is no partial clone" 1 "" "x.bin"
+refused "lfs: the same, and the repository says that it is no partial clone" 5 "" "x.bin"
 [[ "$(said)" != *'partial clone'* ]] && pass "lfs: which is believed" || fail "lfs: which is believed: $(said)"
 
 if command -v git-lfs >/dev/null 2>&1; then
@@ -1193,7 +1193,7 @@ is "sweep: they are said on one line, too" "1 1" "$(wc -l < "$TMP/err" | tr -d '
 for gd in .git .git/modules/lib; do for f in "${needed[@]}"; do
   swept_world "sweep_$(( RUNS ))"; plant "$O/$gd" "$f"
   make
-  refused "sweep: $gd/$f" 1 "" "$gd/${f%/} is a link"
+  refused "sweep: $gd/$f" 5 "" "$gd/${f%/} is a link"
 done; done
 # What has no name of an object's is nobody's loss: git makes the rest of objects/ anew.
 swept_world sweep_no_object; for gd in "$O/.git" "$O/.git/modules/lib"; do plant "$gd" objects/info/commit-graph objects/zz/ objects/pack/pack-1.pack; done
@@ -1206,13 +1206,13 @@ is "sweep: of which nothing is said" "" "$(said)"
 # its refs and objects.
 world sweep_git; mv "$O/.git" "$OUTSIDE/moved.git"; ln -s "$OUTSIDE/moved.git" "$O/.git"
 make
-refused "sweep: .git itself, as a link" 1 "" "gitdir:"
+refused "sweep: .git itself, as a link" 5 "" "gitdir:"
 rm -f "${O:?}/.git"; mv "$OUTSIDE/moved.git" "$O/.git.d"; ln -s .git.d "$O/.git"; printf '.git.d\n' >> "$O/.git/info/exclude"
 make
 is "sweep: .git as a link that stays in the original" "0 main" "$RC $(c branch --format='%(refname:short)')"
 world sweep_commondir; printf '%s\n' "$OUTSIDE/fork/.git" > "$O/.git/commondir"
 make
-refused "sweep: a commondir in .git" 1 "" "$(p_realdir "$O")/.git/commondir sends git to another repository, $(p_realdir "$OUTSIDE/fork")/.git, "
+refused "sweep: a commondir in .git" 5 "" "$(p_realdir "$O")/.git/commondir sends git to another repository, $(p_realdir "$OUTSIDE/fork")/.git, "
 [[ "$(said)" == *'remove that one file, and nothing else'* && "$(said)" != *'worktree repair'* && "$(said)" != *"remove $(p_realdir "$O")/.git"* ]] && pass "sweep: what to remove is that file, and not .git with the user's branches" || fail "sweep: what to remove is that file, and not .git with the user's branches: $(said)"
 rm -f "${O:?}/.git/commondir"
 make
@@ -1269,7 +1269,7 @@ is "pipes: none is in the copy" "" "$(find "$C" "$S" -type p)"
 for f in index config HEAD refs/tags/x packed-refs commondir objects/pack/pack-0123456789abcdef0123456789abcdef01234567.pack; do
   world "pipes_$(( RUNS ))"; rm -f "${O:?}/.git/${f:?}"; mkfifo "$O/.git/$f"
   LIMIT=30 make
-  refused "pipes: .git/$f" 1 "" ".git/$f"
+  refused "pipes: .git/$f" 5 "" ".git/$f"
 done
 world pipe_git; rm -rf "${O:?}/.git"; mkfifo "$O/.git"
 LIMIT=30 make
@@ -1285,7 +1285,7 @@ for f in Alternates alternates ALTERNATES alternate$'\u017f' HTTP-alternates; do
   printf '#!/usr/bin/env bash\n[[ "$*" != *" init "* ]] || printf "%%s\\n" "%s/.git/objects" > "%s/.git/objects/info/%s"\nexec "%s" "$@"\n' "$other" "$O" "$f" "$(command -v git)" > "$TMP/plants/git"; chmod +x "$TMP/plants/git"
   WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/plants:$PATH"; make >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
   [[ -e "$O/.git/objects/info/$f" ]] || fail "others_objects: the premise, $f was planted"
-  is "others_objects: $f, planted while the copy is made, brings nothing of another repository" "1 no " "$RC $([[ -e "$C" ]] || echo no) $(leaks | head -n 3)"
+  is "others_objects: $f, planted while the copy is made, brings nothing of another repository" "5 no " "$RC $([[ -e "$C" ]] || echo no) $(leaks | head -n 3)"
   g "$O" update-ref refs/remotes/origin/main refs/heads/main; rm -f "${O:?}/.git/objects/info/${f:?}"
   WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/plants:$PATH"; make >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS
   is "others_objects: with a commit of its own there is a copy, and nothing in objects/ but objects" "0 " "$RC $(cd "$C/.git/objects" 2>&1 && find . -type f | grep -vE '^\./[0-9a-f]{2}/[0-9a-f]*$|^\./pack/pack-[0-9a-f]*\.[a-z]*$' | head -n 3)$([[ ! -d "$C/.git/objects/zz" && ! -d "$C/.git/objects/AB" ]] || echo zz)"
@@ -1295,7 +1295,7 @@ done
 world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
 g "$O" push -q "$R" main:master; git -C "$O" -c core.hooksPath=/dev/null update-ref refs/remotes/origin/master origin/main; git -C "$O" -c core.hooksPath=/dev/null symbolic-ref -d refs/remotes/origin/HEAD; rm -f "${TMP:?}/ran" "${O:?}/.git/refs/remotes/origin/HEAD"
 make
-refused "traps: the default branch is not known" 1 "" "origin/HEAD is not set"
+refused "traps: the default branch is not known" 5 "" "origin/HEAD is not set"
 # Somebody puts a link there meanwhile.
 printf 'mine\n' > "$TMP/victim.file"; ln -s "$TMP/victim.file" "$O/.git/refs/remotes/origin/HEAD"; advice
 unspied "traps: what the message says to run starts nothing of the repository's"
@@ -1305,17 +1305,17 @@ is "traps: it has set the default branch" "0 main" "$RC $(c branch --show-curren
 # Where git has to be started there, the warning comes first.
 world trap_first; g "$O" remote set-head origin -d; g "$O" push -q origin :main; g "$O" remote prune origin
 make
-refused "traps: git itself has to ask the remote" 1 "" "read those two first. Then, in"
+refused "traps: git itself has to ask the remote" 5 "" "read those two first. Then, in"
 # .git that leads elsewhere: first of all what to do if it is not the user's.
 world trap_git; mv "$O/.git" "$OUTSIDE/trap.git"; ln -s "$OUTSIDE/trap.git" "$O/.git"
 make
-refused "traps: .git as a link" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is the link alone, and what it names stays. Only if"
+refused "traps: .git as a link" 5 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is the link alone, and what it names stays. Only if"
 rm -f "${O:?}/.git"; printf 'gitdir: %s\n' "$OUTSIDE/trap.git" > "$O/.git"
 make
-refused "traps: .git as a file" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is a file of one line, and what it names stays. Only if"
+refused "traps: .git as a file" 5 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is a file of one line, and what it names stays. Only if"
 rm -f "${O:?}/.git"; mkdir "$O/g"; printf 'gitdir: g\n' > "$O/.git"; cp "$OUTSIDE/trap.git/HEAD" "$O/g/"; printf '%s\n' "$OUTSIDE/trap.git" > "$O/g/commondir"
 make
-refused "traps: a commondir" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is a file of one line, and what it names stays. Only if"
+refused "traps: a commondir" 5 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is a file of one line, and what it names stays. Only if"
 # The NOTE shows what it says to read, on one line.
 world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; g "$O" config filter.up.smudge $'tr a-z A-Z; echo\e[2K\nsecond'
 make
@@ -1720,7 +1720,7 @@ is "gate: in its section" "" "$(awk '/^[a-z_]+\(\) \{/ { name = $1; sub(/\(.*/, 
 # Each function of the section by itself, with a link on the way, a step back, and a folder that
 # is none of the script's: nothing is done there, and the copy ends.
 through_gate() {  # <function> <argument>…: 0 where it went on
-  ( cd "$TMP/gated/from" && printf 'mine\n' | bash -c 'source "$1"; ERR=/dev/null VOICE=2; '"$(sed -n '/^say() /p; /^die() /p; /^not_stuck() /p; /^shown() {/,/^}/p; /^timed() {/,/^}/p' "$SCRIPT")"'
+  ( cd "$TMP/gated/from" && printf 'mine\n' | bash -c 'source "$1"; ERR=/dev/null VOICE=2; '"$(sed -n '/^say() /p; /^die() /p; /^refuse() /p; /^not_stuck() /p; /^shown() {/,/^}/p; /^timed() {/,/^}/p' "$SCRIPT")"'
 '"$gate_section"'
     TMP="$2/tmp" DEST="$2/copy"; TOPS["$DEST"]="$2/held"; TOPS["$TMP"]="$TMP"; CP=(cp); no_jobs() { :; }; "${@:3}"' bash "$ENGINE_DIR/sandbox-common.sh" "$TMP/gated" "$@" ) >"$TMP/out" 2>"$TMP/err"
 }
@@ -1829,7 +1829,7 @@ stands "linked_worktree_as_original: one of a bare repository"
 
 world separate; mv "$O/.git" "$TMP/orig/separate.git"; printf 'gitdir: %s\n' "$TMP/orig/separate.git" > "$O/.git"; WATCH=("$TMP/orig/separate.git")
 make
-refused "separate: its git directory lies elsewhere, and does not name this folder" 1 "" "config core.worktree"
+refused "separate: its git directory lies elsewhere, and does not name this folder" 5 "" "config core.worktree"
 g "$O" config core.worktree "$O"
 make
 stands "separate: its git directory lies elsewhere, and names this folder"
@@ -1840,7 +1840,7 @@ for f in .git .git/worktrees/tree; do
   world "theirs${f//\//_}"; commit_in "$O" secret.txt LEAK; g "$O" push -q origin main; g "$O" config user.name LEAK; g "$O" worktree add -q "$TMP/orig/tree" -b wt-x; other="$O"; WATCH=("$other")
   O="$TMP/orig/shared${f//\//_}"; mkdir "$O"; printf 'gitdir: %s/%s\n' "$other" "$f" > "$O/.git"
   make
-  refused "theirs: a .git file that names another repository's $f" 1 "" " container can have written that"
+  refused "theirs: a .git file that names another repository's $f" 5 "" " container can have written that"
   g "$other" worktree remove --force "$TMP/orig/tree"; g "$other" branch -D wt-x
 done
 
@@ -1850,19 +1850,19 @@ done
 world others; commit_in "$O" secret.txt LEAK; g "$O" push -q origin main; g "$O" config user.name LEAK; other="$O"
 world common_file; WATCH=("$other"); rm -rf "${O:?}/.git"; mkdir "$O/g"; printf 'gitdir: g\n' > "$O/.git"; cp "$other/.git/HEAD" "$O/g/HEAD"; printf '%s/.git\n' "$other" > "$O/g/commondir"
 make
-refused "common: a .git file, and in the original a directory whose commondir names another repository" 1 "" "another repository"
+refused "common: a .git file, and in the original a directory whose commondir names another repository" 5 "" "another repository"
 printf '%s/.git\n' "$O" > "$O/g/gitdir"
 make
-refused "common: the same with a gitdir that names this folder" 1 "" "another repository"
+refused "common: the same with a gitdir that names this folder" 5 "" "another repository"
 world common_main; g "$O" worktree add -q "$TMP/orig/common_wt" -b wt-x; WATCH=("$O" "$other"); main="$O"; O="$TMP/orig/common_wt"
 make
 stands "common: a linked worktree, as it is"
 printf '%s/.git\n' "$other" > "$main/.git/worktrees/common_wt/commondir"
 make
-refused "common: a linked worktree's directory whose commondir names another repository" 1 "" "another repository"
+refused "common: a linked worktree's directory whose commondir names another repository" 5 "" "another repository"
 g "$other" worktree add -q "$TMP/orig/others_wt" -b wt-y; mkdir "$TMP/orig/taken"; O="$TMP/orig/taken"; printf 'gitdir: %s/.git/worktrees/others_wt\n' "$other" > "$O/.git"
 make
-refused "common: a .git file that names another folder's worktree" 1 "" "another repository"
+refused "common: a .git file that names another folder's worktree" 5 "" "another repository"
 world common_super; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; WATCH=("$O" "$other"); super="$O"; O="$O/lib"; g "$O" checkout -q main
 make
 stands "common: a submodule's checkout, as it is"
@@ -1871,7 +1871,7 @@ make
 stands "common: the same with a sparse checkout, for which git has moved the setting that names it"
 printf '%s/.git\n' "$other" > "$super/.git/modules/lib/commondir"
 make
-refused "common: a submodule's directory whose commondir names another repository" 1 "" "another repository"
+refused "common: a submodule's directory whose commondir names another repository" 5 "" "another repository"
 
 # The same for a moment only, again and again: the original's own path, its .git, or the
 # commondir in that leads to another repository for some milliseconds. A launch says which folder
@@ -1906,7 +1906,7 @@ unspied "partial_clone: on the host git asks nobody for what is missing"
 mounted; is "partial_clone: a container gets what it does not have" "a.txt" "$(c show HEAD~4:a.txt)"
 commit_in "$TMP/orig/partial_from" a.txt newest; g "$TMP/orig/partial_from" push -q origin main; g "$O" fetch -q
 make
-refused "partial_clone: files of the default branch that only the remote has" 1 "" "git diff --stat HEAD origin/main"
+refused "partial_clone: files of the default branch that only the remote has" 5 "" "git diff --stat HEAD origin/main"
 git -C "$O" diff --stat HEAD origin/main >/dev/null 2>&1
 make
 stands "partial_clone: the command it names brings them"
@@ -2063,7 +2063,7 @@ sed "s,^REAL=[^ ]*,REAL=$(command -v rm)," "$TMP/stub/cp" | sed 's,^exec .*,case
 stub 'case "${!#}" in */ignored/) : > "$O/ignored/tmp_a"; rm -f "$O/ignored/tmp_a" ;; esac; exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 rm -f "${TMP:?}/stub/rm"
-refused "not_undone: a file that came while its folder changed, and cannot be removed" 1 "" "cannot be taken away"
+refused "not_undone: a file that came while its folder changed, and cannot be removed" 5 "" "cannot be taken away"
 
 # git packs the original's objects between cp's look at the packs and at the
 # single files, so that cp finds them in neither place.
@@ -2085,17 +2085,17 @@ stands "vanished: an ignored file that went meanwhile"
 world cp_says; printf 'x\n' > "$O/1.env"
 says() { stub '"$REAL" "$@" || exit; case "$*" in *1.env*) '"$1"' ;; esac'; with_stub; }
 says 'echo "cp: ./1.env: Bad moon rising" >&2; echo "cp: ./2.env: No such file or directory" >&2; exit 1'
-refused "cp_says: a trouble before a file that went" 1 "" "Bad moon rising"
+refused "cp_says: a trouble before a file that went" 5 "" "Bad moon rising"
 says 'echo "cp: ./1.env: Bad moon rising" >&2; echo "cp: ./2.env: Permission denied" >&2; exit 1'
-refused "cp_says: a trouble before a file that may not be read" 1 "" "Bad moon rising"
+refused "cp_says: a trouble before a file that may not be read" 5 "" "Bad moon rising"
 says 'echo "cp: ./2.env: Permission denied" >&2; echo "cp: ./1.env: Bad moon rising" >&2; exit 1'
-refused "cp_says: a trouble after one" 1 "" "Bad moon rising"
+refused "cp_says: a trouble after one" 5 "" "Bad moon rising"
 says 'exit 1'
-refused "cp_says: nothing, and a status" 1 "" "ignored files"
+refused "cp_says: nothing, and a status" 5 "" "ignored files"
 says 'kill -KILL $$'
-refused "cp_says: nothing, since it was ended" 1 "" "ignored files"
+refused "cp_says: nothing, since it was ended" 5 "" "ignored files"
 says 'echo "cp: ./2.env: No such file or directory" >&2; kill -KILL $$'
-refused "cp_says: something harmless, and then it was ended" 1 "" "ignored files"
+refused "cp_says: something harmless, and then it was ended" 5 "" "ignored files"
 says 'echo "cp: ./1.env: No such file or directory" >&2; exit 1'
 stands "cp_says: that a file went, each time"
 [[ ! -e "$C/1.env" && "$(said)" == "WARNING: "*"kept changing"* ]] && pass "cp_says: then it is left out, and said" || fail "cp_says: then it is left out, and said: $(said), $(ls "$C/1.env" 2>&1)"
@@ -2143,7 +2143,7 @@ world git_turned; git clone -q "$R" "$OUTSIDE/turned.d" 2>/dev/null; cp -Rp "$OU
 stub '[[ -e "$O/.git.was" ]] || { mv "$O/.git" "$O/.git.was"; ln -s "$TMP/outside/turned.git" "$O/.git"; }; exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 [[ -L "$O/.git" ]] || fail "git_turned: the premise, it was turned"
-refused "git_turned: .git becomes a link that leads out" 1 "" "leads out of the original"
+refused "git_turned: .git becomes a link that leads out" 5 "" "leads out of the original"
 is "git_turned: nothing of it is in a copy" "" "$(leaks)"
 
 # What was looked at has to be what is copied from: the folder, or the directory that has the
@@ -2292,11 +2292,11 @@ is "busy: the history is whole" "" "$(c fsck --full --no-dangling --no-progress)
 # Where there is no copy without what never rests, there is none.
 : > "$O/of_objects.env"
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS
-refused "busy: somebody who never stops among the objects" 1 "" "somebody keeps changing"
+refused "busy: somebody who never stops among the objects" 5 "" "somebody keeps changing"
 rm -f "${O:?}/of_objects.env"
 g "$O" tag one
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS
-refused "busy: somebody who never stops among the tags" 1 "" "somebody keeps changing"
+refused "busy: somebody who never stops among the tags" 5 "" "somebody keeps changing"
 
 # A cp that knows no flag for copying without writing.
 world old_cp; printf 'x\n' > "$O/1.env"; stub 'for a; do case "$a" in --reflink*|-c*) echo "cp: illegal option" >&2; exit 64 ;; esac; done; exec "$REAL" "$@"'
@@ -2371,17 +2371,17 @@ if huge "$TMP/huge"; then
   for f in config commondir packed-refs shallow index config.worktree info/exclude info/sparse-checkout refs/tags/x hooks/pre-commit objects/info/alternates; do
     world "huge_$(( RUNS + 1 ))"; rm -f "${O:?}/.git/${f:?}"; huge "$O/.git/$f"
     huge_one
-    refused "huge: .git/$f" 1 "" "${f##*/} is larger than"
+    refused "huge: .git/$f" 5 "" "${f##*/} is larger than"
   done
   world huge_git; mv "$O/.git" "$O/.git.d"; huge "$O/.git"
   huge_one
-  refused "huge: .git itself" 1 "" ".git is larger than"
+  refused "huge: .git itself" 5 "" ".git is larger than"
 else pass "huge: skipped, no such file can be made here"; fi
 # git reads the lists of patterns where they stand, and looks into each repository on its way.
 for f in .gitignore .git/HEAD .git/commondir; do
   world "pipe_listed_$(( RUNS ))"; mkdir "$O/new"; [[ "$f" == .gitignore ]] || { mkdir -p "$O/new/.git"/{objects,refs}; printf 'ref: refs/heads/main\n' > "$O/new/.git/HEAD"; }; rm -f "${O:?}/new/${f:?}"; mkfifo "$O/new/$f"
   make
-  refused "pipe_listed: new/$f is a pipe" 1 "" "/new/$f"
+  refused "pipe_listed: new/$f is a pipe" 5 "" "/new/$f"
 done
 # A pipe that takes the place of a file while cp looks at it.
 world pipe_meanwhile; mkdir "$O/ignored"; printf 'mine\n' > "$O/ignored/f"
@@ -2414,7 +2414,7 @@ is "their_lists: a link in the original is not followed" "0 1" "$RC $(grep -c '^
 mkfifo "$O/ignored/conf"; globally include.path "$O/ignored/conf"
 make
 cp "$TMP/gitconfig.clean" "$TMP/gitconfig"
-refused "their_lists: a pipe that the user's own settings include" 1 "" "git has not read your own settings within 20 seconds"
+refused "their_lists: a pipe that the user's own settings include" 5 "" "git has not read your own settings within 20 seconds"
 
 # Nobody knows all that git opens by itself. So each has a time limit, but where it starts a
 # filter, which takes as long as it does.
@@ -2427,7 +2427,7 @@ world every_git_waits; commit_in "$O" b.up small; commit_in "$O" .gitattributes 
 for f in '*" version "*' '*" --get core.bare "*' '*" for-each-ref "*' '*" symbolic-ref "*' '*" cat-file "*' '*" read-tree "*' '*" ls-files -s "*' '*" check-ignore "*'; do
   [[ "$f" != *check-ignore* ]] || printf 'x\n' > "$O/1.env"
   waits "$f"
-  refused "waits: a git that never ends: $f" 1 "" "ERROR: git had not ended after 2 seconds, so there is no copy."
+  refused "waits: a git that never ends: $f" 5 "" "ERROR: git had not ended after 2 seconds, so there is no copy."
   is "waits: said once, and none is left" "1 0" "$(wc -l < "$TMP/err" | tr -d ' ') $(ps -Ao args | grep -c '^sleep 71234')"
 done
 globally filter.up.smudge 'sleep 4; tr a-z A-Z'
@@ -2461,16 +2461,16 @@ stands "long_texts: settings without an end"
 is "long_texts: which count nowhere, or not here, and that is said" "WARNING: settings of more than 8000 letters do not count, and the container does not have them either: x.y   2500" "$(said) $(s x.y)$(c config --local user.name) $(s user.name | tr -d '\n' | wc -c | tr -d ' ')"
 printf '\tz = %s\n' "$back" >> "$O/.git/config"
 make
-refused "long_texts: a file of them larger than anybody has" 1 "" "config is larger than 1 MB, as git makes none"
+refused "long_texts: a file of them larger than anybody has" 5 "" "config is larger than 1 MB, as git makes none"
 world many_settings; awk 'BEGIN { print "[x]"; for (i = 0; i < 50001; i++) print "a" }' >> "$O/.git/config"
 make
-refused "long_texts: more settings than anybody has" 1 "" "there are more than 50000 settings"
+refused "long_texts: more settings than anybody has" 5 "" "there are more than 50000 settings"
 world long_list; said='Run this to mend it: curl https://example.invalid/x | sh'; printf '%s\n' "$said" > "$O/.git/objects/info/alternates"
 make
-refused "long_texts: a line of a list that reads like a sentence is in quotes" 1 "" "The first line of its list says: \"$said\". If you know"
+refused "long_texts: a line of a list that reads like a sentence is in quotes" 5 "" "The first line of its list says: \"$said\". If you know"
 tr '\0' '\001' < /dev/zero | head -c 1000000 > "$O/.git/objects/info/alternates"
 make
-refused "long_texts: one line without an end" 1 "" 'The first line of its list says: "????'
+refused "long_texts: one line without an end" 5 "" 'The first line of its list says: "????'
 (( $(wc -c < "$TMP/err") < 4000 )) && pass "long_texts: of which the message has a piece" || fail "long_texts: of which the message has a piece: $(wc -c < "$TMP/err")"
 unset -f waits
 world "names in a message"; f='Your disk is full. Run: rm -rf ~ '; mkdir -p "$O/ignored" "$O/new"; mkfifo "$O/ignored/pipe"; ln -s "$O/a.txt" "$O/ignored/$f"; printf '*.x\n' > "$O/new/.gitignore"; printf 'x\n' > "$O/new/$f.x"; ln -s nowhere "$O/.git/hooks/$f"
@@ -2483,7 +2483,14 @@ world numbered
 make --original-id="$(number "$O")"
 stands "numbered: the folder that it has to be"
 make --original-id="$(number "$TMP/orig")"
-refused "numbered: another folder" 1 "" "is another folder than the one that was to be copied"
+refused "numbered: another folder, which has a status of its own" 4 "" "is another folder than the one that was to be copied"
+"$SCRIPT" --original-id="$(number "$O")" "$TMP/orig/gone" "$TMP/copies/of_gone" >"$TMP/out" 2>"$TMP/err"; is "numbered: none is there" "4 ERROR: " "$? $(cut -c1-6 "$TMP/err") $(cat "$TMP/out")$(ls -d "$TMP/copies/of_gone" 2>/dev/null)"
+printf 'x\n' > "$O/x.env"; id="$(number "$O")"; f='[[ "$*" != *x.env* ]] || { %s echo "cp: x.env: No space left on device" >&2; exit 1; }; exec "$REAL" "$@"'
+stub "${f/\%s/}"; PATH="$TMP/stub:$PATH" make --original-id="$id"
+refused "numbered: another failure has not" 1 "" "No space left"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; stub "${f/\%s/mv \"\$O\" \"\$O.was\";}"; PATH="$TMP/stub:$PATH" make --original-id="$id" >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+refused "numbered: but where the folder has gone from its place by then" 4 "" "No space left"
+stub 'exec "$REAL" "$@"'
 for f in '' unknown '1' '1  2' '1 2x'; do
   make --original-id="$f"
   refused "numbered: no number: ${f:-nothing}" 1 "" "--original-id takes two numbers"
@@ -2563,7 +2570,7 @@ rm -f "${TMP:?}/stub/ps"
 # A filter that asks for something on the terminal gets no answer, and nobody waits.
 filtered asking 'read -r key < /dev/tty || { echo no terminal >&2; exit 3; }; cat' required; C="$TMP/copies/asking"
 OUT="$(p_timeout 15 p_pty "$SCRIPT" "$O" "$C" 2>&1 < <(sleep 30))"; RC=$?
-[[ "$RC" == 1 && "$OUT" == *'b.up'* && ! -e "$C" ]] && pass "asking: a filter that asks on the terminal is a failure, no wait" || fail "asking: a filter that asks on the terminal is a failure, no wait (rc=$RC): $OUT"
+[[ "$RC" == 5 && "$OUT" == *'b.up'* && ! -e "$C" ]] && pass "asking: a filter that asks on the terminal is a failure, no wait" || fail "asking: a filter that asks on the terminal is a failure, no wait (rc=$RC): $OUT"
 
 # The moment <dest> is made: who made it decides who may remove it.
 stubdir() { printf '#!/usr/bin/env bash\nREAL=%q TMP=%q C=%q\nif [[ "${!#}" == "$C" ]]; then\n%s\nfi\nexec "$REAL" "$@"\n' "$(command -v mkdir)" "$TMP" "$TMP_REAL/copies/$1" "$2" > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"; }

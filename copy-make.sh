@@ -145,6 +145,7 @@ PATH="$(set -f; IFS=: kept=""; for entry in $PATH; do ! apart "$entry" || kept+=
 # are looked up here, once.
 ENGINE="${BASH_SOURCE[0]%/*}"; [[ "$ENGINE" != "${BASH_SOURCE[0]}" ]] || ENGINE=.
 ENGINE="$(cd -P -- "$ENGINE" && pwd -P)" && START="$(pwd -P)" && cd / || exit 1
+[[ -z "$FROM" || "$FROM" == /* ]] || FROM="$START/$FROM"
 hash cp head find 2>/dev/null
 
 # shellcheck source=sandbox-common.sh
@@ -175,6 +176,9 @@ Exit status: 0  the copy stands
                   not-git    <original> is no git repository
                   not-top    it is a folder inside one, or a bare one
                   no-origin  it has no remote named origin
+             4  as 1, and <original> is not the folder that --original-id names, from
+                the start or by now
+             5  as 1, for something in <original> that a container can have put there
 What a copy had to do without, a NOTE: or WARNING: on stderr says.
 USAGE
 }
@@ -185,6 +189,16 @@ TMP="" ERR="" DEST="" SIDE="" MADE=() WORKER="" OWNER="$BASHPID"
 exec {VOICE}>&2                    # also where stderr goes to $ERR at this moment
 say() { printf '%s: %s\n' "$1" "$2" >&"$VOICE"; }         # ERROR|WARNING|NOTE <text>
 die() { say ERROR "$1"; exit 1; }
+# refuse <text>: the same for what a container can have brought about, by whatever it wrote into
+# the original or took away there: status 5. Whoever is told of a way to do without copies then
+# would be told so by the container. failed <text>, with what $ERR says: the same, but where the
+# disk is full.
+refuse() { say ERROR "$1"; exit 5; }
+failed() {
+  say ERROR "$1"
+  ! LC_ALL=C grep -qE ': (No space left on device|Dis[ck] quota exceeded)( \(os error [0-9]+\))?"?$' "$ERR" 2>/dev/null || exit 1
+  exit 5
+}
 # reason: what the last command left in $ERR: what git gave up at, else the first
 # line.
 reason() {
@@ -253,12 +267,12 @@ timed() {
 # since some versions of bash lose one that comes while they read what a process prints, by a
 # file as well, which not_stuck asks for.
 WORK="$BASHPID"
-not_stuck() { [[ ! -e "$TMP/stuck" ]] || exit 1; }
+not_stuck() { [[ ! -e "$TMP/stuck" ]] || exit 5; }
 stuck() {
   : > "$TMP/stuck"
   say ERROR "git had not ended after $1 seconds, so there is no copy. A file that it opens by itself can be a pipe, or its disk does not answer. It was: git $(shown "${*:2}")"
   [[ "$BASHPID" == "$WORK" ]] || kill -USR1 "$WORK"
-  exit 1
+  exit 5
 }
 # end_worker: asks all that is at work to end, and a moment later ends it. bash itself
 # has something to say of a job that was killed, which is nobody's business.
@@ -280,10 +294,16 @@ leave() {
     remove "$half" || say ERROR "half a copy is left, which could not be removed: $(_ac_term "$half")"
   done
   [[ -z "$TMP" ]] || remove "$TMP"
+  [[ "$rc" == [15] && -n "$ID_ASKED" ]] || return
+  [[ -z "$NOT_IT" && "$(timed 20 number_of "$FROM" 2>/dev/null)" == "$ID_ASKED" ]] || exit 4
+}
+ID_ASKED="" NOT_IT=""
+number_of() {  # <folder>: its device and inode numbers
+  if [[ "${STAT[1]}" == -c ]]; then "${STAT[0]}" -L -c '%d %i' "$1/."; else "${STAT[0]}" -L -f '%d %i' "$1/."; fi
 }
 stoppable() { trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; }
 trap leave EXIT
-trap 'exit 1' USR1
+trap 'exit 5' USR1
 stoppable
 
 # ── The gate ─────────────────────────────────────────────────────────────────
@@ -297,7 +317,7 @@ stoppable
 # The three folders, each with what hold() calls it.
 declare -A TOPS=()
 is_free() { [[ ! -L "$1" && ! -e "$1" ]]; }                  # <path>; of a link no more is asked, or its end could keep us waiting
-breach() { die "there is no copy, since something else than a folder is on the way to $(shown "$1")"; }
+breach() { refuse "there is no copy, since something else than a folder is on the way to $(shown "$1")"; }
 # gate [-p] <path>…: ends the copy unless real folders alone lead from one of TOPS to each of
 # them. With -p the path itself has to be one too, or the rest of the way not there yet.
 gate() {
@@ -510,9 +530,9 @@ hold() {
   # Not compared with the path: that can lead elsewhere at this moment.
   [[ -d "$_ho_out" && "$_ho_out" != /.vol/ ]]
 }
-nameless() {
+nameless() {  # <folder> [<exit status>]
   say ERROR "the disk of $(shown "$1") has no lasting name for a folder (or it went at this moment). So a container could put another one in its place while it is copied, and there is no copy"
-  exit 1
+  exit "${2:-1}"
 }
 # here_in <folder>…: whether the working directory is one of them or lies in one. By
 # going up, since $PWD and pwd -P go by the path, and that may lead elsewhere by now. The
@@ -1503,14 +1523,14 @@ not_run() {
 gather() {
   local SKIP=locked LIMIT=4096 p place hook
   no_jobs; job "$common" "$stand" refs refs
-  git_haul && whole && way_to "$stand/refs" || die "the branches and tags cannot be read: $(reason)"
-  for p in objects objects/info; do [[ ! -L "$common/$p" ]] || { a_link "$common/$p"; die "the objects cannot be copied: $(reason)"; }; done
+  git_haul && whole && way_to "$stand/refs" || failed "the branches and tags cannot be read: $(reason)"
+  for p in objects objects/info; do [[ ! -L "$common/$p" ]] || { a_link "$common/$p"; refuse "the objects cannot be copied: $(reason)"; }; done
   SKIP=no_rules LIMIT=1024
   no_jobs; job "$common" "$stand" config own info info; job "$common/objects/info" "$stand/objects" alternates alternates
   job "$gd" "$stand" config.worktree own.worktree; [[ "$gd" == "$common" ]] || job "$gd" "$stand/its" info info
-  git_haul && spare "$common/info" "$gd/info" && whole || die "$(shown "$common") cannot be read: $(reason)"
+  git_haul && spare "$common/info" "$gd/info" && whole || failed "$(shown "$common") cannot be read: $(reason)"
   if [[ -f "$stand/objects/alternates" ]] && place="$(grep -av -m 1 -e '^#' -e '^$' "$stand/objects/alternates")"; then
-    die "$(shown "$common") borrows objects from another repository, and a container can have written that: there is no copy with borrowed objects. The first line of its list says: $(shown "$place"). If you know of it, this brings all of them here, and then removes the list of places. If you do not, look at that list first, $(shown "$common/objects/info/alternates"), and give it another name: should git miss objects then, they were borrowed long ago, and it needs its name again. $READ_FIRST Then:"$'\n'"  git -C $(_ac_q "$common") repack -a -d && rm -f $(_ac_q "$common/objects/info/alternates")"
+    refuse "$(shown "$common") borrows objects from another repository, and a container can have written that: there is no copy with borrowed objects. The first line of its list says: $(shown "$place"). If you know of it, this brings all of them here, and then removes the list of places. If you do not, look at that list first, $(shown "$common/objects/info/alternates"), and give it another name: should git miss objects then, they were borrowed long ago, and it needs its name again. $READ_FIRST Then:"$'\n'"  git -C $(_ac_q "$common") repack -a -d && rm -f $(_ac_q "$common/objects/info/alternates")"
   fi
   if [[ "$gd" != "$common" ]]; then
     { [[ ! -f "$stand/info/sparse-checkout" ]] || gone "$stand/info/sparse-checkout"; } \
@@ -1519,14 +1539,14 @@ gather() {
   fi
   SKIP="" LIMIT=262144
   no_jobs; job "$common" "$stand" shallow shallow packed-refs packed-refs reftable reftable hooks hooks; job "$gd" "$stand" index index 'sharedindex.*' /
-  git_haul || die "$(shown "$common") cannot be read: $(reason)"
+  git_haul || failed "$(shown "$common") cannot be read: $(reason)"
   for p in "${!LINKED[@]}"; do
     [[ "${LINKED[p]}" == "$common"/hooks/* ]] || continue
     hook="${LINKED[p]#"$common/hooks/"}"; unset 'LINKED[p]'
     [[ "$hook" == *.sample ]] || HOOK_LINKS+=("${in_copy:+$in_copy: }$hook")
   done
   LINKED=("${LINKED[@]}")
-  spare "$common/hooks" && whole || die "$(shown "$common") cannot be read: $(reason)"
+  spare "$common/hooks" && whole || failed "$(shown "$common") cannot be read: $(reason)"
 }
 HOOK_LINKS=()
 # What SKIP names says yes to all but a list of good names. A list of bad ones would be one of
@@ -1610,14 +1630,14 @@ default_branch() {
     for line in "${OWN[@]}"; do [[ "$line" != remote.origin.fetch$'\n'*'refs/heads/*:refs/remotes/origin/*' ]] || all=1; done
     first="${likely[0]:-${names[0]:-}}" name="$common/refs/remotes/origin/HEAD"
     if [[ -n "$all" && -n "$first" && ! -d "$stand/reftable" && ! -L "$common/refs" && ! -L "$common/refs/remotes" && ! -L "$common/refs/remotes/origin" ]]; then
-      die "origin/HEAD is not set, so the default branch is not known; origin has $(and_more "$first" "${#names[@]}"). This says that it is $(shown "$first"), without starting git, which would run what .git/config names:"$'\n'"  $([[ -d "${name%/*}" ]] || printf 'mkdir -p %s && ' "$(_ac_q "${name%/*}")")rm -f $(_ac_q "$name") && printf '%s\\n' $(_ac_q "ref: refs/remotes/origin/$first") > $(_ac_q "$name")"
+      refuse "origin/HEAD is not set, so the default branch is not known; origin has $(and_more "$first" "${#names[@]}"). This says that it is $(shown "$first"), without starting git, which would run what .git/config names:"$'\n'"  $([[ -d "${name%/*}" ]] || printf 'mkdir -p %s && ' "$(_ac_q "${name%/*}")")rm -f $(_ac_q "$name") && printf '%s\\n' $(_ac_q "ref: refs/remotes/origin/$first") > $(_ac_q "$name")"
     fi
     # What set-head asks the remote for has to be here.
     first=""
     if [[ -z "$all" ]]; then
       first="git remote set-branches origin '*' && git fetch origin && "
     elif (( ${#names[@]} == 0 )); then first="git fetch origin && "; fi
-    die "origin/HEAD is not set, so the default branch is not known. $READ_FIRST Then, in $(_ac_term "$ORIGINAL"):"$'\n'"  ${first}git remote set-head origin -a"
+    refuse "origin/HEAD is not set, so the default branch is not known. $READ_FIRST Then, in $(_ac_term "$ORIGINAL"):"$'\n'"  ${first}git remote set-head origin -a"
   fi
   default="${likely[0]}"
 }
@@ -1669,14 +1689,14 @@ repository() {
   # The refs first, then the shallow file, then the objects: whatever another git does
   # meanwhile, all that the refs name is there.
   gather
-  own_settings || die "the settings cannot be read: $(reason)"
-  [[ -n "$commit" ]] || users_settings || die "the settings cannot be read: $(reason)"
-  excludes || die "the file core.excludesFile names cannot be read: $(reason)"
+  own_settings || failed "the settings cannot be read: $(reason)"
+  [[ -n "$commit" ]] || users_settings || failed "the settings cannot be read: $(reason)"
+  excludes || failed "the file core.excludesFile names cannot be read: $(reason)"
   standing > "$stand/config" || die "the settings cannot be written"
 
   mapfile -t refs < <(into "$stand" "$stand" for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags 2>"$ERR"
                       printf 'status %s\n' "$?")
-  [[ "${refs[-1]}" == 'status 0' ]] || die "the branches and tags cannot be read: $(reason)"
+  [[ "${refs[-1]}" == 'status 0' ]] || failed "the branches and tags cannot be read: $(reason)"
   unset 'refs[-1]'
   # git passes over a ref it cannot read. origin/HEAD is seen to below.
   mapfile -t broken < <(grep -v 'refs/remotes/origin/HEAD$' "$ERR")
@@ -1707,7 +1727,7 @@ repository() {
     [[ -z "$commit" ]] || printf '%s refs/ai-containers/known/HEAD\n' "$commit"
   } | put "$to/packed-refs" || die "the branches and tags cannot be written: $(reason)"
   [[ ! -f "$stand/shallow" ]] || put "$to/shallow" < "$stand/shallow" || die "the shallow file cannot be copied: $(reason)"
-  objects || die "the objects cannot be copied: $(reason)"
+  objects || failed "the objects cannot be copied: $(reason)"
   if [[ -n "$commit" ]] && ! into "$to" "$folder" cat-file -e "$commit^{commit}" 2>/dev/null; then
     gone "$to" || die "a submodule's git directory cannot be removed again"
     return 1
@@ -1715,7 +1735,7 @@ repository() {
   # What git-lfs and git-crypt need, the second its key. Of a folder of git-lfs that went
   # nothing is said here: where a file needs what was in it, there is a NOTE below.
   no_jobs; job "$common" "$to" lfs lfs git-crypt git-crypt
-  place="$to/lfs" SKIP=not_lfs_objects git_haul 8 || die "the files of git-lfs and git-crypt cannot be copied: $(reason)"
+  place="$to/lfs" SKIP=not_lfs_objects git_haul 8 || failed "the files of git-lfs and git-crypt cannot be copied: $(reason)"
   for i in "${!WENT[@]}"; do [[ "${WENT[i]}/" != "$common"/lfs/* ]] || unset 'WENT[i]'; done
   spare
   # for-each-ref fails where the object of one of them is not there.
@@ -1726,13 +1746,13 @@ repository() {
         && into "$to" "$folder" update-ref -m 'clone: a copy by ai-containers' "refs/heads/$default" "refs/remotes/origin/$default"
     fi && { [[ -z "$default" ]] || into "$to" "$folder" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default"; } \
       && into "$to" "$folder" for-each-ref --format='%(objecttype)' >/dev/null && into "$to" "$folder" pack-refs --all
-  } 2>"$ERR" || die "the branches and tags cannot be written: $(reason)"$'\n'"An object that one of them needs can be missing in the original. $READ_FIRST Then this says which, in $(shown "${checkout:-$gd}"): git fsck --connectivity-only"
+  } 2>"$ERR" || failed "the branches and tags cannot be written: $(reason)"$'\n'"An object that one of them needs can be missing in the original. $READ_FIRST Then this says which, in $(shown "${checkout:-$gd}"): git fsck --connectivity-only"
 
   if [[ -n "$commit" ]]; then ups "$in_copy" up; printf 'gitdir: %s%s\n' "$up" "$4" | put "$folder/.git" || die "the copy's folder cannot be written: $(reason)"; fi
   if ! files; then
     why="the files cannot be written: $(reason)"
     [[ -z "$PARTIAL" ]] || why+=$'\n'"The original is a partial clone, and what only the remote has is not fetched. $READ_FIRST Then this gets it, in $(shown "${checkout:-$gd}"): git diff --stat HEAD $(_ac_q "${commit:-origin/$default}")"
-    die "$why"
+    failed "$why"
   fi
   (( lacking == 0 )) || say NOTE "$lacking LFS files are pointers in the copy, since the original does not have their content; in a container git lfs pull gets it"
   is_free "$to/lfs" || { gone "$to"/lfs/{logs,tmp,cache} || die "what git-lfs left cannot be removed"; empty "$to/lfs"; }
@@ -1843,11 +1863,11 @@ wanted() {
     while IFS= read -r -d '' p; do
       if [[ -e "$p" && ( ! -L "$p" || ! -f "$p" ) ]]; then slow="${p#"$way/./"}"; break; fi
     done < <(find "$way/." \( -iname .gitignore -o -iname .git -o -ipath '*/.git/HEAD' -o -ipath '*/.git/commondir' -o -ipath '*/.git/config' \) ! -type d \( ! -type f -o -size +2048 \) -print0 2>/dev/null)
-    [[ -z "$slow" ]] || die "git cannot list the ignored files, since it waits for a pipe or the like, or reads a file without an end, and a container can have made it: $(shown "$checkout/$slow")"
+    [[ -z "$slow" ]] || refuse "git cannot list the ignored files, since it waits for a pipe or the like, or reads a file without an end, and a container can have made it: $(shown "$checkout/$slow")"
     rc=0; timed 300 listing > "$TMP/list" 2>"$ERR" || rc=$?
-    (( rc != 124 )) || die "git has not listed the ignored files in five minutes. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(shown "$checkout")"
+    (( rc != 124 )) || refuse "git has not listed the ignored files in five minutes. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(shown "$checkout")"
   fi
-  (( rc == 0 )) || die "the ignored files cannot be listed: $(reason)"
+  (( rc == 0 )) || failed "the ignored files cannot be listed: $(reason)"
   mapfile -t -d '' list < "$TMP/list"
   if [[ "$(<"$ERR")" == *'error: Could not read '* ]]; then
     say WARNING "ignored files are not in the copy, since git cannot tell them from tracked ones here: what is tracked in a folder that the sparse checkout leaves out was never fetched: $(shown "$checkout")"
@@ -1907,8 +1927,8 @@ hidden() {
   (( ${#hiding[@]} > 0 )) || return 0
   printf '%s\0' "${asked[@]}" > "$TMP/asked"
   timed 60 sources < "$TMP/asked" > "$TMP/list" 2>"$ERR" || rc=$?
-  (( rc != 124 )) || die "git has not said within a minute why it ignores files. A .gitignore can be a pipe by now: $(shown "$checkout")"
-  (( rc <= 1 )) || die "the ignored files cannot be compared with their own rules: $(reason)"
+  (( rc != 124 )) || refuse "git has not said within a minute why it ignores files. A .gitignore can be a pipe by now: $(shown "$checkout")"
+  (( rc <= 1 )) || failed "the ignored files cannot be compared with their own rules: $(reason)"
   # Four words for each: the list, a line in it, the rule there, and the file.
   mapfile -t -d '' list < "$TMP/list"
   for (( i = 0; i + 3 < ${#list[@]}; i += 4 )); do
@@ -1974,7 +1994,7 @@ plant() {
     done
     job "$checkout${p:+/$p}" "$folder${p:+/$p}" "${names[@]}"
   done
-  haul || die "the ignored files cannot be copied: $(reason)"
+  haul || failed "the ignored files cannot be copied: $(reason)"
   # No repository came, by the names in the original. The copy's disk can read them otherwise,
   # and some of the files can make one with those that the branch has beside them.
   for p in "${WHOLE[@]}"; do
@@ -2166,12 +2186,12 @@ work() {
   finish "$(mode_of "$HERE")"
 }
 
-IGNORED=1 ARGS=() SIDE_ASKED="" ID_ASKED=""
+IGNORED=1 ARGS=() SIDE_ASKED=""
 for arg in "$@"; do
   case "$arg" in
     -h|--help) usage; exit 0 ;;
     --no-ignored) IGNORED="" ;;
-    --original-id=*) ID_ASKED="${arg#*=}"; [[ "$ID_ASKED" =~ ^[0-9]+\ [0-9]+$ ]] || die "--original-id takes two numbers with a blank between them: $(_ac_term "$ID_ASKED")" ;;
+    --original-id=*) ID_ASKED="${arg#*=}"; [[ "$ID_ASKED" =~ ^[0-9]+\ [0-9]+$ ]] || { NOT_IT="$ID_ASKED" ID_ASKED=""; die "--original-id takes two numbers with a blank between them: $(_ac_term "$NOT_IT")"; } ;;
     --for-container=*) SIDE_ASKED="${arg#*=}"; [[ -n "$SIDE_ASKED" ]] || die "--for-container takes a folder" ;;
     -*) usage >&2; exit 1 ;;
     *) ARGS+=("$arg") ;;
@@ -2198,8 +2218,9 @@ TOPS["$TMP"]="$HELD_TMP"
 [[ -d "$HERE" && "$HERE" != /.vol/ ]] || nameless "${ARGS[0]}"
 physical "$HERE" ORIGINAL || die "the original may not be entered: $(_ac_term "${ARGS[0]}")"
 if [[ -n "$ID_ASKED" ]]; then
-  if [[ "${STAT[1]}" == -c ]]; then state="$("${STAT[0]}" -L -c '%d %i' "$HERE/.")"; else state="$("${STAT[0]}" -L -f '%d %i' "$HERE/.")"; fi 2>"$ERR"
-  [[ "$state" == "$ID_ASKED" ]] || die "$(_ac_term "$ORIGINAL") is another folder than the one that was to be copied ($ID_ASKED, and this is ${state:-unknown}): something took its place meanwhile"
+  state="$(number_of "$HERE" 2>"$ERR")"
+  [[ "$state" == "$ID_ASKED" ]] || NOT_IT=1
+  [[ -z "$NOT_IT" ]] || die "$(_ac_term "$ORIGINAL") is another folder than the one that was to be copied ($ID_ASKED, and this is ${state:-unknown}): something took its place meanwhile"
 fi
 # The last three: the user can have set files that git is to write a record of itself to.
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 GIT_TRACE2=0 GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0
@@ -2215,35 +2236,35 @@ version="${version##*git version }"                       # a wrapper can have s
 # moment. So each is asked for once, held, and its_own() looks at what is held.
 HELD=("$HERE") its_git="" its_common=""
 if [[ -L "$HERE/.git" ]] && ! physical "$HERE/.git" its_git; then no_git
-elif [[ -d "$HERE/.git" ]]; then hold "$HERE/.git/" GITDIR || nameless "$ORIGINAL/.git"
+elif [[ -d "$HERE/.git" ]]; then hold "$HERE/.git/" GITDIR || nameless "$ORIGINAL/.git" 5
 elif [[ -f "$HERE/.git" && ! -L "$HERE/.git" ]]; then
-  take "$ORIGINAL/.git" "$TMP/its/pointer" || die "git's file cannot be read: $(reason)"
+  take "$ORIGINAL/.git" "$TMP/its/pointer" || failed "git's file cannot be read: $(reason)"
   pointed "$TMP/its/pointer" "$ORIGINAL" its_git && physical "$its_git" its_git || no_git
-  hold "$its_git" GITDIR || nameless "$its_git"
+  hold "$its_git" GITDIR || nameless "$its_git" 5
 else no_git; fi
-physical "$GITDIR" its_git || die "the original's git directory may not be entered"
+physical "$GITDIR" its_git || refuse "the original's git directory may not be entered"
 its_common="$its_git" COMMON="$GITDIR"; HELD+=("$GITDIR")
 if ! is_free "$GITDIR/commondir"; then
-  take "$its_git/commondir" "$TMP/its/commondir" || die "git's file cannot be read: $(reason)"
+  take "$its_git/commondir" "$TMP/its/commondir" || failed "git's file cannot be read: $(reason)"
   pointed "$TMP/its/commondir" "$its_git" its_common && physical "$its_common" its_common || no_git
-  hold "$its_common" COMMON || nameless "$its_common"
+  hold "$its_common" COMMON || nameless "$its_common" 5
 fi
 [[ -L "$COMMON/objects" || -d "$COMMON/objects" ]] && [[ -L "$COMMON/refs" || -d "$COMMON/refs" ]] && ! is_free "$GITDIR/HEAD" || no_git
-[[ -L "$GITDIR/HEAD" || -f "$GITDIR/HEAD" ]] || die "$(shown "$its_git/HEAD") is no file, and git would wait for it"
+[[ -L "$GITDIR/HEAD" || -f "$GITDIR/HEAD" ]] || refuse "$(shown "$its_git/HEAD") is no file, and git would wait for it"
 # What to remove is the smallest thing that leads elsewhere: never a folder .git, which has the
 # user's branches and stashes.
 NOT_YOURS="$([[ -L "$HERE/.git" ]] && printf 'the link alone' || printf 'a file of one line')"
 NOT_YOURS="If you did not set this up, remove $(_ac_term "$ORIGINAL/.git"), and nothing else: that is $NOT_YOURS, and what it names stays. Only if that directory is this folder's own,"
 [[ ! -L "$HERE/.git" ]] || ( cd -P -- "$GITDIR" && here_in "$HERE" ) \
-  || die "$(_ac_term "$ORIGINAL/.git") is a link to $(shown "$its_git"), and a container can have made that. $NOT_YOURS put a file in its place with this line: gitdir: $(_ac_term "$its_git")"
+  || refuse "$(_ac_term "$ORIGINAL/.git") is a link to $(shown "$its_git"), and a container can have made that. $NOT_YOURS put a file in its place with this line: gitdir: $(_ac_term "$its_git")"
 HELD+=("$COMMON")
 no_jobs; job "$its_common" "$TMP/its" config config; job "$its_git" "$TMP/its" config.worktree config.worktree
-LIMIT=1024 git_haul && whole || die "the settings cannot be read: $(reason)"
+LIMIT=1024 git_haul && whole || failed "the settings cannot be read: $(reason)"
 if ! its_own; then
   [[ "$its_git" == "$its_common" || ! -d "$HERE/.git" || -L "$HERE/.git" ]] \
-    || die "$(_ac_term "$ORIGINAL/.git/commondir") sends git to another repository, $(shown "$its_common"), for this one's branches, objects and settings, and a container can have written that: git has such a file only for a linked worktree. $READ_FIRST Then remove that one file, and nothing else: it is a single line, and no branch, stash or setting of yours goes with it."
-  [[ "$its_git" == "$its_common" ]] || die "the original has its branches and objects in another repository, $(shown "$its_common"), which does not have this folder among its worktrees. A container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") worktree repair"
-  die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, $(shown "$its_git"), and a container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL")"
+    || refuse "$(_ac_term "$ORIGINAL/.git/commondir") sends git to another repository, $(shown "$its_common"), for this one's branches, objects and settings, and a container can have written that: git has such a file only for a linked worktree. $READ_FIRST Then remove that one file, and nothing else: it is a single line, and no branch, stash or setting of yours goes with it."
+  [[ "$its_git" == "$its_common" ]] || refuse "the original has its branches and objects in another repository, $(shown "$its_common"), which does not have this folder among its worktrees. A container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") worktree repair"
+  refuse "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, $(shown "$its_git"), and a container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL")"
 fi
 if [[ "$its_git" == "$its_common" ]]; then
   # Its files are elsewhere then, or nowhere.
@@ -2295,7 +2316,7 @@ if [[ -z "$half" ]]; then
     set +m
     exec 2>&"$words"
     trap '' TTIN TTOU
-    trap 'exit 1' USR1; WORK="$BASHPID"
+    trap 'exit 5' USR1; WORK="$BASHPID"
     exec {end}<"$TMP/life" {LIFE}>&- {words}>&-
     group="$(ps -o pgid= -p "$BASHPID" 2>/dev/null)" || group="$BASHPID"
     [[ "${group//[[:space:]]/}" == "$BASHPID" ]] || die "the copying has no process group of its own; try again"
@@ -2315,4 +2336,4 @@ stoppable
 [[ -z "$half" ]] || die "$(_ac_term "$half") cannot be made: $(reason)"
 wait "$WORKER"; rc=$?
 (( rc <= 128 )) || say ERROR "the copying was stopped by a signal, or waits for the terminal"
-(( rc == 0 )) || exit 1
+(( rc == 0 )) || exit "$(( rc == 5 ? 5 : 1 ))"
