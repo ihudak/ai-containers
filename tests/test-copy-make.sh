@@ -953,6 +953,24 @@ if [[ "$(id -u)" != 0 ]]; then
   [[ "$(said)" == WARNING:*two*lines.env* && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "unreadable: which is said on one line" || fail "unreadable: which is said on one line: $(said)"
 else pass "unreadable: skipped, root may read everything"; fi
 
+# A folder can hide itself, by a list of its own that names itself too. Those that uv, Python,
+# husky and pytest make do, and in every checkout on this branch they would be new files.
+world hide_themselves; mkdir -p "$O/.venv/bin" "$O/.venv/lib/x" "$O/.husky/_" "$O/py/.cache/v" "$O/half/in" "$O/both" "$O/list/deep"
+printf '*\n' | tee "$O/.venv/.gitignore" "$O/.husky/_/.gitignore" "$O/py/.cache/.gitignore" "$O/both/.gitignore" > /dev/null
+commit_in "$O" .husky/pre-commit; commit_in "$O" both/tracked; g "$O" push -q origin main
+printf 'x\n' | tee "$O/.venv/pyvenv.cfg" "$O/.venv/lib/x/y.py" "$O/.husky/_/husky.sh" "$O/py/.cache/v/z" "$O/both/new" > /dev/null; ln -s /usr/bin/env "$O/.venv/bin/python"; chmod 750 "$O/.venv/bin"
+printf '/in/\n' > "$O/half/.gitignore"; printf 'x\n' > "$O/half/in/f"                    # does not name itself: git status shows it
+printf '/.gitignore\n/deep/.gitignore\n' > "$O/list/.gitignore"; printf '*.o\n' > "$O/list/deep/.gitignore"; printf 'x\n' | tee "$O/list/deep/a.o" "$O/list/deep/a.c" > /dev/null
+make
+stands "hide_themselves"
+is "hide_themselves: they are there, with all that is in them" ".husky/_/.gitignore .husky/_/husky.sh .husky/pre-commit .venv/.gitignore .venv/bin/python .venv/lib/x/y.py .venv/pyvenv.cfg both/tracked list/.gitignore list/deep/.gitignore list/deep/a.o py/.cache/.gitignore py/.cache/v/z 750" \
+  "$(cd "$C" && find .husky .venv both half list py ! -type d 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')$(p_stat_mode "$C/.venv/bin")"
+is "hide_themselves: one that would be new there is not, and that is said" "NOTE: not in the copy, since its branch does not ignore them: both/.gitignore and 2 more " "$(said)"
+g "$O" checkout -qb other; g "$O" rm -q --cached .husky/pre-commit; commit_in "$O" .venv/tracked; g "$O" push -q origin other:main; g "$O" checkout -q --detach; g "$O" fetch -q; g "$O" rm -q --cached .venv/tracked; rm -f "${O:?}/.venv/tracked"
+mkdir "$O/gen"; printf 'gen/*\n' >> "$O/.gitignore"; printf '*.o\n' > "$O/gen/.gitignore"; printf 'x\n' > "$O/gen/a.o"      # ignored, but by a list that does not come
+make
+is "hide_themselves: nor one in which the branch has something, or whose list is ignored by another branch alone" "0 .venv/tracked " "$RC $(cd "$C" && find .venv gen ! -type d 2>/dev/null | tr '\n' ' ')"
+
 # ── Submodules, LFS ──────────────────────────────────────────────────────────
 
 world leaf
@@ -1630,6 +1648,7 @@ mkfifo "$TMP/life"
 remove "$half"
 remove "$TMP"
 as_git "$stand" "$way" ls-files
+as_git "$stand" "$way" check-ignore
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false config --list
 source "$ENGINE/sandbox-common.sh"'

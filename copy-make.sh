@@ -79,7 +79,8 @@
 #     another's; those with a git directory elsewhere than in .git/modules; and one whose
 #     commit the original does not have. git in the container brings each of them;
 #   - ignored files that the default branch does not ignore, or that have something of its
-#     own in their place or on their way, also where a sparse checkout leaves that out;
+#     own in their place or on their way, also where a sparse checkout leaves that out. (But a
+#     folder that hides itself, by a .gitignore of its own in it, comes: see hidden());
 #   - all of them, where git cannot tell them from tracked ones: see wanted();
 #   - ignored links into the original, by a whole path, or by a relative one that leads there
 #     from where the copy lies; and those of which nobody could tell;
@@ -1832,7 +1833,7 @@ no_link() {  # <folder> <path in it>: 1 where a link is on that way, which goes 
 wanted() {
   local i p way rest inner="" full="" slow rc=0
   local -a list=() asked=() filled=() left=()
-  local -A yes=() taken=()
+  local -A yes=() taken=() hiding=() source=()
   ( enter "$checkout" && here_in "$HERE" ) || { left_out "it leads out of the original" "$checkout"; return; }
   from_held "$checkout" way
   timed 10 listing > "$TMP/list" 2>"$ERR" || rc=$?
@@ -1877,6 +1878,7 @@ wanted() {
     printf '%s\0' "${asked[@]}" | into "$to" "$folder" check-ignore --no-index -z --stdin > "$TMP/list" 2>"$ERR" || (( $? == 1 )) \
       || die "the ignored files cannot be compared with the copy's rules: $(reason)"
     while IFS= read -r -d '' p; do yes["/$p"]=1; done < "$TMP/list"
+    hidden
   fi
   # Of a folder in which all is ignored git names that, and then what is in it. The whole of
   # it comes where the branch ignores the folder itself, else what it does ignore in there.
@@ -1893,6 +1895,38 @@ wanted() {
   (( ${#filled[@]} == 0 )) || some NOTE "not in the copy, since its branch has something of its own there" "${in_copy:+$in_copy/}${filled[0]}" "${filled[@]:1}"
   (( ${#left[@]} == 0 )) || some NOTE "not in the copy, since its branch does not ignore them" "${in_copy:+$in_copy/}${left[0]}" "${left[@]:1}"
 }
+# hidden, for wanted(): a folder can hide itself, by a .gitignore of its own that names itself
+# too, as uv, husky and pytest make one. The branch does not ignore such a folder, but the copy
+# will, with that file in it. So what is ignored by a list that comes along comes as well, where
+# the branch has nothing in the folder of that list.
+hidden() {
+  local p i way rc=0
+  local -a list=()
+  from_held "$checkout" way
+  for p in "${asked[@]}"; do [[ "$p" != */.gitignore ]] || ! is_free "$folder/${p%/*}" || hiding["/${p%/.gitignore}"]=1; done
+  (( ${#hiding[@]} > 0 )) || return 0
+  printf '%s\0' "${asked[@]}" > "$TMP/asked"
+  timed 60 sources < "$TMP/asked" > "$TMP/list" 2>"$ERR" || rc=$?
+  (( rc != 124 )) || die "git has not said within a minute why it ignores files. A .gitignore can be a pipe by now: $(shown "$checkout")"
+  (( rc <= 1 )) || die "the ignored files cannot be compared with their own rules: $(reason)"
+  # Four words for each: the list, a line in it, the rule there, and the file.
+  mapfile -t -d '' list < "$TMP/list"
+  for (( i = 0; i + 3 < ${#list[@]}; i += 4 )); do
+    p="${list[i]%/.gitignore}"
+    [[ "${list[i]}" != "$p" && "${list[i + 2]}" != '!'* && "${list[i + 3]}" == "$p"/* && -n "${hiding["/$p"]:-}" ]] || continue
+    source["/${list[i + 3]}"]="${list[i]}"
+  done
+  for p in "${!source[@]}"; do ! comes "${source["$p"]}" || yes["$p"]=1; done
+}
+comes() {  # <list>, for hidden(): whether it comes along: by the branch's rules, its own, or those of one that comes
+  local rules="$1" by
+  while [[ -z "${yes["/$rules"]:-}" ]]; do
+    by="${source["/$rules"]:-}"
+    [[ -n "$by" ]] || return 1
+    [[ "$by" != "$rules" ]] || return 0
+    rules="$by"                                            # in a folder further up
+  done
+}
 # fill <path>, for wanted(): one whose place is taken, but for what is in a folder like that.
 fill() {
   [[ -z "$full" || "$1" != "$full"* ]] || return 0
@@ -1904,6 +1938,7 @@ listing() {
   export GIT_OBJECT_DIRECTORY="$to/objects"
   as_git "$stand" "$way" ls-files -o -i --exclude-standard --directory -z
 }
+sources() { as_git "$stand" "$way" check-ignore -v --no-index -z --stdin; }
 # branch_has <file>, for wanted(): reads the branch's paths, and prints the number (from 0) of
 # each line of the file that is one of them, a folder on the way to one, or behind one.
 branch_has() {
