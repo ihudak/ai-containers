@@ -31,6 +31,14 @@ working directory.
   They hold the files git ignores as well, so the project runs at once;
   `SANDBOX_COPIES_IGNORED=off` leaves those out. Off by default. Repo volumes
   (`@name`) stay shared for now.
+- **A copy is made without running anything an agent can have chosen.** No
+  program that the repository's own settings name runs on your machine, but Git
+  LFS and git-crypt work. What makes the copy can write to that copy alone and has
+  no network; `SANDBOX_COPIES_WALL=must` stops a launch where your machine cannot
+  do that, `off` does without. In a copy that you open in an editor, git finds
+  harmless settings and no hooks; the container gets the full ones, read-only. A
+  repository that borrows commits from another one (`git clone --shared`) is not
+  copied, and the message says how to end that.
 - **`./copies.sh` lists and removes sets of copies.** `list` shows who has each
   set and what is unfinished in it, `rm` says what would be lost and asks, and
   `gc` offers the free ones. `./project.sh rm`, `mv` and `gc` take care of a
@@ -45,7 +53,7 @@ working directory.
   `662-copies-refresh-hangs` and `663-copies-planted-repository` hold it, each
   demonstrated failing by the mutations of its number.
 
-<!-- CHECK(copies): comes in the last pass: the wall around the making of a copy and its setting SANDBOX_COPIES_WALL, and what a copy leaves out (rulings 55 to 63) -->
+<!-- CHECK(copies): the entry on how a copy is made, once feat/copies-wall, feat/copies-filters and feat/copies-container-git are merged -->
 
 ### Changed
 

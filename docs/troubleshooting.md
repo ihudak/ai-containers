@@ -56,8 +56,10 @@ This is about [container copies](container-copies.md), the feature that gives ea
 Look at the reason first. The launch says it in brackets, and `./copies.sh list` shows it. The page about copies has a table with [each reason and what to do about it](container-copies.md#what-counts-as-unfinished). These are the ones that surprise people:
 
 - **The pull request is merged, but the branch is still there.** A merge on the server does not delete the branch in the set. Start the set again (`./runme.sh --copy 3`), and in the container: `git switch main`, `git pull`, `git branch -d <branch>`.
+- **`1 commit not pushed`, although the pull request is merged.** Your server made one new commit out of yours ("squash and merge"), and the branch on the server is gone. Do not push again, or the branch comes back there. Delete it in the container: `git switch main`, `git branch -D <branch>`.
 - **There is a new file that no agent made.** The Finder writes `.DS_Store`, and Obsidian writes `.obsidian`, when you open the folder. Delete it, and put the name into the `.gitignore` of the repository or into your own ignore file for git.
-- **The work is in a second checkout.** The launch names its folder: `review/x in .claude/worktrees/review`. `git status` in the main folder does not show it. If git says `Resource busy` when you try to remove that folder, there are [two commands](container-copies.md#what-counts-as-unfinished) that help.
+- **The work is in a second checkout.** The launch names its folder: `review/x in .claude/worktrees/review`. `git status` in the main folder does not show it. If git says `Resource busy` when you try to remove that folder, there are [two commands](container-copies.md#second-checkouts) that help.
+- **`1 new file`, and it is `.claude/`.** There is a second checkout, and git does not ignore its folder. In the container: `echo .claude/worktrees/ >> .git/info/exclude`. Then put this line into the `.gitignore` of the project, for all sets to come.
 - **The other repository of the set is not finished.** All repositories of a set count. Often it is a branch in the specs.
 - **`1 commit of (left behind) 1a2b3c4d5e6f not pushed`.** Somebody made a commit while no branch was checked out, and then went to a branch. The line gives the id of the commit. In the container, give it a branch, and push it: `git switch -c <new branch> 1a2b3c4d5e6f`. If you do not need it, remove the set. Sometimes this is a commit of somebody else that was only looked at, a long time ago: then you can remove the set as well.
 - **`main` was rewritten on the server** (a "force push"). Then your copy has commits that the server no longer has, and they count as not pushed. If nothing in them is yours: in the container, `git fetch origin`, then `git reset --hard origin/main`. This throws away every commit and every change on `main` that is only in this copy.
@@ -128,12 +130,40 @@ The launch says `ERROR:` and the reason. Your own folder is unchanged. To start 
 - **`git 2.32 or newer is needed, and this is 2.25.1`.** Install a newer git on your machine, or work without copies.
 - **`somebody keeps changing ...; try again later`.** A program is writing in your own folder while the copy is made. Wait until it has finished, and launch again.
 - **`.git is a link that leads out of the original`,** or `.git` names a repository somewhere else that does not name this folder in turn. The launcher does not copy from there, because an agent could have written that. The message tells you which command makes it right. Run it **only** if you know that this other folder belongs to your repository. If you do not know it, change nothing there, and make a fresh clone in another folder.
-- **`shows the folder for the copies`.** One of your mounts, for example `EXTRA_MOUNTS=~`, would let the container write to all sets. Mount a smaller folder, or keep the copies somewhere else with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them).
+- **`borrows objects from another repository`.** Your own folder was made with `git clone --shared` or `--reference`, so it needs the files of another folder. There is no copy of such a repository. If you made it so yourself, the message gives you the command that brings everything into your folder. If you did not, an agent can have written this: do what the message says for that case.
+- **`git had not ended after ... seconds`.** Git waits for something in your own folder, for example for a file that is no ordinary file. The message shows what git was asked to do.
+- **`shows the folder for the copies`.** One of your mounts, for example `EXTRA_MOUNTS=~`, would let the container write to all sets, of this project or of another one. Mount a smaller folder, or keep the copies somewhere else with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them).
 - **`is a copy itself, and is not copied`.** You started from a folder in `~/ai-containers-copies`. Start from your own project folder.
 - **`that set has no copy of what this launch mounts`,** after `--copy 1`: the set holds copies of other folders than the ones this launch names. Perhaps `SPECS_PATH` or `SANDBOX_WORKDIR` has changed.
 - **`there is no image ... to run, so nothing is copied`.** Build it first: `./build.sh`, or start with `./runme.sh`.
 
-**It takes very long, and nothing happens.** After 5 seconds a line says `still copying`. Usually there are very many ignored files. A program that git uses to write the files, such as git-lfs, can also wait for something. Ctrl-C stops it, and the next launch removes the half copy.
+### The wall around the copying
+
+The launcher makes a copy behind a wall: what works there can write only to the new copy, and has no network ([why](security.md#what-runs-on-your-machine-when-a-copy-is-made)).
+
+**`WARNING: copies are made without the wall that keeps the copying to its own folder`.** Your machine cannot build the wall. The copy is made all the same. The reason stands in the same line:
+
+| The reason | What you can do |
+|---|---|
+| `docker cannot mount folders read-only with all that is in them` | Your Docker or your Linux is too old for it. The wall needs Docker 25 and Linux 5.12, or newer. |
+| `this runs inside another sandbox` | You started the launch from inside another protected program, for example from the shell of an agent on your Mac. Launch from a terminal of your own. |
+| something else about Docker | Docker runs on another machine, or without the rights of the administrator ("rootless"). There can be no wall then. |
+
+If you do not want to see this line, set `SANDBOX_COPIES_WALL=off` in `sandbox.local.env`. If you want no copy without the wall, set `SANDBOX_COPIES_WALL=must`.
+
+**A filter of your own does not work.** The launch says `a filter did not work`, or stops with an `ERROR:` that names the filter. Behind the wall, a filter has no network, reaches no key agent (`ssh-agent`, `gpg-agent`), and cannot write to your home directory. If you know this filter, and it is in your own git settings, make the copy without the wall this one time:
+
+```bash
+SANDBOX_COPIES_WALL=off ./runme.sh
+```
+
+Do this only for a filter that you set up yourself.
+
+<!-- CHECK(copies): the lines about the wall go by copy-wall.sh and copies-lib.sh on feat/copies-wall (741dddf5); compare them once it is merged -->
+
+### Making a copy takes very long
+
+After 5 seconds a line says `still copying`. Usually there are very many ignored files. A program that git uses to write the files, such as git-lfs, can also wait for something. Ctrl-C stops it, and the next launch removes the half copy.
 
 ## Claude Code bug: `--dangerously-skip-permissions` still asks for permission
 

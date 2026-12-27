@@ -38,7 +38,7 @@ This page uses three words:
 
 - The **original** is your own folder, for example `~/dev/bookstore`. The launcher (`runme.sh` and the scripts beside it) only reads it. It never changes anything there.
 - A **copy** is a complete git repository of its own, made from the original. It shares nothing with the original.
-- A **set** is all the copies that one container works in. Sets belong to a project and have numbers: 1, 2, 3 and so on. A running container has one set, and no other container can have that set at the same time.
+- A **set** is all the copies that one container works in. Sets belong to a project and have numbers: 1, 2, 3 and so on. A running container has one set, and no other container can have that set at the same time. In `./runme.sh --copy 3`, the 3 is the number of the set.
 
 Work gets from one set to another, and to your own folders, in the way it gets from one person to another: commit, push, pull.
 
@@ -50,25 +50,32 @@ Work gets from one set to another, and to your own folders, in the way it gets f
 2. That folder is up to date. In your ai-containers folder, the one that you cloned from GitHub: `git pull`, and then `./sync-to-projects.sh`.
 3. You have git 2.32 or newer: `git --version`.
 4. Your project is a git repository with a remote named `origin`. The same is true for your specs, if you use a specs repository. `git -C ~/dev/bookstore remote -v` must show a line that begins with `origin`. A folder without this is not copied. It stays shared, and the launch says so.
-5. A container can log in to your git server, because the work leaves a container only by `git push`. If you never pushed from a container, do this once: [One-time login inside a fresh group](groups.md#one-time-login-inside-a-fresh-group). If the address of your `origin` begins with `git@` or `ssh://`, the container uses the SSH keys in the folder of its group on your machine, usually `~/.ai-containers/default/.ssh`.
+5. The address in this line must lead to a server. If you see a folder on your machine instead, such as `/home/you/git/bookstore.git`, no container can fetch from it or push to it. Give the repository an `origin` on a server first.
+6. A container can log in to your git server, because work leaves a container only by `git push`. All containers of a project use the logins of its [group](groups.md), a home folder that they share. If you never pushed from a container, log in there once: [One-time login inside a fresh group](groups.md#one-time-login-inside-a-fresh-group). If the address of your `origin` begins with `git@` or `ssh://`, the container uses the SSH keys of the group, on your machine usually in `~/.ai-containers/default/.ssh`. This shows whether it works: start a container as you do today, and type `git ls-remote origin` in your project. It must list the branches of the server.
+7. If agents make second checkouts in your project (`git worktree`), put the line `.claude/worktrees/` into its `.gitignore`, commit it, and push it. [Why](#second-checkouts).
 
-**Then switch it on,** in three lines:
+**Then switch it on.** First write one line into your own settings for this project. They are in the file `sandbox.local.env`, which is not in git. Open it, for example with `nano`:
 
 ```bash
 cd ~/dev/bookstore/.ai-containers
-$EDITOR sandbox.local.env
-./runme.sh
+nano sandbox.local.env
 ```
 
-`$EDITOR` stands for your editor, for example `nano` or `code`. Add this line at the end of the file, and save it:
+Add this line at the end of the file, and save it:
 
 ```
 SANDBOX_COPIES=on
 ```
 
+Then start a container:
+
+```bash
+./runme.sh
+```
+
 That is all. The launch now says `COPIES: set 1, new:` and the names of your repositories. From now on, each `./runme.sh` in this project gives its container a set.
 
-If your specs are in a repository of their own, `SPECS_PATH` must name it, as without copies: in your shell profile, or in the same file, for example `SPECS_PATH=~/dev/specs`.
+If your specs are in a repository of their own, `SPECS_PATH` must name it, as without copies. Set it in your shell profile, or in the same file, for example `SPECS_PATH=~/dev/specs`. If both set it, the one in the profile counts. `echo $SPECS_PATH` shows what the profile says.
 
 **The three values:**
 
@@ -121,7 +128,7 @@ git commit -m "Search by author"
 git push origin feat/PRD-12-3
 ```
 
-(Do not write `git push -u`. The settings of a repository are read-only in a container, so git cannot remember what `-u` asks for.)
+(Name the branch each time, and leave out `-u`. The settings of a repository are read-only in a container, so git cannot remember which branch of the server belongs to yours. If you write `git push -u`, the push works, but git prints two lines with `could not write config file`, and then says `set up to track`, which is not true. To get what somebody else pushed to your branch: `git pull origin feat/PRD-12-3`.)
 
 Now you can open the pull request on the web page of your git server, as you always do.
 
@@ -196,7 +203,10 @@ If an agent made a branch in `/workspace/specs`, do the same there: `cd /workspa
 
 Do the same in set 2: `./runme.sh --copy 2` on your machine, then in the container `git switch main; git pull --prune; git branch -d fix/readme`, and `exit`.
 
-If git says that the branch is `not fully merged`, look at the pull request. If your server made one new commit out of all your commits ("squash and merge"), git cannot see that your work is in `main`. When the page of the pull request says that it is merged, delete the branch with `git branch -D feat/PRD-12-3`. If it is not merged, keep the branch.
+**If git says that the branch is `not fully merged`,** look at the page of the pull request. Some servers make one new commit out of all your commits ("squash and merge"). Then your work is in `main`, but git does not know it. Until you delete the branch, the launch even says `1 commit not pushed`.
+
+- The page says that the pull request is merged: delete the branch with `git branch -D feat/PRD-12-3`. Do not push it, or the deleted branch comes back on the server.
+- It is not merged: keep the branch.
 
 If you use the Shipwright plugins for Claude Code, `/workflows-core:after-merge` does this cleaning for you.
 
@@ -226,25 +236,33 @@ A set is free when no launch has it, and **every** repository in it is finished.
 | The launch says | What it means | What you can do |
 |---|---|---|
 | `2 files changed` | Files have changes that are not committed. | Commit and push them. Or, if you do not want them, take them back: `git restore <file>`. |
-| `1 new file` | There is a file that git does not know. | Commit it, delete it, or add its name to `.gitignore`. |
+| `1 new file` | There is a file that git does not know. | Commit it, delete it, or add its name to `.gitignore`. If it is `.claude/` with a second checkout in it, do not delete it: [see below](#second-checkouts). |
 | `1 stash` | Somebody used `git stash`. | `git stash pop`, then commit. Or, if you do not need it: `git stash drop`. |
 | `rebase half done`, `merge half done` and the like | A command of git was begun and not finished. | `git status` gives you the command to finish it, and the command to stop it. |
-| `1 commit not pushed` | A commit is not on the server. | `git push origin HEAD` |
+| `1 commit not pushed`, or `1 commit of feat/isbn not pushed` | A commit of this branch is not on the server. | First look whether there was a pull request for this branch, and whether it is merged. If so, your work is in `main` in another form: `git switch main`, `git branch -D <branch>`. If not: `git push origin <branch>`. |
 | `fix/readme`, or another name of a branch. `./copies.sh list` says `all pushed, branch remains` | There is a branch besides the default one, and its commits are on the server. | When it is merged: `git switch main`, `git pull`, `git branch -d <branch>`. |
 | `stands on no branch` | No branch is checked out. Git calls this "detached HEAD". | If you made commits there: `git switch -c <new branch>`, then push. If not: `git switch main`. |
 | `1 commit of (left behind) 1a2b3c4d5e6f not pushed` | Somebody made a commit while no branch was checked out, and then went to a branch. No branch has this commit. The line gives its id. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
 | `index.lock left by a git that was stopped` | A git was killed while it wrote. | Make sure that no git runs in this set any more. Then delete the file: `rm .git/index.lock`. |
-| any of these, and then `in .claude/worktrees/review` or another folder | The work is in a second checkout, or in another repository inside the copy. | Go into that folder, and finish the work there. For a second checkout, see below. |
+| any of these, and then `in .claude/worktrees/review` or another folder | The work is in a second checkout, or in another repository inside the copy. | Go into that folder, and finish the work there. For a second checkout, [see below](#second-checkouts). |
 | `not checked:` and a reason | The launcher could not look at everything. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
 
 **Why does a pushed branch count?** Nothing would be lost. But you will probably come back to it, for example when somebody comments on the pull request. So the set waits for you.
 
-**Second checkouts.** Agents like to make a second checkout with `git worktree`, for example in `.claude/worktrees/`. That folder is often ignored by git, so `git status` does not show the work in it. The launcher looks there too.
+### Second checkouts
 
-When the work is finished, the way depends on the container:
+Agents like to make a second checkout with `git worktree`, for example in `.claude/worktrees/`. The launcher looks for work there too, also when git ignores that folder and `git status` says nothing about it.
+
+**Let git ignore the folder.** Put `.claude/worktrees/` into the `.gitignore` of your project, once, best before you switch copies on. If git does not ignore it, the second checkout itself counts as `1 new file`, and the set is never free while it is there. In a set that you have already, this line helps. Type it in the container, in the folder of the repository:
+
+```bash
+echo .claude/worktrees/ >> .git/info/exclude
+```
+
+**When the work in a second checkout is finished,** and committed and pushed, the way depends on the container:
 
 - In the same container that made the checkout: `git worktree remove .claude/worktrees/review`, and then `git branch -d review/x`.
-- In a container that you started later: git cannot remove the folder there. Do not try, because it can leave half of the folder behind. Type these two commands instead, in the folder of the repository:
+- In a container that you started later, git cannot remove the folder. Do not try, and do not delete it by hand: half of it stays behind, and then the set is held by `files changed`. Type these two commands instead, in the folder of the repository:
 
 ```bash
 git -C .claude/worktrees/review checkout --detach origin/HEAD
@@ -253,9 +271,13 @@ git -C .claude/worktrees/review branch -D review/x
 
 The first one takes the second checkout off its branch, the second one deletes the branch. You do not have to know the names: `./copies.sh list` prints both commands for you, ready to copy.
 
-`branch -D` does not ask whether the branch is merged, so look at the pull request first. After this, a folder with the files of the default branch stays behind. It does no harm, and it does not keep the set from being free.
+`branch -D` does not ask whether the branch is merged, so look at the pull request first. After this, a folder with the files of the default branch stays behind. If git ignores it, it does no harm, and it does not keep the set from being free.
 
 A second checkout must lie **inside** the copy. The launcher cannot look at one that lies somewhere else in the container, for example in `/workspace` itself. A set with such a checkout never becomes free. Push what you need, and remove the set with `./copies.sh rm`.
+
+When you leave a container in which a second checkout was made, you can see `WARNING: the session made .git files or links in a writable mount`. A second checkout has such a file. The warning is there because git on your machine would follow it: see item 8 on the [security page](security.md#security-model-restricted-mode).
+
+### What does not count
 
 **Files that git ignores do not count.** A changed `.env`, a local database or `node_modules` do not keep a set from being free. The same is true for `.claude/settings.local.json`, where Claude Code writes down what you allowed it. These files stay in the set, and the next container that gets this set finds them there. They are only lost when the set is removed, and you see a list of them before that.
 
@@ -290,9 +312,29 @@ ERROR: set 1 is in use by bookstore-1-48211. End that first, or take another set
 ERROR: there is no set 9. There are: 1 2. To make one: ./runme.sh --copy new
 ```
 
+Sometimes the first message says `in use by a launch` and names no container. Then a container of this set is just starting, or it has just ended and the launcher still looks at the set. Wait a moment, and try again.
+
 **An old `runme.sh` does not pass these arguments on.** Look at the last line of yours. In a new one it is `./sandbox.sh "$@"`. If the `"$@"` is missing, `./runme.sh --copy 3` starts without `--copy 3`: when copies are on, a `NOTE:` tells you so and gives you the line to use, but when copies are off, it works in your own folders and says nothing. Use `sandbox.sh` in the same folder, with the network mode and the folder: `./sandbox.sh --copy 3 restricted ..`
 
 <!-- CHECK(copies): with an old runme.sh the line about a set that is left alone still says ./runme.sh --copy <n>, which does nothing there; it is being mended in the launcher. Then one sentence here: the lines of a launch give the command that works for you -->
+
+### Getting a branch into a set
+
+This is the way to go on with a branch that you pushed from somewhere else, and also to look at a branch of a colleague. In the container, in the folder of the repository:
+
+```bash
+git fetch origin
+git switch feat/search
+```
+
+Git prints two lines with `error: could not write config file`, and then `set up to track`. You can ignore all three. The errors do no harm, and the last line is not true: git cannot remember where the branch comes from, because the settings are read-only. So name the branch when you pull and push:
+
+```bash
+git pull origin feat/search
+git push origin feat/search
+```
+
+The branch then belongs to this set, and keeps it from being free. If you only wanted to look, go back and delete it: `git switch main`, `git branch -D feat/search`. The branch on the server stays.
 
 ## Looking and tidying
 
@@ -330,6 +372,7 @@ You can also see these words:
 | `not checked: ...` | The set could not be looked at, and the reason follows. Nobody knows what is in it, so it counts as unfinished. |
 | `half made` | A launch was stopped while it made the copies. Nothing is lost: no container ever had them. The next launch clears them away. |
 | `half removed` | Somebody stopped `rm` or `gc` in the middle. What was there is gone in part. The next launch clears the rest away. |
+| `a launch` under `CONTAINER` | A container of this set is just starting, or has just ended. Wait a moment, and look again. |
 | `?` under `CONTAINER` | Docker does not answer, so nobody can tell who has the set. Start Docker, and try again. |
 
 **Remove one set.** `rm` first lists everything that you would lose, and then asks. Only the word `yes` removes the set. With every other answer, nothing happens:
@@ -396,25 +439,37 @@ A new copy looks like a fresh clone of your repository that is ready to work wit
 
 - The complete history, with all branches and tags of the server, as your own folder knew them. The default branch is checked out, and is brought up to date when the container starts.
 - `origin`, which is the same server address as in your own folder. `git pull` and `git push` work on the default branch at once.
-- The settings and hooks of the repository (`.git/config`, `.git/hooks`), and your private ignore list (`.git/info/exclude`).
+- The settings and hooks of the repository (`.git/config`, `.git/hooks`), and your private ignore list (`.git/info/exclude`). The container has all of them. If you open the copy on your machine, git finds only a few of the settings there: see [below](#git-in-a-copy-on-your-machine).
 - The files that git ignores, such as `.env`, `node_modules` and `.venv`. So the project runs at once, without a new `npm install`.
 - Submodules, the content of Git LFS files, and the key of git-crypt, as far as your own folder has them.
 
 **Not in the copy, because it is yours:**
 
 - Your changes that are not committed, new files that git does not know, and your stashes.
-- Your own branches. If you want a container to go on with your branch, push it first. Then, in the container: `git fetch origin`, and `git switch <branch>`.
+- Your own branches. If you want a container to go on with your branch, push it first. Then [get it in the container](#getting-a-branch-into-a-set).
 
 All this stays in your own folder, unchanged.
 
-**Not in the copy, for other reasons:**
+**Not in the copy, for other reasons.** Most projects have nothing of this. If yours has, the launch says so in a line that starts with `NOTE:` or `WARNING:`. Read these lines.
 
-- Other repositories and second checkouts (`git worktree`) that lie in a folder that git ignores. A `NOTE:` names the first of the repositories.
+| Left out | What you can do about it |
+|---|---|
+| Other repositories, and second checkouts (`git worktree`), in a folder that git ignores | Clone them again in the container, or mount them with `EXTRA_MOUNTS`. |
+| Hooks that are links | They do not run in a container of this set. Put a file in the place of the link in your own folder, and make a new set. |
+| Submodules inside submodules, and submodules with an unusual name or place | The line gives you the command that gets them. Type it in the container. |
+| Links inside `.git`, and ignored links that lead into your own folder | Put what they lead to in their place. |
+| An ignored file that the default branch does not ignore, or where it has a file of its own | Copy it into the set by hand if you need it. |
+| What a filter of your own makes of files | The files are there as git stores them. [The security page](security.md#container-copies) says which filters run. |
+
+These are left out as well, and nothing is said:
+
 - The content of `.ai-containers`. The folder is there, but it is empty and read-only. (If your team keeps `.ai-containers` in git, its files are there, read-only as well.) So always start containers from your own project folder, never from a copy.
 - The branches of other remotes than `origin`, and git notes.
 - The dates of folders and of the files that git knows: they are new. The access lists of macOS and Linux do not come along either. A folder that has such a list is open to its owner alone in the copy. An ignored file keeps its date and its permissions.
 
-When a copy has to do without something else, the launch says so in a line that starts with `NOTE:` or `WARNING:`. Read these lines.
+**When there is no copy at all:** a repository that borrows commits from another one on the same machine (`git clone --shared` or `--reference`) is not copied. The launch stops, and its message gives you the command that ends the borrowing.
+
+<!-- CHECK(copies): this table and the borrowed commits go by copy-make.sh on feat/copies-filters (d955fc62); prove the lines with a launch once it is merged -->
 
 **A copy without the ignored files.** If they are very many, or if you do not want them in a container, set this in `sandbox.local.env`:
 
@@ -424,10 +479,7 @@ SANDBOX_COPIES_IGNORED=off
 
 It counts for copies that are made from now on. An agent then has to install the packages of the project itself.
 
-**A copy keeps the settings and hooks of the day when it was made.** If you change `.git/config` or a hook in your own folder, the sets that are there do not get the change. A new set does: `./runme.sh --copy new`, or remove the old one first.
-
-<!-- CHECK(copies): comes in the last pass: a table "What a copy leaves out": hooks that are links, submodules inside submodules, and copies of a repository that borrows objects from another one are refused (rulings 57 and 59) -->
-<!-- CHECK(copies): comes in the last pass: in a copy that you open on your machine git has only a short list of plain settings and no hooks; the container gets the full ones (rulings 58 and 61) -->
+**A copy keeps the settings and hooks of the day when it was made.** If you change `.git/config` or a hook in your own folder, or the address of `origin`, the sets that are there do not get the change. A new set does: `./runme.sh --copy new`. Or remove the old one with `./copies.sh rm`, and launch again.
 
 **What stays shared.** Some folders are not copied, and the launch says why in one line for each of them. For example:
 
@@ -460,9 +512,24 @@ Three things to know:
 
 - **A set that you only look at can still be free.** The next `./runme.sh` can take it, even if it is open in your editor.
 - **What you change there counts.** If you change or add a file, the set is no longer free. Some programs add files by themselves: the Finder makes `.DS_Store`, and Obsidian makes a folder `.obsidian`. Put such names into the `.gitignore` of the repository, or into your own ignore file for git (usually `~/.config/git/ignore`). The launcher reads both.
-- **Be careful with programs that run code from the folder.** An agent wrote there. [The security page](security.md#container-copies) says more.
+- **Be careful with programs that run code from the folder.** An agent wrote there. This is true above all while the container still runs, because the launcher looks for new repositories in the copy only when it ends. The security page says [what stays open](security.md#what-stays-open).
 
-**Another place.** Set it in `sandbox.local.env`, as a full path that begins with `/`:
+### Git in a copy on your machine
+
+Your editor runs git by itself when you open a folder. So a copy on your machine has only harmless settings: names and mail addresses, line endings, the addresses of servers. It has no hooks. Your shortcuts (`alias`), `pull.rebase`, `core.hooksPath` and the like do not count there. The container has the full settings and all hooks, as they were in your own folder.
+
+This means for you:
+
+- **Commit and push from the container,** not from the copy on your machine. There, no hook checks your commit, and with Git LFS a push can fail.
+- If `origin` is a folder on your machine, or needs a helper program (`codecommit::`, `hg::`), you cannot push or pull from the copy on your machine at all. The launch says so in a `WARNING:`. It works in the container, if the container can reach the address.
+- If your own folder is a partial clone (`git clone --filter`), git in the copy on your machine cannot show older versions of files. The container can.
+- What you set there with `git config` does not reach the container.
+
+<!-- CHECK(copies): goes by feat/copies-filters (typed(), rulings 58, 65, 66) and feat/copies-container-git; prove it in a real container and an editor once both are merged -->
+
+### Another place for the copies
+
+Set it in `sandbox.local.env`, as a full path that begins with `/`:
 
 ```
 SANDBOX_COPIES_DIR=/Users/me/work/copies
@@ -527,30 +594,70 @@ Perhaps you already have copies that you made yourself: `~/dev/bookstore`, `~/de
 
 ### What one machine needs
 
-1. **The new ai-containers.** In your ai-containers folder: `git pull`.
-2. **The project brought up to date.** In the same folder: `./sync-to-projects.sh`.
-3. **git 2.32 or newer.** `git --version` shows yours.
-4. **The setting.** Add `SANDBOX_COPIES=on` to the `sandbox.local.env` of the project. Do not use `sandbox.env` for this: if your team keeps it in git, the setting would come to all machines at once.
-5. **A new image.** You do not have to do anything for this: the next `./runme.sh` builds it before it starts the container. If you start with `./sandbox.sh`, run `./build.sh` first. With an old image everything works, but the copies are not brought up to date when the container starts.
+First save your unfinished work: step 1 below. Then a machine needs these five things, and the steps give you the commands:
 
-Before you do steps 4 and 5, read the next part. Your unfinished work should be on the server first.
+- the new version of ai-containers;
+- your project brought up to date with it;
+- git 2.32 or newer;
+- a new image, which the first launch builds by itself;
+- the setting `SANDBOX_COPIES=on`.
 
 ### Step by step, without losing work
 
-You delete no folder before step 6.
+You delete no folder before step 7.
 
-**1. End the containers that work in your copies.** `docker ps` shows which ones run.
+**1. Save your unfinished work.** End the containers that work in your copies: `docker ps` shows them, and `exit` in the container ends it. Then go into **every** copy, also into the one that you will keep. In each of them:
 
-**2. Push what is unfinished, in every copy.** Commit what you want to keep, and push each branch: `git push origin <branch>`. Do this in the folder that you will keep, too. A container will not see your own branches there, only what is on the server.
+Look which branch you are on, and what is not committed. The first line gives the branch:
+
+```bash
+git status
+```
+
+If it says `On branch main`, **make a branch first.** Else your unfinished work goes straight to `main` on the server. This is also right if you have already committed on `main`:
+
+```bash
+git switch -c <new branch>
+```
+
+Now commit what you want to keep, and push the branch:
+
+```bash
+git add <files>
+git commit -m "Work in progress"
+git push origin <branch>
+```
+
+Look whether you have put changes aside at some time:
+
+```bash
+git stash list
+```
+
+If this prints nothing, there are none. If it prints a line, `git stash pop` brings the newest changes back. Commit and push them in the same way.
+
+If the copy has more branches of your own, push each of them: `git push origin <branch>`. A container will not see your own branches in your folder, only what is on the server.
+
+**2. Bring this machine up to date.** In your ai-containers folder:
+
+```bash
+git pull
+./sync-to-projects.sh
+git --version
+```
+
+The last line must show 2.32 or more.
 
 **3. Choose the folder of each repository that you keep.** From now on this is your original. Point the settings at it:
 
 - `SPECS_PATH` names the specs folder that you keep. Look in your shell profile (`~/.zshrc` or `~/.bashrc`) and in the project's `sandbox.local.env`. If both set it, the one in the profile counts.
 - `SANDBOX_WORKDIR` names the project folder that you keep. If the `.ai-containers` folder that you start from lies in that folder, there is nothing to do: the usual value `..` is right.
 
-**4. Switch copies on, and start a container.** This is described in [Switching it on](#switching-it-on). Work with it for as long as you want. Go on with the next step only when you are happy with it.
+**4. Switch copies on, and start a container.** This is described in [Switching it on](#switching-it-on). Set it in `sandbox.local.env`, not in `sandbox.env`: if your team keeps that file in git, the setting would come to all machines at once. The first `./runme.sh` also builds the new image. (If you start with `./sandbox.sh`, run `./build.sh` first. With an old image everything works, but the copies are not brought up to date when the container starts.)
 
-**5. Look into every old copy that you want to delete.** Go into the folder, for example with `cd ~/dev/bookstore2`, and run these commands:
+**5. Go on with your work in a set.** In the container, get the branch that you pushed in step 1: `git fetch origin`, then `git switch <branch>`. Git prints two error lines that do no harm: [Getting a branch into a set](#getting-a-branch-into-a-set) explains them. Work like this for as long as you want. Go on with the next step only when you are happy with it.
+
+**6. Look into every old copy that you want to delete.** Go into the folder, for example with `cd ~/dev/bookstore2`, and run these commands:
 
 ```bash
 git fetch --prune
@@ -576,7 +683,7 @@ You may delete the folder when all of this is true:
 
 If one of these is not true, push or save what you find, and run the commands again.
 
-**6. Delete the old copy.**
+**7. Delete the old copy.**
 
 - If it has its own `.ai-containers` folder, it is a project of its own. First run `./project.sh rm ~/dev/bookstore2` in your ai-containers folder. It shows what it will remove, and asks: the setup, the image, and working copies in Docker volumes if there are any. Read that list. Your files in the folder stay. Before you do that, compare its `sandbox.local.env` and `sandbox.conf` with those of the project that you keep.
 - If `.git` in the old copy is a file and not a folder, the copy is a checkout of another repository. Go to that repository (it is in the first line of `git worktree list`), and run `git worktree remove ~/dev/bookstore2` there. Git refuses if there are changed or new files. It does not warn you about ignored files.
@@ -589,10 +696,19 @@ You are not sure about one of your copies? Keep it. Nothing uses it any more, an
 ## Questions and answers
 
 **I changed something in my own folder. Why does the container not see it?**
-With copies on, containers do not work in your folder. Commit and push your change, and then run `git pull` in the container.
+With copies on, containers do not work in your folder. Commit and push your change. Then, in the container: `git pull` on the default branch, or `git pull origin <branch>` on another one.
 
 **How do I get the work of a container into my own folder?**
 The agent pushes its branch. Then, in your own folder: `git fetch`, and `git switch <branch>`. Or wait until it is merged, and run `git pull`.
+
+**My development server runs in both containers. How do I open each one?**
+Write only the port of the container into `sandbox.local.env`: `PREVIEW_PORTS=3000`. Docker then gives each container a port of its own on your machine. `docker port <container>` shows it, for example `docker port bookstore-2-2104485`. Do not write `PREVIEW_PORTS=3000:3000`. A fixed port of your machine can belong to one container only, so the second launch stops with `port is already allocated`.
+
+**Can I look at the branch of a colleague?**
+Yes: [Getting a branch into a set](#getting-a-branch-into-a-set).
+
+**Do I have to log in again in each set?**
+No. The logins belong to the [group](groups.md), and all sets use them.
 
 **Can I have two containers in the same set?**
 No. That is the situation this feature is there to avoid.
@@ -620,7 +736,7 @@ No. A set is free when everything is on the server and no branch besides the def
 Yes. Each project has its own setting and its own sets.
 
 **My tests need a git repository, and it is in git as a folder of the project. Why is no set ever free?**
-A repository that is kept in git as ordinary files (a "bare" one, usually for tests) looks like one with work in it. The launcher cannot tell the two apart, so a set of such a project is never free. Go back to a set with `--copy`, or remove it with `./copies.sh rm` when you have finished.
+A repository that is kept in git as ordinary files (a "bare" one, usually for tests) looks like one with work in it. The launcher cannot tell the two apart, so a set of such a project is never free. The launch names such folders in a `WARNING:`. Go back to a set with `--copy`, or remove it with `./copies.sh rm` when you have finished.
 
 **Can I switch it off again?**
 Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back to one with `./runme.sh --copy 3`, and `./copies.sh list` still shows them.
@@ -634,6 +750,7 @@ Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back 
 - **A Python `.venv` holds the path where it was made.** In a set the project has another path, so make the `.venv` again there. See [Troubleshooting](troubleshooting.md#python-venv-names-the-old-path).
 - **A copy shows the ignored files as they are at that moment.** Do not start a new set while `npm install` or a build runs in your own folder. Files can be missing then.
 - **File names that differ only in upper and lower case,** such as `Readme.md` and `README.md` in one folder, are one file for the usual disk of a Mac. A set with such a repository works, but it never becomes free. The launch says so.
+- **A repository that borrows commits from another one** (`git clone --shared` or `--reference`) is not copied until you end the borrowing. The message of the launch gives you the command.
 - **On a Windows drive (`/mnt/c`), the launcher does not remember its answers.** Keep the copies in the Linux file system of WSL.
 - **The clock of your machine must be right.** If it is behind while you edit a file in a set that nobody has, and is put right later, the launcher can miss this change.
 - **The containers still share other things:** the home folder of their [container group](groups.md) with its logins and caches, and your git server.
