@@ -20,9 +20,10 @@ SCRIPT="$ENGINE_DIR/copy-make.sh" JUDGE="$ENGINE_DIR/copy-judge.sh"
 # shellcheck source=portability.sh
 source "$(dirname "${BASH_SOURCE[0]}")/portability.sh"
 
-fails=0
+fails=0 skips=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
+skip() { printf 'SKIP: %s\n' "$1"; skips=$((skips + 1)); }      # what cannot be asked on this machine, and why
 
 [[ -f "$SCRIPT" ]] || { printf 'SCAFFOLD-FAILED: no copy-make.sh under %s\n' "$ENGINE_DIR"; exit 1; }
 command -v git >/dev/null 2>&1 || { printf 'SCAFFOLD-FAILED: no git\n'; exit 1; }
@@ -441,7 +442,7 @@ PL
   filtered filter_quiet ''; globally filter.up.process "$TMP/bin/speaks smudge error"
   make
   [[ "$RC" == 0 && "$(said)" == WARNING:*b.up* ]] && pass "filter_quiet: a process that fails without a word is said" || fail "filter_quiet: a process that fails without a word is said: $RC $(said)"
-else pass "filter_cleans: skipped, no perl"; fi
+else skip "filter_cleans: no perl"; fi
 # What the texts do not show: a program that the user's own filter comes to in the copy. An
 # agent has committed it, by names that only the disk or the shell puts together, and with a
 # filter of its own, so that it is written first.
@@ -594,6 +595,23 @@ for f in "$TILDE/repo.ignore" "$HOME/repo.ignore"; do
   [[ "$(said)" == "WARNING: core.excludesFile does not count,"*": $f "* ]] && pass "excludes_file: which is said" || fail "excludes_file: which is said: $(said)"
 done
 
+# A program in the PATH can be a link into the original, where a container can write.
+world program_is_a_link; mkdir "$O/tools" "$TMP/linked"; cp "$TMP/bin/spy" "$O/tools/git-crypt"; ln -s "$O/tools/git-crypt" "$TMP/linked/git-crypt"; rm -f "${TMP:?}/ran"
+commit_in "$O" .gitattributes '*.up filter=git-crypt'; commit_in "$O" b.up small; g "$O" push -q origin main; g "$O" config filter.git-crypt.smudge '"git-crypt" smudge'
+PATH="$TMP/linked:$PATH" make
+is "program_is_a_link: the repository asks for it" "0 small 1" "$RC $(cat "$C/b.up") $(grep -c '^NOTE: .*git-crypt is not in your PATH, or is there from the original' "$TMP/err")"
+g "$O" config --unset filter.git-crypt.smudge; globally filter.git-crypt.smudge '"git-crypt" smudge'
+PATH="$TMP/linked:$PATH" make
+is "program_is_a_link: so do the user's own settings" "0 small 1" "$RC $(cat "$C/b.up") $(grep -c '^NOTE: .*git-crypt in your PATH leads into the original' "$TMP/err")"
+unspied "program_is_a_link: it does not run"
+# What a filter of the user's own sees of the user's settings: nothing by which it would start
+# another program, or write elsewhere.
+world filter_sees; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; rm -f "${TMP:?}/seen"
+for f in lfs.extension.x.smudge lfs.extension.x.clean lfs.storage lfs.customtransfer.x.path lfs.standalonetransferagent lfs.https://example.invalid.standalonetransferagent hook.x.command core.hooksPath core.fsmonitor url.x.insteadOf lfs.concurrenttransfers; do globally "$f" 1; done
+globally filter.up.smudge "git config --list --name-only >> '$TMP/seen'; cat"
+make
+is "filter_sees: only what is harmless" "0 lfs.concurrenttransfers " "$RC $(grep '^lfs\.\|^hook\.\|^url\.\|^core\.\(hookspath\|fsmonitor\)' "$TMP/seen" | grep -v '^lfs\.\(url\|skipdownloaderrors\)$' | sort -u | grep -v '^core\.\(hookspath\|fsmonitor\)$' | tr '\n' ' ')"
+
 # One that names no file overrules the user's own ignore file nevertheless.
 world excludes_missing; cp "$TMP/gitconfig" "$TMP/gitconfig.was"; printf '*.glob\n' > "$HOME/glob.ignore"; git config --file "$TMP/gitconfig" core.excludesFile "$HOME/glob.ignore"; printf 'x\n' > "$O/1.glob"
 for f in "$TMP/nowhere" ""; do
@@ -621,7 +639,7 @@ if git -C "$O" sparse-checkout set --cone --sparse-index in >/dev/null 2>&1; the
   make
   stands "sparse_index: a change in a file that is left out"
   no_file "sparse_index: it is not in the copy" out/deep/t.env
-else pass "sparse_index: skipped, this git has none"; fi
+else skip "sparse_index: this git has none"; fi
 # Objects of another repository's, which a container can have named: there is no copy with them,
 # and what the message says to run ends that.
 world lender; commit_in "$O" b.txt; g "$O" push -q origin main; lender="$O"; O="$TMP/orig/borrower" WATCH=("$lender"); clone "$lender" "$O" --shared; g "$O" remote set-url origin "$R"; printf 'x\n' > "$O/1.env"
@@ -648,7 +666,7 @@ for f in --no-sparse-index --sparse-index; do
   world "left_out$f"; mkdir -p "$O/in"; commit_in "$O" in/a; for i in t.env deep/same.env f.env l.env/x b; do commit_in "$O" "out/$i" main; done
   g "$O" update-index --add --cacheinfo "160000,$(git -C "$O" rev-parse HEAD),out/sub"; g "$O" commit -qm sub; g "$O" push -q origin main; g "$O" checkout -qb feat/x
   left_out_ones "$O" "$f"
-  if [[ "$f" == --sparse-index ]] && ! LC_ALL=C grep -q sdir "$O/.git/index"; then chmod 755 "$O/out/deep"; pass "left_out: skipped, this git has no sparse index"; continue; fi
+  if [[ "$f" == --sparse-index ]] && ! LC_ALL=C grep -q sdir "$O/.git/index"; then chmod 755 "$O/out/deep"; skip "left_out: this git has no sparse index"; continue; fi
   make
   stands "left_out: files main has in a folder that its sparse checkout leaves out, $f"
   is "left_out: there is only what nobody tracks, and no folder with nothing in it" "out out/plain.env" "$(cd "$C" && find out | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
@@ -769,7 +787,7 @@ if [[ -n "$gnu_chmod" ]]; then
   stands "chmod_link: links that main does not ignore, with GNU's chmod"
   is "chmod_link: what they lead to has its modes" "400 555 555" "$(p_stat_mode "$TMP/orig/kept/one") $(p_stat_mode "$TMP/orig/kept/sub") $(p_stat_mode "$TMP/orig/kept")"
   chmod 755 "$TMP/orig/kept" "$TMP/orig/kept/sub"
-else pass "chmod_link: skipped, no GNU chmod here"; fi
+else skip "chmod_link: no GNU chmod here"; fi
 
 # A name that is a pattern for a shell.
 world star; printf '\\*\n' >> "$O/.git/info/exclude"; mkdir "$O/odd" "$O/.git/git-crypt"; for f in '*' 'odd/*' odd/untracked '.git/git-crypt/*'; do printf '%s\n' "$f" > "$O/$f"; done
@@ -920,7 +938,7 @@ if (( ${#lets[@]} > 0 )); then
     WAS="$PATH"; PATH="$TMP/onenumber:$PATH"; make; PATH="$WAS"
     is "listed: a list counts, also where another folder has the same number" "0 750 700 750" "$RC $(p_stat_mode "$C/ignored/a") $(p_stat_mode "$C/ignored/b") $(p_stat_mode "$C/ignored/c")"
   fi
-else pass "listed: skipped, no access lists can be made here"; fi
+else skip "listed: no access lists can be made here"; fi
 
 # macOS can lock a file, and cp takes the lock along.
 if command -v chflags >/dev/null 2>&1; then
@@ -933,7 +951,7 @@ x.env'; g "$O" push -q origin main; g "$O" checkout -qb feat/x; commit_in "$O" .
   rm -rf "${C:?}" 2>/dev/null; [[ ! -e "$C" ]] && pass "locked: the copy can be removed" || fail "locked: the copy cannot be removed: $(find "$C" | head -n 3 | tr '\n' ' ')"
   rm -rf "${S:?}" 2>/dev/null; [[ ! -e "$S" ]] && pass "locked: and what is for the container" || fail "locked: what is for the container cannot be removed"
   is "locked: the original's are locked as before" "uchg" "$(ls -ldO "$O/ignored/lib/f" | awk '{ print $5 }')"
-else pass "locked: skipped, files cannot be locked so here"; fi
+else skip "locked: files cannot be locked so here"; fi
 
 if [[ "$(id -u)" != 0 ]]; then
   world unreadable; mkdir -p "$O/ignored/db"; printf 'x\n' > "$O/ignored/db/1"; printf 'x\n' > "$O/ignored/key"; printf 'x\n' > "$O/ignored/ok"; chmod 000 "$O/ignored/db" "$O/ignored/key"
@@ -951,7 +969,17 @@ if [[ "$(id -u)" != 0 ]]; then
   make
   stands "unreadable: one whose name has two lines"
   [[ "$(said)" == WARNING:*two*lines.env* && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "unreadable: which is said on one line" || fail "unreadable: which is said on one line: $(said)"
-else pass "unreadable: skipped, root may read everything"; fi
+else skip "unreadable: root may read everything"; fi
+
+# Where a tree that a sparse index names is not there, git cannot tell an ignored file from a
+# tracked one, and goes on as if it had asked.
+world tree_not_there; commit_in "$O" in/a; commit_in "$O" out/deep/b; g "$O" push -q origin main; g "$O" checkout -qb mine; commit_in "$O" out/deep/b mine; printf 'x\n' > "$O/1.env"
+g "$O" config remote.origin.promisor true; g "$O" config remote.origin.partialCloneFilter blob:none
+if git -C "$O" sparse-checkout init --cone --sparse-index >/dev/null 2>&1 && g "$O" sparse-checkout set in && LC_ALL=C grep -q sdir "$O/.git/index"; then
+  mkdir -p "$O/out/deep"; printf 'x\n' > "$O/out/deep/2.env"; i="$(git -C "$O" rev-parse HEAD:out)"; [[ -f "$O/.git/objects/${i:0:2}/${i:2}" ]] || fail "tree_not_there: the premise, the tree is an object of its own"; rm -f "$O/.git/objects/${i:0:2}/${i:2}"
+  make
+  is "tree_not_there: no ignored file comes, and that is said" "0  1" "$RC $(cd "$C" && find . -name '*.env') $(grep -c '^WARNING: ignored files are not in the copy, since git cannot tell them from tracked ones here' "$TMP/err")"
+else skip "tree_not_there: this git has no sparse index"; fi
 
 # A folder can hide itself, by a list of its own that names itself too. Those that uv, Python,
 # husky and pytest make do, and in every checkout on this branch they would be new files.
@@ -1136,7 +1164,7 @@ if command -v git-lfs >/dev/null 2>&1; then
   unspied "lfs_local: which starts none of the programs either"
   g "$O" lfs install --local --skip-smudge --force; make
   is "lfs_local: with --skip-smudge they are pointers, as in the original, and nothing is said" "0 version " "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -v 'pointers in the copy' "$TMP/err")"
-else pass "lfs_real: skipped, no git-lfs here"; fi
+else skip "lfs_real: no git-lfs here"; fi
 
 number() { if stat -c '%d %i' / >/dev/null 2>&1; then stat -c '%d %i' "$1"; else stat -f '%d %i' "$1"; fi; }
 
@@ -1291,6 +1319,9 @@ for f in Alternates alternates ALTERNATES alternate$'\u017f' HTTP-alternates; do
   is "others_objects: with a commit of its own there is a copy, and nothing in objects/ but objects" "0 " "$RC $(cd "$C/.git/objects" 2>&1 && find . -type f | grep -vE '^\./[0-9a-f]{2}/[0-9a-f]*$|^\./pack/pack-[0-9a-f]*\.[a-z]*$' | head -n 3)$([[ ! -d "$C/.git/objects/zz" && ! -d "$C/.git/objects/AB" ]] || echo zz)"
 done
 
+world linked_info; rm -rf "${O:?}/.git/objects/info"; mkdir "$O/.git/infos"; ln -s ../infos "$O/.git/objects/info"
+make
+refused "linked_info: objects/info is a link, though into the original" 5 "" "objects/info is a link"
 # What a message says to run runs in a repository that a container can have written.
 world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
 g "$O" push -q "$R" main:master; git -C "$O" -c core.hooksPath=/dev/null update-ref refs/remotes/origin/master origin/main; git -C "$O" -c core.hooksPath=/dev/null symbolic-ref -d refs/remotes/origin/HEAD; rm -f "${TMP:?}/ran" "${O:?}/.git/refs/remotes/origin/HEAD"
@@ -1485,7 +1516,7 @@ is "in_module: which is said" "NOTE: not in the copy, since its branch has somet
 # Everything else is refused, and so is what these can write with, and a redirection to a file
 # that is not in the temporary folder. The script is split into commands by words.pl; what is in
 # `alone` may stand there although it writes, or is git, which only reads there.
-if ! perl -e 1 2>/dev/null; then pass "gate: skipped, no perl to read the script with"; else
+if ! perl -e 1 2>/dev/null; then skip "gate: no perl to read the script with"; else
 cat > "$TMP/words.pl" <<'PL'
 # words.pl <script>: "<line> C <word> <arguments>" for each command in it, and "<line> R <operator>
 # <file>" for each redirection, as bash would split them; with "<line> F <name>" where a function
@@ -1933,7 +1964,7 @@ for format in ref-format=reftable object-format=sha256; do
     stands "formats: an original in $name"
     is "formats: its history is there" "$(git -C "$O" rev-parse origin/main v1)" "$(c rev-parse HEAD v1)"
     is "formats: a copy's refs are files, which every git reads" "" "$(c config --local extensions.refStorage)"
-  else pass "formats: skipped, this git does not know $name"; fi
+  else skip "formats: this git does not know $name"; fi
 done
 
 # Whatever the caller's shell and git are set to.
@@ -1998,6 +2029,13 @@ C="$TMP/copies/of_nothing"
 ( cd "$TMP/copies" && "$SCRIPT" "$O" "" ) >"$TMP/out" 2>"$TMP/err"; is "dest: one without a name is refused, and that is said" "1 ERROR: empty" "$? $(cut -c1-6 "$TMP/err") $(grep -o empty "$TMP/err")"
 "$SCRIPT" --help >"$TMP/out" 2>"$TMP/err"; is "--help" "0 Usage" "$? $(cut -c1-5 "$TMP/out" | head -n 1)"
 "$SCRIPT" "$O" >"$TMP/out" 2>"$TMP/err"; is "dest: none is given" "1 Usage" "$? $(cut -c1-5 "$TMP/err" | head -n 1)"
+world main_of_worktree; f="$O"; O="$TMP/orig/linked_here"; g "$f" worktree add -q "$O" -b linked
+for C in "$f/.git/copy" "$f/.git/worktrees/copy"; do
+  "$SCRIPT" "$O" "$C" >"$TMP/out" 2>"$TMP/err"; is "dest: one inside the git directory of a worktree's repository is refused: ${C#"$f/"}" "1 ERROR: the copy would lie inside the original gone" "$? $(sed 's/: [^:]*$//' "$TMP/err") $([[ -e "$C" ]] || echo gone)"
+done
+world works_elsewhere; mkdir "$TMP/orig/its_files"; g "$O" config core.worktree "$TMP/orig/its_files"
+make
+refused "not_top: core.worktree names another folder" 3 not-top ""
 
 # ── Something goes wrong half way ────────────────────────────────────────────
 
@@ -2055,7 +2093,7 @@ exec "$REAL" "$@"'
   [[ -e "$TMP/was_denied" ]] || fail "denied: the premise, a name was exchanged"
   is "denied: one that came through a link goes again" "0 mine " "$RC $(cat "$C/ignored/lib/2") $(leaks)$(said)"
   /bin/chmod -N "$TMP/denied" "${denied[@]}"
-else pass "denied: skipped, no such lists here"; fi
+else skip "denied: no such lists here"; fi
 
 # What came of a folder that changed, and cannot be removed, may be anything.
 world not_undone; mkdir "$O/ignored"; printf 'x\n' > "$O/ignored/2"; printf 'x\n' > "$O/ignored/3"; stub 'exec "$REAL" "$@"'
@@ -2175,6 +2213,15 @@ if [[ "$(uname -s)" == Darwin ]]; then what='/.vol/*'; else what='/dev/fd/*'; fi
 # shellcheck disable=SC2053  # a pattern
 [[ "$named" == $what ]] && pass "held: by a name of its own, whatever comes to its path" || fail "held: by a name of its own, whatever comes to its path: $named"
 
+# Linux gives two changes within a tick the same time. So whoever has asked a folder waits for
+# the next one, or a name that another has taken in between would count as the one that was there.
+if [[ "$OSTYPE" != darwin* ]]; then
+  world pauses; printf 'x\n' > "$O/1.env"; rm -f "${TMP:?}/order"
+  for f in sleep cp; do printf '#!/bin/sh\nprintf "%%s\\t%%s\\t%%s\\n" %s "$PPID" "$*" >> "%s/order"\nexec "%s" "$@"\n' "$f" "$TMP" "$(command -v "$f")" > "$TMP/stub/$f"; chmod +x "$TMP/stub/$f"; done
+  with_stub; rm -f "${TMP:?}/stub/sleep"; stub 'exec "$REAL" "$@"'
+  is "pauses: before the files of each folder are copied" "0 yes " "$RC $(awk -F '\t' '$1 == "sleep" && $3 >= 0.01 { slept[$2] = 1 } $1 == "cp" && $3 !~ /for container/ { n++; if (!($2 in slept)) print $3 } END { if (n > 3) print "yes" }' "$TMP/order" | tr '\n' ' ')"
+else skip "pauses: macOS gives each change a time of its own"; fi
+
 # One further up, turned after the folder in it was entered for the first time: that one
 # does not change at all, but the second way to it leads elsewhere.
 world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"
@@ -2273,7 +2320,7 @@ if [[ "$O/.git" -ef "$O/.GIT" ]]; then
     stands "other_spelling: .ai-containers by another spelling, where $f is ignored"
     is "other_spelling: nothing of the original's is in it" "" "$(ls -A "$C/.ai-containers")"
   done
-else pass "other_spelling: skipped, this disk tells x from X"; fi
+else skip "other_spelling: this disk tells x from X"; fi
 
 # Somebody at work all the time, in one folder of the ignored ones, and in .git/git-crypt:
 # there is a copy, and what never was quiet is said. A writer by
@@ -2376,7 +2423,7 @@ if huge "$TMP/huge"; then
   world huge_git; mv "$O/.git" "$O/.git.d"; huge "$O/.git"
   huge_one
   refused "huge: .git itself" 5 "" ".git is larger than"
-else pass "huge: skipped, no such file can be made here"; fi
+else skip "huge: no such file can be made here"; fi
 # git reads the lists of patterns where they stand, and looks into each repository on its way.
 for f in .gitignore .git/HEAD .git/commondir; do
   world "pipe_listed_$(( RUNS ))"; mkdir "$O/new"; [[ "$f" == .gitignore ]] || { mkdir -p "$O/new/.git"/{objects,refs}; printf 'ref: refs/heads/main\n' > "$O/new/.git/HEAD"; }; rm -f "${O:?}/new/${f:?}"; mkfifo "$O/new/$f"
@@ -2516,7 +2563,7 @@ sigpre=(); if env --default-signal=INT true 2>/dev/null; then sigpre=(env '--def
 # waits until a stub or a filter has written to $TMP/reached. 1 where the signal is
 # ignored.
 start() {
-  [[ -z "$("${sigpre[@]}" bash -c "trap -p $1")" ]] || { pass "stopped: skipped, for $1, which is ignored where this runs"; return 1; }
+  [[ -z "$("${sigpre[@]}" bash -c "trap -p $1")" ]] || { skip "stopped: for $1, which is ignored where this runs"; return 1; }
   local i; rm -f "${TMP:?}/reached"; S="$C for container"
   set -m
   PATH="$TMP/stub:$PATH" TMPDIR="$TMP/half" "${sigpre[@]}" "$SCRIPT" --for-container="$S" "$O" "$C" >"$TMP/out" 2>"$TMP/err" &
@@ -2589,7 +2636,7 @@ rm -f "${TMP:?}/stub/mkdir"
 
 (( CHANGED == 0 )) && pass "same_original: nothing in an original changed, in $RUNS runs"
 if [[ "$fails" -eq 0 ]]; then
-  printf 'test-copy-make.sh: all checks passed\n'; exit 0
+  printf 'test-copy-make.sh: all checks passed, and %s skipped\n' "$skips"; exit 0
 fi
-printf 'test-copy-make.sh: %s check(s) failed\n' "$fails"
+printf 'test-copy-make.sh: %s check(s) failed, and %s skipped\n' "$fails" "$skips"
 exit 1
