@@ -214,7 +214,7 @@ if [[ "${1:-}" == --inside ]]; then
   rm -rf -- "${own:?}"/* || { chmod -R u+rwX "$own"; rm -rf -- "${own:?}"/*; }
   if [[ -n "$over" ]]; then printf 'over %s\n' "$word" >&"$out"; else printf 'left %s %s\n' "$word" "$why" >&"$out"; fi
   # That one is docker's own.
-  (( rc != 125 )) || rc=1
+  (( rc != 125 )) || rc=124
   exit "$rc"
 fi
 
@@ -234,7 +234,8 @@ link, and to a temporary folder of its own, and has no network. All paths are ab
   --label <label>  for the container, on Linux
 
 Exit status: the program's, but
-             1    also where the wall cannot be put up now: ERROR: on stderr
+             124  the wall cannot be put up now, or docker ended the copying: ERROR: on
+                  stderr. Also for a program that ended with one of these three itself
              125  there can be no wall on this machine. Nothing was started, and stderr has
                   two lines: what is missing, and what to do about it
              126  something that it started may still be at work: ERROR: on stderr
@@ -244,7 +245,7 @@ USAGE
 }
 STAYS_SO="Try again. If it stays so, see docs/container-copies.md, The second wall."
 cannot() { printf '%s\n%s\n' "$1" "$2" >&2; exit 125; }     # <what is missing> <what to do>
-later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-$STAYS_SO}" >&2; exit 1; }
+later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-$STAYS_SO}" >&2; exit 124; }
 
 FROM="" HIDE="" WRITE=() LABELS=() odd=""
 while (( $# > 0 )); do
@@ -267,7 +268,7 @@ here="$(cd -P -- "$here/" && pwd -P)"
 self="$here/${BASH_SOURCE[0]##*/}"
 # As copy-make.sh does it, which says why: no program and no temporary file from in there.
 # Relative folders in the PATH lead nowhere from here on.
-cd / || exit 1
+cd / || exit 124
 apart() {  # <folder>, in a process of its own
   local way
   [[ "$1" == /* ]] && cd -P -- "$1" 2>/dev/null || return 1
@@ -802,5 +803,5 @@ fi
 if [[ -n "$STOP" ]] && (( rc > 128 || rc == 125 )); then exit "$STOP"; fi
 if [[ -n "$BOX" && "$rc" == 137 ]]; then printf 'ERROR: it was killed, most likely for more memory than %s; REPO_HELPER_MEMORY=8g allows more\n' "${REPO_HELPER_MEMORY:-4g}" >&2; fi
 # These two say something else here.
-(( rc != 125 && rc != 126 )) || rc=1
+(( rc != 125 && rc != 126 )) || rc=124
 exit "$rc"

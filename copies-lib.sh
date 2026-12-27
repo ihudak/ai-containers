@@ -1866,7 +1866,6 @@ _copies_free_name() {
   done
   return 1
 }
-_copies_how_to_go_on() { printf '       To go on without copies: ./runme.sh --no-copies, or SANDBOX_COPIES=off in sandbox.local.env\n' >&2; }
 
 # _copies_no_wall <what is missing> <what to do about it>: says that copies are made without
 # the wall, or 1 where that is not to be. Nothing that the original holds leads here, nor
@@ -1875,7 +1874,6 @@ _copies_wall_less=""
 _copies_no_wall() {
   if [[ "${SANDBOX_COPIES_WALL:-on}" == must ]]; then
     _copies_error "nothing is copied, since SANDBOX_COPIES_WALL is must and there can be no wall around the copying here: $1. $2"
-    _copies_how_to_go_on
     return 1
   fi
   _copies_wall_less=1
@@ -1931,7 +1929,6 @@ copies_ensure() {
   fi
   if ! _copies_physical "$2" original; then
     _copies_error "the folder to be copied is not there, or may not be entered: $(_ac_term "$2")"
-    _copies_how_to_go_on
     return 1
   fi
   dir="$(copies_dir)" && _copies_apart "$original" "$dir" || return 1
@@ -1981,23 +1978,24 @@ copies_ensure() {
     # that copies only once the wall has said that all is over. That one stays to do it, also
     # where a signal has ended this launch. Half a copy goes after a new start as after any
     # launch that was stopped, and the other copies of the set are as they were.
+    #   124 is for what went wrong here or in the wall, so that 1 is copy-make.sh's own: see below.
     rests=""; [[ "$OSTYPE" != darwin* ]] || (( ${#wall[@]} == 0 )) || rests=1
     rc=0
     said="$(
       exec 2>&1
-      for dir in "$COPIES_PROJECT/$n" "$recs/container"; do [[ -d "$dir" && ! -L "$dir" ]] || mkdir -m 700 -- "$dir" || exit 1; done
+      for dir in "$COPIES_PROJECT/$n" "$recs/container"; do [[ -d "$dir" && ! -L "$dir" ]] || mkdir -m 700 -- "$dir" || exit 124; done
       i="$BASHPID"; i="$(_seed_proc "$i")" one="$i"
       if [[ -n "$rests" ]]; then
         trap : HUP INT TERM                                  # not '', which the wall would get as well
         one="$(_seed_proc 1)"
       fi
-      [[ -n "$i" && -n "$one" ]] || { _copies_error "the system does not say when the copying began (ps), so it cannot be recorded. Try again"; exit 1; }
-      _copies_put "$recs/making.$name" "$one" || { _copies_unrecorded; exit 1; }
+      [[ -n "$i" && -n "$one" ]] || { _copies_error "the system does not say when the copying began (ps), so it cannot be recorded. Try again"; exit 124; }
+      _copies_put "$recs/making.$name" "$one" || { _copies_unrecorded; exit 124; }
       # Both folders are made here, and copy-make.sh fills them: so nothing above them has to be
       # writable for it (copy-wall.sh). After the record: a launch that is killed in between
       # leaves half a copy, or a record alone, and either goes with the next one. The other way
       # round it would leave a folder that nobody can tell anything of.
-      mkdir -m 700 -- "$copy" "$recs/container/$name" || exit 1
+      mkdir -m 700 -- "$copy" "$recs/container/$name" || exit 124
       [[ -n "$rests" ]] || exec "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
       "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}" || rc=$?
       ! _copies_over "$rc" || _copies_put "$recs/making.$name" "$i" replace || _copies_unrecorded
@@ -2012,11 +2010,11 @@ copies_ensure() {
       wall=()
       continue
     fi
-    (( rc != 125 )) || rc=1
+    (( rc != 125 )) || rc=124
     if (( ${#wall[@]} > 0 )) && { (( rc == 126 )) || { [[ -n "$rests" ]] && ! _copies_over "$rc"; }; }; then
       # So nothing is removed, and it is not tried again, whatever was said: that comes from inside.
       [[ -z "$rests" ]] || said+=$'\n'"ERROR: set $n is $_copies_resting, since something that made a copy there may still run. The next launch takes another one"
-      rc=1
+      rc=124
       break
     elif (( rc != 0 )); then
       # Where copy-make.sh itself was killed, what it started ends a moment later. What
@@ -2036,19 +2034,23 @@ copies_ensure() {
     while IFS= read -r i; do _ac_term "$i"; printf '\n'; done <<< "$said" >&2
   fi
   if (( rc == 3 )) && ! _copies_none_there "$original" "$COPIES_WHY"; then
-    [[ "$COPIES_WHY" =~ ^(not-git|not-top|no-origin)$ ]] && i=" ($COPIES_WHY)" || i=""
-    _copies_error "$(_ac_term "$original") has a .git, but what was to copy it says that there is nothing to copy$i. A container can have brought that about, and would get the folder itself then, so nothing is launched. See what stands in $(_ac_term "$original/.git") before you try again"
+    i="" why=""
+    [[ ! "$COPIES_WHY" =~ ^(not-git|not-top|no-origin)$ ]] || i=" ($COPIES_WHY)"
+    [[ "$COPIES_WHY" != no-origin ]] || why="give the repository a remote named origin, and it is copied; or "
+    _copies_error "$(_ac_term "$original") has a .git, but what was to copy it says that there is nothing to copy$i. A container can have brought that about, and would get the folder itself then, so nothing is launched. See what stands in $(_ac_term "$original/.git") first"
+    printf '       If all of that is yours, it is for you to decide: %sdo without copies in this project (the setting SANDBOX_COPIES), and then every container works in the folder itself.\n' "$why" >&2
     rc=5
   fi
   if (( rc != 0 )); then
     case "$rc" in
-      1) [[ "$said" != *'keeps changing'* ]] || printf '       Something is at work there now; try again later.\n' >&2
-         _copies_how_to_go_on ;;
-      # Another folder than the launch judged, and something in the original that a container can
-      # have put there. To go on without copies is no way out of either: that would mount
-      # whatever stands there now, or give that container the original itself.
+      # The one place that names a way to go on without copies. A container would work in the
+      # original itself then, so it is said only of what no container can have brought about, and
+      # that is this status of copy-make.sh's, and no other.
+      1) printf '       To go on without copies: ./runme.sh --no-copies, or SANDBOX_COPIES=off in sandbox.local.env\n' >&2 ;;
+      # Another folder than the launch judged.
       4) printf '       Something is changing it, so nothing is launched. See what stands there before you try again.\n' >&2; rc=1 ;;
-      5) rc=1 ;;
+      3) ;;
+      *) (( rc > 128 )) || rc=1 ;;
     esac
     return "$rc"
   fi

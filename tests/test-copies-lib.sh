@@ -639,7 +639,7 @@ lib 'cd "$1"; copies_pick ""; copies_ensure 1 "" /workspace/x' "$O/specs"
 is "ensure: an empty original is not the folder this runs in" "1|" "$RC|$OUT"
 not_there "ensure: and nothing is copied" "$P/1/specs"
 lib 'copies_pick ""; copies_ensure 1 "$1/gone" /workspace/x' "$O"
-says "ensure: it says so, and how to go on" "ERROR: " "gone" "./runme.sh --no-copies" "SANDBOX_COPIES=off"
+says "ensure: it says so" "ERROR: the folder to be copied is not there" "gone"
 original "$O/linked"; mv "$O/linked/.git/config" "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$O/linked/.git/config"
 lib 'copies_pick ""; copies_ensure 1 "$1/linked" /workspace/x' "$O"
 is "ensure: an original whose settings lead out of it: status 1" 1 "$RC"
@@ -1014,7 +1014,7 @@ printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: the copying ha
 world; rm -f "${TMP:?}/tries"
 ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: no process group: tried twice, then given up" "1|2" "$RC|$(grep -c . "$TMP/tries")"
-printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: objects/ cannot be read: somebody keeps changing it" >&2; exit 1\n' > "$TMP/slow/copy-make.sh"
+printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: objects/ cannot be read: somebody keeps changing it; try again later" >&2; exit 5\n' > "$TMP/slow/copy-make.sh"
 rm -f "${TMP:?}/tries"
 ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: another reason is not tried again" "1|1" "$RC|$(grep -c . "$TMP/tries")"
@@ -1059,7 +1059,7 @@ is "no_wall: on: no record of a copy half made" "$P/.sets/1/making.*" "$(echo "$
 world
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/specs" /workspace/specs || rc=$?; copies_release; exit "$rc"' "$O"
 is "no_wall: must: nothing is copied, and nothing stays" "1|" "$RC|$(ls -A "$P/1" "$P/.sets/1" 2>/dev/null)"
-says "no_wall: must: why, and how to go on" "ERROR: " "SANDBOX_COPIES_WALL is must" "docker has gone. Bring it back." "./runme.sh --no-copies"
+says "no_wall: must: why" "ERROR: " "SANDBOX_COPIES_WALL is must" "docker has gone. Bring it back."
 silent_on "no_wall: must: no word of going on without" "WARNING"
 
 # Whatever says that nothing was started: where something is there, it was, and nothing is
@@ -1072,7 +1072,7 @@ for how in ': > "$copy/x"' 'rmdir "$copy"; ln -s /nonexistent "$copy"' 'rmdir "$
   silent_on "no_wall: something was made all the same [$how]: no word of going on without" "WARNING: copies are made without"
 done
 # There is none only now: no copy, whatever the setting, and no advice about it.
-paper 'echo "ERROR: there is no wall around the copying now: docker does not answer. Try again." >&2; exit 1'
+paper 'echo "ERROR: there is no wall around the copying now: docker does not answer. Try again." >&2; exit 124'
 for how in on must; do
   world
   ENG="$TMP/paper" SANDBOX_COPIES_WALL="$how" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
@@ -1156,8 +1156,45 @@ for word in not-git not-top no-origin; do
   paper "echo $word; exit 3"
   world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/specs" /workspace/specs || rc=$?; echo "$rc|$COPIES_PATH"' "$O"
   is "wall: $word, of a repository with an origin: nothing is launched" "1||" "$OUT|$(ls -A "$P/1" 2>/dev/null)"
-  says "wall: $word, of a repository with an origin: and why" "has a .git, but" "nothing is launched"; silent_on "wall: $word, of a repository with an origin: no word of going on without copies" "--no-copies"
+  says "wall: $word, of a repository with an origin: and why" "has a .git, but" "nothing is launched"
+  says "wall: $word, of a repository with an origin: what the user does" "it is for you to decide: " "without copies in this project (the setting SANDBOX_COPIES), and then every container works in the folder itself"
+  if [[ "$word" == no-origin ]]; then says "wall: $word: or an origin" "give the repository a remote named origin, and it is copied; or "; else silent_on "wall: $word: of an origin nothing is said" "a remote named"; fi
+  silent_on "wall: $word, of a repository with an origin: no word of going on without copies" "--no-copies"
 done
+
+# How to go on without copies is said after a status 1 of copy-make.sh's own, and after nothing
+# else: whatever a container could bring about would help it to the original itself. Every way out.
+go_on() {  # <yes|no> <what>, of the last run
+  local hint=no; ! grep -q -e 'without copies: ' -e '--no-copies' -e 'SANDBOX_COPIES=off' "$TMP/err" || hint=yes
+  is "go_on: $2" "failed $1" "$( (( RC != 0 )) && echo failed || echo went on) $hint"
+}
+for os in "$OSTYPE" darwin99; do
+  for how in 1:yes 2:no 4:no 5:no 124:no 126:no 129:no 130:no 137:no 143:no; do
+    paper 'echo "  | ERROR: for some reason" >&2; exit '"${how%:*}"; world
+    OSTYPE="$os" ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+    go_on "${how#*:}" "the wall ends with ${how%:*} ($os)"
+  done
+  for how in 'echo x > "${@: -2:1}/x"; exit 125' 'kill -KILL "$$"' 'exec 2>&-; exit 126'; do
+    paper "$how"; world; OSTYPE="$os" ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+    go_on no "the wall: $how ($os)"
+  done
+done
+paper 'printf "docker has gone\nBring it back.\n" >&2; exit 125'
+world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"; go_on no "there can be no wall, and it must be"
+for how in 1:yes 2:no 4:no 5:no 124:no 125:no 126:no 127:no 129:no 137:no; do
+  printf '#!/usr/bin/env bash\necho "ERROR: for some reason" >&2; exit %s\n' "${how%:*}" > "$TMP/slow/copy-make.sh"
+  world; ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  go_on "${how#*:}" "without the wall, copy-make.sh ends with ${how%:*}"
+done
+world; lib 'copies_pick ""; copies_ensure 1 "$1/gone" /workspace/x' "$O"; go_on no "the original is not there"
+world; lib 'copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on no "the set is not this launch's"
+world; SANDBOX_COPIES_IGNORED=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on no "a wrong SANDBOX_COPIES_IGNORED"
+world; SANDBOX_COPIES_WALL=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on no "a wrong SANDBOX_COPIES_WALL"
+world; lib 'copies_pick ""; : > "$COPIES_PROJECT/.sets/1/container"; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on no "a folder cannot be made"
+world; lib 'copies_pick ""; r="$COPIES_PROJECT/.sets/1"; mkdir "$r/container"; chmod 500 "$r"; rc=0; copies_ensure 1 "$1/specs" /workspace/x || rc=$?; chmod 700 "$r"; exit "$rc"' "$O"; go_on no "it cannot be recorded"; says "go_on: it cannot be recorded: and that is the reason" "nothing can be recorded in"
+world; lib 'copies_pick ""; _seed_proc() { :; }; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on no "the system does not say when a process began"
+world 1; rm -rf "${P:?}/1/specs"; ln -s "$P/1/bookstore" "$P/1/specs"; lib 'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on no "a link in the place of the copy"
+# (Where the copies' folder lies in the original: copies_dir_in_an_original, below.)
 
 # What copy-make.sh says and how it ends comes through, 125 being nobody else's.
 paper "$through"
