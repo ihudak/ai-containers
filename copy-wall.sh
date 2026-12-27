@@ -68,6 +68,8 @@
 # those as well: a container can live for a moment longer than whoever started it.
 set -uo pipefail
 unset CDPATH
+# LC_ALL=C stands before each read here: in a UTF-8 language bash before 5.3 reads on after a
+# lead byte without its rest, and takes the end of the line or the record with it.
 
 # Closed for reading: in the home, what logs in somewhere or tells what was typed. One hole
 # in copy-make.sh is enough to bring a file into a copy, and a container with network has the
@@ -132,9 +134,9 @@ if [[ "${1:-}" == --inside ]]; then
   exec {out}>&3 3>&-
   printf '%s\n' "$word" >&"$out" || no "nothing can be said to whoever waits outside"
   # A signal that came too early can stand before all this. It is sent again.
-  while IFS= read -r -t 60 line && [[ "$line" != "go $word" ]]; do
+  while LC_ALL=C IFS= read -r -t 60 line && [[ "$line" != "go $word" ]]; do
     [[ "$line" == "vars $word" ]] || continue
-    while IFS= read -r -t 60 line && [[ "$line" != "$word" ]]; do vars+="$line"$'\n'; done
+    while LC_ALL=C IFS= read -r -t 60 line && [[ "$line" != "$word" ]]; do vars+="$line"$'\n'; done
   done
   [[ "$line" == "go $word" ]] || { printf 'over %s\n' "$word" >&"$out"; exit 125; }
   exec {life}<&0 </dev/null
@@ -155,10 +157,10 @@ if [[ "${1:-}" == --inside ]]; then
   # from outside, there is no more asking.
   ( exec {out}>&-
     more=""
-    if read -r signal <&"$life"; then
+    if LC_ALL=C read -r signal <&"$life"; then
       for (( i = 0; i < 15; i++ )); do
         end "$signal"; signal=TERM
-        rc=0 part=""; IFS= read -r -t 2 part <&"$life" || rc=$?
+        rc=0 part=""; LC_ALL=C IFS= read -r -t 2 part <&"$life" || rc=$?
         more+="$part"                                          # see heard()
         (( rc != 1 )) && [[ "$rc" != 0 || "$more" != KILL ]] || break
         (( rc != 0 )) || more=""
@@ -349,7 +351,7 @@ for path in sandbox.env sandbox.local.env container.env; do shut "$here/$path"; 
 # line. In a container such a file is not there, and git says nothing; on a Mac git gives up.
 included() {
   local entry origin="" to real
-  while IFS= read -r -d '' entry; do
+  while LC_ALL=C IFS= read -r -d '' entry; do
     if [[ "$entry" == file:* ]]; then origin="${entry#file:}"; continue; fi
     to="${entry#*$'\n'}"
     case "$to" in \~/*) to="$HOME/${to:2}" ;; /*) ;; *) to="${origin%/*}/$to" ;; esac
@@ -561,7 +563,7 @@ mounts() {
   for path in "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}"; do [[ "$path" != /*/* ]] || show "${path%/*}"; done
   [[ "${XDG_CONFIG_HOME:-}" != /* ]] || show "$XDG_CONFIG_HOME"
   # With what lies beside a bin, since that is mostly links into it.
-  IFS=: read -r -a entries <<< "$PATH:${BASH%/*}"
+  LC_ALL=C IFS=: read -r -a entries <<< "$PATH:${BASH%/*}"
   for entry in "${entries[@]}"; do
     [[ "$entry" == /* ]] && physical "$entry" folder || continue
     for path in "$entry" "$folder"; do
@@ -586,7 +588,7 @@ pointed() {
   local -A AT=()
   for path in "$FROM/.git" "$FROM/.git/objects/info/alternates"; do
     [[ -f "$path" ]] || continue
-    while IFS= read -r line; do
+    while LC_ALL=C IFS= read -r line; do
       line="${line#gitdir: }"; [[ "$line" == /* ]] || line="$FROM/$line"
       [[ "$path" != */.git || "$line" != */worktrees/* ]] || line="${line%/worktrees/*}"
       physical "$line" real && ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && _mount_representable ":$real" ":$real" \
@@ -608,7 +610,7 @@ wall_linux() {
   where="${DOCKER_HOST:-$(timeout 20 docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)}"
   [[ -z "$where" || "$where" == unix://* ]] || cannot "docker runs on another machine: $(_ac_term "${where%%:*}")" "It can be done with a docker on this one."
   facts="$(timeout 20 docker version --format '{{.Client.Version}} {{.Server.Version}} {{.Server.KernelVersion}}' 2>"$OWN/err")" \
-    && read -r client server kernel <<< "$facts" && [[ "$client" == [0-9]*.* && "$server" == [0-9]*.* ]] \
+    && LC_ALL=C read -r client server kernel <<< "$facts" && [[ "$client" == [0-9]*.* && "$server" == [0-9]*.* ]] \
     || later "docker does not answer: $(_ac_term "$(head -n 1 "$OWN/err")")" "Start it, or try again."
   (( ${client%%.*} >= 25 && ${server%%.*} >= 25 )) || cannot "docker is too old to mount folders read-only with all that is in them ($(_ac_term "$client, $server"))" "$newer"
   [[ ! "$kernel" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 5 || ( BASH_REMATCH[1] == 5 && BASH_REMATCH[2] >= 12 ) )) \
@@ -678,7 +680,7 @@ fi
 runs() {
   local number
   { jobs -pr; jobs -ps; } > "$OWN/jobs"
-  while read -r number; do [[ "$number" != "$CHILD" ]] || return 0; done < "$OWN/jobs"
+  while LC_ALL=C read -r number; do [[ "$number" != "$CHILD" ]] || return 0; done < "$OWN/jobs"
   return 1
 }
 # tell <text>: says it inside, where nobody may be listening any more.
@@ -690,7 +692,7 @@ tell() { trap '' PIPE; { printf '%s\n' "$1" >&"$LIFE"; } 2>/dev/null; trap - PIP
 HALF=""
 heard() {
   local came=0 part=""
-  IFS= read -r -t 1 part <&"$from" || came=$?
+  LC_ALL=C IFS= read -r -t 1 part <&"$from" || came=$?
   HALF+="$part" line=""
   (( came > 128 )) || { line="$HALF"; HALF=""; }
   return "$came"
@@ -813,7 +815,7 @@ if [[ -z "$OVER" ]]; then
   if [[ -n "$LEFT" ]]; then
     printf 'WARNING: what the copying left running was not ended: %s\n' "$(_ac_term "$LEFT")" >&2
     if [[ "$LEFT" == 'these do not end: '* ]]; then
-      ps -o pid=,stat=,etime=,command= -p "$(tr -c '0-9\n' ',' <<< "${LEFT##*: }")" 2>/dev/null | head -n 10 | while IFS= read -r line; do printf '         %s\n' "$(_ac_term "${line:0:200}")"; done >&2
+      ps -o pid=,stat=,etime=,command= -p "$(tr -c '0-9\n' ',' <<< "${LEFT##*: }")" 2>/dev/null | head -n 10 | while LC_ALL=C IFS= read -r line; do printf '         %s\n' "$(_ac_term "${line:0:200}")"; done >&2
     fi
   fi
   printf 'ERROR: something that the copying started may still be at work, and write to what it was making\n' >&2

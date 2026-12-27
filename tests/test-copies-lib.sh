@@ -1157,6 +1157,12 @@ is "wall: something may still be at work: there is no second try, whatever was s
 is "wall: process 1 lives where ps says nothing" "alive gone" \
   "$(bash -c 'cd "$1"; source ./copies-lib.sh; _seed_proc() { :; }; _copies_alive "1 x" && echo alive || echo dead; _copies_alive "99999999 x" && echo alive || echo gone' _ "$ENGINE_DIR" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 
+# A lead byte without its rest, at the end of a line from inside: bash before 5.3 reads on after
+# it in a UTF-8 language. The wall's own word behind it stays a line of its own.
+paper 'printf "  | one\\xe9\\nERROR: the word of the wall\\n" >&2; exit 1'
+world; LC_ALL=C.UTF-8 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "wall: what it says after a line that ends in a lead byte" 1 "$(LC_ALL=C grep -acx 'ERROR: the word of the wall' "$TMP/err")"
+
 # How the wall itself ends, on a Mac. After a signal that it does not hand on nobody says that all
 # is over, and as little where the launch was killed with it. Where the launch alone is gone, by
 # SIGKILL or with its terminal, whoever stands beside the wall takes the record back.
