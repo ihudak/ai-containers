@@ -23,6 +23,10 @@
 #                              is there is half a copy, and goes
 #     <n>/original.<repository>  the repository it was made from; there only once the
 #                              copy is finished
+#     <n>/container.<repository>  a folder: the original's settings and hooks, for the
+#                              container alone. The copy itself has harmless settings and
+#                              no hooks, since an editor on the host runs git in it. None
+#                              beside a copy from before there was such a folder
 #     <n>/path.<repository>    where the set's container has it
 #     <n>/made.<repository>    its date is when the copy was finished
 #     <n>/judged               what was found in the set; its date is the moment
@@ -61,9 +65,18 @@
 #       "somebody unknown, …" with the reason. 1 where nobody has it.
 #   copies_repos <n>
 #       Prints "<repository>\0<original>\0" for each finished copy.
-#   copies_ensure <n> <original> <path in the container>
+#   copies_undo <n> <repository>
+#       Removes a copy that this launch has just made, and that turned out to be no use, from
+#       the set that it holds. 1 where something of it stays, which it says; the next launch
+#       removes that.
+#   copies_for_container <n> <repository>
+#       Prints the folder with the settings and hooks that a container gets in the place of
+#       the copy's own, as copy-make.sh describes it. 1 where the copy has none: its own are
+#       the whole of them then.
+#   copies_ensure <n> <original> <path in the container> [<device and inode>]
 #       Makes the copy where it is missing, in a set that this launch holds, and sets
-#       COPIES_PATH, its folder on the host. 3 where there is nothing to copy, with the
+#       COPIES_PATH, its folder on the host. Only the folder with this device and inode, two
+#       numbers with a blank between, is copied. 3 where there is nothing to copy, with the
 #       word of copy-make.sh in COPIES_WHY. 1 where it could not be made, which it says;
 #       above 128 where a signal stopped it.
 #   copies_judge <n> [--first] [--ignored]
@@ -171,6 +184,8 @@ _copies_rm() {
   } 2>/dev/null || true
   rm -rf -- "${1:?}"
 }
+# _copies_away <path>: the same, where it is there.
+_copies_away() { [[ ! -e "$1" && ! -L "$1" ]] || _copies_rm "$1" 2>/dev/null; }
 
 # ── Records ──────────────────────────────────────────────────────────────────
 
@@ -451,20 +466,22 @@ copies_release() {
 # _copies_tidy <n>, of a set that this launch holds: removes what is left of a copy that
 # was never finished, and nothing else. In doubt it stays, and the set is not free.
 _copies_tidy() {
-  local rec name half recs="${COPIES_PROJECT:?}/.sets/${1:?}"
+  local rec name half was recs="${COPIES_PROJECT:?}/.sets/${1:?}"
   for rec in "$recs"/making.*; do
     name="${rec##*/making.}"
     _copies_named "$name" && _copies_read "$rec" || continue
     _copies_is_line "$_copies_text" && [[ "$_copies_text" != "$_copies_me" ]] && ! _copies_alive "$_copies_text" || continue
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]]; then
-      half="$COPIES_PROJECT/$1/$name"
-      if [[ -e "$half" || -L "$half" ]]; then
-        if ! _copies_rm "$half" 2>/dev/null; then
+      was=""
+      for half in "$COPIES_PROJECT/$1/$name" "$recs/container.$name"; do
+        [[ -e "$half" || -L "$half" ]] || continue
+        if ! _copies_away "$half"; then
           _copies_say "half a copy, left by a launch that was stopped, cannot be removed; remove it by hand: $(_ac_term "$half")"
-          continue
+          continue 2
         fi
-        _copies_say "set $1: half a copy of $(_ac_term "$name"), left by a launch that was stopped, is removed"
-      fi
+        was=1
+      done
+      [[ -z "$was" ]] || _copies_say "set $1: half a copy of $(_ac_term "$name"), left by a launch that was stopped, is removed"
       rm -f -- "${recs:?}/path.$name" "${recs:?}/made.$name"
     fi
     rm -f -- "${rec:?}"
@@ -571,6 +588,11 @@ _copies_list() {
     [[ -d "$COPIES_PROJECT/$1/$name" && ! -L "$COPIES_PROJECT/$1/$name" ]] || continue
     _copies_names+=("$name") _copies_originals+=("$_copies_text")
   done
+}
+copies_for_container() {
+  local dir="$COPIES_PROJECT/.sets/$1/container.$2"
+  [[ -e "$dir" || -L "$dir" ]] || return 1
+  printf '%s\n' "$dir"
 }
 copies_repos() {
   local i
@@ -833,7 +855,8 @@ _copies_settled() { _copies_sum || [[ -n "$_copies_certain" ]]; }
 # _copies_kept <n>, after _copies_list: the kept answer, into _copies_found. 1 where there
 # is none, or where anything changed since: in the set, in the user's ignore file, or in
 # copy-judge.sh. find goes by the change time, which nobody can set back; a folder's
-# changes with each name that is made or removed in it.
+# changes with each name that is made or removed in it. Not in container.<repository>:
+# copy-judge.sh is not given that, so nothing there can change what it says.
 _copies_kept() {
   local file="$COPIES_PROJECT/.sets/$1/judged" newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   local -a kept=()
@@ -999,7 +1022,8 @@ _copies_free_name() {
     _cf_out="$try"
     _copies_named "$try" || continue
     [[ -e "$COPIES_PROJECT/$1/$try" || -L "$COPIES_PROJECT/$1/$try" \
-      || -e "$COPIES_PROJECT/.sets/$1/original.$try" || -e "$COPIES_PROJECT/.sets/$1/making.$try" ]] || return 0
+      || -e "$COPIES_PROJECT/.sets/$1/original.$try" || -e "$COPIES_PROJECT/.sets/$1/making.$try" \
+      || -e "$COPIES_PROJECT/.sets/$1/container.$try" || -L "$COPIES_PROJECT/.sets/$1/container.$try" ]] || return 0
   done
   return 1
 }
@@ -1040,12 +1064,14 @@ copies_ensure() {
       _copies_error "a link or a file is in the place of a copy: $(_ac_term "$copy"). Put the copy back, or take another set: ./runme.sh --copy new"
       return 1
     fi
+    _copies_away "$recs/container.$name" || true           # where it stays, the name is taken
     rm -f -- "${i:?}" "${recs:?}/path.$name" "${recs:?}/made.$name"
   done
   if ! _copies_free_name "$n" "$original" name; then
     _copies_error "something else is in the place of the copy of $(_ac_term "$original"): $(_ac_term "$COPIES_PROJECT/$n/$name"). Take another set: ./runme.sh --copy new"
     return 1
   fi
+  flags+=(--for-container="$recs/container.$name" ${4:+--original-id="$4"})
   copy="$COPIES_PROJECT/$n/$name"
 
   for i in 1 2; do
@@ -1064,7 +1090,7 @@ copies_ensure() {
       # Where copy-make.sh itself was killed, what it started ends a moment later. What
       # cannot be removed keeps its record, and the next launch tries again.
       (( rc <= 128 )) || sleep 0.5
-      if [[ ! -e "$copy" && ! -L "$copy" ]] || _copies_rm "$copy" 2>/dev/null; then rm -f -- "${recs:?}/making.$name"; fi
+      if _copies_away "$copy" && _copies_away "$recs/container.$name"; then rm -f -- "${recs:?}/making.$name"; fi
       rmdir "${COPIES_PROJECT:?}/${n:?}" 2>/dev/null || true
     fi
     # On a busy Mac bash cannot always give the copying a process group.
@@ -1073,7 +1099,10 @@ copies_ensure() {
   if (( rc == 3 )); then COPIES_WHY="${said##*$'\n'}"; said="${said%"$COPIES_WHY"}"; said="${said%$'\n'}"; fi
   [[ -z "$said" ]] || printf '%s\n' "$said" >&2
   if (( rc != 0 )); then
-    if (( rc == 1 )); then
+    if (( rc == 1 )) && [[ "$said" == *'another folder than the one this launch looked at'* ]]; then
+      # Without copies the launch would mount whatever stands there now.
+      printf '       Something is changing it, so nothing is launched. See what stands there before you try again.\n' >&2
+    elif (( rc == 1 )); then
       [[ "$said" != *'keeps changing'* ]] || printf '       Something is at work there now; try again later.\n' >&2
       _copies_how_to_go_on
     fi
@@ -1094,6 +1123,19 @@ copies_ensure() {
     || _copies_say "set $n will not be handed out again once this launch is over: $(_ac_term "$name") has files that this disk takes for one ($(_ac_term "$_copies_text")), so git always finds a change there. To remove it then: ./copies.sh rm $n"
 }
 
+copies_undo() {
+  local copy="${COPIES_PROJECT:?}/${1:?}/${2:?}" recs="$COPIES_PROJECT/.sets/$1" rec
+  # As copies_drop does: from here on it is half a copy.
+  _copies_put "$recs/making.$2" "$_copies_me" replace || { _copies_unrecorded; return 1; }
+  rm -f -- "${recs:?}/original.$2"
+  for rec in "$copy" "$recs/container.$2"; do
+    ! _copies_away "$rec" || continue
+    _copies_error "a copy that is no use cannot be removed whole; what is left: $(_ac_term "$rec")"
+    return 1
+  done
+  rm -f -- "${recs:?}/path.$2" "${recs:?}/made.$2" "${recs:?}/making.$2"
+  rmdir "${COPIES_PROJECT:?}/$1" 2>/dev/null || true
+}
 copies_drop() {
   local n="${1:?}" recs="${COPIES_PROJECT:?}/.sets/$1" rec name rc=0
   if ! _copies_is_number "$n" || [[ $'\n'"$(copies_sets)"$'\n' != *$'\n'"$n"$'\n'* ]]; then
@@ -1112,11 +1154,12 @@ copies_drop() {
     _copies_put "$recs/making.$name" "$_copies_me" replace || { _copies_unrecorded; _copies_let_go "$n"; return 2; }
     rm -f -- "${rec:?}"
   done
-  if ! _copies_rm "$COPIES_PROJECT/$n" 2>/dev/null; then
-    _copies_error "set $n cannot be removed whole; what is left: $(_ac_term "$COPIES_PROJECT/$n")"
+  for rec in "$COPIES_PROJECT/$n" "$recs"/container.*; do
+    ! _copies_away "$rec" || continue
+    _copies_error "set $n cannot be removed whole; what is left: $(_ac_term "$rec")"
     _copies_let_go "$n"
     return 2
-  fi
+  done
   for rec in "$recs"/*; do [[ "$rec" == "$recs/launch" ]] || rm -rf -- "${rec:?}"; done
   rm -f -- "${recs:?}/launch"
   rmdir "${recs:?}" 2>/dev/null || true

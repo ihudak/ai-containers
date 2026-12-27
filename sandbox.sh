@@ -416,7 +416,7 @@ launcher_ro_overlay() {
   _rd_prep; _git_usable || true; _win_mounts
   local reached="$3" self src rest dst opts l at pin path part r skip i k depth max=0 d p pp kind ok mf mv
   local _br_src _br_dst _br_opts
-  local x f e q w c inner how fin
+  local x f e q w c inner how fin own
   local -a hsrc=() hdst=()
   local -A hvdone=()
   local uid="${SANDBOX_UID:-$(id -u)}" gid="${SANDBOX_GID:-$(id -g)}" you gident arep awt
@@ -1541,8 +1541,11 @@ launcher_ro_overlay() {
         # --mount.
         if [[ -n "${rodone[$x]:-}" ]]; then continue; fi
         rodone[$x]=1
-        _bind_mount_arg mf mv "$f" "$x" ro
-        _ro+=("$mf" "$mv"); _vrfy+=("$f" "$x")
+        # In a copy the container gets the settings and hooks that were made for it. The
+        # copy's own stay what is judged here: those are what the host's git reads.
+        own="$f"; if [[ -n "${_launch_set:-}" && -n "${_copied_files[$f]:-}" ]]; then own="${_copied_files[$f]}"; fi
+        _bind_mount_arg mf mv "$own" "$x" ro
+        _ro+=("$mf" "$mv"); _vrfy+=("$own" "$x")
         seen[$x]=1; ro_dsts+=("$x"); ro_srcs+=("$f")
         if [[ "$kind" != unr ]]; then
           if [[ -d "$f" ]]; then _ro_links_check[$f]="hooks"; else _ro_links_check[$f]="file"; fi
@@ -1574,11 +1577,34 @@ launcher_ro_overlay() {
         # leads to it any more (GIT-105; G321).
         _git_report_record "$g" file "${_git_launch_seen[$g]:-}"
       else
-        printf 'READ-ONLY: %s: %s  (what your host'\''s git runs; change them on the host)\n' "$(_term "$at")" "$(_term "$what")" >&2
+        x="what your host's git runs; change them on the host"
+        if [[ -n "${_launch_set:-}" && -n "${_copied_whose[$g]:-}" ]]; then x="settings and hooks as $(_term "${_copied_whose[$g]}") had them when this copy was made"; fi
+        printf 'READ-ONLY: %s: %s  (%s)\n' "$(_term "$at")" "$(_term "$what")" "$x" >&2
         pgd+=("$g"); pga+=("$at"); pgc+=("$cfg"); gpv[$at]=1
       fi
     done
   done
+  # What is left of the settings and hooks made for the container of a copy: all of them
+  # where the copy is mounted read-only whole, which has no overlay above. In a writable one
+  # each has come by there, and what is on the way to it is pinned.
+  if [[ -n "${_launch_set:-}" ]]; then
+    for (( i = 0; i < ${#_copied_lines[@]}; i += 3 )); do
+      f="${_copied_to[${_copied_lines[i]}]}"; own="${_copied_lines[i+2]}"
+      for k in ${hsrc[@]+"${!hsrc[@]}"}; do
+        x="${hdst[k]}/.git/${_copied_lines[i+1]}"
+        [[ "${hsrc[k]}" == "$f" && -z "${rodone[$x]:-}" ]] || continue
+        for w in ${bdst[@]+"${bdst[@]}"}; do
+          [[ "$w" == "${hdst[k]}" ]] || continue
+          printf 'ERROR: %s is not among what this launch holds read-only, so the\n' "$(_term "$f/.git/${_copied_lines[i+1]}")" >&2
+          printf '       agent could write what your host'\''s git reads there; refusing the launch.\n' >&2
+          _launch_copies_another
+          exit 1
+        done
+        _bind_mount_arg mf mv "$own" "$x" ro
+        _ro+=("$mf" "$mv"); _vrfy+=("$own" "$x")
+      done
+    done
+  fi
   # A rebase already stopped in a git directory this launch protects, whose
   # todo holds exec lines or cannot be read: said now too, since the check when
   # the container exits does not run for a launcher that is killed (GAP-15).
@@ -10393,6 +10419,11 @@ _runme_drops_args() {
 # numbers in _copied_to have a copy.
 _copied_from=() _copied_id=() _copied_to=() _copied_at=()
 _copied_launchers=()    # the folder .ai-containers of each copy, for launcher_ro_overlay
+# The settings and hooks made for the containers of these copies (_launch_copies_for_container):
+# by the path of the copy's own, the one to mount in its place; the number of the copy, the
+# place in its .git and that path, for each; and by a git directory in a copy, the original.
+declare -A _copied_files=() _copied_whose=()
+_copied_lines=()
 _copies_marked=()       # the EXTRA_MOUNTS entries marked :copy, resolved
 _copies_env=()          # what the container is told of its copies
 _launch_set=""          # the number of this launch's set; empty where nothing is copied
@@ -10588,6 +10619,15 @@ _launch_copies_sure() {
   fi
   _limit_ok SANDBOX_LAUNCHER_MAX "${SANDBOX_LAUNCHER_MAX:-50}"
   _limit_ok SANDBOX_GIT_MAX "${SANDBOX_GIT_MAX:-200}"
+  # By these numbers a copy is known to be one of the folder that was judged. Without them a
+  # container that turns a folder into a link could have another one copied.
+  for i in "${!_copied_from[@]}"; do
+    [[ "${_copied_id[i]}" == unknown ]] || continue
+    printf 'ERROR: the system does not say which folder %s is (its device and inode), so its copy\n' "$(_term "${_copied_from[i]}")" >&2
+    printf '       could be one of another folder. Nothing is copied; refusing the launch.\n' >&2
+    printf '       See what stands there before you try again.\n' >&2
+    exit 1
+  done
   # A pointer that is mounted under a name of its own, which something else has.
   for (( i = 0; i < ${#pointers[@]}; i += 4 )); do
     dir="$(resolve_path "${pointers[i+1]}")" name="${pointers[i+2]#/workspace/}"
@@ -10727,29 +10767,122 @@ _launch_copies_visible() {
   done
 }
 
-# _launch_copies_settings <original>: names, once, what makes git run programs there
-# (_git_report_once), before copy-make.sh runs the filters among them. The copy has the
-# same settings, so it is recorded as named by _launch_copies_reported and is not again.
-#   The git directory is found from the files, whose reads are bounded: git itself would read
-# the settings with all they include, and wait for ever for a pipe among those.
-_launch_copies_settings() {
-  local g="$1/.git" to=""
-  if [[ -f "$g" ]]; then
-    _git_ptr_read "$g" to || true
-    [[ "$to" == "gitdir: "* ]] && _cd_phys g "$1" "${to#gitdir: }" || return 0
+# _launch_copies_gits <original>: sets own and common, its git directory and the one that has
+# its settings, which differ for a linked worktree. Found from the files, whose reads are
+# bounded: git itself would read the settings with all they include, and wait for ever for a
+# pipe among those. 1 where they lead nowhere.
+_launch_copies_gits() {
+  local to=""
+  own="$1/.git"
+  if [[ -f "$own" ]]; then
+    _git_ptr_read "$own" to || true
+    [[ "$to" == "gitdir: "* ]] && _cd_phys own "$1" "${to#gitdir: }" || return 1
   fi
-  if [[ -f "$g/commondir" ]]; then
-    _git_ptr_read "$g/commondir" to || true
-    _cd_phys g "$g" "$to" || return 0
+  common="$own"
+  if [[ -f "$own/commondir" ]]; then
+    _git_ptr_read "$own/commondir" to || true
+    _cd_phys common "$own" "$to" || return 1
   fi
-  [[ -d "$g" ]] && _cd_phys g "$g" && ! _git_reported "$g" || return 0
-  _git_report_once "$g" "$g" "is about to be copied" ""
+  [[ -d "$common" ]] && _cd_phys common "$common"
 }
-_launch_copies_reported() {  # <copy>
-  local g=""
-  _cd_phys g "$1/.git" || return 0
-  _git_rep_now[$g]=named
-  _git_report_record "$g"
+# _launch_copies_settings <original>: names, once, what makes git run programs there
+# (_git_report_once), before it is copied. The container gets it all, and in the original it
+# can be looked at and changed; the copy itself has none of it.
+_launch_copies_settings() {
+  local own="" common=""
+  _launch_copies_gits "$1" && ! _git_reported "$common" || return 0
+  _git_report_once "$common" "$common" "is about to be copied" ""
+}
+# _launch_copies_submodule <original> <modules/…> <folder for the container>: the same for a
+# submodule. Which ones come along is known once the copy is there. One whose git directory
+# lies in its own checkout, as old ones do, is named by its name, and what the container gets
+# is shown for it.
+_launch_copies_submodule() {
+  local own="" common="" at="" name="" d
+  if _launch_copies_gits "$1"; then
+    for d in "$own" "$common"; do
+      if [[ -z "$at" && -f "$d/$2/config" ]]; then _cd_phys at "$d/$2" || at=""; name="$at"; fi
+    done
+  fi
+  [[ -n "$at" ]] || { at="$3/$2"; name="the submodule ${2#modules/} of $1"; }
+  _git_reported "$at" || _git_report_once "$at" "$name" "was copied for this container" ""
+}
+
+# _launch_copies_for_container <i> <whether it was there before>: finds what the container gets
+# in the place of the copy's own settings and hooks. Those are harmless, since an editor on
+# the host runs git in a copy by itself; the original's are in a folder beside the set's
+# records (copies-lib.sh), with a list, `mounts`, of what is to be mounted. No container can
+# write there. But a line that led elsewhere would show this one any file of the host's, and
+# docker makes what is not there, on the host. So anything but the list's own form refuses
+# the launch. A copy from before there was such a folder has all of it itself.
+_launch_copies_for_container() {
+  local copy="${_copied_to[$1]}" from="${_copied_from[$1]}" had="$2" dir g="" list line d k h
+  local -a lines=()
+  dir="$(copies_for_container "$_launch_set" "${copy##*/}")" || return 0
+  list="$dir/mounts"
+  [[ -d "$dir" && ! -L "$dir" && -f "$list" && ! -L "$list" ]] && _cd_phys dir "$dir" \
+    || _launch_copies_unfit "$copy" "$(_term "$dir") has no list of them (mounts)"
+  [[ -d "$copy/.git" && ! -L "$copy/.git" ]] && _cd_phys g "$copy/.git" || _launch_copies_unfit "$copy" "it has no folder .git"
+  mapfile -t lines < "$list"
+  for line in "${lines[@]}"; do
+    _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(_term "${line:0:200}")"
+    for d in "$dir" "$g"; do
+      _launch_copies_plain "$d" "$line" && continue
+      k="file"; [[ "$line" == *config ]] || k="folder"
+      _launch_copies_unfit "$copy" "$(_term "$list") names $line, which is no $k in $(_term "$d"), or behind a link"
+    done
+    [[ -z "${_copied_files["$g/$line"]:-}" ]] || continue
+    _copied_files["$g/$line"]="$dir/$line"
+    _copied_lines+=("$1" "$line" "$dir/$line")
+    d="$g/$line"; _copied_whose["${d%/*}"]="$from"
+  done
+  for line in config "${lines[@]}"; do
+    line="${line%config}"; line="${line%hooks}"
+    for d in config hooks; do
+      [[ -n "${_copied_files["$g/$line$d"]:-}" ]] || _launch_copies_unfit "$copy" "$(_term "$list") does not name $line$d"
+    done
+  done
+  for line in "${lines[@]}"; do
+    [[ "$line" == *config ]] || continue
+    d="$g/$line"; d="${d%/*}"
+    if [[ -z "$had" ]]; then
+      [[ "$line" == config ]] || _launch_copies_submodule "$from" "${line%/config}" "$dir"
+      continue
+    fi
+    # copy-make.sh writes no such thing. A container that finds its host's disk without regard
+    # to case, as on a Mac, reaches the settings as .git/CONFIG, past the mount, and where its
+    # launcher was killed nobody has put them back (_ro_files_restore).
+    _git_runs "$d" k h
+    [[ -n "$k$h" ]] || continue
+    printf 'WARNING: %s makes your host'\''s git run programs (%s),\n' "$(_term "$d")" "$(_term "${k:+config: $k}${k:+${h:+; }}${h:+hooks: $h}")" >&2
+    printf '         and a copy is made without any. If you did not set them there yourself, a container\n' >&2
+    printf '         did: open the copy in no editor, and run no git in it, before you have removed them:\n' >&2
+    [[ -z "$k" ]] || printf '           git config --file %s --list\n' "$(_q "$d/config")" >&2
+    [[ -z "$h" ]] || printf '           ls -l %s\n' "$(_q "$d/hooks")" >&2
+  done
+}
+_launch_copies_is_place() {  # <line>: config or hooks, of the repository or of a submodule
+  local LC_ALL=C
+  [[ "$1" =~ ^(modules/([A-Za-z0-9._-]+/)+)?(config|hooks)$ && "$1" != */./* && "$1" != */../* ]]
+}
+_launch_copies_plain() {  # <folder> <line>: it is there, a file or a folder as its name says, and nothing on the way is a link
+  local way="$1" rest="$2/"
+  while [[ -n "$rest" ]]; do
+    way+="/${rest%%/*}" rest="${rest#*/}"
+    [[ ! -L "$way" ]] || return 1
+  done
+  if [[ "$2" == *config ]]; then [[ -f "$way" ]]; else [[ -d "$way" ]]; fi
+}
+_launch_copies_unfit() {  # <copy> <why>, in _launch_copies_for_container
+  printf 'ERROR: the settings and hooks for the container cannot be put into the copy %s:\n' "$(_term "$1")" >&2
+  printf '       %s; refusing the launch.\n' "$2" >&2
+  if [[ -n "$had" ]]; then _launch_copies_another
+  elif copies_undo "$_launch_set" "${1##*/}"; then printf '       What was copied is removed.\n' >&2; fi
+  exit 1
+}
+_launch_copies_another() {
+  printf '       To work in another set: ./runme.sh --copy new\n' >&2
+  printf '       To be rid of this one, which asks first: ./copies.sh rm %s\n' "$_launch_set" >&2
 }
 
 # _launch_copies_make: the copies that the set does not have yet, and what the launch says of
@@ -10765,7 +10898,7 @@ _launch_copies_make() {
       _launch_copies_settings "$from"
       _say_after 5 "COPIES: still copying $(_term "$from")"
     fi
-    copies_ensure "$_launch_set" "$from" "${_copied_at[i]}" || rc=$?
+    copies_ensure "$_launch_set" "$from" "${_copied_at[i]}" "${_copied_id[i]}" || rc=$?
     _say_no_more
     if (( rc == 3 )); then
       case "$COPIES_WHY" in
@@ -10786,7 +10919,8 @@ _launch_copies_make() {
     _launch_copies_same "$i" "$had"
     _copied_to[i]="$COPIES_PATH"
     listed+="${listed:+, }${COPIES_PATH##*/}"
-    [[ -n "$had" ]] || { added+="${added:+, }${COPIES_PATH##*/}"; _launch_copies_reported "$COPIES_PATH"; }
+    [[ -n "$had" ]] || added+="${added:+, }${COPIES_PATH##*/}"
+    _launch_copies_for_container "$i" "$had"
   done
   (( ${#_copied_to[@]} > 0 )) || return 0
   t0=$(( SECONDS - t0 )); (( t0 > 0 )) || t0=1
@@ -10800,19 +10934,15 @@ _launch_copies_make() {
 # still runs can put a link in the place of a folder on the way for a moment. By device and
 # inode, since one folder can have two paths (a bind mount).
 _launch_copies_same() {
-  local k what="What was copied is removed."
+  local k what=""
   local -a made=()
   mapfile -d '' -t made < <(copies_repos "$_launch_set")
   for (( k = 0; k + 1 < ${#made[@]}; k += 2 )); do
     [[ "${made[k]}" != "${COPIES_PATH##*/}" || "$(_launcher_dev_ino "${made[k+1]}")" != "${_copied_id[$1]}" ]] || return 0
   done
-  if [[ -n "$2" ]]; then what=""
-  # A set that this launch began holds nothing else.
-  elif [[ -z "$COPIES_NEW" ]] || ! copies_drop "$_launch_set"; then
-    what="What was copied is no use: $(_term "$COPIES_PATH")"$'\n'"       To remove it with set $_launch_set: ./copies.sh rm $_launch_set"
-  fi
+  if [[ -z "$2" ]] && copies_undo "$_launch_set" "${COPIES_PATH##*/}"; then what=" What was copied is removed."; fi
   printf 'ERROR: %s led somewhere else when its copy was taken than when the launch looked:\n' "$(_term "${_copied_from[$1]}")" >&2
-  printf '       something is changing it; refusing the launch. %s\n' "$what" >&2
+  printf '       something is changing it; refusing the launch.%s\n' "$what" >&2
   exit 1
 }
 # _launch_copies_many: from the fourth set on, how many there are and what they take. On a disk
