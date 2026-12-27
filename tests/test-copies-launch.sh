@@ -263,7 +263,7 @@ STARTED="" sigpre=()
 if env --default-signal=INT true 2>/dev/null; then sigpre=(env '--default-signal=INT,TERM,HUP'); fi
 start() {
   local i text="" file="$FAKE/$1"
-  if [[ "$1" == said:* ]]; then text="${1#said:}" file="$FAKE/none"; fi
+  if [[ "$1" == said:* ]]; then text="${1#said:}" file="$FAKE/none"; elif [[ "$1" == /* ]]; then file="$1"; fi
   shift
   rm -f "${FAKE:?}/run" "${file:?}"
   set -m
@@ -1355,7 +1355,8 @@ case_seed_image() {
 
   world
   : > "$FAKE/no-seed"
-  launch restricted ..; launch SANDBOX_COPIES=on restricted "$DEV/vault"
+  # (With the wall it takes git inside to know that there is nothing to copy.)
+  launch restricted ..; launch SANDBOX_COPIES=on SANDBOX_COPIES_WALL=off restricted "$DEV/vault"
   is "seed_image: a launch without a copy does not need it" "" "$(cat "$FAKE/built" 2>/dev/null)"
 }
 
@@ -1458,8 +1459,9 @@ case_ctrl_c() {
     world
     # While a copy is made.
     mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
-    printf '#!/usr/bin/env bash\nmkdir "$2"; : > "$2/half"; : > "%s/copying"; sleep 20\n' "$FAKE" > "$LAUNCHER/copy-make.sh"
-    if start copying SANDBOX_COPIES=on restricted ..; then
+    # It is waited for by what it makes there, since inside the wall it writes nowhere else.
+    printf '#!/usr/bin/env bash\nmkdir "$2"; : > "$2/half"; sleep 20\n' > "$LAUNCHER/copy-make.sh"
+    if start "$SETS/bookstore/1/bookstore/half" SANDBOX_COPIES=on restricted ..; then
       is "ctrl_c: the premise: the set is held while a copy is made" "1 " "$(held bookstore)"
       signal "$signal"; ended "$signal while a copy is made"
       is "ctrl_c: $signal while a copy is made: there is no container" "" "$(cat "$RUN")"

@@ -31,8 +31,8 @@
 # This file runs on both. Outside it builds the wall, starts itself inside, and waits.
 # Inside it asks whether the wall holds, and in any doubt nothing is started; then it says
 # so, by a word that only the two know, and starts the program.
-#   A pipe leads inside, open for writing outside alone. A line in it asks the program to
-# end, and whoever waits outside goes on waiting while it cleans up. Its end says that
+#   A pipe leads inside, open for writing outside alone. A line in it names a signal, which
+# the program gets, and whoever waits outside goes on waiting while it cleans up. Its end says that
 # nobody is left outside, however that came about: then all that is inside is killed at
 # once, for nobody would know that something still writes.
 #
@@ -70,20 +70,29 @@ if [[ "${1:-}" == --inside ]]; then
 
   printf '%s\n' "$word" >&2
   exec {life}<&0 </dev/null
-  "$@" {life}<&- &
+  # In a process group of its own, which a signal goes to as a Ctrl-C goes to that of the
+  # terminal: a shell that waits for a program of its own does not listen until that ends.
+  # On a busy Mac bash cannot always give it one.
+  set -m
+  { "$@" 2>&"$words" {words}>&- {life}<&- & } {words}>&2 2>/dev/null
   program=$!
+  set +m
+  end() { kill "-$1" -- "-$program" || kill "-$1" "$program"; }
   # Told to end, or left alone. In a process of its own, since bash can wait for a program
-  # or for a pipe, not for both.
-  ( if read -r _ <&"$life"; then kill -TERM "$program"; while read -r _ <&"$life"; do :; done; fi
-    kill -KILL "$program" ) >/dev/null 2>&1 &
+  # or for a pipe, not for both. It is told again every two seconds: bash 5.2 loses a signal
+  # that comes while it reads a command substitution.
+  ( if read -r signal <&"$life"; then
+      while end "$signal"; read -r -t 2 _ <&"$life"; (( $? != 1 )); do :; done
+    fi
+    end KILL ) >/dev/null 2>&1 &
   watch=$!
   exec {life}<&-
   while wait "$program" 2>/dev/null; rc=$?; [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$program"$'\n'* ]]; do :; done
   exec 2>/dev/null
   # What it left running: a container ends with this process, and a Mac's wall does not. All
-  # that it started is in this process's group, but for what made one of its own.
+  # that it started is in its group, but for what made one of its own.
   if [[ "$$" != 1 ]]; then
-    for left in $(ps -axo pid=,pgid= | awk -v own="$$" '$2 == own && $1 != own { print $1 }'); do kill -KILL "$left"; done
+    for left in $(ps -axo pid=,pgid= | awk -v group="$program" '$2 == group { print $1 }'); do kill -KILL "$left"; done
   fi
   kill -KILL "$watch"
   shopt -s nullglob dotglob
@@ -178,14 +187,12 @@ leave() {
   } </dev/null >/dev/null 2>&1
   rmdir "$OWN/closed" "$OWN" 2>/dev/null
 }
-# stop <status>: a signal. It asks inside for the end, once.
-stop() {
+stop() {  # <status> <signal>: passes it on inside, once
   [[ -z "$STOP" ]] || return
   STOP="$1"
-  [[ -z "$LIFE" ]] || printf 'end\n' >&"$LIFE"
+  { printf '%s\n' "$2" >&"$LIFE"; } 2>/dev/null            # it is closed once all is over
 }
 trap leave EXIT
-trap 'stop 129' HUP; trap 'stop 130' INT; trap 'stop 143' TERM
 OWN="$(mktemp -d "${TMPDIR:-/tmp}/copy-wall.XXXXXX" 2>/dev/null)" && physical "$OWN" OWN && mkdir -m 700 "$OWN/own" "$OWN/closed" && mkfifo -m 600 "$OWN/life" \
   || cannot "no temporary folder can be made in $(_ac_term "${TMPDIR:-/tmp}")" "Name another one with TMPDIR."
 
@@ -370,19 +377,16 @@ case "$OSTYPE" in
   linux*) wall_linux "$@" ;;
   *) cannot "there is no wall for this system" "Nothing can be done about that here." ;;
 esac
-[[ -z "$STOP" ]] || exit "$STOP"
 
 word="up-$SRANDOM$SRANDOM"
 inside=("$self" --inside "$word" "${CLOSED[@]}" -- "$@")
 [[ "$OSTYPE" != darwin* ]] || inside=("$BASH" "${inside[@]}")
 exec {LIFE}<>"$OWN/life"
-[[ -z "$STOP" ]] || printf 'end\n' >&"$LIFE"              # it came before there was a pipe
 up() { grep -qxF -- "$word" "$OWN/err" 2>/dev/null; }
 runs() { [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$CHILD"$'\n'* ]]; }
 # through: starts it, waits for its end, and sets rc.
-#   In a process group of its own, so that a Ctrl-C comes to this process alone, which asks
-# for the end in one way only. What the caller has open, some of it for writing, stays
-# outside.
+#   In a process group of its own, so that a Ctrl-C comes to this process alone, which
+# passes it on. What the caller has open, some of it for writing, stays outside.
 through() {
   local waited=0
   set -m
@@ -404,6 +408,9 @@ through() {
   done
   if [[ -n "$BOX" ]] && { (( rc >= 125 )) || ! up; }; then timeout 10 docker rm --force "$BOX" >/dev/null 2>&1; fi
 }
+# Until here a signal ends this process as any other, and leave() is run. From here on it is
+# caught, and there is no command substitution before the wait, or bash 5.2 could lose it.
+trap 'stop 129 HUP' HUP; trap 'stop 130 INT' INT; trap 'stop 143 TERM' TERM
 through
 if ! up && [[ -z "$STOP" && ${#POINTED[@]} -gt 0 ]]; then
   START=("${WITHOUT[@]}")

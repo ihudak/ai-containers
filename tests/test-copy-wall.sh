@@ -242,16 +242,24 @@ running() { pgrep -f "$1" >/dev/null 2>&1; }
 goes() { local i; for (( i = 0; i < 100; i++ )); do running "$1" || return 0; sleep 0.05; done; return 1; }   # <text of its command>
 if ! command -v pgrep >/dev/null 2>&1; then running() { ps -eo args | grep -F -- "$1" | grep -qv grep; }; fi
 for sig in HUP:129 TERM:143 INT:130; do
-  program 'trap "echo cleans up >&2; sleep 0.3; rmdir \"\$1\"; exit 143" TERM; mkdir "$1"; for (( i = 0; i < 400; i++ )); do sleep 0.05; done'
+  program 'for s in HUP INT TERM; do trap "echo $s: cleans up >&2; sleep 0.3; rmdir \"\$1\"; exit 200" "$s"; done; mkdir "$1"; for (( i = 0; i < 400; i++ )); do sleep 0.05; done'
   # A job in the background ignores SIGINT, so this one is started by a shell that does not.
   if [[ "$sig" == INT:* ]]; then set -m; start; set +m; else start; fi
   began=$SECONDS; kill -"${sig%:*}" "$WALLED"; wait "$WALLED"; RC=$?
   is "stopped: ${sig%:*}: status" "${sig#*:}" "$RC"
-  is "stopped: ${sig%:*}: the program cleans up, and that is waited for" "cleans up|" "$(cat "$TMP/err")|$(ls -A "${D%/*}")"
+  # (bash has a word for the sleep that the signal ends as well.)
+  is "stopped: ${sig%:*}: the program gets it and cleans up, and that is waited for" "${sig%:*}: cleans up|" "$(grep -a 'cleans up' "$TMP/err")|$(ls -A "${D%/*}")"
   (( SECONDS - began < 15 )) && pass "stopped: ${sig%:*}: at once" || fail "stopped: ${sig%:*}: after $(( SECONDS - began )) s"
   goes "$P" && pass "stopped: ${sig%:*}: nobody is left" || fail "stopped: ${sig%:*}: somebody is left"
   nothing_left "stopped: ${sig%:*}: nothing stays"
 done
+# A shell that waits for a program does not listen until that ends, and that one never does.
+program 'trap "rmdir \"\$1\"; exit 143" TERM; mkfifo "$TMPDIR/p"; mkdir "$1"; cat "$TMPDIR/p"'
+start; began=$SECONDS; kill -TERM "$WALLED"
+( sleep 20; kill -KILL "$WALLED" ) 2>/dev/null & dog=$!
+wait "$WALLED"; RC=$?; kill "$dog" 2>/dev/null
+is "stopped: while it waits for what never ends" "143 " "$RC $(ls -A "${D%/*}")"
+(( SECONDS - began < 15 )) && pass "stopped: while it waits for what never ends: at once" || fail "stopped: while it waits for what never ends: after $(( SECONDS - began )) s"
 # Before there is anything inside to be told.
 bad=""
 for (( i = 0; i < 8; i++ )); do
