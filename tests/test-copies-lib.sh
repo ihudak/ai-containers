@@ -999,6 +999,22 @@ world 1; : > "$P/.sets/project"
 [[ "$(find_it "$LAUNCHER" --make)" =~ ^0\|bookstore_[0-9]+$ ]] && pass "two_projects_one_name: nor one that does not say whose it is" || fail "a folder with an empty record is taken"
 says "two_projects_one_name: which is said" "$P does not say whose sets it holds"
 
+# What launches of other projects go by, so that none shows a container these copies.
+LIST="$HOME/.ai-containers/copies-dirs.conf"
+world; rm -rf "${SANDBOX_COPIES_DIR:?}"; rm -f "${LIST:?}"
+lib :; is "dirs_list: the folder for the copies is remembered" "$SANDBOX_COPIES_DIR" "$(cat "$LIST")"
+lib :; is "dirs_list: once" 1 "$(grep -c . "$LIST")"
+printf 'by hand, with no end' >> "$LIST"; rm -rf "${SANDBOX_COPIES_DIR:?}"
+was="$SANDBOX_COPIES_DIR"; world; lib :
+is "dirs_list: another one gets a line of its own" "$was|by hand, with no end|$SANDBOX_COPIES_DIR|" "$(tr '\n' '|' < "$LIST")"
+mkdir -p "$TMP/true"; ln -s "$TMP/true" "$TMP/way"
+SANDBOX_COPIES_DIR="$TMP/way/deep/down" lib :
+is "dirs_list: without links on the way, also where nothing was there yet" "$TMP/true/deep/down" "$(tail -n 1 "$LIST")"
+rm "${LIST:?}"; ln -s "$TMP/elsewhere-list" "$LIST"; lib 'echo went on'
+is "dirs_list: a link in its place is not written through" "0|went on|" "$RC|$OUT|$(compgen -G "$TMP/elsewhere-list")"
+says "dirs_list: which is said" "COPIES: $LIST cannot be written, so launches of other projects do not know that there are copies in $SANDBOX_COPIES_DIR"
+rm "${LIST:?}"
+
 unset SANDBOX_COPIES_DIR
 folder() { bash -c 'set -euo pipefail; source "$ENG/copies-lib.sh"; copies_dir' 2>"$TMP/err"; }
 is "copies_dir: the default" "$HOME/ai-containers-copies" "$(folder)"

@@ -10495,10 +10495,10 @@ _launch_in_copies() {
 _launch_copies_off() {
   local dir
   local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
+  local -a dirs=()
   dir="$(_launch_copies_dir_set)"
-  # One that holds no set has nothing to show.
-  local -a projects=("$dir"/*/.sets/project)
-  [[ "$dir" == /* && -e "${projects[0]:-}" ]] || return 0
+  _launch_copies_dirs "$dir" off
+  (( ${#dirs[@]} > 0 )) || return 0
   _launch_would_mount
   _launch_copies_exposed "$dir" off
 }
@@ -10693,11 +10693,46 @@ _launch_copies_judge() {
   _host_ways=(${_host_ways[@]+"${_host_ways[@]:0:ways}"})
 }
 
+# _launch_copies_dirs <this launch's folder for the copies> [off]: sets dirs, the folders that no
+# container is to be shown: this one, the usual one, and those that launches of this home have
+# used for other projects. One that holds no set has nothing to show, but for this launch's own
+# with copies on, which is about to.
+_launch_copies_dirs() {
+  local dir
+  local -a others=("$HOME/ai-containers-copies") projects=()
+  if [[ -f "$copies_dirs_file" && ! -L "$copies_dirs_file" ]]; then mapfile -t -n 1000 -O 1 others < "$copies_dirs_file"; fi
+  dirs=()
+  for dir in "$1" "${others[@]}"; do
+    [[ "$dir" == /* ]] || continue
+    projects=("$dir"/*/.sets/project)
+    # One that is not there yet is the same as itself by its name alone.
+    if [[ "$dir" == "$1" && -z "${2:-}" ]]; then (( ${#dirs[@]} == 0 )) || continue
+    else [[ -e "${projects[0]}" ]] || continue; fi
+    _is_one_of "$dir" ${dirs[@]+"${dirs[@]}"} || dirs+=("$dir")
+  done
+}
+# _launch_copies_whose <folder for copies>: whose they are, for a message, by the records there.
+_launch_copies_whose() {
+  local record line first="" n=0
+  for record in "$1"/*/.sets/project; do
+    [[ -f "$record" && ! -L "$record" ]] && _ac_read_bounded line head -c 4096 -- "$record" && [[ "$line" == /*/* ]] || continue
+    n=$(( n + 1 ))
+    [[ -n "$first" ]] || first="${line%/*}"
+    (( n < 100 )) || break
+  done
+  case "$n" in
+    0) printf 'other projects' ;;
+    1) _term "$first" ;;
+    *) printf '%s and %s more' "$(_term "$first")" "$(( n - 1 ))" ;;
+  esac
+}
 # _launch_copies_exposed <the folder for the copies> [off]: a container that is shown that
 # folder, or something in it, has the sets of others before it. A writable mount of it
-# refuses the launch, a read-only one is named. With copies off a writable one is named.
+# refuses the launch, a read-only one is named. With copies off a writable one is named. The
+# same holds for the folders of other projects.
 _launch_copies_exposed() {
-  local i group="" copies="" how what
+  local i dir which group="" copies="" how what
+  local -a dirs=()
   if [[ -z "${2:-}" ]]; then
     # By their paths: the group's folders are made by its first launch, after this.
     _canon_lex group "$_gr"; _canon_lex copies "$1"
@@ -10708,24 +10743,38 @@ _launch_copies_exposed() {
       exit 1
     fi
   fi
-  for i in "${!bsrc[@]}"; do
-    _launch_copies_shown "${bsrc[i]}" "$1" || continue
-    if [[ -n "${2:-}" ]]; then
-      printf 'WARNING: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
-      printf '         %s the folder for the copies, %s: this container can write to %s.\n' "$how" "$(_term "$1")" "$what" >&2
-      continue
-    fi
-    printf 'ERROR: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
-    printf '       %s the folder for the copies, %s: this container could write to %s.\n' "$how" "$(_term "$1")" "$what" >&2
-    printf '       Leave it out, or mount a narrower folder, or have the copies elsewhere\n' >&2
-    printf '       (SANDBOX_COPIES_DIR in sandbox.local.env).\n' >&2
-    exit 1
+  _launch_copies_dirs "$1" "${2:-}"
+  for dir in ${dirs[@]+"${dirs[@]}"}; do
+    which="the folder for the copies, $(_term "$dir")"
+    [[ "$dir" == "$1" ]] || which="the folder for the copies of $(_launch_copies_whose "$dir"), $(_term "$dir")"
+    for i in "${!bsrc[@]}"; do
+      _launch_copies_shown "${bsrc[i]}" "$dir" || continue
+      if [[ -n "${2:-}" ]]; then
+        printf 'WARNING: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+        printf '         %s %s: this container can write to %s.\n' "$how" "$which" "$what" >&2
+        continue
+      fi
+      printf 'ERROR: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+      printf '       %s %s: this container could write to %s.\n' "$how" "$which" "$what" >&2
+      if [[ "$dir" == "$1" ]]; then
+        printf '       Leave it out, or mount a narrower folder, or have the copies elsewhere\n' >&2
+        printf '       (SANDBOX_COPIES_DIR in sandbox.local.env).\n' >&2
+      else printf '       Leave it out, or mount a narrower folder.\n' >&2; fi
+      exit 1
+    done
+    [[ -z "${2:-}" ]] || continue
+    for i in "${!rsrc[@]}"; do
+      _launch_copies_shown "${rsrc[i]}" "$dir" || continue
+      printf 'WARNING: %s, mounted read-only at %s %s,\n' "$(_term "${rsrc[i]}")" "$(_term "${rdst[i]}")" "${rwho[i]}" >&2
+      printf '         %s %s: this container can read %s.\n' "$how" "$which" "$what" >&2
+    done
   done
-  [[ -z "${2:-}" ]] || return 0
-  for i in "${!rsrc[@]}"; do
-    _launch_copies_shown "${rsrc[i]}" "$1" || continue
-    printf 'WARNING: %s, mounted read-only at %s %s,\n' "$(_term "${rsrc[i]}")" "$(_term "${rdst[i]}")" "${rwho[i]}" >&2
-    printf '         %s the folder for the copies, %s: this container can read %s.\n' "$how" "$(_term "$1")" "$what" >&2
+  # What says where the others' are: no launch mounts it by itself, but a folder above it can.
+  [[ -e "$copies_dirs_file" ]] || return 0
+  for i in "${!bsrc[@]}"; do
+    _folder_in "$ai_containers_root" "${bsrc[i]}" || continue
+    printf 'WARNING: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+    printf '         shows %s, by which launches know where other projects have copies: this container can change it.\n' "$(_term "$copies_dirs_file")" >&2
   done
 }
 # _launch_copies_shown <mounted folder> <the folder for the copies>, in _launch_copies_exposed:

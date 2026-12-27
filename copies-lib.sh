@@ -49,7 +49,8 @@
 #       1 where it cannot be used: a relative path, a link, no folder.
 #   copies_project <launcher directory> [--make [<original>…]]
 #       Sets COPIES_PROJECT, the project's folder there. 1 where there is none; with
-#       --make it is made. 2 where it cannot be: also where the copies would lie in the
+#       --make it is made, and the folder it is in is noted in copies_dirs_file (see
+#       sandbox-common.sh). 2 where it cannot be: also where the copies would lie in the
 #       project or in one of the originals, so name those that the launch is to copy.
 #   copies_sets
 #       Prints the numbers of the project's sets, ascending, one per line.
@@ -505,6 +506,18 @@ _copies_claimable() {
     esac
   done
 }
+# _copies_note <folder for the copies>: remembers it for the launches of all projects.
+_copies_note() {
+  local real="" line end=""
+  _copies_physical "$1" real || return 0
+  if [[ -f "$copies_dirs_file" && ! -L "$copies_dirs_file" ]]; then
+    while IFS= read -r line; do [[ "$line" != "$real" ]] || return 0; done < "$copies_dirs_file"
+    end="$(tail -c 1 "$copies_dirs_file")"                  # nothing where the last line has its end
+  fi
+  { [[ ! -L "$copies_dirs_file" && "$real" != *$'\n'* ]] && mkdir -p "$ai_containers_root" \
+      && printf '%s%s\n' "${end:+$'\n'}" "$real" >> "$copies_dirs_file"; } 2>/dev/null \
+    || _copies_say "$(_ac_term "$copies_dirs_file") cannot be written, so launches of other projects do not know that there are copies in $(_ac_term "$real")"
+}
 # _copies_is_mine <folder> <launcher directory>
 _copies_is_mine() {
   [[ ! -L "$1" && ! -L "$1/.sets" ]] && _copies_read "$1/.sets/project" || return 1
@@ -525,12 +538,16 @@ copies_project() {
   base="${base:-workspace}"
   tag="$(LC_ALL=C workcopy_tag "$launcher")"; tag="${base}_${tag##*_}"
   for name in "$base" "$tag"; do
-    ! _copies_is_mine "$dir/$name" "$launcher" || { COPIES_PROJECT="$dir/$name"; return 0; }
+    _copies_is_mine "$dir/$name" "$launcher" || continue
+    [[ -z "$make" ]] || _copies_note "$dir"
+    COPIES_PROJECT="$dir/$name"
+    return 0
   done
   [[ -n "$make" ]] || return 1
 
   # shellcheck disable=SC2174  # what lies above the folder is not for this to close
   if [[ -d "$dir" ]] || why="$(mkdir -p -m 700 -- "$dir" 2>&1)"; then
+    _copies_note "$dir"
     for name in "$base" "$tag"; do
       if ! _copies_claimable "$dir/$name"; then
         # Another first launch of this project can have made it since the look above.

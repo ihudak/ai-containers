@@ -17,7 +17,7 @@ unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTR
 cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
-  copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed planted_launcher git_internals
+  copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
   for_container read_only_copy mounts_file own_settings settings_first refused_makes_nothing windows_drive messages work_left seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -1106,6 +1106,67 @@ case_copies_exposed() {
   is "copies_exposed: the premise: the launcher is still there" yes "$([[ -d "$before" ]] && echo yes)"
 }
 
+case_copies_of_others() {
+  # The project two has its copies in a folder of its own, which bookstore's settings do not name.
+  local dev="$DEV" data="$HOME_DIR/data" book="$DEV/bookstore/.ai-containers" two="$HOME_DIR/other/two/.ai-containers"
+  local list="$HOME_DIR/.ai-containers/copies-dirs.conf" copies
+  world
+  mkdir -p "$HOME_DIR/other" "$data"; ln -s data "$HOME_DIR/linked"
+  DEV="$HOME_DIR/other"; project two; DEV="$dev"
+  LAUNCHER="$two"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/linked/copies" restricted ..
+  has "copies_of_others: the premise: two has a set there" "$data/copies/two/1/two:/workspace/two-1:rw"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$data/copies" restricted ..
+  is "copies_of_others: the folder is remembered once, without links" "$data/copies" "$(cat "$list" 2>&1)"
+  has_not "copies_of_others: in a file that no container is given" "$list" "$HOME_DIR/.ai-containers:"
+
+  LAUNCHER="$book"
+  for copies in on specs; do
+    launch SANDBOX_COPIES=$copies EXTRA_MOUNTS="$data" restricted ..
+    refused "copies_of_others: $copies: a writable mount that shows them" "ERROR: $data, mounted writable at /workspace/data by EXTRA_MOUNTS," \
+      "shows the folder for the copies of ${two%/*}, $data/copies: this container could write to every set." "Leave it out, or mount a narrower folder."
+    silent_on "copies_of_others: $copies: another folder for one's own copies would not help" "have the copies elsewhere"
+  done
+  nothing_made "copies_of_others: and nothing is made"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data/copies/two/1/two" restricted ..
+  refused "copies_of_others: one of their sets" "lies in the folder for the copies of ${two%/*}, $data/copies: this container could write to a set that another one may have."
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data:ro" restricted ..
+  is "copies_of_others: a read-only mount is launched" 0 "$RC"
+  says "copies_of_others: and named" "WARNING: $data, mounted read-only at /workspace/data by EXTRA_MOUNTS," \
+    "         shows the folder for the copies of ${two%/*}, $data/copies: this container can read every set."
+  launch EXTRA_MOUNTS="$data" restricted ..
+  is "copies_of_others: with copies off it is launched" 0 "$RC"
+  says "copies_of_others: and named" "WARNING: $data, mounted writable at /workspace/data by EXTRA_MOUNTS," \
+    "         shows the folder for the copies of ${two%/*}, $data/copies: this container can write to every set."
+  silent_on "copies_of_others: nothing is said of the list, which this mount does not show" "$list"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui" restricted ..
+  silent_on "copies_of_others: another mount is none of theirs" "for the copies"
+  LAUNCHER="$two"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$data/copies" EXTRA_MOUNTS="$SETS" restricted ..
+  refused "copies_of_others: two may not have bookstore's either, in the usual folder" "shows the folder for the copies of $DEV/bookstore, $SETS" "every set"
+  is "copies_of_others: both are on the list" "$data/copies $SETS" "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
+
+  # More than one project there; and one that does not say whose it is.
+  mkdir -p "$data/copies/x/.sets/1" "$data/copies/y/.sets"; printf '/some/where/.ai-containers\n' > "$data/copies/x/.sets/project"
+  LAUNCHER="$book"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data" restricted ..
+  refused "copies_of_others: of more than one" "shows the folder for the copies of ${two%/*} and 1 more, $data/copies:"
+  : > "$data/copies/two/.sets/project"; : > "$data/copies/x/.sets/project"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data" restricted ..
+  refused "copies_of_others: of who knows" "shows the folder for the copies of other projects, $data/copies:"
+
+  # The list itself, where a container is given what it lies in.
+  rm -rf "${SETS:?}"
+  launch EXTRA_MOUNTS="$HOME_DIR/.ai-containers" restricted ..
+  says "copies_of_others: a mount that shows the list is named" "         shows $list, by which launches know where other projects have copies: this container can change it."
+  launch EXTRA_MOUNTS="$HOME_DIR/.ai-containers:ro" restricted ..
+  silent_on "copies_of_others: but not a read-only one" "$list"
+
+  rm -rf "${data:?}/copies"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$data" restricted ..
+  has "copies_of_others: once the folder is gone, nothing is left to show" "$data:/workspace/data:rw"
+  silent_on "copies_of_others: nor to say" "for the copies"
+}
 case_planted_launcher() {
   local copy="$SETS/bookstore/1"
   world
