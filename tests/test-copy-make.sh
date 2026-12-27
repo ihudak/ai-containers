@@ -823,8 +823,11 @@ is "gitlikes: they are not there, what is none is, and the first is said" "0 bes
 # The branch itself can have one, file by file. A copy has it, as any clone, and says so.
 world tracked_repo; gitlike "$O/deep/srv" HEAD objects refs; for f in objects refs; do : > "$O/deep/srv/$f/keep"; done; mkdir "$O/names"; for f in HEAD objects; do printf 'x\n' > "$O/names/$f"; done; g "$O" add -f .; g "$O" commit -qm srv; g "$O" push -q origin main
 make
-is "tracked_repo: there is a copy, with all of it" "0 HEAD config objects refs " "$RC $(cd "$C/deep/srv" && printf '%s ' *)$(c status --porcelain)"
-[[ "$(said)" == "WARNING: the branch has folders that git takes for repositories, "*": deep/srv " ]] && pass "tracked_repo: which is said" || fail "tracked_repo: which is said: $(said)"
+is "tracked_repo: there is a copy, with all of it" "0 HEAD config objects refs " "$RC $(ls "$C/deep/srv" | LC_ALL=C sort | tr '\n' ' ')$(c status --porcelain)"
+[[ "$(said)" == "WARNING: the branch has folders that git takes for repositories (1), "*"as in any clone: deep/srv " ]] && pass "tracked_repo: which is said" || fail "tracked_repo: which is said: $(said)"
+for i in a b c; do cp -R "$O/deep/srv" "$O/deep/$i"; done; g "$O" add -f .; g "$O" commit -qm more; g "$O" push -q origin main
+make
+[[ "$(said)" == "WARNING: the branch has folders that git takes for repositories (4), "*"; the first three: deep/a, deep/b, deep/c " ]] && pass "tracked_repo: of four, how many and the first three" || fail "tracked_repo: of four, how many and the first three: $(said)"
 
 # Things in an ignored folder that cp waits for, cannot copy, or that lead back.
 world odd_files; mkdir -p "$O/ignored/run" "$O/ignored/ro" "$O/ignored/deep/er"; mkfifo "$O/ignored/run/pipe"; printf 'x\n' > "$O/ignored/run/pid"

@@ -1964,7 +1964,7 @@ in_container() {
 }
 # work: makes the copy in $DEST, which is there and empty.
 work() {
-  local i
+  local i these
   copier
   repository "$its_git" "$its_common" "$ORIGINAL" .git ""
   # No git runs from here on.
@@ -1976,7 +1976,10 @@ work() {
   for i in "${!R_TO[@]}"; do plant "$i"; done
   some WARNING "links in the original's git directory are not followed, and what they lead to is not in the copy. If you did not make them, remove the links, and nothing else; only if you made them, put what they lead to in their place" "${GIT_LINKS[@]}"
   some WARNING "hooks that are links do not run in a copy; if you made them, a file in their place does. This one does not" "${HOOK_LINKS[@]}"
-  some WARNING "the branch has folders that git takes for repositories, with settings of their own, by which git on the host goes in there, as in any clone" "${TRACKED[@]}"
+  if (( ${#TRACKED[@]} > 0 )); then
+    these=""; for i in "${TRACKED[@]:0:3}"; do these+="${these:+, }$(_ac_term "$i")"; done
+    say WARNING "the branch has folders that git takes for repositories (${#TRACKED[@]}), with settings of their own, by which git on the host goes in there, as in any clone$( (( ${#TRACKED[@]} <= 3 )) || printf '; the first three'): $these"
+  fi
   some WARNING "push from the container, not from the copy on the host: an address there that leads to no other machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
   [[ -z "$ANY_PARTIAL" ]] || say WARNING "a partial clone: git on the host cannot show older versions here; the container can, for it asks the remote for what is missing"
   some WARNING "pushes from the copy go to another place than its fetches come from, and a container can have set that: look at git remote -v" "${OTHER_PUSH[@]}"
