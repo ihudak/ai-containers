@@ -116,7 +116,10 @@ look() {
         [[ "$how" == ro && -e "$from" ]] || bad "a look with a mount that is not read-only, or of nothing: $from:$to:$how"
         case "$to" in
           /copy-judge.sh) cp "$from" "$vm/copy-judge.sh" ;;
-          /walked) cp -R "$from" "$vm/walked" ;;
+          /walked) mkdir "$vm/walked"           # each with the place of its copy at its end
+            for a in "$from"/*.found "$from"/*.later; do
+              [[ ! -e "$a" ]] || tr '\n\000' '\001\n' < "$a" | sed "s|^\\(END \\([0-9.]* \\)\\{0,1\\}\\)/workspace/|\\1$vm/workspace/|" | tr '\n\001' '\000\n' > "$vm/walked/${a##*/}"
+            done ;;
           /workspace/*) mkdir -p "$vm${to%/*}" && cp -Rp "$from" "$vm$to" || exit 125 ;;
           *) bad "a look with a mount nobody knows: $from:$to" ;;
         esac ;;

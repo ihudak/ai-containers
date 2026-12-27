@@ -507,6 +507,7 @@ copies_release() {
     ! _copies_is_number "$1" || _copies_let_go "$1" || true
     return 0
   fi
+  rm -rf -- "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.lists    # of a look that was ended
   while IFS= read -r n; do _copies_let_go "$n"; done < <(copies_sets)
 }
 
@@ -715,7 +716,8 @@ _copies_moment() {
 }
 # _copies_date <file>: its date, in seconds with their fraction, as GNU's stat takes that, or
 # macOS's. uutils' stat, which Ubuntu has since 25.10 with GNU's beside it, cuts a fraction to
-# 100 ns: what changed just before the moment would be later than it.
+# 100 ns: what changed just before the moment would be later than it. The touch of 25.10 misses
+# one date in seventy by a little, so GNU's sets it, too, where there is one.
 _copies_date() { LC_ALL=C gnustat -c %.9Y -- "$1" 2>/dev/null || LC_ALL=C stat -c %.9Y -- "$1" 2>/dev/null || LC_ALL=C stat -f %Fm -- "$1" 2>/dev/null; }
 _copies_is_moment() { [[ "$1" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]]; }
 # _copies_dated <file> <moment>: makes it, with that date, so that find can tell what is later.
@@ -726,7 +728,7 @@ _copies_dated() {
   local second="${2%.*}" fraction="${2#*.}" at is
   [[ "$fraction" != 000000000 ]] || second=$(( second - 1 ))
   TZ=UTC0 printf -v at '%(%Y-%m-%dT%H:%M:%S)T' "$second"
-  { : > "$1" && LC_ALL=C touch -d "$at.${fraction}Z" -- "$1"; } 2>/dev/null || return 1
+  { : > "$1" && { LC_ALL=C gnutouch -d "$at.${fraction}Z" -- "$1" || LC_ALL=C touch -d "$at.${fraction}Z" -- "$1"; }; } 2>/dev/null || return 1
   is="$(_copies_date "$1")" && _copies_is_moment "$is" || return 1
   [[ "${is%.*}" == "$second" ]] && ! _copies_later "$is" "$second.$fraction"
 }
@@ -749,7 +751,8 @@ _copies_walk() {
   # shellcheck disable=SC2016  # the shell that find starts expands it
   exec find . \( "${later[@]}" \) "${wanted[@]}" -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.found" {} + > "$2.later"
 }
-# _copies_lists <folder> <list> <moment, or ""> <seconds>: the lists of a copy, each with its end.
+# _copies_lists <folder> <list> <moment, or ""> <seconds> <place>: the lists of a copy, each with its
+# end, which says for which moment and folder it is, by the copy's place in the container.
 # With 1 for the moment everything is later. A walk that did not see everything is one that
 # copy-judge.sh says of what it was; so is a list that cannot be written, which has no end.
 _copies_lists() {
@@ -758,8 +761,8 @@ _copies_lists() {
   _copies_run "$4" _copies_walk "$1" "$2" "$than" || rc=$?
   {
     case "$rc" in
-      0) [[ -z "$3" ]] || printf 'END %s\0' "$3" >> "$2.later"
-         printf 'END\0' >> "$2.found" ;;
+      0) [[ -z "$3" ]] || printf 'END %s %s\0' "$3" "$5" >> "$2.later"
+         printf 'END %s\0' "$5" >> "$2.found" ;;
       124) printf 'FAILED it took more than %s s\0' "$_copies_limit" >> "$2.found" ;;
       *) printf 'FAILED %s\0' "${_copies_out[0]:-find failed and did not say why}" >> "$2.found" ;;
     esac
@@ -792,13 +795,14 @@ _copies_into() { exec "${@:2}" > "$1"; }
 # container for the whole set; a second one only for copies that had the same place in the set's
 # container, one after the other. Before it, each copy's folders are walked through here.
 _copies_look() {
-  local rc=0 lists="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.lists"
+  # Its name begins with $$, which a subshell has too, for copies_release.
+  local rc=0 lists="${COPIES_PROJECT:?}/.sets/.asked.$$.$BASHPID.$RANDOM.lists"
   _copies_look_by "$lists" "$@" || rc=$?
   rm -rf -- "${lists:?}"
   return "$rc"
 }
 _copies_look_by() {
-  local lists="$1" until=$(( SECONDS + _copies_limit )) k=0; shift
+  local lists="$1" until k=0; shift
   local n="$1" first="" ignored="" all="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
   local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" known
   local -a todo asked tools=() mounts later marks=() lines
@@ -832,6 +836,7 @@ _copies_look_by() {
   todo=("${!_copies_names[@]}")
   while (( ${#todo[@]} > 0 )); do
     asked=() mounts=() later=() places=() looked=() read=() worked=() doubted=()
+    until=$(( SECONDS + _copies_limit ))
     for i in "${todo[@]}"; do
       name="${_copies_names[i]}" since=""
       if ! _copies_read "$COPIES_PROJECT/.sets/$n/path.$name" || [[ "$_copies_text" != /* ]]; then
@@ -848,7 +853,7 @@ _copies_look_by() {
         if [[ -n "$now" ]] && _copies_read "$COPIES_PROJECT/.sets/$n/made.$name" && _copies_is_moment "$_copies_text" \
           && ! _copies_later "$_copies_text" "$now" && _copies_dated "$lists/$k.date" "$_copies_text"; then since="$_copies_text"; fi
       fi
-      _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))"
+      _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))" "$place"
       asked+=("$name" "$place" "$since" "/walked/$k") looked[$name]=1 k=$(( k + 1 ))
     done
     todo=("${later[@]}")
@@ -1063,8 +1068,10 @@ _copies_see() {
   local rc=0
   _copies_known "$1" || rc=$?
   (( rc == 2 )) || return "$rc"
-  _copies_ask_anew "$1" --first || true
+  rc=0; _copies_ask_anew "$1" --first || rc=1
   _copies_sum || return 1
+  # That was up to a minute ago. Where no answer could be kept, nobody can say.
+  (( rc != 0 )) || _copies_kept "$1" || { _copies_found=(); _copies_unread "${_copies_names[-1]}" "it changed while it was looked at"; _copies_sum || return 1; }
 }
 copies_work() {
   ! _copies_see "$1" || return 0

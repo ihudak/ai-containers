@@ -90,7 +90,7 @@ walk() {
   local dir="$1" since="" f at to="$TMP/walk/0" why
   while (( $# > 0 )); do [[ "$1" != --ignored ]] || since="${2:-}"; shift; done
   rm -f "${TMP:?}/walk/0.later"
-  if (cd -- "$dir" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END\0' >> "$to.found"
+  if (cd -- "$dir" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END %s\0' "$dir" >> "$to.found"
   else IFS= read -r why < "$TMP/walk/err"; printf 'FAILED %s\0' "$why" >> "$to.found"; return 0; fi
   [[ "$since" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
   while IFS= read -r -d '' f; do
@@ -100,7 +100,7 @@ walk() {
     fi
     printf '%s\0' "$f"
   done < <(cd -- "$dir" && find . -name .git -prune -print0 -o ! -type s -print0) > "$to.later"
-  printf 'END %s\0' "$since" >> "$to.later"
+  printf 'END %s %s\0' "$since" "$dir" >> "$to.later"
 }
 # walked <what>: the last judge says the same, line for line, when it gets the lists.
 walked() {
@@ -360,7 +360,7 @@ world their_worktrees; git clone -q --bare "$W.git" "$W/ignored/b.git"; g "$W/ig
 g "$W/ignored/b.git" config remote.origin.url git@example.invalid:x.git; judge "$W"
 expect "git_dir: linked worktrees, also of a bare repository" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'HEAD|ignored/w|-' DONE
 walked "git_dir: linked worktrees, also of a bare repository"
-{ tr '\000' '\n' < "$TMP/walk/0.found" | sed '$d' | LC_ALL=C sort -r | tr '\n' '\000'; printf 'END\0'; } > "$TMP/walk/1.found"
+{ tr '\000' '\n' < "$TMP/walk/0.found" | sed '$d' | LC_ALL=C sort -r | tr '\n' '\000'; printf 'END %s\0' "$W"; } > "$TMP/walk/1.found"
 judge "$W" --walked "$TMP/walk/1"
 expect "git_dir: the same where find comes to theirs first" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'HEAD|ignored/w|-' DONE
 # Branches of a remote can have such names, beside its HEAD.
@@ -388,7 +388,7 @@ expect "lists: it goes into no folder that is ignored as a whole" 'HEAD|.|main' 
 # A list that is not whole, or not the one asked for, is none.
 printf 'FAILED find: ./x: Permission denied\0' > "$TMP/walk/1.found"
 cp "$TMP/walk/0.found" "$TMP/walk/2.found"; printf './node_modules\0' > "$TMP/walk/2.later"
-cp "$TMP/walk/0.found" "$TMP/walk/3.found"; { tr '\000' '\n' < "$TMP/walk/0.later" | sed '$d' | tr '\n' '\000'; printf 'END 5\0'; } > "$TMP/walk/3.later"
+cp "$TMP/walk/0.found" "$TMP/walk/3.found"; { tr '\000' '\n' < "$TMP/walk/0.later" | sed '$d' | tr '\n' '\000'; printf 'END 5 %s\0' "$W"; } > "$TMP/walk/3.later"
 tr '\000' '\n' < "$TMP/walk/0.found" | sed '$d' | tr '\n' '\000' > "$TMP/walk/4.found"; cp "$TMP/walk/0.later" "$TMP/walk/4.later"
 { tr '\000' '\n' < "$TMP/walk/0.found" | grep -v '^\./\.git$' | tr '\n' '\000'; } > "$TMP/walk/5.found"; cp "$TMP/walk/0.later" "$TMP/walk/5.later"
 { cat "$TMP/walk/0.found"; printf './more/.git\0'; } > "$TMP/walk/6.found"; cp "$TMP/walk/0.later" "$TMP/walk/6.later"
@@ -406,6 +406,10 @@ lists_case 5 "one of another folder" 'WORK|.|unread|not all of it could be searc
 lists_case 6 "what was found, with more after its end" 'WORK|.|unread|not all of it could be searched: *'
 lists_case 7 "what is later, with more after its end" 'HEAD|node_modules/y|main' 'WORK|.|unread|the ignored files: *' 'WORK|node_modules/y|unread|the ignored files: *'
 lists_case 8 "no list of what is later" 'HEAD|node_modules/y|main' 'WORK|.|unread|the ignored files: *' 'WORK|node_modules/y|unread|the ignored files: *'
+{ tr '\000' '\n' < "$TMP/walk/0.found" | sed 's/^END /END x/' | tr '\n' '\000'; } > "$TMP/walk/11.found"; cp "$TMP/walk/0.later" "$TMP/walk/11.later"
+lists_case 11 "one of a folder that has another name" 'WORK|.|unread|not all of it could be searched: the list of what is in it is one of another folder'
+cp "$TMP/walk/0.found" "$TMP/walk/12.found"; { tr '\000' '\n' < "$TMP/walk/0.later" | sed "s|^END $made |&x|" | tr '\n' '\000'; } > "$TMP/walk/12.later"
+lists_case 12 "what is later in another one" 'HEAD|node_modules/y|main' 'WORK|.|unread|the ignored files: *' 'WORK|node_modules/y|unread|the ignored files: *'
 lists_case 9 "none at all" 'WORK|.|unread|not all of it could be searched: *'
 # What the host says is a pipe counts as one, whatever the mount makes of it.
 { printf './a.txt\0'; cat "$TMP/walk/0.found"; } > "$TMP/walk/10.found"; cp "$TMP/walk/0.later" "$TMP/walk/10.later"
@@ -418,7 +422,16 @@ if [[ "$(id -u)" != 0 ]]; then
   expect "lists: a folder that the container may not look into" 'HEAD|.|main' "WORK|.|unread|git status: warning: could not open directory 'shut/'*"
   judge "$W" --ignored 1 --walked "$TMP/walk/0"; chmod 755 "$W/shut"
   expect "lists: the same with the ignored files" 'HEAD|.|main' "WORK|.|unread|git status: warning: could not open directory 'shut/'*" 'WORK|.|unread|the ignored files: *'
+  # Of one that is ignored git says nothing.
+  for f in b.git y/.git; do
+    world "lists_hidden_${f%%[./]*}"; g "$W" checkout -q --detach; commit_in "$W" b.txt; git clone -q --bare "$W" "$W/ignored/in/$f" 2>/dev/null; g "$W" checkout -q main; g "$W" reflog expire --expire=all --all; walk "$W"; chmod 000 "$W/ignored/in"
+    judge "$W" --walked "$TMP/walk/0"; chmod 755 "$W/ignored/in"
+    if [[ "$RC" == 1 && "$OUT" == *$'\tunread\t'* ]]; then pass "lists: a repository in an ignored folder that the container may not look into ($f)"; else fail "lists: a repository in an ignored folder that the container may not look into ($f): rc=$RC, $(tr '\t\n' '|~' <<< "$OUT")"; fi
+  done
 else pass "lists: root may look into every folder"; fi
+world lists_renamed; git clone -q --bare "$W.git" "$W/ignored/b.git"; walk "$W"; mv "$W/ignored/b.git" "$W/ignored/c.git"
+judge "$W" --walked "$TMP/walk/0"
+expect "lists: a repository that got another name meanwhile" 'HEAD|.|main' 'WORK|.|unread|ignored/b.git/*'
 
 
 # What Claude Code writes in a container when something is allowed for good.
@@ -699,6 +712,9 @@ expect "other_filter: one that was touched, nobody knows how" 'HEAD|.|main' 'WOR
 printf 'other\n' >> "$W/x.bin"
 judge "$W"
 expect "other_filter: one with another size is a change" 'HEAD|.|main' 'WORK|.|change|1' DONE
+filtered_world other_filter_two crypt; cp "$W/x.bin" "$W/y.bin"; touch -t 202001010000 "$W/y.bin"; g "$W" -c include.path="$TMP/lfs.conf" -c filter.crypt.clean="cat '$TMP/pointer'" add y.bin; g "$W" commit -qm two; g "$W" push -q origin main; cp -Rp "$W" "$TMP/other_filter_two2"; W="$TMP/other_filter_two2"; printf 'x\n' >> "$W/x.bin"
+judge "$W"
+expect "other_filter: one that changed, and another that was touched" 'HEAD|.|main' 'WORK|.|unread|y.bin was touched*' 'WORK|.|change|1'
 # Of two checkouts the one where that is so.
 filtered_world other_filter_wt crypt; g "$W" worktree add -q --detach .claude/worktrees/x; sleep 1.1; g "$W/.claude/worktrees/x" -c "filter.crypt.clean=cat '$TMP/pointer'" status
 printf 'LARGE\ncontent\n' > "$W/x.bin"; touch -t 202001010000 "$W/x.bin"
@@ -1175,7 +1191,7 @@ expect "left: a commit from before the log's beginning, visited since" 'HEAD|.|m
 # What an agent can write has an end: a line, and the whole.
 world log_line; lone_commit; { cat "$W/.git/logs/HEAD"; head -c 3000000 /dev/zero | tr '\0' 0; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
 judge "$W"
-expect "log: one endless line" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+expect "log: one endless line" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: a line of it is longer than*'
 world log_long_reason; g "$W" checkout -q --detach; printf 'x\n' > "$W/b.txt"; g "$W" add b.txt; head -c 60000 /dev/zero | tr '\0' x > "$TMP/subject"; g "$W" commit -qF "$TMP/subject"; g "$W" checkout -q main
 judge "$W"
 expect "log: a commit whose first line is very long" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
@@ -1400,6 +1416,71 @@ expect "format: a repository inside with longer hashes" 'HEAD|.|main' 'HEAD|vend
 g "$W" config core.repositoryFormatVersion 1; g "$W" config extensions.tomorrow true
 judge "$W"
 expect "format: one from a later git" 'WORK|.|unread|*' 'HEAD|vendor/y|main' 'WORK|vendor/y|commits|main: 1'
+
+# ── What an agent made as large as it could ───────────────────────────────────
+
+# Each within 20 s, also on a busy machine, or the run is killed: what these cost before is minutes,
+# and hours for a line of megabytes that bash goes through. Nothing here takes a second by itself.
+big() { head -c "$1" /dev/zero | tr '\000' "${2:-a}"; }                                    # <bytes> [<letter>]
+# lines <n>: a log of HEAD with as many commits, each on the one before, and none of them there
+lines() { awk -v n="$1" 'BEGIN { was = sprintf("%040d", 0); for (i = 1; i <= n; i++) { id = sprintf("%039x1", i); print was, id, "t <t@example.invalid> 1798367722 +0100\tcommit: x"; was = id } }'; }
+world large_chain; lines 10000 > "$W/.git/logs/HEAD"
+judge "$W"
+expect "large: a log of 10,000 commits that are gone" 'HEAD|.|main' DONE
+world large_chain_base; lone_commit; h="$(git -C "$W" rev-parse main)"
+{ grep -v 'checkout: moving from .* to main$' "$W/.git/logs/HEAD"; lines 10000 | sed "1s/^0\{40\}/$LONE/"; printf '%039x1 %s t <t@example.invalid> 1798367722 +0100\tcheckout: moving from %039x1 to main\n' 10000 "$h" 10000; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
+judge "$W"
+expect "large: the same, made on one that is there" 'HEAD|.|main' 'WORK|.|commits|(left behind): 1' DONE
+world large_lines; lines 20001 > "$W/.git/logs/HEAD"
+judge "$W"
+expect "large: a log of more lines than are read" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: it has more than*'
+# What is no line of git's is none that says nothing: a crash can leave zeros there.
+world large_zeros; lone_commit; big 5000 '\000' >> "$W/.git/logs/HEAD"
+judge "$W"
+expect "large: zeros at the end of a log" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: a line of it is none of git*'
+world large_garbage; { cat "$W/.git/logs/HEAD"; printf 'garbage\n'; } > "$TMP/log.long"; cp "$TMP/log.long" "$W/.git/logs/HEAD"
+judge "$W"
+expect "large: a line of a log that is none" 'HEAD|.|main' 'WORK|.|unread|the log of its HEAD: a line of it is none of git*'
+world large_config; { printf '[remote "x"]\n\turl = git@h:'; big 16000000; echo; } >> "$W/.git/config"
+judge "$W"
+expect "large: a configuration" 'WORK|.|unread|.git/config is larger than*'
+world large_setting; { printf '[remote "x"]\n\turl = git@h:'; big 2000000; echo; } >> "$W/.git/config"
+judge "$W"
+expect "large: a setting" 'WORK|.|unread|its configuration: a setting is longer than*'
+world large_other; { printf '[alias]\n\tx = '; big 2000000; echo; } >> "$W/.git/config"
+judge "$W"
+expect "large: one that nobody here asks for" 'HEAD|.|main' DONE
+world large_head; { printf 'ref: refs/heads/'; big 16000000; echo; } > "$W/.git/HEAD"
+judge "$W"
+expect "large: a HEAD" 'WORK|.|unread|.git/HEAD is larger than*'
+world large_shallow; { big 16000000; echo; } > "$W/.git/shallow"
+judge "$W"
+expect "large: a shallow" 'WORK|.|unread|.git/shallow is larger than*'
+world large_shallow_line; { big 100000; echo; } > "$W/.git/shallow"
+judge "$W"
+expect "large: a line of a shallow that is no commit" 'WORK|.|unread|.git/shallow has a line that names no commit'
+world large_ref; h="$(git -C "$W" rev-parse main)"; { printf '# pack-refs with: peeled fully-peeled sorted \n%s refs/tags/' "$h"; big 16000000; echo; } > "$W/.git/packed-refs"
+judge "$W"
+expect "large: the name of a ref" 'HEAD|.|main' 'WORK|.|unread|its refs: one has a longer name than*'
+world large_refs; h="$(git -C "$W" rev-parse main)"; { cat "$W/.git/packed-refs" 2>/dev/null; awk -v h="$h" 'BEGIN { for (i = 100000; i < 200000; i++) print h " refs/tags/t" i }'; } > "$TMP/refs.long"; cp "$TMP/refs.long" "$W/.git/packed-refs"
+judge "$W"
+expect "large: 100,000 tags" 'HEAD|.|main' DONE
+world large_todo; mkdir "$W/.git/sequencer"; { printf 'revert '; big 16000000; } > "$W/.git/sequencer/todo"
+judge "$W"
+expect "large: the line of a revert" 'HEAD|.|main' 'WORK|.|operation|revert' DONE
+world large_name; o="$(git -C "$W" rev-parse HEAD:a.txt)"; { printf '100644 %s 0\t' "$o"; big 4000000; printf '\0'; } | git -C "$W" update-index -z --index-info
+judge "$W"
+expect "large: a name in the index" 'HEAD|.|main' 'WORK|.|unread|the index: a name in it is longer than*'
+world large_path; walk "$W"; { printf './'; big 9000; printf '/HEAD\0'; cat "$TMP/walk/0.found"; } > "$TMP/walk/1.found"
+judge "$W" --walked "$TMP/walk/1"
+expect "large: a path" 'HEAD|.|main' 'WORK|.|unread|a path in it is longer than*'
+# Names with a newline take steps of their own, but none a process.
+world large_odd; mkdir "$W/n"; for (( i = 0; i < 20000; i++ )); do : > "$W/n/a"$'\n'"$i"; done; g "$W" add n; g "$W" commit -qm n; g "$W" push -q origin main; cp -Rp "$W" "$TMP/large_odd2"; W="$TMP/large_odd2"
+judge "$W"
+expect "large: 20,000 names with a newline, all touched" 'HEAD|.|main' DONE
+world large_odd_ignored; mkdir "$W/n"; for (( i = 0; i < 20000; i++ )); do : > "$W/n/a"$'\n'"$i.env"; done
+judge "$W" --ignored 1
+[[ "$RC" == 0 && "$(grep -c $'^IGNORED\tn/a?[0-9]*\\.env$' <<< "$OUT")" == 20000 ]] && pass "large: 20,000 ignored ones" || fail "large: 20,000 ignored ones: rc=$RC, $(grep -c IGNORED <<< "$OUT") records, $(tail -n 1 <<< "$OUT")"
 
 # ── Nothing it finds makes it wait ───────────────────────────────────────────
 

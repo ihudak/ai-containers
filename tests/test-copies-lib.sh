@@ -768,8 +768,8 @@ is "lists: what is new, in ignored folders and those that were moved in" "specs|
 specs|IGNORED|.claude/|3
 specs|IGNORED|came/old.env" "$(piped | grep -E '^specs.*(IGNORED|claude)' | sort)"
 k="$(grep -n -- "$WS/specs " "$FAKE/judged" | cut -d: -f1)"; k=$(( ${k:-0} - 1 ))
-is "lists: what find found, to its end" "./.claude/y/.git ./.claude/y/.git/HEAD ./.git ./.git/HEAD END" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.found" | grep -Ev 'refs|logs|modules' | sort | tr '\n' ' ' | sed 's/ $//')"
-is "lists: what is later, to its end" "./.claude ./.claude/link ./.claude/two?lines ./came END $made" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.later" | grep -Ev '^\.$|/\.git' | sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: what find found, to its end" "./.claude/y/.git ./.claude/y/.git/HEAD ./.git ./.git/HEAD END $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.found" | grep -Ev 'refs|logs|modules' | sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: what is later, to its end" "./.claude ./.claude/link ./.claude/two?lines ./came END $made $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.later" | grep -Ev '^\.$|/\.git' | sort | tr '\n' ' ' | sed 's/ $//')"
 is "lists: each copy is judged once, by them" "2 2" "$(wc -l < "$FAKE/judged" | tr -d ' ') $(grep -c -- '--walked .*/[01] ' "$FAKE/judged")"
 is "lists: the container may only read them" 1 "$(grep -c -- ':/walked:ro ' "$FAKE/log")"
 is "lists: nothing is left of them" "" "$(find "$P/.sets" -name '.asked*')"
@@ -777,6 +777,16 @@ is "lists: nothing is left of them" "" "$(find "$P/.sets" -name '.asked*')"
 world 1; for f in find sh; do printf '#!/bin/sh\necho %s >> "%s"\n' "$f" "$TMP/ran_there" > "$P/1/specs/$f"; chmod +x "$P/1/specs/$f"; done
 PATH=".:$PATH:" lib 'copies_judge 1 --ignored'
 is "lists: no program in a copy is run" "|specs|WORK|.|untracked|2" "$(cat "$TMP/ran_there" 2>/dev/null)|$(piped | grep 'specs.*WORK')"
+# The time for them begins with them, not with an image that has to be built, and anew for a
+# copy that has to wait for the place of another.
+timed='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { echo "$4" >> "$FAKE/seconds"; [[ "$1" != */specs ]] || sleep 3; whole__copies_lists "$@"; }; '
+world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f _copies_image)"; _copies_image() { sleep 3; whole__copies_image; }; copies_judge 1' >/dev/null
+is "lists: the time for the walks begins with the first" 30 "$(head -n 1 "$FAKE/seconds")"
+world 1; rm -f "${FAKE:?}/seconds"; cp "$P/.sets/1/path.specs" "$P/.sets/1/path.bookstore"; lib "$timed"'eval "place_$(declare -f _copies_list)"; _copies_list() { place__copies_list "$1"; _copies_names=(specs bookstore); }; copies_judge 1' >/dev/null
+is "lists: and anew for a second container" "30 30" "$(tr '\n' ' ' < "$FAKE/seconds" | sed 's/ $//')"
+# A look that is ended leaves nothing behind.
+world 1; lib 'trap copies_release EXIT; eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$@"; exit 7; }; said="$(copies_judge 1)" || exit 5'
+is "lists: they go with a launch that ends in the midst of a look" "5|" "$RC|$(find "$P/.sets" -name '.asked*')"
 mkdir "$TMP/finds"
 finds() { printf '#!/usr/bin/env bash\ncase "$*" in *-iname*) %s ;; esac\nexec %q "$@"\n' "$1" "$(type -P find)" > "$TMP/finds/find"; chmod +x "$TMP/finds/find"; }   # <what it does on such a walk>
 finds 'printf "./.git\0"; echo "find: ./shut: Permission denied" >&2; exit 1'
@@ -791,17 +801,23 @@ for i in $(cat "$FAKE/walks"); do for (( n = 0; n < 100; n++ )); do [[ -n "$(lin
 # A touch that cannot set the moment, or sets a later one, must not hide what is new.
 mkdir "$TMP/touches"
 for how in 'exit 1' 'shift 3; exec "$real" -- "$@"'; do
-  printf '#!/usr/bin/env bash\nreal=%q\ncase "$*" in *Z\ --*) %s ;; esac\nexec "$real" "$@"\n' "$(type -P touch)" "$how" > "$TMP/touches/touch"; chmod +x "$TMP/touches/touch"
+  printf '#!/usr/bin/env bash\nreal=%q\ncase "$*" in *Z\ --*) %s ;; esac\nexec "$real" "$@"\n' "$(type -P touch)" "$how" > "$TMP/touches/touch"; chmod +x "$TMP/touches/touch"; cp "$TMP/touches/touch" "$TMP/touches/gnutouch"
   world 1; echo new > "$P/1/bookstore/new.env"; PATH="$TMP/touches:$PATH" lib 'copies_judge 1 --ignored'
   is "lists: without a file of that date everything is listed ($how)" "bookstore|IGNORED|local.env bookstore|IGNORED|new.env" "$(piped | grep IGNORED | sort | tr '\n' ' ' | sed 's/ $//')"
 done
 # uutils' stat cuts a fraction to 100 ns, and has GNU's beside it.
 printf '#!/bin/sh\necho 1798383960.123456700\n' > "$TMP/touches/stat"; printf '#!/bin/sh\necho 1798383960.123456789\n' > "$TMP/touches/gnustat"; chmod +x "$TMP/touches/"*stat
 PATH="$TMP/touches:$PATH" lib '_copies_moment'; is "lists: a moment to the last digit, by GNU's stat where there are two" 1798383960.123456789 "$OUT"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(type -P gnutouch || type -P touch)" > "$TMP/touches/gnutouch"; printf '#!/usr/bin/env bash\nshift 3\nexec %q -d 2026-12-27T15:06:00.123456700Z -- "$@"\n' "$(type -P touch)" > "$TMP/touches/touch"; rm "$TMP/touches/"*stat
+PATH="$TMP/touches:$PATH" lib '_copies_dated "$COPIES_PROJECT/.sets/ref" 1798383960.123456789 && _copies_date "$COPIES_PROJECT/.sets/ref"'; is "lists: and set by GNU's touch" 1798383960.123456789 "$OUT"
 # Where a disk keeps whole seconds, what changed in the same one counts.
 world 1; echo new > "$P/1/bookstore/new.env"; printf '%s.000000000\n' "$(moment | cut -d. -f1)" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
 is "lists: from the second of a moment without a fraction on" "bookstore|IGNORED|new.env" "$(piped | grep 'IGNORED.new')"
 lib '_copies_dated "$COPIES_PROJECT/.sets/ref" 1798383960.000000000 && _copies_date "$COPIES_PROJECT/.sets/ref"'; is "lists: which find gets as the second before" 1798383959.000000000 "$OUT"
+# What changed while a set was looked at makes no free one, whatever the look found.
+world 1; echo 'echo late > "$P/1/specs/late.txt"' > "$FAKE/during"; P="$P" pick
+is "lists: a set that changed during the look is passed over" "2|1" "$OUT"
+says "lists: which is said" "set 1 could not be checked" "changed while it was looked at"
 : > "$FAKE/dies"
 lib 'copies_judge 1'
 is "copies_judge: 1 where not, and a record for each" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"

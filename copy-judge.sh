@@ -22,15 +22,17 @@
 # over two lists, <path>.found and <path>.later, with --walked <path>. Without it this
 # script searches by itself. A NUL ends each record: a name, from ./ on, links as
 # such, and at last what no name can be:
-#   found   each .git and each HEAD, in any letters, each pipe and device; then END, or
-#           FAILED and why, where find did not see everything
+#   found   each .git and each HEAD, in any letters, each pipe and device; then
+#           END <dir>, or FAILED and why, where find did not see everything
 #   later   with --ignored: whatever has a later change time than <seconds>, folders
-#           too, but no sockets; then END <seconds>
+#           too, but no sockets; then END <seconds> <dir>
 # They say where to look and what is new, never what is in order: each .git and HEAD is
 # looked at here as if it had been found here. A list without its end, for another
-# moment, or without this folder's own .git is none, and then that is unread. A folder
-# that the user may look into and the container may not is not in them: git warns of it.
-# Nor is what came after the walk, which whoever keeps an answer has to date before it.
+# moment or folder, or without this folder's own .git is none, and then that is unread.
+# So is a .git or a HEAD that is not to be seen here: it went after the walk, or its folder
+# is one that the user may look into and the container may not. In one that is not ignored
+# git warns of that, and only there. What came after the walk is in no list; whoever keeps
+# an answer has to date it before.
 #
 # ── WHY GIT GETS A STAND-IN FOR EACH GIT DIRECTORY ───────────────────────────
 # A repository's configuration can name programs that git then runs (filters,
@@ -181,11 +183,30 @@ finish() {
 # stand-in, which is gone when somebody reads it.
 reason() {
   local line=""
-  IFS= read -r line < "$TMP/err"
+  IFS= read -r -n 1000 line < "$TMP/err"
   line="${line//"$TMP"\//}"
   printf '%s' "${line:-it failed or took too long, and did not say why}"
 }
 because() { printf '%s\n' "$1" > "$TMP/err"; return 1; }  # <why>: for reason
+
+# ── How much of it is read ───────────────────────────────────────────────────
+# An agent can write a file, a line or a name without end. One command of bash on a line of
+# some megabytes takes minutes, and an hour on sixteen; no signal gets through to it while
+# it lasts. So bash gets nothing that was not bounded before: a file by its size (small), a
+# line or a name by awk or cut, which take no longer for a long one. And it reads from
+# files, never from a pipe, which it reads byte by byte: ten seconds for 100,000 tags.
+
+# LONG: more bytes than a line has that bash gets here: a path has 4,096 at most, a ref's
+# name no more, since it is one in most repositories.
+LONG=8192
+# small <file> <KB>: whether a file is no larger; else 1, for reason. What is copied to $TMP
+# takes the memory of the container as well.
+small() {
+  local size most="$2 KB"
+  (( $2 % 1024 )) || most="$(( $2 / 1024 )) MB"
+  size="$(wc -c < "$1" 2>"$TMP/err")" || return 1
+  (( size <= $2 * 1024 )) || because "${1#"$ROOT/"} is larger than $most, and not read"
+}
 
 # ── Folders ──────────────────────────────────────────────────────────────────
 
@@ -270,14 +291,21 @@ settings() {
   : > "$1"
   if (( $# > 1 )); then
     [[ -e "$2" ]] || return 0
+    small "$2" 4096 || return 1
     from=(--file "$2" --no-includes)
   fi
-  mapfile -t -d '' list < <("${LIMIT[@]}" git -C / config "${from[@]}" -z --list 2>"$TMP/err"; printf 'status %s\0' "$?")
-  [[ "${list[-1]}" == 'status 0' ]] || return 1
-  unset 'list[-1]'
+  "${LIMIT[@]}" git -C / config "${from[@]}" -z --list > "$TMP/list" 2>"$TMP/err" || return 1
+  tr '\n\000' '\001\n' < "$TMP/list" | LONG="$LONG" awk '
+    { i = index($0, "\001"); key = i ? substr($0, 1, i - 1) : $0 }
+    key ~ /^(core\.(repositoryformatversion|filemode|symlinks|precomposeunicode|autocrlf|eol|excludesfile|worktree)|extensions\..*|remote\..*\.(url|pushurl))$/ {
+      if (length($0) > ENVIRON["LONG"]) exit 1
+      print
+    }' > "$TMP/wanted" || { because "its configuration: a setting is longer than $LONG bytes"; return 1; }
+  mapfile -t list < "$TMP/wanted"
   for entry in "${list[@]}"; do
-    key="${entry%%$'\n'*}" value=true
-    [[ "$entry" == *$'\n'* ]] && value="${entry#*$'\n'}"
+    key="${entry%%$'\001'*}" value=true
+    [[ "$entry" == *$'\001'* ]] && value="${entry#*$'\001'}"
+    value="${value//$'\001'/$'\n'}"
     case "$key" in
       core.repositoryformatversion|core.filemode|core.symlinks|core.precomposeunicode|\
       core.autocrlf|core.eol|extensions.*)
@@ -306,14 +334,6 @@ placeholder() {
   ! IFS= read -r -d '' -n 4 text < "$1" && [[ "$text" == ./$'\n' ]]
 } 2>/dev/null
 
-# small <file> <MB>: whether a file is no larger; else 1, for reason. An agent can write one
-# without end, and what is copied to $TMP takes the memory of the container.
-small() {
-  local size
-  size="$(wc -c < "$1" 2>"$TMP/err")" || return 1
-  (( size <= $2 * 1048576 )) || because "${1#"$ROOT/"} is larger than $2 MB, and not read"
-}
-
 # stand_in <git directory> <its common directory>: makes STAND of it.
 stand_in() {
   local s="$TMP/git.$(( ++STANDS ))" f
@@ -324,6 +344,7 @@ stand_in() {
   if head_link "$1"; then printf 'ref: %s\n' "$HEAD_TO" > "$s/HEAD"
   else
     [[ -f "$1/HEAD" ]] || { because "it has no HEAD"; return 1; }
+    small "$1/HEAD" 64 || return 1
     cp "$1/HEAD" "$s/HEAD" 2>"$TMP/err" || return 1
   fi
   if [[ "$1" == "$2" ]]; then
@@ -332,6 +353,10 @@ stand_in() {
     # Asked of the file system, not of the configuration: where that says so and
     # the system does not, git takes a new A.txt for the a.txt it knows.
     [[ -L "$1/OBJECTS" || ! "$1/OBJECTS" -ef "$1/objects" ]] || printf '[core]\n\tignorecase = true\n' >> "$s/config"
+    if [[ -f "$1/shallow" ]]; then
+      small "$1/shallow" 1024 || return 1
+      awk '!/^[0-9a-f]+$/ || (length($0) != 40 && length($0) != 64) { exit 1 }' "$1/shallow" 2>"$TMP/err" || { because "${1#"$ROOT/"}/shallow has a line that names no commit"; return 1; }
+    fi
     for f in "$1"/{objects,packed-refs,shallow}; do [[ ! -e "$f" ]] || links+=("$f"); done
   else
     printf '%s\n' "${STAND[$2]}" > "$s/commondir"
@@ -343,7 +368,7 @@ stand_in() {
     # In the container Claude Code has the settings of its home ignore this file of its own.
     # The rule goes behind the repository's, whose beginning means something to git (a byte
     # order mark), and is for no folder of that name.
-    [[ ! -f "$1/info/exclude" ]] || small "$1/info/exclude" 1 || return 1
+    [[ ! -f "$1/info/exclude" ]] || small "$1/info/exclude" 1024 || return 1
     for f in "$1"/info/*; do [[ "$f" == */exclude ]] || info+=("$f"); done
     { mkdir "$s/info" && { (( ${#info[@]} == 0 )) || ln -s "${info[@]}" "$s/info/"; } \
         && { [[ ! -f "$1/info/exclude" ]] || cat "$1/info/exclude"; } > "$s/info/exclude" \
@@ -399,7 +424,7 @@ operation() {
   elif has_ref "$gd" REVERT_HEAD; then what=revert
   elif [[ -e "$gd/sequencer/todo" ]]; then          # stopped between two commits
     what=cherry-pick
-    [[ ! -f "$gd/sequencer/todo" ]] || IFS= read -r todo < "$gd/sequencer/todo"
+    [[ ! -f "$gd/sequencer/todo" ]] || IFS= read -r -n 100 todo < "$gd/sequencer/todo"
     [[ "$todo" == revert* ]] && what=revert
   elif [[ -e "$gd/BISECT_LOG" ]]; then what=bisect
   fi
@@ -437,22 +462,29 @@ operation() {
 # BASE[a commit made here] is the one it was made on: see still_there.
 #
 # awk does it, line by line, and hands on what it found, one to a line. An agent can write the
-# log, so nothing but an id gets from there to bash or to git. A line is cut after 10,000
-# bytes: some megabytes in one took bash minutes.
+# log, so nothing but an id gets from there to bash or to git. A line that is none of git's
+# hides what was there: a crash can leave zeros at the end of a file. LINES_READ are as many as
+# take some seconds with all that comes after; git gc drops them after 90 days.
+LINES_READ=20000
 declare -A MADE=() LEFT=() LAST=() BASE=()
 CUT=""
 read_log() {
   local kind id base now rc bad=""
   local -a left=()
   LAST[$1]="" LEFT[$1]=""
-  [[ -d "$1/reftable" || ! -f "$1/logs/HEAD" ]] || small "$1/logs/HEAD" 16 || return 1
+  [[ -d "$1/reftable" || ! -f "$1/logs/HEAD" ]] || small "$1/logs/HEAD" 16384 || return 1
   printf -v now '%(%s)T' -1
-  log_lines "$1" | NOW="$now" awk '
+  log_lines "$1" | cut -b 1-65537 | tr '\000' '\001' | NOW="$now" MOST="$LINES_READ" awk '
     function is_id(text) { return text ~ /^[0-9a-f]+$/ && (length(text) == 40 || length(text) == 64) }
+    function no(why) { print "no", why; refused = 1; exit }
+    length($0) > 65536 { no("a line of it is longer than 64 KB") }
+    NR > ENVIRON["MOST"] { no("it has more than " ENVIRON["MOST"] " lines") }
+    !is_id($2) { no("a line of it is none of git" sprintf("%c", 39) "s") }
     { i = index($0, "\t"); why[NR] = i ? substr($0, i + 1) : ""; id[NR] = $2; was[NR] = $1
       n = split(i ? substr($0, 1, i - 1) : $0, word, " "); when[NR] = n > 1 ? word[n - 1] : ""
       gsub(/[^0-9]/, "", when[NR]) }                       # HEAD@{<seconds>} in a reftable
     END {
+      if (refused) exit
       # From the end: next_from is what the next checkout, this line or one after it, says that
       # HEAD was moved from, by the name the branch had at this line.
       from = ""
@@ -467,7 +499,6 @@ read_log() {
         }
       }
       for (i = 1; i <= NR; i++) {
-        if (!is_id(id[i])) continue
         if (was[i] != "-" && !is_id(was[i])) { print "bad"; continue }
         if (was[i] ~ /[1-9a-f]/ && was[i] != old) {
           from = next_from[i]
@@ -494,6 +525,7 @@ read_log() {
     }' > "$TMP/log"
   rc=$?
   while read -r kind id base; do
+    [[ "$kind" != no ]] || { because "$id $base"; return 1; }
     [[ "$id$base" != *[!0-9a-f]* ]] || { bad=1; continue; }
     case "$kind" in
       made) MADE[$id]=1; [[ -z "$base" ]] || BASE[$id]="$base" ;;
@@ -516,7 +548,7 @@ log_lines() {
   if [[ -d "$1/reftable" ]]; then
     g "$1" reflog exists HEAD 2>"$TMP/err"; (( $? != 1 )) || return 0
     g "$1" log -g --date=unix --format='- %H %gd +0000%x09%gs' HEAD -- 2>"$TMP/err" | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }'
-  elif [[ -f "$1/logs/HEAD" ]]; then cut -b 1-10000 "$1/logs/HEAD" 2>"$TMP/err"; fi
+  elif [[ -f "$1/logs/HEAD" ]]; then cat "$1/logs/HEAD" 2>"$TMP/err"; fi
 }
 
 # ── Commits ──────────────────────────────────────────────────────────────────
@@ -526,10 +558,9 @@ log_lines() {
 # well as a branch. ON_REMOTE and SHALLOW are the repository's.
 LOST=() ON_REMOTE=() SHALLOW=()
 unpushed() {
-  mapfile -t LOST < <(printf '%s\n' "${@:2}" "${SHALLOW[@]}" | g "$1" rev-list --stdin --not "${ON_REMOTE[@]}" 2>"$TMP/err"
-                      printf 'status %s\n' "$?")
-  [[ "${LOST[-1]}" == 'status 0' ]] || return 1
-  unset 'LOST[-1]'
+  LOST=()
+  printf '%s\n' "${@:2}" "${SHALLOW[@]}" | g "$1" rev-list --stdin --not "${ON_REMOTE[@]}" > "$TMP/list" 2>"$TMP/err" || return 1
+  mapfile -t LOST < "$TMP/list"
 }
 # made_here: prints how many commits of LOST were made in this repository, all
 # of them where its logs cannot tell.
@@ -580,22 +611,24 @@ left_behind() {
 
 # still_there <git directory>, for left_behind: takes out of tips what git has thrown away
 # since the log was written: nobody can save that. The commit it was made on may be there,
-# and comes in its place. 1 where one is there and cannot be read, of which git complains.
+# and comes in its place, and so on. 1 where one is there and cannot be read, of which git
+# complains. git is asked once for all of them: a chain of 1,000 took nine seconds, one by one.
 still_there() {
   local i
-  local -a ask=("${tips[@]}") said=() next=()
-  local -A asked=()
-  tips=()
-  while (( ${#ask[@]} > 0 )); do
-    mapfile -t said < <(printf '%s\n' "${ask[@]}" | g "$1" cat-file --batch-check='%(objecttype)' 2>"$TMP/err"; printf 'status %s\n' "$?")
-    [[ ! -s "$TMP/err" && "${said[-1]}" == 'status 0' ]] || return 1
-    next=()
-    for i in "${!ask[@]}"; do
-      if [[ "${said[i]}" != *' missing' ]]; then tips+=("${ask[i]}"); continue; fi
-      i="${BASE[${ask[i]}]:-}"
-      [[ -z "$i" || -n "${asked[$i]:-}" ]] || { next+=("$i"); asked[$i]=1; }
+  local -a chain=() said=()
+  local -A there=() asked=()
+  for i in "${tips[@]}"; do
+    while [[ -n "$i" && -z "${asked[$i]:-}" ]]; do asked[$i]=1 chain+=("$i"); i="${BASE[$i]:-}"; done
+  done
+  printf '%s\n' "${chain[@]}" | g "$1" cat-file --batch-check='%(objecttype)' > "$TMP/list" 2>"$TMP/err" && [[ ! -s "$TMP/err" ]] || return 1
+  mapfile -t said < "$TMP/list"
+  for i in "${!chain[@]}"; do [[ "${said[i]:-missing}" == *missing ]] || there[${chain[i]}]=1; done
+  chain=("${tips[@]}") tips=() asked=()
+  for i in "${chain[@]}"; do
+    while [[ -n "$i" && -z "${asked[$i]:-}" ]]; do
+      asked[$i]=1
+      if [[ -n "${there[$i]:-}" ]]; then tips+=("$i"); i=""; else i="${BASE[$i]:-}"; fi
     done
-    ask=("${next[@]}")
   done
 }
 
@@ -610,12 +643,13 @@ still_there() {
 # whose branch is gone) does not, since without it no commit is taken for pushed.
 declare -A TIP=()
 read_refs() {
-  local line name oid type peeled peeled_type rc=""
+  local line name oid type peeled peeled_type rc
   local -A known=()
   BRANCHES=() OTHERS=() STASH="" TRACKED="" ORIGIN_HEAD=""
+  g "$1" for-each-ref --format='%(refname) %(objectname) %(objecttype) %(*objectname) %(*objecttype)' ${3+"$3"} > "$TMP/list" 2>"$TMP/err"; rc=$?
+  LONG="$LONG" awk 'length($0) > ENVIRON["LONG"] { exit 1 }' "$TMP/list" || { unread "$2" "its refs: one has a longer name than $LONG bytes"; return 1; }
   while IFS=' ' read -r name oid type peeled peeled_type; do
     case "$name" in
-      status) rc="$oid" ;;
       refs/heads/*) BRANCHES+=("${name#refs/heads/}"); TIP[$oid]=1 ;;
       refs/remotes/origin/HEAD) ORIGIN_HEAD=1 TRACKED=1 ;;
       refs/remotes/*) TRACKED=1 ;;
@@ -625,14 +659,14 @@ read_refs() {
          elif [[ "$peeled_type" == commit ]]; then OTHERS+=("$name $peeled")
          elif [[ -z "${known[$oid]:-}" ]]; then OTHERS+=("$name "); fi ;;
     esac
-  done < <(g "$1" for-each-ref --format='%(refname) %(objectname) %(objecttype) %(*objectname) %(*objecttype)' \
-             ${3+"$3"} 2>"$TMP/err"; printf 'status %s\n' "$?")
+  done < "$TMP/list"
   # Not in git's words: where an object is gone, 2.54 prints stray bytes here, or
   # crashes and loses the part of the list it had.
   [[ "$rc" == 0 ]] || { unread "$2" "its refs: git could not list them all"; return 1; }
+  cut -b "1-$LONG" "$TMP/err" > "$TMP/list"
   while IFS= read -r line; do
     [[ "$line" == *' refs/remotes/'* ]] || { unread "$2" "its refs: $line"; return 0; }
-  done < "$TMP/err"
+  done < "$TMP/list"
 }
 
 # others <git directory> <where>: what the refs of OTHERS alone hold, in one
@@ -728,7 +762,7 @@ judge_repository() {
 
   read_refs "$c" "$2" || return
   if [[ -n "$ORIGIN_HEAD" ]]; then
-    default="$(g "$c" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)"
+    default="$(g "$c" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null | head -c "$LONG")"
     [[ "$default" == refs/remotes/origin/* ]] && default="${default#refs/remotes/origin/}" || default=""
   fi
   for b in "${BRANCHES[@]}"; do
@@ -786,17 +820,20 @@ like_git() {
 # do it, which printed whatever is neither a .git nor a HEAD for being a pipe or a device.
 FOUND=() GIT_DIRS=()
 survey() {
-  local p end="" own="" told="$TMP/found"
-  if [[ -n "$WALKED" ]]; then told="$WALKED.found"
-  elif (cd -- "$ROOT" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$told" 2>"$TMP/err"; then printf 'END\0' >> "$told"
+  local p end="" own="" told="$TMP/found" of=""
+  if [[ -n "$WALKED" ]]; then told="$WALKED.found" of="$DIR"
+  elif (cd -- "$ROOT" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$told" 2>"$TMP/err"; then printf 'END \0' >> "$told"
   else printf 'FAILED %s\0' "$(reason)" >> "$told"; fi
   [[ -r "$told" ]] || { unread . "not all of it could be searched: there is no list of what is in it"; return 1; }
   while IFS= read -r -d '' p; do
     [[ -z "$end" ]] || { end="FAILED the list of what is in it goes on after its end"; break; }
     [[ "$p" == ./* ]] || { end="$p"; continue; }
+    (( ${#p} <= LONG )) || { unread . "a path in it is longer than $LONG bytes: ${p:0:100}..."; return 1; }
     p="$ROOT/${p#./}"
     if [[ ! -L "$p" && ( -p "$p" || -b "$p" || -c "$p" ) ]] || [[ "${p##*/}" != .[gG][iI][tT] && "${p##*/}" != [hH][eE][aA][dD] ]]; then
       unread . "${p#"$ROOT/"} is a pipe or a device, which git could wait for without end"; return 1
+    elif ! there "$p"; then
+      unread . "${p#"$ROOT/"} is not there any more, or may not be looked at here"; return 1
     elif [[ "${p##*/}" == .[gG][iI][tT] ]]; then
       # In other letters it is git's where the file system does not tell them apart.
       if [[ "${p%/*}" == "$ROOT" ]]; then [[ ! "$p" -ef "$ROOT/.git" ]] || own=1
@@ -806,8 +843,8 @@ survey() {
       GIT_DIRS+=("$p")
     fi
   done < "$told"
-  if [[ "$end" == END && -z "$own" ]]; then end="FAILED the list of what is in it is one of another folder"; fi
-  [[ "$end" == END ]] && return
+  if [[ "$end" == "END $of" && -n "$own" ]]; then return; fi
+  [[ "$end" != 'END '* ]] || end="FAILED the list of what is in it is one of another folder"
   [[ "$end" == 'FAILED '* ]] || end="FAILED the list of what is in it was cut short"
   unread . "not all of it could be searched: ${end#FAILED }"; return 1
 }
@@ -815,7 +852,7 @@ survey() {
 # them: see touched(). Once; 1 where it is not whole, or for another moment.
 read_later() {
   [[ ! -e "$TMP/later" ]] || return 0
-  [[ -r "$WALKED.later" ]] && tr '\n\000' '\001\n' < "$WALKED.later" | END="END $SINCE" awk '
+  [[ -r "$WALKED.later" ]] && tr '\n\000' '\001\n' < "$WALKED.later" | END="$(encoded "END $SINCE $DIR")" awk '
     ended { exit bad = 1 }
     /^\.(\/|$)/ { print; next }
     { if ($0 != ENVIRON["END"]) exit bad = 1; ended = 1 }
@@ -932,7 +969,7 @@ take_index() {
 # lines, as in odd_entries; bash takes a step for a name alone that has a newline or a \001 in
 # it. 1 where git's list cannot be read, whose form it does not promise.
 touched() {
-  local i entry
+  local i entry path
   local -A odd=()
   local -a list=() filters=() anew=()
   gw "$2" "$1" ls-files -z 2>/dev/null | change_times "$1" > "$TMP/times"
@@ -978,10 +1015,13 @@ touched() {
   [[ -s "$TMP/odd" ]] || return 0
   while IFS= read -r entry; do odd[$entry]=1; done < "$TMP/odd"
   list=()
+  gw "$2" "$1" ls-files -s -v -z -- $'*\n*' $'*\001*' > "$TMP/list" 2>/dev/null
   while IFS= read -r -d '' entry; do
-    [[ "$entry" != 'H '* || -z "${odd["$(encoded "${entry#*$'\t'}")"]:-}" ]] || list+=("${entry:2}")
-  done < <(gw "$2" "$1" ls-files -s -v -z -- $'*\n*' $'*\001*' 2>/dev/null)
-  mapfile -t -d '' filters < <(printf '%s\0' "${list[@]#*$'\t'}" | gw "$2" "$1" check-attr -z --stdin filter 2>"$TMP/err")
+    path="${entry#*$'\t'}"
+    [[ "$entry" != 'H '* || -z "${odd["${path//$'\n'/$'\001'}"]:-}" ]] || list+=("${entry:2}")
+  done < "$TMP/list"
+  printf '%s\0' "${list[@]#*$'\t'}" | gw "$2" "$1" check-attr -z --stdin filter > "$TMP/list" 2>"$TMP/err"
+  mapfile -t -d '' filters < "$TMP/list"
   (( ${#list[@]} > 0 && ${#filters[@]} == 3 * ${#list[@]} )) || { because "the filters of files with a newline in their name cannot be told"; return 1; }
   for i in "${!list[@]}"; do
     if [[ "${list[i]}" == '120000 '* || "${filters[3 * i + 2]}" =~ ^(unspecified|unset|set|lfs)$ ]]; then anew+=("${list[i]}")
@@ -1010,32 +1050,31 @@ odd_entries() {
   local entry
   local -a list=(ls-files -s -v -z) paths=("${@:3}")
   printf '%s\n' "${paths[@]//$'\n'/$'\001'}" > "$TMP/paths"
-  mapfile -t ENTRIES < <(gw "$2" "$1" "${list[@]}" 2>"$TMP/err" | tr '\n\000' '\001\n' | WANTED="$TMP/paths" awk '
+  gw "$2" "$1" "${list[@]}" > "$TMP/list" 2>"$TMP/err" || return 1
+  tr '\n\000' '\001\n' < "$TMP/list" | WANTED="$TMP/paths" LONG="$LONG" awk '
     BEGIN { while ((getline path < ENVIRON["WANTED"]) > 0) wanted[path] = 1 }
-    !/^H 1[02]/ || ("/" tolower(substr($0, index($0, "\t") + 1))) in wanted'; printf 'status %s\n' "$?")
+    length($0) > ENVIRON["LONG"] { exit 1 }
+    !/^H 1[02]/ || ("/" tolower(substr($0, index($0, "\t") + 1))) in wanted' > "$TMP/wanted" || { because "a name in it is longer than $LONG bytes"; return 1; }
+  mapfile -t ENTRIES < "$TMP/wanted"
   for entry in "${ENTRIES[@]}"; do
     [[ "$entry" == *$'\001'* ]] || continue
-    mapfile -t -d '' ENTRIES < <(gw "$2" "$1" "${list[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
+    mapfile -t -d '' ENTRIES < "$TMP/list"
     break
   done
-  [[ "${ENTRIES[-1]}" == 'status 0' ]] || return 1
-  unset 'ENTRIES[-1]'
 }
 update_index() {  # <checkout> <git directory> <index> <option> [<path>…]
   (( $# > 4 )) || return 0
   printf '%s\0' "${@:5}" | GIT_INDEX_FILE="${STAND[$2]}/$3" gw "$2" "$1" update-index "$4" -z --stdin >/dev/null 2>"$TMP/err"
 }
 
-# unknown <checkout> <git directory>: sets LIST to the files git does not know in the
-# submodules of HOLLOW.
-LIST=()
+# unknown <checkout> <git directory>: sets UNKNOWN to the number of files that git does not know
+# in the submodules of HOLLOW.
+UNKNOWN=0
 unknown() {
-  LIST=()
+  UNKNOWN=0
   (( ${#HOLLOW[@]} > 0 )) || return 0
-  mapfile -t -d '' LIST < <(export GIT_INDEX_FILE="${STAND[$2]}/index.hollow" GIT_LITERAL_PATHSPECS=1
-                            gw "$2" "$1" ls-files -z --others --exclude-standard -- "${HOLLOW[@]}" 2>"$TMP/err"; printf 'status %s\0' "$?")
-  [[ "${LIST[-1]}" == 'status 0' ]] || return 1
-  unset 'LIST[-1]'
+  GIT_INDEX_FILE="${STAND[$2]}/index.hollow" GIT_LITERAL_PATHSPECS=1 gw "$2" "$1" ls-files -z --others --exclude-standard -- "${HOLLOW[@]}" > "$TMP/list" 2>"$TMP/err" || return 1
+  UNKNOWN="$(tr -cd '\000' < "$TMP/list" | wc -c)"
   entered
 }
 
@@ -1053,41 +1092,42 @@ entered() {
 LISTED=""
 files() {
   local entry rc change=0 untracked=0
-  local -a loose=() options=(--porcelain=v1 -z --untracked-files=all --ignore-submodules=dirty --no-renames)
+  local -a options=(--porcelain=v1 -z --untracked-files=all --ignore-submodules=dirty --no-renames)
   LISTED=""
   take_index "$1" "$2" || { unread "$3" "the index: $(reason)"; return; }
   [[ -z "$SINCE" ]] || options+=(--ignored=matching)
   gw "$2" "$1" status "${options[@]}" > "$TMP/status" 2>"$TMP/err"; rc=$?
-  while IFS= read -r -d '' entry; do
-    case "$entry" in
-      '!! '*) break ;;
-      '?? '*) untracked=$(( untracked + 1 )) ;;
-      *) change=$(( change + 1 )); [[ ! -s "$TMP/filtered" ]] || loose+=("${entry:3}"); [[ -z "${MOVED["/${entry:3}"]:-}" ]] || MOVED["/${entry:3}"]="" ;;
-    esac
-  done < "$TMP/status"
   if [[ "$rc" == 0 ]] && entered; then LISTED=1; else unread "$3" "git status: $(reason)"; fi
+  # One that git found changed as well is one.
+  encoded "${!MOVED[@]}" > "$TMP/moved"
+  tr '\n\000' '\001\n' < "$TMP/status" | MOVED="$TMP/moved" FILTERED="$TMP/filtered" awk '
+    /^!! / { next }
+    /^\?\? / { untracked++; next }
+    { change++; changed[substr($0, 4)] = 1 }
+    END {
+      while ((getline path < ENVIRON["MOVED"]) > 0) if (path != "" && !(substr(path, 2) in changed)) change++
+      path = ""
+      while ((getline path < ENVIRON["FILTERED"]) > 0) if (!(path in changed)) break
+      print change + 0, untracked + 0, ((path in changed) ? "" : path)
+    }' > "$TMP/counted" || unread "$3" "git status: its list cannot be read"
+  IFS=' ' read -r change untracked entry < "$TMP/counted"
+  [[ -z "$entry" ]] || unread "$3" "${entry//$'\001'/?} was touched, and nobody can say whether it changed, since its filter does not run here"
   unknown "$1" "$2" || unread "$3" "the submodules that are not checked out: $(reason)"
-  untracked=$(( untracked + ${#LIST[@]} ))
-  for entry in "${MOVED[@]}"; do [[ -z "$entry" ]] || change=$(( change + 1 )); done
-  if [[ -s "$TMP/filtered" ]]; then                         # one that git found changed is one
-    entry="$(encoded "${loose[@]}" | FILTERED="$TMP/filtered" awk '
-      { changed[$0] = 1 } END { while ((getline path < ENVIRON["FILTERED"]) > 0) if (!(path in changed)) { print path; exit } }')"
-    [[ -z "$entry" ]] || unread "$3" "${entry//$'\001'/?} was touched, and nobody can say whether it changed, since its filter does not run here"
-  fi
+  untracked=$(( untracked + UNKNOWN ))
   (( change == 0 )) || work "$3" change "$change"
   (( untracked == 0 )) || work "$3" untracked "$untracked"
 }
 # ignored <checkout> <git directory> <where>, after files: the records of its ignored files.
 # There can be very many, so tr, awk, find and stat do it, by lines, as in touched; bash takes
-# a step only for a name with a newline or a \001 in it, which it fetches from git's list by its
-# number. A file belongs to the folder in the list that it lies in, if to any; or to a
+# a step only for a name with a newline or a \001 in it, which it fetches from git's list. A file belongs to the folder in the list that it lies in, if to any; or to a
 # repository inside with a checkout, which is asked by itself. The ways are the folders that
 # lead to what is in the list, from ROOT on, which is not one of them. With --walked nothing of
 # it is asked for its change time, and no ignored folder looked into: what is in the list of
 # what is later is later. awk gets that as a change time of 2, or of 0, and a moment of 1.
 ignored() {
   local prefix="" i way up=. since="$SINCE"
-  local -a one=() files=() folders=() ways=()
+  local -a odd=() files=() folders=() ways=()
+  local -A passed=()
   [[ "$3" == . ]] || prefix="${1#"$ROOT/"}/"
   [[ -n "$LISTED" ]] || { unread "$3" "the ignored files: git could not list them"; return; }
   printf -v i '%(%s)T' -1
@@ -1106,12 +1146,18 @@ ignored() {
       print "./" $0 > (folder ? ENVIRON["FOLDERS"] : ENVIRON["FILES"])
       while (sub(/\/[^\/]*$/, "") && !($0 in seen)) { seen[$0] = 1; print "./" $0 > ENVIRON["WAYS"] }
     }' || { unread "$3" "the ignored files: git's list cannot be read"; return; }
-  while IFS= read -r i; do
-    mapfile -t -d '' -s "$(( i - 1 ))" -n 1 one < "$TMP/status"
-    way="./${one[0]#'!! '}"
-    if [[ "$way" == */ ]]; then way="${way%/}"; folders+=("$way"); else files+=("$way"); fi
-    while way="${way%/*}"; [[ "$way" != . ]]; do ways+=("$way"); done
-  done < "$TMP/odd"
+  mapfile -t odd < "$TMP/odd"
+  if (( ${#odd[@]} > 0 )); then
+    i=0 up=0
+    while IFS= read -r -d '' way; do
+      (( ++i == ${odd[up]} )) || continue
+      way="./${way#'!! '}"
+      if [[ "$way" == */ ]]; then way="${way%/}"; folders+=("$way"); else files+=("$way"); fi
+      while way="${way%/*}"; [[ "$way" != . ]]; do [[ -n "${passed["$way"]:-}" ]] || ways+=("$way"); passed["$way"]=1; done
+      (( ++up < ${#odd[@]} )) || break
+    done < "$TMP/status"
+    up=.
+  fi
   for (( i = ${#1}; i > ${#ROOT}; )); do                   # the checkout itself, and what it lies in
     ways+=("./$up"); [[ "$up" == . ]] && up=.. || up+=/..
     way="${1:0:i}"; way="${way%/*}"; i=${#way}

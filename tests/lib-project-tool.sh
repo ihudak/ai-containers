@@ -128,6 +128,9 @@ elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
   first="$2" every="$3"; shift 3
   while (( $# )); do
     src="${at["$2"]}"; set="${src%/*}"; recs=$'HEAD\t.\tmain\nDONE'
+    for l in "${at[/walked]}/${4##*/}".{found,later}; do   # which the judge below sees where it is
+      [[ ! -e "$l" ]] || { tr '\n\000' '\001\n' < "$l" | sed "s|^\\(END \\([0-9.]* \\)\\{0,1\\}\\)/.*|\\1$src|" | tr '\n\001' '\000\n' > "$l.new"; mv "$l.new" "$l"; }
+    done
     if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" --walked "${at[/walked]}/${4##*/}" ${first:+"$first"} ${3:+--ignored "$3"})"
     elif [[ -f "$JUDGED/${set##*/}.$1" ]]; then recs="$(cat "$JUDGED/${set##*/}.$1")"; fi
     while IFS= read -r l; do
