@@ -92,8 +92,9 @@
 #     So nothing gets into the copy's .git by another spelling;
 #   - the content of LFS files that the original does not have; they are pointers then;
 #   - what a filter would have made of files, where it does not run;
-#   - from the settings that the host goes by, addresses that lead to no other machine, and
-#     what makes a partial clone of it. The container has them, and pushes and asks there.
+#   - from the settings that the host goes by, addresses that do not plainly lead to another
+#     machine, see address(), and what makes a partial clone of it. The container has them, and
+#     pushes and asks there.
 # In ignored folders, with a NOTE for the repositories alone:
 #   - every folder that git takes for a repository, linked worktrees, pipes, sockets and devices.
 # Without a word:
@@ -1209,36 +1210,47 @@ typed() {
     *) return 1 ;;
   esac
 }
-# address <address>: whether it leads to another machine; sets MACHINE to that. For a repository
-# on this one git starts a program, for a push and for a fetch, which runs the hooks there, and
-# there can be one that a container has written wherever containers share a folder. So none here
-# counts, whatever it names; the container has them all in its own settings, and pushes there.
-#   The forms are git's own. For a scheme that it does not know it starts git-remote-<scheme>
-# from the PATH, with an address that a container chose, and what stands before two colons names
-# such a program too: so of schemes only these, in small letters, for a disk can find the
-# program for HTTPS as well. Without a colon, or with a slash before it, there is no machine,
-# but a path.
-MACHINE=""
+# address <address>: whether it plainly leads to another machine; sets MACHINE to that. For a
+# repository on this one git starts a program, for a push and for a fetch, which runs the hooks
+# there, and there can be one that a container has written wherever containers share a folder.
+# So none here counts; the container has them all in its own settings, and pushes there.
+#   This machine has more spellings than anybody can list, and git, ssh and the system each read
+# some that the others do not: [localhost]:x, %6cocalhost, 0177.1, 0:0:0:0:0:0:0:1. So there is
+# one good form, and nothing else counts, an IPv6 address neither: one of four schemes, in small
+# letters, since a disk can find the program of a strange one for HTTPS as well; or
+# [<user>@]<host>:<path>. A user and a port with nothing odd in them, and a host that is a name
+# or four plain numbers.
+#   What nobody can see in it: an address that this machine has in its network, and a Host in
+# the user's own ~/.ssh/config, or a name in the network, that means this one.
+MACHINE="" CALLED_SO=""
 address() {
-  local rest name="${HOSTNAME,,}"
-  MACHINE="" name="${name%%.*}"
+  local rest user="" number='(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])'
+  MACHINE=""
   case "$1" in
-    http://*|https://*|git://*|ssh://*|git+ssh://*|ssh+git://*) rest="${1#*://}"; rest="${rest%%/*}" ;;
-    *://*|*::*) [[ "$1" =~ ^([^][/:@]*@)?(\[[0-9A-Fa-f:.]+\]):[^:] ]] && rest="${BASH_REMATCH[0]%:*}" || return 1 ;;
+    http://*|https://*) rest="${1#*://}"; rest="${rest%%/*}"; user='[A-Za-z0-9._~+=%:-]' ;;
+    ssh://*|git://*) rest="${1#*://}"; rest="${rest%%/*}" ;;
+    *://*|*:|*::*|*:-*) return 1 ;;
     *:*) rest="${1%%:*}"; [[ "$rest" != */* ]] || return 1 ;;
     *) return 1 ;;
   esac
-  rest="${rest##*@}"
-  if [[ "$rest" == \[*\]* ]]; then MACHINE="${rest%%\]*}]"; else MACHINE="${rest%%:*}"; fi
-  MACHINE="${MACHINE,,}"; MACHINE="${MACHINE%.}"
-  [[ -n "$MACHINE" && "$MACHINE" != -* && "$MACHINE" != *[[:space:]]* ]] || return 1
-  # By ssh to this one git starts the same program. A web server here is as good as any other.
-  [[ "$1" != http://* && "$1" != https://* && "$1" != git://* ]] || return 0
-  case "$MACHINE" in
-    localhost|*.localhost|127.*|0.*|0x*|'[::1]'|'[::]'|'[::ffff:'*|"$name"|"$name".*) return 1 ;;
-    *[!0-9]*) ;;
-    *) return 1 ;;                                         # one number, which means an address
+  [[ "$rest" =~ ^((${user:-[A-Za-z0-9._~+=-]})+@)?([A-Za-z0-9.-]+)(:[0-9]+)?$ && "$rest" != -* ]] || return 1
+  rest="${BASH_REMATCH[3],,}"
+  [[ ".$rest." != *..* && ".$rest." != *.-* && ".$rest." != *-.* ]] || return 1
+  case "${rest##*.}" in
+    0x*) return 1 ;;
+    *[a-z]*) ;;
+    *) [[ "$rest" =~ ^$number\.$number\.$number\.$number$ && "$rest" != 0.* && "$rest" != 127.* ]] || return 1 ;;
   esac
+  case "$rest" in localhost*|*.localhost|ip6-*|*.docker.internal|*.containers.internal) return 1 ;; esac
+  [[ "$CALLED_SO" != *" ${rest%%.*} "* ]] || return 1
+  MACHINE="$rest"
+}
+# own_names: sets CALLED_SO to what this machine is called, with a blank before and after each.
+own_names() {
+  local name
+  for name in "${HOSTNAME:-}" "$(uname -n 2>/dev/null)" "$([[ "$OSTYPE" != darwin* ]] || /usr/sbin/scutil --get LocalHostName 2>/dev/null)"; do
+    name="${name,,}"; name="${name%%.*}"; [[ -z "$name" ]] || CALLED_SO+=" $name "
+  done
 }
 yes_or_no() {  # for typed(): makes VALUE one of git's two words for these; 1 where it is neither
   case "${VALUE,,}" in true|yes|on|1) VALUE=true ;; false|no|off|0|'') VALUE=false ;; *) return 1 ;; esac
@@ -2361,7 +2373,7 @@ work() {
     say WARNING "the branch has folders that git takes for repositories (${#TRACKED[@]}), with settings of their own, by which git on the host goes in there, as in any clone$( (( ${#TRACKED[@]} <= 3 )) || printf '; the first three'): $these"
   fi
   some WARNING "settings of more than 8000 letters do not count, and the container does not have them either" "${TOO_LONG[@]%%$'\n'*}"
-  some WARNING "push from the container, not from the copy on the host: an address there that leads to no other machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
+  some WARNING "push from the container, not from the copy on the host: an address there that does not plainly lead to another machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
   [[ -z "$ANY_PARTIAL" ]] || say WARNING "a partial clone: git on the host cannot show older versions here; the container can, for it asks the remote for what is missing"
   some WARNING "pushes from the copy go to another place than its fetches come from, and a container can have set that: look at git remote -v" "${OTHER_PUSH[@]}"
   [[ -n "$SIDE" ]] || some WARNING "not in the copy, since git on the host would run what they name; --for-container keeps them for a container" "${UNSET[@]}" "${NOT_KEPT[@]}"
@@ -2390,6 +2402,7 @@ done
 [[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
+own_names
 # Of what the caller tells git by the environment only this counts: where the user's settings
 # are, and that git-lfs is to leave its pointers. The rest points git at another repository,
 # names programs, or has it talk where its words are read here.

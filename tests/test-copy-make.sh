@@ -188,7 +188,7 @@ is "plain: every ref the remote has, and no other" \
   "$(c for-each-ref --format='%(refname)' | tr '\n' ' ' | sed 's/ $//')"
 is "plain: a tag is the same object" "$(git -C "$O" rev-parse v1)" "$(c rev-parse v1)"
 is "plain: git finds nothing wrong with it" "" "$(c fsck --full --no-dangling --no-progress)"
-is "plain: that is said, and nothing else" " WARNING: push from the container, not from the copy on the host: an address there that leads to no other machine is left out, since git would run what a container can have written: remote.origin.url" "$(said) $(cat "$TMP/push")"
+is "plain: that is said, and nothing else" " WARNING: push from the container, not from the copy on the host: an address there that does not plainly lead to another machine is left out, since git would run what a container can have written: remote.origin.url" "$(said) $(cat "$TMP/push")"
 # As a clone has it: judged later, a log whose beginning is gone would make every
 # commit look like one made here.
 is "plain: the log of HEAD begins with the copy" "clone:" "$(awk 'NR == 1 && $1 ~ /^0+$/ { sub(/^[^\t]*\t/, ""); print $1 }' "$C/.git/logs/HEAD")"
@@ -1461,33 +1461,94 @@ make
 is "pushes: that they go to another one than fetches come from is said" 1 "$(grep -c '^WARNING: pushes from the copy go to another place.*: remote\.origin\.pushurl$' "$TMP/err")"
 # Each form of an address, and what comes of it: the machine it leads to, or no.
 while IFS='|' read -r want f; do
-  got="$(bash -c "$(sed -n '/^address() {/,/^}/p' "$SCRIPT")"' ; if address "$1"; then printf "%s" "$MACHINE"; else printf no; fi' x "$f")"
+  got="$(bash -c "$(sed -n '/^address() {/,/^}/p; /^own_names() {/,/^}/p' "$SCRIPT")"' ; CALLED_SO=""; own_names; if address "$1"; then printf "%s" "$MACHINE"; else printf no; fi' x "$f")"
   is "address: ${f/"$TMP"/…}" "$want" "$got"
 done <<FORMS
 github.com|https://github.com/a/b.git
-host.example|http://user:token@host.example:8080/x
-localhost|http://localhost:3000/a.git
+host.example|http://user:to%40ken@host.example:8080/x
+github.com|https://GitHub.com/a/b.git
 host|git://host/x
 host|ssh://git@host:2222/x
-host|git+ssh://git@host/x
-host|ssh+git://host/x
 github.com|git@github.com:a/b.git
 github.com|github.com:a/b
 host|git@host:my repo
 c|C:/x
-[2001:db8::1]|git@[2001:db8::1]:x
+1.2.3.4|git@1.2.3.4:x
+192.168.0.10|ssh://192.168.0.10/x
+xn--bcher-kva.example|git@xn--bcher-kva.example:x
+no|git+ssh://git@host/x
+no|git@[2001:db8::1]:x
+no|ssh://[2001:db8::1]/x
+no|https://[2001:db8::1]/x
 no|git@localhost:x
 no|localhost:x
+no|http://localhost:3000/a.git
 no|ssh://git@127.0.0.1:2222/x
+no|LOCALHOST:x
 no|LOCALHOST.:x
+no|localhost..:x
+no|me.localhost:x
+no|localhost.localdomain:x
+no|localhost4:x
+no|localhost6:x
+no|ip6-localhost:x
+no|ip6-loopback:x
+no|kubernetes.docker.internal:x
+no|host.containers.internal:x
 no|${HOSTNAME%%.*}:x
+no|${HOSTNAME%%.*}.local:x
+no|git@${HOSTNAME%%.*}.example.com:x
+no|$(uname -n):x
 no|[::1]:x
+no|[localhost]:x
+no|[localhost:22]:x
+no|me@[localhost]:x
+no|[git@localhost]:x
+no|[me@localhost:22]:x
+no|[127.0.0.1]:x
+no|ssh://[localhost]/x
+no|ssh://[git@localhost]:22/x
+no|ssh://%6cocalhost/x
+no|ssh://loc%61lhost/x
+no|ssh://me@%31%32%37.0.0.1/x
+no|ssh://localhost%2f/x
+no|ssh://%2doProxyCommand=x/y
+no|git@[0:0:0:0:0:0:0:1]:x
+no|[::0:1]:x
+no|ssh://[0::1]/x
+no|ssh://[::0001]/x
+no|[::1%lo0]:x
+no|ssh://0177.0.0.1/x
+no|0177.1:x
+no|127.1:x
 no|2130706433:x
 no|0x7f.1:x
+no|1.0x7f:x
+no|1.2.3:x
+no|1.2.3.256:x
+no|1.2.3.04:x
+no|0.0.0.0:x
+no|a@b@localhost:x
+no|a@localhost@host:x
+no|https://host#@localhost/x
+no|https://localhost#@host/x
+no|http://localhost?@host/x
+no|host\\x:y
+host|host:22x@localhost
+no|ssh://host:22x/y
+no|ssh://host:/y
+no|.host:x
+no|host-:x
+no|a.-b:x
+no|ho_st:x
+no|host:-x
+no|host:
+no|-u@host:x
 no|hg::/x/y
 no|codecommit::eu://x
 no|ext::sh -c x
 no|EXT::sh -c x
+no|fd::17
 no|host::x
 no|a.b-c+d::x
 no|HTTPS://h/x
@@ -1731,7 +1792,7 @@ as_git "$stand" "$way" check-ignore
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false config --list
 source "$ENGINE/sandbox-common.sh"'
-export readers='awk cat find gnustat grep head ls ps readlink sed sleep sort stat tr /usr/bin/stat'
+export readers='awk cat find gnustat grep head ls ps readlink sed sleep sort stat tr uname /usr/bin/stat /usr/sbin/scutil'
 export builtins=': _ac_q _ac_term break cd command continue declare exec exit export false hash kill local mapfile printf pwd read return set shift shopt trap true type ulimit unset wait'
 export variables='"${STAT[@]}"
 "${STAT[@]:0:1}"
