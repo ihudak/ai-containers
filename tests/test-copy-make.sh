@@ -986,6 +986,11 @@ for f in single "two packs" tree submodule sha256; do
   else refused "forged: $f" 5 "" "a container can have written"; [[ "$(said)" == *' -c core.hooksPath=/dev/null -c core.fsmonitor=false -C '*' fsck --full '* ]] && pass "forged: $f: and what to do" || fail "forged: $f: and what to do: $(said)"; fi
 done
 is "forged: a file is named" 1 "$(world forged_named; commit_in "$O" build.sh mine; g "$O" push -q origin main; under_its_name "$O" "$(git -C "$O" rev-parse HEAD:build.sh)" "$(git -C "$O" hash-object -w "$TMP/evil")"; make; grep -c ', the file build.sh: ' "$TMP/err")"
+# Which of two with one name git takes nobody can say. So the files come from where there is one.
+world from_the_store; mkdir "$TMP/storegit"; printf '#!/bin/sh\ncase " $* " in *" read-tree "*|*" --blob "*) echo "${GIT_OBJECT_DIRECTORY##*/.git/}" >> "%s" ;; esac\nexec "%s" "$@"\n' "$TMP/stores" "$(command -v git)" > "$TMP/storegit/git"; chmod +x "$TMP/storegit/git"
+g "$O" submodule add -q "$TMP/remote/leaf0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main
+PATH="$TMP/storegit:$PATH" make
+is "forged: files and .gitmodules come from the store, which is gone" "0 proven.0/objects proven.0/objects proven.1/objects " "$RC $(tr '\n' ' ' < "$TMP/stores")$(find "$C/.git" -name 'proven*')"
 # git-lfs gives its files names of the same kind. One with another content, of the same length.
 world forged_lfs; for f in 1 2; do printf 'mine %s\n' "$f" > "$TMP/lfs.$f"; i="$(sha256sum "$TMP/lfs.$f" 2>/dev/null || shasum -a 256 "$TMP/lfs.$f")"; i="${i%% *}"; mkdir -p "$O/.git/lfs/objects/${i:0:2}/${i:2:2}"; cp "$TMP/lfs.$f" "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"; done; printf 'evil!!\n' > "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"
 make
