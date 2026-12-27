@@ -931,12 +931,17 @@ read_later() {
     END { exit bad || !ended }' > "$TMP/later.new" && mv "$TMP/later.new" "$TMP/later"
 }
 
-# judge_found: asks each repository the survey found what ROOT's own was asked.
+# judge_found: asks each repository the survey found what ROOT's own was asked. The top of a
+# checkout is none, whatever is called HEAD, objects and refs there: git finds its .git first.
+# But only where that is one: else git goes on, and takes the folder itself.
 judge_found() {
   local i dir gd common w
   local -a dirs=() gits=()
+  local -A top=()
+  ! like_git "$ROOT/.git" || top[$ROOT]=1
   for dir in "${FOUND[@]}"; do
     where_of "$dir" w
+    ! { git_dir_of "$dir" gd && like_git "$gd"; } || top[$dir]=1
     if ! git_dir_of "$dir" gd || ! common_dir_of "$gd" common; then
       unread "$w" "its .git names no git directory that is there"
     elif ! inside "$gd" || ! inside "$common"; then
@@ -948,7 +953,7 @@ judge_found() {
   # Any other is unread, since its refs are somewhere else.
   for i in 1 2; do
     for gd in "${GIT_DIRS[@]}"; do
-      [[ -z "${JUDGED[$gd]:-}" ]] || continue
+      [[ -z "${JUDGED[$gd]:-}${top[$gd]:-}" ]] || continue
       [[ "$i" == 2 ]] || ! there "$gd/commondir" || continue
       where_of "$gd" w
       judge_repository "$gd" "$w"
