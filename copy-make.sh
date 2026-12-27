@@ -2235,7 +2235,7 @@ physical "$HERE" ORIGINAL || die "the original may not be entered: $(_ac_term "$
 if [[ -n "$ID_ASKED" ]]; then
   state="$(number_of "$HERE" 2>"$ERR")"
   [[ "$state" == "$ID_ASKED" ]] || NOT_IT=1
-  [[ -z "$NOT_IT" ]] || die "$(_ac_term "$ORIGINAL") is another folder than the one that was to be copied ($ID_ASKED, and this is ${state:-unknown}): something took its place meanwhile"
+  [[ -z "$NOT_IT" ]] || die "$(_ac_term "$ORIGINAL") is another folder than the one this launch looked at ($ID_ASKED, and this is ${state:-unknown}): something took its place meanwhile"
 fi
 # The last three: the user can have set files that git is to write a record of itself to.
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 GIT_TRACE2=0 GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0

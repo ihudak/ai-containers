@@ -2531,7 +2531,7 @@ world numbered
 make --original-id="$(number "$O")"
 stands "numbered: the folder that it has to be"
 make --original-id="$(number "$TMP/orig")"
-refused "numbered: another folder, which has a status of its own" 4 "" "is another folder than the one that was to be copied"
+refused "numbered: another folder, which has a status of its own" 4 "" "is another folder than the one this launch looked at"
 "$SCRIPT" --original-id="$(number "$O")" "$TMP/orig/gone" "$TMP/copies/of_gone" >"$TMP/out" 2>"$TMP/err"; is "numbered: none is there" "4 ERROR: " "$? $(cut -c1-6 "$TMP/err") $(cat "$TMP/out")$(ls -d "$TMP/copies/of_gone" 2>/dev/null)"
 printf 'x\n' > "$O/x.env"; id="$(number "$O")"; f='[[ "$*" != *x.env* ]] || { %s echo "cp: x.env: No space left on device" >&2; exit 1; }; exec "$REAL" "$@"'
 stub "${f/\%s/}"; PATH="$TMP/stub:$PATH" make --original-id="$id"
