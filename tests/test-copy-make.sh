@@ -1093,6 +1093,18 @@ is "odd_names: ignored files with odd names" "xxx" "$(cat "$C/ignored/a b/ü'"$'
 is "odd_names: a link into such an original" "../a.txt" "$(readlink "$C/ignored/abs")"
 no_file "odd_names: a repository under such a name" 'vendor/[y]*/z'
 
+# Names that are commands, wherever a repository has names: none of them is run.
+run='$(touch${IFS}ran_name)' sub='x[$(touch${IFS}ran_name)]'; mkdir "$TMP/here"
+world names_run; for f in "$run" "$sub" "a$run/$sub"; do commit_in "$O" "$f"; done; printf '*.up filter=%s\n' "$run" > "$O/.gitattributes"; commit_in "$O" .gitattributes "*.up filter=$run"; commit_in "$O" "$sub.up"
+g "$O" submodule add -q --name "$run" "$TMP/remote/leaf.git" "mod$sub"; g "$O" commit -qm mod; g "$O" tag "$run"; g "$O" push -q origin main "main:feat/$run"; g "$O" fetch -q
+mkdir -p "$O/node_modules/$sub/$run" "$O/a$run/node_modules" "$O/.git/git-crypt/$run"; for f in "node_modules/$sub/$run/$sub" "a$run/node_modules/$run" "a$run/$sub.env" "$run.env" ".git/git-crypt/$run/$sub"; do printf 'x\n' > "$O/$f"; done
+ln -s "$O/$run" "$O/node_modules/$sub/$run/link"; git init -q "$O/vendor/$sub"; printf 'x\n' > "$O/vendor/$run"; printf '#!/bin/sh\n' > "$O/.git/hooks/$run"
+g "$O" config "filter.$run.clean" cat; g "$O" config "filter.$run.smudge" cat; g "$O" config include.path ../mine.conf; git config --file "$O/mine.conf" "filter.$sub.smudge" cat; g "$O" config "x.$sub.y" z; g "$O" config "remote.$sub.url" git@example.invalid:x.git; g "$O" config "branch.$run.merge" x
+cd "$TMP/here" || exit 1; make; cd "$TMP" || exit 1
+stands "names: that are commands" 'HEAD|.|main' "HEAD|mod$sub|-"
+is "names: all of it is there" "xxxxx" "$(cat "$C/node_modules/$sub/$run/$sub" "$C/a$run/node_modules/$run" "$C/a$run/$sub.env" "$C/$run.env" "$C/vendor/$run" 2>&1 | tr -d '\n')"
+is "names: which did not run" "" "$(find "$TMP" "$C" -name ran_name)"
+
 # ── What is not copied ───────────────────────────────────────────────────────
 
 O="$TMP/orig/not_git"; mkdir -p "$O/.git"
