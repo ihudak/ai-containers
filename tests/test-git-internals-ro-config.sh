@@ -469,7 +469,7 @@ printf '# 200\n' > "$R200/c/.git/config.worktree"
 EXTRA_MOUNTS="$R200" launch "$TMP/app"
 # The value is not in the NOTE; the walk names the program where it lies.
 [[ "$LAUNCH_RC" == 0 && "$(wtn200 r/.git)" == *core.fsmonitor* && "$(wtn200 r/.git)" != *fsm200* ]] \
-  && grep -qF "git config --file $R200/r/.git/config.worktree --list" "$ERR" \
+  && grep -qxF "        cat -v $R200/r/.git/config.worktree" "$ERR" \
   && grep -qF "has your host's git run /workspace/r200/fsm200.sh (core.fsmonitor)" "$ERR" \
   && pass "G200 a config.worktree a repository reported before held is named, its keys and the file to review" \
   || fail "G200 config.worktree of an earlier engine (rc=$LAUNCH_RC; stderr: $(grep -A1 -F 'r200/r/.git' "$ERR" | head -4 | tr '\n' ' '))"
@@ -502,7 +502,7 @@ EXTRA_MOUNTS="$R200" launch "$TMP/app"
   && "${G[@]}" init -q "$R200/s" && printf '[core]\n\tsparseCheckout = true\n' > "$R200/s/.git/config.worktree" \
   || { printf 'SCAFFOLD-FAILED: G200 first\n'; exit 1; }
 EXTRA_MOUNTS="$R200" launch "$TMP/app"
-[[ "$LAUNCH_RC" == 0 && "$(grep -cF "git config --file $R200/f/.git/config.worktree --list" "$ERR")" == 1 ]] \
+[[ "$LAUNCH_RC" == 0 && "$(grep -cxF "        cat -v $R200/f/.git/config.worktree" "$ERR")" == 1 ]] \
   && grep -qF 'NOTE: /workspace/r200/f/.git is protected for the first time' "$ERR" && [[ -z "$(wtn200 f/.git)" ]] \
   && pass "G200 a first protection names config.worktree's keys once, in its own NOTE" \
   || fail "G200 first protection (rc=$LAUNCH_RC; stderr: $(grep -A1 -F 'r200/f/.git' "$ERR" | head -6 | tr '\n' ' '))"
@@ -547,7 +547,7 @@ mkdir -p "$L202/l" && : > "$L202/l/sandbox.sh" && : > "$L202/l/sandbox-common.sh
 EXTRA_MOUNTS="$L202" launch "$TMP/app"
 [[ "$LAUNCH_RC" == 0 && "$(ovn202 l/r config 'was not reported before')" == *core.sshcommand* \
    && "$(ovn202 l/r hooks/ 'was not reported before')" == *pre-commit* ]] \
-  && grep -qF "git config --file $L202/l/r/.git/config --list" "$ERR" && grep -qF "ls -l $L202/l/r/.git/hooks" "$ERR" \
+  && grep -qxF "        cat -v $L202/l/r/.git/config" "$ERR" && grep -qF "ls -l $L202/l/r/.git/hooks" "$ERR" \
   && ! grep -qF 'sekrit202' "$ERR" && ! grep -qF 'NOTE: /workspace/ov202/l/clean' "$ERR" \
   && pass "G202 a repository under a read-only overlay has its keys and hooks named, no value; a clean one nothing" \
   || fail "G202 under an overlay (rc=$LAUNCH_RC; stderr: $(grep -A1 -F 'ov202/l' "$ERR" | head -6 | tr '\n' ' '))"
@@ -1370,7 +1370,7 @@ for kind132 in file link; do
   else ln -s "$R132/elsewhere" "$R132/r/.git/.husky"; at132="$R132/r/.git/.husky"; fi
   launch "$R132"
   [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -aF "ERROR:" "$ERR" > "$TMP/e132" && grep -qF "$at132" "$TMP/e132" \
-    && grep -qF "git config --file $R132/r/.git/config --unset core.hooksPath" "$ERR" \
+    && grep -qF " GIT_DIR=/dev/null git config --file $R132/r/.git/config --unset core.hooksPath" "$ERR" \
     && pass "G132 a $kind132 where that directory would be refuses the launch, naming it and the value" \
     || fail "G132 $kind132 there (rc=$LAUNCH_RC; docker ran: $([[ -s "$CAPTURE" ]] && echo yes || echo no); stderr: $(grep -aF -A3 'ERROR' "$ERR" | head -4 | tr '\n' ' '))"
 done

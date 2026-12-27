@@ -934,6 +934,13 @@ seed_dockerfile="${script_dir}/Dockerfile.seed"
 # or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
 # shellcheck disable=SC2034  # read by repo.sh, project.sh and copies-lib.sh
 seed_selinux_opt=""
+# docker build of today (buildx) starts git in the folder it builds from, which lies in the
+# project's repository, to note its commit and address in the image: with all of that
+# repository's settings, and before a launch has looked at any of them. Nothing here reads
+# those notes, so buildx is told not to ask, whatever the shell says. BUILDX_GIT_CHECK_DIRTY
+# counts only where one of these is on; the builder before buildx asks git nothing. Read
+# in buildx 0.10.0, the first that does it, to 0.39.1.
+export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 ensure_seed_image() {
   # shellcheck disable=SC2034  # as above
   seed_selinux_opt="$(selinux_security_opt)" || exit 1
@@ -2293,6 +2300,14 @@ ai_containers_provenance_labels() {   # <dir> [<iso-8601 utc>] → one --label a
 # review GIT-26). The command is exec'd in the process substitution, so the kill
 # reaches the process blocked in open, not a shell above it.
 _ac_read_secs=3
+# What timeout(1) does, for perl -e: <seconds> <command>…, with its status, or 124 where it was
+# ended. For a system without timeout(1), as a Mac before macOS 27 that has no coreutils of
+# Homebrew's: perl is there on each. No blank in it, since callers split it into words.
+#   The command has a process group of its own, so that what it has started ends with it. A
+# Ctrl-C does not come to that group, so it is handed on; and perl then dies of it itself, or
+# bash would take it as dealt with and go on.
+# shellcheck disable=SC2016  # perl's variables
+_ac_perl_timeout='$t=shift;$p=fork;exit(125)if(!defined($p));if(!$p){setpgrp(0,0);exec{$ARGV[0]}(@ARGV);exit(127)}setpgrp($p,0);$SIG{ALRM}=sub{kill(-9,$p);waitpid($p,0);exit(124)};$SIG{INT}=$SIG{TERM}=$SIG{HUP}=sub{kill(-9,$p);$SIG{$_[0]}=q(DEFAULT);kill($_[0],$$)};alarm($t);waitpid($p,0);exit($?&127?128+($?&127):$?>>8)'
 _ac_read_bounded() {
   local -n _arb_out=$1
   local _arb_fd _arb_p _arb_l="" _arb_rc=0

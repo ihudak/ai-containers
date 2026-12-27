@@ -1362,7 +1362,7 @@ case_for_container() {
   says_once "for_container: the original's programs are named" "NOTE: $git is about to be copied, and its config sets"
   says_once "for_container: and its submodule's" "NOTE: $git/modules/lib was copied for this container, and its config sets"
   says_once "for_container: with the hooks" "NOTE: $git/modules/lib was copied for this container, and its hooks/"
-  says "for_container: and where to look" "        git config --file $git/modules/lib/config --list" "        ls -l $git/modules/lib/hooks"
+  says "for_container: and where to look" "        cat -v $git/modules/lib/config" "        ls -l $git/modules/lib/hooks"
   silent_on "for_container: nothing is said of the copy, where the host's git finds none" "$SETS/"
   silent_on "for_container: nor that its git takes hooks from a folder of the agent's" "runs its git hooks from"
   # The session is over: neither the short settings nor the empty hooks are its work.

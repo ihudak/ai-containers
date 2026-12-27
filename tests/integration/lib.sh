@@ -49,6 +49,9 @@ SKILL_CHAR_BUDGET SLASH_COMMAND_TOOL_CHAR_BUDGET SANDBOX_GIT_MAX SANDBOX_LAUNCHE
 SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_COPIES_WALL REPO_HELPER_MEMORY"
 for _it_k in $IT_LAUNCHER_ENV_KEYS; do unset "$_it_k"; done
 unset _it_k
+# A case that builds an image itself has buildx start no git in this checkout, as
+# sandbox-common.sh has it for every build of the engine's, and for the same reason.
+export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 
 IT_LABEL="${IT_LABEL:-ai-containers.it-run=$IT_RUN_ID}"
 IT_SCRATCH="${IT_SCRATCH:-$HOME/.cache/ai-containers-it/$IT_RUN_ID}"

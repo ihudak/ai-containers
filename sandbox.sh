@@ -1428,7 +1428,7 @@ launcher_ro_overlay() {
             printf '      git reads it while extensions.worktreeConfig is on (it is %s), and an earlier\n' "$x" >&2
             printf '      launch made none where that was off, so a session could write one.\n' >&2
             printf '      If you did not set them yourself, review them on the host:\n' >&2
-            printf '        git config --file %s --list\n' "$(_q "$g/config.worktree")" >&2
+            printf '        cat -v %s\n' "$(_q "$g/config.worktree")" >&2
             # Not one git could not read: the launch that can names what it sets.
             if ! _git_keys_unread "${ek[@]}"; then _git_report_record "$g" wt; awt=1; fi
           fi
@@ -1978,7 +1978,7 @@ launcher_ro_overlay() {
       if [[ "$f" == "$g/config.worktree" ]]; then hcfw+=("${ifile[@]}"); fi
       if [[ -n "$icut" ]]; then
         printf 'WARNING: not every include of %s was followed (100 entries, 1000 keys that run a program and 20 files per config; 1000 entries and files, and 5000 such keys of 256 K characters in all, per launch; keys of 256 characters; 128 path components);\n' "$(_q "$at/${f##*/}")" >&2
-        printf '         what the rest set was not checked. Review them: git config --file %s --list --show-origin --includes\n' "$(_q "$f")" >&2
+        printf '         what the rest set was not checked. Review them, with no git: cat -v %s, and each file that it includes\n' "$(_q "$f")" >&2
       fi
     done
 
@@ -2181,7 +2181,7 @@ launcher_ro_overlay() {
     done
     if [[ -n "$hcut" ]]; then
       printf 'WARNING: not every core.hooksPath of %s was judged (1000 ways per launch, with its includes);\n' "$(_q "$at")" >&2
-      printf '         check its hooks before a git commit on the host: git -C %s rev-parse --git-path hooks\n' "$(_q "$g")" >&2
+      printf '         check its hooks before a git commit on the host: core.hooksPath in %s and in what that includes\n' "$(_q "$cfg")" >&2
     fi
     # A program a key in these files has the host's git run (core.fsmonitor, a
     # filter, a diff driver, a credential helper, a `!` alias, …), named by a
@@ -2288,8 +2288,8 @@ launcher_ro_overlay() {
     done
     if [[ -n "$hxcut" ]]; then
       printf 'WARNING: not every program the git config of %s has git run was judged (50 a git\n' "$(_q "$at")" >&2
-      printf '         directory, 1000 ways per launch with its includes and hooks). Review them:\n' >&2
-      printf '         git config --file %s --list --includes\n' "$(_q "$cfg")" >&2
+      printf '         directory, 1000 ways per launch with its includes and hooks). Review them, with no git:\n' >&2
+      printf '         cat -v %s, and each file that it includes\n' "$(_q "$cfg")" >&2
     fi
     # hooks/ where git may run it: no core.hooksPath, one an includeIf may not
     # apply, or one git falls back from (:(optional)).
@@ -3761,10 +3761,12 @@ _git_index_read() {
       fi
       return 1
     }
+    [[ "$_gir_tmp" == /* ]] || _gir_tmp="$PWD/$_gir_tmp"
   fi
+  # From /, as _rd_run() starts it.
   if [[ ! -d "$_gir_tmp/$fmt/.git" ]]; then
-    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-      git init -q --object-format="$fmt" "$_gir_tmp/$fmt" >/dev/null 2>&1 || return 1
+    ( cd / && GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+      exec git init -q --object-format="$fmt" "$_gir_tmp/$fmt" ) >/dev/null 2>&1 || return 1
   fi
   # LC_ALL=C keeps git's error:/fatal: prefixes untranslated (d39480b). The
   # marker starts with a NUL: a git that dies mid-record, printing nothing on
@@ -3772,8 +3774,7 @@ _git_index_read() {
   # Bounded where timeout(1) exists: the FIFO checks above are check-then-use, and
   # a concurrent container could swap the index for a FIFO after them, which
   # blocked the launch for ever (review of the batch 1 hotfix; GIT-4, G44). A
-  # timeout is a read that failed. macOS has no timeout(1): there it is bounded
-  # only where Homebrew coreutils put gtimeout on PATH, and unbounded otherwise.
+  # timeout is a read that failed.
   # Read once per launch, into a file: ls-files lists the same whatever worktree
   # it is given, so a second mount reading one index reuses the first read, and
   # mapfile reads a file in blocks where it read a pipe a byte at a time — 100k
@@ -3785,9 +3786,9 @@ _git_index_read() {
   if [[ -z "$_gir_f" ]]; then
     _gir_f="$_gir_tmp/idx.${#_gir_cache[@]}"; _gir_cache[$g]="$_gir_f"
     _gir_rc=0
-    LC_ALL=C GIT_DIR="$_gir_tmp/$fmt/.git" GIT_INDEX_FILE="$g/index" \
+    ( cd / && LC_ALL=C GIT_DIR="$_gir_tmp/$fmt/.git" GIT_INDEX_FILE="$g/index" \
       GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
-      ${_gir_t[@]+"${_gir_t[@]}"} git -C "$top" -c core.fsmonitor=false --work-tree="$top" ls-files -s -z \
+      exec ${_gir_t[@]+"${_gir_t[@]}"} git -C "$top" -c core.fsmonitor=false --work-tree="$top" ls-files -s -z ) \
       >"$_gir_f" 2>"$_gir_f.err" || _gir_rc=$?
     if (( _gir_rc == 0 )) && grep -qE '^(error|fatal):' "$_gir_f.err" 2>/dev/null; then _gir_rc=1; fi
     printf '%s' "$_gir_rc" > "$_gir_f.rc"
@@ -4209,7 +4210,9 @@ _git_cd_check() {
 # so every bounded read of a path holding such a byte read as empty, and the
 # agent names the directories (bugs review GIT-66; G167). Ubuntu ships GNU's
 # beside it as gnutimeout; with none that takes the byte, nothing bounds the
-# read, as on a Mac without Homebrew's coreutils. Asked once per PATH.
+# read. Where none of the three is, as on a Mac before macOS 27 without Homebrew's
+# coreutils, perl keeps the time (sandbox-common.sh: `_ac_perl_timeout`): an endless
+# file for a config held a launch for ever there. Asked once per PATH.
 _tp_cmd="" _tp_path=$'\n'
 _timeout_prefix() {
   local c
@@ -4221,8 +4224,13 @@ _timeout_prefix() {
       command -v "$c" >/dev/null 2>&1 || continue
       if "$c" -k 2 5 "${BASH:-/bin/sh}" -c : $'\xff' >/dev/null 2>&1; then _tp_cmd="$c"; break; fi
     done
+    if [[ -z "$_tp_cmd" && -n "${_ac_perl_timeout:-}" ]] && command -v perl >/dev/null 2>&1; then _tp_cmd=perl; fi
   fi
-  if [[ -n "${_tp_cmd:-}" ]]; then printf '%s -k 2 %s' "$_tp_cmd" "${1:-10}"; fi
+  case "${_tp_cmd:-}" in
+    '') ;;
+    perl) printf 'perl -e %s %s' "$_ac_perl_timeout" "${1:-10}" ;;
+    *) printf '%s -k 2 %s' "$_tp_cmd" "${1:-10}" ;;
+  esac
 }
 
 # Bounded reads (GIT-10, GIT-23). A small file the agent can write — a .git
@@ -4294,7 +4302,11 @@ _rd_run() {
   if (( ${#_rd_tp[@]} )); then t=("${_rd_tp[@]}" "$lim"); fi
   # Digits only: the decimal point is the locale's, and not always . or ,.
   t0="${EPOCHREALTIME//[!0-9]/}"
-  "${t[@]}" "$@" || rc=$?
+  # From /: a version manager that stands in for git (asdf, mise) reads, in the folder it is
+  # started in and in those above, which version to run, and an agent writes there. exec, so
+  # that this is no process more. gh, which runme.sh asks for a token, is started in the
+  # launcher's folder still: that line is in every project's own runme.sh.
+  ( cd / && exec ${t[@]+"${t[@]}"} "$@" ) || rc=$?
   ms=$(( (${EPOCHREALTIME//[!0-9]/} - t0) / 1000 ))
   if (( ms > _rd_secs * 1000 )) && [[ -n "$_rd_dir" ]]; then
     c="$_rd_dir/spent"
@@ -6312,7 +6324,7 @@ _git_usable() {
       # --type=bool, which every read here uses, and would read every key as
       # unset (re-review of the GIT-24 fix).
       read -r -a t <<< "$(_timeout_prefix 10) "
-      if [[ "$(GIT_DIR=/dev/null "${t[@]}" git config --file /dev/null --type=bool --default true \
+      if [[ "$(cd / && GIT_DIR=/dev/null "${t[@]}" git config --file /dev/null --type=bool --default true \
               --get ai-launcher.probe 2>/dev/null)" == true ]]; then
         _git_ok=1
       fi
@@ -6431,7 +6443,7 @@ _git_push_hooks() {
           printf '       has your host'\''s git look for the hooks a push into the repository runs,\n' >&2
           printf '       so it cannot be held read-only; refusing the launch. If you did not make it,\n' >&2
           printf '       remove it on the host (rm %s); if you did not set that value, remove that:\n' "$(_q "$dir")" >&2
-          printf '         git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
+          printf '         GIT_DIR=/dev/null git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
           exit 1
         fi
         [[ -d "$dir" ]] || break
@@ -6449,7 +6461,7 @@ _git_push_hooks() {
           printf '       host'\''s git look for the hooks a push into the repository runs, to hold it\n' >&2
           printf '       read-only; refusing the launch. Make %s writable for you (chmod u+w),\n' "$(_q "$g")" >&2
           printf '       or, on a read-only filesystem, mount the repository :ro;\n' >&2
-          printf '       or, if you did not set that value, remove it: git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
+          printf '       or, if you did not set that value, remove it: GIT_DIR=/dev/null git config --file %s --unset core.hooksPath\n' "$(_q "$f")" >&2
           exit 1
         fi
         printf 'WARNING: cannot make %s, where the core.hooksPath of %s has git look for\n' "$(_term "$cur")" "$(_term "$at")" >&2
@@ -7202,7 +7214,7 @@ _git_alias_once() {
       done
       if (( ${#cmd[@]} )); then
         printf '      If you did not set them yourself, review them on the host:\n' >&2
-        for f in "${cmd[@]}"; do printf '        git config --file %s --get-regexp '\''^alias\\.'\''\n' "$(_q "$f")" >&2; done
+        for f in "${cmd[@]}"; do printf '        cat -v %s\n' "$(_q "$f")" >&2; done
       fi
       # Only aliases are named here, so the whole file is the host's to read.
       if [[ -n "$un" ]]; then
@@ -7342,8 +7354,10 @@ _git_report_once() {
       if [[ -f "$f" && "$_git_runs_unread" != *" ${f##*/} "* ]]; then cmd+=("$f"); fi
     done
     if (( ${#cmd[@]} )); then
+      # cat, not git: git would go by these very settings in the repository's own folder, start
+      # the pager that they name, and wait for ever where they include a pipe.
       printf '      If you did not set them yourself, review them on the host:\n' >&2
-      for f in "${cmd[@]}"; do printf '        git config --file %s --list\n' "$(_q "$f")" >&2; done
+      for f in "${cmd[@]}"; do printf '        cat -v %s\n' "$(_q "$f")" >&2; done
     fi
     if [[ -n "$_git_runs_unread" ]]; then
       _git_unread_say "$_git_runs_unread" 'read it before you' 'run git there; the next launch names what it sets.'
@@ -8029,7 +8043,8 @@ _git_after_session() {
     printf '         not protect, and your host'\''s git could run what they hold:\n' >&2
     for rec in "${run[@]:0:20}"; do printf '           %s\n' "$rec" >&2; done
     if (( ${#run[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#run[@]} - 20 ))" >&2; fi
-    printf '         Review them on the host before you run git there; the next launch protects them.\n' >&2
+    printf '         Review them on the host before you run git there: cat -v <the folder>/config, and what is in\n' >&2
+    printf '         its hooks. The next launch keeps containers from changing them, but takes nothing out.\n' >&2
   fi
   if (( ${#away[@]} )); then
     printf 'WARNING: the session made .git files or links in a writable mount; each can send your\n' >&2
@@ -8050,7 +8065,7 @@ _git_after_session() {
   if [[ -n "$_gas_cut" ]]; then
     printf 'WARNING: the writable mounts could not all be searched for git repositories the session\n' >&2
     printf '         made (past SANDBOX_GIT_MAX, a refusal, a read cut off, or the time limit). Launch\n' >&2
-    printf '         again before you run git in them: the next launch protects, or refuses, what is there.\n' >&2
+    printf '         again before you run git in them: the next launch names, or refuses, what is there.\n' >&2
   fi
   return 0
 }
@@ -8338,7 +8353,7 @@ _checkout_origin_url() {
   [[ -n "$u" ]] || return 1
   # `--`: the URL is the agent's to write, and is never read as an option.
   read -r -a tp <<< "$(_timeout_prefix 10) "
-  if t="$(GIT_DIR=/dev/null "${tp[@]}" git ls-remote --get-url -- "$u" 2>/dev/null)" && [[ -n "$t" ]]; then
+  if t="$(cd / && GIT_DIR=/dev/null "${tp[@]}" git ls-remote --get-url -- "$u" 2>/dev/null)" && [[ -n "$t" ]]; then
     u="$t"
   fi
   printf '%s' "$u"
@@ -8875,8 +8890,7 @@ validate_sandbox_ids() {
 # So only a regular file that is not a link is read, through one open checked
 # to be the very file judged so, as project-files.sh: `_proj_read()` reads a
 # project's files. The open and the read run in a child under a time bound
-# where a timeout(1) is installed (_timeout_prefix; a Mac needs Homebrew's
-# coreutils, as for every bounded read here): a sibling container of the group shares that directory and
+# (_timeout_prefix): a sibling container of the group shares that directory and
 # can swap a FIFO in between the check and the open, where the open blocks
 # (review of the LNCH-29 fix). Anything else is a WARNING, never the end of the
 # launch.

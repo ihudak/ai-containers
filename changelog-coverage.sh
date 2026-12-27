@@ -65,11 +65,11 @@ done
 
 # A project copy is not a git repo and has no releases; say so and succeed,
 # rather than reporting an empty range as if it were a clean bill of health.
-if ! git -C "$here" rev-parse --git-dir >/dev/null 2>&1; then
+if ! own_git -C "$here" rev-parse --git-dir >/dev/null 2>&1; then
   printf 'SKIP: not a git repository — release coverage is a base-repo question\n'
   exit 0
 fi
-tag="$(git -C "$here" describe --tags --abbrev=0 2>/dev/null)"
+tag="$(own_git -C "$here" describe --tags --abbrev=0 2>/dev/null)"
 if [[ -z "$tag" ]]; then
   printf 'SKIP: no tags yet, so there is no "since the last release" to report on\n'
   exit 0
@@ -78,7 +78,7 @@ fi
 # ── what landed ───────────────────────────────────────────────────────────────
 # --first-parent: one line per merge, not per commit inside it, because the unit
 # a reader accounts for is the merged change.
-mapfile -t merges < <(git -C "$here" log --first-parent --format='%h|%s' "$tag..HEAD" 2>/dev/null)
+mapfile -t merges < <(own_git -C "$here" log --first-parent --format='%h|%s' "$tag..HEAD" 2>/dev/null)
 
 nondocs=0
 docs_only=0
@@ -100,7 +100,9 @@ for m in "${merges[@]}"; do
   # Files the merge introduced, against its FIRST parent: a merge commit has no
   # diff of its own, so `git show --name-only` on one prints nothing and would
   # silently classify every merge as docs-only.
-  files="$(git -C "$here" diff --name-only "${sha}^1" "$sha" 2>/dev/null)"
+  # Files that git cannot tell, as in a clone without all trees, count as more than docs.
+  files="$(own_git -C "$here" diff --name-only "${sha}^1" "$sha" 2>/dev/null)" \
+    || { files="(not known)"; subj+="  (which files, this clone does not say)"; }
   # A HERE-STRING, NOT A PIPE. `producer | grep -q` under `pipefail` can report
   # the opposite of what it observed: grep -q exits on its first match, the
   # producer dies of SIGPIPE, and the pipeline status becomes 141 (backlog F34,
