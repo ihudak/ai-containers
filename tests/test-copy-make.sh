@@ -2503,10 +2503,10 @@ is "dead_disk: nothing is left waiting" 0 "$(ps -Ao args | grep -c '^sleep 7123'
 # Texts that keep bash busy, or whoever reads a message. None in it can be taken for a word of
 # the script's own.
 back='\\\\\\\\\\\\\\\\'; for (( i = 0; i < 15; i++ )); do back+="$back"; done             # half a million
-world long_texts; printf '[x]\n\ty = %s\n[user]\n\tname = %s\n' "$back" "${back:0:5000}" >> "$O/.git/config"
+world long_texts; printf '[x]\n\ty = %s\n[user]\n\tname = %s\n' "$back" "$(printf '%05000d' 0)" >> "$O/.git/config"
 make
 stands "long_texts: settings without an end"
-is "long_texts: which count nowhere, or not here, and that is said" "WARNING: settings of more than 8000 letters do not count, and the container does not have them either: x.y   2500" "$(said) $(s x.y)$(c config --local user.name) $(s user.name | tr -d '\n' | wc -c | tr -d ' ')"
+is "long_texts: which count nowhere, or not here, and that is said" "WARNING: settings of more than 8000 letters do not count, and the container does not have them either: x.y   5000" "$(said) $(s x.y)$(c config --local user.name) $(s user.name | tr -d '\n' | wc -c | tr -d ' ')"
 printf '\tz = %s\n' "$back" >> "$O/.git/config"
 make
 refused "long_texts: a file of them larger than anybody has" 5 "" "config is larger than 1 MB, as git makes none"
