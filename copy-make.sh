@@ -32,29 +32,34 @@
 # It has to be 2.32 or newer: see below, where its version is asked for.
 #
 # In the copy git runs filters, git-lfs and git-crypt among them: without them the
-# files are not what they should be. A launch does that without being asked, so it
-# runs only what no container can have set up:
-#   - filters from the user's own configuration, global and system;
-#   - those that stand in the original's .git/config itself, which every container
-#     has read-only.
-# Not those from a file that .git/config includes, from config.worktree, from a
-# submodule's configuration, or from a .git/config that is a link. A file that asks
-# for one of these is as git stores it, and a NOTE says so. A command that names a
-# program in the working tree runs that one, as in any checkout. Filters can ask git
-# for every setting of the first two kinds, but for those that run or lead to
-# something else: hooks, monitor, includes, core.worktree. git-lfs has no server.
+# files are not what they should be. A launch does that without being asked, so nothing
+# runs that a container can have chosen. That is all that the original's own settings
+# name, .git/config's among them: it is read-only in a container that found it there, but
+# not in one whose agent made the repository, nor in those of before there was protection.
+# What runs:
+#   - filters from the user's own configuration, global and system, unless the command names
+#     something in the repository, or stands in a file there;
+#   - git-lfs and git-crypt, where the original's settings have what `git lfs install` or
+#     git-crypt itself writes. What runs then is a text of this script's, not that one.
+# Programs are looked up in the user's PATH without the folders in it that lie in the
+# original. Of any other filter the files are as git stores them, and a NOTE says so. What
+# a filter's program is told by git are the user's settings, and of the original's which
+# files a sparse checkout has and how lines end; git-lfs has no server. A program of the
+# user's that looks by itself in the folder it is in for something to run (npx, make,
+# a formatter with its plug-ins) finds what is tracked there.
 #
 # All this is at work in a process group of its own, which ends when this script
 # does, however that ends, and with it a filter that hangs. The terminal answers
 # nobody there. The original's settings and hooks are put in place after the last git.
 #
 # ── WHAT A CONTAINER CAN HAVE PLANTED ────────────────────────────────────────
-# An agent can write most of the original's .git (not its settings and hooks, which
-# are mounted read-only), and a link it leaves there names a place on the host that
-# its container cannot see, but this script could. The copy shows a container nothing
-# that the original does not. So what a link or a pointer in the repository names
-# counts only where it lies in the original or in its git directory (for a linked
-# worktree also the main repository's); anything else is left out, with a WARNING.
+# An agent can write the original's .git, settings and hooks included (see above), and a
+# link it leaves there names a place on the host that its container cannot see, but this
+# script could. The copy shows a container nothing that the original does not. So what a
+# link or a pointer in the repository names counts only where it lies in the original or in
+# its git directory (for a linked worktree also the main repository's); anything else is
+# left out, with a WARNING. .git itself can be a file that names any repository of the
+# host's: there is a copy where that one names this folder in turn.
 #   It can exchange a name for a link at any moment, too, and back again, also while cp
 # reads, and macOS's cp follows even the very file it was given then. So all that is
 # copied goes one way, haul(), folder by folder. That rests on this: whoever puts another
@@ -74,11 +79,10 @@
 # shows no others. Both times come from the one disk, so its clock may differ from this
 # machine's.
 #   git reads what was copied, in a stand-in for the git directory with settings written
-# here, as in copy-judge.sh. Three things are read in place: the original's settings, with
-# what they include, for the user's own; a file outside that core.excludesFile names in
-# .git/config itself; and objects that lie elsewhere (objects/info/alternates, or a link)
-# or are never quiet, of which git hands over what the copied branches and tags name, and
-# no others.
+# here, as in copy-judge.sh. Two things are read in place: the original's settings, with
+# what they include, for the user's own; and objects that lie elsewhere
+# (objects/info/alternates, or a link) or are never quiet, of which git hands over what the
+# copied branches and tags name, and no others.
 #
 # ── WHAT IS LEFT OUT, OR DIFFERENT ───────────────────────────────────────────
 #   - In ignored folders: every repository and linked worktree, pipes, sockets and
@@ -100,7 +104,7 @@
 #   - The original's notes, its refs/replace/*, which make `git log` say something
 #     else there, and the branches of other remotes than origin.
 #   - core.excludesFile: its lines go to info/exclude, where copy-judge.sh sees them.
-#     It counts where filters do: in .git/config itself.
+#     It counts where .git/config itself names it and it lies in the original.
 #   - lfs.storage: LFS objects come from .git/lfs alone, and the copy's lie there.
 #   - The refs are files, also where the original has them in a reftable, which the
 #     git of older images cannot read.
@@ -112,6 +116,20 @@
 #     can say the same, or nobody could remove the copy.
 set -uo pipefail
 unset CDPATH                       # a relative cd follows it, and prints the folder
+# PATH without the folders a container can have put a program into: those in the original,
+# and those named by a relative path, which are looked up in the folder this was started in.
+# Before anything is run, and before the version of bash is asked for: for any bash.
+PATH="$(
+  set -f; IFS=: original="" kept=""
+  for arg in "$@"; do [[ "$arg" == -* ]] || { cd -P -- "$arg" 2>/dev/null && original="$PWD"; break; }; done
+  for entry in $PATH; do
+    [[ "$entry" == /* ]] && cd -P -- "$entry" 2>/dev/null || continue
+    way="$PWD"
+    while [[ -n "$way" ]]; do [[ -z "$original" || ! "$way" -ef "$original" ]] || continue 2; way="${way%/*}"; done
+    kept+=":$entry"
+  done
+  printf '%s' "${kept#:}"
+)"
 
 # shellcheck source=sandbox-common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox-common.sh"
@@ -776,6 +794,7 @@ entry() {  # <key, and after a newline its value, where it has one>: as git list
 withheld() {
   case "$1" in
     hook.*|core.hookspath|core.fsmonitor|include.*|includeif.*|core.worktree|url.*|remote.*.promisor|remote.*.partialclonefilter) ;;
+    filter.*|lfs.extension.*) ;;                           # see allowed_filters()
     lfs.storage|lfs.customtransfer.*|lfs.standalonetransferagent|lfs.*.standalonetransferagent) ;;
     extensions.*|core.repositoryformatversion|core.bare|core.filemode|core.symlinks|core.ignorecase|core.precomposeunicode) ;;
     *) return 1 ;;
@@ -795,18 +814,18 @@ user_settings() {
     withheld "${ALL[i + 1]%%$'\n'*}" || entry "${ALL[i + 1]}"
   done
 }
-# making: prints the copy's configuration while it is made. TRUSTED says whether the
-# repository's own settings count. Else only one does that runs nothing and names no
-# file: which files a sparse checkout has.
+# making: prints the copy's configuration while it is made. Of the repository's own settings
+# only those count that run nothing and name no file: which files a sparse checkout has, and
+# how lines end. A container can have written all of them, whatever file they stand in.
 making() {
   local i key
   SECTION=""
   for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do
     key="${OWN[i + 1]%%$'\n'*}"
     case "${OWN[i]}:$key" in
-      local:core.sparsecheckout*|worktree:core.sparsecheckout*) ;;
-      local:core.excludesfile) continue ;;                 # see excludes()
-      local:*) [[ -n "$TRUSTED" ]] && ! withheld "$key" || continue ;;
+      local:core.sparsecheckout|worktree:core.sparsecheckout|local:core.sparsecheckoutcone|worktree:core.sparsecheckoutcone) ;;
+      local:core.autocrlf|worktree:core.autocrlf|local:core.eol|worktree:core.eol)
+        [[ "${OWN[i + 1]#*$'\n'}" =~ ^([Tt]rue|[Ff]alse|[Ii]nput|[Yy]es|[Nn]o|[Oo]n|[Oo]ff|0|1|[Ll][Ff]|[Cc][Rr][Ll][Ff]|[Nn]ative)$ ]] || continue ;;
       command:*) ! withheld "$key" || continue ;;
       *) continue ;;
     esac
@@ -1017,6 +1036,131 @@ not_ignored() {
 
 # ── The files, and the filters ───────────────────────────────────────────────
 
+# outside <path>: whether something is there, and neither it nor what it leads to lies in the
+# original, in its git directories or in the copy.
+outside() {
+  local path="$1" real="" rest="" to place i
+  for (( i = 0; i < 20; i++ )); do
+    physical "${path%/*}/" real || return 1
+    path="${real%/}/${path##*/}"
+    for place in "${BASES[@]}" "$DEST"; do ! way_from "$place" "$path" rest || return 1; done
+    [[ -e "$path" ]] || return 1
+    [[ -L "$path" ]] || return 0
+    to="$(readlink "$path" && printf .)"; to="${to%$'\n'.}"
+    [[ "$to" == /* ]] || to="${path%/*}/$to"
+    path="$to"
+  done
+  return 1
+}
+# written <filter> <its smudge> <its process>: whether these are the texts that a program
+# writes there itself: `git lfs install`, with --skip-smudge or without, and git-crypt's init
+# and unlock, with a key's name or without. Sets PROGRAM, and SMUDGE and PROCESS to the same
+# as it stands here: what runs is never a text of the repository's. git-crypt writes its own
+# path, which does not count: the one in the user's PATH does.
+written() {
+  local key head tail
+  PROGRAM="" SMUDGE="" PROCESS=""
+  case "$1" in
+    lfs)
+      PROGRAM=git-lfs
+      case "$2|$3" in
+        'git-lfs smudge -- %f|git-lfs filter-process') SMUDGE='git-lfs smudge -- %f' PROCESS='git-lfs filter-process' ;;
+        'git-lfs smudge --skip -- %f|git-lfs filter-process --skip') SMUDGE='git-lfs smudge --skip -- %f' PROCESS='git-lfs filter-process --skip' ;;
+        *) return 1 ;;
+      esac ;;
+    git-crypt|git-crypt-?*)
+      PROGRAM=git-crypt key="${1#git-crypt}" key="${key#-}"
+      [[ "$key" != *[!A-Za-z0-9_-]* && ${#key} -le 128 ]] || return 1
+      tail="git-crypt\" smudge${key:+ --key-name=$key}"
+      [[ -z "$3" && "$2" == '"'*"$tail" ]] || return 1
+      head="${2#\"}" head="${head%"$tail"}"
+      [[ -z "$head" || ( "$head" == /* && "$head" == */ && "$head" != *[\"\\\$\`[:cntrl:]]* ) ]] || return 1
+      SMUDGE="git-crypt smudge${key:+ --key-name=$key}" ;;
+    *) return 1 ;;
+  esac
+}
+# names_inside <command>: whether a command of the user's own names something in the
+# repository, or a program that is a link into it; sets WORD to that. A container can have
+# put anything there. Only what is written out can be seen, not where a program looks by
+# itself, as npx, make and python -m do in the folder they are in.
+names_inside() {
+  local said="$1" path
+  local -a words=()
+  said="${said//'${HOME}'/$HOME}"; said="${said//'$HOME'/$HOME}"; said="${said//\\/}"
+  for WORD in "$ORIGINAL" "${ARGS[0]%/}"; do [[ "$WORD" != /?* || "$said" != *"$WORD"/* ]] || return 0; done
+  IFS=$' \t\n"\'`$(){}<>;&|=,:' read -r -d '' -a words <<< "$said"
+  for WORD in "${words[@]}"; do
+    [[ "$WORD" != \~/* ]] || WORD="$HOME/${WORD:2}"
+    case "$WORD" in
+      ''|-*|.|..) ;;
+      ./*|../*) return 0 ;;
+      /*)
+        # One that is not there can be the end of a path that the shell puts together.
+        if [[ -e "$WORD" || -L "$WORD" ]]; then outside "$WORD" || return 0
+        else ! in_repository "${WORD#/}" || return 0; fi ;;
+      */*) ! in_repository "$WORD" || return 0 ;;
+      *)
+        if path="$(type -P -- "$WORD")"; then outside "$path" || return 0
+        else ! in_repository "$WORD" || return 0; fi ;;
+    esac
+  done
+  return 1
+}
+# in_repository <path>, for names_inside(): whether the original's checkout has that, or the
+# commit that is checked out here.
+in_repository() { [[ -n "$checkout" && -e "$checkout/$1" ]] || into "$to" "$folder" cat-file -e "HEAD:$1" 2>/dev/null; }
+# allowed_filters, for files(): prints the filters that may run, as settings. Nothing that
+# the repository's own settings name does, whatever file they stand in: a container can have
+# written that, also .git/config, where the repository was made in a session or was not
+# protected. Where they have what git-lfs or git-crypt writes itself, that text of ours
+# counts. Any other of theirs is passed over, and the user's own filter of that name applies,
+# unless its command names something in the repository. An empty text runs nothing, so it
+# does switch the user's off. Sets LEFT, with the reason, for those that do not run.
+allowed_filters() {
+  local i key name path smudge process required WORD PROGRAM SMUDGE PROCESS
+  local -A own=() known=()
+  for (( i = 0; i + 1 < ${#ALL[@]}; i += 2 )); do
+    [[ "${ALL[i]}" == local || "${ALL[i]}" == worktree ]] || continue
+    key="${ALL[i + 1]%%$'\n'*}"
+    case "$key" in filter.*.smudge|filter.*.process) ;; *) continue ;; esac
+    if [[ "${ALL[i + 1]}" == *$'\n'* ]]; then own["$key"]="${ALL[i + 1]#*$'\n'}"; else own["$key"]=""; fi
+    name="${key#filter.}"; known["/${name%.*}"]=1
+  done
+  for key in "${!USERS[@]}"; do
+    case "$key" in filter.*.smudge|filter.*.process) name="${key#filter.}"; known["/${name%.*}"]=1 ;; esac
+  done
+  SECTION=""
+  for name in "${!known[@]}"; do
+    name="${name#/}" key="filter.$name"
+    smudge="${own["$key.smudge"]:-}" process="${own["$key.process"]:-}"
+    if [[ -n "$smudge$process" ]]; then
+      if ! written "$name" "$smudge" "$process"; then
+        LEFT["/$name"]="the repository's own settings name its program, and a container can have written them. If it is yours, set it in your global git configuration, for the copies to come"
+      elif path="$(type -P "$PROGRAM")" && outside "$path"; then
+        [[ -z "$PROCESS" ]] || setting "$key.process" "$PROCESS"
+        setting "$key.smudge" "$SMUDGE"; setting "$key.required" true
+        continue
+      else LEFT["/$name"]="$PROGRAM is not in your PATH, or is there from the original"; fi
+    fi
+    smudge="" process="" required="${USERS["$key.required"]:-}"
+    [[ -n "${own["$key.smudge"]-x}" ]] && smudge="${USERS["$key.smudge"]:-}"
+    [[ -n "${own["$key.process"]-x}" ]] && process="${USERS["$key.process"]:-}"
+    [[ -n "$smudge$process" ]] || continue
+    if written "$name" "$smudge" "$process"; then
+      if path="$(type -P "$PROGRAM")" && ! outside "$path"; then LEFT["/$name"]="$PROGRAM in your PATH leads into the original"; continue; fi
+    elif names_inside "$smudge" || names_inside "$process"; then
+      LEFT["/$name"]="its command in your own git configuration names something in the repository, which a container can have written: $(_ac_term "$WORD")"; continue
+    fi
+    [[ -z "$process" ]] || setting "$key.process" "$process"
+    [[ -z "$smudge" ]] || setting "$key.smudge" "$smudge"
+    [[ -z "$required" ]] || setting "$key.required" "$required"
+  done
+  for key in "${!USERS[@]}"; do
+    [[ "$key" == lfs.extension.* ]] && ! names_inside "${USERS["$key"]}" || continue
+    setting "$key" "${USERS["$key"]}"
+  done
+}
+
 # files, for repository(): writes the files of the commit that HEAD names.
 # A filter that is not `required` and fails leaves its file as git stores it, and git
 # says neither which file that is nor, of some filters, anything at all. So all are
@@ -1025,6 +1169,7 @@ files() {
   local key name failed="" words=""
   local -a list=()
   local -A runs=() filters=() strict=()
+  allowed_filters >> "$to/config" || die "the settings cannot be written"
   records list into "$to" "$folder" config -z --get-regexp '^filter\..*\.(smudge|process)$' || list=()
   for name in "${list[@]}"; do key="${name%%$'\n'*}"; runs["/$key"]="${name#*$'\n'}"; done
   for key in "${!runs[@]}"; do
@@ -1075,34 +1220,27 @@ smudges() {
     | into "$to" "$folder" -c "alias.ai-containers-ask=!$1" ai-containers-ask 2>/dev/null | tr -d '\000')"
   [[ "$answer" == *capability=smudge* ]]
 }
-# not_run, for files(): a NOTE for each filter that is set up where a container can
-# write, and that files ask for.
+# not_run, for files(): a NOTE for each filter of LEFT that files ask for.
 not_run() {
-  local i key name count first they
-  local -A left=()
-  for (( i = 0; i + 1 < ${#ALL[@]}; i += 2 )); do
-    [[ "${ALL[i]}" == local || "${ALL[i]}" == worktree ]] || continue
-    key="${ALL[i + 1]%%$'\n'*}"
-    case "$key" in filter.*.smudge|filter.*.process) ;; *) continue ;; esac
-    [[ "${ALL[i + 1]}" == "$key"$'\n'?* && "${ALL[i + 1]#*$'\n'}" != "${runs["/$key"]:-}" ]] || continue
-    name="${key#filter.}"; left["/${name%.*}"]=1
-  done
-  for name in "${!left[@]}"; do
+  local name count first they
+  for name in "${!LEFT[@]}"; do
     name="${name#/}"
     { read -r count; IFS= read -r first; } < <(into "$to" "$folder" ls-files -z | into "$to" "$folder" check-attr -z --stdin filter 2>/dev/null \
       | tr '\n\000' '\001\n' | WANTED="$name" awk 'NR % 3 == 1 { path = $0 } NR % 3 == 0 && $0 == ENVIRON["WANTED"] { if (!n++) first = path } END { print n + 0; print first }')
-    they="As git stores them are"; [[ -z "${filters["/$name"]:-}" ]] || they="Another of that name did, for"
-    (( count == 0 )) || say NOTE "the filter $(_ac_term "$name") did not run, since it is set up where a container can write (an included file, config.worktree, a submodule). $they: $(and_more "${in_copy:+$in_copy/}$first" "$count")"
+    they="As git stores them are"; [[ -z "${filters["/$name"]:-}" ]] || they="Yours of that name did, for"
+    (( count == 0 )) || say NOTE "the filter $(_ac_term "$name") did not run, since ${LEFT["/$name"]}. $they: $(and_more "${in_copy:+$in_copy/}$first" "$count")"
   done
 }
 
 # ── One repository ───────────────────────────────────────────────────────────
 
-# own_settings, for repository(): sets OWN and ALL, format, PARTIAL for a partial clone, and
-# TRUSTED where the repository's own settings count.
+# own_settings, for repository(): sets OWN and ALL, format, and PARTIAL for a partial clone;
+# and for the original USERS, the user's own filters. What stands in a file in the original
+# is not the user's own, also where the user's configuration is that file or includes it.
 own_settings() {
-  local i item linked=""
+  local i item scope linked=""
   local -a list=()
+  local -A theirs=()
   if [[ ! -f "$stand/own" ]]; then
     [[ -n "$commit" || ! -L "$common/config" ]] || die "$(_ac_term "$common/config") leads out of the original, and there is no copy without its settings"
     : > "$stand/own"
@@ -1129,14 +1267,25 @@ own_settings() {
       say WARNING "the submodule $(_ac_term "$in_copy") has settings that include a file, which does not count here: $(_ac_term "${item#*$'\n'}")"
     done
   else
-    [[ -L "$common/config" ]] || TRUSTED=1
-    records ALL there "$ORIGINAL" config --list -z --show-scope --includes || return 1
-    for (( i = 0; i + 1 < ${#ALL[@]}; i += 2 )); do [[ "${ALL[i]}" != command ]] || COMMAND+=(command "${ALL[i + 1]}"); done
+    records list there "$ORIGINAL" config --list -z --show-scope --show-origin --includes || return 1
+    for (( i = 0; i + 2 < ${#list[@]}; i += 3 )); do
+      scope="${list[i]}" item="${list[i + 1]}"
+      if [[ "$scope" != local && "$scope" != worktree && "$item" == file:/* ]]; then
+        [[ -n "${theirs["$item"]:-}" ]] || { theirs["$item"]=yes; ! outside "${item#file:}" || theirs["$item"]=no; }
+        [[ "${theirs["$item"]}" == no ]] || scope=local
+      fi
+      item="${list[i + 2]}"; ALL+=("$scope" "$item")
+      [[ "$scope" != command ]] || COMMAND+=(command "$item")
+      [[ "$scope" == local || "$scope" == worktree ]] || case "$item" in
+        filter.*|lfs.extension.*) if [[ "$item" == *$'\n'* ]]; then USERS["${item%%$'\n'*}"]="${item#*$'\n'}"; else USERS["$item"]=true; fi ;;
+      esac
+    done
     user_settings > "$TMP/user" || return 1
   fi
   OWN+=("${COMMAND[@]}")
 }
 COMMAND=()
+declare -A USERS=()
 # says_yes <pattern of keys>: whether one of them is set, in any of git's ways to say so,
 # in the repository's own settings.
 says_yes() {
@@ -1153,8 +1302,9 @@ leads_in() {
 }
 # excludes, for repository(): brings the file that core.excludesFile names to
 # $stand/excludes, and sets named to its name as it is written. It counts where it
-# stands in the original's own .git/config. A file outside is then the user's word; one
-# in the original, also at the end of a link of the user's, is what a container can write.
+# stands in the original's own .git/config and lies in the original, also at the end of a
+# link. One outside does not: a container can have named any file of the host there, and its
+# lines would be in the copy.
 # Where the repository names any, also one that is not there or does not count, the
 # user's own ignore file does not: so an empty one is there at least.
 excludes() {
@@ -1164,7 +1314,7 @@ excludes() {
   for (( i = 0; i + 1 < ${#ALL[@]}; i += 2 )); do
     case "${ALL[i]}:${ALL[i + 1]}" in local:core.excludesfile$'\n'*|worktree:core.excludesfile$'\n'*) other="${ALL[i + 1]#*$'\n'}" ;; esac
   done
-  [[ -n "$TRUSTED" ]] || named=""
+  [[ -z "$commit" ]] || named=""
   [[ -z "$other" || "$other" == "$named" ]] \
     || say WARNING "core.excludesFile does not count${in_copy:+ in $(_ac_term "$in_copy")}, since it is set where a container can write (an included file, config.worktree, a submodule): $(_ac_term "$other")"
   [[ -n "$named" ]] || return 0
@@ -1186,7 +1336,8 @@ excludes() {
     [[ "$real" == /* ]] || real="${file%/*}/$real"
     file="$real"
   done
-  [[ -L "$file" || ! -f "$file" ]] || cat -- "$file" > "$stand/excludes" 2>"$ERR"
+  [[ ! -e "$file" && ! -L "$file" ]] \
+    || say WARNING "core.excludesFile does not count, since it names a file outside the original, and a container can have set it. The lines you want can stand in .git/info/exclude: $(_ac_term "$named")"
 }
 # standing, for repository(): prints the stand-in's settings: how its refs and names are to
 # be read, and what is ignored.
@@ -1278,9 +1429,9 @@ default_branch() {
 INDEXES=() STANDS=0
 repository() {
   local gd="$1" common="$2" checkout="$3" to="$DEST/$4" folder="$DEST${5:+/$5}" in_copy="$5" commit="${6:-}"
-  local stand="$TMP/git.$(( ++STANDS ))" format=sha1 default asked line up named="" PARTIAL="" TRUSTED=""
+  local stand="$TMP/git.$(( ++STANDS ))" format=sha1 default asked line up named="" PARTIAL=""
   local -a refs=() broken=() ALL=() OWN=()
-  local -A USED=()
+  local -A USED=() LEFT=()
   { mkdir "$stand" "$stand/objects" && printf 'ref: refs/heads/none\n' > "$stand/HEAD"; } 2>"$ERR" || die "the temporary folder cannot be written: $(reason)"
   # The refs first, then the shallow file, then the objects: whatever another git does
   # meanwhile, all that the refs name is there.
@@ -1492,10 +1643,18 @@ there "$ORIGINAL" config --get remote.origin.url >/dev/null 2>&1 || { printf 'no
 its_git="$(there "$ORIGINAL" rev-parse --absolute-git-dir 2>"$ERR")" \
   && its_common="$(there "$ORIGINAL" rev-parse --path-format=absolute --git-common-dir 2>"$ERR")" || die "git cannot read $(_ac_term "$ORIGINAL"): $(reason)"
 physical "$its_git" its_git && physical "$its_common" its_common || die "the original's git directory may not be entered"
-# .git as a file is read-only in a container; as a link it is not, and what a folder has
-# in it neither.
+# A container can have written .git, whether a folder, a link or a file.
 [[ ! -L "$ORIGINAL/.git" ]] || way_from "$ORIGINAL" "$its_git" rest \
   || die "$(_ac_term "$ORIGINAL/.git") is a link that leads out of the original, which a container can turn. Put a file with this line in its place: gitdir: $(_ac_term "$its_git")"
+# A file names a git directory, and that has to name this folder too: a linked worktree's
+# does, and a submodule's. Else it could be that of any repository on this host.
+if [[ -f "$ORIGINAL/.git" ]] && ! way_from "$ORIGINAL" "$its_git" rest; then
+  back=""
+  if [[ -f "$its_git/gitdir" ]]; then pointed "$its_git/gitdir" "$its_git" back || back=""; back="${back%/.git}"
+  else back="$(there / config --file "$its_git/config" --no-includes --get core.worktree 2>/dev/null)"; [[ -z "$back" || "$back" == /* ]] || back="$its_git/$back"; fi
+  [[ -n "$back" && "$back" -ef "$ORIGINAL" ]] \
+    || die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, and a container can have written that: $(_ac_term "$its_git"). Only if that is this folder's own, run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL"), or for a linked worktree: git -C $(_ac_q "$ORIGINAL") worktree repair"
+fi
 [[ ! -d "$ORIGINAL/.git" || "$its_git" -ef "$its_common" ]] || die "the original has its branches and objects in another repository: $(_ac_term "$its_common")"
 # No entry for what lies in the original, as .git does: it would count by its name, also
 # once somebody has put a link in its place that leads elsewhere.

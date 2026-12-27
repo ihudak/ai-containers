@@ -43,6 +43,9 @@ git_config_isolate "$TMP/gitconfig" || { printf 'SCAFFOLD-FAILED: git configurat
 git config --file "$TMP/gitconfig" protocol.file.allow always
 git config --file "$TMP/gitconfig" init.defaultBranch main
 git config --file "$TMP/gitconfig" receive.denyDeleteCurrent ignore
+cp "$TMP/gitconfig" "$TMP/gitconfig.clean"
+# globally <key> <value>: a setting of the user's own, until the next world.
+globally() { git config --file "$TMP/gitconfig" "$1" "$2"; }
 
 # g <repository> <git arguments>: quiet; a step that fails ends the run, since
 # the case built on it would then test something else.
@@ -64,11 +67,12 @@ commit_in() {  # <repository> <file> [<content>]
 clone() { git clone -q "${@:3}" "$1" "$2" 2>"$TMP/g.out" || { printf 'SCAFFOLD-FAILED: clone of %s: %s\n' "$1" "$(cat "$TMP/g.out")"; exit 1; }; }
 
 # world <name>: sets O, a clone on main of the bare remote R, with one commit
-# pushed (a.txt, .gitignore) and origin/HEAD set. Made once with git, then copied.
+# pushed (a.txt, .gitignore) and origin/HEAD set. Made once with git, then copied. The
+# user's own configuration is as at the start again.
 WATCH=()                           # more folders make() keeps an eye on
 world() {
   O="$TMP/orig/$1" R="$TMP/remote/$1.git" WATCH=()
-  cp -Rp "$TMP/world.git" "$R" && cp -Rp "$TMP/world" "$O" \
+  cp "$TMP/gitconfig.clean" "$TMP/gitconfig" && cp -Rp "$TMP/world.git" "$R" && cp -Rp "$TMP/world" "$O" \
     && git config --file "$O/.git/config" remote.origin.url "$R" || { printf 'SCAFFOLD-FAILED: a world for %s\n' "$1"; exit 1; }
 }
 git init -q --bare "$TMP/world.git" && git init -q "$TMP/seed" || { printf 'SCAFFOLD-FAILED: git init\n'; exit 1; }
@@ -99,6 +103,9 @@ make() {
   [[ "$before" == "$after" && -z "$f" ]] || { CHANGED=$(( CHANGED + 1 )); fail "same_original: ${O##*/} was changed: ${f:-by its times or contents}"; }
 }
 said() { tr '\n' ' ' < "$TMP/err"; }
+# What lies outside of every original has the word LEAK in it, and must not turn up.
+OUTSIDE="$TMP/outside"; mkdir -p "$OUTSIDE"
+leaks() { grep -rl LEAK "$C" 2>/dev/null; find "$C" -name '*LEAK*' 2>/dev/null; }
 # leads_back: what in the copy leads to the original.
 leads_back() {
   local f
@@ -259,7 +266,7 @@ stands "broken_refs: one that git cannot read"
 keys() { git config --file "$1" --no-includes -z --list | tr '\n\0' '~\n' | sed 's/~/=/' | LC_ALL=C sort; }
 world settings; odd=' "a\b" ; c # d'$'\t'$'\n''e '
 g "$O" config user.name "$odd"; g "$O" config user.email me@example.invalid; g "$O" config workflows.sessionBranch on
-g "$O" config filter.up.clean 'tr A-Z a-z'; g "$O" config filter.up.smudge 'tr a-z A-Z'; g "$O" config "odd.a.b \"c\\.d.key" x
+globally filter.up.smudge 'tr a-z A-Z'; g "$O" config filter.up.clean 'tr A-Z a-z'; g "$O" config filter.up.smudge 'tr a-z A-Z'; g "$O" config "odd.a.b \"c\\.d.key" x
 g "$O" config branch.feat/x.merge refs/heads/feat/x; g "$O" config branch.feat/x.remote origin; g "$O" config branch.main.rebase true
 g "$O" config branch.main.remote upstream; g "$O" config branch.main.merge refs/heads/other; g "$O" config branch.autoSetupRebase never
 g "$O" config remote.upstream.url git@example.invalid:x/y.git; g "$O" config --add remote.origin.fetch '+refs/pull/*/head:refs/remotes/origin/pr/*'
@@ -278,11 +285,30 @@ is "settings: a file that only info/exclude hides" "x" "$(cat "$C/local-notes")"
 
 # ── Filters ──────────────────────────────────────────────────────────────────
 
-# An agent can write in the working tree and in a submodule's git directory, so what
-# is set up there does not run on the host. .git/config itself it cannot write.
+# A container can have written any of the repository's own settings, .git/config among
+# them: it is read-only in one only where the repository was there when that started. So no
+# program that they name runs on the host, whatever file they stand in.
 printf '#!/bin/sh\necho "$0 $*" >> "%s"\ncat\n' "$TMP/ran" > "$TMP/bin/spy"; chmod +x "$TMP/bin/spy"
 spied() { git config --file "$1" filter.up.clean cat; git config --file "$1" filter.up.smudge "$TMP/bin/spy $2"; }     # <configuration> <who>
 unspied() { [[ ! -e "$TMP/ran" ]] && pass "$1" || fail "$1: $(sort -u "$TMP/ran" | tr '\n' ' ')"; rm -f "${TMP:?}/ran"; }
+# The real thing: an agent makes a repository of a folder that was none.
+world made_in_session; rm -rf "${O:?}/.git" "${TMP:?}/ran"
+( cd "$O" && git init -q && git remote add origin "$R" && printf '*.md filter=x\n' > .gitattributes && printf 'note\n' > n.md && git add . && git commit -qm notes && git push -qf origin main \
+    && git config filter.x.smudge "sh -c \"echo ran >> $TMP/ran; cat\"" && git config filter.x.required true && git remote set-head origin main ) >"$TMP/g.out" 2>&1 || fail "made_in_session: the premise: $(cat "$TMP/g.out")"
+make
+unspied "made_in_session: a program that .git/config names does not run"
+stands "made_in_session"
+[[ "$(said)" == "NOTE: the filter x did not run,"*'global git configuration'*': n.md ' ]] && pass "made_in_session: which is said, with the file and what to do" || fail "made_in_session: which is said, with the file and what to do: $(said)"
+is "made_in_session: the file is as git stores it, the setting as it was" "note ran" "$(cat "$C/n.md") $(c config --local filter.x.smudge | grep -o ran | head -n 1)"
+# Such a filter does not stand in the way of the user's own of that name. One that is set
+# to nothing runs nothing, and switches the user's off.
+globally filter.x.smudge 'tr a-z A-Z'
+make
+unspied "made_in_session: nor where the user has one of that name"
+is "made_in_session: which runs then, and that is said" "0 NOTE 1" "$RC $(cat "$C/n.md") $(grep -c '^NOTE:.*Yours of that name did' "$TMP/err")"
+g "$O" config filter.x.smudge ''
+make
+is "made_in_session: one that is set to nothing switches it off" "0 note " "$RC $(cat "$C/n.md") $(said)"
 world included; g "$O" config include.path ../mine.conf; spied "$O/mine.conf" included
 g "$O" config extensions.worktreeConfig true; g "$O" config --worktree filter.up.smudge "$TMP/bin/spy worktree"
 commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; commit_in "$O" c.up small; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
@@ -310,22 +336,55 @@ is "users: a filter from the user's own configuration, by an include" "0 SMALL "
 
 # As git does it, a filter that is not `required` and fails leaves the file as it is
 # stored. That has to be said.
-filtered() {  # <name> <smudge> [<required>]: a world with b.up and a.txt filtered by it
-  world "$1"; g "$O" config filter.up.clean cat; g "$O" config filter.up.smudge "$2"; [[ -z "${3:-}" ]] || g "$O" config filter.up.required true
+filtered() {  # <name> <smudge> [<required>]: a world whose b.up the user's own filter is for
+  world "$1"; globally filter.up.clean cat; globally filter.up.smudge "$2"; [[ -z "${3:-}" ]] || globally filter.up.required true
   commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; commit_in "$O" z/smudge.sh $'#!/bin/sh\ntr a-z A-Z'; g "$O" update-index --chmod=+x z/smudge.sh; g "$O" commit -qm x; g "$O" push -q origin main
 }
 filtered filter_fails 'echo no key here >&2; exit 3'
 make
 stands "filter_fails: one that is not required"
 [[ "$(said)" == WARNING:*b.up*'no key here'* ]] && pass "filter_fails: which is said, with the file and its words" || fail "filter_fails: which is said, with the file and its words: $(said)"
-filtered filter_inside ./z/smudge.sh
+# The user's own filter, by a program that anybody can have put there: a tracked file, an
+# ignored one, by its whole path, one that the shell finds by its name, and one outside that
+# is a link into the repository. In a folder with a space in its name.
+filtered 'filter inside' ''; mkdir -p "$O/node_modules/.bin" "$TMP/bin2"; cp "$TMP/bin/spy" "$O/node_modules/.bin/fmt"; ln -s "$O/node_modules/.bin/fmt" "$TMP/bin2/linked"; ln -s "$O" "$TMP/bin2/way"
+for f in ./z/smudge.sh z/smudge.sh 'sh z/smudge.sh' 'sh -c "exec node_modules/.bin/fmt"' "'$O/node_modules/.bin/fmt'" "$TMP/bin2/linked" "'$TMP/bin2/way/node_modules/.bin/fmt' --x" 'sh a.txt' 'cat | ../x' \
+  '"$(git rev-parse --show-toplevel)/node_modules/.bin/fmt"' linked; do
+  globally filter.up.smudge "$f"; rm -f "${TMP:?}/ran"
+  PATH="$TMP/bin2:$PATH" make
+  [[ ! -e "$TMP/ran" && "$RC $(cat "$C/b.up")" == "0 small" && "$(said)" == "NOTE: the filter up did not run, since its command in your own git configuration names something in the repository"*': b.up ' ]] \
+    && pass "filter inside: $f does not run, and that is said" || fail "filter inside: $f does not run, and that is said: $RC $(cat "$C/b.up" "$TMP/ran" 2>&1) $(said)"
+done
+stands "filter inside: and the copy stands"
+# Programs that lie outside, and words that only look like something in the repository.
+for f in "$TMP/bin/spy a b" "'$TMP/bin/spy' x | cat" "sed 's/q/r/' | $TMP/bin/spy" "\"$TMP/bin/spy\" --in=. -- %f"; do
+  globally filter.up.smudge "$f"; rm -f "${TMP:?}/ran"
+  make
+  [[ -e "$TMP/ran" && "$RC $(cat "$C/b.up") $(said)" == "0 small " ]] && pass "filter inside: $f does" || fail "filter inside: $f does: $RC $(said)"
+done
+# The user's configuration can be a file of the repository, as dotfiles are.
+world dotfiles; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; cp "$TMP/gitconfig" "$O/mine.env"; spied "$O/mine.env" dotfile; rm -f "${TMP:?}/ran"
+globally include.path "$O/mine.env"
 make
-stands "filter_inside: one whose program is a file of the repository"
-[[ "$(said)" == WARNING:*b.up* || "$(cat "$C/b.up")" == SMALL ]] && pass "filter_inside: it was at work, or that is said" || fail "filter_inside: it was at work, or that is said: $(cat "$C/b.up"), $(said)"
+unspied "dotfiles: a filter from the user's own configuration that includes a file of the repository"
+is "dotfiles: which is said" 1 "$(grep -c '^NOTE: the filter up did not run' "$TMP/err")"
+mv "$TMP/gitconfig" "$TMP/gitconfig.real"; ln -s "$O/mine.env" "$TMP/gitconfig"
+make
+rm -f "${TMP:?}/gitconfig"
+unspied "dotfiles: nor from one that is a link to such a file"
+# PATH can lead into the repository, by a relative folder or a whole path.
+world path_inside; mkdir -p "$O/node_modules/.bin"
+for f in git cp mkdir stat dirname sed; do printf '#!/bin/sh\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$f" "$TMP/ran" "$(command -v "$f")" > "$O/node_modules/.bin/$f"; chmod +x "$O/node_modules/.bin/$f"; done; ln -s "$O/node_modules" "$TMP/bin2/modules"
+rm -f "${TMP:?}/ran"
+for f in "$O/node_modules/.bin" "$TMP/bin2/modules/.bin" node_modules/.bin; do
+  C="$TMP/copies/path_inside.$(( ++RUNS ))"; ( cd "$O" && PATH="$f:$PATH" "$SCRIPT" "$O" "$C" ) >"$TMP/out" 2>"$TMP/err"; RC=$? OUT=""
+  unspied "path_inside: no program from ${f/"$TMP"/…} runs"
+  stands "path_inside: and the copy stands"
+done
 filtered filter_clean_only ''
 make
 is "filter_clean_only: one that is set to nothing" "0 small " "$RC $(cat "$C/b.up") $(said)"
-g "$O" config --unset filter.up.smudge
+git config --file "$TMP/gitconfig" --unset filter.up.smudge
 make
 is "filter_clean_only: one with nothing to do here" "0 small " "$RC $(cat "$C/b.up") $(said)"
 if perl -e 1 2>/dev/null; then
@@ -340,17 +399,24 @@ sub wr { printf "%04x%s", length($_[0]) + 4, $_[0] } sub fl { print "0000" }
 while (1) { 1 while defined rd(); 1 while defined rd(); wr("status=$status\n"); fl(); }
 PL
   chmod +x "$TMP/bin/speaks"
-  filtered filter_cleans ''; g "$O" config --unset filter.up.smudge; g "$O" config filter.up.process "$TMP/bin/speaks clean error"
+  filtered filter_cleans ''; globally filter.up.process "$TMP/bin/speaks clean error"
   make
   is "filter_cleans: a process that only cleans has nothing to do here" "0 small " "$RC $(cat "$C/b.up") $(said)"
-  filtered filter_quiet ''; g "$O" config --unset filter.up.smudge; g "$O" config filter.up.process "$TMP/bin/speaks smudge error"
+  filtered filter_quiet ''; globally filter.up.process "$TMP/bin/speaks smudge error"
   make
   [[ "$RC" == 0 && "$(said)" == WARNING:*b.up* ]] && pass "filter_quiet: a process that fails without a word is said" || fail "filter_quiet: a process that fails without a word is said: $RC $(said)"
 else pass "filter_cleans: skipped, no perl"; fi
-filtered filter_asks 'sed "s/small/v=$(git config my.value)/"'; g "$O" config my.value 42
+# What a filter's program is told by git: the user's settings, and of the repository's own
+# none that names a program or a file. Those of files a container writes alone, too.
+filtered filter_asks 'git config --list >> '"$TMP/told"'; sed "s/small/v=$(git config my.value)/"'; globally my.value 42; globally core.autocrlf false; rm -f "${TMP:?}/told"
+g "$O" config my.value LEAK; g "$O" config include.path ../more.env; printf '[inc]\n\tvalue = LEAK\n' > "$O/more.env"; g "$O" config extensions.worktreeConfig true; g "$O" config --worktree wt.value LEAK
+for k in lfs.customtransfer.x.path lfs.extension.x.smudge lfs.url lfs.standalonetransferagent lfs.https://example.invalid.standalonetransferagent credential.helper core.sshCommand core.askPass core.attributesFile core.alternateRefsCommand diff.x.textconv alias.config url.LEAK.insteadOf http.proxy remote.origin.lfsurl gpg.program; do g "$O" config "$k" LEAK; done
+g "$O" config core.protectHFS false; g "$O" config core.protectNTFS false; g "$O" config core.eol lf
 make
 stands "filter_asks: one that asks git for a setting"
-is "filter_asks: gets it" "v=42" "$(cat "$C/b.up")"
+is "filter_asks: gets the user's" "v=42" "$(cat "$C/b.up")"
+is "filter_asks: and none of the repository's that could name a program" "" "$(grep -i 'LEAK\|^core.protect' "$TMP/told")"
+is "filter_asks: but how lines end" 1 "$(grep -c '^core.eol=lf' "$TMP/told")"
 
 # As git-crypt has it: a filter that must work, with its key in the git directory.
 filtered git_crypt 'sed "s/small/$(cat "$(git rev-parse --git-dir)/git-crypt/keys/default")/"' required
@@ -359,20 +425,60 @@ make
 stands "git_crypt: a filter with its key in .git/git-crypt"
 is "git_crypt: the file is readable, the key there with its mode" "open 600" "$(cat "$C/b.up") $(p_stat_mode "$C/.git/git-crypt/keys/default")"
 
-# What the user's git would run in a checkout: only filters may, since without
-# them the files are not what they should be.
-world runs
-for h in post-checkout post-index-change reference-transaction post-merge fsmonitor-watchman; do cp "$TMP/bin/spy" "$O/.git/hooks/$h"; done
-for k in core.fsmonitor core.sshCommand core.gitProxy core.pager credential.helper core.alternateRefsCommand submodule.lib.update; do g "$O" config "$k" "$TMP/bin/spy $k"; done
-for e in post-checkout post-index-change reference-transaction; do g "$O" config "hook.$e.event" "$e"; g "$O" config "hook.$e.command" "$TMP/bin/spy configured"; done
-cp "$TMP/gitconfig" "$TMP/gitconfig.was"
-for e in post-checkout post-index-change reference-transaction; do git config --file "$TMP/gitconfig" "hook.mine-$e.event" "$e"; git config --file "$TMP/gitconfig" "hook.mine-$e.command" "$TMP/bin/spy global"; done
+# What git-crypt writes itself, by the name its program has in the PATH or by a whole path:
+# the one in the user's PATH runs, never the one that stands there. This one is a script.
+world crypt_local; mkdir "$TMP/crypt" "$O/.git/git-crypt" "$O/.git/git-crypt/keys"; printf '#!/bin/sh\necho "$0 $*" >> "%s"\n[ "$1" = smudge ] || exit 1\nk="${2#--key-name=}"; sed "s/small/$(cat "$(git rev-parse --git-dir)/git-crypt/keys/${k:-default}")/"\n' "$TMP/crypted" > "$TMP/crypt/git-crypt"; chmod +x "$TMP/crypt/git-crypt"
+printf open > "$O/.git/git-crypt/keys/default"; printf named > "$O/.git/git-crypt/keys/my_key-1"; cp "$TMP/bin/spy" "$O/git-crypt"; chmod +x "$O/git-crypt"
+printf '*.up filter=git-crypt\n*.key filter=git-crypt-my_key-1\n' > "$O/.gitattributes"; printf 'small\n' > "$O/b.up"; printf 'small\n' > "$O/b.key"; g "$O" add .gitattributes b.up b.key; g "$O" commit -qm crypt; g "$O" push -q origin main
+crypts() { PATH="$TMP/crypt:$PATH" make; }  # with the program there
+for f in git-crypt /opt/x/bin/git-crypt "$O/git-crypt"; do
+  g "$O" config filter.git-crypt.smudge "\"$f\" smudge"; g "$O" config filter.git-crypt.required true; g "$O" config filter.git-crypt-my_key-1.smudge "\"$f\" smudge --key-name=my_key-1"; g "$O" config filter.git-crypt-my_key-1.required true
+  rm -f "${TMP:?}/crypted" "${TMP:?}/ran"
+  crypts
+  is "crypt_local: what git-crypt writes as ${f/"$TMP"/…} counts" "0 open named " "$RC $(cat "$C/b.up") $(cat "$C/b.key") $(said)"
+  is "crypt_local: by the program in the PATH" "$TMP/crypt/git-crypt" "$(cut -d' ' -f1 "$TMP/crypted" 2>&1 | sort -u)"
+  unspied "crypt_local: not by one of the repository's"
+done
+for f in '"git-crypt" smudge; true' '"git-crypt" smudge --key-file=/x' 'git-crypt smudge' '"$(touch '"$TMP/ran"')/git-crypt" smudge' '"/x`id`/git-crypt" smudge' '"./git-crypt" smudge' '"git-crypt" smudge --key-name=other'; do
+  g "$O" config filter.git-crypt.smudge "$f"; rm -f "${TMP:?}/crypted"
+  crypts
+  is "crypt_local: another text does not: $f" "0 small 1" "$RC $(cat "$C/b.up") $(grep -c '^NOTE: the filter git-crypt did not run' "$TMP/err")"
+done
+unspied "crypt_local: nor is it run"
+g "$O" config filter.git-crypt.smudge '"git-crypt" smudge'
+make
+is "crypt_local: without the program the files are as git stores them, and that is said" "0 small small 2" "$RC $(cat "$C/b.up") $(cat "$C/b.key") $(grep -c 'git-crypt is not in your PATH' "$TMP/err")"
+
+# Every setting by which a git can be made to run a program, in each file that the
+# repository's own settings can stand in. Only a filter of the user's may run.
+world runs; globally filter.up.smudge 'tr a-z A-Z'; commit_in "$O" .gitattributes '*.up filter=up diff=up merge=up'; commit_in "$O" b.up small; g "$O" push -q origin main
+printf '* filter=info diff=info merge=info\n*.up filter=up\n' > "$O/.git/info/attributes"; printf '*.env\n.gitattributes\n' >> "$O/.git/info/exclude"
+for h in post-checkout post-index-change reference-transaction post-merge fsmonitor-watchman pre-auto-gc; do cp "$TMP/bin/spy" "$O/.git/hooks/$h"; done
+programs=(core.fsmonitor core.sshCommand core.gitProxy core.pager core.editor core.askPass core.alternateRefsCommand credential.helper credential.https://example.invalid.helper submodule.lib.update sequence.editor
+  remote.origin.uploadpack remote.origin.receivepack remote.origin.vcs uploadpack.packObjectsHook diff.external diff.up.textconv diff.up.command diff.info.command merge.up.driver merge.info.driver merge.tool mergetool.x.cmd
+  gpg.program gpg.ssh.program gpg.ssh.defaultKeyCommand interactive.diffFilter pager.config pager.ls-files pager.for-each-ref trailer.x.command filter.info.smudge filter.info.process filter.info.clean lfs.customtransfer.x.path lfs.extension.x.smudge
+  tar.x.command browser.x.cmd man.x.cmd gc.recentObjectsHook http.sslCertPasswordProtected)
+for f in "$O/.git/config" "$O/.git/config.worktree" "$O/inc.env"; do
+  for k in "${programs[@]}"; do git config --file "$f" "$k" "$TMP/bin/spy ${f##*/} $k"; done
+  for k in config rev-parse read-tree ls-files for-each-ref pack-objects ai-containers-ask; do git config --file "$f" "alias.$k" "!$TMP/bin/spy alias $k"; done
+  for e in post-checkout post-index-change reference-transaction; do git config --file "$f" "hook.$e.event" "$e"; git config --file "$f" "hook.$e.command" "$TMP/bin/spy configured"; done
+done
+git config --file "$O/.git/config" remote.origin.promisor true; git config --file "$O/.git/config" remote.origin.partialCloneFilter blob:none; git config --file "$O/.git/config" extensions.partialClone origin
+git config --file "$O/.git/config" extensions.worktreeConfig true; git config --file "$O/.git/config" include.path ../inc.env; git config --file "$O/.git/config" core.hooksPath "$O/.git/hooks"
+for e in post-checkout post-index-change reference-transaction; do globally "hook.mine-$e.event" "$e"; globally "hook.mine-$e.command" "$TMP/bin/spy global"; done
 rm -f "$TMP/ran"
 make
-cp "$TMP/gitconfig.was" "$TMP/gitconfig"
-[[ ! -e "$TMP/ran" ]] && pass "runs: no hook, monitor or other program" || fail "runs: $(sort -u "$TMP/ran" | tr '\n' ' ')"
-rm -rf "${C:?}/.git/hooks"; for k in $(git -C "$C" config --name-only --get-regexp '^(hook|core\.(fsm|git|pag))'); do git -C "$C" config --unset "$k"; done
-stands "runs: and the copy stands"
+is "runs: the premise, the copy was made and the user's own filter ran" "0 SMALL" "$RC $(cat "$C/b.up")"
+unspied "runs: no hook, monitor, helper, driver or other program"
+# In the copy itself they stand as they stood, for the container.
+is "runs: they are in the copy's settings" "$TMP/bin/spy config core.sshCommand" "$(git config --file "$C/.git/config" --get-all core.sshCommand | head -n 1)"
+# A filter's name is free text, too.
+world odd_filters; for f in 'a]$(echo x >> "'"$TMP/ran"'")' 'x"]`echo x >> '"$TMP/ran"'`' "a[\$(echo x >> $TMP/ran)]" '' '*' '/' 'git-crypt-' 'git-crypt-$(id)' 'lfs.x'; do
+  git config --file "$O/.git/config" "filter.$f.smudge" '"git-crypt" smudge'; git config --file "$TMP/gitconfig" "filter.$f.process" "$TMP/bin/speaks clean error"; git config --file "$O/.git/config" "filter.$f.required" true
+done; rm -f "${TMP:?}/ran"
+make
+stands "odd_filters: names with everything in them"
+unspied "odd_filters: nothing in them runs"
 # So that a git of tomorrow that asks a monitor or a hook where today's does not finds
 # none: every call says so.
 world every_git; mkdir "$TMP/stubgit"; printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$TMP/calls" "$(command -v git)" > "$TMP/stubgit/git"; chmod +x "$TMP/stubgit/git"
@@ -393,19 +499,24 @@ stands "exclude_link: one that leads to a file in the original"
 is "exclude_link: counts, is a file in the copy, and nothing is said" "x file " "$(cat "$C/linked-notes") $([[ -f "$C/.git/info/exclude" && ! -L "$C/.git/info/exclude" ]] && echo file) $(said)"
 
 # The file core.excludesFile names in the repository's own configuration counts
-# less than info/exclude, so its lines have to come first there.
-TILDE='~'                          # which git expands, not bash
-world excludes_file; printf '*.note\n!b.note\n*.keep' > "$HOME/repo.ignore"; g "$O" config core.excludesFile "$TILDE/repo.ignore"
+# less than info/exclude, so its lines have to come first there. It has to lie in the
+# original: a container can have named any file of the host there.
+world excludes_file; printf '*.note\n!b.note\n*.keep\nmy.ignore' > "$O/my.ignore"; g "$O" config core.excludesFile my.ignore
 printf '!c.keep\n' > "$O/.git/info/exclude"; for f in a.note b.note a.keep c.keep; do printf 'x\n' > "$O/$f"; done
 make
 stands "excludes_file: what the repository's own core.excludesFile hides"
-is "excludes_file: hidden as in the original" "a.keep a.note" "$(c ls-files -o -i --exclude-standard | tr '\n' ' ' | sed 's/ $//')"
-grep -q '^#.*~/repo\.ignore' "$C/.git/info/exclude" && pass "excludes_file: a comment says where the lines come from" || fail "excludes_file: no comment in $(cat "$C/.git/info/exclude")"
+is "excludes_file: hidden as in the original" "a.keep a.note my.ignore" "$(c ls-files -o -i --exclude-standard | tr '\n' ' ' | sed 's/ $//')"
+grep -q '^#.*my\.ignore' "$C/.git/info/exclude" && pass "excludes_file: a comment says where the lines come from" || fail "excludes_file: no comment in $(cat "$C/.git/info/exclude")"
 is "excludes_file: the key itself stays out" "" "$(c config --local core.excludesFile)"
-g "$O" config core.excludesFile near.ignore; printf 'near-notes\nnear.ignore\n' > "$O/near.ignore"; printf 'x\n' > "$O/near-notes"; rm -f "$O"/*.note "$O"/*.keep
-make
-stands "excludes_file: named by a path in the original"
-is "excludes_file: and its files are there" "x" "$(cat "$C/near-notes")"
+TILDE='~'                          # which git expands, not bash
+printf 'LEAK\n*.note\n' > "$HOME/repo.ignore"
+for f in "$TILDE/repo.ignore" "$HOME/repo.ignore"; do
+  g "$O" config core.excludesFile "$f"
+  make
+  stands "excludes_file: one outside, $TILDE${f#"$HOME"}, does not count"
+  is "excludes_file: nothing of it is in the copy" "" "$(leaks)"
+  [[ "$(said)" == "WARNING: core.excludesFile does not count,"*": $f "* ]] && pass "excludes_file: which is said" || fail "excludes_file: which is said: $(said)"
+done
 
 # One that names no file overrules the user's own ignore file nevertheless.
 world excludes_missing; cp "$TMP/gitconfig" "$TMP/gitconfig.was"; printf '*.glob\n' > "$HOME/glob.ignore"; git config --file "$TMP/gitconfig" core.excludesFile "$HOME/glob.ignore"; printf 'x\n' > "$O/1.glob"
@@ -817,13 +928,13 @@ world lfs; cat > "$TMP/bin/lfs-smudge" <<'SH'
 read -r oid; exec cat "$(git rev-parse --git-dir)/lfs/objects/$oid"
 SH
 chmod +x "$TMP/bin/lfs-smudge"; mkdir -p "$O/.git/lfs/objects/ab" "$O/.git/lfs/tmp"; printf 'large\ncontent\n' > "$O/.git/lfs/objects/ab/cd"; printf 'x\n' > "$O/.git/lfs/tmp/half"
-g "$O" config filter.large.clean 'echo ab/cd'; g "$O" config filter.large.smudge "$TMP/bin/lfs-smudge"; g "$O" config filter.large.required true
+globally filter.large.clean 'echo ab/cd'; globally filter.large.smudge "$TMP/bin/lfs-smudge"; globally filter.large.required true
 printf 'large\ncontent\n' > "$O/x.bin"; printf '*.bin filter=large -text\n' > "$O/.gitattributes"; g "$O" add .; g "$O" commit -qm large; g "$O" push -q origin main
 make
 stands "lfs: with a filter that takes them from .git/lfs"
 is "lfs: the objects are there, and what was half done is not" "objects" "$(ls -A "$C/.git/lfs")"
 is "lfs: the file is whole" "large content" "$(tr '\n' ' ' < "$C/x.bin" | sed 's/ $//')"
-g "$O" config filter.large.smudge false
+globally filter.large.smudge false
 make
 refused "lfs: a filter that must work and does not" 1 "" "x.bin"
 
@@ -849,7 +960,31 @@ if command -v git-lfs >/dev/null 2>&1; then
   [[ "$(said)" == NOTE:*LFS* ]] && pass "lfs_real: which is said" || fail "lfs_real: which is said: $(said)"
   is "lfs_real: no trace of the making" "objects" "$(ls -A "$C/.git/lfs")"
   is "lfs_real: nor in the settings" "" "$(c config --local --get-regexp '^lfs\.(url|skip)')"
-  git config --file "$TMP/gitconfig" --remove-section filter.lfs
+  # Set up in the repository alone, by git-lfs itself, with every setting beside it by which
+  # it can be made to start a program, there and in .lfsconfig.
+  world lfs_local; g "$O" lfs install --local; printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > "$O/.gitattributes"; printf 'one\n' > "$O/1.bin"; printf 'two\n' > "$O/2.bin"
+  plant_lfs() {  # <configuration>
+    for k in lfs.standalonetransferagent:own lfs.customtransfer.own.path:"$TMP/bin/ssh-spy" lfs.extension.x.smudge:"$TMP/bin/ssh-spy %f" lfs.extension.x.clean:"$TMP/bin/ssh-spy %f" lfs.extension.x.priority:0 credential.helper:"!$TMP/bin/ssh-spy" \
+      core.sshCommand:"$TMP/bin/ssh-spy" core.askPass:"$TMP/bin/ssh-spy" lfs.url:ssh://git@example.invalid/x.git remote.origin.lfsurl:ssh://git@example.invalid/x.git alias.config:"!$TMP/bin/ssh-spy"; do git config --file "$1" "${k%%:*}" "${k#*:}"; done
+  }
+  # .lfsconfig goes past the checkout and its index: git-lfs itself would stumble over it there.
+  g "$O" add .; g "$O" commit -qm lfs; plant_lfs "$TMP/lfsconfig"
+  f="$(export GIT_INDEX_FILE="$TMP/lfs.index"; git -C "$O" read-tree HEAD && git -C "$O" update-index --add --cacheinfo "100644,$(git -C "$O" hash-object -w --no-filters "$TMP/lfsconfig"),.lfsconfig" && git -C "$O" commit-tree -p HEAD -m planted "$(git -C "$O" write-tree)")"
+  [[ "$f" =~ ^[0-9a-f]{40}$ ]] || { printf 'SCAFFOLD-FAILED: a commit with .lfsconfig\n'; exit 1; }
+  g "$O" push -q --no-verify origin "$f:refs/heads/main"; plant_lfs "$O/.git/config"; git config --file "$O/.git/config" lfs.https://example.invalid.standalonetransferagent own
+  gone="$(git -C "$O" cat-file blob :2.bin | sed -n 's/^oid sha256://p')"; rm -f "$O/.git/lfs/objects/${gone:0:2}/${gone:2:2}/$gone" "${TMP:?}/ran"
+  make
+  is "lfs_local: git lfs install --local counts, and one whose object is not there stays a pointer" "0 one oid sha256:$gone" "$RC $(cat "$C/1.bin") $(sed -n 2p "$C/2.bin")"
+  unspied "lfs_local: git-lfs starts none of the programs that the repository names"
+  for f in 'git-lfs smudge -- %f; true' "$TMP/bin/spy smudge -- %f" 'git-lfs smudge %f x'; do
+    g "$O" config filter.lfs.smudge "$f"
+    make
+    is "lfs_local: another text does not: $f" "0 version 1" "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -c '^NOTE: the filter lfs did not run' "$TMP/err")"
+  done
+  unspied "lfs_local: nor is it run"
+  g "$O" lfs install --local --skip-smudge --force
+  make
+  is "lfs_local: with --skip-smudge they are pointers, as in the original, and nothing is said" "0 version " "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -v 'pointers in the copy' "$TMP/err")"
 else pass "lfs_real: skipped, no git-lfs here"; fi
 
 # ── What a container can plant ───────────────────────────────────────────────
@@ -857,8 +992,6 @@ else pass "lfs_real: skipped, no git-lfs here"; fi
 # Most of .git is writable in a container, and a link that is left there names a place
 # on the host. Each thing the script reads is such a link here, to something outside
 # with a word in it that must not turn up.
-OUTSIDE="$TMP/outside"; mkdir -p "$OUTSIDE"
-leaks() { grep -rl LEAK "$C" 2>/dev/null; find "$C" -name '*LEAK*' 2>/dev/null; }
 # plant <git directory> <file or folder>…: puts a link in the place of each; a folder,
 # which ends in a /, holds a file that is a sound ref as well.
 plant() {
@@ -947,8 +1080,7 @@ swept "objects_out: folders of objects that lie outside" 'objects/'
 is "objects_out: the history is there" "" "$(c fsck --full --no-dangling --no-progress)"
 holds "$secret" && fail "objects_out: an object nobody asked for came along" || pass "objects_out: and no other object"
 
-# core.excludesFile is a pointer too. Where the user's own .git/config names a file
-# outside, that is the user's word.
+# core.excludesFile is a pointer too.
 world excludes_out; printf 'LEAK\n*.mine\n' > "$OUTSIDE/ignore"; g "$O" config include.path ../mine.conf; git config --file "$O/mine.conf" core.excludesFile "$OUTSIDE/ignore"
 g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; git config --file "$O/.git/modules/lib/config" core.excludesFile "$OUTSIDE/ignore"
 make
@@ -961,11 +1093,12 @@ swept "excludes_out: a file in the original that is a link" 'ignore.env'
 ln -s "$O/ignore.env" "$TMP/home/to.original"; g "$O" config core.excludesFile "$TMP/home/to.original"
 make
 swept "excludes_out: a link of the user's to such a one" 'ignore.env'
-printf '*.mine\n' > "$TMP/home/ignore"; printf 'x\n' > "$O/a.mine"
+printf 'LEAK\n*.mine\n' > "$TMP/home/ignore"; printf 'x\n' > "$O/a.mine"
 for f in "$TMP/home/ignore" "$(cd "$O" && f=; d="$PWD"; while [[ ! "$d" -ef "$TMP" ]]; do f+=../; d="${d%/*}"; done; printf '%shome/ignore' "$f")"; do
   g "$O" config core.excludesFile "$f"
   make
-  is "excludes_out: a file outside that .git/config names counts" "0 x " "$RC $(cat "$C/a.mine" 2>&1) $(said)"
+  swept "excludes_out: a file outside that .git/config names" 'core.excludesFile'
+  no_file "excludes_out: so what it hides stays out" a.mine
 done
 
 # Links to a folder they lie in, and to each other's: four of them filled the copy
@@ -1011,9 +1144,20 @@ stands "linked_worktree_as_original: one of a bare repository"
 
 world separate; mv "$O/.git" "$TMP/orig/separate.git"; printf 'gitdir: %s\n' "$TMP/orig/separate.git" > "$O/.git"; WATCH=("$TMP/orig/separate.git")
 make
-stands "separate: its git directory lies elsewhere"
+refused "separate: its git directory lies elsewhere, and does not name this folder" 1 "" "config core.worktree"
+g "$O" config core.worktree "$O"
+make
+stands "separate: its git directory lies elsewhere, and names this folder"
 "$SCRIPT" "$O" "$TMP/orig/separate.git/copy" >"$TMP/out" 2>"$TMP/err"
 is "dest: one inside the original's git directory is refused" "1 ERROR:  " "$? $(cut -c1-6 "$TMP/err") $(ls -d "$TMP/orig/separate.git/copy" 2>/dev/null) "
+# In a folder that was no repository, a container can write a .git file that names any one.
+for f in .git .git/worktrees/tree; do
+  world "theirs${f//\//_}"; commit_in "$O" secret.txt LEAK; g "$O" push -q origin main; g "$O" config user.name LEAK; g "$O" worktree add -q "$TMP/orig/tree" -b wt-x; other="$O"; WATCH=("$other")
+  O="$TMP/orig/shared${f//\//_}"; mkdir "$O"; printf 'gitdir: %s/%s\n' "$other" "$f" > "$O/.git"
+  make
+  refused "theirs: a .git file that names another repository's $f" 1 "" "a container can have written that"
+  g "$other" worktree remove --force "$TMP/orig/tree"; g "$other" branch -D wt-x
+done
 
 # By an absolute path, by a relative one, and by another link.
 world linked_parts; mkdir "$O/.git/parts" "$O/.git/git-crypt"; printf 'key\n' > "$O/.git/parts/key"; ln -s ../parts/key "$O/.git/git-crypt/one"; ln -s one "$O/.git/git-crypt/two"
