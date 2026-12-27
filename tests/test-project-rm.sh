@@ -590,34 +590,41 @@ kept_all() {  # neither set lost anything, the project is as it was, and nobody 
   [[ -f "$D/1/alpha/file" && -f "$D/3/specs/file" && -f "$D/.sets/3/original.alpha" && -d "$A/.ai-containers" ]] \
     && grep -qxF -- "$A" "$ENG/projects.conf" && ! logged '^docker (volume rm|rmi)' && no_records "$D"
 }
-WORK3='UNFINISHED WORK: alpha: branch feat/x, 2 unpushed commit(s) of feat/x; specs: 1 new file(s) in .claude/worktrees/a, 3 file(s) changed, 1 stash(es), merge half done'
+# work3: unfinished work in set 3; lists3: rm said all of it, as copies_describe tells it
+lists3() {
+  printf '%s\n' "  set 3       $D/3 (specs, alpha) — UNFINISHED WORK" \
+    "              specs, on main:" "                1 new file in .claude/worktrees/a" "                3 files changed" "                1 stash" "                merge half done" \
+    "              alpha, on feat/x:" "                2 commits not pushed" > "$TMP/expect"
+  [[ "$(grep -A7 -F "  set 3 " "$TMP/out")" == "$(cat "$TMP/expect")" ]]
+}
 work3() {
   judged 3.alpha 'HEAD\t.\tfeat/x' 'WORK\t.\tbranch\tfeat/x' 'WORK\t.\tcommits\tfeat/x: 2' DONE
   judged 3.specs 'HEAD\t.\tmain' 'WORK\t.claude/worktrees/a\tuntracked\t1' 'WORK\t.\tchange\t3' 'WORK\t.\tstash\t1' 'WORK\t.\toperation\tmerge' DONE
 }
 
-setproj; mkset "$W/specs" 1 "$PS"; : > "$D/.DS_Store"
-rmrun "$A" --yes; rc=$?
+setproj; mkset "$W/specs" 1 "$PS"; : > "$D/.DS_Store"; mkdir -p "$TMP/empty"
+TMPDIR="$TMP/empty" rmrun "$A" --yes; rc=$?
+ok "rm leaves no temporary file" bash -c '[ -z "$(ls -A "$1")" ]' _ "$TMP/empty"
 ok "rm --yes removes the project's sets, and its folder of copies" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
 ok "  … another project's sets and the originals are as they were" \
   bash -c '[ -f "$1/specs/1/specs/file" ] && [ "$(cat "$2/README" "$3/README")" = "$(printf "mine\nmine")" ]' _ "$COP" "$A" "$W/specs"
 sets_listed() {
-  hasx "  copies      $D (its sets of copies)" && hasx "  set 1       $D/1 (alpha, specs) — nothing unfinished" \
-    && hasx "  set 3       $D/3 (alpha, specs) — nothing unfinished" && lacks "unfinished work or not checked"
+  hasx "  copies      $D (its sets of copies)" && hasx "  set 1       $D/1 (specs, alpha) — nothing unfinished" \
+    && hasx "  set 3       $D/3 (specs, alpha) — nothing unfinished" && lacks "unfinished work or not checked"
 }
 ok "  … having listed each set with its folder and what is in it" sets_listed
 ok "  … and says what it removed" bash -c 'grep -qxF "Removed set 1 of the copies." "$1" && grep -qxF "Removed set 3 of the copies." "$1" && grep -qxF "Removed $2." "$1"' _ "$TMP/out" "$D"
 
 setproj; work3
 rmrun "$A"; rc=$?
-ok "rm lists all that a set with unfinished work holds" hasx "  set 3       $D/3 (alpha, specs) — $WORK3"
+ok "rm lists all that a set with unfinished work holds" lists3
 ok "  … and says which sets those are" hasx "1 set(s) of copies with unfinished work or not checked: 3."
 ok "  … without a terminal and --yes, it removes nothing, and lets the sets go" bash -c '[ "$1" = 1 ] && grep -qxF "Nothing was removed." "$2"' _ "$rc" "$TMP/out"
 ok "  … none of it" kept_all
 rmrun "$A" --yes; rc=$?
 ok "rm --yes refuses where a set holds unfinished work, and names it with what it holds" \
-  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: --yes does not remove unfinished work, and set(s) 3 of the copies hold some, or could" "$2" && grep -qxF "$3" "$2"' \
-  _ "$rc" "$TMP/out" "  set 3       $D/3 (alpha, specs) — $WORK3"
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: --yes does not remove unfinished work, and set(s) 3 of the copies hold some, or could" "$2"' _ "$rc" "$TMP/out"
+ok "  … with what it holds" lists3
 ok "  … and says the two ways on" \
   bash -c 'grep -qxF "         ./project.sh rm $1" "$2" && grep -qxF "         cd $1/.ai-containers && ./copies.sh rm 3" "$2"' _ "$A" "$TMP/out"
 ok "  … before it has removed anything" kept_all
@@ -630,31 +637,55 @@ ok "  … yes removes the sets with the project" bash -c '[ "$1" = 0 ] && [ ! -e
 setproj; judged 1.specs 'HEAD\t.\tmain' 'WORK\t.\tunread\tthe index'
 rmrun "$A" --yes; rc=$?
 ok "rm --yes refuses where a set could not be read to its end" \
-  bash -c '[ "$1" = 1 ] && grep -qxF "$3" "$2" && grep -qF "set(s) 1 of the copies" "$2"' _ "$rc" "$TMP/out" "  set 1       $D/1 (alpha, specs) — NOT CHECKED: specs: not checked: the index"
+  bash -c '[ "$1" = 1 ] && grep -qxF "$3" "$2" && grep -qxF "                not checked: the index" "$2" && grep -qF "set(s) 1 of the copies" "$2"' \
+  _ "$rc" "$TMP/out" "  set 1       $D/1 (specs, alpha) — NOT CHECKED, so it can hold work that is not listed"
 ok "  … nothing is removed" kept_all
 setproj; export FAKE_NO_SEED=1
 rmrun "$A" --yes; rc=$?
 unset FAKE_NO_SEED
 ok "rm --yes refuses where the image that looks at the sets cannot be had" \
-  bash -c '[ "$1" = 1 ] && grep -qF "set(s) 1 3 of the copies" "$2" && grep -qxF "$3" "$2" && [ "$(grep -c "^docker build" "$4")" = 1 ]' \
-  _ "$rc" "$TMP/out" "  set 1       $D/1 (alpha, specs) — NOT CHECKED: the seed helper image (ai-containers-seed) could not be had" "$DOCKER_LOG"
+  bash -c '[ "$1" = 1 ] && grep -qF "set(s) 1 3 of the copies" "$2" && grep -qxF "                not checked: the image ai-containers-seed is not there" "$2" \
+           && [ "$(grep -c "^docker build" "$3")" = 1 ] && [ "$(grep -c "^COPIES: looking" "$2")" = 1 ]' _ "$rc" "$TMP/out" "$DOCKER_LOG"
 ok "  … nothing is removed" kept_all
 setproj; mkdir -p "$D/3/notes"
 rmrun "$A" --yes; rc=$?
 ok "rm --yes refuses where something is in a set that no launch made" \
-  bash -c '[ "$1" = 1 ] && grep -qF "  set 3       $3/3 (alpha, specs) — NOT CHECKED: notes: " "$2"' _ "$rc" "$TMP/out" "$D"
+  bash -c '[ "$1" = 1 ] && grep -qxF "  set 3       $3/3 (specs, alpha, notes) — NOT CHECKED, so it can hold work that is not listed" "$2"' _ "$rc" "$TMP/out" "$D"
 
 # files that git ignores go with a set, and hold nothing back
-setproj; judged 1.alpha 'HEAD\t.\tmain' 'IGNORED\t.env' 'IGNORED\tdata/local.db' DONE
-judged 3.specs 'HEAD\t.\tmain' "$(printf 'IGNORED\\tf%s\\n' 1 2 3 4 5 6 7 8 9 10 11 12)DONE"
+setproj; judged 1.alpha 'HEAD\t.\tmain' 'IGNORED\t.env' DONE
+judged 3.specs 'HEAD\t.\tmain' "$(printf 'IGNORED\\tbuild/%s.o\\n' 01 02 03 04 05 06 07 08 09 10 11 12 13 14)IGNORED\tnotes.txt" DONE
 rmrun "$A" --yes; rc=$?
-printf '%s\n' "  set 1       $D/1 (alpha, specs) — nothing unfinished" \
-  "              These ignored files, new or changed since the copy was made, go with it:" \
-  "                alpha: .env" "                alpha: data/local.db" > "$TMP/expect"
 ok "rm lists the ignored files that are new or changed since a copy was made, and --yes goes on" \
-  bash -c '[ "$1" = 0 ] && [ "$(grep -A3 -F "  set 1 " "$2")" = "$(cat "$3")" ]' _ "$rc" "$TMP/out" "$TMP/expect"
-ok "  … ten of them at most, then how many more" \
-  bash -c 'grep -qxF "                specs: f10" "$1" && ! grep -qF "specs: f11" "$1" && grep -qxF "                and 2 more" "$1"' _ "$TMP/out"
+  bash -c '[ "$1" = 0 ] && grep -qxF "  set 1       $3/1 (specs, alpha) — nothing unfinished" "$2" && grep -qxF "                  .env" "$2"' _ "$rc" "$TMP/out" "$D"
+ok "  … the user's own file, too, where a build has left many" bash -c 'grep -qxF "                  notes.txt" "$1"' _ "$TMP/out"
+setproj; rm -rf "$W/specs"
+rmrun "$A" --yes; rc=$?
+ok "rm says where the original of a copy is gone, so that the files that git ignores there may be the last" \
+  bash -c '[ "$1" = 0 ] && [ "$(grep -c "^                made from $3, which is not there: " "$2")" = 2 ]' _ "$rc" "$TMP/out" "$PS"
+
+# what the list says holds when it is answered
+setproj; MEANWHILE='printf "new\n" > "$D/1/alpha/written-meanwhile"' asked y rm "$A"
+ok "rm removes nothing where something was written into a set while the question stood" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: set 1 has changed since it was listed, so nothing is removed." "$2" && [ -f "$3/1/alpha/written-meanwhile" ]' _ "$ASKED" "$TMP/out" "$D"
+ok "  … nothing at all" kept_all
+# late: an rm that, once it has removed <set 1>, lets something be written into set 3
+mkdir -p "$TMP/bin-late"
+printf '#!/usr/bin/env bash\n%q "$@"; rc=$?\nif [[ "${!#}" == "$LATE/1" ]]; then echo new > "$LATE/3/alpha/written-late"; fi\nexit "$rc"\n' "$(command -v rm)" > "$TMP/bin-late/rm"; chmod +x "$TMP/bin-late/rm"
+setproj
+LATE="$D" PATH="$TMP/bin-late:$PATH" rmrun "$A" --yes; rc=$?
+ok "rm stops at a set into which something was written while it removed another" \
+  bash -c '[ "$1" = 1 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-late" ] && [ -f "$2/3/specs/file" ] && [ -d "$3/.ai-containers" ] && grep -qxF "$3" "$4"' \
+  _ "$rc" "$D" "$A" "$ENG/projects.conf"
+ok "  … and says what is gone and what is not, and nothing that is untrue" \
+  bash -c 'grep -qxF "ERROR: set 3 has changed since it was listed, and stays. Look at it, and run this again." "$1" \
+           && grep -qxF "       Sets of copies removed: 1. Still there: 3." "$1" && ! grep -q "nothing is removed" "$1"' _ "$TMP/out"
+setproj; mkbase app; mkwc app 1 "$A/.ai-containers" "$CLEAN"
+( export PATH="$TMP/hook:$PATH" HOOK_VOLRM="echo new > '$D/1/alpha/written-late'"; rmrun "$A" --yes ); rc=$?
+ok "  … also where that is the first of them" \
+  bash -c '[ "$1" = 1 ] && [ -f "$2/1/alpha/written-late" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "       Sets of copies removed: none. Still there: 1 3." "$3"' _ "$rc" "$D" "$TMP/out"
+setproj; work3; MEANWHILE='printf "new\n" > "$D/3/alpha/written-meanwhile"' asked y rm "$A"
+ok "  … also in one with unfinished work" bash -c '[ "$1" = 1 ] && [ -f "$2/3/alpha/written-meanwhile" ]' _ "$ASKED" "$D"
 
 # a real copy, looked at by the real copy-judge.sh
 if command -v git >/dev/null 2>&1; then
@@ -669,8 +700,8 @@ if command -v git >/dev/null 2>&1; then
   touch -t 202001010000 "$D/.sets/3/made.alpha"; printf 'x\n' > "$G/.env"
   rmrun "$A"
   ok "rm says of a real repository which branch is unfinished, and which ignored file is new" \
-    bash -c 'grep -qxF "$1" "$2" && grep -qxF "                alpha: .env" "$2"' \
-    _ "  set 3       $D/3 (alpha, specs) — UNFINISHED WORK: alpha: branch feat/PRD-12-3, 2 unpushed commit(s) of feat/PRD-12-3" "$TMP/out"
+    bash -c 'grep -qxF "$1" "$2" && grep -qxF "              alpha, on feat/PRD-12-3:" "$2" && grep -qxF "                2 commits not pushed" "$2" && grep -qxF "                  .env" "$2"' \
+    _ "  set 3       $D/3 (specs, alpha) — UNFINISHED WORK" "$TMP/out"
 else printf 'SKIP: a real repository in a set (no git here)\n'; fi
 
 # somebody has a set
@@ -801,7 +832,7 @@ mkdir -p "$D/3/o${ESC}dd"; judged 1.specs 'HEAD\t.\tmain' "IGNORED\t${ESC}[2Jy.e
 mkset "$A" 1 "$W/r"$'\xe2\x80\xae'epo
 rmrun "$A"
 ok "rm prints the name of a branch, a folder or a file without its control characters" \
-  bash -c 'grep -qF "branch x?[31m?y" "$1" && grep -qF "o?dd" "$1" && grep -qF "specs: ?[2Jy.env" "$1" && grep -qF "r?epo" "$1" && ! LC_ALL=C grep -q "$2\|$3" "$1"' _ "$TMP/out" "$ESC" $'\xe2\x80\xae'
+  bash -c 'grep -qF "branch x?[31m?y" "$1" && grep -qF "o?dd" "$1" && grep -qF " ?[2Jy.env" "$1" && grep -qF "r?epo" "$1" && ! LC_ALL=C grep -q "$2\|$3" "$1"' _ "$TMP/out" "$ESC" $'\xe2\x80\xae'
 
 # without copies
 world; mkproj "$W/beta"; mkset "$W/beta" 1; A="$W/alpha"; mkproj "$A"

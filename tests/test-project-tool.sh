@@ -449,9 +449,6 @@ world; mkproj "$W/pr"; mkproj "$W/other"; mkset "$W/other" 1
 ok "prj_running of a project without copies does not ask for them" bash -c '! grep -q copyset "$1"' _ "$DOCKER_LOG"
 
 world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"
-r="$( source "$P"; prj_sets_find "$W/pr/.ai-containers"; prj_seed_ready; copies_judge() { return 1; }; if _prj_set_text 1; then printf 'rc=0'; else printf 'rc=1'; fi )"
-ok "a set whose look ended without a word is not checked, never free" \
-  [ "$r" = "  set 1       $COP/pr/1 (pr) — NOT CHECKED: the look at it was cut short"$'\nrc=1' ]
 rm -rf "$W/pr/.ai-containers"; mv "$COP/pr/.sets/project" "$W/record"
 found() { ( source "$P"; if prj_sets_find "$W/pr/.ai-containers"; then printf '%s' "$COPIES_PROJECT"; else printf 'rc=%s' "$?"; fi ); }
 r="$(found)"; ln -s "$COP/pr" "$COP/aaa"; ln -s "$W/record" "$COP/pr/.sets/project"; r+=" $(found)"

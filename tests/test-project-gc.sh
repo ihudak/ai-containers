@@ -415,17 +415,21 @@ gonesets() {
   printf '%s\n' "$W/live" > "$ENG/projects.conf"; : > "$IP"; gc_save
 }
 unfinished3() { judged 3.alpha 'HEAD\t.\tfeat/x' 'WORK\t.\tbranch\tfeat/x' DONE; }
-SET3='UNFINISHED WORK: alpha: branch feat/x'
+SET3='UNFINISHED WORK'
 
 gonesets
 gcrun --yes; rc=$?
 ok "gc removes the sets of a project that is gone, with their folder, and no other's" \
   bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -d "$3/live/1" ] && grep -qxF "OK: removed what pointed at projects that are gone." "$4"' _ "$rc" "$D" "$COP" "$TMP/out"
 printf '%s\n' "About to remove:" "  copies      $D (the sets of copies of $PA, which is gone)" \
-  "  set 1       $D/1 (alpha) — nothing unfinished" "  set 3       $D/3 (alpha) — nothing unfinished" \
+  "  set 1       $D/1 (alpha) — nothing unfinished" "              alpha, on main:" "GONE" \
+  "  set 3       $D/3 (alpha) — nothing unfinished" "              alpha, on main:" "GONE" \
   "              If $PA was moved rather than deleted, answer no and run ./project.sh mv $PA <new-dir>," \
   "              which carries its sets of copies to the new place." > "$TMP/expect"
-ok "  … having listed each, and what to do if the project was moved" bash -c '[ "$(sed -n 1,6p "$1")" = "$(cat "$2")" ]' _ "$TMP/out" "$TMP/expect"
+ok "  … having listed each, and what to do if the project was moved" \
+  bash -c '[ "$(grep -A9 "^About to remove:" "$1" | sed "s|^                made from .*|GONE|")" = "$(cat "$2")" ]' _ "$TMP/out" "$TMP/expect"
+ok "  … and that files which git ignores may be the last, since the original is gone" \
+  bash -c '[ "$(grep -c "^                made from $1, which is not there: " "$2")" = 2 ]' _ "$PA" "$TMP/out"
 gonesets; mkdir -p "$A"; printf 'mine\n' > "$A/README"
 gcrun; rc=$?
 ok "  … and says so where the project is there, and only its .ai-containers is gone" hasx "  copies      $D (the sets of copies of $PA, whose .ai-containers is gone)"
@@ -463,7 +467,18 @@ gonesets; unfinished3; judged 1.alpha 'HEAD\t.\tmain' 'WORK\t.\tunread\tthe inde
 asked "n" gc
 ok "gc with unfinished sets alone asks about those alone; one that was not checked is among them" \
   bash -c '[ "$1" = 1 ] && [ "$(grep -oF "[y/N]" "$2" | wc -l)" -eq 1 ] && ! grep -q "About to remove" "$2" && grep -qxF "$3" "$2" && [ -f "$4/1/alpha/file" ]' \
-  _ "$ASKED" "$TMP/out" "  set 1       $D/1 (alpha) — NOT CHECKED: alpha: not checked: the index" "$D"
+  _ "$ASKED" "$TMP/out" "  set 1       $D/1 (alpha) — NOT CHECKED, so it can hold work that is not listed" "$D"
+gonesets; unfinished3; MEANWHILE='printf "new\n" > "$D/1/alpha/written-meanwhile"' asked "y n" gc
+ok "gc removes nothing where something was written into a set while it asked" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: set 1 has changed since it was listed, so nothing is removed." "$2" && [ -f "$3/1/alpha/written-meanwhile" ]' _ "$ASKED" "$TMP/out" "$D"
+gonesets; unfinished3; MEANWHILE='printf "new\n" > "$D/3/alpha/written-meanwhile"' asked "y n" gc
+ok "  … but does not mind it in one that stays" bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-meanwhile" ]' _ "$ASKED" "$D"
+
+gonesets; mkdir -p "$TMP/bin-late"
+printf '#!/usr/bin/env bash\n%q "$@"; rc=$?\nif [[ "${!#}" == "$LATE/1" ]]; then echo new > "$LATE/3/alpha/written-late"; fi\nexit "$rc"\n' "$(command -v rm)" > "$TMP/bin-late/rm"; chmod +x "$TMP/bin-late/rm"
+LATE="$D" PATH="$TMP/bin-late:$PATH" gcrun --yes; rc=$?
+ok "gc stops at a set into which something was written while it removed another" \
+  bash -c '[ "$1" = 1 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-late" ] && grep -qxF "       Sets of copies removed: 1. Still there: 3." "$3"' _ "$rc" "$D" "$TMP/out"
 
 # what it keeps
 gonesets; printf 'alpha/3|%s|alpha-3-9\n' "$OWN" > "$FAKE_SETS"

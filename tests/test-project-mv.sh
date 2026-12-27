@@ -29,7 +29,7 @@ fi
 # (or FAKE_CP_SIGNAL); with READER, what reads its output is gone by then.
 if [[ -n "${FAKE_CP_TERM:-}" && "${last##*/}" == .ai-containers ]]; then
   [[ -z "${READER:-}" ]] || "$READER"
-  kill -"${FAKE_CP_SIGNAL:-TERM}" "$PPID"
+  if [[ -n "${GROUP:-}" ]]; then "$GROUP" "$FAKE_CP_SIGNAL"; else kill -"${FAKE_CP_SIGNAL:-TERM}" "$PPID"; fi
 fi
 exit 0
 FAKECP
@@ -51,7 +51,11 @@ if [[ -n "${FAKE_MV_TERM:-}" && "$last" == "$FAKE_MV_TERM" ]]; then kill -TERM "
 if [[ -n "${FAKE_MV_TERM_AFTER:-}" && "$last" == "$FAKE_MV_TERM_AFTER" ]]; then
   "$REAL_MV" "$@"; rc=$?; kill -TERM "$PPID"; exit "$rc"
 fi
-# FAKE_MV_FAIL=<dest>: a move there fails, and nothing is moved.
+# FAKE_MV_GROUP=<dest>: a second signal to all of mv's processes as something is moved there.
+# Then to itself: a script lives through an INT that comes while it waits, and mv does not.
+if [[ -n "${FAKE_MV_GROUP:-}" && "$last" == "$FAKE_MV_GROUP" ]]; then "$GROUP" "$FAKE_CP_SIGNAL"; kill -"$FAKE_CP_SIGNAL" "$$"; fi
+# FAKE_MV_FAIL=<dest>: a move there fails, and nothing is moved. With FAKE_MV_ONCE, a file, once.
+if [[ -n "${FAKE_MV_ONCE:-}" && "$last" == "$FAKE_MV_FAIL_TOO" && ! -e "$FAKE_MV_ONCE" ]]; then : > "$FAKE_MV_ONCE"; exit 1; fi
 [[ -z "${FAKE_MV_READER:-}" || "$last" != "$FAKE_MV_READER" ]] || "$READER"
 if [[ -n "${FAKE_MV_FAIL:-}" && "$last" == "$FAKE_MV_FAIL" ]]; then echo "mv: cannot move to '$last'" >&2; exit 1; fi
 exec "$REAL_MV" "$@"
@@ -1340,22 +1344,69 @@ ok "  … and says so, with the status of a hangup" \
   bash -c '[ "$1" = 129 ] && grep -qF "ERROR: interrupted" "$2" && grep -qxF "The sets of copies are in $3 again." "$2"' _ "$rc" "$TMP/out" "$D"
 READER="$TMP/stop-reader"; export READER
 printf '#!/usr/bin/env bash\n: > "$0.now"; for i in {1..200}; do [[ ! -e "$0.gone" ]] || exit 0; sleep 0.05; done\n' > "$READER"; chmod +x "$READER"
-# mvread <mv's arguments>…: with a reader that goes away when $READER is run
-mvread() {
-  rm -f "$READER.now" "$READER.gone"; : > "$TMP/out"
-  ( cd "$TMP" && bash "$P" mv "$@"; echo $? > "$TMP/status" ) 2>&1 < /dev/null | {
-    while [[ ! -e "$READER.now" ]]; do IFS= read -r -t 0.2 l && printf '%s\n' "$l" >> "$TMP/out"; [[ ! -e "$TMP/status" ]] || break; done
-    exec 0<&-; : > "$READER.gone"
-  }
+# goes_away: reads what mv says until $READER is run, or $TMP/status is there
+goes_away() {
+  rm -f "$READER.now" "$READER.gone" "$TMP/status"; : > "$TMP/out"
+  while [[ ! -e "$READER.now" && ! -e "$TMP/status" ]]; do IFS= read -r -t 0.2 l && printf '%s\n' "$l" >> "$TMP/out"; done
+  exec 0<&-; : > "$READER.gone"
 }
-mvsets_wc; rm -f "$TMP/status"
+# mvread <mv's arguments>…: with a reader that goes away when $READER is run
+mvread() { rm -f "$TMP/status"; ( cd "$TMP" && sleep 0.2 && bash "$P" mv "$@"; echo $? > "$TMP/status" ) 2>&1 < /dev/null | ( goes_away ); }
+mvsets_wc
 AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=HUP mvread "$A" "$N" --yes; rc="$(cat "$TMP/status")"
 undone "  … also when nothing can be written any more"
-mvsets; N="$W/new/beta"; rm -f "$TMP/status"
+mvsets; N="$W/new/beta"
 FAKE_MV_READER="$COP/beta" mvread "$A" "$N" --yes; rc="$(cat "$TMP/status")"
 ok "mv that ends for any other reason before .ai-containers has moved puts the sets back" \
   bash -c '[ "$1" != 0 ] && [ ! -e "$2/beta" ]' _ "$rc" "$COP"
 ok "  … as they were" sets_as_before
+mvsets_wc; rm -f "$TMP/once"
+FAKE_MV_FAIL="$N/.ai-containers" FAKE_MV_ONCE="$TMP/once" FAKE_MV_FAIL_TOO="$D" mvrun "$A" "$N" --yes; rc=$?
+undone "mv that could not put the sets back at once tries it again before it ends"
+ok "  … and says so" hasx "The sets of copies are in $D again."
+
+# Ctrl-C, or a terminal that is closed, signals every process of the group, and two such
+# signals can come within milliseconds: the second one meets what undoes the move.
+# $GROUP <signal> sends one to the group it is in, which has to be the one that mvgroup
+# made, and to no other: else a test would signal whoever started it.
+GROUP="$TMP/signal-group"
+cat > "$GROUP" <<'SIGNAL'
+#!/usr/bin/env bash
+group="$(ps -o pgid= -p "$$")" || exit 1
+[[ -s "$0.pid" && "${group//[[:space:]]/}" == "$(< "$0.pid")" ]] || { echo "not in a group of its own" > "$0.refused"; exit 1; }
+trap '' "$1"; echo "$1" >> "$0.sent"; kill -"$1" 0
+SIGNAL
+chmod +x "$GROUP"
+# mvgroup <mv's arguments>…: mv in a process group of its own; MVOUT is where it writes to
+mvgroup() {
+  rm -f "$GROUP".{pid,sent,refused}
+  bash -c 'set -m; group="$1"; shift; bash -c '\''echo "$$" > "$1.pid"; shift; exec bash "$@"'\'' _ "$group" "$@" & wait "$!"' _ "$GROUP" "$P" mv "$@" > "${MVOUT:-$TMP/out}" 2>&1 < /dev/null
+}
+if ! command -v ps >/dev/null 2>&1; then printf 'SKIP: signals to a whole process group (no ps here)\n'
+else
+  for sig in INT HUP TERM; do
+    mvsets_wc
+    GROUP="$GROUP" AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL="$sig" FAKE_MV_GROUP="$D" mvgroup "$A" "$N" --yes; rc=$?
+    ok "two of $sig came to all of mv's processes" bash -c '[ ! -e "$1.refused" ] && [ "$(wc -l < "$1.sent")" -eq 2 ]' _ "$GROUP"
+    undone "mv puts the sets back where a second $sig comes while it does"
+  done
+  # … or while it removes the temporary copy, which holds sandbox.local.env
+  mkdir -p "$TMP/bin-rm"
+  printf '#!/usr/bin/env bash\nif [[ "${!#}" == */.ai-containers.* && ! -e "$GROUP.rm" ]]; then : > "$GROUP.rm"; "$GROUP" "$FAKE_CP_SIGNAL"; kill -"$FAKE_CP_SIGNAL" "$$"; fi\nexec %q "$@"\n' "$(command -v rm)" > "$TMP/bin-rm/rm"; chmod +x "$TMP/bin-rm/rm"
+  mvsets_wc; rm -f "$GROUP.rm"
+  GROUP="$GROUP" PATH="$TMP/bin-rm:$PATH" AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=INT mvgroup "$A" "$N" --yes; rc=$?
+  ok "two of INT came to all of mv's processes, one as it removed the temporary copy" bash -c '[ ! -e "$1.refused" ] && [ "$(wc -l < "$1.sent")" -eq 2 ]' _ "$GROUP"
+  undone "mv leaves no temporary copy where a second INT comes while it removes it"
+  # … or while the EXIT trap puts the sets back, since nothing can be written any more
+  mvsets; N="$W/new/beta"; mkfifo "$TMP/fifo"
+  ( goes_away < "$TMP/fifo" ) & reader=$!
+  sleep 0.3
+  GROUP="$GROUP" FAKE_MV_READER="$COP/beta" FAKE_MV_GROUP="$D" FAKE_CP_SIGNAL=INT MVOUT="$TMP/fifo" mvgroup "$A" "$N" --yes; rc=$?
+  echo "$rc" > "$TMP/status"; wait "$reader"
+  ok "INT came to all of mv's processes as its EXIT trap put the sets back" bash -c '[ ! -e "$1.refused" ] && [ "$(wc -l < "$1.sent")" -eq 1 ]' _ "$GROUP"
+  ok "mv puts the sets back all the same" bash -c '[ "$1" != 0 ] && [ ! -e "$2/beta" ]' _ "$rc" "$COP"
+  ok "  … as they were" sets_as_before
+fi
 unset READER
 mvsets_wc
 FAKE_MV_PLANT="$COP/beta" mvbsd "$A" "$N" --yes; rc=$?
