@@ -117,20 +117,20 @@
 #     can say the same, or nobody could remove the copy.
 set -uo pipefail
 unset CDPATH                       # a relative cd follows it, and prints the folder
-# PATH without the folders a container can have put a program into: those in the original,
-# and those named by a relative path, which are looked up in the folder this was started in.
-# Before anything is run, and before the version of bash is asked for: for any bash.
-PATH="$(
-  set -f; IFS=: original="" kept=""
-  for arg in "$@"; do [[ "$arg" == -* ]] || { cd -P -- "$arg" 2>/dev/null && original="$PWD"; break; }; done
-  for entry in $PATH; do
-    [[ "$entry" == /* ]] && cd -P -- "$entry" 2>/dev/null || continue
-    way="$PWD"
-    while [[ -n "$way" ]]; do [[ -z "$original" || ! "$way" -ef "$original" ]] || continue 2; way="${way%/*}"; done
-    kept+=":$entry"
-  done
-  printf '%s' "${kept#:}"
-)"
+# A container can have put anything into the original, and a relative path leads into the
+# folder this was started in, which may be that. So no program comes from there, and no
+# temporary file lies there. Before anything is run, and before the version of bash is
+# asked for: for any bash.
+FROM=""
+for arg in "$@"; do case "$arg" in -*) ;; *) FROM="$(cd -P -- "$arg" 2>/dev/null && pwd -P)"; break ;; esac; done
+apart() {  # <folder>, in a process of its own: goes there; 1 where it is not there, or as above
+  local way
+  [[ "$1" == /* ]] && cd -P -- "$1" 2>/dev/null || return 1
+  way="$PWD"
+  while [[ -n "$way" ]]; do [[ -z "$FROM" || ! "$way" -ef "$FROM" ]] || return 1; way="${way%/*}"; done
+}
+[[ -z "${TMPDIR:-}" ]] || ( apart "$TMPDIR" ) || export TMPDIR=/tmp
+PATH="$(set -f; IFS=: kept=""; for entry in $PATH; do ! apart "$entry" || kept+=":$entry"; done; printf '%s' "${kept#:}")"
 
 # shellcheck source=sandbox-common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox-common.sh"
@@ -1290,7 +1290,9 @@ own_settings() {
     records list there "$ORIGINAL" config --list -z --show-scope --show-origin --includes || return 1
     for (( i = 0; i + 2 < ${#list[@]}; i += 3 )); do
       scope="${list[i]}" item="${list[i + 1]}"
-      if [[ "$scope" != local && "$scope" != worktree && "$item" == file:/* ]]; then
+      # A path that is not whole goes from the original.
+      if [[ "$item" == file:[!/]* ]]; then scope=local
+      elif [[ "$scope" != local && "$scope" != worktree && "$item" == file:/* ]]; then
         [[ -n "${theirs["$item"]:-}" ]] || { theirs["$item"]=yes; ! outside "${item#file:}" || theirs["$item"]=no; }
         [[ "${theirs["$item"]}" == no ]] || scope=local
       fi
@@ -1662,6 +1664,12 @@ done
 [[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
+# Of what the caller tells git by the environment only this counts: where the user's settings
+# are, and that git-lfs is to leave its pointers. The rest points git at another repository,
+# names programs, or has it talk where its words are read here.
+for arg in "${!GIT_@}"; do
+  case "$arg" in GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG_NOSYSTEM|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_*|GIT_CONFIG_VALUE_*|GIT_LFS_SKIP_SMUDGE) ;; *) unset "$arg" ;; esac
+done
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" && mkdir -m 500 "$TMP/empty" || die "no temporary folder can be made"
 ERR="$TMP/err"
 # GIT_CONFIG_GLOBAL, by which into() keeps the user's own settings away from the copy, came
@@ -1670,9 +1678,6 @@ version="$(there / version 2>"$ERR")" || die "git does not work: $(reason)"
 version="${version#git version }"
 [[ ! "$version" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 2 || ( BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 32 ) )) \
   || die "git 2.32 or newer is needed, and this is $(_ac_term "$version")"
-# What points git at another repository, should the caller have it set.
-unset GIT_CONFIG GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  GIT_NAMESPACE GIT_SHALLOW_FILE GIT_PREFIX GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_PAGER=cat GIT_TERMINAL_PROMPT=0
 
 physical "${ARGS[0]}" ORIGINAL && hold "$ORIGINAL" HERE || die "the original is not there, or may not be entered: $(_ac_term "${ARGS[0]}")"

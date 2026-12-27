@@ -1646,6 +1646,30 @@ world old_git; rm -f "${TMP:?}/stub/cp"
 for f in 1.8.3.1 2.30.2 '2.31.8 (Apple Git-1)'; do gits "$f"; refused "old_git: $f" 1 "" "git 2.32 or newer is needed, and this is $f"; done
 O="$TMP/orig/not_git"; for f in 2.32.0 '2.39.5 (Apple Git-154)' 2.100.GIT 3.0.1 next; do gits "$f"; refused "old_git: not $f" 3 not-git ""; done
 
+# What the caller's surroundings lead into the original. A temporary folder there would put
+# the settings that are written here into the agent's hands.
+world tmp_inside; mkdir "$O/tmp.env"; ln -s "$O/tmp.env" "$TMP/tmp_link"; printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "$TMP/asked" "$(command -v mktemp)" > "$TMP/stub/mktemp"; chmod +x "$TMP/stub/mktemp"; rm -f "${TMP:?}/stub/cp"
+for f in "$O/tmp.env" tmp.env "$TMP/tmp_link" "$TMP/no/such"; do
+  rm -f "${TMP:?}/asked"; C="$TMP/copies/tmp_inside.$(( ++RUNS ))"; ( cd "$O" && PATH="$TMP/stub:$PATH" TMPDIR="$f" "$SCRIPT" "$O" "$C" ) >"$TMP/out" 2>"$TMP/err"; RC=$? OUT=""
+  is "tmp_inside: TMPDIR=${f/"$TMP"/…} does not count" "0 -d /tmp/copy-make.XXXXXX" "$RC $(cat "$TMP/asked")"
+done
+mkdir "$TMP/half2"; rm -f "${TMP:?}/asked"; C="$TMP/copies/tmp_inside.$(( ++RUNS ))"; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/half2" "$SCRIPT" "$O" "$C" 2>"$TMP/err"
+is "tmp_inside: one that lies elsewhere does" "-d $TMP/half2/copy-make.XXXXXX" "$(cat "$TMP/asked")"; rm -f "${TMP:?}/stub/mktemp"
+# A path to the user's settings that is not whole goes from the original for git.
+world config_relative; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; cp "$TMP/gitconfig" "$O/mine.env"; spied "$O/mine.env" relative; rm -f "${TMP:?}/ran"
+for f in GLOBAL SYSTEM; do
+  ( export "GIT_CONFIG_$f=mine.env"; make; printf '%s\n%s\n' "$RC" "$C" > "$TMP/relative" ); { read -r RC; read -r C; } < "$TMP/relative"; RUNS=$(( RUNS + 1 ))
+  unspied "config_relative: GIT_CONFIG_$f=mine.env, a file of the original's"
+  is "config_relative: there is a copy, as git stores the file" "0 small" "$RC $(cat "$C/b.up")"
+done
+# git's own variables: none of them has a say, but where the user's settings are.
+world variables; printf 'x\n' > "$O/1.env"; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
+( export GIT_TRACE=1 GIT_TRACE_SETUP=1 GIT_TRACE2=1 GIT_CURL_VERBOSE=1 GIT_EXTERNAL_DIFF="$TMP/bin/spy" GIT_PAGER="$TMP/bin/spy" GIT_SSH_COMMAND="$TMP/bin/spy" GIT_EXEC_PATH="$TMP/no/such" GIT_ATTR_SOURCE=nothing GIT_CEILING_DIRECTORIES="$TMP/orig" GIT_REF_PARANOIA=1 GIT_ATTR_NOSYSTEM=1 GIT_FLUSH=1 GIT_ICASE_PATHSPECS=1 GIT_REPLACE_REF_BASE=refs/heads/ GIT_ALLOW_PROTOCOL=ext \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=filter.up.smudge GIT_CONFIG_VALUE_0='tr a-z A-Z'; make; printf '%s\n%s\n' "$RC" "$C" > "$TMP/variables" ); { read -r RC; read -r C; } < "$TMP/variables"; OUT="" RUNS=$(( RUNS + 1 ))
+stands "variables: with everything set that talks, or names a program"
+unspied "variables: none of the programs runs"
+is "variables: nothing is said, and the settings that they give count" " SMALL" "$(said) $(cat "$C/b.up")"
+
 # Another process commits all the time.
 world committing; ( for (( i = 0; i < 60; i++ )); do git -C "$O" commit -q --allow-empty -m "$i"; printf '%s\n' "$i" > "$O/a.txt"; git -C "$O" add a.txt; done ) >/dev/null 2>&1 &
 other=$!; CHANGED_WAS=$CHANGED FAILS_WAS=$fails; make >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS; wait "$other"
