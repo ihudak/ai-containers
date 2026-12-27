@@ -110,8 +110,9 @@ env_key_portable() {
 # plugins create), AI_MACHINE_NAME (this machine's name, shown in the container's
 # status line), COLORTERM and TERM (what your terminal draws), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
 # checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_COPIES_DIR
-# (where the copies of your repositories are made, and removed), SANDBOX_CONF (a
-# per-invocation override: it is read before these files load).
+# (where the copies of your repositories are made, and removed), SANDBOX_COPIES_WALL
+# (whether what makes them is confined), SANDBOX_CONF (a per-invocation override: it is
+# read before these files load).
 env_key_machine_only() {
   case "$1" in
     EXTRA_MOUNTS|VAULT_PATH|SPECS_PATH|DOCS_PATH|ARCHITECTURE_REPO_PATH|\
@@ -120,7 +121,7 @@ env_key_machine_only() {
     COPILOT_GITHUB_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|GITHUB_TOKEN|REPO_SEED_IMAGE|\
     GITLAB_TOKEN|GITLAB_HOST|HEROKU_API_KEY|\
     GIT_USER_INITIALS|AI_MACHINE_NAME|COLORTERM|TERM|\
-    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_COPIES_DIR|SANDBOX_CONF) return 0 ;;
+    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_COPIES_DIR|SANDBOX_COPIES_WALL|SANDBOX_CONF) return 0 ;;
   esac
   return 1
 }
@@ -1214,7 +1215,8 @@ _seed_proc() {
     [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
     return 0
   fi
-  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || t=""
+  # Its answer counts, whatever its status: on a busy Mac one goes without the other.
+  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || true
   read -r -a _sp_w <<< "$t"
   (( ${#_sp_w[@]} )) || return 0
   t="${_sp_w[*]}"; printf '%s %s' "$1" "${t// /_}"

@@ -204,6 +204,10 @@ Environment variables:
   SANDBOX_COPIES_IGNORED
                       off leaves the files git ignores (.env, node_modules) out of the copies
                       (default: on).
+  SANDBOX_COPIES_WALL Whether a copy is made by a program that can write to it alone and has no
+                      network: on (default) goes on without that where this machine can never
+                      do it, and says so; must refuses such a launch; off does without it.
+                      From sandbox.local.env or your shell, never sandbox.env.
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container
                       (default: <script_dir>/container.env if present). For
                       in-container app env (DB_HOST, REDIS_URL, ...). Not for secrets.
@@ -10643,7 +10647,8 @@ _launch_copies_sure() {
   local i dir name said
   if ! _git_usable; then
     printf 'ERROR: copies are made with git, and it does not run on this machine.\n' >&2
-    printf '       Install it (on a Mac: xcode-select --install), or launch without copies: SANDBOX_COPIES=off.\n' >&2
+    printf '       Install it (on a Mac: xcode-select --install).\n' >&2
+    copies_read_on
     exit 1
   fi
   _limit_ok SANDBOX_LAUNCHER_MAX "${SANDBOX_LAUNCHER_MAX:-50}"
@@ -10848,7 +10853,7 @@ _launch_copies_exposed() {
         (( rc != 2 )) || exit 1
         if (( rc == 1 )); then
           printf 'ERROR: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
-          printf '       lies in set %s in %s, which is in use by %s: two containers would write to it.\n' "${taken%%/*}" "$which" "${taken#*/}" >&2
+          printf '       lies in set %s in %s, which is %s: two containers would write to it.\n' "${taken%%/*}" "$which" "$(copies_is "${taken#*/}")" >&2
           printf '       End that one first, or launch from the repository that the copy was made from.\n' >&2
           exit 1
         fi

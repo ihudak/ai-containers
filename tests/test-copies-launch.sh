@@ -9,10 +9,15 @@
 #                                                     with the engine in DIR (off_is_today)
 #
 # A case is a function case_<name>, listed in $cases, and starts in a world of its own.
+#
+# Copies are made without copy-wall.sh, which has a test of its own. TEST_COPIES_WALL=on makes
+# them inside: on a Mac, or with a real docker, which the fake one then asks for that alone.
 set -uo pipefail
 # Hermetic: the developer's own pointers must not reach a launch — sandbox.sh
 # mounts them writable and writes into the git repositories it protects there.
 unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
+
+REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)"
 
 cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
@@ -78,7 +83,7 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 mkdir "$TMP/bin"
 cat > "$TMP/bin/docker" <<FAKE_DOCKER
 #!/usr/bin/env bash
-FAKE="$TMP/fake" REPO_DIR="$REPO_DIR"
+FAKE="$TMP/fake" REPO_DIR="$REPO_DIR" REAL_DOCKER="$REAL_DOCKER"
 FAKE_DOCKER
 cat >> "$TMP/bin/docker" <<'FAKE_DOCKER'
 bad() { printf '%s\n' "$*" >> "$FAKE/bad"; echo "docker: a command nobody knows: $*" >&2; exit 125; }
@@ -139,6 +144,9 @@ look() {
   exit "$rc"
 }
 [[ ! -e "$FAKE/dead" ]] || exec sleep 300
+if [[ -n "$REAL_DOCKER" ]]; then
+  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+fi
 case "$1 ${2:-}" in
   'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$FAKE/volumes" "$@" ;;
   'run -it')  shift; mounts "$@"; [[ -e "$FAKE/slow" ]] || echo running > "$FAKE/state"
@@ -152,7 +160,7 @@ case "$1 ${2:-}" in
               echo asked >> "$FAKE/state-asked"
               [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
               cat "$FAKE/state" 2>/dev/null ;;
-  'ps --all') [[ "$*" == *label=ai-containers.judge* ]] || bad "$@" ;;   # looks that never ran: none
+  'ps --all') [[ "$*" == *label=ai-containers.judge* || "$*" == *label=ai-containers.copying* ]] || bad "$@" ;;   # looks and copyings that never ran: none
   'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
               else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
   'image inspect')
@@ -236,7 +244,7 @@ world() {
 RC=0 ERR="$TMP/err" RUN="$TMP/run"
 launcher() {  # the process of a launch: this shell becomes it
   local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL=C
-    AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine
+    AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
   while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
   cd "$LAUNCHER" && exec ${sigpre[@]+"${sigpre[@]}"} env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@"
@@ -258,7 +266,7 @@ STARTED="" sigpre=()
 if env --default-signal=INT true 2>/dev/null; then sigpre=(env '--default-signal=INT,TERM,HUP'); fi
 start() {
   local i text="" file="$FAKE/$1"
-  if [[ "$1" == said:* ]]; then text="${1#said:}" file="$FAKE/none"; fi
+  if [[ "$1" == said:* ]]; then text="${1#said:}" file="$FAKE/none"; elif [[ "$1" == /* ]]; then file="$1"; fi
   shift
   rm -f "${FAKE:?}/run" "${file:?}"
   set -m
@@ -555,6 +563,7 @@ case_bad_value() {
   launch SANDBOX_COPIES=yes restricted .. --no-copies
   refused "a wrong value, whatever --no-copies says" "SANDBOX_COPIES is yes"
   launch SANDBOX_COPIES=$'\e]0;x\a' restricted ..; refused "a value with control characters" "SANDBOX_COPIES is ?]0;x?"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_WALL=yes restricted ..; refused "SANDBOX_COPIES_WALL=yes" "SANDBOX_COPIES_WALL takes on, off or must; it is: yes"
   launch SANDBOX_COPIES=yes --version
   if (( RC == 0 )) && grep -q v0.0.0 "$TMP/out"; then pass "--version answers all the same"; else fail "--version answers all the same (status $RC): $(said)"; fi
 }
@@ -1509,7 +1518,8 @@ case_refused_makes_nothing() {
   old="$TMP/old-git/git"
   printf '#!/bin/sh\nfor last; do :; done\n[ "$last" != version ] || { echo "git version 2.31.9"; exit 0; }\nexec %q "$@"\n' "$(command -v git)" > "$old"; chmod +x "$old"
   launch PATH="$TMP/old-git:$TMP/bin:$PATH" SANDBOX_COPIES=on restricted ..
-  refused "refused_makes_nothing: a git older than 2.32" "git 2.32 or newer is needed, and this is 2.31.9" "./runme.sh --no-copies, or SANDBOX_COPIES=off"
+  refused "refused_makes_nothing: a git older than 2.32" "git 2.32 or newer is needed, and this is 2.31.9" "read on in docs/container-copies.md: When a copy cannot be made"
+  silent_on "refused_makes_nothing: a git older than 2.32: no way round copies is named" "SANDBOX_COPIES"
   nothing_made "refused_makes_nothing: which leaves nothing behind"
   launch PATH="$TMP/old-git:$TMP/bin:$PATH" restricted ..
   is "refused_makes_nothing: which is no matter with copies off" 0 "$RC"
@@ -1558,7 +1568,8 @@ case_refused_makes_nothing() {
   mkdir "$TMP/no-git"
   printf '#!/bin/sh\necho asked >> "%s/no-git-asked"\nexit 1\n' "$TMP" > "$TMP/no-git/git"; chmod +x "$TMP/no-git/git"
   launch PATH="$TMP/no-git:$TMP/bin:$PATH" SANDBOX_COPIES=on restricted ..
-  refused "refused_makes_nothing: a git that does not run" "copies are made with git, and it does not run on this machine" "SANDBOX_COPIES=off"
+  refused "refused_makes_nothing: a git that does not run" "copies are made with git, and it does not run on this machine" "Install it" "read on in docs/container-copies.md: When a copy cannot be made"
+  silent_on "refused_makes_nothing: a git that does not run: no way round copies is named" "SANDBOX_COPIES"
   nothing_made "refused_makes_nothing: which leaves nothing"
 
   # Killed, by a system short of memory for one: nobody pressed Ctrl-C, so it has to be said.
@@ -1763,7 +1774,8 @@ case_seed_image() {
 
   world
   : > "$FAKE/no-seed"
-  launch restricted ..; launch SANDBOX_COPIES=on restricted "$DEV/vault"
+  # (With the wall it takes git inside to know that there is nothing to copy.)
+  launch restricted ..; launch SANDBOX_COPIES=on SANDBOX_COPIES_WALL=off restricted "$DEV/vault"
   is "seed_image: a launch without a copy does not need it" "" "$(cat "$FAKE/built" 2>/dev/null)"
 }
 
@@ -1882,8 +1894,9 @@ case_ctrl_c() {
     world
     # While a copy is made.
     mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
-    printf '#!/usr/bin/env bash\nmkdir "$2"; : > "$2/half"; : > "%s/copying"; sleep 20\n' "$FAKE" > "$LAUNCHER/copy-make.sh"
-    if start copying SANDBOX_COPIES=on restricted ..; then
+    # It is waited for by what it makes there, since inside the wall it writes nowhere else.
+    printf '#!/usr/bin/env bash\nmkdir "$2"; : > "$2/half"; sleep 20\n' > "$LAUNCHER/copy-make.sh"
+    if start "$SETS/bookstore/1/bookstore/half" SANDBOX_COPIES=on restricted ..; then
       is "ctrl_c: the premise: the set is held while a copy is made" "1 " "$(held bookstore)"
       signal "$signal"; ended "$signal while a copy is made"
       is "ctrl_c: $signal while a copy is made: there is no container" "" "$(cat "$RUN")"
