@@ -2301,10 +2301,11 @@ ai_containers_provenance_labels() {   # <dir> [<iso-8601 utc>] → one --label a
 # reaches the process blocked in open, not a shell above it.
 _ac_read_secs=3
 # What timeout(1) does, for perl -e: <seconds> <command>…, with its status, or 124 where it was
-# ended. With what the command has started, in a process group of its own, as timeout(1) does it;
-# a Ctrl-C does not come to that group, so it is handed on, and perl then dies of it itself, or
-# bash would take it as dealt with and go on. For a system without timeout(1), as a Mac before macOS 27 that has no coreutils of
+# ended. For a system without timeout(1), as a Mac before macOS 27 that has no coreutils of
 # Homebrew's: perl is there on each. No blank in it, since callers split it into words.
+#   The command has a process group of its own, so that what it has started ends with it. A
+# Ctrl-C does not come to that group, so it is handed on; and perl then dies of it itself, or
+# bash would take it as dealt with and go on.
 # shellcheck disable=SC2016  # perl's variables
 _ac_perl_timeout='$t=shift;$p=fork;exit(125)if(!defined($p));if(!$p){setpgrp(0,0);exec{$ARGV[0]}(@ARGV);exit(127)}setpgrp($p,0);$SIG{ALRM}=sub{kill(-9,$p);waitpid($p,0);exit(124)};$SIG{INT}=$SIG{TERM}=$SIG{HUP}=sub{kill(-9,$p);$SIG{$_[0]}=q(DEFAULT);kill($_[0],$$)};alarm($t);waitpid($p,0);exit($?&127?128+($?&127):$?>>8)'
 _ac_read_bounded() {

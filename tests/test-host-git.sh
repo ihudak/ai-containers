@@ -60,7 +60,9 @@ is "PATH: an empty entry goes, wherever it is" "/x:/usr/bin:/bin" "$(path_after 
 is "PATH: so do . and other relative ones" "/x:/bin" "$(path_after '.:/x:bin:./node_modules/.bin:../y:/bin')"
 # A ~ that nobody expanded, as in PATH="~/bin:$PATH", bash takes for the home folder by itself; the
 # programs that it starts do not, and look in a folder of that name where they are.
+# shellcheck disable=SC2088  # that it does not expand is the point, here and below
 is "PATH: ~ and ~/bin are the home folder, as they are to bash" "/h m:/h m/bin:/x" "$(HOME="/h m" path_after '~:~/bin:/x')"
+# shellcheck disable=SC2088
 is "PATH: not with a home that is no whole path, or none" "/x /x" "$(HOME=h path_after '~/bin:/x') $(unset HOME; path_after '~/bin:/x')"
 is "PATH: a ~ elsewhere, and another's home, go" "/x" "$(HOME=/h path_after 'a~/bin:~nobody-of-that-name/bin:~root/bin:/x')"
 is "PATH: one with no whole path is not left empty" "/usr/bin:/bin" "$(path_after '.:')"

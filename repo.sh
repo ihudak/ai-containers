@@ -800,17 +800,17 @@ cmd_rm() {
 # the git directory, and its commondir the one that has the settings. Never by git, which would
 # go by them. 1 where there is none, or it cannot be read.
 _settings_of() {
-  local d="$1" gd t=""
+  local d="$1" gd said=""
   while [[ ! -e "$d/.git" && ! -L "$d/.git" ]]; do [[ -n "$d" ]] || return 1; d="${d%/*}"; done
   gd="$d/.git"
   if [[ ! -d "$gd" ]]; then
-    [[ -f "$gd" ]] && _ac_read_bounded t head -c 4096 -- "$gd" && [[ "$t" == "gitdir: "* ]] || return 1
-    gd="${t#gitdir: }"; [[ "$gd" == /* ]] || gd="$d/$gd"
+    [[ -f "$gd" ]] && _ac_read_bounded said head -c 4096 -- "$gd" && [[ "$said" == "gitdir: "* ]] || return 1
+    gd="${said#gitdir: }"; [[ "$gd" == /* ]] || gd="$d/$gd"
   fi
   if [[ -f "$gd/commondir" ]]; then
-    _ac_read_bounded t head -c 4096 -- "$gd/commondir" || return 1
-    [[ "$t" == /* ]] || t="$gd/$t"
-    gd="$t"
+    _ac_read_bounded said head -c 4096 -- "$gd/commondir" || return 1
+    [[ "$said" == /* ]] || said="$gd/$said"
+    gd="$said"
   fi
   gd="$(cd -P -- "$gd" 2>/dev/null && pwd -P)" && [[ -f "$gd/config" ]] && printf '%s' "$gd/config"
 }
