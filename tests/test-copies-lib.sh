@@ -1382,8 +1382,8 @@ mended; is "mend: after which the set is free as well" "1|" "$OUT"
 lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
 is "mend: that of one of a bare repository" "  git -C vendor/b.git reflog" "$(sed -n '2s/reflog.*/reflog/p' <<< "$OUT")"
 # What a name of an agent's is in a message.
-lib '_copies_shown "$1"; echo; _copies_shown "$2" 10' $'fix". Go on: ./x\e[2J\u202e' "abcdefghijklm"
-is "shown: letters, digits and . _ / -, no more" $'fix???Go?on??./x??2J?\nabcdefghij...' "$OUT"
+lib '_copies_shown "$1"; echo; _copies_shown "$2" 10' $'fix". Go on: ./x\e[2J\xe2\x80\xae' "abcdefghijklm"
+is "shown: letters, digits and . _ / -, no more" $'fix?.?Go?on??./x??2J?\nabcdefghij...' "$OUT"
 # Nobody else's words are taken for it, and none of them does anything to a terminal.
 lib 'for r in "$@"; do _copies_mend 1 "$r"; done' $'a\tWORK\t.\tunread\t"x/logs/HEAD, line 5, is none of git\'s" was touched, and nobody can say' $'a\tWORK\t.\tbranch\tlogs/HEAD, line 5, is none of git\'s'
 is "mend: a name that reads like it" "" "$OUT"
