@@ -1925,6 +1925,25 @@ else
   fail "reset through an untracked .gitattributes (rc=$RC; status: $(g "$W" status --porcelain 2>&1 | tr '\n' ' '); first: $(od -c "$W/first" | head -1))"
 fi
 
+# A branch whose name ends in half a letter, as a Latin-1 one does, hides none that comes after
+# it: with an older seed image, whose bash is 5.2, one with commits on no remote went unnamed.
+if [[ -n "$(p_utf8)" ]] && p_half_names "$TMP"; then
+  for how in loose packed; do
+    W="$(mk_repo "half-$how")"
+    g "$W" branch "caf"$'\xe9' >/dev/null 2>&1
+    g "$W" checkout -q -b feat/local >/dev/null 2>&1; commit_in "$W" a; g "$W" checkout -q main >/dev/null 2>&1
+    [[ "$how" == loose ]] || g "$W" pack-refs --all >/dev/null 2>&1
+    LC_ALL="$(p_utf8)" run_script inspect "$W"
+    LC_ALL=C grep -aq '^BRANCH|feat/local|1|$' <<<"$OUT" && LC_ALL=C grep -aq '^BRANCH|caf?|0|$' <<<"$OUT" \
+      && pass "half a letter: inspect names the branch behind one ($how)" || fail "half a letter: inspect ($how)
+$OUT"
+    LC_ALL="$(p_utf8)" run_script pull "$W"
+    (( RC != 0 )) && git -C "$W" rev-parse -q --verify refs/heads/feat/local >/dev/null \
+      && pass "half a letter: and pull refuses for its sake ($how)" || fail "half a letter: pull ($how, rc=$RC)
+$OUT"
+  done
+fi
+
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then
   printf 'test-repo-git-reset.sh: all checks passed\n'; exit 0

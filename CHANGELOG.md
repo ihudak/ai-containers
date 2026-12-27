@@ -41,6 +41,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   other places where a launch reads what a repository holds. To have it, update and
   sync as for the entry above; it holds from the next launch, with no build of its
   own.
+- **`repo.sh sync` and `reset` no longer miss a branch behind one whose name ends in
+  half a letter**, as an old Latin-1 name does. The list before the question did not
+  name it, and a sync did not stop for commits of it that are on no remote, so they
+  could be lost. So since v0.11.0, and only where the seed image is an old one:
+  `repo.sh` makes that image once, and one made up to v0.10.7 has a bash that reads
+  so. Update and sync as above; the image can stay as it is. To see whether yours is
+  that old: `docker run --rm --entrypoint bash ai-containers-seed --version` says 5.2.
 
 ## v0.14.0 — 2026-12-24
 
