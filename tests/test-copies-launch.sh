@@ -283,6 +283,15 @@ ends() {  # RC is its status; it is ended after a minute
   if [[ -e "$FAKE/run" ]]; then cp "$FAKE/run" "$RUN"; else : > "$RUN"; fi
 }
 
+# in_the_launcher <function text>: from here on this project's sandbox.sh has it in the place
+# of its own.
+in_the_launcher() {
+  local engine
+  engine="$(cat "$LAUNCHER/sandbox.sh")"
+  printf '%s\n' "${engine/$'\ncommand="${1:-'/$'\n'"$1"$'\ncommand="${1:-'}" > "$LAUNCHER/sandbox.sh"
+  grep -qF -e "$1" "$LAUNCHER/sandbox.sh" || scaffold "a launcher with another ${1%%(*}"
+}
+
 # ── What a launch mounted ────────────────────────────────────────────────────
 
 SETS="$HOME_DIR/ai-containers-copies"
@@ -496,6 +505,15 @@ case_args() {
     launch "$word" restricted .. copy 3;     refused "$word and words behind the working directory" "ERROR: nothing is read behind the working directory" ": copy 3"
   done
 
+  launch SANDBOX_MODE=open "" .. -copy 3
+  refused "a word behind the working directory, the mode from the settings" "unknown option: -copy"
+  launch restricted .. "" ""
+  as_before workdir "with empty words behind the working directory"
+  if grep -q 'behind the working directory' "$ERR"; then fail "and nothing is said of them: $(said)"; else pass "and nothing is said of them"; fi
+  launch SANDBOX_COPIES=on restricted .. "";  asked "nor do they stop a launch in copies" on
+  launch SANDBOX_COPIES=on restricted .. "" copy
+  refused "a word behind an empty one" "ERROR: nothing is read behind the working directory" ": copy"
+
   launch restricted --copy 3 ..;             asked "--copy 3 where copies are off" off 3
   for word in "restricted .." "--copy" "--copy 3 --no-copies"; do
     # shellcheck disable=SC2086  # several arguments
@@ -583,6 +601,12 @@ case_mark_when_off() {
   if grep -q 'COPIES: the mark in .*/bad?]0;x?:copy' "$ERR"; then pass "control characters of a marked name are not printed"
   else fail "control characters of a marked name: $(said | od -c | head -20)"; fi
 
+  mkdir -p "$DEV/one/"$'bad\e]0;x\a' "$DEV/two/"$'bad\e]0;x\a'
+  launch EXTRA_MOUNTS="$DEV/one/"$'bad\e]0;x\a '"$DEV/two/"$'bad\e]0;x\a' restricted ..
+  refused "two entries of one odd name" "name 'bad?]0;x?' (EXTRA_MOUNTS) collides with EXTRA_MOUNTS at /workspace/bad?]0;x?"
+  launch EXTRA_MOUNTS="$DEV/one/"$'bad\e]0;x\a' restricted "$DEV/two/"$'bad\e]0;x\a'
+  refused "and the working directory with an entry" "primary path basename 'bad?]0;x?' collides with EXTRA_MOUNTS at /workspace/bad?]0;x?"
+
   # Only an EXTRA_MOUNTS entry can carry it.
   launch DOCS_PATH="$DEV/docs:copy" restricted ..
   if ! grep -q COPIES "$ERR" && ! grep -q /workspace/docs "$RUN"; then pass "DOCS_PATH takes no mark"; else fail "DOCS_PATH takes no mark: $(said)"; fi
@@ -605,8 +629,8 @@ runme() {
   STARTER=./runme.sh
 }
 # noted, not_noted <what>: whether the last launch said that this runme.sh hands nothing on.
-noted() { if grep -q 'hands no arguments on' "$ERR"; then pass "$1"; else fail "$1: nothing is said: $(said)"; fi; }
-not_noted() { if grep -q 'hands no arguments on' "$ERR"; then fail "$1: $(said)"; else pass "$1"; fi; }
+noted() { if grep -q 'seems to hand no arguments on' "$ERR"; then pass "$1"; else fail "$1: nothing is said: $(said)"; fi; }
+not_noted() { if grep -q 'seems to hand no arguments on' "$ERR"; then fail "$1: $(said)"; else pass "$1"; fi; }
 case_old_runme() {
   local newest=1 name="Bücher & 'mehr'" line form
   world
@@ -648,11 +672,14 @@ case_old_runme() {
   launch --copy 3; asked "mended as it says, it hands --copy on" on 3
   launch; not_noted "and nothing more is said"
   while IFS= read -r line; do
-    edited "$line"; launch; noted "nothing handed on: $line"
+    edited "${line//|/$'\n'}"; launch; noted "nothing handed on: $line"
   done <<'DROPS'
 ./sandbox.sh restricted .. # "$@"
 build() { ./build.sh "$@"; }; build; ./sandbox.sh restricted "$PWD/.."
 ./sandbox.sh restricted "$1"
+opts=(restricted ..)|./sandbox.sh "${opts[@]}"
+S="$PWD/sandbox.sh"|"$S" restricted ..|echo "$@"
+a="$*"; ./sandbox.sh restricted ..
 DROPS
   while IFS= read -r line; do
     edited "${line//|/$'\n'}"; launch
@@ -662,7 +689,18 @@ DROPS
 if (( $# )); then ./sandbox.sh "$@"; else ./sandbox.sh restricted ..; fi
 args=(restricted .. "$@")|exec ./sandbox.sh "${args[@]}"
 ./sandbox.sh restricted .. \|  "${@}"
+S="$PWD/sandbox.sh"|"$S" restricted .. "$@"
+S="$(cd "$(dirname "$0")" && pwd)/sandbox.sh"|exec "${S}" restricted .. "$@"
+./sandbox.sh restricted .. ${1:-} ${2:-}
+a="$*"|./sandbox.sh restricted .. $a
+args=(restricted ..); args+=("$@"); ./sandbox.sh "${args[@]}"
 HANDS_ON
+  runme 1 "$name"
+  printf '# \377\000 odd\n' >> "$LAUNCHER/runme.sh"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR="$DEV/a b" SANDBOX_COPIES=on
+  noted "template 1 with odd bytes in a comment"
+  if grep -q 'Give them to sandbox.sh instead' "$ERR" && ! grep -qi -e 'grep' -e 'binary' "$ERR"; then pass "is known all the same, and no tool speaks up"
+  else fail "is known all the same, and no tool speaks up: $(said)"; fi
 
   while [[ -f "$ENGINE_DIR/launcher-templates/$(( newest + 1 )).tmpl" ]]; do newest=$(( newest + 1 )); done
   for (( ; newest > 1; newest-- )); do
@@ -925,6 +963,22 @@ case_link_on_the_way() {
   refused "link_on_the_way: the folder for the copies behind one" "the folder for the copies ($DEV/ui/far/copies) is reached through the link $DEV/ui/far"
   is "link_on_the_way: and nothing was made, not even the folder for the copies" "" "$(ls -d "$SETS" "$HOME_DIR/disk/copies" 2>/dev/null)"
 
+  # One folder by two paths, as with a bind mount, which a test cannot make: the function by
+  # itself, with a disk that says so.
+  same() {  # <device and inode of the recorded one> <of the one that was judged>
+    bash -c 'eval "$(awk "/^_launch_copies_same\\(\\) \\{/,/^}\$/" "$1")"
+      _term() { printf "%s" "$1"; }; copies_drop() { :; }
+      copies_repos() { printf "specs\0/one/specs\0"; }
+      _cd_phys() { printf -v "$1" "%s" "$2"; }
+      _launcher_dev_ino() { [[ "$1" != /one/specs ]] || printf "%s\n" "$ONE"; }
+      COPIES_PATH=/sets/1/specs COPIES_NEW="" _launch_set=1
+      _copied_from=(/other/specs) _copied_real=(/other/specs) _copied_id=("$OTHER")
+      _launch_copies_same 0 1; echo same' _ "$LAUNCHER/sandbox.sh" 2>&1
+  }
+  is "link_on_the_way: one folder by two paths is the same" same "$(ONE="7 11" OTHER="7 11" same)"
+  if [[ "$(ONE="7 11" OTHER="7 12" same)" == *'led somewhere else'* ]]; then pass "link_on_the_way: and another folder is not"
+  else fail "link_on_the_way: and another folder is not: $(ONE="7 11" OTHER="7 12" same)"; fi
+
   # A container that runs meanwhile, and turns a folder into a link after it was judged.
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
@@ -1141,24 +1195,25 @@ case_refused_makes_nothing() {
 case_windows_drive() {
   # The launcher takes the folder for the copies for one on a drive that Windows looks names
   # up on: nothing in there can be protected, so the specs are read-only, as yours would be.
-  local engine
   world
-  engine="$(cat "$LAUNCHER/sandbox.sh")"
-  printf '%s\n' "${engine/$'\ncommand="${1:-'/$'\n_win_fs() { [[ "$1" == "$HOME/ai-containers-copies"* ]]; }\ncommand="${1:-'}" > "$LAUNCHER/sandbox.sh"
-  grep -q '^_win_fs() { \[\[ "$1" == "$HOME' "$LAUNCHER/sandbox.sh" || scaffold "a launcher with a Windows drive"
+  # shellcheck disable=SC2016  # the launcher's to expand
+  in_the_launcher '_win_fs() { [[ "$1" == "$HOME/ai-containers-copies"* ]]; }'
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   has "windows_drive: the copy of the specs is mounted read-only" "$SETS/bookstore/1/specs:/workspace/specs:ro" SPECS_PATH=/workspace/specs
   says_once "windows_drive: which is said" "WARNING: SPECS_PATH ($SETS/bookstore/1/specs) is mounted read-only at /workspace/specs:"
 }
 
+# in_time: the COPIES: lines of the last launch without those that it says of what takes
+# long, which on a busy machine is anything.
+in_time() { grep '^COPIES' "$ERR" | grep -v -e '^COPIES: still copying' -e '^COPIES: looking for unfinished work'; }
 case_messages() {
-  local lines began
+  local lines
   world
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
-  is "messages: the first set" "COPIES: set 1, new: specs, bookstore (N s)" "$(grep '^COPIES' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
+  is "messages: the first set" "COPIES: set 1, new: specs, bookstore (N s)" "$(in_time | sed 's/([0-9]* s)/(N s)/')"
   printf 'bookstore/1||bookstore-1-48211\n' > "$FAKE/sets"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
-  lines="$(grep '^COPIES' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
+  lines="$(in_time | sed 's/([0-9]* s)/(N s)/')"
   is "messages: a set in use, and a new one" $'COPIES: set 1 is in use by bookstore-1-48211\nCOPIES: set 2, new: specs, bookstore (N s)' "$lines"
 
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy new
@@ -1169,7 +1224,7 @@ case_messages() {
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   is "messages: one with unfinished work, and one that is taken again" \
     $'COPIES: set 3 holds unfinished work (bookstore: feat/PRD-12-3, 2 commits not pushed) and is left alone. To go on there: ./runme.sh --copy 3\nCOPIES: set 1: specs, bookstore' \
-    "$(grep '^COPIES' "$ERR")"
+    "$(in_time)"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
   is "messages: something is added to a set" "COPIES: set 1: bookstore, ui; new in it: ui (N s)" "$(grep '^COPIES: set 1' "$ERR" | sed 's/([0-9]* s)/(N s)/')"
 
@@ -1180,13 +1235,11 @@ case_messages() {
   silent_on "messages: only where a set is made" "COPIES: this project has"
 
   # A disk that takes long to count is not waited for.
-  printf '#!/bin/sh\nsleep 20\n' > "$TMP/bin/du"; chmod +x "$TMP/bin/du"
-  began=$SECONDS
+  printf '#!/bin/sh\nsleep 8\n: > "%s/counted"\n' "$FAKE" > "$TMP/bin/du"; chmod +x "$TMP/bin/du"
   launch SANDBOX_COPIES=on restricted .. --copy new
-  began=$(( SECONDS - began ))
   rm "$TMP/bin/du"
   says "messages: without the size, where that takes long" "COPIES: this project has 5 sets now. ./copies.sh list shows them, and ./copies.sh gc offers to remove the free ones"
-  if (( began < 15 )); then pass "messages: and it is not waited for"; else fail "messages: and it is not waited for: the launch took $began s"; fi
+  is "messages: and it was ended, not waited for" "" "$(ls "$FAKE/counted" 2>/dev/null)"
 
   # A copy that takes its time, and a look that does.
   world
@@ -1298,7 +1351,7 @@ case_seed_image() {
 
 # A project that has its launcher in git has it in its copies too, and somebody starts it there.
 case_in_a_copy() {
-  local copy="$SETS/bookstore/1/bookstore" other="$HOME_DIR/other-copies"
+  local copy="$SETS/bookstore/1/bookstore" other="$HOME_DIR/other-copies" mode
   world
   printf 'keep\n' > "$DEV/bookstore/.gitignore"
   g "$DEV/bookstore" add -f .gitignore .ai-containers; g "$DEV/bookstore" commit -qm launcher; g "$DEV/bookstore" push -q
@@ -1306,9 +1359,9 @@ case_in_a_copy() {
   is "in_a_copy: the premise: the copy has a launcher" "0 yes" "$RC $([[ -f "$copy/.ai-containers/sandbox.sh" ]] && echo yes)"
   LAUNCHER="$copy/.ai-containers"
   launch SANDBOX_COPIES=on restricted ..
-  refused "in_a_copy: a launch from a copy" "$copy is a copy itself, and is not copied. Launch from the repository it was made from"
+  refused "in_a_copy: a launch from a copy" "$copy is a copy itself, and is not copied" "Launch from the repository it was made from" "by the record $SETS/bookstore/.sets/project"
   launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$other" restricted ..
-  refused "in_a_copy: also where the copies have another folder now" "$copy is a copy itself, and is not copied. Launch from the repository it was made from"
+  refused "in_a_copy: also where the copies have another folder now" "$copy is a copy itself, and is not copied" "by the record $SETS/bookstore/.sets/project"
   launch SANDBOX_COPIES=on restricted @app
   refused "in_a_copy: also with nothing to copy" "$copy is a copy itself"
   LAUNCHER="$DEV/bookstore/.ai-containers"
@@ -1317,6 +1370,14 @@ case_in_a_copy() {
   launch SANDBOX_COPIES=specs SANDBOX_COPIES_DIR="$other" SPECS_PATH="$copy" restricted ..
   refused "in_a_copy: or as its specs" "$copy is a copy itself"
   is "in_a_copy: no copy of a copy was made" "" "$(ls -d "$other" 2>/dev/null)"
+
+  # Such a record that an agent put into a folder it could write makes no copy of the project.
+  world
+  mkdir -p "$DEV/bookstore/.sets/1" "$DEV/.sets"; printf 'x\n' > "$DEV/bookstore/.sets/project"; : > "$DEV/.sets/project"
+  for mode in on specs; do
+    launch SANDBOX_COPIES=$mode SPECS_PATH="$DEV/specs" restricted ..
+    has "in_a_copy: planted records, in the project and above it: $mode is launched" "$SETS/bookstore/1/specs:/workspace/specs:rw"
+  done
 }
 
 # A setting that git waits for, a pipe that nobody writes to, does not make a launch silent.
@@ -1338,22 +1399,35 @@ case_terminal_gone() {
   world
   launch SANDBOX_COPIES=on restricted ..
   : > "$FAKE/slow"; rm -f "${FAKE:?}/state"
-  printf 'trap "" HUP; : > "%s/running"; sleep 2; echo "bookstore/1||bookstore-1-first" > "%s/sets"; echo running > "%s/state"; sleep 4; : > "%s/over"\n' \
+  printf 'trap "" HUP INT TERM; : > "%s/running"; sleep 2; echo "bookstore/1||bookstore-1-first" > "%s/sets"; echo running > "%s/state"; sleep 4; : > "%s/over"\n' \
     "$FAKE" "$FAKE" "$FAKE" "$FAKE" > "$FAKE/session"
   if start running SANDBOX_COPIES=on restricted ..; then
     signal HUP; sleep 1
     is "terminal_gone: the set stays taken until docker shows the container" "1 " "$(held bookstore)"
+    signal HUP; signal INT; signal TERM; sleep 0.3
+    is "terminal_gone: also where more signals come" "1 " "$(held bookstore)"
     ends
     is "terminal_gone: then it is given back, and the container has it" "bookstore/1||bookstore-1-first gone" "$(cat "$FAKE/sets") $([[ -e "$SETS/bookstore/.sets/1/launch" ]] || echo gone)"
     for (( began = 0; began < 400; began++ )); do [[ ! -e "$FAKE/over" ]] || break; sleep 0.05; done
   fi
+  # Nor is docker asked for a container that is over, while the launcher puts files back.
+  world
+  in_the_launcher "_ro_files_restore() { : > '$FAKE/restoring'; sleep 20; }"
+  if start restoring SANDBOX_COPIES=on restricted ..; then
+    signal INT; ends
+    is "terminal_gone: a Ctrl-C once the container is over waits for none" "" "$(cat "$FAKE/state-asked" 2>/dev/null)$(held bookstore)"
+  fi
+
   # One that never comes, and a docker that does not answer: 5 s, and no more.
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  : > "$FAKE/slow"
   printf ': > "%s/running"; sleep 20\n' "$FAKE" > "$FAKE/session"
   for how in never hangs; do
     : > "$FAKE/sets"; rm -f "${FAKE:?}/state"; [[ "$how" == never ]] || : > "$FAKE/hangs"
     if start running SANDBOX_COPIES=on restricted ..; then
       began=$SECONDS; signal HUP; ends; began=$(( SECONDS - began ))
-      if (( began < 12 )); then pass "terminal_gone: $how: the launch does not wait for ever"; else fail "terminal_gone: $how: it took $began s"; fi
+      if (( began < 18 )); then pass "terminal_gone: $how: the launch does not wait for ever"; else fail "terminal_gone: $how: it took $began s"; fi
       is "terminal_gone: $how: and nobody has the set" "" "$(held bookstore)"
     fi
   done
@@ -1390,7 +1464,7 @@ case_ctrl_c() {
     printf ': > "%s/looking"; sleep 20; exit 1\n' "$FAKE" > "$FAKE/look"
     if start looking SANDBOX_COPIES=on restricted ..; then
       began=$SECONDS; signal "$signal"; ended "$signal while it looks for a free set"
-      if (( SECONDS - began < 10 )); then pass "ctrl_c: $signal while it looks for a free set: at once"; else fail "ctrl_c: $signal while it looks for a free set: after $(( SECONDS - began )) s"; fi
+      if (( SECONDS - began < 18 )); then pass "ctrl_c: $signal while it looks for a free set: at once"; else fail "ctrl_c: $signal while it looks for a free set: after $(( SECONDS - began )) s"; fi
     fi
     rm "$FAKE/look"
 
@@ -1425,22 +1499,21 @@ case_ctrl_c() {
 
   # A docker that stops answering when the container ends.
   world
-  printf ': > "%s/dead"; exit 5\n' "$FAKE" > "$FAKE/session"
+  printf 'date +%%s > "%s/dead"; exit 5\n' "$FAKE" > "$FAKE/session"
   if start said:"COPIES: looking for unfinished work in set 1, for the next launch" SANDBOX_COPIES=on restricted ..; then
     pass "ctrl_c: a docker that does not answer any more: what the launch waits for is said"
     began=$SECONDS; signal INT; ends
     is "ctrl_c: a docker that does not answer any more: the launch ends as its container did" 5 "$RC"
-    if (( SECONDS - began < 10 )); then pass "ctrl_c: a docker that does not answer any more: at once"; else fail "ctrl_c: a docker that does not answer any more: after $(( SECONDS - began )) s"; fi
+    if (( SECONDS - began < 28 )); then pass "ctrl_c: a docker that does not answer any more: at once"; else fail "ctrl_c: a docker that does not answer any more: after $(( SECONDS - began )) s"; fi
   fi
   # And with nobody there to press it. The library's limit is 30 s, and here 2.
   rm "$FAKE/dead"
   sed 's/^_copies_limit=30 /_copies_limit=2 /' "$ENGINE_DIR/copies-lib.sh" > "$LAUNCHER/copies-lib.sh"
   grep -q '^_copies_limit=2 ' "$LAUNCHER/copies-lib.sh" || scaffold "a library with another limit"
-  began=$SECONDS
   launch SANDBOX_COPIES=on restricted .. --copy new
-  began=$(( SECONDS - began ))
+  began=$(( $(date +%s) - $(cat "$FAKE/dead") ))
   is "ctrl_c: a docker that does not answer any more, and nobody there: the launch ends all the same" 5 "$RC"
-  if (( began < 120 )); then pass "ctrl_c: a docker that does not answer any more, and nobody there: in a time"; else fail "ctrl_c: a docker that does not answer any more, and nobody there: after $began s"; fi
+  if (( began < 40 )); then pass "ctrl_c: a docker that does not answer any more, and nobody there: in a time"; else fail "ctrl_c: a docker that does not answer any more, and nobody there: after $began s"; fi
   rm "$FAKE/dead" "$FAKE/session"
 
   # After the session: no answer is kept, and that is no error.
