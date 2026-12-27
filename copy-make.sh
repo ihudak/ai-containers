@@ -1125,6 +1125,7 @@ names_inside() {
   done
   return 1
 }
+shown() { _ac_term "${1:0:300}"; (( ${#1} <= 300 )) || printf '…'; }      # <command>, for a message
 # in_repository <path>, for names_inside(): whether the original's checkout has that, or the
 # commit that is checked out here.
 in_repository() { [[ -n "$checkout" && -e "$checkout/$1" ]] || into "$to" "$folder" cat-file -e "HEAD:$1" 2>/dev/null; }
@@ -1159,7 +1160,7 @@ allowed_filters() {
     smudge="${own["$key.smudge"]:-}" process="${own["$key.process"]:-}"
     if [[ -n "$smudge$process" ]]; then
       if ! written "$name" "$smudge" "$process"; then
-        LEFT["/$name"]="the repository's own settings name its program, and a container can have written them. If it is yours, set it in your global git configuration, for the copies to come"
+        LEFT["/$name"]="the repository's own settings name its program, and a container can have written them: $(shown "${process:-$smudge}"). Read that first: set in your global git configuration, as filter.$(_ac_term "$name").$([[ -n "$process" ]] && printf process || printf smudge), it runs for every repository that asks for a filter of this name"
       elif path="$(type -P "$PROGRAM")" && outside "$path"; then
         [[ -z "$PROCESS" ]] || setting "$key.process" "$PROCESS"
         setting "$key.smudge" "$SMUDGE"; setting "$key.required" true
@@ -1416,6 +1417,8 @@ info() {
   } > "$to/info/exclude.new" 2>"$ERR" && mv -f "$to/info/exclude.new" "$to/info/exclude" 2>"$ERR"
 }
 
+# For a message that has a git command for the original.
+READ_FIRST="git runs what .git/config and .git/hooks name: if a container can have written this folder, read those two first."
 # default_branch, for repository(): sets default to the branch that origin/HEAD names,
 # else to main or master, where origin has one of the two. In a submodule nothing
 # depends on it, but copy-judge.sh wants there to be one.
@@ -1431,12 +1434,18 @@ default_branch() {
   done
   if [[ -n "$commit" ]]; then default="${likely[0]:-${names[0]:-}}"; return; fi
   if (( ${#likely[@]} != 1 )); then
-    # What set-head asks the remote for has to be here: a clone of one branch lacks it.
+    # A clone of one branch lacks the others, and does not know which is the default.
     for line in "${ALL[@]}"; do [[ "$line" != remote.origin.fetch$'\n'*'refs/heads/*:refs/remotes/origin/*' ]] || all=1; done
+    first="${likely[0]:-${names[0]:-}}" name="$common/refs/remotes/origin/HEAD"
+    if [[ -n "$all" && -n "$first" && ! -d "$stand/reftable" && ! -L "$common/refs" && ! -L "$common/refs/remotes" && ! -L "$common/refs/remotes/origin" ]]; then
+      die "origin/HEAD is not set, so the default branch is not known; origin has $(and_more "$first" "${#names[@]}"). This says that it is $(_ac_term "$first"), without starting git, which would run what .git/config names:"$'\n'"  $([[ -d "${name%/*}" ]] || printf 'mkdir -p %s && ' "$(_ac_q "${name%/*}")")rm -f $(_ac_q "$name") && printf '%s\\n' $(_ac_q "ref: refs/remotes/origin/$first") > $(_ac_q "$name")"
+    fi
+    # What set-head asks the remote for has to be here.
+    first=""
     if [[ -z "$all" ]]; then
       first="git remote set-branches origin '*' && git fetch origin && "
     elif (( ${#names[@]} == 0 )); then first="git fetch origin && "; fi
-    die "origin/HEAD is not set, so the default branch is not known. Run in $(_ac_term "$ORIGINAL"): ${first}git remote set-head origin -a"
+    die "origin/HEAD is not set, so the default branch is not known. $READ_FIRST Then, in $(_ac_term "$ORIGINAL"):"$'\n'"  ${first}git remote set-head origin -a"
   fi
   default="${likely[0]}"
 }
@@ -1522,11 +1531,11 @@ repository() {
   [[ -z "$IGNORED" || -z "$checkout" ]] || ignored
   if ! files; then
     line="the files cannot be written: $(reason)"
-    [[ -z "$PARTIAL" ]] || line+=$'\n'"The original is a partial clone, and what only the remote has is not fetched. This gets it, run in $(_ac_term "${checkout:-$gd}"): git diff --stat HEAD $(_ac_q "${commit:-origin/$default}")"
+    [[ -z "$PARTIAL" ]] || line+=$'\n'"The original is a partial clone, and what only the remote has is not fetched. $READ_FIRST Then this gets it, in $(_ac_term "${checkout:-$gd}"): git diff --stat HEAD $(_ac_q "${commit:-origin/$default}")"
     die "$line"
   fi
   line="$(grep -c '^Error downloading object: ' "$ERR")"
-  (( line == 0 )) || say NOTE "$line LFS files are pointers in the copy, since the original does not have their content; git lfs pull gets it"
+  (( line == 0 )) || say NOTE "$line LFS files are pointers in the copy, since the original does not have their content; in a container git lfs pull gets it"
   rm -rf "${to:?}"/lfs/{logs,tmp,cache}
   [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; }
   INDEXES+=("$to/index")
@@ -1600,7 +1609,7 @@ submodules() {
     fi
     git_dir_of "${places[@]}"
     if [[ -n "$source" ]]; then repository "$source" "$shared" "$work" "${to#"$DEST/"}/modules/$name" "${in_copy:+$in_copy/}$path" "$at"
-    else say NOTE "the submodule $(_ac_term "$path") is not checked out in the copy, since the original does not have its commit; git submodule update --init gets it"; fi
+    else say NOTE "the submodule $(_ac_term "$path") is not checked out in the copy, since the original does not have its commit; in a container git submodule update --init gets it"; fi
   done
 }
 
@@ -1694,11 +1703,12 @@ its_git="$(there "$ORIGINAL" rev-parse --absolute-git-dir 2>"$ERR")" || die "git
 physical "$its_git" its_git && hold "$its_git" GITDIR || die "the original's git directory may not be entered"
 its_common="$(there / --git-dir="$its_git" rev-parse --path-format=absolute --git-common-dir 2>"$ERR")" || die "git cannot read $(_ac_term "$its_git"): $(reason)"
 physical "$its_common" its_common && hold "$its_common" COMMON || die "the original's git directory may not be entered"
+NOT_YOURS="If you did not set this up, remove $(_ac_term "$ORIGINAL/.git"), and nothing else. Only if that directory is this folder's own,"
 [[ ! -L "$ORIGINAL/.git" ]] || way_from "$ORIGINAL" "$its_git" rest \
-  || die "$(_ac_term "$ORIGINAL/.git") is a link that leads out of the original, which a container can turn. Put a file with this line in its place: gitdir: $(_ac_term "$its_git")"
+  || die "$(_ac_term "$ORIGINAL/.git") is a link to $(_ac_term "$its_git"), and a container can have made that. $NOT_YOURS put a file in its place with this line: gitdir: $(_ac_term "$its_git")"
 if ! its_own; then
-  [[ "$its_git" == "$its_common" ]] || die "the original has its branches and objects in another repository, which does not have this folder among its worktrees, and a container can have written that: $(_ac_term "$its_common"). Only if they are this folder's own, run: git -C $(_ac_q "$ORIGINAL") worktree repair"
-  die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, and a container can have written that: $(_ac_term "$its_git"). Only if that is this folder's own, run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL")"
+  [[ "$its_git" == "$its_common" ]] || die "the original has its branches and objects in another repository, $(_ac_term "$its_common"), which does not have this folder among its worktrees. A container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") worktree repair"
+  die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, $(_ac_term "$its_git"), and a container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL")"
 fi
 # No entry for what lies in the original, as .git does.
 BASES=("$ORIGINAL") HELD=("$HERE")

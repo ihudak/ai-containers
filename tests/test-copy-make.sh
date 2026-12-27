@@ -141,10 +141,10 @@ refused() {
 is() {  # <what> <expected> <got>
   if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [$2], got [$3]"; fi
 }
-# advice: runs in O what the last run said to run there.
+# advice: runs in O what the last run said to run there, which is on a line of its own.
 advice() {
-  local line; line="$(grep -o ': git .*' "$TMP/err" | head -n 1)"
-  (cd "$O" && bash -c "${line#: }") >"$TMP/g.out" 2>&1 || fail "the advice does not work: ${line#: }: $(tr '\n' ' ' < "$TMP/g.out")"
+  local line; line="$(sed -n 's/^  //p' "$TMP/err" | tail -n 1)"
+  [[ -n "$line" ]] && (cd "$O" && bash -c "$line") </dev/null >"$TMP/g.out" 2>&1 || fail "the advice does not work: $line: $(tr '\n' ' ' < "$TMP/g.out")"
 }
 no_file() { if [[ ! -e "$C/$2" && ! -L "$C/$2" ]]; then pass "$1"; else fail "$1: $2 is in the copy"; fi; }
 c() { git -C "$C" "$@" 2>&1; }
@@ -237,13 +237,13 @@ stands "no_origin_head: where it names a branch that is gone" 'HEAD|.|master'
 is "no_origin_head: of which nothing is said" "" "$(said)"
 g "$O" remote set-head origin -d; g "$O" push -q origin main:main
 make
-refused "no_origin_head: both" 1 "" 'git remote set-head origin -a'
+refused "no_origin_head: both" 1 "" "This says that it is main, without starting git"
 advice; make
 stands "no_origin_head: both, after what it says to run"
 g "$O" remote set-head origin -d
 g "$O" push -q origin :main :master main:trunk; g "$O" remote prune origin
 make
-refused "no_origin_head: neither" 1 "" ': git remote set-head origin -a'
+refused "no_origin_head: neither" 1 "" "This says that it is trunk, without starting git"
 world never_fetched; g "$O" update-ref -d refs/remotes/origin/main; g "$O" remote set-head origin -d
 make
 refused "no_origin_head: nothing was fetched yet" 1 "" 'git fetch origin && git remote set-head origin -a'
@@ -1159,6 +1159,36 @@ for f in .git/index info/attributes git-crypt/pipe; do grep -q "^WARNING:.*$f" "
 is "pipes: none is in the copy" "" "$(find "$C" -type p)"
 ( exec 3<>"$TMP/pipe" ) 2>/dev/null          # lets a git go that waits there
 
+# What a message says to run runs in a repository that a container can have written.
+world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
+g "$O" push -q "$R" main:master; git -C "$O" -c core.hooksPath=/dev/null update-ref refs/remotes/origin/master origin/main; git -C "$O" -c core.hooksPath=/dev/null symbolic-ref -d refs/remotes/origin/HEAD; rm -f "${TMP:?}/ran" "${O:?}/.git/refs/remotes/origin/HEAD"
+printf 'mine\n' > "$TMP/victim.file"; ln -s "$TMP/victim.file" "$O/.git/refs/remotes/origin/HEAD"
+make
+refused "traps: the default branch is not known" 1 "" "origin/HEAD is not set"
+advice
+unspied "traps: what the message says to run starts nothing of the repository's"
+is "traps: and writes nothing through a link" "mine" "$(cat "$TMP/victim.file")"
+make
+is "traps: it has set the default branch" "0 main" "$RC $(c branch --show-current)"
+# Where git has to be started there, the warning comes first; and for a way that leads out.
+world trap_links; g "$O" push -q origin main:master; g "$O" fetch -q; g "$O" remote set-head origin -d; mv "$O/.git/refs/remotes/origin" "$O/.git/there"; ln -s ../../there "$O/.git/refs/remotes/origin"
+make
+refused "traps: a link on the way to where it would be written" 1 "" "read those two first. Then, in"
+# .git that leads elsewhere: first of all what to do if it is not the user's.
+world trap_git; mv "$O/.git" "$OUTSIDE/trap.git"; ln -s "$OUTSIDE/trap.git" "$O/.git"
+make
+refused "traps: .git as a link" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else. Only if"
+rm -f "${O:?}/.git"; printf 'gitdir: %s\n' "$OUTSIDE/trap.git" > "$O/.git"
+make
+refused "traps: .git as a file" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else. Only if"
+rm -f "${O:?}/.git"; mkdir "$O/g"; printf 'gitdir: g\n' > "$O/.git"; cp "$OUTSIDE/trap.git/HEAD" "$O/g/"; printf '%s\n' "$OUTSIDE/trap.git" > "$O/g/commondir"
+make
+refused "traps: a commondir" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else. Only if"
+# The NOTE shows what it says to read, on one line.
+world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; g "$O" config filter.up.smudge $'tr a-z A-Z; echo\e[2K\nsecond'
+make
+is "shown: the text of a filter that did not run is in the NOTE, without what a terminal obeys" "1 1" "$(grep -c '^NOTE: the filter up did not run.*: tr a-z A-Z; echo?\[2K?second\. Read that first' "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ')"
+
 # ── Originals that are not a plain clone ─────────────────────────────────────
 
 world main_of_wt; O="$TMP/orig/main_of_wt"; printf '/notes\n' >> "$O/.git/info/exclude"; g "$O" worktree add -q "$TMP/orig/linked_worktree" -b wt-x
@@ -1187,7 +1217,7 @@ for f in .git .git/worktrees/tree; do
   world "theirs${f//\//_}"; commit_in "$O" secret.txt LEAK; g "$O" push -q origin main; g "$O" config user.name LEAK; g "$O" worktree add -q "$TMP/orig/tree" -b wt-x; other="$O"; WATCH=("$other")
   O="$TMP/orig/shared${f//\//_}"; mkdir "$O"; printf 'gitdir: %s/%s\n' "$other" "$f" > "$O/.git"
   make
-  refused "theirs: a .git file that names another repository's $f" 1 "" "a container can have written that"
+  refused "theirs: a .git file that names another repository's $f" 1 "" " container can have written that"
   g "$other" worktree remove --force "$TMP/orig/tree"; g "$other" branch -D wt-x
 done
 
