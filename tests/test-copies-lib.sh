@@ -109,9 +109,6 @@ command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-ju
 sed 's/^_copies_limit=30 /_copies_limit=150 /' "$ENGINE_DIR/copies-lib.sh" > "$ENG/copies-lib.sh"
 is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib.sh" "$ENG/copies-lib.sh" | paste -sd ' ' -)"
 [[ "$is_limit" == '30 150' ]] && pass "a look has 30 s, and longer in this test" || scaffold "the limit of a look: $is_limit"
-# shellcheck source=lib-copy-make-for-container.sh
-source "$REPO_DIR/tests/lib-copy-make-for-container.sh"
-copy_make_for_container "$ENG" || scaffold "a copy-make.sh with --for-container"
 
 # ── The fake docker ──────────────────────────────────────────────────────────
 # $FAKE/log         each call, one line
@@ -685,7 +682,7 @@ hooked "$(id_of "$O/hooked")"
 is "original_id: of the very folder" "0|$FOR" "$RC|$OUT"
 hooked "$(id_of "$O/specs")"
 is "original_id: of another one: no copy" "1|" "$RC|$OUT"
-says "original_id: which is said, with what to do" "is another folder than the one that was to be copied" "Something is changing it, so nothing is launched"
+says "original_id: which is said, with what to do" "is another folder than the one" "Something is changing it, so nothing is launched"
 silent_on "original_id: that is no moment to work in the original itself" "--no-copies"
 is "original_id: nothing stays, for the container neither" "" "$(compgen -G "$P/1/hooked"; compgen -G "$P/.sets/1/*hooked"; compgen -G "$P/.sets/1/*/hooked")"
 

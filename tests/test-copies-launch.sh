@@ -195,15 +195,12 @@ repository() {
 # project-init.sh lays it out. All of sandbox.conf is off.
 # shellcheck source=../shared-files.sh
 source "$ENGINE_DIR/shared-files.sh"
-# shellcheck source=lib-copy-make-for-container.sh
-source "$REPO_DIR/tests/lib-copy-make-for-container.sh"
 project() {
   local dir="$DEV/$1/.ai-containers" f
   repository "$DEV/$1"
   mkdir "$dir"
   for f in "${AI_CONTAINERS_SHARED_FILES[@]}"; do cp -p "$ENGINE_DIR/$f" "$dir/$f" || scaffold "cp $f"; done
   for f in tools.d services.d; do [[ ! -d "$ENGINE_DIR/$f" ]] || cp -R "$ENGINE_DIR/$f" "$dir/" || scaffold "cp $f"; done
-  copy_make_for_container "$dir" || scaffold "a copy-make.sh with --for-container"
   printf 'nvm-version=\n' > "$dir/sandbox.conf"
   printf 'v0.0.0\n' > "$dir/engine-version"
 }
@@ -987,14 +984,14 @@ case_link_on_the_way() {
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   is "link_on_the_way: the premise: it was a link when the copy was made" "$DEV/architecture" "$(readlink "$DEV/specs")"
-  refused "link_on_the_way: something else is not copied" "$DEV/architecture is another folder than the one that was to be copied" "Something is changing it, so nothing is launched"
+  refused "link_on_the_way: something else is not copied" "$DEV/architecture is another folder than the one" "Something is changing it, so nothing is launched"
   silent_on "link_on_the_way: and to launch without copies is no way out of that" "--no-copies"
   is "link_on_the_way: nothing of it stays" "" "$(ls "$SETS/bookstore/1" "$SETS/bookstore/.sets/1" 2>/dev/null)"
   rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
   launch SANDBOX_COPIES=on restricted ..
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
-  refused "link_on_the_way: in a set that has other copies" "$DEV/architecture is another folder than the one that was to be copied"
+  refused "link_on_the_way: in a set that has other copies" "$DEV/architecture is another folder than the one"
   is "link_on_the_way: which has no more than those afterwards" bookstore "$(ls "$SETS/bookstore/1")"
   rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/architecture:copy" restricted ..
@@ -1012,7 +1009,7 @@ case_turned_meanwhile() {
     "$DEV/specs" "$DEV/moved" "$DEV/architecture" "$DEV/specs" "$DEV/specs" "$DEV/moved" "$DEV/specs" "$FAKE/turned" > "$LAUNCHER/copy-make.sh"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   is "turned_meanwhile: the premise: it was a link, and is a folder again" "yes" "$([[ -e "$FAKE/turned" && -d "$DEV/specs" && ! -L "$DEV/specs" ]] && echo yes)"
-  refused "turned_meanwhile: another repository is not shown for the specs" "is another folder than the one that was to be copied" "Something is changing it, so nothing is launched"
+  refused "turned_meanwhile: another repository is not shown for the specs" "is another folder than the one" "Something is changing it, so nothing is launched"
   nothing_made "turned_meanwhile: nor does its copy stay for the next launch"
   mv "$LAUNCHER/copy-make-behind.sh" "$LAUNCHER/copy-make.sh"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
@@ -1536,7 +1533,8 @@ case_refused_makes_nothing() {
   mv "$DEV/bookstore/.git/config" "$DEV/vault/config"; ln -s "$DEV/vault/config" "$DEV/bookstore/.git/config"
   launch SANDBOX_COPIES=on restricted ..
   if (( RC != 0 )); then
-    refused "refused_makes_nothing: settings that are a link out of the original" "./runme.sh --no-copies, or SANDBOX_COPIES=off"
+    refused "refused_makes_nothing: settings that are a link out of the original" "$DEV/bookstore/.git/config is a link"
+    silent_on "refused_makes_nothing: a container can have made that, so to share the original is no advice" "without copies"
     is "refused_makes_nothing: which is said once" 1 "$(grep -c '^ERROR' "$ERR")"
     nothing_made "refused_makes_nothing: and leaves nothing"
   else fail "refused_makes_nothing: settings that are a link out of the original: it was launched: $(said)"; fi
@@ -1754,7 +1752,7 @@ case_says_it_is_at_work() {
     pass "says_it_is_at_work: a launch that waits says for what"
     signal INT; ends
     is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
-    is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(cd "$SETS/bookstore" && ls -A 1/bookstore .sets/1/container/bookstore 2>/dev/null | grep -v ':$' | tr -d '\n'; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
+    is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(find "$SETS/bookstore/1/bookstore" "$SETS/bookstore/.sets/1/container/bookstore" -mindepth 1 2>/dev/null; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
   fi
 }
 

@@ -176,8 +176,6 @@ original() {  # <folder>: a clone of a bare remote of its own, one commit on mai
   mkdir -p "$(dirname "$1")"
   git clone -q "$remote" "$1" 2>"$TMP/g.out" || scaffold "git clone: $(cat "$TMP/g.out")"
 }
-# shellcheck source=lib-copy-make-for-container.sh
-source "$REPO_DIR/tests/lib-copy-make-for-container.sh"
 # engine_in <folder>: what a project's .ai-containers has of the engine for this.
 engine_in() {
   own "$1"; mkdir -p "$1"
@@ -187,7 +185,6 @@ engine_in() {
   # more, since each process takes long to start there; see tests/test-copies-lib.sh.
   sed 's/^_copies_limit=30 /_copies_limit=150 /' "$ENGINE_DIR/copies-lib.sh" > "$1/copies-lib.sh"
   grep -q '^_copies_limit=150 ' "$1/copies-lib.sh" || scaffold "the limit of a look"
-  copy_make_for_container "$1" || scaffold "a copy-make.sh with --for-container"
 }
 O="$TMP/orig" LAUNCHER="$TMP/orig/bookstore/.ai-containers"
 original "$O/bookstore"; original "$O/specs"
