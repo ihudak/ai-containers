@@ -451,6 +451,47 @@ for f in pushed ours; do
     is "sparse_$f: git finds nothing wrong with it" "" "$(c -c advice.sparseIndexExpanded=false fsck --full --no-dangling --no-progress)"
   else pass "sparse_$f: skipped, this git has none"; fi
 done
+# What main tracks and the original's branch does not, and ignores, in a folder that is left
+# out: git writes nothing there, so what came as ignored would stand in the copy as a change.
+# The file itself, with other content and with main's, a folder in its place, and a link on
+# its way. What nobody tracks comes, a file beside them and one in the place of a submodule.
+left_out_ones() {  # <repository>: its branch goes without them, and they lie there
+  g "$1" rm -rq --cached out/t.env out/deep/same.env out/f.env out/l.env out/sub; g "$1" commit -qm less
+  { git -C "$1" sparse-checkout init --cone "$2" && git -C "$1" sparse-checkout set in; } >/dev/null 2>&1; rm -rf "${1:?}/out"; mkdir -p "$1"/out/{deep,f.env,sub}; printf 'x\n' > "$1/out/sub/1.env"
+  printf 'mine\n' > "$1/out/t.env"; printf 'main\n' > "$1/out/deep/same.env"; printf 'x\n' > "$1/out/f.env/1"; ln -s "$OUTSIDE_IT" "$1/out/l.env"; printf 'x\n' > "$1/out/plain.env"; chmod 555 "$1/out/deep"
+}
+OUTSIDE_IT="$TMP/linked_to"; mkdir "$OUTSIDE_IT"; printf 'safe\n' > "$OUTSIDE_IT/x"
+for f in --no-sparse-index --sparse-index; do
+  world "left_out$f"; mkdir -p "$O/in"; commit_in "$O" in/a; for i in t.env deep/same.env f.env l.env/x b; do commit_in "$O" "out/$i" main; done
+  g "$O" update-index --add --cacheinfo "160000,$(git -C "$O" rev-parse HEAD),out/sub"; g "$O" commit -qm sub; g "$O" push -q origin main; g "$O" checkout -qb feat/x
+  left_out_ones "$O" "$f"
+  if [[ "$f" == --sparse-index ]] && ! LC_ALL=C grep -q sdir "$O/.git/index"; then chmod 755 "$O/out/deep"; pass "left_out: skipped, this git has no sparse index"; continue; fi
+  make
+  stands "left_out: files main has in a folder that its sparse checkout leaves out, $f"
+  is "left_out: there is only what nobody tracks, and no folder with nothing in it" "out out/plain.env out/sub out/sub/1.env" "$(cd "$C" && find out | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  is "left_out: the others are said" "NOTE: 1 out/deep/same.env and 3 more" "$(cut -c1-5 "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ') $(sed 's/.*: //' "$TMP/err")"
+  is "left_out: what a link among them leads to is as it was" "safe" "$(cat "$OUTSIDE_IT/x")"
+  chmod 755 "$O/out/deep"
+done
+lib="$R"; world left_out_module; g "$O" submodule add -q "$lib" lib; g "$O" commit -qm lib; g "$O" push -q origin main; g "$O/lib" checkout -qb work; left_out_ones "$O/lib" --no-sparse-index
+make
+stands "left_out: the same in a submodule" 'HEAD|.|main' 'HEAD|lib|-'
+is "left_out: there is only what nobody tracks there" "lib/out/plain.env lib/out/sub/1.env" "$(cd "$C" && find lib/out ! -type d | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+[[ "$(said)" == NOTE:*': lib/out/deep/same.env and 3 more ' ]] && pass "left_out: which is said by its place in the copy" || fail "left_out: which is said by its place in the copy: $(said)"
+chmod 755 "$O/lib/out/deep"
+# By patterns for single files, at the top and beside one that is checked out.
+world left_out_single; for i in top.env in/c.env in/d.env; do commit_in "$O" "$i" main; done; g "$O" push -q origin main; g "$O" checkout -qb feat/x; g "$O" rm -q --cached top.env in/c.env in/d.env; g "$O" commit -qm less
+g "$O" config core.sparseCheckout true; printf '/*\n!/top.env\n!/in/c.env\n' > "$O/.git/info/sparse-checkout"; for i in top.env in/c.env in/d.env in/e.env; do printf 'mine\n' > "$O/$i"; done
+make
+stands "left_out: single files"
+is "left_out: main's own is there, and the one that nobody tracks" "in/d.env main in/e.env mine" "$(cd "$C" && for i in top.env in/*.env; do [[ ! -e "$i" ]] || printf '%s %s ' "$i" "$(cat "$i")"; done | sed 's/ $//')"
+[[ "$(said)" == NOTE:*': in/c.env and 1 more ' ]] && pass "left_out: the two others are said" || fail "left_out: the two others are said: $(said)"
+# A link that main has itself is not in the way, where the disk takes ZZ for zz.
+world left_out_folded; mkdir -p "$O/in"; commit_in "$O" in/a; commit_in "$O" zz/x; g "$O" update-index --add --cacheinfo "120000,$(printf 'in' | git -C "$O" hash-object -w --stdin),ZZ"; g "$O" commit -qm link; g "$O" push -q origin main
+{ git -C "$O" sparse-checkout init --cone && git -C "$O" sparse-checkout set in; } >/dev/null 2>&1; g "$O" checkout -- ZZ
+make
+stands "left_out: a link of main's own whose name differs from a left out folder's in its letters alone"
+is "left_out: it is there" "in" "$(readlink "$C/ZZ")"
 # 3. Every way to say yes.
 for f in yes on 1 True; do
   world "sparse_$f"; mkdir -p "$O/in" "$O/out"; commit_in "$O" in/a; commit_in "$O" out/b; g "$O" push -q origin main; g "$O" sparse-checkout set in
@@ -942,6 +983,7 @@ WATCH=("$O"); O="$TMP/orig/linked_worktree"; printf 'x\n' > "$O/its.env"; printf
 make
 stands "linked_worktree_as_original: a whole repository on the default branch"
 [[ -d "$C/.git" && ! -L "$C/.git" ]] && pass "linked_worktree_as_original: .git is a folder" || fail "linked_worktree_as_original: .git is no folder"
+is "linked_worktree_as_original: and nothing is said" "" "$(said)"
 is "linked_worktree_as_original: with the files it ignores" "xx" "$(cat "$C/its.env" "$C/notes" | tr -d '\n')"
 
 git init -q --bare "$TMP/orig/bare.git"; g "$TMP/orig/bare.git" remote add origin "$TMP/world.git"; g "$TMP/orig/bare.git" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
@@ -1223,22 +1265,27 @@ is "exchanged: the premise, each of them was" "$(( ${#exchanged[@]} + 1 ))" "$(f
 
 # A folder that is replaced, as npm does it, is away for a moment. Here from when its
 # place is made until the script waits for the first time.
-world replaced; mkdir -p "$O/ignored/pkg"; printf 'mine\n' > "$O/ignored/pkg/f"; stub 'exec "$REAL" "$@"'
-sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; case "$*" in */ignored/pkg*) mv "$O/ignored/pkg" "$TMP/away"; : > "$TMP/was_away" ;; esac,' > "$TMP/stub/mkdir"
-sed "s,^REAL=[^ ]*,REAL=$(command -v sleep)," "$TMP/stub/cp" | sed 's,^exec .*,[[ ! -d "$TMP/away" ]] || mv "$TMP/away" "$O/ignored/pkg"; exec "$REAL" "$@",' > "$TMP/stub/sleep"; chmod +x "$TMP/stub/mkdir" "$TMP/stub/sleep"
+world replaced; mkdir -p "$O/ignored/pkg" "$O/mixed"; printf 'mine\n' > "$O/ignored/pkg/f"; printf 'mine\n' > "$O/mixed/1.env"; printf 'x\n' > "$O/mixed/untracked"; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; case "$*" in */ignored/pkg*) mv "$O/ignored/pkg" "$TMP/away"; : > "$TMP/was_away" ;; */mixed*) [[ ! -d "$O/mixed" ]] || mv "$O/mixed" "$TMP/away2" ;; esac,' > "$TMP/stub/mkdir"
+sed "s,^REAL=[^ ]*,REAL=$(command -v sleep)," "$TMP/stub/cp" | sed 's,^exec .*,[[ ! -d "$TMP/away" ]] || mv "$TMP/away" "$O/ignored/pkg"; [[ ! -d "$TMP/away2" ]] || mv "$TMP/away2" "$O/mixed"; exec "$REAL" "$@",' > "$TMP/stub/sleep"; chmod +x "$TMP/stub/mkdir" "$TMP/stub/sleep"
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stubs changed it
-rm -f "${TMP:?}"/stub/{mkdir,sleep}; [[ -e "$TMP/was_away" ]] || fail "replaced: the premise, it was away"
-is "replaced: a folder that was away for a moment is there, and nothing is said" "mine " "$(cat "$C/ignored/pkg/f" 2>&1) $(said)"
+rm -f "${TMP:?}"/stub/{mkdir,sleep}; [[ -e "$TMP/was_away" && -d "$O/mixed" ]] || fail "replaced: the premise, both were away"
+is "replaced: a folder that was away for a moment is there, one that git named a file in too, and nothing is said" "mine mine " "$(cat "$C/ignored/pkg/f" "$C/mixed/1.env" 2>&1 | tr '\n' ' ')$(said)"
 
 # One that is never there when its turn comes, although the folder it is in had it. One
 # that went before that folder was looked at is no loss.
-world comes_and_goes; mkdir -p "$O"/ignored/pkg/lib "$O"/ignored/early; for f in pkg/f pkg/lib/g early/f; do printf 'mine\n' > "$O/ignored/$f"; done; stub 'exec "$REAL" "$@"'
-sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; case "$*" in */ignored/pkg/lib*) mv "$O/ignored/pkg/lib" "$TMP/away.lib" ;; */ignored) mv "$O/ignored/early" "$TMP/away.early" ;; esac,' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
+# Also one that git named a file in, and those of the hooks and of git-crypt. git-lfs may
+# take its folders away itself, so of those nothing is said.
+world comes_and_goes; mkdir -p "$O"/ignored/{pkg/lib,early} "$O/.git/hooks/lib" "$O/.git/git-crypt/keys" "$O/.git/lfs/objects/ab"; commit_in "$O" mixed/tracked; g "$O" push -q origin main
+for f in ignored/pkg/f ignored/pkg/lib/g ignored/early/f mixed/1.env .git/hooks/lib/h .git/hooks/pre-push .git/git-crypt/keys/k .git/git-crypt/beside .git/lfs/objects/ab/o; do printf 'mine\n' > "$O/$f"; done; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$(command -v mkdir)," "$TMP/stub/cp" | sed 's,^exec .*,"$REAL" "$@" || exit; away() { [[ "$all" != *"$1 "* ]] || mv "$O/$2" "$TMP/away.${2//\\//_}"; }; all="$* "; away /ignored/pkg/lib ignored/pkg/lib; away /ignored ignored/early; away /mixed mixed; away .hooks/lib .git/hooks/lib; away /git-crypt/keys .git/git-crypt/keys; away /objects/ab .git/lfs/objects/ab,' > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
-rm -f "${TMP:?}/stub/mkdir"; [[ -d "$TMP/away.lib" && -d "$TMP/away.early" ]] || fail "comes_and_goes: the premise, both went"
+rm -f "${TMP:?}/stub/mkdir"; is "comes_and_goes: the premise, each went" 6 "$(find "$TMP" -maxdepth 1 -name 'away.*' | wc -l | tr -d ' ')"
 stands "comes_and_goes: a folder that is away each time"
-is "comes_and_goes: what lies beside it is there" "mine" "$(cat "$C/ignored/pkg/f")"
-[[ "$(said)" == WARNING:*ignored/pkg/lib* && "$(wc -l < "$TMP/err")" -eq 1 ]] && pass "comes_and_goes: it is said, and of the other nothing" || fail "comes_and_goes: it is said, and of the other nothing: $(said)"
+is "comes_and_goes: what lies beside them is there" "mine mine mine mixed/tracked " "$(cat "$C/ignored/pkg/f" "$C/.git/hooks/pre-push" "$C/.git/git-crypt/beside" "$C/mixed/tracked" | tr '\n' ' ')"
+is "comes_and_goes: they are said, of the ignored ones the first and how many, and of the others nothing" ".git/git-crypt/keys .git/hooks/lib mixed and 1 more" \
+  "$(sed -n 's,^WARNING: .*/comes_and_goes/,,p' "$TMP/err" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+is "comes_and_goes: with nothing else" 3 "$(wc -l < "$TMP/err" | tr -d ' ')"
 
 # One that goes when its files are copied, just before the modes are asked for. Nine, so that
 # the first and the last are asked for together.

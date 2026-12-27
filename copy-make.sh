@@ -81,10 +81,12 @@
 # ── WHAT IS LEFT OUT, OR DIFFERENT ───────────────────────────────────────────
 #   - In ignored folders: every repository and linked worktree, pipes, sockets and
 #     devices, which would hold a set back for good, and what may not be read.
-#   - An ignored file that the default branch does not ignore, or has itself.
+#   - An ignored file that the default branch does not ignore, or has itself, also where a
+#     sparse checkout leaves the branch's out.
 #   - All ignored files, where git cannot tell them from tracked ones: see ignored().
 #   - The files of a folder that somebody kept changing; what is in its folders comes.
-#     And an ignored folder that is away each time it is looked for.
+#     And a folder that went, or is away each time it is looked for, with all that is in
+#     it. For ignored files, hooks and git-crypt that is said.
 #   - Every folder is made anew. It has the original's mode, but a new date, and no
 #     extended attributes, flags or access list. Files keep what `cp -p` keeps.
 #   - Of two names that the copy's disk takes for one, as macOS's do with x and X, the
@@ -318,14 +320,14 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # callers set:
 #   WITHIN   the folders that count, one of which a job's has to lie in;
 #   TRIES    how often a folder is copied that somebody changes meanwhile;
-#   HOLES    set for ignored files: a repository in there stays out, and a folder that
-#            went after it was seen is said;
+#   HOLES    set for ignored files: a repository in there stays out;
 #   AIMED    set by settle(), which sees to AWAY: names are not in OUT as well;
 #   SKIP     a function that says of a place whether nothing goes there.
 # And what it adds to:
 #   STILL    folders that were never quiet;      OUT    folders that lie elsewhere;
 #   SAME     what found its place taken;         ODD    pipes and devices;
 #   AWAY     names (by number) that are not there, also those of such folders;
+#   WENT     folders that were seen, and were away each time their turn came;
 #   REPOS    the places of the repositories;     unread the first that could not be read;
 #   MODES    the folders of each mode, by their number in MADE_AT, for same_modes().
 #
@@ -333,7 +335,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # before those of the folders in it, which are not looked at until it was quiet. For
 # where the copy's disk takes two names for one, as macOS's do with x and X, a file of
 # the second name would else be written through a link of the first.
-WITHIN=() TRIES=8 HOLES="" AIMED="" SKIP="" STILL=() OUT=() SAME=() ODD=() AWAY=() REPOS=() unread=""
+WITHIN=() TRIES=8 HOLES="" AIMED="" SKIP="" STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() REPOS=() unread=""
 declare -A MODES=()
 MADE_AT=()
 haul() {
@@ -376,7 +378,8 @@ haul() {
           gone|out)
             rmdir "$to" 2>/dev/null
             for (( i = JOB_FROM[n]; i < JOB_FROM[n] + JOB_COUNT[n]; i++ )); do AWAY+=("$i"); done
-            [[ "$kind" == gone || ( -n "$AIMED" && "${JOB_COUNT[n]}" -ge 0 ) ]] || OUT+=("$at") ;;
+            if [[ "$kind" == gone ]]; then ! seen "$n" || WENT+=("$at")
+            else [[ -n "$AIMED" && "${JOB_COUNT[n]}" -ge 0 ]] || OUT+=("$at"); fi ;;
           repository) rmdir "$to" 2>/dev/null; REPOS+=("$to") ;;
           worktree) rmdir "$to" 2>/dev/null ;;
         esac
@@ -425,12 +428,7 @@ carry() {
       if [[ -d "${JOB_AT[j]}" ]]; then tell unread "$j" "${JOB_AT[j]}: it may not be entered"
       elif was_there "$j"; then tell changed "$j"
       elif [[ -L "${JOB_AT[j]}" || -L "${JOB_AT[j]%/*}" ]]; then tell out "$j"     # and there is nothing
-      else
-        # The folder it is in had it, and is in the copy, so that has to be said. Not of
-        # .git: git takes a folder away there once it has packed what was in it.
-        [[ -z "$HOLES" || "${JOB_COUNT[j]}" != -2 ]] || tell unread "$j" "${JOB_AT[j]}: it was there, and then it was not"
-        tell gone "$j"
-      fi
+      else tell gone "$j"; fi
       continue
     fi
     here_in "${WITHIN[@]}" || { if was_there "$j"; then tell changed "$j"; else tell out "$j"; fi; continue; }
@@ -441,9 +439,12 @@ carry() {
   done
   carry_held
 }
-# was_there <job>, for carry(): whether it was a folder just now, when the one it is in was
-# quiet, and has tries left. One that npm replaces is away for a moment.
-was_there() { (( JOB_COUNT[$1] == -2 && JOB_TRY[$1] + 1 < TRIES )); }
+# seen <job>: whether it was a folder just now: when the one it is in was quiet, or when git
+# named ignored files in it.
+seen() { [[ "${JOB_COUNT[$1]}" == -2 || ( -n "$HOLES" && "${JOB_COUNT[$1]}" -ge 0 ) ]]; }
+# was_there <job>, for carry(): whether it was seen, and has tries left. One that npm
+# replaces is away for a moment.
+was_there() { seen "$1" && (( JOB_TRY[$1] + 1 < TRIES )); }
 tell() { printf '%s %s %s\0' "$1" "$2" "${3:-}"; }        # <what> <job> [<more>], for haul()
 # ask <descriptor>…: a line for each open folder: its number and change time, and a mode,
 # which macOS's /dev/fd makes up. Nothing where one of them did not answer. There one is
@@ -642,7 +643,7 @@ goes_round() {  # <what a link leads to> <its place> <where it was>
 git_haul() {
   local HOLES=""
   local -a WITHIN=("${BASES[@]}")
-  STILL=() OUT=() SAME=() ODD=() AWAY=() LOST=() unread=""
+  STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() LOST=() unread=""
   haul && settle || return 1
   [[ -z "$unread" ]] || { printf '%s\n' "$unread" > "$ERR"; return 1; }
   LOST+=("${OUT[@]}")
@@ -661,10 +662,13 @@ take() {
 quiet() {
   (( ${#STILL[@]} == 0 )) || { printf 'somebody keeps changing %s; try again later\n' "${STILL[0]}" > "$ERR"; return 1; }
 }
-restless() {  # a WARNING for each of STILL, what is in its folders apart
+# restless: a WARNING for each of STILL, what is in its folders apart, and one for WENT. Not
+# for refs/ and objects/, where git takes a folder away once it has packed what was in it.
+restless() {
   local p
   for p in "${STILL[@]:0:20}"; do say WARNING "the files of a folder are not in the copy, since somebody kept changing it: $(_ac_term "$p")"; done
   (( ${#STILL[@]} <= 20 )) || say WARNING "and those of $(( ${#STILL[@]} - 20 )) more"
+  (( ${#WENT[@]} == 0 )) || say WARNING "not in the copy, since they went while it was made: $(and_more "${WENT[0]}" "${#WENT[@]}")"
 }
 # left_out <why> [<path>]…: a WARNING for each, as far as anybody would read them.
 left_out() {
@@ -870,7 +874,7 @@ ignored() {
     say WARNING "ignored files are not in the copy, since git cannot tell them from tracked ones here: what is tracked in a folder that the sparse checkout leaves out is on no branch of the remote's, or was never fetched: $(_ac_term "$checkout")"
     return
   fi
-  no_jobs; STILL=() OUT=() SAME=() ODD=() AWAY=() REPOS=() unread=""
+  no_jobs; STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() REPOS=() unread=""
   # By the folder they lie in. git can list a folder and then what is in it as well.
   for i in "${!list[@]}"; do
     p="${list[i]}"
@@ -920,6 +924,38 @@ own_places() {
   for i in "${!mine[@]}"; do
     if [[ -n "${seen["${ids[i]%% *}"]:-}" ]]; then SAME+=("$checkout/${mine[i]}"); else seen["${ids[i]%% *}"]=1 places+=("${mine[i]}"); fi
   done
+}
+# left_behind, for repository(): takes away what came as ignored to the place of a file that
+# the branch has, and that its sparse checkout leaves out. git writes no such file, so what
+# is there would stay, as a change: a file, a folder in its place, or a link on the way to
+# it. Newer gits take the mark (S) off a file that is there, unless they are told to expect
+# that. Nothing is touched for a submodule (mode 160000), whose folder may be there.
+left_behind() {
+  local p way rest dir closed none=""
+  local -a list=() those=() marks=(into "$to" "$folder" -c sparse.expectFilesOutsideOfPatterns=true ls-files)
+  [[ -f "$to/info/sparse-checkout" ]] || return 0
+  # There can be very many of them, so bash gets the paths alone, a newline in one as \001.
+  "${marks[@]}" -s -t -z 2>"$ERR" | tr '\n\000' '\001\n' \
+    | LC_ALL=C sed -n $'s/^S 1[^6][^\t]*\t//p' > "$TMP/list" || die "what the sparse checkout leaves out cannot be listed: $(reason)"
+  mapfile -t list < "$TMP/list"
+  for p in "${list[@]}"; do
+    [[ -z "$none" || "$p" != "$none"/* ]] || continue      # nothing is there, up to that folder
+    p="${p//$'\001'/$'\n'}" way="" rest="$p/"
+    while [[ -n "$rest" ]]; do
+      way+="${way:+/}${rest%%/*}"; rest="${rest#*/}"
+      if [[ -L "$folder/$way" || ( -z "$rest" && -e "$folder/$way" ) ]]; then
+        # Where the disk takes A for a, a link A of the branch's own can be on the way of a/x.
+        [[ -z "$rest" || $'\n'"$("${marks[@]}" -t -- ":(top,literal,icase)$way" 2>/dev/null)" != *$'\nH '* ]] || { none="$way"; break; }
+        those+=("$way"); dir="$folder/$way"; dir="${dir%/*}" closed=""
+        [[ -w "$dir" ]] || { closed="$dir"; chmod u+w "$dir" 2>/dev/null; }
+        remove "$folder/$way" 2>"$ERR" || die "what the copy's branch has itself cannot be removed: $(reason)"
+        while [[ "$dir" != "$folder" ]] && rmdir -- "$dir" 2>/dev/null; do dir="${dir%/*}"; done
+        [[ -z "$closed" ]] || chmod u-w "$closed" 2>/dev/null
+      elif [[ -d "$folder/$way" ]]; then continue; fi
+      none="$way"; break
+    done
+  done
+  (( ${#those[@]} == 0 )) || say NOTE "not in the copy, since its branch has files of its own there, which its sparse checkout leaves out: $(and_more "${in_copy:+$in_copy/}${those[0]}" "${#those[@]}")"
 }
 # not_ignored <git directory in the copy> <folder>: takes away what came because the
 # original ignores it, and the default branch does not: there it would be work.
@@ -1241,13 +1277,15 @@ repository() {
   [[ -z "$commit" ]] || printf '%s refs/ai-containers/known/HEAD\n' "$commit" >> "$to/packed-refs"
   [[ ! -f "$stand/shallow" ]] || cpy -PR "$stand/shallow" "$to/" || die "the shallow file cannot be copied: $(reason)"
   objects || die "the objects cannot be copied: $(reason)"
-  # What git-lfs and git-crypt need, the second its key.
-  no_jobs
-  job "$common/lfs/objects" "$to/lfs/objects"; root "$common/lfs/objects" "$to/lfs/objects"
-  job "$common/git-crypt" "$to/git-crypt"; root "$common/git-crypt" "$to/git-crypt"
-  git_haul || die "the files of git-lfs and git-crypt cannot be copied: $(reason)"
+  # What git-lfs and git-crypt need, the second its key. Of a folder of git-lfs that went
+  # nothing is said here: where a file needs what was in it, there is a NOTE below.
+  for line in lfs/objects git-crypt; do
+    no_jobs; job "$common/$line" "$to/$line"; root "$common/$line" "$to/$line"
+    git_haul || die "the files of git-lfs and git-crypt cannot be copied: $(reason)"
+    [[ "$line" == git-crypt ]] || WENT=()
+    restless
+  done
   same_modes
-  restless
   rmdir "$to/lfs" 2>/dev/null
   # for-each-ref fails where the object of one of them is not there.
   {
@@ -1273,7 +1311,7 @@ repository() {
   line="$(grep -c '^Error downloading object: ' "$ERR")"
   (( line == 0 )) || say NOTE "$line LFS files are pointers in the copy, since the original does not have their content; git lfs pull gets it"
   rm -rf "${to:?}"/lfs/{logs,tmp,cache}
-  [[ -z "$IGNORED" || -z "$checkout" ]] || not_ignored "$to" "$folder"
+  [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; }
   INDEXES+=("$to/index")
   submodules
 
