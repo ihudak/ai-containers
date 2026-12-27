@@ -1158,7 +1158,7 @@ is "submodule: each of them is there, and in the copy as well" "" "$(while IFS= 
 is "submodule: at the commit main names" "$at b.txt" "$(git -C "$C/libs/my lib" rev-parse HEAD) $(cat "$C/libs/my lib/b.txt")"
 is "submodule: a file it ignores" "x" "$(cat "$C/libs/my lib/its.env" 2>&1)"
 is "submodule: its remote" "$TMP/remote/lib.git" "$(git config --file "$S/modules/my.lib/config" remote.origin.url)"
-is "submodule: git knows it as one" " $at" "$(c submodule status -- 'libs/my lib' | cut -c1-41)"
+is "submodule: git knows it as one, on the host as one that is not set up there" "-$at" "$(c submodule status -- 'libs/my lib' | cut -c1-41)"
 is "submodule: no branch of its own came along" "" "$(git -C "$C/libs/my lib" for-each-ref refs/heads/)"
 is "submodule: what the remote had is on record" "$at" "$(git -C "$C/libs/my lib" rev-parse refs/ai-containers/known/HEAD)"
 mv "${C%/*}" "$TMP/copies/mounted"; C="$TMP/copies/mounted/${O##*/}"
@@ -1239,12 +1239,16 @@ make
 is "submodule: none is written through a link" "0 " "$RC $(ls -A "$TMP/elsewhere/y")"
 
 # A filter that needs the objects in .git/lfs, as git-lfs's does, but is a script.
+lfs_name() {  # <text, for printf>: where git-lfs has a file with that in it
+  local sum; printf "$1" > "$TMP/lfs.text"; sum="$(sha256sum "$TMP/lfs.text" 2>/dev/null || shasum -a 256 "$TMP/lfs.text")"; sum="${sum%% *}"
+  printf '%s/%s/%s' "${sum:0:2}" "${sum:2:2}" "$sum"
+}
 world lfs; cat > "$TMP/bin/lfs-smudge" <<'SH'
 #!/bin/sh
 read -r oid; exec cat "$(git rev-parse --git-dir)/lfs/objects/$oid"
 SH
-chmod +x "$TMP/bin/lfs-smudge"; mkdir -p "$O/.git/lfs/objects/ab" "$O/.git/lfs/tmp"; printf 'large\ncontent\n' > "$O/.git/lfs/objects/ab/cd"; printf 'x\n' > "$O/.git/lfs/tmp/half"
-globally filter.large.clean 'echo ab/cd'; globally filter.large.smudge "$TMP/bin/lfs-smudge"; globally filter.large.required true
+chmod +x "$TMP/bin/lfs-smudge"; i="$(lfs_name 'large\ncontent\n')"; mkdir -p "$O/.git/lfs/objects/${i%/*}" "$O/.git/lfs/tmp"; printf 'large\ncontent\n' > "$O/.git/lfs/objects/$i"; printf 'x\n' > "$O/.git/lfs/tmp/half"
+globally filter.large.clean "echo $i"; globally filter.large.smudge "$TMP/bin/lfs-smudge"; globally filter.large.required true
 printf 'large\ncontent\n' > "$O/x.bin"; printf '*.bin filter=large -text\n' > "$O/.gitattributes"; g "$O" add .; g "$O" commit -qm large; g "$O" push -q origin main
 make
 stands "lfs: with a filter that takes them from .git/lfs"
@@ -1464,7 +1468,7 @@ world linked_info; rm -rf "${O:?}/.git/objects/info"; mkdir "$O/.git/infos"; ln 
 make
 refused "linked_info: objects/info is a link, though into the original" 5 "" "objects/info is a link"
 # What a message says to run runs in a repository that a container can have written.
-world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
+world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; printf '#!/bin/sh\nexec git-upload-pack "%s"\n' "$R" > "$TMP/bin/traps-ssh"; chmod +x "$TMP/bin/traps-ssh"; globally core.sshCommand "$TMP/bin/traps-ssh"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
 g "$O" push -q "$R" main:master; git -C "$O" -c core.hooksPath=/dev/null update-ref refs/remotes/origin/master origin/main; git -C "$O" -c core.hooksPath=/dev/null symbolic-ref -d refs/remotes/origin/HEAD; rm -f "${TMP:?}/ran" "${O:?}/.git/refs/remotes/origin/HEAD"
 make
 refused "traps: the default branch is not known" 5 "" "origin/HEAD is not set"
@@ -1492,13 +1496,13 @@ is "traps: then the default branch is known" "0 trunk" "$RC $(c branch --show-cu
 # A fetch goes on into the submodules, whose settings lie elsewhere than where the message says to
 # look, and afterwards it tidies up. The remote has a commit that names one the submodule lacks.
 printf '#!/bin/sh\necho "$0 $*" >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/spies"; chmod +x "$TMP/bin/spies"
-world trap_submodule; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; clone "$R" "$TMP/ahead"; g "$TMP/ahead" submodule update -q --init; commit_in "$TMP/ahead/lib" new.txt; g "$TMP/ahead/lib" push -q origin HEAD:refs/heads/ahead; g "$TMP/ahead" commit -qam ahead; g "$TMP/ahead" push -q origin main
+world trap_submodule; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; clone "$R" "$TMP/ahead_of_trap"; g "$TMP/ahead_of_trap" submodule update -q --init; commit_in "$TMP/ahead_of_trap/lib" new.txt; g "$TMP/ahead_of_trap/lib" push -q origin HEAD:refs/heads/ahead; g "$TMP/ahead_of_trap" commit -qam ahead; g "$TMP/ahead_of_trap" push -q origin main
 f="$O/.git/modules/lib/config"; git config --file "$f" core.sshCommand "$TMP/bin/spies"; git config --file "$f" core.fsmonitor "$TMP/bin/spies"; git config --file "$f" core.hooksPath "$O/.git/modules/lib/hooks"; git config --file "$f" remote.origin.url ssh://git@example.invalid/x.git; git config --file "$f" remote.origin.uploadpack "$TMP/bin/spies"
 mkdir -p "$O/.git/modules/lib/hooks"; for f in reference-transaction post-index-change pre-auto-gc; do cp "$TMP/bin/spies" "$O/.git/modules/lib/hooks/$f"; done
 g "$O" update-ref -d refs/remotes/origin/main; g "$O" remote set-head origin -d; g "$O" config gc.auto 1; g "$O" config fetch.writeCommitGraph true; rm -f "${TMP:?}/ran"
 make
 advice; unspied "traps: a fetch that the message says to run does not go into submodules"
-is "traps: and brings what is lacking" "$(git -C "$TMP/ahead" rev-parse HEAD)" "$(git -C "$O" rev-parse origin/main 2>&1)"
+is "traps: and brings what is lacking" "$(git -C "$TMP/ahead_of_trap" rev-parse HEAD)" "$(git -C "$O" rev-parse origin/main 2>&1)"
 # Where a branch or tag names what is not there, a command says which.
 world object_gone; g "$O" tag -am x gone; i="$(git -C "$O" rev-parse gone)"; rm -f "${O:?}/.git/objects/${i:0:2}/${i:2}"; git config --file "$O/.git/config" core.fsmonitor "$TMP/bin/spy"; git config --file "$O/.git/config" extensions.worktreeConfig true; git config --file "$O/.git/config.worktree" core.hooksPath "$O"
 make
@@ -2502,10 +2506,10 @@ swept "turned_above: a folder further up becomes a link after the first look" 'i
 # what cp gets then is what the link leads to, and the name is back when it ends. Once
 # for each, so that a second try finds them quiet.
 world exchanged; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main
-printf -v i 'aabb%060d' 0; mkdir -p "$O"/ignored/1/2/3/4/5/6 "$O"/.git/{git-crypt/keys,lfs/objects/aa/bb} "$O/.git/modules/lib/git-crypt/keys" "$OUTSIDE/exchanged"; printf '[x]\n\ty = LEAK\n' > "$OUTSIDE/exchanged/file"; printf 'LEAK\n' > "$OUTSIDE/exchanged/name-LEAK"
+i="$(lfs_name 'mine\n')"; mkdir -p "$O"/ignored/1/2/3/4/5/6 "$O/.git/git-crypt/keys" "$O/.git/lfs/objects/${i%/*}" "$O/.git/modules/lib/git-crypt/keys" "$OUTSIDE/exchanged"; printf '[x]\n\ty = LEAK\n' > "$OUTSIDE/exchanged/file"; printf 'LEAK\n' > "$OUTSIDE/exchanged/name-LEAK"
 object="$(git -C "$O" rev-parse HEAD)"; object=".git/objects/${object:0:2}/${object:2}"; [[ -f "$O/$object" ]] || fail "exchanged: the premise, a single object"
 g "$O" config extensions.worktreeConfig true; printf '[x]\n\ty = mine\n' > "$O/.git/config.worktree"
-printf 'its.env\n' > "$O/.git/info/exclude"; exchanged=(.git/config.worktree top.env ignored/1/one ignored/1/2/3/4/5/six .git/info/exclude .git/git-crypt/keys/default ".git/lfs/objects/aa/bb/$i" .git/modules/lib/git-crypt/keys/other "$object")
+printf 'its.env\n' > "$O/.git/info/exclude"; exchanged=(.git/config.worktree top.env ignored/1/one ignored/1/2/3/4/5/six .git/info/exclude .git/git-crypt/keys/default ".git/lfs/objects/$i" .git/modules/lib/git-crypt/keys/other "$object")
 for f in "${exchanged[@]}"; do [[ -e "$O/$f" ]] || printf 'mine\n' > "$O/$f"; done; printf 'deep\n' > "$O/ignored/1/2/3/4/5/6/seven"; mkdir "$TMP/done"
 stub 'exchange() { # <path> <what a link in its place leads to>
   : > "$TMP/done/${1//\//_}"; mv "$O/$1" "$O/$1.was"; ln -s "$2" "$O/$1"
@@ -2522,7 +2526,7 @@ exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 is "exchanged: names that are links while cp reads them: nothing of it is in the copy" "0 " "$RC $(leaks | tr '\n' ' ')"
 is "exchanged: they are what they were" "mine mine mine mine mine mine deep" \
-  "$(for f in top.env ignored/1/one ignored/1/2/3/4/5/six .git/git-crypt/keys/default ".git/lfs/objects/aa/bb/$i" .git/modules/lib/git-crypt/keys/other ignored/1/2/3/4/5/6/seven; do cat "$C/$f" 2>&1; done | tr '\n' ' ' | sed 's/ $//')"
+  "$(for f in top.env ignored/1/one ignored/1/2/3/4/5/six .git/git-crypt/keys/default ".git/lfs/objects/$i" .git/modules/lib/git-crypt/keys/other ignored/1/2/3/4/5/6/seven; do cat "$C/$f" 2>&1; done | tr '\n' ' ' | sed 's/ $//')"
 is "exchanged: a setting is" "mine" "$(s x.y)"
 is "exchanged: and nothing is said, since the second try found them quiet" "" "$(said)"
 is "exchanged: and git finds nothing wrong" "" "$(c fsck --full --no-dangling --no-progress)"
