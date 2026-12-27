@@ -31,7 +31,8 @@
 #                              was made. Not in the one above, which copy-make.sh writes
 #     <n>/path.<repository>    where the set's container has it
 #     <n>/made.<repository>    the moment in which the copy was finished, as its disk has it
-#     <n>/told.<repository>    what a launch has said of its settings and hooks: a checksum for each
+#     <n>/told.<repository>    what a launch has said of its settings and hooks, and is still there:
+#                              a checksum for each
 #     <n>/gits.<repository>    where other repositories lie in it, as the last look found them
 #     <n>/described            what copies_describe said of the set, for copies_unchanged
 #     <n>/judged               what was found in the set; its date is the moment
@@ -92,7 +93,8 @@
 #       made with and git on the host would go by: a setting, a hook. 1 where there is one. A
 #       copy without a record of how it was made is passed over. The same of the repositories
 #       that the last look found in it, and git itself has not written. With --once, for a
-#       launch, only where there is something that was not said that way before.
+#       launch, only where there is something that was not said that way before, or not since it
+#       was last seen gone.
 #   copies_ensure <n> <original> <path in the container> [<device and inode>]
 #       Makes the copy where it is missing, in a set that this launch holds, and sets
 #       COPIES_PATH, its folder on the host. Only the folder with this device and inode, two
@@ -874,15 +876,23 @@ _copies_look() {
   return "$rc"
 }
 # _copies_inside <n> <repository> <list of _copies_lists>: notes each .git that it has beside the
-# copy's own, for copies_altered, which goes through no folders. 500, and an empty one for more.
+# copy's own, for copies_altered, which goes through no folders; and each folder that git takes
+# for a git directory whatever its name is, when somebody runs git in it. Folders come first,
+# and then the files that lead to one. 500, and an empty one for more.
 _copies_inside() {
-  local path file="${COPIES_PROJECT:?}/.sets/${1:?}/gits.${2:?}" new="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
-  local -a gits_there=()
+  local path real file="${COPIES_PROJECT:?}/.sets/${1:?}/gits.${2:?}" new="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  local -a gits_there=() leading=()
   while IFS= read -r -d '' path; do
-    [[ "$path" == ./*/.[gG][iI][tT] && "$path" != ./.[gG][iI][tT]/* ]] || continue
-    (( ${#gits_there[@]} < 500 )) || { gits_there+=(""); break; }
-    gits_there+=("${path#./}")
+    [[ "$path" == ./*/* && "$path" != */.[gG][iI][tT]/* ]] || continue
+    if [[ "$path" != */.[gG][iI][tT] ]]; then
+      # With a commondir the other two are looked for where that leads.
+      path="${path%/*}" real="$COPIES_PROJECT/$1/$2/${path#./}"
+      [[ ( -e "$real/HEAD" || -L "$real/HEAD" ) && ( -e "$real/commondir" || ( -e "$real/objects" && -e "$real/refs" ) ) ]] || continue
+    fi
+    (( ${#gits_there[@]} + ${#leading[@]} < 500 )) || { leading+=(""); break; }
+    if [[ -f "$COPIES_PROJECT/$1/$2/${path#./}" ]]; then leading+=("${path#./}"); else gits_there+=("${path#./}"); fi
   done 2>/dev/null < "$3" || true
+  gits_there+=("${leading[@]}")
   if (( ${#gits_there[@]} == 0 )); then rm -f -- "${file:?}"; return 0; fi
   { printf '%s\0' "${gits_there[@]}" > "$new" && mv -f -- "$new" "$file"; } 2>/dev/null || rm -f -- "${new:?}"
 }
@@ -1617,12 +1627,15 @@ leads() {
   esac
   printf %s "$to"
 }
+declare -A seen=()
 for (( i = 0; $# > 2; i++ )); do
   d="$1" was="$2" top="$3"; shift 3
   if [[ -n "$top" ]]; then
     top="$(cd -P -- "$top" 2>/dev/null && pwd)" || continue
     d="$(leads "$d")" was=/dev/null
-    [[ -n "$d" ]] || continue
+    # Nor twice, where a file leads to one that is in the list itself.
+    [[ -n "$d" && -z "${seen[$d]:-}" ]] || continue
+    seen[$d]=1
   fi
   if [[ -L "$d" || ( -e "$d" && ! -d "$d" ) ]]; then tell "no folder"; continue; fi
   if [[ -L "$d/config" || ( -e "$d/config" && ! -f "$d/config" ) ]]; then tell "config, no file"
@@ -1659,7 +1672,8 @@ _copies_entries() {
 # gh and editors write beside their work, which runs nothing and leads nowhere. A branch's
 # remote counts as that where it is one of the repository's by name, for git takes any other
 # text for an address. inside: a repository that somebody made in a copy, so what git writes for
-# a new one, or for a clone, is passed over too.
+# a new one, or for a clone, is passed over too. Not for a partial one: there git log asks the
+# address that it names for what is missing.
 _copies_new=() _copies_new_as=()
 _copies_new_entries() {
   local entry key
@@ -1684,9 +1698,9 @@ _copies_new_entries() {
     esac
     [[ -z "${3:-}" ]] || case "$key" in
       core.repositoryformatversion|core.filemode|core.bare|core.logallrefupdates|core.symlinks|core.ignorecase|core.precomposeunicode) continue ;;
-      remote.*.url|remote.*.fetch|remote.*.tagopt|remote.*.promisor|remote.*.partialclonefilter) continue ;;
+      remote.*.url|remote.*.fetch|remote.*.tagopt|remote.*.partialclonefilter) continue ;;
       submodule.active|submodule.*.active|submodule.*.url|user.name|user.email) continue ;;
-      extensions.objectformat|extensions.refstorage|extensions.partialclone) continue ;;
+      extensions.objectformat|extensions.refstorage) continue ;;
     esac
     # The last one has no checksum, so that nothing hides behind a hundred that were told once.
     if (( ${#_copies_new[@]} >= 100 )); then _copies_new+=("more settings"); _copies_new_as+=(-); return 0; fi
@@ -1694,8 +1708,9 @@ _copies_new_entries() {
   done
 }
 # _copies_told_before <n> <repository> <place>: whether a launch has said all of _copies_new
-# already. Adds what it is known by to _copies_telling, a line each.
-_copies_telling=""
+# already. Adds what it is known by to _copies_telling, a line each, and to _copies_still those
+# of them that were said.
+_copies_telling="" _copies_still=""
 _copies_told_before() {
   local i as said=1
   local -A told=()
@@ -1707,13 +1722,19 @@ _copies_told_before() {
     [[ "$as" != 'entry '* ]] || as="$(cd / && printf '%s' "$as" | GIT_DIR=/dev/null git hash-object --stdin 2>/dev/null)" || as=-
     if [[ "$as" == - ]]; then said=""; continue; fi
     as="$(_copies_word "$3") $(_copies_word "${_copies_new[i]}") $as"
-    [[ -n "${told["/$as"]:-}" ]] || said=""
+    if [[ -n "${told["/$as"]:-}" ]]; then _copies_still+="$as"$'\n'; else said=""; fi
     _copies_telling+="$as"$'\n'
   done
   [[ -n "$said" ]]
 }
+# _copies_told_now <n> <repository> <lines>: puts them on record, unless they are.
+_copies_told_now() {
+  local file="${COPIES_PROJECT:?}/.sets/${1:?}/told.${2:?}"
+  if [[ -z "$3" ]]; then rm -f -- "${file:?}" 2>/dev/null || true; return 0; fi
+  _copies_read "$file" && [[ "$_copies_text" == "${3%$'\n'}" ]] || _copies_put "$file" "${3%$'\n'}" replace || true
+}
 copies_altered() {
-  local n name place out line i rc list known at once="" first
+  local n name place out line i rc list known at once="" first cut=""
   local -a sets dirs asked reported numbers repo_of place_at gits_there
   local -A telling=() again=()
   if [[ "${1:-}" == --once ]]; then once=1; shift; fi
@@ -1733,7 +1754,7 @@ copies_altered() {
           for place in "${_copies_where[@]}"; do
             [[ -f "$at/${place}config" ]] || continue
             dirs+=("$COPIES_PROJECT/$n/$name/.git${place:+/${place%/}}"); numbers+=("$n"); repo_of+=("$name"); place_at+=("$place")
-            asked+=("${dirs[-1]}" "$at/${place}config" "")
+            asked+=("${dirs[-1]}" "$at/${place}config" ""); telling["$n/$name"]=""
           done
         else
           line="$COPIES_PROJECT/.sets/$n/gits.$name"
@@ -1748,7 +1769,10 @@ copies_altered() {
     done
     (( ${#dirs[@]} > 0 )) || continue
     _copies_run 10 "${BASH:-bash}" -c "$_copies_altered_prog" _ "${_copies_lfs_hooks[@]}" "$out" "${asked[@]}" || rc=$?
-    (( rc == 0 )) || _copies_say "whether somebody changed the settings of the copies could not be told${_copies_out[0]:+ ($(_copies_shown "${_copies_out[0]}" 200))}"
+    if (( rc != 0 )); then
+      cut=1
+      _copies_say "whether somebody changed the settings of the copies could not be told${_copies_out[0]:+ ($(_copies_shown "${_copies_out[0]}" 200))}"
+    fi
     reported=("${_copies_out[@]}")
     for i in "${!dirs[@]}"; do
       _copies_new=() _copies_new_as=() name="${repo_of[i]}" n="${numbers[i]}"
@@ -1762,13 +1786,13 @@ copies_altered() {
       done
       (( ${#_copies_new[@]} > 0 )) || continue
       known=1
+      _copies_telling="" _copies_still=""
+      rc=0; _copies_told_before "$n" "$name" "${place_at[i]}" || rc=1
       if [[ -n "$once" ]]; then
-        _copies_telling=""
-        rc=0; _copies_told_before "$n" "$name" "${place_at[i]}" || rc=1
         telling["$n/$name"]+="$_copies_telling"
         (( rc == 1 )) || continue
         again["$n/$name"]=1
-      fi
+      else telling["$n/$name"]+="$_copies_still"; fi
       list=""
       for line in "${_copies_new[@]:0:5}"; do
         case "$line" in
@@ -1781,8 +1805,15 @@ copies_altered() {
       _copies_altered_say "$n" "$name" "${place_at[i]}" "$first" "$list" "$once"
     done
   done
-  for at in "${!again[@]}"; do
-    _copies_put "$COPIES_PROJECT/.sets/${at%%/*}/told.${at#*/}" "${telling["$at"]%$'\n'}" replace || true
+  # What is gone goes from the record too, or nobody would hear of it when a container brings it
+  # back. Not after a look that did not see everything: then the record only gets longer.
+  for at in "${!telling[@]}"; do
+    n="${at%%/*}" name="${at#*/}" line="${telling["$at"]}"
+    if [[ -n "$cut" ]]; then
+      [[ -n "${again["$at"]:-}" ]] || continue
+      ! _copies_read "$COPIES_PROJECT/.sets/$n/told.$name" || line="$_copies_text"$'\n'"$line"
+    fi
+    _copies_told_now "$n" "$name" "$line"
   done
   return "$known"
 }
@@ -1804,12 +1835,17 @@ _copies_altered_say() {  # <n> <repository> <place> <the copy's own> <names> <on
     return 0
   fi
   file="$(_copies_word "$git/config")"
-  if [[ -d "$git" && ! -L "$git" ]]; then
-    # Without cat git would start the pager that these very settings name.
-    printf '         To look at the settings, which runs nothing: git config --file %s --list | cat -v\n' "$file" >&2
-    printf '         To end this, take out what nobody needs: git config --file %s --unset-all <key>\n' "$file" >&2
+  if [[ -d "$git" && ! -L "$git" && -f "$git/config" && ! -L "$git/config" ]]; then
+    # No git to look with, and one that knows of no repository to write with: in the copy's folder
+    # git would go by these very settings, start the pager that they name, and wait for ever where
+    # they include a pipe.
+    printf '         To look at the settings, which runs nothing: cat -v %s\n' "$file" >&2
+    printf '         To end this, take out what nobody needs: GIT_DIR=/dev/null git config --file %s --unset-all <key>\n' "$file" >&2
     printf '         A hook is a file, to be removed as such. Or remove the set: ./copies.sh rm %s\n' "$1" >&2
-  else printf '         To end this, remove that .git, or the set: ./copies.sh rm %s\n' "$1" >&2; fi
+  else
+    printf '         Its settings are no file in it, so there is nothing to look at safely. To end this, remove\n' >&2
+    printf '         the set: ./copies.sh rm %s\n' "$1" >&2
+  fi
 }
 
 # ── Making and removing ──────────────────────────────────────────────────────

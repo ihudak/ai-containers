@@ -768,7 +768,7 @@ says "once: and where it is said again" "A launch says this once. ./copies.sh li
 once "the next one does not" ""
 is "once: nor anything else" "" "$(cat "$TMP/err")"
 lib 'copies_altered'; is "once: the list does" "1|WARNING: $HERE is not as it was made. New in it: \"core.fsmonitor\"." "$RC|$(grep -a '^WARNING' "$TMP/err")"
-says "once: with how to look" "git config --file $HERE/config --list | cat -v" "git config --file $HERE/config --unset-all <key>" "./copies.sh rm 1"
+says "once: with how to look" "which runs nothing: cat -v $HERE/config" "GIT_DIR=/dev/null git config --file $HERE/config --unset-all <key>" "./copies.sh rm 1"
 once "which the list changes nothing about" ""
 printf '#!/bin/sh\n' > "$HERE/hooks/pre-commit"
 once "something else: all of it again" '"core.fsmonitor", "hooks/pre-commit"'
@@ -784,6 +784,28 @@ rm "$HERE/hooks/pre-commit"; command ln -s /nowhere "$HERE/hooks/pre-commit"
 once "a link, whose end can change" '"hooks/pre-commit"'
 once "each time" '"hooks/pre-commit"'
 rm "$HERE/hooks/pre-commit"
+# What somebody took out, and a container brings back.
+for what in setting hook; do
+  plant() { if [[ "$what" == hook ]]; then printf 'x\n' > "$HERE/hooks/post-merge"; else c core.fsmonitor ./planted; fi; }
+  take_out() { if [[ "$what" == hook ]]; then rm "$HERE/hooks/post-merge"; else c --unset core.fsmonitor; fi; }
+  named='"core.fsmonitor"'; [[ "$what" != hook ]] || named='"hooks/post-merge"'
+  for seen_by in 'copies_altered --once' copies_altered; do
+    plant; once "a $what is planted" "$named"; once "and told" ""
+    take_out; lib "$seen_by"; is "once: it is taken out, which is seen by $seen_by" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/told.*")"
+    plant; once "planted again, it is told again" "$named"; once "once" ""
+    take_out; lib 'copies_altered --once'
+  done
+done
+# One of two: the other is not told again for it.
+what=hook; plant; what=setting; plant; lib 'copies_altered --once'
+take_out; once "one of two is taken out" ""; plant; once "and that one again: all that is there" '"core.fsmonitor", "hooks/post-merge"'
+# The list drops what is gone, and does not count as having told what is new.
+c alias.x '!y'; lib copies_altered; once "what only the list has said" '"core.fsmonitor", "alias.x", "hooks/post-merge"'
+# A look that is cut short takes nothing from the record.
+before="$(cat "$P/.sets/1"/told.*)"
+lib 'eval "long$(declare -f _copies_run)"; _copies_altered_prog="sleep 30"; _copies_run() { long_copies_run 1 "${@:2}"; }; copies_altered --once || true'
+is "once: a look that was cut short takes nothing from the record" "$before" "$(cat "$P/.sets/1"/told.*)"
+c --unset alias.x; c --unset core.fsmonitor; rm "$HERE/hooks/post-merge"; lib 'copies_altered --once'
 for (( i = 0; i < 110; i++ )); do printf '[a%s]\n\tx = 1\n' "$i"; done >> "$HERE/config"
 once "a hundred and more" '"a0.x", "a1.x", "a2.x", "a3.x", "a4.x" and more'
 c core.fsmonitor ./planted
@@ -794,12 +816,12 @@ rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; rm -f "$P/.sets/1/told.
 in_it="$P/1/hooked/sub dir"
 # inside <what> <what is named, or nothing> <code>: with a repository there, as git makes it, that is done.
 inside() {
-  own "$P/1/hooked"; rm -rf "${in_it:?}"; git init -q "$in_it"
+  own "$P/1/hooked"; rm -rf "${in_it:?}" "${P:?}/1/hooked/elsewhere"; git init -q "$in_it"
   eval "$3"
   pick; lib 'copies_altered'
   if [[ -z "$2" ]]; then is "inside: $1: nothing" "0|" "$RC|$(cat "$TMP/err")"
   else
-    is "inside: $1" "1|WARNING: $P/1/hooked/sub?dir/.git is of a repository that was made in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+    is "inside: $1" "1|WARNING: $P/1/hooked/${4:-sub?dir/.git} is of a repository that was made in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
     says "inside: $1: what" "more in it than git writes there: $2."
   fi
 }
@@ -807,13 +829,33 @@ i_c() { git config --file "$in_it/.git/config" "$@"; }
 inside "a new one" "" :
 inside "a clone" "" 'rm -rf "${in_it:?}"; command git clone -q "$O/hooked" "$in_it"; i_c branch.x.remote origin; i_c user.name x'
 inside "a program" '"core.fsmonitor"' 'i_c core.fsmonitor ./planted'
-says "inside: with how to look, as one can type it" "git config --file $P/1/hooked/sub\\ dir/.git/config --list | cat -v"
-lib 'copies_altered --once; copies_altered --once'; is "inside: a launch says it once" 1 "$(grep -c '^WARNING' "$TMP/err")"
+says "inside: with how to look, as one can type it" "cat -v $P/1/hooked/sub\\ dir/.git/config"
+lib 'copies_altered --once || true; copies_altered --once'; is "inside: a launch says it once" 1 "$(grep -c '^WARNING' "$TMP/err")"
+inside "a clone that asks an address for what it has not got" '"remote.origin.promisor", "extensions.partialclone"' 'i_c remote.origin.url https://example.invalid/x; i_c remote.origin.partialclonefilter blob:none; i_c remote.origin.promisor true; i_c extensions.partialclone origin'
 inside "a hook" '"hooks/pre-commit"' ': > "$in_it/.git/hooks/pre-commit"'
-inside "one that lies elsewhere" '"core.fsmonitor"' 'i_c core.fsmonitor x; command mv "$in_it/.git" "$P/1/hooked/elsewhere"; printf "gitdir: ../elsewhere\n" > "$in_it/.git"'
+inside "a file that leads to one by another name: once" '"core.fsmonitor"' 'i_c core.fsmonitor x; command mv "$in_it/.git" "$P/1/hooked/elsewhere"; printf "gitdir: ../elsewhere\n" > "$in_it/.git"' elsewhere
+inside "and to one that git finds in no other way" '"core.fsmonitor"' 'i_c core.fsmonitor x; command mv "$in_it/.git" "$P/1/hooked/elsewhere"; rm "$P/1/hooked/elsewhere/HEAD"; printf "gitdir: ../elsewhere\n" > "$in_it/.git"'
 inside "an ordinary worktree" "" 'rm -rf "${in_it:?}"; command git -C "$P/1/hooked" worktree add -q "$in_it"'
-rm -rf "${in_it:?}" "${P:?}/1/hooked/elsewhere"; pick; lib 'copies_altered'
-is "inside: once it is gone, nothing" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/gits.*")"
+rm -rf "${in_it:?}" "${P:?}/1/hooked/elsewhere"
+# A git directory by any other name: git takes it for one when it runs in it.
+by_name() {  # <what> <what is named, or nothing> <code>
+  rm -rf "${P:?}/1/hooked/x"; git init -q --bare "$P/1/hooked/x"
+  eval "$3"
+  pick; lib 'copies_altered'
+  if [[ -z "$2" ]]; then is "by_name: $1: nothing" "0|" "$RC|$(cat "$TMP/err")"
+  else
+    is "by_name: $1" "1|WARNING: $P/1/hooked/x is of a repository that was made in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+    says "by_name: $1: what" "more in it than git writes there: $2."
+  fi
+}
+x_c() { git config --file "$P/1/hooked/x/config" "$@"; }
+by_name "a bare repository" "" :
+by_name "with a program" '"core.fsmonitor", "core.worktree"' 'x_c core.fsmonitor ./planted; x_c --unset core.bare; x_c core.worktree ..'
+by_name "one whose objects are elsewhere" '"commondir"' 'command mv "$P/1/hooked/x" "$P/1/hooked/y"; mkdir "$P/1/hooked/x"; cp "$P/1/hooked/y/HEAD" "$P/1/hooked/x/HEAD"; printf "../y\n" > "$P/1/hooked/x/commondir"'
+rm -rf "${P:?}/1/hooked/y"
+by_name "a folder with a HEAD, and no more" "" 'rm -rf "${P:?}/1/hooked/x/objects"; x_c core.fsmonitor ./planted'
+rm -rf "${P:?}/1/hooked/x"; pick; lib 'copies_altered'
+is "inside: once they are gone, nothing" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/gits.*")"
 rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; c core.fsmonitor ./planted
 lib 'eval "long$(declare -f _copies_run)"; _copies_altered_prog="sleep 30"; _copies_run() { long_copies_run 1 "${@:2}"; }; copies_altered; echo went on'
 is "altered: a look that takes too long has an end" "0|went on" "$RC|$OUT"; says "altered: which is said" "whether somebody changed the settings of the copies could not be told"

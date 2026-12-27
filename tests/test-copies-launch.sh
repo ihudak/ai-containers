@@ -1466,6 +1466,11 @@ case_own_settings() {
   rm "$FAKE/session" "$git/hooks/pre-commit"
   launch SANDBOX_COPIES=on restricted .. --copy 1
   silent_on "own_settings: and then nothing any more" "WARNING: $SETS"
+  # The same once more, by another container.
+  printf 'printf "#!/bin/sh\\n" > %q/hooks/pre-commit\n' "$git" > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  says_once "own_settings: planted again after somebody took it out, it is told again" "WARNING: $git is not as it was made. New in it: \"hooks/pre-commit\"."
+  rm "$FAKE/session" "$git/hooks/pre-commit"
 
   # A repository of its own in the copy: said when that container has ended, or by the next
   # launch where its launcher was killed.
