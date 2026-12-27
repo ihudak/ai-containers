@@ -38,15 +38,16 @@
 # not in one whose agent made the repository, nor in those of before there was protection.
 # What runs:
 #   - filters from the user's own configuration, global and system, unless the command names
-#     something in the repository, or stands in a file there;
+#     something in the repository, or stands in a file there. They start in an empty folder,
+#     not in the copy: an agent can have committed any program under any name;
 #   - git-lfs and git-crypt, where the original's settings have what `git lfs install` or
 #     git-crypt itself writes. What runs then is a text of this script's, not that one.
 # Programs are looked up in the user's PATH without the folders in it that lie in the
 # original. Of any other filter the files are as git stores them, and a NOTE says so. What
 # a filter's program is told by git are the user's settings, and of the original's which
-# files a sparse checkout has and how lines end; git-lfs has no server. A program of the
-# user's that looks by itself in the folder it is in for something to run (npx, make,
-# a formatter with its plug-ins) finds what is tracked there.
+# files a sparse checkout has and how lines end; git-lfs has no server, and none of the
+# user's extensions. A filter that decrypts does so with whatever an agent has committed for
+# it, and the container sees the plain text.
 #
 # All this is at work in a process group of its own, which ends when this script
 # does, however that ends, and with it a filter that hangs. The terminal answers
@@ -116,20 +117,20 @@
 #     can say the same, or nobody could remove the copy.
 set -uo pipefail
 unset CDPATH                       # a relative cd follows it, and prints the folder
-# PATH without the folders a container can have put a program into: those in the original,
-# and those named by a relative path, which are looked up in the folder this was started in.
-# Before anything is run, and before the version of bash is asked for: for any bash.
-PATH="$(
-  set -f; IFS=: original="" kept=""
-  for arg in "$@"; do [[ "$arg" == -* ]] || { cd -P -- "$arg" 2>/dev/null && original="$PWD"; break; }; done
-  for entry in $PATH; do
-    [[ "$entry" == /* ]] && cd -P -- "$entry" 2>/dev/null || continue
-    way="$PWD"
-    while [[ -n "$way" ]]; do [[ -z "$original" || ! "$way" -ef "$original" ]] || continue 2; way="${way%/*}"; done
-    kept+=":$entry"
-  done
-  printf '%s' "${kept#:}"
-)"
+# A container can have put anything into the original, and a relative path leads into the
+# folder this was started in, which may be that. So no program comes from there, and no
+# temporary file lies there. Before anything is run, and before the version of bash is
+# asked for: for any bash.
+FROM=""
+for arg in "$@"; do case "$arg" in -*) ;; *) FROM="$(cd -P -- "$arg" 2>/dev/null && pwd -P)"; break ;; esac; done
+apart() {  # <folder>, in a process of its own: goes there; 1 where it is not there, or as above
+  local way
+  [[ "$1" == /* ]] && cd -P -- "$1" 2>/dev/null || return 1
+  way="$PWD"
+  while [[ -n "$way" ]]; do [[ -z "$FROM" || ! "$way" -ef "$FROM" ]] || return 1; way="${way%/*}"; done
+}
+[[ -z "${TMPDIR:-}" ]] || ( apart "$TMPDIR" ) || export TMPDIR=/tmp
+PATH="$(set -f; IFS=: kept=""; for entry in $PATH; do ! apart "$entry" || kept+=":$entry"; done; printf '%s' "${kept#:}")"
 
 # shellcheck source=sandbox-common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox-common.sh"
@@ -319,7 +320,8 @@ hold() {
   if [[ "$OSTYPE" == darwin* ]]; then
     if [[ "${STAT[1]}" == -c ]]; then _ho_out="/.vol/$("${STAT[0]}" -c %d/%i - <&"$_ho_fd")"; else _ho_out="/.vol/$("${STAT[0]}" -f %d/%i <&"$_ho_fd")"; fi 2>/dev/null
   fi
-  [[ "$_ho_out" -ef "$1" ]] || _ho_out="$1"
+  # Not compared with the path: that can lead elsewhere at this moment.
+  [[ -d "$_ho_out" && "$_ho_out" != /.vol/ ]] || _ho_out="$1"
 }
 # here_in <folder>…: whether the working directory is one of them or lies in one. By
 # going up, since $PWD and pwd -P go by the path, and that may lead elsewhere by now. The
@@ -768,7 +770,7 @@ there() { LC_ALL=C git -C "$1" -c core.hooksPath=/dev/null -c core.fsmonitor=fal
 into() {
   (
     unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TMP/user" GIT_DEFAULT_REF_FORMAT=files
+    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TMP/user" GIT_DEFAULT_REF_FORMAT=files COPY_MAKE_EMPTY="$TMP/empty"
     export LC_CTYPE="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" LC_MESSAGES=C
     unset LC_ALL LANGUAGE
     exec git -C "$2" --git-dir="$1" --work-tree="$2" -c core.hooksPath=/dev/null -c core.fsmonitor=false "${@:3}"
@@ -810,7 +812,8 @@ entry() {  # <key, and after a newline its value, where it has one>: as git list
 withheld() {
   case "$1" in
     hook.*|core.hookspath|core.fsmonitor|include.*|includeif.*|core.worktree|url.*|remote.*.promisor|remote.*.partialclonefilter) ;;
-    filter.*|lfs.extension.*) ;;                           # see allowed_filters()
+    filter.*) ;;                                           # see allowed_filters()
+    lfs.extension.*) ;;                                    # git-lfs would start them in the copy
     lfs.storage|lfs.customtransfer.*|lfs.standalonetransferagent|lfs.*.standalonetransferagent) ;;
     extensions.*|core.repositoryformatversion|core.bare|core.filemode|core.symlinks|core.ignorecase|core.precomposeunicode) ;;
     *) return 1 ;;
@@ -971,7 +974,6 @@ ignored() {
   done
   haul || die "the ignored files cannot be copied: $(reason)"
   unlock "$folder"
-  same_modes
   [[ -z "$unread" ]] || say WARNING "ignored files that could not be read are not in the copy; the first: $(_ac_term "$unread")"
   restless
   left_out "it leads out of the original" "${OUT[@]}"
@@ -1097,8 +1099,8 @@ written() {
 }
 # names_inside <command>: whether a command of the user's own names something in the
 # repository, or a program that is a link into it; sets WORD to that. A container can have
-# put anything there. Only what is written out can be seen, not where a program looks by
-# itself, as npx, make and python -m do in the folder they are in.
+# put anything there. This is for the NOTE alone: it sees what is written out, but not what
+# the shell puts together, nor another name that the disk has for a file. See ASIDE.
 names_inside() {
   local said="$1" path
   local -a words=()
@@ -1109,7 +1111,7 @@ names_inside() {
     [[ "$WORD" != \~/* ]] || WORD="$HOME/${WORD:2}"
     case "$WORD" in
       ''|-*|.|..) ;;
-      ./*|../*) return 0 ;;
+      ./*|../*|*/../*) return 0 ;;
       /*)
         # One that is not there can be the end of a path that the shell puts together.
         if [[ -e "$WORD" || -L "$WORD" ]]; then outside "$WORD" || return 0
@@ -1122,9 +1124,15 @@ names_inside() {
   done
   return 1
 }
+shown() { _ac_term "${1:0:300}"; (( ${#1} <= 300 )) || printf '…'; }      # <command>, for a message
 # in_repository <path>, for names_inside(): whether the original's checkout has that, or the
 # commit that is checked out here.
 in_repository() { [[ -n "$checkout" && -e "$checkout/$1" ]] || into "$to" "$folder" cat-file -e "HEAD:$1" 2>/dev/null; }
+# What goes before a command of the user's own: it starts in an empty folder, and that is the
+# checkout as far as git tells it. So it comes to nothing in the copy by a name, whatever the
+# shell and the disk make of that; nor do programs that look in the folder they are in, as
+# npx, make and python -m do. The copy's git directory it knows, for the settings and keys.
+ASIDE='cd "$COPY_MAKE_EMPTY" && export GIT_WORK_TREE="$PWD" && unset OLDPWD GIT_PREFIX COPY_MAKE_EMPTY || exit 1; '
 # allowed_filters, for files(): prints the filters that may run, as settings. Nothing that
 # the repository's own settings name does, whatever file they stand in: a container can have
 # written that, also .git/config, where the repository was made in a session or was not
@@ -1151,7 +1159,7 @@ allowed_filters() {
     smudge="${own["$key.smudge"]:-}" process="${own["$key.process"]:-}"
     if [[ -n "$smudge$process" ]]; then
       if ! written "$name" "$smudge" "$process"; then
-        LEFT["/$name"]="the repository's own settings name its program, and a container can have written them. If it is yours, set it in your global git configuration, for the copies to come"
+        LEFT["/$name"]="the repository's own settings name its program, and a container can have written them: $(shown "${process:-$smudge}"). Read that first: set in your global git configuration, as filter.$(_ac_term "$name").$([[ -n "$process" ]] && printf process || printf smudge), it runs for every repository that asks for a filter of this name"
       elif path="$(type -P "$PROGRAM")" && outside "$path"; then
         [[ -z "$PROCESS" ]] || setting "$key.process" "$PROCESS"
         setting "$key.smudge" "$SMUDGE"; setting "$key.required" true
@@ -1166,14 +1174,10 @@ allowed_filters() {
       if path="$(type -P "$PROGRAM")" && ! outside "$path"; then LEFT["/$name"]="$PROGRAM in your PATH leads into the original"; continue; fi
     elif names_inside "$smudge" || names_inside "$process"; then
       LEFT["/$name"]="its command in your own git configuration names something in the repository, which a container can have written: $(_ac_term "$WORD")"; continue
-    fi
+    else smudge="${smudge:+$ASIDE$smudge}" process="${process:+$ASIDE$process}"; fi
     [[ -z "$process" ]] || setting "$key.process" "$process"
     [[ -z "$smudge" ]] || setting "$key.smudge" "$smudge"
     [[ -z "$required" ]] || setting "$key.required" "$required"
-  done
-  for key in "${!USERS[@]}"; do
-    [[ "$key" == lfs.extension.* ]] && ! names_inside "${USERS["$key"]}" || continue
-    setting "$key" "${USERS["$key"]}"
   done
 }
 
@@ -1286,14 +1290,16 @@ own_settings() {
     records list there "$ORIGINAL" config --list -z --show-scope --show-origin --includes || return 1
     for (( i = 0; i + 2 < ${#list[@]}; i += 3 )); do
       scope="${list[i]}" item="${list[i + 1]}"
-      if [[ "$scope" != local && "$scope" != worktree && "$item" == file:/* ]]; then
+      # A path that is not whole goes from the original.
+      if [[ "$item" == file:[!/]* ]]; then scope=local
+      elif [[ "$scope" != local && "$scope" != worktree && "$item" == file:/* ]]; then
         [[ -n "${theirs["$item"]:-}" ]] || { theirs["$item"]=yes; ! outside "${item#file:}" || theirs["$item"]=no; }
         [[ "${theirs["$item"]}" == no ]] || scope=local
       fi
       item="${list[i + 2]}"; ALL+=("$scope" "$item")
       [[ "$scope" != command ]] || COMMAND+=(command "$item")
       [[ "$scope" == local || "$scope" == worktree ]] || case "$item" in
-        filter.*|lfs.extension.*) if [[ "$item" == *$'\n'* ]]; then USERS["${item%%$'\n'*}"]="${item#*$'\n'}"; else USERS["$item"]=true; fi ;;
+        filter.*) if [[ "$item" == *$'\n'* ]]; then USERS["${item%%$'\n'*}"]="${item#*$'\n'}"; else USERS["$item"]=true; fi ;;
       esac
     done
     user_settings > "$TMP/user" || return 1
@@ -1410,6 +1416,8 @@ info() {
   } > "$to/info/exclude.new" 2>"$ERR" && mv -f "$to/info/exclude.new" "$to/info/exclude" 2>"$ERR"
 }
 
+# For a message that has a git command for the original.
+READ_FIRST="git runs what .git/config and .git/hooks name: if a container can have written this folder, read those two first."
 # default_branch, for repository(): sets default to the branch that origin/HEAD names,
 # else to main or master, where origin has one of the two. In a submodule nothing
 # depends on it, but copy-judge.sh wants there to be one.
@@ -1425,12 +1433,18 @@ default_branch() {
   done
   if [[ -n "$commit" ]]; then default="${likely[0]:-${names[0]:-}}"; return; fi
   if (( ${#likely[@]} != 1 )); then
-    # What set-head asks the remote for has to be here: a clone of one branch lacks it.
+    # A clone of one branch lacks the others, and does not know which is the default.
     for line in "${ALL[@]}"; do [[ "$line" != remote.origin.fetch$'\n'*'refs/heads/*:refs/remotes/origin/*' ]] || all=1; done
+    first="${likely[0]:-${names[0]:-}}" name="$common/refs/remotes/origin/HEAD"
+    if [[ -n "$all" && -n "$first" && ! -d "$stand/reftable" && ! -L "$common/refs" && ! -L "$common/refs/remotes" && ! -L "$common/refs/remotes/origin" ]]; then
+      die "origin/HEAD is not set, so the default branch is not known; origin has $(and_more "$first" "${#names[@]}"). This says that it is $(_ac_term "$first"), without starting git, which would run what .git/config names:"$'\n'"  $([[ -d "${name%/*}" ]] || printf 'mkdir -p %s && ' "$(_ac_q "${name%/*}")")rm -f $(_ac_q "$name") && printf '%s\\n' $(_ac_q "ref: refs/remotes/origin/$first") > $(_ac_q "$name")"
+    fi
+    # What set-head asks the remote for has to be here.
+    first=""
     if [[ -z "$all" ]]; then
       first="git remote set-branches origin '*' && git fetch origin && "
     elif (( ${#names[@]} == 0 )); then first="git fetch origin && "; fi
-    die "origin/HEAD is not set, so the default branch is not known. Run in $(_ac_term "$ORIGINAL"): ${first}git remote set-head origin -a"
+    die "origin/HEAD is not set, so the default branch is not known. $READ_FIRST Then, in $(_ac_term "$ORIGINAL"):"$'\n'"  ${first}git remote set-head origin -a"
   fi
   default="${likely[0]}"
 }
@@ -1516,13 +1530,14 @@ repository() {
   [[ -z "$IGNORED" || -z "$checkout" ]] || ignored
   if ! files; then
     line="the files cannot be written: $(reason)"
-    [[ -z "$PARTIAL" ]] || line+=$'\n'"The original is a partial clone, and what only the remote has is not fetched. This gets it, run in $(_ac_term "${checkout:-$gd}"): git diff --stat HEAD $(_ac_q "${commit:-origin/$default}")"
+    [[ -z "$PARTIAL" ]] || line+=$'\n'"The original is a partial clone, and what only the remote has is not fetched. $READ_FIRST Then this gets it, in $(_ac_term "${checkout:-$gd}"): git diff --stat HEAD $(_ac_q "${commit:-origin/$default}")"
     die "$line"
   fi
   line="$(grep -c '^Error downloading object: ' "$ERR")"
-  (( line == 0 )) || say NOTE "$line LFS files are pointers in the copy, since the original does not have their content; git lfs pull gets it"
+  (( line == 0 )) || say NOTE "$line LFS files are pointers in the copy, since the original does not have their content; in a container git lfs pull gets it"
   rm -rf "${to:?}"/lfs/{logs,tmp,cache}
-  [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; }
+  # The modes last: git could not write into a folder that nobody may write to.
+  [[ -z "$IGNORED" || -z "$checkout" ]] || { left_behind; not_ignored "$to" "$folder"; same_modes; }
   INDEXES+=("$to/index")
   submodules
 
@@ -1593,8 +1608,12 @@ submodules() {
       take "$work/.git" "$TMP/pointer" && pointed "$TMP/pointer" "$work" place && places+=("$place") pointer="$work/.git"
     fi
     git_dir_of "${places[@]}"
+    if [[ -n "$source" && -n "$(ls -A "$folder/$path")" ]]; then
+      { remove "$folder/$path" && mkdir "$folder/$path"; } 2>"$ERR" || die "a submodule's folder cannot be emptied: $(reason)"
+      say NOTE "not in the copy, since its branch has a submodule there: $(_ac_term "${in_copy:+$in_copy/}$path")"
+    fi
     if [[ -n "$source" ]]; then repository "$source" "$shared" "$work" "${to#"$DEST/"}/modules/$name" "${in_copy:+$in_copy/}$path" "$at"
-    else say NOTE "the submodule $(_ac_term "$path") is not checked out in the copy, since the original does not have its commit; git submodule update --init gets it"; fi
+    else say NOTE "the submodule $(_ac_term "$path") is not checked out in the copy, since the original does not have its commit; in a container git submodule update --init gets it"; fi
   done
 }
 
@@ -1658,7 +1677,13 @@ done
 [[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" || die "no temporary folder can be made"
+# Of what the caller tells git by the environment only this counts: where the user's settings
+# are, and that git-lfs is to leave its pointers. The rest points git at another repository,
+# names programs, or has it talk where its words are read here.
+for arg in "${!GIT_@}"; do
+  case "$arg" in GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG_NOSYSTEM|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_*|GIT_CONFIG_VALUE_*|GIT_LFS_SKIP_SMUDGE) ;; *) unset "$arg" ;; esac
+done
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" && mkdir -m 500 "$TMP/empty" || die "no temporary folder can be made"
 ERR="$TMP/err"
 # GIT_CONFIG_GLOBAL, by which into() keeps the user's own settings away from the copy, came
 # with git 2.32, and an older one passes over it in silence.
@@ -1666,9 +1691,6 @@ version="$(there / version 2>"$ERR")" || die "git does not work: $(reason)"
 version="${version#git version }"
 [[ ! "$version" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 2 || ( BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 32 ) )) \
   || die "git 2.32 or newer is needed, and this is $(_ac_term "$version")"
-# What points git at another repository, should the caller have it set.
-unset GIT_CONFIG GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  GIT_NAMESPACE GIT_SHALLOW_FILE GIT_PREFIX GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_PAGER=cat GIT_TERMINAL_PROMPT=0
 
 physical "${ARGS[0]}" ORIGINAL && hold "$ORIGINAL" HERE || die "the original is not there, or may not be entered: $(_ac_term "${ARGS[0]}")"
@@ -1685,15 +1707,19 @@ its_git="$(there "$ORIGINAL" rev-parse --absolute-git-dir 2>"$ERR")" || die "git
 physical "$its_git" its_git && hold "$its_git" GITDIR || die "the original's git directory may not be entered"
 its_common="$(there / --git-dir="$its_git" rev-parse --path-format=absolute --git-common-dir 2>"$ERR")" || die "git cannot read $(_ac_term "$its_git"): $(reason)"
 physical "$its_common" its_common && hold "$its_common" COMMON || die "the original's git directory may not be entered"
+NOT_YOURS="If you did not set this up, remove $(_ac_term "$ORIGINAL/.git"), and nothing else. Only if that directory is this folder's own,"
 [[ ! -L "$ORIGINAL/.git" ]] || way_from "$ORIGINAL" "$its_git" rest \
-  || die "$(_ac_term "$ORIGINAL/.git") is a link that leads out of the original, which a container can turn. Put a file with this line in its place: gitdir: $(_ac_term "$its_git")"
+  || die "$(_ac_term "$ORIGINAL/.git") is a link to $(_ac_term "$its_git"), and a container can have made that. $NOT_YOURS put a file in its place with this line: gitdir: $(_ac_term "$its_git")"
 if ! its_own; then
-  [[ "$its_git" == "$its_common" ]] || die "the original has its branches and objects in another repository, which does not have this folder among its worktrees, and a container can have written that: $(_ac_term "$its_common"). Only if they are this folder's own, run: git -C $(_ac_q "$ORIGINAL") worktree repair"
-  die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, and a container can have written that: $(_ac_term "$its_git"). Only if that is this folder's own, run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL")"
+  [[ "$its_git" == "$its_common" ]] || die "the original has its branches and objects in another repository, $(_ac_term "$its_common"), which does not have this folder among its worktrees. A container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") worktree repair"
+  die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, $(_ac_term "$its_git"), and a container can have written that. $NOT_YOURS run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL")"
 fi
 # No entry for what lies in the original, as .git does.
 BASES=("$ORIGINAL") HELD=("$HERE")
-way_from "$ORIGINAL" "$its_common" rest || { BASES+=("$its_common"); HELD+=("$COMMON"); }
+if ! way_from "$ORIGINAL" "$its_common" rest; then
+  [[ "$COMMON" != "$its_common" ]] || die "$(_ac_term "$its_common") lies outside the original, and its disk has no lasting name for it. A container could put another directory in its place"
+  BASES+=("$its_common") HELD+=("$COMMON")
+fi
 
 DEST="${ARGS[1]%/}" parent=. into_dir=""
 [[ "$DEST" != */* ]] || parent="${DEST%/*}/"

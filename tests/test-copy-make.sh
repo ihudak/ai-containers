@@ -141,10 +141,10 @@ refused() {
 is() {  # <what> <expected> <got>
   if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [$2], got [$3]"; fi
 }
-# advice: runs in O what the last run said to run there.
+# advice: runs in O what the last run said to run there, which is on a line of its own.
 advice() {
-  local line; line="$(grep -o ': git .*' "$TMP/err" | head -n 1)"
-  (cd "$O" && bash -c "${line#: }") >"$TMP/g.out" 2>&1 || fail "the advice does not work: ${line#: }: $(tr '\n' ' ' < "$TMP/g.out")"
+  local line; line="$(sed -n 's/^  //p' "$TMP/err" | tail -n 1)"
+  [[ -n "$line" ]] && (cd "$O" && bash -c "$line") </dev/null >"$TMP/g.out" 2>&1 || fail "the advice does not work: $line: $(tr '\n' ' ' < "$TMP/g.out")"
 }
 no_file() { if [[ ! -e "$C/$2" && ! -L "$C/$2" ]]; then pass "$1"; else fail "$1: $2 is in the copy"; fi; }
 c() { git -C "$C" "$@" 2>&1; }
@@ -237,13 +237,13 @@ stands "no_origin_head: where it names a branch that is gone" 'HEAD|.|master'
 is "no_origin_head: of which nothing is said" "" "$(said)"
 g "$O" remote set-head origin -d; g "$O" push -q origin main:main
 make
-refused "no_origin_head: both" 1 "" 'git remote set-head origin -a'
+refused "no_origin_head: both" 1 "" "This says that it is main, without starting git"
 advice; make
 stands "no_origin_head: both, after what it says to run"
 g "$O" remote set-head origin -d
 g "$O" push -q origin :main :master main:trunk; g "$O" remote prune origin
 make
-refused "no_origin_head: neither" 1 "" ': git remote set-head origin -a'
+refused "no_origin_head: neither" 1 "" "This says that it is trunk, without starting git"
 world never_fetched; g "$O" update-ref -d refs/remotes/origin/main; g "$O" remote set-head origin -d
 make
 refused "no_origin_head: nothing was fetched yet" 1 "" 'git fetch origin && git remote set-head origin -a'
@@ -406,6 +406,34 @@ PL
   make
   [[ "$RC" == 0 && "$(said)" == WARNING:*b.up* ]] && pass "filter_quiet: a process that fails without a word is said" || fail "filter_quiet: a process that fails without a word is said: $RC $(said)"
 else pass "filter_cleans: skipped, no perl"; fi
+# What the texts do not show: a program that the user's own filter comes to in the copy. An
+# agent has committed it, by names that only the disk or the shell puts together, and with a
+# filter of its own, so that it is written first.
+world leads_back; mkdir "$O/aaa"; printf '#!/bin/sh\necho "$0" >> "%s"\ncat\n' "$TMP/ran" > "$O/aaa/s.sh"; cp "$O/aaa/s.sh" "$O/aaa.sh"; ln -s aaa "$O/aab"; printf '*.up filter=up\naaa/* filter=up\naaa.sh filter=up\n' > "$O/.gitattributes"; printf 'small\n' > "$O/b.up"
+g "$O" add .; g "$O" commit -qm s; g "$O" push -q origin main; g "$O" checkout -q --detach; g "$O" rm -rq aaa aab aaa.sh; g "$O" commit -qm less
+printf '#!/bin/sh\n# as python3 -m does\n[ ! -f aaa.sh ] || exec sh aaa.sh\ncat\n' > "$TMP/bin/looks"; chmod +x "$TMP/bin/looks"
+for f in 'sh aab/s.sh' 'sh AAA/s.sh' 'sh $PWD/aab/s.sh' 'T=aaa/s; sh $T.sh' 'sh "$(git rev-parse --show-toplevel)"/aab/s.sh' "$TMP/bin/looks" 'sh "$OLDPWD"/aab/s.sh' 'cd - >/dev/null; sh aab/s.sh' 'sh "$GIT_WORK_TREE/aab/s.sh"' 'sh "$GIT_DIR/../aab/s.sh"' \
+  'cd "$(git rev-parse --show-cdup)." && sh aab/s.sh' 'false; sh aab/s.sh' 'test -f %f; sh "$(dirname %f)/aab/s.sh"'; do
+  globally filter.up.smudge "$f"; rm -f "${TMP:?}/ran"
+  make
+  [[ ! -e "$TMP/ran" ]] && pass "leads_back: $f" || fail "leads_back: $f: $(sort -u "$TMP/ran" | tr '\n' ' ')"
+done
+is "leads_back: the copy is made all the same, and that a filter did not work is said" "0 small WARNING" "$RC $(cat "$C/b.up") $(cut -d: -f1 "$TMP/err")"
+# As a process, and in a submodule, whose git directory names its folder.
+if perl -e 1 2>/dev/null; then
+  git config --file "$TMP/gitconfig" --unset filter.up.smudge; globally filter.up.process "sh aab/s.sh; $TMP/bin/speaks smudge error"; rm -f "${TMP:?}/ran"
+  make
+  unspied "leads_back: a process"
+  git config --file "$TMP/gitconfig" --unset filter.up.process
+fi
+git clone -q "$O" "$TMP/leads" 2>/dev/null; g "$TMP/leads" checkout -q origin/main; git init -q --bare "$TMP/remote/leads.git"; g "$TMP/leads" push -q "$TMP/remote/leads.git" HEAD:refs/heads/main
+world leads_module; g "$O" submodule add -q "$TMP/remote/leads.git" sub; g "$O" commit -qm sub; g "$O" push -q origin main; g "$O/sub" rm -rq aaa aab aaa.sh
+for f in 'sh "$(git rev-parse --show-toplevel)"/aab/s.sh' 'sh aab/s.sh' 'sh ../sub/aab/s.sh'; do
+  globally filter.up.smudge "$f"; rm -f "${TMP:?}/ran"
+  make
+  unspied "leads_back: in a submodule: $f"
+done
+
 # What a filter's program is told by git: the user's settings, and of the repository's own
 # none that names a program or a file. Those of files a container writes alone, too.
 filtered filter_asks 'git config --list >> '"$TMP/told"'; sed "s/small/v=$(git config my.value)/"'; globally my.value 42; globally core.autocrlf false; rm -f "${TMP:?}/told"
@@ -982,8 +1010,12 @@ if command -v git-lfs >/dev/null 2>&1; then
     is "lfs_local: another text does not: $f" "0 version 1" "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -c '^NOTE: the filter lfs did not run' "$TMP/err")"
   done
   unspied "lfs_local: nor is it run"
-  g "$O" lfs install --local --skip-smudge --force
+  # The user's own way to write it, which starts in an empty folder as any of the user's does.
+  globally filter.lfs.smudge "'$(command -v git-lfs)' smudge -- %f"; globally filter.lfs.process "'$(command -v git-lfs)' filter-process"; globally filter.lfs.required true; g "$O" config --unset filter.lfs.smudge; g "$O" config --unset filter.lfs.process
   make
+  is "lfs_local: by its whole path in the global configuration" "0 one oid sha256:$gone" "$RC $(cat "$C/1.bin") $(sed -n 2p "$C/2.bin")"
+  unspied "lfs_local: which starts none of the programs either"
+  g "$O" lfs install --local --skip-smudge --force; make
   is "lfs_local: with --skip-smudge they are pointers, as in the original, and nothing is said" "0 version " "$RC $(cut -d' ' -f1 "$C/1.bin" | head -n 1) $(grep -v 'pointers in the copy' "$TMP/err")"
 else pass "lfs_real: skipped, no git-lfs here"; fi
 
@@ -1127,6 +1159,52 @@ for f in .git/index info/attributes git-crypt/pipe; do grep -q "^WARNING:.*$f" "
 is "pipes: none is in the copy" "" "$(find "$C" -type p)"
 ( exec 3<>"$TMP/pipe" ) 2>/dev/null          # lets a git go that waits there
 
+# What a message says to run runs in a repository that a container can have written.
+world traps; g "$O" push -q origin main:other; g "$O" fetch -q; printf '#!/bin/sh\necho ssh >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/ssh-no"; chmod +x "$TMP/bin/ssh-no"; g "$O" config core.sshCommand "$TMP/bin/ssh-no"; g "$O" config core.hooksPath "$O/.git/hooks"; cp "$TMP/bin/spy" "$O/.git/hooks/reference-transaction"; g "$O" config remote.origin.url ssh://git@example.invalid/x.git
+g "$O" push -q "$R" main:master; git -C "$O" -c core.hooksPath=/dev/null update-ref refs/remotes/origin/master origin/main; git -C "$O" -c core.hooksPath=/dev/null symbolic-ref -d refs/remotes/origin/HEAD; rm -f "${TMP:?}/ran" "${O:?}/.git/refs/remotes/origin/HEAD"
+printf 'mine\n' > "$TMP/victim.file"; ln -s "$TMP/victim.file" "$O/.git/refs/remotes/origin/HEAD"
+make
+refused "traps: the default branch is not known" 1 "" "origin/HEAD is not set"
+advice
+unspied "traps: what the message says to run starts nothing of the repository's"
+is "traps: and writes nothing through a link" "mine" "$(cat "$TMP/victim.file")"
+make
+is "traps: it has set the default branch" "0 main" "$RC $(c branch --show-current)"
+# Where git has to be started there, the warning comes first; and for a way that leads out.
+world trap_links; g "$O" push -q origin main:master; g "$O" fetch -q; g "$O" remote set-head origin -d; mv "$O/.git/refs/remotes/origin" "$O/.git/there"; ln -s ../../there "$O/.git/refs/remotes/origin"
+make
+refused "traps: a link on the way to where it would be written" 1 "" "read those two first. Then, in"
+# .git that leads elsewhere: first of all what to do if it is not the user's.
+world trap_git; mv "$O/.git" "$OUTSIDE/trap.git"; ln -s "$OUTSIDE/trap.git" "$O/.git"
+make
+refused "traps: .git as a link" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else. Only if"
+rm -f "${O:?}/.git"; printf 'gitdir: %s\n' "$OUTSIDE/trap.git" > "$O/.git"
+make
+refused "traps: .git as a file" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else. Only if"
+rm -f "${O:?}/.git"; mkdir "$O/g"; printf 'gitdir: g\n' > "$O/.git"; cp "$OUTSIDE/trap.git/HEAD" "$O/g/"; printf '%s\n' "$OUTSIDE/trap.git" > "$O/g/commondir"
+make
+refused "traps: a commondir" 1 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else. Only if"
+# The NOTE shows what it says to read, on one line.
+world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; g "$O" config filter.up.smudge $'tr a-z A-Z; echo\e[2K\nsecond'
+make
+is "shown: the text of a filter that did not run is in the NOTE, without what a terminal obeys" "1 1" "$(grep -c '^NOTE: the filter up did not run.*: tr a-z A-Z; echo?\[2K?second\. Read that first' "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ')"
+
+# An ignored folder that nobody may write to, with a file of the branch in it.
+world closed_folder; printf '/dist/\n' >> "$O/.gitignore"; g "$O" add .gitignore; for f in dist/keep.txt dist/deep/keep.txt; do commit_in "$O" "$f" main; done; g "$O" push -q origin main; g "$O" checkout -qb feat/x; g "$O" rm -rq --cached dist; g "$O" commit -qm less
+for f in dist/keep.txt dist/deep/keep.txt dist/deep/other; do printf 'mine\n' > "$O/$f"; done; chmod 500 "$O/dist/deep"; chmod 555 "$O/dist"
+make
+stands "closed_folder: a folder nobody may write to, with files of the branch in it"
+is "closed_folder: its files are the branch's, beside the ignored one, and the modes the original's" "main main mine 555 500" "$(cat "$C/dist/keep.txt" "$C/dist/deep/keep.txt" "$C/dist/deep/other" 2>&1 | tr '\n' ' ')$(p_stat_mode "$C/dist") $(p_stat_mode "$C/dist/deep")"
+chmod 755 "$O/dist" "$O/dist/deep"
+
+# In the place of a submodule the original's branch has a folder of its own.
+world in_module; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; g "$O" submodule add -q "$TMP/remote/lib0.git" unused; g "$O" commit -qm lib; g "$O" push -q origin main; g "$O" checkout -qb feat/x; g "$O" config --unset submodule.unused.url
+g "$O" rm -rqf lib unused; g "$O" config submodule.lib.url x; g "$O" commit -qm less; mkdir -p "$O/lib/node_modules" "$O/unused"; printf 'node_modules/\n' >> "$O/.git/info/exclude"; for f in lib/node_modules/f lib/untracked unused/1.env; do printf 'x\n' > "$O/$f"; done
+make
+stands "in_module: ignored files where the branch has submodules" 'HEAD|.|main' 'HEAD|lib|-'
+is "in_module: none is in the submodule, and where it is not in use they are" ".git .gitignore a.txt x" "$(ls -A "$C/lib" | LC_ALL=C sort | tr '\n' ' ')$(cat "$C/unused/1.env")"
+is "in_module: which is said" 1 "$(grep -c '^NOTE: not in the copy, since its branch has a submodule there: lib$' "$TMP/err")"
+
 # ── Originals that are not a plain clone ─────────────────────────────────────
 
 world main_of_wt; O="$TMP/orig/main_of_wt"; printf '/notes\n' >> "$O/.git/info/exclude"; g "$O" worktree add -q "$TMP/orig/linked_worktree" -b wt-x
@@ -1155,7 +1233,7 @@ for f in .git .git/worktrees/tree; do
   world "theirs${f//\//_}"; commit_in "$O" secret.txt LEAK; g "$O" push -q origin main; g "$O" config user.name LEAK; g "$O" worktree add -q "$TMP/orig/tree" -b wt-x; other="$O"; WATCH=("$other")
   O="$TMP/orig/shared${f//\//_}"; mkdir "$O"; printf 'gitdir: %s/%s\n' "$other" "$f" > "$O/.git"
   make
-  refused "theirs: a .git file that names another repository's $f" 1 "" "a container can have written that"
+  refused "theirs: a .git file that names another repository's $f" 1 "" " container can have written that"
   g "$other" worktree remove --force "$TMP/orig/tree"; g "$other" branch -D wt-x
 done
 
@@ -1486,6 +1564,17 @@ turns "$O" "$other"
 is "turns: the original itself: nothing of another is copied" "1 " "$RC $(leaks | head -n 3 | tr '\n' ' ')"
 rm -f "${TMP:?}/stubgit/git"
 
+# What hold() names is the folder that it has opened, also where its path leads elsewhere by
+# the time it has a name. By the path that would be compared again, as if nothing were held.
+mkdir -p "$TMP/held/one" "$TMP/held/two"
+named="$(cd "$TMP/held" && PATH="$TMP/held/bin:$PATH" bash -c '
+  '"$(sed -n '/^hold() {/,/^}/p; /^STAT=(/,/^fi$/p' "$SCRIPT" | sed '/^ask() {/,$d')"'
+  mkdir bin; for f in stat gnustat; do r="$(command -v "$f")" || continue; printf "#!/bin/sh\n[ -e one.was ] || { mv one one.was; ln -s two one; }\nexec \"%s\" \"\$@\"\n" "$r" > "bin/$f"; chmod +x "bin/$f"; done; hash -r
+  hold "$PWD/one" name && [[ -e one.was || "$OSTYPE" != darwin* ]] && printf "%s" "$name"')"
+if [[ "$(uname -s)" == Darwin ]]; then what='/.vol/*'; else what='/dev/fd/*'; fi
+# shellcheck disable=SC2053  # a pattern
+[[ "$named" == $what ]] && pass "held: by a name of its own, whatever comes to its path" || fail "held: by a name of its own, whatever comes to its path: $named"
+
 # One further up, turned after the folder in it was entered for the first time: that one
 # does not change at all, but the second way to it leads elsewhere.
 world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"
@@ -1614,6 +1703,30 @@ gits() { printf '#!/bin/sh\ncase " $* " in *" version "*) echo "git version %s" 
 world old_git; rm -f "${TMP:?}/stub/cp"
 for f in 1.8.3.1 2.30.2 '2.31.8 (Apple Git-1)'; do gits "$f"; refused "old_git: $f" 1 "" "git 2.32 or newer is needed, and this is $f"; done
 O="$TMP/orig/not_git"; for f in 2.32.0 '2.39.5 (Apple Git-154)' 2.100.GIT 3.0.1 next; do gits "$f"; refused "old_git: not $f" 3 not-git ""; done
+
+# What the caller's surroundings lead into the original. A temporary folder there would put
+# the settings that are written here into the agent's hands.
+world tmp_inside; mkdir "$O/tmp.env"; ln -s "$O/tmp.env" "$TMP/tmp_link"; printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "$TMP/asked" "$(command -v mktemp)" > "$TMP/stub/mktemp"; chmod +x "$TMP/stub/mktemp"; rm -f "${TMP:?}/stub/cp"
+for f in "$O/tmp.env" tmp.env "$TMP/tmp_link" "$TMP/no/such"; do
+  rm -f "${TMP:?}/asked"; C="$TMP/copies/tmp_inside.$(( ++RUNS ))"; ( cd "$O" && PATH="$TMP/stub:$PATH" TMPDIR="$f" "$SCRIPT" "$O" "$C" ) >"$TMP/out" 2>"$TMP/err"; RC=$? OUT=""
+  is "tmp_inside: TMPDIR=${f/"$TMP"/…} does not count" "0 -d /tmp/copy-make.XXXXXX" "$RC $(cat "$TMP/asked")"
+done
+mkdir "$TMP/half2"; rm -f "${TMP:?}/asked"; C="$TMP/copies/tmp_inside.$(( ++RUNS ))"; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/half2" "$SCRIPT" "$O" "$C" 2>"$TMP/err"
+is "tmp_inside: one that lies elsewhere does" "-d $TMP/half2/copy-make.XXXXXX" "$(cat "$TMP/asked")"; rm -f "${TMP:?}/stub/mktemp"
+# A path to the user's settings that is not whole goes from the original for git.
+world config_relative; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; cp "$TMP/gitconfig" "$O/mine.env"; spied "$O/mine.env" relative; rm -f "${TMP:?}/ran"
+for f in GLOBAL SYSTEM; do
+  ( export "GIT_CONFIG_$f=mine.env"; make; printf '%s\n%s\n' "$RC" "$C" > "$TMP/relative" ); { read -r RC; read -r C; } < "$TMP/relative"; RUNS=$(( RUNS + 1 ))
+  unspied "config_relative: GIT_CONFIG_$f=mine.env, a file of the original's"
+  is "config_relative: there is a copy, as git stores the file" "0 small" "$RC $(cat "$C/b.up")"
+done
+# git's own variables: none of them has a say, but where the user's settings are.
+world variables; printf 'x\n' > "$O/1.env"; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; rm -f "${TMP:?}/ran"
+( export GIT_TRACE=1 GIT_TRACE_SETUP=1 GIT_TRACE2=1 GIT_CURL_VERBOSE=1 GIT_EXTERNAL_DIFF="$TMP/bin/spy" GIT_PAGER="$TMP/bin/spy" GIT_SSH_COMMAND="$TMP/bin/spy" GIT_EXEC_PATH="$TMP/no/such" GIT_ATTR_SOURCE=nothing GIT_CEILING_DIRECTORIES="$TMP/orig" GIT_REF_PARANOIA=1 GIT_ATTR_NOSYSTEM=1 GIT_FLUSH=1 GIT_ICASE_PATHSPECS=1 GIT_REPLACE_REF_BASE=refs/heads/ GIT_ALLOW_PROTOCOL=ext \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=filter.up.smudge GIT_CONFIG_VALUE_0='tr a-z A-Z'; make; printf '%s\n%s\n' "$RC" "$C" > "$TMP/variables" ); { read -r RC; read -r C; } < "$TMP/variables"; OUT="" RUNS=$(( RUNS + 1 ))
+stands "variables: with everything set that talks, or names a program"
+unspied "variables: none of the programs runs"
+is "variables: nothing is said, and the settings that they give count" " SMALL" "$(said) $(cat "$C/b.up")"
 
 # Another process commits all the time.
 world committing; ( for (( i = 0; i < 60; i++ )); do git -C "$O" commit -q --allow-empty -m "$i"; printf '%s\n' "$i" > "$O/a.txt"; git -C "$O" add a.txt; done ) >/dev/null 2>&1 &
