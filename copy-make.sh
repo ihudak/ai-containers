@@ -1964,7 +1964,9 @@ wanted() {
   # A folder in which all is ignored is one entry. So the list is short, but where somebody makes
   # it long: each name by itself, in a folder that is not ignored.
   if longer "$TMP/list" "$MOST" || { (( rc == 0 )) && mapfile -t -d '' list < "$TMP/list" && (( ${#list[@]} > 100000 )); }; then
-    refuse "there are more than 100000 ignored files beside others, or their names take more than $(( MOST / 1048576 )) MB, and a container can have made them. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(shown "$checkout")"
+    # Where most of them are, for a user who has so many himself.
+    p="$(tr '\n\000' '\001\n' < "$TMP/list" | LC_ALL=C awk '{ sub(/\/$/, ""); if (!sub(/\/[^\/]*$/, "")) $0 = "."; if (++n[$0] > most) { most = n[$0]; at = $0 } } END { print most, at }')"
+    refuse "there are more than 100000 ignored files beside others, or their names take more than $(( MOST / 1048576 )) MB, and a container can have made them. Most, ${p%% *}, are in $(shown "$checkout/${p#* }"). If they are yours, a line in .gitignore on the default branch that ignores the whole folder ends it, for that counts as one. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
   fi
   (( rc == 0 )) || failed "the ignored files cannot be listed: $(reason)"
   if LC_ALL=C grep -qxE 'error: Could not read [0-9a-f]{40}([0-9a-f]{24})?' "$ERR"; then
@@ -2605,7 +2607,9 @@ if [[ -z "$half" ]]; then
     trap '' TTIN TTOU
     trap 'exit 5' USR1; WORK="$BASHPID"
     exec {end}<"$TMP/life" {LIFE}>&- {words}>&-
-    group="$(ps -o pgid= -p "$BASHPID" 2>/dev/null)" || group="$BASHPID"
+    # Inside the wall macOS does not start ps. Then this has a group of its own if there is one
+    # with its number, which nobody else can have made.
+    group="$(ps -o pgid= -p "$BASHPID" 2>/dev/null)" || { kill -0 -- "-$BASHPID" 2>/dev/null && group="$BASHPID"; }
     [[ "${group//[[:space:]]/}" == "$BASHPID" ]] || die "the copying has no process group of its own; try again"
     ( trap '' TERM; read -r _ <&"$end"; kill -KILL -- "-${group//[[:space:]]/}" ) </dev/null >/dev/null 2>&1 &
     lifeline=$!

@@ -2671,8 +2671,12 @@ is "dead_disk: nothing is left waiting" 0 "$(ps -Ao args | grep -c '^sleep 7123'
 world long_lists; mkdir "$O/many"; ( cd "$O/many" && awk 'BEGIN { for (i = 0; i <= 100000; i++) print i ".env" }' | xargs touch )
 LIMIT=300 make
 refused "long_lists: more ignored files than anybody has" 5 "" "Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+[[ "$(said)" == *"Most, 100001, are in $(p_realdir "$O")/many. If they are yours, a line in .gitignore on the default branch"* ]] && pass "long_lists: which says where they are, and what ends it" || fail "long_lists: which says where they are, and what ends it: $(said)"
+printf '/many/\n' > "$O/.gitignore"; g "$O" commit -qam many; g "$O" push -q origin main
+LIMIT=300 make
+is "long_lists: and it does" "0 100001" "$RC $(find "$C/many" -type f | wc -l | tr -d ' ')"
 LIMIT=300 make --no-ignored
-stands "long_lists: without them there is one"
+stands "long_lists: without them there is one, too"
 changed_script -e 's/^MOST=33554432 /MOST=2000 /'
 world long_names; for (( i = 0; i < 20; i++ )); do printf 'x\n' > "$O/$(printf '%0150d' "$i").env"; done
 make
@@ -2840,6 +2844,8 @@ done
 world no_group; printf '#!/bin/sh\necho 1\n' > "$TMP/stub/ps"; chmod +x "$TMP/stub/ps"
 with_stub
 refused "no_group: a copy without a process group of its own" 1 "" "process group"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/stub/ps"; with_stub
+stands "no_group: where ps cannot be started, there is another way to ask"
 rm -f "${TMP:?}/stub/ps"
 
 # A filter that asks for something on the terminal gets no answer, and nobody waits.
