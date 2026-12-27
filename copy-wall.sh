@@ -154,11 +154,14 @@ if [[ "${1:-}" == --inside ]]; then
   # ignored from the start, which no bash can change. After half a minute, or a second word
   # from outside, there is no more asking.
   ( exec {out}>&-
+    more=""
     if read -r signal <&"$life"; then
       for (( i = 0; i < 15; i++ )); do
         end "$signal"; signal=TERM
-        rc=0; read -r -t 2 more <&"$life" || rc=$?
+        rc=0 part=""; IFS= read -r -t 2 part <&"$life" || rc=$?
+        more+="$part"                                          # see heard()
         (( rc != 1 )) && [[ "$rc" != 0 || "$more" != KILL ]] || break
+        (( rc != 0 )) || more=""
       done
     fi
     end KILL ) >/dev/null 2>&1 &
@@ -680,13 +683,27 @@ runs() {
 }
 # tell <text>: says it inside, where nobody may be listening any more.
 tell() { trap '' PIPE; { printf '%s\n' "$1" >&"$LIFE"; } 2>/dev/null; trap - PIPE; }
+# heard: waits up to a second for a line from inside, and sets line. 0 where there is one, 1
+# where there will be none any more, above 128 where there is none yet. The time can run out in
+# the middle of one: what came of it is kept in HALF, or both halves would be lost, and with
+# them the word that all is over.
+HALF=""
+heard() {
+  local came=0 part=""
+  IFS= read -r -t 1 part <&"$from" || came=$?
+  HALF+="$part" line=""
+  (( came > 128 )) || { line="$HALF"; HALF=""; }
+  return "$came"
+}
+# last_word: takes line for what it is, if it is one.
+last_word() { case "$line" in "over $word") OVER=1 ;; "left $word "*) LEFT="${line#"left $word "}" ;; esac; }
 # through: starts it, tells it to go, waits for its end, and sets rc. 1 where that cannot be
 # begun.
 #   In a process group of its own, so that a Ctrl-C comes to this process alone, which
 # passes it on. What the caller has open, some of it for writing, stays outside.
 through() {
   local line="" waited=0 both in from to
-  rc=1 OVER=""
+  rc=1 OVER="" HALF=""
   rm -f -- "${OWN:?}"/{life,said}
   { mkfifo -m 600 "$OWN/life" "$OWN/said" && exec {both}<>"$OWN/said" && exec {from}<"$OWN/said" && exec {to}>"$OWN/said" && exec {both}>&- \
     && exec {both}<>"$OWN/life" && exec {in}<"$OWN/life" && exec {LIFE}>"$OWN/life" && exec {both}>&- && rm -f -- "${OWN:?}/life"; } 2>/dev/null || return
@@ -714,7 +731,7 @@ through() {
   # Until the word comes, or the end of all that could say it. No command substitution here:
   # see the traps.
   while :; do
-    rc=0; read -r -t 1 line <&"$from" || rc=$?
+    rc=0; heard || rc=$?
     (( rc > 128 )) || break
     # Stopped before it had begun, and docker does not answer: nobody waits for that.
     [[ -z "$STOP" ]] || (( ++waited < 10 )) || { kill -KILL "$CHILD"; break; }
@@ -733,15 +750,16 @@ through() {
   # a signal on, so there is an end to waiting for that: 40 s after the first, 5 s after the
   # second.
   while runs; do
-    rc=0 line=""; read -r -t 1 line <&"$from" || rc=$?
-    case "$line" in "over $word") OVER=1 ;; "left $word "*) LEFT="${line#"left $word "}" ;; esac
+    rc=0; heard || rc=$?
+    last_word
     (( rc == 0 || rc > 128 )) || break
     [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || { kill -KILL "$CHILD"; break; }
   done
   while wait "$CHILD" 2>/dev/null; rc=$?; runs; do [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || kill -KILL "$CHILD"; done
-  # What it said last can still be in the pipe.
-  while read -r -t 1 line <&"$from"; do
-    case "$line" in "over $word") OVER=1 ;; "left $word "*) LEFT="${line#"left $word "}" ;; esac
+  # What it said last can still be in the pipe. Nobody else can say anything there, so there is
+  # an end; the limit is for what nobody has thought of.
+  for (( waited = 0; waited < 20; waited++ )); do
+    if heard; then last_word; elif (( $? <= 128 )); then last_word; break; fi
   done
   exec {from}<&-
   [[ -z "$LIFE" ]] || exec {LIFE}>&-

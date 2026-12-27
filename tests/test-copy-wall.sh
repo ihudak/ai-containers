@@ -323,6 +323,35 @@ if [[ "$SYSTEM" == linux ]]; then
   unset PRIVATE LC_PRIVATE; rm -f "$TMP/from/.git"; rm -rf "${TMP:?}/main"
 fi
 
+# ── A word that comes in two halves ──────────────────────────────────────────
+
+# Whoever listens outside has a time limit for each look, and on a busy machine that can end in
+# the middle of a line. A docker of this case's hands on what is said inside so that it always
+# does. Neither the first word nor the last may be lost by that.
+if [[ "$SYSTEM" == linux && -z "$REAL" ]]; then
+  mkdir "$TMP/halves"
+  cat > "$TMP/halves/docker" <<HALVES
+#!/usr/bin/env bash
+next="$(command -v docker)"
+HALVES
+  cat >> "$TMP/halves/docker" <<'HALVES'
+[[ "$1" == run ]] || exec "$next" "$@"
+args=("$@")
+for i in "${!args[@]}"; do [[ "${args[i]}" != --inside ]] || { said="${args[i+1]}"; mkfifo "$said.slow"; args[i+1]="$said.slow"; break; }; done
+exec {out}> "$said"
+while IFS= read -r line; do printf '%s' "${line:0:8}"; sleep 1.3; printf '%s\n' "${line:8}"; done < "$said.slow" >&"$out" 3>&- & relay=$!
+exec {out}>&-
+"$next" "${args[@]}" 3>&-; rc=$?
+wait "$relay"; rm -f "$said.slow"
+exit "$rc"
+HALVES
+  chmod +x "$TMP/halves/docker"
+  program 'mkdir "$1"; echo done > "$1/x"'
+  PATH="$TMP/halves:$PATH" wall; is "halves: it starts, and all is over" "0 done|" "$RC $(cat "$D/x" 2>/dev/null)|$OUT$ERR"
+  program 'mkdir "$1"; exit 4'
+  PATH="$TMP/halves:$PATH" wall; is "halves: with the program's status" "4 |" "$RC |$OUT$ERR"
+fi
+
 # ── The sweep ────────────────────────────────────────────────────────────────
 
 # What ends processes by their number, taken out of the file and asked whom it would end: no
