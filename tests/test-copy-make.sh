@@ -1159,6 +1159,47 @@ for f in .git .git/worktrees/tree; do
   g "$other" worktree remove --force "$TMP/orig/tree"; g "$other" branch -D wt-x
 done
 
+# Any git directory can say in its commondir where the branches, the objects and the settings
+# are. A container can have written that of a directory in the original, of a linked
+# worktree's, and of a submodule's.
+world others; commit_in "$O" secret.txt LEAK; g "$O" push -q origin main; g "$O" config user.name LEAK; other="$O"
+world common_file; WATCH=("$other"); rm -rf "${O:?}/.git"; mkdir "$O/g"; printf 'gitdir: g\n' > "$O/.git"; cp "$other/.git/HEAD" "$O/g/HEAD"; printf '%s/.git\n' "$other" > "$O/g/commondir"
+make
+refused "common: a .git file, and in the original a directory whose commondir names another repository" 1 "" "another repository"
+printf '%s/.git\n' "$O" > "$O/g/gitdir"
+make
+refused "common: the same with a gitdir that names this folder" 1 "" "another repository"
+world common_main; g "$O" worktree add -q "$TMP/orig/common_wt" -b wt-x; WATCH=("$O" "$other"); main="$O"; O="$TMP/orig/common_wt"
+make
+stands "common: a linked worktree, as it is"
+printf '%s/.git\n' "$other" > "$main/.git/worktrees/common_wt/commondir"
+make
+refused "common: a linked worktree's directory whose commondir names another repository" 1 "" "another repository"
+g "$other" worktree add -q "$TMP/orig/others_wt" -b wt-y; mkdir "$TMP/orig/taken"; O="$TMP/orig/taken"; printf 'gitdir: %s/.git/worktrees/others_wt\n' "$other" > "$O/.git"
+make
+refused "common: a .git file that names another folder's worktree" 1 "" "another repository"
+world common_super; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; WATCH=("$O" "$other"); super="$O"; O="$O/lib"; g "$O" checkout -q main
+make
+stands "common: a submodule's checkout, as it is"
+g "$O" sparse-checkout init --cone
+make
+stands "common: the same with a sparse checkout, for which git has moved the setting that names it"
+printf '%s/.git\n' "$other" > "$super/.git/modules/lib/commondir"
+make
+refused "common: a submodule's directory whose commondir names another repository" 1 "" "another repository"
+
+# The same for a moment only: .git is a file, or its commondir names another repository, while
+# git is asked where things are, and what it was before and after.
+for f in file commondir; do for i in --absolute-git-dir --git-common-dir; do
+  world "swapped_$f$i"; WATCH=("$other")
+  if [[ "$f" == file ]]; then swap="mv '$O/.git' '$O/.git.was'; echo 'gitdir: $other/.git' > '$O/.git'" back="rm -f '$O/.git'; mv '$O/.git.was' '$O/.git'"
+  else swap="echo '$other/.git' > '$O/.git/commondir'" back="mv '$O/.git' '$O/.git.was'; : > '$O/.git'; (sleep 0.3; rm -f '$O/.git'; rm -f '$O/.git.was/commondir'; mv '$O/.git.was' '$O/.git') >/dev/null 2>&1 &"; fi
+  printf '#!/usr/bin/env bash\ncase "$*" in *%s*) %s; "%s" "$@"; rc=$?; : > "%s"; %s\nexit $rc ;; esac\nexec "%s" "$@"\n' "$i" "$swap" "$(command -v git)" "$TMP/swapped" "$back" "$(command -v git)" > "$TMP/stubgit/git"
+  rm -f "${TMP:?}/swapped"; WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/stubgit:$PATH"; make >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+  [[ -e "$TMP/swapped" ]] || fail "swapped: the premise, git was asked for $i"
+  is "swapped: .git's $f, while git is asked for $i, brings nothing of another repository" "" "$(leaks | head -n 3 | tr '\n' ' ')"
+done; done
+
 # By an absolute path, by a relative one, and by another link.
 world linked_parts; mkdir "$O/.git/parts" "$O/.git/git-crypt"; printf 'key\n' > "$O/.git/parts/key"; ln -s ../parts/key "$O/.git/git-crypt/one"; ln -s one "$O/.git/git-crypt/two"
 printf '#!/bin/sh\n' > "$O/.git/hooks/pre-commit"
@@ -1414,6 +1455,24 @@ CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WA
 [[ -L "$O/.git" ]] || fail "git_turned: the premise, it was turned"
 refused "git_turned: .git becomes a link that leads out" 1 "" "leads out of the original"
 is "git_turned: nothing of it is in a copy" "" "$(leaks)"
+
+# What was looked at has to be what is copied from: the folder, or the directory that has the
+# branches, is another one from the first cp on, but for the moment in which git reads the
+# settings where they stand.
+turns() {  # <path> <what a link in its place leads to>
+  printf 'turn() { mv "%s" "%s.was" && ln -s "%s" "%s"; }\nback() { rm -f "%s" && mv "%s.was" "%s"; }\n' "$1" "$1" "$2" "$1" "$1" "$1" "$1" > "$TMP/turn.sh"
+  stub '[[ -e "$TMP/turned_once" ]] || { : > "$TMP/turned_once"; . "$TMP/turn.sh"; turn; }; exec "$REAL" "$@"'
+  printf '#!/usr/bin/env bash\n[[ "$*" == *--show-scope* ]] || exec "%s" "$@"\n. "%s/turn.sh"; back; "%s" "$@"; rc=$?; turn; exit $rc\n' "$(command -v git)" "$TMP" "$(command -v git)" > "$TMP/stubgit/git"
+  rm -f "${TMP:?}/turned_once"; WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/stubgit:$PATH"; with_stub >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stubs changed it
+  [[ -L "$1" ]] || fail "turns: the premise, $1 was turned"
+}
+other="$TMP/orig/others"; world turns_main; g "$O" worktree add -q "$TMP/orig/turns_wt" -b wt-x; main="$O"; O="$TMP/orig/turns_wt"
+turns "$main/.git" "$other/.git"
+is "turns: a linked worktree's main repository, after it was found: nothing of another is copied" "1 " "$RC $(leaks | head -n 3 | tr '\n' ' ')"
+world turns_original; printf 'x\n' > "$O/1.env"
+turns "$O" "$other"
+is "turns: the original itself: nothing of another is copied" "1 " "$RC $(leaks | head -n 3 | tr '\n' ' ')"
+rm -f "${TMP:?}/stubgit/git"
 
 # One further up, turned after the folder in it was entered for the first time: that one
 # does not change at all, but the second way to it leads elsewhere.

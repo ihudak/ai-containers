@@ -308,8 +308,22 @@ complaint() {  # <message>, which some versions of uutils' cp end with the syste
 
 # ── What is read in the original ─────────────────────────────────────────────
 
+# hold <folder> <variable>: sets it to a name for this very folder, whatever comes to its path
+# later: on Linux that of a descriptor, on macOS one by its number, for there -ef takes what
+# is in /dev/fd for something else. The path itself where the disk has no such name.
+hold() {
+  local -n _ho_out="$2"
+  local _ho_fd
+  { exec {_ho_fd}<"$1"; } 2>/dev/null || return 1
+  _ho_out="/dev/fd/$_ho_fd"
+  if [[ "$OSTYPE" == darwin* ]]; then
+    if [[ "${STAT[1]}" == -c ]]; then _ho_out="/.vol/$("${STAT[0]}" -c %d/%i - <&"$_ho_fd")"; else _ho_out="/.vol/$("${STAT[0]}" -f %d/%i <&"$_ho_fd")"; fi 2>/dev/null
+  fi
+  [[ "$_ho_out" -ef "$1" ]] || _ho_out="$1"
+}
 # here_in <folder>…: whether the working directory is one of them or lies in one. By
-# going up, since $PWD and pwd -P go by the path, and that may lead elsewhere by now.
+# going up, since $PWD and pwd -P go by the path, and that may lead elsewhere by now. The
+# folders are ones that hold() named, or a container could turn their paths.
 here_in() {
   local up=. place
   while :; do
@@ -695,7 +709,7 @@ goes_round() {  # <what a link leads to> <its place> <where it was>
 # in every repository.
 git_haul() {
   local HOLES=""
-  local -a WITHIN=("${BASES[@]}")
+  local -a WITHIN=("${HELD[@]}")
   STILL=() OUT=() SAME=() ODD=() AWAY=() WENT=() LOST=() unread=""
   haul && settle || return 1
   [[ -z "$unread" ]] || { printf '%s\n' "$unread" > "$ERR"; return 1; }
@@ -730,7 +744,9 @@ left_out() {
   for (( i = 0; i < $# && i < 20; i++ )); do say WARNING "not in the copy, since $why: $(_ac_term "${those[i]}")"; done
   (( $# <= 20 )) || say WARNING "and $(( $# - 20 )) more like it"
 }
-BASES=()
+# BASES has the paths of the original and of the directory with its branches, where that
+# lies elsewhere; HELD the same as hold() names them, and HERE the original alone.
+BASES=() HELD=() HERE=""
 # pointed <file> <folder> <variable>: the path a file of git's names, relative to the
 # folder unless absolute. git writes one line.
 pointed() {
@@ -918,10 +934,10 @@ mode_of() {
 # with the user's changes. So no ignored file is taken then, and that is said.
 ignored() {
   local i p inner="" HOLES=1
-  local -a list=() names=() places=() whole=() WITHIN=("$ORIGINAL")
+  local -a list=() names=() places=() whole=() WITHIN=("$HERE")
   local -A members=()
   (
-    cd -P -- "$checkout" 2>/dev/null && here_in "$ORIGINAL" || exit 3
+    cd -P -- "$checkout" 2>/dev/null && here_in "$HERE" || exit 3
     GIT_OBJECT_DIRECTORY="$to/objects" into "$stand" . ls-files -o -i --exclude-standard --directory -z
   ) > "$TMP/list" 2>"$ERR"
   case "$?" in
@@ -1517,12 +1533,12 @@ repository() {
   mv -f "$to/config.kept" "$to/config" || die "the settings cannot be written"
 }
 
-# counts <folder> <variable> [<file>]: whether a folder is there and lies in BASES, and its
+# counts <folder> <variable> [<file>]: whether a folder is there and lies in HELD, and its
 # path without links. One that lies elsewhere is said, with the file that names it.
 counts() {
   local -n _co_out="$2"
   [[ -d "$1" ]] || return 1
-  if ! ( cd -P -- "$1" 2>/dev/null && here_in "${BASES[@]}" ); then left_out "it leads out of the original" "${3:+$3, which names }$1"; return 1; fi
+  if ! ( cd -P -- "$1" 2>/dev/null && here_in "${HELD[@]}" ); then left_out "it leads out of the original" "${3:+$3, which names }$1"; return 1; fi
   physical "$1" _co_out
 }
 # git_dir_of <place>…, for submodules(): sets source and shared to the first of these git
@@ -1568,7 +1584,7 @@ submodules() {
     done
     work="" source="" shared="" pointer="" places=("$gd/modules/$name" "$common/modules/$name")
     if [[ -n "$checkout" && ( -e "$checkout/$path/.git" || -L "$checkout/$path/.git" ) ]]; then
-      if ( cd -P -- "$checkout/$path" 2>/dev/null && here_in "$ORIGINAL" ); then work="$checkout/$path"
+      if ( cd -P -- "$checkout/$path" 2>/dev/null && here_in "$HERE" ); then work="$checkout/$path"
       else left_out "it leads out of the original" "$checkout/$path"; fi
     fi
     if [[ -d "$work/.git" ]]; then places+=("$work/.git")
@@ -1584,6 +1600,28 @@ submodules() {
 
 # ── The whole ────────────────────────────────────────────────────────────────
 
+# its_own: whether the git directory that .git leads to, and the one that has the branches and
+# the objects, are the original's. .git, a linked worktree's directory and a submodule's can
+# all have been written by a container, and name any repository of the host's. So the one
+# that everything comes from is asked, entered and compared with what is held: it lies in the
+# original; or it names the original as its core.worktree, as a submodule's does; or it has
+# the git directory among its worktrees, and that one names the original.
+its_own() (
+  back=""
+  cd -P -- "$its_common" 2>/dev/null && [[ . -ef "$COMMON" ]] || return 1
+  if [[ . -ef "$GITDIR" ]]; then
+    ! here_in "$HERE" || return 0
+    # A sparse checkout has git move it to the second file.
+    for file in config config.worktree; do
+      [[ -n "$back" || ! -f "$file" ]] || back="$(there / config --file - --no-includes --get core.worktree < "$file" 2>/dev/null)"
+    done
+  else
+    cd -P -- "./worktrees/${its_git##*/}" 2>/dev/null && [[ . -ef "$GITDIR" ]] && here_in "$COMMON" || return 1
+    [[ -f gitdir ]] && pointed gitdir . back || return 1
+    back="${back%/.git}"
+  fi
+  [[ -n "$back" && "$back" -ef "$HERE" ]]
+)
 # work: makes the copy in $DEST, which is there and empty.
 work() {
   local written now
@@ -1633,33 +1671,29 @@ unset GIT_CONFIG GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_
   GIT_NAMESPACE GIT_SHALLOW_FILE GIT_PREFIX GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_PAGER=cat GIT_TERMINAL_PROMPT=0
 
-physical "${ARGS[0]}" ORIGINAL || die "the original is not there, or may not be entered: $(_ac_term "${ARGS[0]}")"
+physical "${ARGS[0]}" ORIGINAL && hold "$ORIGINAL" HERE || die "the original is not there, or may not be entered: $(_ac_term "${ARGS[0]}")"
 if ! state="$(there "$ORIGINAL" rev-parse --is-inside-work-tree --show-prefix 2>"$ERR")"; then
   [[ "$(reason)" == *'not a git repository'* ]] || die "git cannot read $(_ac_term "$ORIGINAL"): $(reason)"
   printf 'not-git\n'; exit 3
 fi
 [[ "$state" == true ]] || { printf 'not-top\n'; exit 3; }
 there "$ORIGINAL" config --get remote.origin.url >/dev/null 2>&1 || { printf 'no-origin\n'; exit 3; }
-its_git="$(there "$ORIGINAL" rev-parse --absolute-git-dir 2>"$ERR")" \
-  && its_common="$(there "$ORIGINAL" rev-parse --path-format=absolute --git-common-dir 2>"$ERR")" || die "git cannot read $(_ac_term "$ORIGINAL"): $(reason)"
-physical "$its_git" its_git && physical "$its_common" its_common || die "the original's git directory may not be entered"
-# A container can have written .git, whether a folder, a link or a file.
+# A container can have written .git, whether a folder, a link or a file, and what the git
+# directory says of where the branches are, and it can make another thing of each at any
+# moment. So each is asked for once, held, and its_own() looks at what is held.
+its_git="$(there "$ORIGINAL" rev-parse --absolute-git-dir 2>"$ERR")" || die "git cannot read $(_ac_term "$ORIGINAL"): $(reason)"
+physical "$its_git" its_git && hold "$its_git" GITDIR || die "the original's git directory may not be entered"
+its_common="$(there / --git-dir="$its_git" rev-parse --path-format=absolute --git-common-dir 2>"$ERR")" || die "git cannot read $(_ac_term "$its_git"): $(reason)"
+physical "$its_common" its_common && hold "$its_common" COMMON || die "the original's git directory may not be entered"
 [[ ! -L "$ORIGINAL/.git" ]] || way_from "$ORIGINAL" "$its_git" rest \
   || die "$(_ac_term "$ORIGINAL/.git") is a link that leads out of the original, which a container can turn. Put a file with this line in its place: gitdir: $(_ac_term "$its_git")"
-# A file names a git directory, and that has to name this folder too: a linked worktree's
-# does, and a submodule's. Else it could be that of any repository on this host.
-if [[ -f "$ORIGINAL/.git" ]] && ! way_from "$ORIGINAL" "$its_git" rest; then
-  back=""
-  if [[ -f "$its_git/gitdir" ]]; then pointed "$its_git/gitdir" "$its_git" back || back=""; back="${back%/.git}"
-  else back="$(there / config --file "$its_git/config" --no-includes --get core.worktree 2>/dev/null)"; [[ -z "$back" || "$back" == /* ]] || back="$its_git/$back"; fi
-  [[ -n "$back" && "$back" -ef "$ORIGINAL" ]] \
-    || die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, and a container can have written that: $(_ac_term "$its_git"). Only if that is this folder's own, run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL"), or for a linked worktree: git -C $(_ac_q "$ORIGINAL") worktree repair"
+if ! its_own; then
+  [[ "$its_git" == "$its_common" ]] || die "the original has its branches and objects in another repository, which does not have this folder among its worktrees, and a container can have written that: $(_ac_term "$its_common"). Only if they are this folder's own, run: git -C $(_ac_q "$ORIGINAL") worktree repair"
+  die "$(_ac_term "$ORIGINAL/.git") names a git directory that does not name this folder, and a container can have written that: $(_ac_term "$its_git"). Only if that is this folder's own, run: git -C $(_ac_q "$ORIGINAL") config core.worktree $(_ac_q "$ORIGINAL")"
 fi
-[[ ! -d "$ORIGINAL/.git" || "$its_git" -ef "$its_common" ]] || die "the original has its branches and objects in another repository: $(_ac_term "$its_common")"
-# No entry for what lies in the original, as .git does: it would count by its name, also
-# once somebody has put a link in its place that leads elsewhere.
-BASES=("$ORIGINAL")
-for place in "$its_git" "$its_common"; do way_from "$ORIGINAL" "$place" rest || BASES+=("$place"); done
+# No entry for what lies in the original, as .git does.
+BASES=("$ORIGINAL") HELD=("$HERE")
+way_from "$ORIGINAL" "$its_common" rest || { BASES+=("$its_common"); HELD+=("$COMMON"); }
 
 DEST="${ARGS[1]%/}" parent=. into_dir=""
 [[ "$DEST" != */* ]] || parent="${DEST%/*}/"
