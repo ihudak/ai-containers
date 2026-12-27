@@ -17,7 +17,6 @@ set -uo pipefail
 # mounts them writable and writes into the git repositories it protects there.
 unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 
-export SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
 REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)"
 
 cases=(off_is_today args settings bad_value mark_when_off old_runme
@@ -241,7 +240,7 @@ world() {
 RC=0 ERR="$TMP/err" RUN="$TMP/run"
 launcher() {  # the process of a launch: this shell becomes it
   local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL=C
-    AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine
+    AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
   while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
   cd "$LAUNCHER" && exec ${sigpre[@]+"${sigpre[@]}"} env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@"
