@@ -88,6 +88,12 @@ Usage:
   ./sandbox.sh open       [primary]
   ./sandbox.sh --version
 
+Options, anywhere among the arguments (see SANDBOX_COPIES):
+  --copy <n>    Work in set <n> of this project's copies as it stands, unfinished work
+                and all, also where copies are off.
+  --copy new    Work in a new set.
+  --no-copies   Share your own folders for this launch.
+
 Commands:
   restricted  Run the container with the firewall enabled (agent runs as non-root, NET_ADMIN/NET_RAW dropped)
   discovery   Run the container with unrestricted egress and background capture (runs as sandbox user)
@@ -157,6 +163,8 @@ Environment variables:
                       and needs no registration). Append :ro or :rw (default: rw), or
                       another -v option list such as :ro,z. Any other ':' is part of the
                       path, and a path holding one takes only :ro or :rw.
+                      :copy marks an entry to be copied as SANDBOX_COPIES copies the specs
+                      repository; with copies off it is mounted :rw.
                       A name appearing in both EXTRA_MOUNTS and REPOS is an error.
   VAULT_PATH          Host personal knowledge base (Obsidian vault or any markdown KB) mounted
                       at /workspace/vault (also re-exported as VAULT_PATH=/workspace/vault);
@@ -184,6 +192,17 @@ Environment variables:
                       re-point rules as DOCS_PATH: @<name> (→ /workspace/<name>), a :ro/:rw
                       suffix (default :ro), and the existing mount when that directory is
                       already the working dir or a repo in REPOS.
+  SANDBOX_COPIES      Whether each container works in copies of its own, so that several can
+                      run at once without sharing a checkout:
+                        off    no copies (default)
+                        specs  a copy of the specs repository (SPECS_PATH)
+                        on     and one of the working directory
+                      Anything else refuses the launch.
+  SANDBOX_COPIES_DIR  The folder the copies are made in (default: ~/ai-containers-copies).
+                      From sandbox.local.env or your shell, never sandbox.env.
+  SANDBOX_COPIES_IGNORED
+                      off leaves the files git ignores (.env, node_modules) out of the copies
+                      (default: on).
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container
                       (default: <script_dir>/container.env if present). For
                       in-container app env (DB_HOST, REDIS_URL, ...). Not for secrets.
@@ -3103,7 +3122,8 @@ _bind_way_out() {
 }
 
 # _bind_opts_ok <text>: is it a list of options `-v` takes after a bind's
-# destination? Read by EXTRA_MOUNTS, whose entries may end in one.
+# destination, or EXTRA_MOUNTS' own `copy`? Read by EXTRA_MOUNTS alone, whose entries
+# may end in one; `copy` never reaches docker.
 _bind_opts_ok() {
   local o
   local -a os
@@ -3111,7 +3131,7 @@ _bind_opts_ok() {
   IFS=, read -r -a os <<<"$1"
   for o in "${os[@]}"; do
     case "$o" in
-      ro|rw|z|Z|cached|delegated|consistent|nocopy|shared|slave|private|rshared|rslave|rprivate) ;;
+      ro|rw|copy|z|Z|cached|delegated|consistent|nocopy|shared|slave|private|rshared|rslave|rprivate) ;;
       *) return 1 ;;
     esac
   done
@@ -8952,6 +8972,17 @@ run_container() {
       if [[ "$entry" == *:* ]] && _bind_opts_ok "${entry##*:}"; then
         dir="${entry%:*}"; opt="${entry##*:}"
       fi
+      # `:copy` marks the entry to be copied, and a copy is there to be written to.
+      if [[ ",$opt," == *,copy,* ]]; then
+        if [[ "$opt" != copy ]]; then
+          printf 'ERROR: EXTRA_MOUNTS entry %s: copy stands alone, since a copy is always read-write.\n' "$(_term "$entry")" >&2
+          exit 1
+        fi
+        opt="rw"
+        if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then
+          printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "$entry")" >&2
+        fi
+      fi
       real_dir="$(resolve_path "${dir/#\~/$HOME}")"
       if [[ ! -d "$real_dir" ]]; then
         printf 'ERROR: EXTRA_MOUNTS path does not exist: %s\n' "$dir" >&2
@@ -10106,17 +10137,103 @@ run_container() {
   return "$_run_rc"
 }
 
+# ── Copies: what this launch is asked for ────────────────────────────────────────
+
+# _launch_args <argument>...: takes --copy and --no-copies out of the arguments,
+# wherever they stand, and leaves the others, the mode and the primary, in
+# _launch_rest. _copies_want is then the set asked for: "" (any that is free, or a
+# new one), `new`, or its number.
+_copies_mode=off _copies_want="" _copies_none="" _launch_rest=()
+_launch_args() {
+  local want
+  _copies_want="" _copies_none="" _launch_rest=()
+  while (( $# )); do
+    case "$1" in
+      --copy|--copy=*)
+        if [[ "$1" == --copy=* ]]; then want="${1#*=}"
+        elif (( $# > 1 )); then want="$2"; shift
+        else want=""; fi
+        if [[ -z "$want" ]]; then
+          printf 'ERROR: --copy needs the number of a set behind it, or new.\n' >&2
+          exit 1
+        elif [[ "$want" != new && ! "$want" =~ ^[1-9][0-9]{0,5}$ ]]; then
+          printf 'ERROR: --copy takes the number of a set, or new; it was given: %s\n' "$(_term "$want")" >&2
+          exit 1
+        fi
+        _copies_want="$want" ;;
+      --no-copies) _copies_none=1 ;;
+      --help|--version) _launch_rest+=("$1") ;;
+      --*)
+        printf 'ERROR: unknown option: %s\n' "$(_term "$1")" >&2
+        printf '       ./sandbox.sh --help lists them.\n' >&2
+        exit 1 ;;
+      *) _launch_rest+=("$1") ;;
+    esac
+    shift
+  done
+  if [[ -n "$_copies_want" && -n "$_copies_none" ]]; then
+    printf 'ERROR: --copy and --no-copies ask for opposite things; give one of them.\n' >&2
+    exit 1
+  fi
+}
+
+# _copies_setting: sets _copies_mode, what is copied: `off`, `specs` (the specs
+# repository) or `on` (and the working directory). SANDBOX_COPIES says it, and after
+# _launch_args a --no-copies turns it off.
+_copies_setting() {
+  case "${SANDBOX_COPIES:-off}" in
+    off|specs|on) _copies_mode="${SANDBOX_COPIES:-off}" ;;
+    *)
+      printf 'ERROR: SANDBOX_COPIES is %s; it takes one of three values:\n' "$(_term "$SANDBOX_COPIES")" >&2
+      printf '         off    no copies (the default)\n' >&2
+      printf '         specs  each container gets a copy of the specs repository\n' >&2
+      printf '         on     and one of the working directory\n' >&2
+      exit 1 ;;
+  esac
+  if [[ -n "$_copies_none" ]]; then _copies_mode=off; fi
+}
+
+# _copies_runme_note: with copies on, says how to give --copy where this project's
+# runme.sh hands no arguments on. Launcher template 1 ends in a bare ./sandbox.sh, so
+# `./runme.sh --copy 3` arrives here as `./runme.sh`, and nothing here can tell. Any
+# other one is known by the same sign: it has no "$@" outside its comments.
+_copies_runme_note() {
+  local f="$_here/runme.sh"
+  [[ "$_copies_mode" != off && -z "$_copies_want" && -f "$f" ]] || return 0
+  if grep -qE '^[^#]*\$\{?[@*]' "$f" 2>/dev/null; then return 0; fi
+  printf "NOTE: this project's runme.sh hands no arguments on, so --copy and --no-copies do nothing there.\n" >&2
+  printf '      Give them to sandbox.sh instead, for example: cd %s && ./sandbox.sh --copy 3\n' "$(_q "$_here")" >&2
+}
+
+# _copies_not_yet: a stand-in, which Task 6 of
+# docs/superpowers/plans/2026-12-26-container-copies.md replaces with the copies
+# themselves. Until then a launch that is to work in copies is refused: it would work
+# in the originals, and whoever started it would take them for copies.
+_copies_not_yet() {
+  if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then return 0; fi
+  printf 'ERROR: this launch is to work in copies (SANDBOX_COPIES=%s%s), and this version\n' \
+    "$_copies_mode" "${_copies_want:+, --copy $_copies_want}" >&2
+  printf '       cannot make them yet; it would work in your own folders. To have that,\n' >&2
+  printf '       launch with SANDBOX_COPIES=off and without --copy.\n' >&2
+  exit 1
+}
+
 # ── Entry point ──────────────────────────────────────────────────────────────────
 
 # Mode + primary workdir fall back to SANDBOX_MODE / SANDBOX_WORKDIR (loaded from
 # sandbox.env / sandbox.local.env by sandbox-common.sh) when the positional args are
 # omitted — so a bare `./sandbox.sh` launches from config. A positional arg always wins;
 # with no arg and no env value, mode → usage (help) and workdir → the /workspace umbrella.
+_launch_args "$@"
+set -- ${_launch_rest[@]+"${_launch_rest[@]}"}
 command="${1:-${SANDBOX_MODE:-usage}}"
 
 case "$command" in
   restricted|discovery|open)
     host_checkout_preflight "$_here" || exit 1
+    _copies_setting
+    _copies_runme_note
+    _copies_not_yet
     run_container "$command" "${2:-${SANDBOX_WORKDIR:-}}"
     ;;
   build)
