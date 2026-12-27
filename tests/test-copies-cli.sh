@@ -447,8 +447,7 @@ world 1 3; lossy 3
 tty 'no\n' '' rm 3
 asked "rm: it asks"
 is "rm: what would be lost, before the question" "$LOOKING
-Set 3, $P/3:
-  specs, on main: nothing unfinished
+Set 3, $P/3 (specs, bookstore): unfinished work
   bookstore, on feat/PRD-12-3:
     2 commits not pushed
     1 file changed
@@ -533,8 +532,8 @@ says_not "rm_held: alone: there is nothing to ask" "Remove set"
 
 world 1; : > "$FAKE/dies"; tty 'no\n' '' rm 1
 asked "rm_not_checked: it asks"
-says "rm_not_checked: and says that nobody knows what is in it" "not checked:" "OCI runtime" "Set 1 could not be checked whole: it can hold work that is not listed above."
-world 1; tty 'no\n' '' rm 1; says_not "rm_not_checked: only then" "could not be checked"
+says "rm_not_checked: and says that nobody knows what is in it" "not checked:" "OCI runtime" "(specs, bookstore): it could not be checked whole, and can hold work that is not listed here"
+world 1; tty 'no\n' '' rm 1; says "rm_not_checked: only then" "(specs, bookstore): nothing unfinished"
 
 world 1 2
 for args in '' 'x' '0' '1 9' '1 --yes' '-y 1' '1 -x' '03' '99999999999999999999'; do
@@ -547,7 +546,21 @@ done
 tty 'yes\n' '' rm 1 9; says "rm_arguments: which one is not there, and which are" "there is no set 9" "There are: 1 2"
 tty 'yes\n' '' rm 1 --yes; says "rm_arguments: --yes is for gc" "rm always asks"
 tty 'yes\n' '' rm 1 1; is "rm_arguments: one named twice" 0 "$RC"; says "rm_arguments: is one" "Remove set 1 with"
-world 1; rm -rf "${P:?}/1"; cli rm 1; says "rm: a set whose folder somebody removed" "there is nothing in it"
+world 1; rm -rf "${P:?}/1"; cli rm 1; says "rm: a set whose folder somebody removed" "Set 1, $P/1 (empty): nothing unfinished"
+
+# What somebody writes into a copy on the host while the question stands was not listed.
+world 1 2; tty 'yes\n' 'echo x > "$P/2/bookstore/late.env"' rm 1 2
+is "changed_meanwhile: rm: status 1" 1 "$RC"
+says "changed_meanwhile: rm: it says so" "ERROR: set 2 has changed since it was listed" "Nothing was removed."
+there "changed_meanwhile: rm: the set stays" "$P/2/bookstore/late.env"
+there "changed_meanwhile: rm: and so does the one that is as it was" "$P/1/bookstore/a.txt"
+nobody_has "changed_meanwhile: rm: nobody has them" 1 2
+world 1; lossy 1; tty 'yes\n' 'edit 1 specs' rm 1
+is "changed_meanwhile: rm: also in a set with unfinished work: status 1" 1 "$RC"; there "changed_meanwhile: rm: which stays" "$P/1/bookstore/other.env"
+world 1 2; tty 'yes\n' 'edit 1' gc
+is "changed_meanwhile: gc: status 1" 1 "$RC"; there "changed_meanwhile: gc: the set stays" "$P/1/bookstore/a.txt"; there "changed_meanwhile: gc: with the other" "$P/2/bookstore/a.txt"
+world 1; : > "$FAKE/dies"; tty 'yes\n' '' rm 1
+is "rm_not_checked: a yes counts: they were told" 0 "$RC"; not_there "rm_not_checked: the set is gone" "$P/1"
 
 if [[ "$(id -u)" != 0 ]]; then
   world 1 2; chmod 500 "$P"; tty 'yes\n' '' rm 1; chmod 700 "$P"
@@ -566,14 +579,11 @@ Kept:
   set 1: in use by bookstore-1-7
   set 3: specs, on main: 1 file changed; bookstore, on feat/PRD-12-3: 2 commits not pushed, 1 file changed
 About to remove:
-Set 2, $P/2:
-  specs, on main: nothing unfinished
-  bookstore, on main: nothing unfinished
+Set 2, $P/2 (specs, bookstore): nothing unfinished
+  bookstore, on main:
     ignored files that are new or changed since the copy was made:
       new.env
-Set 4, $P/4:
-  specs, on main: nothing unfinished
-  bookstore, on main: nothing unfinished
+Set 4, $P/4 (specs, bookstore): nothing unfinished
 Remove sets 2, 4 with all that is in them? Type 'yes' to confirm: no
 Aborted. Nothing was removed." "$OUT"
 is "gc_no: status 1" 1 "$RC"; there "gc_no: a free one stays" "$P/2/bookstore/a.txt"
@@ -600,8 +610,8 @@ is "taken_meanwhile: gc: status 1" 1 "$RC"; there "taken_meanwhile: gc: the laun
 # Files that are as they were when the copy was made are not listed, since the original has
 # them. Where that is gone, nobody else may.
 world 1; cli gc; says_not "original_gone: gc: an original that is there is not mentioned" "made from"
-mv "$O/specs" "$O/specs.gone"; cli gc; is "original_gone: gc says that its ignored files may be the last ones" "  specs, on main: nothing unfinished
-    made from $O/specs, which is not there: files that git ignores here may be the only ones left" "$(sed -n '/specs/,/left/p' <<< "$OUT" | sed '/^  bookstore/,$d')"
+mv "$O/specs" "$O/specs.gone"; cli gc; is "original_gone: gc says that its ignored files may be the last ones" "  specs, on main:
+    made from $O/specs, which is not there: files that git ignores here may be the only ones left" "$(sed -n '/^  specs/,/left$/p' <<< "$OUT")"
 cli rm 1; says "original_gone: and so does rm" "    made from $O/specs, which is not there"
 mv "$O/specs.gone" "$O/specs"
 
