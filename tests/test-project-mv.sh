@@ -26,7 +26,11 @@ if [[ -n "${FAKE_CP_CORRUPT:-}" && "${last##*/}" == .ai-containers && -f "$last/
   printf 'x\n' >> "$last/$FAKE_CP_CORRUPT"
 fi
 # FAKE_CP_TERM: once that copy is made, the one who ran cp is sent TERM
-if [[ -n "${FAKE_CP_TERM:-}" && "${last##*/}" == .ai-containers ]]; then kill -TERM "$PPID"; fi
+# (or FAKE_CP_SIGNAL); with READER, what reads its output is gone by then.
+if [[ -n "${FAKE_CP_TERM:-}" && "${last##*/}" == .ai-containers ]]; then
+  [[ -z "${READER:-}" ]] || "$READER"
+  kill -"${FAKE_CP_SIGNAL:-TERM}" "$PPID"
+fi
 exit 0
 FAKECP
 chmod +x "$TMP/bin/cp"
@@ -47,6 +51,9 @@ if [[ -n "${FAKE_MV_TERM:-}" && "$last" == "$FAKE_MV_TERM" ]]; then kill -TERM "
 if [[ -n "${FAKE_MV_TERM_AFTER:-}" && "$last" == "$FAKE_MV_TERM_AFTER" ]]; then
   "$REAL_MV" "$@"; rc=$?; kill -TERM "$PPID"; exit "$rc"
 fi
+# FAKE_MV_FAIL=<dest>: a move there fails, and nothing is moved.
+[[ -z "${FAKE_MV_READER:-}" || "$last" != "$FAKE_MV_READER" ]] || "$READER"
+if [[ -n "${FAKE_MV_FAIL:-}" && "$last" == "$FAKE_MV_FAIL" ]]; then echo "mv: cannot move to '$last'" >&2; exit 1; fi
 exec "$REAL_MV" "$@"
 FAKEMV
 chmod +x "$TMP/bin/mv"
@@ -1182,6 +1189,292 @@ done < "$TMP/gap28.out"
 # Every check, nested subshells too: one that dies before its chk prints nothing.
 ok "the move helpers' checks ran to their end, all 38 of them" \
   eval 'grep -qx end "$TMP/gap28.out" && [ "$(grep -cE "^(ok|no) " "$TMP/gap28.out")" = 38 ]'
+# ── mv: the project's sets of copies ──
+# mvsets [<sandbox.env text>] [<sandbox.local.env text>]: a registered project alpha, which
+# is a repository of its own, with sets 1 and 3 that hold a copy of it
+mvsets() {
+  world; A="$W/alpha"; mkproj "$A" "$@"; printf 'hi\n' > "$A/README"; PA="$(phys "$A")"; D="$COP/alpha"
+  mkset "$A" 1 "$PA"; mkset "$A" 3 "$PA"; cp "$ENG/projects.conf" "$TMP/conf.before"
+}
+owner_of() { cat "$1/.sets/project"; }
+tag_of() { bash -c 'source "$1/copies-lib.sh"; copies_names "$2"' _ "$ENG" "$1/.ai-containers" | tail -1; }   # <physical root>
+# goes_on <root> <original> <copy>: the next launch of that project takes set 3, and gets the
+# copy of <original> that was in it all along
+goes_on() {
+  local got
+  got="$(launch "$1" 'copies_pick 3; copies_ensure 3 "$1" /workspace/x; printf "%s|%s|" "$COPIES_NEW" "$COPIES_PATH"; copies_sets | tr "\n" " "; copies_release' "$2")"
+  [[ "$got" == "|$3|1 3 " && -f "$3/file" ]] || { printf '  got: %s (%s)\n' "$got" "$(cat "$TMP/launch.err")"; return 1; }
+}
+sets_as_before() {  # nothing of the project or its sets changed, and nobody has one
+  [[ -d "$A/.ai-containers" && -f "$D/1/alpha/file" && -f "$D/3/alpha/file" && "$(owner_of "$D")" == "$PA/.ai-containers" ]] \
+    && cmp -s "$ENG/projects.conf" "$TMP/conf.before" && no_records "$D" && [[ "$(cat "$D"/.sets/*/original.alpha)" == "$PA"$'\n'"$PA" ]]
+}
+
+mvsets; judged 3.alpha 'HEAD\t.\tfeat/x' 'WORK\t.\tbranch\tfeat/x' DONE; N="$W/new/beta"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv takes the sets along: their folder gets the new place's name, and says whose it is now" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -f "$3/1/alpha/file" ] && [ "$(cat "$3/.sets/project")" = "$4/.ai-containers" ]' _ "$rc" "$D" "$COP/beta" "$(phys "$N")"
+ok "  … listing that first" hasx "  copies      $D → $COP/beta (its 2 set(s) of copies)"
+ok "  … nobody is recorded as having one" no_records "$COP/beta"
+ok "  … the next launch from there goes on in the same set, with the same copy" goes_on "$N" "$PA" "$COP/beta/3/alpha"
+ok "  … since the folder it left is in EXTRA_MOUNTS to be copied" \
+  bash -c '[ "$(cat "$1")" = "EXTRA_MOUNTS=\"$2:copy\"" ] && grep -qxF "  EXTRA_MOUNTS + $2:copy (in $3/.ai-containers/sandbox.local.env)" "$4" \
+           && grep -qxF "              :copy, so that its containers go on working in copies of it" "$4" && grep -qxF "Added $2:copy to EXTRA_MOUNTS in $3/.ai-containers/sandbox.local.env." "$4"' \
+  _ "$N/.ai-containers/sandbox.local.env" "$A" "$N" "$TMP/out"
+
+world; mkdir -p "$W/setup"; : > "$W/setup/other"; A="$W/setup/alpha"; mkproj "$A"; mkdir -p "$W/specs"; PS="$(phys "$W/specs")"
+mkset "$A" 1 "$PS"; mkset "$A" 3 "$PS"; N="$W/dev/alpha"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv to a directory of the same name leaves the sets' folder its name" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2/.sets/project")" = "$3/.ai-containers" ] && [ "$(ls "$4")" = alpha ]' _ "$rc" "$COP/alpha" "$(phys "$N")" "$COP"
+ok "  … saying so" hasx "  copies      $COP/alpha (its 2 set(s) of copies; the folder keeps its name)"
+ok "  … the next launch goes on there" goes_on "$N" "$PS" "$COP/alpha/3/specs"
+
+# the two names a folder can have
+mvsets; mkproj "$W/x/beta"; mkset "$W/x/beta" 1; cp "$ENG/projects.conf" "$TMP/conf.before"; N="$WL/new/beta"; mkdir -p "$N"; T="$(tag_of "$(phys "$N")")"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv gives the sets' folder the name with the tag, of the path without links, where another project has the plain one" \
+  bash -c '[ "$1" = 0 ] && [[ "$2" == beta_[0-9]* ]] && [ -f "$3/$2/3/alpha/file" ] && [ "$(cat "$3/beta/.sets/project")" = "$4/.ai-containers" ]' _ "$rc" "$T" "$COP" "$(phys "$W/x/beta")"
+ok "  … the next launch goes on there" goes_on "$N" "$PA" "$COP/$T/3/alpha"
+mvsets; T="$(tag_of "$PA")"; mv "$D" "$COP/$T"; mkproj "$W/x/alpha"; mkset "$W/x/alpha" 1; N="$W/new/gamma"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv takes a folder whose name has the tag to the plain name of the new place" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2/$3" ] && [ -d "$2/gamma/3" ] && [ -d "$2/alpha/1" ]' _ "$rc" "$COP" "$T"
+ok "  … the next launch goes on there" goes_on "$N" "$PA" "$COP/gamma/3/alpha"
+mvsets; N="$W/new/beta"; mkdir -p "$N"; mkdir -p "$COP/beta/mine" "$COP/$(tag_of "$(phys "$N")")"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv refuses where both names the folder could have are taken, naming them" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: $2/beta and $2/$3 are both taken" "$4" && ! grep -q "About to move" "$4"' _ "$rc" "$COP" "$(tag_of "$(phys "$N")")" "$TMP/out"
+ok "  … changing nothing" sets_as_before
+mvsets; N="$W/moved"; mkdir -p "$N"; mv "$A/.ai-containers" "$N/.ai-containers"; mkset "$N" 1 "$PA"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv refuses where launches have made sets at the new place too, naming both folders" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: both $2 and $3 hold sets of copies of this project" "$4" && [ -f "$2/3/alpha/file" ] && [ -f "$3/1/alpha/file" ]' _ "$rc" "$D" "$COP/moved" "$TMP/out"
+
+# what is left at the new place of a project that once lived there
+stale() { N="$W/new/beta"; mkdir -p "$N"; mkset "$N" 1 "$W"; }
+mvsets; stale
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv refuses where a folder of copies already says that it belongs to the new place" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: both $2 and $3 hold sets of copies of this project" "$4"' _ "$rc" "$D" "$COP/beta" "$TMP/out"
+ok "  … changing nothing" sets_as_before
+world; A="$W/alpha"; mkproj "$A"; printf 'hi\n' > "$A/README"; stale
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv of a project without copies says that launches will find that folder, and mounts what it leaves as before" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2/.ai-containers/sandbox.local.env")" = "EXTRA_MOUNTS=\"$3\"" ] && [ -d "$5/1" ] \
+           && grep -qxF "  copies      $5 (1 set(s) of copies, which belong to the new place already)" "$4"' _ "$rc" "$N" "$A" "$TMP/out" "$COP/beta"
+# killed after it had carried the sets, before .ai-containers moved
+mvsets; N="$W/new/beta"; mkdir -p "$N"; printf '%s\n' "$(phys "$N")/.ai-containers" > "$D/.sets/project"; mv "$D" "$COP/beta"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv finishes what a run began that was killed once it had carried the sets" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2/.ai-containers/sandbox.local.env")" = "EXTRA_MOUNTS=\"$3:copy\"" ]' _ "$rc" "$N" "$A"
+ok "  … the next launch goes on there" goes_on "$N" "$PA" "$COP/beta/3/alpha"
+
+# somebody has a set
+mvsets; holds "$A" 3
+mvrun "$A" "$W/beta" --yes; rc=$?
+let_go; rm -f "$D/.sets/3/launch"
+ok "mv refuses while a launch has a set, naming it" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: set 3 of this project'"'"'s copies is in use by a launch. End that first; nothing was changed." "$2" && [ ! -e "$3" ]' _ "$rc" "$TMP/out" "$W/beta"
+ok "  … changing nothing" sets_as_before
+mvsets; printf 'alpha/1|%s|alpha-1-9\n' "$OWN" > "$FAKE_SETS"
+mvrun "$A" "$W/beta" --yes; rc=$?
+ok "mv refuses while a container works in a set, which nothing but its label tells" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: a container of this project is running: alpha-1-9 (set 1). Stop it first; nothing was changed." "$2"' _ "$rc" "$TMP/out"
+ok "  … changing nothing" sets_as_before
+mvsets; mkdir -p "$TMP/bin-late"
+printf '#!/usr/bin/env bash\nif [[ "$1 $2 $3" == "volume ls --filter" ]]; then mkdir -p "$LATE"; fi\nexec %q "$@"\n' "$TMP/bin/docker" > "$TMP/bin-late/docker"; chmod +x "$TMP/bin-late/docker"
+LATE="$D/2/alpha" PATH="$TMP/bin-late:$PATH" mvrun "$A" "$W/beta" --yes; rc=$?
+ok "mv stops where a launch has made a set since the listing" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: a launch has made a set of copies since the listing. Run this again; nothing was changed." "$2" && [ -d "$3/2/alpha" ]' _ "$rc" "$TMP/out" "$D"
+ok "  … changing nothing" sets_as_before
+mvsets
+mvrun "$A" "$W/beta"; rc=$?
+ok "mv that is not told yes lets the sets go" bash -c '[ "$1" = 1 ] && grep -q "About to move" "$2"' _ "$rc" "$TMP/out"
+ok "  … changing nothing" sets_as_before
+
+# whole, or not at all
+mvsets_wc() { mvsets; mkbase app; mkwc app 1 "$A/.ai-containers"; wcdata "$OLDWC" unpushed; N="$W/new/beta"; nv="$(wcname app "$N/.ai-containers")"; }
+undone() {  # <what>: mv ended with 1 or by the signal, and everything is where it was
+  ok "$1" bash -c '[ "$1" != 0 ] && [ ! -e "$2" ] && [ ! -e "$3/beta" ] && [ ! -e "$4/$5" ] && [ "$(cat "$4/$6/data/work")" = unpushed ]' _ "$rc" "$W/new" "$COP" "$VOLS" "$nv" "$OLDWC"
+  ok "  … the sets among it" sets_as_before
+}
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a folder for the copies that cannot be written (running as root)\n'
+else
+  mvsets_wc; chmod 555 "$COP"
+  mvrun "$A" "$N" --yes; rc=$?
+  chmod 755 "$COP"
+  undone "mv that cannot rename the sets' folder undoes the working copies it made, and moves nothing"
+fi
+mvsets_wc
+FAKE_MV_FAIL="$COP/beta/.sets/project" mvrun "$A" "$N" --yes; rc=$?
+undone "mv that cannot write whose the sets are gives their folder its name back"
+mvsets_wc; mkdir -p "$TMP/bin-mkdir"
+printf '#!/usr/bin/env bash\nif [[ "${!#}" == "$FAKE_MKDIR_FAIL" ]]; then exit 1; fi\nexec %q "$@"\n' "$(command -v mkdir)" > "$TMP/bin-mkdir/mkdir"; chmod +x "$TMP/bin-mkdir/mkdir"
+FAKE_MKDIR_FAIL="$N" PATH="$TMP/bin-mkdir:$PATH" mvrun "$A" "$N" --yes; rc=$?
+undone "mv that cannot make <new-dir> puts the sets back"
+mvsets_wc
+FAKE_MV_FAIL="$N/.ai-containers" mvrun "$A" "$N" --yes; rc=$?
+undone "mv that cannot move .ai-containers puts the sets back"
+ok "  … saying so" hasx "The sets of copies are in $D again."
+mvsets; N="$W/new/beta"; printf '#!/usr/bin/env bash\nmkdir -p %q\n' "$D/theirs" > "$TMP/plant"; chmod +x "$TMP/plant"
+READER="$TMP/plant" FAKE_MV_READER="$COP/beta/.sets/project" FAKE_MV_FAIL="$N/.ai-containers" mvbsd "$A" "$N" --yes; rc=$?
+ok "mv that cannot put the sets back, since something has taken their name, says once where they are and what is to be done" \
+  bash -c '[ "$1" = 1 ] && [ "$(grep -cxF "ERROR: the sets of copies could not be put back. They are in $2/beta, and belong in" "$3")" = 1 ] \
+           && grep -qxF "       $2/alpha, whose file .sets/project has to say $4/.ai-containers." "$3" && [ -f "$2/beta/3/alpha/file" ]' _ "$rc" "$COP" "$TMP/out" "$PA"
+mvsets_wc
+FAKE_MV_FAIL="$N/.ai-containers" FAKE_MV_TERM_AFTER="$D" mvrun "$A" "$N" --yes; rc=$?
+ok "  … also when it is interrupted while it does" sets_as_before
+mvsets_wc
+FAKE_MV_TERM_AFTER="$COP/beta" mvrun "$A" "$N" --yes; rc=$?
+undone "mv interrupted right after it renamed the sets' folder puts it back"
+mvsets_wc
+printf '#!/usr/bin/env bash\n%q "$@"; rc=$?\nif [[ "${!#}" == "$FAKE_MKDIR_TERM" ]]; then kill -TERM "$PPID"; fi\nexit "$rc"\n' "$(command -v mkdir)" > "$TMP/bin-mkdir/mkdir"
+FAKE_MKDIR_TERM="$N" PATH="$TMP/bin-mkdir:$PATH" mvrun "$A" "$N" --yes; rc=$?
+undone "mv interrupted before .ai-containers has moved puts the sets back"
+# A terminal that is closed sends HUP, and nothing can be written to it any more.
+mvsets_wc
+AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=HUP mvrun "$A" "$N" --yes; rc=$?
+undone "mv whose terminal is closed while it copies .ai-containers puts the sets back"
+ok "  … and says so, with the status of a hangup" \
+  bash -c '[ "$1" = 129 ] && grep -qF "ERROR: interrupted" "$2" && grep -qxF "The sets of copies are in $3 again." "$2"' _ "$rc" "$TMP/out" "$D"
+READER="$TMP/stop-reader"; export READER
+printf '#!/usr/bin/env bash\n: > "$0.now"; for i in {1..200}; do [[ ! -e "$0.gone" ]] || exit 0; sleep 0.05; done\n' > "$READER"; chmod +x "$READER"
+# mvread <mv's arguments>…: with a reader that goes away when $READER is run
+mvread() {
+  rm -f "$READER.now" "$READER.gone"; : > "$TMP/out"
+  ( cd "$TMP" && bash "$P" mv "$@"; echo $? > "$TMP/status" ) 2>&1 < /dev/null | {
+    while [[ ! -e "$READER.now" ]]; do IFS= read -r -t 0.2 l && printf '%s\n' "$l" >> "$TMP/out"; [[ ! -e "$TMP/status" ]] || break; done
+    exec 0<&-; : > "$READER.gone"
+  }
+}
+mvsets_wc; rm -f "$TMP/status"
+AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=HUP mvread "$A" "$N" --yes; rc="$(cat "$TMP/status")"
+undone "  … also when nothing can be written any more"
+mvsets; N="$W/new/beta"; rm -f "$TMP/status"
+FAKE_MV_READER="$COP/beta" mvread "$A" "$N" --yes; rc="$(cat "$TMP/status")"
+ok "mv that ends for any other reason before .ai-containers has moved puts the sets back" \
+  bash -c '[ "$1" != 0 ] && [ ! -e "$2/beta" ]' _ "$rc" "$COP"
+ok "  … as they were" sets_as_before
+unset READER
+mvsets_wc
+FAKE_MV_PLANT="$COP/beta" mvbsd "$A" "$N" --yes; rc=$?
+rm -rf "$COP/beta"
+undone "mv that finds a folder in the way of the sets' name at the last moment takes them out of it again"
+mvsets_wc; mkdir -p "$W/theirs/.sets"
+FAKE_MV_PLANT="$COP/beta" FAKE_MV_PLANT_TO="$W/theirs" mvbsd "$A" "$N" --yes; rc=$?
+rm -f "$COP/beta"
+undone "  … also when it is another project's, which such a mv would move them into"
+ok "  … and writes nothing there" bash -c '[ "$(ls -A "$1")" = .sets ] && [ -z "$(ls -A "$1/.sets")" ]' _ "$W/theirs"
+mvsets_wc
+FAKE_MV_TERM_AFTER="$N/.ai-containers" mvrun "$A" "$N" --yes; rc=$?
+ok "mv interrupted once .ai-containers is in its new place leaves the sets with it" \
+  bash -c '[ "$1" = 143 ] && [ -d "$2/.ai-containers" ] && [ ! -e "$3" ] && [ "$(cat "$4/.sets/project")" = "$5/.ai-containers" ]' _ "$rc" "$N" "$D" "$COP/beta" "$(phys "$N")"
+mvrun "$A" "$N" --yes; rc=$?
+ok "  … running it again finishes the move, the folder it left still to be copied" \
+  bash -c '[ "$1" = 0 ] && grep -qxF "$2" "$3" && [ "$(cat "$2/.ai-containers/sandbox.local.env")" = "EXTRA_MOUNTS=\"$4:copy\"" ]' _ "$rc" "$N" "$ENG/projects.conf" "$A"
+ok "  … and the next launch goes on in its set" goes_on "$N" "$PA" "$COP/beta/3/alpha"
+
+# moved by hand
+mvsets; N="$W/moved"; mkdir -p "$N"; mv "$A/.ai-containers" "$N/.ai-containers"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv of a setup moved by hand takes its sets along" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
+ok "  … the next launch goes on there" goes_on "$N" "$PA" "$COP/moved/3/alpha"
+mvsets '' "SANDBOX_COPIES_DIR=$W/elsewhere"$'\n'; N="$W/moved"; mkdir -p "$N"; mv "$COP" "$W/elsewhere"; mv "$A/.ai-containers" "$N/.ai-containers"
+mvrun "$A" "$N" --yes; rc=$?
+ok "  … also from where its sandbox.local.env, which has moved already, puts the copies" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/moved/3/alpha/file" ] && [ ! -e "$2/alpha" ]' _ "$rc" "$W/elsewhere"
+mvsets_wc; N="$W/moved"; mkdir -p "$N"; mv "$A/.ai-containers" "$N/.ai-containers"
+FAKE_VOLRM_TERM="$OLDWC" mvrun "$A" "$N" --yes; rc=$?
+ok "  … and leaves them there when it is interrupted later on" \
+  bash -c '[ "$1" = 143 ] && [ ! -e "$2" ] && [ "$(cat "$3/.sets/project")" = "$4/.ai-containers" ]' _ "$rc" "$D" "$COP/moved" "$(phys "$N")"
+mvsets; N="$W/whole"; mv "$A" "$N"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv of a project moved by hand with its repository takes its sets along" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ ! -e "$3/.ai-containers/sandbox.local.env" ]' _ "$rc" "$D" "$N"
+ok "  … whose copies belong to the repository where it is now, so that the next launch makes no second one" goes_on "$N" "$(phys "$N")" "$COP/whole/3/alpha"
+mvsets; mkset "$A" 3 "$PA/gone" "$W/lost"; N="$W/whole"; mv "$A" "$N"
+mvrun "$A" "$N" --yes; rc=$?
+ok "  … a copy of what is not at the new place, or never was in the old one, keeps its record" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2/.sets/3/original.gone")" = "$3/gone" ] && [ "$(cat "$2/.sets/3/original.lost")" = "$4" ]' _ "$rc" "$COP/whole" "$PA" "$W/lost"
+
+# the folder it leaves, in EXTRA_MOUNTS
+left() {  # <what> <sandbox.env text> <sandbox.local.env text> <EXTRA_MOUNTS there after the move> [<new-dir>]: without sets
+  world; A="$W/alpha"; mkproj "$A" "$2" "$3"; printf 'hi\n' > "$A/README"
+  mvrun "$A" "${5:-$W/new/beta}" --yes; rc=$?
+  got="$( source "$P"; _prj_env_get "${5:-$W/new/beta}/.ai-containers/sandbox.local.env" EXTRA_MOUNTS )"
+  ok "$1" bash -c '[ "$1" = 0 ] && [ "$2" = "$3" ]' _ "$rc" "$(printf '%s' "$got" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')" "$4"
+}
+left "mv with SANDBOX_COPIES=on has the folder it leaves copied, before there is any set" $'SANDBOX_COPIES=on\n' '' "$W/alpha:copy"
+left "mv with SANDBOX_COPIES=specs mounts it as before" $'SANDBOX_COPIES=specs\n' '' "$W/alpha"
+left "mv with SANDBOX_COPIES=on set to off in sandbox.local.env mounts it as before" $'SANDBOX_COPIES=on\n' $'SANDBOX_COPIES=off\n' "$W/alpha"
+left "mv with copies has it copied also where an entry for a directory above it shows the original" $'SANDBOX_COPIES=on\n' "EXTRA_MOUNTS=$W:z"$'\n' "$W:z $W/alpha:copy"
+left "mv with copies has it copied also where the new directory holds it" $'SANDBOX_COPIES=on\n' '' "$W/alpha:copy" "$W"
+left "mv keeps the mark of an entry that is to be copied" '' $'EXTRA_MOUNTS="/x/ui:copy /x/lib:ro"\n' "/x/ui:copy /x/lib:ro $W/alpha"
+left "mv with copies adds nothing where the entry is there already" $'SANDBOX_COPIES=on\n' "EXTRA_MOUNTS=$W/alpha:copy"$'\n' "$W/alpha:copy"
+ok "  … and warns of nothing" lacks "WARNING"
+left "mv with copies does not mount it twice where an entry names it without the mark" $'SANDBOX_COPIES=on\n' "EXTRA_MOUNTS=$W/alpha"$'\n' "$W/alpha"
+ok "  … but says that its copies are left unused" has_line "WARNING: with that entry, $W/alpha is shared, and copies of it that sets hold stay unused: write $W/alpha:copy"
+world; S="$W/dev/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$S/README"
+mvrun "$S" "$W/dev" --yes; rc=$?
+ok "mv with copies of a directory with a space in its path goes on where the new one holds it, since no entry can name it" \
+  bash -c '[ "$1" = 0 ] && [ -d "$2/.ai-containers" ] && [ ! -e "$2/.ai-containers/sandbox.local.env" ]' _ "$rc" "$W/dev"
+ok "  … and warns that its containers work in the original" \
+  hasx "WARNING: $S holds whitespace, so that no EXTRA_MOUNTS entry can ask for a copy of it: containers"
+world; S="$W/dev/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n' "EXTRA_MOUNTS=$W/dev"$'\n'; printf 'hi\n' > "$S/README"
+mvrun "$S" "$W/new/beta" --yes; rc=$?
+ok "  … or where an entry for a directory above it shows it" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = "EXTRA_MOUNTS=$3" ] && grep -q "^WARNING: .* holds whitespace" "$4"' _ "$rc" "$W/new/beta/.ai-containers/sandbox.local.env" "$W/dev" "$TMP/out"
+world; S="$W/dev/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$S/README"
+mvrun "$S" "$W/new/beta" --yes; rc=$?
+ok "  … and refuses elsewhere, as without copies" bash -c '[ "$1" = 1 ] && grep -qF "holds whitespace, which separates EXTRA_MOUNTS entries" "$2" && [ -d "$3/.ai-containers" ]' _ "$rc" "$TMP/out" "$S"
+clash $'EXTRA_MOUNTS=/x/gamma:copy\n' "$W/new/gamma" "/workspace/gamma" "mv refuses a <new-dir> with the basename of an entry that is to be copied"
+world; A="$W/alpha"; mkproj "$A" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$A/README"
+export EXTRA_MOUNTS="$W"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+unset EXTRA_MOUNTS
+ok "mv with copies says that the list the shell exports lacks the entry, where it shows only the original" \
+  bash -c '[ "$1" = 0 ] && grep -qxF "         and it does not hold $2:copy: add it there, or launches from this shell leave the copies" "$3" \
+           && grep -qxF "WARNING: add $2:copy to the EXTRA_MOUNTS your shell exports: the launcher reads that one, not" "$3"' _ "$rc" "$A" "$TMP/out"
+
+mvsets; export EXTRA_MOUNTS="/x/one $A:copy"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+unset EXTRA_MOUNTS
+ok "mv with copies says nothing where the shell's list has the entry with its mark" bash -c '[ "$1" = 0 ] && ! grep -q WARNING "$2"' _ "$rc" "$TMP/out"
+world; A="$W/alpha"; mkproj "$A" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$A/README"
+export EXTRA_MOUNTS="/x/one $A:rw"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+unset EXTRA_MOUNTS
+ok "  … and warns where it has it without" \
+  bash -c '[ "$1" = 0 ] && grep -qxF "         and its entry $2:rw shares that directory: write $2:copy in its place, or launches from" "$3" \
+           && grep -qxF "WARNING: write $2:copy for $2:rw in the EXTRA_MOUNTS your shell exports: the launcher reads that one, not" "$3" && ! grep -q "same basename" "$3"' _ "$rc" "$A" "$TMP/out"
+
+# where a launch from the new place could not use them
+world; A="$W/alpha"; mkproj "$A"; printf 'hi\n' > "$A/README"; mkdir "$W/disk"; ln -s "$W/disk" "$COP"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+ok "mv of a project without copies does not mind that ~/ai-containers-copies is a link" \
+  bash -c '[ "$1" = 0 ] && ! grep -qi "cop[iy]" "$2"' _ "$rc" "$TMP/out"
+rm -f "$COP"
+mvsets; : > "$D/.sets/project"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+ok "mv names the folder with this project's name that does not say whose sets it holds, and leaves it" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/3/alpha/file" ] && grep -qxF "  copies      $2 — stays: its file .sets/project does not say which project it belongs to" "$3"' _ "$rc" "$D" "$TMP/out"
+mvsets '' "SANDBOX_COPIES_DIR=$W/new/copies"$'\n'; mkdir -p "$W/new"; mv "$COP" "$W/new/copies"
+mvrun "$A" "$W/new" --yes; rc=$?
+ok "mv refuses a <new-dir> that holds the folder for the copies" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: $2/copies, the folder for the copies, and $2 lie one in the other" "$3" && [ -d "$4/.ai-containers" ] && [ -f "$2/copies/alpha/3/alpha/file" ]' _ "$rc" "$(phys "$W/new")" "$TMP/out" "$A"
+
+world; S="$W/setup/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n'; mkdir -p "$W/my specs"; PS="$(phys "$W/my specs")"; SETS_AS=my_proj mkset "$S" 1 "$PS"; SETS_AS=my_proj mkset "$S" 3 "$PS"
+N="$W/new place/B\"ch zwei"
+mvrun "$S" "$N" --yes; rc=$?
+ok "mv takes the sets along between names with spaces and other letters" bash -c '[ "$1" = 0 ] && [ -d "$2/B_ch_zwei/3" ]' _ "$rc" "$COP"
+ok "  … and warns of nothing where it leaves nothing" lacks "WARNING"
+ok "  … the next launch goes on there" goes_on "$N" "$PS" "$COP/B_ch_zwei/3/my specs"
+
+world; mkproj "$W/other"; mkset "$W/other" 1; A="$W/alpha"; mkproj "$A"; printf 'hi\n' > "$A/README"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+ok "mv of a project without copies asks docker nothing about them, says nothing, and makes nothing" \
+  bash -c '[ "$1" = 0 ] && ! grep -q "copyset\|copy-judge" "$2" && ! grep -q "cop[iy]" "$3" && [ "$(ls "$4")" = other ]' _ "$rc" "$DOCKER_LOG" "$TMP/out" "$COP"
+
 echo
 # shellcheck disable=SC2154  # fails is the counter tests/lib-project-tool.sh defines
 [[ "$fails" == 0 ]] && { echo "ALL PASSED"; exit 0; } || { echo "$fails FAILED"; exit 1; }
