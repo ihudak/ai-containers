@@ -107,6 +107,7 @@ command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-ju
 # ── The fake docker ──────────────────────────────────────────────────────────
 # $FAKE/log         each call, one line
 # $FAKE/containers  what `docker ps` finds: <label>|<owner>|<name>
+# $FAKE/judges      containers of judges: <state><tab><id>|<owner>|<label>
 # $FAKE/bad         runs that it refused
 # $FAKE/hanging     the process of a run that hangs
 # and switches: silent, no-image, build-fails, dies, killed, hangs, no-done, during
@@ -119,15 +120,21 @@ bad() { printf '%s\n' "$1" >> "$FAKE/bad"; printf 'docker: %s\n' "$1" >&2; exit 
 if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' >&2; exit 1; fi
 case "$1" in
   info) printf '[]\n' ;;
-  ps) [[ "$*" == *'--filter label=ai-containers.copyset '* && "$*" == *--format* ]] || bad "ps: $*"
-      cat "$FAKE/containers" ;;
+  ps) [[ "$*" == *--format* ]] || bad "ps: $*"
+      case "$*" in
+        *'--filter label=ai-containers.copyset '*) cat "$FAKE/containers" ;;
+        # <id>|<owner>|<label> of each judge's container, after its state, as --filter status= asks
+        *'--filter label=ai-containers.judge '*)
+          while IFS=$'\t' read -r state line; do [[ "$*" != *"--filter status=$state "* ]] || printf '%s\n' "$line"; done < "$FAKE/judges" ;;
+        *) bad "ps: $*" ;;
+      esac ;;
   image) [[ ! -e "$FAKE/no-image" ]] ;;
   build) [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
          rm -f "${FAKE:?}/no-image" ;;
   rm) ;;
   run)
     shift
-    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" ignore="" mem="" swap="" pids=""
+    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" ignore="" mem="" swap="" pids="" mark="" of=""
     while (( $# > 0 )); do
       from="" to="" how=""
       case "$1" in
@@ -139,6 +146,7 @@ case "$1" in
         --user) user="$2"; shift 2 ;;
         --name) name="$2"; shift 2 ;;
         --entrypoint) entry="$2"; shift 2 ;;
+        --label) case "$2" in ai-containers.judge=*) mark="${2#*=}" ;; ai-containers.owner=*) of="${2#*=}" ;; *) bad "a label: $2" ;; esac; shift 2 ;;
         --memory) mem="$2"; shift 2 ;;
         --memory-swap) swap="$2"; shift 2 ;;
         --pids-limit) pids="$2"; shift 2 ;;
@@ -166,6 +174,7 @@ case "$1" in
     [[ -n "$gone" && "$net" == none && -n "$ro" && "$tmpfs" == /tmp && "$user" == "$(id -u):$(id -g)" && -n "$name" && -n "$judge" ]] \
       || bad "not shut in: $gone,$net,$ro,$tmpfs,$user,$name"
     [[ "$mem" == "${REPO_HELPER_MEMORY:-4g}" && "$swap" == "$mem" && "$pids" == 512 ]] || bad "not bounded: memory $mem, with swap $swap, processes $pids"
+    [[ "$mark" =~ ^[A-Za-z0-9_.-]+/[0-9]+\ [^\ ]+$ && "$of" == sha256:* ]] || bad "nobody can tell whose judge this is: $mark, $of"
     [[ "$1" == ai-containers-seed && "$entry $2 $3" == 'timeout -k 2' && "$4" =~ ^[0-9]+$ ]] || bad "no time limit inside: $entry $*"
     shift 4
     [[ ! -e "$FAKE/dies" ]] || { echo 'OCI runtime create failed' >&2; exit 126; }
@@ -238,7 +247,7 @@ world() {
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
   rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
-  : > "$FAKE/log"; : > "$FAKE/containers"
+  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"
 }
 calls() { local n; n="$(grep -c "^$1 " "$FAKE/log")"; printf '%s' "${n:-0}"; }   # <docker command>
 
@@ -351,10 +360,36 @@ is "judge_hangs: passed over" 2 "$OUT"
 says "judge_hangs: it says so" "took more than 2 s"
 if (( SECONDS < 30 )); then pass "judge_hangs: the launch goes on"; else fail "judge_hangs: it took $SECONDS s"; fi
 hanging="$(cat "$FAKE/hanging")"
+for (( i = 0; i < 100; i++ )); do [[ -n "$(line_of "$hanging")" ]] || break; sleep 0.05; done
 if [[ -n "$hanging" && -z "$(line_of "$hanging")" ]]; then pass "judge_hangs: its client is ended"; else fail "judge_hangs: its client still runs: $(line_of "$hanging")"; fi
 name="$(sed -n 's/^run .*--name \([^ ]*\) .*/\1/p' "$FAKE/log")"
 if [[ -n "$name" ]] && grep -q "^rm -f $name " "$FAKE/log"; then pass "judge_hangs: its container is removed"
 else fail "judge_hangs: the container [$name] is not removed: $(cat "$FAKE/log")"; fi
+
+# bash can lose the status of a process substitution that ends at once: `wait` says 255 or
+# 127 then, of a docker that did well. Once with a wait that always does so in the launch
+# itself, and then as it happens, about once in a thousand calls while others run.
+world
+lib 'wait() { [[ "$BASHPID" != "$$" ]] || return 255; builtin wait "$@"; }
+  _copies_run 20 true && echo well; _copies_run 20 bash -c "echo one; echo; echo two >&2; exit 7" || echo "$?: ${_copies_out[*]}"; copies_holder 1 || echo nobody'
+is "run: how a command ended is known also where wait has lost it" "well
+7: one two
+nobody" "$OUT"
+rm -f "${TMP:?}"/lost.*; pair=()
+for j in 1 2 3 4 5 6 7 8; do
+  bash -c 'source "$ENG/copies-lib.sh"; _seed_proc() { :; }; lost=0
+    for (( i = 0; i < 250; i++ )); do _copies_run 20 true 2>/dev/null || lost=$(( lost + 1 )); done; echo "$lost" > "$TMP/lost.$1"' _ "$j" & pair+=("$!")
+done
+wait "${pair[@]}"
+is "run: 2000 calls, eight at a time, and none is taken for a failure" "0 0 0 0 0 0 0 0" "$(cat "$TMP"/lost.* | tr '\n' ' ' | sed 's/ $//')"
+# What stands between is a shell of its own: it does nothing that is the launch's to do.
+lib 'trap "echo \"\$BASHPID\" >> \"$TMP/exits\"" EXIT; _copies_run 20 true
+  _copies_run 2 bash -c "echo \$\$ > \"$TMP/sleeper\"; exec sleep 60" || echo "$?"; echo "$$"'
+is "run: 124 where it was ended, and the launch's EXIT trap runs once, in the launch" "124
+$(cat "$TMP/exits")" "$OUT"
+sleeper="$(cat "$TMP/sleeper")"
+for (( i = 0; i < 100; i++ )); do [[ -n "$(line_of "$sleeper")" ]] || break; sleep 0.05; done
+is "run: and the command has ended" "" "$(line_of "$sleeper")"
 
 world 1 2 3; edit 1; edit 2
 pick; is "told: two sets are looked at before the third" "3|" "$OUT"
@@ -493,6 +528,13 @@ hold 'copies_hold 3'
 pick 3; is "number_given: 3 held: refused" "1|" "$RC|$OUT"
 says "number_given: by whom" "ERROR: set 3 is in use by a launch"
 ends
+# Its launch lives, and so does its container, which has a name.
+hold 'copies_hold 3'
+printf 'bookstore/3|%s|bookstore-3-48211\n' "$owner" > "$FAKE/containers"
+pick 3; is "number_given: 3 held by a launch with a container: refused" "1|" "$RC|$OUT"
+says "number_given: by the container's name" "ERROR: set 3 is in use by bookstore-3-48211. End that first"
+lib 'copies_drop 3'; says "drop: by the container's name too" "set 3 is in use by bookstore-3-48211, and stays"
+ends; : > "$FAKE/containers"
 pick 9; is "number_given: 9 is not there" "1|" "$RC|$OUT"
 says "number_given: it says so" "there is no set 9"
 for n in x 0 03 -1 1.5 '3 ' 99999999999999999999; do
@@ -590,13 +632,31 @@ gone_line > "$P/.sets/1/making.specs"; edit 1 specs
 pick; is "stopped_while_making: a copy that was finished is none that was stopped" "2|1" "$OUT"
 is "stopped_while_making: and keeps its work" more "$(tail -n 1 "$P/1/specs/a.txt")"
 world 1
+hours_ago() { local now; printf -v now '%(%s)T' -1; printf '%(%Y%m%d%H%M)T' "$(( now - $1 * 3600 ))"; }
 for f in .new.1.2 .asked.1.2 .asked.1.2.new; do
-  : > "$P/.sets/$f"; touch -t 202001010000 "$P/.sets/$f"; : > "$P/.sets/${f/1.2/3.4}"
+  : > "$P/.sets/$f"; touch -t "$(hours_ago 25)" "$P/.sets/$f"
+  : > "$P/.sets/${f/1.2/3.4}"; touch -t "$(hours_ago 23)" "$P/.sets/${f/1.2/3.4}"
 done
 : > "$P/.sets/.asked.3.4.now"; touch -t 200001010000 "$P/.sets/.asked.3.4.now"   # one in use
 lib 'copies_hold 1'
 is "leftovers: small files of launches that were stopped go after a day, others stay" ".asked.3.4 .asked.3.4.new .asked.3.4.now .new.3.4" "$(cd "$P/.sets" && echo .[an]*)"
 there "leftovers: and nothing else" "$P/.sets/project"
+# Containers of looks that were interrupted: docker removes one by itself only once it has run.
+world 1 2
+hold 'copies_hold 2'; dead="$(gone_line)"; alive="$(line_of "$HELD")"
+{
+  printf 'created\taaa1|%s|bookstore/%s\nexited\taaa2|%s|bookstore/%s\n' "$owner" "$dead" "$owner" "$dead"
+  printf 'running\tbbb1|%s|bookstore/%s\n' "$owner" "$dead"             # still at work
+  printf 'created\tbbb2|%s|bookstore/%s\n' "$owner" "$alive"            # of a launch that is just starting it
+  printf 'created\tbbb3|%s|bookstore_7/%s\n' "$owner" "$dead"           # of another project
+  printf 'created\tbbb4|sha256:another|bookstore/%s\n' "$dead"          # of another home
+  printf 'created\tbbb5||bookstore/%s\ncreated\tbbb6|%s|bookstore/\n' "$dead" "$owner"   # nobody can tell
+} > "$FAKE/judges"
+: > "$FAKE/log"
+lib 'copies_hold 1; copies_hold 3; copies_release'
+is "judges_left: only those of this project whose launch is gone, and never with force" "rm aaa1 aaa2 " "$(grep '^rm ' "$FAKE/log")"
+is "judges_left: asked for once in a launch" 1 "$(grep -c '^ps .*ai-containers.judge' "$FAKE/log")"
+ends
 for how in making. making.. making...; do
   world 1; gone_line > "$P/.sets/1/$how"
   pick; there "stopped_while_making: a record called $how removes nothing" "$P/1/bookstore/a.txt"
@@ -744,6 +804,14 @@ rm "${HOME:?}/.config/git/ignore"; ln -s "$TMP/hides" "$HOME/.config/git/ignore"
 sleep 1; lib 'copies_remember 1; copies_work 1'; is "global_ignore: through a link" "0|" "$RC|$OUT"
 ln -sfn "$TMP/older" "$HOME/.config/git/ignore"
 work_of; is "global_ignore: a link that leads to another file now" "1|specs: 1 new file" "$RC|$OUT"
+# The same where the system has no `readlink -f`, as macOS before 12.3.
+# The link is relative; what only_own() would take for a path is its text.
+own "$HOME/.config/git/ignore"
+rm "${HOME:?}/.config/git/ignore"; command ln -s ../../hides "$HOME/.config/git/ignore"; cp "$TMP/hides" "$HOME/hides"; cp "$TMP/older" "$HOME/older"
+none='readlink() { [[ "$1" != -f ]] || return 1; command readlink "$@"; }; greadlink() { return 1; }; '
+sleep 1; lib "$none"'copies_remember 1; copies_work 1'; is "global_ignore: through a link, without readlink -f" "0|" "$RC|$OUT"
+command ln -sfn ../../older "$HOME/.config/git/ignore"
+lib "$none"'copies_work 1'; is "global_ignore: and to another file" "1|specs: 1 new file" "$RC|$OUT"
 rm "${HOME:?}/.config/git/ignore"
 git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 

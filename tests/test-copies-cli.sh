@@ -102,7 +102,8 @@ if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' 
 case "$1" in
   info) printf '[]\n' ;;
   ps) [[ ! -e "$FAKE/ps-hangs" ]] || exec sleep 60
-      cat "$FAKE/containers" ;;
+      # What is left of an interrupted look is asked for by another label: there is nothing.
+      [[ "$*" == *label=ai-containers.judge* ]] || cat "$FAKE/containers" ;;
   image|rm) ;;
   run)
     shift
