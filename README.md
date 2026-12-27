@@ -38,6 +38,8 @@ $EDITOR sandbox.local.env    # VAULT_PATH / DOCS_PATH / SPECS_PATH / ARCHITECTUR
 
 `runme.sh` builds the image when it needs to and starts the container. It is the only command you need day to day; after changing `sandbox.conf`, run it again.
 
+**Several containers at once?** With `SANDBOX_COPIES=on`, each container works in a copy of its own of your specs and your project, so that no agent switches the branch under another one: [Container copies](docs/container-copies.md).
+
 **Later, to pick up changes to this repository:**
 
 ```bash
@@ -55,6 +57,7 @@ $EDITOR sandbox.local.env    # VAULT_PATH / DOCS_PATH / SPECS_PATH / ARCHITECTUR
 | [What is in the box](docs/overview.md) | Which file does what |
 | [Components](docs/components/README.md) | Every `sandbox.conf` key, and how to switch things on |
 | [Environment variables](docs/configuration.md) | What you can change without rebuilding |
+| [Container copies](docs/container-copies.md) | Several containers of one project at once, each in a copy of its own |
 | [Container groups](docs/groups.md) | Keeping one project's credentials apart from another's |
 | [Repositories, volumes and mounts](docs/repos-and-mounts.md) | Getting code, vaults, docs and specs into the container |
 | [Agent-tier tools](docs/agent-tools.md) | Where the agent CLIs live, and how to update them |

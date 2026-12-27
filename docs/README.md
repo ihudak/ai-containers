@@ -6,7 +6,7 @@ Start here if you are new: **[Getting started](getting-started.md)**.
 
 The short version: `project-init.sh` once per project, then `runme.sh` from the project every time after that. `build.sh` and `sandbox.sh` are what `runme.sh` calls — you rarely run them yourself.
 
-> **Where to run the commands in these pages.** `project-init.sh` and `sync-to-projects.sh` exist **only in this repository** — run those from here. Everything else you are told to run — `build.sh`, `sandbox.sh`, `repo.sh`, `group.sh` — is copied into every project, so the copy you normally want is in your project's `.ai-containers/` directory, alongside `runme.sh`. Both copies behave identically.
+> **Where to run the commands in these pages.** `project-init.sh` and `sync-to-projects.sh` exist **only in this repository** — run those from here. Everything else you are told to run — `build.sh`, `sandbox.sh`, `repo.sh`, `group.sh` — is copied into every project, so the copy you normally want is in your project's `.ai-containers/` directory, alongside `runme.sh`. Both copies behave identically. One script is different: `copies.sh` shows the [container copies](container-copies.md) of the project it lies in, so always run the one in your project.
 
 ## Setting up
 
@@ -22,6 +22,7 @@ The short version: `project-init.sh` once per project, then `runme.sh` from the 
 
 | Guide | What it answers |
 |---|---|
+| [Container copies](container-copies.md) | How do I run several containers of one project at once, without them changing files under each other? |
 | [Container groups](groups.md) | How do I keep one project's credentials and agent config separate from another's? |
 | [Repositories, volumes and mounts](repos-and-mounts.md) | How do I get my code, vault, docs and specs into the container — fast? |
 | [Agent-tier tools](agent-tools.md) | Where do Claude Code, Copilot and the rest live, and how do I update them? |

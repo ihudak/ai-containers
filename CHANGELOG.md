@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+Several containers of one project can now work at the same time without changing
+files under each other.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`. Nothing changes
+for a project until you switch container copies on. The next `./runme.sh`
+rebuilds the image first, since a script that runs in the container is new.
+
+### Added
+
+- **`SANDBOX_COPIES=on` gives each container a copy of its own of the specs
+  repository and the project.** Until now all containers of a project worked in
+  one checkout, so a branch one agent switched to changed the files under all the
+  others. Now `./runme.sh` takes the lowest set of copies that is free, or makes a
+  new one, and brings it up to date. A set with unfinished work is left alone:
+  changes, commits that are not pushed, a stash or a branch, in a linked worktree
+  too. `./runme.sh --copy 3` goes back to one, `--copy new` always makes one, and
+  `--no-copies` shares your own folders this time. `SANDBOX_COPIES=specs` copies
+  the specs alone, for a project that is too big, and `:copy` after an
+  `EXTRA_MOUNTS` entry adds that one. The copies are ordinary folders in
+  `~/ai-containers-copies` (`SANDBOX_COPIES_DIR`), which your editor can open.
+  They hold the files git ignores as well, so the project runs at once;
+  `SANDBOX_COPIES_IGNORED=off` leaves those out. Off by default. Repo volumes
+  (`@name`) stay shared for now.
+- **`./copies.sh` lists and removes sets of copies.** `list` shows who has each
+  set and what is unfinished in it, `rm` says what would be lost and asks, and
+  `gc` offers the free ones. `./project.sh rm`, `mv` and `gc` take care of a
+  project's sets too.
+- **`docs/container-copies.md`** goes through a day with three containers, and
+  shows how to move over from copies made by hand without losing work.
+  `docs/security.md` says what a container can reach, and what comes along in a
+  copy.
+
+<!-- CHECK(copies): what parts 4 to 9 and 11 shipped against these entries, with the tests, integration cases and mutations to name, as the other entries do -->
+
 ### Changed
 
 - **Claude Code gets room for twice as many skills in a container:

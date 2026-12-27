@@ -168,6 +168,18 @@ Every `sandbox.conf` key is documented in [Components](components/README.md). Bo
 
 `runme.sh` is the only command you need day to day. It resolves a build-time `GITHUB_TOKEN` from `gh` if you have one, builds the image when it needs to, and starts the container in the mode recorded in `sandbox.env`. **After changing `sandbox.conf`, run it again** — it rebuilds.
 
+### 4. Start a second container beside the first
+
+You can run `./runme.sh` again in a second terminal while the first container runs. But both containers then work in the same folders: when one agent switches the branch, the files change under the other one.
+
+To give each container a copy of its own of your specs and your project, add this line to `sandbox.local.env`:
+
+```bash
+SANDBOX_COPIES=on
+```
+
+Then start as many containers as you like, each with `./runme.sh`. Your work leaves a container by commit and push. [Container copies](container-copies.md) goes through a day with three containers, and shows how to move over if you make such copies by hand today.
+
 ### Keeping projects up to date
 
 When this repository changes, push the update into every registered project:

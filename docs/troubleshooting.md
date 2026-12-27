@@ -47,6 +47,73 @@ Docker Desktop serves one docker to every WSL distro, and a Linux machine's dock
 
 To keep homes apart, give each its own prefix, which every repo, working-copy, Ruby, temp and cache volume name starts with: export `REPO_VOLUME_PREFIX=ai-containers-<user>` in that home's shell profile, where `repo.sh`, `group.sh`, `project.sh` and every launch read it (a project's `sandbox.local.env` reaches only what runs from that project's `.ai-containers`: its launches and its own copies of `repo.sh` and `group.sh`). Set it before the first `./repo.sh add`: volumes made under the old prefix are not renamed. To move a home that already has volumes, run `./repo.sh sync --all` under the new prefix, which seeds each registered repo's volume afresh (the registry, `~/.ai-containers/repos.conf`, does not depend on the prefix, so `./repo.sh add` refuses a repo it already lists); working copies are seeded again, Ruby versions built again, and empty temp and cache volumes made, on the next launch. The old volumes stay until you remove them (`docker volume ls`, `docker volume rm`). A docker several users share is no boundary between them anyway: membership of the `docker` group is root on that machine.
 
+## Container copies
+
+This is about [container copies](container-copies.md), the feature that gives each container a copy of its own to work in. Run the commands in the `.ai-containers` folder of your project, on your machine, unless the text says "in the container".
+
+### A set never becomes free
+
+Look at the reason first: `./copies.sh list`. The page about copies has a table with [each reason and what to do about it](container-copies.md#what-counts-as-unfinished). These are the ones that surprise people:
+
+- **The pull request is merged, but the branch is still there.** A merge on the server does not delete the branch in the set. Start the set again (`./runme.sh --copy 3`), and in the container: `git switch main`, `git pull`, `git branch -d <branch>`.
+- **There is a new file that no agent made.** The Finder writes `.DS_Store`, and Obsidian writes `.obsidian`, when you open the folder. Delete it, and put the name into the `.gitignore` of the repository or into your own ignore file for git.
+- **The work is in a second checkout.** Look into `.claude/worktrees/` in the copy. `git status` in the main folder does not show it.
+- **The other repository of the set is not finished.** All repositories of a set count. Often it is a branch in the specs.
+- **Files that git ignores in your own folder are new files in the set.** Perhaps your private ignore list, `.git/info/exclude`, is a link to a file somewhere else. Such a link is not followed, and the launch that made the set said so in a `WARNING:`. Put a real file in the place of the link, and remove the set.
+- **A brand-new set is not free.** The repository has two files whose names differ only in upper and lower case, and your disk takes them for one. The launch said so when it made the set. Such a set works, but it is never handed out again. Remove it when you have finished.
+- **The set could not be checked.** The launcher needs Docker for that, and gives up after 30 seconds. Try again when your machine is less busy.
+
+If nothing helps, save what you need by pushing it, and remove the set: `./copies.sh rm 3` shows what is left in it, and asks. The next launch makes a new one.
+
+<!-- CHECK(copies): paste the state that ./copies.sh list shows for a set that could not be checked, with docker stopped and with the time limit reached -->
+
+### The newest state could not be fetched
+
+When a container starts, each repository on its default branch gets what is new on the server. If that fails, one line says so, with the date of the last commit that you have. The container starts anyway, and you can work. But you work on an older state.
+
+<!-- CHECK(copies): paste that line, from a container started with SANDBOX_MODE=restricted and a server that is not on the allowlist -->
+
+- **The container cannot log in to your git server.** It uses the logins of its [container group](groups.md), not those of your machine. Try `git fetch` in the container, and look at the message.
+- **The server is not allowed** in `restricted` mode. [Reviewing blocked traffic](security.md#reviewing-blocked-traffic) shows what was blocked, and how to allow it.
+- **The server is slow or cannot be reached.** The fetch stops after 30 seconds.
+
+When it works again, run `git pull` in the container.
+
+If the line says that a repository was **not moved forward**, nothing is broken. It stands on another branch, or it has changes or commits of its own, so it was left as it is.
+
+### The disk fills up
+
+`./copies.sh list --sizes` shows what the sets take. `./copies.sh gc` offers to remove those that are free. Large folders that git ignores, such as `node_modules`, are in every set. With `SANDBOX_COPIES_IGNORED=off`, new sets are made without them, and the agent installs what it needs.
+
+The sets of a project that you deleted by hand are still there: `./project.sh gc` in your ai-containers folder finds them.
+
+If the disk is full while a copy is being made, the launch stops, and the half copy is removed.
+
+### Python: `.venv` names the old path
+
+A `.venv` holds the full path of the folder where it was made. It came along into the copy, but there your project is at another path (`/workspace/bookstore-3`). Then its commands fail, for example with `bad interpreter: No such file or directory`, or they use the wrong folder. Make it again in the container, in the way your project does it, for example:
+
+```bash
+rm -rf .venv
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+You need this once for each set.
+
+### A copy cannot be made
+
+The launch stops with an `ERROR:` that gives the reason. Your own folder is unchanged. To start a container without waiting for a solution, share your own folders this time: `./runme.sh --no-copies`.
+
+- **`origin/HEAD is not set, so the default branch is not known`.** Your own folder does not know which branch is the default one. Run the command that the message gives you, in the folder that it names: `git remote set-head origin -a`. Then launch again.
+- **Somebody keeps changing files.** A program is writing in your own folder while the copy is made. Wait until it has finished, and launch again.
+- **`.git` leads to another place.** Some tools, such as Android's `repo`, make `.git` a link to a folder outside the repository. Such a repository cannot be copied. For this project, set `SANDBOX_COPIES=off`, or `specs` if it is the project folder.
+- **The launch is refused because a container could write to the folder with the copies.** One of your mounts, for example `EXTRA_MOUNTS=~`, shows `~/ai-containers-copies`. Mount a smaller folder, or keep the copies somewhere else with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them).
+
+**It takes very long, and nothing happens.** Usually there are very many ignored files. A filter that waits for something can be the cause as well. Ctrl-C stops it, and the next launch removes the half copy.
+
+<!-- CHECK(copies): paste the ERROR lines of a real launch for origin/HEAD and for a mount that shows the copies' folder; copy-make.sh alone prints: ERROR: origin/HEAD is not set, so the default branch is not known. Run in <folder>: git remote set-head origin -a -->
+
 ## Claude Code bug: `--dangerously-skip-permissions` still asks for permission
 
 This is a **bug in Claude Code**, not in the container. Started with

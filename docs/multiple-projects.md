@@ -125,6 +125,22 @@ If you deleted projects by hand, `./project.sh gc` collects what they left: `pro
 
 `./project.sh gc --all` also offers the copies `gc` keeps as another home's or as unlabelled and unknown: copies made before owner labels existed, or by a WSL distro or user that no longer exists. They are listed with their risk and whose they are, the question is asked as always, and a copy that may only look gone or that a container uses is still kept. The owner label is a keyed hash made with `~/.ai-containers/project-id.key`: if that file is lost or replaced, this home's own copies look like another home's, and `rm`, `mv` and `gc` leave them until `gc --all` collects them. `./repo.sh gc` reads it too, and removes only this home's copies unless given `--all`: another home's, and an unlabelled one (made before the label, so possibly another's), are kept. `./repo.sh list --copies` shows each copy's owner.
 
+### A project with container copies
+
+With [container copies](container-copies.md), a project also owns sets of copies, by default in `~/ai-containers-copies/<project>/`. They can hold work that is on no server, so the three commands take care of them:
+
+- **`rm`** lists the sets of the project, each with what you would lose, and removes them together with the project once you have said yes.
+- **`mv`** takes the sets along. The next launch from the new place finds them.
+- **`gc`** offers the sets of projects that are gone. A set with unfinished work is listed with what is in it.
+
+`rm` and `mv` refuse while a container works in one of the sets.
+
+<!-- CHECK(copies): paste the listing of ./project.sh rm for a project with one free and one unfinished set -->
+<!-- CHECK(copies): a launch after ./project.sh mv really uses the moved sets: mv adds the old project folder to EXTRA_MOUNTS, and without :copy there it would be shared from then on -->
+<!-- CHECK(copies): what ./project.sh gc --yes does with an unfinished set of a project that is gone -->
+
+To remove single sets and keep the project, use [`./copies.sh rm`](container-copies.md#looking-and-tidying).
+
 ## Which sources produced an image?
 
 Syncing and rebuilding are two steps, and getting only the second one done is
