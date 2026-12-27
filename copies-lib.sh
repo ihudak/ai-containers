@@ -226,7 +226,7 @@ _copies_self() {
 _copies_alive() {
   local now
   now="$(_seed_proc "${1%% *}")"
-  [[ "$now" == "$1" ]] || { [[ -z "$now" ]] && kill -0 "${1%% *}" 2>/dev/null; }
+  [[ "$now" == "$1" ]] || { [[ -z "$now" ]] && { [[ "${1%% *}" == 1 ]] || kill -0 "${1%% *}" 2>/dev/null; }; }
 }
 
 # _copies_lock, _copies_unlock: one process of the project at a time comes past the first,
@@ -1042,7 +1042,7 @@ _copies_wall_over() {
 }
 
 copies_ensure() {
-  local n="${1:?}" place="$3" recs="${COPIES_PROJECT:?}/.sets/$1" original="" dir copy name="" said rc i tries=0 why label
+  local n="${1:?}" place="$3" recs="${COPIES_PROJECT:?}/.sets/$1" original="" dir copy name="" said rc i tries=0 why label line
   local -a flags=() wall=()
   COPIES_PATH="" COPIES_WHY=""
   case "${SANDBOX_COPIES_IGNORED:-on}" in
@@ -1121,9 +1121,18 @@ copies_ensure() {
     fi
     (( rc != 125 )) || rc=1
     if (( rc == 126 && ${#wall[@]} > 0 )); then
-      # It may still be written to, so it stays, on record as half made, and a later launch
-      # removes it.
+      # Something inside may live on, and it can write to this very path for as long as it does,
+      # whatever stands there. So nothing is removed, and nobody gets this set for as long. On
+      # Linux the container has the set's label. On a Mac the record names process 1, which
+      # lives until the machine is started anew; then half a copy goes as after any launch that
+      # was stopped, and the other copies are as they were.
       rc=1
+      if [[ "$OSTYPE" == darwin* ]]; then
+        line="$(_seed_proc 1)"
+        if [[ -n "$line" ]]; then _copies_put "$recs/making.$name" "$line" replace
+        else _copies_put "$recs/launch" "nobody can say when this machine was started" replace; fi || _copies_unrecorded
+        _copies_error "set $n is put aside until this Mac is started anew. The next launch takes another one"
+      fi
     elif (( rc != 0 )); then
       # Where copy-make.sh itself was killed, what it started ends a moment later. What
       # cannot be removed keeps its record, and the next launch tries again.
@@ -1135,7 +1144,7 @@ copies_ensure() {
     # On a busy Mac bash cannot always give the copying a process group.
     [[ "$rc" == 1 && "$said" == *'no process group of its own'* ]] && (( ++tries < 2 )) || break
   done
-  if (( rc == 3 )); then COPIES_WHY="${said##*$'\n'}"; said="${said%"$COPIES_WHY"}"; said="${said%$'\n'}"; fi
+  if (( rc == 3 )); then COPIES_WHY="${said##*$'\n'}"; said="${said%"$COPIES_WHY"}"; said="${said%$'\n'}"; COPIES_WHY="${COPIES_WHY#  | }"; fi
   [[ -z "$said" ]] || printf '%s\n' "$said" >&2
   if (( rc != 0 )); then
     if (( rc == 1 )); then

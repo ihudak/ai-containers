@@ -762,10 +762,27 @@ for how in on must; do
   says "no_wall_now: $how: why" "docker does not answer. Try again."; silent_on "no_wall_now: $how: not that it could be done without" "SANDBOX_COPIES_WALL"
 done
 # Something may still be at work there: nobody touches it, and the set is not handed out.
-paper 'echo half > "${@: -1}/half"; echo "ERROR: something that the copying started may still be at work" >&2; exit 126'
+half_made='echo half > "${@: -1}/half"; echo "ERROR: something that the copying started may still be at work" >&2; exit 126'
+paper "$half_made"
 world
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "wall: something may still be at work: status 1, and it stays, on record as half made" "1|half|making.specs" "$RC|$(ls -A "$P/1/specs")|$(cd "$P/.sets/1" && echo making.*)"
+# On a Mac no container says how long. So it stays until the machine is started anew, which is
+# as long as process 1 lives; then half a copy goes, and the one beside it is as it was.
+world 1; rm -rf "${P:?}/1/specs" "${P:?}/.sets/1/"*.specs
+OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/specs; rc=$?; copies_release; exit "$rc"' "$O"
+is "wall: something may still be at work, on a Mac: status 1, and it stays" "1|half" "$RC|$(ls -A "$P/1/specs")"
+says "wall: something may still be at work, on a Mac: what became of the set" "ERROR: set 1 is put aside until this Mac is started anew"
+is "wall: something may still be at work, on a Mac: the record is process 1's" 1 "$(sed 's/ .*//' "$P/.sets/1/making.specs")"
+pick; is "wall: something may still be at work, on a Mac: nobody gets that set" "2|1" "$OUT"
+pick 1; is "wall: something may still be at work, on a Mac: nor by its number" "1|" "$RC|$OUT"
+is "wall: something may still be at work, on a Mac: and nothing in it is touched" "half" "$(ls -A "$P/1/specs")"
+echo "1 before_the_last_start" > "$P/.sets/1/making.specs"
+pick; is "wall: something may still be at work, on a Mac: after a new start it is free again" "1|" "$OUT"
+is "wall: something may still be at work, on a Mac: without the half, and with the other copy" "gone yes" "$([[ -e "$P/1/specs" ]] && echo there || echo gone) $([[ -d "$P/1/bookstore/.git" ]] && echo yes || echo no)"
+# Where the system does not say when it began, it lives all the same: it is always there.
+is "wall: process 1 lives where ps says nothing" "alive gone" \
+  "$(bash -c 'cd "$1"; source ./copies-lib.sh; _seed_proc() { :; }; _copies_alive "1 x" && echo alive || echo dead; _copies_alive "99999999 x" && echo alive || echo gone' _ "$ENGINE_DIR" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 
 # What copy-make.sh says and how it ends comes through, 125 being nobody else's.
 paper "$through"
