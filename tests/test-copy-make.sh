@@ -2623,6 +2623,25 @@ refused "dead_disk: or leads there" 3 not-git ""
 script_again
 is "dead_disk: nothing is left waiting" 0 "$(ps -Ao args | grep -c '^sleep 7123')"
 
+# Lists that would take all of a machine's memory are not read: of the ignored files, where each
+# is one by itself; of refs; and of what the branch has.
+world long_lists; mkdir "$O/many"; ( cd "$O/many" && awk 'BEGIN { for (i = 0; i <= 100000; i++) print i ".env" }' | xargs touch )
+LIMIT=300 make
+refused "long_lists: more ignored files than anybody has" 5 "" "Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+LIMIT=300 make --no-ignored
+stands "long_lists: without them there is one"
+changed_script -e 's/^MOST=33554432 /MOST=2000 /'
+world long_names; for (( i = 0; i < 20; i++ )); do printf 'x\n' > "$O/$(printf '%0150d' "$i").env"; done
+make
+refused "long_lists: longer names than anybody has" 5 "" "Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+world long_refs; for (( i = 0; i < 20; i++ )); do printf '%s refs/tags/%0150d\n' "$(git -C "$O" rev-parse HEAD)" "$i"; done >> "$O/.git/packed-refs"
+make
+refused "long_lists: more refs" 5 "" "the branches and tags are a list of more than"
+script_again
+world long_modules; awk 'BEGIN { for (i = 0; i < 40000; i++) printf "[submodule \"m%d\"]\n\tpath = m%d\n", i, i }' > "$O/.gitmodules"; g "$O" add .gitmodules; g "$O" commit -qm modules; g "$O" push -q origin main
+make
+refused "long_lists: more submodules" 5 "" ".gitmodules is larger than 1 MB"
+
 # Texts that keep bash busy, or whoever reads a message. None in it can be taken for a word of
 # the script's own.
 back='\\\\\\\\\\\\\\\\'; for (( i = 0; i < 15; i++ )); do back+="$back"; done             # half a million

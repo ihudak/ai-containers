@@ -114,6 +114,9 @@
 #     remove the copy. So on macOS a file that a list keeps somebody from reading can be read
 #     by whom its mode lets, where the folders above it let him through. All else that `cp -p`
 #     keeps files keep.
+# How large all of it is does not matter here: an agent can fill the disk by itself, from its
+# container, and where a copy fails for that, what came goes again. Lists that are read whole
+# have a limit: see all_of().
 # There is no copy where the original borrows objects of another repository, where its disk
 # has no lasting name for a folder, or where git's own files are links or larger than any git
 # writes. A tracked file is as git has it, a link by an absolute path among them, and a bare
@@ -712,6 +715,7 @@ haul() {
   local -A twice=()
   STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() unread=""
   while (( ${#now[@]} > 0 )); do
+    (( ${#JOB_AT[@]} <= 500000 )) || { because "there are more than 500000 folders, and nobody could wait for them"; return 1; }
     places=() TWICE=() last=0
     for n in "${now[@]}"; do
       if (( JOB_TRY[n] == 0 )); then places+=("${JOB_TO[n]}"); elif (( JOB_TRY[n] > last )); then last="${JOB_TRY[n]}"; fi
@@ -1069,13 +1073,22 @@ by_itself() {
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null LC_ALL=C
   exec git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 }
+# all_of <array> <file> <what it has>: reads a list, split at NUL, whole into the array. bash
+# takes many times its size of memory for that, and on a Mac nothing limits a script: so there
+# is no copy where a container has made one longer than any that people have. As for lists
+# that awk reads: see repository().
+MOST=33554432                      # bytes
+all_of() {
+  local -n _ao_out="$1"
+  ! longer "$2" "$MOST" || refuse "$3 are a list of more than $(( MOST / 1048576 )) MB, as nobody has one, and a container can have made that"
+  mapfile -t -d '' _ao_out < "$2"
+}
+longer() { [[ -n "$(find "$1" -size "+${2}c" 2>/dev/null)" ]]; }       # <file> <bytes>
 # records <array> <command>…: its output, split at NUL, goes into the array; 1 where
 # it failed.
 records() {
-  local -n _re_out="$1"
-  mapfile -t -d '' _re_out < <("${@:2}" 2>"$ERR"; printf 'status %s\0' "$?")
-  [[ "${_re_out[-1]}" == 'status 0' ]] || return 1
-  unset '_re_out[-1]'
+  "${@:2}" > "$TMP/records" 2>"$ERR" || return 1
+  all_of "$1" "$TMP/records" "the settings of the original or its branch"
 }
 # setting <key> [<value>]: prints it as git writes it into a configuration file, with
 # a header where it is not in SECTION, that of the setting before.
@@ -1748,12 +1761,12 @@ repository() {
   excludes || failed "the file core.excludesFile names cannot be read: $(reason)"
   standing > "$stand/config" || die "the settings cannot be written"
 
-  mapfile -t refs < <(into "$stand" "$stand" for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags 2>"$ERR"
-                      printf 'status %s\n' "$?")
-  [[ "${refs[-1]}" == 'status 0' ]] || failed "the branches and tags cannot be read: $(reason)"
-  unset 'refs[-1]'
+  into "$stand" "$stand" for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags > "$TMP/refs" 2>"$ERR" \
+    || failed "the branches and tags cannot be read: $(reason)"
+  ! longer "$TMP/refs" "$MOST" || refuse "the branches and tags are a list of more than $(( MOST / 1048576 )) MB, as nobody has one, and a container can have made that"
+  mapfile -t refs < "$TMP/refs"
   # git passes over a ref it cannot read. origin/HEAD is seen to below.
-  mapfile -t broken < <(grep -v 'refs/remotes/origin/HEAD$' "$ERR")
+  mapfile -t -n 10000 broken < <(grep -v 'refs/remotes/origin/HEAD$' "$ERR")
   (( ${#broken[@]} == 0 )) || say NOTE "not in the copy, since git cannot read them in the original: $(and_more "${broken[0]#warning: ignoring }" "${#broken[@]}")"
   default="$(into "$stand" "$stand" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)"
   default="${default#refs/remotes/origin/}"
@@ -1814,7 +1827,11 @@ repository() {
   INDEXES+=("$to/index")
   # The submodules that are checked out here: none in a submodule.
   into "$to" "$folder" ls-files -s -z 2>"$ERR" | tr '\n\000' '\001\n' > "$stand/files" || die "the copy's files cannot be listed: $(reason)"
-  mapfile -t links < <(LC_ALL=C sed -n $'s/^160000 [^\t]*\t//p' "$stand/files"); links=("${links[@]//$'\001'/$'\n'}")
+  # awk keeps each of these names, for a few times that of memory; all are files on this disk.
+  ! longer "$stand/files" 536870912 || refuse "the names of the branch's files are a list of more than 512 MB, as nobody has one, and a container can have made that branch"
+  mapfile -t -n 2001 links < <(LC_ALL=C sed -n $'s/^160000 [^\t]*\t//p' "$stand/files")
+  (( ${#links[@]} <= 2000 )) || refuse "the branch has more than 2000 submodules, as nobody has, and a container can have made that branch"
+  links=("${links[@]//$'\001'/$'\n'}")
   while IFS= read -r i; do TRACKED+=("${in_copy:+$in_copy/}$i"); done < <(repositories_in "$stand/files")
   [[ -z "$IGNORED" || -z "$checkout" ]] || wanted
   R_TO[number]="$to" R_FOLDER[number]="$folder" R_CHECKOUT[number]="$checkout" R_COMMON[number]="$common"
@@ -1847,7 +1864,8 @@ NESTED=() NESTED_IN="" ODD_NAMES=() ELSEWHERE=() NOT_HERE=()
 submodules() {
   local entry name path at place work there_is all=""
   local -a list=() found=() places=()
-  into "$to" "$folder" cat-file -e HEAD:.gitmodules 2>/dev/null || return 0
+  into "$to" "$folder" cat-file -s HEAD:.gitmodules > "$TMP/size" 2>/dev/null || return 0
+  (( $(<"$TMP/size") <= 1048576 )) || refuse "the branch's .gitmodules is larger than 1 MB, as nobody has one, and a container can have made that branch"
   records list into "$to" "$folder" config --blob HEAD:.gitmodules --no-includes -z --get-regexp '^submodule\..*\.path$' || return 0
   for entry in "${list[@]}"; do name="${entry%%$'\n'*}"; name="${name#submodule.}"; all+="/${name%.path}"$'\n'; done
   for entry in "${list[@]}"; do
@@ -1922,8 +1940,12 @@ wanted() {
     rc=0; timed 300 listing > "$TMP/list" 2>"$ERR" || rc=$?
     (( rc != 124 )) || refuse "git has not listed the ignored files in five minutes. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(shown "$checkout")"
   fi
+  # A folder in which all is ignored is one entry. So the list is short, but where somebody makes
+  # it long: each name by itself, in a folder that is not ignored.
+  if longer "$TMP/list" "$MOST" || { (( rc == 0 )) && mapfile -t -d '' list < "$TMP/list" && (( ${#list[@]} > 100000 )); }; then
+    refuse "there are more than 100000 ignored files beside others, or their names take more than $(( MOST / 1048576 )) MB, and a container can have made them. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(shown "$checkout")"
+  fi
   (( rc == 0 )) || failed "the ignored files cannot be listed: $(reason)"
-  mapfile -t -d '' list < "$TMP/list"
   if LC_ALL=C grep -qxE 'error: Could not read [0-9a-f]{40}([0-9a-f]{24})?' "$ERR"; then
     say WARNING "ignored files are not in the copy, since git cannot tell them from tracked ones here: what is tracked in a folder that the sparse checkout leaves out was never fetched: $(shown "$checkout")"
     return
@@ -1985,7 +2007,7 @@ hidden() {
   (( rc != 124 )) || refuse "git has not said within a minute why it ignores files. A .gitignore can be a pipe by now: $(shown "$checkout")"
   (( rc <= 1 )) || failed "the ignored files cannot be compared with their own rules: $(reason)"
   # Four words for each: the list, a line in it, the rule there, and the file.
-  mapfile -t -d '' list < "$TMP/list"
+  all_of list "$TMP/list" "the reasons why files are ignored"
   for (( i = 0; i + 3 < ${#list[@]}; i += 4 )); do
     p="${list[i]%/.gitignore}"
     [[ "${list[i]}" != "$p" && "${list[i + 2]}" != '!'* && "${list[i + 3]}" == "$p"/* && -n "${hiding["/$p"]:-}" ]] || continue
@@ -2011,6 +2033,7 @@ fill() {
 # it lists the names of that, and haul() finds none of them.
 listing() {
   export GIT_OBJECT_DIRECTORY="$to/objects"
+  ulimit -S -f "$(( MOST / 1024 + 1024 ))"                 # of the list, which wanted() looks at
   as_git "$stand" "$way" ls-files -o -i --exclude-standard --directory -z
 }
 sources() { as_git "$stand" "$way" check-ignore -v --no-index -z --stdin; }
@@ -2087,7 +2110,7 @@ plant() {
     names=(); for p in "${list[@]:i:200}"; do p="$folder/${p%/}"; is_free "$p" || names+=("$p"); done
     (( ${#names[@]} == 0 )) || find "${names[@]}" -type l -print0 2>/dev/null
   done | LC_ALL=C sort -z > "$TMP/list"
-  mapfile -t -d '' list < "$TMP/list"
+  all_of list "$TMP/list" "the links among the ignored files"
   for (( i = 0; i < ${#list[@]}; i += 200 )); do
     names=("${list[@]:i:200}")
     mapfile -t texts < <(readlink "${names[@]}")
@@ -2189,7 +2212,7 @@ last_look() {
     timed 900 strays > "$TMP/list" 2>"$ERR" || rc=$?
     (( rc != 124 )) || refuse "the copy has so many files that they could not be looked at in 15 minutes"
     (( rc == 0 )) || failed "the copy cannot be looked at: $(reason)"
-    mapfile -t -d '' list < "$TMP/list"
+    all_of list "$TMP/list" "the things in the copy that git would take for a repository"
     for path in "${list[@]}"; do
       kind="${path%% *}" path="${path#* }"
       case "$kind" in
@@ -2204,7 +2227,7 @@ last_look() {
     for path in "${folders[@]}"; do
       [[ "$path" != .git/* ]] || { stray+=("$path"); continue; }
       not_the_branches "$path" > "$TMP/list" || failed "the copy cannot be compared with its branch: $(reason)"
-      mapfile -t -d '' list < "$TMP/list"
+      all_of list "$TMP/list" "the things in the copy that git would take for a repository"
       bad+=("${list[@]}")
       (( ${#list[@]} == 0 )) || continue
       for other in "${TRACKED[@]}"; do [[ "${other,,}" != "${path,,}" ]] || continue 2; done
