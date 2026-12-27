@@ -10523,7 +10523,8 @@ _launch_copies_no_copy() {
       number="${way##*/}" rest="${folder#"$way"/}"; name="${rest%%/*}" way="${way%/*}"
       [[ "$number" =~ ^[1-9][0-9]{0,5}$ && -f "$way/.sets/project" && -d "$way/.sets/$number" ]] || continue
       printf 'ERROR: %s is a copy itself, and is not copied (by the record %s).\n' "$(_term "$way/$number/$name")" "$(_term "$way/.sets/project")" >&2
-      printf '       Launch from the repository it was made from, or without copies: ./runme.sh --no-copies\n' >&2
+      # Not "or without copies": this launcher can come from a branch that an agent wrote.
+      printf '       Launch from the repository it was made from.\n' >&2
       exit 1
     done
   done
@@ -10728,10 +10729,10 @@ _launch_copies_whose() {
 }
 # _launch_copies_exposed <the folder for the copies> [off]: a container that is shown that
 # folder, or something in it, has the sets of others before it. A writable mount of it
-# refuses the launch, a read-only one is named. With copies off a writable one is named. The
-# same holds for the folders of other projects.
+# refuses the launch, a read-only one is named. With copies off a writable one is named, and
+# one of a set that somebody has refuses. The same holds for the folders of other projects.
 _launch_copies_exposed() {
-  local i dir which group="" copies="" how what
+  local i dir which group="" copies="" how what taken
   local -a dirs=()
   if [[ -z "${2:-}" ]]; then
     # By their paths: the group's folders are made by its first launch, after this.
@@ -10750,6 +10751,12 @@ _launch_copies_exposed() {
     for i in "${!bsrc[@]}"; do
       _launch_copies_shown "${bsrc[i]}" "$dir" || continue
       if [[ -n "${2:-}" ]]; then
+        if [[ "$how" == "lies in" ]] && taken="$(_launch_copies_taken "${bsrc[i]}" "$dir")"; then
+          printf 'ERROR: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
+          printf '       lies in set %s in %s, which is in use by %s: two containers would write to it.\n' "${taken%%/*}" "$which" "${taken#*/}" >&2
+          printf '       End that one first, or launch from the repository that the copy was made from.\n' >&2
+          exit 1
+        fi
         printf 'WARNING: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
         printf '         %s %s: this container can write to %s.\n' "$how" "$which" "$what" >&2
         continue
@@ -10776,6 +10783,26 @@ _launch_copies_exposed() {
     printf 'WARNING: %s, mounted writable at %s %s,\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "${bwho[i]}" >&2
     printf '         shows %s, by which launches know where other projects have copies: this container can change it.\n' "$(_term "$copies_dirs_file")" >&2
   done
+}
+# _launch_copies_taken <folder> <folder for copies that it lies in>: a set in there that somebody
+# has, and who, as "<n>/<who>"; 1 where there is none. That is the set the folder lies in, or
+# any of the project's where it lies in none. To be called in $( ), so that what the library,
+# which a launch without copies does not read, sets here stays here.
+_launch_copies_taken() {
+  local way="${1%/}" rest="" n who
+  while [[ ! "$way" -ef "$2" ]]; do
+    rest="${way##*/}/$rest" way="${way%/*}"
+    [[ -n "$way" ]] || return 1
+  done
+  [[ -n "$rest" ]] || return 1
+  # shellcheck source=SCRIPTDIR/copies-lib.sh
+  source "$_here/copies-lib.sh"
+  COPIES_PROJECT="$way/${rest%%/*}"; rest="${rest#*/}"
+  for n in $(copies_sets); do
+    ! _copies_is_number "${rest%%/*}" || [[ "$n" == "${rest%%/*}" ]] || continue
+    if who="$(copies_holder "$n")"; then printf '%s/%s' "$n" "$who"; return 0; fi
+  done
+  return 1
 }
 # _launch_copies_shown <mounted folder> <the folder for the copies>, in _launch_copies_exposed:
 # whether the one shows the other; how and what are the words for it then.

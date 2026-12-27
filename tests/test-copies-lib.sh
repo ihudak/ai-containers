@@ -759,6 +759,12 @@ for (( i = 0; i < 100; i++ )); do [[ -n "$maker" && "$(line_of "${maker%% *}")" 
 pick; is "stopped_while_making: then its number is as good as new" "1|1" "$OUT"
 not_there "stopped_while_making: and the half copy is gone" "$P/1/specs/half"
 
+# What a container can have written is no reason to give it the original itself.
+printf '#!/usr/bin/env bash\necho "ERROR: .git names another repository, and a container can have written that" >&2; exit 1\n' > "$TMP/slow/copy-make.sh"
+world
+ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "ensure: what a container can have done: refused" 1 "$RC"; silent_on "ensure: with no advice to go on without copies" "without copies"
+
 # "no process group of its own": once more, and no more than that.
 printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: the copying has no process group of its own; try again" >&2; exit 1\n' > "$TMP/slow/copy-make.sh"
 world; rm -f "${TMP:?}/tries"
@@ -1024,6 +1030,7 @@ says "copies_dir: and why" "ERROR: SANDBOX_COPIES_DIR" "absolute path"
 mkdir "$TMP/real"; ln -s "$TMP/real" "$TMP/link"
 SANDBOX_COPIES_DIR="$TMP/link" lib 'echo made'; is "copies_dir_is_a_link: refused" "2|" "$RC|$OUT"
 says "copies_dir_is_a_link: and why" "is a link" "$TMP/real"
+says "copies_dir_is_a_link: nor is it taken for the user's" "If you made it, name what it leads to: SANDBOX_COPIES_DIR=$TMP/real. If not, remove the link"
 is "copies_dir_is_a_link: nothing is made there" "" "$(ls -A "$TMP/real")"
 : > "$TMP/file"
 SANDBOX_COPIES_DIR="$TMP/file/x" lib 'echo made'; is "copies_dir_not_writable: refused" "2|" "$RC|$OUT"
@@ -1043,7 +1050,8 @@ is "copies_dir_in_an_original: at the latest when it is to be copied" 1 "$RC"; s
 rm -rf "${O:?}/specs/copies"
 world 1
 lib 'copies_pick new; copies_ensure 2 "$1" /workspace/x' "$P/1/bookstore"
-is "copies_dir_in_an_original: a copy is no original" 1 "$RC"; says "copies_dir_in_an_original: it says so" "is a copy itself"
+is "copies_dir_in_an_original: a copy is no original" 1 "$RC"; says "copies_dir_in_an_original: it says so" "is a copy itself" "Launch from the repository it was made from"
+silent_on "copies_dir_in_an_original: to share a copy is no way out" "--no-copies"
 
 # ── Removing ─────────────────────────────────────────────────────────────────
 

@@ -147,7 +147,7 @@ _copies_apart() {
   way="${1%/}"
   while [[ -n "$way" ]]; do
     if [[ -e "$way/.sets/project" && "${way%/*}/" -ef "$2" ]]; then
-      _copies_error "$(_ac_term "$1") is a copy itself, and is not copied. Launch from the repository it was made from, or without copies: ./runme.sh --no-copies"
+      _copies_error "$(_ac_term "$1") is a copy itself, and is not copied. Launch from the repository it was made from"
       return 1
     fi
     way="${way%/*}"
@@ -163,7 +163,7 @@ copies_dir() {
   while [[ "$dir" == ?*/ ]]; do dir="${dir%/}"; done
   if [[ -L "$dir" ]]; then
     _copies_physical "$dir" real || real="the folder itself"
-    _copies_error "the folder for the copies is a link, which can lead elsewhere the next time: $(_ac_term "$dir"). Name what it leads to: SANDBOX_COPIES_DIR=$(_ac_term "$real")"
+    _copies_error "the folder for the copies is a link, which can lead elsewhere the next time: $(_ac_term "$dir"). If you made it, name what it leads to: SANDBOX_COPIES_DIR=$(_ac_term "$real"). If not, remove the link"
     return 1
   elif [[ -e "$dir" && ! -d "$dir" ]]; then
     _copies_error "the folder for the copies is no folder: $(_ac_term "$dir"). Name another one: SANDBOX_COPIES_DIR in sandbox.local.env"
@@ -1121,7 +1121,9 @@ copies_ensure() {
       printf '       Something is changing it, so nothing is launched. See what stands there before you try again.\n' >&2
     elif (( rc == 1 )); then
       [[ "$said" != *'keeps changing'* ]] || printf '       Something is at work there now; try again later.\n' >&2
-      _copies_how_to_go_on
+      # Not where copy-make.sh says that a container can have brought this about: without
+      # copies that one gets the original itself.
+      [[ "$said" =~ container\ (can|could)\  ]] || _copies_how_to_go_on
     fi
     return "$rc"
   fi

@@ -1096,6 +1096,22 @@ case_copies_exposed() {
   says "copies_exposed: a set mounted by hand" "         lies in the folder for the copies, $SETS: this container can write to a set that another one may have."
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
   refused "copies_exposed: which is refused with copies on" "lies in the folder for the copies"
+  # With copies off as well while somebody has it: a launch, by its record, or a container.
+  mkdir -p "$SETS/bookstore/2" "$SETS/bookstore/.sets/1"
+  bash -c 'source "$1/sandbox-common.sh"; _seed_proc "$2"' _ "$LAUNCHER" "$$" > "$SETS/bookstore/.sets/1/launch"
+  for folder in 1/bookstore 1 '' .sets; do
+    folder="$SETS/bookstore${folder:+/$folder}"
+    launch EXTRA_MOUNTS="$folder" restricted "$DEV/ui"
+    refused "copies_exposed: with copies off, while somebody has it: ${folder#"$SETS/"}" "ERROR: $folder, mounted writable at" \
+      "lies in set 1 in the folder for the copies, $SETS, which is in use by a launch: two containers would write to it."
+  done
+  launch EXTRA_MOUNTS="$SETS/bookstore/2" restricted "$DEV/ui"
+  is "copies_exposed: another set is not that one" 0 "$RC"
+  launch EXTRA_MOUNTS="$SETS/bookstore/1/bookstore:ro" restricted "$DEV/ui"
+  is "copies_exposed: nor does a read-only mount write to it" 0 "$RC"
+  rm "$SETS/bookstore/.sets/1/launch"; rmdir "$SETS/bookstore/2"
+  launch EXTRA_MOUNTS="$SETS/bookstore/1/bookstore" restricted "$DEV/ui"
+  is "copies_exposed: and once it has ended, it is launched again" 0 "$RC"
   launch EXTRA_MOUNTS="$HOME_DIR:ro" restricted ..
   silent_on "copies_exposed: with copies off, nothing on a read-only one" "folder for the copies"
   rm -rf "${SETS:?}"
@@ -1611,6 +1627,19 @@ case_in_a_copy() {
   refused "in_a_copy: also where the copies have another folder now" "$copy is a copy itself, and is not copied" "by the record $SETS/bookstore/.sets/project"
   launch SANDBOX_COPIES=on restricted @app
   refused "in_a_copy: also with nothing to copy" "$copy is a copy itself"
+  silent_on "in_a_copy: it is not told to do that without copies, with a launcher that an agent can have written" "--no-copies"
+
+  # Who does so all the same gets no set that somebody works in.
+  printf 'bookstore/1||bookstore-1-9\n' > "$FAKE/sets"
+  launch restricted .. --no-copies
+  refused "in_a_copy: without copies, while a container has the set" "ERROR: $copy" \
+    "lies in set 1 in the folder for the copies, $SETS, which is in use by bookstore-1-9: two containers would write to it." \
+    "End that one first, or launch from the repository that the copy was made from."
+  : > "$FAKE/sets"
+  launch restricted .. --no-copies
+  is "in_a_copy: and with nobody there it is launched" 0 "$RC"
+  says "in_a_copy: with a word on it" "WARNING: $copy, mounted writable at /workspace/bookstore as the working directory," \
+    "         lies in the folder for the copies, $SETS: this container can write to a set that another one may have."
   LAUNCHER="$DEV/bookstore/.ai-containers"
   launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$other" restricted "$copy"
   refused "in_a_copy: a copy as the working directory of the project" "$copy is a copy itself"
