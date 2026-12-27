@@ -88,12 +88,15 @@
 #     commit the original does not have. git in the container brings each of them;
 #   - ignored files that the default branch does not ignore, or that have something of its
 #     own in their place or on their way, also where a sparse checkout leaves that out. (But a
-#     folder that hides itself, by a .gitignore of its own in it, comes: see hidden());
+#     folder that hides itself, by a .gitignore of its own in it, comes, which a NOTE says: see
+#     hidden());
 #   - all of them, where git cannot tell them from tracked ones: see wanted();
 #   - ignored links into the original, or to a folder above it, by a whole path, or by a
 #     relative one that leads there from where the copy lies; and those of which nobody could
 #     tell. (This is for whoever works in a copy on the host. An agent can make any link later);
 #   - settings of more than 8000 letters;
+#   - folders in which too many others lie one in the other, with too many files, or whose path
+#     is too long where the copy lies;
 #   - ignored files that may not be read, and the files of folders that somebody kept
 #     changing, or that went meanwhile;
 #   - of two names that the copy's disk takes for one, as macOS's do with x and X, the second.
@@ -104,8 +107,8 @@
 #     machine, see address(), and what makes a partial clone of it. The container has them, and
 #     pushes and asks there.
 # In ignored folders, with a NOTE for the repositories alone:
-#   - every folder that git takes for a repository, linked worktrees, pipes, sockets and
-#     devices.
+#   - every folder that git takes for a repository, linked worktrees, the folders of other
+#     version controls (.hg, .jj, .svn …), pipes, sockets and devices.
 # Without a word:
 #   - the original's notes, its refs/replace/*, and the branches of other remotes;
 #   - whatever else is in .git: of info/ all but exclude, attributes and sparse-checkout;
@@ -492,6 +495,8 @@ modes() {
   local -a those=()
   for mode in "${!MODES[@]}"; do
     those=(); for i in ${MODES[$mode]}; do is_free "${MADE_AT[i]}" || { gate "${MADE_AT[i]}/x"; those+=("${MADE_AT[i]}"); }; done
+    # Whoever makes the copy owns it, also what was another's: so he can enter it at least.
+    printf -v mode '%o' "$(( 8#$mode | 8#500 ))"
     for (( i = 0; i < ${#those[@]}; i += 200 )); do chmod "$mode" "${those[@]:i:200}" 2>/dev/null; done
   done
 }
@@ -656,7 +661,7 @@ complaints() {  # <name>…, what was to be copied
 complaint() {  # <message>, which some versions of uutils' cp end with the system's number
   case "${1%' (os error '*')'}" in
     *'No such file or directory'|*' (not copied).'|*'replaced while being copied') fatal="${fatal:-again}" ;;
-    *'Permission denied'|*'Operation not permitted') unread="${unread:-$1}" ;;
+    *'Permission denied'|*'Operation not permitted'|*'File name too long') unread="${unread:-$1}" ;;
     *) [[ -n "$fatal" && "$fatal" != again ]] || fatal="$(shown "${1#cp: }")" ;;
   esac
 }
@@ -717,6 +722,9 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 #   STILL    folders that were never quiet;      OUT    folders that lie elsewhere;
 #   SAME     what found its place taken;         ODD    pipes and devices;
 #   DEEP     folders that lie deeper than that;
+#   FAR      those whose path is longer in the copy than LONGEST, the most that the system takes;
+#   CROWD    those with more than MOST_NAMES;
+#   ANOTHER  folders of another version control than git, for ignored files;
 #   LINKED   links, where they are not to come;  REPOS  the places of the repositories;
 #   WENT     folders that were seen, or are in FOLDERS, and were away when their turn came;
 #   unread   the first that could not be read;
@@ -727,14 +735,15 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # before those of the folders in it, which are not looked at until it was quiet. For
 # where the copy's disk takes two names for one, as macOS's do with x and X, a file of
 # the second name would else be written through a link of the first.
-WITHIN=() TRIES=8 HOLES="" FOLDERS=() LIMIT="" SKIP="" STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() DEEPEST=250 unread=""
+WITHIN=() TRIES=8 HOLES="" FOLDERS=() LIMIT="" SKIP="" STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() DEEPEST=250 LONGEST=4095 unread=""
+[[ "$OSTYPE" != darwin* ]] || LONGEST=1023
 declare -A MODES=()
 MADE_AT=() WHOLE=()
 haul() {
   local w n p at to record kind text steps fatal="" failed first=1 last
   local -a now=("${!JOB_AT[@]}") next=() pids=() places=() TWICE=()
   local -A twice=()
-  STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() unread=""
+  STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() unread=""
   while (( ${#now[@]} > 0 )); do
     (( ${#JOB_AT[@]} <= 500000 )) || { because "there are more than 500000 folders, and nobody could wait for them"; return 1; }
     places=() TWICE=() last=0
@@ -761,6 +770,7 @@ haul() {
           folder)
             steps="${to//[!\/]/}"
             (( ${#steps} < DEEPEST )) || { DEEP+=("$at/${text%/*}"); continue; }
+            (( ${#to} + ${#text} < LONGEST )) || { FAR+=("$at/${text%/*}"); continue; }
             next+=("${#JOB_AT[@]}"); job "$at/${text%/*}" "$to/${text#*/}"; JOB_COUNT[-1]=-2 ;;
           changed) JOB_TRY[n]=$(( JOB_TRY[n] + 1 )); next+=("$n") ;;
           still) STILL+=("$at") ;;
@@ -768,6 +778,8 @@ haul() {
           unread) unread="${unread:-$text}" ;;
           fatal) fatal="${fatal:-$text}" ;;
           odd) ODD+=("$at/$text") ;;
+          another) ANOTHER+=("$to/$text") ;;
+          crowd) [[ -n "${TOPS[$to]:-}" ]] || empty "$to"; CROWD+=("$at") ;;
           link) LINKED+=("$at/$text") ;;
           same) SAME+=("$at/$text") ;;
           absent) [[ -z "${FOLDERS[text]:-}" ]] || WENT+=("$at/${NAMES[text]}") ;;
@@ -815,17 +827,17 @@ seen() { [[ "${JOB_COUNT[$1]}" == -2 || ( -n "$HOLES" && "${JOB_COUNT[$1]}" -ge 
 # replaces is away for a moment.
 was_there() { seen "$1" && (( JOB_TRY[$1] + 1 < TRIES )); }
 tell() { printf '%s %s %s\0' "$1" "$2" "${3:-}"; }        # <what> <job> [<more>], for haul()
-# ask <descriptor>…: a line for each open folder: its number and change time, and a mode,
+# ask <descriptor>…: a line for each open folder: its number, change time and size, and a mode,
 # which macOS's /dev/fd makes up. Nothing where one of them did not answer. There one is
 # forgotten now and then while many ask, so it is asked again; one alone is asked as the
 # input of stat there, which does without /dev/fd. Elsewhere it is not: for that, uutils'
 # stat looks up the folder's path, and answers for something else where that is too long.
-STAT=(stat -f '%i %Fc %Lp') probe="$(stat -c '%i %.9Z %a' / 2>/dev/null)"
+STAT=(stat -f '%i %Fc %z %Lp') probe="$(stat -c '%i %.9Z %s %a' / 2>/dev/null)"
 if [[ -n "$probe" ]]; then
-  STAT=(stat -c '%i %.9Z %a')
+  STAT=(stat -c '%i %.9Z %s %a')
   # uutils' stat 0.2.2, Ubuntu 25.10's, leaves out the fraction of the time. GNU's is beside
   # it there. Where it is not, carry_held() waits for the next second.
-  [[ "$probe" == *.* || "$(gnustat -c '%i %.9Z %a' / 2>/dev/null)" != *.* ]] || STAT[0]=gnustat
+  [[ "$probe" == *.* || "$(gnustat -c '%i %.9Z %s %a' / 2>/dev/null)" != *.* ]] || STAT[0]=gnustat
 fi
 ask() {
   local try fd
@@ -844,7 +856,7 @@ ask() {
 # both. Entering a folder for the second time it is held anew: the last question goes to
 # the one that was copied from, and its number and time have to be those of the first.
 carry_held() {
-  local k j fd p unread fatal quiet last
+  local k j fd p s SIZE unread fatal quiet last
   local -a before=() after=() again=() did=() from=() told=() since=() unreads=() fatals=() paths=() names=() WATCHED=()
   local -A modes=()
   (( ${#held[@]} > 0 )) || return 0
@@ -854,6 +866,7 @@ carry_held() {
   [[ "${before[*]}" == *.* && "${before[*]}" != *.000000000\ * ]] || sleep 1.1
   for k in "${!mine[@]}"; do
     j="${mine[k]}" unread="" fatal="" from+=("${#did[@]}") since+=("${#told[@]}") WATCHED=("${held[k]}" "${before[k]:-}")
+    s="${before[k]:-}"; s="${s#* }"; s="${s#* }"; SIZE="${s%% *}"
     if { enter "${JOB_AT[j]}" && exec {fd}<.; } 2>/dev/null; then carry_one "$j"
     else fatal=again; exec {fd}</dev/null; fi
     again+=("$fd") fatals+=("$fatal") unreads+=("$unread")
@@ -865,7 +878,7 @@ carry_held() {
   # time; and for one whose path is too long nobody says whether it has an access list.
   if [[ "$OSTYPE" == darwin* ]]; then
     for j in "${mine[@]}"; do paths+=("${JOB_AT[j]}/."); done
-    while read -r p fd k; do modes["$p $fd"]="$k"; done < <("${STAT[@]}" "${paths[@]}" 2>/dev/null)
+    while read -r p fd s k; do modes["$p $fd $s"]="$k"; done < <("${STAT[@]}" "${paths[@]}" 2>/dev/null)
   else
     paths=("${again[@]/#//dev/fd/}")
     for p in "${after[@]}"; do modes["${p% *}"]="${p##* }"; done
@@ -921,6 +934,7 @@ mode_of() {
   no_list "$1/."; [[ -n "${PLAIN[*]}" ]] || owners "$mode" mode
   printf '%s\n' "$mode"
 }
+MOST_NAMES=200000                  # in one folder
 # carry_one <job>, for carry_held(), in the job's folder: copies its files. Adds to told
 # what haul() is to know if the folder was quiet, and to did the names it made. Sets
 # unread and fatal as complaints() does.
@@ -929,6 +943,12 @@ carry_one() {
   local -a files=() links=() alone=() names=()
   local -A folded=()
   if (( JOB_COUNT[$1] < 0 )); then
+    # bash takes a kilobyte for each name. The size of a folder says on every disk whether it
+    # can have so many, but where that is nothing; only then they are counted, and not to the end.
+    if (( ${SIZE:-0} == 0 || SIZE > MOST_NAMES )); then
+      mapfile -t -d '' -n "$(( MOST_NAMES + 1 ))" names < <(find . -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+      (( ${#names[@]} <= MOST_NAMES )) || { told+=("crowd "); return; }
+    fi
     names=(*)
     if [[ -n "$HOLES" ]]; then
       for name in .git "${names[@]}"; do
@@ -953,6 +973,8 @@ carry_one() {
 }
 carry_name() {  # <name> <its name there>, for carry_one()
   [[ -z "$SKIP" ]] || ! "$SKIP" "$to/$2" || return 0
+  # As .git: it has settings and programs, and an editor on the host goes by it.
+  [[ -z "$HOLES" || ( "$1" != CVS && "${1,,}" != @(.hg|.jj|.svn|.bzr|_darcs|.pijul|.sl|.fossil|.fslckout|_fossil_) ) ]] || { told+=("another $1"); return; }
   if [[ -L "./$1" ]]; then [[ -n "$HOLES" ]] || { told+=("link $1"); return; }
   elif [[ -d "./$1" ]]; then told+=("folder $1/$2"); return
   elif [[ ! -f "./$1" ]]; then told+=("odd $1"); return; fi
@@ -1029,6 +1051,8 @@ whole() {
   if (( ${#STILL[@]} > 0 )); then why="somebody keeps changing $(shown "${STILL[0]}"); try again later"
   elif (( ${#OUT[@]} > 0 )); then why="$(shown "${OUT[0]}") leads out of the original"
   elif (( ${#DEEP[@]} > 0 )); then why="$(shown "${DEEP[0]}") lies in more folders than git makes"
+  elif (( ${#FAR[@]} > 0 )); then why="the path of $(shown "${FAR[0]}") is too long in the copy"
+  elif (( ${#CROWD[@]} > 0 )); then why="$(shown "${CROWD[0]}") has more than $MOST_NAMES files, as git makes none"
   elif (( ${#ODD[@]} > 0 )); then why="$(shown "${ODD[0]}") is no file, and git would wait for it"
   elif (( ${#SAME[@]} > 0 )); then why="the copy's disk takes the name of $(shown "${SAME[0]}") for another's"; fi
   [[ -z "$why" ]] || { because "$why"; return 1; }
@@ -1040,7 +1064,7 @@ a_link() { because "$(shown "$1") is a link, and a copy follows none among git's
 spare() {
   local list path place
   local -a those=() others=()
-  for list in STILL OUT ODD SAME LINKED WENT DEEP; do
+  for list in STILL OUT ODD SAME LINKED WENT DEEP FAR CROWD; do
     local -n _sp_all="$list"
     those=() others=()
     for path in "${_sp_all[@]}"; do
@@ -1057,6 +1081,8 @@ spare() {
       ODD) left_out "it is no file, and git would wait for it" "${those[@]}" ;;
       SAME) left_out "the copy's disk takes its name for another's" "${those[@]}" ;;
       DEEP) left_out "it lies in some $DEEPEST folders, one in the other" "${those[@]}" ;;
+      CROWD) left_out "it has more than $MOST_NAMES files" "${those[@]}" ;;
+      FAR) some WARNING "not in the copy, since the path is too long there: the copy lies deeper than the original, and a shorter folder for copies has room for it (the launcher: SANDBOX_COPIES_DIR)" "${those[@]}" ;;
       LINKED) GIT_LINKS+=("${those[@]}") ;;
       WENT) some WARNING "not in the copy, since they went while it was made" "${those[@]}" ;;
     esac
@@ -1266,10 +1292,10 @@ typed() {
     extensions.refstorage) [[ "$VALUE" == @(files|reftable) ]] ;;
     user.name|user.email|author.name|author.email|committer.name|committer.email) ;;
     'remote.*.url'|'remote.*.pushurl') address "$VALUE" ;;
-    # What git writes there itself: the branches, or one of them, under their own names.
+    # Only what writes to the places that this remote has for its own.
     'remote.*.fetch')
-      key="${VALUE#+refs/heads/}"
-      [[ "$VALUE" == "+refs/heads/${key%%:*}:refs/remotes/$name/${key%%:*}" ]] && { [[ "${key%%:*}" == '*' ]] || plain "${key%%:*}"; } ;;
+      key="${VALUE#+}"; key="${key//\*/x}"
+      [[ "$key" == "refs/"*":refs/remotes/$name/"?* ]] && plain "${key%%:*}" && plain "${key#*:}" ;;
     *) return 1 ;;
   esac
 }
@@ -1515,7 +1541,8 @@ allowed_filters() {
     [[ -n "${own["$key.process"]-x}" ]] && process="${USERS["$key.process"]:-}"
     [[ -n "$smudge$process" ]] || continue
     if written "$name" "$smudge" "$process"; then
-      if path="$(type -P "$PROGRAM")" && ! outside "$path"; then LEFT["/$name"]="$PROGRAM in your PATH leads into the original"; continue; fi
+      path="$(type -P "$PROGRAM")" || { LEFT["/$name"]="$PROGRAM is not in your PATH, though your own git configuration names it"; continue; }
+      outside "$path" || { LEFT["/$name"]="$PROGRAM in your PATH leads into the original"; continue; }
     elif names_inside "$smudge" || names_inside "$process"; then
       LEFT["/$name"]="its command in your own git configuration names something in the repository, which a container can have written: $(shown "$WORD")"; continue
     fi
@@ -1926,10 +1953,11 @@ true_lfs() {
   local -a list=() sum=(sha256sum)
   is_free "$to/lfs/objects" && return
   command -v sha256sum >/dev/null 2>&1 || sum=(shasum -a 256)
-  { find "$to/lfs/objects" -type f -print0 | xargs -0 -n 50 -P 8 "${sum[@]}" \
-    | LC_ALL=C awk '{ name = $0; sub(/.*\//, "", name); if ($1 != name) { sub(/^[^ ]* [ *]/, ""); printf "%s\n", $0 } }' > "$TMP/list"; } 2>"$ERR" \
+  find "$to/lfs/objects" -type f -print0 > "$TMP/list" && [[ -s "$TMP/list" ]] || return 0
+  { xargs -0 -n 50 -P 8 "${sum[@]}" < "$TMP/list" \
+    | LC_ALL=C awk '{ name = $0; sub(/.*\//, "", name); if ($1 != name) { sub(/^[^ ]* [ *]/, ""); printf "%s\n", $0 } }' > "$TMP/wrong"; } 2>"$ERR" \
     || failed "the files of git-lfs cannot be compared with their names: $(reason)"
-  mapfile -t list < "$TMP/list"
+  mapfile -t list < "$TMP/wrong"
   (( ${#list[@]} > 0 )) || return 0
   gone "${list[@]}" || die "what a container put among the files of git-lfs cannot be removed"
   some WARNING "files of git-lfs are not in the copy, since they are not what their names say, and a container can have written them; in a container git lfs pull gets the true ones" "${list[@]#"$to/"}"
@@ -2095,7 +2123,7 @@ wanted() {
 # will, with that file in it. So what is ignored by a list that comes along comes as well, where
 # the branch has nothing in the folder of that list.
 hidden() {
-  local p i way rc=0
+  local p i way last="" rc=0
   local -a list=()
   from_held "$checkout" way
   for p in "${asked[@]}"; do [[ "$p" != */.gitignore ]] || ! is_free "$folder/${p%/*}" || hiding["/${p%/.gitignore}"]=1; done
@@ -2112,7 +2140,13 @@ hidden() {
     source["/${list[i + 3]}"]="${list[i]}"
   done
   for p in "${!source[@]}"; do ! comes "${source["$p"]}" || yes["$p"]=1; done
+  # No clone has these, so that is said, of the outermost.
+  while IFS= read -r -d '' p; do
+    [[ -z "$last" || "$p/" != "$last"/* ]] || continue
+    ! comes "${p#/}/.gitignore" || { last="$p"; HIDES+=("${in_copy:+$in_copy/}${p#/}"); }
+  done < <(printf '%s\0' "${!hiding[@]}" | LC_ALL=C sort -z)
 }
+HIDES=()
 comes() {  # <list>, for hidden(): whether it comes along: by the branch's rules, its own, or those of one that comes
   local rules="$1" by
   while [[ -z "${yes["/$rules"]:-}" ]]; do
@@ -2152,7 +2186,7 @@ branch_has() {
 plant() {
   local folder="${R_FOLDER[$1]}" checkout="${R_CHECKOUT[$1]}" common="${R_COMMON[$1]}" stand="$TMP/git.$1"
   local i p name text way top gone_now=0 HOLES=1
-  local -a went=() far=() near=() list=() names=() texts=() places=() crowded=() sunk=() WHOLE=() WITHIN=("$HERE")
+  local -a went=() far=() near=() list=() names=() texts=() places=() crowded=() sunk=() far_off=() WHOLE=() WITHIN=("$HERE")
   local -A members=() is_one=()
   [[ -s "$stand/wanted" ]] || return 0
   mapfile -t -d '' list < "$stand/wanted"
@@ -2201,8 +2235,9 @@ plant() {
     if ! is_free "${went[i]}"; then MADE_ONE+=("${went[i + 1]#"$DEST"}")
     elif [[ -z "${is_one["${went[i]}"]:-}" ]]; then REPOS+=("${went[i]}"); is_one["${went[i]}"]=1; fi
   done
-  [[ -z "$unread" ]] || say WARNING "ignored files that could not be read are not in the copy; the first: ${unread:0:2000}"
-  ODD=() SAME+=("${crowded[@]}") DEEP+=("${sunk[@]}")                           # of pipes and devices in there nothing is said
+  [[ -z "$unread" ]] || say WARNING "ignored files that could not be read, or whose path is too long in the copy, are not there; the first: ${unread:0:2000}"
+  ANOTHERS+=("${ANOTHER[@]#"$DEST/"}")
+  ODD=() SAME+=("${crowded[@]}") DEEP+=("${sunk[@]}") FAR+=("${far_off[@]}")                           # of pipes and devices in there nothing is said
   spare
   if (( ${#REPOS[@]} > 0 )); then
     mapfile -t -d '' names < <(printf '%s\0' "${REPOS[@]#"$DEST/"}" | LC_ALL=C sort -z)
@@ -2266,11 +2301,11 @@ lead_back() {
     shift 2
   done
 }
-INTO=() NO_ANSWER=()
+INTO=() NO_ANSWER=() ANOTHERS=()
 # own_places, for plant(): makes the folders of places in the copy, and takes those out, to
 # crowded, that are not theirs alone there: that lead into a .git, or are one with another. See
 # haul(): in one that two jobs share, a file could meet a link. And to sunk those that lie
-# deeper than DEEPEST.
+# deeper than DEEPEST, to far_off those whose path is longer than LONGEST.
 own_places() {
   local i p way rest
   local -a some=() mine=() ids=()
@@ -2278,6 +2313,7 @@ own_places() {
   for p in "${places[@]}"; do
     way="$folder" rest="${p:+$p/}" i="$folder/${p//[!\/]/}"; i="${i//[!\/]/}"
     (( ${#i} < DEEPEST )) || { sunk+=("$checkout/$p"); continue; }
+    (( ${#folder} + ${#p} + 1 < LONGEST )) || { far_off+=("$checkout/$p"); continue; }
     while [[ -n "$rest" ]]; do
       way+="/${rest%%/*}" rest="${rest#*/}"
       if [[ "$way" -ef "$folder/.git" || "$way" -ef "$DEST/.ai-containers" ]] || ! is_free "$way/.git"; then crowded+=("$checkout/$p"); continue 2; fi
@@ -2303,6 +2339,7 @@ own_places() {
 #   - What the disk, or git on any system, takes for .git has to be one of VETTED.
 #   - A folder that git takes for a git directory has to be one of those, or have nothing in it
 #     but what the branch has.
+#   - A folder of another version control has to be the branch's.
 #   - In .git there is nothing but what is on one list, that of strays().
 # All else goes, and is said; then it is all asked again, and there is no copy where something
 # is still there.
@@ -2311,10 +2348,11 @@ own_places() {
 # paths in the copy.
 declare -A VETTED=()
 last_look() {
-  local round kind path other rc
-  local -a list=() named=() stray=() bad=() folders=()
+  local round kind path rc
+  local -a list=() asked=() stray=() bad=() others=()
+  local -A known=() all=()
   for round in 1 2; do
-    named=() stray=() bad=() folders=() rc=0
+    asked=() stray=() bad=() others=() rc=0
     timed 900 strays > "$TMP/list" 2>"$ERR" || rc=$?
     (( rc != 124 )) || refuse "the copy has so many files that they could not be looked at in 15 minutes"
     (( rc == 0 )) || failed "the copy cannot be looked at: $(reason)"
@@ -2322,27 +2360,37 @@ last_look() {
     for path in "${list[@]}"; do
       kind="${path%% *}" path="${path#* }"
       case "$kind" in
-        named) is_vetted "$path" || named+=("$path") ;;
+        named) is_vetted "$path" || asked+=("named $path") ;;
+        another) asked+=("another $path") ;;
         stray) stray+=("$path") ;;
         # Where it has a .git of ours, git finds that one first.
-        takes) [[ -n "${VETTED["/$path"]:-}${VETTED["/$path/.git"]:-}" ]] || folders+=("$path") ;;
+        takes) [[ -n "${VETTED["/$path"]:-}${VETTED["/$path/.git"]:-}" ]] || if [[ "$path" == .git/* ]]; then stray+=("$path"); else asked+=("takes $path"); fi ;;
       esac
     done
-    (( ${#named[@]} + ${#folders[@]} == 0 )) || branches > "$TMP/branches"
-    for path in "${named[@]}"; do of_the_branch "$path" || bad+=("$path"); done
-    for path in "${folders[@]}"; do
-      [[ "$path" != .git/* ]] || { stray+=("$path"); continue; }
-      not_the_branches "$path" > "$TMP/list" || failed "the copy cannot be compared with its branch: $(reason)"
+    if (( ${#asked[@]} > 0 )); then
+      timed 900 not_the_branches > "$TMP/list" 2>"$ERR" || failed "the copy cannot be compared with its branch: $(reason)"
       all_of list "$TMP/list" "the things in the copy that git would take for a repository"
-      bad+=("${list[@]}")
-      (( ${#list[@]} == 0 )) || continue
-      for other in "${TRACKED[@]}"; do [[ "${other,,}" != "${path,,}" ]] || continue 2; done
-      TRACKED+=("$path")
+      for path in "${TRACKED[@]}"; do known["/${path,,}"]=1; done
+      for path in "${list[@]}"; do
+        kind="${path%% *}" path="${path#* }"
+        case "$kind" in
+          bad) bad+=("$path") ;;
+          another) others+=("$path") ;;
+          whole) [[ -n "${known["/${path,,}"]:-}" ]] || TRACKED+=("$path") ;;
+        esac
+      done
+    fi
+    (( ${#bad[@]} + ${#others[@]} + ${#stray[@]} > 0 )) || return 0
+    list=("${bad[@]}" "${others[@]}" "${stray[@]}")
+    (( round == 1 )) || refuse "there is no copy, since git on the host would take something in it for a repository, with settings that a container can have written: $(shown "${list[0]}")"
+    # Not what lies in another of them, which goes with that.
+    all=(); for path in "${list[@]}"; do all["/$path"]=1; done
+    for path in "${!all[@]}"; do
+      kind="${path%/*}"; while [[ -n "$kind" ]]; do [[ -z "${all["$kind"]:-}" ]] || { unset 'all[$path]'; break; }; kind="${kind%/*}"; done
     done
-    (( ${#bad[@]} + ${#stray[@]} > 0 )) || return 0
-    (( round == 1 )) || refuse "there is no copy, since git on the host would take something in it for a repository, with settings that a container can have written: $(shown "${bad[0]:-${stray[0]}}")"
-    for path in "${bad[@]}" "${stray[@]}"; do is_free "$DEST/$path" || gone "$DEST/$path" || refuse "something cannot be removed from the copy: $(shown "$path")"; done
-    MADE_ONE+=("${bad[@]}") STRAY+=("${stray[@]}")
+    list=("${!all[@]}")
+    gone "${list[@]/#/"$DEST"}" || refuse "something cannot be removed from the copy that git would take for a repository: $(shown "${list[0]#/}")"
+    MADE_ONE+=("${bad[@]}") STRAY+=("${stray[@]}") ANOTHERS+=("${others[@]}")
   done
 }
 MADE_ONE=() STRAY=()
@@ -2375,8 +2423,8 @@ is_vetted() {
   [[ -f "$DEST/$1" ]] && { IFS= read -r line; ! IFS= read -r _; } < "$DEST/$1" && [[ "$line" == "${VETTED["/$1"]}" ]]
 }
 # strays, for last_look(), by timed(): prints what it has to look at, each with a word before
-# it: `named` for what can be .git, `takes` for a folder that git_takes(), and `stray` for what
-# is in .git and not on the list. awk reads the names, a line for each, with another letter for
+# it: `named` for what can be .git, `another` for the folder of another version control,
+# `takes` for a folder that git_takes(), and `stray` for what is in .git and not on the list. awk reads the names, a line for each, with another letter for
 # the end of a line in one. And each folder is asked, for only the disk itself knows all that it
 # takes for .git.
 strays() {
@@ -2406,10 +2454,16 @@ strays() {
       gsub(none, "", b); sub(/[ .]*(:.*)?$/, "", b)
       return b == ".git" || b ~ /^git~[0-9]+$/
     }
+    # And the folders of other version controls, by any letter that a Mac takes for theirs.
+    function another(b) {
+      if (b == "CVS") return 1
+      b = tolower(b); gsub(/\305\277/, "s", b); gsub(/\342\204\252/, "k", b)
+      return b ~ /^(\.hg|\.jj|\.svn|\.bzr|_darcs|\.pijul|\.sl|\.fossil|\.fslckout|_fossil_)$/
+    }
     !names { if ($0 == "") { names = 1; next } p = $0; own[p] = 1; while (sub(/\/[^\/]*$/, "", p)) above[p] = 1; next }
     {
       p = $0; b = p; sub(/.*\//, "", b)
-      if (dot_git(b)) print "named " p
+      if (dot_git(b)) print "named " p; else if (another(b) && p !~ /^\.git\//) print "another " p
       d = p; if (!sub(/\/[^\/]*$/, "", d)) d = "."
       if (!(d in seen)) { seen[d] = 1; print "in " d }
       if (p !~ /^\.git\// || (p in own) || (p in above)) next
@@ -2439,22 +2493,32 @@ branches() {
     UNDER="${place//$'\n'/$'\001'}" LC_ALL=C awk '{ sub(/^[^\t]*\t/, ""); print ENVIRON["UNDER"] $0 } END { print ENVIRON["UNDER"] ".git" }' "$TMP/git.$i/files"
   done
 }
-# of_the_branch <path>: whether the branch has that very name, where the disk does not take it
-# for .git.
-of_the_branch() { [[ "$1" != ?(*/).git ]] && LC_ALL=C grep -qxF -e "${1//$'\n'/$'\001'}" "$TMP/branches"; }
-# not_the_branches <folder>: prints what is in it and the branch does not have, but of a folder
-# that it does not have only the name.
+# not_the_branches, for last_look(), by timed(): sorts what is in asked. Of names it prints those
+# that the branch does not have, or that the disk takes for .git. Of each folder that git takes for a
+# repository, what is in it and the branch does not have, of a folder only the name; or that
+# there is nothing like that. All in one go over all paths: there can be thousands of either.
 not_the_branches() {
   local fold=""
   [[ ! "$DEST/.git" -ef "$DEST/.GIT" ]] || fold=1
-  { cat "$TMP/branches"; printf '\n'; cat "$TMP/all"; } | AT="${1//$'\n'/$'\001'}/" FOLD="$fold" LC_ALL=C awk '
+  { branches; printf '%s\n' '' "${asked[@]//$'\n'/$'\001'}" ''; cat "$TMP/all"; } | FOLD="$fold" LC_ALL=C awk '
     function same(q) { return ENVIRON["FOLD"] ? tolower(q) : q }
-    !all { if ($0 == "") { all = 1; next } p = same($0); do has[p] = 1; while (sub(/\/[^\/]*$/, "", p)); next }
+    $0 == "" && part < 2 { part++; next }
+    part == 0 { exact[$0] = 1; p = same($0); do has[p] = 1; while (sub(/\/[^\/]*$/, "", p)); next }
+    part == 1 {
+      n = index($0, " "); kind = substr($0, 1, n - 1); p = substr($0, n + 1)
+      if (kind == "takes") { at[p] = 1; some = 1 }
+      else if (kind == "named") { if (!(p in exact) || p ~ /(^|\/)\.git$/) print "bad " p }
+      else if (!(same(p) in has)) print "another " p
+      next
+    }
+    !some { exit }
     {
-      p = $0; if (index(p, ENVIRON["AT"]) != 1) next
-      d = p; sub(/\/[^\/]*$/, "", d)
-      if (d in out) out[p] = 1; else if (!(same(p) in has)) { out[p] = 1; print p }
-    }' | tr '\n\001' '\000\n'
+      p = $0; d = p; if (!sub(/\/[^\/]*$/, "", d)) next
+      if (d in out) { out[p] = 1; next }
+      if (same(p) in has) next
+      for (q = d; ; ) { if (q in at) { more[q] = 1; if (!(p in out)) { out[p] = 1; print "bad " p } } if (!sub(/\/[^\/]*$/, "", q)) break }
+    }
+    END { for (p in at) if (!(p in more)) print "whole " p }' | tr '\n\001' '\000\n'
 }
 
 # ── The whole ────────────────────────────────────────────────────────────────
@@ -2557,6 +2621,8 @@ work() {
   some WARNING "submodules are not in the copy whose name is not plain (letters, digits, . _ - /), or leads through another's$(in_container "${ODD_NAMES[@]}"). They are" "${ODD_NAMES[@]}"
   some WARNING "submodules are not in the copy whose git directory is not in .git/modules$(in_container "${ELSEWHERE[@]}"). Or, in the original, this moves it there, and runs nothing that a container can have written: $OFF submodule absorbgitdirs. They are" "${ELSEWHERE[@]}"
   some NOTE "submodules are not in the copy whose commit the original does not have$(in_container "${NOT_HERE[@]}"). They are" "${NOT_HERE[@]}"
+  some NOTE "in the copy, though no clone has them, since only a list of their own hides them" "${HIDES[@]}"
+  some NOTE "not in the copy, since they belong to another version control than git" "${ANOTHERS[@]}"
   some NOTE "ignored links into the original are not in the copy, nor to a folder above it" "${INTO[@]}"
   some WARNING "ignored links are not in the copy, since the disk that the first names did not answer within a minute, and any can lead into the original" "${NO_ANSWER[@]}"
   finish "$(mode_of "$HERE")"
