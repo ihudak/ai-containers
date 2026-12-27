@@ -155,6 +155,11 @@ advice() {
 no_file() { if [[ ! -e "$C/$2" && ! -L "$C/$2" ]]; then pass "$1"; else fail "$1: $2 is in the copy"; fi; }
 c() { git -C "$C" "$@" 2>&1; }
 s() { git config --file "$S/config" --no-includes "$@" 2>&1; }      # what a container has as .git/config
+# as_said: runs in the copy the git submodule command that the last run said a container is to use.
+as_said() {
+  local line; line="$(sed -n 's/.*In a container this gets [^:]*: \(git .*update --init[^.]*\)\..*/\1/p' "$TMP/err" | head -n 1)"
+  [[ -n "$line" ]] && (cd "$C" && bash -c "$line") </dev/null >"$TMP/g.out" 2>&1 || fail "what a message says for a container does not work: $line: $(tr '\n' ' ' < "$TMP/g.out")"
+}
 # mounted: gives the copy what a container has mounted over it, by the list that says so.
 mounted() { local f; while IFS= read -r f; do rm -rf "${C:?}/.git/${f:?}"; cp -Rp "$S/$f" "$C/.git/$f" || fail "mounted: $f"; done < "$S/mounts"; }
 NOWHERE=file:///nonexistent/ai-containers       # in the copy's own settings, for every address on this machine
@@ -827,19 +832,21 @@ perl -MIO::Socket::UNIX -e 'chdir shift; IO::Socket::UNIX->new(Local => "sock", 
 printf 'x\n' > "$O/ignored/ro/f"; mkdir -p "$O/envs/ro"; printf 'x\n' > "$O/envs/ro/x.env"; chmod 555 "$O/ignored/ro" "$O/envs/ro"
 printf 'x\n' > "$TMP/store"; ln "$TMP/store" "$O/ignored/second_name"
 ln -s "$O/a.txt" "$O/ignored/deep/er/abs"; ln -s "$O" "$O/top.env"; ln -s "$O/ignored" "$O/ignored/deep/up"; ln -s /usr/bin/env "$O/ignored/deep/system"; ln -s ../run/pid "$O/ignored/deep/rel"
+ln -s ../../../../orig/odd_files/a.txt "$O/ignored/from_copy"; ln -s ../../../../orig/other "$O/ignored/beside_it"; ln -s ./x/.././../a.txt "$O/ignored/in_steps"; ln -s ../run/pid "$O/ignored/run/two"$'\n'"lines"
 make
 stands "odd_files: a pipe, a socket, a folder nobody may write to, a file with a second name, links by absolute paths"
-is "odd_files: of the links into the original one line is said, and nothing else" "NOTE: ignored links into the original are not in the copy: ignored/deep/er/abs and 2 more " "$(said)"
+is "odd_files: of the links into the original one line is said, and nothing else" "NOTE: ignored links into the original are not in the copy: ignored/deep/er/abs and 3 more " "$(said)"
 no_file "odd_files: the pipe stays out" ignored/run/pipe; no_file "odd_files: the socket stays out" ignored/run/sock
 is "odd_files: what lies beside them comes" "x 555" "$(cat "$C/ignored/run/pid") $(p_stat_mode "$C/ignored/ro")"
-is "odd_files: no link leads into the original, the others are as they were" "../run/pid /usr/bin/env" "$(find "$C" -type l ! -path '*/.git/*' | LC_ALL=C sort | while IFS= read -r f; do readlink "$f"; done | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+is "odd_files: no link leads into the original, the others are as they were" "../../../../orig/other ../run/pid ./x/.././../a.txt /usr/bin/env" "$(find "$C" -type l ! -path '*/.git/*' | LC_ALL=C sort | while IFS= read -r f; do readlink "$f"; done | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+is "odd_files: also one whose name has two lines" "../run/pid" "$(readlink "$C/ignored/run/two"$'\n'"lines")"
 chmod 755 "$O/ignored/ro" "$O/envs/ro"
 # The user may come by a link, and what made the links may have come so too.
 ln -s "$O" "$TMP/orig/by_link"; WATCH=("$O"); O="$TMP/orig/by_link"; ln -s "$O/a.txt" "$O/ignored/by_link"; ln -s "$O/ignored/not/there" "$O/ignored/dangling"
 ln -s "$TMP_REAL/orig/odd_files/a.txt" "$O/ignored/real"
 make
 stands "odd_files: an original that is named by a link"
-is "odd_files: links that name it so, or by its real path, are not there" "../run/pid /usr/bin/env" "$(find "$C" -type l ! -path '*/.git/*' | while IFS= read -r f; do readlink "$f"; done | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+is "odd_files: links that name it so, or by its real path, are not there" "../../../../orig/other ../run/pid ./x/.././../a.txt /usr/bin/env" "$(find "$C" -type l ! -path '*/.git/*' | while IFS= read -r f; do readlink "$f"; done | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 
 # One folder can have several spellings, which only the file system can compare.
 spellings() { local p; for p in "$TMP_REAL/ORIG/spelled" "/System/Volumes/Data$TMP_REAL/orig/spelled"; do [[ ! "$p" -ef "$O" ]] || printf '%s\n' "$p"; done; }
@@ -946,7 +953,7 @@ g "$O" checkout -qb feat/x; g "$SUB" checkout -qb work; commit_in "$SUB" mine.tx
 modules=('HEAD|.|main' 'HEAD|libs/my lib|-')
 make
 stands "submodule: and work in the original" "${modules[@]}"
-is "submodule: the one inside it is left out, which is said" "1 " "$(grep -c '^WARNING: submodules in submodules are not in the copy; in a container git submodule update --init --recursive gets them: libs/my lib/deep/leaf$' "$TMP/err") $(ls -A "$C/libs/my lib/deep/leaf")"
+is "submodule: the one inside it is left out, which is said" "1 " "$(grep -c '^WARNING: submodules in submodules are not in the copy\..*They are: libs/my lib/deep/leaf$' "$TMP/err") $(ls -A "$C/libs/my lib/deep/leaf")"
 is "submodule: a container gets its settings and hooks, too" "config hooks modules/my.lib/config modules/my.lib/hooks" "$(tr '\n' ' ' < "$S/mounts" | sed 's/ $//')"
 is "submodule: each of them is there, and in the copy as well" "" "$(while IFS= read -r f; do for i in "$S/$f" "$C/.git/$f"; do [[ "$f" == *hooks && -d "$i" && ! -L "$i" ]] || [[ "$f" == *config && -f "$i" && ! -L "$i" ]] || printf '%s ' "$i"; done; done < "$S/mounts")"
 is "submodule: at the commit main names" "$at b.txt" "$(git -C "$C/libs/my lib" rev-parse HEAD) $(cat "$C/libs/my lib/b.txt")"
@@ -958,8 +965,8 @@ is "submodule: what the remote had is on record" "$at" "$(git -C "$C/libs/my lib
 mv "${C%/*}" "$TMP/copies/mounted"; C="$TMP/copies/mounted/${O##*/}"
 # Before git submodule update, which would mend a path that no longer holds.
 stands "submodule: at another place, as in the container" "${modules[@]}"
-mounted; g "$C/libs/my lib" fetch -q; g "$C" submodule update -q --init --recursive
-is "submodule: git submodule update gets the one inside it" "a.txt " "$(cat "$C/libs/my lib/deep/leaf/a.txt") $(c status --porcelain)"
+mounted; g "$C/libs/my lib" fetch -q; as_said
+is "submodule: what the message says gets the one inside it" "a.txt " "$(cat "$C/libs/my lib/deep/leaf/a.txt") $(c status --porcelain)"
 make --no-ignored
 stands "submodule: --no-ignored" "${modules[@]}"
 no_file "submodule: --no-ignored goes for its files too" 'libs/my lib/its.env'
@@ -979,7 +986,7 @@ clone "$R" "$TMP/ahead" --recurse-submodules; commit_in "$TMP/ahead/lib" more.tx
 make
 stands "submodule: one whose commit is not in the original is left for git submodule update"
 [[ "$(said)" == NOTE:*': lib ' ]] && pass "submodule: which is said" || fail "submodule: which is said: $(said)"
-mounted; g "$C" submodule update -q --init lib; is "submodule: which gets it" "more.txt" "$(cat "$C/lib/more.txt")"
+mounted; as_said; is "submodule: which gets it" "more.txt" "$(cat "$C/lib/more.txt")"
 
 world module_unused; g "$O" submodule add -q "$TMP/remote/lib.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; g "$O" submodule deinit -f lib
 make
@@ -1245,7 +1252,7 @@ for f in Alternates alternates ALTERNATES alternate$'\u017f' HTTP-alternates; do
   is "others_objects: $f, planted while the copy is made, brings nothing of another repository" "1 no " "$RC $([[ -e "$C" ]] || echo no) $(leaks | head -n 3)"
   g "$O" update-ref refs/remotes/origin/main refs/heads/main; rm -f "${O:?}/.git/objects/info/${f:?}"
   WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/plants:$PATH"; make >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS
-  is "others_objects: with a commit of its own there is a copy, and nothing in objects/ but objects" "0 " "$RC $(cd "$C/.git/objects" 2>&1 && find . -type f | grep -v '^\./[0-9a-f][0-9a-f]/[0-9a-f]*$\|^\./pack/pack-[0-9a-f]*\.[a-z]*$' | head -n 3)$([[ ! -d "$C/.git/objects/zz" && ! -d "$C/.git/objects/AB" ]] || echo zz)"
+  is "others_objects: with a commit of its own there is a copy, and nothing in objects/ but objects" "0 " "$RC $(cd "$C/.git/objects" 2>&1 && find . -type f | grep -vE '^\./[0-9a-f]{2}/[0-9a-f]*$|^\./pack/pack-[0-9a-f]*\.[a-z]*$' | head -n 3)$([[ ! -d "$C/.git/objects/zz" && ! -d "$C/.git/objects/AB" ]] || echo zz)"
 done
 
 # What a message says to run runs in a repository that a container can have written.
@@ -1437,37 +1444,239 @@ is "in_module: which is said" "NOTE: not in the copy, since its branch has somet
 
 # ── The gate ─────────────────────────────────────────────────────────────────
 
-# All that copy-make.sh writes goes through one section of it. So no other line of it has a
-# command that writes, or sends anything to a file that is not in the temporary folder; and
-# git is started nowhere else. Each line that may is here, with the reason.
-alone_allowed=(
-  '    remove "$half" || say ERROR'                       # leave(): the folders that this script made itself
-  '  [[ -z "$TMP" ]] || remove "$TMP"'                    # leave(): the temporary one
-  'TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" && mkdir -m 500 "$TMP/empty"'      # where the gate begins
-  '{ mkfifo "$TMP/life"'                                  # the lifeline, in it
-  '  ( trap '"''"' HUP INT TERM; mkdir -m 700 -- "$half" )'                                 # where the gate begins
-  'there() { LC_ALL=C git -C / '                          # git reads a file of settings
-  '  exec git -C / -c core.hooksPath=/dev/null'           # their_list(): git reads the user's settings
-  '      die "origin/HEAD is not set'                      # texts that tell the user what to run
-  '      first="git remote set-branches'
-  '    die "$(_ac_term "$common") borrows objects'
-)
+# All that copy-make.sh writes goes through one section of it. So outside of that there are only
+# these commands: functions of the script, what bash itself has, and a few programs that read.
+# Everything else is refused, and so is what these can write with, and a redirection to a file
+# that is not in the temporary folder. The script is split into commands by words.pl; what is in
+# `alone` may stand there although it writes, or is git, which only reads there.
+if ! perl -e 1 2>/dev/null; then pass "gate: skipped, no perl to read the script with"; else
+cat > "$TMP/words.pl" <<'PL'
+# words.pl <script>: "<line> C <word> <arguments>" for each command in it, and "<line> R <operator>
+# <file>" for each redirection, as bash would split them; with "<line> F <name>" where a function
+# begins and "<line> E" where it ends. What bash makes of a variable it does not know.
+use strict; use warnings;
+local $/; open my $f, '<', $ARGV[0] or die; our $s = <$f>; our $p = 0; our @here;
+sub at { 1 + (substr($s, 0, $p) =~ tr/\n//) }
+sub fail { die "words.pl: line " . at() . ": $_[0]: " . substr($s, $p, 60) . "\n" }
+sub out { my $t = join ' ', @_; $t =~ s/\n/ /g; print "$t\n" }
+sub squote { $s =~ /\G'[^']*'/gc or fail "quote"; }
+sub at_pos(&) { pos($s) = $p; my $r = $_[0]->(); $p = pos($s) if $r; $r }
+sub arith { # after (( or $((: up to the matching ))
+  my $d = 2;
+  while ($d > 0) {
+    my $c = substr($s, $p, 1); fail "arithmetic" if $c eq '';
+    if ($c eq '(') { $d++; $p++ } elsif ($c eq ')') { $d--; $p++ }
+    elsif ($c eq '$') { dollar() } elsif ($c eq '"') { dquote() } elsif ($c eq '\\') { $p += 2 } else { $p++ }
+  }
+}
+sub dollar { # at $
+  my $two = substr($s, $p, 2);
+  if (substr($s, $p, 3) eq '$((') { $p += 3; arith() }
+  elsif ($two eq '$(') { $p += 2; commands(')') }
+  elsif ($two eq '${') { $p += 2; brace() }
+  elsif ($two eq "\$'") { $p += 2; while (substr($s, $p, 1) ne "'") { $p += substr($s, $p, 1) eq '\\' ? 2 : 1; fail "quote" if $p > length $s } $p++ }
+  else { $p++ }
+}
+sub brace { # after ${, up to its }
+  while (1) {
+    my $c = substr($s, $p, 1); fail "brace" if $c eq '';
+    if ($c eq '}') { $p++; return } elsif ($c eq '$') { dollar() } elsif ($c eq '"') { dquote() }
+    elsif ($c eq "'") { $p = index($s, "'", $p + 1) + 1 or fail "quote" } elsif ($c eq '\\') { $p += 2 } elsif ($c eq '`') { $p++; commands('`') } else { $p++ }
+  }
+}
+sub dquote { # at "
+  $p++;
+  while (1) {
+    my $c = substr($s, $p, 1); fail "double quote" if $c eq '';
+    if ($c eq '"') { $p++; return } elsif ($c eq '\\') { $p += 2 } elsif ($c eq '$') { dollar_in_quotes() } elsif ($c eq '`') { $p++; commands('`') } else { $p++ }
+  }
+}
+sub dollar_in_quotes { if (substr($s, $p, 2) eq "\$'") { $p++ } elsif (substr($s, $p, 2) eq '${') { $p += 2; brace_in_quotes() } else { dollar() } }
+sub brace_in_quotes { # as brace(), where a ' is itself
+  while (1) {
+    my $c = substr($s, $p, 1); fail "brace" if $c eq '';
+    if ($c eq '}') { $p++; return } elsif ($c eq '$') { substr($s, $p, 2) eq "\$'" ? dollar() : dollar_in_quotes() } elsif ($c eq '"') { dquote() }
+    elsif ($c eq '\\') { $p += 2 } elsif ($c eq '`') { $p++; commands('`') } else { $p++ }
+  }
+}
+sub word { # one word, as it is written; '' where there is none
+  my $from = $p;
+  while ($p < length $s) {
+    my $c = substr($s, $p, 1);
+    if ($c =~ /[\s;&|<>]/) { last unless $c =~ /[<>]/ && substr($s, $p, 2) =~ /^[<>]\($/ && $p == $from; $p += 2; commands(')'); next }
+    if ($c eq ')') { last }
+    if ($c eq '(') {
+      my $b = substr($s, $from, $p - $from);
+      if ($b =~ /^[A-Za-z_]\w*(\[.*\])?\+?=$/s) { $p++; array(); last }
+      if ($b =~ /[@!?*+]$/) { $p++; pattern(); next }
+      last;
+    }
+    if ($c eq '[' && substr($s, $from, $p - $from) =~ /^[A-Za-z_]\w*$/) { # a subscript, with blanks in it
+      my $d = 0; my $q = $p;
+      while ($p < length $s) { my $c = substr($s, $p, 1); if ($c eq '$') { dollar(); next } if ($c eq '"') { dquote(); next } $d++ if $c eq '['; $d-- if $c eq ']'; $p++; last if !$d }
+      if (substr($s, $p, 2) !~ /^\+?=/) { $p = $q + 1 } next;
+    }
+    if ($c eq "'") { my $e = index($s, "'", $p + 1); fail "quote" if $e < 0; $p = $e + 1 }
+    elsif ($c eq '"') { dquote() } elsif ($c eq '$') { dollar() } elsif ($c eq '`') { $p++; commands('`') } elsif ($c eq '\\') { $p += 2 } else { $p++ }
+  }
+  substr($s, $from, $p - $from);
+}
+sub array { while (1) { blanks(1); if (substr($s, $p, 1) eq ')') { $p++; return } my $w = word(); fail "array" if $w eq '' } }
+sub pattern { while (1) { my $c = substr($s, $p, 1); fail "pattern" if $c eq ''; if ($c eq ')') { $p++; return } if ($c eq '(') { $p++; pattern() } elsif ($c eq '"') { dquote() } elsif ($c eq "'") { $p = index($s, "'", $p + 1) + 1 } elsif ($c eq '$') { dollar() } elsif ($c eq '\\') { $p += 2 } else { $p++ } } }
+sub blanks { # and comments; with lines where asked
+  my $lines = shift;
+  while (1) {
+    if (substr($s, $p, 2) eq "\\\n") { $p += 2 } elsif (substr($s, $p, 1) =~ /[ \t]/) { $p++ }
+    elsif (substr($s, $p, 1) eq '#' && ($p == 0 || substr($s, $p - 1, 1) =~ /[\s;(]/)) { $p++ while $p < length $s && substr($s, $p, 1) ne "\n" }
+    elsif ($lines && substr($s, $p, 1) eq "\n") { newline() } else { return }
+  }
+}
+sub newline { $p++; for my $end (splice @here) { while (1) { my $e = index($s, "\n", $p); fail "here" if $e < 0; my $l = substr($s, $p, $e - $p); $p = $e + 1; $l =~ s/^\t+//; last if $l eq $end } } }
+sub test { while (1) { blanks(1); if (substr($s, $p, 2) =~ /^(&&|\|\|)$/) { $p += 2; next } my $c = substr($s, $p, 1); if ($c =~ /[()<>]/) { $p++; next } my $w = word(); fail "test" if $w eq ''; return if $w eq ']]'; if ($w eq '=~') { blanks(); my $d = 0; while ($p < length $s) { my $c = substr($s, $p, 1); if ($c eq '"') { dquote(); next } if ($c eq '$' && substr($s, $p + 1, 1) =~ /[\w{(']/) { dollar(); next } if ($c eq '\\') { $p += 2; next } if ($c eq '[') { $s =~ /\G/g; pos($s) = $p; if ($s =~ /\G\[\^?\]?[^\]]*\]/gc) { $p = pos $s; next } } $d++ if $c eq '('; $d-- if $c eq ')'; last if $c =~ /\s/ && $d <= 0; $p++ } } } }
+sub commands { # up to $end: ')' of a subshell or $(…), '`', or '' for all
+  my $end = shift; my $first = 1; my ($name, @args, $line); my @cases;
+  my $done = sub { out($line, 'C', $name, @args) if defined $name; undef $name; @args = (); $first = 1 };
+  while (1) {
+    blanks();
+    my $c = substr($s, $p, 1); my $two = substr($s, $p, 2);
+    if ($c eq '') { $done->(); fail "end" if $end ne ''; return }
+    if ($c eq "\n") { $done->(); newline(); next }
+    if ($end eq '`' && $c eq '`') { $done->(); $p++; return }
+    if (@cases && $cases[-1] && $first) { # a pattern of a case
+      blanks(1); if (substr($s, $p, 4) eq 'esac' && substr($s, $p + 4, 1) =~ /[\s;)]/) { pop @cases; $p += 4; $first = 0; next }
+      $p++ if substr($s, $p, 1) eq '('; pattern(); $cases[-1] = 0; next;
+    }
+    if ($two eq ';;' || $two eq ';&') { $done->(); $p += substr($s, $p, 3) eq ';;&' ? 3 : 2; $cases[-1] = 1; next }
+    if ($two =~ /^(&&|\|\||\|&)$/) { $done->(); $p += 2; next }
+    if ($c eq ';' || ($c eq '&' && $two ne '&>') || $c eq '|') { $done->(); $p++; next }
+    if ($c eq ')') { $done->(); fail "a ) too many" if $end ne ')'; $p++; return }
+    if ($c eq '(') {
+      if ($first && $two eq '((') { $p += 2; arith(); $first = 0; next }
+      fail "a (" unless $first; $p++; commands(')'); $first = 0; next;
+    }
+    if (substr($s, $p, 60) =~ /^((?:\d+|\{\w+\})?)(&>>|&>|<<<|<<-|<<|<>|>>|>\||>&|<&|<|>)/ && substr($s, $p, 60) !~ /^[<>]\(/) {
+      my $op = $2; $p += length("$1$2"); blanks(); my $l = at(); my $w = word();
+      if ($op =~ /^<<-?$/) { (my $e = $w) =~ s/['"\\]//g; push @here, $e } elsif ($op ne '<<<') { out($l, 'R', $op, $w) }
+      next;
+    }
+    my $l = at(); my $w = word(); fail "word" if $w eq '';
+    if (!$first) { push @args, $w if defined $name; next }
+    if ($w =~ /^[A-Za-z_]\w*(\[.*\])?\+?=/s) { next }
+    if (substr($s, $p, 2) eq '()') { $p += 2; out($l, 'F', $w); blanks(1); my $from = $p; if (substr($s, $p, 1) eq '(') { $p++; commands(')') } else { word(); commands('}') } out(at(), 'E'); $first = 0; next }
+    if ($w =~ /^(if|then|else|elif|while|until|do|!|time)$/) { next }
+    if ($w eq '{') { commands('}'); $first = 0; next }
+    if ($w eq '}') { fail "a } too many" if $end ne '}'; return }
+    if ($w =~ /^(fi|done)$/) { $first = 0; next }
+    if ($w eq 'esac') { pop @cases; $first = 0; next }
+    if ($w eq '[[') { test(); $first = 0; next }
+    if ($w eq 'for') { blanks(); if (substr($s, $p, 2) eq '((') { $p += 2; arith() } else { while (substr($s, $p, 1) !~ /[;\n]/) { word(); blanks() } } $first = 0; next }
+    if ($w eq 'case') { blanks(); word(); blanks(1); word() eq 'in' or fail "case"; push @cases, 1; next }
+    if ($w =~ /^(exec|command|builtin)$/ && substr($s, $p) !~ /^\s+-/) { out($l, 'C', $w); next }
+    $name = $w; $line = $l; $first = 0;
+  }
+}
+commands('');
+PL
+cat > "$TMP/policy.awk" <<'AWK'
+# What the lines of words.pl may be outside of the section from <from> to <to>: `alone` has the
+# commands that may stand there although they write, each on a line; `readers`, `builtins` and
+# `variables` the first words that are allowed. Prints all others.
+BEGIN {
+  n = split(ENVIRON["alone"], one, "\n"); for (i = 1; i <= n; i++) if (one[i] != "") only[one[i]] = 1
+  n = split(ENVIRON["readers"] " " ENVIRON["builtins"], w, " "); for (i = 1; i <= n; i++) allowed[w[i]] = 1
+  n = split(ENVIRON["variables"], w, "\n"); for (i = 1; i <= n; i++) allowed[w[i]] = 1
+}
+NR == FNR { if ($2 == "F") { allowed[$3] = 1; } next }
+$1 >= from && $1 < to { next }
+$2 == "R" { if ($3 ~ />/ && $4 !~ /^("\$(TMP|ERR|stand|cond|PRINTED)["\/.]|"\$ERR"|\/dev\/null$|&|[0-9-]$|"\$(words|VOICE)"$)/) print $1 ": " $3 " " $4; next }
+$2 != "C" { next }
+{
+  text = $0; sub(/^[0-9]+ C /, "", text)
+  for (a in only) if (index(text, a) == 1) { seen[a] = 1; next }
+  bad = !($3 in allowed) || $3 ~ /^(remove|unlock|as_git|watched)$/
+  if ($3 == "watched" && $4 == "head") bad = 0
+  if ($3 == "find" && text ~ / -(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)( |$)/) bad = 1
+  if ($3 == "sort" && text ~ / (-[a-zA-Z]*o|--output)/) bad = 1
+  if ($3 == "sed" && text ~ / (-[a-zA-Z]*i|--in-place)|[;\/' ]w /) bad = 1
+  if ($3 == "awk" && text ~ /system *\(|\| *"|print[^;}]*[^a-z]> */) bad = 1
+  if ($3 == "records" && $5 !~ /^(there|into)$/) bad = 1
+  if ($3 == "trap" && $4 !~ /^'?('|exit|STOP=|leave|-)/) bad = 1
+  if (bad) print $1 ": " substr(text, 1, 160)
+}
+END { for (a in only) if (!(a in seen)) print "not there any more: " a }
+AWK
+export alone='mkdir -m 500 "$TMP/empty"
+mkdir -m 700 -- "$half"
+mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX"
+mkfifo "$TMP/life"
+remove "$half"
+remove "$TMP"
+as_git "$stand" "$way" ls-files
+git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false config --list
+source "$ENGINE/sandbox-common.sh"'
+export readers='awk cat find gnustat grep head ls ps readlink sed sleep sort stat tr /usr/bin/stat'
+export builtins=': _ac_q _ac_term break cd command continue declare exec exit export false hash kill local mapfile printf pwd read return set shift shopt trap true type ulimit unset wait'
+export variables='"${STAT[@]}"
+"${STAT[@]:0:1}"
+"${STAT[0]}"
+"${list[@]}"
+"$SKIP"
+"${@:2}"
+"$2"'
+elsewhere() {  # <script>: the commands outside of the section that are none of these
+  perl "$TMP/words.pl" "$1" > "$TMP/words" || { printf 'it cannot be read\n'; return; }
+  awk -v from="$(grep -n '^# ── The gate ─' "$1" | cut -d: -f1)" -v to="$(grep -n '^# ── Paths ─' "$1" | cut -d: -f1)" -f "$TMP/policy.awk" "$TMP/words" "$TMP/words"
+}
+is "gate: no line elsewhere writes" "" "$(elsewhere "$SCRIPT")"
+# And that this sees one, however it is put.
+unseen=""; while IFS= read -r f; do
+  SLIP="$f" awk '{ print } /^leads_back\(\) \{/ { print "  " ENVIRON["SLIP"] }' "$SCRIPT" > "$TMP/slip.sh"
+  [[ -n "$(elsewhere "$TMP/slip.sh")" ]] || unseen+="$f; "
+done <<'SLIPS'
+if rm -f "$to/x"; then :; fi
+while mkdir "$to/x"; do break; done
+/bin/rm -f "$to/x"
+env chmod 755 "$to/x"
+bash -c 'rm -f "$1"' x "$to/x"
+printf '%s\0' "$to/x" | xargs -0 -n 20 chmod 755
+"${CP[@]}" a "$to/x"
+watched cp a "$to/x"
+sort -o "$to/x" a
+printf ' # '; rm -f "$to/x"
+as_git "$to" "$folder" read-tree HEAD
+find "$to" -type f -delete
+find "$to" -exec rm {} +
+sed -i s/a/b/ "$to/x"
+printf x > "$to/x"
+printf x >> "$folder/x"
+{ printf x; } >"$DEST/x"
+: >| "$to/x"
+exec {fd}>"$to/x"
+x="$(rm -f "$to/x")"
+mapfile -t x < <(touch "$to/x"; ls)
+for f in a; do ln -s a "$to/$f"; done
+case a in a) mv a "$to/x" ;; esac
+eval 'rm x'
+. "$to/x"
+command rm -f "$to/x"
+exec cp a "$to/x"
+[[ -n "" ]] || cp a "$to/x"
+! rmdir "$to/x"
+$tool "$to/x"
+unlock "$to/x"
+remove "$to/x"
+git -C "$folder" checkout x
+awk '{ print > "/x" }' a
+records list rm "$to/x"
+x=1 touch "$to/x"
+python3 -c x
+tee "$to/x" < a
+SLIPS
+is "gate: a line that does would be seen" "" "$unseen"
+unset alone readers builtins variables
+fi
 gate_section="$(sed -n '/^# ── The gate ─/,/^# ── Paths ─/p' "$SCRIPT")"
-others="$(sed '/^# ── The gate ─/,/^# ── Paths ─/d; /^usage() {/,/^}/d' "$SCRIPT" | LC_ALL=C awk '
-  /^[[:space:]]*#/ { next }
-  { line = $0; sub(/[[:space:]]# .*/, "", line)
-    if (match(line, /(^|[;&|({!]|[[:space:]](then|do|else|exec|command|xargs)|`)[[:space:]]*([A-Za-z_]+=("[^"]*"|[^[:space:]"]*)[[:space:]]+)*(mkdir|rmdir|rm|mv|cp|ln|chmod|chown|chflags|touch|tee|dd|install|truncate|mkfifo|mktemp|rsync|tar|git|remove|unlock)([[:space:]]|$)/)) { print; next }
-    if (line ~ /-(delete|exec|execdir|ok|fprint)([[:space:]]|$)/ || line ~ /[[:space:]]sed -i/) { print; next }
-    rest = line; gsub(/\(\([^()]*(\([^()]*\)[^()]*)*\)\)|\\[<>]/, "", rest)
-    while (match(rest, />>?[[:space:]]*("[^"]*"|[^[:space:];)&|]+|&)/)) {
-      to = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH); gsub(/[>[:space:]]/, "", to)
-      if (to !~ /^("\$(TMP|stand|cond|ERR)["\/.]|\/dev\/null|&|\()/) { print; next }
-    } }')"
-for f in "${alone_allowed[@]}"; do
-  [[ $'\n'"$others" == *$'\n'"$f"* ]] || fail "gate: this line is not there any more, take it off the list: $f"
-  others="$(while IFS= read -r i; do [[ "$i" == "$f"* ]] || printf '%s\n' "$i"; done <<< "$others")"
-done
-is "gate: no line elsewhere writes" "" "$others"
 # And in the section each function that writes asks the gate, or is one that only those use.
 is "gate: in its section" "" "$(awk '/^[a-z_]+\(\) \{/ { name = $1; sub(/\(.*/, "", name); body[name] = "" } name { body[name] = body[name] $0 "\n" } END { for (n in body) if (body[n] ~ /(^|[ (;{!])(mkdir|rmdir|rm|chmod|chflags|touch|cat) / && body[n] !~ /gate|breach / && n !~ /^(remove|unlock)$/) print n }' <<< "$gate_section")"
 
@@ -1524,13 +1733,47 @@ done; done; done
 WATCH=("$host")
 for how in full sparse; do
   [[ "$how" == full ]] || { git -C "$O" sparse-checkout init --cone && git -C "$O" sparse-checkout set in; } >/dev/null 2>&1
-  LIMIT=300 make
+  # The programs that write look at each path they are given, whatever the gate was asked for: it
+  # lies in the copy, in the container's folder or in the temporary one, and no link is on the way.
+  mkdir -p "$TMP/guards" "$TMP/guarded"; rm -f "${TMP:?}/unguarded"
+  for f in rm rmdir mkdir chmod touch cp chflags; do i="$(command -v "$f")" || continue
+    printf '#!/usr/bin/env bash\nfor a; do\n  [[ "$a" == /* ]] || continue\n  for t in %q/copies %q; do [[ "$a" != "$t"/* ]] || break; t=""; done\n  [[ -n "$t" ]] || { echo "%s $a: elsewhere" >> %q; continue; }\n  way="$t" rest="${a#"$t"/}"; while [[ "$rest" == */?* ]]; do way+="/${rest%%%%/*}" rest="${rest#*/}"; [[ ! -L "$way" ]] || echo "%s $a: by a link" >> %q; done\ndone\nexec %q "$@"\n' \
+      "$TMP_REAL" "$TMP/guarded" "$f" "$TMP/unguarded" "$f" "$TMP/unguarded" "$i" > "$TMP/guards/$f"; chmod +x "$TMP/guards/$f"; done
+  WAS="$PATH"; PATH="$TMP/guards:$PATH"; TMPDIR="$TMP/guarded" LIMIT=600 make; PATH="$WAS"
   stands "anywhere: $how checkout" 'HEAD|.|main' 'HEAD|mod|-'
+  is "anywhere: $how checkout: no program was given a path elsewhere, or by a link" "" "$(grep -v "^touch $TMP/stamp:" "$TMP/unguarded" 2>/dev/null | sort -u | head -n 5)"
   is "anywhere: $how checkout: nothing of what the links lead to is in the copy" "" "$(find "$C" "$S" -type f -exec grep -l LEAK {} + | head -n 3)"
   is "anywhere: $how checkout: what stands there is the branch's" "" "$(for b in to_folder file folder; do for o in "${originals[@]}"; do for d in "${depths[@]}"; do i="w/$b/$o$d/p"
     [[ "$how" == sparse && ! -e "$C/$i" && ! -L "$C/$i" ]] || case "$b" in to_folder) [[ "$(readlink "$C/$i")" == "$host/folder" ]] ;; file) [[ "$(cat "$C/$i")" == main ]] ;; *) [[ "$(cat "$C/$i"/*)" == main ]] ;; esac || printf '%s ' "$i"; done; done; done)"
 done
 chmod -R u+rwX "$O/w" "$host/closed"
+
+# And by chance: a branch and an original with links, files and folders of the same names, that
+# lead to a folder of the host's, up, round, and nowhere. The seed is said, to make it again:
+# COPY_MAKE_SEED=<seed> COPY_MAKE_ROUNDS=1.
+pick() { local -a these=("$@"); REPLY="${these[RANDOM % $#]}"; }
+grow() {  # <folder> <levels below it> <the way up from it> <kind>…
+  local i kind path times=$(( RANDOM % 5 + 1 ))
+  for (( i = 0; i < times; i++ )); do
+    pick a b c.env ig .ai-containers A hooks modules x y; path="$1/$REPLY"; [[ ! -e "$path" && ! -L "$path" ]] || continue
+    pick "${@:4}"; kind="$REPLY"
+    if [[ "$kind" == link ]]; then pick "$chance/x" "$chance/z" "$chance/x/f" "$chance/none" "$chance/x/y" .git/hooks .git .. . "$O/a" "$3../chance/x" "$3../../../chance/z"; ln -s "$REPLY" "$path"
+    elif [[ "$kind" == file ]] || (( $2 == 0 )); then printf '%s\n' "$(( RANDOM % 3 ))" > "$path"
+    else mkdir "$path"; grow "$path" "$(( $2 - 1 ))" "$3../" "${@:4}"; fi
+  done
+}
+chance="$TMP/chance"; mkdir -p "$chance"/{x/y,z}; for f in x/f x/y/a x/a.env z/config z/HEAD z/objects; do printf 'host\n' > "$chance/$f"; done; chmod 710 "$chance/x/y"; chmod 500 "$chance/z"
+seed="${COPY_MAKE_SEED:-$(( RANDOM * 32768 + RANDOM ))}"
+for (( round = 0; round < ${COPY_MAKE_ROUNDS:-8}; round++, seed++ )); do
+  world "chance_$seed"; WATCH=("$chance"); RANDOM=$seed; pick '' a /b/ x/; printf '*.env\n/ig/\n%s\n' "$REPLY" > "$O/.gitignore"; grow "$O" 3 ../ link file folder folder
+  g "$O" add -A -f; g "$O" commit -qm chance; g "$O" push -q origin main; g "$O" checkout -q --orphan other; g "$O" rm -rqf --cached .; find "$O" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+  if (( RANDOM % 10 < 6 )); then printf '*\n!.gitignore\n' > "$O/.gitignore"; else printf '*.env\n/ig/\n/a\n/b\n/x\n' > "$O/.gitignore"; fi; g "$O" add .gitignore; g "$O" commit -qm other; grow "$O" 3 ../ link file file folder folder
+  while IFS= read -r -d '' f; do (( RANDOM % 10 >= 3 )) || { pick 777 555 700 755; chmod "$REPLY" "$f"; }; done < <(find "$O" -depth -mindepth 1 -name .git -prune -o -type d -print0)
+  make
+  is "chance: with the seed $seed there is a copy like any other, and what the links lead to is as it was" "0 HEAD|.|main DONE " "$RC $("$JUDGE" "$C" 2>&1 | tr '\t\n' '| ')$(c status --porcelain | head -n 3)"
+  find "$O" -type d -exec chmod u+rwx {} + 2>/dev/null
+done
+chmod 700 "$chance/z"
 
 # ── Originals that are not a plain clone ─────────────────────────────────────
 
@@ -1892,7 +2135,8 @@ if [[ "$(uname -s)" == Darwin ]]; then what='/.vol/*'; else what='/dev/fd/*'; fi
 # One further up, turned after the folder in it was entered for the first time: that one
 # does not change at all, but the second way to it leads elsewhere.
 world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"
-stub 'if [[ "$(pwd -P)" == */ignored/above/a/b && ! -e "$O/ignored/above.was" ]]; then mv "$O/ignored/above" "$O/ignored/above.was"; ln -s "$TMP/outside/above" "$O/ignored/above"; fi; exec "$REAL" "$@"'
+stub 'want='"$(number "$O/ignored/above/a/b" | cut -d' ' -f2)"'; got="$({ "$REAL" -c %i - <&0 || "$REAL" -f %i <&0; for a; do [[ "$a" != /dev/fd/* ]] || "$REAL" -L -c %i "$a" || "$REAL" -L -f %i "$a"; done; } 2>/dev/null)"
+if [[ " ${got//$'"'\n'"'/ } " == *" $want "* && ! -e "$O/ignored/above.was" ]]; then mv "$O/ignored/above" "$O/ignored/above.was"; ln -s "$TMP/outside/above" "$O/ignored/above"; fi; exec "$REAL" "$@"'
 sed "s,^REAL=[^ ]*,REAL=$STAT," "$TMP/stub/cp" > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"; stub 'exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 rm -f "${TMP:?}/stub/stat"; [[ -L "$O/ignored/above" ]] || fail "turned_above: the premise, it was turned"
@@ -2090,10 +2334,12 @@ if huge "$TMP/huge"; then
   huge_one
   refused "huge: .git itself" 1 "" ".git is larger than"
 else pass "huge: skipped, no such file can be made here"; fi
-# git reads the lists of patterns where they stand.
-world pipe_patterns; mkdir "$O/new"; mkfifo "$O/new/.gitignore"
-make
-refused "pipe_patterns: a .gitignore that is a pipe" 1 "" "/new/.gitignore"
+# git reads the lists of patterns where they stand, and looks into each repository on its way.
+for f in .gitignore .git/HEAD .git/commondir; do
+  world "pipe_listed_$(( RUNS ))"; mkdir "$O/new"; [[ "$f" == .gitignore ]] || { mkdir -p "$O/new/.git"/{objects,refs}; printf 'ref: refs/heads/main\n' > "$O/new/.git/HEAD"; }; rm -f "${O:?}/new/${f:?}"; mkfifo "$O/new/$f"
+  make
+  refused "pipe_listed: new/$f is a pipe" 1 "" "/new/$f"
+done
 # A pipe that takes the place of a file while cp looks at it.
 world pipe_meanwhile; mkdir "$O/ignored"; printf 'mine\n' > "$O/ignored/f"
 stub 'if [[ "$*" == *"./f "*ignored* && ! -e "$TMP/piped" ]]; then
