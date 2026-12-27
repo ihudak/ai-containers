@@ -426,6 +426,9 @@ printf '%s\n' "About to remove:" "  copies      $D (the sets of copies of $PA, w
   "              If $PA was moved rather than deleted, answer no and run ./project.sh mv $PA <new-dir>," \
   "              which carries its sets of copies to the new place." > "$TMP/expect"
 ok "  … having listed each, and what to do if the project was moved" bash -c '[ "$(sed -n 1,6p "$1")" = "$(cat "$2")" ]' _ "$TMP/out" "$TMP/expect"
+gonesets; mkdir -p "$A"; printf 'mine\n' > "$A/README"
+gcrun; rc=$?
+ok "  … and says so where the project is there, and only its .ai-containers is gone" hasx "  copies      $D (the sets of copies of $PA, whose .ai-containers is gone)"
 gonesets; mkproj "$W/beta"; mkset "$W/beta" 2 "$PA"; rm -rf "$W/beta"
 gcrun; rc=$?
 ok "gc without a terminal and --yes removes no set of either project that is gone" \
@@ -471,6 +474,19 @@ gonesets; printf 'alpha/1|%s|alpha-1-9\nalpha/3|%s|alpha-3-9\n' "$OWN" "$OWN" > 
 gcrun --yes; rc=$?
 ok "  … and where somebody has each of them, it offers nothing" \
   bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "Nothing to collect." "$3"' _ "$rc" "$D" "$TMP/out"
+# Two distros on one disk have one folder of copies, and each its own home and docker label.
+gonesets; printf 'alpha/1|%s|alpha-1-9\n' "$OTHER" > "$FAKE_SETS"
+gcrun --yes; rc=$?
+ok "gc keeps a set that another home's container has, naming it" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && [ ! -e "$2/3" ] && grep -qxF "  set 1       $2/1 — kept: in use by alpha-1-9" "$3"' _ "$rc" "$D" "$TMP/out"
+gonesets; export FAKE_DURING="printf 'alpha/1|%s|alpha-1-late\n' '$OTHER' > '$FAKE_SETS'"
+gcrun --yes; rc=$?
+unset FAKE_DURING
+ok "  … and one that such a container has got since the listing stops it" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: a container started using set 1 of $2 after the listing: alpha-1-late." "$3" && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ]' _ "$rc" "$D" "$TMP/out"
+gonesets; PATH="$TMP/bin-nosets:$PATH" gcrun --yes; rc=$?
+ok "gc keeps the sets where docker does not say which are in use" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "Nothing to collect." "$3" && [ "$(grep -c "kept: docker could not list the running containers" "$3")" = 2 ]' _ "$rc" "$D" "$TMP/out"
 gonesets; mkdir -p "$W/drive"; printf '%s\n' "$(phys "$W/drive")/alpha/.ai-containers" > "$D/.sets/project"
 gcrun --yes; rc=$?
 ok "gc keeps the sets of a project that may be on a drive that is not mounted" \
@@ -489,6 +505,11 @@ was="$COP" COP="$(phys "$W")/elsewhere"; mkset "$A" 1 "$(phys "$A")"; D="$COP/al
 printf '%s\n' "$W/live" > "$ENG/projects.conf"
 gcrun --yes; rc=$?
 ok "gc looks in each folder for copies that a registered project names" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
+gonesets; mkproj "$W/other-case" '' "SANDBOX_COPIES_DIR=$HOME/AI-containers-COPIES"$'\n'
+if [[ -d "$HOME/AI-containers-COPIES" ]]; then
+  gcrun; rc=$?
+  ok "  … and in one that two of them spell in two ways once" bash -c '[ "$(grep -c "^  set 1 " "$1")" = 1 ]' _ "$TMP/out"
+else printf 'SKIP: one folder spelled in two ways (this disk takes them for two)\n'; fi
 gonesets; : > "$ENG/projects.conf"
 SANDBOX_COPIES_DIR="$W/none" gcrun --yes; rc=$?
 ok "  … and in the default one, also where the shell names another and no project is registered" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"

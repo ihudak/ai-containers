@@ -26,7 +26,11 @@ if [[ -n "${FAKE_CP_CORRUPT:-}" && "${last##*/}" == .ai-containers && -f "$last/
   printf 'x\n' >> "$last/$FAKE_CP_CORRUPT"
 fi
 # FAKE_CP_TERM: once that copy is made, the one who ran cp is sent TERM
-if [[ -n "${FAKE_CP_TERM:-}" && "${last##*/}" == .ai-containers ]]; then kill -TERM "$PPID"; fi
+# (or FAKE_CP_SIGNAL); with READER, what reads its output is gone by then.
+if [[ -n "${FAKE_CP_TERM:-}" && "${last##*/}" == .ai-containers ]]; then
+  [[ -z "${READER:-}" ]] || "$READER"
+  kill -"${FAKE_CP_SIGNAL:-TERM}" "$PPID"
+fi
 exit 0
 FAKECP
 chmod +x "$TMP/bin/cp"
@@ -48,6 +52,7 @@ if [[ -n "${FAKE_MV_TERM_AFTER:-}" && "$last" == "$FAKE_MV_TERM_AFTER" ]]; then
   "$REAL_MV" "$@"; rc=$?; kill -TERM "$PPID"; exit "$rc"
 fi
 # FAKE_MV_FAIL=<dest>: a move there fails, and nothing is moved.
+[[ -z "${FAKE_MV_READER:-}" || "$last" != "$FAKE_MV_READER" ]] || "$READER"
 if [[ -n "${FAKE_MV_FAIL:-}" && "$last" == "$FAKE_MV_FAIL" ]]; then echo "mv: cannot move to '$last'" >&2; exit 1; fi
 exec "$REAL_MV" "$@"
 FAKEMV
@@ -1312,6 +1317,11 @@ mvsets_wc
 FAKE_MV_FAIL="$N/.ai-containers" mvrun "$A" "$N" --yes; rc=$?
 undone "mv that cannot move .ai-containers puts the sets back"
 ok "  … saying so" hasx "The sets of copies are in $D again."
+mvsets; N="$W/new/beta"; printf '#!/usr/bin/env bash\nmkdir -p %q\n' "$D/theirs" > "$TMP/plant"; chmod +x "$TMP/plant"
+READER="$TMP/plant" FAKE_MV_READER="$COP/beta/.sets/project" FAKE_MV_FAIL="$N/.ai-containers" mvbsd "$A" "$N" --yes; rc=$?
+ok "mv that cannot put the sets back, since something has taken their name, says once where they are and what is to be done" \
+  bash -c '[ "$1" = 1 ] && [ "$(grep -cxF "ERROR: the sets of copies could not be put back. They are in $2/beta, and belong in" "$3")" = 1 ] \
+           && grep -qxF "       $2/alpha, whose file .sets/project has to say $4/.ai-containers." "$3" && [ -f "$2/beta/3/alpha/file" ]' _ "$rc" "$COP" "$TMP/out" "$PA"
 mvsets_wc
 FAKE_MV_FAIL="$N/.ai-containers" FAKE_MV_TERM_AFTER="$D" mvrun "$A" "$N" --yes; rc=$?
 ok "  … also when it is interrupted while it does" sets_as_before
@@ -1319,8 +1329,34 @@ mvsets_wc
 FAKE_MV_TERM_AFTER="$COP/beta" mvrun "$A" "$N" --yes; rc=$?
 undone "mv interrupted right after it renamed the sets' folder puts it back"
 mvsets_wc
-FAKE_MV_TERM_AFTER="$COP/beta/.sets/project" mvrun "$A" "$N" --yes; rc=$?
+printf '#!/usr/bin/env bash\n%q "$@"; rc=$?\nif [[ "${!#}" == "$FAKE_MKDIR_TERM" ]]; then kill -TERM "$PPID"; fi\nexit "$rc"\n' "$(command -v mkdir)" > "$TMP/bin-mkdir/mkdir"
+FAKE_MKDIR_TERM="$N" PATH="$TMP/bin-mkdir:$PATH" mvrun "$A" "$N" --yes; rc=$?
 undone "mv interrupted before .ai-containers has moved puts the sets back"
+# A terminal that is closed sends HUP, and nothing can be written to it any more.
+mvsets_wc
+AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=HUP mvrun "$A" "$N" --yes; rc=$?
+undone "mv whose terminal is closed while it copies .ai-containers puts the sets back"
+ok "  … and says so, with the status of a hangup" \
+  bash -c '[ "$1" = 129 ] && grep -qF "ERROR: interrupted" "$2" && grep -qxF "The sets of copies are in $3 again." "$2"' _ "$rc" "$TMP/out" "$D"
+READER="$TMP/stop-reader"; export READER
+printf '#!/usr/bin/env bash\n: > "$0.now"; for i in {1..200}; do [[ ! -e "$0.gone" ]] || exit 0; sleep 0.05; done\n' > "$READER"; chmod +x "$READER"
+# mvread <mv's arguments>…: with a reader that goes away when $READER is run
+mvread() {
+  rm -f "$READER.now" "$READER.gone"; : > "$TMP/out"
+  ( cd "$TMP" && bash "$P" mv "$@"; echo $? > "$TMP/status" ) 2>&1 < /dev/null | {
+    while [[ ! -e "$READER.now" ]]; do IFS= read -r -t 0.2 l && printf '%s\n' "$l" >> "$TMP/out"; [[ ! -e "$TMP/status" ]] || break; done
+    exec 0<&-; : > "$READER.gone"
+  }
+}
+mvsets_wc; rm -f "$TMP/status"
+AI_CONTAINERS_MV_COPY=1 FAKE_CP_TERM=1 FAKE_CP_SIGNAL=HUP mvread "$A" "$N" --yes; rc="$(cat "$TMP/status")"
+undone "  … also when nothing can be written any more"
+mvsets; N="$W/new/beta"; rm -f "$TMP/status"
+FAKE_MV_READER="$COP/beta" mvread "$A" "$N" --yes; rc="$(cat "$TMP/status")"
+ok "mv that ends for any other reason before .ai-containers has moved puts the sets back" \
+  bash -c '[ "$1" != 0 ] && [ ! -e "$2/beta" ]' _ "$rc" "$COP"
+ok "  … as they were" sets_as_before
+unset READER
 mvsets_wc
 FAKE_MV_PLANT="$COP/beta" mvbsd "$A" "$N" --yes; rc=$?
 rm -rf "$COP/beta"
@@ -1378,6 +1414,19 @@ left "mv with copies adds nothing where the entry is there already" $'SANDBOX_CO
 ok "  … and warns of nothing" lacks "WARNING"
 left "mv with copies does not mount it twice where an entry names it without the mark" $'SANDBOX_COPIES=on\n' "EXTRA_MOUNTS=$W/alpha"$'\n' "$W/alpha"
 ok "  … but says that its copies are left unused" has_line "WARNING: with that entry, $W/alpha is shared, and copies of it that sets hold stay unused: write $W/alpha:copy"
+world; S="$W/dev/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$S/README"
+mvrun "$S" "$W/dev" --yes; rc=$?
+ok "mv with copies of a directory with a space in its path goes on where the new one holds it, since no entry can name it" \
+  bash -c '[ "$1" = 0 ] && [ -d "$2/.ai-containers" ] && [ ! -e "$2/.ai-containers/sandbox.local.env" ]' _ "$rc" "$W/dev"
+ok "  … and warns that its containers work in the original" \
+  hasx "WARNING: $S holds whitespace, so that no EXTRA_MOUNTS entry can ask for a copy of it: containers"
+world; S="$W/dev/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n' "EXTRA_MOUNTS=$W/dev"$'\n'; printf 'hi\n' > "$S/README"
+mvrun "$S" "$W/new/beta" --yes; rc=$?
+ok "  … or where an entry for a directory above it shows it" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = "EXTRA_MOUNTS=$3" ] && grep -q "^WARNING: .* holds whitespace" "$4"' _ "$rc" "$W/new/beta/.ai-containers/sandbox.local.env" "$W/dev" "$TMP/out"
+world; S="$W/dev/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$S/README"
+mvrun "$S" "$W/new/beta" --yes; rc=$?
+ok "  … and refuses elsewhere, as without copies" bash -c '[ "$1" = 1 ] && grep -qF "holds whitespace, which separates EXTRA_MOUNTS entries" "$2" && [ -d "$3/.ai-containers" ]' _ "$rc" "$TMP/out" "$S"
 clash $'EXTRA_MOUNTS=/x/gamma:copy\n' "$W/new/gamma" "/workspace/gamma" "mv refuses a <new-dir> with the basename of an entry that is to be copied"
 world; A="$W/alpha"; mkproj "$A" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$A/README"
 export EXTRA_MOUNTS="$W"
@@ -1387,16 +1436,38 @@ ok "mv with copies says that the list the shell exports lacks the entry, where i
   bash -c '[ "$1" = 0 ] && grep -qxF "         and it does not hold $2:copy: add it there, or launches from this shell leave the copies" "$3" \
            && grep -qxF "WARNING: add $2:copy to the EXTRA_MOUNTS your shell exports: the launcher reads that one, not" "$3"' _ "$rc" "$A" "$TMP/out"
 
+mvsets; export EXTRA_MOUNTS="/x/one $A:copy"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+unset EXTRA_MOUNTS
+ok "mv with copies says nothing where the shell's list has the entry with its mark" bash -c '[ "$1" = 0 ] && ! grep -q WARNING "$2"' _ "$rc" "$TMP/out"
+world; A="$W/alpha"; mkproj "$A" $'SANDBOX_COPIES=on\n'; printf 'hi\n' > "$A/README"
+export EXTRA_MOUNTS="/x/one $A:rw"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+unset EXTRA_MOUNTS
+ok "  … and warns where it has it without" \
+  bash -c '[ "$1" = 0 ] && grep -qxF "         and its entry $2:rw shares that directory: write $2:copy in its place, or launches from" "$3" \
+           && grep -qxF "WARNING: write $2:copy for $2:rw in the EXTRA_MOUNTS your shell exports: the launcher reads that one, not" "$3" && ! grep -q "same basename" "$3"' _ "$rc" "$A" "$TMP/out"
+
 # where a launch from the new place could not use them
+world; A="$W/alpha"; mkproj "$A"; printf 'hi\n' > "$A/README"; mkdir "$W/disk"; ln -s "$W/disk" "$COP"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+ok "mv of a project without copies does not mind that ~/ai-containers-copies is a link" \
+  bash -c '[ "$1" = 0 ] && ! grep -qi "cop[iy]" "$2"' _ "$rc" "$TMP/out"
+rm -f "$COP"
+mvsets; : > "$D/.sets/project"
+mvrun "$A" "$W/new/beta" --yes; rc=$?
+ok "mv names the folder with this project's name that does not say whose sets it holds, and leaves it" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/3/alpha/file" ] && grep -qxF "  copies      $2 — stays: its file .sets/project does not say which project it belongs to" "$3"' _ "$rc" "$D" "$TMP/out"
 mvsets '' "SANDBOX_COPIES_DIR=$W/new/copies"$'\n'; mkdir -p "$W/new"; mv "$COP" "$W/new/copies"
 mvrun "$A" "$W/new" --yes; rc=$?
 ok "mv refuses a <new-dir> that holds the folder for the copies" \
   bash -c '[ "$1" = 1 ] && grep -qF "ERROR: $2/copies, the folder for the copies, and $2 lie one in the other" "$3" && [ -d "$4/.ai-containers" ] && [ -f "$2/copies/alpha/3/alpha/file" ]' _ "$rc" "$(phys "$W/new")" "$TMP/out" "$A"
 
-world; S="$W/setup/my proj"; mkproj "$S"; mkdir -p "$W/my specs"; PS="$(phys "$W/my specs")"; SETS_AS=my_proj mkset "$S" 1 "$PS"; SETS_AS=my_proj mkset "$S" 3 "$PS"
+world; S="$W/setup/my proj"; mkproj "$S" $'SANDBOX_COPIES=on\n'; mkdir -p "$W/my specs"; PS="$(phys "$W/my specs")"; SETS_AS=my_proj mkset "$S" 1 "$PS"; SETS_AS=my_proj mkset "$S" 3 "$PS"
 N="$W/new place/B\"ch zwei"
 mvrun "$S" "$N" --yes; rc=$?
 ok "mv takes the sets along between names with spaces and other letters" bash -c '[ "$1" = 0 ] && [ -d "$2/B_ch_zwei/3" ]' _ "$rc" "$COP"
+ok "  … and warns of nothing where it leaves nothing" lacks "WARNING"
 ok "  … the next launch goes on there" goes_on "$N" "$PS" "$COP/B_ch_zwei/3/my specs"
 
 world; mkproj "$W/other"; mkset "$W/other" 1; A="$W/alpha"; mkproj "$A"; printf 'hi\n' > "$A/README"

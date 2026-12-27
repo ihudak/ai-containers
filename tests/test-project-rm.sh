@@ -659,8 +659,9 @@ ok "  … ten of them at most, then how many more" \
 # a real copy, looked at by the real copy-judge.sh
 if command -v git >/dev/null 2>&1; then
   setproj; G="$D/3/alpha"
-  ( cd "$G" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CEILING_DIRECTORIES="$D/3" \
-      GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  [[ "$G" == "$(phys "$TMP")"/?* && -d "$G" ]] || { printf 'SCAFFOLD-FAILED: no copy of this test: [%s]\n' "$G"; exit 1; }
+  ( cd "$G" || exit 1
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
     git init -q -b main . && printf '.env\n' > .gitignore && git add . && git commit -qm one \
       && git remote add origin https://example.invalid/alpha.git && git update-ref refs/remotes/origin/main HEAD \
       && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main && git checkout -qb feat/PRD-12-3 \
@@ -704,6 +705,7 @@ SETS_AS="$T" mkset "$A" 1 "$(phys "$A")"
 rmrun "$A" --yes; rc=$?
 ok "rm finds a folder of copies whose name has the tag, and leaves the plain one to the project it belongs to" \
   bash -c '[ "$1" = 0 ] && [[ "$2" == alpha_[0-9]* ]] && [ ! -e "$3/$2" ] && [ -d "$3/alpha/1" ]' _ "$rc" "$T" "$COP"
+ok "  … and has nothing to say of that one" bash -c '! grep -qF "$1 " "$2"' _ "$COP/alpha" "$TMP/out"
 setproj; rm -rf "$A/.ai-containers"
 rmrun "$A" --yes; rc=$?
 ok "rm removes the sets of a project whose .ai-containers is already gone" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
@@ -724,6 +726,41 @@ rmrun "$A" --yes; rc=$?
 ok "rm refuses where the folder for the copies cannot be told, saying why" \
   bash -c '[ "$1" = 1 ] && grep -qF "ERROR: SANDBOX_COPIES_DIR has to be an absolute path" "$2" && grep -qF "whether this project has sets of copies cannot be told; refusing. Nothing was removed." "$2"' _ "$rc" "$TMP/out"
 ok "  … nothing is removed" kept_all
+
+# a link in the place of the default folder, where no launch would make a set
+world; A="$W/alpha"; mkproj "$A"; mkdir "$W/disk"; ln -s "$W/disk" "$COP"
+rmrun "$A" --yes; rc=$?
+ok "rm of a project without copies does not mind that ~/ai-containers-copies is a link, and says nothing of it" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2/.ai-containers" ] && ! grep -qi "cop[iy]" "$3"' _ "$rc" "$A" "$TMP/out"
+world; A="$W/alpha"; mkproj "$A"; ln -s "$W/not-there" "$COP"
+rmrun "$A" --yes; rc=$?
+ok "  … also when it leads nowhere" bash -c '[ "$1" = 0 ] && ! grep -qi "cop[iy]" "$2"' _ "$rc" "$TMP/out"
+world; A="$W/alpha"; mkproj "$A" $'SANDBOX_COPIES=specs\n'; ln -s "$W/not-there" "$COP"
+rmrun "$A" --yes; rc=$?
+ok "  … but refuses where the project's settings ask for copies" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: the folder for the copies is a link" "$2" && [ -d "$3/.ai-containers" ]' _ "$rc" "$TMP/out" "$A"
+world; A="$W/alpha"; mkproj "$A" '' $'SANDBOX_COPIES_DIR=copies\n'
+rmrun "$A" --yes; rc=$?
+ok "  … and does not mind one that a setting names either" bash -c '[ "$1" = 0 ] && [ ! -e "$2/.ai-containers" ]' _ "$rc" "$A"
+setproj '' "SANDBOX_COPIES_DIR=$W/link"$'\n'; mv "$COP" "$W/disk"; ln -s "$W/disk" "$W/link"
+rmrun "$A" --yes; rc=$?
+ok "  … but refuses where the project has sets behind such a one" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: the folder for the copies is a link" "$2" && [ -f "$3/alpha/3/alpha/file" ]' _ "$rc" "$TMP/out" "$W/disk"
+setproj; mv "$COP" "$W/disk"; ln -s "$W/disk" "$COP"
+rmrun "$A" --yes; rc=$?
+ok "  … or behind the link" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: the folder for the copies is a link" "$2" && [ -d "$3/.ai-containers" ]' _ "$rc" "$TMP/out" "$A"
+ok "  … nothing is removed" kept_all
+rm -f "$COP"
+
+# e. a folder that lost its owner
+setproj; work3; : > "$D/.sets/project"
+rmrun "$A" --yes; rc=$?
+ok "rm names the folder with this project's name that does not say whose sets it holds, and leaves it" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/3/alpha/file" ] && grep -qxF "  copies      $2 — kept: its file .sets/project does not say which project it belongs to" "$3"' _ "$rc" "$D" "$TMP/out"
+world; A="$W/alpha"; mkproj "$A"; mkdir -p "$COP/alpha/mine"
+rmrun "$A" --yes; rc=$?
+ok "  … but not a folder of the user's own" bash -c '[ "$1" = 0 ] && ! grep -qF "$2" "$3"' _ "$rc" "$COP" "$TMP/out"
 
 # what stops it, and what stays
 setproj; printf 'mine\n' > "$D/notes.txt"; : > "$D/.DS_Store"

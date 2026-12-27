@@ -442,9 +442,6 @@ ok "  … with one question to docker" bash -c '[ "$(grep -c "label=ai-container
 printf 'pr-2-4711|img|%s/.ai-containers/.agent-blocked\n' "$W/pr" > "$FAKE_RUNNING"
 r="$( source "$P"; prj_running "$W/pr" )"
 ok "  … and names one that mounts the project's .ai-containers too once" [ "$r" = $'old (set 4)\npr-2-4711 (set 2)' ]
-mkdir -p "$TMP/bin-nosets"
-printf '#!/usr/bin/env bash\nif [[ "$1" == ps && " $* " == *copyset* ]]; then echo "Error: cannot list containers" >&2; exit 1; fi\nexec %q "$@"\n' "$TMP/bin/docker" > "$TMP/bin-nosets/docker"
-chmod +x "$TMP/bin-nosets/docker"
 r="$( PATH="$TMP/bin-nosets:$PATH"; source "$P"; if prj_running "$W/pr" >/dev/null; then printf 'rc=0'; else printf 'rc=%s' "$?"; fi )"
 ok "prj_running is rc 2 where docker does not say which sets are in use, never none" [ "$r" = rc=2 ]
 world; mkproj "$W/pr"; mkproj "$W/other"; mkset "$W/other" 1
@@ -455,10 +452,11 @@ world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"
 r="$( source "$P"; prj_sets_find "$W/pr/.ai-containers"; prj_seed_ready; copies_judge() { return 1; }; if _prj_set_text 1; then printf 'rc=0'; else printf 'rc=1'; fi )"
 ok "a set whose look ended without a word is not checked, never free" \
   [ "$r" = "  set 1       $COP/pr/1 (pr) — NOT CHECKED: the look at it was cut short"$'\nrc=1' ]
-ln -s "$COP/pr/.sets/project" "$TMP/linked"
-r="$( source "$P"; for f in "$COP/pr/.sets/project" "$TMP/linked" "$COP/pr/.sets" "$COP/none"; do if _prj_sets_record "$f"; then printf 1; else printf 0; fi; done )"
-ok "a record of the copies that is a link, a folder or not there says nothing" [ "$r" = 1000 ]
-rm -f "$TMP/linked"
+rm -rf "$W/pr/.ai-containers"; mv "$COP/pr/.sets/project" "$W/record"
+found() { ( source "$P"; if prj_sets_find "$W/pr/.ai-containers"; then printf '%s' "$COPIES_PROJECT"; else printf 'rc=%s' "$?"; fi ); }
+r="$(found)"; ln -s "$COP/pr" "$COP/aaa"; ln -s "$W/record" "$COP/pr/.sets/project"; r+=" $(found)"
+rm -f "$COP/pr/.sets/project"; mv "$W/record" "$COP/pr/.sets/project"; r+=" $(found)"
+ok "prj_sets_find takes the folder of a project that is gone by its record, and nothing that is a link" [ "$r" = "rc=1 rc=1 $COP/pr" ]
 
 r="$( source "$P"; for e in /x/ui:copy /x/ui:copy/lib /x/ui:rw,copy /x/ui:copies /x/ui; do printf '%s ' "$(_prj_mount_dir "$e")"; done; if _prj_mount_ro /x/ui:copy; then printf ro; else printf rw; fi )"
 ok "_prj_mount_dir takes :copy for an option of an EXTRA_MOUNTS entry, which is not read-only" \

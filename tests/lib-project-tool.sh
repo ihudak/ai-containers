@@ -35,6 +35,11 @@ trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chmod -R u+rwx "$TMP" 2>/dev/null; r
 _tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
   || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
 TMP="$_tmp_spelled"
+# All of a test runs in here: a path that came out empty, or a cd that failed, must
+# not lead to the folder the test was started from, which can be the checkout it
+# belongs to; and git looks for no repository above it.
+mkdir "$TMP/here" && cd "$TMP/here" || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP/here"; exit 1; }
+export GIT_CEILING_DIRECTORIES="$TMP"
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED
 # SIGPIPE ignored, as GitHub's hosted runners start every step, and as it stays
@@ -296,6 +301,10 @@ exit 0
 FAKE
 chmod +x "$TMP/bin/docker"
 export PATH="$TMP/bin:$PATH"
+# bin-nosets, for a PATH of its own: a docker that does not say which sets are in use
+mkdir -p "$TMP/bin-nosets"
+printf '#!/usr/bin/env bash\nif [[ "$1" == ps && " $* " == *copyset* ]]; then echo "Error: cannot list containers" >&2; exit 1; fi\nexec %q "$@"\n' "$TMP/bin/docker" > "$TMP/bin-nosets/docker"
+chmod +x "$TMP/bin-nosets/docker"
 STUBLOG="$TMP/stub.log"; : > "$STUBLOG"
 for s in project-init ai-containers-report sync-to-projects; do
   printf '#!/bin/sh\necho "%s.sh $*" >> "%s"\nexit 7\n' "$s" "$STUBLOG" > "$ENG/$s.sh"
@@ -376,7 +385,7 @@ mkwc() {
   if [[ -n "${4-}" ]]; then printf '%s' "$4" > "$VOLS/$v/inspect"; fi
 }
 # Sets of copies, laid out here by hand, as copies-lib.sh's header describes them.
-phys() { ( cd "$1" && pwd -P ); }                              # <existing dir>
+phys() { [[ -n "$1" ]] && ( cd "$1" && pwd -P ); }             # <existing dir>
 COP="$(phys "$HOME")/ai-containers-copies"
 # mkset <root> <n> <original>…: set <n> of the project at <root>, with a copy of each original.
 # SETS_AS names the project's folder otherwise than <root> does.
