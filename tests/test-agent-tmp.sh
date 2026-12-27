@@ -45,7 +45,7 @@ setup() {  # $1 = sandbox.conf body
   HOME="$(p_realdir "$HOME")"; export HOME
   export AI_CONTAINER_GROUP_INIT=clean
   export SANDBOX_USER=dev
-  unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS AI_CONTAINER_GROUP
+  unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS AI_CONTAINER_GROUP
   export SANDBOX_CONF="$TMP/sandbox.conf"
   printf '# schema-version: 4\n%s\n' "${1:-qmd=OFF
 playwright=OFF

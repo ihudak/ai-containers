@@ -258,6 +258,18 @@ run_services() {
     /usr/local/bin/start-services.sh start || true
 }
 
+# Bring the container's own copies of the user's repositories up to date, as the
+# sandbox user, with its logins and within the mode's network rules. The launcher
+# passes AI_CONTAINER_COPIES, one path per line, when the container works in copies;
+# without it nothing runs. Non-fatal, and the fetch has a time limit.
+run_copies_refresh() {
+  [[ -n "${AI_CONTAINER_COPIES:-}" ]] || return 0
+  [[ -x /usr/local/bin/copies-refresh.sh ]] || return 0
+  as_sandbox_user \
+    env HOME="/home/$sandbox_user" AI_CONTAINER_COPIES="${AI_CONTAINER_COPIES}" \
+    bash /usr/local/bin/copies-refresh.sh || true
+}
+
 # Create the sandbox user at startup with the host user's name, UID, and GID so
 # that files in bind-mounted volumes (/workspace and its sub-mounts) are accessible
 # without any chown. useradd -m creates the home directory with correct ownership.
@@ -587,6 +599,7 @@ case "$mode" in
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
+    run_copies_refresh
     run_services
 
     exec capsh \
@@ -639,6 +652,7 @@ case "$mode" in
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
+    run_copies_refresh
     run_services
 
     exec capsh \
@@ -667,6 +681,7 @@ case "$mode" in
     run_agent_tools_reconcile
     link_agent_tools
     run_agent_skill_install
+    run_copies_refresh
     run_services
 
     exec capsh \

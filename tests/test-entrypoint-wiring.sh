@@ -283,6 +283,45 @@ out="$(bash -c "$(fn_body _link_android_sdk_bins); _link_android_sdk_bins '$lt/s
   && pass "a real directory where a link would go is left alone, and the start goes on" || fail "link over a directory (rc=$rc)"
 rm -rf "$lt"
 
+# run_copies_refresh (container copies): in every mode, once the firewall stands and
+# there is a user, after the agent tools, and before the servers, whose ready lines
+# are the last. Extracted by name and run with a fake in the script's place.
+for m in restricted discovery open; do
+  block="$(awk -v m="$m" '
+    $0 ~ "^[[:space:]]*"m"\\)" {grab=1; next}
+    grab && /;;/ {grab=0}
+    grab {print}
+  ' "$REPO_DIR/entrypoint.sh")"
+  order="$(grep -E '^[[:space:]]*(apply_[a-z]*_firewall|setup_sandbox_user|run_agent_tools_reconcile|run_copies_refresh|run_services)$' <<<"$block" | tr -d ' ' | tr '\n' ' ')"
+  [[ "${order#apply_"$m"_firewall }" == "setup_sandbox_user run_agent_tools_reconcile run_copies_refresh run_services " ]] \
+    && pass "$m: run_copies_refresh runs after the agent tools and before run_services" || fail "$m: run_copies_refresh wiring (got: $order)"
+done
+cr_fake="$TMP/fake-copies-refresh.sh"; cr_fn="$TMP/run-copies-refresh.sh"
+printf '#!/bin/sh\necho "ran HOME=$HOME APP=$APP COPIES=$AI_CONTAINER_COPIES"\nexit 3\n' > "$cr_fake"; chmod +x "$cr_fake"
+awk '/^run_copies_refresh\(\) \{/,/^\}/' "$REPO_DIR/entrypoint.sh" | sed "s#/usr/local/bin/copies-refresh.sh#$cr_fake#g" > "$cr_fn"
+cr_run() {  # <AI_CONTAINER_COPIES, or UNSET>: sets cr_out
+  # An assignment of its own: in a list errexit is off, and the entrypoint has it on.
+  cr_out="$( set -euo pipefail
+    # shellcheck source=/dev/null
+    source "$cr_fn"
+    as_sandbox_user() { echo "as the user"; APP=1 "$@"; }
+    # shellcheck disable=SC2034  # read by the extracted function
+    sandbox_user=alice
+    if [[ "$1" == UNSET ]]; then unset AI_CONTAINER_COPIES; else export AI_CONTAINER_COPIES="$1"; fi
+    run_copies_refresh
+    echo reached )"
+}
+cr_run $'/workspace/specs\n/workspace/my app-1'
+[[ "$cr_out" == $'as the user\nran HOME=/home/alice APP=1 COPIES=/workspace/specs\n/workspace/my app-1\nreached' ]] \
+  && pass "run_copies_refresh hands the paths to the script, as the sandbox user, and a failure of it does not end the start" \
+  || fail "run_copies_refresh (got: $(tr '\n' ';' <<<"$cr_out"))"
+for v in UNSET ""; do
+  cr_run "$v"
+  [[ "$cr_out" == reached ]] && pass "run_copies_refresh without copies (${v:-empty}) does nothing" || fail "run_copies_refresh without copies (${v:-empty}): $(tr '\n' ';' <<<"$cr_out")"
+done
+chmod -x "$cr_fake"; cr_run /workspace/specs
+[[ "$cr_out" == reached ]] && pass "run_copies_refresh in an image without the script does nothing" || fail "run_copies_refresh without the script: $(tr '\n' ';' <<<"$cr_out")"
+
 # setup_agent_tmp (var-tmp volume design, steps 1 to 3): the launch's /var/tmp
 # folder is made and old ones pruned by agent-tmp.sh as the agent's user, with a
 # fixed environment, never container.env. Extracted by name; the script path is
