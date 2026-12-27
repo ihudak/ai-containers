@@ -669,6 +669,19 @@ for f in "${names[@]}" "$TMP/orig/spelled.parent/spelled"; do
   is "dest: one inside the original by another spelling is refused" "1 ERROR:  " "$? $(cut -c1-6 "$TMP/err") $(ls -d "$O/ignored/copy" 2>/dev/null) "
 done
 
+# Folders that hold tracked files as well as ignored ones; into the last git has to write.
+world mixed_modes; for f in 700 750 775 555; do commit_in "$O" "in$f/tracked"; printf 'x\n' > "$O/in$f/its.env"; chmod "$f" "$O/in$f"; done; g "$O" push -q origin main
+make
+stands "mixed_modes"
+is "mixed_modes: a folder with tracked and ignored files has the original's mode, and its owner can write" "700 750 775 755" "$(for f in 700 750 775 555; do p_stat_mode "$C/in$f"; done | tr '\n' ' ' | sed 's/ $//')"
+is "mixed_modes: both files are there" "in555/tracked x" "$(cat "$C/in555/tracked") $(cat "$C/in555/its.env")"
+chmod 755 "$O/in555"
+# Until the copy stands nobody else gets into it. A filter sees it while git writes.
+world closed; g "$O" config filter.up.clean cat; g "$O" config filter.up.smudge "ls -ld . > '$TMP/seen'; cat"; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main
+printf 'x\n' > "$O/its.env"; chmod 755 "$O"
+make
+is "closed: the copy's folder, while it is made and after" "drwx------ 755" "$(cut -c1-10 "$TMP/seen") $(p_stat_mode "$C")"
+
 world mode
 for f in 700 750 755; do
   chmod "$f" "$O"
@@ -690,6 +703,18 @@ if (( ${#lets[@]} > 0 )); then
   is "listed: in their copies nobody but the owner has any rights" "700 700 700 700 700" \
     "$(for f in . ignored/lets ignored/lets/deep ignored/keeps .git/git-crypt/keys; do p_stat_mode "$C/$f"; done | tr '\n' ' ' | sed 's/ $//')"
   is "listed: one that has none has its mode" 750 "$(p_stat_mode "$C/ignored/none")"
+  world listed_mixed; mkdir "$O/pkg"; commit_in "$O" pkg/tracked; g "$O" push -q origin main; printf 'x\n' > "$O/pkg/its.env"; chmod 700 "$O/pkg"; "${lets[@]}" "$O/pkg"
+  make
+  stands "listed: a folder with a list that holds tracked and ignored files"
+  is "listed: nor in that one" 700 "$(p_stat_mode "$C/pkg")"
+  # Two folders can have one number, as btrfs subvolumes do. An ls that says so of all of them;
+  # macOS's is called by its path, and has no such disks.
+  if [[ "$OSTYPE" != darwin* ]]; then
+    world listed_twice; mkdir -p "$O"/ignored/{a,b,c}; for f in a b c; do printf 'x\n' > "$O/ignored/$f/f"; done; chmod 750 "$O"/ignored/{a,b,c}; "${lets[@]}" "$O/ignored/b"; mkdir "$TMP/onenumber"
+    printf '#!/bin/sh\n"%s" "$@" | while read -r n m rest; do for i in 1 2 3; do printf "%%s %%s %%s\\n" "$n" "$m" "$rest"; done; case "$m" in *+) for i in 1 2 3; do printf "%%s drwxr-x--- %%s\\n" "$n" "$rest"; done ;; esac; done\n' "$(command -v ls)" > "$TMP/onenumber/ls"; chmod +x "$TMP/onenumber/ls"
+    WAS="$PATH"; PATH="$TMP/onenumber:$PATH"; make; PATH="$WAS"
+    is "listed: a list counts, also where another folder has the same number" "0 750 700 750" "$RC $(p_stat_mode "$C/ignored/a") $(p_stat_mode "$C/ignored/b") $(p_stat_mode "$C/ignored/c")"
+  fi
 else pass "listed: skipped, no access lists can be made here"; fi
 
 # macOS can lock a file, and cp takes the lock along.
@@ -1410,6 +1435,8 @@ stands "old_cp: one that refuses the flags for copying without writing"
 gits() { printf '#!/bin/sh\ncase " $* " in *" version "*) echo "git version %s" ;; *) exec "%s" "$@" ;; esac\n' "$1" "$(command -v git)" > "$TMP/stub/git"; chmod +x "$TMP/stub/git"; with_stub; rm -f "${TMP:?}/stub/git"; }
 world old_git; rm -f "${TMP:?}/stub/cp"
 for f in 1.8.3.1 2.30.2 '2.31.8 (Apple Git-1)'; do gits "$f"; refused "old_git: $f" 1 "" "git 2.32 or newer is needed, and this is $f"; done
+printf '#!/bin/sh\ncase " $* " in *" version "*) echo "using git of the module"; echo "git version 2.30.2" ;; *) exec "%s" "$@" ;; esac\n' "$(command -v git)" > "$TMP/stub/git"; chmod +x "$TMP/stub/git"; with_stub; rm -f "${TMP:?}/stub/git"
+refused "old_git: one that says something before" 1 "" "git 2.32 or newer is needed, and this is 2.30.2"
 O="$TMP/orig/not_git"; for f in 2.32.0 '2.39.5 (Apple Git-154)' 2.100.GIT 3.0.1 next; do gits "$f"; refused "old_git: not $f" 3 not-git ""; done
 
 # Another process commits all the time.
