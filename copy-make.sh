@@ -69,8 +69,9 @@
 # with it.
 #   The check needs a disk that gives a change after the question another time than one
 # before it. macOS's does. Linux goes by a tick of some milliseconds, so there is a
-# pause after the question, and a longer one where a disk keeps whole seconds. Both
-# times come from the one disk, so its clock may differ from this machine's.
+# pause after the question, and a longer one where a disk keeps whole seconds, or stat
+# shows no others. Both times come from the one disk, so its clock may differ from this
+# machine's.
 #   git reads what was copied, in a stand-in for the git directory with settings written
 # here, as in copy-judge.sh. Three things are read in place: the original's settings, with
 # what they include, for the user's own; a file outside that core.excludesFile names in
@@ -276,8 +277,8 @@ complaints() {
   done < "$ERR"
   complaint "${text:-it failed, and did not say why}"
 }
-complaint() {  # <message>
-  case "$1" in
+complaint() {  # <message>, which some versions of uutils' cp end with the system's number
+  case "${1%' (os error '*')'}" in
     *'No such file or directory'|*' (not copied).'|*'replaced while being copied') fatal="${fatal:-again}" ;;
     *'Permission denied'|*'Operation not permitted') unread="${unread:-$1}" ;;
     *) [[ -n "$fatal" && "$fatal" != again ]] || fatal="$1" ;;
@@ -449,12 +450,19 @@ tell() { printf '%s %s %s\0' "$1" "$2" "${3:-}"; }        # <what> <job> [<more>
 # ask <descriptor>…: a line for each open folder: its number and change time, and a mode,
 # which macOS's /dev/fd makes up. Nothing where one of them did not answer. There one is
 # forgotten now and then while many ask, so it is asked again; one alone is asked as the
-# input of stat, which does without /dev/fd.
-STAT=(stat -f '%i %Fc %Lp'); ! stat -c %a / >/dev/null 2>&1 || STAT=(stat -c '%i %.9Z %a')
+# input of stat there, which does without /dev/fd. Elsewhere it is not: for that, uutils'
+# stat looks up the folder's path, and answers for something else where that is too long.
+STAT=(stat -f '%i %Fc %Lp') probe="$(stat -c '%i %.9Z %a' / 2>/dev/null)"
+if [[ -n "$probe" ]]; then
+  STAT=(stat -c '%i %.9Z %a')
+  # uutils' stat 0.2.2, Ubuntu 25.10's, leaves out the fraction of the time. GNU's is beside
+  # it there. Where it is not, carry_held() waits for the next second.
+  [[ "$probe" == *.* || "$(gnustat -c '%i %.9Z %a' / 2>/dev/null)" != *.* ]] || STAT[0]=gnustat
+fi
 ask() {
   local try fd
   local -a paths=() lines=()
-  if (( $# == 1 )); then
+  if (( $# == 1 )) && [[ "$OSTYPE" == darwin* ]]; then
     if [[ "${STAT[1]}" == -c ]]; then "${STAT[@]}" - <&"$1"; else "${STAT[@]}" <&"$1"; fi 2>/dev/null
     return
   fi
@@ -474,7 +482,7 @@ carry_held() {
   (( ${#held[@]} > 0 )) || return 0
   mapfile -t before < <(ask "${held[@]}")
   [[ "$OSTYPE" == darwin* ]] || sleep 0.012
-  [[ "${before[*]}" != *.000000000\ * ]] || sleep 1.1
+  [[ "${before[*]}" == *.* && "${before[*]}" != *.000000000\ * ]] || sleep 1.1
   for j in "${mine[@]}"; do
     unread="" fatal="" from+=("${#did[@]}") since+=("${#told[@]}")
     if { enter "${JOB_AT[j]}" && exec {fd}<.; } 2>/dev/null; then carry_one "$j"

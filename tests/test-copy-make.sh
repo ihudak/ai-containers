@@ -1108,6 +1108,8 @@ REAL="$(command -v cp)"
 stub() { printf '#!/usr/bin/env bash\nREAL=%q TMP=%q O=%q\n%s\n' "$REAL" "$TMP" "$O" "$1" > "$TMP/stub/cp"; chmod +x "$TMP/stub/cp"; }
 with_stub() { local PATH="$TMP/stub:$PATH"; make; }
 mkdir "$TMP/stub"
+# The stat that the script takes: see STAT there.
+STAT="$(command -v gnustat || command -v stat)"
 
 world no_space; g "$O" config remote.origin.url https://user:hunter2@example.invalid/x.git; stub 'echo "cp: x: No space left on device" >&2; exit 1'
 with_stub
@@ -1200,6 +1202,29 @@ says 'echo "cp: ./1.env: No such file or directory" >&2; exit 1'
 stands "cp_says: that a file went, each time"
 [[ ! -e "$C/1.env" && "$(said)" == "WARNING: "*"kept changing"* ]] && pass "cp_says: then it is left out, and said" || fail "cp_says: then it is left out, and said: $(said), $(ls "$C/1.env" 2>&1)"
 
+# uutils' cp, in some versions, puts the system's number for a trouble after its words.
+says 'echo "cp: '"'./2.env' -> './x/2.env'"': Permission denied (os error 13)" >&2; exit 1'
+stands "cp_says: with a number, that a file may not be read"
+[[ "$(said)" == "WARNING: ignored files that could not be read"*2.env* ]] && pass "cp_says: which is said" || fail "cp_says: which is said: $(said)"
+says '[[ -e "$TMP/numbered" ]] || { : > "$TMP/numbered"; echo "cp: cannot stat ./1.env: No such file or directory (os error 2)" >&2; exit 1; }'
+stands "cp_says: with a number, that a file went"
+
+# A stat that leaves out the fraction of the time, as uutils' did: a name that is exchanged
+# in the very second in which its folder changed before is seen all the same.
+world whole_seconds; mkdir -p "$O/ignored" "$OUTSIDE/seconds"; printf 'mine\n' > "$O/ignored/2"; printf 'LEAK\n' > "$OUTSIDE/seconds/leak"
+stub 'case "$* " in *"./2 "*) if [[ ! -e "$TMP/second" ]]; then
+  printf -v now "%(%s)T" -1; until printf -v then "%(%s)T" -1; [[ "$then" != "$now" ]]; do sleep 0.01; done; : > "$TMP/second"; : > "$O/ignored/tmp_a"; rm -f "$O/ignored/tmp_a"
+elif [[ ! -e "$TMP/seconds" ]]; then : > "$TMP/seconds"
+  mv "$O/ignored/2" "$O/ignored/2.was"; ln -s "$TMP/outside/seconds/leak" "$O/ignored/2"; "$REAL" "${@/#-PR/-LR}"; rm -f "$O/ignored/2"; mv "$O/ignored/2.was" "$O/ignored/2"; exit; fi ;; esac
+exec "$REAL" "$@"'
+for f in stat gnustat; do
+  ! command -v "$f" >/dev/null || { sed "s,^REAL=[^ ]*,REAL=$(command -v "$f")," "$TMP/stub/cp" | sed '/^case /,$d'; printf 'set -o pipefail; "$REAL" "$@" | sed "s/\\\\([0-9]\\\\)\\\\.[0-9]*/\\\\1/"\n'; } > "$TMP/stub/$f"
+done; chmod +x "$TMP/stub/"*
+is "whole_seconds: the premise, no fraction" "" "$(PATH="$TMP/stub:$PATH"; { stat -c '%i %.9Z %a' / 2>/dev/null || stat -f '%i %Fc %Lp' /; } | grep -F .)"
+CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
+rm -f "${TMP:?}"/stub/{stat,gnustat}; [[ -e "$TMP/seconds" ]] || fail "whole_seconds: the premise, a name was exchanged"
+is "whole_seconds: nothing of what the link led to is in the copy" "0 mine " "$RC $(cat "$C/ignored/2") $(leaks)$(said)"
+
 # An agent in another container turns a folder while cp is about to read in it.
 world turned; mkdir -p "$O"/.git/{git-crypt,parts,lfs} "$O/pkg" "$O/late" "$OUTSIDE/turned"; printf 'key\n' > "$O/.git/git-crypt/key"
 printf 'held\n' > "$O/.git/parts/held"; ln -s ../parts "$O/.git/lfs/objects"; ln -s ../../parts/held "$O/.git/info/held"
@@ -1228,7 +1253,7 @@ is "git_turned: nothing of it is in a copy" "" "$(leaks)"
 # does not change at all, but the second way to it leads elsewhere.
 world turned_above; mkdir -p "$O/ignored/above/a/b" "$OUTSIDE/above/a/b"; printf 'mine\n' > "$O/ignored/above/a/b/f"; printf 'LEAK\n' > "$OUTSIDE/above/a/b/f"
 stub 'if [[ "$(pwd -P)" == */ignored/above/a/b && ! -e "$O/ignored/above.was" ]]; then mv "$O/ignored/above" "$O/ignored/above.was"; ln -s "$TMP/outside/above" "$O/ignored/above"; fi; exec "$REAL" "$@"'
-sed "s,^REAL=[^ ]*,REAL=$(command -v stat)," "$TMP/stub/cp" > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"; stub 'exec "$REAL" "$@"'
+sed "s,^REAL=[^ ]*,REAL=$STAT," "$TMP/stub/cp" > "$TMP/stub/stat"; chmod +x "$TMP/stub/stat"; stub 'exec "$REAL" "$@"'
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; with_stub >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
 rm -f "${TMP:?}/stub/stat"; [[ -L "$O/ignored/above" ]] || fail "turned_above: the premise, it was turned"
 swept "turned_above: a folder further up becomes a link after the first look" 'ignored/above/a/b'
