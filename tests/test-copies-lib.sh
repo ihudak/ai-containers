@@ -140,7 +140,7 @@ case "$1" in
   rm) ;;
   run)
     shift
-    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" ignore="" mem="" swap="" pids="" mark="" of=""
+    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" lists="" ignore="" mem="" swap="" pids="" mark="" of=""
     while (( $# > 0 )); do
       from="" to="" how=""
       case "$1" in
@@ -167,6 +167,7 @@ case "$1" in
       [[ "$how" == ro && -e "$from" ]] || bad "a mount that is not read-only, or of nothing: $from:$to:$how"
       case "$to" in
         /copy-judge.sh) judge="$from" ;;
+        /walked) [[ -d "$from" && "$from" == */.sets/.asked.*.lists ]] || bad "lists that are none: $from"; lists="$from" ;;
         "$WS"/*) for p in "${placed[@]}"; do [[ "$p" != *$'\t'"$to" ]] || bad "Duplicate mount point: $to"; done
                  placed+=("$from"$'\t'"$to") ;;
         *) [[ -f "$from" && -z "$ignore" ]] || bad "a mount nobody knows: $from:$to"
@@ -177,7 +178,7 @@ case "$1" in
       [[ "${GIT_CONFIG_VALUE_0:-}" == "${ignore#*$'\t'}" ]] || bad "a mount that no setting names: $ignore"
       export GIT_CONFIG_VALUE_0="${ignore%%$'\t'*}"
     fi
-    [[ -n "$gone" && "$net" == none && -n "$ro" && "$tmpfs" == /tmp && "$user" == "$(id -u):$(id -g)" && -n "$name" && -n "$judge" ]] \
+    [[ -n "$gone" && "$net" == none && -n "$ro" && "$tmpfs" == /tmp && "$user" == "$(id -u):$(id -g)" && -n "$name" && -n "$judge" && -n "$lists" ]] \
       || bad "not shut in: $gone,$net,$ro,$tmpfs,$user,$name"
     [[ "$mem" == "${REPO_HELPER_MEMORY:-4g}" && "$swap" == "$mem" && "$pids" == 512 ]] || bad "not bounded: memory $mem, with swap $swap, processes $pids"
     [[ "$mark" =~ ^[A-Za-z0-9_.-]+/[0-9]+\ [^\ ]+$ && "$of" == sha256:* ]] || bad "nobody can tell whose judge this is: $mark, $of"
@@ -191,22 +192,14 @@ case "$1" in
     owner="$BASHPID"
     trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
     for p in "${placed[@]}"; do mkdir -p "$(dirname "${p#*$'\t'}")"; cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1; done
-    args=("${@//\/copy-judge.sh/$judge}")
+    # A mount shows the same files; here they are copied, and so all changed just now. What is
+    # later than a moment is in the lists, so nobody asks the copies for that.
+    args=("${@//\/copy-judge.sh/$judge}"); args=("${args[@]/#\/walked\//$lists/}")
     [[ "$TMPDIR" == /tmp ]] || bad "the judge has no folder to write to: $TMPDIR"
-    # A mount shows the same files; here they are copied, and so all changed just now. What was
-    # changed after the moment asked for is touched once more, and that moment is a new one.
-    changed() { stat -c %.9Z -- "$1" 2>/dev/null || stat -f %Fc -- "$1"; }
-    : > "$FAKE/vm/copied"; sleep 0.02
-    for (( i = 6; i < ${#args[@]}; i += 3 )); do
-      [[ -n "${args[i+2]}" ]] || continue
-      for p in "${placed[@]}"; do
-        [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
-        while IFS= read -r -d '' f; do
-          ! awk -v a="$(changed "${p%%$'\t'*}/$f")" -v b="${args[i+2]}" 'BEGIN { exit !(a + 0 > b + 0) }' || touch -h -r "${p#*$'\t'}/$f" "${p#*$'\t'}/$f"
-        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o ! -path . -print0)
-      done
-      args[i+2]="$(changed "$FAKE/vm/copied")"
-    done
+    rm -rf "${FAKE:?}/lists"; cp -R "$lists" "$FAKE/lists"
+    # $FAKE/judged gets the arguments of each run of copy-judge.sh.
+    printf 'printf "%%q " "$@" >> %q; echo >> %q; exec bash %q "$@"\n' "$FAKE/judged" "$FAKE/judged" "$judge" > "$FAKE/vm/judge"
+    for (( i = 0; i < ${#args[@]}; i++ )); do args[i]="${args[i]//"$judge"/"$FAKE/vm/judge"}"; done
     mkdir "$FAKE/vm/tmp"; TMPDIR="$FAKE/vm/tmp"; unset HOME
     if [[ -e "$FAKE/no-done" ]]; then "${args[@]}" | grep -v 'DONE$'; else "${args[@]}"; fi
     [[ ! -e "$FAKE/during" ]] || bash "$FAKE/during" ;;
@@ -252,7 +245,7 @@ for r in bookstore specs; do
 done
 
 # moment: this one, as the disk has it, in seconds with their fraction.
-moment() { : > "$TMP/now"; stat -c %.9Y "$TMP/now" 2>/dev/null || stat -f %Fm "$TMP/now"; }
+moment() { : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"
@@ -275,7 +268,7 @@ world() {
   # What a case does next has a later change time than the moment on record: Linux goes by ticks.
   (( $# == 0 )) || sleep 0.02
   rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
-  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"
+  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"; : > "$FAKE/judged"
 }
 calls() { local n; n="$(grep -c "^$1 " "$FAKE/log")"; printf '%s' "${n:-0}"; }   # <docker command>
 
@@ -809,8 +802,9 @@ for f in .new.1.2 .asked.1.2 .asked.1.2.new; do
   : > "$P/.sets/${f/1.2/3.4}"; touch -t "$(hours_ago 23)" "$P/.sets/${f/1.2/3.4}"
 done
 : > "$P/.sets/.asked.3.4.now"; touch -t 200001010000 "$P/.sets/.asked.3.4.now"   # one in use
+for f in 1.2 3.4; do mkdir "$P/.sets/.asked.$f.lists"; echo x > "$P/.sets/.asked.$f.lists/0.found"; done; touch -t "$(hours_ago 25)" "$P/.sets/.asked.1.2.lists"
 lib 'copies_hold 1'
-is "leftovers: small files of launches that were stopped go after a day, others stay" ".asked.3.4 .asked.3.4.new .asked.3.4.now .new.3.4" "$(cd "$P/.sets" && echo .[an]*)"
+is "leftovers: small files of launches that were stopped go after a day, others stay" ".asked.3.4 .asked.3.4.lists .asked.3.4.new .asked.3.4.now .new.3.4" "$(cd "$P/.sets" && echo .[an]*)"
 there "leftovers: and nothing else" "$P/.sets/project"
 # Containers of looks that were interrupted: docker removes one by itself only once it has run.
 world 1 2
@@ -949,8 +943,72 @@ is "copies_judge: --ignored: the moment is what the record says" "specs|IGNORED|
 for said_then in '' "$O/bookstore" '12 34' 99999999999.000000000; do
   world 1; echo "$said_then" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
   is "copies_judge: --ignored: where the record says [${said_then##*/}], everything is listed" "bookstore|IGNORED|local.env" "$(piped | grep IGNORED)"
-  is "copies_judge: --ignored: [${said_then##*/}]: the judge is given 1 for that copy, and the moment for the other" 1 "$(grep -cE ' bookstore [^ ]+ 1 specs [^ ]+ [0-9]{10}\.[0-9]{9} $' "$FAKE/log")"
+  is "copies_judge: --ignored: [${said_then##*/}]: the judge is given 1 for that copy, and the moment for the other" 1 "$(grep -cE ' bookstore [^ ]+ 1 /walked/[0-9]+ specs [^ ]+ [0-9]{10}\.[0-9]{9} /walked/[0-9]+ $' "$FAKE/log")"
 done
+# What needs a walk through all folders is done here, by the system's find, once for each copy.
+world 1; git init -q "$P/1/specs/.claude/y"; mkdir "$TMP/aside"; echo x > "$TMP/aside/old.env"; echo x > "$P/1/specs/.claude/old"; sleep 0.05; moment > "$P/.sets/1/made.specs"; made="$(cat "$P/.sets/1/made.specs")"; sleep 0.05
+mv "$TMP/aside" "$P/1/specs/came"; echo x > "$P/1/specs/.claude/two"$'\n'"lines"; ln -s "$TMP/remote" "$P/1/specs/.claude/link"
+lib 'copies_judge 1 --ignored'
+is "lists: what is new, in ignored folders and those that were moved in" "specs|HEAD|.claude/y|main
+specs|IGNORED|.claude/|3
+specs|IGNORED|came/old.env" "$(piped | grep -E '^specs.*(IGNORED|claude)' | sort)"
+k="$(grep -n -- "$WS/specs " "$FAKE/judged" | cut -d: -f1)"; k=$(( ${k:-0} - 1 ))
+is "lists: what find found, to its end" "./.claude/y/.git ./.claude/y/.git/HEAD ./.git ./.git/HEAD END $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.found" | grep -Ev 'refs|logs|modules' | sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: what is later, to its end" "./.claude ./.claude/link ./.claude/two?lines ./came END $made $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.later" | grep -Ev '^\.$|/\.git' | sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: each copy is judged once, by them" "2 2" "$(wc -l < "$FAKE/judged" | tr -d ' ') $(grep -c -- '--walked .*/[01] ' "$FAKE/judged")"
+is "lists: the container may only read them" 1 "$(grep -c -- ':/walked:ro ' "$FAKE/log")"
+is "lists: nothing is left of them" "" "$(find "$P/.sets" -name '.asked*')"
+# Where the user's PATH has the folder one is in, that is not the copy.
+world 1; for f in find sh; do printf '#!/bin/sh\necho %s >> "%s"\n' "$f" "$TMP/ran_there" > "$P/1/specs/$f"; chmod +x "$P/1/specs/$f"; done
+PATH=".:$PATH:" lib 'copies_judge 1 --ignored'
+is "lists: no program in a copy is run" "|specs|WORK|.|untracked|2" "$(cat "$TMP/ran_there" 2>/dev/null)|$(piped | grep 'specs.*WORK')"
+# The time for them begins with them, not with an image that has to be built, and anew for a
+# copy that has to wait for the place of another.
+timed='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { echo "$4" >> "$FAKE/seconds"; [[ "$1" != */specs ]] || sleep 3; whole__copies_lists "$@"; }; '
+world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f _copies_image)"; _copies_image() { sleep 3; whole__copies_image; }; copies_judge 1' >/dev/null
+is "lists: the time for the walks begins with the first" 150 "$(head -n 1 "$FAKE/seconds")"
+world 1; rm -f "${FAKE:?}/seconds"; cp "$P/.sets/1/path.specs" "$P/.sets/1/path.bookstore"; lib "$timed"'eval "place_$(declare -f _copies_list)"; _copies_list() { place__copies_list "$1"; _copies_names=(specs bookstore); }; copies_judge 1' >/dev/null
+is "lists: and anew for a second container" "150 150" "$(tr '\n' ' ' < "$FAKE/seconds" | sed 's/ $//')"
+# A look that is ended leaves nothing behind.
+world 1; lib 'trap copies_release EXIT; eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$@"; exit 7; }; said="$(copies_judge 1)" || exit 5'
+is "lists: they go with a launch that ends in the midst of a look" "5|" "$RC|$(find "$P/.sets" -name '.asked*')"
+mkdir "$TMP/finds"
+finds() { printf '#!/usr/bin/env bash\ncase "$*" in *-iname*) %s ;; esac\nexec %q "$@"\n' "$1" "$(type -P find)" > "$TMP/finds/find"; chmod +x "$TMP/finds/find"; }   # <what it does on such a walk>
+finds 'printf "./.git\0"; echo "find: ./shut: Permission denied" >&2; exit 1'
+world 1; PATH="$TMP/finds:$PATH" lib 'copies_judge 1'
+is "lists: a folder that find may not read: unread, and why" "1|bookstore|WORK|.|unread|not all of it could be searched: find: ./shut: Permission denied" "$RC|$(piped | grep 'bookstore.*WORK')"
+is "lists: what needs no walk is told all the same" "bookstore|HEAD|.|main" "$(piped | grep 'bookstore.*HEAD')"
+finds 'echo $$ >> "$FAKE/walks"; exec sleep 60'
+world 1; rm -f "${FAKE:?}/walks"; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$1" "$2" "$3" 2; }; copies_judge 1'
+is "lists: a walk that takes too long: unread, and why" "1|2" "$RC|$(piped | grep -c 'WORK|.|unread|not all of it could be searched: it took more than 150 s')"
+if (( SECONDS < 40 )); then pass "lists: which nobody waits for"; else fail "lists: it took $SECONDS s"; fi
+for i in $(cat "$FAKE/walks"); do for (( n = 0; n < 100; n++ )); do [[ -n "$(line_of "$i")" ]] || break; sleep 0.05; done; [[ -z "$(line_of "$i")" ]] || fail "lists: a find is still there"; done
+# A touch that cannot set the moment, or sets a later one, must not hide what is new.
+mkdir "$TMP/touches"
+for how in 'exit 1' 'shift 3; exec "$real" -- "$@"'; do
+  printf '#!/usr/bin/env bash\nreal=%q\ncase "$*" in *Z\ --*) %s ;; esac\nexec "$real" "$@"\n' "$(type -P touch)" "$how" > "$TMP/touches/touch"; chmod +x "$TMP/touches/touch"; cp "$TMP/touches/touch" "$TMP/touches/gnutouch"
+  world 1; echo new > "$P/1/bookstore/new.env"; PATH="$TMP/touches:$PATH" lib 'copies_judge 1 --ignored'
+  is "lists: without a file of that date everything is listed ($how)" "bookstore|IGNORED|local.env bookstore|IGNORED|new.env" "$(piped | grep IGNORED | sort | tr '\n' ' ' | sed 's/ $//')"
+done
+# uutils' stat cuts a fraction to 100 ns, and has GNU's beside it.
+printf '#!/bin/sh\necho 1798383960.123456700\n' > "$TMP/touches/stat"; printf '#!/bin/sh\necho 1798383960.123456789\n' > "$TMP/touches/gnustat"; chmod +x "$TMP/touches/"*stat
+PATH="$TMP/touches:$PATH" lib '_copies_moment'; is "lists: a moment to the last digit, by GNU's stat where there are two" 1798383960.123456789 "$OUT"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(type -P gnutouch || type -P touch)" > "$TMP/touches/gnutouch"; printf '#!/usr/bin/env bash\nshift 3\nexec %q -d 2026-12-27T15:06:00.123456700Z -- "$@"\n' "$(type -P touch)" > "$TMP/touches/touch"; rm "$TMP/touches/"*stat
+PATH="$TMP/touches:$PATH" lib '_copies_dated "$COPIES_PROJECT/.sets/ref" 1798383960.123456789 && _copies_date "$COPIES_PROJECT/.sets/ref"'; is "lists: and set by GNU's touch" 1798383960.123456789 "$OUT"
+# Where a disk keeps whole seconds, what changed in the same one counts.
+world 1; echo new > "$P/1/bookstore/new.env"; printf '%s.000000000\n' "$(moment | cut -d. -f1)" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
+is "lists: from the second of a moment without a fraction on" "bookstore|IGNORED|new.env" "$(piped | grep 'IGNORED.new')"
+lib '_copies_dated "$COPIES_PROJECT/.sets/ref" 1798383960.000000000 && _copies_date "$COPIES_PROJECT/.sets/ref"'; is "lists: which find gets as the second before" 1798383959.000000000 "$OUT"
+# What changed while a set was looked at makes no free one, whatever the look found.
+world 1; echo 'echo late > "$P/1/specs/late.txt"' > "$FAKE/during"; P="$P" pick
+is "lists: a set that changed during the look is passed over" "2|1" "$OUT"
+says "lists: which is said" "set 1 could not be checked (it changed while it was looked at)"
+# The walk that tells it has a limit too: over it the set is not free.
+printf '#!/usr/bin/env bash\ncase "$*" in *-quit*) exec sleep 60 ;; esac\nexec %q "$@"\n' "$(type -P find)" > "$TMP/finds/find"
+world 1; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f _copies_run)"; _copies_run() { local s="$1"; shift; [[ " $* " != *" -quit "* ]] || s=2; whole__copies_run "$s" "$@"; }; copies_pick; echo "$COPIES_SET|$COPIES_NEW"'
+is "lists: a set of which nobody can say in time whether it changed is passed over" "2|1" "$OUT"
+says "lists: and that is said" "set 1 could not be checked (to see whether it changed meanwhile took more than 150 s)"
+if (( SECONDS < 40 )); then pass "lists: that walk ends as well"; else fail "lists: it took $SECONDS s"; fi
 : > "$FAKE/dies"
 lib 'copies_judge 1'
 is "copies_judge: 1 where not, and a record for each" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
@@ -1153,7 +1211,7 @@ git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
 # describe: what removing set 1 would lose, by a launch that holds it.
 describe() { lib 'copies_hold 1; copies_describe 1'; }
-LOOKING="COPIES: looking for unfinished work; this can take up to 150 s for each set"
+LOOKING="COPIES: looking for unfinished work; this can take up to 600 s for each set"
 world 1; describe
 is "describe: nothing unfinished: status 0, and nothing to print" "0|" "$RC|$OUT"
 is "describe: it says that it looks, and no more" "$LOOKING" "$(cat "$TMP/err")"
@@ -1194,6 +1252,49 @@ is "describe: an unchanged file that the original has no more" "0|bookstore, on 
 world 1; echo new > "$P/1/bookstore/local.env"; describe
 is "describe: a changed one is named once" "    local.env (not in the original)" "$(sed -n '3,$p' <<< "$OUT")"
 mv "$TMP/local.env" "$O/bookstore/local.env"
+world 1; describe
+is "describe: one look at each repository tells both" 2 "$(wc -l < "$FAKE/judged" | tr -d ' ')"
+
+# A log of HEAD that is not read holds the set until somebody mends it, which nobody can guess.
+spoil() { printf 'garbage\n' >> "$1/logs/HEAD"; }                                                       # <git directory>
+many_lines() { own "$1"; awk -v h="$(git -C "$1" rev-parse main)" -v t="$(( $(date +%s) - 60 * 86400 ))" 'BEGIN { for (i = 0; i < 20001; i++) print h, h, "t <t@example.invalid> " t " +0100\tcheckout: moving from main to main" }' > "$1/logs/HEAD"; }   # <git directory>
+# type_in <folder>: runs in it what was said, as the user would. This test's own git wants a folder
+# named, but the command has none.
+type_in() { own "$1"; ( cd "$1" && unset -f git && eval "$typed" ) || fail "mend: that command failed: $typed"; }
+mends() { sed -n 's/^ *\(git .*reflog expire .*\)$/\1/p' "$TMP/err"; }                                    # the command it said
+world 1; spoil "$P/1/bookstore/.git"; pick
+is "mend: a set with a damaged log is passed over" "2|1" "$OUT"
+is "mend: which is said, with the place and what to do, in full" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD, line 2, is none of git's), so it is left alone. To go on there: ./runme.sh --copy 1
+COPIES: To mend it: ./runme.sh --copy 1, and in the folder of bookstore:
+          git reflog expire --expire=never --expire-unreachable=never HEAD
+        It drops the damaged lines and nothing else." "$(grep -v 'looking for' "$TMP/err")"
+typed="$(mends)"; type_in "$P/1/bookstore"
+pick; is "mend: after it the set is free" "1|" "$OUT"
+world 1; many_lines "$P/1/bookstore/.git"; pick
+is "mend: a log of more lines than are read, the same" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD has more than 20000 lines), so it is left alone. To go on there: ./runme.sh --copy 1
+COPIES: To shorten it: ./runme.sh --copy 1, and in the folder of bookstore look through it for commits that you still need:
+          git reflog
+        then:
+          git reflog expire --expire=30.days --expire-unreachable=30.days HEAD
+        What is older is then no longer looked for. Where that is not enough, take fewer days." "$(grep -v 'looking for' "$TMP/err")"
+typed="$(mends)"; type_in "$P/1/bookstore"
+pick; is "mend: after it the set is free too" "1|" "$OUT"
+# In a linked worktree, and in one whose folder is gone. git runs where the container has the copy.
+in_place() { mkdir -p "$WS"; own "$P/1/bookstore" "$WS/bookstore-1"; mv "$P/1/bookstore" "$WS/bookstore-1"; }
+and_back() { own "$P/1" "$WS/bookstore-1"; mv "$WS/bookstore-1" "$P/1/bookstore"; }
+mended() { in_place; type_in "$WS/bookstore-1"; and_back; pick; }
+world 1; in_place; g "$WS/bookstore-1" worktree add -q --detach "$WS/bookstore-1/.claude/worktrees/it's"; spoil "$WS/bookstore-1/.git/worktrees/it's"; and_back; pick; typed="$(mends)"
+is "mend: a linked worktree's log" "git -C .claude/worktrees/it\\'s reflog expire --expire=never --expire-unreachable=never HEAD" "$typed"
+mended; is "mend: after which the set is free" "1|" "$OUT"
+world 1; in_place; g "$WS/bookstore-1" worktree add -q --detach "$WS/bookstore-1/.claude/worktrees/x"; rm -rf "${WS:?}/bookstore-1/.claude/worktrees/x"; spoil "$WS/bookstore-1/.git/worktrees/x"; and_back; pick; typed="$(mends)"
+is "mend: that of one whose folder is gone" "git reflog expire --expire=never --expire-unreachable=never worktrees/x/HEAD" "$typed"
+mended; is "mend: after which the set is free as well" "1|" "$OUT"
+lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
+is "mend: that of one of a bare repository" "  git -C vendor/b.git reflog" "$(sed -n '2s/reflog.*/reflog/p' <<< "$OUT")"
+# Nobody else's words are taken for it, and none of them does anything to a terminal.
+lib 'for r in "$@"; do _copies_mend 1 "$r"; done' $'a\tWORK\t.\tunread\t"x/logs/HEAD, line 5, is none of git\'s" was touched, and nobody can say' $'a\tWORK\t.\tbranch\tlogs/HEAD, line 5, is none of git\'s'
+is "mend: a name that reads like it" "" "$OUT"
+lib '_copies_mend 1 "$1"' $'a\e[2J\tWORK\tb\e[2J;x\tunread\tb\e[2J;x/.git/logs/HEAD, line 5, is none of git\'s'; [[ -n "$OUT" && "$OUT" != *$'\e'* && "$OUT" != *' b'*';x reflog'* ]] && pass "mend: safe to print and to type" || fail "mend: safe to print and to type: $(printf %q "$OUT")"
 
 # From here to the end of this part copy-judge.sh says what a case needs.
 mkdir "$TMP/says"; cp -R "$ENG/." "$TMP/says/"
@@ -1217,7 +1318,7 @@ world 1; ENG="$TMP/says" describe
 is "describe: a hundred thousand single files are read within the time limit" "0|    and 99,970 more" "$RC|$(tail -n 1 <<< "$OUT")"
 is "describe: since the container writes into a file, and not into a pipe" "file" "$(sort -u "$FAKE/writes-to")"
 left=("$P/.sets"/.asked*); is "describe: which does not stay, with the names in it" "$P/.sets/.asked*" "${left[*]}"
-printf '#!/usr/bin/env bash\n[[ "$*" != *"--ignored 1" ]] || exit 1\nprintf "HEAD\\t.\\tmain\\nDONE\\n"\n' > "$TMP/says/copy-judge.sh"
+printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\nDONE\\n"; [[ "$*" != *--singles ]] || exit 1\n' > "$TMP/says/copy-judge.sh"
 world 1; ENG="$TMP/says" describe
 is "describe: where nobody can say what only the copy has: status 2" "2|specs, on main:
   not checked: which ignored files the original does not have" "$RC|$(head -n 2 <<< "$OUT")"

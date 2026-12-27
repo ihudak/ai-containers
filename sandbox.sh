@@ -11177,7 +11177,8 @@ _copy_instead() {
 # _launch_copies_remember: looks what is unfinished in the set, now that its container is
 # gone and while its files are still in the cache, keeps the answer for the next launch
 # (copies-lib.sh), and says it in that one's words. Where no answer could be kept nothing
-# is said: the next launch looks for itself. A Ctrl-C ends the look alone, and the
+# is said: the next launch looks for itself. But a log that could not be read stays so until
+# somebody mends it, and how is said now, while you know what you did there. A Ctrl-C ends the look alone, and the
 # container's status stays the launch's either way. Every call of docker in there has a
 # limit of the library's, and none is made outside of it.
 _launch_copies_remember() {
@@ -11185,13 +11186,23 @@ _launch_copies_remember() {
   _say_after 3 "COPIES: looking for unfinished work in set $_launch_set, for the next launch; Ctrl-C skips that"
   trap : INT
   (
+    local answer=1 mend
     trap - INT
     # Right after the session is when you may open the set in an editor.
     copies_altered "$_launch_set" || true
-    copies_remember "$_launch_set" || exit 0
+    _copies_found=()                 # what a look at another set found, before the launch
+    copies_remember "$_launch_set" || answer=""
+    mend="$(_copies_say_mend "$_launch_set" 2>&1)"
+    mend="${mend//"./runme.sh --copy $_launch_set"/"$(_launch_copies_again)"}"
+    [[ -n "$answer$mend" ]] || exit 0
     # What it has just found, in the library's words; empty where the set is free.
-    [[ -z "$_copies_line" ]] \
-      || printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(_launch_copies_again)" >&2
+    _copies_sum || true
+    if [[ -n "$_copies_certain" ]]; then
+      printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(_launch_copies_again)" >&2
+    elif [[ -n "$_copies_line" ]]; then
+      printf 'COPIES: set %s could not be checked (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(_launch_copies_again)" >&2
+    fi
+    [[ -z "$mend" ]] || printf '%s\n' "$mend" >&2
   ) || true
   trap - INT
   _say_no_more

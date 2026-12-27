@@ -150,7 +150,7 @@ print_table() {
 }
 
 cmd_list() {
-  local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints=""
+  local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints="" mend=""
   local -a found outside=() holders=()
   for arg in "$@"; do
     case "$arg" in
@@ -215,6 +215,7 @@ cmd_list() {
       [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
       [[ -z "${COPIES_COMMANDS[/$name]:-}" ]] \
         || hints+="  ./runme.sh --copy $n, then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
+      [[ -z "${COPIES_MEND[/$name]:-}" ]] || mend+="${COPIES_MEND[/$name]}"
     done
   done
   print_table
@@ -226,6 +227,10 @@ cmd_list() {
   if [[ -n "$hints" ]]; then
     printf '\nA branch that is checked out in a linked worktree holds its set, and a later\ncontainer cannot remove that folder. Push what is in there first: what is changed\nthere stays, and holds the set too. Once the branch is merged, or its work is not\nneeded (branch -D also drops what is not pushed), two commands let go of it:\n'
     while IFS= read -r thing; do [[ -z "${thing// }" ]] || printf '%s\n' "$thing"; done <<< "$hints"
+  fi
+  if [[ -n "$mend" ]]; then
+    printf '\nA set with a log of HEAD that cannot be read is never free until somebody mends that.\n'
+    while IFS= read -r thing; do printf '  %s\n' "$thing"; done <<< "${mend%$'\n'}"
   fi
   for n in "${outside[@]}"; do
     printf '\nSet %s has a linked worktree outside the copy, where nobody can look, so it is\nnever free. When nothing there is needed any more: ./copies.sh rm %s\n' "$n" "$n"

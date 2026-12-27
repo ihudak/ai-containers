@@ -18,7 +18,7 @@ cases=(off_is_today args settings bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
-  for_container read_only_copy mounts_file own_settings settings_first refused_makes_nothing windows_drive messages work_left seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
+  for_container read_only_copy mounts_file own_settings settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -116,6 +116,10 @@ look() {
         [[ "$how" == ro && -e "$from" ]] || bad "a look with a mount that is not read-only, or of nothing: $from:$to:$how"
         case "$to" in
           /copy-judge.sh) cp "$from" "$vm/copy-judge.sh" ;;
+          /walked) mkdir "$vm/walked"           # each with the place of its copy at its end
+            for a in "$from"/*.found "$from"/*.later; do
+              [[ ! -e "$a" ]] || tr '\n\000' '\001\n' < "$a" | sed "s|^\\(END \\([0-9.]* \\)\\{0,1\\}\\)/workspace/|\\1$vm/workspace/|" | tr '\n\001' '\000\n' > "$vm/walked/${a##*/}"
+            done ;;
           /workspace/*) mkdir -p "$vm${to%/*}" && cp -Rp "$from" "$vm$to" || exit 125 ;;
           *) bad "a look with a mount nobody knows: $from:$to" ;;
         esac ;;
@@ -126,7 +130,7 @@ look() {
   shift 4                                                  # the image, -k 2 <seconds>
   for a in "$@"; do
     a="${a//\/copy-judge.sh/"$vm/copy-judge.sh"}"
-    [[ "$a" != /workspace/* ]] || a="$vm$a"
+    [[ "$a" != /workspace/* && "$a" != /walked/* ]] || a="$vm$a"
     args+=("$a")
   done
   [[ ! -e "$FAKE/look" ]] || bash "$FAKE/look" || exit
@@ -1650,6 +1654,37 @@ case_work_left() {
   STARTER=bash launch -c "cd / && ${line:-false}"
   has "work_left: also where it was launched from elsewhere" ai-containers.copyset=bookstore/1 /workspace/bookstore-1
   STARTER=""
+}
+
+# A log of HEAD that cannot be read keeps the set until somebody mends it. No answer is kept of
+# such a look, and all the same it is said right after the session, with what to do.
+case_work_mend() {
+  local newest=1 log="$SETS/bookstore/1/bookstore/.git/logs/HEAD" line
+  local unread="bookstore: not checked: .git/logs/HEAD, line 2, is none of git's"
+  world
+  while [[ -f "$ENGINE_DIR/launcher-templates/$(( newest + 1 )).tmpl" ]]; do newest=$(( newest + 1 )); done
+  runme "$newest" bookstore
+  printf 'printf "garbage\\n" >> "%s"; exit 5\n' "$log" > "$FAKE/session"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
+  is "work_mend: the premise: the log is damaged, and the launch ends as its container did" "5 garbage" "$RC $(tail -n 1 "$log")"
+  says "work_mend: a log that cannot be read is said after the session" "COPIES: set 1 could not be checked ($unread). To go on there: ./runme.sh --copy 1"
+  says "work_mend: with what to do" "COPIES: To mend it: ./runme.sh --copy 1, and in the folder of bookstore:" "          git reflog expire --expire=never --expire-unreachable=never HEAD"
+  is "work_mend: which are the last words" "        It drops the damaged lines and nothing else." "$(tail -n 1 "$ERR")"
+  is "work_mend: each once" "1 1" "$(grep -c 'could not be checked' "$ERR") $(grep -c 'To mend it' "$ERR")"
+
+  # Work beside it: both are said.
+  printf 'echo x > "%s/bookstore/1/bookstore/note.txt"; exit 5\n' "$SETS" > "$FAKE/session"
+  launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on --copy 1
+  says "work_mend: beside work that is left" "COPIES: set 1 holds unfinished work ($unread, 1 new file). To go on there: ./runme.sh --copy 1" \
+    "COPIES: To mend it: ./runme.sh --copy 1, and in the folder of bookstore:"
+
+  # A runme.sh that hands no arguments on: both lines name the command that does.
+  runme 1 bookstore
+  STARTER="" launch --copy 1 restricted "$DEV/bookstore"
+  line="cd $LAUNCHER && ./sandbox.sh --copy 1 restricted $DEV/bookstore"
+  says "work_mend: template 1: the line for sandbox.sh" "COPIES: set 1 holds unfinished work ($unread, 1 new file). To go on there: $line" "COPIES: To mend it: $line, and in the folder of bookstore:"
+  silent_on "work_mend: and no other" "runme.sh --copy"
+  rm "$FAKE/session"
 }
 
 # The image that a set is looked at in is there before the container starts. After `exit`
