@@ -53,7 +53,7 @@
 
 - **Bash ≥ 5.1** on the host (for `sandbox.sh`). Linux distributions from Ubuntu 22.04 / Debian 11 / RHEL 9 onward ship this. macOS ships bash 3.2 — install a newer one via `brew install bash`.
 
-- **git 2.18 or later** on the host. On macOS that is the Command Line Tools' (`xcode-select --install`; Homebrew's installer adds them anyway) or Homebrew's (`brew install git`). Without a git that runs, launches still work, but each prints a `WARNING:` and leaves unchecked what only git can read: includes in a repository's config, the keys that make git run a program, a `core.hooksPath` leading into a writable mount, and submodules the scan does not reach. `--version` reports the engine release as `unknown`, and `project-init.sh` and `sync-to-projects.sh` add no `/.ai-containers/` line to your `.gitignore`. On a Mac without the Command Line Tools, `/usr/bin/git` only offers to install them; the scripts check for that and never run it.
+- **git 2.18 or later** on the host; 2.32 or later if you want to use [container copies](container-copies.md). On macOS that is the Command Line Tools' (`xcode-select --install`; Homebrew's installer adds them anyway) or Homebrew's (`brew install git`). Without a git that runs, launches still work, but each prints a `WARNING:` and leaves unchecked what only git can read: includes in a repository's config, the keys that make git run a program, a `core.hooksPath` leading into a writable mount, and submodules the scan does not reach. `--version` reports the engine release as `unknown`, and `project-init.sh` and `sync-to-projects.sh` add no `/.ai-containers/` line to your `.gitignore`. On a Mac without the Command Line Tools, `/usr/bin/git` only offers to install them; the scripts check for that and never run it.
 
 ## Before you initialise
 
@@ -167,6 +167,18 @@ Every `sandbox.conf` key is documented in [Components](components/README.md). Bo
 ```
 
 `runme.sh` is the only command you need day to day. It resolves a build-time `GITHUB_TOKEN` from `gh` if you have one, builds the image when it needs to, and starts the container in the mode recorded in `sandbox.env`. **After changing `sandbox.conf`, run it again** — it rebuilds.
+
+### 4. Start a second container beside the first
+
+You can run `./runme.sh` again in a second terminal while the first container runs. But both containers then work in the same folders: when one agent switches the branch, the files change under the other one.
+
+To give each container a copy of its own of your specs and your project, add this line to `sandbox.local.env`:
+
+```bash
+SANDBOX_COPIES=on
+```
+
+Then start as many containers as you like, each with `./runme.sh`. Your work leaves a container by commit and push. [Container copies](container-copies.md) goes through a day with three containers, and shows how to move over if you make such copies by hand today.
 
 ### Keeping projects up to date
 

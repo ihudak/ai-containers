@@ -1,5 +1,19 @@
 # Repositories, volumes and mounts
 
+## Which way to take
+
+There are several ways to give a container a repository. They differ in who can write to it at the same time, and in where the work is afterwards:
+
+| Way | Take it when | Where the work is |
+|---|---|---|
+| A host folder: the working directory, `SPECS_PATH`, `EXTRA_MOUNTS` | One container at a time writes in it, and you want to see each change at once. | In your own folder. |
+| The same with `:ro` | The agent only reads it. Any number of containers can do that at the same time. | There is none: nothing is changed. |
+| [Container copies](container-copies.md): `SANDBOX_COPIES`, or `:copy` on an `EXTRA_MOUNTS` entry | Several containers write in the same repository at the same time, also containers of one project. | In a folder of its own for each container, on your machine. It reaches your own folder by commit, push and pull. |
+| A repo volume, `REPOS="app:rw"` or `@app` | The repository is large, you are on macOS, and one container at a time writes in it. | Inside Docker, where your editor cannot open it. It gets out by commit and push. |
+| A repo volume with `:rwcopy` | The same, but containers of **different** projects write in it at the same time. Two containers of one project get the same copy. | Inside Docker, one copy for each launch directory. |
+
+On Linux, a host folder is as fast as a volume, so the first three ways are normally all you need. A repo volume does not get container copies yet: with copies switched on, it stays shared.
+
 ## Mounting additional repositories
 
 Set `EXTRA_MOUNTS` to a space-separated list of host paths. Append `:ro` or `:rw` to control per-directory access. The default is read-write. **Paths with spaces are not supported** (the variable is split on whitespace). A path may hold a `:`: only a trailing `:ro` or `:rw` (or another option list docker's `-v` takes, such as `:ro,z`) is read as the mode, and a path holding a `:` takes only `:ro` or `:rw`. A path whose name is not valid UTF-8 refuses the launch, naming it, because docker would mount a directory of another name.
@@ -11,6 +25,8 @@ bash ./sandbox.sh restricted /path/to/myproject-backend
 ```
 
 Each path is mounted at `/workspace/<basename>` inside the container.
+
+With [container copies](container-copies.md) switched on, these folders stay shared between all containers. `:copy` after a path (`~/dev/myproject-ui:copy`) gives each container a copy of its own of that one. It cannot be combined with another option. While copies are off, the folder is mounted read-write, and the launch says that the mark has no effect. A folder whose own name ends in `:copy` needs its mode behind it: `~/dev/x:copy:rw`.
 
 A long list is easier to read one entry per line. In `sandbox.local.env`, where the lists belong, a double-quoted value may span lines; blank lines and `#` comment lines inside it are skipped, and the entries are joined with single spaces, so the result is exactly the one-line form. The same works for `REPOS` and every other list.
 
@@ -118,7 +134,7 @@ REPOS="cluster:ro lib-a:ro lib-b:ro app:rw" ./sandbox.sh restricted /path/to/pri
 
 - **`:ro`** — shared, read-only. Many containers can mount the *same* volume simultaneously from a single on-disk copy. `GIT_OPTIONAL_LOCKS=0` is set so read-only git operations (`log`/`blame`/`status`) don't try to write to `.git`. This is the right choice for reference repos you only inspect.
 - **`:rw`** — the shared base volume, mounted **writable directly** (no copy, no extra disk). Intended for a **single writer** at a time — the repo you're actively editing in one container. Two containers writing the *same* repo `:rw` concurrently can wedge git state (lock-file contention, lost edits); the underlying volume/filesystem is not damaged and the state is recoverable (`git reset`, or `repo.sh sync`/`rm`+`add`), but for genuine concurrent writers use `:rwcopy`.
-- **`:rwcopy`** — an **isolated** per-workspace writable working copy, seeded once by a fast local copy from the shared base (no re-clone), keyed by the launch directory so the same project reuses its copy across runs. Each `:rwcopy` is a full copy (~repo size), so it costs disk; use it only when you need two containers writing the *same* repo at once. Volume backend only.
+- **`:rwcopy`** — an **isolated** per-workspace writable working copy, seeded once by a fast local copy from the shared base (no re-clone), keyed by the launch directory so the same project reuses its copy across runs. Each `:rwcopy` is a full copy (~repo size), so it costs disk; use it only when you need two containers writing the *same* repo at once. Two containers of one project share the launch directory, so they share this copy too; for them, see [container copies](container-copies.md). Volume backend only.
 
 If a `REPOS` entry is not registered (or its volume is missing), `sandbox.sh` aborts **before** starting the container with a clear hint. A name appearing in **both** `EXTRA_MOUNTS` and `REPOS` is an error, since both mount under `/workspace/<name>`.
 
@@ -207,6 +223,8 @@ SPECS_PATH=/path/to/specs \
 ```
 
 Export `SPECS_PATH` in your host shell profile to make it the default for every container, exactly as with `VAULT_PATH`. `SPECS_PATH` also accepts `@<name>` to mount a registered repo volume at `/workspace/<name>` instead of a host path — useful on macOS for a large, team-shared specs repo. A host path on a Windows drive (WSL's `/mnt/<drive>`) is mounted read-only, as `VAULT_PATH` is; a registered repo volume (`@<name>`) stays writable.
+
+When several containers write specs at the same time, give each one a copy of its own: `SANDBOX_COPIES=specs`, or `on` for the project as well. See [Container copies](container-copies.md).
 
 ## Host configuration mounts
 

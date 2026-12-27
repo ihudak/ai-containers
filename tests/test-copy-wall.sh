@@ -323,6 +323,33 @@ if [[ "$SYSTEM" == linux ]]; then
   unset PRIVATE LC_PRIVATE; rm -f "$TMP/from/.git"; rm -rf "${TMP:?}/main"
 fi
 
+# ── A lead byte without its rest ─────────────────────────────────────────────
+
+# In a UTF-8 language bash before 5.3 reads on after one, and takes the end of the line or the
+# record with it. A Mac's disks have no such names.
+if [[ "$SYSTEM" == linux ]]; then
+  odd=$'\xe9' was="${LC_ALL:-}"; export LC_ALL=C.UTF-8
+  [[ "$(printf 'a\xe9\nb\n' | { IFS= read -r line; IFS= read -r line; printf '%s' "$line"; })" == b ]] && echo "NOTE: bash $BASH_VERSION reads such a line right, so the cases of lead bytes say little here"
+  # A file of settings with such a name includes one that is closed: it is named all the same.
+  mkdir -p "$HOME/.claude"; printf '[user]\n' > "$HOME/.claude/odd"
+  printf '[include]\n\tpath = %s\n' "$HOME/.claude/odd" > "$TMP/config/n$odd"
+  git config --file "$TMP/config/gitconfig" include.path "$TMP/config/n$odd"
+  program 'mkdir "$1"'; wall; has "lead: a closed file that such a one includes is named" "$ERR" "your git configuration includes $HOME/.claude/odd, which is closed"
+  git config --file "$TMP/config/gitconfig" --unset include.path; rm -rf "${HOME:?}/.claude" "$TMP/config/n$odd"
+  # What the repository names elsewhere, after a line that ends so. In /tmp, of which nothing is
+  # shown that is not named.
+  far="$(mktemp -d /tmp/copy-wall-far.XXXXXX)" || scaffold "mktemp -d in /tmp"
+  mkdir -p "$TMP/from/.git/objects/info"; printf '/nowhere%s\n%s\n' "$odd" "$far" > "$TMP/from/.git/objects/info/alternates"
+  program 'mkdir "$1"'; PATH="$TMP/spy:$PATH" wall
+  is "lead: what the repository names after it is shown" 1 "$(grep -c "\"destination=$far\"" "$TMP/handed")"
+  rmdir "$far"; rm -rf "${TMP:?}/from/.git"
+  # The caller's variables, one after the other.
+  program 'mkdir "$1"; printf "%s|%s|%s" "${#LC_A}" "$LC_B" "$TERM"'; export LC_A="x$odd" LC_B=after; TERM=dumb wall; is "lead: the variable after one that ends so" "0 2|after|dumb" "$RC $OUT"; unset LC_A LC_B
+  # What the program says, each line of it.
+  program 'mkdir "$1"; printf "one\xe9\ntwo\n" >&2'; wall; is "lead: each line that comes from inside has its mark" 2 "$(LC_ALL=C grep -ac '^  | ' "$TMP/err.raw")"
+  if [[ -n "$was" ]]; then LC_ALL="$was"; else unset LC_ALL; fi
+fi
+
 # ── A word that comes in two halves ──────────────────────────────────────────
 
 # Whoever listens outside has a time limit for each look, and on a busy machine that can end in
@@ -350,6 +377,26 @@ HALVES
   PATH="$TMP/halves:$PATH" wall; is "halves: it starts, and all is over" "0 done|" "$RC $(cat "$D/x" 2>/dev/null)|$OUT$ERR"
   program 'mkdir "$1"; exit 4'
   PATH="$TMP/halves:$PATH" wall; is "halves: with the program's status" "4 |" "$RC |$OUT$ERR"
+fi
+
+# ── A docker that fails for a moment ─────────────────────────────────────────
+
+# As it does where a closed file is replaced just when it is to be covered. Nothing was started,
+# so it is tried once more, and as it was: what a linked worktree needs is not left out for that.
+if [[ "$SYSTEM" == linux && -z "$REAL" ]]; then
+  mkdir "$TMP/moment"
+  cat > "$TMP/moment/docker" <<MOMENT
+#!/usr/bin/env bash
+[[ "\$1" != run ]] || { printf '%s\n' "\$*" >> "$TMP/moment/runs"; (( \$(wc -l < "$TMP/moment/runs") > \$(cat "$TMP/moment/fails") )) || { echo "docker: Error response from daemon: error mounting" >&2; exit 125; }; }
+exec "$(command -v docker)" "\$@"
+MOMENT
+  chmod +x "$TMP/moment/docker"
+  for how in "1:0 done|:2" "9:1 |ERROR:2"; do
+    program 'mkdir "$1"; echo done > "$1/x"'
+    IFS=: read -r times want runs <<< "$how"; echo "$times" > "$TMP/moment/fails"; rm -f "$TMP/moment/runs"
+    PATH="$TMP/moment:$PATH" wall; is "moment: docker fails $times times" "$want $runs" "$RC $(cat "$D/x" 2>/dev/null)|${ERR%%:*} $(wc -l < "$TMP/moment/runs" | tr -d ' ')"
+    is "moment: docker fails $times times: the second try is the first" 1 "$(sort -u "$TMP/moment/runs" | wc -l | tr -d ' ')"
+  done
 fi
 
 # ── The sweep ────────────────────────────────────────────────────────────────

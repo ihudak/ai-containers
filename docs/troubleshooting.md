@@ -47,6 +47,138 @@ Docker Desktop serves one docker to every WSL distro, and a Linux machine's dock
 
 To keep homes apart, give each its own prefix, which every repo, working-copy, Ruby, temp and cache volume name starts with: export `REPO_VOLUME_PREFIX=ai-containers-<user>` in that home's shell profile, where `repo.sh`, `group.sh`, `project.sh` and every launch read it (a project's `sandbox.local.env` reaches only what runs from that project's `.ai-containers`: its launches and its own copies of `repo.sh` and `group.sh`). Set it before the first `./repo.sh add`: volumes made under the old prefix are not renamed. To move a home that already has volumes, run `./repo.sh sync --all` under the new prefix, which seeds each registered repo's volume afresh (the registry, `~/.ai-containers/repos.conf`, does not depend on the prefix, so `./repo.sh add` refuses a repo it already lists); working copies are seeded again, Ruby versions built again, and empty temp and cache volumes made, on the next launch. The old volumes stay until you remove them (`docker volume ls`, `docker volume rm`). A docker several users share is no boundary between them anyway: membership of the `docker` group is root on that machine.
 
+## Container copies
+
+This is about [container copies](container-copies.md), the feature that gives each container a copy of its own to work in. Run the commands in the `.ai-containers` folder of your project, on your machine, unless the text says "in the container".
+
+### A set never becomes free
+
+Look at the reason first. The launch says it in brackets, and `./copies.sh list` shows it. The page about copies has a table with [each reason and what to do about it](container-copies.md#what-counts-as-unfinished). These are the ones that surprise people:
+
+- **The pull request is merged, but the branch is still there.** A merge on the server does not delete the branch in the set. Start the set again (`./runme.sh --copy 3`), and in the container: `git switch main`, `git pull`, `git branch -d <branch>`.
+- **`1 commit not pushed`, although the pull request is merged.** Your server made one new commit out of yours ("squash and merge"), and the branch on the server is gone. Do not push again, or the branch comes back there. Delete it in the container: `git switch main`, `git branch -D <branch>`.
+- **There is a new file that no agent made.** The Finder writes `.DS_Store`, and Obsidian writes `.obsidian`, when you open the folder. Delete it, and put the name into the `.gitignore` of the repository or into your own ignore file for git.
+- **The work is in a second checkout.** The launch names its folder: `review/x in .claude/worktrees/review`. `git status` in the main folder does not show it. If git says `Resource busy` when you try to remove that folder, there are [two commands](container-copies.md#second-checkouts) that help.
+- **`1 new file`, and it is `.claude/`.** There is a second checkout, and git does not ignore its folder. In the container: `echo .claude/worktrees/ >> .git/info/exclude`. Then put this line into the `.gitignore` of the project, for all sets to come.
+- **The other repository of the set is not finished.** All repositories of a set count. Often it is a branch in the specs.
+- **`1 commit of (left behind) 1a2b3c4d5e6f not pushed`.** Somebody made a commit while no branch was checked out, and then went to a branch. The line gives the id of the commit. In the container, give it a branch, and push it: `git switch -c <new branch> 1a2b3c4d5e6f`. If you do not need it, remove the set. Sometimes this is a commit of somebody else that was only looked at, a long time ago: then you can remove the set as well.
+- **`main` was rewritten on the server** (a "force push"). Then your copy has commits that the server no longer has, and they count as not pushed. If nothing in them is yours: in the container, `git fetch origin`, then `git reset --hard origin/main`. This throws away every commit and every change on `main` that is only in this copy.
+- **Files that git ignores in your own folder are new files in the set.** Perhaps your private ignore list, `.git/info/exclude`, is a link to a file somewhere else, or `core.excludesFile` in the settings of the repository names a file outside it. Neither is followed, and the launch that made the set said so in a `WARNING:`. Write the lines into a real file `.git/info/exclude` in your own folder, and remove the set.
+- **A brand-new set is not free.** Perhaps the repository has two files whose names differ only in upper and lower case, and your disk takes them for one. The launch says so: `set 1 will not be handed out again once this launch is over`. Such a set works. Remove it when you have finished.
+- **`could not be checked`, or `not checked` in the list.** The reason stands behind it. The launcher needs Docker and its helper image to look at a set, and it stops each step after 30 seconds. Try again when your machine is less busy. `./copies.sh rm` says of such a set that it `can hold work that is not listed here`: look into the folder yourself before you say yes.
+- **`.git/logs/HEAD, line 2, is none of git's`.** Git writes a list of what was checked out when. In this set, the list is damaged, for example because the disk was full. The launch, and `./copies.sh list`, print the command that takes out the damaged lines. Type it in the container of this set. Nothing else is lost.
+- **`.git/logs/HEAD has more than 20000 lines`,** or `is larger than 16 MB, and not read`. The same list is too long to be looked through. The launch, and `./copies.sh list`, print two commands. The first one shows the list. Look there for commits that you still need, and give each of them a branch: `git branch <name> <id of the commit>`. The second one takes out what is older than 30 days.
+- **`put aside until this Mac is started anew`.** See [the table below](#warnings-about-copies).
+
+If nothing helps, save what you need by pushing it, and remove the set: `./copies.sh rm 3` shows what is left in it, and asks. The next launch makes a new one.
+
+### A copy was left as it is, or not brought up to date
+
+When a container starts, each repository that stands on its default branch gets what is new on the server. A line just before the prompt says what happened. It names the folder in the container, for example `bookstore-3` or `specs`. If nothing is new, there is no line. The container always starts, and you can always work.
+
+| The line says, after `COPIES: specs` | What it means | What you can do |
+|---|---|---|
+| `was brought up to date: 5 new commits on main` | All is well. | Nothing. |
+| `was left as it is: it is on feat/x, not on main` | Your branch is your work, so nothing is changed. | Nothing. For the newest `main`: `git fetch origin`, then `git merge origin/main`. |
+| `was left as it is: it is on no branch` | No branch is checked out. | `git switch main` |
+| `was left as it is: the fetch failed (...); its last commit is of 2026-12-27` | The server did not give an answer that helps. The reason is in brackets. | See below. |
+| `was left as it is: the fetch was ended after 30 s; its last commit is of 2026-12-27` | The server did not answer in time. | See below. |
+| `was left as it is, without 3 new commits: it has changes that are not committed` | There are changes, and an update could get in their way. | Put them on a branch of their own: `git switch -c <new branch>`, then commit. |
+| `was left as it is, without 3 new commits: main has 2 commits that origin's main does not have` | Both sides have new commits. | `git pull --no-rebase` brings them together. Or `main` was rewritten on the server: see [above](#a-set-never-becomes-free). |
+| `was left as it is, without 3 new commits: x.env is in the way` | The server has a new file of this name, and you have one that git ignores. | Move your file away, then `git pull`. |
+| `was left as it is, without 3 new commits: .ai-containers/sandbox.conf changes with them, and is read-only here` | The team changed a file in a folder that no container can write to. | Make a new copy: see below. |
+| `was left as it is, without 3 new commits: the submodule libs/sub changes with them` | A submodule has to move too. | `git pull`, then `git submodule update`. |
+| `was left as it is: origin has no branch main any more` | The default branch has another name on the server now. | In your own folder: `git fetch origin && git remote set-head origin -a`. Then make a new copy: see below. |
+| `...; not all could be fetched: [rejected] v1 -> v1 (would clobber existing tag)` | A tag was moved on the server. The rest is up to date. | `git fetch --tags --force`. Else this line comes at each start. |
+| `...; but git status shows changes there now, so it counts as unfinished` | Usually a file has Windows line endings, although `.gitattributes` says that it is text. | Mend it in the repository: `git add --renormalize .`, commit, push. |
+| `was not brought up to date` | You pressed Ctrl-C. | `git pull` |
+
+Where the table gives a `git` command and does not say "in your own folder", type it in the container, in the folder of that repository.
+
+**The fetch failed.** These are the usual causes:
+
+- **The container cannot log in to your git server.** It uses the logins of its [container group](groups.md), not those of your machine. Try `git fetch` in the container, and look at the message.
+- **The server is not allowed** in `restricted` mode. Then each start waits the full 30 seconds. [Reviewing blocked traffic](security.md#reviewing-blocked-traffic) shows what was blocked, and how to allow it.
+- **The server is slow or cannot be reached.** After 3 seconds a line says `is still being fetched; Ctrl-C goes on without it`. If nothing happens after Ctrl-C, press it again.
+
+When it works again, run `git pull` in the container.
+
+**How to make a new copy.** Bring your own folder up to date (`git pull` there). Push what you need from the set. Remove the set: `./copies.sh rm 3`, or `./copies.sh gc` for all free sets. The next launch makes a new one from your own folder.
+
+### The disk fills up
+
+`./copies.sh list --sizes` shows what the sets take. `./copies.sh gc` offers to remove those that are free. Large folders that git ignores, such as `node_modules`, are in every set. With `SANDBOX_COPIES_IGNORED=off`, new sets are made without them, and the agent installs what it needs.
+
+The sets of a project that you deleted by hand are still there: `./project.sh gc` in your ai-containers folder finds them.
+
+If the disk is full while a copy is being made, the launch stops, and the half copy is removed.
+
+### Python: `.venv` names the old path
+
+A `.venv` holds the full path of the folder where it was made. It came along into the copy, but there your project is at another path (`/workspace/bookstore-3`). Then its commands fail, for example with `bad interpreter: No such file or directory`, or they use the wrong folder. Make it again in the container, in the way your project does it, for example:
+
+```bash
+rm -rf .venv
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+You need this once for each set.
+
+### Warnings about copies
+
+A `WARNING:` does not stop the launch. It names something that you should look at.
+
+| The message says | What it means | What to do |
+|---|---|---|
+| `is not as it was made. New in it: "core.pager", "hooks/pre-commit"` | In this copy there are settings or hooks that were not there when it was made. You wrote them on your machine, or a container did. Git on your machine would follow them. | Until you know more, do not open this copy in an editor, and run no git in it on your machine. In a container you can go on working with it. See [below](#settings-or-hooks-that-were-not-there). |
+| `is of a repository that was made in this copy, and has more in it than git writes there` | An agent made a repository of its own inside the copy, and it has unusual settings. That can be harmless, for example a test of your project. | The same. |
+| `mounted writable at /workspace/data`, and then `shows the folder for the copies`, and `this container can write to every set` | With copies off: one of your mounts contains a folder with copies, of this project or of another one. | Take this folder out of `EXTRA_MOUNTS`, or mount a smaller one. With copies on, the same mount stops the launch. |
+| `mounted read-only at /workspace/data`, and then `this container can read every set` | The same with a read-only mount. | The same, if the container should not see the other sets. |
+| `set 1 is put aside until this Mac is started anew` | The program that copies was killed, and something of it may still run. | Nothing. The next launch takes another set. After a restart of your Mac you can use this one again. [Why](container-copies.md#the-second-wall). |
+| `copies are made without the wall that keeps the copying to its own folder` | Your machine cannot build the second wall. The reason stands in the same line. | See [The second wall](container-copies.md#the-second-wall). |
+
+A line about something that is `not in the copy` is explained in [What a copy holds](container-copies.md#what-a-copy-holds).
+
+#### Settings or hooks that were not there
+
+A launch says this once. `./copies.sh list` says it as long as it is so, and prints the commands for your folder. In this example it is set 1 of the project `bookstore`.
+
+1. **Look at the settings.** This only shows the file, and runs nothing:
+
+   ```bash
+   cat -v ~/ai-containers-copies/bookstore/1/bookstore/.git/config
+   ```
+
+2. **Did you do this yourself,** with `git config` in the copy on your machine, or with a program that installs hooks? Then it does no harm. But it does not count in the container.
+3. **If not, take it out.** Use the names from the message. `core.pager` is a setting, and `hooks/pre-commit` is a file:
+
+   ```bash
+   GIT_DIR=/dev/null git config --file ~/ai-containers-copies/bookstore/1/bookstore/.git/config --unset-all core.pager
+   rm ~/ai-containers-copies/bookstore/1/bookstore/.git/hooks/pre-commit
+   ```
+
+   Please do not leave out `GIT_DIR=/dev/null`. With it, git does not follow the settings that you want to remove.
+4. **Or remove the whole set.** This is the simplest way. First push what you still need, from a container: `./runme.sh --copy 1`. Then, on your machine: `./copies.sh rm 1`.
+
+### A launch with copies stops
+
+The launch says `ERROR:` and the reason. Your own folder is unchanged.
+
+**If a copy cannot be made,** because git is too old, the disk is full, `origin/HEAD` is not set, or for a similar reason: [When a copy cannot be made](container-copies.md#when-a-copy-cannot-be-made) has a table with each message, and what to do.
+
+A launch with copies can also stop for these reasons:
+
+- **`shows the folder for the copies`.** One of your mounts, for example `EXTRA_MOUNTS=~`, would let the container write to all sets, of this project or of another one. Mount a smaller folder, or keep the copies somewhere else with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them).
+- **`is a copy itself, and is not copied`.** You started from a folder in `~/ai-containers-copies`. Start from your own project folder.
+- **`that set has no copy of what this launch mounts`,** after `--copy 1`: the set holds copies of other folders than the ones this launch names. Perhaps `SPECS_PATH` or `SANDBOX_WORKDIR` has changed.
+- **`there is no image ... to run, so nothing is copied`.** Build it first: `./build.sh`, or start with `./runme.sh`. If the message also says `Cannot connect to the Docker daemon`, start Docker first.
+- **`the folder for the copies cannot be written`.** You may not write there. Name another folder: [`SANDBOX_COPIES_DIR`](container-copies.md#another-place-for-the-copies).
+
+### Making a copy takes very long
+
+After 5 seconds a line says `still copying`. Usually there are very many ignored files. A program that git uses to write the files, such as git-lfs, can also wait for something. Ctrl-C stops it, and the next launch removes the half copy. [Speed and disk space](container-copies.md#speed-and-disk-space) says which times are usual.
+
 ## Claude Code bug: `--dangerously-skip-permissions` still asks for permission
 
 This is a **bug in Claude Code**, not in the container. Started with

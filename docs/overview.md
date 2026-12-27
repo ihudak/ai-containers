@@ -14,7 +14,8 @@
 - `build.sh` builds the image (reads `sandbox.conf`, regenerates the allowlists).
 - `sandbox.sh` runs the container engine (`restricted` / `discovery` / `open`). In a consumer project you normally invoke it indirectly through the generated `runme.sh` launcher (see project-init below).
 - `repo.sh` manages shared, native-speed repo volumes (`add` / `sync` / `reset` / `list` / `rm`).
-- `Dockerfile.seed` builds the small, shared helper image (`ai-containers-seed`: Alpine + `git`, `openssh-client`, `rsync`, `bash`) that `repo.sh` uses to seed and sync repo volumes. It is independent of the main sandbox image (and of `IMAGE_NAME`), so it is built once and reused by every project, and repo volumes can be seeded before `./build.sh` is ever run.
+- `copies.sh` lists and removes the sets of [container copies](container-copies.md) of a project: with `SANDBOX_COPIES=on`, each container works in copies of its own of the specs repository and the project. Five scripts do the work behind it: `copy-make.sh` makes one copy of one repository, `copy-wall.sh` runs it where it can write to the new copy alone, `copy-judge.sh` says what is unfinished in one, `copies-lib.sh` knows the sets and which one a launch gets, and `copies-refresh.sh` brings a set up to date when its container starts.
+- `Dockerfile.seed` builds the small, shared helper image (`ai-containers-seed`: Alpine + `git`, `openssh-client`, `rsync`, `bash`) that `repo.sh` uses to seed and sync repo volumes, and in which the launcher looks whether anything is unfinished in a container copy. It is independent of the main sandbox image (and of `IMAGE_NAME`), so it is built once and reused by every project, and repo volumes can be seeded before `./build.sh` is ever run.
 
 ---
 

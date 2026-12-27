@@ -2097,6 +2097,7 @@ _copies_make() {
   if (( rc == 3 )); then COPIES_WHY="${said##*$'\n'}"; said="${said%"$COPIES_WHY"}"; said="${said%$'\n'}"; COPIES_WHY="${COPIES_WHY#  | }"; fi
   # It names files and settings that an agent wrote, and what a filter says is the filter's own.
   if [[ -n "$said" ]]; then
+    # In C, or a line that ends in half a letter would take the next one along, the wall's own even.
     while LC_ALL=C IFS= read -r i; do _ac_term "$i"; printf '\n'; done <<< "$said" >&2
   fi
   if (( rc == 3 )) && ! _copies_none_there "$original" "$COPIES_WHY"; then
