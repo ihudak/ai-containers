@@ -161,7 +161,9 @@ nothing_left "through: no temporary folder stays"
 program 'printf "%s\n" word; exit 3'
 wall; is "through: a word on stdout, status 3" "3|word|" "$RC|$OUT|$ERR"
 program 'mkdir "$1"; exit 125'
-wall; is "through: 125 is no status of a program's, since it says that nothing was started" 124 "$RC"
+wall; is "through: 125 is no status of a program's, since it says that nothing was started" 124 "$RC"; has "through: which is said" "$ERR" "ERROR: what was started inside ended with a status that says nothing here"
+program 'mkdir "$1"; exit 126'
+wall; is "through: nor is 126" 124 "$RC"; has "through: which is said too" "$ERR" "ERROR: what was started inside ended with a status that says nothing here"
 # Of the caller's variables only those go in that are on a list, and of git's by number none
 # that can hold a login.
 program 'env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" | sort | tr "\n" " "; echo; echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0 $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1 $GIT_CONFIG_KEY_2"; git config --get core.abbrev; env | grep -c SECRET; type a_function 2>/dev/null'

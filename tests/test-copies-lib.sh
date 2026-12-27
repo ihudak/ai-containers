@@ -1179,6 +1179,11 @@ for os in "$OSTYPE" darwin99; do
     go_on no "the wall: $how ($os)"
   done
 done
+# Nor does a launch end without a word, whatever the inside does.
+for how in 1 2 5 124; do
+  paper "exit $how"; world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  says "go_on: status $how, and nothing was said" "ERROR: the copying of $O/specs ended without a word (status $how), so nothing is launched"
+done
 paper 'printf "docker has gone\nBring it back.\n" >&2; exit 125'
 world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"; go_on no "there can be no wall, and it must be"
 for how in 1:yes 2:no 4:no 5:no 124:no 125:no 126:no 127:no 129:no 137:no; do

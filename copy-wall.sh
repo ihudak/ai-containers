@@ -213,8 +213,8 @@ if [[ "${1:-}" == --inside ]]; then
   fi
   rm -rf -- "${own:?}"/* || { chmod -R u+rwX "$own"; rm -rf -- "${own:?}"/*; }
   if [[ -n "$over" ]]; then printf 'over %s\n' "$word" >&"$out"; else printf 'left %s %s\n' "$word" "$why" >&"$out"; fi
-  # That one is docker's own.
-  (( rc != 125 )) || rc=124
+  # That one is docker's own. The other one is told outside.
+  (( rc != 125 )) || rc=126
   exit "$rc"
 fi
 
@@ -802,6 +802,7 @@ fi
 # Stopped, however it took that.
 if [[ -n "$STOP" ]] && (( rc > 128 || rc == 125 )); then exit "$STOP"; fi
 if [[ -n "$BOX" && "$rc" == 137 ]]; then printf 'ERROR: it was killed, most likely for more memory than %s; REPO_HELPER_MEMORY=8g allows more\n' "${REPO_HELPER_MEMORY:-4g}" >&2; fi
-# These two say something else here.
+# These two say something else here: 125 comes from docker, and 126 for either from inside.
+[[ "$rc" != 126 ]] || printf 'ERROR: what was started inside ended with a status that says nothing here (125 or 126)\n' >&2
 (( rc != 125 && rc != 126 )) || rc=124
 exit "$rc"

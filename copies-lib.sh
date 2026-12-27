@@ -2042,6 +2042,7 @@ copies_ensure() {
     rc=5
   fi
   if (( rc != 0 )); then
+    [[ -n "$said" ]] || (( rc == 3 || rc > 128 )) || _copies_error "the copying of $(_ac_term "$original") ended without a word (status $rc), so nothing is launched"
     case "$rc" in
       # The one place that names a way to go on without copies. A container would work in the
       # original itself then, so it is said only of what no container can have brought about, and
