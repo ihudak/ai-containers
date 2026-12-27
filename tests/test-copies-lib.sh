@@ -773,6 +773,7 @@ world 1; rm -rf "${P:?}/1/specs" "${P:?}/.sets/1/"*.specs
 OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/specs; rc=$?; copies_release; exit "$rc"' "$O"
 is "wall: something may still be at work, on a Mac: status 1, and it stays" "1|half" "$RC|$(ls -A "$P/1/specs")"
 says "wall: something may still be at work, on a Mac: what became of the set" "ERROR: set 1 is put aside until this Mac is started anew"
+is "wall: something may still be at work, on a Mac: after the reason for it" "ERROR: something that the copying started may still be at work" "$(grep -B1 'is put aside' "$TMP/err" | head -n 1)"
 is "wall: something may still be at work, on a Mac: the record is process 1's" 1 "$(sed 's/ .*//' "$P/.sets/1/making.specs")"
 pick; is "wall: something may still be at work, on a Mac: nobody gets that set" "2|1" "$OUT"
 pick 1; is "wall: something may still be at work, on a Mac: nor by its number" "1|" "$RC|$OUT"
@@ -780,6 +781,11 @@ is "wall: something may still be at work, on a Mac: and nothing in it is touched
 echo "1 before_the_last_start" > "$P/.sets/1/making.specs"
 pick; is "wall: something may still be at work, on a Mac: after a new start it is free again" "1|" "$OUT"
 is "wall: something may still be at work, on a Mac: without the half, and with the other copy" "gone yes" "$([[ -e "$P/1/specs" ]] && echo there || echo gone) $([[ -d "$P/1/bookstore/.git" ]] && echo yes || echo no)"
+# What is said comes from inside, so no word of it brings about a second try, which would tidy up.
+paper 'echo tried >> "$TRIES"; echo "ERROR: no process group of its own" >&2; '"$half_made"
+world; export TRIES="$TMP/tries"; rm -f "$TRIES"
+OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; rc=$?; copies_release; exit "$rc"' "$O"
+is "wall: something may still be at work: there is no second try, whatever was said" "1|half|tried" "$RC|$(ls -A "$P/1/specs")|$(tr '\n' ' ' < "$TRIES" | sed 's/ $//')"
 # Where the system does not say when it began, it lives all the same: it is always there.
 is "wall: process 1 lives where ps says nothing" "alive gone" \
   "$(bash -c 'cd "$1"; source ./copies-lib.sh; _seed_proc() { :; }; _copies_alive "1 x" && echo alive || echo dead; _copies_alive "99999999 x" && echo alive || echo gone' _ "$ENGINE_DIR" 2>&1 | tr '\n' ' ' | sed 's/ $//')"

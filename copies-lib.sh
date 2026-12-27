@@ -1131,8 +1131,10 @@ copies_ensure() {
         line="$(_seed_proc 1)"
         if [[ -n "$line" ]]; then _copies_put "$recs/making.$name" "$line" replace
         else _copies_put "$recs/launch" "nobody can say when this machine was started" replace; fi || _copies_unrecorded
-        _copies_error "set $n is put aside until this Mac is started anew. The next launch takes another one"
+        said+=$'\n'"ERROR: set $n is put aside until this Mac is started anew. The next launch takes another one"
       fi
+      # Nor is it tried again, whatever was said: that comes from inside.
+      break
     elif (( rc != 0 )); then
       # Where copy-make.sh itself was killed, what it started ends a moment later. What
       # cannot be removed keeps its record, and the next launch tries again.
