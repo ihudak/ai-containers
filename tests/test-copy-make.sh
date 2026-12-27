@@ -1383,7 +1383,7 @@ is "traps: it has set the default branch" "0 main" "$RC $(c branch --show-curren
 # Where git has to be started there, the warning comes first.
 world trap_first; g "$O" remote set-head origin -d; g "$O" push -q origin :main; g "$O" remote prune origin
 make
-refused "traps: git itself has to ask the remote" 5 "" "read those two first. Then, in"
+refused "traps: git itself has to ask the remote" 5 "" "which sends it to another repository. Then, in"
 # .git that leads elsewhere: first of all what to do if it is not the user's.
 world trap_git; mv "$O/.git" "$OUTSIDE/trap.git"; ln -s "$OUTSIDE/trap.git" "$O/.git"
 make
@@ -1792,7 +1792,7 @@ as_git "$stand" "$way" check-ignore
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false config --list
 source "$ENGINE/sandbox-common.sh"'
-export readers='awk cat find gnustat grep head ls ps readlink sed sleep sort stat tr uname /usr/bin/stat /usr/sbin/scutil'
+export readers='awk cat df find gnustat grep head ls ps readlink sed sleep sort stat tr uname /usr/bin/stat /usr/sbin/scutil'
 export builtins=': _ac_q _ac_term break cd command continue declare exec exit export false hash kill local mapfile printf pwd read return set shift shopt trap true type ulimit unset wait'
 export variables='"${STAT[@]}"
 "${STAT[@]:0:1}"
@@ -2153,11 +2153,16 @@ REAL="$(command -v cp)"
 stub() { printf '#!/usr/bin/env bash\nREAL=%q TMP=%q O=%q\n%s\n' "$REAL" "$TMP" "$O" "$1" > "$TMP/stub/cp"; chmod +x "$TMP/stub/cp"; }
 with_stub() { local PATH="$TMP/stub:$PATH"; make; }
 mkdir "$TMP/stub"
+# full, not_full: from here on the df that is found there says that the disk is full, or none is.
+full() { printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x y 100 100 0 100%%%% /a b\\n"\n' > "$TMP/stub/df"; chmod +x "$TMP/stub/df"; }
+not_full() { rm -f "${TMP:?}/stub/df"; }
 # The stat that the script takes: see STAT there.
 STAT="$(command -v gnustat || command -v stat)"
 
 world no_space; g "$O" config remote.origin.url https://user:hunter2@example.invalid/x.git; stub 'echo "cp: x: No space left on device" >&2; exit 1'
 with_stub
+refused "no_space: only a message says so, and that is no proof" 5 "" "No space left on device"
+full; with_stub
 refused "no_space" 1 "" "No space left on device"
 [[ "$(said)" != *hunter2* ]] && pass "no_space: no word of the password in the URL" || fail "no_space: $(said)"
 # Later on, with a folder in the half copy that nobody may write to.
@@ -2165,13 +2170,23 @@ printf 'x\n' > "$O/1.env"; mkdir -p "$O/ignored/ro"; printf 'x\n' > "$O/ignored/
 stub '"$REAL" "$@" || exit; case "$*" in *ignored*) echo "cp: x: No space left on device" >&2; exit 1 ;; esac'
 with_stub
 refused "no_space: while the ignored files are copied" 1 "" "No space left on device"
-chmod 755 "$O/ignored/ro"
+chmod 755 "$O/ignored/ro"; not_full
+# macOS's cp prints a name as it is. So one can have a message of cp's in it.
+if [[ "$(id -u)" != 0 ]]; then
+  world forged; stub 'exec "$REAL" "$@"'; mkdir "$O/ignored"; printf 'x\n' > "$O/ignored/good"
+  for f in 'No space left on device' 'No such file or directory' 'Bad moon rising'; do printf 'x\n' > "$O/ignored/x: $f"$'\n'"cp: y"; done; chmod 000 "$O/ignored/x"*
+  make
+  is "forged: names with a message of cp's in them are files that cannot be read" "0 good 1" "$RC $(ls -A "$C/ignored" 2>/dev/null) $(grep -c '^WARNING: ignored files that could not be read are not in the copy' "$TMP/err")"
+  chmod 644 "$O/ignored/x"*
+  make
+  is "forged: and come where they can be" "0 4" "$RC $(find "$C/ignored" -type f -print0 | tr -dc '\000' | wc -c | tr -d ' ')"
+else skip "forged: root may read everything"; fi
 
 if command -v chflags >/dev/null 2>&1; then
-  world locked_half; mkdir "$O/ignored"; printf 'x\n' > "$O/ignored/1"; chflags uchg "$O/ignored/1"
+  full; world locked_half; mkdir "$O/ignored"; printf 'x\n' > "$O/ignored/1"; chflags uchg "$O/ignored/1"
   stub '"$REAL" "$@" || exit; case "$*" in *ignored*) echo "cp: x: No space left on device" >&2; exit 1 ;; esac'
   with_stub
-  refused "locked: half a copy with a locked file in it" 1 "" "No space left on device"
+  refused "locked: half a copy with a locked file in it" 1 "" "No space left on device"; not_full
   # A link that is locked, in a folder that changes once: it goes, and comes again.
   world locked_link; mkdir "$O/ignored"; ln -s 2 "$O/ignored/l"; chflags -h uchg "$O/ignored/l"
   stub '"$REAL" "$@" || exit; [[ "$*" != *./l\ * || -e "$TMP/locked_link" ]] || { : > "$TMP/locked_link"; : > "$O/ignored/tmp_a"; rm -f "$O/ignored/tmp_a"; }'
@@ -2642,10 +2657,10 @@ make --original-id="$(number "$TMP/orig")"
 refused "numbered: another folder, which has a status of its own" 4 "" "is another folder than the one this launch looked at"
 "$SCRIPT" --original-id="$(number "$O")" "$TMP/orig/gone" "$TMP/copies/of_gone" >"$TMP/out" 2>"$TMP/err"; is "numbered: none is there" "4 ERROR: " "$? $(cut -c1-6 "$TMP/err") $(cat "$TMP/out")$(ls -d "$TMP/copies/of_gone" 2>/dev/null)"
 printf 'x\n' > "$O/x.env"; id="$(number "$O")"; f='[[ "$*" != *x.env* ]] || { %s echo "cp: x.env: No space left on device" >&2; exit 1; }; exec "$REAL" "$@"'
-stub "${f/\%s/}"; PATH="$TMP/stub:$PATH" make --original-id="$id"
+stub "${f/\%s/}"; full; PATH="$TMP/stub:$PATH" make --original-id="$id"
 refused "numbered: another failure has not" 1 "" "No space left"
 CHANGED_WAS=$CHANGED FAILS_WAS=$fails; stub "${f/\%s/mv \"\$O\" \"\$O.was\";}"; PATH="$TMP/stub:$PATH" make --original-id="$id" >/dev/null; CHANGED=$CHANGED_WAS fails=$FAILS_WAS      # the stub changed it
-refused "numbered: but where the folder has gone from its place by then" 4 "" "No space left"
+refused "numbered: but where the folder has gone from its place by then" 4 "" "No space left"; not_full
 stub 'exec "$REAL" "$@"'
 for f in '' unknown '1' '1  2' '1 2x'; do
   make --original-id="$f"
@@ -2684,7 +2699,7 @@ if [[ "$(id -u)" == 0 ]]; then given_copy; chown 12345 "$C"; into_given; is "giv
 else skip "given: another user's: only root can make one"; fi
 given_copy; for f in "$C" "$C/side"; do S="$f"; into_given; is "given: one in the other: ${f##*/}" "1  " "$RC $(ls -A "$C") "; done
 stub "[[ \"\$*\" != *1.env* ]] || { echo 'cp: ./1.env: No space left on device' >&2; exit 1; }; exec \"\$REAL\" \"\$@\""
-given_copy; PATH="$TMP/stub:$PATH" into_given
+full; given_copy; PATH="$TMP/stub:$PATH" into_given; not_full
 is "given: the copy fails" "1 1" "$RC $(grep -c 'No space left on device' "$TMP/err")"; as_given "given: both are there then, and empty"
 for i in TERM HUP; do
   stub "[[ \"\$*\" != *1.env* ]] || { : > '$TMP/at_work'; exec sleep 30; }; exec \"\$REAL\" \"\$@\""; rm -f "${TMP:?}/at_work"
