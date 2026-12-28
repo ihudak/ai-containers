@@ -1224,30 +1224,6 @@ capture-blocked-traffic.sh:logic-flip:ab3380775e7c771af14933f41af3da99bd5282e5
     could delete it mid-run, but the daemon never meets that state: nothing but
     root reaches that directory.
 
-GROUP: extract-discovery.sh — the gtimeout probe, behind the timeout one
-extract-discovery.sh:cond-negate:8fde051aad4593dfe5876b3edcb5a07ee9e85510
-    elif command -v gtimeout >/dev/null 2>&1; then _ed_to=(gtimeout 10); fi
-  damaged:  `elif command -v gtimeout` becomes `elif ! command -v gtimeout`.
-  ENV-DEPENDENT: the line is reached only where there is no `timeout`. Where
-    there is one (Linux, and so CI) the branch above is taken and the mutant
-    is the same program; on a Mac with only Homebrew's gtimeout it leaves the
-    copy unbounded, and the RT-21 FIFO check (given up on within the bound)
-    kills it there; on a Mac with neither, it sets a bound of a command that
-    is not there, the copy fails, and both lists are named as not read.
-
-GROUP: extract-discovery.sh — the timeout probe, which gtimeout stands in for where both are there
-extract-discovery.sh:cond-negate:25b99dd3ddccdd1705ea48f751b2bb666f076a5e
-    if command -v timeout >/dev/null 2>&1; then _ed_to=(timeout 10)
-  damaged:  `if ! command -v timeout`, so a host with timeout(1) goes on to
-    the gtimeout probe of the entry just above.
-  ENV-DEPENDENT: the mirror of that entry. KILLED in CI by
-    tests/test-extract-discovery.sh's "a FIFO met at the open is given up on
-    within the bound (RT-21)": Ubuntu has timeout(1) and no gtimeout, so the
-    damaged line leaves the copies unbounded. What decides it is whether
-    gtimeout is there too, not the platform: on the Mac of PLAT-14, with
-    macOS's own /usr/bin/timeout and Homebrew's coreutils, the gtimeout
-    branch sets the same 10 s bound and the mutant survives (2026-12-22).
-
 # project.sh — move helpers (GAP-28)
 GROUP: project.sh — _prj_logical's stop at /, which no walk reaches
 project.sh:return-flip:641a5342ec858006a3483dcfdaacc8b2b684617d
@@ -1871,3 +1847,27 @@ tests/integration/run.sh:logic-flip:84ac55a67d5cda62a102bd7744a124b85550b9b7
     detect_caps, the variant image's removal by the loop's next variant or
     the selected-nothing check). run.sh runs `set -uo pipefail`, no errexit
     and no ERR trap, and each command's output goes to /dev/null either way.
+
+GROUP: bash-floor.sh — own_git's word to a watcher that may be gone
+bash-floor.sh:logic-flip:f16b8361a5d33289ae648c8f62bfe96b30930c91
+    ( printf '\n' >&"$watch" ) 2>/dev/null || true
+  damaged:  `&& true`.
+  EQUIVALENT: the `|| true` keeps a caller's `set -e` from ending the script where
+    the watcher has gone, since it ended git, and the subshell dies of the
+    closed pipe. In `( … ) && true` the subshell is not the last command of its
+    list either, so `set -e` does not count its failure, and the status that
+    differs is read by nobody: the next line is another command, and own_git
+    returns `$rc`.
+
+GROUP: repo.sh — _settings_of's status, where it prints nothing
+repo.sh:return-flip:7839d639b2247114f99e3d84234cb06958cae9b3
+repo.sh:return-flip:a10da5616d5cf38988049a2c60a11c24fa02cb5d
+repo.sh:return-flip:cdbf708f2389f24d2a2fabafa88706f55dcdc696
+    while [[ ! -e "$d/.git" && ! -L "$d/.git" ]]; do [[ -n "$d" ]] || return 1; d="${d%/*}"; done
+    [[ -f "$gd" ]] && _ac_read_bounded said … && [[ "$said" == "gitdir: "* ]] || return 1
+    _ac_read_bounded said head -c 4096 -- "$gd/commondir" || return 1
+  damaged:  `return 0`, with nothing printed.
+  EQUIVALENT: its one caller, reset_one, has `settings="$(_settings_of "$source")"
+    || settings=""`, and goes by what was printed alone: nothing, with either
+    status, is the message without a file to read. The other mutants of the second
+    line are killed by tests/test-repo-destructive.sh ("what to read first").

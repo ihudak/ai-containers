@@ -868,14 +868,20 @@ if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; th
 else
   printf 'SKIP: RT-21 the FIFO bound needs timeout(1) or gtimeout(1)\n'
 fi
+# without_timeout <folder>: makes it, with all of the system's programs but any timeout(1).
+without_timeout() {
+  local p
+  mkdir "$1" || return 1
+  for p in /usr/bin/* /bin/* "$(command -v bash)"; do
+    case "${p##*/}" in timeout|gtimeout|gnutimeout) continue ;; esac
+    [[ -e "$1/${p##*/}" ]] || ln -s "$p" "$1/${p##*/}"
+  done
+}
 # …and with no timeout(1), as on a Mac before macOS 27: perl keeps the time. The folder of the
 # list is the agent's, and with an entry like . in PATH its programs were run there.
 if command -v perl >/dev/null 2>&1; then
   T="$(fresh)"; reset_run_env
-  mkdir "$T/no-timeout" && for p in /usr/bin/* /bin/* "$(command -v bash)"; do
-    case "${p##*/}" in timeout|gtimeout|gnutimeout) continue ;; esac
-    [[ -e "$T/no-timeout/${p##*/}" ]] || ln -s "$p" "$T/no-timeout/${p##*/}"
-  done
+  without_timeout "$T/no-timeout"
   for p in stat head; do printf '#!/bin/sh\necho %s >> "%s"\nexit 1\n' "$p" "$T/ran-there" > "$T/launch/.agent-discovery/$p"; chmod +x "$T/launch/.agent-discovery/$p"; done
   if ed_nocheck "$T"; then
     RUN_LISTS="fifo"
@@ -894,6 +900,22 @@ if command -v perl >/dev/null 2>&1; then
 else
   printf 'SKIP: a FIFO with no timeout(1): no perl here\n'
 fi
+# Which of them keeps the time: timeout(1) where there is one, else gtimeout(1), as Homebrew
+# names it. Each stand-in says that it was asked, and runs what it is given.
+T="$(fresh)"; reset_run_env
+without_timeout "$T/no-timeout"; mkdir "$T/both" "$T/homebrew"
+for p in both/timeout both/gtimeout homebrew/gtimeout; do
+  printf '#!/bin/sh\necho "%s $1" >> "%s"\nshift\nexec "$@"\n' "${p##*/}" "$T/asked" > "$T/$p"; chmod +x "$T/$p"
+done
+for p in "both|timeout 10" "homebrew|gtimeout 10"; do
+  rm -f "$T/asked"
+  ( PATH="$T/${p%%|*}:$T/no-timeout"; run_in "$T" "$T/launch"; printf '%s\n%s\n' "$RC" "$OUT" > "$T/said" )
+  if [[ "$(head -n 1 "$T/said")" == 0 && "$(sort -u "$T/asked" 2>/dev/null)" == "${p#*|}" && "$(cat "$T/said")" != *"not read"* ]]; then
+    pass "the lists are read within the time that ${p#*|} keeps"
+  else
+    fail "the lists are read within the time that ${p#*|} keeps (asked: $(sort -u "$T/asked" 2>&1 | tr '\n' ' '); $(cat -v "$T/said" | tr '\n' ' ' | cut -c1-200))"
+  fi
+done
 # A link to nothing met at the open: the open fails, and the list is named as
 # not read, not counted as an empty list.
 T="$(fresh)"; reset_run_env

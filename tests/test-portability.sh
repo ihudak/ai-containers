@@ -240,6 +240,34 @@ rA3="$(p_realdir "$TMP/dirA/./")"
   && pass "p_realdir normalises ./ and a trailing slash to the same answer" \
   || fail "p_realdir normalises ./ and a trailing slash to the same answer (got '$rA3', want '$rA')"
 
+# p_half_names: whether a disk takes a name that ends in half a letter. Linux' take it, macOS'
+# do not, so what is right here is asked of the disk first, by a name of this test's own.
+mkdir "$TMP/half" "$TMP/half-asked"
+want=1; ! ( : > "$TMP/half-asked/x"$'\xe9' ) 2>/dev/null || want=0
+said="$(p_half_names "$TMP/half" 2>&1)"; got=$?
+[[ "$got|$said" == "$want|" ]] \
+  && pass "p_half_names says what the disk does ($want), and nothing else" \
+  || fail "p_half_names says what the disk does ($want), and nothing else (got $got, '$said')"
+[[ -z "$(ls -A "$TMP/half")" ]] \
+  && pass "  … and leaves nothing behind" \
+  || fail "  … and leaves nothing behind (found $(ls -A "$TMP/half" | wc -l | tr -d ' ') file(s))"
+said="$(p_half_names "$TMP/half-not-there" 2>&1)"; got=$?
+[[ "$got|$said" == "1|" ]] \
+  && pass "  … and is 1, quietly, where no name can be made" \
+  || fail "  … and is 1, quietly, where no name can be made (got $got, '$said')"
+
+# p_utf8: a language in which two bytes are one letter, or nothing where the machine has none.
+u8="$(p_utf8)"; want=""
+[[ -z "$(locale -a 2>/dev/null | grep -ixE 'C\.utf-?8|en_US\.utf-?8')" ]] || want=1
+if [[ -n "$u8" ]]; then
+  two="$(LC_ALL="$u8" bash -c 'x=$'"'"'\xc3\xbc'"'"'; echo "${#x}"' 2>/dev/null)"
+  [[ "$two" == 1 ]] && pass "p_utf8 names a language in which ü is one letter ($u8)" \
+    || fail "p_utf8 names a language in which ü is one letter ('$u8' has $two)"
+else
+  [[ -z "$want" ]] && pass "p_utf8 names none, and this machine has none" \
+    || fail "p_utf8 names none, though this machine has one"
+fi
+
 # p_timeout: the BOUND the falsify tier was missing, so a damage that makes a
 # call non-terminating fails an assertion BY NAME instead of expiring run.sh's
 # per-mutant clock with nothing observed (backlog F22). Three properties, each

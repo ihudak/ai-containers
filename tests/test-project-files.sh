@@ -159,6 +159,12 @@ _proj_index_tracks "$TMP/ic/.git" "$TMP/icfg"; rc=$?
 mkdir -p "$TMP/icfg/config"
 _proj_index_tracks "$TMP/ic/.git" "$TMP/icfg"; rc2=$?
 check "_proj_index_tracks reads no config that is not a regular file" '[[ "$rc" == "$rc2" && "$rc2" != 2 ]]' "plain $rc, config a directory $rc2 ($_proj_why)"
+# git is run from /, and a TMPDIR that is no whole path is meant from here.
+mkdir -p "$TMP/rel/tmp"; git init -q "$TMP/rel/r"; mkdir "$TMP/rel/r/.ai-containers"; : > "$TMP/rel/r/.ai-containers/x"; git -C "$TMP/rel/r" add -f .ai-containers/x
+got="$(cd "$TMP/rel" && export TMPDIR=tmp && _proj_index_tracks "$TMP/rel/r/.git" "$TMP/rel/r/.git"; printf '%s|%s|%s' "$?" "${_proj_tracked%$'\n'}" "$_proj_why")"
+check "_proj_index_tracks reads an index with a TMPDIR that is no whole path" '[[ "$got" == "0|.ai-containers/x|" ]]' "got '$got'"
+left="$(cd "$TMP/rel" && find . -mindepth 1 -path ./r -prune -o -print | tr '\n' ' ')"
+check "  … and leaves nothing behind" '[[ "$left" == "./tmp " ]]' "there: $left"
 # An object format that passes the name check but that git does not know.
 mkrepo "$TMP/if"; git -C "$TMP/if" config extensions.objectformat md5
 _proj_index_tracks "$TMP/if/.git" "$TMP/if/.git"; rc=$?
