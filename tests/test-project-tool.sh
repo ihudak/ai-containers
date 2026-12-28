@@ -429,6 +429,24 @@ got="$( source "$P" >/dev/null 2>&1
   rc=0; out="$(PATH="$TMP/seedfake/ps:$PATH" _seed_proc 4194306)" || rc=$?; printf '[%s] rc=%s' "$out" "$rc" )"
 want="$HOME/.ai-containers/.seeding/AB:12..cdef/ai-containers-repo-app--wc-1 vanished=0 [4194305 Tue_Dec_1_10:00:00_2026] [] rc=0"
 ok "a seeding record is kept per daemon, one that vanishes as it is read is none, and ps's start time is UTC's (TST-75)" test "$got" = "$want"
+
+# ── whether a project's runme.sh hands its arguments on (_runme_drops_args) ───
+# tests/test-copies-launch.sh sees it through whole launches; here is each way of writing the call, alone.
+# drops <what> <yes|no> <line of the runme.sh>...
+drops() {
+  local what="$1" want="$2" got=no; shift 2
+  printf '#!/usr/bin/env bash\n' > "$TMP/runme-args.sh"; printf '%s\n' "$@" >> "$TMP/runme-args.sh"
+  ( source "$P" >/dev/null 2>&1; _runme_drops_args "$TMP/runme-args.sh" ) && got=yes
+  ok "runme.sh, $what: drops its arguments: $want" test "$got" = "$want"
+}
+drops "a call with none"                             yes './sandbox.sh'
+drops 'a call with "$@"'                             no  './sandbox.sh "$@"'
+drops "no call at all"                               no  'echo hello'
+drops "a comment that ends in a backslash, then a call" yes '# as in: \' './sandbox.sh'
+drops "a call that goes on in the next line"         no  './sandbox.sh \' '  "$@"'
+drops "an array filled in one line"                  yes 'args=(--build x)' './sandbox.sh "${args[@]}"'
+drops "an array filled over several lines"           no  'args=(' '  "$@"' ')' './sandbox.sh "${args[@]}"'
+drops "an array filled in one line and added to"     no  'args=(--build)' 'args+=(x)' './sandbox.sh "${args[@]}"'
 [[ "$got" == "$want" ]] || printf '  got:  %s\n  want: %s\n' "$got" "$want"
 
 # ── sets of copies ──
