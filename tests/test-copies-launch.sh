@@ -625,6 +625,14 @@ case_another_user() {
   is "another_user: without copies it is launched, as ever" "0 yes" "$RC $(grep -qx "SANDBOX_UID=$other" "$RUN" && echo yes)"
   launch SANDBOX_COPIES=on SANDBOX_UID="0$AGENT" restricted ..
   is "another_user: the same number, written in another way" 0 "$RC"
+  # Asked by itself too: what is no number is compared with nothing, for bash would run what stands in it.
+  for how in "0+a[\$(touch $TMP/marker; echo 0)]" 1x 12345678901 -1; do
+    launch SANDBOX_COPIES=on SANDBOX_UID="$how" restricted ..
+    refused "another_user: SANDBOX_UID=${how:0:4}: a launch ends" "SANDBOX_UID/SANDBOX_GID must be numeric ids"
+    ( eval "$(sed -n '/^_launch_copies_sure() {$/,/^}$/p' "$ENGINE_DIR/sandbox.sh")"; _git_usable() { :; }; export SANDBOX_UID="$how" SANDBOX_GID=1; _launch_copies_sure ) > "$TMP/sure" 2>&1; RC=$?
+    is "another_user: SANDBOX_UID=${how:0:4}: and the function does without that" "1 1" "$RC $(grep -c 'SANDBOX_UID/SANDBOX_GID must be numeric ids' "$TMP/sure")"
+  done
+  is "another_user: nothing of it was run" "" "$(ls "$TMP/marker" 2>/dev/null)"
   world; echo 0 > "$FAKE/uid"
   launch SANDBOX_COPIES=on SANDBOX_UID=1000 SANDBOX_GID=1000 restricted ..
   refused "another_user: root is not told to leave it out, for his agent cannot be root" "is user 1000 (SANDBOX_UID), and you are user 0." "Launch as user 1000. Or, for this launch,"

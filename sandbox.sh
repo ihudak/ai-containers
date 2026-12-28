@@ -11303,10 +11303,15 @@ _launch_copies_sure() {
     copies_read_on
     exit 1
   fi
-  # A copy belongs to whoever launches, and stays his: an owner given to files that an agent
+  # A copy belongs to whoever launches, and stays theirs: an owner given to files that an agent
   # chose could be given to the wrong ones. On a Mac the file sharing shows the agent all of
-  # it as its own.
+  # it as its own. In a launch validate_sandbox_ids has seen the number; asked again, since
+  # (( )) runs what stands in anything else.
   you="$(id -u)" agent="${SANDBOX_UID:-$you}"
+  if [[ ! "$agent" =~ ^[0-9]{1,10}$ ]]; then
+    printf 'ERROR: SANDBOX_UID/SANDBOX_GID must be numeric ids from 0 to 4294967294 (got %q / %q).\n' "$agent" "${SANDBOX_GID:-$(id -g)}" >&2
+    exit 1
+  fi
   if [[ "$OSTYPE" != darwin* ]] && (( 10#$agent != you )); then
     printf 'ERROR: the agent of this launch is user %s (SANDBOX_UID), and you are user %s. A copy belongs to\n' "$agent" "$you" >&2
     printf '       you, so the agent could not write in it. Nothing is copied; refusing the launch.\n' >&2
