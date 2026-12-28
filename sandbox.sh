@@ -438,7 +438,7 @@ launcher_ro_overlay() {
   local -A gpv=() gfprot=()
   local -a scan links walk gdirs gfiles glinks gunr gro ug usrc udst udep ukind
   local g base what gmax gn gitmax cfg cdir gown gmade ocfg ocd k2 nocd wcd first ik ip ib rep al rk rh hk
-  local -a hgro=() hgpre=() wkc=() hgv=() ek=()
+  local -a hgro=() hgpre=() wkc=() hgv=() ek=() lnkd=()
   # The include walk's read of a config (_git_walk_keys), kept from the binding
   # pass, which takes core.hooksPath from it: one read a file (G120).
   local -A wkc_at=() wkc_n=() wkc_cut=() rodone=()
@@ -661,6 +661,7 @@ launcher_ro_overlay() {
     # second name of a file git reads can lie there.
     if ! _group_scratch_mount "$src" "$dst"; then
       launcher_dirs_in found unreadable "$src" "$uid" "$gid" "$you"
+      for l in ${unreadable[@]+"${unreadable[@]}"}; do _git_closed_seen[$l]=1; done
     fi
     # The launcher folder of a copy, empty where the project does not have it in git: a
     # runme.sh the agent put there would show in no git status, in a folder you open on
@@ -968,7 +969,7 @@ launcher_ro_overlay() {
   # warned about; a .git, or a directory inside one, that you cannot list is
   # mounted read-only whole. Handled shallowest first, so one under a read-only
   # overlay (a launcher, another repository's hooks/) needs nothing more. Every
-  # one is protected: each costs four or five bind mounts, and a bind mount adds
+  # one is protected: each costs four to six bind mounts, and a bind mount adds
   # ~50 ms to every container start on Docker Desktop, so past 30 a NOTE says so
   # — but a cap leaving the rest writable could be filled by the agent to push a
   # real repository past it, so past 200 the launch is refused instead. A named
@@ -1267,6 +1268,7 @@ launcher_ro_overlay() {
         exit 1
       fi
       gro=(); cfg=""; hgro=(); hgpre=()
+      if [[ "$kind" == dir ]]; then lnkd+=("$g"); fi
       if [[ "$kind" != dir ]]; then
         base="${g%/*}"; gro=("$g")      # a .git file, or read-only whole: pin what is above it
       else
@@ -1515,6 +1517,19 @@ launcher_ro_overlay() {
           if [[ -z "${seen[$pin]:-}" ]]; then psrc+=("$path"); pdst+=("$pin"); fi
         done
       fi
+      # FETCH_HEAD, writable, as a mount of its own: a link cannot take the place of a mount point,
+      # and the host's next fetch would empty what one leads to (_git_links_launch), without
+      # anybody's doing where an editor fetches by itself. The one file of those for which it can be
+      # done: git writes it in place, and nothing renames another over it, as hooks do with
+      # COMMIT_EDITMSG. Where names ignore case it would hold nothing (GIT-41); asked of the two files that
+      # a launch holds, not of HEAD, which the agent can move aside. git takes an empty one for a fetch
+      # that brought nothing. None is made where the agent is another user, who could not write it, nor
+      # outside a .git: a project can have a bare repository among its files, and git status shows it. A
+      # link there is named after the session.
+      if [[ "$kind" == dir && ! "$g/COMMONDIR" -ef "$g/commondir" && ! "$g/CONFIG" -ef "$g/config" ]]; then
+        if [[ "$uid" == "$you" && "$g/" == */.git/* && ! -e "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" ]]; then ( set -C; : > "$g/FETCH_HEAD" ) 2>/dev/null || true; fi
+        if [[ -f "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" && -z "${seen[$at/FETCH_HEAD]:-}" ]]; then psrc+=("$g/FETCH_HEAD"); pdst+=("$at/FETCH_HEAD"); fi
+      fi
       ok=1
       for k2 in ${psrc[@]+"${!psrc[@]}"}; do
         if ! _mount_representable "${psrc[k2]}" "${pdst[k2]}"; then ok=""; fi
@@ -1584,7 +1599,7 @@ launcher_ro_overlay() {
         # leads to it any more (GIT-105; G321).
         _git_report_record "$g" file "${_git_launch_seen[$g]:-}"
       else
-        x="what your host's git runs; change them on the host"
+        x="what your host's git runs; change them on the host, while no container has this folder"
         if [[ -n "${_launch_set:-}" && -n "${_copied_whose[$g]:-}" ]]; then x="settings and hooks as $(_term "${_copied_whose[$g]}") had them when this copy was made"; fi
         printf 'READ-ONLY: %s: %s  (%s)\n' "$(_term "$at")" "$(_term "$what")" "$x" >&2
         pgd+=("$g"); pga+=("$at"); pgc+=("$cfg"); gpv[$at]=1
@@ -1628,6 +1643,7 @@ launcher_ro_overlay() {
   _git_seq_warn "" ${seqrec[@]+"${seqrec[@]}"}
   _git_alias_flush
   _git_legacy_flush
+  _git_links_launch ${lnkd[@]+"${lnkd[@]}"}
   # The record is what the next launch's scan finds a protected git directory by
   # when a session has cut it from the index that led to it (GIT-105); one this
   # launch could not add to is said, once.
@@ -7772,7 +7788,7 @@ _ro_files_snapshot() {
 # Hidden: a name no group can have, where `restored` was listed, removable and
 # selectable as a group (bugs review PRJ-18).
 _ro_files_restore() {
-  local i f k tmp m rd="" keep msg gone
+  local i f k tmp m rd="" keep msg gone runs goes
   local -a t=()
   (( ${#_ro_snap_src[@]} )) || return 0
   read -r -a t <<< "$(_timeout_prefix 2) "
@@ -7812,6 +7828,14 @@ _ro_files_restore() {
     fi
     printf 'WARNING: %s changed while the container ran: on this host the container can write\n' "$(_term "$f")" >&2
     printf '         it under a name spelled in another case, past its read-only mount. It is %s.\n' "$msg" >&2
+    printf '         (It can write it under its own name too, once git on this computer has replaced it, as git\n' >&2
+    printf '         config and git push -u do.)\n' >&2
+    if [[ -n "$keep" && ! -L "$keep" && -s "$keep" ]] && [[ "${f##*/}" == config || "${f##*/}" == config.worktree ]]; then
+      # A read that is cut off signals this process, which is to go on.
+      runs="" goes=""; trap : USR1; _git_set_new "$k" "$keep" runs goes || true; trap 'exit 1' USR1
+      [[ -z "$runs" ]] || printf '         It had your host'\''s git run what was not set at launch: %s.\n' "$(_term "$runs")" >&2
+      [[ -z "$goes" ]] || printf '         It sent git here to fetch or push elsewhere, or by another way: %s.\n' "$(_term "$goes")" >&2
+    fi
     if [[ -n "$keep" ]]; then
       printf '         What it held is kept in %s;\n' "$(_term "$keep")" >&2
       printf '         if you changed it on the host yourself meanwhile: diff %s %s\n' "$(_q "$f")" "$(_q "$keep")" >&2
@@ -7821,6 +7845,290 @@ _ro_files_restore() {
       printf '         What it held could not be kept.\n' >&2
     fi
   done
+}
+
+# On a Mac a read-only mount of a single file does not hold: the container reaches it under another
+# spelling (.git/CONFIG), and under its own once git on the host has put a new file in its place
+# (_ro_files_snapshot, _ro_watch). In a copy, which people are told to open in an editor meanwhile,
+# the files that are read-only one by one are locked on this disk as well (chflags uchg), for as
+# long as the container runs: nobody can write, replace, rename or remove one then, not by any
+# name, and git on the host neither, which says "could not write config file". Not in your own
+# folder, where your own git config would fail. Linux has no such lock for an ordinary user.
+#   Which files a launch locks is on record beside the set's others (`locked`, with a NUL behind
+# each name) before it locks one, so that where the launcher was killed the next launch of the set
+# can take the locks off, and a lock of yours is never taken off: what is locked already is left
+# out. While a container goes on without its launcher, they stay.
+#
+# _copy_of <path>: sets _co_set, the folder of the set of this launch that has it, and _co_rec, the
+# one with the set's records. 1 where it is in none.
+_co_set="" _co_rec=""
+_copy_sets=()                # the sets of this launch: folder as the disk spells it, records
+_copy_of() {
+  local k
+  for (( k = 0; k < ${#_copy_sets[@]}; k += 2 )); do
+    _co_set="${_copy_sets[k]}" _co_rec="${_copy_sets[k+1]}"
+    [[ "$1" != "$_co_set"/* ]] || return 0
+  done
+  return 1
+}
+# _copy_lock: right before docker run, after everything that is made or read there.
+_copy_locked=()              # the sets with a lock of this launch: folder, records
+_copy_lock() {
+  local f i way why=""
+  local -a all=() of=() is=() lock=() sets=(${_launch_held[@]+"${_launch_held[@]}"})
+  local -A dealt=()
+  [[ "$OSTYPE" == darwin* && -x /usr/bin/chflags ]] || return 0
+  if [[ -n "${_launch_set:-}" ]]; then sets+=("$COPIES_PROJECT" "$_launch_set"); fi
+  _copy_sets=()
+  for (( i = 0; i < ${#sets[@]}; i += 2 )); do
+    # The files are spelled as on the disk, and SANDBOX_COPIES_DIR as somebody typed it.
+    if _cd_phys way "${sets[i]}/${sets[i+1]}"; then _copy_sets+=("$way" "${sets[i]}/.sets/${sets[i+1]}"); fi
+  done
+  for f in ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}; do
+    if [[ -n "${dealt[$f]:-}" || ! -f "$f" || -L "$f" || ! -O "$f" ]] || ! _copy_of "$f"; then continue; fi
+    dealt[$f]=1; all+=("$f"); of+=("$_co_rec")
+    if [[ -z "${dealt["=$_co_rec"]:-}" ]]; then dealt["=$_co_rec"]=1; _copy_locked+=("$_co_set" "$_co_rec"); fi
+  done
+  if (( ${#all[@]} == 0 )); then
+    # None is right where every copy is mounted read-only whole, or none is.
+    for f in ${launcher_rw_srcs[@]+"${launcher_rw_srcs[@]}"}; do
+      for (( i = 0; i < ${#sets[@]}; i += 2 )); do
+        if _folder_in "$f" "${sets[i]}/${sets[i+1]}" || _folder_in "${sets[i]}/${sets[i+1]}" "$f"; then why="none of their files was found"; fi
+      done
+    done
+  else mapfile -t is < <(cd / && LC_ALL=C /usr/bin/stat -f %Sf -- "${all[@]}" 2>/dev/null); fi
+  if (( ${#all[@]} == 0 )); then :
+  elif (( ${#is[@]} != ${#all[@]} )); then why="their flags cannot be read"
+  else
+    for i in "${!all[@]}"; do
+      [[ ",${is[i]}," != *,[us]chg,* ]] || continue
+      if { printf '%s\0' "${all[i]}" >> "${of[i]}/locked"; } 2>/dev/null; then lock+=("${all[i]}")
+      else why="nothing can be recorded in ${of[i]}"; fi
+    done
+    (( ${#lock[@]} == 0 )) || f="$(cd / && LC_ALL=C /usr/bin/chflags -h uchg "${lock[@]}" 2>&1)" || { why="${f%%$'\n'*}"; why="${why:-chflags failed}"; }
+  fi
+  [[ -n "$why" ]] || return 0
+  printf 'NOTE: the settings of the copies could not all be locked on this disk (%s).\n' "$(_term "$why")" >&2
+  printf '      So a container can write them past its read-only mounts; what it changed there is named, or\n' >&2
+  printf '      put back, when it has ended. Run no git in the copies on your computer before that.\n' >&2
+}
+# _copy_unlock <folder of a set> <its records>: takes the locks off that a launch put there. Only from
+# a file of yours in the set, by a way that has no link in it.
+_copy_unlock() {
+  local f way set
+  local -a was=() off=()
+  [[ -f "$2/locked" && ! -L "$2/locked" ]] && _cd_phys set "$1" || return 0
+  if [[ "$OSTYPE" == darwin* && -x /usr/bin/chflags ]]; then
+    { mapfile -d '' -t was < "$2/locked"; } 2>/dev/null || true
+    for f in ${was[@]+"${was[@]}"}; do
+      [[ "$f" == "$set"/* && -f "$f" && ! -L "$f" && -O "$f" ]] && _cd_phys way "${f%/*}" && [[ "$way" == "${f%/*}" ]] || continue
+      off+=("$f")
+    done
+    if (( ${#off[@]} )) && ! (cd / && /usr/bin/chflags -h nouchg "${off[@]}") 2>/dev/null; then
+      printf 'WARNING: some files in %s are still locked, as they were while the container ran. To end that:\n' "$(_term "$1")" >&2
+      printf '         chflags -R nouchg %s\n' "$(_q "$1")" >&2
+    fi
+  fi
+  rm -f -- "${2:?}/locked" 2>/dev/null || true
+}
+# _copy_unlock_all: what this launch has locked, once.
+_copy_unlock_all() {
+  local i
+  for (( i = 0; i < ${#_copy_locked[@]}; i += 2 )); do _copy_unlock "${_copy_locked[i]}" "${_copy_locked[i+1]}"; done
+  _copy_locked=()
+}
+
+# _git_set_new <settings as they were> <as they are> <runs-out> [<goes-out>]: what in the second
+# file makes git run programs, by _git_exec_keys, and is not set so in the first; or that git cannot
+# read it. And what says where git fetches from and pushes to, by which way and with which login, and
+# is not set as in the first, or gone: every key of a remote and of an url, a submodule's and
+# git-lfs's address, http and credential; a branch's remote only where it is none of those that were
+# there, since git push -u writes one. Names alone: an address can hold a password.
+_git_goes_keys='remote\..+|url\..+|submodule\..+\.url|lfs\.(.+\.)?(url|pushurl)|http\..+|credential\..+|branch\..+\.(remote|pushremote)'
+_git_set_new() {
+  local -n _sn_o=$3
+  if [[ -n "${4:-}" ]]; then local -n _sn_g=$4; else local _sn_g; fi
+  local LC_ALL=C _sn_e _sn_k _sn_v _sn_x _sn_re="^(${_git_goes_keys})\$"
+  local -a _sn_now=() _sn_diff=()
+  local -A _sn_had=() _sn_is=() _sn_new=() _sn_said=() _sn_rem=([.]=1)
+  _sn_o="" _sn_g=""
+  while IFS= read -r -d '' _sn_e; do
+    _sn_had["=$_sn_e"]=1
+    if _git_kv "$_sn_e" _sn_k _sn_v && [[ "$_sn_k" == remote.*.* ]]; then _sn_k="${_sn_k#remote.}"; _sn_rem["${_sn_k%.*}"]=1; fi
+  done < <(_git_file_config "$1" --null --list 2>/dev/null)
+  while IFS= read -r -d '' _sn_e; do
+    _sn_is["=$_sn_e"]=1
+    if [[ -n "${_sn_had["=$_sn_e"]:-}" ]] || ! _git_kv "$_sn_e" _sn_k _sn_v; then continue; fi
+    _sn_diff+=("$_sn_e")
+    _git_key_shown "$_sn_k" _sn_k; _sn_new["=$_sn_k"]=1
+  done < <(_git_file_config "$2" --null --list 2>/dev/null)
+  mapfile -d '' -t _sn_now < <(_git_exec_keys "$2")
+  for _sn_e in ${_sn_now[@]+"${_sn_now[@]}"}; do
+    # A word of ours can stand behind the key, in brackets.
+    _sn_x="${_sn_e% (*}"
+    if [[ "$_sn_e" == '('* || -n "${_sn_new["=$_sn_e"]:-}" || -n "${_sn_new["=$_sn_x"]:-}" ]]; then _sn_o+="${_sn_o:+, }$_sn_e"; _sn_said["=$_sn_e"]=1; _sn_said["=$_sn_x"]=1; fi
+  done
+  for _sn_e in ${_sn_had[@]+"${!_sn_had[@]}"}; do
+    if [[ -z "${_sn_is["$_sn_e"]:-}" ]]; then _sn_diff+=("${_sn_e#=}"); fi
+  done
+  for _sn_e in ${_sn_diff[@]+"${_sn_diff[@]}"}; do
+    _git_kv "$_sn_e" _sn_k _sn_v && [[ "$_sn_k" =~ $_sn_re ]] || continue
+    if [[ "$_sn_k" == branch.* || "$_sn_k" == remote.pushdefault ]] && [[ -n "${_sn_rem["$_sn_v"]:-}" ]]; then continue; fi
+    _git_key_shown "$_sn_k" _sn_k
+    if [[ "$_sn_k" == *://*@* ]]; then _sn_k="${_sn_k/:\/\/*@/://***@}"; fi
+    [[ -z "${_sn_said["=$_sn_k"]:-}" ]] || continue
+    _sn_said["=$_sn_k"]=1; _sn_g+="${_sn_g:+, }$_sn_k"
+  done
+}
+
+# What the host replaces while a container runs. A bind mount is of a file or a folder, not of a
+# name: git config, git push -u and an editor's "publish" write .git/config anew beside it and
+# rename that over it, a hook manager can make hooks/ anew, and then the read-only mount goes with
+# the old one, and the agent can write the new one (measured on a Linux disk and in a folder of a
+# Mac: every kind of replacement does it, for a file and for a folder). So what stands there after
+# the session is held against what stood there before it: of settings, what makes git run programs
+# and was not set, and what sends it to another place; of hooks/, where the folder is another, each hook that git would run and that is
+# not as it was; a .git file, a commondir or a gitdir that says something else; and any other
+# folder that is another. Where the mount held, no container wrote it, and hooks that you add
+# to the same folder are yours. Named, not put back: a change can be yours too. Not what
+# _ro_files_restore puts back, nor the settings and hooks of a copy, which copies_altered looks at.
+#   _ro_watch_prog does the reading, both times, in one process that can be ended: it keeps the
+# files in the folder of _ro_files_snapshot (`keep`), or prints the numbers of those that are not
+# as they were (`look`), and d<n> for a folder.
+_ro_watch_f=() _ro_watch_d=()
+# shellcheck disable=SC2016  # expanded by the bash that runs it
+_ro_watch_prog='
+  export LC_ALL=C; mode="$1" to="$2" gnu="$3" n="$4"; shift 4; i=0
+  for f in "${@:1:n}"; do
+    if [[ ! -f "$f" || -L "$f" ]]; then
+      if [[ "$mode" == keep ]]; then : > "$to/w$i"; else printf "%s\0" "$i"; fi
+    elif [[ "$mode" == keep ]]; then
+      if [[ -s "$f" ]]; then head -c 1048577 < "$f" > "$to/w$i" || exit 1; else : > "$to/w$i" || exit 1; fi
+    elif [[ -s "$f" || -s "$to/w$i" ]]; then cmp -s "$to/w$i" "$f" || printf "%s\0" "$i"; fi
+    i=$((i + 1))
+  done
+  shift "$n"
+  (( $# )) || exit 0
+  if (( gnu )); then as=(-c "%d %i %.9W"); else as=(-f "%d %i %.9FB"); fi
+  mapfile -t now < <(stat "${as[@]}" -- "$@" 2>/dev/null)
+  if (( ${#now[@]} != $# )); then
+    now=(); for f; do now+=("$(stat "${as[@]}" -- "$f" 2>/dev/null || echo gone)"); done
+  fi
+  if [[ "$mode" == keep ]]; then printf "%s\n" "${now[@]}" > "$to/folders" || exit 1; exit 0; fi
+  mapfile -t was < "$to/folders"
+  for i in "${!now[@]}"; do [[ "${now[i]}" == "${was[i]:-}" ]] || printf "d%s\0" "$i"; done
+'
+# _ro_watch: right before docker run.
+_ro_watch() {
+  local f i n rc=0
+  local -a t=()
+  local -A watched=()
+  for f in ${_ro_snap_src[@]+"${_ro_snap_src[@]}"} ${_copied_files[@]+"${!_copied_files[@]}"}; do watched[$f]=1; done
+  for f in ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}; do
+    [[ -z "${watched[$f]:-}" ]] || continue
+    watched[$f]=1; _ro_watch_f+=("$f")
+  done
+  for f in ${launcher_ro_dirs[@]+"${launcher_ro_dirs[@]}"}; do
+    [[ -z "${watched[$f]:-}" && -d "$f" && ! -L "$f" ]] || continue
+    watched[$f]=1; _ro_watch_d+=("$f")
+  done
+  (( ${#_ro_watch_f[@]} + ${#_ro_watch_d[@]} )) || return 0
+  [[ -n "$_ro_snap_dir" ]] || _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" || _ro_snap_dir=""
+  read -r -a t <<< "$(_timeout_prefix 10) "
+  if [[ -n "$_ro_snap_dir" ]]; then
+    ( cd / && exec ${t[@]+"${t[@]}"} "${BASH:-bash}" -c "$_ro_watch_prog" _ keep "$_ro_snap_dir" "$_launcher_stat_gnu" "${#_ro_watch_f[@]}" \
+        ${_ro_watch_f[@]+"${_ro_watch_f[@]}"} ${_ro_watch_d[@]+"${_ro_watch_d[@]}"} ) >/dev/null 2>&1 || rc=$?
+  else rc=1; fi
+  for i in ${_ro_watch_d[@]+"${!_ro_watch_d[@]}"}; do
+    f="${_ro_watch_d[i]}"
+    (( rc == 0 )) && [[ "${_ro_links_check[$f]:-}" == hooks ]] || continue
+    for n in "${git_hook_names[@]}"; do
+      [[ -f "$f/$n" && -x "$f/$n" ]] || continue
+      ${t[@]+"${t[@]}"} head -c 1048577 -- "$f/$n" > "$_ro_snap_dir/h$i.$n" 2>/dev/null || rc=1
+    done
+  done
+  (( rc != 0 )) || return 0
+  _ro_watch_f=(); _ro_watch_d=()
+  printf 'WARNING: what the container has read-only could not be kept as it is now (in %s), so nothing\n' "$(_term "${TMPDIR:-/tmp}")" >&2
+  printf '         is said after the session if the host replaced some of it and the container then wrote it.\n' >&2
+}
+# _ro_watch_say: when the container has ended.
+_ro_watch_say() {
+  local e f i n k short="" w to
+  local -a t=() other=() run=() away=() rep=() look=() goes=()
+  (( ${#_ro_watch_f[@]} + ${#_ro_watch_d[@]} )) || return 0
+  read -r -a t <<< "$(_timeout_prefix 10) "
+  # Reads that are cut off signal this process, which is to go on here.
+  trap 'short=1' USR1
+  mapfile -d '' -t other < <(cd / && ${t[@]+"${t[@]}"} "${BASH:-bash}" -c "$_ro_watch_prog" _ look "$_ro_snap_dir" "$_launcher_stat_gnu" "${#_ro_watch_f[@]}" \
+    ${_ro_watch_f[@]+"${_ro_watch_f[@]}"} ${_ro_watch_d[@]+"${_ro_watch_d[@]}"} 2>/dev/null || printf '=\0')
+  for e in ${other[@]+"${other[@]}"}; do
+    if [[ "$e" == = ]]; then short=1; continue; fi
+    if [[ "$e" == d* ]]; then
+      i="${e#d}"; f="${_ro_watch_d[i]}"
+      [[ -e "$f" || -L "$f" ]] || continue
+      if [[ "${_ro_links_check[$f]:-}" != hooks ]]; then rep+=("$(_term "$f")"); continue; fi
+      k=""; if [[ -L "$f" ]]; then k="a link now"; fi
+      for n in "${git_hook_names[@]}"; do
+        _hook_runs "$f/$n" || continue
+        if [[ ! -L "$f/$n" && -f "$_ro_snap_dir/h$i.$n" ]] && ${t[@]+"${t[@]}"} cmp -s "$_ro_snap_dir/h$i.$n" "$f/$n" 2>/dev/null; then continue; fi
+        k+="${k:+, }$n"
+      done
+      [[ -z "$k" ]] || { run+=("$(_term "$f") ($k)"); look+=("ls -l $(_q "$f")"); }
+      continue
+    fi
+    f="${_ro_watch_f[e]}" w="$_ro_snap_dir/w$e"
+    [[ -e "$f" || -L "$f" ]] || continue
+    if [[ "${f##*/}" == config || "${f##*/}" == config.worktree ]]; then
+      if [[ -L "$f" || ! -f "$f" ]]; then run+=("$(_term "$f") (a link, or no file any more)"); look+=("ls -ld $(_q "$f")"); continue; fi
+      k="" to=""; _git_set_new "$w" "$f" k to
+      [[ -z "$to" ]] || goes+=("$(_term "$f") ($(_term "$to"))" "cat -v $(_q "$f")")
+      [[ -z "$k" ]] || { run+=("$(_term "$f") ($(_term "$k"))"); look+=("cat -v $(_q "$f")"); }
+    else
+      if [[ -L "$f" ]]; then k="a link to $(readlink -- "$f" 2>/dev/null)"
+      else k="$(${t[@]+"${t[@]}"} head -c 300 -- "$f" 2>/dev/null | tr -d '\0')" || k=""; fi
+      away+=("$(_term "$f") ($(_term "${k%$'\n'}"))")
+    fi
+  done
+  trap 'exit 1' USR1
+  if (( ${#run[@]} )); then
+    printf 'WARNING: while the container ran, git'\''s settings or hooks changed in a repository that it could\n' >&2
+    printf '         otherwise not change them in, and your host'\''s git now runs what it did not run before:\n' >&2
+    for e in "${run[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+    if (( ${#run[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#run[@]} - 20 ))" >&2; fi
+    printf '         When git on your computer writes its settings, or a program there makes hooks/ anew, the\n' >&2
+    printf '         container'\''s read-only mount goes with the old one. So this can be your own change, or the\n' >&2
+    printf '         container'\''s. Look at it before you run git there or open it in an editor:\n' >&2
+    for e in "${look[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+  fi
+  if (( ${#goes[@]} )); then
+    printf 'WARNING: while the container ran, settings changed that say where git here fetches from and pushes\n' >&2
+    printf '         to, or by which way and login; it goes by them from now on:\n' >&2
+    for (( i = 0; i < ${#goes[@]} && i < 40; i += 2 )); do printf '           %s\n' "${goes[i]}" >&2; done
+    if (( ${#goes[@]} > 40 )); then printf '           … and %d more\n' "$(( ${#goes[@]} / 2 - 20 ))" >&2; fi
+    printf '         That is as it should be if you did it (git remote add). If not, the container did, and your\n' >&2
+    printf '         next push would go to its address. Look before you fetch or push there:\n' >&2
+    for (( i = 1; i < ${#goes[@]} && i < 40; i += 2 )); do printf '           %s\n' "${goes[i]}" >&2; done
+  fi
+  if (( ${#away[@]} )); then
+    printf 'WARNING: while the container ran, a file changed that says where git finds a repository, and your\n' >&2
+    printf '         host'\''s git goes by it. It says now:\n' >&2
+    for e in "${away[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+    if (( ${#away[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#away[@]} - 20 ))" >&2; fi
+    printf '         If that was not you (git worktree move or repair), run no git there before it is as it was.\n' >&2
+  fi
+  if (( ${#rep[@]} )); then
+    printf 'WARNING: while the container ran, these folders were replaced on your computer, and with that their\n' >&2
+    printf '         read-only mounts ended, so the container could write what your computer runs or reads there:\n' >&2
+    for e in "${rep[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+    if (( ${#rep[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#rep[@]} - 20 ))" >&2; fi
+    printf '         Look at what is in them, or make them anew, before you use them.\n' >&2
+  fi
+  if [[ -n "$short" ]]; then
+    printf 'WARNING: it could not all be checked whether git'\''s settings and hooks are as they were before the\n' >&2
+    printf '         session. Look at .git/config and .git/hooks before you run git in what the container had.\n' >&2
+  fi
+  return 0
 }
 
 # _git_seq_exec <git dir> <out-var> [<sum-var>]: what a rebase, a cherry-pick or
@@ -7945,6 +8253,222 @@ _git_seq_warn() {
   printf '         (git rebase --abort, git cherry-pick --abort, git am --abort).\n' >&2
 }
 
+# Links in a git directory. git writes many of its files by opening them by name: FETCH_HEAD at
+# every fetch and pull, COMMIT_EDITMSG, MERGE_MSG and SQUASH_MSG, the logs of HEAD and of each
+# branch; and a new index, packed-refs or shallow it puts where a link there leads. So where a
+# session leaves a link in the place of one, the host's git empties a file of yours, or makes one,
+# and what it writes there can be the agent's: a fetch writes the names of the server's branches,
+# and one that was a line of shell ran from a profile (tried with git 2.34 to 2.98). No mount closes
+# that: git gives index its new content by a rename, which a mount refuses, and any branch has a log.
+# git itself makes no link there, but for a HEAD that names a branch (core.preferSymlinkRefs);
+# git-new-workdir, `repo` and people do. So a launch names once what it finds, and the check after
+# the session what was not there before. Pipes and devices with them: git would read from one what
+# the agent writes, or wait for it for ever.
+#
+# _git_lnk_of <path>: sets _gu_dir, the outermost git directory of _git_lnk_own that has it, or is
+# it. 1 where none does.
+_gu_dir=""
+_git_lnk_of() {
+  local d="$1"
+  _gu_dir=""
+  while [[ -n "$d" ]]; do
+    [[ -z "${_git_lnk_own[$d]:-}" ]] || _gu_dir="$d"
+    d="${d%/*}"
+  done
+  [[ -n "$_gu_dir" ]]
+}
+# _git_links_prog, in one process that can be ended: for each git directory a record `=<path>`, then
+# the way to each link, pipe and device in it, from there (./…), and to each folder that cannot be
+# listed, `.` for itself, so that none hides in it; `!` where a search failed or found more than
+# 500, a limit for each, so that one full of links hides none in another; `+` at the end.
+#   Each is searched whole, by itself, but for
+# - the folders of its loose objects, objects/<xx>, and those of git-lfs, lfs/objects/<xx>/<yy>: git
+#   puts files into them that nobody reads for their names, and there can be 65,000 of them (58 s
+#   for one repository on a Mac). As folders alone, so a link in the place of one is seen, and at
+#   these places alone, since an agent can make a git directory at lib/objects/ab;
+# - hooks/, which the launch judges, and where git writes nothing;
+# - the other git directories in it, which have a search of their own;
+# - in one that is no .git (a bare repository, .bare beside its worktrees), the checkouts, whose
+#   links are nobody's business here: a folder with a .git in it that has no name git uses itself,
+#   or an agent could hide logs/ by a .git in it.
+# shellcheck disable=SC2016  # expanded by the bash that runs it
+_git_links_prog='
+  export LC_ALL=C; shopt -s nullglob dotglob
+  leave() { local x="${1//\\/\\\\}"; x="${x//\*/\\*}"; x="${x//\?/\\?}"; skip+=(-o -path "${x//\[/\\[}"); }
+  checkouts() {
+    local e
+    (( ++n <= 500 )) || return 0
+    for e in "$1"/*; do
+      [[ -d "$e" && ! -L "$e" ]] || continue
+      case "${e,,}" in ./logs|./refs|./objects|./info|./modules|./worktrees|./lfs|./hooks|./rebase-merge|./rebase-apply|./sequencer|./rr-cache|./reftable|./annex|./svn) continue ;; esac
+      if [[ -e "$e/.git" || -L "$e/.git" ]]; then leave "$e"; else checkouts "$e"; fi
+    done
+  }
+  some() {  # [unlistable]: of what comes in, the first 500, or those of the folders that cannot be listed
+    local d i=0
+    while IFS= read -r -d "" d; do
+      [[ -z "${1:-}" || ! -r "$d" || ! -x "$d" ]] || continue
+      (( ++i <= 500 )) || { printf "!\0"; break; }
+      printf "%s\0" "$d"
+    done
+  }
+  for g; do
+    printf "=%s\0" "$g"
+    cd -- "$g" 2>/dev/null || { [[ ! -d "$g" ]] || printf ".\0"; continue; }
+    skip=() n=0
+    for o; do [[ "$o" != "$g"/* ]] || leave "./${o#"$g"/}"; done
+    [[ "$g/" == */.git/* ]] || checkouts .
+    but=(-type d \( -path "./objects/[0-9a-f][0-9a-f]" -o -path "./lfs/objects/[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]" -o -path ./hooks "${skip[@]}" \) -prune)
+    find . "${but[@]}" -o \( -type l -o -type p -o -type b -o -type c \) -print0 2>/dev/null | some; rc=${PIPESTATUS[0]}
+    # Not 0: a folder that could not be listed, or one that went meanwhile, or 500 were enough.
+    if (( rc > 0 )); then find . "${but[@]}" -o -type d -print0 2>/dev/null | some unlistable; fi
+  done
+  printf "+\0"
+'
+# _git_links_in <paths-out> <identities-out> <seconds> <git dir>...: what _git_links_prog finds in
+# them. The identity is the inode and the time of the last change to it, which nobody can set: a
+# link that takes the place of another is another. 1 where the search did not see all.
+_git_links_in() {
+  local -n _gl_f=$1 _gl_i=$2
+  local LC_ALL=C f t g="" rc=1
+  local -a ft=() got=() dirs=() fmt=(-f '%i %.9Fc')
+  read -r -a ft <<< "$(_timeout_prefix "$3") "
+  shift 3
+  _gl_f=(); _gl_i=()
+  for f; do if [[ -d "$f" && ! -L "$f" ]]; then dirs+=("$f"); fi; done
+  (( ${#dirs[@]} )) || return 0
+  mapfile -d '' -t got < <(cd / && exec ${ft[@]+"${ft[@]}"} "${BASH:-bash}" -c "$_git_links_prog" _ "${dirs[@]}" 2>/dev/null)
+  if (( ${#got[@]} )) && [[ "${got[-1]}" == + ]]; then rc=0; fi
+  for f in ${got[@]+"${got[@]}"}; do
+    case "$f" in
+      =*) g="${f#=}"; continue ;;
+      !) rc=1; continue ;;
+      +) break ;;
+      .) f="$g" ;;
+      *) f="$g/${f#./}" ;;
+    esac
+    if [[ "${f##*/}" == HEAD && -L "$f" ]] && _readlink_exact t "$f" && [[ "$t" == refs/* && "/$t/" != */../* ]]; then continue; fi
+    _gl_f+=("$f")
+  done
+  (( ${#_gl_f[@]} )) || return "$rc"
+  if (( _launcher_stat_gnu )); then fmt=(-c '%i %.9Z'); fi
+  mapfile -t _gl_i < <(cd / && printf '%s\0' "${_gl_f[@]}" | LC_ALL=C xargs -0 stat "${fmt[@]}" -- 2>/dev/null || true)
+  # One that went meanwhile has no line, and then nobody knows whose the others are.
+  if (( ${#_gl_i[@]} != ${#_gl_f[@]} )); then _gl_i=("${_gl_f[@]/*/?}"); fi
+  return "$rc"
+}
+# _git_links_text <out> <path>...: by the outermost git directory, what is to be said of the paths
+# in it: five of them, those that lie right in it first, and how many more there are.
+_git_links_text() {
+  local -n _gx_o=$1
+  local f t pass
+  local -A many=()
+  shift
+  for pass in near far; do
+    for f; do
+      _git_lnk_of "$f" || continue
+      if [[ "$f" == "$_gu_dir" || "${f%/*}" == "$_gu_dir" ]]; then t=near; else t=far; fi
+      [[ "$t" == "$pass" ]] || continue
+      many[$_gu_dir]=$(( ${many[$_gu_dir]:-0} + 1 ))
+      (( ${many[$_gu_dir]} <= 5 )) || continue
+      t="$(_term "${f#"$_gu_dir"/}")"
+      if [[ "$f" == "$_gu_dir" ]]; then t="it cannot be listed itself"
+      elif [[ -L "$f" ]]; then t+=" -> $(_term "$(readlink -- "$f" 2>/dev/null | head -c 200)")"
+      elif [[ -p "$f" ]]; then t+=", a pipe"
+      elif [[ -d "$f" ]]; then t+=", which cannot be listed"
+      else t+=", a device"; fi
+      _gx_o[$_gu_dir]+="${_gx_o[$_gu_dir]:+, }$t"
+    done
+  done
+  for f in ${many[@]+"${!many[@]}"}; do
+    if (( ${many[$f]} > 5 )); then _gx_o[$f]+=", and $(( ${many[$f]} - 5 )) more"; fi
+  done
+}
+# _git_links_look <git dir>...: the command that shows all of them, which runs nothing.
+_git_links_look() {
+  local g
+  printf '           find' >&2
+  for g in "${@:1:20}"; do printf ' %s' "$(_q "$g")" >&2; done
+  printf ' -type l -exec ls -ldq {} +\n' >&2
+}
+# _git_links_launch <git dir>...: what is there as the session begins, kept for the check after it,
+# and named once: by a digest of what there is, in the record of what was reported, so that one
+# which a session left while its launcher was killed is named by the next launch.
+_git_links_launch() {
+  local g f i k id LC_ALL=C
+  local -a hit=() ids=() dirs=() rec=()
+  local -A txt=() sum=()
+  (( $# )) || return 0
+  for g; do _git_lnk_own[$g]=1; done
+  if ! _git_links_in hit ids 10 "${!_git_lnk_own[@]}"; then
+    printf 'WARNING: the git directories in the writable mounts could not all be searched for links that git\n' >&2
+    printf '         would write through (10 s, or more than 500 in one). So the check after the session can\n' >&2
+    printf '         name some that were there before it.\n' >&2
+  fi
+  for i in ${hit[@]+"${!hit[@]}"}; do
+    f="${hit[i]}"
+    [[ -z "${_git_lnk_seen[$f]:-}" ]] || continue
+    _git_lnk_seen[$f]="${ids[i]}"
+    if _git_lnk_of "$f"; then sum[$_gu_dir]+="$f ${ids[i]}"$'\n'; fi
+  done
+  for g; do
+    [[ -n "${sum[$g]:-}" ]] || continue
+    k="$(printf '%s' "${sum[$g]}" | sort | ai_containers_sha256 2>/dev/null)" || k=""
+    id="$(_git_ident "$g")"; sum[$g]=""; k="${k:0:16}"
+    if [[ -n "$k" ]] && _git_reported "$g" "links-$k" "$id"; then continue; fi
+    dirs+=("$g"); rec+=("$k" "$id")
+  done
+  (( ${#dirs[@]} )) || return 0
+  _git_links_text txt "${hit[@]}"
+  printf 'NOTE: links, pipes or devices are in these git directories, where git makes none itself:\n' >&2
+  for g in "${dirs[@]:0:20}"; do printf '           %s (%s)\n' "$(_term "$g")" "${txt[$g]}" >&2; done
+  if (( ${#dirs[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#dirs[@]} - 20 ))" >&2; fi
+  printf '      git on your computer writes through a link into what it leads to: a git fetch or pull empties\n' >&2
+  printf '      the file behind FETCH_HEAD. If you made them (git-new-workdir and repo do), all is well. If\n' >&2
+  printf '      not, run no git there before they are gone. To see them all, and where they lead:\n' >&2
+  _git_links_look "${dirs[@]}"
+  printf '      This is said once.\n' >&2
+  for (( i = 0; i < ${#dirs[@]}; i++ )); do
+    if [[ -n "${rec[2 * i]}" ]]; then _git_report_record "${dirs[i]}" "links-${rec[2 * i]}" "${rec[2 * i + 1]}"; fi
+  done
+}
+# _git_links_left <seconds> <git dir that the session made>...: after the session, the WARNING for
+# what was not there when it began, in those the launch protects too. Last of the checks and with a
+# time of its own, so that a .git with very many folders takes none from the search for repositories
+# that the session made.
+_git_links_left() {
+  local i f secs="$1" short=""
+  local -a hit=() ids=() left=() dirs=()
+  local -A txt=()
+  shift
+  for f; do if [[ -d "$f" && ! -L "$f" ]]; then _git_lnk_own[$f]=1; fi; done
+  (( ${#_git_lnk_own[@]} )) || return 0
+  if (( secs > 10 )); then secs=10; fi
+  if (( secs <= 0 )) || ! _git_links_in hit ids "$secs" "${!_git_lnk_own[@]}"; then short=1; fi
+  for i in ${hit[@]+"${!hit[@]}"}; do
+    f="${hit[i]}"
+    if [[ "${ids[i]}" == \? || "${_git_lnk_seen[$f]:-}" != "${ids[i]}" ]]; then left+=("$f"); fi
+  done
+  if (( ${#left[@]} )); then
+    _git_links_text txt "${left[@]}"; dirs=("${!txt[@]}")
+    printf 'WARNING: the session left links, pipes or devices in these git directories, where git makes\n' >&2
+    printf '         none itself:\n' >&2
+    for f in "${dirs[@]:0:20}"; do printf '           %s (%s)\n' "$(_term "$f")" "${txt[$f]}" >&2; done
+    if (( ${#dirs[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#dirs[@]} - 20 ))" >&2; fi
+    printf '         git on your computer writes through a link into what it leads to: a git fetch or pull\n' >&2
+    printf '         empties the file behind FETCH_HEAD, and writes names into it that the agent can have\n' >&2
+    printf '         chosen. So run no git there, and open it in no editor, which fetches by itself, before\n' >&2
+    printf '         they are gone. To see them all, and where they lead:\n' >&2
+    _git_links_look "${dirs[@]}"
+    printf '         Remove each that is not yours (rm). If git ran there meanwhile, look at those files too.\n' >&2
+  fi
+  if [[ -n "$short" ]]; then
+    printf 'WARNING: the git directories in the writable mounts could not all be searched for links that the\n' >&2
+    printf '         session left there and git would write through (10 s, or more than 500 in one). Run no git\n' >&2
+    printf '         there before you have looked: find <the git directory> -type l\n' >&2
+  fi
+}
+
 # _git_after_session: the launch scan runs once, so a git directory the agent
 # makes during the session is protected only by the next launch, and the host's
 # git would run what it holds before then (GAP-12). When the container exits,
@@ -7959,11 +8483,13 @@ _git_seq_warn() {
 # 30 s) is said to have cut the search short — never a refusal: the container
 # has already run. Index reads start afresh: the index stays writable, and a
 # gitlink added in the session leads where the launch never looked (review of
-# 7121741). Only on a normal return from docker run.
+# 7121741). Only on a normal return from docker run. What lies below a
+# node_modules, a vendor, a .venv or a target is searched as little as at the
+# launch.
 _git_after_session() {
   (( ${#_git_scan_srcs[@]} )) || return 0
   local _gas_cut="" i rec
-  local -a recs=() run=() away=() seq=() leg=()
+  local -a recs=() run=() away=() seq=() leg=() newd=() shut=()
   local -A named=() seqnamed=() legnamed=()
   trap '_gas_cut=1' USR1
   mapfile -d '' -t recs < <(
@@ -8001,7 +8527,7 @@ _git_after_session() {
           [[ "${_git_launch_seen[$f]:-}" != "$(_git_ident "$f")" ]] || continue
           if [[ -L "$f" ]]; then printf 'A\0%s\0%s\0' "$f" "a link"
           elif [[ -f "$f" ]]; then printf 'A\0%s\0%s\0' "$f" "a .git file"
-          elif [[ ! -r "$f" || ! -x "$f" ]]; then printf 'R\0%s\0%s\0' "$f" "cannot be listed, so it was not checked"
+          elif [[ ! -r "$f" || ! -x "$f" ]]; then printf 'R\0%s\0%s\0' "$f" "cannot be listed, so it was not checked"; printf 'N\0%s\0\0' "$f"
           else
             k=""; h=""; _git_runs "$f" k h || true
             # Where git does not run no key is read, so every new one is named
@@ -8010,6 +8536,7 @@ _git_after_session() {
             if [[ -n "$k$h" ]]; then printf 'R\0%s\0%s\0' "$f" "${k:+config: $k}${k:+${h:+; }}${h:+hooks: $h}"; fi
             # A remote in a file, in a git directory the session made (GAP-31).
             k=""; if _git_legacy_list "$f" k; then printf 'L\0%s\0%s\0' "$f" "$k"; fi
+            printf 'N\0%s\0\0' "$f"
           fi
         done
         exit 0
@@ -8048,6 +8575,16 @@ _git_after_session() {
       if (( SECONDS >= deadline )); then printf 'C\0\0\0'; break; fi
       if [[ -e "$w/commondir" || -L "$w/commondir" ]]; then printf 'A\0%s\0%s\0' "$w/commondir" "a commondir, where the launch made none"; fi
     done
+    # A folder that the session closed: none of the searches sees what is in it,
+    # and git run in it does (mode 311: entered by name, not listed).
+    you="$(id -u)"
+    for src in "${_git_scan_srcs[@]}"; do
+      if (( SECONDS >= deadline )); then printf 'C\0\0\0'; break; fi
+      found=(); gunr=(); launcher_dirs_in found gunr "$src" "$uid" "$gid" "$you"
+      for f in ${gunr[@]+"${gunr[@]}"}; do
+        [[ -n "${_git_closed_seen[$f]:-}" ]] || printf 'U\0%s\0\0' "$f"
+      done
+    done
   ) || true
   trap 'exit 1' USR1
   for (( i = 0; i + 2 < ${#recs[@]}; i += 3 )); do
@@ -8056,6 +8593,10 @@ _git_after_session() {
       L)
         [[ -z "${legnamed[${recs[i+1]}]:-}" ]] || continue; legnamed[${recs[i+1]}]=1
         leg+=("$(_term "${recs[i+1]}") ($(_term "${recs[i+2]}"))") ;;
+      N) newd+=("${recs[i+1]}") ;;
+      U)
+        [[ -z "${named["${recs[i+1]}"]:-}" ]] || continue; named["${recs[i+1]}"]=1
+        shut+=("${recs[i+1]}") ;;
       Q)
         [[ -z "${seqnamed[${recs[i+1]}]:-}" ]] || continue; seqnamed[${recs[i+1]}]=1
         seq+=("$(_term "${recs[i+1]}") ($(_term "${recs[i+2]}"))") ;;
@@ -8080,6 +8621,14 @@ _git_after_session() {
     if (( ${#away[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#away[@]} - 20 ))" >&2; fi
     printf '         Check where each leads before you run git there.\n' >&2
   fi
+  if (( ${#shut[@]} )); then
+    printf 'WARNING: the session left folders that cannot be listed, so nobody knows what is in them. A\n' >&2
+    printf '         repository in one can have your host'\''s git run programs, or write through a link:\n' >&2
+    for rec in "${shut[@]:0:20}"; do printf '           %s\n' "$(_term "$rec")" >&2; done
+    if (( ${#shut[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#shut[@]} - 20 ))" >&2; fi
+    printf '         Run no git in there. Remove what is not yours, or open it (chmod u+rx) and launch again,\n' >&2
+    printf '         which looks into it. A launch can refuse to start while it is closed.\n' >&2
+  fi
   if (( ${#leg[@]} )); then
     printf 'WARNING: the session made files git reads a remote from, in these git directories. Where\n' >&2
     printf '         the config sets no url for a remote of that name, your host'\''s git fetches from\n' >&2
@@ -8094,6 +8643,8 @@ _git_after_session() {
     printf '         made (past SANDBOX_GIT_MAX, a refusal, a read cut off, or the time limit). Launch\n' >&2
     printf '         again before you run git in them: the next launch names, or refuses, what is there.\n' >&2
   fi
+  i="${AI_CONTAINERS_RESCAN_SECONDS:-30}"; [[ "$i" =~ ^[0-9]{1,6}$ ]] || i=30
+  _git_links_left "$(( 10#$i ))" ${newd[@]+"${newd[@]}"}
   return 0
 }
 
@@ -8738,6 +9289,11 @@ _git_alias_open_n=0
 # the launch's WARNING (_git_legacy_flush).
 declare -A _git_legacy_seen=() _git_legacy_full=() _git_legacy_done=()
 _git_legacy_dirs=(); _git_legacy_found=()
+# Links in the git directories (_git_links_launch): the git directories that the launch protects, each
+# searched then and after the session; and each link that was there, by its path.
+declare -A _git_lnk_own=() _git_lnk_seen=()
+# The folders in a writable mount that could not be listed at the launch (launcher_dirs_in).
+declare -A _git_closed_seen=()
 # The git directories _git_alias_once has dealt with at this launch; those
 # whose aliases are named, with the identity to record; those some mount
 # exposes without holding their config read-only; and those past the twenty
@@ -8770,7 +9326,10 @@ _launch_copies_give_back() {
       case "${COPIES_OUT[0]:-}" in running|exited) break ;; esac
       sleep 0.5
     done
+    # The locks stay for as long as an agent is in there; the next launch of the set takes them off.
+    [[ "${COPIES_OUT[0]:-}" != running ]] || _copy_locked=()
   fi
+  _copy_unlock_all
   copies_release || true
   for (( end = 0; end < ${#_launch_held[@]}; end += 2 )); do
     COPIES_PROJECT="${_launch_held[end]}"
@@ -10131,6 +10690,8 @@ run_container() {
   # What each file bound read-only on its own holds now, put back if the container
   # writes it under another spelling (GIT-41).
   _ro_files_snapshot ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}
+  # And what it holds now, against what the host replaces meanwhile.
+  _ro_watch
 
   local repos_path_ctr
   repos_path_ctr="$(repos_path_in_container "${REPOS_PATH:-}" \
@@ -10294,6 +10855,7 @@ run_container() {
     _run_ownlab+=(--label "ai-containers.copyset=${_run_sets%,}")
   fi
   _run_name="$container_name"
+  _copy_lock
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
@@ -10324,7 +10886,9 @@ run_container() {
     -w "$workdir" \
     "$image_name" || _run_rc=$?
   _run_name=""
+  _copy_unlock_all
   _ro_files_restore
+  _ro_watch_say
   _git_after_session
   _launch_copies_remember
   return "$_run_rc"
@@ -10522,6 +11086,7 @@ _launch_in_copies() {
   [[ "$specs_kind" != path ]] || COPIES_OF+=("$(resolve_path "${specs_src/#\~/$HOME}")")
   copies_pick "$_copies_want" || exit 1
   _launch_set="$COPIES_SET"
+  _copy_unlock "$COPIES_PROJECT/$_launch_set" "$COPIES_PROJECT/.sets/$_launch_set"
 
   # The working directory has the set's number in its name: agents keep their
   # conversations by that path, in a home that all containers of a group share.
@@ -10980,6 +11545,7 @@ _launch_copies_hold() {
     if (( rc == 1 )); then taken="$n/$(copies_holder "$n" || printf 'a launch')"; fi
     (( rc == 0 )) || return "$rc"
     _launch_held+=("$COPIES_PROJECT" "$n")
+    _copy_unlock "$COPIES_PROJECT/$n" "$COPIES_PROJECT/.sets/$n"
     # From here on somebody works in it, so what was found in it before does not count.
     copies_got "$n"
     held+="${held:+, }$n"

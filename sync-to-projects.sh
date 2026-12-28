@@ -15,6 +15,11 @@
 #   runme.sh is regenerated only while it is a launcher project-init.sh wrote,
 #   unedited (launcher-templates/, reconcile_launcher()); an edited one is kept.
 #
+# It writes INTO a project's .ai-containers, and never puts another folder in its place: a
+# container that runs has that folder mounted read-only, and the mount would go with the old
+# one, so that the agent could write what your machine runs next. By the way rsync and the
+# renames here work, the mount holds (measured on Linux and on a Mac).
+#
 # sandbox.conf reconcile:
 #   A project's sandbox.conf is reconciled against this repo's on every sync:
 #   pending migrations/ hooks run, any new upstream keys are appended (a key the

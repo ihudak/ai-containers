@@ -29,7 +29,8 @@ has_mount "$PROJ/.git/config:/workspace/proj/.git/config:ro" && has_mount "$PROJ
 [[ "$(cat "$PROJ/.git/commondir" 2>/dev/null)" == ./ ]] && has_mount "$PROJ/.git/commondir:/workspace/proj/.git/commondir:ro" \
   && pass "G1 a commondir holding './' is made and mounted read-only, so the agent cannot make one" \
   || fail "G1 commondir placeholder (content: '$(cat "$PROJ/.git/commondir" 2>/dev/null)'; git mounts: $(git_mounts | tr '\n' ' '))"
-[[ "$(git_mounts | wc -l | tr -d ' ')" == 5 ]] && has_mount "$PROJ/.git/config.worktree:/workspace/proj/.git/config.worktree:ro" \
+# FETCH_HEAD can have a writable one of its own (tests/test-git-internals-ro-links.sh, G356).
+[[ "$(git_mounts | grep -vc '/FETCH_HEAD:.*:rw$')" == 5 ]] && has_mount "$PROJ/.git/config.worktree:/workspace/proj/.git/config.worktree:ro" \
   && pass "G1 and config.worktree, and nothing else of .git: objects, refs and the index stay writable" \
   || fail "G1 exactly five git mounts (got: $(git_mounts | tr '\n' ' '))"
 [[ "$("${G[@]}" -C "$PROJ" rev-parse --git-common-dir)" == "$PROJ/.git" && "$("${G[@]}" -C "$PROJ" log -1 --format=%s)" == init ]] \
@@ -1498,16 +1499,17 @@ D188="$TMP/d188"; O188="$TMP/out188"; mkdir -p "$D188" "$O188" \
   || { printf 'SCAFFOLD-FAILED: G188\n'; exit 1; }
 wb188="$D188/b.git/worktrees/co"; wr188="$D188/r/.git/worktrees/rco"
 EXTRA_MOUNTS="$D188" launch "$TMP/app"
-m188="$(mounts | grep -F '/worktrees/' | LC_ALL=C sort)"
+mounts188() { mounts | grep -F '/worktrees/' | grep -v '/FETCH_HEAD:.*:rw$' | LC_ALL=C sort; }      # G356 has that one
+m188="$(mounts188)"
 [[ "$LAUNCH_RC" == 0 ]] && has_mount "$wb188/commondir:/workspace/d188/b.git/worktrees/co/commondir:ro" \
   && has_mount "$wr188/commondir:/workspace/d188/r/.git/worktrees/rco/commondir:ro" \
   && pass "G188 control: a bare repository's and a checkout's linked worktree are protected" \
   || fail "G188 control (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -1); $(tr '\n' ' ' <<<"$m188"))"
 # A second launch changes nothing of what a real worktree gets.
 EXTRA_MOUNTS="$D188" launch "$TMP/app"
-[[ "$LAUNCH_RC" == 0 && "$(mounts | grep -F '/worktrees/' | LC_ALL=C sort)" == "$m188" && "$(wc -l <<<"$m188" | tr -d ' ')" == 8 ]] \
+[[ "$LAUNCH_RC" == 0 && "$(mounts188)" == "$m188" && "$(wc -l <<<"$m188" | tr -d ' ')" == 8 ]] \
   && pass "G188 …and get the same eight mounts at every launch" \
-  || fail "G188 mounts changed (rc=$LAUNCH_RC; $(wc -l <<<"$m188") before; now: $(mounts | grep -F '/worktrees/' | LC_ALL=C sort | tr '\n' ' '))"
+  || fail "G188 mounts changed (rc=$LAUNCH_RC; $(wc -l <<<"$m188") before; now: $(mounts188 | tr '\n' ' '))"
 # The bare repository's: its commondir replaced by a dangling link, then a FIFO.
 rm -f "$wb188/commondir" && ln -s ../../../cdfile "$wb188/commondir"
 EXTRA_MOUNTS="$D188" launch_timed 120 "$TMP/app"

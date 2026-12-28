@@ -1,0 +1,20 @@
+# case: 465-git-internals-read-only
+# what: what the agent wrote into .git/config once the host's git had put a new file in
+#       its place, and the read-only mount had gone with the old one, is not named.
+#       Both places that say it are taken away: _ro_watch_say, where names are told
+#       apart by their case, and the line of _ro_files_restore, on a Mac.
+#
+#       Expected: "it names what the agent wrote into the config that the host had
+#       replaced" FAILS. The refusals, the links and the commits of the host PASS.
+diff --git a/sandbox.sh b/sandbox.sh
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -7962,7 +7962,7 @@
+     _git_key_shown "$_sn_k" _sn_k; _sn_new["=$_sn_k"]=1
+   done < <(_git_file_config "$2" --null --list 2>/dev/null)
+   mapfile -d '' -t _sn_now < <(_git_exec_keys "$2")
+-  for _sn_e in ${_sn_now[@]+"${_sn_now[@]}"}; do
++  for _sn_e in; do
+     # A word of ours can stand behind the key, in brackets.
+     _sn_x="${_sn_e% (*}"
+     if [[ "$_sn_e" == '('* || -n "${_sn_new["=$_sn_e"]:-}" || -n "${_sn_new["=$_sn_x"]:-}" ]]; then _sn_o+="${_sn_o:+, }$_sn_e"; _sn_said["=$_sn_e"]=1; _sn_said["=$_sn_x"]=1; fi

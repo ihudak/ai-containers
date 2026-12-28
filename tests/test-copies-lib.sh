@@ -1013,15 +1013,57 @@ linked "a HEAD that git made so" "" 'command ln -sf refs/heads/main "$HERE/HEAD"
 linked "one that leads out" HEAD 'command ln -sf refs/../../../../victim "$HERE/HEAD"'
 linked "nor a socket, which nobody writes to" "" 'command -v python3 >/dev/null 2>&1 && (cd "$HERE" && python3 -c "import socket; socket.socket(socket.AF_UNIX).bind(\"fsmonitor--daemon.ipc\")") || true'
 linked "an ordinary object" "" 'mkdir -p "$HERE/objects/ab"; echo x > "$HERE/objects/ab/cd"'
+# Nothing is passed over for what its folder is called: an agent chooses that.
+for f in objects/ab lfs/objects/8e lfs/objects/8e/bb logs/refs/heads/objects/ab/x modules/objects/ab/FETCH_HEAD modules/lfs/objects/8e/bb/x lfs/lfs/objects/8e/bb/x hooks/x.sample/FETCH_HEAD hooks/pre-commit.sample; do linked "$f" "$f" 'l_to "$f"'; done
+# git and git-lfs write a new object under another name first, so in the place of one a link harms nobody.
+linked "in the place of an object" "" 'l_to objects/ab/cd; l_to lfs/objects/8e/bb/8ebb1e'
 in_it="$P/1/hooked/vendored"; git init -q "$in_it"; command ln -s "$TMP/victim" "$in_it/.git/FETCH_HEAD"; pick
 linked "in a repository inside" FETCH_HEAD : "$in_it/.git" "links, and git makes none"
 rm -rf "${in_it:?}"; git init -q --bare "$P/1/hooked/x"; command ln -s "$TMP/victim" "$P/1/hooked/x/FETCH_HEAD"; pick
 linked "in a bare one" FETCH_HEAD : "$P/1/hooked/x" "links, and git makes none"
-rm -rf "${P:?}/1/hooked/x"; pick
+rm -rf "${P:?}/1/hooked/x"
+git init -q "$in_it"; mkdir -p "$P/1/hooked/lib/objects"; mv "$in_it/.git" "$P/1/hooked/lib/objects/ab"; echo "gitdir: ../lib/objects/ab" > "$in_it/.git"; command ln -s "$TMP/victim" "$P/1/hooked/lib/objects/ab/FETCH_HEAD"; pick
+linked "in one that is called like a folder of objects" FETCH_HEAD : "$P/1/hooked/lib/objects/ab" "links, and git makes none"
+rm -rf "${TMP:?}/store"; mv "$P/1/hooked/lib/objects/ab" "$TMP/store"
+put() { mkdir -p "$(dirname "$HERE/$1")"; rm -rf "${HERE:?}/$1"; cp -Rp "$TMP/store" "$HERE/$1"; echo "gitdir: ../.git/$1" > "$in_it/.git"; }
+for f in objects/ab lfs/objects/8e/bb; do linked "in one that lies in .git/$f" FETCH_HEAD 'put "$f"' "$in_it/.git" "links, and git makes none"; done
+linked "in one that lies in .git/modules" modules/new/FETCH_HEAD 'put modules/new'
+linked "beside one with a name that find takes for a pattern" objects/info/x/y 'put "objects/*"; rm "$HERE/objects/*/FETCH_HEAD"; l_to objects/info/x/y'
+rm -rf "${in_it:?}" "${P:?}/1/hooked/lib"; pick
+# A folder that lets nobody see what is in it can have one, and git finds that by its name.
+if [[ "$(id -u)" != 0 ]]; then
+  closed() {  # <folder in .git, or .> <its mode>
+    linked "a folder of mode $2: $1" "$1 (a folder that cannot be looked at)" 'mkdir -p "$HERE/'"$1"'"; command ln -s "$TMP/victim" "$HERE/'"$1"'/x"; chmod '"$2"' "$HERE/'"$1"'"' "" "links or closed folders that were not there when it was made"
+    [[ "$1 $2" != "hooks 311" ]] || says "linked: which says why" "and a closed folder can hide such a link"
+    chmod 700 "$HERE/$1"
+  }
+  closed logs/refs/heads 311; closed hooks 311; closed objects/ab 111; closed refs/x 600; closed . 311
+  # Or one above it: then nobody finds the repository, but git does in it.
+  linked "the premise: nothing" "" :; own "$P/1/hooked"
+  git init -q "$in_it"; command ln -s "$TMP/victim" "$in_it/.git/FETCH_HEAD"; chmod 311 "$in_it"; lib 'copies_after_session 1'
+  says "above: at the end of a session: which folder, and that the set was not checked" "WARNING: $P/1/hooked has folders that cannot be looked at: vendored. " \
+    "COPIES: set 1 could not be checked (hooked: not checked: "
+  says "above: with what to do" "Run no git there, and open this copy in no editor" "open them in that container (chmod u+rwx), or remove the set: ./copies.sh rm 1"
+  lib 'copies_altered --once'; is "above: a launch says it once" "1|" "$RC|$(cat "$TMP/err")"
+  lib 'copies_altered'; is "above: the list each time" "1|1" "$RC|$(grep -c '^WARNING.* cannot be looked at: vendored\.$' "$TMP/err")"
+  chmod 0 "$in_it"; lib 'copies_altered'; is "above: also one of mode 0" "1|1" "$RC|$(grep -c '^WARNING' "$TMP/err")"
+  chmod 700 "$in_it"; lib 'copies_altered'; is "above: not once it is open" "0|" "$RC|$(cat "$TMP/err")"
+  for how in 400:'has folders that cannot be looked at: vendored/.git.' 311:'/vendored/.git has links or closed folders, and git makes none: . (a folder that cannot be looked at).'; do
+    chmod "${how%%:*}" "$in_it/.git"; pick; lib 'copies_altered'; is "above: a .git of mode ${how%%:*}" "1|${how#*:}" "$RC|$(sed -n 's/^WARNING: .*\/1\/hooked *//p' "$TMP/err")"; chmod 700 "$in_it/.git"
+  done
+  rm -rf "${in_it:?}"; mkdir -p "$P/1/hooked/.claude/a"; chmod 111 "$P/1/hooked/.claude/a"; chmod 600 "$P/1/hooked/.claude"; pick; lib 'copies_altered'
+  is "above: in one that git ignores" "1|1" "$RC|$(grep -c '^WARNING.* cannot be looked at: .claude\.$' "$TMP/err")"; chmod 700 "$P/1/hooked/.claude" "$P/1/hooked/.claude/a"; rm -rf "${P:?}/1/hooked/.claude"
+  chmod 311 "$P/1/hooked"; pick; lib 'copies_altered'; is "above: the copy itself" "1|1" "$RC|$(grep -c '^WARNING.* cannot be looked at: \.\.$' "$TMP/err")"; chmod 700 "$P/1/hooked"; pick
+fi
 # A launch says it once, and again when it is another one, or was gone.
 l_once() { lib 'copies_altered --once'; is "linked: $1" "1|$2" "$RC|$(sed -n 's/^WARNING: .* when it was made: //p' "$TMP/err")"; }
 linked "the premise: nothing" "" :; l_to FETCH_HEAD; l_once "a launch says it" "FETCH_HEAD."; l_once "once" ""
 command ln -sfn "$TMP/another" "$HERE/FETCH_HEAD"; l_once "again where it leads elsewhere" "FETCH_HEAD."; l_to index; l_once "and with another one" "FETCH_HEAD, index."
+for i in {10..35}; do l_to "x$i"; done; l_once "more than twenty" "FETCH_HEAD, index, x10, x11, x12 and more."; l_once "are said once as well" ""
+if [[ "$(id -u)" != 0 ]]; then
+  linked "the premise: nothing" "" :; chmod 311 "$HERE"; l_once "a closed .git" ". (a folder that cannot be looked at)."; l_once "is said once" ""; chmod 700 "$HERE"
+fi
+linked "the premise: nothing" "" :; l_to FETCH_HEAD; l_to index; lib 'copies_altered --once'
 c core.fsmonitor ./planted; lib 'copies_altered --once'; is "linked: beside a setting that is new" "1|WARNING: $HERE is not as it was made. New in it: \"core.fsmonitor\"." "$RC|$(grep -a '^WARNING' "$TMP/err")"
 # No launch takes such a set, and nothing is written through the link by whoever looks, or removes.
 hooked; HERE="$P/1/hooked/.git"; pick; is "linked: the premise: the set is free" 1 "${OUT%%|*}"
@@ -1253,7 +1295,11 @@ mkdir -p "$K/rich/.git/git-crypt/keys" "$K/rich/.git/lfs/objects/ab/cd"; echo ke
 printf '#!/bin/sh\n' > "$K/rich/.git/hooks/pre-commit"; echo '*.x text' > "$K/rich/.git/info/attributes"
 g "$K/sparse" sparse-checkout set --cone sub; g "$K/partial" config remote.origin.promisor true; g "$K/partial" config remote.origin.partialclonefilter blob:none
 g "$K/grafted" tag -a v1 -m x; g "$K/grafted" worktree add -q "$K/linked"
-kinds=(rich sparse partial grafted linked outer)
+# Folders that its user cannot list, as a container leaves them that writes as root: the copy has
+# them empty, and with a mode of its own.
+cp -R "$O/specs" "$K/closed"; mkdir -p "$K/closed/.claude/cache/in/deep" "$K/closed/.claude/other/a/b"; echo x > "$K/closed/.claude/cache/in/deep/f"; echo x > "$K/closed/.claude/other/a/b/f"
+chmod 0300 "$K/closed/.claude/cache/in"; chmod 0 "$K/closed/.claude/other"
+kinds=(rich sparse partial grafted linked outer closed)
 g "$K/outer" -c protocol.file.allow=always submodule add -q "$O/specs" 'a sub/of "it" $x'; g "$K/outer" -c protocol.file.allow=always submodule add -q --name plain/two "$O/specs" two; g "$K/outer" commit -qm subs; g "$K/outer" push -q origin HEAD:refs/heads/main; g "$K/outer" fetch -q
 if git init -q --object-format=sha256 "$K/sha256" 2>/dev/null; then
   git init -q --bare --object-format=sha256 "$TMP/remote/sha256.git"; commit_in "$K/sha256" a.txt; g "$K/sha256" remote add origin "$TMP/remote/sha256.git"; g "$K/sha256" push -q origin main; g "$K/sha256" remote set-head origin main; kinds+=(sha256)
@@ -1318,6 +1364,7 @@ spoilt=(
   outer 'core.pager is set in .git/modules/plain/two/config, as in no copy' 'git -C "$d/two" config core.pager x'
   outer 'core.worktree is set in .git/modules/plain/two/config, as in no copy' 'printf "[core]\n\tworktree = ../../../../..\n" >> "$d/.git/modules/plain/two/config"'
   outer '.git/modules/plain/two/config does not say' 'sed "/worktree/d" "$d/.git/modules/plain/two/config" > "$d/c"; mv "$d/c" "$d/.git/modules/plain/two/config"'
+  specs '. has a folder in it that cannot be looked into' 'mkdir -p "$d/deep/er"; git init -q "$d/deep/er"; chmod 0 "$d/deep"'
   specs 'deep/er/.git has no place there'   'mkdir -p "$d/deep/er"; git init -q "$d/deep/er"'
   specs 'deep/.GIT has no place there'      'mkdir "$d/deep"; echo "gitdir: $TMP" > "$d/deep/.GIT"'
   outer 'two/.git leads elsewhere'          'echo "gitdir: $TMP" > "$d/two/.git"'
@@ -1326,15 +1373,15 @@ spoilt=(
   outer 'container/modules is no folder' 'mv "$s/modules" "$s/m"; ln -s m "$s/modules"'
 )
 for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
-  [[ "${spoilt[i + 2]}" != chmod* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
+  [[ "${spoilt[i + 2]}" != *'chmod 0 '* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
   printf '%s\n' "${spoilt[i + 2]}" > "$TMP/spoil"; from="$O/specs"; [[ "${spoilt[i]}" == specs ]] || from="$K/${spoilt[i]}"
   world; rm -f "${TMP:?}/ran"; began=$SECONDS
   taken "$from"
   is "as_it_should: $(( i / 3 )): ${spoilt[i + 1]}: no copy, and nothing stays" "1||" "$RC|$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/[!l]*")"
   says "as_it_should: $(( i / 3 )): and why" "ERROR: the copy of $from is not what it should be: " "${spoilt[i + 1]}" 'docs/container-copies.md (in your ai-containers folder) says what to do, under "A damaged .git"'
+  silent_on "as_it_should: $(( i / 3 )): no file of the host's is shown" "a key"
   [[ ! -e "$TMP/ran" ]] && (( SECONDS - began < 25 )) && pass "as_it_should: $(( i / 3 )): nothing ran, and nobody waited" || fail "as_it_should: $(( i / 3 )): something ran, or it took $(( SECONDS - began )) s"
 done
-silent_on "as_it_should: a file of the host's is not shown" "a key"
 # An honest one with settings that nobody has: a fresh clone would not help.
 : > "$TMP/spoil"; cp -R "$O/specs" "$K/long"
 for (( i = 0; i < 4500; i++ )); do printf '\tfetch = +refs/heads/%s-%s:refs/remotes/origin/%s-%s\n' some-long-name "$i" some-long-name "$i"; done > "$TMP/lines"
@@ -1758,7 +1805,11 @@ typed "${do_it//NAME/feat/mine}"; is "ahead: the command: with a name that is ta
 typed "${do_it//NAME/feat/new}"; is "ahead: the command: from another branch it takes main's all the same" "$(git -C "$r" rev-parse feat/mine)" "$(git -C "$r" rev-parse feat/new)"
 # A linked worktree names its place in the container, so there it has to be for this.
 g "$r" branch -f main feat/mine; mv "$P/1/bookstore" "$WS/bookstore-1"; r="$WS/bookstore-1"; g "$r" worktree add -q "$r/.claude/w" main; was="$(git -C "$r" rev-parse main)"
-typed "${do_it//NAME/feat/third}"; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"
+# The line that the list printed before main was checked out there. An old git (2.34) moves it all the
+# same: no commit is lost, but that worktree then shows changes. No form of the line is safe with both.
+refuses="$(git -C "$r" branch -f main main 2>&1)" || true
+if [[ -z "$refuses" && "$(printf '2.40\n%s\n' "$(command git version | sed 's/[^0-9.]*//; s/ .*//')" | sort -V | head -n 1)" != 2.40 ]]; then pass "ahead: the command: skipped, this git moves a branch that is checked out in another worktree"
+else typed "${do_it//NAME/feat/third}"; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"; fi
 mv "$WS/bookstore-1" "$P/1/bookstore"; lib 'copies_inspect 1 || true; printf "%s" "${COPIES_AHEAD[/bookstore]}"'; mv "$P/1/bookstore" "$WS/bookstore-1"
 is "ahead: with a command for that place" "git -C .claude/w switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
 typed "${OUT//NAME/feat/fourth}"; is "ahead: which has them, too" "$was $(git -C "$r" rev-parse origin/main)" "$(git -C "$r" rev-parse feat/fourth) $(git -C "$r" rev-parse main)"

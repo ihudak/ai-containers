@@ -330,8 +330,14 @@ head_link() {
 plain() {
   local f
   local -a more=()
-  # links() goes through what is below a .git, but not through one by another name.
-  [[ "$1/" == */.[gG][iI][tT]/* ]] || more=("$1"/*)
+  # links() goes through what is below a .git. In one by another name git writes through a link
+  # just as well, wherever it is, but in the folders of single objects and of git-lfs's, which can
+  # be thousands: both write a new one under another name first.
+  if [[ "$1/" != */.[gG][iI][tT]/* ]]; then
+    (cd -- "$1" && "${LIMIT[@]}" find . -type d \( -path './objects/[0-9a-f][0-9a-f]' -o -path './lfs/objects/[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]' \) -prune \
+      -o ! -type f ! -type d ! -type s -print0) > "$TMP/list" 2>"$TMP/err" && mapfile -d '' -t more < "$TMP/list" || { UNSAFE=1; return 1; }
+    more=("${more[@]/#./"$1"}")
+  fi
   for f in "${more[@]}" "$1"/{HEAD,index,config,config.worktree,commondir,gitdir,packed-refs,shallow,objects,refs,logs,info,reftable} \
            "$1"/sharedindex.* "$1"/{info,reftable,objects/pack}/* "$1"/objects/info/** "$1"/refs/** "$1"/logs/{HEAD,refs,refs/stash}; do
     [[ ! -L "$f" && ( ! -e "$f" || -f "$f" || -d "$f" ) ]] && continue

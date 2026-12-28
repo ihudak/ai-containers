@@ -37,7 +37,8 @@
 #     <n>/made.<repository>    the moment in which the copy was finished, as its disk has it
 #     <n>/told.<repository>    what a launch has said of its settings and hooks, and is still there:
 #                              a checksum for each
-#     <n>/gits.<repository>    where other repositories lie in it, as the last look found them
+#     <n>/gits.<repository>    where other repositories lie in it, as the last look found them;
+#                              with a / before it a folder that nobody may list or enter
 #     <n>/described            what copies_describe said of the set, for copies_unchanged
 #     <n>/judged               what was found in the set; its date is the moment
 #                              before it was asked. Gone once a launch gets the set
@@ -153,9 +154,8 @@
 #   copies_after_session <n>
 #       For a launch whose container has ended: says what is new in the copies' settings, looks
 #       what is unfinished, keeps the answer for the next launch and says it in that one's
-#       words. Where no answer could be kept nothing is said: the next launch looks for itself.
-#       But a log that could not be read stays so until somebody mends it, and how is said now,
-#       while you know what you did there.
+#       words, also where it could not be checked, and why. How to mend a log that could not be
+#       read is said now, while you know what you did there.
 #   copies_remember <n>
 #       Judges the set and keeps the answer. 1 where there is none to keep, which it does
 #       not say.
@@ -974,17 +974,21 @@ _copies_later() { (( ${1%.*} > ${2%.*} || ( ${1%.*} == ${2%.*} && 10#${1#*.} > 1
 # <list>.later: everything, or what has a later change time than that file's date. The head of
 # copy-judge.sh says what is in them, and why the host does it. find opens no file and follows
 # no link. It goes through once, since that can take twenty seconds on a busy Mac; the few names
-# for the first list are written by a shell, so that two do not write to one file.
+# for the first list are written by a shell, so that two do not write to one file. <list>.closed
+# gets the folders that nobody may list or enter, for copies_altered.
 _copies_walk() {
   local -a wanted=(\( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD -o -type l -path '*/.[gG][iI][tT]/*' \)) later=(-type s -o -print0)
+  # shellcheck disable=SC2016  # the shell that find starts expands it
+  local -a noting=(\( ! -type d -o -perm -500 -o -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.closed" {} + \))
   # In the copy, find and its shell are not to be looked for in the folder one is in.
   PATH="$(set -f; IFS=:; kept=""; for entry in $PATH; do [[ "$entry" != /* ]] || kept+=":$entry"; done; printf '%s' "${kept#:}")"
+  [[ -x "$1" ]] || printf '.\0' > "$2.closed"
   cd -- "$1" && : > "$2.found" || exit 1
   export LC_ALL=C
-  [[ -n "${3:-}" ]] || exec find . "${wanted[@]}" -print0 > "$2.found"
+  [[ -n "${3:-}" ]] || exec find . "${noting[@]}" "${wanted[@]}" -print0 > "$2.found"
   [[ "$3" == all ]] || later=(! -cnewer "$3" -o "${later[@]}")
   # shellcheck disable=SC2016  # the shell that find starts expands it
-  exec find . \( "${later[@]}" \) "${wanted[@]}" -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.found" {} + > "$2.later"
+  exec find . "${noting[@]}" \( "${later[@]}" \) "${wanted[@]}" -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.found" {} + > "$2.later"
 }
 # _copies_lists <folder> <list> <moment, or ""> <seconds> <place>: the lists of a copy, each with its
 # end, which says for which moment and folder it is, by the copy's place in the container.
@@ -1040,9 +1044,10 @@ _copies_look() {
 # _copies_inside <n> <repository> <list of _copies_lists>: notes each .git that it has beside the
 # copy's own, for copies_altered, which goes through no folders; and each folder that git takes
 # for a git directory whatever its name is, when somebody runs git in it. Folders come first,
-# and then the files that lead to one. 500, and an empty one for more.
+# and then the files that lead to one. 500, and an empty one for more. And up to 100 folders that
+# nobody can look into, but for those in a .git, where copies_altered looks itself.
 _copies_inside() {
-  local path real file="${COPIES_PROJECT:?}/.sets/${1:?}/gits.${2:?}" new="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  local path real many=0 file="${COPIES_PROJECT:?}/.sets/${1:?}/gits.${2:?}" new="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   local -a gits_there=() leading=()
   while LC_ALL=C IFS= read -r -d '' path; do
     [[ "$path" == ./*/* && "$path" != */.[gG][iI][tT]/* ]] || continue
@@ -1055,6 +1060,11 @@ _copies_inside() {
     if [[ -f "$COPIES_PROJECT/$1/$2/${path#./}" ]]; then leading+=("${path#./}"); else gits_there+=("${path#./}"); fi
   done 2>/dev/null < "$3" || true
   gits_there+=("${leading[@]}")
+  while LC_ALL=C IFS= read -r -d '' path; do
+    [[ "$path" != */.[gG][iI][tT]/* && "$path" != ./.[gG][iI][tT] ]] || continue
+    path="${path#./}"; gits_there+=("/$path")
+    (( ++many < 100 )) || break
+  done 2>/dev/null < "${3%.found}.closed" || true
   if (( ${#gits_there[@]} == 0 )); then rm -f -- "${file:?}"; return 0; fi
   { printf '%s\0' "${gits_there[@]}" > "$new" && mv -f -- "$new" "$file"; } 2>/dev/null || rm -f -- "${new:?}"
 }
@@ -1967,6 +1977,7 @@ done
 odd="$(find "${deep[@]}" ! -type d ! -type f -print 2>&1 | head -c 4096)"
 [[ -z "$odd" ]] || bad "${odd#"$copy/"}" "is no plain file"
 while IFS= read -r -d "" f; do [[ -n "${ours["${f#"$copy"}"]:-}" ]] || bad "${f#"$copy/"}" "has no place there"; done < <(find "$copy" -iname .git -print0 -prune 2>/dev/null)
+wait "$!" || bad . "has a folder in it that cannot be looked into"
 mkdir -p -- "${places[@]/#/"$to/"}" 2>&1 || exit 1
 for i in "${!places[@]}"; do printf %s "${kept[i]}" > "$to/${places[i]}config" || exit 1; done 2>&1'
 # _copies_as_it_should <n> <repository>: whether the copy that was made just now is one, and
@@ -1975,6 +1986,9 @@ for i in "${!places[@]}"; do printf %s "${kept[i]}" > "$to/${places[i]}config" |
 _copies_as_it_should() {
   local rc=0 says
   _copies_parts "$1" "$2"
+  # These three alone are cut out there, and nothing that stands beside them. So typed() has to name
+  # what a setting may be, in itself: a list outside of what it may not be would be empty here,
+  # and everything would pass.
   says="$(awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' "$_copies_here/copy-make.sh")" || says=""
   copies_run 300 "${BASH:-bash}" -c "$_copies_made_prog" _ "${_copies_part[@]}" "$says" || rc=$?
   case "$rc" in
@@ -2047,26 +2061,47 @@ leads() {
 }
 # What is no plain file or folder in them, where git writes files: a link leads it to one of the
 # user'"'"'s. Not what is told of by another name; nor a socket, which git cannot open; nor a HEAD
-# that git made a link; nor single objects, which git makes under another name first. One find
-# for all of them, and last: it can take the longest, and the settings are told by then.
+# that git made a link. One that nobody may list or enter is told of: it can hide a link that git
+# finds by its name. Each git directory is searched from within, but for the folders of its single
+# objects and of git-lfs'"'"'s, which can be thousands: both write a new one under another name first.
+# These two are left out by their very place, since an agent can call any other folder so; and so is
+# a submodule'"'"'s, or another one of this list, which has a turn of its own. Last of all: it can take the longest.
 links() {
-  local f i name to at
-  local -A many=()
-  while IFS= read -r -d "" f; do
-    at=""
-    for i in "${!gits[@]}"; do [[ "$f" != "${gits[i]}/"* ]] || at="$i"; done
-    [[ -n "$at" ]] || continue
-    i="$at" name="${f#"${gits[at]}"/}" to=pipe
-    case "$name" in config|config.worktree|commondir|hooks|hooks/*) continue ;; esac
-    if [[ -L "$f" ]]; then
-      to="$(readlink "$f"; echo .)"
-      [[ "${name##*/}" != HEAD || "$to" != refs/* || "/$to" == */../* ]] || continue
-    fi
-    many[$i]=$(( ${many[$i]:-0} + 1 ))
-    (( ${many[$i]} <= 20 )) || { (( ${many[$i]} > 21 )) || printf "%s\tlinks\t-\n" "$i"; continue; }
-    if [[ -L "$f" ]]; then to="link $to"; elif [[ ! -p "$f" ]]; then to=device; fi
-    printf "%s\t%s %s\t%s\n" "$i" "${to%% *}" "${name//[[:cntrl:]]/?}" "$(printf %s "$to" | sum)"
-  done < <(find "${gits[@]}" -type d -path "*/objects/[0-9a-f][0-9a-f]" -prune -o ! -type f ! -type d ! -type s -print0 2>/dev/null | sort -z)
+  local f i d name to n closed skip
+  finder="$(type -P find)"
+  for i in "${!gits[@]}"; do
+    d="${gits[i]}" n=0 closed="" skip=()
+    if [[ ! -r "$d" || ! -x "$d" ]]; then printf "%s\tclosed .\tclosed\n" "$i"; continue; fi
+    for name in "${gits[@]}"; do
+      # find takes some letters for a pattern. One with these is told of twice.
+      [[ "$name" != "$d/"* || "${name#"$d/"}" == *[!A-Za-z0-9._/-]* ]] || skip+=(-o -path "./${name#"$d/"}")
+    done
+    : > "$out.err" || { failed=1; return; }
+    while IFS= read -r -d "" f; do
+      name="${f#./}" f="$d/${f#./}" to=pipe
+      [[ -z "$closed" || "$f" != "$closed"* ]] || continue  # nobody can say what it is
+      if [[ -d "$f" && ! -L "$f" ]]; then to=closed closed="$f/"
+      else
+        case "$name" in
+          config|config.worktree|commondir|hooks) continue ;;
+          hooks/*/*|hooks/*.sample) ;;
+          hooks/*) continue ;;
+        esac
+      fi
+      if [[ -L "$f" ]]; then
+        to="$(readlink "$f"; echo .)"
+        [[ "${name##*/}" != HEAD || "$to" != refs/* || "/$to" == */../* ]] || continue
+      fi
+      (( ++n <= 20 )) || { printf "%s\tlinks\tmore\n" "$i"; break; }
+      if [[ -L "$f" ]]; then to="link $to"; elif [[ "$to" != closed && ! -p "$f" ]]; then to=device; fi
+      printf "%s\t%s %s\t%s\n" "$i" "${to%% *}" "${name//[[:cntrl:]]/?}" "$(printf %s "$to" | sum)"
+    done < <(cd -P -- "$d" && "$finder" . -type d ! -perm -500 -print0 \
+      -o -type d \( -path "./objects/[0-9a-f][0-9a-f]" -o -path "./lfs/objects/[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]" "${skip[@]}" \) -prune \
+      -o ! -type f ! -type d ! -type s -print0 2>"$out.err" | sort -z)
+    # What a container removes meanwhile is no reason, and what is closed is told of.
+    [[ -n "$closed" ]] || ! grep -qv "No such file or directory" "$out.err" || failed=1
+  done
+  rm -f -- "$out.err"
 }
 gits=() failed=0
 declare -A seen=()
@@ -2080,8 +2115,8 @@ for (( i = 0; $# > 2; i++ )); do
     seen[$d]=1
   fi
   if [[ -L "$d" || ( -e "$d" && ! -d "$d" ) ]]; then tell "no folder"; continue; fi
-  # Those of a submodule are below the .git of the copy.
-  if [[ -n "$top" ]]; then [[ "$d" == "$top/.git/"* ]] || gits[i]="$d"; elif [[ "$d" == */.git ]]; then gits[i]="$d"; fi
+  # One below the .git of the copy was searched with that, but where links() may not have gone.
+  [[ -n "$top" && "$d" == "$top/.git/"* && "/${d#"$top/.git/"}" != */objects/* ]] || gits[i]="$d"
   if [[ -L "$d/config" || ( -e "$d/config" && ! -f "$d/config" ) || ( -z "$top" && ! -e "$d/config" ) ]]; then tell "config, no file"
   elif [[ -e "$d/config" ]]; then
     if [[ ! -r "$d/config" ]]; then tell "config, not to be read"
@@ -2189,10 +2224,22 @@ _copies_told_now() {
   if [[ -z "$3" ]]; then rm -f -- "${file:?}" 2>/dev/null || true; return 0; fi
   _copies_read "$file" && [[ "$_copies_text" == "${3%$'\n'}" ]] || _copies_put "$file" "${3%$'\n'}" replace || true
 }
+# _copies_to_tell <place>, for copies_altered, with its variables: whether something is in _copies_new
+# that is to be said now, and puts that on its lists.
+_copies_to_tell() {
+  local new=""
+  (( ${#_copies_new[@]} > 0 )) || return 1
+  known=1 _copies_telling="" _copies_still=""
+  _copies_told_before "$n" "$name" "$1" || new=1
+  if [[ -z "$once" ]]; then telling["$n/$name"]+="$_copies_still"; return 0; fi
+  telling["$n/$name"]+="$_copies_telling"
+  [[ -n "$new" ]] || return 1
+  again["$n/$name"]=1
+}
 copies_altered() {
   local n name place out line i rc list gone more less known at what once="" first cut=""
   local -a sets dirs asked reported numbers repo_of place_at gits_there in_place in_place_as
-  local -A telling=() again=()
+  local -A telling=() again=() closed_in=()
   if [[ "${1:-}" == --once ]]; then once=1; shift; fi
   sets=("$@")
   (( $# > 0 )) || mapfile -t sets < <(copies_sets)
@@ -2216,6 +2263,13 @@ copies_altered() {
           line="$COPIES_PROJECT/.sets/$n/gits.$name"
           [[ -d "$at" && -f "$line" && ! -L "$line" ]] && { mapfile -d '' -t gits_there < "$line"; } 2>/dev/null || continue
           for place in "${gits_there[@]}"; do
+            if [[ "$place" == /* ]]; then
+              # As long as it is so. What can be entered of a .git is looked into further down.
+              place="$COPIES_PROJECT/$n/$name$place"
+              [[ "$place" != */.[gG][iI][tT] || ! -x "$place" ]] || continue
+              [[ ! -d "$place" || -L "$place" || ( -r "$place" && -x "$place" ) ]] || closed_in["$n/$name"]+="${place#"$COPIES_PROJECT/$n/$name/"}"$'\n'
+              continue
+            fi
             [[ -n "$place" ]] || { _copies_say "$(_ac_term "$COPIES_PROJECT/$n/$name") has more than 500 repositories in it, and only so many are looked at for settings that somebody planted"; continue; }
             dirs+=("$COPIES_PROJECT/$n/$name/$place"); numbers+=("$n"); repo_of+=("$name"); place_at+=("$place")
             asked+=("${dirs[-1]}" "$at" "$COPIES_PROJECT/$n/$name")
@@ -2243,21 +2297,13 @@ copies_altered() {
         [[ "$line" == "$i"$'\t'*$'\t'* ]] || continue
         line="${line#*$'\t'}"
         case "$line" in
-          links$'\t'*|link\ *|pipe\ *|device\ *) in_place+=("${line%$'\t'*}"); in_place_as+=("${line##*$'\t'}") ;;
+          links$'\t'*|link\ *|pipe\ *|device\ *|closed\ *) in_place+=("${line%$'\t'*}"); in_place_as+=("${line##*$'\t'}") ;;
           *) _copies_new+=("${line%$'\t'*}"); _copies_new_as+=("${line##*$'\t'}") ;;
         esac
       done
       for what in new links; do
         [[ "$what" == new ]] || { _copies_new=("${in_place[@]}"); _copies_new_as=("${in_place_as[@]}"); }
-        (( ${#_copies_new[@]} > 0 )) || continue
-        known=1
-        _copies_telling="" _copies_still=""
-        rc=0; _copies_told_before "$n" "$name" "${place_at[i]}" || rc=1
-        if [[ -n "$once" ]]; then
-          telling["$n/$name"]+="$_copies_telling"
-          (( rc == 1 )) || continue
-          again["$n/$name"]=1
-        else telling["$n/$name"]+="$_copies_still"; fi
+        _copies_to_tell "${place_at[i]}" || continue
         if [[ "$what" == links ]]; then _copies_links_say "$n" "$name" "${place_at[i]}" "$first" "$once"; continue; fi
         list="" gone="" more=0 less=0
         for line in "${_copies_new[@]}"; do
@@ -2273,6 +2319,12 @@ copies_altered() {
         _copies_altered_say "$n" "$name" "${place_at[i]}" "$first" "$list" "$once" "$gone"
       done
     done
+  done
+  for at in "${!closed_in[@]}"; do
+    n="${at%%/*}" name="${at#*/}" _copies_new=() _copies_new_as=()
+    mapfile -t _copies_new <<< "${closed_in["$at"]%$'\n'}"
+    for i in "${!_copies_new[@]}"; do _copies_new[i]="closed ${_copies_new[i]}"; _copies_new_as[i]=closed; done
+    ! _copies_to_tell "" || _copies_shut_say "$n" "$name" "$once"
   done
   # What is gone goes from the record too, or nobody would hear of it when a container brings it
   # back. Not after a look that did not see everything: then the record only gets longer.
@@ -2320,12 +2372,18 @@ _copies_altered_say() {  # <n> <repository> <place> <the copy's own> <names> <on
   fi
 }
 _copies_links_say() {  # <n> <repository> <place> <the copy's own> <once>, of what is in _copies_new
-  local git="$COPIES_PROJECT/$1/$2" line list="" what=links waits=""
+  local git="$COPIES_PROJECT/$1/$2" line list="" what=links waits="" pipes="" closed=""
   if [[ -n "$4" ]]; then git+="/.git${3:+/${3%/}}"; else git+="/$3"; fi
   for line in "${_copies_new[@]:0:5}"; do
     list+="${list:+, }$(copies_shown "${line#* }")"
-    [[ "$line" == link\ * ]] || { list+=" (a ${line%% *})"; what="links or pipes" waits=", and waits without end at a pipe"; }
+    case "$line" in
+      link\ *|links) ;;
+      closed\ *) list+=" (a folder that cannot be looked at)" closed=1 ;;
+      *) list+=" (a ${line%% *})" pipes=1 ;;
+    esac
   done
+  [[ -z "$pipes" ]] || { what+=" or pipes" waits=", and waits without end at a pipe"; }
+  [[ -z "$closed" ]] || { what+=" or closed folders" waits+=", and a closed folder can hide such a link"; }
   (( ${#_copies_new[@]} <= 5 )) || list+=" and more"
   if [[ -n "$4" ]]; then printf 'WARNING: %s has %s that were not there when it was made: %s.\n' "$(_ac_term "$git")" "$what" "$list" >&2
   else printf 'WARNING: %s/%s has %s, and git makes none: %s.\n' "$(_ac_term "${git%"/$3"}")" "$(copies_shown "$3")" "$what" "$list" >&2; fi
@@ -2334,6 +2392,17 @@ _copies_links_say() {  # <n> <repository> <place> <the copy's own> <once>, of wh
   printf '         To end this, remove the links in that container, or remove the set: ./copies.sh rm %s\n' "$1" >&2
   if [[ -n "$5" ]]; then printf '         A launch says this once. ./copies.sh list goes on saying it.\n' >&2
   else printf '         To see where they lead, which runs nothing: find %s ! -type f ! -type d -exec ls -ld {} +\n' "$(_copies_word "$git")" >&2; fi
+}
+_copies_shut_say() {  # <n> <repository> <once>, of the folders in _copies_new
+  local copy="$COPIES_PROJECT/$1/$2" line list=""
+  for line in "${_copies_new[@]:0:5}"; do list+="${list:+, }$(copies_shown "${line#* }")"; done
+  (( ${#_copies_new[@]} <= 5 )) || list+=" and more"
+  printf 'WARNING: %s has folders that cannot be looked at: %s.\n' "$(_ac_term "$copy")" "$list" >&2
+  printf '         A repository in one can have a link through which git on this computer writes into one of\n' >&2
+  printf '         your files. Run no git there, and open this copy in no editor. What work is in it can be pushed\n' >&2
+  printf '         from a container: %s\n' "$(copies_again "$1")" >&2
+  printf '         To end this, open them in that container (chmod u+rwx), or remove the set: ./copies.sh rm %s\n' "$1" >&2
+  [[ -z "$3" ]] || printf '         A launch says this once. ./copies.sh list goes on saying it.\n' >&2
 }
 
 # ── Making and removing ──────────────────────────────────────────────────────
@@ -2655,15 +2724,14 @@ copies_undo() {
   rmdir "${COPIES_PROJECT:?}/$1" 2>/dev/null || true
 }
 copies_after_session() {
-  local answer=1 mend
+  local mend
   # Right after the session is when you may open the set in an editor.
   copies_altered --once "$1" || true
   _copies_found=()                 # what a look at another set found, before the launch
-  copies_remember "$1" || answer=""
+  copies_remember "$1" || true
   # Once more, for the repositories that this look has found in the copies.
   copies_altered --once "$1" || true
   mend="$(_copies_say_mend "$1" 2>&1)"
-  [[ -n "$answer$mend" ]] || return 0
   # What it has just found; empty where the set is free.
   _copies_sum || true
   if [[ -n "$_copies_certain" ]]; then _copies_say "set $1 holds unfinished work ($_copies_line). To go on there: $(copies_again "$1")"
