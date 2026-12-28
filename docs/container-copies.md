@@ -462,7 +462,7 @@ All this stays in your own folder, unchanged.
 | Other repositories, and second checkouts (`git worktree`), in a folder that git ignores | Clone them again in the container, or mount them with `EXTRA_MOUNTS`. |
 | The folders of other version control programs (`.hg`, `.svn`, `.jj` and the like) in a folder that git ignores | Get them again in the container, if you need them there. |
 | Hooks that are links | They do not run in a container of this set. Put a file in the place of the link in your own folder, and make a new set. |
-| Submodules inside submodules, and submodules with an unusual name or place | The line gives you the command that gets them. Type it in the container. |
+| Submodules inside submodules, and submodules with an unusual name or place | The line gives you the command that gets them. Type it in the container. A submodule that you cloned by hand has a `.git` folder of its own. `git submodule absorbgitdirs` in your own folder puts that where git keeps it, and new copies have the submodule then. Git runs what `.git/config` and the hooks name, so look at these first if an agent has worked in the folder itself. |
 | Links inside `.git`, and ignored links that lead into your own folder or to a folder above it | Put what they lead to in their place. |
 | An ignored file that the default branch does not ignore, or where it has a file of its own | Copy it into the set by hand if you need it. |
 | Anything else that git on your machine would take for a repository, or that does not belong into `.git` | Look at it in your own folder. If you do not know it, a container may have made it. |
