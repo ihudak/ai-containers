@@ -573,10 +573,10 @@ Then nothing is launched, and your own folder is as it was. The launch says `ERR
 | `No space left on device` | The disk is full. | `./copies.sh list --sizes` shows what your sets take, and `./copies.sh gc` offers to remove the free ones. You can also [keep the copies on another disk](#another-place-for-the-copies). |
 | `docker does not answer`, or `Cannot connect to the Docker daemon` | Docker does not run, or it is very busy. | Start Docker, and launch again. If the message also says `Build it first: ./build.sh`, start Docker first. Then the image is usually there. |
 | `somebody keeps changing`, and a file or folder | Something writes into your own folder all the time: a git command, an editor, or an agent in a container that works without copies. | Wait until it has finished, and launch again. `docker ps` shows the containers that run. |
-| `origin/HEAD is not set, so the default branch is not known` | Your folder does not know which branch is the default one. | Look at the page of the repository on your git server, which says it. The message gives you a command that writes it down. If the message names a branch, check first that it is the right one. |
+| `origin/HEAD is not set, so the default branch is not known` | Your folder does not know which branch is the default one. | Look at the page of the repository on your git server, which says it. If the message gives you a command, it writes that down. If it names a branch, check first that it is the right one. If it has the word `BRANCH`, put the name of the right one there. If it gives no command, your folder does not have all branches of the server: [make a fresh clone](#a-damaged-git). |
 | `has a .git, but what was to copy it says that there is nothing to copy` | The word in brackets says why. `no-origin`: there is no remote called `origin`, and something in the settings is unusual. `not-git`: something in `.git` is missing or damaged. `not-top`: the files of this repository lie in another folder. | `no-origin`: [give it a remote called `origin`](#a-repository-without-a-remote-called-origin). `not-git`: [make a fresh clone](#a-damaged-git). `not-top`: launch from the folder in which the files are. |
-| `with nonexistent object`, or `An object that one of them needs can be missing` | A file in `.git` is gone. | [Make a fresh clone](#a-damaged-git). |
-| `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, run the command in the message. If you do not know it, do what the message says for that case. |
+| `with nonexistent object`, `An object that one of them needs can be missing`, or `has no object that is what its name says` | A file in `.git` is gone or broken, or something else was written in its place. | [Make a fresh clone](#a-damaged-git). |
+| `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, [make a fresh clone](#a-damaged-git), which needs no other folder. Keep both until you have everything. If you do not know it, do what the message says for that case. |
 | `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | If you did not set this up, do what the message says for that case. If the two belong together, the message says how to connect them. |
 | `there are more than 100000 ignored files beside others` | There are very many single files that git ignores. | The message names the folder with most of them. Put that folder into `.gitignore`, on the default branch. Or [leave the ignored files out](#what-a-copy-holds). |
 | `your git configuration includes`, and a file (on a Mac) | Your own git settings include a file in a folder that is closed while a copy is made, for example in `~/.ssh`. | Keep this file in another folder. [Why](#the-second-wall). |
@@ -613,6 +613,16 @@ cp -Rp bookstore-old/.ai-containers/. bookstore/.ai-containers/
 ```
 
 The last two lines bring your settings for the containers. Copy other files that git ignores as well, if you need them, for example `.env`. The sets that you have already stay as they are, and still belong to this project.
+
+If the old folder has commits that you did not push, or a stash, bring them over too. Each branch of the old folder then has a name with `old/` in front, and the newest stash is the branch `old-stash`. If there is no stash, the last command says so, and changes nothing.
+
+```bash
+cd bookstore
+git fetch ../bookstore-old 'refs/heads/*:refs/heads/old/*'
+git fetch ../bookstore-old refs/stash:refs/heads/old-stash
+```
+
+These commands only read the old folder, and run nothing that its settings name. If git says that something is missing there, take the branches one by one, with their names in the place of `*`.
 
 Keep `bookstore-old` until you are sure that nothing is in it that you still need: changes that you did not commit, commits that you did not push, and stashes are only there.
 
