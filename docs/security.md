@@ -43,7 +43,7 @@ With [container copies](container-copies.md) switched on, each container works i
 - It cannot change the settings and hooks of a copy so that git runs a program on your machine when you open this copy in an editor.
 - It cannot run anything while the launcher looks whether a set is free.
 
-Behind these rules there is [a second wall](container-copies.md#the-second-wall): what makes a copy can change nothing on your machine outside the new copy, and it has no network.
+Behind these rules there is [a second wall](container-copies-more.md#the-second-wall): what makes a copy can change nothing on your machine outside the new copy, and it has no network.
 
 ### What a container can reach
 
@@ -77,9 +77,9 @@ To write the files of the copy, git sometimes needs a **filter**: a program that
 
 Before it makes the first copy, the launch also lists what in the repository's settings can make git start programs, so that you can look at it.
 
-**A second wall around all this.** The rules above are the first protection. The second one is there in case a rule has a gap: the script that makes the copy, and every program that it starts, run closed in. They can change nothing outside the new copy, and they have no network. [The second wall](container-copies.md#the-second-wall) says how it works, what `SANDBOX_COPIES_WALL` does, and what happens on a machine that cannot build it.
+**A second wall around all this.** The rules above are the first protection. The second one is there in case a rule has a gap: the script that makes the copy, and every program that it starts, run closed in. They can change nothing outside the new copy, and they have no network. [The second wall](container-copies-more.md#the-second-wall) says how it works, what `SANDBOX_COPIES_WALL` does, and what happens on a machine that cannot build it.
 
-The wall has been tried on macOS 27 (Apple silicon) and Ubuntu 24.04 (arm64); not yet with SELinux or on x86_64. If your team must have the wall, set `SANDBOX_COPIES_WALL=must`: then no copy is made without it.
+The wall has been tried on macOS 27 (Apple silicon) and Ubuntu 24.04 (arm64); not yet with SELinux, on x86_64 or on Windows (WSL). If your team must have the wall, set `SANDBOX_COPIES_WALL=must`: then no copy is made without it.
 
 ### What an agent can prepare in your own folder
 

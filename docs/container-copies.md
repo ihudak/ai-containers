@@ -4,7 +4,7 @@ You can run several containers of one project at the same time. With container c
 
 Copies are off until you switch them on. You need one line in one file.
 
-On this page: [what it solves](#what-it-solves) · [one rule](#one-rule-run-git-in-the-container) · [switching it on](#switching-it-on) · [a day with three containers](#a-day-with-three-containers) · [what counts as unfinished](#what-counts-as-unfinished) · [going back to a set](#going-back-to-a-set) · [looking and tidying](#looking-and-tidying) · [what a copy holds](#what-a-copy-holds) · [where the copies are](#where-the-copies-are-and-how-to-open-them) · [when a copy cannot be made](#when-a-copy-cannot-be-made) · [the second wall](#the-second-wall) · [speed and disk space](#speed-and-disk-space) · [moving over from copies made by hand](#moving-over-from-copies-made-by-hand) · [questions and answers](#questions-and-answers) · [limits](#limits)
+On this page: [what it solves](#what-it-solves) · [one rule](#one-rule-run-git-in-the-container) · [switching it on](#switching-it-on) · [a day with three containers](#a-day-with-three-containers) · [what counts as unfinished](#what-counts-as-unfinished) · [going back to a set](#going-back-to-a-set) · [looking and tidying](#looking-and-tidying) · [what a copy holds](#what-a-copy-holds) · [where the copies are](#where-the-copies-are-and-how-to-open-them) · [when a copy cannot be made](#when-a-copy-cannot-be-made) · [speed and disk space](#speed-and-disk-space) · [moving over from copies made by hand](#moving-over-from-copies-made-by-hand) · [questions and answers](#questions-and-answers) · [limits](#limits) · and on a page of their own: [a damaged .git, and the second wall](container-copies-more.md)
 
 ## What it solves
 
@@ -246,7 +246,7 @@ The sets are not made anew, so this is quick. And set 3 has what was merged in t
 
 ## What counts as unfinished
 
-A set is free when no launch has it, and **every** repository in it is finished. If one repository is not, the launch names it in brackets, and says why. `./copies.sh list` uses nearly the same words. **The line of a launch can be short:** it stops looking at the first thing that it finds. `./copies.sh list` always shows everything. Look there before you delete a branch.
+A set is free when no launch has it, and **every** repository in it is finished. If one repository is not, the launch names it in brackets, and says why. `./copies.sh list` uses nearly the same words. **The line of a launch can be short.** Then it ends with `and perhaps more: ./copies.sh list`. That command always shows everything. Look there before you delete a branch.
 
 This table explains the words. To do something about it, start a container with this set (`./runme.sh --copy 1`), and type the commands there, in the folder of that repository:
 
@@ -258,6 +258,8 @@ This table explains the words. To do something about it, start a container with 
 | `rebase half done`, `merge half done` and the like | A command of git was begun and not finished. | `git status` gives you the command to finish it, and the command to stop it. |
 | `1 commit not pushed`, or `1 commit of feat/isbn not pushed` | A commit of this branch is not on the server. | First look whether there was a pull request for this branch, and whether it is merged. If not: `git push origin <branch>`. If it is, do not push: [read this first](#a-branch-that-git-calls-not-fully-merged). |
 | `fix/readme`, or another name of a branch. `./copies.sh list` says `all pushed, branch remains` | There is a branch besides the default one, and its commits are on the server. | When it is merged: `git switch main`, `git pull`, `git branch -d <branch>`. |
+| `main has 1 commit that is not on origin's main` | Somebody made a commit on `main` itself, and not on a branch. It counts also when it is pushed on another branch. | [Put it on a branch, and take `main` back](#commits-on-main-itself). |
+| `a link in its .git: FETCH_HEAD`, or another name | Something in `.git` leads to another file on your machine. An agent may have made it. | Run no git in this copy on your machine. [Troubleshooting](troubleshooting.md#warnings-about-copies) says what to do. |
 | `stands on no branch` | No branch is checked out. Git calls this "detached HEAD". | If you made commits there: `git switch -c <new branch>`, then push. If not: `git switch main`. |
 | `1 commit of (left behind) 1a2b3c4d5e6f not pushed` | Somebody made a commit while no branch was checked out, and then went to a branch. No branch has this commit. The line gives its id. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
 | `index.lock left by a git that was stopped` | A git was killed while it wrote. | Make sure that no git runs in this set any more. Then delete the file: `rm .git/index.lock`. |
@@ -265,6 +267,29 @@ This table explains the words. To do something about it, start a container with 
 | `not checked:` and a reason | The launcher could not look at everything. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
 
 **Why does a pushed branch count?** Nothing would be lost. But you will probably come back to it, for example when somebody comments on the pull request. So the set waits for you.
+
+### Commits on main itself
+
+In a copy, `main` should be the same as `main` on the server. If somebody commits on `main` itself, the copy cannot be brought up to date any more, and the set is not free. Type this in the container, in the folder of that repository.
+
+First bring the commits to a branch on the server. If they are on one already, leave this out:
+
+```bash
+git switch -c <new branch>
+git push origin <new branch>
+git switch main
+```
+
+Then take `main` back to what the server has:
+
+```bash
+git fetch origin
+git reset --keep origin/main
+```
+
+`--keep` does not touch changes that are not committed. If it cannot keep them, it stops and changes nothing.
+
+If your team works on `main` directly, do this instead: `git pull --no-rebase origin main`, then `git push origin main`.
 
 ### A branch that git calls not fully merged
 
@@ -320,7 +345,7 @@ When you leave a container in which a second checkout was made, you can see `WAR
 
 **Files that git ignores do not count.** A changed `.env`, a local database or `node_modules` do not keep a set from being free. The same is true for `.claude/settings.local.json`, where Claude Code writes down what you allowed it. These files stay in the set, and the next container that gets this set finds them there. They are only lost when the set is removed, and you see a list of them before that.
 
-**What nobody can see.** If you delete a branch that was never pushed, or throw commits away with `git reset`, the launcher takes it that you wanted this. It does not warn you about these commits.
+**What nobody can see.** If you delete a branch that was never pushed, or throw commits away with `git reset`, the launcher takes it that you wanted this. It does not warn you about these commits. It also does not see a new tag, if the commit under it is on the server already. If you need the tag, push it from the container: `git push origin <tag>`.
 
 ## Going back to a set
 
@@ -419,7 +444,7 @@ You can also see these words:
 | `half removed` | Somebody stopped `rm` or `gc` in the middle. What was there is gone in part. The next launch clears the rest away. |
 | `a launch` under `CONTAINER` | A container of this set is just starting, or has just ended. Wait a moment, and look again. |
 | `?` under `CONTAINER` | Docker does not answer, so nobody can tell who has the set. Start Docker, and try again. |
-| `put aside until this Mac is started anew` under `CONTAINER` | Nobody can use this set until you restart your Mac. The next launch takes another one. [Why](#the-second-wall). |
+| `put aside until this Mac is started anew` under `CONTAINER` | Nobody can use this set until you restart your Mac. The next launch takes another one. [Why](container-copies-more.md#the-second-wall). |
 
 **Remove one set.** `rm` first lists everything that you would lose, and then asks. Only the word `yes` removes the set. With every other answer, nothing happens:
 
@@ -513,7 +538,7 @@ All this stays in your own folder, unchanged.
 | Anything else that git on your machine would take for a repository, or that does not belong into `.git` | Look at it in your own folder. If you do not know it, a container may have made it. |
 | What a filter makes of files, if the filter does not run or does not work | The files are there as git stores them. [The security page](security.md#what-runs-on-your-machine-when-a-copy-is-made) says which filters run. If the line names `git-lfs`, the Git LFS on your machine is broken: mend it, and make a new set. |
 | Files of Git LFS that your own folder does not have | `git lfs pull` in the container gets them. |
-| Files in `.git` that are broken, if the default branch does not need them | Only older commits or other branches need them. [Make a fresh clone](#a-damaged-git) when you have time. |
+| Files in `.git` that are broken, if the default branch does not need them | Only older commits or other branches need them. [Make a fresh clone](container-copies-more.md#a-damaged-git) when you have time. |
 | A folder that git ignores, if another disk is mounted there | Mount it with `EXTRA_MOUNTS`. |
 
 These are left out as well, and nothing is said:
@@ -620,7 +645,7 @@ Sets in the old place do not move with this setting. Finish them and remove them
 
 ## When a copy cannot be made
 
-Then nothing is launched, and your own folder is as it was. The launch says `ERROR:` and the reason. Often it also gives you a command that helps. Its last line usually names this section. (A line that begins with `|` comes from the program that makes the copy. The mark is there so that you can see this.)
+Then nothing is launched, and your own folder is as it was. The launch says `ERROR:` and the reason. Often it also gives you a command that helps. Its last line usually names this section. (A line that begins with `|` comes from the program that makes the copy. It works behind [a second wall](container-copies-more.md#the-second-wall), and this mark shows you what comes from there.)
 
 **First, launch again.** Some reasons go away by themselves. What was copied so far is removed, now or by the next launch. You do not have to clean up.
 
@@ -633,16 +658,16 @@ Then nothing is launched, and your own folder is as it was. The launch says `ERR
 | `there is no room on the disk of`, or `No space left on device` | The disk is full. | `./copies.sh list --sizes` shows what your sets take, and `./copies.sh gc` offers to remove the free ones. You can also [keep the copies on another disk](#another-place-for-the-copies). |
 | `docker does not answer`, or `Cannot connect to the Docker daemon` | Docker does not run, or it is very busy. | Start Docker, and launch again. If the message also says `Build it first: ./build.sh`, start Docker first. Then the image is usually there. |
 | `somebody keeps changing`, and a file or folder | Something writes into your own folder all the time: a git command, an editor, or an agent in a container that works without copies. | Wait until it has finished, and launch again. `docker ps` shows the containers that run. |
-| `origin/HEAD is not set, so the default branch is not known` | Your folder does not know which branch is the default one. | Look at the page of the repository on your git server, which says it. If the message gives you a command, it writes that down. If it names a branch, check first that it is the right one. If it has the word `BRANCH`, put the name of the right one there. If it gives no command, your folder does not have all branches of the server: [make a fresh clone](#a-damaged-git). |
-| `has a .git, but what was to copy it says that there is nothing to copy` | The word in brackets says why. `no-origin`: there is no remote called `origin`, and something in the settings is unusual. `not-git`: something in `.git` is missing or damaged. `not-top`: the files of this repository lie in another folder. | `no-origin`: [give it a remote called `origin`](#a-repository-without-a-remote-called-origin). `not-git`: [make a fresh clone](#a-damaged-git). `not-top`: launch from the folder in which the files are. |
-| `the settings in ... cannot be read` | The file `.git/config` is damaged. | [Make a fresh clone](#a-damaged-git). |
-| `with nonexistent object`, `An object that one of them needs can be missing`, or `has no object that is what its name says` | A file in `.git` is gone or broken, or something else was written in its place. | [Make a fresh clone](#a-damaged-git). |
-| `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, [make a fresh clone](#a-damaged-git), which needs no other folder. Keep both until you have everything. If you do not know it, do what the message says for that case. |
-| `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | [Make a fresh clone](#a-damaged-git). Do not just remove `.git` and launch again: without it, your folder is no repository. If you set this up yourself, and the two belong together, the message says how to connect them. |
+| `origin/HEAD is not set, so the default branch is not known` | Your folder does not know which branch is the default one. | Look at the page of the repository on your git server, which says it. If the message gives you a command, it writes that down. If it names a branch, check first that it is the right one. If it has the word `BRANCH`, put the name of the right one there. If it gives no command, your folder does not have all branches of the server: [make a fresh clone](container-copies-more.md#a-damaged-git). |
+| `has a .git, but what was to copy it says that there is nothing to copy` | The word in brackets says why. `no-origin`: there is no remote called `origin`, and something in the settings is unusual. `not-git`: something in `.git` is missing or damaged. `not-top`: the files of this repository lie in another folder. | `no-origin`: [give it a remote called `origin`](#a-repository-without-a-remote-called-origin). `not-git`: [make a fresh clone](container-copies-more.md#a-damaged-git). `not-top`: launch from the folder in which the files are. |
+| `the settings in ... cannot be read` | The file `.git/config` is damaged. | [Make a fresh clone](container-copies-more.md#a-damaged-git). |
+| `with nonexistent object`, `An object that one of them needs can be missing`, or `has no object that is what its name says` | A file in `.git` is gone or broken, or something else was written in its place. | [Make a fresh clone](container-copies-more.md#a-damaged-git). |
+| `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, [make a fresh clone](container-copies-more.md#a-damaged-git), which needs no other folder. Keep both until you have everything. If you do not know it, do what the message says for that case. |
+| `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | [Make a fresh clone](container-copies-more.md#a-damaged-git). Do not just remove `.git` and launch again: without it, your folder is no repository. If you set this up yourself, and the two belong together, the message says how to connect them. |
 | `there are more than 100000 ignored files beside others` | There are very many single files that git ignores. | The message names the folder with most of them. Put that folder into `.gitignore`, on the default branch. Or [leave the ignored files out](#what-a-copy-holds). |
 | `a copy has 60 minutes, and they are over`, or `making this copy took longer than 60 minutes` | The copying was too slow, or something in it never ended. | Mostly there are very many ignored files: [leave them out](#what-a-copy-holds). If your project is very big and you want to wait, `SANDBOX_COPIES_MINUTES=120` in `sandbox.local.env` gives it 120 minutes. |
-| `your git configuration includes`, and a file (on a Mac) | Your own git settings include a file in a folder that is closed while a copy is made, for example in `~/.ssh`. | Keep this file in another folder. [Why](#the-second-wall). |
-| `set 1 is put aside until this Mac is started anew` | See [The second wall](#the-second-wall). | Launch again. You get another set. |
+| `your git configuration includes`, and a file (on a Mac) | Your own git settings include a file in a folder that is closed while a copy is made, for example in `~/.ssh`. | Keep this file in another folder. [Why](container-copies-more.md#the-second-wall). |
+| `set 1 is put aside until this Mac is started anew` | See [The second wall](container-copies-more.md#the-second-wall). | Launch again. You get another set. |
 
 **Be careful with a command that a message gives you.** Some of these reasons can also come from an agent that worked in your own folder. So read the whole message first. It says what you should look at before you run the command. If you are not sure, a fresh clone is always a way out.
 
@@ -662,72 +687,7 @@ git remote set-head origin -a
 
 ### A damaged .git
 
-If something in `.git` is missing or damaged, the launch stops. This is also so when only the settings in `.git/config` are damaged. The container does not get your own folder instead.
-
-Do not repair it by hand. Make a fresh clone, and put it in the place of the old folder. This also helps if your folder borrows from another one, or does not have all branches of the server. In this example the project is `~/dev/bookstore`. End the containers that use it first.
-
-```bash
-cd ~/dev
-mv bookstore bookstore-old
-git clone <address of the repository> bookstore
-mkdir -p bookstore/.ai-containers
-cp -Rp bookstore-old/.ai-containers/. bookstore/.ai-containers/
-```
-
-The last two lines bring your settings for the containers. Copy other files that git ignores as well, if you need them, for example `.env`. The sets that you have already stay as they are, and still belong to this project.
-
-**Commits that you did not push, and stashes.** If the old folder has some, bring them over too. First look whether its `.git` is really its own:
-
-```bash
-cd bookstore
-ls -ld ../bookstore-old/.git ../bookstore-old/.git/commondir
-```
-
-Go on only if both of these are true:
-
-- The line that ends in `.git` begins with `d`. So it is a folder, and no link and no file.
-- For `commondir`, `ls` says `No such file or directory`.
-
-If one of them is not true, **stop here.** This `.git` leads to another folder on your machine, or it is gone, and there is nothing to bring over from it. The commands below would then read that other folder, or write there. An agent may have put the link or the file there. (If you made the old folder yourself as a second checkout, with `git worktree`, nothing is lost: your commits are in the repository that it belongs to.)
-
-If both are true, bring over the branches and the newest stash:
-
-```bash
-git fetch ../bookstore-old 'refs/heads/*:refs/heads/old/*'
-git fetch ../bookstore-old refs/stash:refs/heads/old-stash
-git branch
-```
-
-Each branch of the old folder now has a name with `old/` in front. The newest stash is the branch `old-stash`. Older ones stay in the old folder. (If there is no stash, the command for it says `couldn't find remote ref refs/stash`. That is no problem.) Now push each branch that you know and still need, for example `feat/search`. Then containers can get it too:
-
-```bash
-git push origin old/feat/search:feat/search
-```
-
-`git stash apply old-stash` puts the changes of the stash into your files, on the branch where you are.
-
-The two `git fetch` commands only read the old folder, and run nothing that its settings name.
-
-**If `git fetch` fails,** look for the words of its message here. The first two repairs write into the `.git` of the old folder, so do them only after the look above:
-
-- `bad config line`: the settings of the old folder are damaged. Put them aside, and write new ones that are nearly empty. Then try again:
-
-  ```bash
-  mv ../bookstore-old/.git/config ../bookstore-old/config-damaged
-  printf '[core]\n\trepositoryformatversion = 0\n' > ../bookstore-old/.git/config
-  ```
-
-- `does not appear to be a git repository`: often only the file `.git/HEAD` is missing. If `ls ../bookstore-old/.git/HEAD` does not find it, write a new one, and try again:
-
-  ```bash
-  echo 'ref: refs/heads/main' > ../bookstore-old/.git/HEAD
-  ```
-
-- Something is missing or cannot be read: take the branches one by one, with their names in the place of the `*`. So you get at least those that are whole.
-
-This is only for getting your work out. Do not go on working in the old folder.
-
-Keep `bookstore-old` until you are sure that nothing is in it that you still need: changes that you did not commit, commits that you did not push, and stashes are only there.
+Do not repair it by hand. Make a fresh clone, put it in the place of the old folder, and bring over what is only there: your commits that are not pushed, and your stashes. [These are the steps](container-copies-more.md#a-damaged-git).
 
 ### Working without copies
 
@@ -741,60 +701,6 @@ This is what it means:
 - **Every container works in the folder itself,** in your own project folder and in your own specs. The agent can change every file there, also what you have not committed yet.
 - **All containers share one branch.** When one agent switches to another branch, the files change for all the others, and for you.
 - Your sets stay where they are. You can go back to them later.
-
-## The second wall
-
-An agent may have written files in the folder that is copied. So the launcher follows strict rules when it makes a copy: it runs no program that the repository names, and it follows no link out of it. The [security page](security.md#what-runs-on-your-machine-when-a-copy-is-made) describes these rules. They are the first wall.
-
-The second wall is there in case one of these rules has a gap. Everything that works on the copy runs closed in: the script, git, and the filters that git starts. On a Mac this is a part of macOS, `sandbox-exec`. On Linux it is a container that lives as long as the copying takes, and `docker ps` can show it as `ai-containers-copying-...`.
-
-**What it promises.** What makes the copy
-
-- can change nothing on your machine outside the new copy (and a temporary folder of its own),
-- and has no network.
-
-It also ends the copying if that does not end by itself: five minutes after [the time that a copy has](#speed-and-disk-space).
-
-**What it does not promise: reading.** Programs inside cannot read the usual places of keys by the usual ways. Do not count on it. The usual places are, for example, `~/.ssh`, `~/.aws`, the login of Docker, the data of your browsers, the history of your shell, and your other sets. Everything else that you can read, they can read too. Of the variables in your shell, only a few harmless ones go in, such as `PATH` and `LANG`.
-
-**The setting** is `SANDBOX_COPIES_WALL`, in `sandbox.local.env`. It counts only there or in your shell, not in `sandbox.env`.
-
-| Value | What happens |
-|---|---|
-| `on` (also if it is not set) | Copies are made behind the wall. If your machine can never build it, the launch says so, and makes the copy without it: `WARNING: copies are made without the wall that keeps the copying to its own folder`. |
-| `must` | As `on`, but if your machine can never build the wall, the launch stops. |
-| `off` | Copies are made without the wall, and nothing is said. |
-
-**When your machine can never build it,** the `WARNING:` gives the reason:
-
-| The reason in the message | What you can do |
-|---|---|
-| `docker is too old`, or `this Linux is too old` | The wall needs Docker 25 and Linux 5.12, or newer. |
-| `docker runs on another machine` | Use a Docker on this machine. |
-| `docker runs in a machine of its own, Docker Desktop's` (on Linux) | Use Docker Engine instead of Docker Desktop. |
-| `this docker gives a container other user numbers than yours` | Your Docker runs without the rights of the administrator ("rootless"), or changes user numbers. It works with a Docker that does not. |
-| `this runs inside another sandbox` (on a Mac) | You started the launch from inside another protected program, for example from the shell of an agent. Launch from a terminal of your own. |
-
-**When it cannot be built just now,** for example because Docker does not answer, the launch stops: `there is no wall around the copying now`. It does not go on without the wall, also not with `on`. The message says why. Launch again when that is solved.
-
-**A filter of your own does not work.** This is about a program that you set up yourself in your own git settings (`git config --global filter...`). Git LFS works behind the wall. We expect the same of git-crypt, but nobody has tried it yet. Your own filter does not work there if it needs
-
-- the network,
-- a key agent (`ssh-agent`, `gpg-agent`), or one of the usual places of keys,
-- a variable of your shell that does not go in, such as a token,
-- or a file outside the copy that it can write to.
-
-The launch then says `a filter did not work`, or it stops with an `ERROR:`. If you know this filter and trust it, you can make the copy without the wall, for this one launch:
-
-```bash
-SANDBOX_COPIES_WALL=off ./runme.sh
-```
-
-This means: while this copy is made, only the first wall protects you, and your filter, like everything else that works on the copy, can write wherever you can and use the network.
-
-Never do this because a line that begins with `|` tells you to. The launch puts this mark in front of everything that comes from behind the wall. What a filter prints is among it, and an agent can have a say in that.
-
-**On a Mac, a set can be put aside until you restart.** If the copying is killed, nobody can say for sure that everything behind the wall has ended. So this set rests: `set 1 is put aside until this Mac is started anew`. No work is lost: no container ever had this half copy, and other copies in the set stay as they are. The next launch takes another set. After a restart, a launch clears the half copy away, and you can use the set again.
 
 ## Speed and disk space
 
@@ -950,7 +856,7 @@ If one of these is not true, push or save what you find, and run the commands ag
 - If `.git` in the old copy is a file and not a folder, the copy is a checkout of another repository. Go to that repository (it is in the first line of `git worktree list`), and run `git worktree remove ~/dev/bookstore2` there, while no container works in that repository. Git refuses if there are changed or new files. It does not warn you about ignored files.
 - In all other cases, delete the folder.
 
-If you made the folder that you keep with `git clone --shared` or `--reference`, it needs the files of another folder. Look at this before you delete that other folder: `cat .git/objects/info/alternates`. If there is no such file, all is well. If it names one of your old copies, your folder borrows from that one. It is not copied then, and it breaks when you delete the old copy. Make [a fresh clone](#a-damaged-git) in its place first.
+If you made the folder that you keep with `git clone --shared` or `--reference`, it needs the files of another folder. Look at this before you delete that other folder: `cat .git/objects/info/alternates`. If there is no such file, all is well. If it names one of your old copies, your folder borrows from that one. It is not copied then, and it breaks when you delete the old copy. Make [a fresh clone](container-copies-more.md#a-damaged-git) in its place first.
 
 You are not sure about one of your copies? Keep it. Nothing uses it any more, and you can delete it later.
 
@@ -1001,6 +907,9 @@ Your files stay in the set. If the container has ended, the next launch sees tha
 
 **What happens if I press Ctrl-C?**
 While a copy is being made: nothing is launched, and the next launch removes the half copy. Your own folder is not affected. During the update at the start: you get your prompt. If nothing happens after Ctrl-C, press it again. A copy that is still waiting for the server stays as it was, and one line says so. A copy that is just being changed is finished first. While the launcher looks at the set at the end: the next launch looks again.
+
+**I closed my laptop while a copy was being made. What now?**
+A copy has 60 minutes, and the time in which the laptop sleeps counts too. So the launch can say that they are over. Nothing is lost: launch again.
 
 **Do I have to use a pull request?**
 No. A set is free when everything is on the server and no branch besides the default one is left. How you get there is up to you.

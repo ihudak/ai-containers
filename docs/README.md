@@ -33,6 +33,7 @@ The short version: `project-init.sh` once per project, then `runme.sh` from the 
 | Guide | What it answers |
 |---|---|
 | [Security model, allowlists and tokens](security.md) | What is blocked, how do I allow something, and where do my tokens go? |
+| [Container copies: a damaged .git, and the second wall](container-copies-more.md) | A folder of mine cannot be copied: how do I replace it without losing work? |
 | [Troubleshooting and host notes](troubleshooting.md) | It is not working — and macOS-specific behaviour. |
 
 ## For contributors
