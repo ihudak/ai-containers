@@ -2435,9 +2435,22 @@ done
 
 # A tool that ties equal files together, to save room, makes one file of the twin's and your own.
 team_twin; ln "$TWIN/sandbox.sh" "$TMP/outside/sandbox.sh"; twin; is "twin_tied: no container gets it" "2|" "$OUT"
-says "twin_tied: with its name" "ERROR: $TWIN/sandbox.sh is one file with another one outside of it (a hard link)"
-work_known; is "twin_tied: and the set is not free" "1|team: .ai-containers/sandbox.sh is one file with another one outside of this set" "$RC|$OUT"
+says "twin_tied: with its name" "ERROR: $TWIN/sandbox.sh has a second name (a hard link) outside of that folder, or in a closed folder in it"
+work_known; is "twin_tied: and the set is not free" "1|team: .ai-containers/sandbox.sh has a second name (a hard link) outside of this set, or in a closed folder" "$RC|$OUT"
 rm "${TMP:?}/outside/sandbox.sh"; twin; is "twin_tied: without the other name, it is as before" "0|$TWIN" "$OUT"
+# It ties whatever is equal, and a second name can lie where nobody can look. One command ends all of it.
+for how in all shut; do
+  team_twin
+  if [[ "$how" == shut ]]; then [[ "$(id -u)" != 0 ]] || break; mkdir "$TWIN/shut"; ln "$TWIN/sandbox.sh" "$TWIN/shut/x"; chmod 0 "$TWIN/shut"
+  else mkdir "$TMP/tied"; i=0; while IFS= read -r -d '' f; do ln "$f" "$TMP/tied/$(( ++i ))"; done < <(find "$TWIN" -type f -print0); is "twin_untied: the premise: files are tied, one with an odd name" yes "$( (( i > 4 )) && echo yes)"; fi
+  before="$(cd "$TWIN" && find . -type f ! -path './shut/*' -exec cksum {} + 2>/dev/null | LC_ALL=C sort)"
+  mkdir "$P/.sets/1/launcher/team/untied"                  # as after a command that was stopped
+  twin; is "twin_untied ($how): no container gets it" "2|" "$OUT"
+  typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; (unset -f chmod cp rm mv; cd "$TMP" && eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; is "twin_untied ($how): a command is said, and works" "0||yes" "$?|$(cat "$TMP/g.out")|${typed:+yes}"
+  twin; is "twin_untied ($how): then a container gets it" "0|$TWIN" "$OUT"
+  is "twin_untied ($how): with all that was in it" "$before" "$(cd "$TWIN" && find . -type f ! -path './shut/*' -exec cksum {} + | LC_ALL=C sort)"
+  rm -rf "${TMP:?}/tied"; chmod -R u+rwX "$TWIN"
+done
 team_twin; ln "$TWIN/sandbox.sh" "$TWIN/tools.d/"$'odd\nname'; twin; is "twin_tied: two names in the twin are nobody else's matter" "0|$TWIN" "$OUT"
 
 # What is unfinished in it is work like any other.

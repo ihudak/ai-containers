@@ -320,7 +320,7 @@ This table explains the words. To do something about it, start a container with 
 | `index.lock left by a git that was stopped` | A git was killed while it wrote. | Make sure that no git runs in this set any more. Then delete the file: `rm .git/index.lock`. |
 | any of these, and then `in .claude/worktrees/review` or another folder | The work is in a second checkout, or in another repository inside the copy. | Go into that folder, and finish the work there. For a second checkout, [see below](#second-checkouts). |
 | `.ai-containers/sandbox.conf changed on this computer, where no container sees it` | Somebody changed a file in the copy's own `.ai-containers`, on your machine. The containers have [another folder](#the-folder-ai-containers-in-a-copy) there. | If you need the change, make it in your own project folder. Then remove this set when nothing else is in it: `./copies.sh rm 1`. |
-| `.ai-containers/sandbox.sh is one file with another one outside of this set` | A program has tied two equal files together. | [Make it two files again](#two-names-for-one-file). |
+| `.ai-containers/sandbox.sh has a second name (a hard link) outside of this set, or in a closed folder` | A program has tied two equal files together. | [Make them two files again](#two-names-for-one-file). |
 | `not checked:` and a reason | The launcher could not look at everything. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
 
 **Why does a pushed branch count?** Nothing would be lost. But you will probably come back to it, for example when somebody comments on the pull request. So the set waits for you.
@@ -671,14 +671,9 @@ Such a container works as usual, but git cannot change these files in it. So a s
 
 #### Two names for one file
 
-Some programs save space: they look for equal files, and make one file with two names of them (a "hard link"). Your own `sandbox.sh` and the one in a set are equal. If such a program ties these two together, a container that changes its file changes yours too. The launcher looks for this. The set is not free then, and a launch with this set stops: `is one file with another one outside of it (a hard link)`.
+Some programs save space: they look for equal files, and make one file with two names of them (a "hard link"). Your own `sandbox.sh` and the one in a set are equal. If such a program ties these two together, a container that changes its file changes yours too. The launcher looks for this. The set is not free then, and a launch with this set stops: `has a second name (a hard link) outside of that folder, or in a closed folder in it`.
 
-Make it two files again. Take the path from the message, and type this on your machine:
-
-```bash
-cp -p <path from the message> ~/a-file-of-its-own
-mv -f ~/a-file-of-its-own <path from the message>
-```
+Make them two files again. The launch gives you the command for this, in the line that begins with `To undo it:`. Copy that line without these words, and type it on your machine. It copies the whole folder, removes the old one, and gives the new one its name. So it works for all files at once, and what is in them stays the same.
 
 Then tell that program to leave out the folder with the copies, `~/ai-containers-copies`.
 

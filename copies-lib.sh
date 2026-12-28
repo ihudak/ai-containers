@@ -971,6 +971,14 @@ _copies_tied() {
     { names[$1]++; links[$1] = $3; path[$1] = substr($0, index($0, " ./.ai-containers/") + 3) }
     END { for (i in names) if (names[i] < links[i]) { print path[i]; exit } }'
 }
+# _copies_untie <folder of a twin>: the command after which each name in it is a file of its own, as cp
+# makes them, for as many as there are. A second name can also lie in a folder there that is closed.
+_copies_untie() {
+  local at new="$1/untied"
+  while [[ -e "$new" || -L "$new" ]]; do new+=.2; done
+  at="$(_copies_word "$1/.ai-containers")" new="$(_copies_word "$new")"
+  printf 'chmod -R u+rwX %s && cp -RPp %s %s && rm -r %s && mv %s %s' "$at" "$at" "$new" "$at" "$new" "$at"
+}
 COPIES_LAUNCHER=""
 copies_launcher() {
   local recs="${COPIES_PROJECT:?}/.sets/${1:?}" own="$COPIES_PROJECT/$1/${2:?}/.ai-containers" new step at end=$(( SECONDS + _copies_limit )) rc=0 rest="" why=""
@@ -1010,7 +1018,8 @@ copies_launcher() {
     _copies_error "whether a file in $(_ac_term "$_copies_twin") is one with a file outside of it could not be told$( (( rc != 124 )) || printf ' in %s s' "$_copies_limit"), and its container could write that. Take another set: $(copies_again new)"
     return 2
   elif (( ${#COPIES_OUT[@]} > 0 )); then
-    _copies_error "$(_ac_term "$_copies_twin")/$(copies_shown "${COPIES_OUT[0]}" 200) is one file with another one outside of it (a hard link), which this container could write as well. A tool that saves room by tying equal files together does that. docs/container-copies.md (in your ai-containers folder) says how to undo it, under \"Two names for one file\""
+    _copies_error "$(_ac_term "$_copies_twin")/$(copies_shown "${COPIES_OUT[0]}" 200) has a second name (a hard link) outside of that folder, or in a closed folder in it, so this container could write into another file of yours as well. A tool that saves room by tying equal files together does that. docs/container-copies.md (in your ai-containers folder) has more, under \"Two names for one file\""
+    printf '       To undo it: %s\n' "$(_copies_untie "$_copies_twin")" >&2
     return 2
   fi
   COPIES_LAUNCHER="$_copies_twin/.ai-containers"
@@ -1682,7 +1691,7 @@ _copies_item() {
     operation) if [[ "$2" == *.lock ]]; then printf '%s left by a git that was stopped' "$2"; else printf '%s half done' "$2"; fi ;;
     ahead) printf '%s has %s on origin'"'"'s %s' "$(copies_shown "${2%: *}")" "$(_copies_count "${2##*: }" 'commit that is not' 'commits that are not')" "$(copies_shown "${2%: *}")" ;;
     hidden) printf '%s%s changed on this computer, where no container sees it' "$(copies_shown "${2%' and more'}" 160)" "$([[ "$2" != *' and more' ]] || printf ' and more')" ;;
-    tied) printf '%s is one file with another one outside of this set' "$(copies_shown "$2" 160)" ;;
+    tied) printf '%s has a second name (a hard link) outside of this set, or in a closed folder' "$(copies_shown "$2" 160)" ;;
     link) if [[ "$2" == *[,\ ]* ]]; then printf 'links in its .git: %s' "$2"; else printf 'a link in its .git: %s' "$2"; fi ;;
     *) printf '%s %s' "$1" "$2" ;;
   esac

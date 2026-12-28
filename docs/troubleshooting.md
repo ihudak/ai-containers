@@ -194,7 +194,7 @@ The launch says `ERROR:` and the reason. Your own folder is unchanged.
 
 - `is not there any more, and what was changed in it and not committed went with it`: somebody removed it. What was committed is still in the copy. The message gives you the command after which the next launch makes it anew. It has the files from the day when the copy was made, so type `git restore .ai-containers` in the container first.
 - `is a link, or no folder`: something else is in its place. Put back what was there, or work in a new set: `./runme.sh --copy new`.
-- `is one file with another one outside of it (a hard link)`: [make it two files again](container-copies.md#two-names-for-one-file).
+- `has a second name (a hard link) outside of that folder, or in a closed folder in it`: [make them two files again](container-copies.md#two-names-for-one-file). The message has the command.
 
 **If a copy cannot be made,** because git is too old, the disk is full, `origin/HEAD` is not set, or for a similar reason: [When a copy cannot be made](container-copies.md#when-a-copy-cannot-be-made) has a table with each message, and what to do.
 
