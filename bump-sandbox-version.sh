@@ -22,7 +22,7 @@ if [[ -z "$slug" ]]; then
   echo "Usage: $0 <slug>   (e.g. graalvm-split)" >&2
   exit 2
 fi
-[[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || {
+[[ "$slug" == [a-z0-9]* && "$slug" != *[!a-z0-9-]* ]] || {
   echo "ERROR: slug must be lowercase letters, digits, and dashes; start alphanumeric." >&2
   exit 2
 }

@@ -986,7 +986,7 @@ launcher_ro_overlay() {
     # the group's directory is the agent's to write like any other (G92).
     if [[ -n "${_git_skip_root:-}" && ( "$src" == "$_git_skip_root" || "$src" == "$_git_skip_root"/* ) \
           && "$dst" != /workspace && "$dst" != /workspace/* ]]; then continue; fi
-    if [[ "${src,,}" == */.git/* ]]; then
+    if _like "$src" '*/.git/*'; then
       printf 'NOTE: %s lies inside a git directory and is mounted writable at %s;\n' "$(_term "$src")" "$(_term "$dst")" >&2
       printf '      your host'\''s git may run what changes there.\n' >&2
     fi
@@ -1952,7 +1952,7 @@ launcher_ro_overlay() {
               inr=$((inr + 1)); ireads=$((ireads + 1))
               ifile+=("$itgt"); idep+=("$((idep[ii - 1] + 1))")
               # Read only when its condition holds, or reached through one that is.
-              if [[ "${ik,,}" == includeif.* || -n "${icnd[$icur]:-}" ]]; then icnd[$itgt]=1; fi
+              if _like "$ik" 'includeif.*' || [[ -n "${icnd[$icur]:-}" ]]; then icnd[$itgt]=1; fi
             fi
           fi
           continue
@@ -2059,7 +2059,7 @@ launcher_ro_overlay() {
     # Each base: a directory, and what goes before the value when walked from it.
     # Where the .git lies, each checkout whose .git file names this git
     # directory, a linked worktree's own (gitdir), and each core.worktree.
-    if [[ "${g,,}" == */.git ]]; then hbd+=("${g%/*}"); hbp+=(""); hseen[r:${g%/*}]=1; fi
+    if _like "$g" '*/.git'; then hbd+=("${g%/*}"); hbp+=(""); hseen[r:${g%/*}]=1; fi
     for i in ${_gref_i[$g]:-}; do
       [[ -z "${hseen[r:${_gref_d[i]}]:-}" ]] || continue
       hseen[r:${_gref_d[i]}]=1; hbd+=("${_gref_d[i]}"); hbp+=("")
@@ -2068,7 +2068,7 @@ launcher_ro_overlay() {
     # from this directory (review of the GIT-44 fix).
     if [[ "$cfg" != "$g/config" && -f "$g/gitdir" ]]; then
       x=""; _git_ptr_read "$g/gitdir" x gitdir || x=""
-      if [[ "${x,,}" == */.git ]]; then x="${x%/*}"; fi
+      if _like "$x" '*/.git'; then x="${x%/*}"; fi
       # One that does not exist — deleted and never pruned, or made in a container
       # with /workspace paths — is judged from where it would be: in a writable
       # mount the agent can make it; elsewhere git runs nothing there. Not named
@@ -2617,7 +2617,7 @@ _ro_fifo_search() {
     printf 'ERROR: %s is a FIFO or device inside what this launch binds read-only; refusing the launch.\n' "$(_term "$fx")" >&2
     printf '       The agent could still write into it, and what reads it on the host would get that.\n' >&2
     h="${fx##*/}"
-    if [[ "${h,,}" == commondir ]]; then _cd_way_out "${fx%/*}"
+    if _like "$h" commondir; then _cd_way_out "${fx%/*}"
     else printf '       Remove it on the host (rm %s).\n' "$(_q "$fx")" >&2; _ptr_say "$fx"; fi
     rm -f "$ferr"; exit 1
   done
@@ -2708,7 +2708,7 @@ _ro_fifo_search() {
     if [[ "$e" == file ]]; then
       (cd / && "${ft[@]}" find -L "${lf[@]}" -prune -type f -links +1 -print0 > "$x" 2>/dev/null) || frc=$?
     else
-      (cd / && "${ft[@]}" find -L "${ld[@]}" -mindepth 1 -maxdepth 1 \( "${hn[@]}" \) -type f -links +1 -print0 > "$x" 2>/dev/null) || frc=$?
+      (cd / && LC_ALL=C "${ft[@]}" find -L "${ld[@]}" -mindepth 1 -maxdepth 1 \( "${hn[@]}" \) -type f -links +1 -print0 > "$x" 2>/dev/null) || frc=$?
     fi
     if (( frc == 124 || frc == 137 )); then
       rm -f "$x"
@@ -3202,6 +3202,20 @@ _bind_read() {
   return 0
 }
 
+# _lc <variable> <text>: sets it to the text in small letters, as git and a disk that ignores
+# case take them, whatever your language does with them: in Turkish the small I is no i, so
+# .GIT, which is .git there, was none here, and was not protected. Letters beyond ASCII stay.
+_lc() {
+  local LC_ALL=C
+  printf -v "$1" %s "${2,,}"
+}
+# _like <text> <pattern>: whether the text in such letters matches it.
+# shellcheck disable=SC2053  # a pattern
+_like() {
+  local LC_ALL=C
+  [[ "${1,,}" == $2 ]]
+}
+
 # _overlay_buildable <launcher> <its destination> <mount source> <mount destination>:
 # can docker be handed the overlay and every pin between the mount root and it,
 # intact? One test for the overlay loop and for SANDBOX_LAUNCHER_MAX's count, so
@@ -3559,7 +3573,7 @@ container_env_filter() {
     elif [[ -z "$name" ]]; then why="it has no name before the ="
     elif [[ "$name" == export[[:blank:]]* ]]; then why="docker does not take 'export': write NAME=value"
     elif [[ "$name" == *[[:blank:]]* ]]; then why="its name holds whitespace"
-    elif ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then why="its name is not a shell variable name"
+    elif [[ "$name" != [A-Za-z_]* || "$name" == *[!A-Za-z0-9_]* ]]; then why="its name is not a shell variable name"
     elif env_key_denied "$name"; then why="$name acts on the container's first process before it can be set aside"
     elif [[ -n "${launcher[$name]:-}" ]]; then
       why="the launcher sets $name itself"
@@ -3907,7 +3921,7 @@ _gdi_loose_refs() {
 # .metadata. Each got placeholders and binds, under SANDBOX_GIT_MAX (bugs review
 # GIT-75; G203). The scan's candidates only, as _gdi_loose_refs; stats, no read.
 _gdi_tool_dir() {
-  local l="${1,,}"
+  local l; _lc l "$1"
   [[ "$l" == */.git/modules/*/lfs || "$l" == */.git/modules/*/annex || "$l" == */.git/modules/*/svn ]] || return 1
   [[ ! -e "$1/HEAD" && ! -L "$1/HEAD" && ! -e "$1/config" ]] && ! _git_has_store "$1"
 }
@@ -3953,7 +3967,7 @@ _cd_own() {
 #
 # _cd_wt_loc <dir>: by its place alone, where git keeps a linked worktree's
 # directory, and the one place a commondir of ../.. is taken (_git_cd_check()).
-_cd_wt_loc() { local _wl="${1,,}"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git ]]; }
+_cd_wt_loc() { local _wl; _lc _wl "$1"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git ]]; }
 # _cd_refs_loc <path>: under a directory named refs or logs.
 _cd_refs_loc() { local _rl="/${1,,}/"; [[ "$_rl" == */refs/* || "$_rl" == */logs/* ]]; }
 # _cd_refs_say <name>: what is said there instead of any command.
@@ -4006,7 +4020,7 @@ _head_say() {
     printf '       without writing into it (it may be a FIFO), and write a regular file there naming that\n' >&2
     printf '       worktree'\''s own branch, never one another worktree has checked out (ref: refs/heads/<branch>);\n' >&2
     printf '       a bare repository that only lies in a directory named worktrees: its default branch.\n' >&2
-  elif [[ "${1,,}" == */.git/modules/* ]]; then
+  elif _like "$1" '*/.git/modules/*'; then
     printf '       without writing into it (it may be a FIFO), and write a regular file there holding the commit\n' >&2
     printf '       the submodule was at, which its superproject records.\n' >&2
   else
@@ -4053,7 +4067,7 @@ _cd_way_out() {
     printf '       in bash or zsh:\n' >&"$_wo_fd"
     _cd_cmd "$_wo_d" "rm -rf commondir && (set -C; printf '../..\\n' > commondir)"
     printf '       If %s is not yours, move it (mv) to a directory you never mount instead.\n' "$_wo_t" >&"$_wo_fd"
-    _wo_t="${_wo_d,,}"; _wo_t="${_wo_t%/*/*}"
+    _lc _wo_t "$_wo_d"; _wo_t="${_wo_t%/*/*}"
     if [[ "$_wo_t" != */.git ]]; then
       printf '       If it is a bare repository of yours that only lies in a directory named worktrees, move\n' >&"$_wo_fd"
       printf '       it out of there instead, and launch again.\n' >&"$_wo_fd"
@@ -4180,8 +4194,7 @@ _git_cd_check() {
         printf '       %s holds no objects or no refs. If it is your repository'\''s git directory, put them back, or\n' "$_gcc_g" >&2
         printf '       clone the repository again. If %s is not a linked worktree of yours, move it (mv) to a\n' "$_gcc_t" >&2
         printf '       directory you never mount. Do not remove %s/commondir: git would then read %s/config.\n' "$_gcc_t" "$_gcc_t" >&2
-        _gcc_g="${_gcc_gp,,}"
-        if [[ "$_gcc_g" != */.git ]]; then
+        if ! _like "$_gcc_gp" '*/.git'; then
           printf '       If it is a bare repository of yours that only lies in a directory named worktrees, move\n' >&2
           printf '       it out of there instead, and launch again.\n' >&2
         fi
@@ -4410,7 +4423,7 @@ _rd_fail() {
     _unlistable_hint "${3:-}" '       ' "${uid:-}" 2>&"${_rd_errfd:-2}"
   elif [[ "${2:-}" == odd || "${2:-}" == proc ]]; then
     why="${1##*/}"
-    if [[ "${why,,}" == commondir ]]; then
+    if _like "$why" commondir; then
       printf '       git writes one path and a newline there.\n' >&"${_rd_errfd:-2}"
       _cd_way_out "${1%/*}"
     else
@@ -4431,8 +4444,8 @@ _rd_fail() {
 # by the plan's reviewer). A gitdir holds only a path, and nothing in it runs.
 # By the file's name and place alone (bugs review GIT-82; G198).
 _ptr_say() {
-  local _ps_b="${1##*/}"
-  case "${_ps_b,,}" in
+  local _ps_b; _lc _ps_b "${1##*/}"
+  case "$_ps_b" in
     gitdir)
       _cd_wt_loc "${1%/*}" || return 0
       printf '       If this is a linked worktree'\''s directory, as its place says: with the gitdir gone, git gc\n'
@@ -4903,6 +4916,7 @@ _u8_locale() {
 # name; where there is none it stays as it was, and a WARNING says so, once.
 _case_flip() {
   local -n _cf_v=$1
+  local LC_ALL=C                   # in Turkish the other case of i is no I
   _cf_v="${2~~}"
   [[ "$_cf_v" == "$2" && "$2" == *[![:ascii:]]* ]] || return 0
   [[ -n "${_cfl_made:-}" ]] || { declare -gA _cfl=(); _cfl_made=1; }
@@ -5391,7 +5405,7 @@ _gdi_follow() {
   # were never read; review of 236d347).
   # Every referrer is kept: one .git file must not choose the worktree a git
   # directory's index is read against (review of 3c754aa, HIGH).
-  if [[ "${4,,}" == */.git && -z "${gref[$t|$1]:-}" ]]; then
+  if _like "$4" '*/.git' && [[ -z "${gref[$t|$1]:-}" ]]; then
     gref[$t|$1]=1; gtop_g+=("$t"); gtop_d+=("$1"); _gref_add "$t" "$1"
     # A referrer for one already read: read it again, with this worktree too — a
     # decoy found first was otherwise the only one (review of 4e91bf3).
@@ -5399,7 +5413,7 @@ _gdi_follow() {
     # file's directory for a */.git it names as well (review of the GIT-36/37 fix).
     if [[ -n "${gread[$t]:-}" && -n "${greftop[$t]:-}" ]]; then unset 'gread[$t]'; _gdi_ionly+=("$t"); fi
   fi
-  if [[ "${4,,}" == */.git ]] && ! _in_writable "$t"; then _gdi_out_cd "$t" "$3"; fi
+  if _like "$4" '*/.git' && ! _in_writable "$t"; then _gdi_out_cd "$t" "$3"; fi
   # A git directory outside this mount, reached from a .git file in it, that is
   # not a */.git or .git/modules one: its index is read here, against that .git
   # file's directory, which is this mount's — no other mount's scan sees the
@@ -5407,7 +5421,7 @@ _gdi_follow() {
   # review of 8b3e0c5). It is protected by launcher_ro_overlay's queue.
   # A .git/modules/* one too: a submodule checkout mounted alone has its git
   # directory in the superproject, outside the mount (review of 3edee25).
-  if [[ "${4,,}" == */.git && "$t" != "$3" && "$t" != "$3"/* \
+  if _like "$4" '*/.git' && [[ "$t" != "$3" && "$t" != "$3"/* \
         && -z "${ionly_had[$t]:-}" ]] && _is_git_dir "$t"; then
     ionly_had[$t]=1; _gdi_ionly+=("$t")
   fi
@@ -5417,7 +5431,7 @@ _gdi_follow() {
   # GIT-48): one a decoy .git file or a planted commondir named first, while its
   # HEAD or objects/ were moved aside, was marked seen and only warned about, and
   # the gitdir that names its checkout then skipped it (bugs review GIT-61; G154).
-  if [[ -z "$_ok" && "${t,,}" == */.git && -d "$t" && ! -L "$t" ]]; then _ok=1; fi
+  if [[ -z "$_ok" && -d "$t" && ! -L "$t" ]] && _like "$t" '*/.git'; then _ok=1; fi
   # Named by the commondir of a git directory outside every writable mount: git
   # takes it as the common directory whatever its own commondir says, and the
   # protection loop makes and binds its config and hooks only where it has none
@@ -5583,7 +5597,7 @@ git_dirs_in() {
   # The path patterns only for an entry whose name could match: seven -ipath
   # tests on every entry made every launch's scan half as slow again (third
   # review of the GIT-38 fix).
-  mapfile -d '' -t hits < <(find "$5" -mindepth 1 -maxdepth 8 \
+  mapfile -d '' -t hits < <(LC_ALL=C find "$5" -mindepth 1 -maxdepth 8 \
       \( \( \( -name node_modules -o -name vendor -o -name .venv -o -name target \) ! -ipath '*/.git/*' \) \
          -o \( \( -iname objects -o -iname refs -o -iname logs \) \
               \( -ipath '*/.git/objects' -o -ipath '*/.git/refs' -o -ipath '*/.git/logs' \
@@ -5594,7 +5608,7 @@ git_dirs_in() {
       -o -iname .git \( -type f -o -type l -o -type d \) -print0 \
       -o -type d -ipath '*/.git/*' -print0 2>/dev/null)
   for f in ${hits[@]+"${hits[@]}"}; do
-    lf="${f,,}"
+    _lc lf "$f"
     # Matched only in another case: git's only where its directory ignores case.
     # On a case-sensitive filesystem a .Git is not git's, and was left alone
     # before (third review).
@@ -5894,7 +5908,7 @@ git_dirs_in() {
     # naming it — each of them, once, so a decoy adds a worktree to check and
     # cannot replace one (review of 3c754aa, HIGH; G53).
     tops=(); top=""
-    if [[ "${g,,}" == */.git ]]; then tops=("${g%/*}"); fi
+    if _like "$g" '*/.git'; then tops=("${g%/*}"); fi
     # Its core.worktree, from config and config.worktree, for every git directory,
     # resolved physically, as git takes it (chdir, then its real path): a `..`
     # after a link steps out of where the link leads, and a relative one goes
@@ -5950,7 +5964,7 @@ git_dirs_in() {
     # checkout to check, no more.
     if [[ -f "$g/gitdir" ]]; then
       tgt=""; _git_ptr_read "$g/gitdir" tgt gitdir || true
-      if [[ "${tgt,,}" == */.git ]]; then tgt="${tgt%/*}"; fi
+      if _like "$tgt" '*/.git'; then tgt="${tgt%/*}"; fi
       # Relative too, as git 2.48 and later can write it (worktree.useRelativePaths):
       # from this git directory, as the overlay reads it for core.hooksPath. Taken
       # only absolute, the checkout of such a worktree under a pruned directory
@@ -6042,7 +6056,7 @@ git_dirs_in() {
     fi
     unset 'gpend[$g]'
     for top in "${tops[@]}"; do
-      if [[ "${g,,}" == */.git/modules/* && -f "$top/.git" && ! -L "$top/.git" && -z "${had[$top/.git]:-}" ]] \
+      if [[ -f "$top/.git" && ! -L "$top/.git" && -z "${had[$top/.git]:-}" ]] && _like "$g" '*/.git/modules/*' \
          && [[ "$top" == "$5" || "$top" == "$5"/* ]]; then
         _gdi_files+=("$top/.git"); had[$top/.git]=1
       fi
@@ -6275,8 +6289,8 @@ git_dirs_in() {
       # pruned, or a gitdir the agent rewrote to hide the real checkout (GIT-6;
       # G80). Nothing here tells them apart, so it is still said, with the prune
       # that stops it for one you deleted (GIT-54; G156).
-      if [[ "$tgt" == /* && "${tgt,,}" == */.git ]] && _path_gone "${tgt%/*}"; then gone="${tgt%/*}"; fi
-      if [[ "$tgt" == /* && "${tgt,,}" == */.git && -f "$tgt" && ! -L "$tgt" ]] \
+      if [[ "$tgt" == /* ]] && _like "$tgt" '*/.git' && _path_gone "${tgt%/*}"; then gone="${tgt%/*}"; fi
+      if [[ "$tgt" == /* && -f "$tgt" && ! -L "$tgt" ]] && _like "$tgt" '*/.git' \
          && _cd_bash back "${tgt%/*}" && [[ "$back/${tgt##*/}" == "$tgt" ]] \
          && _canon_lex back "$tgt" && ! _in_writable "$back"; then
         back=""; _git_ptr_read "$tgt" back || true
@@ -6404,7 +6418,7 @@ _git_cant_make() {
 # the git directory, one an include sets, and the git directory itself (`.`)
 # are judged from it with the rest.
 _git_push_hooks() {
-  local g="$1" at="$2" f v r c cur rest i dir
+  local g="$1" at="$2" f v r c cur rest i dir low
   local -n _gph_ro=$3 _gph_pre=$4
   local -a rs=() cs=()
   _gph_ro=(); _gph_pre=()
@@ -6429,7 +6443,8 @@ _git_push_hooks() {
       # made a link to hooks/ turned the bind off, to be swapped for a directory
       # of hooks in that session (final review of the fix).
       if [[ ! -L "$cur" && -d "$cur" && ! -L "$g/hooks" && "$cur" -ef "$g/hooks" ]]; then continue; fi
-      case "${cs[0],,}" in
+      _lc low "${cs[0]}"
+      case "$low" in
         objects|refs|logs|info|worktrees|modules|lfs|rr-cache|svn|rebase-merge|rebase-apply|sequencer|\
         head|orig_head|fetch_head|merge_head|cherry_pick_head|revert_head|rebase_head|auto_merge|bisect_*|\
         *_editmsg|*_msg|merge_mode|merge_rr|config|config.worktree|commondir|gitdir|index|sharedindex.*|\
@@ -6730,7 +6745,8 @@ _git_prog_iopt() {
         -E|-W|-v) _gpx=skip ;;
       esac ;;
     pwsh)
-      case "${_io_o,,}" in
+      _lc _io_o "$_io_o"
+      case "$_io_o" in
         -file|-f) _gpx=script ;;
         -noprofile|-nop|-noninteractive|-noni|-nologo|-nol|-mta|-sta) _gpx=skip ;;
         -executionpolicy|-ex|-ep|-inputformat|-outputformat|-windowstyle|-w) _gpx=arg ;;
@@ -7151,7 +7167,9 @@ _git_unread_say() {
   local n="${1# }"
   n="${n% }"; n="${n//  /, }"
   printf '      git could not read %s, which it reads for that git directory, so nothing it\n' "$n" >&2
-  printf '      sets is checked. Make it readable, or mend it, on the host, and %s\n' "$2" >&2
+  printf '      sets is checked. If it is damaged, do not repair it: make a fresh clone, on the host\n' >&2
+  printf '      (docs/container-copies.md says how, under "A damaged .git"). If it is only closed to\n' >&2
+  printf '      you, make it readable, and %s\n' "$2" >&2
   printf '      %s\n' "$3" >&2
 }
 # _git_alias_once <git dir> <where the agent sees it> <identity> <frozen> <reported> <wt-named> [<config file>...]:
@@ -7707,7 +7725,7 @@ _ro_files_snapshot() {
   local f n o m k
   (( $# )) || return 0
   for f; do
-    n="${f##*/}"; o="${f%/*}/${n~~}"
+    n="${f##*/}"; _case_flip o "$n"; o="${f%/*}/$o"
     [[ "$o" != "$f" && ! -L "$o" && "$o" -ef "$f" ]] || continue
     if [[ -z "$_ro_snap_dir" ]]; then
       _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" || {
@@ -8509,7 +8527,7 @@ _colima_profile() {
   [[ -n "$ep" ]] || ep="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 1
   [[ "$ep" == "unix://$base/"*/docker.sock ]] || return 1
   p="${ep#"unix://$base/"}"; p="${p%/docker.sock}"
-  [[ "$p" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+  [[ "$p" == [A-Za-z0-9]* && "$p" != *[!A-Za-z0-9._-]* ]] || return 1
   printf '%s\n' "$p"
 }
 # _vm_dev_ino_load <map> <path>...: fills the associative array <map> with
@@ -8673,7 +8691,7 @@ _git_wt_perproc() {
 _git_wt_cfg() {
   # shellcheck disable=SC2034  # _gw is _git_config_get's out variable; only whether the key is set is asked
   local _gw=""
-  [[ "${1,,}" != */.git/modules/* ]] || return 1
+  ! _like "$1" '*/.git/modules/*' || return 1
   # Nor for a directory taken under a git directory's worktrees/ (_gdi_wt_kids):
   # git writes a commondir in every one, and a config planted there would leave
   # this one for the session to make (GIT-78; G189).
@@ -8726,8 +8744,8 @@ _launch_copies_give_back() {
   declare -F copies_release >/dev/null || return 0
   if [[ -n "$_run_name" && ( -n "$_launch_set" || ${#_launch_held[@]} -gt 0 ) ]]; then
     while (( SECONDS < end )); do
-      _copies_run 2 docker ps -a --filter "name=^/$_run_name\$" --format '{{.State}}' || true
-      case "${_copies_out[0]:-}" in running|exited) break ;; esac
+      copies_run 2 docker ps -a --filter "name=^/$_run_name\$" --format '{{.State}}' || true
+      case "${COPIES_OUT[0]:-}" in running|exited) break ;; esac
       sleep 0.5
     done
   fi
@@ -8980,7 +8998,7 @@ run_container() {
     elif [[ "$_glt" == "$_ghome" ]] || { [[ -n "$_ghid" ]] && [[ "$(_launcher_dev_ino "$_gr/.")" == "$_ghid" ]]; }; then
       printf '       It leads to your home directory. Remove it (rm %s) and launch with\n' "$(_q "$_gr")" >&2
       printf '       AI_CONTAINER_GROUP_INIT=from:host, which makes the group as a copy of your credentials.\n' >&2
-    elif [[ "${_glt%/*}" == "$_gpar" && "${_glt##*/}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "${_glt##*/}" != host ]]; then
+    elif [[ "${_glt%/*}" == "$_gpar" && "${_glt##*/}" == [a-z0-9]* && "${_glt#"$_gpar/"}" != *[!a-z0-9-]* && ${#_glt} -le $(( ${#_gpar} + 33 )) && "${_glt##*/}" != host ]]; then
       printf '       It leads to the group %s: use AI_CONTAINER_GROUP=%s, or remove the link (rm %s)\n' \
         "$(_q "${_glt##*/}")" "$(_q "${_glt##*/}")" "$(_q "$_gr")" >&2
       printf '       and launch with AI_CONTAINER_GROUP_INIT=from:%s for a copy of it.\n' "$(_q "${_glt##*/}")" >&2
@@ -9890,7 +9908,7 @@ run_container() {
     # project folder named e.g. ".hidden" or "-scratch" would still crash the
     # same way ".ai-containers" did. Strip any such leading characters; if
     # nothing alphanumeric is left, fall back to a plain default.
-    proj="$(printf '%s' "$proj" | sed -E 's/^[^a-zA-Z0-9]+//')"
+    proj="$(printf '%s' "$proj" | LC_ALL=C sed -E 's/^[^a-zA-Z0-9]+//')"
     [[ -z "$proj" ]] && proj="workspace"
     container_name="${proj}${_launch_set:+-$_launch_set}-$$"
   fi
@@ -10488,7 +10506,7 @@ _launch_in_copies() {
   # the session nobody waits for a build, and to end it with Ctrl-C would look like lost
   # work. The library asks for it once: where that failed, here or for a look before, it
   # is not tried again by this launch, nor after the session.
-  _copies_image \
+  copies_image \
     || printf 'COPIES: set %s cannot be looked at when this container has ended, so the next launch counts it as unfinished unless it can look then\n' "$_launch_set" >&2
   _launch_copies_visible
   _launch_copies_mount
@@ -10888,13 +10906,13 @@ _launch_copies_hold() {
   COPIES_PROJECT="$way/${rest%%/*}"; rest="${rest#*/}"
   [[ -d "$COPIES_PROJECT/.sets" ]] || return 0
   for n in $(copies_sets); do
-    ! _copies_is_number "${rest%%/*}" || [[ "$n" == "${rest%%/*}" ]] || continue
+    ! copies_is_number "${rest%%/*}" || [[ "$n" == "${rest%%/*}" ]] || continue
     rc=0; copies_hold "$n" || rc=$?
     if (( rc == 1 )); then taken="$n/$(copies_holder "$n" || printf 'a launch')"; fi
     (( rc == 0 )) || return "$rc"
     _launch_held+=("$COPIES_PROJECT" "$n")
     # From here on somebody works in it, so what was found in it before does not count.
-    _copies_got "$n"
+    copies_got "$n"
     held+="${held:+, }$n"
   done
 }
@@ -11006,7 +11024,7 @@ _launch_copies_for_container() {
   [[ -d "$copy/.git" && ! -L "$copy/.git" ]] && _cd_phys g "$copy/.git" || _launch_copies_unfit "$copy" "it has no folder .git"
   mapfile -t lines < "$list"
   for line in "${lines[@]}"; do
-    _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(_copies_shown "$line")"
+    _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(copies_shown "$line")"
     if [[ "$line" == *hooks && ! -e "$g/$line" && ! -L "$g/$line" ]] && _launch_copies_plain "$g" "${line%hooks}config"; then
       mkdir -- "$g/$line" 2>/dev/null || true
     fi
@@ -11066,7 +11084,9 @@ _launch_copies_make() {
     for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ ! "${have[k]}" -ef "$from" ]] || had=1; done
     if [[ -z "$had" ]]; then
       _launch_copies_settings "$from"
-      _say_after 5 "COPIES: still copying $(_term "$from")"
+      # What makes the copy is heard only once it has ended.
+      _say_after 5 "COPIES: still copying $(_term "$from")" \
+        "it may take up to ${SANDBOX_COPIES_MINUTES:-60} minutes (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy"
     fi
     copies_ensure "$_launch_set" "$from" "${_copied_at[i]}" "${_copied_id[i]}" || rc=$?
     _say_no_more
@@ -11121,8 +11141,8 @@ _launch_copies_many() {
   local n kb size=""
   n="$(copies_sets | wc -l)"; n="${n//[[:space:]]/}"
   (( n >= 4 )) || return 0
-  _copies_run 2 du -sk "$COPIES_PROJECT" || true
-  if [[ "${_copies_out[*]: -1}" =~ ^([0-9]+)[[:space:]] ]]; then
+  copies_run 2 du -sk "$COPIES_PROJECT" || true
+  if [[ "${COPIES_OUT[*]: -1}" =~ ^([0-9]+)[[:space:]] ]]; then
     kb="${BASH_REMATCH[1]}"
     if (( kb < 1024 * 1024 )); then size="$(( kb / 1024 + 1 )) MB"
     else size="$(( kb / 1024 / 1024 )).$(( kb / 1024 % 1024 * 10 / 1024 )) GB"; fi
@@ -11188,45 +11208,42 @@ _copy_instead() {
 }
 
 # _launch_copies_remember: looks what is unfinished in the set, now that its container is
-# gone and while its files are still in the cache, keeps the answer for the next launch
-# (copies-lib.sh), and says it in that one's words. Where no answer could be kept nothing
-# is said: the next launch looks for itself. But a log that could not be read stays so until
-# somebody mends it, and how is said now, while you know what you did there. A Ctrl-C ends the look alone, and the
-# container's status stays the launch's either way. Every call of docker in there has a
-# limit of the library's, and none is made outside of it.
+# gone and while its files are still in the cache (copies-lib.sh). A Ctrl-C ends the look
+# alone, and the container's status stays the launch's either way. Every call of docker in
+# there has a limit of the library's, and none is made outside of it.
 _launch_copies_remember() {
   [[ -n "$_launch_set" ]] || return 0
   _say_after 3 "COPIES: looking for unfinished work in set $_launch_set, for the next launch; Ctrl-C skips that"
   trap : INT
   (
-    local answer=1 mend
     trap - INT
-    # Right after the session is when you may open the set in an editor.
-    copies_altered --once "$_launch_set" || true
-    _copies_found=()                 # what a look at another set found, before the launch
-    copies_remember "$_launch_set" || answer=""
-    # Once more, for the repositories that this look has found in the copies.
-    copies_altered --once "$_launch_set" || true
-    mend="$(_copies_say_mend "$_launch_set" 2>&1)"
-    [[ -n "$answer$mend" ]] || exit 0
-    # What it has just found, in the library's words; empty where the set is free.
-    _copies_sum || true
-    if [[ -n "$_copies_certain" ]]; then
-      printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(copies_again "$_launch_set")" >&2
-    elif [[ -n "$_copies_line" ]]; then
-      printf 'COPIES: set %s could not be checked (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(copies_again "$_launch_set")" >&2
-    fi
-    [[ -z "$mend" ]] || printf '%s\n' "$mend" >&2
+    copies_after_session "$_launch_set"
   ) || true
   trap - INT
   _say_no_more
 }
-# _say_after <seconds> <line>: prints the line once that time has passed, if _say_no_more has
-# not come by then. The wait is for the end of a pipe that this launch holds open, so it
-# ends with the launch, however that ends.
+# _say_after <seconds> <line> [<more>]: prints the line once that time has passed, if
+# _say_no_more has not come by then. With <more>, again after half a minute, one minute, two,
+# four and so on, with how long it has been and that. The wait is for the end of a pipe that
+# this launch holds open; what it has started has the pipe as well and may outlive it, so each
+# second it looks whether the launch is there.
 _say_fd=""
 _say_after() {
-  exec {_say_fd}> >(rc=0; IFS= read -r -t "$1" _ || rc=$?; (( rc <= 128 )) || printf '%s\n' "$2" >&2)
+  exec {_say_fd}> >(
+    t0=$SECONDS next="$1" now=0 more=""
+    while rc=0; IFS= read -r -t 1 _ || rc=$?; (( rc > 128 )) && kill -0 "$$" 2>/dev/null; do
+      now=$(( SECONDS - t0 ))
+      (( now >= next )) || continue
+      if [[ -n "$more" ]]; then
+        if (( now < 60 )); then more="$now seconds"; elif (( now < 120 )); then more="1 minute"; else more="$(( now / 60 )) minutes"; fi
+        more=", for $more now; $3"
+      fi
+      printf '%s\n' "$2$more" >&2 || break
+      more="${3:-}"
+      [[ -n "$more" ]] || break
+      while (( next <= now )); do next=$(( next < 30 ? 30 : next * 2 )); done
+    done
+  )
 }
 _say_no_more() {
   [[ -z "$_say_fd" ]] || exec {_say_fd}>&-

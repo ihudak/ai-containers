@@ -153,7 +153,7 @@ _ver_read() {
 # prints and git's ref-name check does not cover, so either could hold an
 # escape sequence for the terminal, or a credential line (ENV-10).
 _ver_ok() {
-  [[ "$1" =~ ^[A-Za-z0-9._+-]{1,128}$ ]]
+  [[ -n "$1" && "$1" != *[!A-Za-z0-9._+-]* && ${#1} -le 128 ]]
 }
 
 # _ver_term <path>: a path fit for the terminal, for the NOTEs below. The agent

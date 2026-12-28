@@ -1713,7 +1713,7 @@ fi
 # loads is judged (perl -I's directory), and a wrapper that changes the
 # directory the program is found from is not followed (GIT-106).
 fns134="$TMP/fns134.sh"
-awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns134"
+awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 || index($0, "_lc() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns134"
 o134="$(bash -c 'source "$1"; for kv in "alias.p|!python3 -W ignore -m nbstripout --x" "alias.q|!perl -I lib t.pl" \
   "alias.r|!node -pe 1" "alias.s|!nice -n 10 ./n.sh" "alias.t|!timeout 10 ./t.sh" "alias.u|!env -u FOO -C /tmp ./e.sh" \
   "diff.d.textconv|sh -c '"'"'pdftotext \$1 -'"'"' -" "alias.f|!f() { ./x; }; f"; do
@@ -1877,7 +1877,7 @@ rm -rf "$TMP/h134" "$TMP/o134"
 # survived every test).
 fns140="$TMP/fns140.sh"
 { for f140 in _utf8_valid _mount_representable; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh"; done
-  for f140 in _term _q _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
+  for f140 in _term _q _lc _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
 mkdir -p "$TMP/g140/.git/hooks" "$TMP/g140/.git/.hooks/x" "$TMP/g140/.git/.pre2/y" || { printf 'SCAFFOLD-FAILED: G140\n'; exit 1; }
 # (Arrays named as the launcher's caller names them: the function keeps a local
 # `pre`, which a caller's array of that name would resolve to.)
@@ -2032,7 +2032,7 @@ rm -rf "$R208"
 # status of 1 would have the one caller drop what is named (feature-gaps
 # review GAP-2, the whole-file run, batch 6, item 1).
 fns300="$TMP/fns300.sh"
-awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns300"
+awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 || index($0, "_lc() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns300"
 o300="$(bash -c 'source "$1"; for v in "!\"./my tools/x.sh\" arg" "!'"'"'./my tools/y.sh'"'"'" "!\"./x\"y" "!\"./unterminated" \
     "!env -S \"./x a\"" "!'"'"'./x'"'"'y" "!'"'"'./unterminated" "!\"./x\""$'"'"'\t'"'"'"a"; do
     o=(); if _git_prog alias.x "$v" o; then printf "%s;" "${o[@]}"; else printf "none;"; fi; printf "|"; done' _ "$fns300" 2>&1)"
@@ -2056,7 +2056,7 @@ rm -f "$fns300"
 # directory is not followed, and an interpreter given no script runs what git
 # hands it.
 fns327="$TMP/fns327.sh"
-awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns327"
+awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 || index($0, "_lc() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns327"
 run327() {  # stdin: `key|value` lines; prints each one's entries, `|` after each
   bash -c 'source "$1"; while IFS= read -r kv; do o=(); if _git_prog "${kv%%|*}" "${kv#*|}" o; then printf "%s;" "${o[@]}"; else printf "none;"; fi; printf "|"; done' _ "$fns327" 2>&1
 }

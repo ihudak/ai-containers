@@ -245,11 +245,15 @@ world() {
 # the `docker run` it composed, empty where it did not get so far. LC_ALL: with no locale
 # set, Homebrew's bash asks macOS for the user's languages, and a fork of it can crash there.
 RC=0 ERR="$TMP/err" RUN="$TMP/run"
+# is_setting <text>: NAME=value. The letters one by one: a regular expression's A to Z has no I in
+# Turkish.
+is_setting() { [[ "$1" == ?*=* && "${1%%=*}" != *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ_]* ]]; }
 launcher() {  # the process of a launch: this shell becomes it
-  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL=C
+  # In the language this test is run in: a user's machine has one.
+  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL="${LC_ALL:-C}"
     AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
-  while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
+  while is_setting "${1:-}"; do settings+=("$1"); shift; done
   cd "$LAUNCHER" && exec ${sigpre[@]+"${sigpre[@]}"} env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@"
 }
 launch() {
@@ -446,7 +450,7 @@ case_off_is_today() {
 OUT=""
 parsed() {
   local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" LC_ALL=C)
-  while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
+  while is_setting "${1:-}"; do settings+=("$1"); shift; done
   # shellcheck disable=SC2016  # for the other shell
   OUT="$(cd "$LAUNCHER" && env -i "${settings[@]}" bash -c '
     args=("$@"); set --
@@ -726,6 +730,9 @@ S="$(cd "$(dirname "$0")" && pwd)/sandbox.sh"|exec "${S}" restricted .. "$@"
 ./sandbox.sh restricted .. ${1:-} ${2:-}
 a="$*"|./sandbox.sh restricted .. $a
 args=(restricted ..); args+=("$@"); ./sandbox.sh "${args[@]}"
+args=(|  restricted ..|  "$@"|)|./sandbox.sh "${args[@]}"
+args=(restricted ..)|for a in "$@"; do args+=("$a"); done|./sandbox.sh "${args[@]}"
+args=(restricted ..)|while (( $# )); do args+=("$1"); shift; done|./sandbox.sh "${args[@]}"
 HANDS_ON
   runme 1 "$name"
   printf '# \377\000 odd\n' >> "$LAUNCHER/runme.sh"
@@ -1850,16 +1857,32 @@ case_in_a_copy() {
 # A setting that names a pipe that nobody writes to holds up nothing that the launch reads by
 # itself; and while copy-make.sh waits, for whatever it is, the launch is not silent.
 case_says_it_is_at_work() {
+  local i sayer other state
   world
   g "$DEV/bookstore" config include.path ../inc
   mkfifo "$DEV/bookstore/inc" || scaffold "mkfifo"
   printf '#!/usr/bin/env bash\nexec sleep 60\n' > "$LAUNCHER/copy-make.sh"
-  if start said:"COPIES: still copying $DEV/bookstore" SANDBOX_COPIES=on restricted ..; then
-    pass "says_it_is_at_work: a launch that waits says for what"
+  if start said:"COPIES: still copying $DEV/bookstore, for 30 seconds now; it may take up to 7 minutes (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy" SANDBOX_COPIES=on SANDBOX_COPIES_MINUTES=7 restricted ..; then
+    pass "says_it_is_at_work: a launch that waits says for what, how long already and how long at most"
+    is "says_it_is_at_work: after some seconds the first time" "COPIES: still copying $DEV/bookstore" "$(grep -m1 'still copying' "$ERR")"
     signal INT; ends
     is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
     is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(find "$SETS/bookstore/1/bookstore" "$SETS/bookstore/.sets/1/container/bookstore" -mindepth 1 2>/dev/null; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
   fi
+  # A quarter of an hour in a moment: each look takes 5 s here, which nobody waits for.
+  awk 'index($0, "_say_after() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$LAUNCHER/sandbox.sh" > "$TMP/say.sh"
+  is "says_it_is_at_work: again after half a minute, one, two, four and so on" \
+    "$(printf 'x\nx, for %s now; more\n' '30 seconds'; printf 'x, for %s now; more\n' '1 minute' '2 minutes' '4 minutes' '8 minutes')" \
+    "$(bash -euo pipefail -c '. "$1"; n=0; read() { SECONDS=$(( SECONDS + 5 )); (( ++n > 180 )) || return 142; return 1; }; _say_after 5 x more; wait "$!"' _ "$TMP/say.sh" 2>&1)"
+  is "says_it_is_at_work: once only, where nothing more is to be said" x \
+    "$(bash -euo pipefail -c '. "$1"; n=0; read() { SECONDS=$(( SECONDS + 5 )); (( ++n > 180 )) || return 142; return 1; }; _say_after 5 x; wait "$!"' _ "$TMP/say.sh" 2>&1)"
+  # The launch is killed, and what it had started goes on, with the pipe.
+  { bash -c '. "$1"; _say_after 1 x more; echo "$!" > "$2"; sleep 20 & echo "$!" >> "$2"; sleep 2; kill -KILL "$$"' _ "$TMP/say.sh" "$TMP/say.pids"; } 2>/dev/null
+  { read -r sayer; read -r other; } < "$TMP/say.pids"
+  for (( i = 0; i < 160; i++ )); do state="$(ps -o stat= -p "$sayer" 2>/dev/null)"; [[ -n "$state" && "$state" != Z* ]] || break; sleep 0.05; done
+  if (( i < 160 )) && kill -0 "$other" 2>/dev/null; then pass "says_it_is_at_work: nobody speaks for a launch that is gone"
+  else fail "says_it_is_at_work: nobody speaks for a launch that is gone (${state:-the premise: what it had started goes on})"; fi
+  kill "$other" 2>/dev/null
 }
 
 # The terminal is closed in the second in which docker starts the container: neither the

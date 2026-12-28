@@ -124,10 +124,18 @@
 #       made, which can be very much: single files, and for a folder that is ignored as a whole
 #       the number of such files and folders in it. The container gets REPO_HELPER_MEMORY, or
 #       4g.
+#       What is new goes by the disk's clock: where that was set back and later forward again,
+#       a file that changed in between is not listed.
 #   copies_judge <n> --kept
 #       The same records from the kept answer, without docker, and nothing else. 1 and no
 #       output where there is none, where it is not of every copy to its end, or where
 #       anything changed since.
+#   copies_after_session <n>
+#       For a launch whose container has ended: says what is new in the copies' settings, looks
+#       what is unfinished, keeps the answer for the next launch and says it in that one's
+#       words. Where no answer could be kept nothing is said: the next launch looks for itself.
+#       But a log that could not be read stays so until somebody mends it, and how is said now,
+#       while you know what you did there.
 #   copies_remember <n>
 #       Judges the set and keeps the answer. 1 where there is none to keep, which it does
 #       not say.
@@ -162,7 +170,8 @@
 #   copies_unchanged <n>
 #       After the user's yes, for a set that this launch has had described: 0 where nothing in
 #       it changed since. 1 where something did, which it says: then nothing may be removed.
-#       It takes a look only on a disk that keeps no change times.
+#       It takes a look only on a disk whose change times say nothing (a Windows drive), and
+#       where there is no copy left in the set.
 #   copies_pick <"" | new | number>
 #       Takes a set and holds it: the lowest that is free, or else a new one; always a
 #       new one; that one as it stands. Sets COPIES_SET, and COPIES_NEW where there is
@@ -171,6 +180,8 @@
 #       Removes the set with all that is in it, and asks nothing. 1 where somebody else
 #       has it, 2 where it is not there or cannot be removed; both are said. Who asks the
 #       user first holds the set before judging it, so that nothing comes in between.
+#   copies_run, copies_image, copies_is_number, copies_got, copies_shown
+#       Described where they stand: the launcher uses them as well.
 
 # shellcheck disable=SC2034  # COPIES_*: set for the scripts that source this file
 if [[ -n "${_COPIES_LIB_SOURCED:-}" ]]; then
@@ -362,18 +373,32 @@ _copies_unlock() { rm -f -- "${COPIES_PROJECT:?}/.sets/.lock/${_copies_me:?}"; }
 
 # ── Commands that may hang ───────────────────────────────────────────────────
 
-# _copies_run <seconds> <command>…: what it says on both streams, by lines, into
-# _copies_out. Its status, or 124 where it was ended after that time.
+# copies_run <seconds> <command>…: what it says on both streams, by lines, into
+# COPIES_OUT. Its status, or 124 where it was ended after that time.
 #   bash loses the status of a process substitution that ends before it is on bash's list,
 # which happens about once in a thousand short ones: `wait` then fails, and a docker that did
 # well counts as one that does not answer. So nobody waits for it here. A shell stands
 # between: it says first which process it is, runs the command as an ordinary job, and says
-# last how that ended. Told to end, it ends its own job first.
-_copies_out=()
-_copies_run() {
+# last how that ended. Told to end, it ends its own job first; where TERM was ignored before the
+# launch began (`trap '' TERM` in whoever started it) it hears nothing, and the job stays.
+COPIES_OUT=()
+_copies_running=""                 # the shell of one that a signal to this launch interrupted
+# _copies_end_run: ends it, and only while it is still that process: were it gone, its number could
+# be anybody's by now. By its parent as well: where a signal came during a read, bash reads nothing
+# more in the EXIT trap, _seed_proc's neither.
+_copies_end_run() {
+  local process="${_copies_running%% *}"
+  if [[ -n "$process" ]] \
+    && [[ "$(_seed_proc "$process")" == "$_copies_running" || "$(ps -o ppid= -p "$process" 2>/dev/null)" =~ ^\ *"$BASHPID"$ ]]; then
+    kill -TERM "$process" 2>/dev/null || true
+  fi
+  _copies_running=""
+}
+copies_run() {
   local end=$(( SECONDS + $1 )) fd process born="" line rc
   shift
-  _copies_out=()
+  _copies_end_run
+  COPIES_OUT=()
   exec {fd}< <(
     trap - EXIT
     exec 2>/dev/null
@@ -386,25 +411,27 @@ _copies_run() {
   )
   process=$!
   LC_ALL=C IFS= read -r -t "$(( end - SECONDS ))" -u "$fd" born || true
+  _copies_running="$born"
   while :; do
     rc=0 line=""
     (( SECONDS < end )) || { rc=142; break; }
     LC_ALL=C IFS= read -r -t "$(( end - SECONDS ))" -u "$fd" line || rc=$?
-    [[ -z "$line" ]] || _copies_out+=("$line")
-    (( rc == 0 )) || break
+    [[ -z "$line" ]] || COPIES_OUT+=("$line")
+    # What the command has left running can keep the pipe open, and speak later.
+    [[ "$rc" == 0 && "$line" != "status $process "* ]] || break
   done
   exec {fd}<&-
   if (( rc > 128 )); then
-    # Only while it is still that process: were it gone, its number could be anybody's by now.
-    [[ -z "$born" || "$(_seed_proc "$process")" != "$born" ]] || kill -TERM "$process" 2>/dev/null || true
+    _copies_end_run
     return 124
   fi
   # Without its last line somebody ended the shell between, and nobody knows of the command.
   rc=1
-  if (( ${#_copies_out[@]} > 0 )) && [[ "${_copies_out[-1]}" == "status $process "* ]]; then
-    rc="${_copies_out[-1]##* }"
-    unset '_copies_out[-1]'
-  fi
+  if (( ${#COPIES_OUT[@]} > 0 )) && [[ "${COPIES_OUT[-1]}" == "status $process "* ]]; then
+    rc="${COPIES_OUT[-1]##* }"
+    unset 'COPIES_OUT[-1]'
+    _copies_running=""
+  else _copies_end_run; fi
   return "$rc"
 }
 
@@ -421,21 +448,21 @@ _copies_ask() {
   local -a labels
   _copies_with=() _copies_silent=""
   command -v docker >/dev/null 2>&1 || { _copies_silent="there is no docker here"; return 1; }
-  _copies_run 20 docker ps --filter label=ai-containers.copyset \
+  copies_run 20 docker ps --filter label=ai-containers.copyset \
     --format '{{.Label "ai-containers.copyset"}}|{{.Label "ai-containers.owner"}}|{{.Names}}' || rc=$?
   if (( rc != 0 )); then
-    _copies_silent="${_copies_out[0]:-docker ps failed}"
+    _copies_silent="${COPIES_OUT[0]:-docker ps failed}"
     (( rc != 124 )) || _copies_silent="docker ps did not come to an end"
     return 1
   fi
   mine="$(ai_containers_owner_known)" || mine=""
-  for line in "${_copies_out[@]}"; do
+  for line in "${COPIES_OUT[@]}"; do
     IFS='|' read -r label owner name <<< "$line"
     [[ -z "$owner" || -z "$mine" || "$owner" == "$mine" ]] || continue
     [[ "$name" != ai-containers-copying-* ]] || name="a launch"
     IFS=, read -r -a labels <<< "$label"
     for label in "${labels[@]}"; do
-      [[ "${label%/*}" == "${COPIES_PROJECT##*/}" ]] && _copies_is_number "${label##*/}" || continue
+      [[ "${label%/*}" == "${COPIES_PROJECT##*/}" ]] && copies_is_number "${label##*/}" || continue
       _copies_with[${label##*/}]="${name:-a container}"
     done
   done
@@ -496,8 +523,9 @@ copies_holders() {
 }
 
 # _copies_name_it <n>, after _copies_take: puts the container's name into _copies_who where
-# there is one. A record is looked at first and says "a launch" alone.
-_copies_name_it() { _copies_who="$(copies_holder "$1" || printf '%s' "$_copies_who")"; }
+# there is one. A record is looked at first and says "a launch" alone. Not where docker was
+# asked by then and did not answer: it would be waited for once more.
+_copies_name_it() { [[ -n "$_copies_silent" ]] || _copies_who="$(copies_holder "$1" || printf '%s' "$_copies_who")"; }
 # _copies_sweep: removes the containers of looks and copyings that were interrupted. `docker
 # run --rm` removes one that has run; where its client was ended between making and starting
 # it, it stays for ever. Only one of this home and project, whose launch is gone, so that
@@ -511,16 +539,16 @@ _copies_sweep() {
   _copies_swept=1
   mine="$(ai_containers_owner_known)" || return 0
   for kind in judge copying; do
-    _copies_run 10 docker ps --all --filter "label=ai-containers.$kind" --filter status=created --filter status=exited \
+    copies_run 10 docker ps --all --filter "label=ai-containers.$kind" --filter status=created --filter status=exited \
       --format '{{.ID}}|{{.Label "ai-containers.owner"}}|{{.Label "ai-containers.'"$kind"'"}}' || return 0
-    for line in "${_copies_out[@]}"; do
+    for line in "${COPIES_OUT[@]}"; do
       IFS='|' read -r id owner label <<< "$line"
       [[ "$owner" == "$mine" && "${label%%/*}" == "${COPIES_PROJECT##*/}" ]] && _copies_is_line "${label#*/}" \
         && ! _copies_alive "${label#*/}" || continue
       left+=("$id")
     done
   done
-  (( ${#left[@]} == 0 )) || _copies_run 10 docker rm "${left[@]}" || true
+  (( ${#left[@]} == 0 )) || copies_run 10 docker rm "${left[@]}" || true
 }
 
 # _copies_take <n> [new]: copies_hold, with who has it in _copies_who. With `new` also
@@ -579,9 +607,10 @@ _copies_let_go() {
 }
 copies_release() {
   local n
+  _copies_end_run
   [[ -n "$COPIES_PROJECT" ]] && _copies_self || return 0
   if [[ -n "${1:-}" ]]; then
-    ! _copies_is_number "$1" || _copies_let_go "$1" || true
+    ! copies_is_number "$1" || _copies_let_go "$1" || true
     return 0
   fi
   rm -rf -- "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.lists    # of a look that was ended
@@ -705,12 +734,12 @@ copies_project() {
   return 2
 }
 
-_copies_is_number() { [[ "$1" == [123456789]* && "$1" != *[!0123456789]* && ${#1} -le 6 ]]; }
+copies_is_number() { [[ "$1" == [123456789]* && "$1" != *[!0123456789]* && ${#1} -le 6 ]]; }
 copies_sets() {
   local entry
   [[ -n "$COPIES_PROJECT" ]] || return 0
   for entry in "$COPIES_PROJECT"/[1-9]* "$COPIES_PROJECT"/.sets/[1-9]*; do
-    [[ -e "$entry" || -L "$entry" ]] && _copies_is_number "${entry##*/}" || continue
+    [[ -e "$entry" || -L "$entry" ]] && copies_is_number "${entry##*/}" || continue
     printf '%s\n' "${entry##*/}"
   done | sort -n -u
 }
@@ -774,13 +803,13 @@ _copies_strange() {
     for known in "${_copies_names[@]}"; do [[ "$known" != "$name" ]] || continue 2; done
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]] && _copies_read "$recs/making.$name" \
       && _copies_is_line "$_copies_text" && ! _copies_alive "$_copies_text"; then continue; fi
-    _copies_unread "$(_copies_shown "$name")" "it is no copy that a launch has finished, or its record is lost"
+    _copies_unread "$(copies_shown "$name")" "it is no copy that a launch has finished, or its record is lost"
   done
 }
 
-# _copies_image: whether the image to judge in is there; asked, and built, once.
+# copies_image: whether the image to judge in is there; asked, and built, once.
 _copies_image_state="" _copies_image_opt=""
-_copies_image() {
+copies_image() {
   if [[ -z "$_copies_image_state" ]]; then
     if _copies_image_opt="$(ensure_seed_image && printf '%s' "$seed_selinux_opt")"; then _copies_image_state=there
     else _copies_image_state=missing; fi
@@ -832,7 +861,7 @@ _copies_dated() {
 }
 _copies_later() { (( ${1%.*} > ${2%.*} || ( ${1%.*} == ${2%.*} && 10#${1#*.} > 10#${2#*.} ) )); }   # <moment> <moment>
 
-# _copies_walk <folder> <list> ["" | all | <file>]: for _copies_run, has find write what
+# _copies_walk <folder> <list> ["" | all | <file>]: for copies_run, has find write what
 # copy-judge.sh has to know of a copy's folders, into <list>.found and, with a third argument,
 # <list>.later: everything, or what has a later change time than that file's date. The head of
 # copy-judge.sh says what is in them, and why the host does it. find opens no file and follows
@@ -856,13 +885,13 @@ _copies_walk() {
 _copies_lists() {
   local rc=0 than="${3:+$2.date}"
   [[ "$3" != 1 ]] || than=all
-  _copies_run "$4" _copies_walk "$1" "$2" "$than" || rc=$?
+  copies_run "$4" _copies_walk "$1" "$2" "$than" || rc=$?
   {
     case "$rc" in
       0) [[ -z "$3" ]] || printf 'END %s %s\0' "$3" "$5" >> "$2.later"
          printf 'END %s\0' "$5" >> "$2.found" ;;
       124) printf 'FAILED it took more than %s s\0' "$_copies_limit" >> "$2.found" ;;
-      *) printf 'FAILED %s\0' "${_copies_out[0]:-find failed and did not say why}" >> "$2.found" ;;
+      *) printf 'FAILED %s\0' "${COPIES_OUT[0]:-find failed and did not say why}" >> "$2.found" ;;
     esac
   } 2>/dev/null || true
 }
@@ -884,7 +913,7 @@ while (( $# > 0 )); do
   shift 4
 done'
 
-# _copies_into <file> <command>…: for _copies_run, what the command says goes to the file. bash
+# _copies_into <file> <command>…: for copies_run, what the command says goes to the file. bash
 # reads a pipe byte by byte, which takes a minute for the names of a large folder.
 _copies_into() { exec "${@:2}" > "$1"; }
 # _copies_look <n> [--first] [--ignored [--all]]: judges the set, into _copies_found, and what
@@ -938,7 +967,7 @@ _copies_look_by() {
   _copies_ignore
   why=""
   if [[ ! "$mem" =~ ^[1-9][0-9]*[kKmMgG]?$ ]]; then why="REPO_HELPER_MEMORY is not a size such as 4g: $mem"
-  elif ! _copies_image; then why="the image $seed_image is not there"
+  elif ! copies_image; then why="the image $seed_image is not there"
   elif ! mkdir -m 700 -- "$lists" 2>/dev/null; then why="nothing can be written to $COPIES_PROJECT/.sets"
   elif ! docker_bind tools "$_copies_here/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" || ! docker_bind tools "$lists" /walked ro "The folder for the copies" \
     || { [[ -n "$_copies_ignored_by" ]] && ! docker_bind tools "$_copies_ignored_by" /git-ignore ro "Your git ignore file"; }; then
@@ -985,7 +1014,7 @@ _copies_look_by() {
     # what lands in /tmp counts as memory too. The time limit inside is for where this launch
     # does not live to see the end.
     box="ai-containers-judge-$$-$RANDOM" why="" ended=""
-    _copies_run "$_copies_limit" _copies_into "$file" docker run --rm --pull=never --name "$box" --network none --read-only --tmpfs /tmp \
+    copies_run "$_copies_limit" _copies_into "$file" docker run --rm --pull=never --name "$box" --network none --read-only --tmpfs /tmp \
       --memory "$mem" --memory-swap "$mem" --pids-limit 512 "${marks[@]}" \
       --user "${SANDBOX_UID:-$(id -u)}:${SANDBOX_GID:-$(id -g)}" ${_copies_image_opt:+"$_copies_image_opt"} \
       -e TMPDIR=/tmp "${tools[@]}" "${mounts[@]}" --entrypoint timeout "$seed_image" \
@@ -998,7 +1027,7 @@ _copies_look_by() {
     lines=() known=""
     { mapfile -t lines < "$file"; } 2>/dev/null || true
     rm -f -- "${file:?}"
-    for line in "${lines[@]}" "${_copies_out[@]}"; do
+    for line in "${lines[@]}" "${COPIES_OUT[@]}"; do
       if [[ -n "$known" && "$line" == "$known"$'\tSINGLE\t'* ]]; then _copies_singles+=("$line"); continue; fi
       if [[ -n "$known" && "$line" == "$known"$'\tIGNORED\t'* ]]; then _copies_files+=("$line"); continue; fi
       name="${line%%$'\t'*}" rest="${line#*$'\t'}"
@@ -1014,7 +1043,7 @@ _copies_look_by() {
     done
     if [[ -n "$ended" ]]; then
       why="looking at it took more than $_copies_limit s, and was ended"
-      _copies_run 10 docker rm -f "$box" || true
+      copies_run 10 docker rm -f "$box" || true
     fi
     for (( i = 0; i < ${#asked[@]}; i += 4 )); do
       name="${asked[i]}"
@@ -1050,13 +1079,19 @@ copies_judge() {
 _copies_line="" _copies_certain=""
 _copies_sum() {
   local record name kind where what detail item text="" last="" said="" more=0 shown=0
-  local -A read=() head=()
+  local -A read=() head=() not_pushed=()
   _copies_line="" _copies_certain=""
+  for record in "${_copies_found[@]}"; do
+    LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
+    case "$kind/$what" in
+      DONE/*) read[$name]=1 ;;
+      WORK/commits) not_pushed[$name/$where/${detail%: *}]=1 ;;
+    esac
+  done
   for record in "${_copies_found[@]}"; do
     LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     item=""
     case "$kind/$what" in
-      DONE/*) read[$name]=1 ;;
       HEAD/*)
         [[ "$where" == . ]] || continue
         head[$name]=1
@@ -1067,7 +1102,10 @@ _copies_sum() {
       WORK/untracked) item="$detail new files"; [[ "$detail" != 1 ]] || item="1 new file" ;;
       WORK/stash) item="$detail stashes"; [[ "$detail" != 1 ]] || item="1 stash" ;;
       WORK/operation) item="$detail half done"; [[ "$detail" != *.lock ]] || item="$detail left by a git that was stopped" ;;
-      WORK/branch) item="$(_copies_shown "$detail")" ;;
+      WORK/branch)
+        item="$(copies_shown "$detail")"
+        # As _copies_tell has it. Else its commits come next.
+        [[ -n "${not_pushed[$name/$where/$detail]:-}" ]] || item+="${read[$name]:+, all pushed}, branch remains" ;;
       WORK/commits)
         item="${detail##*: } commits"; [[ "$item" != '1 commits' ]] || item="1 commit"
         [[ "$said" == "$name/$where/${detail%: *}" ]] || item+=" of $(_copies_whose "${detail%: *}")"
@@ -1080,7 +1118,7 @@ _copies_sum() {
     shown=$(( shown + 1 ))
     (( shown <= 3 )) || { more=$(( more + 1 )); continue; }
     (( ${#item} <= 160 )) || item="${item:0:160}..."
-    [[ "$where" == . ]] || item+=" in $(_copies_shown "$where")"
+    [[ "$where" == . ]] || item+=" in $(copies_shown "$where")"
     if [[ "$name" == "$last" ]]; then text+=", $item"; else text+="${text:+; }$name: $item"; fi
     last="$name"
   done
@@ -1152,10 +1190,10 @@ _copies_as_then() {
   newer="$(find "$now" -cnewer "$2" 2>/dev/null)" || newer=""
   rm -f -- "${now:?}"
   [[ -n "$newer" ]] || return 1
-  _copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
+  copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
     -cnewer "$2" -print -quit || rc=$?
   (( rc != 124 )) || return 2
-  (( rc == 0 && ${#_copies_out[@]} == 0 ))
+  (( rc == 0 && ${#COPIES_OUT[@]} == 0 ))
 }
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
@@ -1222,10 +1260,10 @@ _copies_looking() {
 _copies_count() { if [[ "$1" == 1 ]]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }   # <n> <one> <more>
 # _copies_word <word>: as it is typed in a command.
 _copies_word() { _ac_term "$(printf '%q' "$1")"; }
-# _copies_shown <name> [<how long>]: a name that an agent can have given, for a message: what most
+# copies_shown <name> [<how long>]: a name that an agent can have given, for a message: what most
 # names are made of, and a ? for the rest. Else it could read like a sentence of ours, with
 # something to run in it. In a command to type it has to be the name itself: _copies_word.
-_copies_shown() {
+copies_shown() {
   local LC_ALL=C odd='[!A-Za-z0-9._/-]' long="${2:-60}" text
   text="${1:0:long}"
   text="${text//[$'\x80'-$'\xbf']/}"                          # one ? for a letter of several bytes
@@ -1235,9 +1273,9 @@ _copies_shown() {
 _copies_whose() {  # <whose commits they are, as copy-judge.sh says it>: the same with the names in it so
   local LC_ALL=C
   if [[ "$1" == '(detached)' ]]; then printf '%s' "$1"
-  elif [[ "$1" == '(left behind)'* ]]; then printf '(left behind) %s' "$(_copies_shown "${1#'(left behind) '}")"
-  elif [[ "$1" =~ ^([^ ]+)\ and\ ([0-9]+)\ more$ ]]; then printf '%s and %s more' "$(_copies_shown "${BASH_REMATCH[1]}")" "${BASH_REMATCH[2]}"
-  else _copies_shown "$1"; fi
+  elif [[ "$1" == '(left behind)'* ]]; then printf '(left behind) %s' "$(copies_shown "${1#'(left behind) '}")"
+  elif [[ "$1" =~ ^([^ ]+)\ and\ ([0-9]+)\ more$ ]]; then printf '%s and %s more' "$(copies_shown "${BASH_REMATCH[1]}")" "${BASH_REMATCH[2]}"
+  else copies_shown "$1"; fi
 }
 # _copies_linked <folder>: whether it is a linked worktree: its .git is a file that names one. A
 # container can have put anything there, so it is read as copies_inspect reads HEAD.
@@ -1298,7 +1336,7 @@ _copies_mend() {
 # the lists a / comes before each name, since @ and * alone would stand for all of a list.
 _copies_tell() {
   local i root name own="" record kind where what detail place main text id rc=0
-  local -A not_pushed=() stands=()
+  local -A not_pushed=() stands=() new=()
   COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_MEND=() COPIES_HALF=()
   _copies_read "$COPIES_PROJECT/.sets/project" || true
   root="${_copies_text%/*}"
@@ -1324,6 +1362,7 @@ _copies_tell() {
       DONE/*) COPIES_READ[/$name]=1 ;;
       HEAD/*) stands[$name/$where]="$what"; [[ "$where" != . ]] || COPIES_ON[/$name]="$what" ;;
       WORK/commits) not_pushed[$name/$where/${detail%: *}]=1 ;;
+      WORK/untracked) [[ "$where" != . ]] || new[$name]=1 ;;
     esac
   done
   for record in "${_copies_found[@]}"; do
@@ -1331,7 +1370,7 @@ _copies_tell() {
     [[ "$kind" == WORK || "$kind/$where/$what" == HEAD/./- ]] || continue
     # Something in the set's folder that no launch made.
     [[ -n "${COPIES_FROM[/$name]+x}" ]] || { COPIES_NAMES+=("$name"); COPIES_FROM[/$name]=""; }
-    place=""; [[ "$where" == . ]] || place=" in $(_copies_shown "$where")"
+    place=""; [[ "$where" == . ]] || place=" in $(copies_shown "$where")"
     main=""; [[ "$where" != . ]] || main="${COPIES_ON[/$name]:-}"
     case "$kind/$what" in
       HEAD/*) text="stands on no branch" ;;
@@ -1347,18 +1386,20 @@ _copies_tell() {
           '(detached)') text+=" on no branch" ;;
           '(left behind)'*)
             text+=" on no branch, left behind by a checkout" id="${detail%: *}" id="${id#'(left behind)'}"
-            text+="${id:+ ($(_copies_shown "${id# }"))}," ;;
+            text+="${id:+ ($(copies_shown "${id# }"))}," ;;
           *) text+=" of $(_copies_whose "${detail%: *}")" ;;
         esac
         text+=" not pushed" ;;
       WORK/branch)
         # git cannot remove a linked worktree in a later container; a repository inside the
-        # copy anybody can.
-        [[ -z "$place" || "${stands[$name/$where]:-}" != "$detail" ]] || ! _copies_linked "$COPIES_PROJECT/$1/$name/$where" \
-          || COPIES_COMMANDS[/$name]+="git -C $(_copies_word "$where") checkout --detach origin/HEAD"$'\n'"git -C $(_copies_word "$where") branch -D $(_copies_word "$detail")"$'\n'
+        # copy anybody can. One in a folder that git does not ignore is a new file besides.
+        if [[ -n "$place" && "${stands[$name/$where]:-}" == "$detail" ]] && _copies_linked "$COPIES_PROJECT/$1/$name/$where"; then
+          COPIES_COMMANDS[/$name]+="git -C $(_copies_word "$where") checkout --detach origin/HEAD"$'\n'"git -C $(_copies_word "$where") branch -D $(_copies_word "$detail")"$'\n'
+          [[ -z "${new[$name]:-}" || "$where" == *[!A-Za-z0-9._/-]* ]] || COPIES_COMMANDS[/$name]+="echo /$where/ >> .git/info/exclude"$'\n'
+        fi
         # Its commits that are not pushed say its name already.
         [[ -z "${not_pushed[$name/$where/$detail]:-}" ]] || continue
-        text="branch $(_copies_shown "$detail")"
+        text="branch $(copies_shown "$detail")"
         [[ "$detail" != "$main" ]] || { text="branch remains"; [[ -z "${COPIES_READ[/$name]:-}" ]] || text="all pushed, $text"; } ;;
       *) text="$what $detail" ;;
     esac
@@ -1448,7 +1489,7 @@ _copies_describe() {
     gone=""; [[ -z "$from" || -e "$from" ]] || gone=1
     [[ -n "${COPIES_LEFT[/$name]:-}$gone" || ${#files[@]} -gt 0 ]] || continue
     _ac_term "$name"
-    [[ "${COPIES_ON[/$name]:--}" == - ]] || printf ', on %s' "$(_copies_shown "${COPIES_ON[/$name]}")"
+    [[ "${COPIES_ON[/$name]:--}" == - ]] || printf ', on %s' "$(copies_shown "${COPIES_ON[/$name]}")"
     printf ':\n'
     [[ -z "${COPIES_LEFT[/$name]:-}" ]] || _copies_lines "${COPIES_LEFT[/$name]}" '  '
     if [[ -n "${COPIES_COMMANDS[/$name]:-}" ]]; then
@@ -1463,10 +1504,10 @@ _copies_describe() {
       LC_ALL=C IFS=$'\t' read -r kind path many <<< "$path"
       case "$kind" in
         # Longer than elsewhere: these are what somebody decides about.
-        folder) printf '    %s: %s\n' "$(_copies_shown "$path" 200)" "$many" ;;
+        folder) printf '    %s: %s\n' "$(copies_shown "$path" 200)" "$many" ;;
         # A name with a newline or a tab in it has a ? there.
         file) [[ -n "$gone" || -z "$from" || "$path" == *'?'* || -e "$from/$path" || -L "$from/$path" ]] || many=" (not in the original)"
-              printf '    %s%s\n' "$(_copies_shown "$path" 200)" "$many" ;;
+              printf '    %s%s\n' "$(copies_shown "$path" 200)" "$many" ;;
         *) printf '    %s\n' "$path" ;;
       esac
     done
@@ -1521,9 +1562,9 @@ _copies_say_mend() {
     [[ -z "$text" ]] || _copies_say "${text//$'\n'/$'\n'        }"
   done
 }
-# _copies_got <n>: this launch has it. The answer that was kept goes: from here on somebody
+# copies_got <n>: this launch has it. The answer that was kept goes: from here on somebody
 # works in the set, and where this launch is killed nobody asks again when it ends.
-_copies_got() {
+copies_got() {
   COPIES_SET="$1"
   rm -f -- "${COPIES_PROJECT:?}/.sets/${1:?}/judged" 2>/dev/null || true
   ! _copies_blank "$1" || COPIES_NEW=1
@@ -1534,7 +1575,7 @@ copies_pick() {
   COPIES_SET="" COPIES_NEW=""
   mapfile -t sets < <(copies_sets)
   if [[ -n "$want" && "$want" != new ]]; then
-    if ! _copies_is_number "$want"; then
+    if ! copies_is_number "$want"; then
       _copies_error "--copy takes the number of a set, or new; it was given: $(_ac_term "$want")"
       return 1
     elif [[ " ${sets[*]} " != *" $want "* ]]; then
@@ -1545,11 +1586,16 @@ copies_pick() {
     rc=0; _copies_take "$want" || rc=$?
     (( rc != 1 )) || _copies_name_it "$want"
     if (( rc == 1 )); then
-      if [[ "$_copies_who" == "$_copies_resting" ]]; then way="Take"; else way="End that first, or take"; fi
+      # The record alone: a launch looks for a while after its container has ended.
+      case "$_copies_who" in
+        "$_copies_resting") way="Take" ;;
+        "a launch") way="End that first, or wait a moment, or take" ;;
+        *) way="End that first, or take" ;;
+      esac
       _copies_error "set $want is $(copies_is "$(_ac_term "$_copies_who")"). $way another set: $(copies_again new)"
     fi
     (( rc == 0 )) || return 1
-    _copies_got "$want"
+    copies_got "$want"
     return 0
   fi
 
@@ -1572,7 +1618,7 @@ copies_pick() {
       (( rc != 2 )) || return 1
       (( rc != 0 || known != 2 )) || _copies_looking
       if (( rc == 1 )); then _copies_say "set $n is $(copies_is "$(_ac_term "$_copies_who")")"
-      elif _copies_see "$n"; then _copies_got "$n"
+      elif _copies_see "$n"; then copies_got "$n"
       else _copies_let_go "$n"; _copies_say_work "$n"; fi
     done
     [[ -z "$COPIES_SET" ]] || return 0
@@ -1584,7 +1630,7 @@ copies_pick() {
     (( rc != 2 )) || return 1
     (( rc == 0 )) || continue
     # Another launch can have come and gone since it was found blank.
-    if _copies_blank "$n"; then _copies_got "$n"; return 0; fi
+    if _copies_blank "$n"; then copies_got "$n"; return 0; fi
     _copies_let_go "$n"
   done
   return 1
@@ -1819,12 +1865,12 @@ copies_altered() {
       done
     done
     (( ${#dirs[@]} > 0 )) || continue
-    _copies_run 10 "${BASH:-bash}" -c "$_copies_altered_prog" _ "${_copies_lfs_hooks[@]}" "$out" "${asked[@]}" || rc=$?
+    copies_run 10 "${BASH:-bash}" -c "$_copies_altered_prog" _ "${_copies_lfs_hooks[@]}" "$out" "${asked[@]}" || rc=$?
     if (( rc != 0 )); then
       cut=1
-      _copies_say "whether somebody changed the settings of the copies could not be told${_copies_out[0]:+ ($(_copies_shown "${_copies_out[0]}" 200))}"
+      _copies_say "whether somebody changed the settings of the copies could not be told${COPIES_OUT[0]:+ ($(copies_shown "${COPIES_OUT[0]}" 200))}"
     fi
-    reported=("${_copies_out[@]}")
+    reported=("${COPIES_OUT[@]}")
     for i in "${!dirs[@]}"; do
       _copies_new=() _copies_new_as=() name="${repo_of[i]}" n="${numbers[i]}"
       if [[ -f "$out.$i" ]]; then
@@ -1848,7 +1894,7 @@ copies_altered() {
       for line in "${_copies_new[@]:0:5}"; do
         case "$line" in
           "no folder"|"config, "*|"hooks, "*|"more "*) ;;          # words of ours
-          *) line="$(_copies_shown "$line")" ;;
+          *) line="$(copies_shown "$line")" ;;
         esac
         list+="${list:+, }\"$line\""
       done
@@ -1874,7 +1920,7 @@ _copies_altered_say() {  # <n> <repository> <place> <the copy's own> <names> <on
     git+="/.git${3:+/${3%/}}"
     printf 'WARNING: %s is not as it was made. New in it: %s.\n' "$(_ac_term "$git")" "$5" >&2
   else
-    printf 'WARNING: %s/%s is of another repository in this copy, and has\n' "$(_ac_term "$git")" "$(_copies_shown "$3")" >&2
+    printf 'WARNING: %s/%s is of another repository in this copy, and has\n' "$(_ac_term "$git")" "$(copies_shown "$3")" >&2
     printf '         more in it than git writes there: %s.\n' "$5" >&2
     git+="/$3"
   fi
@@ -1914,7 +1960,7 @@ _copies_one_file() {
   { LC_ALL=C IFS= read -r head < "$2/.git/HEAD"; } 2>/dev/null || return 1
   while LC_ALL=C IFS= read -r one && LC_ALL=C IFS= read -r other; do
     [[ "$2/$one" -ef "$2/$other" ]] || continue
-    _copies_text="$(_copies_shown "$one") and $(_copies_shown "$other")"
+    _copies_text="$(copies_shown "$one") and $(copies_shown "$other")"
     return 0
   done < <(
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE
@@ -1955,8 +2001,8 @@ _copies_no_wall() {
 _copies_wall_over() {
   local i
   for (( i = 0; i < 20; i++ )); do
-    _copies_run 10 docker ps --filter "label=$1" --format '{{.ID}}' || return 1
-    (( ${#_copies_out[@]} > 0 )) || return 0
+    copies_run 10 docker ps --filter "label=$1" --format '{{.ID}}' || return 1
+    (( ${#COPIES_OUT[@]} > 0 )) || return 0
     sleep 0.5
   done
   return 1
@@ -2053,7 +2099,7 @@ _copies_make() {
     if i="$(ai_containers_owner_id 2>/dev/null)"; then wall+=(--label "ai-containers.owner=$i"); fi
     wall+=(-- "${BASH:-bash}")
     # On Linux the wall is a container of that image, which is built where it is missing.
-    [[ "$OSTYPE" != linux* ]] || _copies_image || true
+    [[ "$OSTYPE" != linux* ]] || copies_image || true
   fi
 
   while :; do
@@ -2171,9 +2217,25 @@ copies_undo() {
   rm -f -- "${recs:?}/making.$2"
   rmdir "${COPIES_PROJECT:?}/$1" 2>/dev/null || true
 }
+copies_after_session() {
+  local answer=1 mend
+  # Right after the session is when you may open the set in an editor.
+  copies_altered --once "$1" || true
+  _copies_found=()                 # what a look at another set found, before the launch
+  copies_remember "$1" || answer=""
+  # Once more, for the repositories that this look has found in the copies.
+  copies_altered --once "$1" || true
+  mend="$(_copies_say_mend "$1" 2>&1)"
+  [[ -n "$answer$mend" ]] || return 0
+  # What it has just found; empty where the set is free.
+  _copies_sum || true
+  if [[ -n "$_copies_certain" ]]; then _copies_say "set $1 holds unfinished work ($_copies_line). To go on there: $(copies_again "$1")"
+  elif [[ -n "$_copies_line" ]]; then _copies_say "set $1 could not be checked ($_copies_line). To go on there: $(copies_again "$1")"; fi
+  [[ -z "$mend" ]] || printf '%s\n' "$mend" >&2
+}
 copies_drop() {
   local n="${1:?}" recs="${COPIES_PROJECT:?}/.sets/$1" rec name rc=0
-  if ! _copies_is_number "$n" || [[ $'\n'"$(copies_sets)"$'\n' != *$'\n'"$n"$'\n'* ]]; then
+  if ! copies_is_number "$n" || [[ $'\n'"$(copies_sets)"$'\n' != *$'\n'"$n"$'\n'* ]]; then
     _copies_error "there is no set $(_ac_term "$n")"
     return 2
   fi

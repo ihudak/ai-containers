@@ -127,7 +127,7 @@ is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib
 # $FAKE/copying-for  how often one of those is still there when it is asked: a line each time
 # $FAKE/bad         runs that it refused
 # $FAKE/hanging     the process of a run that hangs
-# and switches: silent, no-image, build-fails, dies, killed, hangs, no-done, during
+# and switches: silent, no-image, build-fails, dies, killed, hangs, ps-hangs, no-done, during
 # (run after the judge, before the container ends)
 cat > "$TMP/bin/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
@@ -141,6 +141,7 @@ fi
 case "$1" in
   info) printf '[]\n' ;;
   ps) [[ "$*" == *--format* ]] || bad "ps: $*"
+      [[ ! -e "$FAKE/ps-hangs" ]] || { echo $$ > "$FAKE/hanging"; exec sleep 60; }
       case "$*" in
         *'--filter label=ai-containers.copyset '*) cat "$FAKE/containers" ;;
         # <id>|<owner>|<label> of each judge's container, after its state, as --filter status= asks
@@ -287,7 +288,7 @@ world() {
   done
   # What a case does next has a later change time than the moment on record: Linux goes by ticks.
   (( $# == 0 )) || sleep 0.02
-  rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
+  rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,ps-hangs,hanging,no-done,during}
   : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"; : > "$FAKE/judged"; : > "$FAKE/copyings"; : > "$FAKE/copying-for"
 }
 calls() { local n; n="$(grep -c "^$1 " "$FAKE/log")"; printf '%s' "${n:-0}"; }   # <docker command>
@@ -376,6 +377,11 @@ says "reminder: and what is known of the others is said, in the design's words" 
   "COPIES: set 3 holds unfinished work (bookstore: feat/PRD-12-3, 2 commits not pushed) and is left alone. To go on there: ./runme.sh --copy 3"
 silent_on "reminder: but nothing of one that would have to be looked at" "set 2"
 is "reminder: docker was asked for set 1 alone" "$(( before + 1 ))" "$(calls run)"
+# A branch that is pushed holds its set too, in the words that copies.sh list has for it.
+world 1 2; g "$P/2/bookstore" checkout -qb fix/readme; lib 'copies_remember 2'; pick
+says "branch_remains: with nothing else left" "COPIES: set 2 holds unfinished work (bookstore: fix/readme, all pushed, branch remains) and is left alone. To go on there: ./runme.sh --copy 2"
+world 1; g "$P/1/bookstore" checkout -qb fix/readme; : > "$FAKE/no-done"; pick
+silent_on "branch_remains: where not all of it was read, it is not called pushed" "all pushed"
 
 # ── What cannot be checked is never free ─────────────────────────────────────
 
@@ -412,20 +418,20 @@ else fail "judge_hangs: the container [$name] is not removed: $(cat "$FAKE/log")
 # itself, and then as it happens, about once in a thousand calls while others run.
 world
 lib 'wait() { [[ "$BASHPID" != "$$" ]] || return 255; builtin wait "$@"; }
-  _copies_run 20 true && echo well; _copies_run 20 bash -c "echo one; echo; echo two >&2; exit 7" || echo "$?: ${_copies_out[*]}"; copies_holder 1 || echo nobody'
+  copies_run 20 true && echo well; copies_run 20 bash -c "echo one; echo; echo two >&2; exit 7" || echo "$?: ${COPIES_OUT[*]}"; copies_holder 1 || echo nobody'
 is "run: how a command ended is known also where wait has lost it" "well
 7: one two
 nobody" "$OUT"
 rm -f "${TMP:?}"/lost.*; pair=()
 for j in 1 2 3 4 5 6 7 8; do
   bash -c 'source "$ENG/copies-lib.sh"; _seed_proc() { :; }; lost=0
-    for (( i = 0; i < 250; i++ )); do _copies_run 20 true 2>/dev/null || lost=$(( lost + 1 )); done; echo "$lost" > "$TMP/lost.$1"' _ "$j" & pair+=("$!")
+    for (( i = 0; i < 250; i++ )); do copies_run 20 true 2>/dev/null || lost=$(( lost + 1 )); done; echo "$lost" > "$TMP/lost.$1"' _ "$j" & pair+=("$!")
 done
 wait "${pair[@]}"
 is "run: 2000 calls, eight at a time, and none is taken for a failure" "0 0 0 0 0 0 0 0" "$(cat "$TMP"/lost.* | tr '\n' ' ' | sed 's/ $//')"
 # What stands between is a shell of its own: it does nothing that is the launch's to do.
-lib 'trap "echo \"\$BASHPID\" >> \"$TMP/exits\"" EXIT; _copies_run 20 true
-  _copies_run 2 bash -c "echo \$\$ > \"$TMP/sleeper\"; exec sleep 60" || echo "$?"; echo "$$"'
+lib 'trap "echo \"\$BASHPID\" >> \"$TMP/exits\"" EXIT; copies_run 20 true
+  copies_run 2 bash -c "echo \$\$ > \"$TMP/sleeper\"; exec sleep 60" || echo "$?"; echo "$$"'
 is "run: 124 where it was ended, and the launch's EXIT trap runs once, in the launch" "124
 $(cat "$TMP/exits")" "$OUT"
 sleeper="$(cat "$TMP/sleeper")"
@@ -486,8 +492,25 @@ world 1 2
 pick; is "docker_silent: every set counts as in use" "3|1" "$OUT"
 says "docker_silent: the launch says why" "Cannot connect to the Docker daemon" "every set counts as in use"
 silent_on "docker_silent: once, not for each set" "set 1"
+before="$(grep -c '^ps .*copyset' "$FAKE/log")"
 pick 1; is "docker_silent: also one that is asked for" "1|" "$RC|$OUT"
+is "docker_silent: which docker is asked once for, since each time can take 20 s" "$(( before + 1 ))" "$(grep -c '^ps .*copyset' "$FAKE/log")"
 lib 'copies_holder 1'; is "docker_silent: copies_holder" "0|somebody unknown, since docker does not answer" "$RC|$OUT"
+
+# A launch that a signal ends while docker does not answer takes the client along.
+for how in TERM HUP; do
+  world 1; : > "$FAKE/ps-hangs"
+  bash -c "$PRE"'trap copies_release EXIT; copies_pick ""' launcher "$LAUNCHER" 2>/dev/null & HELD=$!
+  for (( i = 0; i < 200; i++ )); do [[ ! -s "$FAKE/hanging" ]] || break; sleep 0.05; done
+  hanging="$(cat "$FAKE/hanging")"; kill -s "$how" "$HELD"; wait "$HELD" 2>/dev/null
+  for (( i = 0; i < 100; i++ )); do [[ -n "$(line_of "$hanging")" ]] || break; sleep 0.05; done
+  if [[ -n "$hanging" && -z "$(line_of "$hanging")" ]]; then pass "docker_silent: $how ends its client, too"
+  else fail "docker_silent: $how ends its client, too: it still runs: $(line_of "$hanging")"; [[ -z "$hanging" ]] || kill -KILL "$hanging"; fi
+done
+# What a command has left running keeps nobody waiting, and says nothing to anybody.
+SECONDS=0; lib 'rc=0; copies_run 20 bash -c "echo one; (sleep 6; echo late) & exit 3" || rc=$?; echo "$rc|${COPIES_OUT[*]}"'
+is "runs: a command that leaves something running" "3|one" "$OUT"
+if (( SECONDS < 5 )); then pass "runs: is not waited for longer than it runs"; else fail "runs: is not waited for longer than it runs: $SECONDS s"; fi
 
 # All of them with one question to docker.
 world 1 2 3
@@ -839,7 +862,7 @@ take_out; once "one of two is taken out" ""; plant; once "and that one again: al
 c alias.x '!y'; lib copies_altered; once "what only the list has said" '"core.fsmonitor", "alias.x", "hooks/post-merge"'
 # A look that is cut short takes nothing from the record.
 before="$(cat "$P/.sets/1"/told.*)"
-lib 'eval "long$(declare -f _copies_run)"; _copies_altered_prog="sleep 30"; _copies_run() { long_copies_run 1 "${@:2}"; }; copies_altered --once || true'
+lib 'eval "long$(declare -f copies_run)"; _copies_altered_prog="sleep 30"; copies_run() { longcopies_run 1 "${@:2}"; }; copies_altered --once || true'
 is "once: a look that was cut short takes nothing from the record" "$before" "$(cat "$P/.sets/1"/told.*)"
 c --unset alias.x; c --unset core.fsmonitor; rm "$HERE/hooks/post-merge"; lib 'copies_altered --once'
 for (( i = 0; i < 110; i++ )); do printf '[a%s]\n\tx = 1\n' "$i"; done >> "$HERE/config"
@@ -893,7 +916,7 @@ by_name "a folder with a HEAD, and no more" "" 'rm -rf "${P:?}/1/hooked/x/object
 rm -rf "${P:?}/1/hooked/x"; pick; lib 'copies_altered'
 is "inside: once they are gone, nothing" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/gits.*")"
 rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; c core.fsmonitor ./planted
-lib 'eval "long$(declare -f _copies_run)"; _copies_altered_prog="sleep 30"; _copies_run() { long_copies_run 1 "${@:2}"; }; copies_altered; echo went on'
+lib 'eval "long$(declare -f copies_run)"; _copies_altered_prog="sleep 30"; copies_run() { longcopies_run 1 "${@:2}"; }; copies_altered; echo went on'
 is "altered: a look that takes too long has an end" "0|went on" "$RC|$OUT"; says "altered: which is said" "whether somebody changed the settings of the copies could not be told"
 lib 'copies_altered 2'; is "altered: only the sets that are asked for" 0 "$RC"
 rm -rf "${P:?}/.sets/1/as-made"
@@ -1376,7 +1399,7 @@ is "lists: no program in a copy is run" "|specs|WORK|.|untracked|2" "$(cat "$TMP
 # The time for them begins with them, not with an image that has to be built, and anew for a
 # copy that has to wait for the place of another.
 timed='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { echo "$4" >> "$FAKE/seconds"; [[ "$1" != */specs ]] || sleep 3; whole__copies_lists "$@"; }; '
-world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f _copies_image)"; _copies_image() { sleep 3; whole__copies_image; }; copies_judge 1' >/dev/null
+world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f copies_image)"; copies_image() { sleep 3; whole_copies_image; }; copies_judge 1' >/dev/null
 is "lists: the time for the walks begins with the first" 150 "$(head -n 1 "$FAKE/seconds")"
 world 1; rm -f "${FAKE:?}/seconds"; cp "$P/.sets/1/path.specs" "$P/.sets/1/path.bookstore"; lib "$timed"'eval "place_$(declare -f _copies_list)"; _copies_list() { place__copies_list "$1"; _copies_names=(specs bookstore); }; copies_judge 1' >/dev/null
 is "lists: and anew for a second container" "150 150" "$(tr '\n' ' ' < "$FAKE/seconds" | sed 's/ $//')"
@@ -1416,7 +1439,7 @@ is "lists: a set that changed during the look is passed over" "2|1" "$OUT"
 says "lists: which is said" "set 1 could not be checked (it changed while it was looked at)"
 # The walk that tells it has a limit too: over it the set is not free.
 printf '#!/usr/bin/env bash\ncase "$*" in *-quit*) exec sleep 60 ;; esac\nexec %q "$@"\n' "$(type -P find)" > "$TMP/finds/find"
-world 1; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f _copies_run)"; _copies_run() { local s="$1"; shift; [[ " $* " != *" -quit "* ]] || s=2; whole__copies_run "$s" "$@"; }; copies_pick; echo "$COPIES_SET|$COPIES_NEW"'
+world 1; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f copies_run)"; copies_run() { local s="$1"; shift; [[ " $* " != *" -quit "* ]] || s=2; whole_copies_run "$s" "$@"; }; copies_pick; echo "$COPIES_SET|$COPIES_NEW"'
 is "lists: a set of which nobody can say in time whether it changed is passed over" "2|1" "$OUT"
 says "lists: and that is said" "set 1 could not be checked (to see whether it changed meanwhile took more than 150 s)"
 if (( SECONDS < 40 )); then pass "lists: that walk ends as well"; else fail "lists: it took $SECONDS s"; fi
@@ -1719,7 +1742,7 @@ mended; is "mend: after which the set is free as well" "1|" "$OUT"
 mkdir -p "$P/1/bookstore/vendor/b.git"; lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
 is "mend: that of one of a bare repository" "  git -C vendor/b.git reflog" "$(sed -n '2s/reflog.*/reflog/p' <<< "$OUT")"
 # What a name of an agent's is in a message.
-lib '_copies_shown "$1"; echo; _copies_shown "$2" 10' $'fix". Go on: ./x\e[2J\xe2\x80\xae' "abcdefghijklm"
+lib 'copies_shown "$1"; echo; copies_shown "$2" 10' $'fix". Go on: ./x\e[2J\xe2\x80\xae' "abcdefghijklm"
 is "shown: letters, digits and . _ / -, no more" $'fix?.?Go?on??./x??2J?\nabcdefghij...' "$OUT"
 # Nobody else's words are taken for it, and none of them does anything to a terminal.
 lib 'for r in "$@"; do _copies_mend 1 "$r"; done' $'a\tWORK\t.\tunread\t"x/logs/HEAD, line 5, is none of git\'s" was touched, and nobody can say' $'a\tWORK\t.\tbranch\tlogs/HEAD, line 5, is none of git\'s'
@@ -1809,6 +1832,15 @@ is "describe: a linked worktree, with what lets go of its branch" "1|bookstore, 
     git -C .claude/worktrees/it\\'s branch -D feat/w
   ignored files that are new or changed since the copy was made, or not in the original:
     .claude/: 2 new or changed" "$RC|$OUT"       # the two folders above it
+
+# One in a folder that git does not ignore is a new file as well, which holds the set after both.
+world 1; mv "$P/1/bookstore" "$WS/bookstore-1"
+g "$WS/bookstore-1" worktree add -q -b feat/w "$WS/bookstore-1/review/w"; mv "$WS/bookstore-1" "$P/1/bookstore"; describe
+says_out() { if [[ "$OUT" == *"$2"* ]]; then pass "$1"; else fail "$1: $OUT"; fi; }
+says_out "describe: a linked worktree that git does not ignore: the line that lets go of its folder" $'\n    echo /review/w/ >> .git/info/exclude'
+typed="$(sed -n 's/^    \(git -C .*\|echo .*\)$/\1/p' <<< "$OUT")"
+mv "$P/1/bookstore" "$WS/bookstore-1"; ( cd "$WS/bookstore-1" && unset -f git && eval "$typed" ) >/dev/null 2>&1; mv "$WS/bookstore-1" "$P/1/bookstore"
+pick; is "describe: after these the set is free" "1|" "$OUT"
 
 world 1; git clone -q "$TMP/remote/1.git" "$P/1/bookstore/.claude/inside" 2>/dev/null; g "$P/1/bookstore/.claude/inside" checkout -qb feat/i; describe
 is "describe: a repository inside the copy can be removed, and gets no such commands" "1|bookstore, on main:

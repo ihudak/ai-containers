@@ -1535,7 +1535,7 @@ if [[ -n "$tmp_ci" ]]; then
   printf 'SKIP: G141 what is kept at launch — TMPDIR ignores case here (G127 covers that)\n'
 else
 fns141="$TMP/fns141.sh"
-for f141 in _term _ro_files_snapshot; do
+for f141 in _term _case_flip _ro_files_snapshot; do
   awk -v f="$f141() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
 done > "$fns141"
 mkdir -p "$TMP/g141/d" "$TMP/g141/t" && printf 'cfg\n' > "$TMP/g141/d/config" && chmod 600 "$TMP/g141/d/config" \

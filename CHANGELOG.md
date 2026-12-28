@@ -104,6 +104,21 @@ directory.
   folder.** A version manager that stands in for git, such as asdf or mise, reads in
   the folder it is started in, and in those above, which git to run. `gh`, which
   `runme.sh` asks for a token, is still started in `.ai-containers`.
+- **With Turkish as the language on Linux, every setting counts.** In
+  `sandbox.env` and `sandbox.local.env`, a launch passed over each line whose name
+  has an `I` in it, such as `PREVIEW_PORTS` or `SELF_HEALING_ENABLED`, and did not
+  say so. A sync did not add new keys with an `i`, such as `heroku-cli`, to a
+  project's `sandbox.conf`. And a repository, a group, an image name or a PHP
+  extension with an `i` was refused. This concerns you if the language of your Linux
+  machine is Turkish (`tr_TR`); macOS is not affected. So since v0.6.0, and for the
+  names of repositories since v0.3.0. A setting that had no effect until now has one
+  at the next launch: look through both files once.
+- **With Turkish as the language on Linux, a launch finds a `.git` that is written
+  `.GIT`.** Where the disk ignores case, git takes the one for the other, and a
+  launch protects both. In Turkish the small letter for `I` is not `i`, so a launch
+  passed over a file `.GIT`, and a folder `.GIT` whose `HEAD` an agent had moved
+  away, and the agent could go on writing in them. This concerns you only with
+  Turkish as above and a disk that ignores case. So since v0.11.0.
 - **The checks that this project's maintainers run no longer start programs that the
   settings of the checkout name**, and end after 30 seconds: `verify-on-host.sh`,
   `changelog-coverage.sh`, `check-sandbox-version.sh` and `release-title.sh`. They
