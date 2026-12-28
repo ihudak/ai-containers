@@ -1250,10 +1250,42 @@ mvrun "$A" "$N" --yes; rc=$?
 ok "mv refuses where both names the folder could have are taken, naming them" \
   bash -c '[ "$1" = 1 ] && grep -qF "ERROR: $2/beta and $2/$3 are both taken" "$4" && ! grep -q "About to move" "$4"' _ "$rc" "$COP" "$(tag_of "$(phys "$N")")" "$TMP/out"
 ok "  … changing nothing" sets_as_before
-mvsets; N="$W/moved"; mkdir -p "$N"; mv "$A/.ai-containers" "$N/.ai-containers"; mkset "$N" 1 "$PA"
+# moved: the setup was moved by hand to N, and a launch there has made set 1
+moved() { N="$W/moved"; mkdir -p "$N"; mv "$A/.ai-containers" "$N/.ai-containers"; mkset "$N" 1 "$PA"; }
+mvsets; moved
 mvrun "$A" "$N" --yes; rc=$?
-ok "mv refuses where launches have made sets at the new place too, naming both folders" \
-  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: both $2 and $3 hold sets of copies of this project" "$4" && [ -f "$2/3/alpha/file" ] && [ -f "$3/1/alpha/file" ]' _ "$rc" "$D" "$COP/moved" "$TMP/out"
+ok "mv refuses where launches have made sets at the new place too, naming both folders and their sets" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: both $2 and $3 hold sets of copies of this project" "$4" && [ -f "$2/3/alpha/file" ] && [ -f "$3/1/alpha/file" ] \
+           && grep -qxF "         $2: 1 3 (made at the old place)" "$4" && grep -qxF "         $3: 1 (made at the new one)" "$4"' _ "$rc" "$D" "$COP/moved" "$TMP/out"
+ok "  … with a way out that begins where one can launch" \
+  bash -c 'grep -qxF "         cd $2/.ai-containers && ./copies.sh list" "$1" && grep -qxF "         cd $2/.ai-containers && ./copies.sh gc" "$1" && ! grep -qF "cd $3/.ai-containers" "$1"' _ "$TMP/out" "$N" "$A"
+launch "$N" 'copies_drop 1; copies_release' >/dev/null             # what ./copies.sh gc does with a free set
+ok "  … the premise: the folder is still there then, with no set in it" bash -c '[ -f "$1/.sets/project" ] && [ ! -e "$1/1" ]' _ "$COP/moved"
+mvrun "$A" "$N"; rc=$?
+ok "mv that is not told yes leaves a folder without a set where it is" bash -c '[ "$1" = 1 ] && [ -f "$2/.sets/project" ] && [ -d "$3/3" ]' _ "$rc" "$COP/moved" "$D"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv does what it refused once no set is left at the new place" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -f "$3/3/alpha/file" ] && [ "$(cat "$3/.sets/project")" = "$4/.ai-containers" ]' _ "$rc" "$D" "$COP/moved" "$(phys "$N")"
+ok "  … listing what goes, and what comes" \
+  bash -c 'grep -qxF "  copies      $2 — goes: no set is left in it" "$1" && grep -qxF "  copies      $3 → $2 (its 2 set(s) of copies)" "$1"' _ "$TMP/out" "$COP/moved" "$D"
+ok "  … the next launch goes on there" goes_on "$N" "$PA" "$COP/moved/3/alpha"
+# something of the user's lies in that folder
+mvsets; moved; launch "$N" 'copies_drop 1; copies_release' >/dev/null; printf 'mine\n' > "$COP/moved/notes"; T="$(tag_of "$(phys "$N")")"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv leaves what else lies in a folder without a set, and takes the other name" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2/moved/notes")" = mine ] && [ ! -e "$2/moved/.sets" ] && [ -f "$2/$3/3/alpha/file" ]' _ "$rc" "$COP" "$T"
+ok "  … the next launch goes on there" goes_on "$N" "$PA" "$COP/$T/3/alpha"
+# the old place's folder holds no set
+mvsets; moved; rm -rf "${D:?}/1" "${D:?}/3" "${D:?}/.sets/1" "${D:?}/.sets/3"
+mvrun "$A" "$N" --yes; rc=$?
+ok "mv goes on with the new place's sets where the old one has none any more" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -f "$3/1/alpha/file" ] && grep -qxF "  copies      $2 — goes: no set is left in it" "$4"' _ "$rc" "$D" "$COP/moved" "$TMP/out"
+# a launch at the new place makes a set in it while mv looks
+mvsets; moved; launch "$N" 'copies_drop 1; copies_release' >/dev/null; mkdir -p "$TMP/bin-late"
+printf '#!/usr/bin/env bash\nif [[ "$1 $2 $3" == "volume ls --filter" ]]; then mkdir -p "$LATE"; fi\nexec %q "$@"\n' "$TMP/bin/docker" > "$TMP/bin-late/docker"; chmod +x "$TMP/bin-late/docker"
+LATE="$COP/moved/2/alpha" PATH="$TMP/bin-late:$PATH" mvrun "$A" "$N" --yes; rc=$?
+ok "mv stops where a launch has made a set at the new place since the listing" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: a launch has made a set of copies since the listing. Run this again; nothing was changed." "$2" && [ -d "$3/2/alpha" ] && [ -f "$4/3/alpha/file" ]' _ "$rc" "$TMP/out" "$COP/moved" "$D"
 
 # what is left at the new place of a project that once lived there
 stale() { N="$W/new/beta"; mkdir -p "$N"; mkset "$N" 1 "$W"; }
@@ -1262,6 +1294,11 @@ mvrun "$A" "$N" --yes; rc=$?
 ok "mv refuses where a folder of copies already says that it belongs to the new place" \
   bash -c '[ "$1" = 1 ] && grep -qF "ERROR: both $2 and $3 hold sets of copies of this project" "$4"' _ "$rc" "$D" "$COP/beta" "$TMP/out"
 ok "  … changing nothing" sets_as_before
+ok "  … and names no command for a place that has no launcher" bash -c '! grep -qF "./copies.sh" "$1" && ! grep -qF "project.sh gc" "$1" && grep -qF "Choose another <new-dir>" "$1"' _ "$TMP/out"
+rmdir "$N"; : > "$W/new/other"; mvrun "$A" "$N" --yes; rc=$?
+ok "  … but ./project.sh gc, where that place is gone for good" bash -c '[ "$1" = 1 ] && grep -qF "./project.sh gc" "$2"' _ "$rc" "$TMP/out"
+( cd "$TMP" && bash "$P" gc --yes ) > "$TMP/gc.out" 2>&1 < /dev/null; mvrun "$A" "$N" --yes; rc=$?
+ok "  … after which mv does it" bash -c '[ "$1" = 0 ] && [ -f "$2/beta/3/alpha/file" ]' _ "$rc" "$COP"
 world; A="$W/alpha"; mkproj "$A"; printf 'hi\n' > "$A/README"; stale
 mvrun "$A" "$N" --yes; rc=$?
 ok "mv of a project without copies says that launches will find that folder, and mounts what it leaves as before" \
