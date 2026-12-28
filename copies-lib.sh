@@ -1967,6 +1967,7 @@ done
 odd="$(find "${deep[@]}" ! -type d ! -type f -print 2>&1 | head -c 4096)"
 [[ -z "$odd" ]] || bad "${odd#"$copy/"}" "is no plain file"
 while IFS= read -r -d "" f; do [[ -n "${ours["${f#"$copy"}"]:-}" ]] || bad "${f#"$copy/"}" "has no place there"; done < <(find "$copy" -iname .git -print0 -prune 2>/dev/null)
+wait "$!" || bad . "has a folder in it that cannot be looked into"
 mkdir -p -- "${places[@]/#/"$to/"}" 2>&1 || exit 1
 for i in "${!places[@]}"; do printf %s "${kept[i]}" > "$to/${places[i]}config" || exit 1; done 2>&1'
 # _copies_as_it_should <n> <repository>: whether the copy that was made just now is one, and
@@ -1975,6 +1976,9 @@ for i in "${!places[@]}"; do printf %s "${kept[i]}" > "$to/${places[i]}config" |
 _copies_as_it_should() {
   local rc=0 says
   _copies_parts "$1" "$2"
+  # These three alone are cut out there, and nothing that stands beside them. So typed() has to name
+  # what a setting may be, in itself: a list outside of what it may not be would be empty here,
+  # and everything would pass.
   says="$(awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' "$_copies_here/copy-make.sh")" || says=""
   copies_run 300 "${BASH:-bash}" -c "$_copies_made_prog" _ "${_copies_part[@]}" "$says" || rc=$?
   case "$rc" in
