@@ -322,7 +322,8 @@ _copies_forget() {
 # A set with a twin has a file of this name beside its copies. A launcher from before there were twins
 # (main until 2026-12-28) would find such a set free, and remove it with what is in the twin and not
 # committed. It knows of no such file in a set's folder, so it says that the set could not be checked,
-# with this name, and leaves it alone. No copy can be called so: _copies_named takes no @.
+# with this name, and leaves it alone. Only a plain file counts as that: a copy of a repository that is
+# called so is a copy, and in such a set there is no twin.
 _copies_newer=@needs-a-newer-ai-containers
 _copies_is_newer() { [[ "${1##*/}" == "$_copies_newer" && -f "$1" && ! -L "$1" ]]; }   # <path in a set's folder>
 # _copies_newer_goes <n>: removes it, where no copy of the set has a twin any more.
@@ -1310,50 +1311,60 @@ _copies_look() {
   rm -rf -- "${lists:?}"
   return "$rc"
 }
+# _copies_inside_one <name in a list>, _copies_inside_shut <the same>: with the variables of that one, which
+# comes next: take it up, where it is what that one looks for. 1 where there are 500 of the first.
+_copies_inside_one() {
+  local path="$1"
+  [[ "$path" == ./*/* && "$path" != */.[gG][iI][tT]/* ]] || return 0
+  if [[ "$path" != */.[gG][iI][tT] ]]; then
+    # With a commondir the other two are looked for where that leads.
+    path="${path%/*}" real="$folder/${path#./}"
+    [[ ( -e "$real/HEAD" || -L "$real/HEAD" ) && ( -e "$real/commondir" || ( -e "$real/objects" && -e "$real/refs" ) ) ]] || return 0
+  fi
+  path="${path#./}"
+  [[ -z "${noted["/$path"]:-}" ]] || return 0
+  (( ${#gits_there[@]} + ${#leading[@]} < 500 )) || { full=1; return 1; }
+  noted["/$path"]=1
+  if [[ -f "$folder/$path" ]]; then leading+=("$path"); else gits_there+=("$path"); fi
+}
+_copies_inside_shut() {
+  local path="${1#./}"
+  [[ "$1" != */.[gG][iI][tT]/* && "$1" != ./.[gG][iI][tT] && -z "${noted["//$path"]:-}" ]] || return 0
+  noted["//$path"]=1; closed+=("/$path")
+}
 # _copies_inside <n> <repository> <list of _copies_lists> [<its unseen>]: notes each .git that it has
 # beside the copy's own, for copies_altered, which goes through no folders; and each folder that git
 # takes for a git directory whatever its name is, when somebody runs git in it. Folders come first,
 # and then the files that lead to one. 500, and an empty one for more. And up to 100 folders that
 # nobody can look into, but for those in a .git, where copies_altered looks itself.
-#   Where the list can lack something, what an earlier look noted stays with it, as long as it is
-# there, and a / says that there can be more. Where that cannot be noted, it is said at once.
+#   Where the list can lack something, or is longer than the time that a look has, what an earlier look
+# noted stays with it, as long as it is there, and a / says that there can be more. Where that cannot
+# be noted, it is said at once.
 _copies_inside() {
-  local path real many=0 file="${COPIES_PROJECT:?}/.sets/${1:?}/gits.${2:?}" new="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
-  local -a gits_there=() leading=() before=()
+  local path real full="" late="${4:-}" end=$(( SECONDS + _copies_limit )) folder="${COPIES_PROJECT:?}/${1:?}/${2:?}" file="$COPIES_PROJECT/.sets/$1/gits.$2" new="$COPIES_PROJECT/.sets/.asked.$BASHPID.$RANDOM"
+  local -a gits_there=() leading=() closed=() before=()
   local -A noted=()
-  if [[ -n "${4:-}" && -f "$file" && ! -L "$file" ]]; then { mapfile -d '' -t before < "$file"; } 2>/dev/null || true; fi
+  if [[ -f "$file" && ! -L "$file" ]]; then { mapfile -d '' -t before < "$file"; } 2>/dev/null || true; fi
+  # The list is a file: from a pipe bash reads byte by byte.
   while LC_ALL=C IFS= read -r -d '' path; do
-    [[ "$path" == ./*/* && "$path" != */.[gG][iI][tT]/* ]] || continue
-    if [[ "$path" != */.[gG][iI][tT] ]]; then
-      # With a commondir the other two are looked for where that leads.
-      path="${path%/*}" real="$COPIES_PROJECT/$1/$2/${path#./}"
-      [[ ( -e "$real/HEAD" || -L "$real/HEAD" ) && ( -e "$real/commondir" || ( -e "$real/objects" && -e "$real/refs" ) ) ]] || continue
-    fi
-    path="${path#./}"
-    [[ -z "${noted["/$path"]:-}" ]] || continue
-    (( ${#gits_there[@]} + ${#leading[@]} < 500 )) || { leading+=(""); break; }
-    noted["/$path"]=1
-    if [[ -f "$COPIES_PROJECT/$1/$2/$path" ]]; then leading+=("$path"); else gits_there+=("$path"); fi
-  done 2>/dev/null < <(
+    (( SECONDS < end )) || { late=1; break; }
+    _copies_inside_one "$path" || break
+  done 2>/dev/null < "$3" || true
+  while (( ${#closed[@]} < 100 )) && LC_ALL=C IFS= read -r -d '' path; do
+    (( SECONDS < end )) || { late=1; break; }
+    _copies_inside_shut "$path"
+  done 2>/dev/null < "${3%.found}.closed" || true
+  if [[ -n "$late" ]]; then
     for path in "${before[@]}"; do
-      [[ -n "$path" && "$path" != /* && ( -e "$COPIES_PROJECT/$1/$2/$path" || -L "$COPIES_PROJECT/$1/$2/$path" ) ]] || continue
-      [[ "$path" == */.[gG][iI][tT] ]] || path+=/HEAD
-      printf './%s\0' "$path"
+      if [[ "$path" == /?* ]]; then (( ${#closed[@]} >= 100 )) || _copies_inside_shut ".$path"
+      elif [[ -n "$path" && "$path" != / && ( -e "$folder/$path" || -L "$folder/$path" ) ]]; then
+        [[ "$path" == */.[gG][iI][tT] ]] || path+=/HEAD
+        _copies_inside_one "./$path" || break
+      fi
     done
-    cat -- "$3"
-  ) || true
-  gits_there+=("${leading[@]}")
-  while LC_ALL=C IFS= read -r -d '' path; do
-    [[ "$path" != */.[gG][iI][tT]/* && "$path" != ./.[gG][iI][tT] ]] || continue
-    path="${path#./}"
-    [[ -z "${noted["//$path"]:-}" ]] || continue
-    noted["//$path"]=1; gits_there+=("/$path")
-    (( ++many < 100 )) || break
-  done 2>/dev/null < <(
-    for path in "${before[@]}"; do [[ "$path" != /?* ]] || printf '.%s\0' "$path"; done
-    cat -- "${3%.found}.closed"
-  ) || true
-  [[ -z "${4:-}" ]] || gits_there+=("/")
+  fi
+  gits_there+=("${leading[@]}"); [[ -z "$full" ]] || gits_there+=(""); gits_there+=("${closed[@]}")
+  [[ -z "$late" ]] || gits_there+=("/")
   if (( ${#gits_there[@]} == 0 )); then rm -f -- "${file:?}"; return 0; fi
   { printf '%s\0' "${gits_there[@]}" > "$new" && mv -f -- "$new" "$file"; } 2>/dev/null || { rm -f -- "${new:?}"; _copies_unseen_say "$1" "$2" ""; }
 }

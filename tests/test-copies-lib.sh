@@ -2635,6 +2635,12 @@ for how in 'no image to look in' 'no place on record'; do
   team; as_made; plant_in "$P/1/team"; if [[ "$how" == *image* ]]; then : > "$FAKE/no-image"; : > "$FAKE/build-fails"; else rm "${P:?}/.sets/1/path.team"; fi; session
   says "twin_unseen: a copy that no look could go through is no safe one either ($how)" "WARNING: $P/1/team $UNSEEN" "set 1 could not be checked (team: not checked: "
 done
+# The list can be longer than anybody can read in time. What was seen counts, and that there is more.
+team; as_made; plant_in "$P/1/team"; plant_in "$P/1/team/deep/down"; session
+{ printf './.git\0./inner/.git\0'; seq 1 400000 | sed 's#$#/HEAD#; s#^#./a-folder-with-a-name/#' | tr '\n' '\0'; } > "$TMP/long.found"
+rm -rf "${P:?}/1/team/inner"; plant_in "$P/1/team"; SECONDS=0; lib '_copies_limit=1; _copies_inside 1 team "$1" ""' "$TMP/long.found"; took=$SECONDS; lib copies_altered
+says "twin_unseen: a list without end: what was seen, what was known, and that there is more" "$P/1/team/inner/.git is of" "$P/1/team/deep/down/inner/.git is of" "WARNING: $P/1/team $UNSEEN"
+if (( took < 8 )); then pass "twin_unseen: and nobody waits for all of it"; else fail "twin_unseen: and nobody waits for all of it: $took s"; fi
 # A walk that ends for another reason, with a closed folder besides.
 if [[ "$(id -u)" != 0 ]]; then
   team_twin; as_made; mkdir "$P/1/team/shut"; chmod 0 "$P/1/team/shut"
