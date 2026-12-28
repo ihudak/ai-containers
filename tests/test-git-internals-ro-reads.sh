@@ -47,8 +47,8 @@ rm -rf "$TMP/bin352" "$TMP/ran352"
 mkdir "$TMP/mine352"; echo mine > "$TMP/mine352/f"; git init -q "$TMP/r352"; : > "$TMP/r352/a"; git -C "$TMP/r352" add a
 sed -n '/^_git_index_read() {/,/^}/p' "$ENGINE/sandbox.sh" > "$TMP/fn352"
 got352="$(cd "$TMP/mine352" && bash -c '_git_usable() { :; }; _git_file_config() { return 1; }; _timeout_prefix() { :; }; _q() { printf "%s" "$1"; }; mktemp() { :; }
-  declare -A _gir_cache=(); _gir_tmp="" _gir_tmp_warned=""; trap '\''rm -rf "${_gir_tmp:-}"'\'' EXIT
-  source "$1"; _git_index_read out "$2/.git" "$2"; printf "%s [%s]" "$?" "$_gir_tmp"' _ "$TMP/fn352" "$TMP/r352" 2>"$TMP/e352")"
+  declare -A _gir_cache=(); _gir_tmp="" _gir_tmp_warned=""
+  source "$1"; _git_index_read out "$2/.git" "$2"; printf "%s [%s]" "$?" "$_gir_tmp"; rm -rf "${_gir_tmp:-}"' _ "$TMP/fn352" "$TMP/r352" 2>"$TMP/e352")"
 [[ "$got352" == "1 []" && "$(ls -A "$TMP/mine352" 2>/dev/null)" == f && "$(cat "$TMP/mine352/f")" == mine ]] && grep -qF "cannot make a temporary directory in" "$TMP/e352" \
   && pass "G352 a mktemp that says nothing: the index is not read, which is said, and the folder one is in stays" \
   || fail "G352 a mktemp that says nothing (got $got352; there: $(ls -dA "$TMP/mine352" "$TMP/mine352"/* 2>&1 | tr '\n' ' '); $(tr '\n' ' ' < "$TMP/e352"))"
