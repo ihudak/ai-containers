@@ -305,6 +305,9 @@ and_more() {  # <the first of them> <how many>; one of UNSET or NOT_KEPT begins 
 some() {  # <WARNING|NOTE> <text> [<path>]…: says it with the first of them, where there is any
   (( $# < 3 )) || say "$1" "$2: $(and_more "$3" "$(( $# - 2 ))")"
 }
+# some_said <WARNING|NOTE> <text> [<words>]…: the same, where the words went through shown() and
+# reason() before: a second time would put quotes round their quotes.
+some_said() { (( $# < 3 )) || say "$1" "$2: $3$( (( $# < 4 )) || printf ' and %s more' "$(( $# - 3 ))")"; }
 # some_run <WARNING|NOTE> <text> <command> [<path>]…: the same, with a command on a line of its own.
 some_run() { (( $# < 4 )) || say "$1" "$2: $(and_more "$4" "$(( $# - 3 ))")"$'\n'"  ${3//$'\n'/$'\n'  }"; }
 # left_out <why> [<path>]…: a WARNING for each, as far as anybody would read them.
@@ -1522,12 +1525,15 @@ withheld() {
 # delete a branch at the remote. And each has its kind,
 # and none has a character by which a shell would start another command, put in the value of
 # something, or write to a file.
+#   copies-lib.sh cuts this function out, with yes_or_no() and plain() and nothing else, and asks it
+# of a finished copy. So it goes by nothing that stands outside of these three: a variable from
+# elsewhere is empty there, and a list of what may not be would let everything pass.
 typed() {
   local key="$1" name="" from at
   VALUE="$2"
   # What stands between the first point and the last is somebody's name for a thing.
   if [[ "$1" == *.*.* ]]; then name="${1#*.}"; name="${name%.*}"; key="${1%%.*}.*.${1##*.}"; plain "$name" || return 1; fi
-  # What kept() writes in each, word for word. copies-lib.sh asks this function too.
+  # What kept() writes in each, word for word.
   case "$key=$VALUE" in
     fetch.output=only-from-the-container|fetch.parallel=-1|branch.autosetupmerge=false|lfs.skipdownloaderrors=true) return 0 ;;
     'lfs.url=file:///nonexistent/fetch-and-push-from-the-container') return 0 ;;
@@ -2082,7 +2088,7 @@ objects() {
       if (( rc == 1 )); then
         ! disk_full || { cat "$TMP/pack.$p.err" > "$ERR"; return 1; }
         if grep -q ' over limit ' "$TMP/pack.$p.err"; then TOO_BIG+=("${in_copy:+$in_copy: }${packs[i + p]##*/}")
-        else BROKEN+=("${in_copy:+$in_copy: }${packs[i + p]##*/}: $(ERR="$TMP/pack.$p.err" reason)"); fi
+        else BROKEN+=("$(shown "${in_copy:+$in_copy: }${packs[i + p]##*/}"): $(ERR="$TMP/pack.$p.err" reason)"); fi
         gone "${packs[i + p]%.pack}".{pack,idx,rev} || return 1
       fi
     done
@@ -2136,7 +2142,7 @@ singles() {
   [[ ! -s "$TMP/pack.0.err" ]] || cat "$TMP/pack.0.err" > "$ERR"
   ! disk_full && gone "$place"/tmp_* || return 1
   n="$(awk 'END { print NR }' "$1")"
-  (( n > 1 )) || { BROKEN+=("${in_copy:+$in_copy: }$(<"$1"): $(reason)"); return 0; }
+  (( n > 1 )) || { BROKEN+=("$(shown "${in_copy:+$in_copy: }$(<"$1")"): $(reason)"); return 0; }
   (( ++HALVED <= 1000 )) || { because "more objects are broken than a disk breaks. $ANEW"; return 1; }
   sed "$(( n / 2 ))q" "$1" | keep "$1.a" && sed "1,$(( n / 2 ))d" "$1" | keep "$1.b" || return 1
   singles "$1.a" && singles "$1.b"
@@ -2186,10 +2192,10 @@ goes_back() {
   at "git goes through the history"
   into "$to" "$folder" rev-list --all --quiet 2>"$ERR" || rc=$?
   (( rc == 0 || rc == 128 )) || failed "the history cannot be read: $(reason)"
-  (( rc == 0 )) || CUT+=("${in_copy:+$in_copy: }$(reason)")
+  (( rc == 0 )) || CUT+=("${in_copy:+$(shown "$in_copy"): }$(reason)")
 }
 say_broken() {
-  some WARNING "broken in the original, and not in the copy" "${BROKEN[@]}"
+  some_said WARNING "broken in the original, and not in the copy" "${BROKEN[@]}"
   some WARNING "not in the copy, since git takes more than 1 GB of memory to read it. That can be for one very large object, which a fresh clone mostly has in a form that takes less, or for more than some 10 million objects. $ANEW The pack" "${TOO_BIG[@]}"
 }
 MOST_FILES=5000000
@@ -3080,7 +3086,7 @@ work() {
   some WARNING "not in the copy, since git on the host would have taken it, or by it a folder of the branch's, for a repository, with settings that a container can have written" "${MADE_ONE[@]#/}"
   say_broken
   some WARNING "objects of the original's are not in the copy: they are empty, or have another content than their names say, and a container can have written that. The files need none of them; an older commit, another branch or a tag can, and git says then that one is missing. $ANEW The first" "${FALSE[@]}"
-  some WARNING "the history does not go back to its start from each branch and tag: a commit is missing in the original, or broken. The files are all there. $ANEW git says" "${CUT[@]}"
+  some_said WARNING "the history does not go back to its start from each branch and tag: a commit is missing in the original, or broken. The files are all there. $ANEW git says" "${CUT[@]}"
   some WARNING "not in the copy, since it was in .git, and is nothing that belongs there" "${STRAY[@]}"
   some WARNING "not among the container's hooks, since git on the host, or another version control, would have taken a folder there for a repository" "${HOOKS_ONE[@]}"
   some WARNING "hooks that are links do not run in a copy; if you made them, a file in their place does. This one does not" "${HOOK_LINKS[@]}"
