@@ -33,7 +33,8 @@
 #                              was made. Not in the one above, which copy-make.sh writes
 #     <n>/launcher/<repository>  a folder: in it the .ai-containers that the copy's container has in
 #                              the place of the copy's own, and can write (the twin; see
-#                              copies_launcher), and `made`, whose date is when it was made
+#                              copies_launcher); `made`, whose date is when it was made; and
+#                              `sums`, a checksum of each file that the copy's own had then
 #     <n>/launcher.<repository>  says that there was one, so that none is made again in silence
 #     <n>/folder.<repository>  the folder that was at that path then: its inode and when it was
 #                              made. A fresh clone is another one
@@ -918,19 +919,32 @@ _copies_twin_of() {
 # making a twin. What git has brought there is the team's, and a launch with copies off that was
 # given this copy by hand can have had it writable. So no link is followed, nothing is opened that
 # can hold up a launch, and no file may have more than 1 GB.
+#   sums: what each file was, by which _copies_judge_prog tells whether somebody changed it since; of
+# a link where it leads. Of the new folder, which has what was read: so a change that somebody made
+# while it was read counts as one. git makes them, since it is on each computer and in the image. A
+# checksum, or "-> " and the place with a dot behind it, and the name; each with a zero byte at its end.
 #   filters: prints a file that goes through a filter. To git each file of a twin is one that was
 # touched, so it runs the filter to compare them: where the image does not have that program no
 # git status works any more, and copy-judge.sh cannot say that nothing changed (tried with real
 # containers, 2026-12-28). git is asked for the attributes alone, in a folder made for that,
 # beside the new twin: it has no settings, and of the copy only its files of attributes.
 _copies_fill() {
-  local copy="${2%/*}" at
+  local copy="${2%/*}" at sum LC_ALL=C
   case "$1" in
     git) exec find "$2" -iname .git -print -quit ;;
     odd) exec find "$2" ! -type f ! -type d ! -type l -print -quit ;;
     copy) ulimit -f 1048576; mkdir -m 700 -- "$3" || exit 1; exec cp -RPp -- "$2" "$3/.ai-containers" ;;
     unlock) ! command -v chflags >/dev/null 2>&1 || exec chflags -R nouchg,nouappnd "$3/.ai-containers" ;;
     open) exec chmod -R u+rwX "$3/.ai-containers" ;;
+    sums)
+      cd -- "$3" && find .ai-containers -type f -print0 > names || exit 1
+      if [[ -s names ]]; then GIT_DIR=/dev/null xargs -0 git hash-object --no-filters -- < names; fi > hashes || exit 1
+      while IFS= read -r -d '' at; do
+        IFS= read -r sum <&3 && printf '%s\0%s\0' "$sum" "$at" || exit 1
+      done < names 3< hashes > sums || exit 1
+      find .ai-containers -type l -print0 > names || exit 1
+      while IFS= read -r -d '' at; do printf -- '-> %s\0%s\0' "$(readlink "$at"; echo .)" "$at" || exit 1; done < names >> sums || exit 1
+      rm -f -- names hashes ;;
     filters)
       set -o pipefail
       mkdir "$3/git" "$3/git/objects" "$3/git/refs" "$3/git/info" && echo 'ref: refs/heads/none' > "$3/git/HEAD" || exit 1
@@ -972,7 +986,7 @@ copies_launcher() {
     [[ -d "$own" && ! -L "$own" ]] || return 1
     # Its name begins with $$, for copies_release. The twin has its place in one step, or none.
     new="$COPIES_PROJECT/.sets/.asked.$$.$BASHPID.$RANDOM.twin"
-    for step in git odd copy unlock open filters; do
+    for step in git odd copy unlock open sums filters; do
       rc=0; copies_run "$(( end > SECONDS ? end - SECONDS : 0 ))" _copies_fill "$step" "$own" "$new" || rc=$?
       if (( rc == 124 )); then why="that took more than $_copies_limit s"
       # What stands before the last colon has a file's name in it.
@@ -1166,10 +1180,11 @@ _copies_lists() {
   if [[ -n "${6:-}" ]]; then
     # Where the clock was set back since, nobody can say what came later.
     since="$6/made"; { : > "$2.now"; } 2>/dev/null && [[ -n "$(find "$2.now" -cnewer "$since" 2>/dev/null)" ]] || since=all
+    [[ -n "$3" ]] || since=""
     for part in own twin; do
       (( rc != 124 )) || break
       if [[ "$part" == own ]]; then than="$1"; else than="$6"; fi
-      one=0; copies_run "$(( end > SECONDS ? end - SECONDS : 0 ))" _copies_walk "$than" "$2.$part" "$([[ "$part" == own ]] && printf %s "$since" || printf %s "${3:+$since}")" only || one=$?
+      one=0; copies_run "$(( end > SECONDS ? end - SECONDS : 0 ))" _copies_walk "$than" "$2.$part" "$([[ "$part" == own ]] && printf all || printf %s "$since")" only || one=$?
       (( one == 0 || ( rc != 0 && one != 124 ) )) || { rc="$one"; said="${COPIES_OUT[0]:-}"; }
       [[ "$part" == twin ]] || _copies_all_seen "$one" "$2.own" || unseen=1
     done
@@ -1193,28 +1208,38 @@ _copies_lists() {
 # compare ignored files with, and its lists, for each. What the script says on stderr can hold
 # any name an agent gave a file, so it gets no repository's name before it, and a ? for all that
 # could make a sentence of it.
-#   Where the copy has a twin, and somebody changed something in its own .ai-containers since, that
-# is at <lists>.own: the container of the set never sees it, and so no git status tells of it.
-# What is not in the twin just so is somebody's work on this computer.
+#   Where the copy has a twin, its own .ai-containers is at <lists>.own: the container of the set never
+# sees that, and so no git status tells of it. A file that is not what it was when the twin was made, by
+# <lists>.sums, is somebody's work on this computer, unless the twin has it just so. Dates do not say
+# that: Finder makes a .DS_Store in a folder that somebody opens, and a chmod or a copy to another disk
+# gives new ones. One that is gone has nothing in it that could be lost.
 # shellcheck disable=SC2016  # the container's bash expands it
 _copies_judge_prog='
 first="$1" all="$2"; shift 2
 hidden() {
-  local entry path other name="" one="" more="" own="$2.own" LC_ALL=C
-  while IFS= read -r -d "" entry; do
-    [[ "$entry" == ./.ai-containers/* ]] || continue
-    path="$own/${entry#./.ai-containers/}"
-    # One that is not to be seen here is named too: nobody has compared it.
-    [[ -e "$path" || -L "$path" ]] || { one="${one:-${entry#./}}"; continue; }
-    while IFS= read -r -d "" path; do
-      other="$3/.ai-containers${path#"$own"}"
-      if [[ -L "$path" || -L "$other" ]]; then [[ ! -L "$path" || ! -L "$other" || "$(readlink "$path"; echo .)" != "$(readlink "$other"; echo .)" ]] || continue
-      elif [[ -f "$path" && -f "$other" ]] && cmp -s "$path" "$other"; then continue; fi
-      name=".ai-containers${path#"$own"}"
-      [[ -n "$one" ]] || one="$name"
-      [[ "$name" == "$one" ]] || { more=" and more"; break 2; }
-    done < <(find "$path" ! -type d ! -name .DS_Store -print0)
+  local path other name sum i=0 one="" more="" own="$2.own" LC_ALL=C
+  local -A was=()
+  local -a files=() plain=() sums=()
+  while IFS= read -r -d "" sum && IFS= read -r -d "" name; do was["/$name"]="$sum"; done < "$2.sums"
+  while IFS= read -r -d "" path; do
+    files+=("$path"); [[ ! -f "$path" || -L "$path" || ! -r "$path" ]] || plain+=("$path")
+  done < <(find "$own" ! -type d ! -name .DS_Store -print0)
+  # One that is not to be seen here is named too: nobody has compared it.
+  while IFS= read -r -d "" path; do
+    path="$own${path#./.ai-containers}"; [[ -e "$path" || -L "$path" || "$path" == */.DS_Store ]] || files+=("$path")
   done < "$own.later"
+  if (( ${#plain[@]} > 0 )); then mapfile -t sums < <(printf "%s\0" "${plain[@]}" | GIT_DIR=/dev/null xargs -0 git hash-object --no-filters -- 2>/dev/null); fi
+  (( ${#sums[@]} == ${#plain[@]} )) || sums=()
+  for path in "${files[@]}"; do
+    name=".ai-containers${path#"$own"}" sum=""; other="$3/$name"
+    if [[ -L "$path" ]]; then sum="-> $(readlink "$path"; echo .)"
+    elif [[ "$path" == "${plain[i]:-}" ]]; then sum="${sums[i]:-}"; i=$(( i + 1 )); fi
+    [[ -z "$sum" || "$sum" != "${was["/$name"]:-}" ]] || continue
+    if [[ -L "$path" || -L "$other" ]]; then [[ ! -L "$path" || ! -L "$other" || "$(readlink "$path"; echo .)" != "$(readlink "$other"; echo .)" ]] || continue
+    elif [[ -f "$path" && -f "$other" ]] && cmp -s "$path" "$other"; then continue; fi
+    [[ -z "$one" ]] || { more=" and more"; break; }
+    one="$name"
+  done
   [[ -n "$one" ]] || return 0
   one="${one:0:160}"; printf "%s\tWORK\t.\thidden\t%s\n" "$1" "${one//[!A-Za-z0-9._\/-]/?}$more"
   [[ -z "$first" ]]
@@ -1309,11 +1334,13 @@ _copies_twin_look() {
   (( ${#COPIES_OUT[@]} == 0 )) || { _copies_found+=("$2"$'\tWORK\t.\ttied\t'"${COPIES_OUT[0]//$'\t'/?}"); }
 }
 # _copies_own_look <folder> <k>, the same: gives the look the copy's own .ai-containers as well, beside
-# the lists, where something changed in it.
+# the lists, where there is something in it.
 _copies_own_look() {
   local path
   while LC_ALL=C IFS= read -r -d '' path; do
     [[ "$path" == ./.ai-containers/* && "$path" != */.DS_Store ]] || continue
+    # Without the checksums each file counts that is not the same in the twin.
+    cp -- "$twin/sums" "$lists/$2.sums" || : > "$lists/$2.sums"
     mkdir -- "$lists/$2.own" && docker_bind mounts "$1" "/walked/$2.own" ro "The copy" || { rm -f -- "${lists:?}/$2.found"; }
     return 0
   done 2>/dev/null < "$lists/$2.own.later" || true

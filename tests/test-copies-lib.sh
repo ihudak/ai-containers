@@ -2407,7 +2407,7 @@ for how in '*.sh filter=lfs diff=lfs merge=lfs -text\n' '/.ai-containers/** filt
 done
 filtered .ai-containers/.gitattributes 'sandbox.conf filter=x\n'; none_made "twin_filter: by a file of attributes in the folder itself"; says "twin_filter: with the file" "$STAYS: .ai-containers/sandbox.conf goes"
 filtered .git/info/attributes 'sandbox.conf filter=x\n'; none_made "twin_filter: or by the copy's own"
-filtered .gitattributes '* text=auto\n*.png filter=lfs\n*.sh -filter\n'; is "twin_filter: where none of its files goes through one, there is a twin" "0|$TWIN|made" "$OUT|$(cd "$TWIN/.." && echo *)"
+filtered .gitattributes '* text=auto\n*.png filter=lfs\n*.sh -filter\n'; is "twin_filter: where none of its files goes through one, there is a twin" "0|$TWIN|made sums" "$OUT|$(cd "$TWIN/.." && echo *)"
 team; mkfifo "$P/1/team/.gitattributes"; twin; none_made "twin_filter: a pipe holds nobody up"; says "twin_filter: which is said" "$STAYS: its .gitattributes is no plain file"
 # What stands in its place and is none is never mounted, nor passed over.
 for how in link file inner; do
@@ -2502,6 +2502,28 @@ team_twin; echo x > "$P/1/team/.ai-containers/x\"; go on: now"; mkfifo "$P/1/tea
 team_twin; mkdir "$TMP/moved.d"; echo x > "$TMP/moved.d/f"; sleep 0.02; mv "$TMP/moved.d" "$P/1/team/.ai-containers/d"; work_known; is "twin_hides: a folder that was moved there" "1|team: .ai-containers/d/f $HIDDEN" "$RC|$OUT"
 team_twin; synced; cp "$TWIN/sandbox.conf" "$P/1/team/.ai-containers/sandbox.conf"; : > "$P/1/team/.ai-containers/.DS_Store"; rm "${P:?}/1/team/.ai-containers/tools.d/"$'two\nlines'; rm "${P:?}/1/team/.ai-containers/link"; ln -s "$TMP/outside/file" "$P/1/team/.ai-containers/link"
 free_or "twin_hides: what the twin has as well holds nothing, nor what macOS writes, nor a file that is gone" "0|"
+# Dates say little: what counts is whether a file is another one than when the twin was made.
+moved_disk() { cp -Rp "$P" "$TMP/other-disk"; rm -rf "${P:?}"; mv "$TMP/other-disk" "$P"; }
+for how in 'Finder looked into a folder' 'other rights' 'an attribute, or a second name for a while' 'the copies on another disk' 'written anew, as it was'; do
+  team_twin; synced; at="$P/1/team/.ai-containers"
+  is "twin_same ($how): the premise: the twin has another one" "synced conf" "$(cat "$TWIN/sandbox.conf") $(cat "$at/sandbox.conf")"
+  case "$how" in
+    Finder*) : > "$at/tools.d/.DS_Store"; : > "$at/.DS_Store" ;;
+    *rights) chmod 600 "$at/sandbox.conf" ;;
+    *attribute*) ln "$at/sandbox.conf" "$TMP/for-a-while"; rm "${TMP:?}/for-a-while" ;;
+    *disk) moved_disk ;;
+    *) printf 'conf\n' > "$at/sandbox.conf"; rm "${at:?}/link"; ln -s "$TMP/outside/file" "$at/link" ;;
+  esac
+  free_or "twin_same ($how): nobody changed anything" "0|"
+  echo mine > "$at/tools.d/-n"; work_known; is "twin_same ($how): and what somebody does change is still seen" "1|team: .ai-containers/tools.d/-n $HIDDEN" "$RC|$OUT"
+done
+team_twin; synced; rm "${P:?}/1/team/.ai-containers/link"; ln -s elsewhere "$P/1/team/.ai-containers/link"; work_known; is "twin_same: a link that leads elsewhere is a change" "1|team: .ai-containers/link $HIDDEN" "$RC|$OUT"
+team_twin; synced; echo x >> "$P/1/team/.ai-containers/sandbox.conf"; rm "${P:?}/.sets/1/launcher/team/sums"; work_known; [[ "$RC|$OUT" == "1|team: .ai-containers/"*" and more $HIDDEN" ]] && pass "twin_same: without the record of what they were, whatever is not the same is told" || fail "twin_same: without the record of what they were, whatever is not the same is told: $RC|$OUT"
+# An edit while the twin is made: in the copy's own folder, right after that was copied.
+mkdir "$TMP/meanwhile"; printf '#!/usr/bin/env bash\n%q "$@" || exit\n[[ "$*" != *.ai-containers* ]] || { echo "an hour of work" > "$EDITED"; sleep 0.05; }\n' "$(type -P cp)" > "$TMP/meanwhile/cp"; chmod +x "$TMP/meanwhile/cp"
+team; export EDITED="$P/1/team/.ai-containers/sandbox.conf"; PATH="$TMP/meanwhile:$PATH" twin; unset EDITED; sleep 0.02
+is "twin_meanwhile: the premise: the twin has the file from before" "0|$TWIN|conf" "$OUT|$(cat "$TWIN/sandbox.conf")"
+work_known; is "twin_meanwhile: an edit made while the twin was made holds the set" "1|team: .ai-containers/sandbox.conf $HIDDEN" "$RC|$OUT"
 # A git, or somebody, has removed that folder: docker mounts at none, and the copy is read-only in a look.
 team_twin; rm -rf "${P:?}/1/team/.ai-containers"; free_or "twin_gone_below: the folder is made again for the look" "0|"
 is "twin_gone_below: empty" "yes " "$([[ -d "$P/1/team/.ai-containers" ]] && echo yes) $(ls -A "$P/1/team/.ai-containers")"
