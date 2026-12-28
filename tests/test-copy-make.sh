@@ -1752,9 +1752,9 @@ rm -f "${O:?}/.git"; mkdir "$O/g"; printf 'gitdir: g\n' > "$O/.git"; cp "$OUTSID
 make
 refused "traps: a commondir" 5 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is a file of one line, and what it names stays. Only if"
 # The NOTE shows what it says to read, on one line.
-world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; g "$O" config filter.up.smudge $'tr a-z A-Z; echo\e[2K\nsecond'
+world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; g "$O" config filter.up.smudge $'t\e[2Kr a-z A-Z; echo\nsecond'
 make
-is "shown: the text of a filter that did not run is in the NOTE, without what a terminal obeys" "1 1" "$(grep -c '^NOTE: the filter up did not run.*: "tr a-z A-Z; echo?\[2K?second"\. Read that first' "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ')"
+is "shown: the program of a filter that did not run is in the NOTE, without what a terminal obeys" "1 1" "$(grep -c '^NOTE: the filter up did not run.*: "t?\[2Kr", and what stands behind it\. Read that first' "$TMP/err") $(wc -l < "$TMP/err" | tr -d ' ')"
 
 # A submodule's name is a path in .git/modules, and the branch chooses it. One that leads
 # through what another submodule has there, its hooks for one, with a link among them, would
@@ -1784,7 +1784,7 @@ for f in link file; do
   make
   stands "names_into: a git directory among another's hooks, its settings a $f" 'HEAD|.|main' 'HEAD|one|-'
   # The link is one among the other's hooks as well.
-  is "names_into: which is said, and nobody's file is written to" "$([[ "$f" == link ]] && echo 3 || echo 2) 1 1 mine" "$(wc -l < "$TMP/err" | tr -d ' ') $(grep -c "^WARNING: not among the container's hooks, since git on the host, or another version control, would have taken a folder there for a repository: " "$TMP/err") $(grep -c '^WARNING: submodules are not in the copy whose name is not plain.*: two$' "$TMP/err") $(cat "$HOME/.profile")"
+  is "names_into: which is said, and nobody's file is written to" "$([[ "$f" == link ]] && echo 4 || echo 3) 1 1 mine" "$(wc -l < "$TMP/err" | tr -d ' ') $(grep -c "^WARNING: not among the container's hooks, since git on the host, or another version control, would have taken a folder there for a repository: " "$TMP/err") $(grep -c '^WARNING: submodules are not in the copy whose name is not plain.*: two$' "$TMP/err") $(cat "$HOME/.profile")"
 done; rm -f "${HOME:?}/.profile"
 # A name that is plain, but too long for a folder, or for a path in the copy; and a .gitmodules
 # that git cannot read.
