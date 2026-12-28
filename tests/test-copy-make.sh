@@ -894,6 +894,20 @@ world by_a_file; ln -s "$O/a.txt" "$O/tracked"; ln -s a.txt "$O/fine"; ln -s /us
 make
 is "by_a_file: what leads into the original by a link to a file" "0 m n o q NOTE: ignored links into the original are not in the copy, nor to a folder above it: ignored/l and 1 more " "$RC $(ls "$C/ignored" | tr '\n' ' ')$(said)"
 
+# A text that ends in a line end is another one than the same without it, and what is there by the shorter
+# name says nothing of where the link leads. (A Mac's readlink prints both alike.)
+world by_a_line; nl=$'\n'; mkdir "$TMP/lines"; printf 'x\n' > "$TMP/lines/x"; ln -s "$O/a.txt" "$TMP/lines/x$nl"; ln -s "x$nl" "$TMP/lines/step"
+mkdir "$O/ignored"; ln -s "$TMP/lines/x$nl" "$O/ignored/l"; ln -s "$TMP/lines/step" "$O/ignored/m"; ln -s "$TMP/lines/x" "$O/ignored/n"; ln -s "../a.txt$nl" "$O/ignored/o"
+make
+is "by_a_line: what leads into the original by a text with a line end" "0 n o NOTE: ignored links into the original are not in the copy, nor to a folder above it: ignored/l and 1 more " "$RC $(ls "$C/ignored" | tr '\n' ' ')$(said)"
+is "by_a_line: the others have the text that they had" "$(readlink -n "$O/ignored/o" | od -c)" "$(readlink -n "$C/ignored/o" | od -c)"
+# A program of the user's own, which leads into the original in the same way: it does not run.
+world line_program; mkdir "$O/aaa"; printf '#!/bin/sh\necho "$0" >> "%s"\ncat\n' "$TMP/ran" > "$O/aaa/s.sh"; chmod +x "$O/aaa/s.sh"; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" add aaa; g "$O" commit -qm s; g "$O" push -q origin main
+mkdir "$TMP/lines/bin"; printf '#!/bin/sh\ncat\n' > "$TMP/lines/bin/x"; chmod +x "$TMP/lines/bin/x"; ln -s "$O/aaa/s.sh" "$TMP/lines/bin/x$nl"; ln -s "x$nl" "$TMP/lines/bin/prog"
+globally filter.up.smudge "$TMP/lines/bin/prog"; rm -f "${TMP:?}/ran"
+make
+[[ ! -e "$TMP/ran" ]] && pass "by_a_line: a filter's program that leads into the original does not run" || fail "by_a_line: a filter's program in the original ran"
+
 # An ignored file or link by a name that a disk or git takes for .git, in a folder that has
 # tracked files as well, so that it is copied by its name. What it leads to can lie in the
 # original's own .git. A Mac's disk makes .git of .GIT, and Windows' has git~1 for it.

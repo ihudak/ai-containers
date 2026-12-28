@@ -378,6 +378,18 @@ if [[ "$SYSTEM" == linux ]]; then
   if [[ -n "$was" ]]; then LC_ALL="$was"; else unset LC_ALL; fi
 fi
 
+# ── A link's text, to the letter ─────────────────────────────────────────────
+
+# What is closed is closed where it leads. A text that ends in a line end is another one than the
+# same without it, which a Mac's readlink prints alike. By the function's own text.
+mkdir "$TMP/lines"; nl=$'\n'; printf 'x\n' > "$TMP/lines/x"; printf 'key\n' > "$TMP/lines/x$nl"; ln -s "x$nl" "$TMP/lines/near"; ln -s "$TMP/lines/x$nl" "$TMP/lines/far"; ln -s near "$TMP/lines/two"
+physical_text="$(sed -n '/^physical() {$/,/^}$/p' "$WALL")"
+[[ "$(wc -l <<< "$physical_text")" -gt 10 ]] || fail "lines: physical() was not found in $WALL"
+for f in near far two; do
+  is "lines: $f leads to the name with the line end" "$TMP/lines/x$nl." "$( SYSTEM="$(uname -s)"; eval "$physical_text"; at=""; physical "$TMP/lines/$f" at; printf '%s.' "$at" )"
+done
+rm -r "${TMP:?}/lines"
+
 # ── A word that comes in two halves ──────────────────────────────────────────
 
 # Whoever listens outside has a time limit for each look, and on a busy machine that can end in

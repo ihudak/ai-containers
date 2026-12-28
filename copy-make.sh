@@ -758,7 +758,8 @@ leads_back() {
     # What cannot be entered can be a link again, to a file.
     name="${path#"$way"/}"; at="${PWD%/}/${name%%/*}"
     [[ -L "$at" ]] || return 1
-    path="$(cd / && readlink "$at" && printf .)"; path="${path%$'\n'.}"
+    # -n, here and below: a Mac's readlink puts no end of line behind a text that ends in one.
+    path="$(cd / && readlink -n "$at" && printf .)"; path="${path%.}"
     [[ "$path" == /* ]] || path="${at%/*}/$path"
   done
   return 1
@@ -1655,7 +1656,7 @@ outside() {
     path="${real%/}/${path##*/}"
     ! through "$path" "${HELD[@]}" "${TOPS[$DEST]}" || { REACHED="$path"; return 1; }
     [[ -L "$path" ]] || { [[ -e "$path" ]]; return; }
-    to="$(readlink "$path" && printf .)"; to="${to%$'\n'.}"
+    to="$(readlink -n "$path" && printf .)"; to="${to%.}"
     [[ "$to" == /* ]] || to="${path%/*}/$to"
     path="$to"
   done
@@ -2704,8 +2705,11 @@ follow_links() {
     [[ "${names[-1]}" != END ]] || { whole=1; unset 'names[-1]'; }
     [[ "$1" == far ]] || { some=("${names[@]}"); names=(); for p in "${some[@]}"; do is_free "$p" || names+=("$p"); done; }
     (( ${#names[@]} > 0 )) || continue
-    readlink "${names[@]}" | mapfile -t texts && (( ${#texts[@]} == ${#names[@]} )) \
-      || { texts=(); for p in "${names[@]}"; do text="$(readlink "$p" && printf .)" || failed "a link among the ignored files cannot be read: $(shown "$p")"; texts+=("${text%$'\n'.}"); done; }
+    # All at once, but where a text has an end of line in it: then one by one, or it would be read as
+    # another. That find costs some 5 s in 100,000 links.
+    [[ -z "$(LC_ALL=C find "${names[@]}" -prune -lname $'*\n*' -print 2>/dev/null || printf failed)" ]] \
+      && readlink "${names[@]}" | mapfile -t texts && (( ${#texts[@]} == ${#names[@]} )) \
+      || { texts=(); for p in "${names[@]}"; do text="$(readlink -n "$p" && printf .)" || failed "a link among the ignored files cannot be read: $(shown "$p")"; texts+=("${text%.}"); done; }
     some=()
     for p in "${!names[@]}"; do
       in_time

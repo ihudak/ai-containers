@@ -310,7 +310,8 @@ physical() {
     [[ -e "$_ph_at" ]] || return 1
     _ph_name="/${_ph_at##*/}"
     if [[ -L "$_ph_at" ]]; then
-      _ph_to="$(readlink "$_ph_at" && printf .)"; _ph_to="${_ph_to%$'\n'.}"
+      # -n, since a Mac's readlink puts no end of line behind a text that ends in one.
+      _ph_to="$(readlink -n "$_ph_at" && printf .)"; _ph_to="${_ph_to%.}"
       [[ "$_ph_to" == /* ]] || _ph_to="${_ph_at%/*}/$_ph_to"
       _ph_at="$_ph_to" _ph_name=""
     else _ph_at="${_ph_at%/*}/"; fi
