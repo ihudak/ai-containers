@@ -1325,7 +1325,8 @@ got="$(cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; 
 # Nor does it go on without the folder: its pipes would have places in / then.
 printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$sl/pipes" > "$sl/quiet/mkfifo"; chmod +x "$sl/quiet/mkfifo"
 (cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; _ver_git_version "$2"' _ "$REPO_DIR" "$sl/eng") > /dev/null 2>&1
-[[ ! -e "$sl/pipes" ]] && pass "… and no pipe is asked for without a folder" || fail "… a pipe was asked for without a folder: $(tr '\n' ' ' < "$sl/pipes")"
+(cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; _ver_dir=""; _ver_run out echo x' _ "$REPO_DIR") > /dev/null 2>&1; rc=$?
+[[ "$rc" == 1 && ! -e "$sl/pipes" ]] && pass "… and no pipe is asked for without a folder, nor by a single command that makes its own" || fail "… a pipe was asked for without a folder: $(tr '\n' ' ' < "$sl/pipes")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
