@@ -76,10 +76,10 @@ _ac_term() {
   s="${s//$'\xe2\x80'[$'\xaa'-$'\xae']/?}"; s="${s//$'\xe2\x81'[$'\xa6'-$'\xa9']/?}"
   printf '%s' "$s"
 }
-# _copies_shown <name> [<how long>]: a name from the remote, or one that an agent chose, letter
+# copies_shown <name> [<how long>]: a name from the remote, or one that an agent chose, letter
 # by letter as copies-lib.sh shows it. Else it could read like a sentence of ours, with
 # something to run in it.
-_copies_shown() {
+copies_shown() {
   local LC_ALL=C odd='[!A-Za-z0-9._/-]' long="${2:-60}" text
   text="${1:0:long}"
   text="${text//[$'\x80'-$'\xbf']/}"                          # one ? for a letter of several bytes
@@ -257,7 +257,7 @@ fetch() {
   elif (( rc == 137 )); then why="failed (git was killed, as happens where memory runs out)"
   else
     why="$(reason)"
-    [[ "$why" != "$(quoted "couldn't find remote ref refs/heads/$1")" ]] || { left "origin has no branch $(_copies_shown "$1") any more"; return 1; }
+    [[ "$why" != "$(quoted "couldn't find remote ref refs/heads/$1")" ]] || { left "origin has no branch $(copies_shown "$1") any more"; return 1; }
     # With 1 git says that a branch or a tag could not be written, one that was moved on the
     # remote, say. The others are.
     if (( rc == 1 )) && arrived "$1"; then PART="; not all could be fetched: $why"; return 0; fi
@@ -289,15 +289,15 @@ fits() {
     path="${list[i + 1]}"
     if [[ "${list[i]}" == :160000* ]]; then
       inside=("$FOLDER/$path"/*)
-      (( ${#inside[@]} == 0 )) || { left "the submodule $(_copies_shown "$path" 160) changes with them"; return 1; }
+      (( ${#inside[@]} == 0 )) || { left "the submodule $(copies_shown "$path" 160) changes with them"; return 1; }
     elif [[ "${list[i]}" == :??????' 160000 '* ]]; then
       # A new one. git leaves what is there and is not its own, which would lie in it.
       g --literal-pathspecs ls-files --others -- "$path" || { left "$(reason)"; return 1; }
-      [[ -z "$GOT" ]] || { left "$(_copies_shown "$path" 160) is in the way"; return 1; }
+      [[ -z "$GOT" ]] || { left "$(copies_shown "$path" 160) is in the way"; return 1; }
     fi
     dir="$FOLDER/${path%"${path##*/}"}"; dir="${dir%/}"
     until [[ "$dir" == "$FOLDER" || ( -d "$dir" && ! -L "$dir" ) ]]; do dir="${dir%/*}"; done
-    [[ -n "${may["$dir"]:-}" || -w "$dir" ]] || { left "$(_copies_shown "$path" 160) changes with them, and is read-only here"; return 1; }
+    [[ -n "${may["$dir"]:-}" || -w "$dir" ]] || { left "$(copies_shown "$path" 160) changes with them, and is read-only here"; return 1; }
     may["$dir"]=1
     [[ "${list[i]}" == *' D' ]] || written+=("$path")
   done
@@ -318,7 +318,7 @@ move() {
     # them then, without their filters, and a set with one LFS file would never be free
     # again. git status looks once more and writes the index anew. What it finds now came
     # with the move: a file not stored as .gitattributes says, or two names that are one here.
-    line="was brought up to date: ${WITHOUT#, without } on $(_copies_shown "$2")"
+    line="was brought up to date: ${WITHOUT#, without } on $(copies_shown "$2")"
     sleep 1
     if changes && [[ -z "$GOT" ]]; then tell "$line"
     else tell "$line; but git status shows changes there now, so it counts as unfinished"; fi
@@ -327,8 +327,8 @@ move() {
   while LC_ALL=C IFS= read -r line; do
     [[ "$line" != $'\t'* ]] || { first="${first:-${line#$'\t'}}"; more=$(( more + 1 )); }
   done < "$ERR"
-  if (( more > 0 )); then left "$(_copies_shown "$first" 160) and $more more are in the way"; return; fi
-  if (( more == 0 )); then left "$(_copies_shown "$first" 160) is in the way"; return; fi
+  if (( more > 0 )); then left "$(copies_shown "$first" 160) and $more more are in the way"; return; fi
+  if (( more == 0 )); then left "$(copies_shown "$first" 160) is in the way"; return; fi
   line="$(reason)"
   if changes && [[ -z "$GOT" ]]; then left "$line"
   else tell "stopped halfway to ${WITHOUT#, without }, which git status there shows: $line"; fi
@@ -342,8 +342,8 @@ refresh() {
   g symbolic-ref -q refs/remotes/origin/HEAD; default="${GOT#refs/remotes/origin/}"
   [[ -n "$default" ]] || { left "its default branch is not known, which git remote set-head origin -a finds out"; return; }
   [[ -n "$branch" ]] || { left "it is on no branch"; return; }
-  main="$(_copies_shown "$default")"
-  [[ "$branch" == "refs/heads/$default" ]] || { left "it is on $(_copies_shown "${branch#refs/heads/}"), not on $main"; return; }
+  main="$(copies_shown "$default")"
+  [[ "$branch" == "refs/heads/$default" ]] || { left "it is on $(copies_shown "${branch#refs/heads/}"), not on $main"; return; }
   g rev-parse -q --verify "refs/remotes/origin/$default^{commit}"; old="$GOT"
   # The branch is asked for by name as well, beside what the settings say. Else a remote that
   # has given it another name would look like one with nothing new, for good.

