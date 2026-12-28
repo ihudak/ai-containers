@@ -573,7 +573,7 @@ printf 'x\n' > "$O/linked-notes"
 make
 stands "exclude_link: an info/exclude that leads out of the original does not count, as in a container"
 no_file "exclude_link: so the file it hides stays out" linked-notes
-is "exclude_link: both are said, on one line" "1 1" "$(wc -l < "$TMP/err" | tr -d ' ') $(grep -c "^WARNING: links in the original's git directory are not followed.*\.git/info/[a-z]* and 1 more$" "$TMP/err")"
+is "exclude_link: both are said, on one line" "1 1" "$(wc -l < "$TMP/err" | tr -d ' ') $(grep -c "^WARNING: links in the original's git directory are not followed.*\.git/info/[^ ]* and 1 more$" "$TMP/err")"
 mkdir "$O/shared"; printf 'linked-notes\nshared\n' > "$O/shared/exclude"; ln -sf ../../shared/exclude "$O/.git/info/exclude"; rm -f "${O:?}/.git/info/attributes"
 make
 stands "exclude_link: nor does one that leads to a file in the original"
@@ -1056,7 +1056,7 @@ script_again
 # A folder that its owner may not enter, as one of root's that all others may: here the copy's
 # owner is another.
 world owner_out; mkdir -p "$O/ignored/theirs"; printf 'x\n' > "$O/ignored/theirs/f"; chmod 755 "$O/ignored/theirs"
-mkdir "$TMP/their_stat"; printf '#!/usr/bin/env bash\n%q "$@" | sed "s/ 755$/ 55/"\n' "$(command -v stat)" > "$TMP/their_stat/stat"; chmod +x "$TMP/their_stat/stat"
+mkdir "$TMP/their_stat"; for f in stat gnustat; do ! i="$(type -P "$f")" || { printf '#!/usr/bin/env bash\n%q "$@" | sed "s/ 755$/ 55/"\n' "$i" > "$TMP/their_stat/$f"; chmod +x "$TMP/their_stat/$f"; }; done
 if [[ "$OSTYPE" != darwin* ]]; then PATH="$TMP/their_stat:$PATH" make; is "owner_out: whoever has the copy can enter it" "0 555 x" "$RC $(p_stat_mode "$C/ignored/theirs") $(cat "$C/ignored/theirs/f")"; chmod -R u+rwX "$C"; else skip "owner_out: only root can make such a folder"; fi
 # git-lfs in the user's own settings, and not on this machine.
 world lfs_nowhere; commit_in "$O" .gitattributes '*.bin -text'; commit_in "$O" b.bin pointer; commit_in "$O" .gitattributes '*.bin filter=lfs'; g "$O" push -q origin main
@@ -1788,7 +1788,7 @@ for f in ./tools/srv "$O/tools/srv" "file://$O/tools/srv" "$TMP/shared.git"; do 
   cp "$TMP/pushes.config" "$O/.git/config"; g "$O" config "remote.origin.$i" "$f"; g "$O" config remote.up.url "$f"; g "$O" config remote.gone.fetch '+refs/heads/*:refs/remotes/gone/*'
   make; pushed origin up gone
   unspied "pushes: ${f/"$TMP"/…} as origin's $i: a push from the copy on the host runs nothing"
-  is "pushes: which is said, and a container has the address" "0 1 $f" "$RC $(grep -c ": remote\.[a-z]*\.[a-z]* and [12] more$" "$TMP/push") $(s "remote.origin.$i")"
+  is "pushes: which is said, and a container has the address" "0 1 $f" "$RC $(grep -c ": remote\.[^ ]* and [12] more$" "$TMP/push") $(s "remote.origin.$i")"
 done; done
 mounted; pushed; is "pushes: the premise, such an address runs one" 1 "$([[ -s "$TMP/ran" ]] && echo 1)"; rm -f "${TMP:?}/ran"
 cp "$TMP/pushes.config" "$O/.git/config"; make; mounted; printf 'x\n' >> "$C/a.txt"; g "$C" commit -qam x; g "$C" push -q
@@ -3083,6 +3083,13 @@ is "memory: each git has a limit" "0 1g" "$RC $(sort -u "$TMP/limits.git" | tr '
 world still; mkdir -p "$O"/ignored/{1,2,3}/4; printf 'x\n' > "$O/ignored/1/4/f"
 changed_script -e 's/ SAY_AT=120$/ SAY_AT=0/'; make; script_again
 is "still: it says that it goes on, and where" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0 minutes, and at /.*still.* now\. Without the files that git ignores it takes less (--no-ignored; ' "$TMP/err")"
+# What is told of the folders is a list as well: its length has nothing to do with how large a ref
+# may be; and where one of those who copy is ended there is no copy.
+world told; for (( i = 0; i < 60; i++ )); do mkdir -p "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")"; git -C "$O" rev-parse HEAD > "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")/topic"; done; mkdir -p "$O/ignored/die"; printf 'x\n' > "$O/ignored/die/f"
+changed_script -e 's/SKIP=locked LIMIT=4096 /SKIP=locked LIMIT=1 /'; make; script_again
+is "told: of many folders in refs/ all are there" "0 61" "$RC $(c for-each-ref --format='%(refname)' refs/remotes/origin | grep -vc 'origin/HEAD$')"
+changed_script -e 's/^    still_at "${JOB_AT\[j\]}"$/    [[ "${JOB_AT[j]}" != *\/die ]] || kill -KILL "$BASHPID"/'; make; script_again
+refused "told: one of those who copy is ended" 5 "" "the ignored files cannot be copied: a cp was ended"
 # Another disk that is mounted in an ignored folder. (By a table of mine: nobody may mount here.)
 world mounted_in; mkdir -p "$O/ignored/disk one/x" "$O/ignored/two" "$O/sub"; for f in "ignored/disk one/x/f" ignored/two/f; do printf 'x\n' > "$O/$f"; done; printf '%s\n' "1 2 0:3 / / rw - ext4 x rw" "3 2 0:4 / $(p_realdir "$O" | sed 's/ /\\040/g')/ignored/disk\\040one rw - nfs x:/y rw" > "$TMP/table"
 changed_script -e "s,/proc/self/mountinfo,$TMP/table,g"; make; script_again
