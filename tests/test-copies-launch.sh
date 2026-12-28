@@ -1249,10 +1249,12 @@ case_copy_turns_on() {
   is "copy_turns_on: unfinished work and all" x "$(cat "$SETS/bookstore/1/bookstore/work.txt")"
   says "copy_turns_on: and says which set it is" "COPIES: set 1: specs, bookstore, ui"
   # The child that asks for the copies of a set can die before it has said anything.
+  printf 'mine\n' > "$SETS/bookstore/1/specs/work.txt"
   children_die "$LAUNCHER/copies-lib.sh" copies_repos || scaffold "a library whose children die"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/ui" restricted .. --copy 1
   has_not "copy_turns_on: where that got lost, no original is shared in the place of its copy" "$DEV/ui:/workspace/ui:rw" "$DEV/bookstore:/workspace/bookstore:rw"
   has "copy_turns_on: but the copies are there" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" "$SETS/bookstore/1/ui:/workspace/ui:rw"
+  is "copy_turns_on: and none is taken for a new one, and removed with the work in it" mine "$(cat "$SETS/bookstore/1/specs/work.txt" 2>&1)"
   cp -p "$ENGINE_DIR/copies-lib.sh" "$LAUNCHER/copies-lib.sh"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted .. --copy 1
   has "copy_turns_on: nor does SANDBOX_COPIES=specs leave a copy out that the set has" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw"
