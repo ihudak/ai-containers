@@ -542,9 +542,10 @@ rm -rf "${TMPDIR:?}"/copy-wall.*
 program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
 began=$SECONDS; COPY_WALL_TEST_NET=3 SANDBOX_COPIES_MINUTES=7 wall; took=$(( SECONDS - began ))
 is "net: one that goes on is ended, and that is no stop of the user's" 1 "$RC"
-has "net: and it is said why, and what to do" "$ERR" "ERROR: making this copy took longer than 7 minutes, and was ended. SANDBOX_COPIES_MINUTES=14 gives it more. Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+has "net: and it is said why, and what to do" "$ERR" "ERROR: making this copy took longer than 7 minutes, and was ended. SANDBOX_COPIES_MINUTES=14 gives it more. Without the files that git ignores it takes less: SANDBOX_COPIES_IGNORED=off in sandbox.local.env"
 (( took >= 3 && took < 20 )) && goes "$P" && pass "net: after its time, and nobody is left ($took s)" || fail "net: after its time, and nobody is left: $took s"
 program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
+COPY_WALL_TEST_NET=1 SANDBOX_COPIES_MINUTES=1 wall; has "net: one minute is no more than one" "$ERR" "took longer than 1 minute, and was ended. SANDBOX_COPIES_MINUTES=2 gives it more. Without"
 COPY_WALL_TEST_NET=1 SANDBOX_COPIES_MINUTES=1440 wall; has "net: the longest time there is" "$ERR" "took longer than 1440 minutes, and was ended. It can have no more. Without"
 program 'mkdir "$1"; sleep 1; echo done'
 COPY_WALL_TEST_NET=20 wall; is "net: one that ends in time is not touched" "0 done|" "$RC $OUT|$ERR"

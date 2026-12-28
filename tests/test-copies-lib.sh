@@ -664,7 +664,7 @@ $P/1/specs
 bookstore|$O/bookstore|specs|$O/specs|" "$OUT"
 [[ "$(cat "$P/.sets/1/made.specs")" =~ ^[0-9]{10}\.[0-9]{9}$ ]] && pass "ensure: the moment is on record" || fail "ensure: the moment is on record: $(cat "$P/.sets/1/made.specs")"
 lib 'copies_judge 1 --ignored'; is "ensure: and what came along is not newer" "" "$(piped | grep IGNORED)"
-is "ensure: the records" "as-made container launch made.bookstore made.specs original.bookstore original.specs path.bookstore path.specs" "$(cd "$P/.sets/1" && echo *)"
+is "ensure: the records" "as-made container folder.bookstore folder.specs launch made.bookstore made.specs original.bookstore original.specs path.bookstore path.specs" "$(cd "$P/.sets/1" && echo *)"
 is "ensure: where the container has it" "$WS/bookstore-1" "$(cat "$P/.sets/1/path.bookstore")"
 is "ensure: ignored files come along" secret "$(cat "$P/1/bookstore/local.env")"
 pick; is "ensure: a set just made is free" "1|" "$OUT"
@@ -739,11 +739,25 @@ lib 'copies_pick ""; copies_ensure 1 "$1/folds" /workspace/x &
   [[ -z "$(jobs -pr)" ]] || echo hangs; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$copying"
   copy="$COPIES_PROJECT/1/folds"
   [[ "$copy/.git/HEAD" -ef "$copy/.git/head" ]] || { command ln "$copy/.git/HEAD" "$copy/.git/head"; command rm -f "$copy/readme.md"; command ln "$copy/README.md" "$copy/readme.md"; }
-  _copies_one_file "$1/folds" "$copy" & asking=$!
+  _copies_one_file "$copy" & asking=$!
   for (( i = 0; i < 200; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
   [[ -z "$(jobs -pr)" ]] || echo waits; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$asking"; echo "found $?"' "$O" "$TMP/its-pipe"
 is "never_free_again: a pipe among the original's settings holds up nothing" "found 0" "$OUT"
 git config --file "$O/folds/.git/config" --unset include.path; rm -f "$TMP/its-pipe"
+# A tree that has itself in it ten times over, and that again, ten steps deep: each object is as it
+# should be, and nobody can list the files. The line is a hint, so there is none.
+world
+lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x; copy="$COPIES_PROJECT/1/specs"
+  tree="$(git -C "$copy" rev-parse "refs/remotes/origin/main^{tree}")"
+  for (( i = 0; i < 10; i++ )); do tree="$(for n in a b c d e f g h i j; do printf "040000 tree %s\t%s\n" "$tree" "$n"; done | git -C "$copy" mktree)"; done
+  git -C "$copy" update-ref refs/remotes/origin/main "$(git -C "$copy" -c user.name=t -c user.email=t@example.invalid commit-tree -m x "$tree")"
+  [[ "$copy/.git/HEAD" -ef "$copy/.git/head" ]] || command ln "$copy/.git/HEAD" "$copy/.git/head"
+  _copies_one_file "$copy" & asking=$!
+  for (( i = 0; i < 600; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
+  if [[ -n "$(jobs -pr)" ]]; then echo "has no end"; kill -KILL "$asking"; else rc=0; wait "$asking" || rc=$?; echo "none $rc"; fi
+  for (( i = 0; i < 200; i++ )); do ps -A -o args= | grep "[l]s-tree -r -z --name-only refs" >/dev/null || break; sleep 0.05; done
+  (( i < 200 )) || echo "git goes on"' "$O"
+is "never_free_again: a tree without an end: no line, and nothing goes on" "none 1" "$OUT"
 
 # ── What the container gets in the place of a copy's settings and hooks ──────
 
@@ -1216,7 +1230,7 @@ says "ensure: somebody at work there: later" "somebody keeps changing it" "try a
 
 # says_what <copy-make.sh>: its functions that say what a copy may have, for a stand-in that starts
 # it: the library reads them there.
-says_what() { sed -n '/^typed() {/,/^}/p;/^address() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$1"; }
+says_what() { sed -n '/^typed() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$1"; }
 
 # An engine whose copy-make.sh is the real one, and then $TMP/spoil, which has the copy in d and
 # the container's folder in s: as if a container's program had taken it over. What a copy may
@@ -1256,8 +1270,7 @@ spoilt=(
   specs '.git/config is no plain file'      'rm "$d/.git/config"; mkfifo "$d/.git/config"'
   specs '.git/config is no plain file'      'rm "$d/.git/config"; ln -s "$TMP/key" "$d/.git/config"'
   specs '.git/config is no plain file'      'chmod 0 "$d/.git/config"'
-  specs '.git/config is too long'           'head -c 300000 /dev/zero | tr "\0" "#" >> "$d/.git/config"'
-  specs '.git/config is too long, or no text' 'printf "\tname = x\0\n" >> "$d/.git/config"'
+  specs '.git/config is no text' 'printf "\tname = x\0\n" >> "$d/.git/config"'
   specs 'core.fsmonitor is set in .git/config, as in no copy'  'git -C "$d" config core.fsmonitor "touch $TMP/ran"'
   specs 'core.pager is set in .git/config, as in no copy'      'git -C "$d" config core.pager "touch $TMP/ran"'
   specs 'core.worktree is set in .git/config, as in no copy'   'git -C "$d" config core.worktree "$TMP"'
@@ -1265,6 +1278,10 @@ spoilt=(
   specs 'include.path is set in .git/config, as in no copy'    'git -C "$d" config include.path "$TMP/key"'
   specs 'remote.origin.url is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.url "ext::touch $TMP/ran"'
   specs 'remote.origin.url is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.url "$TMP/orig/specs"'
+  specs 'remote.origin.url is set in .git/config, as in no copy' 'git config --file "$d/.git/config" remote.origin.url ssh://git@example.com/x.git'
+  specs 'remote.origin.url is not set in .git/config, as in each copy' 'git config --file "$d/.git/config" --unset remote.origin.url'
+  specs 'fetch.output is not set in .git/config, as in each copy' 'git config --file "$d/.git/config" --unset fetch.output'
+  outer 'fetch.parallel is not set in .git/modules/plain/two/config, as in each copy' 'git config --file "$d/.git/modules/plain/two/config" --unset fetch.parallel'
   specs 'remote.origin.push is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.push "+refs/heads/main"'
   specs 'branch.main.remote is set in .git/config, as in no copy' 'git -C "$d" config branch.main.remote "ext::x"'
   specs 'filter.x.clean is set in .git/config, as in no copy'  'git -C "$d" config filter.x.clean "touch $TMP/ran"'
@@ -1308,26 +1325,29 @@ spoilt=(
   outer '.git/modules/plain/x has no place there' 'mkdir "$d/.git/modules/plain/x"'
   outer 'container/modules is no folder' 'mv "$s/modules" "$s/m"; ln -s m "$s/modules"'
 )
-# Those that a copy has to have, where this copy-make.sh writes them.
-if bash -c 'eval "$1"; typed fetch.output only-from-the-container' _ "$(says_what "$ENG/copy-make.sh")"; then
-  spoilt+=(specs 'fetch.output is not set in .git/config, as in each copy' 'git config --file "$d/.git/config" --unset fetch.output'
-    outer 'fetch.parallel is not set in .git/modules/plain/two/config, as in each copy' 'git config --file "$d/.git/modules/plain/two/config" --unset fetch.parallel')
-else pass "as_it_should: a fetch on the host: skipped, this copy-make.sh does not write it"; fi
 for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
   [[ "${spoilt[i + 2]}" != chmod* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
   printf '%s\n' "${spoilt[i + 2]}" > "$TMP/spoil"; from="$O/specs"; [[ "${spoilt[i]}" == specs ]] || from="$K/${spoilt[i]}"
   world; rm -f "${TMP:?}/ran"; began=$SECONDS
   taken "$from"
   is "as_it_should: $(( i / 3 )): ${spoilt[i + 1]}: no copy, and nothing stays" "1||" "$RC|$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/[!l]*")"
-  says "as_it_should: $(( i / 3 )): and why" "ERROR: the copy of $from is not what it should be: " "${spoilt[i + 1]}" 'docs/container-copies.md says what to do, under "A damaged .git"'
+  says "as_it_should: $(( i / 3 )): and why" "ERROR: the copy of $from is not what it should be: " "${spoilt[i + 1]}" 'docs/container-copies.md (in your ai-containers folder) says what to do, under "A damaged .git"'
   [[ ! -e "$TMP/ran" ]] && (( SECONDS - began < 25 )) && pass "as_it_should: $(( i / 3 )): nothing ran, and nobody waited" || fail "as_it_should: $(( i / 3 )): something ran, or it took $(( SECONDS - began )) s"
 done
 silent_on "as_it_should: a file of the host's is not shown" "a key"
+# An honest one with settings that nobody has: a fresh clone would not help.
+: > "$TMP/spoil"; cp -R "$O/specs" "$K/long"
+for (( i = 0; i < 4500; i++ )); do printf '\tfetch = +refs/heads/%s-%s:refs/remotes/origin/%s-%s\n' some-long-name "$i" some-long-name "$i"; done > "$TMP/lines"
+{ echo '[remote "origin"]'; cat "$TMP/lines"; } >> "$K/long/.git/config"
+world; taken "$K/long"
+is "as_it_should: settings that are too long: no copy" "1||" "$RC|$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/[!l]*")"
+says "as_it_should: and that they are" "ERROR: the settings of $K/long are longer than 256 KB" "With a shorter .git/config it can be copied"
+silent_on "as_it_should: and not that something is damaged" "damaged"
 
 # ── The wall around the copying ──────────────────────────────────────────────
 
 # What each failure ends with.
-read_on='If it stays so, read on in docs/container-copies.md: When a copy cannot be made'
+read_on='If it stays so, read on in docs/container-copies.md (in your ai-containers folder): When a copy cannot be made'
 
 # An engine whose wall is a script of the case's: $TMP/walled says what it was handed.
 # The folder of the copy is there by then, and copy-make.sh here is one that takes that.
@@ -1477,7 +1497,9 @@ look '[user]'
 is "none_there: a .git without an origin: no-origin" yes "$(none_there "$TMP/look/r" no-origin)"
 for word in not-git not-top "" "no-origin "; do is "none_there: a .git without an origin: [$word]" no "$(none_there "$TMP/look/r" "$word")"; done
 : > "$TMP/look/r/.git/commondir"; is "none_there: branches elsewhere" no "$(none_there "$TMP/look/r" no-origin)"
-look '[user]'; : > "$TMP/look/r/.git/config.worktree"; is "none_there: settings in another file" no "$(none_there "$TMP/look/r" no-origin)"
+look '[user]'; echo '[core]' > "$TMP/look/r/.git/config.worktree"; is "none_there: settings in another file" no "$(none_there "$TMP/look/r" no-origin)"
+look '[user]'; : > "$TMP/look/r/.git/config.worktree"; echo ./ > "$TMP/look/r/.git/commondir"; is "none_there: the two files that each launch leaves there" yes "$(none_there "$TMP/look/r" no-origin)"
+printf './\n\0' > "$TMP/look/r/.git/commondir"; is "none_there: more in one of them than that" no "$(none_there "$TMP/look/r" no-origin)"
 for text in $'[remote "origin"]\n\turl = /x' $'[Remote "Origin"]' $'[include]\n\tpath = x' $'[IncludeIf "gitdir:/"]\n\tpath = x' "$(printf '#%0300000d' 0)"; do
   look "$text"; is "none_there: settings with ${text:0:12}" no "$(none_there "$TMP/look/r" no-origin)"
 done

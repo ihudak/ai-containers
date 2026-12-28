@@ -101,6 +101,8 @@ EXTRA_MOUNTS="~/dev/ui:copy ~/dev/lib:ro"
 
 In the container, this copy is at `/workspace/ui`, the usual place. Only the project folder gets a number.
 
+If you take the mark away later, or start a container without `SPECS_PATH`, a set can still have a copy of that folder, with work in it. The launch then says so in one line, and what to add to get it back.
+
 The mark works with `specs` and with `on`. If copies are off, the folder is mounted as usual, and an agent can write to it. The launch then says that the mark has no effect.
 
 ## A day with three containers
@@ -316,7 +318,7 @@ Sometimes the first message says `in use by a launch` and names no container. Th
 
 **An old `runme.sh` does not pass these arguments on.** Look at the last line of yours. In a new one it is `./sandbox.sh "$@"`. If the `"$@"` is missing, `./runme.sh --copy 3` starts without `--copy 3`. When copies are on, a `NOTE:` tells you so, and gives you the line to use in your project. When copies are off, it works in your own folders and says nothing.
 
-Use the line of the `NOTE:`, with the number of your set in the place of the 3. For example: `cd ~/dev/bookstore/.ai-containers && ./sandbox.sh --copy 3 restricted ..`. All other lines of a launch, and of `./copies.sh`, name the command that works in your project.
+Use the line of the `NOTE:`, with the number of your set in the place of the 3. For example: `cd ~/dev/bookstore/.ai-containers && ./sandbox.sh --copy 3 restricted ..`. If somebody has changed your `runme.sh`, the `NOTE:` also says how to mend it, once. All other lines of a launch, and of `./copies.sh`, name the command that works in your project.
 
 ### Getting a branch into a set
 
@@ -617,6 +619,8 @@ cp -Rp bookstore-old/.ai-containers/. bookstore/.ai-containers/
 ```
 
 The last two lines bring your settings for the containers. Copy other files that git ignores as well, if you need them, for example `.env`. The sets that you have already stay as they are, and still belong to this project.
+
+If you put **another** repository there instead, it gets copies of its own. The launcher sees that by the address of `origin`, and says so.
 
 **Commits that you did not push, and stashes.** If the old folder has some, bring them over too. First look whether its `.git` is really its own:
 
