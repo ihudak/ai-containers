@@ -117,7 +117,7 @@ EXTRA_MOUNTS="~/dev/ui:copy ~/dev/lib:ro"
 
 In the container, this copy is at `/workspace/ui`, the usual place. Only the project folder gets a number.
 
-Before you take the mark away again, finish the work in that copy. Without the mark, a container does not get this copy any more, also not with `--copy`. If it is too late, write the mark back, start the set with `--copy` and its number, and push.
+Before you take the mark away again, finish the work in that copy. Without the mark, a container does not get this copy any more, also not with `--copy`. If there is still work in it, the launch says so, and how to get it back: `set 2 has a copy of /home/you/dev/ui as well, which this launch does not name. To have it too, add /home/you/dev/ui:copy to EXTRA_MOUNTS`. The same can happen with your specs, if a launch does not know `SPECS_PATH`.
 
 The mark works with `specs` and with `on`. If copies are off, the folder is mounted as usual, and an agent can write to it. The launch then says that the mark has no effect.
 
@@ -246,7 +246,7 @@ The sets are not made anew, so this is quick. And set 3 has what was merged in t
 
 ## What counts as unfinished
 
-A set is free when no launch has it, and **every** repository in it is finished. If one repository is not, the launch names it in brackets, and says why. `./copies.sh list` uses nearly the same words. **The line of a launch can be short.** Then it ends with `and perhaps more: ./copies.sh list`. That command always shows everything. Look there before you delete a branch.
+A set is free when no launch has it, and **every** repository in it is finished. If one repository is not, the launch names it in brackets, and says why. `./copies.sh list` uses nearly the same words. **The line of a launch can be short.** Then it ends with `and perhaps more: ./copies.sh list`. That command always shows everything. Look there before you delete a branch. If more than four sets have unfinished work, the launch names three of them, and says how many more there are.
 
 This table explains the words. To do something about it, start a container with this set (`./runme.sh --copy 1`), and type the commands there, in the folder of that repository:
 
@@ -374,7 +374,7 @@ Sometimes the first message says `in use by a launch` and names no container. Th
 
 **An old `runme.sh` does not pass these arguments on.** Look at the last line of yours. In a new one it is `./sandbox.sh "$@"`. If the `"$@"` is missing, `./runme.sh --copy 3` starts without `--copy 3`. When copies are on, a `NOTE:` tells you so. When copies are off, it works in your own folders and says nothing.
 
-`./sync-to-projects.sh` replaces an old `runme.sh` by itself, but not one that somebody has edited. Mend that one once: open it in an editor, and write `./sandbox.sh "$@"` in the place of the line that starts `sandbox.sh`. Until then you can start without `runme.sh`, in the `.ai-containers` folder of your project:
+`./sync-to-projects.sh` replaces an old `runme.sh` by itself, but not one that somebody has edited. Mend that one once: open it in an editor, and write `./sandbox.sh "$@"` in the place of the line that starts `sandbox.sh`. If that line had a network mode or a folder in it, for example `./sandbox.sh restricted ..`, write them into `sandbox.local.env`: `SANDBOX_MODE=restricted` and `SANDBOX_WORKDIR=..`. The `NOTE:` gives you these lines. Until then you can start without `runme.sh`, in the `.ai-containers` folder of your project:
 
 ```bash
 ./sandbox.sh --copy 3
@@ -563,7 +563,9 @@ SANDBOX_COPIES_IGNORED=off
 
 It counts for copies that are made from now on. An agent then has to install the packages of the project itself.
 
-**A copy keeps the settings and hooks of the day when it was made.** If you change `.git/config` or a hook in your own folder, or the address of `origin`, the sets that are there do not get the change. A new set does: `./runme.sh --copy new`. Or remove the old one with `./copies.sh rm`, and launch again.
+**A copy keeps the settings and hooks of the day when it was made.** If you change `.git/config` or a hook in your own folder, or the address of `origin`, the sets that are there do not get the change. A new set does: `./runme.sh --copy new`. Or remove the old one with `./copies.sh rm`, and launch again. If the address of `origin` has changed, the launch tells you: `has the origin that it was made with`.
+
+**If you put another repository in the same place,** it gets a copy of its own. The launcher sees it by the address of `origin`, and a `NOTE:` says `is another repository than when set 1 was made`. The old copy stays on your disk, but no container gets it.
 
 **What stays shared.** Some folders are not copied, and the launch says why in one line for each of them. For example:
 
@@ -574,6 +576,8 @@ NOTE: /home/you/dev/docs/sub is shared, not copied: it is a folder in a git repo
 NOTE: /home/you/dev/app is shared, not copied: it is attached as the repository app as well. So every container works in the folder itself
 NOTE: @lib is shared, not copied: it is a registered repository (@name), and those are not copied. So every container works in the repository itself
 ```
+
+If there is no folder that could be copied, for example with `SANDBOX_COPIES=specs` and no `SPECS_PATH`, the launch says `nothing is copied`, and why.
 
 **In two cases the launch stops instead,** because you expect a copy: if the folder has the mark `:copy`, or if the launch needs a new copy of it, and another set has one already. A set that has its copy already still works.
 
@@ -905,7 +909,7 @@ Each set has a path of its own, so Claude Code sees a new folder. It asks once f
 Your files stay in the set. If the container has ended, the next launch sees that nobody has the set any more, and looks whether anything is unfinished in it. If the container still runs without its terminal, the set stays in use: `docker ps` shows the container, and `docker stop <name>` ends it.
 
 **What happens if I press Ctrl-C?**
-While a copy is being made: nothing is launched, and the next launch removes the half copy. Your own folder is not affected. During the update at the start: you get your prompt. If nothing happens after Ctrl-C, press it again. A copy that is still waiting for the server stays as it was, and one line says so. A copy that is just being changed is finished first. While the launcher looks at the set at the end: the next launch looks again.
+While a copy is being made: `stopped. Nothing was launched, and the next launch removes the half copy`. Your own folder is not affected. During the update at the start: you get your prompt. If nothing happens after Ctrl-C, press it again. A copy that is still waiting for the server stays as it was, and one line says so. A copy that is just being changed is finished first. While the launcher looks at the set at the end: the next launch looks again.
 
 **I closed my laptop while a copy was being made. What now?**
 A copy has 60 minutes, and the time in which the laptop sleeps counts too. So the launch can say that they are over. Nothing is lost: launch again.
