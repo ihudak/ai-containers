@@ -404,6 +404,7 @@ mkset() {
   for o in "${@:3}"; do
     r="$(basename "$o")"; mkdir -p "$d/$n/$r/.ai-containers" "$d/.sets/$n/launcher/$r/.ai-containers"; printf 'work\n' > "$d/$n/$r/file"
     printf 'theirs\n' > "$d/.sets/$n/launcher/$r/.ai-containers/file"; : > "$d/.sets/$n/launcher/$r/made"
+    : > "$d/.sets/$n/launcher/$r/sums"; echo "of a launcher with twins" > "$d/$n/@needs-a-newer-ai-containers"
     printf '%s\n' "$o" > "$d/.sets/$n/made.$r"
     printf '/workspace/%s\n' "$r" > "$d/.sets/$n/path.$r"
     printf '%s\n' "$o" > "$d/.sets/$n/original.$r"

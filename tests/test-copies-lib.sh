@@ -2370,7 +2370,7 @@ is "twin: made beside the records" "0|$TWIN" "$OUT"
 is "twin: as the copy has it: every name, link, mode and byte" "$was" "$(looks_like "$TWIN")"
 is "twin: a link stays a link" "$TMP/outside/file" "$(readlink "$TWIN/link")"
 is "twin: nothing is said of it" "" "$(said)"
-is "twin: the copy's own folder is not touched" "" "$(find "$P/1" -cnewer "$TMP/before")"
+is "twin: the copy's own folder is not touched" "" "$(find "$P/1/team" -cnewer "$TMP/before")"
 is "twin: nobody else may look into it" "700 700" "$(p_stat_mode "$P/.sets/1/launcher") $(p_stat_mode "$P/.sets/1/launcher/team")"
 is "twin: nothing is left of the making" "" "$(find "$P/.sets" -name '.asked*')"
 echo work > "$TWIN/sandbox.conf"; echo later > "$P/1/team/.ai-containers/sandbox.conf"; twin
@@ -2604,6 +2604,17 @@ pick; silent_on "twin_merged: and not by a launch that passes over the set" NOTE
 team_twin; lib 'copies_after_session 1'; silent_on "twin_merged: nothing where no branch changes it" NOTE
 bidi_b=$'b\xe2\x80\xae'; team_twin; g "$P/1/team" checkout -qb "$bidi_b"; echo x >> "$TWIN/sandbox.sh"; theirs commit -qam mine; for i in 1 2 3 4; do g "$P/1/team" branch "c$i"; done
 lib 'copies_after_session 1'; is "twin_merged: names as any other from a container, three branches, and how many more" "NOTE: b? in team|NOTE: c1 in team|NOTE: c2 in team|NOTE: and 2 more branches change it: look at these as well" "$(grep NOTE "$TMP/err" | sed 's/ changes.*//' | paste -sd '|' -)"
+
+# A launcher from before there were twins takes no set that has one, nor removes it with nothing said: it
+# knows of no such file in a set's folder.
+team; twin; NEWER="$P/1/@needs-a-newer-ai-containers"; there "twin_newer: there is a file that stops an older launcher" "$NEWER"
+is "twin_newer: which says what it is" 1 "$(grep -c 'an older version' "$NEWER" 2>/dev/null)"
+free_or "twin_newer: to this one the set is free" "0|"; describe; is "twin_newer: and has nothing unfinished in it" "0|" "$RC|$OUT"
+rm -f "${NEWER:?}"; twin; there "twin_newer: the next launch puts it back" "$NEWER"
+lib 'copies_hold 1; copies_undo 1 team'; not_there "twin_newer: it goes with the last twin of the set, and the folder too" "$P/1"
+team_twin; rm -rf "${P:?}/1/team"; pick; is "twin_newer: a set with nothing else in it is a new one" "1|1" "$OUT"
+team; mkdir "$P/1/@needs-a-newer-ai-containers"; twin; is "twin_newer: where that cannot be written, there is no twin" "1|" "$OUT"
+team; cps 'echo "cp: x: No space left on device" >&2; exit 1'; PATH="$TMP/cps:$PATH" twin; not_there "twin_newer: nor is it there without one" "$P/1/@needs-a-newer-ai-containers"
 
 # It goes with the copy.
 team_twin; lib 'copies_drop 1'; is "twin_goes: with its set" "0|[!p]*" "$RC|$(cd "$P/.sets" && echo [!p]*)"

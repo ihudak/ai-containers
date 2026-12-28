@@ -483,7 +483,7 @@ cli list; says_not "list_sizes: only where it is asked for" "($size)" "free less
 # What the set's containers have for .ai-containers is the set's too.
 twin() {  # <n>: as copies_launcher makes it
   local at="$P/.sets/$1/launcher/bookstore"
-  own "$at"; mkdir -p "$P/$1/bookstore/.ai-containers" "$at/.ai-containers"; : > "$at/made"; echo made > "$P/.sets/$1/launcher.bookstore"; sleep 0.02
+  own "$at"; mkdir -p "$P/$1/bookstore/.ai-containers" "$at/.ai-containers"; : > "$at/made"; : > "$at/sums"; echo made > "$P/.sets/$1/launcher.bookstore"; echo "of a launcher with twins" > "$P/$1/@needs-a-newer-ai-containers"; sleep 0.02
 }
 world 1; twin 1; head -c 3000000 /dev/zero > "$P/.sets/1/launcher/bookstore/.ai-containers/large"; cli list --sizes
 is "list_sizes: with what its containers have for .ai-containers" "     $P/1  ($(du -shc "$P/1" "$P/.sets/1/launcher" | tail -n 1 | cut -f1 | tr -d ' '))" "$(grep "^     $P/1" <<< "$OUT")"

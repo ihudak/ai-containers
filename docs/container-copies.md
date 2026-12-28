@@ -688,6 +688,8 @@ The copies are ordinary folders on your machine:
 
 So the path is always: the folder for the copies, the project, the number of the set, the repository. If you have two projects with the same name, the folder of the second one gets an addition to its name.
 
+Beside the copies of a set there is a small file, `@needs-a-newer-ai-containers`. Leave it there. If you start an older version of ai-containers in your project, for example after you checked out an old branch, that version does not know [the set's own `.ai-containers`](#the-folder-ai-containers-in-a-copy). Because of this file it says that the set could not be checked, and leaves it alone.
+
 You can open a copy in your editor, in the Finder or in Obsidian, also while its container runs. You see at once what the agent changes.
 
 Three things to know:

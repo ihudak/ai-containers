@@ -218,7 +218,12 @@ in that place, writable, the *twin*: `.sets/<n>/launcher/<repository>/.ai-contai
   as changed after a sync, since that folder stays as it was made.
 - *Everything that says whether a set is free sees the twin in that place*, and what
   concerns git on the host sees the copy's own. What the user changes in the copy's own is
-  hidden from the container, so it is compared with the twin, and holds the set.
+  hidden from the container, so it is compared with checksums from when the twin was made, and
+  with the twin, and holds the set. A list that a walk did not finish never counts as
+  "nothing there".
+- *A launcher from before this* does not know the twin, and would remove a set with work in
+  it. A file beside the copies, `@needs-a-newer-ai-containers`, makes it say that the set
+  could not be checked.
 - *There is none, and the copy's own is mounted read-only as before,* where the folder has a
   `.git` in it, or a file that goes through a filter. To git all files of a twin are
   touched, so it would run the filter at each status, and the image may not have it.

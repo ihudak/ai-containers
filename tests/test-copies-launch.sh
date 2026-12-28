@@ -323,6 +323,7 @@ in_the_launcher() {
 # ── What a launch mounted ────────────────────────────────────────────────────
 
 SETS="$HOME_DIR/ai-containers-copies"
+NEWER=@needs-a-newer-ai-containers                          # beside the copies of a set, for older launchers
 has() {  # <what> <line>…: each is an argument of the docker run
   local line what="$1"; shift
   for line in "$@"; do
@@ -942,7 +943,7 @@ case_one_copy_for_two_names() {
       AI_CONTAINER_COPIES=/workspace/bookstore-1
     names_no "one_copy_for_two_names: $mode: and none at the original" "$DEV/bookstore"
     has_not "one_copy_for_two_names: $mode: a vault that is the working directory keeps its .obsidian writable, as today" .obsidian
-    is "one_copy_for_two_names: $mode: the set holds that alone" bookstore "$(ls "$SETS/bookstore/1")"
+    is "one_copy_for_two_names: $mode: the set holds that alone" bookstore "$(ls "$SETS/bookstore/1" | grep -vx "$NEWER")"
   done
   world; mark
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" DOCS_PATH="$DEV/specs" VAULT_PATH="$DEV/specs" restricted ..
@@ -1369,7 +1370,7 @@ case_link_on_the_way() {
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   refused "link_on_the_way: in a set that has other copies" "$DEV/architecture is another folder than the one"
-  is "link_on_the_way: which has no more than those afterwards" bookstore "$(ls "$SETS/bookstore/1")"
+  is "link_on_the_way: which has no more than those afterwards" bookstore "$(ls "$SETS/bookstore/1" | grep -vx "$NEWER")"
   rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/architecture:copy" restricted ..
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
@@ -1427,8 +1428,8 @@ eval "real$(declare -f _launch_copies_make)"; _launch_copies_make() { eval "real
   own "$SETS/bookstore/.sets/1/container/bookstore"; rm -rf "${SETS:?}/bookstore/.sets/1/container/bookstore"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   refused "turned_meanwhile: a new copy with a list that is none" "cannot be put into the copy $SETS/bookstore/1/specs:" "What was copied is removed."
-  is "turned_meanwhile: it does not stay, and its neighbour does" "bookstore|folder.bookstore launcher.bookstore made.bookstore original.bookstore path.bookstore" \
-    "$(ls "$SETS/bookstore/1")|$(cd "$SETS/bookstore/.sets/1" && ls -d *.* | tr '\n' ' ' | sed 's/ $//')"
+  is "turned_meanwhile: it does not stay, and its neighbour does" "$NEWER bookstore|folder.bookstore launcher.bookstore made.bookstore original.bookstore path.bookstore" \
+    "$(ls "$SETS/bookstore/1" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')|$(cd "$SETS/bookstore/.sets/1" && ls -d *.* | tr '\n' ' ' | sed 's/ $//')"
 }
 
 case_parent_mounted() {

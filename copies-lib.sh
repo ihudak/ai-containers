@@ -317,6 +317,19 @@ _copies_away() {
 _copies_forget() {
   local recs="${COPIES_PROJECT:?}/.sets/${1:?}"
   rm -f -- "${recs:?}/folder.${2:?}" "${recs:?}/path.$2" "${recs:?}/made.$2" "${recs:?}/told.$2" "${recs:?}/gits.$2" "${recs:?}/launcher.$2"
+  _copies_newer_goes "$1"
+}
+# A set with a twin has a file of this name beside its copies. A launcher from before there were twins
+# (main until 2026-12-28) would find such a set free, and remove it with what is in the twin and not
+# committed. It knows of no such file in a set's folder, so it says that the set could not be checked,
+# with this name, and leaves it alone. No copy can be called so: _copies_named takes no @.
+_copies_newer=@needs-a-newer-ai-containers
+_copies_is_newer() { [[ "${1##*/}" == "$_copies_newer" && -f "$1" && ! -L "$1" ]]; }   # <path in a set's folder>
+# _copies_newer_goes <n>: removes it, where no copy of the set has a twin any more.
+_copies_newer_goes() {
+  local at
+  for at in "$COPIES_PROJECT/.sets/$1/launcher."* "$COPIES_PROJECT/.sets/$1/launcher"/*; do [[ ! -e "$at" && ! -L "$at" ]] || return 0; done
+  [[ -L "$COPIES_PROJECT/$1" ]] || ! _copies_is_newer "$COPIES_PROJECT/$1/$_copies_newer" || rm -f -- "${COPIES_PROJECT:?}/${1:?}/$_copies_newer"
 }
 # _copies_parts <n> <repository>: sets _copies_part, all the folders of one copy: its own, what
 # the container gets for settings, those that it was made with, and the twin's.
@@ -654,6 +667,7 @@ _copies_let_go() {
   local dir="${COPIES_PROJECT:?}/.sets/${1:?}"
   _copies_read "$dir/launch" && [[ "$_copies_text" == "$_copies_me" ]] || return 0
   rm -f -- "${dir:?}/launch" "${dir:?}/described"
+  _copies_newer_goes "$1"
   rmdir "${COPIES_PROJECT:?}/${1:?}" "${dir:?}/container" "${dir:?}/as-made" "${dir:?}/launcher" "${dir:?}" 2>/dev/null || true
 }
 copies_release() {
@@ -971,6 +985,14 @@ _copies_tied() {
     { names[$1]++; links[$1] = $3; path[$1] = substr($0, index($0, " ./.ai-containers/") + 3) }
     END { for (i in names) if (names[i] < links[i]) { print path[i]; exit } }'
 }
+# _copies_say_newer <n>: puts the file for older launchers there. 1 where it cannot be written.
+_copies_say_newer() {
+  local file="$COPIES_PROJECT/$1/$_copies_newer"
+  _copies_is_newer "$file" || _copies_put "$file" "The containers of this set have a folder .ai-containers of their own, which ai-containers keeps in .sets, beside this folder.
+Because of this file an older version, which does not know of it, leaves the set alone. It goes with the set." && return 0
+  printf '%s\n' "$_copies_text" >&2
+  return 1
+}
 # _copies_untie <folder of a twin>: the command after which each name in it is a file of its own, as cp
 # makes them, for as many as there are. A second name can also lie in a folder there that is closed.
 _copies_untie() {
@@ -1004,15 +1026,17 @@ copies_launcher() {
       elif [[ "$step" == filters && -n "${COPIES_OUT[*]}" ]]; then why="$(copies_shown "${COPIES_OUT[0]}" 160) goes through a filter, as git-lfs and git-crypt have one"; fi
       [[ -z "$why" ]] || break
     done
-    [[ -n "$why" ]] || why="$({ rm -rf -- "${new:?}/git" "${new:?}/.gitattributes" && : > "$new/made" && { [[ -d "$recs/launcher" ]] || mkdir -m 700 -- "$recs/launcher"; } && mv -- "$new" "$_copies_twin"; } 2>&1)" || why="${why:-it cannot be written}"
+    [[ -n "$why" ]] || why="$({ rm -rf -- "${new:?}/git" "${new:?}/.gitattributes" && : > "$new/made" && _copies_say_newer "$1" && { [[ -d "$recs/launcher" ]] || mkdir -m 700 -- "$recs/launcher"; } && mv -- "$new" "$_copies_twin"; } 2>&1)" || why="${why:-it cannot be written}"
     if [[ -n "$why" ]]; then
       why="${why%%$'\n'*}"; _copies_away "$new" || true
       rmdir "${recs:?}/launcher" 2>/dev/null || true
+      _copies_newer_goes "$1"
       _copies_say ".ai-containers of $(_ac_term "$2") is read-only in this container, since it could get none of its own: $(_ac_term "$why")"
       return 1
     fi
   fi
   [[ -e "$recs/launcher.$2" ]] || _copies_put "$recs/launcher.$2" "a folder for .ai-containers was made" || true
+  _copies_say_newer "$1" 2>/dev/null || true
   rc=0; copies_run "$_copies_limit" _copies_tied "$_copies_twin" || rc=$?
   if (( rc != 0 )); then
     _copies_error "whether a file in $(_ac_term "$_copies_twin") is one with a file outside of it could not be told$( (( rc != 124 )) || printf ' in %s s' "$_copies_limit"), and its container could write that. Take another set: $(copies_again new)"
@@ -1051,7 +1075,7 @@ _copies_blank() {
   local dir="$COPIES_PROJECT/$1" recs="$COPIES_PROJECT/.sets/$1" entry
   [[ ! -L "$dir" && ( ! -e "$dir" || ( -d "$dir" && -r "$dir" && -x "$dir" ) ) ]] || return 1
   for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?* "$recs"/making.*; do
-    [[ ! -e "$entry" && ! -L "$entry" || "$entry" == "$dir/.DS_Store" ]] || return 1
+    [[ ! -e "$entry" && ! -L "$entry" || "$entry" == "$dir/.DS_Store" ]] || _copies_is_newer "$entry" || return 1
   done
 }
 
@@ -1074,7 +1098,7 @@ _copies_strange() {
   for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
     [[ -e "$entry" || -L "$entry" ]] || continue
     name="${entry##*/}"
-    [[ "$name" != .DS_Store ]] || continue
+    [[ "$name" != .DS_Store ]] && ! _copies_is_newer "$entry" || continue
     for known in "${_copies_names[@]}"; do [[ "$known" != "$name" ]] || continue 2; done
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]] && _copies_read "$recs/making.$name" \
       && _copies_is_line "$_copies_text" && ! _copies_alive "$_copies_text"; then continue; fi
