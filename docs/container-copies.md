@@ -258,7 +258,7 @@ This table explains the words. To do something about it, start a container with 
 | `rebase half done`, `merge half done` and the like | A command of git was begun and not finished. | `git status` gives you the command to finish it, and the command to stop it. |
 | `1 commit not pushed`, or `1 commit of feat/isbn not pushed` | A commit of this branch is not on the server. | First look whether there was a pull request for this branch, and whether it is merged. If not: `git push origin <branch>`. If it is, do not push: [read this first](#a-branch-that-git-calls-not-fully-merged). |
 | `fix/readme, all pushed, branch remains`, or another name of a branch | There is a branch besides the default one, and its commits are on the server. | When it is merged: `git switch main`, `git pull`, `git branch -d <branch>`. |
-| `main has 1 commit that is not on origin's main` | Somebody made a commit on `main` itself, and not on a branch. It counts also when it is pushed on another branch. | [Put it on a branch, and take `main` back](#commits-on-main-itself). |
+| `main has 1 commit that is not on origin's main`, or `1 commit of main not pushed` | Somebody made a commit on `main` itself, and not on a branch. With the first words, it is on another branch of the server. With the second ones, it is on no server yet. | [Give it a branch, and take `main` back](#commits-on-main-itself). |
 | `a link in its .git: FETCH_HEAD`, or another name | Something in `.git` leads to another file on your machine. An agent may have made it. | Run no git in this copy on your machine. [Troubleshooting](troubleshooting.md#warnings-about-copies) says what to do. |
 | `stands on no branch` | No branch is checked out. Git calls this "detached HEAD". | If you made commits there: `git switch -c <new branch>`, then push. If not: `git switch main`. |
 | `1 commit of (left behind) 1a2b3c4d5e6f not pushed` | Somebody made a commit while no branch was checked out, and then went to a branch. No branch has this commit. The line gives its id. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
@@ -270,24 +270,18 @@ This table explains the words. To do something about it, start a container with 
 
 ### Commits on main itself
 
-In a copy, `main` should be the same as `main` on the server. If somebody commits on `main` itself, the copy cannot be brought up to date any more, and the set is not free. Type this in the container, in the folder of that repository.
+In a copy, `main` should be the same as `main` on the server. If somebody commits on `main` itself, the copy cannot be brought up to date any more. The set is not free then, because the next container would start on these commits. This is also so when they are on another branch of the server.
 
-First bring the commits to a branch on the server. If they are on one already, leave this out:
-
-```bash
-git switch -c <new branch>
-git push origin <new branch>
-git switch main
-```
-
-Then take `main` back to what the server has:
+Give the commits a branch of their own, and take `main` back to what the server has. Type this in the container, in the folder of that repository:
 
 ```bash
-git fetch origin
-git reset --keep origin/main
+git switch -c <new branch> main
+git branch -f --no-track main origin/main
 ```
 
-`--keep` does not touch changes that are not committed. If it cannot keep them, it stops and changes nothing.
+Nothing gets lost: the commits are on the new branch, and changes that are not committed stay as they are. `./copies.sh list` prints the same two commands if the commits are on the server already.
+
+Then the new branch is like every other one: push it with `git push origin <new branch>`, and make a pull request. If you do not need it, because the commits are on another branch of the server, go back and delete it: `git switch main`, `git branch -D <new branch>`.
 
 If your team works on `main` directly, do this instead: `git pull --no-rebase origin main`, then `git push origin main`.
 

@@ -85,7 +85,7 @@ When a container starts, each repository that stands on its default branch gets 
 | `the fetch failed (git was killed, as happens where memory runs out)` | The container has too little memory for this repository. | Give it more, in `sandbox.local.env`: `CONTAINER_MEMORY=8g` and `CONTAINER_MEMORY_SWAP=8g`. Then start it again. |
 | `was left as it is: the fetch was ended after 30 s; its last commit is of 2026-12-27` | The server did not answer in time. | See below. |
 | `was left as it is, without 3 new commits: it has changes that are not committed` | There are changes, and an update could get in their way. | Put them on a branch of their own: `git switch -c <new branch>`, then commit. |
-| `was left as it is, without 3 new commits: main has 2 commits that origin's main does not have` | Somebody made commits on `main` itself in this copy. So it cannot be brought up to date, and the set is not free. | [Put them on a branch, and take `main` back](container-copies.md#commits-on-main-itself). |
+| `was left as it is, without 3 new commits: main has 2 commits that origin's main does not have` | Somebody made commits on `main` itself in this copy. So it cannot be brought up to date, and the set is not free. | [Give them a branch, and take `main` back](container-copies.md#commits-on-main-itself). |
 | `WARNING:` and then `origin/main was at 29539f7f6405, which is not in what the server has now` | This copy had a commit as the newest one of the server, and the server does not have it. Usually somebody rewrote `main` on the server (a "force push"). But an agent that worked in your own folder can also have done this. This line comes only once. | Look at these commits first. The line gives you the command: `git log 239b4c9acb46..29539f7f6405`. If the same line also says `main has 1 commit that origin's main does not have`, and you do not need these commits: see [`main` was rewritten](#a-set-never-becomes-free). |
 | `was left as it is, without 3 new commits: x.env is in the way` | The server has a new file of this name, and you have one that git ignores. | Move your file away, then `git pull`. |
 | `was left as it is, without 3 new commits: .ai-containers/sandbox.conf changes with them, and is read-only here` | The team changed a file in a folder that no container can write to. | Make a new copy: see below. |
@@ -109,7 +109,7 @@ When it works again, run `git pull` in the container.
 
 ### The disk fills up
 
-If the disk is quite full, first free a few MB somewhere else, for example in the trash. The commands below write some small files themselves.
+If the disk is quite full, `./copies.sh gc` cannot look at the sets: `The disk of ... is full, so the sets could not be looked at`. Free a few MB somewhere else first, for example in the trash. `./copies.sh rm` with the number of a set needs almost nothing, but its list can be too short then: `not checked: the disk of the copies is full, so this list can lack its end`. So say yes only if you know that nothing in this set is needed.
 
 `./copies.sh list --sizes` shows what the sets take. `./copies.sh gc` offers to remove those that are free. Large folders that git ignores, such as `node_modules`, are in every set. With `SANDBOX_COPIES_IGNORED=off`, new sets are made without them, and the agent installs what it needs.
 
