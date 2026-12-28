@@ -396,16 +396,19 @@ if [[ "$(id -u)" != 0 ]]; then
   stays "read_only: where a file goes" ", without 1 new commit: dir/sub/e.txt changes with them, and is read-only here"
   chmod u+w "$C/dir/sub"
   world launcher; theirs .ai-containers/sandbox.conf; moves "launcher: the premise: it is in git" "1 new commit"; theirs .ai-containers/sandbox.conf new; chmod a-w "$C/.ai-containers"
-  stays "launcher: a sync of the launcher, which is read-only in each container: with the way out" ", without 1 new commit: .ai-containers/sandbox.conf changes with them, and is read-only here. A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again. A branch with work: push it, and merge main in your own folder"
+  stays "launcher: a sync of the launcher, which is read-only in each container: with the way out" ", without 1 new commit: .ai-containers/sandbox.conf changes with them, and is read-only here. A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again. A branch with work: push it, and merge main into it in your own folder"
   chmod u+w "$C/.ai-containers"
+  world launcher_below; theirs apps/shop/.ai-containers/sandbox.conf; moves "launcher: the premise: one of a project further down" "1 new commit"; theirs apps/shop/.ai-containers/sandbox.conf new; chmod a-w "$C/apps/shop/.ai-containers"
+  stays "launcher: that one is read-only in each container too, and a new set has it" ", without 1 new commit: apps/shop/.ai-containers/sandbox.conf changes with them, and is read-only here. A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again. A branch with work: push it, and merge main into it in your own folder"
+  chmod u+w "$C/apps/shop/.ai-containers"
 else skip "read_only: root may write anywhere"; fi
 
 # In a container that folder is a mount, which git cannot remove to put something else there: it
 # stops with the files gone, and the branch where it was.
 world mount; theirs .ai-containers/sandbox.conf; moves "mount: the premise: it is in git" "1 new commit"
 g "$W" rm -qr .ai-containers; ln -s dir "$W/.ai-containers"; g "$W" add .ai-containers; g "$W" commit -qm link; g "$W" push -q origin main
-stays "mount: a link in the place of .ai-containers" ", without 1 new commit: .ai-containers is no folder any more with them, and a container cannot replace it. A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again"
-g "$W" rm -q .ai-containers; theirs .ai-containers; stays "mount: or a file" ", without 2 new commits: .ai-containers is no folder any more with them, and a container cannot replace it. A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again"
+stays "mount: a link in the place of .ai-containers" ", without 1 new commit: .ai-containers is no folder any more with them, and a container cannot replace it. A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again"
+g "$W" rm -q .ai-containers; theirs .ai-containers; stays "mount: or a file" ", without 2 new commits: .ai-containers is no folder any more with them, and a container cannot replace it. A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again"
 g "$W" rm -q .ai-containers; g "$W" commit -qm none; g "$W" push -q origin main; moves "mount: where all of it goes, git leaves an empty folder" "3 new commits"
 
 world filter_fails; up_is 'echo "no such key" >&2; exit 1'; theirs a.txt new; theirs m.up m; theirs z.txt

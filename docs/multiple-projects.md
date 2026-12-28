@@ -91,9 +91,9 @@ After pulling changes to this repo, run this to push the updated shared files to
 
 #### Container copies, and `.ai-containers` in git
 
-With [container copies](container-copies.md) there is nothing more to do after a sync: in your own folder, commit what the sync changed, and push it. A free set takes the change over at its next launch, as any other change on the server. An agent that works on a branch gets it with `git merge origin/main`.
+With [container copies](container-copies.md), commit in your own folder what the sync changed, and push it. A free set takes the change over at its next launch, as any other change on the server. An agent that works on a branch gets it with `git merge origin/main`.
 
-This works because each container has a folder `.ai-containers` of its own. Git can replace the files in it, and an agent can change and commit them. The folder that you see in the copy on your machine stays as it was: [The folder .ai-containers in a copy](container-copies.md#the-folder-ai-containers-in-a-copy) says what this means for you.
+This works because each set has a folder `.ai-containers` of its own. Git can replace the files in it, and an agent can change and commit them. The folder that you see in the copy on your machine stays as it was: [The folder .ai-containers in a copy](container-copies.md#the-folder-ai-containers-in-a-copy) says what this means for you.
 
 **Look at `.ai-containers` before you merge a branch of an agent.** What is in this folder runs on your machine, as soon as the branch is merged and you pull it. So read these changes as you would read a program that you are about to start:
 
@@ -104,12 +104,15 @@ git diff origin/main...origin/<branch> -- .ai-containers
 
 When a container ends, the launcher reminds you of such branches: `NOTE: feat/x in bookstore changes .ai-containers (runme.sh), which runs on your computer once it is merged and pulled: look at it before you merge`. This is a help and not a protection. It does not see a branch that the agent pushed and then deleted in its copy, and it does not see what the agent pushed from another clone. So look at the pull request as well.
 
-**A set from before this version** gets the folder at its next launch. If a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`, git still shows this folder as changed. Take that back in the container, and merge again:
+**A set from before this version** gets the folder at its next launch. Perhaps a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`. Git had then written some of the other files already, and `git status` shows them. They stop the next merge too: `would be overwritten by merge`. In the container, look at `git status`, and then type:
 
 ```bash
-git restore --staged --worktree .ai-containers
+git add -A
+git commit -m "What a stopped merge left"
 git merge origin/main
 ```
+
+Nothing is lost. The first two commands put all that stands there into a commit, also what nobody had committed before. After that both sides have the same changes, and git can merge them. If git says `nothing to commit`, go on with the third command.
 
 **sandbox.conf reconcile:** Instead of a bare drift warning, `sync-to-projects.sh` now reconciles each project's `sandbox.conf` against this repo's on every sync — pending `migrations/` hooks run, any new upstream keys are appended under a dated banner, and the `# schema-version:` marker is ensured. A key the project already set is never touched, so per-project tool selections are preserved. See [sandbox.conf schema versioning](components/README.md#schema-versioning).
 

@@ -2483,6 +2483,21 @@ team; from_container 1 team fetch -q origin; from_container 1 team update-index 
 work_of; was_then="$RC|$OUT"; twin; is "twin_of_old: the premise: such a set is not free" "1|team: 1 file changed" "$was_then"
 free_or "twin_of_old: nor is it with a twin, which says the same" "$was_then"
 theirs reset -q --hard; theirs merge -q --ff-only origin/main; free_or "twin_of_old: but now the container can go on from there" "0|"
+# And where main had changed other files too, some of them stand there now. By the very steps of the page.
+steps="$(awk '/^```/ { if (on) exit; on = found; next } on { print } /^\*\*A set from before this version/ { found = 1 }' "$REPO_DIR/docs/multiple-projects.md")"
+[[ "$steps" == *"git merge origin/main"* ]] || fail "twin_of_old: the page has no steps: $steps"
+theirs_too() { echo more > "$TEAM/a.txt"; commit_in "$TEAM" beside.txt; g "$TEAM" add -A; g "$TEAM" commit -qm "$1"; }
+was_main="$(git -C "$TEAM" rev-parse main)"; echo again > "$TEAM/.ai-containers/sandbox.conf"; theirs_too "sync, and more"; g "$TEAM" push -q "$(git -C "$O/team" remote get-url origin)" main
+for how in merge forward open; do
+  team; from_container 1 team fetch -q origin; [[ "$how" == forward ]] || { g "$P/1/team" checkout -qb feat/x; commit_in "$P/1/team" mine.txt; }
+  [[ "$how" != open ]] || { echo open > "$P/1/team/note.txt"; echo open >> "$P/1/team/mine.txt"; }
+  chmod -R a-w "$P/1/team/.ai-containers"; stopped=0; copy_git "$P/1/team" "$TMP/for/team" "$(git -C "$O/team" remote get-url origin)" "$TMP/from-container" merge -q -m merged origin/main >"$TMP/g.out" 2>&1 || stopped=$?; chmod -R u+w "$P/1/team/.ai-containers"
+  if [[ "$(id -u)" != 0 ]]; then is "twin_of_old ($how): the premise: it stopped, and left something" "yes yes" "$( (( stopped != 0 )) && echo yes) $([[ -n "$(git -C "$P/1/team" status --porcelain)" ]] && echo yes)"; fi
+  twin; went=0; in_there bash -c "$steps" || went=$?; is "twin_of_old ($how): the steps of the page go on from there" "0||again" "$went|$(in_there env git status --porcelain; cat "$TMP/g.out")|$(cat "$TWIN/sandbox.conf")"
+  is "twin_of_old ($how): with all of main in it" "" "$(git -C "$P/1/team" rev-list HEAD..origin/main)"
+  [[ "$how" != open ]] || is "twin_of_old ($how): and nothing of one's own is lost" "open open" "$(git -C "$P/1/team" show HEAD:note.txt) $(git -C "$P/1/team" show HEAD:mine.txt | tail -n 1)"
+done
+g "$TEAM" reset -q --hard "$was_main"; g "$TEAM" push -qf "$(git -C "$O/team" remote get-url origin)" main
 
 # The kept answer goes with a change in it.
 known_twin() { team_twin; lib 'copies_remember 1'; before="$(calls run)"; }

@@ -1649,7 +1649,7 @@ case_copies_of_others() {
   has "copies_of_others: once the folder is gone, nothing is left to show" "$data:/workspace/data:rw"
   silent_on "copies_of_others: nor to say" "for the copies"
 }
-OWN=" (for this container alone, and nothing on your computer runs it; launch from your own folder)"
+OWN=" (for this set alone, and nothing on your computer runs it; launch from your own folder)"
 case_planted_launcher() {
   local copy="$SETS/bookstore/1" twins="$SETS/bookstore/.sets/1/launcher" at
   world

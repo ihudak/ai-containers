@@ -644,11 +644,11 @@ What a container can and cannot see of your own folders and of other sets is on 
 
 ### The folder .ai-containers in a copy
 
-In your own project, `.ai-containers` holds what you start on your machine. No container can write there. In a copy it is different, because git must be able to replace these files. So each container of a set has a folder `.ai-containers` of its own:
+In your own project, `.ai-containers` holds what you start on your machine. No container can write there. In a copy it is different, because git must be able to replace these files. So each set has a folder `.ai-containers` of its own for its containers:
 
 - **If your team keeps `.ai-containers` in git,** the files are in it, and git works there as everywhere else: an agent can merge a change from the server, and it can change and commit these files itself. If not, the folder is empty at first.
 - **It belongs to the set.** The next container of this set finds it as the last one left it. If something in it is not committed, the set is not free. `./copies.sh rm` lists it before it removes anything, and removes it with the set.
-- **On your machine you do not see it.** If you open the copy, its `.ai-containers` is the one from the day when the copy was made. Nothing that a container writes gets there. The launch says so: `WRITABLE:  /workspace/bookstore-1/.ai-containers  (for this container alone, and nothing on your computer runs it; launch from your own folder)`.
+- **On your machine you do not see it.** If you open the copy, its `.ai-containers` is the one from the day when the copy was made. Nothing that a container writes gets there. The launch says so: `WRITABLE:  /workspace/bookstore-1/.ai-containers  (for this set alone, and nothing on your computer runs it; launch from your own folder)`.
 
 What to know about it:
 
@@ -667,7 +667,7 @@ What to know about it:
 | `it has a pipe or a device in it`, `its .gitattributes is no plain file`, or `its .git is not in order` | Git writes nothing of this kind. Look at the folder in the copy on your machine. |
 | anything else, for example `No space left on device` | The files could not be copied. The next launch tries again. |
 
-Such a container works as usual, but git cannot change these files in it. So a set does not take over a new version of them. Push what you need, remove the set (`./copies.sh rm 1`), and launch again: the new set has the new files. A branch can take them over in your own folder: merge `main` there, and push it.
+Such a container works as usual, but git cannot change these files in it. So a set does not take over a new version of them. Push what you need. Then, on your machine, type `git fetch` in your own folder, remove the set (`./copies.sh rm 1`), and launch again. The new set is made from what your own folder has fetched, so it has the new files. A branch can take them over in your own folder: switch to it, merge `main`, and push it. But [look at the branch first](multiple-projects.md#container-copies-and-ai-containers-in-git): while your own folder is on it, you start the launcher of this branch.
 
 #### Two names for one file
 

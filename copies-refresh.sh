@@ -299,12 +299,13 @@ fits() {
     fi
     # Without it, what is in it goes, and the empty folder stays: nothing to git.
     [[ "$path" != .ai-containers || "${list[i]}" == *' D' || ! -d "$FOLDER/$path" || -L "$FOLDER/$path" ]] \
-      || { left ".ai-containers is no folder any more with them, and a container cannot replace it. A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again"; return 1; }
+      || { left ".ai-containers is no folder any more with them, and a container cannot replace it. A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again"; return 1; }
     dir="$FOLDER/${path%"${path##*/}"}"; dir="${dir%/}"
     until [[ "$dir" == "$FOLDER" || ( -d "$dir" && ! -L "$dir" ) ]]; do dir="${dir%/*}"; done
     if [[ -z "${may["$dir"]:-}" && ! -w "$dir" ]]; then
-      # A launcher that the team keeps in git: this container cannot write there, so no pull helps.
-      [[ "$path" != .ai-containers/* ]] || way=". A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again. A branch with work: push it, and merge ${main:-main} in your own folder"
+      # A launcher that the team keeps in git, or that of a project further down: this container cannot
+      # write there, so no pull helps. A new copy is made from what was fetched in the user's own folder.
+      [[ "/$path" != */.ai-containers/* ]] || way=". A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again. A branch with work: push it, and merge ${main:-main} into it in your own folder"
       left "$(copies_shown "$path" 160) changes with them, and is read-only here$way"; return 1
     fi
     may["$dir"]=1

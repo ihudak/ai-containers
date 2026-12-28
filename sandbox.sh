@@ -929,7 +929,7 @@ launcher_ro_overlay() {
       ro_dsts+=("$at")
       [[ "$kind" == unreadable ]] || ro_srcs+=("$l")
       if [[ "$w" == rw ]]; then
-        printf 'WRITABLE:  %s  (for this container alone, and nothing on your computer runs it; launch from your own folder)\n' "$(_term "$at")" >&2
+        printf 'WRITABLE:  %s  (for this set alone, and nothing on your computer runs it; launch from your own folder)\n' "$(_term "$at")" >&2
       elif [[ "$kind" == unreadable ]]; then
         printf 'WARNING: %s cannot be listed by you, so it cannot be checked for\n' "$(_term "$l")" >&2
         printf '         launchers; it is mounted read-only at %s.\n' "$(_term "$at")" >&2

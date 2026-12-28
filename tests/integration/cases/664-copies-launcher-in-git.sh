@@ -53,7 +53,7 @@ does() {  # <what the agent does> <git arguments>
 # ── An agent brings a sync into its branch, and changes a file there ──────────
 enter
 assert_same "the first launch has set 1" 1 "$n"
-assert_said "$IT_LAUNCH_ERR" "WRITABLE:  /workspace/shop-1/.ai-containers  (for this container alone" "the launch says whose .ai-containers that is"
+assert_said "$IT_LAUNCH_ERR" "WRITABLE:  /workspace/shop-1/.ai-containers  (for this set alone" "the launch says whose .ai-containers that is"
 assert_writable "$cid" /workspace/shop-1/.ai-containers
 copy="$IT_LAUNCH_HOME/ai-containers-copies/shop/1/shop"
 [[ -f "$copy/.ai-containers/sandbox.sh" ]] || { fail "the copy on the host has the launcher: [$copy]"; it_finish; }
