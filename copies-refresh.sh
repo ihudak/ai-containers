@@ -337,6 +337,11 @@ move() {
 refresh() {
   local branch default main old new count own odd="" f
   export GIT_CEILING_DIRECTORIES="${FOLDER%/*}"            # no repository around it is meant
+  # git makes no link there, but an earlier agent can have, and git writes through it.
+  if [[ -d "$FOLDER/.git" && ! -L "$FOLDER/.git" ]]; then
+    f=""; LC_ALL=C IFS= read -r -d '' f < <(find "$FOLDER/.git" -type l ! -path "$FOLDER/.git/HEAD" -print0 -quit 2>/dev/null)
+    [[ -z "$f" ]] || { left "it has a link where git writes files: $(copies_shown "${f#"$FOLDER/"}" 160)"; return; }
+  fi
   g symbolic-ref -q HEAD || [[ $? == 1 ]] || { left "$(reason)"; return; }
   branch="$GOT"
   g symbolic-ref -q refs/remotes/origin/HEAD; default="${GOT#refs/remotes/origin/}"
