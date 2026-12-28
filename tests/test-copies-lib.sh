@@ -999,11 +999,32 @@ linked "a HEAD that git made so" "" 'command ln -sf refs/heads/main "$HERE/HEAD"
 linked "one that leads out" HEAD 'command ln -sf refs/../../../../victim "$HERE/HEAD"'
 linked "nor a socket, which nobody writes to" "" 'command -v python3 >/dev/null 2>&1 && (cd "$HERE" && python3 -c "import socket; socket.socket(socket.AF_UNIX).bind(\"fsmonitor--daemon.ipc\")") || true'
 linked "an ordinary object" "" 'mkdir -p "$HERE/objects/ab"; echo x > "$HERE/objects/ab/cd"'
+# Nothing is passed over for what its folder is called: an agent chooses that.
+for f in objects/ab lfs/objects/8e lfs/objects/8e/bb logs/refs/heads/objects/ab/x modules/objects/ab/FETCH_HEAD modules/lfs/objects/8e/bb/x lfs/lfs/objects/8e/bb/x hooks/x.sample/FETCH_HEAD hooks/pre-commit.sample; do linked "$f" "$f" 'l_to "$f"'; done
+# git and git-lfs write a new object under another name first, so in the place of one a link harms nobody.
+linked "in the place of an object" "" 'l_to objects/ab/cd; l_to lfs/objects/8e/bb/8ebb1e'
 in_it="$P/1/hooked/vendored"; git init -q "$in_it"; command ln -s "$TMP/victim" "$in_it/.git/FETCH_HEAD"; pick
 linked "in a repository inside" FETCH_HEAD : "$in_it/.git" "links, and git makes none"
 rm -rf "${in_it:?}"; git init -q --bare "$P/1/hooked/x"; command ln -s "$TMP/victim" "$P/1/hooked/x/FETCH_HEAD"; pick
 linked "in a bare one" FETCH_HEAD : "$P/1/hooked/x" "links, and git makes none"
-rm -rf "${P:?}/1/hooked/x"; pick
+rm -rf "${P:?}/1/hooked/x"
+git init -q "$in_it"; mkdir -p "$P/1/hooked/lib/objects"; mv "$in_it/.git" "$P/1/hooked/lib/objects/ab"; echo "gitdir: ../lib/objects/ab" > "$in_it/.git"; command ln -s "$TMP/victim" "$P/1/hooked/lib/objects/ab/FETCH_HEAD"; pick
+linked "in one that is called like a folder of objects" FETCH_HEAD : "$P/1/hooked/lib/objects/ab" "links, and git makes none"
+rm -rf "${TMP:?}/store"; mv "$P/1/hooked/lib/objects/ab" "$TMP/store"
+put() { mkdir -p "$(dirname "$HERE/$1")"; rm -rf "${HERE:?}/$1"; cp -Rp "$TMP/store" "$HERE/$1"; echo "gitdir: ../.git/$1" > "$in_it/.git"; }
+for f in objects/ab lfs/objects/8e/bb; do linked "in one that lies in .git/$f" FETCH_HEAD 'put "$f"' "$in_it/.git" "links, and git makes none"; done
+linked "in one that lies in .git/modules" modules/new/FETCH_HEAD 'put modules/new'
+linked "beside one with a name that find takes for a pattern" objects/info/x/y 'put "objects/*"; rm "$HERE/objects/*/FETCH_HEAD"; l_to objects/info/x/y'
+rm -rf "${in_it:?}" "${P:?}/1/hooked/lib"; pick
+# A folder that lets nobody see what is in it can have one, and git finds that by its name.
+if [[ "$(id -u)" != 0 ]]; then
+  closed() {  # <folder in .git, or .> <its mode>
+    linked "a folder of mode $2: $1" "$1 (a folder that cannot be looked at)" 'mkdir -p "$HERE/'"$1"'"; command ln -s "$TMP/victim" "$HERE/'"$1"'/x"; chmod '"$2"' "$HERE/'"$1"'"' "" "links or closed folders that were not there when it was made"
+    [[ "$1 $2" != "hooks 311" ]] || says "linked: which says why" "and a closed folder can hide such a link"
+    chmod 700 "$HERE/$1"
+  }
+  closed logs/refs/heads 311; closed hooks 311; closed objects/ab 111; closed refs/x 600; closed . 311
+fi
 # A launch says it once, and again when it is another one, or was gone.
 l_once() { lib 'copies_altered --once'; is "linked: $1" "1|$2" "$RC|$(sed -n 's/^WARNING: .* when it was made: //p' "$TMP/err")"; }
 linked "the premise: nothing" "" :; l_to FETCH_HEAD; l_once "a launch says it" "FETCH_HEAD."; l_once "once" ""

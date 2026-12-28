@@ -1916,26 +1916,47 @@ leads() {
 }
 # What is no plain file or folder in them, where git writes files: a link leads it to one of the
 # user'"'"'s. Not what is told of by another name; nor a socket, which git cannot open; nor a HEAD
-# that git made a link; nor single objects, which git makes under another name first. One find
-# for all of them, and last: it can take the longest, and the settings are told by then.
+# that git made a link. One that nobody may list or enter is told of: it can hide a link that git
+# finds by its name. Each git directory is searched from within, but for the folders of its single
+# objects and of git-lfs'"'"'s, which can be thousands: both write a new one under another name first.
+# These two are left out by their very place, since an agent can call any other folder so; and so is
+# a submodule'"'"'s, or another one of this list, which has a turn of its own. Last of all: it can take the longest.
 links() {
-  local f i name to at
-  local -A many=()
-  while IFS= read -r -d "" f; do
-    at=""
-    for i in "${!gits[@]}"; do [[ "$f" != "${gits[i]}/"* ]] || at="$i"; done
-    [[ -n "$at" ]] || continue
-    i="$at" name="${f#"${gits[at]}"/}" to=pipe
-    case "$name" in config|config.worktree|commondir|hooks|hooks/*) continue ;; esac
-    if [[ -L "$f" ]]; then
-      to="$(readlink "$f"; echo .)"
-      [[ "${name##*/}" != HEAD || "$to" != refs/* || "/$to" == */../* ]] || continue
-    fi
-    many[$i]=$(( ${many[$i]:-0} + 1 ))
-    (( ${many[$i]} <= 20 )) || { (( ${many[$i]} > 21 )) || printf "%s\tlinks\t-\n" "$i"; continue; }
-    if [[ -L "$f" ]]; then to="link $to"; elif [[ ! -p "$f" ]]; then to=device; fi
-    printf "%s\t%s %s\t%s\n" "$i" "${to%% *}" "${name//[[:cntrl:]]/?}" "$(printf %s "$to" | sum)"
-  done < <(find "${gits[@]}" -type d -path "*/objects/[0-9a-f][0-9a-f]" -prune -o ! -type f ! -type d ! -type s -print0 2>/dev/null | sort -z)
+  local f i d name to n closed skip
+  finder="$(type -P find)"
+  for i in "${!gits[@]}"; do
+    d="${gits[i]}" n=0 closed="" skip=()
+    if [[ ! -r "$d" || ! -x "$d" ]]; then printf "%s\tclosed .\t-\n" "$i"; continue; fi
+    for name in "${gits[@]}"; do
+      # find takes some letters for a pattern. One with these is told of twice.
+      [[ "$name" != "$d/"* || "${name#"$d/"}" == *[!A-Za-z0-9._/-]* ]] || skip+=(-o -path "./${name#"$d/"}")
+    done
+    : > "$out.err" || { failed=1; return; }
+    while IFS= read -r -d "" f; do
+      name="${f#./}" f="$d/${f#./}" to=pipe
+      [[ -z "$closed" || "$f" != "$closed"* ]] || continue  # nobody can say what it is
+      if [[ -d "$f" && ! -L "$f" ]]; then to=closed closed="$f/"
+      else
+        case "$name" in
+          config|config.worktree|commondir|hooks) continue ;;
+          hooks/*/*|hooks/*.sample) ;;
+          hooks/*) continue ;;
+        esac
+      fi
+      if [[ -L "$f" ]]; then
+        to="$(readlink "$f"; echo .)"
+        [[ "${name##*/}" != HEAD || "$to" != refs/* || "/$to" == */../* ]] || continue
+      fi
+      (( ++n <= 20 )) || { printf "%s\tlinks\t-\n" "$i"; break; }
+      if [[ -L "$f" ]]; then to="link $to"; elif [[ "$to" != closed && ! -p "$f" ]]; then to=device; fi
+      printf "%s\t%s %s\t%s\n" "$i" "${to%% *}" "${name//[[:cntrl:]]/?}" "$(printf %s "$to" | sum)"
+    done < <(cd -P -- "$d" && "$finder" . -type d ! -perm -500 -print0 \
+      -o -type d \( -path "./objects/[0-9a-f][0-9a-f]" -o -path "./lfs/objects/[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]" "${skip[@]}" \) -prune \
+      -o ! -type f ! -type d ! -type s -print0 2>"$out.err" | sort -z)
+    # What a container removes meanwhile is no reason, and what is closed is told of.
+    [[ -n "$closed" ]] || ! grep -qv "No such file or directory" "$out.err" || failed=1
+  done
+  rm -f -- "$out.err"
 }
 gits=() failed=0
 declare -A seen=()
@@ -1949,8 +1970,8 @@ for (( i = 0; $# > 2; i++ )); do
     seen[$d]=1
   fi
   if [[ -L "$d" || ( -e "$d" && ! -d "$d" ) ]]; then tell "no folder"; continue; fi
-  # Those of a submodule are below the .git of the copy.
-  if [[ -n "$top" ]]; then [[ "$d" == "$top/.git/"* ]] || gits[i]="$d"; elif [[ "$d" == */.git ]]; then gits[i]="$d"; fi
+  # One below the .git of the copy was searched with that, but where links() may not have gone.
+  [[ -n "$top" && "$d" == "$top/.git/"* && "/${d#"$top/.git/"}" != */objects/* ]] || gits[i]="$d"
   if [[ -L "$d/config" || ( -e "$d/config" && ! -f "$d/config" ) || ( -z "$top" && ! -e "$d/config" ) ]]; then tell "config, no file"
   elif [[ -e "$d/config" ]]; then
     if [[ ! -r "$d/config" ]]; then tell "config, not to be read"
@@ -2112,7 +2133,7 @@ copies_altered() {
         [[ "$line" == "$i"$'\t'*$'\t'* ]] || continue
         line="${line#*$'\t'}"
         case "$line" in
-          links$'\t'*|link\ *|pipe\ *|device\ *) in_place+=("${line%$'\t'*}"); in_place_as+=("${line##*$'\t'}") ;;
+          links$'\t'*|link\ *|pipe\ *|device\ *|closed\ *) in_place+=("${line%$'\t'*}"); in_place_as+=("${line##*$'\t'}") ;;
           *) _copies_new+=("${line%$'\t'*}"); _copies_new_as+=("${line##*$'\t'}") ;;
         esac
       done
@@ -2189,12 +2210,18 @@ _copies_altered_say() {  # <n> <repository> <place> <the copy's own> <names> <on
   fi
 }
 _copies_links_say() {  # <n> <repository> <place> <the copy's own> <once>, of what is in _copies_new
-  local git="$COPIES_PROJECT/$1/$2" line list="" what=links waits=""
+  local git="$COPIES_PROJECT/$1/$2" line list="" what=links waits="" pipes="" closed=""
   if [[ -n "$4" ]]; then git+="/.git${3:+/${3%/}}"; else git+="/$3"; fi
   for line in "${_copies_new[@]:0:5}"; do
     list+="${list:+, }$(copies_shown "${line#* }")"
-    [[ "$line" == link\ * ]] || { list+=" (a ${line%% *})"; what="links or pipes" waits=", and waits without end at a pipe"; }
+    case "$line" in
+      link\ *|links) ;;
+      closed\ *) list+=" (a folder that cannot be looked at)" closed=1 ;;
+      *) list+=" (a ${line%% *})" pipes=1 ;;
+    esac
   done
+  [[ -z "$pipes" ]] || { what+=" or pipes" waits=", and waits without end at a pipe"; }
+  [[ -z "$closed" ]] || { what+=" or closed folders" waits+=", and a closed folder can hide such a link"; }
   (( ${#_copies_new[@]} <= 5 )) || list+=" and more"
   if [[ -n "$4" ]]; then printf 'WARNING: %s has %s that were not there when it was made: %s.\n' "$(_ac_term "$git")" "$what" "$list" >&2
   else printf 'WARNING: %s/%s has %s, and git makes none: %s.\n' "$(_ac_term "${git%"/$3"}")" "$(copies_shown "$3")" "$what" "$list" >&2; fi
