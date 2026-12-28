@@ -225,7 +225,9 @@ _ver_git_version() (
   # Made first, so that every _ver_run has its FIFO there (_ver_dir), and
   # removed on every way out of this subshell, a SIGPIPE at the answer's printf
   # included; git runs in it too, further down.
-  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-version.XXXXXX" 2>/dev/null)" || exit
+  # An empty answer is none, whatever mktemp ends with: made a whole path it is the folder one is
+  # in, which the traps would remove.
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-version.XXXXXX" 2>/dev/null)" && [[ -n "$tmp" ]] || exit
   [[ "$tmp" == /* ]] || tmp="$PWD/$tmp"
   trap 'rm -rf "$tmp"' EXIT
   _ver_dir="$tmp"

@@ -289,7 +289,16 @@ else
   REPO_HELPER_MEMORY=much wall; not_now "no size" "REPO_HELPER_MEMORY is not a size: much. Give one such as 4g."
   # These come from the project's repository, or from an agent.
   program 'mkdir "$1"'; SELINUX_LABEL=keep wall; is "no_wall: SELINUX_LABEL is not asked" 0 "$RC"
-  program 'mkdir "$1"; ls "$TMP/a:b" 2>&1; ls -d /run/systemd /run/user /run/docker.sock 2>/dev/null; exit 0'
+  # In /run inside there may be what docker makes itself, which on Ubuntu is /run/systemd/resolve: /etc/resolv.conf is
+  # a link to a file in there, and docker mounts its own resolv.conf where that leads. So not a name counts but what
+  # is there: any mount but docker's own, and all that is no folder, a socket among it, below /run.
+  program 'mkdir "$1"; ls "$TMP/a:b" 2>&1; own=()
+while read -r _ _ _ root at _; do
+  [[ "$at" =~ ^(/var)?/run(/|$) ]] || continue
+  if [[ "$root" =~ /containers/[0-9a-f]{64}/(resolv\.conf|hosts|hostname)$ ]]; then own+=(-e "$at" -e "/var$at"); else echo "mounted: $at"; fi
+done < /proc/self/mountinfo
+find /run/ /var/run/ ! -type d 2>&1 | grep -vxF -e "" ${own[@]+"${own[@]}"}
+[[ -r /proc/self/mountinfo ]] && command -v find >/dev/null || echo "nobody looked"; exit 0'
   mkdir "$TMP/from/.git" "$TMP/from/.git/objects" "$TMP/from/.git/objects/info"
   printf '%s\n' / /proc /var/lib /var/lib/docker /run /run/docker.sock /run/systemd /run/systemd/journal /var/run/systemd /run/user /dev '/tmp/a:b' "$TMP/a:b" $'\r' '../../..' > "$TMP/from/.git/objects/info/alternates"; mkdir "$TMP/a:b"
   wall; is "no_wall: a repository that names odd places is no reason either, and brings nothing of /run inside" "0|" "$RC|${REAL:+$OUT}"
@@ -306,7 +315,13 @@ if [[ "$SYSTEM" == linux ]]; then
   program 'mkdir "$1"; ls -d "$TMP/main/.git/worktrees/x"'
   mkdir "$TMP/main"; printf 'gitdir: %s/main/.git/worktrees/x\n' "$TMP" > "$TMP/from/.git"; mkdir -p "$TMP/main/.git/worktrees/x"
   export PRIVATE=secret-in-the-environment LC_PRIVATE=secret-in-the-environment
-  PATH="$TMP/spy:$PATH" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  # Of a bin in PATH the wall shows what stands beside it, too. run-all.sh puts one there that lies above this
+  # test's folder, and then all of this is shown already, and nothing of a worktree has to be handed on its own.
+  others=""
+  while IFS= read -r -d : f; do
+    [[ "$f" == /*/bin && "$TMP/" == "$(p_realdir "${f%/bin}" 2>/dev/null)"/* ]] || others+=":$f"
+  done <<< "$PATH:"
+  PATH="$TMP/spy:${others#:}" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
   is "handed: it runs, and sees the rest of a linked worktree" "0 $TMP/main/.git/worktrees/x" "$RC $OUT"
   # one <option> [<value>]: whether docker was handed it.
   one() { if [[ $'\n'"$(cat "$TMP/handed")"$'\n' == *$'\n'"$1"$'\n'"${2:+$2$'\n'}"* ]]; then pass "handed: $1 ${2:-}"; else fail "handed: $1 ${2:-}: $(tr '\n' ' ' < "$TMP/handed")"; fi; }
@@ -724,7 +739,8 @@ PERL
   program 'mkdir "$1"; n="${1%/*/*}"; o="$n/other"; { echo x > "$o/file"; echo x > "$o/new"; chmod 777 "$o" "$n"; touch -t 201001010101 "$n"; echo x > "$n/new"; mkdir "$n/newer"
     mv "$o" "$n/gone"; mv "${1%/*}" "$n/moved"; rm -rf "$o"; rmdir "$1"; rmdir "${1%/*}" && ln -s "$o" "${1%/*}"; } 2>/dev/null; exit 0'
   n="${D%/*/*}"; mkdir "$n/other"; echo work > "$n/other/file"; chmod 750 "$n/other"; chmod 700 "$n"; touch -t 202001020304 "$n/other/file" "$n/other" "$n"
-  see() { ( cd "$n" && find . -exec ls -ldn {} + | awk '{ print $1, $6, $7, $8, $9 }' | sort -k 5; cat other/file; ls -A . ); }
+  # But for the time of the folder that is written to, which is a new one by right.
+  see() { ( cd "$n" && find . -exec ls -ldn {} + | awk '{ print $1, ($9 == "./copy" ? "now" : $6 " " $7 " " $8), $9 }' | LC_ALL=C sort; cat other/file; ls -A . ); }
   before="$(see)"; wall
   is "neighbours: another copy of the set, the set's own folder, and the copy's stay as they are" "0|$before" "$RC|$(see)"
   # A folder that is read as well, since it is in the PATH.
@@ -952,13 +968,15 @@ copy() {
   "$BASH" "$WALL" --from "$2" --write "${B%/*}" -- "$BASH" "$1" "$2" "$B" "${@:3}" >"$TMP/b.raw" 2>&1; RC=$?; sed 's/^  | //' "$TMP/b.raw" > "$TMP/b.out"; OUT="$(cat "$TMP/b.out")" ERR=""
 }
 # inside_of <copy>: every name in it with its kind, mode and content, without the times that
-# are of the making, and the index as git reads it.
+# are of the making, and the index as git reads it. Of git's logs not who made an entry, and so
+# not their size: no user is set here, so git makes a name of the machine's, which outside can have
+# a domain, and inside has none.
 inside_of() {
   ( cd "$1" || exit; git ls-files -s -v 2>&1; git for-each-ref; git status --porcelain --ignored
     find . -type l -exec sh -c 'printf "%s -> %s\n" "$1" "$(readlink "$1")"' _ {} \; | LC_ALL=C sort
-    find . ! -type l -exec ls -ld {} + | awk '{ print $1, ($1 ~ /^d/ ? "" : $5), $9, $10 }' | LC_ALL=C sort -k 2
+    find . ! -type l -exec ls -ld {} + | awk '{ print $1, ($1 ~ /^d/ ? "" : $9 ~ /\/\.git\/(.*\/)?logs\// ? "log" : $5), $9, $10 }' | LC_ALL=C sort -k 2
     find . -type f ! -path '*/logs/*' ! -name index -exec cksum {} + | LC_ALL=C sort
-    find . -type f -path '*/logs/*' | LC_ALL=C sort | while IFS= read -r f; do sed 's/> [0-9]* /> /' "$f"; done
+    find . -type f -path '*/logs/*' | LC_ALL=C sort | while IFS= read -r f; do sed $'s/^\\([0-9a-f]* [0-9a-f]*\\) [^\t]*<[^\t]*> [0-9]* \\([-+][0-9]*\\)/\\1 somebody \\2/' "$f"; done
     for f in local.env ignored/deep/f; do p_stat_meta "$f"; done ) 2>&1
 }
 same() {  # <what>

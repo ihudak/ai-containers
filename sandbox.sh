@@ -3790,7 +3790,9 @@ _git_index_read() {
   fmt="$(_git_file_config "$fcfg" extensions.objectformat 2>/dev/null)" || fmt=sha1
   [[ "$fmt" =~ ^[a-z0-9]{1,16}$ ]] || return 1
   if [[ -z "$_gir_tmp" ]]; then
-    _gir_tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-index.XXXXXX")" || {
+    # An empty answer is none, whatever mktemp ends with: made a whole path it is the folder one is
+    # in, which the launch removes at its end.
+    _gir_tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-index.XXXXXX")" && [[ -n "$_gir_tmp" ]] || {
       _gir_tmp=""
       if [[ -z "$_gir_tmp_warned" ]]; then
         _gir_tmp_warned=1
