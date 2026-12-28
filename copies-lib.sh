@@ -1681,7 +1681,7 @@ _copies_places() {
 _copies_made_prog='
 cd / && export LC_ALL=C && shopt -s nullglob dotglob || exit 1
 copy="$1" side="$2" to="$3"
-eval "$4" && declare -F typed yes_or_no address plain >/dev/null || { echo "copy-make.sh does not say what a copy may have"; exit 1; }
+eval "$4" && declare -F typed yes_or_no plain >/dev/null || { echo "copy-make.sh does not say what a copy may have"; exit 1; }
 CALLED_SO="" MACHINE="" VALUE=""
 printf -v nl "\n"; printf -v tab "\t"
 bad() { printf "%s\n%s\n" "$2" "${1//"$nl"/ }"; exit 3; }       # <what, a name that anybody can have given> <our words>
@@ -1758,7 +1758,7 @@ may() {
 }
 # settings <place>: all that its config has.
 settings() {
-  local line key section="" name="" led="" all head="^\\[([a-z]+)( \"([^\"\\\\]+)\")?\\]\$" entry="^$tab([a-z]+) = (.*)\$"
+  local line key section="" name="" led="" all seen="" head="^\\[([a-z]+)( \"([^\"\\\\]+)\")?\\]\$" entry="^$tab([a-z]+) = (.*)\$"
   all_of "$copy/.git/$1config" ".git/$1config" 262144; all="$text"
   while IFS= read -r line; do
     if [[ "$line" =~ $head ]]; then section="${BASH_REMATCH[1]}" name="${BASH_REMATCH[3]}"; continue; fi
@@ -1766,9 +1766,15 @@ settings() {
     [[ -n "$section" && "$line" =~ $entry ]] || bad "$line" "is a line in .git/$1config, as in no copy"
     key="${BASH_REMATCH[1]}"
     [[ "$section.$key" != core.worktree ]] || led=1
+    [[ -n "$name" ]] || seen+=" $section.$key "
     may "$1" "$section" "$name" "$key" "${BASH_REMATCH[2]}" || bad "$section.${name:+$name.}$key" "is set in .git/$1config, as in no copy"
   done <<< "${all%"$nl"}"
   [[ -z "$1" || -n "$led" ]] || bad ".git/$1config" "does not say where the files of the submodule are"
+  # By these a fetch on the host writes nothing through a link in .git. Where copy-make.sh writes
+  # them, a copy without them is none.
+  for line in "fetch.output only-from-the-container" "fetch.parallel -1"; do
+    ! typed "${line% *}" "${line#* }" || [[ "$seen" == *" ${line% *} "* ]] || bad "${line% *}" "is not set in .git/$1config, as in each copy"
+  done
   kept+=("$all")
 }
 kept=() deep=()
@@ -1785,13 +1791,14 @@ for place in "${places[@]}"; do
     case "$name" in
       HEAD|config|packed-refs|index|shallow|info/exclude|info/attributes|info/sparse-checkout) file "$f" "$at$name" ;;
       hooks|info|logs|refs|objects|lfs|git-crypt|objects/info|objects/pack|lfs/objects|git-crypt/keys) folder "$f" "$at$name" ;;
-      objects/pack/*.pack|objects/pack/*.idx|objects/pack/*.rev|objects/pack/*.promisor|git-crypt/keys/*) file "$f" "$at$name" ;;
+      objects/pack/*.pack|objects/pack/*.idx|objects/pack/*.rev|objects/pack/*.promisor) file "$f" "$at$name" ;;
+      git-crypt/keys/*) ;;                                 # an empty folder can be there, from the original
       modules) [[ -z "$place" ]] || bad "$at$name" "has no place there"; steps "$copy/.git" modules/ .git/ ;;
       *) bad "$at$name" "has no place there" ;;
     esac
   done
   for f in "$g"hooks/* "$g"objects/info/*; do bad "$at${f#"$g"}" "has no place there"; done
-  deep+=("${g}refs"); [[ ! -d "${g}logs" ]] || deep+=("${g}logs")
+  for name in refs logs git-crypt; do [[ ! -d "$g$name" ]] || deep+=("$g$name"); done
   settings "$place"
 done
 # Between .git/modules and the submodules there are folders alone, and nothing that no line names.

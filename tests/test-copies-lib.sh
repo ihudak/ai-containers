@@ -1106,12 +1106,16 @@ says "ensure: somebody at work there: later" "somebody keeps changing it" "try a
 
 # ── What has come out of the wall ────────────────────────────────────────────
 
+# says_what <copy-make.sh>: its functions that say what a copy may have, for a stand-in that starts
+# it: the library reads them there.
+says_what() { sed -n '/^typed() {/,/^}/p;/^address() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$1"; }
+
 # An engine whose copy-make.sh is the real one, and then $TMP/spoil, which has the copy in d and
 # the container's folder in s: as if a container's program had taken it over. What a copy may
 # have is asked of copy-make.sh, so this one has those functions as well.
 mkdir "$TMP/taken"; cp -R "$ENG/." "$TMP/taken/"; mv "$TMP/taken/copy-make.sh" "$TMP/taken/make.sh"
 { printf '#!/usr/bin/env bash\nbash "${0%%/*}/make.sh" "$@" || exit\nd="$2"; for s; do [[ "$s" != --for-container=* ]] || break; done; s="${s#*=}"\n. "$TMP/spoil"\nexit 0\n'
-  sed -n '/^typed() {/,/^}/p;/^address() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$TMP/taken/make.sh"; } > "$TMP/taken/copy-make.sh"
+  says_what "$TMP/taken/make.sh"; } > "$TMP/taken/copy-make.sh"
 echo 'a key' > "$TMP/key"
 # The kinds of an original that there are. rich has one of everything that a copy keeps of settings.
 K="$TMP/kinds"; mkdir "$K"
@@ -1172,6 +1176,7 @@ spoilt=(
   specs '.git/index is no plain file'       'rm "$d/.git/index"; ln -s "$TMP/key" "$d/.git/index"'
   specs '.git/refs/heads/x is no plain file' 'mkdir -p "$d/.git/refs/heads"; mkfifo "$d/.git/refs/heads/x"'
   specs '.git/objects/pack/x has no place there' 'echo > "$d/.git/objects/pack/x"'
+  rich '.git/git-crypt/keys/x is no plain file' 'ln -s "$TMP/key" "$d/.git/git-crypt/keys/x"'
   specs '.git/lfs is no folder'             'ln -s "$TMP" "$d/.git/lfs"'
   specs '.git/modules is no folder'         'ln -s "$TMP" "$d/.git/modules"'
   specs '.git/modules/x has no place there' 'mkdir -p "$d/.git/modules/x"'
@@ -1195,6 +1200,11 @@ spoilt=(
   outer '.git/modules/plain/x has no place there' 'mkdir "$d/.git/modules/plain/x"'
   outer 'container/modules is no folder' 'mv "$s/modules" "$s/m"; ln -s m "$s/modules"'
 )
+# Those that a copy has to have, where this copy-make.sh writes them.
+if bash -c 'eval "$1"; typed fetch.output only-from-the-container' _ "$(says_what "$ENG/copy-make.sh")"; then
+  spoilt+=(specs 'fetch.output is not set in .git/config, as in each copy' 'git config --file "$d/.git/config" --unset fetch.output'
+    outer 'fetch.parallel is not set in .git/modules/plain/two/config, as in each copy' 'git config --file "$d/.git/modules/plain/two/config" --unset fetch.parallel')
+else pass "as_it_should: a fetch on the host: skipped, this copy-make.sh does not write it"; fi
 for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
   [[ "${spoilt[i + 2]}" != chmod* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
   printf '%s\n' "${spoilt[i + 2]}" > "$TMP/spoil"; from="$O/specs"; [[ "${spoilt[i]}" == specs ]] || from="$K/${spoilt[i]}"
@@ -1215,6 +1225,7 @@ read_on='If it stays so, read on in docs/container-copies.md: When a copy cannot
 # The folder of the copy is there by then, and copy-make.sh here is one that takes that.
 mkdir "$TMP/paper"; cp -R "$ENG/." "$TMP/paper/"; mv "$TMP/paper/copy-make.sh" "$TMP/paper/make.sh"
 printf '#!/usr/bin/env bash\nif [[ -d "$2" ]]; then stat -c %%a "$2" 2>/dev/null || stat -f %%Lp "$2"; ls -A "$2"; rmdir "$2"; fi > "$TMP/folder"\nexec "$BASH" "${0%%/*}/make.sh" "$@"\n' > "$TMP/paper/copy-make.sh"
+says_what "$TMP/paper/make.sh" >> "$TMP/paper/copy-make.sh"
 paper() { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$TMP/walled"\n%s\n' "$1" > "$TMP/paper/copy-wall.sh"; rm -f "${TMP:?}/walled"; }
 through='while [[ "$1" != -- ]]; do shift; done; shift; exec "$@"'
 paper "$through"
