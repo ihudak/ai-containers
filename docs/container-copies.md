@@ -169,6 +169,11 @@ On your machine, the copies of this set are together in `~/ai-containers-copies/
 
 **Every set has all of these copies.** On a Mac, and on Linux with btrfs or XFS, this takes little space. With ext4, which Ubuntu and WSL use, each copy takes its full size: see [Disk space](#speed-and-disk-space).
 
+**Several folders `.ai-containers`.** Perhaps you start containers from more than one of them, for example one for `shop-admin` and one for `shop-backend`. Two things to know:
+
+- Each has its own sets, with copies of all its repositories. Four of them, with five repositories each and two sets, make 40 copies. On a Mac, and with btrfs or XFS, this costs little. With ext4, each of the 40 takes its full size. `./copies.sh list --sizes` shows only the sets of the `.ai-containers` folder in which you run it, so run it in each. `./copies.sh gc` in each removes free sets, and `SANDBOX_COPIES_IGNORED=off` helps if you have large ignored folders.
+- Use only one of them for each main repository. Two would both have a folder `/workspace/shop-admin-1`, and in one [group](groups.md) they share a home. Then `claude --continue` in one container can go on with the conversation of the other one.
+
 If you made numbered clones for this until now, such as `shop-backend0` to `shop-backend5`, you do not need them any more: [Moving over](#moving-over-from-copies-made-by-hand).
 
 ## A day with three containers
