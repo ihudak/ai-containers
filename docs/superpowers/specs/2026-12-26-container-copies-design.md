@@ -1,7 +1,8 @@
 # Container copies — each container works in a copy of its own
 
-**Status:** APPROVED by the user, 2026-12-26; nothing is built yet. Checked before
-that by a reader who was to plan from it; what that found is worked in.
+**Status:** APPROVED by the user, 2026-12-26, and built. Checked before that by a reader
+who was to plan from it. What was learned while it was built is worked in where it
+changed the design, marked as amended.
 
 Date: 2026-12-26.
 
@@ -142,18 +143,26 @@ A repository of its own, made from the original without the network:
   alternates, no linked worktree. A container can write to every object file it
   owns, and a shared one would let it damage the original. Where the disk can
   copy without writing (APFS, btrfs, XFS), it does; elsewhere the first copy is
-  a full one.
+  a full one. No name in the copy's object store comes from the original (amended
+  2026-12-27): git does not check that an object's content fits its name, so an agent
+  can put its own text under the name of a file's true version, with `git status`
+  clean. Only the packs are brought, and git works every name out anew from the
+  content, as a clone does. It costs seconds, once for each new set.
 - **Branches:** the remote's, and the default branch at the remote's tip, set up
   to pull from and push to it. The agent could not set that up itself: `.git/config`
   is read-only in the container. The original's own branches, stashes and
   uncommitted changes stay in the original, which is the user's.
 - **`origin`** is the original's own remote, never the original's folder.
-- **Settings:** the original's `.git/config` without its other `branch.*`
-  sections, `.git/hooks`, and `.git/info`, without whose `exclude` files the
-  original ignores would make every new set look unfinished.
+- **Settings, twice** (amended 2026-12-27). The user opens a copy in an editor, and an
+  editor runs git by itself. So the copy on the host has a `.git/config` of a few keys
+  that start nothing and lead nowhere, an address only of another machine, and no
+  hooks. The container gets the original's own settings and hooks, from a folder beside
+  the set that is mounted read-only over the copy's. What is new in a copy's own
+  settings since it was made is named by a launch, once, and by `copies.sh list`.
 - **Files git ignores** (`.env`, `node_modules`, `.venv`) come along, so that the
-  project runs at once. Left out is every ignored folder that holds a repository
-  or a linked worktree. `SANDBOX_COPIES_IGNORED=off` leaves out all of them.
+  project runs at once. Left out, and said, is every ignored folder that holds a repository,
+  a linked worktree or another version control's folder, and a link that leads back into
+  the original. `SANDBOX_COPIES_IGNORED=off` leaves out all of them.
 - **`.ai-containers`** is there, empty and mounted read-only, unless the project
   has it in git. Without it an agent could put a `runme.sh` there, unseen by
   `git status`, in a folder the user opens on the host.
@@ -176,9 +185,8 @@ the repository names counts only where it lies in the original or in its own git
 directory (for a linked worktree also the main repository's). Anything else is
 left out, with a `WARNING:` that names it. `core.excludesFile` counts only where
 the original's own `.git/config` names a file inside it. Objects borrowed from another
-repository (`objects/info/alternates`) are the one exception: git hands over
-those that the copied branches and tags name and no others, and a `NOTE:` names
-that repository. A `.git` file that names another repository counts only where that
+repository (`objects/info/alternates`) are refused, with the way out (amended
+2026-12-27: they were a way in). A `.git` file that names another repository counts only where that
 one names this folder in turn, as a linked worktree's and a submodule's do.
 
 **Making a copy runs nothing that a container can have chosen** (amended after the
@@ -195,7 +203,33 @@ as git stores it, and a `NOTE:` says so.
 **What is not copied, and stays shared with one line that says so:** a folder
 that is no git repository, or lies inside one without being its top, and a
 repository with no remote. Nothing would bring the work back. An original that is
-itself a linked worktree becomes a whole repository.
+itself a linked worktree becomes a whole repository. A folder that was marked
+`:copy`, or that a set has a copy of, and is suddenly none of what can be copied ends
+the launch (amended 2026-12-28): an agent could take its `.git` away, and would get
+the folder itself.
+
+**Making a copy is walled in twice** (amended 2026-12-27 and 28, after seven readers).
+The script that makes it, `copy-make.sh`, believes nothing in the original: every
+step to a place it writes is a real folder of its own, git goes by a stand-in for the
+original's settings, and by a list of the user's, and at the end one look goes over the
+finished copy as it lies on the disk, whatever way things came: a repository that the
+script did not make goes. A failure of any program ends the copy; it is bounded in
+memory and has one end in time (`SANDBOX_COPIES_MINUTES`). Around it stands a second
+wall, `copy-wall.sh`: `sandbox-exec` on a Mac, a container with the host's folders
+read-only on Linux. What runs inside can change nothing outside the copy and has no
+network, even if the first wall has a hole. `SANDBOX_COPIES_WALL` is `on`, `must` or
+`off`; `on` goes on without it only for a lasting reason that nobody inside can bring
+about. What comes out of the wall is looked at once from outside before it counts as a
+copy. Closing the usual places of keys for reading is a help, not a promise.
+
+**No message leads round it.** Whoever is inside can bring a failure about, so no
+message of a failed launch names a way to go on without copies; the page does, where
+nobody inside can speak along. Text and names that an agent can have written stand in
+quotes, cut, with a `?` for every character that could make a sentence or a command.
+
+**Names are bytes** (amended 2026-12-28). bash 5.1 and 5.2 lose the record behind a name
+that ends in half a letter, in a UTF-8 language. Every list of names is read in the
+locale C, and the tests run in several languages.
 
 ## The working directory's name in the container
 
@@ -275,9 +309,10 @@ without git: it goes by a time nobody can set back. Anything else, a launcher th
 was killed and a copy edited on the host among it, is judged anew. On a Windows
 drive, where that time means something else, nothing is remembered.
 
-**Making a copy** runs the host's git in the original alone, where the user runs
-it as well, with its hooks and `core.fsmonitor` off and `GIT_OPTIONAL_LOCKS=0`,
-without which even `git status` rewrites the original's index.
+**Making a copy** runs the host's git, never with the original's own settings
+(*Making a copy is walled in twice*), and with `GIT_OPTIONAL_LOCKS=0`, without which even
+`git status` rewrites the original's index. The folder that is copied is the one that was
+judged, by its number, not by its path a second time.
 
 **Volumes, as a second step.** `@name` with a bind backend is a host folder and
 copied as one. A repo volume gets a volume for each set, named and labelled with
