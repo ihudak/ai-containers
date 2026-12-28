@@ -165,6 +165,12 @@ got="$(cd "$TMP/rel" && export TMPDIR=tmp && _proj_index_tracks "$TMP/rel/r/.git
 check "_proj_index_tracks reads an index with a TMPDIR that is no whole path" '[[ "$got" == "0|.ai-containers/x|" ]]' "got '$got'"
 left="$(cd "$TMP/rel" && find . -mindepth 1 -path ./r -prune -o -print | tr '\n' ' ')"
 check "  … and leaves nothing behind" '[[ "$left" == "./tmp " ]]' "there: $left"
+# A mktemp that says nothing and ends with 0 has made nothing: its empty answer, made a whole path, was the
+# folder one is in, and that was removed.
+mkdir "$TMP/mine"; echo mine > "$TMP/mine/f"
+got="$(cd "$TMP/mine" && mktemp() { :; } && _proj_index_tracks "$TMP/rel/r/.git" "$TMP/rel/r/.git"; printf '%s|%s' "$?" "$_proj_why")"
+check "_proj_index_tracks with a mktemp that says nothing: no temporary directory, and the folder one is in stays" \
+  '[[ "$got" == "2|no temporary directory" && "$(ls -A "$TMP/mine" 2>/dev/null)" == f && "$(cat "$TMP/mine/f")" == mine ]]' "got '$got', there: $(ls -dA "$TMP/mine" "$TMP/mine"/* 2>&1 | tr '\n' ' ')"
 # An object format that passes the name check but that git does not know.
 mkrepo "$TMP/if"; git -C "$TMP/if" config extensions.objectformat md5
 _proj_index_tracks "$TMP/if/.git" "$TMP/if/.git"; rc=$?

@@ -42,6 +42,17 @@ PATH="$TMP/bin352:$PATH" DOCS_PATH="$PROJ" launch ..
   && pass "G352 every git of a launch is started in /" \
   || fail "G352 git started elsewhere (rc=$LAUNCH_RC; $(wc -l < "$TMP/ran352") in all; $(grep -v $'^/\t' "$TMP/ran352" | head -3 | tr '\n' ' '))"
 rm -rf "$TMP/bin352" "$TMP/ran352"
+# A mktemp that says nothing and ends with 0 has made nothing. Its empty answer, made a whole path, was
+# the folder the launcher was started in, and the launch removed that at its end.
+mkdir "$TMP/mine352"; echo mine > "$TMP/mine352/f"; git init -q "$TMP/r352"; : > "$TMP/r352/a"; git -C "$TMP/r352" add a
+sed -n '/^_git_index_read() {/,/^}/p' "$ENGINE/sandbox.sh" > "$TMP/fn352"
+got352="$(cd "$TMP/mine352" && bash -c '_git_usable() { :; }; _git_file_config() { return 1; }; _timeout_prefix() { :; }; _q() { printf "%s" "$1"; }; mktemp() { :; }
+  declare -A _gir_cache=(); _gir_tmp="" _gir_tmp_warned=""; trap '\''rm -rf "${_gir_tmp:-}"'\'' EXIT
+  source "$1"; _git_index_read out "$2/.git" "$2"; printf "%s [%s]" "$?" "$_gir_tmp"' _ "$TMP/fn352" "$TMP/r352" 2>"$TMP/e352")"
+[[ "$got352" == "1 []" && "$(ls -A "$TMP/mine352" 2>/dev/null)" == f && "$(cat "$TMP/mine352/f")" == mine ]] && grep -qF "cannot make a temporary directory in" "$TMP/e352" \
+  && pass "G352 a mktemp that says nothing: the index is not read, which is said, and the folder one is in stays" \
+  || fail "G352 a mktemp that says nothing (got $got352; there: $(ls -dA "$TMP/mine352" "$TMP/mine352"/* 2>&1 | tr '\n' ' '); $(tr '\n' ' ' < "$TMP/e352"))"
+rm -rf "$TMP/mine352" "$TMP/r352" "$TMP/fn352" "$TMP/e352"
 
 # ── G66-G69: a read-only bind does not make a FIFO read-only ────────────────
 # On Linux a FIFO under a read-only bind can still be opened for writing, so the
