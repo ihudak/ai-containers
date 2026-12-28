@@ -95,14 +95,30 @@ With [container copies](container-copies.md), commit in your own folder what the
 
 This works because each set has a folder `.ai-containers` of its own. Git can replace the files in it, and an agent can change and commit them. The folder that you see in the copy on your machine stays as it was: [The folder .ai-containers in a copy](container-copies.md#the-folder-ai-containers-in-a-copy) says what this means for you.
 
-**Look at `.ai-containers` before you merge a branch of an agent.** What is in this folder runs on your machine, as soon as the branch is merged and you pull it. So read these changes as you would read a program that you are about to start:
+**If the repository has a second `.ai-containers` further down,** for a project in a subfolder, that one is read-only in every container. No set takes over a change in it. The container says so when it starts: `apps/shop/.ai-containers/sandbox.conf changes with them, and is read-only here`. The same line says how you get a new set, which has the change.
+
+**Look at `.ai-containers` before you check out or merge a branch of an agent.** What is in this folder runs on your machine. If you switch your own folder to the branch, that is so at once. If the branch is merged, it is so after your `git pull`. So read these changes first, as you would read a program that you are about to start:
 
 ```bash
 git fetch origin
-git diff origin/main...origin/<branch> -- .ai-containers
+git diff origin/main...origin/<branch> -- ':(icase)*.ai-containers*'
 ```
 
-When a container ends, the launcher reminds you of such branches: `NOTE: feat/x in bookstore changes .ai-containers (runme.sh), which runs on your computer once it is merged and pulled: look at it before you merge`. This is a help and not a protection. It does not see a branch that the agent pushed and then deleted in its copy, and it does not see what the agent pushed from another clone. So look at the pull request as well.
+This finds the folder wherever it lies, and in capital letters too: for the disk of a Mac, `.AI-Containers` is the same folder. But there are letters that only look like others. So look at the list of all changed files as well:
+
+```bash
+git diff --stat origin/main...origin/<branch>
+```
+
+Git writes a name with such letters in quotation marks, and with numbers in it. A Mac takes `".ai-container\305\277/runme.sh"`, for example, for `.ai-containers/runme.sh`.
+
+When a container ends, the launcher reminds you of such branches: `NOTE: feat/x in bookstore changes .ai-containers (runme.sh), which runs on your computer as soon as you check it out, or merge and pull it: look at it first`. This is a help and not a protection. It does not see:
+
+- what the agent pushed to `main` itself. A rule on your git server can forbid that;
+- a branch that the agent pushed and then deleted in its copy;
+- what the agent pushed from another clone.
+
+So look at the pull request as well.
 
 **A set from before this version** gets the folder at its next launch. Perhaps a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`. Git had then written some of the other files already, and `git status` shows them. They stop the next merge too: `would be overwritten by merge`. In the container, look at `git status`, and then type:
 

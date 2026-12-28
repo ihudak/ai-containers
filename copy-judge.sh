@@ -141,8 +141,11 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
                                  folder that is neither new nor changed, so that with
                                  those of IGNORED they are all there are
   LAUNCHER . <branch>: <names>   not with --first: up to three files in .ai-containers that a
-                                 merge of this branch would change; an empty <branch> where
-                                 there are more than 20 branches, which are not all asked
+                                 merge of this branch would change, in whatever letters
+                                 and wherever that folder lies: by the name in it, or for
+                                 any but the usual one by the whole path; an empty
+                                 <branch> where there are more than 20 branches, which
+                                 are not all asked
   DONE                           the last line, only when everything was read
 
 <where> is . or the path, inside <dir>, of a linked worktree, of a repository,
@@ -897,15 +900,25 @@ judge_repository() {
 # the default branch of origin, so that nothing counts that came from there. git compares the
 # names alone, and what cannot be told is passed over: this is a word for the user, and no
 # protection.
+#   git tells all names, and not by a pathspec, which knows of one spelling. A Mac's disk, as it comes,
+# writes .AI-Containers/x into .ai-containers, and also one with a U+017F for the s; an older one (HFS+)
+# passes over letters that nobody sees, the ones that git knows for a .git. And there can be one more
+# such folder further down, of a project in the project.
 launchers() {
   local b f turn=0 n text
   for b in "${BRANCHES[@]}"; do
     (( ++turn <= 20 )) || { record LAUNCHER . ""; return; }
-    g "$1" diff --name-only -z --no-renames --no-ext-diff --no-textconv "refs/remotes/origin/$2...refs/heads/$b" -- .ai-containers > "$TMP/list" 2>/dev/null || continue
+    g "$1" diff --name-only -z --no-renames --no-ext-diff --no-textconv "refs/remotes/origin/$2...refs/heads/$b" -- > "$TMP/list" 2>/dev/null || continue
+    # A line for each: its number where it is one, and then the names with these numbers.
+    tr '\n\000' '\001\n' < "$TMP/list" > "$TMP/names"
+    LC_ALL=C tr A-Z a-z < "$TMP/names" \
+      | LC_ALL=C sed $'s/\xc5\xbf/s/g; s/\xe2\x80[\x8c-\x8f\xaa-\xae]//g; s/\xe2\x81[\xaa-\xaf]//g; s/\xef\xbb\xbf//g' \
+      | LC_ALL=C grep -anE '(^|/)\.ai-containers(/|$)' | cut -d: -f1 > "$TMP/list" || continue
     n=0 text=""
-    while (( n < 3 )) && IFS= read -r -d '' f; do f="$(shown "${f#.ai-containers/}")"; text+="${text:+, }${f//\"/}"; n=$(( n + 1 )); done < "$TMP/list"
+    while (( n < 3 )) && IFS= read -r f; do f="$(shown "${f#.ai-containers/}")"; text+="${text:+, }${f//\"/}"; n=$(( n + 1 )); done \
+      < <(LC_ALL=C awk 'NR == FNR { wanted[$1]; next } FNR in wanted' "$TMP/list" "$TMP/names")
     (( n > 0 )) || continue
-    n="$(tr -cd '\000' < "$TMP/list" | wc -c)"; (( n <= 3 )) || text+=" and $(( n - 3 )) more"
+    n="$(wc -l < "$TMP/list")"; (( n <= 3 )) || text+=" and $(( n - 3 )) more"
     record LAUNCHER . "$b: $text"
   done
 }

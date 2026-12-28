@@ -57,7 +57,7 @@ The launcher knows the folders of other projects from a file on your machine, `~
 
 **But the container has another folder in the place of `.ai-containers`, and it can write there.** Git needs this if your team keeps the folder in git: [how it works](container-copies.md#the-folder-ai-containers-in-a-copy). This other folder lies beside the launcher's records, not in the copy. Nothing on your machine starts or opens a file in it. The launcher only asks for names and dates there, and it follows no link. In the container, nothing that has more rights than the agent reads it: the firewall takes its lists from the image.
 
-So an agent can change the files of your launcher and commit them, as it can change any other file of the project. **They reach your machine only by a merge and your own `git pull`, and then they run there.** Look at them [before you merge](multiple-projects.md#container-copies-and-ai-containers-in-git). When a container ends, a `NOTE:` names the branches that change these files. That is a help and not a protection: it does not see every branch.
+So an agent can change the files of your launcher and commit them, as it can change any other file of the project. **They reach your machine by git, and then they run there:** as soon as you switch your own folder to the branch, or once it is merged and you run `git pull`. Look at them [before you do that](multiple-projects.md#container-copies-and-ai-containers-in-git). When a container ends, a `NOTE:` names the branches that change these files. That is a help and not a protection: it does not see every branch, nor what the agent pushed to `main` itself.
 
 ### What comes along in a copy
 

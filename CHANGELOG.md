@@ -48,8 +48,9 @@ directory.
   this folder for itself, so git can bring in what a sync changed, and an agent
   can change and commit these files. The folder on your machine, from which you
   start containers, is never written by one. What an agent commits there runs on
-  your machine once you merge and pull it, so look at it before: when a container
-  ends, a `NOTE:` names the branches that change this folder.
+  your machine as soon as you check it out, or merge and pull it. So look at it
+  first: when a container ends, a `NOTE:` names the branches that change this
+  folder.
   `docs/container-copies.md` says what else there is to know.
 
   An agent may have written in the folder that is copied. So making a copy runs no

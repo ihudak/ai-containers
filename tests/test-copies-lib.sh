@@ -2612,13 +2612,17 @@ if [[ "$(id -u)" != 0 ]]; then
   says "twin_unseen: a closed folder does not hide that a walk ended for another reason" "$P/1/team has folders that cannot be looked at: shut." "WARNING: $P/1/team $UNSEEN"
 fi
 
-# What an agent committed there runs on this computer once somebody merges and pulls it.
+# What an agent committed there runs on this computer once somebody checks it out, or merges and pulls it.
 team_twin; g "$P/1/team" checkout -qb feat/x; theirs merge -q --ff-only refs/remotes/origin/main; echo x >> "$TWIN/sandbox.sh"; echo x > "$TWIN/x;$(printf '\033')y"; theirs add -A; theirs commit -qm mine
-lib 'copies_after_session 1'; is "twin_merged: it is said when the session ends" "NOTE: feat/x in team changes .ai-containers (sandbox.sh, x??y), which runs on your computer once it is merged and pulled: look at it before you merge" "$(grep NOTE "$TMP/err")"
+lib 'copies_after_session 1'; is "twin_merged: it is said when the session ends" "NOTE: feat/x in team changes .ai-containers (sandbox.sh, x??y), which runs on your computer as soon as you check it out, or merge and pull it: look at it first" "$(grep NOTE "$TMP/err")"
 pick; silent_on "twin_merged: and not by a launch that passes over the set" NOTE
 team_twin; lib 'copies_after_session 1'; silent_on "twin_merged: nothing where no branch changes it" NOTE
 bidi_b=$'b\xe2\x80\xae'; team_twin; g "$P/1/team" checkout -qb "$bidi_b"; echo x >> "$TWIN/sandbox.sh"; theirs commit -qam mine; for i in 1 2 3 4; do g "$P/1/team" branch "c$i"; done
 lib 'copies_after_session 1'; is "twin_merged: names as any other from a container, three branches, and how many more" "NOTE: b? in team|NOTE: c1 in team|NOTE: c2 in team|NOTE: and 2 more branches change it: look at these as well" "$(grep NOTE "$TMP/err" | sed 's/ changes.*//' | paste -sd '|' -)"
+# A disk that takes X and x for one writes these into the folder .ai-containers; and there can be one further down.
+team_twin; blob="$(echo x | git -C "$P/1/team" hash-object -w --stdin)"; g "$P/1/team" checkout -qb feat/y
+for at in .AI-Containers/runme.sh $'.ai-container\xc5\xbf/x' sub/.ai-containers/y .ai-containers.d/no ai-containers/no; do g "$P/1/team" update-index --add --cacheinfo "100755,$blob,$at"; done; g "$P/1/team" commit -qm letters
+lib 'copies_after_session 1'; is "twin_merged: in whatever letters, and wherever it lies" "NOTE: feat/y in team changes .ai-containers (.AI-Containers/runme.sh, .ai-container?/x, sub/.ai-containers/y)" "$(grep NOTE "$TMP/err" | sed 's/, which runs.*//')"
 
 # A launcher from before there were twins takes no set that has one, nor removes it with nothing said: it
 # knows of no such file in a set's folder.

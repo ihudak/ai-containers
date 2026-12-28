@@ -3066,9 +3066,10 @@ copies_undo() {
   rmdir "${COPIES_PROJECT:?}/$1" 2>/dev/null || true
 }
 # _copies_say_launchers, after a whole look: the branches by which files in .ai-containers change once
-# they are merged, the first three with the names of the files. It is a help and no protection:
-# copy-judge.sh does not see a branch that was pushed and deleted here, nor what was pushed from
-# another clone.
+# somebody checks them out in his own folder, or merges and pulls them, the first three with the names
+# of the files. It is a help and no protection: copy-judge.sh does not see what was pushed to the
+# default branch itself, a branch that was pushed and deleted here, nor what was pushed from another
+# clone.
 _copies_say_launchers() {
   local record name detail n=0
   for record in "${_copies_found[@]}"; do
@@ -3076,7 +3077,7 @@ _copies_say_launchers() {
     LC_ALL=C IFS=$'\t' read -r name _ _ detail <<< "$record"
     if [[ -z "$detail" ]]; then printf 'NOTE: %s has more than 20 branches, and not all were looked at for changes in .ai-containers\n' "$(_ac_term "$name")" >&2
     elif (( ++n <= 3 )); then
-      printf 'NOTE: %s in %s changes .ai-containers (%s), which runs on your computer once it is merged and pulled: look at it before you merge\n' \
+      printf 'NOTE: %s in %s changes .ai-containers (%s), which runs on your computer as soon as you check it out, or merge and pull it: look at it first\n' \
         "$(copies_shown "${detail%%: *}")" "$(_ac_term "$name")" "$(_ac_term "${detail#*: }")" >&2
     fi
   done

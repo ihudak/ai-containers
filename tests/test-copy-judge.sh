@@ -1455,6 +1455,20 @@ g "$W" checkout -qb feat/y; echo x > "$W/.ai-containers/a.sh"; g "$W" commit -qa
 expect "launcher: by the default branch, whatever its name is" 'HEAD|.|feat/y' 'WORK|.|branch|feat/y' 'LAUNCHER|.|feat/y: a.sh' DONE
 g "$W" checkout -q --orphan alone; g "$W" commit -qm alone; g "$W" push -q origin alone; judge "$W"
 expect "launcher: a branch that has nothing in common with it is passed over" 'HEAD|.|alone' 'WORK|.|branch|alone' 'WORK|.|branch|feat/y' 'LAUNCHER|.|feat/y: a.sh' DONE
+# What a disk that takes X and x for one, as a Mac's, writes into .ai-containers; and one further down.
+world launcher_letters; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main; g "$W" checkout -qb feat/x
+others() {  # <expected> <name>…: a branch with these alone
+  local f blob; blob="$(git -C "$W" hash-object -w a.txt)"; g "$W" reset -q --hard origin/main
+  for f in "${@:2}"; do g "$W" update-index --add --cacheinfo "100755,$blob,$f"; done
+  g "$W" commit -qm letters; judge "$W"; is "$(tr '\t' '|' <<< "$OUT" | grep LAUNCHER)" "$1"
+}
+is() { if [[ "$1" == "$2" ]]; then pass "launcher: the letters: ${2:-none of these}"; else fail "launcher: the letters: expected [$2], got [$1]"; fi; }
+others 'LAUNCHER|.|feat/x: .AI-Containers/runme.sh' .AI-Containers/runme.sh x
+others 'LAUNCHER|.|feat/x: .ai-container?/x' $'.ai-container\xc5\xbf/x'
+others 'LAUNCHER|.|feat/x: .ai-contai?ners/x, .ai-con?tainers/x' $'.ai-con\xe2\x80\x8dtainers/x' $'.ai-contai\xef\xbb\xbfners/x'
+others 'LAUNCHER|.|feat/x: sub/.ai-containers/x, sub/deep/.Ai-Containers' sub/.ai-containers/x sub/deep/.Ai-Containers
+others 'LAUNCHER|.|feat/x: b, c, d and 1 more' .ai-containers/b .ai-containers/c .ai-containers/d .ai-containers/e a
+others '' .ai-containers.d/x ai-containers/x x.ai-containers/x docs/x-ai-containers "$(printf '.ai-con\303\251tainers/x')"
 world launcher_many; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main; for (( n = 10; n < 35; n++ )); do g "$W" branch "b$n"; done; g "$W" checkout -q b34; echo x > "$W/.ai-containers/a.sh"; g "$W" commit -qam x; g "$W" push -q origin b34; judge "$W"
 [[ "$(tr '\t' '|' <<< "$OUT" | grep LAUNCHER)" == 'LAUNCHER|.|' ]] && pass "launcher: with very many branches it looks at 20, and says that there are more" || fail "launcher: with very many branches: $OUT"
 

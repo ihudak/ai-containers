@@ -14,7 +14,8 @@
 # the folder, and on a Mac one folder answers to several spellings of its name.
 #
 # So: a merge and a commit there; then the host's side of it, by its bytes; then whether the
-# set counts as free, and comes forward by itself; and last work that stays in the folder.
+# set counts as free, and comes forward by itself; then work that stays in the folder; and last a
+# closed folder in it, which must not hide what an agent planted elsewhere in the copy.
 #
 # The mutations of 664 demonstrate this case failing: the folder read-only as before, the
 # copy's own in its place, and a look that does not see it.
@@ -41,8 +42,8 @@ sync() {
   } >"$CW/advance.log" 2>&1 || { fail "a sync of the launcher is pushed"; sed 's/^/     /' "$CW/advance.log"; it_finish; }
 }
 sums() { (cd "$1" && find . -type f ! -path './.agent-*' -exec cksum {} + | LC_ALL=C sort -k3); }     # <folder>
-enter() {  # → $cid, $n
-  launcher_start open "$CW/dev/shop" && launcher_ready "$IT_LAUNCH_NAME" || it_finish
+enter() {  # [<option>…] → $cid, $n
+  launcher_start open "$CW/dev/shop" "$@" && launcher_ready "$IT_LAUNCH_NAME" || it_finish
   cid="$IT_CID" n="$(copies_set)"
 }
 does() {  # <what the agent does> <git arguments>
@@ -86,6 +87,13 @@ does "the agent commits a change of the launcher to a branch, and does not push 
 agent_exec "$cid" "echo '# not committed' >> /workspace/shop-1/.ai-containers/version.sh"
 launcher_leave "$cid" || it_finish
 assert_said "$IT_LAUNCH_ERR" "COPIES: set 1 holds unfinished work (shop: feat/tool, 1 commit not pushed, 1 file changed)" "a change there that is not committed holds the set, and is named"
-assert_said "$IT_LAUNCH_ERR" "NOTE: feat/tool in shop changes .ai-containers (version.sh), which runs on your computer once it is merged and pulled" "and so is the branch, before anybody merges it"
+assert_said "$IT_LAUNCH_ERR" "NOTE: feat/tool in shop changes .ai-containers (version.sh), which runs on your computer as soon as you check it out, or merge and pull it" "and so is the branch, before anybody merges it"
+
+# ── What an agent planted is named, whatever it closes ───────────────────────
+enter --copy 1
+agent_exec "$cid" "cd /workspace/shop-1 && git init -q inner && git config --file inner/.git/config alias.x '!x' && mkdir .ai-containers/shut && chmod 0 .ai-containers/shut" >/dev/null 2>&1
+launcher_leave "$cid" || it_finish
+assert_said "$IT_LAUNCH_ERR" "Permission denied" "a closed folder in it: the set could not be checked"
+assert_said "$IT_LAUNCH_ERR" "WARNING: $copy/inner/.git is of another repository in this copy" "and a repository elsewhere, with settings that start a program, is named all the same"
 assert_originals_unchanged shop
 it_finish

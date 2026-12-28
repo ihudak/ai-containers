@@ -656,7 +656,7 @@ What to know about it:
 - **Do not edit this folder in the copy on your machine.** No container sees what you write there. The set is not free then, and the launch names the file: `.ai-containers/sandbox.conf changed on this computer, where no container sees it`. Make the change in your own project folder, or let the agent make it.
 - **`git mv` cannot move a file into this folder or out of it:** `Invalid cross-device link`. Use `mv` and then `git add -A`.
 - **A second checkout (`git worktree`) in the copy has an `.ai-containers` of its own,** and that one is read-only in every container that starts later. If git stops there with `Read-only file system`, merge in the main folder of the repository instead.
-- **Look at these files before you merge a branch of an agent.** After that, and after your `git pull`, they run on your machine. [This command](multiple-projects.md#container-copies-and-ai-containers-in-git) shows the changes. When a container ends, a `NOTE:` names the branches in its set that change this folder.
+- **Look at these files before you check out or merge a branch of an agent.** They run on your machine as soon as you switch your own folder to that branch. After a merge they run once you have done `git pull`. [This command](multiple-projects.md#container-copies-and-ai-containers-in-git) shows the changes. When a container ends, a `NOTE:` names the branches in its set that change this folder.
 
 **Sometimes the folder stays read-only.** Then the launch says `is read-only in this container, since it could get none of its own`, and the reason:
 
@@ -992,7 +992,7 @@ On your git server, as far as it was pushed. Everything else is only on this mac
 No. Each container gets only its own set. But all containers of a [group](groups.md) share a home folder. The logins, the caches and the conversations of the agents are there. So an agent in one set can read what was said in another one.
 
 **How do I get the work of a container into my own folder?**
-The agent pushes its branch. Then, in your own folder: `git fetch`, and `git switch <branch>`. Or wait until it is merged, and run `git pull`.
+The agent pushes its branch. Then, in your own folder: `git fetch`, and `git switch <branch>`. Or wait until it is merged, and run `git pull`. If your team keeps `.ai-containers` in git, [look at what the branch changes there](multiple-projects.md#container-copies-and-ai-containers-in-git) before you switch: from then on `./runme.sh` in your folder is the one of the branch.
 
 **My development server runs in both containers. How do I open each one?**
 Write only the port of the container into `sandbox.local.env`: `PREVIEW_PORTS=3000`. Docker then gives each container a port of its own on your machine. `docker port <container>` shows it, for example `docker port bookstore-2-2104485`. Do not write `PREVIEW_PORTS=3000:3000`. A fixed port of your machine can belong to one container only, so the second launch stops with `port is already allocated`.

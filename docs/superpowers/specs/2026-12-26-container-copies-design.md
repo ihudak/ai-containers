@@ -214,7 +214,7 @@ in that place, writable, the *twin*: `.sets/<n>/launcher/<repository>/.ai-contai
   once, from the copy's own, whole or not at all; a set from before gets it at its next
   launch, from the files as they are.
 - *The user agreed to the price:* an agent may change and commit these files, and they run
-  on the host once they are merged and pulled. And in the copy on the host git shows them
+  on the host as soon as somebody checks them out there, or merges and pulls them. And in the copy on the host git shows them
   as changed after a sync, since that folder stays as it was made.
 - *Everything that says whether a set is free sees the twin in that place*, and what
   concerns git on the host sees the copy's own. What the user changes in the copy's own is
