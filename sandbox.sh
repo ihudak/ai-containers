@@ -8736,8 +8736,8 @@ _launch_copies_give_back() {
   declare -F copies_release >/dev/null || return 0
   if [[ -n "$_run_name" && ( -n "$_launch_set" || ${#_launch_held[@]} -gt 0 ) ]]; then
     while (( SECONDS < end )); do
-      _copies_run 2 docker ps -a --filter "name=^/$_run_name\$" --format '{{.State}}' || true
-      case "${_copies_out[0]:-}" in running|exited) break ;; esac
+      copies_run 2 docker ps -a --filter "name=^/$_run_name\$" --format '{{.State}}' || true
+      case "${COPIES_OUT[0]:-}" in running|exited) break ;; esac
       sleep 0.5
     done
   fi
@@ -10498,7 +10498,7 @@ _launch_in_copies() {
   # the session nobody waits for a build, and to end it with Ctrl-C would look like lost
   # work. The library asks for it once: where that failed, here or for a look before, it
   # is not tried again by this launch, nor after the session.
-  _copies_image \
+  copies_image \
     || printf 'COPIES: set %s cannot be looked at when this container has ended, so the next launch counts it as unfinished unless it can look then\n' "$_launch_set" >&2
   _launch_copies_visible
   _launch_copies_mount
@@ -10898,13 +10898,13 @@ _launch_copies_hold() {
   COPIES_PROJECT="$way/${rest%%/*}"; rest="${rest#*/}"
   [[ -d "$COPIES_PROJECT/.sets" ]] || return 0
   for n in $(copies_sets); do
-    ! _copies_is_number "${rest%%/*}" || [[ "$n" == "${rest%%/*}" ]] || continue
+    ! copies_is_number "${rest%%/*}" || [[ "$n" == "${rest%%/*}" ]] || continue
     rc=0; copies_hold "$n" || rc=$?
     if (( rc == 1 )); then taken="$n/$(copies_holder "$n" || printf 'a launch')"; fi
     (( rc == 0 )) || return "$rc"
     _launch_held+=("$COPIES_PROJECT" "$n")
     # From here on somebody works in it, so what was found in it before does not count.
-    _copies_got "$n"
+    copies_got "$n"
     held+="${held:+, }$n"
   done
 }
@@ -11016,7 +11016,7 @@ _launch_copies_for_container() {
   [[ -d "$copy/.git" && ! -L "$copy/.git" ]] && _cd_phys g "$copy/.git" || _launch_copies_unfit "$copy" "it has no folder .git"
   mapfile -t lines < "$list"
   for line in "${lines[@]}"; do
-    _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(_copies_shown "$line")"
+    _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(copies_shown "$line")"
     if [[ "$line" == *hooks && ! -e "$g/$line" && ! -L "$g/$line" ]] && _launch_copies_plain "$g" "${line%hooks}config"; then
       mkdir -- "$g/$line" 2>/dev/null || true
     fi
@@ -11131,8 +11131,8 @@ _launch_copies_many() {
   local n kb size=""
   n="$(copies_sets | wc -l)"; n="${n//[[:space:]]/}"
   (( n >= 4 )) || return 0
-  _copies_run 2 du -sk "$COPIES_PROJECT" || true
-  if [[ "${_copies_out[*]: -1}" =~ ^([0-9]+)[[:space:]] ]]; then
+  copies_run 2 du -sk "$COPIES_PROJECT" || true
+  if [[ "${COPIES_OUT[*]: -1}" =~ ^([0-9]+)[[:space:]] ]]; then
     kb="${BASH_REMATCH[1]}"
     if (( kb < 1024 * 1024 )); then size="$(( kb / 1024 + 1 )) MB"
     else size="$(( kb / 1024 / 1024 )).$(( kb / 1024 % 1024 * 10 / 1024 )) GB"; fi
@@ -11198,35 +11198,16 @@ _copy_instead() {
 }
 
 # _launch_copies_remember: looks what is unfinished in the set, now that its container is
-# gone and while its files are still in the cache, keeps the answer for the next launch
-# (copies-lib.sh), and says it in that one's words. Where no answer could be kept nothing
-# is said: the next launch looks for itself. But a log that could not be read stays so until
-# somebody mends it, and how is said now, while you know what you did there. A Ctrl-C ends the look alone, and the
-# container's status stays the launch's either way. Every call of docker in there has a
-# limit of the library's, and none is made outside of it.
+# gone and while its files are still in the cache (copies-lib.sh). A Ctrl-C ends the look
+# alone, and the container's status stays the launch's either way. Every call of docker in
+# there has a limit of the library's, and none is made outside of it.
 _launch_copies_remember() {
   [[ -n "$_launch_set" ]] || return 0
   _say_after 3 "COPIES: looking for unfinished work in set $_launch_set, for the next launch; Ctrl-C skips that"
   trap : INT
   (
-    local answer=1 mend
     trap - INT
-    # Right after the session is when you may open the set in an editor.
-    copies_altered --once "$_launch_set" || true
-    _copies_found=()                 # what a look at another set found, before the launch
-    copies_remember "$_launch_set" || answer=""
-    # Once more, for the repositories that this look has found in the copies.
-    copies_altered --once "$_launch_set" || true
-    mend="$(_copies_say_mend "$_launch_set" 2>&1)"
-    [[ -n "$answer$mend" ]] || exit 0
-    # What it has just found, in the library's words; empty where the set is free.
-    _copies_sum || true
-    if [[ -n "$_copies_certain" ]]; then
-      printf 'COPIES: set %s holds unfinished work (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(copies_again "$_launch_set")" >&2
-    elif [[ -n "$_copies_line" ]]; then
-      printf 'COPIES: set %s could not be checked (%s). To go on there: %s\n' "$_launch_set" "$_copies_line" "$(copies_again "$_launch_set")" >&2
-    fi
-    [[ -z "$mend" ]] || printf '%s\n' "$mend" >&2
+    copies_after_session "$_launch_set"
   ) || true
   trap - INT
   _say_no_more
