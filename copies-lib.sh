@@ -335,7 +335,6 @@ _copies_put() {
   rm -f -- "${new:?}"
   return "$rc"
 }
-# _copies_unrecorded: says why the last _copies_put failed.
 # copies_room: whether the disk of the copies has some 100 KB left, which a look at a set needs.
 copies_room() {
   local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" rc=0
@@ -343,6 +342,7 @@ copies_room() {
   rm -f -- "${file:?}"
   return "$rc"
 }
+# _copies_unrecorded: says why the last _copies_put failed.
 _copies_unrecorded() {
   local more=""
   [[ "$_copies_text" != *'No space left'* ]] || more=". Free a few MB on that disk first"
@@ -1753,7 +1753,10 @@ _copies_places() {
 # there could lead. In .git there is what copy-make.sh keeps there (its strays()), in settings
 # what it writes there: which of them, and with which values, its typed() says, here as well.
 #   Of the files of the checkout, which can be a million, the names alone are looked at: git goes
-# into another repository there where the index names it, and no branch has a .git.
+# into another repository there where the index names it, and no branch has a .git. That walk takes
+# nearly all the time, once for each new copy: 11 to 14 s on a Mac, for 45,000 files in 4,900
+# folders, with a cold cache or a warm one. The Mac was busy (a load of 15 to 50), and each find over
+# so many folders took as long. On Ubuntu it was 0.12 s with 200,000 files in 200 folders.
 #   After the folders of the copy, of the container and of what is kept, and those functions of
 # copy-make.sh's: where something is not as it should be, it prints our words for that and then
 # the name of the thing, and ends with 3; with 1 and the reason where it cannot look. The settings are kept as they were read, once.
