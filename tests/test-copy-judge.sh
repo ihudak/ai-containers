@@ -1668,6 +1668,21 @@ judge "$W"; expect "link: in a repository inside" 'HEAD|.|main' 'HEAD|vendor/y|m
 walked "link: in a repository inside"
 world link_bare; git clone -q --bare "$W.git" "$W/ignored/b.git"; ln -s "$TMP/victim" "$W/ignored/b.git/FETCH_HEAD"
 judge "$W"; expect "link: in a bare one" 'HEAD|.|main' 'WORK|ignored/b.git|unread|"ignored/b.git/FETCH_HEAD" is a link*'
+# By another name, where a .git file says so, a link is one wherever it lies.
+elsewhere() {  # <world>: with a checkout whose git directory is vendor/lib/store
+  world "$1"; git clone -q "$TMP/world.git" "$W/vendor/y"; g "$W/vendor/y" remote set-url origin https://example.invalid/y.git
+  mkdir "$W/vendor/lib"; mv "$W/vendor/y/.git" "$W/vendor/lib/store"; echo "gitdir: ../lib/store" > "$W/vendor/y/.git"
+}
+elsewhere link_store; judge "$W"; expect "link: a checkout whose git directory is elsewhere in the copy is free" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+walked "link: a checkout whose git directory is elsewhere in the copy is free"
+for f in FETCH_HEAD logs/refs/heads/main logs/refs/remotes/origin/main hooks/pre-commit lfs/objects/8e lfs/objects/8e/bb modules/x/FETCH_HEAD modules/objects/ab/x objects/ab info/sub/x; do
+  elsewhere "link_store_${f//\//_}"; mkdir -p "$(dirname "$W/vendor/lib/store/$f")"; rm -f "${W:?}/vendor/lib/store/$f"; ln -s "$TMP/victim" "$W/vendor/lib/store/$f"
+  judge "$W"; expect "link: in the git directory of one: $f" 'HEAD|.|main' "WORK|vendor/y|unread|\"vendor/lib/store/$f\" is a link*"
+done
+walked "link: in the git directory of one"
+world link_separate; git init -q --separate-git-dir="$W/vendor/kept" "$W/vendor/z"; commit_in "$W/vendor/z" b.txt; g "$W/vendor/z" update-ref refs/remotes/origin/main main; g "$W/vendor/z" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; g "$W/vendor/z" remote add origin https://example.invalid/z.git
+git clone -q --bare "$W.git" "$W/ignored/b.git"; g "$W/ignored/b.git" update-ref refs/remotes/origin/main main; g "$W/ignored/b.git" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; g "$W/ignored/b.git" remote set-url origin https://example.invalid/b.git
+judge "$W"; expect "link: a separate git directory and a bare repository are free" 'HEAD|.|main' 'HEAD|vendor/z|main' DONE
 world link_elsewhere; ln -s "$TMP/victim" "$W/ignored"; g "$W" config core.excludesFile /dev/null; mkdir -p "$W/.claude"; ln -s "$TMP/victim" "$W/.claude/FETCH_HEAD"
 judge "$W"; expect "link: outside of a git directory it is a file as any other" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
 
