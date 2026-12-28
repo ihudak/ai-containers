@@ -201,9 +201,11 @@ edit_fails() {  # <how> <assertion>: each edit, its new content unwritable, is r
   printf 'sha256:aaa|/p/one\nsha256:bbb|/p/two\n' > "$IP"; cp "$IP" "$TMP/ip.orig"
   for op in "prj_conf_remove /b/two" "prj_conf_replace /a/one /z/new" "prj_conf_add /d/four" "prj_image_projects_drop sha256:aaa"; do
     # ulimit: /dev/full reads as endless zeros, and an edit that took it for its
-    # new content would copy them until the disk filled.
+    # new content would copy them until the disk filled. 64 MB, and not a few: the
+    # mutation tier's coverage pass writes its trace from in here as well, some MB of it,
+    # and a test that fails there runs for every mutant (tests/falsify/run.sh).
     # shellcheck disable=SC2086  # the op's words, on purpose
-    ( ulimit -f 2048; export FAKE_MKTEMP_BAD='.*.new.*' FAKE_MKTEMP_HOW="$how"; source "$P" && $op ) > "$TMP/err" 2>&1; rc=$?
+    ( ulimit -f 65536; export FAKE_MKTEMP_BAD='.*.new.*' FAKE_MKTEMP_HOW="$how"; source "$P" && $op ) > "$TMP/err" 2>&1; rc=$?
     [[ "$rc" == 1 ]] && grep -q '^ERROR: cannot read .*, or write its new content beside it' "$TMP/err" || bad+=" [$op: rc=$rc $(tr '\n' ' ' < "$TMP/err")]"
     rm -rf "$ENG"/.projects.conf.new.* "$HOME/.ai-containers"/.image-projects.conf.new.*
   done
