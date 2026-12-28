@@ -372,6 +372,8 @@ settings() {
         key="${key#remote.}"; key="${key%.*}"
         # As git tells them apart: a scheme, or a host and a colon before any slash;
         # <helper>::<address> can be anything.
+        # copy-make.sh takes the address away, and leaves this text where it was one of these.
+        [[ "$value" != file:///nonexistent/fetch-and-push-from-the-container ]] || value=x:
         if [[ "$value" == file:* || "$value" == *::* || ! "$value" =~ ^[^/]+: ]]; then FAR[$key]=no
         elif [[ -z "${FAR[$key]:-}" ]]; then FAR[$key]=yes; fi ;;
     esac

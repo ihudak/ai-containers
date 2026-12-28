@@ -539,7 +539,7 @@ Three things to know:
 
 ### Git in a copy on your machine
 
-Your editor runs git by itself when you open a folder, and an agent has written there. So a copy on your machine has only the few settings that git needs: names and mail addresses, line endings, the addresses of your servers, which branches a fetch gets, and Git LFS and git-crypt if you use them. It has no hooks.
+Your editor runs git by itself when you open a folder, and an agent has written there. So a copy on your machine has only the few settings that git needs: names and mail addresses, line endings, which branches there are on the server, and Git LFS and git-crypt if you use them. It has no hooks, and it does not know the addresses of your servers.
 
 Everything else counts only in the container: your shortcuts (`alias`), `pull.rebase`, `core.hooksPath`, and what you set for `push`, `mirror` or `prune`. The container has the full settings and all hooks, as they were in your own folder.
 
@@ -584,7 +584,7 @@ Then nothing is launched, and your own folder is as it was. The launch says `ERR
 | `the settings in ... cannot be read` | The file `.git/config` is damaged. | [Make a fresh clone](#a-damaged-git). |
 | `with nonexistent object`, `An object that one of them needs can be missing`, or `has no object that is what its name says` | A file in `.git` is gone or broken, or something else was written in its place. | [Make a fresh clone](#a-damaged-git). |
 | `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, [make a fresh clone](#a-damaged-git), which needs no other folder. Keep both until you have everything. If you do not know it, do what the message says for that case. |
-| `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | If you did not set this up, do what the message says for that case. If the two belong together, the message says how to connect them. |
+| `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | [Make a fresh clone](#a-damaged-git). Do not remove `.git` and launch again: without it your folder is no repository. If you set this up yourself, and the two belong together, the message says how to connect them. |
 | `there are more than 100000 ignored files beside others` | There are very many single files that git ignores. | The message names the folder with most of them. Put that folder into `.gitignore`, on the default branch. Or [leave the ignored files out](#what-a-copy-holds). |
 | `a copy has 60 minutes, and they are over`, or `making this copy took longer than 60 minutes` | The copying was too slow, or something in it never ended. | Mostly there are very many ignored files: [leave them out](#what-a-copy-holds). If your project is very big and you want to wait, `SANDBOX_COPIES_MINUTES=120` in `sandbox.local.env` gives it 120 minutes. |
 | `your git configuration includes`, and a file (on a Mac) | Your own git settings include a file in a folder that is closed while a copy is made, for example in `~/.ssh`. | Keep this file in another folder. [Why](#the-second-wall). |
