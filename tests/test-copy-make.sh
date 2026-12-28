@@ -1314,11 +1314,11 @@ x.env'; g "$O" push -q origin main; g "$O" checkout -qb feat/x; commit_in "$O" .
 else skip "locked: files cannot be locked so here"; fi
 
 if [[ "$(id -u)" != 0 ]]; then
-  world unreadable; mkdir -p "$O/ignored/db"; printf 'x\n' > "$O/ignored/db/1"; printf 'x\n' > "$O/ignored/key"; printf 'x\n' > "$O/ignored/ok"; chmod 000 "$O/ignored/db" "$O/ignored/key"
+  world unreadable; mkdir -p "$O/ignored/db"; printf 'x\n' > "$O/ignored/db/1"; printf 'x\n' > "$O/ignored/key"; printf 'x\n' | tee "$O/ignored/ok" > "$O/ignored/key2"; chmod 000 "$O/ignored/db" "$O/ignored/key" "$O/ignored/key2"
   make
   stands "unreadable: a file and a folder in an ignored folder that we may not read"
   [[ "$(said)" == WARNING:*ignored* ]] && pass "unreadable: which is said" || fail "unreadable: which is said: $(said)"
-  [[ "$(said)" == *' and 1 more '* ]] && pass "unreadable: and how many" || fail "unreadable: and how many: $(said)"
+  [[ "$(said)" == *' and 2 more '* ]] && pass "unreadable: and how many" || fail "unreadable: and how many: $(said)"
   is "unreadable: what lies beside them comes" "x" "$(cat "$C/ignored/ok")"
   chmod 755 "$O/ignored/db"; world unreadable_name; mkdir -p "$O/ignored"; f=$'gr\xc3\xbcn 日'"' z"; printf 'x\n' > "$O/ignored/$f"; chmod 000 "$O/ignored/$f"
   make
@@ -1964,6 +1964,10 @@ no|./a:b
 no|a/b:c
 no|
 FORMS
+# A machine that knows its whole name: that, the first part by itself, and in a domain of a house.
+for f in 'no box:x' 'no box.corp.example:x' 'no box.local:x' 'box.other.example box.other.example:x'; do
+  is "address: ${f#* }, on box.corp.example" "${f% *}" "$(HOSTNAME=box.corp.example LC_ALL=C bash -c "$(sed -n '/^address() {/,/^}/p; /^own_names() {/,/^}/p' "$SCRIPT")"' ; HOSTNAME=box.corp.example CALLED_SO=""; own_names; if address "$1"; then printf "%s" "$MACHINE"; else printf no; fi' x "${f#* }")"
+done
 
 # Everything that stands in the settings the host reads is of a kind of its own, and nothing in
 # it means more to a shell, should it ever be read by one.
@@ -3212,6 +3216,8 @@ bound "the clock" 's/(( SECONDS - BEGAN >= MINUTES \* 60 ))/(( SECONDS - BEGAN >
 waits_here() { mkdir -p "$TMP/waitgit"; printf '#!/bin/sh\ncase " $* " in %s) %s ;; esac\nexec "%s" "$@"\n' "$1" "$2" "$(command -v git)" > "$TMP/waitgit/git"; chmod +x "$TMP/waitgit/git"; PATH="$TMP/waitgit:$PATH" make; }
 changed_script -e 's/MINUTES \* 60/MINUTES * 0 + 6/g'; waits_here '*" for-each-ref "*' 'exec sleep 71238'; script_again
 refused "bounds: a git that waits when the time is over" 5 "" "And a copy has 60 minutes, and they are over. SANDBOX_COPIES_MINUTES=120 gives it twice as many. "
+changed_script -e 's/^SAY_AT=30$/SAY_AT=4/'; waits_here '*" for-each-ref "*' 'sleep 8'; script_again
+is "bounds: and what is done is said while it waits" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0:0[4-9] minutes: the settings and branches are read$' "$TMP/err")"
 waits_here '*" ls-files -o "*' "yes x.env | tr '\\n' '\\0'; exit"
 refused "bounds: a list without an end" 5 "" "there are more than 100000 ignored files beside others, or their names take more than 32 MB"
 SANDBOX_COPIES_MINUTES=x make
