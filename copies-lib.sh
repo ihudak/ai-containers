@@ -1976,8 +1976,14 @@ for way in "${!stepped[@]}"; do
 done
 odd="$(find "${deep[@]}" ! -type d ! -type f -print 2>&1 | head -c 4096)"
 [[ -z "$odd" ]] || bad "${odd#"$copy/"}" "is no plain file"
-while IFS= read -r -d "" f; do [[ -n "${ours["${f#"$copy"}"]:-}" ]] || bad "${f#"$copy/"}" "has no place there"; done < <(find "$copy" -iname .git -print0 -prune 2>/dev/null)
-wait "$!" || bad . "has a folder in it that cannot be looked into"
+# The status of find comes last, as what no path can be. Not by wait: bash says at random that such a
+# process has failed (nested_in() in repo-git-reset.sh), and an honest copy would be refused.
+ended=""
+while IFS= read -r -d "" f; do
+  [[ "$f" != "status "* ]] || { ended="$f"; break; }
+  [[ -n "${ours["${f#"$copy"}"]:-}" ]] || bad "${f#"$copy/"}" "has no place there"
+done < <(find "$copy" -iname .git -print0 -prune 2>/dev/null; printf "status %s\0" "$?")
+[[ "$ended" == "status 0" ]] || bad . "has a folder in it that cannot be looked into"
 mkdir -p -- "${places[@]/#/"$to/"}" 2>&1 || exit 1
 for i in "${!places[@]}"; do printf %s "${kept[i]}" > "$to/${places[i]}config" || exit 1; done 2>&1'
 # _copies_as_it_should <n> <repository>: whether the copy that was made just now is one, and

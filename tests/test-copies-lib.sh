@@ -1382,6 +1382,12 @@ for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
   silent_on "as_it_should: $(( i / 3 )): no file of the host's is shown" "a key"
   [[ ! -e "$TMP/ran" ]] && (( SECONDS - began < 25 )) && pass "as_it_should: $(( i / 3 )): nothing ran, and nobody waited" || fail "as_it_should: $(( i / 3 )): something ran, or it took $(( SECONDS - began )) s"
 done
+# bash says at random of a process substitution that it has failed. A wait that always says so
+# stands in for that, for what the look runs in; the library's own is another one, of a job.
+printf 'wait() { return 255; }\n' > "$TMP/wait-fails.bash"
+: > "$TMP/spoil"; world; ENG="$TMP/taken" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x
+  export BASH_ENV="$2"; rc=0; _copies_as_it_should 1 specs || rc=$?; echo "$rc $([[ "$rc" == 0 ]] || echo "$_copies_text")"' "$O" "$TMP/wait-fails.bash"
+is "as_it_should: a wait that fails at random refuses no copy" "0 " "$OUT"
 # An honest one with settings that nobody has: a fresh clone would not help.
 : > "$TMP/spoil"; cp -R "$O/specs" "$K/long"
 for (( i = 0; i < 4500; i++ )); do printf '\tfetch = +refs/heads/%s-%s:refs/remotes/origin/%s-%s\n' some-long-name "$i" some-long-name "$i"; done > "$TMP/lines"

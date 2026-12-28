@@ -154,9 +154,33 @@ awk_interval_lines() {  # $1=file → lineno:text for each line whose awk progra
   ' "$1"
 }
 
+# ── wait for a process substitution (bugs review TST-29) ──────────────────────
+# Not version-gated either: bash 5.1 to 5.3 report at random, under load, that a
+# finished process substitution failed. `wait "$!"` on the line of a `<(` or on
+# the next one is that; for a job, `&` stands between. What ran in there can
+# print its status last (nested_in() in repo-git-reset.sh). Rule id wait-substitution.
+wait_substitution_lines() {  # $1=file → lineno:text
+  awk '
+    /^[[:space:]]*#/ { next }
+    {
+      waits = match($0, /(^|[^A-Za-z0-9_-])wait[[:space:]]+"?[$][!]/)
+      before = waits ? substr($0, 1, RSTART) : $0
+      if (waits && (before ~ /<[(]/ || (last && NR == last + 1)) && before !~ /[^&]&[[:space:]]*$/) print NR ":" $0
+      if ($0 ~ /<[(]/ && $0 !~ /[^&>]&[[:space:]]*$/) last = NR
+    }
+  ' "$1"
+}
+
 rc=0
 for f in "${files[@]}"; do
   [[ -f "$f" ]] || continue
+  while IFS=: read -r lineno linetext; do
+    [[ -n "$lineno" ]] || continue
+    marker_allows "$linetext" wait-substitution && continue
+    printf '%s:%s: waits for a process substitution — bash reports at random that one failed; let its status come last in its output\n' \
+      "${f#"$REPO_DIR"/}" "$lineno" >&2
+    rc=1
+  done < <(wait_substitution_lines "$f")
   while IFS=: read -r lineno linetext; do
     [[ -n "$lineno" ]] || continue
     marker_allows "$linetext" awk-interval && continue

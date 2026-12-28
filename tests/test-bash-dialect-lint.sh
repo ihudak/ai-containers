@@ -179,6 +179,23 @@ AI_CONTAINERS_BASH_FLOOR_MAJOR=5 AI_CONTAINERS_BASH_FLOOR_MINOR=0 \
 AI_CONTAINERS_BASH_FLOOR_MAJOR=5 AI_CONTAINERS_BASH_FLOOR_MINOR=0 \
   vector "5.1 @U on a positional parameter below 5.1"   "echo \"${DOLLAR}{1@U}\""     1
 
+# ── wait for a process substitution (bugs review TST-29) ──────────────────────
+W='wait "'"${DOLLAR}!"'"'
+vector "wait-substitution: behind a loop that reads one" "while read -r x; do :; done < <(find .)
+$W || exit 1"                                                                                 1
+vector "wait-substitution: on the same line"           "mapfile -t x < <(find .); $W || exit 1"   1
+vector "wait-substitution: without quotes"             "mapfile -t x < <(find .); wait ${DOLLAR}!" 1
+vector "wait-substitution: for a job"                  "sleep 1 & $W"                             0
+vector "wait-substitution: for a job on the line before" "sort < <(find .) &
+$W"                                                                                           0
+vector "wait-substitution: two lines on, for something else" "mapfile -t x < <(find .)
+sleep 1 &
+$W"                                                                                           0
+vector "wait-substitution: named in a comment"         "mapfile -t x < <(find .)
+# not from $W"                                                                                0
+vector "wait-substitution: a marker with a reason suppresses it" \
+  "mapfile -t x < <(find .); $W  # dialect-lint: allow wait-substitution: test reason"        0
+
 # ── awk interval quantifiers (GAP-8, backlog F14) ─────────────────────────────
 # Not a bash construct: ubuntu:22.04's mawk 1.3.4-20200120, the awk in the
 # floor container, has interval quantifiers disabled, so a {n} in an awk regex
