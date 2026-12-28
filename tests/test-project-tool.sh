@@ -519,6 +519,11 @@ else
 fi
 rm -f "$DOT/sandbox.local.env"
 
+world; mkdir -p "$COP"
+answers "_prj_copies_dirs: a list with its last word is whole: rc 0" "$COP|END|rc=0" '_prj_copies_dirs'
+answers "_prj_rmdirs: where nothing was made nothing goes, and that is no failure" "rc=0" "_prj_rmdirs '$W' ''"
+ok "  … and it is still there" [ -d "$W" ]
+
 # Folders with the project's name that do not say whose they are.
 world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"
 answers "_prj_sets_unnamed: one that says whose it is, is not among them" "rc=0" '_prj_sets_unnamed "$DOT"'
@@ -575,6 +580,11 @@ for f in "echo web-1:in use by web-1" "return 1:it could not be taken"; do
   ( source "$P"; copies_hold() { return 1; }; eval "copies_holder() { ${f%%:*}; }"; cmd_gc --yes ) > "$TMP/out" 2>&1 < /dev/null
   ok "gc keeps a set that it cannot take, and says why: ${f#*:}" bash -c 'grep -qE "set 1 +.* — kept: $2\$" "$1"' _ "$TMP/out" "${f#*:}"
 done
+
+printf 'not/a/whole/path\n' > "$COP/pr/.sets/project"
+( source "$P"; cmd_gc --yes ) > "$TMP/out" 2>&1 < /dev/null; rc=$?
+ok "  … and a folder that says whose it is by half a path" \
+  bash -c '[ "$1" = 0 ] && grep -qF "/pr — kept: its file .sets/project does not say which project it belongs to" "$2" && [ -d "$3/pr/1" ]' _ "$rc" "$TMP/out" "$COP"
 
 # A settings file's line whose name no variable can have.
 world; printf 'IMAGE-NAME=x\n1IMAGE=x\n=x\nIMAGE_NAME=mine\n' > "$TMP/env"
