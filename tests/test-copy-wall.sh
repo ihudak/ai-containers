@@ -1063,6 +1063,6 @@ printf '%s failure(s), %s not tried\n' "$fails" "$skipped"
 # Last of all, so that nobody takes it for a run that asked everything.
 if [[ -z "$REAL" ]]; then
   printf 'SKIP: %s checks that need the real wall were not made: no docker with the image ai-containers-seed here\n' \
-    "$(awk '/^if \[\[ -n "\$REAL" \]\]; then$/ { on = 1 } on && /^ *(is|has|tries|same|faulty|goes|wall;|wall [^;]*;) / { n++ } /^fi$/ { on = 0 } END { print n + 0 }' "${BASH_SOURCE[0]}")"
+    "$(awk '/^if \[\[ -n "\$REAL" \]\]; then$/ { on = 1 } on && /^ *(is|has|tries|same|faulty|goes|wall;|wall [^;]*;) / { n++ } /^fi$/ { on = 0 } END { print n + 0 }' "$REPO_DIR/tests/${BASH_SOURCE[0]##*/}")"
 fi
 (( fails == 0 ))

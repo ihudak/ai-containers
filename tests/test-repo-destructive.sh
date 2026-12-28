@@ -892,6 +892,10 @@ b_at "$b_real/main/lib"; says_settings "a submodule" "$b_real/main/.git/modules/
 b_at "$b_real/main/below"; says_settings "a folder in a repository" "$b_real/main/.git/config"
 rm -f "$b_real/linked/.git"; mkfifo "$b_real/linked/.git"
 b_at "$b_real/linked"; says_settings "a pipe in the place of .git" ""
+rm -f "$b_real/linked/.git"; printf '%s\n' "$b_real/main/.git" > "$b_real/linked/.git"
+b_at "$b_real/linked"; says_settings "a .git that names a folder, but not as git writes it" ""
+mkdir -p "$b_real/bare/.git"
+b_at "$b_real/bare"; says_settings "a .git without settings" ""
 rm -rf "${b_real:?}"
 
 # ── 12. reset refuses what it cannot scope ───────────────────────────────────

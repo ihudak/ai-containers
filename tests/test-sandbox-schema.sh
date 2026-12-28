@@ -475,6 +475,15 @@ fi
 [[ "$(sed -n 2p "$B_TMP/migrations/004-graalvm-retire.sh")" == '# Migration 004:'* ]] \
   && pass "bump: the scaffolded hook's header names its number (bugs review PRJ-28)" \
   || fail "bump: the scaffolded hook's header: $(sed -n 2p "$B_TMP/migrations/004-graalvm-retire.sh")"
+# A slug becomes a file's name, so it has nothing but a-z, 0-9 and -, and no - at its start.
+for slug in a_b -ab Ab a/b ../ab 'a b'; do
+  rc=0; out="$(cd "$B_TMP" && bash ./bump-sandbox-version.sh "$slug" 2>&1)" || rc=$?
+  if [[ "$rc" == 2 && "$out" == "ERROR: slug must be "* && "$(ls "$B_TMP/migrations" | wc -l | tr -d ' ')" == 1 ]]; then
+    pass "bump: refuses the slug [$slug], and makes nothing"
+  else
+    fail "bump: refuses the slug [$slug], and makes nothing (rc=$rc, out: $out, there: $(ls "$B_TMP/migrations" | tr '\n' ' '))"
+  fi
+done
 # Re-running with the same slug refuses to clobber the existing hook.
 # Wrapped in if to avoid errexit trap (set -e was activated by sourced sync-to-projects.sh)
 if ( cd "$B_TMP" && bash ./bump-sandbox-version.sh graalvm-retire ) >/dev/null 2>&1; then
