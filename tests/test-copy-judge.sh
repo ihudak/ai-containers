@@ -1431,6 +1431,21 @@ g "$W" config remote.near.pushurl "$TMP/near.other"
 judge "$W"
 expect "near: one that pushes to a folder" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
 
+# copy-make.sh takes every address out of a copy's own settings. It leaves this text where the
+# original's was a server's, and another where it was not, or where there was none.
+none=file:///nonexistent/fetch-and-push-from-the-container
+for f in "$none" "$none/a-folder" "$none/" "$none-x" file:///nonexistent/other; do
+  world "fork_${f//[!a-z0-9]/_}"; g "$W" checkout -qb feat/x; commit_in "$W" b.txt; g "$W" update-ref refs/remotes/fork/feat/x feat/x; g "$W" config remote.fork.url "$f"
+  judge "$W"
+  if [[ "$f" == "$none" ]]; then expect "fork: a branch pushed to one alone holds the set, not its commits" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' DONE
+  else expect "fork: pushed to what was no server's: $f" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'WORK|.|commits|feat/x: 1' DONE; fi
+done
+g "$W" config remote.fork.url "$none"; g "$W" config remote.fork.pushurl "$none/a-folder"
+judge "$W"; expect "fork: one that is pushed to in a folder" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'WORK|.|commits|feat/x: 1' DONE
+g "$W" config remote.origin.url "$none"; g "$W" push -q "$W.git" feat/x; g "$W" update-ref refs/remotes/origin/feat/x feat/x
+judge "$W"; expect "fork: pushed to origin" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' DONE
+grep -qE "$none([^a-z/-]|\$)" "$(dirname "$SCRIPT")/copy-make.sh" && pass "fork: copy-make.sh writes that very text" || fail "fork: copy-make.sh does not write $none"
+
 # ── Settings that say how files are to be read ───────────────────────────────
 
 world settings; g "$W" config core.autocrlf true; mv "$W/a.txt" "$TMP/a.was"; g "$W" checkout -q a.txt; touch -t 202001010000 "$W/a.txt"

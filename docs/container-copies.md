@@ -507,7 +507,7 @@ A new copy looks like a fresh clone of your repository that is ready to work wit
 **In the copy:**
 
 - The history, with all branches and tags of the server, as your own folder knew them. The default branch is checked out, and is brought up to date when the container starts. (If your own folder has only a part of the history, from `git clone --depth`, the copy has the same part. In the container, `git fetch --unshallow` gets the rest.)
-- `origin`, which is the same server address as in your own folder. In the container, `git pull` and `git push` work on the default branch at once.
+- `origin`. In the container it has the same server address as in your own folder, and `git pull` and `git push` work on the default branch at once.
 - The settings and hooks of the repository (`.git/config`, `.git/hooks`), and your private ignore list (`.git/info/exclude`). The container has all of them. If you open the copy on your machine, git finds only a few of the settings there: see [below](#git-in-a-copy-on-your-machine).
 - The files that git ignores, such as `.env`, `node_modules` and `.venv`. So the project runs at once, without a new `npm install`. They are the ones of your own folder, just as they are at that moment. Nobody checks them or cleans them up.
 - Submodules, the content of Git LFS files, and the key of git-crypt, as far as your own folder has them.
@@ -527,12 +527,13 @@ All this stays in your own folder, unchanged.
 | The folders of other version control programs (`.hg`, `.svn`, `.jj` and the like) in a folder that git ignores | Get them again in the container, if you need them there. |
 | Hooks that are links | They do not run in a container of this set. Put a file in the place of the link in your own folder, and make a new set. |
 | Submodules inside submodules, submodules with an unusual name or place, and submodules whose commit your own folder does not have | The line gives you the command that gets them. Type it in the container. |
-| Links inside `.git`, and ignored links that lead into your own folder or to a folder above it | Put what they lead to in their place. |
+| Links inside `.git`, and ignored links that lead into your own folder or to a folder above it | If you made the link yourself, put what it leads to in its place. If not, remove the link, and nothing else. An agent may have made it. |
 | An ignored file that the default branch does not ignore, or where it has a file of its own | Copy it into the set if you need it, [in this way](#questions-and-answers). |
 | Anything else that git on your machine would take for a repository, or that does not belong into `.git` | Look at it in your own folder. If you do not know it, a container may have made it. |
-| What a filter makes of files, if the filter does not run or does not work | The files are there as git stores them. [The security page](security.md#what-runs-on-your-machine-when-a-copy-is-made) says which filters run. If the line names `git-lfs`, the Git LFS on your machine is broken: mend it, and make a new set. |
+| What a filter makes of files, if the filter does not run or does not work | The files are there as git stores them. [The security page](security.md#what-runs-on-your-machine-when-a-copy-is-made) says which filters run. If the line says `the filter lfs did not run, since its program does not work`, the Git LFS on your machine is broken: mend it, and make a new set. |
 | Files of Git LFS that your own folder does not have | `git lfs pull` in the container gets them. |
-| Files in `.git` that are broken, if the default branch does not need them | Only older commits or other branches need them. [Make a fresh clone](container-copies-more.md#a-damaged-git) when you have time. |
+| Files in `.git` that are broken, if the files of the default branch do not need them | Only older commits, other branches or tags need them. [Make a fresh clone](container-copies-more.md#a-damaged-git) when you have time. |
+| A part of the history: `the history does not go back to its start from each branch and tag` | A commit is missing or broken in your own folder. The files are all there. The same: [make a fresh clone](container-copies-more.md#a-damaged-git). |
 | A folder that git ignores, if another disk is mounted there | Mount it with `EXTRA_MOUNTS`. |
 
 These are left out as well, and nothing is said:
@@ -567,14 +568,14 @@ It counts for copies that are made from now on. An agent then has to install the
 **What stays shared.** Some folders are not copied, and the launch says why in one line for each of them. For example:
 
 ```
-COPIES: /home/you/dev/specs is shared, not copied: it is not a git repository
-COPIES: /home/you/dev/alone is shared, not copied: it has no remote named origin, so nothing would bring the work back
-COPIES: /home/you/dev/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it
-COPIES: /home/you/dev/app is shared, not copied: it is attached as the repository app as well
-COPIES: @lib is shared, not copied: it is a registered repository (@name), and those are not copied
+NOTE: /home/you/dev/specs is shared, not copied: it is not a git repository. So every container works in the folder itself
+NOTE: /home/you/dev/alone is shared, not copied: it has no remote named origin, so nothing would bring the work back. So every container works in the folder itself
+NOTE: /home/you/dev/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it. So every container works in the folder itself
+NOTE: /home/you/dev/app is shared, not copied: it is attached as the repository app as well. So every container works in the folder itself
+NOTE: @lib is shared, not copied: it is a registered repository (@name), and those are not copied. So every container works in the repository itself
 ```
 
-**In one case the launch stops instead.** If you marked a folder with `:copy`, or if one of your sets has a copy of it, and it is suddenly no git repository any more, it is not shared.
+**In two cases the launch stops instead,** because you expect a copy: if the folder has the mark `:copy`, or if the launch needs a new copy of it, and another set has one already. A set that has its copy already still works.
 
 `DOCS_PATH`, `VAULT_PATH`, `ARCHITECTURE_REPO_PATH` and `EXTRA_MOUNTS` without `:copy` stay shared as well, and nothing is said about them. There is one exception: if one of them names a folder that is copied, your project or your specs for example, it leads to the copy.
 
@@ -654,6 +655,8 @@ Then nothing is launched, and your own folder is as it was. The launch says `ERR
 | `somebody keeps changing`, and a file or folder | Something writes into your own folder all the time: a git command, an editor, or an agent in a container that works without copies. | Wait until it has finished, and launch again. `docker ps` shows the containers that run. |
 | `origin/HEAD is not set, so the default branch is not known` | Your folder does not know which branch is the default one. | Look at the page of the repository on your git server, which says it. If the message gives you a command, it writes that down. If it names a branch, check first that it is the right one. If it has the word `BRANCH`, put the name of the right one there. If it gives no command, your folder does not have all branches of the server: [make a fresh clone](container-copies-more.md#a-damaged-git). |
 | `has a .git, but what was to copy it says that there is nothing to copy` | The word in brackets says why. `no-origin`: there is no remote called `origin`, and something in the settings is unusual. `not-git`: something in `.git` is missing or damaged. `not-top`: the files of this repository lie in another folder. | `no-origin`: [give it a remote called `origin`](#a-repository-without-a-remote-called-origin). `not-git`: [make a fresh clone](container-copies-more.md#a-damaged-git). `not-top`: launch from the folder in which the files are. |
+| `was a git repository when set 1 was made, and is none now`, `had a remote named origin when set 1 was made, and has none now`, or `has the mark :copy, and cannot be copied` | You expect a copy of this folder. But there is no `.git` in it now, or no remote called `origin`. | If you did not do this yourself, [make a fresh clone](container-copies-more.md#a-damaged-git). If only `origin` is missing: [give it one](#a-repository-without-a-remote-called-origin). If you want all containers to work in the folder itself: remove the sets that have a copy of it, with `./copies.sh rm`, and take away the mark `:copy`. |
+| `is not what it should be`, and the name of a thing | The launcher looks at every new copy before it is used. This one has something that no copy has. Something in your own folder can have taken over the program that made the copy. The copy is removed. | [Make a fresh clone](container-copies-more.md#a-damaged-git). If the message comes with a fresh clone too, it is a fault of the launcher: please report it. |
 | `the settings in ... cannot be read` | The file `.git/config` is damaged. | [Make a fresh clone](container-copies-more.md#a-damaged-git). |
 | `with nonexistent object`, `An object that one of them needs can be missing`, or `has no object that is what its name says` | A file in `.git` is gone or broken, or something else was written in its place. | [Make a fresh clone](container-copies-more.md#a-damaged-git). |
 | `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, [make a fresh clone](container-copies-more.md#a-damaged-git), which needs no other folder. Keep both until you have everything. If you do not know it, do what the message says for that case. |
@@ -667,7 +670,7 @@ Then nothing is launched, and your own folder is as it was. The launch says `ERR
 
 ### A repository without a remote called origin
 
-It is not copied. In most cases the launch goes on, and one line says that your folder `is shared, not copied`. Do not overlook this line: the agent then works in your own folder. Without `origin` there would be no way to bring the work back from a copy.
+It is not copied. In most cases the launch goes on, and a `NOTE:` says that your folder `is shared, not copied`. Do not overlook this line: the agent then works in your own folder. Without `origin` there would be no way to bring the work back from a copy.
 
 Do the following on your machine, while no container works in this folder.
 
