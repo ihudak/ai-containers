@@ -627,7 +627,7 @@ says "rm_two: and only that is said to be" "Removed set 2."; says_not "taken_mea
 
 # While the question is there no launch gets the set.
 world 1; tty 'no\n' 'bash -c '\''source "$1/copies-lib.sh"; copies_project "$1"; copies_pick 1'\'' _ "$LAUNCHER" > "$TMP/pick" 2>&1' rm 1
-is "rm: while it asks, a launch does not get the set" "ERROR: set 1 is in use by a launch. End that first, or take another set: ./runme.sh --copy new" "$(cat "$TMP/pick")"
+is "rm: while it asks, a launch does not get the set" "ERROR: set 1 is in use by a launch. End that first, or wait a moment, or take another set: ./runme.sh --copy new" "$(cat "$TMP/pick")"
 
 # Nor while it is looked at, or somebody could work there after the look.
 for how in 'rm 1' gc; do

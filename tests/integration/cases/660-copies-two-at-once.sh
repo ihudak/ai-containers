@@ -71,7 +71,7 @@ assert_launcher_refused "^ERROR: set $set_a is in use by $a\\."
 for w in "$a $set_a cart" "$b $set_b search"; do
   read -r cid n word <<< "$w"
   launcher_leave "$cid" || continue
-  assert_said "$IT_LAUNCH_ERR" "COPIES: set $n holds unfinished work (shop: feat/$word; specs: design/$word)" "set $n: the launcher names the work on leaving"
+  assert_said "$IT_LAUNCH_ERR" "COPIES: set $n holds unfinished work (shop: feat/$word, all pushed, branch remains; specs: design/$word, all pushed, branch remains)" "set $n: the launcher names the work on leaving"
   assert_said "$IT_LAUNCH_ERR" " --copy $n " "set $n: and how to go on there"
 done
 

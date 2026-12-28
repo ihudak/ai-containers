@@ -35,7 +35,8 @@ EOF
   printf '  - To go on in a set, whatever is in it: %s\n' "$(copies_again '<n>')"
   cat <<'EOF'
   - Files that git ignores (.env, a local database) do not keep a set from being free.
-    rm and gc list those that are new or changed since the copy was made.
+    rm and gc list those that are new or changed since the copy was made, and
+    those that the original does not have.
   - A set that a launch has is never removed, and none is while docker does not answer.
   - Sets are looked at in a container without network, which can take half a minute
     each when Docker has just started.
@@ -227,7 +228,7 @@ cmd_list() {
     printf '\nA size holds every block of the set, also those that it shares with the\noriginals (on macOS, btrfs and XFS), so removing the set can free less.\n'
   fi
   if [[ -n "$hints" ]]; then
-    printf '\nA branch that is checked out in a linked worktree holds its set, and a later\ncontainer cannot remove that folder. Push what is in there first: what is changed\nthere stays, and holds the set too. Once the branch is merged, or its work is not\nneeded (branch -D also drops what is not pushed), two commands let go of it:\n'
+    printf '\nA branch that is checked out in a linked worktree holds its set, and a later\ncontainer cannot remove that folder. Push what is in there first: what is changed\nthere stays, and holds the set too. Once the branch is merged, or its work is not\nneeded (branch -D also drops what is not pushed), these let go of it:\n'
     while LC_ALL=C IFS= read -r thing; do [[ -z "${thing// }" ]] || printf '%s\n' "$thing"; done <<< "$hints"
   fi
   if [[ -n "$mend" ]]; then

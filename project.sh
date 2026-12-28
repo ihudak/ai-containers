@@ -500,7 +500,10 @@ _prj_sets_take() {
       0) continue ;;
       1) who="$(copies_holder "$n")" || who="a launch"
          who="$(copies_is "$who")"
-         [[ "$who" != 'in use by '* ]] || who+=". End that first"
+         case "$who" in
+           'in use by a launch') who+=". End that first, or wait a moment" ;;
+           'in use by '*) who+=". End that first" ;;
+         esac
          printf 'ERROR: set %s of this project'"'"'s copies is %s; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
       *) printf '       Nothing was %s.\n' "$1" >&2 ;;
     esac

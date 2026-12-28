@@ -2237,13 +2237,19 @@ _ac_q() {
 # _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it was
 # given itself: "$@", $*, a second one ($2), or a variable that was given one of the first
 # two. sandbox.sh can stand in a variable as well. It goes by the text and not by what bash
-# would make of it, so it can be wrong. A line that goes on after a backslash is one; a #
+# would make of it, so it can be wrong; an array that is filled over several lines, or bit by
+# bit, can hold them, so it counts as handed on. A line that goes on after a backslash is one; a #
 # begins a comment at the start of a line or behind a blank, and not in $#.
 _runme_drops_args() {
   LC_ALL=C awk '
     function used(name) { return "[$]([{]" name "[^A-Za-z0-9_]|" name "([^A-Za-z0-9_]|$))" }
     function behind_a_call(text,   name) {
       sub(/;.*/, "", text)
+      name = text
+      while (match(name, /[$][{][A-Za-z_][A-Za-z0-9_]*\[[@*]\]/)) {
+        array[substr(name, RSTART + 2, RLENGTH - 5)] = 1
+        name = substr(name, RSTART + RLENGTH)
+      }
       if (text ~ /[$][{]?([@*]|2([^0-9]|$))/) hands = 1
       for (name in given) if (text ~ used(name)) hands = 1
     }
@@ -2254,10 +2260,11 @@ _runme_drops_args() {
       sub(/(^|[[:space:]])#.*/, "", line)
       rest = line
       while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
-        name = substr(rest, RSTART, RLENGTH); sub(/[+]?=$/, "", name)
+        name = substr(rest, RSTART, RLENGTH); more = (name ~ /[+]=$/); sub(/[+]?=$/, "", name)
         rest = value = substr(rest, RSTART + RLENGTH)
         sub(/;.*/, "", value)
         if (value !~ /^["\047(]/) sub(/[[:space:]].*/, "", value)
+        if (more || value !~ /^[(].*[)]/) part[name] = 1; else whole[name] = 1
         if (value ~ /sandbox\.sh/) path[name] = 1
         if (value ~ /[$][{]?[@*]/) given[name] = 1
       }
@@ -2266,7 +2273,10 @@ _runme_drops_args() {
       for (name in path) if (match(line, used(name))) behind_a_call(substr(line, RSTART + RLENGTH - 1))
       line = ""
     }
-    END { exit !(calls && !hands) }' "$1" 2>/dev/null
+    END {
+      for (name in array) if (name in part || !(name in whole)) hands = 1
+      exit !(calls && !hands)
+    }' "$1" 2>/dev/null
 }
 
 # _ac_term <text>: an image's label or name rendered for the terminal, control

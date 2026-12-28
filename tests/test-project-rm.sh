@@ -717,7 +717,7 @@ ok "  … nothing is removed" kept_all
 setproj; holds "$A" 3
 rmrun "$A" --yes; rc=$?
 ok "rm refuses while a launch has a set, naming it" \
-  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: set 3 of this project'"'"'s copies is in use by a launch. End that first; nothing was removed." "$2" && ! grep -q "About to remove" "$2"' _ "$rc" "$TMP/out"
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: set 3 of this project'"'"'s copies is in use by a launch. End that first, or wait a moment; nothing was removed." "$2" && ! grep -q "About to remove" "$2"' _ "$rc" "$TMP/out"
 let_go; rm -f "$D/.sets/3/launch"
 ok "  … nothing is removed, and set 1 is let go again" kept_all
 setproj; rm -f "$TMP/taken"

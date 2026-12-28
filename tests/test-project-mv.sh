@@ -1279,7 +1279,7 @@ mvsets; holds "$A" 3
 mvrun "$A" "$W/beta" --yes; rc=$?
 let_go; rm -f "$D/.sets/3/launch"
 ok "mv refuses while a launch has a set, naming it" \
-  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: set 3 of this project'"'"'s copies is in use by a launch. End that first; nothing was changed." "$2" && [ ! -e "$3" ]' _ "$rc" "$TMP/out" "$W/beta"
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: set 3 of this project'"'"'s copies is in use by a launch. End that first, or wait a moment; nothing was changed." "$2" && [ ! -e "$3" ]' _ "$rc" "$TMP/out" "$W/beta"
 ok "  … changing nothing" sets_as_before
 mvsets; printf 'alpha/1|%s|alpha-1-9\n' "$OWN" > "$FAKE_SETS"
 mvrun "$A" "$W/beta" --yes; rc=$?

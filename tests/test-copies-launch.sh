@@ -723,6 +723,9 @@ S="$(cd "$(dirname "$0")" && pwd)/sandbox.sh"|exec "${S}" restricted .. "$@"
 ./sandbox.sh restricted .. ${1:-} ${2:-}
 a="$*"|./sandbox.sh restricted .. $a
 args=(restricted ..); args+=("$@"); ./sandbox.sh "${args[@]}"
+args=(|  restricted ..|  "$@"|)|./sandbox.sh "${args[@]}"
+args=(restricted ..)|for a in "$@"; do args+=("$a"); done|./sandbox.sh "${args[@]}"
+args=(restricted ..)|while (( $# )); do args+=("$1"); shift; done|./sandbox.sh "${args[@]}"
 HANDS_ON
   runme 1 "$name"
   printf '# \377\000 odd\n' >> "$LAUNCHER/runme.sh"
