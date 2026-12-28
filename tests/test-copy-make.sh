@@ -1721,6 +1721,10 @@ refused "traps: a remote with a token in its address" 5 "" "git ls-remote --symr
 [[ "$(said)" != *SECRET* && "$(said)" != *me:* ]] && pass "traps: which is not said" || fail "traps: which is not said: $(said)"
 world token_in_a_key; g "$O" config "url.https://me:SECRET@example.invalid/.insteadOf" x:; g "$O" config "http.https://SECRET@example.invalid/.extraHeader" x
 for f in '' one; do [[ -z "$f" ]] || git config --file "$O/.git/config" --unset "url.https://me:SECRET@example.invalid/.insteadOf"; make_bare; is "traps: nor in the name of a setting $f" "0 0 1" "$RC $(grep -c SECRET "$TMP/err") $(grep -c 'the setting \(url\|http\)\.https://example\.invalid/\.' "$TMP/err")"; done
+# Nor what stands behind the program of a filter.
+world secret_in_a_filter; g "$O" config filter.pw.smudge 'PW=SECRET1 sed s/@PW@/SECRET2/'; commit_in "$O" .gitattributes '*.pw filter=pw'; commit_in "$O" b.pw '@PW@'; g "$O" push -q origin main
+make
+is "traps: of a filter only its program is said" "0 0 1" "$RC $(grep -c SECRET "$TMP/err") $(grep -c "^NOTE: the filter pw did not run, since the repository's own settings name its program, .*: sed, and what stands behind it\. " "$TMP/err")"
 # A fetch goes on into the submodules, whose settings lie elsewhere than where the message says to
 # look, and afterwards it tidies up. The remote has a commit that names one the submodule lacks.
 printf '#!/bin/sh\necho "$0 $*" >> "%s"\nexit 1\n' "$TMP/ran" > "$TMP/bin/spies"; chmod +x "$TMP/bin/spies"
@@ -3203,6 +3207,13 @@ world bounds; mkdir -p "$O"/ignored/{1,2,3,4}/{5,6}; for f in lib lib2; do g "$O
 bound folders 's/(( ${#JOB_AT\[@\]} + $1 > 500000 ))/(( ${#JOB_AT[@]} + $1 > 5 ))/' "there are more than 500000 folders"
 bound "letters of paths" 's/^MOST_LETTERS=67108864$/MOST_LETTERS=500/' "the paths of the folders have more than 0 MB together"
 bound "the clock" 's/(( SECONDS - BEGAN >= MINUTES \* 60 ))/(( SECONDS - BEGAN >= 0 ))/' "ERROR: a copy has 60 minutes, and they are over. SANDBOX_COPIES_MINUTES=120 gives it twice as many. "
+# No git has more time than what is left of the run's, however much it could have by itself; and
+# what it says has an end, also where it goes on for good.
+waits_here() { mkdir -p "$TMP/waitgit"; printf '#!/bin/sh\ncase " $* " in %s) %s ;; esac\nexec "%s" "$@"\n' "$1" "$2" "$(command -v git)" > "$TMP/waitgit/git"; chmod +x "$TMP/waitgit/git"; PATH="$TMP/waitgit:$PATH" make; }
+changed_script -e 's/MINUTES \* 60/MINUTES * 0 + 6/g'; waits_here '*" for-each-ref "*' 'exec sleep 71238'; script_again
+refused "bounds: a git that waits when the time is over" 5 "" "And a copy has 60 minutes, and they are over. SANDBOX_COPIES_MINUTES=120 gives it twice as many. "
+waits_here '*" ls-files -o "*' "yes x.env | tr '\\n' '\\0'; exit"
+refused "bounds: a list without an end" 5 "" "there are more than 100000 ignored files beside others, or their names take more than 32 MB"
 SANDBOX_COPIES_MINUTES=x make
 refused "bounds: a word that is no number of minutes" 1 "" "SANDBOX_COPIES_MINUTES takes a number of minutes: x"
 bound submodules 's/(( ${#links\[@\]} <= 2000 ))/(( ${#links[@]} <= 1 ))/' "the branch has more than 2000 submodules"
