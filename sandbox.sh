@@ -11255,18 +11255,18 @@ _launch_copies_remember() {
 _say_fd=""
 _say_after() {
   exec {_say_fd}> >(
-    t0=$SECONDS next="$1" now=0 more=""
+    t0=$SECONDS next="$1" spent=0 told=""
     while rc=0; IFS= read -r -t 1 _ || rc=$?; (( rc > 128 )) && kill -0 "$$" 2>/dev/null; do
-      now=$(( SECONDS - t0 ))
-      (( now >= next )) || continue
-      if [[ -n "$more" ]]; then
-        if (( now < 60 )); then more="$now seconds"; elif (( now < 120 )); then more="1 minute"; else more="$(( now / 60 )) minutes"; fi
-        more=", for $more now; $3"
+      spent=$(( SECONDS - t0 ))
+      (( spent >= next )) || continue
+      if [[ -n "$told" ]]; then
+        if (( spent < 60 )); then told="$spent seconds"; elif (( spent < 120 )); then told="1 minute"; else told="$(( spent / 60 )) minutes"; fi
+        told=", for $told now; $3"
       fi
-      printf '%s\n' "$2$more" >&2 || break
-      more="${3:-}"
-      [[ -n "$more" ]] || break
-      while (( next <= now )); do next=$(( next < 30 ? 30 : next * 2 )); done
+      printf '%s\n' "$2$told" >&2 || break
+      told="${3:-}"
+      [[ -n "$told" ]] || break
+      while (( next <= spent )); do next=$(( next < 30 ? 30 : next * 2 )); done
     done
   )
 }
