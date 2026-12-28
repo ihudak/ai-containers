@@ -216,7 +216,9 @@ load_env_defaults() {
     esac
     [[ "$line" == *=* ]] || continue
     key="${line%%=*}"; val="${line#*=}"
-    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    # A glob, whose ranges are ASCII's: those of a regular expression go by the user's language,
+    # and in Turkish A to Z has no I, so SANDBOX_COPIES and many others were passed over unsaid.
+    [[ "$key" == [A-Za-z_]* && "$key" != *[!A-Za-z0-9_]* ]] || continue
     # A value that is a bare opening quote (`KEY="`, trailing blanks allowed) continues
     # on the following lines, up to the line that ends with the closing quote — so a
     # long list (EXTRA_MOUNTS, REPOS) can be written one entry per line. Every line is
@@ -234,7 +236,7 @@ load_env_defaults() {
         part="${part%$'\r'}"
         part="${part#"${part%%[![:space:]]*}"}"; part="${part%"${part##*[![:space:]]}"}"
         [[ -z "$part" || "$part" == '#'* ]] && continue
-        if [[ "$part" =~ ^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+        if [[ "$part" =~ ^(export[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*)= ]]; then
           printf 'WARNING: %s=" in %s holds a line that looks like an assignment (%s=...); it is read as\n' \
             "$key" "$file" "${BASH_REMATCH[2]}" >&2
           printf '         part of the value. If %s should have ended before it, close the quote.\n' "$key" >&2
@@ -394,7 +396,7 @@ check_config() {
   # Note: grep -oE exits 1 on zero matches; || true prevents that from being
   # swallowed by set -e when the file contains only comments/blanks.
   local dups
-  dups="$(grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
+  dups="$(LC_ALL=C grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
   if [[ -n "$dups" ]]; then
     printf 'ERROR: duplicate key(s) in %s:\n%s\n' "$config_file" "$dups" >&2
     exit 1
@@ -429,7 +431,7 @@ check_config() {
       printf '       Lowercase is not the boolean: it is read as a version.\n' >&2
       exit 1
     fi
-  done < <(grep -E '^[A-Za-z0-9_-]+=' "$config_file")
+  done < <(LC_ALL=C grep -E '^[A-Za-z0-9_-]+=' "$config_file")
 }
 
 # Returns empty string if the key is absent or has no value. The first line that
@@ -637,7 +639,7 @@ sanitize_volume_token() {
 # registry key). Same character class as group names for consistency.
 validate_repo_name() {
   local name="$1"
-  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || {
+  [[ "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 64 ]] || {
     printf "Invalid repo name '%s'. Allowed: lowercase letters, digits, dashes; 1-64 chars; must start with alphanum.\n" "$name" >&2
     return 1
   }
@@ -1685,7 +1687,7 @@ validate_group_name() {
     echo "         AI_CONTAINER_GROUP=mine AI_CONTAINER_GROUP_INIT=from:host" >&2
     exit 1
   fi
-  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || {
+  [[ "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 32 ]] || {
     echo "Invalid AI_CONTAINER_GROUP='$(_ac_term "$name")'. Allowed: lowercase letters, digits, dashes; 1-32 chars; must start with alphanum." >&2
     exit 1
   }
@@ -1752,7 +1754,7 @@ group_menu_choices() {
   while IFS= read -r -d '' dir; do
     name="$(basename "$dir")"
     [[ "$name" == "default" || "$name" == "$group" ]] && continue
-    [[ "$name" != host && "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || continue
+    [[ "$name" != host && "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 32 ]] || continue
     printf '%s\n' "$name"
   done < <(find "$HOME/.ai-containers" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null \
            | xargs -0 ls -dt 2>/dev/null \

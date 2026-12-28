@@ -3573,7 +3573,7 @@ container_env_filter() {
     elif [[ -z "$name" ]]; then why="it has no name before the ="
     elif [[ "$name" == export[[:blank:]]* ]]; then why="docker does not take 'export': write NAME=value"
     elif [[ "$name" == *[[:blank:]]* ]]; then why="its name holds whitespace"
-    elif ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then why="its name is not a shell variable name"
+    elif [[ "$name" != [A-Za-z_]* || "$name" == *[!A-Za-z0-9_]* ]]; then why="its name is not a shell variable name"
     elif env_key_denied "$name"; then why="$name acts on the container's first process before it can be set aside"
     elif [[ -n "${launcher[$name]:-}" ]]; then
       why="the launcher sets $name itself"
@@ -8525,7 +8525,7 @@ _colima_profile() {
   [[ -n "$ep" ]] || ep="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 1
   [[ "$ep" == "unix://$base/"*/docker.sock ]] || return 1
   p="${ep#"unix://$base/"}"; p="${p%/docker.sock}"
-  [[ "$p" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+  [[ "$p" == [A-Za-z0-9]* && "$p" != *[!A-Za-z0-9._-]* ]] || return 1
   printf '%s\n' "$p"
 }
 # _vm_dev_ino_load <map> <path>...: fills the associative array <map> with

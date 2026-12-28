@@ -298,6 +298,14 @@ out_t="$( ( unset COLORTERM; apply; printf 'GOT %s\n' "${COLORTERM:-}" ) 2>&1 )"
 grep -qxF 'GOT truecolor' <<<"$out_t" && pass "COLORTERM comes from sandbox.local.env where the terminal says nothing" \
   || fail "COLORTERM local-only (got: $(grep GOT <<<"$out_t"))"
 rmk
+# In the user's language as well: a regular expression's A to Z has no I in Turkish.
+langs=(C); while IFS= read -r lang; do langs+=("$lang"); done < <(locale -a 2>/dev/null | LC_ALL=C grep -iE '^(tr_TR|de_DE)\.utf-?8$')
+mk; printf 'SANDBOX_COPIES_DIR=/x\nVAULT_PATH=/y\n' > "$LOCAL"; printf 'SANDBOX_MODE=open\nPREVIEW_PORTS=1\n' > "$PORTABLE"
+for lang in "${langs[@]}"; do
+  out_l="$( ( unset SANDBOX_COPIES_DIR VAULT_PATH SANDBOX_MODE PREVIEW_PORTS; LC_ALL="$lang"; apply; printf 'GOT %s|%s|%s|%s\n' "${SANDBOX_COPIES_DIR:-}" "${VAULT_PATH:-}" "${SANDBOX_MODE:-}" "${PREVIEW_PORTS:-}" ) 2>&1 )"
+  grep -qxF 'GOT /x|/y|open|1' <<<"$out_l" && pass "every setting of both files counts ($lang)" || fail "every setting of both files counts ($lang): $out_l"
+done
+rmk
 # What makes the copies of your repositories, and for how long it may, is this machine's to say.
 mk; printf 'SANDBOX_COPIES_WALL=off\nSANDBOX_COPIES_MINUTES=900\n' > "$PORTABLE"
 out_p="$( ( unset SANDBOX_COPIES_WALL SANDBOX_COPIES_MINUTES; apply; printf 'GOT %s|%s\n' "${SANDBOX_COPIES_WALL:-}" "${SANDBOX_COPIES_MINUTES:-}" ) 2>&1 )"
