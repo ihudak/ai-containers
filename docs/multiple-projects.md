@@ -107,7 +107,7 @@ git diff origin/main...origin/<branch> -- ':(icase)*.ai-containers*'
 This finds the folder wherever it lies, and in capital letters too: for the disk of a Mac, `.AI-Containers` is the same folder. But there are letters that only look like others. So look at the list of all changed files as well:
 
 ```bash
-git diff --stat origin/main...origin/<branch>
+git diff --name-only origin/main...origin/<branch>
 ```
 
 Git writes a name with such letters in quotation marks, and with numbers in it. A Mac takes `".ai-container\305\277/runme.sh"`, for example, for `.ai-containers/runme.sh`.
@@ -120,15 +120,34 @@ When a container ends, the launcher reminds you of such branches: `NOTE: feat/x 
 
 So look at the pull request as well.
 
-**A set from before this version** gets the folder at its next launch. Perhaps a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`. Git had then written some of the other files already, and `git status` shows them. They stop the next merge too: `would be overwritten by merge`. In the container, look at `git status`, and then type:
+**A set from before this version** gets the folder at its next launch. Perhaps a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`. Git had then written some of the other files already, and `git status` shows them. They stop the next merge too: `would be overwritten by merge`. In the container, put aside what stands there, and merge again:
 
 ```bash
-git add -A
-git commit -m "What a stopped merge left"
+git stash -u
 git merge origin/main
 ```
 
-Nothing is lost. The first two commands put all that stands there into a commit, also what nobody had committed before. After that both sides have the same changes, and git can merge them. If git says `nothing to commit`, go on with the third command. If the merge finds a conflict, solve it as any other.
+If the merge finds a conflict, solve it as any other. If the first command said `No local changes to save`, you are done now. If not, look at what it put aside:
+
+```bash
+git stash show --include-untracked --name-only
+```
+
+Most of these files are from `main`, and the merge has brought them again. Is one of them yours, or the agent's? Then take it back:
+
+```bash
+git stash pop
+```
+
+This brings back all that is not there. Of a file from `main` git says `already exists, no checkout`, and at the end `The stash entry is kept`. That is right. But if git says this of a file that is yours, your version of it is still in the stash alone: `git show 'stash@{0}^3:<file>'` prints it.
+
+As long as there is a stash, the set is not free. So when you need nothing from it any more, and git has not said `Dropped`, let go of it:
+
+```bash
+git stash drop
+```
+
+Do not take `git add -A` and `git commit` instead. That would commit files that git had ignored until then, if `main` has changed `.gitignore`: a file with a password, for example.
 
 **sandbox.conf reconcile:** Instead of a bare drift warning, `sync-to-projects.sh` now reconciles each project's `sandbox.conf` against this repo's on every sync — pending `migrations/` hooks run, any new upstream keys are appended under a dated banner, and the `# schema-version:` marker is ensured. A key the project already set is never touched, so per-project tool selections are preserved. See [sandbox.conf schema versioning](components/README.md#schema-versioning).
 

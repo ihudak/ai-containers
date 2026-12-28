@@ -14,8 +14,10 @@
 # the folder, and on a Mac one folder answers to several spellings of its name.
 #
 # So: a merge and a commit there; then the host's side of it, by its bytes; then whether the
-# set counts as free, and comes forward by itself; then work that stays in the folder; and last a
-# closed folder in it, which must not hide what an agent planted elsewhere in the copy.
+# set counts as free, and comes forward by itself; then what the page says to do after a merge that
+# had stopped, since git stash puts files back and removes some in that mount; then work that
+# stays in the folder; and last a closed folder in it, which must not hide what an agent planted
+# elsewhere in the copy.
 #
 # The mutations of 664 demonstrate this case failing: the folder read-only as before, the
 # copy's own in its place, and a look that does not see it.
@@ -36,7 +38,7 @@ copies_keep_trees shop
 sync() {
   local at="$CW/colleague/shop"
   {
-    git -C "$at" pull -q --ff-only origin main && printf '# %s\n' "$1" >> "$at/.ai-containers/version.sh" && printf '%s\n' "$1" > "$at/.ai-containers/new.$1" \
+    git -C "$at" pull -q --ff-only origin main && printf '# %s\n' "$1" >> "$at/.ai-containers/version.sh" && printf '%s\n' "$1" > "$at/.ai-containers/new.$1" && printf '%s\n' "$1" > "$at/beside.$1" \
       && git -C "$at" rm -q "$(git -C "$at" ls-files .ai-containers | grep '/tools\.d/' | head -1)" \
       && git -C "$at" add -f . && git -C "$at" commit -qm "sync $1" && git -C "$at" push -q origin main
   } >"$CW/advance.log" 2>&1 || { fail "a sync of the launcher is pushed"; sed 's/^/     /' "$CW/advance.log"; it_finish; }
@@ -81,6 +83,23 @@ assert_said "$IT_LAUNCH_OUT" "COPIES: shop-1 was brought up to date: 1 new commi
 assert_agent_reads "$cid" /workspace/shop-1/.ai-containers/new.two two
 assert_same "with nothing changed in it" "" "$(agent_git "$cid" shop-1 "status --porcelain" 2>&1)"
 assert_same "and the copy's own folder on the host is as it was made" "" "$(sums "$copy/.ai-containers" | diff "$CW/own.before" - 2>&1)"
+
+# ── After a merge that had stopped in the folder: the steps of the page ───────
+sync three
+step() { awk -v n="$1" '/^\*\*A set from before this version/ { on = 1 } /^\*\*sandbox.conf reconcile/ { on = 0 } !on { next } /^```/ { if (code) code = 0; else { code = 1; k++ } next } code && k == n' "$IT_REPO_DIR/docs/multiple-projects.md"; }
+goes() {  # <what> <commands>
+  local out
+  if out="$(agent_exec "$cid" "cd /workspace/shop-1 && export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid && $2" 2>&1)"; then pass "$1"; else fail "$1"; sed 's/^/     /' <<< "$out"; fi
+}
+goes "a merge stops in it, as in a folder that is read-only, and leaves other files" "echo note > note.txt && echo note > .ai-containers/note.txt && git fetch -q origin && chmod -R a-w .ai-containers && ! git merge -q origin/main; chmod -R u+w .ai-containers; [[ -e beside.three ]]"
+goes "git stash puts all of that aside, and the merge goes through" "$(step 1)"
+assert_agent_reads "$cid" /workspace/shop-1/.ai-containers/new.three three
+goes "one's own is in the list" "$(step 2) | grep -x note.txt"
+agent_exec "$cid" "cd /workspace/shop-1 && $(step 3)" >/dev/null 2>&1
+goes "and comes back, in the folder and beside it" "[[ \"\$(cat note.txt .ai-containers/note.txt | tr '\\n' ' ')\" == 'note note ' ]]"
+agent_exec "$cid" "cd /workspace/shop-1 && $(step 4)" >/dev/null 2>&1
+goes "no stash is left, main is not ahead, and nothing else is another one" "[[ -z \"\$(git stash list)\" && \"\$(git rev-parse HEAD)\" == \"\$(git rev-parse origin/main)\" && \"\$(git status --porcelain | sort | tr '\\n' ';')\" == '?? .ai-containers/note.txt;?? note.txt;' ]] || { git status; git stash list; false; }"
+goes "the agent removes its notes" "rm note.txt .ai-containers/note.txt"
 
 # ── Work that stays in the folder is work, and a branch that changes it is named ─
 does "the agent commits a change of the launcher to a branch, and does not push it" "switch -qc feat/tool && echo '# a tool' >> .ai-containers/version.sh && git -c user.name=agent -c user.email=agent@example.invalid commit -qam 'a tool'"
