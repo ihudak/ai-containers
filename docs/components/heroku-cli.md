@@ -92,7 +92,7 @@ git push heroku main              # deploy
 
 `git push` works over HTTPS (`https://git.heroku.com/<app>.git`) with either kind of login; there is nothing to set up in git.
 
-A new remote has to be added **on the host**, because a repository's `.git/config` is read-only in the container:
+A new remote has to be added **on the host**, because a repository's `.git/config` is read-only in the container. Do it while no container has this folder open ([why](../security.md#git-on-your-machine-while-a-container-runs)):
 
 ```bash
 git remote add heroku https://git.heroku.com/<app>.git

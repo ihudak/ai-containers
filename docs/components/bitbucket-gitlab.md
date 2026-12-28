@@ -36,7 +36,7 @@ Keys live in the group's `~/.ssh` (`~/.ai-containers/<group>/.ssh` on the host),
 - Bitbucket: `https://bitbucket.org/site/ssh` lists its keys for `ssh.bitbucket.org` (ED25519 `SHA256:ybgmFkzwOSotHTHLJgHO0QN8L0xErw6vd0VhFA9m3SM`).
 - GitLab: `https://gitlab.com/help/instance_configuration` lists its fingerprints (ED25519 `SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8`).
 
-**Bitbucket moved git over SSH from `bitbucket.org` to `ssh.bitbucket.org` on 2026-12-10**, with the same host keys. A remote written `git@bitbucket.org:<workspace>/<repo>.git` must become `git@ssh.bitbucket.org:<workspace>/<repo>.git` (`git remote set-url origin …`). `bitbucket.org` still answers on port 22, since every allowlisted name is open on every port, but only to say that SSH has moved.
+**Bitbucket moved git over SSH from `bitbucket.org` to `ssh.bitbucket.org` on 2026-12-10**, with the same host keys. A remote written `git@bitbucket.org:<workspace>/<repo>.git` must become `git@ssh.bitbucket.org:<workspace>/<repo>.git` (`git remote set-url origin …`, on the host, while no container has the folder open: [why](../security.md#git-on-your-machine-while-a-container-runs)). `bitbucket.org` still answers on port 22, since every allowlisted name is open on every port, but only to say that SSH has moved.
 
 To use port 443, add to the group's `~/.ssh/config`. `HostKeyAlias` makes ssh check the key under the name the vendor published it for; without it ssh looks for `[altssh.bitbucket.org]:443` in `known_hosts`. The 443 hosts present the same keys (measured).
 

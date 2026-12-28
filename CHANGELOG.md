@@ -34,8 +34,10 @@ directory.
   *What happens to the work:* it leaves a copy by `git push`, as from any clone. A
   copy with work that is not finished is never given to another container, and
   never removed without a question. `./runme.sh --copy 3` goes back to set 3, and
-  `./copies.sh` lists and removes sets. The copies are ordinary folders in
-  `~/ai-containers-copies`, which your editor can open.
+  `./copies.sh` lists and removes sets. When you remove or move a project with
+  `./project.sh rm` or `mv`, or tidy up with `gc`, its sets are taken care of too.
+  The copies are ordinary folders in `~/ai-containers-copies`, which your editor
+  can open.
 
   *What it does not do:* it does not bring work back into your own folder by
   itself. It copies no repository without a remote called `origin`, and none that
