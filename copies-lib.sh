@@ -63,7 +63,9 @@
 #       Sets COPIES_PROJECT, the project's folder there. 1 where there is none; with
 #       --make it is made. The folder it is in is noted in copies_dirs_file (see
 #       sandbox-common.sh). 2 where it cannot be: also where the copies would lie in the
-#       project or in one of the originals, so name those that the launch is to copy.
+#       project or in one of the originals, so name those that the launch is to copy. Where it
+#       is made, it says of a project that is not there any more, has sets, and can be this one
+#       at its old place, how to take them along.
 #   copies_names <launcher directory>
 #       Prints the two names that copies_project looks for, one a line: the plain one, then
 #       the one with the tag. Give the directory's path without links; it need not be there.
@@ -695,6 +697,73 @@ copies_names() (
   tag="$(workcopy_tag "$1")"
   printf '%s\n' "${name:-workspace}" "${name:-workspace}_${tag##*_}"
 )
+# _copies_origin <file of settings>: sets _copies_text to the address of origin in it, without
+# what stands before an @: a copy's has no password. Empty where none is known.
+_copies_origin() {
+  local LC_ALL=C entry rest host
+  local -a its=()
+  _copies_text=""
+  [[ -f "$1" && ! -L "$1" && -r "$1" ]] && (( $(wc -c < "$1") <= 262144 )) && _copies_entries "$1" its || return 0
+  for entry in "${its[@]}"; do
+    [[ "$entry" == remote.origin.url$'\n'* ]] || continue
+    _copies_text="${entry#*$'\n'}"
+    if [[ "$_copies_text" == *://* ]]; then
+      rest="${_copies_text#*://}" host="${rest%%/*}"
+      _copies_text="${_copies_text%%://*}://${host##*@}${rest#"$host"}"
+    fi
+    return 0
+  done
+}
+# _copies_was <folder> [<original>…]: whether the project of COPIES_PROJECT, another one than
+# this launch's, can be the one that is in <folder> now. 0 where the copy of its own folder says
+# so, by the address that it comes from, or its name where that is not known; 3 where it has
+# none, and another repository is in both; 1 where not, or where it is still there or holds no
+# set. Sets _copies_line to what is said of it.
+_copies_was() {
+  local LC_ALL=C was n i own="" both="" from to one
+  local -a sets=()
+  [[ ! -L "$COPIES_PROJECT" && ! -L "$COPIES_PROJECT/.sets" ]] && _copies_read "$COPIES_PROJECT/.sets/project" || return 1
+  was="${_copies_text%/.ai-containers}"
+  [[ "$_copies_text" == /*/.ai-containers && ! -e "$_copies_text" && ! -L "$_copies_text" ]] || return 1
+  mapfile -t sets < <(copies_sets)
+  (( ${#sets[@]} > 0 )) || return 1
+  for n in "${sets[@]}"; do
+    _copies_list "$n"
+    for i in "${!_copies_names[@]}"; do
+      if [[ "${_copies_originals[i]}" == "$was" ]]; then own=1; elif [[ -n "$both" ]]; then continue; fi
+      _copies_origin "$COPIES_PROJECT/.sets/$n/container/${_copies_names[i]}/config"; from="$_copies_text"
+      for one in "$@"; do
+        _copies_origin "$one/.git/config"; to="$_copies_text"
+        if [[ -n "$from" && -n "$to" ]]; then [[ "$from" == "$to" ]] || continue
+        else [[ "${_copies_originals[i]##*/}" == "${one##*/}" ]] || continue; fi
+        both=1
+        [[ -z "$own" ]] || break 3
+      done
+      [[ -z "$own" ]] || return 1
+    done
+  done
+  [[ -n "$both" ]] || return 1
+  n="${#sets[@]} sets"; (( ${#sets[@]} > 1 )) || n="1 set"
+  i="is not there any more"; [[ ! -d "$was" ]] || i="has no .ai-containers any more"
+  _copies_line="$(_ac_term "$was") had $n of copies, and $i. If this is the same project, end this container and take them along: ./copies.sh gc here, then ./project.sh mv $(_ac_term "$(_ac_q "$was")") $(_ac_term "$(_ac_q "$1")") in your ai-containers folder"
+  [[ -n "$own" ]] || return 3
+}
+# _copies_moved <launcher directory> [<original>…]: for a project that gets its folder now. Its
+# own can have been moved by hand, and nothing else would name the sets that it had there.
+_copies_moved() {
+  local new="$COPIES_PROJECT" folder line rc COPIES_PROJECT _copies_line=""
+  local -a perhaps=()
+  for folder in "${new%/*}"/*/; do
+    COPIES_PROJECT="${folder%/}" rc=0
+    [[ "$COPIES_PROJECT" != "$new" ]] || continue
+    _copies_was "${1%/*}" "${@:2}" || rc=$?
+    case "$rc" in
+      0) _copies_say "$_copies_line"; return 0 ;;
+      3) perhaps+=("$_copies_line") ;;
+    esac
+  done
+  for line in "${perhaps[@]}"; do _copies_say "$line"; done
+}
 copies_project() {
   local launcher="" dir name base tag original real="" make="${2:-}" why="" rc
   COPIES_PROJECT=""
@@ -733,7 +802,7 @@ copies_project() {
       )" || break
       COPIES_PROJECT="$dir/$name"
       _copies_put "$dir/$name/.sets/project" "$launcher" || why="$_copies_text"
-      ! _copies_is_mine "$dir/$name" "$launcher" || return 0
+      if _copies_is_mine "$dir/$name" "$launcher"; then _copies_moved "$launcher" "${@:3}"; return 0; fi
       COPIES_PROJECT=""
       # Taken meanwhile by another project of the same name, or not to be written at all.
       [[ -e "$dir/$name/.sets/project" ]] || break
