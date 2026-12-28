@@ -1520,10 +1520,12 @@ launcher_ro_overlay() {
       # and the host's next fetch would empty what one leads to (_git_links_launch), without
       # anybody's doing where an editor fetches by itself. The one file of those for which it can be
       # done: git writes it in place, and nothing renames another over it, as hooks do with
-      # COMMIT_EDITMSG. Where names ignore case it would hold nothing (GIT-41). git takes an empty one for
-      # a fetch that brought nothing; none is made where the agent is another user, who could not write it.
-      if [[ "$kind" == dir && -e "$g/HEAD" && ! "$g/head" -ef "$g/HEAD" ]]; then
-        if [[ "$uid" == "$you" && ! -e "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" ]]; then ( set -C; : > "$g/FETCH_HEAD" ) 2>/dev/null || true; fi
+      # COMMIT_EDITMSG. Where names ignore case it would hold nothing (GIT-41); asked of the two files that
+      # a launch holds, not of HEAD, which the agent can move aside. git takes an empty one for a fetch
+      # that brought nothing. None is made where the agent is another user, who could not write it, nor
+      # outside a .git: a project can have a bare repository among its files, and git status shows it.
+      if [[ "$kind" == dir && ! "$g/COMMONDIR" -ef "$g/commondir" && ! "$g/CONFIG" -ef "$g/config" ]]; then
+        if [[ "$uid" == "$you" && "$g/" == */.git/* && ! -e "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" ]]; then ( set -C; : > "$g/FETCH_HEAD" ) 2>/dev/null || true; fi
         if [[ -f "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" && -z "${seen[$at/FETCH_HEAD]:-}" ]]; then psrc+=("$g/FETCH_HEAD"); pdst+=("$at/FETCH_HEAD"); fi
       fi
       ok=1

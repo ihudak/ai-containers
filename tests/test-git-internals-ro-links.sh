@@ -171,18 +171,25 @@ rm -rf "$D355"
 # Where a mount holds a name (not on a disk that ignores case), nothing can take its place.
 F356="$TMP/fh356"
 mkdir -p "$F356" && "${G[@]}" init -q "$F356/r" && "${G[@]}" -C "$F356/r" commit -q --allow-empty -m i && "${G[@]}" -C "$F356/r" worktree add -q "$F356/w" 2>/dev/null \
-  && "${G[@]}" init -q "$F356/l" && ln -s /nonexistent/x "$F356/l/.git/FETCH_HEAD" || { printf 'SCAFFOLD-FAILED: G356\n'; exit 1; }
+  && "${G[@]}" init -q "$F356/l" && ln -s /nonexistent/x "$F356/l/.git/FETCH_HEAD" && "${G[@]}" init -q --bare "$F356/b.git" \
+  && "${G[@]}" init -q --bare "$F356/c.git" && : > "$F356/c.git/FETCH_HEAD" || { printf 'SCAFFOLD-FAILED: G356\n'; exit 1; }
 EXTRA_MOUNTS="$F356" launch "$TMP/app"; m356="$(mounts | grep -F /FETCH_HEAD)"
 if [[ "$F356/r/.git/head" -ef "$F356/r/.git/HEAD" ]]; then
   [[ "$LAUNCH_RC" == 0 && -z "$m356" && ! -e "$F356/r/.git/FETCH_HEAD" ]] && pass "G356 no mount for FETCH_HEAD where names ignore case, and none is made" \
     || fail "G356 on a disk that ignores case (rc=$LAUNCH_RC; $m356)"
 else
-  [[ "$LAUNCH_RC" == 0 && "$(grep -c . <<<"$m356")" == 2 && "$m356" == *"$F356/r/.git/FETCH_HEAD:/workspace/fh356/r/.git/FETCH_HEAD"* \
+  [[ "$LAUNCH_RC" == 0 && "$(grep -c . <<<"$m356")" == 3 && "$m356" == *"$F356/r/.git/FETCH_HEAD:/workspace/fh356/r/.git/FETCH_HEAD"* \
      && "$m356" == *"$F356/r/.git/worktrees/w/FETCH_HEAD:"* && "$m356" != *:ro* && -f "$F356/r/.git/FETCH_HEAD" && ! -s "$F356/r/.git/FETCH_HEAD" ]] \
     && pass "G356 FETCH_HEAD is a writable mount of its own, made empty where there was none, in a linked worktree's folder too; not where a link stands" \
     || fail "G356 the mounts (rc=$LAUNCH_RC; $m356)"
   "${G[@]}" -C "$F356/r" fsck >/dev/null 2>&1 && [[ -z "$("${G[@]}" -C "$F356/r" status --porcelain 2>&1)" ]] && "${G[@]}" -C "$F356/r" gc -q 2>/dev/null \
     && pass "G356 … which git takes for no fault" || fail "G356 git and an empty FETCH_HEAD ($("${G[@]}" -C "$F356/r" fsck 2>&1 | head -3))"
+  [[ ! -e "$F356/b.git/FETCH_HEAD" && "$m356" == *"$F356/c.git/FETCH_HEAD:/workspace/fh356/c.git/FETCH_HEAD"* ]] \
+    && pass "G356 … none is made in a bare repository, which can be a project's test data; one that is there is held" \
+    || fail "G356 bare repositories ($(ls "$F356/b.git" | tr '\n' ' '); $m356)"
+  mv "$F356/r/.git/HEAD" "$F356/r/.git/H"; EXTRA_MOUNTS="$F356" launch "$TMP/app"; mv "$F356/r/.git/H" "$F356/r/.git/HEAD"
+  [[ "$LAUNCH_RC" == 0 && "$(mounts | grep -F /FETCH_HEAD)" == "$m356" ]] && pass "G356 … and a HEAD that the agent moved aside changes none of it" \
+    || fail "G356 HEAD moved aside (rc=$LAUNCH_RC; $(mounts | grep -F /FETCH_HEAD | tr '\n' ' '))"
 fi
 rm -rf "$F356"
 

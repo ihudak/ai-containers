@@ -110,8 +110,8 @@ directory.
   with where they lead and a command that lists them all; what is there before a
   session it names once. `git-new-workdir` and `repo` make such links on purpose,
   and those are all right. Where file names tell capital and small letters apart,
-  as on Linux, a link cannot take the place of `FETCH_HEAD` at all while a
-  container runs. *What to do:* run `./sync-to-projects.sh`; the next launch says
+  as on Linux, a link cannot take the place of a project's `.git/FETCH_HEAD` at all
+  while a container runs. *What to do:* run `./sync-to-projects.sh`; the next launch says
   what is there. If it names a link that is not yours, run no git there before
   you have removed it.
 - **What an agent writes into git's settings after your own git has changed them is
