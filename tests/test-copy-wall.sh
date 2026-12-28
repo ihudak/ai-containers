@@ -289,7 +289,16 @@ else
   REPO_HELPER_MEMORY=much wall; not_now "no size" "REPO_HELPER_MEMORY is not a size: much. Give one such as 4g."
   # These come from the project's repository, or from an agent.
   program 'mkdir "$1"'; SELINUX_LABEL=keep wall; is "no_wall: SELINUX_LABEL is not asked" 0 "$RC"
-  program 'mkdir "$1"; ls "$TMP/a:b" 2>&1; ls -d /run/systemd /run/user /run/docker.sock 2>/dev/null; exit 0'
+  # In /run inside there may be what docker makes itself, which on Ubuntu is /run/systemd/resolve: /etc/resolv.conf is
+  # a link to a file in there, and docker mounts its own resolv.conf where that leads. So not a name counts but what
+  # is there: any mount but docker's own, and all that is no folder, a socket among it, below /run.
+  program 'mkdir "$1"; ls "$TMP/a:b" 2>&1; own=()
+while read -r _ _ _ root at _; do
+  [[ "$at" =~ ^(/var)?/run(/|$) ]] || continue
+  if [[ "$root" =~ /containers/[0-9a-f]{64}/(resolv\.conf|hosts|hostname)$ ]]; then own+=(-e "$at" -e "/var$at"); else echo "mounted: $at"; fi
+done < /proc/self/mountinfo
+find /run/ /var/run/ ! -type d 2>&1 | grep -vxF -e "" ${own[@]+"${own[@]}"}
+[[ -r /proc/self/mountinfo ]] && command -v find >/dev/null || echo "nobody looked"; exit 0'
   mkdir "$TMP/from/.git" "$TMP/from/.git/objects" "$TMP/from/.git/objects/info"
   printf '%s\n' / /proc /var/lib /var/lib/docker /run /run/docker.sock /run/systemd /run/systemd/journal /var/run/systemd /run/user /dev '/tmp/a:b' "$TMP/a:b" $'\r' '../../..' > "$TMP/from/.git/objects/info/alternates"; mkdir "$TMP/a:b"
   wall; is "no_wall: a repository that names odd places is no reason either, and brings nothing of /run inside" "0|" "$RC|${REAL:+$OUT}"
