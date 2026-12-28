@@ -670,6 +670,8 @@ launcher_ro_overlay() {
     # The launcher folder of a copy, empty where the project does not have it in git: a
     # runme.sh the agent put there would show in no git status, in a folder you open on
     # the host. Behind the launchers found, so that one with a launcher in it counts as that.
+    # The container gets another folder in its place, to write in (_copied_twins), and that one
+    # is nowhere among the mounts looked through here.
     for l in ${_copied_launchers[@]+"${_copied_launchers[@]}"}; do
       if [[ "$l" == "$src"/* ]]; then unreadable+=("$l"); fi
     done
@@ -917,12 +919,18 @@ launcher_ro_overlay() {
         _bind_mount_arg mf mv "${psrc[k]}" "${pdst[k]}" rw
         _ro+=("$mf" "$mv"); _vrfy+=("${psrc[k]}" "${pdst[k]}")
       done
-      _bind_mount_arg mf mv "$l" "$at" ro
-      _ro+=("$mf" "$mv"); _vrfy+=("$l" "$at")
+      # In a copy the container has a folder of its own there, which it may write. The copy's own
+      # is as far from it as under a read-only mount, so all below counts what is there as such.
+      own="$l" w=ro
+      if [[ -n "${_launch_set:-}" && -n "${_copied_twins[$l]:-}" ]]; then own="${_copied_twins[$l]}" w=rw; _copied_twin_at["$own"]="$at"; fi
+      _bind_mount_arg mf mv "$own" "$at" "$w"
+      _ro+=("$mf" "$mv"); _vrfy+=("$own" "$at")
       seen[$at]=1
       ro_dsts+=("$at")
       [[ "$kind" == unreadable ]] || ro_srcs+=("$l")
-      if [[ "$kind" == unreadable ]]; then
+      if [[ "$w" == rw ]]; then
+        printf 'WRITABLE:  %s  (for this container alone, and nothing on your computer runs it; launch from your own folder)\n' "$(_term "$at")" >&2
+      elif [[ "$kind" == unreadable ]]; then
         printf 'WARNING: %s cannot be listed by you, so it cannot be checked for\n' "$(_term "$l")" >&2
         printf '         launchers; it is mounted read-only at %s.\n' "$(_term "$at")" >&2
         _unlistable_hint "$l" '         ' "$uid"
@@ -3048,6 +3056,14 @@ _walk_exposed() {
       done
       if [[ -z "$_we_in" ]]; then continue; fi
     fi
+    # What a container has for the .ai-containers of a copy is mounted over the copy's own, which
+    # counts as read-only: so it is in no such bind.
+    for _we_j in ${_copied_twin_at[@]+"${!_copied_twin_at[@]}"}; do
+      if [[ "$_we_q" == "$_we_j" || "$_we_q" == "$_we_j"/* ]]; then
+        _we_how="$_we_h"; _we_step="$_we_q"; _we_at="${_copied_twin_at["$_we_j"]}${_we_q#"$_we_j"}"
+        return 0
+      fi
+    done
     for _we_j in ${bsrc[@]+"${!bsrc[@]}"}; do
       if [[ "$_we_q" != "${bsrc[_we_j]}" && "$_we_q" != "${bsrc[_we_j]}"/* ]]; then continue; fi
       _we_c="${bdst[_we_j]}${_we_q#"${bsrc[_we_j]}"}"
@@ -8124,8 +8140,8 @@ _ro_watch_say() {
     printf '         If that was not you (git worktree move or repair), run no git there before it is as it was.\n' >&2
   fi
   if (( ${#rep[@]} )); then
-    printf 'WARNING: while the container ran, these folders were replaced on your computer, and with that their\n' >&2
-    printf '         read-only mounts ended, so the container could write what your computer runs or reads there:\n' >&2
+    printf 'WARNING: while the container ran, these folders were replaced on your computer, and with that the\n' >&2
+    printf '         mounts over them ended, so the container could write what your computer runs or reads there:\n' >&2
     for e in "${rep[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
     if (( ${#rep[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#rep[@]} - 20 ))" >&2; fi
     printf '         Look at what is in them, or make them anew, before you use them.\n' >&2
@@ -11041,6 +11057,9 @@ _copies_runme_note() {
 # numbers in _copied_to have a copy.
 _copied_from=() _copied_id=() _copied_to=() _copied_at=()
 _copied_launchers=()    # the folder .ai-containers of each copy, for launcher_ro_overlay
+# By that folder, what the container gets in its place, to write in (copies_launcher); and by that,
+# where the container has it.
+declare -A _copied_twins=() _copied_twin_at=()
 # The settings and hooks made for the containers of these copies (_launch_copies_for_container):
 # by the path of the copy's own, the one to mount in its place; the number of the copy, the
 # place in its .git and that path, for each; and by a git directory in a copy, the original.
@@ -11876,7 +11895,7 @@ _launch_copies_many() {
 # _launch_copies_mount: puts the copies in the place of the originals, in what run_container
 # has composed so far and in what it reads from here on.
 _launch_copies_mount() {
-  local i k at dir why mode mounted="" _br_src _br_dst _br_opts
+  local i k at dir why mode rc mounted="" _br_src _br_dst _br_opts
   local -a flags=(${extra_mount_flags[@]+"${extra_mount_flags[@]}"})
   local -A bound=()
   extra_mount_flags=()
@@ -11893,11 +11912,11 @@ _launch_copies_mount() {
     extra_mount_flags+=("${flags[k]}" "${flags[k+1]}")
   done
   for i in "${!_copied_to[@]}"; do
-    at="${_copied_at[i]}"
+    at="${_copied_at[i]}" mode=rw rc=0
     # The specs, which nothing else names. Read-only where nothing in them can be
     # protected, as a folder of yours would be.
     if [[ -z "${bound[$at]:-}" ]]; then
-      mode=rw; why="$(_pointer_ro_why "${_copied_to[i]}")"
+      why="$(_pointer_ro_why "${_copied_to[i]}")"
       if [[ -n "$why" ]]; then mode=ro; _pointer_ro_warn SPECS_PATH "${_copied_to[i]}" "$at" "$why"; fi
       _bind_add extra_mount_flags "${_copied_to[i]}" "$at" "$mode" SPECS_PATH
     fi
@@ -11909,8 +11928,15 @@ _launch_copies_mount() {
       printf '       would launch; refusing the launch. Take another set: %s\n' "$(copies_again new)" >&2
       exit 1
     fi
-    if [[ -d "$dir" && ! -L "$dir" ]] && _cd_phys dir "$dir"; then _copied_launchers+=("$dir"); fi
-    mounted+="${mounted:+$'\n'}$at"
+    if [[ -d "$dir" && ! -L "$dir" ]] && _cd_phys at "$dir"; then dir="$at"; _copied_launchers+=("$dir"); fi
+    # In a copy that is read-only whole nobody writes, and so nobody needs one. By the name as the
+    # disk has it: where a team calls the folder .AI-Containers, copies-lib.sh would look past it.
+    if [[ "$mode" == rw && "${dir##*/}" == .ai-containers ]]; then
+      copies_launcher "$_launch_set" "${_copied_to[i]##*/}" || rc=$?
+      (( rc != 2 )) || exit 1
+      (( rc != 0 )) || _copied_twins["$dir"]="$COPIES_LAUNCHER"
+    fi
+    mounted+="${mounted:+$'\n'}${_copied_at[i]}"
   done
   _copies_env=(-e "AI_CONTAINER_COPIES=$mounted")
   for i in "${!_copied_to[@]}"; do

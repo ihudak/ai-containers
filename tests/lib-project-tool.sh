@@ -393,7 +393,8 @@ mkwc() {
 # Sets of copies, laid out here by hand, as copies-lib.sh's header describes them.
 phys() { [[ -n "$1" ]] && ( cd "$1" && pwd -P ); }             # <existing dir>
 COP="$(phys "$HOME")/ai-containers-copies"
-# mkset <root> <n> <original>…: set <n> of the project at <root>, with a copy of each original.
+# mkset <root> <n> <original>…: set <n> of the project at <root>, with a copy of each original, and
+# what its containers have for .ai-containers.
 # SETS_AS names the project's folder otherwise than <root> does.
 mkset() {
   local d o r n="$2"
@@ -401,7 +402,8 @@ mkset() {
   mkdir -p "$d/$n" "$d/.sets/$n"
   printf '%s\n' "$(phys "$1")/.ai-containers" > "$d/.sets/project"
   for o in "${@:3}"; do
-    r="$(basename "$o")"; mkdir -p "$d/$n/$r"; printf 'work\n' > "$d/$n/$r/file"
+    r="$(basename "$o")"; mkdir -p "$d/$n/$r/.ai-containers" "$d/.sets/$n/launcher/$r/.ai-containers"; printf 'work\n' > "$d/$n/$r/file"
+    printf 'theirs\n' > "$d/.sets/$n/launcher/$r/.ai-containers/file"; : > "$d/.sets/$n/launcher/$r/made"
     printf '%s\n' "$o" > "$d/.sets/$n/made.$r"
     printf '/workspace/%s\n' "$r" > "$d/.sets/$n/path.$r"
     printf '%s\n' "$o" > "$d/.sets/$n/original.$r"

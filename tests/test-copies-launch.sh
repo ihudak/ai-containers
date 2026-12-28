@@ -22,7 +22,7 @@ REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL
 cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again moved_by_hand
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy another_repository not_named many_with_work no_origin_again nothing_there launcher_apart pointer_not_to_volume
-  copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
+  copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher own_launcher git_internals
   for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -129,9 +129,13 @@ look() {
         case "$to" in
           /copy-judge.sh) cp "$from" "$vm/copy-judge.sh" ;;
           /walked) mkdir "$vm/walked"           # each with the place of its copy at its end
+            for a in "$from"/*.own; do [[ ! -d "$a" ]] || mkdir "$vm/walked/${a##*/}"; done
             for a in "$from"/*.found "$from"/*.later; do
               [[ ! -e "$a" ]] || tr '\n\000' '\001\n' < "$a" | sed "s|^\\(END \\([0-9.]* \\)\\{0,1\\}\\)/workspace/|\\1$vm/workspace/|" | tr '\n\001' '\000\n' > "$vm/walked/${a##*/}"
             done ;;
+          /walked/*.own) cp -Rp "$from/." "$vm$to/" || exit 125 ;;
+          # One in another is at a folder that is there, and hides it.
+          /workspace/*/*) [[ -d "$vm$to" ]] || bad "a look with a mount at no folder: $to"; rm -rf "${vm:?}$to"; cp -Rp "$from" "$vm$to" || exit 125 ;;
           /workspace/*) mkdir -p "$vm${to%/*}" && cp -Rp "$from" "$vm$to" || exit 125 ;;
           *) bad "a look with a mount nobody knows: $from:$to" ;;
         esac ;;
@@ -1243,7 +1247,7 @@ case_launcher_apart() {
       "$at/shop-ai:/workspace/shop-ai:rw" "$at/shop-backend:/workspace/shop-backend:rw" "$at/specs:/workspace/specs:rw" "$shop/shop-backend0:/workspace/shop-backend0:rw" "$shop/shop-backend1:/workspace/shop-backend1:rw"
     has_not "launcher_apart: and what is behind a # is none" shop-backend9
     is "launcher_apart: nothing is warned of" "" "$(grep -e '^WARNING' -e '^NOTE' "$first" | grep -v 'qmd=OFF')"
-    is "launcher_apart: a launcher in git is a copy's there, and is said to be" "READ-ONLY: /workspace/shop-admin-1/.ai-containers  (this is a copy; launch from your own folder)" "$(grep 'shop-admin-1/.ai-containers' "$first")"
+    is "launcher_apart: a launcher in git is the container's own there, and is said to be" "WRITABLE:  /workspace/shop-admin-1/.ai-containers $OWN" "$(grep 'shop-admin-1/.ai-containers' "$first")"
     is "launcher_apart: without what git ignores in it" "" "$(ls "$at/shop-admin/.ai-containers/sandbox.local.env" 2>/dev/null)"
     # A second one, and one from the launcher of a sibling, while that runs.
     rm "$FAKE/session"; ERR="$TMP/err.2"
@@ -1423,7 +1427,7 @@ eval "real$(declare -f _launch_copies_make)"; _launch_copies_make() { eval "real
   own "$SETS/bookstore/.sets/1/container/bookstore"; rm -rf "${SETS:?}/bookstore/.sets/1/container/bookstore"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   refused "turned_meanwhile: a new copy with a list that is none" "cannot be put into the copy $SETS/bookstore/1/specs:" "What was copied is removed."
-  is "turned_meanwhile: it does not stay, and its neighbour does" "bookstore|folder.bookstore made.bookstore original.bookstore path.bookstore" \
+  is "turned_meanwhile: it does not stay, and its neighbour does" "bookstore|folder.bookstore launcher.bookstore made.bookstore original.bookstore path.bookstore" \
     "$(ls "$SETS/bookstore/1")|$(cd "$SETS/bookstore/.sets/1" && ls -d *.* | tr '\n' ' ' | sed 's/ $//')"
 }
 
@@ -1644,26 +1648,85 @@ case_copies_of_others() {
   has "copies_of_others: once the folder is gone, nothing is left to show" "$data:/workspace/data:rw"
   silent_on "copies_of_others: nor to say" "for the copies"
 }
+OWN=" (for this container alone, and nothing on your computer runs it; launch from your own folder)"
 case_planted_launcher() {
-  local copy="$SETS/bookstore/1"
+  local copy="$SETS/bookstore/1" twins="$SETS/bookstore/.sets/1/launcher" at
   world
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
-  has "planted_launcher: .ai-containers of every copy is read-only" "$copy/bookstore/.ai-containers:/workspace/bookstore-1/.ai-containers:ro" \
-    "$copy/specs/.ai-containers:/workspace/specs/.ai-containers:ro" "$copy/ui/.ai-containers:/workspace/ui/.ai-containers:ro"
-  is "planted_launcher: and empty" "" "$(ls -A "$copy/bookstore/.ai-containers")"
-  says "planted_launcher: which is said" "READ-ONLY: /workspace/bookstore-1/.ai-containers  (this is a copy; launch from your own folder)"
+  has "planted_launcher: in the place of each copy's .ai-containers the container has a folder of its own, to write in" "$twins/bookstore/.ai-containers:/workspace/bookstore-1/.ai-containers:rw" \
+    "$twins/specs/.ai-containers:/workspace/specs/.ai-containers:rw" "$twins/ui/.ai-containers:/workspace/ui/.ai-containers:rw"
+  has_not "planted_launcher: and the copy's own nowhere" "$copy/bookstore/.ai-containers:" "$copy/specs/.ai-containers:" "$copy/ui/.ai-containers:"
+  is "planted_launcher: both are empty" "|" "$(ls -A "$copy/bookstore/.ai-containers")|$(ls -A "$twins/bookstore/.ai-containers")"
+  says "planted_launcher: which is said" "WRITABLE:  /workspace/bookstore-1/.ai-containers $OWN" "WRITABLE:  /workspace/ui/.ai-containers $OWN"
+  silent_on "planted_launcher: and not that it is read-only" "READ-ONLY: /workspace/bookstore-1/.ai-containers"
   rmdir "$copy/specs/.ai-containers"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
-  has "planted_launcher: where somebody removed it, too" ai-containers.copyset=bookstore/1 "$copy/specs/.ai-containers:/workspace/specs/.ai-containers:ro"
+  has "planted_launcher: where somebody removed the copy's own, too" ai-containers.copyset=bookstore/1 "$twins/specs/.ai-containers:/workspace/specs/.ai-containers:rw"
+  is "planted_launcher: which is there again, to mount at" yes "$([[ -d "$copy/specs/.ai-containers" ]] && echo yes)"
+}
 
+# in_git: a world whose project keeps its launcher in git.
+in_git() {
   world
   printf 'keep\n' > "$DEV/bookstore/.gitignore"
   g "$DEV/bookstore" add -f .gitignore .ai-containers; g "$DEV/bookstore" commit -qm launcher; g "$DEV/bookstore" push -q
+}
+case_own_launcher() {
+  local copy="$SETS/bookstore/1/bookstore" twin="$SETS/bookstore/.sets/1/launcher/bookstore/.ai-containers" at=/workspace/bookstore-1/.ai-containers f
+  in_git
+  printf 'd="$(sed -n "s#^\\(.*/.verify-[^:]*\\):/run/ai-launcher:ro\\$#\\1#p" %q)"; tr "\\0" "\\n" < "$d/manifest" | paste -d" " - - - > %q\n' "$FAKE/run" "$FAKE/manifest" > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted ..
-  is "planted_launcher: the premise: the project has it in git" yes "$([[ -f "$copy/bookstore/.ai-containers/sandbox.sh" ]] && echo yes)"
-  has "planted_launcher: then it is overlaid as today" "$copy/bookstore/.ai-containers:/workspace/bookstore-1/.ai-containers:ro"
-  is "planted_launcher: once" 1 "$(grep -c '/.ai-containers:/workspace/bookstore-1/.ai-containers:' "$RUN")"
-  says "planted_launcher: and as a copy's, where nobody edits them" "READ-ONLY: /workspace/bookstore-1/.ai-containers  (this is a copy; launch from your own folder)"
+  is "own_launcher: the premise: the project has it in git" yes "$([[ -f "$copy/.ai-containers/sandbox.sh" ]] && echo yes)"
+  has "own_launcher: the container gets what the copy has of it, in a folder of its own" "$twin:$at:rw"
+  is "own_launcher: all of it" "" "$(diff -r "$copy/.ai-containers" "$twin" 2>&1)"
+  is "own_launcher: once, and nothing below it" 1 "$(grep -c -e ":$at" "$RUN")"
+  has_not "own_launcher: the copy's own is not shown" "$copy/.ai-containers"
+  says "own_launcher: it is said whose it is" "WRITABLE:  $at $OWN"
+  silent_on "own_launcher: and not that it is read-only" "READ-ONLY: $at"
+  is "own_launcher: it is checked again before the agent starts, by its number" "$(p_dev_ino "$twin") $at" "$(grep -F -e " $at" "$FAKE/manifest")"
+  # What an agent does there is its set's work, and never comes to the copy's own.
+  printf 'echo mine >> %q; echo x > %q\n' "$twin/sandbox.sh" "$twin/runme.sh" > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  is "own_launcher: what an agent writes there does not come to the copy" "" "$(diff -r "$LAUNCHER" "$copy/.ai-containers" 2>&1 | grep -v ': \.agent-')"
+  says_once "own_launcher: and holds the set, as other work does" "COPIES: set 1 holds unfinished work (bookstore: "
+  rm "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..; has "own_launcher: so the next launch has another set" ai-containers.copyset=bookstore/2
+  launch SANDBOX_COPIES=on restricted .. --copy 1; is "own_launcher: and the same folder again when it is asked for" mine "$(tail -n 1 "$twin/sandbox.sh")"
+  # Nothing on this computer reads a file in it: at each of these a program would wait without end.
+  find "$twin" -type f -print > "$TMP/files"; while IFS= read -r f; do own "$f"; rm "${f:?}"; mkfifo "$f"; done < "$TMP/files"
+  if start run SANDBOX_COPIES=on restricted .. --copy 1; then ends; is "own_launcher: a launch reads none of its files, nor does the look behind it" "0 $(wc -l < "$TMP/files" | tr -d ' ')" "$RC $(find "$twin" -type p | wc -l | tr -d ' ')"; fi
+
+  # A launcher elsewhere in the copy is one as ever: somebody can start it.
+  in_git; launch SANDBOX_COPIES=on restricted ..
+  mkdir -p "$copy/tools/x" "$twin/nested"; cp -Rp "$LAUNCHER" "$copy/tools/x/.ai-containers"; cp "$LAUNCHER"/{sandbox,sandbox-common}.sh "$twin/nested/"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  has "own_launcher: a launcher elsewhere in the copy is read-only, as it was" "$copy/tools/x/.ai-containers:/workspace/bookstore-1/tools/x/.ai-containers:ro" "$twin:$at:rw"
+  says "own_launcher: with its line" "READ-ONLY: /workspace/bookstore-1/tools/x/.ai-containers  (this is a copy; launch from your own folder)"
+  is "own_launcher: one in the container's own folder is nobody's here" 1 "$(grep -c -e ":$at" "$RUN")"
+  # A link that came to your own launcher by git, and leads into what the container writes.
+  ln -s "$twin/sandbox.conf" "$LAUNCHER/theirs.conf"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  says "own_launcher: a link of yours that leads there is named" "WARNING: launcher link $LAUNCHER/theirs.conf leads somewhere the agent can change:" "         it can change $twin/sandbox.conf (at $at/sandbox.conf), which the host reads through it."
+
+  # A set of an older launcher: nobody touches it while a container has it, and then it gets the folder.
+  in_git; launch SANDBOX_COPIES=on restricted ..; own "$twin"; rm -rf "${SETS:?}/bookstore/.sets/1/launcher" "${SETS:?}/bookstore/.sets/1/launcher.bookstore"
+  printf 'bookstore/1||bookstore-1-9\n' > "$FAKE/sets"
+  launch SANDBOX_COPIES=on restricted ..
+  has "own_launcher: a set that the container of an older launcher has stays as it is" ai-containers.copyset=bookstore/2; is "own_launcher: with nothing new in it" "" "$(ls -d "$SETS/bookstore/.sets/1/launcher"* 2>/dev/null)"
+  : > "$FAKE/sets"; launch SANDBOX_COPIES=on restricted ..; has "own_launcher: once it is free, it gets the folder" ai-containers.copyset=bookstore/1 "$twin:$at:rw"
+
+  # Where there can be none, the copy's own is mounted read-only, as an older launcher did, and that is said.
+  in_git; launch SANDBOX_COPIES=on restricted ..; rm -rf "${SETS:?}/bookstore/.sets/1/launcher" "${SETS:?}/bookstore/.sets/1/launcher.bookstore"
+  printf 'gitdir: ../.git/modules/x\n' > "$copy/.ai-containers/.git"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  has "own_launcher: with a .git in it the copy's own is read-only" "$copy/.ai-containers:$at:ro"; has_not "own_launcher: and nothing else is mounted there" "$twin"
+  says "own_launcher: as is said, and why" "COPIES: .ai-containers of bookstore is read-only in this container, since it could get none of its own: it has a .git in it" "READ-ONLY: $at  (this is a copy; launch from your own folder)"
+  silent_on "own_launcher: and not that agents can change it" WRITABLE
+  # One that is gone, or is something else, ends the launch: the copy's own does not stand for it.
+  in_git; launch SANDBOX_COPIES=on restricted ..; own "$twin"; rm -rf "${twin:?}"
+  launch SANDBOX_COPIES=on restricted .. --copy 1; refused "own_launcher: somebody removed it" "ERROR: $twin is not there any more, and what was changed in it and not committed went with it"
+  ln -s "$LAUNCHER" "$twin"; launch SANDBOX_COPIES=on restricted .. --copy 1; refused "own_launcher: a link stands in its place" "ERROR: $twin is a link, or no folder"
+  is "own_launcher: nobody has the set after that" "" "$(held bookstore)"
 }
 
 case_git_internals() {
@@ -1680,7 +1743,7 @@ case_git_internals() {
   launch SANDBOX_COPIES=on restricted ..
   has "git_internals: in an older set all of it is the copy's own" "$copy/config:/workspace/bookstore-1/.git/config:ro" \
     "$copy/hooks:/workspace/bookstore-1/.git/hooks:ro" "$copy/commondir:/workspace/bookstore-1/.git/commondir:ro" "$copy/config.worktree:/workspace/bookstore-1/.git/config.worktree:ro"
-  has_not "git_internals: and nothing else is mounted for it" "$SETS/bookstore/.sets"
+  has_not "git_internals: and nothing else is mounted for it" "$SETS/bookstore/.sets/1/container"
   says_once "git_internals: which is said, with how to have it otherwise" "COPIES: set 1 has no record of the settings and hooks of bookstore, so the container gets those that the copy itself has. A new set has them all: cd $LAUNCHER && ./sandbox.sh --copy new restricted .."
   says "git_internals: which is said as ever" "READ-ONLY: /workspace/bookstore-1/.git: config, config.worktree, commondir, hooks  (what your host's git runs; change them on the host, while no container has this folder)"
   is "git_internals: and a copy's place is checked again before the agent starts" yes \
@@ -1750,6 +1813,7 @@ case_read_only_copy() {
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   has "read_only_copy: the container has the original's settings and hooks there, too" "$SETS/bookstore/1/specs:/workspace/specs:ro" \
     "$SETS/bookstore/.sets/1/container/specs/config:/workspace/specs/.git/config:ro" "$SETS/bookstore/.sets/1/container/specs/hooks:/workspace/specs/.git/hooks:ro"
+  has_not "read_only_copy: no .ai-containers to write in, since nobody can write around it" /workspace/specs/.ai-containers
   is "read_only_copy: checked again as well" "2" "$(grep -cxE '/workspace/specs/.git/(config|hooks)' "$FAKE/manifest")"
   rm "$FAKE/session"
 }

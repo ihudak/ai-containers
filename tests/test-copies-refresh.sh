@@ -400,6 +400,14 @@ if [[ "$(id -u)" != 0 ]]; then
   chmod u+w "$C/.ai-containers"
 else skip "read_only: root may write anywhere"; fi
 
+# In a container that folder is a mount, which git cannot remove to put something else there: it
+# stops with the files gone, and the branch where it was.
+world mount; theirs .ai-containers/sandbox.conf; moves "mount: the premise: it is in git" "1 new commit"
+g "$W" rm -qr .ai-containers; ln -s dir "$W/.ai-containers"; g "$W" add .ai-containers; g "$W" commit -qm link; g "$W" push -q origin main
+stays "mount: a link in the place of .ai-containers" ", without 1 new commit: .ai-containers is no folder any more with them, and a container cannot replace it. A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again"
+g "$W" rm -q .ai-containers; theirs .ai-containers; stays "mount: or a file" ", without 2 new commits: .ai-containers is no folder any more with them, and a container cannot replace it. A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again"
+g "$W" rm -q .ai-containers; g "$W" commit -qm none; g "$W" push -q origin main; moves "mount: where all of it goes, git leaves an empty folder" "3 new commits"
+
 world filter_fails; up_is 'echo "no such key" >&2; exit 1'; theirs a.txt new; theirs m.up m; theirs z.txt
 stays "filter_fails: a filter the files cannot do without" ", without 3 new commits: \"m.up: smudge filter up failed\""
 up_is ''; moves "filter_fails: once it works" "3 new commits"

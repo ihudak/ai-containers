@@ -1,0 +1,16 @@
+# case: 664-copies-launcher-in-git
+# what: the look at a set sees the copy's own .ai-containers, not what the container had there: 'the look at the set sees the container's files, not the old ones on the host, and it is free' goes red
+#
+diff --git a/copies-lib.sh b/copies-lib.sh
+--- a/copies-lib.sh
++++ b/copies-lib.sh
+@@ -1259,7 +1259,8 @@
+ # the rest is told all the same.
+ _copies_twin_look() {
+   local tied=0
+-  twin=""
++  twin="" # MUTATION: the look is not given it
++  return 0
+   _copies_twin_of "$1" "$2" || tied=$?
+   (( tied != 1 )) || return 0
+   if (( tied == 0 )); then
