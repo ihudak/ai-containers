@@ -53,12 +53,12 @@ This is about [container copies](container-copies.md), the feature that gives ea
 
 ### A set never becomes free
 
-Look at the reason first. The launch says it in brackets, and `./copies.sh list` shows it. The page about copies has a table with [each reason and what to do about it](container-copies.md#what-counts-as-unfinished). These are the ones that surprise people:
+Look at the reason first. The launch says it in brackets. `./copies.sh list` shows all reasons, and the launch perhaps only the first one. The page about copies has a table with [each reason and what to do about it](container-copies.md#what-counts-as-unfinished). These are the ones that surprise people:
 
 - **The pull request is merged, but the branch is still there.** A merge on the server does not delete the branch in the set. Start the set again (`./runme.sh --copy 3`), and in the container: `git switch main`, `git pull`, `git branch -d <branch>`.
-- **`1 commit not pushed`, although the pull request is merged.** Your server made one new commit out of yours ("squash and merge"), and the branch on the server is gone. Do not push again, or the branch comes back there. Delete it in the container: `git switch main`, `git branch -D <branch>`.
+- **`1 commit not pushed`, although the pull request is merged.** Your server made one new commit out of yours ("squash and merge"), and the branch on the server is gone. Do not push again, or the branch comes back there. Before you delete the branch here, look whether somebody added a commit after the merge: [how to do that](container-copies.md#a-branch-that-git-calls-not-fully-merged).
 - **There is a new file that no agent made.** The Finder writes `.DS_Store`, and Obsidian writes `.obsidian`, when you open the folder. Delete it, and put the name into the `.gitignore` of the repository or into your own ignore file for git.
-- **The work is in a second checkout.** The launch names its folder: `review/x in .claude/worktrees/review`. `git status` in the main folder does not show it. If git says `Resource busy` when you try to remove that folder, there are [two commands](container-copies.md#second-checkouts) that help.
+- **The work is in a second checkout.** The launch names its folder: `review/x in .claude/worktrees/review`. `git status` in the main folder does not show it. If git says `Resource busy` when you try to remove that folder, there are [two commands](container-copies.md#second-checkouts) that help, and a third one if files are missing now.
 - **`1 new file`, and it is `.claude/`.** There is a second checkout, and git does not ignore its folder. In the container: `echo .claude/worktrees/ >> .git/info/exclude`. Then put this line into the `.gitignore` of the project, for all sets to come.
 - **The other repository of the set is not finished.** All repositories of a set count. Often it is a branch in the specs.
 - **`1 commit of (left behind) 1a2b3c4d5e6f not pushed`.** Somebody made a commit while no branch was checked out, and then went to a branch. The line gives the id of the commit. In the container, give it a branch, and push it: `git switch -c <new branch> 1a2b3c4d5e6f`. If you do not need it, remove the set. Sometimes this is a commit of somebody else that was only looked at, a long time ago: then you can remove the set as well.
@@ -138,30 +138,21 @@ A `WARNING:` does not stop the launch. It names something that you should look a
 | `mounted writable at /workspace/data`, and then `shows the folder for the copies`, and `this container can write to every set` | With copies off: one of your mounts contains a folder with copies, of this project or of another one. | Take this folder out of `EXTRA_MOUNTS`, or mount a smaller one. With copies on, the same mount stops the launch. |
 | `mounted read-only at /workspace/data`, and then `this container can read every set` | The same with a read-only mount. | The same, if the container should not see the other sets. |
 | `set 1 is put aside until this Mac is started anew` | The program that copies was killed, and something of it may still run. | Nothing. The next launch takes another set. After a restart of your Mac you can use this one again. [Why](container-copies.md#the-second-wall). |
+| `.git/config changed while the container ran`, and then `It is put back as it was at launch` | In one of your own folders, on a Mac: while the container ran, it wrote into this file, or you did it yourself on your machine. | If it was you, your change is gone. Make it again [while no container has the folder open](security.md#git-on-your-machine-while-a-container-runs). If it was not you: the line says where the changed file is kept. Look at it with `cat -v`. |
+| a link in `.git` | Something in `.git` leads to another place on your machine. An agent may have put it there. | Run no git in this folder on your machine. In a copy: push what you need from the container, and remove the set. In your own folder: remove the link, and nothing else. |
 | `copies are made without the wall that keeps the copying to its own folder` | Your machine cannot build the second wall. The reason stands in the same line. | See [The second wall](container-copies.md#the-second-wall). |
 
 A line about something that is `not in the copy` is explained in [What a copy holds](container-copies.md#what-a-copy-holds).
 
 #### Settings or hooks that were not there
 
-A launch says this once. `./copies.sh list` says it as long as it is so, and prints the commands for your folder. In this example it is set 1 of the project `bookstore`.
+A launch says this once. `./copies.sh list` says it as long as it is so.
 
-1. **Look at the settings.** This only shows the file, and runs nothing:
+**Did you do this yourself,** for example with a program that installs hooks? Then it does no harm. But it does not count in the container, so you can remove it.
 
-   ```bash
-   cat -v ~/ai-containers-copies/bookstore/1/bookstore/.git/config
-   ```
+**The simplest and safest way is to remove the set.** First push what you still need, from a container: `./runme.sh --copy 1`. Then, on your machine: `./copies.sh rm 1`.
 
-2. **Did you do this yourself,** with `git config` in the copy on your machine, or with a program that installs hooks? Then it does no harm. But it does not count in the container.
-3. **If not, take it out.** Use the names from the message. `core.pager` is a setting, and `hooks/pre-commit` is a file:
-
-   ```bash
-   GIT_DIR=/dev/null git config --file ~/ai-containers-copies/bookstore/1/bookstore/.git/config --unset-all core.pager
-   rm ~/ai-containers-copies/bookstore/1/bookstore/.git/hooks/pre-commit
-   ```
-
-   Please do not leave out `GIT_DIR=/dev/null`. With it, git does not follow the settings that you want to remove.
-4. **Or remove the whole set.** This is the simplest way. First push what you still need, from a container: `./runme.sh --copy 1`. Then, on your machine: `./copies.sh rm 1`.
+**If you want to keep the set,** `./copies.sh list` prints commands for your folder: one to look at the settings, which runs nothing, and one to take a setting out. Use them as they are printed. If it prints none, there is nothing that you could look at safely: remove the set.
 
 ### A launch with copies stops
 
