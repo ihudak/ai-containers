@@ -535,6 +535,25 @@ is "killed: and writes no more" "$before " "$(cat "$D/f" | wc -l) $(ls "$D/late"
 if [[ "$SYSTEM" == linux && -n "$REAL" ]]; then is "killed: its container is gone" "" "$(docker ps --all --quiet --filter name="ai-containers-copying-$WALLED-")"; fi
 rm -rf "${TMPDIR:?}"/copy-wall.*
 
+# ── One that does not come to an end ─────────────────────────────────────────
+
+# copy-make.sh ends by itself after SANDBOX_COPIES_MINUTES. Where it does not, the wall ends it
+# five minutes later; COPY_WALL_TEST_NET is those seconds for this test.
+program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
+began=$SECONDS; COPY_WALL_TEST_NET=3 SANDBOX_COPIES_MINUTES=7 wall; took=$(( SECONDS - began ))
+is "net: one that goes on is ended, and that is no stop of the user's" 1 "$RC"
+has "net: and it is said why, and what to do" "$ERR" "ERROR: making this copy took longer than 7 minutes, and was ended. SANDBOX_COPIES_MINUTES=14 gives it more. Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+(( took >= 3 && took < 20 )) && goes "$P" && pass "net: after its time, and nobody is left ($took s)" || fail "net: after its time, and nobody is left: $took s"
+program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
+COPY_WALL_TEST_NET=1 SANDBOX_COPIES_MINUTES=1440 wall; has "net: the longest time there is" "$ERR" "took longer than 1440 minutes, and was ended. It can have no more. Without"
+program 'mkdir "$1"; sleep 1; echo done'
+COPY_WALL_TEST_NET=20 wall; is "net: one that ends in time is not touched" "0 done|" "$RC $OUT|$ERR"
+# How long that is without the test's variable, told by bash's own trace.
+for how in ":3900" "1:360" "1440:86700" "x:3900" "0:3900"; do
+  net="$(SANDBOX_COPIES_MINUTES="${how%:*}" "$BASH" -x "$WALL" --from "$TMP/from" --write "${D%/*}" -- true 2>&1 | sed -n 's/^+* NET=//p' | tail -n 1)"
+  (( ${net:-0} >= ${how#*:} && ${net:-0} < ${how#*:} + 60 )) && pass "net: with [${how%:*}] minutes after ${how#*:} s" || fail "net: with [${how%:*}] minutes: $net, not some ${how#*:}"
+done
+
 # ── What it may claim ────────────────────────────────────────────────────────
 
 # 125 has the library start copy-make.sh once more, without the wall. So once a program may

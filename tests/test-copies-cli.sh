@@ -86,6 +86,9 @@ cd "$TMP/here" || scaffold "cd"
 export GIT_CEILING_DIRECTORIES="$TMP"
 git config --file "$TMP/gitconfig" protocol.file.allow always
 git config --file "$TMP/gitconfig" init.defaultBranch main
+# After a commit git tidies up in the background, and a .git that changes then looks like somebody's work.
+git config --file "$TMP/gitconfig" maintenance.auto false
+git config --file "$TMP/gitconfig" gc.auto 0
 
 # ── The fake docker ──────────────────────────────────────────────────────────
 # $FAKE/log         each call, one line
@@ -732,7 +735,10 @@ is "gc: while it asks, it holds those alone" "$P/.sets/2/launch
 $P/.sets/4/launch" "$(cat "$TMP/holds")"
 nobody_has "gc_no: and nobody has one afterwards" 2 3 4
 cli gc; is "gc: without a terminal: status 1" 1 "$RC"; says "gc: without a terminal: how" "--yes"; there "gc: without a terminal: nothing is removed" "$P/2"
-cli gc --yes
+# Once, on tumbleweed, set 4 had changed meanwhile, and nobody knew what in it. Where nothing is
+# listed here, the look at what is newer was wrong.
+: > "$TMP/before-gc"; cli gc --yes
+(( RC == 0 )) || { echo "changed since that gc began:"; find -H "$P/2" "$P/4" "$LAUNCHER/copy-judge.sh" -cnewer "$TMP/before-gc" -exec stat {} + 2>&1; echo "no more"; }
 is "gc_yes: status 0" 0 "$RC"
 says "gc_yes: the ignored files are shown there too" "new.env" "Removed set 2." "Removed set 4."
 says_not "gc_yes: nothing is asked" "confirm:"
