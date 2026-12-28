@@ -3102,7 +3102,7 @@ refused "tree_of_trees: a branch of a billion files" 5 "" "the branch has more t
 # None of git's takes more memory for one thing than is sane, wherever it is started.
 world memory; g "$O" gc -q; g "$O" submodule add -q "$TMP/remote/leaf0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; printf 'x\n' > "$O/1.env"
 mkdir -p "$TMP/memory"; printf '#!/bin/sh\nprintf "%%s\\n" "${GIT_ALLOC_LIMIT:-none}" >> "%s"\nexec "%s" "$@"\n' "$TMP/limits.git" "$(command -v git)" > "$TMP/memory/git"; chmod +x "$TMP/memory/git"; rm -f "${TMP:?}/limits.git"
-PATH="$TMP/memory:$PATH" make
+LIMIT=300 PATH="$TMP/memory:$PATH" make
 is "memory: each git has a limit" "0 1g 256m" "$RC $(sort -u "$TMP/limits.git" | tr '\n' ' ' | sed 's/ $//')"
 # What takes long says so, once for each while, and how to have less of it.
 world still; mkdir -p "$O"/ignored/{1,2,3}/4; printf 'x\n' > "$O/ignored/1/4/f"
@@ -3111,7 +3111,7 @@ is "still: it says that it goes on, and where" "0 1" "$RC $(grep -c '^NOTE: stil
 # What is told of the folders is a list as well: its length has nothing to do with how large a ref
 # may be; and where one of those who copy is ended there is no copy.
 world told; for (( i = 0; i < 60; i++ )); do mkdir -p "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")"; git -C "$O" rev-parse HEAD > "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")/topic"; done; mkdir -p "$O/ignored/die"; printf 'x\n' > "$O/ignored/die/f"
-changed_script -e 's/SKIP=locked LIMIT=4096 /SKIP=locked LIMIT=1 /'; make; script_again
+changed_script -e 's/SKIP=locked LIMIT=4096 /SKIP=locked LIMIT=1 /'; LIMIT=300 make; script_again
 is "told: of many folders in refs/ all are there" "0 61" "$RC $(c for-each-ref --format='%(refname)' refs/remotes/origin | grep -vc 'origin/HEAD$')"
 changed_script -e 's/^    still_at "${JOB_AT\[j\]}"$/    [[ "${JOB_AT[j]}" != *\/die ]] || kill -KILL "$BASHPID"/'; make; script_again
 refused "told: one of those who copy is ended" 5 "" "the ignored files cannot be copied: a cp was ended"
@@ -3142,7 +3142,7 @@ for f in "${tools[@]}"; do cat > "$faulty/$f" <<STUB; chmod +x "$faulty/$f"; don
 #!/bin/sh
 # the real one, but for its call number \$FAULT_AT: that ends after half of what it has to say
 [ "\${FAULT_OF:-}" = $f ] || exec "$(command -v "$f")" "\$@"
-n=1; until mkdir "\$FAULT_IN/\$n" 2>/dev/null; do n=\$((n + 1)); done
+n=1; until $(command -v mkdir) "\$FAULT_IN/\$n" 2>/dev/null; do n=\$((n + 1)); done
 printf '%s\n' "\$*" > "\$FAULT_IN/\$n/called"
 [ "\$n" = "\$FAULT_AT" ] || exec "$(command -v "$f")" "\$@"
 printf '%s\n' "\$*" > "\$FAULT_IN/what"; "$(command -v "$f")" "\$@" > "\$FAULT_IN/out"; s="\$($(command -v wc) -c < "\$FAULT_IN/out")"; [ "\$s" -lt 2 ] || $(command -v head) -c "\$((s / 2))" "\$FAULT_IN/out"
@@ -3177,8 +3177,9 @@ for f in "${tools[@]}"; do
     fault "$f" "$i" "$( (( n % 2 )) && echo KILL || echo 2)" & n=$(( n + 1 )); (( n % ${FAULTS_AT_ONCE:-6} )) || wait
   done; wait
   for (( i = 1; i <= all; i++ )); do [[ -e "$TMP/fault/$f.$i/in/what" ]] || continue
-    # Where this fails, only what would be said is not known.
-    [[ "$(cat "$TMP/fault/$f.$i/in/what")" != @(*'-v least='*|'-c a-zA-Z0-9_.- _'|'-- /dev/null'|'version'*) ]] || continue
+    # Where this fails, only what would be said is not known. And a folder that mkdir has made, and
+    # says that it has not, can be somebody else's.
+    [[ "$(cat "$TMP/fault/$f.$i/in/what")" != @(*'-v least='*|'-c a-zA-Z0-9_.- _'|'-- /dev/null'|'version'*|'-m 700 -- '*) ]] || continue
     case "$(cat "$TMP/fault/$f.$i/rc")" in 1|5) ;; 0) cmp -s "$TMP/fault/$f.$i/like" "$TMP/fault/none.0/like" || grep -qE "$told" "$TMP/fault/$f.$i/err" || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): $(diff "$TMP/fault/none.0/like" "$TMP/fault/$f.$i/like" | head -n 3 | cut -c1-200 | tr '\n' ' ')" ;; *) bad+=$'\n'"  $f, call $i: status $(cat "$TMP/fault/$f.$i/rc")" ;; esac; done
 done
 is "faults: $n calls that failed, and none passed over" "" "$bad"

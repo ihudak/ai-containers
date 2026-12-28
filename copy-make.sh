@@ -1053,7 +1053,8 @@ owners() { printf -v "$2" '%o' "$(( 8#$1 & 8#7700 ))"; }
 # mode_of <folder>: the mode for its copy, which has no access list.
 mode_of() {
   local mode
-  if [[ "${STAT[1]}" == -c ]]; then mode="$(stat -c %a -- "$1/.")"; else mode="$(stat -f %Lp -- "$1/.")"; fi
+  if [[ "${STAT[1]}" == -c ]]; then mode="$(stat -c %a -- "$1/.")"; else mode="$(stat -f %Lp -- "$1/.")"; fi || return 1
+  [[ "$mode" =~ ^[0-7]+$ ]] || return 1
   no_list "$1/."; [[ -n "${PLAIN[*]}" ]] || owners "$mode" mode
   printf '%s\n' "$mode"
 }
@@ -1282,7 +1283,8 @@ all_of() {
   unset '_ao_out[-1]'
 }
 longer() {  # <file> <bytes>
-  local it; it="$(find "$1" -size "+${2}c" 2>"$ERR")" || failed "a list in the temporary folder cannot be looked at: $(reason)"
+  # What the last program has said in $ERR is still to be read.
+  local it; it="$(find "$1" -size "+${2}c" 2>/dev/null)" || failed "a list in the temporary folder cannot be looked at"
   [[ -n "$it" ]]
 }
 # records <array> <command>…: its output, split at NUL, goes into the array; 1 where that is git's
@@ -1757,7 +1759,7 @@ files() {
 tree() {  # and sets lacking to how many LFS files the original does not have
   local rc=0 LASTS=3600                                    # there can be very many
   (( ${#filters[@]} == 0 )) || LASTS=""
-  into "$to" "$folder" -c checkout.workers=0 read-tree --reset -u HEAD 2>"$ERR" || rc=1
+  into "$to" "$folder" -c checkout.workers=0 -c core.bigFileThreshold=32m read-tree --reset -u HEAD 2>"$ERR" || rc=1
   lacking="$(grep -c '^Error downloading object: ' "$ERR")" || (( $? == 1 )) || failed "what git has said cannot be read"
   return "$rc"
 }
@@ -2977,7 +2979,8 @@ work() {
   some NOTE "not in the copy, since they belong to another version control than git" "${ANOTHERS[@]}"
   some NOTE "ignored links into the original are not in the copy, nor to a folder above it" "${INTO[@]}"
   some WARNING "ignored links are not in the copy, since the disk that the first names did not answer within a minute, and any can lead into the original" "${NO_ANSWER[@]}"
-  finish "$(mode_of "$HERE")"
+  these="$(mode_of "$HERE")" || failed "nobody says which mode the original's folder has"
+  finish "$these"
 }
 
 IGNORED=1 ARGS=() SIDE_ASKED=""
