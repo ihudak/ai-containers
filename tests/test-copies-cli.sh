@@ -189,7 +189,7 @@ engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"
 
 # moment: this one, as the disk has it, in seconds with their fraction.
-moment() { : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
+moment() { local -x LC_ALL=C; : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"
@@ -428,6 +428,16 @@ done
 world 1; rm "$P/.sets/1/path.specs"; cli list
 is "list_wide: a long reason is folded at 80 columns, and is whole" "not checked: its place in the container is not on record" \
   "$(sed -n '2,$p' <<< "$OUT" | cut -c 37- | sed '/^$/d' | head -n 2 | paste -sd ' ' -)"
+# A copy whose name ends in half a letter, beside one with unfinished work: in the user's language
+# bash 5.1 and 5.2 can take the one for the other.
+if [[ -n "$(p_utf8)" ]] && p_half_names "$TMP"; then
+  renamed() { local f; own "$P/1"; mv "$P/1/specs" "$P/1/caf"$'\xe9'; for f in original path made; do mv "$P/.sets/1/$f.specs" "$P/.sets/1/$f.caf"$'\xe9'; done; }
+  world 1; renamed; edit 1; LC_ALL="$(p_utf8)" cli gc --yes
+  is "half: gc keeps the set" "1 a.txt" "$(cd "$P" && echo [0-9]*) $(cd "$P/1/bookstore" && echo a.txt)"
+  says "half: gc says what is in it" "1 file changed" "caf"$'\xe9'
+  LC_ALL="$(p_utf8)" cli list; says "half: list too" "1 file changed" "caf"$'\xe9'
+  LC_ALL="$(p_utf8)" cli rm 1; says "half: and rm, before it asks" "1 file changed" "caf"$'\xe9'; there "half: which removes nothing without an answer" "$P/1/bookstore/a.txt"
+fi
 # What nobody can guess is said in full.
 world 1; own "$P/1"; printf 'garbage\n' >> "$P/1/bookstore/.git/logs/HEAD"; cli list
 [[ "$(tr -s ' \n' ' ' <<< "$OUT")" == *"not checked: .git/logs/HEAD, line 2, is none of git's"* ]] && pass "list_mend: a damaged log, and where" || fail "list_mend: a damaged log, and where: $OUT"

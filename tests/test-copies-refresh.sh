@@ -121,8 +121,8 @@ within() { ulimit -f 1024; }
 # said while it waited goes to WAITED: anything takes long on a machine that is busy.
 OUT="" RC=0 WAITED=""
 heard() {  # <what it said>
-  WAITED="$(grep ' is still .*; Ctrl-C goes on without it$' <<< "$1")"
-  OUT="$(grep -v ' is still .*; Ctrl-C goes on without it$' <<< "$1")"
+  WAITED="$(LC_ALL=C grep -a ' is still .*; Ctrl-C goes on without it$' <<< "$1")"
+  OUT="$(LC_ALL=C grep -av ' is still .*; Ctrl-C goes on without it$' <<< "$1")"
 }
 refresh() {
   (( $# > 0 )) || set -- "$C"
@@ -441,6 +441,9 @@ stays "no_network: one line, with the date of the last commit" \
 ssh_is "echo \"fatal: Authentication failed for 'https://me:s3cr3t@example.invalid/x.git/'\" >&2; exit 255"
 stays "no_network: a password in the address is not shown" \
   ": the fetch failed (Authentication failed for 'https://example.invalid/x.git/'); its last commit is of $old"
+ssh_is "printf \"fatal: Authentication failed for 'https://me:s3cr3t@example.invalid/caf\\351.git/'\\n\" >&2; exit 255"
+LC_ALL="$(p_utf8)" stays "no_network: nor where the address has half a letter in it" \
+  ": the fetch failed (Authentication failed for 'https://example.invalid/caf"$'\xe9'".git/'); its last commit is of $old"
 ssh_is 'exit 255'
 stays "no_network: an ssh that does not say why" ": the fetch failed (fatal: Could not read from remote repository.); its last commit is of $old"
 

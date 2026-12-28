@@ -385,11 +385,11 @@ _copies_run() {
     printf '\nstatus %s %s\n' "$BASHPID" "$rc"
   )
   process=$!
-  IFS= read -r -t "$(( end - SECONDS ))" -u "$fd" born || true
+  LC_ALL=C IFS= read -r -t "$(( end - SECONDS ))" -u "$fd" born || true
   while :; do
     rc=0 line=""
     (( SECONDS < end )) || { rc=142; break; }
-    IFS= read -r -t "$(( end - SECONDS ))" -u "$fd" line || rc=$?
+    LC_ALL=C IFS= read -r -t "$(( end - SECONDS ))" -u "$fd" line || rc=$?
     [[ -z "$line" ]] || _copies_out+=("$line")
     (( rc == 0 )) || break
   done
@@ -633,7 +633,7 @@ _copies_note() {
   local real="" line end=""
   _copies_physical "$1" real || return 0
   if [[ -f "$copies_dirs_file" && ! -L "$copies_dirs_file" && -r "$copies_dirs_file" ]]; then
-    while IFS= read -r line; do [[ "$line" != "$real" ]] || return 0; done < "$copies_dirs_file"
+    while LC_ALL=C IFS= read -r line; do [[ "$line" != "$real" ]] || return 0; done < "$copies_dirs_file"
     end="$(tail -c 1 "$copies_dirs_file")"                  # nothing where the last line has its end
   fi
   { [[ ! -L "$copies_dirs_file" && ( ! -e "$copies_dirs_file" || -r "$copies_dirs_file" ) && "$real" != *$'\n'* ]] && mkdir -p "$ai_containers_root" \
@@ -907,7 +907,7 @@ _copies_look() {
 _copies_inside() {
   local path real file="${COPIES_PROJECT:?}/.sets/${1:?}/gits.${2:?}" new="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   local -a gits_there=() leading=()
-  while IFS= read -r -d '' path; do
+  while LC_ALL=C IFS= read -r -d '' path; do
     [[ "$path" == ./*/* && "$path" != */.[gG][iI][tT]/* ]] || continue
     if [[ "$path" != */.[gG][iI][tT] ]]; then
       # With a commondir the other two are looked for where that leads.
@@ -1053,7 +1053,7 @@ _copies_sum() {
   local -A read=() head=()
   _copies_line="" _copies_certain=""
   for record in "${_copies_found[@]}"; do
-    IFS=$'\t' read -r name kind where what detail <<< "$record"
+    LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     item=""
     case "$kind/$what" in
       DONE/*) read[$name]=1 ;;
@@ -1233,6 +1233,7 @@ _copies_shown() {
   (( ${#1} <= long )) || printf '...'
 }
 _copies_whose() {  # <whose commits they are, as copy-judge.sh says it>: the same with the names in it so
+  local LC_ALL=C
   if [[ "$1" == '(detached)' ]]; then printf '%s' "$1"
   elif [[ "$1" == '(left behind)'* ]]; then printf '(left behind) %s' "$(_copies_shown "${1#'(left behind) '}")"
   elif [[ "$1" =~ ^([^ ]+)\ and\ ([0-9]+)\ more$ ]]; then printf '%s and %s more' "$(_copies_shown "${BASH_REMATCH[1]}")" "${BASH_REMATCH[2]}"
@@ -1272,10 +1273,10 @@ copies_again() {
 # with a ? for a letter that a line cannot have, no command would do.
 _copies_mend() {
   local name kind where what detail git=git head=HEAD log look
-  IFS=$'\t' read -r name kind where what detail <<< "$2"
+  LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$2"
   [[ "$kind/$what" == WORK/unread && "$detail" == *logs/HEAD* ]] || return 0
   log="${detail%/logs/HEAD*}"
-  if [[ "$log" =~ (^|/)worktrees/[^/]+$ ]] && [[ "$where" == . || ! -e "$COPIES_PROJECT/$1/$name/$where/.git" ]]; then
+  if [[ "/$log" == */worktrees/* && "${log##*worktrees/}" != */* ]] && [[ "$where" == . || ! -e "$COPIES_PROJECT/$1/$name/$where/.git" ]]; then
     head="$(_copies_word "worktrees/${log##*/worktrees/}/HEAD")" where="${log%/worktrees/*}"
     # The checkout, or a bare repository, whose own name can end so.
     if [[ "$where" == .git ]]; then where=.; else where="${where%/.git}"; fi
@@ -1318,7 +1319,7 @@ _copies_tell() {
   done
   # First what the words for the rest depend on.
   for record in "${_copies_found[@]}"; do
-    IFS=$'\t' read -r name kind where what detail <<< "$record"
+    LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     case "$kind/$what" in
       DONE/*) COPIES_READ[/$name]=1 ;;
       HEAD/*) stands[$name/$where]="$what"; [[ "$where" != . ]] || COPIES_ON[/$name]="$what" ;;
@@ -1326,7 +1327,7 @@ _copies_tell() {
     esac
   done
   for record in "${_copies_found[@]}"; do
-    IFS=$'\t' read -r name kind where what detail <<< "$record"
+    LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     [[ "$kind" == WORK || "$kind/$where/$what" == HEAD/./- ]] || continue
     # Something in the set's folder that no launch made.
     [[ -n "${COPIES_FROM[/$name]+x}" ]] || { COPIES_NAMES+=("$name"); COPIES_FROM[/$name]=""; }
@@ -1389,7 +1390,7 @@ copies_inspect() {
   return 2
 }
 # _copies_lines <text> <indent>: each line of it, that far in.
-_copies_lines() { local line; while IFS= read -r line; do printf '%s%s\n' "$2" "$line"; done <<< "${1%$'\n'}"; }
+_copies_lines() { local line; while LC_ALL=C IFS= read -r line; do printf '%s%s\n' "$2" "$line"; done <<< "${1%$'\n'}"; }
 # _copies_lack <repository>: the single files of _copies_singles that its original does not
 # have, into _copies_lacking: they did not change, but nobody else has them. A name with a
 # newline or a tab in it comes with a ? there, and is listed rather than passed over.
@@ -1459,7 +1460,7 @@ _copies_describe() {
     (( ${#files[@]} > 0 )) || continue
     printf '  ignored files that are new or changed since the copy was made, or not in the original:\n'
     for path in "${files[@]}"; do
-      IFS=$'\t' read -r kind path many <<< "$path"
+      LC_ALL=C IFS=$'\t' read -r kind path many <<< "$path"
       case "$kind" in
         # Longer than elsewhere: these are what somebody decides about.
         folder) printf '    %s: %s\n' "$(_copies_shown "$path" 200)" "$many" ;;
@@ -1910,8 +1911,8 @@ _copies_altered_say() {  # <n> <repository> <place> <the copy's own> <names> <on
 _copies_one_file() {
   local head="" one other
   [[ "$2/.git/HEAD" -ef "$2/.git/head" ]] || return 1
-  { IFS= read -r head < "$2/.git/HEAD"; } 2>/dev/null || return 1
-  while IFS= read -r one && IFS= read -r other; do
+  { LC_ALL=C IFS= read -r head < "$2/.git/HEAD"; } 2>/dev/null || return 1
+  while LC_ALL=C IFS= read -r one && LC_ALL=C IFS= read -r other; do
     [[ "$2/$one" -ef "$2/$other" ]] || continue
     _copies_text="$(_copies_shown "$one") and $(_copies_shown "$other")"
     return 0
@@ -1971,7 +1972,7 @@ _copies_over() { (( $1 != 126 )) && { (( $1 <= 128 )) || [[ "$1" =~ ^(129|130|14
 # believed: that a plain one has no origin, where its settings do not have that word, nor
 # include others.
 _copies_none_there() {
-  local text="" git="$1/.git"
+  local LC_ALL=C text="" git="$1/.git"       # the limit is in bytes, and a Turkish I gets no dot
   [[ -e "$git" || -L "$git" ]] || return 0
   [[ "$2" == no-origin && -d "$git" && ! -L "$git" && ! -e "$git/commondir" && ! -L "$git/commondir" ]] \
     && [[ -f "$git/config" && ! -L "$git/config" && ! -e "$git/config.worktree" && ! -L "$git/config.worktree" ]] \

@@ -208,7 +208,7 @@ floor_git_dir() {
   if [[ -L "$dot" ]]; then
     ptr="$(readlink "$dot")" || ptr=""
   elif [[ -f "$dot" ]]; then
-    IFS= read -r ptr < "$dot" || [[ -n "$ptr" ]] || ptr=""
+    LC_ALL=C IFS= read -r ptr < "$dot" || [[ -n "$ptr" ]] || ptr=""
     ptr="${ptr%$'\r'}"
     if [[ "$ptr" != "gitdir: "* ]]; then
       FLOOR_GIT_WHY="$dot is a file that names no git directory (no 'gitdir: ' line)"

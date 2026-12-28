@@ -85,7 +85,7 @@ commits() { if (( $1 == 1 )); then printf '1%s commit' "${2:-}"; else printf '%s
 # Where it was ssh that failed, git knows no more than that, and the line before says it. No
 # password is shown.
 reason() {
-  local line last="" error=""
+  local LC_ALL=C line last="" error=""                     # else =~ below fails at half a letter, and a password is shown
   local -a words=()
   while IFS= read -r line; do
     line="${line%$'\r'}"
@@ -243,7 +243,7 @@ fetch() {
 arrived() {
   local line
   g rev-parse -q --verify "refs/remotes/origin/$1" || return 1
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     [[ "$line" != "$GOT"$'\t'*"branch '$1' of "* ]] || return 0
   done < "$FOLDER/.git/FETCH_HEAD"
   return 1
@@ -296,7 +296,7 @@ move() {
     else tell "$line; but git status shows changes there now, so it counts as unfinished"; fi
     return
   fi
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     [[ "$line" != $'\t'* ]] || { first="${first:-${line#$'\t'}}"; more=$(( more + 1 )); }
   done < "$ERR"
   if (( more > 0 )); then left "$(_ac_term "$first") and $more more are in the way"; return; fi
@@ -379,7 +379,7 @@ trap '[[ "$BASHPID" != "$OWNER" ]] || rm -rf -- "${TMP:?}"' EXIT
 mark() { printf 'x\n' > "$TMP/$1" && [[ -s "$TMP/$1" ]]; }
 FOLDERS=() NAMES=()
 declare -A SEEN=()
-while IFS= read -r folder; do
+while LC_ALL=C IFS= read -r folder; do
   while [[ "$folder" == */ ]]; do folder="${folder%/}"; done
   [[ "$folder" == /* && -z "${SEEN["$folder"]:-}" ]] || continue
   { mark "${#FOLDERS[@]}.going" && mkfifo "$TMP/${#FOLDERS[@]}.end"; } || cannot "temporary file"

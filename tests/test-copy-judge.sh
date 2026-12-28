@@ -90,7 +90,7 @@ walk() {
   local dir="$1" since="" f at to="$TMP/walk/0" why
   while (( $# > 0 )); do [[ "$1" != --ignored ]] || since="${2:-}"; shift; done
   rm -f "${TMP:?}/walk/0.later"
-  if (cd -- "$dir" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END %s\0' "$dir" >> "$to.found"
+  if (cd -- "$dir" && LC_ALL=C find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END %s\0' "$dir" >> "$to.found"
   else IFS= read -r why < "$TMP/walk/err"; printf 'FAILED %s\0' "$why" >> "$to.found"; return 0; fi
   [[ "$since" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
   while IFS= read -r -d '' f; do
@@ -225,7 +225,7 @@ expect "nested: a repository with a commit and no remote in an ignored folder" '
 # ── Ignored files ────────────────────────────────────────────────────────────
 
 # changed_at <file>: its change time, as the library hands on that of a file it wrote.
-changed_at() { { gnustat -c %.9Z "$1" || stat -c %.9Z "$1" || stat -f %Fc "$1"; } 2>/dev/null; }
+changed_at() { local -x LC_ALL=C; { gnustat -c %.9Z "$1" || stat -c %.9Z "$1" || stat -f %Fc "$1"; } 2>/dev/null; }
 # A folder that a rule ignores as a whole is one record with a number, so that somebody's own
 # file is not lost among those of a package manager. A folder in it that got or lost something
 # counts as well. By the change time, since what tar or cp -p

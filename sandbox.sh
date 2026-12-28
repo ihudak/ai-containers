@@ -4467,7 +4467,7 @@ _cd_bash() {
   local _cb_p="${3:-.}"
   _cb_out=""
   [[ "$_cb_p" == /* ]] || _cb_p="./$_cb_p"
-  IFS= read -r -d '' _cb_out < <(cd -P -- "$2" 2>/dev/null && cd -P -- "$_cb_p" 2>/dev/null && printf '%s\0' "$PWD") \
+  LC_ALL=C IFS= read -r -d '' _cb_out < <(cd -P -- "$2" 2>/dev/null && cd -P -- "$_cb_p" 2>/dev/null && printf '%s\0' "$PWD") \
     || { _cb_out=""; return 1; }
   # bash keeps a leading //, which no mount's prefix matches: a gitdir: written
   # //<path> named a git directory never protected (second review of the GIT-38
@@ -4549,7 +4549,7 @@ _disk_spell() {
   fi
   _ds_v="$_ds_a"
   [[ "$_cd_phys_pwd" != - ]] || return 0
-  IFS= read -r -d '' _ds_r < <(cd -- "$_ds_a" 2>/dev/null && "$_cd_phys_pwd" -P 2>/dev/null && printf '\0') || return 0
+  LC_ALL=C IFS= read -r -d '' _ds_r < <(cd -- "$_ds_a" 2>/dev/null && "$_cd_phys_pwd" -P 2>/dev/null && printf '\0') || return 0
   _ds_r="${_ds_r%$'\n'}"
   [[ "$_ds_r" == /* ]] || return 0
   _ds_cache[$_ds_k]="$_ds_r"; _ds_v="$_ds_r"
@@ -4688,7 +4688,7 @@ _obs_ids() {
   shift 2
   (( $# )) || return 0
   for _oi_n; do _oi_a+=("./$_oi_n"); done
-  while IFS= read -r _oi_l; do
+  while LC_ALL=C IFS= read -r _oi_l; do
     _oi_i="${_oi_l%% *}"; _oi_r="${_oi_l#* }"
     _oi_i+=" ${_oi_r%% *}"; _oi_r="${_oi_r#* }"
     [[ "$_oi_i" =~ ^[0-9]+\ [0-9.-]+$ && "$_oi_r" == ./* ]] && _oi_o[${_oi_r#./}]="obs $_oi_i"
@@ -6491,7 +6491,7 @@ _git_config_get() {
   local -n _gcg_out=$1
   _gcg_out=""
   _git_usable || return 1
-  IFS= read -r -d '' _gcg_out < <(_git_file_config "$2" --null --get "$3" 2>/dev/null) || { _gcg_out=""; return 1; }
+  LC_ALL=C IFS= read -r -d '' _gcg_out < <(_git_file_config "$2" --null --get "$3" 2>/dev/null) || { _gcg_out=""; return 1; }
 }
 
 # _git_kv <entry> <key-var> <value-var>: a `<key>\n<value>` entry git config
@@ -7080,7 +7080,7 @@ _git_exec_keys() {
     if [[ ! -f "$f" ]]; then continue; fi
     if [[ ! -r "$f" ]]; then cut+=("(${f##*/}, which git could not read: not checked)"); continue; fi
     n=0; rc=""
-    while IFS= read -r -d '' rec; do
+    while LC_ALL=C IFS= read -r -d '' rec; do
       # git's status, which the reader writes after git's keys: no key starts with `=`.
       if [[ "$rec" == =* ]]; then rc="${rec#=}"; continue; fi
       if (( ++n > 1200 )); then cut+=("(${f##*/}: more than 1200 keys that can run a program, the rest not read)"); break; fi
@@ -7280,7 +7280,7 @@ _git_legacy_list() {
       continue
     fi
     # What is there but a directory, a link followed: git opens the name.
-    while IFS= read -r -d '' e; do
+    while LC_ALL=C IFS= read -r -d '' e; do
       if (( ++n > cap )); then more=1; break; fi
       e="$d/${e##*/}"
       if [[ -z "$new" ]]; then _git_legacy_seen[$g/$e]=1; names+=("$e")
@@ -7633,7 +7633,7 @@ _git_reported_load() {
   [[ -z "$_git_reported_loaded" ]] || return 0
   _git_reported_loaded=1
   [[ -f "$_git_reported_file" && ! -L "$_git_reported_file" && -r "$_git_reported_file" ]] || return 0
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     [[ -n "$line" ]] || continue
     _git_reported_set[$line]=1; _git_rec_index "$line"; _git_rec_add "$line"
   done < "$_git_reported_file" 2>/dev/null || true
@@ -8346,7 +8346,7 @@ _checkout_origin_url() {
   # whole in this loop under the read bound, 300,000 refused the launch as slow
   # (review of the GIT-89 plan).
   local n=0
-  while IFS= read -r -d '' t; do
+  while LC_ALL=C IFS= read -r -d '' t; do
     if (( ++n > 1200 )); then return 1; fi
     if [[ -z "$t" ]]; then u=""; elif [[ -z "$u" ]]; then u="$t"; fi
   done < <(_git_file_config "$gd/config" --null --get-all remote.origin.url 2>/dev/null)
@@ -8553,14 +8553,14 @@ _vm_dev_ino_load() {
   _vl_prof="$(_colima_profile)" || return 1
   read -r -a _vl_tp <<<"$(_timeout_prefix 20)"
   {
-  IFS= read -r -d '' _vl_shr || _vl_shr=""
+  LC_ALL=C IFS= read -r -d '' _vl_shr || _vl_shr=""
   # The mount table writes a space, a tab, a newline and a backslash as \NNN.
-  while IFS= read -r _vl_m; do
+  while LC_ALL=C IFS= read -r _vl_m; do
     [[ "$_vl_m" == /* ]] || continue
     printf -v _vl_m '%b' "${_vl_m//\\/\\0}"
     _vl_shares+=("${_vl_m%/}")
   done <<<"$_vl_shr"
-  while IFS= read -r -d '' _vl_p && IFS= read -r -d '' _vl_w && IFS= read -r -d '' _vl_r; do
+  while LC_ALL=C IFS= read -r -d '' _vl_p && LC_ALL=C IFS= read -r -d '' _vl_w && LC_ALL=C IFS= read -r -d '' _vl_r; do
     if [[ "$_vl_r" == N ]]; then
       (( ${#_vl_shares[@]} )) || continue
       for _vl_m in "${_vl_shares[@]}"; do [[ "$_vl_p" == "$_vl_m" || "$_vl_p" == "$_vl_m"/* ]] && continue 2; done
@@ -9085,7 +9085,7 @@ run_container() {
   # ── EXTRA_MOUNTS: ad-hoc host bind mounts at /workspace/<basename> ───────────
   local extra_mount_flags=()
   if [[ -n "${EXTRA_MOUNTS:-}" ]]; then
-    while IFS= read -r entry; do
+    while LC_ALL=C IFS= read -r entry; do
       local dir opt real_dir base marked=""
       # A trailing `:<options>` is the mode, as `-v` reads it (`:ro`, `:rw`,
       # `:ro,z`, …); anything else after a ':' is part of the path, a directory
@@ -9150,7 +9150,7 @@ run_container() {
   # its own header for why this is not `read -r -a … <<<` any more.
   local repos_list=() _repos_entry
   if [[ -n "${REPOS:-}" ]]; then
-    while IFS= read -r _repos_entry; do
+    while LC_ALL=C IFS= read -r _repos_entry; do
       repos_list+=("$_repos_entry")
     done < <(split_env_list "$REPOS")
   fi
@@ -10761,7 +10761,7 @@ _launch_copies_dirs() {
     done
     for i in "${!fds[@]}"; do
       dir="${ask[at + i]}" fd="${fds[i]}" owners="" rc=0
-      IFS= read -r -d '' -t "$(( end > SECONDS ? end - SECONDS : 0 )).01" -u "$fd" owners || rc=$?
+      LC_ALL=C IFS= read -r -d '' -t "$(( end > SECONDS ? end - SECONDS : 0 )).01" -u "$fd" owners || rc=$?
       exec {fd}<&-
       if (( rc > 128 )); then
         kill -KILL "${pids[i]}" 2>/dev/null || true
@@ -10783,7 +10783,7 @@ _is_word() { local other; for other in "${@:2}"; do [[ "$1" != "$other" ]] || re
 # else a line, and the launcher directories that the records there name, a line each.
 # shellcheck disable=SC2016  # the shell that is started expands it
 _launch_copies_owners='
-cd / || exit 1
+cd / && export LC_ALL=C || exit 1
 n=0
 for f in "$1"/*/.sets/project; do
   [[ -e "$f" ]] || continue
