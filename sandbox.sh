@@ -3791,7 +3791,7 @@ _git_index_read() {
   [[ "$fmt" =~ ^[a-z0-9]{1,16}$ ]] || return 1
   if [[ -z "$_gir_tmp" ]]; then
     # An empty answer is none, whatever mktemp ends with: made a whole path it is the folder one is
-    # in, which the launch removes at its end.
+    # in, which the launch removes at its end. So the line after it makes none of an empty value either.
     _gir_tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-index.XXXXXX")" && [[ -n "$_gir_tmp" ]] || {
       _gir_tmp=""
       if [[ -z "$_gir_tmp_warned" ]]; then
@@ -3800,7 +3800,7 @@ _git_index_read() {
       fi
       return 1
     }
-    [[ "$_gir_tmp" == /* ]] || _gir_tmp="$PWD/$_gir_tmp"
+    [[ "$_gir_tmp" == /* ]] || _gir_tmp="${_gir_tmp:+$PWD/$_gir_tmp}"
   fi
   # From /, as _rd_run() starts it.
   if [[ ! -d "$_gir_tmp/$fmt/.git" ]]; then

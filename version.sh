@@ -226,9 +226,9 @@ _ver_git_version() (
   # removed on every way out of this subshell, a SIGPIPE at the answer's printf
   # included; git runs in it too, further down.
   # An empty answer is none, whatever mktemp ends with: made a whole path it is the folder one is
-  # in, which the traps would remove.
+  # in, which the traps would remove. So the line after it makes none of an empty value either.
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-version.XXXXXX" 2>/dev/null)" && [[ -n "$tmp" ]] || exit
-  [[ "$tmp" == /* ]] || tmp="$PWD/$tmp"
+  [[ "$tmp" == /* ]] || tmp="${tmp:+$PWD/$tmp}"
   trap 'rm -rf "$tmp"' EXIT
   _ver_dir="$tmp"
   d="$(cd "$dir" 2>/dev/null && pwd -P)" || exit
