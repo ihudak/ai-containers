@@ -2057,7 +2057,7 @@ _copies_new=() _copies_new_as=()
 _copies_new_entries() {
   local entry key
   local -a now=() before=()
-  local -A earlier=() remotes=() others=()
+  local -A earlier=() remotes=() named=()
   (( $(wc -c < "$1") <= 262144 )) || { _copies_new+=("config, too long for a copy's"); _copies_new_as+=(-); return; }
   _copies_entries "$1" now || { _copies_new+=("config, not to be read by git"); _copies_new_as+=(-); return; }
   _copies_entries "$2" before || true
@@ -2083,15 +2083,15 @@ _copies_new_entries() {
     esac
     # The last one has no checksum, so that nothing hides behind a hundred that were told once.
     if (( ${#_copies_new[@]} >= 100 )); then _copies_new+=("more settings"); _copies_new_as+=(-); return 0; fi
-    _copies_new+=("$key"); _copies_new_as+=("entry $entry"); others["/$key"]=1
+    _copies_new+=("$key"); _copies_new_as+=("entry $entry"); named["/$key"]=1
   done
   [[ -z "${3:-}" ]] || return 0
   earlier=()
   for entry in "${now[@]}"; do earlier["/$entry"]=1; done
   for entry in "${before[@]}"; do
     key="${entry%%$'\n'*}"
-    [[ -z "${earlier["/$entry"]:-}${others["/$key"]:-}" && "$key" != branch.* ]] || continue
-    others["/$key"]=1; _copies_new+=("gone $key"); _copies_new_as+=("entry gone $entry")
+    [[ -z "${earlier["/$entry"]:-}${named["/$key"]:-}" && "$key" != branch.* ]] || continue
+    named["/$key"]=1; _copies_new+=("gone $key"); _copies_new_as+=("entry gone $entry")
   done
 }
 # _copies_told_before <n> <repository> <place>: whether a launch has said all of _copies_new
