@@ -33,8 +33,9 @@
 #                              was made. Not in the one above, which copy-make.sh writes
 #     <n>/launcher/<repository>  a folder: in it the .ai-containers that the copy's container has in
 #                              the place of the copy's own, and can write (the twin; see
-#                              copies_launcher); `made`, whose date is when it was made; and
-#                              `sums`, a checksum of each file that the copy's own had then
+#                              copies_launcher); `made`, whose date is when it was made, as its
+#                              line says; and `sums`, a checksum of each file that the copy's
+#                              own had then
 #     <n>/launcher.<repository>  says that there was one, so that none is made again in silence
 #     <n>/folder.<repository>  the folder that was at that path then: its inode and when it was
 #                              made. A fresh clone is another one
@@ -1005,6 +1006,12 @@ _copies_untie() {
   at="$(_copies_word "$1/.ai-containers")" new="$(_copies_word "$new")" old="$(_copies_word "$old")"
   printf 'chmod -R u+rwX %s && cp -RPp %s %s && mv %s %s && mv %s %s && rm -r %s' "$at" "$at" "$new" "$at" "$old" "$new" "$at" "$old"
 }
+# _copies_made <new twin>: its `made`, with the line for _copies_says_date.
+_copies_made() {
+  local date
+  : > "$1/now" && touch -r "$1/now" "$1/made" && date="$(_copies_own_date "$1/made")" || return 1
+  printf 'MOMENT\t%s\n' "$date" > "$1/made" && touch -r "$1/now" "$1/made" && rm -f -- "${1:?}/now"
+}
 COPIES_LAUNCHER=""
 copies_launcher() {
   local recs="${COPIES_PROJECT:?}/.sets/${1:?}" own="$COPIES_PROJECT/$1/${2:?}/.ai-containers" new step at end=$(( SECONDS + _copies_limit )) rc=0 rest="" why=""
@@ -1035,7 +1042,7 @@ copies_launcher() {
       elif [[ "$step" == filters && -n "${COPIES_OUT[*]}" ]]; then why="$(copies_shown "${COPIES_OUT[0]}" 160) goes through a filter, as git-lfs and git-crypt have one"; fi
       [[ -z "$why" ]] || break
     done
-    [[ -n "$why" ]] || why="$({ rm -rf -- "${new:?}/git" "${new:?}/.gitattributes" && : > "$new/made" && _copies_say_newer "$1" && { [[ -d "$recs/launcher" ]] || mkdir -m 700 -- "$recs/launcher"; } && mv -- "$new" "$_copies_twin"; } 2>&1)" || why="${why:-it cannot be written}"
+    [[ -n "$why" ]] || why="$({ rm -rf -- "${new:?}/git" "${new:?}/.gitattributes" && _copies_made "$new" && _copies_say_newer "$1" && { [[ -d "$recs/launcher" ]] || mkdir -m 700 -- "$recs/launcher"; } && mv -- "$new" "$_copies_twin"; } 2>&1)" || why="${why:-it cannot be written}"
     if [[ -n "$why" ]]; then
       why="${why%%$'\n'*}"; _copies_away "$new" || true
       rmdir "${recs:?}/launcher" 2>/dev/null || true
@@ -1220,8 +1227,9 @@ _copies_lists() {
   said="${COPIES_OUT[0]:-}"
   _copies_all_seen "$rc" "$2" || unseen=1
   if [[ -n "${6:-}" ]]; then
-    # Where the clock was set back since, nobody can say what came later.
-    since="$6/made"; { : > "$2.now"; } 2>/dev/null && [[ -n "$(find "$2.now" -cnewer "$since" 2>/dev/null)" ]] || since=all
+    # Where the clock was set back since, or `made` has another date than it says, nobody can say what
+    # came later.
+    since="$6/made"; { : > "$2.now"; } 2>/dev/null && _copies_says_date "$since" && [[ -n "$(find "$2.now" -cnewer "$since" 2>/dev/null)" ]] || since=all
     [[ -n "$3" ]] || since=""
     for part in own twin; do
       (( rc != 124 )) || break

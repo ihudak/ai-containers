@@ -2557,6 +2557,10 @@ is "twin_described: an ignored file" "0|team, on main:
     .ai-containers/sandbox.local.env (not in the original)" "$RC|$OUT"
 team; echo x > "$P/1/team/.ai-containers/sandbox.local.env"; echo x > "$O/team/.ai-containers/sandbox.local.env"; sleep 0.02; moment > "$P/.sets/1/made.team"; sleep 0.02; twin; sleep 0.02; describe
 is "twin_described: one that came along with the copy is not new" "0|" "$RC|$OUT"; rm "${O:?}/team/.ai-containers/sandbox.local.env"
+# Copied to another disk with a tool that keeps no dates, `made` can come last: then its date says nothing.
+team; for at in "$P/1/team" "$O/team"; do echo x > "$at/.ai-containers/sandbox.local.env"; done; sleep 0.02; moment > "$P/.sets/1/made.team"; sleep 0.02; twin; sleep 0.02
+echo changed > "$TWIN/sandbox.local.env"; made="$P/.sets/1/launcher/team/made"; sleep 0.02; cp "$made" "$TMP/made"; rm "${made:?}"; cp "$TMP/made" "$made"; sleep 0.02; describe
+[[ "$OUT" == *"    .ai-containers/sandbox.local.env"* ]] && pass "twin_described: a changed one, whatever date the record of the twin got" || fail "twin_described: a changed one, whatever date the record of the twin got: $RC|$OUT"; rm "${O:?}/team/.ai-containers/sandbox.local.env"
 team bookstore; echo /.ai-containers/ >> "$P/1/bookstore/.git/info/exclude"; twin bookstore; sleep 0.02; describe; is "twin_described: an empty one that is ignored as a whole" "0|" "$RC|$OUT"
 mkdir "$TWIN/d"; echo x > "$TWIN/d/x"; describe
 is "twin_described: and with something in it" "    .ai-containers/: 3 new or changed" "$(tail -n 1 <<< "$OUT")"
