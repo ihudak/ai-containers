@@ -89,6 +89,25 @@ After pulling changes to this repo, run this to push the updated shared files to
 
 **A project that keeps `.ai-containers/` in git:** the sync's changes are yours to commit. `git status` shows a new file only where no ignore rule covers it, and a `.ai-containers/` line in your global excludes file covers every one, so a commit can leave out files the image build needs. Where the project's index records the engine (its `.ai-containers/Dockerfile`), the sync prints a `NOTE:` that counts the synced files it lacks, with the `git add -f` command that adds each by name. Do not add the whole directory with `-f`: that takes `sandbox.local.env` too, which holds this machine's paths and may hold tokens.
 
+#### Container copies, and `.ai-containers` in git
+
+With [container copies](container-copies.md) there is one step more after a sync. In a copy, the folder `.ai-containers` is read-only. So a set that is there already cannot take over a change in it, and stays at its old commit: `was left as it is, without 1 new commit: .ai-containers/sandbox.sh changes with them, and is read-only here`.
+
+1. In your own folder, commit what the sync changed, and push it.
+2. Remove the free sets: `./copies.sh gc`. The next launches make new ones, from your own folder.
+3. A set with unfinished work can go on as it is. Finish the work, push the branch, and then remove this set too.
+
+**A branch from before the sync** has the old files in `.ai-containers`. No container can bring the two together: `git merge origin/main` stops there. If you take such a branch into a new set, git says `unable to unlink old`, and shows `.ai-containers` as changed. Do not commit that. Bring the branch up to date in your own folder first, where no container works, and push it:
+
+```bash
+git fetch origin
+git switch <branch>
+git merge origin/main
+git push origin <branch>
+```
+
+After that you can [take it into a new set](container-copies.md#getting-a-branch-into-a-set).
+
 **sandbox.conf reconcile:** Instead of a bare drift warning, `sync-to-projects.sh` now reconciles each project's `sandbox.conf` against this repo's on every sync — pending `migrations/` hooks run, any new upstream keys are appended under a dated banner, and the `# schema-version:` marker is ensured. A key the project already set is never touched, so per-project tool selections are preserved. See [sandbox.conf schema versioning](components/README.md#schema-versioning).
 
 ## project.sh — moving and removing a project

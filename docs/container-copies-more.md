@@ -82,6 +82,20 @@ The second wall is there in case one of these rules has a gap. Everything that w
 
 The wall has been tried on macOS 27 (Apple silicon) and Ubuntu 24.04 (arm64); not yet with SELinux, on x86_64 or on Windows (WSL).
 
+If you have such a machine, for example with WSL, this is what it means for you until somebody has tried it: the first wall is there in any case. With `SANDBOX_COPIES_WALL=on`, the launcher uses the second one if it can, and says so if your machine can never build it. Before you switch copies on there, you can try the wall yourself. In your ai-containers folder:
+
+```bash
+bash tests/wall-on-this-machine.sh
+```
+
+It takes some five minutes, and works only in a temporary folder of its own. Look at the last line:
+
+| The last line | What it means |
+|---|---|
+| `ALL WELL` | The wall holds on this machine. |
+| `NOT ALL ASKED: 2`, or another number | Nothing failed, but some things could not be tried. The lines above it name them. |
+| `NOT WELL` | Something did not hold. Do not switch copies on here yet, and please report it, with the lines that begin with `FAIL`. |
+
 **What it promises.** What makes the copy
 
 - can change nothing on your machine outside the new copy (and a temporary folder of its own),

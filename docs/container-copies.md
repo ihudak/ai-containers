@@ -4,7 +4,7 @@ You can run several containers of one project at the same time. With container c
 
 Copies are off until you switch them on. You need one line in one file.
 
-On this page: [what it solves](#what-it-solves) · [one rule](#one-rule-run-git-in-the-container) · [switching it on](#switching-it-on) · [a day with three containers](#a-day-with-three-containers) · [what counts as unfinished](#what-counts-as-unfinished) · [going back to a set](#going-back-to-a-set) · [looking and tidying](#looking-and-tidying) · [what a copy holds](#what-a-copy-holds) · [where the copies are](#where-the-copies-are-and-how-to-open-them) · [when a copy cannot be made](#when-a-copy-cannot-be-made) · [speed and disk space](#speed-and-disk-space) · [moving over from copies made by hand](#moving-over-from-copies-made-by-hand) · [questions and answers](#questions-and-answers) · [limits](#limits) · and on a page of their own: [a damaged .git, and the second wall](container-copies-more.md)
+On this page: [what it solves](#what-it-solves) · [one rule](#one-rule-run-git-in-the-container) · [switching it on](#switching-it-on) · [a project with several repositories](#a-project-with-several-repositories) · [a day with three containers](#a-day-with-three-containers) · [what counts as unfinished](#what-counts-as-unfinished) · [going back to a set](#going-back-to-a-set) · [looking and tidying](#looking-and-tidying) · [what a copy holds](#what-a-copy-holds) · [where the copies are](#where-the-copies-are-and-how-to-open-them) · [when a copy cannot be made](#when-a-copy-cannot-be-made) · [speed and disk space](#speed-and-disk-space) · [moving over from copies made by hand](#moving-over-from-copies-made-by-hand) · [questions and answers](#questions-and-answers) · [limits](#limits) · and on a page of their own: [a damaged .git, and the second wall](container-copies-more.md)
 
 ## What it solves
 
@@ -120,6 +120,56 @@ In the container, this copy is at `/workspace/ui`, the usual place. Only the pro
 Before you take the mark away again, finish the work in that copy. Without the mark, a container does not get this copy any more, also not with `--copy`. If there is still work in it, the launch says so, and how to get it back: `set 2 has a copy of /home/you/dev/ui as well, which this launch does not name. To have it too, add /home/you/dev/ui:copy to EXTRA_MOUNTS`. The same can happen with your specs, if a launch does not know `SPECS_PATH`.
 
 The mark works with `specs` and with `on`. If copies are off, the folder is mounted as usual, and an agent can write to it. The launch then says that the mark has no effect.
+
+### A project with several repositories
+
+Perhaps your project has several repositories side by side, and `.ai-containers` lies in a folder of its own. For example:
+
+```
+~/dev/shop/workspace/shop-admin/.ai-containers    you start containers here
+~/dev/shop/shop-admin                             the main repository
+~/dev/shop/shop-backend                           agents commit here too
+~/dev/shop/shop-api                               and here
+~/dev/shop/shop-docs                              agents only read here
+```
+
+Then this is the `sandbox.local.env`:
+
+```
+SANDBOX_COPIES=on
+SANDBOX_WORKDIR=~/dev/shop/shop-admin
+SPECS_PATH=~/dev/specs
+EXTRA_MOUNTS="
+  # agents commit here: each container gets its own copy
+  ~/dev/shop/shop-backend:copy
+  ~/dev/shop/shop-api:copy
+  # these are only read
+  ~/dev/shop/shop-docs:ro
+"
+```
+
+(In such a list, a comment needs a line of its own.)
+
+- `SANDBOX_COPIES=on` copies the main repository and the specs.
+- Write `:copy` after every other repository in which agents commit.
+- Write `:ro` after a repository that they only read.
+- Without a mark, a repository stays shared, and all containers write in the same folder.
+
+The launch says `COPIES: set 1, new: specs, shop-admin, shop-backend, shop-api`. This is what the container of set 1 has:
+
+| In the container | What it is |
+|---|---|
+| `/workspace/shop-admin-1` | A copy of the main repository. Only this one has the number of the set. |
+| `/workspace/shop-backend`, `/workspace/shop-api`, `/workspace/specs` | Copies, at the usual places. |
+| `/workspace/shop-docs` | Your own folder, read-only. |
+
+On your machine, the copies of this set are together in `~/ai-containers-copies/shop-admin/1/`.
+
+**All copies of a set belong together.** The set is free only when every repository in it is finished. A branch in `shop-backend` holds the whole set, also when nobody touched the others.
+
+**Every set has all of these copies.** On a Mac, and on Linux with btrfs or XFS, this takes little space. With ext4, which Ubuntu and WSL use, each copy takes its full size: see [Disk space](#speed-and-disk-space).
+
+If you made numbered clones for this until now, such as `shop-backend0` to `shop-backend5`, you do not need them any more: [Moving over](#moving-over-from-copies-made-by-hand).
 
 ## A day with three containers
 
@@ -750,9 +800,11 @@ The first look after Docker's virtual machine has started is slower. Each step o
 
 Perhaps you already have copies that you made yourself: `~/dev/bookstore`, `~/dev/bookstore2`, `~/dev/bookstore3`, and the same for the specs. In the end you keep one folder of each repository, and the launcher makes the copies.
 
+Or you have numbered clones in `EXTRA_MOUNTS`, for example `~/dev/shop/shop-backend0` to `~/dev/shop/shop-backend5`, so that several agents can work in the same repository. These steps are for them too: you keep one clone, with the mark `:copy`.
+
 **You can do this machine by machine.** Your machines do not depend on each other. Each has its own sets, and they meet only on your git server. A machine that you have not switched works as before.
 
-**You can take as long as you want.** The copies that you made by hand can stay beside the new sets. Nothing uses them, and nothing removes them.
+**You can take as long as you want.** The copies that you made by hand can stay beside the new sets. Nothing removes them. Containers go on using those that are listed in `EXTRA_MOUNTS`, until you take their lines out.
 
 ### What one machine needs
 
@@ -822,6 +874,25 @@ The last line must show 2.32 or more.
 
 - `SPECS_PATH` names the specs folder that you keep. Look in your shell profile (`~/.zshrc` or `~/.bashrc`) and in the project's `sandbox.local.env`. If both set it, the one in the profile counts.
 - `SANDBOX_WORKDIR` names the project folder that you keep. If the `.ai-containers` folder that you start from lies in that folder, there is nothing to do: the usual value `..` is right.
+- `EXTRA_MOUNTS` names one clone of each other repository, with `:copy` after it. Take the lines of the numbered clones out. For example, this:
+
+  ```
+  EXTRA_MOUNTS="
+    ~/dev/shop/shop-backend0
+    ~/dev/shop/shop-backend1
+    ~/dev/shop/shop-backend2
+  "
+  ```
+
+  becomes this:
+
+  ```
+  EXTRA_MOUNTS="
+    ~/dev/shop/shop-backend0:copy
+  "
+  ```
+
+  Each container now has a copy of its own, at `/workspace/shop-backend0`. If you want a nicer name there, rename the folder first.
 
 **4. Switch copies on, and start a container.** This is described in [Switching it on](#switching-it-on). Set it in `sandbox.local.env`, not in `sandbox.env`: if your team keeps that file in git, the setting would come to all machines at once. The first `./runme.sh` also builds the new image. (If you start with `./sandbox.sh`, run `./build.sh` first. With an old image everything works, but the copies are not brought up to date when the container starts.)
 
@@ -931,7 +1002,7 @@ Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back 
 - **Only git brings work back.** Nothing is synchronised between the sets and your own folders by itself.
 - **A folder that is only a part of a repository is not copied.** If your project is one directory of a big repository, it stays shared, and the launch says so in one line: `is shared, not copied: it is a folder in a git repository, not the whole of it`. All containers then work in your own folder.
 - **Repo volumes are not copied yet.** A repository that you attach as `@name`, for example `SANDBOX_WORKDIR=@app` or `SPECS_PATH=@specs`, stays shared, and the launch says so. `:rwcopy` works as before: [Repositories, volumes and mounts](repos-and-mounts.md#which-way-to-take).
-- **If your team keeps `.ai-containers` in git,** a copy cannot be brought up to date once somebody changes a file there, because the folder is read-only in the container. [Troubleshooting](troubleshooting.md#a-copy-was-left-as-it-is-or-not-brought-up-to-date) says how to get a new copy.
+- **If your team keeps `.ai-containers` in git,** a copy cannot be brought up to date once somebody changes a file there, because the folder is read-only in the container. This happens after each sync: [what to do then](multiple-projects.md#container-copies-and-ai-containers-in-git).
 - **A Python `.venv` holds the path where it was made.** In a set the project has another path, so make the `.venv` again there. See [Troubleshooting](troubleshooting.md#python-venv-names-the-old-path).
 - **A copy shows the ignored files as they are at that moment.** Do not start a new set while `npm install` or a build runs in your own folder. Files can be missing then.
 - **File names that differ only in upper and lower case,** such as `Readme.md` and `README.md` in one folder, are one file for the usual disk of a Mac. A set with such a repository works, but it never becomes free. The launch says so.
