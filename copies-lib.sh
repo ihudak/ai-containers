@@ -170,7 +170,8 @@
 #       For a launch whose container has ended: says what is new in the copies' settings, looks
 #       what is unfinished, keeps the answer for the next launch and says it in that one's
 #       words, also where it could not be checked, and why. How to mend a log that could not be
-#       read is said now, while you know what you did there.
+#       read is said now, while you know what you did there. So is each branch that would change
+#       .ai-containers when it is merged.
 #   copies_remember <n>
 #       Judges the set and keeps the answer. 1 where there is none to keep, which it does
 #       not say.
@@ -1364,7 +1365,7 @@ _copies_look_by() {
       if [[ -n "$known" && "$line" == "$known"$'\tSINGLE\t'* ]]; then _copies_singles+=("$line"); continue; fi
       if [[ -n "$known" && "$line" == "$known"$'\tIGNORED\t'* ]]; then _copies_files+=("$line"); continue; fi
       name="${line%%$'\t'*}" rest="${line#*$'\t'}"
-      if _copies_named "$name" && [[ -n "${looked[$name]:-}" && "$rest" =~ ^((DONE|SINGLES)$|(HEAD|WORK|IGNORED|SINGLE)$'\t') ]]; then
+      if _copies_named "$name" && [[ -n "${looked[$name]:-}" && "$rest" =~ ^((DONE|SINGLES)$|(HEAD|WORK|IGNORED|SINGLE|LAUNCHER)$'\t') ]]; then
         [[ "$rest" != DONE || -z "${twinless[$name]:-}" ]] || { doubted[$name]=1; continue; }
         [[ "$rest" != DONE ]] || read[$name]=1
         [[ "$rest" != WORK* ]] || worked[$name]=1
@@ -2956,6 +2957,23 @@ copies_undo() {
   rm -f -- "${recs:?}/making.$2"
   rmdir "${COPIES_PROJECT:?}/$1" 2>/dev/null || true
 }
+# _copies_say_launchers, after a whole look: the branches by which files in .ai-containers change once
+# they are merged, the first three with the names of the files. It is a help and no protection:
+# copy-judge.sh does not see a branch that was pushed and deleted here, nor what was pushed from
+# another clone.
+_copies_say_launchers() {
+  local record name detail n=0
+  for record in "${_copies_found[@]}"; do
+    [[ "$record" == *$'\tLAUNCHER\t'* ]] || continue
+    LC_ALL=C IFS=$'\t' read -r name _ _ detail <<< "$record"
+    if [[ -z "$detail" ]]; then printf 'NOTE: %s has more than 20 branches, and not all were looked at for changes in .ai-containers\n' "$(_ac_term "$name")" >&2
+    elif (( ++n <= 3 )); then
+      printf 'NOTE: %s in %s changes .ai-containers (%s), which runs on your computer once it is merged and pulled: look at it before you merge\n' \
+        "$(copies_shown "${detail%%: *}")" "$(_ac_term "$name")" "$(_ac_term "${detail#*: }")" >&2
+    fi
+  done
+  (( n <= 3 )) || printf 'NOTE: and %s it: look at these as well\n' "$(_copies_count "$(( n - 3 ))" 'more branch changes' 'more branches change')" >&2
+}
 copies_after_session() {
   local mend
   # Right after the session is when you may open the set in an editor.
@@ -2971,6 +2989,7 @@ copies_after_session() {
   elif [[ -n "$_copies_line" ]]; then _copies_say "set $1 could not be checked ($_copies_line). To go on there: $(copies_again "$1")"; fi
   _copies_not_named "$1"
   [[ -z "$mend" ]] || printf '%s\n' "$mend" >&2
+  _copies_say_launchers
 }
 copies_drop() {
   local n="${1:?}" recs="${COPIES_PROJECT:?}/.sets/$1" rec name rc=0

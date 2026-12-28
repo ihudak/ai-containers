@@ -656,7 +656,7 @@ What to know about it:
 - **Do not edit this folder in the copy on your machine.** No container sees what you write there. The set is not free then, and the launch names the file: `.ai-containers/sandbox.conf changed on this computer, where no container sees it`. Make the change in your own project folder, or let the agent make it.
 - **`git mv` cannot move a file into this folder or out of it:** `Invalid cross-device link`. Use `mv` and then `git add -A`.
 - **A second checkout (`git worktree`) in the copy has an `.ai-containers` of its own,** and that one is read-only in every container that starts later. If git stops there with `Read-only file system`, merge in the main folder of the repository instead.
-- **Look at these files before you merge a branch of an agent.** After that, and after your `git pull`, they run on your machine. [This command](multiple-projects.md#container-copies-and-ai-containers-in-git) shows the changes.
+- **Look at these files before you merge a branch of an agent.** After that, and after your `git pull`, they run on your machine. [This command](multiple-projects.md#container-copies-and-ai-containers-in-git) shows the changes. When a container ends, a `NOTE:` names the branches in its set that change this folder.
 
 **Sometimes the folder stays read-only.** Then the launch says `is read-only in this container, since it could get none of its own`, and the reason:
 

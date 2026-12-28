@@ -2510,6 +2510,14 @@ is "twin_altered: a repository in the twin is no danger to git here, and nothing
 team_twin; as_made; plant_in "$P/1/team/.ai-containers"; lib 'copies_remember 1 || true; copies_altered'
 is "twin_altered: one in the copy's own folder is, and is told as anywhere else" 1 "$RC"; says "twin_altered: with its place" "$P/1/team/.ai-containers/inner"
 
+# What an agent committed there runs on this computer once somebody merges and pulls it.
+team_twin; g "$P/1/team" checkout -qb feat/x; theirs merge -q --ff-only refs/remotes/origin/main; echo x >> "$TWIN/sandbox.sh"; echo x > "$TWIN/x;$(printf '\033')y"; theirs add -A; theirs commit -qm mine
+lib 'copies_after_session 1'; is "twin_merged: it is said when the session ends" "NOTE: feat/x in team changes .ai-containers (sandbox.sh, x??y), which runs on your computer once it is merged and pulled: look at it before you merge" "$(grep NOTE "$TMP/err")"
+pick; silent_on "twin_merged: and not by a launch that passes over the set" NOTE
+team_twin; lib 'copies_after_session 1'; silent_on "twin_merged: nothing where no branch changes it" NOTE
+bidi_b=$'b\xe2\x80\xae'; team_twin; g "$P/1/team" checkout -qb "$bidi_b"; echo x >> "$TWIN/sandbox.sh"; theirs commit -qam mine; for i in 1 2 3 4; do g "$P/1/team" branch "c$i"; done
+lib 'copies_after_session 1'; is "twin_merged: names as any other from a container, three branches, and how many more" "NOTE: b? in team|NOTE: c1 in team|NOTE: c2 in team|NOTE: and 2 more branches change it: look at these as well" "$(grep NOTE "$TMP/err" | sed 's/ changes.*//' | paste -sd '|' -)"
+
 # It goes with the copy.
 team_twin; lib 'copies_drop 1'; is "twin_goes: with its set" "0|[!p]*" "$RC|$(cd "$P/.sets" && echo [!p]*)"
 team_twin; mkdir "$TWIN/shut"; echo x > "$TWIN/shut/x"; chmod 0 "$TWIN/shut"; [[ "$(uname)" != Darwin ]] || chflags uchg "$TWIN/sandbox.sh"

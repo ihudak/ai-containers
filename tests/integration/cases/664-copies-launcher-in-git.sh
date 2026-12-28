@@ -81,9 +81,11 @@ assert_agent_reads "$cid" /workspace/shop-1/.ai-containers/new.two two
 assert_same "with nothing changed in it" "" "$(agent_git "$cid" shop-1 "status --porcelain" 2>&1)"
 assert_same "and the copy's own folder on the host is as it was made" "" "$(sums "$copy/.ai-containers" | diff "$CW/own.before" - 2>&1)"
 
-# ── Work that stays in the folder is work ─────────────────────────────────────
+# ── Work that stays in the folder is work, and a branch that changes it is named ─
+does "the agent commits a change of the launcher to a branch, and does not push it" "switch -qc feat/tool && echo '# a tool' >> .ai-containers/version.sh && git -c user.name=agent -c user.email=agent@example.invalid commit -qam 'a tool'"
 agent_exec "$cid" "echo '# not committed' >> /workspace/shop-1/.ai-containers/version.sh"
 launcher_leave "$cid" || it_finish
-assert_said "$IT_LAUNCH_ERR" "COPIES: set 1 holds unfinished work (shop: 1 file changed)" "a change there that is not committed holds the set, and is named"
+assert_said "$IT_LAUNCH_ERR" "COPIES: set 1 holds unfinished work (shop: feat/tool, 1 commit not pushed, 1 file changed)" "a change there that is not committed holds the set, and is named"
+assert_said "$IT_LAUNCH_ERR" "NOTE: feat/tool in shop changes .ai-containers (version.sh), which runs on your computer once it is merged and pulled" "and so is the branch, before anybody merges it"
 assert_originals_unchanged shop
 it_finish

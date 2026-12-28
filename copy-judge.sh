@@ -140,6 +140,9 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
   SINGLE <path>                  with --singles: an ignored file or link in no such
                                  folder that is neither new nor changed, so that with
                                  those of IGNORED they are all there are
+  LAUNCHER . <branch>: <names>   not with --first: up to three files in .ai-containers that a
+                                 merge of this branch would change; an empty <branch> where
+                                 there are more than 20 branches, which are not all asked
   DONE                           the last line, only when everything was read
 
 <where> is . or the path, inside <dir>, of a linked worktree, of a repository,
@@ -877,6 +880,7 @@ judge_repository() {
       elif (( n > 0 )); then work "$w" ahead "$b: $n"; fi
     fi
   done
+  [[ "$2" != . || -n "$FIRST" || -z "$default" ]] || launchers "$c" "$default"
   others "$c" "$2"
   REACHED=("${BRANCHES[@]/#/refs/heads/}" "${OTHERS[@]%% *}"); [[ -z "$STASH" ]] || REACHED+=(refs/stash)
   # The refs a linked worktree has for itself, which the repository does not list.
@@ -886,6 +890,24 @@ judge_repository() {
     for b in "${OTHERS[@]##* }"; do [[ -z "$b" ]] || REACHED+=("$b"); done
   done
   for n in "${!gds[@]}"; do left_behind "${gds[n]}" "${wheres[n]}" "${branches[n]}"; done
+}
+
+# launchers <git directory> <default branch>: a record for each branch by which files in .ai-containers
+# would change: what a person starts on the host is there. By the commit that it has in common with
+# the default branch of origin, so that nothing counts that came from there. git compares the
+# names alone, and what cannot be told is passed over: this is a word for the user, and no
+# protection.
+launchers() {
+  local b f turn=0 n text
+  for b in "${BRANCHES[@]}"; do
+    (( ++turn <= 20 )) || { record LAUNCHER . ""; return; }
+    g "$1" diff --name-only -z --no-renames --no-ext-diff --no-textconv "refs/remotes/origin/$2...refs/heads/$b" -- .ai-containers > "$TMP/list" 2>/dev/null || continue
+    n=0 text=""
+    while (( n < 3 )) && IFS= read -r -d '' f; do f="$(shown "${f#.ai-containers/}")"; text+="${text:+, }${f//\"/}"; n=$(( n + 1 )); done < "$TMP/list"
+    (( n > 0 )) || continue
+    n="$(tr -cd '\000' < "$TMP/list" | wc -c)"; (( n <= 3 )) || text+=" and $(( n - 3 )) more"
+    record LAUNCHER . "$b: $text"
+  done
 }
 
 # ── The walk through the whole folder ────────────────────────────────────────

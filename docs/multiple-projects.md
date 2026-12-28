@@ -102,6 +102,8 @@ git fetch origin
 git diff origin/main...origin/<branch> -- .ai-containers
 ```
 
+When a container ends, the launcher reminds you of such branches: `NOTE: feat/x in bookstore changes .ai-containers (runme.sh), which runs on your computer once it is merged and pulled: look at it before you merge`. This is a help and not a protection. It does not see a branch that the agent pushed and then deleted in its copy, and it does not see what the agent pushed from another clone. So look at the pull request as well.
+
 **A set from before this version** gets the folder at its next launch. If a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`, git still shows this folder as changed. Take that back in the container, and merge again:
 
 ```bash
