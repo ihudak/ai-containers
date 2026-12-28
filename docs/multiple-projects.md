@@ -89,6 +89,25 @@ After pulling changes to this repo, run this to push the updated shared files to
 
 **A project that keeps `.ai-containers/` in git:** the sync's changes are yours to commit. `git status` shows a new file only where no ignore rule covers it, and a `.ai-containers/` line in your global excludes file covers every one, so a commit can leave out files the image build needs. Where the project's index records the engine (its `.ai-containers/Dockerfile`), the sync prints a `NOTE:` that counts the synced files it lacks, with the `git add -f` command that adds each by name. Do not add the whole directory with `-f`: that takes `sandbox.local.env` too, which holds this machine's paths and may hold tokens.
 
+#### Container copies, and `.ai-containers` in git
+
+With [container copies](container-copies.md) there is one step more after a sync. In a copy, the folder `.ai-containers` is read-only. So a set that is there already cannot take over a change in it, and stays at its old commit: `was left as it is, without 1 new commit: .ai-containers/sandbox.sh changes with them, and is read-only here`.
+
+1. In your own folder, commit what the sync changed, and push it.
+2. Remove the free sets: `./copies.sh gc`. The next launches make new ones, from your own folder.
+3. A set with unfinished work can go on as it is. Finish the work, push the branch, and then remove this set too.
+
+**A branch from before the sync** has the old files in `.ai-containers`. No container can bring the two together: `git merge origin/main` stops there. If you take such a branch into a new set, git says `unable to unlink old`, and shows `.ai-containers` as changed. Do not commit that. Bring the branch up to date in your own folder first, where no container works, and push it:
+
+```bash
+git fetch origin
+git switch <branch>
+git merge origin/main
+git push origin <branch>
+```
+
+After that you can [take it into a new set](container-copies.md#getting-a-branch-into-a-set).
+
 **sandbox.conf reconcile:** Instead of a bare drift warning, `sync-to-projects.sh` now reconciles each project's `sandbox.conf` against this repo's on every sync — pending `migrations/` hooks run, any new upstream keys are appended under a dated banner, and the `# schema-version:` marker is ensured. A key the project already set is never touched, so per-project tool selections are preserved. See [sandbox.conf schema versioning](components/README.md#schema-versioning).
 
 ## project.sh — moving and removing a project
@@ -107,7 +126,7 @@ The common case: a multi-repo container whose setup lives in one of its reposito
 
 It moves `.ai-containers` to `<new-dir>/.ai-containers` (creating `<new-dir>`), rewrites the `projects.conf` line in place, copies each working copy to the name and launch-dir label the next launch from the new place uses (an rsync, then a checksum dry run that must come back empty, and only then is the old volume removed), removes the old image and its `image-projects.conf` line (the next `./runme.sh` rebuilds from cache), and adds the old directory to `EXTRA_MOUNTS` in `sandbox.local.env`, one entry per line, so the repository stays mounted. If the old directory held nothing but `.ai-containers`, it is removed instead; if it lies inside the new directory, the container sees it there; if an existing read-write entry already covers it, nothing is added (a `:ro` entry does not count: the old directory was the read-write working directory, so it is added itself). If your shell exports `EXTRA_MOUNTS`, the launcher reads that list instead of `sandbox.local.env`'s, and `mv` cannot change it: when it does not mount the old directory read-write, `mv` says so before the question and again at the end, so you can add it there. The copies it makes carry this home's owner label; another home's copies stay where they are.
 
-If you already moved the directory by hand, `mv` does everything but the file move, whether or not `projects.conf` still lists the old path. Run it **before** `gc`: `gc` removes the working copies whose launch directory is gone, and a project moved by hand has exactly that, so after `gc` there is nothing left for `mv` to carry — it registers the new place and says no copy is left. (The old image costs nothing either way: `mv` removes it too, and the next `./runme.sh` rebuilds it from cache.) If `<new-dir>` is already registered, the listing warns first, naming its `IMAGE_NAME`, and its one `projects.conf` line is kept. An interrupt (Ctrl-C) before `.ai-containers` has moved removes the copies made so far; the old ones are untouched, and running `mv` again starts over. One after it has moved keeps the new copies and says what is left: on a move between filesystems, the leftover of the old directory to remove first; then running `mv` again finishes the move. For a setup you moved by hand, an interrupt while copying removes the copies made, and one later lists what was done; either way, running `mv` again finishes the move.
+If you already moved the directory by hand, `mv` does everything but the file move, whether or not `projects.conf` still lists the old path. With [container copies](container-copies.md), run it before the first launch in the new place if you can. If you have launched there already, that launch told you what to do: `had 2 sets of copies, and is not there any more`. End that container, run `./copies.sh gc` in the new `.ai-containers`, and then `mv`. Run `mv` **before** `./project.sh gc`: `gc` removes the working copies whose launch directory is gone, and a project moved by hand has exactly that, so after `gc` there is nothing left for `mv` to carry — it registers the new place and says no copy is left. (The old image costs nothing either way: `mv` removes it too, and the next `./runme.sh` rebuilds it from cache.) If `<new-dir>` is already registered, the listing warns first, naming its `IMAGE_NAME`, and its one `projects.conf` line is kept. An interrupt (Ctrl-C) before `.ai-containers` has moved removes the copies made so far; the old ones are untouched, and running `mv` again starts over. One after it has moved keeps the new copies and says what is left: on a move between filesystems, the leftover of the old directory to remove first; then running `mv` again finishes the move. For a setup you moved by hand, an interrupt while copying removes the copies made, and one later lists what was done; either way, running `mv` again finishes the move.
 
 It refuses, before anything changes, when a container of the project runs, or a stopped one uses an old working copy (`docker rm` it first: docker would not let `mv` remove the old copy once copied), or a launch is still seeding a working copy it would carry; a working copy whose seeding a launch never finished (it was stopped while copying) is not carried, since it holds no work, and the next launch from the new place seeds a fresh one; when both places have a `.ai-containers`; on a basename clash, since all of these land at `/workspace/<basename>`: the new directory's basename against the old root's, an `EXTRA_MOUNTS` entry's, a `REPOS` name, and the pointers' — `vault` for `VAULT_PATH`, `specs`, `docs` and `architecture` for `SPECS_PATH`, `DOCS_PATH` and `ARCHITECTURE_REPO_PATH`, or the repo an `@name` pointer attaches — read as the launcher reads them, your shell's value over `sandbox.local.env`'s, and for `EXTRA_MOUNTS` and `REPOS` both, since the file's list is the one read once the shell's is gone (a pointer that names the new directory itself is not mounted twice, except `VAULT_PATH`); and the old root, when added to `EXTRA_MOUNTS`, against the same but your shell's `EXTRA_MOUNTS` entries, which the launcher never mounts together with the file's (when one of them has the old root's basename, the warning about the shell's list says that adding the old root there would clash); when the old root has whitespace it would have to mount; when `sandbox.local.env` or your shell's `EXTRA_MOUNTS` holds a relative entry, or `sandbox.local.env` a relative pointer path, or a `SANDBOX_WORKDIR` other than `..`; when the project's `sandbox.local.env` sets another `REPO_VOLUME_PREFIX` than this run uses (it prints the command to run instead); and when `<new-dir>` is a link or inside `~/.ai-containers` or the old `.ai-containers`. Across filesystems it copies to a temporary name, compares file lists and checksums, renames, then removes the old. After the move it checks where the setup landed. If the old repository's index tracks `.ai-containers/` files, `mv` says so: they now show as deleted there. `--yes` skips only the question.
 
@@ -124,6 +143,64 @@ It refuses while a container of the project runs (checked again after the questi
 If you deleted projects by hand, `./project.sh gc` collects what they left: `projects.conf` lines whose project has no `.ai-containers`, `image-projects.conf` lines whose path is gone, their images, and this home's working copies whose launch directory is gone, each with its risk. It keeps and names anything whose path may be on an unmounted drive (an empty nearest directory, a removable-media root, a link that leads nowhere, an unsearchable directory), a copy a container (running or stopped) uses, a `.ai-containers` that is a link, a copy another home made, and a copy with no owner label under no path this home's registries know (a `projects.conf` root, gone or not, or a project `image-projects.conf` maps). For each vanished project, and on the line of each copy launched from it, it says what to do if the project was moved rather than deleted: answer no and run `./project.sh mv <root> <new-dir>` first. `gc` would remove those copies, which `mv` carries to the new place; after `gc`, `mv` only registers the new place. With nothing stale it prints "Nothing to collect.".
 
 `./project.sh gc --all` also offers the copies `gc` keeps as another home's or as unlabelled and unknown: copies made before owner labels existed, or by a WSL distro or user that no longer exists. They are listed with their risk and whose they are, the question is asked as always, and a copy that may only look gone or that a container uses is still kept. The owner label is a keyed hash made with `~/.ai-containers/project-id.key`: if that file is lost or replaced, this home's own copies look like another home's, and `rm`, `mv` and `gc` leave them until `gc --all` collects them. `./repo.sh gc` reads it too, and removes only this home's copies unless given `--all`: another home's, and an unlabelled one (made before the label, so possibly another's), are kept. `./repo.sh list --copies` shows each copy's owner.
+
+### A project with container copies
+
+With [container copies](container-copies.md), a project also owns sets of copies, by default in `~/ai-containers-copies/<project>/`. They can hold work that is on no server, so `rm`, `mv` and `gc` take care of them. They need Docker for that, and say `looking for unfinished work` while they look.
+
+**`rm`** lists the sets of the project, each with what you would lose, and removes them together with the project once you have said yes:
+
+```
+$ ./project.sh rm ~/dev/bookstore
+COPIES: looking for unfinished work; this can take up to 120 s for each set
+About to remove project /home/you/dev/bookstore:
+  directory   /home/you/dev/bookstore/.ai-containers
+  registry    /home/you/dev/bookstore (projects.conf)
+  registry    /home/you/dev/bookstore/.ai-containers (image-projects.conf, once no image carries its id)
+  image       bookstore
+  copies      /home/you/ai-containers-copies/bookstore (its sets of copies)
+  set 1       /home/you/ai-containers-copies/bookstore/1 (specs, bookstore) — nothing unfinished
+  set 2       /home/you/ai-containers-copies/bookstore/2 (specs, bookstore) — nothing unfinished
+  set 3       /home/you/ai-containers-copies/bookstore/3 (specs, bookstore) — UNFINISHED WORK
+              bookstore, on feat/PRD-12-3:
+                2 commits not pushed
+                1 file changed
+                ignored files that are new or changed since the copy was made, or not in the original:
+                  .env
+1 set(s) of copies with unfinished work or not checked: 3.
+Remove all of the above? [y/N] n
+Nothing was removed.
+```
+
+[How to read what is listed under a set](container-copies.md#looking-and-tidying) is the same as for `./copies.sh rm`. Your own folders, `~/dev/bookstore` and `~/dev/specs`, are not on this list, and they stay.
+
+**`mv`** takes the sets along. The folder that the project leaves is added to `EXTRA_MOUNTS` with the mark `:copy`, so that containers go on working in the copies of it. Finish the work in second checkouts (`git worktree`) in the sets before you move a project, because they still name the old place afterwards.
+
+```
+$ ./project.sh mv ~/dev/bookstore ~/aic/shop
+About to move project /home/you/dev/bookstore to /home/you/aic/shop:
+  ...
+  copies      /home/you/ai-containers-copies/bookstore → /home/you/ai-containers-copies/shop (its 3 set(s) of copies)
+  EXTRA_MOUNTS + /home/you/dev/bookstore:copy (in /home/you/aic/shop/.ai-containers/sandbox.local.env)
+              :copy, so that its containers go on working in copies of it
+```
+
+The next `./runme.sh` in `~/aic/shop/.ai-containers` uses the same sets. In the container, the copy of the old project folder is now at `/workspace/bookstore`, without a number.
+
+**`gc`** offers the sets of projects that are gone. It asks twice: once for everything that is finished, and once for the sets with unfinished work alone:
+
+```
+Remove everything listed under About to remove? [y/N] y
+Remove the sets with unfinished work too? [y/N] n
+```
+
+**`--yes` never removes unfinished work.** `rm --yes` stops before it removes anything, and tells you how to go on. `gc --yes` removes the rest, leaves these sets, and says so.
+
+**A container that still runs:** `rm` and `mv` stop, and name it: `ERROR: a container of this project is running: bookstore-2-48211 (set 2). Stop it first; nothing was removed.`
+
+**Two users, or two WSL distributions, on one Docker** must not share one folder for the copies. `gc` of the one takes the projects of the other for gone, because their folders are not there. It keeps a set in which a container works, and asks about unfinished work, but it offers all other sets. Give each its own folder with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them); the usual one in the home directory is right.
+
+To remove single sets and keep the project, use [`./copies.sh rm`](container-copies.md#looking-and-tidying).
 
 ## Which sources produced an image?
 

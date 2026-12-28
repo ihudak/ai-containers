@@ -298,6 +298,27 @@ out_t="$( ( unset COLORTERM; apply; printf 'GOT %s\n' "${COLORTERM:-}" ) 2>&1 )"
 grep -qxF 'GOT truecolor' <<<"$out_t" && pass "COLORTERM comes from sandbox.local.env where the terminal says nothing" \
   || fail "COLORTERM local-only (got: $(grep GOT <<<"$out_t"))"
 rmk
+# In the user's language as well: a regular expression's A to Z has no I in Turkish.
+langs=(C); while IFS= read -r lang; do langs+=("$lang"); done < <(locale -a 2>/dev/null | LC_ALL=C grep -iE '^(tr_TR|de_DE)\.utf-?8$')
+mk; printf 'SANDBOX_COPIES_DIR=/x\nVAULT_PATH=/y\n' > "$LOCAL"; printf 'SANDBOX_MODE=open\nPREVIEW_PORTS=1\n' > "$PORTABLE"
+for lang in "${langs[@]}"; do
+  out_l="$( ( unset SANDBOX_COPIES_DIR VAULT_PATH SANDBOX_MODE PREVIEW_PORTS; LC_ALL="$lang"; apply; printf 'GOT %s|%s|%s|%s\n' "${SANDBOX_COPIES_DIR:-}" "${VAULT_PATH:-}" "${SANDBOX_MODE:-}" "${PREVIEW_PORTS:-}" ) 2>&1 )"
+  # The names that project-init.sh takes, loaded one by one.
+  names_l="$(LC_ALL="$lang" bash -c 'eval "$(LC_ALL=C sed -n "/^valid_group_name() *{/,/^}/p;/^valid_image_name() *{/,/^}/p" "$1")"
+    valid_group_name mine && valid_image_name ai-containers:mine && ! valid_group_name Mine && ! valid_group_name -i && ! valid_image_name a/i && echo ok' _ "$REPO_DIR/project-init.sh" 2>&1)"
+  [[ "$names_l" == ok ]] && pass "a new project takes the same names ($lang)" || fail "a new project takes the same names ($lang): $names_l"
+  grep -qxF 'GOT /x|/y|open|1' <<<"$out_l" && pass "every setting of both files counts ($lang)" || fail "every setting of both files counts ($lang): $out_l"
+done
+rmk
+# What makes the copies of your repositories, and for how long it may, is this machine's to say.
+mk; printf 'SANDBOX_COPIES_WALL=off\nSANDBOX_COPIES_MINUTES=900\n' > "$PORTABLE"
+out_p="$( ( unset SANDBOX_COPIES_WALL SANDBOX_COPIES_MINUTES; apply; printf 'GOT %s|%s\n' "${SANDBOX_COPIES_WALL:-}" "${SANDBOX_COPIES_MINUTES:-}" ) 2>&1 )"
+grep -qxF 'GOT |' <<<"$out_p" && [[ "$(grep -c "WARNING: ignoring SANDBOX_COPIES_.* in $PORTABLE" <<<"$out_p")" -eq 2 ]] \
+  && pass "sandbox.env sets neither the wall around the copying nor its time" || fail "sandbox.env sets neither the wall around the copying nor its time: $out_p"
+cp "$PORTABLE" "$LOCAL"; : > "$PORTABLE"
+out_p="$( ( unset SANDBOX_COPIES_WALL SANDBOX_COPIES_MINUTES; apply; printf 'GOT %s|%s\n' "${SANDBOX_COPIES_WALL:-}" "${SANDBOX_COPIES_MINUTES:-}" ) 2>&1 )"
+grep -qxF 'GOT off|900' <<<"$out_p" && pass "sandbox.local.env sets both" || fail "sandbox.local.env sets both: $out_p"
+rmk
 # The allow-list must not drift from what the launcher documents: every variable
 # in AGENTS.md's sandbox.sh table is either accepted from sandbox.env or one of
 # the few kept to the machine (the tokens).

@@ -193,7 +193,7 @@ check "cache_group_from_volume round-trips the label" \
 export HOME="$TMP/lhome"; mkdir -p "$HOME"
 HOME="$(p_realdir "$HOME")"; export HOME
 export AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=dev
-unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS AI_CONTAINER_GROUP
+unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS AI_CONTAINER_GROUP
 # The agent's identity: SANDBOX_UID/GID when set (tests/run-all.sh sets them when
 # it runs as root, which the launch refuses as the agent's), else this user's.
 LUID="${SANDBOX_UID:-$(id -u)}" LGID="${SANDBOX_GID:-$(id -g)}"

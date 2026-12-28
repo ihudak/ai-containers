@@ -5,7 +5,7 @@
 
 ## Intent
 
-An agent in a mycalm container found the 361 design PNGs of a BRD in
+An agent in a project's container found the 361 design PNGs of a BRD in
 `/workspace/specs` to be Git LFS pointers, not images, and could not read them.
 The objects were on disk all along, in the repository's `.git/lfs`; the files
 were pointers because a checkout had run without the LFS filter. The host's git

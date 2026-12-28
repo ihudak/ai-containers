@@ -1290,8 +1290,9 @@ RUN --mount=type=secret,id=github_token \
 COPY install-agent-skills.sh /usr/local/bin/install-agent-skills.sh
 COPY start-services.sh /usr/local/bin/start-services.sh
 COPY agent-tmp.sh /usr/local/bin/agent-tmp.sh
+COPY copies-refresh.sh /usr/local/bin/copies-refresh.sh
 COPY services.d /etc/ai-containers/services.d
-RUN chmod +x /usr/local/bin/install-agent-skills.sh /usr/local/bin/start-services.sh /usr/local/bin/agent-tmp.sh
+RUN chmod +x /usr/local/bin/install-agent-skills.sh /usr/local/bin/start-services.sh /usr/local/bin/agent-tmp.sh /usr/local/bin/copies-refresh.sh
 
 COPY refresh-ipset-allowlist.sh /usr/local/bin/
 COPY capture-agent-destinations.sh /usr/local/bin/

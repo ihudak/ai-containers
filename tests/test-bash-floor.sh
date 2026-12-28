@@ -97,8 +97,8 @@ done <<< "$tracked_sh"
 in_container="entrypoint.sh rvm-reconcile.sh android-sdk-reconcile.sh agent-tools-reconcile.sh
   link-agent-tools.sh link-default-ruby.sh link-node-globals.sh install-tools.sh install-node-lts.sh
   refresh-ipset-allowlist.sh capture-blocked-traffic.sh
-  install-agent-skills.sh capture-agent-destinations.sh bash-floor.sh start-services.sh agent-tmp.sh
-  repo-git-reset.sh
+  install-agent-skills.sh capture-agent-destinations.sh bash-floor.sh start-services.sh agent-tmp.sh copies-refresh.sh
+  repo-git-reset.sh copy-judge.sh
   sandbox-common.sh tools-lib.sh shared-files.sh version.sh host-preflight.sh project-files.sh"
 # The multi-line string above embeds literal newlines; normalize them to spaces
 # before substring-matching, otherwise an entry at the end of a physical line

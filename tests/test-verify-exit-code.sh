@@ -843,7 +843,8 @@ git init -q "$fg_main" >/dev/null 2>&1 \
   && git -c worktree.useRelativePaths=false -C "$fg_main" worktree add -q --detach "$TMP/fgwt" >/dev/null 2>&1 \
   && fg_root="$(cd "$TMP/fgwt" && pwd)" || { printf 'SCAFFOLD-FAILED: a worktree of a repository under %s\n' "$fg_w"; exit 1; }
 fg_call() {  # $1=the function's text → "rc|FLOOR_GIT_SRC|FLOOR_GIT_WHY"
-  REPO_ROOT="$fg_root" FG_W="$fg_w" bash -c "$1"$'\n''floor_git_dir; printf "%s|%s|%s" "$?" "$FLOOR_GIT_SRC" "$FLOOR_GIT_WHY"' 2>/dev/null
+  # Its git is own_git, of the file that verify-on-host.sh sources first.
+  REPO_ROOT="$fg_root" FG_W="$fg_w" bash -c 'source "$0"'$'\n'"$1"$'\n''floor_git_dir; printf "%s|%s|%s" "$?" "$FLOOR_GIT_SRC" "$FLOOR_GIT_WHY"' "$ENGINE_DIR/bash-floor.sh" 2>/dev/null
 }
 fg_got="$(fg_call "$fg_src")"
 [[ "$fg_got" == "0|$fg_main/.git|" ]] \

@@ -6,8 +6,61 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+Several containers of one project can now work at the same time without changing
+files under each other.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`. The next
+`./runme.sh` rebuilds the image first, since a script that runs in the container
+is new. One change reaches everybody: see *Changed* for words behind the working
+directory.
+
+### Added
+
+- **Container copies: `SANDBOX_COPIES=on` gives each container its own copy of the
+  project and of the specs repository.** Until now all containers of a project
+  worked in the same folder. When the agent in one of them switched to another
+  branch, the files changed for all the others. With copies on, each `./runme.sh`
+  gives its container a set of copies that nobody else has, and brings it up to
+  date with the server. You can start a second and a third container without
+  preparing anything.
+
+  *To turn it on:* write `SANDBOX_COPIES=on` into the project's
+  `sandbox.local.env`. It is off until you do. *Once before that:* have git 2.32
+  or newer on your machine, run `./sync-to-projects.sh`, and let the next
+  `./runme.sh` rebuild the image. `docs/container-copies.md` starts there, goes
+  through a day with three containers, and shows how to move over from copies made
+  by hand without losing work.
+
+  *What happens to the work:* it leaves a copy by `git push`, as from any clone. A
+  copy with work that is not finished is never given to another container, and
+  never removed without a question. `./runme.sh --copy 3` goes back to set 3, and
+  `./copies.sh` lists and removes sets. When you remove or move a project with
+  `./project.sh rm` or `mv`, or tidy up with `gc`, its sets are taken care of too.
+  The copies are ordinary folders in `~/ai-containers-copies`, which your editor
+  can open.
+
+  *What it does not do:* it does not bring work back into your own folder by
+  itself. It copies no repository without a remote called `origin`, and none that
+  is attached as `@name`; those stay shared, and the launch says so. And it keeps
+  folders apart, not logins: all containers of a group still share those.
+
+  An agent may have written in the folder that is copied. So making a copy runs no
+  program that the repository names, and where your machine allows it, what makes
+  the copy can write to that copy alone and has no network. `docs/security.md`
+  says what this keeps apart and what stays open. With real containers, cases
+  `660-copies-two-at-once`, `661-copies-taken-again`, `662-copies-refresh-hangs`
+  and `663-copies-planted-repository` hold it, each demonstrated failing by the
+  mutations of its number.
+
 ### Changed
 
+- **A launch no longer passes over words behind the working directory in
+  silence.** `./sandbox.sh restricted .. extra` used to ignore `extra` without a
+  word; it is still ignored, and a `WARNING:` names it. A word there that begins
+  with a dash of any kind stops the launch as an `unknown option`, since a
+  mistyped `--copy` would decide which folders an agent writes to; so does any
+  other word where the launch is to work in copies. `--help` and `--version`
+  answer in any place. If your own launcher hands such a word on, take it out.
 - **Claude Code gets room for twice as many skills in a container:
   `SLASH_COMMAND_TOOL_CHAR_BUDGET` is 80000 by default, no longer 40000.** Past
   that number Claude Code cuts skill descriptions or leaves them out, and Claude
@@ -50,6 +103,80 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `repo.sh` makes that image once, and one made up to v0.10.7 has a bash that reads
   so. Update and sync as above; the image can stay as it is. To see whether yours is
   that old: `docker run --rm --entrypoint bash ai-containers-seed --version` says 5.2.
+- **A link that a session leaves in `.git` is named.** git on your machine writes
+  some files in there by their names, `FETCH_HEAD` at each fetch and pull among
+  them. Where an agent had put a link in the place of one, git emptied the file
+  that the link led to, a file of yours outside the project, and wrote into it,
+  the names of the server's branches for one. This was so in every version, and
+  nothing was said. Now a launch names such links when the container has ended,
+  with where they lead and a command that lists them all; what is there before a
+  session it names once. `git-new-workdir` and `repo` make such links on purpose,
+  and those are all right. Where file names tell capital and small letters apart,
+  as on Linux, a link cannot take the place of a project's `.git/FETCH_HEAD` at all
+  while a container runs. *What to do:* run `./sync-to-projects.sh`; the next launch says
+  what is there. If it names a link that is not yours, run no git there before
+  you have removed it.
+- **What an agent writes into git's settings after your own git has changed them is
+  named.** A container has `.git/config` and `.git/hooks` read-only. But when you
+  ran `git config` or `git push -u` on your machine while it was running, or a
+  program there made the hooks folder anew, git put a new file in the place of the
+  old one, and the protection ended with the old one: from then on the agent could
+  write settings that start programs on your machine. So since v0.10.0, and on Linux
+  nothing was said. The protection still ends then, since it is of a file and not of
+  a name. But when the container has ended, a launch names each setting and each hook
+  that makes git run a program and was not there at launch, and each setting that
+  sends your fetch or push to another address. On a Mac it puts the settings back, as
+  it did since v0.11.0, and now says what they would have done.
+  *What to do:* change git's settings on your machine while no container has the
+  folder.
+- **On a Mac a launch no longer ends in silence where a `.git` folder became a file
+  while the container ran**, as `git submodule absorbgitdirs` makes one. It ended with
+  status 1, and none of the checks after a session was made. So since v0.11.0.
+- **The warning about repositories that a session made said that the next launch
+  protects them.** It keeps containers from changing them further, but takes nothing
+  out of them. The warning says so now, and how to look at them.
+- **The commands that a launch prints for you to look at a repository's settings
+  start no git.** Typed inside that repository, git went by the very settings you
+  were to check, the program that shows long output among them. They are `cat -v
+  <file>` now, and the one that removes a setting has git know of no repository. So
+  since v0.10.0. `./sync-to-projects.sh` and `./repo.sh reset`, which print a `git
+  add` and a `git reset` for your own repository, now say what to read first where
+  an agent can have written to it.
+- **A launch no longer waits for good on a Mac without `timeout`.** It reads the
+  files in `.git` that an agent can write with a time limit, but only where that
+  program is installed: macOS has it since version 27, and Homebrew's coreutils
+  bring it. Perl, which every Mac has, keeps the time now where it is missing. So
+  since v0.11.0, and in `extract-discovery.sh` since v0.12.0.
+- **The scripts look for programs in whole paths alone.** With an empty entry in
+  your `PATH`, or one such as `.`, a script that you started in a project's folder
+  took programs from there that your system does not have, such as `gtimeout` or
+  `greadlink`. An agent can put them there. So since v0.3.0. Such entries are passed
+  over now.
+- **A launch, a sync and `--version` start git in `/`, no longer in the project's
+  folder.** A version manager that stands in for git, such as asdf or mise, reads in
+  the folder it is started in, and in those above, which git to run. `gh`, which
+  `runme.sh` asks for a token, is still started in `.ai-containers`.
+- **With Turkish as the language on Linux, every setting counts.** In
+  `sandbox.env` and `sandbox.local.env`, a launch passed over each line whose name
+  has an `I` in it, such as `PREVIEW_PORTS` or `SELF_HEALING_ENABLED`, and did not
+  say so. A sync did not add new keys with an `i`, such as `heroku-cli`, to a
+  project's `sandbox.conf`. And a repository, a group, an image name or a PHP
+  extension with an `i` was refused. This concerns you if the language of your Linux
+  machine is Turkish (`tr_TR`); macOS is not affected. So since v0.6.0, and for the
+  names of repositories since v0.3.0. A setting that had no effect until now has one
+  at the next launch: look through both files once.
+- **With Turkish as the language on Linux, a launch finds a `.git` that is written
+  `.GIT`.** Where the disk ignores case, git takes the one for the other, and a
+  launch protects both. In Turkish the small letter for `I` is not `i`, so a launch
+  passed over a file `.GIT`, and a folder `.GIT` whose `HEAD` an agent had moved
+  away, and the agent could go on writing in them. This concerns you only with
+  Turkish as above and a disk that ignores case. So since v0.11.0.
+- **The checks that this project's maintainers run no longer start programs that the
+  settings of the checkout name**, and end after 30 seconds: `verify-on-host.sh`,
+  `changelog-coverage.sh`, `check-sandbox-version.sh` and `release-title.sh`. They
+  fetch nothing any more, so in a clone that does not have every file
+  `check-sandbox-version.sh` refuses, and `changelog-coverage.sh` lists a merge that
+  it cannot look into, and says so.
 
 ## v0.14.0 — 2026-12-24
 

@@ -407,6 +407,156 @@ for args in --bogus extra; do
   ok "  … the registries as they were" gc_nothing
 done
 
+# ── gc: the sets of copies of projects that are gone ──
+# gonesets: a live project with a set, and one that is gone, alpha, with sets 1 and 3
+gonesets() {
+  gcworld; mkproj "$W/live"; mkset "$W/live" 1; A="$W/alpha"; mkproj "$A"; PA="$(phys "$A")"
+  mkset "$A" 1 "$PA"; mkset "$A" 3 "$PA"; rm -rf "$A"; D="$COP/alpha"
+  printf '%s\n' "$W/live" > "$ENG/projects.conf"; : > "$IP"; gc_save
+}
+unfinished3() { judged 3.alpha 'HEAD\t.\tfeat/x' 'WORK\t.\tbranch\tfeat/x' DONE; }
+SET3='UNFINISHED WORK'
+
+gonesets
+gcrun --yes; rc=$?
+ok "gc removes the sets of a project that is gone, with their folder, and no other's" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -d "$3/live/1" ] && grep -qxF "OK: removed what pointed at projects that are gone." "$4"' _ "$rc" "$D" "$COP" "$TMP/out"
+printf '%s\n' "About to remove:" "  copies      $D (the sets of copies of $PA, which is gone)" \
+  "  set 1       $D/1 (alpha) — nothing unfinished" "              alpha, on main:" "GONE" \
+  "  set 3       $D/3 (alpha) — nothing unfinished" "              alpha, on main:" "GONE" \
+  "              If $PA was moved rather than deleted, answer no and run ./project.sh mv $PA <new-dir>," \
+  "              which carries its sets of copies to the new place." > "$TMP/expect"
+ok "  … having listed each, and what to do if the project was moved" \
+  bash -c '[ "$(grep -A9 "^About to remove:" "$1" | sed "s|^                made from .*|GONE|")" = "$(cat "$2")" ]' _ "$TMP/out" "$TMP/expect"
+ok "  … and that files which git ignores may be the last, since the original is gone" \
+  bash -c '[ "$(grep -c "^                made from $1, which is not there: " "$2")" = 2 ]' _ "$PA" "$TMP/out"
+gonesets; mkdir -p "$A"; printf 'mine\n' > "$A/README"
+gcrun; rc=$?
+ok "  … and says so where the project is there, and only its .ai-containers is gone" hasx "  copies      $D (the sets of copies of $PA, whose .ai-containers is gone)"
+gonesets; mkproj "$W/beta"; mkset "$W/beta" 2 "$PA"; rm -rf "$W/beta"
+gcrun; rc=$?
+ok "gc without a terminal and --yes removes no set of either project that is gone" \
+  bash -c '[ "$1" = 1 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && [ -f "$3/beta/2/alpha/file" ]' _ "$rc" "$D" "$COP"
+ok "  … and lets them all go" bash -c '[ -z "$(find "$1" -name launch)" ]' _ "$COP"
+
+# unfinished work is asked about by itself, and --yes is no answer to that
+gonesets; unfinished3
+gcrun --yes; rc=$?
+ok "gc --yes removes the set with nothing unfinished, and leaves the other" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/file" ] && [ -f "$2/.sets/3/original.alpha" ] && [ -f "$2/.sets/project" ]' _ "$rc" "$D"
+ok "  … names it, with what it holds, apart from what goes" \
+  bash -c 'grep -qxF "$1" "$3" && [ "$(grep -n "^With unfinished work" "$3" | cut -d: -f1)" -lt "$(grep -nxF "$1" "$3" | cut -d: -f1)" ] \
+           && [ "$(grep -nxF "$2" "$3" | cut -d: -f1)" -lt "$(grep -n "^With unfinished work" "$3" | cut -d: -f1)" ]' \
+  _ "  set 3       $D/3 (alpha) — $SET3" "  set 1       $D/1 (alpha) — nothing unfinished" "$TMP/out"
+ok "  … and says how to go on" hasx "--yes does not remove unfinished work: these sets stay. Run ./project.sh gc without it to be asked about them."
+gcrun --yes; rc=$?
+ok "  … run again, where nothing else is left, it says the same and removes nothing" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/3/alpha/file" ] && ! grep -q "About to remove" "$3" && grep -q "^--yes does not remove" "$3" && ! grep -q "^OK:" "$3"' _ "$rc" "$D" "$TMP/out"
+gonesets; unfinished3
+asked "y n" gc
+ok "gc asks a second question for the unfinished set, and no keeps that one alone" \
+  bash -c '[ "$1" = 0 ] && [ "$(grep -oF "[y/N]" "$2" | wc -l)" -eq 2 ] && [ ! -e "$3/1" ] && [ -f "$3/3/alpha/file" ]' _ "$ASKED" "$TMP/out" "$D"
+gonesets; unfinished3
+asked "y y" gc
+ok "  … yes removes it too" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$ASKED" "$D"
+gonesets; unfinished3
+asked "n" gc
+ok "  … no to the first question ends it, and nothing is removed" \
+  bash -c '[ "$1" = 1 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "Nothing was removed." "$3"' _ "$ASKED" "$D" "$TMP/out"
+gonesets; unfinished3; judged 1.alpha 'HEAD\t.\tmain' 'WORK\t.\tunread\tthe index'
+asked "n" gc
+ok "gc with unfinished sets alone asks about those alone; one that was not checked is among them" \
+  bash -c '[ "$1" = 1 ] && [ "$(grep -oF "[y/N]" "$2" | wc -l)" -eq 1 ] && ! grep -q "About to remove" "$2" && grep -qxF "$3" "$2" && [ -f "$4/1/alpha/file" ]' \
+  _ "$ASKED" "$TMP/out" "  set 1       $D/1 (alpha) — NOT CHECKED, so it can hold work that is not listed" "$D"
+gonesets; unfinished3; MEANWHILE='printf "new\n" > "$D/1/alpha/written-meanwhile"' asked "y n" gc
+ok "gc removes nothing where something was written into a set while it asked" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: set 1 has changed since it was listed, so nothing is removed." "$2" && [ -f "$3/1/alpha/written-meanwhile" ]' _ "$ASKED" "$TMP/out" "$D"
+gonesets; unfinished3; MEANWHILE='printf "new\n" > "$D/3/alpha/written-meanwhile"' asked "y n" gc
+ok "  … but does not mind it in one that stays" bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-meanwhile" ]' _ "$ASKED" "$D"
+
+gonesets; mkdir -p "$TMP/bin-late"
+printf '#!/usr/bin/env bash\n%q "$@"; rc=$?\nif [[ "${!#}" == "$LATE/1" ]]; then echo new > "$LATE/3/alpha/written-late"; fi\nexit "$rc"\n' "$(command -v rm)" > "$TMP/bin-late/rm"; chmod +x "$TMP/bin-late/rm"
+LATE="$D" PATH="$TMP/bin-late:$PATH" gcrun --yes; rc=$?
+ok "gc stops at a set into which something was written while it removed another" \
+  bash -c '[ "$1" = 1 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-late" ] && grep -qxF "       Sets of copies removed: 1. Still there: 3." "$3"' _ "$rc" "$D" "$TMP/out"
+
+# The child that asks which sets there are can die before it has said anything.
+cp "$ENG/copies-lib.sh" "$TMP/copies-lib.sh"; children_die "$ENG/copies-lib.sh" copies_sets || { echo "SCAFFOLD: a library whose children die"; exit 1; }
+gonesets; unfinished3
+gcrun --yes; rc=$?
+ok "gc does not take a list that got lost for no sets" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/file" ] && [ -f "$2/.sets/3/original.alpha" ] && [ -f "$2/.sets/project" ]' _ "$rc" "$D"
+cat "$TMP/copies-lib.sh" > "$ENG/copies-lib.sh"
+# So can what lists the folders for the copies, and what that asks.
+for f in _prj_copies_dirs prj_roots prj_env; do
+  cp "$P" "$TMP/project.sh"; children_die "$P" "$f" || { echo "SCAFFOLD: a project.sh whose children die"; exit 1; }
+  gonesets; unfinished3; gcrun --yes; rc=$?
+  ok "gc stops where the folders for the copies could not be listed: $f" \
+    bash -c '[ "$1" = 1 ] && grep -qF "ERROR: the folders for the copies could not be listed" "$2" && [ -f "$3/1/alpha/file" ] && [ -f "$3/.sets/3/original.alpha" ]' _ "$rc" "$TMP/out" "$D"
+  cat "$TMP/project.sh" > "$P"
+done
+
+# what it keeps
+gonesets; printf 'alpha/3|%s|alpha-3-9\n' "$OWN" > "$FAKE_SETS"
+gcrun --yes; rc=$?
+ok "gc keeps a set that a container has, naming it, and removes the others" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "  set 3       $2/3 — kept: in use by alpha-3-9" "$3"' _ "$rc" "$D" "$TMP/out"
+gonesets; printf 'alpha/1|%s|alpha-1-9\nalpha/3|%s|alpha-3-9\n' "$OWN" "$OWN" > "$FAKE_SETS"
+gcrun --yes; rc=$?
+ok "  … and where somebody has each of them, it offers nothing" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "Nothing to collect." "$3"' _ "$rc" "$D" "$TMP/out"
+# Two distros on one disk have one folder of copies, and each its own home and docker label.
+gonesets; printf 'alpha/1|%s|alpha-1-9\n' "$OTHER" > "$FAKE_SETS"
+gcrun --yes; rc=$?
+ok "gc keeps a set that another home's container has, naming it" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && [ ! -e "$2/3" ] && grep -qxF "  set 1       $2/1 — kept: in use by alpha-1-9" "$3"' _ "$rc" "$D" "$TMP/out"
+gonesets; export FAKE_DURING="printf 'alpha/1|%s|alpha-1-late\n' '$OTHER' > '$FAKE_SETS'"
+gcrun --yes; rc=$?
+unset FAKE_DURING
+ok "  … and one that such a container has got since the listing stops it" \
+  bash -c '[ "$1" = 1 ] && grep -qF "ERROR: a container started using set 1 of $2 after the listing: alpha-1-late." "$3" && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ]' _ "$rc" "$D" "$TMP/out"
+gonesets; PATH="$TMP/bin-nosets:$PATH" gcrun --yes; rc=$?
+ok "gc keeps the sets where docker does not say which are in use" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "Nothing to collect." "$3" && [ "$(grep -c "kept: docker could not list the running containers" "$3")" = 2 ]' _ "$rc" "$D" "$TMP/out"
+gonesets; mkdir -p "$W/drive"; printf '%s\n' "$(phys "$W/drive")/alpha/.ai-containers" > "$D/.sets/project"
+gcrun --yes; rc=$?
+ok "gc keeps the sets of a project that may be on a drive that is not mounted" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && grep -qxF "  copies      $2 (of $3/alpha) — kept: it may be on a drive that is not mounted: $3 is empty" "$4" && grep -qxF "Nothing to collect." "$4"' \
+  _ "$rc" "$D" "$(phys "$W/drive")" "$TMP/out"
+gonesets; : > "$D/.sets/project"
+gcrun --yes; rc=$?
+ok "gc keeps a folder of copies that does not say whose it is" \
+  bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && grep -qxF "  copies      $2 — kept: its file .sets/project does not say which project it belongs to" "$3"' _ "$rc" "$D" "$TMP/out"
+gonesets; rm -rf "$D/1" "$D/3" "$D/.sets/1" "$D/.sets/3"; mkdir -p "$COP/mine/1"
+gcrun --yes; rc=$?
+ok "gc removes the folder of a project that is gone where no set is left, and leaves a folder of the user's own" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -d "$3/mine/1" ] && ! grep -qF "$3/mine" "$4"' _ "$rc" "$D" "$COP" "$TMP/out"
+gcworld; mkproj "$W/live" '' "SANDBOX_COPIES_DIR=$W/elsewhere"$'\n'; A="$W/alpha"; mkproj "$A"
+was="$COP" COP="$(phys "$W")/elsewhere"; mkset "$A" 1 "$(phys "$A")"; D="$COP/alpha"; COP="$was"; rm -rf "$A"
+printf '%s\n' "$W/live" > "$ENG/projects.conf"
+gcrun --yes; rc=$?
+ok "gc looks in each folder for copies that a registered project names" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
+gonesets; mkproj "$W/other-case" '' "SANDBOX_COPIES_DIR=$HOME/AI-containers-COPIES"$'\n'
+if [[ -d "$HOME/AI-containers-COPIES" ]]; then
+  gcrun; rc=$?
+  ok "  … and in one that two of them spell in two ways once" bash -c '[ "$(grep -c "^  set 1 " "$1")" = 1 ]' _ "$TMP/out"
+else printf 'SKIP: one folder spelled in two ways (this disk takes them for two)\n'; fi
+gonesets; : > "$ENG/projects.conf"
+SANDBOX_COPIES_DIR="$W/none" gcrun --yes; rc=$?
+ok "  … and in the default one, also where the shell names another and no project is registered" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$D"
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a set that gc cannot remove (running as root)\n'
+else
+  gonesets; mkproj "$W/beta"; rm -rf "$W/beta"; chmod 555 "$D"
+  gcrun --yes; rc=$?
+  chmod 755 "$D"
+  ok "gc stops where a set cannot be removed, before the registry lines" \
+    bash -c '[ "$1" = 1 ] && grep -qF "ERROR: set 1 cannot be removed whole" "$2" && grep -qF "run ./project.sh gc again" "$2" && grep -qxF "$3" "$4"' _ "$rc" "$TMP/out" "$W/beta" "$ENG/projects.conf"
+fi
+gonesets; rm -rf "$D"; : > "$DOCKER_LOG"
+gcrun --yes; rc=$?
+ok "gc with no sets but a live project's says there is nothing to collect, and asks docker nothing about them" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = "Nothing to collect." ] && ! grep -q "copyset\|copy-judge" "$3"' _ "$rc" "$TMP/out" "$DOCKER_LOG"
+
 echo
 # shellcheck disable=SC2154  # fails is the counter tests/lib-project-tool.sh defines
 [[ "$fails" == 0 ]] && { echo "ALL PASSED"; exit 0; } || { echo "$fails FAILED"; exit 1; }

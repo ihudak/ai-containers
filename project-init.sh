@@ -25,7 +25,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/project-files.sh"
 
 valid_group_name() {
   # Mirrors validate_group_name() in sandbox-common.sh.
-  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]
+  [[ "$1" == [a-z0-9]* && "$1" != *[!a-z0-9-]* && ${#1} -le 32 ]]
 }
 
 # existing_groups — every group directory under ~/.ai-containers, one name per
@@ -148,7 +148,7 @@ emit_env_list() {
 # wizard wrote it, and every load then ignored it with a WARNING (bugs review
 # PRJ-35; tests/test-project-init.sh checks the two agree).
 valid_image_name() {
-  local name="$1" tag="" seed="${REPO_SEED_IMAGE:-ai-containers-seed}"
+  local LC_ALL=C name="$1" tag="" seed="${REPO_SEED_IMAGE:-ai-containers-seed}"
   [[ "$name" == *:* ]] && { tag="${name##*:}"; name="${name%:*}"; }
   seed="${seed,,}"; seed="${seed%%@*}"
   if [[ "${seed##*/}" == *:* ]]; then seed="${seed%:*}"; fi
@@ -274,7 +274,7 @@ expand_path() {
     p="${HOME}${p:1}"
   elif [[ "$p" =~ ^~([^/]+)(/.*)?$ ]]; then
     local user="${BASH_REMATCH[1]}" rest="${BASH_REMATCH[2]}" userhome=""
-    if [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9._@-]*$ ]]; then
+    if [[ "$user" == [A-Za-z_]* && "$user" != *[!A-Za-z0-9._@-]* ]]; then
       eval "userhome=~$user"
       [[ "$userhome" == "~"* ]] && userhome=""
     elif [[ "$user" != [-+]* && ! "$user" =~ ^[[:space:]]*[-+]?[0-9]*$ ]] && command -v getent >/dev/null 2>&1; then
@@ -283,7 +283,7 @@ expand_path() {
     [[ -n "$userhome" ]] && p="${userhome}${rest}"
   fi
 
-  local result="" rest="$p" var
+  local LC_ALL=C result="" rest="$p" var           # in Turkish a regular expression's A to Z has no I
   while [[ "$rest" =~ ^([^$]*)\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(.*)$ ]]; do
     var="${BASH_REMATCH[2]}"
     result+="${BASH_REMATCH[1]}${!var-}"
@@ -632,7 +632,7 @@ prev_mode=open kept_env=()
 if [[ -n "$env_read" ]]; then
   declare -A env_seen=()
   open="" open_keep=""
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     # Inside a value that a bare opening quote began, the lines up to the one
     # that ends with `"` belong to it, as load_env_defaults reads them: carried
     # with their key, or dropped with it. Only the `KEY="` line was kept, so the
@@ -646,9 +646,11 @@ if [[ -n "$env_read" ]]; then
     # Matched as load_env_defaults reads it — no CR, leading space or `export` —
     # and carried forward as written.
     norm="${line%$'\r'}"; norm="${norm#"${norm%%[![:space:]]*}"}"
-    [[ "$norm" =~ ^export[[:space:]]+(.*)$ ]] && norm="${BASH_REMATCH[1]}"
-    [[ "$norm" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
-    k="${BASH_REMATCH[1]}" v0="${BASH_REMATCH[2]}"   # before the next match overwrites them
+    # The value apart from the match: =~ matches no line with half a letter in it, a
+    # Latin-1 one say, and it was dropped without a word.
+    if [[ "$norm" == export[[:space:]]* ]]; then norm="${norm#export}"; norm="${norm#"${norm%%[![:space:]]*}"}"; fi
+    k="${norm%%=*}" v0="${norm#*=}"
+    [[ "$norm" == *=* && "$k" == [A-Za-z_]* && "$k" != *[!A-Za-z0-9_]* ]] || continue
     # A bare opening quote (trailing blanks allowed) opens a multi-line value.
     [[ "$v0" =~ ^\"[[:space:]]*$ ]] && open=1
     if [[ -n "${env_seen[$k]:-}" ]]; then open_keep=""; continue; fi
@@ -717,6 +719,11 @@ printf '  Wrote sandbox.env (portable config).\n'
 #   SANDBOX_WORKDIR=@app                   # named-volume working dir (macOS)
 #   AI_CONTAINER_GROUP_INIT=from:host      # one-time group bootstrap: clean|from:host|from:<group>
 #   REPOS_PATH=/workspace                  # where in-container tools look for repos (default /workspace)
+#   SANDBOX_COPIES=on                      # each container works in copies of its own: on|specs|off
+#   SANDBOX_COPIES_DIR=/abs/path           # where those copies are (default ~/ai-containers-copies)
+#   SANDBOX_COPIES_IGNORED=off             # without the files git ignores (.env, node_modules)
+#   SANDBOX_COPIES_WALL=must               # no copies where the copying cannot be confined: on|must|off
+#   SANDBOX_COPIES_MINUTES=120             # how long making one copy may take, in minutes (default 60)
 #
 # SANDBOX_MODE overrides the portable default (currently "open" in sandbox.env). Options:
 #   restricted  firewall enabled, NET_ADMIN/NET_RAW dropped from the agent shell

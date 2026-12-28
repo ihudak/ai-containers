@@ -15,6 +15,11 @@
 #   runme.sh is regenerated only while it is a launcher project-init.sh wrote,
 #   unedited (launcher-templates/, reconcile_launcher()); an edited one is kept.
 #
+# It writes INTO a project's .ai-containers, and never puts another folder in its place: a
+# container that runs has that folder mounted read-only, and the mount would go with the old
+# one, so that the agent could write what your machine runs next. By the way rsync and the
+# renames here work, the mount holds (measured on Linux and on a Mac).
+#
 # sandbox.conf reconcile:
 #   A project's sandbox.conf is reconciled against this repo's on every sync:
 #   pending migrations/ hooks run, any new upstream keys are appended (a key the
@@ -171,7 +176,7 @@ reconcile_sandbox_conf() {
     # default turned it back on (bugs review PRJ-2/DOC-1). `#key=` and `# key=`
     # only, so an indented example in a comment (`#   openjdk=21.0.11`) hides nothing.
     grep -qE "^(# ?)?${key}=" "$project" 2>/dev/null || added+=("$key")
-  done < <(grep -E '^[A-Za-z0-9_-]+=' "$central" | sed -E 's/^([A-Za-z0-9_-]+)=.*/\1/')
+  done < <(LC_ALL=C grep -E '^[A-Za-z0-9_-]+=' "$central" | LC_ALL=C sed -E 's/^([A-Za-z0-9_-]+)=.*/\1/')
 
   if (( ${#added[@]} > 0 )); then
     {
@@ -396,7 +401,7 @@ warn_host_group() {
     [[ -f "$f" ]] || continue
     mode=portable; [[ "$f" == */sandbox.local.env ]] && mode=local
     val="$(env -u AI_CONTAINER_GROUP bash -c '
-      eval "$(sed -n "/^[A-Za-z_][A-Za-z0-9_]*() *{/,/^}/p" "$1")"
+      eval "$(LC_ALL=C sed -n "/^[A-Za-z_][A-Za-z0-9_]*() *{/,/^}/p" "$1")"
       # A working check, not a name check: a helper the loader calls that was not
       # lifted out is "command not found" with stderr discarded, and the key would
       # read as unset. So the loader must first read a probe back (review of d6dd1e8).
@@ -599,7 +604,7 @@ if [[ ! -f "$projects_conf" ]]; then
 fi
 
 count=0
-while IFS= read -r line || [[ -n "$line" ]]; do
+while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
   # Skip blank lines and comments
   [[ -z "$line" || "$line" == \#* ]] && continue
   sync_one "$line"

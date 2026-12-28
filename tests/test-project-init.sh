@@ -8,6 +8,8 @@ set -uo pipefail
 # mounts them writable and writes into the git repositories it protects there.
 unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=portability.sh
+source "$REPO_DIR/tests/portability.sh"
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
@@ -162,7 +164,12 @@ printf 'CRLF_NOTE_KEY=2\r\n' >> "$SBENV3"
 # A multi-line value, then a key after it: only its `KEY="` line was carried, so
 # the value never closed and swallowed the rest (review of REPO-12).
 printf 'MULTI_NOTE_KEY="\n  first\n  second\n"\nAFTER_MULTI_KEY=3\n' >> "$SBENV3"
-reinit_out="$(printf '%s\n\n\n\n\n\n\n\n\n\n\n' "$PROJ3" | bash "$SCRIPTS/project-init.sh" 2>&1)"
+# One in Latin-1: its é is half a letter in UTF-8. The key was dropped, and with bash 5.1 and
+# 5.2 the one behind a line that ends so.
+printf 'LATIN_NOTE_KEY="caf\351"\nLATIN_END_KEY=caf\351\nAFTER_LATIN_KEY=4\n' >> "$SBENV3"
+# Lines that set nothing are not carried, and a last line that has no end is.
+printf '\n3_NOTE_KEY=1\nDASH-NOTE_KEY=1\nBARE_NOTE_KEY\nLAST_NOTE_KEY=5' >> "$SBENV3"
+reinit_out="$(printf '%s\n\n\n\n\n\n\n\n\n\n\n' "$PROJ3" | LC_ALL="$(p_utf8)" bash "$SCRIPTS/project-init.sh" 2>&1)"
 [[ "$reinit_out" == *"SANDBOX_WORKDIR=@app"*"sandbox.local.env"* ]] \
   && pass "  … and the dropped SANDBOX_WORKDIR is named, with where it belongs" || fail "dropped SANDBOX_WORKDIR not reported"
 grep -qx 'SANDBOX_MODE=restricted' "$SBENV3" && ! grep -qx 'SANDBOX_MODE=open' "$SBENV3" \
@@ -174,6 +181,10 @@ ml="$(awk '/^MULTI_NOTE_KEY="$/ { p = 1 } p { print } p && /^"$/ { exit }' "$SBE
 [[ "$ml" == $'MULTI_NOTE_KEY="\n  first\n  second\n"' ]] && grep -qx 'AFTER_MULTI_KEY=3' "$SBENV3" \
   && pass "  … a multi-line value whole, and the key after it" \
   || fail "re-init and a multi-line value (got: $(tr '\n' ';' < "$SBENV3"))"
+[[ "$(LC_ALL=C grep -a 'LATIN' "$SBENV3")" == $'LATIN_NOTE_KEY="caf\xe9"\nLATIN_END_KEY=caf\xe9\nAFTER_LATIN_KEY=4' ]] && pass "  … a value in Latin-1, and the key after it" \
+  || fail "re-init and a value in Latin-1 (got: $(LC_ALL=C grep -a LATIN "$SBENV3" | cat -v | tr '\n' ';'))"
+[[ "$(grep -E '^(3_|DASH-|BARE_|LAST_)' "$SBENV3")" == LAST_NOTE_KEY=5 ]] && pass "  … a last line without its end, and none that sets nothing" \
+  || fail "re-init and lines that set nothing, or have no end (got: $(grep -E '^(3_|DASH-|BARE_|LAST_)' "$SBENV3" | tr '\n' ';'))"
 grep -qx $'CRLF_NOTE_KEY=2\r' "$SBENV3" && pass "  … a CRLF line as written, CR and all" \
   || fail "re-init did not carry the CRLF line verbatim ($(grep CRLF_NOTE_KEY "$SBENV3" | od -c | head -2 | tr '\n' ' '))"
 # A non-portable SANDBOX_WORKDIR is NOT moved to sandbox.local.env: sandbox.env is

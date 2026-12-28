@@ -159,6 +159,12 @@ _proj_index_tracks "$TMP/ic/.git" "$TMP/icfg"; rc=$?
 mkdir -p "$TMP/icfg/config"
 _proj_index_tracks "$TMP/ic/.git" "$TMP/icfg"; rc2=$?
 check "_proj_index_tracks reads no config that is not a regular file" '[[ "$rc" == "$rc2" && "$rc2" != 2 ]]' "plain $rc, config a directory $rc2 ($_proj_why)"
+# git is run from /, and a TMPDIR that is no whole path is meant from here.
+mkdir -p "$TMP/rel/tmp"; git init -q "$TMP/rel/r"; mkdir "$TMP/rel/r/.ai-containers"; : > "$TMP/rel/r/.ai-containers/x"; git -C "$TMP/rel/r" add -f .ai-containers/x
+got="$(cd "$TMP/rel" && export TMPDIR=tmp && _proj_index_tracks "$TMP/rel/r/.git" "$TMP/rel/r/.git"; printf '%s|%s|%s' "$?" "${_proj_tracked%$'\n'}" "$_proj_why")"
+check "_proj_index_tracks reads an index with a TMPDIR that is no whole path" '[[ "$got" == "0|.ai-containers/x|" ]]' "got '$got'"
+left="$(cd "$TMP/rel" && find . -mindepth 1 -path ./r -prune -o -print | tr '\n' ' ')"
+check "  … and leaves nothing behind" '[[ "$left" == "./tmp " ]]' "there: $left"
 # An object format that passes the name check but that git does not know.
 mkrepo "$TMP/if"; git -C "$TMP/if" config extensions.objectformat md5
 _proj_index_tracks "$TMP/if/.git" "$TMP/if/.git"; rc=$?
@@ -340,9 +346,16 @@ mkeng "$U/two" Dockerfile a.sh
 got="$(unt "$U/two" a.sh b.sh Dockerfile tools.d/t.conf gone.sh)"
 check "untracked note: the synced files the index lacks are counted and named, each in the command" \
   '[[ "$got" == 0 && "$(grep -c "NOTE: two keeps .ai-containers/ in git, but not 2 of the files" "$TMP/unt.out")" == 1 ]] && grep -qx "        git -C $U/two add -f -- .ai-containers/b.sh .ai-containers/tools.d/t.conf" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out")"
+check "untracked note: what to read before git runs there is said" 'grep -qF "with no git: cat -v $U/two/.git/config. To add them:" "$TMP/unt.out"' "$(cat "$TMP/unt.out")"
 git -C "$U/two" add -f -- .ai-containers/b.sh .ai-containers/tools.d/t.conf
 got="$(unt "$U/two" a.sh b.sh Dockerfile tools.d/t.conf gone.sh)"
 check "untracked note: nothing once they are staged" '[[ "$got" == 0 && ! -s "$TMP/unt.out" ]]' "got '$got': $(cat "$TMP/unt.out")"
+# git is started in /, not in the folder the sync was: a version manager that stands in for it
+# reads there which git to run, and an agent writes there.
+mkdir "$TMP/unt-bin"; printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$PWD" "$1" >> "%s"\nexec "%s" "$@"\n' "$TMP/unt-ran" "$(command -v git)" > "$TMP/unt-bin/git"; chmod +x "$TMP/unt-bin/git"
+mkeng "$U/slash" Dockerfile
+got="$(cd "$U/slash" && PATH="$TMP/unt-bin:$PATH" unt "$U/slash" a.sh)"
+check "untracked note: git is started in /" '[[ "$got" == 0 && "$(wc -l < "$TMP/unt-ran")" -ge 3 && -z "$(grep -v $'"'"'^/\t'"'"' "$TMP/unt-ran")" ]] && grep -qF "but not 1 of" "$TMP/unt.out"' "got '$got': $(cat "$TMP/unt.out"); ran: $(tr '\n' ' ' < "$TMP/unt-ran")"
 # A name that only starts or ends like one in the index is not in it.
 mkeng "$U/part" Dockerfile tools.d/t.conf; printf 'x\n' > "$U/part/.ai-containers/t.conf"; printf 'x\n' > "$U/part/.ai-containers/Docker"
 got="$(unt "$U/part" t.conf Docker)"

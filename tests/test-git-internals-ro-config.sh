@@ -469,7 +469,7 @@ printf '# 200\n' > "$R200/c/.git/config.worktree"
 EXTRA_MOUNTS="$R200" launch "$TMP/app"
 # The value is not in the NOTE; the walk names the program where it lies.
 [[ "$LAUNCH_RC" == 0 && "$(wtn200 r/.git)" == *core.fsmonitor* && "$(wtn200 r/.git)" != *fsm200* ]] \
-  && grep -qF "git config --file $R200/r/.git/config.worktree --list" "$ERR" \
+  && grep -qxF "        cat -v $R200/r/.git/config.worktree" "$ERR" \
   && grep -qF "has your host's git run /workspace/r200/fsm200.sh (core.fsmonitor)" "$ERR" \
   && pass "G200 a config.worktree a repository reported before held is named, its keys and the file to review" \
   || fail "G200 config.worktree of an earlier engine (rc=$LAUNCH_RC; stderr: $(grep -A1 -F 'r200/r/.git' "$ERR" | head -4 | tr '\n' ' '))"
@@ -502,7 +502,7 @@ EXTRA_MOUNTS="$R200" launch "$TMP/app"
   && "${G[@]}" init -q "$R200/s" && printf '[core]\n\tsparseCheckout = true\n' > "$R200/s/.git/config.worktree" \
   || { printf 'SCAFFOLD-FAILED: G200 first\n'; exit 1; }
 EXTRA_MOUNTS="$R200" launch "$TMP/app"
-[[ "$LAUNCH_RC" == 0 && "$(grep -cF "git config --file $R200/f/.git/config.worktree --list" "$ERR")" == 1 ]] \
+[[ "$LAUNCH_RC" == 0 && "$(grep -cxF "        cat -v $R200/f/.git/config.worktree" "$ERR")" == 1 ]] \
   && grep -qF 'NOTE: /workspace/r200/f/.git is protected for the first time' "$ERR" && [[ -z "$(wtn200 f/.git)" ]] \
   && pass "G200 a first protection names config.worktree's keys once, in its own NOTE" \
   || fail "G200 first protection (rc=$LAUNCH_RC; stderr: $(grep -A1 -F 'r200/f/.git' "$ERR" | head -6 | tr '\n' ' '))"
@@ -547,7 +547,7 @@ mkdir -p "$L202/l" && : > "$L202/l/sandbox.sh" && : > "$L202/l/sandbox-common.sh
 EXTRA_MOUNTS="$L202" launch "$TMP/app"
 [[ "$LAUNCH_RC" == 0 && "$(ovn202 l/r config 'was not reported before')" == *core.sshcommand* \
    && "$(ovn202 l/r hooks/ 'was not reported before')" == *pre-commit* ]] \
-  && grep -qF "git config --file $L202/l/r/.git/config --list" "$ERR" && grep -qF "ls -l $L202/l/r/.git/hooks" "$ERR" \
+  && grep -qxF "        cat -v $L202/l/r/.git/config" "$ERR" && grep -qF "ls -l $L202/l/r/.git/hooks" "$ERR" \
   && ! grep -qF 'sekrit202' "$ERR" && ! grep -qF 'NOTE: /workspace/ov202/l/clean' "$ERR" \
   && pass "G202 a repository under a read-only overlay has its keys and hooks named, no value; a clean one nothing" \
   || fail "G202 under an overlay (rc=$LAUNCH_RC; stderr: $(grep -A1 -F 'ov202/l' "$ERR" | head -6 | tr '\n' ' '))"
@@ -1370,7 +1370,7 @@ for kind132 in file link; do
   else ln -s "$R132/elsewhere" "$R132/r/.git/.husky"; at132="$R132/r/.git/.husky"; fi
   launch "$R132"
   [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -aF "ERROR:" "$ERR" > "$TMP/e132" && grep -qF "$at132" "$TMP/e132" \
-    && grep -qF "git config --file $R132/r/.git/config --unset core.hooksPath" "$ERR" \
+    && grep -qF " GIT_DIR=/dev/null git config --file $R132/r/.git/config --unset core.hooksPath" "$ERR" \
     && pass "G132 a $kind132 where that directory would be refuses the launch, naming it and the value" \
     || fail "G132 $kind132 there (rc=$LAUNCH_RC; docker ran: $([[ -s "$CAPTURE" ]] && echo yes || echo no); stderr: $(grep -aF -A3 'ERROR' "$ERR" | head -4 | tr '\n' ' '))"
 done
@@ -1713,7 +1713,7 @@ fi
 # loads is judged (perl -I's directory), and a wrapper that changes the
 # directory the program is found from is not followed (GIT-106).
 fns134="$TMP/fns134.sh"
-awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns134"
+awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 || index($0, "_lc() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns134"
 o134="$(bash -c 'source "$1"; for kv in "alias.p|!python3 -W ignore -m nbstripout --x" "alias.q|!perl -I lib t.pl" \
   "alias.r|!node -pe 1" "alias.s|!nice -n 10 ./n.sh" "alias.t|!timeout 10 ./t.sh" "alias.u|!env -u FOO -C /tmp ./e.sh" \
   "diff.d.textconv|sh -c '"'"'pdftotext \$1 -'"'"' -" "alias.f|!f() { ./x; }; f"; do
@@ -1877,7 +1877,7 @@ rm -rf "$TMP/h134" "$TMP/o134"
 # survived every test).
 fns140="$TMP/fns140.sh"
 { for f140 in _utf8_valid _mount_representable; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh"; done
-  for f140 in _term _q _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
+  for f140 in _term _q _lc _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
 mkdir -p "$TMP/g140/.git/hooks" "$TMP/g140/.git/.hooks/x" "$TMP/g140/.git/.pre2/y" || { printf 'SCAFFOLD-FAILED: G140\n'; exit 1; }
 # (Arrays named as the launcher's caller names them: the function keeps a local
 # `pre`, which a caller's array of that name would resolve to.)
@@ -2032,7 +2032,7 @@ rm -rf "$R208"
 # status of 1 would have the one caller drop what is named (feature-gaps
 # review GAP-2, the whole-file run, batch 6, item 1).
 fns300="$TMP/fns300.sh"
-awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns300"
+awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 || index($0, "_lc() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns300"
 o300="$(bash -c 'source "$1"; for v in "!\"./my tools/x.sh\" arg" "!'"'"'./my tools/y.sh'"'"'" "!\"./x\"y" "!\"./unterminated" \
     "!env -S \"./x a\"" "!'"'"'./x'"'"'y" "!'"'"'./unterminated" "!\"./x\""$'"'"'\t'"'"'"a"; do
     o=(); if _git_prog alias.x "$v" o; then printf "%s;" "${o[@]}"; else printf "none;"; fi; printf "|"; done' _ "$fns300" 2>&1)"
@@ -2056,7 +2056,7 @@ rm -f "$fns300"
 # directory is not followed, and an interpreter given no script runs what git
 # hands it.
 fns327="$TMP/fns327.sh"
-awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns327"
+awk 'index($0, "_git_prog() {") == 1 || index($0, "_git_prog_wopt() {") == 1 || index($0, "_git_prog_iopt() {") == 1 || index($0, "_lc() {") == 1 {p = 1} p {print} p && /^}/ {p = 0}' "$ENGINE/sandbox.sh" > "$fns327"
 run327() {  # stdin: `key|value` lines; prints each one's entries, `|` after each
   bash -c 'source "$1"; while IFS= read -r kv; do o=(); if _git_prog "${kv%%|*}" "${kv#*|}" o; then printf "%s;" "${o[@]}"; else printf "none;"; fi; printf "|"; done' _ "$fns327" 2>&1
 }

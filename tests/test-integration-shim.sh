@@ -230,6 +230,15 @@ check "main run: launcher's own --name is stripped, shim's own wins" \
   "run|--label|ai-containers.it-run=unit|--name|it-launch-unit|-d|-i|--rm|-v|/a:/b:ro|ai-sandbox|" \
   "$(shim run -it --rm --name mission-control-99999 -v /a:/b:ro ai-sandbox)"
 
+# lib.sh's launcher_start keeps sandbox.sh in the foreground, as a person's terminal
+# does, so that what it does after the session comes after one. -d would end that.
+check "main run, attached: -it becomes -i alone, name and label as ever" \
+  "run|--label|ai-containers.it-run=unit|--name|it-launch-unit|-i|--rm|ai-sandbox|" \
+  "$(IT_LAUNCH_ATTACHED=1 shim run -it --rm --name shop-1-99999 ai-sandbox)"
+check "main run, attached: -ti too" \
+  "run|--label|ai-containers.it-run=unit|--name|it-launch-unit|-i|--rm|ai-sandbox|" \
+  "$(IT_LAUNCH_ATTACHED=1 shim run -ti --rm ai-sandbox)"
+
 # ── A run that mounts a verify directory waits for the handover ────────────────
 # Detached, sandbox.sh exits the moment the shim returns, and its EXIT trap
 # removes the directory mounted at /run/ai-launcher — while the entrypoint could
@@ -272,6 +281,14 @@ FAKE_RUN_RC=125 FAKE_ROOT_POLLS=99 wait_case "a failed run: no wait, and its sta
   "" 125 run -it --rm "${VMOUNT[@]}" ai-sandbox
 FAKE_RUN_RC=3 wait_case "no verify mount: the run's status is the shim's" \
   "" 3 run -it --rm ai-sandbox
+# Attached, docker run returns when the container is gone, and the launcher's
+# directory is there until then.
+export IT_LAUNCH_ATTACHED=1
+FAKE_ROOT_POLLS=99 wait_case "verify mount, attached: no wait" \
+  "" 0 run -it --rm "${VMOUNT[@]}" ai-sandbox
+FAKE_RUN_RC=7 wait_case "verify mount, attached: the container's status is the shim's" \
+  "" 7 run -it --rm "${VMOUNT[@]}" ai-sandbox
+unset IT_LAUNCH_ATTACHED
 # Bounded by IT_SETTLE: a PID 1 that never leaves root must not hold the case.
 shim_scaffold_ok || exit 1
 : > "$REC"; : > "$REC.polls"

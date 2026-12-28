@@ -225,8 +225,9 @@ _proj_line_re=$'/?\\.ai-containers/? *\r?'
 
 # Every git run here: none of the repository-locating or -c variables of the
 # shell that started the sync (a git hook exports GIT_DIR), which would point
-# the throwaway repository at another.
-_proj_git_env=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE
+# the throwaway repository at another. And from /, not from the folder the sync
+# was started in (sandbox.sh: `_rd_run()` says why).
+_proj_git_env=(sh -c 'cd / && exec env "$@"' _ -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE
   -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE
   -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_CEILING_DIRECTORIES)
 
@@ -258,7 +259,7 @@ _proj_resolve() {
   local _pr_p="$2"
   _pr_out=""
   [[ "$_pr_p" == /* ]] || _pr_p="$1/$_pr_p"
-  IFS= read -r -d '' _pr_out < <(cd -P -- "$_pr_p" 2>/dev/null && printf '%s\0' "$PWD") || { _pr_out=""; return 1; }
+  LC_ALL=C IFS= read -r -d '' _pr_out < <(cd -P -- "$_pr_p" 2>/dev/null && printf '%s\0' "$PWD") || { _pr_out=""; return 1; }
 }
 
 # _proj_gitdir PROJECT OUTVAR — the git directory of the repository whose top is
@@ -357,6 +358,7 @@ _proj_index_tracks() {
   fi
   if [[ ! "$fmt" =~ ^[a-z0-9]{1,16}$ ]]; then _proj_why="its object format is not one git knows"; return 2; fi
   tmpr="$(mktemp -d)" || { _proj_why="no temporary directory"; return 2; }
+  [[ "$tmpr" == /* ]] || tmpr="$PWD/$tmpr"
   rc=0; _ver_run out "${_proj_git_env[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     git init -q --object-format="$fmt" "$tmpr/r" || rc=$?
   if (( rc != 0 )); then
@@ -397,15 +399,15 @@ proj_untracked_note() {
   _proj_index_tracks "$gd" "$cdir" || return 0
   # Looked up, not searched for: the index is the agent's to fill, and matching
   # each file against the whole of a long listing took over ten seconds.
-  while IFS= read -r f; do has["x$f"]=1; done <<<"$_proj_tracked"
+  while LC_ALL=C IFS= read -r f; do has["x$f"]=1; done <<<"$_proj_tracked"
   [[ -n "${has[x.ai-containers/Dockerfile]:-}" ]] || return 0
   for f in "$@"; do
     [[ -f "$project_path/.ai-containers/$f" ]] || continue
     [[ -n "${has["x.ai-containers/$f"]:-}" ]] || lacks+=(".ai-containers/$f")
   done
   (( ${#lacks[@]} )) || return 0
-  printf '  NOTE: %s keeps .ai-containers/ in git, but not %d of the files synced there, so a clone lacks them. git status does not show a file an ignore rule covers, such as a .ai-containers/ line in your global gitignore. To add them:\n' \
-    "$(basename "$project_path")" "${#lacks[@]}"
+  printf '  NOTE: %s keeps .ai-containers/ in git, but not %d of the files synced there, so a clone lacks them. git status does not show a file an ignore rule covers, such as a .ai-containers/ line in your global gitignore. git add runs programs that the settings of the repository name; where an agent can have written there, read them first, with no git: cat -v %q. To add them:\n' \
+    "$(basename "$project_path")" "${#lacks[@]}" "$cdir/config"
   printf '        git -C %q add -f --' "$project_path"
   printf ' %q' "${lacks[@]}"
   printf '\n'

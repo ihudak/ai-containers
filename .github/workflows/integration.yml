@@ -39,6 +39,23 @@ permissions:
   contents: read
 
 jobs:
+  # What makes a container's copy of a repository runs where it can write to that alone
+  # (copy-wall.sh). The hermetic suite has no docker, so there a fake one stands in, and only
+  # this job asks whether the wall holds, on x86_64 and with its 32-bit calls.
+  wall:
+    name: The wall around the copying
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Two cases run copy-make.sh as it was at two commits, with faults it had.
+          fetch-depth: 0
+
+      - name: Run with real docker
+        run: bash tests/wall-on-this-machine.sh
+
   integration:
     name: Integration cases
     runs-on: ubuntu-24.04

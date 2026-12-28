@@ -88,43 +88,9 @@ fmt_epoch() {
     || printf '%s' "$e"
 }
 
-# The repo-volume seeding helper image (`seed_image`) is defined in
-# sandbox-common.sh as a fixed, project-independent name (default
-# "ai-containers-seed", override with REPO_SEED_IMAGE). It is built on demand
-# from Dockerfile.seed below — independent of the (large, slow) sandbox image,
-# which typically does not exist yet when repos are first seeded.
-seed_dockerfile="${_here}/Dockerfile.seed"
-
-# Ensure the seed helper image exists, building it on demand from Dockerfile.seed.
-# If REPO_SEED_IMAGE points at an image that is already present we use it as-is
-# (and never try to build it).
-#
-# Also resolves seed_selinux_opt, which every seed container passes: each one
-# bind-mounts a host path — the source tree, or ~/.ssh for a git repo — and an
-# SELinux daemon denies that to a labelled container
-# (sandbox-common.sh: selinux_security_opt()). Here because every path that runs
-# one comes through here after its arguments are validated and before it creates
-# or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
-seed_selinux_opt=""
-ensure_seed_image() {
-  seed_selinux_opt="$(selinux_security_opt)" || exit 1
-  if docker image inspect "$seed_image" >/dev/null 2>&1; then
-    return
-  fi
-  if [[ -n "${REPO_SEED_IMAGE:-}" ]]; then
-    printf 'ERROR: REPO_SEED_IMAGE="%s" not found. Pull or build it first.\n' "$seed_image" >&2
-    exit 1
-  fi
-  if [[ ! -f "$seed_dockerfile" ]]; then
-    printf 'ERROR: seed helper Dockerfile not found at %s\n' "$seed_dockerfile" >&2
-    exit 1
-  fi
-  printf 'Seed helper image "%s" not found — building it (one-time, ~40MB) ...\n' "$seed_image" >&2
-  if ! docker build -t "$seed_image" -f "$seed_dockerfile" "$_here" >&2; then
-    printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2
-    exit 1
-  fi
-}
+# The helper image (`seed_image`) and ensure_seed_image(), which builds it on
+# demand and sets seed_selinux_opt, are in sandbox-common.sh: copies-lib.sh judges
+# copies in the same image.
 
 is_git_url() {
   case "$1" in
@@ -829,6 +795,26 @@ cmd_rm() {
   printf 'OK: removed repo "%s".\n' "$name"
 }
 
+# _settings_of <checkout>: the file of settings that git goes by in there, from the files, as git
+# finds it: the nearest .git at or above; a file there (a linked worktree, a submodule) names
+# the git directory, and its commondir the one that has the settings. Never by git, which would
+# go by them. 1 where there is none, or it cannot be read.
+_settings_of() {
+  local d="$1" gd said=""
+  while [[ ! -e "$d/.git" && ! -L "$d/.git" ]]; do [[ -n "$d" ]] || return 1; d="${d%/*}"; done
+  gd="$d/.git"
+  if [[ ! -d "$gd" ]]; then
+    [[ -f "$gd" ]] && _ac_read_bounded said head -c 4096 -- "$gd" && [[ "$said" == "gitdir: "* ]] || return 1
+    gd="${said#gitdir: }"; [[ "$gd" == /* ]] || gd="$d/$gd"
+  fi
+  if [[ -f "$gd/commondir" ]]; then
+    _ac_read_bounded said head -c 4096 -- "$gd/commondir" || return 1
+    [[ "$said" == /* ]] || said="$gd/$said"
+    gd="$said"
+  fi
+  gd="$(cd -P -- "$gd" 2>/dev/null && pwd -P)" && [[ -f "$gd/config" ]] && printf '%s' "$gd/config"
+}
+
 # Reset a single registered repo to a clean state (used by cmd_reset).
 reset_one() {
   local name="$1" primary="${2:-}"
@@ -847,7 +833,10 @@ reset_one() {
 
   if [[ "$backend" == "bind" ]]; then
     printf '  %s: bind-mount backend — host source %s is live; not touching host files.\n' "$name" "$source"
-    printf '         Clean it directly, e.g.: git -C %s reset --hard && git -C %s clean -ffdx\n' "$source" "$source"
+    printf '         git there runs programs that the settings of the repository name. Where an agent can have\n'
+    local settings; settings="$(_settings_of "$source")" || settings=""
+    printf '         written to it, read them first, with no git%s\n' "${settings:+: cat -v $(_ac_q "$settings")}"
+    printf '         Then clean it directly, e.g.: git -C %s reset --hard && git -C %s clean -ffdx\n' "$(_ac_q "$source")" "$(_ac_q "$source")"
     return 0
   fi
 

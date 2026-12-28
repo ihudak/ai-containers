@@ -91,7 +91,7 @@ env_key_denied() {
 env_key_portable() {
   case "$1" in
     IMAGE_NAME|AI_CONTAINER_GROUP|SANDBOX_MODE|SANDBOX_WORKDIR|\
-    SANDBOX_GIT_MAX|SANDBOX_LAUNCHER_MAX|\
+    SANDBOX_GIT_MAX|SANDBOX_LAUNCHER_MAX|SANDBOX_COPIES|SANDBOX_COPIES_IGNORED|\
     CONTAINER_CPUS|CONTAINER_MEMORY|CONTAINER_MEMORY_RESERVATION|CONTAINER_MEMORY_SWAP|\
     CONTAINER_NOFILE|CONTAINER_SHM_SIZE|CONTAINER_NAME|\
     REPO_BACKEND|REPOS_PATH|PREVIEW_PORTS|\
@@ -109,8 +109,10 @@ env_key_portable() {
 # GIT_USER_INITIALS (yours, in every branch the workflow
 # plugins create), AI_MACHINE_NAME (this machine's name, shown in the container's
 # status line), COLORTERM and TERM (what your terminal draws), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
-# checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_CONF (a
-# per-invocation override: it is read before these files load).
+# checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_COPIES_DIR
+# (where the copies of your repositories are made, and removed), SANDBOX_COPIES_WALL
+# (whether what makes them is confined), SANDBOX_COPIES_MINUTES (how long that may take on
+# this machine), SANDBOX_CONF (a per-invocation override: it is read before these files load).
 env_key_machine_only() {
   case "$1" in
     EXTRA_MOUNTS|VAULT_PATH|SPECS_PATH|DOCS_PATH|ARCHITECTURE_REPO_PATH|\
@@ -119,7 +121,8 @@ env_key_machine_only() {
     COPILOT_GITHUB_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|GITHUB_TOKEN|REPO_SEED_IMAGE|\
     GITLAB_TOKEN|GITLAB_HOST|HEROKU_API_KEY|\
     GIT_USER_INITIALS|AI_MACHINE_NAME|COLORTERM|TERM|\
-    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_CONF) return 0 ;;
+    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_COPIES_DIR|SANDBOX_COPIES_WALL|\
+    SANDBOX_COPIES_MINUTES|SANDBOX_CONF) return 0 ;;
   esac
   return 1
 }
@@ -213,7 +216,9 @@ load_env_defaults() {
     esac
     [[ "$line" == *=* ]] || continue
     key="${line%%=*}"; val="${line#*=}"
-    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    # A glob, whose ranges are ASCII's: those of a regular expression go by the user's language,
+    # and in Turkish A to Z has no I, so SANDBOX_COPIES and many others were passed over unsaid.
+    [[ "$key" == [A-Za-z_]* && "$key" != *[!A-Za-z0-9_]* ]] || continue
     # A value that is a bare opening quote (`KEY="`, trailing blanks allowed) continues
     # on the following lines, up to the line that ends with the closing quote — so a
     # long list (EXTRA_MOUNTS, REPOS) can be written one entry per line. Every line is
@@ -231,7 +236,7 @@ load_env_defaults() {
         part="${part%$'\r'}"
         part="${part#"${part%%[![:space:]]*}"}"; part="${part%"${part##*[![:space:]]}"}"
         [[ -z "$part" || "$part" == '#'* ]] && continue
-        if [[ "$part" =~ ^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+        if [[ "$part" =~ ^(export[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*)= ]]; then
           printf 'WARNING: %s=" in %s holds a line that looks like an assignment (%s=...); it is read as\n' \
             "$key" "$file" "${BASH_REMATCH[2]}" >&2
           printf '         part of the value. If %s should have ended before it, close the quote.\n' "$key" >&2
@@ -398,7 +403,7 @@ check_config() {
   # Note: grep -oE exits 1 on zero matches; || true prevents that from being
   # swallowed by set -e when the file contains only comments/blanks.
   local dups
-  dups="$(grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
+  dups="$(LC_ALL=C grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
   if [[ -n "$dups" ]]; then
     printf 'ERROR: duplicate key(s) in %s:\n%s\n' "$config_file" "$dups" >&2
     exit 1
@@ -433,7 +438,7 @@ check_config() {
       printf '       Lowercase is not the boolean: it is read as a version.\n' >&2
       exit 1
     fi
-  done < <(grep -E '^[A-Za-z0-9_-]+=' "$config_file")
+  done < <(LC_ALL=C grep -E '^[A-Za-z0-9_-]+=' "$config_file")
 }
 
 # Returns empty string if the key is absent or has no value. The first line that
@@ -641,7 +646,7 @@ sanitize_volume_token() {
 # registry key). Same character class as group names for consistency.
 validate_repo_name() {
   local name="$1"
-  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || {
+  [[ "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 64 ]] || {
     printf "Invalid repo name '%s'. Allowed: lowercase letters, digits, dashes; 1-64 chars; must start with alphanum.\n" "$name" >&2
     return 1
   }
@@ -921,6 +926,45 @@ selinux_security_opt() {
   printf '%s\n' '--security-opt=label=disable'
 }
 
+# ── The seed helper image ────────────────────────────────────────────────────────
+
+# Built on demand from Dockerfile.seed, independent of the (large, slow) sandbox
+# image, which typically does not exist yet when repos are first seeded.
+seed_dockerfile="${script_dir}/Dockerfile.seed"
+
+# Ensure the seed helper image exists, building it on demand from Dockerfile.seed.
+# If REPO_SEED_IMAGE points at an image that is already present we use it as-is
+# (and never try to build it).
+#
+# Also resolves seed_selinux_opt, which every seed container passes: each one
+# bind-mounts a host path — the source tree, or ~/.ssh for a git repo, or a copy to
+# judge — and an SELinux daemon denies that to a labelled container
+# (selinux_security_opt()). Here because every path that runs
+# one comes through here after its arguments are validated and before it creates
+# or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
+# shellcheck disable=SC2034  # read by repo.sh, project.sh and copies-lib.sh
+seed_selinux_opt=""
+ensure_seed_image() {
+  # shellcheck disable=SC2034  # as above
+  seed_selinux_opt="$(selinux_security_opt)" || exit 1
+  if docker image inspect "$seed_image" >/dev/null 2>&1; then
+    return
+  fi
+  if [[ -n "${REPO_SEED_IMAGE:-}" ]]; then
+    printf 'ERROR: REPO_SEED_IMAGE="%s" not found. Pull or build it first.\n' "$seed_image" >&2
+    exit 1
+  fi
+  if [[ ! -f "$seed_dockerfile" ]]; then
+    printf 'ERROR: seed helper Dockerfile not found at %s\n' "$seed_dockerfile" >&2
+    exit 1
+  fi
+  printf 'Seed helper image "%s" not found — building it (one-time, ~40MB) ...\n' "$seed_image" >&2
+  if ! docker build -t "$seed_image" -f "$seed_dockerfile" "$script_dir" >&2; then
+    printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2
+    exit 1
+  fi
+}
+
 # ── Ruby home (~/.rvm) volume ───────────────────────────────────────────────────
 #
 # ~/.rvm is backed by a Docker NAMED VOLUME, not a host bind mount, on EVERY
@@ -1181,7 +1225,8 @@ _seed_proc() {
     [[ -n "${_sp_w[19]:-}" ]] && printf '%s %s' "$1" "${_sp_w[19]}"
     return 0
   fi
-  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || t=""
+  # Its answer counts, whatever its status: on a busy Mac one goes without the other.
+  t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || true
   read -r -a _sp_w <<< "$t"
   (( ${#_sp_w[@]} )) || return 0
   t="${_sp_w[*]}"; printf '%s %s' "$1" "${t// /_}"
@@ -1642,7 +1687,7 @@ validate_group_name() {
     echo "         AI_CONTAINER_GROUP=mine AI_CONTAINER_GROUP_INIT=from:host" >&2
     exit 1
   fi
-  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || {
+  [[ "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 32 ]] || {
     echo "Invalid AI_CONTAINER_GROUP='$(_ac_term "$name")'. Allowed: lowercase letters, digits, dashes; 1-32 chars; must start with alphanum." >&2
     exit 1
   }
@@ -1709,7 +1754,7 @@ group_menu_choices() {
   while IFS= read -r -d '' dir; do
     name="$(basename "$dir")"
     [[ "$name" == "default" || "$name" == "$group" ]] && continue
-    [[ "$name" != host && "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || continue
+    [[ "$name" != host && "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 32 ]] || continue
     printf '%s\n' "$name"
   done < <(find "$HOME/.ai-containers" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null \
            | xargs -0 ls -dt 2>/dev/null \
@@ -1976,6 +2021,12 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
 image_projects_file="${ai_containers_root}/image-projects.conf"
 project_id_key_file="${ai_containers_root}/project-id.key"
 
+# Each folder that a launch of this home has kept container copies in, one a line
+# (copies-lib.sh: `copies_project()`). SANDBOX_COPIES_DIR is each project's own setting, and a
+# launch has to know the others' as well, so that it shows no container their sets.
+# shellcheck disable=SC2034  # consumed by copies-lib.sh and sandbox.sh, which source this file
+copies_dirs_file="${ai_containers_root}/copies-dirs.conf"
+
 # _ac_project_key: the key, 64 hex, made on first use (0600). A complete file is
 # linked into place, so a concurrent build reads all of it or none; where the
 # filesystem has no hard links it is created exclusively instead, and a build
@@ -2064,7 +2115,7 @@ ai_containers_project_record() {
 ai_containers_project_path() {
   local line=""
   [[ -f "$image_projects_file" && -r "$image_projects_file" ]] || return 1
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     [[ "${line%%|*}" == "$1" ]] || continue
     if [[ "$(ai_containers_project_id "${line#*|}")" == "$1" ]]; then printf '%s' "${line#*|}"; return 0; fi
   done < "$image_projects_file"
@@ -2185,6 +2236,51 @@ _ac_q() {
   printf '%q' "$1"
 }
 
+# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it was
+# given itself: "$@", $*, a second one ($2), or a variable that was given one of the first
+# two. sandbox.sh can stand in a variable as well. It goes by the text and not by what bash
+# would make of it, so it can be wrong; an array that is filled over several lines, or bit by
+# bit, can hold them, so it counts as handed on. A line that goes on after a backslash is one; a #
+# begins a comment at the start of a line or behind a blank, and not in $#.
+_runme_drops_args() {
+  LC_ALL=C awk '
+    function used(name) { return "[$]([{]" name "[^A-Za-z0-9_]|" name "([^A-Za-z0-9_]|$))" }
+    function behind_a_call(text,   name) {
+      sub(/;.*/, "", text)
+      name = text
+      while (match(name, /[$][{][A-Za-z_][A-Za-z0-9_]*\[[@*]\]/)) {
+        array[substr(name, RSTART + 2, RLENGTH - 5)] = 1
+        name = substr(name, RSTART + RLENGTH)
+      }
+      if (text ~ /[$][{]?([@*]|2([^0-9]|$))/) hands = 1
+      for (name in given) if (text ~ used(name)) hands = 1
+    }
+    line == "" && /^[[:space:]]*#/ { next }
+    { line = line $0 }
+    /\\$/ { sub(/\\$/, "", line); next }
+    {
+      sub(/(^|[[:space:]])#.*/, "", line)
+      rest = line
+      while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
+        name = substr(rest, RSTART, RLENGTH); more = (name ~ /[+]=$/); sub(/[+]?=$/, "", name)
+        rest = value = substr(rest, RSTART + RLENGTH)
+        sub(/;.*/, "", value)
+        if (value !~ /^["\047(]/) sub(/[[:space:]].*/, "", value)
+        if (more || value !~ /^[(].*[)]/) part[name] = 1; else whole[name] = 1
+        if (value ~ /sandbox\.sh/) path[name] = 1
+        if (value ~ /[$][{]?[@*]/) given[name] = 1
+      }
+      rest = line
+      while ((at = index(rest, "sandbox.sh")) > 0) { calls = 1; rest = substr(rest, at + 10); behind_a_call(rest) }
+      for (name in path) if (match(line, used(name))) behind_a_call(substr(line, RSTART + RLENGTH - 1))
+      line = ""
+    }
+    END {
+      for (name in array) if (name in part || !(name in whole)) hands = 1
+      exit !(calls && !hands)
+    }' "$1" 2>/dev/null
+}
+
 # _ac_term <text>: an image's label or name rendered for the terminal, control
 # and bidi characters replaced (labels are whoever built the image's to write).
 _ac_term() {
@@ -2252,6 +2348,14 @@ ai_containers_provenance_labels() {   # <dir> [<iso-8601 utc>] → one --label a
 # review GIT-26). The command is exec'd in the process substitution, so the kill
 # reaches the process blocked in open, not a shell above it.
 _ac_read_secs=3
+# What timeout(1) does, for perl -e: <seconds> <command>…, with its status, or 124 where it was
+# ended. For a system without timeout(1), as a Mac before macOS 27 that has no coreutils of
+# Homebrew's: perl is there on each. No blank in it, since callers split it into words.
+#   The command has a process group of its own, so that what it has started ends with it. A
+# Ctrl-C does not come to that group, so it is handed on; and perl then dies of it itself, or
+# bash would take it as dealt with and go on.
+# shellcheck disable=SC2016  # perl's variables
+_ac_perl_timeout='$t=shift;$p=fork;exit(125)if(!defined($p));if(!$p){setpgrp(0,0);exec{$ARGV[0]}(@ARGV);exit(127)}setpgrp($p,0);$SIG{ALRM}=sub{kill(-9,$p);waitpid($p,0);exit(124)};$SIG{INT}=$SIG{TERM}=$SIG{HUP}=sub{kill(-9,$p);$SIG{$_[0]}=q(DEFAULT);kill($_[0],$$)};alarm($t);waitpid($p,0);exit($?&127?128+($?&127):$?>>8)'
 _ac_read_bounded() {
   local -n _arb_out=$1
   local _arb_fd _arb_p _arb_l="" _arb_rc=0
@@ -2278,7 +2382,7 @@ _ac_read_bounded() {
 # fix). Fails when <ref> is not there; returns 2 when the bound was reached.
 _ac_packed_ref() {
   local -n _apr_out=$1
-  local _apr_fd _apr_p _apr_l _apr_rc=0 _apr_end=$(( SECONDS + _ac_read_secs ))
+  local LC_ALL=C _apr_fd _apr_p _apr_l _apr_rc=0 _apr_end=$(( SECONDS + _ac_read_secs ))
   _apr_out=""
   exec {_apr_fd}< <(exec cat -- "$2" 2>/dev/null) || return 1
   _apr_p=$!

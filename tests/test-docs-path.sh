@@ -5,7 +5,7 @@
 set -uo pipefail
 # Hermetic: the developer's own pointers must not reach a launch — sandbox.sh
 # mounts them writable and writes into the git repositories it protects there.
-unset VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR REPO_VOLUME_PREFIX
+unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTRA_MOUNTS REPOS SANDBOX_ENV_FILE SANDBOX_WORKDIR REPO_VOLUME_PREFIX
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=portability.sh
@@ -387,6 +387,22 @@ else
   fail "a DIFFERENT git repository colliding on 'docs' is still refused (rc=$RC)"
 fi
 teardown
+
+# Case 19: an @ further on in an address is no user's name, so what stands behind it is no host;
+# and the port that a way in has anyway says nothing.
+for url19 in "https://evil.example/x@example.org/team/docs refused" "ssh://git@example.org:22/team/docs.git re-points"; do
+  setup
+  mkdir -p "$TMP/app" "$TMP/other"
+  register_git_repo docs ssh://git@example.org/team/docs.git "$TMP/docsco"
+  ( cd "$TMP/other" && git init -q && git remote add origin "${url19% *}" ) >/dev/null 2>&1
+  export DOCS_PATH="$TMP/other" REPOS="docs:rw"
+  run_sandbox "$TMP/app"
+  got19=neither
+  if [[ "$RC" -ne 0 ]] && grep -q "name 'docs' is used by" "$ERR"; then got19=refused
+  elif [[ "$RC" -eq 0 ]] && grep -qx "DOCS_PATH=/workspace/docs" "$CAPTURE" && ! grep -q "$TMP/other:" "$CAPTURE"; then got19=re-points; fi
+  [[ "$got19" == "${url19##* }" ]] && pass "a checkout of ${url19% *}: $got19" || fail "a checkout of ${url19% *}: $got19 (rc=$RC)"
+  teardown
+done
 
 # GIT-25: the checkout's origin is read from its config FILE, bounded and with
 # no includes, never by running git there. `git remote get-url` read the

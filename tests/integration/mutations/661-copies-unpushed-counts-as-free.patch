@@ -1,0 +1,12 @@
+# case: 661-copies-taken-again
+# what: a set counts as free whatever was found in it: 'the next launch is not handed the set with the commit' goes red, since it gets set 1
+#
+diff --git a/copies-lib.sh b/copies-lib.sh
+index 988319f2..a61c00f0 100644
+--- a/copies-lib.sh
++++ b/copies-lib.sh
+@@ -1168,3 +1168,3 @@ _copies_sum() {
+   _copies_line="$(_ac_term "$text")"
+-  [[ -z "$text" ]]
++  return 0 # MUTATION: free, whatever was found
+ }

@@ -33,12 +33,12 @@ mkdir -p "$TMP/fp/wtc" && "${G[@]}" -C "$TMP/fp/wtc" init -q && "${G[@]}" -C "$T
 "${G[@]}" -C "$TMP/fp/wtc" config --worktree filter.x.smudge 'x-smudge'
 EXTRA_MOUNTS="$TMP/fp" launch "$TMP/app"
 grep -qF 'filter.x.smudge' <<<"$(grep -A1 -F 'NOTE: /workspace/fp/wtc/.git is protected for the first time, and its config' "$ERR")" \
-  && grep -qF "git config --file $TMP/fp/wtc/.git/config.worktree --list" "$ERR" \
+  && grep -qxF "        cat -v $TMP/fp/wtc/.git/config.worktree" "$ERR" \
   && pass "G26 a key set only in config.worktree is named, with config.worktree to review" \
   || fail "G26 config.worktree key (stderr: $(grep -A4 'wtc/.git is protected' "$ERR" | tr '\n' ' '))"
 nl26="$(grep -A1 -F 'NOTE: /workspace/fp/r/.git is protected for the first time, and its config' "$ERR" | tail -1)"
 [[ "$nl26" == *core.sshcommand* && "$nl26" == *core.fsmonitor* && "$nl26" == *filter.lfs.clean* && "$nl26" == *alias.sh* ]] \
-  && grep -qF "git config --file $TMP/fp/r/.git/config --list" "$ERR" \
+  && grep -qxF "        cat -v $TMP/fp/r/.git/config" "$ERR" \
   && pass "G26 the first protection names the keys that run programs, and how to review them" \
   || fail "G26 first-protection NOTE (got: $nl26; stderr: $(grep -A3 'first time' "$ERR" | tr '\n' ' '))"
 # An alias that is no shell command is a git command, which may run a program
@@ -133,7 +133,7 @@ EXTRA_MOUNTS="$TMP/ep" launch "$TMP/app"
 k93="$(grep -A1 -F 'NOTE: /workspace/ep/r/.git was protected by an earlier launch that did not report it, and its config sets' "$ERR" | tail -1)"
 h93="$(grep -A1 -F 'NOTE: /workspace/ep/r/.git was protected by an earlier launch that did not report it, and its hooks/' "$ERR" | tail -1)"
 [[ "$LAUNCH_RC" == 0 && "$k93" == *core.sshcommand* && "$h93" == *pre-commit* ]] \
-  && grep -qF "git config --file $TMP/ep/r/.git/config --list" "$ERR" && grep -qF "ls -l $TMP/ep/r/.git/hooks" "$ERR" \
+  && grep -qxF "        cat -v $TMP/ep/r/.git/config" "$ERR" && grep -qF "ls -l $TMP/ep/r/.git/hooks" "$ERR" \
   && pass "G93 a repository protected before the record existed gets its keys and hooks named" \
   || fail "G93 earlier-protected repository not reported (rc=$LAUNCH_RC; stderr: $(grep -A2 'NOTE' "$ERR" | tr '\n' ' '))"
 ! grep -qF 'NOTE: /workspace/ep/clean' "$ERR" && ! grep -qF 'sekrit93' "$ERR" && ! grep -q 'for the first time' "$ERR" \
@@ -341,6 +341,10 @@ a94="$(sed -n '/WARNING: the session made .git files or links/,/Check where each
 [[ "$r94" == *"$TMP/ps/hook/.git"* && "$r94" != *"$TMP/ps/wt/.git"* && "$a94" == *"$TMP/ps/wt/.git"* && "$a94" != *"$TMP/ps/hook/.git"* ]] \
   && pass "G94 a new repository and a new .git file are named under their own WARNINGs" \
   || fail "G94 records under the wrong WARNING (repositories: $(tr '\n' ' ' <<<"$r94"); files: $(tr '\n' ' ' <<<"$a94"))"
+# It takes nothing out, and says so: "the next launch protects them" was read as if it did.
+[[ "$w94" == *"cat -v <the folder>/config"*"The next launch keeps containers from changing them, but takes nothing out."* && "$w94" != *'launch protects'* ]] \
+  && pass "G94 how to look at them is said, and that the next launch leaves in what they hold" \
+  || fail "G94 the end of the WARNING (warning: $(tr '\n' ' ' <<<"$w94"))"
 [[ "$w94" == *"$TMP/ps/rl/.git"* ]] \
   && pass "G94 a .git link there at launch and repointed in the session is named" \
   || fail "G94 repointed .git link not named (warning: $(tr '\n' ' ' <<<"$w94"))"
@@ -684,20 +688,20 @@ unal332; grep -vF " wt:$O332/l/w/.git" "$rec332" > "$rec332.n"; mv "$rec332.n" "
 printf '[alias]\n\tlate = log\n' >> "$D332/late/.git/config.worktree"
 EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
 [[ "$LAUNCH_RC" == 0 && "$(al332 al332/only/.git)" == *"Its config sets: alias.st $pa332." ]] \
-  && grep -qF "git config --file $D332/only/.git/config --get-regexp '^alias\\.'" "$ERR" \
+  && grep -qxF "        cat -v $D332/only/.git/config" "$ERR" \
   && pass "G332 a repository an earlier engine reported has its aliases named once, with the command that shows them" \
-  || fail "G332 aliases of one reported before (rc=$LAUNCH_RC; got: $(al332 al332/only/.git); stderr: $(grep -F -- '--get-regexp' "$ERR" | head -2 | tr '\n' ' '))"
+  || fail "G332 aliases of one reported before (rc=$LAUNCH_RC; got: $(al332 al332/only/.git); stderr: $(grep -F 'cat -v' "$ERR" | head -2 | tr '\n' ' '))"
 [[ "$(al332 al332/both/.git)" == *"Its config sets: alias.co $pa332." && "$(al332 al332/many/.git)" == *"alias.p10 $pa332, and 1 more." ]] \
   && pass "G332 … only those: a shell command was named before; ten at most, and a count" \
   || fail "G332 what is named for one reported before (both: $(al332 al332/both/.git); many: $(al332 al332/many/.git))"
 [[ "$(al332 al332/wtc/.git)" == *"Its config sets: alias.wa $pa332." ]] \
-  && grep -qF "git config --file $D332/wtc/.git/config.worktree --get-regexp '^alias\\.'" "$ERR" \
+  && grep -qxF "        cat -v $D332/wtc/.git/config.worktree" "$ERR" \
   && pass "G332 … those of a config.worktree whose keys a launch has named, too" \
   || fail "G332 a named config.worktree's alias (got: $(al332 al332/wtc/.git))"
 [[ "$(al332 ov332/l/r/.git)" == *"Its config sets: alias.ov $pa332." && "$(al332 ov332/l/w/.git)" == *"Its config sets: alias.ow $pa332." ]] \
-  && ! grep -qF "$O332/l/r/.git/config.worktree --get-regexp" "$ERR" && ! grep -qF 'alias.zo' "$ERR" \
+  && ! grep -qxF "        cat -v $O332/l/r/.git/config.worktree" "$ERR" && ! grep -qF 'alias.zo' "$ERR" \
   && pass "G332 … and those of one under a read-only overlay, its config.worktree whether a launch named keys there or not; only a file that is there is in the command" \
-  || fail "G332 overlay repositories reported before (r: $(al332 ov332/l/r/.git); w: $(al332 ov332/l/w/.git); stderr: $(grep -F 'ov332' "$ERR" | grep -F -- '--get-regexp' | tr '\n' ' '))"
+  || fail "G332 overlay repositories reported before (r: $(al332 ov332/l/r/.git); w: $(al332 ov332/l/w/.git); stderr: $(grep -F 'ov332' "$ERR" | grep -F 'cat -v' | tr '\n' ' '))"
 [[ "$(grep -A1 -F 'NOTE: /workspace/al332/late/.git/config.worktree, which no launch has named before, sets' "$ERR" | tail -1)" == *"programs: alias.late $pa332." \
    && "$(grep -cF 'alias.late' "$ERR")" == 1 ]] \
   && ! grep -qF 'NOTE: /workspace/al332/none/.git' "$ERR" && ! grep -qF 'alias.zz' "$ERR" && rec332 al: "$D332/none/.git" \
@@ -785,20 +789,20 @@ EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
 [[ "$LAUNCH_RC" == 0 && "$(fp332 bad)" == *"programs: (config, $ur332." ]] \
   && ! rec332 '' "$D332/bad/.git" && ! rec332 al: "$D332/bad/.git" \
   && grep -qF 'run git there; the next launch names what it sets.' "$ERR" \
-  && ! grep -qF "git config --file $D332/bad/.git/config --list" "$ERR" \
+  && ! grep -qxF "        cat -v $D332/bad/.git/config" "$ERR" \
   && pass "G332 a config git cannot parse is named as not checked by the first protection, with what to do and no command that fails on it, and is not recorded as named" \
   || fail "G332 an unparsable config (rc=$LAUNCH_RC; got: $(fp332 bad); record: $(grep -cF "$D332/bad/.git" "$rec332") lines)"
 # Which file it was is said, and the command that shows the other is still
 # printed; with neither readable there is no command, and no line that
 # announces one.
-b332="$(grep -A3 -F 'NOTE: /workspace/al332/bb/.git is protected for the first time, and its config' "$ERR")"
+b332="$(grep -A4 -F 'NOTE: /workspace/al332/bb/.git is protected for the first time, and its config' "$ERR")"
 c332="$(grep -A5 -F 'NOTE: /workspace/al332/cwb/.git is protected for the first time, and its config' "$ERR")"
 t332="$(grep -A5 -F 'NOTE: /workspace/al332/two/.git is protected for the first time, and its config' "$ERR")"
-[[ "$b332" == *'git could not read config, config.worktree, which it reads for that git directory'* && "$b332" != *'review them on the host'* \
-   && "$c332" == *'git could not read config.worktree, which'* && "$c332" == *"git config --file $D332/cwb/.git/config --list"* \
-   && "$c332" != *"cwb/.git/config.worktree --list"* && "$c332" == *"alias.cw $pa332"* \
-   && "$t332" == *'git could not read config, which'* && "$t332" == *"git config --file $D332/two/.git/config.worktree --list"* \
-   && "$t332" != *"two/.git/config --list"* ]] \
+[[ "$b332" == *'git could not read config, config.worktree, which it reads for that git directory'* && "$b332" == *'If it is damaged, do not repair it: make a fresh clone'* && "$b332" != *'review them on the host'* \
+   && "$c332" == *'git could not read config.worktree, which'* && "$c332"$'\n' == *"cat -v $D332/cwb/.git/config"$'\n'* \
+   && "$c332" != *"cat -v $D332/cwb/.git/config.worktree"* && "$c332" == *"alias.cw $pa332"* \
+   && "$t332" == *'git could not read config, which'* && "$t332" == *"cat -v $D332/two/.git/config.worktree"* \
+   && "$t332"$'\n' != *"cat -v $D332/two/.git/config"$'\n'* ]] \
   && pass "G332 … the file git could not read is named, and only the command for one it can read is printed" \
   || fail "G332 which file is unread (both: $(tr '\n' ' ' <<<"$b332"); config.worktree: $(tr '\n' ' ' <<<"$c332"); config: $(tr '\n' ' ' <<<"$t332"))"
 # The directory is recorded all the same, for the scan (G333); and one read
@@ -822,8 +826,8 @@ h332="$(grep -cF 'bad/.git is protected for the first time, and its hooks/' "$ER
 grep -vF " al:$O332/l/k/.git" "$rec332" > "$rec332.n"; mv "$rec332.n" "$rec332"; printf '[core\n' > "$O332/l/k/.git/config.worktree"
 EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
 k332="$(grep -A7 -F 'NOTE: /workspace/ov332/l/k/.git was reported by an earlier launch, which named no alias but a shell' "$ERR")"
-[[ "$k332" == *"Its config sets: (config.worktree, $ur332, alias.kk $pa332."* && "$k332" == *"git config --file $O332/l/k/.git/config --get-regexp"* \
-   && "$k332" != *"l/k/.git/config.worktree --get-regexp"* && "$k332" == *'git could not read config.worktree, which'* ]] \
+[[ "$k332" == *"Its config sets: (config.worktree, $ur332, alias.kk $pa332."* && "$k332"$'\n' == *"cat -v $O332/l/k/.git/config"$'\n'* \
+   && "$k332" != *"cat -v $O332/l/k/.git/config.worktree"* && "$k332" == *'git could not read config.worktree, which'* ]] \
   && ! rec332 al: "$O332/l/k/.git" \
   && pass "G332 … for one reported before, the command for the file git can read is printed, and only that" \
   || fail "G332 a readable config beside an unparsable config.worktree, reported before (got: $(tr '\n' ' ' <<<"$k332"))"
@@ -892,7 +896,7 @@ printf '[core\n' >> "$D332/old/.git/config"
 EXTRA_MOUNTS="$D332" launch "$TMP/app"
 [[ "$(al332 al332/old/.git)" == *"Its config sets: (config, $ur332." ]] && ! rec332 al: "$D332/old/.git" \
   && grep -qF 'of what it sets, a later launch names only the aliases.' <<<"$(grep -A8 -F 'NOTE: /workspace/al332/old/.git was reported by an earlier launch' "$ERR")" \
-  && ! grep -qF "git config --file $D332/old/.git/config --get-regexp" "$ERR" \
+  && ! grep -qxF "        cat -v $D332/old/.git/config" "$ERR" \
   && [[ "$(grep -A5 -F 'NOTE: /workspace/al332/old/.git was reported by an earlier launch' "$ERR")" != *'review them on the host'* ]] \
   && cp "$TMP/old332.cfg" "$D332/old/.git/config" && EXTRA_MOUNTS="$D332" launch "$TMP/app" \
   && [[ "$(al332 al332/old/.git)" == *"Its config sets: alias.so $pa332." ]] && rec332 al: "$D332/old/.git" \
@@ -1194,44 +1198,55 @@ n337() { grep -F -A2 "$1" <<<"$w337" | grep -cF 'its way goes through /proc, whi
   || fail "G340 G343 per launch (rc=$LAUNCH_RC; $(grep -F -e 'diff.tool' -e 'layout' <<<"$w337" | head -3 | tr '\n' ' '))"
 rm -rf "$D337"
 
-# ── G350: a value that ends in half a letter hides nothing ──────────────────
-# bash before 5.3 takes the byte after an unfinished UTF-8 letter for its rest, the NUL that
-# ends the value too, and read then gave two records as one. Only under a UTF-8 language.
-mkdir -p "$TMP/ps350"
-sess350="cd '$TMP/ps350' && git init -q a && printf '[submodule \"x\"]\n\tupdate = \351\n[core]\n\tfsmonitor = ./x350\n' >> a/.git/config
+# ── G350: a value or a name that ends in half a letter hides nothing ─────────
+# As a Latin-1 é does. bash before 5.3 takes the byte after an unfinished UTF-8 letter for its
+# rest, the NUL that ends the value too, and read then gave two records as one: only under a
+# UTF-8 language, as a user's machine has one. So a repository that the session made went without
+# its WARNING, and `git status` there ran the program. The quotes of the session's text are
+# written \042, which tests/falsify/derive-targets.sh can read.
+u350="$(p_utf8)"; D350="$TMP/ps350"
+s350="cd '$D350' && git init -q a && printf '[submodule \042x\042]\n\tupdate = foo\351\n[core]\n\tfsmonitor = ./x350\n' >> a/.git/config
 git init -q b && printf '[core]\n\tfsmonitor = ./x350\n' >> b/.git/config"
-for l350 in C.UTF-8 C; do
-  rm -rf "$TMP/ps350"; mkdir -p "$TMP/ps350"
-  LC_ALL="$l350" FAKE_SESSION="$sess350" EXTRA_MOUNTS="$TMP/ps350" launch "$TMP/app"
+[[ -n "$u350" ]] || printf 'SKIP: G350 half a letter in a UTF-8 language: none is here\n'
+for l350 in $u350 C; do
+  rm -rf "$D350"; mkdir -p "$D350"
+  LC_ALL="$l350" FAKE_SESSION="$s350" EXTRA_MOUNTS="$D350" launch "$TMP/app"
   w350="$(LC_ALL=C sed -n '/WARNING: the session made git repositories/,/Review them on the host/p' "$ERR")"
-  [[ "$LAUNCH_RC" == 0 && "$w350" == *"$TMP/ps350/b/.git (config: core.fsmonitor)"* && "$w350" == *"$TMP/ps350/a/.git (config: core.fsmonitor)"* ]] \
+  [[ "$LAUNCH_RC" == 0 && "$w350" == *"$D350/b/.git (config: core.fsmonitor)"* && "$w350" == *"$D350/a/.git (config: core.fsmonitor)"* ]] \
     && pass "G350 a repository of the session whose key stands behind such a value is named (LC_ALL=$l350)" \
     || fail "G350 a key behind such a value, after the session (LC_ALL=$l350, rc=$LAUNCH_RC; warning: $(LC_ALL=C tr '\n\351' ' ?' <<<"$w350"))"
+  # Three files that name a remote, the first with such a name, where the disk takes it.
+  mkdir "$D350/a/.git/remotes"; f350=$'a\351'; p_half_names "$TMP" || f350=a
+  for n350 in "$f350" b c; do printf 'URL: x\n' > "$D350/a/.git/remotes/$n350"; done
+  LC_ALL="$l350" EXTRA_MOUNTS="$D350" launch "$TMP/app"
+  LC_ALL=C grep -a -A1 -F "/workspace/ps350/a/.git is protected for the first time" "$ERR" | LC_ALL=C grep -qaF 'programs: core.fsmonitor.' \
+    && pass "G350 … and by the first launch that protects it (LC_ALL=$l350)" \
+    || fail "G350 a key behind such a value, at a launch (LC_ALL=$l350, rc=$LAUNCH_RC; $(LC_ALL=C grep -a -A1 -F 'ps350/a' "$ERR" | head -3 | tr '\n' ' '))"
+  n350="$(LC_ALL=C grep -a "$D350/a/.git (" "$ERR")"
+  [[ "$n350" == *remotes/a* && "$n350" == *remotes/b* && "$n350" == *remotes/c* ]] \
+    && pass "G350 … and each file in remotes/ is, behind such a name too (LC_ALL=$l350)" \
+    || fail "G350 remotes/ (LC_ALL=$l350, rc=$LAUNCH_RC; $(LC_ALL=C cat -v <<<"$n350"))"
 done
-LC_ALL=C.UTF-8 EXTRA_MOUNTS="$TMP/ps350" launch "$TMP/app"
-LC_ALL=C grep -a -A1 -F "/workspace/ps350/a/.git " "$ERR" | LC_ALL=C grep -qaF 'programs: core.fsmonitor.' \
-  && pass "G350 … and at the next launch" \
-  || fail "G350 a key behind such a value, at a launch (rc=$LAUNCH_RC; $(LC_ALL=C grep -a -A1 -F 'ps350/a' "$ERR" | head -3 | tr '\n' ' '))"
-rm -rf "$TMP/ps350"
+rm -rf "$D350"
 # The others that read what a repository holds up to a NUL: one value of a config, the address of
 # origin, files that name a remote, and where a directory lies.
 R350="$TMP/r350"; mkdir -p "$R350/.git/remotes" "$R350/"$'d\351' 2>/dev/null || true
 printf '[core]\n\thooksPath = h\351\n[remote "origin"]\n\turl = u\351\n\turl =\n' > "$R350/.git/config"
 for n350 in $'a\351' $'b\351' c; do : > "$R350/.git/remotes/$n350" 2>/dev/null || true; done
-got350="$(load_fn _git_config_get; load_fn _checkout_origin_url; load_fn _git_legacy_list; load_fn _cd_bash
-  _git_usable() { return 0; }; _timeout_prefix() { :; }; _git_file_config() { local f="$1"; shift; git config --file "$f" "$@"; }
-  declare -A _git_legacy_seen=() _git_legacy_full=()
-  export LC_ALL=C.UTF-8
-  _git_config_get v "$R350/.git/config" core.hooksPath || v="unset"; printf '%s|' "$v"
-  _checkout_origin_url "$R350" || printf unknown; printf '|'
-  _git_legacy_list "$R350/.git" l || l="none"; LC_ALL=C; l="${l//[!,]/}"; LC_ALL=C.UTF-8; printf '%s|' "$(( ${#l} + 1 ))"
-  _cd_bash d "$R350/"$'d\351' || d="failed"; printf '%s' "${d##*/}")"
-if [[ -d "$R350/"$'d\351' ]]; then
+if [[ -z "$u350" || ! -d "$R350/"$'d\351' ]]; then
+  printf 'SKIP: G350 the other reads: no UTF-8 language here, or a disk that takes no name that is not UTF-8\n'
+else
+  got350="$(load_fn _git_config_get; load_fn _checkout_origin_url; load_fn _config_origin_url; load_fn _git_legacy_list; load_fn _cd_bash
+    _git_usable() { return 0; }; _timeout_prefix() { :; }; _git_file_config() { local f="$1"; shift; git config --file "$f" "$@"; }
+    declare -A _git_legacy_seen=() _git_legacy_full=()
+    export LC_ALL="$u350"
+    _git_config_get v "$R350/.git/config" core.hooksPath || v="unset"; printf '%s|' "$v"
+    _checkout_origin_url "$R350" || printf unknown; printf '|'
+    _git_legacy_list "$R350/.git" l || l="none"; LC_ALL=C; l="${l//[!,]/}"; LC_ALL="$u350"; printf '%s|' "$(( ${#l} + 1 ))"
+    _cd_bash d "$R350/"$'d\351' || d="failed"; printf '%s' "${d##*/}")"
   # An empty address behind another one empties the list, as git reads it.
   [[ "$got350" == $'h\351|unknown|3|d\351' ]] && pass "G350 … nor does one hide another value, a file, or where a directory lies" \
     || fail "G350 the other reads (got: $(printf %q "$got350"))"
-else
-  printf 'SKIP: G350 the other reads: this disk takes no name that is not UTF-8\n'
 fi
 rm -rf "$R350"
 

@@ -38,11 +38,13 @@ trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chmod -R u+rwx "$TMP" 2>/dev/null; r
 
 export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
-unset CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
+unset SANDBOX_COPIES CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
       SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE SANDBOX_GIT_MAX SANDBOX_LAUNCHER_MAX
 # The repositories below are made with the test's own identity, never the host's.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-G=(git -c user.email=t@example.invalid -c user.name=t -c init.defaultBranch=main)
+# After a commit a new git (seen with 2.98) tidies up in the background, and takes away a
+# worktrees/<name> with no gitdir, which some fixtures make: in 13 of 60 tries before the launch.
+G=(git -c user.email=t@example.invalid -c user.name=t -c init.defaultBranch=main -c maintenance.auto=false -c gc.auto=0)
 CAPTURE="$TMP/docker-args.txt"
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/docker" <<DOCKER

@@ -30,7 +30,7 @@ statements() {
 }
 
 seen=0
-for f in sandbox.sh sandbox-common.sh extract-discovery.sh repo.sh; do
+for f in sandbox.sh sandbox-common.sh extract-discovery.sh repo.sh copies-lib.sh; do
   [[ -f "$ENGINE_DIR/$f" ]] || { fail "SCAFFOLD: $f not found under $ENGINE_DIR"; continue; }
   while IFS= read -r st; do
     seen=$((seen + 1))

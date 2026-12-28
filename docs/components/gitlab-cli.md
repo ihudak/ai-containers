@@ -80,7 +80,7 @@ Add its host name to `allowlist-domains.d/custom.txt` and rebuild. Then log in w
 
 ### First, once per repository, on the host
 
-The first time glab runs in a repository, it notes in `.git/config` which remote is the GitLab project. In the container that file is read-only, for every repository that exists when the container starts, and glab stops there with `could not write config file .git/config: Device or resource busy`. So write the note yourself, on the host, before you start the container:
+The first time glab runs in a repository, it notes in `.git/config` which remote is the GitLab project. In the container that file is read-only, for every repository that exists when the container starts, and glab stops there with `could not write config file .git/config: Device or resource busy`. So write the note yourself, on the host, while no container has this folder open ([why](../security.md#git-on-your-machine-while-a-container-runs)):
 
 ```bash
 git config remote.origin.glab-resolved-base base

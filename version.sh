@@ -153,7 +153,7 @@ _ver_read() {
 # prints and git's ref-name check does not cover, so either could hold an
 # escape sequence for the terminal, or a credential line (ENV-10).
 _ver_ok() {
-  [[ "$1" =~ ^[A-Za-z0-9._+-]{1,128}$ ]]
+  [[ -n "$1" && "$1" != *[!A-Za-z0-9._+-]* && ${#1} -le 128 ]]
 }
 
 # _ver_term <path>: a path fit for the terminal, for the NOTEs below. The agent
@@ -226,9 +226,12 @@ _ver_git_version() (
   # removed on every way out of this subshell, a SIGPIPE at the answer's printf
   # included; git runs in it too, further down.
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-version.XXXXXX" 2>/dev/null)" || exit
+  [[ "$tmp" == /* ]] || tmp="$PWD/$tmp"
   trap 'rm -rf "$tmp"' EXIT
   _ver_dir="$tmp"
   d="$(cd "$dir" 2>/dev/null && pwd -P)" || exit
+  # From here on, git too, from / (sandbox.sh: `_rd_run()` says why).
+  cd / || exit
   while [[ ! -e "$d/.git" ]]; do
     [[ -n "$d" ]] || exit
     d="${d%/*}"

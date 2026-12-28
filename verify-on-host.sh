@@ -208,7 +208,7 @@ floor_git_dir() {
   if [[ -L "$dot" ]]; then
     ptr="$(readlink "$dot")" || ptr=""
   elif [[ -f "$dot" ]]; then
-    IFS= read -r ptr < "$dot" || [[ -n "$ptr" ]] || ptr=""
+    LC_ALL=C IFS= read -r ptr < "$dot" || [[ -n "$ptr" ]] || ptr=""
     ptr="${ptr%$'\r'}"
     if [[ "$ptr" != "gitdir: "* ]]; then
       FLOOR_GIT_WHY="$dot is a file that names no git directory (no 'gitdir: ' line)"
@@ -224,11 +224,11 @@ floor_git_dir() {
     FLOOR_GIT_WHY="$dot points at $ptr, which is not a directory"
     return 1
   fi
-  if [[ -f "$pphys/config" ]] && git config --file "$pphys/config" --get core.worktree >/dev/null 2>&1; then
+  if [[ -f "$pphys/config" ]] && GIT_DIR=/dev/null own_git config --file "$pphys/config" --get core.worktree >/dev/null 2>&1; then
     FLOOR_GIT_WHY="its git directory $pphys sets core.worktree, as a submodule checkout's does: a way back to the checkout that the container, which has it at /w, cannot follow; run Phase 5 from the superproject or a clone"
     return 1
   fi
-  if ! cphys="$(cd "$REPO_ROOT" && c="$(git rev-parse --git-common-dir 2>/dev/null)" && cd "$c" && pwd -P)"; then
+  if ! cphys="$(cd "$REPO_ROOT" && c="$(own_git rev-parse --git-common-dir 2>/dev/null)" && cd "$c" && pwd -P)"; then
     FLOOR_GIT_WHY="git finds no repository through $dot"
     return 1
   fi
@@ -433,10 +433,10 @@ else
     # HEAD^ is the right fallback rather than an error: on main, "this change" is
     # the last commit, and for a merge commit HEAD^ is the previous main — the
     # same push semantics hermetic-checks.yml uses when there is no PR base.
-    gate_head_sha="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
-    gate_base_ref="$(git -C "$REPO" merge-base HEAD origin/main 2>/dev/null || true)"
+    gate_head_sha="$(own_git -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
+    gate_base_ref="$(own_git -C "$REPO" merge-base HEAD origin/main 2>/dev/null || true)"
     if [[ -z "$gate_base_ref" || "$gate_base_ref" == "$gate_head_sha" ]]; then
-      gate_base_ref="$(git -C "$REPO" rev-parse --verify -q HEAD^ 2>/dev/null || true)"
+      gate_base_ref="$(own_git -C "$REPO" rev-parse --verify -q HEAD^ 2>/dev/null || true)"
     fi
     if [[ -z "$gate_base_ref" || "$gate_base_ref" == "$gate_head_sha" ]]; then
       phase_fail 5 "no usable BASE_REF for the schema gate (origin/main is HEAD or absent, and HEAD^ does not resolve) — refusing to run it against HEAD itself, which would compare a commit to itself and silently verify nothing"
@@ -655,8 +655,8 @@ fi
 # a developer's machine, which is where the surprise was. tests/bash-dialect-lint.sh
 # keeps its own tracked-only default for exactly that reason and is handed this
 # list explicitly instead.
-vh_tracked_scripts()   { ( cd "$REPO_ROOT" 2>/dev/null && git ls-files '*.sh' 2>/dev/null ); }
-vh_untracked_scripts() { ( cd "$REPO_ROOT" 2>/dev/null && git ls-files --others --exclude-standard '*.sh' 2>/dev/null ); }
+vh_tracked_scripts()   { ( cd "$REPO_ROOT" 2>/dev/null && own_git ls-files '*.sh' 2>/dev/null ); }
+vh_untracked_scripts() { ( cd "$REPO_ROOT" 2>/dev/null && own_git ls-files --others --exclude-standard '*.sh' 2>/dev/null ); }
 vh_all_scripts()       { { vh_tracked_scripts; vh_untracked_scripts; } | sort -u; }
 
 if want_phase 7; then

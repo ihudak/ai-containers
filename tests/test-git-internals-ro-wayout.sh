@@ -387,7 +387,7 @@ rm -rf "$R184" "$TMP/co184" "$TMP/dot184"
 # spelled; no command under a read-only overlay, and no removal where the
 # overlays are not all known yet (while a mount is scanned, and in the search
 # just before docker, which runs outside the pass that knows them).
-for f in _term _q _cd_bash _cd_wt_loc _cd_refs_loc _cd_refs_say _cd_under_ro _cd_cmd _cd_way_out; do load_fn "$f"; done
+for f in _term _q _lc _like _cd_bash _cd_wt_loc _cd_refs_loc _cd_refs_say _cd_under_ro _cd_cmd _cd_way_out; do load_fn "$f"; done
 if ! declare -F _cd_way_out >/dev/null; then
   fail "G185 sandbox.sh has no _cd_way_out()"
 else
