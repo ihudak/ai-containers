@@ -20,7 +20,7 @@ unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTR
 REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)"
 
 cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
-  on specs_only label_and_name record_until_the_end free_again
+  on specs_only label_and_name record_until_the_end free_again moved_by_hand
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
   for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
@@ -853,6 +853,65 @@ silent_on() { if grep -qF -e "$2" "$ERR"; then fail "$1: it says: $(grep -F -e "
 nothing_made() {  # <what>: no set, and nobody has one
   if [[ -z "$(find "$SETS" -mindepth 2 -maxdepth 2 ! -name .sets 2>/dev/null)" && -z "$(held bookstore)" ]]; then pass "$1"
   else fail "$1: $(find "$SETS" -mindepth 1 -maxdepth 3 | tr '\n' ' ')"; fi
+}
+
+# A project whose folder was moved by hand gets new sets under its new name: the first launch
+# says where the old ones are, and does nothing about it.
+case_moved_by_hand() {
+  local gone="is not there any more" tail="If this is the same project, end this container and take them along: ./copies.sh gc here, then ./project.sh mv"
+  world
+  printf 'echo x > "%s/bookstore/1/bookstore/note.txt"\n' "$SETS" > "$FAKE/session"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  silent_on "moved_by_hand: the premise: a first set, and nobody else's" "$gone"
+  rm "$FAKE/session"; launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  mv "$DEV/bookstore" "$DEV/books"; LAUNCHER="$DEV/books/.ai-containers"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  says "moved_by_hand: the old sets are named, with the command that takes them along" \
+    "COPIES: $DEV/bookstore had 2 sets of copies, and $gone. $tail $DEV/bookstore $DEV/books in your ai-containers folder"
+  is "moved_by_hand: in one line, and the launch goes on with a set of its own" "0 1 yes" "$RC $(grep -c "$gone" "$ERR") $([[ -d "$SETS/books/1/books" ]] && echo yes)"
+  is "moved_by_hand: the old ones are as they were" "x $DEV/bookstore/.ai-containers" "$(cat "$SETS/bookstore/1/bookstore/note.txt") $(cat "$SETS/bookstore/.sets/project")"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  silent_on "moved_by_hand: once" "$gone"
+
+  # Another project that is there no more had the same specs, and is not this one.
+  project shop; LAUNCHER="$DEV/shop/.ai-containers"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  silent_on "moved_by_hand: a project that only has the same specs is not named" "$gone"
+  # Where the project's own folder was not copied, the specs are all there is to go by.
+  rm -rf "${DEV:?}/shop" "${SETS:?}/shop" "${SETS:?}/bookstore/1/bookstore" "${SETS:?}/bookstore/2/bookstore"
+  project shop; LAUNCHER="$DEV/shop/.ai-containers"
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
+  is "moved_by_hand: but where nothing else can tell" 1 "$(grep -c "^COPIES: $DEV/bookstore had 2 sets of copies, and $gone. If " "$ERR")"
+
+  # The setup alone was moved, and the folder that it left is copied from its new place.
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  mkdir "$DEV/setup"; mv "$DEV/bookstore/.ai-containers" "$DEV/setup/"; LAUNCHER="$DEV/setup/.ai-containers"
+  printf 'EXTRA_MOUNTS=%s:copy\n' "$DEV/bookstore" > "$LAUNCHER/sandbox.local.env"
+  launch SANDBOX_COPIES=on restricted ..
+  says "moved_by_hand: the setup alone" \
+    "COPIES: $DEV/bookstore had 1 set of copies, and has no .ai-containers any more. $tail $DEV/bookstore $DEV/setup in your ai-containers folder"
+
+  # No address to go by: the name. And a name that would do something to the terminal.
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  rm -rf "${SETS:?}/bookstore/.sets/1/container"; mkdir "$DEV/new"; mv "$DEV/bookstore" "$DEV/new/"; LAUNCHER="$DEV/new/bookstore/.ai-containers"
+  launch SANDBOX_COPIES=on restricted ..
+  is "moved_by_hand: by its name, where no address is known" 1 "$(grep -c "^COPIES: $DEV/bookstore had 1 set of copies" "$ERR")"
+  rm -rf "${SETS:?}"/bookstore_*; printf '%s\n' "$DEV"/$'od\e[31md/.ai-containers' > "$SETS/bookstore/.sets/project"
+  launch SANDBOX_COPIES=on restricted ..
+  is "moved_by_hand: an odd name is made safe, and right in the command" "1 0 1" \
+    "$(grep -cF "COPIES: $DEV/od?[31md had 1 set" "$ERR") $(grep -c $'\e' "$ERR") $(grep -cF "mv \$'$DEV/od\\E[31md' $DEV/new/bookstore in" "$ERR")"
+
+  # Not where the old place is there, or holds no set.
+  world
+  launch SANDBOX_COPIES=on restricted ..
+  mkdir "$DEV/new"; cp -Rp "$DEV/bookstore" "$DEV/new/books"; LAUNCHER="$DEV/new/books/.ai-containers"
+  launch SANDBOX_COPIES=on restricted ..
+  silent_on "moved_by_hand: a second clone beside the first is no move" "$gone"
+  rm -rf "${SETS:?}/books" "${SETS:?}/bookstore/1" "${SETS:?}/bookstore/.sets/1" "${DEV:?}/bookstore"
+  launch SANDBOX_COPIES=on restricted ..
+  silent_on "moved_by_hand: nor is a folder named that holds no set" "$gone"
 }
 
 case_one_copy_for_two_names() {

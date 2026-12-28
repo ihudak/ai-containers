@@ -153,7 +153,7 @@ print_table() {
 }
 
 cmd_list() {
-  local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints="" mend=""
+  local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints="" ahead="" mend=""
   local -a found outside=() holders=()
   for arg in "$@"; do
     case "$arg" in
@@ -218,6 +218,7 @@ cmd_list() {
       [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
       [[ -z "${COPIES_COMMANDS[/$name]:-}" ]] \
         || hints+="  $(copies_again "$n"), then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
+      [[ -z "${COPIES_AHEAD[/$name]:-}" ]] || ahead+="  $(copies_again "$n"), then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_AHEAD[/$name]}"$'\n'
       [[ -z "${COPIES_MEND[/$name]:-}" ]] || mend+="${COPIES_MEND[/$name]}"
     done
   done
@@ -230,6 +231,9 @@ cmd_list() {
   if [[ -n "$hints" ]]; then
     printf '\nA branch that is checked out in a linked worktree holds its set, and a later\ncontainer cannot remove that folder. Push what is in there first: what is changed\nthere stays, and holds the set too. Once the branch is merged, or its work is not\nneeded (branch -D also drops what is not pushed), these let go of it:\n'
     while LC_ALL=C IFS= read -r thing; do [[ -z "${thing// }" ]] || printf '%s\n' "$thing"; done <<< "$hints"
+  fi
+  if [[ -n "$ahead" ]]; then
+    printf '\nA set whose default branch has commits that origin'"'"'s does not have is not free: the\nnext container would start on them. This gives them a branch of their own, with a name of\nyours for NAME, and loses nothing:\n%s' "$ahead"
   fi
   if [[ -n "$mend" ]]; then
     printf '\nA set with a log of HEAD that cannot be read is never free until somebody mends that.\n'
@@ -372,7 +376,12 @@ cmd_gc() {
     else kept+=("  set $n: $(in_short)"); copies_release "$n"; fi
   done
   if (( ${#kept[@]} > 0 )); then printf 'Kept:\n'; printf '%s\n' "${kept[@]}"; fi
-  if (( ${#held[@]} == 0 )); then printf 'Nothing to remove.\n'; return 0; fi
+  if (( ${#held[@]} == 0 )); then
+    printf 'Nothing to remove.\n'
+    [[ "${kept[*]}" != *'No space left on device'* ]] && { (( ${#kept[@]} == 0 )) || copies_room; } \
+      || printf 'The disk of %s is full, so the sets could not be looked at.\nFree a few MB on that disk first, and run this again.\n' "$(_ac_term "$COPIES_PROJECT")"
+    return 0
+  fi
   printf 'About to remove:\n%s' "$offers"
   [[ -n "$yes" ]] || confirm "Remove $(all_of "${held[@]}")?" " — pass --yes to proceed non-interactively" || exit 1
   drop "${held[@]}"

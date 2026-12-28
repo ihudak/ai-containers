@@ -72,6 +72,8 @@ mkdir -p "$FAKE" "$WS" "$HOME" "$TMPDIR" "$TMP/bin" "$TMP/orig" "$TMP/remote" "$
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 # shellcheck source=lib-git-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+# shellcheck source=lib-copies.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-copies.sh"
 git_config_isolate "$TMP/gitconfig" || scaffold "git configuration"
 git() {
   case "$1 ${2:-}" in
@@ -181,10 +183,10 @@ engine_in() {
 O="$TMP/orig" LAUNCHER="$TMP/orig/bookstore/.ai-containers"
 original "$O/bookstore"; original "$O/specs"
 printf 'secret\n' > "$O/bookstore/local.env"
-mkdir "$TMP/template"
+mkdir "$TMP/template" "$TMP/for"
 for r in bookstore specs; do
-  "$ENGINE_DIR/copy-make.sh" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
-  # These cases fetch and push in a copy on this machine, where copy-make.sh leaves no address
+  "$ENGINE_DIR/copy-make.sh" --for-container="$TMP/for/$r" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+  # These cases push in a copy on this machine, where copy-make.sh leaves no address
   # that leads to no other one.
   git -C "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
 done
@@ -217,6 +219,12 @@ world() {
   rm -f "${FAKE:?}"/{silent,ps-hangs,dies,during}
   : > "$FAKE/log"; : > "$FAKE/containers"
 }
+# from_container <n> <repository> <git arguments>: git in a copy as the set's container has it.
+from_container() {
+  own "$P/$1/$2"
+  copy_git "$P/$1/$2" "$TMP/for/$2" "$(git -C "$O/$2" remote get-url origin)" "$TMP/from-container" "${@:3}" >"$TMP/g.out" 2>&1 \
+    || scaffold "git ${*:3} as in the container of $P/$1/$2: $(tr '\n' ' ' < "$TMP/g.out")"
+}
 looks() { local n; n="$(grep -c '^run ' "$FAKE/log")"; printf '%s' "${n:-0}"; }
 container() { printf 'bookstore/%s|%s|%s\n' "$1" "$owner" "$2" >> "$FAKE/containers"; }   # <n> <name>
 edit() { own "$P/$1"; printf 'more\n' >> "$P/$1/${2:-bookstore}/a.txt"; }                 # <n> [<repository>]
@@ -227,8 +235,16 @@ branch() {  # <n> <branch> <commits not pushed> [<repository>]
 }
 # remember <n>…: as a launch does when its container has ended.
 remember() {
-  bash -c 'set -euo pipefail; source "$1/copies-lib.sh"; copies_project "$1"; for n in "${@:2}"; do copies_remember "$n"; done' _ "$LAUNCHER" "$@" \
-    || scaffold "copies_remember $*"
+  # shellcheck disable=SC2016  # the shell that is started expands it
+  bash -c 'set -euo pipefail; source "$1/copies-lib.sh"; copies_project "$1"
+    for n in "${@:2}"; do
+      # On a busy Mac a look can fail that does well a moment later.
+      for try in 1 2 3; do
+        ! copies_remember "$n" || continue 2
+        _copies_sum || true; echo "set $n, look $try: ${_copies_line:-free, but there was no answer to keep}" >&2; sleep 2
+      done
+      exit 1
+    done' _ "$LAUNCHER" "$@" 2>"$TMP/remember.err" || scaffold "copies_remember $*: $(tr '\n' ' ' < "$TMP/remember.err")"
 }
 
 # ── Running it ───────────────────────────────────────────────────────────────
@@ -382,7 +398,7 @@ done
 echo 'ref: refs/heads/feat/zurück' > "$h"; cli list; is "list_in_use: any other name" " bookstore feat/zurück in use" "$(in_use)"
 is "list_in_use: nobody looks" 0 "$(looks)"
 
-world 1; branch 1 feat/x 0; g "$P/1/bookstore" push -q origin HEAD:feat/x; g "$P/1/bookstore" fetch -q
+world 1; branch 1 feat/x 0; g "$P/1/bookstore" push -q origin HEAD:feat/x; from_container 1 bookstore fetch -q
 edit 1 specs; cli list
 is "list_states: pushed, and an edit on main" "1    -          specs       main    1 file changed
                 bookstore   feat/x  all pushed, branch remains" "$(sed -n '2,3p' <<< "$OUT")"
@@ -399,7 +415,7 @@ is "list_states: several things, each on a line of its own; and no branch" "    
                                     2 new files" "$(sed -n '3,5p' <<< "$OUT")"
 world 1; for i in 1 2 3 4 5 6 7; do g "$P/1/specs" branch "b$i"; done; cli list
 says "list_states: where there are many, how many more" "and 2 more (shown by ./copies.sh rm 1)"
-says_not "list_states: which are not shown" b6 b7
+says_not "list_states: which are not shown" "branch b6" "branch b7"
 world 1; edit 1; g "$P/1/bookstore" stash; : > "$P/1/bookstore/.git/index.lock"
 git -C "$P/1/bookstore" rev-parse HEAD > "$P/1/bookstore/.git/MERGE_HEAD"; cli list
 says "list_states: a stash, a merge, a git that was stopped" "1 stash" "merge half done" "index.lock left by a git that was stopped"
@@ -685,6 +701,35 @@ world 1; lossy 1; tty 'yes\n' 'edit 1 specs' rm 1
 is "changed_meanwhile: rm: also in a set with unfinished work: status 1" 1 "$RC"; there "changed_meanwhile: rm: which stays" "$P/1/bookstore/other.env"
 world 1 2; tty 'yes\n' 'edit 1' gc
 is "changed_meanwhile: gc: status 1" 1 "$RC"; there "changed_meanwhile: gc: the set stays" "$P/1/bookstore/a.txt"; there "changed_meanwhile: gc: with the other" "$P/2/bookstore/a.txt"
+# A link in a copy's .git, through which git on the host writes: the list names it and warns, gc
+# leaves the set, and rm takes the link and not the file that it names.
+echo mine > "$TMP/victim"; world 1 2; ln -s "$TMP/victim" "$P/1/specs/.git/FETCH_HEAD"; mkdir -p "$P/.sets/1/container/specs" "$P/.sets/1/as-made/specs"
+echo config > "$P/.sets/1/container/specs/mounts"; cp "$P/1/specs/.git/config" "$P/.sets/1/as-made/specs/config"
+cli list; says "linked: the list names it" "a link in its .git: FETCH_HEAD" "WARNING: $P/1/specs/.git has links that were not there when it was made: FETCH_HEAD." "writes through them into the files that they name"
+cli gc --yes; is "linked: gc keeps the set" "0|1" "$RC|$(cd "$P" && echo [0-9]*)"; says "linked: and says why" "set 1: specs, on main: a link in its .git: FETCH_HEAD"
+tty 'yes\n' '' rm 1; is "linked: rm removes it, and not what it names" "0||mine" "$RC|$(ls "$P")|$(cat "$TMP/victim")"; says "linked: rm said it before" "a link in its .git: FETCH_HEAD"
+# Commits on main that origin's main does not have, pushed as they are.
+world 1; commit_in "$P/1/bookstore" b.txt; g "$P/1/bookstore" push -q origin main:feat/x
+cli list; says "ahead: the list says it, and what to do" "main has 1 commit that is not on origin's" "A set whose default branch has commits that origin's does not have is not free" \
+  "  ./runme.sh --copy 1, then in the folder of bookstore:
+    git switch -c NAME main && git branch -f --no-track main origin/main"
+cli gc --yes; is "ahead: gc leaves it" "0|1" "$RC|$(cd "$P" && echo [0-9]*)"
+# A full disk, by a head that cannot write: gc says why it finds nothing; rm needs no look.
+mkdir -p "$TMP/no-room"; printf '#!/bin/sh\ncase "$*" in *zero*) echo "No space left on device" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$(type -P head)" > "$TMP/no-room/head"; chmod +x "$TMP/no-room/head"
+world 1; edit 1; PATH="$TMP/no-room:$PATH" cli gc --yes; says "no_room: gc" "Nothing to remove." "The disk of $P is full, so the sets could not be looked at." "Free a few MB on that disk first, and run this again."
+cli gc --yes; says_not "no_room: nor where there is room" "is full"
+# project.sh says of a set as a whole what this script does, in words of its own.
+heads() {  # <status of copies_describe>
+  bash -c 'fn() { awk -v f="$2() {" "index(\$0, f) == 1 { p = 1 } p { print } p && /^}/ { exit }" "$1"; }
+    eval "$(fn "$1/copies.sh" describe; fn "$1/project.sh" _prj_set_look)"
+    copies_describe() { return "$gives"; }; _ac_term() { printf "%s" "$1"; }
+    gives="$2" COPIES_PROJECT=/x COPIES_NAMES=(a) states=() scratch="$3" _prj_sets_tmp="$3/heads"; declare -A _prj_set_was=()
+    one="$(describe 1)"; _prj_set_look 1 || true
+    printf "%s|%s" "${one#*): }" "${_prj_set_text#*) }"' _ "$ENGINE_DIR" "$1" "$TMP"
+}
+is "heads: nothing unfinished" "nothing unfinished|— nothing unfinished" "$(heads 0)"
+is "heads: unfinished" "unfinished work|— UNFINISHED WORK" "$(heads 1)"
+is "heads: not checked" "it could not be checked whole, and can hold work that is not listed here|— NOT CHECKED, so it can hold work that is not listed" "$(heads 2)"
 # Nor what is written into one set while the one before it is being removed.
 REAL_RM="$(type -P rm)"; export REAL_RM
 for how in 'rm 1 2 3' gc; do
@@ -709,6 +754,22 @@ is "rm_not_checked: a yes counts: they were told" 0 "$RC"; not_there "rm_not_che
 if [[ "$(id -u)" != 0 ]]; then
   world 1 2; chmod 500 "$P"; tty 'yes\n' '' rm 1; chmod 700 "$P"
   is "rm_stuck: what cannot be removed: status 1" 1 "$RC"; says "rm_stuck: it is said" "ERROR: "; says_not "rm_stuck: and not called removed" "Removed set 1."
+fi
+# On a Mac a launch locks what an agent could write there past a read-only mount, and one that was
+# killed leaves the lock, with which rm -rf stops. It goes with the copy, and stays elsewhere.
+if [[ "$OSTYPE" == darwin* ]]; then
+  locked() {
+    world 1; g="$P/1/bookstore"; : > "$g/.git/config.worktree"; echo ./ > "$g/.git/commondir"
+    chflags uchg "$g/.git/config" "$g/.git/config.worktree" "$g/.git/commondir" "$P/1/specs/.git/config"
+  }
+  locked; if command rm -rf "${P:?}/1" 2>/dev/null; then fail "locked: the premise: rm -rf stops there"; fi
+  locked; cli gc --yes; is "locked: gc removes such a set" "0|" "$RC|$(ls "$P")"
+  locked; git init -q "$g/.claude/inner"; mkdir -p "$g/.claude/tree"; echo 'gitdir: ../inner/.git' > "$g/.claude/tree/.git"; chflags uchg "$g/.claude/inner/.git/config" "$g/.claude/tree/.git"
+  echo mine > "$TMP/locked"; ln -s "$TMP/locked" "$g/.git/FETCH_HEAD"; ln -s "$TMP/locked" "$g/link.env"; chflags uchg "$TMP/locked"
+  tty 'yes\n' '' rm 1; is "locked: rm as well, with what is locked further in" "0|" "$RC|$(ls "$P")"
+  is "locked: a file that a link names keeps its lock" "uchg mine" "$(stat -f %Sf "$TMP/locked") $(cat "$TMP/locked")"; chflags nouchg "$TMP/locked"
+  locked; chflags uchg "$P"; tty 'yes\n' '' rm 1; chflags nouchg "$P"
+  is "locked: one that cannot be removed: status 1" 1 "$RC"; says "locked: and what is left is named" "cannot be removed whole; what is left: $P/1"
 fi
 
 # ── gc ───────────────────────────────────────────────────────────────────────

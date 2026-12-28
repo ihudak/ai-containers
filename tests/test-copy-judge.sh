@@ -93,7 +93,7 @@ walk() {
   local dir="$1" since="" f at to="$TMP/walk/0" why
   while (( $# > 0 )); do [[ "$1" != --ignored ]] || since="${2:-}"; shift; done
   rm -f "${TMP:?}/walk/0.later"
-  if (cd -- "$dir" && LC_ALL=C find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END %s\0' "$dir" >> "$to.found"
+  if (cd -- "$dir" && LC_ALL=C find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD -o -type l -path '*/.[gG][iI][tT]/*' \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END %s\0' "$dir" >> "$to.found"
   else IFS= read -r why < "$TMP/walk/err"; printf 'FAILED %s\0' "$why" >> "$to.found"; return 0; fi
   [[ "$since" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
   while IFS= read -r -d '' f; do
@@ -340,7 +340,7 @@ expect "git_dir: one that leads nowhere" 'HEAD|.|none-yet' 'WORK|.|change|3' 'WO
 for to in ../a.txt /etc/hosts refs $'refs/heads/main\n'; do
   world "head_link_${to//[!a-z]/_}"; rm "$W/.git/HEAD"; ln -s "$to" "$W/.git/HEAD"
   judge "$W"
-  expect "git_dir: a HEAD that is another link (${to//$'\n'/?})" 'WORK|.|unread|".git/HEAD" is a link*'
+  expect "git_dir: a HEAD that is another link (${to//$'\n'/?})" 'WORK|.|unread|".git/HEAD" is a link*' 'WORK|.|link|HEAD'
 done
 world bare_link; git clone -q --bare "$W.git" "$W/ignored/b.git"; rm "$W/ignored/b.git/HEAD"; ln -s refs/heads/none "$W/ignored/b.git/HEAD"
 [[ "$(git -C "$W/ignored/b.git" rev-parse --git-dir 2>/dev/null)" == . ]] || fail "git_dir: the premise, git takes a folder with such a HEAD"
@@ -494,15 +494,15 @@ expect "allowed: one that is tracked counts" 'HEAD|.|main' 'WORK|.|change|1' DON
 # A repository inside, a linked worktree or a submodule is no reason for bash to go
 # through the whole index: with 50,000 files that took two seconds. Counted in
 # steps of the script, not in time, which depends on the machine.
-world many; mkdir "$W/many"; for (( i = 0; i < 3000; i++ )); do : > "$W/many/$i"; done
+world many; mkdir "$W/many"; for (( i = 0; i < 4000; i++ )); do : > "$W/many/$i"; done
 g "$W" add many; git clone -q "$TMP/world.git" "$W/sub" 2>/dev/null; g "$W" update-index --add --cacheinfo "160000,$(git -C "$W" rev-parse HEAD),sub"
 g "$W" commit -qm many; g "$W" push -q origin main; g "$W" worktree add -q --detach .claude/worktrees/x; git init -q "$W/vendor/y"
 g "$W" update-index --assume-unchanged many/7; printf 'x\n' > "$W/many/7"
 # The trace gets a descriptor of its own: the script reads what its gits say.
 traced() { OUT="$(bash -c 'exec 9>"$1"; BASH_XTRACEFD=9; set -x; . "${@:2}"' _ "$TMP/steps" "$SCRIPT" "$W" "$@" 2>"$TMP/err")"; RC=$?; steps="$(grep -c '^+' "$TMP/steps")"; }
 traced
-expect "many: one edit among 3000 files" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|.claude/worktrees/x|-' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
-(( steps > 100 && steps < 3000 )) && pass "many: the script takes no step for each file ($steps in all)" || fail "many: $steps steps for 3000 files"
+expect "many: one edit among 4000 files" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|.claude/worktrees/x|-' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
+(( steps > 100 && steps < 4000 )) && pass "many: the script takes no step for each file ($steps in all)" || fail "many: $steps steps for 4000 files"
 # All of them with another change time than in the index, as after a cp -Rp.
 g "$W" worktree remove --force .claude/worktrees/x; cp -Rp "$W" "$TMP/many_touched"; W="$TMP/many_touched"; traced
 expect "many: the same, each file with another change time" 'HEAD|.|main' 'WORK|.|change|1' 'HEAD|sub|main' 'HEAD|vendor/y|main' DONE
@@ -535,7 +535,7 @@ JUDGED=("$W"); walked "fifo: one in an ignored folder"
 world fifo_index; mv "$W/.git/index" "$W/.git/index.was"; mkfifo "$W/.git/index"
 judge_fifo "one as .git/index" "$W/.git/index"
 world fifo_link; mv "$W/.git/index" "$W/.git/index.was"; mkfifo "$TMP/pipe"; ln -s "$TMP/pipe" "$W/.git/index"
-judge_fifo "a link to one" "$TMP/pipe"
+judge_fifo "a link to one" "$TMP/pipe" 'WORK|.|link|index'
 
 mkdir -p "$TMP/no_git/sub"
 judge "$TMP/no_git"
@@ -620,7 +620,7 @@ expect "launch: nor one in a repository inside that names the one around it" 'HE
   'WORK|vendor/y|unread|*'
 printf './\n' > "$TMP/dot"; rm -f "${W:?}/vendor/y/.git/commondir"; ln -s "$TMP/dot" "$W/.git/commondir"
 judge "$W"
-expect "launch: nor a link to such a file" 'WORK|.|unread|".git/commondir" is a link*'
+expect "launch: nor a link to such a file" 'WORK|.|unread|".git/commondir" is a link*' 'WORK|.|link|commondir'
 rm -f "${W:?}/.git/commondir"; mkfifo "$W/.git/commondir"
 judge_fifo "one as .git/commondir" "$W/.git/commondir"
 
@@ -1426,10 +1426,42 @@ judge "$W"
 expect "near: the same by file://" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
 g "$W" remote set-url near git@example.invalid:x/y.git
 judge "$W"
-expect "near: a remote on another machine" 'HEAD|.|main' DONE
+expect "near: a remote on another machine" 'HEAD|.|main' 'WORK|.|ahead|main: 1' DONE
 g "$W" config remote.near.pushurl "$TMP/near.other"
 judge "$W"
 expect "near: one that pushes to a folder" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
+
+# What is pushed, but to another branch than the default one: nothing would be lost, and whoever
+# works there next would start on it.
+world ahead; commit_in "$W" b.txt; g "$W" push -q origin main:feat/x
+judge "$W"; expect "ahead: a commit on main that is pushed to another branch" 'HEAD|.|main' 'WORK|.|ahead|main: 1' DONE
+judge "$W" --first; expect "ahead: --first says it as well" 'HEAD|.|main' 'WORK|.|ahead|main: 1'
+g "$W" checkout -qb feat/y; g "$W" pack-refs --all
+judge "$W"; expect "ahead: also where another branch is checked out" 'HEAD|.|feat/y' 'WORK|.|branch|feat/y' 'WORK|.|ahead|main: 1' DONE
+g "$W" checkout -q main; g "$W" branch -qD feat/y; commit_in "$W" c.txt
+judge "$W"; expect "ahead: with one that is not pushed at all, that is said" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
+g "$W" push -q origin main:feat/x; judge "$W"; expect "ahead: two" 'HEAD|.|main' 'WORK|.|ahead|main: 2' DONE
+g "$W" worktree add -q "$W/.claude/worktrees/x" -b x origin/main; g "$W" checkout -q --detach origin/main; g "$W/.claude/worktrees/x" checkout -q main; g "$W" branch -qD x
+judge "$W"; expect "ahead: main is where it is checked out" 'HEAD|.|-' 'HEAD|.claude/worktrees/x|main' 'WORK|.claude/worktrees/x|ahead|main: 2' DONE
+g "$W" worktree remove "$W/.claude/worktrees/x"; g "$W" checkout -q main; g "$W" push -q origin main; judge "$W"; expect "ahead: merged, it is free" 'HEAD|.|main' DONE
+world ahead_behind; g "$W" branch old; commit_in "$W" b.txt; g "$W" push -q origin main; g "$W" reset -q --hard old; g "$W" branch -qD old
+judge "$W"; expect "ahead: one that only lacks commits is free" 'HEAD|.|main' DONE
+world ahead_inner; git clone -q "$TMP/world.git" "$W/vendor/y"; commit_in "$W/vendor/y" b.txt; g "$W/vendor/y" update-ref refs/remotes/origin/feat/x main
+judge "$W"; expect "ahead: a repository inside is nobody's start" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+# copy-make.sh takes every address out of a copy's own settings. It leaves this text where the
+# original's was a server's, and another where it was not, or where there was none.
+none=file:///nonexistent/fetch-and-push-from-the-container
+for f in "$none" "$none/a-folder" "$none/" "$none-x" file:///nonexistent/other; do
+  world "fork_${f//[!a-z0-9]/_}"; g "$W" checkout -qb feat/x; commit_in "$W" b.txt; g "$W" update-ref refs/remotes/fork/feat/x feat/x; g "$W" config remote.fork.url "$f"
+  judge "$W"
+  if [[ "$f" == "$none" ]]; then expect "fork: a branch pushed to one alone holds the set, not its commits" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' DONE
+  else expect "fork: pushed to what was no server's: $f" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'WORK|.|commits|feat/x: 1' DONE; fi
+done
+g "$W" config remote.fork.url "$none"; g "$W" config remote.fork.pushurl "$none/a-folder"
+judge "$W"; expect "fork: one that is pushed to in a folder" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'WORK|.|commits|feat/x: 1' DONE
+g "$W" config remote.origin.url "$none"; g "$W" push -q "$W.git" feat/x; g "$W" update-ref refs/remotes/origin/feat/x feat/x
+judge "$W"; expect "fork: pushed to origin" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' DONE
+grep -qE "$none([^a-z/-]|\$)" "$(dirname "$SCRIPT")/copy-make.sh" && pass "fork: copy-make.sh writes that very text" || fail "fork: copy-make.sh does not write $none"
 
 # ── Settings that say how files are to be read ───────────────────────────────
 
@@ -1546,10 +1578,10 @@ judge_soon "an include of the caller's input" 'HEAD|.|main' DONE
 plant include.path /dev/ptmx; judge_soon "an include of a device" 'HEAD|.|main' DONE
 cd "$W" || exit 1; judge_soon "the same, started in that very folder" 'HEAD|.|main' DONE; cd "$TMP" || exit 1
 world waits_refs; mkdir "$TMP/refs"; ln -s /dev/ptmx "$TMP/refs/x"; ln -s "$TMP/refs" "$W/.git/refs/heads/dir"
-judge_soon "a folder of refs that is a link to another one" 'WORK|.|unread|*'
+judge_soon "a folder of refs that is a link to another one" 'WORK|.|unread|*' 'WORK|.|link|refs/heads/dir'
 # The files of HEAD, which no question before git status needs.
 world waits_tree; h="$(git -C "$W" rev-parse 'HEAD^{tree}')"; o="$W/.git/objects/${h:0:2}/${h:2}"; mv "$o" "$TMP/tree.was"; ln -s /dev/ptmx "$o"
-judge_soon "an object that is a link to a device" 'HEAD|.|main' 'WORK|.|unread|*'
+judge_soon "an object that is a link to a device" 'HEAD|.|main' 'WORK|.|unread|*' "WORK|.|link|${o#"$W/.git/"}"
 world waits_attributes; plant core.attributesFile /dev/zero
 judge_soon "attributes from a device" 'HEAD|.|main' DONE
 world waits_nested; git init -q "$W/vendor/y"; printf '[include]\n\tpath = /dev/ptmx\n' >> "$W/vendor/y/.git/config"
@@ -1586,7 +1618,7 @@ judge_soon "one in a repository in a new folder" 'HEAD|.|main' 'WORK|.|untracked
 world waits_link; git init -q --bare "$W/vendor/b"; mv "$W/vendor/b/config" "$TMP/config.was"; ln -s /dev/ptmx "$W/vendor/b/config"
 judge_soon "a configuration that is a link to a device" 'HEAD|.|main' 'WORK|vendor/b|unread|*'
 world waits_untracked; git init -q "$W/inner"; mv "$W/inner/.git/config" "$TMP/config.was2"; ln -s /dev/ptmx "$W/inner/.git/config"
-judge_soon "the same where git status would look into it" 'HEAD|.|main' 'WORK|inner|unread|*'
+judge_soon "the same where git status would look into it" 'HEAD|.|main' 'WORK|inner|unread|*' 'WORK|inner|link|config'
 
 world waits_alternates; git init -q "$W/vendor/y"; commit_in "$W/vendor/y" b.txt; mkdir -p "$W/vendor/evil/info" "$W/vendor/evil/pack"
 ln -s /dev/ptmx "$W/vendor/evil/info/alternates"; printf '%s\n' "$W/vendor/evil" > "$W/vendor/y/.git/objects/info/alternates"
@@ -1602,9 +1634,55 @@ world waits_files; ln -s /dev/ptmx "$W/.gitattributes"; mkdir "$W/dir"; ln -s /d
 ln -s /dev/ptmx "$W/.gitignore"; ln -s /dev/ptmx "$W/.gitmodules"; printf 'A.txt\n' > "$W/a.txt"
 judge_soon "files git reads in a checkout that are links to devices" 'HEAD|.|main' 'WORK|.|change|2' 'WORK|.|untracked|3' DONE
 
-world off; ln -s /dev/null "$W/.git/hooks/pre-commit"; mkdir -p "$W/ignored"; ln -s /dev/null "$W/ignored/.gitattributes"
+world off; mkdir -p "$W/ignored"; ln -s /dev/null "$W/ignored/.gitattributes"
 judge "$W"
 expect "off: a file switched off by a link to /dev/null" 'HEAD|.|main' DONE
+
+# ── A link in the place of a file that git writes ────────────────────────────
+
+# git makes none in a git directory, and writes through one into the file that it names: git
+# fetch on the host into one of the user's, where an agent put it in the place of FETCH_HEAD.
+for f in FETCH_HEAD COMMIT_EDITMSG ORIG_HEAD logs/refs/heads/x hooks/pre-commit; do
+  world "link_${f//\//_}"; mkdir -p "$(dirname "$W/.git/$f")"; rm -f "${W:?}/.git/$f"; ln -s "$TMP/victim" "$W/.git/$f"
+  judge "$W"; expect "link: in the place of $f" 'HEAD|.|main' "WORK|.|link|$f" DONE
+  walked "link: in the place of $f"
+done
+for f in index logs/HEAD; do                               # which git would read as well
+  world "link_${f//\//_}"; mv "$W/.git/$f" "$TMP/was"; ln -s "$TMP/was" "$W/.git/$f"
+  judge "$W"; expect "link: in the place of $f" "WORK|.|link|$f" 'WORK|.|unread|*'
+  walked "link: in the place of $f"
+done
+walk "$W"; judge "$W" --first --walked "$TMP/walk/0"; expect "link: --first says that before what cannot be checked" 'WORK|.|link|logs/HEAD' 'WORK|.|unread|*'
+world link_folder; mv "$W/.git/logs" "$TMP/logs.was"; ln -s "$TMP/logs.was" "$W/.git/logs"
+judge "$W"; expect "link: in the place of a folder" 'WORK|.|link|logs' 'WORK|.|unread|*'
+world link_many; for f in FETCH_HEAD COMMIT_EDITMSG ORIG_HEAD MERGE_MSG 'x"y, it was you'; do ln -s "$TMP/victim" "$W/.git/$f"; done; judge "$W"
+[[ "$OUT" =~ $'WORK\t.\tlink\t'[A-Za-z0-9_?]+', '[A-Za-z0-9_?]+', '[A-Za-z0-9_?]+' and 2 more'$'\n' ]] && pass "link: three by name, and how many more" || fail "link: many: $OUT"
+world link_worktree; g "$W" worktree add -q "$W/.claude/worktrees/x" -b x; ln -s "$TMP/victim" "$W/.git/worktrees/x/FETCH_HEAD"
+judge "$W"; expect "link: in the folder of a linked worktree" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|x' 'WORK|.|link|worktrees/x/FETCH_HEAD' 'WORK|.claude/worktrees/x|branch|x' DONE
+world link_module; git clone -q --bare "$TMP/world.git" "$TMP/link_module.lib"; g "$W" -c protocol.file.allow=always submodule add -q "$TMP/link_module.lib" lib; g "$W" commit -qm lib; g "$W" push -q origin main
+ln -s "$TMP/victim" "$W/.git/modules/lib/COMMIT_EDITMSG"
+judge "$W"; expect "link: in the git directory of a submodule" 'HEAD|.|main' 'HEAD|lib|main' 'WORK|.|link|modules/lib/COMMIT_EDITMSG' DONE
+walked "link: in the git directory of a submodule"
+world link_inner; git clone -q "$TMP/world.git" "$W/vendor/y"; g "$W/vendor/y" remote set-url origin https://example.invalid/y.git; ln -s "$TMP/victim" "$W/vendor/y/.git/FETCH_HEAD"; ln -s "$TMP/victim" "$W/.git/FETCH_HEAD"
+judge "$W"; expect "link: in a repository inside" 'HEAD|.|main' 'HEAD|vendor/y|main' 'WORK|.|link|FETCH_HEAD' 'WORK|vendor/y|link|FETCH_HEAD' DONE
+walked "link: in a repository inside"
+world link_bare; git clone -q --bare "$W.git" "$W/ignored/b.git"; ln -s "$TMP/victim" "$W/ignored/b.git/FETCH_HEAD"
+judge "$W"; expect "link: in a bare one" 'HEAD|.|main' 'WORK|ignored/b.git|unread|"ignored/b.git/FETCH_HEAD" is a link*'
+world link_elsewhere; ln -s "$TMP/victim" "$W/ignored"; g "$W" config core.excludesFile /dev/null; mkdir -p "$W/.claude"; ln -s "$TMP/victim" "$W/.claude/FETCH_HEAD"
+judge "$W"; expect "link: outside of a git directory it is a file as any other" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
+
+# What a day's work leaves in a git directory, by all that git has for it.
+world link_day; git clone -q --bare "$TMP/world.git" "$TMP/link_day.lib"
+printf 'more\n' >> "$W/a.txt"; g "$W" stash; g "$W" stash pop; g "$W" commit -qam more; g "$W" tag -am ann v1; g "$W" notes add -m n; g "$W" checkout -qb feat/x; commit_in "$W" b.txt
+g "$W" checkout -q main; commit_in "$W" c.txt; g "$W" checkout -q feat/x; g "$W" rebase -q main; g "$W" checkout -q --detach; g "$W" checkout -q main; g "$W" merge -q --no-ff -m merge feat/x
+g "$W" worktree add -q "$W/.claude/worktrees/x" -b w; commit_in "$W/.claude/worktrees/x" w.txt; g "$W" worktree lock "$W/.claude/worktrees/x"; g "$W" bisect start; g "$W" bisect bad; g "$W" bisect reset
+g "$W" -c protocol.file.allow=always submodule add -q "$TMP/link_day.lib" lib; g "$W" commit -qm lib; g "$W/lib" fetch -q; g "$W" fetch -q --prune --tags; g "$W" push -q origin main feat/x; g "$W" pull -q
+g "$W" sparse-checkout set --no-cone '/*'; g "$W" sparse-checkout disable; g "$W" update-index --split-index; g "$W" gc -q; g "$W" repack -qad --write-bitmap-index; g "$W" commit-graph write; g "$W" multi-pack-index write; g "$W" pack-refs --all
+git -C "$W" maintenance run --task=loose-objects --task=incremental-repack >/dev/null 2>&1; git -C "$W" rerere >/dev/null 2>&1; g "$W" reflog expire --expire=now --all
+if command -v git-lfs >/dev/null 2>&1; then (cd "$W" && command git lfs install --local && command git lfs track '*.bin' && head -c 1000 /dev/zero > big.bin && command git add . && command git commit -qm lfs && command git lfs status) >/dev/null 2>&1; [[ -d "$W/.git/lfs/objects" ]] || fail "link: the premise: git lfs worked"; fi
+is_none="$(find "$W/.git" ! -type f ! -type d)"
+[[ -z "$is_none" ]] && pass "link: a day's work leaves none" || fail "link: a day's work leaves: $is_none"
+judge "$W"; [[ "$OUT" != *$'\tlink\t'* && "$OUT" == *$'\nDONE' ]] && pass "link: and none is seen" || fail "link: after a day's work: $OUT"
 
 # ── --first ──────────────────────────────────────────────────────────────────
 
@@ -1626,10 +1704,19 @@ judge_first "a stash" 'HEAD|.|main' 'WORK|.|stash|1'
 world first_commit; commit_in "$W" b.txt
 judge_first "a commit" 'HEAD|.|main' 'WORK|.|commits|main: 1'
 two_sides first_operation; g_stops "$W" merge feat/x
-judge_first "an operation, before the branch" 'HEAD|.|main' 'WORK|.|operation|merge'
+judge_first "an operation, and the branch" 'HEAD|.|main' 'WORK|.|operation|merge' 'WORK|.|branch|feat/x'
+# No branch is named without its commits, or it reads as if all of them were pushed.
+world first_branch; g "$W" checkout -qb feat/x; commit_in "$W" b.txt; g "$W" branch feat/y main; g "$W" stash list
+judge_first "a branch with its commits" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'WORK|.|branch|feat/y' 'WORK|.|commits|feat/x: 1'
+world first_inner; git clone -q "$TMP/world.git" "$W/vendor/y"; g "$W/vendor/y" checkout -qb z; commit_in "$W/vendor/y" b.txt; git clone -q "$TMP/world.git" "$W/vendor/z"; g "$W/vendor/z" branch q; printf 'x\n' >> "$W/a.txt"
+judge "$W" --first; is_y=$'WORK\tvendor/y\tcommits\tz: 1' is_z=$'WORK\tvendor/z\tbranch\tq'
+[[ "$RC" == 1 && "$OUT" != *'change'* && "$OUT" != *DONE* ]] && [[ ( "$OUT" == *"$is_y"* && "$OUT" != *vendor/z* ) || ( "$OUT" == *"$is_z"* && "$OUT" != *vendor/y* ) ]] \
+  && pass "first: a repository inside with its commits, and no other" || fail "first: a repository inside: $OUT"
 world first_files; printf 'x\n' >> "$W/a.txt"; printf 'x\n' > "$W/new.txt"
 judge "$W" --first
-expect "first: the files come last" 'HEAD|.|main' 'WORK|.|change|1'
+expect "first: the files come last, and after the last ones it is whole" 'HEAD|.|main' 'WORK|.|change|1' 'WORK|.|untracked|1' DONE
+g "$W" worktree add -q --detach .claude/worktrees/x; judge "$W" --first
+expect "first: another checkout is not asked" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|-' 'WORK|.|change|1' 'WORK|.|untracked|1'
 world first_none
 judge "$W" --first --ignored 1
 expect "first: nothing unfinished" 'HEAD|.|main' DONE

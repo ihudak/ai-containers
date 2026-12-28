@@ -105,9 +105,8 @@
 #     them, and git-lfs's files that are not what their names say;
 #   - the content of LFS files that the original does not have; they are pointers then;
 #   - what a filter would have made of files, where it does not run;
-#   - from the settings that the host goes by, addresses that do not plainly lead to another
-#     machine, see address(), and what makes a partial clone of it. The container has them, and
-#     pushes and asks there.
+#   - from the settings that the host goes by, the address of every remote, and what makes a
+#     partial clone of it. The container has them, and fetches, pushes and asks there: see kept().
 # In ignored folders, with a NOTE for the repositories alone:
 #   - every folder that git takes for a repository, linked worktrees, the folders of other
 #     version controls (.hg, .jj, .svn …), pipes, sockets and devices.
@@ -325,13 +324,13 @@ left_out() {
 # HAS_IGNORED is set once ignored files have a part in how long it takes.
 MINUTES="${SANDBOX_COPIES_MINUTES:-60}" BEGAN="" AT="" PART="" HAS_IGNORED=""
 SAY_AT=30
-WITHOUT="Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
-without() { [[ -z "$HAS_IGNORED" ]] || printf '. %s' "$WITHOUT"; }
+NO_IGNORED=--no-ignored            # what whoever started this can type for that; the launcher's user another word
+without() { [[ -z "$HAS_IGNORED" ]] || printf '. With %s a copy has none of the files that git ignores, and takes less time' "$NO_IGNORED"; }
 late() { [[ -n "$BEGAN" ]] && (( SECONDS - BEGAN >= MINUTES * 60 )); }
 over() { ! late || say ERROR "$(all_over)"; }
 all_over() {
   local more=$(( MINUTES < 720 ? MINUTES * 2 : 1440 ))
-  printf 'a copy has %s minutes, and they are over. ' "$MINUTES"
+  if (( MINUTES == 1 )); then printf 'a copy has 1 minute, and that is over. '; else printf 'a copy has %s minutes, and they are over. ' "$MINUTES"; fi
   (( MINUTES >= 1440 )) && printf 'It can have no more' || printf 'SANDBOX_COPIES_MINUTES=%s gives it more' "$more"
   without
 }
@@ -490,7 +489,7 @@ empty() { gate "$1"; rmdir -- "$1" 2>/dev/null; }            # <folder>: removes
 # put <path>: writes what comes to it, to a file that is new or takes the place of one.
 put() {
   gate "$1"
-  is_free "$1" || { [[ -f "$1" && ! -L "$1" ]] || breach "$1"; rm -f -- "${1:?}" || return 1; }
+  is_free "$1" || { [[ -f "$1" && ! -L "$1" ]] || breach "$1"; gone "$1" || return 1; }      # it can be locked, as the original's
   ( set -C; cat > "$1" ) 2>"$ERR"
 }
 # keep <file>: the same for a list or a file of settings in the temporary folder, by which something
@@ -1296,7 +1295,7 @@ spare() {
       SAME) left_out "the copy's disk takes its name for another's" "${those[@]}" ;;
       DEEP) left_out "it lies in some $DEEPEST folders, one in the other" "${those[@]}" ;;
       CROWD) left_out "it has more than $MOST_NAMES files" "${those[@]}" ;;
-      FAR) some WARNING "not in the copy, since the path is too long there: the copy lies deeper than the original, and a shorter folder for copies has room for it (the launcher: SANDBOX_COPIES_DIR)" "${those[@]}" ;;
+      FAR) some WARNING "not in the copy, since the path is too long there: the copy lies deeper than the original, and a shorter folder for copies has room for it${SIDE:+ (SANDBOX_COPIES_DIR)}" "${those[@]}" ;;
       LINKED) GIT_LINKS+=("${those[@]}") ;;
       WENT) some WARNING "not in the copy, since they went while it was made" "${those[@]}" ;;
     esac
@@ -1456,7 +1455,7 @@ users_settings() {
   local -A theirs=()
   way_to "$cond/objects" "$cond/refs" || return 1
   no_settings
-  for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do [[ "${OWN[i + 1]}" != remote.*.url$'\n'* ]] || ! typed_entry "${OWN[i + 1]}" || setting "$KEY" "$VALUE"; done
+  for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do [[ "${OWN[i + 1]}" != remote.*.url$'\n'* || "${OWN[i + 1]#*$'\n'}" == *[[:cntrl:]]* ]] || entry "${OWN[i + 1]}"; done
   set_down | keep "$cond/config" || return 1
   { timed 20 their_list && printf 'END\0'; } 2>"$ERR" | keep "$TMP/list" "$SOME" || case $? in
     124) because "git has not read your own settings within 20 seconds. A file that they include, or $(shown "$its_git/HEAD"), can be a pipe or without an end"; return 1 ;;
@@ -1528,6 +1527,13 @@ typed() {
   VALUE="$2"
   # What stands between the first point and the last is somebody's name for a thing.
   if [[ "$1" == *.*.* ]]; then name="${1#*.}"; name="${name%.*}"; key="${1%%.*}.*.${1##*.}"; plain "$name" || return 1; fi
+  # What kept() writes in each, word for word. copies-lib.sh asks this function too.
+  case "$key=$VALUE" in
+    fetch.output=only-from-the-container|fetch.parallel=-1|branch.autosetupmerge=false|lfs.skipdownloaderrors=true) return 0 ;;
+    'lfs.url=file:///nonexistent/fetch-and-push-from-the-container') return 0 ;;
+    'remote.*.url=file:///nonexistent/fetch-and-push-from-the-container'|'remote.*.url=file:///nonexistent/fetch-and-push-from-the-container/a-folder') return 0 ;;
+    'remote.*.pushurl=file:///nonexistent/fetch-and-push-from-the-container'|'remote.*.pushurl=file:///nonexistent/fetch-and-push-from-the-container/a-folder') return 0 ;;
+  esac
   [[ "$VALUE" != *[[:cntrl:]\`\$\"\\\;\|\<\>\&]* && "$VALUE" != *$'\xc2'[$'\x80'-$'\x9f']* && "$VALUE" != -* && ${#VALUE} -le 4096 ]] || return 1
   case "$key" in
     core.sparsecheckout|core.sparsecheckoutcone|user.useconfigonly) yes_or_no ;;
@@ -1537,7 +1543,6 @@ typed() {
     extensions.objectformat) [[ "$VALUE" == @(sha1|sha256) ]] ;;
     extensions.refstorage) [[ "$VALUE" == @(files|reftable) ]] ;;
     user.name|user.email|author.name|author.email|committer.name|committer.email) ;;
-    'remote.*.url'|'remote.*.pushurl') address "$VALUE" ;;
     # origin/X is the branch X there, and no other: by another line git would say of an agent's
     # branch that it is main. Pull requests, which anybody can open, come into a folder that is
     # called so. And no remote's name leads into another's.
@@ -1549,54 +1554,6 @@ typed() {
         || [[ "$from" =~ ^refs/(pull|pull-requests|merge-requests)/\*(/(head|merge|from))?$ && "$at" =~ ^(prs?|pulls?|pull-requests?|mrs?|merge-requests?)/\*(/(head|merge|from))?$ ]] ;;
     *) return 1 ;;
   esac
-}
-# address <address>: whether it plainly leads to another machine; sets MACHINE to that. For a
-# repository on this one git starts a program, for a push and for a fetch, which runs the hooks
-# there, and there can be one that a container has written wherever containers share a folder.
-# So none here counts; the container has them all in its own settings, and pushes there.
-#   This machine has more spellings than anybody can list, and git, ssh and the system each read
-# some that the others do not: [localhost]:x, %6cocalhost, 0177.1, 0:0:0:0:0:0:0:1. So there is
-# one good form, and nothing else counts, an IPv6 address neither: one of four schemes, in small
-# letters, since a disk can find the program of a strange one for HTTPS as well; or
-# [<user>@]<host>:<path>. A user and a port with nothing odd in them, and a host that is a name
-# or four plain numbers.
-#   What nobody can see in it: an address that this machine has in its network, and a Host in
-# the user's own ~/.ssh/config, or a name in the network, that means this one.
-MACHINE="" CALLED_SO=""
-address() {
-  local rest user="" number='(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])'
-  MACHINE=""
-  case "$1" in
-    http://*|https://*) rest="${1#*://}"; rest="${rest%%/*}"; user='[A-Za-z0-9._~+=%:-]' ;;
-    ssh://*|git://*) rest="${1#*://}"; rest="${rest%%/*}"; user='[A-Za-z0-9._~+=%-]' ;;
-    *://*|*:|*::*|*:-*) return 1 ;;
-    *:*) rest="${1%%:*}"; [[ "$rest" != */* ]] || return 1 ;;
-    *) return 1 ;;
-  esac
-  [[ "$rest" =~ ^((${user:-[A-Za-z0-9._~+=-]})+@)?([A-Za-z0-9._-]+)(:[0-9]+)?$ && "$rest" != [-%]* ]] || return 1
-  rest="${BASH_REMATCH[3],,}"
-  [[ ".$rest." != *..* && ".$rest." != *.-* && ".$rest." != *-.* ]] || return 1
-  case "${rest##*.}" in
-    0x*) return 1 ;;
-    *[a-z]*) ;;
-    *) [[ "$rest" =~ ^$number\.$number\.$number\.$number$ && "$rest" != 0.* && "$rest" != 127.* ]] || return 1 ;;
-  esac
-  case "$rest" in localhost*|*.localhost|ip6-*|*.docker.internal|*.containers.internal) return 1 ;; esac
-  # It is the first part that counts, for a house and an office have domains of their own. But for a
-  # few that everybody knows, whatever this machine is called.
-  case "$rest" in
-    github.com|ssh.github.com|gitlab.com|altssh.gitlab.com|bitbucket.org|altssh.bitbucket.org|dev.azure.com|ssh.dev.azure.com|codeberg.org|git.sr.ht|gitee.com) ;;
-    *) [[ "$CALLED_SO" != *" ${rest%%.*} "* ]] || return 1 ;;
-  esac
-  [[ "$CALLED_SO" != *" $rest "* ]] || return 1
-  MACHINE="$rest"
-}
-# own_names: sets CALLED_SO to what this machine is called, with a blank before and after each.
-own_names() {
-  local name
-  for name in "${HOSTNAME:-}" "$(uname -n 2>/dev/null)" "$([[ "$OSTYPE" != darwin* ]] || /usr/sbin/scutil --get LocalHostName 2>/dev/null)"; do
-    name="${name,,}"; [[ -z "$name" ]] || CALLED_SO+=" $name  ${name%%.*} "
-  done
 }
 yes_or_no() {  # for typed(): makes VALUE one of git's two words for these; 1 where it is neither
   case "${VALUE,,}" in true|yes|on|1) VALUE=true ;; false|no|off|0|'') VALUE=false ;; *) return 1 ;; esac
@@ -1618,7 +1575,7 @@ making() {
     ! typed_entry "${OWN[i + 1]}" || setting "$KEY" "$VALUE"
   done
   # git-lfs asks a server that is not there, and leaves a pointer then.
-  setting lfs.url file:///nonexistent/ai-containers; setting lfs.skipdownloaderrors true
+  setting lfs.url "$NOWHERE"; setting lfs.skipdownloaderrors true
   setting submodule.recurse false; setting core.splitindex false
 }
 # kept <all|good> <branch, or nothing>: adds to SET the copy's configuration for good: what stands
@@ -1626,14 +1583,25 @@ making() {
 # lets through, and the filters of git-lfs and git-crypt by our text; the rest goes to NOT_KEPT.
 # Of the settings of branches only that branch's, which follows origin. Extensions say how a
 # git directory is built, and the copy's is built anew, but for the objects.
-#   In the place of an address that does not count stands one that leads nowhere, and a remote
-# without any gets it too: git would take the remote's name for a path, and there can be a
-# repository of that name in the copy.
-NOT_KEPT=() NO_ADDRESS=() OTHER_PUSH=() PLAINLY=() NOWHERE=file:///nonexistent/ai-containers
+#   No remote has its address there. An editor fetches by itself, and an agent can have put a link
+# in the place of .git/FETCH_HEAD, through which git writes the names of branches into any file of
+# the user's; and for a repository on this machine git starts a program that runs the hooks there.
+# So one that leads nowhere stands in the place of each, and a remote without any gets it too, or
+# git would take the remote's name for a path. nowhere() keeps apart only what copy-judge.sh asks:
+# whether it was a server's. And since git empties that file before it asks a remote, two settings
+# end a fetch, or a pull, before that: the first says why, and git before 2.41 goes by the second.
+# git-lfs asks nobody then either, whatever .lfsconfig names. And git records no upstream for a new
+# branch: it puts a new file in the place of the settings for that, and the container's own, which
+# are mounted over that file, are gone with it.
+NOT_KEPT=() NOWHERE=file:///nonexistent/fetch-and-push-from-the-container
+nowhere() { if [[ "$1" == file:* || "$1" == *::* || ! "$1" =~ ^[^/]+: ]]; then printf '%s/a-folder' "$NOWHERE"; else printf '%s' "$NOWHERE"; fi; }
 kept() {
   local i key name PROGRAM CLEAN SMUDGE PROCESS
-  local -a pushes=()
   local -A own=() ours=() remotes=()
+  if [[ "$1" == good ]]; then
+    setting fetch.output only-from-the-container; setting fetch.parallel -1; setting branch.autosetupmerge false
+    setting lfs.url "$NOWHERE"; setting lfs.skipdownloaderrors true
+  fi
   for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do own["${OWN[i + 1]%%$'\n'*}"]="${OWN[i + 1]#*$'\n'}"; done
   for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do
     key="${OWN[i + 1]%%$'\n'*}"
@@ -1647,23 +1615,14 @@ kept() {
     if [[ "$1" == all ]]; then entry "${OWN[i + 1]}"; continue; fi
     name="${key#*.}"; name="${name%.*}"
     [[ "$key" != remote.*.* ]] || ! plain "$name" || remotes["/$name"]="${remotes["/$name"]:-}"
-    if typed_entry "${OWN[i + 1]}"; then
-      setting "$key" "$VALUE"
-      case "$key" in remote.*.url) remotes["/$name"]+=" $MACHINE " ;; remote.*.pushurl) pushes+=("$name" "$MACHINE") ;; esac
-      continue
-    fi
-    if [[ "$key" == @(remote.*.@(push|fetch|mirror|prune|prunetags|tagopt|receivepack|uploadpack|proxy|vcs|serveroption|followremotehead)|remote.pushdefault|push.*|branch.*.pushremote) ]]; then
-      PLAINLY+=("${in_copy:+$in_copy: }$key"); continue
-    fi
+    if typed_entry "${OWN[i + 1]}"; then setting "$key" "$VALUE"; continue; fi
     case "$key" in
       # By these git asks a remote by itself, wherever it lacks an object, for a history too.
       remote.*.promisor|remote.*.partialclonefilter|extensions.partialclone) continue ;;
       # These run nothing, and git does without them.
       core.logallrefupdates|core.longpaths|core.safecrlf|submodule.*.url|submodule.*.active|lfs.repositoryformatversion|workflows.sessionbranch) continue ;;
       remote.*.url|remote.*.pushurl)
-        NO_ADDRESS+=("${in_copy:+$in_copy: }$key")
-        ! plain "$name" || { setting "$key" "$NOWHERE"; [[ "$key" != remote.*.url ]] || remotes["/$name"]+=" "; }
-        continue ;;
+        ! plain "$name" || { setting "$key" "$(nowhere "${OWN[i + 1]#*$'\n'}")"; [[ "$key" != remote.*.url ]] || remotes["/$name"]=1; } ;;
     esac
     if [[ "$key" == filter.*.* ]] && written "$name" "${own["filter.$name.smudge"]:-}" "${own["filter.$name.process"]:-}"; then
       [[ -z "${ours["/$name"]:-}" ]] || continue
@@ -1673,10 +1632,7 @@ kept() {
       setting "filter.$name.required" true
     else NOT_KEPT+=("the setting $key"); fi
   done
-  for name in "${!remotes[@]}"; do [[ -n "${remotes[$name]}" ]] || setting "remote.${name#/}.url" "$NOWHERE"; done
-  for (( i = 0; i < ${#pushes[@]}; i += 2 )); do
-    [[ "${remotes["/${pushes[i]}"]}" == *" ${pushes[i + 1]} "* ]] || OTHER_PUSH+=("${in_copy:+$in_copy: }remote.${pushes[i]}.pushurl")
-  done
+  for name in "${!remotes[@]}"; do [[ -n "${remotes[$name]}" ]] || setting "remote.${name#/}.url" "$(nowhere "")"; done
   [[ -n "$2" ]] || return 0
   if [[ "$1" == all || "$2" != *[[:cntrl:]\`\$\"\\\;\|\<\>\&]* ]]; then setting "branch.$2.remote" origin; setting "branch.$2.merge" "refs/heads/$2"
   else NOT_KEPT+=("the setting branch.$2.merge"); fi
@@ -1776,6 +1732,7 @@ its_program() {
 its_words() {
   if [[ "$1" != *"$ASIDE"* ]]; then printf '%s' "$1"
   elif [[ "$1" =~ ^.*:\ (line\ )?[0-9]+:\ (.*)$ ]]; then printf '%s' "${BASH_REMATCH[2]}"
+  elif [[ "$1" =~ ^.*:\ ([^:]+:\ ((command\ )?not\ found|Permission\ denied|No\ such\ file\ or\ directory))$ ]]; then printf '%s' "${BASH_REMATCH[1]}"      # a Mac's sh
   elif [[ "$1" =~ ^.*(died of signal [0-9]+).*$ ]]; then printf 'it %s' "${BASH_REMATCH[1]}"
   else printf 'its command failed'; fi
 }
@@ -2045,7 +2002,7 @@ info() {
 # safe in a folder that a container could write to: see ANEW.
 READ_FIRST="First, while no container runs that can write to this folder, look at .git/config and .git/config.worktree, at each file that they include and at .git/hooks, since git runs what they name, and for a .git/commondir, which sends it to another repository."
 OFF="GIT_ALLOC_LIMIT=1g GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false"
-ANEW="Clone it anew beside this one, and bring over what is only here: docs/container-copies.md says how, under \"A damaged .git\"."
+ANEW="Clone it anew beside this one, and bring over what is only here: docs/container-copies.md (in your ai-containers folder) says how, under \"A damaged .git\"."
 # default_branch, for repository(): sets default to the branch that origin/HEAD names,
 # else to main or master, where origin has one of the two. In a submodule nothing
 # depends on it, but copy-judge.sh wants there to be one.
@@ -2518,7 +2475,7 @@ wanted() {
     done
     [[ -z "$slow" ]] || refuse "git cannot list the ignored files, since it waits for a pipe or the like, or reads a file without an end, and a container can have made it: $(shown "$checkout/$slow")"
     rc=0; { timed 300 listing && printf 'END\0'; } 2>"$ERR" | keep "$TMP/list" "$SOME" || rc=$?
-    (( rc != 124 )) || refuse "git has not listed the ignored files in five minutes. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(shown "$checkout")"
+    (( rc != 124 )) || refuse "git has not listed the ignored files in five minutes. Without them there is a copy ($NO_IGNORED): $(shown "$checkout")"
   fi
   # A folder in which all is ignored is one entry. So the list is short, but where somebody makes
   # it long: each name by itself, in a folder that is not ignored.
@@ -2526,7 +2483,7 @@ wanted() {
     # Where most of them are, for a user who has so many himself.
     longer "$TMP/list" "$MOST" && slow="at least " || slow=""      # the list was cut then
     p="$(tr '\n\000' '\001\n' < "$TMP/list" | awk '{ sub(/\/$/, ""); if (!sub(/\/[^\/]*$/, "")) $0 = "."; if (++n[$0] > most) { most = n[$0]; at = $0 } } END { print most, at }')"
-    refuse "there are more than 100000 ignored files beside others, or their names take more than $(( MOST / 1048576 )) MB, and a container can have made them. Most, $slow${p%% *}, are in $(shown "$checkout/${p#* }"). If they are yours, a line in .gitignore on the default branch that ignores the whole folder ends it, for that counts as one. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+    refuse "there are more than 100000 ignored files beside others, or their names take more than $(( MOST / 1048576 )) MB, and a container can have made them. Most, $slow${p%% *}, are in $(shown "$checkout/${p#* }"). If they are yours, a line in .gitignore on the default branch that ignores the whole folder ends it, for that counts as one. Without them there is a copy ($NO_IGNORED)"
   fi
   (( rc == 0 )) || failed "the ignored files cannot be listed: $(reason)"
   grep -qxE 'error: Could not read [0-9a-f]{40}([0-9a-f]{24})?' "$ERR"; rc=$?
@@ -3132,11 +3089,8 @@ work() {
     say WARNING "the branch, as it is on this machine, has folders that git takes for repositories (${#TRACKED[@]}), with settings of their own, by which git on the host goes in there. Whether origin has it so was not asked$( (( ${#TRACKED[@]} <= 3 )) || printf '; the first three'): $these"
   fi
   some WARNING "settings of more than 8000 letters do not count, and the container does not have them either" "${TOO_LONG[@]%%$'\n'*}"
-  some WARNING "push from the container, not from the copy on the host: an address there that does not plainly lead to another machine is left out, since git would run what a container can have written" "${NO_ADDRESS[@]}"
   [[ -z "$ANY_PARTIAL" ]] || say WARNING "a partial clone: git on the host cannot show older versions here; the container can, for it asks the remote for what is missing"
-  some WARNING "git on the host fetches and pushes in the copy by its plain rules; the container has the original's" "${PLAINLY[@]}"
-  some WARNING "pushes from the copy go to another place than its fetches come from, and a container can have set that: look at git remote -v" "${OTHER_PUSH[@]}"
-  [[ -n "$SIDE" ]] || some WARNING "not in the copy, since git on the host would run what they name; --for-container keeps them for a container" "${UNSET[@]}" "${NOT_KEPT[@]}"
+  [[ -n "$SIDE" ]] || some WARNING "not in the copy, since git on the host would run or ask what they name; --for-container keeps them for a container" "${UNSET[@]}" "${NOT_KEPT[@]}"
   some_run WARNING "submodules in submodules are not in the copy. In a container the command below gets those in the first. They are" "git -C $(_ac_q "$NESTED_IN") submodule update --init" "${NESTED[@]}"
   some_run WARNING "submodules are not in the copy whose name is not plain (letters, digits, . _ - /) or too long, or leads through another's. $(in_container "${ODD_NAMES[@]}"). They are" "$(gets_them "${ODD_NAMES[@]}")" "${ODD_NAMES[@]}"
   some_run WARNING "submodules are not in the copy whose git directory is not in .git/modules. $(in_container "${ELSEWHERE[@]}"). They are" "$(gets_them "${ELSEWHERE[@]}")" "${ELSEWHERE[@]}"
@@ -3166,8 +3120,8 @@ done
 [[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
+[[ -z "$SIDE_ASKED" ]] || NO_IGNORED="SANDBOX_COPIES_IGNORED=off in sandbox.local.env"
 [[ "$MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] && (( MINUTES <= 1440 )) || die "SANDBOX_COPIES_MINUTES takes a number of minutes, 1440 at most: $(_ac_term "$MINUTES")"
-own_names
 # Of what the caller tells git by the environment only this counts: where the user's settings
 # are, and that git-lfs is to leave its pointers. The rest points git at another repository,
 # names programs, or has it talk where its words are read here.
@@ -3217,10 +3171,9 @@ if ! is_free "$GITDIR/commondir"; then
 fi
 [[ -L "$COMMON/objects" || -d "$COMMON/objects" ]] && [[ -L "$COMMON/refs" || -d "$COMMON/refs" ]] && ! is_free "$GITDIR/HEAD" || no_git
 [[ -L "$GITDIR/HEAD" || -f "$GITDIR/HEAD" ]] || refuse "$(shown "$its_git/HEAD") is no file, and git would wait for it"
-# What to remove is the smallest thing that leads elsewhere: never a folder .git, which has the
-# user's branches and stashes.
-NOT_YOURS="$([[ -L "$HERE/.git" ]] && printf 'the link alone' || printf 'a file of one line')"
-NOT_YOURS="If you did not set this up, remove $(_ac_term "$ORIGINAL/.git"), and nothing else: that is $NOT_YOURS, and what it names stays. Only if that directory is this folder's own,"
+# Nobody is told to remove .git here: without any this is no repository, and whoever asks for a
+# copy next hears that there is nothing to copy.
+NOT_YOURS="$ANEW Only if you set this up yourself, and that directory is this folder's own,"
 [[ ! -L "$HERE/.git" ]] || ( cd -P -- "$GITDIR" && here_in "$HERE" ) \
   || refuse "$(_ac_term "$ORIGINAL/.git") is a link to $(shown "$its_git"), and a container can have made that. $NOT_YOURS put a file in its place with this line: gitdir: $(_ac_term "$its_git")"
 HELD+=("$COMMON")
