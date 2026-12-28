@@ -1380,6 +1380,17 @@ project.sh:logic-flip:bd41ec5658602a99798cbb753f26f80bb9f1259b
     empty) and of the registry, with each damage and with all three: the same
     in each.
 
+GROUP: project.sh cmd_gc — `|| true` turned into `&& true` on a read of a here-string
+project.sh:logic-flip:cb31a453f4d0f56466d3589c3d9839c018ce5230
+    read -r -a sets <<< "${sf_go[i]}${take_work:+${sf_work[i]}}" || true
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: a here-string always ends in a newline, so this read returns 0
+    whatever the two lists hold, and with 0 on the left both lists are 0. Nor
+    would a read that failed end the run, since it stands before the last
+    `&&`; the next line is an `if` of its own. Measured (2026-12-28, bash 5.1
+    and 5.2): the array and the status for 120 values, with nothing in either
+    list among them, under set -e and without: the same in each.
+
 GROUP: project.sh helpers — `|| true` turned into `&& true` where the status goes nowhere
 project.sh:logic-flip:8873f3fe3a7dc7d4d892365156df70b8746ed6bb
 project.sh:logic-flip:610de9587b3392cb76fae4600ca4acaf1ac98f7e
