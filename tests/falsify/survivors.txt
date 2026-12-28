@@ -1360,6 +1360,37 @@ project.sh:logic-flip:e35ac31c7c1d721d429872c6a0d3a7a6e24a2f82
     read-only registry stays read-only, a failed edit leaves no temp file,
     an inspection cut short says NOT CHECKED, a project's REPOS are named.
 
+GROUP: project.sh helpers — _prj_copies_dirs: a folder for the copies that cannot be used is left out
+project.sh:logic-flip:cfa6088ec00195749c4d0ce53896232dd8924ca4
+project.sh:logic-flip:18cf9bbff25c0433a8a41a7a53c13496e6c6ff29
+project.sh:logic-flip:bd41ec5658602a99798cbb753f26f80bb9f1259b
+    copies_dir || true
+    SANDBOX_COPIES_DIR="" copies_dir || true
+      SANDBOX_COPIES_DIR="${d#-}" copies_dir || true
+  damaged:  each `|| true` becomes `&& true`.
+  EQUIVALENT: what copies_dir prints is the same, and where it fails, the
+    list's status alone differs. What fails stands before the last `&&`, so
+    set -e does not end the group over it. The first two are followed by the
+    next and by the loop. The third is the last command of the loop's body, whose status is the
+    loop's only where the loop ends without the word END, and the group is the
+    inside of a `< <( )`, whose status nobody asks for. Measured (2026-12-28,
+    bash 5.2): the function's output, with its status and that of its shell,
+    under set -e and without, for 384 states of the default folder (there, a
+    link, none), of two projects' settings (a folder, half a path, a link,
+    empty) and of the registry, with each damage and with all three: the same
+    in each.
+
+GROUP: project.sh cmd_gc — `|| true` turned into `&& true` on a read of a here-string
+project.sh:logic-flip:cb31a453f4d0f56466d3589c3d9839c018ce5230
+    read -r -a sets <<< "${sf_go[i]}${take_work:+${sf_work[i]}}" || true
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: a here-string always ends in a newline, so this read returns 0
+    whatever the two lists hold, and with 0 on the left both lists are 0. Nor
+    would a read that failed end the run, since it stands before the last
+    `&&`; the next line is an `if` of its own. Measured (2026-12-28, bash 5.1
+    and 5.2): the array and the status for 120 values, with nothing in either
+    list among them, under set -e and without: the same in each.
+
 GROUP: project.sh helpers — `|| true` turned into `&& true` where the status goes nowhere
 project.sh:logic-flip:8873f3fe3a7dc7d4d892365156df70b8746ed6bb
 project.sh:logic-flip:610de9587b3392cb76fae4600ca4acaf1ac98f7e

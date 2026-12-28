@@ -16,6 +16,14 @@ directory.
 
 ### Added
 
+- **`poppler-utils=ON | OFF` installs the tools that read PDFs**: Ubuntu's
+  `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages`. It is off by default. Turn it
+  on for Shipwright's `/brd-build` with a customer's PDFs, or for a library such as
+  pdf2image: nothing in a running container can install them. Chinese, Japanese and
+  Korean text is read too, also where a PDF does not carry its font. After the sync,
+  set it in the project's `sandbox.conf` and run `./build.sh`. It takes at most about
+  40 MB of image and needs no network. See `docs/components/media-tools.md`. Case
+  `840-media-tools-run` covers it, with mutations 843 and 844.
 - **Container copies: `SANDBOX_COPIES=on` gives each container its own copy of the
   project and of the specs repository.** Until now all containers of a project
   worked in the same folder. When the agent in one of them switched to another

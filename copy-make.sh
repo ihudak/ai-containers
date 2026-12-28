@@ -561,7 +561,10 @@ remove() {
 # alone too, and for one that was empty when this script got it, with this mode.
 emptied() {
   (
-    cd -P -- "${1:?}" 2>/dev/null && chmod 700 . || exit 1
+    cd -P -- "${1:?}" 2>/dev/null || exit 1
+    # Without its mode, where chmod cannot run or the folder is somebody else's by now, what is
+    # in it can still go: as long as this one may read, write and enter it.
+    chmod 700 . 2>/dev/null || [[ -r . && -w . && -x . ]] || exit 1
     for entry in *; do remove "./${entry:?}" || exit 1; done
   )
 }
@@ -746,10 +749,16 @@ through() {
 }
 # leads_back <path>: whether it leads into the original, by links or .. on the way too and where
 # not all of the way is there; or to a folder above it, from which each way in there is open. In
-# a process of its own, which goes there itself: by timed(), for anybody can have written it.
+# a process of its own, which goes there itself: by timed(), for anybody can have written it. 2
+# where that cannot be told: a way that is longer than the system takes in one piece, though a
+# program can go it step by step, or one from link to link without an end to it.
 leads_back() {
   local way path="$1" at name n
+  local -A seen=()
   for (( n = 0; n < 20; n++ )); do
+    (( ${#path} <= LONGEST )) || return 2
+    [[ -z "${seen["/$path"]:-}" ]] || return 1             # in a circle, so nowhere
+    seen["/$path"]=1
     way="$path"
     [[ "$path/" == */../* ]] || ! through "$path" "$HERE" || return 0
     until cd -P -- "${way:-/}" 2>/dev/null; do way="${way%/*}"; done
@@ -757,11 +766,13 @@ leads_back() {
     [[ "$way" != "$path" ]] || { through "$ORIGINAL" .; return; }
     # What cannot be entered can be a link again, to a file.
     name="${path#"$way"/}"; at="${PWD%/}/${name%%/*}"
+    (( ${#at} <= LONGEST )) || return 2
     [[ -L "$at" ]] || return 1
-    path="$(cd / && readlink "$at" && printf .)"; path="${path%$'\n'.}"
+    # -n, here and below: a Mac's readlink puts no end of line behind a text that ends in one.
+    path="$(cd / && readlink -n "$at" && printf .)"; path="${path%.}"
     [[ "$path" == /* ]] || path="${at%/*}/$path"
   done
-  return 1
+  return 2
 }
 # ups <path in the copy> <variable>: the way from that folder up to the copy's top.
 ups() {
@@ -916,7 +927,7 @@ too_many() {
   else return 1; fi
 }
 haul() {
-  local w n p at to record kind text steps fatal="" failed first=1 last ended workers letters
+  local w n p at to record kind text goal steps fatal="" failed first=1 last ended workers letters
   local -a now=("${!JOB_AT[@]}") next=() pids=() places=() TWICE=() found_at=() found_to=()
   local -A twice=()
   STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() unread="" UNREAD=0
@@ -957,8 +968,9 @@ haul() {
             [[ -z "$HOLES" || -z "${OTHER_DISK["$at/${text%/*}"]:-}" ]] || { MOUNTED+=("$at/${text%/*}"); continue; }
             steps="${to//[!\/]/}"
             (( ${#steps} < DEEPEST )) || { DEEP+=("$at/${text%/*}"); continue; }
-            (( ${#to} + ${#text} < LONGEST )) || { FAR+=("$at/${text%/*}"); continue; }
-            found_at+=("$at/${text%/*}") found_to+=("$to/${text#*/}") letters=$(( letters + ${#at} + ${#text} ))
+            goal="$to/${text#*/}"
+            (( ${#goal} < LONGEST )) || { FAR+=("$at/${text%/*}"); continue; }
+            found_at+=("$at/${text%/*}") found_to+=("$goal") letters=$(( letters + ${#at} + ${#text} ))
             ! too_many "${#found_at[@]}" "$letters" || return 1 ;;
           changed) JOB_TRY[n]=$(( JOB_TRY[n] + 1 )); next+=("$n") ;;
           still) STILL+=("$at") ;;
@@ -1298,7 +1310,7 @@ spare() {
       SAME) left_out "the copy's disk takes its name for another's" "${those[@]}" ;;
       DEEP) left_out "it lies in some $DEEPEST folders, one in the other" "${those[@]}" ;;
       CROWD) left_out "it has more than $MOST_NAMES files" "${those[@]}" ;;
-      FAR) some WARNING "not in the copy, since the path is too long there: the copy lies deeper than the original, and a shorter folder for copies has room for it${SIDE:+ (SANDBOX_COPIES_DIR)}" "${those[@]}" ;;
+      FAR) some WARNING "not in the copy, since the path would be too long there; a shorter folder for copies can have room for it${SIDE:+ (SANDBOX_COPIES_DIR)}" "${those[@]}" ;;
       LINKED) GIT_LINKS+=("${those[@]}") ;;
       WENT) some WARNING "not in the copy, since they went while it was made" "${those[@]}" ;;
     esac
@@ -1657,7 +1669,7 @@ outside() {
     path="${real%/}/${path##*/}"
     ! through "$path" "${HELD[@]}" "${TOPS[$DEST]}" || { REACHED="$path"; return 1; }
     [[ -L "$path" ]] || { [[ -e "$path" ]]; return; }
-    to="$(readlink "$path" && printf .)"; to="${to%$'\n'.}"
+    to="$(readlink -n "$path" && printf .)"; to="${to%.}"
     [[ "$to" == /* ]] || to="${path%/*}/$to"
     path="$to"
   done
@@ -2706,8 +2718,11 @@ follow_links() {
     [[ "${names[-1]}" != END ]] || { whole=1; unset 'names[-1]'; }
     [[ "$1" == far ]] || { some=("${names[@]}"); names=(); for p in "${some[@]}"; do is_free "$p" || names+=("$p"); done; }
     (( ${#names[@]} > 0 )) || continue
-    readlink "${names[@]}" | mapfile -t texts && (( ${#texts[@]} == ${#names[@]} )) \
-      || { texts=(); for p in "${names[@]}"; do text="$(readlink "$p" && printf .)" || failed "a link among the ignored files cannot be read: $(shown "$p")"; texts+=("${text%$'\n'.}"); done; }
+    # All at once, but where a text has an end of line in it: then one by one, or it would be read as
+    # another. That find costs some 5 s in 100,000 links.
+    [[ -z "$(LC_ALL=C find "${names[@]}" -prune -lname $'*\n*' -print 2>/dev/null || printf failed)" ]] \
+      && readlink "${names[@]}" | mapfile -t texts && (( ${#texts[@]} == ${#names[@]} )) \
+      || { texts=(); for p in "${names[@]}"; do text="$(readlink -n "$p" && printf .)" || failed "a link among the ignored files cannot be read: $(shown "$p")"; texts+=("${text%.}"); done; }
     some=()
     for p in "${!names[@]}"; do
       in_time
@@ -2721,8 +2736,9 @@ follow_links() {
   [[ -n "$whole" ]] || failed "the links among the ignored files are a list without its end"
 }
 # follow <array of links in the copy, each with its text>, for follow_links(): takes those away that
-# leads_back(). Where a link leads only the disk knows, and one can name a disk that does not
-# answer. Then nobody can say it of that one, and the rest is not worth another wait.
+# leads_back(), and those of which that cannot be told. Where a link leads only the disk knows,
+# and one can name a disk that does not answer. Then nobody can say it of that one, and the rest
+# is not worth another wait.
 follow() {
   local -n _fo_all="$1"
   local i p
@@ -2732,7 +2748,12 @@ follow() {
     names=("${_fo_all[@]:i:400}")
     [[ -z "$no_answer" ]] || { for (( p = i; p < ${#_fo_all[@]}; p += 2 )); do gone "${_fo_all[p]}" || die "a link cannot be removed"; NO_ANSWER+=("${_fo_all[p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); done; break; }
     timed 60 lead_back "${names[@]}" | mapfile -t texts || (( $? == 124 )) || failed "the links among the ignored files cannot be followed"
-    for p in "${!texts[@]}"; do [[ "${texts[p]}" != 0 ]] || { gone "${names[2 * p]}" || die "a link into the original cannot be removed"; INTO+=("${names[2 * p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); }; done
+    for p in "${!texts[@]}"; do
+      [[ "${texts[p]}" != 1 ]] || continue
+      gone "${names[2 * p]}" || die "a link into the original cannot be removed"
+      if [[ "${texts[p]}" == 0 ]]; then INTO+=("${names[2 * p]#"$DEST/"}"); else UNTOLD+=("${names[2 * p]#"$DEST/"}"); fi
+      gone_now=$(( gone_now + 1 ))
+    done
     (( 2 * ${#texts[@]} < ${#names[@]} )) || continue
     no_answer=1
     for (( p = i + 2 * ${#texts[@]}; p < ${#_fo_all[@]}; p += 2 )); do gone "${_fo_all[p]}" || die "a link cannot be removed"; NO_ANSWER+=("${_fo_all[p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); done
@@ -2751,17 +2772,17 @@ stays() {
     rest="${rest#*/}"
   done
 }
-# lead_back [<link in the copy> <its text>]…, by timed(): a line for each, 0 where it
-# leads_back().
+# lead_back [<link in the copy> <its text>]…, by timed(): a line for each, with what leads_back()
+# says of it.
 lead_back() {
-  local path
+  local path rc
   while (( $# > 0 )); do
     path="$2"; [[ "$path" == /* ]] || path="${1%/*}/$path"
-    if leads_back "$path"; then printf '0\n'; else printf '1\n'; fi
+    rc=0; leads_back "$path" || rc=$?; printf '%s\n' "$rc"
     shift 2
   done
 }
-INTO=() NO_ANSWER=() ANOTHERS=()
+INTO=() UNTOLD=() NO_ANSWER=() ANOTHERS=()
 # own_places, for plant(): makes the folders of places in the copy, and takes those out, to
 # crowded, that are not theirs alone there: that lead into a .git, or are one with another. See
 # haul(): in one that two jobs share, a file could meet a link. And to sunk those that lie
@@ -3105,6 +3126,7 @@ work() {
   some NOTE "in the copy, though no clone has them, since only a list of their own hides them" "${HIDES[@]}"
   some NOTE "not in the copy, since they belong to another version control than git" "${ANOTHERS[@]}"
   some NOTE "ignored links into the original are not in the copy, nor to a folder above it" "${INTO[@]}"
+  some WARNING "ignored links are not in the copy of which nobody can tell whether they lead into the original, since their way is too long, or goes through 20 links or more" "${UNTOLD[@]}"
   some WARNING "ignored links are not in the copy, since the disk that the first names did not answer within a minute, and any can lead into the original" "${NO_ANSWER[@]}"
   these="$(mode_of "$HERE")" || failed "nobody says which mode the original's folder has"
   finish "$these"
@@ -3134,10 +3156,13 @@ command -v git >/dev/null 2>&1 || die "git is not there"
 for arg in "${!GIT_@}"; do
   case "$arg" in GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG_NOSYSTEM|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_*|GIT_CONFIG_VALUE_*|GIT_LFS_SKIP_SMUDGE) ;; *) unset "$arg" ;; esac
 done
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" && mkdir -m 500 "$TMP/empty" || die "no temporary folder can be made"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make.XXXXXX")" && [[ -n "$TMP" ]] || die "no temporary folder can be made"
 ERR="$TMP/err"
 hold "$TMP" HELD_TMP || nameless "$TMP"
 TOPS["$TMP"]="$HELD_TMP"
+# Nothing goes in there before this: a stop would find a folder that is not empty, and that
+# undone() does not know yet.
+mkdir -m 500 "$TMP/empty" || die "no temporary folder can be made"
 # A launch says which folder it has looked at, and before anything is read this has to be that
 # one.
 [[ -n "$HERE" ]] || die "the original is not there, or may not be entered: $(_ac_term "${ARGS[0]}")"

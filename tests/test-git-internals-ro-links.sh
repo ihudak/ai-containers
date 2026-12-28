@@ -255,9 +255,16 @@ F356="$TMP/fh356"
 mkdir -p "$F356" && "${G[@]}" init -q "$F356/r" && "${G[@]}" -C "$F356/r" commit -q --allow-empty -m i && "${G[@]}" -C "$F356/r" worktree add -q "$F356/w" 2>/dev/null \
   && "${G[@]}" init -q "$F356/l" && ln -s /nonexistent/x "$F356/l/.git/FETCH_HEAD" && "${G[@]}" init -q --bare "$F356/b.git" \
   && "${G[@]}" init -q --bare "$F356/c.git" && : > "$F356/c.git/FETCH_HEAD" || { printf 'SCAFFOLD-FAILED: G356\n'; exit 1; }
+# None is made for an agent that is another user, who could not write it. As root the agent always is
+# one (run-all.sh names it), so there they are made by hand after that, and the rest is asked of those.
+other356=$(( $(id -u) + 4242 ))
+EXTRA_MOUNTS="$F356" SANDBOX_UID="$other356" launch "$TMP/app"
+[[ "$LAUNCH_RC" == 0 && ! -e "$F356/r/.git/FETCH_HEAD" && ! -e "$F356/r/.git/worktrees/w/FETCH_HEAD" ]] && pass "G356 none is made where the agent is another user" \
+  || fail "G356 an agent of another user (rc=$LAUNCH_RC; $(mounts | grep -F /FETCH_HEAD | tr '\n' ' '))"
+if [[ "$(id -u)" == 0 ]]; then : > "$F356/r/.git/FETCH_HEAD"; : > "$F356/r/.git/worktrees/w/FETCH_HEAD"; fi
 EXTRA_MOUNTS="$F356" launch "$TMP/app"; m356="$(mounts | grep -F /FETCH_HEAD)"
 if [[ "$F356/r/.git/head" -ef "$F356/r/.git/HEAD" ]]; then
-  [[ "$LAUNCH_RC" == 0 && -z "$m356" && ! -e "$F356/r/.git/FETCH_HEAD" ]] && pass "G356 no mount for FETCH_HEAD where names ignore case, and none is made" \
+  [[ "$LAUNCH_RC" == 0 && -z "$m356" && ( "$(id -u)" == 0 || ! -e "$F356/r/.git/FETCH_HEAD" ) ]] && pass "G356 no mount for FETCH_HEAD where names ignore case, and none is made" \
     || fail "G356 on a disk that ignores case (rc=$LAUNCH_RC; $m356)"
 else
   [[ "$LAUNCH_RC" == 0 && "$(grep -c . <<<"$m356")" == 3 && "$m356" == *"$F356/r/.git/FETCH_HEAD:/workspace/fh356/r/.git/FETCH_HEAD"* \

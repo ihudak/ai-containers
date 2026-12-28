@@ -264,10 +264,12 @@ jobs:
         # not repo-K, which would read as repo-git-reset.sh's); buildsh,
         # projinit and syncsh run build.sh, project-init.sh and
         # sync-to-projects.sh whole, and verifyhost and itrun verify-on-host.sh
-        # and tests/integration/run.sh, as version runs version.sh. Each
+        # and tests/integration/run.sh, as version runs version.sh, and so do
+        # itlib, capture, discovery and entry, with tests/integration/lib.sh,
+        # capture-blocked-traffic.sh, extract-discovery.sh and entrypoint.sh. Each
         # list here and its FALSIFY_*_SLICES below must agree;
         # tests/test-falsify-shards.sh checks that slices 1..N each run once.
-        shard: [repo-git-reset-1, repo-git-reset-2, version, group-1, group-2, project-1, project-2, project-3, project-4, project-5, project-6, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, verifyhost, itrun, rest-1, rest-2, deep]
+        shard: [repo-git-reset-1, repo-git-reset-2, version, group-1, group-2, project-1, project-2, project-3, project-4, project-5, project-6, project-7, project-8, project-9, project-10, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, verifyhost, itrun, itlib, capture, discovery, entry, rest-1, rest-2, rest-3, deep]
     env:
       FALSIFY_SPLIT_TARGET: repo-git-reset.sh
       # repo-git-reset.sh, and rest below, run as two slices each (bugs review
@@ -288,8 +290,20 @@ jobs:
       # traced coverage reaches it, and stops at the first that prints FAIL:.
       # Even so its 1,175 mutants took 1,585 worker-minutes (405 min on 4
       # workers, measured 2026-11-18), so each of the N shards runs one slice.
+      # Six slices took 27 to 45 min until container copies came (#513): 1,570
+      # mutants since, and the sets of copies that the oracle makes. On
+      # 2026-12-28 all six were cancelled at the cap with 164 to 260 of their
+      # some 262 done, 94 s each: a kill that test-project-mv.sh made paid that
+      # whole file, up to 200 s under four workers, though its FAIL: line stands
+      # a third of the way in. A test is stopped at that line since
+      # (tests/run-all.sh, RA_STOP_AT_FAIL), which by the place of the lines in
+      # that run leaves 50 s a mutant, 1,305 worker-minutes in all. (39 mutants
+      # run both ways side by side: 2,977 s before, 1,155 after, every verdict
+      # the same.) Ten slices are 131 each, 33 min on four workers, and some 13
+      # before the first mutant and for the controls. The runners of that run
+      # differed: 37 to 61 s a mutant, so 38 to 54 min.
       FALSIFY_PROJECT_TARGET: project.sh
-      FALSIFY_PROJECT_SLICES: 6
+      FALSIFY_PROJECT_SLICES: 10
       # version.sh has a shard of its own by the same rule: rest ran 68-86 min
       # against the 90-min cap and was cancelled at it twice in ten runs
       # (2026-11-18/19); version.sh was 13 of its 72 min, its largest target.
@@ -357,15 +371,27 @@ jobs:
       # flag: its oracle is one test file, tests/test-integration-runner.sh.
       # Its 301 mutants took 104 worker-minutes on 6 local workers (2026-12-13).
       FALSIFY_ITRUN_TARGET: tests/integration/run.sh
+      # The four costliest targets of rest have a shard each the same way,
+      # itlib, capture, discovery and entry, with neither flag: rest-2 was
+      # cancelled at the cap on 2026-12-28 with 1,293 of its 1,460 mutants done
+      # (rest took 63 to 76 min a slice before). By that run's times they are
+      # 113, 64, 56 and 55 of rest's some 640 worker-minutes whole, so 14 to
+      # 28 min each on four workers.
+      FALSIFY_ITLIB_TARGET: tests/integration/lib.sh
+      FALSIFY_CAPTURE_TARGET: capture-blocked-traffic.sh
+      FALSIFY_DISCOVERY_TARGET: extract-discovery.sh
+      FALSIFY_ENTRY_TARGET: entrypoint.sh
       # rest's slices: every target that has no shard of its own, each dealt
-      # in two. A slice of a target with fewer distinct identities than N is
+      # in three. A slice of a target with fewer distinct identities than N is
       # refused at generation, naming the target
       # (tests/falsify/run.sh: `holds no mutant`); rest's smallest target has
-      # 3 today (shared-files.sh). A third slice would buy rest little (an
-      # estimated 45% of the whole each, the baselines again): the next split
-      # moves its costly targets out, or selects oracles, as project.sh's
-      # shards do.
-      FALSIFY_REST_SLICES: 2
+      # 3 today (shared-files.sh), so there is no fourth. Without the four above
+      # its some 350 worker-minutes are 29 min a slice on four workers, and
+      # some 17 more for its targets' baselines and controls and for workers
+      # that wait for a target's last mutant (measured 2026-12-28). The next
+      # split moves more of its targets out, or selects oracles, as
+      # project.sh's shards do.
+      FALSIFY_REST_SLICES: 3
 
     steps:
       - uses: actions/checkout@v7
@@ -423,10 +449,16 @@ jobs:
             syncsh) select=(--target "$FALSIFY_SYNC_TARGET" --select-oracles --stop-at-kill) ;;
             verifyhost) select=(--target "$FALSIFY_VERIFYHOST_TARGET") ;;
             itrun) select=(--target "$FALSIFY_ITRUN_TARGET") ;;
+            itlib) select=(--target "$FALSIFY_ITLIB_TARGET") ;;
+            capture) select=(--target "$FALSIFY_CAPTURE_TARGET") ;;
+            discovery) select=(--target "$FALSIFY_DISCOVERY_TARGET") ;;
+            entry) select=(--target "$FALSIFY_ENTRY_TARGET") ;;
             rest-*) select=(--exclude-target "$FALSIFY_SPLIT_TARGET" --exclude-target "$FALSIFY_VERSION_TARGET" --exclude-target "$FALSIFY_GROUP_TARGET"
                             --exclude-target "$FALSIFY_COMMON_TARGET" --exclude-target "$FALSIFY_PROJECT_TARGET" --exclude-target "$FALSIFY_REPO_TARGET"
                             --exclude-target "$FALSIFY_BUILD_TARGET" --exclude-target "$FALSIFY_PROJINIT_TARGET" --exclude-target "$FALSIFY_SYNC_TARGET"
                             --exclude-target "$FALSIFY_VERIFYHOST_TARGET" --exclude-target "$FALSIFY_ITRUN_TARGET"
+                            --exclude-target "$FALSIFY_ITLIB_TARGET" --exclude-target "$FALSIFY_CAPTURE_TARGET"
+                            --exclude-target "$FALSIFY_DISCOVERY_TARGET" --exclude-target "$FALSIFY_ENTRY_TARGET"
                             --slice "${SHARD#rest-}/$FALSIFY_REST_SLICES") ;;
             deep) select=(--deep) ;;
             *) echo "unknown falsify shard: $SHARD" >&2; exit 2 ;;

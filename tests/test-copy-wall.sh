@@ -76,7 +76,18 @@ case "$OSTYPE" in
 esac
 # The fake says what it was handed, and puts up a wall of paper: the folders that may not be
 # written to lose that mode while the program runs. $FAKE/how: a line of bash before that.
+#   Root writes through any mode, by one right that it has (CAP_DAC_OVERRIDE), so as root what is behind
+# paper goes without it: MODES. The real wall mounts these folders read-only, and holds root as it is.
 export FAKE="$TMP/fake"; mkdir "$FAKE"
+MODES=()
+if [[ "$(id -u)" == 0 ]]; then
+  without="-dac_override,-dac_read_search"
+  MODES=(setpriv --bounding-set="$without" --inh-caps="$without")
+  mkdir -m 500 "$TMP/shut"
+  "${MODES[@]}" sh -c '! ( : > "$1/x" )' x "$TMP/shut" 2>/dev/null || scaffold "as root it takes setpriv, or modes stop nobody"
+  rmdir "$TMP/shut"
+fi
+printf '%s\n' ${MODES[@]+"${MODES[@]}"} > "$FAKE/modes"
 if [[ -z "$REAL" ]]; then
   printf 'NOTE: no docker with the seed helper image here, so a fake one stands in, and what gets through the wall is not asked\n'
   cat > "$TMP/tools/docker" <<'FAKE_DOCKER'
@@ -105,7 +116,8 @@ shift
 closed="${TMPDIR%/own}/closed"
 if [[ -e "$FAKE/how" ]]; then source "$FAKE/how"; fi
 chmod 500 "$closed" "$HOME"
-set -m; env -i "${given[@]}" "$entry" "$@" <&0 & program=$!; set +m              # with SIGINT as a container has it
+mapfile -t modes < "$FAKE/modes"; [[ -n "${modes[*]}" ]] || modes=()
+set -m; "${modes[@]}" env -i "${given[@]}" "$entry" "$@" <&0 & program=$!; set +m              # with SIGINT as a container has it
 wait "$program"; rc=$?
 chmod 700 "$closed" "$HOME"
 exit "$rc"
@@ -230,16 +242,14 @@ not_up() {
 program 'mkdir "$1"'
 # Inside, asked for where there is none: whoever looks says no, starts nothing, leaves nothing.
 mkdir "$TMP/closed" "$TMP/own"
-inside() { OUT="$(TMPDIR="$TMP/own" "$BASH" "$WALL" --inside 3 word - "$TMP/closed" "$HOME" -- "$BASH" "$P" "$D" </dev/null 3>/dev/null 2>&1)"; RC=$?; }
+inside() { OUT="$(TMPDIR="$TMP/own" ${MODES[@]+"${MODES[@]}"} "$BASH" "$WALL" --inside 3 word - "$TMP/closed" "$HOME" -- "$BASH" "$P" "$D" </dev/null 3>/dev/null 2>&1)"; RC=$?; }
 inside; is "no_wall: inside it is seen that there is none" "125|it does not keep a program from writing elsewhere" "$RC|$OUT"
 rm -f "$TMP/closed/probe"
-if [[ "$(id -u)" != 0 ]]; then
-  chmod 500 "$TMP/closed"
-  inside; is "no_wall: also where only the home is open" "125|it does not keep a program from writing to $HOME" "$RC|$OUT"
-  chmod 500 "$HOME"
-  inside; is "no_wall: also where only others can be ended" "125|it does not keep a program from ending others" "$RC|$OUT"
-  chmod 700 "$TMP/closed" "$HOME"
-fi
+chmod 500 "$TMP/closed"
+inside; is "no_wall: also where only the home is open" "125|it does not keep a program from writing to $HOME" "$RC|$OUT"
+chmod 500 "$HOME"
+inside; is "no_wall: also where only others can be ended" "125|it does not keep a program from ending others" "$RC|$OUT"
+chmod 700 "$TMP/closed" "$HOME"
 is "no_wall: none of them has started anything" "" "$(ls -A "${D%/*}")"
 is "no_wall: nor left anything" "" "$(ls -A "$HOME")$(ls -A "$TMP/own")"
 
@@ -367,6 +377,18 @@ if [[ "$SYSTEM" == linux ]]; then
   program 'mkdir "$1"; printf "one\xe9\ntwo\n" >&2'; wall; is "lead: each line that comes from inside has its mark" 2 "$(LC_ALL=C grep -ac '^  | ' "$TMP/err.raw")"
   if [[ -n "$was" ]]; then LC_ALL="$was"; else unset LC_ALL; fi
 fi
+
+# ── A link's text, to the letter ─────────────────────────────────────────────
+
+# What is closed is closed where it leads. A text that ends in a line end is another one than the
+# same without it, which a Mac's readlink prints alike. By the function's own text.
+mkdir "$TMP/lines"; nl=$'\n'; printf 'x\n' > "$TMP/lines/x"; printf 'key\n' > "$TMP/lines/x$nl"; ln -s "x$nl" "$TMP/lines/near"; ln -s "$TMP/lines/x$nl" "$TMP/lines/far"; ln -s near "$TMP/lines/two"
+physical_text="$(sed -n '/^physical() {$/,/^}$/p' "$WALL")"
+[[ "$(wc -l <<< "$physical_text")" -gt 10 ]] || fail "lines: physical() was not found in $WALL"
+for f in near far two; do
+  is "lines: $f leads to the name with the line end" "$TMP/lines/x$nl." "$( SYSTEM="$(uname -s)"; eval "$physical_text"; at=""; physical "$TMP/lines/$f" at; printf '%s.' "$at" )"
+done
+rm -r "${TMP:?}/lines"
 
 # ── A word that comes in two halves ──────────────────────────────────────────
 

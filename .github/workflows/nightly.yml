@@ -516,7 +516,7 @@ jobs:
   # The in-container database servers: cases 785, 790 and 800 on the `services`
   # variant, 810 on `mariadb` (MySQL and MariaDB cannot share an image); PHP
   # (820, 828 on `services`, 825 on `mariadb`), ffmpeg/tesseract (840 on
-  # `services`, which they make about 450 MB larger), git-lfs (845 on
+  # `services`, which they make about 450 MB larger) and poppler (840 too), git-lfs (845 on
   # `services`), glab (850 on `services`) and Heroku's CLI (855 on `services`, about
   # 380 MB of it) ride along. Their own variants rather than `native`: they need
   # no build toolchain, Ruby or Playwright, and native's job is already at its

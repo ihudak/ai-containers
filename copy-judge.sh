@@ -325,8 +325,9 @@ UNSAFE=""                          # set where a git directory may not be opened
 # an older git made it so, and a newer one with core.preferSymlinkRefs. HEAD_TO is that text.
 HEAD_TO=""
 head_link() {
-  [[ -L "$1/HEAD" ]] && HEAD_TO="$(readlink "$1/HEAD" && printf .)" || return 1
-  HEAD_TO="${HEAD_TO%$'\n'.}"
+  # -n, since a Mac's readlink puts no end of line behind a text that ends in one itself.
+  [[ -L "$1/HEAD" ]] && HEAD_TO="$(readlink -n "$1/HEAD" && printf .)" || return 1
+  HEAD_TO="${HEAD_TO%.}"
   [[ "$HEAD_TO" == refs/* && "$HEAD_TO" != *[[:cntrl:]]* ]]
 }
 # plain <git directory>: whether all that git opens in it are files and folders.

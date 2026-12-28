@@ -1582,7 +1582,9 @@ expect "large: a line of a shallow that is no commit" 'WORK|.|unread|".git/shall
 world large_ref; h="$(git -C "$W" rev-parse main)"; { printf '# pack-refs with: peeled fully-peeled sorted \n%s refs/tags/' "$h"; big 16000000; echo; } > "$W/.git/packed-refs"
 judge "$W"
 expect "large: the name of a ref" 'HEAD|.|main' "WORK|.|unread|its refs: the name \"refs/tags/$(big 50)...\" is longer than 8192 bytes"
-world large_refs; h="$(git -C "$W" rev-parse main)"; { cat "$W/.git/packed-refs" 2>/dev/null; awk -v h="$h" 'BEGIN { for (i = 100000; i < 200000; i++) print h " refs/tags/t" i }'; } > "$TMP/refs.long"; cp "$TMP/refs.long" "$W/.git/packed-refs"
+# (The commit in a pack, as in any repository with so many: a Mac takes 18 s to open a loose one for each
+# of them, and the judge gives git 10.)
+world large_refs; g "$W" repack -q -a -d; h="$(git -C "$W" rev-parse main)"; { cat "$W/.git/packed-refs" 2>/dev/null; awk -v h="$h" 'BEGIN { for (i = 100000; i < 200000; i++) print h " refs/tags/t" i }'; } > "$TMP/refs.long"; cp "$TMP/refs.long" "$W/.git/packed-refs"
 judge "$W"
 expect "large: 100,000 tags" 'HEAD|.|main' DONE
 world large_todo; mkdir "$W/.git/sequencer"; { printf 'revert '; big 16000000; } > "$W/.git/sequencer/todo"
@@ -1701,7 +1703,8 @@ walk "$W"; judge "$W" --first --walked "$TMP/walk/0"; expect "link: --first says
 world link_folder; mv "$W/.git/logs" "$TMP/logs.was"; ln -s "$TMP/logs.was" "$W/.git/logs"
 judge "$W"; expect "link: in the place of a folder" 'WORK|.|link|logs' 'WORK|.|unread|*'
 world link_many; for f in FETCH_HEAD COMMIT_EDITMSG ORIG_HEAD MERGE_MSG 'x"y, it was you'; do ln -s "$TMP/victim" "$W/.git/$f"; done; judge "$W"
-[[ "$OUT" =~ $'WORK\t.\tlink\t'[A-Za-z0-9_?]+', '[A-Za-z0-9_?]+', '[A-Za-z0-9_?]+' and 2 more'$'\n' ]] && pass "link: three by name, and how many more" || fail "link: many: $OUT"
+# (No range of letters: in Turkish A to Z has no I.)
+[[ "$OUT" =~ $'WORK\t.\tlink\t'[^,\"]+', '[^,\"]+', '[^,\"]+' and 2 more'$'\n' ]] && pass "link: three by name, and how many more" || fail "link: many: $OUT"
 world link_worktree; g "$W" worktree add -q "$W/.claude/worktrees/x" -b x; ln -s "$TMP/victim" "$W/.git/worktrees/x/FETCH_HEAD"
 judge "$W"; expect "link: in the folder of a linked worktree" 'HEAD|.|main' 'HEAD|.claude/worktrees/x|x' 'WORK|.|link|worktrees/x/FETCH_HEAD' 'WORK|.claude/worktrees/x|branch|x' DONE
 world link_module; git clone -q --bare "$TMP/world.git" "$TMP/link_module.lib"; g "$W" -c protocol.file.allow=always submodule add -q "$TMP/link_module.lib" lib; g "$W" commit -qm lib; g "$W" push -q origin main

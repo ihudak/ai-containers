@@ -217,7 +217,7 @@ caught twice 's/select=(--exclude-target /select=(--target /' "two shards select
 caught slicedrop 's/ project-3,//' "a matrix missing a slice of project.sh is caught"
 # FALSIFY_PROJECT_SLICES raised without a shard for the new slice, which no
 # job would run.
-caught slicecount 's/FALSIFY_PROJECT_SLICES: [0-9]*/FALSIFY_PROJECT_SLICES: 7/' "a slice count the matrix does not match is caught"
+caught slicecount 's/FALSIFY_PROJECT_SLICES: [0-9]*/FALSIFY_PROJECT_SLICES: 99/' "a slice count the matrix does not match is caught"
 # A rest arm that forgets one of the targets with a shard of its own runs
 # that target twice.
 caught forgot 's/ --exclude-target "$FALSIFY_PROJECT_TARGET"//' "a rest shard that does not leave out every split target is caught"
@@ -226,7 +226,7 @@ caught forgot 's/ --exclude-target "$FALSIFY_PROJECT_TARGET"//' "a rest shard th
 caught rgrdrop 's/ repo-git-reset-2,//' "a matrix missing a slice of repo-git-reset.sh is caught"
 caught rgrcount 's/FALSIFY_SPLIT_SLICES: [0-9]*/FALSIFY_SPLIT_SLICES: 3/' "a repo-git-reset.sh slice count the matrix does not match is caught"
 caught restdrop 's/ rest-2,//' "a matrix missing a slice of rest is caught"
-caught restcount 's/FALSIFY_REST_SLICES: [0-9]*/FALSIFY_REST_SLICES: 3/' "a rest slice count the matrix does not match is caught"
+caught restcount 's/FALSIFY_REST_SLICES: [0-9]*/FALSIFY_REST_SLICES: 99/' "a rest slice count the matrix does not match is caught"
 caught restwhole 's/ --slice "${SHARD#rest-}\/$FALSIFY_REST_SLICES"//' "a rest arm that does not slice is caught"
 # group.sh's slices (bugs review TST-80), the same way, where the workflow cuts
 # it: a matrix without one, a count it does not match, an arm that runs every
@@ -309,6 +309,16 @@ if (( has_itrun )); then
 else
   printf 'SKIP: the workflow names no FALSIFY_ITRUN_TARGET, so there is no itrun shard to damage\n'
 fi
+# The shards of the four targets that were rest's costliest, the same way.
+for split in itlib:ITLIB capture:CAPTURE discovery:DISCOVERY entry:ENTRY; do
+  shard="${split%%:*}" name="FALSIFY_${split#*:}_TARGET"
+  if grep -q "^$name=." <(split_env "$WF"); then
+    caught "${shard}drop" "s/ $shard,//" "a matrix without the $shard shard is caught"
+    caught "${shard}forgot" "s/ --exclude-target \"\$$name\"//" "a rest shard that does not leave out the $shard shard's target is caught"
+  else
+    printf 'SKIP: the workflow names no %s, so there is no %s shard to damage\n' "$name" "$shard"
+  fi
+done
 
 # ── Phase 6 runs each target with the flags CI runs it with ──────────────────
 # verify-on-host.sh's Phase 6 runs the corpus on a developer host, and runs each

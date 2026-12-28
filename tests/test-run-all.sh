@@ -499,9 +499,32 @@ ra11 RA_STOP_AT_FAIL=1 RA_TEST_CLOCK=30 -- -v
   && ! has "$out" 'TEST-TIMEOUT' && [[ "$rc" == 1 ]] \
   && pass "under a clock, with -v: a test that printed FAIL: stops the run" \
   || fail "under a clock a FAIL: line did not stop the run (rc=$rc) — got: $out"
-# The clock wins: a test that printed FAIL: and then ran past its clock is a
+# And it is stopped at that line, not at its end: what comes after it adds
+# nothing to a kill, and was most of what a kill cost. Its own end is still run.
+for v in -v ""; do
+  mkt bb-fail 'trap ": > \"\$RA11_W/cleaned\"" EXIT; echo "PASS: something held"; echo "FAIL: an assertion"; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 1; done; : > "$RA11_W/went-on"; echo "FAIL: another"; exit 1'
+  t0=$SECONDS; ra11 RA_STOP_AT_FAIL=1 RA_TEST_CLOCK=60 -- $v
+  [[ ! -e "$RA11_W/went-on" && -e "$RA11_W/cleaned" && ! -e "$RA11_W/cc-ran" ]] && (( SECONDS - t0 < 15 )) && has "$out" 'FAIL: an assertion$' \
+    && has "$out" '^not run, after a test failed: test-cc-after.sh$' && ! has "$out" 'TEST-TIMEOUT' && has "$out" '^Failing: test-bb-fail.sh$' && [[ "$rc" == 1 ]] \
+    && pass "under a clock${v:+, with -v}: a test is stopped at its FAIL: line, and removes what is its own" \
+    || fail "under a clock${v:+, with -v}: a test went on after its FAIL: line, or was not cleaned up ($(( SECONDS - t0 )) s, rc=$rc) — got: $out"
+done
+mkt bb-fail 'echo "PASS: something held"; sleep 2.5; : > "$RA11_W/went-on"; echo "PASS: and this"'
+ra11 RA_STOP_AT_FAIL=1 RA_TEST_CLOCK=60 -- -v
+[[ -e "$RA11_W/went-on" && -e "$RA11_W/cc-ran" && "$rc" == 0 ]] && pass "… and one without such a line is not, whatever the test before it printed" \
+  || fail "a test that printed no FAIL: line was stopped (rc=$rc) — got: $out"
+mkt bb-fail 'echo "FAIL: an assertion"; sleep 2.5; : > "$RA11_W/went-on"; exit 1'
+ra11 RA_TEST_CLOCK=60 -- -v
+[[ -e "$RA11_W/went-on" && -e "$RA11_W/cc-ran" ]] && pass "… nor is any without RA_STOP_AT_FAIL" \
+  || fail "without RA_STOP_AT_FAIL a test was stopped at its FAIL: line (rc=$rc) — got: $out"
+# Half a line is none yet: a FAIL: that its test is still writing is read once it is whole.
+mkt bb-fail 'printf "FAIL: one half"; sleep 2.5; echo " and the other"; sleep 20; : > "$RA11_W/went-on"; exit 1'
+ra11 RA_STOP_AT_FAIL=1 RA_TEST_CLOCK=60 -- -v
+[[ ! -e "$RA11_W/went-on" ]] && has "$out" '^FAIL: one half and the other$' && pass "… and the line is whole when the test is stopped" \
+  || fail "a test was stopped in the middle of its FAIL: line, or not at all (rc=$rc) — got: $out"
+# The clock wins: a test that printed FAIL: just before its clock ran out is a
 # timeout, reported as one, with the clock's own line for what was not run.
-mkt bb-fail 'echo "FAIL: an assertion, then a hang"; sleep 30'
+mkt bb-fail 'printf "FAIL: an assertion, and no end of the line"; sleep 30'
 rm -f "$TMP/clocked"
 ra11 RA_STOP_AT_FAIL=1 RA_TEST_CLOCK=2 RA_CLOCKED_FILE="$TMP/clocked" -- -v
 [[ ! -e "$RA11_W/cc-ran" ]] && has "$out" '^TEST-TIMEOUT: test-bb-fail.sh ran past its 2s clock' \

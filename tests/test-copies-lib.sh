@@ -1629,7 +1629,11 @@ world; SANDBOX_COPIES_IGNORED=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" 
 world; SANDBOX_COPIES_WALL=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a wrong SANDBOX_COPIES_WALL"
 world; SANDBOX_COPIES_MINUTES=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a wrong SANDBOX_COPIES_MINUTES"
 world; lib 'copies_pick ""; : > "$COPIES_PROJECT/.sets/1/container"; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a folder cannot be made"
-world; lib 'copies_pick ""; r="$COPIES_PROJECT/.sets/1"; mkdir "$r/container"; chmod 500 "$r"; rc=0; copies_ensure 1 "$1/specs" /workspace/x || rc=$?; chmod 700 "$r"; exit "$rc"' "$O"; go_on "it cannot be recorded"; says "go_on: it cannot be recorded: and that is the reason" "nothing can be recorded in"
+world; lib 'copies_pick ""; ln() { echo "ln: x: Read-only file system" >&2; return 1; }; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "the disk takes no record"; says "go_on: the disk takes no record: and that is the reason" "nothing can be recorded in" ": Read-only file system"
+if [[ "$(id -u)" == 0 ]]; then echo "SKIP: go_on: it cannot be recorded in a folder that is closed: as root a mode stops nothing"
+else
+  world; lib 'copies_pick ""; r="$COPIES_PROJECT/.sets/1"; mkdir "$r/container"; chmod 500 "$r"; rc=0; copies_ensure 1 "$1/specs" /workspace/x || rc=$?; chmod 700 "$r"; exit "$rc"' "$O"; go_on "it cannot be recorded"; says "go_on: it cannot be recorded: and that is the reason" "nothing can be recorded in"
+fi
 world; lib 'copies_pick ""; _seed_proc() { :; }; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "the system does not say when a process began"
 world 1; rm -rf "${P:?}/1/specs"; ln -s "$P/1/bookstore" "$P/1/specs"; lib 'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a link in the place of the copy"
 # (Where the copies' folder lies in the original: copies_dir_in_an_original, below.)
