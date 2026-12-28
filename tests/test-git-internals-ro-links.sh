@@ -4,7 +4,10 @@
 #   - a link that a session leaves in .git, in the place of a file that the host's git writes
 #     by its name: a git fetch empties what the link in the place of FETCH_HEAD leads to, and
 #     writes the names of the server's branches there (sandbox.sh: _git_links_launch(),
-#     _git_links_left()).
+#     _git_links_left());
+#   - a file or a folder that the host replaces while a container runs, as git config does with
+#     .git/config: its read-only mount goes with the old one, and the agent can write the new
+#     one (sandbox.sh: _ro_watch(), _ro_watch_say()).
 #
 # One of the tests/test-git-internals-ro-*.sh files, which share
 # tests/lib-git-internals-ro.sh. Hermetic: a fake docker, real git repositories.
@@ -105,6 +108,64 @@ else
     && pass "G354 … each of three links, one with a name that ends in half a letter" || fail "G354 half a letter ($(LC_ALL=C cat -v <<<"$h354"))"
 fi
 rm -rf "$L354" "$M354" "$TMP/s354"
+
+# ── G355: what the host replaces while the container runs ────────────────────
+# git config writes .git/config.lock and renames it over the config, and the container's
+# read-only mount goes with the old file; the same for hooks/ made anew. The session here is
+# both: the host's program that replaces, and the agent that then writes.
+D355="$TMP/rp355"; warn355="" away355="" rep355=""
+blk355() {
+  warn355="$(sed -n "/^WARNING: while the container ran, git's settings or hooks changed/,/^         container's. Look at it/p" "$ERR")"
+  away355="$(sed -n '/^WARNING: while the container ran, a file changed that says where git/,/^         If that was not you/p' "$ERR")"
+  rep355="$(sed -n '/^WARNING: while the container ran, these folders were replaced/,/^         Look at what is in them/p' "$ERR")"
+}
+go355() { EXTRA_MOUNTS="$D355" launch "$TMP/app"; blk355; }
+mkdir -p "$D355/l" && : > "$D355/l/sandbox.sh" && : > "$D355/l/sandbox-common.sh" \
+  && for r in p q; do "${G[@]}" init -q "$D355/$r" && "${G[@]}" -C "$D355/$r" commit -q --allow-empty -m i || exit 1; done \
+  && "${G[@]}" -C "$D355/p" worktree add -q "$D355/w" 2>/dev/null && mkdir -p "$D355/p/.git/hooks" "$D355/q/.git/hooks" \
+  && for r in p q; do printf '#!/bin/sh\nexit 0\n' > "$D355/$r/.git/hooks/pre-commit" && chmod +x "$D355/$r/.git/hooks/pre-commit" || exit 1; done \
+  && "${G[@]}" -C "$D355/p" config core.pager old && "${G[@]}" -C "$D355/p" config core.editor mine \
+  || { printf 'SCAFFOLD-FAILED: G355\n'; exit 1; }
+# On a disk that ignores case the launcher puts such a file back (GIT-41).
+back355=""; [[ ! "$D355/p/.git/CONFIG" -ef "$D355/p/.git/config" ]] || back355=1
+export D355
+go355
+[[ "$LAUNCH_RC" == 0 && -z "$warn355$away355$rep355" ]] && pass "G355 a session that changes nothing: nothing is said" \
+  || fail "G355 nothing changed (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$warn355$away355$rep355" | cut -c1-500))"
+FAKE_SESSION='cd "$D355" && git -C p config user.name x && git -C p config branch.main.remote origin \
+  && printf "#!/bin/sh\nexit 0\n" > q/.git/hooks/pre-push && chmod +x q/.git/hooks/pre-push' go355
+[[ "$LAUNCH_RC" == 0 && -z "$warn355$away355$rep355" ]] \
+  && pass "G355 your own settings that run nothing, and a hook that you add to the same folder: nothing is said" \
+  || fail "G355 your own changes (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$warn355$away355$rep355" | cut -c1-500))"
+FAKE_SESSION='cd "$D355" && git -C p config core.fsmonitor ./x && git -C p config core.pager new && git -C p config "filter.a (b.smudge" ./y \
+  && mv q/.git/hooks q/.git/old && mkdir q/.git/hooks && cp -p q/.git/old/pre-commit q/.git/hooks/ \
+  && printf "#!/bin/sh\n./x\n" > q/.git/hooks/post-checkout && chmod +x q/.git/hooks/post-checkout \
+  && printf "gitdir: /elsewhere\n" > n && mv n w/.git && mv l l.old && cp -R l.old l' go355
+c355="$(grep -F "           $D355/p/.git/config (" <<<"$warn355")"
+if [[ -n "$back355" ]]; then
+  c355="$(grep -A8 -F "WARNING: $D355/p/.git/config changed while the container ran" "$ERR")"
+  [[ "$("${G[@]}" -C "$D355/p" config core.pager)" == old ]] || fail "G355 the config was not put back"
+  c355="$(grep -F "git run what was not set at launch: " <<<"$c355")"
+fi
+[[ "$LAUNCH_RC" == 0 && "$c355" == *core.fsmonitor* && "$c355" == *core.pager* && "$c355" == *'filter.a (b.smudge'* && "$c355" != *core.editor* ]] \
+  && pass "G355 after a session, what makes git run programs in a config that the host replaced, and was not set so at launch, is named" \
+  || fail "G355 a config (rc=$LAUNCH_RC; $c355; $(tail -30 "$ERR" | tr '\n' ' ' | cut -c1-1500))"
+[[ "$(grep -F "           $D355/q/.git/hooks (" <<<"$warn355")" == *'(post-checkout)' ]] && grep -qxF "           ls -l $D355/q/.git/hooks" "$ERR" \
+  && pass "G355 … in hooks/ made anew, the hook that is not as it was, with a command to look" \
+  || fail "G355 hooks ($(tr '\n' ' ' <<<"$warn355" | cut -c1-700))"
+if [[ -n "$back355" ]]; then grep -qF "WARNING: $D355/w/.git changed while the container ran" "$ERR"; else [[ "$(grep -F "           $D355/w/.git (" <<<"$away355")" == *'(gitdir: /elsewhere)' ]]; fi \
+  && pass "G355 … a .git file that leads elsewhere" || fail "G355 a .git file ($(tr '\n' ' ' <<<"$away355" | cut -c1-400))"
+[[ "$rep355" == *"           $D355/l"* && "$rep355" != *hooks* ]] && pass "G355 … a launcher's folder that was replaced" \
+  || fail "G355 a launcher's folder ($(tr '\n' ' ' <<<"$rep355" | cut -c1-400))"
+if [[ -z "$back355" ]]; then
+  [[ "$("${G[@]}" -C "$D355/p" config core.pager)" == new ]] && grep -qxF "           cat -v $D355/p/.git/config" "$ERR" \
+    && pass "G355 … nothing is put back, since it can be yours, and the command to look at it is there" || fail "G355 put back, or no command"
+  printf 'gitdir: %s\n' "$D355/p/.git/worktrees/w" > "$D355/w/.git"
+  FAKE_SESSION='cd "$D355" && cp p/.git/config n && rm p/.git/config && ln -s ../../n p/.git/config' go355
+  [[ "$(grep -F "           $D355/p/.git/config (" <<<"$warn355")" == *'(a link, or no file any more)' ]] && pass "G355 … a link in the place of the config" \
+    || fail "G355 a link for a config ($(tr '\n' ' ' <<<"$warn355" | cut -c1-500))"
+fi
+rm -rf "$D355"
 
 # ── G356: FETCH_HEAD as a mount of its own ───────────────────────────────────
 # Where a mount holds a name (not on a disk that ignores case), nothing can take its place.

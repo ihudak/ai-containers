@@ -1595,7 +1595,7 @@ launcher_ro_overlay() {
         # leads to it any more (GIT-105; G321).
         _git_report_record "$g" file "${_git_launch_seen[$g]:-}"
       else
-        x="what your host's git runs; change them on the host"
+        x="what your host's git runs; change them on the host, while no container has this folder"
         if [[ -n "${_launch_set:-}" && -n "${_copied_whose[$g]:-}" ]]; then x="settings and hooks as $(_term "${_copied_whose[$g]}") had them when this copy was made"; fi
         printf 'READ-ONLY: %s: %s  (%s)\n' "$(_term "$at")" "$(_term "$what")" "$x" >&2
         pgd+=("$g"); pga+=("$at"); pgc+=("$cfg"); gpv[$at]=1
@@ -7778,7 +7778,7 @@ _ro_files_snapshot() {
 # Hidden: a name no group can have, where `restored` was listed, removable and
 # selectable as a group (bugs review PRJ-18).
 _ro_files_restore() {
-  local i f k tmp m rd="" keep msg gone
+  local i f k tmp m rd="" keep msg gone runs
   local -a t=()
   (( ${#_ro_snap_src[@]} )) || return 0
   read -r -a t <<< "$(_timeout_prefix 2) "
@@ -7818,6 +7818,13 @@ _ro_files_restore() {
     fi
     printf 'WARNING: %s changed while the container ran: on this host the container can write\n' "$(_term "$f")" >&2
     printf '         it under a name spelled in another case, past its read-only mount. It is %s.\n' "$msg" >&2
+    printf '         (It can write it under its own name too, once git on this computer has replaced it, as git\n' >&2
+    printf '         config and git push -u do.)\n' >&2
+    if [[ -n "$keep" && ! -L "$keep" && -s "$keep" ]] && [[ "${f##*/}" == config || "${f##*/}" == config.worktree ]]; then
+      # A read that is cut off signals this process, which is to go on.
+      runs=""; trap : USR1; _git_set_new "$k" "$keep" runs || true; trap 'exit 1' USR1
+      [[ -z "$runs" ]] || printf '         It had your host'\''s git run what was not set at launch: %s.\n' "$(_term "$runs")" >&2
+    fi
     if [[ -n "$keep" ]]; then
       printf '         What it held is kept in %s;\n' "$(_term "$keep")" >&2
       printf '         if you changed it on the host yourself meanwhile: diff %s %s\n' "$(_q "$f")" "$(_q "$keep")" >&2
@@ -7827,6 +7834,166 @@ _ro_files_restore() {
       printf '         What it held could not be kept.\n' >&2
     fi
   done
+}
+
+# _git_set_new <settings as they were> <as they are> <out>: what in the second file makes git run
+# programs, by _git_exec_keys, and is not set so in the first; or that git cannot read it.
+_git_set_new() {
+  local -n _sn_o=$3
+  local _sn_e _sn_k _sn_v
+  local -a _sn_now=()
+  local -A _sn_had=() _sn_new=()
+  _sn_o=""
+  while LC_ALL=C IFS= read -r -d '' _sn_e; do _sn_had["=$_sn_e"]=1; done < <(LC_ALL=C _git_file_config "$1" --null --list 2>/dev/null)
+  while LC_ALL=C IFS= read -r -d '' _sn_e; do
+    if [[ -n "${_sn_had["=$_sn_e"]:-}" ]] || ! _git_kv "$_sn_e" _sn_k _sn_v; then continue; fi
+    _git_key_shown "$_sn_k" _sn_k; _sn_new["=$_sn_k"]=1
+  done < <(LC_ALL=C _git_file_config "$2" --null --list 2>/dev/null)
+  mapfile -d '' -t _sn_now < <(_git_exec_keys "$2")
+  for _sn_e in ${_sn_now[@]+"${_sn_now[@]}"}; do
+    # A word of ours can stand behind the key, in brackets.
+    if [[ "$_sn_e" == '('* || -n "${_sn_new["=$_sn_e"]:-}" || -n "${_sn_new["=${_sn_e% (*}"]:-}" ]]; then _sn_o+="${_sn_o:+, }$_sn_e"; fi
+  done
+}
+
+# What the host replaces while a container runs. A bind mount is of a file or a folder, not of a
+# name: git config, git push -u and an editor's "publish" write .git/config anew beside it and
+# rename that over it, a hook manager can make hooks/ anew, and then the read-only mount goes with
+# the old one, and the agent can write the new one (measured on a Linux disk and in a folder of a
+# Mac: every kind of replacement does it, for a file and for a folder). So what stands there after
+# the session is held against what stood there before it: of settings, what makes git run programs
+# and was not set; of hooks/, where the folder is another, each hook that git would run and that is
+# not as it was; a .git file, a commondir or a gitdir that says something else; and any other
+# folder that is another. Where the mount held, no container wrote it, and hooks that you add
+# to the same folder are yours. Named, not put back: a change can be yours too. Not what
+# _ro_files_restore puts back, nor the settings and hooks of a copy, which copies_altered looks at.
+#   _ro_watch_prog does the reading, both times, in one process that can be ended: it keeps the
+# files in the folder of _ro_files_snapshot (`keep`), or prints the numbers of those that are not
+# as they were (`look`), and d<n> for a folder.
+_ro_watch_f=() _ro_watch_d=()
+# shellcheck disable=SC2016  # expanded by the bash that runs it
+_ro_watch_prog='
+  export LC_ALL=C; mode="$1" to="$2" gnu="$3" n="$4"; shift 4; i=0
+  for f in "${@:1:n}"; do
+    if [[ ! -f "$f" || -L "$f" ]]; then
+      if [[ "$mode" == keep ]]; then : > "$to/w$i"; else printf "%s\0" "$i"; fi
+    elif [[ "$mode" == keep ]]; then
+      if [[ -s "$f" ]]; then head -c 1048577 < "$f" > "$to/w$i" || exit 1; else : > "$to/w$i" || exit 1; fi
+    elif [[ -s "$f" || -s "$to/w$i" ]]; then cmp -s "$to/w$i" "$f" || printf "%s\0" "$i"; fi
+    i=$((i + 1))
+  done
+  shift "$n"
+  (( $# )) || exit 0
+  if (( gnu )); then as=(-c "%d %i %.9W"); else as=(-f "%d %i %.9FB"); fi
+  mapfile -t now < <(stat "${as[@]}" -- "$@" 2>/dev/null)
+  if (( ${#now[@]} != $# )); then
+    now=(); for f; do now+=("$(stat "${as[@]}" -- "$f" 2>/dev/null || echo gone)"); done
+  fi
+  if [[ "$mode" == keep ]]; then printf "%s\n" "${now[@]}" > "$to/folders" || exit 1; exit 0; fi
+  mapfile -t was < "$to/folders"
+  for i in "${!now[@]}"; do [[ "${now[i]}" == "${was[i]:-}" ]] || printf "d%s\0" "$i"; done
+'
+# _ro_watch: right before docker run.
+_ro_watch() {
+  local f i n rc=0
+  local -a t=()
+  local -A watched=()
+  for f in ${_ro_snap_src[@]+"${_ro_snap_src[@]}"} ${_copied_files[@]+"${!_copied_files[@]}"}; do watched[$f]=1; done
+  for f in ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}; do
+    [[ -z "${watched[$f]:-}" ]] || continue
+    watched[$f]=1; _ro_watch_f+=("$f")
+  done
+  for f in ${launcher_ro_dirs[@]+"${launcher_ro_dirs[@]}"}; do
+    [[ -z "${watched[$f]:-}" && -d "$f" && ! -L "$f" ]] || continue
+    watched[$f]=1; _ro_watch_d+=("$f")
+  done
+  (( ${#_ro_watch_f[@]} + ${#_ro_watch_d[@]} )) || return 0
+  [[ -n "$_ro_snap_dir" ]] || _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" || _ro_snap_dir=""
+  read -r -a t <<< "$(_timeout_prefix 10) "
+  if [[ -n "$_ro_snap_dir" ]]; then
+    ( cd / && exec ${t[@]+"${t[@]}"} "${BASH:-bash}" -c "$_ro_watch_prog" _ keep "$_ro_snap_dir" "$_launcher_stat_gnu" "${#_ro_watch_f[@]}" \
+        ${_ro_watch_f[@]+"${_ro_watch_f[@]}"} ${_ro_watch_d[@]+"${_ro_watch_d[@]}"} ) >/dev/null 2>&1 || rc=$?
+  else rc=1; fi
+  for i in ${_ro_watch_d[@]+"${!_ro_watch_d[@]}"}; do
+    f="${_ro_watch_d[i]}"
+    (( rc == 0 )) && [[ "${_ro_links_check[$f]:-}" == hooks ]] || continue
+    for n in "${git_hook_names[@]}"; do
+      [[ -f "$f/$n" && -x "$f/$n" ]] || continue
+      ${t[@]+"${t[@]}"} head -c 1048577 -- "$f/$n" > "$_ro_snap_dir/h$i.$n" 2>/dev/null || rc=1
+    done
+  done
+  (( rc != 0 )) || return 0
+  _ro_watch_f=(); _ro_watch_d=()
+  printf 'WARNING: what the container has read-only could not be kept as it is now (in %s), so nothing\n' "$(_term "${TMPDIR:-/tmp}")" >&2
+  printf '         is said after the session if the host replaced some of it and the container then wrote it.\n' >&2
+}
+# _ro_watch_say: when the container has ended.
+_ro_watch_say() {
+  local e f i n k short="" w
+  local -a t=() other=() run=() away=() rep=() look=()
+  (( ${#_ro_watch_f[@]} + ${#_ro_watch_d[@]} )) || return 0
+  read -r -a t <<< "$(_timeout_prefix 10) "
+  # Reads that are cut off signal this process, which is to go on here.
+  trap 'short=1' USR1
+  mapfile -d '' -t other < <(cd / && ${t[@]+"${t[@]}"} "${BASH:-bash}" -c "$_ro_watch_prog" _ look "$_ro_snap_dir" "$_launcher_stat_gnu" "${#_ro_watch_f[@]}" \
+    ${_ro_watch_f[@]+"${_ro_watch_f[@]}"} ${_ro_watch_d[@]+"${_ro_watch_d[@]}"} 2>/dev/null || printf '=\0')
+  for e in ${other[@]+"${other[@]}"}; do
+    if [[ "$e" == = ]]; then short=1; continue; fi
+    if [[ "$e" == d* ]]; then
+      i="${e#d}"; f="${_ro_watch_d[i]}"
+      [[ -e "$f" || -L "$f" ]] || continue
+      if [[ "${_ro_links_check[$f]:-}" != hooks ]]; then rep+=("$(_term "$f")"); continue; fi
+      k=""; if [[ -L "$f" ]]; then k="a link now"; fi
+      for n in "${git_hook_names[@]}"; do
+        _hook_runs "$f/$n" || continue
+        if [[ ! -L "$f/$n" && -f "$_ro_snap_dir/h$i.$n" ]] && ${t[@]+"${t[@]}"} cmp -s "$_ro_snap_dir/h$i.$n" "$f/$n" 2>/dev/null; then continue; fi
+        k+="${k:+, }$n"
+      done
+      [[ -z "$k" ]] || { run+=("$(_term "$f") ($k)"); look+=("ls -l $(_q "$f")"); }
+      continue
+    fi
+    f="${_ro_watch_f[e]}" w="$_ro_snap_dir/w$e"
+    [[ -e "$f" || -L "$f" ]] || continue
+    if [[ "${f##*/}" == config || "${f##*/}" == config.worktree ]]; then
+      if [[ -L "$f" || ! -f "$f" ]]; then run+=("$(_term "$f") (a link, or no file any more)"); look+=("ls -ld $(_q "$f")"); continue; fi
+      k=""; _git_set_new "$w" "$f" k
+      [[ -z "$k" ]] || { run+=("$(_term "$f") ($(_term "$k"))"); look+=("cat -v $(_q "$f")"); }
+    else
+      if [[ -L "$f" ]]; then k="a link to $(readlink -- "$f" 2>/dev/null)"
+      else k="$(${t[@]+"${t[@]}"} head -c 300 -- "$f" 2>/dev/null | tr -d '\0')" || k=""; fi
+      away+=("$(_term "$f") ($(_term "${k%$'\n'}"))")
+    fi
+  done
+  trap 'exit 1' USR1
+  if (( ${#run[@]} )); then
+    printf 'WARNING: while the container ran, git'\''s settings or hooks changed in a repository that it could\n' >&2
+    printf '         otherwise not change them in, and your host'\''s git now runs what it did not run before:\n' >&2
+    for e in "${run[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+    if (( ${#run[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#run[@]} - 20 ))" >&2; fi
+    printf '         When git on your computer writes its settings, or a program there makes hooks/ anew, the\n' >&2
+    printf '         container'\''s read-only mount goes with the old one. So this can be your own change, or the\n' >&2
+    printf '         container'\''s. Look at it before you run git there or open it in an editor:\n' >&2
+    for e in "${look[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+  fi
+  if (( ${#away[@]} )); then
+    printf 'WARNING: while the container ran, a file changed that says where git finds a repository, and your\n' >&2
+    printf '         host'\''s git goes by it. It says now:\n' >&2
+    for e in "${away[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+    if (( ${#away[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#away[@]} - 20 ))" >&2; fi
+    printf '         If that was not you (git worktree move or repair), run no git there before it is as it was.\n' >&2
+  fi
+  if (( ${#rep[@]} )); then
+    printf 'WARNING: while the container ran, these folders were replaced on your computer, and with that their\n' >&2
+    printf '         read-only mounts ended, so the container could write what your computer runs or reads there:\n' >&2
+    for e in "${rep[@]:0:20}"; do printf '           %s\n' "$e" >&2; done
+    if (( ${#rep[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#rep[@]} - 20 ))" >&2; fi
+    printf '         Look at what is in them, or make them anew, before you use them.\n' >&2
+  fi
+  if [[ -n "$short" ]]; then
+    printf 'WARNING: it could not all be checked whether git'\''s settings and hooks are as they were before the\n' >&2
+    printf '         session. Look at .git/config and .git/hooks before you run git in what the container had.\n' >&2
+  fi
+  return 0
 }
 
 # _git_seq_exec <git dir> <out-var> [<sum-var>]: what a rebase, a cherry-pick or
@@ -10326,6 +10493,8 @@ run_container() {
   # What each file bound read-only on its own holds now, put back if the container
   # writes it under another spelling (GIT-41).
   _ro_files_snapshot ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}
+  # And what it holds now, against what the host replaces meanwhile.
+  _ro_watch
 
   local repos_path_ctr
   repos_path_ctr="$(repos_path_in_container "${REPOS_PATH:-}" \
@@ -10520,6 +10689,7 @@ run_container() {
     "$image_name" || _run_rc=$?
   _run_name=""
   _ro_files_restore
+  _ro_watch_say
   _git_after_session
   _launch_copies_remember
   return "$_run_rc"

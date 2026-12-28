@@ -1345,7 +1345,7 @@ case_git_internals() {
     "$copy/hooks:/workspace/bookstore-1/.git/hooks:ro" "$copy/commondir:/workspace/bookstore-1/.git/commondir:ro" "$copy/config.worktree:/workspace/bookstore-1/.git/config.worktree:ro"
   has_not "git_internals: and nothing else is mounted for it" "$SETS/bookstore/.sets"
   says_once "git_internals: which is said, with how to have it otherwise" "COPIES: set 1 has no record of the settings and hooks of bookstore, so the container gets those that the copy itself has. A new set has them all: cd $LAUNCHER && ./sandbox.sh --copy new restricted .."
-  says "git_internals: which is said as ever" "READ-ONLY: /workspace/bookstore-1/.git: config, config.worktree, commondir, hooks  (what your host's git runs; change them on the host)"
+  says "git_internals: which is said as ever" "READ-ONLY: /workspace/bookstore-1/.git: config, config.worktree, commondir, hooks  (what your host's git runs; change them on the host, while no container has this folder)"
   is "git_internals: and a copy's place is checked again before the agent starts" yes \
     "$(printf 'd="$(sed -n "s#^\\(.*/.verify-[^:]*\\):/run/ai-launcher:ro\\$#\\1#p" %q)"; tr "\\0" "\\n" < "$d/manifest" > %q\n' "$FAKE/run" "$FAKE/manifest" > "$FAKE/session"
       launch SANDBOX_COPIES=on restricted ..; grep -qx /workspace/bookstore-1 "$FAKE/manifest" && echo yes)"

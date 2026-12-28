@@ -93,6 +93,18 @@ directory.
   container runs. *What to do:* run `./sync-to-projects.sh`; the next launch says
   what is there. If it names a link that is not yours, run no git there before
   you have removed it.
+- **What an agent writes into git's settings after your own git has changed them is
+  named.** A container has `.git/config` and `.git/hooks` read-only. But when you
+  ran `git config` or `git push -u` on your machine while it was running, or a
+  program there made the hooks folder anew, git put a new file in the place of the
+  old one, and the protection ended with the old one: from then on the agent could
+  write settings that start programs on your machine. So since v0.10.0, and on Linux
+  nothing was said. The protection still ends then, since it is of a file and not of
+  a name. But when the container has ended, a launch names each setting and each hook
+  that makes git run a program and was not there at launch. On a Mac it puts the
+  settings back, as it did since v0.11.0, and now says what they would have started.
+  *What to do:* change git's settings on your machine while no container has the
+  folder.
 - **The warning about repositories that a session made said that the next launch
   protects them.** It keeps containers from changing them further, but takes nothing
   out of them. The warning says so now, and how to look at them.
