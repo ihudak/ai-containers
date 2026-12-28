@@ -2493,7 +2493,7 @@ for how in merge forward open; do
   [[ "$how" != open ]] || { echo open > "$P/1/team/note.txt"; echo open >> "$P/1/team/mine.txt"; }
   chmod -R a-w "$P/1/team/.ai-containers"; stopped=0; copy_git "$P/1/team" "$TMP/for/team" "$(git -C "$O/team" remote get-url origin)" "$TMP/from-container" merge -q -m merged origin/main >"$TMP/g.out" 2>&1 || stopped=$?; chmod -R u+w "$P/1/team/.ai-containers"
   if [[ "$(id -u)" != 0 ]]; then is "twin_of_old ($how): the premise: it stopped, and left something" "yes yes" "$( (( stopped != 0 )) && echo yes) $([[ -n "$(git -C "$P/1/team" status --porcelain)" ]] && echo yes)"; fi
-  twin; went=0; in_there bash -c "$steps" || went=$?; is "twin_of_old ($how): the steps of the page go on from there" "0||again" "$went|$(in_there env git status --porcelain; cat "$TMP/g.out")|$(cat "$TWIN/sandbox.conf")"
+  twin; merged=0; in_there bash -c "$steps" || merged=$?; is "twin_of_old ($how): the steps of the page go on from there" "0||again" "$merged|$(in_there env git status --porcelain; cat "$TMP/g.out")|$(cat "$TWIN/sandbox.conf")"
   is "twin_of_old ($how): with all of main in it" "" "$(git -C "$P/1/team" rev-list HEAD..origin/main)"
   [[ "$how" != open ]] || is "twin_of_old ($how): and nothing of one's own is lost" "open open" "$(git -C "$P/1/team" show HEAD:note.txt) $(git -C "$P/1/team" show HEAD:mine.txt | tail -n 1)"
 done

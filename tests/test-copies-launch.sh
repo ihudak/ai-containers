@@ -324,6 +324,7 @@ in_the_launcher() {
 
 SETS="$HOME_DIR/ai-containers-copies"
 NEWER=@needs-a-newer-ai-containers                          # beside the copies of a set, for older launchers
+copies_in() { local f; for f in "$1"/*; do [[ "$f" == */"$NEWER" ]] || printf '%s\n' "${f##*/}"; done; }   # <folder of a set>
 has() {  # <what> <line>…: each is an argument of the docker run
   local line what="$1"; shift
   for line in "$@"; do
@@ -943,7 +944,7 @@ case_one_copy_for_two_names() {
       AI_CONTAINER_COPIES=/workspace/bookstore-1
     names_no "one_copy_for_two_names: $mode: and none at the original" "$DEV/bookstore"
     has_not "one_copy_for_two_names: $mode: a vault that is the working directory keeps its .obsidian writable, as today" .obsidian
-    is "one_copy_for_two_names: $mode: the set holds that alone" bookstore "$(ls "$SETS/bookstore/1" | grep -vx "$NEWER")"
+    is "one_copy_for_two_names: $mode: the set holds that alone" bookstore "$(copies_in "$SETS/bookstore/1")"
   done
   world; mark
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" DOCS_PATH="$DEV/specs" VAULT_PATH="$DEV/specs" restricted ..
@@ -1370,7 +1371,7 @@ case_link_on_the_way() {
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   refused "link_on_the_way: in a set that has other copies" "$DEV/architecture is another folder than the one"
-  is "link_on_the_way: which has no more than those afterwards" bookstore "$(ls "$SETS/bookstore/1" | grep -vx "$NEWER")"
+  is "link_on_the_way: which has no more than those afterwards" bookstore "$(copies_in "$SETS/bookstore/1")"
   rm "$DEV/specs"; mv "$DEV/moved" "$DEV/specs"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/architecture:copy" restricted ..
   printf 'mv "%s/specs" "%s/moved"; ln -s "%s/architecture" "%s/specs"\n' "$DEV" "$DEV" "$DEV" "$DEV" > "$FAKE/asked"
