@@ -1641,11 +1641,12 @@ SESSION
   is "locked: no lock of yours goes by what stands in the record" "0 mine " "$RC $(cd "$DEV" && /usr/bin/find mine -flags +uchg | tr '\n' ' ')"
   /usr/bin/chflags nouchg "$DEV/mine"; rm "$copy/way"
   # A disk that knows no such lock.
+  printf '#!/bin/sh\necho "$2: no such thing" >&2\nexit 1\n' > "$TMP/bin/no-lock"; chmod +x "$TMP/bin/no-lock"
   # shellcheck disable=SC2016  # the launcher's to expand
-  in_the_launcher 'eval "$(declare -f _copy_lock | sed "s#/usr/bin/chflags -h uchg#eval echo no such thing >\&2; false#")"'
+  in_the_launcher 'eval "$(declare -f _copy_lock | sed "s#/usr/bin/chflags -h uchg#no-lock uchg#")"'
   launch SANDBOX_COPIES=on restricted .. --copy 1
   is "locked: a disk that cannot: it starts all the same" "0 " "$RC $(locks "$copy")"
-  says_once "locked: with one line on it" "NOTE: the settings of the copies could not all be locked on this disk (no such thing"
+  says_once "locked: with one line on it" "NOTE: the settings of the copies could not all be locked on this disk ($copy/config: no such thing)."
 }
 case_links_left() {
   # What the check after a session says of a link in a .git (tests/test-git-internals-ro-links.sh)

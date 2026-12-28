@@ -7888,7 +7888,7 @@ _copy_lock() {
       if { printf '%s\0' "${all[i]}" >> "${of[i]}/locked"; } 2>/dev/null; then lock+=("${all[i]}")
       else why="nothing can be recorded in ${of[i]}"; fi
     done
-    (( ${#lock[@]} == 0 )) || f="$(cd / && LC_ALL=C /usr/bin/chflags -h uchg "${lock[@]}" 2>&1)" || why="${f%%$'\n'*}"
+    (( ${#lock[@]} == 0 )) || f="$(cd / && LC_ALL=C /usr/bin/chflags -h uchg "${lock[@]}" 2>&1)" || { why="${f%%$'\n'*}"; why="${why:-chflags failed}"; }
   fi
   [[ -n "$why" ]] || return 0
   printf 'NOTE: the settings of the copies could not all be locked on this disk (%s).\n' "$(_term "$why")" >&2
