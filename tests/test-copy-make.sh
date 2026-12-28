@@ -3115,7 +3115,7 @@ for f in "${tools[@]}"; do cat > "$faulty/$f" <<STUB; chmod +x "$faulty/$f"; don
 n=1; until mkdir "\$FAULT_IN/\$n" 2>/dev/null; do n=\$((n + 1)); done
 printf '%s\n' "\$*" > "\$FAULT_IN/\$n/called"
 [ "\$n" = "\$FAULT_AT" ] || exec "$(command -v "$f")" "\$@"
-printf '%s\n' "\$*" > "\$FAULT_IN/what"; "$(command -v "$f")" "\$@" > "\$FAULT_IN/out"; s="\$($(command -v wc) -c < "\$FAULT_IN/out")"; $(command -v head) -c "\$((s / 2))" "\$FAULT_IN/out"
+printf '%s\n' "\$*" > "\$FAULT_IN/what"; "$(command -v "$f")" "\$@" > "\$FAULT_IN/out"; s="\$($(command -v wc) -c < "\$FAULT_IN/out")"; [ "\$s" -lt 2 ] || $(command -v head) -c "\$((s / 2))" "\$FAULT_IN/out"
 echo "$f: write error: No space left on device" >&2; exit 2
 STUB
 fault() {  # <program> <number of its call>: a copy to a folder of its own, and what it is like
