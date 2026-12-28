@@ -3218,10 +3218,9 @@ if ! is_free "$GITDIR/commondir"; then
 fi
 [[ -L "$COMMON/objects" || -d "$COMMON/objects" ]] && [[ -L "$COMMON/refs" || -d "$COMMON/refs" ]] && ! is_free "$GITDIR/HEAD" || no_git
 [[ -L "$GITDIR/HEAD" || -f "$GITDIR/HEAD" ]] || refuse "$(shown "$its_git/HEAD") is no file, and git would wait for it"
-# What to remove is the smallest thing that leads elsewhere: never a folder .git, which has the
-# user's branches and stashes.
-NOT_YOURS="$([[ -L "$HERE/.git" ]] && printf 'the link alone' || printf 'a file of one line')"
-NOT_YOURS="If you did not set this up, remove $(_ac_term "$ORIGINAL/.git"), and nothing else: that is $NOT_YOURS, and what it names stays. Only if that directory is this folder's own,"
+# Nobody is told to remove .git here: without any this is no repository, and whoever asks for a
+# copy next hears that there is nothing to copy.
+NOT_YOURS="$ANEW Only if you set this up yourself, and that directory is this folder's own,"
 [[ ! -L "$HERE/.git" ]] || ( cd -P -- "$GITDIR" && here_in "$HERE" ) \
   || refuse "$(_ac_term "$ORIGINAL/.git") is a link to $(shown "$its_git"), and a container can have made that. $NOT_YOURS put a file in its place with this line: gitdir: $(_ac_term "$its_git")"
 HELD+=("$COMMON")

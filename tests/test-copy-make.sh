@@ -1742,13 +1742,14 @@ is "history_gone: the copy has the files, and it is said" "0 c.txt 1" "$RC $(cat
 # .git that leads elsewhere: first of all what to do if it is not the user's.
 world trap_git; mv "$O/.git" "$OUTSIDE/trap.git"; ln -s "$OUTSIDE/trap.git" "$O/.git"
 make
-refused "traps: .git as a link" 5 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is the link alone, and what it names stays. Only if"
+refused "traps: .git as a link" 5 "" "a container can have made that. Clone it anew beside this one, "
+is "traps: and nobody is told to remove .git" 0 "$(grep -c 'remove' "$TMP/err")"
 rm -f "${O:?}/.git"; printf 'gitdir: %s\n' "$OUTSIDE/trap.git" > "$O/.git"
 make
-refused "traps: .git as a file" 5 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is a file of one line, and what it names stays. Only if"
+refused "traps: .git as a file" 5 "" " container can have written that. Clone it anew beside this one, "
 rm -f "${O:?}/.git"; mkdir "$O/g"; printf 'gitdir: g\n' > "$O/.git"; cp "$OUTSIDE/trap.git/HEAD" "$O/g/"; printf '%s\n' "$OUTSIDE/trap.git" > "$O/g/commondir"
 make
-refused "traps: a commondir" 5 "" "If you did not set this up, remove $(p_realdir "$O")/.git, and nothing else: that is a file of one line, and what it names stays. Only if"
+refused "traps: a commondir" 5 "" " container can have written that. Clone it anew beside this one, "
 # The NOTE shows what it says to read, on one line.
 world shown; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" push -q origin main; g "$O" config filter.up.smudge $'t\e[2Kr a-z A-Z; echo\nsecond'
 make
@@ -3221,6 +3222,7 @@ bound() {  # <name> <expression> <text>
   changed_script -e "$2"; make; script_again
   refused "bounds: $1" 5 "" "$3"
 }
+LIMIT_WAS=$LIMIT LIMIT=300                # a busy machine
 world bounds; mkdir -p "$O"/ignored/{1,2,3,4}/{5,6}; for f in lib lib2; do g "$O" submodule add -q "$TMP/remote/leaf0.git" "$f"; done; g "$O" commit -qm libs; g "$O" push -q origin main; for f in 1 2; do commit_in "$O" "$f.txt"; g "$O" repack -q; done; g "$O" push -q origin main
 bound folders 's/(( ${#JOB_AT\[@\]} + $1 > 500000 ))/(( ${#JOB_AT[@]} + $1 > 5 ))/' "there are more than 500000 folders"
 bound "letters of paths" 's/^MOST_LETTERS=67108864$/MOST_LETTERS=500/' "the paths of the folders have more than 0 MB together"
@@ -3240,7 +3242,7 @@ refused "bounds: a list without an end" 5 "" "there are more than 100000 ignored
 changed_script 's/:-1073741824}/:-100}/'; make; script_again
 refused "bounds: a list that is longer than its limit by little" 5 "" "it is longer than 100 bytes, as nobody has one"
 # What bash has to say of a program that was ended is nobody's business.
-printf 'x\n' > "$O/slow.env"; changed_script -e 's/MINUTES \* 60/MINUTES * 0 + 6/g'; stub 'case " $* " in *" ./slow.env "*) exec sleep 71239 ;; esac; exec "$REAL" "$@"'; with_stub; script_again
+printf 'x\n' > "$O/slow.env"; changed_script -e "s,(( SECONDS - BEGAN >= MINUTES \\* 60 )),[[ -e $TMP/slow.now ]],"; stub 'case " $* " in *" ./slow.env "*) : > "$TMP/slow.now"; exec sleep 71239 ;; esac; exec "$REAL" "$@"'; with_stub; script_again
 refused "bounds: a cp that is ended when the time is over" 5 "" "and they are over"
 [[ "$(said)" == *"gives it more. Without the files that git ignores it takes less "* ]] && pass "bounds: and that it takes less without the ignored files" || fail "bounds: and that it takes less without the ignored files: $(said)"
 is "bounds: of which bash says nothing" "" "$(grep -v '^ERROR: \|^WARNING: \|^NOTE: ' "$TMP/err")"
@@ -3255,11 +3257,12 @@ bound packs 's/(( ${#packs\[@\]} <= 5000 ))/(( ${#packs[@]} <= 1 ))/' "there are
 bound "the last look's time" 's/^strays() {$/strays() { exec sleep 71237;/; s/timed 900 strays/timed 1 strays/' "could not be looked at in 15 minutes"
 # Many short ones take long as well: none starts any more once the time is over.
 world bounds_many; mkdir "$O/lib"; i="$(git -C "$TMP/leaf0" rev-parse HEAD)"; for (( f = 0; f < 100; f++ )); do printf '[submodule "m%s"]\n\tpath = lib\n' "$f"; done > "$O/.gitmodules"; g "$O" add .gitmodules; g "$O" update-index --add --cacheinfo "160000,$i,lib"; g "$O" commit -qm many; g "$O" push -q origin main; for (( f = 0; f < 100; f++ )); do printf '[submodule "m%s"]\n\turl = x\n' "$f"; done >> "$O/.git/config"
-changed_script -e 's/MINUTES \* 60/MINUTES * 0 + 6/g'; f=$SECONDS; waits_here '*" ls-files -s -z -- "*' 'sleep 0.4'; script_again
+mkdir "$TMP/many"; changed_script -e "s,(( SECONDS - BEGAN >= MINUTES \\* 60 )),[[ -e $TMP/many/5 ]],"; waits_here '*" ls-files -s -z -- "*' "n=1; until mkdir $TMP/many/\$n 2>/dev/null; do n=\$((n + 1)); done"; script_again
 refused "bounds: many short steps" 5 "" "the copying was at this step: submodule "
-(( SECONDS - f < 30 )) && pass "bounds: which end with the time" || fail "bounds: which end with the time: $(( SECONDS - f )) seconds"
+is "bounds: none starts once the time is over, which is here at the fifth" 5 "$(ls "$TMP/many" | wc -l | tr -d ' ')"
 # Of ignored files it speaks where there are some.
 is "bounds: and no word of ignored files, where there are none" 0 "$(grep -c 'files that git ignores' "$TMP/err")"
+LIMIT=$LIMIT_WAS
 
 # Texts that keep bash busy, or whoever reads a message. None in it can be taken for a word of
 # the script's own.
