@@ -615,6 +615,19 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
       tesseract --list-langs >/dev/null; \
     fi
 
+# ── Optional: poppler's PDF tools ───────────────────────────────────────────────
+# poppler-utils=ON: Ubuntu's pdftotext, pdfinfo, pdftoppm and pdfimages.
+# poppler-data by name: the library only recommends it, so --no-install-recommends
+# leaves it out, and pdftotext then drops every line of Chinese, Japanese or
+# Korean whose font the PDF does not embed, with exit 0 and a word on stderr only
+# (seen with 24.02.0, 2026-12-28).
+ARG INSTALL_POPPLER_UTILS=0
+RUN if [ "$INSTALL_POPPLER_UTILS" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data && \
+      rm -rf /var/lib/apt/lists/* && \
+      pdftotext -v 2>/dev/null && pdftoppm -v 2>/dev/null && test -d /usr/share/poppler/cMap; \
+    fi
+
 # ── Optional: Git LFS ───────────────────────────────────────────────────────────
 # git-lfs=ON: Ubuntu's git-lfs, with its filter in /etc/gitconfig, so git in the
 # container writes an LFS-tracked file on checkout, not its pointer, and stores a

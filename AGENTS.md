@@ -24,7 +24,7 @@ A CLI-only Docker workspace for running AI coding agents (GitHub Copilot CLI, Ki
 
 `sandbox.conf` is the single source of truth for which optional components are included. Set a component to `ON` or `OFF` and rebuild. The format is strictly `component=ON` or `component=OFF`, one per line; comments start with `#`.
 
-Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `gitlab-cli`, `heroku-cli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `figma`, `google-fonts`, `bitbucket`, `gitlab`, `git-lfs`, `ffmpeg`, `tesseract`, `tesseract-languages`, `db-clients`, `shellcheck`.
+Optional components: `copilot`, `kiro`, `claude-code`, `codex`, `gemini`, `graphify`, `openjdk`, `graalvm-ce`, `graalvm-oracle`, `kotlin`, `scala`, `maven`, `gradle`, `kubectl`, `aws-cli`, `azure-cli`, `github-cli`, `angular-cli`, `npm`, `yarn`, `pnpm`, `bun`, `goreleaser`, `vale`, `qmd`, `dtctl`, `dtmgd`, `acli`, `gitlab-cli`, `heroku-cli`, `mkdocs`, `imagemagick`, `wkhtmltopdf`, `c-toolchain`, `playwright`, `postgres`, `redis`, `mysql`, `mariadb`, `mongo`, `php`, `php-extensions`, `android-sdk`, `android-sdk-packages`, `expo`, `figma`, `google-fonts`, `bitbucket`, `gitlab`, `git-lfs`, `ffmpeg`, `tesseract`, `tesseract-languages`, `poppler-utils`, `db-clients`, `shellcheck`.
 
 **`c-toolchain=ON`** keeps a C compiler in the finished image — `build-essential`
 (gcc, g++, make, binutils, `libc6-dev`) plus `libyaml-dev zlib1g-dev libssl-dev`,
@@ -289,15 +289,19 @@ are anyone's app; `api.heroku.com` is on CloudFront, whose addresses answer for 
 there being no account to test with. Case `855-heroku-cli-runs`, on the `services` variant,
 logs in to a stand-in. User docs: `docs/components/heroku-cli.md`.
 
-**`ffmpeg=ON | OFF`**, **`tesseract=ON | OFF`** and **`tesseract-languages=`** bake
-Ubuntu's ffmpeg/ffprobe and tesseract-ocr (eng, osd) into the image, after the
-cleanup purge like `imagemagick=`. Their build args are emitted only when on
-(`INSTALL_FFMPEG=1`, `INSTALL_TESSERACT=1`, `TESSERACT_LANGUAGES=`), never `=0`:
+**`ffmpeg=ON | OFF`**, **`tesseract=ON | OFF`**, **`tesseract-languages=`** and
+**`poppler-utils=ON | OFF`** bake Ubuntu's ffmpeg/ffprobe, tesseract-ocr (eng, osd)
+and poppler's PDF tools into the image, after the cleanup purge like
+`imagemagick=`. Their build args are emitted only when on (`INSTALL_FFMPEG=1`,
+`INSTALL_TESSERACT=1`, `TESSERACT_LANGUAGES=`, `INSTALL_POPPLER_UTILS=1`), never `=0`:
 in `bool_mappings` they would add an arg to every project and move its config
 digest. `tesseract-languages` entries are tesseract codes (`^[a-z][a-z0-9_-]*$`),
 split without glob expansion, refused without `tesseract=ON`, and each
 `tesseract-ocr-<code>` is checked with `apt-cache show` before the install so a
-wrong code is named. User docs: `docs/components/media-tools.md`.
+wrong code is named. `poppler-utils` installs `poppler-data` by name: it is only
+recommended, and without it `pdftotext` drops Chinese, Japanese and Korean text
+whose font the PDF does not embed, with exit 0. User docs:
+`docs/components/media-tools.md`.
 
 **`git-lfs=ON | OFF`** bakes Ubuntu's git-lfs (3.4.1) into the image the same
 way (`INSTALL_GIT_LFS=1` only when on), with its filter in `/etc/gitconfig`
