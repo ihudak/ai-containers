@@ -1024,11 +1024,32 @@ if [[ "$(id -u)" != 0 ]]; then
     chmod 700 "$HERE/$1"
   }
   closed logs/refs/heads 311; closed hooks 311; closed objects/ab 111; closed refs/x 600; closed . 311
+  # Or one above it: then nobody finds the repository, but git does in it.
+  linked "the premise: nothing" "" :; own "$P/1/hooked"
+  git init -q "$in_it"; command ln -s "$TMP/victim" "$in_it/.git/FETCH_HEAD"; chmod 311 "$in_it"; lib 'copies_after_session 1'
+  says "above: at the end of a session: which folder, and that the set was not checked" "WARNING: $P/1/hooked has folders that cannot be looked at: vendored. " \
+    "COPIES: set 1 could not be checked (hooked: not checked: "
+  says "above: with what to do" "Run no git there, and open this copy in no editor" "open them in that container (chmod u+rwx), or remove the set: ./copies.sh rm 1"
+  lib 'copies_altered --once'; is "above: a launch says it once" "1|" "$RC|$(cat "$TMP/err")"
+  lib 'copies_altered'; is "above: the list each time" "1|1" "$RC|$(grep -c '^WARNING.* cannot be looked at: vendored\.$' "$TMP/err")"
+  chmod 0 "$in_it"; lib 'copies_altered'; is "above: also one of mode 0" "1|1" "$RC|$(grep -c '^WARNING' "$TMP/err")"
+  chmod 700 "$in_it"; lib 'copies_altered'; is "above: not once it is open" "0|" "$RC|$(cat "$TMP/err")"
+  for how in 400:'has folders that cannot be looked at: vendored/.git.' 311:'/vendored/.git has links or closed folders, and git makes none: . (a folder that cannot be looked at).'; do
+    chmod "${how%%:*}" "$in_it/.git"; pick; lib 'copies_altered'; is "above: a .git of mode ${how%%:*}" "1|${how#*:}" "$RC|$(sed -n 's/^WARNING: .*\/1\/hooked *//p' "$TMP/err")"; chmod 700 "$in_it/.git"
+  done
+  rm -rf "${in_it:?}"; mkdir -p "$P/1/hooked/.claude/a"; chmod 111 "$P/1/hooked/.claude/a"; chmod 600 "$P/1/hooked/.claude"; pick; lib 'copies_altered'
+  is "above: in one that git ignores" "1|1" "$RC|$(grep -c '^WARNING.* cannot be looked at: .claude\.$' "$TMP/err")"; chmod 700 "$P/1/hooked/.claude" "$P/1/hooked/.claude/a"; rm -rf "${P:?}/1/hooked/.claude"
+  chmod 311 "$P/1/hooked"; pick; lib 'copies_altered'; is "above: the copy itself" "1|1" "$RC|$(grep -c '^WARNING.* cannot be looked at: \.\.$' "$TMP/err")"; chmod 700 "$P/1/hooked"; pick
 fi
 # A launch says it once, and again when it is another one, or was gone.
 l_once() { lib 'copies_altered --once'; is "linked: $1" "1|$2" "$RC|$(sed -n 's/^WARNING: .* when it was made: //p' "$TMP/err")"; }
 linked "the premise: nothing" "" :; l_to FETCH_HEAD; l_once "a launch says it" "FETCH_HEAD."; l_once "once" ""
 command ln -sfn "$TMP/another" "$HERE/FETCH_HEAD"; l_once "again where it leads elsewhere" "FETCH_HEAD."; l_to index; l_once "and with another one" "FETCH_HEAD, index."
+for i in {10..35}; do l_to "x$i"; done; l_once "more than twenty" "FETCH_HEAD, index, x10, x11, x12 and more."; l_once "are said once as well" ""
+if [[ "$(id -u)" != 0 ]]; then
+  linked "the premise: nothing" "" :; chmod 311 "$HERE"; l_once "a closed .git" ". (a folder that cannot be looked at)."; l_once "is said once" ""; chmod 700 "$HERE"
+fi
+linked "the premise: nothing" "" :; l_to FETCH_HEAD; l_to index; lib 'copies_altered --once'
 c core.fsmonitor ./planted; lib 'copies_altered --once'; is "linked: beside a setting that is new" "1|WARNING: $HERE is not as it was made. New in it: \"core.fsmonitor\"." "$RC|$(grep -a '^WARNING' "$TMP/err")"
 # No launch takes such a set, and nothing is written through the link by whoever looks, or removes.
 hooked; HERE="$P/1/hooked/.git"; pick; is "linked: the premise: the set is free" 1 "${OUT%%|*}"
@@ -1757,7 +1778,11 @@ typed "${do_it//NAME/feat/mine}"; is "ahead: the command: with a name that is ta
 typed "${do_it//NAME/feat/new}"; is "ahead: the command: from another branch it takes main's all the same" "$(git -C "$r" rev-parse feat/mine)" "$(git -C "$r" rev-parse feat/new)"
 # A linked worktree names its place in the container, so there it has to be for this.
 g "$r" branch -f main feat/mine; mv "$P/1/bookstore" "$WS/bookstore-1"; r="$WS/bookstore-1"; g "$r" worktree add -q "$r/.claude/w" main; was="$(git -C "$r" rev-parse main)"
-typed "${do_it//NAME/feat/third}"; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"
+# The line that the list printed before main was checked out there. An old git (2.34) moves it all the
+# same: no commit is lost, but that worktree then shows changes. No form of the line is safe with both.
+refuses="$(git -C "$r" branch -f main main 2>&1)" || true
+if [[ -z "$refuses" && "$(printf '2.40\n%s\n' "$(command git version | sed 's/[^0-9.]*//; s/ .*//')" | sort -V | head -n 1)" != 2.40 ]]; then pass "ahead: the command: skipped, this git moves a branch that is checked out in another worktree"
+else typed "${do_it//NAME/feat/third}"; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"; fi
 mv "$WS/bookstore-1" "$P/1/bookstore"; lib 'copies_inspect 1 || true; printf "%s" "${COPIES_AHEAD[/bookstore]}"'; mv "$P/1/bookstore" "$WS/bookstore-1"
 is "ahead: with a command for that place" "git -C .claude/w switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
 typed "${OUT//NAME/feat/fourth}"; is "ahead: which has them, too" "$was $(git -C "$r" rev-parse origin/main)" "$(git -C "$r" rev-parse feat/fourth) $(git -C "$r" rev-parse main)"

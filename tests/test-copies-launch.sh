@@ -1824,7 +1824,9 @@ case_seed_image() {
   printf ': > "%s/no-seed"; exit 5\n' "$FAKE" > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted ..
   is "seed_image: gone by the end: nothing is built, and the launch ends as its container did" "5 before" "$RC $(cat "$FAKE/built")"
-  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
+  is "seed_image: gone by the end: and it is said that nobody could look" \
+    "COPIES: set 1 could not be checked (specs: not checked: the image ai-containers-seed is not there; bookstore: not checked: the image ai-containers-seed is not there). To go on there: ./runme.sh --copy 1" \
+    "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
 
   world
   : > "$FAKE/no-seed"; : > "$FAKE/build-fails"
