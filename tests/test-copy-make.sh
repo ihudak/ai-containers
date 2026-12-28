@@ -3256,15 +3256,15 @@ full; given_copy; PATH="$TMP/stub:$PATH" into_given; not_full
 is "given: the copy fails" "1 1" "$RC $(grep -c 'No space left on device' "$TMP/err")"; as_given "given: both are there then, and empty"
 # Where the mode cannot be put back at the end, what is in there goes all the same, if it can.
 no_mode() { printf '#!/bin/sh\n[ "$*" != "700 ." ] || { %s; echo "chmod: .: Operation not permitted" >&2; exit 1; }\nexec %s "$@"\n' "$1" "$(command -v chmod)" > "$TMP/stub/chmod"; chmod +x "$TMP/stub/chmod"; }
-mkdir "$TMP/fourth"; no_mode :
-full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/fourth" into_given; not_full
-is "given: chmod fails at the end: nothing is said of that, and the temporary folder is gone" "1 0 0 " "$RC $(grep -c 'half a copy' "$TMP/err") $(grep -c chmod "$TMP/err") $(ls -A "$TMP/fourth")"; as_given "given: chmod fails at the end: both are empty again"
+mkdir "$TMP/for_no_mode"; no_mode :
+full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/for_no_mode" into_given; not_full
+is "given: chmod fails at the end: nothing is said of that, and the temporary folder is gone" "1 0 0 " "$RC $(grep -c 'half a copy' "$TMP/err") $(grep -c chmod "$TMP/err") $(ls -A "$TMP/for_no_mode")"; as_given "given: chmod fails at the end: both are empty again"
 if [[ "$(id -u)" == 0 ]]; then skip "given: one that cannot be read: root reads all"
 else
   no_mode "$(command -v chmod) 300 ."
-  full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/fourth" into_given; not_full
+  full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/for_no_mode" into_given; not_full
   is "given: chmod fails, and it cannot be read: that is said of both" "1 2" "$RC $(grep -c '^ERROR: half a copy is left, which could not be removed, in ' "$TMP/err")"
-  chmod 700 "$C" "$S" "$TMP/fourth"/*; is "given: … since it stays" "yes" "$([[ -n "$(ls -A "$C")" ]] && echo yes)"; rm -rf "${TMP:?}/fourth"/*
+  chmod 700 "$C" "$S" "$TMP/for_no_mode"/*; is "given: … since it stays" "yes" "$([[ -n "$(ls -A "$C")" ]] && echo yes)"; rm -rf "${TMP:?}/for_no_mode"/*
 fi
 rm -f "${TMP:?}/stub/chmod"
 # One that somebody else's is by now: he gives it a mode, and nobody but he. By the script's own text, since
@@ -3379,12 +3379,12 @@ if start TERM; then
 fi
 # The moment its temporary folder is made, and the first one in it: nothing stays, whatever ends it there.
 # (To the script alone, by the mkdir that it has started.)
-world tmp_made; mkdir "$TMP/third"
+world tmp_made; mkdir "$TMP/for_tmp_made"
 for sig in TERM INT HUP; do
   [[ -z "$("${sigpre[@]}" bash -c "trap -p $sig")" ]] || { skip "tmp_made: $sig, which is ignored where this runs"; continue; }
   printf '#!/bin/sh\n%s "$@"; rc=$?\ncase "$*" in "-m 500 "*) kill -%s "$PPID" ;; esac\nexit "$rc"\n' "$(command -v mkdir)" "$sig" > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
-  PATH="$TMP/stub:$PATH" TMPDIR="$TMP/third" "${sigpre[@]}" "$SCRIPT" "$O" "$TMP/copies/tmp_made" >"$TMP/out" 2>"$TMP/err"; RC=$?
-  is "tmp_made: $sig right after: nothing of it stays, and there is no copy" "$(( 128 + $(kill -l "$sig") ))  no" "$RC $(ls -A "$TMP/third") $([[ -e "$TMP/copies/tmp_made" ]] || echo no)"
+  PATH="$TMP/stub:$PATH" TMPDIR="$TMP/for_tmp_made" "${sigpre[@]}" "$SCRIPT" "$O" "$TMP/copies/tmp_made" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  is "tmp_made: $sig right after: nothing of it stays, and there is no copy" "$(( 128 + $(kill -l "$sig") ))  no" "$RC $(ls -A "$TMP/for_tmp_made") $([[ -e "$TMP/copies/tmp_made" ]] || echo no)"
 done
 # A mktemp that says nothing, and that all is well: root could make /empty then.
 printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$TMP/mkdir.asked" > "$TMP/stub/mkdir"; printf '#!/bin/sh\nexit 0\n' > "$TMP/stub/mktemp"; chmod +x "$TMP/stub/mkdir" "$TMP/stub/mktemp"; rm -f "${TMP:?}/mkdir.asked"
