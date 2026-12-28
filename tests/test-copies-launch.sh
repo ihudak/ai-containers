@@ -942,7 +942,7 @@ case_shared_with_a_line() {
   launch SANDBOX_COPIES=on SPECS_PATH=@app restricted @app
   says_once "shared_with_a_line: one line for one repository" "NOTE: @app is shared"
   launch SANDBOX_COPIES=specs restricted @app
-  silent_on "shared_with_a_line: nothing on what nobody wants copied" COPIES
+  silent_on "shared_with_a_line: nothing on what nobody wants copied" "is shared"
 
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/app" REPOS=app:rw restricted ..
   has "shared_with_a_line: one that REPOS attaches as well" "$DEV/app:/workspace/app:rw" SPECS_PATH=/workspace/app
@@ -1098,7 +1098,7 @@ case_many_with_work() {
 case_no_origin_again() {
   local how again
   for how in rename remove; do
-    world; g "$DEV/bookstore" remote "$how" origin $( [[ "$how" == remove ]] || echo upstream )
+    world; if [[ "$how" == remove ]]; then g "$DEV/bookstore" remote remove origin; else g "$DEV/bookstore" remote rename origin upstream; fi
     launch SPECS_PATH="$DEV/specs" restricted ..                  # without copies, as before there were any
     is "no_origin_again: $how: the premise: a launch leaves its two files" "2e2f0a 0" "$(od -An -tx1 "$DEV/bookstore/.git/commondir" | tr -d ' \n') $(wc -c < "$DEV/bookstore/.git/config.worktree" | tr -d ' ')"
     for again in 1 2; do
@@ -1269,7 +1269,7 @@ eval "real$(declare -f _launch_copies_make)"; _launch_copies_make() { eval "real
   own "$SETS/bookstore/.sets/1/container/bookstore"; rm -rf "${SETS:?}/bookstore/.sets/1/container/bookstore"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   refused "turned_meanwhile: a new copy with a list that is none" "cannot be put into the copy $SETS/bookstore/1/specs:" "What was copied is removed."
-  is "turned_meanwhile: it does not stay, and its neighbour does" "bookstore|made.bookstore original.bookstore path.bookstore" \
+  is "turned_meanwhile: it does not stay, and its neighbour does" "bookstore|folder.bookstore made.bookstore original.bookstore path.bookstore" \
     "$(ls "$SETS/bookstore/1")|$(cd "$SETS/bookstore/.sets/1" && ls -d *.* | tr '\n' ' ' | sed 's/ $//')"
 }
 

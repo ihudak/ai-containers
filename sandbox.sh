@@ -11141,7 +11141,7 @@ _launch_copies_another() {
 # the same repository goes on with its copies. So does a folder that was moved, the specs say: or
 # a fresh copy would stand in the container, beside the one with the work.
 _launch_copies_of_another() {
-  local k name dir then now shown=""
+  local k name dir was now shown=""
   if ! _launch_copies_known "$1"; then
     for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
       copies_moved "$_launch_set" "${have[k]}" "${have[k + 1]}" "$1" || continue
@@ -11155,25 +11155,25 @@ _launch_copies_of_another() {
   for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
     [[ "${have[k + 1]}" -ef "$1" ]] || continue
     name="${have[k]}" shown=1
-    dir="$(copies_for_container "$_launch_set" "$name")" && then="$(_config_origin_url "$dir/config")" || return 0
-    then="$(normalise_git_url "$then")"
-    [[ "$then" != "$now" ]] || return 0
+    dir="$(copies_for_container "$_launch_set" "$name")" && was="$(_config_origin_url "$dir/config")" || return 0
+    was="$(normalise_git_url "$was")"
+    [[ "$was" != "$now" ]] || return 0
     shown="$(_term "$1")"
     if copies_same_folder "$_launch_set" "$name" "$1"; then
       printf 'COPIES: the copy of %s in set %s has the origin that it was made with, %s; %s has %s now. A new set gets that: %s\n' \
-        "$shown" "$_launch_set" "$(_term "$then")" "$shown" "$(_term "$now")" "$(copies_again new)" >&2
+        "$shown" "$_launch_set" "$(_term "$was")" "$shown" "$(_term "$now")" "$(copies_again new)" >&2
       return 0
     fi
     copies_disown "$_launch_set" "$name" || exit 1
     printf 'NOTE: %s is another repository than when set %s was made: its origin was %s, and is %s now.\n' \
-      "$shown" "$_launch_set" "$(_term "$then")" "$(_term "$now")" >&2
+      "$shown" "$_launch_set" "$(_term "$was")" "$(_term "$now")" >&2
     printf '      So it has a copy of its own there. The old one stays, and no container gets it: %s\n' "$(_term "$COPIES_PROJECT/$_launch_set/$name")" >&2
     shown=""
   done
   [[ -z "$shown" ]] || return 0
   for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
-    copies_disowned "${have[k + 1]}" "$1" && dir="$(copies_for_container "$_launch_set" "${have[k]}")" && then="$(_config_origin_url "$dir/config")" || continue
-    [[ "$(normalise_git_url "$then")" == "$now" ]] || continue
+    copies_disowned "${have[k + 1]}" "$1" && dir="$(copies_for_container "$_launch_set" "${have[k]}")" && was="$(_config_origin_url "$dir/config")" || continue
+    [[ "$(normalise_git_url "$was")" == "$now" ]] || continue
     copies_disown "$_launch_set" "${have[k]}" "$1" || exit 1
     return 0
   done

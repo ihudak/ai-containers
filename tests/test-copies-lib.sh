@@ -1383,7 +1383,9 @@ look '[user]'
 is "none_there: a .git without an origin: no-origin" yes "$(none_there "$TMP/look/r" no-origin)"
 for word in not-git not-top "" "no-origin "; do is "none_there: a .git without an origin: [$word]" no "$(none_there "$TMP/look/r" "$word")"; done
 : > "$TMP/look/r/.git/commondir"; is "none_there: branches elsewhere" no "$(none_there "$TMP/look/r" no-origin)"
-look '[user]'; : > "$TMP/look/r/.git/config.worktree"; is "none_there: settings in another file" no "$(none_there "$TMP/look/r" no-origin)"
+look '[user]'; echo '[core]' > "$TMP/look/r/.git/config.worktree"; is "none_there: settings in another file" no "$(none_there "$TMP/look/r" no-origin)"
+look '[user]'; : > "$TMP/look/r/.git/config.worktree"; echo ./ > "$TMP/look/r/.git/commondir"; is "none_there: the two files that each launch leaves there" yes "$(none_there "$TMP/look/r" no-origin)"
+printf './\n\0' > "$TMP/look/r/.git/commondir"; is "none_there: more in one of them than that" no "$(none_there "$TMP/look/r" no-origin)"
 for text in $'[remote "origin"]\n\turl = /x' $'[Remote "Origin"]' $'[include]\n\tpath = x' $'[IncludeIf "gitdir:/"]\n\tpath = x' "$(printf '#%0300000d' 0)"; do
   look "$text"; is "none_there: settings with ${text:0:12}" no "$(none_there "$TMP/look/r" no-origin)"
 done
