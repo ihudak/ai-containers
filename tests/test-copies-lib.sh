@@ -354,7 +354,7 @@ world 1 3
 edit 1; edit 3 specs
 pick; is "gap: 1 and 3 unfinished: a new one is 2" "2|1" "$OUT"
 says "gap: it says what it passed over, and how to go on there" \
-  "COPIES: set 1 holds unfinished work (bookstore: 1 file changed) and is left alone. To go on there: ./runme.sh --copy 1" \
+  "COPIES: set 1 holds unfinished work (bookstore: 1 file changed, and perhaps more: ./copies.sh list) and is left alone. To go on there: ./runme.sh --copy 1" \
   "COPIES: set 3 holds unfinished work (specs: 1 file changed) and is left alone. To go on there: ./runme.sh --copy 3"
 
 world 1
@@ -380,6 +380,27 @@ is "reminder: docker was asked for set 1 alone" "$(( before + 1 ))" "$(calls run
 # A branch that is pushed holds its set too, in the words that copies.sh list has for it.
 world 1 2; g "$P/2/bookstore" checkout -qb fix/readme; lib 'copies_remember 2'; pick
 says "branch_remains: with nothing else left" "COPIES: set 2 holds unfinished work (bookstore: fix/readme, all pushed, branch remains) and is left alone. To go on there: ./runme.sh --copy 2"
+# A launch that looks for itself ends early, and its answer is kept: a branch comes with its
+# commits all the same, and the line says that there can be more, now and later.
+world 1 2 3 4; g "$P/1/specs" checkout -qb spec/a; commit_in "$P/1/specs" b.txt; g "$P/2/specs" checkout -qb spec/b
+g "$P/3/bookstore" checkout -qb feat/x; commit_in "$P/3/bookstore" b.txt; edit 3; edit 3 specs; edit 4; edit 4 specs
+short=", and perhaps more: ./copies.sh list) and is left alone"
+for how in "a launch that looks" "the next one, by the kept answers"; do
+  before="$(calls run)"; pick
+  says "short_look: $how" "COPIES: set 1 holds unfinished work (specs: spec/a, 1 commit not pushed$short" "COPIES: set 2 holds unfinished work (specs: spec/b, branch remains$short" \
+    "COPIES: set 3 holds unfinished work (bookstore: feat/x, 1 commit not pushed$short" "COPIES: set 4 holds unfinished work (bookstore: 1 file changed$short"
+  silent_on "short_look: $how: nothing is called pushed" "all pushed"
+  [[ "$how" != *kept* ]] || is "short_look: the premise: nobody looked again" "$before" "$(calls run)"
+done
+lib 'for n in 1 3; do copies_inspect "$n" --kept || echo "$?"; copies_inspect "$n" || true; printf "%s" "${COPIES_LEFT[/bookstore]:-}" "${COPIES_LEFT[/specs]:-}"; done'
+is "short_look: a list takes none of these answers, and shows all" "3
+1 commit not pushed
+3
+1 commit not pushed
+1 file changed
+1 file changed" "$OUT"
+lib 'copies_remember 3; copies_pick "" >/dev/null; copies_release'
+says "short_look: after a whole look the line is whole" "set 3 holds unfinished work (bookstore: feat/x, 1 commit not pushed, 1 file changed; and 1 more) and is left alone"
 world 1; g "$P/1/bookstore" checkout -qb fix/readme; : > "$FAKE/no-done"; pick
 silent_on "branch_remains: where not all of it was read, it is not called pushed" "all pushed"
 
@@ -815,6 +836,25 @@ altered "a file to be read as well, which is not read" '"include.path"' 'c inclu
 altered "an address that was not there" '"remote.origin.url"' 'c remote.origin.url ./tools/srv'
 altered "a branch whose remote is an address" '"branch.feat.remote"' 'c branch.feat.remote ./tools/srv'
 altered "a branch with a strategy" '"branch.feat.mergeoptions"' 'c branch.feat.mergeoptions "-s ../../x"'
+# Some of the settings that a copy is made with keep git on the host from writing in it.
+c fetch.output x; c fetch.parallel -1; cp "$HERE/config" "$P/.sets/1/as-made/hooked/config"; rm -rf "${TMP:?}/as-it-was/git"; cp -Rp "$HERE" "$TMP/as-it-was/git"
+altered "as it was made, with two more" "" :
+gone() {  # <what> <all that is said of it> <code>
+  rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"
+  eval "$3"; lib 'copies_altered'; is "gone: $1" "1|WARNING: $HERE is not as it was made. $2" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+}
+gone "a setting" 'Gone from it: "fetch.output".' 'c --unset fetch.output'
+says "gone: with the way back" "All settings as they were when it was made: cp $P/.sets/1/as-made/hooked/config $HERE/config"
+gone "two" 'Gone from it: "fetch.output", "fetch.parallel".' 'c --remove-section fetch'
+gone "one, and another is new" 'New in it: "core.fsmonitor". Gone from it: "fetch.parallel".' 'c --unset fetch.parallel; c core.fsmonitor x'
+gone "another value counts once" 'New in it: "fetch.parallel".' 'c fetch.parallel 4'
+gone "one more value beside it" 'New in it: "fetch.output".' 'c --add fetch.output full'
+gone "the whole file" 'New in it: "config, no file".' 'rm "$HERE/config"'
+: > "$HERE/config"; lib 'copies_altered'; says "gone: all that is in it" 'is not as it was made. Gone from it: "core.' '" and more.'
+altered "what is gone of a branch" "" 'c branch.main.remote origin; c --remove-section branch.main'
+c --unset fetch.output; lib 'copies_after_session 1'; is "gone: it is said when the session ends, once" "1|1" "$(grep -c '^WARNING' "$TMP/err")|$(grep -c 'Gone from it: "fetch.output"' "$TMP/err")"
+lib 'copies_altered --once'; is "gone: and by no launch after it" "1|" "$RC|$(cat "$TMP/err")"
+c fetch.output x; lib 'copies_altered --once'; c --unset fetch.output; lib 'copies_altered --once'; is "gone: and again when it was there in between" 1 "$(grep -c '^WARNING' "$TMP/err")"
 altered "hooks, a link among them" '"hooks/pre-commit", "hooks/.x"' ': > "$HERE/hooks/.x"; command ln -s /nowhere "$HERE/hooks/pre-commit"; [[ "$(command ls -A "$HERE/hooks" | wc -l)" == *2 ]]'
 altered "a link in the place of the hooks" '"hooks, no folder"' 'rmdir "$HERE/hooks"; command ln -s ../tools "$HERE/hooks"'
 altered "settings of a worktree" '"config.worktree"' 'printf "[core]\n\tfsmonitor = x\n" > "$HERE/config.worktree"'
@@ -929,12 +969,71 @@ rm -rf "${P:?}/1/hooked/y"
 by_name "a folder with a HEAD, and no more" "" 'rm -rf "${P:?}/1/hooked/x/objects"; x_c core.fsmonitor ./planted'
 rm -rf "${P:?}/1/hooked/x"; pick; lib 'copies_altered'
 is "inside: once they are gone, nothing" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/gits.*")"
+# Where its own file cannot be written, nobody has changed anything: that is no word on a container.
+rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; mkdir -p "$TMP/no-room"; printf '#!/bin/sh\necho "head: error writing: No space left on device" >&2\nprintf "[core"\nexit 1\n' > "$TMP/no-room/head"; chmod +x "$TMP/no-room/head"
+PATH="$TMP/no-room:$PATH" lib 'copies_altered || true'
+is "altered: a disk that is full: it could not be told" "|COPIES: whether somebody changed the settings of the copies could not be told (no room on the disk of $P)" "$(grep -a WARNING "$TMP/err")|$(cat "$TMP/err")"
+is "altered: and nothing is left there" "" "$(compgen -G "$P/.sets/.asked.*")"
 rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; c core.fsmonitor ./planted
 lib 'eval "long$(declare -f copies_run)"; _copies_altered_prog="sleep 30"; copies_run() { longcopies_run 1 "${@:2}"; }; copies_altered; echo went on'
 is "altered: a look that takes too long has an end" "0|went on" "$RC|$OUT"; says "altered: which is said" "whether somebody changed the settings of the copies could not be told"
 lib 'copies_altered 2'; is "altered: only the sets that are asked for" 0 "$RC"
 rm -rf "${P:?}/.sets/1/as-made"
 lib 'copies_altered'; is "altered: a copy without a record of how it was made is passed over" "0|" "$RC|$(cat "$TMP/err")"
+
+# ── A link in the place of a file that git on the host writes ─────────────────
+
+hooked; HERE="$P/1/hooked/.git"; echo mine > "$TMP/victim"; rm -rf "${TMP:?}/as-it-was/git"; cp -Rp "$HERE" "$TMP/as-it-was/git"
+# linked <what> <what is named, or nothing> <code> [<the folder that has it> [<what is said of it>]]
+linked() {
+  rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"
+  eval "$3"
+  lib 'copies_altered'
+  if [[ -z "$2" ]]; then is "linked: $1: nothing" "0||" "$RC|$OUT|$(cat "$TMP/err")"
+  else is "linked: $1" "1|WARNING: ${4:-$HERE} has ${5:-links that were not there when it was made}: $2." "$RC|$(grep -a '^WARNING' "$TMP/err")"; fi
+}
+l_to() { mkdir -p "$(dirname "$HERE/$1")"; rm -f "${HERE:?}/$1"; command ln -s "$TMP/victim" "$HERE/$1"; }
+for f in FETCH_HEAD COMMIT_EDITMSG logs/HEAD index worktrees/x/FETCH_HEAD modules/lib/COMMIT_EDITMSG; do linked "$f" "$f" 'l_to "$f"'; done
+says "linked: with what to do, and not to do" "writes through them into the files that they name" "Run no git there, and open it in no editor" "can be pushed from a container: ./runme.sh --copy 1" \
+  "remove the links in that container, or remove the set: ./copies.sh rm 1" "which runs nothing: find $HERE "
+linked "several" "COMMIT_EDITMSG, FETCH_HEAD, MERGE_MSG, ORIG_HEAD, SQUASH_MSG and more" 'for f in FETCH_HEAD COMMIT_EDITMSG ORIG_HEAD SQUASH_MSG MERGE_MSG index; do l_to "$f"; done'
+linked "a folder" refs/heads/x 'mkdir -p "$HERE/refs/heads"; command ln -s "$TMP" "$HERE/refs/heads/x"'
+linked "a pipe, where git waits" "FETCH_HEAD (a pipe)" 'mkfifo "$HERE/FETCH_HEAD"' "" "links or pipes that were not there when it was made"
+linked "a name that reads like ours" "x.?It?was?you" 'l_to "x. It was you"'
+linked "a HEAD that git made so" "" 'command ln -sf refs/heads/main "$HERE/HEAD"'
+linked "one that leads out" HEAD 'command ln -sf refs/../../../../victim "$HERE/HEAD"'
+linked "nor a socket, which nobody writes to" "" 'command -v python3 >/dev/null 2>&1 && (cd "$HERE" && python3 -c "import socket; socket.socket(socket.AF_UNIX).bind(\"fsmonitor--daemon.ipc\")") || true'
+linked "an ordinary object" "" 'mkdir -p "$HERE/objects/ab"; echo x > "$HERE/objects/ab/cd"'
+in_it="$P/1/hooked/vendored"; git init -q "$in_it"; command ln -s "$TMP/victim" "$in_it/.git/FETCH_HEAD"; pick
+linked "in a repository inside" FETCH_HEAD : "$in_it/.git" "links, and git makes none"
+rm -rf "${in_it:?}"; git init -q --bare "$P/1/hooked/x"; command ln -s "$TMP/victim" "$P/1/hooked/x/FETCH_HEAD"; pick
+linked "in a bare one" FETCH_HEAD : "$P/1/hooked/x" "links, and git makes none"
+rm -rf "${P:?}/1/hooked/x"; pick
+# A launch says it once, and again when it is another one, or was gone.
+l_once() { lib 'copies_altered --once'; is "linked: $1" "1|$2" "$RC|$(sed -n 's/^WARNING: .* when it was made: //p' "$TMP/err")"; }
+linked "the premise: nothing" "" :; l_to FETCH_HEAD; l_once "a launch says it" "FETCH_HEAD."; l_once "once" ""
+command ln -sfn "$TMP/another" "$HERE/FETCH_HEAD"; l_once "again where it leads elsewhere" "FETCH_HEAD."; l_to index; l_once "and with another one" "FETCH_HEAD, index."
+c core.fsmonitor ./planted; lib 'copies_altered --once'; is "linked: beside a setting that is new" "1|WARNING: $HERE is not as it was made. New in it: \"core.fsmonitor\"." "$RC|$(grep -a '^WARNING' "$TMP/err")"
+# No launch takes such a set, and nothing is written through the link by whoever looks, or removes.
+hooked; HERE="$P/1/hooked/.git"; pick; is "linked: the premise: the set is free" 1 "${OUT%%|*}"
+l_to FETCH_HEAD; pick; is "linked: no launch takes the set" 2 "${OUT%%|*}"
+says "linked: which says why" "set 1 holds unfinished work (hooked: a link in its .git: FETCH_HEAD, and perhaps more: ./copies.sh list) and is left alone. To go on there: ./runme.sh --copy 1"
+pick; is "linked: nor the next one, by the kept answer" 2 "${OUT%%|*}"
+l_to logs/x; pick; both='links in its .git: (FETCH_HEAD, logs/x|logs/x, FETCH_HEAD)'      # as find comes to them
+[[ "$(said)" =~ \(hooked:\ $both ]] && pass "linked: several" || fail "linked: several: $(said)"
+lib 'copies_inspect 1 || true; printf "%s" "${COPIES_LEFT[/hooked]}"'; [[ "$OUT" =~ ^$both$ ]] && pass "linked: a list says it" || fail "linked: a list says it: $OUT"
+git init -q "$P/1/hooked/vendored"; command ln -s "$TMP/victim" "$P/1/hooked/vendored/.git/index"
+lib 'copies_inspect 1 || true; printf "%s" "${COPIES_LEFT[/hooked]}"'; [[ $'\n'"$OUT"$'\n' == *$'\na link in its .git: index in vendored\n'* ]] && pass "linked: and where" || fail "linked: and where: $OUT"
+rm -rf "${P:?}/1/hooked/vendored" "${P:?}/.sets/1"/{judged,told.hooked}
+lib 'copies_after_session 1'; is "linked: at the end of a session it is said once" 1 "$(grep -c '^WARNING: .* has links' "$TMP/err")"
+rm "$HERE/FETCH_HEAD" "$HERE/logs/x"; pick; is "linked: without them the set is free again" 1 "${OUT%%|*}"
+for how in open locked; do
+  hooked; HERE="$P/1/hooked/.git"; mkdir "$TMP/theirs"; echo mine > "$TMP/theirs/f"; chmod 400 "$TMP/theirs/f"; chmod 500 "$TMP/theirs"
+  l_to FETCH_HEAD; command ln -s "$TMP/theirs" "$HERE/refs/heads/x"; [[ "$how" == open ]] || chmod 500 "$HERE/refs/heads" "$HERE"
+  lib 'copies_drop 1'; is "linked: a set that is removed takes the links, not what they name ($how)" "0||mine|mine|400|500" \
+    "$RC|$(compgen -G "$P/1")|$(cat "$TMP/victim")|$(cat "$TMP/theirs/f")|$(p_stat_mode "$TMP/theirs/f")|$(p_stat_mode "$TMP/theirs")"
+  chmod 700 "$TMP/theirs"; rm -rf "${TMP:?}/theirs"
+done
 
 # half <n> <repository>: as a launch leaves it that was killed while copy-make.sh was at it.
 half() {
@@ -1488,8 +1587,9 @@ specs|HEAD|.|main
 specs|DONE" "$(piped)"
 is "copies_judge: one container for the whole set" 1 "$(calls run)"
 is "copies_judge: 0 where all of it was read" 0 "$RC"
-lib 'copies_judge 1 --first'; is "copies_judge: --first ends at the first thing, with status 1" "1|bookstore|HEAD|.|main
-bookstore|WORK|.|change|1" "$RC|$(piped)"
+lib 'copies_judge 1 --first'; is "copies_judge: --first asks no copy after one with work, with status 1" "1|bookstore|HEAD|.|main
+bookstore|WORK|.|change|1
+bookstore|DONE" "$RC|$(piped)"
 echo 946684800.000000001 > "$P/.sets/1/made.specs"; sleep 0.05
 echo x > "$P/1/bookstore/late.env"; touch -t 199901010000 "$P/1/bookstore/late.env"
 echo x > "$P/1/specs/new.env"
@@ -1608,8 +1708,14 @@ if [[ "$(id -u)" != 0 ]]; then
   pick new; is "stranger: nor is it a new one" "2|1" "$OUT"; chmod 700 "$P/1"
 fi
 
-work_of() { lib 'copies_work 1'; }
-work_known() { lib 'copies_remember 1; copies_work 1'; }
+# work_of [<code before it>]: what a launch that looks for a set says of the first one: its line in
+# OUT, and status 1; nothing and 0 where it takes that.
+work_of() {
+  lib "${1:-}"'copies_pick ""; printf "%s" "$COPIES_SET"; copies_release'
+  if [[ "$RC|$OUT" == '0|1' ]]; then OUT=""
+  else RC=1 OUT="$(sed -nE 's/^COPIES: set 1 (holds unfinished work|could not be checked) \((.*)\)(, so it| and) is left alone\. .*/\2/p' "$TMP/err")"; fi
+}
+work_known() { work_of "${1:-}copies_remember 1; "; }
 world 1; work_of; is "work: a free set: nothing, and status 0" "0|" "$RC|$OUT"
 g "$P/1/bookstore" checkout -qb feat/PRD-12-3; commit_in "$P/1/bookstore" b.txt; commit_in "$P/1/bookstore" c.txt
 work_known; is "work: a branch and its commits" "1|bookstore: feat/PRD-12-3, 2 commits not pushed" "$RC|$OUT"
@@ -1618,7 +1724,47 @@ commit_in "$P/1/specs" s.txt
 work_known; is "work: no more than three things" "1|bookstore: feat/PRD-12-3, 2 commits not pushed, 1 file changed; and 2 more" "$RC|$OUT"
 world 1; commit_in "$P/1/specs" s.txt; echo x > "$P/1/specs/n"
 work_known; is "work: on main, and a new file" "1|specs: 1 commit of main not pushed, 1 new file" "$RC|$OUT"
-world 1; edit 1; g "$P/1/bookstore" stash; work_of; is "work: a stash" "1|bookstore: 1 stash" "$RC|$OUT"
+world 1; commit_in "$P/1/bookstore" b.txt; g "$P/1/bookstore" push -q origin main:feat/x
+work_known; is "work: a commit on main that is pushed to another branch" "1|bookstore: main has 1 commit that is not on origin's main" "$RC|$OUT"
+commit_in "$P/1/bookstore" c.txt; g "$P/1/bookstore" push -q origin main:feat/x
+work_known; is "work: two of them" "1|bookstore: main has 2 commits that are not on origin's main" "$RC|$OUT"
+lib 'copies_inspect 1 || true; printf "%s" "${COPIES_LEFT[/bookstore]}" "${COPIES_AHEAD[/bookstore]}"'
+is "ahead: a list says it alike, and what gives them a branch of their own" "main has 2 commits that are not on origin's main
+git switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
+# That command throws nothing away: with changes, from another branch, or where it is refused.
+do_it="$(tail -n 1 <<< "$OUT")"; was="$(git -C "$P/1/bookstore" rev-parse main)"; echo more >> "$P/1/bookstore/a.txt"
+r="$P/1/bookstore"; typed() { (cd "$r" && bash -c "$1") >/dev/null 2>&1; }           # not by the git of this test
+typed "${do_it//NAME/feat/mine}"
+is "ahead: the command: a branch has them, main is origin's, and the edit is there" "$was|$(git -C "$r" rev-parse origin/main)|feat/mine|more" \
+  "$(git -C "$r" rev-parse feat/mine)|$(git -C "$r" rev-parse main)|$(git -C "$r" symbolic-ref --short HEAD)|$(tail -n 1 "$r/a.txt")"
+g "$r" checkout -q a.txt; work_known; is "ahead: then the branch holds the set" "1|bookstore: feat/mine, all pushed, branch remains" "$RC|$OUT"
+g "$r" branch -f main feat/mine; g "$r" checkout -qb other origin/main; was="$(git -C "$r" for-each-ref)"
+typed "${do_it//NAME/feat/mine}"; is "ahead: the command: with a name that is taken it does nothing" "$was" "$(git -C "$r" for-each-ref)"
+typed "${do_it//NAME/feat/new}"; is "ahead: the command: from another branch it takes main's all the same" "$(git -C "$r" rev-parse feat/mine)" "$(git -C "$r" rev-parse feat/new)"
+# A linked worktree names its place in the container, so there it has to be for this.
+g "$r" branch -f main feat/mine; mv "$P/1/bookstore" "$WS/bookstore-1"; r="$WS/bookstore-1"; g "$r" worktree add -q "$r/.claude/w" main; was="$(git -C "$r" rev-parse main)"
+typed "${do_it//NAME/feat/third}"; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"
+mv "$WS/bookstore-1" "$P/1/bookstore"; lib 'copies_inspect 1 || true; printf "%s" "${COPIES_AHEAD[/bookstore]}"'; mv "$P/1/bookstore" "$WS/bookstore-1"
+is "ahead: with a command for that place" "git -C .claude/w switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
+typed "${OUT//NAME/feat/fourth}"; is "ahead: which has them, too" "$was $(git -C "$r" rev-parse origin/main)" "$(git -C "$r" rev-parse feat/fourth) $(git -C "$r" rev-parse main)"
+rm -rf "${WS:?}/bookstore-1"
+# A line of a launch and a list say one thing in two ways. Whoever changes one sees the other here.
+two() {  # <kind> <detail> <in the line> <in the list>
+  local t=$'\t'
+  lib '_copies_list 1; _copies_found=("$@"); _copies_sum || true; printf "%s|" "$_copies_line"; _copies_tell 1 || true; printf "%s" "${COPIES_LEFT[/bookstore]}"' \
+    "bookstore${t}HEAD${t}.${t}main" "bookstore${t}WORK${t}.${t}$1${t}$2" "bookstore${t}DONE" "specs${t}HEAD${t}.${t}main" "specs${t}DONE"
+  is "two_tellers: $1 $2" "bookstore: $3|$4" "$OUT"
+}
+world 1
+two unread x "not checked: x" "not checked: x"; two change 1 "1 file changed" "1 file changed"; two change 2 "2 files changed" "2 files changed"
+two untracked 1 "1 new file" "1 new file"; two untracked 3 "3 new files" "3 new files"; two stash 1 "1 stash" "1 stash"; two stash 2 "2 stashes" "2 stashes"
+two operation rebase "rebase half done" "rebase half done"; two operation HEAD.lock "HEAD.lock left by a git that was stopped" "HEAD.lock left by a git that was stopped"
+two link index "a link in its .git: index" "a link in its .git: index"; two ahead "main: 1" "main has 1 commit that is not on origin's main" "main has 1 commit that is not on origin's main"
+two commits "main: 1" "1 commit of main not pushed" "1 commit not pushed"; two commits "feat/x: 2" "2 commits of feat/x not pushed" "2 commits of feat/x not pushed"
+two commits "(detached): 1" "1 commit of (detached) not pushed" "1 commit on no branch not pushed"
+two commits "(left behind) 0123456789ab: 1" "1 commit of (left behind) 0123456789ab not pushed" "1 commit on no branch, left behind by a checkout (0123456789ab), not pushed"
+two branch feat/x "feat/x, all pushed, branch remains" "branch feat/x"; two branch main "main, all pushed, branch remains" "all pushed, branch remains"; two "something" new "something new" "something new"
+world 1; edit 1; g "$P/1/bookstore" stash; work_of; is "work: a stash" "1|bookstore: 1 stash, and perhaps more: ./copies.sh list" "$RC|$OUT"
 world 1; git -C "$P/1/bookstore" rev-parse HEAD > "$P/1/bookstore/.git/MERGE_HEAD"; : > "$P/1/bookstore/.git/index.lock"
 work_known; is "work: half done, and a git that was stopped" "1|bookstore: merge half done, index.lock left by a git that was stopped" "$RC|$OUT"
 world 1; g "$P/1/bookstore" checkout -q --detach; work_of
@@ -1633,7 +1779,7 @@ g "$WS/bookstore-1" worktree add -q --detach .claude/worktrees/x
 mv "$WS/bookstore-1" "$P/1/bookstore"
 pick; is "worktree_judged_at_its_path: one with nothing in it is known, and holds nobody back" "1|" "$OUT"
 echo more >> "$P/1/bookstore/.claude/worktrees/x/a.txt"
-work_of; is "worktree_judged_at_its_path: with an edit: unfinished" "1|bookstore: 1 file changed in .claude/worktrees/x" "$RC|$OUT"
+work_of; is "worktree_judged_at_its_path: with an edit: unfinished" "1|bookstore: 1 file changed in .claude/worktrees/x, and perhaps more: ./copies.sh list" "$RC|$OUT"
 
 # What the user's own ignore file hides.
 world 1; mkdir "$P/1/specs/.mine"; echo x > "$P/1/specs/.mine/x"
@@ -1650,7 +1796,7 @@ pick; is "global_ignore: once it says something else, the set is looked at again
 # A link that is turned to a file that was there before: no change time says so.
 printf '#\n' > "$TMP/older"; printf '.mine/\n' > "$TMP/hides"
 rm "${HOME:?}/.config/git/ignore"; ln -s "$TMP/hides" "$HOME/.config/git/ignore"
-sleep 1; lib 'copies_remember 1; copies_work 1'; is "global_ignore: through a link" "0|" "$RC|$OUT"
+sleep 1; work_known; is "global_ignore: through a link" "0|" "$RC|$OUT"
 ln -sfn "$TMP/older" "$HOME/.config/git/ignore"
 work_of; is "global_ignore: a link that leads to another file now" "1|specs: 1 new file" "$RC|$OUT"
 # The same where the system has no `readlink -f`, as macOS before 12.3.
@@ -1658,9 +1804,9 @@ work_of; is "global_ignore: a link that leads to another file now" "1|specs: 1 n
 own "$HOME/.config/git/ignore"
 rm "${HOME:?}/.config/git/ignore"; command ln -s ../../hides "$HOME/.config/git/ignore"; cp "$TMP/hides" "$HOME/hides"; cp "$TMP/older" "$HOME/older"
 none='readlink() { [[ "$1" != -f ]] || return 1; command readlink "$@"; }; greadlink() { return 1; }; '
-sleep 1; lib "$none"'copies_remember 1; copies_work 1'; is "global_ignore: through a link, without readlink -f" "0|" "$RC|$OUT"
+sleep 1; work_known "$none"; is "global_ignore: through a link, without readlink -f" "0|" "$RC|$OUT"
 command ln -sfn ../../older "$HOME/.config/git/ignore"
-lib "$none"'copies_work 1'; is "global_ignore: and to another file" "1|specs: 1 new file" "$RC|$OUT"
+work_of "$none"; is "global_ignore: and to another file" "1|specs: 1 new file" "$RC|$OUT"
 rm "${HOME:?}/.config/git/ignore"
 git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
@@ -1678,7 +1824,7 @@ world 1; lib 'copies_remember 1'
 touch -t 209901010000 "$P/.sets/1/judged"; edit 1
 pick; is "remembered: an answer from the future is none" "2|1" "$OUT"
 lib 'copies_remember 1'; touch -t 209901010000 "$P/.sets/1/judged"; before="$(calls run)"
-work_of; is "remembered: whatever it says" "1|bookstore: 1 file changed $(( before + 1 ))" "$RC|$OUT $(calls run)"
+work_of; is "remembered: whatever it says" "1|bookstore: 1 file changed, and perhaps more: ./copies.sh list $(( before + 1 ))" "$RC|$OUT $(calls run)"
 world 1; edit 1
 pick; first="$(grep 'set 1' "$TMP/err")"; pick
 is "remembered_unfinished: also where a launch looked" 1 "$(calls run)"
@@ -1708,7 +1854,7 @@ fi
 # What is unfinished is asked of the copy alone, and nothing there comes from this folder.
 kept; mkdir -p "$P/.sets/1/container/specs"; echo x > "$P/.sets/1/container/specs/config"
 pick; is "changed_since: what the container gets for settings: the answer holds" "1| $before" "$OUT $(calls run)"
-kept; lib 'find() { return 1; }; copies_work 1'
+kept; work_of 'find() { return 1; }; '
 is "changed_since: a look for changes that failed counts as one" "$(( before + 1 ))" "$(calls run)"
 
 world 1
@@ -1842,14 +1988,14 @@ type_in() { own "$1"; ( cd "$1" && unset -f git && eval "$typed" ) || fail "mend
 mends() { sed -n 's/^ *\(git .*reflog expire .*\)$/\1/p' "$TMP/err"; }                                    # the command it said
 world 1; spoil "$P/1/bookstore/.git"; pick
 is "mend: a set with a damaged log is passed over" "2|1" "$OUT"
-is "mend: which is said, with the place and what to do, in full" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD, line 2, is none of git's), so it is left alone. To go on there: ./runme.sh --copy 1
+is "mend: which is said, with the place and what to do, in full" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD, line 2, is none of git's, and perhaps more: ./copies.sh list), so it is left alone. To go on there: ./runme.sh --copy 1
 COPIES: To mend it: ./runme.sh --copy 1, and in the folder of bookstore:
           git reflog expire --expire=never --expire-unreachable=never HEAD
         It drops the damaged lines and nothing else." "$(grep -v 'looking for' "$TMP/err")"
 typed="$(mends)"; type_in "$P/1/bookstore"
 pick; is "mend: after it the set is free" "1|" "$OUT"
 world 1; many_lines "$P/1/bookstore/.git"; pick
-is "mend: a log of more lines than are read, the same" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD has more than 20000 lines), so it is left alone. To go on there: ./runme.sh --copy 1
+is "mend: a log of more lines than are read, the same" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD has more than 20000 lines, and perhaps more: ./copies.sh list), so it is left alone. To go on there: ./runme.sh --copy 1
 COPIES: To shorten it: ./runme.sh --copy 1, and in the folder of bookstore look through it for commits that you still need:
           git reflog
         then:
