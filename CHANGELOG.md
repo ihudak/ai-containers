@@ -80,6 +80,19 @@ directory.
   `BUILDX_GIT_INFO` or `BUILDX_GIT_LABELS` yourself, these builds no longer go by
   it. The seed image that `repo.sh` builds is covered too. After you sync a project,
   look once at a `.git` in it that you did not make.
+- **A link that a session leaves in `.git` is named.** git on your machine writes
+  some files in there by their names, `FETCH_HEAD` at each fetch and pull among
+  them. Where an agent had put a link in the place of one, git emptied the file
+  that the link led to, a file of yours outside the project, and wrote into it,
+  the names of the server's branches for one. This was so in every version, and
+  nothing was said. Now a launch names such links when the container has ended,
+  with where they lead and a command that lists them all; what is there before a
+  session it names once. `git-new-workdir` and `repo` make such links on purpose,
+  and those are all right. Where file names tell capital and small letters apart,
+  as on Linux, a link cannot take the place of `FETCH_HEAD` at all while a
+  container runs. *What to do:* run `./sync-to-projects.sh`; the next launch says
+  what is there. If it names a link that is not yours, run no git there before
+  you have removed it.
 - **The warning about repositories that a session made said that the next launch
   protects them.** It keeps containers from changing them further, but takes nothing
   out of them. The warning says so now, and how to look at them.

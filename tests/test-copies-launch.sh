@@ -23,7 +23,7 @@ cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
-  for_container read_only_copy mounts_file own_settings settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
+  for_container read_only_copy mounts_file own_settings links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -391,7 +391,9 @@ held() {
 same_every_time() {
   local text
   text="$(cat "$RUN")"
-  printf '%s\n' "${text//"$TMP"/TMP}" | sed -E \
+  # FETCH_HEAD has a mount of its own only on a disk that tells names apart by their case
+  # (tests/test-git-internals-ro-links.sh, G356).
+  printf '%s\n' "${text//"$TMP"/TMP}" | awk '/\/FETCH_HEAD:/ { held = ""; next } held != "" { print held } { held = $0 } END { if (held != "") print held }' | sed -E \
     -e 's#^((AI_CONTAINER_NAME=)?bookstore-)[0-9]+$#\1PID#' \
     -e 's#^(ai-containers\.tmpslot=|AI_AGENT_TMPDIR=/var/tmp/)[0-9]{6}-[0-9]{6}-[0-9]+$#\1SLOT#' \
     -e 's#^(TMP/home/\.ai-containers/)\.verify-[0-9]+-[0-9]+(:/run/ai-launcher:ro)$#\1VERIFY\2#' \
@@ -1521,6 +1523,17 @@ case_own_settings() {
   rm "$FAKE/session"; rm -f "$FAKE/state"
   launch SANDBOX_COPIES=on restricted ..
   says_once "own_settings: and by the next launch, where the launcher was killed" "WARNING: ${git%/.git}/other/.git is of another repository in this copy, and has"
+}
+case_links_left() {
+  # What the check after a session says of a link in a .git (tests/test-git-internals-ro-links.sh)
+  # it says of a copy as well: people open those in an editor, and that fetches.
+  local copy="$SETS/bookstore/1/bookstore/.git"
+  world
+  printf 'mine\n' > "$DEV/mine"
+  printf 'ln -sf %q %q\n' "$DEV/mine" "$copy/COMMIT_EDITMSG" > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted ..
+  says "links_left: a link that the session left in a copy is named" "           $copy (COMMIT_EDITMSG -> $DEV/mine)"
+  rm "$FAKE/session"
 }
 case_settings_first() {
   world
