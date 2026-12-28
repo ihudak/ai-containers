@@ -189,7 +189,7 @@ engine_in "$LAUNCHER"
 owner="$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$LAUNCHER")"
 
 # moment: this one, as the disk has it, in seconds with their fraction.
-moment() { : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
+moment() { local -x LC_ALL=C; : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"

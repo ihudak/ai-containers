@@ -261,7 +261,7 @@ for r in bookstore specs; do
 done
 
 # moment: this one, as the disk has it, in seconds with their fraction.
-moment() { : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
+moment() { local -x LC_ALL=C; : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"
@@ -1198,6 +1198,9 @@ look '[user]'; : > "$TMP/look/r/.git/config.worktree"; is "none_there: settings 
 for text in $'[remote "origin"]\n\turl = /x' $'[Remote "Origin"]' $'[include]\n\tpath = x' $'[IncludeIf "gitdir:/"]\n\tpath = x' "$(printf '#%0300000d' 0)"; do
   look "$text"; is "none_there: settings with ${text:0:12}" no "$(none_there "$TMP/look/r" no-origin)"
 done
+# A Turkish I has no dot when it is made small, and a letter can be two bytes.
+look $'[INCLUDE]\n\tpath = x'; is "none_there: settings with [INCLUDE], in Turkish" no "$(LC_ALL=tr_TR.UTF-8 none_there "$TMP/look/r" no-origin 2>/dev/null)"
+look "#$(printf '%0200000d' 0 | sed 's/0/ö/g')"$'\n[include]\n\tpath = x'; is "none_there: settings too long in bytes, though not in letters" no "$(LC_ALL="$(p_utf8)" none_there "$TMP/look/r" no-origin)"
 look '[user]'; mv "$TMP/look/r/.git/config" "$TMP/look/c"; ln -s "$TMP/look/c" "$TMP/look/r/.git/config"; is "none_there: settings that are a link" no "$(none_there "$TMP/look/r" no-origin)"
 rm "$TMP/look/r/.git/config"; mkfifo "$TMP/look/r/.git/config"; is "none_there: settings that are a pipe" no "$(none_there "$TMP/look/r" no-origin)"
 look; echo "gitdir: /x" > "$TMP/look/r/.git"; is "none_there: a .git that is a file" no "$(none_there "$TMP/look/r" no-origin)"
@@ -1300,7 +1303,7 @@ echo x > "$P/1/bookstore/late.env"; touch -t 199901010000 "$P/1/bookstore/late.e
 echo x > "$P/1/specs/new.env"
 lib 'copies_judge 1 --ignored'
 is "copies_judge: --ignored: what came after the copy, by each one's own date, whatever date the file gives itself" "bookstore|IGNORED|late.env
-specs|IGNORED|new.env" "$(piped | grep IGNORED | sort)"
+specs|IGNORED|new.env" "$(piped | grep IGNORED | LC_ALL=C sort)"
 is "copies_judge: --ignored: DONE is still the last word" "specs|DONE" "$(piped | tail -n 1)"
 world 1; lib 'copies_judge 1 --ignored'; is "copies_judge: --ignored: what came along with the copy is not new" "" "$(piped | grep IGNORED)"
 # Brought back from a backup, all of a set changed at that moment, its records last; the
@@ -1318,10 +1321,10 @@ mv "$TMP/aside" "$P/1/specs/came"; echo x > "$P/1/specs/.claude/two"$'\n'"lines"
 lib 'copies_judge 1 --ignored'
 is "lists: what is new, in ignored folders and those that were moved in" "specs|HEAD|.claude/y|main
 specs|IGNORED|.claude/|3
-specs|IGNORED|came/old.env" "$(piped | grep -E '^specs.*(IGNORED|claude)' | sort)"
+specs|IGNORED|came/old.env" "$(piped | grep -E '^specs.*(IGNORED|claude)' | LC_ALL=C sort)"
 k="$(grep -n -- "$WS/specs " "$FAKE/judged" | cut -d: -f1)"; k=$(( ${k:-0} - 1 ))
-is "lists: what find found, to its end" "./.claude/y/.git ./.claude/y/.git/HEAD ./.git ./.git/HEAD END $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.found" | grep -Ev 'refs|logs|modules' | sort | tr '\n' ' ' | sed 's/ $//')"
-is "lists: what is later, to its end" "./.claude ./.claude/link ./.claude/two?lines ./came END $made $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.later" | grep -Ev '^\.$|/\.git' | sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: what find found, to its end" "./.claude/y/.git ./.claude/y/.git/HEAD ./.git ./.git/HEAD END $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.found" | grep -Ev 'refs|logs|modules' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: what is later, to its end" "./.claude ./.claude/link ./.claude/two?lines ./came END $made $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.later" | grep -Ev '^\.$|/\.git' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 is "lists: each copy is judged once, by them" "2 2" "$(wc -l < "$FAKE/judged" | tr -d ' ') $(grep -c -- '--walked .*/[01] ' "$FAKE/judged")"
 is "lists: the container may only read them" 1 "$(grep -c -- ':/walked:ro ' "$FAKE/log")"
 is "lists: nothing is left of them" "" "$(find "$P/.sets" -name '.asked*')"
@@ -1355,7 +1358,7 @@ mkdir "$TMP/touches"
 for how in 'exit 1' 'shift 3; exec "$real" -- "$@"'; do
   printf '#!/usr/bin/env bash\nreal=%q\ncase "$*" in *Z\ --*) %s ;; esac\nexec "$real" "$@"\n' "$(type -P touch)" "$how" > "$TMP/touches/touch"; chmod +x "$TMP/touches/touch"; cp "$TMP/touches/touch" "$TMP/touches/gnutouch"
   world 1; echo new > "$P/1/bookstore/new.env"; PATH="$TMP/touches:$PATH" lib 'copies_judge 1 --ignored'
-  is "lists: without a file of that date everything is listed ($how)" "bookstore|IGNORED|local.env bookstore|IGNORED|new.env" "$(piped | grep IGNORED | sort | tr '\n' ' ' | sed 's/ $//')"
+  is "lists: without a file of that date everything is listed ($how)" "bookstore|IGNORED|local.env bookstore|IGNORED|new.env" "$(piped | grep IGNORED | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 done
 # uutils' stat cuts a fraction to 100 ns, and has GNU's beside it.
 printf '#!/bin/sh\necho 1798383960.123456700\n' > "$TMP/touches/stat"; printf '#!/bin/sh\necho 1798383960.123456789\n' > "$TMP/touches/gnustat"; chmod +x "$TMP/touches/"*stat
@@ -1760,7 +1763,7 @@ is "describe: a repository inside the copy can be removed, and gets no such comm
 world 1 2
 lib '_copies_rm() { kill -KILL $$; }; copies_drop 1'
 rm "${P:?}/.sets/2"/{original,made,path}.specs; gone_line > "$P/.sets/2/making.specs"
-lib 'for n in 1 2; do copies_inspect "$n" || true; for k in "${!COPIES_HALF[@]}"; do echo "$n $k ${COPIES_HALF[$k]}"; done | sort; done'
+lib 'for n in 1 2; do copies_inspect "$n" || true; for k in "${!COPIES_HALF[@]}"; do echo "$n $k ${COPIES_HALF[$k]}"; done | LC_ALL=C sort; done'
 is "inspect: halves that were left" "1 /bookstore removed
 1 /specs removed
 2 /specs made" "$OUT"

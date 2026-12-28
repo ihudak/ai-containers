@@ -1955,7 +1955,7 @@ _copies_over() { (( $1 != 126 )) && { (( $1 <= 128 )) || [[ "$1" =~ ^(129|130|14
 # believed: that a plain one has no origin, where its settings do not have that word, nor
 # include others.
 _copies_none_there() {
-  local text="" git="$1/.git"
+  local LC_ALL=C text="" git="$1/.git"       # the limit is in bytes, and a Turkish I gets no dot
   [[ -e "$git" || -L "$git" ]] || return 0
   [[ "$2" == no-origin && -d "$git" && ! -L "$git" && ! -e "$git/commondir" && ! -L "$git/commondir" ]] \
     && [[ -f "$git/config" && ! -L "$git/config" && ! -e "$git/config.worktree" && ! -L "$git/config.worktree" ]] \
