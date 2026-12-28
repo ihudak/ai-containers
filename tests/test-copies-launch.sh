@@ -1750,10 +1750,11 @@ case_work_left() {
   printf 'echo x > "%s/bookstore/1/bookstore/note.txt"; exit 5\n' "$SETS" > "$FAKE/session"
   launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on
 
-  # A look that does not come to an answer: the next launch says so, and this one ends as ever.
+  # A look that does not come to an answer: that is said, and this launch ends as ever.
   printf 'exit 1\n' > "$FAKE/look"
   launch SANDBOX_MODE=restricted SANDBOX_WORKDIR=.. SANDBOX_COPIES=on --copy 1
   is "work_left: without an answer nothing changes" "5 " "$RC $(grep -e 'holds unfinished' -e ERROR "$ERR")"
+  says_once "work_left: but it is said" "COPIES: set 1 could not be checked (bookstore: not checked: the look at it ended without a word). To go on there: "
   rm "$FAKE/look"
 
   # A runme.sh that hands no arguments on, and none at all: the line for sandbox.sh.
@@ -1824,9 +1825,7 @@ case_seed_image() {
   printf ': > "%s/no-seed"; exit 5\n' "$FAKE" > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted ..
   is "seed_image: gone by the end: nothing is built, and the launch ends as its container did" "5 before" "$RC $(cat "$FAKE/built")"
-  is "seed_image: gone by the end: and it is said that nobody could look" \
-    "COPIES: set 1 could not be checked (specs: not checked: the image ai-containers-seed is not there; bookstore: not checked: the image ai-containers-seed is not there). To go on there: ./runme.sh --copy 1" \
-    "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
+  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
 
   world
   : > "$FAKE/no-seed"; : > "$FAKE/build-fails"
