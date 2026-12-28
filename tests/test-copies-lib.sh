@@ -1253,7 +1253,11 @@ mkdir -p "$K/rich/.git/git-crypt/keys" "$K/rich/.git/lfs/objects/ab/cd"; echo ke
 printf '#!/bin/sh\n' > "$K/rich/.git/hooks/pre-commit"; echo '*.x text' > "$K/rich/.git/info/attributes"
 g "$K/sparse" sparse-checkout set --cone sub; g "$K/partial" config remote.origin.promisor true; g "$K/partial" config remote.origin.partialclonefilter blob:none
 g "$K/grafted" tag -a v1 -m x; g "$K/grafted" worktree add -q "$K/linked"
-kinds=(rich sparse partial grafted linked outer)
+# Folders that its user cannot list, as a container leaves them that writes as root: the copy has
+# them empty, and with a mode of its own.
+cp -R "$O/specs" "$K/closed"; mkdir -p "$K/closed/.claude/cache/in/deep" "$K/closed/.claude/other/a/b"; echo x > "$K/closed/.claude/cache/in/deep/f"; echo x > "$K/closed/.claude/other/a/b/f"
+chmod 0300 "$K/closed/.claude/cache/in"; chmod 0 "$K/closed/.claude/other"
+kinds=(rich sparse partial grafted linked outer closed)
 g "$K/outer" -c protocol.file.allow=always submodule add -q "$O/specs" 'a sub/of "it" $x'; g "$K/outer" -c protocol.file.allow=always submodule add -q --name plain/two "$O/specs" two; g "$K/outer" commit -qm subs; g "$K/outer" push -q origin HEAD:refs/heads/main; g "$K/outer" fetch -q
 if git init -q --object-format=sha256 "$K/sha256" 2>/dev/null; then
   git init -q --bare --object-format=sha256 "$TMP/remote/sha256.git"; commit_in "$K/sha256" a.txt; g "$K/sha256" remote add origin "$TMP/remote/sha256.git"; g "$K/sha256" push -q origin main; g "$K/sha256" remote set-head origin main; kinds+=(sha256)
@@ -1318,6 +1322,7 @@ spoilt=(
   outer 'core.pager is set in .git/modules/plain/two/config, as in no copy' 'git -C "$d/two" config core.pager x'
   outer 'core.worktree is set in .git/modules/plain/two/config, as in no copy' 'printf "[core]\n\tworktree = ../../../../..\n" >> "$d/.git/modules/plain/two/config"'
   outer '.git/modules/plain/two/config does not say' 'sed "/worktree/d" "$d/.git/modules/plain/two/config" > "$d/c"; mv "$d/c" "$d/.git/modules/plain/two/config"'
+  specs '. has a folder in it that cannot be looked into' 'mkdir -p "$d/deep/er"; git init -q "$d/deep/er"; chmod 0 "$d/deep"'
   specs 'deep/er/.git has no place there'   'mkdir -p "$d/deep/er"; git init -q "$d/deep/er"'
   specs 'deep/.GIT has no place there'      'mkdir "$d/deep"; echo "gitdir: $TMP" > "$d/deep/.GIT"'
   outer 'two/.git leads elsewhere'          'echo "gitdir: $TMP" > "$d/two/.git"'
@@ -1326,15 +1331,15 @@ spoilt=(
   outer 'container/modules is no folder' 'mv "$s/modules" "$s/m"; ln -s m "$s/modules"'
 )
 for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
-  [[ "${spoilt[i + 2]}" != chmod* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
+  [[ "${spoilt[i + 2]}" != *'chmod 0 '* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
   printf '%s\n' "${spoilt[i + 2]}" > "$TMP/spoil"; from="$O/specs"; [[ "${spoilt[i]}" == specs ]] || from="$K/${spoilt[i]}"
   world; rm -f "${TMP:?}/ran"; began=$SECONDS
   taken "$from"
   is "as_it_should: $(( i / 3 )): ${spoilt[i + 1]}: no copy, and nothing stays" "1||" "$RC|$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/[!l]*")"
   says "as_it_should: $(( i / 3 )): and why" "ERROR: the copy of $from is not what it should be: " "${spoilt[i + 1]}" 'docs/container-copies.md (in your ai-containers folder) says what to do, under "A damaged .git"'
+  silent_on "as_it_should: $(( i / 3 )): no file of the host's is shown" "a key"
   [[ ! -e "$TMP/ran" ]] && (( SECONDS - began < 25 )) && pass "as_it_should: $(( i / 3 )): nothing ran, and nobody waited" || fail "as_it_should: $(( i / 3 )): something ran, or it took $(( SECONDS - began )) s"
 done
-silent_on "as_it_should: a file of the host's is not shown" "a key"
 # An honest one with settings that nobody has: a fresh clone would not help.
 : > "$TMP/spoil"; cp -R "$O/specs" "$K/long"
 for (( i = 0; i < 4500; i++ )); do printf '\tfetch = +refs/heads/%s-%s:refs/remotes/origin/%s-%s\n' some-long-name "$i" some-long-name "$i"; done > "$TMP/lines"
