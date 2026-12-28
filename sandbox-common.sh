@@ -314,6 +314,13 @@ load_env_defaults() {
 }
 load_env_defaults "${script_dir}/sandbox.local.env" local     # this machine (higher precedence)
 load_env_defaults "${script_dir}/sandbox.env" portable        # portable defaults
+
+# docker build of today (buildx) starts git in the folder it builds from, which lies in the
+# project's repository, to note its commit and address in the image: with all of that
+# repository's settings, and before a launch has looked at any of them. Nothing here reads
+# those notes, so buildx is told not to ask, whatever the shell says. After both files, which
+# may not set these either (env_key_portable(), env_key_tool_config()).
+export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 # shellcheck disable=SC2034  # consumed by sandbox.sh/build.sh, which source this file
 image_name="${IMAGE_NAME:-ai-sandbox}"
 

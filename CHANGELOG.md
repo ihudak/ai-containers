@@ -16,6 +16,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gets it once the project is synced (`./sync-to-projects.sh`), with no rebuild;
   a value you export on the host still wins, so if yours is 40000, raise it.
 
+### Fixed
+
+- **Building an image no longer runs git in your project's repository.** `docker
+  build` notes in each image which commit it was built from, and starts git for
+  that, on your computer and with all settings of the repository. `./runme.sh`
+  builds first, before the launch looks at any of them. So in a project that was in
+  no git repository, a session could make one whose settings had the next
+  `./runme.sh` start a program as you, outside the container; and one file in any
+  project could keep the build waiting for good. So in every release so far, with a
+  Docker that builds with buildx 0.10 or newer. Nothing here read that note; if you
+  set `BUILDX_GIT_INFO` or `BUILDX_GIT_LABELS` yourself, these builds no longer go by
+  it. To have it, update this repository, run `./sync-to-projects.sh`, and then
+  `./build.sh` in each project (`./runme.sh` does it first): that build is covered
+  already. What the image installs is the same, so it comes from cache; without it a
+  launch warns that the image is older. Look once whether a project has a `.git` that
+  you did not make. If so, run no git in there, and move it out of the project before
+  the next `./runme.sh`.
+- **The check of repositories after a session no longer misses a setting that stands
+  behind a damaged one.** It names each repository that a session made whose
+  settings have git on your computer run a program, and a launch names those of a
+  repository that it protects for the first time. Some damaged settings hid the one
+  behind them, and then nothing was said of it. So since v0.10.0 at a launch, and
+  since v0.11.0, which brought that check, after a session; on a computer with bash
+  5.1 or 5.2, as Ubuntu 22.04 and 24.04 have them, in a UTF-8 language. The same in
+  four other places where a launch reads what a repository holds. To have it, update
+  and sync as for the entry above; it holds from the next launch, with no build of
+  its own.
+- **`repo.sh sync` and `reset` no longer miss a branch behind one whose name ends in
+  half a letter**, as an old Latin-1 name does. The list before the question did not
+  name it, and a sync did not stop for commits of it that are on no remote, so they
+  could be lost. So since v0.11.0, and only where the seed image is an old one:
+  `repo.sh` makes that image once, and one made up to v0.10.7 has a bash that reads
+  so. Update and sync as above; the image can stay as it is. To see whether yours is
+  that old: `docker run --rm --entrypoint bash ai-containers-seed --version` says 5.2.
+
 ## v0.14.0 — 2026-12-24
 
 A new key for Heroku's command-line tool, off by default, and a fix for syncs that
