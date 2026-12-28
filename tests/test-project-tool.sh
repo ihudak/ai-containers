@@ -483,6 +483,105 @@ r="$( source "$P"; for e in /x/ui:copy /x/ui:copy/lib /x/ui:rw,copy /x/ui:copies
 ok "_prj_mount_dir takes :copy for an option of an EXTRA_MOUNTS entry, which is not read-only" \
   [ "$r" = "/x/ui /x/ui:copy/lib /x/ui /x/ui:copies /x/ui rw" ]
 
+# ── what the functions answer, each asked by itself ──
+# Whole runs of rm, mv and gc get to these answers seldom, and to some only where something fails.
+# shellcheck disable=SC2317  # the stand-ins are called by project.sh
+answers() {  # <what> <expected: rc, and what was said, with a | for each end of line> <code>
+  local got
+  got="$( ( source "$P"; COPIES_PROJECT="$COP/pr"; rc=0; eval "$3" || rc=$?; printf 'rc=%s' "$rc" ) 2>&1 | tr '\n' '|' )"
+  ok "$1" bash -c '[ "$1" = "$2" ] || { printf "expected [%s], got [%s]\n" "$1" "$2"; false; }' _ "$2" "$got"
+}
+lang() { env -u LC_ALL -u LANG "$@" bash -c 'source "$1"; printf "%s " "${LANG-none}"' _ "$P" 2>/dev/null; }
+ok "only a Mac that names no language is given one, for what is started too" \
+  [ "$(lang OSTYPE=linux-gnu; lang OSTYPE=linux-gnu LANG=C; lang OSTYPE=darwin24; lang OSTYPE=darwin24 LANG=C; lang OSTYPE=darwin24 LC_ALL=C)" = "none C en_US.UTF-8 C none " ]
+world; printf '/a/one\n' > "$ENG/projects.conf"
+answers "prj_roots: a line whose child has died is no end of the list: rc 1" "rc=1" '_prj_key() { exit 1; }; prj_roots'
+
+# Where the sets are. DOT is a project without a word about copies in its settings.
+world; mkproj "$W/pr"; DOT="$W/pr/.ai-containers"; rm -rf "${COP:?}"; copies_at() { printf 'SANDBOX_COPIES_DIR=%s\n' "$1" > "$DOT/sandbox.local.env"; }
+find_sets='prj_sets_find "$DOT"'
+answers "prj_sets_find: no folder for the copies: the project has none" "rc=1" "$find_sets"
+copies_at relative
+answers "  … nor has it where the setting is not a whole path, and nobody asked for copies" "rc=1" "$find_sets"
+mkdir -p "$W/elsewhere/other/.sets"; printf '/some/other/.ai-containers\n' > "$W/elsewhere/other/.sets/project"; ln -s "$W/elsewhere" "$W/by-link"; copies_at "$W/by-link"
+answers "  … nor where it names a link, and none of the project's lies behind that" "rc=1" "$find_sets"
+printf '%s\n' "$(phys "$DOT")" > "$W/elsewhere/other/.sets/project"
+r="$( source "$P"; rc=0; prj_sets_find "$DOT" 2>"$TMP/err" || rc=$?; printf %s "$rc" )"
+ok "  … but where one does, it cannot be told, and that is said" bash -c '[ "$1" = 2 ] && grep -q "^ERROR: " "$2"' _ "$r" "$TMP/err"
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: prj_sets_find in a folder that may not be read, or not be entered: as root a mode stops nothing\n'
+else
+  mkdir "$W/shut"; copies_at "$W/shut"
+  for f in 300 400; do
+    chmod "$f" "$W/shut"
+    answers "  … nor in a folder of mode $f, which is said" "ERROR: the folder for the copies may not be read: $W/shut|rc=2" "$find_sets"
+  done
+  chmod 700 "$W/shut"
+fi
+rm -f "$DOT/sandbox.local.env"
+
+# Folders with the project's name that do not say whose they are.
+world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"
+answers "_prj_sets_unnamed: one that says whose it is, is not among them" "rc=0" '_prj_sets_unnamed "$DOT"'
+printf 'not/a/whole/path\n' > "$COP/pr/.sets/project"
+answers "  … one that says it by half a path is" "$COP/pr|rc=0" '_prj_sets_unnamed "$DOT"'
+rm "$COP/pr/.sets/project"
+answers "  … and one that says nothing" "$COP/pr|rc=0" '_prj_sets_unnamed "$DOT"'
+answers "  … and no folder for the copies is no failure" "rc=0" 'SANDBOX_COPIES_DIR=relative; _prj_sets_unnamed "$DOT"'
+
+# Taking the sets, looking at one, and letting them go.
+world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"
+answers "_prj_sets_take: whoever has a set is named" "ERROR: set 1 of this project's copies is in use by web-1. End that first; nothing was removed.|" \
+  'copies_hold() { return 1; }; copies_holder() { echo web-1; }; _prj_sets_take removed'
+answers "  … and where nobody can name him, it is a launch" "ERROR: set 1 of this project's copies is in use by a launch. End that first, or wait a moment; nothing was removed.|" \
+  'copies_hold() { return 1; }; copies_holder() { return 1; }; _prj_sets_take removed'
+( source "$P"; COPIES_PROJECT="$COP/pr"; mktemp() { return 1; }; _prj_set_look 1 ) > /dev/null 2>&1; rc=$?
+ok "_prj_set_look: with no temporary file the run ends, and has failed" [ "$rc" = 1 ]
+answers "_prj_sets_release: in another shell than the one that took them it does nothing, and is no failure" "rc=0" '_prj_sets_shell=1; _prj_sets_release'
+
+# Whose copies they are, and where they go.
+repo="$(phys "$W")/gone/repo"; mkset "$W/pr" 2 "$repo"; ln -s "$W/pr" "$W/pr-by-link"; mkset "$W/pr" 3 "$W/pr-by-link"; rm -rf "${COP:?}/pr/1" "$COP/pr/.sets/1"
+answers "_prj_sets_have: a repository that is gone is known by its path" "rc=0" "_prj_sets_have '$repo'"
+answers "  … one that is there also where it was copied by another one" "rc=0" "_prj_sets_have '$W/pr'"
+answers "  … and another one is none of them" "rc=1" "_prj_sets_have '$W'"
+r="$( source "$P"; COPIES_PROJECT="$COP/pr"; rc=0; _prj_sets_place "$COP/new/.ai-containers" 2>"$TMP/err" || rc=$?; printf %s "$rc" )"
+ok "_prj_sets_place: no place for a project that is to lie among the copies" bash -c '[ "$1" = 1 ] && grep -q "lie one in the other" "$2"' _ "$r" "$TMP/err"
+mkdir -p "$W/to/repo"; mkset "$W/pr" 4 "$(phys "$W")/from/repo"
+answers "_prj_sets_rebase: a record that cannot be written is a failure" "rc=1" "_copies_put() { return 1; }; _prj_sets_rebase '$(phys "$W")/from' '$(phys "$W")/to'"
+answers "_prj_sets_back: what was said once is not said again, and is no failure" "rc=0" '_prj_mv_sets=(/nowhere/a /nowhere/b 1 /nowhere); _prj_mv_sets_told=1; _prj_sets_back'
+rm "$COP/pr/.sets/project"
+answers "_prj_sets_carry: sets that do not say whose they are go nowhere" "rc=1" "_prj_sets_carry '$COP/new' \"\$DOT\""
+ok "  … and are where they were" bash -c '[ -d "$1/pr/2" ] && [ ! -e "$1/new" ]' _ "$COP"
+
+# mv, up to where a step fails. The stand-in for that step is all that is not project.sh's own.
+mv_with() { ( source "$P"; eval "$1"; cmd_mv --yes "$W/pr" "$W/to" ) > "$TMP/out" 2>&1 < /dev/null; rc=$?; }
+nobodys() { mkdir -p "$COP/to/.sets"; printf '%s/to/.ai-containers\n' "$(phys "$W")" > "$COP/to/.sets/project"; }     # the new place's folder, without a set
+world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"; nobodys
+mv_with '_prj_sets_drop() { return 1; }'
+ok "mv ends as a failure where the folder of the new place cannot go" bash -c '[ "$1" = 1 ] && grep -q "^ERROR: .* has to go first" "$2" && [ -d "$3" ]' _ "$rc" "$TMP/out" "$DOT"
+world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"
+mv_with '_prj_sets_rebase() { return 1; }'
+ok "  … and where the sets cannot be told their new place" bash -c '[ "$1" = 1 ] && grep -q "so that the next launch would make copies anew" "$2"' _ "$rc" "$TMP/out"
+world; mkproj "$W/pr"; nobodys
+mv_with :
+ok "mv leaves a folder of the new place alone where the old one has none" bash -c '[ "$1" = 0 ] && [ -f "$2/to/.sets/project" ] && [ -d "$3/to/.ai-containers" ]' _ "$rc" "$COP" "$W"
+world; mkproj "$W/pr"
+# shellcheck disable=SC2016  # for the shell that has project.sh's functions
+mv_with 'eval "first$(declare -f _prj_sets_take)"; _prj_sets_take() { first_prj_sets_take "$@"; mkset "$W/pr" 1 "$W/pr"; }'
+ok "mv stops where a launch makes the project's first set meanwhile" bash -c '[ "$1" = 1 ] && grep -q "a launch has made a set of copies since the listing" "$2" && [ -d "$3" ]' _ "$rc" "$TMP/out" "$DOT"
+
+# gc, of a set that somebody has.
+world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"; rm -rf "${W:?}/pr"; mkdir "$W/else"     # an empty folder could be a disk that is not there
+for f in "echo web-1:in use by web-1" "return 1:it could not be taken"; do
+  ( source "$P"; copies_hold() { return 1; }; eval "copies_holder() { ${f%%:*}; }"; cmd_gc --yes ) > "$TMP/out" 2>&1 < /dev/null
+  ok "gc keeps a set that it cannot take, and says why: ${f#*:}" bash -c 'grep -qE "set 1 +.* — kept: $2\$" "$1"' _ "$TMP/out" "${f#*:}"
+done
+
+# A settings file's line whose name no variable can have.
+world; printf 'IMAGE-NAME=x\n1IMAGE=x\n=x\nIMAGE_NAME=mine\n' > "$TMP/env"
+for f in portable local; do
+  answers "load_env_defaults, $f: a name that no variable can have is passed over" "mine|rc=0" "unset IMAGE_NAME; load_env_defaults '$TMP/env' $f; echo \"\$IMAGE_NAME\""
+done
+
 echo
 # shellcheck disable=SC2154  # fails is the counter tests/lib-project-tool.sh defines
 [[ "$fails" == 0 ]] && { echo "ALL PASSED"; exit 0; } || { echo "$fails FAILED"; exit 1; }
