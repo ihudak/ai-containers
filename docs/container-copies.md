@@ -51,7 +51,7 @@ Why? Git writes into files in the folder `.git`: at a `git fetch` or a `git pull
 This means:
 
 - **In a copy,** commit, pull and push in its container. To look with `git status`, `git log` or `git diff` is no problem. [More about this](#git-in-a-copy-on-your-machine).
-- **Do not change the settings of a copy on your machine while its container runs,** for example with `git config` or `git branch -u`. On Linux, the container could then change them as well, until it ends. A Mac refuses it.
+- **Delete and rename branches in the container too,** also when your editor has a menu for it. Git then writes into the settings of the copy (`.git/config`). If this happens on your machine while the container runs, the container can change these settings as well, until it ends. This holds on Linux. A Mac does not let git write there. The same is true for `git config` and `git branch -u`.
 - **In a folder of yours that is copied,** nothing changes. No container can write there, so use git there as always.
 - **If a container works in your own folder,** because copies are off or the launch says `is shared, not copied`, wait until it has ended. The launcher then names links that are left in `.git`. If it names none, you can use git there again.
 
@@ -215,7 +215,7 @@ Fast-forward
 Deleted branch feat/PRD-12-3 (was dece0ad).
 ```
 
-These three commands go back to the default branch, get what was merged, and delete your branch. (The dots stand for more lines of git.)
+These three commands go back to the default branch, get what was merged, and delete your branch. (The dots stand for more lines of git. If git also prints `error: could not`, and names the config file: [that does no harm](#getting-a-branch-into-a-set).)
 
 If an agent made a branch in `/workspace/specs`, do the same there: `cd /workspace/specs` first. Then leave the container with `exit`. This time nothing unfinished is named at the end, because set 1 is free.
 
@@ -270,7 +270,7 @@ This table explains the words. To do something about it, start a container with 
 
 Some servers make one new commit out of all your commits when they merge a pull request ("squash and merge"). Then your work is in `main`, but git does not know it. `git branch -d` says `not fully merged`, and the launch says `1 commit not pushed`.
 
-Before you delete such a branch, make sure that nobody added something after the merge:
+Before you delete such a branch, make sure that nobody added something after the merge. Type all commands in the container of this set:
 
 1. Look at the page of the pull request. It must say that it is merged.
 2. Look at the last commit of your branch: `git log -1 feat/PRD-12-3`. Is it in the list of commits on that page?
@@ -372,7 +372,7 @@ git fetch origin
 git switch feat/search
 ```
 
-Git prints two lines with `error: could not`, which name the config file, and then `set up to track`. You can ignore all three. The errors do no harm: the settings of a repository are read-only in a container. The last line is not true, for the same reason: git cannot remember which branch of the server belongs to yours. `git push -u` prints the same lines. So leave out `-u`, and name the branch when you pull and push:
+Git prints two lines with `error: could not`, which name the config file, and then `set up to track`. You can ignore all three. The errors do no harm: the settings of a repository are read-only in a container. The last line is not true, for the same reason: git cannot remember which branch of the server belongs to yours. `git push -u` prints the same lines, and when you delete a branch, git can print such an error too: the branch is deleted all the same. So leave out `-u`, and name the branch when you pull and push:
 
 ```bash
 git pull origin feat/search
@@ -601,7 +601,7 @@ What you see when you try it on your machine:
 | `git status`, `git log`, `git diff` | They work, and change nothing. How many commits you are ahead or behind is shown as of the last fetch in the container. |
 | `git fetch`, `git pull`, or an editor that fetches by itself | They are switched off, and the message has the words `only-from-the-container`. With a git older than 2.41 it is `fetch.parallel cannot be negative`. This is on purpose, and no fault of your machine. |
 | `git push`, or "Publish Branch" in an editor | It does not work, because there is no address. The message names `/nonexistent/fetch-and-push-from-the-container`. |
-| `git config`, `git branch -u`, `--track` | On a Mac, while the container runs: `error: could not write config file .git/config: Operation not permitted`. The launcher has locked the file. On Linux it works, but please do not do it while the container runs: see [the rule](#one-rule-run-git-in-the-container). |
+| Deleting or renaming a branch (`git branch -d`, `-D`, `-m`), `git config`, `git branch -u`, `--track` | On a Mac, while the container runs: `error: could not write config file .git/config: Operation not permitted`. The launcher has locked the file. On Linux it works, but please do not do it while the container runs: see [the rule](#one-rule-run-git-in-the-container). |
 | `git commit` | Git does it. But please do it in the container: see [the rule](#one-rule-run-git-in-the-container). There, your hooks check the commit too. |
 
 If your own folder is a partial clone (`git clone --filter`), git in the copy on your machine cannot show older versions of files. The container can.
@@ -947,7 +947,7 @@ If one of these is not true, push or save what you find, and run the commands ag
 **7. Delete the old copy.**
 
 - If it has its own `.ai-containers` folder, it is a project of its own. First run `./project.sh rm ~/dev/bookstore2` in your ai-containers folder. It shows what it will remove, and asks: the setup, the image, and working copies in Docker volumes if there are any. Read that list. Your files in the folder stay. Before you do that, compare its `sandbox.local.env` and `sandbox.conf` with those of the project that you keep.
-- If `.git` in the old copy is a file and not a folder, the copy is a checkout of another repository. Go to that repository (it is in the first line of `git worktree list`), and run `git worktree remove ~/dev/bookstore2` there. Git refuses if there are changed or new files. It does not warn you about ignored files.
+- If `.git` in the old copy is a file and not a folder, the copy is a checkout of another repository. Go to that repository (it is in the first line of `git worktree list`), and run `git worktree remove ~/dev/bookstore2` there, while no container works in that repository. Git refuses if there are changed or new files. It does not warn you about ignored files.
 - In all other cases, delete the folder.
 
 If you made the folder that you keep with `git clone --shared` or `--reference`, it needs the files of another folder. Look at this before you delete that other folder: `cat .git/objects/info/alternates`. If there is no such file, all is well. If it names one of your old copies, your folder borrows from that one. It is not copied then, and it breaks when you delete the old copy. Make [a fresh clone](#a-damaged-git) in its place first.
