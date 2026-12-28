@@ -513,7 +513,7 @@ else
   mkdir "$W/shut"; copies_at "$W/shut"
   for f in 300 400; do
     chmod "$f" "$W/shut"
-    answers "  … nor in a folder of mode $f, which is said" "ERROR: the folder for the copies may not be read: $W/shut|rc=2" "$find_sets"
+    answers "  … nor in a folder of mode $f, which is said" "ERROR: the folder for the copies may not be read: $(phys "$W")/shut|rc=2" "$find_sets"
   done
   chmod 700 "$W/shut"
 fi

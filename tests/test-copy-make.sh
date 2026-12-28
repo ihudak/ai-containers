@@ -3306,6 +3306,8 @@ if [[ "$(id -u)" == 0 ]] && setpriv --reuid 12345 --regid 12345 --clear-groups t
   done
 else skip "given: somebody else's by then: only root can make one"; fi
 for i in TERM HUP; do
+  # Under nohup nobody below gets it back: bash cannot trap a signal that it was started without.
+  if "$BASH" -c 'trap - "$1"; kill -"$1" "$$"' x "$i" 2>/dev/null; then skip "given: stopped by $i: this test was started with $i ignored"; continue; fi
   stub "[[ \"\$*\" != *1.env* ]] || { : > '$TMP/at_work'; exec sleep 30; }; exec \"\$REAL\" \"\$@\""; rm -f "${TMP:?}/at_work"
   given_copy; PATH="$TMP/stub:$PATH" bash -c 'trap - INT TERM HUP; exec "$@"' x "$SCRIPT" --for-container="$S" "$O" "$C" >/dev/null 2>"$TMP/err" & pid=$!
   for (( n = 0; n < 600; n++ )); do [[ ! -e "$TMP/at_work" ]] || break; sleep 0.1; done
