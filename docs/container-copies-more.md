@@ -80,7 +80,7 @@ An agent may have written files in the folder that is copied. So the launcher fo
 
 The second wall is there in case one of these rules has a gap. Everything that works on the copy runs closed in: the script, git, and the filters that git starts. On a Mac this is a part of macOS, `sandbox-exec`. On Linux it is a container that lives as long as the copying takes, and `docker ps` can show it as `ai-containers-copying-...`.
 
-The wall has been tried on macOS 27 (Apple silicon) and Ubuntu 24.04 (arm64); not yet with SELinux, on x86_64 or on Windows (WSL).
+The wall has been tried on macOS 27 (Apple silicon), on Ubuntu 24.04 (arm64) and on openSUSE Tumbleweed with SELinux (x86_64); not yet on Windows (WSL) or with Docker Desktop.
 
 If you have such a machine, for example with WSL, this is what it means for you until somebody has tried it: the first wall is there in any case. With `SANDBOX_COPIES_WALL=on`, the launcher uses the second one if it can, and says so if your machine can never build it. Before you switch copies on there, you can try the wall yourself. In your ai-containers folder:
 

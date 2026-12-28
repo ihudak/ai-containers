@@ -792,7 +792,9 @@ for i, src in enumerate(sys.argv[2:]):
   OUT="$("$BASH" "$TMP/here/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: the launcher's own files, and what is set in them" "0 [] " "$RC $OUT $ERR"
   # Devices: a terminal of the user's, another one's among them, and whatever else there is.
-  program 'mkdir "$1"; for f in /dev/* /dev/pts/*; do [[ -d "$f" ]] || { exec 9<"$f"; } 2>/dev/null && [[ ! -d "$f" ]] && echo "${f#/dev/}"; done; exit 0'
+  # /dev/core leads to the memory of the machine, over which docker puts its /dev/null. That can be
+  # opened with some of them (openSUSE, docker 29.10), and is passed over only where it is that device.
+  program 'mkdir "$1"; for f in /dev/* /dev/pts/*; do [[ "$f" != /dev/core || "$(stat -Lc %t:%T /dev/core 2>/dev/null)" != 1:3 ]] || continue; [[ -d "$f" ]] || { exec 9<"$f"; } 2>/dev/null && [[ ! -d "$f" ]] && echo "${f#/dev/}"; done; exit 0'
   wall; is "devices: what can be opened to read" "" "$([[ "$SYSTEM" == macos ]] || OUT="$(grep -vxE 'ptmx|pts/ptmx' <<< "$OUT")"; grep -vxE 'null|zero|full|random|urandom|stdin|stdout|stderr|dtracehelper|autofs_nowait|fd' <<< "$OUT")"
   if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import os,pty,sys,time; m,s=pty.openpty(); open(sys.argv[1]+".new","w").write(os.ttyname(s)); os.rename(sys.argv[1]+".new",sys.argv[1]); os.write(m,b"typed\n"); time.sleep(120)' "$TMP/tty" & holder=$!

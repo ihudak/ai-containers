@@ -79,7 +79,7 @@ Before it makes the first copy, the launch also lists what in the repository's s
 
 **A second wall around all this.** The rules above are the first protection. The second one is there in case a rule has a gap: the script that makes the copy, and every program that it starts, run closed in. They can change nothing outside the new copy, and they have no network. When they have ended, the launcher looks at the copy from outside, before anything uses it: whether its `.git` has only the few settings that a copy may have, no hooks, and nothing that leads elsewhere. [The second wall](container-copies-more.md#the-second-wall) says how it works, what `SANDBOX_COPIES_WALL` does, and what happens on a machine that cannot build it.
 
-The wall has been tried on macOS 27 (Apple silicon) and Ubuntu 24.04 (arm64); not yet with SELinux, on x86_64 or on Windows (WSL). [You can try it on your own machine](container-copies-more.md#the-second-wall). If your team must have the wall, set `SANDBOX_COPIES_WALL=must`: then no copy is made without it.
+The wall has been tried on macOS 27 (Apple silicon), on Ubuntu 24.04 (arm64) and on openSUSE Tumbleweed with SELinux (x86_64); not yet on Windows (WSL) or with Docker Desktop. [You can try it on your own machine](container-copies-more.md#the-second-wall). If your team must have the wall, set `SANDBOX_COPIES_WALL=must`: then no copy is made without it.
 
 ### What an agent can prepare in your own folder
 
