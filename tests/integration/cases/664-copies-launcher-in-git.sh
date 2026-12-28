@@ -97,7 +97,8 @@ assert_agent_reads "$cid" /workspace/shop-1/.ai-containers/new.three three
 goes "one's own is in the list" "$(step 2) | grep -x note.txt"
 agent_exec "$cid" "cd /workspace/shop-1 && $(step 3)" >/dev/null 2>&1
 goes "and comes back, in the folder and beside it" "[[ \"\$(cat note.txt .ai-containers/note.txt | tr '\\n' ' ')\" == 'note note ' ]]"
-agent_exec "$cid" "cd /workspace/shop-1 && $(step 4)" >/dev/null 2>&1
+grep -q 'the set is not free.*`git stash drop`' "$IT_REPO_DIR/docs/multiple-projects.md" || fail "the page says how the stash goes"
+agent_exec "$cid" "cd /workspace/shop-1 && git stash drop" >/dev/null 2>&1
 goes "no stash is left, main is not ahead, and nothing else is another one" "[[ -z \"\$(git stash list)\" && \"\$(git rev-parse HEAD)\" == \"\$(git rev-parse origin/main)\" && \"\$(git status --porcelain | sort | tr '\\n' ';')\" == '?? .ai-containers/note.txt;?? note.txt;' ]] || { git status; git stash list; false; }"
 goes "the agent removes its notes" "rm note.txt .ai-containers/note.txt"
 

@@ -2527,23 +2527,39 @@ step() {  # <n>: the commands of the page's n-th block on this
     /^```/ { if (code) code = 0; else { code = 1; k++ } next } code && k == n' "$REPO_DIR/docs/multiple-projects.md"
 }
 does_step() { did=0; in_there bash -c "$(step "$1")" || did=$?; }   # <n>, with what it says in $TMP/g.out
-[[ "$(step 1)" == *"git merge origin/main"* && -n "$(step 2)" && "$(step 3)" == "git stash pop" && "$(step 4)" == "git stash drop" ]] || fail "twin_of_old: the page has other steps: $(step 1; step 2; step 3; step 4)"
+# What can lose something is no block to be typed, but stands in the sentence that says when.
+in_words() { awk '/^\*\*A set from before this version/ { on = 1 } /^\*\*sandbox.conf reconcile/ { on = 0 } on' "$REPO_DIR/docs/multiple-projects.md" | grep -F -- "$1" | grep -o '`git [^`]*`' | tr -d '`'; }   # <words of a line>: its commands
+says_so() { local c; did=0; while IFS= read -r c; do in_there bash -c "$c" </dev/null || did=$?; done <<< "$1"; }   # <commands>
+again="$(in_words 'stops again')" drop="$(in_words 'the set is not free')"
+is "twin_of_old: the page has these steps to type" "git stash -u;git merge origin/main;git stash show --include-untracked --name-only;git stash pop;" "$(for i in 1 2 3 4 5 6; do step "$i"; done | tr '\n' ';')"
+is "twin_of_old: and these in its words: where the merge stops again, and at the end" "git reset --hard;git stash pop;|git stash drop;" "$(tr '\n' ';' <<< "$again")|$(tr '\n' ';' <<< "$drop")"
 # main lets go of what its .gitignore hid as well: a file with a secret in it, which nobody may commit.
 was_main="$(git -C "$TEAM" rev-parse main)"; echo again > "$TEAM/.ai-containers/sandbox.conf"; echo more > "$TEAM/a.txt"; printf '/.claude/\n' > "$TEAM/.gitignore"
 commit_in "$TEAM" beside.txt; g "$TEAM" add -A; g "$TEAM" commit -qm "sync, and more"; g "$TEAM" push -q "$(git -C "$O/team" remote get-url origin)" main
-for how in merge forward open; do
+for how in merge forward open again; do
   team; r="$P/1/team"; from_container 1 team fetch -q origin; [[ "$how" == forward ]] || { g "$r" checkout -qb feat/x; commit_in "$r" mine.txt; }
-  echo secret > "$r/token.env"; [[ "$how" != open ]] || { echo open > "$r/note.txt"; echo open >> "$r/mine.txt"; }
+  echo secret > "$r/token.env"; [[ "$how" != open && "$how" != again ]] || { echo open > "$r/note.txt"; echo open >> "$r/mine.txt"; }
   chmod -R a-w "$r/.ai-containers"; stopped=0; copy_git "$r" "$TMP/for/team" "$(git -C "$O/team" remote get-url origin)" "$TMP/from-container" merge -q -m merged origin/main >"$TMP/g.out" 2>&1 || stopped=$?; chmod -R u+w "$r/.ai-containers"
   if [[ "$(id -u)" != 0 ]]; then is "twin_of_old ($how): the premise: it stopped, and left something" "yes yes" "$( (( stopped != 0 )) && echo yes) $([[ -n "$(git -C "$r" status --porcelain)" ]] && echo yes)"; fi
-  twin; does_step 1; is "twin_of_old ($how): the steps of the page go on from there" "0|again" "$did|$(cat "$TWIN/sandbox.conf")"
+  twin
+  if [[ "$how" == again ]]; then
+    # In a folder that is read-only here as well, for somebody who types all that is there to type.
+    [[ "$(id -u)" != 0 ]] || continue
+    shut_up() { in_there bash -c 'chmod -R a-w .ai-containers; while IFS= read -r c; do bash -c "$c" </dev/null; done <<< "$1"; chmod -R u+w .ai-containers' _ "$1"; }   # <commands>
+    shut_up "$(for i in 1 2 3 4 5 6; do step "$i"; done)"
+    is "twin_of_old (again): the premise: the merge stopped again" "conf" "$(cat "$TWIN/sandbox.conf")"
+    is "twin_of_old (again): whoever types line after line still has all of it" "1 open open" "$(git -C "$r" stash list | wc -l | tr -d ' ') $(git -C "$r" show 'stash@{0}:mine.txt' 2>/dev/null | tail -n 1) $(git -C "$r" show 'stash@{0}^3:note.txt' 2>/dev/null)"
+    shut_up "$again"; is "twin_of_old (again): what the page says then brings it back" "open|open|secret" "$(tail -n 1 "$r/mine.txt")|$(cat "$r/note.txt")|$(cat "$r/token.env")"
+    continue
+  fi
+  does_step 1; is "twin_of_old ($how): the steps of the page go on from there" "0|again" "$did|$(cat "$TWIN/sandbox.conf")"
   is "twin_of_old ($how): with all of main in it" "" "$(git -C "$r" rev-list HEAD..origin/main)"
   [[ "$how" == forward ]] && ahead="0|" || ahead="2|mine.txt"
   is "twin_of_old ($how): and in no commit what was not in one before, nor is main ahead" "$ahead" "$(git -C "$r" rev-list --count origin/main..HEAD)|$(git -C "$r" diff --name-only origin/main HEAD)"
   does_step 2; if [[ "$how" == open ]]; then is "twin_of_old (open): what was put aside is listed, one's own as well" "beside.txt mine.txt note.txt" "$(LC_ALL=C sort "$TMP/g.out" | grep -xE 'beside.txt|mine.txt|note.txt' | paste -sd ' ' -)"; fi
   does_step 3; is "twin_of_old ($how): one's own comes back, with what git ignored until now" "secret$([[ "$how" != open ]] || printf '|open|open')" "$(cat "$r/token.env")$([[ "$how" != open ]] || printf '|%s|%s' "$(cat "$r/note.txt")" "$(tail -n 1 "$r/mine.txt")")"
   in_there env git status --porcelain --untracked-files=no; is "twin_of_old ($how): and nothing else is another one" "$([[ "$how" != open ]] || echo ' M mine.txt')" "$(cat "$TMP/g.out")"
-  does_step 4; is "twin_of_old ($how): no stash holds the set afterwards" "" "$(git -C "$r" stash list)"
+  says_so "$drop"; is "twin_of_old ($how): no stash holds the set afterwards" "" "$(git -C "$r" stash list)"
 done
 g "$TEAM" reset -q --hard "$was_main"; g "$TEAM" push -qf "$(git -C "$O/team" remote get-url origin)" main
 

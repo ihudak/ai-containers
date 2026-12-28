@@ -127,7 +127,11 @@ git stash -u
 git merge origin/main
 ```
 
-If the merge finds a conflict, solve it as any other. If the first command said `No local changes to save`, you are done now. If not, look at what it put aside:
+If the merge finds a conflict, solve it as any other. If the first command said `No local changes to save`, there is nothing more to do after the merge.
+
+**If the merge stops again with the same words** (`unable to unlink old`), this folder is read-only here too. If the first command said `Saved working directory`, everything of yours is in the stash. So take away what this merge has written, `git reset --hard`, and take back what is yours, `git stash pop`. (If it said `No local changes to save`, leave out the second one.) Then push your branch. [How the branch gets the change, and how you get a new set](container-copies.md#the-folder-ai-containers-in-a-copy).
+
+If the merge went through, look at what is in the stash:
 
 ```bash
 git stash show --include-untracked --name-only
@@ -139,13 +143,14 @@ Most of these files are from `main`, and the merge has brought them again. Is on
 git stash pop
 ```
 
-This brings back all that is not there. Of a file from `main` git says `already exists, no checkout`, and at the end `The stash entry is kept`. That is right. But if git says this of a file that is yours, your version of it is still in the stash alone: `git show 'stash@{0}^3:<file>'` prints it.
+What git says to this:
 
-As long as there is a stash, the set is not free. So when you need nothing from it any more, and git has not said `Dropped`, let go of it:
+- `Dropped`: everything is back, and the stash is gone. You are done.
+- `already exists, no checkout`, and at the end `The stash entry is kept`: this file is from `main`, and everything else is back. If it is a file of yours, your version is in the stash alone. This prints it: `git show 'stash@{0}^3:<file>'`.
+- `CONFLICT`: your edit, or what the stopped merge had written, does not fit what `main` has now. Solve it as any other conflict. In a file that you have not edited, take the version of `main`: `git checkout HEAD -- <file>`.
+- `Aborting`: your edits are not back. They are in the stash alone. `git status` shows what is in their way.
 
-```bash
-git stash drop
-```
+As long as there is a stash, the set is not free. Look into your files first. When all that is yours is there, let go of the stash: `git stash drop`. **Not after `Aborting` or `CONFLICT`,** before that is solved: what is not back would be gone.
 
 Do not take `git add -A` and `git commit` instead. That would commit files that git had ignored until then, if `main` has changed `.gitignore`: a file with a password, for example.
 
