@@ -915,8 +915,9 @@ launchers() {
       | LC_ALL=C sed $'s/\xc5\xbf/s/g; s/\xe2\x80[\x8c-\x8f\xaa-\xae]//g; s/\xe2\x81[\xaa-\xaf]//g; s/\xef\xbb\xbf//g' \
       | LC_ALL=C grep -anE '(^|/)\.ai-containers(/|$)' | cut -d: -f1 > "$TMP/list" || continue
     n=0 text=""
+    # An agent can give a name of any length, over which bash and an older mawk would sit for ever.
     while (( n < 3 )) && IFS= read -r f; do f="$(shown "${f#.ai-containers/}")"; text+="${text:+, }${f//\"/}"; n=$(( n + 1 )); done \
-      < <(LC_ALL=C awk 'NR == FNR { wanted[$1]; next } FNR in wanted' "$TMP/list" "$TMP/names")
+      < <(LC_ALL=C cut -b 1-300 "$TMP/names" | LC_ALL=C awk 'NR == FNR { wanted[$1]; next } FNR in wanted' "$TMP/list" -)
     (( n > 0 )) || continue
     n="$(wc -l < "$TMP/list")"; (( n <= 3 )) || text+=" and $(( n - 3 )) more"
     record LAUNCHER . "$b: $text"

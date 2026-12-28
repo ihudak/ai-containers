@@ -1469,6 +1469,12 @@ others 'LAUNCHER|.|feat/x: .ai-contai?ners/x, .ai-con?tainers/x' $'.ai-con\xe2\x
 others 'LAUNCHER|.|feat/x: sub/.ai-containers/x, sub/deep/.Ai-Containers' sub/.ai-containers/x sub/deep/.Ai-Containers
 others 'LAUNCHER|.|feat/x: b, c, d and 1 more' .ai-containers/b .ai-containers/c .ai-containers/d .ai-containers/e a
 others '' .ai-containers.d/x ai-containers/x x.ai-containers/x docs/x-ai-containers "$(printf '.ai-con\303\251tainers/x')"
+# One name without end keeps nobody from hearing of the branches behind it.
+world launcher_long; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main; g "$W" checkout -qb feat/x; echo x > "$W/.ai-containers/a.sh"; g "$W" commit -qam x
+{ printf '100644 blob %s\t' "$(git -C "$W" rev-parse HEAD:a.txt)"; head -c 80000000 /dev/zero | tr '\0' n; printf '\0'; } > "$TMP/tree"
+tree="$(printf '040000 tree %s\t.ai-containers\0' "$(git -C "$W" mktree -z < "$TMP/tree")" | git -C "$W" mktree -z)"; rm -f "$TMP/tree"
+g "$W" branch aaa "$(git -C "$W" -c user.name=t -c user.email=t@example.invalid commit-tree "$tree" -p origin/main -m long)"; judge "$W"
+[[ "$(tr '\t' '|' <<< "$OUT" | grep LAUNCHER)" =~ ^'LAUNCHER|.|aaa: a.sh, '[n.]{10,100}$'\n''LAUNCHER|.|feat/x: a.sh'$ ]] && pass "launcher: a name without end, and the branch behind it" || fail "launcher: a name without end, and the branch behind it: rc=$RC, $(tr '\t' '|' <<< "$OUT" | grep LAUNCHER | cut -c1-200)"
 world launcher_many; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main; for (( n = 10; n < 35; n++ )); do g "$W" branch "b$n"; done; g "$W" checkout -q b34; echo x > "$W/.ai-containers/a.sh"; g "$W" commit -qam x; g "$W" push -q origin b34; judge "$W"
 [[ "$(tr '\t' '|' <<< "$OUT" | grep LAUNCHER)" == 'LAUNCHER|.|' ]] && pass "launcher: with very many branches it looks at 20, and says that there are more" || fail "launcher: with very many branches: $OUT"
 
