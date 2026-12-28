@@ -774,6 +774,8 @@ At the end, the launcher looks at each new copy once from outside, and goes thro
 
 A small project takes a few seconds, or 20 to 40 seconds on a Mac that is very busy. Large projects took three to four times as long on a busy machine.
 
+**With several repositories,** a new set takes as long as all its copies together. On Ubuntu, a launch that made a new set of five small repositories needed 17 to 22 s before the container started. That is about 3 s for each repository. The next launch with this set needed about 5 s, as long as a launch without copies. (This was measured without the second wall.)
+
 **What takes time** is above all the number of ignored folders. With 60,000 of them, a copy took 2 and a half minutes. [Without the ignored files](#what-a-copy-holds) it goes faster.
 
 A long history takes time too, but only once for each new copy. Git gives everything that it stores a name, and works the name out from the content. For a new copy, the launcher works out all these names again, as a fresh clone does. So nothing false can hide behind a right name.
