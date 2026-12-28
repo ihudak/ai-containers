@@ -1426,11 +1426,28 @@ judge "$W"
 expect "near: the same by file://" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
 g "$W" remote set-url near git@example.invalid:x/y.git
 judge "$W"
-expect "near: a remote on another machine" 'HEAD|.|main' DONE
+expect "near: a remote on another machine" 'HEAD|.|main' 'WORK|.|ahead|main: 1' DONE
 g "$W" config remote.near.pushurl "$TMP/near.other"
 judge "$W"
 expect "near: one that pushes to a folder" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
 
+# What is pushed, but to another branch than the default one: nothing would be lost, and whoever
+# works there next would start on it.
+world ahead; commit_in "$W" b.txt; g "$W" push -q origin main:feat/x
+judge "$W"; expect "ahead: a commit on main that is pushed to another branch" 'HEAD|.|main' 'WORK|.|ahead|main: 1' DONE
+judge "$W" --first; expect "ahead: --first says it as well" 'HEAD|.|main' 'WORK|.|ahead|main: 1'
+g "$W" checkout -qb feat/y; g "$W" pack-refs --all
+judge "$W"; expect "ahead: also where another branch is checked out" 'HEAD|.|feat/y' 'WORK|.|branch|feat/y' 'WORK|.|ahead|main: 1' DONE
+g "$W" checkout -q main; g "$W" branch -qD feat/y; commit_in "$W" c.txt
+judge "$W"; expect "ahead: with one that is not pushed at all, that is said" 'HEAD|.|main' 'WORK|.|commits|main: 1' DONE
+g "$W" push -q origin main:feat/x; judge "$W"; expect "ahead: two" 'HEAD|.|main' 'WORK|.|ahead|main: 2' DONE
+g "$W" worktree add -q "$W/.claude/worktrees/x" -b x origin/main; g "$W" checkout -q --detach origin/main; g "$W/.claude/worktrees/x" checkout -q main; g "$W" branch -qD x
+judge "$W"; expect "ahead: main is where it is checked out" 'HEAD|.|-' 'HEAD|.claude/worktrees/x|main' 'WORK|.claude/worktrees/x|ahead|main: 2' DONE
+g "$W" worktree remove "$W/.claude/worktrees/x"; g "$W" checkout -q main; g "$W" push -q origin main; judge "$W"; expect "ahead: merged, it is free" 'HEAD|.|main' DONE
+world ahead_behind; g "$W" branch old; commit_in "$W" b.txt; g "$W" push -q origin main; g "$W" reset -q --hard old; g "$W" branch -qD old
+judge "$W"; expect "ahead: one that only lacks commits is free" 'HEAD|.|main' DONE
+world ahead_inner; git clone -q "$TMP/world.git" "$W/vendor/y"; commit_in "$W/vendor/y" b.txt; g "$W/vendor/y" update-ref refs/remotes/origin/feat/x main
+judge "$W"; expect "ahead: a repository inside is nobody's start" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
 # copy-make.sh takes every address out of a copy's own settings. It leaves this text where the
 # original's was a server's, and another where it was not, or where there was none.
 none=file:///nonexistent/fetch-and-push-from-the-container

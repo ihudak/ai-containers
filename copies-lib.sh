@@ -147,7 +147,8 @@
 #       COPIES_ON, the branch it stands on, "-" for none, unset where that is not known;
 #       COPIES_READ, set where all of it was read; COPIES_LEFT, what is unfinished, a line for
 #       each thing, what was not checked among it; COPIES_COMMANDS, the commands that let go of
-#       its branches in linked worktrees, a line each; COPIES_MEND, what to do about a log of
+#       its branches in linked worktrees, a line each; COPIES_AHEAD, the command that gives the
+#       commits of its default branch that origin's has not a branch of their own; COPIES_MEND, what to do about a log of
 #       HEAD that was not read, for else the set is never free, as lines to print. COPIES_LEFT,
 #       COPIES_COMMANDS and COPIES_MEND are safe for a terminal, the others are not.
 #       COPIES_HALF has the copies of which only half is there, since making them was stopped
@@ -194,7 +195,7 @@ source "$_copies_here/sandbox-common.sh"
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
 COPIES_NAMES=()
 # -g: sandbox.sh can read this file from within a function.
-declare -gA COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_MEND=() COPIES_HALF=()
+declare -gA COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_AHEAD=() COPIES_MEND=() COPIES_HALF=()
 _copies_limit=30                   # seconds that a look at a set may take, and each walk through its folders
 
 _copies_say() { printf 'COPIES: %s\n' "$1" >&2; }
@@ -310,14 +311,27 @@ _copies_put() {
   _copies_text="$(
     exec 2>&1
     [[ ! -d "$1" ]] || { printf 'a folder is in its place'; exit 1; }
-    ( set -o noclobber; printf '%s\n' "$2" > "$new" ) || exit 1
+    # On a full disk the kept answer of the set makes way: anybody can ask again.
+    ( set -o noclobber; printf '%s\n' "$2" > "$new" ) 2>/dev/null \
+      || { rm -f -- "${new:?}"; [[ "${1##*/}" == judged || ! -f "${1%/*}/judged" ]] || rm -f -- "${1%/*}/judged"; ( set -o noclobber; printf '%s\n' "$2" > "$new" ); } || exit 1
     if [[ -n "${3:-}" ]]; then mv -f -- "$new" "$1"; else ln -- "$new" "$1"; fi
   )" || rc=1
   rm -f -- "${new:?}"
   return "$rc"
 }
 # _copies_unrecorded: says why the last _copies_put failed.
-_copies_unrecorded() { _copies_error "nothing can be recorded in $(_ac_term "$COPIES_PROJECT/.sets"): $(_ac_term "${_copies_text##*: }")"; }
+# copies_room: whether the disk of the copies has some 100 KB left, which a look at a set needs.
+copies_room() {
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" rc=0
+  { head -c 100000 /dev/zero > "$file"; } 2>/dev/null || rc=1
+  rm -f -- "${file:?}"
+  return "$rc"
+}
+_copies_unrecorded() {
+  local more=""
+  [[ "$_copies_text" != *'No space left'* ]] || more=". Free a few MB on that disk first"
+  _copies_error "nothing can be recorded in $(_ac_term "$COPIES_PROJECT/.sets"): $(_ac_term "${_copies_text##*: }")$more"
+}
 
 # _copies_is_line <text>: whether it is one of _seed_proc's. A record that says anything else
 # names no process, so nobody can say that its process is gone.
@@ -1095,13 +1109,7 @@ _copies_sum() {
         [[ "$where" == . ]] || continue
         head[$name]=1
         # Nothing would be lost, but the next container would start on an old commit.
-        [[ "$what" != - ]] || item="stands on no branch" ;;
-      WORK/unread) item="not checked: $(_copies_why "$detail")" ;;
-      WORK/change) item="$detail files changed"; [[ "$detail" != 1 ]] || item="1 file changed" ;;
-      WORK/untracked) item="$detail new files"; [[ "$detail" != 1 ]] || item="1 new file" ;;
-      WORK/stash) item="$detail stashes"; [[ "$detail" != 1 ]] || item="1 stash" ;;
-      WORK/operation) item="$detail half done"; [[ "$detail" != *.lock ]] || item="$detail left by a git that was stopped" ;;
-      WORK/link) item="$(_copies_links "$detail")" ;;
+        [[ "$what" != - ]] || item="$(_copies_item head)" ;;
       WORK/branch)
         item="$(copies_shown "$detail")"
         # As _copies_tell has it. Else its commits come next.
@@ -1110,7 +1118,7 @@ _copies_sum() {
         item="${detail##*: } commits"; [[ "$item" != '1 commits' ]] || item="1 commit"
         [[ "$said" == "$name/$where/${detail%: *}" ]] || item+=" of $(_copies_whose "${detail%: *}")"
         item+=" not pushed" ;;
-      WORK/*) item="$what $detail" ;;
+      WORK/*) item="$(_copies_item "$what" "$detail")" ;;
     esac
     said="$name/$where/$detail"
     [[ -n "$item" ]] || continue
@@ -1275,8 +1283,21 @@ _copies_whose() {  # <whose commits they are, as copy-judge.sh says it>: the sam
   elif [[ "$1" =~ ^([^ ]+)\ and\ ([0-9]+)\ more$ ]]; then printf '%s and %s more' "$(copies_shown "${BASH_REMATCH[1]}")" "${BASH_REMATCH[2]}"
   else copies_shown "$1"; fi
 }
-# _copies_links <names, as copy-judge.sh says them>
-_copies_links() { if [[ "$1" == *[,\ ]* ]]; then printf 'links'; else printf 'a link'; fi; printf ' in its .git: %s' "$1"; }
+# _copies_item <kind of a record of copy-judge.sh, or head> [<its detail>]: what a launch's line and a
+# list say of it alike. Both have words of their own for a branch and its commits.
+_copies_item() {
+  case "$1" in
+    head) printf 'stands on no branch' ;;
+    unread) printf 'not checked: %s' "$(_copies_why "$2")" ;;
+    change) _copies_count "$2" 'file changed' 'files changed' ;;
+    untracked) _copies_count "$2" 'new file' 'new files' ;;
+    stash) _copies_count "$2" stash stashes ;;
+    operation) if [[ "$2" == *.lock ]]; then printf '%s left by a git that was stopped' "$2"; else printf '%s half done' "$2"; fi ;;
+    ahead) printf '%s has %s on origin'"'"'s %s' "$(copies_shown "${2%: *}")" "$(_copies_count "${2##*: }" 'commit that is not' 'commits that are not')" "$(copies_shown "${2%: *}")" ;;
+    link) if [[ "$2" == *[,\ ]* ]]; then printf 'links in its .git: %s' "$2"; else printf 'a link in its .git: %s' "$2"; fi ;;
+    *) printf '%s %s' "$1" "$2" ;;
+  esac
+}
 # _copies_linked <folder>: whether it is a linked worktree: its .git is a file that names one. A
 # container can have put anything there, so it is read as copies_inspect reads HEAD.
 _copies_linked() {
@@ -1337,7 +1358,7 @@ _copies_mend() {
 _copies_tell() {
   local i root name own="" record kind where what detail place main text id rc=0
   local -A not_pushed=() stands=() new=()
-  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_MEND=() COPIES_HALF=()
+  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_AHEAD=() COPIES_MEND=() COPIES_HALF=()
   _copies_read "$COPIES_PROJECT/.sets/project" || true
   root="${_copies_text%/*}"
   _copies_list "$1"
@@ -1373,13 +1394,12 @@ _copies_tell() {
     place=""; [[ "$where" == . ]] || place=" in $(copies_shown "$where")"
     main=""; [[ "$where" != . ]] || main="${COPIES_ON[/$name]:-}"
     case "$kind/$what" in
-      HEAD/*) text="stands on no branch" ;;
-      WORK/unread) text="not checked: $(_copies_why "$detail")"; COPIES_MEND[/$name]+="$(_copies_mend "$1" "$record" && printf .)"; COPIES_MEND[/$name]="${COPIES_MEND[/$name]%.}" ;;
-      WORK/change) text="$(_copies_count "$detail" "file changed" "files changed")" ;;
-      WORK/untracked) text="$(_copies_count "$detail" "new file" "new files")" ;;
-      WORK/stash) text="$(_copies_count "$detail" stash stashes)" ;;
-      WORK/operation) text="$detail half done"; [[ "$detail" != *.lock ]] || text="$detail left by a git that was stopped" ;;
-      WORK/link) text="$(_copies_links "$detail")" ;;
+      HEAD/*) text="$(_copies_item head)" ;;
+      WORK/unread) text="$(_copies_item unread "$detail")"; COPIES_MEND[/$name]+="$(_copies_mend "$1" "$record" && printf .)"; COPIES_MEND[/$name]="${COPIES_MEND[/$name]%.}" ;;
+      # The new branch has them before the old one is set back, which git refuses where one stands on it.
+      WORK/ahead)
+        text="$(_copies_item ahead "$detail")" id="$(_copies_word "${detail%: *}")"
+        COPIES_AHEAD[/$name]="git$([[ "$where" == . ]] || printf ' -C %s' "$(_copies_word "$where")") switch -c NAME $id && git branch -f --no-track $id $(_copies_word "origin/${detail%: *}")" ;;
       WORK/commits)
         text="$(_copies_count "${detail##*: }" commit commits)"
         case "${detail%: *}" in
@@ -1402,7 +1422,7 @@ _copies_tell() {
         [[ -z "${not_pushed[$name/$where/$detail]:-}" ]] || continue
         text="branch $(copies_shown "$detail")"
         [[ "$detail" != "$main" ]] || { text="branch remains"; [[ -z "${COPIES_READ[/$name]:-}" ]] || text="all pushed, $text"; } ;;
-      *) text="$what $detail" ;;
+      *) text="$(_copies_item "$what" "$detail")" ;;
     esac
     COPIES_LEFT[/$name]+="$(_ac_term "$text$place")"$'\n'
     rc=1
@@ -1515,14 +1535,19 @@ _copies_describe() {
   done
   return "$rc"
 }
+declare -gA _copies_described=()   # for where the file has no room for it: "/<n>" and the same text
 copies_describe() {
   local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" rc=0 dated=dated
   local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   rm -f -- "${file:?}"
   _copies_stamp "$stamp" || dated=undated
   _copies_describe "$1" > "$stamp.new" || rc=$?
+  # Or somebody would say yes to a list that lacks its end.
+  copies_room || { rc=2; printf 'not checked: the disk of the copies is full, so this list can lack its end\n'; }
   cat -- "$stamp.new"
-  { printf '%s %s\n' "$rc" "$dated" >> "$stamp.new" && touch -r "$stamp" "$stamp.new" && mv -f -- "$stamp.new" "$file"; } 2>/dev/null || true
+  _copies_described[/$1]="$(cat -- "$stamp.new"; printf '%s %s' "$rc" "$dated")"
+  { printf '%s %s\n' "$rc" "$dated" >> "$stamp.new" && touch -r "$stamp" "$stamp.new" && mv -f -- "$stamp.new" "$file"; } 2>/dev/null \
+    || mv -f -- "$stamp" "$file" 2>/dev/null || true
   rm -f -- "${stamp:?}" "${stamp:?}.new"
   return "$rc"
 }
@@ -1530,6 +1555,7 @@ copies_unchanged() {
   local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" then="" now rc=0
   local again="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   if [[ -f "$file" && ! -L "$file" ]] && { then="$(< "$file")"; } 2>/dev/null; then
+    [[ -s "$file" ]] || then="${_copies_described[/$1]:-}"
     _copies_ignore
     # The last line says whether the file has the date of the moment before the look.
     [[ "$then" != *' dated' ]] || ! _copies_as_then "$1" "$file" || return 0
@@ -1748,7 +1774,7 @@ links() {
     printf "%s\t%s %s\t%s\n" "$i" "${to%% *}" "${name//[[:cntrl:]]/?}" "$(printf %s "$to" | sum)"
   done < <(find "${gits[@]}" -type d -path "*/objects/[0-9a-f][0-9a-f]" -prune -o ! -type f ! -type d ! -type s -print0 2>/dev/null | sort -z)
 }
-gits=()
+gits=() failed=0
 declare -A seen=()
 for (( i = 0; $# > 2; i++ )); do
   d="$1" was="$2" top="$3"; shift 3
@@ -1764,8 +1790,9 @@ for (( i = 0; $# > 2; i++ )); do
   if [[ -n "$top" ]]; then [[ "$d" == "$top/.git/"* ]] || gits[i]="$d"; elif [[ "$d" == */.git ]]; then gits[i]="$d"; fi
   if [[ -L "$d/config" || ( -e "$d/config" && ! -f "$d/config" ) || ( -z "$top" && ! -e "$d/config" ) ]]; then tell "config, no file"
   elif [[ -e "$d/config" ]]; then
-    head -c 262145 -- "$d/config" > "$out.$i" || tell "config, not to be read"
-    if cmp -s "$out.$i" "$was"; then rm -f -- "$out.$i"; fi
+    if [[ ! -r "$d/config" ]]; then tell "config, not to be read"
+    elif ! head -c 262145 -- "$d/config" > "$out.$i"; then rm -f -- "$out.$i"; failed=1
+    elif cmp -s "$out.$i" "$was"; then rm -f -- "$out.$i"; fi
   fi
   if [[ -L "$d/config.worktree" || -s "$d/config.worktree" || ( -e "$d/config.worktree" && ! -f "$d/config.worktree" ) ]]; then tell config.worktree "$d/config.worktree"; fi
   if [[ -L "$d/commondir" || ( -e "$d/commondir" && ! -f "$d/commondir" ) ]]; then tell commondir
@@ -1783,7 +1810,8 @@ for (( i = 0; $# > 2; i++ )); do
     tell "hooks/${f##*/}" "$f"
   done
 done
-(( ${#gits[@]} == 0 )) || links'
+(( ${#gits[@]} == 0 )) || links
+exit "$failed"'
 # _copies_entries <file of settings> <array>: what git finds in it, asked of nothing else. 1
 # where it cannot be read.
 _copies_entries() {
@@ -1905,7 +1933,10 @@ copies_altered() {
     copies_run 10 "${BASH:-bash}" -c "$_copies_altered_prog" _ "${_copies_lfs_hooks[@]}" "$out" "${asked[@]}" || rc=$?
     if (( rc != 0 )); then
       cut=1
-      _copies_say "whether somebody changed the settings of the copies could not be told${COPIES_OUT[0]:+ ($(copies_shown "${COPIES_OUT[0]}" 200))}"
+      line=""
+      for i in "${!COPIES_OUT[@]}"; do [[ "${COPIES_OUT[i]}" =~ ^[0-9]+$'\t' ]] || { line="$(copies_shown "${COPIES_OUT[i]}" 200)"; break; }; done
+      [[ "$rc" != 1 ]] || copies_room || line="no room on the disk of $(_ac_term "$COPIES_PROJECT")"
+      _copies_say "whether somebody changed the settings of the copies could not be told${line:+ ($line)}"
     fi
     reported=("${COPIES_OUT[@]}")
     for i in "${!dirs[@]}"; do
@@ -2308,11 +2339,13 @@ copies_drop() {
   (( rc != 1 )) || _copies_error "set $n is $(copies_is "$(_ac_term "$_copies_who")"), and stays"
   (( rc == 0 )) || return "$rc"
   # First each copy becomes a half one: where this is stopped, none looks finished, and
-  # the next launch removes what is left.
+  # the next launch removes what is left. On a full disk that cannot be recorded, but the record
+  # that it was finished can go: then what is left counts as something that nobody knows, and
+  # no launch gets the set.
   for rec in "$recs"/original.*; do
     name="${rec##*/original.}"
     [[ -e "$rec" || -L "$rec" ]] && _copies_named "$name" || continue
-    _copies_put "$recs/making.$name" "$_copies_me" replace || { _copies_unrecorded; _copies_let_go "$n"; return 2; }
+    _copies_put "$recs/making.$name" "$_copies_me" replace || ! copies_room || { _copies_unrecorded; _copies_let_go "$n"; return 2; }
     rm -f -- "${rec:?}"
   done
   if ! _copies_away "$COPIES_PROJECT/$n" "$recs/container" "$recs/as-made"; then

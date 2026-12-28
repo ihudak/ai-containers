@@ -955,6 +955,11 @@ rm -rf "${P:?}/1/hooked/y"
 by_name "a folder with a HEAD, and no more" "" 'rm -rf "${P:?}/1/hooked/x/objects"; x_c core.fsmonitor ./planted'
 rm -rf "${P:?}/1/hooked/x"; pick; lib 'copies_altered'
 is "inside: once they are gone, nothing" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/gits.*")"
+# Where its own file cannot be written, nobody has changed anything: that is no word on a container.
+rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; mkdir -p "$TMP/no-room"; printf '#!/bin/sh\necho "head: error writing: No space left on device" >&2\nprintf "[core"\nexit 1\n' > "$TMP/no-room/head"; chmod +x "$TMP/no-room/head"
+PATH="$TMP/no-room:$PATH" lib 'copies_altered || true'
+is "altered: a disk that is full: it could not be told" "|COPIES: whether somebody changed the settings of the copies could not be told (no room on the disk of $P)" "$(grep -a WARNING "$TMP/err")|$(cat "$TMP/err")"
+is "altered: and nothing is left there" "" "$(compgen -G "$P/.sets/.asked.*")"
 rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; c core.fsmonitor ./planted
 lib 'eval "long$(declare -f copies_run)"; _copies_altered_prog="sleep 30"; copies_run() { longcopies_run 1 "${@:2}"; }; copies_altered; echo went on'
 is "altered: a look that takes too long has an end" "0|went on" "$RC|$OUT"; says "altered: which is said" "whether somebody changed the settings of the copies could not be told"
@@ -1591,6 +1596,42 @@ commit_in "$P/1/specs" s.txt
 work_known; is "work: no more than three things" "1|bookstore: feat/PRD-12-3, 2 commits not pushed, 1 file changed; and 2 more" "$RC|$OUT"
 world 1; commit_in "$P/1/specs" s.txt; echo x > "$P/1/specs/n"
 work_known; is "work: on main, and a new file" "1|specs: 1 commit of main not pushed, 1 new file" "$RC|$OUT"
+world 1; commit_in "$P/1/bookstore" b.txt; g "$P/1/bookstore" push -q origin main:feat/x
+work_known; is "work: a commit on main that is pushed to another branch" "1|bookstore: main has 1 commit that is not on origin's main" "$RC|$OUT"
+commit_in "$P/1/bookstore" c.txt; g "$P/1/bookstore" push -q origin main:feat/x
+work_known; is "work: two of them" "1|bookstore: main has 2 commits that are not on origin's main" "$RC|$OUT"
+lib 'copies_inspect 1 || true; printf "%s" "${COPIES_LEFT[/bookstore]}" "${COPIES_AHEAD[/bookstore]}"'
+is "ahead: a list says it alike, and what gives them a branch of their own" "main has 2 commits that are not on origin's main
+git switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
+# That command throws nothing away: with changes, from another branch, or where it is refused.
+do_it="$(tail -n 1 <<< "$OUT")"; was="$(git -C "$P/1/bookstore" rev-parse main)"; echo more >> "$P/1/bookstore/a.txt"
+(cd "$P/1/bookstore" && eval "${do_it//NAME/feat/mine}") >/dev/null 2>&1; r="$P/1/bookstore"
+is "ahead: the command: a branch has them, main is origin's, and the edit is there" "$was|$(git -C "$r" rev-parse origin/main)|feat/mine|more" \
+  "$(git -C "$r" rev-parse feat/mine)|$(git -C "$r" rev-parse main)|$(git -C "$r" symbolic-ref --short HEAD)|$(tail -n 1 "$r/a.txt")"
+g "$r" checkout -q a.txt; work_known; is "ahead: then the branch holds the set" "1|bookstore: feat/mine, all pushed, branch remains" "$RC|$OUT"
+g "$r" branch -f main feat/mine; g "$r" checkout -qb other origin/main; was="$(git -C "$r" for-each-ref)"
+(cd "$r" && eval "${do_it//NAME/feat/mine}") >/dev/null 2>&1; is "ahead: the command: with a name that is taken it does nothing" "$was" "$(git -C "$r" for-each-ref)"
+(cd "$r" && eval "${do_it//NAME/feat/new}") >/dev/null 2>&1; is "ahead: the command: from another branch it takes main's all the same" "$(git -C "$r" rev-parse feat/mine)" "$(git -C "$r" rev-parse feat/new)"
+g "$r" branch -f main feat/mine; g "$r" worktree add -q "$P/1/bookstore/.claude/w" main; was="$(git -C "$r" rev-parse main)"
+(cd "$r" && eval "${do_it//NAME/feat/third}") >/dev/null 2>&1; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"
+lib 'copies_inspect 1 || true; printf "%s" "${COPIES_AHEAD[/bookstore]}"'; is "ahead: with a command for that place" "git -C .claude/w switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
+(cd "$r" && eval "${OUT//NAME/feat/fourth}") >/dev/null 2>&1; is "ahead: which has them, too" "$was $(git -C "$r" rev-parse origin/main)" "$(git -C "$r" rev-parse feat/fourth) $(git -C "$r" rev-parse main)"
+# A line of a launch and a list say one thing in two ways. Whoever changes one sees the other here.
+two() {  # <kind> <detail> <in the line> <in the list>
+  local t=$'\t'
+  lib '_copies_list 1; _copies_found=("$@"); _copies_sum || true; printf "%s|" "$_copies_line"; _copies_tell 1 || true; printf "%s" "${COPIES_LEFT[/bookstore]}"' \
+    "bookstore${t}HEAD${t}.${t}main" "bookstore${t}WORK${t}.${t}$1${t}$2" "bookstore${t}DONE" "specs${t}HEAD${t}.${t}main" "specs${t}DONE"
+  is "two_tellers: $1 $2" "bookstore: $3|$4" "$OUT"
+}
+world 1
+two unread x "not checked: x" "not checked: x"; two change 1 "1 file changed" "1 file changed"; two change 2 "2 files changed" "2 files changed"
+two untracked 1 "1 new file" "1 new file"; two untracked 3 "3 new files" "3 new files"; two stash 1 "1 stash" "1 stash"; two stash 2 "2 stashes" "2 stashes"
+two operation rebase "rebase half done" "rebase half done"; two operation HEAD.lock "HEAD.lock left by a git that was stopped" "HEAD.lock left by a git that was stopped"
+two link index "a link in its .git: index" "a link in its .git: index"; two ahead "main: 1" "main has 1 commit that is not on origin's main" "main has 1 commit that is not on origin's main"
+two commits "main: 1" "1 commit of main not pushed" "1 commit not pushed"; two commits "feat/x: 2" "2 commits of feat/x not pushed" "2 commits of feat/x not pushed"
+two commits "(detached): 1" "1 commit of (detached) not pushed" "1 commit on no branch not pushed"
+two commits "(left behind) 0123456789ab: 1" "1 commit of (left behind) 0123456789ab not pushed" "1 commit on no branch, left behind by a checkout (0123456789ab), not pushed"
+two branch feat/x "feat/x, all pushed, branch remains" "branch feat/x"; two branch main "main, all pushed, branch remains" "all pushed, branch remains"; two "something" new "something new" "something new"
 world 1; edit 1; g "$P/1/bookstore" stash; work_of; is "work: a stash" "1|bookstore: 1 stash, and perhaps more: ./copies.sh list" "$RC|$OUT"
 world 1; git -C "$P/1/bookstore" rev-parse HEAD > "$P/1/bookstore/.git/MERGE_HEAD"; : > "$P/1/bookstore/.git/index.lock"
 work_known; is "work: half done, and a git that was stopped" "1|bookstore: merge half done, index.lock left by a git that was stopped" "$RC|$OUT"

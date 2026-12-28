@@ -124,6 +124,9 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
                                    other refs by their full name ("refs/tags/v1
                                    and 2 more: 5")
          branch     <name>         a local branch besides the default one
+         ahead      <name>: <n>    commits of the default branch that origin's has not,
+                                   all of them on some remote: whoever works here next
+                                   would start on them. Not of a repository inside
          link       <names>        links below its .git, up to three by name ("index,
                                    logs/HEAD, x and 2 more"). git makes none there, and
                                    writes through one into the file that it names
@@ -862,7 +865,11 @@ judge_repository() {
   for b in "${BRANCHES[@]}"; do
     w="${CHECKED_OUT[$b]:-$2}"
     if ! unpushed "$c" "refs/heads/$b"; then unread "$w" "$(shown "$b"): $(reason)"
-    elif (( ${#LOST[@]} > 0 )); then work "$w" commits "$b: ${#LOST[@]}"; fi
+    elif (( ${#LOST[@]} > 0 )); then work "$w" commits "$b: ${#LOST[@]}"
+    elif [[ "$2" == . && "$b" == "$default" ]] && g "$c" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null 2>&1; then
+      if ! n="$(g "$c" rev-list --count "refs/heads/$b" "^refs/remotes/origin/$b" "${SHALLOW[@]}" -- 2>"$TMP/err")"; then unread "$w" "$(shown "$b"): $(reason)"
+      elif (( n > 0 )); then work "$w" ahead "$b: $n"; fi
+    fi
   done
   others "$c" "$2"
   REACHED=("${BRANCHES[@]/#/refs/heads/}" "${OTHERS[@]%% *}"); [[ -z "$STASH" ]] || REACHED+=(refs/stash)
