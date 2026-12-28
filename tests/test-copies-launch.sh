@@ -21,7 +21,7 @@ REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL
 
 cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
-  one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
+  one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
   for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
@@ -913,7 +913,7 @@ case_shared_with_a_line() {
   world
   launch SANDBOX_COPIES=on restricted "$DEV/vault"
   has "shared_with_a_line: no repository: it is mounted as ever" "$DEV/vault:/workspace/vault:rw" /workspace/vault
-  says_once "shared_with_a_line: which is said" "COPIES: $DEV/vault is shared, not copied: it is not a git repository"
+  says_once "shared_with_a_line: which is said" "NOTE: $DEV/vault is shared, not copied: it is not a git repository. So every container works in the folder itself"
   has_not "shared_with_a_line: a launch without a copy has no set" copyset AI_CONTAINER_COPIES /workspace/bookstore-1
   is "shared_with_a_line: nor has its name one" "" "$(sed -n 's/^AI_CONTAINER_NAME=bookstore-[0-9]*//p' "$RUN")"
   nothing_made "shared_with_a_line: and leaves none behind"
@@ -922,29 +922,29 @@ case_shared_with_a_line() {
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/docs/sub" restricted ..
   has "shared_with_a_line: a folder in a repository is shared, the working directory is copied" \
     "$DEV/docs/sub:/workspace/specs:rw" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" AI_CONTAINER_COPIES=/workspace/bookstore-1
-  says_once "shared_with_a_line: a folder in one" "COPIES: $DEV/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it"
+  says_once "shared_with_a_line: a folder in one" "NOTE: $DEV/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it"
 
   own "$DEV/alone"; git init -q "$DEV/alone" || scaffold "git init"
   printf 'x\n' > "$DEV/alone/a"; g "$DEV/alone" add a; g "$DEV/alone" commit -qm a
   launch SANDBOX_COPIES=on restricted "$DEV/alone"
   has "shared_with_a_line: no remote: shared" "$DEV/alone:/workspace/alone:rw"
-  says_once "shared_with_a_line: no remote" "COPIES: $DEV/alone is shared, not copied: it has no remote named origin"
+  says_once "shared_with_a_line: no remote" "NOTE: $DEV/alone is shared, not copied: it has no remote named origin"
 
   launch SANDBOX_COPIES=on SPECS_PATH=@lib restricted @app
   has "shared_with_a_line: @name: as ever" "$DEV/app:/workspace/app:rw" SPECS_PATH=/workspace/lib
-  says_once "shared_with_a_line: @app" "COPIES: @app is shared, not copied: it is a registered repository"
-  says_once "shared_with_a_line: @lib" "COPIES: @lib is shared, not copied: it is a registered repository"
+  says_once "shared_with_a_line: @app" "NOTE: @app is shared, not copied: it is a registered repository (@name), and those are not copied. So every container works in the repository itself"
+  says_once "shared_with_a_line: @lib" "NOTE: @lib is shared, not copied: it is a registered repository"
   launch SANDBOX_COPIES=on SPECS_PATH=@app restricted @app
-  says_once "shared_with_a_line: one line for one repository" "COPIES: @app is shared"
+  says_once "shared_with_a_line: one line for one repository" "NOTE: @app is shared"
   launch SANDBOX_COPIES=specs restricted @app
   silent_on "shared_with_a_line: nothing on what nobody wants copied" COPIES
 
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/app" REPOS=app:rw restricted ..
   has "shared_with_a_line: one that REPOS attaches as well" "$DEV/app:/workspace/app:rw" SPECS_PATH=/workspace/app
-  says_once "shared_with_a_line: which is said too" "COPIES: $DEV/app is shared, not copied: it is attached as the repository app as well"
+  says_once "shared_with_a_line: which is said too" "NOTE: $DEV/app is shared, not copied: it is attached as the repository app as well"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/lib" REPOS=lib:rw restricted ..
   has "shared_with_a_line: also one that REPOS has in a volume" SPECS_PATH=/workspace/lib
-  says_once "shared_with_a_line: with its line" "COPIES: $DEV/lib is shared, not copied: it is attached as the repository lib as well"
+  says_once "shared_with_a_line: with its line" "NOTE: $DEV/lib is shared, not copied: it is attached as the repository lib as well"
   has_not "shared_with_a_line: and no copy of it" "$SETS/bookstore/1/lib"
 
   world
@@ -952,6 +952,47 @@ case_shared_with_a_line() {
   refused "shared_with_a_line: who asks for a new set does not get your own folder" "it is not a git repository" "--copy new: this launch mounts nothing that can be copied"
   nothing_made "shared_with_a_line: and the number is given back"
   launch --copy new restricted @app; refused "shared_with_a_line: nor @app" "--copy new: this launch mounts nothing"
+}
+
+# Who has reason to count on a copy does not get the folder itself in its place.
+case_wanted_a_copy() {
+  local why
+  world
+  mkdir "$DEV/docs/sub"; own "$DEV/alone"; git init -q "$DEV/alone" || scaffold "git init"
+  printf 'x\n' > "$DEV/alone/a"; g "$DEV/alone" add a; g "$DEV/alone" commit -qm a
+  for why in "vault it is not a git repository" "docs/sub it is a folder in a git repository, not the whole of it" "alone it has no remote named origin"; do
+    launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/${why%% *}:copy" restricted ..
+    refused "wanted_a_copy: the mark: ${why%% *}" "ERROR: $DEV/${why%% *} has the mark :copy, and cannot be copied: ${why#* }" 'docs/container-copies.md says what to do, under "A damaged .git"'
+    silent_on "wanted_a_copy: the mark: ${why%% *}: no way round it is named" "mark away"
+    is "wanted_a_copy: the mark: ${why%% *}: and nobody has the set" "" "$(held bookstore)"
+  done
+  # As a launch had told the user to: a link in the place of .git, which is removed then.
+  mv "$DEV/ui/.git" "$TMP/ui.git"; ln -s "$DEV/specs/.git" "$DEV/ui/.git"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
+  refused "wanted_a_copy: the premise: a link in the place of .git" "is a link to"
+  rm "$DEV/ui/.git"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/ui:copy" restricted ..
+  refused "wanted_a_copy: once it is removed" "ERROR: $DEV/ui has the mark :copy, and cannot be copied: it is not a git repository"
+
+  # Without a mark a set says so that has a copy of it: the working directory, and the specs.
+  world
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  mv "$DEV/bookstore/.git" "$TMP/store.git"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy new
+  refused "wanted_a_copy: the working directory without its .git" "ERROR: $DEV/bookstore was a git repository when set 1 was made, and is none now" "nothing is" 'under "A damaged .git"' "read on in docs/container-copies.md: When a copy cannot be made"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  has "wanted_a_copy: the set that has one is used as ever" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw"
+  mv "$TMP/store.git" "$DEV/bookstore/.git"; g "$DEV/specs" remote remove origin
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy new
+  refused "wanted_a_copy: the specs without origin" "ERROR: $DEV/specs had a remote named origin when set 1 was made, and has none now"
+  is "wanted_a_copy: and nobody has a set" "" "$(held bookstore)"
+  mv "$DEV/specs/.git" "$TMP/specs.git"; git init -q "$DEV" || scaffold "git init"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy new
+  refused "wanted_a_copy: the specs in another repository" "ERROR: $DEV/specs was a repository of its own when set 1 was made, and is a folder in another one now"
+  # Once no set has one it is a folder like any other.
+  for why in 1 2; do rm -rf "${SETS:?}/bookstore/$why/specs" "${SETS:?}/bookstore/.sets/$why/original.specs"; done
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy new
+  has "wanted_a_copy: one that no set has a copy of is shared" "$DEV/specs:/workspace/specs:rw"
 }
 
 case_pointer_not_to_volume() {
@@ -981,7 +1022,7 @@ case_copy_turns_on() {
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/docs" restricted .. --copy new
   launch SPECS_PATH="$DEV/docs" EXTRA_MOUNTS="$DEV/ui:copy" restricted .. --copy 2
   has "copy_turns_on: nothing is added to a set while copies are off" "$SETS/bookstore/2/docs:/workspace/specs:rw" "$DEV/bookstore:/workspace/bookstore:rw" "$DEV/ui:/workspace/ui:rw"
-  says_once "copy_turns_on: a mark that has no effect then is named" "COPIES: $DEV/ui is shared, not copied: set 2 has no copy of it, and copies are off"
+  says_once "copy_turns_on: a mark that has no effect then is named" "NOTE: $DEV/ui is shared, not copied: set 2 has no copy of it, and copies are off"
   launch restricted .. --copy 2
   refused "copy_turns_on: a set with nothing of this launch is no launch in your own folders" "--copy 2: that set has no copy of what this launch mounts"
   is "copy_turns_on: which gives the set back" "" "$(held bookstore)"
@@ -1764,6 +1805,8 @@ case_messages() {
   world
   mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
   printf '#!/usr/bin/env bash\nsleep 6\nexec bash "%s/real-make.sh" "$@"\n' "$LAUNCHER" > "$LAUNCHER/copy-make.sh"
+  # The library reads there what a copy may have.
+  sed -n '/^typed() {/,/^}/p;/^address() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$LAUNCHER/real-make.sh" >> "$LAUNCHER/copy-make.sh"
   printf 'sleep 4\n' > "$FAKE/look"
   launch SANDBOX_COPIES=on restricted ..
   is "messages: a long copy, and a long look after the session" \

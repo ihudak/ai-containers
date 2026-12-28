@@ -65,7 +65,7 @@ To write the files of the copy, git sometimes needs a **filter**: a program that
 
 Before it makes the first copy, the launch also lists what in the repository's settings can make git start programs, so that you can look at it.
 
-**A second wall around all this.** The rules above are the first protection. The second one is there in case a rule has a gap: the script that makes the copy, and every program that it starts, run closed in. They can change nothing outside the new copy, and they have no network. [The second wall](container-copies.md#the-second-wall) says how it works, what `SANDBOX_COPIES_WALL` does, and what happens on a machine that cannot build it.
+**A second wall around all this.** The rules above are the first protection. The second one is there in case a rule has a gap: the script that makes the copy, and every program that it starts, run closed in. They can change nothing outside the new copy, and they have no network. When they have ended, the launcher looks at the copy from outside, before anything uses it: whether its `.git` has only the few settings that a copy may have, no hooks, and nothing that leads elsewhere. [The second wall](container-copies.md#the-second-wall) says how it works, what `SANDBOX_COPIES_WALL` does, and what happens on a machine that cannot build it.
 
 The wall has been tried on macOS 27 (Apple silicon) and Ubuntu 24.04 (arm64); not yet with SELinux or on x86_64. If your team must have the wall, set `SANDBOX_COPIES_WALL=must`: then no copy is made without it.
 

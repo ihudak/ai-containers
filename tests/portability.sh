@@ -148,16 +148,6 @@ p_realdir() {  # $1=existing dir → its fully-resolved (symlink-free) absolute 
 # a bound that cannot tell those apart is the same confusion between "the
 # process died" and "the process was seen failing" that this whole exercise is
 # about.
-# p_utf8: a UTF-8 language that this machine has, for a case that needs one; nothing where it
-# has none. In such a one bash 5.1 and 5.2 read past a name that ends in half a letter.
-p_utf8() {
-  local l
-  for l in C.UTF-8 C.utf8 en_US.UTF-8; do
-    [[ "$(LC_ALL=$l bash -c 'x=$'"'"'\xc3\xbc'"'"'; echo "${#x}"' 2>/dev/null)" != 1 ]] || { printf '%s' "$l"; return; }
-  done
-}
-# p_half_names <folder>: whether its disk takes a name that ends in half a letter. macOS' does not.
-p_half_names() { { : > "$1/half"$'\xe9'; } 2>/dev/null && rm -f "$1/half"$'\xe9'; }
 p_timeout() {  # $1=seconds, $2… = command
   local secs="$1"; shift
   # An explicit template: `mktemp` with no arguments at all is a GNU extension,
@@ -180,6 +170,17 @@ p_timeout() {  # $1=seconds, $2… = command
   rm -f "$flag"
   return "$rc"
 }
+
+# p_utf8: a UTF-8 language that this machine has, for a case that needs one; nothing where it
+# has none. In such a one bash 5.1 and 5.2 read past a name that ends in half a letter.
+p_utf8() {
+  local l
+  for l in C.UTF-8 C.utf8 en_US.UTF-8; do
+    [[ "$(LC_ALL=$l bash -c 'x=$'"'"'\xc3\xbc'"'"'; echo "${#x}"' 2>/dev/null)" != 1 ]] || { printf '%s' "$l"; return; }
+  done
+}
+# p_half_names <folder>: whether its disk takes a name that ends in half a letter. macOS' does not.
+p_half_names() { { : > "$1/half"$'\xe9'; } 2>/dev/null && rm -f "$1/half"$'\xe9'; }
 
 # ── A REAL TTY ON STDIN, for the consent prompts ─────────────────────────────
 # `repo.sh` gates its destructive commands on `[[ -t 0 ]]`, so the branch that
