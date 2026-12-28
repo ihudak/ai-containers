@@ -2002,7 +2002,7 @@ info() {
 # safe in a folder that a container could write to: see ANEW.
 READ_FIRST="First, while no container runs that can write to this folder, look at .git/config and .git/config.worktree, at each file that they include and at .git/hooks, since git runs what they name, and for a .git/commondir, which sends it to another repository."
 OFF="GIT_ALLOC_LIMIT=1g GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false"
-ANEW="Clone it anew beside this one, and bring over what is only here: docs/container-copies.md says how, under \"A damaged .git\"."
+ANEW="Clone it anew beside this one, and bring over what is only here: docs/container-copies.md (in your ai-containers folder) says how, under \"A damaged .git\"."
 # default_branch, for repository(): sets default to the branch that origin/HEAD names,
 # else to main or master, where origin has one of the two. In a submodule nothing
 # depends on it, but copy-judge.sh wants there to be one.
