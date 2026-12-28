@@ -11314,7 +11314,7 @@ _launch_copies_sure() {
   fi
   if [[ "$OSTYPE" != darwin* ]] && (( 10#$agent != you )); then
     printf 'ERROR: the agent of this launch is user %s (SANDBOX_UID), and you are user %s. A copy belongs to\n' "$agent" "$you" >&2
-    printf '       you, so the agent could not write in it. Nothing is copied; refusing the launch.\n' >&2
+    printf '       you, so the agent may not be able to write in it. Nothing is copied; refusing the launch.\n' >&2
     printf '       Launch as user %s%s. Or, for this launch, work\n' "$agent" "$( (( you == 0 )) || printf ', or without SANDBOX_UID' )" >&2
     printf '       in your own folders: --no-copies.\n' >&2
     exit 1
