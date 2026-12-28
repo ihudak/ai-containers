@@ -1104,6 +1104,108 @@ ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1
 is "ensure: another reason is not tried again" "1|1" "$RC|$(grep -c . "$TMP/tries")"
 says "ensure: somebody at work there: later" "somebody keeps changing it" "try again later"
 
+# ── What has come out of the wall ────────────────────────────────────────────
+
+# An engine whose copy-make.sh is the real one, and then $TMP/spoil, which has the copy in d and
+# the container's folder in s: as if a container's program had taken it over. What a copy may
+# have is asked of copy-make.sh, so this one has those functions as well.
+mkdir "$TMP/taken"; cp -R "$ENG/." "$TMP/taken/"; mv "$TMP/taken/copy-make.sh" "$TMP/taken/make.sh"
+{ printf '#!/usr/bin/env bash\nbash "${0%%/*}/make.sh" "$@" || exit\nd="$2"; for s; do [[ "$s" != --for-container=* ]] || break; done; s="${s#*=}"\n. "$TMP/spoil"\nexit 0\n'
+  sed -n '/^typed() {/,/^}/p;/^address() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$TMP/taken/make.sh"; } > "$TMP/taken/copy-make.sh"
+echo 'a key' > "$TMP/key"
+# The kinds of an original that there are. rich has one of everything that a copy keeps of settings.
+K="$TMP/kinds"; mkdir "$K"
+for r in rich sparse partial grafted outer; do cp -R "$O/specs" "$K/$r"; done
+g "$K/rich" remote add up "ssh://git@example.com:22/x/y.git"; g "$K/rich" config remote.up.pushurl /some/where
+g "$K/rich" config --add remote.origin.fetch '+refs/pull/*/head:refs/remotes/origin/pr/*'
+for r in user.name='Jörg #1; "x"' user.email='a b@example.com ' author.name='J. Doe #2' core.autocrlf=input core.eol=lf core.filemode=true user.useConfigOnly=yes \
+  core.fsmonitor=touch-it core.pager=touch-it alias.x='!y' 'branch.main.description=x' push.default=current include.path=/nowhere \
+  filter.lfs.clean='git-lfs clean -- %f' filter.lfs.smudge='git-lfs smudge --skip -- %f' filter.lfs.process='git-lfs filter-process --skip' filter.lfs.required=true \
+  filter.git-crypt.clean='"/usr/bin/git-crypt" clean' filter.git-crypt.smudge='"/usr/bin/git-crypt" smudge' filter.git-crypt.required=true \
+  filter.git-crypt-a_b.clean='"git-crypt" clean --key-name=a_b' filter.git-crypt-a_b.smudge='"git-crypt" smudge --key-name=a_b'; do g "$K/rich" config "${r%%=*}" "${r#*=}"; done
+mkdir -p "$K/rich/.git/git-crypt/keys" "$K/rich/.git/lfs/objects/ab/cd"; echo key > "$K/rich/.git/git-crypt/keys/default"
+printf '#!/bin/sh\n' > "$K/rich/.git/hooks/pre-commit"; echo '*.x text' > "$K/rich/.git/info/attributes"
+g "$K/sparse" sparse-checkout set --cone sub; g "$K/partial" config remote.origin.promisor true; g "$K/partial" config remote.origin.partialclonefilter blob:none
+g "$K/grafted" tag -a v1 -m x; g "$K/grafted" worktree add -q "$K/linked"
+kinds=(rich sparse partial grafted linked outer)
+g "$K/outer" -c protocol.file.allow=always submodule add -q "$O/specs" 'a sub/of "it" $x'; g "$K/outer" -c protocol.file.allow=always submodule add -q --name plain/two "$O/specs" two; g "$K/outer" commit -qm subs; g "$K/outer" push -q origin HEAD:refs/heads/main; g "$K/outer" fetch -q
+if git init -q --object-format=sha256 "$K/sha256" 2>/dev/null; then
+  git init -q --bare --object-format=sha256 "$TMP/remote/sha256.git"; commit_in "$K/sha256" a.txt; g "$K/sha256" remote add origin "$TMP/remote/sha256.git"; g "$K/sha256" push -q origin main; g "$K/sha256" remote set-head origin main; kinds+=(sha256)
+fi
+if git clone -q --ref-format=reftable "$(git -C "$O/specs" remote get-url origin)" "$K/reftable" 2>/dev/null; then kinds+=(reftable); else pass "as_it_should: reftable: skipped, this git has none"; fi
+: > "$TMP/spoil"
+taken() { ENG="$TMP/taken" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1" /workspace/x; copies_altered; echo "altered $?"' "$1"; }
+for r in "${kinds[@]}"; do
+  world; taken "$K/$r"
+  is "as_it_should: $r: a copy like any other, whose settings are kept as they are" "0|altered 0|same" "$RC|$OUT|$(cd "$P/1/$r/.git" 2>/dev/null && find . -name config | while IFS= read -r i; do cmp "$i" "$P/.sets/1/as-made/$r/$i" || exit 1; done 2>&1 && echo same)"
+done
+# Each a kind of thing of its own, and the words by which it is known.
+spoilt=(
+  specs '.git/config is no plain file'      'rm "$d/.git/config"; mkfifo "$d/.git/config"'
+  specs '.git/config is no plain file'      'rm "$d/.git/config"; ln -s "$TMP/key" "$d/.git/config"'
+  specs '.git/config is no plain file'      'chmod 0 "$d/.git/config"'
+  specs '.git/config is too long'           'head -c 300000 /dev/zero | tr "\0" "#" >> "$d/.git/config"'
+  specs '.git/config is too long, or no text' 'printf "\tname = x\0\n" >> "$d/.git/config"'
+  specs 'core.fsmonitor is set in .git/config, as in no copy'  'git -C "$d" config core.fsmonitor "touch $TMP/ran"'
+  specs 'core.pager is set in .git/config, as in no copy'      'git -C "$d" config core.pager "touch $TMP/ran"'
+  specs 'core.worktree is set in .git/config, as in no copy'   'git -C "$d" config core.worktree "$TMP"'
+  specs 'core.hookspath is set in .git/config, as in no copy'  'git -C "$d" config core.hookspath "$TMP"'
+  specs 'include.path is set in .git/config, as in no copy'    'git -C "$d" config include.path "$TMP/key"'
+  specs 'remote.origin.url is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.url "ext::touch $TMP/ran"'
+  specs 'remote.origin.url is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.url "$TMP/orig/specs"'
+  specs 'remote.origin.push is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.push "+refs/heads/main"'
+  specs 'branch.main.remote is set in .git/config, as in no copy' 'git -C "$d" config branch.main.remote "ext::x"'
+  specs 'filter.x.clean is set in .git/config, as in no copy'  'git -C "$d" config filter.x.clean "touch $TMP/ran"'
+  specs 'filter.lfs.smudge is set in .git/config, as in no copy' 'git -C "$d" config filter.lfs.smudge "touch $TMP/ran"'
+  specs 'filter.git-crypt.clean is set in .git/config, as in no copy' 'git -C "$d" config filter.git-crypt.clean "git-crypt clean; x"'
+  specs 'user.name is set in .git/config, as in no copy'       'git -C "$d" config user.name "\$(touch $TMP/ran)"'
+  specs 'user.name is set in .git/config, as in no copy' 'printf "[user]\n\tname = x \\\\\n[core]\n" >> "$d/.git/config"'
+  specs 'is a line in .git/config, as in no copy'       'printf "[core] pager = x\n" >> "$d/.git/config"'
+  specs 'is a line in .git/config, as in no copy'       'printf "[Core]\n\tpager = x\n" >> "$d/.git/config"'
+  specs '.git/hooks/post-index-change has no place there' 'echo x > "$d/.git/hooks/post-index-change"'
+  specs '.git/hooks is no folder'           'rmdir "$d/.git/hooks"; ln -s "$TMP" "$d/.git/hooks"'
+  specs '.git/commondir has no place there' 'echo ../x > "$d/.git/commondir"'
+  specs '.git/config.worktree has no place there' 'echo x > "$d/.git/config.worktree"'
+  specs '.git/worktrees has no place there' 'mkdir "$d/.git/worktrees"'
+  specs '.git/objects/info/alternates has no place there' 'echo "$TMP" > "$d/.git/objects/info/alternates"'
+  specs '.git/HEAD is no plain file'        'rm "$d/.git/HEAD"; mkfifo "$d/.git/HEAD"'
+  specs '.git/index is no plain file'       'rm "$d/.git/index"; ln -s "$TMP/key" "$d/.git/index"'
+  specs '.git/refs/heads/x is no plain file' 'mkdir -p "$d/.git/refs/heads"; mkfifo "$d/.git/refs/heads/x"'
+  specs '.git/objects/pack/x has no place there' 'echo > "$d/.git/objects/pack/x"'
+  specs '.git/lfs is no folder'             'ln -s "$TMP" "$d/.git/lfs"'
+  specs '.git/modules is no folder'         'ln -s "$TMP" "$d/.git/modules"'
+  specs '.git/modules/x has no place there' 'mkdir -p "$d/.git/modules/x"'
+  specs '.git is no folder'                 'mv "$d/.git" "$d/g"; ln -s g "$d/.git"'
+  specs 'container/mounts is no plain file' 'rm "$s/mounts"; mkfifo "$s/mounts"'
+  specs 'container/mounts is no plain file' 'rm "$s/mounts"'
+  specs '../../x/config is a line in container/mounts, as in no such list' 'echo ../../x/config >> "$s/mounts"'
+  specs 'modules/../x/config is a line in container/mounts, as in no such list' 'echo modules/../x/config >> "$s/mounts"'
+  specs 'container/mounts does not name' 'echo hooks > "$s/mounts"'
+  specs 'is a line in container/mounts, as in no such list' ': > "$s/mounts"'
+  specs 'container/config is no plain file' 'rm "$s/config"; ln -s "$TMP/key" "$s/config"'
+  specs 'container/hooks is no folder' 'mv "$s/hooks" "$s/h"; ln -s "$TMP" "$s/hooks"'
+  outer '.git/modules/plain/two/config is no plain file' 'rm "$d/.git/modules/plain/two/config"; mkfifo "$d/.git/modules/plain/two/config"'
+  outer 'core.pager is set in .git/modules/plain/two/config, as in no copy' 'git -C "$d/two" config core.pager x'
+  outer 'core.worktree is set in .git/modules/plain/two/config, as in no copy' 'printf "[core]\n\tworktree = ../../../../..\n" >> "$d/.git/modules/plain/two/config"'
+  outer '.git/modules/plain/two/config does not say' 'sed "/worktree/d" "$d/.git/modules/plain/two/config" > "$d/c"; mv "$d/c" "$d/.git/modules/plain/two/config"'
+  specs 'deep/er/.git has no place there'   'mkdir -p "$d/deep/er"; git init -q "$d/deep/er"'
+  specs 'deep/.GIT has no place there'      'mkdir "$d/deep"; echo "gitdir: $TMP" > "$d/deep/.GIT"'
+  outer 'two/.git leads elsewhere'          'echo "gitdir: $TMP" > "$d/two/.git"'
+  outer 'two is no folder'                  'mv "$d/two" "$d/2"; ln -s 2 "$d/two"'
+  outer '.git/modules/plain/x has no place there' 'mkdir "$d/.git/modules/plain/x"'
+  outer 'container/modules is no folder' 'mv "$s/modules" "$s/m"; ln -s m "$s/modules"'
+)
+for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
+  [[ "${spoilt[i + 2]}" != chmod* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
+  printf '%s\n' "${spoilt[i + 2]}" > "$TMP/spoil"; from="$O/specs"; [[ "${spoilt[i]}" == specs ]] || from="$K/${spoilt[i]}"
+  world; rm -f "${TMP:?}/ran"; began=$SECONDS
+  taken "$from"
+  is "as_it_should: $(( i / 3 )): ${spoilt[i + 1]}: no copy, and nothing stays" "1||" "$RC|$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/[!l]*")"
+  says "as_it_should: $(( i / 3 )): and why" "ERROR: the copy of $from is not what it should be: " "${spoilt[i + 1]}" 'docs/container-copies.md says what to do, under "A damaged .git"'
+  [[ ! -e "$TMP/ran" ]] && (( SECONDS - began < 25 )) && pass "as_it_should: $(( i / 3 )): nothing ran, and nobody waited" || fail "as_it_should: $(( i / 3 )): something ran, or it took $(( SECONDS - began )) s"
+done
+silent_on "as_it_should: a file of the host's is not shown" "a key"
+
 # ── The wall around the copying ──────────────────────────────────────────────
 
 # What each failure ends with.

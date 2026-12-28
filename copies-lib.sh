@@ -87,6 +87,8 @@
 #       set 0 as well, which there is none of, where docker does not answer.
 #   copies_repos <n>
 #       Prints "<repository>\0<original>\0" for each finished copy.
+#   copies_made_of <folder>
+#       Prints the number of a set that has a finished copy of it; 1 where none has.
 #   copies_undo <n> <repository>
 #       Removes a copy that this launch has just made, and that turned out to be no use, from
 #       the set that it holds. 1 where something of it stays, which it says; the next launch
@@ -770,6 +772,17 @@ copies_repos() {
   local i
   _copies_list "$1"
   for i in "${!_copies_names[@]}"; do printf '%s\0%s\0' "${_copies_names[i]}" "${_copies_originals[i]}"; done
+}
+copies_made_of() {
+  local n was
+  for n in $(copies_sets); do
+    _copies_list "$n"
+    for was in "${_copies_originals[@]}"; do
+      [[ "$was" == "$1" || "$was" -ef "$1" ]] || continue
+      printf '%s\n' "$n"; return 0
+    done
+  done
+  return 1
 }
 # _copies_blank <n>: whether nothing was ever made in the set, or nothing is left.
 _copies_blank() {
@@ -1653,14 +1666,157 @@ _copies_places() {
   done
   (( ${#_copies_where[@]} > 0 ))
 }
-# _copies_as_made <n> <repository>: keeps the settings of a copy that was made just now. 1 where
-# it cannot, with the reason in _copies_text.
-_copies_as_made() {
-  local from="$COPIES_PROJECT/$1/$2/.git" to="$COPIES_PROJECT/.sets/$1/as-made/$2" place
-  _copies_places "$1" "$2" || return 0
-  for place in "${_copies_where[@]}"; do
-    _copies_text="$( { mkdir -p -- "$to/$place" && cp -- "$from/${place}config" "$to/${place}config"; } 2>&1)" || return 1
+# What makes a copy reads what a container can have written, inside a wall. So what it leaves is
+# looked at once, from outside, before anybody goes by it: a git that is brought to run
+# another's program there could leave a pipe that a launch waits for, a link to a file of the
+# host's, or settings that run something. No git is asked for that, and nothing that a file in
+# there could lead. In .git there is what copy-make.sh keeps there (its strays()), in settings
+# what it writes there: which of them, and with which values, its typed() says, here as well.
+#   Of the files of the checkout, which can be a million, the names alone are looked at: git goes
+# into another repository there where the index names it, and no branch has a .git.
+#   After the folders of the copy, of the container and of what is kept, and those functions of
+# copy-make.sh's: where something is not as it should be, it prints our words for that and then
+# the name of the thing, and ends with 3; with 1 and the reason where it cannot look. The settings are kept as they were read, once.
+# shellcheck disable=SC2016  # the shell that is started expands it
+_copies_made_prog='
+cd / && export LC_ALL=C && shopt -s nullglob dotglob || exit 1
+copy="$1" side="$2" to="$3"
+eval "$4" && declare -F typed yes_or_no address plain >/dev/null || { echo "copy-make.sh does not say what a copy may have"; exit 1; }
+CALLED_SO="" MACHINE="" VALUE=""
+printf -v nl "\n"; printf -v tab "\t"
+bad() { printf "%s\n%s\n" "$2" "${1//"$nl"/ }"; exit 3; }       # <what, a name that anybody can have given> <our words>
+file() { [[ -f "$1" && ! -L "$1" && -r "$1" ]] || bad "$2" "is no plain file"; }
+folder() { [[ -d "$1" && ! -L "$1" && -r "$1" && -x "$1" ]] || bad "$2" "is no folder"; }
+# all_of <file> <its name> <how long at most>: sets text to what is in it. read comes to the end of a
+# file, which it calls a failure, but where that is longer, or has the character 0.
+all_of() {
+  file "$1" "$2"
+  ! IFS= read -r -d "" -n "$3" text < "$1" || bad "$2" "is too long, or no text"
+}
+# steps <folder> <path in it, a / behind each step> <what to call the folder>: only folders lead there.
+declare -A stepped=() known=()
+steps() {
+  local way="" rest="$2"
+  while [[ -n "$rest" ]]; do
+    way+="${rest%%/*}/" rest="${rest#*/}"
+    [[ -n "${stepped["$3$way"]:-}" ]] || { folder "$1/${way%/}" "$3${way%/}"; stepped["$3$way"]=1; }
   done
+}
+ups() { local rest="$1"; up=""; while [[ -n "$rest" ]]; do up+=../ rest="${rest#*/}"; done; }
+
+folder "$copy" .; folder "$copy/.git" .git; folder "$side" container
+all_of "$side/mounts" container/mounts 1048576
+places=()
+line_of="^(modules/([A-Za-z0-9._-]+/)+)?(config|hooks)\$"
+while IFS= read -r line; do
+  [[ "$line" =~ $line_of && "/$line" != */./* && "/$line" != */../* ]] || bad "$line" "is a line in container/mounts, as in no such list"
+  place="${BASH_REMATCH[1]}"
+  [[ -n "${known["/$place"]:-}" ]] || places+=("$place")
+  known["/$place"]+="${BASH_REMATCH[3]} "
+done <<< "${text%"$nl"}"
+[[ -n "${known["/"]:-}" ]] || bad container/mounts "does not name the settings of the copy"
+
+# worktree <value> <place>: a submodule says where its files are, and these lead back to it.
+worktree() {
+  local value="$1" up at odd="[\"\\\\]" escaped="^([^\"\\\\]|\\\\[\"\\\\nt])*\$"
+  if [[ "$value" == \"*\" ]]; then value="${value#\"}"; value="${value%\"}"; fi
+  [[ "$value" =~ $escaped ]] || return 1
+  [[ ! "$value" =~ $odd ]] || printf -v value %b "$value"
+  ups ".git/$2"
+  [[ "$value" == "$up"* ]] && value="${value#"$up"}/" || return 1
+  [[ "/$value" != *//* && "/$value" != */./* && "/$value" != */../* && "/$value" != */.git/* ]] || return 1
+  steps "$copy" "$value" ""
+  ups "$value"; at="gitdir: $up.git/${2%/}"
+  all_of "$copy/$value.git" "$value.git" 65536
+  [[ "$text" == "$at$nl" ]] || bad "$value.git" "leads elsewhere"
+  ours["/$value.git"]=1
+}
+# may <place> <section> <the name in it> <key> <value>: whether copy-make.sh writes that.
+may() {
+  local key="" value="$5" odd="[\"\\\\;#]"
+  [[ "$2.$4" != core.worktree ]] || { [[ -n "$1" && -z "$3" ]] && worktree "$5" "$1"; return; }
+  if [[ "$value" == \"*\" ]]; then value="${value#\"}"; value="${value%\"}"; odd="[\"\\\\]"; fi
+  [[ ! "$value" =~ $odd ]] || return 1
+  case "$2.${3:+*.}$4" in
+    core.repositoryformatversion) [[ "$value" == [01] ]] ;;
+    core.bare) [[ "$value" == false ]] ;;
+    "filter.*."*)
+      key="${3#git-crypt}" key="${key#-}"
+      [[ "$3" == lfs || "$3" == git-crypt || ( "$3" == git-crypt-* && "$key" != *[!A-Za-z0-9_-]* ) ]] || return 1
+      case "${3%%-*}.$4.$value" in
+        *.required.true|"lfs.clean.git-lfs clean -- %f") ;;
+        "lfs.smudge.git-lfs smudge -- %f"|"lfs.smudge.git-lfs smudge --skip -- %f") ;;
+        "lfs.process.git-lfs filter-process"|"lfs.process.git-lfs filter-process --skip") ;;
+        git.clean.*|git.smudge.*) [[ "$value" == "git-crypt $4${key:+ --key-name=$key}" ]] ;;
+        *) return 1 ;;
+      esac ;;
+    "branch.*.remote") [[ "$value" == origin ]] ;;
+    "branch.*.merge") [[ "$value" == "refs/heads/$3" ]] ;;
+    "remote.*.url"|"remote.*.pushurl") [[ "$value" == file:///nonexistent/ai-containers ]] || typed "remote.$3.$4" "$value" ;;
+    *) typed "$2${3:+.$3}.$4" "$value" && [[ "$VALUE" == "$value" ]] ;;
+  esac
+}
+# settings <place>: all that its config has.
+settings() {
+  local line key section="" name="" led="" all head="^\\[([a-z]+)( \"([^\"\\\\]+)\")?\\]\$" entry="^$tab([a-z]+) = (.*)\$"
+  all_of "$copy/.git/$1config" ".git/$1config" 262144; all="$text"
+  while IFS= read -r line; do
+    if [[ "$line" =~ $head ]]; then section="${BASH_REMATCH[1]}" name="${BASH_REMATCH[3]}"; continue; fi
+    [[ -n "$line" ]] || continue
+    [[ -n "$section" && "$line" =~ $entry ]] || bad "$line" "is a line in .git/$1config, as in no copy"
+    key="${BASH_REMATCH[1]}"
+    [[ "$section.$key" != core.worktree ]] || led=1
+    may "$1" "$section" "$name" "$key" "${BASH_REMATCH[2]}" || bad "$section.${name:+$name.}$key" "is set in .git/$1config, as in no copy"
+  done <<< "${all%"$nl"}"
+  [[ -z "$1" || -n "$led" ]] || bad ".git/$1config" "does not say where the files of the submodule are"
+  kept+=("$all")
+}
+kept=() deep=()
+declare -A ours=([/.git]=1)
+for place in "${places[@]}"; do
+  [[ "${known["/$place"]}" == "config hooks " ]] || bad container/mounts "does not name the settings and the hooks of ${place:-the copy} once each"
+  steps "$copy/.git" "$place" .git/; steps "$side" "$place" container/
+  file "$side/${place}config" "container/${place}config"; folder "$side/${place}hooks" "container/${place}hooks"
+  g="$copy/.git/$place" at=".git/$place"
+  for name in HEAD config; do file "$g$name" "$at$name"; done
+  for name in hooks objects refs; do folder "$g$name" "$at$name"; done
+  for f in "$g"* "$g"info/* "$g"objects/* "$g"objects/pack/* "$g"lfs/* "$g"git-crypt/* "$g"git-crypt/keys/*; do
+    name="${f#"$g"}"
+    case "$name" in
+      HEAD|config|packed-refs|index|shallow|info/exclude|info/attributes|info/sparse-checkout) file "$f" "$at$name" ;;
+      hooks|info|logs|refs|objects|lfs|git-crypt|objects/info|objects/pack|lfs/objects|git-crypt/keys) folder "$f" "$at$name" ;;
+      objects/pack/*.pack|objects/pack/*.idx|objects/pack/*.rev|objects/pack/*.promisor|git-crypt/keys/*) file "$f" "$at$name" ;;
+      modules) [[ -z "$place" ]] || bad "$at$name" "has no place there"; steps "$copy/.git" modules/ .git/ ;;
+      *) bad "$at$name" "has no place there" ;;
+    esac
+  done
+  for f in "$g"hooks/* "$g"objects/info/*; do bad "$at${f#"$g"}" "has no place there"; done
+  deep+=("${g}refs"); [[ ! -d "${g}logs" ]] || deep+=("${g}logs")
+  settings "$place"
+done
+# Between .git/modules and the submodules there are folders alone, and nothing that no line names.
+for way in "${!stepped[@]}"; do
+  [[ "$way" == .git/* && -z "${known["/${way#.git/}"]:-}" ]] || continue
+  for f in "$copy/$way"*; do [[ -n "${stepped["$way${f##*/}/"]:-}" ]] || bad "$way${f##*/}" "has no place there"; done
+done
+odd="$(find "${deep[@]}" ! -type d ! -type f -print 2>&1 | head -c 4096)"
+[[ -z "$odd" ]] || bad "${odd#"$copy/"}" "is no plain file"
+while IFS= read -r -d "" f; do [[ -n "${ours["${f#"$copy"}"]:-}" ]] || bad "${f#"$copy/"}" "has no place there"; done < <(find "$copy" -iname .git -print0 -prune 2>/dev/null)
+mkdir -p -- "${places[@]/#/"$to/"}" 2>&1 || exit 1
+for i in "${!places[@]}"; do printf %s "${kept[i]}" > "$to/${places[i]}config" || exit 1; done 2>&1'
+# _copies_as_it_should <n> <repository>: whether the copy that was made just now is one, and
+# keeps its settings, for copies_altered. 1 where it is none, and 2 where that cannot be known, or
+# they cannot be kept, with the reason in _copies_text.
+_copies_as_it_should() {
+  local rc=0 says
+  _copies_parts "$1" "$2"
+  says="$(awk '/^(typed|yes_or_no|address|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' "$_copies_here/copy-make.sh")" || says=""
+  copies_run 300 "${BASH:-bash}" -c "$_copies_made_prog" _ "${_copies_part[@]}" "$says" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) _copies_text="$(copies_shown "${COPIES_OUT[1]:-}" 300) ${COPIES_OUT[0]:-}"; return 1 ;;
+    *) _copies_text="$(_ac_term "${COPIES_OUT[0]:-that took longer than 5 minutes}")"; return 2 ;;
+  esac
 }
 
 # What `git lfs install` and `git lfs track` write as a hook, byte for byte: git-lfs 3.3 and
@@ -2178,6 +2334,18 @@ _copies_make() {
   elif [[ -z "$said" ]] && (( rc != 0 && rc != 3 && rc <= 128 )); then
     _copies_error "the copying of $(_ac_term "$original") ended without a word (status $rc), so nothing is launched. Try again"
   fi
+  # Whatever was said in there, and however it ended.
+  if (( rc == 0 )); then
+    _copies_as_it_should "$n" "$name" || rc=$?
+    if (( rc != 0 )); then
+      if (( rc == 1 )); then _copies_error "the copy of $(_ac_term "$original") is not what it should be: $_copies_text. Something in the original can have brought that about, so the copy is removed, and nothing is launched. docs/container-copies.md says what to do, under \"A damaged .git\""
+      else _copies_error "the copy of $(_ac_term "$original") could not be looked at, so it is removed, and nothing is launched: $_copies_text. Try again"; fi
+      _copies_parts "$n" "$name"
+      ! _copies_away "${_copies_part[@]}" || rm -f -- "${recs:?}/making.$name"
+      rmdir "${COPIES_PROJECT:?}/${n:?}" "${recs:?}/container" "${recs:?}/as-made" 2>/dev/null || true
+      rc=5
+    fi
+  fi
   if (( rc != 0 )); then
     case "$rc" in
       # Another folder than the launch judged.
@@ -2192,7 +2360,7 @@ _copies_make() {
   # where making.<name> is still there.
   _copies_forget "$n" "$name"
   i="$(_copies_moment)" || i="not known"
-  if ! _copies_as_made "$n" "$name" || ! _copies_put "$recs/path.$name" "$place" || ! _copies_put "$recs/made.$name" "$i" \
+  if ! _copies_put "$recs/path.$name" "$place" || ! _copies_put "$recs/made.$name" "$i" \
     || ! _copies_put "$recs/original.$name" "$original"; then
     _copies_unrecorded
     return 1

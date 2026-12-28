@@ -10565,7 +10565,31 @@ declare -A _copies_shared=()
 _launch_copies_shared() {
   [[ -z "${_copies_shared[$1]:-}" ]] || return 0
   _copies_shared[$1]=1
-  printf 'COPIES: %s is shared, not copied: %s\n' "$(_term "$1")" "$2" >&2
+  printf 'NOTE: %s is shared, not copied: %s. So every container works in the %s itself\n' \
+    "$(_term "$1")" "$2" "$( [[ "$1" == @* ]] && printf repository || printf folder )" >&2
+}
+# _launch_copies_wanted <folder> <why it cannot be copied>, with the word for that in COPIES_WHY:
+# refuses the launch where somebody counts on a copy: by the mark :copy, or since a set of this
+# project has one from before. A container can have brought that about, by removing .git, or by
+# putting there what a message has told you to remove. Then it would get the folder itself, with
+# nothing but one line about it. One that never was a repository is shared with that line.
+# How to have it shared all the same stands on the page alone, as for any copy that cannot be made.
+_launch_copies_wanted() {
+  local n was
+  if n="$(copies_made_of "$1")"; then
+    case "$COPIES_WHY" in
+      not-top) was="was a repository of its own when set $n was made, and is a folder in another one now" ;;
+      no-origin) was="had a remote named origin when set $n was made, and has none now" ;;
+      *) was="was a git repository when set $n was made, and is none now" ;;
+    esac
+    printf 'ERROR: %s %s.\n' "$(_term "$1")" "$was" >&2
+  elif _is_one_of "$1" ${_copies_marked[@]+"${_copies_marked[@]}"}; then
+    printf 'ERROR: %s has the mark :copy, and cannot be copied: %s.\n' "$(_term "$1")" "$2" >&2
+  else return 0; fi
+  printf '       A container can have brought that about, and would get the folder itself, so nothing is\n' >&2
+  printf '       launched. docs/container-copies.md says what to do, under "A damaged .git".\n' >&2
+  copies_read_on
+  exit 1
 }
 
 # _launch_copies_choose <number>: what is to be copied, into _copied_from and _copied_at: what
@@ -11096,6 +11120,7 @@ _launch_copies_make() {
         not-top) why="it is a folder in a git repository, not the whole of it" ;;
         *) why="it has no remote named origin, so nothing would bring the work back" ;;
       esac
+      _launch_copies_wanted "$from" "$why"
       _launch_copies_shared "$from" "$why"
       unset '_copied_from[i]' '_copied_at[i]'
       continue
