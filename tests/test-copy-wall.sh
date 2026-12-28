@@ -321,7 +321,7 @@ if [[ "$SYSTEM" == linux ]]; then
   while IFS= read -r -d : f; do
     [[ "$f" == /*/bin && "$TMP/" == "$(p_realdir "${f%/bin}" 2>/dev/null)"/* ]] || others+=":$f"
   done <<< "$PATH:"
-  PATH="$TMP/spy$others" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  PATH="$TMP/spy:${others#:}" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
   is "handed: it runs, and sees the rest of a linked worktree" "0 $TMP/main/.git/worktrees/x" "$RC $OUT"
   # one <option> [<value>]: whether docker was handed it.
   one() { if [[ $'\n'"$(cat "$TMP/handed")"$'\n' == *$'\n'"$1"$'\n'"${2:+$2$'\n'}"* ]]; then pass "handed: $1 ${2:-}"; else fail "handed: $1 ${2:-}: $(tr '\n' ' ' < "$TMP/handed")"; fi; }
