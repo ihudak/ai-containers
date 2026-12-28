@@ -33,6 +33,8 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make-test.XXXXXX")" || { printf 'SCAFFOLD
 # Owned by this shell only: p_timeout forks, and a child's EXIT must not delete
 # the fixture this script is still using.
 TMP_OWNER="$BASHPID" TMP_REAL="$(p_realdir "$TMP")"
+# The word by which the cases know what must not get into a copy; and files in there have this path in them.
+[[ "$TMP$TMP_REAL" != *LEAK* ]] || { printf 'SCAFFOLD-FAILED: LEAK is in the path of the temporary folder, and is the word that is searched for\n'; rm -rf "${TMP:?}"; exit 1; }
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chflags -R nouchg,nouappnd "${TMP:?}" 2>/dev/null; /usr/bin/find "${TMP:?}" -acl ! -type l -exec /bin/chmod -N {} + 2>/dev/null; chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
 
 export HOME="$TMP/home"; mkdir -p "$HOME" "$TMP/orig" "$TMP/remote" "$TMP/copies" "$TMP/bin"
@@ -502,7 +504,7 @@ g "$O" config core.protectHFS false; g "$O" config core.protectNTFS false; g "$O
 make
 stands "filter_asks: one that asks git for a setting"
 is "filter_asks: gets the user's" "v=42" "$(cat "$C/b.up")"
-is "filter_asks: and none of the repository's that could name a program" "" "$(grep -i 'LEAK\|^core.protect' "$TMP/told")"
+is "filter_asks: and none of the repository's that could name a program" "" "$(grep 'LEAK\|^core\.protect' "$TMP/told")"
 is "filter_asks: but how lines end" 1 "$(grep -c '^core.eol=lf' "$TMP/told")"
 
 # As git-crypt has it: a filter that must work, with its key in the git directory.
@@ -3080,13 +3082,13 @@ echo "$f: write error: No space left on device" >&2
 exit 2
 STUB
 fault() {  # <program> <number of its call> [<2, or KILL>]: a copy to a folder of its own, and what it is like
-  local d="$TMP/fault/$1.$2"; mkdir -p "$d/in" "$d/out"
-  PATH="$faulty:$PATH" FAULT_OF="$1" FAULT_AT="$2" FAULT_HOW="${3:-2}" FAULT_IN="$d/in" p_timeout 1500 "$SCRIPT" --for-container="$d/out/side" "$O" "$d/out/copy" >/dev/null 2>"$d/err"; echo "$?" > "$d/rc"
+  local d="$TMP/fault/$1.$2"; mkdir -p "$d/in" "$d/out" "$d/tmp"
+  PATH="$faulty:$PATH" TMPDIR="$d/tmp" FAULT_OF="$1" FAULT_AT="$2" FAULT_HOW="${3:-2}" FAULT_IN="$d/in" p_timeout 1500 "$SCRIPT" --for-container="$d/out/side" "$O" "$d/out/copy" >/dev/null 2>"$d/err"; echo "$?" > "$d/rc"
   [[ "$(cat "$d/rc")" == 0 || ( ! -e "$d/out/copy" && ! -e "$d/out/side" ) ]] || echo "half a copy is left" > "$d/rc"
   [[ "$(cat "$d/rc")" != 0 ]] || {
     ( cd "$d/out" && find . -path ./copy/.git/objects -prune -o -path ./copy/.git/modules/lib/objects -prune -o -path ./copy/.git/modules/lib2/objects -prune -o -print | LC_ALL=C sort; for f in copy/.git/config copy/.git/packed-refs copy/.git/HEAD copy/.git/modules/*/config side/config side/mounts copy/.git/info/exclude; do echo "== $f"; cat "$f"; done
       for f in . lib lib2; do git -C "copy/$f" status --short --ignored; git -C "copy/$f" fsck --full; git -C "copy/$f" cat-file --batch-all-objects --batch-check; done ) 2>&1 | sed "s,$d,DIR,g"; LC_ALL=C sort "$d/err" | sed "s,$d,DIR,g; /^NOTE: still copying, /d; /: write error: No space left on device$/d; / Killed[: ] */d; /^ *[0-9]*  *Done  */d"; } > "$d/like" 2>&1
-  chmod -R u+rwX "$d/out"; rm -rf "${d:?}/out"
+  ls "$d/tmp" > "$d/stays"; chmod -R u+rwX "$d/out" "$d/tmp"; rm -rf "${d:?}/out" "${d:?}/tmp"
 }
 fault none 0; [[ "$(cat "$TMP/fault/none.0/rc")" == 0 ]] || fail "faults: the premise: $(cat "$TMP/fault/none.0/err")"
 # What is missing or other then, and said: a submodule, for what a git says that fails is what it
@@ -3106,6 +3108,9 @@ for f in "${tools[@]}"; do
     fault "$f" "$i" "$( (( n % 2 )) && echo KILL || echo 2)" & n=$(( n + 1 )); (( n % ${FAULTS_AT_ONCE:-6} )) || wait
   done; wait
   for (( i = 1; i <= all; i++ )); do [[ -e "$TMP/fault/$f.$i/in/what" ]] || continue
+    # Its own temporary folder stays only where the call that failed is one that the removal goes by: the mode
+    # of that folder at the end, and the first folder in it, which mkdir had made all the same.
+    [[ ! -s "$TMP/fault/$f.$i/stays" || "$f $(cat "$TMP/fault/$f.$i/in/what")" == @('chmod 700 .'|'mkdir -m 500 '*/empty) ]] || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): its temporary folder stays"
     # Where this fails, only what would be said is not known. And a folder that mkdir has made, and
     # says that it has not, can be somebody else's.
     [[ "$(cat "$TMP/fault/$f.$i/in/what")" != @(*'-v least='*|'-c a-zA-Z0-9_.- _'|'-- /dev/null'|'version'*|'-m 700 -- '*) ]] || continue
