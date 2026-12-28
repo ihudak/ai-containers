@@ -312,7 +312,7 @@ is "settings: what a container needs of them has a list" "config hooks" "$(tr '\
 # The copy's own are read on the host too, where an editor runs git by itself: of them it has
 # those that run nothing and name no file, and of the hooks none.
 want="$(keys "$C/.git/config" | grep -v '^core\.\(bare\|filemode\|ignorecase\|precomposeunicode\|symlinks\)='; ls -A "$C/.git/hooks")"
-is "settings: the copy's own" "branch.main.merge=refs/heads/main branch.main.remote=origin core.repositoryformatversion=0 fetch.output=only-from-the-container fetch.parallel=-1 lfs.skipdownloaderrors=true lfs.url=$NOWHERE remote.origin.fetch=+refs/heads/*:refs/remotes/origin/* remote.origin.fetch=+refs/pull/*/head:refs/remotes/origin/pr/* remote.origin.url=$NOWHERE/a-folder remote.upstream.url=$NOWHERE user.email=me@example.invalid" "$(LC_ALL=C sort <<< "$want" | tr '\n' ' ' | sed 's/ $//')"
+is "settings: the copy's own" "branch.autosetupmerge=false branch.main.merge=refs/heads/main branch.main.remote=origin core.repositoryformatversion=0 fetch.output=only-from-the-container fetch.parallel=-1 lfs.skipdownloaderrors=true lfs.url=$NOWHERE remote.origin.fetch=+refs/heads/*:refs/remotes/origin/* remote.origin.fetch=+refs/pull/*/head:refs/remotes/origin/pr/* remote.origin.url=$NOWHERE/a-folder remote.upstream.url=$NOWHERE user.email=me@example.invalid" "$(LC_ALL=C sort <<< "$want" | tr '\n' ' ' | sed 's/ $//')"
 is "settings: a filter was at work" "SMALL" "$(cat "$C/b.up")"
 is "settings: a file that only info/exclude hides" "x" "$(cat "$C/local-notes")"
 
@@ -1515,7 +1515,7 @@ if command -v git-lfs >/dev/null 2>&1; then
   is "lfs_real: one whose object is not stays a pointer" "oid sha256:$gone" "$(sed -n 2p "$C/2.bin")"
   [[ "$(said)" == NOTE:*LFS* ]] && pass "lfs_real: which is said" || fail "lfs_real: which is said: $(said)"
   is "lfs_real: no trace of the making" "objects" "$(ls -A "$C/.git/lfs")"
-  is "lfs_real: nor in the settings" "" "$(c config --local --get-regexp '^lfs\.(url|skip)')"
+  is "lfs_real: nor in the settings that a container has" "" "$(s --get-regexp '^lfs\.(url|skip)')"
   # Set up in the repository alone, by git-lfs itself, with every setting beside it by which
   # it can be made to start a program, there and in .lfsconfig.
   world lfs_local; g "$O" lfs install --local; printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > "$O/.gitattributes"; printf 'one\n' > "$O/1.bin"; printf 'two\n' > "$O/2.bin"
@@ -1850,6 +1850,12 @@ for f in "$C/.git" "$C/.git/modules/lib"; do ln -s "$TMP/his" "$f/FETCH_HEAD"; d
 for f in fetch 'fetch origin' 'fetch --all' 'pull --ff-only' 'remote update' 'fetch --recurse-submodules' 'submodule foreach git fetch'; do git -C "$C" $f </dev/null >/dev/null 2>&1; done
 is "pushes: no fetch on the host writes through a link in the place of FETCH_HEAD" "two lines of his own" "$(tr '\n' ' ' < "$TMP/his" | sed 's/ $//')"
 is "pushes: and how far it is from origin is there" "## main...origin/main [ahead 1]" "$(git -C "$C" status -sb | head -n 1)"
+# The container's settings are mounted over this file, and gone from there where git puts another in
+# its place, as for the upstream of a new branch.
+settled() { ls -i "$1" | awk '{ print $1 }'; cksum < "$1"; }
+for f in x y z; do g "$C" update-ref "refs/remotes/origin/$f" HEAD; done; is_now="$(settled "$C/.git/config")"
+g "$C" switch -q x; g "$C" switch -q -c y origin/y; g "$C" checkout -q z; g "$C" switch -q main
+is "pushes: a new branch from one of origin's leaves the settings as they are, to the byte" "$is_now" "$(settled "$C/.git/config")"
 mounted; g "$C" fetch -q; is "pushes: the premise, one from a container writes there" 1 "$(grep -c 'branch .main. of' "$TMP/his")"
 # A setting that names no program can still make an ordinary push delete a branch, or a fetch
 # write over the user's own.
@@ -1864,7 +1870,7 @@ make
 is "pushes: lines that name a branch as it is called there, and pull requests in a folder of their own" "0 5 " "$RC $(git config --file "$C/.git/config" --get-all remote.origin.fetch | wc -l | tr -d ' ') $(git config --file "$C/.git/config" --get-all remote.origin/release.fetch)"
 cp "$TMP/pushes.config" "$O/.git/config"; git config --file "$O/.git/config" remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'; for f in push.default remote.pushDefault branch.main.pushRemote branch.main.rebase pull.rebase fetch.prune merge.ff rerere.enabled gc.auto submodule.lib.url core.safecrlf core.logAllRefUpdates; do git config --file "$O/.git/config" "$f" x; done
 make
-is "pushes: one branch alone is fetched as before, and nothing else that git would go by is there" "0 branch.main.merge branch.main.remote core.repositoryformatversion fetch.output fetch.parallel lfs.skipdownloaderrors lfs.url remote.origin.fetch remote.origin.url" "$RC $(keys "$C/.git/config" | sed 's/=.*//' | grep -v '^core\.\(bare\|filemode\|ignorecase\|precomposeunicode\|symlinks\)$' | tr '\n' ' ' | sed 's/ $//')"
+is "pushes: one branch alone is fetched as before, and nothing else that git would go by is there" "0 branch.autosetupmerge branch.main.merge branch.main.remote core.repositoryformatversion fetch.output fetch.parallel lfs.skipdownloaderrors lfs.url remote.origin.fetch remote.origin.url" "$RC $(keys "$C/.git/config" | sed 's/=.*//' | grep -v '^core\.\(bare\|filemode\|ignorecase\|precomposeunicode\|symlinks\)$' | tr '\n' ' ' | sed 's/ $//')"
 
 # Everything that stands in the settings the host reads is of a kind of its own, and nothing in
 # it means more to a shell, should it ever be read by one.
@@ -1874,7 +1880,7 @@ for k in core.sparseCheckout core.sparseCheckoutCone core.autocrlf core.eol core
 done; git config --file "$O/.git/config" remote.semi.url 'a;b'; git config --file "$O/.git/config" remote.two.url $'a\nb'; git config --file "$O/.git/config" remote.dash.url '--upload-pack=x'; git config --file "$O/.git/config" "remote.$bad.pushurl" https://example.invalid/x; git config --file "$O/.git/config" 'submodule.`id`.active' true; git config --file "$O/.git/config" core.longPaths maybe; git config --file "$O/.git/config" core.autocrlf lf
 make
 stands "typed: settings with a text for a shell in them"
-is "typed: the copy has none of them" "$(printf '%s\n' core.repositoryformatversion=0 'remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*' branch.main.remote=origin branch.main.merge=refs/heads/main | LC_ALL=C sort)" "$(keys "$C/.git/config" | grep -v '^core\.\(bare\|filemode\|ignorecase\|precomposeunicode\|symlinks\)=\|=file:///nonexistent/ai-containers$')"
+is "typed: the copy has none of them" "$(printf '%s\n' core.repositoryformatversion=0 fetch.output=only-from-the-container fetch.parallel=-1 branch.autosetupmerge=false lfs.skipdownloaderrors=true 'remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*' branch.main.remote=origin branch.main.merge=refs/heads/main | LC_ALL=C sort)" "$(keys "$C/.git/config" | grep -v '^core\.\(bare\|filemode\|ignorecase\|precomposeunicode\|symlinks\)=\|=file:///nonexistent/fetch-and-push-from-the-container\(/a-folder\)\{0,1\}$')"
 ( cd "$TMP" && bash "$C/.git/config"; sh "$C/.git/config" ) >/dev/null 2>&1 </dev/null; unspied "typed: nor does it run anything that a shell makes of the file"
 is "typed: a container has them" "$bad" "$(s core.sparseCheckout)"
 
@@ -2983,7 +2989,7 @@ is "many_strays: the names are gone, and the folders are the branch's" "0 keep 1
 # is one by itself; of refs; and of what the branch has.
 world long_lists; mkdir "$O/many"; ( cd "$O/many" && awk 'BEGIN { for (i = 0; i <= 100000; i++) print i ".env" }' | xargs touch )
 LIMIT=300 make
-refused "long_lists: more ignored files than anybody has" 5 "" "Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+refused "long_lists: more ignored files than anybody has" 5 "" "Without them there is a copy (SANDBOX_COPIES_IGNORED=off in sandbox.local.env)"
 [[ "$(said)" == *"Most, 100001, are in $(p_realdir "$O")/many. If they are yours, a line in .gitignore on the default branch"* ]] && pass "long_lists: which says where they are, and what ends it" || fail "long_lists: which says where they are, and what ends it: $(said)"
 printf '/many/\n' > "$O/.gitignore"; g "$O" commit -qam many; g "$O" push -q origin main
 LIMIT=300 make
@@ -2993,7 +2999,7 @@ stands "long_lists: without them there is one, too"
 changed_script -e 's/^MOST=33554432 /MOST=2000 /'
 world long_names; for (( i = 0; i < 20; i++ )); do printf 'x\n' > "$O/$(printf '%0150d' "$i").env"; done
 make
-refused "long_lists: longer names than anybody has" 5 "" "Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+refused "long_lists: longer names than anybody has" 5 "" "Without them there is a copy (SANDBOX_COPIES_IGNORED=off in sandbox.local.env)"
 world long_refs; for (( i = 0; i < 20; i++ )); do printf '%s refs/tags/%0150d\n' "$(git -C "$O" rev-parse HEAD)" "$i"; done >> "$O/.git/packed-refs"
 make
 refused "long_lists: more refs" 5 "" "the branches and tags are a list of more than"
@@ -3113,6 +3119,7 @@ bound folders 's/(( ${#JOB_AT\[@\]} + $1 > 500000 ))/(( ${#JOB_AT[@]} + $1 > 5 )
 bound "letters of paths" 's/^MOST_LETTERS=67108864$/MOST_LETTERS=500/' "the paths of the folders have more than 0 MB together"
 bound "the clock" 's/(( SECONDS - BEGAN >= MINUTES \* 60 ))/(( SECONDS - BEGAN >= 0 ))/' "at this step: the settings and branches are read. And a copy has 60 minutes, and they are over. SANDBOX_COPIES_MINUTES=120 gives it more"
 SANDBOX_COPIES_MINUTES=1000 bound "the clock, with much time" 's/(( SECONDS - BEGAN >= MINUTES \* 60 ))/(( SECONDS - BEGAN >= 0 ))/' " a copy has 1000 minutes, and they are over. SANDBOX_COPIES_MINUTES=1440 gives it more"
+SANDBOX_COPIES_MINUTES=1 bound "the clock, with one minute" 's/(( SECONDS - BEGAN >= MINUTES \* 60 ))/(( SECONDS - BEGAN >= 0 ))/' " a copy has 1 minute, and that is over. SANDBOX_COPIES_MINUTES=2 gives it more"
 SANDBOX_COPIES_MINUTES=1440 bound "the clock, with all it can have" 's/(( SECONDS - BEGAN >= MINUTES \* 60 ))/(( SECONDS - BEGAN >= 0 ))/' " a copy has 1440 minutes, and they are over. It can have no more"
 # No git has more time than what is left of the run's, however much it could have by itself; and
 # what it says has an end, also where it goes on for good.
@@ -3129,8 +3136,10 @@ refused "bounds: a list that is longer than its limit by little" 5 "" "it is lon
 # What bash has to say of a program that was ended is nobody's business.
 printf 'x\n' > "$O/slow.env"; changed_script -e "s,(( SECONDS - BEGAN >= MINUTES \\* 60 )),[[ -e $TMP/slow.now ]],"; stub 'case " $* " in *" ./slow.env "*) : > "$TMP/slow.now"; exec sleep 71239 ;; esac; exec "$REAL" "$@"'; with_stub; script_again
 refused "bounds: a cp that is ended when the time is over" 5 "" "and they are over"
-[[ "$(said)" == *"gives it more. Without the files that git ignores it takes less "* ]] && pass "bounds: and that it takes less without the ignored files" || fail "bounds: and that it takes less without the ignored files: $(said)"
+[[ "$(said)" == *"gives it more. With SANDBOX_COPIES_IGNORED=off in sandbox.local.env a copy has none of the files that git ignores, and takes less time "* ]] && pass "bounds: and that it takes less without the ignored files" || fail "bounds: and that it takes less without the ignored files: $(said)"
 is "bounds: of which bash says nothing" "" "$(grep -v '^ERROR: \|^WARNING: \|^NOTE: ' "$TMP/err")"
+# By hand another word does that, and only what can be typed is said.
+rm -f "${TMP:?}/slow.now"; changed_script -e "s,(( SECONDS - BEGAN >= MINUTES \\* 60 )),[[ -e $TMP/slow.now ]],"; ( PATH="$TMP/stub:$PATH"; make_bare; [[ "$(said)" == *". With --no-ignored a copy has none of the files that git ignores, "* && "$(said)" != *SANDBOX_COPIES_IGNORED* ]] ) && pass "bounds: and by hand with the word for that" || fail "bounds: and by hand with the word for that"; script_again
 rm -f "${O:?}/slow.env"
 for f in x 0 1441 07; do
   SANDBOX_COPIES_MINUTES="$f" make

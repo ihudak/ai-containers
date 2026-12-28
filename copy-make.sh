@@ -324,13 +324,13 @@ left_out() {
 # HAS_IGNORED is set once ignored files have a part in how long it takes.
 MINUTES="${SANDBOX_COPIES_MINUTES:-60}" BEGAN="" AT="" PART="" HAS_IGNORED=""
 SAY_AT=30
-WITHOUT="Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
-without() { [[ -z "$HAS_IGNORED" ]] || printf '. %s' "$WITHOUT"; }
+NO_IGNORED=--no-ignored            # what whoever started this can type for that; the launcher's user another word
+without() { [[ -z "$HAS_IGNORED" ]] || printf '. With %s a copy has none of the files that git ignores, and takes less time' "$NO_IGNORED"; }
 late() { [[ -n "$BEGAN" ]] && (( SECONDS - BEGAN >= MINUTES * 60 )); }
 over() { ! late || say ERROR "$(all_over)"; }
 all_over() {
   local more=$(( MINUTES < 720 ? MINUTES * 2 : 1440 ))
-  printf 'a copy has %s minutes, and they are over. ' "$MINUTES"
+  if (( MINUTES == 1 )); then printf 'a copy has 1 minute, and that is over. '; else printf 'a copy has %s minutes, and they are over. ' "$MINUTES"; fi
   (( MINUTES >= 1440 )) && printf 'It can have no more' || printf 'SANDBOX_COPIES_MINUTES=%s gives it more' "$more"
   without
 }
@@ -489,7 +489,7 @@ empty() { gate "$1"; rmdir -- "$1" 2>/dev/null; }            # <folder>: removes
 # put <path>: writes what comes to it, to a file that is new or takes the place of one.
 put() {
   gate "$1"
-  is_free "$1" || { [[ -f "$1" && ! -L "$1" ]] || breach "$1"; rm -f -- "${1:?}" || return 1; }
+  is_free "$1" || { [[ -f "$1" && ! -L "$1" ]] || breach "$1"; gone "$1" || return 1; }      # it can be locked, as the original's
   ( set -C; cat > "$1" ) 2>"$ERR"
 }
 # keep <file>: the same for a list or a file of settings in the temporary folder, by which something
@@ -1295,7 +1295,7 @@ spare() {
       SAME) left_out "the copy's disk takes its name for another's" "${those[@]}" ;;
       DEEP) left_out "it lies in some $DEEPEST folders, one in the other" "${those[@]}" ;;
       CROWD) left_out "it has more than $MOST_NAMES files" "${those[@]}" ;;
-      FAR) some WARNING "not in the copy, since the path is too long there: the copy lies deeper than the original, and a shorter folder for copies has room for it (the launcher: SANDBOX_COPIES_DIR)" "${those[@]}" ;;
+      FAR) some WARNING "not in the copy, since the path is too long there: the copy lies deeper than the original, and a shorter folder for copies has room for it${SIDE:+ (SANDBOX_COPIES_DIR)}" "${those[@]}" ;;
       LINKED) GIT_LINKS+=("${those[@]}") ;;
       WENT) some WARNING "not in the copy, since they went while it was made" "${those[@]}" ;;
     esac
@@ -1527,6 +1527,13 @@ typed() {
   VALUE="$2"
   # What stands between the first point and the last is somebody's name for a thing.
   if [[ "$1" == *.*.* ]]; then name="${1#*.}"; name="${name%.*}"; key="${1%%.*}.*.${1##*.}"; plain "$name" || return 1; fi
+  # What kept() writes in each, word for word. copies-lib.sh asks this function too.
+  case "$key=$VALUE" in
+    fetch.output=only-from-the-container|fetch.parallel=-1|branch.autosetupmerge=false|lfs.skipdownloaderrors=true) return 0 ;;
+    'lfs.url=file:///nonexistent/fetch-and-push-from-the-container') return 0 ;;
+    'remote.*.url=file:///nonexistent/fetch-and-push-from-the-container'|'remote.*.url=file:///nonexistent/fetch-and-push-from-the-container/a-folder') return 0 ;;
+    'remote.*.pushurl=file:///nonexistent/fetch-and-push-from-the-container'|'remote.*.pushurl=file:///nonexistent/fetch-and-push-from-the-container/a-folder') return 0 ;;
+  esac
   [[ "$VALUE" != *[[:cntrl:]\`\$\"\\\;\|\<\>\&]* && "$VALUE" != *$'\xc2'[$'\x80'-$'\x9f']* && "$VALUE" != -* && ${#VALUE} -le 4096 ]] || return 1
   case "$key" in
     core.sparsecheckout|core.sparsecheckoutcone|user.useconfigonly) yes_or_no ;;
@@ -1583,14 +1590,16 @@ making() {
 # git would take the remote's name for a path. nowhere() keeps apart only what copy-judge.sh asks:
 # whether it was a server's. And since git empties that file before it asks a remote, two settings
 # end a fetch, or a pull, before that: the first says why, and git before 2.41 goes by the second.
-# git-lfs asks nobody then either, whatever .lfsconfig names.
+# git-lfs asks nobody then either, whatever .lfsconfig names. And git records no upstream for a new
+# branch: it puts a new file in the place of the settings for that, and the container's own, which
+# are mounted over that file, are gone with it.
 NOT_KEPT=() NOWHERE=file:///nonexistent/fetch-and-push-from-the-container
 nowhere() { if [[ "$1" == file:* || "$1" == *::* || ! "$1" =~ ^[^/]+: ]]; then printf '%s/a-folder' "$NOWHERE"; else printf '%s' "$NOWHERE"; fi; }
 kept() {
   local i key name PROGRAM CLEAN SMUDGE PROCESS
   local -A own=() ours=() remotes=()
   if [[ "$1" == good ]]; then
-    setting fetch.output only-from-the-container; setting fetch.parallel -1
+    setting fetch.output only-from-the-container; setting fetch.parallel -1; setting branch.autosetupmerge false
     setting lfs.url "$NOWHERE"; setting lfs.skipdownloaderrors true
   fi
   for (( i = 0; i + 1 < ${#OWN[@]}; i += 2 )); do own["${OWN[i + 1]%%$'\n'*}"]="${OWN[i + 1]#*$'\n'}"; done
@@ -2466,7 +2475,7 @@ wanted() {
     done
     [[ -z "$slow" ]] || refuse "git cannot list the ignored files, since it waits for a pipe or the like, or reads a file without an end, and a container can have made it: $(shown "$checkout/$slow")"
     rc=0; { timed 300 listing && printf 'END\0'; } 2>"$ERR" | keep "$TMP/list" "$SOME" || rc=$?
-    (( rc != 124 )) || refuse "git has not listed the ignored files in five minutes. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off): $(shown "$checkout")"
+    (( rc != 124 )) || refuse "git has not listed the ignored files in five minutes. Without them there is a copy ($NO_IGNORED): $(shown "$checkout")"
   fi
   # A folder in which all is ignored is one entry. So the list is short, but where somebody makes
   # it long: each name by itself, in a folder that is not ignored.
@@ -2474,7 +2483,7 @@ wanted() {
     # Where most of them are, for a user who has so many himself.
     longer "$TMP/list" "$MOST" && slow="at least " || slow=""      # the list was cut then
     p="$(tr '\n\000' '\001\n' < "$TMP/list" | awk '{ sub(/\/$/, ""); if (!sub(/\/[^\/]*$/, "")) $0 = "."; if (++n[$0] > most) { most = n[$0]; at = $0 } } END { print most, at }')"
-    refuse "there are more than 100000 ignored files beside others, or their names take more than $(( MOST / 1048576 )) MB, and a container can have made them. Most, $slow${p%% *}, are in $(shown "$checkout/${p#* }"). If they are yours, a line in .gitignore on the default branch that ignores the whole folder ends it, for that counts as one. Without them there is a copy (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+    refuse "there are more than 100000 ignored files beside others, or their names take more than $(( MOST / 1048576 )) MB, and a container can have made them. Most, $slow${p%% *}, are in $(shown "$checkout/${p#* }"). If they are yours, a line in .gitignore on the default branch that ignores the whole folder ends it, for that counts as one. Without them there is a copy ($NO_IGNORED)"
   fi
   (( rc == 0 )) || failed "the ignored files cannot be listed: $(reason)"
   grep -qxE 'error: Could not read [0-9a-f]{40}([0-9a-f]{24})?' "$ERR"; rc=$?
@@ -3111,6 +3120,7 @@ done
 [[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
+[[ -z "$SIDE_ASKED" ]] || NO_IGNORED="SANDBOX_COPIES_IGNORED=off in sandbox.local.env"
 [[ "$MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] && (( MINUTES <= 1440 )) || die "SANDBOX_COPIES_MINUTES takes a number of minutes, 1440 at most: $(_ac_term "$MINUTES")"
 # Of what the caller tells git by the environment only this counts: where the user's settings
 # are, and that git-lfs is to leave its pointers. The rest points git at another repository,
