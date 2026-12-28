@@ -480,6 +480,14 @@ LATE="$D" PATH="$TMP/bin-late:$PATH" gcrun --yes; rc=$?
 ok "gc stops at a set into which something was written while it removed another" \
   bash -c '[ "$1" = 1 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-late" ] && grep -qxF "       Sets of copies removed: 1. Still there: 3." "$3"' _ "$rc" "$D" "$TMP/out"
 
+# The child that asks which sets there are can die before it has said anything.
+cp "$ENG/copies-lib.sh" "$TMP/copies-lib.sh"; children_die "$ENG/copies-lib.sh" copies_sets || { echo "SCAFFOLD: a library whose children die"; exit 1; }
+gonesets; unfinished3
+gcrun --yes; rc=$?
+ok "gc does not take a list that got lost for no sets" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/file" ] && [ -f "$2/.sets/3/original.alpha" ] && [ -f "$2/.sets/project" ]' _ "$rc" "$D"
+cat "$TMP/copies-lib.sh" > "$ENG/copies-lib.sh"
+
 # what it keeps
 gonesets; printf 'alpha/3|%s|alpha-3-9\n' "$OWN" > "$FAKE_SETS"
 gcrun --yes; rc=$?

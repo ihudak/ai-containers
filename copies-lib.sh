@@ -73,7 +73,9 @@
 #       Prints the two names that copies_project looks for, one a line: the plain one, then
 #       the one with the tag. Give the directory's path without links; it need not be there.
 #   copies_sets
-#       Prints the numbers of the project's sets, ascending, one per line.
+#       Sets COPIES_SETS to the numbers of the project's sets, ascending. It prints nothing, as
+#       copies_holders, copies_repos and copies_made_of do not: what a child prints, in $( ) or
+#       < <( ), is lost where that dies, and would look like the answer that there is none.
 #   copies_hold <n>
 #       Records that this launch ($$) has set n, which need not be there yet, and removes
 #       what is left in it of a copy that was never finished. 0 also where this launch
@@ -88,12 +90,13 @@
 #       can still write to it, "put aside until this Mac is started anew": copies_is <who> prints
 #       either as it goes after "set 1 is". 1 where nobody has it.
 #   copies_holders
-#       Asks docker once and prints "<n>\t<who has it>" for each set that somebody has; for
-#       set 0 as well, which there is none of, where docker does not answer.
+#       Asks docker once and sets COPIES_HOLDERS[<n>] to who has it for each set that somebody
+#       has; for set 0 as well, which there is none of, where docker does not answer.
 #   copies_repos <n>
-#       Prints "<repository>\0<original>\0" for each finished copy.
+#       Sets COPIES_REPOS to the repository and the original of each finished copy, one after
+#       the other.
 #   copies_made_of <folder>
-#       Prints the number of a set that has a finished copy of it; 1 where none has.
+#       Sets COPIES_MADE_OF to the number of a set that has a finished copy of it; 1 where none has.
 #   copies_same_folder <n> <repository> <original>
 #       Whether that is the very folder that the copy was made from, and not another one at the
 #       same path. 0 also where that is not known.
@@ -536,19 +539,21 @@ copies_holder() {
   [[ -n "$_copies_who" ]] || return 1
   _ac_term "$_copies_who"; printf '\n'
 }
+COPIES_HOLDERS=()
 copies_holders() {
   local n silent=""
-  local -a sets=() who=()
-  mapfile -t sets < <(copies_sets)
+  local -a who=()
+  COPIES_HOLDERS=()
+  copies_sets
   # The records first, as above.
-  for n in "${sets[@]}"; do
+  for n in "${COPIES_SETS[@]}"; do
     if ! _copies_busy "$n" && [[ -n "$_copies_own" ]]; then _copies_who="a launch"; fi
     who[n]="$_copies_who"
   done
   _copies_ask || silent="somebody unknown, since docker does not answer"
-  for n in 0 "${sets[@]}"; do
+  for n in 0 "${COPIES_SETS[@]}"; do
     _copies_who="${_copies_with[$n]:-${who[n]:-$silent}}"
-    [[ -z "$_copies_who" ]] || printf '%s\t%s\n' "$n" "$(_ac_term "$_copies_who")"
+    [[ -z "$_copies_who" ]] || COPIES_HOLDERS[n]="$_copies_who"
   done
 }
 
@@ -644,7 +649,8 @@ copies_release() {
     return 0
   fi
   rm -rf -- "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.lists    # of a look that was ended
-  while IFS= read -r n; do _copies_let_go "$n"; done < <(copies_sets)
+  copies_sets
+  for n in "${COPIES_SETS[@]}"; do _copies_let_go "$n"; done
 }
 
 # _copies_tidy <n>, of a set that this launch holds: removes what is left of a copy that
@@ -739,7 +745,7 @@ _copies_was() {
   [[ ! -L "$COPIES_PROJECT" && ! -L "$COPIES_PROJECT/.sets" ]] && _copies_read "$COPIES_PROJECT/.sets/project" || return 1
   was="${_copies_text%/.ai-containers}"
   [[ "$_copies_text" == /*/.ai-containers && ! -e "$_copies_text" && ! -L "$_copies_text" ]] || return 1
-  mapfile -t sets < <(copies_sets)
+  copies_sets; sets=("${COPIES_SETS[@]}")
   (( ${#sets[@]} > 0 )) || return 1
   for n in "${sets[@]}"; do
     _copies_list "$n"
@@ -832,13 +838,17 @@ copies_project() {
 }
 
 copies_is_number() { [[ "$1" == [123456789]* && "$1" != *[!0123456789]* && ${#1} -le 6 ]]; }
+COPIES_SETS=()
 copies_sets() {
   local entry
+  local -a there=()
+  COPIES_SETS=()
   [[ -n "$COPIES_PROJECT" ]] || return 0
   for entry in "$COPIES_PROJECT"/[1-9]* "$COPIES_PROJECT"/.sets/[1-9]*; do
     [[ -e "$entry" || -L "$entry" ]] && copies_is_number "${entry##*/}" || continue
-    printf '%s\n' "${entry##*/}"
-  done | sort -n -u
+    there[${entry##*/}]=1
+  done
+  COPIES_SETS=("${!there[@]}")                              # an array's own order is ascending
 }
 # _copies_named <name>: whether a copy can be called so. @ and * would name all elements
 # of an array.
@@ -863,18 +873,23 @@ copies_for_container() {
   [[ -e "$dir" || -L "$dir" ]] || return 1
   printf '%s\n' "$dir"
 }
+COPIES_REPOS=()
 copies_repos() {
   local i
+  COPIES_REPOS=()
   _copies_list "$1"
-  for i in "${!_copies_names[@]}"; do printf '%s\0%s\0' "${_copies_names[i]}" "${_copies_originals[i]}"; done
+  for i in "${!_copies_names[@]}"; do COPIES_REPOS+=("${_copies_names[i]}" "${_copies_originals[i]}"); done
 }
+COPIES_MADE_OF=""
 copies_made_of() {
   local n was
-  for n in $(copies_sets); do
+  COPIES_MADE_OF=""
+  copies_sets
+  for n in "${COPIES_SETS[@]}"; do
     _copies_list "$n"
     for was in "${_copies_originals[@]}"; do
       [[ "$was" == "$1" || "$was" -ef "$1" ]] || continue
-      printf '%s\n' "$n"; return 0
+      COPIES_MADE_OF="$n"; return 0
     done
   done
   return 1
@@ -1750,7 +1765,7 @@ _copies_pick() {
   local want="${1:-}" n rc known way
   local -a sets=()
   COPIES_SET="" COPIES_NEW=""
-  mapfile -t sets < <(copies_sets)
+  copies_sets; sets=("${COPIES_SETS[@]}")
   if [[ -n "$want" && "$want" != new ]]; then
     if ! copies_is_number "$want"; then
       _copies_error "--copy takes the number of a set, or new; it was given: $(_ac_term "$want")"
@@ -2242,7 +2257,7 @@ copies_altered() {
   local -A telling=() again=() closed_in=()
   if [[ "${1:-}" == --once ]]; then once=1; shift; fi
   sets=("$@")
-  (( $# > 0 )) || mapfile -t sets < <(copies_sets)
+  (( $# > 0 )) || { copies_sets; sets=("${COPIES_SETS[@]}"); }
   known=0 out="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   # What an agent made in a copy comes in a run of its own: however much it is, it takes no time
   # from the copies' own settings.
@@ -2741,7 +2756,8 @@ copies_after_session() {
 }
 copies_drop() {
   local n="${1:?}" recs="${COPIES_PROJECT:?}/.sets/$1" rec name rc=0
-  if ! copies_is_number "$n" || [[ $'\n'"$(copies_sets)"$'\n' != *$'\n'"$n"$'\n'* ]]; then
+  copies_sets
+  if ! copies_is_number "$n" || [[ " ${COPIES_SETS[*]} " != *" $n "* ]]; then
     _copies_error "there is no set $(_ac_term "$n")"
     return 2
   fi

@@ -549,15 +549,16 @@ lib 'for n in 1 2 3 4; do copies_holder "$n" || echo "$n: nobody"; done'
 is "holders: a container that was given several sets has each of them" $'by-hand\n2: nobody\nby-hand\n4: nobody' "$OUT"
 : > "$FAKE/containers"
 hold 'copies_hold 1; copies_hold 2'; printf 'bookstore/2|%s|bookstore-2-7\nbookstore/3|%s|bookstore-3-7\n' "$owner" "$owner" > "$FAKE/containers"; before="$(calls ps)"
-lib 'copies_holders'; is "holders: each set that somebody has, by its container where there is one" "1|a launch
+told_holders='copies_holders; for n in "${!COPIES_HOLDERS[@]}"; do echo "$n|${COPIES_HOLDERS[n]}"; done'
+lib "$told_holders"; is "holders: each set that somebody has, by its container where there is one" "1|a launch
 2|bookstore-2-7
-3|bookstore-3-7" "$(tr '\t' '|' <<< "$OUT")"
+3|bookstore-3-7" "$OUT"
 is "holders: docker is asked once" "$(( before + 1 ))" "$(calls ps)"
-: > "$FAKE/silent"; lib 'copies_holders'
+: > "$FAKE/silent"; lib "$told_holders"
 is "holders: a docker that does not answer: also as set 0" "0|somebody unknown, since docker does not answer
 1|a launch
 2|a launch
-3|somebody unknown, since docker does not answer" "$(tr '\t' '|' <<< "$OUT")"
+3|somebody unknown, since docker does not answer" "$OUT"
 rm "${FAKE:?}/silent"; ends
 
 # One set given back, and the others kept.
@@ -658,7 +659,7 @@ done
 # ── Copies in a set ──────────────────────────────────────────────────────────
 
 world
-lib 'copies_pick ""; copies_ensure 1 "$1/bookstore" "$2/bookstore-1"; echo "$COPIES_PATH"; copies_ensure 1 "$1/specs" "$2/specs"; echo "$COPIES_PATH"; copies_repos 1 | tr "\0" "|"' "$O" "$WS"
+lib 'copies_pick ""; copies_ensure 1 "$1/bookstore" "$2/bookstore-1"; echo "$COPIES_PATH"; copies_ensure 1 "$1/specs" "$2/specs"; echo "$COPIES_PATH"; copies_repos 1; for r in "${COPIES_REPOS[@]}"; do printf "%s|" "$r"; done' "$O" "$WS"
 is "ensure: both copies, and what the set holds" "$P/1/bookstore
 $P/1/specs
 bookstore|$O/bookstore|specs|$O/specs|" "$OUT"
@@ -1124,7 +1125,7 @@ hooked; rm -rf "${P:?}/1/hooked"; echo old > "$FOR/config"
 lib 'copies_hold 1; copies_ensure 1 "$1/hooked" /workspace/hooked' "$O"
 is "for_container: where somebody removed the copy, both are made again" "0|status" "$RC|$(git config --file "$FOR/config" alias.st)"
 world 1; mkdir -p "$P/.sets/1"/{container,as-made}/{specs,bookstore}
-lib 'copies_hold 1; copies_undo 1 specs; copies_repos 1 | tr "\0" "|"' ; is "undo: one copy goes, with all its records" "0|bookstore|$O/bookstore|" "$RC|$OUT"
+lib 'copies_hold 1; copies_undo 1 specs; copies_repos 1; for r in "${COPIES_REPOS[@]}"; do printf "%s|" "$r"; done' ; is "undo: one copy goes, with all its records" "0|bookstore|$O/bookstore|" "$RC|$OUT"
 is "undo: and its neighbour stays" "bookstore|as-made/bookstore container/bookstore made.bookstore original.bookstore path.bookstore" "$(ls "$P/1")|$(cd "$P/.sets/1" && ls -d */* *.* | tr '\n' ' ' | sed 's/ $//')"
 world 1
 lib '_copies_rm() { return 1; }; copies_hold 1; rc=0; copies_undo 1 specs || rc=$?; copies_release; echo "$rc"'
@@ -1248,11 +1249,11 @@ for i in 0 1 2; do
   world; mkdir -p "$P/1" "$P/.sets/1/container"; gone_line > "$P/.sets/1/making.specs"
   (( i < 1 )) || mkdir -m 700 "$P/1/specs"
   (( i < 2 )) || mkdir -m 700 "$P/.sets/1/container/specs"
-  lib 'copies_repos 1'; is "half_copy: empty, $i of 2 folders: it is no copy" "" "$OUT"
+  lib 'copies_repos 1; echo "${COPIES_REPOS[*]}"'; is "half_copy: empty, $i of 2 folders: it is no copy" "" "$OUT"
   pick; is "half_copy: empty, $i of 2 folders: it goes, and the set is as good as new" "1|1|" "$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1")"
 done
 world; mkdir -p "$P/1/specs" "$P/.sets/1"
-lib 'copies_repos 1'; is "half_copy: an empty folder without a record is no copy" "" "$OUT"
+lib 'copies_repos 1; echo "${COPIES_REPOS[*]}"'; is "half_copy: an empty folder without a record is no copy" "" "$OUT"
 pick; is "half_copy: nor is its set handed out" "2|1" "$OUT"
 lib 'copies_hold 1; copies_ensure 1 "$1/specs" "$2"; echo "${COPIES_PATH##*/}"' "$O" "$WS/specs"
 [[ "$OUT" =~ ^specs_[0-9]+$ ]] && pass "half_copy: nor is it filled" || fail "half_copy: an empty folder without a record is filled: $OUT ($(said))"
@@ -2415,7 +2416,7 @@ printf 'bookstore/1|%s|bookstore-1-9\n' "$owner" > "$FAKE/containers"
 lib 'copies_drop 1'; is "drop: one that a container has, too" 1 "$RC"
 : > "$FAKE/containers"
 chmod 500 "$P/1/bookstore/.git"; edit 1
-lib 'copies_drop 1; copies_sets'; is "drop: the set is gone" "0|2" "$RC|$OUT"
+lib 'copies_drop 1; copies_sets; echo "${COPIES_SETS[*]}"'; is "drop: the set is gone" "0|2" "$RC|$OUT"
 is "drop: with its folder and its records" "2|2" "$(ls "$P")|$(cd "$P/.sets" && echo [0-9]*)"
 world 1; mkdir -p "$P/.sets/1/container/specs/hooks/deep"; chmod 500 "$P/.sets/1/container/specs/hooks"
 lib 'copies_drop 1'; is "drop: what the container got for settings and hooks goes, too" "0|project" "$RC|$(ls "$P/.sets")"
@@ -2439,7 +2440,7 @@ for (( at = 1; at < 1000; at += 13 )); do
   lib '_at="$1" _step=0; copies_hold 1; set -T; trap '\''(( ++_step != _at )) || kill -KILL $$'\'' DEBUG; copies_drop 1; trap - DEBUG' "$at"
   (( RC != 0 )) || break
   stops=$(( stops + 1 ))
-  lib 'copies_repos 1 | while IFS= read -r -d "" r && IFS= read -r -d "" _; do echo "$r"; done'
+  lib 'copies_repos 1; for (( i = 0; i < ${#COPIES_REPOS[@]}; i += 2 )); do echo "${COPIES_REPOS[i]}"; done'
   mapfile -t got <<< "$OUT"; [[ -z "$OUT" ]] || whole "${got[@]}" || halves=$(( halves + 1 ))
   pick
   [[ "$OUT" == "1|" || "$OUT" == "1|1" ]] || lost=$(( lost + 1 ))
@@ -2451,7 +2452,7 @@ if (( stops > 3 )); then pass "drop: it was interrupted $stops times"; else fail
 
 world 1
 lib '_copies_rm() { rm "${1:?}/bookstore/a.txt"; kill -KILL $$; }; copies_drop 1'
-lib 'copies_repos 1'; is "drop: stopped in the middle of a copy, that one is finished no more" "" "$OUT"
+lib 'copies_repos 1; echo "${COPIES_REPOS[*]}"'; is "drop: stopped in the middle of a copy, that one is finished no more" "" "$OUT"
 pick; is "drop: and what is left of the set goes with the next launch" "1|1" "$OUT"
 
 # ── Names ────────────────────────────────────────────────────────────────────
@@ -2475,10 +2476,10 @@ pick; is "odd_names: and not free" "2|1" "$OUT"
 says "odd_names: with the branch" "feat/x?y"
 if LC_ALL=C grep -qE $'[\x01-\x09\x0b-\x1f\x7f]|\xe2\x80\xae' "$TMP/err"; then fail "odd_names: control characters are printed: $(od -c "$TMP/err" | head)"
 else pass "odd_names: no control character is printed"; fi
-LC_ALL=C lib 'copies_sets'; is "odd_names: the project is found in another locale" 1 "$OUT"
+LC_ALL=C lib 'copies_sets; echo "${COPIES_SETS[*]}"'; is "odd_names: the project is found in another locale" 1 "$OUT"
 two="$TMP/orig/two"$'\n'"lines"
 original "$two"
-lib 'copies_pick new; copies_ensure "$COPIES_SET" "$1" "$2"; echo "${COPIES_PATH##*/}"; copies_repos "$COPIES_SET" | tr "\0" "|"' "$two" "$WS/lines"
+lib 'copies_pick new; copies_ensure "$COPIES_SET" "$1" "$2"; echo "${COPIES_PATH##*/}"; copies_repos "$COPIES_SET"; for r in "${COPIES_REPOS[@]}"; do printf "%s|" "$r"; done' "$two" "$WS/lines"
 [[ "$OUT" =~ ^(two_lines_[0-9]+)$'\n'(two_lines_[0-9]+)\|(.*)\|$ && "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" && "${BASH_REMATCH[3]}" == "$two" ]] \
   && pass "odd_names: a name with a newline is replaced, the original's path is not" || fail "odd_names: a newline: $OUT ($(said))"
 LAUNCHER="$was"

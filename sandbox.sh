@@ -11185,7 +11185,8 @@ _launch_copies_shared() {
 # How to have it shared all the same stands on the page alone, as for any copy that cannot be made.
 _launch_copies_wanted() {
   local n was
-  if n="$(copies_made_of "$1")"; then
+  if copies_made_of "$1"; then
+    n="$COPIES_MADE_OF"
     case "$COPIES_WHY" in
       not-top) was="was a repository of its own when set $n was made, and is a folder in another one now" ;;
       no-origin) was="had a remote named origin when set $n was made, and has none now" ;;
@@ -11209,7 +11210,7 @@ _launch_copies_choose() {
   local i specs="" there="" registered="it is a registered repository (@name), and those are not copied"
   local _br_src _br_dst _br_opts
   local -a held=() marked=()
-  [[ -z "$1" || -z "$COPIES_PROJECT" ]] || mapfile -d '' -t held < <(copies_repos "$1")
+  [[ -z "$1" || -z "$COPIES_PROJECT" ]] || { copies_repos "$1"; held=(${COPIES_REPOS[@]+"${COPIES_REPOS[@]}"}); }
   if [[ "$specs_kind" == path ]]; then
     specs="$(resolve_path "${specs_src/#\~/$HOME}")"
     # One that is not there is named where the pointers are resolved.
@@ -11539,7 +11540,8 @@ _launch_copies_hold() {
   source "$_here/copies-lib.sh"
   COPIES_PROJECT="$way/${rest%%/*}"; rest="${rest#*/}"
   [[ -d "$COPIES_PROJECT/.sets" ]] || return 0
-  for n in $(copies_sets); do
+  copies_sets
+  for n in ${COPIES_SETS[@]+"${COPIES_SETS[@]}"}; do
     ! copies_is_number "${rest%%/*}" || [[ "$n" == "${rest%%/*}" ]] || continue
     rc=0; copies_hold "$n" || rc=$?
     if (( rc == 1 )); then taken="$n/$(copies_holder "$n" || printf 'a launch')"; fi
@@ -11769,9 +11771,9 @@ _launch_copies_known() {  # <folder>, in _launch_copies_make: whether the set ha
 _launch_copies_make() {
   local i rc from why k t0=$SECONDS added="" listed="" had
   local -a have=()
-  mapfile -d '' -t have < <(copies_repos "$_launch_set")
+  copies_repos "$_launch_set"; have=(${COPIES_REPOS[@]+"${COPIES_REPOS[@]}"})
   for i in "${!_copied_from[@]}"; do _launch_copies_of_another "${_copied_from[i]}"; done
-  mapfile -d '' -t have < <(copies_repos "$_launch_set")
+  copies_repos "$_launch_set"; have=(${COPIES_REPOS[@]+"${COPIES_REPOS[@]}"})
   for i in "${!_copied_from[@]}"; do
     from="${_copied_from[i]}" had="" rc=0
     for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ ! "${have[k]}" -ef "$from" ]] || had=1; done
@@ -11828,7 +11830,7 @@ _launch_copies_make() {
 _launch_copies_same() {
   local k what=""
   local -a made=()
-  mapfile -d '' -t made < <(copies_repos "$_launch_set")
+  copies_repos "$_launch_set"; made=(${COPIES_REPOS[@]+"${COPIES_REPOS[@]}"})
   for (( k = 0; k + 1 < ${#made[@]}; k += 2 )); do
     [[ "${made[k]}" != "${COPIES_PATH##*/}" || "$(_launcher_dev_ino "${made[k+1]}")" != "${_copied_id[$1]}" ]] || return 0
   done
@@ -11841,7 +11843,7 @@ _launch_copies_same() {
 # where copies share blocks (APFS, btrfs, XFS) du counts those in each, so it is a bound.
 _launch_copies_many() {
   local n kb size=""
-  n="$(copies_sets | wc -l)"; n="${n//[[:space:]]/}"
+  copies_sets; n="${#COPIES_SETS[@]}"
   (( n >= 4 )) || return 0
   copies_run 2 du -sk "$COPIES_PROJECT" || true
   if [[ "${COPIES_OUT[*]: -1}" =~ ^([0-9]+)[[:space:]] ]]; then

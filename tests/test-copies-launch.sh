@@ -60,6 +60,8 @@ export GIT_CEILING_DIRECTORIES="$TMP"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 # shellcheck source=lib-git-config.sh
 source "$REPO_DIR/tests/lib-git-config.sh"
+# shellcheck source=lib-copies.sh
+source "$REPO_DIR/tests/lib-copies.sh"
 git_config_isolate "$TMP/gitconfig" || scaffold "git configuration"
 git config --file "$TMP/gitconfig" init.defaultBranch main
 # After a commit git tidies up in the background, and a .git that changes then looks like somebody's work.
@@ -1246,6 +1248,12 @@ case_copy_turns_on() {
     "$SETS/bookstore/1/specs:/workspace/specs:rw" "$SETS/bookstore/1/ui:/workspace/ui:rw" "$DEV/lib:/workspace/lib:rw" /workspace/bookstore-1
   is "copy_turns_on: unfinished work and all" x "$(cat "$SETS/bookstore/1/bookstore/work.txt")"
   says "copy_turns_on: and says which set it is" "COPIES: set 1: specs, bookstore, ui"
+  # The child that asks for the copies of a set can die before it has said anything.
+  children_die "$LAUNCHER/copies-lib.sh" copies_repos || scaffold "a library whose children die"
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" EXTRA_MOUNTS="$DEV/ui" restricted .. --copy 1
+  has_not "copy_turns_on: where that got lost, no original is shared in the place of its copy" "$DEV/ui:/workspace/ui:rw" "$DEV/bookstore:/workspace/bookstore:rw"
+  has "copy_turns_on: but the copies are there" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" "$SETS/bookstore/1/ui:/workspace/ui:rw"
+  cp -p "$ENGINE_DIR/copies-lib.sh" "$LAUNCHER/copies-lib.sh"
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted .. --copy 1
   has "copy_turns_on: nor does SANDBOX_COPIES=specs leave a copy out that the set has" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw"
 
@@ -1284,7 +1292,7 @@ case_link_on_the_way() {
   same() {  # <device and inode of the recorded one> <of the one that was judged>
     bash -c 'eval "$(awk "/^_launch_copies_same\\(\\) \\{/,/^}\$/" "$1")"
       _term() { printf "%s" "$1"; }; copies_undo() { :; }
-      copies_repos() { printf "specs\0/one/specs\0"; }
+      copies_repos() { COPIES_REPOS=(specs /one/specs); }
       _cd_phys() { printf -v "$1" "%s" "$2"; }
       _launcher_dev_ino() { [[ "$1" != /one/specs ]] || printf "%s\n" "$ONE"; }
       COPIES_PATH=/sets/1/specs COPIES_NEW="" _launch_set=1
@@ -1448,6 +1456,11 @@ case_copies_exposed() {
   done
   launch EXTRA_MOUNTS="$SETS/bookstore/2" restricted "$DEV/ui"
   is "copies_exposed: another set is not that one" 0 "$RC"
+  # The child that asks which sets there are can die before it has said anything.
+  children_die "$LAUNCHER/copies-lib.sh" copies_sets || scaffold "a library whose children die"
+  launch EXTRA_MOUNTS="$SETS/bookstore" restricted "$DEV/ui"
+  refused "copies_exposed: a list of the sets that got lost is not taken for none" "lies in set 1 in the folder for the copies, $SETS, which is in use by a launch"
+  cp -p "$ENGINE_DIR/copies-lib.sh" "$LAUNCHER/copies-lib.sh"
   launch EXTRA_MOUNTS="$SETS/bookstore/1/bookstore:ro" restricted "$DEV/ui"
   is "copies_exposed: nor does a read-only mount write to it" 0 "$RC"
   rm "$SETS/bookstore/.sets/1/launch"; rmdir "$SETS/bookstore/2"
