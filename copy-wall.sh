@@ -25,6 +25,9 @@
 # (REPO_HELPER_MEMORY). The sum that ps tells does not do for that: it counts what git has
 # mapped of its packs, once for each process that reads them. A good copy of 7.5 GB came to
 # 4.2 GB so; of 1.5 GB in another one 260 MB were the processes' own.
+#   copy-make.sh ends by itself after SANDBOX_COPIES_MINUTES, 60 where nothing is set. A loop of
+# its that forgets to look at the clock is ended from outside, five minutes later. Without the
+# wall (SANDBOX_COPIES_WALL=off, or a machine that can have none) nobody does that.
 #   Where whoever started it is ended by SIGKILL, its temporary folder stays (copy-wall.* in
 # TMPDIR), with what the program said and had in its own; none of the caller's variables. On a
 # Mac what the program left running can go on for some seconds then, or for as long as it
@@ -244,7 +247,8 @@ link, and to a temporary folder of its own, and has no network. All paths are ab
 
 Exit status: the program's, but
              1    also where the wall cannot be put up now, where docker ended the
-                  program, and for one that ended with 125 or 126 itself: ERROR: on stderr
+                  program, where that took too long (SANDBOX_COPIES_MINUTES and five
+                  more), and for one that ended with 125 or 126 itself: ERROR: on stderr
              125  there can be no wall on this machine. Nothing was started, and stderr has
                   two lines: what is missing, and what to do about it
              126  something that it started may still be at work: ERROR: on stderr
@@ -373,7 +377,7 @@ included() {
 # (OUTSIDE has its number, and this one's): see sweep().
 # GO is set before the program is told to go, and nothing takes it back. OVER is set once
 # nothing of it runs any more.
-OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" ENDS_AT=0 GO="" OVER="" LEFT="" BROKEN="" BOX="" GUARD="" SENTRY="" OUTSIDE=- VARS="" START=() WITHOUT=() CLOSED=()
+OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" ENDS_AT=0 GO="" NET=0 LATE="" OVER="" LEFT="" BROKEN="" BOX="" GUARD="" SENTRY="" OUTSIDE=- VARS="" START=() WITHOUT=() CLOSED=()
 # emptied <folder>: removes it with all that is in it. On a Mac from inside a wall of its own:
 # something the program started can still be at work in there, and lead a removal astray.
 emptied() {
@@ -399,6 +403,7 @@ leave() {
     sleep 0.05
   done </dev/null >/dev/null 2>&1
 }
+MINUTES="${SANDBOX_COPIES_MINUTES:-60}"; [[ "$MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] || MINUTES=60
 stop() {  # <status> <signal>: passes it on inside; the second time there is no more asking
   local word="$2"
   if [[ -z "$STOP" ]]; then ENDS_AT=$(( SECONDS + 40 ))
@@ -744,6 +749,9 @@ through() {
   done
   if [[ "$line" == "$word" && -z "$STOP" ]] && rm -f -- "${OWN:?}/said"; then
     GO=1
+    NET=$(( (MINUTES + 5) * 60 ))
+    [[ ! "${COPY_WALL_TEST_NET:-}" =~ ^[1-9][0-9]{0,3}$ ]] || NET="$COPY_WALL_TEST_NET"     # the test's, in seconds
+    NET=$(( SECONDS + NET ))
     : > "$OWN/err"                                         # docker has warnings of its own
     if [[ -n "$VARS" ]]; then tell "vars $word"$'\n'"$VARS"$'\n'"$word"$'\n'"go $word"; else tell "go $word"; fi
     [[ -z "$STOP" ]] || tell "$SIGNAL"                     # it can have come before the word
@@ -760,6 +768,8 @@ through() {
     last_word
     (( rc == 0 || rc > 128 )) || { ended=1; break; }
     [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || { kill -KILL "$CHILD"; break; }
+    # As a TERM of the user's, but for the status and the words at the end.
+    [[ -n "$STOP" || -z "$GO" ]] || (( SECONDS < NET )) || { LATE=1; stop 143 TERM; }
   done
   while wait "$CHILD" 2>/dev/null; rc=$?; runs; do [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || kill -KILL "$CHILD"; done
   # What it said last can still be in the pipe, all of it by now. Not where its end was seen: a
@@ -818,6 +828,11 @@ trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
+if [[ -n "$LATE" && "$rc" != 0 ]]; then
+  printf 'ERROR: making this copy took longer than %s minutes, and was ended. ' "$MINUTES" >&2
+  if (( MINUTES >= 1440 )); then printf 'It can have no more. ' >&2; else printf 'SANDBOX_COPIES_MINUTES=%s gives it more. ' "$(( MINUTES < 720 ? MINUTES * 2 : 1440 ))" >&2; fi
+  printf 'Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)\n' >&2
+fi
 [[ -z "$BROKEN" || "$rc" == 137 ]] || printf 'ERROR: docker ended the copying before it was over. What docker says of it is among the lines above, with their mark. Try again once it runs\n' >&2
 if [[ -z "$OVER" ]]; then
   if [[ -n "$LEFT" ]]; then
@@ -829,6 +844,7 @@ if [[ -z "$OVER" ]]; then
   printf 'ERROR: something that the copying started may still be at work, and write to what it was making\n' >&2
   exit 126
 fi
+[[ -z "$LATE" || "$rc" == 0 ]] || exit 1
 # Stopped, however it took that.
 if [[ -n "$STOP" ]] && (( rc > 128 || rc == 125 )); then exit "$STOP"; fi
 if [[ -n "$BOX" && "$rc" == 137 ]]; then printf 'ERROR: it was killed, most likely for more memory than %s; REPO_HELPER_MEMORY=8g allows more\n' "${REPO_HELPER_MEMORY:-4g}" >&2; fi
