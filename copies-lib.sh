@@ -998,13 +998,14 @@ Because of this file an older version, which does not know of it, leaves the set
 }
 # _copies_untie <folder of a twin>: the command after which each name in it is a file of its own, as cp
 # makes them, for as many as there are. A second name can also lie in a folder there that is closed.
-# The old folder goes last: rm can stop half-way, at a file that somebody has locked.
+# The old folder goes last: rm can stop half-way, at a file that somebody has locked. mkdir comes first,
+# so that the same line, typed again after cp was stopped, ends there: cp would go on into that folder.
 _copies_untie() {
   local at new="$1/untied" old="$1/tied"
   while [[ -e "$new" || -L "$new" ]]; do new+=.2; done
   while [[ -e "$old" || -L "$old" ]]; do old+=.2; done
   at="$(_copies_word "$1/.ai-containers")" new="$(_copies_word "$new")" old="$(_copies_word "$old")"
-  printf 'chmod -R u+rwX %s && cp -RPp %s %s && mv %s %s && mv %s %s && rm -r %s' "$at" "$at" "$new" "$at" "$old" "$new" "$at" "$old"
+  printf 'mkdir %s && chmod -R u+rwX %s && cp -RPp %s/. %s && mv %s %s && mv %s %s && rm -r %s' "$new" "$at" "$at" "$new" "$at" "$old" "$new" "$at" "$old"
 }
 # _copies_made <new twin>: its `made`, with the line for _copies_says_date.
 _copies_made() {
@@ -1062,6 +1063,9 @@ copies_launcher() {
     printf '       To undo it: %s\n' "$(_copies_untie "$_copies_twin")" >&2
     return 2
   fi
+  # The folder is whole, so what a command of _copies_untie has left beside it is of no use any more, by
+  # the names that it gives. Not by _copies_rm, which unlocks first: a file there can be the user's own.
+  for at in "$_copies_twin"/tied* "$_copies_twin"/untied*; do [[ ! "${at##*/}" =~ ^(un)?tied(\.2)*$ ]] || rm -rf -- "${at:?}" 2>/dev/null || true; done
   COPIES_LAUNCHER="$_copies_twin/.ai-containers"
 }
 

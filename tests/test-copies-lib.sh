@@ -2470,18 +2470,31 @@ for how in all shut; do
   typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; (unset -f chmod cp rm mv; cd "$TMP" && eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; is "twin_untied ($how): a command is said, and works" "0||yes" "$?|$(cat "$TMP/g.out")|${typed:+yes}"
   twin; is "twin_untied ($how): then a container gets it" "0|$TWIN" "$OUT"
   is "twin_untied ($how): with all that was in it" "$before" "$(cd "$TWIN" && find . -type f ! -path './shut/*' -exec cksum {} + | LC_ALL=C sort)"
-  is "twin_untied ($how): and nothing else is left beside it" ".ai-containers made sums untied" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  is "twin_untied ($how): and nothing else is left beside it" ".ai-containers made sums" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   rm -rf "${TMP:?}/tied"; chmod -R u+rwX "$TWIN"
 done
 # Wherever that command is stopped, the set has the folder whole, or a launch says where it lies.
 all_in() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort) 2>&1; }
 mkdir "$TMP/stops"
+type_it() { (unset -f chmod cp rm mv mkdir; PATH="${1:-}$PATH"; hash -r; eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; }   # [<folder with a :>]
+team_twin; before="$(all_in "$TWIN")"; ln "$TWIN/sandbox.sh" "$TMP/outside/tied.cp"; twin; typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"
+printf '#!/bin/sh\nfor to; do :; done\nmkdir -p "$to"; echo half > "$to/sandbox.conf"\necho "cp: No space left on device" >&2; exit 1\n' > "$TMP/stops/cp"; chmod +x "$TMP/stops/cp"
+type_it "$TMP/stops:"; type_it || true; rm "${TMP:?}/stops/cp"
+is "twin_untied (stopped in the copying): the same line once more does no harm" "$before" "$(all_in "$TWIN")"
+twin; is "twin_untied (stopped in the copying): a launch still refuses it" "2|" "$OUT"
+typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; type_it; twin; is "twin_untied (stopped in the copying): and has a line that works" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+is "twin_untied (stopped in the copying): after which the half copy is gone too" ".ai-containers made sums" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 for how in rm mv; do
   team_twin; before="$(all_in "$TWIN")"; ln "$TWIN/sandbox.sh" "$TMP/outside/tied.$how"; twin
   if [[ "$how" == rm ]]; then printf '#!/bin/sh\nexit 1\n' > "$TMP/stops/rm"; else rm "${TMP:?}/stops/rm"; printf '#!/bin/sh\ncase "$1" in */untied) exit 1 ;; esac\nexec %q "$@"\n' "$(type -P mv)" > "$TMP/stops/mv"; fi; chmod +x "$TMP/stops/"*
   undo() { typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; (unset -f chmod cp rm mv; PATH="${1:-}$PATH"; hash -r; eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; }
-  undo "$TMP/stops:"; twin
-  if [[ "$how" == rm ]]; then is "twin_untied (stopped at the end): a container gets the folder, with all that was in it" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+  undo "$TMP/stops:"
+  if [[ "$how" == rm ]]; then mkdir "$P/.sets/1/launcher/team/tied-by-me"; chmod 444 "$TMP/outside/tied.rm"; fi
+  twin
+  if [[ "$how" == rm ]]; then
+    is "twin_untied (stopped at the end): a container gets the folder, with all that was in it" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+    is "twin_untied (stopped at the end): and what was left of the old one goes, with no other name" ".ai-containers made sums tied-by-me" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    is "twin_untied (stopped at the end): of the file that it was tied to nothing changes" "-r--r--r-- 1" "$(ls -l "$TMP/outside/tied.rm" | awk '{ print substr($1, 1, 10), $2 }')"
   else
     is "twin_untied (stopped between): no container gets a set without it" "2|" "$OUT"
     says "twin_untied (stopped between): and it is said where it lies" "ERROR: $TWIN is not there any more, and a command that was stopped left it at $P/.sets/1/launcher/team/tied"
