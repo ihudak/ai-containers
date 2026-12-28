@@ -815,7 +815,7 @@ is "star: it is there, the one beside it is not, and nothing is said" "* odd/* .
 world long_path; mkdir -p "$TMP/orig/$(printf 'p%.0s' {1..200})/$(printf 'q%.0s' {1..200})"; mv "$O" "$TMP/orig"/p*/q*/; O="$(echo "$TMP/orig"/p*/q*/long_path)"
 max="$(getconf PATH_MAX / 2>/dev/null)" || max=4096
 for f in ignored mixed; do
-  ( mkdir "$O/$f"; cd "$O/$f" || exit; n=$(( ${#O} + 10 )); while (( n <= max + 200 )); do printf 'x\n' > 1.env; printf 'x\n' > 2.txt; mkdir "$(printf 'd%.0s' {1..100})"; cd ./d* || exit; n=$(( n + 101 )); done; printf 'x\n' > last.env; printf 'x\n' > last.txt; chmod 700 . ) 2>/dev/null
+  ( mkdir "$O/$f"; cd "$O/$f" || exit; n=$(( ${#O} + 10 )); while (( n <= max + 100 )); do printf 'x\n' > 1.env; printf 'x\n' > 2.txt; mkdir "$(printf 'd%.0s' {1..100})"; cd ./d* || exit; n=$(( n + 101 )); done; printf 'x\n' > last.env; printf 'x\n' > last.txt; chmod 700 . ) 2>/dev/null
 done
 want="$(cd "$O" && find ignored mixed ! -path 'mixed/*.txt' | LC_ALL=C sort)"
 [[ ! -e "$O/$(tail -n 1 <<< "$want")" && "$want" == *last.env* ]] || fail "long_path: the premise, a path beyond $max"
@@ -994,13 +994,14 @@ refused "strange: what cannot be taken away" 5 "" "there is no copy, since git o
 world long_s; gitlike "$O/x" HEAD; for f in $'x/object\xc5\xbf/keep' $'x/ref\xc5\xbf/heads/.keep'; do mkdir -p "$O/${f%/*}"; : > "$O/$f"; done; g "$O" add -f x; g "$O" commit -qm x; g "$O" push -q origin main
 make
 is "long_s: names that a Mac's disk takes for objects and refs" "0 $([[ -e "$O/x/objects" ]] && echo 1 || echo 0)" "$RC $(grep -c '^WARNING: the branch, as it is on this machine, has folders that git takes for repositories (1).*: x$' "$TMP/err")"
-# A path that is as long as it can be, and longer in the copy.
-world long_path; f="$(getconf PATH_MAX /)"; i="$O"; ( cd "$O" && while (( ${#i} + 60 < f )); do n="$(printf '%050d' 0)"; mkdir "$n" && cd "$n" || exit 1; i+="/$n"; done; n="$(printf "%0$(( f - ${#i} - 8 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
+# A path that is as long as it can be, and longer in the copy. Counted without links, as copy-make.sh has it:
+# a TMPDIR that leads through one is longer than that, or shorter.
+world long_path; f="$(getconf PATH_MAX /)"; i="$(p_realdir "$O")"; ( cd "$O" && while (( ${#i} + 60 < f )); do n="$(printf '%050d' 0)"; mkdir "$n" && cd "$n" || exit 1; i+="/$n"; done; n="$(printf "%0$(( f - ${#i} - 8 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
 make
 [[ "$RC" == 5 || "$RC" == 0 ]] && pass "long_path: a container can make it, so that is what the status says" || fail "long_path: a container can make it, so that is what the status says: $RC, $(said | cut -c1-400)"
 
 # The system counts bytes, and bash letters.
-world long_letters; f="$(getconf PATH_MAX /)"; i="$(printf '%s' "$O" | wc -c)"; n="$(printf '%025d' 0 | sed 's/0/ü/g')"; ( cd "$O" && while (( i + 60 < f )); do mkdir "$n" && cd "$n" || exit 1; : > a.env; i=$(( i + 51 )); done; n="$(printf "%0$(( f - i - 3 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
+world long_letters; f="$(getconf PATH_MAX /)"; i="$(p_realdir "$O" | tr -d '\n' | wc -c)"; n="$(printf '%025d' 0 | sed 's/0/ü/g')"; ( cd "$O" && while (( i + 60 < f )); do mkdir "$n" && cd "$n" || exit 1; : > a.env; i=$(( i + 51 )); done; n="$(printf "%0$(( f - i - 3 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
 make
 is "long_letters: what is too long in the copy is not there, the rest is" "0 1 1" "$RC $(grep -c '^WARNING: not in the copy, since the path is too long there: ' "$TMP/err") $([[ -e "$C/$n/$n/a.env" ]] && echo 1)"
 
