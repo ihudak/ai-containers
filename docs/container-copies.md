@@ -533,14 +533,14 @@ Three things to know:
 
 ### Git in a copy on your machine
 
-Your editor runs git by itself when you open a folder, and an agent has written there. So a copy on your machine has only the few settings that git needs: names and mail addresses, line endings, the addresses of your servers, which branches a fetch gets, and Git LFS and git-crypt if you use them. It has no hooks.
+Your editor runs git by itself when you open a folder, and an agent has written there. So a copy on your machine has only the few settings that git needs: names and mail addresses, line endings, which branches there are on the server, and Git LFS and git-crypt if you use them. It has no hooks, and it does not know the addresses of your servers.
 
 Everything else counts only in the container: your shortcuts (`alias`), `pull.rebase`, `core.hooksPath`, and what you set for `push`, `mirror` or `prune`. The container has the full settings and all hooks, as they were in your own folder.
 
 This means for you:
 
-- **Commit and push from the container,** not from the copy on your machine. There, no hook checks your commit, and with Git LFS a push can fail.
-- **Some addresses do not work on your machine.** Git keeps an address there only if it plainly leads to another machine: `https://`, `http://`, `ssh://`, `git://` or `git@server:path`, with the name of the server or a number such as `192.168.1.20`. A folder on your machine, `localhost`, the name of your own machine, or an address with a helper program (`codecommit::`, `hg::`) is left out, and the launch says so in a `WARNING:`. You cannot push or pull there. It works in the container, if the container can reach the address.
+- **Commit, fetch and push from the container,** not from the copy on your machine. There, no hook checks your commit.
+- **On your machine, git cannot fetch, pull or push in a copy.** It stops with `only-from-the-container` in the message, or with `fetch.parallel cannot be negative` if your git is older than 2.41. An editor that fetches in the background can show the same. This is on purpose. An agent can put a link in the place of a file in which git notes what it fetched, and git would then write over a file of yours. How many commits you are ahead or behind is still shown, as of the last fetch in the container. Which pull requests there are, an editor cannot show here.
 - If your own folder is a partial clone (`git clone --filter`), git in the copy on your machine cannot show older versions of files. The container can.
 - What you set there with `git config` does not reach the container, and a later launch can [warn you about it](troubleshooting.md#warnings-about-copies).
 
