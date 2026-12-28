@@ -1631,10 +1631,14 @@ _copies_not_named() {
   done
 }
 # _copies_say_work <n>, after _copies_known or _copies_see. The first three in full, the others are
-# counted in _copies_more, for copies_pick to say.
-_copies_said=0 _copies_more=0
+# counted, for copies_pick to say; the fourth is kept, since a line that says "one more" is as long.
+_copies_said=0 _copies_more=0 _copies_fourth=""
 _copies_say_work() {
-  if (( ++_copies_said > 3 )); then _copies_more=$(( _copies_more + 1 )); return 0; fi
+  if (( ++_copies_said > 3 )); then
+    (( ++_copies_more > 1 )) || _copies_fourth="$(_copies_say_this_work "$1" 2>&1)"
+  else _copies_say_this_work "$1"; fi
+}
+_copies_say_this_work() {
   if [[ -n "$_copies_certain" ]]; then _copies_say "set $1 holds unfinished work ($_copies_line) and is left alone. To go on there: $(copies_again "$1")"
   else _copies_say "set $1 could not be checked ($_copies_line), so it is left alone. To go on there: $(copies_again "$1")"; fi
   _copies_not_named "$1"
@@ -1659,7 +1663,8 @@ copies_pick() {
   local rc=0
   _copies_said=0 _copies_more=0
   _copies_pick "$@" || rc=$?
-  (( _copies_more == 0 )) || _copies_say "and $_copies_more more $( (( _copies_more == 1 )) && printf set || printf sets ) with unfinished work: ./copies.sh list"
+  if (( _copies_more == 1 )); then printf '%s\n' "$_copies_fourth" >&2
+  elif (( _copies_more > 1 )); then _copies_say "and $_copies_more more sets with unfinished work: ./copies.sh list"; fi
   return "$rc"
 }
 _copies_pick() {

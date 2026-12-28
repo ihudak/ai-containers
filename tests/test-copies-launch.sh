@@ -1090,6 +1090,10 @@ case_many_with_work() {
   launch SANDBOX_COPIES=on restricted ..
   is "many_with_work: three are said in full" "1 2 3 " "$(sed -n 's/^COPIES: set \([0-9]*\) holds unfinished work .*/\1/p' "$ERR" | tr '\n' ' ')"
   says_once "many_with_work: and how many more" "COPIES: and 2 more sets with unfinished work: ./copies.sh list"
+  rm "$SETS/bookstore/5/bookstore/work.txt"; launch SANDBOX_COPIES=on restricted ..
+  is "many_with_work: a single one more is said in full" "1 2 3 4 " "$(sed -n 's/^COPIES: set \([0-9]*\) holds unfinished work .*/\1/p' "$ERR" | tr '\n' ' ')"
+  silent_on "many_with_work: and not counted" "more sets"
+  printf 'x\n' > "$SETS/bookstore/5/bookstore/work.txt"; launch SANDBOX_COPIES=on restricted ..
   has "many_with_work: and it goes on to the next" "$SETS/bookstore/6/bookstore:/workspace/bookstore-6:rw"
 }
 
