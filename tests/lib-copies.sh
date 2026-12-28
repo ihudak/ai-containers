@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# lib-copies.sh — a copy of copy-make.sh's as its container has it, for tests without a container.
+# lib-copies.sh — a copy of copy-make.sh's as its container has it, for tests without a container;
+# and children that die before they have said anything.
 #
 # A copy's own settings keep git on the host from fetching, pulling or running anything. In the
 # container the original's settings and hooks lie over them, which copy-make.sh writes to the
@@ -25,4 +26,16 @@ copy_git() {
   git -C "$1" --git-dir="$4" --work-tree="$1" "${@:5}" || rc=1
   rm -rf "${4:?}"
   return "$rc"
+}
+
+# children_die <a copy of a script> <function>…: from now on each of these functions kills the shell
+# that calls it where that is a child of the script's, as in $( ) or < <( ). Such a child can end
+# before it has said anything: for want of memory or of processes, or by a crash, as Homebrew's bash
+# had them on a Mac without LANG. A script must not take that for the answer "none".
+children_die() {
+  local file="$1" name; shift
+  for name in "$@"; do
+    grep -q "^$name() {" "$file" && sed "s/^$name() {/told_$name() {/" "$file" > "$file.new" && cat "$file.new" > "$file" && rm -f -- "${file:?}.new" \
+      && printf '%s() { [[ "$BASHPID" == "$$" ]] || kill -KILL "$BASHPID"; told_%s "$@"; }\n' "$name" "$name" >> "$file" || return 1
+  done
 }

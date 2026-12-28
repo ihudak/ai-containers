@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# On a Mac, Homebrew's bash without a language asks macOS for the user's each time that it sets the
+# locale back, and a child of it ($( ), < <( )) can crash there: what it had to say is lost, or the
+# script ends without a word. Nothing of ours is translated, so English is as good as any.
+[[ "$OSTYPE" != darwin* || -n "${LC_ALL:-}${LANG:-}" ]] || export LANG=en_US.UTF-8
 unset CDPATH  # a relative cd follows it and prints the directory (bugs review GIT-17, GIT-20)
 
 # copies.sh — look at the sets of copies of a project, and remove them.
@@ -64,7 +68,7 @@ open_project() {
   local rc=0 dir way from=""
   copies_project "$_here" || rc=$?
   (( rc != 2 )) || exit 1
-  (( rc != 0 )) || mapfile -t sets < <(copies_sets)
+  (( rc != 0 )) || { copies_sets; sets=("${COPIES_SETS[@]}"); }
   dir="$(copies_dir)"
   # A project that has its .ai-containers in git has this script in each of its copies. Only
   # a folder right in the copies' folder counts: a container can make a .sets elsewhere.
@@ -154,7 +158,7 @@ print_table() {
 
 cmd_list() {
   local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints="" ahead="" mend=""
-  local -a found outside=() holders=()
+  local -a found outside=()
   for arg in "$@"; do
     case "$arg" in
       --sizes) sizes=1 ;;
@@ -162,11 +166,11 @@ cmd_list() {
     esac
   done
   open_project || return 0
-  while IFS=$'\t' read -r n who; do holders[n]="$who"; done < <(copies_holders)
-  [[ -z "${holders[0]:-}" ]] || silent=1
+  copies_holders
+  [[ -z "${COPIES_HOLDERS[0]:-}" ]] || silent=1
 
   for n in "${sets[@]}"; do
-    who="${holders[n]:-}" in_use="" unknown="" rc=0
+    who="${COPIES_HOLDERS[n]:-}" in_use="" unknown="" rc=0
     case "$who" in
       '') copies_inspect "$n" --kept || rc=$?
           (( rc != 3 )) || copies_inspect "$n" || true ;;

@@ -99,14 +99,15 @@ for i in 0 1 2 3 4 5 6 7 8 9; do [[ -n "$(of354 "$L354/m$i/.git" "$warn354")" ]]
 go354
 grep -qF 'could not all be searched for links that git' "$ERR" && pass "G354 … by a launch too" || fail "G354 five thousand at a launch ($(tail -5 "$ERR" | tr '\n' ' '))"
 # A search for links that takes long takes no time from the one for repositories that the session made.
-"${G[@]}" init -q "$L354/fast" || { printf 'SCAFFOLD-FAILED: G354 fast\n'; exit 1; }
+# Without the repositories of before, which take time of their own on a busy machine.
+rm -rf "$L354"; mkdir -p "$L354"; "${G[@]}" init -q "$L354/fast" || { printf 'SCAFFOLD-FAILED: G354 fast\n'; exit 1; }
 cat > "$TMP/bin/find" <<FIND
 #!/bin/sh
 if [ -e "$TMP/slow" ]; then case "\$*" in *lfs/objects*) exec sleep 60 ;; esac; fi
 exec "$(command -v find)" "\$@"
 FIND
 chmod +x "$TMP/bin/find"
-FAKE_SESSION=': > "$TMP/slow"; cd "$L354" && ln -s "$M354/x" fast/.git/FETCH_HEAD; git init -q runs && git -C runs config core.fsmonitor ./x' AI_CONTAINERS_RESCAN_SECONDS=8 go354
+FAKE_SESSION=': > "$TMP/slow"; cd "$L354" && ln -s "$M354/x" fast/.git/FETCH_HEAD; git init -q runs && git -C runs config core.fsmonitor ./x' go354
 rm -f "$TMP/bin/find" "$TMP/slow"; hash -r
 grep -qF "           $L354/runs/.git (config: core.fsmonitor)" "$ERR" && grep -qF 'could not all be searched for links that the' "$ERR" \
   && ! grep -qF 'could not all be searched for git repositories the session' "$ERR" \
@@ -129,7 +130,7 @@ rm -rf "$L354"; mkdir -p "$L354" || exit 1
 "${G[@]}" clone -q --bare "$TMP/s354" "$L354/p/.bare" 2>/dev/null && printf 'gitdir: ./.bare\n' > "$L354/p/.git" \
   && "${G[@]}" clone -q --bare "$TMP/s354" "$L354/b.git" 2>/dev/null && "${G[@]}" -C "$L354/b.git" worktree add -q main -b m1 2>/dev/null \
   && "${G[@]}" -C "$L354/b.git" worktree add -q feature/x -b m2 2>/dev/null && ln -s ../x "$L354/b.git/feature/x/l" \
-  && for r in q s1 s2 s3 u; do "${G[@]}" init -q "$L354/$r" || exit 1; done && mkdir "$L354/lib" \
+  && for r in q u; do "${G[@]}" init -q "$L354/$r" || exit 1; done && mkdir "$L354/lib" \
   || { printf 'SCAFFOLD-FAILED: G354 bare\n'; exit 1; }
 go354
 [[ "$LAUNCH_RC" == 0 && -z "$note354$warn354" ]] && pass "G354 bare repositories, and the links in checkouts that lie in one: nothing is said" \
@@ -139,7 +140,7 @@ FAKE_SESSION='cd "$L354" && l() { mkdir -p "${1%/*}" && ln -sf "$M354/profile" "
   && l p/.bare/FETCH_HEAD && l p/.bare/logs/HEAD && git init -q --bare p/.bare/modules/x && l p/.bare/modules/x/FETCH_HEAD \
   && git --git-dir=p/.bare worktree add -q -f p/w -b w 2>/dev/null && l p/.bare/worktrees/w/FETCH_HEAD \
   && l b.git/FETCH_HEAD && l b.git/logs/HEAD && : > b.git/logs/.git && l b.git/main/node_modules/.bin \
-  && l q/.git/objects/ab && l q/.git/lfs/objects/8e/bb && l q/.git/logs/refs/heads/objects/ab/x && l q/.git/objects/ef/0 \
+  && for r in s1 s2 s3; do git init -q $r; done && l q/.git/objects/ab && l q/.git/lfs/objects/8e/bb && l q/.git/logs/refs/heads/objects/ab/x && l q/.git/objects/ef/0 \
   && mkdir -p lib/objects && mv s1/.git lib/objects/ab && printf "gitdir: ../lib/objects/ab\n" > s1/.git && l lib/objects/ab/FETCH_HEAD && l lib/objects/ab/lfs/objects/8e/bb \
   && mv s2/.git q/.git/objects/cd && printf "gitdir: ../q/.git/objects/cd\n" > s2/.git && l q/.git/objects/cd/FETCH_HEAD \
   && mv s3/.git lib/x && printf "gitdir: ../lib/x\n" > s3/.git && l lib/x/FETCH_HEAD && chmod 311 lib/x \
@@ -147,7 +148,7 @@ FAKE_SESSION='cd "$L354" && l() { mkdir -p "${1%/*}" && ln -sf "$M354/profile" "
 chmod 755 "$L354/lib/x" "$L354/u/.git"
 in354() {  # <what> <git directory> <text>…: each stands in its lines
   local what="$1" lines t; lines="$(of354 "$L354/$2" "$warn354")"; shift 2
-  for t; do [[ "$lines" == *"$t"* ]] || { fail "G354 $what: not named: $t (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$lines" | cut -c1-500))"; return; }; done
+  for t; do [[ "$lines" == *"$t"* ]] || { fail "G354 $what: not named: $t (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$lines" | cut -c1-500); stderr ends: $(tail -3 "$ERR" | tr '\n' ' ' | cut -c1-300))"; return; }; done
   pass "G354 $what"
 }
 in354 "after the session, in a bare repository that was there: FETCH_HEAD, a logs/, a submodule and a worktree that it made" \
@@ -240,6 +241,12 @@ if [[ -z "$back355" ]]; then
   [[ "$(grep -F "           $D355/p/.git/config (" <<<"$warn355")" == *'(a link, or no file any more)' ]] && pass "G355 … a link in the place of the config" \
     || fail "G355 a link for a config ($(tr '\n' ' ' <<<"$warn355" | cut -c1-500))"
 fi
+# A file in the place of a folder .git, as the host's git submodule absorbgitdirs puts it there: the
+# settings cannot be put back, and what comes after that is checked all the same.
+FAKE_SESSION='cd "$D355" && mv q/.git moved && printf "gitdir: ../moved\n" > q/.git && git init -q made && git -C made config core.fsmonitor ./x' go355
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF "           $D355/made/.git (config: core.fsmonitor)" "$ERR" && { [[ -z "$back355" ]] || grep -qF 'could NOT be put back' "$ERR"; } \
+  && pass "G355 a .git folder that became a file while the container ran ends no launch, and keeps no check from its turn" \
+  || fail "G355 a .git folder that became a file (rc=$LAUNCH_RC; stderr ends: $(tail -4 "$ERR" | tr '\n' ' ' | cut -c1-500))"
 rm -rf "$D355"
 
 # ── G356: FETCH_HEAD as a mount of its own ───────────────────────────────────
