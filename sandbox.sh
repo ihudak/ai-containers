@@ -3205,10 +3205,16 @@ _bind_read() {
 # _lc <variable> <text>: sets it to the text in small letters, as git and a disk that ignores
 # case take them, whatever your language does with them: in Turkish the small I is no i, so
 # .GIT, which is .git there, was none here, and was not protected. Letters beyond ASCII stay.
-_lc() { local LC_ALL=C; printf -v "$1" %s "${2,,}"; }
+_lc() {
+  local LC_ALL=C
+  printf -v "$1" %s "${2,,}"
+}
 # _like <text> <pattern>: whether the text in such letters matches it.
 # shellcheck disable=SC2053  # a pattern
-_like() { local LC_ALL=C; [[ "${1,,}" == $2 ]]; }
+_like() {
+  local LC_ALL=C
+  [[ "${1,,}" == $2 ]]
+}
 
 # _overlay_buildable <launcher> <its destination> <mount source> <mount destination>:
 # can docker be handed the overlay and every pin between the mount root and it,

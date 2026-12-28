@@ -2242,31 +2242,31 @@ SANDBOX_GIT_MAX=5 EXTRA_MOUNTS="$D326 $D326/node_modules/ro:ro" launch "$TMP/app
   || fail "G326 nested read-only mount (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -1))"
 rm -rf "$D326" "$TMP/bin326"
 
-# ── G327: a .git written .GIT, in the user's language ────────────────────────
+# ── G353: a .git written .GIT, in the user's language ────────────────────────
 # Where a disk ignores case .GIT is .git to git. Its names were folded as the user's language does
 # it, by bash and by find alike, and in Turkish the small I is no i: a .GIT that lost its HEAD in a
 # session, and a file .GIT, were not found and what they lead to was not protected. No disk here
 # ignores case, so a launcher that takes this one for such a disk stands in for it.
-langs327=(C); while IFS= read -r l327; do langs327+=("$l327"); done < <(locale -a 2>/dev/null | LC_ALL=C grep -iE '^(tr_TR|az_AZ|de_DE)\.utf-?8$')
-[[ " ${langs327[*]} " == *' tr_TR'* ]] || printf 'NOTE: no Turkish locale here (tr_TR.UTF-8), so G327 is asked in %s alone\n' "${langs327[*]}"
-cp -p "$LAUNCHER/sandbox.sh" "$TMP/sandbox.327" \
-  && awk '{ print } $0 == "_ci_path() {" { print "  return 0" }' "$TMP/sandbox.327" > "$LAUNCHER/sandbox.sh" \
-  && ! cmp -s "$LAUNCHER/sandbox.sh" "$TMP/sandbox.327" || { printf 'SCAFFOLD-FAILED: G327 launcher\n'; exit 1; }
-for l327 in "${langs327[@]}"; do
-  D327="$TMP/up327-$l327" W327="/workspace/up327-$l327"
-  "${G[@]}" init -q "$D327" && mv "$D327/.git" "$D327/x" && mv "$D327/x" "$D327/.GIT" && mv "$D327/.GIT/HEAD" "$D327/.GIT/H" \
-    && mkdir -p "$D327/sub" "$D327/node_modules" && "${G[@]}" init -q --separate-git-dir="$D327/node_modules/g" "$TMP/sep327-$l327" \
-    && printf 'gitdir: ../node_modules/g\n' > "$D327/sub/.GIT" || { printf 'SCAFFOLD-FAILED: G327\n'; exit 1; }
-  LC_ALL="$l327" EXTRA_MOUNTS="$D327" launch "$TMP/app"
-  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$D327/.GIT/config:$W327/.GIT/config:ro" && has_mount "$D327/.GIT/hooks:$W327/.GIT/hooks:ro" \
-    && pass "G327 a repository written .GIT, without its HEAD, is protected ($l327)" \
-    || fail "G327 a repository written .GIT, without its HEAD, is protected ($l327; rc=$LAUNCH_RC; $(grep -c up327 <<<"$(mounts)") mounts; $(grep -F ERROR "$ERR" | head -1))"
-  has_mount "$D327/node_modules/g/config:$W327/node_modules/g/config:ro" \
-    && pass "G327 and one that a file .GIT leads to ($l327)" || fail "G327 and one that a file .GIT leads to ($l327; $(mounts | grep up327 | head -3 | tr '\n' ' '))"
-  got327="$(export LC_ALL="$l327"; x="" y=""; for f in _lc _like _case_flip; do load_fn "$f"; done; _lc x "A/.GIT/INFO"; _case_flip y "config"; _like "A/.GIT" '*/.git' && printf '%s %s yes' "$x" "$y")"
-  [[ "$got327" == "a/.git/info CONFIG yes" ]] && pass "G327 names are folded as git's are ($l327)" || fail "G327 names are folded as git's are ($l327: $got327)"
+langs353=(C); while IFS= read -r l353; do langs353+=("$l353"); done < <(locale -a 2>/dev/null | LC_ALL=C grep -iE '^(tr_TR|az_AZ|de_DE)\.utf-?8$')
+[[ " ${langs353[*]} " == *' tr_TR'* ]] || printf 'NOTE: no Turkish locale here (tr_TR.UTF-8), so G353 is asked in %s alone\n' "${langs353[*]}"
+cp -p "$LAUNCHER/sandbox.sh" "$TMP/sandbox.353" \
+  && awk '{ print } $0 == "_ci_path() {" { print "  return 0" }' "$TMP/sandbox.353" > "$LAUNCHER/sandbox.sh" \
+  && ! cmp -s "$LAUNCHER/sandbox.sh" "$TMP/sandbox.353" || { printf 'SCAFFOLD-FAILED: G353 launcher\n'; exit 1; }
+for l353 in "${langs353[@]}"; do
+  D353="$TMP/up353-$l353" W353="/workspace/up353-$l353"
+  "${G[@]}" init -q "$D353" && mv "$D353/.git" "$D353/x" && mv "$D353/x" "$D353/.GIT" && mv "$D353/.GIT/HEAD" "$D353/.GIT/H" \
+    && mkdir -p "$D353/sub" "$D353/node_modules" && "${G[@]}" init -q --separate-git-dir="$D353/node_modules/g" "$TMP/sep353-$l353" \
+    && printf 'gitdir: ../node_modules/g\n' > "$D353/sub/.GIT" || { printf 'SCAFFOLD-FAILED: G353\n'; exit 1; }
+  LC_ALL="$l353" EXTRA_MOUNTS="$D353" launch "$TMP/app"
+  [[ "$LAUNCH_RC" == 0 ]] && has_mount "$D353/.GIT/config:$W353/.GIT/config:ro" && has_mount "$D353/.GIT/hooks:$W353/.GIT/hooks:ro" \
+    && pass "G353 a repository written .GIT, without its HEAD, is protected ($l353)" \
+    || fail "G353 a repository written .GIT, without its HEAD, is protected ($l353; rc=$LAUNCH_RC; $(grep -c up353 <<<"$(mounts)") mounts; $(grep -F ERROR "$ERR" | head -1))"
+  has_mount "$D353/node_modules/g/config:$W353/node_modules/g/config:ro" \
+    && pass "G353 and one that a file .GIT leads to ($l353)" || fail "G353 and one that a file .GIT leads to ($l353; $(mounts | grep up353 | head -3 | tr '\n' ' '))"
+  got353="$(export LC_ALL="$l353"; x="" y=""; for f in _lc _like _case_flip; do load_fn "$f"; done; _lc x "A/.GIT/INFO"; _case_flip y "config"; _like "A/.GIT" '*/.git' && printf '%s %s yes' "$x" "$y")"
+  [[ "$got353" == "a/.git/info CONFIG yes" ]] && pass "G353 names are folded as git's are ($l353)" || fail "G353 names are folded as git's are ($l353: $got353)"
 done
-cp -p "$TMP/sandbox.327" "$LAUNCHER/sandbox.sh"; rm -rf "$TMP"/up327-* "$TMP"/sep327-*
+cp -p "$TMP/sandbox.353" "$LAUNCHER/sandbox.sh"; rm -rf "$TMP"/up353-* "$TMP"/sep353-*
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"
