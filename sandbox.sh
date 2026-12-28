@@ -7836,6 +7836,85 @@ _ro_files_restore() {
   done
 }
 
+# On a Mac a read-only mount of a single file does not hold: the container reaches it under another
+# spelling (.git/CONFIG), and under its own once git on the host has put a new file in its place
+# (_ro_files_snapshot, _ro_watch). In a copy, which people are told to open in an editor meanwhile,
+# the files that are read-only one by one are locked on this disk as well (chflags uchg), for as
+# long as the container runs: nobody can write, replace, rename or remove one then, not by any
+# name, and git on the host neither, which says "could not write config file". Not in your own
+# folder, where your own git config would fail. Linux has no such lock for an ordinary user.
+#   Which files a launch locks is on record beside the set's others (`locked`, with a NUL behind
+# each name) before it locks one, so that where the launcher was killed the next launch of the set
+# can take the locks off, and a lock of yours is never taken off: what is locked already is left
+# out. While a container goes on without its launcher, they stay.
+#
+# _copy_of <path>: sets _co_set, the folder of the set of this launch that has it, and _co_rec, the
+# one with the set's records. 1 where it is in none.
+_co_set="" _co_rec=""
+_copy_of() {
+  local k
+  local -a sets=(${_launch_held[@]+"${_launch_held[@]}"})
+  if [[ -n "${_launch_set:-}" ]]; then sets+=("$COPIES_PROJECT" "$_launch_set"); fi
+  for (( k = 0; k < ${#sets[@]}; k += 2 )); do
+    _co_set="${sets[k]}/${sets[k+1]}" _co_rec="${sets[k]}/.sets/${sets[k+1]}"
+    [[ "$1" != "$_co_set"/* ]] || return 0
+  done
+  return 1
+}
+# _copy_lock: right before docker run, after everything that is made or read there.
+_copy_locked=()              # the sets with a lock of this launch: folder, records
+_copy_lock() {
+  local f i rec why=""
+  local -a all=() of=() is=() lock=()
+  local -A dealt=()
+  [[ "$OSTYPE" == darwin* && -x /usr/bin/chflags ]] || return 0
+  for f in ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}; do
+    if [[ -n "${dealt[$f]:-}" || ! -f "$f" || -L "$f" || ! -O "$f" ]] || ! _copy_of "$f"; then continue; fi
+    dealt[$f]=1; all+=("$f"); of+=("$_co_rec")
+    if [[ -z "${dealt["=$_co_rec"]:-}" ]]; then dealt["=$_co_rec"]=1; _copy_locked+=("$_co_set" "$_co_rec"); fi
+  done
+  (( ${#all[@]} )) || return 0
+  mapfile -t is < <(cd / && LC_ALL=C /usr/bin/stat -f %Sf -- "${all[@]}" 2>/dev/null)
+  if (( ${#is[@]} != ${#all[@]} )); then why="their flags cannot be read"
+  else
+    for i in "${!all[@]}"; do
+      [[ ",${is[i]}," != *,[us]chg,* ]] || continue
+      if { printf '%s\0' "${all[i]}" >> "${of[i]}/locked"; } 2>/dev/null; then lock+=("${all[i]}")
+      else why="nothing can be recorded in ${of[i]}"; fi
+    done
+    (( ${#lock[@]} == 0 )) || f="$(cd / && LC_ALL=C /usr/bin/chflags -h uchg "${lock[@]}" 2>&1)" || why="${f%%$'\n'*}"
+  fi
+  [[ -n "$why" ]] || return 0
+  printf 'NOTE: the settings of the copies could not all be locked on this disk (%s).\n' "$(_term "$why")" >&2
+  printf '      So a container can write them past its read-only mounts; what it changed there is named, or\n' >&2
+  printf '      put back, when it has ended. Run no git in the copies on your computer before that.\n' >&2
+}
+# _copy_unlock <folder of a set> <its records>: takes the locks off that a launch put there. Only from
+# a file of yours in the set, by a way that has no link in it.
+_copy_unlock() {
+  local f way
+  local -a was=() off=()
+  [[ -f "$2/locked" && ! -L "$2/locked" ]] || return 0
+  if [[ "$OSTYPE" == darwin* && -x /usr/bin/chflags ]]; then
+    { mapfile -d '' -t was < "$2/locked"; } 2>/dev/null || true
+    for f in ${was[@]+"${was[@]}"}; do
+      [[ "$f" == "$1"/* && -f "$f" && ! -L "$f" && -O "$f" ]] && _cd_phys way "${f%/*}" && [[ "$way" == "${f%/*}" ]] || continue
+      off+=("$f")
+    done
+    if (( ${#off[@]} )) && ! (cd / && /usr/bin/chflags -h nouchg "${off[@]}") 2>/dev/null; then
+      printf 'WARNING: some files in %s are still locked, as they were while the container ran. To end that:\n' "$(_term "$1")" >&2
+      printf '         chflags -R nouchg %s\n' "$(_q "$1")" >&2
+    fi
+  fi
+  rm -f -- "${2:?}/locked" 2>/dev/null || true
+}
+# _copy_unlock_all: what this launch has locked, once.
+_copy_unlock_all() {
+  local i
+  for (( i = 0; i < ${#_copy_locked[@]}; i += 2 )); do _copy_unlock "${_copy_locked[i]}" "${_copy_locked[i+1]}"; done
+  _copy_locked=()
+}
+
 # _git_set_new <settings as they were> <as they are> <out>: what in the second file makes git run
 # programs, by _git_exec_keys, and is not set so in the first; or that git cannot read it.
 _git_set_new() {
@@ -9132,7 +9211,10 @@ _launch_copies_give_back() {
       case "${COPIES_OUT[0]:-}" in running|exited) break ;; esac
       sleep 0.5
     done
+    # The locks stay for as long as an agent is in there; the next launch of the set takes them off.
+    [[ "${COPIES_OUT[0]:-}" != running ]] || _copy_locked=()
   fi
+  _copy_unlock_all
   copies_release || true
   for (( end = 0; end < ${#_launch_held[@]}; end += 2 )); do
     COPIES_PROJECT="${_launch_held[end]}"
@@ -10658,6 +10740,7 @@ run_container() {
     _run_ownlab+=(--label "ai-containers.copyset=${_run_sets%,}")
   fi
   _run_name="$container_name"
+  _copy_lock
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
@@ -10688,6 +10771,7 @@ run_container() {
     -w "$workdir" \
     "$image_name" || _run_rc=$?
   _run_name=""
+  _copy_unlock_all
   _ro_files_restore
   _ro_watch_say
   _git_after_session
@@ -10866,6 +10950,7 @@ _launch_in_copies() {
   [[ -n "$number" ]] || copies_project "$_here" --make "${_copied_from[@]}" || exit 1
   copies_pick "$_copies_want" || exit 1
   _launch_set="$COPIES_SET"
+  _copy_unlock "$COPIES_PROJECT/$_launch_set" "$COPIES_PROJECT/.sets/$_launch_set"
 
   # The working directory has the set's number in its name: agents keep their
   # conversations by that path, in a home that all containers of a group share.
@@ -11298,6 +11383,7 @@ _launch_copies_hold() {
     if (( rc == 1 )); then taken="$n/$(copies_holder "$n" || printf 'a launch')"; fi
     (( rc == 0 )) || return "$rc"
     _launch_held+=("$COPIES_PROJECT" "$n")
+    _copy_unlock "$COPIES_PROJECT/$n" "$COPIES_PROJECT/.sets/$n"
     # From here on somebody works in it, so what was found in it before does not count.
     copies_got "$n"
     held+="${held:+, }$n"

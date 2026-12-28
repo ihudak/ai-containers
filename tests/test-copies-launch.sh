@@ -23,7 +23,7 @@ cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
-  for_container read_only_copy mounts_file own_settings links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
+  for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -50,7 +50,9 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copies-launch-test.XXXXXX")" || scaffold "mkte
 TMP="$(p_realdir "$TMP")"
 [[ -n "$TMP" ]] || scaffold "the temporary folder has no path"
 TMP_OWNER="$BASHPID"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chmod -R u+rwX "${TMP:?}"; rm -rf "${TMP:?}"; } 2>/dev/null' EXIT
+# On a Mac a launch locks files of a copy, and one that was killed leaves them so.
+unlocked() { [[ "$OSTYPE" != darwin* || ! -e "${1:?}" ]] || /usr/bin/chflags -R nouchg "$1" 2>/dev/null; }
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { unlocked "${TMP:?}"; chmod -R u+rwX "${TMP:?}"; rm -rf "${TMP:?}"; } 2>/dev/null' EXIT
 # All of it runs in here: git finds no repository above, and a path that came out empty
 # leads to nothing of yours.
 mkdir "$TMP/here" && cd "$TMP/here" || scaffold "cd"
@@ -224,6 +226,7 @@ project() {
 HOME_DIR="$TMP/home" DEV="$TMP/home/dev" LAUNCHER="" FAKE="$TMP/fake"
 world() {
   local r
+  unlocked "$HOME_DIR"
   rm -rf "${HOME_DIR:?}" "${FAKE:?}"
   mkdir -p "$FAKE" "$DEV/vault/.obsidian" "$HOME_DIR/.ai-containers"
   LAUNCHER="$DEV/bookstore/.ai-containers"
@@ -1480,6 +1483,11 @@ case_own_settings() {
   printf 'f=%q/CONFIG; [[ "$f" -ef %q/config ]] || f=%q/config\nprintf "[core]\\n\\tfsmonitor = ./planted\\n" >> "$f"; echo x > %q/../new; : > %q; exec sleep 20\n' "$git" "$git" "$git" "$git" "$FAKE/planted" > "$FAKE/session"
   if start planted SANDBOX_COPIES=on restricted ..; then signal KILL; wait "$STARTED" 2>/dev/null; fi
   rm "$FAKE/session"; rm -f "$FAKE/state"
+  if [[ "$OSTYPE" == darwin* ]]; then
+    is "own_settings: on a Mac it cannot, since the file is locked" "" "$(git config --file "$git/config" core.fsmonitor)"
+    # As on a disk that knows no such lock.
+    unlocked "$git"; git config --file "$git/config" core.fsmonitor ./planted
+  fi
   is "own_settings: the premise: it is still there" ./planted "$(git config --file "$git/config" core.fsmonitor)"
   launch SANDBOX_COPIES=on restricted ..
   has "own_settings: the next launch has another set" ai-containers.copyset=bookstore/2
@@ -1523,6 +1531,80 @@ case_own_settings() {
   rm "$FAKE/session"; rm -f "$FAKE/state"
   launch SANDBOX_COPIES=on restricted ..
   says_once "own_settings: and by the next launch, where the launcher was killed" "WARNING: ${git%/.git}/other/.git is of another repository in this copy, and has"
+}
+# locks: which of the copy's files are locked, by their names below .git.
+locks() { (cd "$1" && /usr/bin/find . -flags +uchg -print | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' '); }
+case_locked() {
+  # On a Mac a read-only mount of one file does not hold it: it has another name there
+  # (.git/CONFIG), and git on the host puts a new file in its place. So those of a copy are locked
+  # on the disk while the container runs.
+  local copy="$SETS/bookstore/1/bookstore/.git" recs="$SETS/bookstore/.sets/1" all signal state was
+  if [[ "$OSTYPE" != darwin* ]]; then echo "SKIP: locked: chflags, which only a Mac has"; return; fi
+  world; with_submodule
+  all="commondir config config.worktree modules/lib/commondir modules/lib/config modules/lib/config.worktree "
+  cat > "$FAKE/session" <<SESSION
+cd '$copy' || exit 9
+/usr/bin/find . -flags +uchg -print | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' ' > '$FAKE/locked'
+for f in config CONFIG commondir modules/lib/config modules/LIB/Config; do
+  { echo x >> "\$f"; } 2>/dev/null && echo "wrote \$f"
+  { : > "\$f"; } 2>/dev/null && echo "emptied \$f"
+  chmod 600 "\$f" 2>/dev/null && echo "chmod \$f"
+  mv "\$f" gone 2>/dev/null && echo "moved \$f"
+  { echo y > new; mv -f new "\$f"; } 2>/dev/null && echo "replaced \$f"
+  ln -sf /etc/hosts "\$f" 2>/dev/null && echo "linked \$f"
+  ln "\$f" hard 2>/dev/null && echo "a second name for \$f"
+  rm -f "\$f" 2>/dev/null && echo "removed \$f"
+done > '$FAKE/done'
+git config --file config user.name x 2> '$FAKE/git-said' && echo "git wrote it" >> '$FAKE/done'
+exit 4
+SESSION
+  launch SANDBOX_COPIES=on restricted ..
+  is "locked: while the container runs, what is read-only one by one is locked, in a submodule too" "$all" "$(cat "$FAKE/locked")"
+  is "locked: nothing gets past it, by any name, and git on this machine does not either" "" "$(cat "$FAKE/done")"
+  is "locked: git says so" "error: could not write config file config: Operation not permitted" "$(cat "$FAKE/git-said")"
+  is "locked: afterwards nothing is, with no word of it, and the launch ends as its container did" "4 " "$RC $(locks "$copy")$(ls "$recs/locked" 2>/dev/null)"
+  silent_on "locked: nothing is said of settings that changed" "changed while the container ran"
+  # Yours stay, one that you locked too.
+  printf ':\n' > "$FAKE/session"
+  /usr/bin/chflags uchg "$copy/config.worktree"; g "$DEV/lib" config user.name me
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/lib" restricted .. --copy 1
+  is "locked: a file that you have locked stays so" "0 config.worktree " "$RC $(locks "$copy")"
+  /usr/bin/chflags nouchg "$copy/config.worktree"
+  cat > "$FAKE/session" <<< "/usr/bin/find '$DEV' -flags +uchg -print > '$FAKE/locked'"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/lib" restricted .. --copy 1
+  is "locked: nothing in a folder of yours is, where your own git config would fail" "" "$(cat "$FAKE/locked")"
+  # Every way out of a launch.
+  printf 'exit 125\n' > "$FAKE/session"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: docker fails: nothing is" "125 " "$RC $(locks "$copy")"
+  printf ': > "%s/running"; exec sleep 20\n' "$FAKE" > "$FAKE/session"
+  for signal in HUP TERM; do for state in exited running; do
+    if start running SANDBOX_COPIES=on restricted .. --copy 1; then
+      is "locked: the premise: they are ($signal, $state)" "$all" "$(locks "$copy")"
+      echo "$state" > "$FAKE/state"; signal "$signal"; ends
+      # Where the container goes on, somebody can still write there.
+      was=""; [[ "$state" != running ]] || was="$all"
+      is "locked: $signal, and the container is $state: they are as that says" "$was" "$(locks "$copy")"
+    fi
+    rm -f "$FAKE/state"
+  done; done
+  if start running SANDBOX_COPIES=on restricted .. --copy 1; then signal KILL; wait "$STARTED" 2>/dev/null; fi
+  rm "$FAKE/session"; rm -f "$FAKE/state"
+  is "locked: the launcher was killed: they still are" "$all" "$(locks "$copy")"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: the next launch of the set ends it, and starts" "0 " "$RC $(locks "$copy")$(ls "$recs/locked" 2>/dev/null)"
+  # Of its record it believes only what can be true.
+  : > "$DEV/mine"; /usr/bin/chflags uchg "$DEV/mine"; ln -s "$DEV" "$copy/way"
+  printf '%s\0' "$DEV/mine" "$copy/way/mine" "$copy/../../../../../dev/mine" > "$recs/locked"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: no lock of yours goes by what stands in the record" "0 mine " "$RC $(cd "$DEV" && /usr/bin/find mine -flags +uchg | tr '\n' ' ')"
+  /usr/bin/chflags nouchg "$DEV/mine"; rm "$copy/way"
+  # A disk that knows no such lock.
+  # shellcheck disable=SC2016  # the launcher's to expand
+  in_the_launcher 'eval "$(declare -f _copy_lock | sed "s#/usr/bin/chflags -h uchg#eval echo no such thing >\&2; false#")"'
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: a disk that cannot: it starts all the same" "0 " "$RC $(locks "$copy")"
+  says_once "locked: with one line on it" "NOTE: the settings of the copies could not all be locked on this disk (no such thing"
 }
 case_links_left() {
   # What the check after a session says of a link in a .git (tests/test-git-internals-ro-links.sh)
