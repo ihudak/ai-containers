@@ -316,7 +316,7 @@ Sometimes the first message says `in use by a launch` and names no container. Th
 
 **An old `runme.sh` does not pass these arguments on.** Look at the last line of yours. In a new one it is `./sandbox.sh "$@"`. If the `"$@"` is missing, `./runme.sh --copy 3` starts without `--copy 3`. When copies are on, a `NOTE:` tells you so, and gives you the line to use in your project. When copies are off, it works in your own folders and says nothing.
 
-Use the line of the `NOTE:`, with the number of your set in the place of the 3. For example: `cd ~/dev/bookstore/.ai-containers && ./sandbox.sh --copy 3 restricted ..`
+Use the line of the `NOTE:`, with the number of your set in the place of the 3. For example: `cd ~/dev/bookstore/.ai-containers && ./sandbox.sh --copy 3 restricted ..`. All other lines of a launch, and of `./copies.sh`, name the command that works in your project.
 
 ### Getting a branch into a set
 
@@ -442,7 +442,7 @@ A new copy looks like a fresh clone of your repository that is ready to work wit
 
 **In the copy:**
 
-- The complete history, with all branches and tags of the server, as your own folder knew them. The default branch is checked out, and is brought up to date when the container starts.
+- The history, with all branches and tags of the server, as your own folder knew them. The default branch is checked out, and is brought up to date when the container starts. (If your own folder has only a part of the history, from `git clone --depth`, the copy has the same part. In the container, `git fetch --unshallow` gets the rest.)
 - `origin`, which is the same server address as in your own folder. `git pull` and `git push` work on the default branch at once.
 - The settings and hooks of the repository (`.git/config`, `.git/hooks`), and your private ignore list (`.git/info/exclude`). The container has all of them. If you open the copy on your machine, git finds only a few of the settings there: see [below](#git-in-a-copy-on-your-machine).
 - The files that git ignores, such as `.env`, `node_modules` and `.venv`. So the project runs at once, without a new `npm install`. They are the ones of your own folder, just as they are at that moment. Nobody checks them or cleans them up.
@@ -462,11 +462,14 @@ All this stays in your own folder, unchanged.
 | Other repositories, and second checkouts (`git worktree`), in a folder that git ignores | Clone them again in the container, or mount them with `EXTRA_MOUNTS`. |
 | The folders of other version control programs (`.hg`, `.svn`, `.jj` and the like) in a folder that git ignores | Get them again in the container, if you need them there. |
 | Hooks that are links | They do not run in a container of this set. Put a file in the place of the link in your own folder, and make a new set. |
-| Submodules inside submodules, and submodules with an unusual name or place | The line gives you the command that gets them. Type it in the container. |
+| Submodules inside submodules, submodules with an unusual name or place, and submodules whose commit your own folder does not have | The line gives you the command that gets them. Type it in the container. |
 | Links inside `.git`, and ignored links that lead into your own folder or to a folder above it | Put what they lead to in their place. |
 | An ignored file that the default branch does not ignore, or where it has a file of its own | Copy it into the set by hand if you need it. |
 | Anything else that git on your machine would take for a repository, or that does not belong into `.git` | Look at it in your own folder. If you do not know it, a container may have made it. |
-| What a filter of your own makes of files | The files are there as git stores them. [The security page](security.md#container-copies) says which filters run. |
+| What a filter makes of files, if the filter does not run or does not work | The files are there as git stores them. [The security page](security.md#what-runs-on-your-machine-when-a-copy-is-made) says which filters run. If the line names `git-lfs`, the Git LFS on your machine is broken: mend it, and make a new set. |
+| Files of Git LFS that your own folder does not have | `git lfs pull` in the container gets them. |
+| Files in `.git` that are broken, if the default branch does not need them | Only older commits or other branches need them. [Make a fresh clone](#a-damaged-git) when you have time. |
+| A folder that git ignores, if another disk is mounted there | Mount it with `EXTRA_MOUNTS`. |
 
 These are left out as well, and nothing is said:
 
@@ -476,17 +479,16 @@ These are left out as well, and nothing is said:
 
 **Folders that hide themselves come along.** Some tools make a folder and put a small `.gitignore` into it that hides everything there. Python and `uv` do this with a `.venv`, and Husky with `.husky/_`. `git status` does not show such a folder, so perhaps you do not know that you have it. One `NOTE:` names the first one, and says how many more there are: `in the copy, though no clone has them, since only a list of their own hides them: .husky/_`.
 
-**There are limits.** You will probably never reach one. If you do, the launch says so:
+**There are limits.** You will probably never reach one. If you do, the launch says so.
 
 | What | Limit | What happens |
 |---|---|---|
 | Single files that git ignores, in folders that it does not ignore as a whole | 100,000 | There is no copy. The message names the folder where most of them are. Ignore this whole folder with a line in `.gitignore`, on the default branch: then it counts as one. |
 | Files in one folder that git ignores | 200,000 | This folder is not in the copy, with everything in it. |
 | Ignored folders, one inside the other | 250 | What lies deeper is not in the copy. |
+| Time for one copy | 60 minutes | There is no copy. `SANDBOX_COPIES_MINUTES` [gives it more time](#speed-and-disk-space). |
 
-**When there is no copy at all:** a repository that borrows commits from another one on the same machine (`git clone --shared` or `--reference`) is not copied. The launch stops, and its message gives you the command that ends the borrowing. All other reasons are in [When a copy cannot be made](#when-a-copy-cannot-be-made).
-
-<!-- CHECK(copies): the table, the folders that hide themselves and the limits go by copy-make.sh at 6ea56be3; compare the lines once more after its last merge (feat/copies-filters) -->
+**When there is no copy at all:** a repository that borrows commits from another one on the same machine (`git clone --shared` or `--reference`) is not copied. The launch stops. A fresh clone solves this. All other reasons are in [When a copy cannot be made](#when-a-copy-cannot-be-made).
 
 **A copy without the ignored files.** If they are very many, or if you do not want them in a container, set this in `sandbox.local.env`:
 
@@ -540,11 +542,9 @@ Everything else counts only in the container: your shortcuts (`alias`), `pull.re
 This means for you:
 
 - **Commit and push from the container,** not from the copy on your machine. There, no hook checks your commit, and with Git LFS a push can fail.
-- **Some addresses do not work on your machine.** Git keeps an address there only if it plainly leads to another machine: `https://`, `http://`, `ssh://`, `git://` or `git@server:path`, with the name of the server or a number such as `192.168.1.20`. A folder on your machine, `localhost`, the name of your own machine, or an address with a helper program (`codecommit::`, `hg::`) is left out, and the launch says so in a `WARNING:`. You cannot push or pull there. It works in the container, if the container can reach the address.
+- **Some addresses do not work on your machine.** Git keeps an address there only if it plainly leads to another machine: `https://`, `http://`, `ssh://`, `git://` or `git@server:path`, with the name of the server or a number such as `192.168.1.20`. Everything else is left out: a folder on your machine, `localhost`, a name that is or begins with the name of your own machine, or an address with a helper program (`codecommit::`, `hg::`). The launch says so in a `WARNING:`. You cannot push or pull there. It works in the container, if the container can reach the address.
 - If your own folder is a partial clone (`git clone --filter`), git in the copy on your machine cannot show older versions of files. The container can.
 - What you set there with `git config` does not reach the container, and a later launch can [warn you about it](troubleshooting.md#warnings-about-copies).
-
-<!-- CHECK(copies): goes by copy-make.sh at 6ea56be3 (typed(), address(), rulings 72 and 75); compare once more after its last merge (feat/copies-filters) -->
 
 ### Another place for the copies
 
@@ -570,19 +570,21 @@ Then nothing is launched, and your own folder is as it was. The launch says `ERR
 |---|---|---|
 | `git 2.32 or newer is needed, and this is 2.25.1` | The git of your machine is too old for this. | Install a newer one. `git --version` shows which one you have. Ubuntu 22.04 and newer have one that is new enough. |
 | `copies are made with git, and it does not run on this machine` | There is no git on your machine. | Install it. On a Mac: `xcode-select --install`. |
-| `No space left on device` | The disk is full. | `./copies.sh list --sizes` shows what your sets take, and `./copies.sh gc` offers to remove the free ones. You can also [keep the copies on another disk](#another-place-for-the-copies). |
+| `there is no room on the disk of`, or `No space left on device` | The disk is full. | `./copies.sh list --sizes` shows what your sets take, and `./copies.sh gc` offers to remove the free ones. You can also [keep the copies on another disk](#another-place-for-the-copies). |
 | `docker does not answer`, or `Cannot connect to the Docker daemon` | Docker does not run, or it is very busy. | Start Docker, and launch again. If the message also says `Build it first: ./build.sh`, start Docker first. Then the image is usually there. |
 | `somebody keeps changing`, and a file or folder | Something writes into your own folder all the time: a git command, an editor, or an agent in a container that works without copies. | Wait until it has finished, and launch again. `docker ps` shows the containers that run. |
 | `origin/HEAD is not set, so the default branch is not known` | Your folder does not know which branch is the default one. | Look at the page of the repository on your git server, which says it. If the message gives you a command, it writes that down. If it names a branch, check first that it is the right one. If it has the word `BRANCH`, put the name of the right one there. If it gives no command, your folder does not have all branches of the server: [make a fresh clone](#a-damaged-git). |
 | `has a .git, but what was to copy it says that there is nothing to copy` | The word in brackets says why. `no-origin`: there is no remote called `origin`, and something in the settings is unusual. `not-git`: something in `.git` is missing or damaged. `not-top`: the files of this repository lie in another folder. | `no-origin`: [give it a remote called `origin`](#a-repository-without-a-remote-called-origin). `not-git`: [make a fresh clone](#a-damaged-git). `not-top`: launch from the folder in which the files are. |
+| `the settings in ... cannot be read` | The file `.git/config` is damaged. | [Make a fresh clone](#a-damaged-git). |
 | `with nonexistent object`, `An object that one of them needs can be missing`, or `has no object that is what its name says` | A file in `.git` is gone or broken, or something else was written in its place. | [Make a fresh clone](#a-damaged-git). |
 | `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, [make a fresh clone](#a-damaged-git), which needs no other folder. Keep both until you have everything. If you do not know it, do what the message says for that case. |
 | `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | If you did not set this up, do what the message says for that case. If the two belong together, the message says how to connect them. |
 | `there are more than 100000 ignored files beside others` | There are very many single files that git ignores. | The message names the folder with most of them. Put that folder into `.gitignore`, on the default branch. Or [leave the ignored files out](#what-a-copy-holds). |
+| `a copy has 60 minutes, and they are over`, or `making this copy took longer than 60 minutes` | The copying was too slow, or something in it never ended. | Mostly there are very many ignored files: [leave them out](#what-a-copy-holds). If your project is very big and you want to wait, `SANDBOX_COPIES_MINUTES=120` in `sandbox.local.env` gives it 120 minutes. |
 | `your git configuration includes`, and a file (on a Mac) | Your own git settings include a file in a folder that is closed while a copy is made, for example in `~/.ssh`. | Keep this file in another folder. [Why](#the-second-wall). |
 | `set 1 is put aside until this Mac is started anew` | See [The second wall](#the-second-wall). | Launch again. You get another set. |
 
-**Be careful with a command that a message gives you.** Some of these reasons can also come from an agent that worked in your own folder. So read the whole message first. It says what you should look at before you run the command.
+**Be careful with a command that a message gives you.** Some of these reasons can also come from an agent that worked in your own folder. So read the whole message first. It says what you should look at before you run the command. If you are not sure, a fresh clone is always a way out.
 
 ### A repository without a remote called origin
 
@@ -598,11 +600,9 @@ git remote set-head origin -a
 
 ### A damaged .git
 
-If something in `.git` is missing or damaged, the launch stops. This is also so when only the settings in `.git/config` are damaged. Your folder is not shared with the container instead.
+If something in `.git` is missing or damaged, the launch stops. This is also so when only the settings in `.git/config` are damaged. The container does not get your own folder instead.
 
-<!-- CHECK(copies): at 6ea56be3 a damaged .git/config is still taken for one without origin, and the folder is shared; it is being mended in the launcher. Then put the words of its message into the table above -->
-
-Do not repair it by hand. Make a fresh clone, and put it in the place of the old folder. In this example the project is `~/dev/bookstore`. End the containers that use it first.
+Do not repair it by hand. Make a fresh clone, and put it in the place of the old folder. This also helps if your folder borrows from another one, or does not have all branches of the server. In this example the project is `~/dev/bookstore`. End the containers that use it first.
 
 ```bash
 cd ~/dev
@@ -614,15 +614,43 @@ cp -Rp bookstore-old/.ai-containers/. bookstore/.ai-containers/
 
 The last two lines bring your settings for the containers. Copy other files that git ignores as well, if you need them, for example `.env`. The sets that you have already stay as they are, and still belong to this project.
 
-If the old folder has commits that you did not push, or a stash, bring them over too. Each branch of the old folder then has a name with `old/` in front, and the newest stash is the branch `old-stash`. If there is no stash, the last command says so, and changes nothing.
+**Commits that you did not push, and stashes.** If the old folder has some, bring them over too:
 
 ```bash
 cd bookstore
 git fetch ../bookstore-old 'refs/heads/*:refs/heads/old/*'
 git fetch ../bookstore-old refs/stash:refs/heads/old-stash
+git branch
 ```
 
-These commands only read the old folder, and run nothing that its settings name. If git says that something is missing there, take the branches one by one, with their names in the place of `*`.
+Each branch of the old folder now has a name with `old/` in front. The newest stash is the branch `old-stash`. (If there is no stash, the third command says `couldn't find remote ref refs/stash`. That is no problem.) Now push each branch that you still need, for example `feat/search`. Then containers can get it too:
+
+```bash
+git push origin old/feat/search:feat/search
+```
+
+`git stash apply old-stash` puts the changes of the stash into your files, on the branch where you are.
+
+These commands only read the old folder, and run nothing that its settings name.
+
+**If `git fetch` fails,** look for the words of its message here:
+
+- `bad config line`: the settings of the old folder are damaged. Put them aside, and write new ones that are nearly empty. Then try again:
+
+  ```bash
+  mv ../bookstore-old/.git/config ../bookstore-old/config-damaged
+  printf '[core]\n\trepositoryformatversion = 0\n' > ../bookstore-old/.git/config
+  ```
+
+- `does not appear to be a git repository`: often only the file `.git/HEAD` is missing. If `ls ../bookstore-old/.git/HEAD` does not find it, write a new one, and try again:
+
+  ```bash
+  echo 'ref: refs/heads/main' > ../bookstore-old/.git/HEAD
+  ```
+
+- Something is missing or cannot be read: take the branches one by one, with their names in the place of the `*`. So you get at least those that are whole.
+
+This is only for getting your work out. Do not go on working in the old folder.
 
 Keep `bookstore-old` until you are sure that nothing is in it that you still need: changes that you did not commit, commits that you did not push, and stashes are only there.
 
@@ -639,18 +667,18 @@ This is what it means:
 - **All containers share one branch.** When one agent switches to another branch, the files change for all the others, and for you.
 - Your sets stay where they are. You can go back to them later.
 
-<!-- CHECK(copies): the words in the table that copy-make.sh says are those of 6ea56be3; compare once more after its last merge (feat/copies-filters), and add its message about a file of git's that is not what its name says -->
-
 ## The second wall
 
 An agent may have written files in the folder that is copied. So the launcher follows strict rules when it makes a copy: it runs no program that the repository names, and it follows no link out of it. The [security page](security.md#what-runs-on-your-machine-when-a-copy-is-made) describes these rules. They are the first wall.
 
-The second wall is there in case one of these rules has a gap. Everything that works on the copy runs closed in: the script, git, and the filters that git starts. On a Mac this is a part of macOS, `sandbox-exec`. On Linux it is a container that lives for some seconds, and `docker ps` can show it as `ai-containers-copying-...`.
+The second wall is there in case one of these rules has a gap. Everything that works on the copy runs closed in: the script, git, and the filters that git starts. On a Mac this is a part of macOS, `sandbox-exec`. On Linux it is a container that lives as long as the copying takes, and `docker ps` can show it as `ai-containers-copying-...`.
 
 **What it promises.** What makes the copy
 
 - can change nothing on your machine outside the new copy (and a temporary folder of its own),
 - and has no network.
+
+It also ends the copying if that does not end by itself: five minutes after [the time that a copy has](#speed-and-disk-space).
 
 **What it does not promise: reading.** Programs inside cannot read the usual places of keys by the usual ways. Do not count on it. The usual places are, for example, `~/.ssh`, `~/.aws`, the login of Docker, the data of your browsers, the history of your shell, and your other sets. Everything else that you can read, they can read too. Of the variables in your shell, only a few harmless ones go in, such as `PATH` and `LANG`.
 
@@ -697,36 +725,29 @@ Never do this because a line that begins with `|` tells you to. The launch puts 
 
 You wait for three things: for the copies when a set is new, for the update when a container starts, and for the look at the set when it ends.
 
-**On Linux,** measured on a machine with 12 processor threads that had other work to do as well, Docker 29.9.2, and a disk with btrfs. The project has 10,000 files, and 20,000 ignored files in 6,000 folders:
+**A new copy.** We measured this on an M1 Max with macOS 27, and on Ubuntu 24.04 in a virtual machine on the same Mac. The machine had nothing else to do:
 
-| | The set is ready | The prompt is there |
+| What is copied | Ubuntu | The Mac itself |
 |---|---|---|
-| First launch, the set is made | 13.4 s | 18.7 s |
-| The set is taken again | 1.0 s | 4.9 s |
-| The same, after something in it was changed from outside | 2.0 s | 5.8 s |
+| 45,000 files in 12,000 folders, most of them in `node_modules` | about 16 s | 45 to 55 s |
+| 200,000 files that are in git | about 16 s | about 55 s |
+| A very long history: 426,000 objects, the repository of git itself | about 15 s | about 18 s |
 
-Leaving this container took 2.1 to 2.3 s. With a small project, the prompt was there after 2.5 s, and leaving took 1.0 s. Without copies, the same project took 2.6 to 2.8 s, and 0.3 s.
+A small project takes a few seconds. On a machine that was very busy, everything took three to four times as long.
 
-The update at the start was not yet part of this. In another run, with the update and in restricted mode, the prompt of a set that was taken again was there after 4.6 s when nothing was new, and after 5.6 s with 5 new commits.
+**What takes time** is above all the number of ignored folders. With 60,000 of them, a copy took 2 and a half minutes. [Without the ignored files](#what-a-copy-holds) it goes faster.
 
-**On a Mac,** measured on an M1 Max with macOS 27.2.1 and a disk with APFS (the usual one). The repository takes 422 MB: 5,806 files and a long history. Making a new copy took:
+A long history takes time too, but only once for each new copy. Git gives everything that it stores a name, and works the name out from the content. For a new copy, the launcher works out all these names again, as a fresh clone does. So nothing false can hide behind a right name.
 
-| Repository | Time |
-|---|---|
-| The repository alone | 2.3 to 2.4 s |
-| With a `node_modules` of 11,152 files | 5.1 to 5.3 s |
-| With 3,000 small `__pycache__` folders | 10.9 to 11.1 s |
-| The last one, with `SANDBOX_COPIES_IGNORED=off` | 2.9 to 3.1 s |
+**While you wait,** a line says `COPIES: still copying`, after 5 seconds. A copy has 60 minutes. If that is not enough, set more in `sandbox.local.env`, up to 1440 (one day):
 
-**What takes time is above all the number of ignored files and folders.** A project with 7,800 ignored folders took 17 to 21 s for each new copy on the Linux machine, and 5 s with `SANDBOX_COPIES_IGNORED=off`.
+```
+SANDBOX_COPIES_MINUTES=120
+```
 
-**A long history takes time too, once for each new copy.** Git gives everything that it stores a name, and the name is worked out from the content. For a new copy, the launcher works out all these names again, as a fresh clone does. So nothing false can hide behind a right name. With most repositories this takes some seconds. With a very long history, 426,000 objects, it took 28 s on a busy Mac. A set that is taken again does not need this.
+**A set that is there already** takes some seconds. This was measured on a Linux machine with other work to do. The project had 10,000 files, and 20,000 ignored files. The prompt was there after about 5 s, with everything that was new on the server. Leaving the container took about 2 s. Without copies, the same project took about 3 s, and 0.3 s.
 
-The times in the two tables above are from an earlier version, which did not check so much. Expect some seconds more for a new copy.
-
-<!-- CHECK(copies): ruling 82 (all names worked out anew) is not in copy-make.sh at 6ea56be3, which does it for the default branch's tip alone; it comes with the last merge of feat/copies-filters. Then measure a new copy once more, and see whether a copy still shares its history with the original on APFS (Disk space, below) -->
-
-**Looking whether a set is free.** The launcher looks at a set when its container ends, and remembers the answer. At the next launch it only checks that nothing in the set has changed since. That took 0.2 to 0.3 s on the Mac above, with 5,800 to 50,000 files.
+**Looking whether a set is free.** The launcher looks at a set when its container ends, and remembers the answer. At the next launch it only checks that nothing in the set has changed since. That took 0.2 to 0.3 s on the Mac, with 5,800 to 50,000 files.
 
 If something has changed, for example because you edited a file there, it looks at the whole copy again. On a Mac, all files have to pass from macOS to Docker's virtual machine for this, and this takes time:
 
@@ -739,7 +760,7 @@ The first look after Docker's virtual machine has started is slower. Each step o
 
 **Getting the newest state** when a container starts takes as long as a `git fetch`. After 30 seconds without an answer it is stopped, and the container starts anyway. Ctrl-C stops it at once. If nothing happens after Ctrl-C, press it again.
 
-**Disk space:** one copy of the repository on the Mac takes 120 MB, not 422 MB. APFS stores the history only once, until somebody changes it. Btrfs and XFS on Linux can do this too. The usual disk format of Ubuntu, ext4, cannot: there, each copy takes its full size, and making it takes longer. We have not measured how much longer.
+**Disk space:** a repository of 422 MB took only 120 MB for one copy on the Mac. The usual disk format there, APFS, stores the history only once, until somebody changes it. Btrfs and XFS on Linux can do this too. The usual disk format of Ubuntu, ext4, cannot: there, each copy takes its full size, and making it takes longer. We have not measured how much longer.
 
 ## Moving over from copies made by hand
 
@@ -907,8 +928,8 @@ Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back 
 - **A Python `.venv` holds the path where it was made.** In a set the project has another path, so make the `.venv` again there. See [Troubleshooting](troubleshooting.md#python-venv-names-the-old-path).
 - **A copy shows the ignored files as they are at that moment.** Do not start a new set while `npm install` or a build runs in your own folder. Files can be missing then.
 - **File names that differ only in upper and lower case,** such as `Readme.md` and `README.md` in one folder, are one file for the usual disk of a Mac. A set with such a repository works, but it never becomes free. The launch says so.
-- **A repository that borrows commits from another one** (`git clone --shared` or `--reference`) is not copied until you end the borrowing. This and all other reasons are in [When a copy cannot be made](#when-a-copy-cannot-be-made).
-- **Very many ignored files:** see [the three limits](#what-a-copy-holds).
+- **A repository that borrows commits from another one** (`git clone --shared` or `--reference`) is not copied. A fresh clone is. This and all other reasons are in [When a copy cannot be made](#when-a-copy-cannot-be-made).
+- **Very many ignored files:** see [the limits](#what-a-copy-holds).
 - **On a Windows drive (`/mnt/c`), the launcher does not remember its answers.** Keep the copies in the Linux file system of WSL.
 - **The clock of your machine must be right.** If it is behind while you edit a file in a set that nobody has, and is put right later, the launcher can miss this change.
 - **The containers still share other things:** the home folder of their [container group](groups.md) with its logins and caches, and your git server.
