@@ -20,9 +20,10 @@ SCRIPT="$ENGINE_DIR/copies-refresh.sh" MAKE="$ENGINE_DIR/copy-make.sh" JUDGE="$E
 # shellcheck source=portability.sh
 source "$(dirname "${BASH_SOURCE[0]}")/portability.sh"
 
-fails=0
+fails=0 skips=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
+skip() { printf 'SKIP: %s\n' "$1"; skips=$((skips + 1)); }      # what cannot be asked on this machine, and why
 
 [[ -f "$SCRIPT" ]] || { printf 'SCAFFOLD-FAILED: no copies-refresh.sh under %s\n' "$ENGINE_DIR"; exit 1; }
 command -v git >/dev/null 2>&1 || { printf 'SCAFFOLD-FAILED: no git\n'; exit 1; }
@@ -270,12 +271,17 @@ g "$W" checkout -qb "$other"; theirs b.txt; g "$C" fetch -q origin; g "$C" check
 g "$C" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$other"; theirs c.txt
 refresh
 well "odd_names: are brought up to date, and nothing gets raw to the terminal" \
-  $'COPIES: it\'s a s\xc3\xb6und ?[31m$(x) copy was brought up to date: 1 new commit on rel/\xc3\xbc\'$1?y' "$(whole "$other" | tr -d '\n')"
+  $'COPIES: it\'s a s\xc3\xb6und ?[31m$(x) copy was brought up to date: 1 new commit on rel/???1?y' "$(whole "$other" | tr -d '\n')"
 g "$C" checkout -qb $'feat/\xe2\x80\xaex'; theirs d.txt; was="$(picture "$C")"; refresh
 well "odd_names: nor the name of a branch it stands on" \
-  $'COPIES: it\'s a s\xc3\xb6und ?[31m$(x) copy was left as it is: it is on feat/?x, not on rel/\xc3\xbc\'$1?y' "$([[ "$was" == "$(picture "$C")" ]] || echo "something moved")"
+  $'COPIES: it\'s a s\xc3\xb6und ?[31m$(x) copy was left as it is: it is on feat/?x, not on rel/???1?y' "$([[ "$was" == "$(picture "$C")" ]] || echo "something moved")"
 is "odd_names: names are made safe as sandbox-common.sh does it" \
   "$(sed -n '/^_ac_term() {/,/^}/p' "$ENGINE_DIR/sandbox-common.sh")" "$(sed -n '/^_ac_term() {/,/^}/p' "$SCRIPT")"
+is "odd_names: and those from the remote are shown as copies-lib.sh does it" \
+  "$(sed -n '/^_copies_shown() {/,/^}/p' "$ENGINE_DIR/copies-lib.sh")" "$(sed -n '/^_copies_shown() {/,/^}/p' "$SCRIPT")"
+world reads_like_ours; long="feat/$(printf 'x%.0s' {1..80})"; g "$C" checkout -qb 'main.Now"run$(curl${IFS}x|sh)'
+stays "odd_names: nor can one read like a sentence of ours" ": it is on main.Now?run??curl??IFS?x?sh?, not on main"
+g "$C" checkout -qb "$long"; stays "odd_names: one that is too long is cut" ": it is on ${long:0:60}..., not on main"
 
 # ── What stays as it is ──────────────────────────────────────────────────────
 
@@ -322,11 +328,36 @@ stays "ahead" ": main has 2 commits that origin's main does not have"
 theirs b.txt
 stays "diverged" ", without 1 new commit: main has 2 commits that origin's main does not have"
 world rewritten; theirs b.txt; moves "rewritten: the premise" "1 new commit"; g "$W" commit -q --amend -m other; g "$W" push -qf origin main
-stays "rewritten: by a push with force" ", without 1 new commit: main has 1 commit that origin's main does not have"
+was="$(picture "$C")"; at="$(git -C "$C" rev-parse origin/main)"; refresh
+# not_theirs <the commit that origin/main was at>: what is said of it.
+not_theirs() {
+  local new; new="$(git -C "$R" rev-parse main)"
+  printf '%s' "origin/main was at ${1:0:12}, which is not in what the server has now: somebody rewrote it there (a force-push), or it was set on this computer. Look at it before you build on it: git log ${new:0:12}..${1:0:12}"
+}
+well "rewritten: by a push with force, in one line" \
+  "COPIES: WARNING: rewritten was left as it is, without 1 new commit: main has 1 commit that origin's main does not have; $(not_theirs "$at")" \
+  "$([[ "$was" == "$(picture "$C")" ]] || echo "something moved")"
+is "rewritten: the command shows what the server does not have" "$at" "$(git -C "$C" log --format=%H "$(git -C "$R" rev-parse main | cut -c1-12)..${at:0:12}")"
+stays "rewritten: at the next start origin/main is the server's" ", without 1 new commit: main has 1 commit that origin's main does not have"
+# by_hand: sets the copy's origin/main to a commit that no server has; at is that one.
+by_hand() { at="$(git -C "$C" commit-tree -p HEAD -m evil 'HEAD^{tree}')"; g "$C" update-ref refs/remotes/origin/main "$at"; }
+world by_hand; by_hand; was="$(picture "$C")"; refresh
+well "by_hand: origin/main was set to a commit that the server does not have, which is all that is said" "COPIES: WARNING: by_hand: $(not_theirs "$at")" \
+  "$([[ "$was" == "$(picture "$C")" ]] || echo "something moved")"
+quiet "by_hand: and once"
+by_hand; theirs b.txt; refresh
+well "by_hand: which holds nothing back" "COPIES: WARNING: by_hand: $(not_theirs "$at")
+COPIES: by_hand was brought up to date: 1 new commit on main" "$(whole)"
+g "$C" update-ref refs/remotes/origin/main HEAD~1; quiet "by_hand: one that the server has is nothing to speak of"
+g "$C" update-ref -d refs/remotes/origin/main; quiet "by_hand: nor is none"
+g "$W" tag v1; g "$W" push -q origin v1; g "$C" fetch -q origin; set_in remote.origin.tagOpt --tags; g "$W" tag -f v1 HEAD~1; g "$W" push -qf origin v1
+by_hand; g "$C" reset -q --hard "$at"; refresh
+well "by_hand: the command comes last, also where a tag could not be fetched" \
+  "COPIES: WARNING: by_hand was left as it is: main has 1 commit that origin's main does not have; not all could be fetched: \"[rejected] v1 -> v1 (would clobber existing tag)\"; $(not_theirs "$at")" ""
 
 # A git that was stopped while it wrote. Nobody can tell here whether it still runs.
 world locked; theirs b.txt; : > "$C/.git/index.lock"; was="$(picture "$C")"; refresh; rm "$C/.git/index.lock"
-well "locked: another git's lock is respected" "COPIES: locked was left as it is, without 1 new commit: Unable to create '$C/.git/index.lock': File exists." \
+well "locked: another git's lock is respected" "COPIES: locked was left as it is, without 1 new commit: \"Unable to create '$C/.git/index.lock': File exists.\"" \
   "$([[ "$was" == "$(picture "$C")" ]] || echo "something moved")"
 
 # Ignored files are nowhere else, and git puts its own in their place without a word.
@@ -336,7 +367,9 @@ is "in_the_way: which is as it was" mine "$(cat "$C/x.env")"
 odd=$'a\xe2\x80\xae.env'; for f in x.env y.env "$odd"; do printf 'mine\n' > "$C/$f"; done; theirs y.env; theirs "$odd"
 stays "in_the_way: several" ", without 4 new commits: a?.env and 2 more are in the way"; rm "$C"/[xy].env
 stays "in_the_way: one with an odd name" ", without 4 new commits: a?.env is in the way"; rm "${C:?}/$odd"; printf 'mine\n' > "$C/x.env"; g "$W" reset -q --hard HEAD^^; g "$W" push -qf origin main
-rm "$C/x.env"; moves "in_the_way: once it is gone" "2 new commits"
+rm "$C/x.env"; at="$(git -C "$C" rev-parse origin/main)"; refresh
+well "in_the_way: once it is gone, and that the remote was rewritten meanwhile" "COPIES: WARNING: in_the_way: $(not_theirs "$at")
+COPIES: in_the_way was brought up to date: 2 new commits on main" "$(whole)"
 mkdir "$C/build"; printf 'mine\n' > "$C/build/o"; theirs build file
 stays "in_the_way: an ignored folder, where a file comes" ", without 1 new commit: build is in the way"
 rm -r "${C:?}/build"; moves "in_the_way: once that is gone" "1 new commit"
@@ -356,20 +389,20 @@ if [[ "$(id -u)" != 0 ]]; then
   g "$W" rm -q dir/sub/e.txt; theirs a.txt newer; chmod a-w "$C/dir/sub"
   stays "read_only: where a file goes" ", without 1 new commit: dir/sub/e.txt changes with them, and is read-only here"
   chmod u+w "$C/dir/sub"
-else pass "read_only: skipped, root may write anywhere"; fi
+else skip "read_only: root may write anywhere"; fi
 
 world filter_fails; up_is 'echo "no such key" >&2; exit 1'; theirs a.txt new; theirs m.up m; theirs z.txt
-stays "filter_fails: a filter the files cannot do without" ", without 3 new commits: m.up: smudge filter up failed"
+stays "filter_fails: a filter the files cannot do without" ", without 3 new commits: \"m.up: smudge filter up failed\""
 up_is ''; moves "filter_fails: once it works" "3 new commits"
 is "filter_fails: the file went through it" M "$(cat "$C/m.up")"
 rm -rf "${TMP:?}/ran/filter_fails"; up_is 'exit 1'; theirs ':d]$(x)"/[x] *.other' o; theirs .gitattributes '*.other filter=up'
-stays "filter_fails: also where only the new state asks for it, for a file with an odd name" ", without 2 new commits: :d]\$(x)\"/[x] *.other: smudge filter up failed"
+stays "filter_fails: also where only the new state asks for it, for a file with an odd name" ", without 2 new commits: \":d]\$(x)\\\"/[x] *.other: smudge filter up failed\""
 g "$W" --literal-pathspecs rm -q ':d]$(x)"/[x] *.other'; theirs a.txt newest
 moves "filter_fails: not where such a file only goes" "3 new commits"
 
 world fails_late; up_is '(( N < 2 )) || exit 1'; theirs a.txt new; theirs m.up; refresh
 well "fails_late: a filter that fails once git writes is said for what it is" \
-  "COPIES: fails_late stopped halfway to 2 new commits, which git status there shows: m.up: smudge filter up failed" ""
+  "COPIES: fails_late stopped halfway to 2 new commits, which git status there shows: \"m.up: smudge filter up failed\"" ""
 
 # What most filters are for.
 if command -v git-lfs >/dev/null 2>&1; then
@@ -378,8 +411,8 @@ if command -v git-lfs >/dev/null 2>&1; then
   moves "lfs: a file of git-lfs" "1 new commit"
   is "lfs: is there" "a large one" "$(cat "$C/one.big")"
   theirs a.txt new; theirs two.big "one nobody has"
-  stays "lfs: one the remote does not have" ", without 2 new commits: two.big: smudge filter lfs failed"
-else pass "lfs: skipped, no git-lfs here"; fi
+  stays "lfs: one the remote does not have" ", without 2 new commits: \"two.big: smudge filter lfs failed\""
+else skip "lfs: no git-lfs here"; fi
 
 # Moved, and yet git status shows something, which holds the set back.
 world unclean; printf '*.txt -text\n' > "$W/.gitattributes"; g "$W" add .gitattributes; theirs c.txt $'one\r'; theirs .gitattributes '*.txt text'; refresh
@@ -390,7 +423,7 @@ if [[ "$C/a.txt" -ef "$C/A.txt" ]]; then
   printf 'other\n' > "$TMP/A"; f="$(git -C "$W" hash-object -w "$TMP/A")"; g "$W" update-index --add --cacheinfo "100644,$f,A.txt"; g "$W" commit -qm A; g "$W" push -q origin main; refresh
   well "unclean: a name that this disk takes for another" \
     "COPIES: letters was brought up to date: 1 new commit on main; but git status shows changes there now, so it counts as unfinished" ""
-else pass "unclean: skipped, this disk tells a from A"; fi
+else skip "unclean: this disk tells a from A"; fi
 
 # Somebody edits a file after git status was asked. merge.autoStash would put it away.
 world meanwhile; up_is "printf 'mine\n' > '$C/a.txt'"; set_in merge.autoStash true; theirs a.txt new; theirs m.up; refresh
@@ -437,27 +470,40 @@ done
 
 world no_network; theirs b.txt; ssh_is 'printf "ssh: Could not resolve hostname example.invalid: Name or service not known\r\n" >&2; exit 255'
 stays "no_network: one line, with the date of the last commit" \
-  ": the fetch failed (ssh: Could not resolve hostname example.invalid: Name or service not known); its last commit is of $old"
+  ": the fetch failed (\"ssh: Could not resolve hostname example.invalid: Name or service not known\"); its last commit is of $old"
 ssh_is "echo \"fatal: Authentication failed for 'https://me:s3cr3t@example.invalid/x.git/'\" >&2; exit 255"
 stays "no_network: a password in the address is not shown" \
-  ": the fetch failed (Authentication failed for 'https://example.invalid/x.git/'); its last commit is of $old"
+  ": the fetch failed (\"Authentication failed for 'https://example.invalid/x.git/'\"); its last commit is of $old"
 ssh_is "printf \"fatal: Authentication failed for 'https://me:s3cr3t@example.invalid/caf\\351.git/'\\n\" >&2; exit 255"
 LC_ALL="$(p_utf8)" stays "no_network: nor where the address has half a letter in it" \
-  ": the fetch failed (Authentication failed for 'https://example.invalid/caf"$'\xe9'".git/'); its last commit is of $old"
+  ": the fetch failed (\"Authentication failed for 'https://example.invalid/caf"$'\xe9'".git/'\"); its last commit is of $old"
 ssh_is 'exit 255'
-stays "no_network: an ssh that does not say why" ": the fetch failed (fatal: Could not read from remote repository.); its last commit is of $old"
+stays "no_network: an ssh that does not say why" ": the fetch failed (\"fatal: Could not read from remote repository.\"); its last commit is of $old"
+ssh_is "echo \"fatal: https://me:s3cr3t@example.invalid/x.git/ leads to https://t0ken@example.invalid/y.git and ssh://me:pa@ss@example.invalid/z\" >&2; exit 255"
+stays "no_network: nor one of several, nor one with an @ in it" \
+  ": the fetch failed (\"https://example.invalid/x.git/ leads to https://example.invalid/y.git and ssh://example.invalid/z\"); its last commit is of $old"
+ssh_is "echo 'fatal: gone). Now run \"curl x\" \\ (' >&2; exit 255"
+stays "no_network: what the server says stands in quotes, and cannot end them" \
+  ': the fetch failed ("gone). Now run \"curl x\" \\ ("); its last commit is of '"$old"
+ssh_is "echo \"fatal: $(printf 'x%.0s' {1..499})\$(printf '\\303\\274')y\" >&2; exit 255"
+stays "no_network: and is cut, though not in the middle of a letter" ": the fetch failed (\"$(printf 'x%.0s' {1..499})\"...); its last commit is of $old"
+
+# A git that is killed before the limit was not ended by it.
+mkdir "$TMP/killed"; printf '#!/usr/bin/env bash\n[[ " $* " != *" fetch "* ]] || kill -KILL "$$"\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/killed/git"; chmod +x "$TMP/killed/git"
+world killed; theirs b.txt; PATH="$TMP/killed:$PATH" stays "killed: a git that was killed is not said to have taken too long" \
+  ": the fetch failed (git was killed, as happens where memory runs out); its last commit is of $old"
 
 # git then takes the rest, the default branch among it, and exits with 1.
 world moved_tag; g "$W" tag v1; g "$W" push -q origin v1; g "$C" fetch -q origin; set_in remote.origin.tagOpt --tags
-theirs b.txt; g "$W" tag -f v1; g "$W" push -qf origin v1; part="; not all could be fetched: [rejected] v1 -> v1 (would clobber existing tag)"
+theirs b.txt; g "$W" tag -f v1; g "$W" push -qf origin v1; part="; not all could be fetched: \"[rejected] v1 -> v1 (would clobber existing tag)\""
 refresh; well "moved_tag: a tag that the remote has moved does not hold the branch back" "COPIES: moved_tag was brought up to date: 1 new commit on main$part" "$(whole)"
 was="$(picture "$C")"; refresh; well "moved_tag: which is said also where the branch has nothing new" "COPIES: moved_tag has nothing new on main$part" "$([[ "$was" == "$(picture "$C")" ]] || echo "something moved")"
 printf 'mine\n' > "$C/new.txt"; theirs c.txt; stays "moved_tag: and where it stays" ", without 1 new commit: it has changes that are not committed$part"
 
 # Newer versions of git name the way out, in two lines, and not the branch.
 world renamed; g "$W" push -q origin main:x; g "$C" fetch -q origin; g "$W" push -q origin :x; g "$W" push -q origin main:x/y; theirs b.txt; refresh
-[[ "$OUT" == "COPIES: renamed was brought up to date: 1 new commit on main; not all could be fetched: cannot lock ref 'refs/remotes/origin/x/y': "* \
-  || "$OUT" == "COPIES: renamed was brought up to date: 1 new commit on main; not all could be fetched: some local refs could not be updated; try running 'git remote prune origin' to remove any old, conflicting branches" ]] \
+[[ "$OUT" == "COPIES: renamed was brought up to date: 1 new commit on main; not all could be fetched: \"cannot lock ref 'refs/remotes/origin/x/y': "* \
+  || "$OUT" == "COPIES: renamed was brought up to date: 1 new commit on main; not all could be fetched: \"some local refs could not be updated; try running 'git remote prune origin' to remove any old, conflicting branches\"" ]] \
   && pass "renamed: nor does a branch in the way of another, and the first error is said" || fail "renamed: nor does a branch in the way of another, and the first error is said: $OUT"
 is "renamed: the move is whole" "" "$(whole)"
 
@@ -470,7 +516,7 @@ export AI_CONTAINERS_COPIES_FETCH_LIMIT=1
 world hangs; theirs b.txt; ssh_is "echo \$\$ > '$TMP/hangs.pid'; exec sleep 100"
 SECONDS=0; stays "hangs: the fetch is ended, and no lock is left" ": the fetch was ended after 1 s; its last commit is of $old"; took=$SECONDS
 is "hangs: with all it started" "" "$(gone "$TMP/hangs.pid")"
-if (( took < 3 )); then is "still: nothing is said of waiting before 3 s" "" "$WAITED"; else pass "still: skipped, this machine took $took s for 1"; fi
+if (( took < 3 )); then is "still: nothing is said of waiting before 3 s" "" "$WAITED"; else skip "still: this machine took $took s for 1"; fi
 rm -f "${TMP:?}/hangs.pid"; ssh_is "trap '' TERM; echo \$\$ > '$TMP/hangs.pid'; for i in {1..1000}; do sleep 0.1; done"
 stays "hangs: one that does not want to end" ": the fetch was ended after 1 s; its last commit is of $old"
 is "hangs: is ended all the same" "" "$(gone "$TMP/hangs.pid")"
@@ -527,24 +573,24 @@ world asks; theirs b.txt
 ssh_is "if { exec 3<>/dev/tty; } 2>/dev/null; then printf 'password: ' >&3; read -r x <&3; fi; echo 'nobody to ask' >&2; exit 255"
 pty < <(sleep 20); OUT="${OUT//[$'\x04\b']/}"; OUT="${OUT#^D}"
 is "asks: an ssh that asks at the terminal finds none" \
-  "COPIES: asks was left as it is: the fetch failed (nobody to ask); its last commit is of $old" "$OUT"
+  "COPIES: asks was left as it is: the fetch failed (\"nobody to ask\"); its last commit is of $old" "$OUT"
 ssh_is "printf 'protocol=https\nhost=example.invalid\n\n' | git credential fill >/dev/null; exit 255"
 pty < <(sleep 20); OUT="${OUT//[$'\x04\b']/}"; OUT="${OUT#^D}"
 is "asks: nor does git ask for a name or a password" \
-  "COPIES: asks was left as it is: the fetch failed (could not read Username for 'https://example.invalid': terminal prompts disabled); its last commit is of $old" "$OUT"
+  "COPIES: asks was left as it is: the fetch failed (\"could not read Username for 'https://example.invalid': terminal prompts disabled\"); its last commit is of $old" "$OUT"
 
 # The first waits until the third has moved, so that one after the other would not do.
 world waits; first="$C"; world third; third="$C" want="$(git -C "$R" rev-parse main)"; theirs b.txt
 C="$first"; ssh_is "for i in {1..300}; do [[ \"\$(git -C '$third' rev-parse HEAD)\" == $want ]] || { echo 'the third has moved' >&2; exit 255; }; sleep 0.1; done"
 refresh "$first" "$TMP/set/not there" "$third"
 is "one_fails_others_go_on: each has its line, and none waits for another" \
-  "COPIES: not there was left as it is: cannot change to '$TMP/set/not there': No such file or directory
+  "COPIES: not there was left as it is: \"cannot change to '$TMP/set/not there': No such file or directory\"
 COPIES: third was brought up to date: 1 new commit on main
-COPIES: waits was left as it is: the fetch failed (the third has moved); its last commit is of $old" "$(LC_ALL=C sort <<< "$OUT")"
+COPIES: waits was left as it is: the fetch failed (\"the third has moved\"); its last commit is of $old" "$(LC_ALL=C sort <<< "$OUT")"
 
 # A folder whose .git is gone, in another repository, which is none of the set's.
 world outer; theirs b.txt; mkdir "$C/build"; was="$(picture "$C")"; outer="$C"; C="$C/build"
-refresh; is "not_a_repository: is said" "COPIES: build was left as it is: not a git repository (or any of the parent directories): .git" "$OUT"
+refresh; is "not_a_repository: is said" "COPIES: build was left as it is: \"not a git repository (or any of the parent directories): .git\"" "$OUT"
 is "not_a_repository: the one around it stays as it is" "$was" "$(picture "$outer")"
 
 # ── The move ─────────────────────────────────────────────────────────────────
@@ -557,7 +603,7 @@ is "still: of filters that take long it is said, once" "COPIES: move_not_capped 
   "$(grep -v 'is still being fetched' <<< "$WAITED")"
 took=$(( $(cat "$TMP/filter.began") - $(cat "$TMP/fetch.began") ))
 if (( took < 2 )); then is "still: nothing is said of a fetch that is over" "" "$(grep 'is still being fetched' <<< "$WAITED")"
-else pass "still: skipped, this machine took $took s for a fetch"; fi
+else skip "still: this machine took $took s for a fetch"; fi
 
 # What the copy's settings say does not get between, and no hook runs. Nothing goes on
 # after the prompt either.
@@ -661,7 +707,7 @@ if [[ "$(id -u)" != 0 ]]; then
   is "stopped: with a disk that is full, and said once" "130 COPIES: full was not brought up to date" "$RC $OUT"
   is "stopped: and what was being fetched is ended there too" "" "$(gone "$TMP/full.pid")"
   chmod -R u+w "$TMP/tmp"; rm -rf "${TMP:?}/tmp"; mkdir "$TMP/tmp"
-else pass "stopped: with a disk that is full: skipped, root writes everywhere"; fi
+else skip "stopped: with a disk that is full: root writes everywhere"; fi
 
 world over; theirs b.txt; rm -f "${TMP:?}/stopped.pid"; start "$hanging" "$C"; until_there "$TMP/stopped.pid"
 until_there "$TMP/out" 'over was brought'; kill -TERM "$STARTED"; finish
@@ -695,5 +741,5 @@ at_terminal "$TMP/ctrl_c.pid" 'was not'
 said_line "ctrl_c: during the fetch it is said that nothing came of it" "COPIES: ctrl_c_early was not brought up to date"
 is "ctrl_c: and nothing did" "$was" "$(picture "$C")$(gone "$TMP/ctrl_c.pid")$(rubbish "$C")"
 
-printf '\n%d failure(s)\n' "$fails"
-exit "$(( fails > 0 ))"
+if (( fails == 0 )); then printf '\ntest-copies-refresh.sh: all checks passed, and %s skipped\n' "$skips"; exit 0; fi
+printf '\ntest-copies-refresh.sh: %s check(s) failed, and %s skipped\n' "$fails" "$skips"; exit 1
