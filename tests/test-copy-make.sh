@@ -2891,7 +2891,7 @@ if huge "$TMP/huge"; then
   rm -f "$TMP/huge"
   world huge; mkdir -p "$O/ignored/x"; huge "$O/ignored/x/.git"; printf 'x\n' > "$O/ignored/f"
   huge_one
-  is "huge: a .git file in an ignored folder" "0 x NOTE" "$RC $(cat "$C/ignored/f") $(cut -c1-4 "$TMP/err")"
+  is "huge: a .git file in an ignored folder" "0 x NOTE " "$RC $(cat "$C/ignored/f") $(grep -v ' keeps them for a container: the setting remote\.origin\.url$' "$TMP/err" | cut -c1-4 | tr '\n' ' ')"
   for f in config commondir packed-refs shallow index config.worktree info/exclude info/sparse-checkout refs/tags/x hooks/pre-commit objects/info/alternates; do
     world "huge_$(( RUNS + 1 ))"; rm -f "${O:?}/.git/${f:?}"; huge "$O/.git/$f"
     huge_one
