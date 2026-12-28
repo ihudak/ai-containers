@@ -7823,7 +7823,9 @@ _ro_files_restore() {
        && { mv -T -f -- "$tmp" "$f" 2>/dev/null || { [[ ! -d "$f" || -L "$f" ]] && mv -h -f -- "$tmp" "$f" 2>/dev/null; }; }; then
       msg="put back as it was at launch"
     else
-      rm -f -- "$tmp" 2>/dev/null
+      # A Mac's rm -f fails where a file is in the place of the folder, as git submodule absorbgitdirs
+      # puts one there, and the launcher ended here without a word, all checks after it left out.
+      rm -f -- "$tmp" 2>/dev/null || true
       msg="could NOT be put back; check it before running git there"
     fi
     printf 'WARNING: %s changed while the container ran: on this host the container can write\n' "$(_term "$f")" >&2
@@ -8761,7 +8763,7 @@ seed_workcopy_volume() {
   me="$(_seed_proc "$$")"; tmp="$dir/.$wc_vol.$$"
   if [[ -z "$me" ]] || ! { { [[ -d "$dir" ]] || { mkdir -p "$_seed_dir" && chmod 700 "$_seed_dir" && mkdir -p "$dir"; } || [[ -d "$dir" ]]; } \
                            && ( set -o noclobber; printf '%s\n' "$me" > "$tmp" ) && ln "$tmp" "$rec"; } 2>/dev/null; then
-    rm -f -- "$tmp" 2>/dev/null
+    rm -f -- "$tmp" 2>/dev/null || true
     if [[ -n "$me" && ( -e "$rec" || -L "$rec" ) ]]; then
       printf 'ERROR: the working copy "%s" is being seeded by another launch, which has not finished;\n' "$wc_vol" >&2
       printf '       run this again once it has.\n' >&2

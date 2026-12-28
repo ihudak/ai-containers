@@ -127,6 +127,9 @@ directory.
   it did since v0.11.0, and now says what they would have done.
   *What to do:* change git's settings on your machine while no container has the
   folder.
+- **On a Mac a launch no longer ends in silence where a `.git` folder became a file
+  while the container ran**, as `git submodule absorbgitdirs` makes one. It ended with
+  status 1, and none of the checks after a session was made. So since v0.11.0.
 - **The warning about repositories that a session made said that the next launch
   protects them.** It keeps containers from changing them further, but takes nothing
   out of them. The warning says so now, and how to look at them.
