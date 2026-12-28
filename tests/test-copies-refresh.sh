@@ -395,6 +395,9 @@ if [[ "$(id -u)" != 0 ]]; then
   g "$W" rm -q dir/sub/e.txt; theirs a.txt newer; chmod a-w "$C/dir/sub"
   stays "read_only: where a file goes" ", without 1 new commit: dir/sub/e.txt changes with them, and is read-only here"
   chmod u+w "$C/dir/sub"
+  world launcher; theirs .ai-containers/sandbox.conf; moves "launcher: the premise: it is in git" "1 new commit"; theirs .ai-containers/sandbox.conf new; chmod a-w "$C/.ai-containers"
+  stays "launcher: a sync of the launcher, which is read-only in each container: with the way out" ", without 1 new commit: .ai-containers/sandbox.conf changes with them, and is read-only here. A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again. A branch with work: push it, and merge main in your own folder"
+  chmod u+w "$C/.ai-containers"
 else skip "read_only: root may write anywhere"; fi
 
 world filter_fails; up_is 'echo "no such key" >&2; exit 1'; theirs a.txt new; theirs m.up m; theirs z.txt
