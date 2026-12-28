@@ -21,6 +21,10 @@
 # into, since that is no writing to the disk. On a Mac ps does not start inside, for it would
 # start outside the wall, and show what the user's other programs were started with, tokens
 # among it.
+#   On a Mac nothing bounds the memory of what runs inside, as the container does on Linux
+# (REPO_HELPER_MEMORY). The sum that ps tells does not do for that: it counts what git has
+# mapped of its packs, once for each process that reads them. A good copy of 7.5 GB came to
+# 4.2 GB so; of 1.5 GB in another one 260 MB were the processes' own.
 #   Where whoever started it is ended by SIGKILL, its temporary folder stays (copy-wall.* in
 # TMPDIR), with what the program said and had in its own; none of the caller's variables. On a
 # Mac what the program left running can go on for some seconds then, or for as long as it
