@@ -15,7 +15,13 @@
 # host's git walk into them on purpose: without that, "no mark" could as well mean that
 # none of them works.
 #
-# Mutation 663 demonstrates this case failing.
+# Two things keep a filter off the host: copy-make.sh starts none that the repository names, and
+# the wall around it (copy-wall.sh) lets nothing inside write there. Behind the wall one that ran
+# leaves no mark, so a copy-make.sh that starts it would not be seen by that. So the folder is
+# copied twice: without the wall, where copy-make.sh stands alone, and as a launch has it.
+#
+# Mutation 663 demonstrates this case failing: without the wall by the mark, and with it by the
+# line that is not said.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/../lib-copies.sh"
 export IT_SETTLE=180
@@ -42,16 +48,20 @@ else fail "an agent makes a repository of it, with a filter, a monitor and hooks
 launcher_leave "$cid" || it_finish
 assert_same "leaving that container runs none of them on the host" "" "$(ls -A "$marks")"
 
-# ── The next launch copies it ─────────────────────────────────────────────────
+# ── The next launches copy it ─────────────────────────────────────────────────
 copies_keep_trees notes
-launcher_start open "$CW/dev/notes" && launcher_ready "$IT_LAUNCH_NAME" || it_finish
-cid="$IT_CID"
-assert_said "$IT_LAUNCH_ERR" "COPIES: set 1, new: notes" "the next launch copies it"
-assert_same "and runs none of what the agent planted on the host" "" "$(ls -A "$marks")"
-assert_said "$IT_LAUNCH_ERR" "NOTE: the filter tidy did not run, since the repository's own settings name its program" "it says that the filter did not run"
-assert_agent_reads "$cid" /workspace/notes-1/README "the notes"
-launcher_leave "$cid"
-assert_same "nor does the end of the launch" "" "$(ls -A "$marks")"
+n=0
+for wall in off on; do
+  n=$(( n + 1 )); export SANDBOX_COPIES_WALL="$wall"
+  launcher_start open "$CW/dev/notes" --copy new && launcher_ready "$IT_LAUNCH_NAME" || it_finish
+  cid="$IT_CID"
+  assert_said "$IT_LAUNCH_ERR" "COPIES: set $n, new: notes" "wall $wall: the next launch copies it"
+  assert_same "wall $wall: and runs none of what the agent planted on the host" "" "$(ls -A "$marks")"
+  assert_said "$IT_LAUNCH_ERR" "NOTE: the filter tidy did not run, since the repository's own settings name its program" "wall $wall: it says that the filter did not run"
+  assert_agent_reads "$cid" "/workspace/notes-$n/README" "the notes"
+  launcher_leave "$cid"
+  assert_same "wall $wall: nor does the end of the launch" "" "$(ls -A "$marks")"
+done
 assert_originals_unchanged notes
 
 # ── They do work ──────────────────────────────────────────────────────────────
