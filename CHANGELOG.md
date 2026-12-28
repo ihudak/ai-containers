@@ -11,34 +11,44 @@ files under each other.
 
 **Upgrading an existing project:** run `./sync-to-projects.sh`. The next
 `./runme.sh` rebuilds the image first, since a script that runs in the container
-is new. Container copies are off until you switch them on, and need git 2.32 on
-the host. One change reaches everybody: see *Changed* for words behind the
-working directory.
+is new. One change reaches everybody: see *Changed* for words behind the working
+directory.
 
 ### Added
 
-- **`SANDBOX_COPIES=on` gives each container a copy of its own of the specs
-  repository and the project.** Until now all containers of a project worked in
-  one checkout, so a branch one agent switched to changed the files under all the
-  others. Now `./runme.sh` takes a free set of copies, or makes a new one, and
-  brings it up to date. A set with unfinished work is left alone, and the launch
-  says what it found. `./runme.sh --copy 3` goes back to one, and `./copies.sh`
-  lists and removes them. The copies are ordinary folders in
+- **Container copies: `SANDBOX_COPIES=on` gives each container its own copy of the
+  project and of the specs repository.** Until now all containers of a project
+  worked in the same folder. When the agent in one of them switched to another
+  branch, the files changed for all the others. With copies on, each `./runme.sh`
+  gives its container a set of copies that nobody else has, and brings it up to
+  date with the server. You can start a second and a third container without
+  preparing anything.
+
+  *To turn it on:* write `SANDBOX_COPIES=on` into the project's
+  `sandbox.local.env`. It is off until you do. *Once before that:* have git 2.32
+  or newer on your machine, run `./sync-to-projects.sh`, and let the next
+  `./runme.sh` rebuild the image. `docs/container-copies.md` starts there, goes
+  through a day with three containers, and shows how to move over from copies made
+  by hand without losing work.
+
+  *What happens to the work:* it leaves a copy by `git push`, as from any clone. A
+  copy with work that is not finished is never given to another container, and
+  never removed without a question. `./runme.sh --copy 3` goes back to set 3, and
+  `./copies.sh` lists and removes sets. The copies are ordinary folders in
   `~/ai-containers-copies`, which your editor can open.
 
-  To use it: have git 2.32 or newer on your machine, sync the project, let the
-  next `./runme.sh` rebuild the image, and write `SANDBOX_COPIES=on` into the
-  project's `sandbox.local.env`. `docs/container-copies.md` goes through a day
-  with three containers, and shows how to move over from copies made by hand
-  without losing work.
+  *What it does not do:* it does not bring work back into your own folder by
+  itself. It copies no repository without a remote called `origin`, and none that
+  is attached as `@name`; those stay shared, and the launch says so. And it keeps
+  folders apart, not logins: all containers of a group still share those.
 
-  Making a copy runs nothing that the repository names. Where your machine allows
-  it, what makes the copy can write to that copy alone and has no network.
-  `docs/security.md` says what this keeps apart and what stays open. Repo volumes
-  (`@name`) stay shared for now.
-  With real containers, cases `660-copies-two-at-once`, `661-copies-taken-again`,
-  `662-copies-refresh-hangs` and `663-copies-planted-repository` hold it, each
-  demonstrated failing by the mutations of its number.
+  An agent may have written in the folder that is copied. So making a copy runs no
+  program that the repository names, and where your machine allows it, what makes
+  the copy can write to that copy alone and has no network. `docs/security.md`
+  says what this keeps apart and what stays open. With real containers, cases
+  `660-copies-two-at-once`, `661-copies-taken-again`, `662-copies-refresh-hangs`
+  and `663-copies-planted-repository` hold it, each demonstrated failing by the
+  mutations of its number.
 
 ### Changed
 

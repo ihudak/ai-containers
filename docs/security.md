@@ -67,9 +67,7 @@ Before it makes the first copy, the launch also lists what in the repository's s
 
 **A second wall around all this.** The rules above are the first protection. The second one is there in case a rule has a gap: the script that makes the copy, and every program that it starts, run closed in. They can change nothing outside the new copy, and they have no network. [The second wall](container-copies.md#the-second-wall) says how it works, what `SANDBOX_COPIES_WALL` does, and what happens on a machine that cannot build it.
 
-It has been tried on macOS, and on Ubuntu with Docker Engine. It has not been tried yet on Windows (WSL), with podman, or on a Linux that uses SELinux. If your team must have the wall, set `SANDBOX_COPIES_WALL=must`: then no copy is made without it.
-
-<!-- CHECK(copies): the systems on which the wall was tried: update once tests/wall-on-this-machine.sh has run on the openSUSE machine (SELinux, x86_64) -->
+The wall has been tried on macOS 27 (Apple silicon) and Ubuntu 24.04 (arm64); not yet with SELinux or on x86_64. If your team must have the wall, set `SANDBOX_COPIES_WALL=must`: then no copy is made without it.
 
 ### What an agent can prepare in your own folder
 
@@ -79,11 +77,9 @@ This is about a container that works in your own folder: before you switched cop
 - **A `.git` that leads to another repository.** `.git` can be a small file that names a git directory somewhere else, as in a second checkout or a submodule. So there is a copy only if that other place names this folder in turn. If not, the launch stops. Its message says what to do in both cases: if you set this up yourself, and if you did not.
 - **Borrowed commits.** A repository can take commits from another repository on the same machine (`git clone --shared` does this). A copy could then show commits of a repository that the container must not see. So such a repository is not copied. The message of the launch shows where the commits come from, and says what to do in both cases: if you set this up yourself, and if you did not.
 - **A folder in the project that git takes for a repository,** with its files kept in git like all others. Git on your machine would use the settings in there, as in any clone. A `WARNING:` names such folders. If you do not know them, do not run git in them. Everything else that git would take for a repository, and that the launcher did not make itself, stays out of the copy.
-- **Files of git's that say something false.** Git names everything that it stores after its content. A file that was changed has a wrong name then. The launcher works the names out again before it uses anything, and does not go by what stands in your folder. If one is wrong, there is no copy, and the message says which.
+- **Files in `.git` with a false name.** Git names everything that it stores after its content. The launcher does not believe these names. Git works all of them out again when a copy is made. So changed content gets another name, and does not pass for a file of yours. If the default branch needs a file that is missing then, there is no copy. If only older commits need it, a `WARNING:` says so.
 
 If a message names something that you do not know, look at it in your own folder before you go on. Do not remove more than the message says.
-
-<!-- CHECK(copies): files of git's: at 6ea56be3 this holds for the default branch's tip; ruling 82 makes it hold for everything in the copy's store. Compare once feat/copies-filters is merged for the last time -->
 
 ### A copy that you open on your machine
 
@@ -108,9 +104,9 @@ To find out whether a set is free, somebody has to run git in it. But an agent w
 ### What stays open
 
 - **The second wall does not promise anything about reading.** Programs behind it cannot read the usual places of keys by the usual ways, such as `~/.ssh`. Do not count on it. Everything else that you can read, they can read as well. The rules above are what keeps your other files out of a copy.
-- **Whether `main` is really what your server has.** A copy is made without the network, from what your own folder says. If an agent worked in your own folder before, your folder may hold a commit that does not come from the server, although it looks so. The update at the start of the container shows it: `main has 1 commit that origin's main does not have`. If you see this line in a new set, look at the commit before you go on.
+- **Whether `main` is really what your server has.** A copy is made without the network, from what your own folder says. If an agent worked in your own folder before, your folder may hold a commit that does not come from the server, although it looks so. The update at the start of the container asks the server, and says it once, in a `WARNING:`: `origin/main was at 29539f7f6405, which is not in what the server has now`. The other possible reason is that somebody rewrote `main` on the server. Look at these commits before you build on them. The line gives you the command.
 - **Sets keep folders apart, and nothing else.** All containers of a group still share its home, with its logins, settings and caches (item 10 above), and they reach your git server with the same rights. An agent in set 1 can push to the branch of set 2.
-- **A new repository that an agent makes inside a copy.** It can make one in any folder, with settings of its own. An editor that finds this folder runs git there. When the container ends, and at every later launch, the launcher looks for such repositories. If one has unusual settings, a `WARNING:` names it. Read it before you open the copy. While the container still runs, nobody has looked yet. The same is true for your own folder without copies.
+- **A new repository that an agent makes inside a copy.** It can make one in any folder, with settings of its own. An editor that finds this folder runs git there. When the container ends, and at every later launch, the launcher looks for such repositories. If one has unusual settings, a `WARNING:` names it: `is of another repository in this copy`. Read it before you open the copy. While the container still runs, nobody has looked yet. The same is true for your own folder without copies.
 - **On a Mac: a launcher that was killed.** See [above](#a-copy-that-you-open-on-your-machine).
 - **The background fetch of an editor.** Many editors fetch by themselves in a repository that you open. In a copy, this fetch goes to the address that your own folder named as `origin` when the copy was made. An agent that made the repository itself chose this address. `git remote -v` shows it. The launch warns you if a push would go to another server than a fetch.
 - **A filter of your own that decrypts files** does its work on every file for which the repository asks for it. The copy, and so the container, has all these files in plain text, also one that does not belong into this repository.
