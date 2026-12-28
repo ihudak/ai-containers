@@ -901,12 +901,25 @@ mkdir "$O/ignored"; ln -s "$TMP/lines/x$nl" "$O/ignored/l"; ln -s "$TMP/lines/st
 make
 is "by_a_line: what leads into the original by a text with a line end" "0 n o NOTE: ignored links into the original are not in the copy, nor to a folder above it: ignored/l and 1 more " "$RC $(ls "$C/ignored" | tr '\n' ' ')$(said)"
 is "by_a_line: the others have the text that they had" "$(readlink -n "$O/ignored/o" | od -c)" "$(readlink -n "$C/ignored/o" | od -c)"
-# A program of the user's own, which leads into the original in the same way: it does not run.
+# Two of which it cannot be told: a text that the system takes, but not together with the folder it stands in, and
+# a chain of links that is longer than anybody follows here. Both lead there. A short chain to something else stays.
+world by_a_long_way; most=$(( $(getconf PATH_MAX /) - 1 )); mkdir "$O/ignored" "$TMP/chain"; way=../../../../orig/by_a_long_way/a.txt
+ln -s "$(printf './%.0s' $(seq 1 $(( (most - ${#way}) / 2 ))))$way" "$O/ignored/a"
+for (( i = 1; i < 25; i++ )); do ln -s "$(( i + 1 ))" "$TMP/chain/$i"; done; ln -s "$O/a.txt" "$TMP/chain/25"; ln -s "$TMP/chain/1" "$O/ignored/b"
+printf 'x\n' > "$TMP/chain/end"; ln -s end "$TMP/chain/e2"; ln -s e2 "$TMP/chain/e1"; ln -s "$TMP/chain/e1" "$O/ignored/c"
+ln -s "$TMP/chain/r1" "$O/ignored/d"; ln -s r2 "$TMP/chain/r1"; ln -s r3 "$TMP/chain/r2"; ln -s r1 "$TMP/chain/r3"     # in a circle, so nowhere
+[[ "$TMP/chain/1" -ef "$O/a.txt" ]] || fail "by_a_long_way: the premise, the chain can be followed"
+make
+is "by_a_long_way: neither is in the copy, and why is said" "0 c d WARNING: ignored links are not in the copy of which nobody can tell whether they lead into the original, since their way is too long, or goes through 20 links or more: ignored/a and 1 more " "$RC $(ls "$C/ignored" | tr '\n' ' ')$(said)"
+is "by_a_long_way: the short chain leads where it did" x "$(cat "$C/ignored/c")"
+# A program of the user's own, which leads into the original by a text with a line end: it does not run. (Only a Mac's
+# readlink can make this one red, and the find before the 200 links above, too; no other prints both texts alike.)
 world line_program; mkdir "$O/aaa"; printf '#!/bin/sh\necho "$0" >> "%s"\ncat\n' "$TMP/ran" > "$O/aaa/s.sh"; chmod +x "$O/aaa/s.sh"; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" add aaa; g "$O" commit -qm s; g "$O" push -q origin main
 mkdir "$TMP/lines/bin"; printf '#!/bin/sh\ncat\n' > "$TMP/lines/bin/x"; chmod +x "$TMP/lines/bin/x"; ln -s "$O/aaa/s.sh" "$TMP/lines/bin/x$nl"; ln -s "x$nl" "$TMP/lines/bin/prog"
 globally filter.up.smudge "$TMP/lines/bin/prog"; rm -f "${TMP:?}/ran"
 make
 [[ ! -e "$TMP/ran" ]] && pass "by_a_line: a filter's program that leads into the original does not run" || fail "by_a_line: a filter's program in the original ran"
+is "by_a_line: there is a copy, and it says so, and of what" "0 1" "$RC $(grep -c "^NOTE: the filter up did not run, since .*names something in the repository, which a container can have written: $TMP/lines/bin/prog\\." "$TMP/err")"
 
 # An ignored file or link by a name that a disk or git takes for .git, in a folder that has
 # tracked files as well, so that it is copied by its name. What it leads to can lie in the

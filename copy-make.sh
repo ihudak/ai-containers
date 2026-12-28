@@ -746,10 +746,16 @@ through() {
 }
 # leads_back <path>: whether it leads into the original, by links or .. on the way too and where
 # not all of the way is there; or to a folder above it, from which each way in there is open. In
-# a process of its own, which goes there itself: by timed(), for anybody can have written it.
+# a process of its own, which goes there itself: by timed(), for anybody can have written it. 2
+# where that cannot be told: a way that is longer than the system takes in one piece, though a
+# program can go it step by step, or one from link to link without an end to it.
 leads_back() {
   local way path="$1" at name n
+  local -A seen=()
   for (( n = 0; n < 20; n++ )); do
+    (( ${#path} <= LONGEST )) || return 2
+    [[ -z "${seen["/$path"]:-}" ]] || return 1             # in a circle, so nowhere
+    seen["/$path"]=1
     way="$path"
     [[ "$path/" == */../* ]] || ! through "$path" "$HERE" || return 0
     until cd -P -- "${way:-/}" 2>/dev/null; do way="${way%/*}"; done
@@ -757,12 +763,13 @@ leads_back() {
     [[ "$way" != "$path" ]] || { through "$ORIGINAL" .; return; }
     # What cannot be entered can be a link again, to a file.
     name="${path#"$way"/}"; at="${PWD%/}/${name%%/*}"
+    (( ${#at} <= LONGEST )) || return 2
     [[ -L "$at" ]] || return 1
     # -n, here and below: a Mac's readlink puts no end of line behind a text that ends in one.
     path="$(cd / && readlink -n "$at" && printf .)"; path="${path%.}"
     [[ "$path" == /* ]] || path="${at%/*}/$path"
   done
-  return 1
+  return 2
 }
 # ups <path in the copy> <variable>: the way from that folder up to the copy's top.
 ups() {
@@ -2723,8 +2730,9 @@ follow_links() {
   [[ -n "$whole" ]] || failed "the links among the ignored files are a list without its end"
 }
 # follow <array of links in the copy, each with its text>, for follow_links(): takes those away that
-# leads_back(). Where a link leads only the disk knows, and one can name a disk that does not
-# answer. Then nobody can say it of that one, and the rest is not worth another wait.
+# leads_back(), and those of which that cannot be told. Where a link leads only the disk knows,
+# and one can name a disk that does not answer. Then nobody can say it of that one, and the rest
+# is not worth another wait.
 follow() {
   local -n _fo_all="$1"
   local i p
@@ -2734,7 +2742,12 @@ follow() {
     names=("${_fo_all[@]:i:400}")
     [[ -z "$no_answer" ]] || { for (( p = i; p < ${#_fo_all[@]}; p += 2 )); do gone "${_fo_all[p]}" || die "a link cannot be removed"; NO_ANSWER+=("${_fo_all[p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); done; break; }
     timed 60 lead_back "${names[@]}" | mapfile -t texts || (( $? == 124 )) || failed "the links among the ignored files cannot be followed"
-    for p in "${!texts[@]}"; do [[ "${texts[p]}" != 0 ]] || { gone "${names[2 * p]}" || die "a link into the original cannot be removed"; INTO+=("${names[2 * p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); }; done
+    for p in "${!texts[@]}"; do
+      [[ "${texts[p]}" != 1 ]] || continue
+      gone "${names[2 * p]}" || die "a link into the original cannot be removed"
+      if [[ "${texts[p]}" == 0 ]]; then INTO+=("${names[2 * p]#"$DEST/"}"); else UNTOLD+=("${names[2 * p]#"$DEST/"}"); fi
+      gone_now=$(( gone_now + 1 ))
+    done
     (( 2 * ${#texts[@]} < ${#names[@]} )) || continue
     no_answer=1
     for (( p = i + 2 * ${#texts[@]}; p < ${#_fo_all[@]}; p += 2 )); do gone "${_fo_all[p]}" || die "a link cannot be removed"; NO_ANSWER+=("${_fo_all[p]#"$DEST/"}"); gone_now=$(( gone_now + 1 )); done
@@ -2753,17 +2766,17 @@ stays() {
     rest="${rest#*/}"
   done
 }
-# lead_back [<link in the copy> <its text>]…, by timed(): a line for each, 0 where it
-# leads_back().
+# lead_back [<link in the copy> <its text>]…, by timed(): a line for each, with what leads_back()
+# says of it.
 lead_back() {
-  local path
+  local path rc
   while (( $# > 0 )); do
     path="$2"; [[ "$path" == /* ]] || path="${1%/*}/$path"
-    if leads_back "$path"; then printf '0\n'; else printf '1\n'; fi
+    rc=0; leads_back "$path" || rc=$?; printf '%s\n' "$rc"
     shift 2
   done
 }
-INTO=() NO_ANSWER=() ANOTHERS=()
+INTO=() UNTOLD=() NO_ANSWER=() ANOTHERS=()
 # own_places, for plant(): makes the folders of places in the copy, and takes those out, to
 # crowded, that are not theirs alone there: that lead into a .git, or are one with another. See
 # haul(): in one that two jobs share, a file could meet a link. And to sunk those that lie
@@ -3107,6 +3120,7 @@ work() {
   some NOTE "in the copy, though no clone has them, since only a list of their own hides them" "${HIDES[@]}"
   some NOTE "not in the copy, since they belong to another version control than git" "${ANOTHERS[@]}"
   some NOTE "ignored links into the original are not in the copy, nor to a folder above it" "${INTO[@]}"
+  some WARNING "ignored links are not in the copy of which nobody can tell whether they lead into the original, since their way is too long, or goes through 20 links or more" "${UNTOLD[@]}"
   some WARNING "ignored links are not in the copy, since the disk that the first names did not answer within a minute, and any can lead into the original" "${NO_ANSWER[@]}"
   these="$(mode_of "$HERE")" || failed "nobody says which mode the original's folder has"
   finish "$these"
