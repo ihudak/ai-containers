@@ -1605,17 +1605,21 @@ is "ahead: a list says it alike, and what gives them a branch of their own" "mai
 git switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
 # That command throws nothing away: with changes, from another branch, or where it is refused.
 do_it="$(tail -n 1 <<< "$OUT")"; was="$(git -C "$P/1/bookstore" rev-parse main)"; echo more >> "$P/1/bookstore/a.txt"
-(cd "$P/1/bookstore" && eval "${do_it//NAME/feat/mine}") >/dev/null 2>&1; r="$P/1/bookstore"
+r="$P/1/bookstore"; typed() { (cd "$r" && bash -c "$1") >/dev/null 2>&1; }           # not by the git of this test
+typed "${do_it//NAME/feat/mine}"
 is "ahead: the command: a branch has them, main is origin's, and the edit is there" "$was|$(git -C "$r" rev-parse origin/main)|feat/mine|more" \
   "$(git -C "$r" rev-parse feat/mine)|$(git -C "$r" rev-parse main)|$(git -C "$r" symbolic-ref --short HEAD)|$(tail -n 1 "$r/a.txt")"
 g "$r" checkout -q a.txt; work_known; is "ahead: then the branch holds the set" "1|bookstore: feat/mine, all pushed, branch remains" "$RC|$OUT"
 g "$r" branch -f main feat/mine; g "$r" checkout -qb other origin/main; was="$(git -C "$r" for-each-ref)"
-(cd "$r" && eval "${do_it//NAME/feat/mine}") >/dev/null 2>&1; is "ahead: the command: with a name that is taken it does nothing" "$was" "$(git -C "$r" for-each-ref)"
-(cd "$r" && eval "${do_it//NAME/feat/new}") >/dev/null 2>&1; is "ahead: the command: from another branch it takes main's all the same" "$(git -C "$r" rev-parse feat/mine)" "$(git -C "$r" rev-parse feat/new)"
-g "$r" branch -f main feat/mine; g "$r" worktree add -q "$P/1/bookstore/.claude/w" main; was="$(git -C "$r" rev-parse main)"
-(cd "$r" && eval "${do_it//NAME/feat/third}") >/dev/null 2>&1; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"
-lib 'copies_inspect 1 || true; printf "%s" "${COPIES_AHEAD[/bookstore]}"'; is "ahead: with a command for that place" "git -C .claude/w switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
-(cd "$r" && eval "${OUT//NAME/feat/fourth}") >/dev/null 2>&1; is "ahead: which has them, too" "$was $(git -C "$r" rev-parse origin/main)" "$(git -C "$r" rev-parse feat/fourth) $(git -C "$r" rev-parse main)"
+typed "${do_it//NAME/feat/mine}"; is "ahead: the command: with a name that is taken it does nothing" "$was" "$(git -C "$r" for-each-ref)"
+typed "${do_it//NAME/feat/new}"; is "ahead: the command: from another branch it takes main's all the same" "$(git -C "$r" rev-parse feat/mine)" "$(git -C "$r" rev-parse feat/new)"
+# A linked worktree names its place in the container, so there it has to be for this.
+g "$r" branch -f main feat/mine; mv "$P/1/bookstore" "$WS/bookstore-1"; r="$WS/bookstore-1"; g "$r" worktree add -q "$r/.claude/w" main; was="$(git -C "$r" rev-parse main)"
+typed "${do_it//NAME/feat/third}"; is "ahead: the command: a main that is checked out elsewhere stays" "$was" "$(git -C "$r" rev-parse main)"
+mv "$WS/bookstore-1" "$P/1/bookstore"; lib 'copies_inspect 1 || true; printf "%s" "${COPIES_AHEAD[/bookstore]}"'; mv "$P/1/bookstore" "$WS/bookstore-1"
+is "ahead: with a command for that place" "git -C .claude/w switch -c NAME main && git branch -f --no-track main origin/main" "$OUT"
+typed "${OUT//NAME/feat/fourth}"; is "ahead: which has them, too" "$was $(git -C "$r" rev-parse origin/main)" "$(git -C "$r" rev-parse feat/fourth) $(git -C "$r" rev-parse main)"
+rm -rf "${WS:?}/bookstore-1"
 # A line of a launch and a list say one thing in two ways. Whoever changes one sees the other here.
 two() {  # <kind> <detail> <in the line> <in the list>
   local t=$'\t'
@@ -1856,14 +1860,14 @@ type_in() { own "$1"; ( cd "$1" && unset -f git && eval "$typed" ) || fail "mend
 mends() { sed -n 's/^ *\(git .*reflog expire .*\)$/\1/p' "$TMP/err"; }                                    # the command it said
 world 1; spoil "$P/1/bookstore/.git"; pick
 is "mend: a set with a damaged log is passed over" "2|1" "$OUT"
-is "mend: which is said, with the place and what to do, in full" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD, line 2, is none of git's), so it is left alone. To go on there: ./runme.sh --copy 1
+is "mend: which is said, with the place and what to do, in full" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD, line 2, is none of git's, and perhaps more: ./copies.sh list), so it is left alone. To go on there: ./runme.sh --copy 1
 COPIES: To mend it: ./runme.sh --copy 1, and in the folder of bookstore:
           git reflog expire --expire=never --expire-unreachable=never HEAD
         It drops the damaged lines and nothing else." "$(grep -v 'looking for' "$TMP/err")"
 typed="$(mends)"; type_in "$P/1/bookstore"
 pick; is "mend: after it the set is free" "1|" "$OUT"
 world 1; many_lines "$P/1/bookstore/.git"; pick
-is "mend: a log of more lines than are read, the same" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD has more than 20000 lines), so it is left alone. To go on there: ./runme.sh --copy 1
+is "mend: a log of more lines than are read, the same" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD has more than 20000 lines, and perhaps more: ./copies.sh list), so it is left alone. To go on there: ./runme.sh --copy 1
 COPIES: To shorten it: ./runme.sh --copy 1, and in the folder of bookstore look through it for commits that you still need:
           git reflog
         then:

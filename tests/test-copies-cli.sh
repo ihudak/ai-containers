@@ -694,7 +694,7 @@ cli gc --yes; is "linked: gc keeps the set" "0|1" "$RC|$(cd "$P" && echo [0-9]*)
 tty 'yes\n' '' rm 1; is "linked: rm removes it, and not what it names" "0||mine" "$RC|$(ls "$P")|$(cat "$TMP/victim")"; says "linked: rm said it before" "a link in its .git: FETCH_HEAD"
 # Commits on main that origin's main does not have, pushed as they are.
 world 1; commit_in "$P/1/bookstore" b.txt; g "$P/1/bookstore" push -q origin main:feat/x
-cli list; says "ahead: the list says it, and what to do" "main has 1 commit that is not on origin's main" "A set whose default branch has commits that origin's does not have is not free" \
+cli list; says "ahead: the list says it, and what to do" "main has 1 commit that is not on origin's" "A set whose default branch has commits that origin's does not have is not free" \
   "  ./runme.sh --copy 1, then in the folder of bookstore:
     git switch -c NAME main && git branch -f --no-track main origin/main"
 cli gc --yes; is "ahead: gc leaves it" "0|1" "$RC|$(cd "$P" && echo [0-9]*)"
@@ -702,6 +702,18 @@ cli gc --yes; is "ahead: gc leaves it" "0|1" "$RC|$(cd "$P" && echo [0-9]*)"
 mkdir -p "$TMP/no-room"; printf '#!/bin/sh\ncase "$*" in *zero*) echo "No space left on device" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$(type -P head)" > "$TMP/no-room/head"; chmod +x "$TMP/no-room/head"
 world 1; edit 1; PATH="$TMP/no-room:$PATH" cli gc --yes; says "no_room: gc" "Nothing to remove." "The disk of $P is full, so the sets could not be looked at." "Free a few MB on that disk first, and run this again."
 cli gc --yes; says_not "no_room: nor where there is room" "is full"
+# project.sh says of a set as a whole what this script does, in words of its own.
+heads() {  # <status of copies_describe>
+  bash -c 'fn() { awk -v f="$2() {" "index(\$0, f) == 1 { p = 1 } p { print } p && /^}/ { exit }" "$1"; }
+    eval "$(fn "$1/copies.sh" describe; fn "$1/project.sh" _prj_set_look)"
+    copies_describe() { return "$gives"; }; _ac_term() { printf "%s" "$1"; }
+    gives="$2" COPIES_PROJECT=/x COPIES_NAMES=(a) states=() scratch="$3" _prj_sets_tmp="$3/heads"; declare -A _prj_set_was=()
+    one="$(describe 1)"; _prj_set_look 1 || true
+    printf "%s|%s" "${one#*): }" "${_prj_set_text#*) }"' _ "$ENGINE_DIR" "$1" "$TMP"
+}
+is "heads: nothing unfinished" "nothing unfinished|— nothing unfinished" "$(heads 0)"
+is "heads: unfinished" "unfinished work|— UNFINISHED WORK" "$(heads 1)"
+is "heads: not checked" "it could not be checked whole, and can hold work that is not listed here|— NOT CHECKED, so it can hold work that is not listed" "$(heads 2)"
 # Nor what is written into one set while the one before it is being removed.
 REAL_RM="$(type -P rm)"; export REAL_RM
 for how in 'rm 1 2 3' gc; do
