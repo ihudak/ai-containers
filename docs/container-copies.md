@@ -51,6 +51,7 @@ Why? Git writes into files in the folder `.git`: at a `git fetch` or a `git pull
 This means:
 
 - **In a copy,** commit, pull and push in its container. To look with `git status`, `git log` or `git diff` is no problem. [More about this](#git-in-a-copy-on-your-machine).
+- **Do not change the settings of a copy on your machine while its container runs,** for example with `git config` or `git branch -u`. On Linux, the container could then change them as well, until it ends. A Mac refuses it.
 - **In a folder of yours that is copied,** nothing changes. No container can write there, so use git there as always.
 - **If a container works in your own folder,** because copies are off or the launch says `is shared, not copied`, wait until it has ended. The launcher then names links that are left in `.git`. If it names none, you can use git there again.
 
@@ -600,7 +601,7 @@ What you see when you try it on your machine:
 | `git status`, `git log`, `git diff` | They work, and change nothing. How many commits you are ahead or behind is shown as of the last fetch in the container. |
 | `git fetch`, `git pull`, or an editor that fetches by itself | They are switched off, and the message has the words `only-from-the-container`. With a git older than 2.41 it is `fetch.parallel cannot be negative`. This is on purpose, and no fault of your machine. |
 | `git push`, or "Publish Branch" in an editor | It does not work, because there is no address. The message names `/nonexistent/fetch-and-push-from-the-container`. |
-| `git config`, `git branch -u` | `could not lock config file .git/config: File exists`. The launcher keeps this file as it is. |
+| `git config`, `git branch -u`, `--track` | On a Mac, while the container runs: `error: could not write config file .git/config: Operation not permitted`. The launcher has locked the file. On Linux it works, but please do not do it while the container runs: see [the rule](#one-rule-run-git-in-the-container). |
 | `git commit` | Git does it. But please do it in the container: see [the rule](#one-rule-run-git-in-the-container). There, your hooks check the commit too. |
 
 If your own folder is a partial clone (`git clone --filter`), git in the copy on your machine cannot show older versions of files. The container can.
