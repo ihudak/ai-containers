@@ -1343,40 +1343,40 @@ _copies_inside_one() {
 _copies_inside_shut() {
   local path="${1#./}"
   [[ "$1" != */.[gG][iI][tT]/* && "$1" != ./.[gG][iI][tT] && -z "${noted["//$path"]:-}" ]] || return 0
-  noted["//$path"]=1; closed+=("/$path")
+  noted["//$path"]=1; shut+=("/$path")
 }
 # _copies_inside <n> <repository> <list of _copies_lists> [<its unseen>]: notes each .git that it has
 # beside the copy's own, for copies_altered, which goes through no folders; and each folder that git
 # takes for a git directory whatever its name is, when somebody runs git in it. Folders come first,
 # and then the files that lead to one. 500, and an empty one for more. And up to 100 folders that
 # nobody can look into, but for those in a .git, where copies_altered looks itself.
-#   Where the list can lack something, or is longer than the time that a look has, what an earlier look
-# noted stays with it, as long as it is there, and a / says that there can be more. Where that cannot
-# be noted, it is said at once.
+#   Where the list can lack something, is longer than the time that a look has, or has more than 500, what
+# an earlier look noted stays with it, as long as it is there and there is room, and a / says that there
+# can be more. Where that cannot be noted, it is said at once.
 _copies_inside() {
   local path real full="" late="${4:-}" end=$(( SECONDS + _copies_limit )) folder="${COPIES_PROJECT:?}/${1:?}/${2:?}" file="$COPIES_PROJECT/.sets/$1/gits.$2" new="$COPIES_PROJECT/.sets/.asked.$BASHPID.$RANDOM"
-  local -a gits_there=() leading=() closed=() before=()
+  local -a gits_there=() leading=() shut=() before=()
   local -A noted=()
   if [[ -f "$file" && ! -L "$file" ]]; then { mapfile -d '' -t before < "$file"; } 2>/dev/null || true; fi
   # The list is a file: from a pipe bash reads byte by byte.
   while LC_ALL=C IFS= read -r -d '' path; do
     (( SECONDS < end )) || { late=1; break; }
-    _copies_inside_one "$path" || break
+    _copies_inside_one "$path" || { late=1; break; }
   done 2>/dev/null < "$3" || true
-  while (( ${#closed[@]} < 100 )) && LC_ALL=C IFS= read -r -d '' path; do
+  while (( ${#shut[@]} < 100 )) && LC_ALL=C IFS= read -r -d '' path; do
     (( SECONDS < end )) || { late=1; break; }
     _copies_inside_shut "$path"
   done 2>/dev/null < "${3%.found}.closed" || true
   if [[ -n "$late" ]]; then
     for path in "${before[@]}"; do
-      if [[ "$path" == /?* ]]; then (( ${#closed[@]} >= 100 )) || _copies_inside_shut ".$path"
+      if [[ "$path" == /?* ]]; then (( ${#shut[@]} >= 100 )) || _copies_inside_shut ".$path"
       elif [[ -n "$path" && "$path" != / && ( -e "$folder/$path" || -L "$folder/$path" ) ]]; then
         [[ "$path" == */.[gG][iI][tT] ]] || path+=/HEAD
-        _copies_inside_one "./$path" || break
+        _copies_inside_one "./$path" || true
       fi
     done
   fi
-  gits_there+=("${leading[@]}"); [[ -z "$full" ]] || gits_there+=(""); gits_there+=("${closed[@]}")
+  gits_there+=("${leading[@]}"); [[ -z "$full" ]] || gits_there+=(""); gits_there+=("${shut[@]}")
   [[ -z "$late" ]] || gits_there+=("/")
   if (( ${#gits_there[@]} == 0 )); then rm -f -- "${file:?}"; return 0; fi
   { printf '%s\0' "${gits_there[@]}" > "$new" && mv -f -- "$new" "$file"; } 2>/dev/null || { rm -f -- "${new:?}"; _copies_unseen_say "$1" "$2" ""; }

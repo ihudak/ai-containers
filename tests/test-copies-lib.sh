@@ -2695,6 +2695,9 @@ team; as_made; plant_in "$P/1/team"; plant_in "$P/1/team/deep/down"; session
 rm -rf "${P:?}/1/team/inner"; plant_in "$P/1/team"; SECONDS=0; lib '_copies_limit=1; _copies_inside 1 team "$1" ""' "$TMP/long.found"; took=$SECONDS; lib copies_altered
 says "twin_unseen: a list without end: what was seen, what was known, and that there is more" "$P/1/team/inner/.git is of" "$P/1/team/deep/down/inner/.git is of" "WARNING: $P/1/team $UNSEEN"
 if (( took < 8 )); then pass "twin_unseen: and nobody waits for all of it"; else fail "twin_unseen: and nobody waits for all of it: $took s"; fi
+# More than 500 take what was known off the list: then nobody may think that there is no more to know.
+team; as_made; plant_in "$P/1/team"; session; seq 1 600 | sed 's#$#/.git#; s#^#./many/#' | tr '\n' '\0' > "$TMP/many.found"
+lib '_copies_inside 1 team "$1" ""; copies_altered' "$TMP/many.found"; says "twin_unseen: with more than 500 repositories the warning comes as well" "has more than 500 repositories in it" "WARNING: $P/1/team $UNSEEN"
 # A walk that ends for another reason, with a closed folder besides.
 if [[ "$(id -u)" != 0 ]]; then
   team_twin; as_made; mkdir "$P/1/team/shut"; chmod 0 "$P/1/team/shut"
