@@ -282,7 +282,7 @@ arrived() {
 fits() {
   local -a list=() inside=() written=()
   local -A may=()
-  local i path dir
+  local i path dir way=""
   apart "${GIT[@]}" -C "$FOLDER" diff-tree -r -z --no-renames --ignore-submodules=none HEAD "$1" || { left "$(reason)"; return 1; }
   mapfile -t -d '' list < "$ERR.out"
   for (( i = 0; i < ${#list[@]}; i += 2 )); do             # ":<mode> <mode> <object> <object> <what>", path
@@ -297,7 +297,11 @@ fits() {
     fi
     dir="$FOLDER/${path%"${path##*/}"}"; dir="${dir%/}"
     until [[ "$dir" == "$FOLDER" || ( -d "$dir" && ! -L "$dir" ) ]]; do dir="${dir%/*}"; done
-    [[ -n "${may["$dir"]:-}" || -w "$dir" ]] || { left "$(copies_shown "$path" 160) changes with them, and is read-only here"; return 1; }
+    if [[ -z "${may["$dir"]:-}" && ! -w "$dir" ]]; then
+      # A launcher that the team keeps in git: no container can write there, so no pull helps.
+      [[ "$path" != .ai-containers/* ]] || way=". A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again. A branch with work: push it, and merge ${main:-main} in your own folder"
+      left "$(copies_shown "$path" 160) changes with them, and is read-only here$way"; return 1
+    fi
     may["$dir"]=1
     [[ "${list[i]}" == *' D' ]] || written+=("$path")
   done

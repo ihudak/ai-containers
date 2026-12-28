@@ -21,7 +21,7 @@ REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL
 
 cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again moved_by_hand
-  one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy another_repository not_named many_with_work no_origin_again nothing_there pointer_not_to_volume
+  one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy another_repository not_named many_with_work no_origin_again nothing_there launcher_apart pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
   for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
 
@@ -163,7 +163,7 @@ case "$1 ${2:-}" in
               exit "$rc" ;;
   'run --rm') shift; echo look >> "$FAKE/looks"; look "$@" ;;
   'rm -f') ;;
-  'ps -a')    [[ "$*" == *'--filter name=^/bookstore-'*'$ --format {{.State}}' ]] || bad "$@"
+  'ps -a')    [[ "$*" == *'--filter name=^/'*-*'$ --format {{.State}}' ]] || bad "$@"
               echo asked >> "$FAKE/state-asked"
               [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
               cat "$FAKE/state" 2>/dev/null ;;
@@ -1214,6 +1214,54 @@ case_no_origin_again() {
   done
 }
 
+# A layout that a user has: launchers in folders that are no repository, each for a repository
+# elsewhere, with the siblings as copies in a value over many lines, and clones made by hand.
+case_launcher_apart() {
+  local shop="$DEV/shop" r n at first="$TMP/first"
+  world
+  mkdir -p "$shop"; for r in shop-admin shop-ai shop-backend; do repository "$shop/$r"; done
+  # One of them has its launcher in git. What git ignores there is no copy's business.
+  mkdir "$shop/shop-admin/.ai-containers"; cp -p "$LAUNCHER"/* "$shop/shop-admin/.ai-containers/" 2>/dev/null; for r in tools.d services.d; do cp -Rp "$LAUNCHER/$r" "$shop/shop-admin/.ai-containers/"; done
+  : > "$shop/shop-admin/.gitignore"; printf 'sandbox.local.env\n' > "$shop/shop-admin/.ai-containers/.gitignore"
+  g "$shop/shop-admin" add -A; g "$shop/shop-admin" commit -qm launcher; g "$shop/shop-admin" push -q origin main
+  printf 'SANDBOX_MODE=open\n' > "$shop/shop-admin/.ai-containers/sandbox.local.env"
+  for n in 0 1; do git clone -q "$(git -C "$shop/shop-backend" remote get-url origin)" "$shop/shop-backend$n" 2>/dev/null || scaffold "git clone"; done
+  for r in shop-admin shop-backend; do
+    at="$shop/workspace/$r/.ai-containers"; mkdir -p "${at%/*}"; cp -Rp "$LAUNCHER" "$at"
+    { printf '# the work\nSANDBOX_MODE=open\nSANDBOX_WORKDIR=%s\nSANDBOX_COPIES=on\nEXTRA_MOUNTS="\n# the others\n' "$shop/$r"
+      for n in shop-admin shop-ai shop-backend; do [[ "$n" == "$r" ]] || printf '  ~/dev/shop/%s:copy\n' "$n"; done
+      printf '\n# clones of mine\n~/dev/shop/shop-backend0\n# ~/dev/shop/shop-backend9\n~/dev/shop/shop-backend1\n"\n'; } > "$at/sandbox.local.env"
+  done
+  LAUNCHER="$shop/workspace/shop-admin/.ai-containers"
+  launch SANDBOX_COPIES=off SPECS_PATH="$DEV/specs"
+  says_once "launcher_apart: copies off: one line for all marks" "COPIES: the marks in ~/dev/shop/shop-ai:copy ~/dev/shop/shop-backend:copy have no effect while copies are off"
+  printf 'while [[ ! -e "%s/go-on" ]]; do sleep 0.1; done\n' "$FAKE" > "$FAKE/session"
+  at="$SETS/shop-admin/1"
+  if start run SPECS_PATH="$DEV/specs"; then
+    cp "$FAKE/run" "$RUN"; cp "$ERR" "$first"
+    has "launcher_apart: the marks count between comments and over many lines: each has its copy, where it is today" "$at/shop-admin:/workspace/shop-admin-1:rw" \
+      "$at/shop-ai:/workspace/shop-ai:rw" "$at/shop-backend:/workspace/shop-backend:rw" "$at/specs:/workspace/specs:rw" "$shop/shop-backend0:/workspace/shop-backend0:rw" "$shop/shop-backend1:/workspace/shop-backend1:rw"
+    has_not "launcher_apart: and what is behind a # is none" shop-backend9
+    is "launcher_apart: nothing is warned of" "" "$(grep -e '^WARNING' -e '^NOTE' "$first" | grep -v 'qmd=OFF')"
+    is "launcher_apart: a launcher in git is a copy's there, and is said to be" "READ-ONLY: /workspace/shop-admin-1/.ai-containers  (this is a copy; launch from your own folder)" "$(grep 'shop-admin-1/.ai-containers' "$first")"
+    is "launcher_apart: without what git ignores in it" "" "$(ls "$at/shop-admin/.ai-containers/sandbox.local.env" 2>/dev/null)"
+    # A second one, and one from the launcher of a sibling, while that runs.
+    rm "$FAKE/session"; ERR="$TMP/err.2"
+    launch SPECS_PATH="$DEV/specs"
+    has "launcher_apart: a second one beside it has all of its own" "$SETS/shop-admin/2/shop-admin:/workspace/shop-admin-2:rw" "$SETS/shop-admin/2/shop-ai:/workspace/shop-ai:rw" "$SETS/shop-admin/2/specs:/workspace/specs:rw"
+    LAUNCHER="$shop/workspace/shop-backend/.ai-containers"; launch SPECS_PATH="$DEV/specs"
+    has "launcher_apart: the sibling's launcher is a project of its own" "$SETS/shop-backend/1/shop-backend:/workspace/shop-backend-1:rw" "$SETS/shop-backend/1/shop-admin:/workspace/shop-admin:rw"
+    LAUNCHER="$shop/shop-admin/.ai-containers"; launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" open ..
+    is "launcher_apart: so is the repository's own launcher, of the same name" "0 shop-admin_ 1" "$RC $(sed -n 's/^ai-containers.copyset=\(shop-admin_\)[0-9]*\/\(1\)$/\1 \2/p' "$RUN")"
+    ERR="$TMP/err"; : > "$FAKE/go-on"; ends
+  fi
+  LAUNCHER="$shop/workspace/shop-admin/.ai-containers"
+  printf 'x\n' > "$at/shop-ai/new.txt"
+  launch SPECS_PATH="$DEV/specs"
+  says_once "launcher_apart: a sibling with work holds the set, and is named" "COPIES: set 1 holds unfinished work (shop-ai: 1 new file"
+  has "launcher_apart: and the other set is taken" "$SETS/shop-admin/2/shop-admin:/workspace/shop-admin-2:rw"
+}
+
 # Copies are on, and there is nothing to copy.
 case_nothing_there() {
   world
@@ -1615,7 +1663,7 @@ case_planted_launcher() {
   is "planted_launcher: the premise: the project has it in git" yes "$([[ -f "$copy/bookstore/.ai-containers/sandbox.sh" ]] && echo yes)"
   has "planted_launcher: then it is overlaid as today" "$copy/bookstore/.ai-containers:/workspace/bookstore-1/.ai-containers:ro"
   is "planted_launcher: once" 1 "$(grep -c '/.ai-containers:/workspace/bookstore-1/.ai-containers:' "$RUN")"
-  says "planted_launcher: as a launcher" "READ-ONLY: /workspace/bookstore-1/.ai-containers  (launcher files; edit them on the host)"
+  says "planted_launcher: and as a copy's, where nobody edits them" "READ-ONLY: /workspace/bookstore-1/.ai-containers  (this is a copy; launch from your own folder)"
 }
 
 case_git_internals() {

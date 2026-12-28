@@ -931,7 +931,7 @@ launcher_ro_overlay() {
         # bind does not cover (_ro_fifo_search, as GIT-31 for git's files).
         _ro_links_check[$l]="tree"
         printf 'READ-ONLY: %s  (Obsidian settings and plugins; edit them in Obsidian on the host)\n' "$(_term "$at")" >&2
-      elif [[ "$kind" == copy ]]; then
+      elif [[ "$kind" == copy ]] || _in_a_copy "$l"; then
         printf 'READ-ONLY: %s  (this is a copy; launch from your own folder)\n' "$(_term "$at")" >&2
       else
         printf 'READ-ONLY: %s  (launcher files; edit them on the host)\n' "$(_term "$at")" >&2
@@ -9668,6 +9668,7 @@ run_container() {
   #   (omitted) → the /workspace umbrella itself
   local workdir="/workspace"
   local primary_repo="" primary_path=""
+  local -a marks_off=()            # EXTRA_MOUNTS entries marked :copy, with copies off
   if [[ -n "$primary_arg" ]]; then
     if [[ "${primary_arg:0:1}" == "@" ]]; then
       primary_repo="${primary_arg#@}"
@@ -9732,11 +9733,16 @@ run_container() {
           printf '         For that one put its mode behind it: %s:rw\n' "$(_term "$entry")" >&2
         fi
         if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then
-          printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "$entry")" >&2
+          marks_off+=("$entry")
         fi
       fi
       _bind_add extra_mount_flags "$real_dir" "/workspace/$base" "$opt" "EXTRA_MOUNTS entry"
     done < <(split_env_list "$EXTRA_MOUNTS")
+    if (( ${#marks_off[@]} == 1 )); then
+      printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "${marks_off[0]}")" >&2
+    elif (( ${#marks_off[@]} > 1 )); then
+      printf 'COPIES: the marks in %s have no effect while copies are off (SANDBOX_COPIES, --no-copies); these are mounted read-write\n' "$(_term "${marks_off[*]}")" >&2
+    fi
   fi
 
   # Primary given as a host path → bind-mount it (rw) as a /workspace sibling.
@@ -11641,6 +11647,12 @@ _launch_copies_submodule() {
   fi
   [[ -n "$at" ]] || { at="$3/$2"; name="the submodule ${2#modules/} of $1"; }
   _git_reported "$at" || _git_report_once "$at" "$name" "was copied for this container" ""
+}
+
+_in_a_copy() {  # <folder>: whether it lies in a copy of this launch, as a launcher that a team keeps in git
+  local copy
+  for copy in ${_copied_to[@]+"${_copied_to[@]}"}; do [[ "$1/" != "$copy"/* ]] || return 0; done
+  return 1
 }
 
 # _launch_copies_for_container <i> <whether it was there before>: finds what the container gets
