@@ -657,7 +657,11 @@ if mkrepo "$g28" v2.8.0; then
     rm -f "$TMP/ln28b.pid"; rm -rf "${TMP:?}/tmpsig28/"*
   done
   # No temporary directory to be had: no answer.
-  got="$(TMPDIR="$TMP/no-such-tmp28" ver28 "$g28")"
+  # From a folder of this test's own: a version.sh that goes on all the same takes the folder it was
+  # started in for its temporary one, and removes it. A mutant did, and what went was the tree in
+  # which the falsify tier tries its mutants.
+  mkdir "$TMP/here28"
+  got="$(cd "$TMP/here28" && TMPDIR="$TMP/no-such-tmp28" ver28 "$g28")"
   [[ "$got" == unknown ]] && pass "GIT-28 where no temporary directory can be made, the version is unknown" \
     || fail "GIT-28 with no temporary directory (got '$got')"
   # A shell with no descriptor left for _ver_run's {fd}: it has started the
@@ -1310,6 +1314,14 @@ got="$(cd "$sl/eng" && mkdir -p tmp && PATH="$sl/bin:$PATH" TMPDIR=tmp bash -c '
 [[ "$got" == v7.8.9 && "$(grep -c describe "$sl/ran")" == 1 && -z "$(grep -v $'^/\t' "$sl/ran")" ]] \
   && pass "git is started in /, also where the tree and TMPDIR are relative" \
   || fail "git is started in / (got $got; ran: $(tr '\n' ' ' < "$sl/ran"))"
+
+# A mktemp that says nothing and ends with 0 has made nothing. Its empty answer, made a whole path,
+# was the folder the script was started in, mostly the user's project, and that was removed.
+mkdir "$sl/quiet" "$sl/mine"; echo mine > "$sl/mine/f"; printf '#!/bin/sh\nexit 0\n' > "$sl/quiet/mktemp"; chmod +x "$sl/quiet/mktemp"
+got="$(cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; version_engine "$2"' _ "$REPO_DIR" "$sl/eng" 2>&1)"
+[[ "$got" == unknown && "$(ls -A "$sl/mine" 2>/dev/null)" == f && "$(cat "$sl/mine/f")" == mine ]] \
+  && pass "a mktemp that says nothing: no version, and the folder one is in stays" \
+  || fail "a mktemp that says nothing (got $got; there: $(ls -dA "$sl/mine" "$sl/mine"/* 2>&1 | tr '\n' ' '))"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

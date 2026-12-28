@@ -1227,6 +1227,9 @@ falsify_run_oracle() {   # <tree> <oracle-set> <outfile> <timeout-seconds> [<lab
   if [[ -n "$FR_SCRATCH" ]]; then rm -f "$FR_SCRATCH/pg/$pid"; fi
   kill -TERM -"$dog" 2>/dev/null || kill -TERM "$dog" 2>/dev/null
   wait "$dog" 2>/dev/null
+  # Of an oracle that is over at once the watchdog is ended while it opens its
+  # tick (falsify_tick_open()), and between its mkfifo and its rm that stays.
+  rm -f "${TMPDIR:-/tmp}/falsify.tick.$dog"
   FALSIFY_MS="$(fr_ms_since "$t0")"
   # How late the watchdog was in NOTICING, as distinct from how long the oracle
   # ran. Without it a record says only that the ceiling was passed, and "the

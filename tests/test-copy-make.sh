@@ -1119,8 +1119,10 @@ my $s = sha1($p); $p .= $s; @e = sort { $a->[0] cmp $b->[0] } @e; my $i = "\377t
 $i .= join '', map({ $_->[0] } @e), map({ pack 'N', $_->[2] } @e), map({ pack 'N', $_->[1] } @e), $s; $i .= sha1($i); $x = "$d/pack-" . unpack('H*', $s);
 for (['pack', $p], ['idx', $i]) { open my $f, '>', "$x.$_->[0]" or die; binmode $f; print $f $_->[1]; close $f }
 PERL
+  # delta.pl makes both texts out of the letters of these lines, so what counts is which letters they
+  # have. The script's name does not stand here whole: tests/test-build-guard.sh would take it for a run of it.
   for f in there nowhere; do
-    world "forged_delta_$f"; awk 'BEGIN { for (i = 0; i < 40; i++) print "Line " i ": how to build it, #! /bin/sh, echo and touch; make all, then ./build.sh & more. The quick brown fox jumps over the lazy dog LEAK KEAL." }' > "$O/aaa.txt"; g "$O" add aaa.txt; commit_in "$O" build.sh 'echo building all of it'; g "$O" push -q origin main
+    world "forged_delta_$f"; awk 'BEGIN { for (i = 0; i < 40; i++) print "Line " i ": how to build it, #! /bin/sh, echo and touch; make all, then .sh/.build & more. The quick brown fox jumps over the lazy dog LEAK KEAL." }' > "$O/aaa.txt"; g "$O" add aaa.txt; commit_in "$O" build.sh 'echo building all of it'; g "$O" push -q origin main
     true="$(git -C "$O" rev-parse HEAD:build.sh)"; i="$(git -C "$O" rev-parse HEAD:aaa.txt)"; git -C "$O" rev-list --objects --no-object-names --all | { [[ "$f" == there ]] && cat || grep -v "$true"; } | in_a_pack "$O"
     cp "$O/build.sh" "$TMP/true"; perl "$TMP/delta.pl" "$O/.git/objects/pack" "$i" "$true" "$O/aaa.txt" "$TMP/true" "$TMP/evil" || fail "forged: the premise, a delta"; find "$O/.git/objects" -type f -path '*/objects/??/*' -exec rm -f {} +
     [[ "$f" == there || "$(git -C "$O" cat-file blob "$true")" == *LEAK* ]] || fail "forged: the premise, git takes the container's text"

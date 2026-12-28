@@ -357,7 +357,9 @@ _proj_index_tracks() {
     if (( rc == 0 )); then fmt="${out%$'\n'}"; elif (( rc != 1 )); then _proj_why="its config cannot be read"; return 2; fi
   fi
   if [[ ! "$fmt" =~ ^[a-z0-9]{1,16}$ ]]; then _proj_why="its object format is not one git knows"; return 2; fi
-  tmpr="$(mktemp -d)" || { _proj_why="no temporary directory"; return 2; }
+  # An empty answer is none, whatever mktemp ends with: made a whole path it is the folder one is
+  # in, which is removed below.
+  tmpr="$(mktemp -d)" && [[ -n "$tmpr" ]] || { _proj_why="no temporary directory"; return 2; }
   [[ "$tmpr" == /* ]] || tmpr="$PWD/$tmpr"
   rc=0; _ver_run out "${_proj_git_env[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     git init -q --object-format="$fmt" "$tmpr/r" || rc=$?

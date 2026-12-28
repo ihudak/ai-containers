@@ -422,9 +422,13 @@ grep -q 'could not run' "$TMP/cantrun.err" \
 # multi-line arithmetic condition that IS this
 # repo's bash floor check — was unreachable by any mutant. The fix is strictly
 # additive: measured before/after, exactly one mutant gained, none lost.
+#
+# It moved 13 -> 31 when the file gained `_whole_paths()` and `own_git()` with the
+# container copies (pull request 513). Measured against f30d5ab5: all 13 are still
+# there, and the 18 others lie in the 45 lines that were added at the end.
 declare -A PINNED=(
   ["$ENGINE_DIR/tools-lib.sh"]=18
-  ["$ENGINE_DIR/bash-floor.sh"]=13
+  ["$ENGINE_DIR/bash-floor.sh"]=31
   ["$ENGINE_DIR/shared-files.sh"]=5
 )
 for target in "$ENGINE_DIR/tools-lib.sh" "$ENGINE_DIR/bash-floor.sh" "$ENGINE_DIR/shared-files.sh"; do

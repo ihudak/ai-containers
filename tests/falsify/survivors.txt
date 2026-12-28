@@ -1661,6 +1661,16 @@ sandbox-common.sh:logic-flip:64b13ed6c3e62d4c1882856437c554e06432a6f7
     macOS has no /proc, so the branch never runs and the mutants survive;
     the ps branch it takes instead is driven on both by a fake ps (TST-75).
 
+sandbox-common.sh:logic-flip:a42aa0d9d0b8cc0feddf29a3fccfaa25b5dc02a9
+    t="$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" || true      (_seed_proc)
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: what ps printed is in `t` either way, and the two differ in the
+    list's status alone, where ps fails. Nothing reads that: the next line is a
+    `read`, and the function ends in `return 0`. Nor does it end a caller under
+    `set -e`: a command that fails before the last `&&` of a list does not.
+    Measured in both forms, under `set -e` as well, with a ps that fails and
+    prints, and one that fails and prints nothing: the same answer, status 0.
+
 GROUP: repo.sh — the seed containers' copy of ~/.ssh, whose status nothing reads
 repo.sh:logic-flip:1253d1519491298016adefb01ab648e0ba983396
 repo.sh:logic-flip:23762c5f39ebeaf22ce975ab25abba83b4106c73
