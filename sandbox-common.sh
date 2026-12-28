@@ -111,8 +111,8 @@ env_key_portable() {
 # status line), COLORTERM and TERM (what your terminal draws), and REPO_SEED_IMAGE (repo.sh runs it with ~/.ssh mounted). And REPOS (on Linux a registered repo is a live bind of a host
 # checkout), REPO_VOLUME_PREFIX (which volumes repo.sh deletes), SANDBOX_COPIES_DIR
 # (where the copies of your repositories are made, and removed), SANDBOX_COPIES_WALL
-# (whether what makes them is confined), SANDBOX_CONF (a per-invocation override: it is
-# read before these files load).
+# (whether what makes them is confined), SANDBOX_COPIES_MINUTES (how long that may take on
+# this machine), SANDBOX_CONF (a per-invocation override: it is read before these files load).
 env_key_machine_only() {
   case "$1" in
     EXTRA_MOUNTS|VAULT_PATH|SPECS_PATH|DOCS_PATH|ARCHITECTURE_REPO_PATH|\
@@ -121,7 +121,8 @@ env_key_machine_only() {
     COPILOT_GITHUB_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|GITHUB_TOKEN|REPO_SEED_IMAGE|\
     GITLAB_TOKEN|GITLAB_HOST|HEROKU_API_KEY|\
     GIT_USER_INITIALS|AI_MACHINE_NAME|COLORTERM|TERM|\
-    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_COPIES_DIR|SANDBOX_COPIES_WALL|SANDBOX_CONF) return 0 ;;
+    REPOS|REPO_VOLUME_PREFIX|REPO_HELPER_MEMORY|SANDBOX_COPIES_DIR|SANDBOX_COPIES_WALL|\
+    SANDBOX_COPIES_MINUTES|SANDBOX_CONF) return 0 ;;
   esac
   return 1
 }
@@ -934,6 +935,13 @@ seed_dockerfile="${script_dir}/Dockerfile.seed"
 # or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
 # shellcheck disable=SC2034  # read by repo.sh, project.sh and copies-lib.sh
 seed_selinux_opt=""
+# docker build of today (buildx) starts git in the folder it builds from, which lies in the
+# project's repository, to note its commit and address in the image: with all of that
+# repository's settings, and before a launch has looked at any of them. Nothing here reads
+# those notes, so buildx is told not to ask, whatever the shell says. BUILDX_GIT_CHECK_DIRTY
+# counts only where one of these is on; the builder before buildx asks git nothing. Read
+# in buildx 0.10.0, the first that does it, to 0.39.1.
+export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 ensure_seed_image() {
   # shellcheck disable=SC2034  # as above
   seed_selinux_opt="$(selinux_security_opt)" || exit 1
@@ -2105,7 +2113,7 @@ ai_containers_project_record() {
 ai_containers_project_path() {
   local line=""
   [[ -f "$image_projects_file" && -r "$image_projects_file" ]] || return 1
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     [[ "${line%%|*}" == "$1" ]] || continue
     if [[ "$(ai_containers_project_id "${line#*|}")" == "$1" ]]; then printf '%s' "${line#*|}"; return 0; fi
   done < "$image_projects_file"
@@ -2226,6 +2234,41 @@ _ac_q() {
   printf '%q' "$1"
 }
 
+# _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it was
+# given itself: "$@", $*, a second one ($2), or a variable that was given one of the first
+# two. sandbox.sh can stand in a variable as well. It goes by the text and not by what bash
+# would make of it, so it can be wrong. A line that goes on after a backslash is one; a #
+# begins a comment at the start of a line or behind a blank, and not in $#.
+_runme_drops_args() {
+  LC_ALL=C awk '
+    function used(name) { return "[$]([{]" name "[^A-Za-z0-9_]|" name "([^A-Za-z0-9_]|$))" }
+    function behind_a_call(text,   name) {
+      sub(/;.*/, "", text)
+      if (text ~ /[$][{]?([@*]|2([^0-9]|$))/) hands = 1
+      for (name in given) if (text ~ used(name)) hands = 1
+    }
+    line == "" && /^[[:space:]]*#/ { next }
+    { line = line $0 }
+    /\\$/ { sub(/\\$/, "", line); next }
+    {
+      sub(/(^|[[:space:]])#.*/, "", line)
+      rest = line
+      while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
+        name = substr(rest, RSTART, RLENGTH); sub(/[+]?=$/, "", name)
+        rest = value = substr(rest, RSTART + RLENGTH)
+        sub(/;.*/, "", value)
+        if (value !~ /^["\047(]/) sub(/[[:space:]].*/, "", value)
+        if (value ~ /sandbox\.sh/) path[name] = 1
+        if (value ~ /[$][{]?[@*]/) given[name] = 1
+      }
+      rest = line
+      while ((at = index(rest, "sandbox.sh")) > 0) { calls = 1; rest = substr(rest, at + 10); behind_a_call(rest) }
+      for (name in path) if (match(line, used(name))) behind_a_call(substr(line, RSTART + RLENGTH - 1))
+      line = ""
+    }
+    END { exit !(calls && !hands) }' "$1" 2>/dev/null
+}
+
 # _ac_term <text>: an image's label or name rendered for the terminal, control
 # and bidi characters replaced (labels are whoever built the image's to write).
 _ac_term() {
@@ -2293,6 +2336,14 @@ ai_containers_provenance_labels() {   # <dir> [<iso-8601 utc>] → one --label a
 # review GIT-26). The command is exec'd in the process substitution, so the kill
 # reaches the process blocked in open, not a shell above it.
 _ac_read_secs=3
+# What timeout(1) does, for perl -e: <seconds> <command>…, with its status, or 124 where it was
+# ended. For a system without timeout(1), as a Mac before macOS 27 that has no coreutils of
+# Homebrew's: perl is there on each. No blank in it, since callers split it into words.
+#   The command has a process group of its own, so that what it has started ends with it. A
+# Ctrl-C does not come to that group, so it is handed on; and perl then dies of it itself, or
+# bash would take it as dealt with and go on.
+# shellcheck disable=SC2016  # perl's variables
+_ac_perl_timeout='$t=shift;$p=fork;exit(125)if(!defined($p));if(!$p){setpgrp(0,0);exec{$ARGV[0]}(@ARGV);exit(127)}setpgrp($p,0);$SIG{ALRM}=sub{kill(-9,$p);waitpid($p,0);exit(124)};$SIG{INT}=$SIG{TERM}=$SIG{HUP}=sub{kill(-9,$p);$SIG{$_[0]}=q(DEFAULT);kill($_[0],$$)};alarm($t);waitpid($p,0);exit($?&127?128+($?&127):$?>>8)'
 _ac_read_bounded() {
   local -n _arb_out=$1
   local _arb_fd _arb_p _arb_l="" _arb_rc=0
@@ -2319,7 +2370,7 @@ _ac_read_bounded() {
 # fix). Fails when <ref> is not there; returns 2 when the bound was reached.
 _ac_packed_ref() {
   local -n _apr_out=$1
-  local _apr_fd _apr_p _apr_l _apr_rc=0 _apr_end=$(( SECONDS + _ac_read_secs ))
+  local LC_ALL=C _apr_fd _apr_p _apr_l _apr_rc=0 _apr_end=$(( SECONDS + _ac_read_secs ))
   _apr_out=""
   exec {_apr_fd}< <(exec cat -- "$2" 2>/dev/null) || return 1
   _apr_p=$!

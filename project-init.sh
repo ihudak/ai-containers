@@ -632,7 +632,7 @@ prev_mode=open kept_env=()
 if [[ -n "$env_read" ]]; then
   declare -A env_seen=()
   open="" open_keep=""
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     # Inside a value that a bare opening quote began, the lines up to the one
     # that ends with `"` belong to it, as load_env_defaults reads them: carried
     # with their key, or dropped with it. Only the `KEY="` line was kept, so the
@@ -646,9 +646,11 @@ if [[ -n "$env_read" ]]; then
     # Matched as load_env_defaults reads it — no CR, leading space or `export` —
     # and carried forward as written.
     norm="${line%$'\r'}"; norm="${norm#"${norm%%[![:space:]]*}"}"
-    [[ "$norm" =~ ^export[[:space:]]+(.*)$ ]] && norm="${BASH_REMATCH[1]}"
-    [[ "$norm" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
-    k="${BASH_REMATCH[1]}" v0="${BASH_REMATCH[2]}"   # before the next match overwrites them
+    # The value apart from the match: =~ matches no line with half a letter in it, a
+    # Latin-1 one say, and it was dropped without a word.
+    if [[ "$norm" == export[[:space:]]* ]]; then norm="${norm#export}"; norm="${norm#"${norm%%[![:space:]]*}"}"; fi
+    k="${norm%%=*}" v0="${norm#*=}"
+    [[ "$norm" == *=* && "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
     # A bare opening quote (trailing blanks allowed) opens a multi-line value.
     [[ "$v0" =~ ^\"[[:space:]]*$ ]] && open=1
     if [[ -n "${env_seen[$k]:-}" ]]; then open_keep=""; continue; fi
@@ -721,6 +723,7 @@ printf '  Wrote sandbox.env (portable config).\n'
 #   SANDBOX_COPIES_DIR=/abs/path           # where those copies are (default ~/ai-containers-copies)
 #   SANDBOX_COPIES_IGNORED=off             # without the files git ignores (.env, node_modules)
 #   SANDBOX_COPIES_WALL=must               # no copies where the copying cannot be confined: on|must|off
+#   SANDBOX_COPIES_MINUTES=120             # how long making one copy may take, in minutes (default 60)
 #
 # SANDBOX_MODE overrides the portable default (currently "open" in sandbox.env). Options:
 #   restricted  firewall enabled, NET_ADMIN/NET_RAW dropped from the agent shell

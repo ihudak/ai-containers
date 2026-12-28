@@ -24,6 +24,9 @@
 #   - a submodule that is checked out. Its files would stay at the old commit, which
 #     counts as a change, and that would hold the set back for good. So would what lies
 #     already where a new one comes.
+# Where the copy's origin/<branch> was at a commit that the server does not have now, a
+# WARNING says so, once: it was rewritten there, or a container has set it in the repository
+# that the copy was made from. Nothing is refused for that.
 # A copy on another branch is somebody's work, and is not even fetched: a push with
 # --force-with-lease goes by what was fetched last, and overwrites what nobody saw.
 #
@@ -73,19 +76,42 @@ _ac_term() {
   s="${s//$'\xe2\x80'[$'\xaa'-$'\xae']/?}"; s="${s//$'\xe2\x81'[$'\xa6'-$'\xa9']/?}"
   printf '%s' "$s"
 }
+# _copies_shown <name> [<how long>]: a name from the remote, or one that an agent chose, letter
+# by letter as copies-lib.sh shows it. Else it could read like a sentence of ours, with
+# something to run in it.
+_copies_shown() {
+  local LC_ALL=C odd='[!A-Za-z0-9._/-]' long="${2:-60}" text
+  text="${1:0:long}"
+  text="${text//[$'\x80'-$'\xbf']/}"                          # one ? for a letter of several bytes
+  printf '%s' "${text//$odd/?}"
+  (( ${#1} <= long )) || printf '...'
+}
+# quoted <text>: what git or a server said, as copy-make.sh shows it: in quotes, which it cannot
+# end, no longer than anybody would read, and no address with its password or token.
+quoted() {
+  local LC_ALL=C                                           # else =~ fails at half a letter, and a password is shown
+  local text="${1:0:5000}" more=""
+  while [[ "$text" =~ ^(.*://)[^/[:space:]]*@(.*)$ ]]; do text="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; done
+  if (( ${#text} > 500 )); then
+    text="${text:0:500}" more=...
+    while [[ "$text" == *[$'\x80'-$'\xbf'] ]]; do text="${text%?}"; done; text="${text%[$'\xc0'-$'\xff']}"    # no half of a letter
+  fi
+  text="$(_ac_term "$text")"; text="${text//\\/\\\\}"
+  printf '"%s"%s' "${text//\"/\\\"}" "$more"
+}
 # For the repository at work: its name, how many commits it goes without, what of the rest
 # could not be fetched, and where git's messages go.
 NAME="" WITHOUT="" PART="" ERR=""
 say() { printf 'COPIES: %s %s\n' "$NAME" "$1"; }
+warn() { printf 'COPIES: WARNING: %s%s\n' "$NAME" "$1"; }
 tell() { say "$1$PART"; }                                  # the last word on a repository
 left() { tell "was left as it is$WITHOUT: $1"; }
 commits() { if (( $1 == 1 )); then printf '1%s commit' "${2:-}"; else printf '%s%s commits' "$1" "${2:-}"; fi; }     # <how many> [<" new">]
 # reason: what the last command gave up at, from $ERR: the fatal: line, or the first error:,
 # or the first branch or tag that was refused, as in " ! [rejected]  v1 -> v1  (why)".
-# Where it was ssh that failed, git knows no more than that, and the line before says it. No
-# password is shown.
+# Where it was ssh that failed, git knows no more than that, and the line before says it.
 reason() {
-  local line last="" error=""
+  local LC_ALL=C line last="" error=""
   local -a words=()
   while IFS= read -r line; do
     line="${line%$'\r'}"
@@ -99,8 +125,7 @@ reason() {
     esac
   done < "$ERR"
   last="${error:-$last}"
-  [[ ! "$last" =~ ^(.*://)[^/@[:space:]]+@(.*)$ ]] || last="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
-  _ac_term "${last:-git failed, and did not say why}"
+  if [[ -n "$last" ]]; then quoted "$last"; else printf 'git failed, and did not say why'; fi
 }
 
 # ── Waiting ──────────────────────────────────────────────────────────────────
@@ -218,7 +243,7 @@ over() { : > "$ERR.going"; printf 'over\n' >&"$BELL"; exit 0; }
 # fetch <default branch> <git arguments>: runs git with the time limit; 1 where that failed,
 # which is said.
 fetch() {
-  local why rc
+  local why rc since="$SECONDS"
   HAD=(fetching "$FOLDER"/.git/objects/*/tmp_*)
   LIMITED=(timeout -k 2 "$LIMIT") LONG="being fetched"
   apart "${GIT[@]}" -C "$FOLDER" "${@:2}"; rc=$?
@@ -226,10 +251,13 @@ fetch() {
   (( rc == 0 )) || { kill -KILL -- "-$GROUP" 2>/dev/null; sweep; }        # what did not want to end
   HAD=()
   (( rc != 0 )) || return 0
-  if (( rc == 124 || rc == 137 )); then why="was ended after $LIMIT s"
+  # 137 is a git that was killed: at the limit, where it had not ended a moment later, or by
+  # somebody else.
+  if (( rc == 124 || (rc == 137 && SECONDS - since > LIMIT) )); then why="was ended after $LIMIT s"
+  elif (( rc == 137 )); then why="failed (git was killed, as happens where memory runs out)"
   else
     why="$(reason)"
-    [[ "$why" != "couldn't find remote ref refs/heads/$(_ac_term "$1")" ]] || { left "origin has no branch $(_ac_term "$1") any more"; return 1; }
+    [[ "$why" != "$(quoted "couldn't find remote ref refs/heads/$1")" ]] || { left "origin has no branch $(_copies_shown "$1") any more"; return 1; }
     # With 1 git says that a branch or a tag could not be written, one that was moved on the
     # remote, say. The others are.
     if (( rc == 1 )) && arrived "$1"; then PART="; not all could be fetched: $why"; return 0; fi
@@ -243,7 +271,7 @@ fetch() {
 arrived() {
   local line
   g rev-parse -q --verify "refs/remotes/origin/$1" || return 1
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     [[ "$line" != "$GOT"$'\t'*"branch '$1' of "* ]] || return 0
   done < "$FOLDER/.git/FETCH_HEAD"
   return 1
@@ -261,15 +289,15 @@ fits() {
     path="${list[i + 1]}"
     if [[ "${list[i]}" == :160000* ]]; then
       inside=("$FOLDER/$path"/*)
-      (( ${#inside[@]} == 0 )) || { left "the submodule $(_ac_term "$path") changes with them"; return 1; }
+      (( ${#inside[@]} == 0 )) || { left "the submodule $(_copies_shown "$path" 160) changes with them"; return 1; }
     elif [[ "${list[i]}" == :??????' 160000 '* ]]; then
       # A new one. git leaves what is there and is not its own, which would lie in it.
       g --literal-pathspecs ls-files --others -- "$path" || { left "$(reason)"; return 1; }
-      [[ -z "$GOT" ]] || { left "$(_ac_term "$path") is in the way"; return 1; }
+      [[ -z "$GOT" ]] || { left "$(_copies_shown "$path" 160) is in the way"; return 1; }
     fi
     dir="$FOLDER/${path%"${path##*/}"}"; dir="${dir%/}"
     until [[ "$dir" == "$FOLDER" || ( -d "$dir" && ! -L "$dir" ) ]]; do dir="${dir%/*}"; done
-    [[ -n "${may["$dir"]:-}" || -w "$dir" ]] || { left "$(_ac_term "$path") changes with them, and is read-only here"; return 1; }
+    [[ -n "${may["$dir"]:-}" || -w "$dir" ]] || { left "$(_copies_shown "$path" 160) changes with them, and is read-only here"; return 1; }
     may["$dir"]=1
     [[ "${list[i]}" == *' D' ]] || written+=("$path")
   done
@@ -290,42 +318,55 @@ move() {
     # them then, without their filters, and a set with one LFS file would never be free
     # again. git status looks once more and writes the index anew. What it finds now came
     # with the move: a file not stored as .gitattributes says, or two names that are one here.
-    line="was brought up to date: ${WITHOUT#, without } on $(_ac_term "$2")"
+    line="was brought up to date: ${WITHOUT#, without } on $(_copies_shown "$2")"
     sleep 1
     if changes && [[ -z "$GOT" ]]; then tell "$line"
     else tell "$line; but git status shows changes there now, so it counts as unfinished"; fi
     return
   fi
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     [[ "$line" != $'\t'* ]] || { first="${first:-${line#$'\t'}}"; more=$(( more + 1 )); }
   done < "$ERR"
-  if (( more > 0 )); then left "$(_ac_term "$first") and $more more are in the way"; return; fi
-  if (( more == 0 )); then left "$(_ac_term "$first") is in the way"; return; fi
+  if (( more > 0 )); then left "$(_copies_shown "$first" 160) and $more more are in the way"; return; fi
+  if (( more == 0 )); then left "$(_copies_shown "$first" 160) is in the way"; return; fi
   line="$(reason)"
   if changes && [[ -z "$GOT" ]]; then left "$line"
   else tell "stopped halfway to ${WITHOUT#, without }, which git status there shows: $line"; fi
 }
 
 refresh() {
-  local branch default new count own f
+  local branch default main old new count own odd="" f
   export GIT_CEILING_DIRECTORIES="${FOLDER%/*}"            # no repository around it is meant
   g symbolic-ref -q HEAD || [[ $? == 1 ]] || { left "$(reason)"; return; }
   branch="$GOT"
   g symbolic-ref -q refs/remotes/origin/HEAD; default="${GOT#refs/remotes/origin/}"
   [[ -n "$default" ]] || { left "its default branch is not known, which git remote set-head origin -a finds out"; return; }
   [[ -n "$branch" ]] || { left "it is on no branch"; return; }
-  [[ "$branch" == "refs/heads/$default" ]] || { left "it is on $(_ac_term "${branch#refs/heads/}"), not on $(_ac_term "$default")"; return; }
+  main="$(_copies_shown "$default")"
+  [[ "$branch" == "refs/heads/$default" ]] || { left "it is on $(_copies_shown "${branch#refs/heads/}"), not on $main"; return; }
+  g rev-parse -q --verify "refs/remotes/origin/$default^{commit}"; old="$GOT"
   # The branch is asked for by name as well, beside what the settings say. Else a remote that
   # has given it another name would look like one with nothing new, for good.
   fetch "$default" -c "remote.origin.fetch=+refs/heads/$default:refs/remotes/origin/$default" fetch --no-recurse-submodules origin || return
 
   g rev-parse -q --verify "refs/remotes/origin/$default^{commit}" || { left "$(reason)"; return; }
   new="$GOT"
+  # A copy is made without the network. So this is the first moment that shows whether its
+  # origin/<branch> came from the server.
+  if [[ -n "$old" ]]; then
+    g merge-base --is-ancestor "$old" "$new"
+    [[ $? != 1 ]] || odd="origin/$main was at ${old:0:12}, which is not in what the server has now: somebody rewrote it there (a force-push), or it was set on this computer. Look at it before you build on it: git log ${new:0:12}..${old:0:12}"
+  fi
   g rev-list --left-right --count "HEAD...$new" || { left "$(reason)"; return; }
   own="${GOT%%$'\t'*}" count="${GOT##*$'\t'}"
   (( count == 0 )) || WITHOUT=", without $(commits "$count" " new")"
-  (( own == 0 )) || { left "$(_ac_term "$default") has $(commits "$own") that origin's $(_ac_term "$default") does not have"; return; }
-  (( count > 0 )) || { [[ -z "$PART" ]] || tell "has nothing new on $(_ac_term "$default")"; return; }
+  if (( own > 0 )); then
+    own="$main has $(commits "$own") that origin's $main does not have"
+    if [[ -n "$odd" ]]; then warn " was left as it is$WITHOUT: $own$PART; $odd"; else left "$own"; fi
+    return
+  fi
+  [[ -z "$odd" ]] || warn ": $odd"
+  (( count > 0 )) || { [[ -z "$PART" ]] || tell "has nothing new on $main"; return; }
 
   for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer/todo BISECT_LOG; do
     [[ ! -e "$FOLDER/.git/$f" ]] || { left "a merge, a rebase or the like is half done"; return; }
@@ -379,7 +420,7 @@ trap '[[ "$BASHPID" != "$OWNER" ]] || rm -rf -- "${TMP:?}"' EXIT
 mark() { printf 'x\n' > "$TMP/$1" && [[ -s "$TMP/$1" ]]; }
 FOLDERS=() NAMES=()
 declare -A SEEN=()
-while IFS= read -r folder; do
+while LC_ALL=C IFS= read -r folder; do
   while [[ "$folder" == */ ]]; do folder="${folder%/}"; done
   [[ "$folder" == /* && -z "${SEEN["$folder"]:-}" ]] || continue
   { mark "${#FOLDERS[@]}.going" && mkfifo "$TMP/${#FOLDERS[@]}.end"; } || cannot "temporary file"

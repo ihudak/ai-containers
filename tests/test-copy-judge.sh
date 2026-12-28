@@ -38,6 +38,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
 git_config_isolate "$TMP/gitconfig" || { printf 'SCAFFOLD-FAILED: git configuration\n'; exit 1; }
 git config --file "$TMP/gitconfig" protocol.file.allow always
 git config --file "$TMP/gitconfig" init.defaultBranch main
+# After a commit git tidies up in the background, and a .git that changes then looks like somebody's work.
+git config --file "$TMP/gitconfig" maintenance.auto false
+git config --file "$TMP/gitconfig" gc.auto 0
 
 # g <repository> <git arguments>: quiet; a step that fails ends the run, since
 # the case built on it would then test something else.
@@ -90,7 +93,7 @@ walk() {
   local dir="$1" since="" f at to="$TMP/walk/0" why
   while (( $# > 0 )); do [[ "$1" != --ignored ]] || since="${2:-}"; shift; done
   rm -f "${TMP:?}/walk/0.later"
-  if (cd -- "$dir" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END %s\0' "$dir" >> "$to.found"
+  if (cd -- "$dir" && LC_ALL=C find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$to.found" 2>"$TMP/walk/err"; then printf 'END %s\0' "$dir" >> "$to.found"
   else IFS= read -r why < "$TMP/walk/err"; printf 'FAILED %s\0' "$why" >> "$to.found"; return 0; fi
   [[ "$since" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
   while IFS= read -r -d '' f; do
@@ -225,7 +228,7 @@ expect "nested: a repository with a commit and no remote in an ignored folder" '
 # ── Ignored files ────────────────────────────────────────────────────────────
 
 # changed_at <file>: its change time, as the library hands on that of a file it wrote.
-changed_at() { { gnustat -c %.9Z "$1" || stat -c %.9Z "$1" || stat -f %Fc "$1"; } 2>/dev/null; }
+changed_at() { local -x LC_ALL=C; { gnustat -c %.9Z "$1" || stat -c %.9Z "$1" || stat -f %Fc "$1"; } 2>/dev/null; }
 # A folder that a rule ignores as a whole is one record with a number, so that somebody's own
 # file is not lost among those of a package manager. A folder in it that got or lost something
 # counts as well. By the change time, since what tar or cp -p
@@ -380,6 +383,27 @@ world head_folder; mkdir -p "$W/ignored/x/HEAD" "$W/ignored/x/objects" "$W/ignor
 judge "$W"
 expect "git_dir: a folder called HEAD" 'HEAD|.|main' DONE
 walked "git_dir: a folder called HEAD"
+# At the top of a checkout such names are files like any others: git finds its .git first.
+named() { mkdir -p "$1/objects" "$1/refs"; for f in HEAD objects/x refs/x; do printf 'x\n' > "$1/$f"; done; ln -s a.txt "$1/config"; g "$1" add HEAD objects refs config; g "$1" commit -qm names; g "$1" push -q origin main; }   # <checkout>
+world top_own; named "$W"
+judge "$W"
+expect "git_dir: the repository's own top with files of such names" 'HEAD|.|main' DONE
+walked "git_dir: the repository's own top with files of such names"
+world top_submodule; git clone -q --bare "$W.git" "$W.sub.git"; g "$W" -c protocol.file.allow=always submodule --quiet add "$W.sub.git" sub; g "$W/sub" config user.name t; g "$W/sub" config user.email t@example.invalid; named "$W/sub"; g "$W" add sub; g "$W" commit -qm sub; g "$W" push -q origin main
+[[ -f "$W/sub/.git" ]] || fail "git_dir: the premise, a submodule's .git is a file"
+judge "$W"
+expect "git_dir: the top of a submodule" 'HEAD|.|main' 'HEAD|sub|main' DONE
+walked "git_dir: the top of a submodule"
+# Below it a repository is one, and so is what git takes the top for, where its .git is none.
+git clone -q --bare "$W.git" "$W/sub/ignored/deep"; git clone -q --bare "$W.git" "$W/ignored/deep"
+judge "$W"
+expect "git_dir: repositories in folders below them" 'HEAD|.|main' 'HEAD|sub|main' 'WORK|sub/ignored/deep|commits|main: 2' 'WORK|ignored/deep|commits|main: 2' DONE
+walked "git_dir: repositories in folders below them"
+world top_none; git clone -q --bare "$W.git" "$W/ignored/b"; mkdir "$W/ignored/b/.git"
+[[ "$(git -C "$W/ignored/b" rev-parse --is-bare-repository 2>/dev/null)" == true ]] || fail "git_dir: the premise, git takes the folder where its .git is none"
+judge "$W"
+expect "git_dir: a bare repository with a .git that is none" 'HEAD|.|main' 'WORK|ignored/b|unread|it has no HEAD' 'WORK|ignored/b|commits|main: 1'
+walked "git_dir: a bare repository with a .git that is none"
 
 # ── The lists of the launcher's find ─────────────────────────────────────────
 

@@ -868,6 +868,31 @@ check "  … removing no volumes" "" "$(removed)"
 grep -q 'not touching host files' "$OUT" \
   && pass "  … and saying so, with the command to do it by hand" \
   || fail "  … and saying so (got: $(tr '\n' ' ' < "$OUT"))"
+# What to read before git runs there: the settings that git goes by, wherever they are. A
+# linked worktree and a submodule have a file in the place of .git, and a folder in a
+# repository has none.
+says_settings() {   # <what> <the file, empty for none>
+  local got; got="$(grep -oE 'with no git(: cat -v .*)?$' "$OUT")"
+  check "  … and what to read first: $1" "with no git${2:+: cat -v $2}" "$got"
+}
+says_settings "no repository, so no file" ""
+b_at() {   # <folder>: reset, with the repository localsrc there
+  setup_world; rm -rf "$TMP/hostsrc"
+  sed -i.bak "s#^localsrc|path|[^|]*|#localsrc|path|$1|#" "$HOME/.ai-containers/repos.conf" && rm -f "$HOME/.ai-containers/repos.conf.bak"
+  run_repo reset localsrc --yes
+}
+b_real="$(cd "$TMP" && pwd -P)/b-src"; b_g=(git -c user.email=t@example.invalid -c user.name=t -c protocol.file.allow=always)
+"${b_g[@]}" init -q "$b_real/main" && "${b_g[@]}" -C "$b_real/main" commit -q --allow-empty -m one && mkdir "$b_real/main/below" \
+  && "${b_g[@]}" -C "$b_real/main" worktree add -q "$b_real/linked" && "${b_g[@]}" init -q "$b_real/sub" \
+  && "${b_g[@]}" -C "$b_real/sub" commit -q --allow-empty -m one && "${b_g[@]}" -C "$b_real/main" submodule --quiet add "$b_real/sub" lib >/dev/null 2>&1 \
+  || fail "SCAFFOLD: a repository with a linked worktree and a submodule"
+b_at "$b_real/main"; says_settings "a repository" "$b_real/main/.git/config"
+b_at "$b_real/linked"; says_settings "a linked worktree" "$b_real/main/.git/config"
+b_at "$b_real/main/lib"; says_settings "a submodule" "$b_real/main/.git/modules/lib/config"
+b_at "$b_real/main/below"; says_settings "a folder in a repository" "$b_real/main/.git/config"
+rm -f "$b_real/linked/.git"; mkfifo "$b_real/linked/.git"
+b_at "$b_real/linked"; says_settings "a pipe in the place of .git" ""
+rm -rf "${b_real:?}"
 
 # ── 12. reset refuses what it cannot scope ───────────────────────────────────
 setup_world

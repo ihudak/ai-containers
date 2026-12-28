@@ -31,7 +31,9 @@ Notes:
   - A set is free when no launch has it and nothing in it is unfinished: no change, no
     new file, no stash, no commit that is not pushed, and no branch besides the default
     one. The next launch takes a free set again, so gc is there to save disk space.
-  - To go on in a set, whatever is in it: ./runme.sh --copy <n>
+EOF
+  printf '  - To go on in a set, whatever is in it: %s\n' "$(copies_again '<n>')"
+  cat <<'EOF'
   - Files that git ignores (.env, a local database) do not keep a set from being free.
     rm and gc list those that are new or changed since the copy was made.
   - A set that a launch has is never removed, and none is while docker does not answer.
@@ -68,7 +70,7 @@ open_project() {
   way="${_here%/*}"
   while (( rc == 1 )) && [[ -n "$way" ]]; do
     if [[ -f "$way/.sets/project" && "${way%/*}/" -ef "$dir" ]]; then
-      IFS= read -r from < "$way/.sets/project" || true
+      LC_ALL=C IFS= read -r from < "$way/.sets/project" || true
       error "$(_ac_term "$_here") lies in a copy. Run the one of the project it was made from: $(_ac_term "$from")/copies.sh"
       exit 1
     fi
@@ -122,14 +124,14 @@ print_table() {
   local -a cells wide=(3 9 10 6) at=(0)
   for entry in "${rows[@]}"; do
     [[ "$entry" != $'\x1e'* ]] || continue
-    IFS=$'\x1f' read -r -a cells <<< "$entry"
+    LC_ALL=C IFS=$'\x1f' read -r -a cells <<< "$entry"
     for i in 0 1 2 3; do columns "${cells[i]}"; (( width <= wide[i] || width > 24 )) || wide[i]=$width; done
   done
   for i in 0 1 2 3; do at[i+1]=$(( at[i] + wide[i] + 2 )); done
   room=$(( 80 - at[4] )); (( room >= 24 )) || room=24
   for entry in $'SET\x1fCONTAINER\x1fREPOSITORY\x1fBRANCH\x1fSTATE\x1f' "${rows[@]}"; do
     if [[ "$entry" == $'\x1e'* ]]; then printf '     %s\n' "${entry:1}"; continue; fi
-    IFS=$'\x1f' read -r -a cells <<< "$entry"
+    LC_ALL=C IFS=$'\x1f' read -r -a cells <<< "$entry"
     line="" end=0
     for i in 0 1 2 3 4; do
       rest="${cells[i]:-}"
@@ -214,7 +216,7 @@ cmd_list() {
     for name in "${COPIES_NAMES[@]}"; do
       [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
       [[ -z "${COPIES_COMMANDS[/$name]:-}" ]] \
-        || hints+="  ./runme.sh --copy $n, then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
+        || hints+="  $(copies_again "$n"), then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
       [[ -z "${COPIES_MEND[/$name]:-}" ]] || mend+="${COPIES_MEND[/$name]}"
     done
   done
@@ -226,11 +228,11 @@ cmd_list() {
   fi
   if [[ -n "$hints" ]]; then
     printf '\nA branch that is checked out in a linked worktree holds its set, and a later\ncontainer cannot remove that folder. Push what is in there first: what is changed\nthere stays, and holds the set too. Once the branch is merged, or its work is not\nneeded (branch -D also drops what is not pushed), two commands let go of it:\n'
-    while IFS= read -r thing; do [[ -z "${thing// }" ]] || printf '%s\n' "$thing"; done <<< "$hints"
+    while LC_ALL=C IFS= read -r thing; do [[ -z "${thing// }" ]] || printf '%s\n' "$thing"; done <<< "$hints"
   fi
   if [[ -n "$mend" ]]; then
     printf '\nA set with a log of HEAD that cannot be read is never free until somebody mends that.\n'
-    while IFS= read -r thing; do printf '  %s\n' "$thing"; done <<< "${mend%$'\n'}"
+    while LC_ALL=C IFS= read -r thing; do printf '  %s\n' "$thing"; done <<< "${mend%$'\n'}"
   fi
   for n in "${outside[@]}"; do
     printf '\nSet %s has a linked worktree outside the copy, where nobody can look, so it is\nnever free. When nothing there is needed any more: ./copies.sh rm %s\n' "$n" "$n"

@@ -298,6 +298,15 @@ out_t="$( ( unset COLORTERM; apply; printf 'GOT %s\n' "${COLORTERM:-}" ) 2>&1 )"
 grep -qxF 'GOT truecolor' <<<"$out_t" && pass "COLORTERM comes from sandbox.local.env where the terminal says nothing" \
   || fail "COLORTERM local-only (got: $(grep GOT <<<"$out_t"))"
 rmk
+# What makes the copies of your repositories, and for how long it may, is this machine's to say.
+mk; printf 'SANDBOX_COPIES_WALL=off\nSANDBOX_COPIES_MINUTES=900\n' > "$PORTABLE"
+out_p="$( ( unset SANDBOX_COPIES_WALL SANDBOX_COPIES_MINUTES; apply; printf 'GOT %s|%s\n' "${SANDBOX_COPIES_WALL:-}" "${SANDBOX_COPIES_MINUTES:-}" ) 2>&1 )"
+grep -qxF 'GOT |' <<<"$out_p" && [[ "$(grep -c "WARNING: ignoring SANDBOX_COPIES_.* in $PORTABLE" <<<"$out_p")" -eq 2 ]] \
+  && pass "sandbox.env sets neither the wall around the copying nor its time" || fail "sandbox.env sets neither the wall around the copying nor its time: $out_p"
+cp "$PORTABLE" "$LOCAL"; : > "$PORTABLE"
+out_p="$( ( unset SANDBOX_COPIES_WALL SANDBOX_COPIES_MINUTES; apply; printf 'GOT %s|%s\n' "${SANDBOX_COPIES_WALL:-}" "${SANDBOX_COPIES_MINUTES:-}" ) 2>&1 )"
+grep -qxF 'GOT off|900' <<<"$out_p" && pass "sandbox.local.env sets both" || fail "sandbox.local.env sets both: $out_p"
+rmk
 # The allow-list must not drift from what the launcher documents: every variable
 # in AGENTS.md's sandbox.sh table is either accepted from sandbox.env or one of
 # the few kept to the machine (the tokens).

@@ -1300,5 +1300,16 @@ else
 fi
 chmod 600 "$td/engine-version" 2>/dev/null
 
+# Its git starts from /, not from the folder the script was started in: a version manager that
+# stands in for git (asdf, mise) reads there which one to run, and an agent writes there.
+sl="$TMP/slash"; mkdir -p "$sl/bin" "$sl/eng"; : > "$sl/eng/project-init.sh"
+git -C "$sl/eng" init -q && git -C "$sl/eng" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one && git -C "$sl/eng" tag v7.8.9 \
+  || fail "SCAFFOLD: the engine tree for git's folder"
+printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$PWD" "$1" >> "%s"\nexec "%s" "$@"\n' "$sl/ran" "$(command -v git)" > "$sl/bin/git"; chmod +x "$sl/bin/git"
+got="$(cd "$sl/eng" && mkdir -p tmp && PATH="$sl/bin:$PATH" TMPDIR=tmp bash -c 'source "$1/version.sh"; version_engine .' _ "$REPO_DIR" 2>&1)"
+[[ "$got" == v7.8.9 && "$(grep -c describe "$sl/ran")" == 1 && -z "$(grep -v $'^/\t' "$sl/ran")" ]] \
+  && pass "git is started in /, also where the tree and TMPDIR are relative" \
+  || fail "git is started in / (got $got; ran: $(tr '\n' ' ' < "$sl/ran"))"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

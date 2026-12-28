@@ -1,24 +1,16 @@
 # case: 660-copies-two-at-once
-# what: a launch that still runs counts as gone, and the set of a running container as nobody's: the second launch takes set 1 while the first one makes its copies there, so one of the two is told that set 1 is not its own, and never comes to a prompt
+# what: a launch that still runs counts as gone, and the set of a running container as nobody's: the second launch takes set 1 while the first one makes its copies there, so one of the two ends with an ERROR, and never comes to a prompt
 #
 diff --git a/copies-lib.sh b/copies-lib.sh
-index 8c74346c..720ba1bc 100644
+index 8f8619a2..b4186b34 100644
 --- a/copies-lib.sh
 +++ b/copies-lib.sh
-@@ -308,6 +308,7 @@ _copies_self() {
- # this number, it counts as running.
- _copies_alive() {
+@@ -327,2 +327,3 @@ _copies_alive() {
    local now
 +  return 1 # MUTATION: whoever has a record is gone
    now="$(_seed_proc "${1%% *}")"
-   [[ "$now" == "$1" ]] || { [[ -z "$now" ]] && kill -0 "${1%% *}" 2>/dev/null; }
- }
-@@ -418,7 +419,7 @@ _copies_ask() {
-     IFS=, read -r -a labels <<< "$label"
-     for label in "${labels[@]}"; do
+@@ -438,3 +439,3 @@ _copies_ask() {
        [[ "${label%/*}" == "${COPIES_PROJECT##*/}" ]] && _copies_is_number "${label##*/}" || continue
 -      _copies_with[${label##*/}]="${name:-a container}"
 +      : # MUTATION: no container has a set
      done
-   done
- }

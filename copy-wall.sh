@@ -21,6 +21,13 @@
 # into, since that is no writing to the disk. On a Mac ps does not start inside, for it would
 # start outside the wall, and show what the user's other programs were started with, tokens
 # among it.
+#   On a Mac nothing bounds the memory of what runs inside, as the container does on Linux
+# (REPO_HELPER_MEMORY). The sum that ps tells does not do for that: it counts what git has
+# mapped of its packs, once for each process that reads them. A good copy of 7.5 GB came to
+# 4.2 GB so; of 1.5 GB in another one 260 MB were the processes' own.
+#   copy-make.sh ends by itself after SANDBOX_COPIES_MINUTES, 60 where nothing is set. A loop of
+# its that forgets to look at the clock is ended from outside, five minutes later. Without the
+# wall (SANDBOX_COPIES_WALL=off, or a machine that can have none) nobody does that.
 #   Where whoever started it is ended by SIGKILL, its temporary folder stays (copy-wall.* in
 # TMPDIR), with what the program said and had in its own; none of the caller's variables. On a
 # Mac what the program left running can go on for some seconds then, or for as long as it
@@ -68,6 +75,8 @@
 # those as well: a container can live for a moment longer than whoever started it.
 set -uo pipefail
 unset CDPATH
+# LC_ALL=C stands before each read here: in a UTF-8 language bash before 5.3 reads on after a
+# lead byte without its rest, and takes the end of the line or the record with it.
 
 # Closed for reading: in the home, what logs in somewhere or tells what was typed. One hole
 # in copy-make.sh is enough to bring a file into a copy, and a container with network has the
@@ -85,7 +94,7 @@ HIDDEN=(.ssh .aws .gnupg .azure .kube .docker .netrc .git-credentials .password-
 # in a variable as well (GITHUB_TOKEN, what sandbox.local.env sets). git's settings by number
 # go in without those that can hold a login: see vars_in().
 ADMITTED=' PATH HOME USER LOGNAME SHELL LANG LC_* TERM TZ XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
-  GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR '
+  GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR SANDBOX_COPIES_MINUTES '
 
 # ── Inside ───────────────────────────────────────────────────────────────────
 # copy-wall.sh --inside <3, or the pipe that leads out> <word> <two processes outside, or -> <folder that may not be written to>… -- <program> [<argument>…]
@@ -132,9 +141,9 @@ if [[ "${1:-}" == --inside ]]; then
   exec {out}>&3 3>&-
   printf '%s\n' "$word" >&"$out" || no "nothing can be said to whoever waits outside"
   # A signal that came too early can stand before all this. It is sent again.
-  while IFS= read -r -t 60 line && [[ "$line" != "go $word" ]]; do
+  while LC_ALL=C IFS= read -r -t 60 line && [[ "$line" != "go $word" ]]; do
     [[ "$line" == "vars $word" ]] || continue
-    while IFS= read -r -t 60 line && [[ "$line" != "$word" ]]; do vars+="$line"$'\n'; done
+    while LC_ALL=C IFS= read -r -t 60 line && [[ "$line" != "$word" ]]; do vars+="$line"$'\n'; done
   done
   [[ "$line" == "go $word" ]] || { printf 'over %s\n' "$word" >&"$out"; exit 125; }
   exec {life}<&0 </dev/null
@@ -155,10 +164,10 @@ if [[ "${1:-}" == --inside ]]; then
   # from outside, there is no more asking.
   ( exec {out}>&-
     more=""
-    if read -r signal <&"$life"; then
+    if LC_ALL=C read -r signal <&"$life"; then
       for (( i = 0; i < 15; i++ )); do
         end "$signal"; signal=TERM
-        rc=0 part=""; IFS= read -r -t 2 part <&"$life" || rc=$?
+        rc=0 part=""; LC_ALL=C IFS= read -r -t 2 part <&"$life" || rc=$?
         more+="$part"                                          # see heard()
         (( rc != 1 )) && [[ "$rc" != 0 || "$more" != KILL ]] || break
         (( rc != 0 )) || more=""
@@ -238,7 +247,8 @@ link, and to a temporary folder of its own, and has no network. All paths are ab
 
 Exit status: the program's, but
              1    also where the wall cannot be put up now, where docker ended the
-                  program, and for one that ended with 125 or 126 itself: ERROR: on stderr
+                  program, where that took too long (SANDBOX_COPIES_MINUTES and five
+                  more), and for one that ended with 125 or 126 itself: ERROR: on stderr
              125  there can be no wall on this machine. Nothing was started, and stderr has
                   two lines: what is missing, and what to do about it
              126  something that it started may still be at work: ERROR: on stderr
@@ -349,7 +359,7 @@ for path in sandbox.env sandbox.local.env container.env; do shut "$here/$path"; 
 # line. In a container such a file is not there, and git says nothing; on a Mac git gives up.
 included() {
   local entry origin="" to real
-  while IFS= read -r -d '' entry; do
+  while LC_ALL=C IFS= read -r -d '' entry; do
     if [[ "$entry" == file:* ]]; then origin="${entry#file:}"; continue; fi
     to="${entry#*$'\n'}"
     case "$to" in \~/*) to="$HOME/${to:2}" ;; /*) ;; *) to="${origin%/*}/$to" ;; esac
@@ -367,7 +377,7 @@ included() {
 # (OUTSIDE has its number, and this one's): see sweep().
 # GO is set before the program is told to go, and nothing takes it back. OVER is set once
 # nothing of it runs any more.
-OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" ENDS_AT=0 GO="" OVER="" LEFT="" BROKEN="" BOX="" GUARD="" SENTRY="" OUTSIDE=- VARS="" START=() WITHOUT=() CLOSED=()
+OWN="" CHILD="" LIFE="" STOP="" SIGNAL="" ENDS_AT=0 GO="" NET=0 LATE="" OVER="" LEFT="" BROKEN="" BOX="" GUARD="" SENTRY="" OUTSIDE=- VARS="" START=() WITHOUT=() CLOSED=()
 # emptied <folder>: removes it with all that is in it. On a Mac from inside a wall of its own:
 # something the program started can still be at work in there, and lead a removal astray.
 emptied() {
@@ -393,6 +403,7 @@ leave() {
     sleep 0.05
   done </dev/null >/dev/null 2>&1
 }
+MINUTES="${SANDBOX_COPIES_MINUTES:-60}"; [[ "$MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] || MINUTES=60
 stop() {  # <status> <signal>: passes it on inside; the second time there is no more asking
   local word="$2"
   if [[ -z "$STOP" ]]; then ENDS_AT=$(( SECONDS + 40 ))
@@ -561,7 +572,7 @@ mounts() {
   for path in "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}"; do [[ "$path" != /*/* ]] || show "${path%/*}"; done
   [[ "${XDG_CONFIG_HOME:-}" != /* ]] || show "$XDG_CONFIG_HOME"
   # With what lies beside a bin, since that is mostly links into it.
-  IFS=: read -r -a entries <<< "$PATH:${BASH%/*}"
+  LC_ALL=C IFS=: read -r -a entries <<< "$PATH:${BASH%/*}"
   for entry in "${entries[@]}"; do
     [[ "$entry" == /* ]] && physical "$entry" folder || continue
     for path in "$entry" "$folder"; do
@@ -586,7 +597,7 @@ pointed() {
   local -A AT=()
   for path in "$FROM/.git" "$FROM/.git/objects/info/alternates"; do
     [[ -f "$path" ]] || continue
-    while IFS= read -r line; do
+    while LC_ALL=C IFS= read -r line; do
       line="${line#gitdir: }"; [[ "$line" == /* ]] || line="$FROM/$line"
       [[ "$path" != */.git || "$line" != */worktrees/* ]] || line="${line%/worktrees/*}"
       physical "$line" real && ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && _mount_representable ":$real" ":$real" \
@@ -608,7 +619,7 @@ wall_linux() {
   where="${DOCKER_HOST:-$(timeout 20 docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)}"
   [[ -z "$where" || "$where" == unix://* ]] || cannot "docker runs on another machine: $(_ac_term "${where%%:*}")" "It can be done with a docker on this one."
   facts="$(timeout 20 docker version --format '{{.Client.Version}} {{.Server.Version}} {{.Server.KernelVersion}}' 2>"$OWN/err")" \
-    && read -r client server kernel <<< "$facts" && [[ "$client" == [0-9]*.* && "$server" == [0-9]*.* ]] \
+    && LC_ALL=C read -r client server kernel <<< "$facts" && [[ "$client" == [0-9]*.* && "$server" == [0-9]*.* ]] \
     || later "docker does not answer: $(_ac_term "$(head -n 1 "$OWN/err")")" "Start it, or try again."
   (( ${client%%.*} >= 25 && ${server%%.*} >= 25 )) || cannot "docker is too old to mount folders read-only with all that is in them ($(_ac_term "$client, $server"))" "$newer"
   [[ ! "$kernel" =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] > 5 || ( BASH_REMATCH[1] == 5 && BASH_REMATCH[2] >= 12 ) )) \
@@ -678,7 +689,7 @@ fi
 runs() {
   local number
   { jobs -pr; jobs -ps; } > "$OWN/jobs"
-  while read -r number; do [[ "$number" != "$CHILD" ]] || return 0; done < "$OWN/jobs"
+  while LC_ALL=C read -r number; do [[ "$number" != "$CHILD" ]] || return 0; done < "$OWN/jobs"
   return 1
 }
 # tell <text>: says it inside, where nobody may be listening any more.
@@ -690,7 +701,7 @@ tell() { trap '' PIPE; { printf '%s\n' "$1" >&"$LIFE"; } 2>/dev/null; trap - PIP
 HALF=""
 heard() {
   local came=0 part=""
-  IFS= read -r -t 1 part <&"$from" || came=$?
+  LC_ALL=C IFS= read -r -t 1 part <&"$from" || came=$?
   HALF+="$part" line=""
   (( came > 128 )) || { line="$HALF"; HALF=""; }
   return "$came"
@@ -702,7 +713,7 @@ last_word() { case "$line" in "over $word") OVER=1 ;; "left $word "*) LEFT="${li
 #   In a process group of its own, so that a Ctrl-C comes to this process alone, which
 # passes it on. What the caller has open, some of it for writing, stays outside.
 through() {
-  local line="" waited=0 both in from to
+  local line="" waited=0 came ended="" both in from to
   rc=1 OVER="" HALF=""
   rm -f -- "${OWN:?}"/{life,said}
   { mkfifo -m 600 "$OWN/life" "$OWN/said" && exec {both}<>"$OWN/said" && exec {from}<"$OWN/said" && exec {to}>"$OWN/said" && exec {both}>&- \
@@ -738,6 +749,9 @@ through() {
   done
   if [[ "$line" == "$word" && -z "$STOP" ]] && rm -f -- "${OWN:?}/said"; then
     GO=1
+    NET=$(( (MINUTES + 5) * 60 ))
+    [[ ! "${COPY_WALL_TEST_NET:-}" =~ ^[1-9][0-9]{0,3}$ ]] || NET="$COPY_WALL_TEST_NET"     # the test's, in seconds
+    NET=$(( SECONDS + NET ))
     : > "$OWN/err"                                         # docker has warnings of its own
     if [[ -n "$VARS" ]]; then tell "vars $word"$'\n'"$VARS"$'\n'"$word"$'\n'"go $word"; else tell "go $word"; fi
     [[ -z "$STOP" ]] || tell "$SIGNAL"                     # it can have come before the word
@@ -752,14 +766,20 @@ through() {
   while runs; do
     rc=0; heard || rc=$?
     last_word
-    (( rc == 0 || rc > 128 )) || break
+    (( rc == 0 || rc > 128 )) || { ended=1; break; }
     [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || { kill -KILL "$CHILD"; break; }
+    # As a TERM of the user's, but for the status and the words at the end.
+    [[ -n "$STOP" || -z "$GO" ]] || (( SECONDS < NET )) || { LATE=1; stop 143 TERM; }
   done
   while wait "$CHILD" 2>/dev/null; rc=$?; runs; do [[ -z "$STOP" ]] || (( SECONDS < ENDS_AT )) || kill -KILL "$CHILD"; done
-  # What it said last can still be in the pipe. Nobody else can say anything there, so there is
-  # an end; the limit is for what nobody has thought of.
-  for (( waited = 0; waited < 20; waited++ )); do
-    if heard; then last_word; elif (( $? <= 128 )); then last_word; break; fi
+  # What it said last can still be in the pipe, all of it by now. Not where its end was seen: a
+  # Mac tells that once, and whoever looks again waits his time out. The limit is for a program
+  # that has found a way to that pipe.
+  for (( waited = 0; waited < 5; waited++ )); do
+    [[ -z "$ended" ]] || break
+    came=0; heard || came=$?
+    last_word
+    (( came == 0 )) || [[ "$came" -gt 128 && -n "$HALF" ]] || ended=1
   done
   exec {from}<&-
   [[ -z "$LIFE" ]] || exec {LIFE}>&-
@@ -775,6 +795,9 @@ through() {
 # caught, and there is no command substitution before the wait, or bash 5.2 could lose it.
 trap 'stop 129 HUP' HUP; trap 'stop 130 INT' INT; trap 'stop 143 TERM' TERM
 through
+# Docker can fail for a moment. So it does where a file of the home that is closed is replaced
+# by its owner just when it is to be covered. Nothing was started, so it is tried once more.
+[[ -n "$GO$STOP" || -z "$BOX" ]] || through
 if [[ -z "$GO$STOP" && ${#POINTED[@]} -gt 0 ]]; then
   START=("${WITHOUT[@]}")
   through
@@ -805,17 +828,23 @@ trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
+if [[ -n "$LATE" && "$rc" != 0 ]]; then
+  printf 'ERROR: making this copy took longer than %s minutes, and was ended. ' "$MINUTES" >&2
+  if (( MINUTES >= 1440 )); then printf 'It can have no more. ' >&2; else printf 'SANDBOX_COPIES_MINUTES=%s gives it more. ' "$(( MINUTES < 720 ? MINUTES * 2 : 1440 ))" >&2; fi
+  printf 'Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)\n' >&2
+fi
 [[ -z "$BROKEN" || "$rc" == 137 ]] || printf 'ERROR: docker ended the copying before it was over. What docker says of it is among the lines above, with their mark. Try again once it runs\n' >&2
 if [[ -z "$OVER" ]]; then
   if [[ -n "$LEFT" ]]; then
     printf 'WARNING: what the copying left running was not ended: %s\n' "$(_ac_term "$LEFT")" >&2
     if [[ "$LEFT" == 'these do not end: '* ]]; then
-      ps -o pid=,stat=,etime=,command= -p "$(tr -c '0-9\n' ',' <<< "${LEFT##*: }")" 2>/dev/null | head -n 10 | while IFS= read -r line; do printf '         %s\n' "$(_ac_term "${line:0:200}")"; done >&2
+      ps -o pid=,stat=,etime=,command= -p "$(tr -c '0-9\n' ',' <<< "${LEFT##*: }")" 2>/dev/null | head -n 10 | while LC_ALL=C IFS= read -r line; do printf '         %s\n' "$(_ac_term "${line:0:200}")"; done >&2
     fi
   fi
   printf 'ERROR: something that the copying started may still be at work, and write to what it was making\n' >&2
   exit 126
 fi
+[[ -z "$LATE" || "$rc" == 0 ]] || exit 1
 # Stopped, however it took that.
 if [[ -n "$STOP" ]] && (( rc > 128 || rc == 125 )); then exit "$STOP"; fi
 if [[ -n "$BOX" && "$rc" == 137 ]]; then printf 'ERROR: it was killed, most likely for more memory than %s; REPO_HELPER_MEMORY=8g allows more\n' "${REPO_HELPER_MEMORY:-4g}" >&2; fi

@@ -12,7 +12,7 @@
 # WALL_OLD=<folder> names one with copy-make.sh as it was at two commits, <commit>.sh, for
 # where the history is not at hand.
 set -uo pipefail
-unset SANDBOX_CONF REPO_SEED_IMAGE SELINUX_LABEL REPO_HELPER_MEMORY XDG_CONFIG_HOME CDPATH
+unset SANDBOX_CONF REPO_SEED_IMAGE SELINUX_LABEL REPO_HELPER_MEMORY SANDBOX_COPIES_MINUTES XDG_CONFIG_HOME CDPATH
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -169,15 +169,18 @@ wall; is "through: nor is 126" 1 "$RC"; has "through: which is said too" "$ERR" 
 program 'env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" | sort | tr "\n" " "; echo; echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0 $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1 $GIT_CONFIG_KEY_2"; git config --get core.abbrev; env | grep -c SECRET; type a_function 2>/dev/null'
 OUT="$(a_function() { :; }; export -f a_function
   for name in $(compgen -e LC_); do [[ "$name" == LC_SEEN ]] || unset "$name"; done
-  env OWN=SECRET START=SECRET word=SECRET inside=SECRET GITHUB_TOKEN=SECRET ANTHROPIC_API_KEY=SECRET AWS_SECRET_ACCESS_KEY=SECRET MY_OWN=SECRET LD_PRELOADED=SECRET GIT_CONFIG_PARAMETERS="'http.extraheader=SECRET'" SSH_AUTH_SOCK=/SECRET \
+  env OWN=SECRET START=SECRET word=SECRET inside=SECRET GITHUB_TOKEN=SECRET ANTHROPIC_API_KEY=SECRET AWS_SECRET_ACCESS_KEY=SECRET MY_OWN=SECRET LD_PRELOADED=SECRET SANDBOX_COPIES_DIR=SECRET SANDBOX_COPIES_MINUTES=90 GIT_CONFIG_PARAMETERS="'http.extraheader=SECRET'" SSH_AUTH_SOCK=/SECRET \
   LANG=C.UTF-8 LC_TIME=C TERM=dumb TZ=UTC USER=me LOGNAME=me SHELL=/bin/sh XDG_DATA_HOME=/x XDG_CACHE_HOME=/y GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1 \
   GIT_CONFIG_COUNT=6 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0=SECRET GIT_CONFIG_KEY_1=core.abbrev GIT_CONFIG_VALUE_1=11 GIT_CONFIG_KEY_2=Credential.helper GIT_CONFIG_VALUE_2=SECRET \
   GIT_CONFIG_KEY_3=HTTP.https://x.extraHeader GIT_CONFIG_VALUE_3=SECRET GIT_CONFIG_KEY_4=url.https://SECRET@x/.insteadOf GIT_CONFIG_VALUE_4=SECRET GIT_CONFIG_KEY_5=user.name GIT_CONFIG_VALUE_5="a b" \
   "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
 mapfile -t got <<< "$OUT"
-is "variables: those on the list and no other" "GIT_ATTR_NOSYSTEM GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_KEY_0 GIT_CONFIG_KEY_1 GIT_CONFIG_NOSYSTEM GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 GIT_LFS_SKIP_SMUDGE HOME LANG LC_SEEN LC_TIME LOGNAME PATH SHELL TERM TMPDIR TZ USER XDG_CACHE_HOME XDG_DATA_HOME " \
+is "variables: those on the list and no other" "GIT_ATTR_NOSYSTEM GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_KEY_0 GIT_CONFIG_KEY_1 GIT_CONFIG_NOSYSTEM GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 GIT_LFS_SKIP_SMUDGE HOME LANG LC_SEEN LC_TIME LOGNAME PATH SANDBOX_COPIES_MINUTES SHELL TERM TMPDIR TZ USER XDG_CACHE_HOME XDG_DATA_HOME " \
   "$(tr ' ' '\n' <<< "${got[0]:-}" | sed '/^$/d' | grep -vxE '_|PWD|OLDPWD|SHLVL|HOSTNAME|__CF_USER_TEXT_ENCODING' | tr '\n' ' ')"
 is "variables: of git's settings by number those without a login, counted anew" "2 core.abbrev=11 user.name=a b |11|0|" "${got[1]:-}|${got[2]:-}|${got[3]:-}|${got[4]:-}"
+program 'echo "${SANDBOX_COPIES_MINUTES-not set}"'
+SANDBOX_COPIES_MINUTES=90 wall; is "variables: how long a copy may take, as it was set" "0|90" "$RC|$OUT"
+wall; is "variables: and nothing where it was not" "0|not set" "$RC|$OUT"
 # It is for the user's terminal, and can be anybody's words.
 program 'for i in {1..20000}; do echo "line $i of what a loud filter says"; done >&2; exit 1'
 wall; is "words: much on stderr: its beginning, its end, and how much is left out" "1 201 line 1 of what a loud filter says|(19800 more lines are left out)|line 20000 of what a loud filter says" "$RC $(wc -l < "$TMP/err" | tr -d ' ') $(sed -n '1p;101p;$p' "$TMP/err" | tr '\n' '|' | sed 's/|$//')"
@@ -323,6 +326,33 @@ if [[ "$SYSTEM" == linux ]]; then
   unset PRIVATE LC_PRIVATE; rm -f "$TMP/from/.git"; rm -rf "${TMP:?}/main"
 fi
 
+# ── A lead byte without its rest ─────────────────────────────────────────────
+
+# In a UTF-8 language bash before 5.3 reads on after one, and takes the end of the line or the
+# record with it. A Mac's disks have no such names.
+if [[ "$SYSTEM" == linux ]]; then
+  odd=$'\xe9' was="${LC_ALL:-}"; export LC_ALL=C.UTF-8
+  [[ "$(printf 'a\xe9\nb\n' | { IFS= read -r line; IFS= read -r line; printf '%s' "$line"; })" == b ]] && echo "NOTE: bash $BASH_VERSION reads such a line right, so the cases of lead bytes say little here"
+  # A file of settings with such a name includes one that is closed: it is named all the same.
+  mkdir -p "$HOME/.claude"; printf '[user]\n' > "$HOME/.claude/odd"
+  printf '[include]\n\tpath = %s\n' "$HOME/.claude/odd" > "$TMP/config/n$odd"
+  git config --file "$TMP/config/gitconfig" include.path "$TMP/config/n$odd"
+  program 'mkdir "$1"'; wall; has "lead: a closed file that such a one includes is named" "$ERR" "your git configuration includes $HOME/.claude/odd, which is closed"
+  git config --file "$TMP/config/gitconfig" --unset include.path; rm -rf "${HOME:?}/.claude" "$TMP/config/n$odd"
+  # What the repository names elsewhere, after a line that ends so. In /tmp, of which nothing is
+  # shown that is not named.
+  far="$(mktemp -d /tmp/copy-wall-far.XXXXXX)" || scaffold "mktemp -d in /tmp"
+  mkdir -p "$TMP/from/.git/objects/info"; printf '/nowhere%s\n%s\n' "$odd" "$far" > "$TMP/from/.git/objects/info/alternates"
+  program 'mkdir "$1"'; PATH="$TMP/spy:$PATH" wall
+  is "lead: what the repository names after it is shown" 1 "$(grep -c "\"destination=$far\"" "$TMP/handed")"
+  rmdir "$far"; rm -rf "${TMP:?}/from/.git"
+  # The caller's variables, one after the other.
+  program 'mkdir "$1"; printf "%s|%s|%s" "${#LC_A}" "$LC_B" "$TERM"'; export LC_A="x$odd" LC_B=after; TERM=dumb wall; is "lead: the variable after one that ends so" "0 2|after|dumb" "$RC $OUT"; unset LC_A LC_B
+  # What the program says, each line of it.
+  program 'mkdir "$1"; printf "one\xe9\ntwo\n" >&2'; wall; is "lead: each line that comes from inside has its mark" 2 "$(LC_ALL=C grep -ac '^  | ' "$TMP/err.raw")"
+  if [[ -n "$was" ]]; then LC_ALL="$was"; else unset LC_ALL; fi
+fi
+
 # ── A word that comes in two halves ──────────────────────────────────────────
 
 # Whoever listens outside has a time limit for each look, and on a busy machine that can end in
@@ -350,6 +380,26 @@ HALVES
   PATH="$TMP/halves:$PATH" wall; is "halves: it starts, and all is over" "0 done|" "$RC $(cat "$D/x" 2>/dev/null)|$OUT$ERR"
   program 'mkdir "$1"; exit 4'
   PATH="$TMP/halves:$PATH" wall; is "halves: with the program's status" "4 |" "$RC |$OUT$ERR"
+fi
+
+# ── A docker that fails for a moment ─────────────────────────────────────────
+
+# As it does where a closed file is replaced just when it is to be covered. Nothing was started,
+# so it is tried once more, and as it was: what a linked worktree needs is not left out for that.
+if [[ "$SYSTEM" == linux && -z "$REAL" ]]; then
+  mkdir "$TMP/moment"
+  cat > "$TMP/moment/docker" <<MOMENT
+#!/usr/bin/env bash
+[[ "\$1" != run ]] || { printf '%s\n' "\$*" >> "$TMP/moment/runs"; (( \$(wc -l < "$TMP/moment/runs") > \$(cat "$TMP/moment/fails") )) || { echo "docker: Error response from daemon: error mounting" >&2; exit 125; }; }
+exec "$(command -v docker)" "\$@"
+MOMENT
+  chmod +x "$TMP/moment/docker"
+  for how in "1:0 done|:2" "9:1 |ERROR:2"; do
+    program 'mkdir "$1"; echo done > "$1/x"'
+    IFS=: read -r times want runs <<< "$how"; echo "$times" > "$TMP/moment/fails"; rm -f "$TMP/moment/runs"
+    PATH="$TMP/moment:$PATH" wall; is "moment: docker fails $times times" "$want $runs" "$RC $(cat "$D/x" 2>/dev/null)|${ERR%%:*} $(wc -l < "$TMP/moment/runs" | tr -d ' ')"
+    is "moment: docker fails $times times: the second try is the first" 1 "$(sort -u "$TMP/moment/runs" | wc -l | tr -d ' ')"
+  done
 fi
 
 # ── The sweep ────────────────────────────────────────────────────────────────
@@ -484,6 +534,25 @@ before="$(cat "$D/f" | wc -l)"; sleep 1.5
 is "killed: and writes no more" "$before " "$(cat "$D/f" | wc -l) $(ls "$D/late" 2>/dev/null)"
 if [[ "$SYSTEM" == linux && -n "$REAL" ]]; then is "killed: its container is gone" "" "$(docker ps --all --quiet --filter name="ai-containers-copying-$WALLED-")"; fi
 rm -rf "${TMPDIR:?}"/copy-wall.*
+
+# ── One that does not come to an end ─────────────────────────────────────────
+
+# copy-make.sh ends by itself after SANDBOX_COPIES_MINUTES. Where it does not, the wall ends it
+# five minutes later; COPY_WALL_TEST_NET is those seconds for this test.
+program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
+began=$SECONDS; COPY_WALL_TEST_NET=3 SANDBOX_COPIES_MINUTES=7 wall; took=$(( SECONDS - began ))
+is "net: one that goes on is ended, and that is no stop of the user's" 1 "$RC"
+has "net: and it is said why, and what to do" "$ERR" "ERROR: making this copy took longer than 7 minutes, and was ended. SANDBOX_COPIES_MINUTES=14 gives it more. Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
+(( took >= 3 && took < 20 )) && goes "$P" && pass "net: after its time, and nobody is left ($took s)" || fail "net: after its time, and nobody is left: $took s"
+program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
+COPY_WALL_TEST_NET=1 SANDBOX_COPIES_MINUTES=1440 wall; has "net: the longest time there is" "$ERR" "took longer than 1440 minutes, and was ended. It can have no more. Without"
+program 'mkdir "$1"; sleep 1; echo done'
+COPY_WALL_TEST_NET=20 wall; is "net: one that ends in time is not touched" "0 done|" "$RC $OUT|$ERR"
+# How long that is without the test's variable, told by bash's own trace.
+for how in ":3900" "1:360" "1440:86700" "x:3900" "0:3900"; do
+  net="$(SANDBOX_COPIES_MINUTES="${how%:*}" "$BASH" -x "$WALL" --from "$TMP/from" --write "${D%/*}" -- true 2>&1 | sed -n 's/^+* NET=//p' | tail -n 1)"
+  (( ${net:-0} >= ${how#*:} && ${net:-0} < ${how#*:} + 60 )) && pass "net: with [${how%:*}] minutes after ${how#*:} s" || fail "net: with [${how%:*}] minutes: $net, not some ${how#*:}"
+done
 
 # ── What it may claim ────────────────────────────────────────────────────────
 
