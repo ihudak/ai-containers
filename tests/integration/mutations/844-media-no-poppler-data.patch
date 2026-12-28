@@ -1,0 +1,22 @@
+# case: 840-media-tools-run
+# what: the poppler layer installs poppler-utils without poppler-data, and no
+#       longer looks for its tables: the build passes, and pdftotext drops the
+#       Chinese line of the fixture, with exit 0.
+#
+#       Expected: assertion 4 FAILs; the others PASS.
+diff --git a/Dockerfile b/Dockerfile
+index ef5b885..111e3ac 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -623,9 +623,9 @@ RUN if [ "$INSTALL_TESSERACT" = "1" ]; then \
+ # (seen with 24.02.0, 2026-12-28).
+ ARG INSTALL_POPPLER_UTILS=0
+ RUN if [ "$INSTALL_POPPLER_UTILS" = "1" ]; then \
+-      apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data && \
++      apt-get update && apt-get install -y --no-install-recommends poppler-utils && \
+       rm -rf /var/lib/apt/lists/* && \
+-      pdftotext -v 2>/dev/null && pdftoppm -v 2>/dev/null && test -d /usr/share/poppler/cMap; \
++      pdftotext -v 2>/dev/null && pdftoppm -v 2>/dev/null; \
+     fi
+ 
+ # ── Optional: Git LFS ───────────────────────────────────────────────────────────

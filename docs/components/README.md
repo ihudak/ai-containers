@@ -182,6 +182,7 @@ These tools, and `qmd`, are installed into the default (latest LTS) Node, and th
 | `ffmpeg` | ON / OFF | [Ubuntu's ffmpeg and ffprobe](media-tools.md), for code that converts audio or video |
 | `tesseract` | ON / OFF | [Ubuntu's tesseract OCR](media-tools.md), with English |
 | `tesseract-languages` | list | [More tesseract language packs](media-tools.md#values) by code (`deu`, `chi_sim`, …); needs `tesseract` |
+| `poppler-utils` | ON / OFF | [Ubuntu's PDF tools](media-tools.md): `pdftotext`, `pdfinfo`, `pdftoppm`, `pdfimages` |
 | `wkhtmltopdf` | ON / OFF | [wkhtmltopdf](imagemagick.md) runtime libraries plus the standalone binary |
 | `vale` | ON / OFF | [Prose and style linter](vale.md) |
 | `mkdocs` | ON / OFF | [Documentation site generator, with the Material theme](mkdocs.md) |
