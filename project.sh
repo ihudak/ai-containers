@@ -117,7 +117,9 @@ prj_roots() {
   [[ -f "$prj_conf" ]] || return 0
   local line k
   while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
-    k="$(_prj_key "$line")"
+    k="$(_prj_key "$line"; printf .)"
+    [[ "$k" == *. ]] || return 1                           # the child that says it has died
+    k="${k%.}"
     [[ -n "$k" && "$k" != "#"* ]] || continue
     printf '%s\n' "$k" 2>/dev/null || return 0
   done < "$prj_conf"
@@ -2667,20 +2669,27 @@ _prj_id_images() {
 # _prj_copies_dirs: each folder for the copies that this home uses, one a line,
 # once: the one this run's settings name, the default, and
 # those of registered projects. Two can be one, spelled in two ways, on a disk
-# that takes x and X for one. One that a launch would refuse is left out.
+# that takes x and X for one. One that a launch would refuse is left out. The last
+# line is END: without it a child has died, and these are not all of them.
 _prj_copies_dirs() {
   local r d known
   local -a dirs=()
   while LC_ALL=C IFS= read -r d; do
+    if [[ "$d" == END ]]; then printf 'END\n'; return 0; fi
     for known in ${dirs[@]+"${dirs[@]}"}; do [[ ! "$known" -ef "$d" ]] || continue 2; done
     dirs+=("$d"); printf '%s\n' "$d"
   done < <({
     copies_dir || true
     SANDBOX_COPIES_DIR="" copies_dir || true
     while LC_ALL=C IFS= read -r r; do
-      r="$(_prj_strip "$r")/.ai-containers"
-      if [[ -d "$r" ]]; then SANDBOX_COPIES_DIR="$(prj_env "$r" SANDBOX_COPIES_DIR)" copies_dir || true; fi
-    done < <(prj_roots)
+      [[ "$r" != END ]] || { printf 'END\n'; break; }
+      # Each has something to say, so nothing at all comes from a child that has died.
+      r="$(_prj_strip "$r")"; [[ -n "$r" ]] || break
+      r+="/.ai-containers"
+      [[ -d "$r" ]] || continue
+      d="$(prj_env "$r" SANDBOX_COPIES_DIR -)"; [[ -n "$d" ]] || break
+      SANDBOX_COPIES_DIR="${d#-}" copies_dir || true
+    done < <(prj_roots && printf 'END\n')
   } 2>/dev/null)
 }
 
@@ -2868,8 +2877,14 @@ cmd_gc() {
   #    of what goes, sf_ask: of what is asked about by itself.
   local dir f n rc who text held hint nodocker
   local -A with=()
-  local -a sets=() sf=() sf_go=() sf_work=() sf_gone=() sf_ask=()
-  while LC_ALL=C IFS= read -r dir; do
+  local -a sets=() sf=() sf_go=() sf_work=() sf_gone=() sf_ask=() dirs=()
+  mapfile -t dirs < <(_prj_copies_dirs)
+  if (( ${#dirs[@]} == 0 )) || [[ "${dirs[-1]}" != END ]]; then
+    printf 'ERROR: the folders for the copies could not be listed, so nothing was removed. Run this again.\n' >&2
+    exit 1
+  fi
+  unset 'dirs[-1]'
+  for dir in ${dirs[@]+"${dirs[@]}"}; do
     for f in "$dir"/*/; do
       f="${f%/}"; t="$(_ac_term "$f")"
       [[ -d "$f/.sets" && ! -L "$f" && ! -L "$f/.sets" ]] || continue
@@ -2913,7 +2928,7 @@ cmd_gc() {
       if [[ -n "${sf_ask[i]}" ]]; then sf_ask[i]="$text${sf_ask[i]}$hint"; fi
       if [[ -n "${sf_gone[i]}" || ( -z "${sf_ask[i]}" && -z "$held" ) ]]; then sf_gone[i]="$text${sf_gone[i]}$hint"; fi
     done
-  done < <(_prj_copies_dirs)
+  done
   local ask_gone ask_work="" take_work=""
   ask_gone="$(printf '%s' ${sf_gone[@]+"${sf_gone[@]}"})"; ask_work="$(printf '%s' ${sf_ask[@]+"${sf_ask[@]}"})"
 

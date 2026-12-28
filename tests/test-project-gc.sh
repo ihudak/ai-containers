@@ -487,6 +487,14 @@ gcrun --yes; rc=$?
 ok "gc does not take a list that got lost for no sets" \
   bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/file" ] && [ -f "$2/.sets/3/original.alpha" ] && [ -f "$2/.sets/project" ]' _ "$rc" "$D"
 cat "$TMP/copies-lib.sh" > "$ENG/copies-lib.sh"
+# So can what lists the folders for the copies, and what that asks.
+for f in _prj_copies_dirs prj_roots prj_env; do
+  cp "$P" "$TMP/project.sh"; children_die "$P" "$f" || { echo "SCAFFOLD: a project.sh whose children die"; exit 1; }
+  gonesets; unfinished3; gcrun --yes; rc=$?
+  ok "gc stops where the folders for the copies could not be listed: $f" \
+    bash -c '[ "$1" = 1 ] && grep -qF "ERROR: the folders for the copies could not be listed" "$2" && [ -f "$3/1/alpha/file" ] && [ -f "$3/.sets/3/original.alpha" ]' _ "$rc" "$TMP/out" "$D"
+  cat "$TMP/project.sh" > "$P"
+done
 
 # what it keeps
 gonesets; printf 'alpha/3|%s|alpha-3-9\n' "$OWN" > "$FAKE_SETS"
