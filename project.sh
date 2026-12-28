@@ -518,6 +518,9 @@ _prj_sets_again() {
   _prj_sets_look "$@"
   mapfile -t sets < <(copies_sets)
   [[ "$COPIES_PROJECT|${sets[*]}" != "$_prj_sets_listed" ]] || return 0
+  _prj_sets_made "$1"
+}
+_prj_sets_made() {
   printf 'ERROR: a launch has made a set of copies since the listing. Run this again; nothing was %s.\n' "$1" >&2
   exit 1
 }
@@ -1513,8 +1516,10 @@ prj_copy_volume() {
 # the project's launcher directory. A launch from there looks for two names
 # (copies_names): a folder that has one of them stays, else it takes the first
 # that is free. rc 1, said, when neither is, or when the folder for the copies and
-# the new place lie one in the other, which a launch refuses.
-_prj_sets_place() {
+# the new place lie one in the other, which a launch refuses. <goes>: a folder
+# without a set, which mv removes first; its name is free unless something else
+# lies in it.
+_prj_sets_place() {  # <dot> [<goes>]
   local dot root dir="${COPIES_PROJECT%/*}" name
   local -a names=()
   dot="$(_prj_phys "$1")"; root="${dot%/.ai-containers}"
@@ -1528,12 +1533,44 @@ _prj_sets_place() {
     if [[ "${COPIES_PROJECT##*/}" == "$name" ]]; then printf '%s' "$COPIES_PROJECT"; return 0; fi
   done
   for name in "${names[@]}"; do
-    if [[ ! -e "$dir/$name" && ! -L "$dir/$name" ]]; then printf '%s' "$dir/$name"; return 0; fi
+    if [[ ! -e "$dir/$name" && ! -L "$dir/$name" ]] \
+       || { [[ "$dir/$name" == "${2:-}" ]] && [[ -z "$(find "$2" -mindepth 1 -maxdepth 1 ! -name .sets ! -name .DS_Store 2>&1)" ]]; }; then
+      printf '%s' "$dir/$name"; return 0
+    fi
   done
   printf 'ERROR: %s and %s are both taken, and a launch from the\n' "$(_ac_term "$dir/${names[0]}")" "$(_ac_term "$dir/${names[1]}")" >&2
   printf '       new place looks for the sets of copies nowhere else. Move one of them away, or choose\n' >&2
   printf '       another <new-dir>. Nothing was changed.\n' >&2
   return 1
+}
+
+# _prj_sets_both <folder of the old place> <its sets> <folder of the new place> <its
+# sets> <the new launcher directory>: why mv refuses where both have sets, and what
+# helps. Nobody can launch where there is no launcher directory, and that is one of
+# the two: the old one, where the setup was moved by hand and launched since; else
+# the new one, where another project once lived.
+_prj_sets_both() {
+  local q
+  printf 'ERROR: both %s and %s hold sets of copies of this project,\n' "$(_ac_term "$1")" "$(_ac_term "$3")" >&2
+  printf '       and only one folder can go on:\n' >&2
+  printf '         %s: %s (made at the old place)\n' "$(_ac_term "$1")" "$2" >&2
+  printf '         %s: %s (made at the new one)\n' "$(_ac_term "$3")" "$4" >&2
+  if [[ -d "$5" ]]; then
+    q="$(_prj_q "$5")"
+    printf '       Nobody can launch from the old place any more, so make room at the new one. See what is\n' >&2
+    printf '       unfinished there, and commit and push it:\n' >&2
+    printf '         cd %s && ./copies.sh list\n' "$q" >&2
+    printf '       Then remove its sets; ./copies.sh rm <n> removes one with work that nobody needs:\n' >&2
+    printf '         cd %s && ./copies.sh gc\n' "$q" >&2
+    printf '       Then run this again. It carries the sets of the old place to the new one, with all that\n' >&2
+    printf '       is in them. Nothing was changed.\n' >&2
+  elif _prj_maybe_unmounted "$5" >/dev/null; then
+    printf '       Those of the new place are of a project that was there once. Choose another <new-dir>.\n' >&2
+    printf '       Nothing was changed.\n' >&2
+  else
+    printf '       Those of the new place are of a project that was there once. ./project.sh gc shows them, and\n' >&2
+    printf '       offers to remove them. Or choose another <new-dir>. Nothing was changed.\n' >&2
+  fi
 }
 
 # _prj_sets_carry <to> <dot>: gives COPIES_PROJECT the name <to> and to the project
@@ -1957,20 +1994,23 @@ cmd_mv() {
   # sets_to, the one the new place gets. It has one already where a run was cut
   # short after it had carried them, or where another project once lived: launches
   # from there will use that one, whoever made it.
-  local sets_from="" sets_to="" sets_dot="$old_dot" as_copy="" n_sets
+  local sets_from="" sets_to="" sets_none="" sets_dot="$old_dot" as_copy="" n_sets
   _prj_sets_look changed "$new_dot" "$src_dot"
   sets_to="$COPIES_PROJECT"
   _prj_sets_look changed "$old_dot" "$src_dot"
   sets_from="$COPIES_PROJECT"
+  # Both places have a folder. One that holds no set, as ./copies.sh gc leaves it, is
+  # none, and goes (sets_none).
   if [[ -n "$sets_from" && -n "$sets_to" ]]; then
-    printf 'ERROR: both %s and %s hold sets of copies of this project,\n' "$(_ac_term "$sets_from")" "$(_ac_term "$sets_to")" >&2
-    printf '       made at the old place and at the new one, and only one folder can go on. Finish the work in\n' >&2
-    printf '       one of them, remove that folder, then run this again. Nothing was changed.\n' >&2
-    exit 1
+    local in_from in_to
+    in_from="$(copies_sets | paste -sd ' ' -)"; in_to="$(COPIES_PROJECT="$sets_to"; copies_sets | paste -sd ' ' -)"
+    if [[ -z "$in_to" ]]; then sets_none="$sets_to"; sets_to=""
+    elif [[ -z "$in_from" ]]; then sets_none="$sets_from"; sets_from=""
+    else _prj_sets_both "$sets_from" "$in_from" "$sets_to" "$in_to" "$new_dot"; exit 1; fi
   fi
   if [[ -z "$sets_from" && -n "$sets_to" ]]; then COPIES_PROJECT="$sets_to"; sets_dot="$new_dot"; fi
   _prj_sets_take changed
-  if [[ -n "$sets_from" ]]; then sets_to="$(_prj_sets_place "$new_dot")" || exit 1; fi
+  if [[ -n "$sets_from" ]]; then sets_to="$(_prj_sets_place "$new_dot" "$sets_none")" || exit 1; fi
 
   # What there is, and what becomes of it — gathered before anything changes.
   # The image: only one whose label is the old place's id goes (img_ok).
@@ -2224,6 +2264,7 @@ cmd_mv() {
       "$(_ac_term "${wc_new[i]}")" "${wc_done[i]:+ (copied already; the old one is removed)}"
   done
   for i in "${!stay[@]}"; do printf '  working copy %s %s\n' "$(_ac_term "${stay[i]}")" "${stay_why[i]}"; done
+  if [[ -n "$sets_none" ]]; then printf '  copies      %s — goes: no set is left in it\n' "$(_ac_term "$sets_none")"; fi
   if [[ -n "$sets_to" ]]; then
     n_sets="$(copies_sets | wc -l)"
     if [[ -z "$sets_from" ]]; then
@@ -2293,6 +2334,7 @@ cmd_mv() {
   _prj_refuse_running " (it started after the listing)" "$old_root" changed
   _prj_refuse_running " (it started after the listing)" "$new_root" changed
   _prj_sets_again changed "$sets_dot" "$src_dot"
+  if [[ -n "$sets_none" && -n "$(COPIES_PROJECT="$sets_none"; copies_sets)" ]]; then _prj_sets_made changed; fi
 
   local fail=0 leftover=0 mrc=0 up2 old_int old_term old_hup
   # An interrupt, or a terminal that is closed (HUP), removes the temp copy a move across filesystems makes in
@@ -2317,6 +2359,8 @@ cmd_mv() {
     _prj_mv_made+=("${wc_new[i]}"); _prj_mv_making=""
     printf 'Copied the working copy %s to %s, and checked the copy.\n' "$(_ac_term "${wc_old[i]}")" "$(_ac_term "${wc_new[i]}")"
   done
+  #    The folder without a set says nothing but whose it was, so it is not put back.
+  if [[ -n "$sets_none" ]]; then ( COPIES_PROJECT="$sets_none"; _prj_sets_drop ); fi
   #    Carry the sets of copies, undone the same way.
   if [[ -n "$sets_from" ]]; then
     if ! _prj_sets_carry "$sets_to" "$new_dot"; then
