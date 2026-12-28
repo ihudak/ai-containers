@@ -1196,9 +1196,7 @@ rm -rf "$D337"
 
 # ── G350: a value that ends in half a letter hides nothing ──────────────────
 # bash before 5.3 takes the byte after an unfinished UTF-8 letter for its rest, the NUL that
-# ends the value too, and read then gave two records as one: the second was in no list. A value
-# is the agent's to write, so one that names no program could stand before one that does, and the
-# check after the session, or the launch, named nothing. Only under a UTF-8 language.
+# ends the value too, and read then gave two records as one. Only under a UTF-8 language.
 mkdir -p "$TMP/ps350"
 sess350="cd '$TMP/ps350' && git init -q a && printf '[submodule \"x\"]\n\tupdate = \351\n[core]\n\tfsmonitor = ./x350\n' >> a/.git/config
 git init -q b && printf '[core]\n\tfsmonitor = ./x350\n' >> b/.git/config"
