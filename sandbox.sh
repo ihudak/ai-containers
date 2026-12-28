@@ -8998,7 +8998,7 @@ run_container() {
     elif [[ "$_glt" == "$_ghome" ]] || { [[ -n "$_ghid" ]] && [[ "$(_launcher_dev_ino "$_gr/.")" == "$_ghid" ]]; }; then
       printf '       It leads to your home directory. Remove it (rm %s) and launch with\n' "$(_q "$_gr")" >&2
       printf '       AI_CONTAINER_GROUP_INIT=from:host, which makes the group as a copy of your credentials.\n' >&2
-    elif [[ "${_glt%/*}" == "$_gpar" && "${_glt##*/}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "${_glt##*/}" != host ]]; then
+    elif [[ "${_glt%/*}" == "$_gpar" && "${_glt##*/}" == [a-z0-9]* && "${_glt#"$_gpar/"}" != *[!a-z0-9-]* && ${#_glt} -le $(( ${#_gpar} + 33 )) && "${_glt##*/}" != host ]]; then
       printf '       It leads to the group %s: use AI_CONTAINER_GROUP=%s, or remove the link (rm %s)\n' \
         "$(_q "${_glt##*/}")" "$(_q "${_glt##*/}")" "$(_q "$_gr")" >&2
       printf '       and launch with AI_CONTAINER_GROUP_INIT=from:%s for a copy of it.\n' "$(_q "${_glt##*/}")" >&2
@@ -9908,7 +9908,7 @@ run_container() {
     # project folder named e.g. ".hidden" or "-scratch" would still crash the
     # same way ".ai-containers" did. Strip any such leading characters; if
     # nothing alphanumeric is left, fall back to a plain default.
-    proj="$(printf '%s' "$proj" | sed -E 's/^[^a-zA-Z0-9]+//')"
+    proj="$(printf '%s' "$proj" | LC_ALL=C sed -E 's/^[^a-zA-Z0-9]+//')"
     [[ -z "$proj" ]] && proj="workspace"
     container_name="${proj}${_launch_set:+-$_launch_set}-$$"
   fi

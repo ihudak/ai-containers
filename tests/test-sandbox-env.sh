@@ -303,6 +303,10 @@ langs=(C); while IFS= read -r lang; do langs+=("$lang"); done < <(locale -a 2>/d
 mk; printf 'SANDBOX_COPIES_DIR=/x\nVAULT_PATH=/y\n' > "$LOCAL"; printf 'SANDBOX_MODE=open\nPREVIEW_PORTS=1\n' > "$PORTABLE"
 for lang in "${langs[@]}"; do
   out_l="$( ( unset SANDBOX_COPIES_DIR VAULT_PATH SANDBOX_MODE PREVIEW_PORTS; LC_ALL="$lang"; apply; printf 'GOT %s|%s|%s|%s\n' "${SANDBOX_COPIES_DIR:-}" "${VAULT_PATH:-}" "${SANDBOX_MODE:-}" "${PREVIEW_PORTS:-}" ) 2>&1 )"
+  # The names that project-init.sh takes, loaded one by one.
+  names_l="$(LC_ALL="$lang" bash -c 'eval "$(LC_ALL=C sed -n "/^valid_group_name() *{/,/^}/p;/^valid_image_name() *{/,/^}/p" "$1")"
+    valid_group_name mine && valid_image_name ai-containers:mine && ! valid_group_name Mine && ! valid_group_name -i && ! valid_image_name a/i && echo ok' _ "$REPO_DIR/project-init.sh" 2>&1)"
+  [[ "$names_l" == ok ]] && pass "a new project takes the same names ($lang)" || fail "a new project takes the same names ($lang): $names_l"
   grep -qxF 'GOT /x|/y|open|1' <<<"$out_l" && pass "every setting of both files counts ($lang)" || fail "every setting of both files counts ($lang): $out_l"
 done
 rmk

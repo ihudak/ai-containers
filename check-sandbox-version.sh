@@ -26,7 +26,7 @@ esac
 # Read key names (text before the first '=') from stdin, sorted-unique.
 # `|| true` guards the zero-match case (e.g. a conf with no key=value lines)
 # from tripping `set -e`/`pipefail` before the result is even assigned.
-_keys() { grep -E '^[A-Za-z0-9_-]+=' | sed -E 's/^([A-Za-z0-9_-]+)=.*/\1/' | sort -u || true; }
+_keys() { LC_ALL=C grep -E '^[A-Za-z0-9_-]+=' | LC_ALL=C sed -E 's/^([A-Za-z0-9_-]+)=.*/\1/' | sort -u || true; }
 # Read the schema-version integer from stdin (empty → caller defaults to 0).
 _ver()  { grep -E '^# schema-version:[[:space:]]*[0-9]+' | head -1 \
             | sed -E 's/^# schema-version:[[:space:]]*([0-9]+).*/\1/' || true; }
