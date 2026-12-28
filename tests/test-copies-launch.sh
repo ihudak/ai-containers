@@ -60,6 +60,9 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 source "$REPO_DIR/tests/lib-git-config.sh"
 git_config_isolate "$TMP/gitconfig" || scaffold "git configuration"
 git config --file "$TMP/gitconfig" init.defaultBranch main
+# After a commit git tidies up in the background, and a .git that changes then looks like somebody's work.
+git config --file "$TMP/gitconfig" maintenance.auto false
+git config --file "$TMP/gitconfig" gc.auto 0
 git config --file "$TMP/gitconfig" protocol.file.allow always
 
 # ── The fake docker ──────────────────────────────────────────────────────────
