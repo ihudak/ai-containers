@@ -1396,7 +1396,7 @@ is "lists: no program in a copy is run" "|specs|WORK|.|untracked|2" "$(cat "$TMP
 # The time for them begins with them, not with an image that has to be built, and anew for a
 # copy that has to wait for the place of another.
 timed='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { echo "$4" >> "$FAKE/seconds"; [[ "$1" != */specs ]] || sleep 3; whole__copies_lists "$@"; }; '
-world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f copies_image)"; copies_image() { sleep 3; whole__copies_image; }; copies_judge 1' >/dev/null
+world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f copies_image)"; copies_image() { sleep 3; whole_copies_image; }; copies_judge 1' >/dev/null
 is "lists: the time for the walks begins with the first" 150 "$(head -n 1 "$FAKE/seconds")"
 world 1; rm -f "${FAKE:?}/seconds"; cp "$P/.sets/1/path.specs" "$P/.sets/1/path.bookstore"; lib "$timed"'eval "place_$(declare -f _copies_list)"; _copies_list() { place__copies_list "$1"; _copies_names=(specs bookstore); }; copies_judge 1' >/dev/null
 is "lists: and anew for a second container" "150 150" "$(tr '\n' ' ' < "$FAKE/seconds" | sed 's/ $//')"
@@ -1436,7 +1436,7 @@ is "lists: a set that changed during the look is passed over" "2|1" "$OUT"
 says "lists: which is said" "set 1 could not be checked (it changed while it was looked at)"
 # The walk that tells it has a limit too: over it the set is not free.
 printf '#!/usr/bin/env bash\ncase "$*" in *-quit*) exec sleep 60 ;; esac\nexec %q "$@"\n' "$(type -P find)" > "$TMP/finds/find"
-world 1; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f copies_run)"; copies_run() { local s="$1"; shift; [[ " $* " != *" -quit "* ]] || s=2; whole__copies_run "$s" "$@"; }; copies_pick; echo "$COPIES_SET|$COPIES_NEW"'
+world 1; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f copies_run)"; copies_run() { local s="$1"; shift; [[ " $* " != *" -quit "* ]] || s=2; whole_copies_run "$s" "$@"; }; copies_pick; echo "$COPIES_SET|$COPIES_NEW"'
 is "lists: a set of which nobody can say in time whether it changed is passed over" "2|1" "$OUT"
 says "lists: and that is said" "set 1 could not be checked (to see whether it changed meanwhile took more than 150 s)"
 if (( SECONDS < 40 )); then pass "lists: that walk ends as well"; else fail "lists: it took $SECONDS s"; fi

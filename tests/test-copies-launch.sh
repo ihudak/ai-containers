@@ -242,11 +242,15 @@ world() {
 # the `docker run` it composed, empty where it did not get so far. LC_ALL: with no locale
 # set, Homebrew's bash asks macOS for the user's languages, and a fork of it can crash there.
 RC=0 ERR="$TMP/err" RUN="$TMP/run"
+# is_setting <text>: NAME=value. The letters one by one: a regular expression's A to Z has no I in
+# Turkish.
+is_setting() { [[ "$1" == ?*=* && "${1%%=*}" != *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ_]* ]]; }
 launcher() {  # the process of a launch: this shell becomes it
-  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL=C
+  # In the language this test is run in: a user's machine has one.
+  local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL="${LC_ALL:-C}"
     AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
-  while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
+  while is_setting "${1:-}"; do settings+=("$1"); shift; done
   cd "$LAUNCHER" && exec ${sigpre[@]+"${sigpre[@]}"} env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@"
 }
 launch() {
@@ -443,7 +447,7 @@ case_off_is_today() {
 OUT=""
 parsed() {
   local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" LC_ALL=C)
-  while [[ "${1:-}" =~ ^[A-Z_]+= ]]; do settings+=("$1"); shift; done
+  while is_setting "${1:-}"; do settings+=("$1"); shift; done
   # shellcheck disable=SC2016  # for the other shell
   OUT="$(cd "$LAUNCHER" && env -i "${settings[@]}" bash -c '
     args=("$@"); set --
