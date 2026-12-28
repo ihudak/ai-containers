@@ -19,7 +19,7 @@ unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTR
 
 REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)"
 
-cases=(off_is_today args settings bad_value mark_when_off old_runme
+cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
@@ -555,6 +555,21 @@ case_settings() {
   launch SPECS_PATH="$DEV/specs" restricted ..; asked "sandbox.env" specs
 }
 
+# How long a copy may take: from the shell and sandbox.local.env, and never from sandbox.env.
+case_minutes() {
+  local took="$TMP/minutes"
+  world
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${SANDBOX_COPIES_MINUTES-not set}" > "%s"; echo "ERROR: for some reason" >&2; exit 1\n' "$took" > "$LAUNCHER/copy-make.sh"
+  launch SANDBOX_COPIES=on restricted ..; is "minutes: none is set" "not set" "$(cat "$took")"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_MINUTES=90 restricted ..; is "minutes: the shell's" 90 "$(cat "$took")"
+  printf 'SANDBOX_COPIES_MINUTES=120\n' > "$LAUNCHER/sandbox.local.env"
+  launch SANDBOX_COPIES=on restricted ..; is "minutes: that of sandbox.local.env" 120 "$(cat "$took")"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_MINUTES=90 restricted ..; is "minutes: the shell wins over it" 90 "$(cat "$took")"
+  mv "$LAUNCHER/sandbox.local.env" "$LAUNCHER/sandbox.env"
+  launch SANDBOX_COPIES=on restricted ..; is "minutes: that of sandbox.env does not count" "not set" "$(cat "$took")"
+  if grep -q 'WARNING: ignoring SANDBOX_COPIES_MINUTES=... in ' "$ERR"; then pass "minutes: which is said"; else fail "minutes: which is said: $(said)"; fi
+}
+
 case_bad_value() {
   world
   launch SANDBOX_COPIES=yes restricted ..
@@ -564,6 +579,7 @@ case_bad_value() {
   refused "a wrong value, whatever --no-copies says" "SANDBOX_COPIES is yes"
   launch SANDBOX_COPIES=$'\e]0;x\a' restricted ..; refused "a value with control characters" "SANDBOX_COPIES is ?]0;x?"
   launch SANDBOX_COPIES=on SANDBOX_COPIES_WALL=yes restricted ..; refused "SANDBOX_COPIES_WALL=yes" "SANDBOX_COPIES_WALL takes on, off or must; it is: yes"
+  launch SANDBOX_COPIES=on SANDBOX_COPIES_MINUTES=2h restricted ..; refused "SANDBOX_COPIES_MINUTES=2h" "SANDBOX_COPIES_MINUTES takes a whole number of minutes from 1 to 1440; it is: 2h"
   launch SANDBOX_COPIES=yes --version
   if (( RC == 0 )) && grep -q v0.0.0 "$TMP/out"; then pass "--version answers all the same"; else fail "--version answers all the same (status $RC): $(said)"; fi
 }

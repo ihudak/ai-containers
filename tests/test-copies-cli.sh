@@ -8,7 +8,7 @@
 # docker rightly is for tests/test-copies-lib.sh. The records of the sets are written here
 # by hand: their layout is a contract, which copies-lib.sh's header describes.
 set -uo pipefail
-unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
+unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_COPIES_MINUTES SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
   REPO_SEED_IMAGE SELINUX_LABEL XDG_CONFIG_HOME CDPATH
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
