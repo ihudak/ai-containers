@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# On a Mac, Homebrew's bash without a language asks macOS for the user's each time that it sets the
+# locale back, and a child of it ($( ), < <( )) can crash there: what it had to say is lost, or the
+# script ends without a word. Nothing of ours is translated, so English is as good as any.
+[[ "$OSTYPE" != darwin* || -n "${LC_ALL:-}${LANG:-}" ]] || export LANG=en_US.UTF-8
 # A relative `cd` would search the host shell's CDPATH first, which moved a
 # relative core.worktree somewhere else (GIT-17; G73).
 unset CDPATH
