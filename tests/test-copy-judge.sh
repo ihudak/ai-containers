@@ -38,6 +38,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
 git_config_isolate "$TMP/gitconfig" || { printf 'SCAFFOLD-FAILED: git configuration\n'; exit 1; }
 git config --file "$TMP/gitconfig" protocol.file.allow always
 git config --file "$TMP/gitconfig" init.defaultBranch main
+# After a commit git tidies up in the background, and a .git that changes then looks like somebody's work.
+git config --file "$TMP/gitconfig" maintenance.auto false
+git config --file "$TMP/gitconfig" gc.auto 0
 
 # g <repository> <git arguments>: quiet; a step that fails ends the run, since
 # the case built on it would then test something else.
