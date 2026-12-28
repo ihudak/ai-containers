@@ -795,10 +795,10 @@ EXTRA_MOUNTS="$D332 $O332" launch "$TMP/app"
 # Which file it was is said, and the command that shows the other is still
 # printed; with neither readable there is no command, and no line that
 # announces one.
-b332="$(grep -A3 -F 'NOTE: /workspace/al332/bb/.git is protected for the first time, and its config' "$ERR")"
+b332="$(grep -A4 -F 'NOTE: /workspace/al332/bb/.git is protected for the first time, and its config' "$ERR")"
 c332="$(grep -A5 -F 'NOTE: /workspace/al332/cwb/.git is protected for the first time, and its config' "$ERR")"
 t332="$(grep -A5 -F 'NOTE: /workspace/al332/two/.git is protected for the first time, and its config' "$ERR")"
-[[ "$b332" == *'git could not read config, config.worktree, which it reads for that git directory'* && "$b332" != *'review them on the host'* \
+[[ "$b332" == *'git could not read config, config.worktree, which it reads for that git directory'* && "$b332" == *'If it is damaged, do not repair it: make a fresh clone'* && "$b332" != *'review them on the host'* \
    && "$c332" == *'git could not read config.worktree, which'* && "$c332"$'\n' == *"cat -v $D332/cwb/.git/config"$'\n'* \
    && "$c332" != *"cat -v $D332/cwb/.git/config.worktree"* && "$c332" == *"alias.cw $pa332"* \
    && "$t332" == *'git could not read config, which'* && "$t332" == *"cat -v $D332/two/.git/config.worktree"* \

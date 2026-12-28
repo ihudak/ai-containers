@@ -7167,7 +7167,9 @@ _git_unread_say() {
   local n="${1# }"
   n="${n% }"; n="${n//  /, }"
   printf '      git could not read %s, which it reads for that git directory, so nothing it\n' "$n" >&2
-  printf '      sets is checked. Make it readable, or mend it, on the host, and %s\n' "$2" >&2
+  printf '      sets is checked. If it is damaged, do not repair it: make a fresh clone, on the host\n' >&2
+  printf '      (docs/container-copies.md says how, under "A damaged .git"). If it is only closed to\n' >&2
+  printf '      you, make it readable, and %s\n' "$2" >&2
   printf '      %s\n' "$3" >&2
 }
 # _git_alias_once <git dir> <where the agent sees it> <identity> <frozen> <reported> <wt-named> [<config file>...]:
@@ -11082,7 +11084,9 @@ _launch_copies_make() {
     for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ ! "${have[k]}" -ef "$from" ]] || had=1; done
     if [[ -z "$had" ]]; then
       _launch_copies_settings "$from"
-      _say_after 5 "COPIES: still copying $(_term "$from")"
+      # What makes the copy is heard only once it has ended.
+      _say_after 5 "COPIES: still copying $(_term "$from")" \
+        "it may take up to ${SANDBOX_COPIES_MINUTES:-60} minutes (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy"
     fi
     copies_ensure "$_launch_set" "$from" "${_copied_at[i]}" "${_copied_id[i]}" || rc=$?
     _say_no_more
@@ -11218,12 +11222,28 @@ _launch_copies_remember() {
   trap - INT
   _say_no_more
 }
-# _say_after <seconds> <line>: prints the line once that time has passed, if _say_no_more has
-# not come by then. The wait is for the end of a pipe that this launch holds open, so it
-# ends with the launch, however that ends.
+# _say_after <seconds> <line> [<more>]: prints the line once that time has passed, if
+# _say_no_more has not come by then. With <more>, again after half a minute, one minute, two,
+# four and so on, with how long it has been and that. The wait is for the end of a pipe that
+# this launch holds open; what it has started has the pipe as well and may outlive it, so each
+# second it looks whether the launch is there.
 _say_fd=""
 _say_after() {
-  exec {_say_fd}> >(rc=0; IFS= read -r -t "$1" _ || rc=$?; (( rc <= 128 )) || printf '%s\n' "$2" >&2)
+  exec {_say_fd}> >(
+    t0=$SECONDS next="$1" now=0 more=""
+    while rc=0; IFS= read -r -t 1 _ || rc=$?; (( rc > 128 )) && kill -0 "$$" 2>/dev/null; do
+      now=$(( SECONDS - t0 ))
+      (( now >= next )) || continue
+      if [[ -n "$more" ]]; then
+        if (( now < 60 )); then more="$now seconds"; elif (( now < 120 )); then more="1 minute"; else more="$(( now / 60 )) minutes"; fi
+        more=", for $more now; $3"
+      fi
+      printf '%s\n' "$2$more" >&2 || break
+      more="${3:-}"
+      [[ -n "$more" ]] || break
+      while (( next <= now )); do next=$(( next < 30 ? 30 : next * 2 )); done
+    done
+  )
 }
 _say_no_more() {
   [[ -z "$_say_fd" ]] || exec {_say_fd}>&-

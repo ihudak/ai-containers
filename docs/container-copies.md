@@ -739,7 +739,7 @@ A small project takes a few seconds. On a machine that was very busy, everything
 
 A long history takes time too, but only once for each new copy. Git gives everything that it stores a name, and works the name out from the content. For a new copy, the launcher works out all these names again, as a fresh clone does. So nothing false can hide behind a right name.
 
-**While you wait,** a line says `COPIES: still copying`, after 5 seconds. A copy has 60 minutes. If that is not enough, set more in `sandbox.local.env`, up to 1440 (one day):
+**While you wait,** a line says `COPIES: still copying`, after 5 seconds. It comes again after 30 seconds, and after 1, 2, 4, 8 minutes and so on, and says how long the copy has taken. A copy has 60 minutes. If that is not enough, set more in `sandbox.local.env`, up to 1440 (one day):
 
 ```
 SANDBOX_COPIES_MINUTES=120
