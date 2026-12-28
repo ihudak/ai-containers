@@ -216,11 +216,13 @@ case "$1" in
     owner="$BASHPID"
     trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
     # A mount in another one is at a folder that is there, and hides it.
+    # Nobody can look into a closed folder there either, and nothing fails for that.
+    shown_at() { local said; said="$(LC_ALL=C cp -Rp "$1" "$2" 2>&1)" || ! grep -v 'Permission denied$' <<< "$said" >&2; }
     for p in "${placed[@]}"; do
       if [[ "${p#*$'\t'}" == "$WS"/*/* ]]; then [[ -d "${p#*$'\t'}" ]] || bad "no folder to mount at: ${p#*$'\t'}"; chmod -R u+rwX "${p#*$'\t'}"; rm -rf "${p#*$'\t'}"; else mkdir -p "$WS"; fi
-      cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1
+      shown_at "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1
     done
-    for p in "${beside[@]}"; do cp -Rp "${p%%$'\t'*}/." "${p#*$'\t'}/" || exit 1; done
+    for p in "${beside[@]}"; do shown_at "${p%%$'\t'*}/." "${p#*$'\t'}/" || exit 1; done
     # A mount shows the same files; here they are copied, and so all changed just now. What is
     # later than a moment is in the lists, so nobody asks the copies for that.
     args=("${@//\/copy-judge.sh/$judge}"); args=("${args[@]/#\/walked\//$lists/}")
@@ -2456,8 +2458,10 @@ team_twin; git init -q --bare "$TWIN/bare.git"; g "$TEAM" push -q "$TWIN/bare.gi
 team_twin; mkfifo "$TWIN/pipe"; free_or "twin_judged: a pipe" '1|team: not checked: ".ai-containers/pipe" is a pipe or a device, which git could wait for without end'
 team_twin; git init -q "$TWIN/inner"; ln -s "$TMP/outside/file" "$TWIN/inner/.git/FETCH_HEAD"; work_known; [[ "$OUT" == *"a link in its .git: FETCH_HEAD in .ai-containers/inner"* ]] && pass "twin_judged: a link below a .git" || fail "twin_judged: a link below a .git: $OUT"
 if [[ "$(id -u)" != 0 ]]; then
-  team_twin; mkdir "$TWIN/shut"; echo x > "$TWIN/shut/x"; chmod 0 "$TWIN/shut"; work_of; [[ "$RC" == 1 && "$OUT" == *"not checked"* ]] && pass "twin_judged: a folder that nobody may enter" || fail "twin_judged: a folder that nobody may enter: $RC|$OUT"; chmod 700 "$TWIN/shut"
-  team_twin; chmod 0 "$TWIN"; work_of; [[ "$RC" == 1 && "$OUT" == *"not checked"* ]] && pass "twin_judged: or that folder itself" || fail "twin_judged: or that folder itself: $RC|$OUT"
+  # By what the walk on this computer says, which has to see it.
+  shut_out() { work_of; is "$1" "1|team: not checked: not all of it could be searched: find: \"$2\": Permission denied" "$RC|${OUT%, and perhaps more: *}"; }   # <what> <folder>
+  team_twin; mkdir "$TWIN/shut"; echo x > "$TWIN/shut/x"; chmod 0 "$TWIN/shut"; shut_out "twin_judged: a folder that nobody may enter" ./.ai-containers/shut; chmod 700 "$TWIN/shut"
+  team_twin; chmod 0 "$TWIN"; shut_out "twin_judged: or that folder itself" ./.ai-containers
   twin; is "twin_judged: which a container gets all the same, and can open" "0|$TWIN" "$OUT"; chmod 700 "$TWIN"
 fi
 team_twin bookstore; echo x > "$TWIN/runme.sh"; free_or "twin_judged: in a project without the folder in git" "1|bookstore: 1 new file"
@@ -2509,6 +2513,54 @@ team_twin; as_made; plant_in "$TWIN"; lib 'copies_remember 1 || true; copies_alt
 is "twin_altered: a repository in the twin is no danger to git here, and nothing is said" "0|" "$RC|$(said)"
 team_twin; as_made; plant_in "$P/1/team/.ai-containers"; lib 'copies_remember 1 || true; copies_altered'
 is "twin_altered: one in the copy's own folder is, and is told as anywhere else" 1 "$RC"; says "twin_altered: with its place" "$P/1/team/.ai-containers/inner"
+# A walk that did not see everything never says that nothing is there.
+planted() { says "twin_unseen ($1): what was planted in the copy is named" "WARNING: $P/1/team/inner/.git is of another repository" "$P/1/team/inner/.git has links, and git makes none: FETCH_HEAD"; }
+session() { lib "${1:-}"'copies_hold 1; copies_after_session 1'; }
+if [[ "$(id -u)" != 0 ]]; then
+  for how in twin copy own; do
+    team_twin; as_made; plant_in "$P/1/team"
+    case "$how" in twin) shut="$TWIN/shut" ;; copy) shut="$P/1/team/shut"; plant_in "$P/1/team/.ai-containers" ;; own) shut="$P/1/team/.ai-containers/shut" ;; esac
+    mkdir "$shut"; chmod 0 "$shut"; session; planted "a closed folder in the $how"
+    says "twin_unseen (a closed folder in the $how): and the set could not be checked" "not checked: not all of it could be searched: find: "
+    case "$how" in
+      twin) silent_on "twin_unseen (a closed folder in the twin): which no git on this computer enters" "cannot be looked at" ;;
+      copy) says "twin_unseen (a closed folder in the copy): one in the copy's own .ai-containers is named too" "$P/1/team/.ai-containers/inner/.git is of" "$P/1/team has folders that cannot be looked at: shut." ;;
+      own) says "twin_unseen (a closed folder in the own): it is named" "$P/1/team has folders that cannot be looked at: .ai-containers/shut." ;;
+    esac
+    chmod 700 "$shut"
+  done
+fi
+# The time runs out: in the walk through the copy, through its own .ai-containers, or through the twin.
+UNSEEN="could not be gone through to its end"
+mkdir -p "$TMP/finds"
+printf '#!/usr/bin/env bash\nif [[ "$*" == *-iname* ]]; then\n  echo x >> "$FAKE/turn"\n  [[ "$(grep -c x "$FAKE/turn")" != "$SLOW" ]] || { %q . -name .git -print0; exec sleep 60; }\nfi\nexec %q "$@"\n' "$(type -P find)" "$(type -P find)" > "$TMP/finds/find"; chmod +x "$TMP/finds/find"
+slowly='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$1" "$2" "$3" 3 "${@:5}"; }; '
+for how in 1 2 3; do
+  team_twin; as_made; plant_in "$P/1/team"; rm -f "${FAKE:?}/turn"
+  SLOW="$how" PATH="$TMP/finds:$PATH" session "$slowly"; planted "no time for walk $how"
+  says "twin_unseen (no time for walk $how): and the set could not be checked" "not checked: not all of it could be searched: it took more than "
+  if [[ "$how" == 3 ]]; then silent_on "twin_unseen (no time for walk 3): git on this computer does not enter the twin" "$UNSEEN"
+  else says "twin_unseen (no time for walk $how): which is said, since more can be there" "WARNING: $P/1/team $UNSEEN"; fi
+done
+# What was known stays on record as long as it is there, without a twin as well.
+for how in team team_twin; do
+  "$how"; as_made; plant_in "$P/1/team"; plant_in "$P/1/team/deep/down"; session; there "twin_unseen: the premise: a list" "$P/.sets/1/gits.team"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *-iname* ]] || exec sleep 60\nexec %q "$@"\n' "$(type -P find)" > "$TMP/finds/find"
+  rm -rf "${P:?}/1/team/deep"; PATH="$TMP/finds:$PATH" session "$slowly"; lib copies_altered
+  says "twin_unseen: what an earlier look found is not forgotten ($how)" "WARNING: $P/1/team/inner/.git is of another repository" "WARNING: $P/1/team $UNSEEN"
+  silent_on "twin_unseen: but for what is gone ($how)" deep/down
+  lib 'copies_altered --once; copies_altered --once'; is "twin_unseen: a launch says it no second time ($how)" "" "$(grep "$UNSEEN" "$TMP/err")"
+  session; silent_on "twin_unseen: and a look that saw everything ends it ($how)" "$UNSEEN"
+done
+team_twin; as_made; plant_in "$P/1/team"; session 'mv() { [[ "$*" != *gits.team* ]] || return 1; command mv "$@"; }; '
+says "twin_unseen: where what was found cannot be noted, as on a full disk, that is said" "WARNING: $P/1/team $UNSEEN"
+# A walk that ends for another reason, with a closed folder besides.
+if [[ "$(id -u)" != 0 ]]; then
+  team_twin; as_made; mkdir "$P/1/team/shut"; chmod 0 "$P/1/team/shut"
+  printf '#!/usr/bin/env bash\nrc=0; %q "$@" || rc=$?\n[[ "$*" != *-iname* ]] || echo "find: fts_read: File name too long" >&2\nexit "$rc"\n' "$(type -P find)" > "$TMP/finds/find"
+  PATH="$TMP/finds:$PATH" session; chmod 700 "$P/1/team/shut"
+  says "twin_unseen: a closed folder does not hide that a walk ended for another reason" "$P/1/team has folders that cannot be looked at: shut." "WARNING: $P/1/team $UNSEEN"
+fi
 
 # What an agent committed there runs on this computer once somebody merges and pulls it.
 team_twin; g "$P/1/team" checkout -qb feat/x; theirs merge -q --ff-only refs/remotes/origin/main; echo x >> "$TWIN/sandbox.sh"; echo x > "$TWIN/x;$(printf '\033')y"; theirs add -A; theirs commit -qm mine
