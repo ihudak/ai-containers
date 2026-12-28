@@ -1655,7 +1655,7 @@ for f in Alternates alternates ALTERNATES alternate$'\u017f' HTTP-alternates; do
   is "others_objects: $f, planted while the copy is made, brings nothing of another repository" "5 no " "$RC $([[ -e "$C" ]] || echo no) $(leaks | head -n 3)"
   g "$O" update-ref refs/remotes/origin/main refs/heads/main; rm -f "${O:?}/.git/objects/info/${f:?}"
   WAS="$PATH" CHANGED_WAS=$CHANGED FAILS_WAS=$fails; PATH="$TMP/plants:$PATH"; make >/dev/null; PATH="$WAS" CHANGED=$CHANGED_WAS fails=$FAILS_WAS
-  is "others_objects: with a commit of its own there is a copy, and nothing in objects/ but objects" "0 " "$RC $(cd "$C/.git/objects" 2>&1 && find . -type f | grep -vE '^\./[0-9a-f]{2}/[0-9a-f]*$|^\./pack/pack-[0-9a-f]*\.[a-z]*$' | head -n 3)$([[ ! -d "$C/.git/objects/zz" && ! -d "$C/.git/objects/AB" ]] || echo zz)"
+  is "others_objects: with a commit of its own there is a copy, and nothing in objects/ but objects" "0 " "$RC $(cd "$C/.git/objects" 2>&1 && find . -type f | LC_ALL=C grep -vE '^\./[0-9a-f]{2}/[0-9a-f]*$|^\./pack/pack-[0-9a-f]*\.[a-z]*$' | head -n 3)$([[ ! -d "$C/.git/objects/zz" && ! -d "$C/.git/objects/AB" ]] || echo zz)"
 done
 
 world linked_info; rm -rf "${O:?}/.git/objects/info"; mkdir "$O/.git/infos"; ln -s ../infos "$O/.git/objects/info"
