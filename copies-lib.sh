@@ -2006,6 +2006,11 @@ _copies_make() {
     on|off|must) ;;
     *) _copies_error "SANDBOX_COPIES_WALL takes on, off or must; it is: $(_ac_term "$SANDBOX_COPIES_WALL")"; return 1 ;;
   esac
+  # copy-make.sh keeps to it, and has a number of its own where there is none.
+  if [[ -n "${SANDBOX_COPIES_MINUTES:-}" ]] && { [[ ! "$SANDBOX_COPIES_MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] || (( SANDBOX_COPIES_MINUTES > 1440 )); }; then
+    _copies_error "SANDBOX_COPIES_MINUTES takes a whole number of minutes from 1 to 1440; it is: $(_ac_term "$SANDBOX_COPIES_MINUTES")"
+    return 1
+  fi
   if _copies_busy "$n" || [[ -z "$_copies_own" ]]; then
     _copies_error "set $n is not this launch's, so nothing is made in it"
     return 1
@@ -2078,6 +2083,7 @@ _copies_make() {
       # leaves half a copy, or a record alone, and either goes with the next one. The other way
       # round it would leave a folder that nobody can tell anything of.
       mkdir -m 700 -- "$copy" "$recs/container/$name" || exit 1
+      [[ -z "${SANDBOX_COPIES_MINUTES:-}" ]] || export SANDBOX_COPIES_MINUTES
       [[ -n "$rests" ]] || exec "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
       "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}" || rc=$?
       ! _copies_over "$rc" || _copies_put "$recs/making.$name" "$i" replace || _copies_unrecorded

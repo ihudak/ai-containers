@@ -208,6 +208,9 @@ Environment variables:
                       network: on (default) goes on without that where this machine can never
                       do it, and says so; must refuses such a launch; off does without it.
                       From sandbox.local.env or your shell, never sandbox.env.
+  SANDBOX_COPIES_MINUTES
+                      How long making one copy may take, 1 to 1440 (default: 60).
+                      From sandbox.local.env or your shell, never sandbox.env.
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container
                       (default: <script_dir>/container.env if present). For
                       in-container app env (DB_HOST, REDIS_URL, ...). Not for secrets.

@@ -21,6 +21,10 @@
 # into, since that is no writing to the disk. On a Mac ps does not start inside, for it would
 # start outside the wall, and show what the user's other programs were started with, tokens
 # among it.
+#   On a Mac nothing bounds the memory of what runs inside, as the container does on Linux
+# (REPO_HELPER_MEMORY). The sum that ps tells does not do for that: it counts what git has
+# mapped of its packs, once for each process that reads them. A good copy of 7.5 GB came to
+# 4.2 GB so; of 1.5 GB in another one 260 MB were the processes' own.
 #   Where whoever started it is ended by SIGKILL, its temporary folder stays (copy-wall.* in
 # TMPDIR), with what the program said and had in its own; none of the caller's variables. On a
 # Mac what the program left running can go on for some seconds then, or for as long as it
@@ -87,7 +91,7 @@ HIDDEN=(.ssh .aws .gnupg .azure .kube .docker .netrc .git-credentials .password-
 # in a variable as well (GITHUB_TOKEN, what sandbox.local.env sets). git's settings by number
 # go in without those that can hold a login: see vars_in().
 ADMITTED=' PATH HOME USER LOGNAME SHELL LANG LC_* TERM TZ XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
-  GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR '
+  GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR SANDBOX_COPIES_MINUTES '
 
 # ── Inside ───────────────────────────────────────────────────────────────────
 # copy-wall.sh --inside <3, or the pipe that leads out> <word> <two processes outside, or -> <folder that may not be written to>… -- <program> [<argument>…]
