@@ -339,7 +339,9 @@ when its container ends, before the launcher gives it up. A later launch believe
 the answer where no file or folder of the set has changed since the moment before
 it was asked, which `find -cnewer` tells on the host in a quarter of a second,
 without git: it goes by a time nobody can set back. Anything else, a launcher that
-was killed and a copy edited on the host among it, is judged anew. On a Windows
+was killed and a copy edited on the host among it, is judged anew. The answer says of
+which moment it is, and counts only while its file has that date: a tool that copies the
+sets and keeps no dates gives it a later one (amended 2026-12-28). On a Windows
 drive, where that time means something else, nothing is remembered.
 
 **Making a copy** runs the host's git, never with the original's own settings

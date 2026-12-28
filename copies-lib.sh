@@ -47,7 +47,8 @@
 #                              where that look did not get to its end
 #     <n>/described            what copies_describe said of the set, for copies_unchanged
 #     <n>/judged               what was found in the set; its date is the moment
-#                              before it was asked. Gone once a launch gets the set
+#                              before it was asked, and its first line says that date, since
+#                              a copy of the file has another one. Gone once a launch gets the set
 # <repository> is the original's own name, or where that is taken in the set or cannot
 # be used, the name workcopy_tag() gives. All folders have mode 700: a copy holds what
 # the original's permissions may keep from others.
@@ -1613,6 +1614,16 @@ _copies_stamp() {
 # was seen in it. Nothing else is kept, or a disk that was slow once would hold a set back
 # until somebody changes something in it.
 _copies_settled() { _copies_sum || [[ -n "$_copies_certain" ]]; }
+# _copies_own_date <file>: its date, or some words where the system does not say one. _copies_says_date
+# <file>: whether its first line says that very date, as the one who wrote it left it. A tool that
+# copies files and keeps no dates gives it a new one, and what is older than that may never have
+# been looked at.
+_copies_own_date() { local is; is="$(_copies_date "$1")" && _copies_is_moment "$is" || is="not known"; printf '%s' "$is"; }
+_copies_says_date() {
+  local line=""
+  { LC_ALL=C IFS= read -r line < "$1"; } 2>/dev/null
+  [[ "$line" == "MOMENT"$'\t'"$(_copies_own_date "$1")" ]]
+}
 # _copies_kept <n>, after _copies_list: the kept answer, into _copies_found. 1 where there
 # is none, or where anything changed since: in the set, in the user's ignore file, or in
 # copy-judge.sh. 2 where that took too long to tell. find goes by the change time, which
@@ -1625,8 +1636,8 @@ _copies_kept() {
   [[ -f "$file" && ! -L "$file" && -s "$file" ]] || return 1
   { mapfile -t kept < "$file"; } 2>/dev/null || return 1
   _copies_ignore
-  [[ "${kept[0]:-}" == "IGNORE"$'\t'"$_copies_ignored_by" ]] || return 1
-  _copies_found=("${kept[@]:1}")
+  [[ "${kept[1]:-}" == "IGNORE"$'\t'"$_copies_ignored_by" ]] && _copies_says_date "$file" || return 1
+  _copies_found=("${kept[@]:2}")
   _copies_settled && ! _copies_on_windows || return 1
   _copies_as_then "$1" "$file"
 }
@@ -1649,12 +1660,15 @@ _copies_as_then() {
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
 _copies_ask_anew() {
-  local file="$COPIES_PROJECT/.sets/$1/judged" rc=0
+  local file="$COPIES_PROJECT/.sets/$1/judged" rc=0 date
   local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   _copies_stamp "$stamp" || rc=1
   _copies_look "$@" || true
   if (( rc == 0 && ${#_copies_names[@]} > 0 )) && _copies_settled; then
-    { { printf 'IGNORE\t%s\n' "$_copies_ignored_by"; printf '%s\n' "${_copies_found[@]}"; } > "$stamp.new" \
+    # The date that touch gives a file, which on some systems is a little off.
+    { : > "$stamp.new" && touch -r "$stamp" "$stamp.new"; } 2>/dev/null || rc=1
+    date="$(_copies_own_date "$stamp.new")"
+    { { printf 'MOMENT\t%s\nIGNORE\t%s\n' "$date" "$_copies_ignored_by"; printf '%s\n' "${_copies_found[@]}"; } > "$stamp.new" \
       && touch -r "$stamp" "$stamp.new" && [[ ! -d "$file" ]] && mv -f -- "$stamp.new" "$file"; } 2>/dev/null || rc=1
   else rc=1; fi
   rm -f -- "${stamp:?}" "${stamp:?}.new"

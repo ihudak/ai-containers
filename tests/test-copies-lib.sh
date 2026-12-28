@@ -1910,10 +1910,27 @@ lib 'copies_remember 1'; pick; is "remembered: and so on, once for each launch" 
 lib 'copies_remember 1'; pick 1; not_there "remembered: also where the set was asked for" "$P/.sets/1/judged"
 # The clock was ahead when it was asked, and is right now: what is changed since is older.
 world 1; lib 'copies_remember 1'
-touch -t 209901010000 "$P/.sets/1/judged"; edit 1
+# With the date that it says itself, as a clock that is wrong gives it.
+from_the_future() {
+  local file="$P/.sets/1/judged"
+  touch -t 209901010000 "$file"; { printf 'MOMENT\t%s\n' "$(bash -c 'source "$ENG/copies-lib.sh"; _copies_date "$1"' _ "$file")"; sed 1d "$file"; } > "$TMP/answer"
+  cat "$TMP/answer" > "$file"; touch -t 209901010000 "$file"
+}
+from_the_future; edit 1
 pick; is "remembered: an answer from the future is none" "2|1" "$OUT"
-lib 'copies_remember 1'; touch -t 209901010000 "$P/.sets/1/judged"; before="$(calls run)"
+lib 'copies_remember 1'; from_the_future; before="$(calls run)"
 work_of; is "remembered: whatever it says" "1|bookstore: 1 file changed, and perhaps more: ./copies.sh list $(( before + 1 ))" "$RC|$OUT $(calls run)"
+# A tool that keeps no dates gives the answer the date of the copying, and what somebody changed before
+# is older then. The answer says of which moment it is, and counts with that date alone.
+copied() {
+  mkdir "$TMP/another-disk" && cp -R "$P/1" "$TMP/another-disk/" || scaffold "a set copied elsewhere"
+  sleep 0.02; cp -R "$P/.sets" "$TMP/another-disk/"; rm -rf "${P:?}"; mv "$TMP/another-disk" "$P"; sleep 0.02
+}
+world 1; lib 'copies_remember 1'; edit 1; sleep 0.02; copied; work_of; is "remembered_copied: work from before the copying holds the set" "1|bookstore: 1 file changed, and perhaps more: ./copies.sh list" "$RC|$OUT"
+world 1; lib 'copies_remember 1'; copied; before="$(calls run)"; pick; is "remembered_copied: one that nobody changed is looked at once" "1| $(( before + 1 ))" "$OUT $(calls run)"
+lib 'copies_remember 1'; before="$(calls run)"; pick; is "remembered_copied: and then remembered as any other" "1| $before" "$OUT $(calls run)"
+lib 'copies_remember 1'; judged="$P/.sets/1/judged"; touch -r "$judged" "$TMP/date"; sed 1d "$judged" > "$TMP/answer"; cat "$TMP/answer" > "$judged"; touch -r "$TMP/date" "$judged"; before="$(calls run)"
+pick; is "remembered: an answer of an older version, which does not say its moment, is asked for anew" "1| $(( before + 1 ))" "$OUT $(calls run)"
 world 1; edit 1
 pick; first="$(grep 'set 1' "$TMP/err")"; pick
 is "remembered_unfinished: also where a launch looked" 1 "$(calls run)"
@@ -1996,7 +2013,7 @@ for how in nothing edit ignored new-ignore other-ignore judge record stranger cl
     judge) cp "$ENG/copy-judge.sh" "$TMP/judge"; cat "$TMP/judge" > "$ENG/copy-judge.sh" ;;
     record) rm "${P:?}/.sets/1/original.specs" ;;
     stranger) echo note > "$P/1/note.txt" ;;
-    clock) touch -t 209901010000 "$P/.sets/1/judged" ;;   # set back since
+    clock) from_the_future ;;                              # set back since
   esac
   only_kept
   if [[ "$how" == nothing ]]; then is "judge_kept: nothing changed" 0 "$RC"
