@@ -3108,9 +3108,7 @@ for f in "${tools[@]}"; do
     fault "$f" "$i" "$( (( n % 2 )) && echo KILL || echo 2)" & n=$(( n + 1 )); (( n % ${FAULTS_AT_ONCE:-6} )) || wait
   done; wait
   for (( i = 1; i <= all; i++ )); do [[ -e "$TMP/fault/$f.$i/in/what" ]] || continue
-    # Its own temporary folder stays only where the call that failed is one that the removal goes by: the mode
-    # of that folder at the end.
-    [[ ! -s "$TMP/fault/$f.$i/stays" || "$f $(cat "$TMP/fault/$f.$i/in/what")" == 'chmod 700 .' ]] || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): its temporary folder stays"
+    [[ ! -s "$TMP/fault/$f.$i/stays" ]] || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): its temporary folder stays"
     # Where this fails, only what would be said is not known. And a folder that mkdir has made, and
     # says that it has not, can be somebody else's.
     [[ "$(cat "$TMP/fault/$f.$i/in/what")" != @(*'-v least='*|'-c a-zA-Z0-9_.- _'|'-- /dev/null'|'version'*|'-m 700 -- '*) ]] || continue
@@ -3246,6 +3244,30 @@ given_copy; for f in "$C" "$C/side"; do S="$f"; into_given; is "given: one in th
 stub "[[ \"\$*\" != *1.env* ]] || { echo 'cp: ./1.env: No space left on device' >&2; exit 1; }; exec \"\$REAL\" \"\$@\""
 full; given_copy; PATH="$TMP/stub:$PATH" into_given; not_full
 is "given: the copy fails" "1 1" "$RC $(grep -c 'No space left on device' "$TMP/err")"; as_given "given: both are there then, and empty"
+# Where the mode cannot be put back at the end, what is in there goes all the same, if it can.
+no_mode() { printf '#!/bin/sh\n[ "$*" != "700 ." ] || { %s; echo "chmod: .: Operation not permitted" >&2; exit 1; }\nexec %s "$@"\n' "$1" "$(command -v chmod)" > "$TMP/stub/chmod"; chmod +x "$TMP/stub/chmod"; }
+mkdir "$TMP/fourth"; no_mode :
+full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/fourth" into_given; not_full
+is "given: chmod fails at the end: nothing is said of that, and the temporary folder is gone" "1 0 0 " "$RC $(grep -c 'half a copy' "$TMP/err") $(grep -c chmod "$TMP/err") $(ls -A "$TMP/fourth")"; as_given "given: chmod fails at the end: both are empty again"
+if [[ "$(id -u)" == 0 ]]; then skip "given: one that cannot be read: root reads all"
+else
+  no_mode "$(command -v chmod) 300 ."
+  full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/fourth" into_given; not_full
+  is "given: chmod fails, and it cannot be read: that is said of both" "1 2" "$RC $(grep -c '^ERROR: half a copy is left, which could not be removed, in ' "$TMP/err")"
+  chmod 700 "$C" "$S" "$TMP/fourth"/*; is "given: … since it stays" "yes" "$([[ -n "$(ls -A "$C")" ]] && echo yes)"; rm -rf "${TMP:?}/fourth"/*
+fi
+rm -f "${TMP:?}/stub/chmod"
+# One that somebody else's is by now: he gives it a mode, and nobody but he. By the script's own text, since
+# as_given() above has the whole way, and no folder changes hands while a test looks on.
+if [[ "$(id -u)" == 0 ]] && setpriv --reuid 12345 --regid 12345 --clear-groups true 2>/dev/null; then
+  how="$(for f in unlock remove emptied; do sed -n "/^$f() {\$/,/^}/p" "$SCRIPT"; done)"
+  for f in 777 733; do
+    mkdir "$TMP/theirs.$f"; printf 'x\n' > "$TMP/theirs.$f/.a"; mkdir "$TMP/theirs.$f/b"; chmod "$f" "$TMP/theirs.$f"
+    # By the folder it stands in, since he may not go through those above it.
+    RC=0; ( cd "$TMP/theirs.$f" && setpriv --reuid 12345 --regid 12345 --clear-groups "$BASH" -c 'shopt -s nullglob dotglob; eval "$1"; emptied .' x "$how" ) 2>"$TMP/err" || RC=$?
+    is "given: somebody else's, mode $f: $([[ "$f" == 777 ]] && echo "what is in it goes" || echo "one that cannot be read stays as it is")" "$([[ "$f" == 777 ]] && echo "0 777 " || echo "1 733 .a b")" "$RC $(p_stat_mode "$TMP/theirs.$f") $(ls -A "$TMP/theirs.$f" | tr '\n' ' ' | sed 's/ $//')"
+  done
+else skip "given: somebody else's by then: only root can make one"; fi
 for i in TERM HUP; do
   stub "[[ \"\$*\" != *1.env* ]] || { : > '$TMP/at_work'; exec sleep 30; }; exec \"\$REAL\" \"\$@\""; rm -f "${TMP:?}/at_work"
   given_copy; PATH="$TMP/stub:$PATH" bash -c 'trap - INT TERM HUP; exec "$@"' x "$SCRIPT" --for-container="$S" "$O" "$C" >/dev/null 2>"$TMP/err" & pid=$!

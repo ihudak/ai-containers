@@ -558,7 +558,10 @@ remove() {
 # alone too, and for one that was empty when this script got it, with this mode.
 emptied() {
   (
-    cd -P -- "${1:?}" 2>/dev/null && chmod 700 . || exit 1
+    cd -P -- "${1:?}" 2>/dev/null || exit 1
+    # Without its mode, where chmod cannot run or the folder is somebody else's by now, what is
+    # in it can still go: as long as this one may read, write and enter it.
+    chmod 700 . 2>/dev/null || [[ -r . && -w . && -x . ]] || exit 1
     for entry in *; do remove "./${entry:?}" || exit 1; done
   )
 }
