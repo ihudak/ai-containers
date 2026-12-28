@@ -961,13 +961,15 @@ copy() {
   "$BASH" "$WALL" --from "$2" --write "${B%/*}" -- "$BASH" "$1" "$2" "$B" "${@:3}" >"$TMP/b.raw" 2>&1; RC=$?; sed 's/^  | //' "$TMP/b.raw" > "$TMP/b.out"; OUT="$(cat "$TMP/b.out")" ERR=""
 }
 # inside_of <copy>: every name in it with its kind, mode and content, without the times that
-# are of the making, and the index as git reads it.
+# are of the making, and the index as git reads it. Of git's logs not who made an entry, and so
+# not their size: no user is set here, so git makes a name of the machine's, which outside can have
+# a domain, and inside has none.
 inside_of() {
   ( cd "$1" || exit; git ls-files -s -v 2>&1; git for-each-ref; git status --porcelain --ignored
     find . -type l -exec sh -c 'printf "%s -> %s\n" "$1" "$(readlink "$1")"' _ {} \; | LC_ALL=C sort
-    find . ! -type l -exec ls -ld {} + | awk '{ print $1, ($1 ~ /^d/ ? "" : $5), $9, $10 }' | LC_ALL=C sort -k 2
+    find . ! -type l -exec ls -ld {} + | awk '{ print $1, ($1 ~ /^d/ ? "" : $9 ~ /\/\.git\/(.*\/)?logs\// ? "log" : $5), $9, $10 }' | LC_ALL=C sort -k 2
     find . -type f ! -path '*/logs/*' ! -name index -exec cksum {} + | LC_ALL=C sort
-    find . -type f -path '*/logs/*' | LC_ALL=C sort | while IFS= read -r f; do sed 's/> [0-9]* /> /' "$f"; done
+    find . -type f -path '*/logs/*' | LC_ALL=C sort | while IFS= read -r f; do sed $'s/^\\([0-9a-f]* [0-9a-f]*\\) [^\t]*<[^\t]*> [0-9]* \\([-+][0-9]*\\)/\\1 somebody \\2/' "$f"; done
     for f in local.env ignored/deep/f; do p_stat_meta "$f"; done ) 2>&1
 }
 same() {  # <what>
