@@ -72,6 +72,8 @@ mkdir -p "$FAKE" "$WS" "$HOME" "$TMPDIR" "$TMP/bin" "$TMP/orig" "$TMP/remote" "$
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 # shellcheck source=lib-git-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+# shellcheck source=lib-copies.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-copies.sh"
 git_config_isolate "$TMP/gitconfig" || scaffold "git configuration"
 git() {
   case "$1 ${2:-}" in
@@ -181,10 +183,10 @@ engine_in() {
 O="$TMP/orig" LAUNCHER="$TMP/orig/bookstore/.ai-containers"
 original "$O/bookstore"; original "$O/specs"
 printf 'secret\n' > "$O/bookstore/local.env"
-mkdir "$TMP/template"
+mkdir "$TMP/template" "$TMP/for"
 for r in bookstore specs; do
-  "$ENGINE_DIR/copy-make.sh" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
-  # These cases fetch and push in a copy on this machine, where copy-make.sh leaves no address
+  "$ENGINE_DIR/copy-make.sh" --for-container="$TMP/for/$r" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+  # These cases push in a copy on this machine, where copy-make.sh leaves no address
   # that leads to no other one.
   git -C "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
 done
@@ -217,6 +219,12 @@ world() {
   rm -f "${FAKE:?}"/{silent,ps-hangs,dies,during}
   : > "$FAKE/log"; : > "$FAKE/containers"
 }
+# from_container <n> <repository> <git arguments>: git in a copy as the set's container has it.
+from_container() {
+  own "$P/$1/$2"
+  copy_git "$P/$1/$2" "$TMP/for/$2" "$(git -C "$O/$2" remote get-url origin)" "$TMP/from-container" "${@:3}" >"$TMP/g.out" 2>&1 \
+    || scaffold "git ${*:3} as in the container of $P/$1/$2: $(tr '\n' ' ' < "$TMP/g.out")"
+}
 looks() { local n; n="$(grep -c '^run ' "$FAKE/log")"; printf '%s' "${n:-0}"; }
 container() { printf 'bookstore/%s|%s|%s\n' "$1" "$owner" "$2" >> "$FAKE/containers"; }   # <n> <name>
 edit() { own "$P/$1"; printf 'more\n' >> "$P/$1/${2:-bookstore}/a.txt"; }                 # <n> [<repository>]
@@ -227,8 +235,16 @@ branch() {  # <n> <branch> <commits not pushed> [<repository>]
 }
 # remember <n>…: as a launch does when its container has ended.
 remember() {
-  bash -c 'set -euo pipefail; source "$1/copies-lib.sh"; copies_project "$1"; for n in "${@:2}"; do copies_remember "$n"; done' _ "$LAUNCHER" "$@" \
-    || scaffold "copies_remember $*"
+  # shellcheck disable=SC2016  # the shell that is started expands it
+  bash -c 'set -euo pipefail; source "$1/copies-lib.sh"; copies_project "$1"
+    for n in "${@:2}"; do
+      # On a busy Mac a look can fail that does well a moment later.
+      for try in 1 2 3; do
+        ! copies_remember "$n" || continue 2
+        _copies_sum || true; echo "set $n, look $try: ${_copies_line:-free, but there was no answer to keep}" >&2; sleep 2
+      done
+      exit 1
+    done' _ "$LAUNCHER" "$@" 2>"$TMP/remember.err" || scaffold "copies_remember $*: $(tr '\n' ' ' < "$TMP/remember.err")"
 }
 
 # ── Running it ───────────────────────────────────────────────────────────────
@@ -382,7 +398,7 @@ done
 echo 'ref: refs/heads/feat/zurück' > "$h"; cli list; is "list_in_use: any other name" " bookstore feat/zurück in use" "$(in_use)"
 is "list_in_use: nobody looks" 0 "$(looks)"
 
-world 1; branch 1 feat/x 0; g "$P/1/bookstore" push -q origin HEAD:feat/x; g "$P/1/bookstore" fetch -q
+world 1; branch 1 feat/x 0; g "$P/1/bookstore" push -q origin HEAD:feat/x; from_container 1 bookstore fetch -q
 edit 1 specs; cli list
 is "list_states: pushed, and an edit on main" "1    -          specs       main    1 file changed
                 bookstore   feat/x  all pushed, branch remains" "$(sed -n '2,3p' <<< "$OUT")"

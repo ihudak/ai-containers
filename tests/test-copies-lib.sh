@@ -89,6 +89,8 @@ mkdir -p "$ENG" "$FAKE" "$WS" "$HOME" "$TMPDIR" "$TMP/bin" "$TMP/orig" "$TMP/rem
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 # shellcheck source=lib-git-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+# shellcheck source=lib-copies.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-copies.sh"
 git_config_isolate "$TMP/gitconfig" || scaffold "git configuration"
 git() {
   case "$1 ${2:-}" in
@@ -257,10 +259,10 @@ O="$TMP/orig" LAUNCHER="$TMP/orig/bookstore/.ai-containers"
 original "$O/bookstore"; original "$O/specs"
 mkdir "$LAUNCHER"
 printf 'secret\n' > "$O/bookstore/local.env"
-mkdir "$TMP/template"
+mkdir "$TMP/template" "$TMP/for"
 for r in bookstore specs; do
-  "$ENG/copy-make.sh" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
-  # These cases fetch and push in a copy on this machine, where copy-make.sh leaves no address
+  "$ENG/copy-make.sh" --for-container="$TMP/for/$r" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+  # These cases push in a copy on this machine, where copy-make.sh leaves no address
   # that leads to no other one.
   git -C "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
 done
@@ -291,6 +293,12 @@ world() {
   rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,ps-hangs,hanging,no-done,during}
   : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"; : > "$FAKE/judged"; : > "$FAKE/copyings"; : > "$FAKE/copying-for"
 }
+# from_container <n> <repository> <git arguments>: git in a copy as the set's container has it.
+from_container() {
+  own "$P/$1/$2"
+  copy_git "$P/$1/$2" "$TMP/for/$2" "$(git -C "$O/$2" remote get-url origin)" "$TMP/from-container" "${@:3}" >"$TMP/g.out" 2>&1 \
+    || scaffold "git ${*:3} as in the container of $P/$1/$2: $(tr '\n' ' ' < "$TMP/g.out")"
+}
 calls() { local n; n="$(grep -c "^$1 " "$FAKE/log")"; printf '%s' "${n:-0}"; }   # <docker command>
 
 # ── Launches ─────────────────────────────────────────────────────────────────
@@ -301,6 +309,7 @@ PRE='set -euo pipefail; source "$ENG/copies-lib.sh"; copies_project "$1" --make;
 OUT="" RC=0
 lib() { OUT="$(p_timeout 400 bash -c "$PRE$1" launcher "$LAUNCHER" "${@:2}" 2>"$TMP/err")"; RC=$?; }
 said() { tr '\n' ' ' < "$TMP/err"; }
+piped() { tr '\t' '|' <<< "$OUT"; }                        # records, with a | for each tab
 pick() { lib 'copies_pick "${1:-}"; printf "%s|%s\n" "$COPIES_SET" "$COPIES_NEW"; copies_release' "$@"; }
 # hold <code> [<argument>…]: a launch that goes on until ends; HELD is its process.
 HELD=""
@@ -1561,7 +1570,6 @@ is "wall: containers that never ran are cleared, as a judge's are" "rm ccc1 ccc2
 
 # ── Judging ──────────────────────────────────────────────────────────────────
 
-piped() { tr '\t' '|' <<< "$OUT"; }
 world 1
 edit 1
 lib 'copies_judge 1'
@@ -1825,7 +1833,7 @@ changed() {  # <what> <expected>: judged anew, once
 kept; touch -r "$P/1/bookstore/a.txt" "$TMP/date"; printf 'A.txt\n' > "$P/1/bookstore/a.txt"; touch -r "$TMP/date" "$P/1/bookstore/a.txt"
 changed "an edit that keeps size and date (needs the copy-judge.sh of feat/copies-fixes)" "2|1"
 kept; echo x > "$P/1/specs/x"; rm "${P:?}/1/specs/x"; changed "a file made and removed again" "1|"
-kept; g "$P/1/specs" fetch -q origin; changed "a git fetch" "1|"
+kept; from_container 1 specs fetch -q origin; there "changed_since: the premise: the container's git fetches" "$P/1/specs/.git/FETCH_HEAD"; changed "a git fetch" "1|"
 kept; echo other > "$P/1/bookstore/local.env"; changed "an ignored file" "1|"
 kept; mkdir "$P/1/specs/.claude"; lib 'copies_remember 1'; before="$(calls run)"
 mv "$P/1/specs/.claude" "$P/1/specs/.other"; changed "a folder renamed" "1|"

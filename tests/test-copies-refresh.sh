@@ -42,6 +42,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_AUTHOR_DATE=2026
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid GIT_COMMITTER_DATE=2026-03-04T12:00:00Z
 # shellcheck source=lib-git-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib-git-config.sh"
+# shellcheck source=lib-copies.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-copies.sh"
 git_config_isolate "$TMP/gitconfig" || { printf 'SCAFFOLD-FAILED: git configuration\n'; exit 1; }
 git config --file "$TMP/gitconfig" protocol.file.allow always
 git config --file "$TMP/gitconfig" init.defaultBranch main
@@ -91,9 +93,13 @@ commit_in() {  # <repository> <file> [<content>]
   g "$1" commit -qm "$2"
 }
 clone() { git clone -q "${@:3}" "$1" "$2" 2>"$TMP/g.out" || { printf 'SCAFFOLD-FAILED: clone of %s: %s\n' "$1" "$(cat "$TMP/g.out")"; exit 1; }; }
-# The address of its remote is the one that a container has: the copy's own settings have none
-# on this machine.
-copy() { "$MAKE" "$1" "$2" 2>"$TMP/g.out" && git config --file "$2/.git/config" remote.origin.url "$(git -C "$1" config remote.origin.url)" || { printf 'SCAFFOLD-FAILED: a copy of %s: %s\n' "$1" "$(cat "$TMP/g.out")"; exit 1; }; }
+# copy <original> <copy>: one, as the script finds it in the container: with the original's
+# settings and the address of its remote, which the copy's own do not have.
+copy() {
+  mkdir -p "$TMP/for"
+  "$MAKE" --for-container="$TMP/for/${2##*/}" "$1" "$2" 2>"$TMP/g.out" && copy_as_container "$2" "$TMP/for/${2##*/}" "$(git -C "$1" config remote.origin.url)" 2>>"$TMP/g.out" \
+    || { printf 'SCAFFOLD-FAILED: a copy of %s: %s\n' "$1" "$(cat "$TMP/g.out")"; exit 1; }
+}
 
 # world <name>: sets C, a copy as a launch hands it to a container, R, its remote, and
 # W, somebody else's clone. Made once, then copied.
