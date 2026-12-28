@@ -1776,6 +1776,7 @@ its_program() {
 its_words() {
   if [[ "$1" != *"$ASIDE"* ]]; then printf '%s' "$1"
   elif [[ "$1" =~ ^.*:\ (line\ )?[0-9]+:\ (.*)$ ]]; then printf '%s' "${BASH_REMATCH[2]}"
+  elif [[ "$1" =~ ^.*:\ ([^:]+:\ ((command\ )?not\ found|Permission\ denied|No\ such\ file\ or\ directory))$ ]]; then printf '%s' "${BASH_REMATCH[1]}"      # a Mac's sh
   elif [[ "$1" =~ ^.*(died of signal [0-9]+).*$ ]]; then printf 'it %s' "${BASH_REMATCH[1]}"
   else printf 'its command failed'; fi
 }
