@@ -44,13 +44,20 @@ directory.
   is attached as `@name`; those stay shared, and the launch says so. And it keeps
   folders apart, not logins: all containers of a group still share those.
 
+  *If your team keeps `.ai-containers` in git:* that works too. Each container has
+  this folder for itself, so git can bring in what a sync changed, and an agent
+  can change and commit these files. The folder on your machine, from which you
+  start containers, is never written by one. What an agent commits there runs on
+  your machine once you merge and pull it, so look at it before.
+  `docs/container-copies.md` says what else there is to know.
+
   An agent may have written in the folder that is copied. So making a copy runs no
   program that the repository names, and where your machine allows it, what makes
   the copy can write to that copy alone and has no network. `docs/security.md`
   says what this keeps apart and what stays open. With real containers, cases
-  `660-copies-two-at-once`, `661-copies-taken-again`, `662-copies-refresh-hangs`
-  and `663-copies-planted-repository` hold it, each demonstrated failing by the
-  mutations of its number.
+  `660-copies-two-at-once`, `661-copies-taken-again`, `662-copies-refresh-hangs`,
+  `663-copies-planted-repository` and `664-copies-launcher-in-git` hold it, each
+  demonstrated failing by the mutations of its number.
 
 ### Changed
 

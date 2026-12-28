@@ -88,7 +88,8 @@ When a container starts, each repository that stands on its default branch gets 
 | `was left as it is, without 3 new commits: main has 2 commits that origin's main does not have` | Somebody made commits on `main` itself in this copy. So it cannot be brought up to date, and the set is not free. | [Give them a branch, and take `main` back](container-copies.md#commits-on-main-itself). |
 | `WARNING:` and then `origin/main was at 29539f7f6405, which is not in what the server has now` | This copy had a commit as the newest one of the server, and the server does not have it. Usually somebody rewrote `main` on the server (a "force push"). But an agent that worked in your own folder can also have done this. This line comes only once. | Look at these commits first. The line gives you the command: `git log 239b4c9acb46..29539f7f6405`. If the same line also says `main has 1 commit that origin's main does not have`, and you do not need these commits: see [`main` was rewritten](#a-set-never-becomes-free). |
 | `was left as it is, without 3 new commits: x.env is in the way` | The server has a new file of this name, and you have one that git ignores. | Move your file away, then `git pull`. |
-| `was left as it is, without 1 new commit: .ai-containers/sandbox.conf changes with them, and is read-only here. A new set has it: ...` | Your repository keeps `.ai-containers` in git, and somebody changed a file in this folder, for example with a sync. No container can write there. | End the container. Then, on your machine: `./copies.sh gc`, and start again. For a branch with work: [these steps](multiple-projects.md#container-copies-and-ai-containers-in-git). |
+| `was left as it is, without 1 new commit: .ai-containers/sandbox.conf changes with them, and is read-only here. A new set has it: ...` | Your repository keeps `.ai-containers` in git, and somebody changed a file in this folder, for example with a sync. In this container the folder is read-only. Perhaps the launcher of your project is older than this page. If not, the launch said why. | End the container. On your machine, bring the launcher up to date with `./sync-to-projects.sh`, and start again. If the folder is still read-only: [the reasons, and what to do](container-copies.md#the-folder-ai-containers-in-a-copy). |
+| `was left as it is, without 1 new commit: .ai-containers is no folder any more with them, and a container cannot replace it. A new set has it: ...` | On the server, `.ai-containers` is a link or a file now. A container cannot put that in the place of its folder. | End the container. Then, on your machine: `./copies.sh gc`, and start again. |
 | `was left as it is, without 3 new commits: the submodule libs/sub changes with them` | A submodule has to move too. | `git pull`, then `git submodule update`. |
 | `was left as it is: origin has no branch main any more` | The default branch has another name on the server now, for example `trunk`. | See [below](#the-default-branch-has-a-new-name). |
 | `...; not all could be fetched: "[rejected] v1 -> v1 (would clobber existing tag)"` | A tag was moved on the server. The rest is up to date. | `git fetch --tags --force`. Else this line comes at each start. |
@@ -186,6 +187,12 @@ A launch says this once. `./copies.sh list` says it as long as it is so.
 ### A launch with copies stops
 
 The launch says `ERROR:` and the reason. Your own folder is unchanged.
+
+**If the message names a folder `.ai-containers` below `.sets`,** it is about [what a container has for its own there](container-copies.md#the-folder-ai-containers-in-a-copy):
+
+- `is not there any more, and what was changed in it and not committed went with it`: somebody removed it. What was committed is still in the copy. The message gives you the command after which the next launch makes it anew. It has the files from the day when the copy was made, so type `git restore .ai-containers` in the container first.
+- `is a link, or no folder`: something else is in its place. Put back what was there, or work in a new set: `./runme.sh --copy new`.
+- `is one file with another one outside of it (a hard link)`: [make it two files again](container-copies.md#two-names-for-one-file).
 
 **If a copy cannot be made,** because git is too old, the disk is full, `origin/HEAD` is not set, or for a similar reason: [When a copy cannot be made](container-copies.md#when-a-copy-cannot-be-made) has a table with each message, and what to do.
 

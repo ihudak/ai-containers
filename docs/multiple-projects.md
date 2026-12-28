@@ -91,22 +91,23 @@ After pulling changes to this repo, run this to push the updated shared files to
 
 #### Container copies, and `.ai-containers` in git
 
-With [container copies](container-copies.md) there is one step more after a sync. In a copy, the folder `.ai-containers` is read-only. So a set that is there already cannot take over a change in it, and stays at its old commit: `was left as it is, without 1 new commit: .ai-containers/sandbox.sh changes with them, and is read-only here`.
+With [container copies](container-copies.md) there is nothing more to do after a sync: in your own folder, commit what the sync changed, and push it. A free set takes the change over at its next launch, as any other change on the server. An agent that works on a branch gets it with `git merge origin/main`.
 
-1. In your own folder, commit what the sync changed, and push it.
-2. Remove the free sets: `./copies.sh gc`. The next launches make new ones, from your own folder.
-3. A set with unfinished work can go on as it is. Finish the work, push the branch, and then remove this set too.
+This works because each container has a folder `.ai-containers` of its own. Git can replace the files in it, and an agent can change and commit them. The folder that you see in the copy on your machine stays as it was: [The folder .ai-containers in a copy](container-copies.md#the-folder-ai-containers-in-a-copy) says what this means for you.
 
-**A branch from before the sync** has the old files in `.ai-containers`. No container can bring the two together: `git merge origin/main` stops there. If you take such a branch into a new set, git says `unable to unlink old`, and shows `.ai-containers` as changed. Do not commit that. Bring the branch up to date in your own folder first, where no container works, and push it:
+**Look at `.ai-containers` before you merge a branch of an agent.** What is in this folder runs on your machine, as soon as the branch is merged and you pull it. So read these changes as you would read a program that you are about to start:
 
 ```bash
 git fetch origin
-git switch <branch>
-git merge origin/main
-git push origin <branch>
+git diff origin/main...origin/<branch> -- .ai-containers
 ```
 
-After that you can [take it into a new set](container-copies.md#getting-a-branch-into-a-set).
+**A set from before this version** gets the folder at its next launch. If a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`, git still shows this folder as changed. Take that back in the container, and merge again:
+
+```bash
+git restore --staged --worktree .ai-containers
+git merge origin/main
+```
 
 **sandbox.conf reconcile:** Instead of a bare drift warning, `sync-to-projects.sh` now reconciles each project's `sandbox.conf` against this repo's on every sync — pending `migrations/` hooks run, any new upstream keys are appended under a dated banner, and the `# schema-version:` marker is ensured. A key the project already set is never touched, so per-project tool selections are preserved. See [sandbox.conf schema versioning](components/README.md#schema-versioning).
 
