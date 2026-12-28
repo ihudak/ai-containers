@@ -1122,7 +1122,7 @@ says "ensure: somebody at work there: later" "somebody keeps changing it" "try a
 
 # says_what <copy-make.sh>: its functions that say what a copy may have, for a stand-in that starts
 # it: the library reads them there.
-says_what() { sed -n '/^typed() {/,/^}/p;/^address() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$1"; }
+says_what() { sed -n '/^typed() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$1"; }
 
 # An engine whose copy-make.sh is the real one, and then $TMP/spoil, which has the copy in d and
 # the container's folder in s: as if a container's program had taken it over. What a copy may
@@ -1171,6 +1171,10 @@ spoilt=(
   specs 'include.path is set in .git/config, as in no copy'    'git -C "$d" config include.path "$TMP/key"'
   specs 'remote.origin.url is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.url "ext::touch $TMP/ran"'
   specs 'remote.origin.url is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.url "$TMP/orig/specs"'
+  specs 'remote.origin.url is set in .git/config, as in no copy' 'git config --file "$d/.git/config" remote.origin.url ssh://git@example.com/x.git'
+  specs 'remote.origin.url is not set in .git/config, as in each copy' 'git config --file "$d/.git/config" --unset remote.origin.url'
+  specs 'fetch.output is not set in .git/config, as in each copy' 'git config --file "$d/.git/config" --unset fetch.output'
+  outer 'fetch.parallel is not set in .git/modules/plain/two/config, as in each copy' 'git config --file "$d/.git/modules/plain/two/config" --unset fetch.parallel'
   specs 'remote.origin.push is set in .git/config, as in no copy' 'git -C "$d" config remote.origin.push "+refs/heads/main"'
   specs 'branch.main.remote is set in .git/config, as in no copy' 'git -C "$d" config branch.main.remote "ext::x"'
   specs 'filter.x.clean is set in .git/config, as in no copy'  'git -C "$d" config filter.x.clean "touch $TMP/ran"'
@@ -1214,11 +1218,6 @@ spoilt=(
   outer '.git/modules/plain/x has no place there' 'mkdir "$d/.git/modules/plain/x"'
   outer 'container/modules is no folder' 'mv "$s/modules" "$s/m"; ln -s m "$s/modules"'
 )
-# Those that a copy has to have, where this copy-make.sh writes them.
-if bash -c 'eval "$1"; typed fetch.output only-from-the-container' _ "$(says_what "$ENG/copy-make.sh")"; then
-  spoilt+=(specs 'fetch.output is not set in .git/config, as in each copy' 'git config --file "$d/.git/config" --unset fetch.output'
-    outer 'fetch.parallel is not set in .git/modules/plain/two/config, as in each copy' 'git config --file "$d/.git/modules/plain/two/config" --unset fetch.parallel')
-else pass "as_it_should: a fetch on the host: skipped, this copy-make.sh does not write it"; fi
 for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
   [[ "${spoilt[i + 2]}" != chmod* || "$EUID" != 0 ]] || { pass "as_it_should: $(( i / 3 )): skipped, root reads all"; continue; }
   printf '%s\n' "${spoilt[i + 2]}" > "$TMP/spoil"; from="$O/specs"; [[ "${spoilt[i]}" == specs ]] || from="$K/${spoilt[i]}"

@@ -1850,7 +1850,7 @@ case_messages() {
   mv "$LAUNCHER/copy-make.sh" "$LAUNCHER/real-make.sh"
   printf '#!/usr/bin/env bash\nsleep 6\nexec bash "%s/real-make.sh" "$@"\n' "$LAUNCHER" > "$LAUNCHER/copy-make.sh"
   # The library reads there what a copy may have.
-  sed -n '/^typed() {/,/^}/p;/^address() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$LAUNCHER/real-make.sh" >> "$LAUNCHER/copy-make.sh"
+  sed -n '/^typed() {/,/^}/p;/^yes_or_no() {/,/^}/p;/^plain() {/p' "$LAUNCHER/real-make.sh" >> "$LAUNCHER/copy-make.sh"
   printf 'sleep 4\n' > "$FAKE/look"
   launch SANDBOX_COPIES=on restricted ..
   is "messages: a long copy, and a long look after the session" \

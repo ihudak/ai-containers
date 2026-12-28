@@ -1735,7 +1735,7 @@ _copies_made_prog='
 cd / && export LC_ALL=C && shopt -s nullglob dotglob || exit 1
 copy="$1" side="$2" to="$3"
 eval "$4" && declare -F typed yes_or_no plain >/dev/null || { echo "copy-make.sh does not say what a copy may have"; exit 1; }
-CALLED_SO="" MACHINE="" VALUE=""
+VALUE=""
 printf -v nl "\n"; printf -v tab "\t"
 bad() { printf "%s\n%s\n" "$2" "${1//"$nl"/ }"; exit 3; }       # <what, a name that anybody can have given> <our words>
 file() { [[ -f "$1" && ! -L "$1" && -r "$1" ]] || bad "$2" "is no plain file"; }
@@ -1805,13 +1805,13 @@ may() {
       esac ;;
     "branch.*.remote") [[ "$value" == origin ]] ;;
     "branch.*.merge") [[ "$value" == "refs/heads/$3" ]] ;;
-    "remote.*.url"|"remote.*.pushurl") [[ "$value" == file:///nonexistent/ai-containers ]] || typed "remote.$3.$4" "$value" ;;
     *) typed "$2${3:+.$3}.$4" "$value" && [[ "$VALUE" == "$value" ]] ;;
   esac
 }
 # settings <place>: all that its config has.
 settings() {
-  local line key section="" name="" led="" all seen="" head="^\\[([a-z]+)( \"([^\"\\\\]+)\")?\\]\$" entry="^$tab([a-z]+) = (.*)\$"
+  local -A keys=([/]="")
+  local line key section="" name="" led="" all head="^\\[([a-z]+)( \"([^\"\\\\]+)\")?\\]\$" entry="^$tab([a-z]+) = (.*)\$"
   all_of "$copy/.git/$1config" ".git/$1config" 262144; all="$text"
   while IFS= read -r line; do
     if [[ "$line" =~ $head ]]; then section="${BASH_REMATCH[1]}" name="${BASH_REMATCH[3]}"; continue; fi
@@ -1819,15 +1819,16 @@ settings() {
     [[ -n "$section" && "$line" =~ $entry ]] || bad "$line" "is a line in .git/$1config, as in no copy"
     key="${BASH_REMATCH[1]}"
     [[ "$section.$key" != core.worktree ]] || led=1
-    [[ -n "$name" ]] || seen+=" $section.$key "
+    if [[ "$section" == remote ]]; then keys["/$name"]+=" $key "; elif [[ -z "$name" ]]; then keys[/]+=" $section.$key "; fi
     may "$1" "$section" "$name" "$key" "${BASH_REMATCH[2]}" || bad "$section.${name:+$name.}$key" "is set in .git/$1config, as in no copy"
   done <<< "${all%"$nl"}"
   [[ -z "$1" || -n "$led" ]] || bad ".git/$1config" "does not say where the files of the submodule are"
-  # By these a fetch on the host writes nothing through a link in .git. Where copy-make.sh writes
-  # them, a copy without them is none.
-  for line in "fetch.output only-from-the-container" "fetch.parallel -1"; do
-    ! typed "${line% *}" "${line#* }" || [[ "$seen" == *" ${line% *} "* ]] || bad "${line% *}" "is not set in .git/$1config, as in each copy"
+  # git takes the name of a remote without an address for a folder, which can be there.
+  for name in "${!keys[@]}"; do
+    [[ "$name" == / || "${keys["$name"]}" == *" url "* ]] || bad "remote.${name#/}.url" "is not set in .git/$1config, as in each copy"
   done
+  # By these a fetch on the host writes nothing through a link in .git.
+  for key in fetch.output fetch.parallel; do [[ "${keys[/]}" == *" $key "* ]] || bad "$key" "is not set in .git/$1config, as in each copy"; done
   kept+=("$all")
 }
 kept=() deep=()
@@ -1870,7 +1871,7 @@ for i in "${!places[@]}"; do printf %s "${kept[i]}" > "$to/${places[i]}config" |
 _copies_as_it_should() {
   local rc=0 says
   _copies_parts "$1" "$2"
-  says="$(awk '/^(typed|yes_or_no|address|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' "$_copies_here/copy-make.sh")" || says=""
+  says="$(awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' "$_copies_here/copy-make.sh")" || says=""
   copies_run 300 "${BASH:-bash}" -c "$_copies_made_prog" _ "${_copies_part[@]}" "$says" || rc=$?
   case "$rc" in
     0) return 0 ;;
