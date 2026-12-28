@@ -2216,6 +2216,11 @@ is "describe: unfinished, and something that no launch made: status 2" "2|bookst
   1 file changed
 note.txt:
   not checked: it is no copy that a launch has finished, or its record is lost" "$RC|$OUT"
+# On a full disk each line of the list fails. That is said once, in words of ours (copies_room).
+if [[ -c /dev/full ]]; then
+  lib 'copies_hold 1; rc=0; _copies_describe 1 > /dev/full || rc=$?; exit "$rc"'
+  is "describe: a disk that is full: no lines of bash's own" "2|$LOOKING" "$RC|$(cat "$TMP/err")"
+fi
 # A look that broke off after its first finding.
 world 1; commit_in "$P/1/bookstore" d.txt; : > "$FAKE/no-done"; describe
 is "describe: what it found before it broke off, and that it did" "2|specs, on main:

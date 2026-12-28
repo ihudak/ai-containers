@@ -1654,7 +1654,7 @@ _copies_describe() {
         *) printf '    %s\n' "$path" ;;
       esac
     done
-  done
+  done 2>/dev/null             # bash's own words for each line that a full disk refuses: copies_describe says it once
   return "$rc"
 }
 declare -gA _copies_described=()   # for where the file has no room for it: "/<n>" and the same text
