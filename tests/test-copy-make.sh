@@ -3109,8 +3109,8 @@ for f in "${tools[@]}"; do
   done; wait
   for (( i = 1; i <= all; i++ )); do [[ -e "$TMP/fault/$f.$i/in/what" ]] || continue
     # Its own temporary folder stays only where the call that failed is one that the removal goes by: the mode
-    # of that folder at the end, and the first folder in it, which mkdir had made all the same.
-    [[ ! -s "$TMP/fault/$f.$i/stays" || "$f $(cat "$TMP/fault/$f.$i/in/what")" == @('chmod 700 .'|'mkdir -m 500 '*/empty) ]] || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): its temporary folder stays"
+    # of that folder at the end.
+    [[ ! -s "$TMP/fault/$f.$i/stays" || "$f $(cat "$TMP/fault/$f.$i/in/what")" == 'chmod 700 .' ]] || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): its temporary folder stays"
     # Where this fails, only what would be said is not known. And a folder that mkdir has made, and
     # says that it has not, can be somebody else's.
     [[ "$(cat "$TMP/fault/$f.$i/in/what")" != @(*'-v least='*|'-c a-zA-Z0-9_.- _'|'-- /dev/null'|'version'*|'-m 700 -- '*) ]] || continue
@@ -3345,7 +3345,21 @@ if start TERM; then
   start TERM; ended 10
   refused "stopped: right after <dest> was made" 143 "" ""
 fi
-rm -f "${TMP:?}/stub/mkdir"
+# The moment its temporary folder is made, and the first one in it: nothing stays, whatever ends it there.
+# (To the script alone, by the mkdir that it has started.)
+world tmp_made; mkdir "$TMP/third"
+for sig in TERM INT HUP; do
+  [[ -z "$("${sigpre[@]}" bash -c "trap -p $sig")" ]] || { skip "tmp_made: $sig, which is ignored where this runs"; continue; }
+  printf '#!/bin/sh\n%s "$@"; rc=$?\ncase "$*" in "-m 500 "*) kill -%s "$PPID" ;; esac\nexit "$rc"\n' "$(command -v mkdir)" "$sig" > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
+  PATH="$TMP/stub:$PATH" TMPDIR="$TMP/third" "${sigpre[@]}" "$SCRIPT" "$O" "$TMP/copies/tmp_made" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  is "tmp_made: $sig right after: nothing of it stays, and there is no copy" "$(( 128 + $(kill -l "$sig") ))  no" "$RC $(ls -A "$TMP/third") $([[ -e "$TMP/copies/tmp_made" ]] || echo no)"
+done
+# A mktemp that says nothing, and that all is well: root could make /empty then.
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$TMP/mkdir.asked" > "$TMP/stub/mkdir"; printf '#!/bin/sh\nexit 0\n' > "$TMP/stub/mktemp"; chmod +x "$TMP/stub/mkdir" "$TMP/stub/mktemp"; rm -f "${TMP:?}/mkdir.asked"
+PATH="$TMP/stub:$PATH" "$SCRIPT" "$O" "$TMP/copies/tmp_made" >"$TMP/out" 2>"$TMP/err"; RC=$?
+is "tmp_made: a mktemp that says nothing: no folder is made anywhere" "1 no no" "$RC $([[ -e "$TMP/mkdir.asked" ]] || echo no) $([[ -e "$TMP/copies/tmp_made" ]] || echo no)"
+[[ "$(said)" == *"no temporary folder can be made"* ]] && pass "tmp_made: and that is said" || fail "tmp_made: and that is said: $(said)"
+rm -f "${TMP:?}/stub/mkdir" "${TMP:?}/stub/mktemp"
 
 (( CHANGED == 0 )) && pass "same_original: nothing in an original changed, in $RUNS runs"
 if [[ "$fails" -eq 0 ]]; then
