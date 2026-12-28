@@ -112,8 +112,9 @@ make_bare() {
   [[ "$before" == "$after" && -z "$f" ]] || { CHANGED=$(( CHANGED + 1 )); fail "same_original: ${O##*/} was changed: ${f:-by its times or contents}"; }
 }
 # The remotes here are folders on this machine, of which each copy says one thing: that goes to
-# $TMP/push, so that a case can ask for what else is said.
-apart() { grep '^WARNING: push from the container, ' "$TMP/err" > "$TMP/push"; grep -v '^WARNING: push from the container, ' "$TMP/err" > "$TMP/err.rest"; mv "$TMP/err.rest" "$TMP/err"; }
+# $TMP/push, so that a case can ask for what else is said. And on a busy machine any of them can
+# take so long that it says where it is: to $TMP/waited.
+apart() { grep '^WARNING: push from the container, ' "$TMP/err" > "$TMP/push"; grep '^NOTE: still copying, ' "$TMP/err" > "$TMP/waited"; grep -v '^WARNING: push from the container, \|^NOTE: still copying, ' "$TMP/err" > "$TMP/err.rest"; mv "$TMP/err.rest" "$TMP/err"; }
 said() { tr '\n' ' ' < "$TMP/err"; }
 # What lies outside of every original has the word LEAK in it, and must not turn up.
 OUTSIDE="$TMP/outside"; mkdir -p "$OUTSIDE"
@@ -3118,7 +3119,7 @@ is "memory: each git has a limit" "0 1g 256m" "$RC $(sort -u "$TMP/limits.git" |
 # What takes long says so, once for each while, and how to have less of it.
 world still; mkdir -p "$O"/ignored/{1,2,3}/4; printf 'x\n' > "$O/ignored/1/4/f"
 changed_script -e 's/^SAY_AT=30$/SAY_AT=0/'; make; script_again
-is "still: it says that it goes on, and where" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0:0[0-9] minutes: the settings and branches are read$' "$TMP/err")"
+is "still: it says that it goes on, and where" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0:0[0-9] minutes: the settings and branches are read$' "$TMP/waited")"
 # What is told of the folders is a list as well: its length has nothing to do with how large a ref
 # may be; and where one of those who copy is ended there is no copy.
 world told; for (( i = 0; i < 60; i++ )); do mkdir -p "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")"; git -C "$O" rev-parse HEAD > "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")/topic"; done; mkdir -p "$O/ignored/die"; printf 'x\n' > "$O/ignored/die/f"
@@ -3174,7 +3175,7 @@ fault() {  # <program> <number of its call> [<2, or KILL>]: a copy to a folder o
   [[ "$(cat "$d/rc")" == 0 || ( ! -e "$d/out/copy" && ! -e "$d/out/side" ) ]] || echo "half a copy is left" > "$d/rc"
   [[ "$(cat "$d/rc")" != 0 ]] || {
     ( cd "$d/out" && find . -path ./copy/.git/objects -prune -o -path ./copy/.git/modules/lib/objects -prune -o -path ./copy/.git/modules/lib2/objects -prune -o -print | LC_ALL=C sort; for f in copy/.git/config copy/.git/packed-refs copy/.git/HEAD copy/.git/modules/*/config side/config side/mounts copy/.git/info/exclude; do echo "== $f"; cat "$f"; done
-      for f in . lib lib2; do git -C "copy/$f" status --short --ignored; git -C "copy/$f" fsck --full; git -C "copy/$f" cat-file --batch-all-objects --batch-check; done ) 2>&1 | sed "s,$d,DIR,g"; LC_ALL=C sort "$d/err" | sed "s,$d,DIR,g; s/after [0-9]* minutes//; /: write error: No space left on device$/d; / Killed  */d; /^ *[0-9]*  *Done  */d"; } > "$d/like" 2>&1
+      for f in . lib lib2; do git -C "copy/$f" status --short --ignored; git -C "copy/$f" fsck --full; git -C "copy/$f" cat-file --batch-all-objects --batch-check; done ) 2>&1 | sed "s,$d,DIR,g"; LC_ALL=C sort "$d/err" | sed "s,$d,DIR,g; /^NOTE: still copying, /d; /: write error: No space left on device$/d; / Killed  */d; /^ *[0-9]*  *Done  */d"; } > "$d/like" 2>&1
   chmod -R u+rwX "$d/out"; rm -rf "${d:?}/out"
 }
 fault none 0; [[ "$(cat "$TMP/fault/none.0/rc")" == 0 ]] || fail "faults: the premise: $(cat "$TMP/fault/none.0/err")"
@@ -3217,7 +3218,7 @@ waits_here() { mkdir -p "$TMP/waitgit"; printf '#!/bin/sh\ncase " $* " in %s) %s
 changed_script -e 's/MINUTES \* 60/MINUTES * 0 + 6/g'; waits_here '*" for-each-ref "*' 'exec sleep 71238'; script_again
 refused "bounds: a git that waits when the time is over" 5 "" "And a copy has 60 minutes, and they are over. SANDBOX_COPIES_MINUTES=120 gives it twice as many. "
 changed_script -e 's/^SAY_AT=30$/SAY_AT=4/'; waits_here '*" for-each-ref "*' 'sleep 8'; script_again
-is "bounds: and what is done is said while it waits" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0:0[4-9] minutes: the settings and branches are read$' "$TMP/err")"
+is "bounds: and what is done is said while it waits" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0:0[4-9] minutes: the settings and branches are read$' "$TMP/waited")"
 waits_here '*" ls-files -o "*' "yes x.env | tr '\\n' '\\0'; exit"
 refused "bounds: a list without an end" 5 "" "there are more than 100000 ignored files beside others, or their names take more than 32 MB"
 SANDBOX_COPIES_MINUTES=x make
