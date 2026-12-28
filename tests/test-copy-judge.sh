@@ -1681,7 +1681,7 @@ for f in FETCH_HEAD logs/refs/heads/main logs/refs/remotes/origin/main hooks/pre
 done
 walked "link: in the git directory of one"
 world link_separate; git init -q --separate-git-dir="$W/vendor/kept" "$W/vendor/z"; commit_in "$W/vendor/z" b.txt; g "$W/vendor/z" update-ref refs/remotes/origin/main main; g "$W/vendor/z" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; g "$W/vendor/z" remote add origin https://example.invalid/z.git
-git clone -q --bare "$W.git" "$W/ignored/b.git"; g "$W/ignored/b.git" update-ref refs/remotes/origin/main main; g "$W/ignored/b.git" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; g "$W/ignored/b.git" remote set-url origin https://example.invalid/b.git
+git clone -q --bare --single-branch -b main "$W.git" "$W/ignored/b.git"; g "$W/ignored/b.git" update-ref refs/remotes/origin/main main; g "$W/ignored/b.git" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; g "$W/ignored/b.git" remote set-url origin https://example.invalid/b.git
 judge "$W"; expect "link: a separate git directory and a bare repository are free" 'HEAD|.|main' 'HEAD|vendor/z|main' DONE
 world link_elsewhere; ln -s "$TMP/victim" "$W/ignored"; g "$W" config core.excludesFile /dev/null; mkdir -p "$W/.claude"; ln -s "$TMP/victim" "$W/.claude/FETCH_HEAD"
 judge "$W"; expect "link: outside of a git directory it is a file as any other" 'HEAD|.|main' 'WORK|.|untracked|1' DONE
