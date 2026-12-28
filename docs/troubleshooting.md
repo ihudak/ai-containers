@@ -90,7 +90,7 @@ When a container starts, each repository that stands on its default branch gets 
 | `was left as it is, without 3 new commits: x.env is in the way` | The server has a new file of this name, and you have one that git ignores. | Move your file away, then `git pull`. |
 | `was left as it is, without 3 new commits: .ai-containers/sandbox.conf changes with them, and is read-only here` | The team changed a file in a folder that no container can write to. | Make a new copy: see below. |
 | `was left as it is, without 3 new commits: the submodule libs/sub changes with them` | A submodule has to move too. | `git pull`, then `git submodule update`. |
-| `was left as it is: origin has no branch main any more` | The default branch has another name on the server now, for example `trunk`. | In your own folder, on your machine: `git fetch --prune origin`, then `git remote set-head origin -a`. Then make a new copy: see below. Do both steps in your own folder. If you only fetch there, a new copy still starts on the old branch. |
+| `was left as it is: origin has no branch main any more` | The default branch has another name on the server now, for example `trunk`. | See [below](#the-default-branch-has-a-new-name). |
 | `...; not all could be fetched: "[rejected] v1 -> v1 (would clobber existing tag)"` | A tag was moved on the server. The rest is up to date. | `git fetch --tags --force`. Else this line comes at each start. |
 | `...; but git status shows changes there now, so it counts as unfinished` | Usually a file has Windows line endings, although `.gitattributes` says that it is text. | Mend it in the repository: `git add --renormalize .`, commit, push. |
 | `was not brought up to date` | You pressed Ctrl-C. | `git pull` |
@@ -106,6 +106,30 @@ Where the table gives a `git` command and does not say "in your own folder", typ
 When it works again, run `git pull` in the container.
 
 **How to make a new copy.** Bring your own folder up to date (`git pull` there). Push what you need from the set. Remove the set: `./copies.sh rm 3`, or `./copies.sh gc` for all free sets. The next launch makes a new one from your own folder.
+
+### The default branch has a new name
+
+Somebody renamed the default branch on the server, for example from `main` to `trunk`. Your copies do not know this yet.
+
+**In each set that you have already.** Type this in the container, in the folder of that repository. The order matters:
+
+```bash
+git fetch origin
+git remote set-head origin -a
+git switch trunk
+git branch -d main
+```
+
+Git prints some errors that name the config file. They [do no harm](container-copies.md#getting-a-branch-into-a-set). Do not leave out the last command: as long as the old `main` is there, the set does not become free.
+
+**For all new sets.** Do this once in your own folder, on your machine:
+
+```bash
+git fetch origin
+git remote set-head origin -a
+```
+
+If you leave this out, new copies still start on the old branch, or the launch stops with `origin/HEAD is not set, so the default branch is not known`.
 
 ### The disk fills up
 
