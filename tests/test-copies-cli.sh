@@ -685,6 +685,13 @@ world 1; lossy 1; tty 'yes\n' 'edit 1 specs' rm 1
 is "changed_meanwhile: rm: also in a set with unfinished work: status 1" 1 "$RC"; there "changed_meanwhile: rm: which stays" "$P/1/bookstore/other.env"
 world 1 2; tty 'yes\n' 'edit 1' gc
 is "changed_meanwhile: gc: status 1" 1 "$RC"; there "changed_meanwhile: gc: the set stays" "$P/1/bookstore/a.txt"; there "changed_meanwhile: gc: with the other" "$P/2/bookstore/a.txt"
+# A link in a copy's .git, through which git on the host writes: the list names it and warns, gc
+# leaves the set, and rm takes the link and not the file that it names.
+echo mine > "$TMP/victim"; world 1 2; ln -s "$TMP/victim" "$P/1/specs/.git/FETCH_HEAD"; mkdir -p "$P/.sets/1/container/specs" "$P/.sets/1/as-made/specs"
+echo config > "$P/.sets/1/container/specs/mounts"; cp "$P/1/specs/.git/config" "$P/.sets/1/as-made/specs/config"
+cli list; says "linked: the list names it" "a link in its .git: FETCH_HEAD" "WARNING: $P/1/specs/.git has links that were not there when it was made: FETCH_HEAD." "writes through them into the files that they name"
+cli gc --yes; is "linked: gc keeps the set" "0|1" "$RC|$(cd "$P" && echo [0-9]*)"; says "linked: and says why" "set 1: specs, on main: a link in its .git: FETCH_HEAD"
+tty 'yes\n' '' rm 1; is "linked: rm removes it, and not what it names" "0||mine" "$RC|$(ls "$P")|$(cat "$TMP/victim")"; says "linked: rm said it before" "a link in its .git: FETCH_HEAD"
 # Nor what is written into one set while the one before it is being removed.
 REAL_RM="$(type -P rm)"; export REAL_RM
 for how in 'rm 1 2 3' gc; do
@@ -709,6 +716,22 @@ is "rm_not_checked: a yes counts: they were told" 0 "$RC"; not_there "rm_not_che
 if [[ "$(id -u)" != 0 ]]; then
   world 1 2; chmod 500 "$P"; tty 'yes\n' '' rm 1; chmod 700 "$P"
   is "rm_stuck: what cannot be removed: status 1" 1 "$RC"; says "rm_stuck: it is said" "ERROR: "; says_not "rm_stuck: and not called removed" "Removed set 1."
+fi
+# On a Mac a launch locks what an agent could write there past a read-only mount, and one that was
+# killed leaves the lock, with which rm -rf stops. It goes with the copy, and stays elsewhere.
+if [[ "$OSTYPE" == darwin* ]]; then
+  locked() {
+    world 1; g="$P/1/bookstore"; : > "$g/.git/config.worktree"; echo ./ > "$g/.git/commondir"
+    chflags uchg "$g/.git/config" "$g/.git/config.worktree" "$g/.git/commondir" "$P/1/specs/.git/config"
+  }
+  locked; if command rm -rf "${P:?}/1" 2>/dev/null; then fail "locked: the premise: rm -rf stops there"; fi
+  locked; cli gc --yes; is "locked: gc removes such a set" "0|" "$RC|$(ls "$P")"
+  locked; git init -q "$g/.claude/inner"; mkdir -p "$g/.claude/tree"; echo 'gitdir: ../inner/.git' > "$g/.claude/tree/.git"; chflags uchg "$g/.claude/inner/.git/config" "$g/.claude/tree/.git"
+  echo mine > "$TMP/locked"; ln -s "$TMP/locked" "$g/.git/FETCH_HEAD"; ln -s "$TMP/locked" "$g/link.env"; chflags uchg "$TMP/locked"
+  tty 'yes\n' '' rm 1; is "locked: rm as well, with what is locked further in" "0|" "$RC|$(ls "$P")"
+  is "locked: a file that a link names keeps its lock" "uchg mine" "$(stat -f %Sf "$TMP/locked") $(cat "$TMP/locked")"; chflags nouchg "$TMP/locked"
+  locked; chflags uchg "$P"; tty 'yes\n' '' rm 1; chflags nouchg "$P"
+  is "locked: one that cannot be removed: status 1" 1 "$RC"; says "locked: and what is left is named" "cannot be removed whole; what is left: $P/1"
 fi
 
 # ── gc ───────────────────────────────────────────────────────────────────────

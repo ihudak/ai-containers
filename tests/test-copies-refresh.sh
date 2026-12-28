@@ -605,6 +605,13 @@ took=$(( $(cat "$TMP/filter.began") - $(cat "$TMP/fetch.began") ))
 if (( took < 2 )); then is "still: nothing is said of a fetch that is over" "" "$(grep 'is still being fetched' <<< "$WAITED")"
 else skip "still: this machine took $took s for a fetch"; fi
 
+# git writes through a link in the place of FETCH_HEAD. An earlier agent of the set can have put it there.
+world link; theirs b.txt; echo mine > "$TMP/victim"; ln -s "$TMP/victim" "$C/.git/FETCH_HEAD"
+stays "link: one in its .git" ": it has a link where git writes files: .git/FETCH_HEAD"
+is "link: and nothing is written through it" mine "$(cat "$TMP/victim")"
+rm "$C/.git/FETCH_HEAD"; ln -sf refs/heads/main "$C/.git/HEAD"; refresh
+well "link: a HEAD that git made so is none" "COPIES: link was brought up to date: 1 new commit on main" ""
+
 # What the copy's settings say does not get between, and no hook runs. Nothing goes on
 # after the prompt either.
 export AI_CONTAINERS_COPIES_FETCH_LIMIT=nonsense
