@@ -995,11 +995,13 @@ Because of this file an older version, which does not know of it, leaves the set
 }
 # _copies_untie <folder of a twin>: the command after which each name in it is a file of its own, as cp
 # makes them, for as many as there are. A second name can also lie in a folder there that is closed.
+# The old folder goes last: rm can stop half-way, at a file that somebody has locked.
 _copies_untie() {
-  local at new="$1/untied"
+  local at new="$1/untied" old="$1/tied"
   while [[ -e "$new" || -L "$new" ]]; do new+=.2; done
-  at="$(_copies_word "$1/.ai-containers")" new="$(_copies_word "$new")"
-  printf 'chmod -R u+rwX %s && cp -RPp %s %s && rm -r %s && mv %s %s' "$at" "$at" "$new" "$at" "$new" "$at"
+  while [[ -e "$old" || -L "$old" ]]; do old+=.2; done
+  at="$(_copies_word "$1/.ai-containers")" new="$(_copies_word "$new")" old="$(_copies_word "$old")"
+  printf 'chmod -R u+rwX %s && cp -RPp %s %s && mv %s %s && mv %s %s && rm -r %s' "$at" "$at" "$new" "$at" "$old" "$new" "$at" "$old"
 }
 COPIES_LAUNCHER=""
 copies_launcher() {
@@ -1007,7 +1009,12 @@ copies_launcher() {
   COPIES_LAUNCHER=""
   _copies_twin_of "$1" "$2" || rc=$?
   if (( rc == 2 )); then
-    if [[ "$_copies_text" == *' any more' ]]; then
+    # Between the two mv of _copies_untie. The last one is the newest, and nobody has removed any of it.
+    for at in "$_copies_twin"/tied*; do [[ ! -d "$at" || -L "$at" ]] || rest="$at"; done
+    if [[ "$_copies_text" == *' any more' && -n "$rest" ]]; then
+      _copies_error "$(_ac_term "$_copies_text"), and a command that was stopped left it at $(_ac_term "$rest"). Put it back, and launch again"
+      printf '       To undo it: mv %s %s\n' "$(_copies_word "$rest")" "$(_copies_word "$_copies_twin/.ai-containers")" >&2
+    elif [[ "$_copies_text" == *' any more' ]]; then
       for at in "$_copies_twin" "$recs/launcher.$2"; do [[ ! -e "$at" ]] || rest+=" $(_copies_word "$at")"; done
       _copies_error "$(_ac_term "$_copies_text"), and what was changed in it and not committed went with it. It is not made again by itself, since older files would come back without a word. To have it made from what the copy has: rm -r$rest"
     else _copies_error "$(_ac_term "$_copies_text"). Put back what was there, or take another set: $(copies_again new)"; fi

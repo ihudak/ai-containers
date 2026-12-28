@@ -193,6 +193,7 @@ The launch says `ERROR:` and the reason. Your own folder is unchanged.
 **If the message names a folder `.ai-containers` below `.sets`,** it is about [what a container has for its own there](container-copies.md#the-folder-ai-containers-in-a-copy):
 
 - `is not there any more, and what was changed in it and not committed went with it`: somebody removed it. What was committed is still in the copy. The message gives you the command after which the next launch makes it anew. It has the files from the day when the copy was made, so type `git restore .ai-containers` in the container first.
+- `is not there any more, and a command that was stopped left it at ...`: the command that makes [two files out of one](container-copies.md#two-names-for-one-file) was stopped in the middle. The message gives you the command that puts the folder back.
 - `is a link, or no folder`: something else is in its place. Put back what was there, or work in a new set: `./runme.sh --copy new`.
 - `has a second name (a hard link) outside of that folder, or in a closed folder in it`: [make them two files again](container-copies.md#two-names-for-one-file). The message has the command.
 

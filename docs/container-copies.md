@@ -673,7 +673,7 @@ Such a container works as usual, but git cannot change these files in it. So a s
 
 Some programs save space: they look for equal files, and make one file with two names of them (a "hard link"). Your own `sandbox.sh` and the one in a set are equal. If such a program ties these two together, a container that changes its file changes yours too. The launcher looks for this. The set is not free then, and a launch with this set stops: `has a second name (a hard link) outside of that folder, or in a closed folder in it`.
 
-Make them two files again. The launch gives you the command for this, in the line that begins with `To undo it:`. Copy that line without these words, and type it on your machine. It copies the whole folder, removes the old one, and gives the new one its name. So it works for all files at once, and what is in them stays the same.
+Make them two files again. The launch gives you the command for this, in the line that begins with `To undo it:`. Copy that line without these words, and type it on your machine. It copies the whole folder, puts the copy in the place of the old one, and then removes the old one. So it works for all files at once, and what is in them stays the same.
 
 Then tell that program to leave out the folder with the copies, `~/ai-containers-copies`.
 

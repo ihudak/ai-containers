@@ -2449,7 +2449,24 @@ for how in all shut; do
   typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; (unset -f chmod cp rm mv; cd "$TMP" && eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; is "twin_untied ($how): a command is said, and works" "0||yes" "$?|$(cat "$TMP/g.out")|${typed:+yes}"
   twin; is "twin_untied ($how): then a container gets it" "0|$TWIN" "$OUT"
   is "twin_untied ($how): with all that was in it" "$before" "$(cd "$TWIN" && find . -type f ! -path './shut/*' -exec cksum {} + | LC_ALL=C sort)"
+  is "twin_untied ($how): and nothing else is left beside it" ".ai-containers made sums untied" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   rm -rf "${TMP:?}/tied"; chmod -R u+rwX "$TWIN"
+done
+# Wherever that command is stopped, the set has the folder whole, or a launch says where it lies.
+all_in() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort) 2>&1; }
+mkdir "$TMP/stops"
+for how in rm mv; do
+  team_twin; before="$(all_in "$TWIN")"; ln "$TWIN/sandbox.sh" "$TMP/outside/tied.$how"; twin
+  if [[ "$how" == rm ]]; then printf '#!/bin/sh\nexit 1\n' > "$TMP/stops/rm"; else rm "${TMP:?}/stops/rm"; printf '#!/bin/sh\ncase "$1" in */untied) exit 1 ;; esac\nexec %q "$@"\n' "$(type -P mv)" > "$TMP/stops/mv"; fi; chmod +x "$TMP/stops/"*
+  undo() { typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; (unset -f chmod cp rm mv; PATH="${1:-}$PATH"; hash -r; eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; }
+  undo "$TMP/stops:"; twin
+  if [[ "$how" == rm ]]; then is "twin_untied (stopped at the end): a container gets the folder, with all that was in it" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+  else
+    is "twin_untied (stopped between): no container gets a set without it" "2|" "$OUT"
+    says "twin_untied (stopped between): and it is said where it lies" "ERROR: $TWIN is not there any more, and a command that was stopped left it at $P/.sets/1/launcher/team/tied"
+    undo; is "twin_untied (stopped between): with the command that puts it back" "$before" "$(all_in "$TWIN")"
+    twin; undo; twin; is "twin_untied (stopped between): and then it can be undone as before" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+  fi
 done
 team_twin; ln "$TWIN/sandbox.sh" "$TWIN/tools.d/"$'odd\nname'; twin; is "twin_tied: two names in the twin are nobody else's matter" "0|$TWIN" "$OUT"
 
