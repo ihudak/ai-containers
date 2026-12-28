@@ -2211,13 +2211,15 @@ for how in full sparse; do
   [[ "$how" == full ]] || { git -C "$O" sparse-checkout init --cone && git -C "$O" sparse-checkout set in; } >/dev/null 2>&1
   # The programs that write look at each path they are given, whatever the gate was asked for: it
   # lies in the copy, in the container's folder or in the temporary one, and no link is on the way.
+  # By their real paths, as the script has them. make() itself names two by $TMP, which can be another
+  # path to the same: a Mac's /var is a link, and its TMPDIR ends with a slash.
   mkdir -p "$TMP/guards" "$TMP/guarded"; rm -f "${TMP:?}/unguarded"
   for f in rm rmdir mkdir chmod touch cp chflags; do i="$(command -v "$f")" || continue
     printf '#!/usr/bin/env bash\nfor a; do\n  [[ "$a" == /* ]] || continue\n  for t in %q/copies %q; do [[ "$a" != "$t"/* ]] || break; t=""; done\n  [[ -n "$t" ]] || { echo "%s $a: elsewhere" >> %q; continue; }\n  way="$t" rest="${a#"$t"/}"; while [[ "$rest" == */?* ]]; do way+="/${rest%%%%/*}" rest="${rest#*/}"; [[ ! -L "$way" ]] || echo "%s $a: by a link" >> %q; done\ndone\nexec %q "$@"\n' \
       "$TMP_REAL" "$TMP/guarded" "$f" "$TMP/unguarded" "$f" "$TMP/unguarded" "$i" > "$TMP/guards/$f"; chmod +x "$TMP/guards/$f"; done
   WAS="$PATH"; PATH="$TMP/guards:$PATH"; TMPDIR="$TMP/guarded" LIMIT=600 make; PATH="$WAS"
   stands "anywhere: $how checkout" 'HEAD|.|main' 'HEAD|mod|-'
-  is "anywhere: $how checkout: no program was given a path elsewhere, or by a link" "" "$(grep -v "^touch $TMP/stamp:" "$TMP/unguarded" 2>/dev/null | sort -u | head -n 5)"
+  is "anywhere: $how checkout: no program was given a path elsewhere, or by a link" "" "$(grep -vxF -e "touch $TMP/stamp: elsewhere" -e "mkdir ${C%/*}: elsewhere" "$TMP/unguarded" 2>/dev/null | sort -u | head -n 5)"
   is "anywhere: $how checkout: nothing of what the links lead to is in the copy" "" "$(find "$C" "$S" -type f -exec grep -l LEAK {} + | head -n 3)"
   is "anywhere: $how checkout: what stands there is the branch's" "" "$(for b in to_folder file folder; do for o in "${originals[@]}"; do for d in "${depths[@]}"; do i="w/$b/$o$d/p"
     [[ "$how" == sparse && ! -e "$C/$i" && ! -L "$C/$i" ]] || case "$b" in to_folder) [[ "$(readlink "$C/$i")" == "$host/folder" ]] ;; file) [[ "$(cat "$C/$i")" == main ]] ;; *) [[ "$(cat "$C/$i"/*)" == main ]] ;; esac || printf '%s ' "$i"; done; done; done)"
