@@ -1640,6 +1640,22 @@ SESSION
   launch SANDBOX_COPIES=on restricted .. --copy 1
   is "locked: no lock of yours goes by what stands in the record" "0 mine " "$RC $(cd "$DEV" && /usr/bin/find mine -flags +uchg | tr '\n' ' ')"
   /usr/bin/chflags nouchg "$DEV/mine"; rm "$copy/way"
+  # The folder for the copies in other letters than on the disk, where that is one to it.
+  mkdir "$HOME_DIR/Copies"
+  if [[ "$HOME_DIR/copies" -ef "$HOME_DIR/Copies" ]]; then
+    printf '/usr/bin/find "%s" -flags +uchg -print > "%s/locked"\n' "$HOME_DIR/Copies" "$FAKE" > "$FAKE/session"
+    launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/copies" restricted ..
+    is "locked: the folder for the copies in other letters: they are as well" 6 "$(grep -c . "$FAKE/locked")"
+    is "locked: and are not afterwards" "0 " "$RC $(/usr/bin/find "$HOME_DIR/Copies" -flags +uchg -print)"
+    rm "$FAKE/session"
+  fi
+  # A launcher that finds none of them: it says so.
+  cp "$LAUNCHER/sandbox.sh" "$TMP/whole.sh"
+  # shellcheck disable=SC2016  # the launcher's to expand
+  in_the_launcher 'eval "$(declare -f _copy_of | sed "s/return 0/return 1/")"'
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  says_once "locked: not one was locked, which is said" "NOTE: the settings of the copies could not all be locked on this disk (none of their files was found)."
+  cp "$TMP/whole.sh" "$LAUNCHER/sandbox.sh"
   # A disk that knows no such lock.
   printf '#!/bin/sh\necho "$2: no such thing" >&2\nexit 1\n' > "$TMP/bin/no-lock"; chmod +x "$TMP/bin/no-lock"
   # shellcheck disable=SC2016  # the launcher's to expand

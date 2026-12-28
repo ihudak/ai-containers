@@ -9,12 +9,12 @@
 diff --git a/sandbox.sh b/sandbox.sh
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -7929,7 +7929,7 @@
+@@ -7962,7 +7962,7 @@
      _git_key_shown "$_sn_k" _sn_k; _sn_new["=$_sn_k"]=1
-   done < <(LC_ALL=C _git_file_config "$2" --null --list 2>/dev/null)
+   done < <(_git_file_config "$2" --null --list 2>/dev/null)
    mapfile -d '' -t _sn_now < <(_git_exec_keys "$2")
 -  for _sn_e in ${_sn_now[@]+"${_sn_now[@]}"}; do
 +  for _sn_e in; do
      # A word of ours can stand behind the key, in brackets.
-     if [[ "$_sn_e" == '('* || -n "${_sn_new["=$_sn_e"]:-}" || -n "${_sn_new["=${_sn_e% (*}"]:-}" ]]; then _sn_o+="${_sn_o:+, }$_sn_e"; fi
-   done
+     _sn_x="${_sn_e% (*}"
+     if [[ "$_sn_e" == '('* || -n "${_sn_new["=$_sn_e"]:-}" || -n "${_sn_new["=$_sn_x"]:-}" ]]; then _sn_o+="${_sn_o:+, }$_sn_e"; _sn_said["=$_sn_e"]=1; _sn_said["=$_sn_x"]=1; fi

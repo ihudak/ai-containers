@@ -9,12 +9,12 @@
 diff --git a/sandbox.sh b/sandbox.sh
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -8411,7 +8411,7 @@
-     lim="${AI_CONTAINERS_RESCAN_SECONDS:-30}"; [[ "$lim" =~ ^[0-9]{1,6}$ ]] || lim=30
-     deadline=$(( SECONDS + 10#$lim ))
-     # First the links in the git directories of the launch: the next fetch goes through them.
--    _git_links_left "$(( deadline - SECONDS ))" ${_git_lnk_starts[@]+"${_git_lnk_starts[@]}"}
-+    :
-     for si in "${!_git_scan_srcs[@]}"; do
-       src="${_git_scan_srcs[si]}"; _gdi_dst="${_git_scan_dsts[si]:-}"
-       if (( SECONDS >= deadline )); then printf 'C\0\0\0'; break; fi
+@@ -8614,7 +8614,7 @@
+     printf '         again before you run git in them: the next launch names, or refuses, what is there.\n' >&2
+   fi
+   i="${AI_CONTAINERS_RESCAN_SECONDS:-30}"; [[ "$i" =~ ^[0-9]{1,6}$ ]] || i=30
+-  _git_links_left "$(( 10#$i ))" ${newd[@]+"${newd[@]}"}
++  :
+   return 0
+ }
+ 

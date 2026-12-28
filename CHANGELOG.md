@@ -122,8 +122,9 @@ directory.
   write settings that start programs on your machine. So since v0.10.0, and on Linux
   nothing was said. The protection still ends then, since it is of a file and not of
   a name. But when the container has ended, a launch names each setting and each hook
-  that makes git run a program and was not there at launch. On a Mac it puts the
-  settings back, as it did since v0.11.0, and now says what they would have started.
+  that makes git run a program and was not there at launch, and each setting that
+  sends your fetch or push to another address. On a Mac it puts the settings back, as
+  it did since v0.11.0, and now says what they would have done.
   *What to do:* change git's settings on your machine while no container has the
   folder.
 - **The warning about repositories that a session made said that the next launch

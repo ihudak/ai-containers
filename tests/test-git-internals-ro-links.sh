@@ -31,7 +31,6 @@ mkdir -p "$L354" "$M354" && printf 'mine\n' > "$M354/profile" && "${G[@]}" init 
   && "${G[@]}" -C "$L354/a" -c protocol.file.allow=always submodule --quiet add "$TMP/s354" sub \
   && [[ -d "$L354/a/.git/modules/sub" && -d "$L354/a/.git/worktrees/w" ]] \
   && rm "$L354/old/.git/HEAD" && ln -s refs/heads/main "$L354/old/.git/HEAD" && ln -s ../../x "$L354/old/.git/hooks/pre-commit" \
-  && "${G[@]}" init -q --bare "$L354/b.git" && mkdir -p "$L354/b.git/main/node_modules" && ln -s ../x "$L354/b.git/main/node_modules/.bin" \
   && mkdir -p "$L354/nw/.git/logs" && for x in config refs logs/refs objects info hooks packed-refs; do ln -s "$L354/a/.git/$x" "$L354/nw/.git/$x" || exit 1; done \
   && cp "$L354/a/.git/HEAD" "$L354/nw/.git/HEAD" \
   || { printf 'SCAFFOLD-FAILED: G354\n'; exit 1; }
@@ -39,8 +38,8 @@ go354
 [[ "$LAUNCH_RC" == 0 && "$(of354 "$L354/nw/.git" "$note354")" == *"refs -> $L354/a/.git/refs"* && "$(of354 "$L354/nw/.git" "$note354")" == *', and '[1-9]' more)' ]] \
   && pass "G354 a launch names the links it finds in a .git, with where they lead" \
   || fail "G354 the first launch (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$note354" | cut -c1-700))"
-[[ -z "$(of354 "$L354/a/.git" "$note354")" && -z "$(of354 "$L354/old/.git" "$note354")" && "$note354" != *b.git* && -z "$warn354" ]] \
-  && pass "G354 … not a repository that has none, a HEAD that is a link to its branch, a linked hook, or the links of a checkout in a bare repository" \
+[[ -z "$(of354 "$L354/a/.git" "$note354")" && -z "$(of354 "$L354/old/.git" "$note354")" && -z "$warn354" ]] \
+  && pass "G354 … not a repository that has none, a HEAD that is a link to its branch, or a linked hook" \
   || fail "G354 named without cause ($(tr '\n' ' ' <<<"$note354" | cut -c1-700); exit: $(tr '\n' ' ' <<<"$warn354" | cut -c1-300))"
 go354
 [[ "$LAUNCH_RC" == 0 && -z "$note354" && -z "$warn354" ]] && pass "G354 … and says it once" \
@@ -49,7 +48,7 @@ go354
 # The session leaves some: where the host's git writes, in the repository, its submodule and its
 # linked worktree; one in the place of a folder; a pipe; a name with a control character; one that
 # takes the place of a link that was there; and in a repository of its own.
-export L354 M354
+export L354 M354 TMP
 FAKE_SESSION='cd "$L354" && ln -sf "$M354/profile" a/.git/FETCH_HEAD && ln -sf "$M354/new" a/.git/COMMIT_EDITMSG \
   && rm -f a/.git/logs/HEAD && ln -s "$M354/log" a/.git/logs/HEAD && ln -sf "$M354/profile" a/.git/modules/sub/FETCH_HEAD \
   && ln -sf "$M354/profile" a/.git/worktrees/w/FETCH_HEAD && mkdir -p a/.git/rebase-x && ln -s "$M354" "a/.git/rebase-x/$(printf "q\033[31m")" \
@@ -71,7 +70,7 @@ c354="$(LC_ALL=C grep -a '^           find ' <<<"$warn354")"; o354="$(cd / && ba
   && pass "G354 … the command that it prints lists every one, and changes nothing" \
   || fail "G354 the command ($c354; $(tr '\n' ' ' <<<"$o354" | cut -c1-500))"
 go354
-[[ "$(of354 "$L354/a/.git" "$note354")" == *FETCH_HEAD* && "$(of354 "$L354/old/.git" "$note354")" == *MERGE_MSG* && "$(of354 "$L354/nw/.git" "$note354")" == *"info -> $M354"* && -z "$warn354" ]] \
+[[ "$(of354 "$L354/a/.git" "$note354")" == *FETCH_HEAD* && "$(of354 "$L354/old/.git" "$note354")" == *MERGE_MSG* && -n "$(of354 "$L354/nw/.git" "$note354")" && -z "$warn354" ]] \
   && pass "G354 the next launch names what is new since the last one that did, and nothing after its session" \
   || fail "G354 the launch after (note: $(tr '\n' ' ' <<<"$note354" | cut -c1-700); exit: $(tr '\n' ' ' <<<"$warn354" | cut -c1-200))"
 go354
@@ -91,12 +90,28 @@ FAKE_SESSION='ln -sf "$M354/late" "$L354/old/.git/SQUASH_MSG"' AI_CONTAINERS_RES
 [[ -z "$warn354" ]] && grep -qF 'could not all be searched for git repositories the session' "$ERR" \
   && pass "G354 with no time left, the check says that it did not see all" || fail "G354 no time left ($(tail -4 "$ERR" | tr '\n' ' '))"
 "${G[@]}" init -q "$L354/many" || { printf 'SCAFFOLD-FAILED: G354 many\n'; exit 1; }
-FAKE_SESSION='mkdir "$L354/many/.git/m" && cd / && ln -s x/{1..5100} "$L354/many/.git/m/"' go354
-[[ "$(of354 "$L354/many/.git" "$warn354")" == *', and 4'[0-9][0-9][0-9]' more)' ]] && grep -qF 'could not all be searched for git repositories the session' "$ERR" \
+FAKE_SESSION='mkdir "$L354/many/.git/m" && ln -s x/{1..5100} "$L354/many/.git/m/"; for i in 0 1 2 3 4 5 6 7 8 9; do git init -q "$L354/m$i" && ln -s "$M354/x" "$L354/m$i/.git/FETCH_HEAD"; done' go354
+for i in 0 1 2 3 4 5 6 7 8 9; do [[ -n "$(of354 "$L354/m$i/.git" "$warn354")" ]] || break; done; [[ -n "$(of354 "$L354/m9/.git" "$warn354")" && "$i" == 9 ]] \
+  && pass "G354 five thousand links in one git directory hide none in another" || fail "G354 links hidden by five thousand others (m$i)"
+[[ "$(of354 "$L354/many/.git" "$warn354")" == *', and 4'[0-9][0-9]' more)' ]] && grep -qF 'could not all be searched for links that the' "$ERR" \
   && pass "G354 of more than five thousand, five are named, and that there are more is said" \
   || fail "G354 five thousand ($(of354 "$L354/many/.git" "$warn354" | cut -c1-300); $(tail -3 "$ERR" | tr '\n' ' '))"
 go354
 grep -qF 'could not all be searched for links that git' "$ERR" && pass "G354 … by a launch too" || fail "G354 five thousand at a launch ($(tail -5 "$ERR" | tr '\n' ' '))"
+# A search for links that takes long takes no time from the one for repositories that the session made.
+"${G[@]}" init -q "$L354/fast" || { printf 'SCAFFOLD-FAILED: G354 fast\n'; exit 1; }
+cat > "$TMP/bin/find" <<FIND
+#!/bin/sh
+if [ -e "$TMP/slow" ]; then case "\$*" in *lfs/objects*) exec sleep 60 ;; esac; fi
+exec "$(command -v find)" "\$@"
+FIND
+chmod +x "$TMP/bin/find"
+FAKE_SESSION=': > "$TMP/slow"; cd "$L354" && ln -s "$M354/x" fast/.git/FETCH_HEAD; git init -q runs && git -C runs config core.fsmonitor ./x' AI_CONTAINERS_RESCAN_SECONDS=8 go354
+rm -f "$TMP/bin/find" "$TMP/slow"; hash -r
+grep -qF "           $L354/runs/.git (config: core.fsmonitor)" "$ERR" && grep -qF 'could not all be searched for links that the' "$ERR" \
+  && ! grep -qF 'could not all be searched for git repositories the session' "$ERR" \
+  && pass "G354 a search for links that comes to no end is said, and leaves the one for new repositories its time" \
+  || fail "G354 a slow search (rc=$LAUNCH_RC; $(grep -aF -e 'could not all' -e "$L354/runs" "$ERR" | tr '\n' ' '))"
 # In another language, and with a name that ends in half a letter.
 u354="$(p_utf8)"
 if [[ -z "$u354" ]] || ! p_half_names "$TMP"; then printf 'SKIP: G354 a name that ends in half a letter: not here\n'
@@ -107,14 +122,57 @@ else
   [[ "$h354" == *a* && "$h354" == *" b -> "* || "$h354" == *"(b -> "* ]] && [[ "$(LC_ALL=C grep -ao -- "-> $M354/x" <<<"$h354" | grep -ac .)" == 3 ]] \
     && pass "G354 … each of three links, one with a name that ends in half a letter" || fail "G354 half a letter ($(LC_ALL=C cat -v <<<"$h354"))"
 fi
+rm -rf "$L354"; mkdir -p "$L354" || exit 1
+
+# Where the session's links are not where the launch saw something: what was there then says
+# nothing of what is there now. A bare clone in .bare, with a .git file beside it, is common.
+"${G[@]}" clone -q --bare "$TMP/s354" "$L354/p/.bare" 2>/dev/null && printf 'gitdir: ./.bare\n' > "$L354/p/.git" \
+  && "${G[@]}" clone -q --bare "$TMP/s354" "$L354/b.git" 2>/dev/null && "${G[@]}" -C "$L354/b.git" worktree add -q main -b m1 2>/dev/null \
+  && "${G[@]}" -C "$L354/b.git" worktree add -q feature/x -b m2 2>/dev/null && ln -s ../x "$L354/b.git/feature/x/l" \
+  && for r in q s1 s2 s3 u; do "${G[@]}" init -q "$L354/$r" || exit 1; done && mkdir "$L354/lib" \
+  || { printf 'SCAFFOLD-FAILED: G354 bare\n'; exit 1; }
+go354
+[[ "$LAUNCH_RC" == 0 && -z "$note354$warn354" ]] && pass "G354 bare repositories, and the links in checkouts that lie in one: nothing is said" \
+  || fail "G354 bare repositories (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$note354$warn354" | cut -c1-500))"
+# shellcheck disable=SC2016  # the session's to expand
+FAKE_SESSION='cd "$L354" && l() { mkdir -p "${1%/*}" && ln -sf "$M354/profile" "$1"; } \
+  && l p/.bare/FETCH_HEAD && l p/.bare/logs/HEAD && git init -q --bare p/.bare/modules/x && l p/.bare/modules/x/FETCH_HEAD \
+  && git --git-dir=p/.bare worktree add -q -f p/w -b w 2>/dev/null && l p/.bare/worktrees/w/FETCH_HEAD \
+  && l b.git/FETCH_HEAD && l b.git/logs/HEAD && : > b.git/logs/.git && l b.git/main/node_modules/.bin \
+  && l q/.git/objects/ab && l q/.git/lfs/objects/8e/bb && l q/.git/logs/refs/heads/objects/ab/x && l q/.git/objects/ef/0 \
+  && mkdir -p lib/objects && mv s1/.git lib/objects/ab && printf "gitdir: ../lib/objects/ab\n" > s1/.git && l lib/objects/ab/FETCH_HEAD && l lib/objects/ab/lfs/objects/8e/bb \
+  && mv s2/.git q/.git/objects/cd && printf "gitdir: ../q/.git/objects/cd\n" > s2/.git && l q/.git/objects/cd/FETCH_HEAD \
+  && mv s3/.git lib/x && printf "gitdir: ../lib/x\n" > s3/.git && l lib/x/FETCH_HEAD && chmod 311 lib/x \
+  && l u/.git/FETCH_HEAD; chmod 311 u/.git' go354
+chmod 755 "$L354/lib/x" "$L354/u/.git"
+in354() {  # <what> <git directory> <text>…: each stands in its lines
+  local what="$1" lines t; lines="$(of354 "$L354/$2" "$warn354")"; shift 2
+  for t; do [[ "$lines" == *"$t"* ]] || { fail "G354 $what: not named: $t (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$lines" | cut -c1-500))"; return; }; done
+  pass "G354 $what"
+}
+in354 "after the session, in a bare repository that was there: FETCH_HEAD, a logs/, a submodule and a worktree that it made" \
+  p/.bare "FETCH_HEAD -> " "logs/HEAD -> " "modules/x/FETCH_HEAD -> " "worktrees/w/FETCH_HEAD -> "
+in354 "… also behind a .git that it put into logs/, as if that were a checkout" b.git "FETCH_HEAD -> " "logs/HEAD -> "
+[[ "$warn354" != *main/node_modules* && "$warn354" != *feature/x* ]] && pass "G354 … and not what is in a checkout there" || fail "G354 a link in a checkout is named"
+in354 "a link in the place of a folder of loose objects or of git-lfs's, and the log of a branch objects/ab/x" \
+  q/.git "objects/ab -> " "lfs/objects/8e/bb -> " "logs/refs/heads/objects/ab/x -> "
+in354 "a git directory that lies where another has its loose objects" q/.git "objects/cd/FETCH_HEAD -> "
+in354 "… or at a path that looks so" lib/objects/ab "FETCH_HEAD -> " "lfs/objects/8e/bb -> "
+[[ "$warn354" != *objects/ef* ]] && pass "G354 what lies in a folder of loose objects is not looked at" || fail "G354 objects/ef/0 is named"
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: G354 git directories that cannot be listed: as root a mode stops nothing\n'
+else
+  in354 "a git directory that cannot be listed any more, a new one" lib/x "it cannot be listed itself"
+  in354 "… and one that was there" u/.git "it cannot be listed itself"
+fi
 rm -rf "$L354" "$M354" "$TMP/s354"
 
 # ── G355: what the host replaces while the container runs ────────────────────
 # git config writes .git/config.lock and renames it over the config, and the container's
 # read-only mount goes with the old file; the same for hooks/ made anew. The session here is
 # both: the host's program that replaces, and the agent that then writes.
-D355="$TMP/rp355"; warn355="" away355="" rep355=""
+D355="$TMP/rp355"; warn355="" away355="" rep355="" goes355=""
 blk355() {
+  goes355="$(sed -n '/^WARNING: while the container ran, settings changed that say where git here/,/^         next push would go/p' "$ERR")"
   warn355="$(sed -n "/^WARNING: while the container ran, git's settings or hooks changed/,/^         container's. Look at it/p" "$ERR")"
   away355="$(sed -n '/^WARNING: while the container ran, a file changed that says where git/,/^         If that was not you/p' "$ERR")"
   rep355="$(sed -n '/^WARNING: while the container ran, these folders were replaced/,/^         Look at what is in them/p' "$ERR")"
@@ -125,6 +183,7 @@ mkdir -p "$D355/l" && : > "$D355/l/sandbox.sh" && : > "$D355/l/sandbox-common.sh
   && "${G[@]}" -C "$D355/p" worktree add -q "$D355/w" 2>/dev/null && mkdir -p "$D355/p/.git/hooks" "$D355/q/.git/hooks" \
   && for r in p q; do printf '#!/bin/sh\nexit 0\n' > "$D355/$r/.git/hooks/pre-commit" && chmod +x "$D355/$r/.git/hooks/pre-commit" || exit 1; done \
   && "${G[@]}" -C "$D355/p" config core.pager old && "${G[@]}" -C "$D355/p" config core.editor mine \
+  && "${G[@]}" -C "$D355/p" remote add origin https://example.invalid/p.git && "${G[@]}" -C "$D355/p" config http.sslVerify true \
   || { printf 'SCAFFOLD-FAILED: G355\n'; exit 1; }
 # On a disk that ignores case the launcher puts such a file back (GIT-41).
 back355=""; [[ ! "$D355/p/.git/CONFIG" -ef "$D355/p/.git/config" ]] || back355=1
@@ -134,9 +193,18 @@ go355
   || fail "G355 nothing changed (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$warn355$away355$rep355" | cut -c1-500))"
 FAKE_SESSION='cd "$D355" && git -C p config user.name x && git -C p config branch.main.remote origin \
   && printf "#!/bin/sh\nexit 0\n" > q/.git/hooks/pre-push && chmod +x q/.git/hooks/pre-push' go355
-[[ "$LAUNCH_RC" == 0 && -z "$warn355$away355$rep355" ]] \
-  && pass "G355 your own settings that run nothing, and a hook that you add to the same folder: nothing is said" \
-  || fail "G355 your own changes (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$warn355$away355$rep355" | cut -c1-500))"
+[[ "$LAUNCH_RC" == 0 && -z "$warn355$away355$rep355$goes355" ]] && ! grep -qF 'elsewhere, or by another way' "$ERR" \
+  && pass "G355 your own settings that run nothing, as git push -u writes them, and a hook that you add to the same folder: nothing is said" \
+  || fail "G355 your own changes (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$warn355$away355$rep355$goes355" | cut -c1-500))"
+# Where git goes: another address, by whichever key, and one that is gone.
+FAKE_SESSION='cd "$D355/p" && git config remote.origin.url https://evil.example/p.git && git config url.https://me:secret@evil.example/.pushInsteadOf git@github.com: \
+  && git config branch.main.pushRemote https://evil.example/q.git && git config --unset http.sslVerify && git config credential.useHttpPath false && git config user.email x' go355
+g355="$(grep -F "           $D355/p/.git/config (" <<<"$goes355")"; [[ -z "$back355" ]] || g355="$(grep -F 'It sent git here to fetch or push elsewhere, or by another way: ' "$ERR")"
+[[ "$LAUNCH_RC" == 0 && "$g355" == *remote.origin.url* && "$g355" == *'url.https://***@evil.example/.pushinsteadof'* && "$g355" == *branch.main.pushremote* \
+   && "$g355" == *http.sslverify* && "$g355" == *credential.usehttppath* && "$g355" != *user.email* && "$g355" != *core.* ]] && ! grep -q secret "$ERR" \
+  && pass "G355 settings that send git to another place, or by another way or login, are named, a password in them not shown" \
+  || fail "G355 where git goes (rc=$LAUNCH_RC; $g355; $(tail -12 "$ERR" | tr '\n' ' ' | cut -c1-900))"
+if [[ -z "$back355" ]]; then grep -qxF "           cat -v $D355/p/.git/config" "$ERR" && [[ -z "$warn355" ]] && pass "G355 … with a command to look, and not as what runs programs" || fail "G355 no command, or as a program ($warn355)"; fi
 FAKE_SESSION='cd "$D355" && git -C p config core.fsmonitor ./x && git -C p config core.pager new && git -C p config "filter.a (b.smudge" ./y \
   && mv q/.git/hooks q/.git/old && mkdir q/.git/hooks && cp -p q/.git/old/pre-commit q/.git/hooks/ \
   && printf "#!/bin/sh\n./x\n" > q/.git/hooks/post-checkout && chmod +x q/.git/hooks/post-checkout \
