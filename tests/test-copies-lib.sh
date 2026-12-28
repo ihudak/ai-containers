@@ -634,7 +634,7 @@ $P/1/specs
 bookstore|$O/bookstore|specs|$O/specs|" "$OUT"
 [[ "$(cat "$P/.sets/1/made.specs")" =~ ^[0-9]{10}\.[0-9]{9}$ ]] && pass "ensure: the moment is on record" || fail "ensure: the moment is on record: $(cat "$P/.sets/1/made.specs")"
 lib 'copies_judge 1 --ignored'; is "ensure: and what came along is not newer" "" "$(piped | grep IGNORED)"
-is "ensure: the records" "as-made container launch made.bookstore made.specs original.bookstore original.specs path.bookstore path.specs" "$(cd "$P/.sets/1" && echo *)"
+is "ensure: the records" "as-made container folder.bookstore folder.specs launch made.bookstore made.specs original.bookstore original.specs path.bookstore path.specs" "$(cd "$P/.sets/1" && echo *)"
 is "ensure: where the container has it" "$WS/bookstore-1" "$(cat "$P/.sets/1/path.bookstore")"
 is "ensure: ignored files come along" secret "$(cat "$P/1/bookstore/local.env")"
 pick; is "ensure: a set just made is free" "1|" "$OUT"
@@ -709,11 +709,25 @@ lib 'copies_pick ""; copies_ensure 1 "$1/folds" /workspace/x &
   [[ -z "$(jobs -pr)" ]] || echo hangs; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$copying"
   copy="$COPIES_PROJECT/1/folds"
   [[ "$copy/.git/HEAD" -ef "$copy/.git/head" ]] || { command ln "$copy/.git/HEAD" "$copy/.git/head"; command rm -f "$copy/readme.md"; command ln "$copy/README.md" "$copy/readme.md"; }
-  _copies_one_file "$1/folds" "$copy" & asking=$!
+  _copies_one_file "$copy" & asking=$!
   for (( i = 0; i < 200; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
   [[ -z "$(jobs -pr)" ]] || echo waits; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$asking"; echo "found $?"' "$O" "$TMP/its-pipe"
 is "never_free_again: a pipe among the original's settings holds up nothing" "found 0" "$OUT"
 git config --file "$O/folds/.git/config" --unset include.path; rm -f "$TMP/its-pipe"
+# A tree that has itself in it ten times over, and that again, ten steps deep: each object is as it
+# should be, and nobody can list the files. The line is a hint, so there is none.
+world
+lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x; copy="$COPIES_PROJECT/1/specs"
+  tree="$(git -C "$copy" rev-parse "refs/remotes/origin/main^{tree}")"
+  for (( i = 0; i < 10; i++ )); do tree="$(for n in a b c d e f g h i j; do printf "040000 tree %s\t%s\n" "$tree" "$n"; done | git -C "$copy" mktree)"; done
+  git -C "$copy" update-ref refs/remotes/origin/main "$(git -C "$copy" -c user.name=t -c user.email=t@example.invalid commit-tree -m x "$tree")"
+  [[ "$copy/.git/HEAD" -ef "$copy/.git/head" ]] || command ln "$copy/.git/HEAD" "$copy/.git/head"
+  _copies_one_file "$copy" & asking=$!
+  for (( i = 0; i < 600; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
+  if [[ -n "$(jobs -pr)" ]]; then echo "has no end"; kill -KILL "$asking"; else rc=0; wait "$asking" || rc=$?; echo "none $rc"; fi
+  for (( i = 0; i < 200; i++ )); do ps -A -o args= | grep -q "[l]s-tree -r -z --name-only refs" || break; sleep 0.05; done
+  (( i < 200 )) || echo "git goes on"' "$O"
+is "never_free_again: a tree without an end: no line, and nothing goes on" "none 1" "$OUT"
 
 # ── What the container gets in the place of a copy's settings and hooks ──────
 
@@ -1211,7 +1225,7 @@ for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
   world; rm -f "${TMP:?}/ran"; began=$SECONDS
   taken "$from"
   is "as_it_should: $(( i / 3 )): ${spoilt[i + 1]}: no copy, and nothing stays" "1||" "$RC|$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/[!l]*")"
-  says "as_it_should: $(( i / 3 )): and why" "ERROR: the copy of $from is not what it should be: " "${spoilt[i + 1]}" 'docs/container-copies.md says what to do, under "A damaged .git"'
+  says "as_it_should: $(( i / 3 )): and why" "ERROR: the copy of $from is not what it should be: " "${spoilt[i + 1]}" 'docs/container-copies.md (in your ai-containers folder) says what to do, under "A damaged .git"'
   [[ ! -e "$TMP/ran" ]] && (( SECONDS - began < 25 )) && pass "as_it_should: $(( i / 3 )): nothing ran, and nobody waited" || fail "as_it_should: $(( i / 3 )): something ran, or it took $(( SECONDS - began )) s"
 done
 silent_on "as_it_should: a file of the host's is not shown" "a key"
@@ -1219,7 +1233,7 @@ silent_on "as_it_should: a file of the host's is not shown" "a key"
 # ── The wall around the copying ──────────────────────────────────────────────
 
 # What each failure ends with.
-read_on='If it stays so, read on in docs/container-copies.md: When a copy cannot be made'
+read_on='If it stays so, read on in docs/container-copies.md (in your ai-containers folder): When a copy cannot be made'
 
 # An engine whose wall is a script of the case's: $TMP/walled says what it was handed.
 # The folder of the copy is there by then, and copy-make.sh here is one that takes that.

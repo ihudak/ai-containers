@@ -829,7 +829,7 @@ trap '' PIPE
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
 if [[ -n "$LATE" && "$rc" != 0 ]]; then
-  printf 'ERROR: making this copy took longer than %s minutes, and was ended. ' "$MINUTES" >&2
+  printf 'ERROR: making this copy took longer than %s, and was ended. ' "$MINUTES $( (( MINUTES == 1 )) && printf minute || printf minutes )" >&2
   if (( MINUTES >= 1440 )); then printf 'It can have no more. ' >&2; else printf 'SANDBOX_COPIES_MINUTES=%s gives it more. ' "$(( MINUTES < 720 ? MINUTES * 2 : 1440 ))" >&2; fi
   printf 'Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)\n' >&2
 fi

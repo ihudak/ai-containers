@@ -7173,8 +7173,8 @@ _git_unread_say() {
   n="${n% }"; n="${n//  /, }"
   printf '      git could not read %s, which it reads for that git directory, so nothing it\n' "$n" >&2
   printf '      sets is checked. If it is damaged, do not repair it: make a fresh clone, on the host\n' >&2
-  printf '      (docs/container-copies.md says how, under "A damaged .git"). If it is only closed to\n' >&2
-  printf '      you, make it readable, and %s\n' "$2" >&2
+  printf '      (docs/container-copies.md in your ai-containers folder says how, under "A damaged .git").\n' >&2
+  printf '      If it is only closed to you, make it readable, and %s\n' "$2" >&2
   printf '      %s\n' "$3" >&2
 }
 # _git_alias_once <git dir> <where the agent sees it> <identity> <frozen> <reported> <wt-named> [<config file>...]:
@@ -8321,7 +8321,7 @@ split_env_list() {  # $1=raw value (e.g. "$REPOS", "$EXTRA_MOUNTS", "$PREVIEW_PO
 # git@h:t/x and https://h/t/X all reduce to h/t/x.
 normalise_git_url() {
   local u="$1"
-  u="${u%.git}"; u="${u%/}"
+  u="${u%/}"; u="${u%.git}"; u="${u%/}"
   u="${u#ssh://}"; u="${u#git+ssh://}"; u="${u#https://}"; u="${u#http://}"; u="${u#git://}"
   u="${u#*@}"
   # scp form is host:path — a colon NOT followed by a port number
@@ -8347,8 +8347,7 @@ normalise_git_url() {
 # container has no ~/.gitconfig. Fails where git does not run (_git_usable), as
 # git -C did where there was no git.
 _checkout_origin_url() {
-  local d="$1" gd t u=""
-  local -a tp=()
+  local d="$1" gd t
   _git_usable || return 1
   while :; do
     if [[ -d "$d/.git" ]]; then gd="$d/.git"; break; fi
@@ -8368,6 +8367,12 @@ _checkout_origin_url() {
     [[ "$t" == /* ]] || t="$gd/$t"
     gd="$t"
   fi
+  _config_origin_url "$gd/config"
+}
+# _config_origin_url <config file>: the same of that file.
+_config_origin_url() {
+  local t u=""
+  local -a tp=()
   # At most 1200, as a config's keys are read (_git_exec_keys): past that the
   # origin is unknown, since an empty one later would empty the list; read
   # whole in this loop under the read bound, 300,000 refused the launch as slow
@@ -8377,7 +8382,7 @@ _checkout_origin_url() {
   while LC_ALL=C IFS= read -r -d '' t; do
     if (( ++n > 1200 )); then return 1; fi
     if [[ -z "$t" ]]; then u=""; elif [[ -z "$u" ]]; then u="$t"; fi
-  done < <(_git_file_config "$gd/config" --null --get-all remote.origin.url 2>/dev/null)
+  done < <(_git_file_config "$1" --null --get-all remote.origin.url 2>/dev/null)
   [[ -n "$u" ]] || return 1
   # `--`: the URL is the agent's to write, and is never read as an option.
   read -r -a tp <<< "$(_timeout_prefix 10) "
@@ -10327,6 +10332,8 @@ _launch_args() {
   _copies_want="" _copies_none="" _launch_rest=()
   for arg in "$@"; do
     case "$arg" in --help|--version) _launch_rest=("$arg"); return 0 ;; esac
+    # Whatever stands behind it: the answer is that there is ./build.sh.
+    [[ "$arg" != build || ${#_launch_rest[@]} -gt 0 ]] || { _launch_rest=(build); return 0; }
   done
   while (( $# )); do
     case "$1" in
@@ -10403,16 +10410,24 @@ _copies_setting() {
 # runme.sh hands no arguments on. Launcher template 1 ends in a bare ./sandbox.sh, so
 # `./runme.sh --copy 3` arrives here as `./runme.sh`, and nothing here can tell. That
 # one adds nothing to a launch but a build, so the line to use is one for sandbox.sh.
-# Any other can hold settings, which that line would lose, and is to be mended.
+# Any other can hold settings, which that line would lose, and is to be mended: with "$@" alone
+# behind the call, since what is given to runme.sh can be a mode and a folder as well. Those of
+# the call itself have a place in sandbox.local.env.
 _copies_runme_note() {
   local f="$_here/runme.sh" launch="$command" primary="${_launch_rest[1]:-${SANDBOX_WORKDIR:-}}" runs
-  local note="NOTE: this project's runme.sh seems to hand no arguments on, so --copy and --no-copies do nothing there."
+  local note="NOTE: this project's runme.sh seems to hand no arguments on, so --copy and --no-copies do nothing there." own=""
   [[ "$_copies_mode" != off && -z "$_copies_want" && -f "$f" ]] || return 0
   _runme_drops_args "$f" || return 0
   [[ -z "$primary" ]] || launch+=" $(_q "$primary")"
   # Template 1 is known by what it runs. An earlier sync could add the unset to it.
   runs="$(LC_ALL=C grep -avE '^[[:space:]]*(#|$)|^unset CDPATH$' -- "$f" 2>/dev/null | cksum)" || runs=""
-  if [[ "$runs" != "873705002 202" ]]; then
+  if [[ "$runs" != "873705002 202" && "$PWD" -ef "$_here" ]]; then
+    printf '%s\n      Mend it once: the call of sandbox.sh in it is to be ./sandbox.sh "$@"\n' "$note" >&2
+    [[ -z "${_launch_rest[0]:-}" ]] || own="SANDBOX_MODE=${_launch_rest[0]}"
+    [[ -z "${_launch_rest[1]:-}" ]] || own+="${own:+ and }SANDBOX_WORKDIR=${_launch_rest[1]}"
+    [[ -z "$own" ]] || printf '      and what stands behind it now goes into sandbox.local.env: %s\n' "$(_term "$own")" >&2
+    printf '      Until then this works, without what runme.sh sets itself: cd %s && ./sandbox.sh --copy 3 %s\n' "$(_q "$_here")" "$launch" >&2
+  elif [[ "$runs" != "873705002 202" ]]; then
     printf '%s\n      Put "$@" behind its call of sandbox.sh, as in: ./sandbox.sh %s "$@"\n' "$note" "$launch" >&2
   # It changes to its own folder first, so a launch from elsewhere is none of its.
   elif [[ "$PWD" -ef "$_here" ]]; then
@@ -10451,7 +10466,7 @@ _launch_set=""          # the number of this launch's set; empty where nothing i
 _launch_held=()         # with copies off, the sets that it mounts all the same: project's folder, number
 
 _launch_in_copies() {
-  local number="" rc=0 i base dir
+  local number="" rc=0 i base dir _br_src _br_dst _br_opts
   # The host binds of this launch as it would be without copies: source, place in the
   # container, and how it is mounted (_bind_who). Writable ones, then read-only ones.
   local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
@@ -10472,7 +10487,12 @@ _launch_in_copies() {
   # Also where nothing is copied: other launches have sets there.
   _launch_copies_exposed "$dir"
   if (( ${#_copied_from[@]} == 0 )); then
-    [[ -n "$_copies_want" ]] || return 0
+    if [[ -z "$_copies_want" ]]; then
+      # Where something was there, it has a line of its own.
+      if [[ "$_copies_mode" == on && ${#_copies_shared[@]} == 0 ]]; then printf 'COPIES: nothing is copied: this launch has no working directory, and no specs folder (SPECS_PATH)\n' >&2
+      elif [[ "$_copies_mode" == specs && ${#_copies_shared[@]} == 0 ]]; then printf 'COPIES: nothing is copied: this launch has no specs folder (SPECS_PATH)\n' >&2; fi
+      return 0
+    fi
     # Says so where there is no such set, or somebody has it.
     [[ -z "$number" ]] || copies_pick "$number" || exit 1
     _launch_copies_none
@@ -10484,6 +10504,12 @@ _launch_in_copies() {
   # run_container takes this back.
   trap 'exit 130' INT
   [[ -n "$number" ]] || copies_project "$_here" --make "${_copied_from[@]}" || exit 1
+  # What --copy <n> mounts from a set, whatever is copied by itself (_launch_copies_choose).
+  COPIES_OF=("${_copied_from[@]}" ${primary_path:+"$primary_path"})
+  for (( i = 0; i + 1 < ${#extra_mount_flags[@]}; i += 2 )); do
+    ! _bind_read "${extra_mount_flags[i]}" "${extra_mount_flags[i+1]}" || COPIES_OF+=("$_br_src")
+  done
+  [[ "$specs_kind" != path ]] || COPIES_OF+=("$(resolve_path "${specs_src/#\~/$HOME}")")
   copies_pick "$_copies_want" || exit 1
   _launch_set="$COPIES_SET"
 
@@ -10563,7 +10589,8 @@ _launch_copies_no_copy() {
 _launch_copies_none() {
   if [[ "$_copies_want" == new ]]; then printf 'ERROR: --copy new: this launch mounts nothing that can be copied, so it would work in\n' >&2
   else printf 'ERROR: --copy %s: that set has no copy of what this launch mounts, so it would work in\n' "$_copies_want" >&2; fi
-  printf '       your own folders. To have that, launch without --copy.\n' >&2
+  printf '       your own folders, and nothing is launched.\n' >&2
+  copies_read_on
   exit 1
 }
 
@@ -10594,7 +10621,8 @@ _launch_copies_wanted() {
     printf 'ERROR: %s has the mark :copy, and cannot be copied: %s.\n' "$(_term "$1")" "$2" >&2
   else return 0; fi
   printf '       A container can have brought that about, and would get the folder itself, so nothing is\n' >&2
-  printf '       launched. docs/container-copies.md says what to do, under "A damaged .git".\n' >&2
+  printf '       launched. docs/container-copies.md (in your ai-containers folder) says what to do, under\n' >&2
+  printf '       "A damaged .git".\n' >&2
   copies_read_on
   exit 1
 }
@@ -11104,23 +11132,81 @@ _launch_copies_another() {
   printf '       To be rid of this one, which asks first: ./copies.sh rm %s\n' "$_launch_set" >&2
 }
 
+# _launch_copies_of_another <original>: whether the set has a copy of another repository, which was
+# in this place then: a fresh clone of one, say. A copy is known by the path of its original, and
+# what tells is the address of origin, then and now, with ssh and https alike. Where that differs
+# in the same folder, somebody gave it another address: the copy stays, and that is said. In
+# another folder it is another repository, so the copy is this original's no more, and
+# copies_ensure makes one; once the first one is back there, it has its copy again. A fresh clone of
+# the same repository goes on with its copies. So does a folder that was moved, the specs say: or
+# a fresh copy would stand in the container, beside the one with the work.
+_launch_copies_of_another() {
+  local k name dir then now shown=""
+  if ! _launch_copies_known "$1"; then
+    for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
+      copies_moved "$_launch_set" "${have[k]}" "${have[k + 1]}" "$1" || continue
+      copies_disown "$_launch_set" "${have[k]}" "$1" || exit 1
+      printf 'COPIES: %s was at %s when set %s was made: it has its copy there again\n' "$(_term "$1")" "$(_term "${have[k + 1]}")" "$_launch_set" >&2
+      have[k + 1]="$1"
+      break
+    done
+  fi
+  now="$(_checkout_origin_url "$1")" && now="$(normalise_git_url "$now")" || return 0
+  for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
+    [[ "${have[k + 1]}" -ef "$1" ]] || continue
+    name="${have[k]}" shown=1
+    dir="$(copies_for_container "$_launch_set" "$name")" && then="$(_config_origin_url "$dir/config")" || return 0
+    then="$(normalise_git_url "$then")"
+    [[ "$then" != "$now" ]] || return 0
+    shown="$(_term "$1")"
+    if copies_same_folder "$_launch_set" "$name" "$1"; then
+      printf 'COPIES: the copy of %s in set %s has the origin that it was made with, %s; %s has %s now. A new set gets that: %s\n' \
+        "$shown" "$_launch_set" "$(_term "$then")" "$shown" "$(_term "$now")" "$(copies_again new)" >&2
+      return 0
+    fi
+    copies_disown "$_launch_set" "$name" || exit 1
+    printf 'NOTE: %s is another repository than when set %s was made: its origin was %s, and is %s now.\n' \
+      "$shown" "$_launch_set" "$(_term "$then")" "$(_term "$now")" >&2
+    printf '      So it has a copy of its own there. The old one stays, and no container gets it: %s\n' "$(_term "$COPIES_PROJECT/$_launch_set/$name")" >&2
+    shown=""
+  done
+  [[ -z "$shown" ]] || return 0
+  for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
+    copies_disowned "${have[k + 1]}" "$1" && dir="$(copies_for_container "$_launch_set" "${have[k]}")" && then="$(_config_origin_url "$dir/config")" || continue
+    [[ "$(normalise_git_url "$then")" == "$now" ]] || continue
+    copies_disown "$_launch_set" "${have[k]}" "$1" || exit 1
+    return 0
+  done
+}
+
+_launch_copies_known() {  # <folder>, in _launch_copies_make: whether the set has a copy by this path
+  local k
+  for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ ! "${have[k]}" -ef "$1" ]] || return 0; done
+  return 1
+}
+
 # _launch_copies_make: the copies that the set does not have yet, and what the launch says of
 # it all. One that cannot be a copy stays shared, and leaves _copied_from.
 _launch_copies_make() {
   local i rc from why k t0=$SECONDS added="" listed="" had
   local -a have=()
   mapfile -d '' -t have < <(copies_repos "$_launch_set")
+  for i in "${!_copied_from[@]}"; do _launch_copies_of_another "${_copied_from[i]}"; done
+  mapfile -d '' -t have < <(copies_repos "$_launch_set")
   for i in "${!_copied_from[@]}"; do
     from="${_copied_from[i]}" had="" rc=0
     for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ ! "${have[k]}" -ef "$from" ]] || had=1; done
     if [[ -z "$had" ]]; then
       _launch_copies_settings "$from"
+      trap 'printf "COPIES: stopped. Nothing was launched, and the next launch removes the half copy\n" >&2; exit 130' INT
       # What makes the copy is heard only once it has ended.
+      k="${SANDBOX_COPIES_MINUTES:-60} minutes"; [[ "$k" != "1 minutes" ]] || k="1 minute"
       _say_after 5 "COPIES: still copying $(_term "$from")" \
-        "it may take up to ${SANDBOX_COPIES_MINUTES:-60} minutes (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy"
+        "it may take up to $k (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy"
     fi
     copies_ensure "$_launch_set" "$from" "${_copied_at[i]}" "${_copied_id[i]}" || rc=$?
     _say_no_more
+    trap 'exit 130' INT
     if (( rc == 3 )); then
       case "$COPIES_WHY" in
         not-git) why="it is not a git repository" ;;
@@ -11150,6 +11236,11 @@ _launch_copies_make() {
   elif [[ -n "$added" ]]; then printf 'COPIES: set %s: %s; new in it: %s (%s s)\n' "$_launch_set" "$(_term "$listed")" "$(_term "$added")" "$t0" >&2
   else printf 'COPIES: set %s: %s\n' "$_launch_set" "$(_term "$listed")" >&2; fi
   [[ -z "$COPIES_NEW" ]] || _launch_copies_many
+  # Who asks for a set by its number wants what is in it.
+  copies_is_number "$_copies_want" || return 0
+  for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
+    _is_one_of "${have[k + 1]}" "${COPIES_OF[@]}" || copies_not_named "$_launch_set" "${have[k]}" "${have[k + 1]}"
+  done
 }
 # _launch_copies_same <i> <whether it was there before>: refuses the launch where the copy at
 # COPIES_PATH is one of another folder than that whose way was judged: a container that
