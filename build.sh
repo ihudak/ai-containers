@@ -226,7 +226,7 @@ validate_config() {
     exit 1
   fi
   while IFS= read -r php_ext; do
-    if [[ ! "$php_ext" =~ ^[a-z0-9_]+$ ]]; then
+    if [[ -z "$php_ext" || "$php_ext" == *[!a-z0-9_]* ]]; then
       printf 'ERROR: php-extensions entry "%s" is not an extension name (lowercase letters, digits and _, e.g. http).\n' "$php_ext" >&2
       exit 1
     fi

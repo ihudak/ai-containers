@@ -179,7 +179,7 @@ COPIES: set 1 holds unfinished work (bookstore: feat/PRD-12-3, 1 commit not push
 ```
 $ ./runme.sh
 COPIES: set 1 holds unfinished work (bookstore: feat/PRD-12-3, 1 commit not pushed) and is left alone. To go on there: ./runme.sh --copy 1
-COPIES: set 2 holds unfinished work (bookstore: fix/readme) and is left alone. To go on there: ./runme.sh --copy 2
+COPIES: set 2 holds unfinished work (bookstore: fix/readme, all pushed, branch remains) and is left alone. To go on there: ./runme.sh --copy 2
 COPIES: set 3, new: specs, bookstore (2 s)
 Container name: bookstore-3-2111564
 ```
@@ -257,7 +257,7 @@ This table explains the words. To do something about it, start a container with 
 | `1 stash` | Somebody used `git stash`. | `git stash pop`, then commit. Or, if you do not need it: `git stash drop`. |
 | `rebase half done`, `merge half done` and the like | A command of git was begun and not finished. | `git status` gives you the command to finish it, and the command to stop it. |
 | `1 commit not pushed`, or `1 commit of feat/isbn not pushed` | A commit of this branch is not on the server. | First look whether there was a pull request for this branch, and whether it is merged. If not: `git push origin <branch>`. If it is, do not push: [read this first](#a-branch-that-git-calls-not-fully-merged). |
-| `fix/readme`, or another name of a branch. `./copies.sh list` says `all pushed, branch remains` | There is a branch besides the default one, and its commits are on the server. | When it is merged: `git switch main`, `git pull`, `git branch -d <branch>`. |
+| `fix/readme, all pushed, branch remains`, or another name of a branch | There is a branch besides the default one, and its commits are on the server. | When it is merged: `git switch main`, `git pull`, `git branch -d <branch>`. |
 | `main has 1 commit that is not on origin's main` | Somebody made a commit on `main` itself, and not on a branch. It counts also when it is pushed on another branch. | [Put it on a branch, and take `main` back](#commits-on-main-itself). |
 | `a link in its .git: FETCH_HEAD`, or another name | Something in `.git` leads to another file on your machine. An agent may have made it. | Run no git in this copy on your machine. [Troubleshooting](troubleshooting.md#warnings-about-copies) says what to do. |
 | `stands on no branch` | No branch is checked out. Git calls this "detached HEAD". | If you made commits there: `git switch -c <new branch>`, then push. If not: `git switch main`. |
@@ -331,7 +331,7 @@ git -C .claude/worktrees/review checkout --detach origin/HEAD
 git -C .claude/worktrees/review branch -D review/x
 ```
 
-The first one takes the second checkout off its branch, the second one deletes the branch. You do not have to know the names: `./copies.sh list` prints both commands for you, ready to copy.
+The first one takes the second checkout off its branch, the second one deletes the branch. You do not have to know the names: `./copies.sh list` prints both commands for you, ready to copy, and the `echo` line from above where the set has files that git does not know.
 
 Perhaps an agent has tried `git worktree remove` already. Then files are missing, and the set is held by `files changed`. This brings them back: `git -C .claude/worktrees/review restore .`
 
@@ -720,7 +720,7 @@ A small project takes a few seconds, or 20 to 40 seconds on a Mac that is very b
 
 A long history takes time too, but only once for each new copy. Git gives everything that it stores a name, and works the name out from the content. For a new copy, the launcher works out all these names again, as a fresh clone does. So nothing false can hide behind a right name.
 
-**While you wait,** a line says `COPIES: still copying`, after 5 seconds. A copy has 60 minutes. If that is not enough, set more in `sandbox.local.env`, up to 1440 (one day):
+**While you wait,** a line says `COPIES: still copying`, after 5 seconds. It comes again after 30 seconds, and after 1, 2, 4, 8 minutes and so on, and says how long the copy has taken. A copy has 60 minutes. If that is not enough, set more in `sandbox.local.env`, up to 1440 (one day):
 
 ```
 SANDBOX_COPIES_MINUTES=120

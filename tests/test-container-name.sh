@@ -69,11 +69,17 @@ n="$(name_for '---')"
 [[ "$n" =~ ^workspace-[0-9]+$ ]] && pass "nothing usable falls back to workspace ($n)" \
   || fail "nothing usable falls back to workspace, got '$n'"
 
+# In Turkish a regular expression's a to z has no i.
+for lang in C $(locale -a 2>/dev/null | LC_ALL=C grep -iE '^tr_TR\.utf-?8$'); do
+  n="$(LC_ALL="$lang" name_for invoice)"
+  [[ "$n" == invoice-* ]] && pass "a name keeps its first letter ($lang)" || fail "a name keeps its first letter ($lang), got '$n'"
+done
+
 # Every derived name must satisfy Docker's own rule.
 bad=0
 for p in myproj .hidden 'my proj+x' --- '_x' 'a.b-c'; do
   n="$(name_for "$p")"
-  [[ "$n" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { fail "'$p' → '$n' is not a valid Docker name"; bad=1; }
+  [[ "$n" == [a-zA-Z0-9]* && "$n" != *[!a-zA-Z0-9_.-]* ]] || { fail "'$p' → '$n' is not a valid Docker name"; bad=1; }
 done
 [[ "$bad" -eq 0 ]] && pass "every derived name matches [a-zA-Z0-9][a-zA-Z0-9_.-]*"
 
@@ -91,7 +97,7 @@ keys37="$(awk '/^env_key_portable\(\) \{/ {f = 1; next} f && /return 0 ;;/ {sub(
   | tr -d ' \\\n' | sed 's/^case"\$1"in//' | tr '|' '\n')"
 esc37=$'x\e]0;PWNED\a\e[2K\xe2\x80\xaey'; launch37="$TMP/p/esc/.ai-containers"; mkdir -p "$launch37"; n37=0; bad37=""
 while IFS= read -r k; do
-  [[ "$k" =~ ^[A-Z_][A-Z0-9_]*$ && "$k" != SANDBOX_WORKDIR ]] || continue
+  [[ "$k" == [A-Z_]* && "$k" != *[!A-Z0-9_]* && "$k" != SANDBOX_WORKDIR ]] || continue
   n37=$((n37 + 1))
   ( cd "$launch37" && env "$k=$esc37" bash "$ENGINE/sandbox.sh" restricted "$TMP/app" ) >/dev/null 2>"$TMP/err37" </dev/null
   LC_ALL=C grep -q $'[\x1b\x07]\|\xe2\x80\xae' "$TMP/err37" && bad37+=" $k"

@@ -216,7 +216,9 @@ load_env_defaults() {
     esac
     [[ "$line" == *=* ]] || continue
     key="${line%%=*}"; val="${line#*=}"
-    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    # A glob, whose ranges are ASCII's: those of a regular expression go by the user's language,
+    # and in Turkish A to Z has no I, so SANDBOX_COPIES and many others were passed over unsaid.
+    [[ "$key" == [A-Za-z_]* && "$key" != *[!A-Za-z0-9_]* ]] || continue
     # A value that is a bare opening quote (`KEY="`, trailing blanks allowed) continues
     # on the following lines, up to the line that ends with the closing quote — so a
     # long list (EXTRA_MOUNTS, REPOS) can be written one entry per line. Every line is
@@ -234,7 +236,7 @@ load_env_defaults() {
         part="${part%$'\r'}"
         part="${part#"${part%%[![:space:]]*}"}"; part="${part%"${part##*[![:space:]]}"}"
         [[ -z "$part" || "$part" == '#'* ]] && continue
-        if [[ "$part" =~ ^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+        if [[ "$part" =~ ^(export[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*)= ]]; then
           printf 'WARNING: %s=" in %s holds a line that looks like an assignment (%s=...); it is read as\n' \
             "$key" "$file" "${BASH_REMATCH[2]}" >&2
           printf '         part of the value. If %s should have ended before it, close the quote.\n' "$key" >&2
@@ -317,6 +319,13 @@ load_env_defaults() {
 }
 load_env_defaults "${script_dir}/sandbox.local.env" local     # this machine (higher precedence)
 load_env_defaults "${script_dir}/sandbox.env" portable        # portable defaults
+
+# docker build of today (buildx) starts git in the folder it builds from, which lies in the
+# project's repository, to note its commit and address in the image: with all of that
+# repository's settings, and before a launch has looked at any of them. Nothing here reads
+# those notes, so buildx is told not to ask, whatever the shell says. After both files, which
+# may not set these either (env_key_portable(), env_key_tool_config()).
+export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 # shellcheck disable=SC2034  # consumed by sandbox.sh/build.sh, which source this file
 image_name="${IMAGE_NAME:-ai-sandbox}"
 
@@ -394,7 +403,7 @@ check_config() {
   # Note: grep -oE exits 1 on zero matches; || true prevents that from being
   # swallowed by set -e when the file contains only comments/blanks.
   local dups
-  dups="$(grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
+  dups="$(LC_ALL=C grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
   if [[ -n "$dups" ]]; then
     printf 'ERROR: duplicate key(s) in %s:\n%s\n' "$config_file" "$dups" >&2
     exit 1
@@ -429,7 +438,7 @@ check_config() {
       printf '       Lowercase is not the boolean: it is read as a version.\n' >&2
       exit 1
     fi
-  done < <(grep -E '^[A-Za-z0-9_-]+=' "$config_file")
+  done < <(LC_ALL=C grep -E '^[A-Za-z0-9_-]+=' "$config_file")
 }
 
 # Returns empty string if the key is absent or has no value. The first line that
@@ -637,7 +646,7 @@ sanitize_volume_token() {
 # registry key). Same character class as group names for consistency.
 validate_repo_name() {
   local name="$1"
-  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || {
+  [[ "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 64 ]] || {
     printf "Invalid repo name '%s'. Allowed: lowercase letters, digits, dashes; 1-64 chars; must start with alphanum.\n" "$name" >&2
     return 1
   }
@@ -935,13 +944,6 @@ seed_dockerfile="${script_dir}/Dockerfile.seed"
 # or removes anything, so an unknown SELINUX_LABEL leaves no half-made volume.
 # shellcheck disable=SC2034  # read by repo.sh, project.sh and copies-lib.sh
 seed_selinux_opt=""
-# docker build of today (buildx) starts git in the folder it builds from, which lies in the
-# project's repository, to note its commit and address in the image: with all of that
-# repository's settings, and before a launch has looked at any of them. Nothing here reads
-# those notes, so buildx is told not to ask, whatever the shell says. BUILDX_GIT_CHECK_DIRTY
-# counts only where one of these is on; the builder before buildx asks git nothing. Read
-# in buildx 0.10.0, the first that does it, to 0.39.1.
-export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 ensure_seed_image() {
   # shellcheck disable=SC2034  # as above
   seed_selinux_opt="$(selinux_security_opt)" || exit 1
@@ -1685,7 +1687,7 @@ validate_group_name() {
     echo "         AI_CONTAINER_GROUP=mine AI_CONTAINER_GROUP_INIT=from:host" >&2
     exit 1
   fi
-  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || {
+  [[ "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 32 ]] || {
     echo "Invalid AI_CONTAINER_GROUP='$(_ac_term "$name")'. Allowed: lowercase letters, digits, dashes; 1-32 chars; must start with alphanum." >&2
     exit 1
   }
@@ -1752,7 +1754,7 @@ group_menu_choices() {
   while IFS= read -r -d '' dir; do
     name="$(basename "$dir")"
     [[ "$name" == "default" || "$name" == "$group" ]] && continue
-    [[ "$name" != host && "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || continue
+    [[ "$name" != host && "$name" == [a-z0-9]* && "$name" != *[!a-z0-9-]* && ${#name} -le 32 ]] || continue
     printf '%s\n' "$name"
   done < <(find "$HOME/.ai-containers" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null \
            | xargs -0 ls -dt 2>/dev/null \
@@ -2237,13 +2239,19 @@ _ac_q() {
 # _runme_drops_args <file>: whether it calls sandbox.sh, and never with the arguments it was
 # given itself: "$@", $*, a second one ($2), or a variable that was given one of the first
 # two. sandbox.sh can stand in a variable as well. It goes by the text and not by what bash
-# would make of it, so it can be wrong. A line that goes on after a backslash is one; a #
+# would make of it, so it can be wrong; an array that is filled over several lines, or bit by
+# bit, can hold them, so it counts as handed on. A line that goes on after a backslash is one; a #
 # begins a comment at the start of a line or behind a blank, and not in $#.
 _runme_drops_args() {
   LC_ALL=C awk '
     function used(name) { return "[$]([{]" name "[^A-Za-z0-9_]|" name "([^A-Za-z0-9_]|$))" }
     function behind_a_call(text,   name) {
       sub(/;.*/, "", text)
+      name = text
+      while (match(name, /[$][{][A-Za-z_][A-Za-z0-9_]*\[[@*]\]/)) {
+        array[substr(name, RSTART + 2, RLENGTH - 5)] = 1
+        name = substr(name, RSTART + RLENGTH)
+      }
       if (text ~ /[$][{]?([@*]|2([^0-9]|$))/) hands = 1
       for (name in given) if (text ~ used(name)) hands = 1
     }
@@ -2254,10 +2262,11 @@ _runme_drops_args() {
       sub(/(^|[[:space:]])#.*/, "", line)
       rest = line
       while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
-        name = substr(rest, RSTART, RLENGTH); sub(/[+]?=$/, "", name)
+        name = substr(rest, RSTART, RLENGTH); more = (name ~ /[+]=$/); sub(/[+]?=$/, "", name)
         rest = value = substr(rest, RSTART + RLENGTH)
         sub(/;.*/, "", value)
         if (value !~ /^["\047(]/) sub(/[[:space:]].*/, "", value)
+        if (more || value !~ /^[(].*[)]/) part[name] = 1; else whole[name] = 1
         if (value ~ /sandbox\.sh/) path[name] = 1
         if (value ~ /[$][{]?[@*]/) given[name] = 1
       }
@@ -2266,7 +2275,10 @@ _runme_drops_args() {
       for (name in path) if (match(line, used(name))) behind_a_call(substr(line, RSTART + RLENGTH - 1))
       line = ""
     }
-    END { exit !(calls && !hands) }' "$1" 2>/dev/null
+    END {
+      for (name in array) if (name in part || !(name in whole)) hands = 1
+      exit !(calls && !hands)
+    }' "$1" 2>/dev/null
 }
 
 # _ac_term <text>: an image's label or name rendered for the terminal, control
