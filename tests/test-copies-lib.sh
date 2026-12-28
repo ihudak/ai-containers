@@ -755,7 +755,7 @@ lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x; copy="$COPIES_PROJ
   _copies_one_file "$copy" & asking=$!
   for (( i = 0; i < 600; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
   if [[ -n "$(jobs -pr)" ]]; then echo "has no end"; kill -KILL "$asking"; else rc=0; wait "$asking" || rc=$?; echo "none $rc"; fi
-  for (( i = 0; i < 200; i++ )); do ps -A -o args= | grep -q "[l]s-tree -r -z --name-only refs" || break; sleep 0.05; done
+  for (( i = 0; i < 200; i++ )); do ps -A -o args= | grep "[l]s-tree -r -z --name-only refs" >/dev/null || break; sleep 0.05; done
   (( i < 200 )) || echo "git goes on"' "$O"
 is "never_free_again: a tree without an end: no line, and nothing goes on" "none 1" "$OUT"
 
