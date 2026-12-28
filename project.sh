@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# On a Mac, Homebrew's bash without a language asks macOS for the user's each time that it sets the
+# locale back, and a child of it ($( ), < <( )) can crash there: what it had to say is lost, or the
+# script ends without a word. Nothing of ours is translated, so English is as good as any.
+[[ "$OSTYPE" != darwin* || -n "${LC_ALL:-}${LANG:-}" ]] || export LANG=en_US.UTF-8
 unset CDPATH  # a relative cd follows it and prints the directory (bugs review GIT-17, GIT-20)
 
 # project.sh — the front door for a project's container setup.
@@ -117,7 +121,9 @@ prj_roots() {
   [[ -f "$prj_conf" ]] || return 0
   local line k
   while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
-    k="$(_prj_key "$line")"
+    k="$(_prj_key "$line"; printf .)"
+    [[ "$k" == *. ]] || return 1                           # the child that says it has died
+    k="${k%.}"
     [[ -n "$k" && "$k" != "#"* ]] || continue
     printf '%s\n' "$k" 2>/dev/null || return 0
   done < "$prj_conf"
@@ -491,7 +497,7 @@ _prj_sets_listed=""
 _prj_sets_take() {
   local n rc who
   local -a sets=()
-  mapfile -t sets < <(copies_sets)
+  copies_sets; sets=("${COPIES_SETS[@]}")
   _prj_sets_listed="$COPIES_PROJECT|${sets[*]}"
   if (( ${#sets[@]} )); then _prj_sets_until_exit; fi
   for n in "${sets[@]}"; do
@@ -516,7 +522,7 @@ _prj_sets_take() {
 _prj_sets_again() {
   local -a sets=()
   _prj_sets_look "$@"
-  mapfile -t sets < <(copies_sets)
+  copies_sets; sets=("${COPIES_SETS[@]}")
   [[ "$COPIES_PROJECT|${sets[*]}" != "$_prj_sets_listed" ]] || return 0
   _prj_sets_made "$1"
 }
@@ -562,7 +568,7 @@ _prj_sets_unchanged() {
 # before it can take a while. rc 1 when one has changed or could not be removed:
 # that and those after it stay, and what is gone and what is not is said.
 _prj_sets_drop() {
-  local n gone="" rc=0
+  local n gone="" rc=0 left
   for n in "$@"; do
     # copies_unchanged says that nothing is removed, which holds no longer.
     if ! copies_unchanged "$n" "${_prj_set_was["$COPIES_PROJECT/$n"]}" 2>/dev/null; then
@@ -571,11 +577,19 @@ _prj_sets_drop() {
     (( rc == 0 )) || break
     gone+="${gone:+ }$n"; printf 'Removed set %s of the copies.\n' "$n"
   done
+  copies_sets
   if (( rc )); then
-    printf '       Sets of copies removed: %s. Still there: %s.\n' "${gone:-none}" "$(copies_sets | paste -sd ' ' -)" >&2
+    printf '       Sets of copies removed: %s. Still there: %s.\n' "${gone:-none}" "${COPIES_SETS[*]}" >&2
     return 1
   fi
-  [[ -z "$(copies_sets)" ]] || return 0
+  (( ${#COPIES_SETS[@]} == 0 )) || return 0
+  # With .sets go the records of whatever set there is, so not by that list alone: the folder is
+  # asked, and what find says counts with the last line only.
+  left="$(find "${COPIES_PROJECT:?}" "$COPIES_PROJECT/.sets" -mindepth 1 -maxdepth 1 -name '[1-9]*' ! -name '*[!0-9]*' -print 2>/dev/null && echo END)" || left=""
+  if [[ "$left" != END ]]; then
+    printf 'ERROR: whether a set is left in %s cannot be told, so that folder stays.\n' "$(_ac_term "$COPIES_PROJECT")" >&2
+    return 1
+  fi
   rm -rf -- "${COPIES_PROJECT:?}/.sets"
   rm -f -- "${COPIES_PROJECT:?}/.DS_Store"
   if rmdir -- "$COPIES_PROJECT" 2>/dev/null; then printf 'Removed %s.\n' "$(_ac_term "$COPIES_PROJECT")"
@@ -587,9 +601,9 @@ _prj_sets_have() {
   local n i phys
   local -a sets=() repos=()
   phys="$(_prj_phys "$1")"
-  mapfile -t sets < <(copies_sets)
+  copies_sets; sets=("${COPIES_SETS[@]}")
   for n in "${sets[@]}"; do
-    mapfile -d '' -t repos < <(copies_repos "$n")      # name, original, name, original, …
+    copies_repos "$n"; repos=("${COPIES_REPOS[@]}")    # name, original, name, original, …
     for (( i = 1; i < ${#repos[@]}; i += 2 )); do
       if [[ "${repos[i]}" == "$phys" || "${repos[i]}" -ef "$1" ]]; then return 0; fi
     done
@@ -1123,7 +1137,7 @@ cmd_rm() {
   while LC_ALL=C IFS= read -r line; do
     kept+=("  copies      $(_ac_term "$line") — kept: its file .sets/project does not say which project it belongs to")
   done < <(_prj_sets_unnamed "$PRJ_DOT")
-  mapfile -t sets < <(copies_sets)
+  copies_sets; sets=("${COPIES_SETS[@]}")
   for n in "${sets[@]}"; do
     _prj_set_look "$n" || sets_work+=("$n")
     set_texts+=("$_prj_set_text")
@@ -1209,7 +1223,7 @@ cmd_rm() {
   done
   #    The sets of copies, by the same rule.
   #    One that a launch has made meanwhile stops it too.
-  if [[ -n "$COPIES_PROJECT" ]] && { ! _prj_sets_drop "${sets[@]}" || [[ -n "$(copies_sets)" ]]; }; then
+  if [[ -n "$COPIES_PROJECT" ]] && { ! _prj_sets_drop "${sets[@]}" || { copies_sets; (( ${#COPIES_SETS[@]} > 0 )); }; }; then
     printf 'ERROR: not every set of copies could be removed (see above), or a launch has made one meanwhile.\n' >&2
     printf '       The project is kept; run ./project.sh rm %s again once they can be.\n' "$q_root" >&2
     exit 1
@@ -2003,7 +2017,8 @@ cmd_mv() {
   # none, and goes (sets_none).
   if [[ -n "$sets_from" && -n "$sets_to" ]]; then
     local in_from in_to
-    in_from="$(copies_sets | paste -sd ' ' -)"; in_to="$(COPIES_PROJECT="$sets_to"; copies_sets | paste -sd ' ' -)"
+    copies_sets; in_from="${COPIES_SETS[*]}"
+    COPIES_PROJECT="$sets_to"; copies_sets; in_to="${COPIES_SETS[*]}"; COPIES_PROJECT="$sets_from"
     if [[ -z "$in_to" ]]; then sets_none="$sets_to"; sets_to=""
     elif [[ -z "$in_from" ]]; then sets_none="$sets_from"; sets_from=""
     else _prj_sets_both "$sets_from" "$in_from" "$sets_to" "$in_to" "$new_dot"; exit 1; fi
@@ -2266,7 +2281,7 @@ cmd_mv() {
   for i in "${!stay[@]}"; do printf '  working copy %s %s\n' "$(_ac_term "${stay[i]}")" "${stay_why[i]}"; done
   if [[ -n "$sets_none" ]]; then printf '  copies      %s — goes: no set is left in it\n' "$(_ac_term "$sets_none")"; fi
   if [[ -n "$sets_to" ]]; then
-    n_sets="$(copies_sets | wc -l)"
+    copies_sets; n_sets="${#COPIES_SETS[@]}"
     if [[ -z "$sets_from" ]]; then
       printf '  copies      %s (%d set(s) of copies, which belong to the new place already)\n' "$(_ac_term "$sets_to")" "$n_sets"
     elif [[ "$sets_from" == "$sets_to" ]]; then
@@ -2334,7 +2349,11 @@ cmd_mv() {
   _prj_refuse_running " (it started after the listing)" "$old_root" changed
   _prj_refuse_running " (it started after the listing)" "$new_root" changed
   _prj_sets_again changed "$sets_dot" "$src_dot"
-  if [[ -n "$sets_none" && -n "$(COPIES_PROJECT="$sets_none"; copies_sets)" ]]; then _prj_sets_made changed; fi
+  if [[ -n "$sets_none" ]]; then
+    local sets_now="$COPIES_PROJECT"
+    COPIES_PROJECT="$sets_none"; copies_sets; COPIES_PROJECT="$sets_now"
+    if (( ${#COPIES_SETS[@]} )); then _prj_sets_made changed; fi
+  fi
 
   local fail=0 leftover=0 mrc=0 up2 old_int old_term old_hup
   # An interrupt, or a terminal that is closed (HUP), removes the temp copy a move across filesystems makes in
@@ -2360,7 +2379,11 @@ cmd_mv() {
     printf 'Copied the working copy %s to %s, and checked the copy.\n' "$(_ac_term "${wc_old[i]}")" "$(_ac_term "${wc_new[i]}")"
   done
   #    The folder without a set says nothing but whose it was, so it is not put back.
-  if [[ -n "$sets_none" ]]; then ( COPIES_PROJECT="$sets_none"; _prj_sets_drop ); fi
+  if [[ -n "$sets_none" ]] && ! ( COPIES_PROJECT="$sets_none"; _prj_sets_drop ); then
+    _prj_mv_undo=0; _prj_unmake ${_prj_mv_made[@]+"${_prj_mv_made[@]}"}
+    printf 'ERROR: %s has to go first (see above); nothing else was changed.\n' "$(_ac_term "$sets_none")" >&2
+    exit 1
+  fi
   #    Carry the sets of copies, undone the same way.
   if [[ -n "$sets_from" ]]; then
     if ! _prj_sets_carry "$sets_to" "$new_dot"; then
@@ -2650,20 +2673,27 @@ _prj_id_images() {
 # _prj_copies_dirs: each folder for the copies that this home uses, one a line,
 # once: the one this run's settings name, the default, and
 # those of registered projects. Two can be one, spelled in two ways, on a disk
-# that takes x and X for one. One that a launch would refuse is left out.
+# that takes x and X for one. One that a launch would refuse is left out. The last
+# line is END: without it a child has died, and these are not all of them.
 _prj_copies_dirs() {
   local r d known
   local -a dirs=()
   while LC_ALL=C IFS= read -r d; do
+    if [[ "$d" == END ]]; then printf 'END\n'; return 0; fi
     for known in ${dirs[@]+"${dirs[@]}"}; do [[ ! "$known" -ef "$d" ]] || continue 2; done
     dirs+=("$d"); printf '%s\n' "$d"
   done < <({
     copies_dir || true
     SANDBOX_COPIES_DIR="" copies_dir || true
     while LC_ALL=C IFS= read -r r; do
-      r="$(_prj_strip "$r")/.ai-containers"
-      if [[ -d "$r" ]]; then SANDBOX_COPIES_DIR="$(prj_env "$r" SANDBOX_COPIES_DIR)" copies_dir || true; fi
-    done < <(prj_roots)
+      [[ "$r" != END ]] || { printf 'END\n'; break; }
+      # Each has something to say, so nothing at all comes from a child that has died.
+      r="$(_prj_strip "$r")"; [[ -n "$r" ]] || break
+      r+="/.ai-containers"
+      [[ -d "$r" ]] || continue
+      d="$(prj_env "$r" SANDBOX_COPIES_DIR -)"; [[ -n "$d" ]] || break
+      SANDBOX_COPIES_DIR="${d#-}" copies_dir || true
+    done < <(prj_roots && printf 'END\n')
   } 2>/dev/null)
 }
 
@@ -2851,8 +2881,14 @@ cmd_gc() {
   #    of what goes, sf_ask: of what is asked about by itself.
   local dir f n rc who text held hint nodocker
   local -A with=()
-  local -a sets=() sf=() sf_go=() sf_work=() sf_gone=() sf_ask=()
-  while LC_ALL=C IFS= read -r dir; do
+  local -a sets=() sf=() sf_go=() sf_work=() sf_gone=() sf_ask=() dirs=()
+  mapfile -t dirs < <(_prj_copies_dirs)
+  if (( ${#dirs[@]} == 0 )) || [[ "${dirs[-1]}" != END ]]; then
+    printf 'ERROR: the folders for the copies could not be listed, so nothing was removed. Run this again.\n' >&2
+    exit 1
+  fi
+  unset 'dirs[-1]'
+  for dir in ${dirs[@]+"${dirs[@]}"}; do
     for f in "$dir"/*/; do
       f="${f%/}"; t="$(_ac_term "$f")"
       [[ -d "$f/.sets" && ! -L "$f" && ! -L "$f/.sets" ]] || continue
@@ -2865,7 +2901,7 @@ cmd_gc() {
       if why="$(_prj_maybe_unmounted "$path")"; then kept+=("  copies      $t (of $(_ac_term "$root")) — kept: $why"); continue; fi
       COPIES_PROJECT="$f"; held=""
       i="${#sf[@]}"; sf+=("$f"); sf_go+=(""); sf_work+=(""); sf_gone+=(""); sf_ask+=("")
-      mapfile -t sets < <(copies_sets)
+      copies_sets; sets=("${COPIES_SETS[@]}")
       with=() nodocker=""
       if (( ${#sets[@]} )); then
         _prj_sets_until_exit
@@ -2896,7 +2932,7 @@ cmd_gc() {
       if [[ -n "${sf_ask[i]}" ]]; then sf_ask[i]="$text${sf_ask[i]}$hint"; fi
       if [[ -n "${sf_gone[i]}" || ( -z "${sf_ask[i]}" && -z "$held" ) ]]; then sf_gone[i]="$text${sf_gone[i]}$hint"; fi
     done
-  done < <(_prj_copies_dirs)
+  done
   local ask_gone ask_work="" take_work=""
   ask_gone="$(printf '%s' ${sf_gone[@]+"${sf_gone[@]}"})"; ask_work="$(printf '%s' ${sf_ask[@]+"${sf_ask[@]}"})"
 

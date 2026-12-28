@@ -827,6 +827,25 @@ setproj; mkbase app; mkwc app 1 "$A/.ai-containers" "$CLEAN"
 ( export PATH="$TMP/hook:$PATH" HOOK_VOLRM="mkdir -p '$D/7/alpha'"; rmrun "$A" --yes ); rc=$?
 ok "rm keeps the project where a launch made a set while the others were removed" \
   bash -c '[ "$1" = 1 ] && [ -d "$2/7/alpha" ] && [ -f "$2/.sets/project" ] && [ -d "$3/.ai-containers" ] && grep -qF "run ./project.sh rm $3 again" "$4"' _ "$rc" "$D" "$A" "$TMP/out"
+# The child that asks which sets there are can die before it has said anything.
+cp "$ENG/copies-lib.sh" "$TMP/copies-lib.sh"; children_die "$ENG/copies-lib.sh" copies_sets || { echo "SCAFFOLD: a library whose children die"; exit 1; }
+setproj
+rmrun "$A" --yes; rc=$?
+ok "rm does not take a list that got lost for no sets" \
+  bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ ! -e "$3/.ai-containers" ]' _ "$rc" "$D" "$A"
+cat "$TMP/copies-lib.sh" > "$ENG/copies-lib.sh"
+# Nor by a list alone: here it says that there is none, whatever there is.
+printf 'copies_sets() { COPIES_SETS=(); }\n' >> "$ENG/copies-lib.sh"
+setproj
+rmrun "$A" --yes; rc=$?
+ok "rm keeps the records of the sets where the folder has some after all" \
+  bash -c '[ "$1" = 1 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/.sets/3/original.alpha" ] && [ -f "$2/.sets/project" ] && [ -d "$3/.ai-containers" ]' _ "$rc" "$D" "$A"
+cat "$TMP/copies-lib.sh" > "$ENG/copies-lib.sh"
+# Where the folder itself gives no answer, nobody knows.
+mkdir -p "$TMP/bin-lost"; printf '#!/usr/bin/env bash\n[[ " $* " != *" -name [1-9]* "* ]] || kill -KILL "$$"\nexec %q "$@"\n' "$(command -v find)" > "$TMP/bin-lost/find"; chmod +x "$TMP/bin-lost/find"
+setproj; PATH="$TMP/bin-lost:$PATH" rmrun "$A" --yes; rc=$?
+ok "rm keeps the folder and the project where nobody can say whether a set is left" \
+  bash -c '[ "$1" = 1 ] && [ -f "$2/.sets/project" ] && [ -d "$3/.ai-containers" ] && grep -qF "ERROR: whether a set is left in $2 cannot be told" "$4"' _ "$rc" "$D" "$A" "$TMP/out"
 world; A="$W/alpha"; mkproj "$A"; mkset "$A" 1; rm -rf "$COP/alpha/1" "$COP/alpha/.sets/1"
 rmrun "$A" --yes; rc=$?
 ok "rm removes a folder of copies that has no set left" \

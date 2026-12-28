@@ -434,6 +434,8 @@ no_records() { local f; for f in "$1"/.sets/*/launch; do [[ ! -e "$f" ]] || retu
 # while the first question stands.
 # shellcheck source=tests/portability.sh
 source "$TESTS_HERE/portability.sh"
+# shellcheck source=tests/lib-copies.sh
+source "$TESTS_HERE/lib-copies.sh"
 ASKED=""
 asked() {
   : > "$TMP/out.raw"; rm -f "$TMP/status"

@@ -489,6 +489,27 @@ is "original_gone: the set is shown, and with it the repository that is not ther
      specs was made from $O/specs, which is not there" "$(sed -n '4,5p' <<< "$OUT")"
 says_not "original_gone: nothing is said of the other" "bookstore was made from"
 
+# On a Mac without LANG the children of Homebrew's bash can crash: each script begins with one then.
+# This is what stands before its first command, run by itself; bash takes OSTYPE from outside.
+language() {  # <script> <NAME=value>…
+  { sed -n '/^unset CDPATH/q;p' "$ENGINE_DIR/$1"; echo 'printenv LANG || echo none'; } > "$TMP/begins"
+  env -i PATH="$PATH" "${@:2}" "$BASH" "$TMP/begins"
+}
+for f in copies.sh project.sh sandbox.sh; do
+  is "language: $f: on a Mac that names none" en_US.UTF-8 "$(language "$f" OSTYPE=darwin99)"
+  is "language: $f: nor by an empty one" en_US.UTF-8 "$(language "$f" OSTYPE=darwin99 LANG= LC_ALL=)"
+  is "language: $f: the user's own stays" de_DE.UTF-8 "$(language "$f" OSTYPE=darwin99 LANG=de_DE.UTF-8)"
+  is "language: $f: and LC_ALL is enough" none "$(language "$f" OSTYPE=darwin99 LC_ALL=C)"
+  is "language: $f: elsewhere nothing changes" none "$(language "$f" OSTYPE=linux-gnu)"
+done
+
+# The child that asks who has the sets can die before it has said anything.
+cp "$LAUNCHER/copies-lib.sh" "$TMP/copies-lib.sh"; children_die "$LAUNCHER/copies-lib.sh" copies_holders copies_sets || scaffold "a library whose children die"
+world 1 2; container 1 bookstore-1-7; cli list
+is "list_lost: a set in use is not shown as free where that got lost" "1    bookstore-1-7  specs       main    in use" "$(sed -n 2p <<< "$OUT")"
+says "list_lost: and the other one is there too" "2    -              specs       main    free"
+cat "$TMP/copies-lib.sh" > "$LAUNCHER/copies-lib.sh"
+
 # A set in which nothing was made yet, held by a launch that still runs.
 world; mkdir "$P/.sets/4"
 bash -c 'source "$1/copies-lib.sh"; copies_project "$1"; copies_hold 4; : > "$2"; for (( i = 0; i < 1200; i++ )); do sleep 0.1; done' _ "$LAUNCHER" "$TMP/held" 2>/dev/null &
