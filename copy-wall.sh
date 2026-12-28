@@ -91,7 +91,7 @@ HIDDEN=(.ssh .aws .gnupg .azure .kube .docker .netrc .git-credentials .password-
 # in a variable as well (GITHUB_TOKEN, what sandbox.local.env sets). git's settings by number
 # go in without those that can hold a login: see vars_in().
 ADMITTED=' PATH HOME USER LOGNAME SHELL LANG LC_* TERM TZ XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
-  GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR '
+  GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_LFS_SKIP_SMUDGE GIT_ATTR_NOSYSTEM DEVELOPER_DIR SANDBOX_COPIES_MINUTES '
 
 # ── Inside ───────────────────────────────────────────────────────────────────
 # copy-wall.sh --inside <3, or the pipe that leads out> <word> <two processes outside, or -> <folder that may not be written to>… -- <program> [<argument>…]

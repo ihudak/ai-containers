@@ -29,6 +29,7 @@ container:
 | `SANDBOX_COPIES_DIR` | The folder on this machine where the copies are, as a full path. Machine-only: set it in `sandbox.local.env` or the shell; `sandbox.env` cannot. | `~/ai-containers-copies` | — |
 | `SANDBOX_COPIES_IGNORED` | `off` leaves the files that git ignores (`.env`, `node_modules`) out of new copies. | `on` | — |
 | `SANDBOX_COPIES_WALL` | Whether what makes a copy runs behind a second wall: it can write to the new copy alone, and has no network. If this machine can never build the wall, `on` goes on without it, with a `WARNING:`, and `must` stops the launch. `off` never builds it. Machine-only: set it in `sandbox.local.env` or the shell; `sandbox.env` cannot. See [The second wall](container-copies.md#the-second-wall). | `on` | — |
+| `SANDBOX_COPIES_MINUTES` | How many minutes the making of one copy may take, from 1 to 1440. When they are over, there is no copy and no launch. Any other value stops the launch. Machine-only: set it in `sandbox.local.env` or the shell; `sandbox.env` cannot. | `60` | — |
 | `SANDBOX_UID` / `SANDBOX_GID` / `SANDBOX_USER` / `SANDBOX_GROUP` | Override the container user identity. | detected from host (`id`) | forwarded |
 | `REPOS` | Space-separated **registered** repo volumes to attach under `/workspace/<name>`; append `:ro` (default), `:rw`, or `:rwcopy`. Register first with `./repo.sh add`. | none | mount |
 | `REPO_BACKEND` | How a repo is backed: `auto` \| `volume` \| `bind` (chosen at `repo.sh add` time). | `auto` | — |

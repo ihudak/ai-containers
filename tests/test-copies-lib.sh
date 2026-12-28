@@ -14,7 +14,7 @@
 # how the library starts it. TEST_COPIES_WALL=on makes all of them inside: on a Mac, or with
 # a real docker, which the fake one then asks for that alone.
 set -uo pipefail
-unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_COPIES_WALL SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
+unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_COPIES_WALL SANDBOX_COPIES_MINUTES SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
   REPO_SEED_IMAGE SELINUX_LABEL XDG_CONFIG_HOME CDPATH
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -1109,6 +1109,25 @@ for how in yes ON 1 ' on'; do
   is "wall: [$how] is refused" "1|" "$RC|$(ls -A "$P/4" 2>/dev/null)"; says "wall: [$how]: and named" "ERROR: SANDBOX_COPIES_WALL takes on, off or must; it is: $how"
 done
 
+# How long it may take is copy-make.sh's to keep, and the launcher's to hand on. An engine whose
+# copy-make.sh says what it was given, and makes nothing.
+mkdir "$TMP/mins"; cp -R "$TMP/paper/." "$TMP/mins/"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${SANDBOX_COPIES_MINUTES-not set}" > "$TMP/minutes"; echo "ERROR: for some reason" >&2; exit 1\n' > "$TMP/mins/copy-make.sh"
+minutes() { world; rm -f "${TMP:?}/minutes"; ENG="$TMP/mins" lib "${1:-}"' copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"; }   # [<code before>]
+for how in on off; do
+  export SANDBOX_COPIES_WALL="$how"
+  minutes; is "minutes: wall $how: nothing is handed on where nothing is set" "not set" "$(cat "$TMP/minutes")"
+  SANDBOX_COPIES_MINUTES=90 minutes; is "minutes: wall $how: what the environment has" 90 "$(cat "$TMP/minutes")"
+  minutes 'SANDBOX_COPIES_MINUTES=1440;'; is "minutes: wall $how: also where nobody exported it" 1440 "$(cat "$TMP/minutes")"
+  for text in 0 060 1441 99999999999999999999 1.5 5m -5 ' 5' x; do
+    SANDBOX_COPIES_MINUTES="$text" minutes
+    is "minutes: wall $how: [$text] is refused, and nothing is started" "1|" "$RC|$(ls -A "$P/1" 2>/dev/null)$(cat "$TMP/minutes" 2>/dev/null)"
+    says "minutes: wall $how: [$text]: and named" "ERROR: SANDBOX_COPIES_MINUTES takes a whole number of minutes from 1 to 1440; it is: $text"
+  done
+done
+export SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
+SANDBOX_COPIES_MINUTES="" minutes; is "minutes: an empty one is none" "ERROR: for some reason" "$(grep ERROR "$TMP/err")"
+
 # No wall to be had here.
 paper 'printf "docker has gone\nBring it back.\n" >&2; exit 125'
 world
@@ -1269,6 +1288,7 @@ world; lib 'copies_pick ""; copies_ensure 1 "$1/gone" /workspace/x' "$O"; go_on 
 world; lib 'copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "the set is not this launch's"
 world; SANDBOX_COPIES_IGNORED=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a wrong SANDBOX_COPIES_IGNORED"
 world; SANDBOX_COPIES_WALL=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a wrong SANDBOX_COPIES_WALL"
+world; SANDBOX_COPIES_MINUTES=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a wrong SANDBOX_COPIES_MINUTES"
 world; lib 'copies_pick ""; : > "$COPIES_PROJECT/.sets/1/container"; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a folder cannot be made"
 world; lib 'copies_pick ""; r="$COPIES_PROJECT/.sets/1"; mkdir "$r/container"; chmod 500 "$r"; rc=0; copies_ensure 1 "$1/specs" /workspace/x || rc=$?; chmod 700 "$r"; exit "$rc"' "$O"; go_on "it cannot be recorded"; says "go_on: it cannot be recorded: and that is the reason" "nothing can be recorded in"
 world; lib 'copies_pick ""; _seed_proc() { :; }; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "the system does not say when a process began"
