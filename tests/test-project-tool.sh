@@ -576,9 +576,9 @@ ok "mv stops where a launch makes the project's first set meanwhile" bash -c '[ 
 
 # gc, of a set that somebody has.
 world; mkproj "$W/pr"; mkset "$W/pr" 1 "$W/pr"; rm -rf "${W:?}/pr"; mkdir "$W/else"     # an empty folder could be a disk that is not there
-for f in "echo web-1:in use by web-1" "return 1:it could not be taken"; do
-  ( source "$P"; copies_hold() { return 1; }; eval "copies_holder() { ${f%%:*}; }"; cmd_gc --yes ) > "$TMP/out" 2>&1 < /dev/null
-  ok "gc keeps a set that it cannot take, and says why: ${f#*:}" bash -c 'grep -qE "set 1 +.* — kept: $2\$" "$1"' _ "$TMP/out" "${f#*:}"
+for holder in "echo web-1:in use by web-1" "return 1:it could not be taken"; do
+  ( source "$P"; copies_hold() { return 1; }; eval "copies_holder() { ${holder%%:*}; }"; cmd_gc --yes ) > "$TMP/out" 2>&1 < /dev/null
+  ok "gc keeps a set that it cannot take, and says why: ${holder#*:}" bash -c 'grep -qE "set 1 +.* — kept: $2\$" "$1"' _ "$TMP/out" "${holder#*:}"
 done
 
 printf 'not/a/whole/path\n' > "$COP/pr/.sets/project"
