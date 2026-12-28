@@ -1,0 +1,20 @@
+# case: 465-git-internals-read-only
+# what: a link that the session left in a .git is not named when the container has
+#       ended. No mount holds most of the files that the host's git writes there by
+#       name, so the user's next commit or fetch goes through the link, with no word.
+#
+#       Expected: "at the end the launcher names the link in .git, and where it
+#       leads" and "and the one in the submodule's git directory" FAIL. The refusals,
+#       the config and the commits of the host still PASS.
+diff --git a/sandbox.sh b/sandbox.sh
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -8411,7 +8411,7 @@
+     lim="${AI_CONTAINERS_RESCAN_SECONDS:-30}"; [[ "$lim" =~ ^[0-9]{1,6}$ ]] || lim=30
+     deadline=$(( SECONDS + 10#$lim ))
+     # First the links in the git directories of the launch: the next fetch goes through them.
+-    _git_links_left "$(( deadline - SECONDS ))" ${_git_lnk_starts[@]+"${_git_lnk_starts[@]}"}
++    :
+     for si in "${!_git_scan_srcs[@]}"; do
+       src="${_git_scan_srcs[si]}"; _gdi_dst="${_git_scan_dsts[si]:-}"
+       if (( SECONDS >= deadline )); then printf 'C\0\0\0'; break; fi
