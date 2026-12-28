@@ -1875,7 +1875,9 @@ SESSION
   if [[ "$HOME_DIR/copies" -ef "$HOME_DIR/Copies" ]]; then
     printf '/usr/bin/find "%s" -flags +uchg -print > "%s/locked"\n' "$HOME_DIR/Copies" "$FAKE" > "$FAKE/session"
     launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="$HOME_DIR/copies" restricted ..
-    is "locked: the folder for the copies in other letters: they are as well" 6 "$(grep -c . "$FAKE/locked")"
+    # Below .git as above, and the file .git in the submodule's folder.
+    is "locked: the folder for the copies in other letters: they are as well" "$(printf '.git/%s ' $all)lib/.git" \
+      "$(sed 's#^.*/bookstore/1/bookstore/##' "$FAKE/locked" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
     is "locked: and are not afterwards" "0 " "$RC $(/usr/bin/find "$HOME_DIR/Copies" -flags +uchg -print)"
     rm "$FAKE/session"
   fi
