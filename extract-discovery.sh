@@ -292,7 +292,8 @@ fi
 if stat -c '%i' / >/dev/null 2>&1; then _ed_gnu=1; else _ed_gnu=0; fi
 _ed_to=()
 if command -v timeout >/dev/null 2>&1; then _ed_to=(timeout 10)
-elif command -v gtimeout >/dev/null 2>&1; then _ed_to=(gtimeout 10); fi
+elif command -v gtimeout >/dev/null 2>&1; then _ed_to=(gtimeout 10)
+elif command -v perl >/dev/null 2>&1; then _ed_to=(perl -e "$_ac_perl_timeout" 10); fi
 _ed_copies="$(mktemp -d)" || die "cannot make a temporary directory."
 trap 'rm -rf -- "$_ed_copies"' EXIT
 # _ed_copy <name> <copy>: run in the list's directory, the bytes of <name>

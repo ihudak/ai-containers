@@ -599,7 +599,7 @@ if [[ ! -f "$projects_conf" ]]; then
 fi
 
 count=0
-while IFS= read -r line || [[ -n "$line" ]]; do
+while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
   # Skip blank lines and comments
   [[ -z "$line" || "$line" == \#* ]] && continue
   sync_one "$line"

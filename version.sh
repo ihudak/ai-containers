@@ -226,9 +226,12 @@ _ver_git_version() (
   # removed on every way out of this subshell, a SIGPIPE at the answer's printf
   # included; git runs in it too, further down.
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-version.XXXXXX" 2>/dev/null)" || exit
+  [[ "$tmp" == /* ]] || tmp="$PWD/$tmp"
   trap 'rm -rf "$tmp"' EXIT
   _ver_dir="$tmp"
   d="$(cd "$dir" 2>/dev/null && pwd -P)" || exit
+  # From here on, git too, from / (sandbox.sh: `_rd_run()` says why).
+  cd / || exit
   while [[ ! -e "$d/.git" ]]; do
     [[ -n "$d" ]] || exit
     d="${d%/*}"

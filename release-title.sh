@@ -47,18 +47,18 @@ die() { printf 'release-title: %s\n' "$1" >&2; exit 1; }
 tag="${1:-}"
 [[ -n "$tag" ]] || die "usage: release-title.sh <tag>"
 
-git rev-parse --git-dir >/dev/null 2>&1 || die "not a git repository"
+own_git rev-parse --git-dir >/dev/null 2>&1 || die "not a git repository"
 
 # The object the tag NAME resolves to. `<tag>^{}` would peel straight through to
 # the commit and lose the distinction this whole script turns on.
-kind="$(git cat-file -t "refs/tags/$tag" 2>/dev/null)" \
+kind="$(own_git cat-file -t "refs/tags/$tag" 2>/dev/null)" \
   || die "no such tag: $tag — the release title cannot be derived from a tag that is not here (a shallow fetch that omitted tag objects looks exactly like this)"
 
 case "$kind" in
   tag)
     # Annotated. `%(contents:subject)` is the first line of the message, which
     # is the convention `git tag -m` already produces.
-    subject="$(git tag -l --format='%(contents:subject)' "$tag" 2>/dev/null | head -1)"
+    subject="$(own_git tag -l --format='%(contents:subject)' "$tag" 2>/dev/null | head -1)"
     # Trim, then decide: an annotated tag with an EMPTY message is a real thing
     # (`git tag -a v1 -m ""`), and it should fall back rather than publish a
     # blank title.

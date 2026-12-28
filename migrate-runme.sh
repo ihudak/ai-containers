@@ -63,7 +63,7 @@ target_conf="${projects_conf_arg:-$default_projects_conf}"
 
 if [[ ${#paths[@]} -eq 0 ]]; then
   [[ -f "$target_conf" ]] || { printf 'ERROR: no projects.conf at %s and no paths given\n' "$target_conf" >&2; exit 1; }
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     [[ -z "$line" || "$line" == \#* ]] && continue
     paths+=("$line")
   done < "$target_conf"
@@ -76,7 +76,7 @@ count_skipped=0
 # associative array `vals`. A bare `export GITHUB_TOKEN` (no `=`, from the
 # gh-token bootstrap block every generation of runme.sh carries) never matches.
 parse_exports() {
-  local file="$1" line key val
+  local LC_ALL=C file="$1" line key val             # =~ matches no half letter elsewhere
   vals=()
   while IFS= read -r line; do
     [[ "$line" =~ ^export\ ([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
@@ -101,7 +101,7 @@ parse_exports() {
 # commented-out alternative (e.g. "#./sandbox.sh restricted @app") is ignored —
 # regex anchors on '.' at line start, which a leading '#' never satisfies.
 parse_invocation() {
-  local file="$1" line
+  local LC_ALL=C file="$1" line
   build_nocache=0
   mode=""
   workdir=""

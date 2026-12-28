@@ -116,7 +116,7 @@ _prj_q() { _ac_term "$(printf '%q' "$1")"; }
 prj_roots() {
   [[ -f "$prj_conf" ]] || return 0
   local line k
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     k="$(_prj_key "$line")"
     [[ -n "$k" && "$k" != "#"* ]] || continue
     printf '%s\n' "$k" 2>/dev/null || return 0
@@ -134,7 +134,7 @@ prj_resolve() {
   [[ -d "$arg" ]] && phys="$(cd "$arg" 2>/dev/null && pwd -P)" || true
 
   local roots=() root
-  while IFS= read -r root; do roots+=("$root"); done < <(prj_roots)
+  while LC_ALL=C IFS= read -r root; do roots+=("$root"); done < <(prj_roots)
 
   # 1. the same physical directory
   if [[ -n "$phys" ]]; then
@@ -257,7 +257,7 @@ _prj_edit() {
   if [[ -f "$file" ]]; then
     { while :; do
         nl=1
-        IFS= read -r line || { nl=0; [[ -n "$line" ]] || break; }
+        LC_ALL=C IFS= read -r line || { nl=0; [[ -n "$line" ]] || break; }
         cr=""; [[ "$line" == *$'\r' ]] && cr=$'\r'
         k="$(_prj_key "$line")"
         case "$op" in
@@ -445,12 +445,17 @@ _prj_sets_unnamed() {
 # count, unless with any. rc 1 when docker could not list them.
 _prj_sets_containers() {
   local out label owner name own
+  local -a labels
   out="$(docker ps --filter label=ai-containers.copyset \
     --format '{{.Label "ai-containers.copyset"}}|{{.Label "ai-containers.owner"}}|{{.Names}}' 2>/dev/null)" || return 1
   own="$(prj_owner)" || own=""
   while IFS='|' read -r label owner name; do
-    [[ -n "$name" && "${label%/*}" == "${COPIES_PROJECT##*/}" ]] || continue
-    if [[ -n "${1:-}" || -z "$owner" || -z "$own" || "$owner" == "$own" ]]; then printf '%s|%s\n' "${label##*/}" "$name"; fi
+    [[ -n "$name" ]] && [[ -n "${1:-}" || -z "$owner" || -z "$own" || "$owner" == "$own" ]] || continue
+    # Several sets, with a comma between them, where a launch without copies was given them.
+    IFS=, read -r -a labels <<< "$label"
+    for label in "${labels[@]}"; do
+      [[ "${label%/*}" != "${COPIES_PROJECT##*/}" ]] || printf '%s|%s\n' "${label##*/}" "$name"
+    done
   done <<< "$out"
 }
 
@@ -494,7 +499,9 @@ _prj_sets_take() {
     case "$rc" in
       0) continue ;;
       1) who="$(copies_holder "$n")" || who="a launch"
-         printf 'ERROR: set %s of this project'"'"'s copies is in use by %s. End that first; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
+         who="$(copies_is "$who")"
+         [[ "$who" != 'in use by '* ]] || who+=". End that first"
+         printf 'ERROR: set %s of this project'"'"'s copies is %s; nothing was %s.\n' "$n" "$who" "$1" >&2 ;;
       *) printf '       Nothing was %s.\n' "$1" >&2 ;;
     esac
     exit 1
@@ -682,7 +689,7 @@ prj_workcopies() {
   own="$(prj_owner)" || own=""
   # Registered projects inside this one. The same directory registered under
   # another spelling is this one, not a deeper one.
-  while IFS= read -r r; do
+  while LC_ALL=C IFS= read -r r; do
     r="$(_prj_strip "$r")"; rp="$(_prj_phys "$r")"
     [[ "$rp" != "${forms[1]}" ]] || continue
     for f in "$r" "$rp"; do
@@ -956,14 +963,14 @@ prj_unused_shared() {
   local -A used=()
   root="$(_prj_strip "$1")"; dot="$root/.ai-containers"; rootp="$(_prj_phys "$root")"
   _prj_has_env "$dot" || return 0
-  while IFS= read -r r; do
+  while LC_ALL=C IFS= read -r r; do
     r="$(_prj_strip "$r")"
     # This project under another spelling is not another project.
     [[ "$(_prj_phys "$r")" != "$rootp" ]] || continue
     [[ -d "$r/.ai-containers" ]] || continue
-    while IFS= read -r what; do used["$what"]=1; done < <(_prj_shared "$r/.ai-containers")
+    while LC_ALL=C IFS= read -r what; do used["$what"]=1; done < <(_prj_shared "$r/.ai-containers")
   done < <(prj_roots)
-  while IFS= read -r what; do
+  while LC_ALL=C IFS= read -r what; do
     [[ -z "${used["$what"]+x}" ]] || continue
     # The names come from the project's files, which the agent can write.
     name="$(_ac_term "${what#* }")"
@@ -984,7 +991,7 @@ prj_unused_shared() {
 _prj_ip_path() {
   local line
   [[ -n "$1" && -f "$image_projects_file" && -r "$image_projects_file" ]] || return 0
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "${line%%|*}" == "$1" ]]; then printf '%s' "${line#*|}"; return 0; fi
   done < "$image_projects_file"
   return 0
@@ -1107,7 +1114,7 @@ cmd_rm() {
   done
   local n text
   local -a sets=() set_texts=() sets_work=()
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     kept+=("  copies      $(_ac_term "$line") — kept: its file .sets/project does not say which project it belongs to")
   done < <(_prj_sets_unnamed "$PRJ_DOT")
   mapfile -t sets < <(copies_sets)
@@ -1240,7 +1247,7 @@ cmd_rm() {
 # _prj_registered <root>: <root> is a line of projects.conf, as prj_roots reads it.
 _prj_registered() {
   local r
-  while IFS= read -r r; do
+  while LC_ALL=C IFS= read -r r; do
     if [[ "$r" == "$1" ]]; then return 0; fi
   done < <(prj_roots)
   return 1
@@ -1253,7 +1260,7 @@ _prj_registered() {
 _prj_registered_as() {
   local r d dp
   d="$(_prj_strip "$1")"; dp="$(_prj_phys "$d")"
-  while IFS= read -r r; do
+  while LC_ALL=C IFS= read -r r; do
     if [[ "$(_prj_strip "$r")" == "$d" || "$(_prj_phys "$r")" == "$dp" ]]; then printf '%s' "$r"; return 0; fi
   done < <(prj_roots)
   return 1
@@ -1314,7 +1321,7 @@ _prj_dev() {
 # cannot be read.
 _prj_tree() (
   cd -P -- "$1" 2>/dev/null || exit 1
-  find . -print0 | while IFS= read -r -d '' p; do
+  find . -print0 | while LC_ALL=C IFS= read -r -d '' p; do
     if [[ -L "$p" ]]; then t="$(readlink "$p")" || exit 1; printf 'l %q %q\n' "$p" "$t"
     elif [[ -d "$p" ]]; then printf 'd %q\n' "$p"
     elif [[ -f "$p" ]]; then t="$(cksum < "$p")" || exit 1; printf 'f %q %s\n' "$p" "$t"
@@ -1662,7 +1669,7 @@ _prj_mounts_rewrite() {
   local line t u done=0 inval=0 skip=0 pre
   local open_re='^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*="[[:space:]]*$'
   local em_re='^[[:space:]]*(export[[:space:]]+)?EXTRA_MOUNTS='
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     t="${line%$'\r'}"
     if (( inval )); then
       u="${t#"${t%%[![:space:]]*}"}"; u="${u%"${u##*[![:space:]]}"}"
@@ -2222,7 +2229,7 @@ cmd_mv() {
       printf '  copies      %s (its %d set(s) of copies; the folder keeps its name)\n' "$(_ac_term "$sets_from")" "$n_sets"
     else printf '  copies      %s → %s (its %d set(s) of copies)\n' "$(_ac_term "$sets_from")" "$(_ac_term "$sets_to")" "$n_sets"; fi
   fi
-  while IFS= read -r line; do
+  while LC_ALL=C IFS= read -r line; do
     printf '  copies      %s — stays: its file .sets/project does not say which project it belongs to\n' "$(_ac_term "$line")"
   done < <(_prj_sets_unnamed "$old_dot")
   # gc removes the copies of a launch directory that is gone, and a project
@@ -2481,6 +2488,10 @@ _prj_mv_interrupted() {
     exit "$1"
   fi
   _prj_sets_back
+  # What follows asks docker, which can hang. A signal has to end that again, and that
+  # alone: this goes on, and names the working copy that stays. The EXIT trap ignores
+  # signals anew.
+  trap ':' INT TERM HUP
   if (( _prj_mv_undo )); then
     _prj_mv_undo=0
     undo=(${_prj_mv_made[@]+"${_prj_mv_made[@]}"})
@@ -2596,13 +2607,13 @@ _prj_id_images() {
 _prj_copies_dirs() {
   local r d known
   local -a dirs=()
-  while IFS= read -r d; do
+  while LC_ALL=C IFS= read -r d; do
     for known in ${dirs[@]+"${dirs[@]}"}; do [[ ! "$known" -ef "$d" ]] || continue 2; done
     dirs+=("$d"); printf '%s\n' "$d"
   done < <({
     copies_dir || true
     SANDBOX_COPIES_DIR="" copies_dir || true
-    while IFS= read -r r; do
+    while LC_ALL=C IFS= read -r r; do
       r="$(_prj_strip "$r")/.ai-containers"
       if [[ -d "$r" ]]; then SANDBOX_COPIES_DIR="$(prj_env "$r" SANDBOX_COPIES_DIR)" copies_dir || true; fi
     done < <(prj_roots)
@@ -2659,7 +2670,7 @@ cmd_gc() {
   if why="$(_prj_reg_bad "$prj_conf")"; then
     kept+=("  registry    $(_ac_term "$prj_conf") — not read: $why")
   else
-    while IFS= read -r r; do
+    while LC_ALL=C IFS= read -r r; do
       [[ -z "${seen["$r"]+x}" ]] || continue
       seen["$r"]=1
       root="$(_prj_strip "$r")"; dot="${root%/}/.ai-containers"; t="$(_ac_term "$r")"
@@ -2685,7 +2696,7 @@ cmd_gc() {
   if why="$(_prj_reg_bad "$image_projects_file")"; then
     kept+=("  registry    $(_ac_term "$image_projects_file") — not read: $why")
   elif [[ -f "$image_projects_file" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
+    while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
       line="${line%$'\r'}"
       [[ "$line" == *'|'* && "$line" != '#'* ]] || continue
       id="${line%%|*}"; path="${line#*|}"
@@ -2794,7 +2805,7 @@ cmd_gc() {
   local dir f n rc who text held hint nodocker
   local -A with=()
   local -a sets=() sf=() sf_go=() sf_work=() sf_gone=() sf_ask=()
-  while IFS= read -r dir; do
+  while LC_ALL=C IFS= read -r dir; do
     for f in "$dir"/*/; do
       f="${f%/}"; t="$(_ac_term "$f")"
       [[ -d "$f/.sets" && ! -L "$f" && ! -L "$f/.sets" ]] || continue
@@ -2822,7 +2833,7 @@ cmd_gc() {
           rc=0; copies_hold "$n" || rc=$?
           if (( rc != 0 )); then
             why="it could not be taken"
-            if who="$(copies_holder "$n")"; then why="in use by $who"; fi
+            if who="$(copies_holder "$n")"; then why="$(copies_is "$who")"; fi
           fi
         fi
         if [[ -n "$why" ]]; then

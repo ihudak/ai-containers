@@ -32,6 +32,17 @@ for v in config commondir; do
   ( exec 3<>"$PROJ/ff65/.git/$v" ) 2>/dev/null; rm -rf "$PROJ/ff65"
 done
 
+# ── G352: the launcher's git starts from / ──────────────────────────────────
+# asdf and others put a stand-in for git into PATH, which reads in the folder it is started in,
+# and in all above it, which git to run; the launcher is started in the project.
+mkdir "$TMP/bin352"; real352="$(command -v git)"
+printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$PWD" "$*" >> "%s"\nexec "%s" "$@"\n' "$TMP/ran352" "$real352" > "$TMP/bin352/git"; chmod +x "$TMP/bin352/git"
+PATH="$TMP/bin352:$PATH" DOCS_PATH="$PROJ" launch ..
+[[ "$LAUNCH_RC" == 0 && "$(wc -l < "$TMP/ran352")" -gt 5 && "$(grep -c 'ls-files' "$TMP/ran352")" -gt 0 && "$(grep -c 'config --file' "$TMP/ran352")" -gt 3 && -z "$(grep -v $'^/\t' "$TMP/ran352")" ]] \
+  && pass "G352 every git of a launch is started in /" \
+  || fail "G352 git started elsewhere (rc=$LAUNCH_RC; $(wc -l < "$TMP/ran352") in all; $(grep -v $'^/\t' "$TMP/ran352" | head -3 | tr '\n' ' '))"
+rm -rf "$TMP/bin352" "$TMP/ran352"
+
 # ── G66-G69: a read-only bind does not make a FIFO read-only ────────────────
 # On Linux a FIFO under a read-only bind can still be opened for writing, so the
 # agent could feed the host's git a config through any FIFO in what the launcher
@@ -120,6 +131,60 @@ if [[ -n "$(_timeout_prefix)" ]]; then
     || fail "G84 a FIFO read took ${d84}s"
 else
   printf 'SKIP: G84 — no timeout or gtimeout here\n'
+fi
+# ── G351: with no timeout(1), perl keeps the time ───────────────────────────
+# A Mac before macOS 27 has none of its own, and nothing bounded a read there: a config made
+# endless, or swapped for a FIFO, held the launch for ever. What the bound does is what
+# timeout(1) does: the command's own output and status, or 124 where it was ended.
+if command -v perl >/dev/null 2>&1; then
+  mkdir "$TMP/bin351" && for p351 in /usr/bin/* /bin/* "$(command -v bash)"; do
+    case "${p351##*/}" in timeout|gtimeout|gnutimeout) continue ;; esac
+    [[ -e "$TMP/bin351/${p351##*/}" ]] || ln -s "$p351" "$TMP/bin351/${p351##*/}"
+  done
+  mkfifo "$TMP/f351"
+  # Nothing here may wait for ever where the bound does not work: after 30 s somebody opens it.
+  ( for _ in 1 2; do sleep 30; ( exec 3<>"$TMP/f351" ); done ) >/dev/null 2>&1 & opener351=$!
+  got351="$(PATH="$TMP/bin351"; source "$ENGINE/sandbox-common.sh" >/dev/null 2>&1; _tp_cmd="" _tp_path=$'\n'
+    read -r -a t <<< "$(_timeout_prefix 2)"
+    printf '%s %s|' "${t[0]}" "${#t[@]}"
+    "${t[@]}" printf '%s,' 'a  b' $'\xff' ''; printf '%s|' "$?"
+    "${t[@]}" sh -c 'exit 3'; printf '%s|' "$?"
+    "${t[@]}" sh -c 'kill -9 $$' 2>/dev/null; printf '%s|' "$?"
+    "${t[@]}" no-such-command-351 2>/dev/null; printf '%s|' "$?"
+    printf in | "${t[@]}" cat; SECONDS=0; "${t[@]}" cat "$TMP/f351"; printf '|%s|%s' "$?" "$(( SECONDS < 20 ))")"
+  [[ "$got351" == $'perl 4|a  b,\xff,,0|3|137|127|in|124|1' ]] \
+    && pass "G351 with no timeout(1), perl bounds a read as it would" \
+    || fail "G351 the bound with no timeout(1) (got: $(printf %q "$got351"))"
+  # With what the command has started itself, as timeout(1) does; and Ctrl-C still ends all of it,
+  # though the command is in a process group of its own then.
+  left351() { ps -axo args= 2>/dev/null | grep -cxF -- "sleep $1"; }
+  mapfile -t t351 < <(PATH="$TMP/bin351"; source "$ENGINE/sandbox-common.sh" >/dev/null 2>&1; _tp_cmd="" _tp_path=$'\n'
+    read -r -a t <<< "$(_timeout_prefix 1)"; printf '%s\n' "${t[@]}")
+  "${t351[@]}" sh -c 'sleep 351 & wait'; rc351=$?
+  for (( i = 0; i < 100; i++ )); do (( $(left351 351) )) || break; sleep 0.05; done
+  [[ "$rc351 $(left351 351)" == '124 0' ]] && pass "G351 … and what the command has started goes with it" \
+    || fail "G351 what the command has started (rc=$rc351, left: $(left351 351))"
+  # The script that waits for it has to end too, and bash goes on after a command that has dealt
+  # with a Ctrl-C itself. A test that runs in the background would hand on that it is ignored.
+  set -m
+  # shellcheck disable=SC2016  # for the other shell, and for perl
+  perl -e '$SIG{INT}=q(DEFAULT);exec(@ARGV)' bash -c '"$@"; echo went on > "$0"' "$TMP/on351" \
+    "${t351[@]:0:${#t351[@]}-1}" 60 sh -c 'sleep 352 & wait' & c351=$!; set +m
+  for (( i = 0; i < 200; i++ )); do (( ! $(left351 352) )) || break; sleep 0.05; done
+  up351="$(left351 352)"
+  if [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$c351"$'\n'* ]]; then kill -INT -- "-$c351"; fi
+  wait "$c351" 2>/dev/null
+  for (( i = 0; i < 100; i++ )); do (( $(left351 352) )) || break; sleep 0.05; done
+  [[ "$up351 $(left351 352)" == '1 0' && ! -e "$TMP/on351" ]] && pass "G351 … and with a Ctrl-C, which ends the script as well" \
+    || fail "G351 a Ctrl-C (there before: $up351, left: $(left351 352); the script $(cat "$TMP/on351" 2>/dev/null || echo ended))"
+  got351="$(PATH="$TMP/bin351"; source "$ENGINE/sandbox-common.sh" >/dev/null 2>&1; _tp_cmd="" _tp_path=$'\n' _rd_init="" _rd_dir="" _rd_tp=()
+    SECONDS=0; TMPDIR="$TMP" _rd_run "$TMP/f351" cat "$TMP/f351"; printf '%s|%s' "$?" "$(( SECONDS < 20 ))"; rm -rf "$_rd_dir")"
+  [[ "$got351" == '1|1' ]] && pass "G351 … and a launch's read of a FIFO is cut off with it" \
+    || fail "G351 a launch's read with no timeout(1) (got: $got351)"
+  kill "$opener351" 2>/dev/null
+  rm -rf "$TMP/f351" "$TMP/bin351"
+else
+  printf 'SKIP: G351 — no perl here\n'
 fi
 
 # ── G86: a read cut off by its bound refuses the launch, it is not "unset" ──

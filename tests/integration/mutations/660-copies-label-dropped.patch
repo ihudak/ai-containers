@@ -1,0 +1,16 @@
+# case: 660-copies-two-at-once
+# what: the container of a set does not carry its label, so only the launcher's own record shows the set as taken, and nothing does once that launcher is gone: the refusal of --copy says 'in use by a launch' and names no container
+#
+diff --git a/sandbox.sh b/sandbox.sh
+index 60dfef52..d89889a0 100755
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -10227,7 +10227,7 @@ run_container() {
+   # set as taken until the container runs (_launch_copies_give_back waits for that).
+   # A launch without copies that mounts sets by hand has them as well. All of them are in the one
+   # label, a comma between them: of two with one name docker keeps the last.
+-  if [[ -n "$_launch_set" ]]; then _run_ownlab+=(--label "ai-containers.copyset=${COPIES_PROJECT##*/}/$_launch_set")
++  if [[ -n "$_launch_set" ]]; then : # MUTATION: the container does not say which set it has
+   elif (( ${#_launch_held[@]} > 0 )); then
+     printf -v _run_sets '%s/%s,' "${_launch_held[@]##*/}"
+     _run_ownlab+=(--label "ai-containers.copyset=${_run_sets%,}")

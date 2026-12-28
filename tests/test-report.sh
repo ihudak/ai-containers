@@ -566,6 +566,13 @@ run "$CTLB/ai-containers-report.sh" "$CTLB" "$CTLB2"
   && pass "PRJ-15 the table and its notes carry no control character from a project's files to the terminal" \
   || fail "PRJ-15 the table ($(grep -n 'ctl' <<<"$OUT" | od -c | head -4 | tr '\n' ' '))"
 
+# A path that ends in half a letter, as Latin-1 ones do, hides no project after it.
+LATB="$TMP/latin/base"; mk_base "$LATB"; printf '%s\n' "$TMP/latin/caf"$'\xe9' >> "$LATB/projects.conf"
+mk_proj "$LATB" "$TMP/latin/after" default DISCOVERY 2.0
+LC_ALL="$(p_utf8)" run "$LATB/ai-containers-report.sh"
+[[ "$OUT" == *"2 registered project(s)."* ]] && pass "a project behind a path in Latin-1 is in the report" \
+  || fail "a project behind a path in Latin-1 (rc=$RC): $(LC_ALL=C cat -v <<<"$OUT")"
+
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then
   printf 'test-report.sh: all checks passed\n'; exit 0

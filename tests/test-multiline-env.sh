@@ -436,5 +436,12 @@ PATH="$TMP/shim25:$PATH" convert "$P25"
   || fail "a write of sandbox.local.env that fails (rc=$rc): $out"
 ends "… and the run exits 1" 1 "Converted: 0  Skipped: 0  Failed: 1"
 
+# A path in Latin-1: its é is half a letter in UTF-8, and =~ matched no list that held one.
+P26="$(new_project latin)"; F26="$P26/.ai-containers/sandbox.local.env"
+printf 'EXTRA_MOUNTS="/caf\351 /b"\n' > "$F26"
+LC_ALL="$(p_utf8)" convert "$P26"
+[[ "$(cat "$F26")" == $'EXTRA_MOUNTS="\n  /caf\xe9\n  /b\n"' ]] && pass "a list with a path in Latin-1 is converted" \
+  || fail "a list with a path in Latin-1 (rc=$rc): $(LC_ALL=C cat -v "$F26")"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

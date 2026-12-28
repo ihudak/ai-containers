@@ -439,6 +439,10 @@ r="$( source "$P"; if prj_running "$W/pr"; then printf 'rc=0'; else printf 'rc=%
 ok "prj_running finds a container that works in a set by its label alone, unless another project's or another home's" \
   [ "$r" = $'old (set 4)\npr-2-4711 (set 2)\nrc=0' ]
 ok "  … with one question to docker" bash -c '[ "$(grep -c "label=ai-containers.copyset" "$1")" = 1 ]' _ "$DOCKER_LOG"
+printf 'by-hand|img|/elsewhere\n' > "$FAKE_RUNNING"; printf 'prx/1,pr/2,pr/5|%s|by-hand\n' "$OWN" > "$FAKE_SETS"
+r="$( source "$P"; prj_running "$W/pr" )"
+ok "  … and one that was given several sets by hand, for each of them" [ "$r" = $'by-hand (set 2)\nby-hand (set 5)' ]
+printf 'pr/2|%s|pr-2-4711\nprx/2|%s|stranger\npr/3|%s|theirs\npr/4||old\n' "$OWN" "$OWN" "$OTHER" > "$FAKE_SETS"
 printf 'pr-2-4711|img|%s/.ai-containers/.agent-blocked\n' "$W/pr" > "$FAKE_RUNNING"
 r="$( source "$P"; prj_running "$W/pr" )"
 ok "  … and names one that mounts the project's .ai-containers too once" [ "$r" = $'old (set 4)\npr-2-4711 (set 2)' ]

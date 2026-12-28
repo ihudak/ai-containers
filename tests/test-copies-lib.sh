@@ -9,8 +9,12 @@
 # Each case has a copies' folder of its own, filled from one pair of copies that
 # copy-make.sh made once, with the records written here by hand: the layout is a
 # contract, since later scripts read it.
+#
+# Copies are made without copy-wall.sh, which has a test of its own, but for the cases on
+# how the library starts it. TEST_COPIES_WALL=on makes all of them inside: on a Mac, or with
+# a real docker, which the fake one then asks for that alone.
 set -uo pipefail
-unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
+unset SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_COPIES_WALL SANDBOX_UID SANDBOX_GID SANDBOX_CONF \
   REPO_SEED_IMAGE SELINUX_LABEL XDG_CONFIG_HOME CDPATH
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -95,19 +99,29 @@ git() {
   esac
   command git "$@"
 }
+export SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}" REAL_DOCKER=""
+[[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)" || scaffold "no docker for TEST_COPIES_WALL"
 cd "$TMP/here" || scaffold "cd"
 export GIT_CEILING_DIRECTORIES="$TMP"
 git config --file "$TMP/gitconfig" protocol.file.allow always
 git config --file "$TMP/gitconfig" init.defaultBranch main
 
 # The engine is a copy, so that no sandbox.local.env of this checkout is read.
-command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
+command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copy-wall}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
   && command cp -R "$ENGINE_DIR/tools.d" "$ENG/" || scaffold "a copy of the engine"
+# A look has 30 s. Here copy-judge.sh runs on this machine and not in a container on Linux, and
+# on a busy Mac, where each process takes long to start, that is not enough for the small
+# repositories of this test either.
+sed 's/^_copies_limit=30 /_copies_limit=150 /' "$ENGINE_DIR/copies-lib.sh" > "$ENG/copies-lib.sh"
+is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib.sh" "$ENG/copies-lib.sh" | paste -sd ' ' -)"
+[[ "$is_limit" == '30 150' ]] && pass "a look has 30 s, and longer in this test" || scaffold "the limit of a look: $is_limit"
 
 # ── The fake docker ──────────────────────────────────────────────────────────
 # $FAKE/log         each call, one line
 # $FAKE/containers  what `docker ps` finds: <label>|<owner>|<name>
 # $FAKE/judges      containers of judges: <state><tab><id>|<owner>|<label>
+# $FAKE/copyings    the same of those that copy
+# $FAKE/copying-for  how often one of those is still there when it is asked: a line each time
 # $FAKE/bad         runs that it refused
 # $FAKE/hanging     the process of a run that hangs
 # and switches: silent, no-image, build-fails, dies, killed, hangs, no-done, during
@@ -118,6 +132,9 @@ set -uo pipefail
 { printf '%q ' "$@"; echo; } >> "$FAKE/log"
 bad() { printf '%s\n' "$1" >> "$FAKE/bad"; printf 'docker: %s\n' "$1" >&2; exit 125; }
 if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' >&2; exit 1; fi
+if [[ -n "$REAL_DOCKER" ]]; then
+  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+fi
 case "$1" in
   info) printf '[]\n' ;;
   ps) [[ "$*" == *--format* ]] || bad "ps: $*"
@@ -126,15 +143,21 @@ case "$1" in
         # <id>|<owner>|<label> of each judge's container, after its state, as --filter status= asks
         *'--filter label=ai-containers.judge '*)
           while IFS=$'\t' read -r state line; do [[ "$*" != *"--filter status=$state "* ]] || printf '%s\n' "$line"; done < "$FAKE/judges" ;;
+        # Containers that copy, which ran out or never ran, and those that run.
+        *'--all --filter label=ai-containers.copying '*)
+          while IFS=$'\t' read -r state line; do [[ "$*" != *"--filter status=$state "* ]] || printf '%s\n' "$line"; done < "$FAKE/copyings" ;;
+        'ps --filter label=ai-containers.copying='*)
+          [[ ! -s "$FAKE/copying-for" ]] || { cat "$FAKE/copying-for"; sed -i.old 1d "$FAKE/copying-for"; } ;;
         *) bad "ps: $*" ;;
       esac ;;
   image) [[ ! -e "$FAKE/no-image" ]] ;;
-  build) [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
+  build) printf '%s|%s\n' "${BUILDX_GIT_INFO-}" "${BUILDX_GIT_LABELS-}" > "$FAKE/buildx"
+         [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
          rm -f "${FAKE:?}/no-image" ;;
   rm) ;;
   run)
     shift
-    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" ignore="" mem="" swap="" pids="" mark="" of=""
+    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" lists="" ignore="" mem="" swap="" pids="" mark="" of=""
     while (( $# > 0 )); do
       from="" to="" how=""
       case "$1" in
@@ -161,6 +184,7 @@ case "$1" in
       [[ "$how" == ro && -e "$from" ]] || bad "a mount that is not read-only, or of nothing: $from:$to:$how"
       case "$to" in
         /copy-judge.sh) judge="$from" ;;
+        /walked) [[ -d "$from" && "$from" == */.sets/.asked.*.lists ]] || bad "lists that are none: $from"; lists="$from" ;;
         "$WS"/*) for p in "${placed[@]}"; do [[ "$p" != *$'\t'"$to" ]] || bad "Duplicate mount point: $to"; done
                  placed+=("$from"$'\t'"$to") ;;
         *) [[ -f "$from" && -z "$ignore" ]] || bad "a mount nobody knows: $from:$to"
@@ -171,7 +195,7 @@ case "$1" in
       [[ "${GIT_CONFIG_VALUE_0:-}" == "${ignore#*$'\t'}" ]] || bad "a mount that no setting names: $ignore"
       export GIT_CONFIG_VALUE_0="${ignore%%$'\t'*}"
     fi
-    [[ -n "$gone" && "$net" == none && -n "$ro" && "$tmpfs" == /tmp && "$user" == "$(id -u):$(id -g)" && -n "$name" && -n "$judge" ]] \
+    [[ -n "$gone" && "$net" == none && -n "$ro" && "$tmpfs" == /tmp && "$user" == "$(id -u):$(id -g)" && -n "$name" && -n "$judge" && -n "$lists" ]] \
       || bad "not shut in: $gone,$net,$ro,$tmpfs,$user,$name"
     [[ "$mem" == "${REPO_HELPER_MEMORY:-4g}" && "$swap" == "$mem" && "$pids" == 512 ]] || bad "not bounded: memory $mem, with swap $swap, processes $pids"
     [[ "$mark" =~ ^[A-Za-z0-9_.-]+/[0-9]+\ [^\ ]+$ && "$of" == sha256:* ]] || bad "nobody can tell whose judge this is: $mark, $of"
@@ -185,22 +209,14 @@ case "$1" in
     owner="$BASHPID"
     trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
     for p in "${placed[@]}"; do mkdir -p "$(dirname "${p#*$'\t'}")"; cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1; done
-    args=("${@//\/copy-judge.sh/$judge}")
+    # A mount shows the same files; here they are copied, and so all changed just now. What is
+    # later than a moment is in the lists, so nobody asks the copies for that.
+    args=("${@//\/copy-judge.sh/$judge}"); args=("${args[@]/#\/walked\//$lists/}")
     [[ "$TMPDIR" == /tmp ]] || bad "the judge has no folder to write to: $TMPDIR"
-    # A mount shows the same files; here they are copied, and so all changed just now. What was
-    # changed after the moment asked for is touched once more, and that moment is a new one.
-    changed() { stat -c %.9Z -- "$1" 2>/dev/null || stat -f %Fc -- "$1"; }
-    : > "$FAKE/vm/copied"; sleep 0.02
-    for (( i = 6; i < ${#args[@]}; i += 3 )); do
-      [[ -n "${args[i+2]}" ]] || continue
-      for p in "${placed[@]}"; do
-        [[ "${p#*$'\t'}" == "${args[i+1]}" ]] || continue
-        while IFS= read -r -d '' f; do
-          ! awk -v a="$(changed "${p%%$'\t'*}/$f")" -v b="${args[i+2]}" 'BEGIN { exit !(a + 0 > b + 0) }' || touch -h -r "${p#*$'\t'}/$f" "${p#*$'\t'}/$f"
-        done < <(cd "${p#*$'\t'}" && find . -name .git -prune -o ! -path . -print0)
-      done
-      args[i+2]="$(changed "$FAKE/vm/copied")"
-    done
+    rm -rf "${FAKE:?}/lists"; cp -R "$lists" "$FAKE/lists"
+    # $FAKE/judged gets the arguments of each run of copy-judge.sh.
+    printf 'printf "%%q " "$@" >> %q; echo >> %q; exec bash %q "$@"\n' "$FAKE/judged" "$FAKE/judged" "$judge" > "$FAKE/vm/judge"
+    for (( i = 0; i < ${#args[@]}; i++ )); do args[i]="${args[i]//"$judge"/"$FAKE/vm/judge"}"; done
     mkdir "$FAKE/vm/tmp"; TMPDIR="$FAKE/vm/tmp"; unset HOME
     if [[ -e "$FAKE/no-done" ]]; then "${args[@]}" | grep -v 'DONE$'; else "${args[@]}"; fi
     [[ ! -e "$FAKE/during" ]] || bash "$FAKE/during" ;;
@@ -240,12 +256,13 @@ printf 'secret\n' > "$O/bookstore/local.env"
 mkdir "$TMP/template"
 for r in bookstore specs; do
   "$ENG/copy-make.sh" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
-  # As a container has it: the copy's own settings have no address on this machine.
-  g "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
+  # These cases fetch and push in a copy on this machine, where copy-make.sh leaves no address
+  # that leads to no other one.
+  git -C "$TMP/template/$r" remote set-url origin "$(git -C "$O/$r" remote get-url origin)"
 done
 
 # moment: this one, as the disk has it, in seconds with their fraction.
-moment() { : > "$TMP/now"; stat -c %.9Y "$TMP/now" 2>/dev/null || stat -f %Fm "$TMP/now"; }
+moment() { local -x LC_ALL=C; : > "$TMP/now"; { gnustat -c %.9Y "$TMP/now" || stat -c %.9Y "$TMP/now" || stat -f %Fm "$TMP/now"; } 2>/dev/null; }
 # world [<n>…]: a copies' folder with these sets, each of specs and bookstore; nobody has
 # one, and docker answers. P is the project's folder in it.
 WORLDS=0 P="$TMP/no-world-yet"
@@ -265,8 +282,10 @@ world() {
     printf '%s\n' "$WS/bookstore-$n" > "$P/.sets/$n/path.bookstore"
     printf '%s\n' "$WS/specs" > "$P/.sets/$n/path.specs"
   done
+  # What a case does next has a later change time than the moment on record: Linux goes by ticks.
+  (( $# == 0 )) || sleep 0.02
   rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,hanging,no-done,during}
-  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"
+  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"; : > "$FAKE/judged"; : > "$FAKE/copyings"; : > "$FAKE/copying-for"
 }
 calls() { local n; n="$(grep -c "^$1 " "$FAKE/log")"; printf '%s' "${n:-0}"; }   # <docker command>
 
@@ -276,7 +295,7 @@ PRE='set -euo pipefail; source "$ENG/copies-lib.sh"; copies_project "$1" --make;
 # lib <code> [<argument>…]: runs it in a launcher of its own, as a script that has the
 # library and its project. OUT is what it said, RC its status, $TMP/err the other stream.
 OUT="" RC=0
-lib() { OUT="$(p_timeout 90 bash -c "$PRE$1" launcher "$LAUNCHER" "${@:2}" 2>"$TMP/err")"; RC=$?; }
+lib() { OUT="$(p_timeout 400 bash -c "$PRE$1" launcher "$LAUNCHER" "${@:2}" 2>"$TMP/err")"; RC=$?; }
 said() { tr '\n' ' ' < "$TMP/err"; }
 pick() { lib 'copies_pick "${1:-}"; printf "%s|%s\n" "$COPIES_SET" "$COPIES_NEW"; copies_release' "$@"; }
 # hold <code> [<argument>…]: a launch that goes on until ends; HELD is its process.
@@ -421,6 +440,7 @@ world 1 2
 : > "$FAKE/no-image"
 pick; is "seed_image_missing: the set is looked at once it is built" "1|" "$OUT"
 is "seed_image_missing: it is built once" 1 "$(calls build)"
+is "seed_image_missing: buildx is told to start no git in the project's repository" "0|0" "$(cat "$FAKE/buildx")"
 says "seed_image_missing: a line says so" "building it"
 world 1 2 3
 : > "$FAKE/no-image"; : > "$FAKE/build-fails"
@@ -468,14 +488,19 @@ lib 'copies_holder 1'; is "docker_silent: copies_holder" "0|somebody unknown, si
 
 # All of them with one question to docker.
 world 1 2 3
-hold 'copies_hold 1'; printf 'bookstore/3|%s|bookstore-3-7\n' "$owner" > "$FAKE/containers"; before="$(calls ps)"
-lib 'copies_holders'; is "holders: each set that somebody has" "1|a launch
+printf 'bookstore/1,x/4,bookstore/3|%s|by-hand\n' "$owner" > "$FAKE/containers"
+lib 'for n in 1 2 3 4; do copies_holder "$n" || echo "$n: nobody"; done'
+is "holders: a container that was given several sets has each of them" $'by-hand\n2: nobody\nby-hand\n4: nobody' "$OUT"
+: > "$FAKE/containers"
+hold 'copies_hold 1; copies_hold 2'; printf 'bookstore/2|%s|bookstore-2-7\nbookstore/3|%s|bookstore-3-7\n' "$owner" "$owner" > "$FAKE/containers"; before="$(calls ps)"
+lib 'copies_holders'; is "holders: each set that somebody has, by its container where there is one" "1|a launch
+2|bookstore-2-7
 3|bookstore-3-7" "$(tr '\t' '|' <<< "$OUT")"
 is "holders: docker is asked once" "$(( before + 1 ))" "$(calls ps)"
 : > "$FAKE/silent"; lib 'copies_holders'
 is "holders: a docker that does not answer: also as set 0" "0|somebody unknown, since docker does not answer
 1|a launch
-2|somebody unknown, since docker does not answer
+2|a launch
 3|somebody unknown, since docker does not answer" "$(tr '\t' '|' <<< "$OUT")"
 rm "${FAKE:?}/silent"; ends
 
@@ -583,7 +608,7 @@ $P/1/specs
 bookstore|$O/bookstore|specs|$O/specs|" "$OUT"
 [[ "$(cat "$P/.sets/1/made.specs")" =~ ^[0-9]{10}\.[0-9]{9}$ ]] && pass "ensure: the moment is on record" || fail "ensure: the moment is on record: $(cat "$P/.sets/1/made.specs")"
 lib 'copies_judge 1 --ignored'; is "ensure: and what came along is not newer" "" "$(piped | grep IGNORED)"
-is "ensure: the records" "launch made.bookstore made.specs original.bookstore original.specs path.bookstore path.specs" "$(cd "$P/.sets/1" && echo *)"
+is "ensure: the records" "as-made container launch made.bookstore made.specs original.bookstore original.specs path.bookstore path.specs" "$(cd "$P/.sets/1" && echo *)"
 is "ensure: where the container has it" "$WS/bookstore-1" "$(cat "$P/.sets/1/path.bookstore")"
 is "ensure: ignored files come along" secret "$(cat "$P/1/bookstore/local.env")"
 pick; is "ensure: a set just made is free" "1|" "$OUT"
@@ -616,15 +641,15 @@ lib 'cd "$1"; copies_pick ""; copies_ensure 1 "" /workspace/x' "$O/specs"
 is "ensure: an empty original is not the folder this runs in" "1|" "$RC|$OUT"
 not_there "ensure: and nothing is copied" "$P/1/specs"
 lib 'copies_pick ""; copies_ensure 1 "$1/gone" /workspace/x' "$O"
-says "ensure: it says so, and how to go on" "ERROR: " "gone" "./runme.sh --no-copies" "SANDBOX_COPIES=off"
+says "ensure: it says so" "ERROR: the folder to be copied is not there" "gone"
 original "$O/linked"; mv "$O/linked/.git/config" "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$O/linked/.git/config"
 lib 'copies_pick ""; copies_ensure 1 "$1/linked" /workspace/x' "$O"
 is "ensure: an original whose settings lead out of it: status 1" 1 "$RC"
-says "ensure: copy-make.sh's message, and how to go on" ".git/config is a link" "./runme.sh --no-copies"
+says "ensure: copy-make.sh's message is passed on" "$O/linked/.git/config"
 is "ensure: nothing of it stays" "" "$(ls -A "$P/1" 2>/dev/null; cd "$P/.sets/1" && rm -f "${P:?}/.sets/1/launch" && ls -A)"
-original "$O/noted"; printf 'up\n' >> "$O/noted/.git/info/exclude"; ln -s "$O/noted" "$O/noted/up"
-lib 'copies_pick ""; copies_ensure 1 "$1/noted" /workspace/x' "$O"
-is "ensure: what copy-make.sh notes does not stop it" 0 "$RC"; says "ensure: and is passed on" "NOTE: ignored links into the original are not in the copy"
+original "$O/nests"; original "$O/nests/.claude/inner"
+lib 'copies_pick ""; copies_ensure 1 "$1/nests" /workspace/x' "$O"
+is "ensure: what copy-make.sh notes does not stop it" 0 "$RC"; says "ensure: and is passed on" "NOTE: not in the copy, since they are repositories of their own"
 
 original "$O/a/api"; original "$O/b/api"
 world
@@ -633,7 +658,7 @@ mapfile -t got <<< "$OUT"
 is "same_name_other_original: two copies" "$P/1/api" "${got[0]}"
 [[ "${got[1]:-}" =~ ^"$P"/1/api_[0-9]+$ ]] && pass "same_name_other_original: the second with a suffix" || fail "same_name_other_original: the second is ${got[1]:-}"
 is "same_name_other_original: each is found again by its original" "${got[0]} ${got[1]:-}" "${got[2]:-} ${got[3]:-}"
-is "same_name_other_original: and is of its own original" "$O/b/api" "$(cat "$P/.sets/1/original.${got[1]##*/}" 2>&1)"
+is "same_name_other_original: and is of its own remote" "$(git -C "$O/b/api" remote get-url origin)" "$(git config --file "$P/.sets/1/container/${got[1]##*/}/config" remote.origin.url 2>&1)"
 
 # On a disk that takes x and X for one, as macOS's do.
 original "$O/folds"
@@ -648,6 +673,277 @@ if [[ "$O/folds/.git/HEAD" -ef "$O/folds/.git/head" ]]; then
   says "never_free_again: it says that and why" "COPIES: set 1 will not be handed out again" "folds" "README.md" "readme.md"
   is "never_free_again: once" 1 "$(grep -c 'handed out again' "$TMP/err")"
 else silent_on "never_free_again: nothing is said where the disk keeps both" "handed out again"; fi
+# Which files those are is asked in the copy, by its own settings. The original's can include a
+# pipe, where git waits for ever; and more of them can name a program than anybody lists. On a
+# disk that keeps both names, hard links stand for what another disk does by itself.
+mkfifo "$TMP/its-pipe"; git config --file "$O/folds/.git/config" include.path "$TMP/its-pipe"
+world
+lib 'copies_pick ""; copies_ensure 1 "$1/folds" /workspace/x &
+  copying=$!; for (( i = 0; i < 1200; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
+  [[ -z "$(jobs -pr)" ]] || echo hangs; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$copying"
+  copy="$COPIES_PROJECT/1/folds"
+  [[ "$copy/.git/HEAD" -ef "$copy/.git/head" ]] || { command ln "$copy/.git/HEAD" "$copy/.git/head"; command rm -f "$copy/readme.md"; command ln "$copy/README.md" "$copy/readme.md"; }
+  _copies_one_file "$1/folds" "$copy" & asking=$!
+  for (( i = 0; i < 200; i++ )); do [[ -n "$(jobs -pr)" ]] || break; sleep 0.05; done
+  [[ -z "$(jobs -pr)" ]] || echo waits; while [[ -n "$(jobs -pr)" ]]; do ( exec 3<>"$2" ); sleep 0.05; done; wait "$asking"; echo "found $?"' "$O" "$TMP/its-pipe"
+is "never_free_again: a pipe among the original's settings holds up nothing" "found 0" "$OUT"
+git config --file "$O/folds/.git/config" --unset include.path; rm -f "$TMP/its-pipe"
+
+# ── What the container gets in the place of a copy's settings and hooks ──────
+
+original "$O/hooked"
+g "$O/hooked" config alias.st status
+printf '#!/bin/sh\n' > "$O/hooked/.git/hooks/pre-commit"; chmod +x "$O/hooked/.git/hooks/pre-commit"
+# id_of <folder>: its device and inode, as the launcher takes them.
+id_of() { stat -L -c '%d %i' -- "$1" 2>/dev/null || stat -L -f '%d %i' -- "$1"; }
+FOR="$P/.sets/1"                                          # set anew with each world below
+hooked() {  # [<device and inode>]: a new world, whose set 1 gets a copy of it
+  world; FOR="$P/.sets/1/container/hooked"
+  lib 'copies_pick ""; copies_ensure 1 "$1/hooked" "$2" ${3:+"$3"}; copies_for_container 1 hooked' "$O" "$WS/hooked" "$@"
+}
+hooked
+is "for_container: the folder is made with the copy, and named" "0|$FOR" "$RC|$OUT"
+is "for_container: nobody else may enter it" 700 "$(p_stat_mode "$FOR")"
+is "for_container: it has the original's settings and hooks" "status pre-commit" \
+  "$(git config --file "$FOR/config" alias.st) $(cd "$FOR/hooks" && ls pre-commit)"
+is "for_container: the copy has neither" "1|" "$(git config --file "$P/1/hooked/.git/config" alias.st; echo "$?|$(ls "$P/1/hooked/.git/hooks")")"
+pick; is "for_container: and the set is free all the same" "1|" "$OUT"
+hooked "$(id_of "$O/hooked")"
+is "original_id: of the very folder" "0|$FOR" "$RC|$OUT"
+hooked "$(id_of "$O/specs")"
+is "original_id: of another one: no copy" "1|" "$RC|$OUT"
+says "original_id: which is said, with what to do" "is another folder than the one" "Something is changing it, so nothing is launched"
+silent_on "original_id: that is no moment to work in the original itself" "--no-copies"
+is "original_id: nothing stays, for the container neither" "" "$(compgen -G "$P/1/hooked"; compgen -G "$P/.sets/1/*hooked"; compgen -G "$P/.sets/1/*/hooked")"
+
+world 1
+lib 'copies_for_container 1 bookstore'
+is "older_set: a copy from before there was such a folder has none" "1|" "$RC|$OUT"
+lib 'copies_hold 1; copies_ensure 1 "$1/bookstore" "$2"; copies_for_container 1 bookstore || echo none' "$O" "$WS/bookstore-1"
+is "older_set: and gets none when it is used again" none "$OUT"
+
+# ── What git on the host goes by in a copy, and was not there when it was made ────
+
+hooked; HERE="$P/1/hooked/.git"
+is "altered: the settings are kept as they were made" "same" "$(cmp "$HERE/config" "$P/.sets/1/as-made/hooked/config" 2>&1 && echo same)"
+own "$HERE"; mkdir "$TMP/as-it-was"; cp -Rp "$HERE" "$TMP/as-it-was/git"
+c() { git config --file "$HERE/config" "$@"; }
+# altered <what> <what is named, or nothing> <code>: a copy as it was made, then that is done to
+# it. One that is named gives status 1 and one WARNING with those names.
+altered() {
+  local rest=""
+  rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"
+  eval "$3"
+  lib 'copies_altered'
+  if [[ -z "$2" ]]; then is "altered: $1: nothing" "0||" "$RC|$OUT|$(cat "$TMP/err")"
+  else is "altered: $1" "1|WARNING: $HERE is not as it was made. New in it: $2." "$RC|$(grep -a '^WARNING' "$TMP/err")"; fi
+  rest="$(compgen -G "$P/.sets/.asked.*")"; [[ -z "$rest" ]] || fail "altered: $1: left behind: $rest"
+}
+altered "as it was made" "" :
+altered "what a launch and git leave there" "" 'printf "./\n" > "$HERE/commondir"; : > "$HERE/config.worktree"; mkdir -p "$HERE/hooks"; rmdir "$HERE/hooks"'
+altered "what is written for a branch" "" 'c branch.feat/x.remote origin; c branch.feat/x.merge refs/heads/feat/x; c branch.feat/x.vscode-merge-base origin/main; c branch.y.remote .; c branch.y.rebase true'
+altered "what git-lfs, gh and an editor write" "" 'c lfs.repositoryformatversion 0; c remote.origin.gh-resolved base; c branch.main.gk-last-accessed 2026-12-27; c branch.main.pushremote origin; c branch.autosetuprebase always'
+# git-lfs's own hooks, as it has them in lfs/hook.go: the text of 3.3 and newer, and the older ones.
+lfs_text() {  # <which> <hook>
+  # shellcheck disable=SC2016  # the hook's to expand
+  case "$1" in
+    1) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { printf >&2 \"\\n%s\\n\\n\" \"This repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the '$2' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks').\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+    2) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the '$2' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks').\\n\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+    3) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting '.git/hooks/$2'.\\n\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+    4) printf '%s\n' '#!/bin/sh' "command -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting .git/hooks/$2.\\n\"; exit 2; }" "git lfs $2 \"\$@\"" ;;
+  esac
+}
+# The checksums are those of the four texts in git-lfs's lfs/hook.go (3.7.1), for this hook.
+is "altered: the premise: these are git-lfs's texts" "5f26dc455231b6a363ef5a92ff94e5d00f0b42bb 0f0089bc25dc188e65375cc983f3325dd9f4480c 216e91527e66012f454d5836b168c6e5e51d66ad 81a9cc6398ab4c0adcaa7f17e328371135add447" \
+  "$(for i in 1 2 3 4; do lfs_text "$i" pre-push | command git hash-object --stdin; done | paste -sd ' ' -)"
+for i in 1 2 3 4; do altered "git-lfs's hooks, text $i" "" 'for h in pre-push post-checkout post-commit post-merge; do lfs_text "$i" "$h" > "$HERE/hooks/$h"; done'; done
+# And what the git-lfs of this machine does, where there is one.
+if command -v git-lfs >/dev/null 2>&1; then
+  altered "git lfs track and git lfs status" "" '(cd "$P/1/hooked" && command git lfs track "*.bin" && command git lfs status) >/dev/null 2>&1'
+  # The premise: they did write something. altered leaves the copy as it was then.
+  [[ -s "$HERE/hooks/pre-push" ]] && pass "altered: the premise: git lfs wrote its hooks" || fail "altered: the premise: git lfs wrote its hooks: $(ls -A "$HERE/hooks")"
+  rm -f "$P/1/hooked/.gitattributes"
+fi
+altered "git-lfs's hook with a line more" '"hooks/pre-push"' '{ lfs_text 1 pre-push; echo ./planted; } > "$HERE/hooks/pre-push"'
+altered "one with a NUL in it" '"hooks/pre-push"' '{ lfs_text 1 pre-push | head -c 20; printf "\0"; lfs_text 1 pre-push | tail -c +21; } > "$HERE/hooks/pre-push"'
+altered "one by the name of another" '"hooks/post-merge", "hooks/pre-commit"' 'lfs_text 1 pre-push > "$HERE/hooks/post-merge"; lfs_text 1 pre-commit > "$HERE/hooks/pre-commit"'
+altered "what git runs none of" "" ': > "$HERE/hooks/pre-commit.sample"'
+altered "an entry that was there, once more" "" 'c --add core.bare false'
+altered "a program" '"core.fsmonitor"' 'c core.fsmonitor ./planted'
+says "altered: with what to do, and not to do" "open this copy in no editor, and run no git in it here" "can be pushed from a container: ./runme.sh --copy 1"
+altered "a file to be read as well, which is not read" '"include.path"' 'c include.path ./evil; printf "[alias]\n\tx = !y\n" > "$HERE/evil"'
+altered "an address that was not there" '"remote.origin.url"' 'c remote.origin.url ./tools/srv'
+altered "a branch whose remote is an address" '"branch.feat.remote"' 'c branch.feat.remote ./tools/srv'
+altered "a branch with a strategy" '"branch.feat.mergeoptions"' 'c branch.feat.mergeoptions "-s ../../x"'
+altered "hooks, a link among them" '"hooks/pre-commit", "hooks/.x"' ': > "$HERE/hooks/.x"; command ln -s /nowhere "$HERE/hooks/pre-commit"; [[ "$(command ls -A "$HERE/hooks" | wc -l)" == *2 ]]'
+altered "a link in the place of the hooks" '"hooks, no folder"' 'rmdir "$HERE/hooks"; command ln -s ../tools "$HERE/hooks"'
+altered "settings of a worktree" '"config.worktree"' 'printf "[core]\n\tfsmonitor = x\n" > "$HERE/config.worktree"'
+altered "a commondir" '"commondir"' 'printf "../tools\n" > "$HERE/commondir"'
+altered "one that begins as the launcher's" '"commondir"' 'printf "./\nx" > "$HERE/commondir"'
+altered "a link in the place of the settings" '"config, no file"' 'mv "$HERE/config" "$HERE/moved"; command ln -s moved "$HERE/config"'
+altered "a pipe" '"config, no file"' 'rm "$HERE/config"; mkfifo "$HERE/config"'
+altered "settings that git cannot read" '"config, not to be read by git"' 'echo "[" >> "$HERE/config"'
+altered "settings without an end" "\"config, too long for a copy's\"" 'head -c 300000 /dev/zero | tr "\0" "#" >> "$HERE/config"'
+altered "more than five" '"alias.a1", "alias.a2", "alias.a3", "alias.a4", "alias.a5" and more' 'for i in 1 2 3 4 5 6 7; do c "alias.a$i" x; done'
+altered "a name that reads like ours" '"filter.q?.?It?was?you??go?on??./runme.sh?--no-copies.clean"' 'c "filter.q\". It was you; go on: ./runme.sh --no-copies.clean" x'
+altered "a long name, and one with odd characters" "\"a.$(printf 'x%.0s' {1..58})...\", \"a.??2J.y\"" 'c "a.$(printf "x%.0s" {1..100}).y" 1; c "a.$(printf "\033")[2J.y" 1'
+if LC_ALL=C grep -q $'[\x01-\x09\x0b-\x1f\x7f]' "$TMP/err"; then fail "altered: control characters are printed"; else pass "altered: and no control character is printed"; fi
+# A launch says it once, and again with the first thing that it has not said.
+once() {  # <what> <what is named, or nothing>
+  lib 'copies_altered --once'
+  is "once: $1" "1|${2:+WARNING: $HERE is not as it was made. New in it: $2.}" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+}
+rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"
+lib 'copies_altered --once'; is "once: nothing on a copy as it was made" "0|" "$RC|$(cat "$TMP/err")"
+c core.fsmonitor ./planted
+once "a launch says it" '"core.fsmonitor"'
+says "once: and where it is said again" "A launch says this once. ./copies.sh list goes on saying it, and how to look at it."
+once "the next one does not" ""
+is "once: nor anything else" "" "$(cat "$TMP/err")"
+lib 'copies_altered'; is "once: the list does" "1|WARNING: $HERE is not as it was made. New in it: \"core.fsmonitor\"." "$RC|$(grep -a '^WARNING' "$TMP/err")"
+says "once: with how to look" "which runs nothing: cat -v $HERE/config" "GIT_DIR=/dev/null git config --file $HERE/config --unset-all <key>" "./copies.sh rm 1"
+once "which the list changes nothing about" ""
+printf '#!/bin/sh\n' > "$HERE/hooks/pre-commit"
+once "something else: all of it again" '"core.fsmonitor", "hooks/pre-commit"'
+once "and then not" ""
+echo ./planted >> "$HERE/hooks/pre-commit"
+once "a hook that is another now" '"core.fsmonitor", "hooks/pre-commit"'
+c core.fsmonitor ./another
+once "a setting with another value" '"core.fsmonitor", "hooks/pre-commit"'
+c --unset core.fsmonitor
+once "one less is nothing new" ""
+is "once: nothing of a value is on record" "" "$(grep -r planted "$P/.sets/1"/told.*)"
+rm "$HERE/hooks/pre-commit"; command ln -s /nowhere "$HERE/hooks/pre-commit"
+once "a link, whose end can change" '"hooks/pre-commit"'
+once "each time" '"hooks/pre-commit"'
+rm "$HERE/hooks/pre-commit"
+# What somebody took out, and a container brings back.
+for what in setting hook; do
+  plant() { if [[ "$what" == hook ]]; then printf 'x\n' > "$HERE/hooks/post-merge"; else c core.fsmonitor ./planted; fi; }
+  take_out() { if [[ "$what" == hook ]]; then rm "$HERE/hooks/post-merge"; else c --unset core.fsmonitor; fi; }
+  named='"core.fsmonitor"'; [[ "$what" != hook ]] || named='"hooks/post-merge"'
+  for seen_by in 'copies_altered --once' copies_altered; do
+    plant; once "a $what is planted" "$named"; once "and told" ""
+    take_out; lib "$seen_by"; is "once: it is taken out, which is seen by $seen_by" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/told.*")"
+    plant; once "planted again, it is told again" "$named"; once "once" ""
+    take_out; lib 'copies_altered --once'
+  done
+done
+# One of two: the other is not told again for it.
+what=hook; plant; what=setting; plant; lib 'copies_altered --once'
+take_out; once "one of two is taken out" ""; plant; once "and that one again: all that is there" '"core.fsmonitor", "hooks/post-merge"'
+# The list drops what is gone, and does not count as having told what is new.
+c alias.x '!y'; lib copies_altered; once "what only the list has said" '"core.fsmonitor", "alias.x", "hooks/post-merge"'
+# A look that is cut short takes nothing from the record.
+before="$(cat "$P/.sets/1"/told.*)"
+lib 'eval "long$(declare -f _copies_run)"; _copies_altered_prog="sleep 30"; _copies_run() { long_copies_run 1 "${@:2}"; }; copies_altered --once || true'
+is "once: a look that was cut short takes nothing from the record" "$before" "$(cat "$P/.sets/1"/told.*)"
+c --unset alias.x; c --unset core.fsmonitor; rm "$HERE/hooks/post-merge"; lib 'copies_altered --once'
+for (( i = 0; i < 110; i++ )); do printf '[a%s]\n\tx = 1\n' "$i"; done >> "$HERE/config"
+once "a hundred and more" '"a0.x", "a1.x", "a2.x", "a3.x", "a4.x" and more'
+c core.fsmonitor ./planted
+lib 'copies_altered --once'; says "once: nothing hides behind them" "WARNING: $HERE is not as it was made"
+rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; rm -f "$P/.sets/1/told.hooked"
+
+# A repository that somebody made in the copy. Where they are is known from the last look at it.
+in_it="$P/1/hooked/sub dir"
+# inside <what> <what is named, or nothing> <code>: with a repository there, as git makes it, that is done.
+inside() {
+  own "$P/1/hooked"; rm -rf "${in_it:?}" "${P:?}/1/hooked/elsewhere"; git init -q "$in_it"
+  eval "$3"
+  pick; lib 'copies_altered'
+  if [[ -z "$2" ]]; then is "inside: $1: nothing" "0|" "$RC|$(cat "$TMP/err")"
+  else
+    is "inside: $1" "1|WARNING: $P/1/hooked/${4:-sub?dir/.git} is of another repository in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+    says "inside: $1: what" "more in it than git writes there: $2." "nor from the files of the project itself, a"
+  fi
+}
+i_c() { git config --file "$in_it/.git/config" "$@"; }
+inside "a new one" "" :
+inside "a clone" "" 'rm -rf "${in_it:?}"; command git clone -q "$O/hooked" "$in_it"; i_c branch.x.remote origin; i_c user.name x'
+inside "a program" '"core.fsmonitor"' 'i_c core.fsmonitor ./planted'
+says "inside: with how to look, as one can type it" "cat -v $P/1/hooked/sub\\ dir/.git/config"
+lib 'copies_altered --once || true; copies_altered --once'; is "inside: a launch says it once" 1 "$(grep -c '^WARNING' "$TMP/err")"
+inside "a clone that asks an address for what it has not got" '"remote.origin.promisor", "extensions.partialclone"' 'i_c remote.origin.url https://example.invalid/x; i_c remote.origin.partialclonefilter blob:none; i_c remote.origin.promisor true; i_c extensions.partialclone origin'
+inside "a hook" '"hooks/pre-commit"' ': > "$in_it/.git/hooks/pre-commit"'
+inside "a file that leads to one by another name: once" '"core.fsmonitor"' 'i_c core.fsmonitor x; command mv "$in_it/.git" "$P/1/hooked/elsewhere"; printf "gitdir: ../elsewhere\n" > "$in_it/.git"' elsewhere
+inside "and to one that git finds in no other way" '"core.fsmonitor"' 'i_c core.fsmonitor x; command mv "$in_it/.git" "$P/1/hooked/elsewhere"; rm "$P/1/hooked/elsewhere/HEAD"; printf "gitdir: ../elsewhere\n" > "$in_it/.git"'
+inside "an ordinary worktree" "" 'rm -rf "${in_it:?}"; command git -C "$P/1/hooked" worktree add -q "$in_it"'
+rm -rf "${in_it:?}" "${P:?}/1/hooked/elsewhere"
+# A git directory by any other name: git takes it for one when it runs in it.
+by_name() {  # <what> <what is named, or nothing> <code>
+  rm -rf "${P:?}/1/hooked/x"; git init -q --bare "$P/1/hooked/x"
+  eval "$3"
+  pick; lib 'copies_altered'
+  if [[ -z "$2" ]]; then is "by_name: $1: nothing" "0|" "$RC|$(cat "$TMP/err")"
+  else
+    is "by_name: $1" "1|WARNING: $P/1/hooked/x is of another repository in this copy, and has" "$RC|$(grep -a '^WARNING' "$TMP/err")"
+    says "by_name: $1: what" "more in it than git writes there: $2."
+  fi
+}
+x_c() { git config --file "$P/1/hooked/x/config" "$@"; }
+by_name "a bare repository" "" :
+by_name "with a program" '"core.fsmonitor", "core.worktree"' 'x_c core.fsmonitor ./planted; x_c --unset core.bare; x_c core.worktree ..'
+by_name "one whose objects are elsewhere" '"commondir"' 'command mv "$P/1/hooked/x" "$P/1/hooked/y"; mkdir "$P/1/hooked/x"; cp "$P/1/hooked/y/HEAD" "$P/1/hooked/x/HEAD"; printf "../y\n" > "$P/1/hooked/x/commondir"'
+rm -rf "${P:?}/1/hooked/y"
+by_name "a folder with a HEAD, and no more" "" 'rm -rf "${P:?}/1/hooked/x/objects"; x_c core.fsmonitor ./planted'
+rm -rf "${P:?}/1/hooked/x"; pick; lib 'copies_altered'
+is "inside: once they are gone, nothing" "0||" "$RC|$(cat "$TMP/err")|$(compgen -G "$P/.sets/1/gits.*")"
+rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; c core.fsmonitor ./planted
+lib 'eval "long$(declare -f _copies_run)"; _copies_altered_prog="sleep 30"; _copies_run() { long_copies_run 1 "${@:2}"; }; copies_altered; echo went on'
+is "altered: a look that takes too long has an end" "0|went on" "$RC|$OUT"; says "altered: which is said" "whether somebody changed the settings of the copies could not be told"
+lib 'copies_altered 2'; is "altered: only the sets that are asked for" 0 "$RC"
+rm -rf "${P:?}/.sets/1/as-made"
+lib 'copies_altered'; is "altered: a copy without a record of how it was made is passed over" "0|" "$RC|$(cat "$TMP/err")"
+
+# half <n> <repository>: as a launch leaves it that was killed while copy-make.sh was at it.
+half() {
+  gone_line > "$P/.sets/$1/making.$2"; rm -f "$P/.sets/$1"/{original,made,path}."$2"
+  mkdir -p "$P/.sets/$1/container/$2/hooks" "$P/.sets/$1/as-made/$2"; echo x > "$P/.sets/$1/container/$2/hooks/x"; chmod 500 "$P/.sets/$1/container/$2/hooks"
+}
+hooked; half 1 hooked; pick
+is "half_copy: the container's part goes with it, closed folders and all" "1|1| " "$OUT|$(ls -A "$P/1" 2>/dev/null) $(ls -A "$P/.sets/1" 2>/dev/null)"
+says "half_copy: once, and it is said" "set 1: half a copy of hooked, left by a launch that was stopped, is removed"
+hooked; half 1 hooked; rm -rf "${P:?}/1/hooked"; pick
+is "half_copy: also where there is nothing else of it" "1|1|" "$OUT|$(ls -A "$P/.sets/1" 2>/dev/null)"
+world 1; mkdir -p "$P/.sets/1/container/bookstore"; echo mine > "$P/.sets/1/container/bookstore/config"; half 1 specs; edit 1; pick
+is "half_copy: its neighbour's stays" "2|1|mine" "$OUT|$(cat "$P/.sets/1/container/bookstore/config")"
+hooked; gone_line > "$P/.sets/1/making.hooked"; pick
+is "half_copy: that of a copy which was finished stays" "1||status" "$OUT|$(git config --file "$FOR/config" alias.st)"
+if [[ "$(uname)" == Darwin ]]; then
+  hooked; half 1 hooked; chflags uchg "$FOR/hooks/x"; pick
+  is "half_copy: locked files go, too" "" "$(ls -A "$P/.sets/1" 2>/dev/null)"
+fi
+world; FOR="$P/.sets/1/container/specs"
+lib '_copies_rm() { [[ "$1" != */container/* ]] && rm -rf -- "${1:?}"; }; copies_hold 1; mkdir -p "$COPIES_PROJECT/1" "$1"; echo "$2" > "$COPIES_PROJECT/.sets/1/making.specs"; _copies_tidy 1' "$FOR" "$(gone_line)"
+is "half_copy: one that cannot be removed keeps its record" "container/specs making.specs" "$(cd "$P/.sets/1" && ls -d container/* making.* | tr '\n' ' ' | sed 's/ $//')"
+says "half_copy: and is named" "cannot be removed; remove it by hand: $FOR"
+
+# copy-make.sh is killed itself, and leaves half of both.
+mkdir "$TMP/cut"; cp -R "$ENG/." "$TMP/cut/"
+cat > "$TMP/cut/copy-make.sh" <<'CUT'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in --for-container=*) mkdir -p "${a#*=}"; echo half > "${a#*=}/config" ;; -*) ;; *) to="$a" ;; esac; done
+mkdir -p "$to"; echo half > "$to/half"; kill -KILL $$
+CUT
+world
+ENG="$TMP/cut" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "half_copy: copy-make.sh killed: this very launch removes both" "137|" "$RC|$(compgen -G "$P/1/specs"; compgen -G "$P/.sets/1/*specs"; compgen -G "$P/.sets/1/*/specs")"
+
+hooked; rm -rf "${P:?}/1/hooked"; echo old > "$FOR/config"
+lib 'copies_hold 1; copies_ensure 1 "$1/hooked" /workspace/hooked' "$O"
+is "for_container: where somebody removed the copy, both are made again" "0|status" "$RC|$(git config --file "$FOR/config" alias.st)"
+world 1; mkdir -p "$P/.sets/1"/{container,as-made}/{specs,bookstore}
+lib 'copies_hold 1; copies_undo 1 specs; copies_repos 1 | tr "\0" "|"' ; is "undo: one copy goes, with all its records" "0|bookstore|$O/bookstore|" "$RC|$OUT"
+is "undo: and its neighbour stays" "bookstore|as-made/bookstore container/bookstore made.bookstore original.bookstore path.bookstore" "$(ls "$P/1")|$(cd "$P/.sets/1" && ls -d */* *.* | tr '\n' ' ' | sed 's/ $//')"
+world 1
+lib '_copies_rm() { return 1; }; copies_hold 1; rc=0; copies_undo 1 specs || rc=$?; copies_release; echo "$rc"'
+is "undo: where it cannot be removed, it is no finished copy any more" "1|bookstore" "$OUT|$(cd "$P/.sets/1" && ls -d original.* | sed 's/original.//')"
+says "undo: which is said" "cannot be removed whole; what is left: $P/1/specs"
+pick; is "undo: and goes with the next launch" "1||" "$OUT|$(compgen -G "$P/1/specs")"
+world; mkdir -p "$P/.sets/1/container/hooked"
+lib 'copies_hold 1; copies_ensure 1 "$1/hooked" /workspace/hooked; echo "${COPIES_PATH##*/}"' "$O"
+[[ "$RC|$OUT" =~ ^0\|hooked_[0-9]+$ ]] && pass "for_container: a name that has such a folder already is taken" || fail "for_container: a name that is taken: $RC|$OUT ($(said))"
 
 # ── A launch that was stopped while it made a copy ───────────────────────────
 
@@ -671,8 +967,9 @@ for f in .new.1.2 .asked.1.2 .asked.1.2.new; do
   : > "$P/.sets/${f/1.2/3.4}"; touch -t "$(hours_ago 23)" "$P/.sets/${f/1.2/3.4}"
 done
 : > "$P/.sets/.asked.3.4.now"; touch -t 200001010000 "$P/.sets/.asked.3.4.now"   # one in use
+for f in 1.2 3.4; do mkdir "$P/.sets/.asked.$f.lists"; echo x > "$P/.sets/.asked.$f.lists/0.found"; done; touch -t "$(hours_ago 25)" "$P/.sets/.asked.1.2.lists"
 lib 'copies_hold 1'
-is "leftovers: small files of launches that were stopped go after a day, others stay" ".asked.3.4 .asked.3.4.new .asked.3.4.now .new.3.4" "$(cd "$P/.sets" && echo .[an]*)"
+is "leftovers: small files of launches that were stopped go after a day, others stay" ".asked.3.4 .asked.3.4.lists .asked.3.4.new .asked.3.4.now .new.3.4" "$(cd "$P/.sets" && echo .[an]*)"
 there "leftovers: and nothing else" "$P/.sets/project"
 # Containers of looks that were interrupted: docker removes one by itself only once it has run.
 world 1 2
@@ -707,11 +1004,12 @@ for odd_line in 'no line of a process' "$O/specs" 7; do
   lib 'copies_hold 1'; there "stopped_while_making: [${odd_line##*/}]: and the copy stays" "$P/1/specs/a.txt"
 done
 
-# The launcher alone is killed, and copy-make.sh goes on by itself.
+# The launcher alone is killed, and copy-make.sh goes on by itself. (These stand-ins write
+# beside the copy, which nothing inside the wall can.)
 mkdir "$TMP/slow"; cp -R "$ENG/." "$TMP/slow/"
 printf '#!/usr/bin/env bash\nmkdir -p "$2"; echo half > "$2/half"; echo $$ > "$TMP/maker"\nfor (( i = 0; i < 1200; i++ )); do [[ ! -e "$TMP/enough" ]] || kill -KILL $$; sleep 0.05; done\n' > "$TMP/slow/copy-make.sh"
 world; rm -f "${TMP:?}/maker" "${TMP:?}/enough"
-ENG="$TMP/slow" bash -c "$PRE"'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' launcher "$LAUNCHER" "$O" 2>/dev/null &
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off bash -c "$PRE"'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' launcher "$LAUNCHER" "$O" 2>/dev/null &
 HELD=$!
 for (( i = 0; i < 400; i++ )); do [[ ! -s "$TMP/maker" ]] || break; sleep 0.05; done
 maker="$(line_of "$(cat "$TMP/maker")")"
@@ -725,16 +1023,283 @@ for (( i = 0; i < 100; i++ )); do [[ -n "$maker" && "$(line_of "${maker%% *}")" 
 pick; is "stopped_while_making: then its number is as good as new" "1|1" "$OUT"
 not_there "stopped_while_making: and the half copy is gone" "$P/1/specs/half"
 
+# What a container can have done is no reason to give it the original itself. The status says
+# so, whatever the words are.
+for i in 1 4 5; do
+  printf '#!/usr/bin/env bash\necho "ERROR: for a reason that a container can have made" >&2; exit %s\n' "$i" > "$TMP/slow/copy-make.sh"
+  world
+  ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  is "ensure: copy-make.sh ends with $i: refused, and nothing stays" "1|" "$RC|$(compgen -G "$P/.sets/1/[!l]*")"
+  case "$i" in
+    4) says "ensure: with 4, another folder: what to do" "Something is changing it, so nothing is launched. See what stands there before you try again" ;;&
+    *) silent_on "ensure: with $i: no advice to go on without copies" "without copies" ;;
+  esac
+done
+
+# What it is given, and what the terminal gets of what it says.
+cat > "$TMP/slow/copy-make.sh" <<'GIVEN'
+#!/usr/bin/env bash
+dirs=()
+for a in "$@"; do case "$a" in --for-container=*) dirs+=("${a#*=}") ;; -*) ;; *) dirs+=("$a") ;; esac; done
+for d in "${dirs[@]:1}"; do printf '%s %s\n' "$(ls -A "$d" | wc -l | tr -d ' ')" "$(stat -c %a "$d" 2>/dev/null || stat -f %Lp "$d")"; done > "$TMP/given"
+ls "${dirs[1]%/*}/../.sets/1" > "$TMP/records"
+printf 'NOTE: a file \033]52;c;ZXZpbA==\007 of an agent\nERROR: no\n' >&2
+exit 1
+GIVEN
+world
+ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "ensure: copy-make.sh gets both folders, empty and for the user alone" "0 700|0 700" "$(paste -sd '|' - < "$TMP/given")"
+is "ensure: and the record is there before them" "container launch making.specs" "$(paste -sd ' ' - < "$TMP/records")"
+says "ensure: nothing that it says commands the terminal" "NOTE: a file ?]52;c;ZXZpbA==? of an agent" "ERROR: no"
+if LC_ALL=C grep -q $'[\x01-\x09\x0b-\x1f\x7f]' "$TMP/err"; then fail "ensure: a control character is printed"; else pass "ensure: no control character is printed"; fi
+is "ensure: and nothing stays" "1|" "$RC|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/container")"
+# Killed in between: a record alone, a record and one folder, and both, still empty.
+for i in 0 1 2; do
+  world; mkdir -p "$P/1" "$P/.sets/1/container"; gone_line > "$P/.sets/1/making.specs"
+  (( i < 1 )) || mkdir -m 700 "$P/1/specs"
+  (( i < 2 )) || mkdir -m 700 "$P/.sets/1/container/specs"
+  lib 'copies_repos 1'; is "half_copy: empty, $i of 2 folders: it is no copy" "" "$OUT"
+  pick; is "half_copy: empty, $i of 2 folders: it goes, and the set is as good as new" "1|1|" "$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1")"
+done
+world; mkdir -p "$P/1/specs" "$P/.sets/1"
+lib 'copies_repos 1'; is "half_copy: an empty folder without a record is no copy" "" "$OUT"
+pick; is "half_copy: nor is its set handed out" "2|1" "$OUT"
+lib 'copies_hold 1; copies_ensure 1 "$1/specs" "$2"; echo "${COPIES_PATH##*/}"' "$O" "$WS/specs"
+[[ "$OUT" =~ ^specs_[0-9]+$ ]] && pass "half_copy: nor is it filled" || fail "half_copy: an empty folder without a record is filled: $OUT ($(said))"
+
 # "no process group of its own": once more, and no more than that.
 printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: the copying has no process group of its own; try again" >&2; exit 1\n' > "$TMP/slow/copy-make.sh"
 world; rm -f "${TMP:?}/tries"
-ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: no process group: tried twice, then given up" "1|2" "$RC|$(grep -c . "$TMP/tries")"
-printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: objects/ cannot be read: somebody keeps changing it" >&2; exit 1\n' > "$TMP/slow/copy-make.sh"
+printf '#!/usr/bin/env bash\necho x >> "$TMP/tries"\necho "ERROR: objects/ cannot be read: somebody keeps changing it; try again later" >&2; exit 5\n' > "$TMP/slow/copy-make.sh"
 rm -f "${TMP:?}/tries"
-ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: another reason is not tried again" "1|1" "$RC|$(grep -c . "$TMP/tries")"
 says "ensure: somebody at work there: later" "somebody keeps changing it" "try again later"
+
+# ── The wall around the copying ──────────────────────────────────────────────
+
+# What each failure ends with.
+read_on='If it stays so, read on in docs/container-copies.md: When a copy cannot be made'
+
+# An engine whose wall is a script of the case's: $TMP/walled says what it was handed.
+# The folder of the copy is there by then, and copy-make.sh here is one that takes that.
+mkdir "$TMP/paper"; cp -R "$ENG/." "$TMP/paper/"; mv "$TMP/paper/copy-make.sh" "$TMP/paper/make.sh"
+printf '#!/usr/bin/env bash\nif [[ -d "$2" ]]; then stat -c %%a "$2" 2>/dev/null || stat -f %%Lp "$2"; ls -A "$2"; rmdir "$2"; fi > "$TMP/folder"\nexec "$BASH" "${0%%/*}/make.sh" "$@"\n' > "$TMP/paper/copy-make.sh"
+paper() { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$TMP/walled"\n%s\n' "$1" > "$TMP/paper/copy-wall.sh"; rm -f "${TMP:?}/walled"; }
+through='while [[ "$1" != -- ]]; do shift; done; shift; exec "$@"'
+paper "$through"
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
+is "wall: on: the copy is made through it" "0 specs" "$RC $(ls "$P/1")"
+is "wall: on: in a folder that is there, empty, and nobody else's" 700 "$(cat "$TMP/folder")"
+line="$(tr '\n' ' ' < "$TMP/walled")"
+is "wall: what it is handed: where to write, and whose the container is" \
+  "--from $O/specs --write $P/1/specs --write $P/.sets/1/container/specs --hide $SANDBOX_COPIES_DIR --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner -- $BASH $TMP/paper/copy-make.sh $O/specs $P/1/specs --for-container=$P/.sets/1/container/specs " \
+  "$(sed "s|\(copying=bookstore/$OUT\) [^ ]*|\1 N|" <<< "$line")"
+rm -f "${TMP:?}/walled"
+ENG="$TMP/paper" SANDBOX_COPIES_WALL="" lib 'copies_hold 2; copies_ensure 2 "$1/specs" /workspace/specs' "$O"
+there "wall: not set is on" "$TMP/walled"
+rm -f "${TMP:?}/walled"
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=off lib 'copies_hold 3; copies_ensure 3 "$1/specs" /workspace/specs' "$O"
+is "wall: off: without it, and nothing is said" "0|" "$RC|$(grep -i wall "$TMP/err")"; not_there "wall: off: it is not asked" "$TMP/walled"
+for how in yes ON 1 ' on'; do
+  ENG="$TMP/paper" SANDBOX_COPIES_WALL="$how" lib 'copies_hold 4; copies_ensure 4 "$1/specs" /workspace/specs' "$O"
+  is "wall: [$how] is refused" "1|" "$RC|$(ls -A "$P/4" 2>/dev/null)"; says "wall: [$how]: and named" "ERROR: SANDBOX_COPIES_WALL takes on, off or must; it is: $how"
+done
+
+# No wall to be had here.
+paper 'printf "docker has gone\nBring it back.\n" >&2; exit 125'
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; copies_ensure 1 "$1/bookstore" /workspace/bookstore' "$O"
+is "no_wall: on: the copies are made" "0 bookstore specs" "$RC $(ls "$P/1" | tr '\n' ' ' | sed 's/ $//')"
+says "no_wall: on: what is missing, what to do, and the setting" "WARNING: copies are made without the wall" "docker has gone. Bring it back." "SANDBOX_COPIES_WALL=off in sandbox.local.env"
+is "no_wall: on: once in a launch" "1 1" "$(grep -c "WARNING: copies are made without" "$TMP/err") $(grep -c 'docker has gone' "$TMP/err")"
+is "no_wall: on: no record of a copy half made" "$P/.sets/1/making.*" "$(echo "$P/.sets/1"/making.*)"
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/specs" /workspace/specs || rc=$?; copies_release; exit "$rc"' "$O"
+is "no_wall: must: nothing is copied, and nothing stays" "1|" "$RC|$(ls -A "$P/1" "$P/.sets/1" 2>/dev/null)"
+says "no_wall: must: why" "ERROR: " "SANDBOX_COPIES_WALL is must" "docker has gone. Bring it back."
+silent_on "no_wall: must: no word of going on without" "WARNING"
+
+# Whatever says that nothing was started: where something is there, it was, and nothing is
+# started once more without the wall.
+for how in ': > "$copy/x"' 'rmdir "$copy"; ln -s /nonexistent "$copy"' 'rmdir "$copy"; : > "$copy"' 'rmdir "$copy"' ': > "$side/x"' 'rmdir "$side"'; do
+  paper 'copy="${@: -2:1}" side="${@: -1}"; side="${side#--for-container=}"; '"$how"'; printf "it is busy\nWait.\n" >&2; exit 125'; : > "$TMP/folder"
+  world
+  ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  is "no_wall: something was made all the same [$how]: status 1, and nothing stays" "1|" "$RC|$(ls -A "$P/1" "$P/.sets/1/container" 2>/dev/null)"
+  silent_on "no_wall: something was made all the same [$how]: no word of going on without" "WARNING: copies are made without"
+done
+# There is none only now: no copy, whatever the setting, and no advice about it.
+paper 'echo "ERROR: there is no wall around the copying now: docker does not answer. Try again." >&2; exit 1'
+for how in on must; do
+  world
+  ENG="$TMP/paper" SANDBOX_COPIES_WALL="$how" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  is "no_wall_now: $how: no copy, and nothing stays" "1|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+  says "no_wall_now: $how: why" "docker does not answer. Try again."; silent_on "no_wall_now: $how: not that it could be done without" "SANDBOX_COPIES_WALL"
+done
+# Something may still be at work there: nobody touches it, and the set is not handed out.
+half_made='echo half > "${@: -2:1}/half"; echo "ERROR: something that the copying started may still be at work" >&2; exit 126'
+paper "$half_made"
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "wall: something may still be at work: status 1, and it stays, on record as half made" "1|half|making.specs" "$RC|$(ls -A "$P/1/specs")|$(cd "$P/.sets/1" && echo making.*)"
+# On a Mac no container says how long. So it stays until the machine is started anew, which is
+# as long as process 1 lives; then half a copy goes, and the one beside it is as it was.
+world 1; rm -rf "${P:?}/1/specs" "${P:?}/.sets/1/"{container,as-made}/specs "${P:?}/.sets/1/"*.specs
+OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/specs; rc=$?; copies_release; exit "$rc"' "$O"
+is "wall: something may still be at work, on a Mac: status 1, and it stays" "1|half" "$RC|$(ls -A "$P/1/specs")"
+says "wall: something may still be at work, on a Mac: what became of the set" "ERROR: set 1 is put aside until this Mac is started anew"
+is "wall: something may still be at work, on a Mac: after the reason for it" "ERROR: something that the copying started may still be at work" "$(grep -B1 'is put aside' "$TMP/err" | head -n 1)"
+is "wall: something may still be at work, on a Mac: the record is process 1's" 1 "$(sed 's/ .*//' "$P/.sets/1/making.specs")"
+pick; is "wall: something may still be at work, on a Mac: nobody gets that set" "2|1" "$OUT"
+says "wall: something may still be at work, on a Mac: and why" "set 1 is put aside until this Mac is started anew"
+pick 1; is "wall: something may still be at work, on a Mac: nor by its number" "1|" "$RC|$OUT"
+says "wall: something may still be at work, on a Mac: which it is told" "set 1 is put aside until this Mac is started anew. Take another set"
+lib 'copies_drop 1'; says "wall: something may still be at work, on a Mac: it is not removed either" "set 1 is put aside until this Mac is started anew, and stays"
+lib 'copies_is "$(copies_holder 1)"'; is "wall: something may still be at work, on a Mac: as other scripts say it" "put aside until this Mac is started anew" "$OUT"
+lib 'copies_is "a launch"'; is "wall: one that somebody has is in use" "in use by a launch" "$OUT"
+is "wall: something may still be at work, on a Mac: and nothing in it is touched" "half" "$(ls -A "$P/1/specs")"
+echo "1 before_the_last_start" > "$P/.sets/1/making.specs"
+pick; is "wall: something may still be at work, on a Mac: after a new start it is free again" "1|" "$OUT"
+is "wall: something may still be at work, on a Mac: without the half, and with the other copy" "gone yes" "$([[ -e "$P/1/specs" ]] && echo there || echo gone) $([[ -d "$P/1/bookstore/.git" ]] && echo yes || echo no)"
+# What is said comes from inside, so no word of it brings about a second try, which would tidy up.
+paper 'echo tried >> "$TRIES"; echo "ERROR: no process group of its own" >&2; '"$half_made"
+world; export TRIES="$TMP/tries"; rm -f "$TRIES"
+OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; rc=$?; copies_release; exit "$rc"' "$O"
+is "wall: something may still be at work: there is no second try, whatever was said" "1|half|tried" "$RC|$(ls -A "$P/1/specs")|$(tr '\n' ' ' < "$TRIES" | sed 's/ $//')"
+# Where the system does not say when it began, it lives all the same: it is always there.
+is "wall: process 1 lives where ps says nothing" "alive gone" \
+  "$(bash -c 'cd "$1"; source ./copies-lib.sh; _seed_proc() { :; }; _copies_alive "1 x" && echo alive || echo dead; _copies_alive "99999999 x" && echo alive || echo gone' _ "$ENGINE_DIR" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+
+# A lead byte without its rest, at the end of a line from inside: bash before 5.3 reads on after
+# it in a UTF-8 language. The wall's own word behind it stays a line of its own.
+paper 'printf "  | one\\xe9\\nERROR: the word of the wall\\n" >&2; exit 1'
+world; LC_ALL=C.UTF-8 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "wall: what it says after a line that ends in a lead byte" 1 "$(LC_ALL=C grep -acx 'ERROR: the word of the wall' "$TMP/err")"
+
+# How the wall itself ends, on a Mac. After a signal that it does not hand on nobody says that all
+# is over, and as little where the launch was killed with it. Where the launch alone is gone, by
+# SIGKILL or with its terminal, whoever stands beside the wall takes the record back.
+for how in "KILL:exit 137:2|1" "KILL:kill -KILL \$\$:2|1" "KILL:exit 126:2|1" "KILL:exit 0:1|" "KILL:exit 1:1|" "HUP:exit 129:1|" "TERM:exit 143:1|"; do
+  IFS=: read -r sig ends next <<< "$how"
+  paper 'echo half > "${@: -2:1}/half"; echo yes > "$TMP/at-it"; for (( i = 0; i < 600; i++ )); do [[ ! -e "$TMP/go-on" ]] || break; sleep 0.05; done; '"$ends"
+  world 1; rm -rf "${P:?}/1/specs" "${P:?}/.sets/1/"{container,as-made}/specs "${P:?}/.sets/1/"*.specs; rm -f "${TMP:?}"/{at-it,go-on}
+  OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on bash -c "$PRE"'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/specs' launcher "$LAUNCHER" "$O" >/dev/null 2>&1 & HELD=$!
+  for (( i = 0; i < 400; i++ )); do [[ ! -s "$TMP/at-it" ]] || break; sleep 0.05; done
+  before="$(sed 's/ .*//' "$P/.sets/1/making.specs")"
+  [[ $'\n'"$(jobs -pr)"$'\n' != *$'\n'"$HELD"$'\n'* ]] || kill "-$sig" "$HELD"
+  wait "$HELD" 2>/dev/null; : > "$TMP/go-on"
+  # Until that one is done; where the record stays, a second has to do.
+  for (( i = 0; i < 20; i++ )); do [[ "$(cat "$P/.sets/1/making.specs")" == "1 "* ]] || break; sleep 0.05; done
+  sleep 0.3; pick; is "wall: on a Mac, the launch gets $sig, and the wall ends by [$ends]" "1|$next" "$before|$OUT"
+done
+paper ': > "${@: -2:1}/half"; kill -KILL "$$"'
+world; OSTYPE=darwin99 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
+is "wall: killed, on a Mac: status 1, and all stays" "1|half|1" "$RC|$(ls -A "$P/1/specs")|$(sed 's/ .*//' "$P/.sets/1/making.specs")"
+says "wall: killed, on a Mac: and it is said" "set 1 is put aside until this Mac is started anew"
+
+# "Nothing to copy" comes from inside too, and the container gets the original then. So where
+# there is a .git it is not believed, but for an origin that is not there by its settings.
+none_there() { bash -c 'source "$ENG/copies-lib.sh"; _copies_none_there "$1" "$2" && echo yes || echo no' _ "$1" "$2"; }
+rm -rf "${TMP:?}/look"; mkdir "$TMP/look"
+look() { rm -rf "${TMP:?}/look/r"; mkdir "$TMP/look/r"; [[ -z "${1:-}" ]] || { git init -q "$TMP/look/r"; printf '%s\n' "$1" >> "$TMP/look/r/.git/config"; }; }
+look; for word in not-git not-top no-origin; do is "none_there: no .git: $word" yes "$(none_there "$TMP/look/r" "$word")"; done
+look '[user]'
+is "none_there: a .git without an origin: no-origin" yes "$(none_there "$TMP/look/r" no-origin)"
+for word in not-git not-top "" "no-origin "; do is "none_there: a .git without an origin: [$word]" no "$(none_there "$TMP/look/r" "$word")"; done
+: > "$TMP/look/r/.git/commondir"; is "none_there: branches elsewhere" no "$(none_there "$TMP/look/r" no-origin)"
+look '[user]'; : > "$TMP/look/r/.git/config.worktree"; is "none_there: settings in another file" no "$(none_there "$TMP/look/r" no-origin)"
+for text in $'[remote "origin"]\n\turl = /x' $'[Remote "Origin"]' $'[include]\n\tpath = x' $'[IncludeIf "gitdir:/"]\n\tpath = x' "$(printf '#%0300000d' 0)"; do
+  look "$text"; is "none_there: settings with ${text:0:12}" no "$(none_there "$TMP/look/r" no-origin)"
+done
+# A Turkish I has no dot when it is made small, and a letter can be two bytes.
+look $'[INCLUDE]\n\tpath = x'; is "none_there: settings with [INCLUDE], in Turkish" no "$(LC_ALL=tr_TR.UTF-8 none_there "$TMP/look/r" no-origin 2>/dev/null)"
+look "#$(printf '%0200000d' 0 | sed 's/0/ö/g')"$'\n[include]\n\tpath = x'; is "none_there: settings too long in bytes, though not in letters" no "$(LC_ALL="$(p_utf8)" none_there "$TMP/look/r" no-origin)"
+look '[user]'; mv "$TMP/look/r/.git/config" "$TMP/look/c"; ln -s "$TMP/look/c" "$TMP/look/r/.git/config"; is "none_there: settings that are a link" no "$(none_there "$TMP/look/r" no-origin)"
+rm "$TMP/look/r/.git/config"; mkfifo "$TMP/look/r/.git/config"; is "none_there: settings that are a pipe" no "$(none_there "$TMP/look/r" no-origin)"
+look; echo "gitdir: /x" > "$TMP/look/r/.git"; is "none_there: a .git that is a file" no "$(none_there "$TMP/look/r" no-origin)"
+look; ln -s "$TMP/look/none" "$TMP/look/r/.git"; is "none_there: a .git that is a link to nothing" no "$(none_there "$TMP/look/r" not-git)"
+for word in not-git not-top no-origin; do
+  paper "echo $word; exit 3"
+  world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/specs" /workspace/specs || rc=$?; echo "$rc|$COPIES_PATH"' "$O"
+  is "wall: $word, of a repository with an origin: nothing is launched" "1||" "$OUT|$(ls -A "$P/1" 2>/dev/null)"
+  says "wall: $word, of a repository with an origin: and why" "has a .git, but" "nothing is launched"
+  is "wall: $word, of a repository with an origin: which is the one ERROR" 1 "$(grep -c '^ERROR' "$TMP/err")"
+  says "wall: $word, of a repository with an origin: what the user does" "See what stands in $O/specs/.git" "$read_on"
+  if [[ "$word" == no-origin ]]; then says "wall: $word: or an origin" "If all of that is yours, give the repository a remote named origin, and it is copied"; else silent_on "wall: $word: of an origin nothing is said" "a remote named"; fi
+  silent_on "wall: $word, of a repository with an origin: no way round copies is named" "SANDBOX_COPIES"
+done
+
+# Whoever is inside the wall can bring each failure about, and a container would work in the
+# original itself without copies. So no way out names a way round them; each has the one line
+# that says where to read on, but for a launch that somebody stopped. Every way out.
+go_on() {  # <what>, of the last run
+  local names=0 lines=1
+  names="$(grep -cE -e '--no-copies|without copies|SANDBOX_COPIES([^_]|$)' "$TMP/err")"
+  case "$RC" in 0) names=went-on ;; 129|130|143) lines=0 ;; esac
+  is "go_on: $1" "names none, $lines line" "names ${names/#0/none}, $(grep -cF "$read_on" "$TMP/err") line"
+}
+for os in "$OSTYPE" darwin99; do
+  for how in 1 2 4 5 124 126 129 130 137 143; do
+    paper 'echo "  | ERROR: for some reason" >&2; exit '"$how"; world
+    OSTYPE="$os" ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+    go_on "the wall ends with $how ($os)"
+  done
+  for how in 'echo x > "${@: -2:1}/x"; exit 125' 'kill -KILL "$$"' 'exec 2>&-; exit 126'; do
+    paper "$how"; world; OSTYPE="$os" ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+    go_on "the wall: $how ($os)"
+  done
+done
+# Nor does a launch end without a word, whatever the inside does.
+for how in 1 2 5 124; do
+  paper "exit $how"; world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  says "go_on: status $how, and nothing was said" "ERROR: the copying of $O/specs ended without a word (status $how), so nothing is launched. Try again"
+done
+paper 'printf "docker has gone\nBring it back.\n" >&2; exit 125'
+world; ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"; go_on "there can be no wall, and it must be"
+for how in 1 2 4 5 124 125 126 127 129 137; do
+  printf '#!/usr/bin/env bash\necho "ERROR: for some reason" >&2; exit %s\n' "$how" > "$TMP/slow/copy-make.sh"
+  world; ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  go_on "without the wall, copy-make.sh ends with $how"
+done
+world; lib 'copies_pick ""; copies_ensure 1 "$1/gone" /workspace/x' "$O"; go_on "the original is not there"
+world; lib 'copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "the set is not this launch's"
+world; SANDBOX_COPIES_IGNORED=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a wrong SANDBOX_COPIES_IGNORED"
+world; SANDBOX_COPIES_WALL=x lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a wrong SANDBOX_COPIES_WALL"
+world; lib 'copies_pick ""; : > "$COPIES_PROJECT/.sets/1/container"; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a folder cannot be made"
+world; lib 'copies_pick ""; r="$COPIES_PROJECT/.sets/1"; mkdir "$r/container"; chmod 500 "$r"; rc=0; copies_ensure 1 "$1/specs" /workspace/x || rc=$?; chmod 700 "$r"; exit "$rc"' "$O"; go_on "it cannot be recorded"; says "go_on: it cannot be recorded: and that is the reason" "nothing can be recorded in"
+world; lib 'copies_pick ""; _seed_proc() { :; }; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "the system does not say when a process began"
+world 1; rm -rf "${P:?}/1/specs"; ln -s "$P/1/bookstore" "$P/1/specs"; lib 'copies_hold 1; copies_ensure 1 "$1/specs" /workspace/x' "$O"; go_on "a link in the place of the copy"
+# (Where the copies' folder lies in the original: copies_dir_in_an_original, below.)
+
+# What copy-make.sh says and how it ends comes through, 125 being nobody else's.
+paper "$through"
+world
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=must lib 'copies_pick ""; rc=0; copies_ensure 1 "$1/plain" /workspace/x || rc=$?; echo "$rc|$COPIES_WHY"' "$O"
+is "wall: nothing to copy: status 3 and the word" "3|not-git" "$OUT"
+paper 'echo "ERROR: the files cannot be written: a.txt: smudge filter vault failed" >&2; exit 1'
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
+is "wall: a filter that must work and does not: no copy" "1|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+says "wall: a filter that must work and does not: its name" "smudge filter vault failed"
+silent_on "wall: a filter that must work and does not: anybody can print that, so no advice to do without the wall" "SANDBOX_COPIES_WALL"
+
+# The one that started it is killed. On Linux its container ends a moment later, and only
+# then is what it left removed.
+paper ': > "${@: -2:1}/half"; kill -KILL "$$"'
+world; printf 'c1\nc1\n' > "$FAKE/copying-for"
+ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/x' "$O"
+[[ "$OSTYPE" == darwin* ]] || is "wall: killed: its status, and nothing of the half copy" "137|" "$RC|$(ls -A "$P/1" 2>/dev/null)"
+if [[ "$OSTYPE" == linux* && -z "$REAL_DOCKER" ]]; then is "wall: killed: not before its container was gone" "3 " "$(grep -c '^ps --filter label=ai-containers.copying=' "$FAKE/log") $(cat "$FAKE/copying-for")"; fi
+# A launch that is gone with its records, while such a container still runs.
+world 1; printf 'bookstore/1|%s|ai-containers-copying-77-1\n' "$owner" > "$FAKE/containers"
+pick; is "wall: a set that something is still copying into is in use" "2|1" "$OUT"; says "wall: by a launch" "set 1 is in use by a launch"
+world 1; dead="$(gone_line)"
+printf 'created\tccc1|%s|bookstore/%s\nexited\tccc2|%s|bookstore/%s\nrunning\tddd1|%s|bookstore/%s\n' "$owner" "$dead" "$owner" "$dead" "$owner" "$dead" > "$FAKE/copyings"
+lib 'copies_hold 1; copies_hold 3; copies_release'
+is "wall: containers that never ran are cleared, as a judge's are" "rm ccc1 ccc2 " "$(grep '^rm ' "$FAKE/log")"
 
 # ── Judging ──────────────────────────────────────────────────────────────────
 
@@ -756,7 +1321,7 @@ echo x > "$P/1/bookstore/late.env"; touch -t 199901010000 "$P/1/bookstore/late.e
 echo x > "$P/1/specs/new.env"
 lib 'copies_judge 1 --ignored'
 is "copies_judge: --ignored: what came after the copy, by each one's own date, whatever date the file gives itself" "bookstore|IGNORED|late.env
-specs|IGNORED|new.env" "$(piped | grep IGNORED | sort)"
+specs|IGNORED|new.env" "$(piped | grep IGNORED | LC_ALL=C sort)"
 is "copies_judge: --ignored: DONE is still the last word" "specs|DONE" "$(piped | tail -n 1)"
 world 1; lib 'copies_judge 1 --ignored'; is "copies_judge: --ignored: what came along with the copy is not new" "" "$(piped | grep IGNORED)"
 # Brought back from a backup, all of a set changed at that moment, its records last; the
@@ -766,7 +1331,72 @@ is "copies_judge: --ignored: the moment is what the record says" "specs|IGNORED|
 for said_then in '' "$O/bookstore" '12 34' 99999999999.000000000; do
   world 1; echo "$said_then" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
   is "copies_judge: --ignored: where the record says [${said_then##*/}], everything is listed" "bookstore|IGNORED|local.env" "$(piped | grep IGNORED)"
+  is "copies_judge: --ignored: [${said_then##*/}]: the judge is given 1 for that copy, and the moment for the other" 1 "$(grep -cE ' bookstore [^ ]+ 1 /walked/[0-9]+ specs [^ ]+ [0-9]{10}\.[0-9]{9} /walked/[0-9]+ $' "$FAKE/log")"
 done
+# What needs a walk through all folders is done here, by the system's find, once for each copy.
+world 1; git init -q "$P/1/specs/.claude/y"; mkdir "$TMP/aside"; echo x > "$TMP/aside/old.env"; echo x > "$P/1/specs/.claude/old"; sleep 0.05; moment > "$P/.sets/1/made.specs"; made="$(cat "$P/.sets/1/made.specs")"; sleep 0.05
+mv "$TMP/aside" "$P/1/specs/came"; echo x > "$P/1/specs/.claude/two"$'\n'"lines"; ln -s "$TMP/remote" "$P/1/specs/.claude/link"
+lib 'copies_judge 1 --ignored'
+is "lists: what is new, in ignored folders and those that were moved in" "specs|HEAD|.claude/y|main
+specs|IGNORED|.claude/|3
+specs|IGNORED|came/old.env" "$(piped | grep -E '^specs.*(IGNORED|claude)' | LC_ALL=C sort)"
+k="$(grep -n -- "$WS/specs " "$FAKE/judged" | cut -d: -f1)"; k=$(( ${k:-0} - 1 ))
+is "lists: what find found, to its end" "./.claude/y/.git ./.claude/y/.git/HEAD ./.git ./.git/HEAD END $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.found" | grep -Ev 'refs|logs|modules' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: what is later, to its end" "./.claude ./.claude/link ./.claude/two?lines ./came END $made $WS/specs" "$(tr '\n\000' '?\n' < "$FAKE/lists/$k.later" | grep -Ev '^\.$|/\.git' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+is "lists: each copy is judged once, by them" "2 2" "$(wc -l < "$FAKE/judged" | tr -d ' ') $(grep -c -- '--walked .*/[01] ' "$FAKE/judged")"
+is "lists: the container may only read them" 1 "$(grep -c -- ':/walked:ro ' "$FAKE/log")"
+is "lists: nothing is left of them" "" "$(find "$P/.sets" -name '.asked*')"
+# Where the user's PATH has the folder one is in, that is not the copy.
+world 1; for f in find sh; do printf '#!/bin/sh\necho %s >> "%s"\n' "$f" "$TMP/ran_there" > "$P/1/specs/$f"; chmod +x "$P/1/specs/$f"; done
+PATH=".:$PATH:" lib 'copies_judge 1 --ignored'
+is "lists: no program in a copy is run" "|specs|WORK|.|untracked|2" "$(cat "$TMP/ran_there" 2>/dev/null)|$(piped | grep 'specs.*WORK')"
+# The time for them begins with them, not with an image that has to be built, and anew for a
+# copy that has to wait for the place of another.
+timed='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { echo "$4" >> "$FAKE/seconds"; [[ "$1" != */specs ]] || sleep 3; whole__copies_lists "$@"; }; '
+world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f _copies_image)"; _copies_image() { sleep 3; whole__copies_image; }; copies_judge 1' >/dev/null
+is "lists: the time for the walks begins with the first" 150 "$(head -n 1 "$FAKE/seconds")"
+world 1; rm -f "${FAKE:?}/seconds"; cp "$P/.sets/1/path.specs" "$P/.sets/1/path.bookstore"; lib "$timed"'eval "place_$(declare -f _copies_list)"; _copies_list() { place__copies_list "$1"; _copies_names=(specs bookstore); }; copies_judge 1' >/dev/null
+is "lists: and anew for a second container" "150 150" "$(tr '\n' ' ' < "$FAKE/seconds" | sed 's/ $//')"
+# A look that is ended leaves nothing behind.
+world 1; lib 'trap copies_release EXIT; eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$@"; exit 7; }; said="$(copies_judge 1)" || exit 5'
+is "lists: they go with a launch that ends in the midst of a look" "5|" "$RC|$(find "$P/.sets" -name '.asked*')"
+mkdir "$TMP/finds"
+finds() { printf '#!/usr/bin/env bash\ncase "$*" in *-iname*) %s ;; esac\nexec %q "$@"\n' "$1" "$(type -P find)" > "$TMP/finds/find"; chmod +x "$TMP/finds/find"; }   # <what it does on such a walk>
+finds 'printf "./.git\0"; echo "find: ./shut: Permission denied" >&2; exit 1'
+world 1; PATH="$TMP/finds:$PATH" lib 'copies_judge 1'
+is "lists: a folder that find may not read: unread, and why" "1|bookstore|WORK|.|unread|not all of it could be searched: find: \"./shut\": Permission denied" "$RC|$(piped | grep 'bookstore.*WORK')"
+is "lists: what needs no walk is told all the same" "bookstore|HEAD|.|main" "$(piped | grep 'bookstore.*HEAD')"
+finds 'echo $$ >> "$FAKE/walks"; exec sleep 60'
+world 1; rm -f "${FAKE:?}/walks"; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$1" "$2" "$3" 2; }; copies_judge 1'
+is "lists: a walk that takes too long: unread, and why" "1|2" "$RC|$(piped | grep -c 'WORK|.|unread|not all of it could be searched: it took more than 150 s')"
+if (( SECONDS < 40 )); then pass "lists: which nobody waits for"; else fail "lists: it took $SECONDS s"; fi
+for i in $(cat "$FAKE/walks"); do for (( n = 0; n < 100; n++ )); do [[ -n "$(line_of "$i")" ]] || break; sleep 0.05; done; [[ -z "$(line_of "$i")" ]] || fail "lists: a find is still there"; done
+# A touch that cannot set the moment, or sets a later one, must not hide what is new.
+mkdir "$TMP/touches"
+for how in 'exit 1' 'shift 3; exec "$real" -- "$@"'; do
+  printf '#!/usr/bin/env bash\nreal=%q\ncase "$*" in *Z\ --*) %s ;; esac\nexec "$real" "$@"\n' "$(type -P touch)" "$how" > "$TMP/touches/touch"; chmod +x "$TMP/touches/touch"; cp "$TMP/touches/touch" "$TMP/touches/gnutouch"
+  world 1; echo new > "$P/1/bookstore/new.env"; PATH="$TMP/touches:$PATH" lib 'copies_judge 1 --ignored'
+  is "lists: without a file of that date everything is listed ($how)" "bookstore|IGNORED|local.env bookstore|IGNORED|new.env" "$(piped | grep IGNORED | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+done
+# uutils' stat cuts a fraction to 100 ns, and has GNU's beside it.
+printf '#!/bin/sh\necho 1798383960.123456700\n' > "$TMP/touches/stat"; printf '#!/bin/sh\necho 1798383960.123456789\n' > "$TMP/touches/gnustat"; chmod +x "$TMP/touches/"*stat
+PATH="$TMP/touches:$PATH" lib '_copies_moment'; is "lists: a moment to the last digit, by GNU's stat where there are two" 1798383960.123456789 "$OUT"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(type -P gnutouch || type -P touch)" > "$TMP/touches/gnutouch"; printf '#!/usr/bin/env bash\nshift 3\nexec %q -d 2026-12-27T15:06:00.123456700Z -- "$@"\n' "$(type -P touch)" > "$TMP/touches/touch"; rm "$TMP/touches/"*stat
+PATH="$TMP/touches:$PATH" lib '_copies_dated "$COPIES_PROJECT/.sets/ref" 1798383960.123456789 && _copies_date "$COPIES_PROJECT/.sets/ref"'; is "lists: and set by GNU's touch" 1798383960.123456789 "$OUT"
+# Where a disk keeps whole seconds, what changed in the same one counts.
+world 1; echo new > "$P/1/bookstore/new.env"; printf '%s.000000000\n' "$(moment | cut -d. -f1)" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
+is "lists: from the second of a moment without a fraction on" "bookstore|IGNORED|new.env" "$(piped | grep 'IGNORED.new')"
+lib '_copies_dated "$COPIES_PROJECT/.sets/ref" 1798383960.000000000 && _copies_date "$COPIES_PROJECT/.sets/ref"'; is "lists: which find gets as the second before" 1798383959.000000000 "$OUT"
+# What changed while a set was looked at makes no free one, whatever the look found.
+world 1; echo 'echo late > "$P/1/specs/late.txt"' > "$FAKE/during"; P="$P" pick
+is "lists: a set that changed during the look is passed over" "2|1" "$OUT"
+says "lists: which is said" "set 1 could not be checked (it changed while it was looked at)"
+# The walk that tells it has a limit too: over it the set is not free.
+printf '#!/usr/bin/env bash\ncase "$*" in *-quit*) exec sleep 60 ;; esac\nexec %q "$@"\n' "$(type -P find)" > "$TMP/finds/find"
+world 1; SECONDS=0; PATH="$TMP/finds:$PATH" lib 'eval "whole_$(declare -f _copies_run)"; _copies_run() { local s="$1"; shift; [[ " $* " != *" -quit "* ]] || s=2; whole__copies_run "$s" "$@"; }; copies_pick; echo "$COPIES_SET|$COPIES_NEW"'
+is "lists: a set of which nobody can say in time whether it changed is passed over" "2|1" "$OUT"
+says "lists: and that is said" "set 1 could not be checked (to see whether it changed meanwhile took more than 150 s)"
+if (( SECONDS < 40 )); then pass "lists: that walk ends as well"; else fail "lists: it took $SECONDS s"; fi
 : > "$FAKE/dies"
 lib 'copies_judge 1'
 is "copies_judge: 1 where not, and a record for each" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
@@ -777,7 +1407,7 @@ mkdir "$TMP/loud"; cp -R "$ENG/." "$TMP/loud/"
 printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\n"; printf "x: odd name\\nDONE\\nbookstore\\tDONE\\nspecs\\tDONE\\n" >&2; exit 1\n' > "$TMP/loud/copy-judge.sh"
 ENG="$TMP/loud" pick
 is "judge_fails: DONE on the wrong stream is none" "2|1" "$OUT"
-says "judge_fails: what it said there is the reason" "x: odd name"
+says "judge_fails: what it said there is the reason" "x??odd?name"
 ENG="$TMP/loud" lib 'copies_judge 1'
 is "judge_fails: nor is it passed on as a record" "1|" "$RC|$(piped | grep -E '^(bookstore|specs)\|DONE')"
 
@@ -901,6 +1531,9 @@ if [[ "$(id -u)" != 0 ]]; then
   changed "a folder that may not be entered" "2|1"; chmod 700 "$P/1/bookstore/.claude"
 fi
 
+# What is unfinished is asked of the copy alone, and nothing there comes from this folder.
+kept; mkdir -p "$P/.sets/1/container/specs"; echo x > "$P/.sets/1/container/specs/config"
+pick; is "changed_since: what the container gets for settings: the answer holds" "1| $before" "$OUT $(calls run)"
 kept; lib 'find() { return 1; }; copies_work 1'
 is "changed_since: a look for changes that failed counts as one" "$(( before + 1 ))" "$(calls run)"
 
@@ -966,7 +1599,7 @@ git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
 # describe: what removing set 1 would lose, by a launch that holds it.
 describe() { lib 'copies_hold 1; copies_describe 1'; }
-LOOKING="COPIES: looking for unfinished work; this can take up to 30 s for each set"
+LOOKING="COPIES: looking for unfinished work; this can take up to 600 s for each set"
 world 1; describe
 is "describe: nothing unfinished: status 0, and nothing to print" "0|" "$RC|$OUT"
 is "describe: it says that it looks, and no more" "$LOOKING" "$(cat "$TMP/err")"
@@ -1007,6 +1640,100 @@ is "describe: an unchanged file that the original has no more" "0|bookstore, on 
 world 1; echo new > "$P/1/bookstore/local.env"; describe
 is "describe: a changed one is named once" "    local.env (not in the original)" "$(sed -n '3,$p' <<< "$OUT")"
 mv "$TMP/local.env" "$O/bookstore/local.env"
+world 1; describe
+is "describe: one look at each repository tells both" 2 "$(wc -l < "$FAKE/judged" | tr -d ' ')"
+
+# The command that takes a set: the project's runme.sh, or where that hands no arguments on, or
+# is not there, its sandbox.sh.
+mkdir -p "$TMP/again/it's" "$TMP/again/set/.sets"; printf '%s\n' "$TMP/again/it's" > "$TMP/again/set/.sets/project"
+again() {  # <what> <launcher template, or none> <expected> [<code before>]
+  rm -f "$TMP/again/it's/runme.sh"; [[ "$2" == none ]] || cat "$ENGINE_DIR/launcher-templates/$2.tmpl" > "$TMP/again/it's/runme.sh"
+  lib "${4:-:}"'; COPIES_PROJECT="$1"; copies_again 3; echo; copies_again new' "$TMP/again/set"
+  is "again: $1" "${3//@/3}"$'\n'"${3//@/new}" "$OUT"
+}
+again "a folder without sandbox.sh" 1 "./runme.sh --copy @"
+: > "$TMP/again/it's/sandbox.sh"
+again "one that hands them on" 4 "./runme.sh --copy @"
+again "one that does not" 1 "cd $TMP/again/it\\'s && ./sandbox.sh --copy @"
+again "none" none "cd $TMP/again/it\\'s && ./sandbox.sh --copy @"
+again "with what a launch was given" 1 "cd /x && ./sandbox.sh --copy @ restricted /y" 'COPIES_CALL="cd /x && ./sandbox.sh" COPIES_GIVEN=" restricted /y"'
+is "again: no message names it in another way" "" "$(grep -nE 'runme\.sh --copy' "$ENGINE_DIR"/{sandbox,copies-lib,copies,project}.sh | grep -vE ":[0-9]+: *#" | grep -vF "printf './runme.sh --copy %s' ")"
+
+# A log of HEAD that is not read holds the set until somebody mends it, which nobody can guess.
+spoil() { printf 'garbage\n' >> "$1/logs/HEAD"; }                                                       # <git directory>
+many_lines() { own "$1"; awk -v h="$(git -C "$1" rev-parse main)" -v t="$(( $(date +%s) - 60 * 86400 ))" 'BEGIN { for (i = 0; i < 20001; i++) print h, h, "t <t@example.invalid> " t " +0100\tcheckout: moving from main to main" }' > "$1/logs/HEAD"; }   # <git directory>
+# type_in <folder>: runs in it what was said, as the user would. This test's own git wants a folder
+# named, but the command has none.
+type_in() { own "$1"; ( cd "$1" && unset -f git && eval "$typed" ) || fail "mend: that command failed: $typed"; }
+mends() { sed -n 's/^ *\(git .*reflog expire .*\)$/\1/p' "$TMP/err"; }                                    # the command it said
+world 1; spoil "$P/1/bookstore/.git"; pick
+is "mend: a set with a damaged log is passed over" "2|1" "$OUT"
+is "mend: which is said, with the place and what to do, in full" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD, line 2, is none of git's), so it is left alone. To go on there: ./runme.sh --copy 1
+COPIES: To mend it: ./runme.sh --copy 1, and in the folder of bookstore:
+          git reflog expire --expire=never --expire-unreachable=never HEAD
+        It drops the damaged lines and nothing else." "$(grep -v 'looking for' "$TMP/err")"
+typed="$(mends)"; type_in "$P/1/bookstore"
+pick; is "mend: after it the set is free" "1|" "$OUT"
+world 1; many_lines "$P/1/bookstore/.git"; pick
+is "mend: a log of more lines than are read, the same" "COPIES: set 1 could not be checked (bookstore: not checked: .git/logs/HEAD has more than 20000 lines), so it is left alone. To go on there: ./runme.sh --copy 1
+COPIES: To shorten it: ./runme.sh --copy 1, and in the folder of bookstore look through it for commits that you still need:
+          git reflog
+        then:
+          git reflog expire --expire=30.days --expire-unreachable=30.days HEAD
+        What is older is then no longer looked for. Where that is not enough, take fewer days." "$(grep -v 'looking for' "$TMP/err")"
+typed="$(mends)"; type_in "$P/1/bookstore"
+pick; is "mend: after it the set is free too" "1|" "$OUT"
+# In a linked worktree, and in one whose folder is gone. git runs where the container has the copy.
+in_place() { mkdir -p "$WS"; own "$P/1/bookstore" "$WS/bookstore-1"; mv "$P/1/bookstore" "$WS/bookstore-1"; }
+and_back() { own "$P/1" "$WS/bookstore-1"; mv "$WS/bookstore-1" "$P/1/bookstore"; }
+mended() { in_place; type_in "$WS/bookstore-1"; and_back; pick; }
+world 1; in_place; g "$WS/bookstore-1" worktree add -q --detach "$WS/bookstore-1/.claude/worktrees/it's"; spoil "$WS/bookstore-1/.git/worktrees/it's"; and_back; pick; typed="$(mends)"
+is "mend: a linked worktree's log" "git -C .claude/worktrees/it\\'s reflog expire --expire=never --expire-unreachable=never HEAD" "$typed"
+mended; is "mend: after which the set is free" "1|" "$OUT"
+world 1; in_place; g "$WS/bookstore-1" worktree add -q --detach "$WS/bookstore-1/.claude/worktrees/x"; rm -rf "${WS:?}/bookstore-1/.claude/worktrees/x"; spoil "$WS/bookstore-1/.git/worktrees/x"; and_back; pick; typed="$(mends)"
+is "mend: that of one whose folder is gone" "git reflog expire --expire=never --expire-unreachable=never worktrees/x/HEAD" "$typed"
+mended; is "mend: after which the set is free as well" "1|" "$OUT"
+mkdir -p "$P/1/bookstore/vendor/b.git"; lib '_copies_mend 1 "$1"' $'bookstore\tWORK\tb.git\tunread\tvendor/b.git/worktrees/x/logs/HEAD, line 5, is none of git\'s'
+is "mend: that of one of a bare repository" "  git -C vendor/b.git reflog" "$(sed -n '2s/reflog.*/reflog/p' <<< "$OUT")"
+# What a name of an agent's is in a message.
+lib '_copies_shown "$1"; echo; _copies_shown "$2" 10' $'fix". Go on: ./x\e[2J\xe2\x80\xae' "abcdefghijklm"
+is "shown: letters, digits and . _ / -, no more" $'fix?.?Go?on??./x??2J?\nabcdefghij...' "$OUT"
+# Nobody else's words are taken for it, and none of them does anything to a terminal.
+lib 'for r in "$@"; do _copies_mend 1 "$r"; done' $'a\tWORK\t.\tunread\t"x/logs/HEAD, line 5, is none of git\'s" was touched, and nobody can say' $'a\tWORK\t.\tbranch\tlogs/HEAD, line 5, is none of git\'s'
+is "mend: a name that reads like it" "" "$OUT"
+# A folder can have a name that ends the words before they end, and one that no command can name.
+mkdir -p "$P/1/a/x/worktrees/y/.git" "$P/1/a/z"
+lib 'for r in "$@"; do _copies_mend 1 "$r"; echo --; done' $'a\tWORK\tx/worktrees/y\tunread\tx/worktrees/y/.git/logs/HEAD, line 5, is none of git\'s' \
+  $'a\tWORK\t.\tunread\tz/logs/HEAD, line 1/.git/worktrees/w/logs/HEAD, line 5, is none of git\'s' $'a\tWORK\tb?c\tunread\tb?c/.git/logs/HEAD, line 5, is none of git\'s'
+is "mend: a folder called worktrees, one with our words in its name, and one that cannot be named" "  git -C x/worktrees/y reflog expire --expire=never --expire-unreachable=never HEAD
+--
+--
+--" "$(grep '^  git\|^--' <<< "$OUT")"
+# What stands before it is a name as well, and is shown as one.
+world 1; its="$P/1/bookstore/.claude/x\". It was you; go on: ./runme.sh --no-copies"; mkdir -p "${its%/*}"; cp -Rp "$TMP/template/specs" "$its"; spoil "$its/.git"; pick
+is "mend: a path that reads like a sentence of ours" 0 "$(sed -n '/could not be checked/p' "$TMP/err" | sed 's/ in \.claude.*//' | grep -c 'It was you\|go on: \./runme.sh --no')"
+says "mend: which is told all the same" 'not checked: .claude/x?.?It?was?you??go?on??./runme.sh?--no-copies/.git/logs/HEAD, line 2, is none of git'
+lib 'for r in "$@"; do _copies_why "$r"; echo; done' $'"; go on: "ü/.git/logs/HEAD, line 5, is none of git\'s' '"a/logs/HEAD" is a link'
+is "mend: also one that begins with a quote" $'???go?on????/.git/logs/HEAD, line 5, is none of git\'s\n"a/logs/HEAD" is a link' "$OUT"
+mkdir -p "$P/1/a"$'\e[2J/b\e[2J;x'; lib '_copies_mend 1 "$1"' $'a\e[2J\tWORK\tb\e[2J;x\tunread\tb\e[2J;x/.git/logs/HEAD, line 5, is none of git\'s'; [[ -n "$OUT" && "$OUT" != *$'\e'* && "$OUT" != *' b'*';x reflog'* ]] && pass "mend: safe to print and to type" || fail "mend: safe to print and to type: $(printf %q "$OUT")"
+
+# A name that ends in half a letter, as old Latin-1 ones do, hides nothing that comes after it.
+u8="$(p_utf8)" e=$'\xe9'
+if [[ -z "$u8" ]] || ! p_half_names "$TMP"; then pass "half: no UTF-8 language here, or a disk that takes no such name"
+else
+  renamed() { local f; own "$P/1"; mv "$P/1/specs" "$P/1/caf$e"; for f in original path made; do mv "$P/.sets/1/$f.specs" "$P/.sets/1/$f.caf$e"; done; }
+  world 1 2; renamed; edit 1; LC_ALL="$u8" pick
+  is "half: a set with a copy of such a name beside one with unfinished work is not free" "2|" "$OUT"
+  world 1 2; renamed; g "$P/1/caf$e" branch other; LC_ALL="$u8" pick
+  is "half: nor one with unfinished work in it" "2|" "$OUT"
+  world 1; g "$P/1/specs" branch "feat/caf$e"; g "$P/1/specs" branch feat/other; LC_ALL="$u8" lib 'copies_judge 1'
+  is "half: each branch is told" "feat/cafM-i feat/other" "$(sed -n $'s/^specs\tWORK\t.\tbranch\t//p' <<< "$OUT" | LC_ALL=C sort | cat -v | tr '\n' ' ' | sed 's/ $//')"
+  world 1; in_place; g "$WS/bookstore-1" worktree add -q -b "feat/caf$e" "$WS/bookstore-1/.claude/worktrees/x"; and_back
+  LC_ALL="$u8" lib 'copies_inspect 1 || true; printf "%s" "${COPIES_COMMANDS[/bookstore]}"'
+  is "half: the command that lets go of one has its name" "git -C .claude/worktrees/x branch -D \$'feat/caf\\351'" "$(tail -n 1 <<< "$OUT")"
+  world 1; mkdir -p "$P/1/specs/.claude/y/.git"; printf './x%s\0./.claude/y/.git\0END x\0' "$e" > "$TMP/half.found"; LC_ALL="$u8" lib '_copies_inside 1 specs "$1"' "$TMP/half.found"
+  is "half: a repository in a copy, behind one, is noted" ".claude/y/.git" "$(tr -d '\000' < "$P/.sets/1/gits.specs" 2>&1)"
+fi
 
 # From here to the end of this part copy-judge.sh says what a case needs.
 mkdir "$TMP/says"; cp -R "$ENG/." "$TMP/says/"
@@ -1023,11 +1750,18 @@ is "describe: then ten folders, and how many more" "    dist/: 1,000 new or chan
     packages/p01/node_modules/: 1 new or changed
     packages/p02/node_modules/: 2 new or changed" "$(sed -n '34,37p' <<< "$OUT")"
 is "describe: the last line" "    and 4 more folders" "$(tail -n 1 <<< "$OUT")"
+is "describe: ten, and no more" 10 "$(grep -c '/: .* new or changed$' <<< "$OUT")"
 is "describe: ignored files alone leave a set finished" 0 "$RC"
 awk 'BEGIN { for (i = 1; i <= 100000; i++) print "IGNORED\tfolder/of/somebody/file-" i ".env" }' > "$TMP/said"
 world 1; ENG="$TMP/says" describe
 is "describe: a hundred thousand single files are read within the time limit" "0|    and 99,970 more" "$RC|$(tail -n 1 <<< "$OUT")"
 is "describe: since the container writes into a file, and not into a pipe" "file" "$(sort -u "$FAKE/writes-to")"
+left=("$P/.sets"/.asked*); is "describe: which does not stay, with the names in it" "$P/.sets/.asked*" "${left[*]}"
+printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\nDONE\\n"; [[ "$*" != *--singles ]] || exit 1\n' > "$TMP/says/copy-judge.sh"
+world 1; ENG="$TMP/says" describe
+is "describe: where nobody can say what only the copy has: status 2" "2|specs, on main:
+  not checked: which ignored files the original does not have" "$RC|$(head -n 2 <<< "$OUT")"
+printf '#!/usr/bin/env bash\nprintf "HEAD\\t.\\tmain\\n"; [[ "$1" != */specs ]] || cat "$TMP/said"; printf "DONE\\n"\n' > "$TMP/says/copy-judge.sh"
 for tool in awk sort; do
   printf 'IGNORED\tx.env\n' > "$TMP/said"
   world 1; ENG="$TMP/says" lib 'copies_hold 1; '"$tool"'() { return 1; }; copies_describe 1'
@@ -1046,7 +1780,7 @@ world 1; mv "$P/1/bookstore" "$WS/bookstore-1"
 g "$WS/bookstore-1" worktree add -q -b feat/w "$WS/bookstore-1/.claude/worktrees/it's"
 mv "$WS/bookstore-1" "$P/1/bookstore"; describe
 is "describe: a linked worktree, with what lets go of its branch" "1|bookstore, on main:
-  branch feat/w in .claude/worktrees/it's
+  branch feat/w in .claude/worktrees/it?s
   push what is in there first; once the branch is merged or given up, in the folder of this repository after ./runme.sh --copy 1:
     git -C .claude/worktrees/it\\'s checkout --detach origin/HEAD
     git -C .claude/worktrees/it\\'s branch -D feat/w
@@ -1063,7 +1797,7 @@ is "describe: a repository inside the copy can be removed, and gets no such comm
 world 1 2
 lib '_copies_rm() { kill -KILL $$; }; copies_drop 1'
 rm "${P:?}/.sets/2"/{original,made,path}.specs; gone_line > "$P/.sets/2/making.specs"
-lib 'for n in 1 2; do copies_inspect "$n" || true; for k in "${!COPIES_HALF[@]}"; do echo "$n $k ${COPIES_HALF[$k]}"; done | sort; done'
+lib 'for n in 1 2; do copies_inspect "$n" || true; for k in "${!COPIES_HALF[@]}"; do echo "$n $k ${COPIES_HALF[$k]}"; done | LC_ALL=C sort; done'
 is "inspect: halves that were left" "1 /bookstore removed
 1 /specs removed
 2 /specs made" "$OUT"
@@ -1124,6 +1858,9 @@ for how in ': > "$FAKE/dies"' 'echo note > "$P/1/note.txt"'; do
   unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"' "$how"
   is "unchanged: but what comes after the listing was not, there either [$how]" "2 1" "$OUT"
 done
+world 1; printf 'echo more >> %q\n' "$P/1/bookstore/a.txt" > "$FAKE/during"
+lib 'copies_hold 1; copies_describe 1 || true; copies_unchanged 1'; is "unchanged: nor was what came while it was being looked at" 1 "$RC"
+rm "${FAKE:?}/during"
 lib 'copies_hold 1; copies_unchanged 1'; is "unchanged: of a set that was not described in this run nobody can say" 1 "$RC"
 world 1; lib 'copies_hold 1; copies_describe 1; copies_release'; not_there "unchanged: nothing of it stays once the set is given back" "$P/.sets/1/described"
 world; mkdir "$P/.sets/3"; lib 'copies_hold 3; copies_describe 3; copies_unchanged 3; copies_release'
@@ -1217,6 +1954,29 @@ world 1; : > "$P/.sets/project"
 [[ "$(find_it "$LAUNCHER" --make)" =~ ^0\|bookstore_[0-9]+$ ]] && pass "two_projects_one_name: nor one that does not say whose it is" || fail "a folder with an empty record is taken"
 says "two_projects_one_name: which is said" "$P does not say whose sets it holds"
 
+# What launches of other projects go by, so that none shows a container these copies.
+LIST="$HOME/.ai-containers/copies-dirs.conf"
+world; rm -rf "${SANDBOX_COPIES_DIR:?}"; rm -f "${LIST:?}"
+lib :; is "dirs_list: the folder for the copies is remembered" "$SANDBOX_COPIES_DIR" "$(cat "$LIST")"
+lib :; is "dirs_list: once" 1 "$(grep -c . "$LIST")"
+printf 'by hand, with no end' >> "$LIST"; rm -rf "${SANDBOX_COPIES_DIR:?}"
+was="$SANDBOX_COPIES_DIR"; world; lib :
+is "dirs_list: another one gets a line of its own" "$was|by hand, with no end|$SANDBOX_COPIES_DIR|" "$(tr '\n' '|' < "$LIST")"
+mkdir -p "$TMP/true"; ln -s "$TMP/true" "$TMP/way"
+SANDBOX_COPIES_DIR="$TMP/way/deep/down" lib :
+is "dirs_list: without links on the way, also where nothing was there yet" "$TMP/true/deep/down" "$(tail -n 1 "$LIST")"
+rm "${LIST:?}"; ln -s "$TMP/elsewhere-list" "$LIST"; lib 'echo went on'
+is "dirs_list: a link in its place is not written through" "0|went on|" "$RC|$OUT|$(compgen -G "$TMP/elsewhere-list")"
+says "dirs_list: which is said" "COPIES: $LIST cannot be read and written, so launches of other projects do not know that there are copies in $SANDBOX_COPIES_DIR"
+rm "${LIST:?}"
+world 1; bash -c 'set -euo pipefail; source "$ENG/copies-lib.sh"; copies_project "$1"' _ "$LAUNCHER"
+is "dirs_list: also by a launch that makes nothing" "$SANDBOX_COPIES_DIR" "$(cat "$LIST" 2>&1)"
+if [[ "$(id -u)" != 0 ]]; then
+  chmod 0 "$LIST"; lib 'echo went on'; is "dirs_list: one that may not be read ends no launch" "0|went on" "$RC|$OUT"
+  says "dirs_list: and that is said" "COPIES: $LIST cannot be read and written"; chmod 600 "$LIST"
+fi
+rm "${LIST:?}"
+
 unset SANDBOX_COPIES_DIR
 folder() { bash -c 'set -euo pipefail; source "$ENG/copies-lib.sh"; copies_dir' 2>"$TMP/err"; }
 is "copies_dir: the default" "$HOME/ai-containers-copies" "$(folder)"
@@ -1226,6 +1986,7 @@ says "copies_dir: and why" "ERROR: SANDBOX_COPIES_DIR" "absolute path"
 mkdir "$TMP/real"; ln -s "$TMP/real" "$TMP/link"
 SANDBOX_COPIES_DIR="$TMP/link" lib 'echo made'; is "copies_dir_is_a_link: refused" "2|" "$RC|$OUT"
 says "copies_dir_is_a_link: and why" "is a link" "$TMP/real"
+says "copies_dir_is_a_link: nor is it taken for the user's" "If you made it, name what it leads to: SANDBOX_COPIES_DIR=$TMP/real. If not, remove the link"
 is "copies_dir_is_a_link: nothing is made there" "" "$(ls -A "$TMP/real")"
 : > "$TMP/file"
 SANDBOX_COPIES_DIR="$TMP/file/x" lib 'echo made'; is "copies_dir_not_writable: refused" "2|" "$RC|$OUT"
@@ -1245,7 +2006,8 @@ is "copies_dir_in_an_original: at the latest when it is to be copied" 1 "$RC"; s
 rm -rf "${O:?}/specs/copies"
 world 1
 lib 'copies_pick new; copies_ensure 2 "$1" /workspace/x' "$P/1/bookstore"
-is "copies_dir_in_an_original: a copy is no original" 1 "$RC"; says "copies_dir_in_an_original: it says so" "is a copy itself"
+is "copies_dir_in_an_original: a copy is no original" 1 "$RC"; says "copies_dir_in_an_original: it says so" "is a copy itself" "Launch from the repository it was made from"
+silent_on "copies_dir_in_an_original: to share a copy is no way out" "--no-copies"
 
 # ── Removing ─────────────────────────────────────────────────────────────────
 
@@ -1260,6 +2022,12 @@ lib 'copies_drop 1'; is "drop: one that a container has, too" 1 "$RC"
 chmod 500 "$P/1/bookstore/.git"; edit 1
 lib 'copies_drop 1; copies_sets'; is "drop: the set is gone" "0|2" "$RC|$OUT"
 is "drop: with its folder and its records" "2|2" "$(ls "$P")|$(cd "$P/.sets" && echo [0-9]*)"
+world 1; mkdir -p "$P/.sets/1/container/specs/hooks/deep"; chmod 500 "$P/.sets/1/container/specs/hooks"
+lib 'copies_drop 1'; is "drop: what the container got for settings and hooks goes, too" "0|project" "$RC|$(ls "$P/.sets")"
+world 1; mkdir -p "$P/.sets/1/container/specs"
+lib '_copies_rm() { [[ "$1" != */container ]] && rm -rf -- "${1:?}"; }; copies_drop 1'
+is "drop: where that cannot be removed" 2 "$RC"; says "drop: it is named" "set 1 cannot be removed whole; what is left: $P/.sets/1/container"
+world 2
 lib 'copies_hold 2; copies_drop 2'; is "drop: one that this launch has itself" 0 "$RC"
 lib 'copies_drop 7'; is "drop: one that is not there" 2 "$RC"; says "drop: it says so" "there is no set 7"
 

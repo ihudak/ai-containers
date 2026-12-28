@@ -46,9 +46,12 @@ CONTAINER_CPUS CONTAINER_MEMORY CONTAINER_MEMORY_RESERVATION CONTAINER_MEMORY_SW
 CONTAINER_NOFILE CONTAINER_SHM_SIZE CONTAINER_NAME \
 SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS COPILOT_GITHUB_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN GITLAB_TOKEN GITLAB_HOST HEROKU_API_KEY GIT_USER_INITIALS AI_MACHINE_NAME COLORTERM TERM \
 SKILL_CHAR_BUDGET SLASH_COMMAND_TOOL_CHAR_BUDGET SANDBOX_GIT_MAX SANDBOX_LAUNCHER_MAX SANDBOX_ENV_PASSTHROUGH SELINUX_LABEL \
-REPO_HELPER_MEMORY"
+SANDBOX_COPIES SANDBOX_COPIES_DIR SANDBOX_COPIES_IGNORED SANDBOX_COPIES_WALL REPO_HELPER_MEMORY"
 for _it_k in $IT_LAUNCHER_ENV_KEYS; do unset "$_it_k"; done
 unset _it_k
+# A case that builds an image itself has buildx start no git in this checkout, as
+# sandbox-common.sh has it for every build of the engine's, and for the same reason.
+export BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0
 
 IT_LABEL="${IT_LABEL:-ai-containers.it-run=$IT_RUN_ID}"
 IT_SCRATCH="${IT_SCRATCH:-$HOME/.cache/ai-containers-it/$IT_RUN_ID}"
@@ -112,12 +115,23 @@ _it_resources=""
 # comes from a mktemp template and cannot contain one, and the delimiter that
 # would survive it needs an array, which this cannot be while it stays a plain
 # string that callers append to.
+_it_launches=""                # names of launcher_start's, which it_cleanup ends first
 it_track() { _it_resources="${_it_resources}${_it_resources:+$'\n'}$1"; }
 it_cleanup() {
   local r
   # Diagnostics BEFORE teardown: a failing case that tears down first leaves a
   # human with nothing but the assertion text, which costs a whole round trip.
   if [[ "$it_fails" -gt 0 && -n "$IT_CID" ]]; then it_diagnose "$IT_CID"; fi
+  # A sandbox.sh that still runs (launcher_start) goes first: it makes a container, or
+  # writes into the directories below, for as long as it lives.
+  for r in $_it_launches; do
+    if [[ "$it_fails" -gt 0 ]]; then
+      printf '── sandbox.sh of %s: stderr, then what its terminal showed ──\n' "$r"
+      tail -n 15 "$IT_SCRATCH/$r.err" "$IT_SCRATCH/$r.out" 2>/dev/null | sed 's/^/     /'
+    fi
+    it_wait "$IT_SETTLE" _it_launch_over "$r"
+    rm -f "${IT_SCRATCH:?}/$r.in"                  # a pipe would hold up whoever collects the logs
+  done
   # `IFS= read -r`, not `for r in $…`: see it_track. An empty registry feeds one
   # empty line through the here-string, which the guard drops.
   while IFS= read -r r; do
@@ -128,7 +142,9 @@ it_cleanup() {
     esac
   done <<< "$_it_resources"
 }
-trap 'it_cleanup' EXIT
+# This shell's alone: launcher_start's sandbox.sh runs in a child of it.
+IT_CLEANUP_OWNER="$BASHPID"
+trap '[[ "$BASHPID" == "$IT_CLEANUP_OWNER" ]] && it_cleanup' EXIT
 
 it_scratch() {
   local d="$IT_SCRATCH/case-$$-$RANDOM"
@@ -504,9 +520,16 @@ launcher_engine_in() {  # $1=project dir → IT_ENGINE_DIR=$1/.ai-containers
 # Run sandbox.sh once — the repo's, or the copy launcher_engine_in made. Sets
 # IT_LAUNCH_RC / _OUT / _ERR / _NAME. Does NOT require the launch to succeed —
 # case 420 asserts a REFUSED launch, and needs the rc.
-launcher_run() {  # $1=mode [$2=primary]
+launcher_run() {  # $1=mode [$2=primary [$3…=what else sandbox.sh is given]]
   launcher_prepare || return 1
-  local mode="$1" primary="${2:-}" k
+  _it_launch_next
+  _it_launch "$@" >"$IT_LAUNCH_OUT" 2>"$IT_LAUNCH_ERR" </dev/null
+  IT_LAUNCH_RC=$?
+  return 0
+}
+# The next launch's name and files, and what it must not inherit.
+_it_launch_next() {
+  local k
   # A sandbox.env sitting in the repo must not perturb a case either.
   # sandbox-common.sh's load_env_defaults treats SET-BUT-EMPTY as set
   # (`[[ -n "${!key+x}" ]] && continue`), so exporting empty is precisely the
@@ -519,6 +542,12 @@ launcher_run() {  # $1=mode [$2=primary]
   IT_LAUNCH_NAME="it-launch-$$-$RANDOM"
   IT_LAUNCH_OUT="$IT_SCRATCH/$IT_LAUNCH_NAME.out"
   IT_LAUNCH_ERR="$IT_SCRATCH/$IT_LAUNCH_NAME.err"
+}
+# sandbox.sh as launcher_run's arguments say, in the sandboxed environment. Its
+# status is the function's.
+_it_launch() {
+  local mode="$1" primary="${2:-}"
+  shift; [[ "$#" -eq 0 ]] || shift
   (
     cd "$IT_LAUNCH_DIR" || exit 1
     export PATH="$IT_SHIM_DIR:$PATH"
@@ -533,10 +562,57 @@ launcher_run() {  # $1=mode [$2=primary]
     export IT_REAL_DOCKER IT_LAUNCH_NAME IT_LABEL IT_SETTLE
     export IMAGE_NAME="$IT_IMAGE"
     export AI_CONTAINER_GROUP_INIT="${AI_CONTAINER_GROUP_INIT:-clean}"
-    exec bash "${IT_ENGINE_DIR:-$IT_REPO_DIR}/sandbox.sh" "$mode" ${primary:+"$primary"}
-  ) >"$IT_LAUNCH_OUT" 2>"$IT_LAUNCH_ERR" </dev/null
-  IT_LAUNCH_RC=$?
+    exec bash "${IT_ENGINE_DIR:-$IT_REPO_DIR}/sandbox.sh" "$mode" ${primary:+"$primary"} "$@"
+  )
+}
+
+# ── A launch as a person has it ────────────────────────────────────────────────
+# launcher_up detaches the container, so sandbox.sh ends before the agent has begun,
+# and what it does after a session (the checks of the repositories, the look for
+# unfinished work in a set of copies) runs before there was one. Here it stays:
+# launcher_start returns at once, launcher_ready waits for the prompt, and
+# launcher_leave types `exit` there and waits for sandbox.sh to end. Two
+# launcher_starts in a row are two terminals at it in the same moment.
+launcher_start() {  # as launcher_run → IT_LAUNCH_NAME
+  launcher_prepare || return 1
+  _it_launch_next
+  local at="$IT_SCRATCH/$IT_LAUNCH_NAME"
+  mkfifo "$at.in" || { fail "launcher_start: no pipe for the agent's shell"; return 1; }
+  _it_launches+=" $IT_LAUNCH_NAME"
+  # Opened both ways, the pipe always has a writer: the agent's shell reads on, and
+  # comes to no end of its input before launcher_leave.
+  {
+    export IT_LAUNCH_ATTACHED=1
+    _it_launch "$@"
+    printf '%s\n' "$?" > "$at.rc"
+  } <>"$at.in" >"$IT_LAUNCH_OUT" 2>"$IT_LAUNCH_ERR" &
   return 0
+}
+_it_launch_select() { IT_LAUNCH_NAME="$1" IT_LAUNCH_OUT="$IT_SCRATCH/$1.out" IT_LAUNCH_ERR="$IT_SCRATCH/$1.err"; }
+_it_launch_ended() { [[ -s "$IT_SCRATCH/$1.rc" ]]; }
+_it_launch_there() { _it_launch_ended "$1" || _it_pid1_is_uid "$1" "$IT_LAUNCH_UID"; }
+_it_launch_over()  { _it_launch_ended "$1" || { docker rm -f "$1"; _it_launch_ended "$1"; }; }
+launcher_ready() {  # $1=its IT_LAUNCH_NAME → IT_CID, and _OUT and _ERR are this launch's
+  _it_launch_select "$1"
+  if ! it_wait "$IT_SETTLE" _it_launch_there "$1"; then
+    fail "launcher_ready: no prompt after ${IT_SETTLE}s"
+    return 1
+  elif _it_launch_ended "$1"; then
+    fail "launcher_ready: sandbox.sh ended before there was a prompt (exit $(<"$IT_SCRATCH/$1.rc"))"
+    return 1
+  fi
+  IT_CID="$1"
+}
+launcher_leave() {  # $1=its IT_LAUNCH_NAME → IT_LAUNCH_RC, and _OUT and _ERR as above
+  _it_launch_select "$1"
+  printf 'exit\n' 1<>"$IT_SCRATCH/$1.in"
+  if ! it_wait "$IT_SETTLE" _it_launch_ended "$1"; then
+    fail "launcher_leave: sandbox.sh still runs ${IT_SETTLE}s after the agent's shell was left"
+    return 1
+  fi
+  IT_LAUNCH_RC="$(<"$IT_SCRATCH/$1.rc")"
+  [[ "$IT_CID" != "$1" ]] || IT_CID=""
+  [[ "$IT_LAUNCH_RC" == 0 ]] || { fail "launcher_leave: sandbox.sh exited $IT_LAUNCH_RC"; return 1; }
 }
 
 # Run one of the repo's OTHER host scripts (group.sh, repo.sh) in the same

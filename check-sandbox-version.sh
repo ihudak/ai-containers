@@ -41,13 +41,21 @@ cur_ver="$(_ver < "$conf")"; cur_ver=$(( 10#${cur_ver:-0} ))  # base 10: `08` is
 # key removal through unflagged. Checked with a call that does not depend on
 # base_ref at all, so a genuinely absent/first-commit ref (the case the next
 # check below exists for) is never misclassified as a git failure.
-if ! git -C "$script_dir" rev-parse --git-dir >/dev/null 2>&1; then
+if ! own_git -C "$script_dir" rev-parse --git-dir >/dev/null 2>&1; then
   echo "ERROR: git is unusable against ${script_dir} (ownership mismatch, unreadable, or not a repository) — nothing was verified." >&2
   exit 1
 fi
 
 # Previous committed sandbox.conf. If the base ref has none (first commit), skip.
-if ! prev_conf="$(git -C "$script_dir" show "${base_ref}:sandbox.conf" 2>/dev/null)"; then
+if ! prev_conf="$(own_git -C "$script_dir" show "${base_ref}:sandbox.conf" 2>/dev/null)"; then
+  # own_git fetches nothing, so in a partial clone the file, or the list of files that names it,
+  # can be missing here alone. Nothing to compare is only where the commit is here and has none,
+  # or is not here at all.
+  if own_git -C "$script_dir" rev-parse --verify -q "${base_ref}^{commit}" >/dev/null 2>&1 \
+     && { ! listed="$(own_git -C "$script_dir" ls-tree --full-tree --name-only "$base_ref" -- sandbox.conf 2>/dev/null)" || [[ -n "$listed" ]]; }; then
+    echo "ERROR: sandbox.conf at ${base_ref} is not in this clone — nothing was verified. Run this in a full clone." >&2
+    exit 1
+  fi
   echo "check-sandbox-version: no sandbox.conf at ${base_ref} — nothing to compare."
   exit 0
 fi

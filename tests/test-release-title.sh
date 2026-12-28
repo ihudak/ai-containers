@@ -140,6 +140,18 @@ else
   pass "no tags in this repository yet — nothing to check the convention against"
 fi
 
+# ── 9. a partial clone has every tag object, and nothing is fetched for one ──
+P="$TMP/for-partial"
+git init -q "$P" && git -C "$P" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one \
+  && git -C "$P" -c user.email=t@t -c user.name=t tag -a v9 -m 'the ninth' && git -C "$P" config uploadpack.allowFilter true \
+  || fail "SCAFFOLD: a repository to clone in part"
+for f in blob:none tree:0; do
+  d="$TMP/part-${f/:/-}"
+  git clone -q --no-checkout --filter="$f" "file://$P" "$d" 2>/dev/null || fail "SCAFFOLD: a clone with --filter=$f"
+  got="$(cd "$d" && bash "$SCRIPT" v9 2>&1)"
+  if [[ "$got" == 'the ninth' ]]; then pass "a clone with --filter=$f has the title"; else fail "a clone with --filter=$f (got: $got)"; fi
+done
+
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then
   printf 'test-release-title.sh: all checks passed\n'; exit 0

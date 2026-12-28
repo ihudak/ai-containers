@@ -83,7 +83,7 @@ mkdir -p "$IT_SCRATCH"
 # shellcheck disable=SC1090
 . "$LIB"
 # SOURCING THE LIBRARY TOOK THIS FILE'S CLEANUP WITH IT. lib.sh installs
-# `trap 'it_cleanup' EXIT` at its top level, and bash keeps exactly ONE EXIT
+# a trap for it_cleanup at its top level, and bash keeps exactly ONE EXIT
 # handler -- so the `trap 'rm -rf "$TMP"' EXIT` set above is DISCARDED the
 # moment this line runs, and $TMP was leaked on every run, passing runs
 # included (measured 2026-08-29: one clean `bash tests/test-integration-lib.sh`,
@@ -279,7 +279,8 @@ FAKE_TSHARK_LOG="$TMP/tshark-notyet.log" PATH="$FAKE_BIN:$PATH" \
   || t_pass "capture_ready returns non-zero before tshark has attached (setuid warning only)"
 
 # ── The launcher verbs' pure parts ─────────────────────────────────────────────
-for v in launcher_prepare launcher_run launcher_up agent_exec agent_exec_login \
+for v in launcher_prepare launcher_run launcher_up launcher_start launcher_ready launcher_leave \
+         agent_exec agent_exec_login \
          assert_writable assert_not_writable assert_host_file_exists \
          assert_host_file_absent assert_launcher_refused; do
   declare -F "$v" >/dev/null && t_pass "lib.sh defines $v" || t_fail "lib.sh defines $v"
@@ -707,6 +708,98 @@ t_check "launcher_run returns 1 and launches nothing when launcher_prepare refus
   "rc=1 launch=sentinel" "$(ls_run "$LS_FAKE_REPO" run-refused)"
 t_check "launcher_script returns 1 and runs nothing when launcher_prepare refuses" \
   "rc=1 script=sentinel" "$(ls_run "$LS_FAKE_REPO" script-refused)"
+
+# ── A launch that stays, as a person has it ───────────────────────────────────
+# launcher_start, launcher_ready and launcher_leave, through a sandbox.sh that reads
+# what is typed as the agent's shell does, ends with LA_RC at `exit`, and with 137 once
+# its container is gone, which the fake `docker rm` types there. It says what it was
+# given, and whether the shim is told to keep it in the foreground. The fake docker knows
+# a container once its sandbox.sh has begun.
+LA_DIR="$TMP/la"; LA_REPO="$LA_DIR/repo"; LA_BIN="$LA_DIR/bin"
+mkdir -p "$LA_REPO/tests" "$LA_BIN"
+ln -sf "$IT_LIB_DIR" "$LA_REPO/tests/integration"
+: > "$LA_REPO/build.sh"
+: > "$LA_REPO/sandbox.conf"
+cat > "$LA_REPO/sandbox.sh" <<'LAEOF'
+#!/usr/bin/env bash
+printf 'args=%s attached=%s\n' "$*" "${IT_LAUNCH_ATTACHED:-no}"
+: > "$LA_DIR/up.$IT_LAUNCH_NAME"
+[[ "$1" != refused ]] || { echo 'ERROR: refused' >&2; exit 5; }
+[[ "$1" != ends ]] || exit 3
+while IFS= read -r line; do
+  [[ "$line" != gone ]] || exit 137
+  [[ "$line" != exit || "$1" == deaf ]] || exit "${LA_RC:-0}"
+done
+LAEOF
+cat > "$LA_BIN/docker" <<'LAEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$LA_DIR/calls"
+case "$1" in
+  exec) [[ -e "$LA_DIR/up.$2" ]] || exit 1; printf '%s\n' "${LA_UID:-1000}" ;;
+  rm) printf 'gone\n' 1<>"$IT_SCRATCH/$3.in" ;;
+esac
+exit 0
+LAEOF
+chmod +x "$LA_REPO/sandbox.sh" "$LA_BIN/docker"
+# $1=IT_SETTLE $2=code → only its last line of output, its summary. The long settle is
+# for what has to come, which ends the wait; the short one for what never does. The
+# clean-up at the end of each call has five seconds: no check reads it. launcher_start is
+# not redirected here: bash keeps the stdout of before open for what it starts then, and
+# the `tail` would wait for a launch that nothing ends.
+la_call() {
+  rm -f "$LA_DIR/calls"
+  env -u DOCKER_HOST IT_DOCKER_HOST="" LA_DIR="$LA_DIR" PATH="$LA_BIN:$PATH" \
+    IT_RUN_ID="unit-la-$RANDOM" IT_IMAGE=unit-img IT_NET=unit-net \
+    IT_SCRATCH="$TMP/scratch-la-$RANDOM" IT_LABEL="ai-containers.it-run=unit-la" IT_REAL_DOCKER="$TRUE_STUB" \
+    bash -c ". '$LA_REPO/tests/integration/lib.sh' >/dev/null 2>&1; IT_SETTLE=$1 IT_LAUNCH_UID=1000; $2; it_fails=0 IT_SETTLE=5" 2>/dev/null | tail -n 1
+}
+LA_UP='launcher_start open /p --copy 1; echo "start=$?" > "$LA_DIR/said"; a="$IT_LAUNCH_NAME"; launcher_ready "$a" >/dev/null; r=$?'
+t_check "launcher_ready returns 0, with IT_CID set, while sandbox.sh still runs" \
+  "ready=0 cid=same rc=none" \
+  "$(la_call 60 "$LA_UP; [[ \"\$IT_CID\" == \"\$a\" ]] && c=same || c=\$IT_CID; [[ -e \"\$IT_SCRATCH/\$a.rc\" ]] && x=there || x=none; echo \"ready=\$r cid=\$c rc=\$x\"")"
+t_check "launcher_start returns 0" "start=0" "$(cat "$LA_DIR/said" 2>/dev/null)"
+t_check "launcher_start hands sandbox.sh all it is given, and keeps it in the foreground" \
+  "args=open /p --copy 1 attached=1" \
+  "$(la_call 60 "$LA_UP; launcher_leave \"\$a\" >/dev/null; cat \"\$IT_LAUNCH_OUT\"")"
+t_check "launcher_run hands sandbox.sh all it is given, and does not" \
+  "args=ends /p --copy 1 attached=no" \
+  "$(la_call 60 'launcher_run ends /p --copy 1; cat "$IT_LAUNCH_OUT"')"
+t_check "launcher_run with a mode alone" "args=ends attached=no" \
+  "$(la_call 60 'launcher_run ends; cat "$IT_LAUNCH_OUT"')"
+t_check "launcher_leave ends sandbox.sh, whose status is then in IT_LAUNCH_RC, and there is no IT_CID" \
+  "leave=0 rc=0 cid=none" \
+  "$(la_call 60 "$LA_UP; launcher_leave \"\$a\" >/dev/null; echo \"leave=\$? rc=\$IT_LAUNCH_RC cid=\${IT_CID:-none}\"")"
+t_check "launcher_leave returns 1 where sandbox.sh failed at the end" \
+  "leave=1 rc=4" \
+  "$(LA_RC=4 la_call 60 "$LA_UP; launcher_leave \"\$a\" >/dev/null; echo \"leave=\$? rc=\$IT_LAUNCH_RC\"")"
+t_check "launcher_leave returns 1 where sandbox.sh does not end" \
+  "leave=1 rc=0" \
+  "$(la_call 1 'launcher_start deaf; launcher_leave "$IT_LAUNCH_NAME" >/dev/null; echo "leave=$? rc=$IT_LAUNCH_RC"')"
+t_check "launcher_ready returns 1 at once where sandbox.sh refused, and says its status" \
+  "FAIL: launcher_ready: sandbox.sh ended before there was a prompt (exit 5) ready=1 cid=none" \
+  "$(LA_UID=0 la_call 60 'launcher_start refused; s="$(launcher_ready "$IT_LAUNCH_NAME")"; echo "$s ready=$? cid=${IT_CID:-none}"')"
+t_check "launcher_ready returns 1 where no prompt comes" "ready=1 cid=none" \
+  "$(LA_UID=0 la_call 1 'launcher_start open; launcher_ready "$IT_LAUNCH_NAME" >/dev/null; echo "ready=$? cid=${IT_CID:-none}"')"
+t_check "two launches at once: each has its own name and files, and leaving one leaves the other" \
+  "args=open /one attached=1 args=open /two attached=1 other=runs" \
+  "$(la_call 60 'launcher_start open /one; a="$IT_LAUNCH_NAME"; launcher_start open /two; b="$IT_LAUNCH_NAME"
+     launcher_ready "$b"; launcher_ready "$a"; launcher_leave "$a"; one="$(cat "$IT_LAUNCH_OUT")"; launcher_ready "$b"
+     [[ -e "$IT_SCRATCH/$b.rc" ]] && o=ended || o=runs; echo "$one $(cat "$IT_LAUNCH_OUT") other=$o"')"
+t_check "launcher_start returns 1 and launches nothing where launcher_prepare refuses" "start=1 name=none" \
+  "$(la_call 60 'IT_REAL_DOCKER=""; launcher_start open; echo "start=$? name=${IT_LAUNCH_NAME:-none}"')"
+t_check "launcher_start returns 1 where there can be no pipe" "start=1" \
+  "$(la_call 60 'mkfifo() { return 1; }; launcher_start open; echo "start=$?"')"
+# it_cleanup: a sandbox.sh that still runs is ended before its directories go, by taking
+# its container away; one that ended by itself is not asked after.
+t_check "it_cleanup ends a sandbox.sh that still runs, and takes its pipe away" \
+  "clean=0 rc=137 pipe=gone" \
+  "$(la_call 60 "$LA_UP; it_cleanup >/dev/null 2>&1; echo \"clean=\$? rc=\$(cat \"\$IT_SCRATCH/\$a.rc\") pipe=\$([[ -e \"\$IT_SCRATCH/\$a.in\" ]] && echo there || echo gone)\"")"
+t_check "it_cleanup removes no container of a launch that is over" "clean=0" \
+  "$(la_call 60 "$LA_UP; launcher_leave \"\$a\" >/dev/null; it_cleanup >/dev/null 2>&1; echo \"clean=\$?\"")"
+t_check "  and none was asked for" "0" "$(grep -c '^rm ' "$LA_DIR/calls")"
+la_shown() { la_call 60 "$LA_UP; it_diagnose() { :; }; it_fails=$1; it_cleanup 2>&1 | grep -c 'args=open /p'"; }
+t_check "it_cleanup shows what sandbox.sh said where the case failed" "1" "$(la_shown 1)"
+t_check "  and not where it passed" "0" "$(la_shown 0)"
 
 # ── A developer's exported launcher config does not reach a case ──────────────
 # Every variable docs/configuration.md documents as launcher configuration is

@@ -2401,6 +2401,11 @@ fr_load_targets() {
     done
     (( hit )) && continue
     (( in_target )) || continue
+    # What it ends processes by is only safe unmutated: see its row in the map.
+    if [[ "${target##*/}" == copy-wall.sh && ! -e /.dockerenv && ! -e /run/.containerenv ]]; then
+      fr_err "$FR_CONF:$lineno: $target is mutated in a throw-away container only, for a mutant of it can end every process of whoever runs it"
+      return 2
+    fi
     if [[ ! -f "$FR_REPO/$target" ]]; then
       fr_err "$FR_CONF:$lineno: $target does not exist under $FR_REPO"
       return 2
