@@ -739,7 +739,8 @@ PERL
   program 'mkdir "$1"; n="${1%/*/*}"; o="$n/other"; { echo x > "$o/file"; echo x > "$o/new"; chmod 777 "$o" "$n"; touch -t 201001010101 "$n"; echo x > "$n/new"; mkdir "$n/newer"
     mv "$o" "$n/gone"; mv "${1%/*}" "$n/moved"; rm -rf "$o"; rmdir "$1"; rmdir "${1%/*}" && ln -s "$o" "${1%/*}"; } 2>/dev/null; exit 0'
   n="${D%/*/*}"; mkdir "$n/other"; echo work > "$n/other/file"; chmod 750 "$n/other"; chmod 700 "$n"; touch -t 202001020304 "$n/other/file" "$n/other" "$n"
-  see() { ( cd "$n" && find . -exec ls -ldn {} + | awk '{ print $1, $6, $7, $8, $9 }' | sort -k 5; cat other/file; ls -A . ); }
+  # But for the time of the folder that is written to, which is a new one by right.
+  see() { ( cd "$n" && find . -exec ls -ldn {} + | awk '{ print $1, ($9 == "./copy" ? "now" : $6 " " $7 " " $8), $9 }' | LC_ALL=C sort; cat other/file; ls -A . ); }
   before="$(see)"; wall
   is "neighbours: another copy of the set, the set's own folder, and the copy's stay as they are" "0|$before" "$RC|$(see)"
   # A folder that is read as well, since it is in the PATH.
