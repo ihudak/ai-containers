@@ -2193,7 +2193,7 @@ world 1; mv "$P/1/bookstore" "$WS/bookstore-1"
 g "$WS/bookstore-1" worktree add -q -b feat/w "$WS/bookstore-1/review/w"; mv "$WS/bookstore-1" "$P/1/bookstore"; describe
 says_out() { if [[ "$OUT" == *"$2"* ]]; then pass "$1"; else fail "$1: $OUT"; fi; }
 says_out "describe: a linked worktree that git does not ignore: the line that lets go of its folder" $'\n    echo /review/w/ >> .git/info/exclude'
-typed="$(sed -n 's/^    \(git -C .*\|echo .*\)$/\1/p' <<< "$OUT")"
+typed="$(sed -nE 's/^    ((git -C|echo) .*)$/\1/p' <<< "$OUT")"
 mv "$P/1/bookstore" "$WS/bookstore-1"; ( cd "$WS/bookstore-1" && unset -f git && eval "$typed" ) >/dev/null 2>&1; mv "$WS/bookstore-1" "$P/1/bookstore"
 pick; is "describe: after these the set is free" "1|" "$OUT"
 
