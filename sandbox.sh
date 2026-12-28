@@ -661,6 +661,7 @@ launcher_ro_overlay() {
     # second name of a file git reads can lie there.
     if ! _group_scratch_mount "$src" "$dst"; then
       launcher_dirs_in found unreadable "$src" "$uid" "$gid" "$you"
+      for l in ${unreadable[@]+"${unreadable[@]}"}; do _git_closed_seen[$l]=1; done
     fi
     # The launcher folder of a copy, empty where the project does not have it in git: a
     # runme.sh the agent put there would show in no git status, in a folder you open on
@@ -8482,11 +8483,13 @@ _git_links_left() {
 # 30 s) is said to have cut the search short — never a refusal: the container
 # has already run. Index reads start afresh: the index stays writable, and a
 # gitlink added in the session leads where the launch never looked (review of
-# 7121741). Only on a normal return from docker run.
+# 7121741). Only on a normal return from docker run. What lies below a
+# node_modules, a vendor, a .venv or a target is searched as little as at the
+# launch.
 _git_after_session() {
   (( ${#_git_scan_srcs[@]} )) || return 0
   local _gas_cut="" i rec
-  local -a recs=() run=() away=() seq=() leg=() newd=()
+  local -a recs=() run=() away=() seq=() leg=() newd=() shut=()
   local -A named=() seqnamed=() legnamed=()
   trap '_gas_cut=1' USR1
   mapfile -d '' -t recs < <(
@@ -8572,6 +8575,16 @@ _git_after_session() {
       if (( SECONDS >= deadline )); then printf 'C\0\0\0'; break; fi
       if [[ -e "$w/commondir" || -L "$w/commondir" ]]; then printf 'A\0%s\0%s\0' "$w/commondir" "a commondir, where the launch made none"; fi
     done
+    # A folder that the session closed: none of the searches sees what is in it,
+    # and git run in it does (mode 311: entered by name, not listed).
+    you="$(id -u)"
+    for src in "${_git_scan_srcs[@]}"; do
+      if (( SECONDS >= deadline )); then printf 'C\0\0\0'; break; fi
+      found=(); gunr=(); launcher_dirs_in found gunr "$src" "$uid" "$gid" "$you"
+      for f in ${gunr[@]+"${gunr[@]}"}; do
+        [[ -n "${_git_closed_seen[$f]:-}" ]] || printf 'U\0%s\0\0' "$f"
+      done
+    done
   ) || true
   trap 'exit 1' USR1
   for (( i = 0; i + 2 < ${#recs[@]}; i += 3 )); do
@@ -8581,6 +8594,9 @@ _git_after_session() {
         [[ -z "${legnamed[${recs[i+1]}]:-}" ]] || continue; legnamed[${recs[i+1]}]=1
         leg+=("$(_term "${recs[i+1]}") ($(_term "${recs[i+2]}"))") ;;
       N) newd+=("${recs[i+1]}") ;;
+      U)
+        [[ -z "${named["${recs[i+1]}"]:-}" ]] || continue; named["${recs[i+1]}"]=1
+        shut+=("${recs[i+1]}") ;;
       Q)
         [[ -z "${seqnamed[${recs[i+1]}]:-}" ]] || continue; seqnamed[${recs[i+1]}]=1
         seq+=("$(_term "${recs[i+1]}") ($(_term "${recs[i+2]}"))") ;;
@@ -8604,6 +8620,14 @@ _git_after_session() {
     for rec in "${away[@]:0:20}"; do printf '           %s\n' "$rec" >&2; done
     if (( ${#away[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#away[@]} - 20 ))" >&2; fi
     printf '         Check where each leads before you run git there.\n' >&2
+  fi
+  if (( ${#shut[@]} )); then
+    printf 'WARNING: the session left folders that cannot be listed, so nobody knows what is in them. A\n' >&2
+    printf '         repository in one can have your host'\''s git run programs, or write through a link:\n' >&2
+    for rec in "${shut[@]:0:20}"; do printf '           %s\n' "$(_term "$rec")" >&2; done
+    if (( ${#shut[@]} > 20 )); then printf '           … and %d more\n' "$(( ${#shut[@]} - 20 ))" >&2; fi
+    printf '         Run no git in there. Remove what is not yours, or open it (chmod u+rx) and launch again,\n' >&2
+    printf '         which looks into it. A launch can refuse to start while it is closed.\n' >&2
   fi
   if (( ${#leg[@]} )); then
     printf 'WARNING: the session made files git reads a remote from, in these git directories. Where\n' >&2
@@ -9253,6 +9277,8 @@ _git_legacy_dirs=(); _git_legacy_found=()
 # Links in the git directories (_git_links_launch): the git directories that the launch protects, each
 # searched then and after the session; and each link that was there, by its path.
 declare -A _git_lnk_own=() _git_lnk_seen=()
+# The folders in a writable mount that could not be listed at the launch (launcher_dirs_in).
+declare -A _git_closed_seen=()
 # The git directories _git_alias_once has dealt with at this launch; those
 # whose aliases are named, with the identity to record; those some mount
 # exposes without holding their config read-only; and those past the twenty

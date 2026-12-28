@@ -163,6 +163,13 @@ if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: G354 git directories that cannot be
 else
   in354 "a git directory that cannot be listed any more, a new one" lib/x "it cannot be listed itself"
   in354 "… and one that was there" u/.git "it cannot be listed itself"
+  # An ordinary folder that hides a repository: git run in there finds it, and no search does.
+  rm -rf "$L354"; mkdir -p "$L354/was0" "$L354/ok" && chmod 000 "$L354/was0" || { printf 'SCAFFOLD-FAILED: G354 closed\n'; exit 1; }
+  FAKE_SESSION='cd "$L354" && for d in sub deep/er; do git init -q $d && ln -s "$M354/profile" $d/.git/FETCH_HEAD && chmod 311 $d; done; mkdir shut && chmod 000 shut; mkdir node_modules && mkdir -m 311 node_modules/x' go354
+  s354="$(sed -n '/^WARNING: the session left folders that cannot be listed/,/^         Run no git in there/p' "$ERR")"; chmod 755 "$L354"/{was0,sub,deep/er,shut,node_modules/x}
+  [[ "$LAUNCH_RC" == 0 && "$(grep -c "^           $L354/" <<<"$s354")" == 3 && "$s354" == *"           $L354/sub"$'\n'* && "$s354" == *"           $L354/deep/er"$'\n'* && "$s354" == *"           $L354/shut"$'\n'* ]] \
+    && pass "G354 each folder that the session left closed is named; not one that was closed before, nor below node_modules, as at a launch" \
+    || fail "G354 closed folders (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$s354" | cut -c1-600))"
 fi
 rm -rf "$L354" "$M354" "$TMP/s354"
 
