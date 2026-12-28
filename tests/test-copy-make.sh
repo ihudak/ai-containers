@@ -1005,7 +1005,17 @@ make
 # The system counts bytes, and bash letters.
 world long_letters; f="$(getconf PATH_MAX /)"; i="$(p_realdir "$O" | tr -d '\n' | wc -c)"; n="$(printf '%025d' 0 | sed 's/0/ü/g')"; ( cd "$O" && while (( i + 60 < f )); do mkdir "$n" && cd "$n" || exit 1; : > a.env; i=$(( i + 51 )); done; n="$(printf "%0$(( f - i - 3 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
 make
-is "long_letters: what is too long in the copy is not there, the rest is" "0 1 1" "$RC $(grep -c '^WARNING: not in the copy, since the path is too long there: ' "$TMP/err") $([[ -e "$C/$n/$n/a.env" ]] && echo 1)"
+is "long_letters: what is too long in the copy is not there, the rest is" "0 1 1" "$RC $(grep -c '^WARNING: not in the copy, since the path would be too long there; ' "$TMP/err") $([[ -e "$C/$n/$n/a.env" ]] && echo 1)"
+
+# To the letter: a folder goes over whose path in the copy is one letter below the most that the system
+# takes, and one of just that length does not. The original may lie deeper than the copy, or not.
+most=$(( $(getconf PATH_MAX /) - 1 ))
+for f in "below:$(( most - 1 )):yes 0" "at:$most: 1"; do IFS=: read -r how long want <<< "$f"
+  world "long_exact_$how"; mkdir "$O/ignored"; i=$(( $(printf '%s/copies/%s/long_exact_%s/ignored' "$TMP_REAL" "$(( RUNS + 1 ))" "$how" | wc -c) ))
+  n="$( cd "$O/ignored" || exit; at=""; while (( long - i > 150 )); do d="$(printf '%0100d' 0)"; mkdir "$d" && cd "$d" || exit; at+="/$d" i=$(( i + 101 )); done; d="$(printf "%0$(( long - i - 1 ))d" 1)"; mkdir "$d" && printf '%s/%s' "$at" "$d" )"
+  make
+  is "long_exact: $how the limit" "$long 0 $want" "$(printf '%s' "$TMP_REAL/copies/$RUNS/long_exact_$how/ignored$n" | wc -c | tr -d ' ') $RC $( cd "$C/ignored" 2>/dev/null && [[ -d ".${n}" ]] && echo yes) $(grep -c '^WARNING: not in the copy, since the path would be too long there; a shorter folder for copies can have room for it (SANDBOX_COPIES_DIR): .*/orig/long_exact_at/ignored/' "$TMP/err")"
+done
 
 # Names in Latin-1 end in what a language of UTF-8 takes for half a letter, and bash up to 5.2 then
 # reads on into the next. In each list there is such a one, before one that has to come as well.

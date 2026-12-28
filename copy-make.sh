@@ -916,7 +916,7 @@ too_many() {
   else return 1; fi
 }
 haul() {
-  local w n p at to record kind text steps fatal="" failed first=1 last ended workers letters
+  local w n p at to record kind text goal steps fatal="" failed first=1 last ended workers letters
   local -a now=("${!JOB_AT[@]}") next=() pids=() places=() TWICE=() found_at=() found_to=()
   local -A twice=()
   STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() unread="" UNREAD=0
@@ -957,8 +957,9 @@ haul() {
             [[ -z "$HOLES" || -z "${OTHER_DISK["$at/${text%/*}"]:-}" ]] || { MOUNTED+=("$at/${text%/*}"); continue; }
             steps="${to//[!\/]/}"
             (( ${#steps} < DEEPEST )) || { DEEP+=("$at/${text%/*}"); continue; }
-            (( ${#to} + ${#text} < LONGEST )) || { FAR+=("$at/${text%/*}"); continue; }
-            found_at+=("$at/${text%/*}") found_to+=("$to/${text#*/}") letters=$(( letters + ${#at} + ${#text} ))
+            goal="$to/${text#*/}"
+            (( ${#goal} < LONGEST )) || { FAR+=("$at/${text%/*}"); continue; }
+            found_at+=("$at/${text%/*}") found_to+=("$goal") letters=$(( letters + ${#at} + ${#text} ))
             ! too_many "${#found_at[@]}" "$letters" || return 1 ;;
           changed) JOB_TRY[n]=$(( JOB_TRY[n] + 1 )); next+=("$n") ;;
           still) STILL+=("$at") ;;
@@ -1298,7 +1299,7 @@ spare() {
       SAME) left_out "the copy's disk takes its name for another's" "${those[@]}" ;;
       DEEP) left_out "it lies in some $DEEPEST folders, one in the other" "${those[@]}" ;;
       CROWD) left_out "it has more than $MOST_NAMES files" "${those[@]}" ;;
-      FAR) some WARNING "not in the copy, since the path is too long there: the copy lies deeper than the original, and a shorter folder for copies has room for it${SIDE:+ (SANDBOX_COPIES_DIR)}" "${those[@]}" ;;
+      FAR) some WARNING "not in the copy, since the path would be too long there; a shorter folder for copies can have room for it${SIDE:+ (SANDBOX_COPIES_DIR)}" "${those[@]}" ;;
       LINKED) GIT_LINKS+=("${those[@]}") ;;
       WENT) some WARNING "not in the copy, since they went while it was made" "${those[@]}" ;;
     esac
