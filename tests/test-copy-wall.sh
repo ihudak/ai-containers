@@ -315,7 +315,13 @@ if [[ "$SYSTEM" == linux ]]; then
   program 'mkdir "$1"; ls -d "$TMP/main/.git/worktrees/x"'
   mkdir "$TMP/main"; printf 'gitdir: %s/main/.git/worktrees/x\n' "$TMP" > "$TMP/from/.git"; mkdir -p "$TMP/main/.git/worktrees/x"
   export PRIVATE=secret-in-the-environment LC_PRIVATE=secret-in-the-environment
-  PATH="$TMP/spy:$PATH" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  # Of a bin in PATH the wall shows what stands beside it, too. run-all.sh puts one there that lies above this
+  # test's folder, and then all of this is shown already, and nothing of a worktree has to be handed on its own.
+  others=""
+  while IFS= read -r -d : f; do
+    [[ "$f" == /*/bin && "$TMP/" == "$(p_realdir "${f%/bin}" 2>/dev/null)"/* ]] || others+=":$f"
+  done <<< "$PATH:"
+  PATH="$TMP/spy$others" OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --label a=b --label c=d -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
   is "handed: it runs, and sees the rest of a linked worktree" "0 $TMP/main/.git/worktrees/x" "$RC $OUT"
   # one <option> [<value>]: whether docker was handed it.
   one() { if [[ $'\n'"$(cat "$TMP/handed")"$'\n' == *$'\n'"$1"$'\n'"${2:+$2$'\n'}"* ]]; then pass "handed: $1 ${2:-}"; else fail "handed: $1 ${2:-}: $(tr '\n' ' ' < "$TMP/handed")"; fi; }
