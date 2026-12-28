@@ -210,7 +210,7 @@ Exit status: 0  the copy stands
              5  as 1, for something in <original> that a container can have put there
 What a copy had to do without, a NOTE: or WARNING: on stderr says.
 
-SANDBOX_COPIES_MINUTES is how long it may take, 60 unless it is set.
+SANDBOX_COPIES_MINUTES is how long it may take, 60 unless it is set, and 1440 at most.
 USAGE
 }
 
@@ -318,7 +318,12 @@ SAY_AT=30
 WITHOUT="Without the files that git ignores it takes less (--no-ignored; the launcher: SANDBOX_COPIES_IGNORED=off)"
 late() { [[ -n "$BEGAN" ]] && (( SECONDS - BEGAN >= MINUTES * 60 )); }
 over() { ! late || say ERROR "$(all_over)"; }
-all_over() { printf '%s' "a copy has $MINUTES minutes, and they are over. SANDBOX_COPIES_MINUTES=$(( MINUTES * 2 )) gives it twice as many. $WITHOUT"; }
+all_over() {
+  local more=$(( MINUTES < 720 ? MINUTES * 2 : 1440 ))
+  printf 'a copy has %s minutes, and they are over. ' "$MINUTES"
+  (( MINUTES >= 1440 )) && printf 'It can have no more. ' || printf 'SANDBOX_COPIES_MINUTES=%s gives it more. ' "$more"
+  printf '%s' "$WITHOUT"
+}
 at() { AT="$PART$1"; still; }
 still() {
   [[ -n "$BEGAN" && -n "$AT" ]] && (( SECONDS - BEGAN >= SAY_AT )) || return 0
@@ -3096,7 +3101,7 @@ done
 [[ -n "${ARGS[1]}" ]] || die "the copy's path is empty"
 
 command -v git >/dev/null 2>&1 || die "git is not there"
-[[ "$MINUTES" =~ ^[1-9][0-9]{0,4}$ ]] || die "SANDBOX_COPIES_MINUTES takes a number of minutes: $(_ac_term "$MINUTES")"
+[[ "$MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] && (( MINUTES <= 1440 )) || die "SANDBOX_COPIES_MINUTES takes a number of minutes, 1440 at most: $(_ac_term "$MINUTES")"
 own_names
 # Of what the caller tells git by the environment only this counts: where the user's settings
 # are, and that git-lfs is to leave its pointers. The rest points git at another repository,
