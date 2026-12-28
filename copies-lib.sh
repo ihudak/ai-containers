@@ -96,7 +96,7 @@
 #   copies_same_folder <n> <repository> <original>
 #       Whether that is the very folder that the copy was made from, and not another one at the
 #       same path. 0 also where that is not known.
-#   copies_moved <n> <repository> <original on record> <folder>
+#   copies_original_moved <n> <repository> <original on record> <folder>
 #       Whether nothing is at the path on record any more, and the folder is the very one that was
 #       there. 1 also where that is not known.
 #   copies_disown <n> <repository> [<original>]
@@ -1678,7 +1678,7 @@ copies_unchanged() {
 copies_not_named() {
   local how
   if [[ "$3" == *"$_copies_before" ]]; then
-    _copies_say "set $1 has a copy of $(_ac_term "$3") as well. To have that, put that repository back there"
+    _copies_say "set $1 has a copy of $(_ac_term "$3") as well. To have that, put that back there, from the same address"
     return 0
   elif [[ ! -d "$3" ]]; then how="That folder is not there any more. To have the copy too, put the folder back there, and name it"
   elif _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" && [[ "$_copies_text" == /workspace/specs ]]; then how="To have it too, set SPECS_PATH=$(_ac_term "$(_ac_q "$3")")"
@@ -1693,7 +1693,7 @@ _copies_not_named() {
   all="$(printf '\n%s' "${_copies_found[@]}")"$'\n'
   for i in "${!_copies_names[@]}"; do
     for named in "${COPIES_OF[@]}"; do
-      if [[ "$named" -ef "${_copies_originals[i]}" ]] || copies_moved "$1" "${_copies_names[i]}" "${_copies_originals[i]}" "$named"; then continue 2; fi
+      if [[ "$named" -ef "${_copies_originals[i]}" ]] || copies_original_moved "$1" "${_copies_names[i]}" "${_copies_originals[i]}" "$named"; then continue 2; fi
     done
     [[ "$all" == *$'\n'"${_copies_names[i]}"$'\tWORK\t'* || "$all" != *$'\n'"${_copies_names[i]}"$'\tDONE\n'* ]] || continue
     copies_not_named "$1" "${_copies_names[i]}" "${_copies_originals[i]}"
@@ -1848,7 +1848,7 @@ folder() { [[ -d "$1" && ! -L "$1" && -r "$1" && -x "$1" ]] || bad "$2" "is no f
 # file, which it calls a failure, but where that is longer, or has the character 0.
 all_of() {
   file "$1" "$2"
-  ! IFS= read -r -d "" -n "$3" text < "$1" || bad "$2" "is too long, or no text"
+  ! IFS= read -r -d "" -n "$3" text < "$1" || { (( ${#text} < $3 )) || bad "$2" "is longer than $(( $3 / 1024 )) KB"; bad "$2" "is no text"; }
 }
 # steps <folder> <path in it, a / behind each step> <what to call the folder>: only folders lead there.
 declare -A stepped=() known=()
@@ -2585,7 +2585,9 @@ _copies_make() {
   if (( rc == 0 )); then
     _copies_as_it_should "$n" "$name" || rc=$?
     if (( rc != 0 )); then
-      if (( rc == 1 )); then _copies_error "the copy of $(_ac_term "$original") is not what it should be: $_copies_text. Something in the original can have brought that about, so the copy is removed, and nothing is launched. docs/container-copies.md (in your ai-containers folder) says what to do, under \"A damaged .git\""
+      # So for a fresh clone with the same settings, too.
+      if [[ "$rc $_copies_text" == '1 '*'config is longer than 256 KB' ]]; then _copies_error "the settings of $(_ac_term "$original") are longer than 256 KB, and no copy has so many, so nothing is launched. With a shorter .git/config it can be copied"
+      elif (( rc == 1 )); then _copies_error "the copy of $(_ac_term "$original") is not what it should be: $_copies_text. Something in the original can have brought that about, so the copy is removed, and nothing is launched. docs/container-copies.md (in your ai-containers folder) says what to do, under \"A damaged .git\""
       else _copies_error "the copy of $(_ac_term "$original") could not be looked at, so it is removed, and nothing is launched: $_copies_text. Try again"; fi
       _copies_parts "$n" "$name"
       ! _copies_away "${_copies_part[@]}" || rm -f -- "${recs:?}/making.$name"
@@ -2627,12 +2629,12 @@ copies_same_folder() {
   _copies_read "${COPIES_PROJECT:?}/.sets/$1/folder.$2" && now="$(_copies_folder_id "$3")" || return 0
   [[ "$now" == "$_copies_text" ]]
 }
-copies_moved() {
+copies_original_moved() {
   local now
   [[ ! -e "$3" && ! -L "$3" && -d "$4" ]] && _copies_read "${COPIES_PROJECT:?}/.sets/$1/folder.$2" && now="$(_copies_folder_id "$4")" || return 1
   [[ "$now" == "$_copies_text" && "$now" =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]]
 }
-_copies_before=' (the repository that was there before)'
+_copies_before=' (what was there before)'
 copies_disown() {
   local file="${COPIES_PROJECT:?}/.sets/${1:?}/original.${2:?}"
   _copies_read "$file" && _copies_put "$file" "${3:-$_copies_text$_copies_before}" replace || { _copies_unrecorded; return 1; }

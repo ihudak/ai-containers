@@ -1061,7 +1061,30 @@ case_wanted_a_copy() {
 
 # A copy goes by the path of its original, and there can be another repository by now.
 case_another_repository() {
-  local old new way name
+  local old new way name one other
+  # Which addresses are one: a user's name stands before the host alone, and each way in has a port.
+  awk 'index($0, "normalise_git_url() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE_DIR/sandbox.sh" > "$TMP/url.sh"
+  while read -r way one other; do
+    is "another_repository: $way: $one $other" "$way" "$(bash -c '. "$1"; [[ "$(normalise_git_url "$2")" == "$(normalise_git_url "$3")" ]] && echo same || echo other' _ "$TMP/url.sh" "$one" "$other")"
+  done <<'ADDRESSES'
+same git@github.com:o/r.git https://github.com/o/r/
+same https://GitHub.com/O/R ssh://git@github.com/o/r.git/
+same ssh://git@github.com:22/o/r.git git@github.com:o/r.git
+same https://me:tok@h.example:443/o/r http://h.example:80/o/r
+same https://me@x:tok@h.example/o/r https://h.example/o/r
+same git@h:7up/r ssh://h/7up/r
+same file:///srv/git/r.git /srv/git/r/
+other https://evil.example/x@github.com/o/r https://github.com/o/r
+other https://evil.example/x@github.com/o/r git@github.com:o/r
+other https://evil.example?@github.com/o/r https://github.com/o/r
+other https://evil.example#@github.com/o/r https://github.com/o/r
+other https://h.example/a@b/r https://h.example/c@b/r
+other /srv/a@b/r /srv/c@b/r
+other https://h.example:8443/o/r https://h.example/o/r
+other ssh://git@h.example:443/o/r https://h.example/o/r
+other git@h:/o/r git@h:o/r
+other ext::sh%20-c%20x https://h.example/o/r
+ADDRESSES
   world
   own "$DEV/bookstore"; old="$(git -C "$DEV/bookstore" config remote.origin.url)" new="$(git -C "$DEV/ui" config remote.origin.url)"
   gets() { git config --file "$SETS/bookstore/.sets/1/container/$1/config" remote.origin.url; }
@@ -1086,19 +1109,24 @@ case_another_repository() {
     mv "$DEV/bookstore" "$DEV/old"; git clone -q "$new" "$DEV/bookstore" 2>/dev/null || scaffold "git clone"; mkdir -p "$LAUNCHER"; cp -Rp "$DEV/old/.ai-containers/." "$LAUNCHER/"
     [[ "$way" == inode ]] || printf '%s 1000000000\n' "$(stamped "$DEV/bookstore" | cut -d' ' -f1)" > "$SETS/bookstore/.sets/1/folder.bookstore"
     launch SANDBOX_COPIES=on restricted ..
-    says_once "another_repository: $way: another one is told" "NOTE: $DEV/bookstore is another repository than when set 1 was made: its origin was "
+    says_once "another_repository: $way: another one is told" "NOTE: $DEV/bookstore is another folder than when set 1 was made, and comes from another address: "
     name="$(tr ' ,' '\n\n' < "$RUN" | sed -n 's|^.*/bookstore/1/\(bookstore[^:]*\):/workspace/bookstore-1:rw$|\1|p' | head -1)"
     is "another_repository: $way: it has a copy of its own, with its own origin" "$new" "$(gets "$name")"
     is "another_repository: $way: the old one stays, and has the old one" "$old" "$(gets bookstore)"
     if [[ -n "$name" && "$name" != bookstore ]]; then pass "another_repository: $way: that is not the old copy"; else fail "another_repository: $way: that is the old copy: [$name]"; fi
     launch SANDBOX_COPIES=on restricted ..
     has "another_repository: $way: the next launch has it again" "$SETS/bookstore/1/$name:/workspace/bookstore-1:rw"
-    silent_on "another_repository: $way: and nothing is said any more" "another repository"
+    silent_on "another_repository: $way: and nothing is said any more" "another address"
     printf 'x\n' > "$SETS/bookstore/1/bookstore/work.txt"; launch SANDBOX_COPIES=on restricted .. --copy 1
-    says "another_repository: $way: what was there before, and has work" "COPIES: set 1 has a copy of $DEV/bookstore (the repository that was there before) as well. To have that, put that repository back there"
+    says "another_repository: $way: what was there before, and has work" "COPIES: set 1 has a copy of $DEV/bookstore (what was there before) as well. To have that, put that back there, from the same address"
     mv "$DEV/bookstore" "$DEV/new"; mv "$DEV/old" "$DEV/bookstore"
     launch SANDBOX_COPIES=on restricted .. --copy 1
     has "another_repository: $way: once it is back it has its copy again" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw"
+    says_once "another_repository: $way: which is said" "again, so it has the copy that it had before"
+    # The same for an address alone: a clone by another way in, which then gets the first one.
+    g "$DEV/bookstore" remote set-url origin "$new"
+    launch SANDBOX_COPIES=on restricted .. --copy 1
+    has "another_repository: $way: an address that has a copy gets that" "$SETS/bookstore/1/$name:/workspace/bookstore-1:rw"
     rm -rf "${DEV:?}/new"
   done
 }

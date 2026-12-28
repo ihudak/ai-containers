@@ -1244,7 +1244,7 @@ rm -rf "$TMP/ps350"
 R350="$TMP/r350"; mkdir -p "$R350/.git/remotes" "$R350/"$'d\351' 2>/dev/null || true
 printf '[core]\n\thooksPath = h\351\n[remote "origin"]\n\turl = u\351\n\turl =\n' > "$R350/.git/config"
 for n350 in $'a\351' $'b\351' c; do : > "$R350/.git/remotes/$n350" 2>/dev/null || true; done
-got350="$(load_fn _git_config_get; load_fn _checkout_origin_url; load_fn _git_legacy_list; load_fn _cd_bash
+got350="$(load_fn _git_config_get; load_fn _checkout_origin_url; load_fn _config_origin_url; load_fn _git_legacy_list; load_fn _cd_bash
   _git_usable() { return 0; }; _timeout_prefix() { :; }; _git_file_config() { local f="$1"; shift; git config --file "$f" "$@"; }
   declare -A _git_legacy_seen=() _git_legacy_full=()
   export LC_ALL=C.UTF-8

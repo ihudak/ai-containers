@@ -8316,20 +8316,30 @@ split_env_list() {  # $1=raw value (e.g. "$REPOS", "$EXTRA_MOUNTS", "$PREVIEW_PO
 }
 
 # Compare two git URLs for "same repository" without pretending to be a URL
-# parser: drop the scheme, any user@, a trailing .git and a trailing slash, fold
-# scp-form host:path to host/path, and lowercase. ssh://git@h/t/x.git,
-# git@h:t/x and https://h/t/X all reduce to h/t/x.
+# parser: drop the scheme with its own port, any user@, a trailing .git and a
+# trailing slash, fold scp-form host:path to host/path, and lowercase.
+# ssh://git@h:22/t/x.git, git@h:t/x and https://h/t/X all reduce to h/t/x, and
+# file:///t/x to /t/x. The user@ stands before the host alone: with an @ taken
+# anywhere, https://evil/x@github.com/o/r was github.com/o/r. What it cannot
+# know: a Host of your ssh configuration, and a server's second name.
 normalise_git_url() {
-  local u="$1"
-  u="${u%/}"; u="${u%.git}"; u="${u%/}"
-  u="${u#ssh://}"; u="${u#git+ssh://}"; u="${u#https://}"; u="${u#http://}"; u="${u#git://}"
-  u="${u#*@}"
-  # scp form is host:path — a colon NOT followed by a port number
-  case "$u" in
-    *:[0-9]*) : ;;
-    *:*)      u="${u%%:*}/${u#*:}" ;;
-  esac
-  printf '%s' "$u" | tr 'A-Z' 'a-z'
+  local u="$1" scheme="" host="" path
+  u="${u%/}"; u="${u%.git}"; u="${u%/}"; path="$u"
+  if [[ "$u" == *://* && "${u%%://*}" != *[!A-Za-z0-9+.-]* ]]; then
+    scheme="${u%%://*}" u="${u#*://}"
+    host="${u%%[/?#]*}"; path="${u#"$host"}"; host="${host##*@}"
+    case "$scheme" in
+      [Ss][Ss][Hh]|git+ssh) host="${host%:22}" ;;
+      [Hh][Tt][Tt][Pp][Ss]) host="${host%:443}" ;;
+      [Hh][Tt][Tt][Pp]) host="${host%:80}" ;;
+      git) host="${host%:9418}" ;;
+      file) ;;
+      *) host="$scheme://$host" ;;
+    esac
+  elif [[ "${u%%/*}" == *:* ]]; then
+    host="${u%%:*}"; host="${host##*@}"; path="/${u#*:}"
+  fi
+  printf '%s' "$host$path" | tr 'A-Z' 'a-z'
 }
 
 # _checkout_origin_url <dir>: the origin URL of the checkout <dir> is in, as
@@ -11134,19 +11144,21 @@ _launch_copies_another() {
 
 # _launch_copies_of_another <original>: whether the set has a copy of another repository, which was
 # in this place then: a fresh clone of one, say. A copy is known by the path of its original, and
-# what tells is the address of origin, then and now, with ssh and https alike. Where that differs
-# in the same folder, somebody gave it another address: the copy stays, and that is said. In
-# another folder it is another repository, so the copy is this original's no more, and
-# copies_ensure makes one; once the first one is back there, it has its copy again. A fresh clone of
-# the same repository goes on with its copies. So does a folder that was moved, the specs say: or
-# a fresh copy would stand in the container, beside the one with the work.
+# what tells is the address of origin, then and now (normalise_git_url). Where that differs in the
+# same folder, somebody gave it another address: the copy stays, and that is said. In another
+# folder it can be another repository, or the same one by another way in, which nobody can know
+# here. So that gets a copy of its own from copies_ensure, and once the first address is back, it has
+# the first copy again. A fresh clone from the same address goes on with its copies. So does a
+# folder that was moved, the specs say: or a fresh copy would stand in the container, beside the
+# one with the work.
 _launch_copies_of_another() {
-  local k name dir was now shown=""
+  local k at="" dir was="" now shown
+  shown="$(_term "$1")"
   if ! _launch_copies_known "$1"; then
     for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
-      copies_moved "$_launch_set" "${have[k]}" "${have[k + 1]}" "$1" || continue
+      copies_original_moved "$_launch_set" "${have[k]}" "${have[k + 1]}" "$1" || continue
       copies_disown "$_launch_set" "${have[k]}" "$1" || exit 1
-      printf 'COPIES: %s was at %s when set %s was made: it has its copy there again\n' "$(_term "$1")" "$(_term "${have[k + 1]}")" "$_launch_set" >&2
+      printf 'COPIES: %s was at %s when set %s was made: it has its copy there again\n' "$shown" "$(_term "${have[k + 1]}")" "$_launch_set" >&2
       have[k + 1]="$1"
       break
     done
@@ -11154,29 +11166,30 @@ _launch_copies_of_another() {
   now="$(_checkout_origin_url "$1")" && now="$(normalise_git_url "$now")" || return 0
   for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
     [[ "${have[k + 1]}" -ef "$1" ]] || continue
-    name="${have[k]}" shown=1
-    dir="$(copies_for_container "$_launch_set" "$name")" && was="$(_config_origin_url "$dir/config")" || return 0
-    was="$(normalise_git_url "$was")"
+    at="$k"
+    dir="$(copies_for_container "$_launch_set" "${have[k]}")" && was="$(_config_origin_url "$dir/config")" && was="$(normalise_git_url "$was")" || return 0
     [[ "$was" != "$now" ]] || return 0
-    shown="$(_term "$1")"
-    if copies_same_folder "$_launch_set" "$name" "$1"; then
-      printf 'COPIES: the copy of %s in set %s has the origin that it was made with, %s; %s has %s now. A new set gets that: %s\n' \
-        "$shown" "$_launch_set" "$(_term "$was")" "$shown" "$(_term "$now")" "$(copies_again new)" >&2
-      return 0
-    fi
-    copies_disown "$_launch_set" "$name" || exit 1
-    printf 'NOTE: %s is another repository than when set %s was made: its origin was %s, and is %s now.\n' \
-      "$shown" "$_launch_set" "$(_term "$was")" "$(_term "$now")" >&2
-    printf '      So it has a copy of its own there. The old one stays, and no container gets it: %s\n' "$(_term "$COPIES_PROJECT/$_launch_set/$name")" >&2
-    shown=""
+    break
   done
-  [[ -z "$shown" ]] || return 0
   for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
-    copies_disowned "${have[k + 1]}" "$1" && dir="$(copies_for_container "$_launch_set" "${have[k]}")" && was="$(_config_origin_url "$dir/config")" || continue
-    [[ "$(normalise_git_url "$was")" == "$now" ]] || continue
+    copies_disowned "${have[k + 1]}" "$1" && dir="$(copies_for_container "$_launch_set" "${have[k]}")" && dir="$(_config_origin_url "$dir/config")" || continue
+    [[ "$(normalise_git_url "$dir")" == "$now" ]] || continue
+    [[ -z "$at" ]] || copies_disown "$_launch_set" "${have[at]}" || exit 1
     copies_disown "$_launch_set" "${have[k]}" "$1" || exit 1
+    printf 'COPIES: %s comes from %s again, so it has the copy that it had before\n' "$shown" "$(_term "$now")" >&2
     return 0
   done
+  [[ -n "$at" ]] || return 0
+  if copies_same_folder "$_launch_set" "${have[at]}" "$1"; then
+    printf 'COPIES: the copy of %s in set %s has the origin that it was made with, %s; %s has %s now. A new set gets that: %s\n' \
+      "$shown" "$_launch_set" "$(_term "$was")" "$shown" "$(_term "$now")" "$(copies_again new)" >&2
+    return 0
+  fi
+  copies_disown "$_launch_set" "${have[at]}" || exit 1
+  printf 'NOTE: %s is another folder than when set %s was made, and comes from another address: %s then, %s now.\n' \
+    "$shown" "$_launch_set" "$(_term "$was")" "$(_term "$now")" >&2
+  printf '      So it gets a copy of its own. The old one stays, and no container gets it until the first address is\n' >&2
+  printf '      back: %s\n' "$(_term "$COPIES_PROJECT/$_launch_set/${have[at]}")" >&2
 }
 
 _launch_copies_known() {  # <folder>, in _launch_copies_make: whether the set has a copy by this path

@@ -1261,8 +1261,7 @@ spoilt=(
   specs '.git/config is no plain file'      'rm "$d/.git/config"; mkfifo "$d/.git/config"'
   specs '.git/config is no plain file'      'rm "$d/.git/config"; ln -s "$TMP/key" "$d/.git/config"'
   specs '.git/config is no plain file'      'chmod 0 "$d/.git/config"'
-  specs '.git/config is too long'           'head -c 300000 /dev/zero | tr "\0" "#" >> "$d/.git/config"'
-  specs '.git/config is too long, or no text' 'printf "\tname = x\0\n" >> "$d/.git/config"'
+  specs '.git/config is no text' 'printf "\tname = x\0\n" >> "$d/.git/config"'
   specs 'core.fsmonitor is set in .git/config, as in no copy'  'git -C "$d" config core.fsmonitor "touch $TMP/ran"'
   specs 'core.pager is set in .git/config, as in no copy'      'git -C "$d" config core.pager "touch $TMP/ran"'
   specs 'core.worktree is set in .git/config, as in no copy'   'git -C "$d" config core.worktree "$TMP"'
@@ -1327,6 +1326,14 @@ for (( i = 0; i < ${#spoilt[@]}; i += 3 )); do
   [[ ! -e "$TMP/ran" ]] && (( SECONDS - began < 25 )) && pass "as_it_should: $(( i / 3 )): nothing ran, and nobody waited" || fail "as_it_should: $(( i / 3 )): something ran, or it took $(( SECONDS - began )) s"
 done
 silent_on "as_it_should: a file of the host's is not shown" "a key"
+# An honest one with settings that nobody has: a fresh clone would not help.
+: > "$TMP/spoil"; cp -R "$O/specs" "$K/long"
+for (( i = 0; i < 4500; i++ )); do printf '\tfetch = +refs/heads/%s-%s:refs/remotes/origin/%s-%s\n' some-long-name "$i" some-long-name "$i"; done > "$TMP/lines"
+{ echo '[remote "origin"]'; cat "$TMP/lines"; } >> "$K/long/.git/config"
+world; taken "$K/long"
+is "as_it_should: settings that are too long: no copy" "1||" "$RC|$OUT|$(compgen -G "$P/1"; compgen -G "$P/.sets/1/[!l]*")"
+says "as_it_should: and that they are" "ERROR: the settings of $K/long are longer than 256 KB" "With a shorter .git/config it can be copied"
+silent_on "as_it_should: and not that something is damaged" "damaged"
 
 # ── The wall around the copying ──────────────────────────────────────────────
 
