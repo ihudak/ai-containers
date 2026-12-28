@@ -281,9 +281,9 @@ git branch -f --no-track main origin/main
 
 Nothing gets lost: the commits are on the new branch, and changes that are not committed stay as they are. `./copies.sh list` prints the same two commands if the commits are on the server already.
 
-Then the new branch is like every other one: push it with `git push origin <new branch>`, and make a pull request. If you do not need it, because the commits are on another branch of the server, go back and delete it: `git switch main`, `git branch -D <new branch>`.
+Then the new branch is like every other one: push it with `git push origin <new branch>`, and make a pull request. If you do not need it, go back and delete it. This is right if the commits are on another branch of the server, or if they are only the old form of a `main` that somebody rewrote there (a "force push"): `git switch main`, `git branch -D <new branch>`.
 
-If your team works on `main` directly, do this instead: `git pull --no-rebase origin main`, then `git push origin main`.
+If your team works on `main` directly, do this instead: `git pull --no-rebase origin main`, then `git push origin main`. But not if `main` was rewritten on the server: this would bring the old commits back.
 
 ### A branch that git calls not fully merged
 
