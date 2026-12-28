@@ -36,12 +36,14 @@
 #                           a renamed copy) for every one.
 #                           Also FALSIFY_SELECT=1.
 #   --stop-at-kill          end a mutant's run at the first test that printed
-#                           a FAIL: line (feature-gaps review GAP-2). One such
-#                           line makes the mutant KILLED, and the tests after
-#                           it in the set add nothing to that verdict but
-#                           their run time. The stop alone changes one verdict:
-#                           a test AFTER the one that failed whose own setup
-#                           breaks (SCAFFOLD-FAILED) would make the whole set
+#                           a FAIL: line (feature-gaps review GAP-2), and,
+#                           where the tests have clocks, that test itself
+#                           within a second or so of the line. One such
+#                           line makes the mutant KILLED, and what comes after
+#                           it in the test and in the set adds nothing to that
+#                           verdict but its run time. The stop alone changes
+#                           one verdict: what comes AFTER that line and breaks
+#                           a setup (SCAFFOLD-FAILED) would make the whole set
 #                           UNPROVEN; here the mutant is KILLED, by the
 #                           assertion that was seen failing. (And a kill's
 #                           signal: the driver exits 1 when it stops, and a
