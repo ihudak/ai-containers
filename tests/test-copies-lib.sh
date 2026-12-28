@@ -2604,6 +2604,10 @@ for how in team team_twin; do
 done
 team_twin; as_made; plant_in "$P/1/team"; session 'mv() { [[ "$*" != *gits.team* ]] || return 1; command mv "$@"; }; '
 says "twin_unseen: where what was found cannot be noted, as on a full disk, that is said" "WARNING: $P/1/team $UNSEEN"
+for how in 'no image to look in' 'no place on record'; do
+  team; as_made; plant_in "$P/1/team"; if [[ "$how" == *image* ]]; then : > "$FAKE/no-image"; : > "$FAKE/build-fails"; else rm "${P:?}/.sets/1/path.team"; fi; session
+  says "twin_unseen: a copy that no look could go through is no safe one either ($how)" "WARNING: $P/1/team $UNSEEN" "set 1 could not be checked (team: not checked: "
+done
 # A walk that ends for another reason, with a closed folder besides.
 if [[ "$(id -u)" != 0 ]]; then
   team_twin; as_made; mkdir "$P/1/team/shut"; chmod 0 "$P/1/team/shut"

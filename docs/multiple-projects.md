@@ -128,7 +128,7 @@ git commit -m "What a stopped merge left"
 git merge origin/main
 ```
 
-Nothing is lost. The first two commands put all that stands there into a commit, also what nobody had committed before. After that both sides have the same changes, and git can merge them. If git says `nothing to commit`, go on with the third command.
+Nothing is lost. The first two commands put all that stands there into a commit, also what nobody had committed before. After that both sides have the same changes, and git can merge them. If git says `nothing to commit`, go on with the third command. If the merge finds a conflict, solve it as any other.
 
 **sandbox.conf reconcile:** Instead of a bare drift warning, `sync-to-projects.sh` now reconciles each project's `sandbox.conf` against this repo's on every sync — pending `migrations/` hooks run, any new upstream keys are appended under a dated banner, and the `# schema-version:` marker is ensured. A key the project already set is never touched, so per-project tool selections are preserved. See [sandbox.conf schema versioning](components/README.md#schema-versioning).
 

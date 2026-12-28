@@ -1350,6 +1350,8 @@ _copies_inside() {
   if (( ${#gits_there[@]} == 0 )); then rm -f -- "${file:?}"; return 0; fi
   { printf '%s\0' "${gits_there[@]}" > "$new" && mv -f -- "$new" "$file"; } 2>/dev/null || { rm -f -- "${new:?}"; _copies_unseen_say "$1" "$2" ""; }
 }
+# _copies_not_looked <n> <repository> <why>: a copy that the look cannot go through at all.
+_copies_not_looked() { _copies_unread "$2" "$3"; _copies_inside "$1" "$2" /dev/null 1; }
 # _copies_twin_look <n> <repository> <place>, in _copies_look_by: has the look see the twin where the
 # container has it, and sets twin, its folder. Where that cannot be, not all of the copy is read;
 # the rest is told all the same.
@@ -1402,7 +1404,7 @@ _copies_look_by() {
     why="docker cannot be given what judges it"
   fi
   if [[ -n "$why" ]]; then
-    for name in "${_copies_names[@]}"; do _copies_unread "$name" "$why"; done
+    for name in "${_copies_names[@]}"; do _copies_not_looked "$n" "$name" "$why"; done
     return 1
   fi
   [[ -z "$_copies_ignored_by" ]] || tools+=(-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=core.excludesFile -e GIT_CONFIG_VALUE_0=/git-ignore)
@@ -1417,12 +1419,12 @@ _copies_look_by() {
     for i in "${todo[@]}"; do
       name="${_copies_names[i]}" since=""
       if ! _copies_read "$COPIES_PROJECT/.sets/$n/path.$name" || [[ "$_copies_text" != /* ]]; then
-        _copies_unread "$name" "its place in the container is not on record"; rc=1; continue
+        _copies_not_looked "$n" "$name" "its place in the container is not on record"; rc=1; continue
       fi
       place="$_copies_text"
       [[ -z "${places[$place]:-}" ]] || { later+=("$i"); continue; }
       places[$place]=1
-      docker_bind mounts "$COPIES_PROJECT/$n/$name" "$place" ro "The copy" || { _copies_unread "$name" "docker cannot be given its name"; rc=1; continue; }
+      docker_bind mounts "$COPIES_PROJECT/$n/$name" "$place" ro "The copy" || { _copies_not_looked "$n" "$name" "docker cannot be given its name"; rc=1; continue; }
       _copies_twin_look "$n" "$name" "$place"
       if [[ -n "$ignored" ]]; then
         # 1 is so long ago that everything is listed: where there is no moment on record, as in
