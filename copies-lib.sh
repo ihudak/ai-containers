@@ -2082,10 +2082,10 @@ leads() {
 # These two are left out by their very place, since an agent can call any other folder so; and so is
 # a submodule'"'"'s, or another one of this list, which has a turn of its own. Last of all: it can take the longest.
 links() {
-  local f i d name to n closed skip
+  local f i d name to n closed skip ended
   finder="$(type -P find)"
   for i in "${!gits[@]}"; do
-    d="${gits[i]}" n=0 closed="" skip=()
+    d="${gits[i]}" n=0 closed="" skip=() ended=""
     if [[ ! -r "$d" || ! -x "$d" ]]; then printf "%s\tclosed .\tclosed\n" "$i"; continue; fi
     for name in "${gits[@]}"; do
       # find takes some letters for a pattern. One with these is told of twice.
@@ -2093,6 +2093,7 @@ links() {
     done
     : > "$out.err" || { failed=1; return; }
     while IFS= read -r -d "" f; do
+      [[ "$f" == .* ]] || { ended="$f"; continue; }
       name="${f#./}" f="$d/${f#./}" to=pipe
       [[ -z "$closed" || "$f" != "$closed"* ]] || continue  # nobody can say what it is
       if [[ -d "$f" && ! -L "$f" ]]; then to=closed closed="$f/"
@@ -2107,13 +2108,19 @@ links() {
         to="$(readlink "$f"; echo .)"
         [[ "${name##*/}" != HEAD || "$to" != refs/* || "/$to" == */../* ]] || continue
       fi
-      (( ++n <= 20 )) || { printf "%s\tlinks\tmore\n" "$i"; break; }
+      (( ++n <= 20 )) || { printf "%s\tlinks\tmore\n" "$i"; ended="status 0 0"; break; }
       if [[ -L "$f" ]]; then to="link $to"; elif [[ "$to" != closed && ! -p "$f" ]]; then to=device; fi
       printf "%s\t%s %s\t%s\n" "$i" "${to%% *}" "${name//[[:cntrl:]]/?}" "$(printf %s "$to" | sum)"
-    done < <(cd -P -- "$d" && "$finder" . -type d ! -perm -500 -print0 \
+    done < <({ cd -P -- "$d" && "$finder" . -type d ! -perm -500 -print0 \
       -o -type d \( -path "./objects/[0-9a-f][0-9a-f]" -o -path "./lfs/objects/[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]" "${skip[@]}" \) -prune \
-      -o ! -type f ! -type d ! -type s -print0 2>"$out.err" | sort -z)
-    # What a container removes meanwhile is no reason, and what is closed is told of.
+      -o ! -type f ! -type d ! -type s -print0; } 2>"$out.err" | sort -z; printf "status %s\0" "${PIPESTATUS[*]}")
+    # What a container removes meanwhile is no reason, and what is closed is told of. Without the
+    # last line, or where find ended for no reason that it gave, nobody knows of all the links.
+    case "$ended" in
+      "status 0 0") ;;
+      "status 1 0") [[ -s "$out.err" ]] || failed=1 ;;
+      *) failed=1 ;;
+    esac
     [[ -n "$closed" ]] || ! grep -qv "No such file or directory" "$out.err" || failed=1
   done
   rm -f -- "$out.err"

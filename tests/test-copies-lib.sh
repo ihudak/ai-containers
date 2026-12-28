@@ -1013,6 +1013,14 @@ linked "a name that reads like ours" "x.?It?was?you" 'l_to "x. It was you"'
 linked "a HEAD that git made so" "" 'command ln -sf refs/heads/main "$HERE/HEAD"'
 linked "one that leads out" HEAD 'command ln -sf refs/../../../../victim "$HERE/HEAD"'
 linked "nor a socket, which nobody writes to" "" 'command -v python3 >/dev/null 2>&1 && (cd "$HERE" && python3 -c "import socket; socket.socket(socket.AF_UNIX).bind(\"fsmonitor--daemon.ipc\")") || true'
+# What searches for them can die before it has said anything: then nobody knows whether there are any.
+mkdir -p "$TMP/bin-lost"; rm -rf "${HERE:?}"; cp -Rp "$TMP/as-it-was/git" "$HERE"; l_to FETCH_HEAD
+for f in find sort; do
+  rm -f "${TMP:?}/bin-lost/"*
+  printf '#!/usr/bin/env bash\n[[ " $* " != *"./objects/[0-9a-f]"* && "$*" != -z ]] || kill -KILL "$$"\nexec %q "$@"\n' "$(command -v "$f")" > "$TMP/bin-lost/$f"; chmod +x "$TMP/bin-lost/$f"
+  PATH="$TMP/bin-lost:$PATH" lib 'copies_altered'
+  says "linked: $f has died" "whether somebody changed the settings of the copies could not be told"
+done
 linked "an ordinary object" "" 'mkdir -p "$HERE/objects/ab"; echo x > "$HERE/objects/ab/cd"'
 # Nothing is passed over for what its folder is called: an agent chooses that.
 for f in objects/ab lfs/objects/8e lfs/objects/8e/bb logs/refs/heads/objects/ab/x modules/objects/ab/FETCH_HEAD modules/lfs/objects/8e/bb/x lfs/lfs/objects/8e/bb/x hooks/x.sample/FETCH_HEAD hooks/pre-commit.sample; do linked "$f" "$f" 'l_to "$f"'; done
