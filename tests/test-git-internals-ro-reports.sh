@@ -1236,7 +1236,7 @@ for n350 in $'a\351' $'b\351' c; do : > "$R350/.git/remotes/$n350" 2>/dev/null |
 if [[ -z "$u350" || ! -d "$R350/"$'d\351' ]]; then
   printf 'SKIP: G350 the other reads: no UTF-8 language here, or a disk that takes no name that is not UTF-8\n'
 else
-  got350="$(load_fn _git_config_get; load_fn _checkout_origin_url; load_fn _git_legacy_list; load_fn _cd_bash
+  got350="$(load_fn _git_config_get; load_fn _checkout_origin_url; load_fn _config_origin_url; load_fn _git_legacy_list; load_fn _cd_bash
     _git_usable() { return 0; }; _timeout_prefix() { :; }; _git_file_config() { local f="$1"; shift; git config --file "$f" "$@"; }
     declare -A _git_legacy_seen=() _git_legacy_full=()
     export LC_ALL="$u350"
