@@ -503,14 +503,14 @@ It counts for copies that are made from now on. An agent then has to install the
 **What stays shared.** Some folders are not copied, and the launch says why in one line for each of them. For example:
 
 ```
-NOTE: /home/you/dev/vault is shared, not copied: it is not a git repository. So every container works in the folder itself
+NOTE: /home/you/dev/specs is shared, not copied: it is not a git repository. So every container works in the folder itself
 NOTE: /home/you/dev/alone is shared, not copied: it has no remote named origin, so nothing would bring the work back. So every container works in the folder itself
 NOTE: /home/you/dev/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it. So every container works in the folder itself
 NOTE: /home/you/dev/app is shared, not copied: it is attached as the repository app as well. So every container works in the folder itself
 NOTE: @lib is shared, not copied: it is a registered repository (@name), and those are not copied. So every container works in the repository itself
 ```
 
-In two cases the launch stops instead, because you expect a copy: if the folder has the mark `:copy`, or if one of your sets has a copy of it already.
+**In two cases the launch stops instead,** because you expect a copy: if the folder has the mark `:copy`, or if one of your sets has a copy of it already.
 
 `DOCS_PATH`, `VAULT_PATH`, `ARCHITECTURE_REPO_PATH` and `EXTRA_MOUNTS` without `:copy` stay shared as well, and nothing is said about them. There is one exception: if one of them names a folder that is copied, your project or your specs for example, it leads to the copy.
 
@@ -618,16 +618,29 @@ cp -Rp bookstore-old/.ai-containers/. bookstore/.ai-containers/
 
 The last two lines bring your settings for the containers. Copy other files that git ignores as well, if you need them, for example `.env`. The sets that you have already stay as they are, and still belong to this project.
 
-**Commits that you did not push, and stashes.** If the old folder has some, bring them over too:
+**Commits that you did not push, and stashes.** If the old folder has some, bring them over too. First look whether its `.git` is really its own:
 
 ```bash
 cd bookstore
+ls -ld ../bookstore-old/.git ../bookstore-old/.git/commondir
+```
+
+Go on only if both of these are true:
+
+- The line that ends in `.git` begins with `d`. So it is a folder, and no link and no file.
+- For `commondir`, `ls` says `No such file or directory`.
+
+If one of them is not true, **stop here.** This `.git` leads to another folder on your machine, or it is gone, and there is nothing to bring over from it. The commands below would then read that other folder, or write there. An agent may have put the link or the file there. (If you made the old folder yourself as a second checkout, with `git worktree`, nothing is lost: your commits are in the repository that it belongs to.)
+
+If both are true, bring over the branches and the newest stash:
+
+```bash
 git fetch ../bookstore-old 'refs/heads/*:refs/heads/old/*'
 git fetch ../bookstore-old refs/stash:refs/heads/old-stash
 git branch
 ```
 
-Each branch of the old folder now has a name with `old/` in front. The newest stash is the branch `old-stash`. (If there is no stash, the third command says `couldn't find remote ref refs/stash`. That is no problem.) Now push each branch that you still need, for example `feat/search`. Then containers can get it too:
+Each branch of the old folder now has a name with `old/` in front. The newest stash is the branch `old-stash`. (If there is no stash, the command for it says `couldn't find remote ref refs/stash`. That is no problem.) Now push each branch that you know and still need, for example `feat/search`. Then containers can get it too:
 
 ```bash
 git push origin old/feat/search:feat/search
@@ -635,9 +648,9 @@ git push origin old/feat/search:feat/search
 
 `git stash apply old-stash` puts the changes of the stash into your files, on the branch where you are.
 
-These commands only read the old folder, and run nothing that its settings name.
+The two `git fetch` commands only read the old folder, and run nothing that its settings name.
 
-**If `git fetch` fails,** look for the words of its message here:
+**If `git fetch` fails,** look for the words of its message here. The first two repairs write into the `.git` of the old folder, so do them only after the look above:
 
 - `bad config line`: the settings of the old folder are damaged. Put them aside, and write new ones that are nearly empty. Then try again:
 
