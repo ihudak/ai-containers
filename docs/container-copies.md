@@ -503,14 +503,14 @@ It counts for copies that are made from now on. An agent then has to install the
 **What stays shared.** Some folders are not copied, and the launch says why in one line for each of them. For example:
 
 ```
-COPIES: /home/you/dev/specs is shared, not copied: it is not a git repository
-COPIES: /home/you/dev/alone is shared, not copied: it has no remote named origin, so nothing would bring the work back
-COPIES: /home/you/dev/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it
-COPIES: /home/you/dev/app is shared, not copied: it is attached as the repository app as well
-COPIES: @lib is shared, not copied: it is a registered repository (@name), and those are not copied
+NOTE: /home/you/dev/specs is shared, not copied: it is not a git repository. So every container works in the folder itself
+NOTE: /home/you/dev/alone is shared, not copied: it has no remote named origin, so nothing would bring the work back. So every container works in the folder itself
+NOTE: /home/you/dev/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it. So every container works in the folder itself
+NOTE: /home/you/dev/app is shared, not copied: it is attached as the repository app as well. So every container works in the folder itself
+NOTE: @lib is shared, not copied: it is a registered repository (@name), and those are not copied. So every container works in the repository itself
 ```
 
-**In one case the launch stops instead.** If you marked a folder with `:copy`, or if one of your sets has a copy of it, and it is suddenly no git repository any more, it is not shared.
+**In two cases the launch stops instead,** because you expect a copy: if the folder has the mark `:copy`, or if one of your sets has a copy of it already.
 
 `DOCS_PATH`, `VAULT_PATH`, `ARCHITECTURE_REPO_PATH` and `EXTRA_MOUNTS` without `:copy` stay shared as well, and nothing is said about them. There is one exception: if one of them names a folder that is copied, your project or your specs for example, it leads to the copy.
 
@@ -537,7 +537,7 @@ Three things to know:
 
 ### Git in a copy on your machine
 
-Your editor runs git by itself when you open a folder, and an agent has written there. So a copy on your machine has only the few settings that git needs: names and mail addresses, line endings, the addresses of your servers, which branches a fetch gets, and Git LFS and git-crypt if you use them. It has no hooks.
+Your editor runs git by itself when you open a folder, and an agent has written there. So a copy on your machine has only the few settings that git needs: names and mail addresses, line endings, which branches there are on the server, and Git LFS and git-crypt if you use them. It has no hooks, and it does not know the addresses of your servers.
 
 Everything else counts only in the container: your shortcuts (`alias`), `pull.rebase`, `core.hooksPath`, and what you set for `push`, `mirror` or `prune`. The container has the full settings and all hooks, as they were in your own folder.
 
@@ -577,10 +577,12 @@ Then nothing is launched, and your own folder is as it was. The launch says `ERR
 | `somebody keeps changing`, and a file or folder | Something writes into your own folder all the time: a git command, an editor, or an agent in a container that works without copies. | Wait until it has finished, and launch again. `docker ps` shows the containers that run. |
 | `origin/HEAD is not set, so the default branch is not known` | Your folder does not know which branch is the default one. | Look at the page of the repository on your git server, which says it. If the message gives you a command, it writes that down. If it names a branch, check first that it is the right one. If it has the word `BRANCH`, put the name of the right one there. If it gives no command, your folder does not have all branches of the server: [make a fresh clone](#a-damaged-git). |
 | `has a .git, but what was to copy it says that there is nothing to copy` | The word in brackets says why. `no-origin`: there is no remote called `origin`, and something in the settings is unusual. `not-git`: something in `.git` is missing or damaged. `not-top`: the files of this repository lie in another folder. | `no-origin`: [give it a remote called `origin`](#a-repository-without-a-remote-called-origin). `not-git`: [make a fresh clone](#a-damaged-git). `not-top`: launch from the folder in which the files are. |
+| `was a git repository when set 1 was made, and is none now`, or `has the mark :copy, and cannot be copied` | You expect a copy of this folder, and there is no `.git` in it now, or no remote called `origin`. | If you did not do this yourself, [make a fresh clone](#a-damaged-git). If you did, and all containers are to work in the folder itself: remove the sets that have a copy of it, with `./copies.sh rm`, and take away the mark `:copy`. |
+| `is not what it should be`, and the name of a thing | The launcher looks at every new copy before it is used. This one has something that no copy has. Something in your own folder can have taken over the program that made the copy. The copy is removed. | [Make a fresh clone](#a-damaged-git). If the message comes with a fresh clone too, it is a fault of the launcher: please report it. |
 | `the settings in ... cannot be read` | The file `.git/config` is damaged. | [Make a fresh clone](#a-damaged-git). |
 | `with nonexistent object`, `An object that one of them needs can be missing`, or `has no object that is what its name says` | A file in `.git` is gone or broken, or something else was written in its place. | [Make a fresh clone](#a-damaged-git). |
 | `borrows objects from another repository` | Your folder was made with `git clone --shared` or `--reference`, and needs the files of another folder. | If you know this other folder, [make a fresh clone](#a-damaged-git), which needs no other folder. Keep both until you have everything. If you do not know it, do what the message says for that case. |
-| `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | If you did not set this up, do what the message says for that case. If the two belong together, the message says how to connect them. |
+| `.git is a link to`, `names a git directory that does not name this folder`, or `has its branches and objects in another repository` | Your `.git` leads to another folder. That folder does not say that it belongs to yours. | [Make a fresh clone](#a-damaged-git). Do not remove `.git` and launch again: without it your folder is no repository. If you set this up yourself, and the two belong together, the message says how to connect them. |
 | `there are more than 100000 ignored files beside others` | There are very many single files that git ignores. | The message names the folder with most of them. Put that folder into `.gitignore`, on the default branch. Or [leave the ignored files out](#what-a-copy-holds). |
 | `a copy has 60 minutes, and they are over`, or `making this copy took longer than 60 minutes` | The copying was too slow, or something in it never ended. | Mostly there are very many ignored files: [leave them out](#what-a-copy-holds). If your project is very big and you want to wait, `SANDBOX_COPIES_MINUTES=120` in `sandbox.local.env` gives it 120 minutes. |
 | `your git configuration includes`, and a file (on a Mac) | Your own git settings include a file in a folder that is closed while a copy is made, for example in `~/.ssh`. | Keep this file in another folder. [Why](#the-second-wall). |

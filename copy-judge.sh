@@ -22,8 +22,8 @@
 # over two lists, <path>.found and <path>.later, with --walked <path>. Without it this
 # script searches by itself. A NUL ends each record: a name, from ./ on, links as
 # such, and at last what no name can be:
-#   found   each .git and each HEAD, in any letters, each pipe and device; then
-#           END <dir>, or FAILED and why, where find did not see everything
+#   found   each .git and each HEAD, in any letters, each link below a .git, each pipe
+#           and device; then END <dir>, or FAILED and why, where find did not see everything
 #   later   with --ignored: whatever has a later change time than <seconds>, folders
 #           too, but no sockets; then END <seconds> <dir>
 # They say where to look and what is new, never what is in order: each .git and HEAD is
@@ -124,6 +124,12 @@ line, fields split by a tab; a newline or tab in a name is printed as ?:
                                    other refs by their full name ("refs/tags/v1
                                    and 2 more: 5")
          branch     <name>         a local branch besides the default one
+         ahead      <name>: <n>    commits of the default branch that origin's has not,
+                                   all of them on some remote: whoever works here next
+                                   would start on them. Not of a repository inside
+         link       <names>        links below its .git, up to three by name ("index,
+                                   logs/HEAD, x and 2 more"). git makes none there, and
+                                   writes through one into the file that it names
          unread     <why>          something that could not be checked
   IGNORED <path>                 with --ignored: an ignored file or link that is new
                                  or changed since <seconds>
@@ -154,8 +160,10 @@ sake alone comes last.
 --walked <path> has the lists <path>.found and, with --ignored, <path>.later of what is in
 <dir>, as the head of this script describes them. Then it searches no folder itself.
 
---first stops at the first WORK, without DONE. What needs no look at the files
-(operations, branches, stashes, commits) is asked first, also without it.
+--first stops early, without DONE, once something is unfinished: at what cannot be read; or
+after the rest of the same repository's operations, branches, stashes and commits, so that no
+branch is named without its commits; or after a checkout's files, where there is another one.
+What needs no look at the files is asked first, also without it.
 
 Exit status: 0 with DONE, 1 without.
 USAGE
@@ -170,11 +178,10 @@ record() {  # <field>…
   for f in "$@"; do out+=$'\t'"${f//[$'\n\t']/?}"; done
   printf '%s\n' "$out"
 }
-work() {  # <where> <kind> <detail>
-  record WORK "$@"
-  [[ -z "$FIRST" ]] || exit 1
-}
-unread() { COMPLETE=""; work "$1" unread "$2"; }          # <where> <why>
+WORKED=""                          # set by the first WORK
+work() { record WORK "$@"; WORKED=1; }                    # <where> <kind> <detail>
+enough() { [[ -z "$FIRST" || -z "$WORKED" ]] || exit 1; }
+unread() { COMPLETE=""; work "$1" unread "$2"; enough; }  # <where> <why>
 finish() {
   [[ -n "$COMPLETE" ]] || exit 1
   printf 'DONE\n'; exit 0
@@ -322,7 +329,10 @@ head_link() {
 # asked for one by one on a Mac, so for those there are LIMIT and the survey.
 plain() {
   local f
-  for f in "$1"/{HEAD,index,config,config.worktree,commondir,gitdir,packed-refs,shallow,objects,refs,logs,info,reftable} \
+  local -a more=()
+  # links() goes through what is below a .git, but not through one by another name.
+  [[ "$1/" == */.[gG][iI][tT]/* ]] || more=("$1"/*)
+  for f in "${more[@]}" "$1"/{HEAD,index,config,config.worktree,commondir,gitdir,packed-refs,shallow,objects,refs,logs,info,reftable} \
            "$1"/sharedindex.* "$1"/{info,reftable,objects/pack}/* "$1"/objects/info/** "$1"/refs/** "$1"/logs/{HEAD,refs,refs/stash}; do
     [[ ! -L "$f" && ( ! -e "$f" || -f "$f" || -d "$f" ) ]] && continue
     [[ "$f" != "$1/HEAD" ]] || ! head_link "$1" || continue
@@ -372,6 +382,8 @@ settings() {
         key="${key#remote.}"; key="${key%.*}"
         # As git tells them apart: a scheme, or a host and a colon before any slash;
         # <helper>::<address> can be anything.
+        # copy-make.sh takes the address away, and leaves this text where it was one of these.
+        [[ "$value" != file:///nonexistent/fetch-and-push-from-the-container ]] || value=x:
         if [[ "$value" == file:* || "$value" == *::* || ! "$value" =~ ^[^/]+: ]]; then FAR[$key]=no
         elif [[ -z "${FAR[$key]:-}" ]]; then FAR[$key]=yes; fi ;;
     esac
@@ -853,7 +865,11 @@ judge_repository() {
   for b in "${BRANCHES[@]}"; do
     w="${CHECKED_OUT[$b]:-$2}"
     if ! unpushed "$c" "refs/heads/$b"; then unread "$w" "$(shown "$b"): $(reason)"
-    elif (( ${#LOST[@]} > 0 )); then work "$w" commits "$b: ${#LOST[@]}"; fi
+    elif (( ${#LOST[@]} > 0 )); then work "$w" commits "$b: ${#LOST[@]}"
+    elif [[ "$2" == . && "$b" == "$default" ]] && g "$c" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null 2>&1; then
+      if ! n="$(g "$c" rev-list --count "refs/heads/$b" "^refs/remotes/origin/$b" "${SHALLOW[@]}" -- 2>"$TMP/err")"; then unread "$w" "$(shown "$b"): $(reason)"
+      elif (( n > 0 )); then work "$w" ahead "$b: $n"; fi
+    fi
   done
   others "$c" "$2"
   REACHED=("${BRANCHES[@]/#/refs/heads/}" "${OTHERS[@]%% *}"); [[ -z "$STASH" ]] || REACHED+=(refs/stash)
@@ -878,24 +894,55 @@ like_git() {
   ! there "$1/commondir" || return 0
   there "$1/objects" && there "$1/refs" && [[ ( -L "$1/objects" || ! -f "$1/objects" ) && ( -L "$1/refs" || ! -f "$1/refs" ) ]]
 }
+# search: has find write the list of what survey and links look for, unless somebody has.
+search() {
+  local why=""
+  [[ -z "$WALKED" && ! -e "$TMP/found" ]] || return 0
+  if (cd -- "$ROOT" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD -o -type l -path '*/.[gG][iI][tT]/*' \) -print0) > "$TMP/found" 2>"$TMP/err"; then printf 'END \0' >> "$TMP/found"
+  else IFS= read -r -n 1000 why < "$TMP/err"; printf 'FAILED %s\0' "$why" >> "$TMP/found"; fi
+}
+# links: a record for each .git that has links below it, by the list. Not for a HEAD that git
+# has made so, whose text is a ref's name.
+links() {
+  local p dir name n all=0 told="${WALKED:+$WALKED.found}"
+  local -a dirs=()
+  local -A many=() listed=()
+  search
+  told="${told:-$TMP/found}"
+  [[ -r "$told" ]] || return 0                             # survey says that
+  while IFS= read -r -d '' p; do
+    [[ "$p" == ./* && "$p" == */.[gG][iI][tT]/* ]] && (( ${#p} <= LONG )) && [[ -L "$ROOT/${p#./}" ]] || continue
+    [[ "$p" != */HEAD ]] || ! head_link "$ROOT/${p:2:${#p}-7}" || [[ "$HEAD_TO/" == */../* ]] || continue
+    (( ++all <= 1000 )) || break
+    dir="${p%%/.[gG][iI][tT]/*}"; name="${p:${#dir}+6}" n="${many["/$dir"]:-0}"
+    (( n > 0 )) || dirs+=("$dir")
+    many["/$dir"]=$(( ++n ))
+    (( n <= 3 )) || continue
+    name="$(shown "$name")"; listed["/$dir"]+="${listed["/$dir"]:+, }${name//\"/}"
+  done < "$told"
+  for dir in "${dirs[@]}"; do
+    n="${many["/$dir"]}" name="${listed["/$dir"]}"; (( n <= 3 )) || name+=" and $(( n - 3 )) more"
+    work "${dir#./}" link "$name"
+  done
+}
 # survey: finds each .git below ROOT's own (FOUND) and each folder that looks like
 # a git directory (GIT_DIRS), in ignored folders too, and makes sure that git can
 # open all there is: no FIFO or device, and no folder that may not be entered,
 # which hides what is in it and which git status only warns about. find follows no
 # link, and one to a device is no danger outside a git directory: git does not
 # follow it, or asks for its size first, which is none. With --walked somebody else had find
-# do it, which printed whatever is neither a .git nor a HEAD for being a pipe or a device.
+# do it, which printed whatever is neither a .git nor a HEAD, nor a link for links(), for
+# being a pipe or a device.
 FOUND=() GIT_DIRS=()
 survey() {
   local p end="" own="" told="$TMP/found" of="" why=""
-  if [[ -n "$WALKED" ]]; then told="$WALKED.found" of="$DIR"
-  elif (cd -- "$ROOT" && find . \( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD \) -print0) > "$told" 2>"$TMP/err"; then printf 'END \0' >> "$told"
-  else IFS= read -r -n 1000 why < "$TMP/err"; printf 'FAILED %s\0' "$why" >> "$told"; why=""; fi
+  if [[ -n "$WALKED" ]]; then told="$WALKED.found" of="$DIR"; else search; fi
   [[ -r "$told" ]] || { unread . "not all of it could be searched: there is no list of what is in it"; return 1; }
   while IFS= read -r -d '' p; do
     [[ -z "$end" ]] || { why="the list of what is in it goes on after its end"; break; }
     [[ "$p" == ./* ]] || { end="$p"; continue; }
     (( ${#p} <= LONG )) || { unread . "a path in it is longer than $LONG bytes: $(shown "$p")"; return 1; }
+    [[ "$p" != */.[gG][iI][tT]/* || "$p" == */[hH][eE][aA][dD] || "$p" == */.[gG][iI][tT] || ! -L "$ROOT/${p#./}" ]] || continue
     p="$ROOT/${p#./}"
     if [[ ! -L "$p" && ( -p "$p" || -b "$p" || -c "$p" ) ]] || [[ "${p##*/}" != .[gG][iI][tT] && "${p##*/}" != [hH][eE][aA][dD] ]]; then
       unread . "$(shown "${p#"$ROOT/"}") is a pipe or a device, which git could wait for without end"; return 1
@@ -946,7 +993,7 @@ judge_found() {
       unread "$w" "its .git names no git directory that is there"
     elif ! inside "$gd" || ! inside "$common"; then
       UNSAFE=1; unread "$w" "its git directory lies outside this folder: $(shown "$gd")"
-    elif [[ "$gd" == "$common" && -z "${JUDGED[$gd]:-}" ]]; then judge_repository "$gd" "$w" "$dir"
+    elif [[ "$gd" == "$common" && -z "${JUDGED[$gd]:-}" ]]; then judge_repository "$gd" "$w" "$dir"; enough
     else dirs+=("$dir") gits+=("$gd"); fi
   done
   # Those with a commondir last: a linked worktree's is known once its repository was asked.
@@ -956,7 +1003,7 @@ judge_found() {
       [[ -z "${JUDGED[$gd]:-}${top[$gd]:-}" ]] || continue
       [[ "$i" == 2 ]] || ! there "$gd/commondir" || continue
       where_of "$gd" w
-      judge_repository "$gd" "$w"
+      judge_repository "$gd" "$w"; enough
     done
   done
   # What is left are linked worktrees: at the place on record, and known by now,
@@ -1375,13 +1422,19 @@ physical "$DIR" ROOT || { unread . "no such folder, or it may not be entered"; f
 # What needs no walk through the files comes first: on a Mac that walk takes
 # minutes when Docker's machine has just started. While one git directory may not
 # be opened, no git goes through the files either: it would open that one too.
+# With --first a link is said before what cannot be read for it, where there is a list.
+[[ -z "$FIRST" || -z "$WALKED" ]] || links
 judge_repository "$ROOT/.git" . "$ROOT"
+enough
+[[ -n "$FIRST" && -n "$WALKED" ]] || links
+enough
 [[ -z "$UNSAFE" ]] || finish
 survey || finish
 judge_found
 [[ -z "$UNSAFE" ]] || finish
 LIMIT=()                           # git status takes as long as the files do
 for i in "${!CO_DIR[@]}"; do
+  enough                           # not after the last one: then it is whole
   where_of "${CO_DIR[i]}" where
   # shellcheck disable=SC2154  # where: set by where_of(), through a nameref
   files "${CO_DIR[i]}" "${CO_GIT[i]}" "$where"
