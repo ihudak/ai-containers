@@ -1088,7 +1088,7 @@ for f in single tree submodule sha256; do
   under_its_name "$i" "$true" "$evil"
   make
   refused "forged: $f" 5 "" "a container can have written"
-  [[ "$(said)" == *' -c core.hooksPath=/dev/null -c core.fsmonitor=false -C '*' fsck --full '* && ( "$f" == tree || "$(said)" == *", for the file $([[ "$f" == submodule ]] && echo lib/a.txt || echo build.sh)"* ) ]] && pass "forged: $f: which file, and what to do" || fail "forged: $f: which file, and what to do: $(said)"
+  [[ "$(said)" == *'GIT_ALLOC_LIMIT=256m '*' -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.bigFileThreshold=100m -C '*' fsck --full '* && ( "$f" == tree || "$(said)" == *", for the file $([[ "$f" == submodule ]] && echo lib/a.txt || echo build.sh)"* ) ]] && pass "forged: $f: which file, and what to do" || fail "forged: $f: which file, and what to do: $(said)"
 done
 world forged_twice; commit_in "$O" aaa.txt; commit_in "$O" build.sh 'echo mine'; g "$O" push -q origin main; true="$(git -C "$O" rev-parse HEAD:build.sh)"
 g "$O" repack -a -d -q; for f in "$true" "$(git -C "$O" rev-parse HEAD:aaa.txt)"; do git -C "$O" cat-file blob "$f" > "$TMP/true"; git -C "$TMP/leaf0" hash-object -w "$TMP/true"; done >/dev/null
@@ -1164,15 +1164,32 @@ PERL
   make
   refused "packs: two objects that are each made of the other" 5 "" ", for the file build.sh: "
   is "packs: and why" 1 "$(grep -c '^WARNING: broken in the original, and not in the copy: ' "$TMP/err")"
-  world pack_grows; perl "$TMP/packs.pl" grow "$O/.git/objects/pack"
+  # What the message says to run ends, also where git takes such a pack.
+  f="$(ls "$O"/.git/objects/pack/pack-*.pack | head -n 1)"; for f in "$O"/.git/objects/pack/pack-*.pack; do [[ -s "${f%.pack}.idx" ]] || { rm -f "${f%.pack}.idx"; git -C "$O" index-pack "$f" >/dev/null 2>&1; }; done
+  p_timeout 60 bash -c "$(sed -n 's/^  //p' "$TMP/err" | tail -n 1)" >/dev/null 2>&1; [[ $? != 124 ]] && pass "packs: the command that names them ends" || fail "packs: the command that names them ends"
+  world pack_grows; printf 'dropped\n' >> "$O/a.txt"; g "$O" stash; i="$(git -C "$O" rev-parse 'stash@{0}')"; g "$O" stash drop; g "$O" repack -a -d -k -q; perl "$TMP/packs.pl" grow "$O/.git/objects/pack"
   make
   stands "packs: one that makes an object of 2 GB"
-  is "packs: which is said" 1 "$(grep -c '^WARNING: not in the copy, since git takes more than 1 GB of memory to read an object there.* -c core.bigFileThreshold=100m repack -a -d -F. The pack: pack-[0-9a-f]*\.pack$' "$TMP/err")"
+  is "packs: which is said" 1 "$(grep -c '^WARNING: not in the copy, since git takes more than 1 GB of memory to read an object there.* -c core.bigFileThreshold=100m repack -a -d -k -F. The pack: pack-[0-9a-f]*\.pack$' "$TMP/err")"
+  f="$(sed -n 's/^WARNING: not in the copy, since git takes more than 1 GB.*have written: \(.*\)\. The pack: .*/\1/p' "$TMP/err")"
+  ( cd "$O" && bash -c "$f" ) >"$TMP/g.out" 2>&1; is "packs: what the message says to run loses nothing" "1 commit" "$([[ -n "$f" ]] && echo 1) $(git -C "$O" cat-file -t "$i" 2>/dev/null)"
 else skip "packs: no perl here that can make one"; fi
 world broken_pack; for f in pack idx; do printf 'PACKx\n' > "$O/.git/objects/pack/pack-0123456789012345678901234567890123456789.$f"; done
 make
 stands "broken_pack: one that git cannot read"
 is "broken_pack: which is said" 1 "$(grep -c '^WARNING: broken in the original, and not in the copy: "pack-0123456789012345678901234567890123456789.pack: ' "$TMP/err")"
+# Where the one that is broken has the branch itself, that is said beside what is missing.
+world all_broken; g "$O" repack -a -d -q; for f in "$O"/.git/objects/pack/pack-*.pack; do chmod u+w "$f"; printf '\377\377\377\377\377\377' | dd of="$f" bs=1 seek=40 conv=notrunc 2>/dev/null; done
+make
+refused "broken_pack: the only one" 5 "" " fsck --connectivity-only"
+is "broken_pack: which is said there too" 1 "$(grep -c '^WARNING: broken in the original, and not in the copy: ' "$TMP/err")"
+# A file that git has to change is read whole. Where it is larger than git may have memory for,
+# the message says which it is, and what to do.
+world too_large_to_change; dd if=/dev/zero bs=1048576 count=50 2>/dev/null | tr '\000' 'x' > "$O/large.txt"; g "$O" add large.txt; g "$O" commit -qm large; g "$O" push -q origin main; globally core.autocrlf true
+changed_script -e 's/^MOST_MEMORY=1g$/MOST_MEMORY=40m/' -e 's/900000000/40000000/'; make
+refused "too_large_to_change: a file that git has to read whole" 5 "" "To write large.txt as your settings or .gitattributes have it, git has to read it whole. "
+printf 'large.txt -text\n' >> "$O/.git/info/attributes"; make; script_again
+is "too_large_to_change: and what the message says to do ends it" "0 52428800" "$RC $(wc -c < "$C/large.txt" | tr -d ' ')"
 # git-lfs gives its files names of the same kind. One with another content, of the same length.
 world forged_lfs; for f in 1 2; do printf 'mine %s\n' "$f" > "$TMP/lfs.$f"; i="$(sha256sum "$TMP/lfs.$f" 2>/dev/null || shasum -a 256 "$TMP/lfs.$f")"; i="${i%% *}"; mkdir -p "$O/.git/lfs/objects/${i:0:2}/${i:2:2}"; cp "$TMP/lfs.$f" "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"; done; printf 'evil!!\n' > "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"
 make
@@ -1185,9 +1202,12 @@ make
 is "many_lfs: all are there, and nothing is said" "0 600 " "$RC $(find "$C/.git/lfs/objects" -type f | wc -l | tr -d ' ') $(said)"
 # A file of holes says that it is as long as anybody likes. (Not by make(), which reads it whole.)
 world holes; i="$O/.git/lfs/objects/00/00"; mkdir -p "$i"; dd if=/dev/null of="$i/$(printf '%064d' 0)" bs=1048576 seek=200000 2>/dev/null; i="$(lfs_name 'mine\n')"; mkdir -p "$O/.git/lfs/objects/${i%/*}"; printf 'mine\n' > "$O/.git/lfs/objects/$i"
-changed_script -e 's/^  ulimit -t 600$/  ulimit -t 1/' -e 's/xargs -0 -n 20 /xargs -0 -n 1 /'
+# One of a GB that is true, beside it, and has to stay.
+dd if=/dev/null of="$TMP/large" bs=1048576 seek=1100 2>/dev/null; i="$(sha256sum "$TMP/large" 2>/dev/null || shasum -a 256 "$TMP/large")"; i="${i%% *}"; mkdir -p "$O/.git/lfs/objects/${i:0:2}/${i:2:2}"; mv "$TMP/large" "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"
+changed_script -e 's/^  ulimit -t 600$/  ulimit -t 12/' -e 's/ SAY_AT=120$/ SAY_AT=1/'
 C="$TMP/copies/$(( ++RUNS ))/holes" S=""; mkdir "${C%/*}"; p_timeout 100 "$SCRIPT" "$O" "$C" >/dev/null 2>"$TMP/err"; RC=$?; script_again; rm -rf "${O:?}/.git/lfs"
-is "holes: what takes too long to read is not there, and is said" "0 1 1" "$RC $(find "$C/.git/lfs/objects" -type f | wc -l | tr -d ' ') $(grep -c "^WARNING: files of git-lfs are not in the copy, since they are not what their names say, or take too long to read, .*: lfs/objects/00/00/0*$" "$TMP/err")"
+[[ "$(said)" == *'NOTE: still copying, after 0 minutes: '* ]] && pass "holes: and meanwhile, that it goes on" || fail "holes: and meanwhile, that it goes on: $(said)"
+is "holes: what takes too long to read is not there, and is said" "0 2 1" "$RC $(find "$C/.git/lfs/objects" -type f | wc -l | tr -d ' ') $(grep -c "^WARNING: files of git-lfs are not in the copy, since they are not what their names say, or take too long to read, .*: lfs/objects/00/00/0*$" "$TMP/err")"
 
 # To git a name that begins with a colon is a pattern, in some places.
 world colons; printf ':memory:\n' >> "$O/.gitignore"; g "$O" commit -qam colon; g "$O" push -q origin main; for f in :memory: ':!x.env' ':(foo)y.env' './:z.env'; do printf 'x\n' > "$O/$f"; done; mkdir "$O/:own"; printf '*\n' > "$O/:own/.gitignore"; printf 'x\n' > "$O/:own/:f"
@@ -1298,6 +1318,10 @@ if [[ "$(id -u)" != 0 ]]; then
   stands "unreadable: a file and a folder in an ignored folder that we may not read"
   [[ "$(said)" == WARNING:*ignored* ]] && pass "unreadable: which is said" || fail "unreadable: which is said: $(said)"
   is "unreadable: what lies beside them comes" "x" "$(cat "$C/ignored/ok")"
+  chmod 755 "$O/ignored/db"; world unreadable_name; mkdir -p "$O/ignored"; f=$'gr\xc3\xbcn 日'"' z"; printf 'x\n' > "$O/ignored/$f"; chmod 000 "$O/ignored/$f"
+  make
+  [[ "$(said)" == WARNING:*$'gr\xc3\xbcn 日'*'Permission denied'* && "$(said)" != *'303'* ]] && pass "unreadable: a name of other letters as it is" || fail "unreadable: a name of other letters as it is: $(said)"
+  chmod 644 "$O/ignored/$f"; O="$TMP/orig/unreadable"
   chmod 755 "$O/ignored/db"
   world unreadable_folder; mkdir -p "$O/ignored/db"; chmod 000 "$O/ignored/db"
   make
@@ -2151,7 +2175,7 @@ as_git "$stand" "$way" check-ignore
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 git -C / -c core.hooksPath=/dev/null -c core.fsmonitor=false config --list
 source "$ENGINE/sandbox-common.sh"
-xargs -0 -n 20 -P 8 sh -c '\''"$@" >> "$SUMS.$$"; exit 0'\'' sh "${sum[@]}"'
+xargs -0 -n "$1" -P 8 sh -c '\''"$@" >> "$SUMS.$$"; exit 0'\'' sh "${sum[@]}"'
 export readers='awk cat df find gnustat grep head ls ps readlink sed sleep sort stat tr uname uniq comm wc /usr/bin/stat /usr/sbin/scutil'
 export builtins=': _ac_q _ac_term break cd command continue declare exec exit export false hash kill local mapfile printf pwd read return set shift shopt trap true type ulimit unset wait'
 export variables='"${STAT[@]}"
@@ -2566,6 +2590,7 @@ if [[ "$OSTYPE" != darwin* ]]; then
 fi
 full; with_stub
 refused "no_space" 1 "" "No space left on device"
+[[ "$(said)" == *"ERROR: there is no room on the disk of /"* ]] && pass "no_space: which disk is said" || fail "no_space: which disk is said: $(said)"
 [[ "$(said)" != *hunter2* ]] && pass "no_space: no word of the password in the URL" || fail "no_space: $(said)"
 # Later on, with a folder in the half copy that nobody may write to.
 printf 'x\n' > "$O/1.env"; mkdir -p "$O/ignored/ro"; printf 'x\n' > "$O/ignored/ro/f"; chmod 555 "$O/ignored/ro"
@@ -3078,11 +3103,11 @@ refused "tree_of_trees: a branch of a billion files" 5 "" "the branch has more t
 world memory; g "$O" gc -q; g "$O" submodule add -q "$TMP/remote/leaf0.git" lib; g "$O" commit -qm lib; g "$O" push -q origin main; printf 'x\n' > "$O/1.env"
 mkdir -p "$TMP/memory"; printf '#!/bin/sh\nprintf "%%s\\n" "${GIT_ALLOC_LIMIT:-none}" >> "%s"\nexec "%s" "$@"\n' "$TMP/limits.git" "$(command -v git)" > "$TMP/memory/git"; chmod +x "$TMP/memory/git"; rm -f "${TMP:?}/limits.git"
 PATH="$TMP/memory:$PATH" make
-is "memory: each git has a limit" "0 1g" "$RC $(sort -u "$TMP/limits.git" | tr '\n' ' ' | sed 's/ $//')"
+is "memory: each git has a limit" "0 1g 256m" "$RC $(sort -u "$TMP/limits.git" | tr '\n' ' ' | sed 's/ $//')"
 # What takes long says so, once for each while, and how to have less of it.
 world still; mkdir -p "$O"/ignored/{1,2,3}/4; printf 'x\n' > "$O/ignored/1/4/f"
 changed_script -e 's/ SAY_AT=120$/ SAY_AT=0/'; make; script_again
-is "still: it says that it goes on, and where" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0 minutes, and at /.*still.* now\. Without the files that git ignores it takes less (--no-ignored; ' "$TMP/err")"
+is "still: it says that it goes on, and where" "0 1" "$RC $(grep -c '^NOTE: still copying, after 0 minutes: it is at /.*still.* now\. Without the files that git ignores it takes less (--no-ignored; ' "$TMP/err")"
 # What is told of the folders is a list as well: its length has nothing to do with how large a ref
 # may be; and where one of those who copy is ended there is no copy.
 world told; for (( i = 0; i < 60; i++ )); do mkdir -p "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")"; git -C "$O" rev-parse HEAD > "$O/.git/refs/remotes/origin/team$i/$(printf '%040d' "$i")/topic"; done; mkdir -p "$O/ignored/die"; printf 'x\n' > "$O/ignored/die/f"
@@ -3103,11 +3128,16 @@ refused "odd_letter: a control character that nobody writes" 5 "" "ignored/a?b"
 # whichever of its calls: there is no copy then, or it is the same as ever, and so is what is said
 # of it. One world with something for each list; and of each program one call of each kind, for
 # there are hundreds (FAULTS=all: every one).
-world faults; for f in lib lib2; do g "$O" submodule add -q "$TMP/remote/leaf0.git" "$f"; done; printf '/part/*\n!/part/keep\n' >> "$O/.gitignore"; commit_in "$O" part/keep; commit_in "$O" .gitattributes '*.up filter=nobody'; commit_in "$O" b.up; gitlike "$O/bare" HEAD objects refs; : > "$O/bare/objects/k"; : > "$O/bare/refs/k"; g "$O" add -f bare; g "$O" commit -qm more; g "$O" tag v1; g "$O" push -q origin main v1 main:other; g "$O" fetch -q; g "$O" repack -q -d; commit_in "$O" late.txt; g "$O" push -q origin main
+world faults; for f in lib lib2; do g "$O" submodule add -q "$TMP/remote/leaf0.git" "$f"; done; printf '/part/*\n!/part/keep\n' >> "$O/.gitignore"; commit_in "$O" part/keep; commit_in "$O" .gitattributes $'*.up filter=up\n*.no filter=nobody'; commit_in "$O" b.up small; commit_in "$O" b.no; commit_in "$O" out/x; gitlike "$O/bare" HEAD objects refs; : > "$O/bare/objects/k"; : > "$O/bare/refs/k"; g "$O" add -f bare; g "$O" commit -qm more; g "$O" tag v1; g "$O" push -q origin main v1 main:other; g "$O" fetch -q; g "$O" repack -q -d; commit_in "$O" late.txt; g "$O" push -q origin main
 mkdir -p "$O"/ignored/{one/two,run,own/.git,.hg} "$O"/uv/lib "$O"/hidden; printf '*\n' | tee "$O/uv/.gitignore" > "$O/hidden/.gitignore"; for f in ignored/{a,b,one/c,one/two/d,GIT~1} part/{e,f} uv/lib/g 1.env lib/2.env lib2/3.env hidden/h; do printf 'x\n' > "$O/$f"; done
 printf 'ref: refs/heads/main\n' > "$O/ignored/own/.git/HEAD"; mkfifo "$O/ignored/run/pipe"; ln -s a "$O/ignored/m"; ln -s "$O/a.txt" "$O/ignored/into"; ln -s ../../part/e "$O/ignored/one/n"; printf 'x\n' > "$O/.git/hooks/pre-push"; mkdir -p "$O/.git/hooks/deep/x"; printf 'x\n' > "$O/.git/hooks/deep/x/y"
 i="$(lfs_name 'mine\n')"; mkdir -p "$O/.git/lfs/objects/${i%/*}"; printf 'mine\n' > "$O/.git/lfs/objects/$i"; mkdir -p "$O/.git/lfs/objects/00/00"; printf 'x\n' > "$O/.git/lfs/objects/00/00/$(printf '%064d' 0)"; g "$O" config filter.nobody.smudge 'echo LEAK'; g "$O" config core.hooksPath x
-faulty="$TMP/faulty"; mkdir "$faulty" "$TMP/fault"; tools=(cat awk sort tr sed find readlink grep uniq comm git)
+# And what has a word for "none", or something else to fall back to: another default branch than
+# main, which is there too, a filter and a list of ignored files of the user's own, and a sparse
+# checkout whose settings stand in config.worktree.
+g "$O" push -q origin main:develop; g "$O" fetch -q; g "$O" remote set-head origin develop; globally filter.up.smudge 'tr a-z A-Z'; printf 'notes.mine\n' > "$TMP/ignore.mine"; globally core.excludesFile "$TMP/ignore.mine"; printf 'x\n' > "$O/notes.mine"
+g "$O" config extensions.worktreeConfig true; git config --file "$O/.git/config.worktree" core.sparseCheckout true; mkdir -p "$O/.git/info"; printf '/*\n!/out/\n' > "$O/.git/info/sparse-checkout"
+faulty="$TMP/faulty"; mkdir "$faulty" "$TMP/fault"; tools=(cat awk sort tr sed find readlink grep uniq comm git cp stat ls chmod mkdir df head wc)
 for f in "${tools[@]}"; do cat > "$faulty/$f" <<STUB; chmod +x "$faulty/$f"; done
 #!/bin/sh
 # the real one, but for its call number \$FAULT_AT: that ends after half of what it has to say
@@ -3116,34 +3146,40 @@ n=1; until mkdir "\$FAULT_IN/\$n" 2>/dev/null; do n=\$((n + 1)); done
 printf '%s\n' "\$*" > "\$FAULT_IN/\$n/called"
 [ "\$n" = "\$FAULT_AT" ] || exec "$(command -v "$f")" "\$@"
 printf '%s\n' "\$*" > "\$FAULT_IN/what"; "$(command -v "$f")" "\$@" > "\$FAULT_IN/out"; s="\$($(command -v wc) -c < "\$FAULT_IN/out")"; [ "\$s" -lt 2 ] || $(command -v head) -c "\$((s / 2))" "\$FAULT_IN/out"
-echo "$f: write error: No space left on device" >&2; exit 2
+echo "$f: write error: No space left on device" >&2
+[ "\$FAULT_HOW" = 2 ] || kill -KILL \$\$
+exit 2
 STUB
-fault() {  # <program> <number of its call>: a copy to a folder of its own, and what it is like
+fault() {  # <program> <number of its call> [<2, or KILL>]: a copy to a folder of its own, and what it is like
   local d="$TMP/fault/$1.$2"; mkdir -p "$d/in" "$d/out"
-  PATH="$faulty:$PATH" FAULT_OF="$1" FAULT_AT="$2" FAULT_IN="$d/in" p_timeout 200 "$SCRIPT" --for-container="$d/out/side" "$O" "$d/out/copy" >/dev/null 2>"$d/err"; echo "$?" > "$d/rc"
+  PATH="$faulty:$PATH" FAULT_OF="$1" FAULT_AT="$2" FAULT_HOW="${3:-2}" FAULT_IN="$d/in" p_timeout 200 "$SCRIPT" --for-container="$d/out/side" "$O" "$d/out/copy" >/dev/null 2>"$d/err"; echo "$?" > "$d/rc"
   [[ "$(cat "$d/rc")" == 0 || ( ! -e "$d/out/copy" && ! -e "$d/out/side" ) ]] || echo "half a copy is left" > "$d/rc"
   [[ "$(cat "$d/rc")" != 0 ]] || {
     ( cd "$d/out" && find . -path ./copy/.git/objects -prune -o -path ./copy/.git/modules/lib/objects -prune -o -path ./copy/.git/modules/lib2/objects -prune -o -print | LC_ALL=C sort; for f in copy/.git/config copy/.git/packed-refs copy/.git/HEAD copy/.git/modules/*/config side/config side/mounts copy/.git/info/exclude; do echo "== $f"; cat "$f"; done
-      for f in . lib lib2; do git -C "copy/$f" status --short --ignored; git -C "copy/$f" fsck --full; git -C "copy/$f" cat-file --batch-all-objects --batch-check; done ) 2>&1 | sed "s,$d,DIR,g"; LC_ALL=C sort "$d/err" | sed "s,$d,DIR,g; s/after [0-9]* minutes//; /: write error: No space left on device$/d"; } > "$d/like" 2>&1
+      for f in . lib lib2; do git -C "copy/$f" status --short --ignored; git -C "copy/$f" fsck --full; git -C "copy/$f" cat-file --batch-all-objects --batch-check; done ) 2>&1 | sed "s,$d,DIR,g"; LC_ALL=C sort "$d/err" | sed "s,$d,DIR,g; s/after [0-9]* minutes//; /: write error: No space left on device$/d; / Killed  */d; /^ *[0-9]*  *Done  */d"; } > "$d/like" 2>&1
   chmod -R u+rwX "$d/out"; rm -rf "${d:?}/out"
 }
 fault none 0; [[ "$(cat "$TMP/fault/none.0/rc")" == 0 ]] || fail "faults: the premise: $(cat "$TMP/fault/none.0/err")"
+# What is missing or other then, and said: a submodule, for what a git says that fails is what it
+# says where a commit is missing; and what the user has in his own settings.
+told=': (submodules are not in the copy|your own core\.|a filter did not work|the filter up did not run|the system does not say which disks)'
 bad="" n=0
 for f in "${tools[@]}"; do
   fault "$f" 0; all="$(ls "$TMP/fault/$f.0/in" | wc -l)"
   unset kinds; declare -A kinds=()
   for (( i = 1; i <= all; i++ )); do
     if [[ "${FAULTS:-}" != all ]]; then
-      kind="$(sed 's,[^ ]*/[^ ]*,/,g; s/[0-9a-f]\{8,\}//g' "$TMP/fault/$f.0/in/$i/called" | tr '\n' ' ')"; kinds["/$kind"]=$(( ${kinds["/$kind"]:-0} + 1 ))
+      kind="$(sed 's,[^ ]*/[^ ]*,/,g; s/[0-9a-f]\{8,\}//g' "$TMP/fault/$f.0/in/$i/called" | tr '\n' ' ')"
+      [[ "$f" != @(cp|stat|ls|chmod|mkdir) ]] || kind="${kind%%/*}"
+      kinds["/$kind"]=$(( ${kinds["/$kind"]:-0} + 1 ))
       (( ${kinds["/$kind"]} % 11 == 1 )) || continue
     fi
-    fault "$f" "$i" & n=$(( n + 1 )); (( n % ${FAULTS_AT_ONCE:-6} )) || wait
+    fault "$f" "$i" "$( (( n % 2 )) && echo KILL || echo 2)" & n=$(( n + 1 )); (( n % ${FAULTS_AT_ONCE:-6} )) || wait
   done; wait
   for (( i = 1; i <= all; i++ )); do [[ -e "$TMP/fault/$f.$i/in/what" ]] || continue
-    # Where this fails, that is said, or only what would be said is not known. And what a git that
-    # fails there says of a submodule is what it says where its commit is missing.
+    # Where this fails, only what would be said is not known.
     [[ "$(cat "$TMP/fault/$f.$i/in/what")" != @(*'-v least='*|'-c a-zA-Z0-9_.- _'|'-- /dev/null'|'version'*) ]] || continue
-    case "$(cat "$TMP/fault/$f.$i/rc")" in 1|5) ;; 0) cmp -s "$TMP/fault/$f.$i/like" "$TMP/fault/none.0/like" || grep -q ': submodules are not in the copy' "$TMP/fault/$f.$i/err" || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): $(diff "$TMP/fault/none.0/like" "$TMP/fault/$f.$i/like" | head -n 3 | cut -c1-200 | tr '\n' ' ')" ;; *) bad+=$'\n'"  $f, call $i: status $(cat "$TMP/fault/$f.$i/rc")" ;; esac; done
+    case "$(cat "$TMP/fault/$f.$i/rc")" in 1|5) ;; 0) cmp -s "$TMP/fault/$f.$i/like" "$TMP/fault/none.0/like" || grep -qE "$told" "$TMP/fault/$f.$i/err" || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): $(diff "$TMP/fault/none.0/like" "$TMP/fault/$f.$i/like" | head -n 3 | cut -c1-200 | tr '\n' ' ')" ;; *) bad+=$'\n'"  $f, call $i: status $(cat "$TMP/fault/$f.$i/rc")" ;; esac; done
 done
 is "faults: $n calls that failed, and none passed over" "" "$bad"
 
@@ -3157,7 +3193,8 @@ bound folders 's/(( ${#JOB_AT\[@\]} > 500000 ))/(( ${#JOB_AT[@]} > 5 ))/' "there
 bound "letters of paths" 's/^MOST_LETTERS=67108864$/MOST_LETTERS=500/' "the paths of the folders have more than 0 MB together"
 bound "the clock" 's/^LASTING=1800 /LASTING=-1 /' "copying has taken more than 0 minutes, and is at "
 bound submodules 's/(( ${#links\[@\]} <= 2000 ))/(( ${#links[@]} <= 1 ))/' "the branch has more than 2000 submodules"
-bound "names of files" 's/ 536870912 / 100 /' "are a list of more than 512 MB"
+bound "names of files" 's/^MOST_PATHS=536870912$/MOST_PATHS=20/' "or their names are a list of more than 512 MB"
+bound "the packs' time" 's/(( SECONDS - began <= 3600 ))/(( SECONDS - began <= -1 ))/' "the names of all its objects take more than an hour"
 bound packs 's/(( ${#packs\[@\]} <= 5000 ))/(( ${#packs[@]} <= 1 ))/' "there are more than 5000 packs"
 bound "the last look's time" 's/^strays() {$/strays() { exec sleep 71237;/; s/timed 900 strays/timed 1 strays/' "could not be looked at in 15 minutes"
 
