@@ -711,6 +711,8 @@ You wait for three things: for the copies when a set is new, for the update when
 | 200,000 files that are in git | about 16 s | about 55 s |
 | A very long history: 426,000 objects, the repository of git itself | about 15 s | about 18 s |
 
+At the end, the launcher looks at each new copy once from outside, and goes through all its folders for that. This is not in the table yet. On Linux it took less than a second. On a Mac that was very busy it took 11 to 14 s, for 45,000 files in 4,900 folders.
+
 A small project takes a few seconds, or 20 to 40 seconds on a Mac that is very busy. Large projects took three to four times as long on a busy machine.
 
 **What takes time** is above all the number of ignored folders. With 60,000 of them, a copy took 2 and a half minutes. [Without the ignored files](#what-a-copy-holds) it goes faster.
