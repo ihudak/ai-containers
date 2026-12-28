@@ -131,7 +131,7 @@ case "$1" in
     [[ ! -e "$FAKE/dies" ]] || { echo 'OCI runtime create failed' >&2; exit 126; }
     until mkdir "$FAKE/vm" 2>/dev/null; do sleep 0.02; done
     owner="$BASHPID"
-    trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
+    trap '[[ "$BASHPID" == "$owner" ]] && { ! command -v chflags >/dev/null || chflags -R nouchg "${WS:?}"; chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
     for p in "${placed[@]}"; do mkdir -p "$(dirname "${p#*$'\t'}")"; cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1; done
     while [[ "$1" != bash ]]; do shift; done
     mkdir "$FAKE/vm/tmp"; TMPDIR="$FAKE/vm/tmp"; unset HOME

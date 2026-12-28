@@ -615,7 +615,12 @@ else skip "still: this machine took $took s for a fetch"; fi
 world link; theirs b.txt; echo mine > "$TMP/victim"; ln -s "$TMP/victim" "$C/.git/FETCH_HEAD"
 stays "link: one in its .git" ": it has a link where git writes files: .git/FETCH_HEAD"
 is "link: and nothing is written through it" mine "$(cat "$TMP/victim")"
-rm "$C/.git/FETCH_HEAD"; ln -sf refs/heads/main "$C/.git/HEAD"; refresh
+rm "$C/.git/FETCH_HEAD"
+if [[ "$(id -u)" != 0 ]]; then
+  mkdir -p "$C/.git/logs/x"; chmod 311 "$C/.git/logs/x"
+  stays "link: a folder that can hide one" ": a folder in it cannot be looked at: .git/logs/x"; chmod 755 "$C/.git/logs/x"
+fi
+ln -sf refs/heads/main "$C/.git/HEAD"; refresh
 well "link: a HEAD that git made so is none" "COPIES: link was brought up to date: 1 new commit on main" ""
 
 # What the copy's settings say does not get between, and no hook runs. Nothing goes on
