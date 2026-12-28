@@ -19,7 +19,7 @@ unset SANDBOX_COPIES VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH EXTR
 
 REAL_DOCKER=""; [[ -z "${TEST_COPIES_WALL:-}" || "$OSTYPE" == darwin* ]] || REAL_DOCKER="$(command -v docker)"
 
-cases=(off_is_today args settings minutes bad_value mark_when_off old_runme
+cases=(off_is_today args settings minutes bad_value another_user mark_when_off old_runme
   on specs_only label_and_name record_until_the_end free_again moved_by_hand
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy another_repository not_named many_with_work no_origin_again nothing_there launcher_apart pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher git_internals
@@ -185,7 +185,13 @@ esac
 FAKE_DOCKER
 # runme.sh asks gh for a token, and yours is none of this test's business.
 printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/gh"
-chmod +x "$TMP/bin/docker" "$TMP/bin/gh"
+# A copy belongs to whoever launches, and the agent has to be that user. Root's never is, since the launcher
+# refuses that, so as root the launches are told that user 1000 makes them. $FAKE/uid: another one for a case.
+AGENT="$(id -u)" AGENTS="$(id -g)"
+if [[ "$AGENT" == 0 || "$AGENTS" == 0 ]]; then AGENT=1000 AGENTS=1000; fi
+printf '#!/bin/sh\ncase "$*" in -u) if [ -s "%s" ]; then cat "%s"; else echo %s; fi; exit ;; -g) echo %s; exit ;; esac\nexec %s "$@"\n' \
+  "$TMP/fake/uid" "$TMP/fake/uid" "$AGENT" "$AGENTS" "$(command -v id)" > "$TMP/bin/id"
+chmod +x "$TMP/bin/docker" "$TMP/bin/gh" "$TMP/bin/id"
 
 # ── A world: a home with a project and the folders its launches name ─────────
 
@@ -257,7 +263,7 @@ launcher() {  # the process of a launch: this shell becomes it
   # In the language this test is run in: a user's machine has one.
   local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL="${LC_ALL:-C}"
     AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
-    SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID=1000 SANDBOX_GID=1000)
+    SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID="$AGENT" SANDBOX_GID="$AGENTS")
   while is_setting "${1:-}"; do settings+=("$1"); shift; done
   cd "$LAUNCHER" && exec ${sigpre[@]+"${sigpre[@]}"} env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@"
 }
@@ -402,7 +408,8 @@ same_every_time() {
     -e 's#^((AI_CONTAINER_NAME=)?bookstore-)[0-9]+$#\1PID#' \
     -e 's#^(ai-containers\.tmpslot=|AI_AGENT_TMPDIR=/var/tmp/)[0-9]{6}-[0-9]{6}-[0-9]+$#\1SLOT#' \
     -e 's#^(TMP/home/\.ai-containers/)\.verify-[0-9]+-[0-9]+(:/run/ai-launcher:ro)$#\1VERIFY\2#' \
-    -e 's#^(AI_LAUNCHER_ANCHOR=)[0-9]+:[0-9]+$#\1DISK#'
+    -e 's#^(AI_LAUNCHER_ANCHOR=)[0-9]+:[0-9]+$#\1DISK#' \
+    -e "s#^SANDBOX_UID=$AGENT\$#SANDBOX_UID=1000#; s#^SANDBOX_GID=$AGENTS\$#SANDBOX_GID=1000#"
 }
 nine=(nothing workdir vault specs docs architecture repos extra_mounts all)
 nine_launch() {  # <name> [NAME=value]… [argument]…: that launch, with these as well
@@ -596,6 +603,42 @@ case_bad_value() {
   launch SANDBOX_COPIES=on SANDBOX_COPIES_MINUTES=2h restricted ..; refused "SANDBOX_COPIES_MINUTES=2h" "SANDBOX_COPIES_MINUTES takes a whole number of minutes from 1 to 1440; it is: 2h"
   launch SANDBOX_COPIES=yes --version
   if (( RC == 0 )) && grep -q v0.0.0 "$TMP/out"; then pass "--version answers all the same"; else fail "--version answers all the same (status $RC): $(said)"; fi
+}
+
+# A copy belongs to whoever launches: an agent that is another user could read it, and not write.
+case_another_user() {
+  world
+  local other=$(( AGENT + 1 )) how
+  if [[ "$OSTYPE" == darwin* ]]; then
+    launch SPECS_PATH="$DEV/specs" SANDBOX_COPIES=on SANDBOX_UID="$other" restricted ..
+    is "another_user: on a Mac the file sharing shows each its own, so nothing is refused" "0 bookstore specs" "$RC $(ls "$SETS/bookstore/1" | tr '\n' ' ' | sed 's/ $//')"
+    return
+  fi
+  for how in SANDBOX_COPIES=on SANDBOX_COPIES=specs "--copy new"; do
+    # shellcheck disable=SC2086,SC2046  # two words
+    launch SPECS_PATH="$DEV/specs" SANDBOX_UID="$other" $( [[ "$how" != SANDBOX* ]] || echo "$how" ) restricted .. $( [[ "$how" != --* ]] || echo "$how" )
+    refused "another_user: $how: both numbers are named, and what to do" \
+      "ERROR: the agent of this launch is user $other (SANDBOX_UID), and you are user $AGENT." "Launch as user $other, or without SANDBOX_UID." "--no-copies"
+    is "another_user: $how: before anything is made" "" "$(ls -A "$SETS" 2>/dev/null)"
+  done
+  launch SANDBOX_COPIES=on SANDBOX_UID="$other" restricted .. --no-copies
+  is "another_user: without copies it is launched, as ever" "0 yes" "$RC $(grep -qx "SANDBOX_UID=$other" "$RUN" && echo yes)"
+  launch SANDBOX_COPIES=on SANDBOX_UID="0$AGENT" restricted ..
+  is "another_user: the same number, written in another way" 0 "$RC"
+  # Asked by itself too: what is no number is compared with nothing, for bash would run what stands in it.
+  for how in "0+a[\$(touch $TMP/marker; echo 0)]" 1x 12345678901 -1; do
+    launch SANDBOX_COPIES=on SANDBOX_UID="$how" restricted ..
+    refused "another_user: SANDBOX_UID=${how:0:4}: a launch ends" "SANDBOX_UID/SANDBOX_GID must be numeric ids"
+    ( eval "$(sed -n '/^_launch_copies_sure() {$/,/^}$/p' "$ENGINE_DIR/sandbox.sh")"; _git_usable() { :; }; export SANDBOX_UID="$how" SANDBOX_GID=1; _launch_copies_sure ) > "$TMP/sure" 2>&1; RC=$?
+    is "another_user: SANDBOX_UID=${how:0:4}: and the function does without that" "1 1" "$RC $(grep -c 'SANDBOX_UID/SANDBOX_GID must be numeric ids' "$TMP/sure")"
+  done
+  is "another_user: nothing of it was run" "" "$(ls "$TMP/marker" 2>/dev/null)"
+  world; echo 0 > "$FAKE/uid"
+  launch SANDBOX_COPIES=on SANDBOX_UID=1000 SANDBOX_GID=1000 restricted ..
+  refused "another_user: root is not told to leave it out, for his agent cannot be root" "is user 1000 (SANDBOX_UID), and you are user 0." "Launch as user 1000. Or, for this launch,"
+  # What a Mac's launcher does here, as far as this machine can be one.
+  world; launch OSTYPE=darwin99 SANDBOX_COPIES=on SANDBOX_UID="$other" restricted ..
+  silent_on "another_user: and none of it on a Mac" "(SANDBOX_UID)"
 }
 
 # ── The mark :copy ───────────────────────────────────────────────────────────

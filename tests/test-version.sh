@@ -1322,6 +1322,14 @@ got="$(cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; 
 [[ "$got" == unknown && "$(ls -A "$sl/mine" 2>/dev/null)" == f && "$(cat "$sl/mine/f")" == mine ]] \
   && pass "a mktemp that says nothing: no version, and the folder one is in stays" \
   || fail "a mktemp that says nothing (got $got; there: $(ls -dA "$sl/mine" "$sl/mine"/* 2>&1 | tr '\n' ' '))"
+# Nor does it go on without the folder: not one command is started then.
+(cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; mark="$3"; _ver_run() { : > "$mark"; return 1; }; _ver_git_version "$2"' _ "$REPO_DIR" "$sl/eng" "$sl/started") > /dev/null 2>&1
+[[ ! -e "$sl/started" ]] && pass "… and nothing is started without a folder" || fail "… something was started without a folder"
+# Its pipes would have places in / then.
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$sl/pipes" > "$sl/quiet/mkfifo"; chmod +x "$sl/quiet/mkfifo"
+(cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; _ver_git_version "$2"' _ "$REPO_DIR" "$sl/eng") > /dev/null 2>&1
+(cd "$sl/mine" && PATH="$sl/quiet:$PATH" bash -c 'source "$1/version.sh"; _ver_dir=""; _ver_run out echo x' _ "$REPO_DIR") > /dev/null 2>&1; rc=$?
+[[ "$rc" == 1 && ! -e "$sl/pipes" ]] && pass "… and no pipe is asked for without a folder, nor by a single command that makes its own" || fail "… a pipe was asked for without a folder: $(tr '\n' ' ' < "$sl/pipes")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

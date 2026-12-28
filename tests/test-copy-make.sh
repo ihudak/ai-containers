@@ -33,6 +33,8 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-make-test.XXXXXX")" || { printf 'SCAFFOLD
 # Owned by this shell only: p_timeout forks, and a child's EXIT must not delete
 # the fixture this script is still using.
 TMP_OWNER="$BASHPID" TMP_REAL="$(p_realdir "$TMP")"
+# The word by which the cases know what must not get into a copy; and files in there have this path in them.
+[[ "$TMP$TMP_REAL" != *LEAK* ]] || { printf 'SCAFFOLD-FAILED: LEAK is in the path of the temporary folder, and is the word that is searched for\n'; rm -rf "${TMP:?}"; exit 1; }
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chflags -R nouchg,nouappnd "${TMP:?}" 2>/dev/null; /usr/bin/find "${TMP:?}" -acl ! -type l -exec /bin/chmod -N {} + 2>/dev/null; chmod -R u+rwX "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
 
 export HOME="$TMP/home"; mkdir -p "$HOME" "$TMP/orig" "$TMP/remote" "$TMP/copies" "$TMP/bin"
@@ -502,7 +504,7 @@ g "$O" config core.protectHFS false; g "$O" config core.protectNTFS false; g "$O
 make
 stands "filter_asks: one that asks git for a setting"
 is "filter_asks: gets the user's" "v=42" "$(cat "$C/b.up")"
-is "filter_asks: and none of the repository's that could name a program" "" "$(grep -i 'LEAK\|^core.protect' "$TMP/told")"
+is "filter_asks: and none of the repository's that could name a program" "" "$(grep 'LEAK\|^core\.protect' "$TMP/told")"
 is "filter_asks: but how lines end" 1 "$(grep -c '^core.eol=lf' "$TMP/told")"
 
 # As git-crypt has it: a filter that must work, with its key in the git directory.
@@ -815,7 +817,7 @@ is "star: it is there, the one beside it is not, and nothing is said" "* odd/* .
 world long_path; mkdir -p "$TMP/orig/$(printf 'p%.0s' {1..200})/$(printf 'q%.0s' {1..200})"; mv "$O" "$TMP/orig"/p*/q*/; O="$(echo "$TMP/orig"/p*/q*/long_path)"
 max="$(getconf PATH_MAX / 2>/dev/null)" || max=4096
 for f in ignored mixed; do
-  ( mkdir "$O/$f"; cd "$O/$f" || exit; n=$(( ${#O} + 10 )); while (( n <= max + 200 )); do printf 'x\n' > 1.env; printf 'x\n' > 2.txt; mkdir "$(printf 'd%.0s' {1..100})"; cd ./d* || exit; n=$(( n + 101 )); done; printf 'x\n' > last.env; printf 'x\n' > last.txt; chmod 700 . ) 2>/dev/null
+  ( mkdir "$O/$f"; cd "$O/$f" || exit; n=$(( ${#O} + 10 )); while (( n <= max + 100 )); do printf 'x\n' > 1.env; printf 'x\n' > 2.txt; mkdir "$(printf 'd%.0s' {1..100})"; cd ./d* || exit; n=$(( n + 101 )); done; printf 'x\n' > last.env; printf 'x\n' > last.txt; chmod 700 . ) 2>/dev/null
 done
 want="$(cd "$O" && find ignored mixed ! -path 'mixed/*.txt' | LC_ALL=C sort)"
 [[ ! -e "$O/$(tail -n 1 <<< "$want")" && "$want" == *last.env* ]] || fail "long_path: the premise, a path beyond $max"
@@ -891,6 +893,33 @@ is "by_a_name: a step up behind a name that is a link" "0 fine top NOTE: ignored
 world by_a_file; ln -s "$O/a.txt" "$O/tracked"; ln -s a.txt "$O/fine"; ln -s /usr/bin/env "$O/far"; g "$O" add tracked fine far; g "$O" commit -qm links; g "$O" push -q origin main; mkdir "$O/ignored"; ln -s ../tracked "$O/ignored/l"; ln -s ../fine "$O/ignored/m"; ln -s ../far "$O/ignored/n"; ln -s ../nowhere "$O/ignored/o"; ln -s l "$O/ignored/p"; ln -s q "$O/ignored/q"
 make
 is "by_a_file: what leads into the original by a link to a file" "0 m n o q NOTE: ignored links into the original are not in the copy, nor to a folder above it: ignored/l and 1 more " "$RC $(ls "$C/ignored" | tr '\n' ' ')$(said)"
+
+# A text that ends in a line end is another one than the same without it, and what is there by the shorter
+# name says nothing of where the link leads. (A Mac's readlink prints both alike.)
+world by_a_line; nl=$'\n'; mkdir "$TMP/lines"; printf 'x\n' > "$TMP/lines/x"; ln -s "$O/a.txt" "$TMP/lines/x$nl"; ln -s "x$nl" "$TMP/lines/step"
+mkdir "$O/ignored"; ln -s "$TMP/lines/x$nl" "$O/ignored/l"; ln -s "$TMP/lines/step" "$O/ignored/m"; ln -s "$TMP/lines/x" "$O/ignored/n"; ln -s "../a.txt$nl" "$O/ignored/o"
+make
+is "by_a_line: what leads into the original by a text with a line end" "0 n o NOTE: ignored links into the original are not in the copy, nor to a folder above it: ignored/l and 1 more " "$RC $(ls "$C/ignored" | tr '\n' ' ')$(said)"
+is "by_a_line: the others have the text that they had" "$(readlink -n "$O/ignored/o" | od -c)" "$(readlink -n "$C/ignored/o" | od -c)"
+# Two of which it cannot be told: a text that the system takes, but not together with the folder it stands in, and
+# a chain of links that is longer than anybody follows here. Both lead there. A short chain to something else stays.
+world by_a_long_way; most=$(( $(getconf PATH_MAX /) - 1 )); mkdir "$O/ignored" "$TMP/chain"; way=../../../../orig/by_a_long_way/a.txt
+ln -s "$(printf './%.0s' $(seq 1 $(( (most - ${#way}) / 2 ))))$way" "$O/ignored/a"
+for (( i = 1; i < 25; i++ )); do ln -s "$(( i + 1 ))" "$TMP/chain/$i"; done; ln -s "$O/a.txt" "$TMP/chain/25"; ln -s "$TMP/chain/1" "$O/ignored/b"
+printf 'x\n' > "$TMP/chain/end"; ln -s end "$TMP/chain/e2"; ln -s e2 "$TMP/chain/e1"; ln -s "$TMP/chain/e1" "$O/ignored/c"
+ln -s "$TMP/chain/r1" "$O/ignored/d"; ln -s r2 "$TMP/chain/r1"; ln -s r3 "$TMP/chain/r2"; ln -s r1 "$TMP/chain/r3"     # in a circle, so nowhere
+[[ "$TMP/chain/1" -ef "$O/a.txt" ]] || fail "by_a_long_way: the premise, the chain can be followed"
+make
+is "by_a_long_way: neither is in the copy, and why is said" "0 c d WARNING: ignored links are not in the copy of which nobody can tell whether they lead into the original, since their way is too long, or goes through 20 links or more: ignored/a and 1 more " "$RC $(ls "$C/ignored" | tr '\n' ' ')$(said)"
+is "by_a_long_way: the short chain leads where it did" x "$(cat "$C/ignored/c")"
+# A program of the user's own, which leads into the original by a text with a line end: it does not run. (Only a Mac's
+# readlink can make this one red, and the find before the 200 links above, too; no other prints both texts alike.)
+world line_program; mkdir "$O/aaa"; printf '#!/bin/sh\necho "$0" >> "%s"\ncat\n' "$TMP/ran" > "$O/aaa/s.sh"; chmod +x "$O/aaa/s.sh"; commit_in "$O" .gitattributes '*.up filter=up'; commit_in "$O" b.up small; g "$O" add aaa; g "$O" commit -qm s; g "$O" push -q origin main
+mkdir "$TMP/lines/bin"; printf '#!/bin/sh\ncat\n' > "$TMP/lines/bin/x"; chmod +x "$TMP/lines/bin/x"; ln -s "$O/aaa/s.sh" "$TMP/lines/bin/x$nl"; ln -s "x$nl" "$TMP/lines/bin/prog"
+globally filter.up.smudge "$TMP/lines/bin/prog"; rm -f "${TMP:?}/ran"
+make
+[[ ! -e "$TMP/ran" ]] && pass "by_a_line: a filter's program that leads into the original does not run" || fail "by_a_line: a filter's program in the original ran"
+is "by_a_line: there is a copy, and it says so, and of what" "0 1" "$RC $(grep -c "^NOTE: the filter up did not run, since .*names something in the repository, which a container can have written: $TMP/lines/bin/prog\\." "$TMP/err")"
 
 # An ignored file or link by a name that a disk or git takes for .git, in a folder that has
 # tracked files as well, so that it is copied by its name. What it leads to can lie in the
@@ -994,15 +1023,26 @@ refused "strange: what cannot be taken away" 5 "" "there is no copy, since git o
 world long_s; gitlike "$O/x" HEAD; for f in $'x/object\xc5\xbf/keep' $'x/ref\xc5\xbf/heads/.keep'; do mkdir -p "$O/${f%/*}"; : > "$O/$f"; done; g "$O" add -f x; g "$O" commit -qm x; g "$O" push -q origin main
 make
 is "long_s: names that a Mac's disk takes for objects and refs" "0 $([[ -e "$O/x/objects" ]] && echo 1 || echo 0)" "$RC $(grep -c '^WARNING: the branch, as it is on this machine, has folders that git takes for repositories (1).*: x$' "$TMP/err")"
-# A path that is as long as it can be, and longer in the copy.
-world long_path; f="$(getconf PATH_MAX /)"; i="$O"; ( cd "$O" && while (( ${#i} + 60 < f )); do n="$(printf '%050d' 0)"; mkdir "$n" && cd "$n" || exit 1; i+="/$n"; done; n="$(printf "%0$(( f - ${#i} - 8 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
+# A path that is as long as it can be, and longer in the copy. Counted without links, as copy-make.sh has it:
+# a TMPDIR that leads through one is longer than that, or shorter.
+world long_path; f="$(getconf PATH_MAX /)"; i="$(p_realdir "$O")"; ( cd "$O" && while (( ${#i} + 60 < f )); do n="$(printf '%050d' 0)"; mkdir "$n" && cd "$n" || exit 1; i+="/$n"; done; n="$(printf "%0$(( f - ${#i} - 8 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
 make
 [[ "$RC" == 5 || "$RC" == 0 ]] && pass "long_path: a container can make it, so that is what the status says" || fail "long_path: a container can make it, so that is what the status says: $RC, $(said | cut -c1-400)"
 
 # The system counts bytes, and bash letters.
-world long_letters; f="$(getconf PATH_MAX /)"; i="$(printf '%s' "$O" | wc -c)"; n="$(printf '%025d' 0 | sed 's/0/ü/g')"; ( cd "$O" && while (( i + 60 < f )); do mkdir "$n" && cd "$n" || exit 1; : > a.env; i=$(( i + 51 )); done; n="$(printf "%0$(( f - i - 3 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
+world long_letters; f="$(getconf PATH_MAX /)"; i="$(p_realdir "$O" | tr -d '\n' | wc -c)"; n="$(printf '%025d' 0 | sed 's/0/ü/g')"; ( cd "$O" && while (( i + 60 < f )); do mkdir "$n" && cd "$n" || exit 1; : > a.env; i=$(( i + 51 )); done; n="$(printf "%0$(( f - i - 3 ))d" 0)"; mkdir "$n" && cd "$n" && : > a.env )
 make
-is "long_letters: what is too long in the copy is not there, the rest is" "0 1 1" "$RC $(grep -c '^WARNING: not in the copy, since the path is too long there: ' "$TMP/err") $([[ -e "$C/$n/$n/a.env" ]] && echo 1)"
+is "long_letters: what is too long in the copy is not there, the rest is" "0 1 1" "$RC $(grep -c '^WARNING: not in the copy, since the path would be too long there; ' "$TMP/err") $([[ -e "$C/$n/$n/a.env" ]] && echo 1)"
+
+# To the letter: a folder goes over whose path in the copy is one letter below the most that the system
+# takes, and one of just that length does not. The original may lie deeper than the copy, or not.
+most=$(( $(getconf PATH_MAX /) - 1 ))
+for f in "below:$(( most - 1 )):yes 0" "at:$most: 1"; do IFS=: read -r how long want <<< "$f"
+  world "long_exact_$how"; mkdir "$O/ignored"; i=$(( $(printf '%s/copies/%s/long_exact_%s/ignored' "$TMP_REAL" "$(( RUNS + 1 ))" "$how" | wc -c) ))
+  n="$( cd "$O/ignored" || exit; at=""; while (( long - i > 150 )); do d="$(printf '%0100d' 0)"; mkdir "$d" && cd "$d" || exit; at+="/$d" i=$(( i + 101 )); done; d="$(printf "%0$(( long - i - 1 ))d" 1)"; mkdir "$d" && printf '%s/%s' "$at" "$d" )"
+  make
+  is "long_exact: $how the limit" "$long 0 $want" "$(printf '%s' "$TMP_REAL/copies/$RUNS/long_exact_$how/ignored$n" | wc -c | tr -d ' ') $RC $( cd "$C/ignored" 2>/dev/null && [[ -d ".${n}" ]] && echo yes) $(grep -c '^WARNING: not in the copy, since the path would be too long there; a shorter folder for copies can have room for it (SANDBOX_COPIES_DIR): .*/orig/long_exact_at/ignored/' "$TMP/err")"
+done
 
 # Names in Latin-1 end in what a language of UTF-8 takes for half a letter, and bash up to 5.2 then
 # reads on into the next. In each list there is such a one, before one that has to come as well.
@@ -3079,13 +3119,13 @@ echo "$f: write error: No space left on device" >&2
 exit 2
 STUB
 fault() {  # <program> <number of its call> [<2, or KILL>]: a copy to a folder of its own, and what it is like
-  local d="$TMP/fault/$1.$2"; mkdir -p "$d/in" "$d/out"
-  PATH="$faulty:$PATH" FAULT_OF="$1" FAULT_AT="$2" FAULT_HOW="${3:-2}" FAULT_IN="$d/in" p_timeout 1500 "$SCRIPT" --for-container="$d/out/side" "$O" "$d/out/copy" >/dev/null 2>"$d/err"; echo "$?" > "$d/rc"
+  local d="$TMP/fault/$1.$2"; mkdir -p "$d/in" "$d/out" "$d/tmp"
+  PATH="$faulty:$PATH" TMPDIR="$d/tmp" FAULT_OF="$1" FAULT_AT="$2" FAULT_HOW="${3:-2}" FAULT_IN="$d/in" p_timeout 1500 "$SCRIPT" --for-container="$d/out/side" "$O" "$d/out/copy" >/dev/null 2>"$d/err"; echo "$?" > "$d/rc"
   [[ "$(cat "$d/rc")" == 0 || ( ! -e "$d/out/copy" && ! -e "$d/out/side" ) ]] || echo "half a copy is left" > "$d/rc"
   [[ "$(cat "$d/rc")" != 0 ]] || {
     ( cd "$d/out" && find . -path ./copy/.git/objects -prune -o -path ./copy/.git/modules/lib/objects -prune -o -path ./copy/.git/modules/lib2/objects -prune -o -print | LC_ALL=C sort; for f in copy/.git/config copy/.git/packed-refs copy/.git/HEAD copy/.git/modules/*/config side/config side/mounts copy/.git/info/exclude; do echo "== $f"; cat "$f"; done
       for f in . lib lib2; do git -C "copy/$f" status --short --ignored; git -C "copy/$f" fsck --full; git -C "copy/$f" cat-file --batch-all-objects --batch-check; done ) 2>&1 | sed "s,$d,DIR,g"; LC_ALL=C sort "$d/err" | sed "s,$d,DIR,g; /^NOTE: still copying, /d; /: write error: No space left on device$/d; / Killed[: ] */d; /^ *[0-9]*  *Done  */d"; } > "$d/like" 2>&1
-  chmod -R u+rwX "$d/out"; rm -rf "${d:?}/out"
+  ls "$d/tmp" > "$d/stays"; chmod -R u+rwX "$d/out" "$d/tmp"; rm -rf "${d:?}/out" "${d:?}/tmp"
 }
 fault none 0; [[ "$(cat "$TMP/fault/none.0/rc")" == 0 ]] || fail "faults: the premise: $(cat "$TMP/fault/none.0/err")"
 # What is missing or other then, and said: a submodule, for what a git says that fails is what it
@@ -3105,6 +3145,7 @@ for f in "${tools[@]}"; do
     fault "$f" "$i" "$( (( n % 2 )) && echo KILL || echo 2)" & n=$(( n + 1 )); (( n % ${FAULTS_AT_ONCE:-6} )) || wait
   done; wait
   for (( i = 1; i <= all; i++ )); do [[ -e "$TMP/fault/$f.$i/in/what" ]] || continue
+    [[ ! -s "$TMP/fault/$f.$i/stays" ]] || bad+=$'\n'"  $f, call $i: $(cut -c1-200 "$TMP/fault/$f.$i/in/what"): its temporary folder stays"
     # Where this fails, only what would be said is not known. And a folder that mkdir has made, and
     # says that it has not, can be somebody else's.
     [[ "$(cat "$TMP/fault/$f.$i/in/what")" != @(*'-v least='*|'-c a-zA-Z0-9_.- _'|'-- /dev/null'|'version'*|'-m 700 -- '*) ]] || continue
@@ -3240,7 +3281,33 @@ given_copy; for f in "$C" "$C/side"; do S="$f"; into_given; is "given: one in th
 stub "[[ \"\$*\" != *1.env* ]] || { echo 'cp: ./1.env: No space left on device' >&2; exit 1; }; exec \"\$REAL\" \"\$@\""
 full; given_copy; PATH="$TMP/stub:$PATH" into_given; not_full
 is "given: the copy fails" "1 1" "$RC $(grep -c 'No space left on device' "$TMP/err")"; as_given "given: both are there then, and empty"
+# Where the mode cannot be put back at the end, what is in there goes all the same, if it can.
+no_mode() { printf '#!/bin/sh\n[ "$*" != "700 ." ] || { %s; echo "chmod: .: Operation not permitted" >&2; exit 1; }\nexec %s "$@"\n' "$1" "$(command -v chmod)" > "$TMP/stub/chmod"; chmod +x "$TMP/stub/chmod"; }
+mkdir "$TMP/for_no_mode"; no_mode :
+full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/for_no_mode" into_given; not_full
+is "given: chmod fails at the end: nothing is said of that, and the temporary folder is gone" "1 0 0 " "$RC $(grep -c 'half a copy' "$TMP/err") $(grep -c chmod "$TMP/err") $(ls -A "$TMP/for_no_mode")"; as_given "given: chmod fails at the end: both are empty again"
+if [[ "$(id -u)" == 0 ]]; then skip "given: one that cannot be read: root reads all"
+else
+  no_mode "$(command -v chmod) 300 ."
+  full; given_copy; PATH="$TMP/stub:$PATH" TMPDIR="$TMP/for_no_mode" into_given; not_full
+  is "given: chmod fails, and it cannot be read: that is said of both" "1 2" "$RC $(grep -c '^ERROR: half a copy is left, which could not be removed, in ' "$TMP/err")"
+  chmod 700 "$C" "$S" "$TMP/for_no_mode"/*; is "given: … since it stays" "yes" "$([[ -n "$(ls -A "$C")" ]] && echo yes)"; rm -rf "${TMP:?}/for_no_mode"/*
+fi
+rm -f "${TMP:?}/stub/chmod"
+# One that somebody else's is by now: he gives it a mode, and nobody but he. By the script's own text, since
+# as_given() above has the whole way, and no folder changes hands while a test looks on.
+if [[ "$(id -u)" == 0 ]] && setpriv --reuid 12345 --regid 12345 --clear-groups true 2>/dev/null; then
+  how="$(for f in unlock remove emptied; do sed -n "/^$f() {\$/,/^}/p" "$SCRIPT"; done)"
+  for f in 777 733; do
+    mkdir "$TMP/theirs.$f"; printf 'x\n' > "$TMP/theirs.$f/.a"; mkdir "$TMP/theirs.$f/b"; chmod "$f" "$TMP/theirs.$f"
+    # By the folder it stands in, since he may not go through those above it.
+    RC=0; ( cd "$TMP/theirs.$f" && setpriv --reuid 12345 --regid 12345 --clear-groups "$BASH" -c 'shopt -s nullglob dotglob; eval "$1"; emptied .' x "$how" ) 2>"$TMP/err" || RC=$?
+    is "given: somebody else's, mode $f: $([[ "$f" == 777 ]] && echo "what is in it goes" || echo "one that cannot be read stays as it is")" "$([[ "$f" == 777 ]] && echo "0 777 " || echo "1 733 .a b")" "$RC $(p_stat_mode "$TMP/theirs.$f") $(ls -A "$TMP/theirs.$f" | tr '\n' ' ' | sed 's/ $//')"
+  done
+else skip "given: somebody else's by then: only root can make one"; fi
 for i in TERM HUP; do
+  # Under nohup nobody below gets it back: bash cannot trap a signal that it was started without.
+  if "$BASH" -c 'trap - "$1"; kill -"$1" "$$"' x "$i" 2>/dev/null; then skip "given: stopped by $i: this test was started with $i ignored"; continue; fi
   stub "[[ \"\$*\" != *1.env* ]] || { : > '$TMP/at_work'; exec sleep 30; }; exec \"\$REAL\" \"\$@\""; rm -f "${TMP:?}/at_work"
   given_copy; PATH="$TMP/stub:$PATH" bash -c 'trap - INT TERM HUP; exec "$@"' x "$SCRIPT" --for-container="$S" "$O" "$C" >/dev/null 2>"$TMP/err" & pid=$!
   for (( n = 0; n < 600; n++ )); do [[ ! -e "$TMP/at_work" ]] || break; sleep 0.1; done
@@ -3339,7 +3406,21 @@ if start TERM; then
   start TERM; ended 10
   refused "stopped: right after <dest> was made" 143 "" ""
 fi
-rm -f "${TMP:?}/stub/mkdir"
+# The moment its temporary folder is made, and the first one in it: nothing stays, whatever ends it there.
+# (To the script alone, by the mkdir that it has started.)
+world tmp_made; mkdir "$TMP/for_tmp_made"
+for sig in TERM INT HUP; do
+  [[ -z "$("${sigpre[@]}" bash -c "trap -p $sig")" ]] || { skip "tmp_made: $sig, which is ignored where this runs"; continue; }
+  printf '#!/bin/sh\n%s "$@"; rc=$?\ncase "$*" in "-m 500 "*) kill -%s "$PPID" ;; esac\nexit "$rc"\n' "$(command -v mkdir)" "$sig" > "$TMP/stub/mkdir"; chmod +x "$TMP/stub/mkdir"
+  PATH="$TMP/stub:$PATH" TMPDIR="$TMP/for_tmp_made" "${sigpre[@]}" "$SCRIPT" "$O" "$TMP/copies/tmp_made" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  is "tmp_made: $sig right after: nothing of it stays, and there is no copy" "$(( 128 + $(kill -l "$sig") ))  no" "$RC $(ls -A "$TMP/for_tmp_made") $([[ -e "$TMP/copies/tmp_made" ]] || echo no)"
+done
+# A mktemp that says nothing, and that all is well: root could make /empty then.
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$TMP/mkdir.asked" > "$TMP/stub/mkdir"; printf '#!/bin/sh\nexit 0\n' > "$TMP/stub/mktemp"; chmod +x "$TMP/stub/mkdir" "$TMP/stub/mktemp"; rm -f "${TMP:?}/mkdir.asked"
+PATH="$TMP/stub:$PATH" "$SCRIPT" "$O" "$TMP/copies/tmp_made" >"$TMP/out" 2>"$TMP/err"; RC=$?
+is "tmp_made: a mktemp that says nothing: no folder is made anywhere" "1 no no" "$RC $([[ -e "$TMP/mkdir.asked" ]] || echo no) $([[ -e "$TMP/copies/tmp_made" ]] || echo no)"
+[[ "$(said)" == *"no temporary folder can be made"* ]] && pass "tmp_made: and that is said" || fail "tmp_made: and that is said: $(said)"
+rm -f "${TMP:?}/stub/mkdir" "${TMP:?}/stub/mktemp"
 
 (( CHANGED == 0 )) && pass "same_original: nothing in an original changed, in $RUNS runs"
 if [[ "$fails" -eq 0 ]]; then

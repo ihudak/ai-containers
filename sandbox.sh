@@ -3791,7 +3791,7 @@ _git_index_read() {
   [[ "$fmt" =~ ^[a-z0-9]{1,16}$ ]] || return 1
   if [[ -z "$_gir_tmp" ]]; then
     # An empty answer is none, whatever mktemp ends with: made a whole path it is the folder one is
-    # in, which the launch removes at its end.
+    # in, which the launch removes at its end. So the line after it makes none of an empty value either.
     _gir_tmp="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-index.XXXXXX")" && [[ -n "$_gir_tmp" ]] || {
       _gir_tmp=""
       if [[ -z "$_gir_tmp_warned" ]]; then
@@ -3800,7 +3800,7 @@ _git_index_read() {
       fi
       return 1
     }
-    [[ "$_gir_tmp" == /* ]] || _gir_tmp="$PWD/$_gir_tmp"
+    [[ "$_gir_tmp" == /* ]] || _gir_tmp="${_gir_tmp:+$PWD/$_gir_tmp}"
   fi
   # From /, as _rd_run() starts it.
   if [[ ! -d "$_gir_tmp/$fmt/.git" ]]; then
@@ -11296,11 +11296,27 @@ _launch_copies_number() (
 # not run, before a copy is made for it. Which git copies need, copy-make.sh says; but where
 # none runs, to ask it opens an installer on a Mac.
 _launch_copies_sure() {
-  local i dir name said
+  local i dir name said you agent
   if ! _git_usable; then
     printf 'ERROR: copies are made with git, and it does not run on this machine.\n' >&2
     printf '       Install it (on a Mac: xcode-select --install).\n' >&2
     copies_read_on
+    exit 1
+  fi
+  # A copy belongs to whoever launches, and stays theirs: an owner given to files that an agent
+  # chose could be given to the wrong ones. On a Mac the file sharing shows the agent all of
+  # it as its own. In a launch validate_sandbox_ids has seen the number; asked again, since
+  # (( )) runs what stands in anything else.
+  you="$(id -u)" agent="${SANDBOX_UID:-$you}"
+  if [[ ! "$agent" =~ ^[0-9]{1,10}$ ]]; then
+    printf 'ERROR: SANDBOX_UID/SANDBOX_GID must be numeric ids from 0 to 4294967294 (got %q / %q).\n' "$agent" "${SANDBOX_GID:-$(id -g)}" >&2
+    exit 1
+  fi
+  if [[ "$OSTYPE" != darwin* ]] && (( 10#$agent != you )); then
+    printf 'ERROR: the agent of this launch is user %s (SANDBOX_UID), and you are user %s. A copy belongs to\n' "$agent" "$you" >&2
+    printf '       you, so the agent may not be able to write in it. Nothing is copied; refusing the launch.\n' >&2
+    printf '       Launch as user %s%s. Or, for this launch, work\n' "$agent" "$( (( you == 0 )) || printf ', or without SANDBOX_UID' )" >&2
+    printf '       in your own folders: --no-copies.\n' >&2
     exit 1
   fi
   _limit_ok SANDBOX_LAUNCHER_MAX "${SANDBOX_LAUNCHER_MAX:-50}"

@@ -15,7 +15,8 @@
 #   RA_CLOCKED_FILE=<path>          append "<name> <seconds>" for a test its
 #                                   clock stopped
 #   RA_STOP_AT_FAIL=1               end the run after the first test that
-#                                   printed a FAIL: line (and exit 1)
+#                                   printed a FAIL: line (and exit 1), and a
+#                                   test with a clock within a second of it
 #   RA_ORDER="<name> ..."           run these tests first, in this order
 #
 # Each test is self-contained (its own temp dirs, isolated HOME, fake docker
@@ -248,6 +249,11 @@ ra_clocked="${RA_CLOCKED_FILE:-}"
 # mutant KILLED, and the tests after it add nothing to that verdict but their
 # time. The line is the tier's kill, `falsify_has_fail_line`: FAIL: at a line's
 # start or after whitespace, which is wider than this driver's own `^FAIL:`.
+# A test with a clock is stopped at that line itself, a second later at most:
+# what it would print after it adds as little. Measured on 947 kills of
+# project.sh's shards (2026-12-28): the line came after 34 to 49 percent of the
+# file that printed it, by its place there, and the rest was still run, up to two
+# minutes of test-project-mv.sh's.
 ra_stop_at_fail="${RA_STOP_AT_FAIL:-}"; ra_stopped=0
 # RA_ORDER: the selected tests it names run first, in its order, and the others
 # after them as the glob gave them. The tier puts a target's quickest tests
@@ -277,6 +283,11 @@ ra_clock_for() {  # <name> → its clock in whole seconds, or nothing
   printf '%s' "$ra_c"
 }
 ra_cur=""; ra_dog=""; ra_tee=""; ra_not_run=""
+# Whether the log has a whole FAIL: line already: the last one can be half
+# written, and is looked at again a second later.
+ra_fail_seen() {
+  [ -s "$log" ] && [ -z "$(tail -c 1 "$log" 2>/dev/null)" ] && grep -qE '(^|[[:space:]])FAIL:' "$log" 2>/dev/null
+}
 ra_sig() {  # <signal> <pid>...: each one's process group, or the process where
   # job control made none
   ra_s="$1"; shift
@@ -328,7 +339,7 @@ for t in $selected; do
   # most certain to be left behind.
   ra_td="$RA_TMPROOT/$name"
   mkdir -p "$ra_td" || ra_td="$RA_TMPROOT"
-  ra_clock="$(ra_clock_for "$name")"; ra_timed_out=0; ra_t0=$SECONDS; ra_us0="${EPOCHREALTIME:-}"
+  ra_clock="$(ra_clock_for "$name")"; ra_timed_out=0; ra_early=0; ra_t0=$SECONDS; ra_us0="${EPOCHREALTIME:-}"
   ra_log_whole=1
   if [ -n "$ra_clock" ]; then
     # Monitor mode, so the test and its clock each lead a process group that
@@ -340,7 +351,9 @@ for t in $selected; do
     # its output reaches tee through a FIFO, and tee is this driver's child too,
     # waited for so the log is whole before it is read.
     ra_flag="$RA_TMPROOT/.clock.$total"; ra_fifo="$RA_TMPROOT/.out.$total"; ra_tee=""; ra_out="$log"
-    rm -f "$ra_flag" "$ra_fifo" "$ra_fifo.done"
+    rm -f "$ra_flag" "$ra_flag.fail" "$ra_fifo" "$ra_fifo.done"
+    # The last test's log, which the look for a FAIL: line would read as this one's.
+    : > "$log"
     set -m
     if [ "$verbose" -eq 1 ] && mkfifo "$ra_fifo"; then
       ( tee "$log" < "$ra_fifo"; : > "$ra_fifo.done" ) &
@@ -362,6 +375,13 @@ for t in $selected; do
         sleep 1; ra_n=$((ra_n + 1))
         kill -0 "$ra_self" 2>/dev/null || { ra_sig KILL "$ra_cur" "$ra_tee"; exit 0; }
         kill -0 -"$ra_cur" 2>/dev/null || kill -0 "$ra_cur" 2>/dev/null || exit 0
+        if [ "$ra_stop_at_fail" = 1 ] && ra_fail_seen; then
+          # As at the end of the clock, and tee first for the same reason. The
+          # pause lets tee hand on the line that it has put into the log.
+          sleep 0.2
+          : > "$ra_flag.fail"; ra_sig TERM "$ra_tee" "$ra_cur"; sleep 2; ra_sig KILL "$ra_tee" "$ra_cur"
+          exit 0
+        fi
       done
       : > "$ra_flag"; ra_sig TERM "$ra_tee" "$ra_cur"; sleep 2; ra_sig KILL "$ra_tee" "$ra_cur" ) &
     ra_dog=$!
@@ -376,8 +396,9 @@ for t in $selected; do
     if [ -n "$ra_tee" ]; then
       # Bounded: a process that left the test's group can hold the FIFO open.
       ra_n=0
-      # Not when the clock stopped it, which stopped tee too: no marker comes.
-      while [ ! -e "$ra_fifo.done" ] && [ ! -f "$ra_flag" ] && [ "$ra_n" -lt 20 ]; do sleep 0.1; ra_n=$((ra_n + 1)); done
+      # Not when the clock stopped it, or a FAIL: line did, which stopped tee
+      # too: no marker comes.
+      while [ ! -e "$ra_fifo.done" ] && [ ! -f "$ra_flag" ] && [ ! -f "$ra_flag.fail" ] && [ "$ra_n" -lt 20 ]; do sleep 0.1; ra_n=$((ra_n + 1)); done
       # tee did not reach the end of the test's output: the log may be cut off,
       # and RA_STOP_AT_FAIL does not decide on it.
       [ -e "$ra_fifo.done" ] || ra_log_whole=0
@@ -387,7 +408,8 @@ for t in $selected; do
     fi
     ra_cur=""; ra_dog=""; ra_tee=""
     [ ! -f "$ra_flag" ] || ra_timed_out=1
-    rm -f "$ra_flag" "$ra_fifo" "$ra_fifo.done"
+    [ ! -f "$ra_flag.fail" ] || ra_early=1
+    rm -f "$ra_flag" "$ra_flag.fail" "$ra_fifo" "$ra_fifo.done"
   elif [ "$verbose" -eq 1 ]; then
     TMPDIR="$ra_td" bash "$tests_dir/$t" 2>&1 | tee "$log"
     rc=${PIPESTATUS[0]}
@@ -437,7 +459,7 @@ for t in $selected; do
   fi
   # After the clock, which wins: a test that printed FAIL: and then ran past its
   # clock is a timeout, and what it printed while it died is not a result.
-  ra_stop=0
+  ra_stop="$ra_early"
   if [ "$ra_stop_at_fail" = 1 ] && [ "$ra_log_whole" -eq 1 ] && grep -qE '(^|[[:space:]])FAIL:' "$log"; then
     ra_stop=1
   fi

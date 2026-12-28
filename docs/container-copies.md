@@ -67,6 +67,7 @@ This means:
 6. A container can log in to your git server, because work leaves a container only by `git push`. All containers of a project use the logins of its [group](groups.md), a home folder that they share. If you never pushed from a container, log in there once: [One-time login inside a fresh group](groups.md#one-time-login-inside-a-fresh-group). If the address of your `origin` begins with `git@` or `ssh://`, the container uses the SSH keys of the group, on your machine usually in `~/.ai-containers/default/.ssh`. This shows whether it works: start a container as you do today, and type `git ls-remote origin` in your project. It must list the branches of the server.
 7. If agents make second checkouts in your project (`git worktree`), put the line `.claude/worktrees/` into its `.gitignore`, commit it, and push it. [Why](#second-checkouts).
 8. What you are working on is committed on a branch, and pushed. Of your work, a copy has only what is on the server. Changes that are not committed, and branches that are not pushed, stay in your own folder.
+9. On Linux, the agent has your own user number. This is always so, unless you set `SANDBOX_UID` to another one. A copy belongs to you, and an agent with another number may not be able to write in it, so such a launch is refused.
 
 **Then switch it on.** First write one line into your own settings for this project. They are in the file `sandbox.local.env`, which is not in git. Open it, for example with `nano`:
 
