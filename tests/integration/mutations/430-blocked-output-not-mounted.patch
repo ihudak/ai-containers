@@ -5,9 +5,9 @@ diff --git a/sandbox.sh b/sandbox.sh
 --- a/sandbox.sh
 +++ b/sandbox.sh
 @@ -4584,6 +4584,7 @@
-       exit 1
      fi
-     mkdir -p "$launch_dir/$_od"
+     # In the folder this launcher runs in, whatever is in its place by name.
+     mkdir -p "./$_od"
 +    [[ "$_od" == .agent-blocked ]] && continue # MUTATION: host bind for .agent-blocked removed
      _bind_add output_mount_flags "$launch_dir/$_od" "/workspace/$_od" "" "the output directory"; output_dirs+=("$_od")
    done

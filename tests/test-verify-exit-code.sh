@@ -701,6 +701,7 @@ pl_bin="$TMP/plbin"; pl_home="$TMP/plhome"; rm -rf "$pl_home"; mkdir -p "$pl_bin
 printf '#!/usr/bin/env bash\nexit 0\n' > "$pl_bin/apt-get"
 cat > "$pl_bin/docker" <<STUB
 #!/usr/bin/env bash
+source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 [[ "\${1:-}" == run ]] || exec "$TMP/bin/docker" "\$@"
 "$TMP/bin/docker" "\$@"
 src="" prev=""

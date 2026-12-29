@@ -404,7 +404,7 @@ fi
 T="$(fresh)"
 run_in "$T" "$T/launch"
 argv="$(cat "$T/docker-argv.log")"
-if grep -qF -- "-v $T/launch/.agent-discovery:/workspace/.agent-discovery" <<<"$argv"; then
+if grep -qF -- "--mount type=bind,\"source=$T/launch/.agent-discovery\",\"destination=/workspace/.agent-discovery\" " <<<"$argv"; then
   pass "mounts the capture dir at the in-container capture path"
 else
   fail "mounts the capture dir at the in-container capture path

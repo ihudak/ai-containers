@@ -39,6 +39,7 @@ setup() {
   mkdir -p "$TMP/bin"
   cat > "$TMP/bin/docker" <<DOCKER
 #!/usr/bin/env bash
+source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 printf '%s\n' "\$*" >> "$TMP/docker-calls.txt"
 [[ "\$1" == volume && ( "\$*" == *-vartmp-* || "\$*" == *-cache-* ) ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
 # A working copy's seeding run (--entrypoint bash): FAKE_SEED_FAIL makes it fail,

@@ -3222,6 +3222,50 @@ _bind_read() {
   return 0
 }
 
+# _binds_sure <array of docker's flags>...: right before docker run, each folder
+# and file of this computer in them in the form in which docker makes none that
+# is missing (_bind_sure). Until then the launcher keeps them as _bind_mount_arg
+# wrote them, which it reads back (_bind_read). A volume, whose name starts with
+# no /, stays as it is. An entry of EXTRA_MOUNTS may have options of `-v`: those
+# that --mount knows by another name go by that; :z and :Z, which have docker
+# relabel the folder for SELinux, and nocopy it does not know, so one with them
+# stays a `-v`. The same bind twice is handed over once: docker takes that of a
+# `-v`, and refuses it of a --mount.
+_binds_sure() {
+  local _bs_n _bs_i _bs_o _bs_m _bs_more _bs_v _br_src _br_dst _br_opts
+  local -a _bs_new=() _bs_os=()
+  local -A _bs_had=()
+  for _bs_n; do
+    local -n _bs_f="$_bs_n"
+    _bs_new=()
+    for (( _bs_i = 0; _bs_i < ${#_bs_f[@]}; _bs_i++ )); do
+      if [[ "${_bs_f[_bs_i]}" != -v && "${_bs_f[_bs_i]}" != --mount ]] || (( _bs_i + 1 >= ${#_bs_f[@]} )); then
+        _bs_new+=("${_bs_f[_bs_i]}"); continue
+      fi
+      _bs_v="${_bs_f[_bs_i + 1]}"; _bs_i=$(( _bs_i + 1 ))
+      _bind_read "${_bs_f[_bs_i - 1]}" "$_bs_v"
+      _bs_m="" _bs_more="" _bs_os=()
+      [[ -z "$_br_opts" ]] || IFS=, read -r -a _bs_os <<< "$_br_opts"
+      for _bs_o in ${_bs_os[@]+"${_bs_os[@]}"}; do
+        case "$_bs_o" in
+          ro|rw) _bs_m="$_bs_o" ;;
+          cached|delegated|consistent) _bs_more+=",consistency=$_bs_o" ;;
+          shared|slave|private|rshared|rslave|rprivate) _bs_more+=",bind-propagation=$_bs_o" ;;
+          *) _bs_more=-; break ;;
+        esac
+      done
+      if [[ "${_bs_f[_bs_i - 1]}" == --mount || "$_br_src" != /* || "$_bs_more" == - ]]; then
+        _bs_new+=("${_bs_f[_bs_i - 1]}" "$_bs_v"); continue
+      fi
+      _bind_sure _bs_v "$_br_src" "$_br_dst" "$_bs_m"; _bs_v+="$_bs_more"
+      [[ -z "${_bs_had[$_bs_v]:-}" ]] || continue
+      _bs_had[$_bs_v]=1; _bs_new+=(--mount "$_bs_v")
+    done
+    _bs_f=(${_bs_new[@]+"${_bs_new[@]}"})
+    unset -n _bs_f
+  done
+}
+
 # _lc <variable> <text>: sets it to the text in small letters, as git and a disk that ignores
 # case take them, whatever your language does with them: in Turkish the small I is no i, so
 # .GIT, which is .git there, was none here, and was not protected. Letters beyond ASCII stay.
@@ -7847,7 +7891,7 @@ _ro_files_snapshot() {
 _ro_files_restore() {
   local i f d n k tmp rd="" keep msg gone runs goes out
   local -a t=() was=() away=()
-  local -A names=()
+  local -A unread=()
   (( ${#_ro_snap_src[@]} )) || return 0
   read -r -a t <<< "$(_timeout_prefix 2) "
   # Which of them hold what they did, all in one go, since nearly always each does.
@@ -7874,8 +7918,8 @@ _ro_files_restore() {
     tmp=".$n.restore-$$-$RANDOM$RANDOM"
     [[ "$out" == another ]] || out="$(_ro_file_back "$f" "${_ro_snap_id[$d]:--}" "$k" "${_ro_snap_mode[i]}" "$tmp" "$keep" ${t[@]+"${t[@]}"})" || out=""
     if [[ "$out" == another ]]; then
-      [[ -n "${names[$d]:-}" ]] || away+=("$d")
-      names[$d]+="${names[$d]:+, }$(_term "$n")"; continue
+      [[ -n "${unread[$d]:-}" ]] || away+=("$d")
+      unread[$d]+="${unread[$d]:+, }$(_term "$n")"; continue
     fi
     [[ "$out" == *kept ]] || keep=""
     gone=""; [[ "$out" != *gone ]] || gone=1
@@ -7903,7 +7947,7 @@ _ro_files_restore() {
   for d in ${away[@]+"${away[@]}"}; do
     printf 'WARNING: %s is not the folder that it was at launch: it is gone, or a link or another\n' "$(_term "$d")" >&2
     printf '         folder is in its place. So nothing was put back there, and whether the container\n' >&2
-    printf '         changed this is not known: %s.\n' "${names[$d]}" >&2
+    printf '         changed this is not known: %s.\n' "${unread[$d]}" >&2
     printf '         If you did not do that yourself, look at it before you run git there:\n' >&2
     printf '           ls -ld %s\n' "$(_q "$d")" >&2
   done
@@ -7915,23 +7959,23 @@ _ro_files_restore() {
 # whether what stood there is `kept`, was `gone`, or is `lost`.
 _ro_file_back() {
   exec 2>/dev/null
-  f="./${1##*/}"; k="$3"; m="${4: -3}"; tmp="./$5"; keep="$6"; was=lost
+  f="./${1##*/}"; k="$3"; m="${4: -3}"; tmp="./$5"; keep="$6"; stood=lost
   _hold "${1%/*}" "$2" || { echo another; exit 0; }
   shift 6
-  if [[ ! -e "$f" && ! -L "$f" ]]; then was=gone
+  if [[ ! -e "$f" && ! -L "$f" ]]; then stood=gone
   elif [[ -z "$keep" ]]; then :
-  elif [[ -L "$f" ]]; then ! printf 'a link to: %s\n' "$(readlink -- "$f")" > "$keep" || was=kept
-  elif [[ -f "$f" ]]; then ! "$@" head -c 1048576 -- "$f" > "$keep" || was=kept
-  else ! printf 'not a regular file (a FIFO, a device or a directory)\n' > "$keep" || was=kept; fi
+  elif [[ -L "$f" ]]; then ! printf 'a link to: %s\n' "$(readlink -- "$f")" > "$keep" || stood=kept
+  elif [[ -f "$f" ]]; then ! "$@" head -c 1048576 -- "$f" > "$keep" || stood=kept
+  else ! printf 'not a regular file (a FIFO, a device or a directory)\n' > "$keep" || stood=kept; fi
   if ( umask "$(printf '%03o' $(( 0777 & ~8#$m )))"; set -C; cat -- "$k" > "$tmp" ) \
      && [[ -f "$tmp" && ! -L "$tmp" ]] \
      && { mv -T -f -- "$tmp" "$f" || { [[ ! -d "$f" || -L "$f" ]] && mv -h -f -- "$tmp" "$f"; }; }; then
-    echo "put $was"
+    echo "put $stood"
   else
     # A Mac's rm -f fails where a file is in the place of the folder, as git submodule absorbgitdirs
     # puts one there, and the launcher ended here without a word, all checks after it left out.
     rm -f -- "$tmp" || true
-    echo "not $was"
+    echo "not $stood"
   fi
 }
 
@@ -10952,6 +10996,8 @@ run_container() {
   fi
   _run_name="$container_name"
   _copy_lock
+  _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
+    arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
@@ -11781,7 +11827,7 @@ _launch_copies_for_container() {
   for line in "${lines[@]}"; do
     _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(copies_shown "$line")"
     if [[ "$line" == *hooks && ! -e "$g/$line" && ! -L "$g/$line" ]] && _launch_copies_plain "$g" "${line%hooks}config"; then
-      mkdir -- "$g/$line" 2>/dev/null || true
+      ( _hold "$g" && mkdir -- "./$line" ) 2>/dev/null || true
     fi
     for d in "$dir" "$g"; do
       _launch_copies_plain "$d" "$line" && continue

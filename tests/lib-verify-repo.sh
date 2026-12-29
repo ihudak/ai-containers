@@ -90,6 +90,7 @@ WITNESS_LOG="$TMP/witness.log"
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/docker" <<EOF
 #!/usr/bin/env bash
+source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 if [[ "\${1:-}" == "run" ]]; then
   printf 'STUB:docker-run %s\n' "\$*" >> "$WITNESS_LOG"
 fi

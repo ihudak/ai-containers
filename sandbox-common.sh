@@ -2529,11 +2529,13 @@ ai_containers_provenance_warn() {   # <image> <asset-dir>
 # at every ':', and the CLI rewrites a name that is not UTF-8 (bugs review
 # LNCH-22, LNCH-23).
 
-# _bind_mount_arg <flag-var> <value-var> <source> <destination> <mode>: how to
-# hand docker one bind. `-v` carries any name docker accepts except one with a
-# ':' (its separator) — trailing whitespace, tabs, newlines, commas and quotes
-# included; a name with a ':' goes through `--mount` instead, whose value docker
-# reads as a CSV record, so each field is quoted and any '"' doubled. <mode> is
+# _bind_mount_arg <flag-var> <value-var> <source> <destination> <mode>: how a
+# launch keeps one bind while it looks at all of them (right before docker run
+# each becomes what _bind_sure writes). `-v` carries any name docker accepts
+# except one with a ':' (its separator) — trailing whitespace, tabs, newlines,
+# commas and quotes included; a name with a ':' goes through `--mount` instead,
+# whose value docker reads as a CSV record, so each field is quoted and any '"'
+# doubled. <mode> is
 # `-v`'s option list (ro, rw, or one such as ro,z), or empty, which gives `-v`
 # no third field; through `--mount` only ro means anything (readonly), which is
 # why _bind_add refuses a mode other than ro or rw for a name with a ':'.
@@ -2547,6 +2549,27 @@ _bind_mount_arg() {
     printf -v "$1" '%s' --mount
     printf -v "$2" 'type=bind,"%s","%s"%s' "${s//\"/\"\"}" "${d//\"/\"\"}" "$o"
   fi
+}
+
+# _bind_sure <value-var> <source> <destination> <mode>: the value of the `--mount`
+# by which docker is asked, in the end, for each folder and file of this computer.
+# With `-v` docker MAKES a source that is missing, as root, an empty folder. A
+# container that can write a folder above a repository can put a link to another
+# one in its place between the launcher's last look and docker's: docker made
+# .git/commondir/ in that one, where git then ran no more. By --mount a missing
+# source is an error, also one that goes after docker has looked for it. A mode
+# of rw is written out. A folder whose name ends in white space, which docker's
+# --mount refuses at the end of a value, goes with /. behind it, which docker
+# takes off again; a CR before an LF goes twice, since the CSV reader drops one.
+_bind_sure() {
+  local LC_ALL=C s="$2" d="$3" o=""
+  if [[ -d "$2" ]]; then
+    [[ "$s" == *[[:graph:]] ]] || s+=/.
+    [[ "$d" == *[[:graph:]] ]] || d+=/.
+  fi
+  case "$4" in ro) o=",readonly" ;; rw) o=",readonly=false" ;; esac
+  s="source=${s//$'\r\n'/$'\r\r\n'}" d="destination=${d//$'\r\n'/$'\r\r\n'}"
+  printf -v "$1" 'type=bind,"%s","%s"%s' "${s//\"/\"\"}" "${d//\"/\"\"}" "$o"
 }
 
 # _mount_representable <source> <destination>: can _bind_mount_arg hand docker
@@ -2609,15 +2632,15 @@ _utf8_valid() {
 }
 
 # docker_bind <array> <source> <destination> <mode> <what>: append one host bind
-# to <array>, in the form _bind_mount_arg picks. One neither form can hand
+# to <array>, as _bind_sure writes it. One that cannot be handed to
 # docker intact (_mount_representable) is not appended: an ERROR names <what>
 # and the name, and it returns 1, for the caller to stop (bugs review LNCH-23).
 # <mode> is ro, rw or empty.
 docker_bind() {
-  local mf mv
+  local mv
   # shellcheck disable=SC2178  # nameref: shellcheck does not model `local -n`
   local -n _db_arr=$1
-  # --mount, as _bind_mount_arg writes it, carries ro alone: an option list
+  # --mount, as _bind_sure writes it, carries ro and rw alone: an option list
   # would be dropped there, and the bind left writable.
   case "$4" in ''|ro|rw) ;; *) printf 'ERROR: docker_bind: mode %q is not ro, rw or empty.\n' "$4" >&2; return 1 ;; esac
   if ! _mount_representable "$2" "$3"; then
@@ -2626,6 +2649,6 @@ docker_bind() {
     printf '       whitespace or holds a carriage return). Rename it.\n' >&2
     return 1
   fi
-  _bind_mount_arg mf mv "$2" "$3" "$4"
-  _db_arr+=("$mf" "$mv")
+  _bind_sure mv "$2" "$3" "$4"
+  _db_arr+=(--mount "$mv")
 }
