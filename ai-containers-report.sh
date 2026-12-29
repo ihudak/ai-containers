@@ -310,7 +310,7 @@ printf '%s\n' "$bases" | while LC_ALL=C IFS= read -r base_raw; do
   base_label="$(display_path "$base")"
 
   # Registry lines: skip comments/blanks, tolerate a missing trailing newline.
-  sed -e 's/[[:space:]]*$//' "$reg" | awk 'NF && $0 !~ /^[[:space:]]*#/' | while LC_ALL=C IFS= read -r line; do
+  LC_ALL=C sed -e 's/[[:space:]]*$//' "$reg" | LC_ALL=C awk 'NF && $0 !~ /^[[:space:]]*#/' | while LC_ALL=C IFS= read -r line; do
     proj="$(canon_path "$line")"
     proj_local="$(local_path "$proj")"
     name="$(basename "$proj")"
@@ -456,6 +456,6 @@ if [ "$show_notes" -eq 1 ] && [ "$format" != "tsv" ]; then
   fi
   if [ -s "$notes" ]; then
     printf '\nNotes:\n'
-    LC_ALL=C sort -u "$notes" | sed 's/^/  - /'
+    LC_ALL=C sort -u "$notes" | LC_ALL=C sed 's/^/  - /'
   fi
 fi

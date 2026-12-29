@@ -872,7 +872,7 @@ fi
 without_timeout() {
   local p
   mkdir "$1" || return 1
-  for p in /usr/bin/* /bin/* "$(command -v bash)"; do
+  for p in "$(command -v bash)" /usr/bin/* /bin/*; do       # that one first: a Mac's own is too old
     case "${p##*/}" in timeout|gtimeout|gnutimeout) continue ;; esac
     [[ -e "$1/${p##*/}" ]] || ln -s "$p" "$1/${p##*/}"
   done
