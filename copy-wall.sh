@@ -388,6 +388,23 @@ included() {
   done < <(git config --global --includes --show-origin -z --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
 }
 
+# unlisted <variable>: the user's own list of what git ignores, where it holds something and was not
+# shown inside. git says nothing there, and what only that list names then counts as a file that is
+# neither tracked nor ignored, which no copy has. Asked when all is over, since SEEN is empty where
+# it went on without what can be left out. 1 where there is nothing to say.
+unlisted() {
+  local -n _un_out="$1"
+  local file real="" entry
+  file="$(cd / && GIT_DIR=/dev/null git config --includes --type=path --get core.excludesfile 2>/dev/null && printf .)"
+  file="${file%$'\n'.}"; file="${file:-${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore}"
+  [[ "$file" == /* && -s "$file" ]] && physical "$file" real && [[ -f "$real" ]] || return 1
+  if ! within "$real" ${SHUT[@]+"${SHUT[@]}"}; then
+    [[ "$SYSTEM" != Darwin ]] && ! within "$real" ${IS[@]+"${IS[@]}"} || return 1
+    for entry in ${SEEN[@]+"${SEEN[@]}"}; do [[ "$entry" != "beside "*" $real" ]] || return 1; done
+  fi
+  _un_out="$file"
+}
+
 # ── The temporary folder, and the end ────────────────────────────────────────
 # own/      the program's, and all of it that it can write to
 # closed/   empty; nothing.  an empty file, in the place of one that is closed
@@ -959,7 +976,7 @@ through
 [[ -n "$GO$STOP" || -z "$BOX" ]] || through
 if [[ -z "$GO$STOP" && ${#POINTED[@]} -gt 0 ]]; then
   START=("${WITHOUT[@]}") UNSEEN="$POINTED_AT"
-  noted without
+  noted without; SEEN=()
   through
 fi
 
@@ -987,6 +1004,8 @@ passed_on() {
 trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 [[ -z "$UNSEEN" || "$rc" == 0 ]] || printf 'NOTE: what makes the copy is not shown %s, where the repository of this folder is: nothing of /run and of the usual places of logins is shown to it, and nothing that does not look like a git directory. A clone in another place can be copied\n' "$(_ac_term "$UNSEEN")" >&2
+[[ "$rc" != 0 || " $* " == *' --no-ignored '* ]] || ! unlisted path \
+  || printf 'NOTE: your own list of what git ignores is in %s, which is not shown to what makes a copy. Files that only this list names, a .env perhaps, are not in the copy; they are where the same lines stand in .git/info/exclude of the original\n' "$(_ac_term "$path")" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
 if [[ -n "$LATE" && "$rc" != 0 ]]; then
