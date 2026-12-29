@@ -143,8 +143,8 @@ for w358 in foo/worktrees/lib a/modules/worktrees/lib a/.git/worktrees/lib; do
     launch_timed 120 ..
     refused && has "ERROR: $D/commondir $(says "$k")" && ! has '(cd -P -- ' && ! has 'rmdir ' && clean \
       && has "a submodule with worktrees in its name, or a linked worktree of a submodule." \
-      && has "Run no git in this whole repository" && has "commondir names the folder whose config, config.worktree and hooks/ git took" \
-      && has "ls -ld $D/commondir $D/config $up358/config" \
+      && has "Run no git in this whole repository" && has "commondir names the folder whose config and hooks/ git took" && has "config.worktree beside it." \
+      && has "ls -ld $D/commondir $D/config.worktree $D/config $up358/config" \
       && pass "G358 $w358 below .git/modules ($k): both that it can be are named, and no command is printed" \
       || fail "G358 $w358, $k ($(why))"
     follow; quiet "$CO" >/dev/null; [[ "$(gst "$CO")$(gst "$R")" != *FSMON-RAN* ]] && pass "G358 …and whoever does what is printed runs nothing of the agent's ($k)" \

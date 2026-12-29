@@ -1437,11 +1437,6 @@ ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1
 is "wall: on: the copy is made through it" "0 specs" "$RC $(ls "$P/1")"
 is "wall: on: in a folder that is there, empty, and nobody else's" 700 "$(cat "$TMP/folder")"
 line="$(tr '\n' ' ' < "$TMP/walled")"
-# Reached through a link, as many have theirs, it is the same folder.
-rm -f "${TMP:?}/walled"; ln -s "$TMP/paper" "$TMP/linked-paper"; world
-ENG="$TMP/linked-paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
-is "wall: on: by an engine that is reached through a link too" "0 specs" "$RC $(ls "$P/1")"
-[[ "$(tr '\n' ' ' < "$TMP/walled")" == *" --here-id $(p_dev_ino "$TMP/paper") -- "* ]] && pass "wall: and it is handed the folder's numbers, not the link's" || fail "wall: and it is handed the folder's numbers, not the link's: $(cat "$TMP/walled")"
 is "wall: what it is handed: where to write, and whose the container is" \
   "--from $O/specs --write $P/1/specs --write $P/.sets/1/container/specs --hide $SANDBOX_COPIES_DIR --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner --script copy-make.sh --here-id $(p_dev_ino "$TMP/paper") -- $O/specs $P/1/specs --for-container=$P/.sets/1/container/specs " \
   "$(sed "s|\(copying=bookstore/$OUT\) [^ ]*|\1 N|" <<< "$line")"
@@ -1460,6 +1455,11 @@ ENG="$TMP/swapped/engine" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ens
 is "swapped: by the time the copy is looked at: nothing of it runs, and there is no copy" "1||" "$RC|$(cat "$TMP/theirs-ran" 2>/dev/null)|$(compgen -G "$P/1/*")"
 rm -rf "${TMP:?}/swapped" "${TMP:?}/theirs"
 
+# Reached through a link, as many have theirs, it is the same folder.
+rm -f "${TMP:?}/walled"; ln -s "$TMP/paper" "$TMP/linked-paper"; world
+ENG="$TMP/linked-paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
+is "wall: on: by an engine that is reached through a link too" "0 specs" "$RC $(ls "$P/1")"
+[[ "$(tr '\n' ' ' < "$TMP/walled")" == *" --here-id $(p_dev_ino "$TMP/paper") -- "* ]] && pass "wall: and it is handed the folder's numbers, not the link's" || fail "wall: and it is handed the folder's numbers, not the link's: $(cat "$TMP/walled")"
 rm -f "${TMP:?}/walled"
 ENG="$TMP/paper" SANDBOX_COPIES_WALL="" lib 'copies_hold 2; copies_ensure 2 "$1/specs" /workspace/specs' "$O"
 there "wall: not set is on" "$TMP/walled"
@@ -1815,7 +1815,7 @@ is "judge_taken: and nothing stays" "" "$(compgen -G "$P/.sets/.asked.*")"
 # What has changed in another set is nothing that is said of the one that is picked.
 world 1 2; lib 'copies_remember 1; copies_remember 2'; echo x > "$P/2/bookstore/note"; pick
 is "pick_other: a change in a higher set: set 1 as it stands" "0|1|" "$RC|$OUT"
-world 2; lib 'copies_remember 2'; mkdir -p "$P/1" "$P/.sets/1"; lib 'copies_pick 1; printf "%s|%s\n" "$COPIES_SET" "$COPIES_NEW"; copies_release'
+world 2; lib 'copies_remember 2'; mkdir -p "$P/1" "$P/.sets/1"; pick
 is "pick_other: a higher set as it was: set 1 is new all the same" "0|1|1" "$RC|$OUT"
 
 # Two originals that had the same place in the container, as after a new SPECS_PATH.

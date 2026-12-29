@@ -843,7 +843,7 @@ else
   printf '#!/bin/sh\n# As in the seed image: stat -c alone.\nexec "%s" "$@"\n' "$(type -P gstat || type -P stat)" > "$SP/stat"; chmod +x "$SP/stat"; rm "$SP/bin/stat"; mv "$SP/stat" "$SP/bin/stat"
   if ! PATH="$SP/bin" stat -c '%d %i' / >/dev/null 2>&1; then printf 'SKIP: the look at /src, with no stat like that of the seed image here\n'
   else
-    for how in "the one that was looked at|same|same|0|copied|" "another one|same|1 2|4||another folder" "one that nobody can tell, as on a Mac|1 2|1 2|0|copied|"; do
+    for how in "the one that was looked at|same|same|0|copied|" "another one|same|1 2|94||another folder" "one that nobody can tell, as on a Mac|1 2|1 2|0|copied|"; do
       IFS='|' read -r what own src want copied says <<< "$how"
       B="$SP/p6"; rm -rf "$B"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"
       [[ "$own" != same ]] || own="$same_own"; [[ "$src" != same ]] || src="$(PATH="$SP/bin" stat -c '%d %i' "$B/src")"

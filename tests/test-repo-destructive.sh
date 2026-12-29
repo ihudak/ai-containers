@@ -196,7 +196,14 @@ if [[ "$1" == "run" ]]; then
     done
   fi
   # FAKE_MEANWHILE: what happens on the host while a folder of the host is copied.
-  [[ -z "${FAKE_MEANWHILE:-}" || "$*" != *:/src:ro* ]] || bash -c "$FAKE_MEANWHILE"
+  # FAKE_SAME: the program inside could compare the folder, and it was the right one. FAKE_STOPPED: whoever
+  # started this is told to end. FAKE_COPY_STATUS: how the copying ends.
+  if [[ "$*" == *:/src:ro* ]]; then
+    [[ -z "${FAKE_MEANWHILE:-}" ]] || bash -c "$FAKE_MEANWHILE"
+    for a in "$@"; do [[ -z "${FAKE_SAME:-}" || "$a" != *:/own ]] || : > "${a%:/own}/same"; done
+    [[ -z "${FAKE_STOPPED:-}" ]] || kill -TERM "$PPID"
+    [[ -z "${FAKE_COPY_STATUS:-}" ]] || exit "$FAKE_COPY_STATUS"
+  fi
   # HELPER_EXIT: the git helper's container exits with this status (137: OOM kill).
   [[ -z "${HELPER_EXIT:-}" || "$*" != *repo-git-reset.sh* ]] || exit "$HELPER_EXIT"
   # FAKE_CLONE_FAILS: the first clone of a seed fails (no network, a wrong key;
@@ -295,6 +302,9 @@ fi
 exit 0
 FAKE
 chmod +x "$FAKE_BIN/docker"
+# First in the PATH from here to the end, not call by call: a case that forgot it once reached the real docker.
+export PATH="$FAKE_BIN:$PATH"
+[[ "$(command -v docker)" == "$FAKE_BIN/docker" ]] || { printf 'SCAFFOLD-FAILED: the fake docker is not the one that is found\n'; exit 1; }
 
 # A machine that has never registered a repo: no volumes, no registry entries.
 # Every "nothing to do" path in repo.sh is reached from here, and this is the
@@ -347,7 +357,7 @@ setup_world() {
 
 run_repo() {   # <args…> — repo.sh as a real subprocess; sets RC, OUT, ERR
   OUT="$TMP/out.txt"; ERR="$TMP/err.txt"
-  PATH="$FAKE_BIN:$PATH" bash "$REPO_SH" "$@" >"$OUT" 2>"$ERR" </dev/null
+  bash "$REPO_SH" "$@" >"$OUT" 2>"$ERR" </dev/null
   RC=$?
 }
 
@@ -2326,7 +2336,7 @@ done
 # Docker looks later, and gets the numbers to compare inside, with a folder of the run's own beside it.
 setup_path_world
 run_repo sync localvol
-has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own:ro" && has_run "-e AI_OWN_ID=" \
+has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own -e" && has_run "-e AI_OWN_ID=" \
   && pass "the container is told which folder /src has to be" || fail "the container is told which folder /src has to be: $(runs | head -1)"
 check "  … and nothing stays of the run's own folder" "" "$(seeds_left)"
 # Where the numbers are others inside, as on a Mac, a second look outside is what there is: what came from
@@ -2336,7 +2346,7 @@ for how in "sync localvol" "reset localvol --yes" "add other $PATHSRC_REAL"; do
   # shellcheck disable=SC2086  # words
   REPO_BACKEND=volume FAKE_MEANWHILE="mv '$TMP/pathsrc' '$TMP/was'; ln -s '$TMP/other' '$TMP/pathsrc'" run_repo $how
   vol="ai-containers-repo-localvol"; [[ "$how" != add* ]] || vol="ai-containers-repo-other"
-  [[ "$RC" != 0 && ! -e "$VOLS/$vol" ]] && grep -qF "does not count" "$ERR" \
+  [[ "$RC" != 0 && ! -e "$VOLS/$vol" ]] && grep -qF "What was copied meanwhile can be of another folder." "$ERR" \
     && pass "${how%% *}: another folder there by the end: it fails, and the volume goes" || fail "${how%% *}: another folder there by the end: it fails, and the volume goes (rc=$RC, $(ls "$VOLS" | tr '\n' ' '); $(tr '\n' ' ' < "$ERR"))"
   rm "$TMP/pathsrc"; mv "$TMP/was" "$TMP/pathsrc"; rm -rf "$TMP/other"
 done
@@ -2345,6 +2355,34 @@ FAKE_RM_FAILS=ai-containers-repo-localvol FAKE_MEANWHILE="mv '$TMP/pathsrc' '$TM
 [[ "$RC" != 0 ]] && grep -qF 'volume "ai-containers-repo-localvol" must not be used' "$ERR" && grep -qF "docker volume rm ai-containers-repo-localvol" "$ERR" \
   && pass "  … and where docker does not remove it, what to do" || fail "  … and where docker does not remove it, what to do (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
 rm "$TMP/pathsrc"; mv "$TMP/was" "$TMP/pathsrc"; rm -rf "$TMP/other"
+# A refreshed volume goes for nothing less than that. <what> | <what happens meanwhile> | <how it is told, or ends> | <status> <volume> | <what is said>
+turn_src="mv '$TMP/pathsrc' '$TMP/was'; ln -s '$TMP/other' '$TMP/pathsrc'"
+while IFS='|' read -r what meanwhile how want says; do
+  setup_path_world; mkdir -p "$TMP/other"
+  env FAKE_MEANWHILE="$meanwhile" ${how:+"$how"} "$BASH" "$REPO_SH" sync localvol >"$OUT" 2>"$ERR" </dev/null; RC=$?
+  [[ "$RC $([[ -e "$VOLS/ai-containers-repo-localvol" ]] && echo stays || echo goes)" == "$want" && "$(cat "$OUT" "$ERR")" == *"$says"* && -z "$(seeds_left)" ]] \
+    && pass "sync: $what: $want" || fail "sync: $what: $want (rc=$RC, $(ls "$VOLS" | tr '\n' ' '), $(seeds_left); $(cat "$OUT" "$ERR" | tr '\n' ' '))"
+  rm -rf "$TMP/pathsrc" "$TMP/other" "$TMP/was"
+done <<CASES
+the folder is gone in the end, as with its disk|mv '$TMP/pathsrc' '$TMP/was'||1 stays|is gone by now
+the same, and the copying failed|mv '$TMP/pathsrc' '$TMP/was'|FAKE_COPY_STATUS=23|1 stays|is gone by now
+nothing was copied, since docker showed another one|$turn_src|FAKE_COPY_STATUS=94|1 stays|
+docker did not start|$turn_src|FAKE_COPY_STATUS=125|1 stays|
+it was compared inside, and a link came later|$turn_src|FAKE_SAME=1|0 stays|OK: localvol synced
+stopped, with a link there by now|$turn_src|FAKE_STOPPED=1|143 goes|can be of another folder
+stopped, and the folder is as it was|:|FAKE_STOPPED=1|143 stays|
+CASES
+# What a killed run has left goes after an hour, and nobody else's.
+setup_path_world; sleep 300 & alive=$!
+for f in "999999999-1-1:202001010000" "999999999-2-2:" "$alive-1-1:202001010000"; do mkdir "$HOME/.ai-containers/.seed-${f%%:*}"; [[ -z "${f#*:}" ]] || touch -t "${f#*:}" "$HOME/.ai-containers/.seed-${f%%:*}"; done
+run_repo sync localvol; kill "$alive"
+check "what a killed run has left goes after an hour" ".seed-$alive-1-1 .seed-999999999-2-2" "$(cd "$HOME/.ai-containers" && ls -d .seed-* | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+# add by a path that leads through a link: that is said, since the link can be a container's.
+setup_path_world; ln -s "$PATHSRC_REAL" "$TMP/by-link"
+REPO_BACKEND=volume run_repo add other "$TMP/by-link"
+[[ "$RC" == 0 ]] && grep -qF "/by-link leads through a link to $PATHSRC_REAL, and that folder is added." "$ERR" && pass "add by a link: where it leads is said" || fail "add by a link: where it leads is said (rc=$RC; $(cat "$ERR"))"
+rm "$TMP/by-link"; setup_path_world; REPO_BACKEND=volume run_repo add other "$PATHSRC_REAL"
+! grep -q 'leads through a link' "$ERR" && pass "  … and nothing where there is none" || fail "  … and nothing where there is none: $(cat "$ERR")"
 # With --all the others go on, and the end names the one that did not.
 setup_path_world; mkdir -p "$TMP/other" "$TMP/pathtwo"; : > "$VOLS/ai-containers-repo-two"
 printf 'two|path|%s|1700000000|1700000000|volume\n' "$(p_realdir "$TMP/pathtwo")" >> "$HOME/.ai-containers/repos.conf"

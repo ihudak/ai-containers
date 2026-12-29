@@ -465,7 +465,7 @@ NAMED
     for f in "" /probe.sh /copy-wall.sh; do docker run --rm --network none --mount "type=bind,\"source=$far/lib/engine$f\",target=/x,readonly" --entrypoint true ai-containers-seed; done
     back lib; own; has "own: nor what docker still shows there" "$RC $OUT" "0 ours, in "; is "own: nor anything of theirs then" "" "$(grep THEIRS <<< "$OUT$ERR")"
   fi
-  own; is "own: what is taken" "bash-floor.sh copy-wall.sh probe.sh sandbox-common.sh tools-lib.sh" "$(sed -n 's/^-r-------- .* //p' <<< "$OUT" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  own; is "own: what is taken" "bash-floor.sh copy-wall.sh probe.sh sandbox-common.sh tools-lib.sh" "$(sed -n 's/^-r--r--r-- .* //p' <<< "$OUT" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   is "own: nobody can write there" "" "$(grep 'can write there' <<< "$OUT")"
   has "own: what is said names the user's folder" "$ERR" "$far/lib/engine/probe.sh: line 1: no_such_program_at_all"
   id="$(stat -c '%d %i' "$far/lib/engine")"
@@ -506,7 +506,12 @@ NAMED
   ignoring "not set: git's usual one, which leads to a closed place" "" 1 'git config --file "$settings" --unset core.excludesFile'
   rm "$HOME/.config/git/ignore"
   ignoring "by a file that is included, which an agent can write: nothing of its words" "" 0 'printf "[core]\n\texcludesFile = %s\n" "$HOME/.ssh/list" > "$HOME/theirs"; git config --file "$settings" include.path "$HOME/theirs"'
-  git config --file "$settings" --unset include.path; rm -rf "${HOME:?}"/{data,list,theirs,.ssh/list} "$far/tree/data"
+  git config --file "$settings" --unset include.path; echo '*.x' > "$HOME/.ssh/list"
+  # Two files of the user's own, of which git reads both.
+  printf '[core]\n\texcludesFile = %s\n' "$HOME/.ssh/list" > "$HOME/.config/git/config"; printf '[core]\n\tabbrev = 9\n' > "$HOME/.gitconfig"
+  program 'mkdir "$1"'; OUT="$(unset GIT_CONFIG_GLOBAL; PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  is "ignoring: named by the first of the user's two files" "0 1" "$RC $(grep -c 'what git ignores' "$TMP/err")"
+  rm -rf "${HOME:?}"/{data,list,theirs,.ssh/list,.gitconfig,.config/git} "$far/tree/data"
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
   repo "$TMP"; repo "$HOME"; repo "$HOME/.ssh"
