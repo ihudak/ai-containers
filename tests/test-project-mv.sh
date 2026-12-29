@@ -1072,6 +1072,9 @@ world; GH="$TMP/gap28"; mkdir -p "$GH"
   chk "_prj_tree: a link it cannot read is rc 1" [ "$rc" = 1 ]
   ( cksum() { return 1; }; _prj_tree "$GH/tr" ) >/dev/null 2>&1; rc=$?
   chk "_prj_tree: a file it cannot checksum is rc 1" [ "$rc" = 1 ]
+  mkdir "$GH/tl1" "$GH/tl2"; ln -s x "$GH/tl1/l"; ln -s $'x\n' "$GH/tl2/l"
+  chk "_prj_tree: a link to a name that ends in a newline is another one than to that name without it" \
+    [ "$(_prj_tree "$GH/tl1")" != "$(_prj_tree "$GH/tl2")" ]
   # _prj_ino: no inode is rc 1
   _prj_ino "$GH/none" >/dev/null 2>&1; rc=$?
   chk "_prj_ino: a path that is not there is rc 1" [ "$rc" = 1 ]
@@ -1195,8 +1198,8 @@ while read -r v name; do
   case "$v" in ok) pass "$name" ;; no) fail "$name" ;; esac
 done < "$TMP/gap28.out"
 # Every check, nested subshells too: one that dies before its chk prints nothing.
-ok "the move helpers' checks ran to their end, all 39 of them" \
-  eval 'grep -qx end "$TMP/gap28.out" && [ "$(grep -cE "^(ok|no) " "$TMP/gap28.out")" = 39 ]'
+ok "the move helpers' checks ran to their end, all 40 of them" \
+  eval 'grep -qx end "$TMP/gap28.out" && [ "$(grep -cE "^(ok|no) " "$TMP/gap28.out")" = 40 ]'
 # ── mv: the project's sets of copies ──
 # mvsets [<sandbox.env text>] [<sandbox.local.env text>]: a registered project alpha, which
 # is a repository of its own, with sets 1 and 3 that hold a copy of it

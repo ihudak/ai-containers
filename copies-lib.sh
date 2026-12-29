@@ -960,7 +960,9 @@ _copies_fill() {
         IFS= read -r sum <&3 && printf '%s\0%s\0' "$sum" "$at" || exit 1
       done < names 3< hashes > sums || exit 1
       find .ai-containers -type l -print0 > names || exit 1
-      while IFS= read -r -d '' at; do printf -- '-> %s\0%s\0' "$(readlink "$at"; echo .)" "$at" || exit 1; done < names >> sums || exit 1
+      # -n, here and below, since a Mac's readlink puts no end of line behind a text that ends in one
+      # itself: "x" and that would be one and the same. As every other readlink prints it, for `hidden`.
+      while IFS= read -r -d '' at; do printf -- '-> %s\0%s\0' "$(readlink -n "$at"; printf '\n.')" "$at" || exit 1; done < names >> sums || exit 1
       rm -f -- names hashes ;;
     filters)
       set -o pipefail
@@ -1147,7 +1149,7 @@ _copies_ignore() {
   _copies_ignored_by=""
   [[ "$file" == /* && -f "$file" && -r "$file" ]] || return 0
   # Not by resolve_path(), which leaves links in where the system has no `readlink -f`.
-  while [[ -L "$file" ]]; do to="$(readlink "$file")"; [[ "$to" == /* ]] || to="${file%/*}/$to"; file="$to"; done
+  while [[ -L "$file" ]]; do to="$(readlink -n "$file" && printf .)"; to="${to%.}"; [[ "$to" == /* ]] || to="${file%/*}/$to"; file="$to"; done
   _copies_physical "${file%/*}/" folder || return 0
   _copies_ignored_by="${folder%/}/${file##*/}"
 }
@@ -1286,10 +1288,10 @@ hidden() {
   (( ${#sums[@]} == ${#plain[@]} )) || sums=()
   for path in "${files[@]}"; do
     name=".ai-containers${path#"$own"}" sum=""; other="$3/$name"
-    if [[ -L "$path" ]]; then sum="-> $(readlink "$path"; echo .)"
+    if [[ -L "$path" ]]; then sum="-> $(readlink -n "$path"; printf "\n.")"
     elif [[ "$path" == "${plain[i]:-}" ]]; then sum="${sums[i]:-}"; i=$(( i + 1 )); fi
     [[ -z "$sum" || "$sum" != "${was["/$name"]:-}" ]] || continue
-    if [[ -L "$path" || -L "$other" ]]; then [[ ! -L "$path" || ! -L "$other" || "$(readlink "$path"; echo .)" != "$(readlink "$other"; echo .)" ]] || continue
+    if [[ -L "$path" || -L "$other" ]]; then [[ ! -L "$path" || ! -L "$other" || "$(readlink -n "$path"; echo .)" != "$(readlink -n "$other"; echo .)" ]] || continue
     elif [[ -f "$path" && -f "$other" ]] && cmp -s "$path" "$other"; then continue; fi
     [[ -z "$one" ]] || { more=" and more"; break; }
     one="$name"
@@ -2458,7 +2460,7 @@ links() {
         esac
       fi
       if [[ -L "$f" ]]; then
-        to="$(readlink "$f"; echo .)"
+        to="$(readlink -n "$f"; printf "\n.")"
         [[ "${name##*/}" != HEAD || "$to" != refs/* || "/$to" == */../* ]] || continue
       fi
       (( ++n <= 20 )) || { printf "%s\tlinks\tmore\n" "$i"; ended="status 0 0"; break; }

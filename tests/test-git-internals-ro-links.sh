@@ -240,9 +240,12 @@ if [[ -z "$back355" ]]; then
   [[ "$("${G[@]}" -C "$D355/p" config core.pager)" == new ]] && grep -qxF "           cat -v $D355/p/.git/config" "$ERR" \
     && pass "G355 … nothing is put back, since it can be yours, and the command to look at it is there" || fail "G355 put back, or no command"
   printf 'gitdir: %s\n' "$D355/p/.git/worktrees/w" > "$D355/w/.git"
-  FAKE_SESSION='cd "$D355" && cp p/.git/config n && rm p/.git/config && ln -s ../../n p/.git/config' go355
+  FAKE_SESSION='cd "$D355" && cp p/.git/config n && rm p/.git/config && ln -s ../../n p/.git/config \
+    && nl="$(printf "\nx")" && ln -sfn "/elsewhere${nl%x}" w/.git' go355
   [[ "$(grep -F "           $D355/p/.git/config (" <<<"$warn355")" == *'(a link, or no file any more)' ]] && pass "G355 … a link in the place of the config" \
     || fail "G355 a link for a config ($(tr '\n' ' ' <<<"$warn355" | cut -c1-500))"
+  [[ "$(grep -F "           $D355/w/.git (" <<<"$away355")" == *'(a link to /elsewhere?)' ]] && pass "G355 … and one for a .git file, by its whole text" \
+    || fail "G355 a link for a .git file ($(tr '\n' ' ' <<<"$away355" | cut -c1-500))"
 fi
 # A file in the place of a folder .git, as the host's git submodule absorbgitdirs puts it there: the
 # settings cannot be put back, and what comes after that is checked all the same.

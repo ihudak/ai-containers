@@ -1342,7 +1342,7 @@ _prj_dev() {
 _prj_tree() (
   cd -P -- "$1" 2>/dev/null || exit 1
   find . -print0 | while LC_ALL=C IFS= read -r -d '' p; do
-    if [[ -L "$p" ]]; then t="$(readlink "$p")" || exit 1; printf 'l %q %q\n' "$p" "$t"
+    if [[ -L "$p" ]]; then t="$(readlink -n "$p" && printf .)" || exit 1; printf 'l %q %q\n' "$p" "${t%.}"
     elif [[ -d "$p" ]]; then printf 'd %q\n' "$p"
     elif [[ -f "$p" ]]; then t="$(cksum < "$p")" || exit 1; printf 'f %q %s\n' "$p" "$t"
     else printf 'o %q\n' "$p"; fi

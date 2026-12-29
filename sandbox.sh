@@ -7600,11 +7600,12 @@ _git_runs() {
 # de_DE, `٫` in ps_AF), and a record written in one locale did not match the
 # directory read in another (bugs review GIT-108; _git_id_same reads both).
 _git_ident() {
-  local i=""
+  local i="" t=""
   if (( _launcher_stat_gnu )); then i="$(LC_ALL=C stat -c '%d %i %.9W' -- "$1" 2>/dev/null)" || i=""
   else i="$(LC_ALL=C stat -f '%d %i %.9FB' -- "$1" 2>/dev/null)" || i=""; fi
   [[ -n "$i" ]] || i="?"
-  if [[ -L "$1" ]]; then i+=" -> $(readlink -- "$1" 2>/dev/null)"; fi
+  # With a mark behind the text, since a caller's $( ) takes the ends of line off that it ends in.
+  if [[ -L "$1" ]]; then _readlink_exact t "$1" 2>/dev/null || t=""; i+=" -> $t."; fi
   printf '%s' "$i"
 }
 
@@ -8249,9 +8250,9 @@ _ro_watch_say() {
       [[ -z "$to" ]] || goes+=("$(_term "$f") ($(_term "$to"))" "cat -v $(_q "$f")")
       [[ -z "$k" ]] || { run+=("$(_term "$f") ($(_term "$k"))"); look+=("cat -v $(_q "$f")"); }
     else
-      if [[ -L "$f" ]]; then k="a link to $(readlink -- "$f" 2>/dev/null)"
+      if [[ -L "$f" ]]; then _readlink_exact k "$f" 2>/dev/null || k=""; k="a link to $k"
       else k="$(${t[@]+"${t[@]}"} head -c 300 -- "$f" 2>/dev/null | tr -d '\0')" || k=""; fi
-      away+=("$(_term "$f") ($(_term "${k%$'\n'}"))")
+      away+=("$(_term "$f") ($(_term "$k"))")
     fi
   done
   trap 'exit 1' USR1
