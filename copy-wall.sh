@@ -134,12 +134,21 @@ if [[ "${1:-}" == --inside ]]; then
   }
   [[ "$say" != 3 ]] || shut_in || no "it does not keep a program from ending others"
   git --version >/dev/null 2>&1 || no "git does not start inside"
-  # What the repository names elsewhere has to be the folder that was looked at outside: a link can
-  # have taken its place before docker went there. The wall's own folder is the first in that list,
-  # and says whether these numbers are the same in here at all.
-  if [[ -s "${own%/own}/seen" ]]; then
+  # What is shown has to be what was looked at outside: a link can have taken its place before docker
+  # went there. The wall's own folder is the first in that list, and says whether these numbers are
+  # the same in here at all. See noted().
+  if [[ "$say" != 3 ]]; then
+    [[ -s "${own%/own}/seen" ]] || no "there is no list of what was looked at outside"
+    numbers_hold=""
     while LC_ALL=C IFS= read -r -d '' line; do
-      [[ "$(stat -c %d:%i -- "${line#* }" 2>/dev/null)" == "${line%% *}" ]] || no "what the repository names elsewhere is not what it was"
+      kind="${line%% *}" line="${line#* }" same=""
+      [[ "$(stat -L -c %d:%i -- "${line#* }" 2>/dev/null)" != "${line%% *}" ]] || same=1
+      case "$kind$same" in
+        own1) numbers_hold=1 ;;
+        own|work1|beside1) ;;
+        work) [[ -z "$numbers_hold" ]] || no "what is to be copied, or the launcher's own folder, is another folder than a moment ago" ;;
+        *) no "what is shown beside it is not what it was" ;;
+      esac
     done < "${own%/own}/seen"
     line=""
   fi
@@ -651,6 +660,34 @@ a_key() {
   done
   return 1
 }
+# held <folder> [<file in it>]: device and inode, asked while the folder is held, if it is there at that
+# very path. SEEN has what must be the same inside: "work" for what is copied and the folder that this
+# runs from, without which there is nothing to do, "beside" for what can be left out.
+SEEN=()
+held() {
+  ( cd -P -- "$1" && [[ "$(/bin/pwd -P && printf .)" == "$1"$'\n.' ]] && [[ -z "${2:-}" || ( -f "./$2" && ! -L "./$2" ) ]] && stat -c %d:%i -- "./${2:-}" ) 2>/dev/null
+}
+# noted [<anything>]: writes that for the look inside, with it without what can be left out. Without
+# the whole list nothing is started.
+noted() {
+  local entry
+  local -a list=("own $(stat -c %d:%i -- "$OWN") $OWN")
+  for entry in ${SEEN[@]+"${SEEN[@]}"}; do [[ -n "${1:-}" && "$entry" != work* ]] || list+=("$entry"); done
+  { printf '%s\0' "${list[@]}" > "$OWN/seen"; } 2>/dev/null || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
+}
+# settings: in WSL many a ~/.gitconfig leads to that of Windows: that file, and not what lies beside it.
+# Docker gets the place that was looked at, since a link can lead elsewhere by then.
+settings() {
+  local entry file="" path id
+  [[ -n "$WSL" ]] || return 0
+  while LC_ALL=C IFS= read -r -d '' entry; do
+    [[ "$entry" == /* ]] && physical "$entry" file && [[ "$file" == /*/* && -f "$file" ]] && of_windows "$file" && ! again "$file" \
+      && ! a_key "$file" && ! within "$file" ${SHUT[@]+"${SHUT[@]}"} && id="$(held "${file%/*}" "${file##*/}")" && [[ "$id" == *:* ]] || continue
+    for path in "$entry" "$file"; do
+      within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || { mount_ro "$path" "$file"; SEEN+=("beside $id $path"); }
+    done
+  done < <(settings_files)
+}
 # mounts <program> [<argument>…]: what there is inside: the system, what the user's PATH and
 # home name, and what a repository can lie in. Not /run and not /var, where a system keeps
 # what is going on, nor another user's home, nor in WSL what is of Windows, but for what is
@@ -683,31 +720,30 @@ mounts() {
       show "$path"
     done
   done
-  # In WSL many a ~/.gitconfig leads to that of Windows: that file, and not what lies beside it.
-  # Docker gets the place that was looked at, since a link can lead elsewhere by then.
-  [[ -z "$WSL" ]] || while LC_ALL=C IFS= read -r -d '' entry; do
-    [[ "$entry" == /* ]] && physical "$entry" folder && [[ -f "$folder" ]] && of_windows "$folder" && ! again "$folder" \
-      && ! a_key "$folder" && ! within "$folder" ${SHUT[@]+"${SHUT[@]}"} || continue
-    for path in "$entry" "$folder"; do within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || mount_ro "$path" "$folder"; done
-  done < <(settings_files)
   covered
   # On top of that what is at work in there.
   for path in "$FROM" "$here"; do ! within "$path" ${SHUT[@]+"${SHUT[@]}"} || mount_ro "$path"; done
   mount_ro "$OWN"; mounted "$OWN/own"
   for path in "${WRITE[@]}"; do mounted "$path"; done
 }
-# pointed: fills POINTED with the mounts of what the repository names elsewhere: the rest of a linked
-# worktree or a submodule. An agent can have written that, so it is read as text, and nothing of
-# /run, nothing that is closed, and nothing that does not look like a git directory is among it.
-# It is held while it is looked at, and noted in seen for the look inside. Where docker does not
-# like it, or it is another one by then, the wall is built without it.
-#   Of all that only what mounts() has not in AT already, since docker takes no place twice:
-# covered() goes through every folder that is shown, the home among them.
-#   UNSEEN is the repository where it is not shown, for whoever wonders at the end.
+# beside: fills POINTED with the mounts of what can be left out, where docker does not like it or it is
+# another one by then: the files of settings(), and what pointed() finds. Only what mounts() has not in
+# AT already, since docker takes no place twice: covered() goes through every folder that is shown.
 POINTED=() POINTED_AT="" UNSEEN=""
-pointed() {
-  local path line="" real="" id=""
+beside() {
+  local path
   local -A had=()
+  for path in "${!AT[@]}"; do had["$path"]=1; done
+  local -A AT=()
+  settings; pointed; covered
+  for path in "${!AT[@]}"; do [[ -n "${had["$path"]:-}" ]] || POINTED+=(--mount "${AT["$path"]}"); done
+}
+# pointed: what the repository names elsewhere: the rest of a linked worktree or a submodule. An agent
+# can have written that, so it is read as text, and nothing of /run, nothing that is closed, and
+# nothing that does not look like a git directory is among it. It is held while it is looked at.
+#   UNSEEN is the repository where it is not shown, for whoever wonders at the end.
+pointed() {
+  local line="" real="" id=""
   [[ -f "$FROM/.git" ]] && LC_ALL=C IFS= read -r line < <(head -c 4200 -- "$FROM/.git" 2>/dev/null)
   [[ "$line" == 'gitdir: '* ]] || return 0
   line="${line#gitdir: }"; [[ "$line" == /* ]] || line="$FROM/$line"
@@ -720,19 +756,14 @@ pointed() {
   UNSEEN="$real"
   ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && ! again "$real" && ! within "$docker_root" "$real" && _mount_representable ":$real" ":$real" || return 0
   id="$(cd -P -- "$real" 2>/dev/null && [[ "$(/bin/pwd -P)" == "$real" && ( -e HEAD || -L HEAD ) && -d objects ]] && stat -c %d:%i . 2>/dev/null)" && [[ "$id" == *:* ]] || return 0
-  for path in "${!AT[@]}"; do had["$path"]=1; done
-  local -A AT=()
   # Not by show(), which would follow the path once more, and mount where it leads by then as well.
   SHOWN+=("$real") IS+=("$real"); mount_ro "$real"
-  covered
-  for path in "${!AT[@]}"; do [[ -n "${had["$path"]:-}" ]] || POINTED+=(--mount "${AT["$path"]}"); done
-  printf '%s %s\0' "$(stat -c %d:%i -- "$OWN")" "$OWN" "$id" "$real" > "$OWN/seen" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
-  POINTED_AT="$real" UNSEEN=""
+  SEEN+=("beside $id $real") POINTED_AT="$real" UNSEEN=""
 }
 # wall_linux <program> [<argument>…]. What docker says of itself tells whether it can be done
 # on this machine at all, and only that is status 125: never the words of an error.
 wall_linux() {
-  local docker_root image id facts client server kernel where mem="${REPO_HELPER_MEMORY:-4g}"
+  local docker_root image id path real="" facts client server kernel where mem="${REPO_HELPER_MEMORY:-4g}"
   local -a run=() rest=() inside=()
   local newer="It takes Docker 25 and Linux 5.12, or newer."
   command -v docker >/dev/null 2>&1 || later "there is no docker here" "Install it; a launch needs it as well."
@@ -762,7 +793,13 @@ wall_linux() {
   if [[ "$kernel" == *icrosoft* ]]; then WSL=1; windows; fi
   seccomp > "$OWN/seccomp.json" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
   VARS="$(vars_in; umask -p)"
-  mounts "$@"; handed inside; pointed
+  # Before anything of it is mounted.
+  for path in "$FROM" "$here"; do
+    physical "$path" real && id="$(held "$real")" && [[ "$id" == *:* ]] || later "$(_ac_term "$path") is another folder than a moment ago, or cannot be entered"
+    SEEN+=("work $id $path"); [[ "$path" == "$real" ]] || SEEN+=("work $id $real")
+  done
+  mounts "$@"; handed inside; beside
+  noted
   for id in $(id -G); do rest+=(--group-add "$id"); done
   # Root without these could not read what is somebody else's, as it can outside.
   [[ "$(id -u)" != 0 ]] || rest+=(--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID)
@@ -922,7 +959,7 @@ through
 [[ -n "$GO$STOP" || -z "$BOX" ]] || through
 if [[ -z "$GO$STOP" && ${#POINTED[@]} -gt 0 ]]; then
   START=("${WITHOUT[@]}") UNSEEN="$POINTED_AT"
-  rm -f -- "${OWN:?}/seen"
+  noted without
   through
 fi
 
