@@ -86,6 +86,9 @@ check "  … and neither its keys nor its values are printed or noted" '! comman
 check "  … a change behind a megabyte of comments is seen too" '[[ "$said" == "$OTHER" ]]' "$said"
 rm -f "$DOT/sandbox.local.env"; start
 check "  … one that is gone" '[[ "$said" == "SETTINGS: sandbox.local.env is gone since your last start" ]]' "$said"
+ln -s nowhere "$DOT/sandbox.local.env"; start
+check "  … and one that is a link to nothing is there" '[[ "$rc" == 0 && "$said" == "SETTINGS: sandbox.local.env is there now, and was not at your last start" ]]' "$said"
+rm -f "$DOT/sandbox.local.env"; start
 sed -i.bak '/^sandbox.local.env|/d' "$REC"/*; rm -f "$REC"/*.bak; printf '# x\n' > "$DOT/sandbox.local.env"; start
 check "  … and where nothing was noted of it, nothing is said" '[[ -z "$said" ]]' "$said"
 rm -f "$DOT/sandbox.local.env"; start
@@ -168,6 +171,14 @@ for (( i = 0; i < 2500; i++ )); do printf 'n%s.example\n' "$i"; done > "$DOT/all
 check "of a list that is cut a name that is new is said, and none is said to be gone" '[[ "$said" == *"1 name(s) are new in allowlist-domains.d/custom.txt: front.example"* && "$said" != *"gone from"* ]]' "$said"
 printf 'n0.example\n' > "$DOT/allowlist-domains.d/custom.txt"; start; printf '# none\n' > "$DOT/allowlist-domains.d/custom.txt"; start
 check "  … and one that is short again says it as ever" '[[ "$said" == *"1 name(s) are gone from allowlist-domains.d/custom.txt: n0.example"* ]]' "$said"
+cp "$REPO_DIR/sandbox.conf" "$TMP/conf.whole"; { printf 'front-one=ON\n'; cat "$TMP/conf.whole"; for (( i = 0; i < 2100; i++ )); do printf 'comp-%s=ON\n' "$i"; done; } > "$DOT/sandbox.conf"; start
+{ printf 'front-one=OFF\nfront-two=ON\n'; sed 1d "$DOT/sandbox.conf"; } > "$TMP/front"; cp "$TMP/front" "$DOT/sandbox.conf"; start
+check "of a sandbox.conf that is cut the same: what is another is said, and nothing to be gone" \
+  '[[ "$said" == *"front-one was ON at your last start, and is OFF now"* && "$said" == *"front-two was not set at your last start, and is ON now"* && "$said" != *"comp-"* ]]' "$said"
+cp "$TMP/conf.whole" "$DOT/sandbox.conf"; start
+check "  … nor at the first start at which it is short again" '[[ "$rc" == 0 && "$said" != *comp-* && "$said" != *front-* ]]' "$(head -3 <<<"$said")"
+printf 'last-one=ON\n' >> "$DOT/sandbox.conf"; start; cp "$TMP/conf.whole" "$DOT/sandbox.conf"; start
+check "  … and after that what is gone is said as ever" '[[ "$said" == "SETTINGS: last-one was ON at your last start, and is not set now (sandbox.conf)" ]]' "$said"
 env_is "${BASE[@]}"; start; for f in "$REC"/*; do sed -i.bak '$d' "$f"; rm -f "$f.bak"; done; env_is "${OPEN[@]}"; start
 check "a record that was cut short is said, and not taken for a first start" '[[ "$rc" == 0 && "$said" == "SETTINGS: what was noted at your last start cannot be read, so what changed since then is not known." ]]' "$said"
 start; check "  … and is whole again after that" '[[ -z "$said" ]]' "$said"
@@ -202,6 +213,13 @@ else
   mkdir "$REC"; chmod 500 "$REC"; : > "$TMP/runs"; start; chmod 700 "$REC"
   check "  … and so where it cannot be written, with one note" '[[ "$rc" == 0 && -s "$TMP/runs" && "$(command grep -c NOTE: <<<"$said")" == 1 ]]' "rc=$rc $said"
 fi
+if [[ -c /dev/full ]]; then
+  rm -rf "${REC:?}"; env_is "${BASE[@]}"; start; cp "$REC"/* "$TMP/rec"; env_is "${OPEN[@]}"; REAL_MKTEMP="$(command -v mktemp)"; export REAL_MKTEMP
+  printf '#!/bin/sh\nout="$("$REAL_MKTEMP" "$@")" || exit\ncase "$out" in */.settings/.new.*) rm -f "$out"; ln -s /dev/full "$out" ;; esac\nprintf "%%s\\n" "$out"\n' > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; start; rm -f "$TMP/bin/mktemp"
+  check "  … and on a full disk: the record stays as it was, with nothing half written beside it" \
+    '[[ "$rc" == 0 && "$said" == *"NOTE: the settings of this start could not be noted"* && "$(ls -A "$REC" | wc -l | tr -d " ")" == 1 ]] && cmp -s "$TMP/rec" "$REC"/*' "rc=$rc $said $(ls -A "$REC")"
+  rm -rf "${REC:?}"
+else printf 'SKIP: a full disk (no /dev/full here)\n'; fi
 : > "$DOT/sandbox.env"; rm "$DOT/sandbox.env"; start SANDBOX_MODE=open
 check "a setup with no sandbox.env starts as before" '[[ "$rc" == 0 ]]' "rc=$rc $(tail -3 "$TMP/out")"
 # With nothing set anywhere the record is empty, and the second start read a name in it that
