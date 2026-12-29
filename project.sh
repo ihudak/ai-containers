@@ -2062,8 +2062,13 @@ cmd_mv() {
   fi
   local src_dot="$old_dot"; if (( moved )); then src_dot="$new_dot"; fi
   _prj_prefix_check "$src_dot" mv "$old_root" "$new_root"
-  # brought [<name>]: git has that file of the setup, where it is or where it was.
-  brought() { _proj_brought "$src_dot" "$@" || { (( moved )) && [[ -d "$old_root" ]] && _proj_brought "$old_dot" "$@"; }; }
+  # brought [<name>]: git has that file of the setup, where it is or where it was. In a folder that
+  # is a link it is that link which counts, and it can only be seen where the setup is now.
+  brought() {
+    local n="${1:-sandbox.local.env}"
+    if [[ "$n" == */* && -L "$src_dot/${n%%/*}" ]]; then n="${n%%/*}"; fi
+    _proj_brought "$src_dot" "$n" || { (( moved )) && [[ -d "$old_root" ]] && _proj_brought "$old_dot" "$n"; }
+  }
   # A branch can bring sandbox.local.env (git add -f): what containers get of this machine, and
   # where they work. The move would make its word this person's, out of git's sight, and where
   # no branch comes by any more to take it back.
@@ -2086,7 +2091,7 @@ cmd_mv() {
   # The other scripts that git has would run on this machine at the next launch, as a branch left
   # them. A sync puts the ones from here in their place, which is done at the end. What it leaves,
   # and a launch or a build uses, is named. Only of what is not as it is here is git asked.
-  local -a scripts=() besides=() engine=()
+  local -a scripts=() besides=() lists=() engine=()
   local -A ours=()
   local x scripts_have="git has" form_was=""
   proj_git_form "$src_dot" form_was || form_was=""
@@ -2108,8 +2113,10 @@ cmd_mv() {
   for x in "$src_dot"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/* "$src_dot/container.env"; do
     [[ -e "$x" || -L "$x" ]] || continue
     x="${x#"$src_dot/"}"
-    # One's own allowlists are the team's where the form has them, and else a branch's.
-    if [[ -z "${ours["$x"]:-}" && ( "$x" != */custom.txt || "$form_was" != *+allowlists ) ]] && (( ${#besides[@]} < 50 )) && brought "$x"; then besides+=("$x"); fi
+    [[ -z "${ours["$x"]:-}" ]] && (( ${#besides[@]} < 50 )) && brought "$x" || continue
+    # One's own allowlists are the team's where the form has them. But a branch can write that
+    # form as well, so they are named there too, in other words.
+    if [[ "$x" == allowlist-*.d/custom.txt && "$form_was" == *+allowlists ]]; then lists+=("$x"); else besides+=("$x"); fi
   done
   # What the launcher resolves against the launch directory ($PWD, the
   # .ai-containers that moves) would name another directory after the move, or
@@ -2512,6 +2519,10 @@ cmd_mv() {
     printf '  scripts     %s %d that are not as they are here, as in any project that was not synced for a while:\n' "$scripts_have" "${#scripts[@]}"
     printf '              %s. The ones from here take their place after the move (./sync-to-projects.sh)\n' "$(_prj_names "${scripts[@]}")"
   fi
+  if (( ${#lists[@]} )); then
+    printf '  allowlists  git has these of the project'"'"'s own, which go along: %s.\n' "$(_prj_names "${lists[@]}")"
+    printf '              What stands in them is let through the firewall.\n'
+  fi
   if (( ${#besides[@]} )); then
     printf 'WARNING: git has, or can have, %s file(s) that are not from ai-containers, and that a launch or a build\n' "$( (( ${#besides[@]} < 50 )) && printf '%s' "${#besides[@]}" || printf '50 or more')"
     printf '         uses: %s. They go along, and a sync leaves them. Look at them before you launch.\n' "$(_prj_names "${besides[@]}")"
@@ -2753,7 +2764,8 @@ cmd_mv() {
   local unsynced=""
   say_unsynced() {
     printf 'ERROR: the scripts in %s are still those that git has. The move itself is done, but do\n' "$t_ndot" >&2
-    printf '       not launch there before this has gone through: ./sync-to-projects.sh %s\n' "$q_new" >&2
+    printf '       not launch there, and leave git in the old place as it is, before this has gone through:\n' >&2
+    printf '         ./sync-to-projects.sh %s\n' "$q_new" >&2
   }
   if (( ${#scripts[@]} )); then
     printf 'Putting the scripts from here in the place of those that git has:\n'
@@ -2789,7 +2801,8 @@ cmd_mv() {
   #    stays, since build.sh's check walks up from the old .ai-containers to the
   #    nearest directory there is, and refuses where that is empty (a drive not
   #    mounted looks so) — the old root kept empty would be that directory.
-  if (( rm_old_root && ! leftover )); then
+  #    Nor while the scripts are not from here yet: where git has them is how a run again tells.
+  if (( rm_old_root && ! leftover )) && [[ -z "$unsynced" ]]; then
     if [[ -d "$old_root" && ! -L "$old_root" ]] && rmdir -- "$old_root" 2>/dev/null; then
       printf 'Removed the empty directory %s.\n' "$t_old"
     else
@@ -2805,7 +2818,8 @@ cmd_mv() {
       "$(_ac_term "$img")" "$(_ac_term "$img")"
   fi
   # 8. A repository the old root is, which recorded the files that moved.
-  if [[ -d "$old_root" ]] && _prj_tracks_dot "$old_root"; then
+  #    The commands that take them out of git come once the scripts are from here, as above.
+  if [[ -z "$unsynced" && -d "$old_root" ]] && _prj_tracks_dot "$old_root"; then
     printf 'NOTE: %s'"'"'s repository tracks .ai-containers/; those files now show as deleted there.\n' "$t_old"
     printf '      To commit that:\n'
     local gd="" cdir=""

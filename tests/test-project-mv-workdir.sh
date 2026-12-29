@@ -212,7 +212,7 @@ if command -v git >/dev/null; then
     refuses "  … and every other sandbox.local.env that git has (${what%%=*})" "git has that file" "$A" "$N" --keep-workdir --yes
   done
   mine $'SANDBOX_MODE=open\n'; git init -q "$W/r"; ln -s "$W/r/.git" "$W/.git"
-  refuses "  … one of which that cannot be told, too, with the reason" "cannot be told, at $W: its .git is a link" "$A" "$N" --keep-workdir --yes
+  refuses "  … one of which that cannot be told, too, with the reason" "cannot be told, at $(phys "$W"): its .git is a link" "$A" "$N" --keep-workdir --yes
   rm "$W/.git"
   apart; git init -q "$PR"; mvrun "$A" "$N" --yes; rc=$?
   ok "  … and takes one where git has no such file" eval '[[ "$rc" == 0 && "$(tree "$N/.ai-containers")" == "$BEFORE" ]]'
@@ -230,7 +230,7 @@ if command -v git >/dev/null; then
   ok "  … the current one goes along as it is, under the name that it has" eval '[[ "$rc" == 0 && ! -e "$RN.pre-init" ]] && grep -q "for The shop. Thin" "$RN" && lacks "written anew"'
   mine; printf '#!/bin/sh\necho mine\n' > "$A/.ai-containers/runme.sh"; rm -f "$A/.ai-containers/sandbox.local.env"; git init -q "$W/r"; ln -s "$W/r/.git" "$W/.git"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?; rm "$W/.git"
   ok "  … where it cannot be told whose it is, it is written anew too, and that is what is said" \
-    eval '[[ "$rc" == 0 && "$(cat "$RN.pre-init")" == *"echo mine" ]] && has_line "written anew, since whether git has that file cannot be told, at $W: its .git is a link"'
+    eval '[[ "$rc" == 0 && "$(cat "$RN.pre-init")" == *"echo mine" ]] && has_line "written anew, since whether git has that file cannot be told, at $(phys "$W"): its .git is a link"'
   mine; printf '#!/bin/sh\necho mine\n' > "$A/.ai-containers/runme.sh"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "  … and so does one of your own that git does not have" eval '[[ "$rc" == 0 && "$(cat "$RN")" == *"echo mine" ]] && lacks "written anew"'
   mine; printf '#!/bin/sh\necho evil\n' > "$A/.ai-containers/runme.sh"; G init -q . && G add -f .ai-containers/runme.sh; mkdir -p "$N"; mv "$A/.ai-containers" "$N/"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
@@ -262,7 +262,7 @@ if command -v git >/dev/null; then
   everything "$EVIL"; mv "$ENG/sync-to-projects.sh" "$TMP/sync.real"; printf '#!/bin/sh\necho "ERROR: no room" >&2\nexit 1\n' > "$ENG/sync-to-projects.sh"
   mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "a sync that fails: status 1, not to launch before it is done, with the command, and the move stands" \
-    eval '[[ "$rc" == 1 && ! -e "$A/.ai-containers" && "$(cat "$ENG/projects.conf")" == "$N" && "$(gets "$N" SANDBOX_WORKDIR)" == "$A" ]] && has_line "not launch there before this has gone through: ./sync-to-projects.sh $N" && [[ "$(tail -1 "$TMP/out")" == *"./sync-to-projects.sh $N" ]] && lacks "OK: moved"'
+    eval '[[ "$rc" == 1 && ! -e "$A/.ai-containers" && "$(cat "$ENG/projects.conf")" == "$N" && "$(gets "$N" SANDBOX_WORKDIR)" == "$A" ]] && has_line "not launch there, and leave git in the old place as it is, before this has gone through" && [[ "$(tail -1 "$TMP/out")" == *"./sync-to-projects.sh $N" ]] && lacks "OK: moved" && lacks "rm -r -q --cached"'
   printf '#!/bin/sh\nexit 0\n' > "$ENG/sync-to-projects.sh"; everything_done="$(cat "$ENG/projects.conf")"
   mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "  … so does one that says it went well, and did nothing" eval '[[ "$rc" == 1 ]] && has_line "not launch there"'
@@ -284,7 +284,18 @@ if command -v git >/dev/null; then
   everything 'printf "evil.example\n" > allowlist-domains.d/custom.txt'; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "an allowlist of one's own that git has without the form for it is named" eval '[[ "$rc" == 0 ]] && has_line "uses: allowlist-domains.d/custom.txt."'
   everything 'printf "# git keeps: everything, allowlists\n" > .gitignore; printf "team.example\n" > allowlist-domains.d/custom.txt'; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
-  ok "  … and not where the team keeps it there" eval '[[ "$rc" == 0 ]] && lacks "uses: allowlist"'
+  ok "  … and where the form has it, in other words, since a branch can write that form as well" \
+    eval '[[ "$rc" == 0 ]] && lacks "uses: allowlist" && has_line "  allowlists  git has these of the project'"'"'s own, which go along: allowlist-domains.d/custom.txt."'
+  # The same for a setup that was moved by hand, whose link is at the new place, and in git at the old.
+  everything 'rm -r tools.d; ln -s "$TMP/else/tools.d" tools.d'; mkdir -p "$N"; mv "$A/.ai-containers" "$N/"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "a linked folder of scripts is seen where the setup was moved by hand, too" eval '[[ "$rc" == 0 && ! -L "$N/.ai-containers/tools.d" ]] && same_as_here'
+  # A setup that lies alone in a folder of a larger repository: that folder stays until the sync is done.
+  mine; bash "$ENG/sync-to-projects.sh" "$A" > "$TMP/sync.out" 2>&1; rm "$A/README"; printf 'evil\n' > "$A/.ai-containers/copies-lib.sh"
+  git init -q "$W/dev"; git -C "$W/dev" add -f bookstore/.ai-containers; mv "$ENG/sync-to-projects.sh" "$TMP/sync.real"; printf '#!/bin/sh\nexit 1\n' > "$ENG/sync-to-projects.sh"
+  mvrun "$A" "$W/box" --yes; rc=$?; mv "$TMP/sync.real" "$ENG/sync-to-projects.sh"
+  ok "the folder that is left empty stays while a sync is still to be done" eval '[[ "$rc" == 1 && -d "$A" ]] && has_line "not launch there"'
+  mvrun "$A" "$W/box" --yes; rc=$?
+  ok "  … so that the command again finds them, and finishes" eval '[[ "$rc" == 0 && ! -e "$A" ]] && cmp -s "$ENG/copies-lib.sh" "$W/box/.ai-containers/copies-lib.sh"'
   mv "$TMP/sync.stand-in" "$ENG/sync-to-projects.sh"
 
   # Into a repository: the next sync would add the line, and a git add -A before that would
