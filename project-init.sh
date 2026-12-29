@@ -975,8 +975,10 @@ if [[ -n "$clone" ]]; then
     if [[ "$clone_form" == *+allowlists ]]; then
       if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$init_tmp/list" 4194304; then
         mapfile -t -O "${#team_names[@]}" team_names < <(LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$init_tmp/list" | LC_ALL=C tr -cd '[:print:]\n')
+        continue
       fi
-      continue
+      # One that cannot be shown is not the team's word either: a link, or no file.
+      init_brought "$d/custom.txt"; rm -rf -- "$f"; continue
     fi
     rc=1
     if _proj_gitdir "$project_path" gd && _proj_common "$gd" cdir; then

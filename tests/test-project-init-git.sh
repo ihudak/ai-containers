@@ -160,6 +160,8 @@ shared settings; mkdir -p "$W/mine"; printf 'precious\n' > "$W/mine/custom.txt";
 check "  … a link in the place of its folder is not followed" '[[ "$rc" == 0 && "$(cat "$W/mine/custom.txt")" == precious && "$(ls -A "$W/mine")" == custom.txt && ! -L "$DOT/allowlist-domains.d" ]]' "rc=$rc $(ls -A "$W/mine") $out"
 LISTS=1; shared settings; LISTS=""; wiz "" "$P"
 check "the team's own allowlists are named, since they open the firewall" 'has "  The allowlists that came with it let 1 name(s) of the team'"'"'s through the firewall: intern.example"' "$out"
+BRINGS='ln -sf ../../secret.txt .ai-containers/allowlist-domains.d/custom.txt; printf "hidden.example\n" > secret.txt; git add -f .ai-containers/allowlist-domains.d/custom.txt secret.txt'; LISTS=1; shared settings; LISTS="" BRINGS=""; wiz "" "$P"
+check "  … one that is a link is not taken over" '[[ "$rc" == 0 && ! -L "$DOT/allowlist-domains.d/custom.txt" ]] && ! command grep -q hidden "$DOT/allowlist-domains.d/custom.txt" && says "NOTE: .ai-containers/allowlist-domains.d/custom.txt came with the repository"' "rc=$rc $(ls -l "$DOT/allowlist-domains.d/custom.txt") $out"
 
 shared settings; stops "--separate is refused for a clone, whose settings are in the project" "settings are in the project" --separate "$P"
 shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"

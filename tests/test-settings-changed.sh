@@ -61,6 +61,17 @@ start; check "  … and it is said at the first start where it counts" '[[ "$sai
 env_is "${BASE[@]}"; start; env_is "${BASE[@]}" EXTRA_MOUNTS=/etc "PREVIEW_PORTS=$(printf '3\033[31m')"; start
 check "a line that the loader ignores is no setting" '[[ -z "$said" ]]' "$said"
 
+# The file is read as the launch reads it: in the user's language too, where more than ASCII
+# counts as a blank, and past a NUL.
+utf8="$(locale -a 2>/dev/null | command grep -iE '^(C|en_US)\.utf-?8$' | head -1)"
+env_is "${BASE[@]}"; start; printf 'IMAGE_NAME=shop\n\xe2\x80\x83SANDBOX_MODE=open\nCONTAINER_MEMORY=4g\n' > "$DOT/sandbox.env"
+( cd "$DOT" && LC_ALL="${utf8:-C}" bash -c 'source ./sandbox-common.sh; printf "%s" "${SANDBOX_MODE:-unset}"' ) > "$TMP/mode" 2>/dev/null; start LC_ALL="${utf8:-C}"
+if [[ "$(cat "$TMP/mode")" == open ]]; then check "a line behind a wide blank is seen, where the launch takes it" '[[ "$said" == *"SANDBOX_MODE was restricted"*"is open now"* ]]' "$said"
+else printf 'SKIP: a line behind a wide blank (no language here in which it is one)\n'; fi
+env_is "${BASE[@]}"; start; printf 'IMAGE_NAME=shop\nSANDBOX_\0MODE=open\nCONTAINER_MEMORY=4g\n' > "$DOT/sandbox.env"; start
+check "  … and one with a NUL in its name" '[[ "$said" == *"SANDBOX_MODE was restricted"*"is open now"* ]]' "$said"
+env_is "${BASE[@]}"; start
+
 # ── sandbox.conf ─────────────────────────────────────────────────────────────
 env_is "${BASE[@]}"; start; printf 'brand-new=OFF\nother-new=\n' >> "$DOT/sandbox.conf"; start
 check "a component that a sync adds, switched off, is no news" '[[ -z "$said" ]]' "$said"
@@ -83,7 +94,11 @@ raw() { LC_ALL=C command grep -aq $'\033\\|\xe2\x80\xae' <<<"$1"; }     # an esc
 check "nothing reaches the terminal as it is" '[[ "$said" == *"are new in"*"c?[31m.example"* ]] && ! raw "$said"' "$(cat -v <<<"$said")"
 cp "$REPO_DIR/sandbox.conf" "$DOT/sandbox.conf"; printf '# names\n' > "$DOT/allowlist-domains.d/custom.txt"; start
 for i in {10..60}; do printf 'comp-%s=ON\n' "$i"; done >> "$DOT/sandbox.conf"; start
-check "twenty lines at most, and then how many" '[[ "$(wc -l <<<"$said" | tr -d " ")" == 21 && "$said" == *"SETTINGS: … and 31 more"* ]]' "$(tail -2 <<<"$said")"
+check "twenty components at most, and then how many" '[[ "$(wc -l <<<"$said" | tr -d " ")" == 21 && "$said" == *"SETTINGS: … and 31 more in sandbox.conf" ]]' "$(tail -2 <<<"$said")"
+# A branch can fill the list, so nothing that opens the container stands behind it.
+env_is "${BASE[@]}"; start
+for i in {110..160}; do printf 'comp-%s=ON\n' "$i"; done >> "$DOT/sandbox.conf"; printf 'z.example\n' >> "$DOT/allowlist-domains.d/custom.txt"; env_is IMAGE_NAME=shop SANDBOX_MODE=discovery CONTAINER_MEMORY=4g; start
+check "  … behind the mode and the names of the allowlists" '[[ "$(sed -n 1p <<<"$said")" == *"SANDBOX_MODE was restricted"* && "$(sed -n 2p <<<"$said")" == *"new in allowlist-domains.d/custom.txt: z.example" ]]' "$(head -3 <<<"$said")"
 
 # ── The record ───────────────────────────────────────────────────────────────
 cp "$REC"/* "$TMP/rec"; env_is IMAGE_NAME=shop SANDBOX_MODE=open CONTAINER_MEMORY=4g
