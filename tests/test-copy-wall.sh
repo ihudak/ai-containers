@@ -509,7 +509,8 @@ NAMED
   git config --file "$settings" --unset include.path; echo '*.x' > "$HOME/.ssh/list"
   # Two files of the user's own, of which git reads both.
   printf '[core]\n\texcludesFile = %s\n' "$HOME/.ssh/list" > "$HOME/.config/git/config"; printf '[core]\n\tabbrev = 9\n' > "$HOME/.gitconfig"
-  program 'mkdir "$1"'; OUT="$(unset GIT_CONFIG_GLOBAL; PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  # (Without that variable the folder of its file, which has the values for a program too, is not shown.)
+  program ''; echo 'mkdir "$1"' > "$P"; OUT="$(unset GIT_CONFIG_GLOBAL; PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
   is "ignoring: named by the first of the user's two files" "0 1" "$RC $(grep -c 'what git ignores' "$TMP/err")"
   rm -rf "${HOME:?}"/{data,list,theirs,.ssh/list,.gitconfig,.config/git} "$far/tree/data"
   # The other way round: what is closed stays so, whatever is named, also where that has all
