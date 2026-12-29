@@ -592,9 +592,13 @@ mounts() {
 # a linked worktree or a submodule, and objects that it borrows. An agent can have written
 # that, so it is read as text, it is little, nothing of /run and nothing that is closed is
 # among it, and where docker does not like it the wall is built without it.
+#   Of all that only what mounts() has not in AT already, since docker takes no place twice:
+# covered() goes through every folder that is shown, the home among them.
 POINTED=()
 pointed() {
   local path line real count=0
+  local -A had=()
+  for path in "${!AT[@]}"; do had["$path"]=1; done
   local -A AT=()
   for path in "$FROM/.git" "$FROM/.git/objects/info/alternates"; do
     [[ -f "$path" ]] || continue
@@ -607,7 +611,7 @@ pointed() {
     done < <(head -c 4200 "$path" 2>/dev/null)
   done
   (( ${#AT[@]} == 0 )) || covered
-  handed POINTED
+  for path in "${!AT[@]}"; do [[ -n "${had["$path"]:-}" ]] || POINTED+=(--mount "${AT["$path"]}"); done
 }
 # wall_linux <program> [<argument>…]. What docker says of itself tells whether it can be done
 # on this machine at all, and only that is status 125: never the words of an error.
