@@ -2377,6 +2377,56 @@ for f in "" /.git /.git/commondir; do
 done
 (( made > 0 )) && pass "whose: there were copies all the same" || fail "whose: there was no copy at all: $(said)"
 
+# By chance that meets a moment between two steps once in some hundred runs. So here .git, or its
+# refs alone, is away at each moment at which a folder is entered: from the end of one program that
+# the script calls to the next. That is where the next one is stat, which is asked about a folder
+# once it is held, or a head before it, which starts beside that and writes down what is found. A
+# folder is asked before and after it is read, and moving refs changes .git: so refs is away for
+# some calls, over both questions.
+#   The server's branch is in packed-refs at the state of the clone, and newer in refs/ by a push:
+# without refs/ the older state looked like all there is, and the copy was made of that, with
+# status 0. The hooks were missing without a word in the same way.
+world steps; commit_in "$O" mine.txt; g "$O" push -q origin main; printf '#!/bin/sh\n' > "$O/.git/hooks/pre-commit"; chmod +x "$O/.git/hooks/pre-commit"
+[[ -f "$O/.git/packed-refs" && -f "$O/.git/refs/remotes/origin/main" ]] || { printf 'SCAFFOLD-FAILED: steps: the branch is not in both places\n'; exit 1; }
+STEPS="$TMP/steps"; mkdir -p "$STEPS/bin"; tip="$(git -C "$O" rev-parse HEAD)"
+for f in head mkdir stat wc; do
+  # Each notes its call, puts back what is away, and is the real one; after the call that is asked
+  # for it takes it away. One at a time: a folder is a lock that every system has. The names are its own: the
+  # script hands awk some of its variables.
+  cat > "$STEPS/bin/$f" <<STEP
+#!/bin/bash
+until /bin/mkdir "$STEPS/lock" 2>/dev/null; do /bin/sleep 0.002; done
+step_n=\$(( \$(/bin/cat "$STEPS/n") + 1 )); echo "\$step_n" > "$STEPS/n"; echo "\$step_n $f" >> "$STEPS/calls"; . "$STEPS/what"
+[[ ! -e "$STEPS/away" || "\$step_n" -lt "\$step_back" ]] || /bin/mv "$STEPS/away" "$O/\$step_away"
+/bin/rmdir "$STEPS/lock"
+[[ "\$step_n" == "\$step_at" ]] || exec "$(command -v "$f")" "\$@"
+"$(command -v "$f")" "\$@"; step_rc=\$?
+/bin/mv "$O/\$step_away" "$STEPS/away"
+exit "\$step_rc"
+STEP
+  chmod +x "$STEPS/bin/$f"
+done
+step() {  # <what is away> <after which call> [<for how many calls>]
+  printf 'step_away=%q step_at=%q step_back=%q\n' "$1" "$2" "$(( $2 + ${3:-1} ))" > "$STEPS/what"; echo 0 > "$STEPS/n"; : > "$STEPS/calls"
+  C="$TMP/copies/steps.$(( ++RUNS ))" S="$TMP/copies/steps.$RUNS.side"
+  PATH="$STEPS/bin:$PATH" p_timeout 120 "$SCRIPT" --for-container="$S" "$O" "$C" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  [[ ! -e "$STEPS/away" ]] || mv "$STEPS/away" "$O/$1"
+}
+step .git 0; is "steps: with nothing away there is a copy" "0 $tip" "$RC $(git -C "$C" rev-parse HEAD 2>&1)"
+moments="$(awk '$2 == "stat" { n = last == "head" ? $1 - 2 : $1 - 1; if (n > 0) print n } { last = $2 }' "$STEPS/calls" | sort -nu)"
+for f in .git .git/refs; do
+  n=0 made=0 bad="" long=1; [[ "$f" == .git ]] || long=9
+  for i in $moments; do
+    step "$f" "$i" "$long"; n=$(( n + 1 ))
+    if [[ "$RC" == 0 ]]; then
+      made=$(( made + 1 ))
+      [[ "$(git -C "$C" rev-parse HEAD refs/remotes/origin/main 2>&1 | tr '\n' ' ')" == "$tip $tip " && "$(cat "$C/mine.txt" 2>&1)" == mine.txt && -x "$S/hooks/pre-commit" ]] || bad+="; after call $i: a copy that is not whole"
+    elif [[ -e "$C" || -e "$S" ]]; then bad+="; after call $i: half a copy is left"; fi
+    chmod -R u+rwX "$C" "$S" 2>/dev/null; rm -rf "${C:?}" "${S:?}"
+  done
+  (( n >= 20 && made > 0 )) && [[ -z "$bad" ]] && pass "steps: $f is away at each of $n moments: a whole copy, or none" || fail "steps: $f is away at each of $n moments, with $made copies${bad}"
+done
+
 world partial_from; mkdir "$O/d"; for f in 1 2 3; do commit_in "$O" "d/$f" "$f"; done; commit_in "$O" a.txt later; g "$O" push -q origin main; git -C "$R" config uploadpack.allowFilter true
 O="$TMP/orig/partial"; clone "file://$R" "$O" --filter=blob:none
 make

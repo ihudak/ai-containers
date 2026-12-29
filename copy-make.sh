@@ -48,6 +48,9 @@
 #     gives a change after the question another time than one before it. macOS's does. Linux
 #     goes by a tick of some milliseconds, so there is a pause after the question, and a
 #     longer one where a disk keeps whole seconds, or stat shows no others.
+#       A single file of git's that is away over both questions, packed-refs or HEAD say, counts
+#     as one that the repository does not have: git itself puts a new one in its place by a
+#     rename, so only somebody else takes one away.
 #       git reads what was copied, in a stand-in for the git directory with settings written
 #     here, as in copy-judge.sh. Some things it opens in place: HEAD, for the user's settings
 #     that ask where they are; a file of the user's own settings, should that lie in the
@@ -894,6 +897,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 #   ANOTHER  folders of another version control than git, for ignored files;
 #   LINKED   links, where they are not to come;  REPOS  the places of the repositories;
 #   WENT     folders that were seen, or are in FOLDERS, and were away when their turn came;
+#   AWAY     directories of git's own that were away at each try, though they had been looked at;
 #   unread   the first that could not be read, and UNREAD how many there are;
 #   LISTS    folders with files whose access lists the copy's disk does not take;
 #   MADE_AT  the folders in the copy, each with its mode in MADE_MODE, for modes();
@@ -903,7 +907,7 @@ job() {  # <folder> <place> [<name> <its name there>]…; with / for the second,
 # before those of the folders in it, which are not looked at until it was quiet. For
 # where the copy's disk takes two names for one, as macOS's do with x and X, a file of
 # the second name would else be written through a link of the first.
-WITHIN=() TRIES=8 HOLES="" FOLDERS=() LIMIT="" SKIP="" STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() DEEPEST=250 LONGEST=4095 unread="" UNREAD=0 LISTS=()
+WITHIN=() TRIES=8 HOLES="" FOLDERS=() LIMIT="" SKIP="" STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() AWAY=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() DEEPEST=250 LONGEST=4095 unread="" UNREAD=0 LISTS=()
 [[ "$OSTYPE" != darwin* ]] || LONGEST=1023
 MADE_MODE=() MADE_AT=() WHOLE=()
 # mounted: sets OTHER_DISK to the folders in the original that another disk is mounted at: none
@@ -930,7 +934,7 @@ haul() {
   local w n p at to record kind text goal steps fatal="" failed first=1 last ended workers letters
   local -a now=("${!JOB_AT[@]}") next=() pids=() places=() TWICE=() found_at=() found_to=()
   local -A twice=()
-  STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() unread="" UNREAD=0
+  STILL=() OUT=() SAME=() ODD=() LINKED=() WENT=() AWAY=() REPOS=() DEEP=() FAR=() CROWD=() ANOTHER=() unread="" UNREAD=0
   while (( ${#now[@]} > 0 )); do
     ! too_many 0 0 || return 1
     ! late || { because "$(so_long "${JOB_AT[now[0]]}")"; return 1; }
@@ -986,7 +990,7 @@ haul() {
           absent) [[ -z "${FOLDERS[text]:-}" ]] || WENT+=("$at/${NAMES[text]}") ;;
           gone|out)
             [[ -n "${TOPS[$to]:-}" ]] || empty "$to"
-            if [[ "$kind" == out ]]; then OUT+=("$at"); elif seen "$n"; then WENT+=("$at"); fi ;;
+            if [[ "$kind" == out ]]; then OUT+=("$at"); elif of_git "$n"; then AWAY+=("$at"); elif seen "$n"; then WENT+=("$at"); fi ;;
           repository) empty "$to"; REPOS+=("$to") ;;
           worktree) empty "$to" ;;
         esac
@@ -1026,9 +1030,15 @@ carry() {
   done
   carry_held
 }
-# seen <job>: whether it was a folder just now: when the one it is in was quiet, or when git
-# named ignored files in it.
-seen() { [[ "${JOB_COUNT[$1]}" == -2 || ( -n "$HOLES" && "${JOB_COUNT[$1]}" -ge 0 ) ]]; }
+# seen <job>: whether it was a folder just now: when the one it is in was quiet, when git
+# named ignored files in it, or as one of git's own directories.
+seen() { [[ "${JOB_COUNT[$1]}" == -2 || ( -n "$HOLES" && "${JOB_COUNT[$1]}" -ge 0 ) ]] || of_git "$1"; }
+# of_git <job>: whether it is for some things in a directory of git's that is there, or nobody
+# would ask for these. Only objects/info need not be. Its path can be without a folder for a
+# moment, or lead elsewhere, where a container moves .git. Taken for a directory without these
+# things, that was a copy without a word of what lacked: of refs/, whose branches packed-refs has at
+# an older state, or of the hooks.
+of_git() { [[ -z "$HOLES" && "${JOB_COUNT[$1]}" -ge 0 && "${JOB_AT[$1]}" != */objects/info ]]; }
 # was_there <job>, for carry(): whether it was seen, and has tries left. One that npm
 # replaces is away for a moment.
 was_there() { seen "$1" && (( JOB_TRY[$1] + 1 < TRIES )); }
@@ -1271,6 +1281,7 @@ git_haul() {
   local -a WITHIN=("${HELD[@]}")
   haul || return 1
   [[ -z "$unread" ]] || { because "$unread"; return 1; }
+  (( ${#AWAY[@]} == 0 )) || { because "$(shown "${AWAY[0]}") is away, or comes and goes; try again once nobody moves it"; return 1; }
 }
 # whole: 1, with a word in $ERR, where something did not come that there is no copy without.
 whole() {
@@ -1911,12 +1922,14 @@ not_run() {
 # The single refs come before the packed ones, as git reads them: one that is packed
 # meanwhile is in both, not in neither. What a linked worktree has for itself comes from
 # its own git directory, $gd. There is a copy without info/ and hooks/, but not without any
-# other of these. Nor is there one with objects that lie in another repository or behind a link:
+# other of these; and git takes none for a repository that has no refs, so nobody has one without,
+# but for a moment. Nor is there one with objects that lie in another repository or behind a link:
 # a container can have named any repository of the host's there.
 gather() {
   local SKIP=locked LIMIT=4096 p place hook
   no_jobs; job "$common" "$stand" refs refs
-  git_haul && whole && way_to "$stand/refs" || failed "the branches and tags cannot be read: $(reason)"
+  git_haul && whole && { ! is_free "$stand/refs" || { because "$(shown "$common/refs") is away, or comes and goes; try again once nobody moves it"; false; }; } \
+    || failed "the branches and tags cannot be read: $(reason)"
   for p in objects objects/info; do [[ ! -L "$common/$p" ]] || { a_link "$common/$p"; refuse "the objects cannot be copied: $(reason)"; }; done
   SKIP=no_rules LIMIT=1024
   no_jobs; job "$common" "$stand" config own info info; job "$common/objects/info" "$stand/objects" alternates alternates
