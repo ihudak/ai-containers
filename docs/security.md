@@ -42,7 +42,15 @@ When the second launch ends, a `WARNING:` names these folders and gives the comm
 rmdir .git/commondir .git/config.worktree .git/FETCH_HEAD
 ```
 
-Nothing of your work is lost. To avoid it, give no container a folder above repositories that other containers use. Whether Docker Desktop on a Mac makes such folders too has not been tried.
+**If the link is gone and a launch is still refused.** Docker Desktop remembers where a path led when it first saw it, until Docker Desktop is restarted. So every launch from that folder ends with `is not the directory it was checked as`, although nothing is wrong with the folder any more. No container gets the wrong folder. But each of these launches can make the empty folders again, and nothing is said about them. Restart Docker Desktop from its own menu. Then look for the empty folders: the message ends with `got`, and two numbers. The second one belongs to the folder that Docker showed. With `698852`, for example, this finds it:
+
+```bash
+find ~ -xdev -inum 698852 -type d
+```
+
+If there is a `.git` with the empty folders in it, or an empty `.ai-containers` of the user root, remove them there with `rmdir`.
+
+Nothing of your work is lost. To avoid all this, give no container a folder above repositories that other containers use. Whether Docker Desktop on a Mac makes such folders too has not been tried.
 
 ## Container copies
 

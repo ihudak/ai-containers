@@ -146,7 +146,7 @@ if [[ "${1:-}" == --inside ]]; then
       case "$kind$same" in
         own1) numbers_hold=1 ;;
         own|work1|beside1) ;;
-        work) [[ -z "$numbers_hold" ]] || no "what is to be copied, or the launcher's own folder, is another folder than a moment ago" ;;
+        work) [[ -z "$numbers_hold" ]] || no "what is to be copied, or the launcher's own folder, is another folder than a moment ago$( [[ "$(uname -r)" != *icrosoft* ]] || printf ' (if it stays so, restart Docker Desktop: it can still show what a link led to that was there before)' )" ;;
         *) no "what is shown beside it is not what it was" ;;
       esac
     done < "${own%/own}/seen"
