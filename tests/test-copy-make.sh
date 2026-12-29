@@ -1257,10 +1257,12 @@ is "many_lfs: all are there, and nothing is said" "0 600 " "$RC $(find "$C/.git/
 # A file of holes says that it is as long as anybody likes. (Not by make(), which reads it whole.)
 world holes; i="$O/.git/lfs/objects/00/00"; mkdir -p "$i"; dd if=/dev/null of="$i/$(printf '%064d' 0)" bs=1048576 seek=200000 2>/dev/null; i="$(lfs_name 'mine\n')"; mkdir -p "$O/.git/lfs/objects/${i%/*}"; printf 'mine\n' > "$O/.git/lfs/objects/$i"
 # One of a GB that is true, beside it, and has to stay.
-dd if=/dev/null of="$TMP/large" bs=1048576 seek=1100 2>/dev/null; i="$(sha256sum "$TMP/large" 2>/dev/null || shasum -a 256 "$TMP/large")"; i="${i%% *}"; mkdir -p "$O/.git/lfs/objects/${i:0:2}/${i:2:2}"; mv "$TMP/large" "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"
-changed_script -e 's/^  ulimit -t 600$/  ulimit -t 12/' -e 's/^SAY_AT=30$/SAY_AT=1/'
-C="$TMP/copies/$(( ++RUNS ))/holes" S=""; mkdir "${C%/*}"; p_timeout 100 "$SCRIPT" "$O" "$C" >/dev/null 2>"$TMP/err"; RC=$?; script_again; rm -rf "${O:?}/.git/lfs"
-[[ "$(said)" == *'NOTE: still copying, after 0:0'?' minutes: the files of git-lfs are compared with their names'* ]] && pass "holes: and meanwhile, that it goes on" || fail "holes: and meanwhile, that it goes on: $(said)"
+# The limit is several times what this machine takes for that one, which is 2 s with GNU's sha256sum and
+# 6 with uutils', and more where others are at work: the file of holes is 180 times as long.
+dd if=/dev/null of="$TMP/large" bs=1048576 seek=1100 2>/dev/null; took=$SECONDS; i="$(sha256sum "$TMP/large" 2>/dev/null || shasum -a 256 "$TMP/large")"; took=$(( (SECONDS - took) * 4 + 8 )); i="${i%% *}"; mkdir -p "$O/.git/lfs/objects/${i:0:2}/${i:2:2}"; mv "$TMP/large" "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"
+changed_script -e "s/^  ulimit -t 600\$/  ulimit -t $took/" -e 's/^SAY_AT=30$/SAY_AT=1/'
+C="$TMP/copies/$(( ++RUNS ))/holes" S=""; mkdir "${C%/*}"; p_timeout $(( took * 2 + 90 )) "$SCRIPT" "$O" "$C" >/dev/null 2>"$TMP/err"; RC=$?; script_again; rm -rf "${O:?}/.git/lfs"
+[[ "$(said)" == *'NOTE: still copying, after '+([0-9:])' minutes: the files of git-lfs are compared with their names'* ]] && pass "holes: and meanwhile, that it goes on" || fail "holes: and meanwhile, that it goes on: $(said)"
 is "holes: what takes too long to read is not there, and is said" "0 2 1" "$RC $(find "$C/.git/lfs/objects" -type f | wc -l | tr -d ' ') $(grep -c "^WARNING: files of git-lfs are not in the copy, since they are not what their names say, or take too long to read, .*: lfs/objects/00/00/0*$" "$TMP/err")"
 
 # To git a name that begins with a colon is a pattern, in some places.
