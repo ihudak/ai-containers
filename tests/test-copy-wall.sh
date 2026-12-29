@@ -104,10 +104,11 @@ esac
 shift
 given=() places=$'\n'
 while (( $# > 0 )); do
-  # As docker does it, which takes no place twice.
+  # As docker does it, which takes no place twice, by whatever spelling.
   if [[ "$1" == --mount && "$2" =~ \"destination=([^\"]*)\" ]]; then
-    [[ "$places" != *$'\n'"${BASH_REMATCH[1]}"$'\n'* ]] || { echo "docker: Error response from daemon: Duplicate mount point: ${BASH_REMATCH[1]}" >&2; exit 125; }
-    places+="${BASH_REMATCH[1]}"$'\n'
+    place="$(perl -e '$_ = $ARGV[0]; s{/+}{/}g; 1 while s{/\.(/|$)}{$1}; 1 while s{/[^/]+/\.\.(/|$)}{$1}; s{(.)/$}{$1}; print' "${BASH_REMATCH[1]}")"
+    [[ "$places" != *$'\n'"$place"$'\n'* ]] || { echo "docker: Error response from daemon: Duplicate mount point: $place" >&2; exit 125; }
+    places+="$place"$'\n'
   fi
   case "$1" in
     --rm|--interactive|--read-only|--no-healthcheck|--*=*) shift ;;
@@ -319,9 +320,12 @@ while read -r _ _ _ root at _; do
 done < <(cat /proc/self/mountinfo)
 find /run/ /var/run/ ! -type d 2>&1 | grep -vxF -e "" ${own[@]+"${own[@]}"}
 [[ -r /proc/self/mountinfo ]] && command -v find >/dev/null || echo "nobody looked"; exit 0'
-  mkdir "$TMP/from/.git" "$TMP/from/.git/objects" "$TMP/from/.git/objects/info"
-  printf '%s\n' / /proc /var/lib /var/lib/docker /run /run/docker.sock /run/systemd /run/systemd/journal /var/run/systemd /run/user /dev '/tmp/a:b' "$TMP/a:b" $'\r' '../../..' > "$TMP/from/.git/objects/info/alternates"; mkdir -p "$TMP/a:b/pack" "$TMP/a:b/info"
-  wall; is "no_wall: a repository that names odd places is no reason either, and brings nothing of /run inside" "0|" "$RC|${REAL:+$OUT}"
+  mkdir -p "$TMP/a:b/objects"; : > "$TMP/a:b/HEAD"; bad=""
+  for f in / /proc /run /run/systemd /var/lib/docker ../../.. "$TMP/a:b"; do
+    printf 'gitdir: %s\n' "$f" > "$TMP/from/.git"; rm -rf "${D:?}"
+    wall; [[ "$RC" == 0 && ( -z "$REAL" || -z "$OUT" || ( "$f" != *a:b && "$OUT" == "ls: "*"a:b"* && "$OUT" != *$'\n'* ) ) ]] || bad+="; $f: $RC $OUT $ERR"
+  done
+  is "no_wall: a repository that names odd places is no reason either, and brings nothing of /run inside" "" "$bad"
   rm -rf "${TMP:?}/from/.git"; mkfifo "$TMP/from/.git"
   program 'mkdir "$1"'; wall; is "no_wall: nor one that is a pipe" 0 "$RC"
   rm -f "$TMP/from/.git"
@@ -333,7 +337,7 @@ if [[ "$SYSTEM" == linux ]]; then
   # A docker that only writes down, in front of the real one or the fake.
   mkdir "$TMP/spy"; printf '#!/bin/sh\n[ "$1" != run ] || printf "%%s\\n" "$@" > "%s/handed"\nexec "%s" "$@"\n' "$TMP" "$(command -v docker)" > "$TMP/spy/docker"; chmod +x "$TMP/spy/docker"
   program 'mkdir "$1"; ls -d "$TMP/main/.git/worktrees/x"'
-  mkdir "$TMP/main"; printf 'gitdir: %s/main/.git/worktrees/x\n' "$TMP" > "$TMP/from/.git"; mkdir -p "$TMP/main/.git/worktrees/x" "$TMP/main/.git/objects"; : > "$TMP/main/.git/HEAD"
+  mkdir "$TMP/main"; printf 'gitdir: %s/main/.git/worktrees/x\n' "$TMP" > "$TMP/from/.git"; mkdir -p "$TMP/main/.git/worktrees/x" "$TMP/main/.git/objects"; : > "$TMP/main/.git/HEAD"; echo ../.. > "$TMP/main/.git/worktrees/x/commondir"
   export PRIVATE=secret-in-the-environment LC_PRIVATE=secret-in-the-environment
   # Of a bin in PATH the wall shows what stands beside it, too. run-all.sh puts one there that lies above this
   # test's folder, and then all of this is shown already, and nothing of a worktree has to be handed on its own.
@@ -369,13 +373,17 @@ if [[ "$SYSTEM" == linux ]]; then
   mkdir -p "$HOME/.ssh" "$HOME/.docker"; echo key-of-mine | tee "$HOME/.ssh/id" > "$HOME/.docker/id"
   # In /tmp, of which nothing is shown that is not named.
   far="$(mktemp -d /tmp/copy-wall-far.XXXXXX)" || scaffold "mktemp -d in /tmp"
-  mkdir -p "$TMP/named" "$far/main/.git/worktrees/x" "$far/main/.git/objects" "$far/outer/.git/modules/lib/objects" "$far/outer/lib" "$far/store/pack" "$far/store/info" "$far/tree" "$far/borrower/.git/objects/info"
-  : > "$far/main/.git/HEAD"; : > "$far/outer/.git/modules/lib/HEAD"
-  # In front of the docker there is. REFUSED is a path that it is not to be handed.
+  mkdir -p "$TMP/named" "$far/main/.git/worktrees/x" "$far/tree" "$far/outer/lib" "$far/outer/worktrees/lib"
+  # repo <folder>: what looks like a git directory.
+  repo() { mkdir -p "$1/objects"; : > "$1/HEAD"; }
+  repo "$far/main/.git"; echo ../.. > "$far/main/.git/worktrees/x/commondir"
+  # In front of the docker there is. REFUSED is a path that it is not to be handed, FIRST what is
+  # done right before it looks, and ROOT where it keeps its own data.
   cat > "$TMP/named/docker" <<NAMED
 #!/usr/bin/env bash
+if [[ "\$1" == info && -n "\${ROOT:-}" ]]; then echo "\$ROOT|Linux []"; exit; fi
 if [[ "\$1" == run ]]; then
-  printf '%s\n' "\$@" > "$TMP/handed"; echo run >> "$TMP/named/runs"
+  printf '%s\n' "\$@" > "$TMP/handed"; echo run >> "$TMP/named/runs"; [[ -z "\${FIRST:-}" ]] || bash -c "\$FIRST"
   [[ -z "\${REFUSED:-}" || "\$*" != *"\"destination=\$REFUSED\""* ]] || { echo "docker: Error response from daemon: it does not like that" >&2; exit 125; }
 fi
 exec "$(command -v docker)" "\$@"
@@ -386,39 +394,62 @@ NAMED
     local f
     program 'mkdir "$1"; [[ ! -d "$2" ]] || echo "it is there"; cat "$HOME/.ssh/id" "$HOME/.docker/id" 2>/dev/null; exit 0'
     rm -f "$TMP/handed" "$TMP/named/runs"
-    OUT="$(PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$2" --write "${D%/*}" -- "$BASH" "$P" "$D" "$4" 2>"$TMP/err")"; RC=$?; unmarked
+    OUT="$(PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$2" --write "${D%/*}" ${HID:+--hide "$HID"} -- "$BASH" "$P" "$D" "$4" 2>"$TMP/err")"; RC=$?; unmarked
     is "named: $1: docker is asked $3 time(s)" "$3" "$(wc -l < "$TMP/named/runs" | tr -d ' ')"
     is "named: $1: and handed no place twice" "" "$(grep -oE '"destination=[^"]*"' "$TMP/handed" | sort | uniq -d)"
     for f in .ssh .docker; do is "named: $1: $f is closed" "type=tmpfs,\"destination=$HOME/$f\",tmpfs-mode=0755,readonly" "$(grep -E "\"destination=$HOME/${f}(\"|/)" "$TMP/handed")"; done
     [[ -z "$REAL" ]] || is "named: $1: nothing closed is read" "0 ${5-it is there}" "$RC $OUT"
   }
-  printf 'gitdir: %s/main/.git/worktrees/x\n' "$far" > "$far/tree/.git"; named "a linked worktree" "$far/tree" 1 "$far/main/.git/worktrees/x"
-  is "named: a linked worktree: its repository is handed" 1 "$(grep -c "\"destination=$far/main/.git\"" "$TMP/handed")"
+  names() { printf 'gitdir: %s\n' "$1" > "$far/tree/.git"; }
+  shown() { grep -c "\"destination=$1\"" "$TMP/handed"; }
+  names "$far/main/.git/worktrees/x"; named "a linked worktree" "$far/tree" 1 "$far/main/.git/worktrees/x"
+  is "named: a linked worktree: its repository is handed" 1 "$(shown "$far/main/.git")"
+  HID="$far/main/.git/objects" named "a linked worktree with something closed in its repository" "$far/tree" 1 "$far/main/.git/worktrees/x"
+  is "named: what is closed in there is" 1 "$(grep -c "^type=tmpfs,\"destination=$far/main/.git/objects\"" "$TMP/handed")"
   REFUSED="$far/main/.git" named "one that docker does not like" "$far/tree" 3 "$far/main/.git" ""
-  printf 'gitdir: ../.git/modules/lib\n' > "$far/outer/lib/.git"; named "a submodule's checkout" "$far/outer/lib" 1 "$far/outer/.git/modules/lib"
-  printf '%s\n' "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "a store that it borrows from" "$far/borrower" 1 "$far/store"
-  # Git reads one that lacks some of its folders too, as one is where empty folders were cleared.
-  for f in pack ab; do mkdir -p "$far/only-$f/$f"; printf '%s\n' "$far/only-$f" > "$far/borrower/.git/objects/info/alternates"; named "a store with nothing but $f" "$far/borrower" 1 "$far/only-$f"
-    is "named: a store with nothing but $f: it is handed" 1 "$(grep -c "\"destination=$far/only-$f\"" "$TMP/handed")"; done
+  is "named: one that docker does not like: the last try is without it, and goes well" "0 0" "$(shown "$far/main/.git") $RC"
+  repo "$far/outer/.git/modules/lib"; printf 'gitdir: ../.git/modules/lib\n' > "$far/outer/lib/.git"; named "a submodule's checkout" "$far/outer/lib" 1 "$far/outer/.git/modules/lib"
+  # In its git directory a launch has left a commondir of its own, and a folder can have that name.
+  repo "$far/outer/.git/modules/worktrees/lib"; echo ./ > "$far/outer/.git/modules/worktrees/lib/commondir"; printf 'gitdir: ../../.git/modules/worktrees/lib\n' > "$far/outer/worktrees/lib/.git"
+  named "a submodule in a folder worktrees" "$far/outer/worktrees/lib" 1 "$far/outer/.git/modules/worktrees/lib"
+  is "named: a submodule in a folder worktrees: its own is handed" 1 "$(shown "$far/outer/.git/modules/worktrees/lib")"
+  # It is another folder by the time docker looks: a link on the way, which leads to what is closed.
+  mkdir "$far/way"; repo "$far/way/x"; mkdir -p "$HOME/.ssh/x"; echo key-of-mine > "$HOME/.ssh/x/id"; names "$far/way/x"
+  program 'mkdir "$1"; cat "$2/id" 2>/dev/null; echo ran; exit 0'
+  OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ -L '$far/way' ]] || { mv '$far/way' '$far/was'; ln -s '$HOME/.ssh' '$far/way'; }" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/way/x" 2>"$TMP/err")"; RC=$?; unmarked
+  is "named: a folder that is another one by the time docker looks: the wall is built without it" "0 ${REAL:+ran }0" "$RC ${REAL:+$OUT }$(shown "$far/way/x")"
+  rm -f "$far/way"; rm -rf "${HOME:?}/.ssh/x"
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
-  mkdir -p "$TMP/objects" "$HOME/objects" "$HOME/.ssh/objects"; : > "$TMP/HEAD"; : > "$HOME/HEAD"; : > "$HOME/.ssh/HEAD"
+  repo "$TMP"; repo "$HOME"; repo "$HOME/.ssh"
   for f in "the home:$HOME" "a closed folder:$HOME/.ssh" "a closed file:$HOME/.ssh/id" "the folder above the home:$TMP"; do
-    printf '%s\n' "${f#*:}" "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "it borrows from ${f%%:*}" "$far/borrower" 1 "$far/store"
-    printf 'gitdir: %s/worktrees/x\n' "${f#*:}" > "$far/tree/.git"; named "a worktree of ${f%%:*}" "$far/tree" 1 "$far/tree"
+    names "${f#*:}"; named "a repository that is ${f%%:*}" "$far/tree" 1 "$far/tree"
   done
-  # Where nothing is copied for that, it is said.
-  program 'mkdir "$1"; exit "$2"'; printf 'gitdir: %s/.ssh/worktrees/x\n' "$HOME" > "$TMP/from/.git"
-  wall 3; is "named: a worktree of what is closed: it is said, and why" "3 NOTE: what makes the copy is not shown $HOME/.ssh, where the repository of this folder is" "$RC ${ERR%%: nothing*}"
-  rm -rf "${D:?}"; wall 0; is "named: a worktree of what is closed: not where all went well" "0 " "$RC $ERR"
-  rm -rf "${TMP:?}"/{objects,HEAD,from/.git} "${HOME:?}"/{objects,HEAD}
-  # An agent writes these files. What is no git directory is not shown for them.
-  mkdir -p "$far/login/pack" "$far/login/info"; echo key-of-mine > "$far/login/id"
-  printf '%s\n' "$far/login" "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "it borrows from what is no store" "$far/borrower" 1 "$far/login" ""
-  is "named: it borrows from what is no store: that is not handed" "0 1" "$(grep -c "\"destination=$far/login\"" "$TMP/handed") $(grep -c "\"destination=$far/store\"" "$TMP/handed")"
-  printf 'gitdir: %s/login/worktrees/x\n' "$far" > "$far/tree/.git"; named "a worktree of what is no repository" "$far/tree" 1 "$far/login" ""
-  is "named: a worktree of what is no repository: that is not handed" 0 "$(grep -c "\"destination=$far/login\"" "$TMP/handed")"
+  # An agent writes these files. What is no git directory is not shown for them, nor what is of
+  # the system's, or has docker's own data in it; and where nothing is copied for that, it is said.
+  mkdir -p "$far/login" "$far/half/objects" "$far/other-half"; : > "$far/other-half/HEAD"; echo key-of-mine > "$far/login/id"; repo "$far/data/.git"; mkdir "$far/data/.git/docker"
+  run=""; for f in "/run/user/$(id -u)" /run/lock /run; do [[ ! -w "$f" ]] || { run="$f/copy-wall-test.$$"; break; }; done
+  [[ -z "$run" ]] || repo "$run"
+  for f in "what has nothing of it:$far/login" "what has no HEAD:$far/half" "what has no objects:$far/other-half" "what has docker's data in it:$far/data/.git" "what is closed:$HOME/.ssh" ${run:+"what is in /run:$run"}; do
+    names "${f#*:}"; program 'mkdir "$1"; exit "$2"'; rm -f "$TMP/named/runs"; [[ "$f" != *docker* ]] || export ROOT="$far/data/.git/docker"
+    OUT="$(PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" 3 2>"$TMP/err")"; RC=$?; unmarked; unset ROOT
+    is "named: a repository that is ${f%%:*}: it is not handed" "0" "$(grep '^type=bind' "$TMP/handed" | grep -c "\"destination=${f#*:}\"")"
+    is "named: a repository that is ${f%%:*}: that is said" "3 NOTE: what makes the copy is not shown ${f#*:}, where the repository of this folder is" "$RC ${ERR%%: nothing*}"
+  done
+  [[ -n "$run" ]] || echo "NOT HERE: named: a repository in /run: nothing there can be written to"
+  names "$HOME/.ssh"; program 'mkdir "$1"'; OUT="$("$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  is "named: where all went well nothing of it is said" "0 " "$RC $ERR"
+  [[ -z "$run" ]] || rm -rf "${run:?}"
+  rm -rf "${TMP:?}"/{objects,HEAD} "${HOME:?}"/{objects,HEAD}
   rm -rf "${far:?}" "${HOME:?}/.ssh" "${HOME:?}/.docker" "${TMP:?}/named"
+fi
+
+# Two spellings of one place are one to docker.
+if [[ "$SYSTEM" == linux ]]; then
+  program 'mkdir "$1"; exit 0'; mkdir "$HOME/.ssh"
+  was="$HOME"; HOME="$was/" wall; is "places: a home with a slash at its end" "0 " "$RC $ERR"
+  HOME="${was%/*}/.//${was##*/}/../${was##*/}" wall; is "places: a home in another spelling" "0" "$RC"
+  rm -rf "${was:?}/.ssh"
 fi
 
 # ── In WSL ───────────────────────────────────────────────────────────────────
@@ -450,11 +481,14 @@ if [[ "$SYSTEM" == linux ]]; then
   [[ -z "$REAL" ]] || is "wsl: nor is anything there, and what is copied is" "0 mine" "$RC $OUT"
   is "wsl: of a drive what is copied, and nothing for the PATH" "$far/Users/me/dev/project" "$(handed_of "$far")"
   program 'mkdir "$1"'; KERNEL=6.18.0 PATH="$TMP/wsl:$PATH" wall; is "wsl: on another Linux it is, where it is there" "$([[ ! -d /mnt ]] || echo /mnt)" "$(handed_of /mnt)"
-  # The home of Windows is itself a repository.
-  program 'mkdir "$1"; cat "$2/dev/project/f"; cat "$2/.ssh/id" "$2/AppData/Roaming/login" 2>/dev/null; exit 0'
-  OUT="$(PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/Users/me" 2>"$TMP/err")"; RC=$?; unmarked
-  [[ -z "$REAL" ]] || is "wsl: a home of Windows that is copied: what is closed in a home is closed there" "0 mine" "$RC $OUT"
-  is "wsl: a home of Windows: both are covered" "$far/Users/me $far/Users/me/.ssh $far/Users/me/AppData" "$(handed_of "$far" | tr '\n' ' ' | sed 's/ $//')"
+  # The home of Windows is itself a repository, or has it above: no copy, since on such a drive
+  # what is closed answers to more names than can be covered.
+  for f in "$far/Users/me" "$far/Users" "$far"; do
+    program 'mkdir "$1"'; OUT="$(PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$f" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+    is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me is a home folder of Windows, with the logins of its user. No copy is made of it. |" "$RC ${ERR%%Put*}|$(ls -A "${D%/*}")"
+  done
+  mkdir "$TMP/project"; : > "$TMP/project/NTUSER.DAT"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$TMP/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
+  is "wsl: a file of that name elsewhere is no such home" 0 "$RC"; rm -r "${TMP:?}/project"
   # The user's git settings are those of Windows, by a link, by an include, by a variable, and
   # name a file there: each file is handed, and nothing of what lies beside it. Of a file that is
   # only included no further names are taken: an agent can write one that lies in a repository.
@@ -476,11 +510,19 @@ if [[ "$SYSTEM" == linux ]]; then
     [[ -z "$REAL" ]] || is "wsl: git settings of Windows by $what: git has them inside" "0 $words" "$RC $(tr '\n' ' ' <<< "$OUT" | sed 's/ $//')"
   done
   # What nobody names there in earnest: keys, by their usual names, in whatever letters, and what lies elsewhere.
-  mkdir -p "$top/elsewhere" "$far/Users/me/.SSH"; echo key-of-mine | tee "$far/Users/me/.netrc" "$far/Users/me/.SSH/id" "$top/elsewhere/f" > /dev/null
-  for f in "$far/Users/me/.ssh/id" "$far/Users/me/.SSH/id" "$far/Users/me/.netrc" "$far/Users/me/AppData/Roaming/login" "$far/Users/me/SSH~1/id" "$top/elsewhere/f" "/mnt/wslg/distro$top/elsewhere/f"; do
+  # There a folder answers to its name in any letters and to a short one: here a link does for that.
+  mkdir -p "$top/elsewhere" "$far/Users/me/SSH~1" "$far/Users/me/.config/gh"; ln -s "SSH~1" "$far/Users/me/.aws"; echo key-of-mine | tee "$far/Users/me/.netrc" "$far/Users/me/SSH~1/id" "$far/Users/me/.config/gh/hosts.yml" "$top/elsewhere/f" > /dev/null
+  for f in "$far/Users/me/.ssh/id" "$far/Users/me/SSH~1/id" "$far/Users/me/.netrc" "$far/Users/me/.config/gh/hosts.yml" "$far/Users/me/AppData/Roaming/login" "$top/elsewhere/f" "/mnt/wslg/distro$top/elsewhere/f" "/mnt/wslg/distro$TMP/config/plain"; do
     printf '[core]\n\texcludesFile = %s\n\tattributesFile = %s\n[include]\n\tpath = %s\n' "$f" "$f" "$f" > "$TMP/config/first"
     with "$TMP/config/first" wall "$far"; is "wsl: a settings file that names ${f#"$top/"}: it is not handed" "" "$(handed_of "$top")$(handed_of /mnt)"
   done
+  # Each of the two files, by itself; not one that is closed for this run.
+  mkdir -p "$far/Users/me/hidden"; : > "$far/Users/me/hidden/f"; : > "$far/Users/me/attributes"
+  printf '[core]\n\texcludesFile = %s\n\tattributesFile = %s\n' "$far/Users/me/ignore" "$far/Users/me/attributes" > "$TMP/config/first"
+  with "$TMP/config/first" wall "$far"; is "wsl: both files that the settings name" "attributes ignore" "$(of_drive)"
+  printf '[core]\n\texcludesFile = %s\n' "$far/Users/me/hidden/f" > "$TMP/config/first"
+  hide() { OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --hide "$far/Users/me/hidden" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; }
+  with "$TMP/config/first" hide; is "wsl: not one that is closed" "0 " "$RC $(of_drive)"
   # A link is looked at, and docker gets what was looked at, whatever the link says by then.
   mkdir -p "$HOME/.ssh" "$TMP/wsl/late"; echo key-of-mine > "$HOME/.ssh/id"; ln -s ignore "$far/Users/me/by-a-link"
   printf '#!/usr/bin/env bash\n[[ "$1" != run ]] || ln -sfn "%s" "%s"\nexec "%s" "$@"\n' "$HOME/.ssh/id" "$far/Users/me/by-a-link" "$TMP/wsl/docker" > "$TMP/wsl/late/docker"; chmod +x "$TMP/wsl/late/docker"
@@ -499,20 +541,18 @@ if [[ "$SYSTEM" == linux ]]; then
   program 'mkdir "$1"'; with "$TMP/config/first" others; is "wsl: on another Linux the settings bring no mount" "$before" "$(same_mounts)"
   [[ "$(wc -l <<< "$before")" -gt 5 ]] && pass "wsl: on another Linux the mounts were read" || fail "wsl: on another Linux the mounts were read: $before"
   rm -rf "${HOME:?}/.ssh" "${TMP:?}/config/plain"
-  # That file and links beside it can be an agent's: nothing outside of what is copied is closed for them.
-  mkdir -p "$HOME/work" "$far/Users/me/dev/planted"; : > "$far/Users/me/dev/planted/NTUSER.DAT"; ln -s "$HOME/work" "$far/Users/me/dev/planted/.ssh"; ln -s "$HOME/work" "$far/Users/me/dev/planted/AppData"
-  program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/planted" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
-  is "wsl: links beside a planted NTUSER.DAT close nothing elsewhere" "0 " "$RC $(handed_of "$HOME/work")"
   # WSL can be told to have the drives elsewhere: the folder that holds them is not shown then.
   if [[ -d /srv ]]; then
     program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" wall; is "wsl: a folder at the root is shown" /srv "$(handed_of /srv)"
     drive /srv/c; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" wall; is "wsl: but not one that holds a drive" "" "$(handed_of /srv)"
+    printf '132 82 0:70 / /srv/c rw,noatime - virtiofs C rw\n' > "$TMP/wsl/mounts"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" wall; is "wsl: nor one of the other kind" "" "$(handed_of /srv)"
+    drive /usr/lib/wsl/drivers; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" wall; is "wsl: WSL's own mount below /usr is no such drive" "0 /usr" "$RC $(handed_of /usr | grep -x /usr)"
     drive /srv; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" wall; is "wsl: nor one that is a drive" "" "$(handed_of /srv)"
   else echo "NOT HERE: wsl: drives at another place: there is no /srv"; fi
   # What a repository names by way of this system's root, as WSL shows it once more.
-  f="/mnt/wslg/distro$TMP/login"; mkdir -p "$TMP/login/pack" "$TMP/login/info" "$TMP/from/.git/objects/info"
+  f="/mnt/wslg/distro$TMP/login"; mkdir -p "$TMP/login/objects"; : > "$TMP/login/HEAD"
   if [[ -d "$f" ]]; then
-    printf '%s\n' "$f" > "$TMP/from/.git/objects/info/alternates"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" wall
+    printf 'gitdir: %s\n' "$f" > "$TMP/from/.git"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" wall
     is "wsl: nothing of this system's root by its other name" "" "$(handed_of /mnt/wslg)"
   else echo "NOT HERE: wsl: this system's root by its other name: this is not WSL, or the temporary folder is on another disk"; fi
   rm -rf "${top:?}" "${TMP:?}"/{wsl,login,from/.git} "${HOME:?}"/{.gitconfig,work} "${TMP:?}/config/first"
@@ -531,13 +571,6 @@ if [[ "$SYSTEM" == linux ]]; then
   git config --file "$TMP/config/gitconfig" include.path "$TMP/config/n$odd"
   program 'mkdir "$1"'; wall; has "lead: a closed file that such a one includes is named" "$ERR" "your git configuration includes $HOME/.claude/odd, which is closed"
   git config --file "$TMP/config/gitconfig" --unset include.path; rm -rf "${HOME:?}/.claude" "$TMP/config/n$odd"
-  # What the repository names elsewhere, after a line that ends so. In /tmp, of which nothing is
-  # shown that is not named.
-  far="$(mktemp -d /tmp/copy-wall-far.XXXXXX)" || scaffold "mktemp -d in /tmp"
-  mkdir -p "$far/pack" "$far/info" "$TMP/from/.git/objects/info"; printf '/nowhere%s\n%s\n' "$odd" "$far" > "$TMP/from/.git/objects/info/alternates"
-  program 'mkdir "$1"'; PATH="$TMP/spy:$PATH" wall
-  is "lead: what the repository names after it is shown" 1 "$(grep -c "\"destination=$far\"" "$TMP/handed")"
-  rm -rf "${far:?}" "${TMP:?}/from/.git"
   # The caller's variables, one after the other.
   program 'mkdir "$1"; printf "%s|%s|%s" "${#LC_A}" "$LC_B" "$TERM"'; export LC_A="x$odd" LC_B=after; TERM=dumb wall; is "lead: the variable after one that ends so" "0 2|after|dumb" "$RC $OUT"; unset LC_A LC_B
   # What the program says, each line of it.
@@ -738,11 +771,14 @@ start() {
 # commands: those of all that runs, one a line, in this test's containers as well: Docker Desktop has
 # them where no ps of this system sees them. 1 where docker does not tell.
 commands() {
-  local box boxes=""
+  local box all boxes=""
   ps -eo args 2>/dev/null
   [[ "$SYSTEM" == linux && -n "$REAL" ]] || return 0
   boxes="$(docker ps --quiet --filter name=ai-containers-copying- 2>/dev/null)" || return 1
-  for box in $boxes; do docker top "$box" -eo pid,args 2>/dev/null | sed 's/^ *[0-9][0-9]* *//'; done
+  for box in $boxes; do
+    all="$(docker top "$box" -eo pid,args 2>/dev/null)" || { [[ -z "$(docker ps --quiet --filter id="$box" 2>/dev/null)" ]] || return 1; continue; }
+    sed 's/^ *[0-9][0-9]* *//' <<< "$all"
+  done
   return 0
 }
 running() { local all; all="$(commands)" || return 0; [[ "$all" == *"$1"* ]]; }
