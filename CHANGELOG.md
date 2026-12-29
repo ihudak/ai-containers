@@ -103,6 +103,14 @@ directory.
 
 ### Fixed
 
+- **A new set of container copies could be at an older commit, and nothing was said.**
+  If something moved the `.git` folder of your project away while the copy was being
+  made, the copy could be at an older commit, or without the hooks. Now the launch
+  waits for the folder to come back, and makes no copy and says so if it does not.
+  Your own folder was not touched by this. It was so since container copies came into
+  this repository on 2026-12-28, and is in no release. To have the change, update this
+  repository and run `./sync-to-projects.sh`. A set that you have already stays as it
+  is; `./runme.sh --copy new` makes a new one.
 - **A launch no longer writes into another repository when a container puts a link
   to it in the way.** This needs two containers: one that can write to a folder
   above a repository, and a second one that is launched with this repository. The

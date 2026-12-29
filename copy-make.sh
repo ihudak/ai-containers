@@ -48,6 +48,9 @@
 #     gives a change after the question another time than one before it. macOS's does. Linux
 #     goes by a tick of some milliseconds, so there is a pause after the question, and a
 #     longer one where a disk keeps whole seconds, or stat shows no others.
+#       A single file of git's that is away over both questions, packed-refs or HEAD say, counts
+#     as one that the repository does not have: git itself puts a new one in its place by a
+#     rename, so only somebody else takes one away.
 #       git reads what was copied, in a stand-in for the git directory with settings written
 #     here, as in copy-judge.sh. Some things it opens in place: HEAD, for the user's settings
 #     that ask where they are; a file of the user's own settings, should that lie in the
