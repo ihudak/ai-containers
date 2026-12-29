@@ -208,6 +208,8 @@ check "of what the loader does not take, twenty lines are shown, and then how ma
 # as gitlab-cli is on, and there is none from here.
 BRINGS='mkdir -p .ai-containers/allowlist-proxy-domains.d; printf "*\n" > .ai-containers/allowlist-proxy-domains.d/gitlab.txt; git add -f .ai-containers/allowlist-proxy-domains.d/gitlab.txt'; shared settings; BRINGS=""; wiz "" "$P"
 check "what another list lets through is said as well" '[[ "$rc" == 0 ]] && has "    *" && says "WARNING: 1 of the lines below open the firewall as far as *.com" && says "WARNING: .ai-containers/allowlist-proxy-domains.d/gitlab.txt is not from"' "rc=$rc $out"
+BRINGS='mkdir -p .ai-containers/allowlist-proxy-domains.d; printf "*\n" > all; ln -s ../../all .ai-containers/allowlist-proxy-domains.d/gitlab.txt; git add -f all .ai-containers/allowlist-proxy-domains.d/gitlab.txt'; shared settings; BRINGS=""; wiz "" "$P"
+check "  … and one that is a link, which cannot be shown, goes aside" '[[ "$rc" == 0 && ! -e "$DOT/allowlist-proxy-domains.d/gitlab.txt" && ! -L "$DOT/allowlist-proxy-domains.d/gitlab.txt" && "$(cat "$P/all")" == "*" ]] && says "It is in gitlab.txt.pre-init."' "rc=$rc $(ls "$DOT/allowlist-proxy-domains.d") $out"
 # On a disk that ignores case these are tools.d and container.env.
 BRINGS='mkdir -p .ai-containers/Tools.d; for f in Tools.d/zz.conf Container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done'; shared settings; BRINGS=""; wiz "" "$P"
 check "files that are run count in letters of either case" 'says "WARNING: .ai-containers/Container.env" && command grep -q "WARNING: .ai-containers/[Tt]ools.d/zz.conf" <<<"$out"' "$out"

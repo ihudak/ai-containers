@@ -2355,11 +2355,11 @@ settings_now() (
     text "$k/custom.txt" | awk -v l="$k/custom.txt" '/^!/ { print; next } { sub(/^=/, ""); sub(/#.*/, ""); gsub(/[[:space:]|]/, ""); if ($0 != "") print l "|" $0 "|" }' | sort -u
   done
   # By their names alone: a launch or a build takes a file by lying there.
-  for k in "$dir"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/* "$dir/container.env"; do
+  for k in "$dir/container.env" "$dir"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/*; do
     [[ -e "$k" || -L "$k" ]] || continue
     k="${k#"$dir"/}"; k="${k//[|$'\n']/?}"
     [[ "$k" == */custom.txt ]] || printf 'files|%s|\n' "${k:0:200}"
-  done | awk 'NR <= 2000' | sort -u
+  done | awk 'NR <= 2000 { print } END { if (NR > 2000) print "!|the list of the files in tools.d, services.d and the folders of the allowlists|cut" }' | sort -u
   printf 'END\n'
 )
 

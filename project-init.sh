@@ -1200,8 +1200,10 @@ if [[ -n "$clone" ]]; then
   (( ${#rest[@]} <= 10 )) || printf '  NOTE: … and %d more.\n' "$(( ${#rest[@]} - 10 ))"
   # What is in such a list counts like what is in the team's own.
   for f in ${acts[@]+"${acts[@]}"}; do
-    [[ "$f" == [Aa]* && -f "$dest/$f" && ! -L "$dest/$f" ]] && _proj_read "$dest/$f" "$init_tmp/list" 4194304 || continue
-    init_list_lines "$init_tmp/list" "$f"
+    [[ "$f" == [Aa]* ]] || continue
+    # One that cannot be shown goes aside, as a custom.txt does: a build would follow a link.
+    if [[ -f "$dest/$f" && ! -L "$dest/$f" ]] && _proj_read "$dest/$f" "$init_tmp/list" 4194304; then init_list_lines "$init_tmp/list" "$f"
+    else init_brought "$f"; rm -f -- "$dest/$f"; fi
   done
   if [[ -s "$init_tmp/names" ]]; then init_team_names "$init_tmp/names"; fi
 fi

@@ -132,6 +132,8 @@ for i in {10..40}; do printf 'x\n' > "$DOT/services.d/s$i.sh"; done; start
 check "  … twenty at most, and how many there are" '[[ "$said" == *"31 file(s) that"*"services.d/s29.sh, …" ]]' "$said"
 printf 'x\n' > "$DOT/tools.d/a"$'\033[31m\n'"b|c"; start
 check "  … and no odd name reaches the terminal" '[[ "$said" == *"1 file(s) that"* ]] && ! LC_ALL=C command grep -aq $'"'\\033'"' <<<"$said" && [[ "$(wc -l <<<"$said" | tr -d " ")" == 1 ]]' "$(cat -v <<<"$said")"
+( cd "$DOT/tools.d" && for (( i = 0; i < 2100; i++ )); do : > "f$i"; done ); start
+check "  … and where there are more than are noted, that is said" '[[ "$said" == *"NOTE: the list of the files in tools.d, services.d and the folders of the allowlists is longer than"* ]]' "$(cut -c1-300 <<<"$said")"
 rm -rf "${DOT:?}/tools.d" "${DOT:?}/services.d" "$DOT/allowlist-proxy-domains.d/gitlab.txt" "$DOT/container.env"; start; check "  … one that is gone is no news" '[[ -z "$said" ]]' "$said"
 
 # ── What is printed ──────────────────────────────────────────────────────────
