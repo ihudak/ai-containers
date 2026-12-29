@@ -999,7 +999,7 @@ printf '  Wrote sandbox.env (portable config).\n'
 #SANDBOX_MODE=open
 EOF
   if [[ -n "$workdir" ]]; then
-    printf '# The project that containers work in. These container files lie in a folder of their own.\n'
+    printf '%s\n' "$_proj_workdir_note"
     printf 'SANDBOX_WORKDIR=%s\n' "$workdir"
   fi
   [[ -n "$group_init"   ]] && printf 'AI_CONTAINER_GROUP_INIT=%s\n' "$group_init"

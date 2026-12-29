@@ -459,6 +459,10 @@ proj_env_get() {
 # <folder>/.ai-containers, whose sandbox.local.env names the project by SANDBOX_WORKDIR.
 # That line alone ties the two; projects.conf has <folder>.
 
+# The comment above that line, which the wizard writes and project.sh mv takes along.
+# shellcheck disable=SC2034  # read by project-init.sh and project.sh
+_proj_workdir_note='# The project that containers work in. These container files lie in a folder of their own.'
+
 # proj_untilde PATH — PATH with the home folder for a leading ~, as sandbox.sh takes one.
 proj_untilde() {
   # shellcheck disable=SC2088  # a literal ~
@@ -479,22 +483,34 @@ proj_workdir_of() {
   [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] && ! _proj_brought "$1" || return 1
   printf -v "$2" '%s' "$_pw_v"
 }
-# _proj_brought DOT — 0 where git has the sandbox.local.env of DOT, in the repository that
-# is nearest: DOT itself, the folder it is in, or one further up. Also where that cannot be
-# known, and where DOT is a link. The file is to be this machine's alone, but a branch can
-# bring one (git add -f), and then the folder it names is the choice of whoever wrote the
-# branch, and not a tie to go by. git is asked for that one name, in letters of either case,
-# since a disk can have one file for them all; it folds a to z alone, whatever the language.
+# _proj_brought DOT — 0 where git has the sandbox.local.env of DOT, in any repository that
+# it lies in: DOT itself, the folder it is in, or one further up; not the nearest alone,
+# since an agent can make a .git in between. Also where that cannot be known, and where DOT
+# is a link. The file is to be this machine's alone, but a branch can bring one (git add
+# -f), and then the folder it names is the choice of whoever wrote the branch, and not a
+# tie to go by. git is asked for that one name, in letters of either case, since a disk can
+# have one file for them all; it folds a to z alone, whatever the language. Such a disk has
+# it for a few other letters too, so there all names are looked at (as copy-judge.sh does).
 _proj_brought() {
-  local way rel=sandbox.local.env gd="" cdir="" rc
+  local way rel=sandbox.local.env gd="" cdir="" rc folds="" same
   [[ ! -L "$1" ]] && way="$(cd -P -- "$1" 2>/dev/null && pwd -P)" && [[ -n "$way" ]] || return 0
+  [[ ! "$1/SANDBOX.LOCAL.ENV" -ef "$1/sandbox.local.env" ]] || folds=1
   while :; do
     rc=0; _proj_gitdir "$way" gd || rc=$?
     (( rc != 2 )) || return 0
     if (( rc == 0 )); then
       _proj_common "$gd" cdir || return 0
       rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal)$rel" || rc=$?
-      (( rc != 1 )); return
+      (( rc == 1 )) || return 0
+      if [[ -n "$folds" ]]; then
+        rc=0; _proj_index_tracks "$gd" "$cdir" ":(top)" || rc=$?
+        if (( rc != 1 )); then
+          (( rc == 0 )) && [[ -n "$_proj_tracked" ]] || return 0
+          same="$(LC_ALL=C sed $'s/\xc5\xbf/s/g; s/\xe2\x84\xaa/k/g; s/\xe2\x80[\x8c-\x8f\xaa-\xae]//g; s/\xe2\x81[\xaa-\xaf]//g; s/\xef\xbb\xbf//g' <<<"$_proj_tracked" \
+            | LC_ALL=C grep -cxiF -- "$rel")" || true
+          [[ "$same" == 0 ]] || return 0
+        fi
+      fi
     fi
     [[ -n "$way" ]] || return 1
     rel="${way##*/}/$rel"; way="${way%/*}"

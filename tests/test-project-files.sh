@@ -492,7 +492,11 @@ mkdir -p "$TMP/noloader"; : > "$TMP/noloader/sandbox-common.sh"
 check "proj_env_get with an engine whose loader does not load is 2" '[[ "$(eg CONTAINER_CPUS "$TMP/noloader")" == "2|" ]]' "$(eg CONTAINER_CPUS "$TMP/noloader")"
 # proj_workdir_of: the project of a setup in a folder of its own. A pipe in the place of the
 # file, which an agent can put where .ai-containers is itself writable, is not waited for.
-wd() { local script_dir="$REPO_DIR" got=unset; proj_workdir_of "$E" got; printf '%s|%s' "$?" "$got"; }
+wd() {
+  # shellcheck disable=SC2034  # read by proj_workdir_of
+  local script_dir="$REPO_DIR" got=unset
+  proj_workdir_of "$E" got; printf '%s|%s' "$?" "$got"
+}
 mkdir -p "$TMP/shop"; printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"
 check "proj_workdir_of gives the folder that sandbox.local.env names" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
 for v in .. "$TMP/eg" "$TMP/eg/../eg" @app sub/dir '~other/x'; do
@@ -533,6 +537,17 @@ if command -v git >/dev/null; then
   check "  … it is taken in a subfolder of a repository that has another one's" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
   git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,a[b]/.ai-containers/sandbox.local.env"
   check "  … and not where that repository has this one" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  mkdir "$TMP/mono/a[b]/.git"
+  check "  … also where a .git that is none lies between, as an agent can make one" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  rmdir "$TMP/mono/a[b]/.git"
+  # A disk that ignores case, as a Mac's, takes other letters for these as well: a second name
+  # of the file stands for one here.
+  git -C "$TMP/mono" update-index --force-remove "a[b]/.ai-containers/sandbox.local.env"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,a[b]/.ai-containers/"$'\xc5\xbf'"andbox.local.env"
+  check "  … a name with a long s is another file on this disk" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+  ln "$E/sandbox.local.env" "$E/SANDBOX.LOCAL.ENV"
+  check "  … and this one where the disk ignores case" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  rm -f "$E/SANDBOX.LOCAL.ENV"
   rm -rf "${TMP:?}/mono/.git"; git init -q "$E"; git -C "$E" update-index --add --cacheinfo "100644,$blob,sandbox.local.env"
   check "  … nor where .ai-containers is a repository of its own that has it" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
   rm -rf "${E:?}/.git"; mv "$E" "$TMP/real-dot"; ln -s "$TMP/real-dot" "$E"
