@@ -427,6 +427,18 @@ NAMED
   OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ ! -L '$far/road' ]] || { rm '$far/road'; mv '$far/was' '$far/road'; }" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/elsewhere/x" 2>"$TMP/err")"; RC=$?; unmarked
   is "named: a folder that is a link just between the look and the mount: only what was looked at" "0 ${REAL:+ran }1 0" "$RC ${REAL:+$OUT }$(shown "$far/road/x") $(shown "$far/elsewhere/x")"
   rm -rf "$TMP/named/stat" "${far:?}/elsewhere" "${far:?}/road" "${far:?}/was"
+  # The same for what is copied, and for the folder that the wall itself runs from: another one by the
+  # time docker looks, and nothing is started. A folder above each is turned into a link.
+  mkdir -p "$far/up/project" "$far/up2/project" "$far/lib/engine" "$far/lib2/engine"; echo not-named | tee "$far/up2/project/id" > "$far/lib2/engine/id"
+  cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$far/lib/engine/"; cp -R "$far/lib/engine/." "$far/lib2/engine/"
+  for f in "the folder that is copied:up:$far/up/project:$WALL" "the launcher's own folder:lib:$TMP/from:$far/lib/engine/copy-wall.sh"; do
+    IFS=: read -r what turned from by <<< "$f"
+    program 'mkdir "$1"; exit 0'
+    OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ -L '$far/$turned' ]] || { mv '$far/$turned' '$far/was'; ln -s '$far/${turned}2' '$far/$turned'; }" "$BASH" "$by" --from "$from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+    is "named: $what is another one by the time docker looks: nothing is started" "1 ERROR |" "$RC ${ERR%%:*} |$(ls -A "${D%/*}")"
+    has "named: $what is another one: that is said" "$ERR" "is another folder than a moment ago"
+    rm -f "${far:?}/$turned"; rm -rf "${far:?}/was"
+  done
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
   repo "$TMP"; repo "$HOME"; repo "$HOME/.ssh"
@@ -541,9 +553,16 @@ if [[ "$SYSTEM" == linux ]]; then
   program 'mkdir "$1"; cat "$(git config --get core.excludesFile)"; exit 0'
   late() { PATH="$TMP/wsl/late:$PATH" wall "$far"; }
   with "$TMP/config/first" late
-  is "wsl: a link that is turned right before docker looks: docker gets the file that was looked at" "$far/Users/me/ignore" \
+  # (Without a real container the link itself is there inside, and another file by it: then it is left out.)
+  is "wsl: a link that is turned right before docker looks: docker gets the file that was looked at" "${REAL:+$far/Users/me/ignore}" \
     "$(sed -n "s|^type=bind,\"source=\(.*\)\",\"destination=$far/Users/me/by-a-link\".*|\1|p" "$TMP/handed")"
   [[ -z "$REAL" ]] || is "wsl: a link that is turned right before docker looks: no key inside" "0 *.x" "$RC $OUT"
+  # Or a folder on the way is another one by then: the file stays out, and the copy is made all the same.
+  mkdir -p "$far/Users/me/sub" "$far/Users/me/sub2"; echo '*.y' > "$far/Users/me/sub/ignore"; echo key-of-mine > "$far/Users/me/sub2/ignore"
+  printf '#!/usr/bin/env bash\n[[ "$1" != run || -L "%s" ]] || { mv "%s" "%s"; ln -s sub2 "%s"; }\nexec "%s" "$@"\n' "$far/Users/me/sub" "$far/Users/me/sub" "$far/Users/me/sub-was" "$far/Users/me/sub" "$TMP/wsl/docker" > "$TMP/wsl/late/docker"
+  printf '[core]\n\texcludesFile = %s/Users/me/sub/ignore\n' "$far" > "$TMP/config/first"
+  program 'mkdir "$1"; cat "$(git config --get core.excludesFile)" 2>/dev/null; echo ran; exit 0'
+  with "$TMP/config/first" late; is "wsl: a folder above a settings file that is turned by then: without that file" "0 ${REAL:+ran }" "$RC ${REAL:+$OUT }$(of_drive)"
   # On any other Linux nothing is shown for the settings: the mounts are the same as without any.
   others() { KERNEL=6.18.0 PATH="$TMP/wsl:$PATH" wall "$far"; }
   same_mounts() { grep '^type=' "$TMP/handed" | sed -E 's|/set/[0-9]+/|/set/N/|g; s|copy-wall\.[0-9.]+|copy-wall.N|g' | LC_ALL=C sort; }
