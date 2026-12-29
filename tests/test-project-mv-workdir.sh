@@ -203,6 +203,10 @@ if command -v git >/dev/null; then
   apart; git init -q "$PR"; mvrun "$A" "$PR" --yes; rc=$?
   ok "mv into a repository adds the line to its .gitignore, as a sync does" \
     eval '[[ "$rc" == 0 && "$(grep -cxF /.ai-containers/ "$PR/.gitignore")" == 1 ]] && [[ "$(git -C "$PR" status --porcelain)" == *".gitignore"* && "$(git -C "$PR" status --porcelain)" != *".ai-containers"* ]]'
+  # A setup of which git keeps something brings its own ignore file, and no line comes into the root's.
+  apart; git init -q "$PR"; printf '# git keeps: settings\n*\n!sandbox.env\n!sandbox.local.env\n' > "$A/.ai-containers/.gitignore"; mvrun "$A" "$PR" --yes; rc=$?
+  ok "  … and one of which git keeps the settings gets none, and offers nothing private" \
+    eval '[[ "$rc" == 0 && ! -e "$PR/.gitignore" && "$(git -C "$PR" status --porcelain -uall -- .ai-containers)" == "?? .ai-containers/sandbox.env" ]]'
   apart; git init -q "$PR"; AI_CONTAINERS_NO_GITIGNORE=1 mvrun "$A" "$PR" --yes; rc=$?
   ok "  … unless AI_CONTAINERS_NO_GITIGNORE says not to" eval '[[ "$rc" == 0 && ! -e "$PR/.gitignore" ]]'
 else printf 'SKIP: what git has of it (no git here)\n'; fi

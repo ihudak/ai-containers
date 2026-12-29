@@ -211,17 +211,49 @@ ensure_ai_containers_ignored() {
     return 0
   fi
   if [[ -s "$tmpd/gi" && -n "$(tail -c1 "$tmpd/gi")" ]]; then printf '\n' >> "$tmpd/gi"; fi
-  {
-    printf '# AI sandbox tooling — local working copy synced from the central ai-containers repo\n'
-    printf '# (the launcher embeds machine-specific paths). Remove this line to version it instead.\n'
-    printf '/.ai-containers/\n'
-  } >> "$tmpd/gi"
+  printf '%s\n' "${_proj_root_lines[@]}" >> "$tmpd/gi"
   if _proj_write "$tmpd/gi" "$gi" "$perms"; then
     printf '  Added /.ai-containers/ to %s/.gitignore\n' "$name"
   else
     printf '  NOTE: could not add /.ai-containers/ to %s\n' "$gi"
   fi
   rm -rf "$tmpd"
+}
+
+# What ensure_ai_containers_ignored adds to a root .gitignore, and proj_root_line_drop takes
+# out again.
+_proj_root_lines=(
+  '# AI sandbox tooling — local working copy synced from the central ai-containers repo'
+  '# (the launcher embeds machine-specific paths). Remove this line to version it instead.'
+  '/.ai-containers/'
+)
+
+# proj_root_line_drop PROJECT — takes those three lines out of its root .gitignore, where git
+# keeps something of the setup now; every other line stays, and one of the user's own that
+# hides the folder is named, there or where git reads one besides. Never fails.
+proj_root_line_drop() {
+  local gi="$1/.gitignore" tmpd gd="" cdir=""
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { printf '  NOTE: %s is not looked at: no temporary directory could be made\n' "$gi"; return 0; }
+  if [[ -e "$gi" || -L "$gi" ]]; then
+    if ! _proj_read "$gi" "$tmpd/gi" 4194304; then _proj_note_skip "$gi" "it may still hide .ai-containers"
+    else
+      LC_ALL=C awk -v a="${_proj_root_lines[0]}" -v b="${_proj_root_lines[1]}" -v c="${_proj_root_lines[2]}" '
+        { l[NR] = $0 }
+        END { for (i = 1; i <= NR; i++) if (l[i] == a && l[i+1] == b && l[i+2] == c) i += 2; else print l[i] }' "$tmpd/gi" > "$tmpd/new"
+      if ! cmp -s "$tmpd/gi" "$tmpd/new"; then
+        if _proj_write "$tmpd/new" "$gi" "$_proj_perms"; then printf '  Took /.ai-containers/ out of %s/.gitignore\n' "$(basename "$1")"
+        else printf '  NOTE: could not take /.ai-containers/ out of %s; do that yourself\n' "$gi"; fi
+      fi
+      if grep -qxE "$_proj_line_re" "$tmpd/new"; then
+        printf '  NOTE: a line of your own in %s hides .ai-containers: git status shows nothing of it. Take that out, or go on adding its files by name.\n' "$gi"
+      fi
+    fi
+  fi
+  rm -rf "$tmpd"
+  if _proj_gitdir "$1" gd && _proj_common "$gd" cdir && _proj_ignored_elsewhere "$cdir" "$1"; then
+    printf '  NOTE: a line in .git/info/exclude or in your global excludes file hides .ai-containers: git status shows nothing of it, and its files are added by name.\n'
+  fi
+  return 0
 }
 
 # The line, as git reads an ignore file: with or without either slash, a
@@ -704,7 +736,8 @@ proj_git_files() {
   local -a all=(.gitignore sandbox.env sandbox.conf)
   local f d
   _pgl_out=()
-  if [[ "$2" == everything* ]]; then sync_engine_files "$1" all; all+=(sandbox.env runme.sh); fi
+  # By this engine's names, not by what lies in DOT, where an agent can have put something.
+  if [[ "$2" == everything* ]]; then sync_engine_files "$script_dir" all; all+=(sandbox.env runme.sh); fi
   if [[ "$2" == *+allowlists ]]; then for d in "${_proj_list_dirs[@]}"; do all+=("$d/custom.txt"); done; fi
   for f in "${all[@]}"; do if [[ -f "$1/$f" && ! -L "$1/$f" ]]; then _pgl_out+=("$f"); fi; done
 }
@@ -724,7 +757,7 @@ proj_git_add_command() {
   local -a files=()
   proj_git_files "$1/.ai-containers" "$2" files
   if _proj_gitdir "$1" gd && _proj_common "$gd" cdir; then proj_git_caution "$cdir"; fi
-  printf '    git -C %q add -f --' "$1"
+  printf '    git --literal-pathspecs -C %q add -f --' "$1"
   for f in "${files[@]}"; do printf ' %q' ".ai-containers/$f"; done
   printf '\n'
 }
@@ -781,14 +814,18 @@ ensure_inner_gitignore() {
   cat "$tmpd/gi" > "$tmpd/last"                             # where each has to stand: anywhere,
   if [[ -n "$form" ]] || (( rc == 2 )); then                # or behind the last line with a !
     pats=("${_proj_private[@]}" "${_proj_private_too[@]}")
+    # git ends a line at a NUL, where what is asked below goes on reading.
+    if [[ "$(tr -d '\000' < "$tmpd/gi" | wc -c)" != "$(wc -c < "$tmpd/gi")" ]]; then
+      tr -d '\000' < "$tmpd/gi" > "$tmpd/nn" && cat "$tmpd/nn" > "$tmpd/gi"; did_add=1
+    fi
     LC_ALL=C awk '/^!/ { n = 0; next } { l[++n] = $0 } END { for (i = 1; i <= n; i++) print l[i] }' "$tmpd/gi" > "$tmpd/last"
     if (( rc == 2 )); then
       IFS= read -r line < "$tmpd/gi" || true
-      printf '  NOTE: %s begins with "%s", which this version does not know; its rules are left as they are.\n' "$gi" "${line:0:80}"
+      printf '  NOTE: %s begins with "%s", which this version does not know; its rules are left as they are.\n' "$gi" "$(LC_ALL=C tr -cd '[:print:]' <<<"${line:0:80}")"
     fi
   fi
   for pat in "${pats[@]}"; do
-    if ! grep -qxF -- "$pat" "$tmpd/last"; then
+    if ! grep -qaxF -- "$pat" "$tmpd/last"; then
       printf '%s\n' "$pat" >> "$tmpd/gi"
       did_add=1
     fi

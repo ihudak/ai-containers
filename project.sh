@@ -2640,6 +2640,10 @@ cmd_mv() {
   fi
   #    In a repository, the line that keeps the files out of it, as each sync adds it: before
   #    the next one, a git add -A would take them all.
+  #    A setup of which git keeps something says that in its own ignore file, and gets no such
+  #    line; what stands there is to keep the private files out, as after each sync.
+  local form="" frc=0; proj_git_form "$new_dot" form || frc=$?
+  if [[ -n "$form" ]] || (( frc == 2 )); then ensure_inner_gitignore "$new_dot"; fi
   ensure_ai_containers_ignored "$new_root"
   # 6. The image built for the old place, then its image-projects.conf line once
   #    no image carries the old id: with the line gone and the image still there,

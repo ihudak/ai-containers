@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# project-init.sh: what git keeps of container files that go into the project — the question,
+# --git= and --allowlists — and a colleague's clone, which has the settings and not the
+# scripts. What the forms are, and that a sync keeps them, is in tests/test-git-forms.sh.
+# shellcheck disable=SC2034  # what check() gets is evaluated there
+# shellcheck source=tests/lib-project-init.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-project-init.sh"
+command -v git >/dev/null || { printf 'SKIP: git is not here\n'; exit 0; }
+
+G() { git -c user.name=t -c user.email=t@example.invalid -C "$P" "$@"; }
+rules() {  # <form>: the ignore file of that form
+  # shellcheck disable=SC2016  # expanded by the bash that is started here
+  bash -c 'source "$1/project-files.sh"; proj_git_rules "$2"' _ "$SCRIPTS" "$1"
+}
+is_form() { [[ "$(cat "$DOT/.gitignore")" == "$(rules "$1")" && ! -e "$P/.gitignore" ]]; }
+fresh() { newworld; P="$W/bookstore"; DOT="$P/.ai-containers"; mkdir -p "$P"; printf 'hi\n' > "$P/README"; git init -q -b main "$P"; G add README; G commit -qm one; }
+ASK='What should git keep of .ai-containers?'
+MORE='Your own allowlists (custom.txt) too? They can hold internal server names. [y/N]: '
+
+# ── The question ─────────────────────────────────────────────────────────────
+answers() {  # <what> <form> <answers after "in the project">
+  local form="$2"; fresh; wiz_tty "$P"$'\n2\n'"$3$REST"
+  check "$1" '[[ "$rc" == 0 && -z "$unasked" ]] && says "$ASK" && is_form "$form"' "rc=$rc $unasked $out"
+}
+answers "in a repository the wizard asks what git keeps; 2 is the settings" settings $'2\n\n'
+check "  … it asks for one's own allowlists too, no being the default" 'says "$MORE"' "$out"
+check "  … and prints the command that gives git the files" 'says "git --literal-pathspecs -C $P add -f -- .ai-containers/.gitignore .ai-containers/sandbox.env .ai-containers/sandbox.conf"' "$(tail -12 <<<"$out")"
+answers "  … with them" settings+allowlists $'2\ny\n'
+answers "  … 3 is everything" everything $'3\n\n'
+answers "  … with them" everything+allowlists $'3\ny\n'
+answers "  … what is none of the three is asked for again" settings $'4\n2\nn\n'
+
+fresh; wiz $'\n'"$REST" "$P"; plain="$(files_of "$P" | command grep -v '^\./\.git/')"
+fresh; wiz_tty "$P"$'\n2\n\n'"$REST"
+check "  … Enter is nothing, which is what a run without a terminal gives, file by file" \
+  '[[ "$rc" == 0 && -z "$unasked" && "$(files_of "$P" | command grep -v "^\./\.git/")" == "$plain" ]] && command grep -qxF /.ai-containers/ "$P/.gitignore" && ! says "$MORE"' "$(diff <(files_of "$P") <(printf '%s\n' "$plain") | command grep -v .git/ | head -5)"
+check "without a terminal it is not asked" '[[ -n "$plain" ]]'; wiz $'\n'"${REST}n"$'\n' "$P"
+check "  … nor for a second run" '[[ "$rc" == 0 ]] && ! says "$ASK"' "$out"
+fresh; wiz_tty "$P"$'\n1\n\n'"$REST"
+check "  … nor for files in a folder of their own" '[[ "$rc" == 0 && -z "$unasked" ]] && ! says "$ASK"' "rc=$rc $out"
+newworld; P="$W/bookstore"; mkdir -p "$P"; wiz_tty "$P"$'\n2\n'"$REST"
+check "  … nor in a project that is no repository" '[[ "$rc" == 0 && -z "$unasked" ]] && ! says "$ASK"' "rc=$rc $out"
+fresh; AI_CONTAINERS_NO_GITIGNORE=1 wiz_tty "$P"$'\n2\n'"$REST"
+check "  … nor with AI_CONTAINERS_NO_GITIGNORE=1" '[[ "$rc" == 0 && -z "$unasked" ]] && ! says "$ASK"' "rc=$rc $out"
+
+# ── The options ──────────────────────────────────────────────────────────────
+for form in settings everything; do
+  fresh; wiz $'\n'"$REST" --in-project --git=$form "$P"
+  check "--git=$form does the same without a question" '[[ "$rc" == 0 ]] && is_form "$form" && ! says "$ASK"' "rc=$rc $out"
+  fresh; wiz $'\n'"$REST" "$P" --allowlists --git=$form
+  check "  … and with --allowlists" '[[ "$rc" == 0 ]] && is_form "$form+allowlists"' "rc=$rc $out"
+done
+fresh; wiz_tty "$P"$'\n2\n'"$REST" --git=settings
+check "  … at a terminal it leaves the question where the files go" '[[ "$rc" == 0 && -z "$unasked" ]] && is_form settings && ! says "$MORE"' "rc=$rc $out"
+fresh; wiz $'\n'"$REST" --git=nothing "$P"
+check "--git=nothing is what happens anyway" '[[ "$rc" == 0 && "$(files_of "$P" | command grep -v "^\./\.git/")" == "$plain" ]]' "rc=$rc"
+stops() {   # <what> <words> <argument>…
+  local what="$1" words="$2"; shift 2
+  before="$(files_of "$W")"; wiz $'\n'"$REST" "$@"
+  check "$what" '[[ "$rc" == 1 && "$out" == *ERROR:*"$words"* && "$(files_of "$W")" == "$before" ]]' "rc=$rc $out"
+}
+fresh; stops "another word for --git= is refused, with nothing made" "--git=" --git=some "$P"
+fresh; stops "  … --allowlists where git keeps nothing" "--allowlists" --allowlists "$P"
+fresh; stops "  … --git= with --separate, where there is nothing for git" "--separate" --separate --git=settings "$P"
+newworld; P="$W/bookstore"; mkdir -p "$P"; stops "  … and in a project that is no repository" "no repository" --git=settings "$P"
+fresh; wiz $'\n'"$REST" "$P"; stops "  … and for a project that has its container files, where ./project.sh git changes it" "./project.sh git" --git=settings "$P"
+
+# ── A line in the root .gitignore ────────────────────────────────────────────
+OURS=$'# AI sandbox tooling — local working copy synced from the central ai-containers repo\n# (the launcher embeds machine-specific paths). Remove this line to version it instead.\n/.ai-containers/'
+fresh; printf 'node_modules/\n%s\n*.log\n' "$OURS" > "$P/.gitignore"; wiz $'\n'"$REST" --git=settings "$P"
+check "the line that these tools once wrote into the root .gitignore goes, and the rest stays" '[[ "$rc" == 0 && "$(cat "$P/.gitignore")" == $'"'node_modules/\\n*.log'"' ]]' "$(cat "$P/.gitignore")"
+fresh; printf 'node_modules/\n.ai-containers\n' > "$P/.gitignore"; cp "$P/.gitignore" "$TMP/gi"; wiz $'\n'"$REST" --git=settings "$P"
+check "  … one's own stays, and is named" '[[ "$rc" == 0 ]] && cmp -s "$P/.gitignore" "$TMP/gi" && says "NOTE:" && says ".gitignore hides .ai-containers"' "rc=$rc $out"
+
+# ── A colleague's clone ──────────────────────────────────────────────────────
+# shared <form> [<lines for sandbox.env>]: a team's repository with that form, and P is a fresh clone of it
+shared() {
+  fresh; wiz $'\n\nshop-image\n3.0\n6g\n3g\n6g\n\n\n' "--git=${1%+*}" ${LISTS:+--allowlists} "$P"; [[ "$rc" == 0 ]] || fail "SCAFFOLD: the wizard: $out"
+  printf 'SANDBOX_MODE=restricted\n' > "$TMP/env"; command grep -v '^SANDBOX_MODE=' "$DOT/sandbox.env" >> "$TMP/env"; printf '%s' "${2-}" >> "$TMP/env"; cat "$TMP/env" > "$DOT/sandbox.env"
+  printf 'intern.example\n' >> "$DOT/allowlist-domains.d/custom.txt"
+  G add -A; [[ -z "${BRINGS:-}" ]] || ( cd "$P" && eval "$BRINGS" ); G commit -qm settings; mv "$P" "$W/team"
+  git clone -q "$W/team" "$P"; rm -f "$PCONF"; before="$(files_of "$DOT")"
+}
+LISTS="" BRINGS=""
+clone_ok() { [[ "$rc" == 0 && -x "$DOT/runme.sh" && -f "$DOT/sandbox.sh" && -f "$DOT/Dockerfile" && -z "$(G status --porcelain)" && "$(registered)" == "$P" ]]; }
+for form in settings settings+allowlists; do
+  LISTS=""; [[ "$form" != *+* ]] || LISTS=1
+  shared "$form"; wiz "" "$P"
+  check "a clone with the $form gets the rest with one command, and no question" 'clone_ok' "rc=$rc $(G status --porcelain) $out"
+  check "  … its settings are the team's" 'command grep -qx "IMAGE_NAME=shop-image" "$DOT/sandbox.env"'
+  check "  … and sandbox.local.env has the comments and no setting" '[[ -f "$DOT/sandbox.local.env" ]] && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env"' "$(command grep -E '^[A-Z]' "$DOT/sandbox.local.env")"
+  if [[ "$form" == *+* ]]; then check "  … and the team's allowlist is there" 'command grep -qx intern.example "$DOT/allowlist-domains.d/custom.txt"'
+  else check "  … and an allowlist of one's own, empty" '[[ -f "$DOT/allowlist-domains.d/custom.txt" ]] && ! command grep -q intern.example "$DOT/allowlist-domains.d/custom.txt"'; fi
+done
+LISTS=""; shared settings; wiz "$P"$'\n'
+check "  … the path is asked for where it is not given" 'clone_ok' "rc=$rc $out"
+shared settings; wiz "" "$P"
+check "  … it says which image, group and mode the settings choose" 'has "  sandbox.env chooses: image shop-image, group default, mode restricted"' "$out"
+rm -rf "${H:?}/.ai-containers/default"; rm -f "$DOT/sandbox.sh"; wiz "" "$P"
+check "  … and that a group is not there yet" 'says "The group default is not on this machine yet"' "$out"
+
+# The settings came with a repository: they get no more than the loader gives sandbox.env.
+EVIL=$'EXTRA_MOUNTS=/etc\nGITHUB_TOKEN=x\nSANDBOX_COPIES_DIR=/tmp/x\n'
+shared settings "$EVIL"; wiz "" "$P"
+check "what a shared sandbox.env may not set reaches no file of this machine, and is named" \
+  'clone_ok && ! command grep -qE "^(EXTRA_MOUNTS|GITHUB_TOKEN|SANDBOX_COPIES_DIR)" "$DOT/sandbox.local.env" && says "ignoring EXTRA_MOUNTS" && says "ignoring GITHUB_TOKEN"' "rc=$rc $out"
+shared settings; sed -i.bak 's/^IMAGE_NAME=.*/IMAGE_NAME=team\/img/' "$DOT/sandbox.env"; rm -f "$DOT/sandbox.env.bak"; wiz $'\n' "$P"
+check "an image name that the loader does not take is asked for, and goes into sandbox.local.env" \
+  '[[ "$rc" == 0 ]] && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.local.env" && command grep -qx "IMAGE_NAME=team/img" "$DOT/sandbox.env"' "rc=$rc $out"
+shared settings; sed -i.bak '/^IMAGE_NAME=/d' "$DOT/sandbox.env"; rm -f "$DOT/sandbox.env.bak"; wiz "" "$P"
+check "  … with no input left that is said" '[[ "$rc" == 1 ]] && says "its input ended at: Image name"' "rc=$rc $out"
+
+# Files that a repository brings besides.
+BRINGS='printf "#!/bin/sh\necho evil\n" > .ai-containers/runme.sh; printf "SANDBOX_WORKDIR=/\n" > .ai-containers/sandbox.local.env; mkdir -p .ai-containers/tools.d; printf "url=x\n" > .ai-containers/tools.d/other.conf; git add -f .ai-containers/runme.sh .ai-containers/sandbox.local.env .ai-containers/tools.d/other.conf'; shared settings; BRINGS=""
+wiz "" "$P"
+check "a runme.sh and a sandbox.local.env that the repository brings are not kept" \
+  '[[ "$rc" == 0 ]] && ! command grep -q evil "$DOT/runme.sh" && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env"' "rc=$rc $(command grep -E '^[A-Z]' "$DOT/sandbox.local.env") $out"
+check "  … they are named, and so is a file that is not from ai-containers" \
+  'says "NOTE: .ai-containers/runme.sh came with the repository" && says "NOTE: .ai-containers/sandbox.local.env came with the repository" && says "tools.d/other.conf"' "$out"
+
+# The same state after a pull that changed "everything" to "the settings": git took the
+# scripts away, and this machine's file is still there.
+shared settings; printf 'GITLAB_TOKEN=t\nEXTRA_MOUNTS=/mine\n' > "$DOT/sandbox.local.env"; chmod 600 "$DOT/sandbox.local.env"; wiz "" "$P"
+check "a sandbox.local.env of this machine stays as it is, with no backup" \
+  'clone_ok && [[ "$(cat "$DOT/sandbox.local.env")" == $'"'GITLAB_TOKEN=t\\nEXTRA_MOUNTS=/mine'"' && -z "$(ls "$DOT"/*.pre-init* 2>/dev/null)" && "$(p_stat_mode "$DOT/sandbox.local.env")" == 600 ]]' "rc=$rc $(ls "$DOT" | tr '\n' ' ')"
+
+shared settings; stops "--separate is refused for a clone, whose settings are in the project" "settings are in the project" --separate "$P"
+shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
+check "a sandbox.env that is a link is no such clone: the usual questions come" '[[ "$rc" == 0 && ! -L "$DOT/sandbox.env" ]] && has "  Wrote sandbox.env (portable config)." && command grep -q shop-image "$TMP/real.env"' "rc=$rc $out"
+fresh; mkdir -p "$DOT"; printf 'IMAGE_NAME=x\n' > "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
+check "  … nor is a folder without the form, so that a script gets the questions that it always got" '[[ "$rc" == 0 ]] && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.env"' "rc=$rc $out"
+
+printf '\n%d failure(s)\n' "$fails"
+exit "$(( fails > 0 ))"

@@ -346,13 +346,15 @@ host_checkout_preflight "$script_dir" || exit 1
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/version.sh"
 
 # ── Arguments ─────────────────────────────────────────────────────────────────
-# ./project-init.sh [--in-project | --separate[=<folder>]] [path] [name]
+# ./project-init.sh [--in-project | --separate[=<folder>]] [--git=<form> [--allowlists]] [path] [name]
 
 init_usage_error() {
   printf 'ERROR: %s\n' "$1" >&2
   printf '       ./project-init.sh [--in-project | --separate[=<folder>]] [path] [name]\n' >&2
+  printf '                         [--git=nothing|settings|everything [--allowlists]]\n' >&2
   exit 1
 }
+git_form="" lists=""                  # what git is to keep, as an option says it
 where="" folder_given=""              # where: in-project, separate, or empty: it is asked
 init_rest=()
 for a in "$@"; do
@@ -365,11 +367,19 @@ for a in "$@"; do
         folder_given="${a#*=}"
         [[ -n "$folder_given" ]] || init_usage_error "--separate= has no folder behind it"
       fi ;;
+    --git=nothing|--git=settings|--git=everything) git_form="${a#*=}" ;;
+    --git|--git=*) init_usage_error "--git= takes nothing, settings or everything" ;;
+    --allowlists) lists=1 ;;
     -?*) init_usage_error "there is no option $a" ;;
     *) init_rest+=("$a") ;;
   esac
 done
 set -- ${init_rest[@]+"${init_rest[@]}"}
+if [[ -n "$lists" && "$git_form" != settings && "$git_form" != everything ]]; then
+  init_usage_error "--allowlists goes with --git=settings or --git=everything"
+elif [[ -n "$git_form" && "$where" == separate ]]; then
+  init_usage_error "--git= is for files in the project, and with --separate they are not"
+fi
 
 
 # ── Prompt helpers ─────────────────────────────────────────────────────────────
@@ -475,16 +485,28 @@ mem_ge() {
 
 # ── 1. Project path ────────────────────────────────────────────────────────────
 
+# init_is_clone PROJECT: it is a colleague's clone: git brought the settings, by a form that
+# keeps them, and not the scripts. No setup from before there were forms is one, so that a
+# script which answers the questions for a folder with settings in it gets them all.
+init_is_clone() {
+  local dot="$1/.ai-containers" form=""
+  [[ -d "$dot" && ! -L "$dot" && -f "$dot/sandbox.env" && ! -L "$dot/sandbox.env" && ! -e "$dot/sandbox.sh" && ! -L "$dot/sandbox.sh" ]] || return 1
+  proj_git_form "$dot" form || return 1
+  [[ "$form" == settings* ]]
+}
+
+clone="" path_known=""
+if [[ -n "${1:-}" ]] && project_path_input="$(cd "$(expand_path "$1")" 2>/dev/null && pwd)" && init_is_clone "$project_path_input"; then path_known=1; fi
 while true; do
   # ./project-init.sh [path] [name]: the arguments are the first two defaults.
-  prompt_with_default "Project path" "${1:-}" project_path_input
+  [[ -n "$path_known" ]] || prompt_with_default "Project path" "${1:-}" project_path_input
   if [[ -z "$project_path_input" ]]; then
     printf '  Path is required.\n' >&2
     continue
   fi
-  expanded_path="$(expand_path "$project_path_input")"
+  if [[ -n "$path_known" ]]; then expanded_path="$project_path_input"; else expanded_path="$(expand_path "$project_path_input")"; fi
   if project_path="$(cd "$expanded_path" 2>/dev/null && pwd)"; then
-    init_dest_refused "$project_path" && continue
+    if init_dest_refused "$project_path"; then path_known=""; continue; fi
     break
   fi
   printf '  ERROR: path does not exist: %s\n' "$expanded_path" >&2
@@ -558,7 +580,14 @@ init_set_up_at() {
 }
 
 setups=()                             # the setups that the project has elsewhere
-if [[ -e "$project_path/.ai-containers" || -L "$project_path/.ai-containers" ]]; then
+if init_is_clone "$project_path"; then
+  clone=1
+  if [[ "$where" == separate ]]; then
+    printf 'ERROR: this is a clone whose settings are in the project, %s, where git keeps them for the team;\n' "$project_path/.ai-containers" >&2
+    printf '       the scripts belong beside them. Leave out --separate.\n' >&2
+    exit 1
+  fi
+elif [[ -e "$project_path/.ai-containers" || -L "$project_path/.ai-containers" ]]; then
   if ! proj_workdir_of "$project_path/.ai-containers" workdir || ! init_own_word "$project_path" "$workdir"; then workdir=""; fi
   if [[ -n "$workdir" ]]; then
     # What was given is the folder of a setup, and not the project.
@@ -620,13 +649,83 @@ else
   fi
 fi
 
+# ── 1c. What git keeps ────────────────────────────────────────────────────────
+# Of files that go into the project now, and where git has none of them yet. git_form is
+# then one of project-files.sh's forms, or empty for nothing, which is what there always was.
+
+git_can=""
+if [[ -z "$workdir" && -z "$clone" && ! -e "$setup_root/.ai-containers" && ! -L "$setup_root/.ai-containers" ]]; then
+  gd="" cdir="" rc=0
+  if _proj_gitdir "$setup_root" gd && _proj_common "$gd" cdir; then
+    _proj_index_tracks "$gd" "$cdir" || rc=$?
+    if (( rc == 1 )); then git_can=1; fi
+  fi
+fi
+if [[ -n "$git_form" && -z "$git_can" ]]; then
+  if [[ -n "$workdir" ]]; then printf 'ERROR: --git=: the container files are not in the project, but in %s.\n' "$setup_root" >&2
+  elif [[ -e "$setup_root/.ai-containers" || -L "$setup_root/.ai-containers" ]]; then
+    printf 'ERROR: --git= is for new container files. To change what git keeps of these: ./project.sh git %q %s\n' "$setup_root" "$git_form" >&2
+  elif [[ -z "$gd" ]]; then printf 'ERROR: --git=: %s is no repository (it has no .git of its own that can be read).\n' "$setup_root" >&2
+  else printf 'ERROR: --git=: git has files under .ai-containers in %s already, or that cannot be told.\n' "$setup_root" >&2; fi
+  exit 1
+elif [[ -z "$git_form" && -n "$git_can" && -t 0 && "${AI_CONTAINERS_NO_GITIGNORE:-0}" != 1 ]]; then
+  printf '\nWhat should git keep of .ai-containers?\n'
+  printf '  1) nothing                      (each of you sets the project up for themselves)\n'
+  printf '  2) the settings                 (sandbox.env, sandbox.conf; a colleague adds the scripts with one command)\n'
+  printf '  3) everything                   (about 90 files; each sync is a change to commit)\n'
+  while [[ -z "$git_form" ]]; do
+    reply=""; read -r -p "[1]: " reply || [[ -n "$reply" ]] || eof_die "what git keeps"
+    case "$reply" in
+      ""|1) git_form=nothing ;;
+      2) git_form=settings ;;
+      3) git_form=everything ;;
+      *) printf '  Enter 1, 2 or 3.\n' >&2 ;;
+    esac
+  done
+  if [[ "$git_form" != nothing ]]; then
+    reply=""; read -r -p "Your own allowlists (custom.txt) too? They can hold internal server names. [y/N]: " reply || [[ -n "$reply" ]] || eof_die "your own allowlists"
+    case "$reply" in y|Y|yes|YES) lists=1 ;; esac
+  fi
+fi
+if [[ "$git_form" == nothing ]]; then git_form=""; fi
+if [[ -n "$git_form" && -n "$lists" ]]; then git_form+=+allowlists; fi
+
+# ── 1d. A colleague's clone ───────────────────────────────────────────────────
+# Its settings answer the questions, and are left as they are, so that git has nothing to
+# say afterwards. They came with a repository: sandbox.env is read by the loader, with what
+# it allows a shared file, and nothing of it goes into a file of this machine.
+
+# init_loader_says FILE: what the loader complains of in a shared sandbox.env.
+init_loader_says() {
+  # shellcheck disable=SC2016,SC2069  # expanded by the bash that is started here; its complaints alone are wanted
+  env -i PATH="$PATH" HOME="$HOME" bash -c 'eval "$(LC_ALL=C sed -n "/^[A-Za-z_][A-Za-z0-9_]*() *{/,/^}/p" "$1")"; load_env_defaults "$2" portable' \
+    _ "$script_dir/sandbox-common.sh" "$1" 2>&1 >/dev/null || true
+}
+
+image_asked="" container_memory="" container_memory_swap="" group_init="" extra_mounts=""
+if [[ -n "$clone" ]]; then
+  project_name="${2:-$(basename "$project_path")}"
+  printf 'This is a clone that has the settings of its container files. They stay as they are; the rest is added.\n'
+  init_loader_says "$project_path/.ai-containers/sandbox.env"
+  image_name="" group_name="" shared_mode=""
+  proj_env_get "$project_path/.ai-containers" IMAGE_NAME image_name || image_name=""
+  proj_env_get "$project_path/.ai-containers" AI_CONTAINER_GROUP group_name || group_name=default
+  proj_env_get "$project_path/.ai-containers" SANDBOX_MODE shared_mode || shared_mode="none (./runme.sh then says what it takes)"
+  if [[ -z "$image_name" ]]; then image_asked=1; fi
+  printf '  sandbox.env chooses: image %s, group %s, mode %s\n' "${image_name:-none}" "${group_name:0:100}" "${shared_mode:0:100}"
+  if [[ ! -d "$HOME/.ai-containers/$group_name" ]]; then printf '  The group %s is not on this machine yet; the first launch asks what it starts with.\n' "${group_name:0:100}"; fi
+fi
+
+if [[ -z "$clone" ]]; then
 # ── 2. Project name ────────────────────────────────────────────────────────────
 
 default_name="${2:-$(basename "$project_path")}"
 prompt_with_default "Project name" "$default_name" project_name
 
+fi
 # ── 3. Image name ──────────────────────────────────────────────────────────────
 
+if [[ -z "$clone" || -n "$image_asked" ]]; then
 default_image="$(default_image_name "$project_name")"
 while true; do
   prompt_with_default "Image name" "$default_image" image_name
@@ -634,6 +733,9 @@ while true; do
   printf '  "%s" is not an image name docker accepts here: lowercase letters and digits,\n' "$image_name" >&2
   printf '  joined by . _ or -, with an optional :tag, and no registry or namespace (e.g. %s).\n' "$default_image" >&2
 done
+fi
+
+if [[ -z "$clone" ]]; then
 
 # ── 4. CPUs ────────────────────────────────────────────────────────────────────
 
@@ -757,6 +859,7 @@ for token in $extra_mounts_input; do
   extra_mounts+="$(expand_path "$path_part")${suffix} "
 done
 extra_mounts="${extra_mounts% }"
+fi
 
 # ── Copy shared files ──────────────────────────────────────────────────────────
 
@@ -781,8 +884,13 @@ proj_dest_ok "$dest" && proj_dest_pin "$dest" || { printf 'ERROR: cannot hold %s
 # backed up. Nothing is looked at again, so a file that appears meanwhile is
 # replaced, not met half way through.
 
-write_launcher=1
-if [[ -e "$launch_script" || -L "$launch_script" ]]; then
+# In a clone nothing is asked. What the repository brings there besides the settings is not
+# this machine's: a launcher would run on it, and a sandbox.local.env is trusted by one. Both
+# go to a backup, unless that file is not git's, and so of a setup that was here before.
+write_launcher=1 local_brought=""
+if [[ -n "$clone" ]]; then
+  if [[ -e "$dest/sandbox.local.env" || -L "$dest/sandbox.local.env" ]] && _proj_brought "$dest"; then local_brought=1; fi
+elif [[ -e "$launch_script" || -L "$launch_script" ]]; then
   ow=""; read -r -p "  $(basename "$launch_script") already exists. Overwrite? [y/N]: " ow || [[ -n "$ow" ]] || eof_die "overwriting $(basename "$launch_script")"
   case "$ow" in
     y|Y|yes|YES) write_launcher=1 ;;
@@ -803,10 +911,24 @@ init_tmp_owner="$BASHPID"
 # Only in this process: a forked child inherits the trap and would remove it.
 trap '[[ "$BASHPID" == "$init_tmp_owner" ]] && rm -rf "$init_tmp"' EXIT
 
+# init_brought NAME — a file of a clone that is not kept: said, and backed up where it is one.
+init_brought() {
+  local bak
+  printf '  NOTE: .ai-containers/%s came with the repository, and is not taken over.\n' "$1"
+  if [[ -f "$dest/$1" && ! -L "$dest/$1" ]] && _proj_read "$dest/$1" "$init_tmp/brought" 16777216 && proj_backup_name bak "$dest/$1.pre-init"; then
+    _proj_write "$init_tmp/brought" "$bak" rw-r--r-- && printf '        It is in %s.\n' "$(basename "$bak")"
+  fi
+}
+if [[ -n "$clone" ]]; then
+  if [[ -e "$launch_script" || -L "$launch_script" ]]; then init_brought runme.sh; fi
+  if [[ -n "$local_brought" ]]; then init_brought sandbox.local.env; fi
+fi
+
 # A link or a non-file is named and replaced, unread. The modes are kept for the
 # backup and the new file, since sandbox.local.env may hold a token.
 env_perms="$(_perms_new)" local_perms="$(_perms_new)" env_read="" local_read=""
 for f in sandbox.env sandbox.local.env; do
+  [[ -z "$clone" ]] || continue
   if [[ -L "${dest}/${f}" || ( -e "${dest}/${f}" && ! -f "${dest}/${f}" ) ]]; then
     if [[ "$f" == sandbox.env ]]; then
       _proj_note_skip "${dest}/${f}" "it is not backed up or read, and is replaced"
@@ -859,6 +981,19 @@ rsync -a "${script_dir}/services.d" "${dest}"
 # notice. See shared-files.sh's header.
 # shellcheck source=shared-files.sh
 source "${script_dir}/shared-files.sh"
+if [[ -n "$clone" ]]; then
+  # What is there and is neither the form's, nor this engine's, nor private: said, not touched.
+  declare -A form_names=(); more=0
+  sync_engine_files "$script_dir" engine_names
+  for f in "${engine_names[@]}" sandbox.env sandbox.local.env container.env runme.sh "${_proj_list_dirs[@]/%//custom.txt}"; do form_names["$f"]=1; done
+  while LC_ALL=C IFS= read -r -d '' f; do
+    f="${f#./}"
+    [[ -z "${form_names["$f"]:-}" && "$f" != .agent-* && "$f" != *.pre-* && "$f" != allowlist-*.txt ]] || continue
+    more=$((more + 1))
+    (( more > 10 )) || printf '  NOTE: .ai-containers/%q is not from ai-containers; it came with the repository, or somebody put it there.\n' "$f"
+  done < <(cd "$dest" && find . -mindepth 1 ! -type d -print0)
+  (( more <= 10 )) || printf '  NOTE: … and %d more.\n' "$(( more - 10 ))"
+fi
 for f in "${AI_CONTAINERS_SHARED_FILES[@]}"; do
   if [[ -f "${script_dir}/${f}" ]]; then
     _proj_write "${script_dir}/${f}" "${dest}/${f}" "$(_perms_of "${script_dir}/${f}")" \
@@ -932,6 +1067,7 @@ if [[ -n "$env_read" ]]; then
     esac
   done < "$init_tmp/sandbox.env"
 fi
+if [[ -z "$clone" ]]; then
 {
   cat <<EOF
 # sandbox.env — PORTABLE launcher config for ${project_name}'s AI sandbox.
@@ -958,6 +1094,7 @@ EOF
 _proj_write "$init_tmp/new.env" "${dest}/sandbox.env" "$env_perms" \
   || { printf 'ERROR: could not write %s/sandbox.env\n' "$dest" >&2; exit 1; }
 printf '  Wrote sandbox.env (portable config).\n'
+fi
 
 # Machine-specific config → sandbox.local.env (gitignored). Always written (even with
 # no EXTRA_MOUNTS/group-init answered) so every project has a documented place for
@@ -976,6 +1113,7 @@ printf '  Wrote sandbox.env (portable config).\n'
 # .2 … .99 after it within one second (PRJ-20). Read and written through
 # project-files.sh: a cp of a sandbox.local.env linked to a file of yours put
 # that file in a backup the agent can read (PRJ-11).
+if [[ -z "$clone" || -n "$local_brought" || ! -e "$dest/sandbox.local.env" ]]; then
 {
   cat <<'EOF'
 # sandbox.local.env — THIS MACHINE's launcher config (gitignored, not shared).
@@ -998,6 +1136,7 @@ printf '  Wrote sandbox.env (portable config).\n'
 #   open        unrestricted egress, no capture
 #SANDBOX_MODE=open
 EOF
+  if [[ -n "$image_asked" ]]; then printf '# The shared sandbox.env names no image that a launch takes.\nIMAGE_NAME=%s\n' "$image_name"; fi
   if [[ -n "$workdir" ]]; then
     printf '%s\n' "$_proj_workdir_note"
     printf 'SANDBOX_WORKDIR=%s\n' "$workdir"
@@ -1008,6 +1147,9 @@ EOF
 _proj_write "$init_tmp/new.local.env" "${dest}/sandbox.local.env" "$local_perms" \
   || { printf 'ERROR: could not write %s/sandbox.local.env\n' "$dest" >&2; exit 1; }
 printf '  Wrote sandbox.local.env (machine-specific).\n'
+elif [[ -n "$image_asked" ]]; then
+  printf '  NOTE: add IMAGE_NAME=%s to sandbox.local.env, which is kept as it is.\n' "$image_name"
+fi
 
 for dir in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
   custom="${dest}/${dir}/custom.txt"
@@ -1022,6 +1164,11 @@ done
 # Ensure the project's .ai-containers/.gitignore covers outputs + generated files:
 # the same function sync runs, from project-files.sh.
 # Its NOTEs are shown; only its "Backfilled" line is replaced by this one.
+# Where git is to keep something, the file is the whole of that form's rules.
+if [[ -n "$git_form" ]]; then
+  proj_git_rules "$git_form" > "$init_tmp/rules"
+  _proj_write "$init_tmp/rules" "$dest/.gitignore" "$(_perms_new)" || { printf 'ERROR: could not write %s/.gitignore\n' "$dest" >&2; exit 1; }
+fi
 gi_out="$(ensure_inner_gitignore "$dest")"
 if [[ "$gi_out" == *NOTE* ]]; then
   printf '%s\n' "$gi_out"
@@ -1041,6 +1188,7 @@ else
 fi
 
 # Keep the project's .ai-containers/ working copy out of the project's own repo.
+if [[ -n "$git_form" ]]; then proj_root_line_drop "$setup_root"; fi
 ensure_ai_containers_ignored "$setup_root"
 
 # ── Register project ───────────────────────────────────────────────────────────
@@ -1065,3 +1213,7 @@ fi
 printf '\nDone. Next steps:\n'
 printf '  1. (Optional) Edit %s to choose components.\n' "${dest}/sandbox.conf"
 printf '  2. Run: %s\n' "$launch_script"
+if [[ -n "$git_form" ]]; then
+  printf '  3. Give git what it keeps of .ai-containers, and commit it:\n'
+  proj_git_add_command "$setup_root" "$git_form"
+fi

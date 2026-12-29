@@ -48,7 +48,7 @@ for form in settings settings+allowlists everything everything+allowlists; do
   sync
   check "  … after a sync too, with the ignore file as it was and no line in the root's" \
     '[[ "$(offers)" == "$want" && "$(cksum < "$DOT/.gitignore")" == "$was" && ! -e "$P/.gitignore" ]]' "$(diff <(offers) <(printf '%s\n' "$want") | head -8) $(cat "$TMP/sync.out")"
-  pf proj_git_add_command "$P" "$form"; cmd="$(command grep -E '^ +git -C ' <<<"$out")"
+  pf proj_git_add_command "$P" "$form"; cmd="$(command grep -E '^ +git ' <<<"$out")"
   ( cd / && eval "$cmd" ) > "$TMP/add.out" 2>&1
   check "  … the command that is printed adds them all, by name" '[[ "$(G ls-files -- .ai-containers | sed "s/^.ai-containers.//" | sorted)" == "$want" ]]' "$cmd $(cat "$TMP/add.out")"
   G commit -qm one; sync
@@ -79,12 +79,22 @@ check "  … until the next sync, which leaves what is shared, one's own line am
 was="$(cksum < "$DOT/.gitignore")"; sync
 check "  … and the one after it changes nothing more" '[[ "$(cksum < "$DOT/.gitignore")" == "$was" ]]'
 
+# git takes a line up to a NUL, and a search for whole lines does not.
+setup settings; { printf '!sandbox.local.env\n'; printf '%s\n' .agent-blocked/ .agent-discovery/; printf 'x\0\nsandbox.local.env\n!sandbox.local.env\0\n'; } >> "$DOT/.gitignore"; sync
+check "  … a NUL in the file does not hide such a line" '[[ "$(offers)" == "$SETTINGS" && "$(tr -d "\000" < "$DOT/.gitignore" | cksum)" == "$(cksum < "$DOT/.gitignore")" ]]' "$(offers)"
+printf '# git keeps: \033[31mred\n*\n' > "$DOT/.gitignore"; sync
+check "  … nor do words that are no form reach the terminal as they are" '! LC_ALL=C command grep -q $'"'\\033'"' "$TMP/sync.out" && command grep -q "NOTE:.*red" "$TMP/sync.out"' "$(cat -v "$TMP/sync.out")"
+# The names in the command are those of ai-containers, and no patterns.
+setup everything; : > "$DOT/tools.d/*"; mkdir -p "$DOT/tools.d"; : > "$DOT/tools.d/.."$'x'; pf proj_git_add_command "$P" everything
+( cd / && eval "$(command grep -E '^ +git ' <<<"$out")" ) > "$TMP/add.out" 2>&1
+check "a file that somebody put beside the engine's is not in the command" '[[ "$out" != *"tools.d/\\*"* && "$out" == *"git --literal-pathspecs -C "* && "$(G ls-files -- .ai-containers/tools.d | command grep -c "[*]")" == 0 ]]' "$out"
+
 # ── Where something else hides the folder ────────────────────────────────────
 # A line .ai-containers/ in the user's global excludes file: git status then shows nothing,
 # and git add of the folder fails, so that nothing would be shared, with no word.
 setup settings; printf '.ai-containers/\n' > "$TMP/excludes"; git config --file "$TMP/gitconfig" core.excludesFile "$TMP/excludes"
 check "global_excludes: git offers nothing" '[[ -z "$(offers)" ]]' "$(offers)"
-pf proj_git_add_command "$P" settings; ( cd / && eval "$(command grep -E '^ +git -C ' <<<"$out")" ) > "$TMP/add.out" 2>&1
+pf proj_git_add_command "$P" settings; ( cd / && eval "$(command grep -E '^ +git ' <<<"$out")" ) > "$TMP/add.out" 2>&1
 check "  … and the printed command adds the files all the same" '[[ "$(G ls-files -- .ai-containers | sed "s/^.ai-containers.//" | sorted)" == "$SETTINGS" ]]' "$(cat "$TMP/add.out")"
 git config --file "$TMP/gitconfig" core.excludesFile /dev/null
 
