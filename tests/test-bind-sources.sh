@@ -135,7 +135,9 @@ r="$(cd "$TMP/other/repo/.git" && pwd -P)"
 # it, which the launcher binds where a disk tells letters apart.
 handed="$(sed -n "s|^type=bind,\"source=$TMP/area/app/\.git/\([A-Za-z_.]*\)\",.*|\1|p" "$CAPTURE" | LC_ALL=C sort -u | while IFS= read -r f; do [[ " $other" == *" $f "* ]] || printf '%s ' "$f"; done)"
 [[ "$handed" == *"commondir "*"config.worktree "* ]] || { printf 'SCAFFOLD-FAILED: nothing was handed over that is missing: %s\n' "$handed"; exit 1; }
-[[ "$(uname -s)" != Linux || "$handed" == "FETCH_HEAD commondir config.worktree " ]] && pass "on Linux it is these three" || fail "on Linux it is three: $handed"
+# It makes that one only where the agent has the number of whoever launches: as root it has another.
+three="FETCH_HEAD commondir config.worktree "; [[ "${SANDBOX_UID:-$EUID}" == "$EUID" ]] || three="commondir config.worktree "
+[[ "$(uname -s)" != Linux || "$handed" == "$three" ]] && pass "on Linux it is these: $three" || fail "on Linux it is $three: $handed"
 said="$(sed -n "s|^         $r/\([A-Za-z_.]*\)\$|\1|p" "$ERR" | LC_ALL=C sort | tr '\n' ' ')"
 [[ "$(grep -cF "$words" "$ERR")" == 1 && "$said" == "$handed" ]] && ! grep -qE 'no file any more|says where git finds' "$ERR" \
   && pass "folders that docker made in another repository are named after the session, in one word, by where they are" \
@@ -181,11 +183,13 @@ rmdir "$repo/commondir"; printf 'junk\n' > "$repo/commondir"; EXTRA_MOUNTS="$TMP
 [[ "$LAUNCH_RC" != 0 ]] && grep -qF 'rm commondir' "$ERR" && ! grep -qF "printf '../.." "$ERR" \
   && pass "  … and one with other words in it is to be removed, not written anew" || fail "  … one with other words in it (rc=$LAUNCH_RC): $(head -12 "$ERR")"
 rm -rf "${r:?}/modules" "$TMP/other/lib"
-# Whose folder it is: root's is docker's for sure, anybody else's is not.
+# Whose folder it is: root's is docker's for sure, anybody else's is not. For root itself no folder is,
+# since its own have the same number.
 for f in _made_words _q _term; do awk -v f="$f() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done > "$TMP/fns.made"
 grep -q '^_ac_term() {' "$ENGINE/sandbox-common.sh" && awk 'index($0, "_ac_term() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh" >> "$TMP/fns.made"
 mkdir -p "$TMP/by" "$TMP/made"
-for f in "0:Docker made that, as root" "33:$words"; do
+sure="Docker made that, as root"; (( EUID != 0 )) || sure="$words"
+for f in "0:$sure" "33:$words"; do
   printf '#!/bin/sh\nfor a; do last="$a"; done; [ "$last" != %s ] || echo "$1"\n' "${f%%:*}" > "$TMP/by/find"; chmod +x "$TMP/by/find"
   o="$(PATH="$TMP/by:$PATH" bash -c 'source "$1"; _made_words "$2"' _ "$TMP/fns.made" "$TMP/made" 2>&1)"
   [[ "$o" == *"${f#*:}"* ]] && pass "a folder of the user with number ${f%%:*}: ${f#*:}" || fail "a folder of the user with number ${f%%:*}: $o"
