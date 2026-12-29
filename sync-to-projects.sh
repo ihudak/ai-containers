@@ -416,20 +416,6 @@ warn_host_group() {
   done
 }
 
-# sync_engine_files ENGINE-DIR OUTVAR — into OUTVAR, relative to .ai-containers/,
-# each file a sync copies from ENGINE-DIR, and the two it keeps that a clone also
-# needs: sandbox.conf, without which there is no build, and the .gitignore that
-# keeps sandbox.local.env out. Not sandbox.env or runme.sh, which a project may
-# keep to itself, and not custom.txt, which is never copied.
-sync_engine_files() {
-  local -n _sef_out=$2
-  local _sef_f
-  _sef_out=("${AI_CONTAINERS_SHARED_FILES[@]}" engine-version .gitignore sandbox.conf)
-  for _sef_f in "$1"/{allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d,tools.d,services.d}/*; do
-    if [[ -f "$_sef_f" && "${_sef_f##*/}" != custom.txt ]]; then _sef_out+=("${_sef_f#"$1/"}"); fi
-  done
-}
-
 sync_project() {
   local project_path="$1"
   local dest="${project_path}/.ai-containers"

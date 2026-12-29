@@ -182,6 +182,7 @@ if command -v git >/dev/null; then
   mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "mv says beforehand what happens to files that git has" \
     eval '[[ "$rc" == 0 ]] && hasx "  git         has these files: they show as deleted in $A, and go at everybody else'"'"'s next pull once you commit that"'
+  ok "  … and to look at the settings and hooks of that repository before one runs git there" has_line "cat -v $A/.git/config; ls -l $A/.git/hooks"
   cmds="$(grep -E '^  git -C ' "$TMP/out")"
   ( cd / && export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; eval "$cmds" ) > "$TMP/git.out" 2>&1
   ok "  … and the two commands that it prints commit that, and nothing else" \

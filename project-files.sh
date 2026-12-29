@@ -174,6 +174,11 @@ ensure_ai_containers_ignored() {
   rc=0; _proj_gitdir "$project_path" gd || rc=$?
   (( rc != 1 )) || return 0
   if (( rc != 0 )); then _proj_gi_note "$_proj_why" "$name"; return 0; fi
+  # A setup of which git keeps something says so itself, and that line would hide it all;
+  # also before anything of it is committed, when the index says nothing yet.
+  local form="" frc=0; proj_git_form "$project_path/.ai-containers" form || frc=$?
+  if (( frc == 3 )); then _proj_gi_note "no temporary directory could be made" "$name"; return 0; fi
+  if [[ -n "$form" ]] || (( frc == 2 )); then return 0; fi
   # The project's own file, in the agent's tree: built privately and renamed
   # in (PRJ-10). A link is left alone — git does not follow one either — and named.
   local gi="${project_path}/.gitignore" tmpd perms
@@ -636,6 +641,108 @@ proj_version_record() {
   return 0
 }
 
+# ── What git keeps of a setup that lies in its project ───────────────────────
+# Its .ai-containers/.gitignore says it: line 1 names the form, and the rules follow. A
+# file without such a line is one from before there were forms, or of a setup of which git
+# keeps nothing: then the root .gitignore has the line, and ensure_inner_gitignore() adds
+# its patterns here as ever. The forms: settings (sandbox.env, sandbox.conf) and everything,
+# and either with +allowlists, one's own custom.txt.
+_proj_form_mark='# git keeps: '
+_proj_list_dirs=(allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d)
+# What a launch, a build or these tools make, or what is this machine's alone.
+_proj_private=('.agent-blocked/' '.agent-discovery/' 'sandbox.local.env' 'sandbox.local.env.pre-init*' 'sandbox.env.pre-init*' \
+               '*.pre-migrate' '*.pre-migrate.*' '*.pre-multiline' '*.pre-multiline.*' \
+               'allowlist-domains.txt' 'allowlist-proxy-domains.txt' 'allowlist-cidrs.txt')
+# Kept in no form besides: container.env can hold passwords, and the last is what
+# _proj_write() leaves where it is killed. Not added to a file without a form: a team can
+# have a container.env in git on purpose.
+_proj_private_too=('container.env' 'runme.sh.pre-init*' '.sandbox.local.env.*')
+
+# proj_git_rules FORM — the whole ignore file of that form. The names that git never keeps
+# stand last, behind every line with a !, so that none of those lets one through.
+proj_git_rules() {
+  local d
+  printf '%s%s\n' "$_proj_form_mark" "${1/+/, }"
+  printf '# (./project.sh git, in your ai-containers folder, shows and changes that; a sync keeps it.)\n'
+  if [[ "$1" == settings* ]]; then
+    printf '%s\n' '*' '!.gitignore' '!sandbox.env' '!sandbox.conf'
+    if [[ "$1" == *+allowlists ]]; then
+      for d in "${_proj_list_dirs[@]}"; do printf '!%s/\n!%s/custom.txt\n' "$d" "$d"; done
+    fi
+  elif [[ "$1" != *+allowlists ]]; then
+    printf '%s/custom.txt\n' "${_proj_list_dirs[@]}"
+  fi
+  printf '%s\n' "${_proj_private[@]}" "${_proj_private_too[@]}"
+}
+
+# proj_git_form DOT OUTVAR — the form that DOT/.gitignore names, or empty where it names
+# none. 2 where the line is there and its words are no form: another version's perhaps; 3
+# where no temporary file could be made to read it into.
+proj_git_form() {
+  local -n _pgf_out=$2
+  local t line=""
+  _pgf_out=""
+  [[ -f "$1/.gitignore" ]] || return 0
+  t="$(mktemp 2>/dev/null)" && [[ -n "$t" ]] || return 3
+  if [[ -f "$1/.gitignore" ]] && _proj_read "$1/.gitignore" "$t" 4194304; then
+    LC_ALL=C IFS= read -r line < "$t" || true
+  fi
+  rm -f "$t"
+  line="${line%$'\r'}"
+  [[ "$line" == "$_proj_form_mark"* ]] || return 0
+  line="${line#"$_proj_form_mark"}"
+  case "${line/, /+}" in
+    settings|settings+allowlists|everything|everything+allowlists) _pgf_out="${line/, /+}" ;;
+    *) return 2 ;;
+  esac
+}
+
+# proj_git_files DOT FORM OUTVAR — into the array OUTVAR, relative to DOT, the files that
+# are there and that git keeps in that form.
+proj_git_files() {
+  local -n _pgl_out=$3
+  local -a all=(.gitignore sandbox.env sandbox.conf)
+  local f d
+  _pgl_out=()
+  if [[ "$2" == everything* ]]; then sync_engine_files "$1" all; all+=(sandbox.env runme.sh); fi
+  if [[ "$2" == *+allowlists ]]; then for d in "${_proj_list_dirs[@]}"; do all+=("$d/custom.txt"); done; fi
+  for f in "${all[@]}"; do if [[ -f "$1/$f" && ! -L "$1/$f" ]]; then _pgl_out+=("$f"); fi; done
+}
+
+# proj_git_caution COMMONDIR — what to know before one runs git in a repository that an
+# agent can have written to; printed before each command that is given for one.
+proj_git_caution() {
+  printf '  (git runs programs that the settings of the repository name, and its hooks. Where an agent can have\n'
+  printf '  written there, look at them first, with no git: cat -v %q; ls -l %q)\n' "$1/config" "$1/hooks"
+}
+
+# proj_git_add_command PROJECT FORM — prints the command that gives git the files of that
+# form, each by its name and with -f: a line .ai-containers/ in one's global excludes file
+# hides them all, and git add of the folder then fails, or with -f takes the private ones.
+proj_git_add_command() {
+  local gd="" cdir="" f
+  local -a files=()
+  proj_git_files "$1/.ai-containers" "$2" files
+  if _proj_gitdir "$1" gd && _proj_common "$gd" cdir; then proj_git_caution "$cdir"; fi
+  printf '    git -C %q add -f --' "$1"
+  for f in "${files[@]}"; do printf ' %q' ".ai-containers/$f"; done
+  printf '\n'
+}
+
+# sync_engine_files ENGINE-DIR OUTVAR — into OUTVAR, relative to .ai-containers/,
+# each file a sync copies from ENGINE-DIR, and the two it keeps that a clone also
+# needs: sandbox.conf, without which there is no build, and the .gitignore that
+# keeps sandbox.local.env out. Not sandbox.env or runme.sh, which a project may
+# keep to itself, and not custom.txt, which is never copied.
+sync_engine_files() {
+  local -n _sef_out=$2
+  local _sef_f
+  _sef_out=("${AI_CONTAINERS_SHARED_FILES[@]}" engine-version .gitignore sandbox.conf)
+  for _sef_f in "$1"/{allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d,tools.d,services.d}/*; do
+    if [[ -f "$_sef_f" && "${_sef_f##*/}" != custom.txt ]]; then _sef_out+=("${_sef_f#"$1/"}"); fi
+  done
+}
+
 # Ensure the project's INNER .ai-containers/.gitignore covers the generated/local files.
 #
 # project-init.sh seeds this list, but sync must backfill it too: a project initialised
@@ -645,8 +752,13 @@ proj_version_record() {
 # ignore file — and for the layout ensure_ai_containers_ignored deliberately leaves alone
 # (a project that TRACKS .ai-containers/), the root .gitignore protects nothing at all.
 # Idempotent: appends only patterns that are not already listed verbatim.
+# A file with a form keeps its rules: a pattern of these behind them would hide what the
+# team shares. It comes from git, though, and a branch can add a line !sandbox.local.env;
+# so the names that git never keeps are put behind the last ! again, and nothing else.
 ensure_inner_gitignore() {
-  local dest="$1"
+  local dest="$1" form="" rc=0 line
+  proj_git_form "$dest" form || rc=$?
+  if (( rc == 3 )); then printf '  NOTE: could not backfill %s: no temporary directory could be made\n' "$dest/.gitignore"; return 0; fi
   # did_add, not added: reconcile_sandbox_conf's `local added=()` (an array,
   # different function above) makes shellcheck's array/scalar tracking — which
   # isn't scope-aware — falsely flag this unrelated scalar as SC2178/SC2128.
@@ -665,12 +777,18 @@ ensure_inner_gitignore() {
   # Guarantee a trailing newline before appending to a non-empty file
   # (otherwise the first appended pattern gets glued onto the file's last line).
   if [[ -s "$tmpd/gi" && -n "$(tail -c1 "$tmpd/gi")" ]]; then printf '\n' >> "$tmpd/gi"; fi
-  for pat in '.agent-blocked/' '.agent-discovery/' 'sandbox.local.env' 'sandbox.local.env.pre-init*' 'sandbox.env.pre-init*' \
-             '*.pre-migrate' '*.pre-migrate.*' '*.pre-multiline' '*.pre-multiline.*' \
-             'allowlist-domains.txt' 'allowlist-proxy-domains.txt' 'allowlist-cidrs.txt' \
-             'allowlist-domains.d/custom.txt' 'allowlist-proxy-domains.d/custom.txt' \
-             'allowlist-cidrs.d/custom.txt'; do
-    if ! grep -qxF "$pat" "$tmpd/gi"; then
+  local -a pats=("${_proj_private[@]}" "${_proj_list_dirs[@]/%//custom.txt}")
+  cat "$tmpd/gi" > "$tmpd/last"                             # where each has to stand: anywhere,
+  if [[ -n "$form" ]] || (( rc == 2 )); then                # or behind the last line with a !
+    pats=("${_proj_private[@]}" "${_proj_private_too[@]}")
+    LC_ALL=C awk '/^!/ { n = 0; next } { l[++n] = $0 } END { for (i = 1; i <= n; i++) print l[i] }' "$tmpd/gi" > "$tmpd/last"
+    if (( rc == 2 )); then
+      IFS= read -r line < "$tmpd/gi" || true
+      printf '  NOTE: %s begins with "%s", which this version does not know; its rules are left as they are.\n' "$gi" "${line:0:80}"
+    fi
+  fi
+  for pat in "${pats[@]}"; do
+    if ! grep -qxF -- "$pat" "$tmpd/last"; then
       printf '%s\n' "$pat" >> "$tmpd/gi"
       did_add=1
     fi

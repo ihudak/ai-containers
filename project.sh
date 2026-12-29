@@ -2679,6 +2679,8 @@ cmd_mv() {
   if [[ -d "$old_root" ]] && _prj_tracks_dot "$old_root"; then
     printf 'NOTE: %s'"'"'s repository tracks .ai-containers/; those files now show as deleted there.\n' "$t_old"
     printf '      To commit that:\n'
+    local gd="" cdir=""
+    if _proj_gitdir "$old_root" gd && _proj_common "$gd" cdir; then proj_git_caution "$cdir"; fi
     printf '  git -C %s rm -r -q --cached -- .ai-containers\n' "$q_old"
     printf "  git -C %s commit -m 'Move the container files out' -- .ai-containers\\n" "$q_old"
   fi
