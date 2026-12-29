@@ -11157,6 +11157,8 @@ run_container() {
   _copy_lock
   _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
     arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
+  # Once more, and for an image without labels for the first time: what this launch goes by was read in there.
+  ( _ac_in_dir "$script_dir" ) || exit 1
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \

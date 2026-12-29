@@ -33,8 +33,8 @@ export SEEN="$TMP/seen"
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 case "$1 ${2:-}" in
-  # MEANWHILE: what happens on the host before the build, once.
-  'image inspect') [[ -z "${MEANWHILE:-}" || -e "$SEEN/once" ]] || { : > "$SEEN/once"; bash -c "$MEANWHILE"; }; exit 1 ;;
+  # MEANWHILE: what happens on the host before the build, the first time that this is asked, or the second.
+  'image inspect') echo x >> "$SEEN/asked"; [[ -z "${MEANWHILE:-}" || "$(grep -c x "$SEEN/asked")" != "${MEANWHILE_AT:-1}" ]] || bash -c "$MEANWHILE"; exit 1 ;;
   'build '*)
     printf '%s\n' "${!#}" > "$SEEN/from"; cp -Rp "${!#}" "$SEEN/context"
     [[ -z "${STOPPED:-}" ]] || kill -TERM "$PPID"
@@ -52,7 +52,10 @@ engine() {
   printf 'IMAGE_NAME=context-test\n' > "$E/sandbox.env"; echo 'EXTRA_MOUNTS=/private' > "$E/sandbox.local.env"
 }
 # build [<variable>=<value>]…: build.sh of that engine. RC, OUT, and what docker saw in $SEEN.
-build() { rm -rf "${SEEN:?}"/*; OUT="$(env "$@" "$BASH" "$E/build.sh" 2>&1 </dev/null)"; RC=$?; LEFT="$(ls -A "$TMPDIR")"; }
+build() { clear_seen; OUT="$(env "$@" "$BASH" "$E/build.sh" 2>&1 </dev/null)"; RC=$?; LEFT="$(ls -A "$TMPDIR")"; }
+clear_seen() { chmod -R u+rwX "$SEEN"; rm -rf "${SEEN:?}"/*; }
+# direct: only the step that hands the files to docker, without the lists and the labels, which take longer.
+direct() { clear_seen; OUT="$("$BASH" -c 'source "$1/build.sh"; _build_from_copy -t x' _ "$E" 2>&1 </dev/null)"; RC=$?; LEFT="$(ls -A "$TMPDIR")"; }
 
 engine; build
 is "it is built" 0 "$RC"
@@ -69,24 +72,55 @@ is "in it is what the Dockerfile copies, with the modes, and nothing else" "$wan
 before="$(listed "$SEEN/context")"; ( umask 077; rm -rf "${SEEN:?}"/*; "$BASH" "$E/build.sh" >/dev/null 2>&1 </dev/null )
 is "the same modes with another umask" "$(grep -v 'allowlist-.*txt' <<< "$before")" "$(listed "$SEEN/context" | grep -v 'allowlist-.*txt')"
 build BUILD_STATUS=7; is "a build that fails: its status, and nothing is left" "7 " "$RC $LEFT"
-build STOPPED=1; [[ "$RC" != 0 ]] && is "one that is stopped: nothing is left" "" "$LEFT"
+build STOPPED=1; [[ "$RC" != 0 && -z "$LEFT" ]] && pass "one that is stopped: nothing is left" || fail "one that is stopped: nothing is left: $RC $LEFT"
 build TMPDIR="$TMP/no-such"; [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"no temporary folder can be made in $TMP/no-such"* ]] && pass "no temporary folder: no build, and that is said" || fail "no temporary folder: no build, and that is said: $RC $OUT"
 # Another folder by then.
 mkdir "$TMP/other"; cp -R "$E/." "$TMP/other/"; rm "$TMP/other"/allowlist-*.txt
 build MEANWHILE="mv '$E' '$E.was'; mv '$TMP/other' '$E'"
 [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"$E is another folder than at the start"* ]] && pass "another folder there by then: no build, and that is said" || fail "another folder there by then: no build, and that is said: $RC $(cat "$SEEN/from" 2>/dev/null) $OUT"
 is "and nothing is written into that one" "" "$(cd "$E" && ls allowlist-*.txt 2>/dev/null)"
-# ended <what> <what is said>, after the engine was changed.
-ended() { build; [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"$2"* && -z "$LEFT" ]] && pass "$1: no build, and it is named" || fail "$1: no build, and it is named: $RC $(cat "$SEEN/from" 2>/dev/null) $LEFT $OUT"; }
-engine; rm "$E/agent-tmp.sh"; ended "a file that is not there" "agent-tmp.sh, which the Dockerfile copies, is not there"
-engine; mv "$E/agent-tmp.sh" "$E/real"; ln -s real "$E/agent-tmp.sh"; ended "a link in a file's place" "agent-tmp.sh is a link"
-engine; ln -s /etc/hostname "$E/services.d/x"; ended "a link in a folder" "services.d/x is a link"
-engine; mkfifo "$E/tools.d/x"; ended "a pipe in a folder" "tools.d/x is a link"
-engine; echo 'COPY ../x /x' >> "$E/Dockerfile"; ended "a path that leads out" "../x, which the Dockerfile copies, is not in the folder"
-# Forms that the Dockerfile can come to have: more than one, options, another stage, which is no file here.
-engine; printf 'COPY --chmod=755 version.sh tools-lib.sh /x/\nCOPY --from=builder /not/here /x\nADD https://example.invalid/x /x\nCOPY *.md.sh nvm-vers* /x/\n' >> "$E/Dockerfile"; echo v1 > "$E/nvm-version"; echo x > "$E/a.md.sh"
-build; is "options, several files, another stage, a pattern: built" 0 "$RC"
-is "with each of them" "a.md.sh nvm-version tools-lib.sh version.sh " "$(cd "$SEEN/context" 2>/dev/null && ls a.md.sh nvm-version tools-lib.sh version.sh 2>/dev/null | tr '\n' ' ')"
+# Only once the lists are made: then it is the copy for docker that finds it.
+engine; mkdir "$TMP/other"; cp -R "$E/." "$TMP/other/"
+build MEANWHILE_AT=2 MEANWHILE="mv '$E' '$E.was'; mv '$TMP/other' '$E'"
+[[ "$RC" != 0 && ! -e "$SEEN/from" && -s "$E.was/allowlist-domains.txt" && "$OUT" == *"$E is another folder than at the start"* && -z "$LEFT" ]] && pass "  … also right before docker" || fail "  … also right before docker: $RC $LEFT $(cat "$SEEN/from" 2>/dev/null) $OUT"
+# What can be closed goes too, and does not make a good build a bad one.
+engine; chmod 555 "$E/services.d"; direct; is "a folder in it that nobody may write to: built, and nothing is left" "0 " "$RC $LEFT"
+# A link, or a pipe, where a file is copied, in a folder of it too.
+ended() { direct; [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"$2 is a link"* && -z "$LEFT" ]] && pass "$1: no build, and it is named" || fail "$1: no build, and it is named: $RC $(cat "$SEEN/from" 2>/dev/null) $LEFT $OUT"; }
+engine; mv "$E/agent-tmp.sh" "$E/real"; ln -s real "$E/agent-tmp.sh"; ended "a link in a file's place" agent-tmp.sh
+engine; ln -s /etc/hostname "$E/services.d/x"; ended "a link in a folder" services.d/x
+engine; mkfifo "$E/tools.d/x"; ended "a pipe in a folder" tools.d/x
+# has <name>…: those of them that docker got.
+has() { ( cd "$SEEN/context" 2>/dev/null && for n in "$@"; do [[ ! -e "$n" ]] || printf '%s;' "$n"; done ); }
+# Lines that people can add. What is not there is docker's to say, and nothing from outside comes along.
+engine; echo out > "$TMP/project/outside"; cp "$ENGINE_DIR/version.sh" "$E/a file.txt"; for f in .dotted.x a.x b.x c.x d.x; do echo "$f" > "$E/$f"; done
+cat >> "$E/Dockerfile" <<'LINES'
+COPY --chmod=755 version.sh tools-lib.sh /x/
+COPY --from=builder /a.x /x
+ADD https://example.invalid/b.x /x
+ADD git@example.invalid:a/b.git /x
+copy --chown=1:1 ["a file.txt", "c.x", "/x/"]
+COPY no.lock* not-there ../outside /x/
+COPY *dotted.* /x/
+COPY group.sh \
+  # why
+  \
+
+  d.x /x/
+RUN <<END
+COPY t FROM stdin;
+END
+LINES
+direct; is "options, quotes, patterns, comments, here-documents, what is not there: docker is asked" 0 "$RC"
+is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;a file.txt;c.x;.dotted.x;group.sh;d.x;" "$(has version.sh tools-lib.sh 'a file.txt' c.x .dotted.x group.sh d.x a.x b.x outside sandbox.sh)"
+# Where the line does not say it plainly, all goes that .dockerignore does not name; links as they are.
+for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'RUN --mount=type=bind,target=/m ls /m'; do
+  engine; echo a > "$E/a.x"; ln -s a.x "$E/l.x"; mkdir "$E/.git"; echo "$line" >> "$E/Dockerfile"
+  direct; is "$line: all of the folder" "0 Dockerfile;.dockerignore;a.x;l.x;sandbox.sh;tools.d/acli.conf;" "$RC $(has Dockerfile .dockerignore a.x l.x sandbox.sh tools.d/acli.conf .git sandbox.conf Dockerfile.seed)"
+done
+engine; echo 'RUN --mount=type=secret,id=x true' >> "$E/Dockerfile"; direct; is "a mount that takes nothing out of it changes nothing" "0 " "$RC $(has sandbox.sh)"
+# A docker that is a snap sees files in the home folder only.
+is "for a docker that is a snap the folder is in the home folder" "$HOME" "$("$BASH" -c 'source "$1/sandbox-common.sh"; type() { echo /snap/bin/docker; }; _ac_dir_for_docker at x && [[ -d "$at" ]] && rmdir "$at" && printf %s "${at%/ai-containers-x.*}"' _ "$E")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"

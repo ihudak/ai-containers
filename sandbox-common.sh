@@ -966,6 +966,20 @@ ensure_seed_image() {
   printf 'Seed helper image "%s" not found — building it (one-time, ~40MB) ...\n' "$seed_image" >&2
   _seed_build || exit "$?"
 }
+# _ac_dir_for_docker <variable> <word>: makes a folder of this run's own, for files that docker build reads, in
+# TMPDIR or /tmp. In your home folder where docker is a snap, which by its own README sees files only there. 1,
+# and said, where none can be made.
+_ac_dir_for_docker() {
+  local -n _ac_made="$1"
+  local _ac_at="${TMPDIR:-/tmp}"
+  [[ "$_ac_at" == /* ]] || _ac_at=/tmp
+  [[ "$(type -P docker || true)" != /snap/* ]] || _ac_at="$HOME"
+  _ac_made="${_ac_at%/}/ai-containers-$2.$$.$BASHPID.$RANDOM"
+  mkdir -m 700 -- "$_ac_made" 2>/dev/null && return 0
+  _ac_made=""
+  printf 'ERROR: no temporary folder can be made in %s. No image is built.\n' "$(_ac_term "$_ac_at")" >&2
+  return 1
+}
 # _seed_build: builds it, in a process of its own, from a folder of this run's with that one file, taken out
 # of the launcher's folder as _ac_take does it. Docker reads the file a moment later than this, and where a
 # link stood in the folder's place by then, that one's made the image, which stays, for every project, and
@@ -973,10 +987,9 @@ ensure_seed_image() {
 # has to be taken here as well.
 _seed_build() (
   own="" what=""
-  trap '[[ -z "$own" ]] || rm -rf -- "${own:?}"' EXIT
+  trap '[[ -z "$own" ]] || rm -rf -- "${own:?}" || true' EXIT
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
-  own="${TMPDIR:-/tmp}"; own="${own%/}/ai-containers-seed.$$.$BASHPID.$RANDOM"
-  mkdir -m 700 -- "$own" 2>/dev/null || { own=""; printf 'ERROR: no temporary folder can be made in %s, so the seed helper image cannot be built.\n' "$(_ac_term "${TMPDIR:-/tmp}")" >&2; exit 1; }
+  _ac_dir_for_docker own seed || exit 1
   what="$(_ac_take "$script_dir" "$_ac_script_dir_id" "$own" "${seed_dockerfile##*/}")" \
     || { printf 'ERROR: the seed helper image cannot be built. %s.\n' "$(_ac_term "$what")" >&2; exit 1; }
   docker build -t "$seed_image" -f "$own/${seed_dockerfile##*/}" "$own" >&2 \

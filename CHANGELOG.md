@@ -216,10 +216,11 @@ directory.
   link there at that moment, the image could be built from other files, and a build can
   use the network and your `GITHUB_TOKEN`, if you have set one. Now `build.sh` copies
   what the build takes out of your folder first, and builds from that copy. Your images
-  are not built anew by this, since Docker takes all steps from its cache. Two things
-  end a build now, with a message: a file that the `Dockerfile` copies and that is not
-  there, and a link in the place of one. This was so in every release so far. To have
-  it, update this repository and run `./sync-to-projects.sh`.
+  are not built anew by this, since Docker takes all steps from its cache. A build now
+  needs a temporary folder: in `TMPDIR` or `/tmp`, or in your home folder if your Docker
+  is a snap. And it ends with a message if a file that the `Dockerfile` copies is a
+  link. This was so in every release so far. To have it, update this repository and run
+  `./sync-to-projects.sh`.
 - **The small helper image is built from your own file, also when another folder has
   taken the place of yours.** `repo.sh` and container copies use an image called
   `ai-containers-seed`, and build it when it is missing. If a container that can write

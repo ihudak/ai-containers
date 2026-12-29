@@ -756,44 +756,54 @@ warn_android_sdk_arch() {
 # folder that it gets a moment later than anybody looked at it, and hands the build the token where there is
 # one, so by its path another folder's Dockerfile could be built, where a link stood there by then. This
 # one is entered once, and has to be the one that this script started from.
+#   Docker knows its language, and this reads a little of it: what is not there is docker's to name, and where
+# a line does not say it plainly (a variable, the whole folder, a bind of a RUN) all goes that .dockerignore
+# does not name.
 _build_context() (
-  to="$1" n="" bad="" names=() found=()
+  to="$1" n="" bad="" text="" all="" names=() found=()
   no() { printf 'ERROR: %s. No image is built.\n' "$1" >&2; exit 1; }
+  shopt -s dotglob nullglob
   _ac_in_dir "$script_dir" || exit 1
   [[ -f ./Dockerfile && ! -L ./Dockerfile ]] || no "Dockerfile is a link, or not there"
   # One name a line. Not what comes out of another stage, from the network, or stands in the Dockerfile itself.
   # shellcheck disable=SC2016  # awk's
   wanted='
+    /^[ \t]*#/ || (line != "" && /^[ \t]*$/) { next }
     { line = line $0; if (sub(/\\[ \t]*$/, " ", line)) next; $0 = line; line = "" }
-    toupper($1) != "COPY" && toupper($1) != "ADD" { next }
-    { if ($0 ~ /[ \t]--from=/) next; if ($0 ~ /\[.*"/) gsub(/[][",]/, " ")
-      for (i = 2; i < NF; i++) if ($i !~ /^--/ && $i !~ /^<</ && $i !~ /:\/\//) print $i }'
-  names=(Dockerfile); [[ ! -e ./.dockerignore && ! -L ./.dockerignore ]] || names+=(.dockerignore)
+    toupper($1) == "RUN" && /[ \t]--mount=/ && !/type=(secret|cache|tmpfs|ssh)/ && !/from=/ { print "."; next }
+    (toupper($1) != "COPY" && toupper($1) != "ADD") || /[ \t]--from=/ { next }
+    /^[ \t]*[A-Za-z]+[ \t]+(--[^ \t]+[ \t]+)*\[/ { n = split($0, part, "\""); for (i = 2; i < n - 1; i += 2) print part[i]; next }
+    { for (i = 2; i < NF; i++) if ($i !~ /^--/ && $i !~ /^<</ && $i !~ /:\/\//) print $i }'
+  text="$(awk "$wanted" ./Dockerfile)" || no "the Dockerfile cannot be read"
   while IFS= read -r n; do
+    [[ -n "$n" ]] || continue
     while [[ "$n" == ./* || "$n" == /* ]]; do n="${n#.}" n="${n#/}"; done
-    n="${n%/}"; n="${n:-.}"
-    [[ "/$n/" != */../* ]] || no "$(_ac_term "$n"), which the Dockerfile copies, is not in the folder"
+    n="${n%/}"
+    case "/$n/" in //|/./|*'$'*|*'**'*) all=1; continue ;; */../*) continue ;; esac
     found=()
     if [[ "$n" == *[*?[]* ]]; then mapfile -t found < <(compgen -G "$n" || true)
     elif [[ -e "./$n" || -L "./$n" ]]; then found=("$n"); fi
-    (( ${#found[@]} > 0 )) || no "$(_ac_term "$n"), which the Dockerfile copies, is not there"
-    names+=("${found[@]}")
-  done < <(awk "$wanted" ./Dockerfile)
-  names=("${names[@]/#/./}")
-  bad="$(find "${names[@]}" ! -type f ! -type d -print -quit)" || no "what the Dockerfile copies cannot be looked through"
-  [[ -z "$bad" ]] || no "$(_ac_term "${bad#./}") is a link, or something else that is no file"
+    names+=(${found[@]+"${found[@]}"})
+  done <<< "$text"
+  if [[ -n "$all" ]]; then
+    names=()
+    for n in *; do LC_ALL=C grep -qxF -e "$n" -e "/$n" -e "$n/" ./.dockerignore 2>/dev/null || names+=("$n"); done
+  elif (( ${#names[@]} > 0 )); then
+    bad="$(find "${names[@]/#/./}" ! -type f ! -type d -print -quit)" || no "what the Dockerfile copies cannot be looked through"
+    [[ -z "$bad" ]] || no "$(_ac_term "${bad#./}") is a link, or something else that is no file"
+  fi
+  names+=(Dockerfile); [[ ! -e ./.dockerignore ]] || names+=(.dockerignore)
   # A Mac's tar would bring files of its own for attributes.
-  COPYFILE_DISABLE=1 tar -cf - "${names[@]}" | ( cd -- "$to" && tar -xpf - ) || no "what the build takes cannot be copied to $(_ac_term "$to")"
-  bad="$(find "$to" ! -type f ! -type d -print -quit)" && [[ -z "$bad" ]] || no "$(_ac_term "${bad#"$to/"}") is a link by now, or something else that is no file"
+  COPYFILE_DISABLE=1 tar -cf - "${names[@]/#/./}" | ( cd -- "$to" && tar -xpf - ) || no "what the build takes cannot be copied to $(_ac_term "$to")"
 )
 # _build_from_copy <argument>…: docker build with these, and such a folder of this run's behind them, which is
 # gone at every end but a SIGKILL.
 _build_from_copy() (
   own=""
-  trap '[[ -z "$own" ]] || rm -rf -- "${own:?}"' EXIT
+  # With what can be closed in there, since the modes are the project's. No status of this one's.
+  trap '[[ -z "$own" ]] || { chmod -R u+rwX -- "$own" 2>/dev/null; rm -rf -- "${own:?}"; } || true' EXIT
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
-  own="${TMPDIR:-/tmp}"; own="${own%/}/ai-containers-build.$$.$BASHPID.$RANDOM"
-  mkdir -m 700 -- "$own" 2>/dev/null || { own=""; printf 'ERROR: no temporary folder can be made in %s. No image is built.\n' "$(_ac_term "${TMPDIR:-/tmp}")" >&2; exit 1; }
+  _ac_dir_for_docker own build || exit 1
   _build_context "$own" || exit 1
   docker build "$@" "$own"
 )
