@@ -197,6 +197,8 @@ for k in junk link dir; do
   rm -rf "$PROJ/wo180"; "${G[@]}" init -q "$PROJ/wo180" && "${G[@]}" -C "$PROJ/wo180" commit -q --allow-empty -m i \
     || { printf 'SCAFFOLD-FAILED: G180\n'; exit 1; }
   D="$PROJ/wo180/.git"; spoil "$k" "$D"
+  # An empty one is most likely docker's, and has words of its own (test-bind-sources.sh).
+  [[ "$k" != dir ]] || : > "$D/commondir/something"
   launch_timed 120 ..
   refused && has "ERROR: $D/commondir $(says "$k")" && has "$(r_cmd "$D")" && ! has '&& rm -rf commondir' \
     && has "A directory is not removed by" && has "A file of yours that only shares the name: rename it." && clean \
