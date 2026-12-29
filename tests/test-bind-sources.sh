@@ -48,6 +48,19 @@ same "  … writable"                      '--mount type=bind,"source=/a:b","des
 same "  … where the container has it"    '--mount type=bind,"source=/a","destination=/w/a:b",readonly.'  "$(kept /a /w/a:b ro)"
 same "kept: any other, as a -v"          '-v /a/b:/w/b.|-v /a/b:/w/b:ro.|-v /a/b:/w/b:rw.' "$(kept /a/b /w/b '')|$(kept /a/b /w/b ro)|$(kept /a/b /w/b rw)"
 
+# ── docker_bind: a file whose name ends in a blank ───────────────────────────
+# A folder of such a name goes with /. behind it; a file cannot, and docker's own words would not say which.
+for f in _utf8_valid _mount_representable docker_bind; do
+  awk -v f="$f() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh"
+done >> "$fns"
+: > "$TMP/b/plain"
+bind() { bash -c 'set -uo pipefail; source "$1"; a=(); docker_bind a "$2" "$3" ro "Your file" 2>"$4"; printf "%s %s" "$?" "${a[*]}"' _ "$fns" "$1" "$2" "$TMP/err.bind"; }
+same "a file goes as a --mount too" "0 --mount type=bind,\"source=$TMP/b/plain\",\"destination=/w/plain\",readonly" "$(bind "$TMP/b/plain" /w/plain)"
+same "  … one whose name ends in a blank is refused" "1 " "$(bind "$TMP/b/f " /w/f)"
+grep -qF 'ERROR: Your file' "$TMP/err.bind" && grep -qF 'docker takes no file whose name' "$TMP/err.bind" && pass "  … in the launcher's own words" || fail "words for a file with a blank ($(tr '\n' ' ' < "$TMP/err.bind"))"
+same "  … and so is one whose place in the container would have such a name" "1 " "$(bind "$TMP/b/plain" '/w/plain ')"
+same "  … but not a folder" "0 --mount type=bind,\"source=$TMP/b/sp /.\",\"destination=/w/sp /.\",readonly" "$(bind "$TMP/b/sp " '/w/sp ')"
+
 # ── The launch's flags ───────────────────────────────────────────────────────
 all() { bash -c 'set -euo pipefail; source "$1"; shift; one=(--label x "$@"); two=(-v /a/b:/w/b:ro); none=()
   _binds_sure one none two; printf "%s\n" ${one[@]+"${one[@]}"} "#${#none[@]}" ${two[@]+"${two[@]}"}' _ "$fns" "$@" 2>&1 | tr '\n' ' '; }
