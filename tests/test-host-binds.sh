@@ -195,7 +195,7 @@ FAKE_VOL=1 FAKE_VOL_REPO=pathbad repo sync pathbad
 ( # shellcheck disable=SC1090
   source "$ENGINE_DIR/repo.sh" </dev/null
   set +e
-  seed_from_path ai-containers-repo-x "$BADSRC" >/dev/null 2>&1; echo "$?" > "$TMP/b3.rc" )
+  seed_from_path x ai-containers-repo-x "$BADSRC" >/dev/null 2>&1; echo "$?" > "$TMP/b3.rc" )
 [[ "$(cat "$TMP/b3.rc")" == 1 && ! -s "$DOCKER_ARGV" ]] \
   && pass "seed_from_path: a source docker cannot be handed is refused, and no copy runs" \
   || fail "seed_from_path, unrepresentable source (rc=$(cat "$TMP/b3.rc"); runs: $(grep -c -- '^--$' "$DOCKER_ARGV"))"

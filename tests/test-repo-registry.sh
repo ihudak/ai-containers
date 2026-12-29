@@ -793,11 +793,11 @@ mapfile -d '' -t sp_progs < <(
   export PATH="$FAKE_BIN:$PATH"
   # shellcheck disable=SC1090,SC1091
   source "$REPO_DIR/repo.sh" >/dev/null 2>&1 </dev/null
-  printf '%s\0' "${_seed_path_prog:-}" "${_sync_path_prog:-}" "${_seed_git_prog:-}" "${_git_helper_prog:-}"
+  printf '%s\0' "${_seed_path_prog:-}" "${_sync_path_prog:-}" "${_seed_git_prog:-}" "${_git_helper_prog:-}" "${_seed_same_prog:-}"
 )
 SP="$TMP/sp"
-if (( ${#sp_progs[@]} != 4 )) || [[ -z "${sp_progs[0]}" || -z "${sp_progs[1]}" || -z "${sp_progs[2]}" || -z "${sp_progs[3]}" ]]; then
-  fail "the seed programs: repo.sh defines no _seed_path_prog, _sync_path_prog, _seed_git_prog and _git_helper_prog"
+if (( ${#sp_progs[@]} != 5 )) || [[ -z "${sp_progs[4]}" || -z "${sp_progs[0]}" || -z "${sp_progs[1]}" || -z "${sp_progs[2]}" || -z "${sp_progs[3]}" ]]; then
+  fail "the seed programs: repo.sh defines no _seed_path_prog, _sync_path_prog, _seed_git_prog, _git_helper_prog and _seed_same_prog"
 elif [[ "$SP" == *[!A-Za-z0-9/._-]* || "$SP" == */src* || "$SP" == */dst* || "$SP" == */root/.ssh* || "$SP" == */repo-git-reset.sh* ]]; then
   # The paths are pasted into the programs, some of them unquoted.
   printf 'SKIP: the seed programs, with a temporary directory their paths cannot be pasted from (%s)\n' "$SP"
@@ -837,6 +837,21 @@ else
   [[ "$SPRC" == 0 && -f "$B/dst/a" && -f "$B/dst/.b" && -f "$B/dst/sub/c" && "$(sp_log "$B")" == "chown -R 1000:1000 $B/dst|" ]] \
     && pass "seed_from_path's program copies everything, a dotfile too, then gives it to the user" \
     || fail "seed_from_path's program (rc=$SPRC; dst: $(ls -A "$B/dst" | tr '\n' ' '); log: $(sp_log "$B"))"
+  # What goes before it: whether /src is the folder that was looked at outside. The run's own folder tells
+  # whether the numbers are the same inside at all.
+  ln -s "$(type -P stat)" "$SP/bin/stat"; mkdir "$SP/own"; same_own="$(stat -c '%d %i' "$SP/own" 2>/dev/null || stat -f '%d %i' "$SP/own")"
+  printf '#!/bin/sh\n# As in the seed image: stat -c alone.\nexec "%s" "$@"\n' "$(type -P gstat || type -P stat)" > "$SP/stat"; chmod +x "$SP/stat"; rm "$SP/bin/stat"; mv "$SP/stat" "$SP/bin/stat"
+  if ! PATH="$SP/bin" stat -c '%d %i' / >/dev/null 2>&1; then printf 'SKIP: the look at /src, with no stat like that of the seed image here\n'
+  else
+    for how in "the one that was looked at|same|same|0|copied|" "another one|same|1 2|4||another folder" "one that nobody can tell, as on a Mac|1 2|1 2|0|copied|"; do
+      IFS='|' read -r what own src want copied says <<< "$how"
+      B="$SP/p6"; rm -rf "$B"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"
+      [[ "$own" != same ]] || own="$same_own"; [[ "$src" != same ]] || src="$(PATH="$SP/bin" stat -c '%d %i' "$B/src")"
+      AI_OWN_ID="$own" AI_SRC_ID="$src" sp_run "${sp_progs[4]//\/own/$SP/own}${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
+      [[ "$SPRC" == "$want" && "$([[ ! -e "$B/dst/a" ]] || echo copied)" == "$copied" && "$(cat "$B/err")" == *"$says"* && ( -n "$says" || ! -s "$B/err" ) ]] \
+        && pass "the look at /src: $what" || fail "the look at /src: $what (rc=$SPRC, $(ls "$B/dst"), $(cat "$B/err"))"
+    done
+  fi
   # … and gives nothing away, and fails, when the copy fails.
   B="$SP/p2"; mkdir -p "$B/dst"
   sp_run "${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
