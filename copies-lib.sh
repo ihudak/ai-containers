@@ -208,7 +208,8 @@
 #       After the user's yes, for a set that this launch has had described: 0 where nothing in
 #       it changed since. 1 where something did, which it says: then nothing may be removed.
 #       It takes a look only on a disk whose change times say nothing (a Windows drive), and
-#       where there is no copy left in the set.
+#       where there is no copy left in the set. COPIES_NEW is then the first that is new or changed,
+#       or COPIES_UNTOLD why it cannot be told; both empty where the list itself is another one.
 #   copies_pick <"" | new | number>
 #       Takes a set and holds it: the lowest that is free, or else a new one; always a
 #       new one; that one as it stands. Sets COPIES_SET, and COPIES_NEW where there is
@@ -1666,19 +1667,29 @@ _copies_kept() {
 }
 # _copies_as_then <n> <file>, after _copies_ignore: whether nothing has changed since the date of
 # that file: in the set, in the user's ignore file, or in copy-judge.sh. 2 where find did not
-# come to its end in time.
+# come to its end in time. Sets COPIES_NEW and COPIES_UNTOLD.
+COPIES_NEW="" COPIES_UNTOLD=""
 _copies_as_then() {
   local rc=0 newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" twins="$COPIES_PROJECT/.sets/$1/launcher"
+  COPIES_NEW="" COPIES_UNTOLD=""
   [[ -e "$twins" || -L "$twins" ]] || twins=""
   # Where the clock was set back since, the file is dated later than what changed after it.
-  { : > "$now"; } 2>/dev/null || return 1
-  newer="$(find "$now" -cnewer "$2" 2>/dev/null)" || newer=""
+  { : > "$now"; } 2>/dev/null || { COPIES_UNTOLD="nothing can be written to $(_ac_q "$COPIES_PROJECT/.sets")"; return 1; }
+  newer="$(find "$now" -cnewer "$2" 2>/dev/null)" || { newer="" COPIES_UNTOLD="find ended with status $?"; }
   rm -f -- "${now:?}"
-  [[ -n "$newer" ]] || return 1
+  if [[ -z "$newer" ]]; then
+    [[ -n "$COPIES_UNTOLD" ]] || COPIES_UNTOLD="find did not say that the list is older than this moment, by the clock of the disk"
+    return 1
+  fi
   copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" ${twins:+"$twins"} "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
     -cnewer "$2" -print -quit || rc=$?
-  (( rc != 124 )) || return 2
-  (( rc == 0 && ${#COPIES_OUT[@]} == 0 ))
+  if (( rc == 124 )); then COPIES_UNTOLD="find was not through it in $_copies_limit s"; return 2; fi
+  if (( rc != 0 )); then
+    COPIES_UNTOLD="find ended with status $rc"
+    (( ${#COPIES_OUT[@]} == 0 )) || COPIES_UNTOLD+=": $(_ac_term "${COPIES_OUT[0]:0:300}")"
+    return 1
+  fi
+  (( ${#COPIES_OUT[@]} == 0 )) || { COPIES_NEW="${COPIES_OUT[0]}"; return 1; }
 }
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
@@ -2033,6 +2044,7 @@ copies_describe() {
 }
 copies_unchanged() {
   local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" then="" now rc=0
+  COPIES_NEW="" COPIES_UNTOLD=""
   local again="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   if [[ -f "$file" && ! -L "$file" ]] && { then="$(< "$file")"; } 2>/dev/null; then
     [[ -s "$file" ]] || then="${_copies_described[/$1]:-}"
@@ -2048,9 +2060,11 @@ copies_unchanged() {
       now="$(< "$again")"
       rm -f -- "${again:?}"
       [[ "$now" != "$then" ]] || return 0
+      COPIES_UNTOLD=""
     fi
   fi
-  _copies_error "set $1 has changed since it was listed, so nothing is removed. Look at it and run this again"
+  if [[ -n "$COPIES_UNTOLD" ]]; then _copies_error "whether set $1 has changed since it was listed cannot be told, so nothing is removed: $COPIES_UNTOLD. Run this again"
+  else _copies_error "set $1 has changed since it was listed, so nothing is removed.${COPIES_NEW:+ New or changed: $(_ac_q "$COPIES_NEW").} Look at it and run this again"; fi
   return 1
 }
 

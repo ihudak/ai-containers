@@ -2313,7 +2313,21 @@ unchanged :; is "unchanged: nothing happened" "0 0" "$OUT"
 is "unchanged: without another look" 1 "$(calls run)"
 for how in 'echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"' 'echo x > "$COPIES_PROJECT/1/specs/x.env"' 'echo x > "$COPIES_PROJECT/1/note"'; do
   unchanged "$how"; is "unchanged: after [$how]" "0 1" "$OUT"
-  says "unchanged: which is said" "ERROR: set 1 has changed since it was listed"
+  says "unchanged: which is said" "ERROR: set 1 has changed since it was listed, so nothing is removed."
+done
+# With what it was, or with why nobody can tell, as on GitHub on 2026-12-29: then nobody has to guess.
+unchanged 'echo x > "$COPIES_PROJECT/1/specs/a \$(b).env"'; is "unchanged: a new file" "0 1" "$OUT"
+# (The folder is newer as well, and either can be the first that find meets.)
+[[ "$(cat "$TMP/err")" =~ "New or changed: $(printf '%q' "$P/1/specs")"(/a\\\ \\\$\\\(b\\\).env)?". Look at it" ]] && pass "unchanged: the first that is new is named, as a shell takes it" || fail "unchanged: the first that is new is named, as a shell takes it: $(cat "$TMP/err")"
+real_find="$(command -v find)"; mkdir "$TMP/odd-find"
+# odd_find <what it does at the question after the list>: only there, by the name that is asked about.
+odd_find() { printf '#!/usr/bin/env bash\nif [[ -e "$TMP/listed" && "$*" == *"$COPIES_PROJECT/1"*" -cnewer "* && "$*" != *"/.asked."* ]]; then %s; fi\nif [[ -e "$TMP/listed" && "$*" == *"/.asked."*" -cnewer "* && "$*" != *.now* ]]; then %s; fi\nexec %q "$@"\n' "$1" "$2" "$real_find" > "$TMP/odd-find/find"; chmod +x "$TMP/odd-find/find"; }
+for how in 'find ended with status 1: it is broken|echo "it is broken" >&2; exit 1|:' "find did not say that the list is older than this moment, by the clock of the disk|:|exit 0"; do
+  IFS='|' read -r text at_set at_clock <<< "$how"; odd_find "$at_set" "$at_clock"; rm -f "$TMP/listed"
+  PATH="$TMP/odd-find:$PATH" unchanged ': > "$TMP/listed"'; rm -f "$TMP/listed"
+  is "unchanged: cannot be told: nothing goes" "0 1" "$OUT"
+  says "unchanged: cannot be told: that is said, and why" "ERROR: whether set 1 has changed since it was listed cannot be told, so nothing is removed: $text. Run this again"
+  [[ "$(cat "$TMP/err")" != *"has changed since it was listed, so"* ]] && pass "unchanged: and not that it has" || fail "unchanged: and not that it has: $(cat "$TMP/err")"
 done
 unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/b"' 'edit 1'; is "unchanged: nor does what was not told of an unfinished set" "1 1" "$OUT"
 unchanged : 'edit 1'; is "unchanged: an unfinished set as it was" "1 0" "$OUT"
