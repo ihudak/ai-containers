@@ -316,7 +316,7 @@ else
 while read -r _ _ _ root at _; do
   [[ "$at" =~ ^(/var)?/run(/|$) ]] || continue
   if [[ "$root" =~ /containers/[0-9a-f]{64}/(resolv\.conf|hosts|hostname)$ ]]; then own+=(-e "$at" -e "/var$at"); else echo "mounted: $at"; fi
-done < /proc/self/mountinfo
+done < <(cat /proc/self/mountinfo)
 find /run/ /var/run/ ! -type d 2>&1 | grep -vxF -e "" ${own[@]+"${own[@]}"}
 [[ -r /proc/self/mountinfo ]] && command -v find >/dev/null || echo "nobody looked"; exit 0'
   mkdir "$TMP/from/.git" "$TMP/from/.git/objects" "$TMP/from/.git/objects/info"
@@ -443,7 +443,7 @@ if [[ "$SYSTEM" == linux ]]; then
   # handed_of <folder>: what docker was handed of it, one a line, without the options.
   handed_of() { grep -oE '"destination=[^"]*"' "$TMP/handed" | sed 's/^"destination=//; s/"$//' | grep -E "^$1(/|\$)" | LC_ALL=C sort; }
   # What is copied lies on such a drive, and so does something in the PATH.
-  program 'mkdir "$1"; while read -r _ _ _ root at _; do [[ "$at" != /mnt* || "$root" == */containers/*/resolv.conf ]] || echo "mounted: $at"; done < /proc/self/mountinfo
+  program 'mkdir "$1"; while read -r _ _ _ root at _; do [[ "$at" != /mnt* || "$root" == */containers/*/resolv.conf ]] || echo "mounted: $at"; done < <(cat /proc/self/mountinfo)
 { ls -A /mnt | grep -vx wsl; ls -A /mnt/wsl | grep -vx resolv.conf; } 2>/dev/null; cat "$2/f"; cat "$2/../../beside" "$2/../../.ssh/id" 2>/dev/null; exit 0'
   OUT="$(PATH="$TMP/wsl:$PATH:$far/Windows:$far/Users/me/bin" "$BASH" "$WALL" --from "$far/Users/me/dev/project" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/Users/me/dev/project" 2>"$TMP/err")"; RC=$?; unmarked
   is "wsl: nothing of /mnt is handed" "" "$(handed_of /mnt)"
@@ -456,18 +456,49 @@ if [[ "$SYSTEM" == linux ]]; then
   [[ -z "$REAL" ]] || is "wsl: a home of Windows that is copied: what is closed in a home is closed there" "0 mine" "$RC $OUT"
   is "wsl: a home of Windows: both are covered" "$far/Users/me $far/Users/me/.ssh $far/Users/me/AppData" "$(handed_of "$far" | tr '\n' ' ' | sed 's/ $//')"
   # The user's git settings are those of Windows, by a link, by an include, by a variable, and
-  # name a file there: each file is handed, and nothing of what lies beside it.
+  # name a file there: each file is handed, and nothing of what lies beside it. Of a file that is
+  # only included no further names are taken: an agent can write one that lies in a repository.
   printf '[core]\n\texcludesFile = %s/Users/me/ignore\n\tabbrev = 9\n' "$far" > "$far/Users/me/settings"; printf '[include]\n\tpath = %s/Users/me/more\n' "$far" >> "$far/Users/me/settings"; printf '[user]\n\tname = from windows\n' > "$far/Users/me/more"; echo '*.x' > "$far/Users/me/ignore"
-  program 'mkdir "$1"; git config --get core.abbrev; git config --get user.name; cat "$(git config --get core.excludesFile)"; cat "$2/Users/me/beside" 2>/dev/null; exit 0'
+  program 'mkdir "$1"; git config --get core.abbrev; git config --get user.name; cat "$(git config --get core.excludesFile)" 2>/dev/null; cat "$2/Users/me/beside" 2>/dev/null; exit 0'
   ln -s "$far/Users/me/settings" "$HOME/.gitconfig"
-  for how in "a link:" "an include:$TMP/config/first" "a variable:$far/Users/me/settings"; do
-    f="${how#*:}"; [[ "$how" != "an include"* ]] || printf '[include]\n\tpath = %s/Users/me/settings\n' "$far" > "$f"
-    was="$GIT_CONFIG_GLOBAL"; if [[ -n "$f" ]]; then export GIT_CONFIG_GLOBAL="$f"; else unset GIT_CONFIG_GLOBAL; fi
+  # with <settings file, or nothing for ~/.gitconfig> <command>…
+  with() {
+    local was="$GIT_CONFIG_GLOBAL"
+    if [[ -n "$1" ]]; then export GIT_CONFIG_GLOBAL="$1"; else unset GIT_CONFIG_GLOBAL; fi
     # (The other variable has this test's own folder shown, which the first one does elsewhere.)
-    rm -rf "${D:?}"; GIT_CONFIG_SYSTEM="$TMP/config/none" PATH="$TMP/wsl:$PATH" wall "$far"; export GIT_CONFIG_GLOBAL="$was"
-    is "wsl: git settings of Windows by ${how%%:*}: the files alone" "$far/Users/me/ignore $far/Users/me/more $far/Users/me/settings" "$(handed_of "$far" | tr '\n' ' ' | sed 's/ $//')"
-    [[ -z "$REAL" ]] || is "wsl: git settings of Windows by ${how%%:*}: git has them inside" "0 9 from windows *.x" "$RC $(tr '\n' ' ' <<< "$OUT" | sed 's/ $//')"
+    rm -rf "${D:?}"; GIT_CONFIG_SYSTEM="$TMP/config/none" PATH="$TMP/wsl:$PATH" "${@:2}"; export GIT_CONFIG_GLOBAL="$was"
+  }
+  of_drive() { handed_of "$far" | sed "s|^$far/Users/me/||" | tr '\n' ' ' | sed 's/ $//'; }
+  printf '[include]\n\tpath = %s/Users/me/settings\n' "$far" > "$TMP/config/first"
+  for how in "a link::ignore more settings:9 from windows *.x" "an include:$TMP/config/first:settings:9" "a variable:$far/Users/me/settings:ignore more settings:9 from windows *.x"; do
+    IFS=: read -r what f files words <<< "$how"
+    with "$f" wall "$far"; is "wsl: git settings of Windows by $what: the files alone" "$files" "$(of_drive)"
+    [[ -z "$REAL" ]] || is "wsl: git settings of Windows by $what: git has them inside" "0 $words" "$RC $(tr '\n' ' ' <<< "$OUT" | sed 's/ $//')"
   done
+  # What nobody names there in earnest: keys, by their usual names, in whatever letters, and what lies elsewhere.
+  mkdir -p "$top/elsewhere" "$far/Users/me/.SSH"; echo key-of-mine | tee "$far/Users/me/.netrc" "$far/Users/me/.SSH/id" "$top/elsewhere/f" > /dev/null
+  for f in "$far/Users/me/.ssh/id" "$far/Users/me/.SSH/id" "$far/Users/me/.netrc" "$far/Users/me/AppData/Roaming/login" "$far/Users/me/SSH~1/id" "$top/elsewhere/f" "/mnt/wslg/distro$top/elsewhere/f"; do
+    printf '[core]\n\texcludesFile = %s\n\tattributesFile = %s\n[include]\n\tpath = %s\n' "$f" "$f" "$f" > "$TMP/config/first"
+    with "$TMP/config/first" wall "$far"; is "wsl: a settings file that names ${f#"$top/"}: it is not handed" "" "$(handed_of "$top")$(handed_of /mnt)"
+  done
+  # A link is looked at, and docker gets what was looked at, whatever the link says by then.
+  mkdir -p "$HOME/.ssh" "$TMP/wsl/late"; echo key-of-mine > "$HOME/.ssh/id"; ln -s ignore "$far/Users/me/by-a-link"
+  printf '#!/usr/bin/env bash\n[[ "$1" != run ]] || ln -sfn "%s" "%s"\nexec "%s" "$@"\n' "$HOME/.ssh/id" "$far/Users/me/by-a-link" "$TMP/wsl/docker" > "$TMP/wsl/late/docker"; chmod +x "$TMP/wsl/late/docker"
+  printf '[core]\n\texcludesFile = %s/Users/me/by-a-link\n' "$far" > "$TMP/config/first"
+  program 'mkdir "$1"; cat "$(git config --get core.excludesFile)"; exit 0'
+  late() { PATH="$TMP/wsl/late:$PATH" wall "$far"; }
+  with "$TMP/config/first" late
+  is "wsl: a link that is turned right before docker looks: docker gets the file that was looked at" "$far/Users/me/ignore" \
+    "$(sed -n "s|^type=bind,\"source=\(.*\)\",\"destination=$far/Users/me/by-a-link\".*|\1|p" "$TMP/handed")"
+  [[ -z "$REAL" ]] || is "wsl: a link that is turned right before docker looks: no key inside" "0 *.x" "$RC $OUT"
+  # On any other Linux nothing is shown for the settings: the mounts are the same as without any.
+  others() { KERNEL=6.18.0 PATH="$TMP/wsl:$PATH" wall "$far"; }
+  same_mounts() { grep '^type=' "$TMP/handed" | sed -E 's|/set/[0-9]+/|/set/N/|g; s|copy-wall\.[0-9.]+|copy-wall.N|g' | LC_ALL=C sort; }
+  printf '[core]\n\tabbrev = 9\n' > "$TMP/config/plain"; program 'mkdir "$1"'; with "$TMP/config/plain" others; before="$(same_mounts)"
+  printf '[core]\n\texcludesFile = %s\n\tattributesFile = %s/Users/me/ignore\n[include]\n\tpath = %s/Users/me/settings\n' "$top/elsewhere/f" "$far" "$far" > "$TMP/config/first"
+  program 'mkdir "$1"'; with "$TMP/config/first" others; is "wsl: on another Linux the settings bring no mount" "$before" "$(same_mounts)"
+  [[ "$(wc -l <<< "$before")" -gt 5 ]] && pass "wsl: on another Linux the mounts were read" || fail "wsl: on another Linux the mounts were read: $before"
+  rm -rf "${HOME:?}/.ssh" "${TMP:?}/config/plain"
   # That file and links beside it can be an agent's: nothing outside of what is copied is closed for them.
   mkdir -p "$HOME/work" "$far/Users/me/dev/planted"; : > "$far/Users/me/dev/planted/NTUSER.DAT"; ln -s "$HOME/work" "$far/Users/me/dev/planted/.ssh"; ln -s "$HOME/work" "$far/Users/me/dev/planted/AppData"
   program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/planted" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
