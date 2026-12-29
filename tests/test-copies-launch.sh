@@ -2365,7 +2365,8 @@ case_seed_image() {
   printf ': > "%s/no-seed"; exit 5\n' "$FAKE" > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted ..
   is "seed_image: gone by the end: nothing is built, and the launch ends as its container did" "5 before" "$RC $(cat "$FAKE/built")"
-  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
+  # But that it looks, which it says after 3 s, on a busy machine.
+  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v -e '^READ-ONLY' -e '^COPIES: looking for unfinished work in set 1')"
 
   world
   : > "$FAKE/no-seed"; : > "$FAKE/build-fails"

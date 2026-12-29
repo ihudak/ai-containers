@@ -1094,7 +1094,7 @@ PERL
   }
   H="$TMP/host/h"
   fresh() {
-    if [[ "$OTHER" != over && $'\n'"$(jobs -pr)"$'\n' != *$'\n'"${OTHER:-none}"$'\n'* ]]; then { sleep 300 & } >/dev/null 2>&1; OTHER=$!; fi
+    if [[ "$OTHER" != over && $'\n'"$(jobs -pr)"$'\n' != *$'\n'"${OTHER:-none}"$'\n'* ]]; then { sleep 3600 & } >/dev/null 2>&1; OTHER=$!; fi   # longer than all of these take on a busy machine
     : > "$TMP/heard"; chmod -R u+rwX "$H" 2>/dev/null; rm -rf "${H:?}"; mkdir -p "$H/folder"
     echo mine > "$H/file"; echo mine > "$H/folder/file"; chmod 640 "$H/file"; chmod 750 "$H/folder"
     touch -t 202001020304 "$H/file" "$H/folder/file" "$H/folder" "$H"
