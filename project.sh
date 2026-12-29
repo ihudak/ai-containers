@@ -1713,8 +1713,8 @@ _prj_launcher_anew() {
   elif [[ "$3" == write ]]; then
     if [[ -f "$tmpd/old" ]] && ! { proj_backup_name bak "$f.pre-init" && _proj_write "$tmpd/old" "$bak" rw-------; }; then rc=2
     elif ! _proj_write "$tmpd/new" "$f" "$(_perms_of "$tmpd/new")"; then rc=2
-    elif [[ -n "$bak" ]]; then printf 'Wrote %s anew, since git has it; the old one is %s.\n' "$(_ac_term "$f")" "$(_ac_term "${bak##*/}")"
-    else printf 'Wrote %s anew, since git has it; it was a link, or no file that can be read.\n' "$(_ac_term "$f")"; fi
+    elif [[ -n "$bak" ]]; then printf 'Wrote %s anew; the old one is %s.\n' "$(_ac_term "$f")" "$(_ac_term "${bak##*/}")"
+    else printf 'Wrote %s anew; it was a link, or no file that can be read.\n' "$(_ac_term "$f")"; fi
   fi
   rm -rf "$tmpd"
   return "$rc"
@@ -2076,8 +2076,9 @@ cmd_mv() {
   fi
   local lsum; lsum="$(settings_local_sum "$src_dot")"
   # A runme.sh that git has goes along as the current one, and not as a branch left it.
-  local anew=0 arc=0
+  local anew=0 arc=0 anew_why=""
   if [[ -e "$src_dot/runme.sh" || -L "$src_dot/runme.sh" ]] && brought runme.sh; then
+    anew_why="$_proj_brought_why"
     _prj_launcher_anew "$src_dot" "$(basename "$old_root")" check || arc=$?
     if (( arc > 1 )); then printf 'ERROR: no temporary file can be made. Nothing was changed.\n' >&2; exit 1; fi
     (( arc == 1 )) || anew=1
@@ -2480,7 +2481,7 @@ cmd_mv() {
     printf '  git         has these files: they show as deleted in %s, and go at everybody else'"'"'s next pull once you commit that\n' "$t_old"
   fi
   if (( anew )); then
-    printf '  runme.sh    git has it, so it is written anew; the old one goes to a backup beside it (runme.sh.pre-init)\n'
+    printf '  runme.sh    written anew, since %s; the old one goes to a backup beside it (runme.sh.pre-init)\n' "$(_ac_term "$anew_why")"
   fi
   if [[ -n "$home" ]]; then printf '  works in    %s, where the container files are then (SANDBOX_WORKDIR goes)\n' "$t_new"
   elif [[ -n "$keep$apart" ]]; then printf '  works in    %s (SANDBOX_WORKDIR, as before)\n' "$(_ac_term "${workdir_to:-$wd}")"; fi
@@ -2667,7 +2668,7 @@ cmd_mv() {
   if (( anew )); then
     arc=0; _prj_launcher_anew "$new_dot" "$(basename "$old_root")" write || arc=$?
     if (( arc > 1 )); then
-      printf 'ERROR: %s/runme.sh came with git, and could not be written anew. Do not start it: remove it, and\n' "$t_ndot" >&2
+      printf 'ERROR: %s/runme.sh can have come with a branch, and could not be written anew. Do not start it: remove it, and\n' "$t_ndot" >&2
       printf '       run ./project.sh mv %s %s%s again. The registry is not changed.\n' "$q_old" "$q_new" "$q_opt" >&2
       exit 1
     fi
