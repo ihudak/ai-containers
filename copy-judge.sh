@@ -339,7 +339,8 @@ plain() {
   local -a more=()
   # links() goes through what is below a .git. In one by another name git writes through a link
   # just as well, wherever it is, but in the folders of single objects and of git-lfs's, which can
-  # be thousands: both write a new one under another name first.
+  # be thousands: both write a new one under another name first. (Where a link is in the place of
+  # the very object that git would write, git sets the date of the file at its end, and no more.)
   if [[ "$1/" != */.[gG][iI][tT]/* ]]; then
     (cd -- "$1" && "${LIMIT[@]}" find . -type d \( -path './objects/[0-9a-f][0-9a-f]' -o -path './lfs/objects/[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]' \) -prune \
       -o ! -type f ! -type d ! -type s -print0) > "$TMP/list" 2>"$TMP/err" && mapfile -d '' -t more < "$TMP/list" || { UNSAFE=1; return 1; }
