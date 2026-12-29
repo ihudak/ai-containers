@@ -72,7 +72,9 @@ Where should the container files go?
 
 **Take 1 (press Enter) if you are not sure.** Your repository stays as it is, and no branch that you check out can change what starts on your machine. The next question lets you name another folder.
 
-**Take 2** if you want everything of a project in one place, or if your team shares these files through git.
+**Take 2** if you want everything of a project in one place, or if your team shares these files through git. The next question is then [what git keeps of them](multiple-projects.md#what-git-keeps-of-them): nothing, the settings, or everything.
+
+**Did you clone a project that has the settings in git already?** Run `./project-init.sh <clone>`. It asks nothing and adds the rest.
 
 Containers work in `~/dev/bookstore` either way. You start them where the files are, with `./runme.sh`. [Managing projects](multiple-projects.md#where-the-container-files-go) compares the two, and says how to move the files later.
 

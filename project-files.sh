@@ -759,13 +759,13 @@ proj_git_form() {
 # are there and that git keeps in that form.
 proj_git_files() {
   local -n _pgl_out=$3
-  local -a names=(.gitignore sandbox.env sandbox.conf)
+  local -a wanted=(.gitignore sandbox.env sandbox.conf)
   local f d
   _pgl_out=()
   # By this engine's names, not by what lies in DOT, where an agent can have put something.
-  if [[ "$2" == everything* ]]; then sync_engine_files "$script_dir" names; names+=(sandbox.env runme.sh); fi
-  if [[ "$2" == *+allowlists ]]; then for d in "${_proj_list_dirs[@]}"; do names+=("$d/custom.txt"); done; fi
-  for f in "${names[@]}"; do if [[ -f "$1/$f" && ! -L "$1/$f" ]]; then _pgl_out+=("$f"); fi; done
+  if [[ "$2" == everything* ]]; then sync_engine_files "$script_dir" wanted; wanted+=(sandbox.env runme.sh); fi
+  if [[ "$2" == *+allowlists ]]; then for d in "${_proj_list_dirs[@]}"; do wanted+=("$d/custom.txt"); done; fi
+  for f in "${wanted[@]}"; do if [[ -f "$1/$f" && ! -L "$1/$f" ]]; then _pgl_out+=("$f"); fi; done
 }
 
 # proj_git_caution COMMONDIR — what to know before one runs git in a repository that an

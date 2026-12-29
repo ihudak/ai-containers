@@ -7,7 +7,7 @@ If you use ai-containers across several projects, two scripts help you keep them
 Copies the shared infrastructure into a folder `.ai-containers`, generates a ready-to-edit launch script, and registers the project in `projects.conf`.
 
 ```bash
-./project-init.sh [--separate[=<folder>] | --in-project] [path] [name]   # path and name prefill their prompts
+./project-init.sh [--separate[=<folder>] | --in-project] [--git=<form>] [path] [name]   # path and name prefill their prompts
 ```
 
 ### Where the container files go
@@ -19,7 +19,7 @@ Copies the shared infrastructure into a folder `.ai-containers`, generates a rea
 | Example | `~/dev/workspace/bookstore/.ai-containers` | `~/dev/bookstore/.ai-containers` |
 | Option | `--separate`, or `--separate=<folder>` | `--in-project` |
 | What containers see of it | nothing | the folder, read-only |
-| In your repository | nothing | one line in `.gitignore`; nothing else unless you commit it |
+| In your repository | nothing | [what you choose](#what-git-keeps-of-them): nothing but a line in `.gitignore`, the settings, or everything |
 | What a branch can change | nothing that starts on your machine | what is in `.ai-containers`, [also when git ignores it](security.md#what-a-branch-can-change) |
 | Good for | most projects | a team that shares these files through git |
 
@@ -31,6 +31,53 @@ Copies the shared infrastructure into a folder `.ai-containers`, generates a rea
 
 **In a script,** without a terminal, nothing new is asked, and the files go into the project, as before. Use `--separate` for the other place. The questions that were always there still read their answers from the script.
 
+### What git keeps of them
+
+This is about container files **in** the project. If the project is a repository, `project-init.sh` asks what git should keep of `.ai-containers`:
+
+```
+What should git keep of .ai-containers?
+  1) nothing                      (each of you sets the project up for themselves)
+  2) the settings                 (sandbox.env, sandbox.conf; a colleague adds the scripts with one command)
+  3) everything                   (about 90 files; each sync is a change to commit)
+[1]:
+```
+
+| | nothing | the settings | everything |
+|---|---|---|---|
+| Option | `--git=nothing` | `--git=settings` | `--git=everything` |
+| In git | nothing | `sandbox.env`, `sandbox.conf` and an ignore file | these, and all scripts |
+| Your colleagues | set the project up themselves | clone, and run `./project-init.sh <clone>` | clone, and run `./runme.sh` |
+| `./sync-to-projects.sh` | is nobody else's business | is nobody else's business | changes files that you then commit |
+
+**Your own allowlists.** With 2 and 3 you are asked whether git keeps your `custom.txt` files too (`--allowlists`). They can hold internal server names, so the answer is no unless you say yes.
+
+**Never in git,** whatever you choose: `sandbox.local.env`, `container.env`, backups, and what a build or a launch makes.
+
+**The first commit.** `project-init.sh` prints the command that gives git the files. Use it as it is. It names each file, and works also if your global gitignore hides `.ai-containers`. `git add .ai-containers` would then do nothing.
+
+**A colleague's clone.** With "the settings", a clone has the settings and no scripts. One command, in the ai-containers folder, adds the rest:
+
+```bash
+./project-init.sh ~/dev/bookstore
+```
+
+It asks nothing and leaves the settings as they are, so `git status` stays empty. It tells you which image, container group and mode the settings choose. Read that line: these settings are your team's choice, and they decide which of your container groups the project uses. If there is a `sandbox.local.env` in the clone and the project is not registered on your machine, you are asked whether that file is yours.
+
+**To see or change it later,** use `./project.sh git`:
+
+```bash
+./project.sh git ~/dev/bookstore                          # what git keeps now
+./project.sh git ~/dev/bookstore settings                 # keep the settings from now on
+./project.sh git ~/dev/bookstore settings --allowlists    # and your own allowlists
+```
+
+It changes the ignore files, and prints the git commands for the rest. It runs no git itself.
+
+**If files leave git, tell your colleagues first.** From "everything" to "the settings", the next `git pull` removes the scripts in their folders. The same happens in yours if you switch to an older branch and back. `./project-init.sh <project>` brings them back.
+
+**The settings in git do not protect you from a branch.** A branch can still bring a `runme.sh` of its own: see [What a branch can change](security.md#what-a-branch-can-change). Only [a folder of their own](#where-the-container-files-go) rules that out.
+
 ### What it does
 
 In the place you chose (`<project>` below stands for it), it:
@@ -41,7 +88,7 @@ In the place you chose (`<project>` below stands for it), it:
 - Generates a **thin** `<project>/.ai-containers/runme.sh` launcher: it resolves a build-time `GITHUB_TOKEN` via `gh`, runs `./build.sh`, then a bare `./sandbox.sh` (network mode + working dir come from `SANDBOX_MODE`/`SANDBOX_WORKDIR`). No config is baked into the launcher itself, so regenerating `runme.sh` never clobbers your settings; re-running `project-init.sh` also backs up an existing `sandbox.local.env` to `sandbox.local.env.pre-init` before rewriting it, so a hand-added override there survives too.
   - **Migrating an existing (fat) `runme.sh`:** move the portable `export`s (`IMAGE_NAME`, `CONTAINER_*`, `AI_CONTAINER_GROUP`) into `sandbox.env` as `KEY=value`, move `EXTRA_MOUNTS`/`REPOS` into `sandbox.local.env` (values are **literal** — write absolute paths, not `$HOME/…`, since the loader parses rather than sources), and replace the launch line with `./sandbox.sh` — or just re-run `project-init.sh`. An existing fat launcher keeps working meanwhile (its inline `export`s win, per the precedence above). **Cross-platform:** on macOS put `REPOS`/`SANDBOX_WORKDIR=@app` in `sandbox.local.env`; on Linux put `EXTRA_MOUNTS` there — the shared `sandbox.env` is identical on both.
 - Registers the project path in `projects.conf` (created from `projects.conf.example` on first run).
-- Adds `/.ai-containers/` to the project's **root `.gitignore`** (git repos only, idempotent), so the synced working copy — whose `sandbox.local.env` holds machine-specific paths (`EXTRA_MOUNTS`) and whose `custom.txt` may hold internal hostnames — isn't accidentally committed. To version the **portable** config with a team, remove that line: `sandbox.env`, `sandbox.conf`, and the thin `runme.sh` are portable, while `sandbox.local.env` stays gitignored on its own. Set `AI_CONTAINERS_NO_GITIGNORE=1` to skip this step entirely. `sync-to-projects.sh` applies the same rule to existing projects. Neither runs git in the project's repository, whose config an agent can write: a project is a repository when it has a `.git` of its own at its root, so a directory inside a monorepo gets no line. It already ignores the copy when its `.gitignore`, its `.git/info/exclude` or your global excludes file names it plainly (`/.ai-containers/`, `.ai-containers`, …); a broader pattern such as `.ai-*` gets the line once more. A project that tracks files under `.ai-containers/` gets none. Where that cannot be known (git does not run, the index cannot be read), no line is added and a `NOTE:` says why.
+- Adds `/.ai-containers/` to the project's **root `.gitignore`** (git repos only, idempotent), so the synced working copy — whose `sandbox.local.env` holds machine-specific paths (`EXTRA_MOUNTS`) and whose `custom.txt` may hold internal hostnames — isn't accidentally committed. To share the settings with a team, [choose another form](#what-git-keeps-of-them) instead: then there is no such line. Set `AI_CONTAINERS_NO_GITIGNORE=1` to skip this step entirely. `sync-to-projects.sh` applies the same rule to existing projects. Neither runs git in the project's repository, whose config an agent can write: a project is a repository when it has a `.git` of its own at its root, so a directory inside a monorepo gets no line. It already ignores the copy when its `.gitignore`, its `.git/info/exclude` or your global excludes file names it plainly (`/.ai-containers/`, `.ai-containers`, …); a broader pattern such as `.ai-*` gets the line once more. A project that tracks files under `.ai-containers/` gets none. Where that cannot be known (git does not run, the index cannot be read), no line is added and a `NOTE:` says why.
 
 > **Note on resource defaults:** the CPU/memory values `project-init.sh` pre-fills in its prompts (`4.0` CPU, `8g` memory, `4g` reservation, swap = memory) reflect the recommended **comfortable** tier from [Resource limits](resources.md), not `sandbox.sh`'s conservative fallback (`1.0` CPU / `4g` / `2g` / `4g`). This is intentional: the generated `sandbox.env` records the comfortable values as `CONTAINER_*`, while `sandbox.sh`'s fallbacks remain the bare minimum for a single agent doing light work. Edit `sandbox.env` to lower them if your Docker/Colima VM is smaller (or override just this machine in `sandbox.local.env`).
 

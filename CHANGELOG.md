@@ -26,6 +26,15 @@ directory.
   answer the question. A script that runs `project-init.sh` without a terminal is not
   asked, and gets what it got before. Your projects stay where they are. See
   `docs/multiple-projects.md`. Case `475-separate-folder-no-launcher` covers it.
+- **You can choose what git keeps of the container files in a project**: nothing, the
+  settings, or everything. Until now it was nothing, or, by hand, all of some 90 files,
+  with a commit after each sync. With "the settings", git has `sandbox.env` and
+  `sandbox.conf`, and your own allowlists if you say so. A colleague clones the project
+  and runs `./project-init.sh <clone>`, which adds the scripts and asks nothing.
+  `project-init.sh` asks when it puts the files into a repository; `--git=` and
+  `--allowlists` answer that, and `./project.sh git <project>` shows and changes it
+  later. `sandbox.local.env` and `container.env` stay out of git in each of these
+  forms. Projects that you have now are not changed. See `docs/multiple-projects.md`.
 - **`./project.sh mv` can move the container files out of a project that containers go
   on working in**: `./project.sh mv ~/dev/bookstore ~/dev/workspace/bookstore`, and
   Enter at the question, or `--keep-workdir`. Until now, containers worked in the new

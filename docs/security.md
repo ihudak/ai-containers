@@ -25,9 +25,12 @@ The scripts and settings in `.ai-containers` run on your machine, or decide how 
 
 - **The container files lie in a [folder of their own](multiple-projects.md#where-the-container-files-go):** no branch reaches them. This is the only layout that rules it out.
 - **They lie in the project, and git ignores them:** a branch can still have a file `.ai-containers/runme.sh`, because `git add -f` adds an ignored file. When you switch to such a branch, or merge it, git puts that file in the place of yours without a warning, because yours is ignored. The next `./runme.sh` then runs it.
-- **They lie in the project, and git keeps them:** a branch can change each of them, as any other file.
+- **They lie in the project, and git keeps the settings:** the same, and a branch can change the settings too, for example `SANDBOX_MODE=restricted` to `open`. No script belongs there in this case. So a script in `.ai-containers` in a branch is a clear sign that something is wrong.
+- **They lie in the project, and git keeps everything:** a branch can change each of them, as any other file.
 
-In the last two cases, [look at `.ai-containers` before you check out or merge a branch of an agent](multiple-projects.md#container-copies-and-ai-containers-in-git). `git diff origin/main...origin/<branch> -- .ai-containers` shows what it would bring.
+In all cases but the first, [look at `.ai-containers` before you check out or merge a branch of an agent](multiple-projects.md#container-copies-and-ai-containers-in-git). `git diff origin/main...origin/<branch> -- .ai-containers` shows what it would bring.
+
+**Settings that come from git are read as data, with less trust than yours.** `sandbox.env` can set the image name, the container group, the mode and the limits. It cannot mount a folder of yours, name a token, or choose the working folder: a launch ignores such a line and says so. The file for these is `sandbox.local.env`, which is yours alone. If a repository brings one, `project-init.sh` puts it into a backup, and `mv` stops.
 
 ### Git on your machine, while a container runs
 
