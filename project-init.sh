@@ -337,13 +337,14 @@ if ! command -v rsync >/dev/null 2>&1; then
   exit 1
 fi
 host_checkout_preflight "$script_dir" || exit 1
-# shellcheck source=version.sh
-# Sourced here, for what is read of a repository below too, and not from sandbox-common.sh: several test fixtures copy a
-# hand-picked set of engine files into an isolated tree, and a new hard
-# dependency in sandbox-common.sh breaks every one of them. Only the entry
-# points that call version_record() need it — the same reason six entry points
-# source bash-floor.sh directly.
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/version.sh"
+# Reading what git has goes through version.sh's bound.
+# project-files.sh: `_proj_index_tracks()` does that. Here it is only wanted: where it is not beside this script, what
+# git has cannot be told, and that counts as the careful answer everywhere below. The files
+# are copied further down, and there it has to be.
+if [[ -f "$script_dir/version.sh" ]]; then
+  # shellcheck source=version.sh
+  source "$script_dir/version.sh"
+fi
 
 # ── Arguments ─────────────────────────────────────────────────────────────────
 # ./project-init.sh [--in-project | --separate[=<folder>]] [--git=<form> [--allowlists]] [path] [name]
@@ -1047,6 +1048,13 @@ rsync -a "${script_dir}/services.d" "${dest}"
 # notice. See shared-files.sh's header.
 # shellcheck source=shared-files.sh
 source "${script_dir}/shared-files.sh"
+# shellcheck source=version.sh
+# Sourced HERE and not from sandbox-common.sh: several test fixtures copy a
+# hand-picked set of engine files into an isolated tree, and a new hard
+# dependency in sandbox-common.sh breaks every one of them. Only the entry
+# points that call version_record() need it — the same reason six entry points
+# source bash-floor.sh directly.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/version.sh"
 if [[ -n "$clone" ]]; then
   # What is there and is neither the form's, nor this engine's, nor private: said, not touched.
   declare -A form_names=(); more=0
