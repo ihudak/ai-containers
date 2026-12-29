@@ -18,8 +18,8 @@ pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
 check() { if eval "$2"; then pass "$1"; else fail "$1${3:+ — $3}"; fi; }
 TMP="$(mktemp -d)" && [[ -n "$TMP" ]] || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-TMP="$(cd "$TMP" && pwd -P)"
-trap 'chmod -R u+rwx "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"' EXIT
+TMP="$(cd "$TMP" && pwd -P)"; TMP_OWNER="$BASHPID"
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chmod -R u+rwx "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
 
 export HOME="$TMP/home"; mkdir -p "$HOME/.ai-containers/default" "$TMP/bin"
 export AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
