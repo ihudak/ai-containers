@@ -189,6 +189,12 @@ fi
 # What the helper does to a real repository is asserted in
 # tests/test-repo-git-reset.sh, which runs it against real git.
 if [[ "$1" == "run" ]]; then
+  # What the git helper's container is handed as its script, while it is there: $HELPER_SEEN.
+  if [[ -n "${HELPER_SEEN:-}" ]]; then
+    for a in "$@"; do
+      [[ "$a" != *:/repo-git-reset.sh:ro ]] || { printf '%s\n' "${a%:/repo-git-reset.sh:ro}"; cat "${a%:/repo-git-reset.sh:ro}"; } > "$HELPER_SEEN"
+    done
+  fi
   # HELPER_EXIT: the git helper's container exits with this status (137: OOM kill).
   [[ -z "${HELPER_EXIT:-}" || "$*" != *repo-git-reset.sh* ]] || exit "$HELPER_EXIT"
   # FAKE_CLONE_FAILS: the first clone of a seed fails (no network, a wrong key;
@@ -615,6 +621,27 @@ setup_world
 HELPER_EXIT=137 run_repo sync docs
 grep -qi 'memory' "$ERR" && pass "an OOM-killed helper (exit 137) is reported as one" \
   || fail "exit 137 not explained ($(tr '\n' ' ' < "$ERR"))"
+
+# ── 4d. The helper is not mounted by the path of this folder ─────────────────
+# Docker looks at a path later than repo.sh, and Docker Desktop shows what a link there once led to until it
+# is restarted: the script of somebody else's folder ran as root with ~/.ssh and the network.
+seeds_left() { compgen -G "$HOME/.ai-containers/.seed-*" || true; }
+for how in 0 1 137; do
+  setup_world; rm -f "$TMP/helper-seen"
+  HELPER_SEEN="$TMP/helper-seen" HELPER_EXIT="${how#0}" run_repo sync docs
+  { IFS= read -r seen; cmp -s - "$REPO_DIR/repo-git-reset.sh"; same=$?; } < "$TMP/helper-seen"
+  [[ "$seen" == "$(p_realdir "$HOME/.ai-containers")"/.seed-*/repo-git-reset.sh && "$same" == 0 ]] \
+    && pass "the git helper is a copy in a folder of this run's own (it ends with $how)" || fail "the git helper is a copy in a folder of this run's own (it ends with $how): $seen, cmp $same"
+  check "  … which is gone in the end" "" "$(seeds_left)"
+done
+# An engine in which something else is in the helper's place.
+mkdir "$TMP/odd-engine"; cp -R "$REPO_DIR"/*.sh "$REPO_DIR/tools.d" "$REPO_DIR/Dockerfile.seed" "$TMP/odd-engine/"
+rm "$TMP/odd-engine/repo-git-reset.sh"; ln -s "$REPO_DIR/repo-git-reset.sh" "$TMP/odd-engine/repo-git-reset.sh"
+setup_world
+REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
+[[ "$RC" != 0 ]] && ! grep -q -- '/repo-git-reset.sh:ro' "$DOCKER_LOG" && grep -qF "$TMP/odd-engine/repo-git-reset.sh cannot be taken" "$ERR" \
+  && pass "a link in the helper's place: it is not run, and that is said" || fail "a link in the helper's place: it is not run, and that is said (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
+check "  … and nothing stays" "" "$(seeds_left)"
 
 # ── 5. An unregistered name with no volume removes nothing ────────────────────
 setup_world

@@ -212,15 +212,15 @@ for b3_cmd in sync reset; do
 done
 
 # The git helper itself, under an engine directory docker cannot be handed (an
-# engine reached through a link of that name: the launcher's directory is taken
-# as reached, not resolved).
+# engine reached through a link of that name): docker gets a copy of it from a folder of the run's own
+# (repo.sh: `_git_helper_docker()`), so that name does not matter any more, nor does the link.
 ln -s "$ENGINE_DIR" "$TMP/e:bad"$'\r'"x"
 : > "$DOCKER_ARGV"; : > "$DOCKER_ARGV.calls"
 printf 'gitok|git|https://example.invalid/k.git|2026-01-01|2026-01-01|volume\n' >> "$HOME/.ai-containers/repos.conf"
 FAKE_VOL=1 FAKE_VOL_REPO=gitok FAKE_VOL_SRC=https://example.invalid/k.git bash "$TMP/e:bad"$'\r'"x/repo.sh" sync gitok >"$TMP/out" 2>&1 </dev/null
 RC=$?
-[[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && grep -qF 'The helper' "$TMP/out" && grep -qF 'cannot be bound into the container' "$TMP/out" \
-  && pass "repo.sh sync of a git repo: a helper path docker cannot be handed is refused, and no helper runs" \
+[[ "$RC" == 0 ]] && grep -qE '"?source=.*/\.seed-[^/]*/repo-git-reset\.sh"?,|/\.seed-[^/]*/repo-git-reset\.sh:/repo-git-reset\.sh:ro' "$DOCKER_ARGV" \
+  && pass "repo.sh sync of a git repo: a script folder that docker cannot be handed does not matter to the helper" \
   || fail "sync, unrepresentable helper path (rc=$RC; runs: $(grep -c -- '^--$' "$DOCKER_ARGV"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
 
 printf '\n%d failure(s)\n' "$fails"
