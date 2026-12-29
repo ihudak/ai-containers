@@ -99,7 +99,7 @@ is_git_url() {
   esac
 }
 
-# seed_binds_check <type> <source>: the host path a seed binds — the source
+# seed_binds_check <type> <source> <name>: the host path a seed binds — the source
 # directory, or your ~/.ssh for a git source — refused before any volume is
 # made, so a refusal leaves no empty volume behind (review of the LNCH-23 fix).
 seed_binds_check() {
@@ -110,10 +110,10 @@ seed_binds_check() {
   if [[ "$1" == git ]]; then
     if [[ -d "$HOME/.ssh" ]]; then docker_bind t "$HOME/.ssh" /root/.ssh-host ro "Your ~/.ssh" || return 1; fi
   else
-    local real; real="$(resolve_path "$2")"
-    # A source gone since it was registered: said now, not after its volume is made.
-    [[ -d "$real" ]] || { printf 'ERROR: source path does not exist or is not a directory: %s\n' "$2" >&2; return 1; }
-    docker_bind t "$real" /src ro "The source path" || return 1
+    # A source gone since it was registered, or another one: said now, not after its volume is made.
+    [[ -d "$2" ]] || { printf 'ERROR: source path does not exist or is not a directory: %s\n' "$2" >&2; return 1; }
+    _ac_held_id "$2" >/dev/null || { _src_another "$3" "$2"; return 1; }
+    docker_bind t "$2" /src ro "The source path" || return 1
   fi
 }
 
@@ -169,37 +169,66 @@ _with_own() (
   "$@"
 )
 
+# _src_another <name> <path> [<what follows>]: says that the recorded path is no longer the folder that was
+# added. It has
+# been a folder without links on the way since v0.3.0 (on a Mac before macOS 12.3 with no greadlink, one
+# could be recorded). Where a link leads to is not named: it can be a container's.
+_src_another() {
+  local at="$2" link=""
+  while [[ "$at" == /?* ]]; do [[ ! -L "$at" ]] || link="$at"; at="${at%/*}"; done
+  printf 'ERROR: %s is not the folder that was added as "%s": %s.\n' "$(_ac_term "$2")" "$(_ac_term "$1")" \
+    "$( if [[ -n "$link" ]]; then printf '%s is a link now' "$(_ac_term "$link")"; else printf 'something else stands there now'; fi )" >&2
+  printf '       repo.sh add records a folder without links, and a container that can write above it can have put\n' >&2
+  printf '       one there. %s If you moved the folder yourself, remove the repo and add it anew,\n' "${3:-So nothing was read.}" >&2
+  printf '       with the path that you mean:  ./repo.sh rm %s   then   ./repo.sh add %s <path>\n' "$(_ac_q "$1")" "$(_ac_q "$1")" >&2
+}
+
+# _src_copy <name> <volume> <path> <program> [<argument>…], in _with_own: runs the program with the folder at
+# /src and the volume at /dst. The folder has to be the one that has this very path: a link that a container
+# put there would have any folder of the host copied, as root, into a volume that containers get. Docker
+# looks later than this, so the program compares the numbers inside, where they are the same there. Where they
+# are not, as on a Mac, what is left is to look once more at the end. 5 where another one stands there then:
+# what is in the volume may not stay.
+# On one line, as what comes behind it is.
+_seed_same_prog='if [ "$(stat -c "%d %i" /own 2>/dev/null)" = "$AI_OWN_ID" ] && [ "$(stat -c "%d %i" /src 2>/dev/null)" != "$AI_SRC_ID" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 4; fi; '
+_src_copy() {
+  local name="$1" vol="$2" src="$3" prog="$4" id own_id rc=0; shift 4
+  id="$(_ac_held_id "$src")" || { _src_another "$name" "$src"; return 1; }
+  own_id="$(_ac_dev_ino "$own")" || own_id=""
+  # A path docker cannot be handed intact (a ':' through -v, a name that is
+  # not UTF-8) is refused rather than copied from somewhere else (LNCH-23).
+  local -a hb=()
+  docker_bind hb "$src" /src ro "The source path" && docker_bind hb "$own" /own ro "The folder of this run" || return 1
+  docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
+    "${hb[@]}" -e "AI_SRC_ID=$id" -e "AI_OWN_ID=$own_id" \
+    -v "$vol":/dst \
+    "$seed_image" -c "$_seed_same_prog$prog" _ "$@" || rc=$?
+  [[ "$(_ac_held_id "$src")" == "$id" ]] || { _src_another "$name" "$src" "So what was copied meanwhile does not count."; return 5; }
+  return "$rc"
+}
+
 # Seed a fresh volume from a local host path (one-time copy through virtiofs).
 seed_from_path() {
-  local vol="$1" src="$2"
+  local name="$1" vol="$2" src="$3"
   [[ -n "$src" ]] || { printf 'ERROR: no source path is recorded for this repo; refusing to seed it.\n' >&2; return 1; }
-  local real; real="$(resolve_path "$src")"
-  if [[ ! -d "$real" ]]; then
+  if [[ ! -d "$src" ]]; then
     printf 'ERROR: source path does not exist or is not a directory: %s\n' "$src" >&2
     return 1
   fi
-  # A path docker cannot be handed intact (a ':' through -v, a name that is
-  # not UTF-8) is refused rather than copied from somewhere else (LNCH-23).
-  local -a hb=(); docker_bind hb "$real" /src ro "The source path" || return 1
-  printf 'Seeding volume "%s" from host path %s ...\n' "$vol" "$real"
-  docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
-    "${hb[@]}" \
-    -v "$vol":/dst \
-    "$seed_image" -c "$_seed_path_prog" _ "${host_uid}:${host_gid}"
+  printf 'Seeding volume "%s" from host path %s ...\n' "$vol" "$src"
+  _with_own _src_copy "$name" "$vol" "$src" "$_seed_path_prog" "${host_uid}:${host_gid}"
 }
 
-# Refresh a volume from its local host path source; a third argument, reset,
+# Refresh a volume from its local host path source; a fourth argument, reset,
 # rewrites every file (REPO-35).
 sync_from_path() {
-  local vol="$1" src="$2" how=""
-  [[ "${3:-}" != reset ]] || how=--ignore-times
+  local name="$1" vol="$2" src="$3" how="" rc=0
+  [[ "${4:-}" != reset ]] || how=--ignore-times
   [[ -n "$src" ]] || { printf 'ERROR: no source path is recorded for this repo; refusing to sync it.\n' >&2; return 1; }
-  local real; real="$(resolve_path "$src")"
-  if [[ ! -d "$real" ]]; then
+  if [[ ! -d "$src" ]]; then
     printf 'ERROR: source path no longer exists: %s\n' "$src" >&2
     return 1
   fi
-  local -a hb=(); docker_bind hb "$real" /src ro "The source path" || return 1
   # The mirror deletes what the source does not hold: under a running container
   # that has the volume attached :rw, the agent's work went mid-session, with no
   # refusal, where a git repo's sync refuses (git_helper_run; bugs review REPO-34).
@@ -212,11 +241,19 @@ sync_from_path() {
     printf 'ERROR: docker could not say whether a running container mounts volume %s; refusing.\n' "$vol" >&2
     return 1
   fi
-  printf 'Syncing volume "%s" from host path %s ...\n' "$vol" "$real"
-  docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
-    "${hb[@]}" \
-    -v "$vol":/dst \
-    "$seed_image" -c "$_sync_path_prog" _ "${host_uid}:${host_gid}" ${how:+"$how"}
+  printf 'Syncing volume "%s" from host path %s ...\n' "$vol" "$src"
+  _with_own _src_copy "$name" "$vol" "$src" "$_sync_path_prog" "${host_uid}:${host_gid}" ${how:+"$how"} || rc=$?
+  # It can hold another folder's files by now, and it held nothing but a mirror of the source.
+  (( rc != 5 )) || _vol_away "$vol" "the source was another folder in the end"
+  return "$rc"
+}
+# _vol_away <volume> <why>: removes a volume whose content may not stay, and says so.
+_vol_away() {
+  if docker volume rm "$1" >/dev/null 2>&1; then
+    printf 'ERROR: volume "%s" is removed, since %s; the next sync seeds it afresh.\n' "$1" "$2" >&2
+  else
+    printf 'ERROR: volume "%s" must not be used, since %s, and docker did not remove it. Stop what uses it (docker ps -a --filter volume=%s), then: docker volume rm %s\n' "$1" "$2" "$1" "$1" >&2
+  fi
 }
 
 # Clone a git URL into a fresh volume, authenticating with the host ~/.ssh.
@@ -244,7 +281,7 @@ seed_new_volume() {
   vol="$(repo_volume_name "$name")"
   repo_base_volume_create "$name" "$type" "$source" || return 1
   if [[ "$type" == git ]]; then seed_from_git "$vol" "$source" || rc=$?
-  else seed_from_path "$vol" "$source" || rc=$?; fi
+  else seed_from_path "$name" "$vol" "$source" || rc=$?; fi
   (( rc != 0 )) || return 0
   if docker volume rm "$vol" >/dev/null 2>&1; then
     printf 'ERROR: the first copy into volume "%s" failed; that volume is removed again, so the next run seeds it afresh.\n' "$vol" >&2
@@ -490,7 +527,7 @@ cmd_add() {
     exit 1
   fi
 
-  seed_binds_check "$type" "$source" || exit 1
+  seed_binds_check "$type" "$source" "$name" || exit 1
   seed_new_volume "$name" "$type" "$source" || exit 1
 
   repo_registry_upsert "$name" "$type" "$source" "$now" "$now" "$backend"
@@ -534,12 +571,12 @@ sync_one() {
   ensure_seed_image
   if ! docker volume inspect "$vol" >/dev/null 2>&1; then
     printf "  %s: base volume missing — re-seeding from source.\n" "$name" >&2
-    seed_binds_check "$type" "$source" || return 1
+    seed_binds_check "$type" "$source" "$name" || return 1
     seed_new_volume "$name" "$type" "$source" || return 1
   elif [[ "$type" == "git" ]]; then
     sync_from_git "$vol" || return 1
   else
-    sync_from_path "$vol" "$source" || return 1
+    sync_from_path "$name" "$vol" "$source" || return 1
   fi
 
   local now added; now="$(date +%s)"
@@ -892,10 +929,10 @@ reset_one() {
 
   if (( ! base )); then
     printf '  %s: base volume missing — re-seeding clean from source.\n' "$name"
-    seed_binds_check "$type" "$source" || return 1
+    seed_binds_check "$type" "$source" "$name" || return 1
     seed_new_volume "$name" "$type" "$source" || return 1
   elif [[ "$type" != "git" ]]; then
-    sync_from_path "$vol" "$source" reset || return 1
+    sync_from_path "$name" "$vol" "$source" reset || return 1
   else
     reset_git "$vol" "$primary" || return 1
   fi

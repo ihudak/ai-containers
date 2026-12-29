@@ -11568,15 +11568,7 @@ _launch_copies_add() {  # <original> <where the container has it>
 # container puts there for a moment, now and when the copy is made. So the folder is entered,
 # and from there on held; each step up from it, which nobody can turn, has to have the path's
 # next name for the folder below. 1 where it does not, or the system has no numbers.
-_launch_copies_number() (
-  rest="${1%/}"
-  cd -P -- "$rest/" 2>/dev/null && id="$(_launcher_dev_ino .)" || exit 1
-  while [[ -n "$rest" ]]; do
-    name="${rest##*/}" rest="${rest%/*}"
-    [[ ! -L "../$name" && "../$name" -ef . ]] && cd -P .. 2>/dev/null || exit 1
-  done
-  [[ . -ef / ]] && printf '%s\n' "$id"
-)
+_launch_copies_number() { _ac_held_id "$1"; }
 
 # _launch_copies_sure: refuses a launch that would be refused later, or that docker would
 # not run, before a copy is made for it. Which git copies need, copy-make.sh says; but where

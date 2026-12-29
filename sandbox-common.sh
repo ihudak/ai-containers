@@ -624,7 +624,7 @@ resolve_path() {
     return 0
   fi
   if [[ -d "$p" ]]; then
-    (cd "$p" 2>/dev/null && pwd) && return 0
+    (cd -P -- "$p" 2>/dev/null && pwd -P) && return 0
   fi
   case "$p" in
     /*) printf '%s' "$p" ;;
@@ -2381,6 +2381,18 @@ _ac_dev_ino() {
   is="$(LC_ALL=C stat -c '%d %i' -- "$1" 2>/dev/null)" || is="$(LC_ALL=C stat -f '%d %i' -- "$1" 2>/dev/null)" || is=""
   [[ "$is" =~ ^[0-9]+\ [0-9]+$ ]] && printf '%s' "$is"
 }
+# _ac_held_id <folder, absolute, without links>: its device and inode, taken from the folder that has this
+# very path. By the path alone it could be the one that a link leads to, which a container has put there
+# meanwhile: so it is entered, and from there each name on the way up has to be no link, and that folder.
+_ac_held_id() (
+  rest="${1%/}"
+  [[ "$rest" == /* ]] && cd -P -- "$rest/" 2>/dev/null && id="$(_ac_dev_ino .)" || exit 1
+  while [[ -n "$rest" ]]; do
+    name="${rest##*/}" rest="${rest%/*}"
+    [[ ! -L "../$name" && "../$name" -ef . ]] && cd -P .. 2>/dev/null || exit 1
+  done
+  [[ . -ef / ]] && printf '%s\n' "$id"
+)
 # _ac_take <folder> <its device and inode, or ""> <to> <file>...: copies scripts of a launcher's folder to
 # where a container gets them from. Never by their own path: docker looks at that later, when a link can
 # stand there, and Docker Desktop shows what one led to until it is restarted. So whoever can put a folder

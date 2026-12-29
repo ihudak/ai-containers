@@ -143,6 +143,19 @@ directory.
   restarted, also after the link is gone. Now `repo.sh` makes a copy of its script
   first and hands Docker that. This was so in every release so far. To have it, update
   this repository and run `./sync-to-projects.sh`.
+- **`./repo.sh sync` and `reset` no longer follow a link that was put in the place of
+  a repository's folder.** This is about repositories that `./repo.sh add` copied from
+  a folder of yours into a volume, which is what it does on a Mac. `add` notes the
+  folder. If a container that can write above it moved the folder away and put a link
+  to another one there, the next `sync` copied that one into the volume, whatever it
+  was, and the containers got it. Now nothing is copied then, and the message says
+  what stands in the way; with `--all`, the other repositories are synced all the same.
+  This was so in every release so far. To have it, update this repository and run
+  `./sync-to-projects.sh`. *Did a container of yours have write access to a folder above
+  such a repository?* Then look at what is in its volume, or make it new with
+  `./repo.sh rm <name>` and `./repo.sh add <name> <path>`. If you moved such a folder
+  yourself and left a link there, `sync` stops too: add the repository again, with the
+  new path. The same if you added it on a Mac before macOS 12.3 by a path with a link in it.
 - **On Windows with Docker Desktop, launches no longer get slower during the day.**
   While Docker Desktop runs, it keeps an entry in WSL's list of mounts for each
   folder that a container was given, also once the container is gone. The launcher

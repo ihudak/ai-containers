@@ -2454,7 +2454,7 @@ else
 fi
 
 # 3. `reset` of a path repo routes through the same function
-#    (repo.sh: `sync_from_path "$vol" "$source"`), and
+#    (repo.sh: `sync_from_path "$name" "$vol" "$source"`), and
 #    that arm has never run either. Same guard, same consequence.
 setup_path_world
 run_repo reset localvol --yes
