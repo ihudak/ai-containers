@@ -2369,6 +2369,7 @@ world 1; printf 'echo more >> %q\n' "$P/1/bookstore/a.txt" > "$FAKE/during"
 lib 'copies_hold 1; copies_describe 1 || true; copies_unchanged 1'; is "unchanged: nor was what came while it was being looked at" 1 "$RC"
 rm "${FAKE:?}/during"
 lib 'copies_hold 1; copies_unchanged 1'; is "unchanged: of a set that was not described in this run nobody can say" 1 "$RC"
+world 1; lib 'copies_hold 1; copies_unchanged 1'; is "unchanged: with no list of it either" 1 "$RC"
 says "unchanged: and it says that, not that something changed" "ERROR: whether set 1 has changed since it was listed cannot be told, so nothing is removed: the list of it is gone. Run this again"
 world 1; lib 'copies_hold 1; copies_describe 1; copies_release'; not_there "unchanged: nothing of it stays once the set is given back" "$P/.sets/1/described"
 world; mkdir "$P/.sets/3"; lib 'copies_hold 3; copies_describe 3; copies_unchanged 3; copies_release'
