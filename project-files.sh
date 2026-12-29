@@ -472,7 +472,7 @@ proj_untilde() {
 proj_workdir_of() {
   local _pw_v=""
   # Asked of the text first: the loader costs a shell for each setup.
-  LC_ALL=C grep -q SANDBOX_WORKDIR "$1/sandbox.local.env" 2>/dev/null || return 1
+  [[ -f "$1/sandbox.local.env" ]] && LC_ALL=C grep -q SANDBOX_WORKDIR "$1/sandbox.local.env" 2>/dev/null || return 1
   _proj_loader "$script_dir" "$1/sandbox.local.env" local SANDBOX_WORKDIR _pw_v || return 1
   # shellcheck disable=SC2088  # a literal ~
   [[ "$_pw_v" == /* || "$_pw_v" == "~" || "$_pw_v" == "~/"* ]] || return 1

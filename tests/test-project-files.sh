@@ -490,6 +490,18 @@ check "proj_env_get gives a value as it is written, blanks and all" '[[ "$(eg SA
 check "proj_env_get of a key that is set to nothing is 0, and empty" '[[ "$(eg CONTAINER_NAME)" == "0|" ]]' "$(eg CONTAINER_NAME)"
 mkdir -p "$TMP/noloader"; : > "$TMP/noloader/sandbox-common.sh"
 check "proj_env_get with an engine whose loader does not load is 2" '[[ "$(eg CONTAINER_CPUS "$TMP/noloader")" == "2|" ]]' "$(eg CONTAINER_CPUS "$TMP/noloader")"
+# proj_workdir_of: the project of a setup in a folder of its own. A pipe in the place of the
+# file, which an agent can put where .ai-containers is itself writable, is not waited for.
+wd() { local script_dir="$REPO_DIR" got=unset; proj_workdir_of "$E" got; printf '%s|%s' "$?" "$got"; }
+mkdir -p "$TMP/shop"; printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"
+check "proj_workdir_of gives the folder that sandbox.local.env names" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+for v in .. "$TMP/eg" "$TMP/eg/../eg" @app sub/dir '~other/x'; do
+  printf 'SANDBOX_WORKDIR=%s\n' "$v" > "$E/sandbox.local.env"
+  check "  … not for $(basename "$v"): the project itself, a repo volume, or no absolute path" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+done
+rm -f "$E/sandbox.local.env"; mkfifo "$E/sandbox.local.env"
+got="$(timeout 10 bash -c 'source "$1/version.sh"; source "$1/project-files.sh"; script_dir="$1"; proj_workdir_of "$2" got; echo $?' _ "$REPO_DIR" "$E")"
+check "  … nor waits for a pipe in the place of the file" '[[ "$got" == 1 ]]' "got '$got'"
 rm -f "$E/sandbox.env" "$E/sandbox.local.env"
 check "proj_env_get of a setup with neither file is 1" '[[ "$(eg CONTAINER_CPUS)" == "1|" ]]' "$(eg CONTAINER_CPUS)"
 
