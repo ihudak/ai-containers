@@ -47,15 +47,16 @@ mkproj() {
 # projects never synced and no INCOMPLETE said.
 mkproj pa; mkproj pb
 printf '%s\n%s\n' "$TMP/pa" "$TMP/pb" > "$E/projects.conf"
-run_sync "$TMP/no-such-dir"
-[[ $rc -eq 1 && "$out" == *"ERROR: cannot make a temporary directory; no project was synced"* \
-   && "$out" != *"Syncing"* && ! -e "$TMP/pa/.ai-containers/sandbox.sh" && ! -e "$TMP/pb/.ai-containers/sandbox.sh" ]] \
-  && pass "PRJ-22: with no temporary directory the run exits 1 before any project" \
-  || fail "PRJ-22: with no temporary directory (rc=$rc): $out"
-mkdir "$E/quiet"; printf '#!/bin/sh\nexit 0\n' > "$E/quiet/mktemp"; chmod +x "$E/quiet/mktemp"
-out="$(p_timeout 120 env PATH="$E/quiet:$PATH" TMPDIR="$TMP" bash "$E/sync-to-projects.sh" 2>&1)"; rc=$?; rm -rf "${E:?}/quiet"
-[[ $rc -eq 1 && "$out" == *"ERROR: cannot make a temporary directory; no project was synced"* && "$out" != *"Syncing"* ]] \
-  && pass "  … and so with a mktemp that says nothing, and that all is well" || fail "  … with a mktemp that says nothing (rc=$rc): $out"
+# By a mktemp that fails, and one that says nothing, and that all is well: a Mac's goes past a TMPDIR
+# that is not there (TST-78).
+for how in 1 0; do
+  mkdir "$E/no-mktemp"; printf '#!/bin/sh\nexit %s\n' "$how" > "$E/no-mktemp/mktemp"; chmod +x "$E/no-mktemp/mktemp"
+  out="$(p_timeout 120 env PATH="$E/no-mktemp:$PATH" TMPDIR="$TMP" bash "$E/sync-to-projects.sh" 2>&1)"; rc=$?; rm -rf "${E:?}/no-mktemp"
+  [[ $rc -eq 1 && "$out" == *"ERROR: cannot make a temporary directory; no project was synced"* \
+     && "$out" != *"Syncing"* && ! -e "$TMP/pa/.ai-containers/sandbox.sh" && ! -e "$TMP/pb/.ai-containers/sandbox.sh" ]] \
+    && pass "PRJ-22: with no temporary directory the run exits 1 before any project (mktemp ends with $how)" \
+    || fail "PRJ-22: with no temporary directory (mktemp ends with $how; rc=$rc): $out"
+done
 run_sync "$TMP"
 [[ $rc -eq 0 && -f "$TMP/pa/.ai-containers/sandbox.sh" && -f "$TMP/pb/.ai-containers/sandbox.sh" ]] \
   && pass "  … and with one, the same two projects are synced" \
