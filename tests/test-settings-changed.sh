@@ -117,6 +117,14 @@ else
 fi
 : > "$DOT/sandbox.env"; rm "$DOT/sandbox.env"; start SANDBOX_MODE=open
 check "a setup with no sandbox.env starts as before" '[[ "$rc" == 0 ]]' "rc=$rc $(tail -3 "$TMP/out")"
+# With nothing set anywhere the record is empty, and the second start read a name in it that
+# was none, which ended the launch (integration cases 465 and 660 found it).
+rm -rf "$DOT"/allowlist-*.d; printf '# nothing\n' > "$DOT/sandbox.conf"; : > "$TMP/runs"; start SANDBOX_MODE=open; one="$rc"; start SANDBOX_MODE=open
+check "a setup that sets nothing at all starts, a second time too" '[[ "$one$rc" == 00 && -z "$said" && "$(wc -l < "$TMP/runs" | tr -d " ")" == 2 ]]' "$one $rc $(tail -3 "$TMP/out")"
+env_is SANDBOX_MODE=open; start; check "  … and what it sets then is said" '[[ "$rc" == 0 && "$said" == *"SANDBOX_MODE was not set"* ]]' "$rc $said"
+# Whatever goes wrong in there, a launch does not end by it.
+printf 'settings_now() { exit 7; }\n' >> "$DOT/sandbox-common.sh"; start; check "a fault in the look at the settings ends no launch" '[[ "$rc" == 0 ]]' "$rc"
+printf 'settings_changed_say() { local -A a=(); : "${a[""]}"; exit 7; }\n' >> "$DOT/sandbox-common.sh"; start; check "  … nor one in what it says" '[[ "$rc" == 0 ]]' "$rc"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"

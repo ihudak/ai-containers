@@ -2357,6 +2357,7 @@ settings_changed_say() {
   if [[ "$was" == *END ]]; then
     # In the order of now, and what is gone after its file's: all of it once, by one list.
     while LC_ALL=C IFS= read -r line; do
+      [[ -n "$line" ]] || continue                          # nothing was set, then and now
       f="${line%%|*}" k="${line#*|}"; old="${sc_then["$line"]:-}" v="${sc_now["$line"]:-}"
       [[ "$old" != "$v" ]] || continue
       case "$f" in
