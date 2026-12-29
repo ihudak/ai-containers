@@ -1949,6 +1949,10 @@ W="$(mk_repo no-folder)"; commit_in "$W" mine; mkdir "$TMP/quiet"; printf '#!/bi
 was="$(g "$W" rev-parse HEAD)"; PATH="$TMP/quiet:$PATH" run_script reset "$W" main
 [[ "$RC" != 0 && "$OUT" == *"cannot make a private directory"* && "$(g "$W" rev-parse HEAD)" == "$was" ]] \
   && pass "a mktemp that says nothing: reset refuses, and changes nothing" || fail "a mktemp that says nothing (rc=$RC): $OUT"
+printf '#!/bin/sh\ncase "$*" in *git-install*) exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/quiet/mktemp"
+PATH="$TMP/quiet:$PATH" run_script reset "$W" main
+[[ "$RC" != 0 && "$OUT" == *"could not stage the new .git"* ]] && git -C "$W" rev-parse -q --verify HEAD >/dev/null \
+  && pass "  … and so where it is the place for the new .git: the old one stays" || fail "  … a mktemp that says nothing of the place for the new .git (rc=$RC): $OUT"
 
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then

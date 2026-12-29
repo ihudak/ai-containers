@@ -602,6 +602,9 @@ else
 # stays in $DL_TMP and this fires.
 if ! ls "$DL_TMP"/ext-cli.* >/dev/null 2>&1; then
   pass "repo-file: failed download leaves no temp file"; else fail "repo-file: failed download leaves no temp file"; fi
+out="$(mktemp() { :; }; PATH="$FAKEBIN:$PATH" install_one ext latest 2>&1)"
+[[ "$out" == "WARNING: could not create a temp file for ext — skipping." ]] \
+  && pass "repo-file: a mktemp that says nothing: it is skipped, and nothing is asked for" || fail "repo-file: a mktemp that says nothing ($out)"
 
 # A JSON payload (what the contents API returns for a DIRECTORY path) must NOT be
 # installed as the binary — curl -f cannot tell it from a file.

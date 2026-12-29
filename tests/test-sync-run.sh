@@ -52,6 +52,10 @@ run_sync "$TMP/no-such-dir"
    && "$out" != *"Syncing"* && ! -e "$TMP/pa/.ai-containers/sandbox.sh" && ! -e "$TMP/pb/.ai-containers/sandbox.sh" ]] \
   && pass "PRJ-22: with no temporary directory the run exits 1 before any project" \
   || fail "PRJ-22: with no temporary directory (rc=$rc): $out"
+mkdir "$E/quiet"; printf '#!/bin/sh\nexit 0\n' > "$E/quiet/mktemp"; chmod +x "$E/quiet/mktemp"
+out="$(p_timeout 120 env PATH="$E/quiet:$PATH" TMPDIR="$TMP" bash "$E/sync-to-projects.sh" 2>&1)"; rc=$?; rm -rf "${E:?}/quiet"
+[[ $rc -eq 1 && "$out" == *"ERROR: cannot make a temporary directory; no project was synced"* && "$out" != *"Syncing"* ]] \
+  && pass "  … and so with a mktemp that says nothing, and that all is well" || fail "  … with a mktemp that says nothing (rc=$rc): $out"
 run_sync "$TMP"
 [[ $rc -eq 0 && -f "$TMP/pa/.ai-containers/sandbox.sh" && -f "$TMP/pb/.ai-containers/sandbox.sh" ]] \
   && pass "  … and with one, the same two projects are synced" \

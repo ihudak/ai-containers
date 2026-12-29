@@ -1523,6 +1523,14 @@ grep -q 'up to 4 workers on macOS' "$TMP/out.log" \
   && pass "phase 6: … and on the Darwin branch" \
   || fail "phase 6: … and on the Darwin branch -- got: $(grep -m1 'running project.sh' "$TMP/out.log")"
 
+# A mktemp that says nothing, and that all is well: each pass says that it has no log.
+printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"
+rm -f "$TMP/p6-argv.txt"; expect_rc "phase 6: a mktemp that says nothing fails it" 1 "$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
+rm -f "$TMP/bin/mktemp"
+[[ "$(grep -c 'PHASE 6 FAILED.*mktemp failed' "$TMP/out.log")" == 3 && ! -s "$TMP/p6-argv.txt" ]] \
+  && pass "phase 6: … and none of the three passes runs, each saying why" \
+  || fail "phase 6: … and none of the three passes runs, each saying why -- runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null); $(grep 'FAILED' "$TMP/out.log" | tr '\n' ' ')"
+
 # The passes are independent: a corpus run that fails still lets project.sh and
 # the deep pass run and be scored, and every log is kept, each named, nothing
 # else left in TMPDIR.

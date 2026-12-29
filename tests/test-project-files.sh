@@ -240,6 +240,9 @@ mkrepo "$P/plain3"
 got="$( ( mktemp() { return 1; }; ensure_ai_containers_ignored "$P/plain3" > "$TMP/eai.out" 2>&1; echo $? ) )"
 check "with no temporary directory to be had: 0, nothing written, and says so (PRJ-25)" \
   '[[ "$got" == 0 && ! -e "$P/plain3/.gitignore" && "$(grep -c NOTE "$TMP/eai.out")" == 1 ]] && grep -qF "not added to plain3/.gitignore: no temporary directory could be made." "$TMP/eai.out"' "got '$got': $(cat "$TMP/eai.out")"
+got="$( ( mktemp() { :; }; ensure_ai_containers_ignored "$P/plain3" > "$TMP/eai.out" 2>&1; echo $? ) )"
+check "  … and so with a mktemp that says nothing, and that all is well" \
+  '[[ "$got" == 0 && ! -e "$P/plain3/.gitignore" && "$(cat "$TMP/eai.out")" == *"not added to plain3/.gitignore: no temporary directory could be made."* ]]' "got '$got': $(cat "$TMP/eai.out")"
 # A .git file is read into a temporary file first: with none to be had, that
 # is the reason given, not that the file names no git directory (PRJ-25).
 mkrepo "$TMP/gfreal"; mkdir -p "$P/gfile"; printf 'gitdir: %s\n' "$TMP/gfreal/.git" > "$P/gfile/.git"
@@ -267,6 +270,9 @@ got="$( ( mktemp() { return 1; }; ensure_inner_gitignore "$TMP/inner2" > "$TMP/e
 check "ensure_inner_gitignore returns 0 with no temporary directory (its callers run under set -e), and says so (PRJ-25)" \
   '[[ "$got" == 0 && "$(cat "$TMP/inner2/.gitignore")" == mine && "$(wc -l < "$TMP/eig.out")" -eq 1 && "$(cat "$TMP/eig.out")" == *"NOTE: could not backfill $TMP/inner2/.gitignore: no temporary directory could be made"* ]]' \
   "got '$got': $(cat "$TMP/eig.out")"
+got="$( ( mktemp() { :; }; ensure_inner_gitignore "$TMP/inner2" > "$TMP/eig.out" 2>&1; echo $? ) )"
+check "  … and so with a mktemp that says nothing, and that all is well" \
+  '[[ "$got" == 0 && "$(cat "$TMP/inner2/.gitignore")" == mine && "$(cat "$TMP/eig.out")" == *"NOTE: could not backfill $TMP/inner2/.gitignore: no temporary directory could be made"* ]]' "got '$got': $(cat "$TMP/eig.out")"
 
 # ── More of what the syncing tests reach, here on its own ────────────────────
 # So that this file alone kills what tests/test-sync-project.sh and

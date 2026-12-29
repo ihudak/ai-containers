@@ -788,13 +788,15 @@ rm -f "$TMP/hl.bak"
 # ERROR, counted, and the run goes on: status 0, sandbox.conf untouched.
 u22="$TMP/u22"; mkdir -p "$u22"; cp "$REPO_DIR/sandbox.conf" "$u22/sandbox.conf"
 c22="$(cksum < "$u22/sandbox.conf")"
-r22="$( set +e; _sync_errors=0; TMPDIR="$TMP/no-such-dir" sync_sandbox_conf "$u22" 2>&1; printf '|rc=%s|errors=%s' "$?" "$_sync_errors" )"
+for how in 1 0; do                                          # it fails, or says nothing, and that all is well
+r22="$( set +e; _sync_errors=0; mktemp() { return "$how"; }; sync_sandbox_conf "$u22" 2>&1; printf '|rc=%s|errors=%s' "$?" "$_sync_errors" )"
 if [[ "$r22" == *"ERROR: cannot make a temporary directory; $u22/sandbox.conf is not reconciled"*"|rc=0|errors=1" \
       && "$(cksum < "$u22/sandbox.conf")" == "$c22" ]]; then
-  pass "PRJ-22: sync_sandbox_conf with no temporary directory is a counted ERROR, status 0"
+  pass "PRJ-22: sync_sandbox_conf with no temporary directory is a counted ERROR, status 0 (mktemp: $how)"
 else
-  fail "PRJ-22: sync_sandbox_conf with no temporary directory: $r22"
+  fail "PRJ-22: sync_sandbox_conf with no temporary directory (mktemp: $how): $r22"
 fi
+done
 
 # ── Unit cases, each in a subshell of its own, bounded ─────────────────────────
 # Each runs with set +e, as this file does since it sourced the script. A run
@@ -802,13 +804,13 @@ fi
 # FAIL: line is a kill and SCAFFOLD-FAILED: is UNPROVEN, and a damaged read
 # loop that never ends (backfill_sandbox_env's) has failed no assertion.
 # u_run FUNC ARGS… — its stdout in u_out, its stderr in u_err, its status in
-# u_rc, the errors it counted in u_errs. U_TMPDIR, when set, is its TMPDIR
-# (set on u_run itself it would be p_timeout's too); with U_QUIET its mktemp says
-# nothing, and that all is well; U_LANG, when set, is its
-# LANG, with LC_ALL and LC_CTYPE unset.
+# u_rc, the errors it counted in u_errs. With U_NO_TMP its mktemp fails, and that of
+# the bash it starts (a TMPDIR that is not there would not do: a Mac's mktemp goes past
+# it, TST-78); with U_QUIET its mktemp says nothing, and that all is well. p_timeout has
+# its own. U_LANG, when set, is its LANG, with LC_ALL and LC_CTYPE unset.
 _u_body() {
   set +e
-  [[ -z "${U_TMPDIR:-}" ]] || export TMPDIR="$U_TMPDIR"
+  [[ -z "${U_NO_TMP:-}" ]] || { mktemp() { echo "mktemp: not here" >&2; return 1; }; export -f mktemp; }
   [[ -z "${U_QUIET:-}" ]] || mktemp() { :; }
   [[ -z "${U_LANG:-}" ]] || { unset LC_ALL LC_CTYPE; export LANG="$U_LANG"; }
   _sync_errors=0
@@ -826,7 +828,6 @@ u_run() {
   u_rc="exited with $r"; u_errs="?"
   if [[ -f "$TMP/u.rc" ]]; then read -r u_rc u_errs < "$TMP/u.rc"; fi
 }
-nt="$TMP/no-such-dir"
 
 # One line out and no more, and on stderr only mktemp's own: past its NOTE
 # a repair went on with an empty temporary directory and failed again,
@@ -839,7 +840,7 @@ one_line() { [[ -n "$1" && "$(printf '%s\n' "$1" | wc -l)" -eq 1 ]]; }
 # sync goes on: status 0, nothing counted, the file as it was.
 u25="$TMP/u25"; mkdir -p "$u25"
 printf '#!/usr/bin/env bash\nexport IMAGE_NAME=lit-img\n' > "$u25/x.sh"
-U_TMPDIR="$nt" u_run backfill_sandbox_env "$u25"
+U_NO_TMP=1 u_run backfill_sandbox_env "$u25"
 [[ "$u_rc" == 0 && "$u_errs" == 0 && ! -e "$u25/sandbox.env" \
    && "$u_out" == *"NOTE: cannot make a temporary directory; $u25/sandbox.env is not backfilled."* ]] && one_line "$u_out" && one_line "$u_err" \
   && pass "PRJ-25: backfill_sandbox_env with no temporary directory says so, status 0" \
@@ -847,38 +848,45 @@ U_TMPDIR="$nt" u_run backfill_sandbox_env "$u25"
 printf '#!/usr/bin/env bash\n# mine\nexec ./runme.sh "$@"\n' > "$u25/runme.sh"
 c25="$(cksum < "$u25/runme.sh")"
 for fn in migrate_launcher_naming backfill_launcher_cdpath; do
-  U_TMPDIR="$nt" u_run "$fn" "$u25"
+  U_NO_TMP=1 u_run "$fn" "$u25"
   [[ "$u_rc" == 0 && "$u_errs" == 0 && "$(cksum < "$u25/runme.sh")" == "$c25" \
      && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked for "* ]] && one_line "$u_out" && one_line "$u_err" \
     && pass "PRJ-25: $fn with no temporary directory says so, status 0" \
     || fail "PRJ-25: $fn with no temporary directory (rc=$u_rc errors=$u_errs): $u_out $u_err"
 done
 mkdir -p "$u25/.git"
-U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25"
+U_NO_TMP=1 u_run ensure_ai_containers_ignored "$u25"
 [[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
    && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25/.gitignore: no temporary directory could be made."* ]] && one_line "$u_out" && one_line "$u_err" \
   && pass "PRJ-25: ensure_ai_containers_ignored with no temporary directory says so, status 0" \
   || fail "PRJ-25: ensure_ai_containers_ignored with no temporary directory (rc=$u_rc): $u_out $u_err"
 u25f="$TMP/u25f"; mkdir -p "$u25f/real.git"; printf 'gitdir: real.git\n' > "$u25f/.git"
-U_TMPDIR="$nt" u_run ensure_ai_containers_ignored "$u25f"
+U_NO_TMP=1 u_run ensure_ai_containers_ignored "$u25f"
 [[ "$u_rc" == 0 && "$u_out" == *"NOTE: /.ai-containers/ is not added to u25f/.gitignore: no temporary directory could be made."* ]] && one_line "$u_out" && one_line "$u_err" \
   && pass "  … and gives that reason where .git is a file, which it cannot read without one" \
   || fail "  … ensure_ai_containers_ignored with a .git file and no temporary directory (rc=$u_rc): $u_out $u_err"
-U_TMPDIR="$nt" u_run ensure_inner_gitignore "$u25"
+U_NO_TMP=1 u_run ensure_inner_gitignore "$u25"
 [[ "$u_rc" == 0 && ! -e "$u25/.gitignore" \
    && "$u_out" == *"NOTE: could not backfill $u25/.gitignore: no temporary directory could be made"* ]] && one_line "$u_out" && one_line "$u_err" \
   && pass "PRJ-25: ensure_inner_gitignore with no temporary directory says so, status 0" \
   || fail "PRJ-25: ensure_inner_gitignore with no temporary directory (rc=$u_rc): $u_out $u_err"
-U_TMPDIR="$nt" u_run proj_version_record "$REPO_DIR" "$u25"
+U_NO_TMP=1 u_run proj_version_record "$REPO_DIR" "$u25"
 [[ "$u_rc" == 0 && ! -e "$u25/engine-version" \
    && "$u_out" == *"NOTE: could not record the engine version in $u25: no temporary directory could be made"* ]] && one_line "$u_out" && one_line "$u_err" \
   && pass "PRJ-25: proj_version_record with no temporary directory says so, status 0" \
   || fail "PRJ-25: proj_version_record with no temporary directory (rc=$u_rc): $u_out $u_err"
+# And none goes on to / with a mktemp that says nothing, and that all is well.
+for fn in backfill_sandbox_env migrate_launcher_naming backfill_launcher_cdpath reconcile_launcher; do
+  U_QUIET=1 u_run "$fn" "$u25"
+  [[ "$u_errs" == 0 && -z "$u_err" && ! -e "$u25/sandbox.env" && "$(cksum < "$u25/runme.sh")" == "$c25" && "$u_out" == *"NOTE: cannot make a temporary directory; "* ]] && one_line "$u_out" \
+    && pass "PRJ-25: $fn with a mktemp that says nothing says so" \
+    || fail "PRJ-25: $fn with a mktemp that says nothing (rc=$u_rc errors=$u_errs): $u_out $u_err"
+done
 rm -rf "$u25/.git"
 # A runme.sh that is a link is left before anything needs a temporary directory.
 u25l="$TMP/u25l"; mkdir -p "$u25l"; ln -s "$u25/runme.sh" "$u25l/runme.sh"
 for fn in migrate_launcher_naming backfill_launcher_cdpath; do
-  U_TMPDIR="$nt" u_run "$fn" "$u25l"
+  U_NO_TMP=1 u_run "$fn" "$u25l"
   [[ "$u_rc" == 0 && "$u_errs" == 0 && -z "$u_out" && -z "$u_err" && "$(cksum < "$u25/runme.sh")" == "$c25" ]] \
     && pass "$fn leaves a runme.sh that is a link alone, saying nothing" \
     || fail "$fn on a runme.sh that is a link (rc=$u_rc errors=$u_errs): $u_out $u_err"
@@ -889,7 +897,7 @@ done
 # keeps runme.sh as it is (1) and says why, and warn_host_group says it could
 # not check rather than call the group unset.
 printf 'a=1\n# schema-version: 3\n' > "$u25/c.conf"; cc25="$(cksum < "$u25/c.conf")"
-U_TMPDIR="$nt" u_run conf_set_version "$u25/c.conf" 9
+U_NO_TMP=1 u_run conf_set_version "$u25/c.conf" 9
 [[ "$u_rc" == 1 && "$(cksum < "$u25/c.conf")" == "$cc25" \
    && "$u_err" == *"ERROR: mktemp failed — refusing to rewrite $u25/c.conf."* ]] \
   && pass "conf_set_version with no temporary directory refuses, status 1, the file as it was" \
@@ -899,12 +907,12 @@ U_QUIET=1 u_run conf_set_version "$u25/c.conf" 9
    && "$u_err" == *"ERROR: mktemp failed — refusing to rewrite $u25/c.conf."* ]] \
   && pass "  … nor does a mktemp that says nothing empty the file" \
   || fail "  … conf_set_version with a mktemp that says nothing (rc=$u_rc, $(wc -c < "$u25/c.conf") bytes left): $u_out $u_err"
-U_TMPDIR="$nt" u_run reconcile_launcher "$u25"
+U_NO_TMP=1 u_run reconcile_launcher "$u25"
 [[ "$u_rc" == 1 && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked."* ]] \
   && pass "reconcile_launcher with no temporary directory keeps runme.sh (1) and says why" \
   || fail "reconcile_launcher with no temporary directory (rc=$u_rc): $u_out $u_err"
 printf 'AI_CONTAINER_GROUP=mine\n' > "$u25/sandbox.local.env"
-U_TMPDIR="$nt" u_run warn_host_group "$u25"
+U_NO_TMP=1 u_run warn_host_group "$u25"
 [[ "$u_rc" == 0 && "$u_out" == *"NOTE: could not check AI_CONTAINER_GROUP in $u25/sandbox.local.env"* ]] \
   && pass "warn_host_group with no temporary directory says it could not check the group" \
   || fail "warn_host_group with no temporary directory (rc=$u_rc): $u_out $u_err"

@@ -1120,6 +1120,8 @@ world; GH="$TMP/gap28"; mkdir -p "$GH"
     _prj_move_dot "$O" "$R" 2>"$GH/md4.err"; rc=$?
     chk "_prj_move_dot: ... nor is it copied to / where mktemp says nothing, and that all is well" \
       eval '[ "$rc" = 1 ] && [ -f "$O/keep" ] && grep -qF "ERROR: cannot write in" "$GH/md4.err"' )
+  ( mktemp() { :; }; mkdir() { echo "$*" >> "$GH/md4.asked"; return 1; }; _prj_mv_T=""; _prj_mv_to "$GH/none" "$GH/none2" 2>/dev/null
+    chk "_prj_mv_to: ... nor is mv -T tried in / then" [ ! -e "$GH/md4.asked" ] )
   md 5
   ( export AI_CONTAINERS_MV_COPY=1
     cp() { command cp "$@"; local r=$?; mkdir -p "$N"; return "$r"; }
@@ -1167,6 +1169,8 @@ world; GH="$TMP/gap28"; mkdir -p "$GH"
   _prj_load_init; set +e
   ( mktemp() { return 1; }; prj_add_mount "$GH/pa/.ai-containers" "$GH/pa-old" 2>/dev/null; rc=$?
     chk "prj_add_mount: no temporary directory is rc 1" [ "$rc" = 1 ] )
+  ( mktemp() { :; }; _perms_new() { echo asked >> "$GH/pa.asked"; }; prj_add_mount "$GH/pa/.ai-containers" "$GH/pa-old" 2>/dev/null; rc=$?
+    chk "prj_add_mount: ... and it goes no further with a mktemp that says nothing" eval '[ "$rc" = 1 ] && [ ! -e "$GH/pa.asked" ]' )
   ( _prj_mounts_rewrite() { return 1; }; prj_add_mount "$GH/pa/.ai-containers" "$GH/pa-old" 2>/dev/null; rc=$?
     chk "prj_add_mount: a rewrite that fails is rc 1, nothing written" \
       eval '[ "$rc" = 1 ] && [ ! -e "$GH/pa/.ai-containers/sandbox.local.env" ]' )
@@ -1198,8 +1202,8 @@ while read -r v name; do
   case "$v" in ok) pass "$name" ;; no) fail "$name" ;; esac
 done < "$TMP/gap28.out"
 # Every check, nested subshells too: one that dies before its chk prints nothing.
-ok "the move helpers' checks ran to their end, all 40 of them" \
-  eval 'grep -qx end "$TMP/gap28.out" && [ "$(grep -cE "^(ok|no) " "$TMP/gap28.out")" = 40 ]'
+ok "the move helpers' checks ran to their end, all 42 of them" \
+  eval 'grep -qx end "$TMP/gap28.out" && [ "$(grep -cE "^(ok|no) " "$TMP/gap28.out")" = 42 ]'
 # ── mv: the project's sets of copies ──
 # mvsets [<sandbox.env text>] [<sandbox.local.env text>]: a registered project alpha, which
 # is a repository of its own, with sets 1 and 3 that hold a copy of it

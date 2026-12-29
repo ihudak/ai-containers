@@ -293,7 +293,7 @@ if [ "$base_total" -gt 1 ]; then first_col=1; else first_col=2; fi
 # ---------------------------------------------------------- collect ----------
 rows="$(mktemp)"; notes="$(mktemp)"; seen="$(mktemp)"
 trap 'rm -f "$rows" "$notes" "$seen"' EXIT
-[ -n "$rows" ] && [ -n "$notes" ] && [ -n "$seen" ] || die "cannot make a temporary file"
+for f in "$rows" "$notes" "$seen"; do [ -n "$f" ] || die "cannot make a temporary file"; done
 
 proj_count=0
 
