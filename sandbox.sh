@@ -12178,6 +12178,7 @@ command="${1:-${SANDBOX_MODE:-usage}}"
 case "$command" in
   restricted|discovery|open)
     host_checkout_preflight "$_here" || exit 1
+    settings_changed_say "$_here"
     _copies_setting
     _copies_runme_note
     if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then

@@ -2290,6 +2290,120 @@ _ac_term() {
   printf '%s' "$s"
 }
 
+# ── Settings that changed since the last start ──
+# sandbox.env, sandbox.conf and one's own allowlists can come from git, and then a branch
+# changes them with no word. A launch keeps what they said, and says once what is another
+# now. The record lies in ~/.ai-containers/.settings, by the project's id, and not in the
+# project: a branch could bring one there that agrees already. .settings is no name a group
+# can have. It asks nothing and stops nothing.
+settings_dir="${ai_containers_root}/.settings"
+
+# settings_now <launcher dir>: one line each, `sandbox.env|KEY|value` as the loader takes it
+# from that file alone, `sandbox.conf|key|value`, `<list>/custom.txt|name|`; then END, so
+# that a child that has died is not taken for no settings. Not SANDBOX_WORKDIR, which can
+# only be .. there.
+settings_now() (
+  export LC_ALL=C
+  keys=()
+  while IFS= read -r k; do
+    if env_key_portable "$k" && [[ "$k" != SANDBOX_WORKDIR ]]; then keys+=("$k"); unset "$k"; fi
+  done < <(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$1/sandbox.env" 2>/dev/null | sort -u)
+  load_env_defaults "$1/sandbox.env" portable 2>/dev/null
+  for k in ${keys[@]+"${keys[@]}"}; do if [[ -n "${!k+x}" ]]; then printf 'sandbox.env|%s|%s\n' "$k" "${!k}"; fi; done
+  { sed -n 's/^\([A-Za-z0-9_-]\{1,\}\)=\([^#]*\).*/sandbox.conf|\1|\2/p' "$1/sandbox.conf" 2>/dev/null || true; } | sed 's/[[:space:]]*$//; s/^\(sandbox.conf|[^|]*|\)[[:space:]]*/\1/' | sort -u
+  for k in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
+    [[ -f "$1/$k/custom.txt" ]] || continue
+    sed 's/#.*//; s/[[:space:]]//g; s/|//g; /^$/d' "$1/$k/custom.txt" | sort -u | sed "s,^,$k/custom.txt|,; s,\$,|,"
+  done
+  printf 'END\n'
+)
+
+# _settings_shown <text>: it as it is printed: no control characters, and no longer than 60.
+_settings_shown() {
+  local s; s="$(_ac_term "$1")"
+  if (( ${#s} > 60 )); then s="${s:0:60}…"; fi
+  printf '%s' "$s"
+}
+
+# settings_changed_say <launcher dir>: says what is another than at the last start, twenty
+# lines at most, and notes what is now. A key of sandbox.env counts where the launch takes
+# it from there: one that sandbox.local.env or the shell decides keeps what was noted, and
+# is said at the first start where it counts. Never fails.
+settings_changed_say() {
+  local id file now was="" line f k v old tmp
+  local -A before=() after=()
+  local -a lines=() keep=() said=() names=() gone=()
+  id="$(ai_containers_project_id "$(cd "$1" && pwd -P)" 2>/dev/null)" || return 0
+  file="$settings_dir/${id#sha256:}"
+  now="$(settings_now "$1")" || true
+  [[ "$now" == *END ]] || return 0
+  if ! { mkdir -p "$ai_containers_root" && { [[ -d "$settings_dir" ]] || mkdir -m 700 "$settings_dir"; }; } 2>/dev/null \
+     || [[ -L "$settings_dir" || -L "$file" || ( -e "$file" && ! -f "$file" ) || ! -w "$settings_dir" ]]; then
+    printf 'NOTE: which settings changed since the last start is not known: %s is a link, or cannot be written.\n' "$(_ac_term "$settings_dir")" >&2
+    return 0
+  fi
+  if [[ -f "$file" ]]; then was="$(head -c 4194304 "$file" 2>/dev/null | LC_ALL=C tr -d '\000')" || was=""; fi
+  while LC_ALL=C IFS= read -r line; do
+    if [[ "$line" == *'|'*'|'* ]]; then f="${line%%|*}"; line="${line#*|}"; before["$f|${line%%|*}"]="=${line#*|}"; fi
+  done <<<"$was"
+  while LC_ALL=C IFS= read -r line; do
+    [[ "$line" == *'|'*'|'* ]] || continue
+    lines+=("$line"); f="${line%%|*}"; line="${line#*|}"; after["$f|${line%%|*}"]="=${line#*|}"
+  done <<<"$now"
+
+  if [[ "$was" == *END ]]; then
+    # In the order of now, and what is gone after its file's: all of it once, by one list.
+    while LC_ALL=C IFS= read -r line; do
+      f="${line%%|*}" k="${line#*|}"; old="${before["$line"]:-}" v="${after["$line"]:-}"
+      [[ "$old" != "$v" ]] || continue
+      case "$f" in
+        sandbox.env)
+          # What the launch has for it by now says who decides.
+          if [[ -n "$v" && ( -z "${!k+x}" || "${!k-}" != "${v#=}" ) ]] || [[ -z "$v" && -n "${!k+x}" ]]; then keep+=("$line"); continue; fi ;;
+        sandbox.conf)
+          # What a sync adds, switched off, or takes away, is no news.
+          if [[ ( -z "$old" && ( "$v" == = || "$v" == =OFF ) ) || ( -z "$v" && ( "$old" == = || "$old" == =OFF ) ) ]]; then continue; fi ;;
+        *) continue ;;
+      esac
+      if [[ -n "$old" ]]; then old="$(_settings_shown "${old#=}")"; else old="not set"; fi
+      if [[ -n "$v" ]]; then v="$(_settings_shown "${v#=}")"; else v="not set"; fi
+      said+=("$(_settings_shown "$k") was ${old:-empty} at your last start, and is ${v:-empty} now ($f)")
+    done < <(printf '%s\n' "${!before[@]}" "${!after[@]}" | LC_ALL=C sort -u)
+    # sandbox.env before sandbox.conf, which sorts the other way.
+    mapfile -t said < <(printf '%s\n' ${said[@]+"${said[@]}"} | LC_ALL=C awk '/\(sandbox\.env\)$/ { print; next } { l[++n] = $0 } END { for (i = 1; i <= n; i++) if (l[i] != "") print l[i] }')
+    for f in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
+      f+=/custom.txt; names=(); gone=()
+      while LC_ALL=C IFS= read -r line; do
+        [[ "$line" == "$f|"* ]] || continue
+        if [[ -z "${before["$line"]:-}" ]]; then names+=("${line#*|}"); elif [[ -z "${after["$line"]:-}" ]]; then gone+=("${line#*|}"); fi
+      done < <(printf '%s\n' "${!before[@]}" "${!after[@]}" | LC_ALL=C sort -u)
+      if (( ${#names[@]} )); then said+=("${#names[@]} name(s) are new in $f: $(_settings_names "${names[@]}")"); fi
+      if (( ${#gone[@]} )); then said+=("${#gone[@]} name(s) are gone from $f: $(_settings_names "${gone[@]}")"); fi
+    done
+    for (( k = 0; k < ${#said[@]} && k < 20; k++ )); do printf 'SETTINGS: %s\n' "${said[k]}" >&2; done
+    if (( ${#said[@]} > 20 )); then printf 'SETTINGS: … and %d more\n' "$(( ${#said[@]} - 20 ))" >&2; fi
+  fi
+
+  # What was kept back goes on as it was noted.
+  for k in ${keep[@]+"${keep[@]}"}; do
+    old="${before["$k"]:-}"
+    now="$(LC_ALL=C grep -vaF -- "$k|" <<<"$now")" || true
+    if [[ -n "$old" ]]; then now="$k|${old#=}"$'\n'"$now"; fi
+  done
+  [[ "$now" != "$was" ]] || return 0
+  if ! { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] && printf '%s\n' "$now" > "$tmp" && mv -f -- "$tmp" "$file"; } 2>/dev/null; then
+    [[ -z "${tmp:-}" ]] || rm -f -- "$tmp"
+    printf 'NOTE: the settings of this start could not be noted in %s.\n' "$(_ac_term "$settings_dir")" >&2
+  fi
+  return 0
+}
+_settings_names() {
+  local out="" i
+  for (( i = 1; i <= $# && i <= 5; i++ )); do out+="${out:+, }$(_settings_shown "${!i}")"; done
+  if (( $# > 5 )); then out+=", …"; fi
+  printf '%s' "$out"
+}
+
 # ai_containers_build_retag_guard <image> <project dir>: the ENV-7 check, for an
 # IMAGE_NAME a committed sandbox.env chose. One you set in sandbox.local.env or
 # your shell is yours, as is a second clone's or a test harness's (review of the

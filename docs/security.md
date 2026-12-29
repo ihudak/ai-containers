@@ -32,6 +32,19 @@ In all cases but the first, [look at `.ai-containers` before you check out or me
 
 **Settings that come from git are read as data, with less trust than yours.** `sandbox.env` can set the image name, the container group, the mode and the limits. It cannot mount a folder of yours, name a token, or choose the working folder: a launch ignores such a line and says so. The file for these is `sandbox.local.env`, which is yours alone. If a repository brings one, `project-init.sh` puts it into a backup, and `mv` stops.
 
+**A launch tells you once when these settings changed.** It notes what `sandbox.env`, `sandbox.conf` and your own allowlists said at the last start, in `~/.ai-containers/.settings`, and compares:
+
+```
+SETTINGS: SANDBOX_MODE was restricted at your last start, and is open now (sandbox.env)
+SETTINGS: 1 name(s) are new in allowlist-domains.d/custom.txt: files.example.org
+```
+
+If you did not change that yourself, look at where it came from (`git log -p -- .ai-containers`) before you go on. Three things to know:
+
+- It is a message and not a question. The launch goes on.
+- `./runme.sh` builds the image first, so the line comes after a build that has used the changed `sandbox.conf`.
+- It cannot tell your own changes from others, so it names yours too. What a sync adds to `sandbox.conf`, switched off, is not named. A setting that your `sandbox.local.env` or your shell decides is not named either, as long as that is so.
+
 ### Git on your machine, while a container runs
 
 **One rule: look and edit on your machine, and run git in the container.** It holds for every folder that a container can write to, as long as the container runs. Item 8 protects the settings and hooks of a repository, but that has limits:

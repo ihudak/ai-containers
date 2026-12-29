@@ -215,6 +215,13 @@ ok "rm of the project of a setup in a folder of its own removes nothing, and say
   _ "$rc" "$A" "$W/alpha" "$ENG/projects.conf" "$TMP/out"
 mkdir -p "$W/other"; rmrun "$W/other" --yes
 ok "  … and nothing of the kind for a folder that no setup is for" lacks "container files are in"
+# What a launch noted of its settings goes with the project.
+world; A="$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n'; ida="$(tid "$A/.ai-containers")"
+mkdir -p "$HOME/.ai-containers/.settings"; : > "$HOME/.ai-containers/.settings/${ida#sha256:}"; : > "$HOME/.ai-containers/.settings/another"
+rmrun "$A" --yes; rc=$?
+ok "rm removes what a launch noted of the project's settings, and no other's" \
+  bash -c '[ "$1" = 0 ] && [ "$(ls "$2")" = another ]' _ "$rc" "$HOME/.ai-containers/.settings"
+rm -rf "${HOME:?}/.ai-containers/.settings"
 # docker that cannot list containers is no evidence that none runs
 world; A="$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n'; built "$A" img-alpha; ida="$(tid "$A/.ai-containers")"
 export FAKE_PS_FAIL=ancestor

@@ -26,6 +26,11 @@ directory.
   answer the question. A script that runs `project-init.sh` without a terminal is not
   asked, and gets what it got before. Your projects stay where they are. See
   `docs/multiple-projects.md`. Case `475-separate-folder-no-launcher` covers it.
+- **A launch says once when settings changed that can come from git**, for example
+  `SETTINGS: SANDBOX_MODE was restricted at your last start, and is open now
+  (sandbox.env)`. If a team shares `sandbox.env`, `sandbox.conf` or the allowlists, a
+  branch can change them, and until now the next start took that without a word. The
+  launch goes on. Run `./sync-to-projects.sh` to have it. See `docs/security.md`.
 - **You can choose what git keeps of the container files in a project**: nothing, the
   settings, or everything. Until now it was nothing, or, by hand, all of some 90 files,
   with a commit after each sync. With "the settings", git has `sandbox.env` and

@@ -530,6 +530,13 @@ out="$(HOME="$FAKE_HOME" bash -c 'source "$1/sandbox-common.sh" && group_menu_ch
 [[ "$out" != *restored* ]] && pass "PRJ-18 the bootstrap menu does not offer .restored" || fail "PRJ-18 the menu offers .restored (got: $out)"
 out="$(HOME="$FAKE_HOME" bash -c 'eval "$(sed -n "/^valid_group_name() {/,/^}/p;/^existing_groups() {/,/^}/p" "$1/project-init.sh")"; existing_groups' _ "$REPO_DIR" 2>&1)"
 [[ -n "$out" && "$out" != *restored* ]] && pass "PRJ-18 project-init does not offer .restored as a group" || fail "PRJ-18 project-init offers .restored (got: $out)"
+# The same for .settings, what a launch notes of its settings (sandbox-common.sh: `settings_dir=`).
+mkdir -p "$FAKE_HOME/.ai-containers/.settings"; : > "$FAKE_HOME/.ai-containers/.settings/ab12"
+out="$(run_group list; HOME="$FAKE_HOME" bash -c 'source "$1/sandbox-common.sh" && group_menu_choices default' _ "$REPO_DIR" 2>&1)"
+out2="$(run_group rm .settings --yes)"; rc=$?
+[[ "$out" != *settings* && "$rc" -ne 0 && -f "$FAKE_HOME/.ai-containers/.settings/ab12" ]] \
+  && pass "the launcher's .settings is not listed, offered or removed as a group" || fail "the launcher's .settings (rc=$rc; got: $out $out2)"
+rm -rf "$FAKE_HOME/.ai-containers/.settings"
 mkdir -p "$FAKE_HOME/.ai-containers/restored"
 out="$(run_group list)"
 grep -qE '^restored ' <<<"$out" && pass "PRJ-18 a group named restored is listed like any other" || fail "PRJ-18 a group named restored is hidden (got: $out)"

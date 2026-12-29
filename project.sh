@@ -1063,6 +1063,16 @@ _prj_ip_drop() {
   return 0
 }
 
+# _prj_settings_record <id> [<new id>]: what launches noted of the settings of the project
+# with that id (sandbox-common.sh: `settings_changed_say()`) goes, or belongs to the new
+# place. Without it the next launch notes them anew and says nothing, so never an error.
+_prj_settings_record() {
+  local f="$settings_dir/${1#sha256:}"
+  [[ -n "$1" && ! -L "$settings_dir" && -f "$f" && ! -L "$f" ]] || return 0
+  if [[ -n "${2:-}" ]]; then mv -f -- "$f" "$settings_dir/${2#sha256:}" 2>/dev/null || true
+  else rm -f -- "$f" 2>/dev/null || true; fi
+}
+
 # _prj_guard <root> <label> <verb> [registered]: exit 1, saying why, unless
 # <root>/.ai-containers is one this tool may <verb> (remove, move): <root> an
 # absolute path that is not /; its .ai-containers neither ~/.ai-containers nor in
@@ -1272,6 +1282,7 @@ cmd_rm() {
     fi
     printf 'Removed %s.\n' "$t_dot"
   fi
+  _prj_settings_record "$id"
   # 4. Its image-projects.conf line, once no image carries the id: another
   #    project's build, or gc, still needs the line to name an image that does.
   if [[ -n "$id" && -n "$ip_path" ]] && ! _prj_ip_drop "$id" "$ip_path"; then
@@ -2659,6 +2670,7 @@ cmd_mv() {
     prj_image_remove "$img" "$id"
     rebuilt="$PRJ_IMAGE_REMOVED"
   fi
+  _prj_settings_record "$id" "$nid"
   if [[ -n "$id" && -n "$ip_path" ]] && ! _prj_ip_drop "$id" "$ip_path"; then
     printf '       Run ./project.sh mv %s %s%s again to finish.\n' "$q_old" "$q_new" "$q_opt" >&2
     exit 1

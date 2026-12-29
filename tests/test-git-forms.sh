@@ -83,7 +83,8 @@ check "  … and the one after it changes nothing more" '[[ "$(cksum < "$DOT/.gi
 setup settings; { printf '!sandbox.local.env\n'; printf '%s\n' .agent-blocked/ .agent-discovery/; printf 'x\0\nsandbox.local.env\n!sandbox.local.env\0\n'; } >> "$DOT/.gitignore"; sync
 check "  … a NUL in the file does not hide such a line" '[[ "$(offers)" == "$SETTINGS" && "$(tr -d "\000" < "$DOT/.gitignore" | cksum)" == "$(cksum < "$DOT/.gitignore")" ]]' "$(offers)"
 printf '# git keeps: \033[31mred\n*\n' > "$DOT/.gitignore"; sync
-check "  … nor do words that are no form reach the terminal as they are" '! LC_ALL=C command grep -q $'"'\\033'"' "$TMP/sync.out" && command grep -q "NOTE:.*red" "$TMP/sync.out"' "$(cat -v "$TMP/sync.out")"
+raw() { LC_ALL=C command grep -aq $'\033' "$1"; }
+check "  … nor do words that are no form reach the terminal as they are" '! raw "$TMP/sync.out" && command grep -q "NOTE:.*red" "$TMP/sync.out"' "$(cat -v "$TMP/sync.out")"
 # The names in the command are those of ai-containers, and no patterns.
 setup everything; : > "$DOT/tools.d/*"; mkdir -p "$DOT/tools.d"; : > "$DOT/tools.d/.."$'x'; pf proj_git_add_command "$P" everything
 ( cd / && eval "$(command grep -E '^ +git ' <<<"$out")" ) > "$TMP/add.out" 2>&1

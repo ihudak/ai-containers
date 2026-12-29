@@ -211,6 +211,13 @@ if command -v git >/dev/null; then
   ok "  … unless AI_CONTAINERS_NO_GITIGNORE says not to" eval '[[ "$rc" == 0 && ! -e "$PR/.gitignore" ]]'
 else printf 'SKIP: what git has of it (no git here)\n'; fi
 
+# ── What a launch noted of its settings ──────────────────────────────────────
+mine; ida="$(tid "$A/.ai-containers")"; mkdir -p "$HOME/.ai-containers/.settings"; printf 'noted\n' > "$HOME/.ai-containers/.settings/${ida#sha256:}"
+mvrun "$A" "$N" --keep-workdir --yes; rc=$?; idn="$(tid "$N/.ai-containers")"
+ok "mv takes along what a launch noted of the settings" \
+  eval '[[ "$rc" == 0 && "$(ls "$HOME/.ai-containers/.settings")" == "${idn#sha256:}" && "$(cat "$HOME/.ai-containers/.settings/${idn#sha256:}")" == noted ]]'
+rm -rf "${HOME:?}/.ai-containers/.settings"
+
 # ── What the shell sets ──────────────────────────────────────────────────────
 mine; SANDBOX_WORKDIR=/else mvrun "$A" "$N" --keep-workdir --yes; rc=$?
 ok "mv warns where the shell exports SANDBOX_WORKDIR, which the launcher reads instead" \
