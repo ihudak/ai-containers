@@ -990,19 +990,8 @@ init_brought() {
 # line of allowlist-proxy-domains.d is, with a * or without (capture-blocked-traffic.sh). Then
 # the names, each of which says itself what it is.
 init_team_names() {
-  LC_ALL=C sort -u "$1" | LC_ALL=C awk '
-    function shown(s) { return length(s) > 60 ? substr(s, 1, 60) "..." : s }
-    # Twenty of what[1..n], by the smallest of by[] first.
-    function widest(what, by, n, words,   i, j, best, done) {
-      if (!n) return
-      printf "  The allowlists that came with it let %d %s through the firewall, the widest first:\n", n, words
-      for (i = 1; i <= n && i <= 20; i++) {
-        best = 0
-        for (j = 1; j <= n; j++) if (!(j in done) && (!best || by[j] < by[best])) best = j
-        done[best] = 1; printf "    %s\n", shown(what[best])
-      }
-      if (n > 20) printf "    ... and %d more, none of them wider\n", n - 20
-    }
+  # Each line gets its kind, 1 to 3, and how narrow it is; sort puts the widest first.
+  LC_ALL=C awk '
     {
       at = index($0, "|"); list = substr($0, 1, at - 1); $0 = substr($0, at + 1)
       at = index($0, "/"); host = at ? substr($0, 1, at - 1) : $0; bits = at ? substr($0, at + 1) : ""
@@ -1010,24 +999,35 @@ init_team_names() {
       if (host ~ /^[0-9.]+$/ || (host ~ /:/ && host ~ /^[0-9A-Fa-f:.]+$/)) {
         all = (host ~ /:/) ? 128 : 32
         if (bits !~ /^[0-9]+$/) bits = at ? 0 : all
-        wide[++n] = $0; key[n] = bits * 32 / all; next
-      }
-      if (at) { wide[++n] = $0; key[n] = 0; next }
-      if (list == "ending" || $0 ~ /[*]/) {
+        printf "1 %.2f %s\n", bits * 32 / all, $0
+      } else if (at) printf "1 0 %s\n", $0
+      else if (list == "ending" || $0 ~ /[*]/) {
         # How many parts of a name are given; of one that begins in the midst of a part, less.
         s = $0; whole = (s ~ /^[*]?[.]/); sub(/^[*]/, "", s); parts = 0; c = split(s, p, ".")
         for (i = 1; i <= c; i++) if (p[i] != "") parts++
-        ending[++e] = $0; few[e] = parts - (whole ? 0 : 0.5); next
-      }
-      name[++m] = $0
+        printf "2 %.2f %s\n", parts - (whole ? 0 : 0.5), $0
+      } else printf "3 0 %s\n", $0
+    }' "$1" | LC_ALL=C sort -u -k1,1n -k2,2n -k3 | LC_ALL=C awk '
+    function shown(s) { return length(s) > 60 ? substr(s, 1, 60) "..." : s }
+    # Twenty of them, but all that open a large part of the internet (alarm), since others of
+    # the same width could else fill the list. Two hundred are enough to see what that is.
+    function widest(kind, words, like,   i, most) {
+      if (!n[kind]) return
+      if (alarm[kind]) printf "  WARNING: %d of the lines below open the firewall as far as %s, or farther.\n", alarm[kind], like
+      printf "  The allowlists that came with it let %d %s through the firewall, the widest first:\n", n[kind], words
+      most = alarm[kind] > 20 ? alarm[kind] : 20
+      for (i = 1; i <= n[kind] && i <= most && i <= 200; i++) printf "    %s\n", shown(text[kind, i])
+      if (n[kind] >= i) printf "    ... and %d more, some of them perhaps as wide as the last one here\n", n[kind] - i + 1
     }
+    BEGIN { top[1] = 8; top[2] = 1; top[3] = -1 }
+    { n[$1]++; if ($2 <= top[$1]) alarm[$1]++; if (n[$1] <= 200) text[$1, n[$1]] = $3 }
     END {
-      widest(wide, key, n, "address(es) or range(s)")
-      widest(ending, few, e, "ending(s) of names, with every host whose name ends so,")
-      if (m) {
-        printf "  The allowlists that came with it let %d name(s) of the team'"'"'s through the firewall:", m
-        for (i = 1; i <= m && i <= 10; i++) printf " %s", shown(name[i])
-        print (m > 10 ? " ..." : "")
+      widest(1, "address(es) or range(s)", "10.0.0.0/8, 16 million addresses")
+      widest(2, "ending(s) of names, with every host whose name ends so,", "*.com")
+      if (n[3]) {
+        printf "  The allowlists that came with it let %d name(s) of the team'"'"'s through the firewall:", n[3]
+        for (i = 1; i <= n[3] && i <= 10; i++) printf " %s", shown(text[3, i])
+        print (n[3] > 10 ? " ..." : "")
       }
     }'
 }
@@ -1055,7 +1055,10 @@ if [[ -n "$clone" ]]; then
     [[ -e "$f" || -L "$f" ]] || continue
     if [[ "$clone_form" == *+allowlists ]]; then
       if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$init_tmp/list" 4194304; then
-        LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$init_tmp/list" | LC_ALL=C tr -cd '[:print:]\n' | sed "s/^/$([[ "$d" != *proxy* ]] || printf ending)|/" >> "$init_tmp/names"
+        # awk ends each line, also the last one of a file that does not: the next list's first
+        # would hang on to it.
+        LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$init_tmp/list" | LC_ALL=C tr -cd '[:print:]\n' \
+          | LC_ALL=C awk -v list="$([[ "$d" != *proxy* ]] || printf ending)" '{ print list "|" $0 }' >> "$init_tmp/names"
         continue
       fi
       # One that cannot be shown is not the team's word either: a link, or no file.

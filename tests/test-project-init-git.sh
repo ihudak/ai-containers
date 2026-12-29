@@ -183,7 +183,14 @@ check "  … then ten of the names, each cut" 'says "let 401 name(s) of the team
 BRINGS='{ for i in $(seq 1 400); do printf "*.a%s.corp.example\n" "$i"; done; printf "*.zone.example\n*.com\nzz\n*\n"; } > .ai-containers/allowlist-proxy-domains.d/custom.txt; git add -f .ai-containers/allowlist-proxy-domains.d/custom.txt'
 LISTS=1; shared settings; LISTS="" BRINGS=""; wiz "" "$P"
 check "  … and so do endings of names, a whole top domain or all of them at the front" \
-  '[[ "$rc" == 0 && "$(command grep -A5 "let 404 ending(s) of names" <<<"$out" | sed 1d | tr -d " " | tr "\n" " ")" == "* zz *.com *.zone.example *.a1.corp.example " ]] && says "... and 384 more, none of them wider"' "rc=$rc $(cut -c1-200 <<<"$out")"
+  '[[ "$rc" == 0 && "$(command grep -A5 "let 404 ending(s) of names" <<<"$out" | sed 1d | tr -d " " | tr "\n" " ")" == "* zz *.com *.zone.example *.a1.corp.example " ]] && says "... and 384 more" && says "WARNING: 3 of the lines below open the firewall as far as *.com, or farther."' "rc=$rc $(cut -c1-200 <<<"$out")"
+# Others of the same width do not fill the list, and a list whose last line has no end takes
+# nothing of the next one with it.
+BRINGS='printf "last.example" > .ai-containers/allowlist-domains.d/custom.txt; { printf "com\n"; for i in $(seq 10 59); do printf "a%s\n" "$i"; done; } > .ai-containers/allowlist-proxy-domains.d/custom.txt; for i in $(seq 10 59); do printf "1.0.0.%s/3\n" "$i"; done > .ai-containers/allowlist-cidrs.d/custom.txt; git add -f .ai-containers/allowlist-*.d/custom.txt'
+LISTS=1; shared settings; LISTS="" BRINGS=""; wiz "" "$P"
+check "  … whole top domains and huge ranges are never cut for others of the same width, and are warned of" \
+  '[[ "$rc" == 0 ]] && has "    com" && has "    a59" && has "    1.0.0.59/3" && says "WARNING: 51 of the lines below open the firewall as far as *.com" && says "WARNING: 50 of the lines below open the firewall as far as 10.0.0.0/8"' "rc=$rc $(command grep -c "^    " <<<"$out") $out"
+check "  … and one list does not hang on to another" 'has "  The allowlists that came with it let 1 name(s) of the team'"'"'s through the firewall: last.example" && ! says "last.exampleending"' "$(command grep last.example <<<"$out")"
 BRINGS='mkdir -p .ai-containers/tools.d .ai-containers/services.d .ai-containers/a; for i in $(seq 10 99); do printf "x\n" > ".ai-containers/a/$i"; done; for f in tools.d/zz.conf services.d/zz.sh container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done; git add -f .ai-containers/a'; shared settings; BRINGS=""; wiz "" "$P"
 check "files that are run, or that each container gets, are all named, and before the others" \
   '[[ "$(command grep "is not from ai-containers" <<<"$out" | head -3 | command grep -c "WARNING: .ai-containers/\(tools.d/zz.conf\|services.d/zz.sh\|container.env\) ")" == 3 ]] && says "NOTE: … and 80 more."' "$(command grep "not from\|more" <<<"$out" | head -5)"
