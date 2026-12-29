@@ -131,11 +131,17 @@ again; EXTRA_MOUNTS="$TMP/area" FAKE_DESKTOP=1 launch "$PROJ"
   || fail "a session with nothing made (rc=$LAUNCH_RC): $(grep -F "$words" "$ERR" | head -2)"
 EXTRA_MOUNTS="$TMP/area" FAKE_DESKTOP=1 FAKE_BEFORE="$swap" launch "$PROJ"
 r="$(cd "$TMP/other/repo/.git" && pwd -P)"
-[[ -d "$r/commondir" && -d "$r/config.worktree" && -d "$r/FETCH_HEAD" ]] || { printf 'SCAFFOLD-FAILED: nothing was made\n'; exit 1; }
-[[ "$(grep -cF "$words" "$ERR")" == 1 ]] && grep -qxF "         $r/commondir" "$ERR" && grep -qxF "         $r/config.worktree" "$ERR" && grep -qxF "         $r/FETCH_HEAD" "$ERR" && ! grep -qE 'no file any more|says where git finds' "$ERR" \
+# What the launch handed over of that repository and is not in the other one: on Linux FETCH_HEAD is among
+# it, which the launcher binds where a disk tells letters apart.
+handed="$(sed -n "s|^type=bind,\"source=$TMP/area/app/\.git/\([A-Za-z_.]*\)\",.*|\1|p" "$CAPTURE" | LC_ALL=C sort -u | while IFS= read -r f; do [[ " $other" == *" $f "* ]] || printf '%s ' "$f"; done)"
+[[ "$handed" == *"commondir "*"config.worktree "* ]] || { printf 'SCAFFOLD-FAILED: nothing was handed over that is missing: %s\n' "$handed"; exit 1; }
+[[ "$(uname -s)" != Linux || "$handed" == "FETCH_HEAD commondir config.worktree " ]] && pass "on Linux it is these three" || fail "on Linux it is three: $handed"
+said="$(sed -n "s|^         $r/\([A-Za-z_.]*\)\$|\1|p" "$ERR" | LC_ALL=C sort | tr '\n' ' ')"
+[[ "$(grep -cF "$words" "$ERR")" == 1 && "$said" == "$handed" ]] && ! grep -qE 'no file any more|says where git finds' "$ERR" \
   && pass "folders that docker made in another repository are named after the session, in one word, by where they are" \
-  || fail "folders that docker made: $(grep -A9 -F "$words" "$ERR"; grep -E 'no file any more|says where git finds' "$ERR")"
+  || fail "folders that docker made (handed over: $handed; said: $said): $(grep -A9 -F "$words" "$ERR"; grep -E 'no file any more|says where git finds' "$ERR")"
 cmd="$(sed -n 's/^ *\(rmdir .*\)$/\1/p' "$ERR" | head -1)"
+[[ -n "$(grep 'WARNING: once' "$ERR")" && "$(grep -n 'WARNING: once' "$ERR" | cut -d: -f1)" -lt "$(grep -n '^ *rmdir ' "$ERR" | cut -d: -f1)" ]] && pass "  … and what git reads then is said before the command, not after it" || fail "  … the order: $(grep -nE 'WARNING: once|rmdir' "$ERR")"
 ( cd / && bash -c "$cmd" ); [[ -n "$cmd" && "$(cd "$r" && ls -A | tr '\n' ' ')" == "$other" ]] && "${G[@]}" -C "$TMP/other/repo" log -1 >/dev/null 2>&1 \
   && pass "  … and the command that it gives puts that right, while the link still stands" || fail "  … the command [$cmd]: $(cd "$r" && ls -A | tr '\n' ' ')"
 again
@@ -163,6 +169,27 @@ rmdir "$r/worktrees/wt/commondir"; printf '../..\n' > "$r/worktrees/wt/commondir
 EXTRA_MOUNTS="$TMP/other" FAKE_DESKTOP=1 FAKE_BEFORE="rm '$r/worktrees/wt/commondir'" launch "$PROJ"
 grep -qxF "         $r/worktrees/wt/commondir" "$ERR" && ! grep -qE 'rmdir .*worktrees/wt/commondir' "$ERR" && grep -qF "printf '../..\\n' > commondir" "$ERR" \
   && pass "  … and so after a session that ends with one" || fail "  … after a session: $(grep -A12 '^WARNING: a folder' "$ERR")"
+
+# A submodule can lie in a folder worktrees: its git directory is no linked worktree's, and ../.. in there
+# would have git take the folder above for the repository.
+rm -rf "${r:?}/worktrees/wt/commondir"; printf '../..\n' > "$r/worktrees/wt/commondir"
+repo="$r/modules/worktrees/lib"; "${G[@]}" init -q "$TMP/other/lib" && mkdir -p "${repo%/*}" && mv "$TMP/other/lib/.git" "$repo" || { printf 'SCAFFOLD-FAILED: a submodule\n'; exit 1; }
+mkdir "$repo/commondir"; EXTRA_MOUNTS="$TMP/other" launch "$PROJ"; cmd="$(sed -n 's/^ *\(rmdir .*\)$/\1/p' "$ERR" | head -1)"
+[[ "$LAUNCH_RC" != 0 && "$cmd" == "rmdir $repo/commondir" ]] && ! grep -qF '../..' "$ERR" \
+  && pass "an empty folder commondir of a submodule in a folder worktrees: only the rmdir" || fail "a submodule in a folder worktrees (rc=$LAUNCH_RC, [$cmd]): $(head -12 "$ERR")"
+rmdir "$repo/commondir"; printf 'junk\n' > "$repo/commondir"; EXTRA_MOUNTS="$TMP/other" launch "$PROJ"
+[[ "$LAUNCH_RC" != 0 ]] && grep -qF 'rm commondir' "$ERR" && ! grep -qF "printf '../.." "$ERR" \
+  && pass "  … and one with other words in it is to be removed, not written anew" || fail "  … one with other words in it (rc=$LAUNCH_RC): $(head -12 "$ERR")"
+rm -rf "${r:?}/modules" "$TMP/other/lib"
+# Whose folder it is: root's is docker's for sure, anybody else's is not.
+for f in _made_words _q _term; do awk -v f="$f() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done > "$TMP/fns.made"
+grep -q '^_ac_term() {' "$ENGINE/sandbox-common.sh" && awk 'index($0, "_ac_term() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh" >> "$TMP/fns.made"
+mkdir -p "$TMP/by" "$TMP/made"
+for f in "0:Docker made that, as root" "33:$words"; do
+  printf '#!/bin/sh\nfor a; do last="$a"; done; [ "$last" != %s ] || echo "$1"\n' "${f%%:*}" > "$TMP/by/find"; chmod +x "$TMP/by/find"
+  o="$(PATH="$TMP/by:$PATH" bash -c 'source "$1"; _made_words "$2"' _ "$TMP/fns.made" "$TMP/made" 2>&1)"
+  [[ "$o" == *"${f#*:}"* ]] && pass "a folder of the user with number ${f%%:*}: ${f#*:}" || fail "a folder of the user with number ${f%%:*}: $o"
+done
 
 # ── What a later change could undo unseen ────────────────────────────────────
 # The other tests read both forms as one, and a write by path does the same as one in the folder as long as
