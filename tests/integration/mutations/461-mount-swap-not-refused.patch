@@ -15,13 +15,13 @@
 # non-preserving branch, where no refusal is expected, and this mutant cannot be
 # told apart.
 diff --git a/entrypoint.sh b/entrypoint.sh
-index aae4c1d..7bad87d 100755
+index 8b708f5..2e94f38 100755
 --- a/entrypoint.sh
 +++ b/entrypoint.sh
-@@ -296,7 +296,7 @@ verify_launcher_mounts() {
-     printf 'ERROR: a launcher mount changed between the host scan and the mount — refusing to\n' >&2
-     printf '       start. A container already running on an overlapping tree may have swapped\n' >&2
-     printf '       it. Stop other containers on this workspace and relaunch.\n' >&2
+@@ -539,7 +539,7 @@ verify_launcher_mounts() {
+       printf '       still show what a link led to that was at this place before (docs/security.md, "Empty\n' >&2
+       printf '       folders in .git with Docker Desktop and WSL").\n' >&2
+     fi
 -    exit 1
 +    :
    fi
