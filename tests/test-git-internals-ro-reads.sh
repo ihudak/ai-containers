@@ -1107,18 +1107,21 @@ run128() {
   bash -c 'source "$1"; A="$2" B="$3" f="$4"
     eval "$(declare -f _launcher_dev_ino | sed "1s/^_launcher_dev_ino/_ldi128/")"
     _launcher_dev_ino() { if [[ "$1" == "$B" ]]; then echo "999999 1"; else _ldi128 "$1"; fi; }
-    [[ "$5" == short ]] && _fs_deadline=$((SECONDS + 5))
+    [[ "$5" == short ]] && _fs_deadline=$((SECONDS + 20))
     m=("$A" "$B"); di="$(_launcher_dev_ino "$f")"; rc=0; _fs_linked_in "$di" m o || rc=$?
     printf "%s %s\n" "$rc" "$o"; rm -rf "$_fs_ml_dir"' _ "$fns128" "$M128/a" "$M128/b" "$M128/a/f" "$1" >"$TMP/o128" 2>"$TMP/e128"
 }
-for case128 in fresh:30 short:5; do
+# With a fresh budget it gets its 30 s, with 20 left at most those: how many are gone until then is the
+# machine's, which goes through its list of mounts first (13,000 of Docker Desktop's took 2 s in WSL).
+for case128 in fresh:29:30 short:1:20; do
+  IFS=: read -r _ least128 most128 <<< "$case128"
   : > "$TMP/to128.log"; PATH="$sh128:$PATH" run128 "${case128%%:*}"
   got128="$(cut -d' ' -f1 "$TMP/to128.log" | tr '\n' ' ')"
   if [[ "$(cat "$TMP/o128")" == "0 $M128/a" ]] && ! grep -qF " $M128/b" "$TMP/to128.log" \
-     && [[ "$got128" == "${case128#*:} " || "$got128" == "$(( ${case128#*:} - 1 )) " ]]; then
+     && [[ "$got128" =~ ^([0-9]+)\ $ ]] && (( BASH_REMATCH[1] >= least128 && BASH_REMATCH[1] <= most128 )); then
     pass "G128 a file's second name is found by listing only the mount on its device, the listing given ${got128% } s (budget ${case128%%:*})"
   else
-    fail "G128 listing, budget ${case128%%:*} (want '0 $M128/a', ${case128#*:} s, $M128/b not listed; got '$(cat "$TMP/o128")', listed: $(tr '\n' ' ' < "$TMP/to128.log"); $(tr '\n' ' ' < "$TMP/e128"))"
+    fail "G128 listing, budget ${case128%%:*} (want '0 $M128/a', $least128 to $most128 s, $M128/b not listed; got '$(cat "$TMP/o128")', listed: $(tr '\n' ' ' < "$TMP/to128.log"); $(tr '\n' ' ' < "$TMP/e128"))"
   fi
 done
 # Cut short (out of time) after its last whole line, or in the middle of a
