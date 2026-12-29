@@ -1739,12 +1739,14 @@ world 1; for f in find sh; do printf '#!/bin/sh\necho %s >> "%s"\n' "$f" "$TMP/r
 PATH=".:$PATH:" lib 'copies_judge 1 --ignored'
 is "lists: no program in a copy is run" "|specs|WORK|.|untracked|2" "$(cat "$TMP/ran_there" 2>/dev/null)|$(piped | grep 'specs.*WORK')"
 # The time for them begins with them, not with an image that has to be built, and anew for a
-# copy that has to wait for the place of another.
+# copy that has to wait for the place of another. It is counted in whole seconds, so one or two
+# can have gone by on a busy machine; what must not count takes three.
+begun() { sed 's/^14[89]$/150/' "$FAKE/seconds"; }
 timed='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { echo "$4" >> "$FAKE/seconds"; [[ "$1" != */specs ]] || sleep 3; whole__copies_lists "$@"; }; '
 world 1; rm -f "${FAKE:?}/seconds"; lib "$timed"'eval "whole_$(declare -f copies_image)"; copies_image() { sleep 3; whole_copies_image; }; copies_judge 1' >/dev/null
-is "lists: the time for the walks begins with the first" 150 "$(head -n 1 "$FAKE/seconds")"
+is "lists: the time for the walks begins with the first" 150 "$(begun | head -n 1)"
 world 1; rm -f "${FAKE:?}/seconds"; cp "$P/.sets/1/path.specs" "$P/.sets/1/path.bookstore"; lib "$timed"'eval "place_$(declare -f _copies_list)"; _copies_list() { place__copies_list "$1"; _copies_names=(specs bookstore); }; copies_judge 1' >/dev/null
-is "lists: and anew for a second container" "150 150" "$(tr '\n' ' ' < "$FAKE/seconds" | sed 's/ $//')"
+is "lists: and anew for a second container" "150 150" "$(begun | tr '\n' ' ' | sed 's/ $//')"
 # A look that is ended leaves nothing behind.
 world 1; lib 'trap copies_release EXIT; eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$@"; exit 7; }; said="$(copies_judge 1)" || exit 5'
 is "lists: they go with a launch that ends in the midst of a look" "5|" "$RC|$(find "$P/.sets" -name '.asked*')"

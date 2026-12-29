@@ -186,6 +186,42 @@ printf 'ctr-three|other-image|%s/.ai-containers\n' "$(cd "$W/real/alpha" && pwd 
 rmrun "$L" --yes; rc=$?
 ok "rm refuses while a container mounts the project's .ai-containers by its physical path" \
   bash -c '[ "$1" = 1 ] && grep -q "ERROR.*ctr-three" "$2" && [ -d "$3/.ai-containers" ]' _ "$rc" "$TMP/out" "$L"
+# A setup in a folder of its own, whose containers work in another one: in open mode such a
+# container mounts nothing of .ai-containers, and once the image was built again, no filter by
+# the image's name finds it. rm took the setup away under it (bugs review PRJ-36). The label
+# of the image it was made from is still there.
+world; A="$W/boxes/alpha"; mkdir -p "$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n' "SANDBOX_WORKDIR=$W/alpha"$'\n'; built "$A" img-alpha
+ida="$(tid "$A/.ai-containers")"
+printf 'alpha-4711|sha256:replaced|%s\n' "$W/alpha" > "$FAKE_RUNNING"; printf '%s|alpha-4711\n' "$ida" > "$FAKE_BUILT_FOR"
+rmrun "$A" --yes; rc=$?
+ok "PRJ-36 rm refuses while a container made from an image of the project runs, which has lost its name since" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: a container of this project is running: alpha-4711. Stop it first; nothing was removed." "$2"' _ "$rc" "$TMP/out"
+ok "  … and changes nothing" unchanged "$A" "$ida"
+printf '%s|beta-4712\n' "$(tid "$W/alpha")" > "$FAKE_BUILT_FOR"
+export FAKE_PS_FAIL=project
+rmrun "$A" --yes; rc=$?
+unset FAKE_PS_FAIL
+ok "  … and when docker cannot say whether one does" \
+  bash -c '[ "$1" = 1 ] && grep -q "ERROR: docker could not list the running containers" "$2"' _ "$rc" "$TMP/out"
+ok "  … changing nothing either" unchanged "$A" "$ida"
+rmrun "$A" --yes; rc=$?
+ok "  … but not for a container of another project's image" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$A"
+# The project of such a setup is not what is registered. It is not taken for it, since a
+# mv that runs again after a failure goes by the old place being unknown; but it is said.
+world; A="$W/boxes/alpha"; mkdir -p "$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n' "SANDBOX_WORKDIR=$W/alpha"$'\n'
+rmrun "$W/alpha" --yes; rc=$?
+ok "rm of the project of a setup in a folder of its own removes nothing, and says where the files are" \
+  bash -c '[ "$1" = 1 ] && [ -d "$2/.ai-containers" ] && grep -qxF "ERROR: \"$3\" is not a registered project (see $4)." "$5" && grep -qxF "       Its container files are in $2: give that path." "$5"' \
+  _ "$rc" "$A" "$W/alpha" "$ENG/projects.conf" "$TMP/out"
+mkdir -p "$W/other"; rmrun "$W/other" --yes
+ok "  … and nothing of the kind for a folder that no setup is for" lacks "container files are in"
+# What a launch noted of its settings goes with the project.
+world; A="$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n'; ida="$(tid "$A/.ai-containers")"
+mkdir -p "$HOME/.ai-containers/.settings"; : > "$HOME/.ai-containers/.settings/${ida#sha256:}"; : > "$HOME/.ai-containers/.settings/another"
+rmrun "$A" --yes; rc=$?
+ok "rm removes what a launch noted of the project's settings, and no other's" \
+  bash -c '[ "$1" = 0 ] && [ "$(ls "$2")" = another ]' _ "$rc" "$HOME/.ai-containers/.settings"
+rm -rf "${HOME:?}/.ai-containers/.settings"
 # docker that cannot list containers is no evidence that none runs
 world; A="$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n'; built "$A" img-alpha; ida="$(tid "$A/.ai-containers")"
 export FAKE_PS_FAIL=ancestor

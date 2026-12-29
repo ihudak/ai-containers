@@ -57,7 +57,26 @@
 
 ## Before you initialise
 
-`project-init.sh` asks questions, and two of them are much easier to answer if you have already decided. Ten minutes here saves you from tearing a working setup apart later.
+`project-init.sh` asks questions, and three of them are much easier to answer if you have already decided. Ten minutes here saves you from tearing a working setup apart later.
+
+### Decide where the container files go
+
+Each project gets about 90 files of its own: the scripts that start its container, and its settings. `project-init.sh` asks where they go, right after the path of the project:
+
+```
+Where should the container files go?
+  1) in a folder of their own: ~/dev/workspace/bookstore   (containers of this project never see it; nothing gets into your repository)
+  2) in the project:           ~/dev/bookstore/.ai-containers
+[1]:
+```
+
+**Take 1 (press Enter) if you are not sure.** Your repository stays as it is, and no branch that you check out can change what starts on your machine. The next question lets you name another folder.
+
+**Take 2** if you want everything of a project in one place, or if your team shares these files through git. The next question is then [what git keeps of them](multiple-projects.md#what-git-keeps-of-them): nothing, the settings, or everything.
+
+**Did you clone a project that has the settings in git already?** Run `./project-init.sh <clone>`. It asks nothing and adds the rest.
+
+Containers work in `~/dev/bookstore` either way. You start them where the files are, with `./runme.sh`. [Managing projects](multiple-projects.md#where-the-container-files-go) compares the two, and says how to move the files later.
 
 ### Decide which container group to use
 
@@ -148,12 +167,12 @@ You do not work in this repository. You initialise a project once, and the proje
 ./project-init.sh [path] [name]
 ```
 
-The arguments only prefill the first two prompts. It asks for the project path first (and re-asks until the path exists), then the project name, defaulting to the directory's basename. After that it prompts for the image name (offered as `<project>-ai-container` in the form docker accepts, lowercased, so a folder named `AI` gets `ai-ai-container`; a name docker would refuse is asked for again), the container group, CPU and memory limits, and extra mounts — the decisions from the previous section. Then it copies the infrastructure into `<project>/.ai-containers/`, registers the project in `projects.conf`, and writes the launcher. [Managing projects](multiple-projects.md) covers everything it generates, and why the config is split into a portable `sandbox.env` and a machine-local `sandbox.local.env`.
+The two arguments only prefill their prompts. It asks for the project path first (and re-asks until the path exists), then where the container files go, then the project name, defaulting to the directory's basename. After that it prompts for the image name (offered as `<project>-ai-container` in the form docker accepts, lowercased, so a folder named `AI` gets `ai-ai-container`; a name docker would refuse is asked for again), the container group, CPU and memory limits, and extra mounts — the decisions from the previous section. Then it copies the infrastructure into the folder `.ai-containers` in the place you chose, registers that place in `projects.conf`, and writes the launcher. Its last lines say what to run. [Managing projects](multiple-projects.md) covers everything it generates, and why the config is split into a portable `sandbox.env` and a machine-local `sandbox.local.env`.
 
 ### 2. Finish the configuration
 
 ```bash
-cd /path/to/myproject/.ai-containers
+cd ~/dev/workspace/bookstore/.ai-containers   # or ~/dev/bookstore/.ai-containers
 $EDITOR sandbox.conf        # which languages, CLIs and tools go in the image
 $EDITOR sandbox.local.env   # VAULT_PATH / DOCS_PATH / SPECS_PATH / ARCHITECTURE_REPO_PATH, and REPOS if you seeded volumes
 ```
@@ -186,7 +205,7 @@ When this repository changes, push the update into every registered project:
 
 ```bash
 ./sync-to-projects.sh              # all registered projects
-./sync-to-projects.sh /path/to/p   # just one
+./sync-to-projects.sh /path/to/p   # just one: the folder that holds .ai-containers
 ```
 
 ## Running the scripts directly

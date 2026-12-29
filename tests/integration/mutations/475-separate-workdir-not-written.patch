@@ -1,0 +1,21 @@
+# case: 475-separate-folder-no-launcher
+# what: project-init.sh puts the container files into a folder of their own, and
+#       says there of the project nothing: sandbox.local.env has no
+#       SANDBOX_WORKDIR. What a second run made of such a setup before
+#       2026-12-29. The launch then works in the folder of the launcher.
+#
+#       Expected: "agent reads /workspace/bookstore/MARKER" and "no
+#       .ai-containers in the container, and no launcher" FAIL, and so does
+#       "nothing of the folder is mounted". The wizard's own two checks still
+#       PASS; a FAIL there first would mean the case measures something other.
+diff --git a/project-init.sh b/project-init.sh
+--- a/project-init.sh
++++ b/project-init.sh
+@@ -1208,7 +1208,6 @@ EOF
+   if [[ -n "$image_asked" ]]; then printf '# The shared sandbox.env names no image that a launch takes.\nIMAGE_NAME=%s\n' "$image_name"; fi
+   if [[ -n "$workdir" ]]; then
+     printf '%s\n' "$_proj_workdir_note"
+-    printf 'SANDBOX_WORKDIR=%s\n' "$workdir"
+   fi
+   [[ -n "$group_init"   ]] && printf 'AI_CONTAINER_GROUP_INIT=%s\n' "$group_init"
+   [[ -n "$extra_mounts" ]] && emit_env_list EXTRA_MOUNTS "$extra_mounts"

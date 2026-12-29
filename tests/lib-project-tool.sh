@@ -80,7 +80,8 @@ export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
 # image with no tag, removed by its id). An image file with a `.next` beside it is
 # replaced by that after its first `image inspect`. FAKE_FAIL_VOLUME_RM (a glob)
 # makes `volume rm` of a matching volume fail, FAKE_FAIL_RMI every `rmi`,
-# FAKE_PS_FAIL every `ps` (=ancestor: only the one with an ancestor= filter),
+# FAKE_PS_FAIL every `ps` (=ancestor: only the one with an ancestor= filter;
+# =project: only the one for the label below),
 # and FAKE_DOCKER_DOWN every call. The seed image is
 # there unless FAKE_NO_SEED, which also fails `build`; `info` says nothing, so no
 # SELinux option is chosen. A volume's files are its `data` directory: a `run`
@@ -97,6 +98,11 @@ export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
 # judged, each copy that is a git repository is looked at by the real copy-judge.sh; of
 # any other the records are those in $JUDGED/<set>.<copy>, or that nothing is unfinished.
 # FAKE_DURING is a command that runs meanwhile, which a launch could do as well.
+#
+# A container has the labels of the image it was made from, also once that image has lost
+# its name to a newer one: a `ps` that asks for the label ai-containers.project gets the
+# names in the lines `<project id>|<name>` of $FAKE_BUILT_FOR, and is not counted.
+export FAKE_BUILT_FOR="$TMP/built-for"; : > "$FAKE_BUILT_FOR"
 export FAKE_SETS="$TMP/sets" JUDGED="$TMP/judged"
 export VOLS="$TMP/vols" IMGS="$TMP/imgs" FAKE_RUNNING="$TMP/running" FAKE_STOPPED="$TMP/stopped"
 mkdir -p "$VOLS" "$IMGS"; : > "$FAKE_RUNNING"
@@ -119,6 +125,9 @@ if [[ "$cmd" == ps && "$*" == *label=ai-containers.copyset* && -z "${FAKE_PS_FAI
   cat "$FAKE_SETS" 2>/dev/null
   exit 0
 elif [[ "$cmd" == ps && "$*" == *label=ai-containers.judge* ]]; then exit 0   # no look was interrupted
+elif [[ "$cmd" == ps && "$*" =~ label=ai-containers\.project=([^ ]+) && "${FAKE_PS_FAIL:-ancestor}" == ancestor ]]; then
+  while IFS='|' read -r id name; do [[ "$id" != "${BASH_REMATCH[1]}" ]] || printf '%s\n' "$name"; done < "$FAKE_BUILT_FOR"
+  exit 0
 elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
   [[ -z "${FAKE_DURING:-}" ]] || bash -c "$FAKE_DURING" >/dev/null 2>&1
   declare -A at=()
@@ -232,7 +241,8 @@ case "$cmd${sub:+ $sub}" in
     for f in ${filt[@]+"${filt[@]}"}; do
       case "$f" in ancestor=*) anc="${f#ancestor=}" ;; volume=*) vol="${f#volume=}" ;; esac
     done
-    if [[ -n "${FAKE_PS_FAIL:-}" ]] && [[ "$FAKE_PS_FAIL" != ancestor || -n "$anc" ]]; then
+    if [[ -n "${FAKE_PS_FAIL:-}" ]] && [[ "$FAKE_PS_FAIL $anc" != "ancestor " ]] \
+       && [[ "$FAKE_PS_FAIL" != project || "$*${filt[*]-}" == *label=ai-containers.project=* ]]; then
       echo "Error: cannot list containers" >&2; exit 1
     fi
     if [[ -n "$vol" ]]; then
@@ -361,7 +371,7 @@ W="$TMP/rmw"
 world() {   # nothing registered, built, recorded, running or logged
   [[ -d "$W" ]] && chmod -R u+rwx "$W" 2>/dev/null
   rm -rf "$VOLS" "$IMGS" "$W"; mkdir -p "$VOLS" "$IMGS" "$W"
-  : > "$FAKE_RUNNING"; : > "$DOCKER_LOG"
+  : > "$FAKE_RUNNING"; : > "$DOCKER_LOG"; : > "$FAKE_BUILT_FOR"
   chmod -R u+rwX "$HOME/ai-containers-copies" 2>/dev/null
   rm -rf "$HOME/ai-containers-copies" "$JUDGED" "$FAKE_SETS"; mkdir -p "$JUDGED"
   rm -f "$ENG/projects.conf" "$IP" "$FAKE_RUNNING.count" "$FAKE_RUNNING.vcount" "$FAKE_RUNNING.later" "$FAKE_STOPPED" "$VOLS.rcount"
@@ -451,7 +461,7 @@ asked() {
       n=$(( n + 1 ))
       for (( i = 0; i < 600; i++ )); do
         [[ ! -e "$TMP/status" ]] || exit 0
-        (( $(grep -oF '[y/N]' "$TMP/out.raw" | wc -l) < n )) || break
+        (( $(grep -oE '\[y/N\]|\[1\]: ' "$TMP/out.raw" | wc -l) < n )) || break
         sleep 0.05
       done
       [[ -z "${MEANWHILE:-}" || "$n" != 1 ]] || eval "$MEANWHILE"

@@ -4,13 +4,85 @@ If you use ai-containers across several projects, two scripts help you keep them
 
 ## project-init.sh — initialise a project
 
-Copies the shared infrastructure into `<project>/.ai-containers/`, generates a ready-to-edit launch script, and registers the project in `projects.conf`.
+Copies the shared infrastructure into a folder `.ai-containers`, generates a ready-to-edit launch script, and registers the project in `projects.conf`.
 
 ```bash
-./project-init.sh [path] [name]   # the arguments prefill the path and name prompts
+./project-init.sh [--separate[=<folder>] | --in-project] [--git=<form>] [path] [name]   # path and name prefill their prompts
 ```
 
-What it does:
+### Where the container files go
+
+`.ai-containers` can lie in a folder of its own, beside the project, or in the project. At a terminal, `project-init.sh` asks. The two options answer that question.
+
+| | In a folder of their own | In the project |
+|---|---|---|
+| Example | `~/dev/workspace/bookstore/.ai-containers` | `~/dev/bookstore/.ai-containers` |
+| Option | `--separate`, or `--separate=<folder>` | `--in-project` |
+| What containers see of it | nothing | the folder, read-only |
+| In your repository | nothing | [what you choose](#what-git-keeps-of-them): nothing but a line in `.gitignore`, the settings, or everything |
+| What a branch can change | nothing that starts on your machine | what is in `.ai-containers`, [also when git ignores it](security.md#what-a-branch-can-change) |
+| Good for | most projects | a team that shares these files through git |
+
+**The folder that is proposed** is `workspace/<project>` beside the project. If the project is a subfolder of a repository, it is beside that repository. If another project next to this one has its files in a folder of their own already, the new folder goes to the same place. You can name any other folder, but not one inside the project, one that holds the project, or one that has the container files of another project.
+
+**What ties the two** is one line in the `sandbox.local.env` of that folder: `SANDBOX_WORKDIR=/home/you/dev/bookstore`. The other tools go by the folder, not by the project: `./sync-to-projects.sh` and `./project.sh rm` take `~/dev/workspace/bookstore`. If you give them the project, they tell you which folder to give.
+
+**If you run `project-init.sh` again** for the same project, it says where the files are and goes on there. To move them out of the project, into it, or elsewhere, use [`./project.sh mv`](#moving-a-project).
+
+**In a script,** without a terminal, nothing new is asked, and the files go into the project, as before. Use `--separate` for the other place. The questions that were always there still read their answers from the script.
+
+### What git keeps of them
+
+This is about container files **in** the project. If the project is a repository, `project-init.sh` asks what git should keep of `.ai-containers`:
+
+```
+What should git keep of .ai-containers?
+  1) nothing                      (each of you sets the project up for themselves)
+  2) the settings                 (sandbox.env, sandbox.conf; a colleague adds the scripts with one command)
+  3) everything                   (about 90 files; each sync is a change to commit)
+[1]:
+```
+
+| | nothing | the settings | everything |
+|---|---|---|---|
+| Option | `--git=nothing` | `--git=settings` | `--git=everything` |
+| In git | nothing | `sandbox.env`, `sandbox.conf` and an ignore file | these, and all scripts |
+| Your colleagues | set the project up themselves | clone, and run `./project-init.sh <clone>` | clone, and run `./runme.sh` |
+| `./sync-to-projects.sh` | is nobody else's business | is nobody else's business | changes files that you then commit |
+
+**Your own allowlists.** With 2 and 3 you are asked whether git keeps your `custom.txt` files too (`--allowlists`). They can hold internal server names, so the answer is no unless you say yes.
+
+**Never in git,** whatever you choose: `sandbox.local.env`, `container.env`, backups, and what a build or a launch makes.
+
+**The first commit.** `project-init.sh` prints the command that gives git the files. Use it as it is. It names each file, and works also if your global gitignore hides `.ai-containers`. `git add .ai-containers` would then do nothing.
+
+**A colleague's clone.** With "the settings", a clone has the settings and no scripts. One command, in the ai-containers folder, adds the rest:
+
+```bash
+./project-init.sh ~/dev/bookstore
+```
+
+It asks nothing and leaves the settings as they are, so `git status` stays empty. It tells you which image, container group and mode the settings choose. Read that line: these settings are your team's choice, and they decide which of your container groups the project uses. If there is a `sandbox.local.env` in the clone and the project is not registered on your machine, you are asked whether that file is yours.
+
+It also names what came with the repository and matters for your safety: what the allowlists that came with it let through the firewall, address ranges and whole endings such as `*.example.com` first, the widest at the front, and files that are not from ai-containers. Long lists are cut: the message then says how many more there are. A `WARNING:` means one of two things: a line opens the firewall very far, for example to every `.com` name, or a launch or a build uses that file. Look at both before you launch.
+
+**To see or change it later,** use `./project.sh git`:
+
+```bash
+./project.sh git ~/dev/bookstore                          # what git keeps now
+./project.sh git ~/dev/bookstore settings                 # keep the settings from now on
+./project.sh git ~/dev/bookstore settings --allowlists    # and your own allowlists
+```
+
+It changes the ignore files, and prints the git commands for the rest. It runs no git itself.
+
+**If files leave git, tell your colleagues first.** From "everything" to "the settings", the next `git pull` removes the scripts in their folders. The same happens in yours if you switch to an older branch and back. `./project-init.sh <project>` brings them back.
+
+**The settings in git do not protect you from a branch.** A branch can still bring a `runme.sh` of its own: see [What a branch can change](security.md#what-a-branch-can-change). Only [a folder of their own](#where-the-container-files-go) rules that out.
+
+### What it does
+
+In the place you chose (`<project>` below stands for it), it:
 
 - Creates `<project>/.ai-containers/` and copies all shared files (Dockerfile, scripts, allowlist fragment files).
 - Copies `sandbox.conf` as a starting point (only if one does not already exist).
@@ -18,14 +90,14 @@ What it does:
 - Generates a **thin** `<project>/.ai-containers/runme.sh` launcher: it resolves a build-time `GITHUB_TOKEN` via `gh`, runs `./build.sh`, then a bare `./sandbox.sh` (network mode + working dir come from `SANDBOX_MODE`/`SANDBOX_WORKDIR`). No config is baked into the launcher itself, so regenerating `runme.sh` never clobbers your settings; re-running `project-init.sh` also backs up an existing `sandbox.local.env` to `sandbox.local.env.pre-init` before rewriting it, so a hand-added override there survives too.
   - **Migrating an existing (fat) `runme.sh`:** move the portable `export`s (`IMAGE_NAME`, `CONTAINER_*`, `AI_CONTAINER_GROUP`) into `sandbox.env` as `KEY=value`, move `EXTRA_MOUNTS`/`REPOS` into `sandbox.local.env` (values are **literal** — write absolute paths, not `$HOME/…`, since the loader parses rather than sources), and replace the launch line with `./sandbox.sh` — or just re-run `project-init.sh`. An existing fat launcher keeps working meanwhile (its inline `export`s win, per the precedence above). **Cross-platform:** on macOS put `REPOS`/`SANDBOX_WORKDIR=@app` in `sandbox.local.env`; on Linux put `EXTRA_MOUNTS` there — the shared `sandbox.env` is identical on both.
 - Registers the project path in `projects.conf` (created from `projects.conf.example` on first run).
-- Adds `/.ai-containers/` to the project's **root `.gitignore`** (git repos only, idempotent), so the synced working copy — whose `sandbox.local.env` holds machine-specific paths (`EXTRA_MOUNTS`) and whose `custom.txt` may hold internal hostnames — isn't accidentally committed. To version the **portable** config with a team, remove that line: `sandbox.env`, `sandbox.conf`, and the thin `runme.sh` are portable, while `sandbox.local.env` stays gitignored on its own. Set `AI_CONTAINERS_NO_GITIGNORE=1` to skip this step entirely. `sync-to-projects.sh` applies the same rule to existing projects. Neither runs git in the project's repository, whose config an agent can write: a project is a repository when it has a `.git` of its own at its root, so a directory inside a monorepo gets no line. It already ignores the copy when its `.gitignore`, its `.git/info/exclude` or your global excludes file names it plainly (`/.ai-containers/`, `.ai-containers`, …); a broader pattern such as `.ai-*` gets the line once more. A project that tracks files under `.ai-containers/` gets none. Where that cannot be known (git does not run, the index cannot be read), no line is added and a `NOTE:` says why.
+- Adds `/.ai-containers/` to the project's **root `.gitignore`** (git repos only, idempotent), so the synced working copy — whose `sandbox.local.env` holds machine-specific paths (`EXTRA_MOUNTS`) and whose `custom.txt` may hold internal hostnames — isn't accidentally committed. To share the settings with a team, [choose another form](#what-git-keeps-of-them) instead: then there is no such line. Set `AI_CONTAINERS_NO_GITIGNORE=1` to skip this step entirely. `sync-to-projects.sh` applies the same rule to existing projects. Neither runs git in the project's repository, whose config an agent can write: a project is a repository when it has a `.git` of its own at its root, so a directory inside a monorepo gets no line. It already ignores the copy when its `.gitignore`, its `.git/info/exclude` or your global excludes file names it plainly (`/.ai-containers/`, `.ai-containers`, …); a broader pattern such as `.ai-*` gets the line once more. A project that tracks files under `.ai-containers/` gets none. Where that cannot be known (git does not run, the index cannot be read), no line is added and a `NOTE:` says why.
 
 > **Note on resource defaults:** the CPU/memory values `project-init.sh` pre-fills in its prompts (`4.0` CPU, `8g` memory, `4g` reservation, swap = memory) reflect the recommended **comfortable** tier from [Resource limits](resources.md), not `sandbox.sh`'s conservative fallback (`1.0` CPU / `4g` / `2g` / `4g`). This is intentional: the generated `sandbox.env` records the comfortable values as `CONTAINER_*`, while `sandbox.sh`'s fallbacks remain the bare minimum for a single agent doing light work. Edit `sandbox.env` to lower them if your Docker/Colima VM is smaller (or override just this machine in `sandbox.local.env`).
 
-After init, edit `sandbox.conf` to choose components, then launch:
+After init, edit `sandbox.conf` to choose components, then launch from the place you chose:
 
 ```bash
-cd <project>/.ai-containers
+cd ~/dev/workspace/bookstore/.ai-containers
 ./runme.sh
 ```
 
@@ -164,17 +236,38 @@ A working copy is this home's when its `ai-containers.owner` label says so: ever
 
 ### Moving a project
 
-The common case: a multi-repo container whose setup lives in one of its repositories, say `~/dev/workspace/app/.ai-containers`, and you want it in `~/dev/workspace/containers` instead.
+`mv` moves the container files of a project to another folder, with everything that is tied to them. Before you move them, decide where containers work afterwards. At a terminal, `mv` asks:
 
-```bash
-./project.sh mv ~/dev/workspace/app ~/dev/workspace/containers
+```
+$ ./project.sh mv ~/dev/bookstore ~/dev/workspace/bookstore
+Containers work in /home/you/dev/bookstore now. After the move they can
+  1) go on working there     (SANDBOX_WORKDIR)
+  2) work in /home/you/dev/workspace/bookstore, with /home/you/dev/bookstore mounted beside it, as for several repositories
+[1]:
 ```
 
-It moves `.ai-containers` to `<new-dir>/.ai-containers` (creating `<new-dir>`), rewrites the `projects.conf` line in place, copies each working copy to the name and launch-dir label the next launch from the new place uses (an rsync, then a checksum dry run that must come back empty, and only then is the old volume removed), removes the old image and its `image-projects.conf` line (the next `./runme.sh` rebuilds from cache), and adds the old directory to `EXTRA_MOUNTS` in `sandbox.local.env`, one entry per line, so the repository stays mounted. If the old directory held nothing but `.ai-containers`, it is removed instead; if it lies inside the new directory, the container sees it there; if an existing read-write entry already covers it, nothing is added (a `:ro` entry does not count: the old directory was the read-write working directory, so it is added itself). If your shell exports `EXTRA_MOUNTS`, the launcher reads that list instead of `sandbox.local.env`'s, and `mv` cannot change it: when it does not mount the old directory read-write, `mv` says so before the question and again at the end, so you can add it there. The copies it makes carry this home's owner label; another home's copies stay where they are.
+| | 1, `--keep-workdir` | 2, `--mount-old` |
+|---|---|---|
+| Good for | one project whose container files move out of it | several repositories in one container, side by side |
+| Containers work in | the project, as before | the new folder |
+| Written into `sandbox.local.env` | `SANDBOX_WORKDIR=/home/you/dev/bookstore` | the project, in `EXTRA_MOUNTS` |
+| Both folders may have one name | yes | no: both would be `/workspace/bookstore` |
+
+With `--yes` and neither option it is 2, as it always was.
+
+**What does not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first (`git rm --cached`). Or move the file away, run `mv`, and add its lines to the `sandbox.local.env` at the new place, because `mv` can have written one there. Sometimes it cannot be told whether git has the file. Then `mv` shows at a terminal what the file sets, and asks whether it is yours. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`. Other scripts that git has are replaced as well, if they are not as they are in your ai-containers folder: `mv` runs `./sync-to-projects.sh` for the new place at the end, and the listing says so. That is the same as after any pull of ai-containers, and your settings stay. If the sync fails, `mv` ends with an `ERROR:` and the command to run before you launch there.
+
+A sync leaves some files that a launch or a build uses: files in `tools.d`, `services.d` and the allowlist folders that are not from ai-containers, and `container.env`. If git has such files, a `WARNING:` names them. Look at them before you launch.
+
+**And back.** `./project.sh mv ~/dev/workspace/bookstore ~/dev/bookstore` puts the files into the project again, after 1 and after 2. The line that `mv` wrote goes. Container files that lie in a folder of their own also move to any other folder this way, and containers go on in the same project.
+
+**If git has the files,** the listing says so. After the move they show as deleted in the project, and `mv` prints the two commands that commit that. Your colleagues lose their files at the next pull, so tell them before.
+
+This is what `mv` does in detail. It moves `.ai-containers` to `<new-dir>/.ai-containers` (creating `<new-dir>`), rewrites the `projects.conf` line in place, copies each working copy to the name and launch-dir label the next launch from the new place uses (an rsync, then a checksum dry run that must come back empty, and only then is the old volume removed), removes the old image and its `image-projects.conf` line (the next `./runme.sh` rebuilds from cache), and adds the old directory to `EXTRA_MOUNTS` in `sandbox.local.env`, one entry per line, so the repository stays mounted. If the old directory held nothing but `.ai-containers`, it is removed instead; if it lies inside the new directory, the container sees it there; if an existing read-write entry already covers it, nothing is added (a `:ro` entry does not count: the old directory was the read-write working directory, so it is added itself). If your shell exports `EXTRA_MOUNTS`, the launcher reads that list instead of `sandbox.local.env`'s, and `mv` cannot change it: when it does not mount the old directory read-write, `mv` says so before the question and again at the end, so you can add it there. The copies it makes carry this home's owner label; another home's copies stay where they are.
 
 If you already moved the directory by hand, `mv` does everything but the file move, whether or not `projects.conf` still lists the old path. With [container copies](container-copies.md), run it before the first launch in the new place if you can. If you have launched there already, that launch told you what to do: `had 2 sets of copies, and is not there any more`. End that container, run `./copies.sh gc` in the new `.ai-containers`, and then `mv`. Run `mv` **before** `./project.sh gc`: `gc` removes the working copies whose launch directory is gone, and a project moved by hand has exactly that, so after `gc` there is nothing left for `mv` to carry — it registers the new place and says no copy is left. (The old image costs nothing either way: `mv` removes it too, and the next `./runme.sh` rebuilds it from cache.) If `<new-dir>` is already registered, the listing warns first, naming its `IMAGE_NAME`, and its one `projects.conf` line is kept. An interrupt (Ctrl-C) before `.ai-containers` has moved removes the copies made so far; the old ones are untouched, and running `mv` again starts over. One after it has moved keeps the new copies and says what is left: on a move between filesystems, the leftover of the old directory to remove first; then running `mv` again finishes the move. For a setup you moved by hand, an interrupt while copying removes the copies made, and one later lists what was done; either way, running `mv` again finishes the move.
 
-It refuses, before anything changes, when a container of the project runs, or a stopped one uses an old working copy (`docker rm` it first: docker would not let `mv` remove the old copy once copied), or a launch is still seeding a working copy it would carry; a working copy whose seeding a launch never finished (it was stopped while copying) is not carried, since it holds no work, and the next launch from the new place seeds a fresh one; when both places have a `.ai-containers`; on a basename clash, since all of these land at `/workspace/<basename>`: the new directory's basename against the old root's, an `EXTRA_MOUNTS` entry's, a `REPOS` name, and the pointers' — `vault` for `VAULT_PATH`, `specs`, `docs` and `architecture` for `SPECS_PATH`, `DOCS_PATH` and `ARCHITECTURE_REPO_PATH`, or the repo an `@name` pointer attaches — read as the launcher reads them, your shell's value over `sandbox.local.env`'s, and for `EXTRA_MOUNTS` and `REPOS` both, since the file's list is the one read once the shell's is gone (a pointer that names the new directory itself is not mounted twice, except `VAULT_PATH`); and the old root, when added to `EXTRA_MOUNTS`, against the same but your shell's `EXTRA_MOUNTS` entries, which the launcher never mounts together with the file's (when one of them has the old root's basename, the warning about the shell's list says that adding the old root there would clash); when the old root has whitespace it would have to mount; when `sandbox.local.env` or your shell's `EXTRA_MOUNTS` holds a relative entry, or `sandbox.local.env` a relative pointer path, or a `SANDBOX_WORKDIR` other than `..`; when the project's `sandbox.local.env` sets another `REPO_VOLUME_PREFIX` than this run uses (it prints the command to run instead); and when `<new-dir>` is a link or inside `~/.ai-containers` or the old `.ai-containers`. Across filesystems it copies to a temporary name, compares file lists and checksums, renames, then removes the old. After the move it checks where the setup landed. If the old repository's index tracks `.ai-containers/` files, `mv` says so: they now show as deleted there. `--yes` skips only the question.
+It refuses, before anything changes, when a container of the project runs, or a stopped one uses an old working copy (`docker rm` it first: docker would not let `mv` remove the old copy once copied), or a launch is still seeding a working copy it would carry; a working copy whose seeding a launch never finished (it was stopped while copying) is not carried, since it holds no work, and the next launch from the new place seeds a fresh one; when both places have a `.ai-containers`; when git has the `sandbox.local.env`, or it cannot be told whether it does (the message says why); on a basename clash, since all of these land at `/workspace/<basename>`: the new directory's basename against the old root's, an `EXTRA_MOUNTS` entry's, a `REPOS` name, and the pointers' — `vault` for `VAULT_PATH`, `specs`, `docs` and `architecture` for `SPECS_PATH`, `DOCS_PATH` and `ARCHITECTURE_REPO_PATH`, or the repo an `@name` pointer attaches — read as the launcher reads them, your shell's value over `sandbox.local.env`'s, and for `EXTRA_MOUNTS` and `REPOS` both, since the file's list is the one read once the shell's is gone (a pointer that names the new directory itself is not mounted twice, except `VAULT_PATH`); and the old root, when added to `EXTRA_MOUNTS`, against the same but your shell's `EXTRA_MOUNTS` entries, which the launcher never mounts together with the file's (when one of them has the old root's basename, the warning about the shell's list says that adding the old root there would clash); when the old root has whitespace it would have to mount; when `sandbox.local.env` or your shell's `EXTRA_MOUNTS` holds a relative entry, or `sandbox.local.env` a relative pointer path, or a `SANDBOX_WORKDIR` that is a repo volume (`@app`) or a relative path other than `..`; with `--keep-workdir`, and for container files in a folder of their own, when `<new-dir>` lies in the project or holds it; when the project's `sandbox.local.env` sets another `REPO_VOLUME_PREFIX` than this run uses (it prints the command to run instead); and when `<new-dir>` is a link or inside `~/.ai-containers` or the old `.ai-containers`. Across filesystems it copies to a temporary name, compares file lists and checksums, renames, then removes the old. After the move it checks where the setup landed. If the old repository's index tracks `.ai-containers/` files, `mv` says so: they now show as deleted there. `--yes` skips only the question.
 
 ### Removing a project
 
@@ -220,10 +313,10 @@ Nothing was removed.
 
 [How to read what is listed under a set](container-copies.md#looking-and-tidying) is the same as for `./copies.sh rm`. Your own folders, `~/dev/bookstore` and `~/dev/specs`, are not on this list, and they stay.
 
-**`mv`** takes the sets along. The folder that the project leaves is added to `EXTRA_MOUNTS` with the mark `:copy`, so that containers go on working in the copies of it. Finish the work in second checkouts (`git worktree`) in the sets before you move a project, because they still name the old place afterwards.
+**`mv`** takes the sets along. If containers [go on working in the project](#moving-a-project), that is all: they use the same copies as before. With the project mounted beside, the folder that the project leaves is added to `EXTRA_MOUNTS` with the mark `:copy`, so that containers go on working in the copies of it. Finish the work in second checkouts (`git worktree`) in the sets before you move a project, because they still name the old place afterwards.
 
 ```
-$ ./project.sh mv ~/dev/bookstore ~/aic/shop
+$ ./project.sh mv ~/dev/bookstore ~/aic/shop --mount-old
 About to move project /home/you/dev/bookstore to /home/you/aic/shop:
   ...
   copies      /home/you/ai-containers-copies/bookstore → /home/you/ai-containers-copies/shop (its 3 set(s) of copies)
@@ -336,7 +429,7 @@ Every project keeps its **own** hand-edited `sandbox.conf` (its tool selection i
 
 ## projects.conf
 
-`projects.conf` is the registry of project paths. It is gitignored (to avoid committing personal paths). `projects.conf.example` is the committed template — `project-init.sh` copies it automatically on first use.
+`projects.conf` is the registry of project paths: of each project, the folder that holds its `.ai-containers`. It is gitignored (to avoid committing personal paths). `projects.conf.example` is the committed template — `project-init.sh` copies it automatically on first use.
 
 You can also edit `projects.conf` manually: one absolute project path per line, blank lines and `#` comments are ignored.
 

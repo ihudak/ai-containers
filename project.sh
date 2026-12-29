@@ -27,7 +27,7 @@ _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # launcher reads the shell's value first (load_env_defaults() fills only what is
 # unset), and never this engine's files (prj_launch_env).
 declare -gA _prj_shell=()
-for _prj_k in VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH REPO_VOLUME_PREFIX EXTRA_MOUNTS REPOS SANDBOX_COPIES_DIR; do
+for _prj_k in VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH REPO_VOLUME_PREFIX EXTRA_MOUNTS REPOS SANDBOX_COPIES_DIR SANDBOX_WORKDIR; do
   if [[ -n "${!_prj_k+x}" ]]; then _prj_shell["$_prj_k"]="${!_prj_k}"; fi
 done
 unset _prj_k
@@ -47,6 +47,9 @@ source "${_here}/repo.sh"
 source "${_here}/project-files.sh"
 # shellcheck source=version.sh
 source "${_here}/version.sh"
+# The names of the engine's files, for what git keeps of them (project-files.sh: `proj_git_files()`).
+# shellcheck source=shared-files.sh
+source "${_here}/shared-files.sh"
 # The sets of copies a project has with SANDBOX_COPIES (copies_*).
 # shellcheck source=copies-lib.sh
 source "${_here}/copies-lib.sh"
@@ -60,9 +63,16 @@ Usage:
   ./project.sh report [args]               Report what is registered (ai-containers-report.sh)
   ./project.sh sync   [args]               Sync shared files to projects (sync-to-projects.sh)
   ./project.sh rm  <project> [--yes]       Remove a project's container setup
-  ./project.sh mv  <project> <new-dir> [--yes]
+  ./project.sh mv  <project> <new-dir> [--keep-workdir | --mount-old] [--yes]
                                            Move a project's setup to <new-dir>, with its
-                                           working copies and records
+                                           working copies and records. Its containers go on
+                                           working in the project (--keep-workdir), or work
+                                           in <new-dir>, with the project mounted beside it
+                                           (--mount-old); asked at a terminal, and the
+                                           second with --yes alone
+  ./project.sh git <project> [nothing | settings | everything] [--allowlists]
+                                           Show what git keeps of container files that lie
+                                           in the project, or change it
   ./project.sh gc  [--all] [--yes]         Remove what registered projects no longer need
 
 <project> is a registered path, a path to it, or the basename of exactly one
@@ -194,6 +204,13 @@ prj_resolve() {
     PRJ_ROOT="${phys:-$abs}"
   else
     printf 'ERROR: "%s" is not a registered project (see %s).\n' "$(_ac_term "$arg")" "$prj_conf" >&2
+    # The project of a setup in a folder of its own, given in that folder's place. Not
+    # taken for it: a mv that is run again after a failure needs the old place unknown.
+    if [[ -n "$phys" ]]; then
+      while LC_ALL=C IFS= read -r r; do
+        printf '       Its container files are in %s: give that path.\n' "$(_ac_term "$r")" >&2
+      done < <(proj_setups_of "$phys" "$prj_conf")
+    fi
     if (( ${#roots[@]} )); then
       printf 'Registered:\n' >&2
       for r in "${roots[@]}"; do printf '  %s\n' "$(_ac_term "$r")" >&2; done
@@ -616,15 +633,19 @@ _prj_sets_have() {
 # prj_running <root>: the running containers of that project, one name per line:
 # those that bind-mount its .ai-containers or anything under it (a launch from
 # runme.sh mounts its output directories there, and its launcher read-only), in
-# either spelling of the path, those whose image is its IMAGE_NAME, and those
-# whose label says that they work in one of its sets of copies, which is then
-# named behind them: in `open` mode such a container has no mount of
-# .ai-containers. rc 0 when it named any, 1 when none runs, 2 when docker could
+# either spelling of the path, those whose image is its IMAGE_NAME, those made
+# from an image that was built for this project, whatever its name is now, and
+# those whose label says that they work in one of its sets of copies, which is
+# then named behind them. In `open` mode a container that works in a copy, or in
+# a project whose setup lies in a folder of its own, has no mount of
+# .ai-containers; and once the image was built again, its name leads to the new
+# one, while a container keeps the labels of the one it was made from (bugs
+# review PRJ-36). rc 0 when it named any, 1 when none runs, 2 when docker could
 # not list them: that is never read as "none". With no settings to read, not by
-# the image: the default image name is no evidence that a container is this
+# the image's name: the default one is no evidence that a container is this
 # project's.
 prj_running() {
-  local dot phys name src names n
+  local dot phys name src names n id
   local -A seen=()
   dot="$(_prj_strip "$1")/.ai-containers"
   phys="$(_prj_phys "$dot")"
@@ -640,6 +661,12 @@ prj_running() {
   done <<< "$names"
   if _prj_has_env "$dot"; then
     names="$(docker ps --filter "ancestor=$(prj_env "$dot" IMAGE_NAME ai-sandbox)" --format '{{.Names}}' 2>/dev/null)" || return 2
+    while IFS= read -r name; do
+      if [[ -n "$name" ]]; then seen["$name"]=1; fi
+    done <<< "$names"
+  fi
+  if id="$(prj_id "$dot")"; then
+    names="$(docker ps --filter "label=ai-containers.project=$id" --format '{{.Names}}' 2>/dev/null)" || return 2
     while IFS= read -r name; do
       if [[ -n "$name" ]]; then seen["$name"]=1; fi
     done <<< "$names"
@@ -1038,6 +1065,24 @@ _prj_ip_drop() {
   return 0
 }
 
+# _prj_settings_record <id> [<new id> <checksum> <new dot>]: what launches noted of the settings of
+# the project with that id (sandbox-common.sh: `settings_changed_say()`) goes, or belongs to the
+# new place. Without it the next launch notes them anew and says nothing, so never an error.
+#   mv writes to sandbox.local.env, which the next start is not to name for that. So its checksum
+# is noted anew, but only where the file was the noted one (<checksum>) before mv wrote to it:
+# somebody else's change is still to be said.
+_prj_settings_record() {
+  local f="$settings_dir/${1#sha256:}" tmp="" now=""
+  [[ -n "$1" && ! -L "$settings_dir" && -f "$f" && ! -L "$f" ]] || return 0
+  if [[ -n "${2:-}" ]]; then
+    now="$(settings_local_sum "$4")"
+    { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] \
+      && LC_ALL=C awk -v was="sandbox.local.env|sum|${3:-}" -v now="sandbox.local.env|sum|$now" '$0 == was { print now; next } { print }' "$f" > "$tmp" \
+      && mv -f -- "$tmp" "$settings_dir/${2#sha256:}"; } 2>/dev/null || { [[ -z "$tmp" ]] || rm -f -- "$tmp"; }
+  fi
+  rm -f -- "$f" 2>/dev/null || true
+}
+
 # _prj_guard <root> <label> <verb> [registered]: exit 1, saying why, unless
 # <root>/.ai-containers is one this tool may <verb> (remove, move): <root> an
 # absolute path that is not /; its .ai-containers neither ~/.ai-containers nor in
@@ -1247,6 +1292,7 @@ cmd_rm() {
     fi
     printf 'Removed %s.\n' "$t_dot"
   fi
+  _prj_settings_record "$id"
   # 4. Its image-projects.conf line, once no image carries the id: another
   #    project's build, or gc, still needs the line to name an image that does.
   if [[ -n "$id" && -n "$ip_path" ]] && ! _prj_ip_drop "$id" "$ip_path"; then
@@ -1292,26 +1338,8 @@ _prj_registered_as() {
 # it — the name the launcher mounts it under, /workspace/<name>.
 _prj_base() { local p; p="$(_prj_strip "$1")"; printf '%s' "${p##*/}"; }
 
-# _prj_logical <path>: <path> made absolute and spelled as `cd <path> && pwd`
-# spells it — how runme.sh's cd names the launch directory, which names its
-# working copies — whether or not it exists yet: the nearest directory that does,
-# through cd and pwd, then the rest as given. rc 1 when that rest holds a . or ..,
-# which cd would read against directories that are not there yet.
-_prj_logical() {
-  local p="$1" up b out rest=""
-  [[ "$p" == /* ]] || p="$PWD/$p"
-  while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
-  p="$(_prj_strip "$p")"; up="$p"
-  while :; do
-    if [[ -d "$up" ]] && out="$(cd "$up" 2>/dev/null && pwd)"; then
-      out="${out%/}$rest"; printf '%s' "${out:-/}"; return 0
-    fi
-    [[ "$up" != / ]] || return 1
-    b="${up##*/}"
-    if [[ "$b" == . || "$b" == .. ]]; then return 1; fi
-    rest="/$b$rest"; up="${up%/*}"; up="${up:-/}"
-  done
-}
+# _prj_logical <path>: project-files.sh: `proj_logical()`, which the wizard uses too.
+_prj_logical() { proj_logical "$1"; }
 
 # _prj_rebase <path> <from> <to>: where <path> is once <from> has moved to <to> —
 # the same place under <to> — when it lies within <from>, either spelling of
@@ -1670,6 +1698,30 @@ _prj_load_init() {
   _prj_init_loaded=1
 }
 
+# _prj_launcher_anew <dot> <name> check|write: the current launcher in the place of the runme.sh
+# there, whose name for the project is kept where it has one. 0 where the two differ, or once
+# it is written, with the old one in a backup; 1 where it is the current one; 2 where that
+# cannot be done.
+_prj_launcher_anew() {
+  local f="$1/runme.sh" name="$2" tmpd line2="" bak="" rc=0 pre='# runme.sh — launch the AI sandbox for ' suf='. Thin wrapper generated by'
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 2
+  if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$tmpd/old" 16777216; then
+    line2="$(sed -n 2p "$tmpd/old" | LC_ALL=C tr -d '\000')" || line2=""
+    if [[ "$line2" == "$pre"*"$suf" ]] && _ac_plain "$line2"; then name="${line2#"$pre"}"; name="${name%"$suf"}"; fi
+  fi
+  # In a shell of its own: that file has globals that are called as some here.
+  if ! ( _prj_load_init && emit_launcher "$tmpd/new" "$name" ) >/dev/null 2>&1; then rc=2
+  elif [[ -f "$tmpd/old" ]] && cmp -s "$tmpd/old" "$tmpd/new"; then rc=1
+  elif [[ "$3" == write ]]; then
+    if [[ -f "$tmpd/old" ]] && ! { proj_backup_name bak "$f.pre-init" && _proj_write "$tmpd/old" "$bak" rw-------; }; then rc=2
+    elif ! _proj_write "$tmpd/new" "$f" "$(_perms_of "$tmpd/new")"; then rc=2
+    elif [[ -n "$bak" ]]; then printf 'Wrote %s anew; the old one is %s.\n' "$(_ac_term "$f")" "$(_ac_term "${bak##*/}")"
+    else printf 'Wrote %s anew; it was a link, or no file that can be read.\n' "$(_ac_term "$f")"; fi
+  fi
+  rm -rf "$tmpd"
+  return "$rc"
+}
+
 # _prj_mount_dir <entry>: an EXTRA_MOUNTS entry without its mode, as sandbox.sh
 # reads one (sandbox.sh: `_bind_opts_ok()`): a trailing `:<options>` is a mode
 # only when each option is one `-v` takes; any other ':' belongs to the path.
@@ -1716,15 +1768,15 @@ _prj_env_dump() (
   done < <(compgen -e | LC_ALL=C sort)
 )
 
-# _prj_mounts_rewrite <file> <list>: <file> with the EXTRA_MOUNTS assignment
-# load_env_defaults reads — the first one outside another key's value written
-# over several lines, itself one line or several — replaced by emit_env_list's
-# lines for <list>, an export kept; those lines appended where there is none.
+# _prj_env_rewrite <file> <key> <writer> [<value>]: <file> with the assignment of <key>
+# that load_env_defaults reads — the first one outside another key's value written over
+# several lines, itself one line or several — replaced by what `<writer> <key> <value>`
+# prints, the key with its export where it had one; that at the end where there is none.
 # Every other line as it was.
-_prj_mounts_rewrite() {
-  local line t u done=0 inval=0 skip=0 pre
+_prj_env_rewrite() {
+  local line t u done=0 inval=0 skip=0 pre key="$2" writer="$3" value="${4-}"
   local open_re='^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*="[[:space:]]*$'
-  local em_re='^[[:space:]]*(export[[:space:]]+)?EXTRA_MOUNTS='
+  local em_re="^[[:space:]]*(export[[:space:]]+)?$key="
   while LC_ALL=C IFS= read -r line || [[ -n "$line" ]]; do
     t="${line%$'\r'}"
     if (( inval )); then
@@ -1736,7 +1788,7 @@ _prj_mounts_rewrite() {
     fi
     if (( ! done )) && [[ "$t" =~ $em_re ]]; then
       pre="${BASH_REMATCH[1]:+export }"
-      emit_env_list "${pre}EXTRA_MOUNTS" "$2"
+      "$writer" "$pre$key" "$value"
       done=1
       if [[ "$t" =~ $open_re ]]; then inval=1; skip=1; fi
       continue
@@ -1744,7 +1796,51 @@ _prj_mounts_rewrite() {
     if [[ "$t" =~ $open_re ]]; then inval=1; fi
     printf '%s\n' "$line"
   done < "$1"
-  if (( ! done )); then emit_env_list EXTRA_MOUNTS "$2"; fi
+  if (( ! done )); then "$writer" "$key" "$value"; fi
+}
+# _prj_mounts_rewrite <file> <list>: the same for EXTRA_MOUNTS, by emit_env_list's lines.
+_prj_mounts_rewrite() { _prj_env_rewrite "$1" EXTRA_MOUNTS emit_env_list "$2"; }
+
+# prj_env_change <dot> <key> <value> [check|write]: gives <key> that value in
+# <dot>/sandbox.local.env, made if absent, or takes it out for an empty one; then a file
+# with nothing left in it goes. EXTRA_MOUNTS is written as a list, SANDBOX_WORKDIR with the
+# comment that the wizard puts above it. Read, checked and written as prj_add_mount does it:
+# the launcher has to read back <value>, and every other key as it was, or nothing is
+# written (rc 1, said). With check, all but the write.
+_prj_line_none() { :; }
+_prj_line_workdir() { printf '%s\n%s=%s\n' "$_proj_workdir_note" "$1" "$2"; }
+prj_env_change() {
+  local dot="$1" key="$2" value="$3" mode="${4:-}" file="$1/sandbox.local.env" tmpd perms writer="" bad=0
+  _prj_load_init || { printf 'ERROR: %s could not be loaded.\n' "$(_ac_term "${_here}/project-init.sh")" >&2; return 1; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 1
+  : > "$tmpd/old"; perms="$(_perms_new)"
+  if [[ -e "$file" || -L "$file" ]]; then
+    if ! _proj_read "$file" "$tmpd/read" 1048576; then
+      rm -rf "$tmpd"
+      printf 'ERROR: %s is a link, not a regular file, too large or unreadable; %s is not changed in it.\n' "$(_ac_term "$file")" "$key" >&2
+      return 1
+    fi
+    perms="$_proj_perms"
+    # The wizard's comment goes with the line it is about, and comes back with it.
+    if [[ "$key" == SANDBOX_WORKDIR ]]; then LC_ALL=C grep -avxF -- "$_proj_workdir_note" "$tmpd/read" > "$tmpd/old" || true
+    else cat "$tmpd/read" > "$tmpd/old"; fi
+  fi
+  case "$key" in EXTRA_MOUNTS) writer=emit_env_list ;; SANDBOX_WORKDIR) writer=_prj_line_workdir ;; esac
+  [[ -n "$value" ]] || writer=_prj_line_none
+  _prj_env_rewrite "$tmpd/old" "$key" "$writer" "$value" > "$tmpd/new" || bad=1
+  if [[ "$(_prj_env_dump "$tmpd/old" "$key")" != "$(_prj_env_dump "$tmpd/new" "$key")" ]]; then bad=1; fi
+  if [[ "$(_prj_env_get "$tmpd/new" "$key")" != "$value" ]]; then bad=1; fi
+  if (( bad )); then
+    rm -rf "$tmpd"
+    printf 'ERROR: %s with %s changed to "%s" would not read back as written; it is left as it is.\n' "$(_ac_term "$file")" "$key" "$(_ac_term "$value")" >&2
+    return 1
+  fi
+  if [[ "$mode" != check ]]; then
+    if [[ ! -s "$tmpd/new" ]]; then [[ ! -e "$file" ]] || rm -f -- "$file" || bad=1
+    else _proj_write "$tmpd/new" "$file" "$perms" || bad=1; fi
+    if (( bad )); then rm -rf "$tmpd"; printf 'ERROR: could not write %s.\n' "$(_ac_term "$file")" >&2; return 1; fi
+  fi
+  rm -rf "$tmpd"
 }
 
 # prj_add_mount <dot> <path> [check|write] [copy]: add <path> to EXTRA_MOUNTS in
@@ -1862,7 +1958,7 @@ _prj_tracks_dot() {
   _proj_index_tracks "$gd" "$cdir"
 }
 
-# cmd_mv <project> <new-dir> [--yes]: move a project's setup to
+# cmd_mv <project> <new-dir> [--keep-workdir | --mount-old] [--yes]: move a project's setup to
 # <new-dir>/.ai-containers, with what is tied to where it lived: this home's
 # working copies (named after the launch directory), its projects.conf line, its
 # image (whose label is the old place's id) and image-projects.conf line. The
@@ -1878,6 +1974,10 @@ _prj_tracks_dot() {
 # whose it is; and where a set holds a copy of the directory it leaves, or the
 # project's settings say SANDBOX_COPIES=on, that directory is added as one to be
 # copied, or later launches would leave the copies, and the work in them, unused.
+# All that is for --mount-old. With --keep-workdir, and for a setup that lay in a folder of
+# its own before, SANDBOX_WORKDIR names the project (prj_env_change), <new-dir> is mounted
+# nowhere, and there is nothing to add; in the project itself that line goes again, and so
+# does an EXTRA_MOUNTS entry for it.
 # Everything is listed first. Nothing old goes before what replaces it is
 # checked: the working copies are copied and checked, the sets of copies carried,
 # then the directory moved (across filesystems: copied, checked, and only then
@@ -1887,10 +1987,13 @@ _prj_tracks_dot() {
 # which then finds the project already moved, once what is left of the old
 # directory is removed — finishes (PRJ-12).
 cmd_mv() {
-  local arg="" narg="" assume_yes=0 a
+  local arg="" narg="" assume_yes=0 a works=""
   for a in "$@"; do
     case "$a" in
       --yes|-y) assume_yes=1 ;;
+      --keep-workdir|--mount-old)
+        [[ -z "$works" || "$works" == "$a" ]] || { printf 'ERROR: --keep-workdir and --mount-old: only one of them.\n' >&2; exit 1; }
+        works="$a" ;;
       -*) printf 'ERROR: unknown flag %s\n' "$(_ac_term "$a")" >&2; exit 1 ;;
       *) if [[ -z "$arg" ]]; then arg="$a"
          elif [[ -z "$narg" ]]; then narg="$a"
@@ -1898,7 +2001,9 @@ cmd_mv() {
     esac
   done
   if [[ -z "$arg" || -z "$narg" ]]; then
-    printf 'ERROR: usage: ./project.sh mv <project> <new-dir> [--yes]\n' >&2; exit 1
+    printf 'ERROR: usage: ./project.sh mv <project> <new-dir> [--yes]\n' >&2
+    printf '       and --keep-workdir or --mount-old for where its containers work afterwards\n' >&2
+    exit 1
   fi
   prj_resolve "$arg" unregistered-ok "$narg"
   local old_root old_dot new_root new_dot reg=0 new_reg=0 moved=0
@@ -1938,7 +2043,7 @@ cmd_mv() {
     printf 'ERROR: %s is the project'"'"'s own directory (%s); its setup is already there.\n' "$t_new" "$t_old" >&2
     exit 1
   fi
-  if _prj_within "$new_root" "$old_dot" || _prj_within "$(_prj_phys "$new_root")" "$(_prj_phys "$old_dot")"; then
+  if _prj_within "$new_root" "$old_dot" || _prj_within "$(_prj_phys "$new_root")" "$(_prj_phys "$old_dot")" || proj_holds "$old_dot" "$new_root"; then
     printf 'ERROR: %s lies inside %s, which is what moves; refusing.\n' "$t_new" "$t_odot" >&2
     exit 1
   fi
@@ -1959,6 +2064,75 @@ cmd_mv() {
   fi
   local src_dot="$old_dot"; if (( moved )); then src_dot="$new_dot"; fi
   _prj_prefix_check "$src_dot" mv "$old_root" "$new_root"
+  # brought [<name>]: git has that file of the setup, where it is or where it was. In a folder that
+  # is a link it is that link which counts, and it can only be seen where the setup is now.
+  brought() {
+    local n="${1:-sandbox.local.env}"
+    if [[ "$n" == */* && -L "$src_dot/${n%%/*}" ]]; then n="${n%%/*}"; fi
+    local why=""
+    if _proj_brought "$src_dot" "$n"; then why="$_proj_brought_why"; [[ "$why" == whether* ]] || return 0; fi
+    if (( moved )) && [[ -d "$old_root" ]] && _proj_brought "$old_dot" "$n"; then return 0; fi
+    _proj_brought_why="$why"
+    [[ -n "$why" ]]
+  }
+  # A branch can bring sandbox.local.env (git add -f): what containers get of this machine, and
+  # where they work. The move would make its word this person's, out of git's sight, and where
+  # no branch comes by any more to take it back.
+  local own=0
+  if [[ -e "$src_dot/sandbox.local.env" || -L "$src_dot/sandbox.local.env" ]] && brought; then
+    # Where it cannot be told, nobody could do anything about it. So the person is asked then.
+    if [[ "$_proj_brought_why" == whether* && -t 0 ]] && (( ! assume_yes )); then
+      printf '%s/sandbox.local.env decides what containers get of this machine, and %s.\n' "$(_ac_term "$src_dot")" "$(_ac_term "$_proj_brought_why")"
+      if proj_file_yours "$src_dot/sandbox.local.env"; then own=1; fi
+    fi
+    if (( ! own )); then
+      printf 'ERROR: %s/sandbox.local.env decides what containers get of this machine, and %s.\n' "$(_ac_term "$src_dot")" "$(_ac_term "$_proj_brought_why")" >&2
+      printf '       So it can be the word of whoever wrote a branch, and the move would make it yours. Look at it. If it\n' >&2
+      printf '       is yours, take it out of git first (git rm --cached), and run this again. Or move it away, run this\n' >&2
+      printf '       again, and add its lines to the sandbox.local.env at the new place, where mv can have written one.\n' >&2
+      printf '       Nothing was changed.\n' >&2
+      exit 1
+    fi
+  fi
+  local lsum; lsum="$(settings_local_sum "$src_dot")"
+  # A runme.sh that git has goes along as the current one, and not as a branch left it.
+  local anew=0 arc=0 anew_why=""
+  if [[ -e "$src_dot/runme.sh" || -L "$src_dot/runme.sh" ]] && brought runme.sh; then
+    anew_why="$_proj_brought_why"
+    _prj_launcher_anew "$src_dot" "$(basename "$old_root")" check || arc=$?
+    if (( arc > 1 )); then printf 'ERROR: no temporary file can be made. Nothing was changed.\n' >&2; exit 1; fi
+    (( arc == 1 )) || anew=1
+  fi
+  # The other scripts that git has would run on this machine at the next launch, as a branch left
+  # them. A sync puts the ones from here in their place, which is done at the end. What it leaves,
+  # and a launch or a build uses, is named. Only of what is not as it is here is git asked.
+  local -a scripts=() besides=() own_lists=() engine=()
+  local -A ours=()
+  local x scripts_have="git has" form_was=""
+  proj_git_form "$src_dot" form_was || form_was=""
+  sync_engine_files "$_here" engine
+  for x in "${engine[@]}"; do ours["$x"]=1; done
+  # not_ours <name>: it is there, and not as it is here. A link is not, whatever it leads to by
+  # now, nor is what lies in a folder that is one.
+  not_ours() {
+    [[ "$1" != */* || ! -L "$src_dot/${1%%/*}" ]] && [[ ! -L "$src_dot/$1" ]] || return 0
+    [[ -e "$src_dot/$1" ]] && ! cmp -s "$_here/$1" "$src_dot/$1"
+  }
+  for x in "${engine[@]}"; do
+    case "$x" in sandbox.conf|.gitignore|engine-version) continue ;; esac
+    if not_ours "$x" && brought "$x"; then
+      scripts+=("$x")
+      [[ "$_proj_brought_why" == "git has"* ]] || scripts_have="git has or can have"
+    fi
+  done
+  for x in "$src_dot"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/* "$src_dot/container.env"; do
+    [[ -e "$x" || -L "$x" ]] || continue
+    x="${x#"$src_dot/"}"
+    [[ -z "${ours["$x"]:-}" ]] && (( ${#besides[@]} < 50 )) && brought "$x" || continue
+    # One's own allowlists are the team's where the form has them. But a branch can write that
+    # form as well, so they are named there too, in other words.
+    if [[ "$x" == allowlist-*.d/custom.txt && "$form_was" == *+allowlists ]]; then own_lists+=("$x"); else besides+=("$x"); fi
+  done
   # What the launcher resolves against the launch directory ($PWD, the
   # .ai-containers that moves) would name another directory after the move, or
   # none: a relative EXTRA_MOUNTS entry or pointer. And a working directory other
@@ -1992,13 +2166,40 @@ cmd_mv() {
       exit 1
     fi
   done
+  # Where its containers work: in the folder that the setup lies in, or, named by an
+  # absolute SANDBOX_WORKDIR, in a project elsewhere (apart). home: they work in <new-dir>
+  # from now on, since that is the project.
+  local apart="" home="" wd=""
   v="$(_prj_env_get "$lf" SANDBOX_WORKDIR)"
-  if [[ -n "$v" && "$v" != .. && "$v" != ../ ]]; then
-    printf 'ERROR: SANDBOX_WORKDIR=%s in %s: mv handles only a project whose working directory is\n' "$(_ac_term "$v")" "$(_ac_term "$lf")" >&2
-    printf '       the project itself (..), which it checks the names mounted beside against. Set it to .. or\n' >&2
-    printf '       remove it, move, then set it again. Nothing was changed.\n' >&2
+  # shellcheck disable=SC2088  # a literal ~, as sandbox.sh expands one
+  case "$v" in
+    ""|..|../) ;;
+    /*|"~"|"~/"*)
+      wd="$(proj_untilde "$v")"
+      if (( moved )) || [[ ! "$wd" -ef "$old_root" ]]; then apart=1; fi
+      if [[ "$(_prj_phys "$wd")" == "$(_prj_phys "$new_root")" ]]; then home=1; fi ;;
+    *)
+      printf 'ERROR: SANDBOX_WORKDIR=%s in %s: mv handles only a project whose working directory is\n' "$(_ac_term "$v")" "$(_ac_term "$lf")" >&2
+      printf '       the project itself (..), or a folder that is named by its absolute path. Set it to one of\n' >&2
+      printf '       them or remove it, move, then set it again. Nothing was changed.\n' >&2
+      exit 1 ;;
+  esac
+  local t_wd; t_wd="$(_ac_term "$wd")"
+  if [[ -n "$apart" && "$works" == --mount-old ]]; then
+    printf 'ERROR: containers of this setup work in %s already, and not in %s: there is nothing to mount\n' "$t_wd" "$t_old" >&2
+    printf '       beside. Leave out --mount-old. Nothing was changed.\n' >&2
     exit 1
   fi
+  # What a container writes to must not hold the launcher, and the project has to lie beside it.
+  nests() {   # <project>: said, rc 0, where <new-dir> lies in it or holds it
+    if _prj_within "$(_prj_phys "$new_root")" "$(_prj_phys "$1")" || proj_holds "$1" "$new_root"; then
+      printf 'ERROR: %s lies in the project, %s, where an agent could write it; refusing.\n' "$t_new" "$(_ac_term "$1")" >&2
+    elif _prj_within "$(_prj_phys "$1")" "$(_prj_phys "$new_root")" || proj_holds "$new_root" "$1"; then
+      printf 'ERROR: %s holds the project, %s; the container files need a folder beside it; refusing.\n' "$t_new" "$(_ac_term "$1")" >&2
+    else return 1; fi
+    printf '       Nothing was changed.\n' >&2
+  }
+  if [[ -n "$apart" && -z "$home" ]] && nests "$wd"; then exit 1; fi
   if ! docker volume ls --quiet >/dev/null 2>&1; then
     printf 'ERROR: docker cannot be reached, so neither the project'"'"'s running containers nor its working\n' >&2
     printf '       copies can be checked; refusing. Start docker and run this again.\n' >&2
@@ -2143,6 +2344,60 @@ cmd_mv() {
     exit 1
   done
 
+  # Containers work in the old root. They go on there (keep), or in <new-dir> with it
+  # mounted beside. Asked only where there is a choice, and at a terminal: --yes alone is
+  # what it always was, the second.
+  local keep="" q_opt=""
+  if [[ -z "$apart" && "$works" == --keep-workdir ]]; then
+    if [[ ! -d "$old_root" ]]; then
+      printf 'ERROR: %s is not there, so no container can go on working in it (--keep-workdir). Nothing was changed.\n' "$t_old" >&2; exit 1
+    elif [[ ! -L "$old_root" ]] && _prj_only_dot "$old_root"; then
+      printf 'ERROR: %s holds nothing else than its container files, so there is no project to go on working in\n' "$t_old" >&2
+      printf '       (--keep-workdir). Nothing was changed.\n' >&2; exit 1
+    elif nests "$old_root"; then exit 1; fi
+    keep=1
+  elif [[ -z "$apart" && -z "$works" && "$assume_yes" == 0 && -t 0 && -d "$old_root" ]] \
+       && { [[ -L "$old_root" ]] || ! _prj_only_dot "$old_root"; } && ! nests "$old_root" 2>/dev/null; then
+    printf 'Containers work in %s now. After the move they can\n' "$t_old"
+    printf '  1) go on working there     (SANDBOX_WORKDIR)\n'
+    printf '  2) work in %s, with %s mounted beside it, as for several repositories\n' "$t_new" "$t_old"
+    while :; do
+      read -r -p "[1]: " a || { printf '\nNothing was changed.\n' >&2; exit 1; }
+      case "$a" in
+        ""|1) keep=1 works=--keep-workdir; break ;;
+        2) works=--mount-old; break ;;
+        *) printf 'Enter 1 or 2.\n' >&2 ;;
+      esac
+    done
+  fi
+  # A command to run this again has to give the same: by then the setup lies at the new
+  # place, and --yes alone would mount the project beside.
+  if [[ -n "$works" ]]; then q_opt=" $works"; fi
+  # The new sandbox.local.env: what is to stand there is tried here, before anything moves.
+  local workdir_to=""
+  if [[ -n "$keep" ]]; then
+    workdir_to="$old_root"
+    if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "$old_root" check; then printf '       Nothing was changed.\n' >&2; exit 1; fi
+  elif [[ -n "$home" || ( -z "$apart" && -n "$wd" ) ]]; then
+    if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "" check; then printf '       Nothing was changed.\n' >&2; exit 1; fi
+  fi
+  # An EXTRA_MOUNTS entry for <new-dir> itself, where <new-dir> becomes the working folder:
+  # what an earlier mv added, on the way back. Two mounts of one name would refuse each
+  # launch. The shell's list is not this one's to change, and is judged below.
+  local list_to="" dropped="" drop_copy=""
+  if [[ -z "$keep" && ( -z "$apart" || -n "$home" ) ]]; then
+    for i in "${!em[@]}"; do
+      if [[ "${em_from[i]}" == "$lf" ]]; then
+        d="$(_prj_mount_dir "${em[i]}")"
+        if [[ "$(_prj_phys "${d/#\~/$HOME}")" == "$(_prj_phys "$new_root")" ]]; then
+          dropped+="${dropped:+ }${em[i]}"; [[ "${em[i]}" != *:copy ]] || drop_copy=1
+          unset "em[i]" "em_from[i]"
+        else list_to+="${list_to:+ }${em[i]}"; fi
+      fi
+    done
+    if [[ -n "$dropped" ]] && ! prj_env_change "$src_dot" EXTRA_MOUNTS "$list_to" check; then printf '       Nothing was changed.\n' >&2; exit 1; fi
+  fi
+
   # The directory left behind: gone, left empty (removed once the rest is done),
   # inside <new-dir> (the container mounts it there), or added to EXTRA_MOUNTS —
   # unless an entry covers it. One that cannot be an entry (whitespace) is
@@ -2151,7 +2406,10 @@ cmd_mv() {
   # original without it; not where it cannot be an entry (no_copy): then what is
   # said here of a project without copies goes for it, with a WARNING.
   local rm_old_root=0 add_mount=0 cover="" cover_ro="" inside=0 sh_miss=0 sh_ro="" sh_plain="" no_copy=""
-  if [[ -d "$old_root" ]]; then
+  if [[ -n "$apart" ]]; then
+    # No container saw the folder that is left, so there is nothing to mount.
+    if [[ -d "$old_root" && ! -L "$old_root" ]] && _prj_only_dot "$old_root"; then rm_old_root=1; fi
+  elif [[ -d "$old_root" && -z "$keep" ]]; then
     if [[ "$(prj_env "$src_dot" SANDBOX_COPIES)" == on ]] || _prj_sets_have "$old_root"; then as_copy=1; fi
     if [[ -n "$as_copy" && "$old_root" == *[[:space:]]* ]]; then as_copy="" no_copy=1; fi
     if [[ ! -L "$old_root" ]] && _prj_only_dot "$old_root"; then rm_old_root=1
@@ -2226,12 +2484,14 @@ cmd_mv() {
   done
   n_set=${#names[@]}
   if (( add_mount )); then names+=("$ob"); whats+=("$old_root, which mv adds to EXTRA_MOUNTS"); nb_ok+=(""); fi
-  # The new root against everything else mounted; the old root, when added,
-  # against what the project already mounts.
+  # The new root against everything else mounted, unless it is not mounted itself; the old
+  # root, when added, against what the project already mounts.
   for i in "${!names[@]}"; do
+    [[ -z "$keep" && ( -z "$apart" || -n "$home" ) ]] || break
     if [[ "${names[i]}" == "$nb" && -z "${nb_ok[i]}" ]]; then
       printf 'ERROR: %s and %s would both be mounted at /workspace/%s, which the\n' "$t_new" "$(_ac_term "${whats[i]}")" "$(_ac_term "$nb")" >&2
       printf '       launcher refuses; refusing. Choose another <new-dir>. Nothing was changed.\n' >&2
+      if (( add_mount && i == n_set )); then printf '       Or let containers go on working in %s: --keep-workdir\n' "$t_old" >&2; fi
       exit 1
     fi
   done
@@ -2267,6 +2527,27 @@ cmd_mv() {
   if (( moved )); then printf '  directory   %s (already there; nothing to move)\n' "$t_ndot"
   else printf '  directory   %s → %s\n' "$t_odot" "$t_ndot"; fi
   if (( rm_old_root )); then printf '  directory   %s (it holds nothing else once .ai-containers is moved)\n' "$t_old"; fi
+  if (( ! moved )) && _prj_tracks_dot "$old_root"; then
+    printf '  git         has these files: they show as deleted in %s, and go at everybody else'"'"'s next pull once you commit that\n' "$t_old"
+  fi
+  if (( ${#scripts[@]} )); then
+    printf '  scripts     %s %d that are not as they are here, as in any project that was not synced for a while:\n' "$scripts_have" "${#scripts[@]}"
+    printf '              %s. The ones from here take their place after the move (./sync-to-projects.sh)\n' "$(_prj_names "${scripts[@]}")"
+  fi
+  if (( ${#own_lists[@]} )); then
+    printf '  allowlists  git has these of the project'"'"'s own, which go along: %s.\n' "$(_prj_names "${own_lists[@]}")"
+    printf '              What stands in them is let through the firewall.\n'
+  fi
+  if (( ${#besides[@]} )); then
+    printf 'WARNING: git has, or can have, %s file(s) that are not from ai-containers, and that a launch or a build\n' "$( (( ${#besides[@]} < 50 )) && printf '%s' "${#besides[@]}" || printf '50 or more')"
+    printf '         uses: %s. They go along, and a sync leaves them. Look at them before you launch.\n' "$(_prj_names "${besides[@]}")"
+  fi
+  if (( anew )); then
+    printf '  runme.sh    written anew, since %s; the old one goes to a backup beside it (runme.sh.pre-init)\n' "$(_ac_term "$anew_why")"
+  fi
+  if [[ -n "$home" ]]; then printf '  works in    %s, where the container files are then (SANDBOX_WORKDIR goes)\n' "$t_new"
+  elif [[ -n "$keep$apart" ]]; then printf '  works in    %s (SANDBOX_WORKDIR, as before)\n' "$(_ac_term "${workdir_to:-$wd}")"; fi
+  for e in $dropped; do printf '  EXTRA_MOUNTS - %s (the working folder again)\n' "$(_ac_term "$e")"; done
   if (( reg && ! new_reg )); then printf '  registry    %s → %s (projects.conf, the line rewritten)\n' "$t_old" "$t_new"
   elif (( reg )); then printf '  registry    %s (projects.conf, its line removed: %s is there already)\n' "$t_old" "$t_new"
   elif (( ! new_reg )); then printf '  registry    %s (projects.conf, added)\n' "$t_new"; fi
@@ -2319,6 +2600,14 @@ cmd_mv() {
     printf 'WARNING: %s holds whitespace, so that no EXTRA_MOUNTS entry can ask for a copy of it: containers\n' "$t_old"
     printf '         launched from the new place work in the directory itself, and copies that sets hold stay unused.\n'
   fi
+  if [[ -n "$drop_copy" && "$(prj_env "$src_dot" SANDBOX_COPIES)" != on ]]; then
+    printf 'WARNING: containers worked in copies of %s, by the mark :copy of that entry. For the working folder that is\n' "$t_new"
+    printf '         SANDBOX_COPIES=on in sandbox.local.env; without it they work in the folder itself.\n'
+  fi
+  if [[ -n "$keep$apart" && -n "${_prj_shell[SANDBOX_WORKDIR]+x}" ]]; then
+    printf 'WARNING: your shell exports SANDBOX_WORKDIR, which the launcher reads instead of sandbox.local.env:\n'
+    printf '         containers launched from this shell work in what it names. mv cannot change your shell.\n'
+  fi
   if (( sh_miss )); then
     printf 'WARNING: your shell exports EXTRA_MOUNTS, which the launcher reads instead of sandbox.local.env,\n'
     if [[ -n "$sh_plain" ]]; then
@@ -2364,7 +2653,7 @@ cmd_mv() {
   # (_prj_mv_undo). Set here and put back before this returns: project.sh is
   # sourced by tests, so never a global trap.
   _prj_mv_made=(); _prj_mv_making=""; _prj_mv_first=""; _prj_mv_undo=1; _prj_mv_landed=""; _prj_mv_cino=""; _prj_mv_sets=(); _prj_mv_sets_told=""
-  _prj_mv_new="$new_root"; _prj_mv_cmd="./project.sh mv $q_old $q_new"
+  _prj_mv_new="$new_root"; _prj_mv_cmd="./project.sh mv $q_old $q_new$q_opt"
   old_int="$(trap -p INT)"; old_term="$(trap -p TERM)"; old_hup="$(trap -p HUP)"
   trap '_prj_mv_interrupted 130' INT
   trap '_prj_mv_interrupted 143' TERM
@@ -2424,7 +2713,7 @@ cmd_mv() {
   _prj_mv_undo=0; _prj_mv_sets=()
   if [[ -n "$sets_to" ]] && ! _prj_sets_rebase "$old_root" "$new_root"; then
     printf 'ERROR: %s cannot be written, so that the next launch would make copies anew. Fix that\n' "$(_ac_term "$sets_to/.sets")" >&2
-    printf '       and run ./project.sh mv %s %s again.\n' "$q_old" "$q_new" >&2
+    printf '       and run ./project.sh mv %s %s%s again.\n' "$q_old" "$q_new" "$q_opt" >&2
     exit 1
   fi
   # 3. The old working copies, each now copied and checked.
@@ -2437,11 +2726,28 @@ cmd_mv() {
       fail=1
     fi
   done
-  # 4. The directory it left, in EXTRA_MOUNTS.
+  # 4. The launcher, before anybody starts it at the new place.
+  if (( anew )); then
+    arc=0; _prj_launcher_anew "$new_dot" "$(basename "$old_root")" write || arc=$?
+    if (( arc > 1 )); then
+      printf 'ERROR: %s/runme.sh can have come with a branch, and could not be written anew. Do not start it: remove it, and\n' "$t_ndot" >&2
+      printf '       run ./project.sh mv %s %s%s again. The registry is not changed.\n' "$q_old" "$q_new" "$q_opt" >&2
+      exit 1
+    fi
+  fi
+  #    Where containers work: SANDBOX_WORKDIR, and an entry for the folder that is it now.
+  if [[ -n "$keep" || -n "$home" || ( -z "$apart" && -n "$wd" ) ]] && ! prj_env_change "$new_dot" SANDBOX_WORKDIR "$workdir_to" write \
+     || { [[ -n "$dropped" ]] && ! prj_env_change "$new_dot" EXTRA_MOUNTS "$list_to" write; }; then
+    printf 'ERROR: %s/sandbox.local.env does not say yet where containers work (see above), and the\n' "$t_ndot" >&2
+    printf '       registry is not changed; fix that and run ./project.sh mv %s %s%s again.\n' "$q_old" "$q_new" "$q_opt" >&2
+    exit 1
+  fi
+  if [[ -n "$keep" ]]; then printf 'Wrote SANDBOX_WORKDIR=%s into %s/sandbox.local.env.\n' "$t_old" "$t_ndot"; fi
+  #    The directory it left, in EXTRA_MOUNTS.
   if (( add_mount )); then
     if ! prj_add_mount "$new_dot" "$old_root" write "${as_copy:+copy}"; then
       printf 'ERROR: %s is not in EXTRA_MOUNTS yet (see above), and the registry is not changed;\n' "$t_old" >&2
-      printf '       fix that and run ./project.sh mv %s %s again.\n' "$q_old" "$q_new" >&2
+      printf '       fix that and run ./project.sh mv %s %s%s again.\n' "$q_old" "$q_new" "$q_opt" >&2
       exit 1
     fi
     if [[ -n "$PRJ_MOUNT_COVER" ]]; then
@@ -2468,6 +2774,28 @@ cmd_mv() {
     prj_conf_add "$new_root" || exit 1
     printf 'Added %s to projects.conf.\n' "$t_new"
   fi
+  #    The scripts, by a sync of its own process, and looked at afterwards. One that fails takes
+  #    nothing back: the setup is where it belongs, and only not to be started yet.
+  local unsynced=""
+  say_unsynced() {
+    printf 'ERROR: the scripts in %s are still those that git has. The move itself is done, but do\n' "$t_ndot" >&2
+    printf '       not launch there, and leave git in the old place as it is, before this has gone through:\n' >&2
+    printf '         ./sync-to-projects.sh %s\n' "$q_new" >&2
+  }
+  if (( ${#scripts[@]} )); then
+    printf 'Putting the scripts from here in the place of those that git has:\n'
+    "$BASH" "$_here/sync-to-projects.sh" "$new_root" < /dev/null || unsynced=1
+    src_dot="$new_dot"
+    for x in "${scripts[@]}"; do if [[ ! -e "$new_dot/$x" ]] || not_ours "$x"; then unsynced=1; fi; done
+    [[ -z "$unsynced" ]] || say_unsynced
+  fi
+  #    In a repository, the line that keeps the files out of it, as each sync adds it: before
+  #    the next one, a git add -A would take them all.
+  #    A setup of which git keeps something says that in its own ignore file, and gets no such
+  #    line; what stands there is to keep the private files out, as after each sync.
+  local form="" frc=0; proj_git_form "$new_dot" form || frc=$?
+  if [[ -n "$form" ]] || (( frc == 2 )); then ensure_inner_gitignore "$new_dot"; fi
+  ensure_ai_containers_ignored "$new_root"
   # 6. The image built for the old place, then its image-projects.conf line once
   #    no image carries the old id: with the line gone and the image still there,
   #    build.sh would refuse to replace it (ENV-8).
@@ -2476,8 +2804,9 @@ cmd_mv() {
     prj_image_remove "$img" "$id"
     rebuilt="$PRJ_IMAGE_REMOVED"
   fi
+  _prj_settings_record "$id" "$nid" "$lsum" "$new_dot"
   if [[ -n "$id" && -n "$ip_path" ]] && ! _prj_ip_drop "$id" "$ip_path"; then
-    printf '       Run ./project.sh mv %s %s again to finish.\n' "$q_old" "$q_new" >&2
+    printf '       Run ./project.sh mv %s %s%s again to finish.\n' "$q_old" "$q_new" "$q_opt" >&2
     exit 1
   fi
   if (( rebuilt )); then
@@ -2487,7 +2816,8 @@ cmd_mv() {
   #    stays, since build.sh's check walks up from the old .ai-containers to the
   #    nearest directory there is, and refuses where that is empty (a drive not
   #    mounted looks so) — the old root kept empty would be that directory.
-  if (( rm_old_root && ! leftover )); then
+  #    Nor while the scripts are not from here yet: where git has them is how a run again tells.
+  if (( rm_old_root && ! leftover )) && [[ -z "$unsynced" ]]; then
     if [[ -d "$old_root" && ! -L "$old_root" ]] && rmdir -- "$old_root" 2>/dev/null; then
       printf 'Removed the empty directory %s.\n' "$t_old"
     else
@@ -2503,8 +2833,14 @@ cmd_mv() {
       "$(_ac_term "$img")" "$(_ac_term "$img")"
   fi
   # 8. A repository the old root is, which recorded the files that moved.
-  if [[ -d "$old_root" ]] && _prj_tracks_dot "$old_root"; then
+  #    The commands that take them out of git come once the scripts are from here, as above.
+  if [[ -z "$unsynced" && -d "$old_root" ]] && _prj_tracks_dot "$old_root"; then
     printf 'NOTE: %s'"'"'s repository tracks .ai-containers/; those files now show as deleted there.\n' "$t_old"
+    printf '      To commit that:\n'
+    local gd="" cdir=""
+    if _proj_gitdir "$old_root" gd && _proj_common "$gd" cdir; then proj_git_caution "$cdir"; fi
+    printf '  git -C %s rm -r -q --cached -- .ai-containers\n' "$q_old"
+    printf "  git -C %s commit -m 'Move the container files out' -- .ai-containers\\n" "$q_old"
   fi
   if (( leftover )); then
     printf 'ERROR: what is left of %s is only a copy of %s now: remove it by hand.\n' "$t_odot" "$t_ndot" >&2
@@ -2515,9 +2851,10 @@ cmd_mv() {
     else
       printf 'ERROR: not every old working copy could be removed (see above); once they can be, run\n' >&2
     fi
-    printf '       ./project.sh mv %s %s again to remove them.\n' "$q_old" "$q_new" >&2
+    printf '       ./project.sh mv %s %s%s again to remove them.\n' "$q_old" "$q_new" "$q_opt" >&2
   fi
-  if (( fail || leftover )); then exit 1; fi
+  if [[ -n "$unsynced" ]]; then say_unsynced; fi
+  if (( fail || leftover )) || [[ -n "$unsynced" ]]; then exit 1; fi
   eval "${old_int:-trap - INT}"; eval "${old_term:-trap - TERM}"; eval "${old_hup:-trap - HUP}"
   printf 'OK: moved project %s to %s.\n' "$t_old" "$t_new"
 }
@@ -2586,6 +2923,124 @@ _prj_rmdirs() {
     d="${d%/*}"
   done
   return 0
+}
+
+# ── git: what git keeps of container files that lie in the project ──
+
+# _prj_names <name>...: them for one line of a listing, ten and then a count.
+_prj_names() {
+  local out="" i
+  for (( i = 1; i <= $# && i <= 10; i++ )); do out+="${out:+, }$(_ac_term "${!i}")"; done
+  if (( $# > 10 )); then out+=" and $(( $# - 10 )) more"; fi
+  printf '%s' "$out"
+}
+
+# cmd_git <project> [nothing | settings | everything] [--allowlists]: shows the form in
+# which git keeps the project's .ai-containers (project-files.sh: `proj_git_form()`), and
+# what git has otherwise; or changes it. It writes the two ignore files, .ai-containers/'s
+# and the root's, and prints the git commands for the rest. No git runs in the project: its
+# settings name programs, and an agent can have written them. Nothing else on disk changes.
+cmd_git() {
+  local arg="" to="" lists="" a
+  for a in "$@"; do
+    case "$a" in
+      --allowlists) lists=1 ;;
+      -*) printf 'ERROR: unknown flag %s\n' "$(_ac_term "$a")" >&2; exit 1 ;;
+      *) if [[ -z "$arg" ]]; then arg="$a"
+         elif [[ -z "$to" ]]; then to="$a"
+         else printf 'ERROR: unexpected argument %s\n' "$(_ac_term "$a")" >&2; exit 1; fi ;;
+    esac
+  done
+  [[ -n "$arg" ]] || { printf 'ERROR: usage: ./project.sh git <project> [nothing | settings | everything] [--allowlists]\n' >&2; exit 1; }
+  case "$to" in
+    ""|nothing|settings|everything) ;;
+    *) printf 'ERROR: git keeps nothing, settings or everything of the container files, not %s\n' "$(_ac_term "$to")" >&2; exit 1 ;;
+  esac
+  if [[ -n "$lists" && "$to" != settings && "$to" != everything ]]; then
+    printf 'ERROR: --allowlists goes with settings or everything\n' >&2; exit 1
+  fi
+  prj_resolve "$arg"
+  local root dot t_root t_dot wd="" gd="" cdir="" form="" frc=0 rc=0 f
+  root="$(_prj_strip "$PRJ_ROOT")"; dot="${root%/}/.ai-containers"; t_root="$(_ac_term "$root")"; t_dot="$(_ac_term "$dot")"
+  if [[ ! -d "$dot" || -L "$dot" ]]; then printf 'ERROR: %s is not there, or is a link.\n' "$t_dot" >&2; exit 1; fi
+  if proj_workdir_of "$dot" wd; then
+    printf 'git keeps nothing: the container files of %s are in a folder of their own, %s.\n' "$(_ac_term "$(proj_untilde "$wd")")" "$t_root"
+    [[ -n "$to" ]] || return 0
+    printf 'ERROR: git can keep them where they are in the project: ./project.sh mv %s %s\n' "$(_prj_q "$root")" "$(_prj_q "$(proj_untilde "$wd")")" >&2
+    exit 1
+  fi
+  _proj_gitdir "$root" gd || rc=$?
+  if (( rc == 1 )); then
+    if [[ -z "$to" ]]; then printf 'git keeps nothing: %s is no repository (it has no .git of its own).\n' "$t_root"; return 0; fi
+    printf 'ERROR: %s is no repository (it has no .git of its own).\n' "$t_root" >&2; exit 1
+  fi
+  if (( rc != 0 )) || ! _proj_common "$gd" cdir; then
+    printf 'ERROR: what git has of %s cannot be told: %s.\n' "$t_dot" "${_proj_why:-its git directory cannot be read}" >&2; exit 1
+  fi
+  rc=0; _proj_index_tracks "$gd" "$cdir" || rc=$?
+  if (( rc == 2 )) || { (( rc == 0 )) && [[ -z "$_proj_tracked" ]]; }; then
+    printf 'ERROR: what git has of %s cannot be told: %s.\n' "$t_dot" "${_proj_why:-git read its index only in part}" >&2; exit 1
+  fi
+  local -a tracked=() files=() lacks=() besides=()
+  local -A has=() keeps=()
+  if (( rc == 0 )); then mapfile -t tracked <<<"${_proj_tracked%$'\n'}"; fi
+  for f in ${tracked[@]+"${tracked[@]}"}; do has["$f"]=1; done
+  proj_git_form "$dot" form || frc=$?
+
+  # what_differs <form>: fills lacks and besides, by the names that are there.
+  what_differs() {
+    lacks=(); besides=(); files=(); keeps=()
+    if [[ -n "$1" && "$1" != nothing ]]; then proj_git_files "$dot" "$1" files; fi
+    for f in ${files[@]+"${files[@]}"}; do
+      keeps[".ai-containers/$f"]=1
+      if [[ -z "${has[".ai-containers/$f"]:-}" ]]; then lacks+=("$f"); fi
+    done
+    for f in ${tracked[@]+"${tracked[@]}"}; do if [[ -z "${keeps["$f"]:-}" ]]; then besides+=("${f#.ai-containers/}"); fi; done
+  }
+  if [[ -z "$to" ]]; then
+    if (( frc == 2 )); then printf '%s/.gitignore names a form that this version does not know.\n' "$t_dot"
+    elif (( frc != 0 )); then printf 'ERROR: %s/.gitignore could not be read.\n' "$t_dot" >&2; exit 1
+    elif [[ -n "$form" ]]; then
+      case "${form%+*}" in settings) a="the settings" ;; *) a="everything" ;; esac
+      printf 'git keeps %s of %s%s.\n' "$a" "$t_dot" "$([[ "$form" != *+* ]] || printf ', with your own allowlists')"
+      what_differs "$form"
+      if (( ${#lacks[@]} )); then printf '  git does not have: %s\n' "$(_prj_names "${lacks[@]}")"; fi
+      if (( ${#besides[@]} )); then printf '  git has besides: %s\n' "$(_prj_names "${besides[@]}")"; fi
+    elif (( ${#tracked[@]} )); then printf 'git has files of %s, and no form says which: it was given them by hand.\n' "$t_dot"
+    else printf 'git keeps nothing of %s.\n' "$t_dot"; fi
+    printf 'To change that: ./project.sh git %s nothing | settings | everything [--allowlists]\n' "$(_prj_q "$root")"
+    return 0
+  fi
+
+  local want="$to${lists:++allowlists}" gi_was gi_now
+  what_differs "$want"
+  # By the rules, and not by the line that names the form: behind that a branch can have let a
+  # private name through, or taken the * out.
+  if [[ "$want" == "${form:-nothing}" && "$frc" == 0 ]] && if [[ "$want" == nothing ]]; then (( ${#tracked[@]} == 0 )); else proj_git_write "$dot" "$want" is; fi; then
+    printf 'That is so already.\n'
+    (( ${#lacks[@]} + ${#besides[@]} )) || return 0
+  else
+    if ! proj_dest_pin "$dot" || ! proj_git_write "$dot" "$want"; then
+      printf 'ERROR: could not write %s/.gitignore. Nothing was changed.\n' "$t_dot" >&2; exit 1
+    fi
+    proj_dest_unpin
+    printf 'Wrote %s/.gitignore for it.\n' "$t_dot"
+  fi
+  gi_was="$( { cksum < "$root/.gitignore"; } 2>/dev/null)" || gi_was=none
+  if [[ "$want" == nothing ]]; then ensure_ai_containers_ignored "$root" leaves; else proj_root_line_drop "$root"; fi
+  gi_now="$( { cksum < "$root/.gitignore"; } 2>/dev/null)" || gi_now=none
+  what_differs "$want"                                       # .gitignore itself is there now
+  if (( ${#besides[@]} == 0 && ${#lacks[@]} == 0 )) && [[ "$want" == nothing && "$gi_was" == "$gi_now" ]]; then return 0; fi
+  printf 'Now give that to git, and commit it:\n'
+  proj_git_caution "$cdir"
+  if (( ${#besides[@]} )); then printf '    git -C %q rm -r -q --cached -- .ai-containers\n' "$root"; fi
+  if [[ "$want" != nothing ]]; then proj_git_add_command "$root" "$want" after; fi
+  if [[ "$gi_was" != "$gi_now" ]]; then printf '    git -C %q add -- .gitignore\n' "$root"; fi
+  if (( ${#besides[@]} )); then
+    printf 'That takes %d file(s) out of git; they stay in this folder. But at the next pull, git removes them at your\n' "${#besides[@]}"
+    printf 'colleagues'"'"', and here when you switch to an older branch and back. This brings them back:\n'
+    printf '    ./project-init.sh <project>\n'
+  fi
 }
 
 # ── gc: what points at projects that are gone ──
@@ -3070,6 +3525,7 @@ case "${1:-}" in
   rm)     shift; cmd_rm "$@" ;;
   mv)     shift; cmd_mv "$@" ;;
   gc)     shift; cmd_gc "$@" ;;
+  git) shift; cmd_git "$@" ;;
   -h|--help|help|"") usage ;;
   *) printf 'ERROR: unknown command: %s\n\n' "$1" >&2; usage >&2; exit 1 ;;
 esac
