@@ -3,8 +3,8 @@
 #
 # docker reads the folder that it is given a moment later than build.sh looked at it, and
 # hands a build the token where there is one. So build.sh takes what the Dockerfile copies
-# out of the folder that it started from into one of its own first (build.sh:
-# `_build_context()`), with the modes, which count in docker's cache.
+# out of the folder that it started from into one of its own first, with the modes, which
+# count in docker's cache (build.sh: `_build_context()`).
 #
 # No docker: a fake one writes down what it was given while that is there.
 set -uo pipefail
@@ -72,9 +72,10 @@ build BUILD_STATUS=7; is "a build that fails: its status, and nothing is left" "
 build STOPPED=1; [[ "$RC" != 0 ]] && is "one that is stopped: nothing is left" "" "$LEFT"
 build TMPDIR="$TMP/no-such"; [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"no temporary folder can be made in $TMP/no-such"* ]] && pass "no temporary folder: no build, and that is said" || fail "no temporary folder: no build, and that is said: $RC $OUT"
 # Another folder by then.
-mkdir "$TMP/other"; cp -R "$E/." "$TMP/other/"
+mkdir "$TMP/other"; cp -R "$E/." "$TMP/other/"; rm "$TMP/other"/allowlist-*.txt
 build MEANWHILE="mv '$E' '$E.was'; mv '$TMP/other' '$E'"
 [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"$E is another folder than at the start"* ]] && pass "another folder there by then: no build, and that is said" || fail "another folder there by then: no build, and that is said: $RC $(cat "$SEEN/from" 2>/dev/null) $OUT"
+is "and nothing is written into that one" "" "$(cd "$E" && ls allowlist-*.txt 2>/dev/null)"
 # ended <what> <what is said>, after the engine was changed.
 ended() { build; [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"$2"* && -z "$LEFT" ]] && pass "$1: no build, and it is named" || fail "$1: no build, and it is named: $RC $(cat "$SEEN/from" 2>/dev/null) $LEFT $OUT"; }
 engine; rm "$E/agent-tmp.sh"; ended "a file that is not there" "agent-tmp.sh, which the Dockerfile copies, is not there"
