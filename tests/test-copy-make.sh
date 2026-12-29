@@ -1230,7 +1230,7 @@ is "other_index: all of the pack is there, and nothing is said" "6 " "$(c rev-li
 world broken_pack; for f in pack idx; do printf 'PACKx\n' > "$O/.git/objects/pack/pack-0123456789012345678901234567890123456789.$f"; done
 make
 stands "broken_pack: one that git cannot read"
-is "broken_pack: which is said" 1 "$(grep -c '^WARNING: broken in the original, and not in the copy: "pack-0123456789012345678901234567890123456789.pack: ' "$TMP/err")"
+is "broken_pack: which is said" 1 "$(grep -c '^WARNING: broken in the original, and not in the copy: pack-0123456789012345678901234567890123456789\.pack: "[^"\\]*"$' "$TMP/err")"
 # Where the one that is broken has the branch itself, that is said beside what is missing.
 world all_broken; g "$O" repack -a -d -q; for f in "$O"/.git/objects/pack/pack-*.pack; do chmod u+w "$f"; printf '\377\377\377\377\377\377' | dd of="$f" bs=1 seek=40 conv=notrunc 2>/dev/null; done
 make
@@ -1787,7 +1787,7 @@ refused "object_gone: a tag whose object is missing" 5 "" "An object that one of
 # An older commit alone is no reason to have no copy.
 world history_gone; commit_in "$O" b.txt; i="$(git -C "$O" rev-parse HEAD)"; commit_in "$O" c.txt; g "$O" push -q origin main; rm -f "${O:?}/.git/objects/${i:0:2}/${i:2}"
 make
-is "history_gone: the copy has the files, and it is said" "0 c.txt 1" "$RC $(cat "$C/c.txt") $(grep -c "^WARNING: the history does not go back to its start from each branch and tag: .* git says: .*[0-9a-f]\{40\}" "$TMP/err")"
+is "history_gone: the copy has the files, and it is said" "0 c.txt 1" "$RC $(cat "$C/c.txt") $(grep -c "^WARNING: the history does not go back to its start from each branch and tag: .* git says: \"[^\"\\\\]*[0-9a-f]\{40\}[^\"\\\\]*\"\$" "$TMP/err")"
 # .git that leads elsewhere: first of all what to do if it is not the user's.
 world trap_git; mv "$O/.git" "$OUTSIDE/trap.git"; ln -s "$OUTSIDE/trap.git" "$O/.git"
 make

@@ -1433,6 +1433,51 @@ expect "near: one that pushes to a folder" 'HEAD|.|main' 'WORK|.|commits|main: 1
 
 # What is pushed, but to another branch than the default one: nothing would be lost, and whoever
 # works there next would start on it.
+# What a branch brings to .ai-containers runs on the host once it is merged there, so it is named.
+world launcher; mkdir -p "$W/.ai-containers/d"; commit_in "$W" .ai-containers/runme.sh; commit_in "$W" .ai-containers/old.sh; g "$W" push -q origin main
+g "$W" checkout -qb feat/x; commit_in "$W" b.txt; g "$W" push -q origin feat/x; judge "$W"
+expect "launcher: a branch that leaves it alone" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' DONE
+g "$W" checkout -q main; commit_in "$W" .ai-containers/theirs.sh; g "$W" push -q origin main; g "$W" checkout -q feat/x; g "$W" merge -q -m merged main; g "$W" push -q origin feat/x; judge "$W"
+expect "launcher: nor does what comes from main count" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' DONE
+echo mine > "$W/.ai-containers/runme.sh"; g "$W" commit -qam mine; g "$W" push -q origin feat/x; judge "$W"
+expect "launcher: a branch that changes a file, pushed or not" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'LAUNCHER|.|feat/x: runme.sh' DONE
+g "$W" worktree add -q -b feat/z "$W/.claude/worktrees/z"; judge "$W"
+expect "launcher: also beside a linked worktree, and of its branch" 'HEAD|.|feat/x' 'HEAD|.claude/worktrees/z|feat/z' 'WORK|.|branch|feat/x' 'WORK|.claude/worktrees/z|branch|feat/z' 'LAUNCHER|.|feat/x: runme.sh' 'LAUNCHER|.|feat/z: runme.sh' DONE
+g "$W" worktree remove "$W/.claude/worktrees/z"; g "$W" branch -qD feat/z
+judge "$W" --first; expect "launcher: not for a launch that only asks whether the set is free" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x'
+g "$W" mv .ai-containers/old.sh .ai-containers/new.sh; g "$W" rm -q .ai-containers/theirs.sh; commit_in "$W" .ai-containers/d/$'a\nb;$(x)'; g "$W" push -q origin feat/x
+g "$W" config diff.external "touch '$TMP/ran_diff'"; judge "$W"
+expect "launcher: more than three, a file that was moved by both names, and one with an odd name" 'HEAD|.|feat/x' 'WORK|.|branch|feat/x' 'LAUNCHER|.|feat/x: d/a?b???x?, new.sh, old.sh and 2 more' DONE
+[[ ! -e "$TMP/ran_diff" ]] && pass "launcher: and no program of the repository's is started" || fail "launcher: a program that shows differences ran"
+# The default branch by the name that it has in the copy, and one that nobody took a branch from.
+world launcher_trunk; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main:trunk; g "$W" fetch -q origin; g "$W" remote set-head origin trunk; g "$W" checkout -qb trunk --track origin/trunk; g "$W" branch -qD main
+g "$W" checkout -qb feat/y; echo x > "$W/.ai-containers/a.sh"; g "$W" commit -qam x; g "$W" push -q origin feat/y; judge "$W"
+expect "launcher: by the default branch, whatever its name is" 'HEAD|.|feat/y' 'WORK|.|branch|feat/y' 'LAUNCHER|.|feat/y: a.sh' DONE
+g "$W" checkout -q --orphan alone; g "$W" commit -qm alone; g "$W" push -q origin alone; judge "$W"
+expect "launcher: a branch that has nothing in common with it is passed over" 'HEAD|.|alone' 'WORK|.|branch|alone' 'WORK|.|branch|feat/y' 'LAUNCHER|.|feat/y: a.sh' DONE
+# What a disk that takes X and x for one, as a Mac's, writes into .ai-containers; and one further down.
+world launcher_letters; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main; g "$W" checkout -qb feat/x
+others() {  # <expected> <name>…: a branch with these alone
+  local f blob; blob="$(git -C "$W" hash-object -w a.txt)"; g "$W" reset -q --hard origin/main
+  for f in "${@:2}"; do g "$W" update-index --add --cacheinfo "100755,$blob,$f"; done
+  g "$W" commit -qm letters; judge "$W"; is "$(tr '\t' '|' <<< "$OUT" | grep LAUNCHER)" "$1"
+}
+is() { if [[ "$1" == "$2" ]]; then pass "launcher: the letters: ${2:-none of these}"; else fail "launcher: the letters: expected [$2], got [$1]"; fi; }
+others 'LAUNCHER|.|feat/x: .AI-Containers/runme.sh' .AI-Containers/runme.sh x
+others 'LAUNCHER|.|feat/x: .ai-container?/x' $'.ai-container\xc5\xbf/x'
+others 'LAUNCHER|.|feat/x: .ai-contai?ners/x, .ai-con?tainers/x' $'.ai-con\xe2\x80\x8dtainers/x' $'.ai-contai\xef\xbb\xbfners/x'
+others 'LAUNCHER|.|feat/x: sub/.ai-containers/x, sub/deep/.Ai-Containers' sub/.ai-containers/x sub/deep/.Ai-Containers
+others 'LAUNCHER|.|feat/x: b, c, d and 1 more' .ai-containers/b .ai-containers/c .ai-containers/d .ai-containers/e a
+others '' .ai-containers.d/x ai-containers/x x.ai-containers/x docs/x-ai-containers "$(printf '.ai-con\303\251tainers/x')"
+# One name without end keeps nobody from hearing of the branches behind it.
+world launcher_long; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main; g "$W" checkout -qb feat/x; echo x > "$W/.ai-containers/a.sh"; g "$W" commit -qam x
+{ printf '100644 blob %s\t' "$(git -C "$W" rev-parse HEAD:a.txt)"; head -c 80000000 /dev/zero | tr '\0' n; printf '\0'; } > "$TMP/tree"
+tree="$(printf '040000 tree %s\t.ai-containers\0' "$(git -C "$W" mktree -z < "$TMP/tree")" | git -C "$W" mktree -z)"; rm -f "$TMP/tree"
+g "$W" branch aaa "$(git -C "$W" -c user.name=t -c user.email=t@example.invalid commit-tree "$tree" -p origin/main -m long)"; judge "$W"
+[[ "$(tr '\t' '|' <<< "$OUT" | grep LAUNCHER)" =~ ^'LAUNCHER|.|aaa: a.sh, '[n.]{10,100}$'\n''LAUNCHER|.|feat/x: a.sh'$ ]] && pass "launcher: a name without end, and the branch behind it" || fail "launcher: a name without end, and the branch behind it: rc=$RC, $(tr '\t' '|' <<< "$OUT" | grep LAUNCHER | cut -c1-200)"
+world launcher_many; mkdir "$W/.ai-containers"; commit_in "$W" .ai-containers/a.sh; g "$W" push -q origin main; for (( n = 10; n < 35; n++ )); do g "$W" branch "b$n"; done; g "$W" checkout -q b34; echo x > "$W/.ai-containers/a.sh"; g "$W" commit -qam x; g "$W" push -q origin b34; judge "$W"
+[[ "$(tr '\t' '|' <<< "$OUT" | grep LAUNCHER)" == 'LAUNCHER|.|' ]] && pass "launcher: with very many branches it looks at 20, and says that there are more" || fail "launcher: with very many branches: $OUT"
+
 world ahead; commit_in "$W" b.txt; g "$W" push -q origin main:feat/x
 judge "$W"; expect "ahead: a commit on main that is pushed to another branch" 'HEAD|.|main' 'WORK|.|ahead|main: 1' DONE
 judge "$W" --first; expect "ahead: --first says it as well" 'HEAD|.|main' 'WORK|.|ahead|main: 1'

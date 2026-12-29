@@ -15,8 +15,8 @@
 # The host's git never runs in a copy.
 #
 # ── WHERE THINGS ARE ─────────────────────────────────────────────────────────
-#   <copies dir>/<project>/<n>/<repository>    a copy; a container sees this alone
-#   <copies dir>/<project>/.sets/              what is recorded, which none sees:
+#   <copies dir>/<project>/<n>/<repository>    a copy; a container sees this
+#   <copies dir>/<project>/.sets/              what is recorded, which none sees but where it says so:
 #     project                  the launcher directory whose folder this is
 #     <n>/launch               the process of the launch that has the set (_seed_proc)
 #     <n>/making.<repository>  the process that makes this copy, or removes it. There before
@@ -31,6 +31,12 @@
 #                              beside a copy from before there was such a folder
 #     <n>/as-made/<repository>  a folder: those harmless settings, as they were when the copy
 #                              was made. Not in the one above, which copy-make.sh writes
+#     <n>/launcher/<repository>  a folder: in it the .ai-containers that the copy's container has in
+#                              the place of the copy's own, and can write (the twin; see
+#                              copies_launcher); `made`, whose date is when it was made, as its
+#                              line says; and `sums`, a checksum of each file that the copy's
+#                              own had then
+#     <n>/launcher.<repository>  says that there was one, so that none is made again in silence
 #     <n>/folder.<repository>  the folder that was at that path then: its inode and when it was
 #                              made. A fresh clone is another one
 #     <n>/path.<repository>    where the set's container has it
@@ -38,10 +44,12 @@
 #     <n>/told.<repository>    what a launch has said of its settings and hooks, and is still there:
 #                              a checksum for each
 #     <n>/gits.<repository>    where other repositories lie in it, as the last look found them;
-#                              with a / before it a folder that nobody may list or enter
+#                              with a / before it a folder that nobody may list or enter; a / alone
+#                              where that look did not get to its end
 #     <n>/described            what copies_describe said of the set, for copies_unchanged
 #     <n>/judged               what was found in the set; its date is the moment
-#                              before it was asked. Gone once a launch gets the set
+#                              before it was asked, and its first line says that date, since
+#                              a copy of the file has another one. Gone once a launch gets the set
 # <repository> is the original's own name, or where that is taken in the set or cannot
 # be used, the name workcopy_tag() gives. All folders have mode 700: a copy holds what
 # the original's permissions may keep from others.
@@ -117,6 +125,14 @@
 #       Prints the folder with the settings and hooks that a container gets in the place of
 #       the copy's own, as copy-make.sh describes it. 1 where the copy has none: the container
 #       gets the copy's own then.
+#   copies_launcher <n> <repository>
+#       Sets COPIES_LAUNCHER to the .ai-containers that a container of this set, which this launch
+#       holds, gets in the place of the copy's own, to write in: the twin. The copy's own holds what a
+#       person would launch, so no container may write there; and git in the container could not
+#       bring in what a team changed there. The twin is made once, from the copy's own, whole or
+#       not at all, and nothing on the host runs what is in it, or reads more than names and dates.
+#       1 where there can be none, which it says where there is something to know: then the
+#       copy's own is read-only for the container. 2 where the launch may not go on, which it says.
 #   copies_again <n>|new
 #       Prints the command that takes this set again, or a new one, for a message: ./runme.sh,
 #       or where the project's hands no arguments on, or is not there, its sandbox.sh.
@@ -158,7 +174,8 @@
 #       For a launch whose container has ended: says what is new in the copies' settings, looks
 #       what is unfinished, keeps the answer for the next launch and says it in that one's
 #       words, also where it could not be checked, and why. How to mend a log that could not be
-#       read is said now, while you know what you did there.
+#       read is said now, while you know what you did there. So is each branch that would change
+#       .ai-containers when it is merged.
 #   copies_remember <n>
 #       Judges the set and keeps the answer. 1 where there is none to keep, which it does
 #       not say.
@@ -301,12 +318,27 @@ _copies_away() {
 # more, but for original.<repository> and making.<repository>.
 _copies_forget() {
   local recs="${COPIES_PROJECT:?}/.sets/${1:?}"
-  rm -f -- "${recs:?}/folder.${2:?}" "${recs:?}/path.$2" "${recs:?}/made.$2" "${recs:?}/told.$2" "${recs:?}/gits.$2"
+  rm -f -- "${recs:?}/folder.${2:?}" "${recs:?}/path.$2" "${recs:?}/made.$2" "${recs:?}/told.$2" "${recs:?}/gits.$2" "${recs:?}/launcher.$2"
+  _copies_newer_goes "$1"
 }
-# _copies_parts <n> <repository>: sets _copies_part, all the folders of one copy.
+# A set with a twin has a file of this name beside its copies. A launcher from before there were twins
+# (main until 2026-12-28) would find such a set free, and remove it with what is in the twin and not
+# committed. It knows of no such file in a set's folder, so it says that the set could not be checked,
+# with this name, and leaves it alone. Only a plain file counts as that: a copy of a repository that is
+# called so is a copy, and in such a set there is no twin.
+_copies_newer=@needs-a-newer-ai-containers
+_copies_is_newer() { [[ "${1##*/}" == "$_copies_newer" && -f "$1" && ! -L "$1" ]]; }   # <path in a set's folder>
+# _copies_newer_goes <n>: removes it, where no copy of the set has a twin any more.
+_copies_newer_goes() {
+  local at
+  for at in "$COPIES_PROJECT/.sets/$1/launcher."* "$COPIES_PROJECT/.sets/$1/launcher"/*; do [[ ! -e "$at" && ! -L "$at" ]] || return 0; done
+  [[ -L "$COPIES_PROJECT/$1" ]] || ! _copies_is_newer "$COPIES_PROJECT/$1/$_copies_newer" || rm -f -- "${COPIES_PROJECT:?}/${1:?}/$_copies_newer"
+}
+# _copies_parts <n> <repository>: sets _copies_part, all the folders of one copy: its own, what
+# the container gets for settings, those that it was made with, and the twin's.
 _copies_part=()
 _copies_parts() {
-  _copies_part=("${COPIES_PROJECT:?}/${1:?}/${2:?}" "$COPIES_PROJECT/.sets/$1/container/$2" "$COPIES_PROJECT/.sets/$1/as-made/$2")
+  _copies_part=("${COPIES_PROJECT:?}/${1:?}/${2:?}" "$COPIES_PROJECT/.sets/$1/container/$2" "$COPIES_PROJECT/.sets/$1/as-made/$2" "$COPIES_PROJECT/.sets/$1/launcher/$2")
 }
 
 # ── Records ──────────────────────────────────────────────────────────────────
@@ -638,7 +670,8 @@ _copies_let_go() {
   local dir="${COPIES_PROJECT:?}/.sets/${1:?}"
   _copies_read "$dir/launch" && [[ "$_copies_text" == "$_copies_me" ]] || return 0
   rm -f -- "${dir:?}/launch" "${dir:?}/described"
-  rmdir "${COPIES_PROJECT:?}/${1:?}" "${dir:?}/container" "${dir:?}/as-made" "${dir:?}" 2>/dev/null || true
+  _copies_newer_goes "$1"
+  rmdir "${COPIES_PROJECT:?}/${1:?}" "${dir:?}/container" "${dir:?}/as-made" "${dir:?}/launcher" "${dir:?}" 2>/dev/null || true
 }
 copies_release() {
   local n
@@ -648,7 +681,8 @@ copies_release() {
     ! copies_is_number "$1" || _copies_let_go "$1" || true
     return 0
   fi
-  rm -rf -- "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.lists    # of a look that was ended
+  # Of a look, or of the making of a twin, that was ended.
+  _copies_away "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.lists "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.twin || true
   copies_sets
   for n in "${COPIES_SETS[@]}"; do _copies_let_go "$n"; done
 }
@@ -673,6 +707,12 @@ _copies_tidy() {
       _copies_forget "$1" "$name"
     fi
     rm -f -- "${rec:?}"
+  done
+  # Docker makes no folder to mount a twin at in a look, where the copy is read-only. A git on
+  # this computer can have removed it.
+  for rec in "$recs"/launcher/*/.ai-containers; do
+    name="${rec%/.ai-containers}"; name="$COPIES_PROJECT/$1/${name##*/}"
+    [[ ! -d "$rec" || -L "$name" || ! -d "$name" || -e "$name/.ai-containers" || -L "$name/.ai-containers" ]] || mkdir -- "$name/.ai-containers" 2>/dev/null || true
   done
 }
 
@@ -873,6 +913,162 @@ copies_for_container() {
   [[ -e "$dir" || -L "$dir" ]] || return 1
   printf '%s\n' "$dir"
 }
+
+# ── The twin of a copy's .ai-containers ──────────────────────────────────────
+
+# _copies_twin_of <n> <repository>: sets _copies_twin, the folder that the twin is in. 1 where there
+# was never one; 2 where it cannot be mounted, and what the copy itself has there does not stand
+# for it, with the reason in _copies_text. Docker follows a link in the place that it mounts at.
+_copies_twin=""
+_copies_twin_of() {
+  local recs="$COPIES_PROJECT/.sets/$1" at own="$COPIES_PROJECT/$1/$2/.ai-containers"
+  _copies_twin="$recs/launcher/$2"
+  for at in "$recs/launcher" "$_copies_twin" "$_copies_twin/.ai-containers"; do
+    [[ ! -L "$at" && ( ! -e "$at" || -d "$at" ) ]] || { _copies_text="$at is a link, or no folder"; return 2; }
+  done
+  if [[ ! -d "$_copies_twin/.ai-containers" ]]; then
+    [[ -e "$_copies_twin" || -e "$recs/launcher.$2" ]] || return 1
+    _copies_text="$_copies_twin/.ai-containers is not there any more"
+    return 2
+  elif [[ -L "$own" || ! -d "$own" ]]; then _copies_text="$own is a link, or no folder, so nothing can be mounted there"; return 2; fi
+}
+# _copies_fill <step> <copy's own> <new folder>, for copies_run, which ends one program: a step of
+# making a twin. What git has brought there is the team's, and a launch with copies off that was
+# given this copy by hand can have had it writable. So no link is followed, nothing is opened that
+# can hold up a launch, and no file may have more than 1 GB.
+#   sums: what each file was, by which _copies_judge_prog tells whether somebody changed it since; of
+# a link where it leads. Of the new folder, which has what was read: so a change that somebody made
+# while it was read counts as one. git makes them, since it is on each computer and in the image. A
+# checksum, or "-> " and the place with a dot behind it, and the name; each with a zero byte at its end.
+#   filters: prints a file that goes through a filter. To git each file of a twin is one that was
+# touched, so it runs the filter to compare them: where the image does not have that program no
+# git status works any more, and copy-judge.sh cannot say that nothing changed (tried with real
+# containers, 2026-12-28). git is asked for the attributes alone, in a folder made for that,
+# beside the new twin: it has no settings, and of the copy only its files of attributes.
+_copies_fill() {
+  local copy="${2%/*}" at sum LC_ALL=C
+  case "$1" in
+    git) exec find "$2" -iname .git -print -quit ;;
+    odd) exec find "$2" ! -type f ! -type d ! -type l -print -quit ;;
+    copy) ulimit -f 1048576; mkdir -m 700 -- "$3" || exit 1; exec cp -RPp -- "$2" "$3/.ai-containers" ;;
+    unlock) ! command -v chflags >/dev/null 2>&1 || exec chflags -R nouchg,nouappnd "$3/.ai-containers" ;;
+    open) exec chmod -R u+rwX "$3/.ai-containers" ;;
+    sums)
+      cd -- "$3" && find .ai-containers -type f -print0 > names || exit 1
+      if [[ -s names ]]; then GIT_DIR=/dev/null xargs -0 git hash-object --no-filters -- < names; fi > hashes || exit 1
+      while IFS= read -r -d '' at; do
+        IFS= read -r sum <&3 && printf '%s\0%s\0' "$sum" "$at" || exit 1
+      done < names 3< hashes > sums || exit 1
+      find .ai-containers -type l -print0 > names || exit 1
+      while IFS= read -r -d '' at; do printf -- '-> %s\0%s\0' "$(readlink "$at"; echo .)" "$at" || exit 1; done < names >> sums || exit 1
+      rm -f -- names hashes ;;
+    filters)
+      set -o pipefail
+      mkdir "$3/git" "$3/git/objects" "$3/git/refs" "$3/git/info" && echo 'ref: refs/heads/none' > "$3/git/HEAD" || exit 1
+      for at in .gitattributes .git/info/attributes; do
+        [[ ! -L "$copy/.git" && ! -L "$copy/.git/info" ]] || { echo "its .git is not in order"; exit 1; }
+        [[ -e "$copy/$at" || -L "$copy/$at" ]] || continue
+        [[ -f "$copy/$at" && ! -L "$copy/$at" ]] || { echo "its $at is no plain file"; exit 1; }
+        head -c 1048576 < "$copy/$at" > "$3/${at/#.git\//git/}" || exit 1
+      done
+      unset GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+      cd -- "$3" && find .ai-containers -type f -print0 \
+        | GIT_DIR="$3/git" GIT_WORK_TREE="$3" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null check-attr -z --stdin filter \
+        | LC_ALL=C tr '\n\000' '?\n' | LC_ALL=C awk 'NR % 3 == 1 { path = $0 } NR % 3 == 0 && !/^(unspecified|unset|set)$/ && !told++ { print path }' ;;
+  esac
+}
+# _copies_tied <folder of a twin>, for copies_run: a file in the twin that is one with a file outside
+# of it, by a hard link. No container can make such a one, but a tool can that saves room by
+# tying equal files together: the twin's sandbox.sh and your own are equal, and what a container
+# writes into the one would be in the other. Two names in the twin are nobody else's matter. A
+# folder that nobody may enter has kept that tool out as well.
+_copies_tied() {
+  cd -- "$1" || exit 1
+  { find ./.ai-containers -type f -links +1 -exec ls -lidq {} + 2>/dev/null || true; } | LC_ALL=C awk '
+    { names[$1]++; links[$1] = $3; path[$1] = substr($0, index($0, " ./.ai-containers/") + 3) }
+    END { for (i in names) if (names[i] < links[i]) { print path[i]; exit } }'
+}
+# _copies_say_newer <n>: puts the file for older launchers there. 1 where it cannot be written.
+_copies_say_newer() {
+  local file="$COPIES_PROJECT/$1/$_copies_newer"
+  _copies_is_newer "$file" || _copies_put "$file" "The containers of this set have a folder .ai-containers of their own, which ai-containers keeps in .sets, beside this folder.
+Because of this file an older version, which does not know of it, leaves the set alone. It goes with the set." && return 0
+  printf '%s\n' "$_copies_text" >&2
+  return 1
+}
+# _copies_untie <folder of a twin>: the command after which each name in it is a file of its own, as cp
+# makes them, for as many as there are. A second name can also lie in a folder there that is closed.
+# The old folder goes last: rm can stop half-way, at a file that somebody has locked. mkdir comes first,
+# so that the same line, typed again after cp was stopped, ends there: cp would go on into that folder.
+_copies_untie() {
+  local at new="$1/untied" old="$1/tied"
+  while [[ -e "$new" || -L "$new" ]]; do new+=.2; done
+  while [[ -e "$old" || -L "$old" ]]; do old+=.2; done
+  at="$(_copies_word "$1/.ai-containers")" new="$(_copies_word "$new")" old="$(_copies_word "$old")"
+  printf 'mkdir %s && chmod -R u+rwX %s && cp -RPp %s/. %s && mv %s %s && mv %s %s && rm -r %s' "$new" "$at" "$at" "$new" "$at" "$old" "$new" "$at" "$old"
+}
+# _copies_made <new twin>: its `made`, with the line for _copies_says_date.
+_copies_made() {
+  local date
+  : > "$1/now" && touch -r "$1/now" "$1/made" && date="$(_copies_own_date "$1/made")" || return 1
+  printf 'MOMENT\t%s\n' "$date" > "$1/made" && touch -r "$1/now" "$1/made" && rm -f -- "${1:?}/now"
+}
+COPIES_LAUNCHER=""
+copies_launcher() {
+  local recs="${COPIES_PROJECT:?}/.sets/${1:?}" own="$COPIES_PROJECT/$1/${2:?}/.ai-containers" new step at end=$(( SECONDS + _copies_limit )) rc=0 rest="" why=""
+  COPIES_LAUNCHER=""
+  _copies_twin_of "$1" "$2" || rc=$?
+  if (( rc == 2 )); then
+    # Between the two mv of _copies_untie. The last one is the newest, and nobody has removed any of it.
+    for at in "$_copies_twin"/tied*; do [[ ! -d "$at" || -L "$at" ]] || rest="$at"; done
+    if [[ "$_copies_text" == *' any more' && -n "$rest" ]]; then
+      _copies_error "$(_ac_term "$_copies_text"), and a command that was stopped left it at $(_ac_term "$rest"). Put it back, and launch again"
+      printf '       To undo it: mv %s %s\n' "$(_copies_word "$rest")" "$(_copies_word "$_copies_twin/.ai-containers")" >&2
+    elif [[ "$_copies_text" == *' any more' ]]; then
+      for at in "$_copies_twin" "$recs/launcher.$2"; do [[ ! -e "$at" ]] || rest+=" $(_copies_word "$at")"; done
+      _copies_error "$(_ac_term "$_copies_text"), and what was changed in it and not committed went with it. It is not made again by itself, since older files would come back without a word. To have it made from what the copy has: rm -r$rest"
+    else _copies_error "$(_ac_term "$_copies_text"). Put back what was there, or take another set: $(copies_again new)"; fi
+    return 2
+  elif (( rc == 1 )); then
+    [[ -d "$own" && ! -L "$own" ]] || return 1
+    # Its name begins with $$, for copies_release. The twin has its place in one step, or none.
+    new="$COPIES_PROJECT/.sets/.asked.$$.$BASHPID.$RANDOM.twin"
+    for step in git odd copy unlock open sums filters; do
+      rc=0; copies_run "$(( end > SECONDS ? end - SECONDS : 0 ))" _copies_fill "$step" "$own" "$new" || rc=$?
+      if (( rc == 124 )); then why="that took more than $_copies_limit s"
+      # What stands before the last colon has a file's name in it.
+      elif (( rc != 0 )); then why="${COPIES_OUT[0]:-$step failed (status $rc)}"; why="${why##*: }"
+      elif [[ "$step" == git && -n "${COPIES_OUT[*]}" ]]; then why="it has a .git in it"
+      elif [[ "$step" == odd && -n "${COPIES_OUT[*]}" ]]; then why="it has a pipe or a device in it"
+      elif [[ "$step" == filters && -n "${COPIES_OUT[*]}" ]]; then why="$(copies_shown "${COPIES_OUT[0]}" 160) goes through a filter, as git-lfs and git-crypt have one"; fi
+      [[ -z "$why" ]] || break
+    done
+    [[ -n "$why" ]] || why="$({ rm -rf -- "${new:?}/git" "${new:?}/.gitattributes" && _copies_made "$new" && _copies_say_newer "$1" && { [[ -d "$recs/launcher" ]] || mkdir -m 700 -- "$recs/launcher"; } && mv -- "$new" "$_copies_twin"; } 2>&1)" || why="${why:-it cannot be written}"
+    if [[ -n "$why" ]]; then
+      why="${why%%$'\n'*}"; _copies_away "$new" || true
+      rmdir "${recs:?}/launcher" 2>/dev/null || true
+      _copies_newer_goes "$1"
+      _copies_say ".ai-containers of $(_ac_term "$2") is read-only in this container, since it could get none of its own: $(_ac_term "$why")"
+      return 1
+    fi
+  fi
+  [[ -e "$recs/launcher.$2" ]] || _copies_put "$recs/launcher.$2" "a folder for .ai-containers was made" || true
+  _copies_say_newer "$1" 2>/dev/null || true
+  rc=0; copies_run "$_copies_limit" _copies_tied "$_copies_twin" || rc=$?
+  if (( rc != 0 )); then
+    _copies_error "whether a file in $(_ac_term "$_copies_twin") is one with a file outside of it could not be told$( (( rc != 124 )) || printf ' in %s s' "$_copies_limit"), and its container could write that. Take another set: $(copies_again new)"
+    return 2
+  elif (( ${#COPIES_OUT[@]} > 0 )); then
+    _copies_error "$(_ac_term "$_copies_twin")/$(copies_shown "${COPIES_OUT[0]}" 200) has a second name (a hard link) outside of that folder, or in a closed folder in it, so this container could write into another file of yours as well. A tool that saves room by tying equal files together does that. docs/container-copies.md (in your ai-containers folder) has more, under \"Two names for one file\""
+    printf '       To undo it: %s\n' "$(_copies_untie "$_copies_twin")" >&2
+    return 2
+  fi
+  # The folder is whole, so what a command of _copies_untie has left beside it is of no use any more, by
+  # the names that it gives. Not by _copies_rm, which unlocks first: a file there can be the user's own.
+  for at in "$_copies_twin"/tied* "$_copies_twin"/untied*; do [[ ! "${at##*/}" =~ ^(un)?tied(\.2)*$ ]] || rm -rf -- "${at:?}" 2>/dev/null || true; done
+  COPIES_LAUNCHER="$_copies_twin/.ai-containers"
+}
+
 COPIES_REPOS=()
 copies_repos() {
   local i
@@ -899,7 +1095,7 @@ _copies_blank() {
   local dir="$COPIES_PROJECT/$1" recs="$COPIES_PROJECT/.sets/$1" entry
   [[ ! -L "$dir" && ( ! -e "$dir" || ( -d "$dir" && -r "$dir" && -x "$dir" ) ) ]] || return 1
   for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?* "$recs"/making.*; do
-    [[ ! -e "$entry" && ! -L "$entry" || "$entry" == "$dir/.DS_Store" ]] || return 1
+    [[ ! -e "$entry" && ! -L "$entry" || "$entry" == "$dir/.DS_Store" ]] || _copies_is_newer "$entry" || return 1
   done
 }
 
@@ -922,7 +1118,7 @@ _copies_strange() {
   for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
     [[ -e "$entry" || -L "$entry" ]] || continue
     name="${entry##*/}"
-    [[ "$name" != .DS_Store ]] || continue
+    [[ "$name" != .DS_Store ]] && ! _copies_is_newer "$entry" || continue
     for known in "${_copies_names[@]}"; do [[ "$known" != "$name" ]] || continue 2; done
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]] && _copies_read "$recs/making.$name" \
       && _copies_is_line "$_copies_text" && ! _copies_alive "$_copies_text"; then continue; fi
@@ -990,35 +1186,73 @@ _copies_later() { (( ${1%.*} > ${2%.*} || ( ${1%.*} == ${2%.*} && 10#${1#*.} > 1
 # copy-judge.sh says what is in them, and why the host does it. find opens no file and follows
 # no link. It goes through once, since that can take twenty seconds on a busy Mac; the few names
 # for the first list are written by a shell, so that two do not write to one file. <list>.closed
-# gets the folders that nobody may list or enter, for copies_altered.
+# gets the folders that nobody may list or enter, for copies_altered. With a fourth argument, only,
+# it goes through .ai-containers in that folder alone, and with but through all else.
 _copies_walk() {
+  local from=.
   local -a wanted=(\( -type p -o -type b -o -type c -o -iname .git -o -iname HEAD -o -type l -path '*/.[gG][iI][tT]/*' \)) later=(-type s -o -print0)
   # shellcheck disable=SC2016  # the shell that find starts expands it
-  local -a noting=(\( ! -type d -o -perm -500 -o -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.closed" {} + \))
+  local -a noting=(\( ! -type d -o -perm -500 -o -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.closed" {} + \)) but=()
+  case "${4:-}" in only) from=./.ai-containers ;; but) but=(-path ./.ai-containers -prune -o) ;; esac
   # In the copy, find and its shell are not to be looked for in the folder one is in.
   PATH="$(set -f; IFS=:; kept=""; for entry in $PATH; do [[ "$entry" != /* ]] || kept+=":$entry"; done; printf '%s' "${kept#:}")"
   [[ -x "$1" ]] || printf '.\0' > "$2.closed"
   cd -- "$1" && : > "$2.found" || exit 1
   export LC_ALL=C
-  [[ -n "${3:-}" ]] || exec find . "${noting[@]}" "${wanted[@]}" -print0 > "$2.found"
+  [[ -n "${3:-}" ]] || exec find "$from" "${but[@]}" "${noting[@]}" "${wanted[@]}" -print0 > "$2.found"
   [[ "$3" == all ]] || later=(! -cnewer "$3" -o "${later[@]}")
   # shellcheck disable=SC2016  # the shell that find starts expands it
-  exec find . "${noting[@]}" \( "${later[@]}" \) "${wanted[@]}" -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.found" {} + > "$2.later"
+  exec find "$from" "${but[@]}" "${noting[@]}" \( "${later[@]}" \) "${wanted[@]}" -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.found" {} + > "$2.later"
 }
-# _copies_lists <folder> <list> <moment, or ""> <seconds> <place>: the lists of a copy, each with its
-# end, which says for which moment and folder it is, by the copy's place in the container.
-# With 1 for the moment everything is later. A walk that did not see everything is one that
-# copy-judge.sh says of what it was; so is a list that cannot be written, which has no end.
+# _copies_all_seen <status of a walk> <list>, right after it: whether it saw all but closed folders.
+_copies_all_seen() {
+  local line
+  (( $1 != 0 )) || return 0
+  (( $1 == 1 && ${#COPIES_OUT[@]} > 0 )) && [[ -s "$2.closed" ]] || return 1
+  for line in "${COPIES_OUT[@]}"; do [[ "$line" == *': Permission denied' ]] || return 1; done
+}
+# _copies_lists <folder> <list> <moment, or ""> <seconds> <place> [<folder of its twin>]: the lists of a
+# copy, each with its end, which says for which moment and folder it is, by the copy's place in
+# the container. With 1 for the moment everything is later. A walk that did not see everything
+# is one that copy-judge.sh says of what it was; so is a list that cannot be written, which has
+# no end.
+#   With a twin the lists have that in the place of the copy's own .ai-containers, as the container
+# has: later is there what came after the twin was made. What the copy's own has goes to
+# <list>.host.found, with all the rest of the copy, for git on this computer, which reads that; and
+# all its names to <list>.own.later.
+#   One that fails keeps no other from being gone through, but for want of time. unseen, of
+# _copies_look_by, is set where the list for git on this computer can lack something that no
+# <list>.closed names: then nobody may take it for all there is.
 _copies_lists() {
-  local rc=0 than="${3:+$2.date}"
+  local rc=0 one=0 said="" than="${3:+$2.date}" end=$(( SECONDS + $4 )) part since
+  unseen=""
   [[ "$3" != 1 ]] || than=all
-  copies_run "$4" _copies_walk "$1" "$2" "$than" || rc=$?
+  copies_run "$4" _copies_walk "$1" "$2" "$than" ${6:+but} || rc=$?
+  said="${COPIES_OUT[0]:-}"
+  _copies_all_seen "$rc" "$2" || unseen=1
+  if [[ -n "${6:-}" ]]; then
+    # Where the clock was set back since, or `made` has another date than it says, nobody can say what
+    # came later.
+    since="$6/made"; { : > "$2.now"; } 2>/dev/null && _copies_says_date "$since" && [[ -n "$(find "$2.now" -cnewer "$since" 2>/dev/null)" ]] || since=all
+    [[ -n "$3" ]] || since=""
+    for part in own twin; do
+      (( rc != 124 )) || break
+      if [[ "$part" == own ]]; then than="$1"; else than="$6"; fi
+      one=0; copies_run "$(( end > SECONDS ? end - SECONDS : 0 ))" _copies_walk "$than" "$2.$part" "$([[ "$part" == own ]] && printf all || printf %s "$since")" only || one=$?
+      (( one == 0 || ( rc != 0 && one != 124 ) )) || { rc="$one"; said="${COPIES_OUT[0]:-}"; }
+      [[ "$part" == twin ]] || _copies_all_seen "$one" "$2.own" || unseen=1
+    done
+    # Each of what there is, whatever failed.
+    cat "$2.found" "$2.own.found" > "$2.host.found" 2>/dev/null || unseen=1
+    cat "$2.closed" "$2.own.closed" > "$2.host.closed" 2>/dev/null || true
+    if ! { cat "$2.twin.found" >> "$2.found" && { [[ -z "$3" ]] || cat "$2.twin.later" >> "$2.later"; }; } 2>/dev/null && (( rc == 0 )); then rc=1 said="no room for the list"; fi
+  fi
   {
     case "$rc" in
       0) [[ -z "$3" ]] || printf 'END %s %s\0' "$3" "$5" >> "$2.later"
          printf 'END %s\0' "$5" >> "$2.found" ;;
       124) printf 'FAILED it took more than %s s\0' "$_copies_limit" >> "$2.found" ;;
-      *) printf 'FAILED %s\0' "${COPIES_OUT[0]:-find failed and did not say why}" >> "$2.found" ;;
+      *) printf 'FAILED %s\0' "${said:-find failed and did not say why}" >> "$2.found" ;;
     esac
   } 2>/dev/null || true
 }
@@ -1028,10 +1262,44 @@ _copies_lists() {
 # compare ignored files with, and its lists, for each. What the script says on stderr can hold
 # any name an agent gave a file, so it gets no repository's name before it, and a ? for all that
 # could make a sentence of it.
+#   Where the copy has a twin, its own .ai-containers is at <lists>.own: the container of the set never
+# sees that, and so no git status tells of it. A file that is not what it was when the twin was made, by
+# <lists>.sums, is somebody's work on this computer, unless the twin has it just so. Dates do not say
+# that: Finder makes a .DS_Store in a folder that somebody opens, and a chmod or a copy to another disk
+# gives new ones. One that is gone has nothing in it that could be lost.
 # shellcheck disable=SC2016  # the container's bash expands it
 _copies_judge_prog='
 first="$1" all="$2"; shift 2
+hidden() {
+  local path other name sum i=0 one="" more="" own="$2.own" LC_ALL=C
+  local -A was=()
+  local -a files=() plain=() sums=()
+  while IFS= read -r -d "" sum && IFS= read -r -d "" name; do was["/$name"]="$sum"; done < "$2.sums"
+  while IFS= read -r -d "" path; do
+    files+=("$path"); [[ ! -f "$path" || -L "$path" || ! -r "$path" ]] || plain+=("$path")
+  done < <(find "$own" ! -type d ! -name .DS_Store -print0)
+  # One that is not to be seen here is named too: nobody has compared it.
+  while IFS= read -r -d "" path; do
+    path="$own${path#./.ai-containers}"; [[ -e "$path" || -L "$path" || "$path" == */.DS_Store ]] || files+=("$path")
+  done < "$own.later"
+  if (( ${#plain[@]} > 0 )); then mapfile -t sums < <(printf "%s\0" "${plain[@]}" | GIT_DIR=/dev/null xargs -0 git hash-object --no-filters -- 2>/dev/null); fi
+  (( ${#sums[@]} == ${#plain[@]} )) || sums=()
+  for path in "${files[@]}"; do
+    name=".ai-containers${path#"$own"}" sum=""; other="$3/$name"
+    if [[ -L "$path" ]]; then sum="-> $(readlink "$path"; echo .)"
+    elif [[ "$path" == "${plain[i]:-}" ]]; then sum="${sums[i]:-}"; i=$(( i + 1 )); fi
+    [[ -z "$sum" || "$sum" != "${was["/$name"]:-}" ]] || continue
+    if [[ -L "$path" || -L "$other" ]]; then [[ ! -L "$path" || ! -L "$other" || "$(readlink "$path"; echo .)" != "$(readlink "$other"; echo .)" ]] || continue
+    elif [[ -f "$path" && -f "$other" ]] && cmp -s "$path" "$other"; then continue; fi
+    [[ -z "$one" ]] || { more=" and more"; break; }
+    one="$name"
+  done
+  [[ -n "$one" ]] || return 0
+  one="${one:0:160}"; printf "%s\tWORK\t.\thidden\t%s\n" "$1" "${one//[!A-Za-z0-9._\/-]/?}$more"
+  [[ -z "$first" ]]
+}
 while (( $# > 0 )); do
+  [[ ! -d "$4.own" ]] || hidden "$1" "$4" "$2" || break
   bash /copy-judge.sh "$2" --walked "$4" ${first:+"$first"} ${3:+--ignored "$3"} ${all:+--singles} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() } /^WORK/ { work = 1 } END { exit work }"
   rc="${PIPESTATUS[*]}"
   tr -c "A-Za-z0-9._/\n-" "?" < "$TMPDIR/err" | cut -b 1-160 | while IFS= read -r line; do printf "\t%s\n" "$line"; done
@@ -1056,39 +1324,99 @@ _copies_look() {
   rm -rf -- "${lists:?}"
   return "$rc"
 }
-# _copies_inside <n> <repository> <list of _copies_lists>: notes each .git that it has beside the
-# copy's own, for copies_altered, which goes through no folders; and each folder that git takes
-# for a git directory whatever its name is, when somebody runs git in it. Folders come first,
+# _copies_inside_one <name in a list>, _copies_inside_shut <the same>: with the variables of that one, which
+# comes next: take it up, where it is what that one looks for. 1 where there are 500 of the first.
+_copies_inside_one() {
+  local path="$1"
+  [[ "$path" == ./*/* && "$path" != */.[gG][iI][tT]/* ]] || return 0
+  if [[ "$path" != */.[gG][iI][tT] ]]; then
+    # With a commondir the other two are looked for where that leads.
+    path="${path%/*}" real="$folder/${path#./}"
+    [[ ( -e "$real/HEAD" || -L "$real/HEAD" ) && ( -e "$real/commondir" || ( -e "$real/objects" && -e "$real/refs" ) ) ]] || return 0
+  fi
+  path="${path#./}"
+  [[ -z "${noted["/$path"]:-}" ]] || return 0
+  (( ${#gits_there[@]} + ${#leading[@]} < 500 )) || { full=1; return 1; }
+  noted["/$path"]=1
+  if [[ -f "$folder/$path" ]]; then leading+=("$path"); else gits_there+=("$path"); fi
+}
+_copies_inside_shut() {
+  local path="${1#./}"
+  [[ "$1" != */.[gG][iI][tT]/* && "$1" != ./.[gG][iI][tT] && -z "${noted["//$path"]:-}" ]] || return 0
+  noted["//$path"]=1; shut+=("/$path")
+}
+# _copies_inside <n> <repository> <list of _copies_lists> [<its unseen>]: notes each .git that it has
+# beside the copy's own, for copies_altered, which goes through no folders; and each folder that git
+# takes for a git directory whatever its name is, when somebody runs git in it. Folders come first,
 # and then the files that lead to one. 500, and an empty one for more. And up to 100 folders that
 # nobody can look into, but for those in a .git, where copies_altered looks itself.
+#   Where the list can lack something, is longer than the time that a look has, or has more than 500, what
+# an earlier look noted stays with it, as long as it is there and there is room, and a / says that there
+# can be more. Where that cannot be noted, it is said at once.
 _copies_inside() {
-  local path real many=0 file="${COPIES_PROJECT:?}/.sets/${1:?}/gits.${2:?}" new="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
-  local -a gits_there=() leading=()
+  local path real full="" late="${4:-}" end=$(( SECONDS + _copies_limit )) folder="${COPIES_PROJECT:?}/${1:?}/${2:?}" file="$COPIES_PROJECT/.sets/$1/gits.$2" new="$COPIES_PROJECT/.sets/.asked.$BASHPID.$RANDOM"
+  local -a gits_there=() leading=() shut=() before=()
+  local -A noted=()
+  if [[ -f "$file" && ! -L "$file" ]]; then { mapfile -d '' -t before < "$file"; } 2>/dev/null || true; fi
+  # The list is a file: from a pipe bash reads byte by byte.
   while LC_ALL=C IFS= read -r -d '' path; do
-    [[ "$path" == ./*/* && "$path" != */.[gG][iI][tT]/* ]] || continue
-    if [[ "$path" != */.[gG][iI][tT] ]]; then
-      # With a commondir the other two are looked for where that leads.
-      path="${path%/*}" real="$COPIES_PROJECT/$1/$2/${path#./}"
-      [[ ( -e "$real/HEAD" || -L "$real/HEAD" ) && ( -e "$real/commondir" || ( -e "$real/objects" && -e "$real/refs" ) ) ]] || continue
-    fi
-    (( ${#gits_there[@]} + ${#leading[@]} < 500 )) || { leading+=(""); break; }
-    if [[ -f "$COPIES_PROJECT/$1/$2/${path#./}" ]]; then leading+=("${path#./}"); else gits_there+=("${path#./}"); fi
+    (( SECONDS < end )) || { late=1; break; }
+    _copies_inside_one "$path" || { late=1; break; }
   done 2>/dev/null < "$3" || true
-  gits_there+=("${leading[@]}")
-  while LC_ALL=C IFS= read -r -d '' path; do
-    [[ "$path" != */.[gG][iI][tT]/* && "$path" != ./.[gG][iI][tT] ]] || continue
-    path="${path#./}"; gits_there+=("/$path")
-    (( ++many < 100 )) || break
+  while (( ${#shut[@]} < 100 )) && LC_ALL=C IFS= read -r -d '' path; do
+    (( SECONDS < end )) || { late=1; break; }
+    _copies_inside_shut "$path"
   done 2>/dev/null < "${3%.found}.closed" || true
+  if [[ -n "$late" ]]; then
+    for path in "${before[@]}"; do
+      if [[ "$path" == /?* ]]; then (( ${#shut[@]} >= 100 )) || _copies_inside_shut ".$path"
+      elif [[ -n "$path" && "$path" != / && ( -e "$folder/$path" || -L "$folder/$path" ) ]]; then
+        [[ "$path" == */.[gG][iI][tT] ]] || path+=/HEAD
+        _copies_inside_one "./$path" || true
+      fi
+    done
+  fi
+  gits_there+=("${leading[@]}"); [[ -z "$full" ]] || gits_there+=(""); gits_there+=("${shut[@]}")
+  [[ -z "$late" ]] || gits_there+=("/")
   if (( ${#gits_there[@]} == 0 )); then rm -f -- "${file:?}"; return 0; fi
-  { printf '%s\0' "${gits_there[@]}" > "$new" && mv -f -- "$new" "$file"; } 2>/dev/null || rm -f -- "${new:?}"
+  { printf '%s\0' "${gits_there[@]}" > "$new" && mv -f -- "$new" "$file"; } 2>/dev/null || { rm -f -- "${new:?}"; _copies_unseen_say "$1" "$2" ""; }
+}
+# _copies_not_looked <n> <repository> <why>: a copy that the look cannot go through at all.
+_copies_not_looked() { _copies_unread "$2" "$3"; _copies_inside "$1" "$2" /dev/null 1; }
+# _copies_twin_look <n> <repository> <place>, in _copies_look_by: has the look see the twin where the
+# container has it, and sets twin, its folder. Where that cannot be, not all of the copy is read;
+# the rest is told all the same.
+_copies_twin_look() {
+  local tied=0
+  twin=""
+  _copies_twin_of "$1" "$2" || tied=$?
+  (( tied != 1 )) || return 0
+  if (( tied == 0 )); then
+    docker_bind mounts "$_copies_twin/.ai-containers" "$3/.ai-containers" ro "The copy" || { tied=2; _copies_text="docker cannot be given the name of its .ai-containers"; }
+  fi
+  if (( tied == 2 )); then _copies_unread "$2" "$_copies_text"; rc=1 twinless[$2]=1; return 0; fi
+  twin="$_copies_twin"
+  copies_run "$_copies_limit" _copies_tied "$twin" || { _copies_unread "$2" "whether a file in its .ai-containers has a second name could not be told"; rc=1 twinless[$2]=1; return 0; }
+  (( ${#COPIES_OUT[@]} == 0 )) || { _copies_found+=("$2"$'\tWORK\t.\ttied\t'"${COPIES_OUT[0]//$'\t'/?}"); }
+}
+# _copies_own_look <folder> <k>, the same: gives the look the copy's own .ai-containers as well, beside
+# the lists, where there is something in it.
+_copies_own_look() {
+  local path
+  while LC_ALL=C IFS= read -r -d '' path; do
+    [[ "$path" == ./.ai-containers/* && "$path" != */.DS_Store ]] || continue
+    # Without the checksums each file counts that is not the same in the twin.
+    cp -- "$twin/sums" "$lists/$2.sums" || : > "$lists/$2.sums"
+    mkdir -- "$lists/$2.own" && docker_bind mounts "$1" "/walked/$2.own" ro "The copy" || { rm -f -- "${lists:?}/$2.found"; }
+    return 0
+  done 2>/dev/null < "$lists/$2.own.later" || true
 }
 _copies_look_by() {
   local lists="$1" until k=0; shift
   local n="$1" first="" ignored="" all="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
-  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" known
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" known twin unseen=""
   local -a todo asked tools=() mounts later marks=() lines
-  local -A places looked read worked doubted
+  local -A places looked read worked doubted twinless=()
   for arg in "${@:2}"; do
     case "$arg" in --first) first=--first ;; --ignored) ignored=1 ;; --all) all=1 ;; esac
   done
@@ -1107,7 +1435,7 @@ _copies_look_by() {
     why="docker cannot be given what judges it"
   fi
   if [[ -n "$why" ]]; then
-    for name in "${_copies_names[@]}"; do _copies_unread "$name" "$why"; done
+    for name in "${_copies_names[@]}"; do _copies_not_looked "$n" "$name" "$why"; done
     return 1
   fi
   [[ -z "$_copies_ignored_by" ]] || tools+=(-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=core.excludesFile -e GIT_CONFIG_VALUE_0=/git-ignore)
@@ -1122,12 +1450,13 @@ _copies_look_by() {
     for i in "${todo[@]}"; do
       name="${_copies_names[i]}" since=""
       if ! _copies_read "$COPIES_PROJECT/.sets/$n/path.$name" || [[ "$_copies_text" != /* ]]; then
-        _copies_unread "$name" "its place in the container is not on record"; rc=1; continue
+        _copies_not_looked "$n" "$name" "its place in the container is not on record"; rc=1; continue
       fi
       place="$_copies_text"
       [[ -z "${places[$place]:-}" ]] || { later+=("$i"); continue; }
       places[$place]=1
-      docker_bind mounts "$COPIES_PROJECT/$n/$name" "$place" ro "The copy" || { _copies_unread "$name" "docker cannot be given its name"; rc=1; continue; }
+      docker_bind mounts "$COPIES_PROJECT/$n/$name" "$place" ro "The copy" || { _copies_not_looked "$n" "$name" "docker cannot be given its name"; rc=1; continue; }
+      _copies_twin_look "$n" "$name" "$place"
       if [[ -n "$ignored" ]]; then
         # 1 is so long ago that everything is listed: where there is no moment on record, as in
         # a set of an older version, or one that is still to come, since the clock was set back.
@@ -1135,8 +1464,9 @@ _copies_look_by() {
         if [[ -n "$now" ]] && _copies_read "$COPIES_PROJECT/.sets/$n/made.$name" && _copies_is_moment "$_copies_text" \
           && ! _copies_later "$_copies_text" "$now" && _copies_dated "$lists/$k.date" "$_copies_text"; then since="$_copies_text"; fi
       fi
-      _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))" "$place"
-      _copies_inside "$n" "$name" "$lists/$k.found"
+      _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))" "$place" "$twin"
+      _copies_inside "$n" "$name" "$lists/$k${twin:+.host}.found" "$unseen"
+      [[ -z "$twin" ]] || _copies_own_look "$COPIES_PROJECT/$n/$name/.ai-containers" "$k"
       asked+=("$name" "$place" "$since" "/walked/$k") looked[$name]=1 k=$(( k + 1 ))
     done
     todo=("${later[@]}")
@@ -1164,7 +1494,8 @@ _copies_look_by() {
       if [[ -n "$known" && "$line" == "$known"$'\tSINGLE\t'* ]]; then _copies_singles+=("$line"); continue; fi
       if [[ -n "$known" && "$line" == "$known"$'\tIGNORED\t'* ]]; then _copies_files+=("$line"); continue; fi
       name="${line%%$'\t'*}" rest="${line#*$'\t'}"
-      if _copies_named "$name" && [[ -n "${looked[$name]:-}" && "$rest" =~ ^((DONE|SINGLES)$|(HEAD|WORK|IGNORED|SINGLE)$'\t') ]]; then
+      if _copies_named "$name" && [[ -n "${looked[$name]:-}" && "$rest" =~ ^((DONE|SINGLES)$|(HEAD|WORK|IGNORED|SINGLE|LAUNCHER)$'\t') ]]; then
+        [[ "$rest" != DONE || -z "${twinless[$name]:-}" ]] || { doubted[$name]=1; continue; }
         [[ "$rest" != DONE ]] || read[$name]=1
         [[ "$rest" != WORK* ]] || worked[$name]=1
         [[ "$rest" != WORK$'\t'*$'\tunread\t'* ]] || doubted[$name]=1
@@ -1295,20 +1626,30 @@ _copies_stamp() {
 # was seen in it. Nothing else is kept, or a disk that was slow once would hold a set back
 # until somebody changes something in it.
 _copies_settled() { _copies_sum || [[ -n "$_copies_certain" ]]; }
+# _copies_own_date <file>: its date, or some words where the system does not say one. _copies_says_date
+# <file>: whether its first line says that very date, as the one who wrote it left it. A tool that
+# copies files and keeps no dates gives it a new one, and what is older than that may never have
+# been looked at.
+_copies_own_date() { local is; is="$(_copies_date "$1")" && _copies_is_moment "$is" || is="not known"; printf '%s' "$is"; }
+_copies_says_date() {
+  local line=""
+  { LC_ALL=C IFS= read -r line < "$1"; } 2>/dev/null
+  [[ "$line" == "MOMENT"$'\t'"$(_copies_own_date "$1")" ]]
+}
 # _copies_kept <n>, after _copies_list: the kept answer, into _copies_found. 1 where there
 # is none, or where anything changed since: in the set, in the user's ignore file, or in
 # copy-judge.sh. 2 where that took too long to tell. find goes by the change time, which
 # nobody can set back; a folder's changes with each name that is made or removed in it.
-# Not in container/ and as-made/: copy-judge.sh is not given those, so nothing there can
-# change what it says.
+# In the twins too, but not in container/ and as-made/: copy-judge.sh is not given those, so
+# nothing there can change what it says.
 _copies_kept() {
   local file="$COPIES_PROJECT/.sets/$1/judged"
   local -a kept=()
   [[ -f "$file" && ! -L "$file" && -s "$file" ]] || return 1
   { mapfile -t kept < "$file"; } 2>/dev/null || return 1
   _copies_ignore
-  [[ "${kept[0]:-}" == "IGNORE"$'\t'"$_copies_ignored_by" ]] || return 1
-  _copies_found=("${kept[@]:1}")
+  [[ "${kept[1]:-}" == "IGNORE"$'\t'"$_copies_ignored_by" ]] && _copies_says_date "$file" || return 1
+  _copies_found=("${kept[@]:2}")
   _copies_settled && ! _copies_on_windows || return 1
   _copies_as_then "$1" "$file"
 }
@@ -1316,13 +1657,14 @@ _copies_kept() {
 # that file: in the set, in the user's ignore file, or in copy-judge.sh. 2 where find did not
 # come to its end in time.
 _copies_as_then() {
-  local rc=0 newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  local rc=0 newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" twins="$COPIES_PROJECT/.sets/$1/launcher"
+  [[ -e "$twins" || -L "$twins" ]] || twins=""
   # Where the clock was set back since, the file is dated later than what changed after it.
   { : > "$now"; } 2>/dev/null || return 1
   newer="$(find "$now" -cnewer "$2" 2>/dev/null)" || newer=""
   rm -f -- "${now:?}"
   [[ -n "$newer" ]] || return 1
-  copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
+  copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" ${twins:+"$twins"} "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
     -cnewer "$2" -print -quit || rc=$?
   (( rc != 124 )) || return 2
   (( rc == 0 && ${#COPIES_OUT[@]} == 0 ))
@@ -1330,12 +1672,15 @@ _copies_as_then() {
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
 _copies_ask_anew() {
-  local file="$COPIES_PROJECT/.sets/$1/judged" rc=0
+  local file="$COPIES_PROJECT/.sets/$1/judged" rc=0 date
   local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   _copies_stamp "$stamp" || rc=1
   _copies_look "$@" || true
   if (( rc == 0 && ${#_copies_names[@]} > 0 )) && _copies_settled; then
-    { { printf 'IGNORE\t%s\n' "$_copies_ignored_by"; printf '%s\n' "${_copies_found[@]}"; } > "$stamp.new" \
+    # The date that touch gives a file, which on some systems is a little off.
+    { : > "$stamp.new" && touch -r "$stamp" "$stamp.new"; } 2>/dev/null || rc=1
+    date="$(_copies_own_date "$stamp.new")"
+    { { printf 'MOMENT\t%s\nIGNORE\t%s\n' "$date" "$_copies_ignored_by"; printf '%s\n' "${_copies_found[@]}"; } > "$stamp.new" \
       && touch -r "$stamp" "$stamp.new" && [[ ! -d "$file" ]] && mv -f -- "$stamp.new" "$file"; } 2>/dev/null || rc=1
   else rc=1; fi
   rm -f -- "${stamp:?}" "${stamp:?}.new"
@@ -1415,6 +1760,8 @@ _copies_item() {
     stash) _copies_count "$2" stash stashes ;;
     operation) if [[ "$2" == *.lock ]]; then printf '%s left by a git that was stopped' "$2"; else printf '%s half done' "$2"; fi ;;
     ahead) printf '%s has %s on origin'"'"'s %s' "$(copies_shown "${2%: *}")" "$(_copies_count "${2##*: }" 'commit that is not' 'commits that are not')" "$(copies_shown "${2%: *}")" ;;
+    hidden) printf '%s%s changed on this computer, where no container sees it' "$(copies_shown "${2%' and more'}" 160)" "$([[ "$2" != *' and more' ]] || printf ' and more')" ;;
+    tied) printf '%s has a second name (a hard link) outside of this set, or in a closed folder' "$(copies_shown "$2" 160)" ;;
     link) if [[ "$2" == *[,\ ]* ]]; then printf 'links in its .git: %s' "$2"; else printf 'a link in its .git: %s' "$2"; fi ;;
     *) printf '%s %s' "$1" "$2" ;;
   esac
@@ -2011,7 +2358,7 @@ _copies_as_it_should() {
   # what a setting may be, in itself: a list outside of what it may not be would be empty here,
   # and everything would pass.
   says="$(awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' "$_copies_here/copy-make.sh")" || says=""
-  copies_run 300 "${BASH:-bash}" -c "$_copies_made_prog" _ "${_copies_part[@]}" "$says" || rc=$?
+  copies_run 300 "${BASH:-bash}" -c "$_copies_made_prog" _ "${_copies_part[@]:0:3}" "$says" || rc=$?
   case "$rc" in
     0) return 0 ;;
     3) _copies_text="$(copies_shown "${COPIES_OUT[1]:-}" 300) ${COPIES_OUT[0]:-}"; return 1 ;;
@@ -2267,7 +2614,7 @@ _copies_to_tell() {
 copies_altered() {
   local n name place out line i rc list gone more less known at what once="" first cut=""
   local -a sets dirs asked reported numbers repo_of place_at gits_there in_place in_place_as
-  local -A telling=() again=() closed_in=()
+  local -A telling=() again=() closed_in=() unseen_in=()
   if [[ "${1:-}" == --once ]]; then once=1; shift; fi
   sets=("$@")
   (( $# > 0 )) || { copies_sets; sets=("${COPIES_SETS[@]}"); }
@@ -2291,6 +2638,7 @@ copies_altered() {
           line="$COPIES_PROJECT/.sets/$n/gits.$name"
           [[ -d "$at" && -f "$line" && ! -L "$line" ]] && { mapfile -d '' -t gits_there < "$line"; } 2>/dev/null || continue
           for place in "${gits_there[@]}"; do
+            if [[ "$place" == / ]]; then unseen_in["$n/$name"]=1; continue; fi
             if [[ "$place" == /* ]]; then
               # As long as it is so. What can be entered of a .git is looked into further down.
               place="$COPIES_PROJECT/$n/$name$place"
@@ -2353,6 +2701,10 @@ copies_altered() {
     mapfile -t _copies_new <<< "${closed_in["$at"]%$'\n'}"
     for i in "${!_copies_new[@]}"; do _copies_new[i]="closed ${_copies_new[i]}"; _copies_new_as[i]=closed; done
     ! _copies_to_tell "" || _copies_shut_say "$n" "$name" "$once"
+  done
+  for at in "${!unseen_in[@]}"; do
+    n="${at%%/*}" name="${at#*/}" _copies_new=("not seen to its end") _copies_new_as=(unseen)
+    ! _copies_to_tell "" || _copies_unseen_say "$n" "$name" "$once"
   done
   # What is gone goes from the record too, or nobody would hear of it when a container brings it
   # back. Not after a look that did not see everything: then the record only gets longer.
@@ -2432,6 +2784,13 @@ _copies_shut_say() {  # <n> <repository> <once>, of the folders in _copies_new
   printf '         To end this, open them in that container (chmod u+rwx), or remove the set: ./copies.sh rm %s\n' "$1" >&2
   [[ -z "$3" ]] || printf '         A launch says this once. ./copies.sh list goes on saying it.\n' >&2
 }
+_copies_unseen_say() {  # <n> <repository> <once>
+  printf 'WARNING: %s could not be gone through to its end when it was last looked at.\n' "$(_ac_term "$COPIES_PROJECT/$1/$2")" >&2
+  printf '         There can be a repository in it that a container made, with settings or links that make git on\n' >&2
+  printf '         this computer do harm. Run no git there, and open this copy in no editor. What work is in it can\n' >&2
+  printf '         be pushed from a container: %s\n' "$(copies_again "$1")" >&2
+  [[ -z "$3" ]] || printf '         A launch says this once. ./copies.sh list goes on saying it, until a look came to its end.\n' >&2
+}
 
 # ── Making and removing ──────────────────────────────────────────────────────
 
@@ -2470,7 +2829,8 @@ _copies_free_name() {
     _copies_named "$try" || continue
     [[ -e "$COPIES_PROJECT/$1/$try" || -L "$COPIES_PROJECT/$1/$try" \
       || -e "$COPIES_PROJECT/.sets/$1/original.$try" || -e "$COPIES_PROJECT/.sets/$1/making.$try" \
-      || -e "$COPIES_PROJECT/.sets/$1/container/$try" || -L "$COPIES_PROJECT/.sets/$1/container/$try" ]] || return 0
+      || -e "$COPIES_PROJECT/.sets/$1/container/$try" || -L "$COPIES_PROJECT/.sets/$1/container/$try" \
+      || -e "$COPIES_PROJECT/.sets/$1/launcher/$try" || -L "$COPIES_PROJECT/.sets/$1/launcher/$try" ]] || return 0
   done
   return 1
 }
@@ -2751,6 +3111,24 @@ copies_undo() {
   rm -f -- "${recs:?}/making.$2"
   rmdir "${COPIES_PROJECT:?}/$1" 2>/dev/null || true
 }
+# _copies_say_launchers, after a whole look: the branches by which files in .ai-containers change once
+# somebody checks them out in his own folder, or merges and pulls them, the first three with the names
+# of the files. It is a help and no protection: copy-judge.sh does not see what was pushed to the
+# default branch itself, a branch that was pushed and deleted here, nor what was pushed from another
+# clone.
+_copies_say_launchers() {
+  local record name detail n=0
+  for record in "${_copies_found[@]}"; do
+    [[ "$record" == *$'\tLAUNCHER\t'* ]] || continue
+    LC_ALL=C IFS=$'\t' read -r name _ _ detail <<< "$record"
+    if [[ -z "$detail" ]]; then printf 'NOTE: %s has more than 20 branches, and not all were looked at for changes in .ai-containers\n' "$(_ac_term "$name")" >&2
+    elif (( ++n <= 3 )); then
+      printf 'NOTE: %s in %s changes .ai-containers (%s), which runs on your computer as soon as you check it out, or merge and pull it: look at it first\n' \
+        "$(copies_shown "${detail%%: *}")" "$(_ac_term "$name")" "$(_ac_term "${detail#*: }")" >&2
+    fi
+  done
+  (( n <= 3 )) || printf 'NOTE: and %s it: look at these as well\n' "$(_copies_count "$(( n - 3 ))" 'more branch changes' 'more branches change')" >&2
+}
 copies_after_session() {
   local mend
   # Right after the session is when you may open the set in an editor.
@@ -2766,6 +3144,7 @@ copies_after_session() {
   elif [[ -n "$_copies_line" ]]; then _copies_say "set $1 could not be checked ($_copies_line). To go on there: $(copies_again "$1")"; fi
   _copies_not_named "$1"
   [[ -z "$mend" ]] || printf '%s\n' "$mend" >&2
+  _copies_say_launchers
 }
 copies_drop() {
   local n="${1:?}" recs="${COPIES_PROJECT:?}/.sets/$1" rec name rc=0
@@ -2788,7 +3167,7 @@ copies_drop() {
     _copies_put "$recs/making.$name" "$_copies_me" replace || ! copies_room || { _copies_unrecorded; _copies_let_go "$n"; return 2; }
     rm -f -- "${rec:?}"
   done
-  if ! _copies_away "$COPIES_PROJECT/$n" "$recs/container" "$recs/as-made"; then
+  if ! _copies_away "$COPIES_PROJECT/$n" "$recs/container" "$recs/as-made" "$recs/launcher"; then
     _copies_error "set $n cannot be removed whole; what is left: $(_ac_term "$_copies_text")"
     _copies_let_go "$n"
     return 2

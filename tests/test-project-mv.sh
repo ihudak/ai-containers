@@ -1207,7 +1207,7 @@ tag_of() { bash -c 'source "$1/copies-lib.sh"; copies_names "$2"' _ "$ENG" "$1/.
 goes_on() {
   local got
   got="$(launch "$1" 'copies_pick 3; copies_ensure 3 "$1" /workspace/x; printf "%s|%s|" "$COPIES_NEW" "$COPIES_PATH"; copies_sets; printf "%s " "${COPIES_SETS[@]}"; copies_release' "$2")"
-  [[ "$got" == "|$3|1 3 " && -f "$3/file" ]] || { printf '  got: %s (%s)\n' "$got" "$(cat "$TMP/launch.err")"; return 1; }
+  [[ "$got" == "|$3|1 3 " && -f "$3/file" && -f "${3%/*/*}/.sets/3/launcher/${3##*/}/.ai-containers/file" ]] || { printf '  got: %s (%s)\n' "$got" "$(cat "$TMP/launch.err")"; return 1; }
 }
 sets_as_before() {  # nothing of the project or its sets changed, and nobody has one
   [[ -d "$A/.ai-containers" && -f "$D/1/alpha/file" && -f "$D/3/alpha/file" && "$(owner_of "$D")" == "$PA/.ai-containers" ]] \

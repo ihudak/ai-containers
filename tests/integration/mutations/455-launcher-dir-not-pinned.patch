@@ -13,7 +13,7 @@ diff --git a/sandbox.sh b/sandbox.sh
 index 0ee427d..94abc0b 100755
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -457,8 +457,7 @@ launcher_ro_overlay() {
+@@ -916,8 +916,7 @@
        fi
        for k in ${psrc[@]+"${!psrc[@]}"}; do
          seen[${pdst[k]}]=1; pinned[${pdst[k]}]=1
@@ -21,5 +21,5 @@ index 0ee427d..94abc0b 100755
 -        _ro+=("$mf" "$mv"); _vrfy+=("${psrc[k]}" "${pdst[k]}")
 +        :
        done
-       _bind_mount_arg mf mv "$l" "$at" ro
-       _ro+=("$mf" "$mv"); _vrfy+=("$l" "$at")
+       # In a copy the container has a folder of its own there, which it may write. The copy's own
+       # is as far from it as under a read-only mount, so all below counts what is there as such.

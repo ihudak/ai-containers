@@ -125,6 +125,7 @@ case "$1" in
       case "$to" in
         /copy-judge.sh) judge="$from" ;;
         /walked) lists="$from" ;;
+        /walked/*.own) cp -Rp "$from/." "$lists/${to#/walked/}/" || exit 1 ;;
         "$WS"/*) placed+=("$from"$'\t'"$to") ;;
       esac
     done
@@ -132,7 +133,7 @@ case "$1" in
     until mkdir "$FAKE/vm" 2>/dev/null; do sleep 0.02; done
     owner="$BASHPID"
     trap '[[ "$BASHPID" == "$owner" ]] && { ! command -v chflags >/dev/null || chflags -R nouchg "${WS:?}"; chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
-    for p in "${placed[@]}"; do mkdir -p "$(dirname "${p#*$'\t'}")"; cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1; done
+    for p in "${placed[@]}"; do mkdir -p "$(dirname "${p#*$'\t'}")"; [[ "${p#*$'\t'}" != "$WS"/*/* ]] || rm -rf "${p#*$'\t'}"; cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1; done
     while [[ "$1" != bash ]]; do shift; done
     mkdir "$FAKE/vm/tmp"; TMPDIR="$FAKE/vm/tmp"; unset HOME
     cp "$judge" "$FAKE/vm/judge.sh"; judge="$FAKE/vm/judge.sh"   # a path without a space
@@ -479,6 +480,15 @@ is "list_sizes: beside each folder" "     $P/1  ($size)" "$(grep "^     $P/1" <<
 says "list_sizes: it says what is counted" "shares with" "free less"
 cli list; says_not "list_sizes: only where it is asked for" "($size)" "free less"
 
+# What the set's containers have for .ai-containers is the set's too.
+twin() {  # <n>: as copies_launcher makes it
+  local at="$P/.sets/$1/launcher/bookstore"
+  own "$at"; mkdir -p "$P/$1/bookstore/.ai-containers" "$at/.ai-containers"; : > "$at/made"; : > "$at/sums"; echo made > "$P/.sets/$1/launcher.bookstore"; echo "of a launcher with twins" > "$P/$1/@needs-a-newer-ai-containers"; sleep 0.02
+}
+world 1; twin 1; head -c 3000000 /dev/zero > "$P/.sets/1/launcher/bookstore/.ai-containers/large"; cli list --sizes
+is "list_sizes: with what its containers have for .ai-containers" "     $P/1  ($(du -shc "$P/1" "$P/.sets/1/launcher" | tail -n 1 | cut -f1 | tr -d ' '))" "$(grep "^     $P/1" <<< "$OUT")"
+if [[ "$(du -sh "$P/1" | cut -f1)" != "$(du -shc "$P/1" "$P/.sets/1/launcher" | tail -n 1 | cut -f1)" ]]; then pass "list_sizes: the premise: that is another number"; else fail "list_sizes: the premise: that is another number"; fi
+
 if [[ "$(id -u)" != 0 ]]; then
   world 1; mkdir "$P/1/specs/.closed"; chmod 0 "$P/1/specs/.closed"; cli list --sizes; chmod 700 "$P/1/specs/.closed"
   says "list_sizes: where a folder may not be read" "     $P/1  (at least "
@@ -600,6 +610,16 @@ lossy() {
   branch "$1" feat/PRD-12-3 2; edit "$1"
   echo x > "$P/$1/bookstore/other.env"
 }
+world 1; twin 1; echo x > "$P/.sets/1/launcher/bookstore/.ai-containers/notes"; echo x > "$P/1/bookstore/.ai-containers/by-hand"
+tty 'yes\n' '' rm 1
+is "rm_launcher: what is in the .ai-containers of its containers is listed, and what somebody changed in the copy's own" "Set 1, $P/1 (specs, bookstore): unfinished work
+  bookstore, on main:
+    .ai-containers/by-hand changed on this computer, where no container sees it
+    ignored files that are new or changed since the copy was made, or not in the original:
+      .ai-containers/: 2 new or changed
+Remove set 1 with all that is in it? Type 'yes' to confirm: yes
+Removed set 1." "$(tail -n +2 <<< "$OUT")"
+not_there "rm_launcher: and goes with the set" "$P/.sets/1"
 world 1 3; lossy 3
 tty 'no\n' '' rm 3
 asked "rm: it asks"

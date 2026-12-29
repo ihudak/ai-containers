@@ -320,6 +320,8 @@ This table explains the words. To do something about it, start a container with 
 | `1 commit of (left behind) 1a2b3c4d5e6f not pushed` | Somebody made a commit while no branch was checked out, and then went to a branch. No branch has this commit. The line gives its id. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
 | `index.lock left by a git that was stopped` | A git was killed while it wrote. | Make sure that no git runs in this set any more. Then delete the file: `rm .git/index.lock`. |
 | any of these, and then `in .claude/worktrees/review` or another folder | The work is in a second checkout, or in another repository inside the copy. | Go into that folder, and finish the work there. For a second checkout, [see below](#second-checkouts). |
+| `.ai-containers/sandbox.conf changed on this computer, where no container sees it` | Somebody changed a file in the copy's own `.ai-containers`, on your machine. The containers have [another folder](#the-folder-ai-containers-in-a-copy) there. | If you need the change, make it in your own project folder. Then remove this set when nothing else is in it: `./copies.sh rm 1`. |
+| `.ai-containers/sandbox.sh has a second name (a hard link) outside of this set, or in a closed folder` | A program has tied two equal files together. | [Make them two files again](#two-names-for-one-file). |
 | `not checked:` and a reason | The launcher could not look at everything. | See [Troubleshooting](troubleshooting.md#a-set-never-becomes-free). |
 
 **Why does a pushed branch count?** Nothing would be lost. But you will probably come back to it, for example when somebody comments on the pull request. So the set waits for you.
@@ -594,7 +596,7 @@ All this stays in your own folder, unchanged.
 
 These are left out as well, and nothing is said:
 
-- The content of `.ai-containers`. The folder is there, but it is empty and read-only. (If your team keeps `.ai-containers` in git, its files are there, read-only as well.) So always start containers from your own project folder, never from a copy.
+- The content of `.ai-containers`, unless your team keeps this folder in git: see [below](#the-folder-ai-containers-in-a-copy). Always start containers from your own project folder, never from a copy.
 - The branches of other remotes than `origin`, and git notes.
 - The dates of folders and of the files that git knows: they are new. The access lists of macOS and Linux do not come along either. A folder that has such a list is open to its owner alone in the copy. An ignored file keeps its date and its permissions.
 
@@ -641,6 +643,42 @@ If there is no folder that could be copied, for example with `SANDBOX_COPIES=spe
 
 What a container can and cannot see of your own folders and of other sets is on the [security page](security.md#container-copies).
 
+### The folder .ai-containers in a copy
+
+In your own project, `.ai-containers` holds what you start on your machine. No container can write there. In a copy it is different, because git must be able to replace these files. So each set has a folder `.ai-containers` of its own for its containers:
+
+- **If your team keeps `.ai-containers` in git,** the files are in it, and git works there as everywhere else: an agent can merge a change from the server, and it can change and commit these files itself. If not, the folder is empty at first.
+- **It belongs to the set.** The next container of this set finds it as the last one left it. If something in it is not committed, the set is not free. `./copies.sh rm` lists it before it removes anything, and removes it with the set.
+- **On your machine you do not see it.** If you open the copy, its `.ai-containers` is the one from the day when the copy was made. Nothing that a container writes gets there. The launch says so: `WRITABLE:  /workspace/bookstore-1/.ai-containers  (for this set alone, and nothing on your computer runs it; launch from your own folder)`.
+
+What to know about it:
+
+- **Git on your machine shows old files.** After a change came from the server, `git status` in the copy on your machine shows the files of `.ai-containers` as changed, although nobody changed them there. Do not commit in the copy on your machine: `git commit -a` would bring the old files back. [Run git in the container](#one-rule-run-git-in-the-container).
+- **Do not edit this folder in the copy on your machine.** No container sees what you write there. The set is not free then, and the launch names the file: `.ai-containers/sandbox.conf changed on this computer, where no container sees it`. Make the change in your own project folder, or let the agent make it.
+- **`git mv` cannot move a file into this folder or out of it:** `Invalid cross-device link`. Use `mv` and then `git add -A`.
+- **`git stash -u` can stop halfway:** `failed to remove .ai-containers/: Device or resource busy`. This happens where git neither has this folder nor ignores it, for example on a branch from before your team took it into git. Everything is in the stash then, but your edits are still in the files too. Type `git reset --hard`, and go on. `git stash pop` brings back what is yours.
+- **A second checkout (`git worktree`) in the copy has an `.ai-containers` of its own,** and that one is read-only in every container that starts later. If git stops there with `Read-only file system`, merge in the main folder of the repository instead.
+- **Look at these files before you check out or merge a branch of an agent.** They run on your machine as soon as you switch your own folder to that branch. After a merge they run once you have done `git pull`. [This command](multiple-projects.md#container-copies-and-ai-containers-in-git) shows the changes. When a container ends, a `NOTE:` names the branches in its set that change this folder.
+
+**Sometimes the folder stays read-only.** Then the launch says `is read-only in this container, since it could get none of its own`, and the reason:
+
+| The reason | What it means |
+|---|---|
+| `it has a .git in it` | The folder is a submodule, or a repository is inside it. |
+| `.ai-containers/logo.png goes through a filter, as git-lfs and git-crypt have one` | Git would need this program for each `git status`, and the container may not have it. |
+| `it has a pipe or a device in it`, `its .gitattributes is no plain file`, or `its .git is not in order` | Git writes nothing of this kind. Look at the folder in the copy on your machine. |
+| anything else, for example `No space left on device` | The files could not be copied. The next launch tries again. |
+
+Such a container works as usual, but git cannot change these files in it. So a set does not take over a new version of them. Push what you need. Then, on your machine, type `git fetch` in your own folder, remove the set (`./copies.sh rm 1`), and launch again. The new set is made from what your own folder has fetched, so it has the new files. A branch can take them over in your own folder: switch to it, merge `main`, and push it. But [look at the branch first](multiple-projects.md#container-copies-and-ai-containers-in-git): while your own folder is on it, you start the launcher of this branch.
+
+#### Two names for one file
+
+Some programs save space: they look for equal files, and make one file with two names of them (a "hard link"). Your own `sandbox.sh` and the one in a set are equal. If such a program ties these two together, a container that changes its file changes yours too. The launcher looks for this. The set is not free then, and a launch with this set stops: `has a second name (a hard link) outside of that folder, or in a closed folder in it`.
+
+Make them two files again. The launch gives you the command for this, in the line that begins with `To undo it:`. Copy that line without these words, and type it on your machine. It copies the whole folder, puts the copy in the place of the old one, and then removes the old one. So it works for all files at once, and what is in them stays the same.
+
+Then tell that program to leave out the folder with the copies, `~/ai-containers-copies`.
+
 ## Where the copies are, and how to open them
 
 The copies are ordinary folders on your machine:
@@ -651,6 +689,8 @@ The copies are ordinary folders on your machine:
 | `~/ai-containers-copies/bookstore/3/specs` | `/workspace/specs` |
 
 So the path is always: the folder for the copies, the project, the number of the set, the repository. If you have two projects with the same name, the folder of the second one gets an addition to its name.
+
+Beside the copies of a set there is a small file, `@needs-a-newer-ai-containers`. Leave it there. If you start an older version of ai-containers in your project, for example after you checked out an old branch, that version does not know [the set's own `.ai-containers`](#the-folder-ai-containers-in-a-copy). Because of this file it says that the set could not be checked, and leaves it alone.
 
 You can open a copy in your editor, in the Finder or in Obsidian, also while its container runs. You see at once what the agent changes.
 
@@ -954,7 +994,7 @@ On your git server, as far as it was pushed. Everything else is only on this mac
 No. Each container gets only its own set. But all containers of a [group](groups.md) share a home folder. The logins, the caches and the conversations of the agents are there. So an agent in one set can read what was said in another one.
 
 **How do I get the work of a container into my own folder?**
-The agent pushes its branch. Then, in your own folder: `git fetch`, and `git switch <branch>`. Or wait until it is merged, and run `git pull`.
+The agent pushes its branch. Then, in your own folder: `git fetch`, and `git switch <branch>`. Or wait until it is merged, and run `git pull`. If your team keeps `.ai-containers` in git, [look at what the branch changes there](multiple-projects.md#container-copies-and-ai-containers-in-git) before you switch: from then on `./runme.sh` in your folder is the one of the branch.
 
 **My development server runs in both containers. How do I open each one?**
 Write only the port of the container into `sandbox.local.env`: `PREVIEW_PORTS=3000`. Docker then gives each container a port of its own on your machine. `docker port <container>` shows it, for example `docker port bookstore-2-2104485`. Do not write `PREVIEW_PORTS=3000:3000`. A fixed port of your machine can belong to one container only, so the second launch stops with `port is already allocated`.
@@ -1010,7 +1050,7 @@ Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back 
 - **Only git brings work back.** Nothing is synchronised between the sets and your own folders by itself.
 - **A folder that is only a part of a repository is not copied.** If your project is one directory of a big repository, it stays shared, and the launch says so in one line: `is shared, not copied: it is a folder in a git repository, not the whole of it`. All containers then work in your own folder.
 - **Repo volumes are not copied yet.** A repository that you attach as `@name`, for example `SANDBOX_WORKDIR=@app` or `SPECS_PATH=@specs`, stays shared, and the launch says so. `:rwcopy` works as before: [Repositories, volumes and mounts](repos-and-mounts.md#which-way-to-take).
-- **If your team keeps `.ai-containers` in git,** a copy cannot be brought up to date once somebody changes a file there, because the folder is read-only in the container. This happens after each sync: [what to do then](multiple-projects.md#container-copies-and-ai-containers-in-git).
+- **If your team keeps `.ai-containers` in git,** the copy on your machine shows old files in this folder. In rare cases it is read-only in the container, and a set cannot be brought up to date once somebody changes a file there: [The folder .ai-containers in a copy](#the-folder-ai-containers-in-a-copy).
 - **A Python `.venv` holds the path where it was made.** In a set the project has another path, so make the `.venv` again there. See [Troubleshooting](troubleshooting.md#python-venv-names-the-old-path).
 - **A copy shows the ignored files as they are at that moment.** Do not start a new set while `npm install` or a build runs in your own folder. Files can be missing then.
 - **File names that differ only in upper and lower case,** such as `Readme.md` and `README.md` in one folder, are one file for the usual disk of a Mac. A set with such a repository works, but it never becomes free. The launch says so.
