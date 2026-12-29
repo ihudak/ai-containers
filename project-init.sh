@@ -994,21 +994,22 @@ trap '[[ "$BASHPID" == "$init_tmp_owner" ]] && rm -rf "$init_tmp"' EXIT
 # init_brought NAME — a file of a clone that is not kept: said, and backed up where it is one,
 # with its mode, less what others may do with it.
 init_brought() {
-  local bak
-  printf '  NOTE: .ai-containers/%s came with the repository, or nobody says that it is yours: it is not taken over.\n' "$1"
+  # A repository chooses the name as well, and a terminal obeys what can stand in one.
+  local bak shown; shown="$(LC_ALL=C; printf '%q' "${1:0:200}")"
+  printf '  NOTE: .ai-containers/%s came with the repository, or nobody says that it is yours: it is not taken over.\n' "$shown"
   if [[ -f "$dest/$1" && ! -L "$dest/$1" ]]; then
     if _proj_read "$dest/$1" "$init_tmp/brought" 16777216 && proj_backup_name bak "$dest/$1.pre-init" \
        && _proj_write "$init_tmp/brought" "$bak" "${_proj_perms:0:2}-------"; then
-      printf '        It is in %s.\n' "$(basename "$bak")"
+      printf '        It is in %s.\n' "$(LC_ALL=C; printf '%q' "${bak##*/}")"
     else
-      printf 'ERROR: could not back up %s/%s; move it away, then run this again.\n' "$dest" "$1" >&2; exit 1
+      printf 'ERROR: could not back up %q/%s; move it away, then run this again.\n' "$dest" "$shown" >&2; exit 1
     fi
   # A folder, a link or a pipe goes aside as it is, a folder with all that is in it.
   elif [[ -e "$dest/$1" || -L "$dest/$1" ]]; then
     if proj_backup_name bak "$dest/$1.pre-init" && _proj_dest_same && mv -- "$dest/$1" "$bak"; then
-      printf '        It is in %s.\n' "$(basename "$bak")"
+      printf '        It is in %s.\n' "$(LC_ALL=C; printf '%q' "${bak##*/}")"
     else
-      printf 'ERROR: could not move %s/%s aside; move it away, then run this again.\n' "$dest" "$1" >&2; exit 1
+      printf 'ERROR: could not move %q/%s aside; move it away, then run this again.\n' "$dest" "$shown" >&2; exit 1
     fi
   fi
 }
