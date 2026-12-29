@@ -578,7 +578,7 @@ if [[ "$SYSTEM" == linux ]]; then
   # what is closed answers to more names than can be covered.
   for f in "$far/Users/me" "$far/Users" "$far"; do
     program 'mkdir "$1"'; OUT="$(PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$f" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
-    is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of $f. |" "$RC ${ERR%%If*}|$(ls -A "${D%/*}")"
+    is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of $f.|" "$RC ${ERR%% If *}|$(ls -A "${D%/*}")"
   done
   # A link to one is not that home, and an agent can make it.
   ln -s "$far/Users/me" "$far/Users/me/dev/project/a-link"; ln -s "$far/Users" "$far/Users/me/dev/project/Users"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
