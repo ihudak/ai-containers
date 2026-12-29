@@ -250,7 +250,7 @@ fi
 # A file in the place of a folder .git, as the host's git submodule absorbgitdirs puts it there: the
 # settings cannot be put back, and what comes after that is checked all the same.
 FAKE_SESSION='cd "$D355" && mv q/.git moved && printf "gitdir: ../moved\n" > q/.git && git init -q made && git -C made config core.fsmonitor ./x' go355
-[[ "$LAUNCH_RC" == 0 ]] && grep -qF "           $D355/made/.git (config: core.fsmonitor)" "$ERR" && { [[ -z "$back355" ]] || grep -qF 'could NOT be put back' "$ERR"; } \
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF "           $D355/made/.git (config: core.fsmonitor)" "$ERR" && { [[ -z "$back355" ]] || grep -qF "WARNING: $D355/q/.git is not the folder that it was at launch" "$ERR"; } \
   && pass "G355 a .git folder that became a file while the container ran ends no launch, and keeps no check from its turn" \
   || fail "G355 a .git folder that became a file (rc=$LAUNCH_RC; stderr ends: $(tail -4 "$ERR" | tr '\n' ' ' | cut -c1-500))"
 rm -rf "$D355"
