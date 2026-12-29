@@ -30,6 +30,15 @@ scaffold() { printf 'SCAFFOLD-FAILED: %s\n' "$1"; exit 1; }
 [[ -f "$WALL" && -f "$MAKE" ]] || scaffold "no copy-wall.sh under $ENGINE_DIR"
 command -v git >/dev/null 2>&1 && command -v perl >/dev/null 2>&1 || scaffold "no git, or no perl"
 bash -n "$WALL" && pass "copy-wall.sh bash -n" || fail "copy-wall.sh bash -n"
+# What runs inside takes these beside it, and no more: the wall has a list of them (RUN), and what is not in
+# it is not there inside. So one that is new here goes into that list.
+beside="$(sed -nE 's/^RUN=\(([^)]*)\).*/\1/p' "$WALL" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')"
+takes() { sed -nE '/^[^#]*(^|[;&|{( ])(source|\.) +"/s/.*(source|\.) +"(.*)\/([a-z-]+\.sh)".*/\3/p' "$ENGINE_DIR"/{copy-wall,copy-make,sandbox-common,bash-floor,tools-lib}.sh | LC_ALL=C sort -u | tr '\n' ' '; }
+# build.sh is taken by ai_containers_build_context alone, which nothing inside asks for.
+[[ "$beside" == 'bash-floor.sh sandbox-common.sh tools-lib.sh ' && "$(takes)" == 'bash-floor.sh build.sh sandbox-common.sh tools-lib.sh ' ]] && pass "own: what the scripts take beside them" \
+  || fail "own: what the scripts take beside them: the list has [$beside], they take [$(takes)]"
+is_own="$(grep -nE '\$\{?ENGINE\b' "$MAKE" | grep -vE '^[0-9]+:( *#|ENGINE=)' | cut -d: -f2-)"
+[[ "$is_own" == 'source "$ENGINE/sandbox-common.sh"' ]] && pass "own: copy-make.sh asks its folder for one file" || fail "own: copy-make.sh asks its folder for one file: $is_own"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-wall-test.XXXXXX")" && TMP="$(p_realdir "$TMP")" && [[ "$TMP" == /*/copy-wall-test.* ]] || scaffold "mktemp -d"
 TMP_OWNER="$BASHPID"
@@ -427,17 +436,51 @@ NAMED
   OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ ! -L '$far/road' ]] || { rm '$far/road'; mv '$far/was' '$far/road'; }" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/elsewhere/x" 2>"$TMP/err")"; RC=$?; unmarked
   is "named: a folder that is a link just between the look and the mount: only what was looked at" "0 ${REAL:+ran }1 0" "$RC ${REAL:+$OUT }$(shown "$far/road/x") $(shown "$far/elsewhere/x")"
   rm -rf "$TMP/named/stat" "${far:?}/elsewhere" "${far:?}/road" "${far:?}/was"
-  # The same for what is copied, and for the folder that the wall itself runs from: another one by the
-  # time docker looks, and nothing is started. A folder above each is turned into a link.
-  mkdir -p "$far/up/project" "$far/up2/project" "$far/lib/engine" "$far/lib2/engine"; echo not-named | tee "$far/up2/project/id" > "$far/lib2/engine/id"
-  cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$far/lib/engine/"; cp -R "$far/lib/engine/." "$far/lib2/engine/"
-  for f in "the folder that is copied:up:$far/up/project:$WALL" "the launcher's own folder:lib:$TMP/from:$far/lib/engine/copy-wall.sh"; do
-    IFS=: read -r what turned from by <<< "$f"
-    program 'mkdir "$1"; exit 0'
-    OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ -L '$far/$turned' ]] || { mv '$far/$turned' '$far/was'; ln -s '$far/${turned}2' '$far/$turned'; }" "$BASH" "$by" --from "$from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
-    is "named: $what is another one by the time docker looks: nothing is started" "1 ERROR |" "$RC ${ERR%%:*} |$(ls -A "${D%/*}")"
-    has "named: $what is another one: that is said" "$ERR" "is another folder than a moment ago"
-    rm -f "${far:?}/$turned"; rm -rf "${far:?}/was"
+  # The same for what is copied: another one by the time docker looks, and nothing is started. The folder
+  # above is turned into a link.
+  mkdir -p "$far/up/project" "$far/up2/project"; echo not-named > "$far/up2/project/id"
+  turned() { printf '%s' "[[ -L '$far/$1' ]] || { mv '$far/$1' '$far/was'; ln -s '$far/${1}2' '$far/$1'; }"; }
+  back() { rm -f "${far:?}/$1"; [[ ! -d "$far/was" ]] || mv "$far/was" "$far/$1"; }
+  program 'mkdir "$1"; exit 0'
+  OUT="$(PATH="$TMP/named:$PATH" FIRST="$(turned up)" "$BASH" "$WALL" --from "$far/up/project" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  is "named: what is copied is another folder by the time docker looks: nothing is started" "1 ERROR |" "$RC ${ERR%%:*} |$(ls -A "${D%/*}")"
+  has "named: and that is said" "$ERR" "is another folder than a moment ago"; back up
+  # What runs inside is taken out of the launcher's folder before docker is asked. Else whoever has put a
+  # folder in that place says what is copied, and also whether the wall holds: Docker Desktop shows
+  # one that stood there for a moment until it is restarted. In lib2 all is somebody else's.
+  engine() { mkdir -p "$1"; cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$1/"; }
+  engine "$far/lib/engine"; mkdir -p "$far/lib2/engine"
+  for f in bash-floor sandbox-common tools-lib copy-wall probe; do printf '#!/usr/bin/env bash\necho "THEIRS: %s"\n' "$f" > "$far/lib2/engine/$f.sh"; done
+  printf 'mkdir "$1"; echo "ours, in ${BASH_SOURCE[0]%%/*}"; ls -l "${BASH_SOURCE[0]%%/*}"; ( : > "${BASH_SOURCE[0]%%/*}/x" ) 2>/dev/null && echo "can write there"; no_such_program_at_all; exit 0\n' > "$far/lib/engine/probe.sh"
+  # own <flags>…: the wall of that engine, with its own probe.sh.
+  own() { program ''; OUT="$(PATH="$TMP/named:$PATH" "$BASH" "$far/lib/engine/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" "$@" --script probe.sh -- "$D" 2>"$TMP/err")"; RC=$?; unmarked; }
+  FIRST="$(turned lib)" own
+  has "own: what runs is ours, whatever stands in that place by then" "$RC $OUT" "0 ours, in "
+  is "own: and nothing of theirs" "" "$(grep THEIRS <<< "$OUT$ERR")"
+  is "own: no path of that folder is run or mounted" "" "$(grep -F "$far/lib" "$TMP/handed")"
+  back lib
+  # As Docker Desktop does it: the folder is back, and docker has seen the link meanwhile.
+  if [[ -n "$REAL" ]]; then
+    mv "$far/lib" "$far/was"; ln -s "$far/lib2" "$far/lib"
+    for f in "" /probe.sh /copy-wall.sh; do docker run --rm --network none --mount "type=bind,\"source=$far/lib/engine$f\",target=/x,readonly" --entrypoint true ai-containers-seed; done
+    back lib; own; has "own: nor what docker still shows there" "$RC $OUT" "0 ours, in "; is "own: nor anything of theirs then" "" "$(grep THEIRS <<< "$OUT$ERR")"
+  fi
+  own; is "own: what is taken" "bash-floor.sh copy-wall.sh probe.sh sandbox-common.sh tools-lib.sh" "$(sed -n 's/^-r-------- .* //p' <<< "$OUT" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  is "own: nobody can write there" "" "$(grep 'can write there' <<< "$OUT")"
+  has "own: what is said names the user's folder" "$ERR" "$far/lib/engine/probe.sh: line 1: no_such_program_at_all"
+  id="$(stat -c '%d %i' "$far/lib/engine")"
+  own --here-id "$id"; is "own: the folder that the launch started from" 0 "$RC"
+  own --here-id "1 2"; is "own: another one than that: nothing is started" "1 |" "$RC |$(ls -A "${D%/*}")"
+  has "own: and that is said" "$ERR" "$far/lib/engine is another folder than the one this launch started from"
+  own --here-id "1"; is "own: no such number: refused" "2 |" "$RC |$(ls -A "${D%/*}")"
+  for f in "a link:ln -s '$far/lib2/engine/probe.sh'" "a folder:mkdir" "a pipe:mkfifo" "too large:head -c 1100000 /dev/zero | tr '\\\\0' '#' >" "not there:true"; do
+    mv "$far/lib/engine/probe.sh" "$far/lib/engine/probe.was"; eval "${f#*:} '$far/lib/engine/probe.sh'"
+    own; is "own: a script that is ${f%%:*}: nothing is started" "1 |" "$RC |$(ls -A "${D%/*}")"; has "own: ${f%%:*}: it is named" "$ERR" "$far/lib/engine/probe.sh"
+    rm -rf "${far:?}/lib/engine/probe.sh"; mv "$far/lib/engine/probe.was" "$far/lib/engine/probe.sh"
+  done
+  is "own: and nothing stays of what was taken" "" "$(compgen -G "${TMPDIR:-/tmp}/copy-wall.*")"
+  for f in ../probe.sh "$P" probe -x.sh ""; do
+    program ''; "$BASH" "$far/lib/engine/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" --script "$f" -- "$D" >/dev/null 2>&1; is "own: no name of a script: [${f##*/}]" 2 "$?"
   done
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
@@ -654,14 +697,16 @@ reopened() (
     printf '%s ' "$says"
   done
 )
-is "reopened: a launcher's folder in a closed place is open, and what is closed in it is not" "allow deny deny allow " \
+# Nothing inside comes from the launcher's folder, so it is as closed as what it lies in.
+is "reopened: a launcher's folder in a closed place is not" "deny deny deny allow " \
   "$(reopened /from /shut/here /shut/here/x /shut/here/sandbox.env /shut/other /from/x -- /shut /shut/here/sandbox.env)"
 is "reopened: nor in the original that is copied" "allow deny allow " "$(reopened /shut/from /here /shut/from/x /shut/from/key/x /here/x -- /shut/from/key /shut)"
-is "reopened: an original in a closed place of the launcher's folder" "allow deny allow deny " \
+is "reopened: an original in a closed place of the launcher's folder" "allow deny deny deny " \
   "$(reopened /shut/here/shut/from /shut/here /shut/here/shut/from/x /shut/here/shut/x /shut/here/x /shut/here/shut/from/key -- /shut /shut/here/shut /shut/here/shut/from/key)"
-is "reopened: and the other way round" "allow deny allow deny " \
+is "reopened: and the other way round" "deny deny allow deny " \
   "$(reopened /shut/from /shut/from/shut/here /shut/from/shut/here/x /shut/from/shut/x /shut/from/x /shut/from/shut/here/sandbox.env -- /shut /shut/from/shut /shut/from/shut/here/sandbox.env)"
-is "reopened: one that is closed itself, by its own name" "allow allow " "$(reopened /from /here /from/x /here/x -- /from /here)"
+is "reopened: one that is closed itself, by its own name" "allow deny " "$(reopened /from /here /from/x /here/x -- /from /here)"
+is "reopened: what runs inside, where the wall's own folder lies in a closed place" "allow deny " "$(reopened /from /here /own/run/x /own/x -- /own)"
 
 # ── A word that comes in two halves ──────────────────────────────────────────
 
@@ -1133,12 +1178,12 @@ for i, src in enumerate(sys.argv[2:]):
   # What the launcher has in its own folder is closed too, and what is odd in there is not said
   # again for each copy.
   cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$TMP/here/"; printf 'DOCKER_CONFIG=/x\n' > "$TMP/here/sandbox.env"; printf 'GITHUB_TOKEN=mine\n' > "$TMP/here/sandbox.local.env"
-  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "$2/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
+  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
   OUT="$("$BASH" "$TMP/here/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: the launcher's own files, and what is set in them" "0 [] " "$RC $OUT $ERR"
-  # Also where that folder lies in a closed place, and so is open again.
+  # Also where that folder lies in a closed place, which it stays, and the wall is there all the same.
   mkdir "$TMP/hidden"; cp -R "$TMP/here" "$TMP/hidden/"; echo mine > "$TMP/hidden/x"
-  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env "$2/../x" 2>/dev/null; source "$2/sandbox-common.sh" && echo "[$GITHUB_TOKEN]"; exit 0'
+  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env "$2/../x" "$2/sandbox-common.sh" 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh" && echo "[$GITHUB_TOKEN]"; exit 0'
   OUT="$("$BASH" "$TMP/hidden/here/copy-wall.sh" --from "$TMP/from" --hide "$TMP/hidden" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/hidden/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: and so where the launcher's folder lies in a closed place" "0 [] " "$RC $OUT $ERR"; rm -rf "${TMP:?}/hidden"
   # Devices: a terminal of the user's, another one's among them, and whatever else there is.
@@ -1299,7 +1344,9 @@ copy() {
   local n=$(( ++RUNS ))
   mkdir -p "$TMP/set/$n.a" "$TMP/set/$n.b"; A="$TMP/set/$n.a/${2##*/}" B="$TMP/set/$n.b/${2##*/}"
   "$BASH" "$1" "$2" "$A" "${@:3}" >"$TMP/a.out" 2>&1; RCA=$?
-  "$BASH" "$WALL" --from "$2" --write "${B%/*}" -- "$BASH" "$1" "$2" "$B" "${@:3}" >"$TMP/b.raw" 2>&1; RC=$?; sed 's/^  | //' "$TMP/b.raw" > "$TMP/b.out"; OUT="$(cat "$TMP/b.out")" ERR=""
+  # The one beside the wall as the launcher has it done, and with that folder closed: nothing may come from there.
+  local -a by=(--hide "$ENGINE_DIR" --script copy-make.sh --); [[ "$1" == "$MAKE" ]] || by=(-- "$BASH" "$1")
+  "$BASH" "$WALL" --from "$2" --write "${B%/*}" "${by[@]}" "$2" "$B" "${@:3}" >"$TMP/b.raw" 2>&1; RC=$?; sed 's/^  | //' "$TMP/b.raw" > "$TMP/b.out"; OUT="$(cat "$TMP/b.out")" ERR=""
 }
 # inside_of <copy>: every name in it with its kind, mode and content, without the times that
 # are of the making, and the index as git reads it. Of git's logs not who made an entry, and so

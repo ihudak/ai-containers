@@ -191,7 +191,7 @@ case "$1" in
       [[ -n "$to" ]] || continue
       [[ "$how" == ro && -e "$from" ]] || bad "a mount that is not read-only, or of nothing: $from:$to:$how"
       case "$to" in
-        /copy-judge.sh) judge="$from" ;;
+        /copy-judge.sh) [[ "$from" == */.sets/.asked.*.lists/judge/copy-judge.sh ]] || bad "copy-judge.sh by a path that somebody could put another one at: $from"; judge="$from" ;;
         /walked) [[ -d "$from" && "$from" == */.sets/.asked.*.lists ]] || bad "lists that are none: $from"; lists="$from" ;;
         /walked/*.own) [[ -d "$lists/${to#/walked/}" ]] || bad "no folder to mount at: $to"; beside+=("$from"$'\t'"$lists/${to#/walked/}") ;;
         "$WS"/*) for p in "${placed[@]}"; do [[ "$p" != *$'\t'"$to" ]] || bad "Duplicate mount point: $to"; done
@@ -1428,7 +1428,8 @@ mkdir "$TMP/paper"; cp -R "$ENG/." "$TMP/paper/"; mv "$TMP/paper/copy-make.sh" "
 printf '#!/usr/bin/env bash\nif [[ -d "$2" ]]; then stat -c %%a "$2" 2>/dev/null || stat -f %%Lp "$2"; ls -A "$2"; rmdir "$2"; fi > "$TMP/folder"\nexec "$BASH" "${0%%/*}/make.sh" "$@"\n' > "$TMP/paper/copy-make.sh"
 says_what "$TMP/paper/make.sh" >> "$TMP/paper/copy-make.sh"
 paper() { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$TMP/walled"\n%s\n' "$1" > "$TMP/paper/copy-wall.sh"; rm -f "${TMP:?}/walled"; }
-through='while [[ "$1" != -- ]]; do shift; done; shift; exec "$@"'
+# As the real one, with --script: the copy-make.sh beside it.
+through='while [[ "$1" != -- ]]; do [[ "$1" != --script ]] || script="$2"; shift; done; shift; exec "$BASH" "${0%/*}/$script" "$@"'
 paper "$through"
 world
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
@@ -1436,7 +1437,7 @@ is "wall: on: the copy is made through it" "0 specs" "$RC $(ls "$P/1")"
 is "wall: on: in a folder that is there, empty, and nobody else's" 700 "$(cat "$TMP/folder")"
 line="$(tr '\n' ' ' < "$TMP/walled")"
 is "wall: what it is handed: where to write, and whose the container is" \
-  "--from $O/specs --write $P/1/specs --write $P/.sets/1/container/specs --hide $SANDBOX_COPIES_DIR --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner -- $BASH $TMP/paper/copy-make.sh $O/specs $P/1/specs --for-container=$P/.sets/1/container/specs " \
+  "--from $O/specs --write $P/1/specs --write $P/.sets/1/container/specs --hide $SANDBOX_COPIES_DIR --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner --script copy-make.sh --here-id $(p_dev_ino "$TMP/paper") -- $O/specs $P/1/specs --for-container=$P/.sets/1/container/specs " \
   "$(sed "s|\(copying=bookstore/$OUT\) [^ ]*|\1 N|" <<< "$line")"
 rm -f "${TMP:?}/walled"
 ENG="$TMP/paper" SANDBOX_COPIES_WALL="" lib 'copies_hold 2; copies_ensure 2 "$1/specs" /workspace/specs' "$O"
@@ -1776,6 +1777,19 @@ is "judge_fails: DONE on the wrong stream is none" "2|1" "$OUT"
 says "judge_fails: what it said there is the reason" "x??odd?name"
 ENG="$TMP/loud" lib 'copies_judge 1'
 is "judge_fails: nor is it passed on as a record" "1|" "$RC|$(piped | grep -E '^(bookstore|specs)\|DONE')"
+
+# It is taken out of the launcher's folder, and that has to be the one that this began with. A link in its
+# place is somebody else's word for what is unfinished.
+world 1
+lib '_copies_here_id="1 2"; copies_judge 1'
+is "judge_taken: out of another folder than at the start: nothing is judged" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
+[[ "$OUT" == *"$ENG/copy-judge.sh cannot be taken"* ]] && pass "judge_taken: and that is the reason" || fail "judge_taken: and that is the reason: $OUT"
+cp "$ENG/copy-judge.sh" "$TMP/judge.elsewhere"; mkdir "$TMP/by-link"; cp -R "$ENG/." "$TMP/by-link/"; ln -sf "$TMP/judge.elsewhere" "$TMP/by-link/copy-judge.sh"
+ENG="$TMP/by-link" lib 'copies_judge 1'
+is "judge_taken: a link in its place: nothing is judged" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
+ln -s "$ENG" "$TMP/linked-engine"; ENG="$TMP/linked-engine" lib 'copies_judge 1'
+is "judge_taken: an engine that is reached through a link is one like any other" "" "$(awk -F'\t' '$2 == "WORK" && $4 == "unread"' <<< "$OUT")"
+is "judge_taken: and nothing stays" "" "$(compgen -G "$P/.sets/.asked.*")"
 
 # Two originals that had the same place in the container, as after a new SPECS_PATH.
 world 1

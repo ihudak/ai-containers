@@ -128,7 +128,8 @@ look() {
         IFS=: read -r from to how <<< "$2"; shift 2
         [[ "$how" == ro && -e "$from" ]] || bad "a look with a mount that is not read-only, or of nothing: $from:$to:$how"
         case "$to" in
-          /copy-judge.sh) cp "$from" "$vm/copy-judge.sh" ;;
+          /copy-judge.sh) [[ "$from" == */.sets/.asked.*.lists/judge/copy-judge.sh ]] || bad "copy-judge.sh by a path that somebody could put another one at: $from"
+            cp "$from" "$vm/copy-judge.sh"; chmod u+w "$vm/copy-judge.sh" ;;
           /walked) mkdir "$vm/walked"           # each with the place of its copy at its end
             for a in "$from"/*.own; do [[ ! -d "$a" ]] || mkdir "$vm/walked/${a##*/}"; done
             for a in "$from"/*.found "$from"/*.later; do
