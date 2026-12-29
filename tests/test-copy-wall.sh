@@ -465,7 +465,8 @@ NAMED
     for f in "" /probe.sh /copy-wall.sh; do docker run --rm --network none --mount "type=bind,\"source=$far/lib/engine$f\",target=/x,readonly" --entrypoint true ai-containers-seed; done
     back lib; own; has "own: nor what docker still shows there" "$RC $OUT" "0 ours, in "; is "own: nor anything of theirs then" "" "$(grep THEIRS <<< "$OUT$ERR")"
   fi
-  own; is "own: what is taken" "bash-floor.sh copy-wall.sh probe.sh sandbox-common.sh tools-lib.sh" "$(sed -n 's/^-r--r--r-- .* //p' <<< "$OUT" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  # Behind the mode ls puts a dot with SELinux, and an @ or a + for attributes and ACLs.
+  own; is "own: what is taken" "bash-floor.sh copy-wall.sh probe.sh sandbox-common.sh tools-lib.sh" "$(sed -n 's/^-r--r--r--[.+@]* .* //p' <<< "$OUT" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   is "own: nobody can write there" "" "$(grep 'can write there' <<< "$OUT")"
   has "own: what is said names the user's folder" "$ERR" "$far/lib/engine/probe.sh: line 1: no_such_program_at_all"
   id="$(stat -c '%d %i' "$far/lib/engine")"

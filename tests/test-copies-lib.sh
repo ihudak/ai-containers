@@ -1138,7 +1138,8 @@ for a in "$@"; do case "$a" in --for-container=*) mkdir -p "${a#*=}"; echo half 
 mkdir -p "$to"; echo half > "$to/half"; kill -KILL $$
 CUT
 world
-ENG="$TMP/cut" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+# Without the wall: where one of a Mac was killed, the set is put aside until the next start, as it has to be.
+ENG="$TMP/cut" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "half_copy: copy-make.sh killed: this very launch removes both" "137|" "$RC|$(compgen -G "$P/1/specs"; compgen -G "$P/.sets/1/*specs"; compgen -G "$P/.sets/1/*/specs")"
 
 hooked; rm -rf "${P:?}/1/hooked"; echo old > "$FOR/config"
@@ -1257,8 +1258,9 @@ ls "${dirs[1]%/*}/../.sets/1" > "$TMP/records"
 printf 'NOTE: a file \033]52;c;ZXZpbA==\007 of an agent\nERROR: no\n' >&2
 exit 1
 GIVEN
+# Without the wall, out of which this one could not write what it was given.
 world
-ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: copy-make.sh gets both folders, empty and for the user alone" "0 700|0 700" "$(paste -sd '|' - < "$TMP/given")"
 is "ensure: and the record is there before them" "container launch making.specs" "$(paste -sd ' ' - < "$TMP/records")"
 says "ensure: nothing that it says commands the terminal" "NOTE: a file ?]52;c;ZXZpbA==? of an agent" "ERROR: no"
