@@ -115,7 +115,10 @@ directory.
   the old ones in `~/.ai-containers/.restored/`. The agent itself could not write
   there: the container was refused, except with Docker Desktop on a Mac, which
   cannot check that. Now a missing folder stops the launch, and the launcher writes
-  only into the folder that it looked at. What stays open is in `docs/security.md`.
+  only into the folder that it looked at. With Docker Desktop on Windows (WSL),
+  Docker makes the folders all the same. There a `WARNING:` names them when the
+  second container has ended, with the command that removes them, and a launch that
+  finds them says how they came there. What stays open is in `docs/security.md`.
   This was so in every release so far. To have it, update this repository and run `./sync-to-projects.sh`. If git
   says the sentence above in one of your repositories, no container is running, and
   both are empty folders: `rmdir .git/commondir .git/config.worktree`.
