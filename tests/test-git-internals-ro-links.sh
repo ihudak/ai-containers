@@ -35,10 +35,10 @@ mkdir -p "$L354" "$M354" && printf 'mine\n' > "$M354/profile" && "${G[@]}" init 
   && cp "$L354/a/.git/HEAD" "$L354/nw/.git/HEAD" \
   || { printf 'SCAFFOLD-FAILED: G354\n'; exit 1; }
 go354
-# Six lie right in it. Which five of them are named is by the order of the disk.
-l354="$(of354 "$L354/nw/.git" "$note354")"; n354=0
-for x in config refs objects info hooks packed-refs; do [[ "$l354" != *[\ \(]"$x -> $L354/a/.git/$x, "* ]] || n354=$(( n354 + 1 )); done
-[[ "$LAUNCH_RC" == 0 && "$n354" == 5 && "$l354" == *', and 2 more)' ]] \
+# Six lie right in it and five are named: which five is the order in which the file system lists them.
+a354="$(of354 "$L354/nw/.git" "$note354")" named354=0
+for x in config refs objects info hooks packed-refs; do [[ "$a354" != *"$x -> $L354/a/.git/$x,"* ]] || named354=$(( named354 + 1 )); done
+[[ "$LAUNCH_RC" == 0 && "$named354" == 5 && "$a354" == *', and 2 more)' ]] \
   && pass "G354 a launch names the links it finds in a .git, with where they lead" \
   || fail "G354 the first launch (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$note354" | cut -c1-700))"
 [[ -z "$(of354 "$L354/a/.git" "$note354")" && -z "$(of354 "$L354/old/.git" "$note354")" && -z "$warn354" ]] \
