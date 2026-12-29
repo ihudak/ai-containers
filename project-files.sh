@@ -77,10 +77,6 @@ _proj_read() {
 # _proj_write SRC FILE PERMS — put SRC's bytes at FILE with PERMS (rwx string).
 _proj_write() {
   local src="$1" f="$2" p="$3" t um=0 x="" c i
-  if ! _proj_dest_same; then
-    printf 'ERROR: %s is no longer the directory this run started in (renamed, or replaced by a link); not writing %s\n' "$_proj_dest" "$f" >&2
-    return 1
-  fi
   t="$(mktemp -u "$(dirname "$f")/.$(basename "$f").XXXXXX")" || return 1
   # Read and write bits through the umask of the create; execute bits after.
   for (( i = 0; i < 9; i++ )); do
@@ -91,6 +87,11 @@ _proj_write() {
       *)     [[ "$c" == [xst] ]] && x+="${x:+,}$(printf '%s' ugo | cut -c$(( i / 3 + 1 )))+x" ;;
     esac
   done
+  # Right before the create, with nothing in between that starts a program.
+  if ! _proj_dest_same; then
+    printf 'ERROR: %s is no longer the directory this run started in (renamed, or replaced by a link); not writing %s\n' "$_proj_dest" "$f" >&2
+    return 1
+  fi
   # noclobber: O_EXCL on a name that does not exist, so a file or a link put
   # there meanwhile fails the create. An existing FIFO or device (or a link to
   # one) is opened without O_EXCL — bash allows that — but the name is a
@@ -508,53 +509,96 @@ proj_untilde() {
   if [[ "$1" == "~" || "$1" == "~/"* ]]; then printf '%s%s' "$HOME" "${1:1}"; else printf '%s' "$1"; fi
 }
 
-# proj_workdir_of DOT OUTVAR — the project of the setup DOT (a .ai-containers) that lies in
+# proj_workdir_said DOT OUTVAR — the project of the setup DOT (a .ai-containers) that lies in
 # a folder of its own, as its sandbox.local.env has it: an absolute path, or one with ~,
 # that is not the folder of DOT itself. 1, OUTVAR untouched, where the setup is in its
-# project, or works in a repo volume (@name), and where the file came with a repository.
-proj_workdir_of() {
+# project, or works in a repo volume (@name). Whoever wrote that: see proj_workdir_of().
+proj_workdir_said() {
   local _pw_v=""
-  # Asked of the text first: the loader costs a shell for each setup.
-  [[ -f "$1/sandbox.local.env" ]] && LC_ALL=C grep -q SANDBOX_WORKDIR "$1/sandbox.local.env" 2>/dev/null || return 1
+  # Asked of the text first: the loader costs a shell for each setup. The comment that the
+  # wizard puts into each file has the name as well.
+  [[ -f "$1/sandbox.local.env" ]] && LC_ALL=C grep -qa '^[^#]*SANDBOX_WORKDIR=' "$1/sandbox.local.env" 2>/dev/null || return 1
   _proj_loader "$script_dir" "$1/sandbox.local.env" local SANDBOX_WORKDIR _pw_v || return 1
   # shellcheck disable=SC2088  # a literal ~
   [[ "$_pw_v" == /* || "$_pw_v" == "~" || "$_pw_v" == "~/"* ]] || return 1
-  [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] && ! _proj_brought "$1" || return 1
+  [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] || return 1
   printf -v "$2" '%s' "$_pw_v"
 }
-# _proj_brought DOT — 0 where git has the sandbox.local.env of DOT, in any repository that
-# it lies in: DOT itself, the folder it is in, or one further up; not the nearest alone,
-# since an agent can make a .git in between. Also where that cannot be known, and where DOT
-# is a link. DOT itself can have been moved away by now. The file is to be this machine's alone, but a branch can bring one (git add
-# -f), and then the folder it names is the choice of whoever wrote the branch, and not a
-# tie to go by. git is asked for that one name, in letters of either case, since a disk can
-# have one file for them all; it folds a to z alone, whatever the language. Such a disk has
-# it for a few other letters too, so there all names are looked at (as copy-judge.sh does).
+# proj_workdir_of DOT OUTVAR — the same, and 1 also where that file came with a repository.
+proj_workdir_of() {
+  local _po_v=""
+  proj_workdir_said "$1" _po_v && ! _proj_brought "$1" || return 1
+  printf -v "$2" '%s' "$_po_v"
+}
+# _proj_brought DOT [NAME] — 0 where git has the file NAME of DOT, sandbox.local.env where
+# none is given, in any repository that it lies in: DOT itself, the folder it is in, or one
+# further up; not the nearest alone, since an agent can make a .git in between. Also where
+# that cannot be known, and where DOT is a link; _proj_brought_why says which. DOT itself can
+# have been moved away by now. sandbox.local.env is to be this machine's alone, but a branch
+# can bring one (git add -f), and then the folder it names is the choice of whoever wrote the
+# branch, and not a tie to go by. git is asked for that one name, in letters of either case,
+# but it folds a to z alone. A disk that ignores case has one file, and one folder on the way,
+# for more spellings than that, as cafe with an accent in either case. So there each path that
+# git has and that can end in this name is asked of the disk itself.
+_proj_brought_why=""
 _proj_brought() {
-  local way rel=sandbox.local.env gd="" cdir="" rc folds="" same
-  way="$1"
-  if [[ ! -e "$1" && ! -L "$1" ]]; then way="${1%/*}" rel="${1##*/}/$rel"; fi
-  [[ ! -L "$1" ]] && way="$(cd -P -- "${way:-/}" 2>/dev/null && pwd -P)" && [[ -n "$way" ]] || return 0
-  [[ ! "$1/SANDBOX.LOCAL.ENV" -ef "$1/sandbox.local.env" ]] || folds=1
+  local name="${2:-sandbox.local.env}" way rel gd="" cdir="" rc folds="" there=1 f n
+  local -a listed=()
+  way="$1" rel="$name" _proj_brought_why="git has that file"
+  if [[ ! -e "$1" && ! -L "$1" ]]; then way="${1%/*}" rel="${1##*/}/$rel" there="" folds=1; fi
+  if [[ -L "$1" ]] || ! way="$(cd -P -- "${way:-/}" 2>/dev/null && pwd -P)" || [[ -z "$way" ]]; then
+    _proj_brought_why="whether git has that file cannot be told: its folder is a link, or cannot be entered"; return 0
+  fi
+  [[ ! "$1/$(LC_ALL=C tr '[:lower:]' '[:upper:]' <<<"$name")" -ef "$1/$name" ]] || folds=1
   while :; do
     rc=0; _proj_gitdir "$way" gd || rc=$?
-    (( rc != 2 )) || return 0
+    if (( rc == 2 )); then _proj_unknown "$way"; return 0; fi
     if (( rc == 0 )); then
-      _proj_common "$gd" cdir || return 0
+      _proj_common "$gd" cdir || { _proj_why="its commondir cannot be read"; _proj_unknown "$way"; return 0; }
       rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal)$rel" || rc=$?
-      (( rc == 1 )) || return 0
+      (( rc != 0 )) || return 0
+      if (( rc != 1 )); then _proj_unknown "$way"; return 0; fi
       if [[ -n "$folds" ]]; then
         rc=0; _proj_index_tracks "$gd" "$cdir" ":(top)" || rc=$?
-        if (( rc != 1 )); then
-          (( rc == 0 )) && [[ -n "$_proj_tracked" ]] || return 0
-          same="$(LC_ALL=C sed $'s/\xc5\xbf/s/g; s/\xe2\x84\xaa/k/g; s/\xe2\x80[\x8c-\x8f\xaa-\xae]//g; s/\xe2\x81[\xaa-\xaf]//g; s/\xef\xbb\xbf//g' <<<"$_proj_tracked" \
-            | LC_ALL=C grep -cxiF -- "$rel")" || true
-          [[ "$same" == 0 ]] || return 0
+        if (( rc == 2 )) || { (( rc == 0 )) && [[ -z "$_proj_tracked" ]]; }; then _proj_unknown "$way"; return 0; fi
+        if (( rc == 0 )); then
+          mapfile -t listed <<<"$_proj_tracked"
+          # The numbers of the lines whose last part can be that name on some disk: a long s,
+          # and letters that take no room, count there. git puts an odd name in quotes; one
+          # of those is not asked about, and so cannot be told.
+          while read -r n; do
+            f="${listed[n-1]}"
+            if [[ "$f" == '"'* ]]; then _proj_why="its index has a name like it with odd letters"; _proj_unknown "$way"; return 0; fi
+            if [[ -n "$there" ]]; then [[ ! "$way/$f" -ef "$1/$name" ]] || return 0
+            # DOT is gone, and with it the file: then by the folder that it was in.
+            else
+              f="/$f"; f="${f%/*}"
+              [[ ! "$way${f%/*}/" -ef "${1%/*}/" ]] || return 0
+            fi
+          done < <(LC_ALL=C sed $'s/\xc5\xbf/s/g; s/\xe2\x84\xaa/k/g; s/\xe2\x80[\x8c-\x8f\xaa-\xae]//g; s/\xe2\x81[\xaa-\xaf]//g; s/\xef\xbb\xbf//g; s/"$//; s,.*/,,' <<<"$_proj_tracked" \
+                     | LC_ALL=C grep -naxiF -- "$name" | LC_ALL=C sed 's/:.*//')
         fi
       fi
     fi
-    [[ -n "$way" ]] || return 1
+    if [[ -z "$way" ]]; then _proj_brought_why=""; return 1; fi
     rel="${way##*/}/$rel"; way="${way%/*}"
+  done
+}
+_proj_unknown() { printf -v _proj_brought_why 'whether git has that file cannot be told, at %q: %s' "${1:-/}" "${_proj_why:-its git directory cannot be read}"; }
+
+# proj_holds OUTER INNER: 0 when INNER, which need not be there yet, is the folder OUTER or
+# lies in it. The file system is asked, on each step up from the nearest folder that is
+# there, taken without links: by the text of a path, a link into OUTER lies outside, and so
+# does the second path that a Mac has for each of its folders.
+proj_holds() {
+  local way="$2" phys
+  while [[ -n "$way" && ! -d "$way" ]]; do way="${way%/*}"; done
+  phys="$(cd -P -- "${way:-/}" 2>/dev/null && pwd -P)" || return 1
+  way="${phys%/}"
+  while :; do
+    [[ ! "${way:-/}" -ef "$1" ]] || return 0
+    [[ -n "$way" ]] || return 1
+    way="${way%/*}"
   done
 }
 
@@ -709,9 +753,10 @@ proj_git_rules() {
   printf '%s\n' "${_proj_private[@]}" "${_proj_private_too[@]}"
 }
 
-# proj_git_write DOT FORM — writes DOT/.gitignore anew for that form, or with "nothing" as a
-# setup without one has it. Lines of the user's own stay, in front of the private names,
-# which nothing may let through. 1 where it cannot be written.
+# proj_git_write DOT FORM [is] — writes DOT/.gitignore anew for that form, or with "nothing"
+# as a setup without one has it. Lines of the user's own stay, in front of the private names,
+# which nothing may let through. 1 where it cannot be written. With is nothing is written: 0
+# where the file is so already.
 proj_git_write() {
   local dot="$1" form="$2" tmpd perms f rc=0
   tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 1
@@ -728,7 +773,8 @@ proj_git_write() {
     proj_git_rules "$form" | awk -v own="$tmpd/own" -v first="${_proj_private[0]}" '
       $0 == first { while ((getline l < own) > 0) print l } { print }' > "$tmpd/new"
   fi
-  _proj_write "$tmpd/new" "$dot/.gitignore" "$perms" || rc=1
+  if [[ "${3:-}" == is ]]; then cmp -s "$tmpd/new" "$tmpd/read" || rc=1
+  else _proj_write "$tmpd/new" "$dot/.gitignore" "$perms" || rc=1; fi
   rm -rf "$tmpd"
   return "$rc"
 }

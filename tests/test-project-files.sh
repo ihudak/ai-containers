@@ -506,6 +506,13 @@ done
 rm -f "$E/sandbox.local.env"; mkfifo "$E/sandbox.local.env"
 got="$(timeout 10 bash -c 'source "$1/version.sh"; source "$1/project-files.sh"; script_dir="$1"; proj_workdir_of "$2" got; echo $?' _ "$REPO_DIR" "$E")"
 check "  … nor waits for a pipe in the place of the file" '[[ "$got" == 1 ]]' "got '$got'"
+# Each setup is looked at like this, so the loader, which costs a shell, is asked only where a
+# line sets it. The comment of the wizard's has the name too.
+printf '#   SANDBOX_WORKDIR=~/dev/x\n # export SANDBOX_WORKDIR=/y\nSANDBOX_MODE=open\n' > "$TMP/plain"; rm -f "$E/sandbox.local.env"; cp "$TMP/plain" "$E/sandbox.local.env"
+( _proj_loader() { echo asked >> "$TMP/asked"; return 1; }; wd ) > /dev/null
+check "  … and a file whose comments alone name it costs no shell" '[[ ! -e "$TMP/asked" ]]'
+printf '\t export  SANDBOX_WORKDIR=%s\n' "$TMP/shop" >> "$E/sandbox.local.env"
+check "  … where a line behind them sets it, that is seen" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
 rm -f "$E/sandbox.env" "$E/sandbox.local.env"
 # A file that git has is the word of whoever wrote the branch. A disk that ignores case has
 # one file for all spellings, so the index is asked in all of them; and in Turkish, where the
@@ -540,14 +547,35 @@ if command -v git >/dev/null; then
   mkdir "$TMP/mono/a[b]/.git"
   check "  … also where a .git that is none lies between, as an agent can make one" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
   rmdir "$TMP/mono/a[b]/.git"
-  # A disk that ignores case, as a Mac's, takes other letters for these as well: a second name
-  # of the file stands for one here.
+  # A disk that ignores case, as a Mac's, takes other letters for these as well: second names
+  # of the file stand for that here.
   git -C "$TMP/mono" update-index --force-remove "a[b]/.ai-containers/sandbox.local.env"
   git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,a[b]/.ai-containers/"$'\xc5\xbf'"andbox.local.env"
   check "  … a name with a long s is another file on this disk" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
-  ln "$E/sandbox.local.env" "$E/SANDBOX.LOCAL.ENV"
+  ln "$E/sandbox.local.env" "$E/SANDBOX.LOCAL.ENV"; ln "$E/sandbox.local.env" "$E/"$'\xc5\xbf'"andbox.local.env"
   check "  … and this one where the disk ignores case" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
-  rm -f "$E/SANDBOX.LOCAL.ENV"
+  rm -f "$E/SANDBOX.LOCAL.ENV" "$E/"$'\xc5\xbf'"andbox.local.env"
+  git -C "$TMP/mono" update-index --force-remove "a[b]/.ai-containers/"$'\xc5\xbf'"andbox.local.env"
+  # So it does with a folder on the way, for letters that git takes for two (an accent in
+  # either case): one folder on the disk, and two in the index. A link stands for that here.
+  EC="$E"; E="$TMP/mono/caf"$'\xc3\xa9'"/.ai-containers"; mkdir -p "$E"; ln -s "caf"$'\xc3\xa9' "$TMP/mono/caf"$'\xc3\x89'
+  printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"; ln "$E/sandbox.local.env" "$E/SANDBOX.LOCAL.ENV"
+  check "  … a folder with an accent is taken where git has nothing of it" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,caf"$'\xc3\x89'"/.ai-containers/sandbox.local.env"
+  check "  … and not where git has it with that accent in the other case, on a disk that ignores case" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  # who <dot> [<name>]: what _proj_brought says of it, and why
+  # shellcheck disable=SC2034,SC2154  # read and set by _proj_brought
+  who() { local script_dir="$REPO_DIR"; _proj_brought "$@"; printf '%s|%s' "$?" "$_proj_brought_why"; }
+  check "  … nor for another file of it than the one that git has" '[[ "$(who "$E" runme.sh)" == "1|" && "$(who "$E")" == "0|git has that file" ]]' "$(who "$E" runme.sh) $(who "$E")"
+  mv "$E" "$TMP/moved-dot"
+  check "  … nor once the setup was moved away by hand" '[[ "$(who "$E")" == "0|git has that file" ]]' "$(who "$E")"
+  mv "$TMP/moved-dot" "$E"; git -C "$TMP/mono" update-index --force-remove "caf"$'\xc3\x89'"/.ai-containers/sandbox.local.env"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,x\"y/.ai-containers/sandbox.local.env"
+  check "  … nor where git has one behind odd letters, which it prints in quotes" '[[ "$(who "$E")" == "0|whether git has that file cannot be told, at "*"odd letters" ]]' "$(who "$E")"
+  git -C "$TMP/mono" update-index --force-remove "x\"y/.ai-containers/sandbox.local.env"
+  mv "$TMP/mono/.git" "$TMP/mono.git"; ln -s "$TMP/mono.git" "$TMP/mono/.git"
+  check "  … and where it cannot be told, that is said, with the place" '[[ "$(who "$E")" == "0|whether git has that file cannot be told, at $TMP/mono: its .git is a link, which is not followed" ]]' "$(who "$E")"
+  rm "$TMP/mono/.git"; mv "$TMP/mono.git" "$TMP/mono/.git"; E="$EC"
   rm -rf "${TMP:?}/mono/.git"; git init -q "$E"; git -C "$E" update-index --add --cacheinfo "100644,$blob,sandbox.local.env"
   check "  … nor where .ai-containers is a repository of its own that has it" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
   rm -rf "${E:?}/.git"; mv "$E" "$TMP/real-dot"; ln -s "$TMP/real-dot" "$E"
