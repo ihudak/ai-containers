@@ -4,7 +4,8 @@
 # Prompts for image name, project location, container group (picked from the
 # existing groups or named anew, with optional from-which-group bootstrap),
 # CPU/memory limits, and extra mounts. Then
-# copies the shared .ai-containers infrastructure into the project, registers
+# copies the shared .ai-containers infrastructure into the project, or into a
+# folder of its own beside it (asked at a terminal; --separate, --in-project), registers
 # it in projects.conf, and writes a ready-to-run runme.sh launcher modelled on
 # ihudak-claude-plugins/.ai-containers/claude-plugins.sh.
 #
@@ -196,6 +197,116 @@ default_image_name() {
   printf '%s-ai-container' "${base:-project}"
 }
 
+# ── Where the container files go ──
+# In a setup of its own folder, <folder>/.ai-containers, sandbox.local.env names the project
+# by SANDBOX_WORKDIR, and that line alone ties the two. projects.conf has <folder>.
+
+# init_tilde PATH: PATH with ~ for the home folder, as the questions show it.
+init_tilde() {
+  if [[ "$1" == "$HOME" || "$1" == "$HOME"/* ]]; then printf '~%s' "${1#"$HOME"}"; else printf '%s' "$1"; fi
+}
+
+# init_holds OUTER INNER: 0 when INNER, which need not be there yet, is the folder OUTER or
+# lies in it. The file system is asked, on each step up from the nearest folder that is
+# there, taken without links: by the text of a path, a link into OUTER lies outside.
+init_holds() {
+  local way="$2" phys
+  while [[ -n "$way" && ! -d "$way" ]]; do way="${way%/*}"; done
+  phys="$(cd -P -- "${way:-/}" 2>/dev/null && pwd -P)" || return 1
+  way="${phys%/}"
+  while :; do
+    [[ ! "${way:-/}" -ef "$1" ]] || return 0
+    [[ -n "$way" ]] || return 1
+    way="${way%/*}"
+  done
+}
+
+# init_folder_proposal PROJECT: the folder that is offered for its container files:
+# workspace/<project> beside the project, or, in a repository, beside that, since the files
+# are to be in none. A neighbour whose container files are in a folder of its name gives the
+# pattern. A name that another project has taken gets a number.
+init_folder_proposal() {
+  local p="$1" name dir="" top r wd way n
+  name="${p##*/}"
+  while LC_ALL=C IFS= read -r r; do
+    proj_workdir_of "$r/.ai-containers" wd || continue
+    wd="$(proj_untilde "$wd")"; wd="${wd%/}"
+    if [[ "${r##*/}" == "${wd##*/}" && "${wd%/*}/" -ef "${p%/*}/" ]]; then dir="${r%/*}"; break; fi
+  done < <(proj_roots "$projects_conf")
+  if [[ -z "$dir" ]]; then
+    # A repository of the whole home folder (one's settings, say) holds everything, so it is none.
+    top="$p" way="$p"
+    while [[ -n "$way" && ! "$way" -ef "$HOME" ]]; do
+      if [[ -e "$way/.git" || -L "$way/.git" ]]; then top="$way"; fi
+      way="${way%/*}"
+    done
+    dir="${top%/*}/workspace"
+    if init_holds "$p" "$dir"; then dir="${top%/*}/containers"; fi
+    way="$dir"
+    while [[ -n "$way" && ! -e "$way" ]]; do way="${way%/*}"; done
+    if [[ ! -d "${way:-/}" || ! -w "${way:-/}" ]]; then dir="$HOME/workspace"; fi
+  fi
+  r="$dir/$name"
+  for (( n = 2; n <= 99; n++ )); do
+    if [[ ! -e "$r/.ai-containers" && ! -L "$r/.ai-containers" ]] \
+       || { proj_workdir_of "$r/.ai-containers" wd && [[ "$(proj_untilde "$wd")" -ef "$p" ]]; }; then break; fi
+    r="$dir/$name-$n"
+  done
+  printf '%s' "$r"
+}
+
+# init_folder_refused PROJECT FOLDER: says why, and succeeds, when the container files of
+# PROJECT may not go into FOLDER, an absolute path. Nothing is made.
+init_folder_refused() {
+  local p="$1" f="$2" dot="$2/.ai-containers" way c wd=""
+  local -a set_dirs=("${SANDBOX_COPIES_DIR:-$HOME/ai-containers-copies}")
+  if [[ "$f" == *[$'\n\r']* ]]; then
+    printf '  ERROR: the name of the folder has a line break in it, which no setting can hold.\n' >&2; return 0
+  fi
+  if [[ -L "$f" ]]; then
+    printf '  ERROR: %s is a link, which can lead elsewhere the next time; give the folder itself.\n' "$f" >&2; return 0
+  fi
+  if [[ -e "$f" && ! -d "$f" ]]; then printf '  ERROR: %s is not a folder.\n' "$f" >&2; return 0; fi
+  if init_holds "$p" "$f"; then
+    printf '  ERROR: %s lies in the project, %s, where an agent could write it.\n' "$f" "$p" >&2; return 0
+  fi
+  if init_holds "$HOME/.ai-containers" "$f"; then
+    printf '  ERROR: %s lies in %s/.ai-containers, where every group lives.\n' "$f" "$HOME" >&2; return 0
+  fi
+  if init_dest_refused "$f"; then return 0; fi
+  if init_holds "$f" "$p"; then
+    printf '  ERROR: %s holds the project, %s; the container files need a folder beside it.\n' "$f" "$p" >&2; return 0
+  fi
+  # The copies: a launch makes none where their folder and that of the launcher lie one in the
+  # other (copies-lib.sh: `_copies_apart()`), and what lies in a copy goes with it.
+  if [[ -f "$HOME/.ai-containers/copies-dirs.conf" ]]; then
+    while LC_ALL=C IFS= read -r c || [[ -n "$c" ]]; do [[ "$c" != /* ]] || set_dirs+=("$c"); done < "$HOME/.ai-containers/copies-dirs.conf"
+  fi
+  for c in "${set_dirs[@]}"; do
+    c="$(proj_untilde "$c")"; c="${c%/}"
+    [[ "$c" == /?* ]] || continue
+    if [[ "$f/" == "$c"/* ]] || init_holds "$c" "$f" || { [[ -d "$c" ]] && init_holds "$f" "$c"; }; then
+      printf '  ERROR: %s and the folder for the copies, %s, lie one in the other.\n' "$f" "$c" >&2; return 0
+    fi
+  done
+  way="$f"
+  while [[ -n "$way" ]]; do
+    if [[ -e "$way/.sets/project" ]]; then
+      printf '  ERROR: %s lies in a folder for the copies, %s.\n' "$f" "$way" >&2; return 0
+    fi
+    way="${way%/*}"
+  done
+  if [[ -e "$dot" || -L "$dot" ]]; then
+    if ! proj_workdir_of "$dot" wd; then
+      printf '  ERROR: %s has container files of its own (%s).\n' "$f" "$dot" >&2; return 0
+    fi
+    if [[ ! "$(proj_untilde "$wd")" -ef "$p" ]]; then
+      printf '  ERROR: %s has the container files of %s.\n' "$f" "$(proj_untilde "$wd")" >&2; return 0
+    fi
+  fi
+  return 1
+}
+
 # SOURCING GUARD — placed AFTER the globals above and BEFORE the first
 # interactive prompt, deliberately. A sourcing caller (migrate-runme.sh) needs
 # emit_launcher() *and* script_dir/projects_conf, but must not run the wizard:
@@ -226,6 +337,32 @@ if ! command -v rsync >/dev/null 2>&1; then
   exit 1
 fi
 host_checkout_preflight "$script_dir" || exit 1
+
+# ── Arguments ─────────────────────────────────────────────────────────────────
+# ./project-init.sh [--in-project | --separate[=<folder>]] [path] [name]
+
+init_usage_error() {
+  printf 'ERROR: %s\n' "$1" >&2
+  printf '       ./project-init.sh [--in-project | --separate[=<folder>]] [path] [name]\n' >&2
+  exit 1
+}
+where="" folder_given=""              # where: in-project, separate, or empty: it is asked
+init_rest=()
+for a in "$@"; do
+  case "$a" in
+    --in-project) [[ -z "$where" || "$where" == in-project ]] || init_usage_error "--in-project and --separate: only one of them"; where=in-project ;;
+    --separate|--separate=*)
+      [[ "$where" != in-project ]] || init_usage_error "--in-project and --separate: only one of them"
+      where=separate
+      if [[ "$a" == *=* ]]; then
+        folder_given="${a#*=}"
+        [[ -n "$folder_given" ]] || init_usage_error "--separate= has no folder behind it"
+      fi ;;
+    -?*) init_usage_error "there is no option $a" ;;
+    *) init_rest+=("$a") ;;
+  esac
+done
+set -- ${init_rest[@]+"${init_rest[@]}"}
 
 
 # ── Prompt helpers ─────────────────────────────────────────────────────────────
@@ -345,6 +482,108 @@ while true; do
   fi
   printf '  ERROR: path does not exist: %s\n' "$expanded_path" >&2
 done
+
+# ── 1b. Where the container files go ───────────────────────────────────────────
+# setup_root is the folder that .ai-containers goes into, and the one that is registered:
+# the project, or a folder of its own. workdir is what its sandbox.local.env then says of
+# the project. A question is asked only at a terminal, so that a script that pipes its
+# answers in gets what it always got.
+
+setup_root="$project_path" workdir=""
+
+# init_workdir_reads VALUE: sandbox.local.env can say that: the loader reads it back as it is.
+init_workdir_reads() {
+  local t got=""
+  [[ "$1" != *$'\n'* ]] && t="$(mktemp)" && [[ -n "$t" ]] || return 1
+  printf 'SANDBOX_WORKDIR=%s\n' "$1" > "$t"
+  _proj_loader "$script_dir" "$t" local SANDBOX_WORKDIR got || got=""
+  rm -f "$t"
+  [[ "$got" == "$1" ]]
+}
+
+# init_take_folder FOLDER: the container files go into that folder, an absolute path; 1,
+# said, where it is refused. One that has them already is set up again, and goes on naming
+# the project as it does.
+init_take_folder() {
+  if init_folder_refused "$project_path" "$1"; then return 1; fi
+  setup_root="$1" workdir="$project_path"
+  proj_workdir_of "$1/.ai-containers" workdir || true
+}
+# init_folder_typed FOLDER: the same for one as it was typed.
+init_folder_typed() {
+  local f
+  if ! f="$(proj_logical "$(expand_path "$1")")"; then
+    printf '  ERROR: "%s" holds a . or .. where it does not exist yet; give it without them.\n' "$1" >&2; return 1
+  fi
+  init_take_folder "$f"
+}
+# init_set_up_at FOLDER: says that the files of the project are in that folder, and goes on there.
+init_set_up_at() {
+  printf 'The container files of %s are in %s. ./project.sh mv moves them.\n' "$project_path" "$1/.ai-containers"
+  init_take_folder "$1"
+}
+
+setups=()                             # the setups that the project has elsewhere
+if [[ -e "$project_path/.ai-containers" || -L "$project_path/.ai-containers" ]]; then
+  if proj_workdir_of "$project_path/.ai-containers" workdir; then
+    # What was given is the folder of a setup, and not the project.
+    project_path="$(proj_untilde "$workdir")"
+    if [[ "$where" == in-project ]]; then
+      printf 'ERROR: %s has the container files of %s; give that one for --in-project.\n' "$setup_root" "$project_path" >&2; exit 1
+    elif [[ -n "$folder_given" ]]; then
+      printf 'ERROR: %s has the container files of %s already. To move them: ./project.sh mv\n' "$setup_root" "$project_path" >&2; exit 1
+    fi
+    [[ -d "$project_path" ]] || printf 'NOTE: the project of these container files, %s, is not there. SANDBOX_WORKDIR in sandbox.local.env names it.\n' "$workdir"
+  elif [[ "$where" == separate ]]; then
+    folder_proposed="$folder_given"; [[ -n "$folder_proposed" ]] || folder_proposed="$(init_folder_proposal "$project_path")"
+    printf 'ERROR: the container files are in the project already: %s\n' "$project_path/.ai-containers" >&2
+    printf '       To move them: ./project.sh mv %q %q\n' "$project_path" "$folder_proposed" >&2
+    exit 1
+  elif [[ -t 0 ]]; then
+    printf 'The container files are in the project: %s. ./project.sh mv moves them.\n' "$project_path/.ai-containers"
+  fi
+else
+  if [[ "$where" != in-project ]]; then mapfile -t setups < <(proj_setups_of "$project_path" "$projects_conf"); fi
+  # A path that no setting can hold leaves the project itself.
+  separate_ok=1
+  if [[ "$project_path" == / ]] || ! init_workdir_reads "$project_path"; then separate_ok=""; fi
+  if [[ "$where" == separate && -z "$separate_ok" ]]; then
+    printf 'ERROR: the path of the project, %q, cannot be written into sandbox.local.env and read back;\n' "$project_path" >&2
+    printf '       rename the folder, or put the container files into the project: --in-project\n' >&2
+    exit 1
+  fi
+  if [[ "$where" == separate && -n "$folder_given" ]]; then
+    init_folder_typed "$folder_given" || exit 1
+  elif [[ "$where" != in-project && ${#setups[@]} -gt 1 ]] && { [[ "$where" == separate ]] || [[ -t 0 ]]; }; then
+    printf 'ERROR: %s has container files in %d folders:\n' "$project_path" "${#setups[@]}" >&2
+    printf '         %s\n' "${setups[@]}" >&2
+    printf '       Give one of them, or say where new ones go: --separate=<folder>, --in-project\n' >&2
+    exit 1
+  elif [[ "$where" != in-project && ${#setups[@]} -eq 1 ]] && { [[ "$where" == separate ]] || [[ -t 0 ]]; }; then
+    init_set_up_at "${setups[0]}" || exit 1
+  elif [[ "$where" == separate ]]; then
+    init_take_folder "$(init_folder_proposal "$project_path")" || exit 1
+  elif [[ -z "$where" && -t 0 && -n "$separate_ok" ]]; then
+    folder_proposed="$(init_folder_proposal "$project_path")"
+    printf '\nWhere should the container files go?\n'
+    printf '  1) in a folder of their own: %s   (containers never see it; nothing gets into your repository)\n' "$(init_tilde "$folder_proposed")"
+    printf '  2) in the project:           %s\n' "$(init_tilde "$project_path/.ai-containers")"
+    while [[ -z "$where" ]]; do
+      reply=""; read -r -p "[1]: " reply || [[ -n "$reply" ]] || eof_die "where the container files go"
+      case "$reply" in
+        ""|1) where=separate ;;
+        2) where=in-project ;;
+        *) printf '  Enter 1 or 2.\n' >&2 ;;
+      esac
+    done
+    while [[ "$where" == separate && -z "$workdir" ]]; do
+      reply=""; read -r -p "Folder [$(init_tilde "$folder_proposed")]: " reply || [[ -n "$reply" ]] || eof_die "the folder for the container files"
+      if [[ -n "$reply" ]]; then init_folder_typed "$reply" || true; else init_take_folder "$folder_proposed" || true; fi
+    done
+  elif [[ -z "$where" && ${#setups[@]} -gt 0 ]]; then
+    printf 'NOTE: %s has container files in %s already; these are another setup.\n' "$project_path" "$(printf '%s/.ai-containers ' "${setups[@]}" | sed 's/ $//')"
+  fi
+fi
 
 # ── 2. Project name ────────────────────────────────────────────────────────────
 
@@ -486,7 +725,7 @@ extra_mounts="${extra_mounts% }"
 
 # ── Copy shared files ──────────────────────────────────────────────────────────
 
-dest="${project_path}/.ai-containers"
+dest="${setup_root}/.ai-containers"
 launch_script="${dest}/runme.sh"
 
 # Every write below goes through project-files.sh, as sync's do: the agent can
@@ -731,6 +970,10 @@ printf '  Wrote sandbox.env (portable config).\n'
 #   open        unrestricted egress, no capture
 #SANDBOX_MODE=open
 EOF
+  if [[ -n "$workdir" ]]; then
+    printf '# The project that containers work in. These container files lie in a folder of their own.\n'
+    printf 'SANDBOX_WORKDIR=%s\n' "$workdir"
+  fi
   [[ -n "$group_init"   ]] && printf 'AI_CONTAINER_GROUP_INIT=%s\n' "$group_init"
   [[ -n "$extra_mounts" ]] && emit_env_list EXTRA_MOUNTS "$extra_mounts"
 } > "$init_tmp/new.local.env"
@@ -770,7 +1013,7 @@ else
 fi
 
 # Keep the project's .ai-containers/ working copy out of the project's own repo.
-ensure_ai_containers_ignored "$project_path"
+ensure_ai_containers_ignored "$setup_root"
 
 # ── Register project ───────────────────────────────────────────────────────────
 
@@ -779,14 +1022,18 @@ if [[ ! -f "$projects_conf" ]]; then
   printf '  Created projects.conf from template.\n'
 fi
 
-if grep -qxF "$project_path" "$projects_conf" 2>/dev/null; then
-  printf '  %s already registered in projects.conf.\n' "$project_path"
+registered_as=""
+while LC_ALL=C IFS= read -r line; do
+  if [[ -n "$workdir" && "$line" -ef "$setup_root" ]]; then registered_as=1; break; fi
+done < <(proj_roots "$projects_conf")
+if [[ -n "$registered_as" ]] || grep -qxF "$setup_root" "$projects_conf" 2>/dev/null; then
+  printf '  %s already registered in projects.conf.\n' "$setup_root"
 else
   # A file saved by hand with no final newline had this path glued onto its last
   # line, and both projects stopped being registered (bugs review PRJ-34).
   if [[ -s "$projects_conf" && -n "$(tail -c 1 "$projects_conf")" ]]; then printf '\n' >> "$projects_conf"; fi
-  printf '%s\n' "$project_path" >> "$projects_conf"
-  printf '  Registered %s in projects.conf.\n' "$project_path"
+  printf '%s\n' "$setup_root" >> "$projects_conf"
+  printf '  Registered %s in projects.conf.\n' "$setup_root"
 fi
 
 # ── Next steps ─────────────────────────────────────────────────────────────────

@@ -455,6 +455,54 @@ proj_env_get() {
   _proj_loader "${4:-$script_dir}" "$1/sandbox.env" portable "$2" "$3"
 }
 
+# ── A setup in a folder of its own ────────────────────────────────────────────
+# <folder>/.ai-containers, whose sandbox.local.env names the project by SANDBOX_WORKDIR.
+# That line alone ties the two; projects.conf has <folder>.
+
+# proj_untilde PATH — PATH with the home folder for a leading ~, as sandbox.sh takes one.
+proj_untilde() {
+  # shellcheck disable=SC2088  # a literal ~
+  if [[ "$1" == "~" || "$1" == "~/"* ]]; then printf '%s%s' "$HOME" "${1:1}"; else printf '%s' "$1"; fi
+}
+
+# proj_workdir_of DOT OUTVAR — the project of the setup DOT (a .ai-containers) that lies in
+# a folder of its own, as its sandbox.local.env has it: an absolute path, or one with ~,
+# that is not the folder of DOT itself. 1, OUTVAR untouched, where the setup is in its
+# project, or works in a repo volume (@name).
+proj_workdir_of() {
+  local _pw_v=""
+  # Asked of the text first: the loader costs a shell for each setup.
+  LC_ALL=C grep -q SANDBOX_WORKDIR "$1/sandbox.local.env" 2>/dev/null || return 1
+  _proj_loader "$script_dir" "$1/sandbox.local.env" local SANDBOX_WORKDIR _pw_v || return 1
+  # shellcheck disable=SC2088  # a literal ~
+  [[ "$_pw_v" == /* || "$_pw_v" == "~" || "$_pw_v" == "~/"* ]] || return 1
+  [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] || return 1
+  printf -v "$2" '%s' "$_pw_v"
+}
+
+# proj_roots CONF — the folders that CONF (projects.conf) registers and that have a
+# .ai-containers, one a line.
+proj_roots() {
+  local r
+  [[ -f "$1" ]] || return 0
+  while LC_ALL=C IFS= read -r r || [[ -n "$r" ]]; do
+    r="${r%$'\r'}"
+    if [[ "$r" == /* && -d "$r/.ai-containers" ]]; then printf '%s\n' "$r"; fi
+  done < "$1"
+}
+
+# proj_setups_of PROJECT CONF — each folder that CONF registers whose setup is for PROJECT
+# and lies outside it, one a line, in the order of CONF; one that stands there twice, once.
+proj_setups_of() {
+  local r o wd
+  local -a seen=()
+  while LC_ALL=C IFS= read -r r; do
+    [[ ! "$r" -ef "$1" ]] && proj_workdir_of "$r/.ai-containers" wd && [[ "$(proj_untilde "$wd")" -ef "$1" ]] || continue
+    for o in ${seen[@]+"${seen[@]}"}; do [[ ! "$r" -ef "$o" ]] || continue 2; done
+    seen+=("$r"); printf '%s\n' "$r"
+  done < <(proj_roots "$2")
+}
+
 # proj_dest_pin DEST / proj_dest_unpin — hold DEST (a project's .ai-containers,
 # checked by proj_dest_ok and made) open, so _proj_write can refuse every write
 # once the path no longer names that directory: a re-init waits at its Overwrite
@@ -492,6 +540,28 @@ proj_dest_ok() {
     return 1
   fi
   return 0
+}
+
+# proj_logical PATH — <path> made absolute and spelled as `cd <path> && pwd`
+# spells it — how runme.sh's cd names the launch directory, which names its
+# working copies — whether or not it exists yet: the nearest directory that does,
+# through cd and pwd, then the rest as given. rc 1 when that rest holds a . or ..,
+# which cd would read against directories that are not there yet.
+proj_logical() {
+  local p="$1" up b out rest=""
+  [[ "$p" == /* ]] || p="$PWD/$p"
+  while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
+  while [[ "$p" != / && "$p" == */ ]]; do p="${p%/}"; done
+  up="$p"
+  while :; do
+    if [[ -d "$up" ]] && out="$(cd "$up" 2>/dev/null && pwd)"; then
+      out="${out%/}$rest"; printf '%s' "${out:-/}"; return 0
+    fi
+    [[ "$up" != / ]] || return 1
+    b="${up##*/}"
+    if [[ "$b" == . || "$b" == .. ]]; then return 1; fi
+    rest="/$b$rest"; up="${up%/*}"; up="${up:-/}"
+  done
 }
 
 # proj_backup_name VAR BASE — set VAR to the first of BASE, BASE.<UTC second> and

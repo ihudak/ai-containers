@@ -194,6 +194,13 @@ prj_resolve() {
     PRJ_ROOT="${phys:-$abs}"
   else
     printf 'ERROR: "%s" is not a registered project (see %s).\n' "$(_ac_term "$arg")" "$prj_conf" >&2
+    # The project of a setup in a folder of its own, given in that folder's place. Not
+    # taken for it: a mv that is run again after a failure needs the old place unknown.
+    if [[ -n "$phys" ]]; then
+      while LC_ALL=C IFS= read -r r; do
+        printf '       Its container files are in %s: give that path.\n' "$(_ac_term "$r")" >&2
+      done < <(proj_setups_of "$phys" "$prj_conf")
+    fi
     if (( ${#roots[@]} )); then
       printf 'Registered:\n' >&2
       for r in "${roots[@]}"; do printf '  %s\n' "$(_ac_term "$r")" >&2; done
@@ -1300,26 +1307,8 @@ _prj_registered_as() {
 # it — the name the launcher mounts it under, /workspace/<name>.
 _prj_base() { local p; p="$(_prj_strip "$1")"; printf '%s' "${p##*/}"; }
 
-# _prj_logical <path>: <path> made absolute and spelled as `cd <path> && pwd`
-# spells it — how runme.sh's cd names the launch directory, which names its
-# working copies — whether or not it exists yet: the nearest directory that does,
-# through cd and pwd, then the rest as given. rc 1 when that rest holds a . or ..,
-# which cd would read against directories that are not there yet.
-_prj_logical() {
-  local p="$1" up b out rest=""
-  [[ "$p" == /* ]] || p="$PWD/$p"
-  while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
-  p="$(_prj_strip "$p")"; up="$p"
-  while :; do
-    if [[ -d "$up" ]] && out="$(cd "$up" 2>/dev/null && pwd)"; then
-      out="${out%/}$rest"; printf '%s' "${out:-/}"; return 0
-    fi
-    [[ "$up" != / ]] || return 1
-    b="${up##*/}"
-    if [[ "$b" == . || "$b" == .. ]]; then return 1; fi
-    rest="/$b$rest"; up="${up%/*}"; up="${up:-/}"
-  done
-}
+# _prj_logical <path>: project-files.sh: `proj_logical()`, which the wizard uses too.
+_prj_logical() { proj_logical "$1"; }
 
 # _prj_rebase <path> <from> <to>: where <path> is once <from> has moved to <to> —
 # the same place under <to> — when it lies within <from>, either spelling of

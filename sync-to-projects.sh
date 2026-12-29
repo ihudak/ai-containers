@@ -446,7 +446,10 @@ sync_project() {
     return 0
   fi
   if [[ ! -d "$dest" ]]; then
-    printf '  SKIP  %s — .ai-containers not found (run project-init.sh first)\n' "$project_path"
+    local elsewhere=""
+    IFS= read -r elsewhere < <(proj_setups_of "$project_path" "$projects_conf") || true
+    if [[ -n "$elsewhere" ]]; then printf '  SKIP  %s — its container files are in %s: give that path\n' "$project_path" "$elsewhere"
+    else printf '  SKIP  %s — .ai-containers not found (run project-init.sh first)\n' "$project_path"; fi
     return
   fi
 

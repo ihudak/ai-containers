@@ -206,6 +206,15 @@ ok "  … and when docker cannot say whether one does" \
 ok "  … changing nothing either" unchanged "$A" "$ida"
 rmrun "$A" --yes; rc=$?
 ok "  … but not for a container of another project's image" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$A"
+# The project of such a setup is not what is registered. It is not taken for it, since a
+# mv that runs again after a failure goes by the old place being unknown; but it is said.
+world; A="$W/boxes/alpha"; mkdir -p "$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n' "SANDBOX_WORKDIR=$W/alpha"$'\n'
+rmrun "$W/alpha" --yes; rc=$?
+ok "rm of the project of a setup in a folder of its own removes nothing, and says where the files are" \
+  bash -c '[ "$1" = 1 ] && [ -d "$2/.ai-containers" ] && grep -qxF "ERROR: \"$3\" is not a registered project (see $4)." "$5" && grep -qxF "       Its container files are in $2: give that path." "$5"' \
+  _ "$rc" "$A" "$W/alpha" "$ENG/projects.conf" "$TMP/out"
+mkdir -p "$W/other"; rmrun "$W/other" --yes
+ok "  … and nothing of the kind for a folder that no setup is for" lacks "container files are in"
 # docker that cannot list containers is no evidence that none runs
 world; A="$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n'; built "$A" img-alpha; ida="$(tid "$A/.ai-containers")"
 export FAKE_PS_FAIL=ancestor

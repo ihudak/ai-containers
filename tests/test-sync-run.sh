@@ -266,5 +266,19 @@ RUN_E="$E2" run_sync "$TMP" "$TMP/pt"
   && pass "with no launcher-templates/, runme.sh is not checked and still gets the legacy repairs" \
   || fail "with no launcher-templates/ (rc=$rc): $out | $(cat "$TMP/pt/.ai-containers/runme.sh")"
 
+# ── A project whose container files lie in a folder of their own ──────────────
+# The folder is what is registered and synced. Given the project, the sync says where.
+mkproj box; mkdir -p "$TMP/shop"; printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$TMP/box/.ai-containers/sandbox.local.env"
+printf '%s\n' "$TMP/box" > "$E/projects.conf"
+run_sync "$TMP" "$TMP/shop"
+[[ $rc -eq 0 && "$out" == *"SKIP  $TMP/shop — its container files are in $TMP/box: give that path"* && ! -e "$TMP/shop/.ai-containers" ]] \
+  && pass "a sync of a project says in which folder its container files lie" \
+  || fail "a sync of a project says in which folder its container files lie (rc=$rc): $out"
+run_sync "$TMP" "$TMP/box"
+[[ $rc -eq 0 && -f "$TMP/box/.ai-containers/sandbox.sh" && "$(ls -A "$TMP/shop")" == "" \
+   && "$(cat "$TMP/box/.ai-containers/sandbox.local.env")" == "SANDBOX_WORKDIR=$TMP/shop" ]] \
+  && pass "  … and one of that folder leaves the project, and the line that names it, as they are" \
+  || fail "  … and one of that folder leaves the project, and the line that names it, as they are (rc=$rc): $out"
+
 (( fails == 0 )) || { printf '%d failure(s)\n' "$fails"; exit 1; }
 printf 'All sync-run checks passed.\n'
