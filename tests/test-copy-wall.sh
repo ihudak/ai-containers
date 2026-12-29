@@ -241,12 +241,13 @@ not_up() {
   is "$1: status 125" 125 "$RC"
   is "$1: two lines" 2 "$(wc -l < "$TMP/err" | tr -d ' ')"
   has "$1: what is missing" "$(sed -n 1p "$TMP/err")" "$2"; has "$1: what to do" "$(sed -n 2p "$TMP/err")" "$3"
-  is "$1: nothing was started" "" "$(ls -A "${D%/*}")"
+  is "$1: nothing was started" "" "$(ls -A "${D%/*}")"; rm -rf "${D:?}"
   nothing_left "$1: nothing stays"
 }
 program 'mkdir "$1"'
 # Inside, asked for where there is none: whoever looks says no, starts nothing, leaves nothing.
 mkdir "$TMP/closed" "$TMP/own"
+: > "$HOME/mine"; was="$(ls -A "$HOME")"
 inside() { OUT="$(TMPDIR="$TMP/own" ${MODES[@]+"${MODES[@]}"} "$BASH" "$WALL" --inside 3 word - "$TMP/closed" "$HOME" -- "$BASH" "$P" "$D" </dev/null 3>/dev/null 2>&1)"; RC=$?; }
 inside; is "no_wall: inside it is seen that there is none" "125|it does not keep a program from writing elsewhere" "$RC|$OUT"
 rm -f "$TMP/closed/probe"
@@ -256,13 +257,15 @@ chmod 500 "$HOME"
 inside; is "no_wall: also where only others can be ended" "125|it does not keep a program from ending others" "$RC|$OUT"
 chmod 700 "$TMP/closed" "$HOME"
 is "no_wall: none of them has started anything" "" "$(ls -A "${D%/*}")"
-is "no_wall: nor left anything" "" "$(ls -A "$HOME")$(ls -A "$TMP/own")"
+# (Docker Desktop's client has made a .docker in there by now.)
+is "no_wall: nor left anything" "$was" "$(ls -A "$HOME")$(ls -A "$TMP/own")"
+rm -f "$HOME/mine"
 
 # not_now <what> <words>: no wall at the moment, which is never a reason to do without.
 not_now() {
   is "not_now: $1: status 1" 1 "$RC"
   has "not_now: $1: what is missing" "$ERR" "ERROR: there is no wall around the copying now: "; has "not_now: $1: and what of it" "$ERR" "$2"
-  is "not_now: $1: nothing was started" "" "$(ls -A "${D%/*}")"
+  is "not_now: $1: nothing was started" "" "$(ls -A "${D%/*}")"; rm -rf "${D:?}"
   nothing_left "not_now: $1: nothing stays"
 }
 if [[ "$SYSTEM" == macos ]]; then
@@ -283,8 +286,10 @@ else
     broken info "echo '/home/x/docker|[\"name=seccomp,profile=builtin\",\"name=$how\"]'; exit 0"
     PATH="$TMP/broken:$PATH" wall; not_up "no_wall: $how" "other user numbers" "runs as root"
   done
-  broken info "echo '/var/lib/docker|Docker Desktop [\"name=seccomp\"]'; exit 0"
-  PATH="$TMP/broken:$PATH" wall; not_up "no_wall: Docker Desktop on Linux" "in a machine of its own" "Docker Engine"
+  # By both of its answers: in WSL the real one says that its Linux is Microsoft's.
+  desktop() { broken info "echo '/var/lib/docker|Docker Desktop [\"name=seccomp\"]'; exit 0 ;; version) echo '29.0.0 29.0.0 $1'; exit 0"; }
+  desktop 6.12.54-linuxkit; PATH="$TMP/broken:$PATH" wall; not_up "no_wall: Docker Desktop on Linux" "in a machine of its own" "Docker Engine"
+  desktop 6.6.87.2-microsoft-standard-WSL2; PATH="$TMP/broken:$PATH" wall; is "no_wall: but in WSL it is no such machine" "0 made" "$RC $(ls -A "${D%/*}")"; rm -rf "${D:?}"
   DOCKER_HOST=tcp://192.0.2.1:2376 wall; not_up "no_wall: a docker elsewhere" "docker runs on another machine: tcp" "on this one"
   # Not lasting, and whoever makes the machine slow must not take the wall away.
   broken version 'echo "Cannot connect to the Docker daemon" >&2; exit 1'
@@ -640,14 +645,37 @@ fi
 # A signal that this test was started to ignore no bash can trap; GNU's env can undo that.
 sigpre=(); if env --default-signal=INT true 2>/dev/null; then sigpre=(env '--default-signal=INT,TERM,HUP'); fi
 # start: the wall in the background, its process in WALLED, once the program has made D.
+SEEN=""
 start() {
   local i
   "${sigpre[@]}" "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" >"$TMP/out" 2>"$TMP/err" & WALLED=$!
-  for (( i = 0; i < 600; i++ )); do [[ ! -d "$D" ]] || return 0; sleep 0.05; done
+  for (( i = 0; i < 600; i++ )); do
+    [[ -d "$D" ]] || { sleep 0.05; continue; }
+    # Itself, and not whoever started it, who has its name as well.
+    [[ -n "$SEEN" || $'\n'"$(commands)" != *$'\n'"$BASH $P "* ]] || SEEN=1
+    return 0
+  done
   fail "SCAFFOLD: it did not start: $(cat "$TMP/err")"
 }
-running() { [[ "$(ps -eo args 2>/dev/null)" == *"$1"* ]]; }
-goes() { local i; for (( i = 0; i < 100; i++ )); do running "$1" || return 0; sleep 0.05; done; return 1; }   # <text of its command>
+# commands: those of all that runs, one a line, in this test's containers as well: Docker Desktop has
+# them where no ps of this system sees them. 1 where docker does not tell.
+commands() {
+  local box boxes=""
+  ps -eo args 2>/dev/null
+  [[ "$SYSTEM" == linux && -n "$REAL" ]] || return 0
+  boxes="$(docker ps --quiet --filter name=ai-containers-copying- 2>/dev/null)" || return 1
+  for box in $boxes; do docker top "$box" -eo pid,args 2>/dev/null | sed 's/^ *[0-9][0-9]* *//'; done
+  return 0
+}
+running() { local all; all="$(commands)" || return 0; [[ "$all" == *"$1"* ]]; }
+# goes <text of its command>: whether it ends, for which it has to have been seen once that a program
+# inside is there to be seen at all (SEEN, by start). Else nobody's end would be told from that.
+goes() {
+  local i
+  [[ -n "$SEEN" ]] || { echo "SCAFFOLD: what runs inside is not to be seen from here, so nobody can tell whether it ends"; return 1; }
+  for (( i = 0; i < 100; i++ )); do running "$1" || return 0; sleep 0.05; done
+  return 1
+}
 for sig in HUP:129 TERM:143 INT:130; do
   [[ -z "$(set -m; "${sigpre[@]}" bash -c "trap -p ${sig%:*}")" ]] || { skip "stopped: ${sig%:*}" "it is ignored where this runs"; continue; }
   program 'for s in HUP INT TERM; do trap "echo $s: cleans up >&2; sleep 0.3; rmdir \"\$1\"; exit 200" "$s"; done; mkdir "$1"; for (( i = 0; i < 400; i++ )); do sleep 0.05; done'
