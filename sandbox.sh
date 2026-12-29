@@ -19,6 +19,9 @@ trap 'exit 1' USR1
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
 source "${_here}/sandbox-common.sh"
+# The folder this launch started from, by which copies-lib.sh knows it later. Nothing to say where it
+# cannot be told: that ends only a launch with copies.
+_here_id="$(_ac_dev_ino "$_here/." || true)"
 # shellcheck source=host-preflight.sh
 source "${_here}/host-preflight.sh"
 # shellcheck source=version.sh

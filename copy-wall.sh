@@ -146,7 +146,7 @@ if [[ "${1:-}" == --inside ]]; then
       case "$kind$same" in
         own1) numbers_hold=1 ;;
         own|work1|beside1) ;;
-        work) [[ -z "$numbers_hold" ]] || no "what is to be copied, or the launcher's own folder, is another folder than a moment ago$( [[ "$(uname -r)" != *icrosoft* ]] || printf ' (if it stays so, restart Docker Desktop: it can still show what a link led to that was there before)' )" ;;
+        work) [[ -z "$numbers_hold" ]] || no "what is to be copied is another folder than a moment ago$( [[ "$(uname -r)" != *icrosoft* ]] || printf ' (if it stays so, restart Docker Desktop: it can still show what a link led to that was there before)' )" ;;
         *) no "what is shown beside it is not what it was" ;;
       esac
     done < "${own%/own}/seen"
@@ -253,6 +253,7 @@ fi
 usage() {
   cat <<'USAGE'
 Usage: copy-wall.sh --from <folder> --write <path>… [--hide <folder>] [--label <label>]… -- <program> [<argument>…]
+       copy-wall.sh … --script <name>.sh [--here-id '<n> <n>'] -- [<argument>…]
 
 Runs the program so that it can write only to each <path>, a folder that is there and no
 link, and to a temporary folder of its own, and has no network. All paths are absolute.
@@ -262,6 +263,10 @@ link, and to a temporary folder of its own, and has no network. All paths are ab
   --hide <folder>  closed for the usual ways of reading, as the usual places of keys are, but
                    for what is named by the others: a help, not to be counted on
   --label <label>  for the container, on Linux
+  --script <name>  the program is this script, which stands beside this one, and is taken out of that
+                   folder as this one is: see RUN
+  --here-id '<n> <n>'  the device and inode of the folder that this one stands in, from whoever has
+                   held it for longer. Another one: nothing is started
 
 Exit status: the program's, but
              1    also where the wall cannot be put up now, where docker ended the
@@ -277,25 +282,32 @@ USAGE
 cannot() { printf '%s\n%s\n' "$1" "$2" >&2; exit 125; }     # <what is missing> <what to do>
 later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-Try again.}" >&2; exit 1; }
 
-FROM="" HIDE="" WRITE=() LABELS=() odd=""
+FROM="" HIDE="" WRITE=() LABELS=() SCRIPT="" ASKED_ID="" odd=""
 while (( $# > 0 )); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --from|--write|--hide|--label)
+    --from|--write|--hide|--label|--script|--here-id)
       (( $# > 1 )) || { odd=1; break; }
-      case "$1" in --from) FROM="$2" ;; --hide) HIDE="$2" ;; --write) WRITE+=("$2") ;; *) LABELS+=(--label "$2") ;; esac
+      case "$1" in
+        --from) FROM="$2" ;; --hide) HIDE="$2" ;; --write) WRITE+=("$2") ;; --label) LABELS+=(--label "$2") ;;
+        --script) SCRIPT="$2"; [[ "$2" =~ ^[a-z][a-z-]*\.sh$ ]] || odd=1 ;;
+        *) ASKED_ID="$2"; [[ "$2" =~ ^[0-9]+\ [0-9]+$ ]] || odd=1 ;;
+      esac
       shift 2 ;;
     --) shift; break ;;
     *) odd=1; break ;;
   esac
 done
-[[ -z "$odd" ]] && (( $# > 0 && ${#WRITE[@]} > 0 )) || odd=1
+[[ -z "$odd" && ( -n "$SCRIPT" || $# -gt 0 ) ]] && (( ${#WRITE[@]} > 0 )) || odd=1
 for path in "$FROM" "${HIDE:-/none}" "${WRITE[@]}"; do [[ "$path" == /?* && "$path/" != */../* ]] || odd=1; done
 for path in "${WRITE[@]}"; do [[ -d "$path" && ! -L "${path%/}" ]] || odd=1; done
 
 here=.; [[ "${BASH_SOURCE[0]}" != */* ]] || here="${BASH_SOURCE[0]%/*}"
-here="$(cd -P -- "$here/" && pwd -P)"
-self="$here/${BASH_SOURCE[0]##*/}"
+# Its device and inode from here on. That is the lesser thing: whoever put another folder there before has
+# had this very script run. Who has held it for longer says so with --here-id. The system's own
+# stat, since the PATH is not looked through yet.
+cd -P -- "$here/" || exit 1
+here="$(pwd -P)" HERE_ID="$(command -p stat -c '%d %i' . 2>/dev/null || command -p stat -f '%d %i' . 2>/dev/null)"
 # As copy-make.sh does it, which says why: no program and no temporary file from in there.
 # Relative folders in the PATH lead nowhere from here on.
 cd / || exit 1
@@ -407,6 +419,7 @@ unlisted() {
 
 # ── The temporary folder, and the end ────────────────────────────────────────
 # own/      the program's, and all of it that it can write to
+# run/      what runs inside, taken out of the launcher's folder: see RUN
 # closed/   empty; nothing.  an empty file, in the place of one that is closed
 # life, said  the pipes, in and out
 # out, err  what came from inside, passed on when it is over
@@ -434,6 +447,8 @@ leave() {
   # be at it.
   for (( i = 0; i < 20; i++ )); do
     rm -f -- "${OWN:?}"/{life,said,out,err,jobs,nothing,seen,seccomp.json,closed/probe}
+    # In there nothing from inside could write.
+    [[ ! -d "$OWN/run" ]] || { chmod 700 "$OWN/run"; rm -rf -- "${OWN:?}/run"; }
     emptied "$OWN/own"
     rmdir "$OWN/closed"
     ! rmdir "$OWN" || break
@@ -463,7 +478,18 @@ base=""
 physical "${TMPDIR:-/tmp}" base && [[ -d "$base" ]] || later "there is no folder for temporary files: $(_ac_term "${TMPDIR:-/tmp}")" "Name another one with TMPDIR."
 OWN="${base%/}/copy-wall.$$.$SRANDOM"
 mkdir -m 700 -- "$OWN" 2>/dev/null || { OWN=""; later "no temporary folder can be made in $(_ac_term "$base")" "Name another one with TMPDIR."; }
-mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" || later "nothing can be written in $(_ac_term "$base")" "Name another one with TMPDIR."
+mkdir -m 700 "$OWN/own" "$OWN/closed" "$OWN/run" && : > "$OWN/nothing" && : > "$OWN/err" || later "nothing can be written in $(_ac_term "$base")" "Name another one with TMPDIR."
+
+# RUN: what runs inside takes these files beside it, and this script and SCRIPT go with them. Nothing inside
+# comes from the launcher's folder itself: see _ac_take. Whoever could put another one there would say what
+# is copied, and whether this wall holds.
+RUN=(sandbox-common.sh bash-floor.sh tools-lib.sh)
+SELF="${BASH_SOURCE[0]##*/}"
+[[ -n "$HERE_ID" && ( -z "$ASKED_ID" || "$ASKED_ID" == "$HERE_ID" ) ]] \
+  || later "$(_ac_term "$here") is another folder than the one this launch started from, or the system does not say which it is" "See what stands there before you try again."
+odd="$(_ac_take "$here" "$HERE_ID" "$OWN/run" "$SELF" "${RUN[@]}" ${SCRIPT:+"$SCRIPT"})" && chmod 500 "$OWN/run" \
+  || later "what is to run inside cannot be taken from $(_ac_term "${odd:-$here}")" "It has to be a file of its own, no link. See what stands there; ./sync-to-projects.sh puts it back."
+[[ -z "$SCRIPT" ]] || set -- "$BASH" "$OWN/run/$SCRIPT" "$@"
 
 # ── macOS ────────────────────────────────────────────────────────────────────
 
@@ -479,7 +505,6 @@ mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" ||
 # the machine is started anew. A later rule counts before an earlier one.
 wall_macos() {
   local i name path rules
-  local -a open=(FROM HERE)
   rules='(version 1)(deny default)
 (allow file-read*)
 (deny file-clone)(allow file-clone (vnode-type REGULAR-FILE))
@@ -497,25 +522,23 @@ wall_macos() {
   (sysctl-name "kern.usrstack64"))
 (deny ipc-sysv*)
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.bsd.dirhelper"))'
-  START=(/usr/bin/sandbox-exec -D "OWN=$OWN/own" -D "FROM=$FROM" -D "HERE=$here")
+  START=(/usr/bin/sandbox-exec -D "OWN=$OWN/own" -D "RUN=$OWN/run" -D "FROM=$FROM")
   for i in "${!SHUT[@]}"; do START+=(-D "SHUT$i=${SHUT[i]}"); rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
-  # What is at work lies in a folder that is closed: it is open then, but for what is closed in it
-  # in turn, and of the two the outer one comes first. The way there can be gone, no more.
-  ! within "$FROM" "$here" || open=(HERE FROM)
-  for name in "${open[@]}"; do
-    path="$FROM"; [[ "$name" == FROM ]] || path="$here"
-    within "$path" ${SHUT[@]+"${SHUT[@]}"} || continue
-    rules+="(allow file-read* (subpath (param \"$name\")))"
-    for i in "${!SHUT[@]}"; do [[ "${SHUT[i]}" != "$path"/* ]] || rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
-  done
+  # What is copied lies in a folder that is closed: it is open then, but for what is closed in it
+  # in turn. The way there can be gone, no more.
+  if within "$FROM" ${SHUT[@]+"${SHUT[@]}"}; then
+    rules+='(allow file-read* (subpath (param "FROM")))'
+    for i in "${!SHUT[@]}"; do [[ "${SHUT[i]}" != "$FROM"/* ]] || rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
+  fi
   i=0
-  for path in "$FROM" "$here" "${WRITE[@]}"; do
+  for path in "$FROM" "$OWN/run" "${WRITE[@]}"; do
     while within "$path" ${SHUT[@]+"${SHUT[@]}"}; do
       START+=(-D "WAY$i=$path"); rules+="(allow file-read-metadata (literal (param \"WAY$i\")))"
       i=$(( i + 1 )) path="${path%/*}"
     done
   done
   rules+='(allow file-read* file-write* (subpath (param "OWN")))(deny file-write-unlink (literal (param "OWN")))'
+  rules+='(allow file-read* (subpath (param "RUN")))'
   for i in "${!WRITE[@]}"; do
     START+=(-D "WRITE$i=${WRITE[i]}")
     # The folder itself stays, as a container's mount does.
@@ -678,8 +701,8 @@ a_key() {
   return 1
 }
 # held <folder> [<file in it>]: device and inode, asked while the folder is held, if it is there at that
-# very path. SEEN has what must be the same inside: "work" for what is copied and the folder that this
-# runs from, without which there is nothing to do, "beside" for what can be left out.
+# very path. SEEN has what must be the same inside: "work" for what is copied, without which there is
+# nothing to do, "beside" for what can be left out.
 SEEN=()
 held() {
   ( cd -P -- "$1" && [[ "$(/bin/pwd -P && printf .)" == "$1"$'\n.' ]] && [[ -z "${2:-}" || ( -f "./$2" && ! -L "./$2" ) ]] && stat -c %d:%i -- "./${2:-}" ) 2>/dev/null
@@ -720,8 +743,8 @@ mounts() {
         show "$folder" ;;
     esac
   done
-  show "$HOME"; show "$here"; show "$FROM"
-  for path in "$@"; do [[ "$path" != /*/* || ! -f "$path" ]] || show "${path%/*}"; done
+  show "$HOME"; show "$FROM"
+  for path in "$@"; do [[ "$path" != /*/* || ! -f "$path" || "$path" == "$OWN"/* ]] || show "${path%/*}"; done
   for path in "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}"; do
     [[ "$path" == /*/* ]] && physical "${path%/*}" folder && ! of_windows "$folder" || continue
     show "${path%/*}"
@@ -739,7 +762,7 @@ mounts() {
   done
   covered
   # On top of that what is at work in there.
-  for path in "$FROM" "$here"; do ! within "$path" ${SHUT[@]+"${SHUT[@]}"} || mount_ro "$path"; done
+  ! within "$FROM" ${SHUT[@]+"${SHUT[@]}"} || mount_ro "$FROM"
   mount_ro "$OWN"; mounted "$OWN/own"
   for path in "${WRITE[@]}"; do mounted "$path"; done
 }
@@ -811,10 +834,8 @@ wall_linux() {
   seccomp > "$OWN/seccomp.json" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
   VARS="$(vars_in; umask -p)"
   # Before anything of it is mounted.
-  for path in "$FROM" "$here"; do
-    physical "$path" real && id="$(held "$real")" && [[ "$id" == *:* ]] || later "$(_ac_term "$path") is another folder than a moment ago, or cannot be entered"
-    SEEN+=("work $id $path"); [[ "$path" == "$real" ]] || SEEN+=("work $id $real")
-  done
+  physical "$FROM" real && id="$(held "$real")" && [[ "$id" == *:* ]] || later "$(_ac_term "$FROM") is another folder than a moment ago, or cannot be entered"
+  SEEN+=("work $id $FROM"); [[ "$FROM" == "$real" ]] || SEEN+=("work $id $real")
   mounts "$@"; handed inside; beside
   noted
   for id in $(id -G); do rest+=(--group-add "$id"); done
@@ -855,7 +876,7 @@ if [[ "$SYSTEM" == Darwin ]]; then
   exec {SENTRY}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _)
   OUTSIDE="$! $$"
 fi
-inside=("$self" --inside "$say" "$word" "$OUTSIDE" "${CLOSED[@]}" -- "$@")
+inside=("$OWN/run/$SELF" --inside "$say" "$word" "$OUTSIDE" "${CLOSED[@]}" -- "$@")
 [[ "$SYSTEM" != Darwin ]] || inside=("$BASH" "${inside[@]}")
 if [[ -n "$BOX" ]]; then
   exec {GUARD}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _ || timeout 20 docker kill "$BOX")
@@ -991,13 +1012,14 @@ fi
 # passed_on <file>: what the program said, with a mark, so that none of it looks like the
 # launcher's own. It can have made the file as long as it likes, and of any bytes.
 passed_on() {
-  local i
+  local i said
   local -a lines=()
   mapfile -t lines < <(head -c 1000000 "$1" | LC_ALL=C tr -d '\000')
   for i in "${!lines[@]}"; do
     if (( ${#lines[@]} > 200 && i >= 100 && i < ${#lines[@]} - 100 )); then
       (( i > 100 )) || printf '  | (%s more lines are left out)\n' "$(( ${#lines[@]} - 200 ))"
-    else printf '  | %s\n' "$(_ac_term "${lines[i]:0:2000}")"; fi
+    # Where a script inside names itself, the user's is meant.
+    else said="${lines[i]:0:2000}"; printf '  | %s\n' "$(_ac_term "${said//"$OWN/run/"/"$here/"}")"; fi
   done
 }
 # Whoever started this can be gone. What it ends with has to come out all the same.

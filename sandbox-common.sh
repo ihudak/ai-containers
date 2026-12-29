@@ -2374,6 +2374,31 @@ _ac_read_bounded() {
   _arb_out="$_arb_l"
 }
 
+# _ac_dev_ino <path>: device and inode, "<n> <n>", of a link its own: <folder>/. for what one leads to. By the form of what stat says, since GNU's
+# takes -f for something else, and says that with status 0.
+_ac_dev_ino() {
+  local is
+  is="$(LC_ALL=C stat -c '%d %i' -- "$1" 2>/dev/null)" || is="$(LC_ALL=C stat -f '%d %i' -- "$1" 2>/dev/null)" || is=""
+  [[ "$is" =~ ^[0-9]+\ [0-9]+$ ]] && printf '%s' "$is"
+}
+# _ac_take <folder> <its device and inode, or ""> <to> <file>...: copies scripts of a launcher's folder to
+# where a container gets them from. Never by their own path: docker looks at that later, when a link can
+# stand there, and Docker Desktop shows what one led to until it is restarted. So whoever can put a folder
+# there would say what runs. The folder is entered once, and has to be the one with these numbers;
+# only regular files are taken, no links, of at most 1 MiB, whole (a NUL would end what bash reads), and
+# what lies there in the end has to be what was read. For its owner too they are read-only. Prints what
+# it could not take, and fails.
+_ac_take() (
+  LC_ALL=C _ac_read_secs=20 text="" n=""
+  cd -P -- "$1/" 2>/dev/null && [[ -z "$2" || "$(_ac_dev_ino .)" == "$2" ]] || { printf '%s' "$1"; exit 1; }
+  umask 077
+  for f in "${@:4}"; do
+    [[ "$f" != */* && -f "./$f" && ! -L "./$f" ]] && _ac_read_bounded text head -c 1048577 -- "./$f" && (( ${#text} <= 1048576 )) \
+      && _ac_read_bounded n wc -c -- "./$f" && read -r n _ <<< "$n" && [[ "$n" == "$(( ${#text} + 1 ))" ]] \
+      && { printf '%s\n' "$text" > "$3/$f"; } 2>/dev/null && chmod 400 "$3/$f" && [[ "$(cat -- "$3/$f")" == "$text" ]] || { printf '%s' "$1/$f"; exit 1; }
+  done
+)
+
 # _ac_packed_ref <out-var> <packed-refs> <ref>: <ref>'s object in <packed-refs>,
 # read a line at a time, each cut at 4200 bytes as repo-git-reset.sh cuts them,
 # from a cat killed at _ac_read_secs. Not awk, which holds a line whole: a

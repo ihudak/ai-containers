@@ -227,8 +227,12 @@ fi
 _COPIES_LIB_SOURCED=1
 
 _copies_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Its device and inode, by which _ac_take and copy-wall.sh know it: a launch has them from its start on
+# (sandbox.sh: `_here_id=`).
+_copies_here_id="${_here_id:-}"
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
 source "$_copies_here/sandbox-common.sh"
+[[ -n "$_copies_here_id" ]] || _copies_here_id="$(_ac_dev_ino "$_copies_here/." || true)"
 
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
 COPIES_NAMES=()
@@ -1433,7 +1437,11 @@ _copies_look_by() {
   if [[ ! "$mem" =~ ^[1-9][0-9]*[kKmMgG]?$ ]]; then why="REPO_HELPER_MEMORY is not a size such as 4g: $mem"
   elif ! copies_image; then why="the image $seed_image is not there"
   elif ! mkdir -m 700 -- "$lists" 2>/dev/null; then why="nothing can be written to $COPIES_PROJECT/.sets"
-  elif ! docker_bind tools "$_copies_here/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" || ! docker_bind tools "$lists" /walked ro "The folder for the copies" \
+  # Out of the launcher's folder first, by a path that is new each time: whoever could put another folder in
+  # its place would say what is unfinished.
+  elif ! mkdir -m 700 -- "$lists/judge" || ! _ac_take "$_copies_here" "$_copies_here_id" "$lists/judge" copy-judge.sh >/dev/null; then
+    why="$_copies_here/copy-judge.sh cannot be taken: it has to be a file of its own there, no link"
+  elif ! docker_bind tools "$lists/judge/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" || ! docker_bind tools "$lists" /walked ro "The folder for the copies" \
     || { [[ -n "$_copies_ignored_by" ]] && ! docker_bind tools "$_copies_ignored_by" /git-ignore ro "Your git ignore file"; }; then
     why="docker cannot be given what judges it"
   fi
@@ -2960,7 +2968,8 @@ _copies_make() {
     label="ai-containers.copying=${COPIES_PROJECT##*/}/$_copies_me"
     wall=("$_copies_here/copy-wall.sh" --from "$original" --write "$copy" --write "$recs/container/$name" --hide "$dir" --label "$label" --label "ai-containers.copyset=${COPIES_PROJECT##*/}/$n")
     if i="$(ai_containers_owner_id 2>/dev/null)"; then wall+=(--label "ai-containers.owner=$i"); fi
-    wall+=(-- "${BASH:-bash}")
+    # Not by its path, which is looked at once more inside: see _ac_take.
+    wall+=(--script copy-make.sh ${_copies_here_id:+--here-id "$_copies_here_id"} --)
     # On Linux the wall is a container of that image, which is built where it is missing.
     [[ "$OSTYPE" != linux* ]] || copies_image || true
   fi
@@ -2993,8 +3002,14 @@ _copies_make() {
       # round it would leave a folder that nobody can tell anything of.
       mkdir -m 700 -- "$copy" "$recs/container/$name" || exit 1
       [[ -z "${SANDBOX_COPIES_MINUTES:-}" ]] || export SANDBOX_COPIES_MINUTES
-      [[ -n "$rests" ]] || exec "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
-      "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}" || rc=$?
+      # Without the wall it is run where it stands, as this launcher is. (With it, see copy-wall.sh.)
+      if (( ${#wall[@]} == 0 )); then
+        [[ -n "$_copies_here_id" && "$(_ac_dev_ino "$_copies_here/.")" == "$_copies_here_id" ]] \
+          || { _copies_error "$(_ac_term "$_copies_here") is another folder than the one this launch started from, or the system does not say which it is. See what stands there"; exit 1; }
+        wall=("$_copies_here/copy-make.sh")
+      fi
+      [[ -n "$rests" ]] || exec "${BASH:-bash}" "${wall[@]}" "$original" "$copy" "${flags[@]}"
+      "${BASH:-bash}" "${wall[@]}" "$original" "$copy" "${flags[@]}" || rc=$?
       ! _copies_over "$rc" || _copies_put "$recs/making.$name" "$i" replace || _copies_unrecorded
       exit "$rc"
     )" || rc=$?
