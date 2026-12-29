@@ -5,7 +5,7 @@
 project between versions:
 
 ```bash
-ruby=3.4.5,3.3.6
+ruby=3.4.13,3.3.14
 ```
 
 Leave empty (`ruby=`) to skip Ruby entirely.

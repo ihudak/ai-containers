@@ -22,7 +22,7 @@
 # having warmed it first — so it always pays the full cost 730's own header
 # sized IT_SETTLE for: entrypoint.sh runs run_ruby_reconcile BEFORE the exec
 # that hands PID 1 to the sandbox user, and the native variant's
-# ruby=$IT_RUBY_VERSIONS (default 3.3.6,3.4.5) means a cold rvm bootstrap plus
+# ruby=$IT_RUBY_VERSIONS (default 3.3.14,3.4.13) means a cold rvm bootstrap plus
 # TWO from-source compiles must finish before launcher_up's own pid-1-handover
 # wait can succeed.
 #
