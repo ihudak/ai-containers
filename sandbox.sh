@@ -4058,7 +4058,9 @@ _cd_own() {
 #
 # _cd_wt_loc <dir>: by its place alone, where git keeps a linked worktree's
 # directory, and the one place a commondir of ../.. is taken (_git_cd_check()).
-_cd_wt_loc() { local _wl; _lc _wl "$1"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git ]]; }
+# Not .git/modules/worktrees/<name>: that is the git directory of a submodule in
+# a folder worktrees, since .git/modules is no repository that could have one.
+_cd_wt_loc() { local _wl; _lc _wl "$1"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git && "${_wl%/*}" != */.git/modules/worktrees ]]; }
 # _cd_refs_loc <path>: under a directory named refs or logs.
 _cd_refs_loc() { local _rl="/${1,,}/"; [[ "$_rl" == */refs/* || "$_rl" == */logs/* ]]; }
 # _cd_refs_say <name>: what is said there instead of any command.
@@ -8243,14 +8245,15 @@ _made_by_docker() {
 }
 _made_words() {
   local f q="" sure=1
-  # Nobody but root makes one that is not yours in a repository of yours.
-  for f in "$@"; do q+=" $(_q "$f")"; [[ ! -O "$f" ]] || sure=""; done
+  (( EUID != 0 )) || sure=""
+  for f in "$@"; do q+=" $(_q "$f")"; [[ -n "$(find "$f" -prune -user 0 2>/dev/null)" ]] || sure=""; done
   if [[ -n "$sure" ]]; then printf '         Docker made that, as root: the file was not there at the moment when\n' >&2
   else printf '         An empty one is most likely docker'\''s: the file was not there at the moment when\n' >&2; fi
   printf '         docker looked, since another folder stood in that place (docs/security.md says more).\n' >&2
-  printf '         git may not run there now. Once no container uses that repository, this removes what is\n' >&2
-  printf '         empty and nothing else. git goes by the config and the hooks beside it again then: read\n' >&2
-  printf '         them first if a container could write there.\n' >&2
+  printf '         git may not run there now.\n' >&2
+  printf 'WARNING: once that is removed, git goes by the config and the hooks beside it again. If a container\n' >&2
+  printf '         could write there, read them first. Then, when no container uses that repository, this\n' >&2
+  printf '         removes what is empty and nothing else:\n' >&2
   printf '           rmdir%s\n' "$q" >&2
 }
 # _made_plain <git directory> <name>: at a launch, says that of the one there, if it is such a folder
