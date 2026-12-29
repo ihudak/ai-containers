@@ -7600,12 +7600,12 @@ _git_runs() {
 # de_DE, `٫` in ps_AF), and a record written in one locale did not match the
 # directory read in another (bugs review GIT-108; _git_id_same reads both).
 _git_ident() {
-  local i="" t=""
+  local i="" _gi_to=""
   if (( _launcher_stat_gnu )); then i="$(LC_ALL=C stat -c '%d %i %.9W' -- "$1" 2>/dev/null)" || i=""
   else i="$(LC_ALL=C stat -f '%d %i %.9FB' -- "$1" 2>/dev/null)" || i=""; fi
   [[ -n "$i" ]] || i="?"
   # With a mark behind the text, since a caller's $( ) takes the ends of line off that it ends in.
-  if [[ -L "$1" ]]; then _readlink_exact t "$1" 2>/dev/null || t=""; i+=" -> $t."; fi
+  if [[ -L "$1" ]]; then _readlink_exact _gi_to "$1" 2>/dev/null || _gi_to=""; i+=" -> $_gi_to."; fi
   printf '%s' "$i"
 }
 
