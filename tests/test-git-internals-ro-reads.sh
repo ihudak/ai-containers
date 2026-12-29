@@ -1334,13 +1334,15 @@ rm -rf "$TMP/ciprobe"
 # it says, for each way the file can have changed (GAP-2 slice 5: these
 # branches' conditions, turned, survived every test).
 fns136="$TMP/fns136.sh"
-for f136 in _term _q _timeout_prefix _ro_files_restore; do
+for f136 in _term _q _timeout_prefix _launcher_dev_ino _hold _ro_file_back _ro_files_restore; do
   awk -v f="$f136() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
 done > "$fns136"
 r136() {  # <case> <setup> [<after>] — a kept file f, changed by <setup>, then put back; <after> cleans up
   rm -rf "$TMP/r136" && mkdir -p "$TMP/r136/d" "$TMP/r136/snap" "$TMP/r136/root" \
     && printf 'kept\n' > "$TMP/r136/snap/0" && printf 'kept\n' > "$TMP/r136/d/f" || { printf 'SCAFFOLD-FAILED: G136\n'; exit 1; }
-  bash -c 'source "$1"; set -u; cd "$2"; eval "$3"
+  bash -c 'source "$1"; set -u; cd "$2"
+    if stat -c %i / >/dev/null 2>&1; then _launcher_stat_gnu=1; else _launcher_stat_gnu=0; fi
+    declare -A _ro_snap_id=(["$2/d"]="$(_launcher_dev_ino "$2/d")"); eval "$3"
     _ro_snap_src=("$2/d/f"); _ro_snap_mode=(644); _ro_snap_dir="$2/snap"; ai_containers_root="$2/root"
     _ro_files_restore; eval "$4"' _ "$fns136" "$TMP/r136" "$2" "${3:-}" 2> "$TMP/r136.err"
   # By its type first: a FIFO left in place would block a read (and a test that
@@ -1415,6 +1417,33 @@ r136 tmpfifo 'printf "the agent\n" > d/f; RANDOM=7; n="$RANDOM$RANDOM"; mkfifo "
 [[ "$r136f" == "the agent" ]] && grep -qF "could NOT be put back" "$TMP/r136.err" \
   && pass "G136 a FIFO planted where the copy is written is not moved over the git file" \
   || fail "G136 FIFO at the copy (file '$r136f'; $(tr '\n' ' ' < "$TMP/r136.err"))"
+# The folder is not the one of the launch any more: a container that can write a folder above it put
+# a link to another repository there. The settings of that one were overwritten with those kept here.
+r136 otherlink 'mkdir other && printf "of another repository\n" > other/f && mv d away && ln -s other d'
+[[ "$(cat "$TMP/r136/other/f")" == "of another repository" && "$(ls -A "$TMP/r136/other")" == f && ! -e "$TMP/r136/root/.restored" ]] \
+   && grep -qF "WARNING: $TMP/r136/d is not the folder that it was at launch" "$TMP/r136.err" && grep -qF "ls -ld $TMP/r136/d" "$TMP/r136.err" \
+  && pass "G136 nothing is written through a link that stands where the folder was, and it is said" \
+  || fail "G136 folder is a link (the other: $(ls -A "$TMP/r136/other" | tr '\n' ' ')holds '$(cat "$TMP/r136/other/f")'; $(tr '\n' ' ' < "$TMP/r136.err"))"
+r136 otherdir 'mkdir other && printf "of another repository\n" > other/f && mv d away && mv other d'
+[[ "$r136f" == "of another repository" && "$(ls -A "$TMP/r136/d")" == f ]] && grep -qF "is not the folder that it was at launch" "$TMP/r136.err" \
+  && pass "G136   … nor into another folder that stands there" \
+  || fail "G136 another folder (file '$r136f'; $(tr '\n' ' ' < "$TMP/r136.err"))"
+r136 nodir 'mv d away'
+[[ ! -e "$TMP/r136/d" && "$(cat "$TMP/r136/away/f")" == kept ]] && grep -qF "is not the folder that it was at launch" "$TMP/r136.err" && ! grep -qF "put back as it was" "$TMP/r136.err" \
+  && pass "G136   … nor where there is none any more" \
+  || fail "G136 no folder ($(tr '\n' ' ' < "$TMP/r136.err"))"
+# The same folder by another way is the one of the launch: moved by you, with a link where it was.
+r136 moved 'printf "the agent\n" > d/f && mv d away && ln -s away d'
+[[ "$(cat "$TMP/r136/away/f")" == kept && "$r136k" == "the agent" ]] && grep -qF "It is put back as it was at launch." "$TMP/r136.err" \
+  && pass "G136 the folder of the launch, reached by a link now, gets its file back" \
+  || fail "G136 moved and linked (file '$(cat "$TMP/r136/away/f")', kept '$r136k'; $(tr '\n' ' ' < "$TMP/r136.err"))"
+# It is put there by somebody at the moment in which the launcher writes: a stand-in `cat`, which makes the
+# new file, does it. What is made and moved is in the folder that was entered.
+r136 during 'mkdir other && printf "of another repository\n" > other/f && printf "the agent\n" > d/f
+  cat() { command mv "$PWD0/d" "$PWD0/away" && ln -s other "$PWD0/d"; command cat "$@"; }; PWD0="$PWD"'
+[[ "$(cat "$TMP/r136/other/f")" == "of another repository" && "$(ls -A "$TMP/r136/other")" == f && "$(cat "$TMP/r136/away/f")" == kept && "$(ls -A "$TMP/r136/away")" == f ]] \
+  && pass "G136 a link put there while the file is written changes nothing in what it leads to" \
+  || fail "G136 linked meanwhile (the other: $(ls -A "$TMP/r136/other" | tr '\n' ' ')holds '$(cat "$TMP/r136/other/f")'; $(tr '\n' ' ' < "$TMP/r136.err"))"
 rm -rf "$TMP/r136" "$TMP/r136.err" "$fns136"
 
 # ── G137: a name is turned over in case under the launcher's own options ───
@@ -1546,7 +1575,7 @@ if [[ -n "$tmp_ci" ]]; then
   printf 'SKIP: G141 what is kept at launch — TMPDIR ignores case here (G127 covers that)\n'
 else
 fns141="$TMP/fns141.sh"
-for f141 in _term _case_flip _ro_files_snapshot; do
+for f141 in _term _case_flip _launcher_dev_ino _hold _ro_files_snapshot; do
   awk -v f="$f141() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
 done > "$fns141"
 mkdir -p "$TMP/g141/d" "$TMP/g141/t" && printf 'cfg\n' > "$TMP/g141/d/config" && chmod 600 "$TMP/g141/d/config" \
@@ -1555,17 +1584,27 @@ mkdir -p "$TMP/g141/d" "$TMP/g141/t" && printf 'cfg\n' > "$TMP/g141/d/config" &&
   || { printf 'SCAFFOLD-FAILED: G141\n'; exit 1; }
 o141="$(TMPDIR="$TMP/g141/t" bash -c 'set -euo pipefail; source "$1"; d="$2"
   _rd_run() { shift; "$@"; }; _launcher_stat_gnu=0; [[ "$(stat -c %a / 2>/dev/null)" =~ ^[0-7]+$ ]] && _launcher_stat_gnu=1
-  _ro_snap_dir=""; _ro_snap_src=(); _ro_snap_mode=()
+  _ro_snap_dir=""; _ro_snap_src=(); _ro_snap_mode=(); declare -A _ro_snap_id=()
   _ro_files_snapshot "$d/config" "$d/hooks" "$d/big"
   printf "%s=%s " "${_ro_snap_src[@]#"$d"/}" "${_ro_snap_mode[@]}"; printf "|%s" "$(cat "$_ro_snap_dir/0")"' _ "$fns141" "$TMP/g141/d" 2>"$TMP/g141/err")"
 [[ "$o141" == "config=600 |cfg" && "$(grep -c 'could not be kept as it is' "$TMP/g141/err")" == 2 ]] \
   && pass "G141 a regular file is kept with its mode; a link, and one over 1 MiB, are named and not kept" \
   || fail "G141 snapshot (got: $o141; $(grep -c 'could not be kept' "$TMP/g141/err") named)"
 o141="$(TMPDIR="$TMP/g141/t/no" bash -c 'set -euo pipefail; source "$1"; _rd_run() { shift; "$@"; }; _launcher_stat_gnu=1
-  _ro_snap_dir=""; _ro_snap_src=(); _ro_snap_mode=(); _ro_files_snapshot "$2/config"; echo "goes on ${#_ro_snap_src[@]}"' _ "$fns141" "$TMP/g141/d" 2>&1)"
+  _ro_snap_dir=""; _ro_snap_src=(); _ro_snap_mode=(); declare -A _ro_snap_id=(); _ro_files_snapshot "$2/config"; echo "goes on ${#_ro_snap_src[@]}"' _ "$fns141" "$TMP/g141/d" 2>&1)"
 [[ "$o141" == *"could not make a directory to keep the read-only git files in"*"goes on 0" ]] \
   && pass "G141 a TMPDIR it cannot write in is named, and the launch goes on" \
   || fail "G141 no TMPDIR (got: $o141)"
+# A link to another repository where the folder was, before anything is kept of it: that one's settings
+# would be kept, and put back there after the session.
+mkdir "$TMP/g141/w" && mv "$TMP/g141/d" "$TMP/g141/w/other" && ln -s other "$TMP/g141/w/d" || { printf 'SCAFFOLD-FAILED: G141 link\n'; exit 1; }
+rm -rf "$TMP/g141/t"; mkdir "$TMP/g141/t"
+o141="$(TMPDIR="$TMP/g141/t" bash -c 'set -euo pipefail; source "$1"; _rd_run() { shift; "$@"; }
+  _launcher_stat_gnu=0; [[ "$(stat -c %a / 2>/dev/null)" =~ ^[0-7]+$ ]] && _launcher_stat_gnu=1
+  _ro_snap_dir=""; _ro_snap_src=(); _ro_snap_mode=(); declare -A _ro_snap_id=(); _ro_files_snapshot "$2/config"; echo "goes on"' _ "$fns141" "$TMP/g141/w/d" 2>&1)"; rc141=$?
+[[ "$rc141" == 1 && "$o141" == *"ERROR: $TMP/g141/w/d/config is no longer what was checked; refusing the launch."* && "$o141" != *"goes on"* && -z "$(find "$TMP/g141/t" -type f)" ]] \
+  && pass "G141 a folder that is a link by now refuses the launch, and nothing of what it leads to is kept" \
+  || fail "G141 folder is a link (rc=$rc141; got: $o141; kept: $(find "$TMP/g141/t" -type f | tr '\n' ' '))"
 rm -rf "$TMP/g141" "$fns141"
 fi
 

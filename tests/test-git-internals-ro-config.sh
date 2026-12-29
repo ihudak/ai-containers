@@ -1877,17 +1877,31 @@ rm -rf "$TMP/h134" "$TMP/o134"
 # survived every test).
 fns140="$TMP/fns140.sh"
 { for f140 in _utf8_valid _mount_representable; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh"; done
-  for f140 in _term _q _lc _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
+  for f140 in _term _q _lc _launcher_dev_ino _hold _git_make _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
 mkdir -p "$TMP/g140/.git/hooks" "$TMP/g140/.git/.hooks/x" "$TMP/g140/.git/.pre2/y" || { printf 'SCAFFOLD-FAILED: G140\n'; exit 1; }
 # (Arrays named as the launcher's caller names them: the function keeps a local
 # `pre`, which a caller's array of that name would resolve to.)
+if stat -c %i / >/dev/null 2>&1; then gnu140=1; else gnu140=0; fi; export _launcher_stat_gnu="$gnu140"
 o140="$(bash -c 'set -euo pipefail; source "$1"; g="$2"; hgro=(); hgpre=()
   _git_push_hooks "$g" AT hgro hgpre c .husky/_ c .hooks/x c .husky/y c .hooks/x c .pre2/y c ":(optional).opt/_"
   printf "ro:"; for x in "${hgro[@]}"; do printf "%s " "${x#"$g"/}"; done; printf "|pre:"; for x in "${hgpre[@]}"; do printf "%s " "${x#"$g"/}"; done' _ "$fns140" "$TMP/g140/.git" 2>&1)"
 [[ "$o140" == "ro:.husky .hooks .pre2 :(optional).opt .opt |pre:.hooks/x .pre2/y " ]] \
   && pass "G140 each push-hooks directory once, both readings of :(optional), and what is there named once" \
   || fail "G140 push hooks (got: $o140)"
-rm -rf "$TMP/g140" "$fns140"
+# What the launch makes in a git directory it makes in that very one: with a link to another repository in
+# the place of a folder on the way, put there since the launch judged it, nothing is made in that one.
+mkdir -p "$TMP/g140/real/repo/.git" "$TMP/g140/other/.git" && printf 'theirs\n' > "$TMP/g140/real/repo/.git/there" \
+  && ln -s ../../other/.git "$TMP/g140/real/repo/linked" || { printf 'SCAFFOLD-FAILED: G140 link\n'; exit 1; }
+o140="$(bash -c 'set -uo pipefail; source "$1"; cd "$2" || exit 9
+  _git_make "$2/real/repo/.git" commondir $'\''./\n'\''; printf "%s" "$?"; _git_make "$2/real/repo/.git" config; printf "%s" "$?"
+  _git_make "$2/real/repo/.git" there new; printf "%s" "$?"; mv real/repo real/moved; ln -s ../other real/repo
+  _git_make "$2/real/repo/.git" config; printf "%s" "$?"; ( _hold "$2/real/repo/.git" && mkdir ./hooks ); printf "%s" "$?"
+  _git_push_hooks "$2/real/repo/.git" AT hgro hgpre c .husky/_ 2>/dev/null; printf "after"' _ "$fns140" "$(cd "$TMP/g140" && pwd -P)" 2>&1)"
+[[ "$o140" == 00111 && "$(cat "$TMP/g140/real/moved/.git/commondir")" == ./ && -f "$TMP/g140/real/moved/.git/config" && ! -s "$TMP/g140/real/moved/.git/config" \
+   && "$(cat "$TMP/g140/real/moved/.git/there")" == theirs && -z "$(ls -A "$TMP/g140/other/.git")" ]] \
+  && pass "G140 what is missing in a git directory is made in it, over nothing, and not in one that a link in its place leads to" \
+  || fail "G140 made in the folder (got: $o140; in the other: $(ls -A "$TMP/g140/other/.git" | tr '\n' ' '))"
+rm -rf "$TMP/g140" "$fns140"; unset _launcher_stat_gnu
 
 # ── G199 (GIT-81): config.worktree is made in every git directory ─────────────
 # git reads it from the moment anything turns extensions.worktreeConfig on — a

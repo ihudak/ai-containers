@@ -513,6 +513,16 @@ for what121 in removes "replaces with a link" "replaces with a FIFO"; do
     || fail "G127 a config the session $what121 (rc=$LAUNCH_RC in ${LAUNCH_S}s; stderr: $(grep -F -e WARNING -e ERROR "$ERR" | tail -2 | tr '\n' ' '))"
   rm -rf "$HOME/.ai-containers/.restored"
 done
+# A link to another repository where .git was, put there while the container ran by one that can write
+# the folder above: that repository's settings stay its own.
+"${G[@]}" init -q "$TMP/other127" && cp -p "$TMP/other127/.git/config" "$TMP/othercfg127" || { printf 'SCAFFOLD-FAILED: G127 another repository\n'; exit 1; }
+FAKE_SESSION="mv '$PROJ/.git' '$PROJ/git127' && ln -s '$TMP/other127/.git' '$PROJ/.git'" launch ..
+rm -f "$PROJ/.git" && mv "$PROJ/git127" "$PROJ/.git" || { printf 'SCAFFOLD-FAILED: G127 .git back in its place\n'; exit 1; }
+cmp -s "$TMP/other127/.git/config" "$TMP/othercfg127" && [[ ! -e "$TMP/other127/.git/commondir" && ! -e "$TMP/other127/.git/config.worktree" ]] \
+   && grep -qF "WARNING: $PROJ/.git is not the folder that it was at launch" "$ERR" \
+  && pass "G127 a link to another repository in the place of .git has nothing written into that one" \
+  || fail "G127 .git is a link (the other: $(cmp "$TMP/other127/.git/config" "$TMP/othercfg127" 2>&1 | head -1) $(ls -A "$TMP/other127/.git" | tr '\n' ' '); stderr: $(grep -F WARNING "$ERR" | tail -2 | tr '\n' ' '))"
+rm -rf "$TMP/other127" "$TMP/othercfg127" "$HOME/.ai-containers/.restored"
 # The repository as these sessions found it, should the launch not have put it
 # back: the launch is the code under test, so what it fails to restore is a
 # FAIL above, and must not leave the checks below a repository git cannot run
