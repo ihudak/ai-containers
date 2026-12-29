@@ -95,11 +95,15 @@ mv "$ENG/project-init.sh" "$TMP/init.away"; mine; refuses "  … and where the e
 mv "$TMP/init.away" "$ENG/project-init.sh"
 for how in 1 0; do
   mine; printf '#!/bin/sh\nexit %s\n' "$how" > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; hash -r
-  refuses "  … and where no temporary folder can be made (mktemp ends with $how, and says nothing)" "Nothing was changed." "$A" "$N" --keep-workdir --yes
+  none="ERROR: no temporary folder can be made (TMPDIR: ${TMPDIR:-not set});" file="$A/.ai-containers/sandbox.local.env"
+  refuses "  … and where no temporary folder can be made, which is said (mktemp ends with $how, and says nothing)" "$none SANDBOX_WORKDIR is not changed in $file." "$A" "$N" --keep-workdir --yes
+  refuses "    … nor the project mounted beside then" "$none $A is not added to $file." "$A" "$W/box" --mount-old --yes
   # With no such folder there is none to read into or write to: not / either.
-  for call in 'prj_env_change "$A/.ai-containers" SANDBOX_WORKDIR /x' '_prj_launcher_anew "$A/.ai-containers" x check'; do
-    said="$( ( cd "$TMP" && source "$P" && _prj_load_init && eval "$call" ) 2>&1 )"; rc=$?
-    ok "    … by then ${call%% *} has touched nothing" eval '[[ "$rc" != 0 && -z "$said" ]]'
+  for call in "prj_env_change|$none SANDBOX_WORKDIR is not changed in $file.|SANDBOX_WORKDIR /x" "prj_add_mount|$none /x is not added to $file.|/x write" "_prj_launcher_anew||x check"; do
+    IFS='|' read -r f words args <<<"$call"
+    # shellcheck disable=SC2086  # its words are the arguments
+    said="$( ( cd "$TMP" && source "$P" && _prj_load_init && "$f" "$A/.ai-containers" $args ) 2>&1 )"; rc=$?
+    ok "    … by then $f has touched nothing" eval '[[ "$rc" != 0 && "$said" == "$words" ]]'
   done
   rm -f "$TMP/bin/mktemp"; hash -r
 done

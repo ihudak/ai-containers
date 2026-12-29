@@ -637,6 +637,12 @@ work3() {
   judged 3.alpha 'HEAD\t.\tfeat/x' 'WORK\t.\tbranch\tfeat/x' 'WORK\t.\tcommits\tfeat/x: 2' DONE
   judged 3.specs 'HEAD\t.\tmain' 'WORK\t.claude/worktrees/a\tuntracked\t1' 'WORK\t.\tchange\t3' 'WORK\t.\tstash\t1' 'WORK\t.\toperation\tmerge' DONE
 }
+for how in 1 0; do
+  setproj; printf '#!/bin/sh\n[ $# != 0 ] || exit %s\nexec "$REAL_MKTEMP" "$@"\n' "$how" > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; hash -r
+  rmrun "$A" --yes; rc=$?; rm -f "$TMP/bin/mktemp"; hash -r
+  ok "rm where there is no room to look at the sets says so, and removes nothing (mktemp ends with $how, and says nothing)" \
+    eval '[[ "$rc" == 1 ]] && hasx "ERROR: no temporary file can be made (TMPDIR: ${TMPDIR:-not set}); the sets of copies cannot be looked at, and nothing was removed." && kept_all'
+done
 
 setproj; mkset "$W/specs" 1 "$PS"; : > "$D/.DS_Store"; mkdir -p "$TMP/empty"
 TMPDIR="$TMP/empty" rmrun "$A" --yes; rc=$?
