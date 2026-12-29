@@ -321,8 +321,8 @@ _proj_ignored_elsewhere() {
   return 1
 }
 
-# _proj_index_tracks GITDIR COMMONDIR — 0 when the index of GITDIR records
-# anything under .ai-containers/, 1 when it records nothing there (or there is
+# _proj_index_tracks GITDIR COMMONDIR [PATHSPEC] — 0 when the index of GITDIR records
+# anything under .ai-containers/, or that PATHSPEC, 1 when it records nothing there (or there is
 # no index), 2 when that cannot be known, with the reason in _proj_why. The
 # index is read with no repository: a throwaway GIT_DIR of this sync's own and
 # only GIT_INDEX_FILE the project's, so nothing of the project's config is read,
@@ -370,7 +370,7 @@ _proj_index_tracks() {
   # bound's kill reaches git itself.
   rc=0; _ver_run out sh -c 'exec "$@" 2>"$0"' "$tmpr/err" "${_proj_git_env[@]}" LC_ALL=C GIT_DIR="$tmpr/r/.git" \
     GIT_INDEX_FILE="$idx" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
-    git -C "$tmpr/r" -c core.fsmonitor=false -c core.quotePath=false ls-files -- .ai-containers || rc=$?
+    git -C "$tmpr/r" -c core.fsmonitor=false -c core.quotePath=false ls-files -- "${3:-.ai-containers}" || rc=$?
   if (( rc == 0 )) && grep -qE '^(error|fatal):' "$tmpr/err" 2>/dev/null; then rc=3; fi
   rm -rf "$tmpr"
   if (( rc == 124 )); then _proj_why="its index could not be read within ${_ver_secs:-10} s"; return 2; fi
@@ -479,22 +479,26 @@ proj_workdir_of() {
   [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] && ! _proj_brought "$1" || return 1
   printf -v "$2" '%s' "$_pw_v"
 }
-# _proj_brought DOT — 0 where git has the sandbox.local.env of DOT in the repository whose
-# top is the folder of DOT, in letters of either case, or where that cannot be known. The
-# file is to be this machine's alone, but a branch can bring one (git add -f), and then the
-# folder it names is the choice of whoever wrote the branch, and not a tie to go by.
+# _proj_brought DOT — 0 where git has the sandbox.local.env of DOT, in the repository that
+# is nearest: DOT itself, the folder it is in, or one further up. Also where that cannot be
+# known, and where DOT is a link. The file is to be this machine's alone, but a branch can
+# bring one (git add -f), and then the folder it names is the choice of whoever wrote the
+# branch, and not a tie to go by. git is asked for that one name, in letters of either case,
+# since a disk can have one file for them all; it folds a to z alone, whatever the language.
 _proj_brought() {
-  local gd="" cdir="" rc=0 f
-  _proj_gitdir "${1%/*}" gd || rc=$?
-  (( rc != 1 )) || return 1
-  (( rc == 0 )) && _proj_common "$gd" cdir || return 0
-  GIT_ICASE_PATHSPECS=1 _proj_index_tracks "$gd" "$cdir" || rc=$?
-  (( rc != 1 )) || return 1
-  (( rc == 0 )) || return 0
-  while LC_ALL=C IFS= read -r f; do
-    [[ "${f,,}" != .ai-containers/sandbox.local.env ]] || return 0
-  done <<<"$_proj_tracked"
-  return 1
+  local way rel=sandbox.local.env gd="" cdir="" rc
+  [[ ! -L "$1" ]] && way="$(cd -P -- "$1" 2>/dev/null && pwd -P)" && [[ -n "$way" ]] || return 0
+  while :; do
+    rc=0; _proj_gitdir "$way" gd || rc=$?
+    (( rc != 2 )) || return 0
+    if (( rc == 0 )); then
+      _proj_common "$gd" cdir || return 0
+      rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal)$rel" || rc=$?
+      (( rc != 1 )); return
+    fi
+    [[ -n "$way" ]] || return 1
+    rel="${way##*/}/$rel"; way="${way%/*}"
+  done
 }
 
 # proj_roots CONF — the folders that CONF (projects.conf) registers and that have a
