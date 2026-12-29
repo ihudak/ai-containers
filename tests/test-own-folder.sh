@@ -52,8 +52,9 @@ engine() {
 }
 # called <script> [<variable>=<value>]…: RC, OUT; what docker was called with in $CALLS, what ran of the other in $RAN.
 called() {
-  local s="$1"; shift; : > "$CALLS"; : > "$RAN"
-  OUT="$(cd "$E" && env "$@" PATH="$TMP/bin:$PATH" "$BASH" "./$s" $([[ "$s" == build.sh ]] || echo open) 2>&1 </dev/null)"; RC=$?
+  local what=("./$1"); shift; : > "$CALLS"; : > "$RAN"
+  [[ "${what[0]}" == ./build.sh ]] || what+=(open)
+  OUT="$(cd "$E" && env "$@" PATH="$TMP/bin:$PATH" "$BASH" "${what[@]}" 2>&1 </dev/null)"; RC=$?
 }
 
 engine; called sandbox.sh
