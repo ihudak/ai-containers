@@ -301,11 +301,12 @@ shopt -s nullglob dotglob
 
 # physical <path> <variable>: it as the system has it: without links, and on a Mac with the
 # letters it is written with, which bash does not look at and the wall does. 1 where nothing
-# is there.
+# is there. The limit is for links that somebody changes meanwhile: no system follows more than
+# 40 (Linux; a Mac 32), and what is behind the last of them is a file that can be opened.
 physical() {
   local -n _ph_out="$2"
   local _ph_at="$1" _ph_to _ph_name="" _ph_i
-  for (( _ph_i = 0; _ph_i < 40; _ph_i++ )); do
+  for (( _ph_i = 0; _ph_i < 100; _ph_i++ )); do
     [[ ! -d "$_ph_at" ]] || break
     [[ -e "$_ph_at" ]] || return 1
     _ph_name="/${_ph_at##*/}"

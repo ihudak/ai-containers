@@ -389,6 +389,15 @@ for f in near far two; do
   is "lines: $f leads to the name with the line end" "$TMP/lines/x$nl." "$( SYSTEM="$(uname -s)"; eval "$physical_text"; at=""; physical "$TMP/lines/$f" at; printf '%s.' "$at" )"
 done
 rm -r "${TMP:?}/lines"
+# Nor is it open at the end of as many links as the system follows.
+mkdir "$TMP/links"; echo key > "$TMP/links/0"; missed=""
+for (( i = 1; i <= 64; i++ )); do
+  ln -s "$(( i - 1 ))" "$TMP/links/$i"; [[ -r "$TMP/links/$i" ]] || break
+  [[ "$( SYSTEM="$(uname -s)"; eval "$physical_text"; at=""; physical "$TMP/links/$i" at; printf '%s' "$at" )" == "$TMP/links/0" ]] || missed+=" $i"
+done
+(( i > 30 && i <= 64 )) && pass "links: the premise: the system follows $(( i - 1 )) of them" || fail "links: the premise: the system follows $(( i - 1 )) of them"
+is "links: where each number of them leads is found" "" "$missed"
+rm -r "${TMP:?}/links"
 
 # ── A word that comes in two halves ──────────────────────────────────────────
 
@@ -679,7 +688,8 @@ fi
 # temporary folder, and no later start removes any: it could be somebody else's by its name.
 program 'mkdir "$1"; for (( i = 0; i < 100; i++ )); do sleep 0.05; done; true'
 export LC_PRIVATE=secret-in-the-environment
-start; is "claims: the caller's variables are on no disk" "" "$(grep -rl secret-in-the "$TMPDIR" 2>/dev/null)"
+# Files alone: a Mac's grep -r opens a pipe that lies there, and waits for good.
+start; is "claims: the caller's variables are on no disk" "" "$(find "$TMPDIR" -type f -exec grep -l secret-in-the {} + 2>/dev/null)"
 stop KILL "$WALLED"; wait "$WALLED" 2>/dev/null; goes "$P" || true
 mkdir "$TMPDIR/copy-wall.1.77"; touch -t 202001010000 "$TMPDIR"/*; before="$(ls -A "$TMPDIR")"
 program 'mkdir "$1"; [[ "$LC_PRIVATE" == secret-in-the-environment ]] && echo "it has them"'; wall
