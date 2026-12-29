@@ -45,7 +45,7 @@ After "Project path", where the project has no `.ai-containers` yet:
 
 ```
 Where should the container files go?
-  1) in a folder of their own: ~/dev/workspace/bookstore      (containers never see it; nothing gets into your repository)
+  1) in a folder of their own: ~/dev/workspace/bookstore      (containers of this project never see it; nothing gets into your repository)
   2) in the project:           ~/dev/bookstore/.ai-containers
 [1]:
 ```

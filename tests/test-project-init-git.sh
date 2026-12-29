@@ -116,11 +116,13 @@ wiz "" "$P"
 check "a runme.sh and a sandbox.local.env that the repository brings are not kept" \
   '[[ "$rc" == 0 ]] && ! command grep -q evil "$DOT/runme.sh" && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env"' "rc=$rc $(command grep -E '^[A-Z]' "$DOT/sandbox.local.env") $out"
 check "  … they are named, and so is a file that is not from ai-containers" \
-  'says "NOTE: .ai-containers/runme.sh came with the repository" && says "NOTE: .ai-containers/sandbox.local.env came with the repository" && says "tools.d/other.conf"' "$out"
+  'says "WARNING: .ai-containers/tools.d/other.conf is not from ai-containers" && says "NOTE: .ai-containers/runme.sh came with the repository" && says "NOTE: .ai-containers/sandbox.local.env came with the repository" && says "tools.d/other.conf"' "$out"
 
 # The same state after a pull that changed "everything" to "the settings": git took the
 # scripts away, and this machine's file is still there.
 own() { shared settings; printf 'GITLAB_TOKEN=t\nEXTRA_MOUNTS=/mine\n' > "$DOT/sandbox.local.env"; chmod 600 "$DOT/sandbox.local.env"; }
+own; chmod 644 "$DOT/sandbox.local.env"; wiz "" "$P"
+check "a sandbox.local.env that is not taken over is in the backup for its owner alone, whatever its mode was" '[[ "$rc" == 0 && "$(p_stat_mode "$DOT/sandbox.local.env.pre-init")" == 600 ]]' "rc=$rc $(ls -l "$DOT" | command grep local)"
 own; printf '%s\n' "$P" > "$PCONF"; wiz "" "$P"
 check "a sandbox.local.env of this machine stays as it is, with no backup" \
   'clone_ok && [[ "$(cat "$DOT/sandbox.local.env")" == $'"'GITLAB_TOKEN=t\\nEXTRA_MOUNTS=/mine'"' && -z "$(ls "$DOT"/*.pre-init* 2>/dev/null)" && "$(p_stat_mode "$DOT/sandbox.local.env")" == 600 ]]' "rc=$rc $(ls "$DOT" | tr '\n' ' ')"
@@ -168,6 +170,19 @@ shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$
 check "a sandbox.env that is a link is no such clone: the usual questions come" '[[ "$rc" == 0 && ! -L "$DOT/sandbox.env" ]] && has "  Wrote sandbox.env (portable config)." && command grep -q shop-image "$TMP/real.env"' "rc=$rc $out"
 fresh; mkdir -p "$DOT"; printf 'IMAGE_NAME=x\n' > "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
 check "  … nor is a folder without the form, so that a script gets the questions that it always got" '[[ "$rc" == 0 ]] && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.env"' "rc=$rc $out"
+
+# ── How much a repository can bring ──────────────────────────────────────────
+# What opens the firewall, or is run, must not stand behind a cut that other lines fill.
+BRINGS='{ for i in $(seq 1 400); do printf "a%s.example\n" "$i"; done; printf "10.0.0.0/8\n0.0.0.0/1\n1.2.3.4\n2001:db8::/32\n"; printf "x%.0s" $(seq 1 100000); printf "\n"; } > .ai-containers/allowlist-cidrs.d/custom.txt; cp .ai-containers/allowlist-cidrs.d/custom.txt .ai-containers/allowlist-domains.d/custom.txt; git add -f .ai-containers/allowlist-*.d/custom.txt'
+LISTS=1; shared settings; LISTS="" BRINGS=""; wiz "" "$P"
+check "addresses and ranges that a team's allowlists let through come first, the widest at the front" \
+  '[[ "$rc" == 0 && "$(command grep -A4 "let 4 address(es) or range(s) through" <<<"$out" | sed 1d | tr -d " " | tr "\n" " ")" == "0.0.0.0/1 10.0.0.0/8 2001:db8::/32 1.2.3.4 " ]]' "rc=$rc $(cut -c1-200 <<<"$out")"
+check "  … then ten of the names, each cut" 'says "let 401 name(s) of the team" && (( ${#out} < 6000 ))' "${#out} $(command grep -c . <<<"$out")"
+BRINGS='mkdir -p .ai-containers/tools.d .ai-containers/services.d .ai-containers/a; for i in $(seq 10 99); do printf "x\n" > ".ai-containers/a/$i"; done; for f in tools.d/zz.conf services.d/zz.sh container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done; git add -f .ai-containers/a'; shared settings; BRINGS=""; wiz "" "$P"
+check "files that are run, or that each container gets, are all named, and before the others" \
+  '[[ "$(command grep "is not from ai-containers" <<<"$out" | head -3 | command grep -c "WARNING: .ai-containers/\(tools.d/zz.conf\|services.d/zz.sh\|container.env\) ")" == 3 ]] && says "NOTE: … and 80 more."' "$(command grep "not from\|more" <<<"$out" | head -5)"
+shared settings "$(for i in {1..5000}; do printf 'UNKNOWN_%s=1\n' "$i"; done)"$'\n'"EXTRA_$(printf 'X%.0s' {1..100000})=1"$'\n'; wiz "" "$P"
+check "of what the loader does not take, twenty lines are shown, and then how many" '[[ "$rc" == 0 ]] && says "ignoring UNKNOWN_1=" && command grep -q "and [0-9]* more lines like these" <<<"$out" && (( $(wc -l <<<"$out") < 80 && ${#out} < 10000 ))' "rc=$rc $(wc -l <<<"$out") lines, ${#out}"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"

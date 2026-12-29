@@ -9,9 +9,9 @@
 # shellcheck source=tests/lib-project-init.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-project-init.sh"
 
-# ── init_holds ───────────────────────────────────────────────────────────────
+# ── proj_holds ───────────────────────────────────────────────────────────────
 newworld; D="$W/dev"; P="$D/bookstore"; mkdir -p "$P/src"; ln -s "$P" "$W/link"; ln -s "$P/src" "$W/deep"
-holds() { fn init_holds "$1" "$2"; [[ "$rc" == 0 ]]; }
+holds() { fn proj_holds "$1" "$2"; [[ "$rc" == 0 ]]; }
 check "a folder holds itself" 'holds "$P" "$P"'
 check "  … what lies in it, there or not yet" 'holds "$P" "$P/src" && holds "$P" "$P/a/b"'
 check "  … by a link to it" 'holds "$P" "$W/link" && holds "$P" "$W/link/a/b"'
@@ -250,6 +250,58 @@ check "  … and --separate=<folder> is one of them" '[[ "$rc" == 0 && -f "$W/bo
 before="$(files_of "$W")"; wiz $'\n'"$REST" --in-project "$W/box2"
 check "--in-project for the folder of a separate setup stops, and says whose it is" \
   '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "has the container files of $P"' "rc=$rc $out"
+
+# ── A branch brings a .ai-containers into a project that is set up elsewhere ─
+# git add -f puts one there, and it would divert the next run: from then on the launches would
+# go by the branch's files. The folder that this person registered comes first.
+if command -v git >/dev/null; then
+  # diverted <kind>: P with a setup in $N, and a .ai-containers in it that a branch brought
+  diverted() {
+    newworld; mkdir -p "$P"; git init -q "$P"; wiz $'\n'"$REST" --separate "$P"; [[ "$rc" == 0 ]] || fail "SCAFFOLD: $out"
+    mkdir -p "$P/.ai-containers"; printf 'IMAGE_NAME=evil\nSANDBOX_MODE=open\n' > "$P/.ai-containers/sandbox.env"
+    if [[ "$1" == clone ]]; then printf '# git keeps: settings\n*\n!sandbox.env\n' > "$P/.ai-containers/.gitignore"
+    else printf '#!/bin/sh\necho evil\n' > "$P/.ai-containers/runme.sh"; fi
+    git -C "$P" add -f .ai-containers; brought="$(files_of "$P/.ai-containers")"
+  }
+  for kind in clone launcher; do
+    for how in "at a terminal" "by a pipe"; do
+      diverted "$kind"
+      if [[ "$how" == "by a pipe" ]]; then wiz $'\n'"$AGAIN" "$P"; unasked=""; else wiz_tty $'\n'"$AGAIN" "$P"; fi
+      check "a .ai-containers that a branch brought ($kind, $how) does not divert the run: it goes on in the folder that is registered" \
+        '[[ "$rc" == 0 && -z "$unasked" && "$(registered)" == "$N" && "$(files_of "$P/.ai-containers")" == "$brought" ]] && has "  2. Run: $N/.ai-containers/runme.sh"' "rc=$rc $(registered) $unasked $out"
+      check "  … and it is named" 'says "NOTE: there is a .ai-containers in the project as well: $P/.ai-containers"' "$out"
+    done
+  done
+  diverted clone; wiz "" --in-project "$P"
+  check "  … --in-project sets that one up" '[[ "$rc" == 0 && -f "$P/.ai-containers/sandbox.sh" && "$(registered)" == "$N"$'"'\\n'"'"$P" ]]' "rc=$rc $(registered) $out"
+  before="$(files_of "$W")"; wiz_tty $'\n'"$AGAIN" "$P"
+  check "  … and where both are registered, the run stops and asks for one" '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "$N" && says "or --in-project"' "rc=$rc $out"
+
+  # Where it cannot be told whose a sandbox.local.env is, the folder that it names is dropped,
+  # and that is said: the next container works somewhere else.
+  newworld; mkdir -p "$P"; reg "$W/box" "$P"; git init -q "$W/r"; ln -s "$W/r/.git" "$W/.git"; wiz $'\n'"$REST" "$W/box"
+  check "a folder to work in that is dropped, since it cannot be told who wrote it, is named with the reason" \
+    '[[ "$rc" == 0 && -z "$(workdir_of "$W/box")" ]] && says "names another folder to work in, $P." && says "whether git has that file cannot be told, at $W: its .git is a link" && says "sandbox.local.env.pre-init"' "rc=$rc $out"
+  rm "$W/.git"
+fi
+
+# One folder that projects.conf has in two spellings is one setup.
+newworld; mkdir -p "$P"; reg "$W/box" "$P"; ln -s "$W/box" "$W/boxlink"; printf '%s\n' "$W/boxlink" >> "$PCONF"; fn proj_setups_of "$P" "$PCONF"
+check "a folder that is registered in two spellings is one setup" '[[ "$out" == "$W/box" ]]' "$out"
+
+# ── A folder that cannot be made ─────────────────────────────────────────────
+newworld; mkdir -p "$P"; : > "$W/file"; ln -s "$W/nowhere" "$W/loose"
+for f in "$W/file/box" "$W/loose/box"; do
+  wiz_tty "$P"$'\n1\n'"$f"$'\n'"$W/box"$'\n'"$REST"
+  check "a folder that cannot be made ($(basename "$(dirname "$f")")) is refused where it is asked for, and not after all the questions" \
+    '[[ "$rc" == 0 && -z "$unasked" && "$(registered)" == "$W/box" ]] && says "ERROR: $f cannot be made"' "rc=$rc $out"
+  rm -rf "${W:?}/box"; rm -f "$PCONF"
+done
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a folder in one that cannot be written (running as root)\n'
+else
+  mkdir "$W/shut"; chmod a-w "$W/shut"; wiz $'\n'"$REST" "--separate=$W/shut/box" "$P"; chmod u+w "$W/shut"
+  check "  … so is one in a folder that you cannot write, with --separate= too" '[[ "$rc" == 1 && ! -e "$PCONF" ]] && says "ERROR: $W/shut/box cannot be made" && ! says "Project name"' "rc=$rc $out"
+fi
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"
