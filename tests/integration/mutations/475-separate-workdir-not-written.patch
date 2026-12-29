@@ -11,10 +11,10 @@
 diff --git a/project-init.sh b/project-init.sh
 --- a/project-init.sh
 +++ b/project-init.sh
-@@ -971,7 +971,6 @@ printf '  Wrote sandbox.env (portable config).\n'
- EOF
+@@ -1208,7 +1208,6 @@ EOF
+   if [[ -n "$image_asked" ]]; then printf '# The shared sandbox.env names no image that a launch takes.\nIMAGE_NAME=%s\n' "$image_name"; fi
    if [[ -n "$workdir" ]]; then
-     printf '# The project that containers work in. These container files lie in a folder of their own.\n'
+     printf '%s\n' "$_proj_workdir_note"
 -    printf 'SANDBOX_WORKDIR=%s\n' "$workdir"
    fi
    [[ -n "$group_init"   ]] && printf 'AI_CONTAINER_GROUP_INIT=%s\n' "$group_init"
