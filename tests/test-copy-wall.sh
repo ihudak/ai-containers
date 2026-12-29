@@ -102,8 +102,13 @@ case "$1 ${2:-}" in
   *) exit 0 ;;
 esac
 shift
-given=()
+given=() places=$'\n'
 while (( $# > 0 )); do
+  # As docker does it, which takes no place twice.
+  if [[ "$1" == --mount && "$2" =~ \"destination=([^\"]*)\" ]]; then
+    [[ "$places" != *$'\n'"${BASH_REMATCH[1]}"$'\n'* ]] || { echo "docker: Error response from daemon: Duplicate mount point: ${BASH_REMATCH[1]}" >&2; exit 125; }
+    places+="${BASH_REMATCH[1]}"$'\n'
+  fi
   case "$1" in
     --rm|--interactive|--read-only|--no-healthcheck|--*=*) shift ;;
     --env) given+=("$2"); [[ "$2" != TMPDIR=* ]] || TMPDIR="${2#*=}"; shift 2 ;;
@@ -349,6 +354,49 @@ if [[ "$SYSTEM" == linux ]]; then
   is "handed: no variable, which docker would keep on its disk" "" "$(grep secret-in "$TMP/handed")"
   [[ "$TMP" != /tmp/* ]] || one --mount "type=bind,\"source=$TMP/main/.git\",\"destination=$TMP/main/.git\",$ro"
   unset PRIVATE LC_PRIVATE; rm -f "$TMP/from/.git"; rm -rf "${TMP:?}/main"
+fi
+
+# ── What the repository names elsewhere ──────────────────────────────────────
+
+# With closed places in the home, as every real one has them. Docker takes no place twice, and
+# where it was handed one of them again the wall was built without what the repository names.
+if [[ "$SYSTEM" == linux ]]; then
+  mkdir -p "$HOME/.ssh" "$HOME/.docker"; echo key-of-mine | tee "$HOME/.ssh/id" > "$HOME/.docker/id"
+  # In /tmp, of which nothing is shown that is not named.
+  far="$(mktemp -d /tmp/copy-wall-far.XXXXXX)" || scaffold "mktemp -d in /tmp"
+  mkdir -p "$TMP/named" "$far/main/.git/worktrees/x" "$far/outer/.git/modules/lib" "$far/outer/lib" "$far/store" "$far/tree" "$far/borrower/.git/objects/info"
+  # In front of the docker there is. REFUSED is a path that it is not to be handed.
+  cat > "$TMP/named/docker" <<NAMED
+#!/usr/bin/env bash
+if [[ "\$1" == run ]]; then
+  printf '%s\n' "\$@" > "$TMP/handed"; echo run >> "$TMP/named/runs"
+  [[ -z "\${REFUSED:-}" || "\$*" != *"\"destination=\$REFUSED\""* ]] || { echo "docker: Error response from daemon: it does not like that" >&2; exit 125; }
+fi
+exec "$(command -v docker)" "\$@"
+NAMED
+  chmod +x "$TMP/named/docker"
+  # named <what> <what is copied> <runs of docker> <what has to be there inside>
+  named() {
+    local f
+    program 'mkdir "$1"; [[ ! -d "$2" ]] || echo "it is there"; cat "$HOME/.ssh/id" "$HOME/.docker/id" 2>/dev/null; exit 0'
+    rm -f "$TMP/handed" "$TMP/named/runs"
+    OUT="$(PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$2" --write "${D%/*}" -- "$BASH" "$P" "$D" "$4" 2>"$TMP/err")"; RC=$?; unmarked
+    is "named: $1: docker is asked $3 time(s)" "$3" "$(wc -l < "$TMP/named/runs" | tr -d ' ')"
+    is "named: $1: and handed no place twice" "" "$(grep -oE '"destination=[^"]*"' "$TMP/handed" | sort | uniq -d)"
+    for f in .ssh .docker; do is "named: $1: $f is closed" "type=tmpfs,\"destination=$HOME/$f\",tmpfs-mode=0755,readonly" "$(grep -E "\"destination=$HOME/${f}(\"|/)" "$TMP/handed")"; done
+    [[ -z "$REAL" ]] || is "named: $1: nothing closed is read" "0 ${5-it is there}" "$RC $OUT"
+  }
+  printf 'gitdir: %s/main/.git/worktrees/x\n' "$far" > "$far/tree/.git"; named "a linked worktree" "$far/tree" 1 "$far/main/.git/worktrees/x"
+  is "named: a linked worktree: its repository is handed" 1 "$(grep -c "\"destination=$far/main/.git\"" "$TMP/handed")"
+  REFUSED="$far/main/.git" named "one that docker does not like" "$far/tree" 3 "$far/main/.git" ""
+  printf 'gitdir: ../.git/modules/lib\n' > "$far/outer/lib/.git"; named "a submodule's checkout" "$far/outer/lib" 1 "$far/outer/.git/modules/lib"
+  printf '%s\n' "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "a store that it borrows from" "$far/borrower" 1 "$far/store"
+  # The other way round: what is closed stays so, whatever is named.
+  for f in "the home:$HOME" "a closed folder:$HOME/.ssh" "a closed file:$HOME/.ssh/id" "the folder above the home:$TMP"; do
+    printf '%s\n' "${f#*:}" "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "it borrows from ${f%%:*}" "$far/borrower" 1 "$far/store"
+    printf 'gitdir: %s/worktrees/x\n' "${f#*:}" > "$far/tree/.git"; named "a worktree of ${f%%:*}" "$far/tree" 1 "$far/tree"
+  done
+  rm -rf "${far:?}" "${HOME:?}/.ssh" "${HOME:?}/.docker" "${TMP:?}/named"
 fi
 
 # ── A lead byte without its rest ─────────────────────────────────────────────
