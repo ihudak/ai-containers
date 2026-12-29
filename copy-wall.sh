@@ -540,9 +540,11 @@ windows() {
   done < <(grep -E ' - (drvfs|virtiofs) |[ ,]aname=drvfs' /proc/self/mountinfo 2>/dev/null)
   [[ ! -e "$HOME/NTUSER.DAT" ]] || shut "$HOME/AppData"
   physical "$FROM" real && of_windows "$real" || return 0
-  for at in "$real/" "$real"/*/ "$real"/Users/*/; do
-    [[ -e "${at}NTUSER.DAT" ]] || continue
-    printf 'ERROR: %s is a home folder of Windows, with the logins of its user. No copy is made of it. Put the repository into a folder of its own, and launch there\n' "$(_ac_term "${at%/}")" >&2
+  for at in "$real" "$real"/*/ "$real"/Users/*/; do
+    at="${at%/}"
+    [[ ! -L "$at" && -e "$at/NTUSER.DAT" ]] || continue       # a link to one is not that one
+    printf 'ERROR: %s has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of %s. If it is no such home, remove that file. Else put the repository into a folder of its own, and launch there\n' \
+      "$(_ac_term "$at")" "$(_ac_term "$real")" >&2
     exit 1
   done
 }
@@ -719,7 +721,8 @@ pointed() {
   id="$(cd -P -- "$real" 2>/dev/null && [[ "$(/bin/pwd -P)" == "$real" && ( -e HEAD || -L HEAD ) && -d objects ]] && stat -c %d:%i . 2>/dev/null)" && [[ "$id" == *:* ]] || return 0
   for path in "${!AT[@]}"; do had["$path"]=1; done
   local -A AT=()
-  show "$real"
+  # Not by show(), which would follow the path once more, and mount where it leads by then as well.
+  SHOWN+=("$real") IS+=("$real"); mount_ro "$real"
   covered
   for path in "${!AT[@]}"; do [[ -n "${had["$path"]:-}" ]] || POINTED+=(--mount "${AT["$path"]}"); done
   printf '%s %s\0' "$(stat -c %d:%i -- "$OWN")" "$OWN" "$id" "$real" > "$OWN/seen" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
