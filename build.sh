@@ -774,8 +774,10 @@ _build_context() (
       for (i = 2; i <= NF; i++) if ($i ~ /^--mount=/ && $i !~ /[=,]type=(secret|cache|tmpfs|ssh)(,|$)/ && $i !~ /[=,]from=/) print "."
       next }
     (toupper($1) != "COPY" && toupper($1) != "ADD") || /[ \t]--from=/ { next }
-    /[]["$\\\047]/ { print "."; next }
-    { for (i = 2; i < NF; i++) if ($i !~ /^--/ && $i !~ /^<</ && $i !~ /:\/\//) print $i }'
+    # Its last word is where it goes, and does not count.
+    { odd = ""; for (i = 2; i < NF; i++) if ($i ~ /[]["$\\\047]/) odd = 1
+      if (odd) { print "."; next }
+      for (i = 2; i < NF; i++) if ($i !~ /^--/ && $i !~ /^<</ && $i !~ /:\/\//) print $i }'
   text="$(awk "$wanted" ./Dockerfile)" || no "the Dockerfile cannot be read"
   while IFS= read -r n; do
     [[ -n "$n" ]] || continue

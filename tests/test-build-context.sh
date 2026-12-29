@@ -100,7 +100,7 @@ COPY --from=builder /a.x /x
 ADD https://example.invalid/b.x /x
 ADD git@example.invalid:a/b.git /x
 copy --chown=1:1 c.x ./link-agent-tools.sh /x/
-COPY no.lock* not-there ../outside /x/
+COPY no.lock* not-there ../outside ${APP}/
 COPY *dotted.* /x/
 COPY group.sh \
   # why
