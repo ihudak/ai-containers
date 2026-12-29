@@ -709,10 +709,11 @@ _copies_tidy() {
     rm -f -- "${rec:?}"
   done
   # Docker makes no folder to mount a twin at in a look, where the copy is read-only. A git on
-  # this computer can have removed it.
+  # this computer can have removed it. In that very folder: what is in its place by then gets none.
   for rec in "$recs"/launcher/*/.ai-containers; do
     name="${rec%/.ai-containers}"; name="$COPIES_PROJECT/$1/${name##*/}"
-    [[ ! -d "$rec" || -L "$name" || ! -d "$name" || -e "$name/.ai-containers" || -L "$name/.ai-containers" ]] || mkdir -- "$name/.ai-containers" 2>/dev/null || true
+    [[ ! -d "$rec" || -L "$name" || ! -d "$name" || -e "$name/.ai-containers" || -L "$name/.ai-containers" ]] \
+      || ( cd -P -- "$name" && [[ "$PWD" == "$name" ]] && mkdir -- ./.ai-containers ) 2>/dev/null || true
   done
 }
 

@@ -11205,9 +11205,9 @@ _copies_runme_note() {
 #   after the session are done with it (_launch_copies_give_back).
 
 # What this launch copies: each original as the launch resolved it, and its device and inode
-# at that moment (_launch_copies_same); its copy; and where the container has that. Only the
-# numbers in _copied_to have a copy.
-_copied_from=() _copied_id=() _copied_to=() _copied_at=()
+# at that moment (_launch_copies_same); its copy, and the device and inode of that; and where the
+# container has it. Only the numbers in _copied_to have a copy.
+_copied_from=() _copied_id=() _copied_to=() _copied_to_id=() _copied_at=()
 _copied_launchers=()    # the folder .ai-containers of each copy, for launcher_ro_overlay
 # By that folder, what the container gets in its place, to write in (copies_launcher); and by that,
 # where the container has it.
@@ -12012,6 +12012,7 @@ _launch_copies_make() {
     (( rc == 0 )) || exit 1
     _launch_copies_same "$i" "$had"
     _copied_to[i]="$COPIES_PATH"
+    _copied_to_id[i]="$(_launcher_dev_ino "$COPIES_PATH/.")" || _copied_to_id[i]=""
     listed+="${listed:+, }${COPIES_PATH##*/}"
     [[ -n "$had" ]] || added+="${added:+, }${COPIES_PATH##*/}"
     _launch_copies_for_container "$i" "$had"
@@ -12091,7 +12092,10 @@ _launch_copies_mount() {
     repos_used["${at#/workspace/}"]="${repos_used["${at#/workspace/}"]:-a copy}"
     _host_way_add "the copy" "${_copied_to[i]}" "${_copied_to[i]}"
     dir="${_copied_to[i]}/.ai-containers"
-    if [[ ! -e "$dir" && ! -L "$dir" ]] && ! mkdir -- "$dir" 2>/dev/null; then
+    # In that very folder (_hold), by its numbers: its path can be in other letters than on the disk,
+    # as somebody typed SANDBOX_COPIES_DIR, and by the path _hold would refuse that.
+    if [[ ! -e "$dir" && ! -L "$dir" ]] \
+       && ! ( [[ -n "${_copied_to_id[i]}" ]] && _hold "${_copied_to[i]}" "${_copied_to_id[i]}" && mkdir -- ./.ai-containers ) 2>/dev/null; then
       printf 'ERROR: %s cannot be made, so the agent could make it, with files in it that you\n' "$(_term "$dir")" >&2
       printf '       would launch; refusing the launch. Take another set: %s\n' "$(copies_again new)" >&2
       exit 1
