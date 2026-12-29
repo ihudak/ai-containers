@@ -29,8 +29,10 @@ directory.
 - **A launch says once when settings changed that can come from git**, for example
   `SETTINGS: SANDBOX_MODE was restricted at your last start, and is open now
   (sandbox.env)`. If a team shares `sandbox.env`, `sandbox.conf` or the allowlists, a
-  branch can change them, and until now the next start took that without a word. The
-  launch goes on. Run `./sync-to-projects.sh` to have it. See `docs/security.md`.
+  branch can change them, and until now the next start took that without a word. It
+  also says when `sandbox.local.env` is another than at the last start, without saying
+  what is in it: that file is yours, but a branch can bring one. The launch goes on.
+  Run `./sync-to-projects.sh` to have it. See `docs/security.md`.
 - **You can choose what git keeps of the container files in a project**: nothing, the
   settings, or everything. Until now it was nothing, or, by hand, all of some 90 files,
   with a commit after each sync. With "the settings", git has `sandbox.env` and
