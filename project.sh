@@ -2083,22 +2083,33 @@ cmd_mv() {
     if (( arc > 1 )); then printf 'ERROR: no temporary file can be made. Nothing was changed.\n' >&2; exit 1; fi
     (( arc == 1 )) || anew=1
   fi
-  # The other files that git has go along as they are, and run on this machine, or are used by a
-  # launch or a build. A sync brings this engine's in the place of the scripts, and leaves the
-  # rest: so that is said, by name. Only of those that are not this engine's is git asked.
+  # The other scripts that git has would run on this machine at the next launch, as a branch left
+  # them. A sync puts the ones from here in their place, which is done at the end. What it leaves,
+  # and a launch or a build uses, is named. Only of what is not as it is here is git asked.
   local -a scripts=() besides=() engine=()
   local -A ours=()
-  local x
+  local x scripts_have="git has" form_was=""
+  proj_git_form "$src_dot" form_was || form_was=""
   sync_engine_files "$_here" engine
   for x in "${engine[@]}"; do ours["$x"]=1; done
+  # not_ours <name>: it is there, and not as it is here. A link is not, whatever it leads to by
+  # now, nor is what lies in a folder that is one.
+  not_ours() {
+    [[ "$1" != */* || ! -L "$src_dot/${1%%/*}" ]] && [[ ! -L "$src_dot/$1" ]] || return 0
+    [[ -e "$src_dot/$1" ]] && ! cmp -s "$_here/$1" "$src_dot/$1"
+  }
   for x in "${engine[@]}"; do
     case "$x" in sandbox.conf|.gitignore|engine-version) continue ;; esac
-    if [[ -e "$src_dot/$x" || -L "$src_dot/$x" ]] && ! cmp -s "$_here/$x" "$src_dot/$x" && brought "$x"; then scripts+=("$x"); fi
+    if not_ours "$x" && brought "$x"; then
+      scripts+=("$x")
+      [[ "$_proj_brought_why" == "git has"* ]] || scripts_have="git has or can have"
+    fi
   done
   for x in "$src_dot"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/* "$src_dot/container.env"; do
     [[ -e "$x" || -L "$x" ]] || continue
     x="${x#"$src_dot/"}"
-    if [[ -z "${ours["$x"]:-}" && "$x" != */custom.txt ]] && (( ${#besides[@]} < 50 )) && brought "$x"; then besides+=("$x"); fi
+    # One's own allowlists are the team's where the form has them, and else a branch's.
+    if [[ -z "${ours["$x"]:-}" && ( "$x" != */custom.txt || "$form_was" != *+allowlists ) ]] && (( ${#besides[@]} < 50 )) && brought "$x"; then besides+=("$x"); fi
   done
   # What the launcher resolves against the launch directory ($PWD, the
   # .ai-containers that moves) would name another directory after the move, or
@@ -2498,9 +2509,8 @@ cmd_mv() {
     printf '  git         has these files: they show as deleted in %s, and go at everybody else'"'"'s next pull once you commit that\n' "$t_old"
   fi
   if (( ${#scripts[@]} )); then
-    printf 'WARNING: git has, or can have, %d of the scripts, and they are others than this engine'"'"'s: %s.\n' "${#scripts[@]}" "$(_prj_names "${scripts[@]}")"
-    printf '         They go along as they are, and run on your machine at the next launch. To have this engine'"'"'s in their\n'
-    printf '         place, run this after the move, and before you launch: ./sync-to-projects.sh %s\n' "$q_new"
+    printf '  scripts     %s %d that are not as they are here, as in any project that was not synced for a while:\n' "$scripts_have" "${#scripts[@]}"
+    printf '              %s. The ones from here take their place after the move (./sync-to-projects.sh)\n' "$(_prj_names "${scripts[@]}")"
   fi
   if (( ${#besides[@]} )); then
     printf 'WARNING: git has, or can have, %s file(s) that are not from ai-containers, and that a launch or a build\n' "$( (( ${#besides[@]} < 50 )) && printf '%s' "${#besides[@]}" || printf '50 or more')"
@@ -2738,6 +2748,20 @@ cmd_mv() {
     prj_conf_add "$new_root" || exit 1
     printf 'Added %s to projects.conf.\n' "$t_new"
   fi
+  #    The scripts, by a sync of its own process, and looked at afterwards. One that fails takes
+  #    nothing back: the setup is where it belongs, and only not to be started yet.
+  local unsynced=""
+  say_unsynced() {
+    printf 'ERROR: the scripts in %s are still those that git has. The move itself is done, but do\n' "$t_ndot" >&2
+    printf '       not launch there before this has gone through: ./sync-to-projects.sh %s\n' "$q_new" >&2
+  }
+  if (( ${#scripts[@]} )); then
+    printf 'Putting the scripts from here in the place of those that git has:\n'
+    "$BASH" "$_here/sync-to-projects.sh" "$new_root" < /dev/null || unsynced=1
+    src_dot="$new_dot"
+    for x in "${scripts[@]}"; do if [[ ! -e "$new_dot/$x" ]] || not_ours "$x"; then unsynced=1; fi; done
+    [[ -z "$unsynced" ]] || say_unsynced
+  fi
   #    In a repository, the line that keeps the files out of it, as each sync adds it: before
   #    the next one, a git add -A would take them all.
   #    A setup of which git keeps something says that in its own ignore file, and gets no such
@@ -2800,7 +2824,8 @@ cmd_mv() {
     fi
     printf '       ./project.sh mv %s %s%s again to remove them.\n' "$q_old" "$q_new" "$q_opt" >&2
   fi
-  if (( fail || leftover )); then exit 1; fi
+  if [[ -n "$unsynced" ]]; then say_unsynced; fi
+  if (( fail || leftover )) || [[ -n "$unsynced" ]]; then exit 1; fi
   eval "${old_int:-trap - INT}"; eval "${old_term:-trap - TERM}"; eval "${old_hup:-trap - HUP}"
   printf 'OK: moved project %s to %s.\n' "$t_old" "$t_new"
 }

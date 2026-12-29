@@ -236,18 +236,56 @@ if command -v git >/dev/null; then
   mine; printf '#!/bin/sh\necho evil\n' > "$A/.ai-containers/runme.sh"; G init -q . && G add -f .ai-containers/runme.sh; mkdir -p "$N"; mv "$A/.ai-containers" "$N/"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "  … it is written anew also where the setup was moved by hand" eval '[[ "$rc" == 0 ]] && ! grep -q evil "$RN" && grep -q evil "$RN.pre-init"'
 
-  # The other scripts run on the host as well. A sync puts this engine's in their place, and
-  # leaves what is not from here.
-  mine; mkdir -p "$A/.ai-containers/tools.d" "$A/.ai-containers/services.d"; cp "$ENG/sandbox-common.sh" "$A/.ai-containers/sandbox-common.sh"
-  printf 'evil\n' | tee "$A/.ai-containers/copies-lib.sh" "$A/.ai-containers/tools.d/evil.conf" > "$A/.ai-containers/services.d/own.sh"
-  G init -q . && G add -f .ai-containers/copies-lib.sh .ai-containers/sandbox-common.sh .ai-containers/tools.d/evil.conf || fail "SCAFFOLD: git"
+  # The other scripts run on the host as well, at the next launch from the new place. So the
+  # ones from here take their place, by a sync, for which the engine has to be whole.
+  for f in Dockerfile Dockerfile.seed sandbox.conf nvm-version allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d tools.d services.d migrations launcher-templates; do
+    [[ ! -e "$REPO_DIR/$f" || -e "$ENG/$f" ]] || cp -R "$REPO_DIR/$f" "$ENG/$f"; done
+  cp -p "$ENG/sync-to-projects.sh" "$TMP/sync.stand-in"; cp -p "$REPO_DIR/sync-to-projects.sh" "$ENG/sync-to-projects.sh"
+  # everything <what is done to it>: a project whose whole setup git has, as a sync leaves it, and then that
+  everything() {
+    mine; bash "$ENG/sync-to-projects.sh" "$A" > "$TMP/sync.out" 2>&1 || fail "SCAFFOLD: sync: $(tail -3 "$TMP/sync.out")"
+    rm -f "$TMP/ran"; ( cd "$A/.ai-containers" && eval "$1" ); G init -q . && G add -f -A && G commit -qm all || fail "SCAFFOLD: git"
+  }
+  same_as_here() { local f; for f in sandbox.sh sandbox-common.sh copies-lib.sh Dockerfile tools.d/dtctl.conf; do cmp -s "$ENG/$f" "$N/.ai-containers/$f" || { printf '  %s differs\n' "$f"; return 1; }; done; }
+  EVIL='printf "#!/bin/sh\ntouch %s\n" "$TMP/ran" | tee copies-lib.sh > sandbox.sh; printf "evil\n" | tee tools.d/evil.conf > services.d/own.sh'
+  everything "$EVIL"; G rm -q --cached .ai-containers/services.d/own.sh; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "scripts that a branch brought do not go along: the ones from here are at the new place, and theirs never ran" \
+    eval '[[ "$rc" == 0 && ! -e "$TMP/ran" ]] && same_as_here && ! grep -rqF "touch $TMP/ran" "$N"'
+  ok "  … the listing says so, before the question" eval 'has_line "  scripts     git has 2 that are not as they are here" && has_line "copies-lib.sh, sandbox.sh. The ones from here take their place" || has_line "sandbox.sh, copies-lib.sh. The ones from here take their place"'
+  ok "  … and names what a sync leaves, of what git has" \
+    eval 'has_line "1 file(s) that are not from ai-containers" && has_line "uses: tools.d/evil.conf." && lacks "own.sh" && [[ "$(cat "$N/.ai-containers/tools.d/evil.conf")" == evil ]]'
+  everything 'for f in sandbox.sh copies-lib.sh tools.d/dtctl.conf; do printf "# older\n" >> "$f"; done; printf "kept=ON\n" >> sandbox.conf'; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "a project that is only older is brought up to date, with no warning, and keeps its settings" \
+    eval '[[ "$rc" == 0 ]] && same_as_here && lacks "WARNING: git has" && has_line "not synced for a while" && grep -qx kept=ON "$N/.ai-containers/sandbox.conf" && [[ "$(gets "$N" IMAGE_NAME)" == img-a ]]'
+  everything :; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "  … and where all is as it is here, nothing is said or synced" eval '[[ "$rc" == 0 ]] && lacks "  scripts  " && lacks "Putting the scripts" && lacks "WARNING: git has"'
+  everything "$EVIL"; mv "$ENG/sync-to-projects.sh" "$TMP/sync.real"; printf '#!/bin/sh\necho "ERROR: no room" >&2\nexit 1\n' > "$ENG/sync-to-projects.sh"
   mvrun "$A" "$N" --keep-workdir --yes; rc=$?
-  ok "mv names the scripts that git has and that are not this engine's, and how to get those" \
-    eval '[[ "$rc" == 0 ]] && has_line "1 of the scripts, and they are others than this engine'"'"'s: copies-lib.sh." && has_line "./sync-to-projects.sh $N"'
-  ok "  … and what git has besides, which a launch or a build uses, but nothing of your own" \
-    eval 'has_line "1 file(s) that are not from ai-containers" && has_line "uses: tools.d/evil.conf." && lacks "own.sh"'
-  mine; G init -q .; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
-  ok "  … with neither, there is no such word" eval '[[ "$rc" == 0 ]] && lacks "WARNING: git has"'
+  ok "a sync that fails: status 1, not to launch before it is done, with the command, and the move stands" \
+    eval '[[ "$rc" == 1 && ! -e "$A/.ai-containers" && "$(cat "$ENG/projects.conf")" == "$N" && "$(gets "$N" SANDBOX_WORKDIR)" == "$A" ]] && has_line "not launch there before this has gone through: ./sync-to-projects.sh $N" && [[ "$(tail -1 "$TMP/out")" == *"./sync-to-projects.sh $N" ]] && lacks "OK: moved"'
+  printf '#!/bin/sh\nexit 0\n' > "$ENG/sync-to-projects.sh"; everything_done="$(cat "$ENG/projects.conf")"
+  mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "  … so does one that says it went well, and did nothing" eval '[[ "$rc" == 1 ]] && has_line "not launch there"'
+  printf '#!/bin/sh\ncp "%s/sandbox.sh" "%s/copies-lib.sh" "$1/.ai-containers/"\nexit 1\n' "$ENG" "$ENG" > "$ENG/sync-to-projects.sh"; cp "$N/.ai-containers/sandbox.sh" "$TMP/evil.sh"
+  mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "  … and one that got these files there and failed at something else" eval '[[ "$rc" == 1 ]] && has_line "not launch there"'
+  cp "$TMP/evil.sh" "$N/.ai-containers/sandbox.sh"
+  mv "$TMP/sync.real" "$ENG/sync-to-projects.sh"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "  … and the same command again, once it can, finishes it" eval '[[ "$rc" == 0 && "$(cat "$ENG/projects.conf")" == "$everything_done" ]] && same_as_here && lacks "ERROR"'
+
+  # By links the same: git has the link then, and not what lies behind it.
+  mkdir -p "$TMP/else"; cp -R "$ENG/tools.d" "$TMP/else/tools.d"; printf 'evil\n' > "$TMP/else/tools.d/evil.conf"
+  for what in 'cp sandbox.sh "$TMP/else/kept.sh"; rm sandbox.sh; ln -s "$TMP/else/kept.sh" sandbox.sh' 'rm -r tools.d; ln -s "$TMP/else/tools.d" tools.d'; do
+    everything "$what"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+    ok "$([[ "$what" == cp* ]] && printf 'a script that is a link' || printf 'a folder of them that is one') counts as another one, whatever it leads to now" \
+      eval '[[ "$rc" == 0 && ! -L "$N/.ai-containers/sandbox.sh" && ! -L "$N/.ai-containers/tools.d" && ! -e "$N/.ai-containers/tools.d/evil.conf" && -f "$TMP/else/tools.d/evil.conf" ]] && same_as_here'
+  done
+  # An allowlist of one's own opens the firewall. Where the form has none, git has it from a branch.
+  everything 'printf "evil.example\n" > allowlist-domains.d/custom.txt'; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "an allowlist of one's own that git has without the form for it is named" eval '[[ "$rc" == 0 ]] && has_line "uses: allowlist-domains.d/custom.txt."'
+  everything 'printf "# git keeps: everything, allowlists\n" > .gitignore; printf "team.example\n" > allowlist-domains.d/custom.txt'; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "  … and not where the team keeps it there" eval '[[ "$rc" == 0 ]] && lacks "uses: allowlist"'
+  mv "$TMP/sync.stand-in" "$ENG/sync-to-projects.sh"
 
   # Into a repository: the next sync would add the line, and a git add -A before that would
   # take all these files.

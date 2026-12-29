@@ -542,8 +542,10 @@ proj_workdir_of() {
 # git has and that can end in this name is asked of the disk itself.
 _proj_brought_why=""
 _proj_brought() {
-  local name="${2:-sandbox.local.env}" way rel gd="" cdir="" rc folds="" there=1 f n
+  local name="${2:-sandbox.local.env}" way rel gd="" cdir="" rc folds="" there=1 f n up
   local -a listed=()
+  # Where the folder in it is a link, git has that one, and nothing below it.
+  if [[ "$name" == */* && -L "$1/${name%%/*}" ]]; then name="${name%%/*}"; fi
   way="$1" rel="$name" _proj_brought_why="git has that file"
   if [[ ! -e "$1" && ! -L "$1" ]]; then way="${1%/*}" rel="${1##*/}/$rel" there="" folds=1; fi
   if [[ -L "$1" ]] || ! way="$(cd -P -- "${way:-/}" 2>/dev/null && pwd -P)" || [[ -z "$way" ]]; then
@@ -570,9 +572,12 @@ _proj_brought() {
             f="${listed[n-1]}"
             if [[ "$f" == '"'* ]]; then _proj_why="its index has a name like it with odd letters"; _proj_unknown "$way"; return 0; fi
             if [[ -n "$there" ]]; then [[ ! "$way/$f" -ef "$1/$name" ]] || return 0
-            # DOT is gone, and with it the file: then by the folder that it was in.
+            # DOT is gone, and with it the file: then by the folder that it was in, which is above
+            # as many parts as the name has, and DOT's own.
             else
-              f="/$f"; f="${f%/*}"
+              f="/$f"; up="$name"
+              while [[ "$up" == */* ]]; do up="${up#*/}"; f="${f%/*}"; done
+              f="${f%/*}"
               [[ ! "$way${f%/*}/" -ef "${1%/*}/" ]] || return 0
             fi
           done < <(LC_ALL=C sed $'s/\xc5\xbf/s/g; s/\xe2\x84\xaa/k/g; s/\xe2\x80[\x8c-\x8f\xaa-\xae]//g; s/\xe2\x81[\xaa-\xaf]//g; s/\xef\xbb\xbf//g; s/"$//; s,.*/,,' <<<"$_proj_tracked" \

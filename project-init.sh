@@ -980,6 +980,13 @@ init_brought() {
     else
       printf 'ERROR: could not back up %s/%s; move it away, then run this again.\n' "$dest" "$1" >&2; exit 1
     fi
+  # A folder, a link or a pipe goes aside as it is, a folder with all that is in it.
+  elif [[ -e "$dest/$1" || -L "$dest/$1" ]]; then
+    if proj_backup_name bak "$dest/$1.pre-init" && _proj_dest_same && mv -- "$dest/$1" "$bak"; then
+      printf '        It is in %s.\n' "$(basename "$bak")"
+    else
+      printf 'ERROR: could not move %s/%s aside; move it away, then run this again.\n' "$dest" "$1" >&2; exit 1
+    fi
   fi
 }
 
@@ -1062,7 +1069,7 @@ if [[ -n "$clone" ]]; then
         continue
       fi
       # One that cannot be shown is not the team's word either: a link, or no file.
-      init_brought "$d/custom.txt"; rm -rf -- "$f"; continue
+      init_brought "$d/custom.txt"; rm -f -- "$f"; continue
     fi
     rc=1
     if _proj_gitdir "$project_path" gd && _proj_common "$gd" cdir; then

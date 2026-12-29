@@ -255,7 +255,9 @@ Containers work in /home/you/dev/bookstore now. After the move they can
 
 With `--yes` and neither option it is 2, as it always was.
 
-**Two files do not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first, or move it away and put it back after the move. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`. Other scripts that git has go along as they are. If they are others than this engine's, a `WARNING:` names them, and gives you the command that replaces them: run it before you launch.
+**What does not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first, or move it away and put it back after the move. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`. Other scripts that git has are replaced as well, if they are not as they are in your ai-containers folder: `mv` runs `./sync-to-projects.sh` for the new place at the end, and the listing says so. That is the same as after any pull of ai-containers, and your settings stay. If the sync fails, `mv` ends with an `ERROR:` and the command to run before you launch there.
+
+A sync leaves some files that a launch or a build uses: files in `tools.d`, `services.d` and the allowlist folders that are not from ai-containers, and `container.env`. If git has such files, a `WARNING:` names them. Look at them before you launch.
 
 **And back.** `./project.sh mv ~/dev/workspace/bookstore ~/dev/bookstore` puts the files into the project again, after 1 and after 2. The line that `mv` wrote goes. Container files that lie in a folder of their own also move to any other folder this way, and containers go on in the same project.
 

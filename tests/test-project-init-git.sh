@@ -165,6 +165,13 @@ check "the team's own allowlists are named, since they open the firewall" 'has "
 BRINGS='ln -sf ../../secret.txt .ai-containers/allowlist-domains.d/custom.txt; printf "hidden.example\n" > secret.txt; git add -f .ai-containers/allowlist-domains.d/custom.txt secret.txt'; LISTS=1; shared settings; LISTS="" BRINGS=""; wiz "" "$P"
 check "  … one that is a link is not taken over" '[[ "$rc" == 0 && ! -L "$DOT/allowlist-domains.d/custom.txt" ]] && ! command grep -q hidden "$DOT/allowlist-domains.d/custom.txt" && says "NOTE: .ai-containers/allowlist-domains.d/custom.txt came with the repository"' "rc=$rc $(ls -l "$DOT/allowlist-domains.d/custom.txt") $out"
 
+# A folder of that name is not backed up like a file, and must not go with what is in it.
+for LISTS in "" 1; do
+  shared settings; rm -rf "${DOT:?}/allowlist-domains.d/custom.txt"; mkdir -p "$DOT/allowlist-domains.d/custom.txt/sub"; printf 'precious\n' > "$DOT/allowlist-domains.d/custom.txt/sub/notes"; wiz "" "$P"
+  check "  … a folder in its place goes aside with all that is in it (${LISTS:-no }lists)" \
+    '[[ "$rc" == 0 && -f "$DOT/allowlist-domains.d/custom.txt" && "$(cat "$DOT/allowlist-domains.d/custom.txt.pre-init/sub/notes")" == precious ]] && says "It is in custom.txt.pre-init."' "rc=$rc $(ls -lR "$DOT/allowlist-domains.d" | command grep custom) $out"
+done; LISTS=""
+
 shared settings; stops "--separate is refused for a clone, whose settings are in the project" "settings are in the project" --separate "$P"
 shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
 check "a sandbox.env that is a link is no such clone: the usual questions come" '[[ "$rc" == 0 && ! -L "$DOT/sandbox.env" ]] && has "  Wrote sandbox.env (portable config)." && command grep -q shop-image "$TMP/real.env"' "rc=$rc $out"
