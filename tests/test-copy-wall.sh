@@ -399,6 +399,37 @@ done
 is "links: where each number of them leads is found" "" "$missed"
 rm -r "${TMP:?}/links"
 
+# ── What is closed in a folder that is open again ────────────────────────────
+
+# On a Mac the last rule that speaks of a path counts. By the rules that the function makes, which
+# can be read anywhere; what the wall makes of them is under "closed" below.
+rules_text="$(sed -n -e '/^within() {$/,/^}$/p' -e '/^wall_macos() {$/,/^}$/p' "$WALL")"
+[[ "$(wc -l <<< "$rules_text")" -gt 30 ]] || fail "reopened: wall_macos() was not found in $WALL"
+# reopened <FROM> <the launcher's folder> <path>… -- <closed place>…: what the rules say of reading each path.
+# shellcheck disable=SC2034  # wall_macos reads them
+reopened() (
+  FROM="$1" here="$2"; shift 2; paths=() WRITE=(/w) OWN=/own START=()
+  while [[ "$1" != -- ]]; do paths+=("$1"); shift; done; shift; SHUT=("$@")
+  eval "$rules_text"; wall_macos; rule='\((allow|deny) file-read\*[^()]*\(subpath \(param "([A-Z]+[0-9]*)"\)'
+  for path in "${paths[@]}"; do
+    says=allow rest="${START[*]: -1}"
+    while [[ "$rest" =~ $rule ]]; do
+      rest="${rest#*"${BASH_REMATCH[0]}"}" word="${BASH_REMATCH[1]}" name="${BASH_REMATCH[2]}" at=""
+      for (( i = 0; i < ${#START[@]}; i++ )); do [[ "${START[i]}" != "$name="* ]] || at="${START[i]#*=}"; done
+      [[ -z "$at" || "$path/" != "$at"/* ]] || says="$word"
+    done
+    printf '%s ' "$says"
+  done
+)
+is "reopened: a launcher's folder in a closed place is open, and what is closed in it is not" "allow deny deny allow " \
+  "$(reopened /from /shut/here /shut/here/x /shut/here/sandbox.env /shut/other /from/x -- /shut /shut/here/sandbox.env)"
+is "reopened: nor in the original that is copied" "allow deny allow " "$(reopened /shut/from /here /shut/from/x /shut/from/key/x /here/x -- /shut/from/key /shut)"
+is "reopened: an original in a closed place of the launcher's folder" "allow deny allow deny " \
+  "$(reopened /shut/here/shut/from /shut/here /shut/here/shut/from/x /shut/here/shut/x /shut/here/x /shut/here/shut/from/key -- /shut /shut/here/shut /shut/here/shut/from/key)"
+is "reopened: and the other way round" "allow deny allow deny " \
+  "$(reopened /shut/from /shut/from/shut/here /shut/from/shut/here/x /shut/from/shut/x /shut/from/x /shut/from/shut/here/sandbox.env -- /shut /shut/from/shut /shut/from/shut/here/sandbox.env)"
+is "reopened: one that is closed itself, by its own name" "allow allow " "$(reopened /from /here /from/x /here/x -- /from /here)"
+
 # ── A word that comes in two halves ──────────────────────────────────────────
 
 # Whoever listens outside has a time limit for each look, and on a busy machine that can end in
@@ -839,6 +870,11 @@ for i, src in enumerate(sys.argv[2:]):
   program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "$2/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
   OUT="$("$BASH" "$TMP/here/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: the launcher's own files, and what is set in them" "0 [] " "$RC $OUT $ERR"
+  # Also where that folder lies in a closed place, and so is open again.
+  mkdir "$TMP/hidden"; cp -R "$TMP/here" "$TMP/hidden/"; echo mine > "$TMP/hidden/x"
+  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env "$2/../x" 2>/dev/null; source "$2/sandbox-common.sh" && echo "[$GITHUB_TOKEN]"; exit 0'
+  OUT="$("$BASH" "$TMP/hidden/here/copy-wall.sh" --from "$TMP/from" --hide "$TMP/hidden" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/hidden/here" 2>"$TMP/err")"; RC=$?; unmarked
+  is "closed: and so where the launcher's folder lies in a closed place" "0 [] " "$RC $OUT $ERR"; rm -rf "${TMP:?}/hidden"
   # Devices: a terminal of the user's, another one's among them, and whatever else there is.
   # /dev/core leads to the memory of the machine, over which docker puts its /dev/null. That can be
   # opened with some of them (openSUSE, docker 29.10), and is passed over only where it is that device.
