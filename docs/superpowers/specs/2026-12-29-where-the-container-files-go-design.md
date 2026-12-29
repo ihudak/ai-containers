@@ -1,7 +1,12 @@
 # Where a project's container files go, and what git keeps of them
 
-Status: approved, 2026-12-29, with these answers: the separate folder is the default; it is `workspace/<project>` beside the
-project; one's own allowlists are asked for each time, with no as the default; part 4 is in. Three small additions to commands that exist: `project-init.sh`, `project.sh mv`, and the
+**Status:** Approved
+
+2026-12-29, with these answers: the separate folder is the default; it is `workspace/<project>` beside the project; one's own
+allowlists are asked for, with no as the default; part 4 is in. After the plan's questions (Q1 to Q11 there, all taken as
+proposed) the parts below say what is built.
+
+Three small additions to commands that exist: `project-init.sh`, `project.sh mv`, and the
 `.gitignore` that both keep.
 
 ## Why
@@ -46,12 +51,13 @@ Where should the container files go?
 ```
 
 - **1** makes `<folder>/.ai-containers` and writes `SANDBOX_WORKDIR=<project>` into its `sandbox.local.env`, since the path is of
-  this machine. The next question offers another folder. The first proposal is `workspace/<project>` beside the project; where a
+  this machine. The next question offers another folder. The first proposal is `workspace/<project>` beside the project, and beside its repository where
+  it lies in a subfolder of one; where a
   registered project of the same parent folder has such a layout, its folder is taken as the pattern. The name of the project,
   the image and the copies is the one of the project, as now.
 - **2** is what happens today.
-- Without a terminal, or with `--in-project`, nothing is asked and it is 2, so that a script goes on as before. `--separate
-  [<folder>]` is 1 without the question.
+- Without a terminal, or with `--in-project`, nothing is asked and it is 2, so that a script goes on as before. `--separate`
+  or `--separate=<folder>` is 1 without the question.
 - Refused, in words: a folder inside the project (the agent could write it), a project inside the folder, a folder that has an
   `.ai-containers` of another project, one below the folder for the copies.
 - A project that has its files in the project already, or a second run: no question; the line says where they are, and that
@@ -79,9 +85,10 @@ With 2, one more: `Your own allowlists (custom.txt) too? They can hold internal 
 - **A colleague's clone** has the settings and no scripts. `./project-init.sh <project>` sees that (settings, no `sandbox.sh`),
   asks nothing that the settings answer, adds the scripts, `runme.sh` and a `sandbox.local.env`, and registers the project.
   Today a second run asks everything again and writes `sandbox.env` anew.
-- **What this does for safety:** none of the kept files is a script; they are read as data. So a branch can no longer bring a
-  `runme.sh` or `sandbox.sh` that runs on somebody's computer. A branch can still change settings, for example
-  `SANDBOX_MODE=restricted` to `open`. See 4.
+- **What this does for safety:** little, and no page may promise more. None of the kept files is a script, and they are read as
+  data. But a branch can still bring a `runme.sh`, by `git add -f`, and `git switch` or `git merge` writes it over the ignored one
+  without a word. Only a folder of its own, outside the repository, rules that out. And a branch can change settings, for
+  example `SANDBOX_MODE=restricted` to `open`. See 4.
 - With copies nothing changes: what git keeps is in the copy, and a container has its own folder for it.
 
 `./project.sh git <project>` shows the form, and changes it: it rewrites the ignore file and prints the git commands for the
