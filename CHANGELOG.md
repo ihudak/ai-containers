@@ -201,6 +201,16 @@ directory.
   restarted, also after the link is gone. Now `repo.sh` makes a copy of its script
   first and hands Docker that. This was so for `reset` since v0.7.0, and for `sync`
   since v0.11.0. To have it, update this repository and run `./sync-to-projects.sh`.
+- **`./build.sh` builds from your own files, also when another folder has taken the place
+  of yours.** It handed Docker the path of your `.ai-containers`, and Docker reads what
+  is there a moment later. If a container that can write to the folder above puts a
+  link there at that moment, the image could be built from other files, and a build can
+  use the network and your `GITHUB_TOKEN`, if you have set one. Now `build.sh` copies
+  what the build takes out of your folder first, and builds from that copy. Your images
+  are not built anew by this, since Docker takes all steps from its cache. Two things
+  end a build now, with a message: a file that the `Dockerfile` copies and that is not
+  there, and a link in the place of one. This was so in every release so far. To have
+  it, update this repository and run `./sync-to-projects.sh`.
 - **The small helper image is built from your own file, also when another folder has
   taken the place of yours.** `repo.sh` and container copies use an image called
   `ai-containers-seed`, and build it when it is missing. If a container that can write
