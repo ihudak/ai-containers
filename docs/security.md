@@ -24,26 +24,30 @@ Discovery mode runs as the sandbox user with unrestricted egress, for supervised
 The scripts and settings in `.ai-containers` run on your machine, or decide how a container starts. A container cannot write them. But an agent can commit files to a branch, and git on your machine writes what a branch has when you check it out or merge it.
 
 - **The container files lie in a [folder of their own](multiple-projects.md#where-the-container-files-go):** no branch reaches them. This is the only layout that rules it out.
-- **They lie in the project, and git ignores them:** a branch can still have a file `.ai-containers/runme.sh`, because `git add -f` adds an ignored file. When you switch to such a branch, or merge it, git puts that file in the place of yours without a warning, because yours is ignored. The next `./runme.sh` then runs it.
+- **They lie in the project, and git ignores them:** a branch can still have a file there, because `git add -f` adds an ignored file. When you switch to such a branch, or merge it, git puts that file in the place of yours without a warning, because yours is ignored. Two files matter most:
+  - `sandbox.local.env`. A launch trusts it more than any other file. It can mount any folder of yours into the container, writable (`EXTRA_MOUNTS`), choose the folder that containers work in, and open the network (`SANDBOX_MODE`). The next launch does what it says.
+  - `runme.sh`. The next `./runme.sh` runs what the branch has there, on your machine.
 - **They lie in the project, and git keeps the settings:** the same, and a branch can change the settings too, for example `SANDBOX_MODE=restricted` to `open`. No script belongs there in this case. So a script in `.ai-containers` in a branch is a clear sign that something is wrong.
 - **They lie in the project, and git keeps everything:** a branch can change each of them, as any other file.
 
 In all cases but the first, [look at `.ai-containers` before you check out or merge a branch of an agent](multiple-projects.md#container-copies-and-ai-containers-in-git). `git diff origin/main...origin/<branch> -- .ai-containers` shows what it would bring.
 
-**Settings that come from git are read as data, with less trust than yours.** `sandbox.env` can set the image name, the container group, the mode and the limits. It cannot mount a folder of yours, name a token, or choose the working folder: a launch ignores such a line and says so. The file for these is `sandbox.local.env`, which is yours alone. If a repository brings one, `project-init.sh` puts it into a backup, and `mv` stops.
+**Settings that come from git are read as data, with less trust than yours.** `sandbox.env` can set the image name, the container group, the mode and the limits. It cannot mount a folder of yours, name a token, or choose the working folder: a launch ignores such a line and says so. The file for these is `sandbox.local.env`. It is meant to be yours alone, and git does not have it in any of these layouts, unless a branch brings one as described above. If a repository brings one, `project-init.sh` puts it into a backup, and `mv` stops. But a launch cannot see who wrote it: it takes the file that is there.
 
-**A launch tells you once when these settings changed.** It notes what `sandbox.env`, `sandbox.conf` and your own allowlists said at the last start, in `~/.ai-containers/.settings`, and compares:
+**A launch tells you once when these settings changed.** It notes what `sandbox.env`, `sandbox.conf` and your own allowlists said at the last start, in `~/.ai-containers/.settings`, and compares. Of `sandbox.local.env` it notes only a checksum, because that file can hold a token. So it says that the file is another, and not what is in it:
 
 ```
+SETTINGS: sandbox.local.env is another than at your last start
 SETTINGS: SANDBOX_MODE was restricted at your last start, and is open now (sandbox.env)
 SETTINGS: 1 name(s) are new in allowlist-domains.d/custom.txt: files.example.org
 ```
 
-If you did not change that yourself, look at where it came from (`git log -p -- .ai-containers`) before you go on. Three things to know:
+If you did not change that yourself, look at where it came from (`git log -p -- .ai-containers`) before you go on. Four things to know:
 
 - It is a message and not a question. The launch goes on.
 - `./runme.sh` builds the image first, so the line comes after a build that has used the changed `sandbox.conf`.
-- It cannot tell your own changes from others, so it names yours too. What a sync adds to `sandbox.conf`, switched off, is not named. A setting that your `sandbox.local.env` or your shell decides is not named either, as long as that is so.
+- It cannot tell your own changes from others, so it names yours too. What a sync adds to `sandbox.conf`, switched off, is not named. A setting that your `sandbox.local.env`, your shell or an argument decides is not named either, as long as that is so.
+- It looks at the first 64 KiB and 2000 lines of `sandbox.conf` and of each allowlist. If a file is longer, a `NOTE:` says so at each start.
 
 ### Git on your machine, while a container runs
 

@@ -37,7 +37,7 @@ for f in "${AI_CONTAINERS_SHARED_FILES[@]}" sandbox.conf; do cp -p "$REPO_DIR/$f
 for d in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do mkdir -p "$DOT/$d"; printf '# names\n' > "$DOT/$d/custom.txt"; done
 env_is() { printf '%s\n' "$@" > "$DOT/sandbox.env"; }
 # start [<VAR=value>…]: a launch. What it says of settings is in $said, its status in $rc
-start() { ( cd "$DOT" && env "$@" bash ./sandbox.sh ) > "$TMP/out" 2>&1 < /dev/null; rc=$?; said="$(command grep -a '^SETTINGS:\|NOTE:.*settings' "$TMP/out")"; }
+start() { ( cd "$DOT" && env "$@" bash ./sandbox.sh ) > "$TMP/out" 2>&1 < /dev/null; rc=$?; said="$(command grep -a '^SETTINGS:\|NOTE:.*settings\|NOTE:.*changes' "$TMP/out")"; }
 REC="$HOME/.ai-containers/.settings"
 BASE=(IMAGE_NAME=shop SANDBOX_MODE=restricted CONTAINER_MEMORY=4g)
 
@@ -53,11 +53,45 @@ check "one that is new, and one that is gone" \
   '[[ "$said" == "SETTINGS: IMAGE_NAME was shop at your last start, and is not set now (sandbox.env)"$'"'\\n'"'"SETTINGS: PREVIEW_PORTS was not set at your last start, and is 3000 now (sandbox.env)" ]]' "$said"
 
 # ── What counts is what a launch takes ───────────────────────────────────────
-env_is "${BASE[@]}"; start; printf 'SANDBOX_MODE=restricted\n' > "$DOT/sandbox.local.env"; env_is IMAGE_NAME=shop SANDBOX_MODE=open CONTAINER_MEMORY=4g; start
+OPEN=(IMAGE_NAME=shop SANDBOX_MODE=open CONTAINER_MEMORY=4g)
+WAS="SETTINGS: SANDBOX_MODE was restricted at your last start, and is open now (sandbox.env)"
+LATER="SETTINGS: SANDBOX_MODE was restricted when sandbox.env last decided it, and is open now (sandbox.env)"
+OTHER="SETTINGS: sandbox.local.env is another than at your last start"
+env_is "${BASE[@]}"; start; printf 'SANDBOX_MODE=restricted\n' > "$DOT/sandbox.local.env"; start; env_is "${OPEN[@]}"; start
 check "a setting that sandbox.local.env decides is no news" '[[ "$rc" == 0 && -z "$said" ]]' "$said"
-rm -f "$DOT/sandbox.local.env"; env_is "${BASE[@]}"; start; env_is IMAGE_NAME=shop SANDBOX_MODE=open CONTAINER_MEMORY=4g; start SANDBOX_MODE=restricted
+printf '# nothing\n' > "$DOT/sandbox.local.env"; start
+check "  … and it is said at the first start where it counts, after that the file is another" '[[ "$said" == "$OTHER"$'"'\\n'"'"$LATER" ]]' "$said"
+start; check "  … once" '[[ -z "$said" ]]' "$said"
+# Both files say open. What the shared one says now is nothing that this launch goes by.
+env_is "${BASE[@]}"; printf 'SANDBOX_MODE=open\n' > "$DOT/sandbox.local.env"; start; env_is "${OPEN[@]}"; start
+check "  … also where it says the same as the shared file does now" '[[ "$rc" == 0 && -z "$said" ]]' "$said"
+rm -f "$DOT/sandbox.local.env"; start; env_is "${BASE[@]}"; start; env_is "${OPEN[@]}"; start SANDBOX_MODE=restricted
 check "  … nor one that the shell decides" '[[ "$rc" == 0 && -z "$said" ]]' "$said"
-start; check "  … and it is said at the first start where it counts" '[[ "$said" == *"SANDBOX_MODE was restricted"*"is open now"* ]]' "$said"
+start; check "  … and it is said at the first start where it counts" '[[ "$said" == "$LATER" ]]' "$said"
+env_is "${BASE[@]}"; start; env_is "${OPEN[@]}"; ( cd "$DOT" && bash ./sandbox.sh open ) > "$TMP/out" 2>&1 < /dev/null; said="$(command grep -a '^SETTINGS:' "$TMP/out")"
+check "  … nor one that an argument decides" '[[ -z "$said" ]]' "$said"
+start; check "  … which does not use the line up" '[[ "$said" == "$LATER" ]]' "$said"
+rm -rf "${REC:?}"; env_is "${BASE[@]}"; start SANDBOX_MODE=discovery; env_is "${OPEN[@]}"; start
+check "  … and what stood there at the very first start, decided by the shell, is known" '[[ "$said" == "$LATER" ]]' "$said"
+
+# ── sandbox.local.env ────────────────────────────────────────────────────────
+# It is to be this machine's alone, and git writes over it all the same where a branch has one.
+mkdir -p "$TMP/secret-place"; printf 'EXTRA_MOUNTS=%s\n' "$TMP/secret-place" > "$DOT/sandbox.local.env"; start
+check "a sandbox.local.env that is there now is said, first of all" '[[ "$rc" == 0 && "$said" == "SETTINGS: sandbox.local.env is there now, and was not at your last start" ]]' "$said"
+start; check "  … once" '[[ -z "$said" ]]' "$said"
+printf 'GITHUB_PERSONAL_ACCESS_TOKEN=ghp_secret\n' >> "$DOT/sandbox.local.env"; env_is "${BASE[@]}"; start
+check "  … one that is another too, before a mode that changed" '[[ "$(sed -n 1p <<<"$said")" == "$OTHER" && "$(sed -n 2p <<<"$said")" == *"SANDBOX_MODE was open"* ]]' "$said"
+check "  … and neither its keys nor its values are printed or noted" '! command grep -rq "ghp_secret\|secret-place\|EXTRA_MOUNTS" "$REC" && [[ "$said" != *secret* && "$said" != *EXTRA* ]]' "$said"
+rm -f "$DOT/sandbox.local.env"; start
+check "  … one that is gone" '[[ "$said" == "SETTINGS: sandbox.local.env is gone since your last start" ]]' "$said"
+sed -i.bak '/^sandbox.local.env|/d' "$REC"/*; rm -f "$REC"/*.bak; printf '# x\n' > "$DOT/sandbox.local.env"; start
+check "  … and where nothing was noted of it, nothing is said" '[[ -z "$said" ]]' "$said"
+rm -f "$DOT/sandbox.local.env"; start
+env_is "${BASE[@]}"; start; env_is IMAGE_NAME=shop CONTAINER_MEMORY=4g; start SANDBOX_MODE=restricted
+check "a setting that is gone, and that the shell sets, is no news" '[[ "$rc" == 0 && -z "$said" ]]' "$said"
+printf 'SANDBOX_MODE=restricted\n' > "$DOT/sandbox.local.env"; start; said="${said#*start}"
+check "  … nor where sandbox.local.env does" '[[ "$rc" == 0 && -z "$said" ]]' "$said"
+rm -f "$DOT/sandbox.local.env"
 env_is "${BASE[@]}"; start; env_is "${BASE[@]}" EXTRA_MOUNTS=/etc "PREVIEW_PORTS=$(printf '3\033[31m')"; start
 check "a line that the loader ignores is no setting" '[[ -z "$said" ]]' "$said"
 
@@ -100,6 +134,34 @@ env_is "${BASE[@]}"; start
 for i in {110..160}; do printf 'comp-%s=ON\n' "$i"; done >> "$DOT/sandbox.conf"; printf 'z.example\n' >> "$DOT/allowlist-domains.d/custom.txt"; env_is IMAGE_NAME=shop SANDBOX_MODE=discovery CONTAINER_MEMORY=4g; start
 check "  … behind the mode and the names of the allowlists" '[[ "$(sed -n 1p <<<"$said")" == *"SANDBOX_MODE was restricted"* && "$(sed -n 2p <<<"$said")" == *"new in allowlist-domains.d/custom.txt: z.example" ]]' "$(head -3 <<<"$said")"
 
+# ── How much of it there can be ───────────────────────────────────────────────
+# Whoever writes a branch decides how long these files are. A record that grew past what is
+# read of it counted as none, and nothing was said from then on.
+cp "$REPO_DIR/sandbox.conf" "$DOT/sandbox.conf"; printf '# names\n' > "$DOT/allowlist-domains.d/custom.txt"; env_is "${BASE[@]}"; start
+long="$(printf 'k%.0s' {1..2200})"; for (( i = 0; i < 2000; i++ )); do printf '%s%s=\n' "$long" "$i"; done >> "$DOT/sandbox.conf"
+for (( i = 0; i < 100000; i++ )); do printf 'n%s.example\n' "$i"; done > "$DOT/allowlist-domains.d/custom.txt"; s=$SECONDS; start; s=$(( SECONDS - s ))
+check "a file of megabytes: how far it was read is said" '[[ "$said" == *"NOTE: sandbox.conf is longer than 64 KiB or 2000 lines"* && "$said" == *"NOTE: allowlist-domains.d/custom.txt is longer than"* ]]' "$(cut -c1-300 <<<"$said" | head -5)"
+check "  … the record stays small, and the launch quick" '(( $(cat "$REC"/* | wc -c) < 400000 && s < 30 ))' "$(cat "$REC"/* | wc -c) bytes, $s s"
+env_is "${OPEN[@]}"; start; check "  … and the mode is said behind it as ever" '[[ "$said" == *"$WAS"* ]]' "$(cut -c1-300 <<<"$said" | head -5)"
+cp "$REPO_DIR/sandbox.conf" "$DOT/sandbox.conf"; printf '# names\n' > "$DOT/allowlist-domains.d/custom.txt"; env_is "${BASE[@]}"; start
+long="$(printf 'x%.0s' {1..100000})"; env_is "${BASE[@]}" "REPOS_PATH=/a$long"; start; env_is "${BASE[@]}" "REPOS_PATH=/a${long}y"; start
+check "of a long value a change at its end is seen, and little is noted" '[[ "$said" == *"REPOS_PATH was /axx"* ]] && (( $(cat "$REC"/* | wc -c) < 10000 ))' "$(cut -c1-300 <<<"$said") $(cat "$REC"/* | wc -c)"
+env_is "${BASE[@]}"; start; for f in "$REC"/*; do sed -i.bak '$d' "$f"; rm -f "$f.bak"; done; env_is "${OPEN[@]}"; start
+check "a record that was cut short is said, and not taken for a first start" '[[ "$rc" == 0 && "$said" == "SETTINGS: what was noted at your last start cannot be read, so what changed since then is not known." ]]' "$said"
+start; check "  … and is whole again after that" '[[ -z "$said" ]]' "$said"
+# The look comes before the launcher's own at that file, which ends the launch.
+mkfifo "$TMP/pipe"
+for what in "a link to a pipe:$TMP/pipe" "a link to a device without an end:/dev/zero"; do
+  rm -f "$DOT/sandbox.conf"; ln -s "${what#*:}" "$DOT/sandbox.conf"
+  ( ulimit -v 4000000 2>/dev/null; cd "$DOT" && p_timeout 20 bash ./sandbox.sh ) > "$TMP/out" 2>&1 < /dev/null; rc=$?
+  check "sandbox.conf as ${what%%:*} is not read" '[[ "$rc" != 124 ]] && command grep -q "NOTE: sandbox.conf is a link, or no file, so changes in it are not named" "$TMP/out" && command grep -q "sandbox.conf not found" "$TMP/out"' "rc=$rc $(tail -3 "$TMP/out")"
+done
+rm -f "$DOT/sandbox.conf"; cp "$REPO_DIR/sandbox.conf" "$TMP/conf"; sed 's/^ruby=.*/ruby=3.4.5/' "$TMP/conf" > "$DOT/conf2"; ln -s conf2 "$DOT/sandbox.conf"; start
+check "  … nor one as a link to a file, whose settings a launch takes" '[[ "$rc" == 0 && "$said" == "NOTE: sandbox.conf is a link, or no file, so changes in it are not named." ]]' "rc=$rc $said"
+rm -f "$DOT/sandbox.conf"; mv "$DOT/conf2" "$DOT/sandbox.conf"; start
+check "  … and what was noted before it is what counts after it" '[[ "$said" == *"SETTINGS: ruby was "*" and is 3.4.5 now (sandbox.conf)" && "$(wc -l <<<"$said" | tr -d " ")" == 1 ]]' "$said"
+env_is "${BASE[@]}"; start
+
 # ── The record ───────────────────────────────────────────────────────────────
 cp "$REC"/* "$TMP/rec"; env_is IMAGE_NAME=shop SANDBOX_MODE=open CONTAINER_MEMORY=4g
 ( cd "$DOT" && bash ./sandbox.sh --version ) >/dev/null 2>&1; ( cd "$DOT" && bash ./sandbox.sh --help ) >/dev/null 2>&1
@@ -110,7 +172,10 @@ start & start & wait
 check "two starts at once leave a whole record" '[[ "$(cat "$REC"/* | command grep -c "^sandbox.env|SANDBOX_MODE|")" == 2 && -z "$(ls -A "$REC" | command grep -v "^[0-9a-f]*$")" ]]' "$(ls -A "$REC")"
 rm -rf "${REC:?}"; ln -s "$TMP/other" "$REC"; start
 check "a link in its place is not followed, and the launch goes on" '[[ "$rc" == 0 && "$said" == *NOTE:* && "$(ls -A "$TMP/other")" == .ai-containers ]]' "rc=$rc $said"
-rm -f "$REC"; if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a record that cannot be written (running as root)\n'
+rm -f "$REC"; start; for f in "$REC"/*; do cp "$f" "$TMP/aside"; rm -f "$f"; ln -s "$TMP/aside" "$f"; done; cp "$TMP/aside" "$TMP/aside.was"; env_is "${OPEN[@]}"; start
+check "  … nor one at the record's own name" '[[ "$rc" == 0 && "$said" == *NOTE:* && "$said" != *SETTINGS:* && -L "$f" ]] && cmp -s "$TMP/aside" "$TMP/aside.was"' "rc=$rc $said"
+rm -rf "${REC:?}"; env_is IMAGE_NAME=shop SANDBOX_MODE=open CONTAINER_MEMORY=4g
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a record that cannot be written (running as root)\n'
 else
   mkdir "$REC"; chmod 500 "$REC"; : > "$TMP/runs"; start; chmod 700 "$REC"
   check "  … and so where it cannot be written, with one note" '[[ "$rc" == 0 && -s "$TMP/runs" && "$(command grep -c NOTE: <<<"$said")" == 1 ]]' "rc=$rc $said"
