@@ -80,15 +80,15 @@ An agent may have written files in the folder that is copied. So the launcher fo
 
 The second wall is there in case one of these rules has a gap. Everything that works on the copy runs closed in: the script, git, and the filters that git starts. On a Mac this is a part of macOS, `sandbox-exec`. On Linux it is a container that lives as long as the copying takes, and `docker ps` can show it as `ai-containers-copying-...`.
 
-The wall has been tried on macOS 27 (Apple silicon), on Ubuntu 24.04 (arm64) and on openSUSE Tumbleweed with SELinux (x86_64); not yet on Windows (WSL) or with Docker Desktop.
+The wall has been tried on macOS 27 (Apple silicon), on Ubuntu 24.04 (arm64), on openSUSE Tumbleweed with SELinux (x86_64), and on Windows with WSL 2 and Docker Desktop (Ubuntu 26.04, x86_64).
 
-If you have such a machine, for example with WSL, this is what it means for you until somebody has tried it: the first wall is there in any case. With `SANDBOX_COPIES_WALL=on`, the launcher uses the second one if it can, and says so if your machine can never build it. Before you switch copies on there, you can try the wall yourself. In your ai-containers folder:
+If you have another machine, for example one with Docker Engine in WSL, this is what it means for you until somebody has tried it: the first wall is there in any case. With `SANDBOX_COPIES_WALL=on`, the launcher uses the second one if it can, and says so if your machine can never build it. Before you switch copies on there, you can try the wall yourself. In your ai-containers folder:
 
 ```bash
 bash tests/wall-on-this-machine.sh
 ```
 
-It takes some five minutes, and works only in a temporary folder of its own. Look at the last line:
+It takes five to ten minutes, and works only in a temporary folder of its own. Look at the last line:
 
 | The last line | What it means |
 |---|---|
@@ -104,6 +104,8 @@ It takes some five minutes, and works only in a temporary folder of its own. Loo
 It also ends the copying if that does not end by itself: five minutes after [the time that a copy has](container-copies.md#speed-and-disk-space).
 
 **What it does not promise: reading.** Programs inside cannot read the usual places of keys by the usual ways. Do not count on it. The usual places are, for example, `~/.ssh`, `~/.aws`, the login of Docker, the data of your browsers, the history of your shell, and your other sets. Everything else that you can read, they can read too. Of the variables in your shell, only a few harmless ones go in, such as `PATH` and `LANG`.
+
+With WSL, programs inside see nothing of your Windows drives (`/mnt/c`) but the folder that is copied, if it lies there, and the files of your own git settings.
 
 **The setting** is `SANDBOX_COPIES_WALL`, in `sandbox.local.env`. It counts only there or in your shell, not in `sandbox.env`.
 
@@ -130,6 +132,7 @@ It also ends the copying if that does not end by itself: five minutes after [the
 - the network,
 - a key agent (`ssh-agent`, `gpg-agent`), or one of the usual places of keys,
 - a variable of your shell that does not go in, such as a token,
+- a program or a file on a Windows drive, with WSL,
 - or a file outside the copy that it can write to.
 
 The launch then says `a filter did not work`, or it stops with an `ERROR:`. If you know this filter and trust it, you can make the copy without the wall, for this one launch:
