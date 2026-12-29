@@ -393,28 +393,16 @@ _launcher_edited_note() {  # $1=runme.sh  $2=current template
 # every launch of such a project is refused, so name the file (review of batch 11).
 # The files are read by this engine's own load_env_defaults, in the launcher's order
 # (sandbox.local.env first, the first file that sets the key decides), so a line
-# the loader ignores or does not keep is never named (LNCH-20). Its functions are
-# lifted out rather than the file sourced: sourcing loads the env files beside it.
+# the loader ignores or does not keep is never named (LNCH-20).
+# project-files.sh: `_proj_loader()` does the reading.
 warn_host_group() {
-  local f mode val
+  local f mode val rc
   for f in "$1/sandbox.local.env" "$1/sandbox.env"; do
     [[ -f "$f" ]] || continue
     mode=portable; [[ "$f" == */sandbox.local.env ]] && mode=local
-    val="$(env -u AI_CONTAINER_GROUP bash -c '
-      eval "$(LC_ALL=C sed -n "/^[A-Za-z_][A-Za-z0-9_]*() *{/,/^}/p" "$1")"
-      # A working check, not a name check: a helper the loader calls that was not
-      # lifted out is "command not found" with stderr discarded, and the key would
-      # read as unset. So the loader must first read a probe back (review of d6dd1e8).
-      probe="$(mktemp)" || { printf "<error>"; exit 0; }
-      printf "AI_CONTAINER_GROUP=probe\n" > "$probe"
-      got="$( load_env_defaults "$probe" portable 2>/dev/null; printf "%s" "${AI_CONTAINER_GROUP-}" )"
-      rm -f "$probe"
-      [[ "$got" == probe ]] || { printf "<error>"; exit 0; }
-      load_env_defaults "$2" "$3" 2>/dev/null
-      printf "%s" "${AI_CONTAINER_GROUP-<unset>}"
-    ' _ "${script_dir}/sandbox-common.sh" "$f" "$mode")" || val='<unset>'
-    [[ "$val" == '<unset>' ]] && continue
-    if [[ "$val" == '<error>' ]]; then
+    rc=0; _proj_loader "$script_dir" "$f" "$mode" AI_CONTAINER_GROUP val || rc=$?
+    (( rc != 1 )) || continue
+    if (( rc != 0 )); then
       printf '  NOTE: could not check AI_CONTAINER_GROUP in %s: this engine'\''s loader did not load.\n' "$f"
       break
     fi

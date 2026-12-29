@@ -468,5 +468,30 @@ check "proj_backup_name: BASE.<second>.99 is the last name" '[[ $rc -eq 0 && "$g
 check "proj_backup_name: status 1 when BASE.<second>.99 is taken, the variable unchanged" \
   '[[ $rc -eq 1 && "$got" == unset ]]' "rc=$rc got=$got"
 
+# ── _proj_loader, proj_env_get ───────────────────────────────────────────────
+# A setup's settings as its launcher reads them: by this engine's own loader,
+# sandbox.local.env before sandbox.env, whatever this shell exports.
+E="$TMP/eg/.ai-containers"; mkdir -p "$E"
+eg() (
+  export SANDBOX_MODE=discovery SANDBOX_WORKDIR=/exported
+  # shellcheck disable=SC2034  # read by proj_env_get
+  script_dir="$REPO_DIR" got="unset"
+  proj_env_get "$E" "$1" got ${2:+"$2"}; rc=$?; printf '%s|%s' "$rc" "$got"
+)
+printf 'SANDBOX_MODE=open\nEXTRA_MOUNTS=/etc\nCONTAINER_CPUS=3\nSANDBOX_WORKDIR=/\n' > "$E/sandbox.env"
+printf 'SANDBOX_MODE=restricted\n' > "$E/sandbox.local.env"
+check "proj_env_get takes sandbox.local.env over sandbox.env, and nothing of what the shell exports" '[[ "$(eg SANDBOX_MODE)" == "0|restricted" ]]' "$(eg SANDBOX_MODE)"
+check "proj_env_get takes from sandbox.env what sandbox.local.env does not set" '[[ "$(eg CONTAINER_CPUS)" == "0|3" ]]' "$(eg CONTAINER_CPUS)"
+check "proj_env_get does not take a machine's setting from sandbox.env: status 1, no value" '[[ "$(eg EXTRA_MOUNTS)" == "1|" ]]' "$(eg EXTRA_MOUNTS)"
+check "proj_env_get does not take another working folder from sandbox.env" '[[ "$(eg SANDBOX_WORKDIR)" == "1|" ]]' "$(eg SANDBOX_WORKDIR)"
+check "proj_env_get of a key that neither file sets is 1" '[[ "$(eg CONTAINER_NAME)" == "1|" ]]' "$(eg CONTAINER_NAME)"
+printf 'SANDBOX_WORKDIR=/a b/$(id)\nCONTAINER_NAME=\n' > "$E/sandbox.local.env"
+check "proj_env_get gives a value as it is written, blanks and all" '[[ "$(eg SANDBOX_WORKDIR)" == "0|/a b/\$(id)" ]]' "$(eg SANDBOX_WORKDIR)"
+check "proj_env_get of a key that is set to nothing is 0, and empty" '[[ "$(eg CONTAINER_NAME)" == "0|" ]]' "$(eg CONTAINER_NAME)"
+mkdir -p "$TMP/noloader"; : > "$TMP/noloader/sandbox-common.sh"
+check "proj_env_get with an engine whose loader does not load is 2" '[[ "$(eg CONTAINER_CPUS "$TMP/noloader")" == "2|" ]]' "$(eg CONTAINER_CPUS "$TMP/noloader")"
+rm -f "$E/sandbox.env" "$E/sandbox.local.env"
+check "proj_env_get of a setup with neither file is 1" '[[ "$(eg CONTAINER_CPUS)" == "1|" ]]' "$(eg CONTAINER_CPUS)"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

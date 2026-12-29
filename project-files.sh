@@ -415,6 +415,46 @@ proj_untracked_note() {
   printf '\n'
 }
 
+# _proj_loader ENGINE FILE portable|local KEY OUTVAR — the value that the loader of
+# ENGINE (sandbox-common.sh: `load_env_defaults()`) gives KEY from FILE, whatever this
+# shell exports. 1 where the file sets none that it takes, 2 where the loader did not
+# load. Its functions are lifted out rather than the file sourced, since sourcing loads
+# the env files beside it. A working check, not a name check: a helper the loader calls
+# that was not lifted out is "command not found" with stderr discarded, and the key would
+# read as unset. So the loader must first read a probe back (review of d6dd1e8).
+_proj_loader() {
+  local -n _pl_out=$5
+  local _pl_got
+  _pl_out=""
+  # shellcheck disable=SC2016  # expanded by the bash that is started here
+  _pl_got="$(env -u AI_CONTAINER_GROUP -u "$4" bash -c '
+    eval "$(LC_ALL=C sed -n "/^[A-Za-z_][A-Za-z0-9_]*() *{/,/^}/p" "$1")"
+    probe="$(mktemp)" && [[ -n "$probe" ]] || exit 0
+    printf "AI_CONTAINER_GROUP=probe\n" > "$probe"
+    got="$( load_env_defaults "$probe" portable 2>/dev/null; printf "%s" "${AI_CONTAINER_GROUP-}" )"
+    rm -f "$probe"
+    [[ "$got" == probe ]] || exit 0
+    load_env_defaults "$2" "$3" 2>/dev/null
+    if [[ -n "${!4+x}" ]]; then printf "=%s" "${!4}"; else printf "none"; fi
+  ' _ "$1/sandbox-common.sh" "$2" "$3" "$4")" || _pl_got=""
+  case "$_pl_got" in
+    none) return 1 ;;
+    =*) _pl_out="${_pl_got#=}" ;;
+    *) return 2 ;;                               # it said nothing: no loader, or the child has died
+  esac
+}
+
+# proj_env_get DOT KEY OUTVAR [ENGINE] — the value that a launch from the setup DOT (a
+# .ai-containers) has for KEY where no shell sets it: sandbox.local.env's, else what
+# sandbox.env may set. Read by the loader of ENGINE, script_dir's where none is given.
+# Status as _proj_loader's.
+proj_env_get() {
+  local _pe_rc=0
+  _proj_loader "${4:-$script_dir}" "$1/sandbox.local.env" local "$2" "$3" || _pe_rc=$?
+  (( _pe_rc == 1 )) || return "$_pe_rc"
+  _proj_loader "${4:-$script_dir}" "$1/sandbox.env" portable "$2" "$3"
+}
+
 # proj_dest_pin DEST / proj_dest_unpin — hold DEST (a project's .ai-containers,
 # checked by proj_dest_ok and made) open, so _proj_write can refuse every write
 # once the path no longer names that directory: a re-init waits at its Overwrite
