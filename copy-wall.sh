@@ -645,7 +645,22 @@ mounts() {
 # does not like it the wall is built without it.
 #   Of all that only what mounts() has not in AT already, since docker takes no place twice:
 # covered() goes through every folder that is shown, the home among them.
-POINTED=()
+#   UNSEEN is the repository of a linked worktree that is not shown, for whoever wonders at the end.
+POINTED=() UNSEEN=""
+# a_store <folder>: whether it looks like a store of objects: some of what git has in one, and
+# nothing else, since nobody can arrange that in a folder that he cannot write to.
+a_store() {
+  local at any=""
+  for at in "$1"/*; do
+    case "${at##*/}" in
+      pack|[0-9a-f][0-9a-f]) [[ -d "$at" ]] || return 1; any=1 ;;
+      info) [[ ! -f "$at/alternates" ]] || any=1 ;;
+      tmp_*|incoming-*|*.lock) ;;
+      *) return 1 ;;
+    esac
+  done
+  [[ -n "$any" ]]
+}
 pointed() {
   local path line real count=0
   local -A had=()
@@ -656,8 +671,10 @@ pointed() {
     while LC_ALL=C IFS= read -r line; do
       line="${line#gitdir: }"; [[ "$line" == /* ]] || line="$FROM/$line"
       [[ "$path" != */.git || "$line" != */worktrees/* ]] || line="${line%/worktrees/*}"
-      physical "$line" real && ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && _mount_representable ":$real" ":$real" \
-        && ! again "$real" && [[ -e "$real/HEAD" && -d "$real/objects" || -d "$real/pack" && -d "$real/info" ]] \
+      physical "$line" real || continue
+      if within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"}; then [[ "$path" != */.git ]] || UNSEEN="$real"; continue; fi
+      _mount_representable ":$real" ":$real" \
+        && ! again "$real" && if [[ "$path" == */.git ]]; then [[ -e "$real/HEAD" && -d "$real/objects" ]]; else a_store "$real"; fi \
         && ! within "$docker_root" "$real" && (( count++ < 20 )) || continue
       show "$real"
     done < <(head -c 4200 "$path" 2>/dev/null)
@@ -884,6 +901,7 @@ passed_on() {
 # Whoever started this can be gone. What it ends with has to come out all the same.
 trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
+[[ -z "$UNSEEN" || "$rc" == 0 ]] || printf 'NOTE: what makes the copy is not shown %s, where the repository of this folder is: nothing is in /run and in the usual places of logins. A clone in another place can be copied\n' "$(_ac_term "$UNSEEN")" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
 if [[ -n "$LATE" && "$rc" != 0 ]]; then

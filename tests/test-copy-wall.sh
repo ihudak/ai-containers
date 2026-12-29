@@ -397,6 +397,9 @@ NAMED
   REFUSED="$far/main/.git" named "one that docker does not like" "$far/tree" 3 "$far/main/.git" ""
   printf 'gitdir: ../.git/modules/lib\n' > "$far/outer/lib/.git"; named "a submodule's checkout" "$far/outer/lib" 1 "$far/outer/.git/modules/lib"
   printf '%s\n' "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "a store that it borrows from" "$far/borrower" 1 "$far/store"
+  # Git reads one that lacks some of its folders too, as one is where empty folders were cleared.
+  for f in pack ab; do mkdir -p "$far/only-$f/$f"; printf '%s\n' "$far/only-$f" > "$far/borrower/.git/objects/info/alternates"; named "a store with nothing but $f" "$far/borrower" 1 "$far/only-$f"
+    is "named: a store with nothing but $f: it is handed" 1 "$(grep -c "\"destination=$far/only-$f\"" "$TMP/handed")"; done
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
   mkdir -p "$TMP/objects" "$HOME/objects" "$HOME/.ssh/objects"; : > "$TMP/HEAD"; : > "$HOME/HEAD"; : > "$HOME/.ssh/HEAD"
@@ -404,9 +407,13 @@ NAMED
     printf '%s\n' "${f#*:}" "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "it borrows from ${f%%:*}" "$far/borrower" 1 "$far/store"
     printf 'gitdir: %s/worktrees/x\n' "${f#*:}" > "$far/tree/.git"; named "a worktree of ${f%%:*}" "$far/tree" 1 "$far/tree"
   done
-  rm -rf "${TMP:?}"/{objects,HEAD} "${HOME:?}"/{objects,HEAD}
+  # Where nothing is copied for that, it is said.
+  program 'mkdir "$1"; exit "$2"'; printf 'gitdir: %s/.ssh/worktrees/x\n' "$HOME" > "$TMP/from/.git"
+  wall 3; is "named: a worktree of what is closed: it is said, and why" "3 NOTE: what makes the copy is not shown $HOME/.ssh, where the repository of this folder is" "$RC ${ERR%%: nothing*}"
+  rm -rf "${D:?}"; wall 0; is "named: a worktree of what is closed: not where all went well" "0 " "$RC $ERR"
+  rm -rf "${TMP:?}"/{objects,HEAD,from/.git} "${HOME:?}"/{objects,HEAD}
   # An agent writes these files. What is no git directory is not shown for them.
-  mkdir -p "$far/login/info"; echo key-of-mine > "$far/login/id"
+  mkdir -p "$far/login/pack" "$far/login/info"; echo key-of-mine > "$far/login/id"
   printf '%s\n' "$far/login" "$far/store" > "$far/borrower/.git/objects/info/alternates"; named "it borrows from what is no store" "$far/borrower" 1 "$far/login" ""
   is "named: it borrows from what is no store: that is not handed" "0 1" "$(grep -c "\"destination=$far/login\"" "$TMP/handed") $(grep -c "\"destination=$far/store\"" "$TMP/handed")"
   printf 'gitdir: %s/login/worktrees/x\n' "$far" > "$far/tree/.git"; named "a worktree of what is no repository" "$far/tree" 1 "$far/login" ""
