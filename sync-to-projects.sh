@@ -64,7 +64,7 @@ backfill_sandbox_env() {
   # line in a copied project-init.sh. Only regular files, each read through
   # _proj_read: a FIFO among them hung the sync, and a link was read through.
   # Named, as a write that fails is: it returned 0 and said nothing (PRJ-25).
-  tmpd="$(mktemp -d)" || { printf '  NOTE: cannot make a temporary directory; %s/sandbox.env is not backfilled.\n' "$dest"; return 0; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { printf '  NOTE: cannot make a temporary directory; %s/sandbox.env is not backfilled.\n' "$dest"; return 0; }
   for f in "$dest"/*.sh; do
     [[ -f "$f" && ! -L "$f" ]] || continue
     _proj_read "$f" "$tmpd/sh" 8388608 || continue
@@ -114,7 +114,7 @@ conf_schema_version() {
 conf_set_version() {
   local f="$1" n="$2"
   if grep -qE '^# schema-version:' "$f" 2>/dev/null; then
-    local tmp; tmp="$(mktemp)" || { printf 'ERROR: mktemp failed — refusing to rewrite %s. The `cat > "$f"` below truncates its target before it reads anything, so an empty $tmp would empty the file.\n' "$f" >&2; return 1; }
+    local tmp; tmp="$(mktemp)" && [[ -n "$tmp" ]] || { printf 'ERROR: mktemp failed — refusing to rewrite %s. The `cat > "$f"` below truncates its target before it reads anything, so an empty $tmp would empty the file.\n' "$f" >&2; return 1; }
     sed -E "s/^# schema-version:.*/# schema-version: ${n}/" "$f" > "$tmp"
     cat "$tmp" > "$f"
     rm -f "$tmp"
@@ -219,7 +219,7 @@ sync_sandbox_conf() {
   [[ -e "$f" || -L "$f" ]] || return 0
   # That project's ERROR, not the end of the run: under set -e a return 1 here
   # ended the sync at the first project with a sandbox.conf (PRJ-22).
-  tmpd="$(mktemp -d)" || { sync_error "cannot make a temporary directory; $f is not reconciled"; return 0; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { sync_error "cannot make a temporary directory; $f is not reconciled"; return 0; }
   if ! _proj_read "$f" "$tmpd/sandbox.conf" 4194304; then
     rm -rf "$tmpd"; _proj_note_skip "$f" "it is not reconciled"; return 0
   fi
@@ -249,7 +249,7 @@ sync_sandbox_conf() {
 migrate_launcher_naming() {
   local f="$1/runme.sh" tmpd
   [[ -f "$f" && ! -L "$f" ]] || return 0
-  tmpd="$(mktemp -d)" || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked for a ./runme.sh self-call.\n'; return 0; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked for a ./runme.sh self-call.\n'; return 0; }
   if _proj_read "$f" "$tmpd/orig"; then
     sed '/^[[:space:]]*#/!s#\./runme\.sh#./sandbox.sh#g' "$tmpd/orig" > "$tmpd/new" \
       && ! cmp -s "$tmpd/orig" "$tmpd/new" \
@@ -270,7 +270,7 @@ backfill_launcher_cdpath() {
   local f="$1/runme.sh" tmpd
   local cdline='cd "$(dirname "${BASH_SOURCE[0]}")"'
   [[ -f "$f" && ! -L "$f" ]] || return 0
-  tmpd="$(mktemp -d)" || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked for `unset CDPATH`.\n'; return 0; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked for `unset CDPATH`.\n'; return 0; }
   if _proj_read "$f" "$tmpd/orig" && grep -qF "$cdline" "$tmpd/orig" \
      && ! grep -q '^unset CDPATH' "$tmpd/orig"; then
     if awk -v cdline="$cdline" '
@@ -327,7 +327,7 @@ reconcile_launcher() {
     printf '  NOTE: runme.sh is a link or not a regular file, so it is not regenerated: %s\n' "$f"
     return 1
   fi
-  tmpd="$(mktemp -d)" || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked.\n'; return 1; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { printf '  NOTE: cannot make a temporary directory; runme.sh is not checked.\n'; return 1; }
   _proj_read "$f" "$tmpd/orig"; rc=$?
   if (( rc == 1 )); then
     rm -rf "$tmpd"
@@ -557,7 +557,7 @@ host_checkout_preflight "$script_dir" || exit 1
 # use it too. With no TMPDIR to be had, the run ended at the first project with a
 # sandbox.conf, the rest never synced and nothing said so (PRJ-22). Made here, past
 # the sourcing guard, so a test that sources this file gets neither it nor the trap.
-sync_tmp="$(mktemp -d)" || { printf 'ERROR: cannot make a temporary directory; no project was synced.\n' >&2; exit 1; }
+sync_tmp="$(mktemp -d)" && [[ -n "$sync_tmp" ]] || { printf 'ERROR: cannot make a temporary directory; no project was synced.\n' >&2; exit 1; }
 sync_tmp_owner="$BASHPID"
 trap '[[ "$BASHPID" == "$sync_tmp_owner" ]] && rm -rf "$sync_tmp"' EXIT
 export TMPDIR="$sync_tmp"

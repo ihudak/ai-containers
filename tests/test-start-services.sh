@@ -365,5 +365,21 @@ else
   kill "$dog" 2>/dev/null
 fi
 
+# T23 — a mktemp that says nothing, and that all is well, or one that fails: the
+# server is not started, and that is said.
+mkdir "$TMP/quiet"
+for how in 0 1; do
+  printf '#!/bin/sh\nexit %s\n' "$how" > "$TMP/quiet/mktemp"; chmod +x "$TMP/quiet/mktemp"
+  reset; run_runner start AI_SERVICES=fake=ON PATH="$TMP/quiet:$PATH"
+  [[ "$RC" -eq 0 ]] && has "fake: no temporary file can be made in " && ! grep -q '^start|' "$TRACE" && ! has "ready on" \
+    && pass "T23 no temporary file (mktemp ends with $how): the server is skipped, and named" \
+    || fail "T23 no temporary file, mktemp ends with $how (rc=$RC, out=$OUT, trace=$(tr '\n' ' ' < "$TRACE"))"
+done
+# The watchdog's own: without it nobody would see that the time was up.
+printf '#!/bin/sh\ncase "$*" in */ai-services.X*) exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/quiet/mktemp"
+reset; run_runner start AI_SERVICES=fake=ON PATH="$TMP/quiet:$PATH"
+[[ "$RC" -eq 0 ]] && has "fake failed to start" && ! grep -q '^start|' "$TRACE" && ! has "ready on" \
+  && pass "T23 a watchdog without its file starts nothing" || fail "T23 a watchdog without its file (rc=$RC, out=$OUT, trace=$(tr '\n' ' ' < "$TRACE"))"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

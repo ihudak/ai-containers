@@ -29,9 +29,11 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/wall-on-this-machine.XXXXXX")" || exit 1
 trap '[[ -z "$made" ]] || docker image rm "$image" >/dev/null 2>&1; chmod -R u+rwX "${work:?}" 2>/dev/null; rm -rf "${work:?}"' EXIT
 check() { if [[ "$2" == "$3" ]]; then printf 'PASS: %s\n' "$1"; else printf 'FAIL: %s: expected [%s], got [%s]\n' "$1" "$2" "$3"; bad=1; fi; }
 
+# What says whether SELinux is on is not among the programs of an ordinary user everywhere.
+selinux="$(PATH="$PATH:/usr/sbin:/sbin" getenforce 2>/dev/null)" || selinux=""
 printf 'machine: %s, bash %s, %s\n' "$(uname -srm)" "$BASH_VERSION" "$(git --version)"
 if [[ "$OSTYPE" == linux* ]]; then
-  printf 'system: %s; SELinux: %s\n' "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null)" "$(getenforce 2>/dev/null || echo none)"
+  printf 'system: %s; SELinux: %s\n' "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null)" "${selinux:-none}"
   printf 'docker: %s; %s\n' "$(docker version --format 'client {{.Client.Version}}, server {{.Server.Version}}, Linux {{.Server.KernelVersion}}' 2>&1 | head -n 1)" "$(docker info --format '{{.OperatingSystem}} {{json .SecurityOptions}}' 2>&1 | head -n 1)"
   # That is what decides, not getenforce: docker can run without it on a system that has it.
   case "$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null)" in
@@ -49,9 +51,11 @@ fi
 mkdir "$work/tmp"
 TMPDIR="$work/tmp" bash "$tests/test-copy-wall.sh" 2>&1 | tee "$work/log"
 check "tests/test-copy-wall.sh ends well" 0 "${PIPESTATUS[0]}"
-# A system with SELinux is one that this is run on for that.
+# A system with SELinux is one that this is run on for that. WSL's is none: its kernel has it, and
+# nobody uses it.
 if [[ "$OSTYPE" == linux* && -d /sys/fs/selinux && "$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null)" != *name=selinux* ]]; then
-  echo "SKIP: whether the wall holds with SELinux: this system has it, and docker runs without" | tee -a "$work/log"
+  if [[ -z "$selinux" || "$selinux" == Disabled ]]; then echo "NOT HERE: whether the wall holds with SELinux: the kernel has it, and it is not in use"
+  else echo "SKIP: whether the wall holds with SELinux: this system has it, and docker runs without" | tee -a "$work/log"; fi
 fi
 skipped="$(grep -acE '^(SKIP|NOTE: no docker)' "$work/log")"
 check "no temporary folder stays" "" "$(ls -A "$work/tmp")"

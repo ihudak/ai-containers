@@ -118,6 +118,21 @@ directory.
   70 of its 148 descriptions. You pay only for what is listed. A new container
   gets it once the project is synced (`./sync-to-projects.sh`), with no rebuild;
   a value you export on the host still wins, so if yours is 40000, raise it.
+- **The Java and Ruby versions given as examples are the ones with November's
+  security fixes.** `sandbox.conf`, the documentation and the hint that a migrated
+  `openjdk=` gets named Java 21.0.11, 25.0.2 and 25.0.3, which SDKMAN no longer lists.
+  They are older than the fix of a remote code execution flaw (CVE-2026-114938), which
+  concerns x86-64 processors with AVX-512, and not ARM. And they named Ruby 3.4.5,
+  3.3.6 and 3.3.0, which lack the security fixes of 2026-11-18. They name Java 25.0.5.1
+  now, as SDKMAN writes it (`25.0.5.1+2` for Temurin, `25.6.5.1` for GraalVM
+  Community), and Ruby 3.4.13 and 3.3.14. The `native` integration variant installs
+  those two Rubies as well. SDKMAN has some versions for one kind of processor only:
+  `21.0.13.1+2` and `17.0.21.1+2` were there for x86-64, and not for a Mac with Apple
+  Silicon. A sync does not change a version that a project has set: if yours names an
+  older one, change it in the project's `sandbox.conf`, and the next `./runme.sh`
+  installs the new one. A group that has a default Ruby keeps it: run
+  `rvm --default use 3.4.13` in a container, and the next launch links it for every
+  shell.
 
 ### Fixed
 
@@ -263,6 +278,15 @@ directory.
   fetch nothing any more, so in a clone that does not have every file
   `check-sandbox-version.sh` refuses, and `changelog-coverage.sh` lists a merge that
   it cannot look into, and says so.
+- **A script that gets no temporary file stops, also where `mktemp` says that all is
+  well.** It could end without an error and name no file, and the empty name was
+  taken for one. Then a sync could empty a project's `sandbox.conf`, or take away its
+  record of the engine's version; a launch could pass its check for files with a
+  second name, which an agent can write through, without having looked; and
+  `verify-on-host.sh` could call a phase passed of which a part had not run. These, and
+  the places like them, now stop or say so, as for a `mktemp` that fails. And a
+  database server that is not started for that reason is named. To have it, update
+  this repository and run `./sync-to-projects.sh`.
 
 ## v0.14.0 — 2026-12-24
 

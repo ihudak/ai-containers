@@ -256,7 +256,7 @@ NESTED_PENDING=""
 # Set by check_volume's list mode: how many git repositories it listed (inspect).
 NESTED_FOUND=0
 fresh_clone() {
-  WORK="$(mktemp -d "${TMPDIR:-/tmp}/repo-git.XXXXXX")" || die "cannot make a private directory"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/repo-git.XXXXXX")" && [[ -n "$WORK" ]] || die "cannot make a private directory"
   F="$WORK/clone"
   if ! git clone --quiet --no-checkout --template= -- "$AI_REPO_URL" "$F" 2>"$WORK/err"; then
     CLONE_ERR="$(tr '\n' ' ' < "$WORK/err" | cut -c1-200)"
@@ -601,7 +601,7 @@ cmd_inspect() {
 # .git in place rather than none (review of d9b56a8, P4).
 install_git_dir() {
   local stage
-  stage="$(mktemp -d "$1/.git-install.XXXXXX")" || die "could not stage the new .git"
+  stage="$(mktemp -d "$1/.git-install.XXXXXX")" && [[ -n "$stage" ]] || die "could not stage the new .git"
   cp -a "$F/.git" "$stage/.git" || { rm -rf "$stage"; die "could not copy the new .git"; }
   # Past this point the old .git is not whole, so the fast-forward is not undone
   # (review of the REPO-6 fix): the worktree matches the new .git, which is kept

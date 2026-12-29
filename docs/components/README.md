@@ -23,14 +23,14 @@ azure-cli=OFF
 ```bash
 node=20,22          # in addition to the always-on latest LTS
 python=3.12,3.11
-openjdk=21.0.11,25.0.2
+openjdk=25.0.5.1+2,27.0.1.1+4
 ```
 
 Leaving the key empty (`key=`) skips the component. Because the same file holds boolean keys, an explicit **`key=OFF` is accepted on a version-list key too, and means exactly the same as empty** — so `ruby=OFF` skips Ruby rather than being read as a version named "OFF".
 
 Two runtimes have an always-on baseline that you get whether you ask or not, because the AI agents need them: **latest LTS Node** and **latest stable Python**. A version list adds versions *alongside* that baseline; it does not replace it. On the day a Node release becomes LTS, nodejs.org can list it before its checksums are published; a build then gets the LTS release before it, with a `WARNING:` in the build log, and `./build.sh --no-cache` later picks up the newest.
 
-JVM versions must be **SDKMAN identifiers**, which are full patch versions — `21.0.11`, not `21`. Run `sdk list java` inside a container to see what is available.
+JVM versions must be **SDKMAN identifiers**, which are full patch versions — `25.0.5.1+2`, not `25`. Run `sdk list java` inside a container to see what is available: SDKMAN drops an older patch when a newer one is out, and its list can differ by architecture: on 2026-12-29 it had `21.0.13.1+2-tem` and `17.0.21.1+2-tem` for x86-64 only, and `21.0.13.0+9-tem` and `17.0.20.1+1-tem` for ARM (a Mac with Apple Silicon).
 
 ## The complete key reference
 
@@ -55,9 +55,9 @@ SDKMAN is installed automatically as soon as any JVM key has a version. SDKMAN i
 
 | Key | Values | What it does |
 |---|---|---|
-| `openjdk` | versions | Adoptium Temurin JDK (`21.0.11` → `21.0.11-tem`) |
-| `graalvm-ce` | versions | GraalVM Community Edition (`25.0.2` → `25.0.2-graalce`) |
-| `graalvm-oracle` | versions | GraalVM Oracle, free for production since 2023 (`25.0.3` → `25.0.3-graal`) |
+| `openjdk` | versions | Adoptium Temurin JDK (`25.0.5.1+2` → `25.0.5.1+2-tem`) |
+| `graalvm-ce` | versions | GraalVM Community Edition (`25.6.5.1` → `25.6.5.1-graalce`, which is JDK 25.0.5.1) |
+| `graalvm-oracle` | versions | GraalVM Oracle, free for production since 2023 (`25.0.5.1` → `25.0.5.1-graal`) |
 | `kotlin` | version | Kotlin compiler |
 | `scala` | version | Scala compiler |
 | `maven` | version | Apache Maven, e.g. `maven=3.9.9` |

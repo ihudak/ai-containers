@@ -323,7 +323,7 @@ before21="$(cksum < "$P21/.ai-containers/sandbox.local.env")"
 mkdir -p "$TMP/shim21"
 cat > "$TMP/shim21/mktemp" <<EOF21
 #!/usr/bin/env bash
-[[ \$# -eq 1 && "\$1" == -d ]] && exit 1
+[[ \$# -eq 1 && "\$1" == -d ]] && exit "\${SHIM21_RC:-1}"
 exec "$(command -v mktemp)" "\$@"
 EOF21
 chmod +x "$TMP/shim21/mktemp"
@@ -332,6 +332,10 @@ PATH="$TMP/shim21:$PATH" convert "$P21"; out21="$out"; rc21=$rc
    && "$(cksum < "$P21/.ai-containers/sandbox.local.env")" == "$before21" ]] \
   && pass "PRJ-21: no temporary directory stops the run (exit 1) before any project, not a SKIP" \
   || fail "PRJ-21: no temporary directory (rc=$rc21): $out21"
+# … nor one that says nothing, and that all is well.
+SHIM21_RC=0 PATH="$TMP/shim21:$PATH" convert "$P21"
+[[ $rc -eq 1 && "$out" == "ERROR: cannot make a temporary directory; nothing was converted." && "$(cksum < "$P21/.ai-containers/sandbox.local.env")" == "$before21" ]] \
+  && pass "PRJ-21: a mktemp that says nothing stops the run too" || fail "PRJ-21: a mktemp that says nothing (rc=$rc): $out"
 # …and a probe that cannot be written is an error, not an old engine copy.
 CONVERT_FSIZE=0 convert "$P21"; out21b="$out"; rc21b=$rc
 [[ $rc21b -eq 1 && "$out21b" == *"could not write a temporary file"* && "$out21b" == *"Failed: 1"* \

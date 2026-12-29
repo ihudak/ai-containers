@@ -238,12 +238,13 @@ resolve_env_var() {
 # Map a raw SANDBOX_MODE value to a report label. Unset in both env files reports
 # as UNSET (usage): sandbox.sh then prints its usage and launches nothing.
 network_mode_label() {
-  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+  # In C: in Turkish the small letter of I is no i, and RESTRICTED was none of these.
+  case "$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
     open)       printf 'OPEN' ;;
     discovery)  printf 'DISCOVERY' ;;
     restricted) printf 'RESTRICTED' ;;
     "")         printf 'UNSET (usage)' ;;
-    *)          printf '%s' "$1" | tr '[:lower:]' '[:upper:]' ;;
+    *)          printf '%s' "$1" | LC_ALL=C tr '[:lower:]' '[:upper:]' ;;
   esac
 }
 
@@ -293,6 +294,7 @@ if [ "$base_total" -gt 1 ]; then first_col=1; else first_col=2; fi
 # ---------------------------------------------------------- collect ----------
 rows="$(mktemp)"; notes="$(mktemp)"; seen="$(mktemp)"
 trap 'rm -f "$rows" "$notes" "$seen"' EXIT
+for f in "$rows" "$notes" "$seen"; do [ -n "$f" ] || die "cannot make a temporary file"; done
 
 proj_count=0
 
@@ -308,7 +310,7 @@ printf '%s\n' "$bases" | while LC_ALL=C IFS= read -r base_raw; do
   base_label="$(display_path "$base")"
 
   # Registry lines: skip comments/blanks, tolerate a missing trailing newline.
-  sed -e 's/[[:space:]]*$//' "$reg" | awk 'NF && $0 !~ /^[[:space:]]*#/' | while LC_ALL=C IFS= read -r line; do
+  LC_ALL=C sed -e 's/[[:space:]]*$//' "$reg" | LC_ALL=C awk 'NF && $0 !~ /^[[:space:]]*#/' | while LC_ALL=C IFS= read -r line; do
     proj="$(canon_path "$line")"
     proj_local="$(local_path "$proj")"
     name="$(basename "$proj")"
@@ -376,6 +378,7 @@ proj_count="$(wc -l <"$rows" | tr -d ' ')"
 
 # ------------------------------------------------------------ render ---------
 sorted="$(mktemp)"; trap 'rm -f "$rows" "$notes" "$seen" "$sorted"' EXIT
+[ -n "$sorted" ] || die "cannot make a temporary file"
 
 # One base: say which, once, instead of repeating it down a column.
 if [ "$first_col" -eq 2 ] && [ "$format" != "tsv" ]; then
@@ -453,6 +456,6 @@ if [ "$show_notes" -eq 1 ] && [ "$format" != "tsv" ]; then
   fi
   if [ -s "$notes" ]; then
     printf '\nNotes:\n'
-    LC_ALL=C sort -u "$notes" | sed 's/^/  - /'
+    LC_ALL=C sort -u "$notes" | LC_ALL=C sed 's/^/  - /'
   fi
 fi

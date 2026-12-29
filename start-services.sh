@@ -59,7 +59,7 @@ warn() { printf 'WARNING: %s\n' "$*" >&2; }
 #     been reaped by then and may already belong to something else.
 run_bounded() {
   local secs="$1"; shift
-  local flag; flag="$(mktemp "${TMPDIR:-/tmp}/ai-services.XXXXXX")" || return 125
+  local flag; flag="$(mktemp "${TMPDIR:-/tmp}/ai-services.XXXXXX")" && [[ -n "$flag" ]] || return 125
   set -m
   "$@" &
   local cmd_pid=$!
@@ -189,7 +189,7 @@ start_one() {
       fi
     done < <(svc_runtime_dirs)
     logfile="$LOG_ROOT/$name.log"
-    suffix_file="$(mktemp "${TMPDIR:-/tmp}/ai-services-suffix.XXXXXX")" || exit 0
+    suffix_file="$(mktemp "${TMPDIR:-/tmp}/ai-services-suffix.XXXXXX")" && [[ -n "$suffix_file" ]] || { warn "$name: no temporary file can be made in ${TMPDIR:-/tmp} — skipped"; exit 0; }
     run_bounded "$TIMEOUT" svc_up "$STATE_ROOT/$name" "$logfile" "$suffix_file"
     rc=$?
     if (( rc == 0 )); then

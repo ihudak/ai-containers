@@ -238,7 +238,7 @@ case_meta() {  # $1=file $2=key → the header value, or empty
 # Grouped with case_meta and placed after it, not up near IT_IMAGE: case_variant
 # calls case_meta, and keeping producer and consumer together beats matching the
 # top-of-file variable block this would otherwise sit in.
-IT_RUBY_VERSIONS="${IT_RUBY_VERSIONS:-3.3.6,3.4.5}"
+IT_RUBY_VERSIONS="${IT_RUBY_VERSIONS:-3.3.14,3.4.13}"
 # npm= for the agents variant: an OLDER npm than the default Node ships (Node 26
 # has 11.20.0), so a layer that did nothing can never pass for one that worked as
 # bundled npm moves forward, and one npm 11 still supports on the default Node.

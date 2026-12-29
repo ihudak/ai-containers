@@ -22,7 +22,8 @@
 
 build_guard_check() {   # <the engine directory whose build.sh the test reaches>
   local eng="$1" d out rc
-  d="$(mktemp -d)" || { fail "build_guard_check: mktemp -d failed"; return 1; }
+  # With its place: without, a Mac's mktemp makes it elsewhere than in TMPDIR (TST-78).
+  d="$(mktemp -d "${TMPDIR:-/tmp}/build-guard.XXXXXX")" && [[ -n "$d" ]] || { fail "build_guard_check: mktemp -d failed"; return 1; }
   printf 'ruby=off\n' > "$d/refused.conf"
   out="$(SANDBOX_CONF="$d/refused.conf" bash -c 'source "$1/build.sh" && echo SOURCED-OK' _ "$eng" 2>&1)"
   rc=$?
