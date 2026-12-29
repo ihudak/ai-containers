@@ -80,6 +80,7 @@ same "what it does not have (:z) leaves it a -v" "--label x -v /a/c:/w/c:ro,z -v
 # ── A whole launch ───────────────────────────────────────────────────────────
 # A docker that does with the sources what docker does: it makes a folder for a -v whose source is
 # missing, and refuses a --mount of one. FAKE_BEFORE is what somebody does right before it looks.
+# FAKE_DESKTOP: it makes that one too, as Docker Desktop does in WSL.
 cat > "$TMP/bin/docker" <<DOCKER
 #!/usr/bin/env bash
 [[ "\$1" == volume ]] && exec bash "$ROOT/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
@@ -90,6 +91,7 @@ prev=""
 for a; do
   case "\$prev" in
     --mount) s="\${a#*source=}"; s="\${s%%\\"*}"
+             [[ -e "\$s" || -z "\${FAKE_DESKTOP:-}" ]] || mkdir -p "\$s"
              [[ -e "\$s" ]] || { echo "docker: Error response from daemon: invalid mount config for type \"bind\": bind source path does not exist: \$s" >&2; exit 125; } ;;
     -v) s="\${a%%:*}"; [[ "\$s" != /* || -e "\$s" ]] || mkdir -p "\$s" ;;
   esac
@@ -117,6 +119,77 @@ now="$(cd "$TMP/other/repo/.git" && ls -A | tr '\n' ' ')"
 [[ "$LAUNCH_RC" != 0 && "$now" == "$other" && ! -e "$TMP/ran" ]] && "${G[@]}" -C "$TMP/other/repo" log -1 >/dev/null 2>&1 \
   && pass "a link to another repository, put in a repository's place before docker looks, has nothing made in that one" \
   || fail "a link before docker looks (rc=$LAUNCH_RC; the other's .git: $now; git there: $("${G[@]}" -C "$TMP/other/repo" log -1 --format=%s 2>&1 | head -1))"
+
+# ── A docker that makes what is missing by --mount too ───────────────────────
+# Docker Desktop in WSL does (measured, 29.10.2): the launcher cannot keep it from that, so it says what
+# was made, where that really is, and how to be rid of it.
+again() { rm -f "$TMP/area/app"; mv "$TMP/area/away" "$TMP/area/app"; }
+swap="mv '$TMP/area/app' '$TMP/area/away' && ln -s '$TMP/other/repo' '$TMP/area/app'"
+words="is most likely docker's"
+again; EXTRA_MOUNTS="$TMP/area" FAKE_DESKTOP=1 launch "$PROJ"
+[[ "$LAUNCH_RC" == 0 ]] && ! grep -qF "$words" "$ERR" && pass "a session after which each file is a file has no word of it" \
+  || fail "a session with nothing made (rc=$LAUNCH_RC): $(grep -F "$words" "$ERR" | head -2)"
+EXTRA_MOUNTS="$TMP/area" FAKE_DESKTOP=1 FAKE_BEFORE="$swap" launch "$PROJ"
+r="$(cd "$TMP/other/repo/.git" && pwd -P)"
+# What the launch handed over of that repository and is not in the other one: on Linux FETCH_HEAD is among
+# it, which the launcher binds where a disk tells letters apart.
+handed="$(sed -n "s|^type=bind,\"source=$TMP/area/app/\.git/\([A-Za-z_.]*\)\",.*|\1|p" "$CAPTURE" | LC_ALL=C sort -u | while IFS= read -r f; do [[ " $other" == *" $f "* ]] || printf '%s ' "$f"; done)"
+[[ "$handed" == *"commondir "*"config.worktree "* ]] || { printf 'SCAFFOLD-FAILED: nothing was handed over that is missing: %s\n' "$handed"; exit 1; }
+[[ "$(uname -s)" != Linux || "$handed" == "FETCH_HEAD commondir config.worktree " ]] && pass "on Linux it is these three" || fail "on Linux it is three: $handed"
+said="$(sed -n "s|^         $r/\([A-Za-z_.]*\)\$|\1|p" "$ERR" | LC_ALL=C sort | tr '\n' ' ')"
+[[ "$(grep -cF "$words" "$ERR")" == 1 && "$said" == "$handed" ]] && ! grep -qE 'no file any more|says where git finds' "$ERR" \
+  && pass "folders that docker made in another repository are named after the session, in one word, by where they are" \
+  || fail "folders that docker made (handed over: $handed; said: $said): $(grep -A9 -F "$words" "$ERR"; grep -E 'no file any more|says where git finds' "$ERR")"
+cmd="$(sed -n 's/^ *\(rmdir .*\)$/\1/p' "$ERR" | head -1)"
+[[ -n "$(grep 'WARNING: once' "$ERR")" && "$(grep -n 'WARNING: once' "$ERR" | cut -d: -f1)" -lt "$(grep -n '^ *rmdir ' "$ERR" | cut -d: -f1)" ]] && pass "  … and what git reads then is said before the command, not after it" || fail "  … the order: $(grep -nE 'WARNING: once|rmdir' "$ERR")"
+( cd / && bash -c "$cmd" ); [[ -n "$cmd" && "$(cd "$r" && ls -A | tr '\n' ' ')" == "$other" ]] && "${G[@]}" -C "$TMP/other/repo" log -1 >/dev/null 2>&1 \
+  && pass "  … and the command that it gives puts that right, while the link still stands" || fail "  … the command [$cmd]: $(cd "$r" && ls -A | tr '\n' ' ')"
+again
+# The next launch with that repository is refused, and says the same.
+for f in commondir config.worktree; do
+  rm -rf "${r:?}/commondir" "${r:?}/config.worktree"; mkdir "$r/$f"
+  EXTRA_MOUNTS="$TMP/other" launch "$PROJ"; cmd="$(sed -n 's/^ *\(rmdir .*\)$/\1/p' "$ERR" | head -1)"
+  [[ "$LAUNCH_RC" != 0 ]] && grep -qF "ERROR: $r/$f is not a regular file" "$ERR" && grep -qF "$words" "$ERR" && ! grep -qE '(^|[ (])rm ' "$ERR" \
+    && pass "an empty folder $f refuses the launch, and it is said how it came there" || fail "an empty folder $f (rc=$LAUNCH_RC): $(head -8 "$ERR")"
+  ( cd / && bash -c "$cmd" ); EXTRA_MOUNTS="$TMP/other" launch "$PROJ"; [[ "$LAUNCH_RC" == 0 ]] && pass "  … and after the command the launch starts" || fail "  … after [$cmd]: $(head -4 "$ERR")"
+  rm -rf "${r:?}/$f"; mkdir "$r/$f"; : > "$r/$f/x"
+  EXTRA_MOUNTS="$TMP/other" launch "$PROJ"
+  [[ "$LAUNCH_RC" != 0 ]] && ! grep -qF "$words" "$ERR" && pass "  … one with something in it is not docker's" || fail "  … one with something in it (rc=$LAUNCH_RC): $(head -8 "$ERR")"
+  rm -rf "${r:?}/$f"
+done
+
+# In a linked worktree's directory git has ../.. in commondir, and without one it reads the config
+# beside it, which an agent can have written. So there it is not told to remove it only.
+"${G[@]}" -C "$TMP/other/repo" worktree add -q "$TMP/other/wt" >/dev/null 2>&1 && [[ -f "$r/worktrees/wt/commondir" ]] || { printf 'SCAFFOLD-FAILED: a worktree\n'; exit 1; }
+rm "$r/worktrees/wt/commondir"; mkdir "$r/worktrees/wt/commondir"
+EXTRA_MOUNTS="$TMP/other" launch "$PROJ"
+[[ "$LAUNCH_RC" != 0 ]] && grep -qF "ERROR: $r/worktrees/wt/commondir is not a regular file" "$ERR" && ! grep -qF "$words" "$ERR" && ! grep -qF rmdir "$ERR" && grep -qF "printf '../..\\n' > commondir" "$ERR" \
+  && pass "an empty folder commondir of a linked worktree: git's own text goes back there" || fail "an empty folder commondir of a linked worktree (rc=$LAUNCH_RC): $(head -12 "$ERR")"
+rmdir "$r/worktrees/wt/commondir"; printf '../..\n' > "$r/worktrees/wt/commondir"
+EXTRA_MOUNTS="$TMP/other" FAKE_DESKTOP=1 FAKE_BEFORE="rm '$r/worktrees/wt/commondir'" launch "$PROJ"
+grep -qxF "         $r/worktrees/wt/commondir" "$ERR" && ! grep -qE 'rmdir .*worktrees/wt/commondir' "$ERR" && grep -qF "printf '../..\\n' > commondir" "$ERR" \
+  && pass "  … and so after a session that ends with one" || fail "  … after a session: $(grep -A12 '^WARNING: a folder' "$ERR")"
+
+# A submodule can lie in a folder worktrees: its git directory is no linked worktree's, and ../.. in there
+# would have git take the folder above for the repository.
+rm -rf "${r:?}/worktrees/wt/commondir"; printf '../..\n' > "$r/worktrees/wt/commondir"
+repo="$r/modules/worktrees/lib"; "${G[@]}" init -q "$TMP/other/lib" && mkdir -p "${repo%/*}" && mv "$TMP/other/lib/.git" "$repo" || { printf 'SCAFFOLD-FAILED: a submodule\n'; exit 1; }
+mkdir "$repo/commondir"; EXTRA_MOUNTS="$TMP/other" launch "$PROJ"; cmd="$(sed -n 's/^ *\(rmdir .*\)$/\1/p' "$ERR" | head -1)"
+[[ "$LAUNCH_RC" != 0 && "$cmd" == "rmdir $repo/commondir" ]] && ! grep -qF '../..' "$ERR" \
+  && pass "an empty folder commondir of a submodule in a folder worktrees: only the rmdir" || fail "a submodule in a folder worktrees (rc=$LAUNCH_RC, [$cmd]): $(head -12 "$ERR")"
+rmdir "$repo/commondir"; printf 'junk\n' > "$repo/commondir"; EXTRA_MOUNTS="$TMP/other" launch "$PROJ"
+[[ "$LAUNCH_RC" != 0 ]] && grep -qF 'rm commondir' "$ERR" && ! grep -qF "printf '../.." "$ERR" \
+  && pass "  … and one with other words in it is to be removed, not written anew" || fail "  … one with other words in it (rc=$LAUNCH_RC): $(head -12 "$ERR")"
+rm -rf "${r:?}/modules" "$TMP/other/lib"
+# Whose folder it is: root's is docker's for sure, anybody else's is not.
+for f in _made_words _q _term; do awk -v f="$f() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done > "$TMP/fns.made"
+grep -q '^_ac_term() {' "$ENGINE/sandbox-common.sh" && awk 'index($0, "_ac_term() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh" >> "$TMP/fns.made"
+mkdir -p "$TMP/by" "$TMP/made"
+for f in "0:Docker made that, as root" "33:$words"; do
+  printf '#!/bin/sh\nfor a; do last="$a"; done; [ "$last" != %s ] || echo "$1"\n' "${f%%:*}" > "$TMP/by/find"; chmod +x "$TMP/by/find"
+  o="$(PATH="$TMP/by:$PATH" bash -c 'source "$1"; _made_words "$2"' _ "$TMP/fns.made" "$TMP/made" 2>&1)"
+  [[ "$o" == *"${f#*:}"* ]] && pass "a folder of the user with number ${f%%:*}: ${f#*:}" || fail "a folder of the user with number ${f%%:*}: $o"
+done
 
 # ── What a later change could undo unseen ────────────────────────────────────
 # The other tests read both forms as one, and a write by path does the same as one in the folder as long as

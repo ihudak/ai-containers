@@ -134,6 +134,15 @@ if [[ "${1:-}" == --inside ]]; then
   }
   [[ "$say" != 3 ]] || shut_in || no "it does not keep a program from ending others"
   git --version >/dev/null 2>&1 || no "git does not start inside"
+  # What the repository names elsewhere has to be the folder that was looked at outside: a link can
+  # have taken its place before docker went there. The wall's own folder is the first in that list,
+  # and says whether these numbers are the same in here at all.
+  if [[ -s "${own%/own}/seen" ]]; then
+    while LC_ALL=C IFS= read -r -d '' line; do
+      [[ "$(stat -c %d:%i -- "${line#* }" 2>/dev/null)" == "${line%% *}" ]] || no "what the repository names elsewhere is not what it was"
+    done < "${own%/own}/seen"
+    line=""
+  fi
 
   # Open for both, since to open a pipe that nobody reads any more would not come to an end.
   # A read-only mount does not keep anybody from writing into one.
@@ -398,7 +407,7 @@ leave() {
   # More than once: where a signal ended this process, a mkdir or mkfifo of its own can still
   # be at it.
   for (( i = 0; i < 20; i++ )); do
-    rm -f -- "${OWN:?}"/{life,said,out,err,jobs,nothing,seccomp.json,closed/probe}
+    rm -f -- "${OWN:?}"/{life,said,out,err,jobs,nothing,seen,seccomp.json,closed/probe}
     emptied "$OWN/own"
     rmdir "$OWN/closed"
     ! rmdir "$OWN" || break
@@ -517,6 +526,34 @@ seccomp() {
     "args": [ { "index": 0, "value": 268435456, "valueTwo": 268435456, "op": "SCMP_CMP_MASKED_EQ" } ] } ] }
 JSON
 }
+# windows: sets DRIVES, the folders that WSL has Windows' own drives at, /mnt/c and so on. In a home of
+# Windows, which NTUSER.DAT tells, programs keep their logins in AppData. One that is itself what
+# is copied gets no copy: on such a drive a folder answers to more names than can be covered.
+WSL="" DRIVES=()
+windows() {
+  local line at real=""
+  while LC_ALL=C IFS= read -r line; do
+    LC_ALL=C read -r _ _ _ _ at _ <<< "$line"
+    printf -v at '%b' "${at//\\/\\0}"                             # a space is \040 there
+    # The first are parts of WSL's own, the others are named in again().
+    case "$at" in /usr/*|/lib/*|/mnt/wsl/*|/mnt/wslg/*) ;; *) DRIVES+=("$at") ;; esac
+  done < <(grep -E ' - (drvfs|virtiofs) |[ ,]aname=drvfs' /proc/self/mountinfo 2>/dev/null)
+  [[ ! -e "$HOME/NTUSER.DAT" ]] || shut "$HOME/AppData"
+  physical "$FROM" real && of_windows "$real" || return 0
+  for at in "$real" "$real"/*/ "$real"/Users/*/; do
+    at="${at%/}"
+    [[ ! -L "$at" && -e "$at/NTUSER.DAT" ]] || continue       # a link to one is not that one
+    printf 'ERROR: %s has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of %s. If it is no such home, remove that file. Else put the repository into a folder of its own, and launch there\n' \
+      "$(_ac_term "$at")" "$(_ac_term "$real")" >&2
+    exit 1
+  done
+}
+# again <path>: whether it is in what WSL keeps for all its systems: this one's root once more,
+# and each folder that Docker Desktop was ever given. By these ways all that is closed is open.
+again() { [[ -n "$WSL" ]] && [[ "$1/" == /mnt/wslg/* || "$1" == /mnt/wsl/docker-desktop* ]]; }
+# of_windows <path>: whether it is there, or on one of Windows' drives. What stands in the PATH
+# of it is for Windows, and starts no program inside.
+of_windows() { [[ -n "$WSL" ]] && { again "$1" || within "$1" ${DRIVES[@]+"${DRIVES[@]}"}; }; }
 # show <folder>: mounts it read-only at its own path, and at the one it has without links, but
 # where one of SHOWN has it already. One that docker keeps its own data in cannot be mounted
 # so: then what is beside that.
@@ -528,6 +565,7 @@ show() {
   for path in "$1" "$real"; do
     [[ "$path" == /?* && "$path" != / ]] && ! within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || continue
     [[ ! "$path/" =~ ^/((proc|sys|dev)/.*|(run|var|home)/|run/user/([^/]+/)?)$ ]] || continue
+    [[ -z "$WSL" || ! "$path" =~ ^/mnt(/wsl|/wslg(/distro)?)?$ ]] || continue
     if within "$docker_root" "$real"; then
       for folder in "$real"/*; do
         if [[ -f "$folder" ]]; then mount_ro "$folder"; elif [[ ! -L "$folder" && -d "$folder" ]]; then show "$folder"; fi
@@ -539,14 +577,27 @@ show() {
   done
 }
 mount_ro() { mounted "$1" ',readonly,bind-recursive=readonly,bind-propagation=rprivate' "${2:-$1}"; }
+# clean <path> <variable>: it as docker has a place in a container: without //, /./, /../ and a slash
+# at its end.
+clean() {
+  local -n _cl_out="$2"
+  local _cl_rest="${1#/}/" _cl_to="" _cl_part
+  while [[ -n "$_cl_rest" ]]; do
+    _cl_part="${_cl_rest%%/*}" _cl_rest="${_cl_rest#*/}"
+    case "$_cl_part" in ''|.) ;; ..) _cl_to="${_cl_to%/*}" ;; *) _cl_to+="/$_cl_part" ;; esac
+  done
+  _cl_out="${_cl_to:-/}"
+}
 # mounted <path> [<options> [<what is there>]]: into AT, where a later one counts: docker takes
-# no place twice.
+# no place twice, and two spellings of one are the same to it.
 declare -A AT=()
 mounted() {
+  local at
+  clean "$1" at
   # --mount takes no others intact: see _mount_representable().
   _mount_representable ":$1" ":$1" || later "docker cannot be handed this name: $(_ac_term "$1")" "Rename it."
   local from="${3:-$1}"
-  AT["$1"]="type=bind,\"source=${from//\"/\"\"}\",\"destination=${1//\"/\"\"}\"${2:-}"
+  AT["$at"]="type=bind,\"source=${from//\"/\"\"}\",\"destination=${at//\"/\"\"}\"${2:-}"
 }
 handed() {  # <variable>: what is in AT, for docker, which sorts them itself
   local -n _ha_out="$1"
@@ -561,61 +612,121 @@ covered() {
   for path in ${SHUT[@]+"${SHUT[@]}"}; do
     for i in "${!SHOWN[@]}"; do
       within "$path" "${IS[i]}" || continue
-      at="${SHOWN[i]}${path#"${IS[i]}"}"
+      clean "${SHOWN[i]}${path#"${IS[i]}"}" at
       if [[ -d "$path" ]]; then mounted "$at"; AT["$at"]="type=tmpfs,\"destination=${at//\"/\"\"}\",tmpfs-mode=0755,readonly"
       else mount_ro "$at" "$OWN/nothing"; fi
     done
   done
 }
+# settings_files: the user's own files of git settings, what they include, and the two files that
+# they name for git's own use, each with a NUL behind it. Only by the user's own: an included one
+# can lie in a repository, where an agent writes it, and what it names is not looked at.
+settings_files() {
+  local file entry to
+  local -a own=("$HOME/.gitconfig" "${XDG_CONFIG_HOME:-$HOME/.config}/git/config")
+  [[ -z "${GIT_CONFIG_GLOBAL:-}" ]] || own=("$GIT_CONFIG_GLOBAL")
+  for file in "${own[@]}" "${GIT_CONFIG_SYSTEM:-}"; do
+    [[ -f "$file" ]] || continue
+    printf '%s\0' "$file"
+    while LC_ALL=C IFS= read -r -d '' entry; do
+      to="${entry#*$'\n'}"
+      case "$to" in \~/*) to="$HOME/${to:2}" ;; /*) ;; *) [[ "$entry" == include* ]] || continue; to="${file%/*}/$to" ;; esac
+      printf '%s\0' "$to"
+    done < <(GIT_DIR=/dev/null git config --file "$file" --no-includes -z --get-regexp '^(include(if\..*)?\.path|core\.(excludesfile|attributesfile))$' 2>/dev/null)
+  done
+}
+# a_key <path>: whether it lies on a drive of Windows where logins usually do: it or a folder above
+# it is one that is closed in a home, or AppData. By the folders themselves, since there each
+# answers to its name in any letters, and to a short one.
+a_key() {
+  local below="$1" way name rest
+  while [[ "$below" == /*/* && " ${DRIVES[*]} " != *" $below "* ]]; do
+    for name in "${HIDDEN[@]}" AppData; do
+      way="${below%/*}" rest="$name"
+      while [[ "$rest" == */* ]]; do way="${way%/*}" rest="${rest#*/}"; done
+      [[ ! "$way/$name" -ef "$below" ]] || return 0
+    done
+    below="${below%/*}"
+  done
+  return 1
+}
 # mounts <program> [<argument>…]: what there is inside: the system, what the user's PATH and
 # home name, and what a repository can lie in. Not /run and not /var, where a system keeps
-# what is going on, nor another user's home, but for what is named in there.
+# what is going on, nor another user's home, nor in WSL what is of Windows, but for what is
+# named in there.
 mounts() {
   local folder path entry
   local -a entries=()
   for folder in /*; do
-    case "$folder" in /proc|/sys|/dev|/run|/var|/tmp|/boot|/home|/root|/lost+found) ;; *) [[ ! -d "$folder" ]] || show "$folder" ;; esac
+    case "$folder" in
+      /proc|/sys|/dev|/run|/var|/tmp|/boot|/home|/root|/lost+found) ;;
+      *) [[ ! -d "$folder" ]] || of_windows "$folder" && continue
+        for path in ${DRIVES[@]+"${DRIVES[@]}"}; do [[ "$path" != "$folder"/* ]] || continue 2; done
+        show "$folder" ;;
+    esac
   done
   show "$HOME"; show "$here"; show "$FROM"
   for path in "$@"; do [[ "$path" != /*/* || ! -f "$path" ]] || show "${path%/*}"; done
-  for path in "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}"; do [[ "$path" != /*/* ]] || show "${path%/*}"; done
+  for path in "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}"; do
+    [[ "$path" == /*/* ]] && physical "${path%/*}" folder && ! of_windows "$folder" || continue
+    show "${path%/*}"
+  done
   [[ "${XDG_CONFIG_HOME:-}" != /* ]] || show "$XDG_CONFIG_HOME"
   # With what lies beside a bin, since that is mostly links into it.
   LC_ALL=C IFS=: read -r -a entries <<< "$PATH:${BASH%/*}"
   for entry in "${entries[@]}"; do
-    [[ "$entry" == /* ]] && physical "$entry" folder || continue
+    [[ "$entry" == /* ]] && physical "$entry" folder && ! of_windows "$folder" || continue
     for path in "$entry" "$folder"; do
       ! within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || continue
       [[ ! "$path" =~ ^(/.+)/s?bin$ || "${BASH_REMATCH[1]}" =~ ^/((home|var|run)(/[^/]+)?|run/user/[^/]+)$ ]] || path="${path%/*}"
       show "$path"
     done
   done
+  # In WSL many a ~/.gitconfig leads to that of Windows: that file, and not what lies beside it.
+  # Docker gets the place that was looked at, since a link can lead elsewhere by then.
+  [[ -z "$WSL" ]] || while LC_ALL=C IFS= read -r -d '' entry; do
+    [[ "$entry" == /* ]] && physical "$entry" folder && [[ -f "$folder" ]] && of_windows "$folder" && ! again "$folder" \
+      && ! a_key "$folder" && ! within "$folder" ${SHUT[@]+"${SHUT[@]}"} || continue
+    for path in "$entry" "$folder"; do within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || mount_ro "$path" "$folder"; done
+  done < <(settings_files)
   covered
   # On top of that what is at work in there.
   for path in "$FROM" "$here"; do ! within "$path" ${SHUT[@]+"${SHUT[@]}"} || mount_ro "$path"; done
   mount_ro "$OWN"; mounted "$OWN/own"
   for path in "${WRITE[@]}"; do mounted "$path"; done
 }
-# pointed: fills POINTED with the mounts of what the repository names elsewhere: the rest of
-# a linked worktree or a submodule, and objects that it borrows. An agent can have written
-# that, so it is read as text, it is little, nothing of /run and nothing that is closed is
-# among it, and where docker does not like it the wall is built without it.
-POINTED=()
+# pointed: fills POINTED with the mounts of what the repository names elsewhere: the rest of a linked
+# worktree or a submodule. An agent can have written that, so it is read as text, and nothing of
+# /run, nothing that is closed, and nothing that does not look like a git directory is among it.
+# It is held while it is looked at, and noted in seen for the look inside. Where docker does not
+# like it, or it is another one by then, the wall is built without it.
+#   Of all that only what mounts() has not in AT already, since docker takes no place twice:
+# covered() goes through every folder that is shown, the home among them.
+#   UNSEEN is the repository where it is not shown, for whoever wonders at the end.
+POINTED=() POINTED_AT="" UNSEEN=""
 pointed() {
-  local path line real count=0
+  local path line="" real="" id=""
+  local -A had=()
+  [[ -f "$FROM/.git" ]] && LC_ALL=C IFS= read -r line < <(head -c 4200 -- "$FROM/.git" 2>/dev/null)
+  [[ "$line" == 'gitdir: '* ]] || return 0
+  line="${line#gitdir: }"; [[ "$line" == /* ]] || line="$FROM/$line"
+  physical "$line" real && [[ -d "$real" ]] || return 0
+  # Of a linked worktree the whole repository. A commondir that is no such one's is ./, which a
+  # launch leaves in each git directory: a submodule can lie in a folder worktrees as well.
+  line=""; [[ ! -f "$real/commondir" ]] || LC_ALL=C IFS= read -r line < <(head -c 4200 -- "$real/commondir" 2>/dev/null)
+  [[ -z "$line" || "$line" == ./ ]] || real="${real%/worktrees/*}"
+  ! within "$real" ${SHOWN[@]+"${SHOWN[@]}"} || within "$real" ${SHUT[@]+"${SHUT[@]}"} || return 0
+  UNSEEN="$real"
+  ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && ! again "$real" && ! within "$docker_root" "$real" && _mount_representable ":$real" ":$real" || return 0
+  id="$(cd -P -- "$real" 2>/dev/null && [[ "$(/bin/pwd -P)" == "$real" && ( -e HEAD || -L HEAD ) && -d objects ]] && stat -c %d:%i . 2>/dev/null)" && [[ "$id" == *:* ]] || return 0
+  for path in "${!AT[@]}"; do had["$path"]=1; done
   local -A AT=()
-  for path in "$FROM/.git" "$FROM/.git/objects/info/alternates"; do
-    [[ -f "$path" ]] || continue
-    while LC_ALL=C IFS= read -r line; do
-      line="${line#gitdir: }"; [[ "$line" == /* ]] || line="$FROM/$line"
-      [[ "$path" != */.git || "$line" != */worktrees/* ]] || line="${line%/worktrees/*}"
-      physical "$line" real && ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && _mount_representable ":$real" ":$real" \
-        && ! within "$docker_root" "$real" && (( count++ < 20 )) || continue
-      show "$real"
-    done < <(head -c 4200 "$path" 2>/dev/null)
-  done
-  (( ${#AT[@]} == 0 )) || covered
-  handed POINTED
+  # Not by show(), which would follow the path once more, and mount where it leads by then as well.
+  SHOWN+=("$real") IS+=("$real"); mount_ro "$real"
+  covered
+  for path in "${!AT[@]}"; do [[ -n "${had["$path"]:-}" ]] || POINTED+=(--mount "${AT["$path"]}"); done
+  printf '%s %s\0' "$(stat -c %d:%i -- "$OWN")" "$OWN" "$id" "$real" > "$OWN/seen" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
+  POINTED_AT="$real" UNSEEN=""
 }
 # wall_linux <program> [<argument>…]. What docker says of itself tells whether it can be done
 # on this machine at all, and only that is status 125: never the words of an error.
@@ -647,6 +758,7 @@ wall_linux() {
   # By its number: the name can come to stand for another image, and nothing is fetched.
   image="$(timeout 20 docker image inspect --format '{{.Id}}' "$seed_image" 2>/dev/null)" && [[ "$image" == sha256:* ]] \
     || later "the image $(_ac_term "$seed_image") is not there" "Build it: docker build -t $(_ac_q "$seed_image") -f $(_ac_q "$here/Dockerfile.seed") $(_ac_q "$here")"
+  if [[ "$kernel" == *icrosoft* ]]; then WSL=1; windows; fi
   seccomp > "$OWN/seccomp.json" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
   VARS="$(vars_in; umask -p)"
   mounts "$@"; handed inside; pointed
@@ -808,7 +920,8 @@ through
 # by its owner just when it is to be covered. Nothing was started, so it is tried once more.
 [[ -n "$GO$STOP" || -z "$BOX" ]] || through
 if [[ -z "$GO$STOP" && ${#POINTED[@]} -gt 0 ]]; then
-  START=("${WITHOUT[@]}")
+  START=("${WITHOUT[@]}") UNSEEN="$POINTED_AT"
+  rm -f -- "${OWN:?}/seen"
   through
 fi
 
@@ -835,6 +948,7 @@ passed_on() {
 # Whoever started this can be gone. What it ends with has to come out all the same.
 trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
+[[ -z "$UNSEEN" || "$rc" == 0 ]] || printf 'NOTE: what makes the copy is not shown %s, where the repository of this folder is: nothing of /run and of the usual places of logins is shown to it, and nothing that does not look like a git directory. A clone in another place can be copied\n' "$(_ac_term "$UNSEEN")" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
 if [[ -n "$LATE" && "$rc" != 0 ]]; then

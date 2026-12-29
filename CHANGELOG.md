@@ -115,10 +115,21 @@ directory.
   the old ones in `~/.ai-containers/.restored/`. The agent itself could not write
   there: the container was refused, except with Docker Desktop on a Mac, which
   cannot check that. Now a missing folder stops the launch, and the launcher writes
-  only into the folder that it looked at. What stays open is in `docs/security.md`.
+  only into the folder that it looked at. With Docker Desktop on Windows (WSL),
+  Docker makes the folders all the same. There a `WARNING:` names them when the
+  second container has ended, with the command that removes them, and a launch that
+  finds them says how they came there. What stays open is in `docs/security.md`.
   This was so in every release so far. To have it, update this repository and run `./sync-to-projects.sh`. If git
   says the sentence above in one of your repositories, no container is running, and
   both are empty folders: `rmdir .git/commondir .git/config.worktree`.
+- **On Windows with Docker Desktop, launches no longer get slower during the day.**
+  While Docker Desktop runs, it keeps an entry in WSL's list of mounts for each
+  folder that a container was given, also once the container is gone. The launcher
+  read this list in a way that takes much longer the longer the list is: with 5,000
+  entries, 49 seconds at each launch, before anything was said. Now it is half a
+  second. So since v0.12.0, and on every Linux with that many mounts. To have it,
+  update this repository and run `./sync-to-projects.sh`; it holds from the next
+  launch, with no build of its own.
 - **With Colima, a launch says so when a folder is not shared with Colima's
   machine.** The container got an empty folder in its place, without a word. Such a
   launch is refused now, and the message names the folder and how to share it.

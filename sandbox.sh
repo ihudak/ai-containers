@@ -1298,6 +1298,8 @@ launcher_ro_overlay() {
           if _cd_refs_loc "$g"; then
             # Among a git directory's refs these are branches (GIT-70; G181).
             _cd_refs_say "$f"
+          elif [[ "$f" == commondir || "$f" == config.worktree ]] && _made_plain "$g" "$f"; then
+            :
           elif [[ "$f" == commondir ]]; then
             printf '       Through a read-only bind the agent could still write into it, and your host'\''s git\n' >&2
             printf '       would read what it writes.\n' >&2
@@ -3248,6 +3250,7 @@ _bind_read() {
 # relabel the folder for SELinux, and nocopy it does not know, so one with them
 # stays a `-v`. The same bind twice is handed over once: docker takes that of a
 # `-v`, and refuses it of a --mount.
+_bound_files=()
 _binds_sure() {
   local _bs_n _bs_i _bs_o _bs_m _bs_more _bs_v _br_src _br_dst _br_opts
   local -a _bs_new=() _bs_os=()
@@ -3261,6 +3264,7 @@ _binds_sure() {
       fi
       _bs_v="${_bs_f[_bs_i + 1]}"; _bs_i=$(( _bs_i + 1 ))
       _bind_read "${_bs_f[_bs_i - 1]}" "$_bs_v"
+      if [[ "$_br_src" == /* && ! -d "$_br_src" ]]; then _bound_files+=("$_br_src"); fi
       _bs_m="" _bs_more="" _bs_os=()
       [[ -z "$_br_opts" ]] || IFS=, read -r -a _bs_os <<< "$_br_opts"
       for _bs_o in ${_bs_os[@]+"${_bs_os[@]}"}; do
@@ -4054,7 +4058,9 @@ _cd_own() {
 #
 # _cd_wt_loc <dir>: by its place alone, where git keeps a linked worktree's
 # directory, and the one place a commondir of ../.. is taken (_git_cd_check()).
-_cd_wt_loc() { local _wl; _lc _wl "$1"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git ]]; }
+# Not .git/modules/worktrees/<name>: that is the git directory of a submodule in
+# a folder worktrees, since .git/modules is no repository that could have one.
+_cd_wt_loc() { local _wl; _lc _wl "$1"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git && "${_wl%/*}" != */.git/modules/worktrees ]]; }
 # _cd_refs_loc <path>: under a directory named refs or logs.
 _cd_refs_loc() { local _rl="/${1,,}/"; [[ "$_rl" == */refs/* || "$_rl" == */logs/* ]]; }
 # _cd_refs_say <name>: what is said there instead of any command.
@@ -4253,6 +4259,7 @@ _git_cd_check() {
   if [[ ! -e "$1/commondir" ]]; then _gcc_own=1; return 0; fi
   if [[ ! -f "$1/commondir" ]]; then
     printf 'ERROR: %s is not a regular file; refusing the launch.\n' "$(_term "$1/commondir")" >&2
+    if _made_plain "$1" commondir; then exit 1; fi
     printf '       The agent could write into it, and your host'\''s git would read what it writes.\n' >&2
     _cd_way_out "$1"
     exit 1
@@ -5090,6 +5097,11 @@ _win_path() {
 # that are (_wm_win), and the procfs mounts other than / (_wm_proc, for
 # _walk_perproc_step); _wm_ok=1 if read. Mount points are unescaped as the
 # kernel escapes them (\040, \011, \012, \134).
+# The list is taken in one go: `read` goes back to the end of each line, and the
+# kernel then writes the list anew from its beginning. Docker Desktop in WSL
+# keeps a mount for each folder that a container was given while it runs, also
+# once the container is gone, and with 5000 of them that took 49 s at every
+# launch (measured; now half a second).
 # shellcheck disable=SC2120  # [mountinfo] is the tests' (G345); the launcher reads its own
 _win_mounts() {
   [[ -z "${_wm_ok:-}" ]] || return 0
@@ -5097,12 +5109,19 @@ _win_mounts() {
   _wm_ok=0; _wm_mp=(); _wm_is=(); _wm_win=(); _wm_proc=(); _wm_wsl=0
   case "$(cat /proc/sys/kernel/osrelease 2>/dev/null)" in *[Mm]icrosoft*|*WSL*) _wm_wsl=1 ;; esac
   [[ -r "$_wm_src" ]] || return 0
-  local _wm_l _wm_p _wm_t _wm_o _wm_j
-  local -a _wm_f
-  while IFS= read -r _wm_l; do
-    IFS=' ' read -r -a _wm_f <<< "$_wm_l"
-    _wm_p="${_wm_f[4]:-}"; _wm_p="${_wm_p//\\040/ }"; _wm_p="${_wm_p//\\011/$'\t'}"
-    _wm_p="${_wm_p//\\012/$'\n'}"; _wm_p="${_wm_p//\\134/\\}"
+  local _wm_l _wm_p _wm_t _wm_o _wm_j LC_ALL=C IFS=' '
+  local -a _wm_lines=() _wm_f
+  mapfile -t _wm_lines < "$_wm_src"
+  local -; set -f                  # until this returns: a word of a line is no pattern
+  for _wm_l in ${_wm_lines[@]+"${_wm_lines[@]}"}; do
+    # <id> <parent> <device> <root> <mount point> <options> [<more>…] - <type> <source> <options>
+    # shellcheck disable=SC2206  # by words, which is what a line is
+    _wm_f=($_wm_l)
+    _wm_p="${_wm_f[4]:-}"
+    if [[ "$_wm_p" == *\\* ]]; then
+      _wm_p="${_wm_p//\\040/ }"; _wm_p="${_wm_p//\\011/$'\t'}"
+      _wm_p="${_wm_p//\\012/$'\n'}"; _wm_p="${_wm_p//\\134/\\}"
+    fi
     for ((_wm_j = 6; _wm_j < ${#_wm_f[@]}; _wm_j++)); do [[ "${_wm_f[_wm_j]}" != - ]] || break; done
     _wm_t="${_wm_f[_wm_j+1]:-}"; _wm_o=",${_wm_f[_wm_j+3]:-},"
     _wm_mp+=("$_wm_p")
@@ -5114,7 +5133,7 @@ _win_mounts() {
     esac
     [[ "${_wm_is[-1]}" == 0 ]] || _wm_win+=("$_wm_p")
     [[ "$_wm_t" != proc || "$_wm_p" == / ]] || _wm_proc+=("$_wm_p")
-  done < "$_wm_src"
+  done
   _wm_ok=1
 }
 
@@ -8217,6 +8236,61 @@ _ro_watch() {
   printf 'WARNING: what the container has read-only could not be kept as it is now (in %s), so nothing\n' "$(_term "${TMPDIR:-/tmp}")" >&2
   printf '         is said after the session if the host replaced some of it and the container then wrote it.\n' >&2
 }
+# _made_by_docker <path>: whether an empty folder stands there, where a file belongs. Docker makes a
+# source that is missing for a -v, and Docker Desktop in WSL for a --mount as well, as root (measured,
+# 29.10.2). _made_words <path>...: how they come there and what to do, by where they really are.
+_made_by_docker() {
+  [[ -d "$1" && ! -L "$1" && -r "$1" ]] || return 1
+  [[ -z "$(find "$1/" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)" ]]
+}
+_made_words() {
+  local f q="" sure=1
+  (( EUID != 0 )) || sure=""
+  for f in "$@"; do q+=" $(_q "$f")"; [[ -n "$(find "$f" -prune -user 0 2>/dev/null)" ]] || sure=""; done
+  if [[ -n "$sure" ]]; then printf '         Docker made that, as root: the file was not there at the moment when\n' >&2
+  else printf '         An empty one is most likely docker'\''s: the file was not there at the moment when\n' >&2; fi
+  printf '         docker looked, since another folder stood in that place (docs/security.md says more).\n' >&2
+  printf '         git may not run there now.\n' >&2
+  printf 'WARNING: once that is removed, git goes by the config and the hooks beside it again. If a container\n' >&2
+  printf '         could write there, read them first. Then, when no container uses that repository, this\n' >&2
+  printf '         removes what is empty and nothing else:\n' >&2
+  printf '           rmdir%s\n' "$q" >&2
+}
+# _made_plain <git directory> <name>: at a launch, says that of the one there, if it is such a folder
+# and removing it is all there is to do. Not in a linked worktree's directory, where git has ../.. in
+# commondir and reads the config beside it once there is none, which an agent can have written; there,
+# among refs, and under a read-only overlay _cd_way_out knows better.
+_made_plain() {
+  local _mp_d="" _mp_ro=0
+  _made_by_docker "$1/$2" && _cd_bash _mp_d "$1" && [[ -n "$_mp_d" ]] || return 1
+  ! _cd_wt_loc "$_mp_d" && ! _cd_refs_loc "$_mp_d" || return 1
+  _cd_under_ro "$_mp_d" || _mp_ro=$?
+  (( _mp_ro != 0 )) || return 1
+  _made_words "$_mp_d/$2"
+}
+# _ro_made_say: when the container has ended: each source that was a file at the launch, or was no
+# folder right before docker run (_bound_files, by _binds_sure), and is an empty folder now, in one
+# word. By its path, on purpose: where another repository stood in this one's place, the folder is
+# in that one. A link that is gone by now is missed.
+_ro_made_say() {
+  local f d
+  local -a made=() plain=() wt=()
+  local -A seen=()
+  for f in ${launcher_ro_files[@]+"${launcher_ro_files[@]}"} ${_bound_files[@]+"${_bound_files[@]}"}; do
+    [[ "$f" != */hooks ]] && _made_by_docker "$f" || continue
+    d=""; _cd_bash d "$f" && [[ -n "$d" && -z "${seen[$d]:-}" ]] || continue
+    seen[$d]=1; made+=("$d")
+  done
+  (( ${#made[@]} )) || return 0
+  printf 'WARNING: a folder stands now where a file was when this container was launched:\n' >&2
+  for f in "${made[@]:0:20}"; do printf '         %s\n' "$(_term "$f")" >&2; done
+  (( ${#made[@]} <= 20 )) || printf '         and %s more\n' "$(( ${#made[@]} - 20 ))" >&2
+  for f in "${made[@]:0:20}"; do
+    if [[ "$f" == */commondir ]] && _cd_wt_loc "${f%/*}"; then wt+=("${f%/*}"); else plain+=("$f"); fi
+  done
+  (( ${#plain[@]} == 0 )) || _made_words "${plain[@]}"
+  for f in ${wt[@]+"${wt[@]:0:3}"}; do _cd_way_out "$f"; done
+}
 # _ro_watch_say: when the container has ended.
 _ro_watch_say() {
   local e f i n k short="" w to
@@ -8244,6 +8318,7 @@ _ro_watch_say() {
     fi
     f="${_ro_watch_f[e]}" w="$_ro_snap_dir/w$e"
     [[ -e "$f" || -L "$f" ]] || continue
+    if _made_by_docker "$f"; then continue; fi            # _ro_made_say has named it
     if [[ "${f##*/}" == config || "${f##*/}" == config.worktree ]]; then
       if [[ -L "$f" || ! -f "$f" ]]; then run+=("$(_term "$f") (a link, or no file any more)"); look+=("ls -ld $(_q "$f")"); continue; fi
       k="" to=""; _git_set_new "$w" "$f" k to
@@ -11067,6 +11142,7 @@ run_container() {
     "$image_name" || _run_rc=$?
   _run_name=""
   _copy_unlock_all
+  _ro_made_say
   _ro_files_restore
   _ro_watch_say
   _git_after_session
