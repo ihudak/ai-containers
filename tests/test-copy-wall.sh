@@ -540,12 +540,14 @@ if [[ "$SYSTEM" == linux ]]; then
     with "$TMP/config/first" wall "$far"; is "wsl: a settings file that names ${f#"$top/"}: it is not handed" "" "$(handed_of "$top")$(handed_of /mnt)"
   done
   # Each of the two files, by itself; not one that is closed for this run.
-  mkdir -p "$far/Users/me/hidden"; : > "$far/Users/me/hidden/f"; : > "$far/Users/me/attributes"
+  mkdir -p "$far/Users/me/hidden"; echo '*.z' > "$far/Users/me/hidden/f"; : > "$far/Users/me/attributes"
   printf '[core]\n\texcludesFile = %s\n\tattributesFile = %s\n' "$far/Users/me/ignore" "$far/Users/me/attributes" > "$TMP/config/first"
   with "$TMP/config/first" wall "$far"; is "wsl: both files that the settings name" "attributes ignore" "$(of_drive)"
+  is "wsl: of a list that is shown nothing is said" "" "$(grep 'what git ignores' <<< "$ERR")"
   printf '[core]\n\texcludesFile = %s\n' "$far/Users/me/hidden/f" > "$TMP/config/first"
-  hide() { OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --hide "$far/Users/me/hidden" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; }
+  hide() { OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --hide "$far/Users/me/hidden" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked; }
   with "$TMP/config/first" hide; is "wsl: not one that is closed" "0 " "$RC $(of_drive)"
+  has "wsl: the user's list of what git ignores is not shown: that is said" "$ERR" "what git ignores is in $far/Users/me/hidden/f, which is not shown"
   # A link is looked at, and docker gets what was looked at, whatever the link says by then.
   mkdir -p "$HOME/.ssh" "$TMP/wsl/late"; echo key-of-mine > "$HOME/.ssh/id"; ln -s ignore "$far/Users/me/by-a-link"
   printf '#!/usr/bin/env bash\n[[ "$1" != run ]] || ln -sfn "%s" "%s"\nexec "%s" "$@"\n' "$HOME/.ssh/id" "$far/Users/me/by-a-link" "$TMP/wsl/docker" > "$TMP/wsl/late/docker"; chmod +x "$TMP/wsl/late/docker"
@@ -563,6 +565,7 @@ if [[ "$SYSTEM" == linux ]]; then
   printf '[core]\n\texcludesFile = %s/Users/me/sub/ignore\n' "$far" > "$TMP/config/first"
   program 'mkdir "$1"; cat "$(git config --get core.excludesFile)" 2>/dev/null; echo ran; exit 0'
   with "$TMP/config/first" late; is "wsl: a folder above a settings file that is turned by then: without that file" "0 ${REAL:+ran }" "$RC ${REAL:+$OUT }$(of_drive)"
+  has "wsl: a folder above a settings file that is turned by then: that is said" "$ERR" "what git ignores is in $far/Users/me/sub/ignore, which is not shown"
   # On any other Linux nothing is shown for the settings: the mounts are the same as without any.
   others() { KERNEL=6.18.0 PATH="$TMP/wsl:$PATH" wall "$far"; }
   same_mounts() { grep '^type=' "$TMP/handed" | sed -E 's|/set/[0-9]+/|/set/N/|g; s|copy-wall\.[0-9.]+|copy-wall.N|g' | LC_ALL=C sort; }
@@ -1118,7 +1121,14 @@ for i, src in enumerate(sys.argv[2:]):
   if [[ "$SYSTEM" == macos ]]; then is "closed: git does not start then on a Mac, so there is no copy" "1 ERROR" "$RC ${ERR%%:*}"; else is "closed: in a container it goes on without" "0 NOTE" "$RC ${ERR%%:*}"; fi
   printf '[include]\n\tpath = %s\n' "$HOME/.claude/gitconfig" > "$TMP/config/first"; git config --file "$TMP/config/gitconfig" include.path first; wall
   has "closed: one that an included file includes is named too" "$ERR" "your git configuration includes $HOME/.claude/gitconfig, which is closed"
-  git config --file "$TMP/config/gitconfig" --unset include.path; rm -rf "${HOME:?}"/{.ssh,.claude,elsewhere} "${TMP:?}/sets"
+  git config --file "$TMP/config/gitconfig" --unset include.path
+  # The user's own list of what git ignores: what only it names is not known as ignored then, and stays out.
+  echo '*.env' > "$HOME/.claude/ignore"; echo '*.env' > "$HOME/open"; git config --file "$TMP/config/gitconfig" core.excludesFile "$HOME/.claude/ignore"; program 'mkdir "$1"'; wall
+  has "closed: the user's list of what git ignores is named" "0 $ERR" "0 NOTE: your own list of what git ignores is in $HOME/.claude/ignore, which is not shown"
+  program 'exit 3'; wall; is "closed: not where there is no copy" "3 " "$RC $(grep 'what git ignores' <<< "$ERR")"
+  program 'mkdir "$1"'; : > "$HOME/.claude/ignore"; wall; is "closed: nor where there is nothing in it" "0 " "$RC $(grep 'what git ignores' <<< "$ERR")"
+  git config --file "$TMP/config/gitconfig" core.excludesFile "$HOME/open"; program 'mkdir "$1"'; wall; is "closed: nor where it is shown" "0 " "$RC $(grep 'what git ignores' <<< "$ERR")"
+  git config --file "$TMP/config/gitconfig" --unset core.excludesFile; rm -rf "${HOME:?}"/{.ssh,.claude,elsewhere,open} "${TMP:?}/sets"
 
   # What the launcher has in its own folder is closed too, and what is odd in there is not said
   # again for each copy.
