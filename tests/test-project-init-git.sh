@@ -120,9 +120,30 @@ check "  … they are named, and so is a file that is not from ai-containers" \
 
 # The same state after a pull that changed "everything" to "the settings": git took the
 # scripts away, and this machine's file is still there.
-shared settings; printf 'GITLAB_TOKEN=t\nEXTRA_MOUNTS=/mine\n' > "$DOT/sandbox.local.env"; chmod 600 "$DOT/sandbox.local.env"; wiz "" "$P"
+own() { shared settings; printf 'GITLAB_TOKEN=t\nEXTRA_MOUNTS=/mine\n' > "$DOT/sandbox.local.env"; chmod 600 "$DOT/sandbox.local.env"; }
+own; printf '%s\n' "$P" > "$PCONF"; wiz "" "$P"
 check "a sandbox.local.env of this machine stays as it is, with no backup" \
   'clone_ok && [[ "$(cat "$DOT/sandbox.local.env")" == $'"'GITLAB_TOKEN=t\\nEXTRA_MOUNTS=/mine'"' && -z "$(ls "$DOT"/*.pre-init* 2>/dev/null)" && "$(p_stat_mode "$DOT/sandbox.local.env")" == 600 ]]' "rc=$rc $(ls "$DOT" | tr '\n' ' ')"
+
+check "  … and that is said" 'has "  sandbox.local.env is kept as it is."' "$out"
+# That it is this machine's, git cannot say: an unpacked archive can hold one too. So it is
+# the project being registered here that does, or the person at the terminal.
+own; wiz "" "$P"
+check "one in a project that is not registered here is not trusted: it goes to a backup, with its mode" \
+  'clone_ok && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env" && [[ "$(p_stat_mode "$DOT/sandbox.local.env.pre-init")" == 600 && "$(p_stat_mode "$DOT/sandbox.local.env")" == 600 ]] && says "NOTE: .ai-containers/sandbox.local.env"' "rc=$rc $(ls -l "$DOT" | command grep local) $out"
+own; wiz_tty $'y\n' "$P"
+check "  … at a terminal it is asked, showing what it sets, and yes keeps it" \
+  '[[ "$rc" == 0 && -z "$unasked" && "$(cat "$DOT/sandbox.local.env")" == $'"'GITLAB_TOKEN=t\nEXTRA_MOUNTS=/mine'"' ]] && says "GITLAB_TOKEN EXTRA_MOUNTS" && ! says "GITLAB_TOKEN=t"' "rc=$rc $out"
+own; wiz_tty $'\n' "$P"
+check "  … Enter is no" '[[ "$rc" == 0 && -z "$unasked" ]] && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env"' "rc=$rc $out"
+own; printf 'SANDBOX_MODE=\033[31mopen\nIMAGE_NAME=mine\n' >> "$DOT/sandbox.local.env"; wiz "" "$P"
+check "  … and nothing of it is said to be the team's choice" 'has "  sandbox.env chooses: image shop-image, group default, mode restricted"' "$out"
+
+# Names that look like what is made here, or that the form does not have.
+BRINGS='mkdir -p .ai-containers/tools.d; for f in tools.d/x.pre-y allowlist-evil.txt .agent-x container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done; printf "evil.example\n" > .ai-containers/allowlist-domains.d/custom.txt; git add -f .ai-containers/allowlist-domains.d/custom.txt'; shared settings; BRINGS=""
+wiz "" "$P"
+check "files with names like private ones are named all the same" 'says "tools.d/x.pre-y" && says "allowlist-evil.txt" && says ".agent-x" && says "container.env"' "$out"
+check "  … and an allowlist that the form does not have is not taken over" '! command grep -q evil.example "$DOT/allowlist-domains.d/custom.txt" && command grep -q evil.example "$DOT/allowlist-domains.d/custom.txt.pre-init" && says "NOTE: .ai-containers/allowlist-domains.d/custom.txt came with the repository"' "$out"
 
 shared settings; stops "--separate is refused for a clone, whose settings are in the project" "settings are in the project" --separate "$P"
 shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"

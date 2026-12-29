@@ -47,6 +47,9 @@ source "${_here}/repo.sh"
 source "${_here}/project-files.sh"
 # shellcheck source=version.sh
 source "${_here}/version.sh"
+# The names of the engine's files, for what git keeps of them (project-files.sh: `proj_git_files()`).
+# shellcheck source=shared-files.sh
+source "${_here}/shared-files.sh"
 # The sets of copies a project has with SANDBOX_COPIES (copies_*).
 # shellcheck source=copies-lib.sh
 source "${_here}/copies-lib.sh"
@@ -67,6 +70,9 @@ Usage:
                                            in <new-dir>, with the project mounted beside it
                                            (--mount-old); asked at a terminal, and the
                                            second with --yes alone
+  ./project.sh git <project> [nothing | settings | everything] [--allowlists]
+                                           Show what git keeps of container files that lie
+                                           in the project, or change it
   ./project.sh gc  [--all] [--yes]         Remove what registered projects no longer need
 
 <project> is a registered path, a path to it, or the basename of exactly one
@@ -2770,6 +2776,122 @@ _prj_rmdirs() {
   return 0
 }
 
+# ── git: what git keeps of container files that lie in the project ──
+
+# _prj_names <name>...: them for one line of a listing, ten and then a count.
+_prj_names() {
+  local out="" i
+  for (( i = 1; i <= $# && i <= 10; i++ )); do out+="${out:+, }$(_ac_term "${!i}")"; done
+  if (( $# > 10 )); then out+=" and $(( $# - 10 )) more"; fi
+  printf '%s' "$out"
+}
+
+# cmd_git <project> [nothing | settings | everything] [--allowlists]: shows the form in
+# which git keeps the project's .ai-containers (project-files.sh: `proj_git_form()`), and
+# what git has otherwise; or changes it. It writes the two ignore files, .ai-containers/'s
+# and the root's, and prints the git commands for the rest. No git runs in the project: its
+# settings name programs, and an agent can have written them. Nothing else on disk changes.
+cmd_git() {
+  local arg="" to="" lists="" a
+  for a in "$@"; do
+    case "$a" in
+      --allowlists) lists=1 ;;
+      -*) printf 'ERROR: unknown flag %s\n' "$(_ac_term "$a")" >&2; exit 1 ;;
+      *) if [[ -z "$arg" ]]; then arg="$a"
+         elif [[ -z "$to" ]]; then to="$a"
+         else printf 'ERROR: unexpected argument %s\n' "$(_ac_term "$a")" >&2; exit 1; fi ;;
+    esac
+  done
+  [[ -n "$arg" ]] || { printf 'ERROR: usage: ./project.sh git <project> [nothing | settings | everything] [--allowlists]\n' >&2; exit 1; }
+  case "$to" in
+    ""|nothing|settings|everything) ;;
+    *) printf 'ERROR: git keeps nothing, settings or everything of the container files, not %s\n' "$(_ac_term "$to")" >&2; exit 1 ;;
+  esac
+  if [[ -n "$lists" && "$to" != settings && "$to" != everything ]]; then
+    printf 'ERROR: --allowlists goes with settings or everything\n' >&2; exit 1
+  fi
+  prj_resolve "$arg"
+  local root dot t_root t_dot wd="" gd="" cdir="" form="" frc=0 rc=0 f
+  root="$(_prj_strip "$PRJ_ROOT")"; dot="${root%/}/.ai-containers"; t_root="$(_ac_term "$root")"; t_dot="$(_ac_term "$dot")"
+  if [[ ! -d "$dot" || -L "$dot" ]]; then printf 'ERROR: %s is not there, or is a link.\n' "$t_dot" >&2; exit 1; fi
+  if proj_workdir_of "$dot" wd; then
+    printf 'git keeps nothing: the container files of %s are in a folder of their own, %s.\n' "$(_ac_term "$(proj_untilde "$wd")")" "$t_root"
+    [[ -n "$to" ]] || return 0
+    printf 'ERROR: git can keep them where they are in the project: ./project.sh mv %s %s\n' "$(_prj_q "$root")" "$(_prj_q "$(proj_untilde "$wd")")" >&2
+    exit 1
+  fi
+  _proj_gitdir "$root" gd || rc=$?
+  if (( rc == 1 )); then
+    if [[ -z "$to" ]]; then printf 'git keeps nothing: %s is no repository (it has no .git of its own).\n' "$t_root"; return 0; fi
+    printf 'ERROR: %s is no repository (it has no .git of its own).\n' "$t_root" >&2; exit 1
+  fi
+  if (( rc != 0 )) || ! _proj_common "$gd" cdir; then
+    printf 'ERROR: what git has of %s cannot be told: %s.\n' "$t_dot" "${_proj_why:-its git directory cannot be read}" >&2; exit 1
+  fi
+  rc=0; _proj_index_tracks "$gd" "$cdir" || rc=$?
+  if (( rc == 2 )) || { (( rc == 0 )) && [[ -z "$_proj_tracked" ]]; }; then
+    printf 'ERROR: what git has of %s cannot be told: %s.\n' "$t_dot" "${_proj_why:-git read its index only in part}" >&2; exit 1
+  fi
+  local -a tracked=() files=() lacks=() besides=()
+  local -A has=() keeps=()
+  if (( rc == 0 )); then mapfile -t tracked <<<"${_proj_tracked%$'\n'}"; fi
+  for f in ${tracked[@]+"${tracked[@]}"}; do has["$f"]=1; done
+  proj_git_form "$dot" form || frc=$?
+
+  # what_differs <form>: fills lacks and besides, by the names that are there.
+  what_differs() {
+    lacks=(); besides=(); files=(); keeps=()
+    if [[ -n "$1" && "$1" != nothing ]]; then proj_git_files "$dot" "$1" files; fi
+    for f in ${files[@]+"${files[@]}"}; do
+      keeps[".ai-containers/$f"]=1
+      if [[ -z "${has[".ai-containers/$f"]:-}" ]]; then lacks+=("$f"); fi
+    done
+    for f in ${tracked[@]+"${tracked[@]}"}; do if [[ -z "${keeps["$f"]:-}" ]]; then besides+=("${f#.ai-containers/}"); fi; done
+  }
+  if [[ -z "$to" ]]; then
+    if (( frc == 2 )); then printf '%s/.gitignore names a form that this version does not know.\n' "$t_dot"
+    elif (( frc != 0 )); then printf 'ERROR: %s/.gitignore could not be read.\n' "$t_dot" >&2; exit 1
+    elif [[ -n "$form" ]]; then
+      case "${form%+*}" in settings) a="the settings" ;; *) a="everything" ;; esac
+      printf 'git keeps %s of %s%s.\n' "$a" "$t_dot" "$([[ "$form" != *+* ]] || printf ', with your own allowlists')"
+      what_differs "$form"
+      if (( ${#lacks[@]} )); then printf '  git does not have: %s\n' "$(_prj_names "${lacks[@]}")"; fi
+      if (( ${#besides[@]} )); then printf '  git has besides: %s\n' "$(_prj_names "${besides[@]}")"; fi
+    elif (( ${#tracked[@]} )); then printf 'git has files of %s, and no form says which: it was given them by hand.\n' "$t_dot"
+    else printf 'git keeps nothing of %s.\n' "$t_dot"; fi
+    printf 'To change that: ./project.sh git %s nothing | settings | everything [--allowlists]\n' "$(_prj_q "$root")"
+    return 0
+  fi
+
+  local want="$to${lists:++allowlists}" gi_was gi_now
+  what_differs "$want"
+  if [[ "$want" == "${form:-nothing}" && "$frc" == 0 && ( "$want" != nothing || ${#tracked[@]} -eq 0 ) ]]; then
+    printf 'That is so already.\n'
+    (( ${#lacks[@]} + ${#besides[@]} )) || return 0
+  else
+    if ! proj_dest_pin "$dot" || ! proj_git_write "$dot" "$want"; then
+      printf 'ERROR: could not write %s/.gitignore. Nothing was changed.\n' "$t_dot" >&2; exit 1
+    fi
+    proj_dest_unpin
+    printf 'Wrote %s/.gitignore for it.\n' "$t_dot"
+  fi
+  gi_was="$(cksum < "$root/.gitignore" 2>/dev/null)" || gi_was=none
+  if [[ "$want" == nothing ]]; then ensure_ai_containers_ignored "$root" leaves; else proj_root_line_drop "$root"; fi
+  gi_now="$(cksum < "$root/.gitignore" 2>/dev/null)" || gi_now=none
+  what_differs "$want"                                       # .gitignore itself is there now
+  if (( ${#besides[@]} == 0 && ${#lacks[@]} == 0 )) && [[ "$want" == nothing && "$gi_was" == "$gi_now" ]]; then return 0; fi
+  printf 'Now give that to git, and commit it:\n'
+  proj_git_caution "$cdir"
+  if (( ${#besides[@]} )); then printf '    git -C %q rm -r -q --cached -- .ai-containers\n' "$root"; fi
+  if [[ "$want" != nothing ]]; then proj_git_add_command "$root" "$want" after; fi
+  if [[ "$gi_was" != "$gi_now" ]]; then printf '    git -C %q add -- .gitignore\n' "$root"; fi
+  if (( ${#besides[@]} )); then
+    printf 'That takes %d file(s) out of git; they stay in this folder. But at the next pull, git removes them at your\n' "${#besides[@]}"
+    printf 'colleagues'"'"', and here when you switch to an older branch and back. This brings them back:\n'
+    printf '    ./project-init.sh <project>\n'
+  fi
+}
+
 # ── gc: what points at projects that are gone ──
 
 # _prj_maybe_unmounted <path>: why <path>, which is not there, may only look
@@ -3252,6 +3374,7 @@ case "${1:-}" in
   rm)     shift; cmd_rm "$@" ;;
   mv)     shift; cmd_mv "$@" ;;
   gc)     shift; cmd_gc "$@" ;;
+  git) shift; cmd_git "$@" ;;
   -h|--help|help|"") usage ;;
   *) printf 'ERROR: unknown command: %s\n\n' "$1" >&2; usage >&2; exit 1 ;;
 esac

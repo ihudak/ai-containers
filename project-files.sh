@@ -167,6 +167,8 @@ _proj_note_skip() {
 # runs (_proj_index_tracks). Where that cannot be known, no line is added and a
 # NOTE says why: the inner .ai-containers/.gitignore already keeps
 # sandbox.local.env out.
+# With a second argument the line is added although git still has files of the copy: they are
+# about to leave it (project.sh git).
 ensure_ai_containers_ignored() {
   local project_path="$1" gd="" cdir="" rc name
   [[ "${AI_CONTAINERS_NO_GITIGNORE:-0}" == "1" ]] && return 0
@@ -202,7 +204,7 @@ ensure_ai_containers_ignored() {
   if _proj_ignored_elsewhere "$cdir" "$project_path"; then rm -rf "$tmpd"; return 0; fi
   # If the project intentionally TRACKS .ai-containers/, never add an ignore rule —
   # it would silently hide newly-synced files from commits (PRJ-4).
-  rc=0; _proj_index_tracks "$gd" "$cdir" || rc=$?
+  rc=1; if [[ -z "${2:-}" ]]; then rc=0; _proj_index_tracks "$gd" "$cdir" || rc=$?; fi
   if (( rc != 1 )); then
     rm -rf "$tmpd"
     if (( rc != 0 )); then
@@ -707,6 +709,30 @@ proj_git_rules() {
   printf '%s\n' "${_proj_private[@]}" "${_proj_private_too[@]}"
 }
 
+# proj_git_write DOT FORM — writes DOT/.gitignore anew for that form, or with "nothing" as a
+# setup without one has it. Lines of the user's own stay, in front of the private names,
+# which nothing may let through. 1 where it cannot be written.
+proj_git_write() {
+  local dot="$1" form="$2" tmpd perms f rc=0
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 1
+  perms="$(_perms_new)"; : > "$tmpd/old"
+  if [[ -f "$dot/.gitignore" && ! -L "$dot/.gitignore" ]]; then
+    if _proj_read "$dot/.gitignore" "$tmpd/read" 4194304; then perms="$_proj_perms"; tr -d '\000' < "$tmpd/read" > "$tmpd/old"
+    else rm -rf "$tmpd"; return 1; fi
+  fi
+  { for f in settings settings+allowlists everything everything+allowlists; do proj_git_rules "$f"; done; } > "$tmpd/ours"
+  { LC_ALL=C grep -vaxF -f "$tmpd/ours" "$tmpd/old" || true; } | { LC_ALL=C grep -va "^$_proj_form_mark" || true; } > "$tmpd/own"
+  if [[ "$form" == nothing ]]; then
+    { cat "$tmpd/own"; printf '%s\n' "${_proj_private[@]}" "${_proj_list_dirs[@]/%//custom.txt}"; } > "$tmpd/new"
+  else
+    proj_git_rules "$form" | awk -v own="$tmpd/own" -v first="${_proj_private[0]}" '
+      $0 == first { while ((getline l < own) > 0) print l } { print }' > "$tmpd/new"
+  fi
+  _proj_write "$tmpd/new" "$dot/.gitignore" "$perms" || rc=1
+  rm -rf "$tmpd"
+  return "$rc"
+}
+
 # proj_git_form DOT OUTVAR — the form that DOT/.gitignore names, or empty where it names
 # none. 2 where the line is there and its words are no form: another version's perhaps; 3
 # where no temporary file could be made to read it into.
@@ -733,13 +759,13 @@ proj_git_form() {
 # are there and that git keeps in that form.
 proj_git_files() {
   local -n _pgl_out=$3
-  local -a all=(.gitignore sandbox.env sandbox.conf)
+  local -a names=(.gitignore sandbox.env sandbox.conf)
   local f d
   _pgl_out=()
   # By this engine's names, not by what lies in DOT, where an agent can have put something.
-  if [[ "$2" == everything* ]]; then sync_engine_files "$script_dir" all; all+=(sandbox.env runme.sh); fi
-  if [[ "$2" == *+allowlists ]]; then for d in "${_proj_list_dirs[@]}"; do all+=("$d/custom.txt"); done; fi
-  for f in "${all[@]}"; do if [[ -f "$1/$f" && ! -L "$1/$f" ]]; then _pgl_out+=("$f"); fi; done
+  if [[ "$2" == everything* ]]; then sync_engine_files "$script_dir" names; names+=(sandbox.env runme.sh); fi
+  if [[ "$2" == *+allowlists ]]; then for d in "${_proj_list_dirs[@]}"; do names+=("$d/custom.txt"); done; fi
+  for f in "${names[@]}"; do if [[ -f "$1/$f" && ! -L "$1/$f" ]]; then _pgl_out+=("$f"); fi; done
 }
 
 # proj_git_caution COMMONDIR — what to know before one runs git in a repository that an
@@ -749,14 +775,15 @@ proj_git_caution() {
   printf '  written there, look at them first, with no git: cat -v %q; ls -l %q)\n' "$1/config" "$1/hooks"
 }
 
-# proj_git_add_command PROJECT FORM — prints the command that gives git the files of that
+# proj_git_add_command PROJECT FORM [after] — prints the command that gives git the files of that
 # form, each by its name and with -f: a line .ai-containers/ in one's global excludes file
 # hides them all, and git add of the folder then fails, or with -f takes the private ones.
+# Before it what to look at first; not with after, where another command has that already.
 proj_git_add_command() {
   local gd="" cdir="" f
   local -a files=()
   proj_git_files "$1/.ai-containers" "$2" files
-  if _proj_gitdir "$1" gd && _proj_common "$gd" cdir; then proj_git_caution "$cdir"; fi
+  if [[ -z "${3:-}" ]] && _proj_gitdir "$1" gd && _proj_common "$gd" cdir; then proj_git_caution "$cdir"; fi
   printf '    git --literal-pathspecs -C %q add -f --' "$1"
   for f in "${files[@]}"; do printf ' %q' ".ai-containers/$f"; done
   printf '\n'

@@ -702,15 +702,36 @@ init_loader_says() {
     _ "$script_dir/sandbox-common.sh" "$1" 2>&1 >/dev/null || true
 }
 
-image_asked="" container_memory="" container_memory_swap="" group_init="" extra_mounts=""
+# init_own_local: the sandbox.local.env that is in the clone is this machine's. The launcher
+# trusts it, and whoever made the repository, or packed the archive that this was, can have
+# put it there. git can only say that it is not (_proj_brought); that it is, says the project
+# being registered here, or the person, who is shown what it sets and none of the values.
+init_own_local() {
+  local f="$project_path/.ai-containers/sandbox.local.env" reply="" keys
+  [[ -f "$f" && ! -L "$f" ]] && ! _proj_brought "${f%/*}" || return 1
+  ! init_registered "$project_path" || return 0
+  [[ -t 0 ]] || return 1
+  keys="$(LC_ALL=C sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f" | head -20 | tr '\n' ' ')"
+  printf 'There is a sandbox.local.env in it, which decides what containers get of this machine, and the project is\n'
+  printf 'not registered here. It sets: %s\n' "${keys% }"
+  read -r -p "Is that file yours? [y/N]: " reply || [[ -n "$reply" ]] || eof_die "whose sandbox.local.env that is"
+  case "$reply" in y|Y|yes|YES) return 0 ;; esac
+  return 1
+}
+
+image_asked="" local_kept="" container_memory="" container_memory_swap="" group_init="" extra_mounts=""
 if [[ -n "$clone" ]]; then
   project_name="${2:-$(basename "$project_path")}"
   printf 'This is a clone that has the settings of its container files. They stay as they are; the rest is added.\n'
-  init_loader_says "$project_path/.ai-containers/sandbox.env"
+  if init_own_local; then local_kept=1; fi
+  # From the shared file alone, as a launch takes it: the loader passes no value of it with
+  # a control character in it.
+  shared="$project_path/.ai-containers/sandbox.env"
+  init_loader_says "$shared"
   image_name="" group_name="" shared_mode=""
-  proj_env_get "$project_path/.ai-containers" IMAGE_NAME image_name || image_name=""
-  proj_env_get "$project_path/.ai-containers" AI_CONTAINER_GROUP group_name || group_name=default
-  proj_env_get "$project_path/.ai-containers" SANDBOX_MODE shared_mode || shared_mode="none (./runme.sh then says what it takes)"
+  _proj_loader "$script_dir" "$shared" portable IMAGE_NAME image_name || image_name=""
+  _proj_loader "$script_dir" "$shared" portable AI_CONTAINER_GROUP group_name || group_name=default
+  _proj_loader "$script_dir" "$shared" portable SANDBOX_MODE shared_mode || shared_mode="none"
   if [[ -z "$image_name" ]]; then image_asked=1; fi
   printf '  sandbox.env chooses: image %s, group %s, mode %s\n' "${image_name:-none}" "${group_name:0:100}" "${shared_mode:0:100}"
   if [[ ! -d "$HOME/.ai-containers/$group_name" ]]; then printf '  The group %s is not on this machine yet; the first launch asks what it starts with.\n' "${group_name:0:100}"; fi
@@ -886,10 +907,9 @@ proj_dest_ok "$dest" && proj_dest_pin "$dest" || { printf 'ERROR: cannot hold %s
 
 # In a clone nothing is asked. What the repository brings there besides the settings is not
 # this machine's: a launcher would run on it, and a sandbox.local.env is trusted by one. Both
-# go to a backup, unless that file is not git's, and so of a setup that was here before.
-write_launcher=1 local_brought=""
-if [[ -n "$clone" ]]; then
-  if [[ -e "$dest/sandbox.local.env" || -L "$dest/sandbox.local.env" ]] && _proj_brought "$dest"; then local_brought=1; fi
+# go to a backup, but for that file where it is this machine's (init_own_local).
+write_launcher=1
+if [[ -n "$clone" ]]; then :
 elif [[ -e "$launch_script" || -L "$launch_script" ]]; then
   ow=""; read -r -p "  $(basename "$launch_script") already exists. Overwrite? [y/N]: " ow || [[ -n "$ow" ]] || eof_die "overwriting $(basename "$launch_script")"
   case "$ow" in
@@ -911,22 +931,41 @@ init_tmp_owner="$BASHPID"
 # Only in this process: a forked child inherits the trap and would remove it.
 trap '[[ "$BASHPID" == "$init_tmp_owner" ]] && rm -rf "$init_tmp"' EXIT
 
-# init_brought NAME — a file of a clone that is not kept: said, and backed up where it is one.
+# init_brought NAME — a file of a clone that is not kept: said, and backed up where it is one,
+# with its mode, less what others may do with it.
 init_brought() {
   local bak
-  printf '  NOTE: .ai-containers/%s came with the repository, and is not taken over.\n' "$1"
-  if [[ -f "$dest/$1" && ! -L "$dest/$1" ]] && _proj_read "$dest/$1" "$init_tmp/brought" 16777216 && proj_backup_name bak "$dest/$1.pre-init"; then
-    _proj_write "$init_tmp/brought" "$bak" rw-r--r-- && printf '        It is in %s.\n' "$(basename "$bak")"
+  printf '  NOTE: .ai-containers/%s came with the repository, or nobody says that it is yours: it is not taken over.\n' "$1"
+  if [[ -f "$dest/$1" && ! -L "$dest/$1" ]]; then
+    if _proj_read "$dest/$1" "$init_tmp/brought" 16777216 && proj_backup_name bak "$dest/$1.pre-init" \
+       && _proj_write "$init_tmp/brought" "$bak" "${_proj_perms:0:2}-------"; then
+      printf '        It is in %s.\n' "$(basename "$bak")"
+    else
+      printf 'ERROR: could not back up %s/%s; move it away, then run this again.\n' "$dest" "$1" >&2; exit 1
+    fi
   fi
 }
-if [[ -n "$clone" ]]; then
-  if [[ -e "$launch_script" || -L "$launch_script" ]]; then init_brought runme.sh; fi
-  if [[ -n "$local_brought" ]]; then init_brought sandbox.local.env; fi
-fi
 
 # A link or a non-file is named and replaced, unread. The modes are kept for the
 # backup and the new file, since sandbox.local.env may hold a token.
 env_perms="$(_perms_new)" local_perms="$(_perms_new)" env_read="" local_read=""
+if [[ -n "$clone" ]]; then
+  if [[ -e "$launch_script" || -L "$launch_script" ]]; then init_brought runme.sh; fi
+  if [[ -z "$local_kept" ]] && [[ -e "$dest/sandbox.local.env" || -L "$dest/sandbox.local.env" ]]; then
+    init_brought sandbox.local.env; local_perms=rw-------
+  fi
+  # One's own allowlists, where the form does not have them: names in one are let through the
+  # firewall. git has the file only if somebody put it there past the rules.
+  proj_git_form "$dest" clone_form || clone_form=""
+  if [[ "$clone_form" != *+allowlists ]] && _proj_gitdir "$project_path" gd && _proj_common "$gd" cdir; then
+    for d in "${_proj_list_dirs[@]}"; do
+      rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal).ai-containers/$d/custom.txt" || rc=$?
+      if (( rc != 1 )) && [[ -e "$dest/$d/custom.txt" || -L "$dest/$d/custom.txt" ]]; then
+        init_brought "$d/custom.txt"; rm -f -- "$dest/$d/custom.txt"
+      fi
+    done
+  fi
+fi
 for f in sandbox.env sandbox.local.env; do
   [[ -z "$clone" ]] || continue
   if [[ -L "${dest}/${f}" || ( -e "${dest}/${f}" && ! -f "${dest}/${f}" ) ]]; then
@@ -985,10 +1024,13 @@ if [[ -n "$clone" ]]; then
   # What is there and is neither the form's, nor this engine's, nor private: said, not touched.
   declare -A form_names=(); more=0
   sync_engine_files "$script_dir" engine_names
-  for f in "${engine_names[@]}" sandbox.env sandbox.local.env container.env runme.sh "${_proj_list_dirs[@]/%//custom.txt}"; do form_names["$f"]=1; done
+  for f in "${engine_names[@]}" sandbox.env sandbox.local.env runme.sh "${_proj_list_dirs[@]/%//custom.txt}" \
+           allowlist-domains.txt allowlist-proxy-domains.txt allowlist-cidrs.txt; do form_names["$f"]=1; done
   while LC_ALL=C IFS= read -r -d '' f; do
     f="${f#./}"
-    [[ -z "${form_names["$f"]:-}" && "$f" != .agent-* && "$f" != *.pre-* && "$f" != allowlist-*.txt ]] || continue
+    [[ -z "${form_names["$f"]:-}" && "$f" != .agent-blocked/* && "$f" != .agent-discovery/* ]] || continue
+    # The backups of these tools, beside the file that each is of.
+    case "$f" in runme.sh.pre-*|sandbox.env.pre-*|sandbox.local.env.pre-*|allowlist-*.d/custom.txt.pre-init*) continue ;; esac
     more=$((more + 1))
     (( more > 10 )) || printf '  NOTE: .ai-containers/%q is not from ai-containers; it came with the repository, or somebody put it there.\n' "$f"
   done < <(cd "$dest" && find . -mindepth 1 ! -type d -print0)
@@ -1113,7 +1155,7 @@ fi
 # .2 … .99 after it within one second (PRJ-20). Read and written through
 # project-files.sh: a cp of a sandbox.local.env linked to a file of yours put
 # that file in a backup the agent can read (PRJ-11).
-if [[ -z "$clone" || -n "$local_brought" || ! -e "$dest/sandbox.local.env" ]]; then
+if [[ -z "$local_kept" ]]; then
 {
   cat <<'EOF'
 # sandbox.local.env — THIS MACHINE's launcher config (gitignored, not shared).
@@ -1147,8 +1189,9 @@ EOF
 _proj_write "$init_tmp/new.local.env" "${dest}/sandbox.local.env" "$local_perms" \
   || { printf 'ERROR: could not write %s/sandbox.local.env\n' "$dest" >&2; exit 1; }
 printf '  Wrote sandbox.local.env (machine-specific).\n'
-elif [[ -n "$image_asked" ]]; then
-  printf '  NOTE: add IMAGE_NAME=%s to sandbox.local.env, which is kept as it is.\n' "$image_name"
+else
+  printf '  sandbox.local.env is kept as it is.\n'
+  if [[ -n "$image_asked" ]]; then printf '  NOTE: add IMAGE_NAME=%s to it, if it has none.\n' "$image_name"; fi
 fi
 
 for dir in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
