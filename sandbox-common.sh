@@ -2398,7 +2398,8 @@ _ac_held_id() (
 # and Docker Desktop shows what one led to until it is restarted. So whoever can put a folder there would say
 # what runs. The folder is entered once, and has to be the one with these numbers; only regular files are
 # taken, no links, of at most 1 MiB, whole, and what lies there in the end has to be what was read. For its
-# owner too they are read-only. Prints what it could not take, and why, and fails.
+# owner too they are read-only; for others as well to read, since docker can run what is root inside as
+# another user. Prints what it could not take, and why, and fails.
 _ac_take() (
   LC_ALL=C _ac_read_secs=20 text="" n="" rest="" f=""
   not() { printf '%s: %s' "$1" "$2"; exit 1; }
@@ -2418,7 +2419,7 @@ _ac_take() (
       while [[ "$rest" == 0a* || "$rest" == 0d* ]]; do rest="${rest:2}"; done
       [[ -z "$rest" ]] || not "$1/$f" "it has a NUL in it"
     fi
-    { printf '%s\n' "$text" > "$3/$f" && chmod 400 "$3/$f" && [[ "$(cat -- "$3/$f")" == "$text" ]]; } 2>/dev/null || not "$1/$f" "nothing can be written to $3"
+    { printf '%s\n' "$text" > "$3/$f" && chmod 444 "$3/$f" && [[ "$(cat -- "$3/$f")" == "$text" ]]; } 2>/dev/null || not "$1/$f" "nothing can be written to $3"
   done
 )
 

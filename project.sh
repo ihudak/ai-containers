@@ -572,7 +572,7 @@ _prj_sets_drop() {
   for n in "$@"; do
     # copies_unchanged says that nothing is removed, which holds no longer.
     if ! copies_unchanged "$n" "${_prj_set_was["$COPIES_PROJECT/$n"]}" 2>/dev/null; then
-      if [[ -n "$COPIES_UNTOLD" ]]; then printf 'ERROR: whether set %s has changed since it was listed cannot be told, so it stays: %s. Run this again.\n' "$n" "$COPIES_UNTOLD" >&2
+      if [[ -n "$COPIES_UNTOLD" ]]; then printf 'ERROR: whether set %s has changed since it was listed cannot be told, so it stays: %s.\n' "$n" "$COPIES_UNTOLD" >&2
       else printf 'ERROR: set %s has changed since it was listed, and stays.%s Look at it, and run this again.\n' "$n" "${COPIES_CHANGED:+ New or changed: $(_ac_q "$COPIES_CHANGED").}" >&2; fi
       rc=1
     elif ! copies_drop "$n"; then rc=1; fi

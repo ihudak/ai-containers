@@ -323,9 +323,13 @@ export PATH
 # Not OSTYPE, which bash takes from its caller's variables where it is set there.
 SYSTEM="$(uname -s)"
 
-# What it has to say of sandbox.env the launcher has said.
+# What it has to say of sandbox.env the launcher has said. This one runs on the host, so it is taken out of
+# the folder that this script stands in, which has to be the one from whoever has held it for longer.
+cd -P -- "$here/" && [[ -n "$HERE_ID" && "$(stat -c '%d %i' . 2>/dev/null || stat -f '%d %i' . 2>/dev/null)" == "$HERE_ID" && ( -n "$odd" || -z "$ASKED_ID" || "$ASKED_ID" == "$HERE_ID" ) ]] \
+  || { printf 'ERROR: %s is another folder than the one this launch started from, or the system does not say which it is. See what stands there before you try again.\n' "${here//[[:cntrl:]]/?}" >&2; exit 1; }
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
-source "$here/sandbox-common.sh" 2>/dev/null
+source ./sandbox-common.sh 2>/dev/null
+cd / || exit 1
 [[ -z "$odd" ]] || { usage >&2; exit 2; }
 shopt -s nullglob dotglob
 
@@ -409,11 +413,15 @@ included() {
 # nothing to say.
 unlisted() {
   local -n _un_out="$1"
-  local scope file="" real="" one="" at best="" shown="" named="" mount='^type=(bind|tmpfs),("source=(.*)",)?"destination=(.*)",[^"]*$'
-  for scope in --system --global; do
-    [[ "$scope" != --system || -z "${GIT_CONFIG_NOSYSTEM:-}" ]] || continue
-    one="$(cd / && GIT_DIR=/dev/null git config "$scope" --no-includes --type=path --get core.excludesfile 2>/dev/null && printf .)" || continue
-    file="${one%$'\n'.}" named=1
+  local file="" real="" one="" at best="" shown="" named="" mount='^type=(bind|tmpfs),("source=(.*)",)?"destination=(.*)",[^"]*$'
+  # The later of these counts, as for git itself; git config --global would read one of the two alone.
+  local -a own=(--file "${XDG_CONFIG_HOME:-$HOME/.config}/git/config" --file "$HOME/.gitconfig")
+  [[ -z "${GIT_CONFIG_GLOBAL:-}" ]] || own=(--file "$GIT_CONFIG_GLOBAL")
+  [[ -n "${GIT_CONFIG_NOSYSTEM:-}" ]] || own=(--system "" "${own[@]}")
+  set -- "${own[@]}"
+  while (( $# > 0 )); do
+    one="$(cd / && GIT_DIR=/dev/null git config "$1" ${2:+"$2"} --no-includes --type=path --get core.excludesfile 2>/dev/null && printf .)" && file="${one%$'\n'.}" named=1
+    shift 2
   done
   # Set to nothing it is no list, and not git's usual one either.
   [[ -n "$named" ]] || file="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
@@ -500,8 +508,6 @@ mkdir -m 700 "$OWN/own" "$OWN/closed" "$OWN/run" && : > "$OWN/nothing" && : > "$
 # is copied, and whether this wall holds.
 RUN=(sandbox-common.sh bash-floor.sh tools-lib.sh)
 SELF="${BASH_SOURCE[0]##*/}"
-[[ -n "$HERE_ID" && ( -z "$ASKED_ID" || "$ASKED_ID" == "$HERE_ID" ) ]] \
-  || later "$(_ac_term "$here") is another folder than the one this launch started from, or the system does not say which it is" "See what stands there before you try again."
 odd="$(_ac_take "$here" "$HERE_ID" "$OWN/run" "$SELF" "${RUN[@]}" ${SCRIPT:+"$SCRIPT"})" \
   || later "what is to run inside cannot be taken. $(_ac_term "$odd")" "./sync-to-projects.sh puts the launcher's files back."
 [[ -z "$SCRIPT" ]] || set -- "$BASH" "$OWN/run/$SCRIPT" "$@"
@@ -851,7 +857,7 @@ wall_linux() {
   # Before anything of it is mounted.
   # Such a folder is mounted in pieces, without that one, and is another one inside.
   if physical "$FROM" real && within "$docker_root" "$real"; then
-    printf 'ERROR: docker keeps its own data in %s, which lies in the folder that is to be copied. Nothing of that is shown to any container, so there is no copy. Put the repository, or the data of docker, elsewhere\n' "$(_ac_term "$docker_root")" >&2
+    printf 'ERROR: docker keeps its own data in %s, which lies in the folder that is to be copied. What makes a copy gets nothing of that to see, so there is no copy. Put the repository, or the data of docker, elsewhere\n' "$(_ac_term "$docker_root")" >&2
     exit 1
   fi
   physical "$FROM" real && id="$(held "$real")" && [[ "$id" == *:* ]] || later "$(_ac_term "$FROM") is another folder than a moment ago, or cannot be entered"

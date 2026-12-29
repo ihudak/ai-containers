@@ -141,8 +141,8 @@ directory.
   `repo.sh`. If a container that can write to the folder above puts a link there, the
   script of another folder could run. With Docker Desktop that is so until it is
   restarted, also after the link is gone. Now `repo.sh` makes a copy of its script
-  first and hands Docker that. This was so in every release so far. To have it, update
-  this repository and run `./sync-to-projects.sh`.
+  first and hands Docker that. This was so for `reset` since v0.7.0, and for `sync`
+  since v0.11.0. To have it, update this repository and run `./sync-to-projects.sh`.
 - **`./repo.sh sync` and `reset` no longer follow a link that was put in the place of
   a repository's folder.** This is about repositories that `./repo.sh add` copied from
   a folder of yours into a volume, which is what it does on a Mac. `add` notes the
@@ -150,6 +150,9 @@ directory.
   to another one there, the next `sync` copied that one into the volume, whatever it
   was, and the containers got it. Now nothing is copied then, and the message says
   what stands in the way; with `--all`, the other repositories are synced all the same.
+  If another folder takes the place while `sync` copies, and nobody can tell which one
+  was copied, as on a Mac, the volume is removed, with a message, and the next `sync`
+  makes it new.
   This was so in every release so far. To have it, update this repository and run
   `./sync-to-projects.sh`. *Did a container of yours have write access to a folder above
   such a repository?* Then look at what is in its volume, or make it new with

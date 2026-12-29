@@ -158,16 +158,36 @@ _git_helper_prog='
 
 # _with_own <function> [<argument>…]: runs it in a process of its own, with a folder of this run's in own.
 # Below ~/.ai-containers, which every docker shares with the host (Colima shares no temporary folder), with
-# a new name each time, and gone at every end but a SIGKILL.
+# a new name each time, and gone at every end but a SIGKILL; what such a one has left goes with a later run.
+# What the function puts into own_end is run at the end, whatever that was, with the status, and ends with
+# another one.
 _with_own() (
-  own=""
-  trap '[[ -z "$own" ]] || rm -rf -- "${own:?}"' EXIT
+  own="" own_end=""
+  trap '_own_over "$?"' EXIT
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   mkdir -p -- "$HOME/.ai-containers" 2>/dev/null || true
   own="$(cd -P -- "$HOME/.ai-containers" 2>/dev/null && pwd -P)/.seed-$$-$BASHPID-$RANDOM"
+  _seeds_left "${own%/*}"
   mkdir -m 700 -- "$own" 2>/dev/null || { own=""; printf 'ERROR: nothing can be written to %s.\n' "$(_ac_term "$HOME/.ai-containers")" >&2; exit 1; }
   "$@"
 )
+_own_over() {
+  local rc="$1"
+  trap '' HUP INT TERM
+  # set -e counts in a trap, wherever the function was called.
+  if [[ -n "$own_end" ]]; then "$own_end" "$rc" && rc=0 || rc=$?; fi
+  [[ -z "$own" ]] || rm -rf -- "${own:?}"
+  exit "$rc"
+}
+# _seeds_left <folder>: removes such folders of runs that are gone, an hour old or more.
+_seeds_left() {
+  local dir pid
+  for dir in "$1"/.seed-*; do
+    pid="${dir##*/.seed-}" pid="${pid%%-*}"
+    [[ -d "$dir" && ! -L "$dir" && "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null \
+      && [[ -n "$(find "$dir" -prune -mmin +60 2>/dev/null)" ]] && rm -rf -- "${dir:?}" || true
+  done
+}
 
 # _src_another <name> <path> [<what follows>]: says that the recorded path is no longer the folder that was
 # added. It has
@@ -183,28 +203,43 @@ _src_another() {
   printf '       with the path that you mean:  ./repo.sh rm %s   then   ./repo.sh add %s <path>\n' "$(_ac_q "$1")" "$(_ac_q "$1")" >&2
 }
 
-# _src_copy <name> <volume> <path> <program> [<argument>…], in _with_own: runs the program with the folder at
-# /src and the volume at /dst. The folder has to be the one that has this very path: a link that a container
-# put there would have any folder of the host copied, as root, into a volume that containers get. Docker
-# looks later than this, so the program compares the numbers inside, where they are the same there. Where they
-# are not, as on a Mac, what is left is to look once more at the end. 5 where another one stands there then:
-# what is in the volume may not stay.
-# On one line, as what comes behind it is.
-_seed_same_prog='if [ "$(stat -c "%d %i" /own 2>/dev/null)" = "$AI_OWN_ID" ] && [ "$(stat -c "%d %i" /src 2>/dev/null)" != "$AI_SRC_ID" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 4; fi; '
+# _src_copy <seed|sync> <name> <volume> <path> <program> [<argument>…], in _with_own: runs the program with the
+# folder at /src and the volume at /dst. The folder has to be the one that has this very path: a link that a
+# container put there would have any folder of the host copied, as root, into a volume that containers get.
+# Docker looks later than this, so the program compares the numbers inside, where they are the same there,
+# and says so with /own/same. 94: another one, and nothing was copied. On one line, as what comes behind it is.
+_seed_same_prog='if [ "$(stat -c "%d %i" /own 2>/dev/null)" = "$AI_OWN_ID" ]; then if [ "$(stat -c "%d %i" /src 2>/dev/null)" != "$AI_SRC_ID" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 94; fi; : > /own/same; fi; '
 _src_copy() {
-  local name="$1" vol="$2" src="$3" prog="$4" id own_id rc=0; shift 4
-  id="$(_ac_held_id "$src")" || { _src_another "$name" "$src"; return 1; }
+  _src_for="$1" _src_name="$2" _src_vol="$3" _src_path="$4"
+  local prog="$5" own_id; shift 5
+  _src_id="$(_ac_held_id "$_src_path")" || { _src_another "$_src_name" "$_src_path"; return 1; }
   own_id="$(_ac_dev_ino "$own")" || own_id=""
   # A path docker cannot be handed intact (a ':' through -v, a name that is
   # not UTF-8) is refused rather than copied from somewhere else (LNCH-23).
   local -a hb=()
-  docker_bind hb "$src" /src ro "The source path" && docker_bind hb "$own" /own ro "The folder of this run" || return 1
+  docker_bind hb "$_src_path" /src ro "The source path" && docker_bind hb "$own" /own "" "The folder of this run" || return 1
+  own_end=_src_over
   docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
-    "${hb[@]}" -e "AI_SRC_ID=$id" -e "AI_OWN_ID=$own_id" \
-    -v "$vol":/dst \
-    "$seed_image" -c "$_seed_same_prog$prog" _ "$@" || rc=$?
-  [[ "$(_ac_held_id "$src")" == "$id" ]] || { _src_another "$name" "$src" "So what was copied meanwhile does not count."; return 5; }
-  return "$rc"
+    "${hb[@]}" -e "AI_SRC_ID=$_src_id" -e "AI_OWN_ID=$own_id" \
+    -v "$_src_vol":/dst \
+    "$seed_image" -c "$_seed_same_prog$prog" _ "$@"
+}
+# _src_over <status>: at the end of that, a signal's too. Where nobody could compare inside, as on a Mac, what
+# is left is to look once more. With another folder there by now, or a link, that one's files can be in the
+# volume: 5 (a signal's status stays), and a volume that was only refreshed goes, since it held nothing but a mirror of the source; a
+# new one goes with every failure. With nothing there, as when a disk went, nobody can say: it stays.
+_src_over() {
+  case "$1" in 94|125|126|127) return "$1" ;; esac             # nothing was copied
+  [[ ! -e "$own/same" ]] || return "$1"
+  [[ "$(_ac_held_id "$_src_path")" != "$_src_id" ]] || return "$1"
+  if [[ ! -e "$_src_path" && ! -L "$_src_path" ]]; then
+    printf 'ERROR: %s is gone by now, so nobody can say whether all of it was copied, and nothing else. Volume "%s" stays.\n' "$(_ac_term "$_src_path")" "$_src_vol" >&2
+    printf '       Once the folder is back, run this again before you use it.\n' >&2
+    return "$(( $1 == 0 ? 1 : $1 ))"
+  fi
+  _src_another "$_src_name" "$_src_path" "What was copied meanwhile can be of another folder."
+  [[ "$_src_for" == seed ]] || _vol_away "$_src_vol" "what is in it can be of another folder"
+  return "$(( $1 > 128 ? $1 : 5 ))"
 }
 
 # Seed a fresh volume from a local host path (one-time copy through virtiofs).
@@ -216,7 +251,7 @@ seed_from_path() {
     return 1
   fi
   printf 'Seeding volume "%s" from host path %s ...\n' "$vol" "$src"
-  _with_own _src_copy "$name" "$vol" "$src" "$_seed_path_prog" "${host_uid}:${host_gid}"
+  _with_own _src_copy seed "$name" "$vol" "$src" "$_seed_path_prog" "${host_uid}:${host_gid}"
 }
 
 # Refresh a volume from its local host path source; a fourth argument, reset,
@@ -242,9 +277,9 @@ sync_from_path() {
     return 1
   fi
   printf 'Syncing volume "%s" from host path %s ...\n' "$vol" "$src"
-  _with_own _src_copy "$name" "$vol" "$src" "$_sync_path_prog" "${host_uid}:${host_gid}" ${how:+"$how"} || rc=$?
-  # It can hold another folder's files by now, and it held nothing but a mirror of the source.
-  (( rc != 5 )) || _vol_away "$vol" "the source was another folder in the end"
+  _with_own _src_copy sync "$name" "$vol" "$src" "$_sync_path_prog" "${host_uid}:${host_gid}" ${how:+"$how"} || rc=$?
+  # Who stops one of several means all of them.
+  case "$rc" in 129|130|143) exit "$rc" ;; esac
   return "$rc"
 }
 # _vol_away <volume> <why>: removes a volume whose content may not stay, and says so.
@@ -484,11 +519,15 @@ cmd_add() {
   if is_git_url "$source"; then type="git"; else type="path"; fi
 
   if [[ "$type" == "path" ]]; then
+    local typed; typed="$(cd -- "$source" 2>/dev/null && pwd)" || typed=""
     source="$(resolve_path "$source")"
     if [[ ! -d "$source" ]]; then
       printf 'ERROR: source path does not exist or is not a directory: %s\n' "$source" >&2
       exit 1
     fi
+    # A link can be the user's, and a container can have put one there.
+    [[ -z "$typed" || "$typed" == "$source" ]] \
+      || printf 'NOTE: %s leads through a link to %s, and that folder is added. If you do not know the link: ./repo.sh rm %s\n' "$(_ac_term "$typed")" "$(_ac_term "$source")" "$(_ac_q "$name")" >&2
   fi
 
   # The registry is one line per repo, fields split at '|': a source holding one

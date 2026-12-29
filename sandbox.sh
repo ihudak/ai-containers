@@ -4088,9 +4088,10 @@ _cd_modules_say() {
   printf '       way is a fresh clone of the whole repository, and this one moved (mv) to a directory you never mount.\n' >&"$_fd"
   # Not cat at once: what lies there can be a FIFO.
   printf '       To look without git: this says what is there, and those that begin with - can be read with\n' >&"$_fd"
-  printf '       cat -v. A commondir names the folder whose config, config.worktree and hooks/ git took, seen from\n' >&"$_fd"
-  printf '       where the commondir lies; so look there too. Without one git took those beside it.\n' >&"$_fd"
-  printf '         ls -ld %s %s %s\n' "$(_q "$1/commondir")" "$(_q "$1/config")" "$(_q "${1%/*/*}/config")" >&"$_fd"
+  printf '       cat -v. A commondir names the folder whose config and hooks/ git took, seen from where the\n' >&"$_fd"
+  printf '       commondir lies; so look there too. Without one git took those beside it, and in any case the\n' >&"$_fd"
+  printf '       config.worktree beside it.\n' >&"$_fd"
+  printf '         ls -ld %s %s %s %s\n' "$(_q "$1/commondir")" "$(_q "$1/config.worktree")" "$(_q "$1/config")" "$(_q "${1%/*/*}/config")" >&"$_fd"
 }
 # _cd_refs_loc <path>: under a directory named refs or logs.
 _cd_refs_loc() { local _rl="/${1,,}/"; [[ "$_rl" == */refs/* || "$_rl" == */logs/* ]]; }
