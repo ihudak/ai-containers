@@ -134,6 +134,10 @@ check "one in a project that is not registered here is not trusted: it goes to a
 own; wiz_tty $'y\n' "$P"
 check "  … at a terminal it is asked, showing what it sets, and yes keeps it" \
   '[[ "$rc" == 0 && -z "$unasked" && "$(cat "$DOT/sandbox.local.env")" == $'"'GITLAB_TOKEN=t\nEXTRA_MOUNTS=/mine'"' ]] && says "GITLAB_TOKEN EXTRA_MOUNTS" && ! says "GITLAB_TOKEN=t"' "rc=$rc $out"
+own; for i in {1..30}; do printf 'A%s=1\n' "$i"; done >> "$DOT/sandbox.local.env"; printf 'SANDBOX_WORKDIR=/\n\xe2\x80\x83REPOS=x:rw\n' >> "$DOT/sandbox.local.env"; wiz_tty $'\n' "$P"
+check "  … every key is shown, however many stand before it, and a line that is none is counted" 'says "A30 SANDBOX_WORKDIR" && says "1 line(s) more"' "$out"
+own; printf 'X=\0\n' >> "$DOT/sandbox.local.env"; wiz_tty "" "$P"
+check "  … one with a control character in it is not asked about, but not taken over" '[[ "$rc" == 0 && -z "$unasked" ]] && ! command grep -qaE "^[A-Z]" "$DOT/sandbox.local.env"' "rc=$rc $out"
 own; wiz_tty $'\n' "$P"
 check "  … Enter is no" '[[ "$rc" == 0 && -z "$unasked" ]] && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env"' "rc=$rc $out"
 own; printf 'SANDBOX_MODE=\033[31mopen\nIMAGE_NAME=mine\n' >> "$DOT/sandbox.local.env"; wiz "" "$P"
@@ -144,6 +148,18 @@ BRINGS='mkdir -p .ai-containers/tools.d; for f in tools.d/x.pre-y allowlist-evil
 wiz "" "$P"
 check "files with names like private ones are named all the same" 'says "tools.d/x.pre-y" && says "allowlist-evil.txt" && says ".agent-x" && says "container.env"' "$out"
 check "  … and an allowlist that the form does not have is not taken over" '! command grep -q evil.example "$DOT/allowlist-domains.d/custom.txt" && command grep -q evil.example "$DOT/allowlist-domains.d/custom.txt.pre-init" && says "NOTE: .ai-containers/allowlist-domains.d/custom.txt came with the repository"' "$out"
+
+# The same for one that git does not have: whoever packed an archive can have written it.
+lists() { command grep -q packed.example "$DOT/allowlist-domains.d/custom.txt"; }
+packed() { shared settings; mkdir -p "$DOT/allowlist-domains.d"; printf 'packed.example\n' > "$DOT/allowlist-domains.d/custom.txt"; }
+packed; wiz "" "$P"
+check "  … nor one that lies there and git does not have, in a project that is not registered" '[[ "$rc" == 0 ]] && ! lists && command grep -q packed.example "$DOT/allowlist-domains.d/custom.txt.pre-init"' "rc=$rc $out"
+packed; printf '%s\n' "$P" > "$PCONF"; wiz "" "$P"
+check "  … and it stays in one that is" '[[ "$rc" == 0 ]] && lists' "rc=$rc $out"
+shared settings; mkdir -p "$W/mine"; printf 'precious\n' > "$W/mine/custom.txt"; ln -s "$W/mine" "$DOT/allowlist-domains.d"; wiz "" "$P"
+check "  … a link in the place of its folder is not followed" '[[ "$rc" == 0 && "$(cat "$W/mine/custom.txt")" == precious && "$(ls -A "$W/mine")" == custom.txt && ! -L "$DOT/allowlist-domains.d" ]]' "rc=$rc $(ls -A "$W/mine") $out"
+LISTS=1; shared settings; LISTS=""; wiz "" "$P"
+check "the team's own allowlists are named, since they open the firewall" 'has "  The allowlists that came with it let 1 name(s) of the team'"'"'s through the firewall: intern.example"' "$out"
 
 shared settings; stops "--separate is refused for a clone, whose settings are in the project" "settings are in the project" --separate "$P"
 shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"

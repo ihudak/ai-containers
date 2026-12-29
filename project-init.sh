@@ -707,13 +707,18 @@ init_loader_says() {
 # put it there. git can only say that it is not (_proj_brought); that it is, says the project
 # being registered here, or the person, who is shown what it sets and none of the values.
 init_own_local() {
-  local f="$project_path/.ai-containers/sandbox.local.env" reply="" keys
+  local f="$project_path/.ai-containers/sandbox.local.env" reply="" keys other
   [[ -f "$f" && ! -L "$f" ]] && ! _proj_brought "${f%/*}" || return 1
   ! init_registered "$project_path" || return 0
   [[ -t 0 ]] || return 1
-  keys="$(LC_ALL=C sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f" | head -20 | tr '\n' ' ')"
+  # Nobody writes a control character there, and a line of the list below could hide in one.
+  [[ "$(LC_ALL=C tr -d '\000-\010\013\014\016-\037\177' < "$f" | wc -c)" == "$(wc -c < "$f")" ]] || return 1
+  # All of them, once each, and how many lines are neither one, nor blank, nor a comment.
+  keys="$(LC_ALL=C sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f" | awk '!seen[$0]++' | tr '\n' ' ')"
+  other="$(LC_ALL=C grep -vcE '^[[:space:]]*((export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=|#|$)' "$f")" || true
   printf 'There is a sandbox.local.env in it, which decides what containers get of this machine, and the project is\n'
   printf 'not registered here. It sets: %s\n' "${keys% }"
+  if [[ "${other:-0}" != 0 ]]; then printf 'and has %s line(s) more, which look at in the file: %s\n' "$other" "$f"; fi
   read -r -p "Is that file yours? [y/N]: " reply || [[ -n "$reply" ]] || eof_die "whose sandbox.local.env that is"
   case "$reply" in y|Y|yes|YES) return 0 ;; esac
   return 1
@@ -957,13 +962,33 @@ if [[ -n "$clone" ]]; then
   # One's own allowlists, where the form does not have them: names in one are let through the
   # firewall. git has the file only if somebody put it there past the rules.
   proj_git_form "$dest" clone_form || clone_form=""
-  if [[ "$clone_form" != *+allowlists ]] && _proj_gitdir "$project_path" gd && _proj_common "$gd" cdir; then
-    for d in "${_proj_list_dirs[@]}"; do
-      rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal).ai-containers/$d/custom.txt" || rc=$?
-      if (( rc != 1 )) && [[ -e "$dest/$d/custom.txt" || -L "$dest/$d/custom.txt" ]]; then
-        init_brought "$d/custom.txt"; rm -f -- "$dest/$d/custom.txt"
+  # And only in a project that is registered here, or with a sandbox.local.env that the person
+  # said is theirs, is one that git does not have this machine's.
+  team_names=()
+  for d in "${_proj_list_dirs[@]}"; do
+    f="$dest/$d/custom.txt"
+    if [[ -L "$dest/$d" ]]; then
+      printf '  NOTE: .ai-containers/%s is a link, which came with the repository, or somebody made it; a folder takes its place.\n' "$d"
+      rm -f -- "$dest/$d"; continue
+    fi
+    [[ -e "$f" || -L "$f" ]] || continue
+    if [[ "$clone_form" == *+allowlists ]]; then
+      if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$init_tmp/list" 4194304; then
+        mapfile -t -O "${#team_names[@]}" team_names < <(LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$init_tmp/list" | LC_ALL=C tr -cd '[:print:]\n')
       fi
-    done
+      continue
+    fi
+    rc=1
+    if _proj_gitdir "$project_path" gd && _proj_common "$gd" cdir; then
+      rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal).ai-containers/$d/custom.txt" || rc=$?
+    fi
+    if (( rc != 1 )) || { [[ -z "$local_kept" ]] && ! init_registered "$project_path"; }; then
+      init_brought "$d/custom.txt"; rm -f -- "$f"
+    fi
+  done
+  if (( ${#team_names[@]} )); then
+    printf "  The allowlists that came with it let %d name(s) of the team's through the firewall: %s\\n" "${#team_names[@]}" \
+      "$(printf '%s ' "${team_names[@]:0:10}" | sed 's/ $//')$( (( ${#team_names[@]} <= 10 )) || printf ' …')"
   fi
 fi
 for f in sandbox.env sandbox.local.env; do
