@@ -4,13 +4,36 @@ If you use ai-containers across several projects, two scripts help you keep them
 
 ## project-init.sh — initialise a project
 
-Copies the shared infrastructure into `<project>/.ai-containers/`, generates a ready-to-edit launch script, and registers the project in `projects.conf`.
+Copies the shared infrastructure into a folder `.ai-containers`, generates a ready-to-edit launch script, and registers the project in `projects.conf`.
 
 ```bash
-./project-init.sh [path] [name]   # the arguments prefill the path and name prompts
+./project-init.sh [--separate[=<folder>] | --in-project] [path] [name]   # path and name prefill their prompts
 ```
 
-What it does:
+### Where the container files go
+
+`.ai-containers` can lie in a folder of its own, beside the project, or in the project. At a terminal, `project-init.sh` asks. The two options answer that question.
+
+| | In a folder of their own | In the project |
+|---|---|---|
+| Example | `~/dev/workspace/bookstore/.ai-containers` | `~/dev/bookstore/.ai-containers` |
+| Option | `--separate`, or `--separate=<folder>` | `--in-project` |
+| What containers see of it | nothing | the folder, read-only |
+| In your repository | nothing | one line in `.gitignore`; nothing else unless you commit it |
+| What a branch can change | nothing that starts on your machine | what is in `.ai-containers`, [also when git ignores it](security.md#what-a-branch-can-change) |
+| Good for | most projects | a team that shares these files through git |
+
+**The folder that is proposed** is `workspace/<project>` beside the project. If the project is a subfolder of a repository, it is beside that repository. If another project next to this one has its files in a folder of their own already, the new folder goes to the same place. You can name any other folder, but not one inside the project, one that holds the project, or one that has the container files of another project.
+
+**What ties the two** is one line in the `sandbox.local.env` of that folder: `SANDBOX_WORKDIR=/home/you/dev/bookstore`. The other tools go by the folder, not by the project: `./sync-to-projects.sh` and `./project.sh rm` take `~/dev/workspace/bookstore`. If you give them the project, they tell you which folder to give.
+
+**If you run `project-init.sh` again** for the same project, it says where the files are and goes on there. To move them, use [`./project.sh mv`](#moving-a-project).
+
+**In a script,** without a terminal, nothing new is asked, and the files go into the project, as before. Use `--separate` for the other place. The questions that were always there still read their answers from the script.
+
+### What it does
+
+In the place you chose (`<project>` below stands for it), it:
 
 - Creates `<project>/.ai-containers/` and copies all shared files (Dockerfile, scripts, allowlist fragment files).
 - Copies `sandbox.conf` as a starting point (only if one does not already exist).
@@ -22,10 +45,10 @@ What it does:
 
 > **Note on resource defaults:** the CPU/memory values `project-init.sh` pre-fills in its prompts (`4.0` CPU, `8g` memory, `4g` reservation, swap = memory) reflect the recommended **comfortable** tier from [Resource limits](resources.md), not `sandbox.sh`'s conservative fallback (`1.0` CPU / `4g` / `2g` / `4g`). This is intentional: the generated `sandbox.env` records the comfortable values as `CONTAINER_*`, while `sandbox.sh`'s fallbacks remain the bare minimum for a single agent doing light work. Edit `sandbox.env` to lower them if your Docker/Colima VM is smaller (or override just this machine in `sandbox.local.env`).
 
-After init, edit `sandbox.conf` to choose components, then launch:
+After init, edit `sandbox.conf` to choose components, then launch from the place you chose:
 
 ```bash
-cd <project>/.ai-containers
+cd ~/dev/workspace/bookstore/.ai-containers
 ./runme.sh
 ```
 
@@ -336,7 +359,7 @@ Every project keeps its **own** hand-edited `sandbox.conf` (its tool selection i
 
 ## projects.conf
 
-`projects.conf` is the registry of project paths. It is gitignored (to avoid committing personal paths). `projects.conf.example` is the committed template — `project-init.sh` copies it automatically on first use.
+`projects.conf` is the registry of project paths: of each project, the folder that holds its `.ai-containers`. It is gitignored (to avoid committing personal paths). `projects.conf.example` is the committed template — `project-init.sh` copies it automatically on first use.
 
 You can also edit `projects.conf` manually: one absolute project path per line, blank lines and `#` comments are ignored.
 

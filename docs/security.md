@@ -19,6 +19,16 @@ Discovery mode runs as the sandbox user with unrestricted egress, for supervised
 
 > **The agent shell has no capabilities in any mode**, discovery included, and the documentation used to say otherwise. Restricted and open modes drop `cap_net_admin,cap_net_raw` explicitly; discovery names only `cap_net_admin` — but `capsh --user=` setuids away from root, and the kernel clears the permitted and effective sets on that transition unless `PR_SET_KEEPCAPS` is set, which it is not. So the two spellings are **equivalent in effect**, and the claim that discovery "keeps `NET_RAW` so the sandbox user can run tcpdump" was never true. Packet capture works because the pcap daemon is forked **as root, before** the `exec` that drops to the agent — see `entrypoint.sh`, whose own comment records this correction.
 
+### What a branch can change
+
+The scripts and settings in `.ai-containers` run on your machine, or decide how a container starts. A container cannot write them. But an agent can commit files to a branch, and git on your machine writes what a branch has when you check it out or merge it.
+
+- **The container files lie in a [folder of their own](multiple-projects.md#where-the-container-files-go):** no branch reaches them. This is the only layout that rules it out.
+- **They lie in the project, and git ignores them:** a branch can still have a file `.ai-containers/runme.sh`, because `git add -f` adds an ignored file. When you switch to such a branch, or merge it, git puts that file in the place of yours without a warning, because yours is ignored. The next `./runme.sh` then runs it.
+- **They lie in the project, and git keeps them:** a branch can change each of them, as any other file.
+
+In the last two cases, [look at `.ai-containers` before you check out or merge a branch of an agent](multiple-projects.md#container-copies-and-ai-containers-in-git). `git diff origin/main...origin/<branch> -- .ai-containers` shows what it would bring.
+
 ### Git on your machine, while a container runs
 
 **One rule: look and edit on your machine, and run git in the container.** It holds for every folder that a container can write to, as long as the container runs. Item 8 protects the settings and hooks of a repository, but that has limits:

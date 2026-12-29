@@ -16,6 +16,16 @@ directory.
 
 ### Added
 
+- **`project-init.sh` asks where the container files go: into a folder of their own,
+  or into the project.** Until now, `.ai-containers` always went into the project. Now
+  the first choice is a folder beside it, for example `~/dev/workspace/bookstore` for
+  `~/dev/bookstore`. Containers work in the project as before, but do not see that
+  folder, your repository stays free of these files, and no branch can change what
+  starts on your machine. Until now this took a second folder and a line
+  `SANDBOX_WORKDIR=` by hand. `--separate`, `--separate=<folder>` and `--in-project`
+  answer the question. A script that runs `project-init.sh` without a terminal is not
+  asked, and gets what it got before. Your projects stay where they are. See
+  `docs/multiple-projects.md`. Case `475-separate-folder-no-launcher` covers it.
 - **`poppler-utils=ON | OFF` installs the tools that read PDFs**: Ubuntu's
   `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages`. It is off by default. Turn it
   on for Shipwright's `/brd-build` with a customer's PDFs, or for a library such as
@@ -88,6 +98,11 @@ directory.
 
 ### Fixed
 
+- **Running `project-init.sh` again keeps `SANDBOX_WORKDIR` if it names a folder.**
+  It wrote `sandbox.local.env` anew without that line, so that the next container
+  worked in the folder of the container files and not in the project. The old file was
+  in the backup, `sandbox.local.env.pre-init`. This concerns only container files that
+  you had put into a folder of their own by hand.
 - **`./project.sh rm` and `mv` see a running container also where the container
   files lie in a folder of their own.** If a container was started in `open` mode
   from such a folder, and the image was built again afterwards, neither found it.
