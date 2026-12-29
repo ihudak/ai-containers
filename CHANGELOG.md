@@ -16,6 +16,39 @@ directory.
 
 ### Added
 
+- **`project-init.sh` asks where the container files go: into a folder of their own,
+  or into the project.** Until now, `.ai-containers` always went into the project. Now
+  the first choice is a folder beside it, for example `~/dev/workspace/bookstore` for
+  `~/dev/bookstore`. Containers work in the project as before, but do not see that
+  folder, your repository stays free of these files, and no branch can change what
+  starts on your machine. Until now this took a second folder and a line
+  `SANDBOX_WORKDIR=` by hand. `--separate`, `--separate=<folder>` and `--in-project`
+  answer the question. A script that runs `project-init.sh` without a terminal is not
+  asked, and gets what it got before. Your projects stay where they are. See
+  `docs/multiple-projects.md`. Case `475-separate-folder-no-launcher` covers it.
+- **A launch says once when settings changed that can come from git**, for example
+  `SETTINGS: SANDBOX_MODE was restricted at your last start, and is open now
+  (sandbox.env)`. If a team shares `sandbox.env`, `sandbox.conf` or the allowlists, a
+  branch can change them, and until now the next start took that without a word. It
+  also says when `sandbox.local.env` is another than at the last start, without saying
+  what is in it: that file is yours, but a branch can bring one. The launch goes on.
+  Run `./sync-to-projects.sh` to have it. See `docs/security.md`.
+- **You can choose what git keeps of the container files in a project**: nothing, the
+  settings, or everything. Until now it was nothing, or, by hand, all of some 90 files,
+  with a commit after each sync. With "the settings", git has `sandbox.env` and
+  `sandbox.conf`, and your own allowlists if you say so. A colleague clones the project
+  and runs `./project-init.sh <clone>`, which adds the scripts and asks nothing.
+  `project-init.sh` asks when it puts the files into a repository; `--git=` and
+  `--allowlists` answer that, and `./project.sh git <project>` shows and changes it
+  later. `sandbox.local.env` and `container.env` stay out of git in each of these
+  forms. Projects that you have now are not changed. See `docs/multiple-projects.md`.
+- **`./project.sh mv` can move the container files out of a project that containers go
+  on working in**: `./project.sh mv ~/dev/bookstore ~/dev/workspace/bookstore`, and
+  Enter at the question, or `--keep-workdir`. Until now, containers worked in the new
+  folder afterwards, with the project mounted beside it, and the two could not have one
+  name. That is still there, as the second answer, as `--mount-old`, and with `--yes`
+  alone. Container files that lie in a folder of their own can now be moved too, also
+  back into the project. The sets of copies come along.
 - **`poppler-utils=ON | OFF` installs the tools that read PDFs**: Ubuntu's
   `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages`. It is off by default. Turn it
   on for Shipwright's `/brd-build` with a customer's PDFs, or for a library such as
@@ -103,6 +136,23 @@ directory.
 
 ### Fixed
 
+- **`./project.sh mv` back into a project works.** After `mv` had moved the container
+  files out, it refused to move them back: the project was still in `EXTRA_MOUNTS`, and
+  would have been mounted twice. Now that entry goes, and the listing says so.
+- **Running `project-init.sh` again keeps `SANDBOX_WORKDIR` if it names a folder.**
+  It wrote `sandbox.local.env` anew without that line, so that the next container
+  worked in the folder of the container files and not in the project. The old file was
+  in the backup, `sandbox.local.env.pre-init`. This concerns only container files that
+  you had put into a folder of their own by hand. The line is kept for a folder that is
+  registered in `projects.conf`. For any other you are asked, because a repository that
+  you cloned can bring such a file too.
+- **`./project.sh rm` and `mv` see a running container also where the container
+  files lie in a folder of their own.** If a container was started in `open` mode
+  from such a folder, and the image was built again afterwards, neither found it.
+  `rm --yes` then removed the scripts and settings under the running session. Your
+  project was not touched. This concerns only setups in which `SANDBOX_WORKDIR` in
+  `sandbox.local.env` names another folder. There is nothing to sync: update this
+  repository.
 - **A launch no longer writes into another repository when a container puts a link
   to it in the way.** This needs two containers: one that can write to a folder
   above a repository, and a second one that is launched with this repository. The

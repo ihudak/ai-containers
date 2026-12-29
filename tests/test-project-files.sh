@@ -479,5 +479,130 @@ check "proj_backup_name: BASE.<second>.99 is the last name" '[[ $rc -eq 0 && "$g
 check "proj_backup_name: status 1 when BASE.<second>.99 is taken, the variable unchanged" \
   '[[ $rc -eq 1 && "$got" == unset ]]' "rc=$rc got=$got"
 
+# ── _proj_loader, proj_env_get ───────────────────────────────────────────────
+# A setup's settings as its launcher reads them: by this engine's own loader,
+# sandbox.local.env before sandbox.env, whatever this shell exports.
+E="$TMP/eg/.ai-containers"; mkdir -p "$E"
+eg() (
+  export SANDBOX_MODE=discovery SANDBOX_WORKDIR=/exported
+  # shellcheck disable=SC2034  # read by proj_env_get
+  script_dir="$REPO_DIR" got="unset"
+  proj_env_get "$E" "$1" got ${2:+"$2"}; rc=$?; printf '%s|%s' "$rc" "$got"
+)
+printf 'SANDBOX_MODE=open\nEXTRA_MOUNTS=/etc\nCONTAINER_CPUS=3\nSANDBOX_WORKDIR=/\n' > "$E/sandbox.env"
+printf 'SANDBOX_MODE=restricted\n' > "$E/sandbox.local.env"
+check "proj_env_get takes sandbox.local.env over sandbox.env, and nothing of what the shell exports" '[[ "$(eg SANDBOX_MODE)" == "0|restricted" ]]' "$(eg SANDBOX_MODE)"
+check "proj_env_get takes from sandbox.env what sandbox.local.env does not set" '[[ "$(eg CONTAINER_CPUS)" == "0|3" ]]' "$(eg CONTAINER_CPUS)"
+check "proj_env_get does not take a machine's setting from sandbox.env: status 1, no value" '[[ "$(eg EXTRA_MOUNTS)" == "1|" ]]' "$(eg EXTRA_MOUNTS)"
+check "proj_env_get does not take another working folder from sandbox.env" '[[ "$(eg SANDBOX_WORKDIR)" == "1|" ]]' "$(eg SANDBOX_WORKDIR)"
+check "proj_env_get of a key that neither file sets is 1" '[[ "$(eg CONTAINER_NAME)" == "1|" ]]' "$(eg CONTAINER_NAME)"
+printf 'SANDBOX_WORKDIR=/a b/$(id)\nCONTAINER_NAME=\n' > "$E/sandbox.local.env"
+check "proj_env_get gives a value as it is written, blanks and all" '[[ "$(eg SANDBOX_WORKDIR)" == "0|/a b/\$(id)" ]]' "$(eg SANDBOX_WORKDIR)"
+check "proj_env_get of a key that is set to nothing is 0, and empty" '[[ "$(eg CONTAINER_NAME)" == "0|" ]]' "$(eg CONTAINER_NAME)"
+mkdir -p "$TMP/noloader"; : > "$TMP/noloader/sandbox-common.sh"
+check "proj_env_get with an engine whose loader does not load is 2" '[[ "$(eg CONTAINER_CPUS "$TMP/noloader")" == "2|" ]]' "$(eg CONTAINER_CPUS "$TMP/noloader")"
+# proj_workdir_of: the project of a setup in a folder of its own. A pipe in the place of the
+# file, which an agent can put where .ai-containers is itself writable, is not waited for.
+wd() {
+  # shellcheck disable=SC2034  # read by proj_workdir_of
+  local script_dir="$REPO_DIR" got=unset
+  proj_workdir_of "$E" got; printf '%s|%s' "$?" "$got"
+}
+mkdir -p "$TMP/shop"; printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"
+check "proj_workdir_of gives the folder that sandbox.local.env names" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+for v in .. "$TMP/eg" "$TMP/eg/../eg" @app sub/dir '~other/x'; do
+  printf 'SANDBOX_WORKDIR=%s\n' "$v" > "$E/sandbox.local.env"
+  check "  … not for $(basename "$v"): the project itself, a repo volume, or no absolute path" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+done
+rm -f "$E/sandbox.local.env"; mkfifo "$E/sandbox.local.env"
+got="$(timeout 10 bash -c 'source "$1/version.sh"; source "$1/project-files.sh"; script_dir="$1"; proj_workdir_of "$2" got; echo $?' _ "$REPO_DIR" "$E")"
+check "  … nor waits for a pipe in the place of the file" '[[ "$got" == 1 ]]' "got '$got'"
+# Each setup is looked at like this, so the loader, which costs a shell, is asked only where a
+# line sets it. The comment of the wizard's has the name too.
+printf '#   SANDBOX_WORKDIR=~/dev/x\n # export SANDBOX_WORKDIR=/y\nSANDBOX_MODE=open\n' > "$TMP/plain"; rm -f "$E/sandbox.local.env"; cp "$TMP/plain" "$E/sandbox.local.env"
+( _proj_loader() { echo asked >> "$TMP/asked"; return 1; }; wd ) > /dev/null
+check "  … and a file whose comments alone name it costs no shell" '[[ ! -e "$TMP/asked" ]]'
+printf '\t export  SANDBOX_WORKDIR=%s\n' "$TMP/shop" >> "$E/sandbox.local.env"
+check "  … where a line behind them sets it, that is seen" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+rm -f "$E/sandbox.env" "$E/sandbox.local.env"
+# A file that git has is the word of whoever wrote the branch. A disk that ignores case has
+# one file for all spellings, so the index is asked in all of them; and in Turkish, where the
+# small letter of I is no i, as well.
+if command -v git >/dev/null; then
+  tr_loc="$(locale -a 2>/dev/null | command grep -iE '^tr_TR\.utf-?8$' | head -1)"
+  printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"; git init -q "$TMP/eg"
+  check "proj_workdir_of takes the file in a repository that does not have it" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+  blob="$(git -C "$TMP/eg" hash-object -w --stdin < /dev/null)"
+  for f in .ai-containers/sandbox.local.env .AI-CONTAINERS/SANDBOX.LOCAL.ENV; do
+    git -C "$TMP/eg" update-index --add --cacheinfo "100644,$blob,$f"
+    check "  … not where git has it as $f" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+    if [[ -n "$tr_loc" ]]; then
+      got="$(LC_ALL="$tr_loc" bash -c 'source "$1/version.sh"; source "$1/project-files.sh"; script_dir="$1"; proj_workdir_of "$2" got; echo $?' _ "$REPO_DIR" "$E")"
+      check "  … in Turkish neither" '[[ "$got" == 1 ]]' "got '$got'"
+    else printf 'SKIP: … in Turkish neither (no tr_TR.UTF-8 here)\n'; fi
+    git -C "$TMP/eg" update-index --force-remove "$f"
+  done
+  # An index that git can read only in part, one that is no file, and a repository further up,
+  # whose subfolder this is; that name is no pattern, and .ai-containers can be one itself.
+  git -C "$TMP/eg" update-index --add --cacheinfo "100644,$blob,.ai-containers/x"
+  ( _proj_index_tracks() { _proj_tracked=""; return 0; }; [[ "$(wd)" == "1|unset" ]] ); rc=$?
+  check "  … nor where git says that it has something there, but not what" '[[ "$rc" == 0 ]]'
+  mv "$TMP/eg/.git/index" "$TMP/eg.index"; mkdir "$TMP/eg/.git/index"
+  check "  … nor where the index cannot be read" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  rm -rf "${TMP:?}/eg/.git"; E0="$E"; E="$TMP/mono/a[b]/.ai-containers"; mkdir -p "$E"; git init -q "$TMP/mono"
+  printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,ab/.ai-containers/sandbox.local.env"
+  check "  … it is taken in a subfolder of a repository that has another one's" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,a[b]/.ai-containers/sandbox.local.env"
+  check "  … and not where that repository has this one" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  mkdir "$TMP/mono/a[b]/.git"
+  check "  … also where a .git that is none lies between, as an agent can make one" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  rmdir "$TMP/mono/a[b]/.git"
+  # A disk that ignores case, as a Mac's, takes other letters for these as well: second names
+  # of the file stand for that where this one does not. also <name> <options and file>…
+  also() { [[ -e "$1" ]] || ln "${@:2}" "$1"; }
+  git -C "$TMP/mono" update-index --force-remove "a[b]/.ai-containers/sandbox.local.env"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,a[b]/.ai-containers/"$'\xc5\xbf'"andbox.local.env"
+  if [[ "$E/"$'\xc5\xbf'"andbox.local.env" -ef "$E/sandbox.local.env" ]]; then
+    check "  … a name with a long s is this one's on this disk" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  else check "  … a name with a long s is another file on this disk" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"; fi
+  also "$E/SANDBOX.LOCAL.ENV" "$E/sandbox.local.env"; also "$E/"$'\xc5\xbf'"andbox.local.env" "$E/sandbox.local.env"
+  check "  … and this one where the disk ignores case" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  rm -f "$E/SANDBOX.LOCAL.ENV" "$E/"$'\xc5\xbf'"andbox.local.env"; printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"
+  git -C "$TMP/mono" update-index --force-remove "a[b]/.ai-containers/"$'\xc5\xbf'"andbox.local.env"
+  # So it does with a folder on the way, for letters that git takes for two (an accent in
+  # either case): one folder on the disk, and two in the index. A link stands for that here.
+  EC="$E"; E="$TMP/mono/caf"$'\xc3\xa9'"/.ai-containers"; mkdir -p "$E"; also "$TMP/mono/caf"$'\xc3\x89' -s "caf"$'\xc3\xa9'
+  printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$E/sandbox.local.env"; also "$E/SANDBOX.LOCAL.ENV" "$E/sandbox.local.env"
+  check "  … a folder with an accent is taken where git has nothing of it" '[[ "$(wd)" == "0|$TMP/shop" ]]' "$(wd)"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,caf"$'\xc3\x89'"/.ai-containers/sandbox.local.env"
+  check "  … and not where git has it with that accent in the other case, on a disk that ignores case" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  # who <dot> [<name>]: what _proj_brought says of it, and why
+  # shellcheck disable=SC2034,SC2154  # read and set by _proj_brought
+  who() { local script_dir="$REPO_DIR"; _proj_brought "$@"; printf '%s|%s' "$?" "$_proj_brought_why"; }
+  check "  … nor for another file of it than the one that git has" '[[ "$(who "$E" runme.sh)" == "1|" && "$(who "$E")" == "0|git has that file" ]]' "$(who "$E" runme.sh) $(who "$E")"
+  mv "$E" "$TMP/moved-dot"
+  check "  … nor once the setup was moved away by hand" '[[ "$(who "$E")" == "0|git has that file" ]]' "$(who "$E")"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,caf"$'\xc3\x89'"/.ai-containers/tools.d/x.conf"
+  check "  … nor for a file in a folder of it, by then" '[[ "$(who "$E" tools.d/x.conf)" == "0|git has that file" && "$(who "$E" tools.d/y.conf)" == "1|" ]]' "$(who "$E" tools.d/x.conf) $(who "$E" tools.d/y.conf)"
+  git -C "$TMP/mono" update-index --force-remove "caf"$'\xc3\x89'"/.ai-containers/tools.d/x.conf"
+  mv "$TMP/moved-dot" "$E"; ln -s "$TMP/shop" "$E/tools.d"; : > "$TMP/shop/x.conf"; git -C "$TMP/mono" update-index --add --cacheinfo "120000,$blob,caf"$'\xc3\xa9'"/.ai-containers/tools.d"
+  check "  … nor for one behind a link that git has in the place of that folder" '[[ "$(who "$E" tools.d/x.conf)" == "0|git has that file" ]]' "$(who "$E" tools.d/x.conf)"
+  git -C "$TMP/mono" update-index --force-remove "caf"$'\xc3\xa9'"/.ai-containers/tools.d"; rm "$E/tools.d" "$TMP/shop/x.conf"
+  git -C "$TMP/mono" update-index --force-remove "caf"$'\xc3\x89'"/.ai-containers/sandbox.local.env"
+  git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,x\"y/.ai-containers/sandbox.local.env"
+  check "  … nor where git has one behind odd letters, which it prints in quotes" '[[ "$(who "$E")" == "0|whether git has that file cannot be told, at "*"odd letters" ]]' "$(who "$E")"
+  git -C "$TMP/mono" update-index --force-remove "x\"y/.ai-containers/sandbox.local.env"
+  mv "$TMP/mono/.git" "$TMP/mono.git"; ln -s "$TMP/mono.git" "$TMP/mono/.git"
+  check "  … and where it cannot be told, that is said, with the place" '[[ "$(who "$E")" == "0|whether git has that file cannot be told, at $(cd -P "$TMP/mono" && pwd -P): its .git is a link, which is not followed" ]]' "$(who "$E")"
+  rm "$TMP/mono/.git"; mv "$TMP/mono.git" "$TMP/mono/.git"; E="$EC"
+  rm -rf "${TMP:?}/mono/.git"; git init -q "$E"; git -C "$E" update-index --add --cacheinfo "100644,$blob,sandbox.local.env"
+  check "  … nor where .ai-containers is a repository of its own that has it" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  rm -rf "${E:?}/.git"; mv "$E" "$TMP/real-dot"; ln -s "$TMP/real-dot" "$E"
+  check "  … nor through a link" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
+  E="$E0"; rm -f "$E/sandbox.local.env"
+fi
+check "proj_env_get of a setup with neither file is 1" '[[ "$(eg CONTAINER_CPUS)" == "1|" ]]' "$(eg CONTAINER_CPUS)"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

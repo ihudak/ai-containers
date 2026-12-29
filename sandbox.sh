@@ -12259,6 +12259,9 @@ command="${1:-${SANDBOX_MODE:-usage}}"
 case "$command" in
   restricted|discovery|open)
     host_checkout_preflight "$_here" || exit 1
+    # In a shell of its own: it only says something, and no fault in it is to end a launch.
+    # What an argument decides is not sandbox.env's this time.
+    ( settings_changed_say "$_here" ${1:+SANDBOX_MODE} ${_copies_want:+SANDBOX_COPIES} ${_copies_none:+SANDBOX_COPIES} ) || true
     _copies_setting
     _copies_runme_note
     if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then
