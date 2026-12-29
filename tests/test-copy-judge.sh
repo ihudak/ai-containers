@@ -1724,7 +1724,8 @@ elsewhere() {  # <world>: with a checkout whose git directory is vendor/lib/stor
 elsewhere link_store; judge "$W"; expect "link: a checkout whose git directory is elsewhere in the copy is free" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
 walked "link: a checkout whose git directory is elsewhere in the copy is free"
 for f in FETCH_HEAD logs/refs/heads/main logs/refs/remotes/origin/main hooks/pre-commit lfs/objects/8e lfs/objects/8e/bb modules/x/FETCH_HEAD modules/objects/ab/x objects/ab info/sub/x; do
-  elsewhere "link_store_${f//\//_}"; mkdir -p "$(dirname "$W/vendor/lib/store/$f")"; rm -f "${W:?}/vendor/lib/store/$f"; ln -s "$TMP/victim" "$W/vendor/lib/store/$f"
+  # With -r: where the commit's name begins with ab, objects/ab is a folder, and the link would lie in it.
+  elsewhere "link_store_${f//\//_}"; mkdir -p "$(dirname "$W/vendor/lib/store/$f")"; rm -rf "${W:?}/vendor/lib/store/$f"; ln -s "$TMP/victim" "$W/vendor/lib/store/$f"
   judge "$W"; expect "link: in the git directory of one: $f" 'HEAD|.|main' "WORK|vendor/y|unread|\"vendor/lib/store/$f\" is a link*"
 done
 walked "link: in the git directory of one"
