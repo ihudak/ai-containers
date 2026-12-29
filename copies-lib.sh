@@ -232,7 +232,7 @@ _copies_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # (sandbox.sh: `_here_id=`).
 _copies_here_id="${_here_id:-}"
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
-source "$_copies_here/sandbox-common.sh"
+[[ -n "${_SANDBOX_COMMON_SOURCED:-}" ]] || source "$_copies_here/sandbox-common.sh"
 [[ -n "$_copies_here_id" ]] || _copies_here_id="$(_ac_dev_ino "$_copies_here/." || true)"
 # _copies_enter, in a process of its own: goes into the launcher's folder, which has to be the one that this
 # began with. What is run or read from there then goes by ./<name>. Making a copy can take an hour, and by the

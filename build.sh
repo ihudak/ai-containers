@@ -8,10 +8,12 @@ unset CDPATH  # a relative cd follows it and prints the directory (bugs review G
 # fragment directories, and passes a --build-arg per component to docker build.
 
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Not again where they are there: at each launch sandbox.sh loads this file from inside its folder, and these
+# by their path would be another folder's, where one stands there by then (ai_containers_config_digest).
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
-source "${_here}/sandbox-common.sh"
+[[ -n "${_SANDBOX_COMMON_SOURCED:-}" ]] || source "${_here}/sandbox-common.sh"
 # shellcheck source=host-preflight.sh
-source "${_here}/host-preflight.sh"
+declare -F host_checkout_preflight >/dev/null || source "${_here}/host-preflight.sh"
 
 usage() {
   cat <<'EOF'
@@ -463,18 +465,19 @@ write_allowlist() {
     while IFS= read -r f; do
       [[ -z "${seen[_$f]:-}" ]] || continue
       seen[_$f]=1
-      include_fragment "${script_dir}/$f"
+      include_fragment "./$f"
     done <<<"$frags"
-  } > "${script_dir}/$out"
+  } > "./$out"
 }
 
-generate_allowlists() {
-  local f
+# From inside the folder: by its path these would be written into another one, where that stands there by now.
+generate_allowlists() (
+  _ac_in_dir "$script_dir" || exit 1
   for f in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
-    f="${script_dir}/$f/custom.txt"
-    if [[ ! -f "$f" && -f "${f}.example" ]]; then
-      cp "${f}.example" "$f"
-      printf 'Created %s from template (gitignored — add your own entries there)\n' "$f"
+    f="$f/custom.txt"
+    if [[ ! -f "./$f" && -f "./${f}.example" ]]; then
+      cp "./${f}.example" "./$f"
+      printf 'Created %s from template (gitignored — add your own entries there)\n' "$script_dir/$f"
     fi
   done
 
@@ -483,7 +486,7 @@ generate_allowlists() {
   write_allowlist domains allowlist-domains.txt
   write_allowlist proxy   allowlist-proxy-domains.txt
   write_allowlist cidrs   allowlist-cidrs.txt
-}
+)
 
 # ── Build-arg generation ─────────────────────────────────────────────────────────
 
@@ -756,8 +759,7 @@ warn_android_sdk_arch() {
 _build_context() (
   to="$1" n="" bad="" names=() found=()
   no() { printf 'ERROR: %s. No image is built.\n' "$1" >&2; exit 1; }
-  cd -P -- "$script_dir/" 2>/dev/null && [[ -n "$_ac_script_dir_id" && "$(_ac_dev_ino .)" == "$_ac_script_dir_id" ]] \
-    || no "$(_ac_term "$script_dir") is another folder than at the start, or the system does not say which it is"
+  _ac_in_dir "$script_dir" || exit 1
   [[ -f ./Dockerfile && ! -L ./Dockerfile ]] || no "Dockerfile is a link, or not there"
   # One name a line. Not what comes out of another stage, from the network, or stands in the Dockerfile itself.
   # shellcheck disable=SC2016  # awk's
@@ -797,6 +799,8 @@ _build_from_copy() (
 )
 
 build_image() {
+  # What this project says is read in its folder, as it was at the start, from here on.
+  _ac_in_own || exit 1
   check_config
   validate_config
   warn_android_sdk_arch

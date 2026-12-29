@@ -201,6 +201,15 @@ directory.
   restarted, also after the link is gone. Now `repo.sh` makes a copy of its script
   first and hands Docker that. This was so for `reset` since v0.7.0, and for `sync`
   since v0.11.0. To have it, update this repository and run `./sync-to-projects.sh`.
+- **A launch runs no script of another folder that has taken the place of yours.** At
+  each launch, `sandbox.sh` checks if your image is still up to date, and for that it
+  loaded `build.sh` by its path, some time after its own start. If a container that can
+  write to the folder above your `.ai-containers` puts another folder there at that
+  moment, a script in it would run on your computer. The same was true for the script
+  that container copies need. Now a launch, and a build, stay with the folder that they
+  started from. If there is another one at its path, they end and say it. The check of
+  the image was so in every release since v0.6.0. To have it, update this repository
+  and run `./sync-to-projects.sh`.
 - **`./build.sh` builds from your own files, also when another folder has taken the place
   of yours.** It handed Docker the path of your `.ai-containers`, and Docker reads what
   is there a moment later. If a container that can write to the folder above puts a

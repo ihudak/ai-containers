@@ -394,7 +394,7 @@ check_config() {
   # passed as one with no keys set, and built or launched with nothing on
   # (bugs review BLD-8).
   if [[ ! -r "$config_file" ]]; then
-    printf 'ERROR: %s cannot be read\n' "$config_file" >&2
+    printf 'ERROR: %s cannot be read\n' "${config_shown:-$config_file}" >&2
     exit 1
   fi
 
@@ -410,7 +410,7 @@ check_config() {
   local dups
   dups="$(LC_ALL=C grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
   if [[ -n "$dups" ]]; then
-    printf 'ERROR: duplicate key(s) in %s:\n%s\n' "$config_file" "$dups" >&2
+    printf 'ERROR: duplicate key(s) in %s:\n%s\n' "${config_shown:-$config_file}" "$dups" >&2
     exit 1
   fi
   # ON and OFF are compared literally everywhere (is_enabled, is_active,
@@ -435,7 +435,7 @@ check_config() {
     # (bugs review BLD-14). Refused here, before anything prints it, by its key.
     if ! _ac_plain "$_val"; then
       printf "ERROR: %s's value in %s holds a control or bidi character (not shown); write it as plain text.\n" \
-        "$_key" "$(_ac_term "$config_file")" >&2
+        "$_key" "$(_ac_term "${config_shown:-$config_file}")" >&2
       exit 1
     fi
     if [[ "$_val" != ON && "$_val" != OFF ]] && [[ "${_val^^}" == ON || "${_val^^}" == OFF ]]; then
@@ -1921,6 +1921,38 @@ ai_containers_sha256() {   # stdin → 64 hex, or rc 1 when the host has no dige
   fi
 }
 
+# _ac_in_dir <folder>: goes into it, so that what is there is read by ./<name> from then on; for the most part
+# in a process of its own. By the path another folder can stand there a moment later, put there by a container
+# that can write above it, and its files would be read, or run, on this computer. The folder that this file was
+# loaded from has to be the one that it was then: 2, and said, where it is not. Only where the system says of
+# no folder which one it is, that is not compared: without the number of this one alone, it was away at the
+# start. 1 where any other one cannot be entered.
+_ac_in_dir() {
+  if [[ "$1" != "$script_dir" ]]; then cd -P -- "$1/" 2>/dev/null || return 1; return 0; fi
+  if cd -P -- "$1/" 2>/dev/null; then
+    if [[ -n "$_ac_script_dir_id" ]]; then [[ "$(_ac_dev_ino .)" != "$_ac_script_dir_id" ]] || return 0
+    else _ac_dev_ino / >/dev/null || return 0
+    fi
+  fi
+  printf 'ERROR: %s is another folder than at the start. See what stands there.\n' "$(_ac_term "$1")" >&2
+  return 2
+}
+# _ac_in_own: into the folder that this file was loaded from, by _ac_in_dir, and what the project says is read
+# in there from then on: sandbox.conf and tools.d, where SANDBOX_CONF and TOOLS_D_DIR name no other ones.
+# Those can go by the folder that this was called from. A second time they stay as they are.
+_ac_in_own_folder=""
+_ac_in_own() {
+  if [[ -z "$_ac_in_own_folder" ]]; then
+    [[ -z "${SANDBOX_CONF:-}" || "$SANDBOX_CONF" == /* ]] || SANDBOX_CONF="$PWD/$SANDBOX_CONF"
+    [[ "$TOOLS_D_DIR" == /* ]] || TOOLS_D_DIR="$PWD/$TOOLS_D_DIR"
+  fi
+  _ac_in_dir "$script_dir" || return "$?"
+  [[ -z "$_ac_in_own_folder" ]] || return 0
+  config_shown="${SANDBOX_CONF:-$script_dir/sandbox.conf}" config_file="${SANDBOX_CONF:-./sandbox.conf}"
+  if [[ "$TOOLS_D_DIR" == "$script_dir/tools.d" ]]; then TOOLS_D_DIR=./tools.d; fi
+  _ac_in_own_folder=1
+}
+
 # Everything whose content reaches the image, and nothing else. Sorted, so the
 # digest does not depend on readdir order.
 #
@@ -1958,16 +1990,15 @@ ai_containers_payload_files() {   # <dir> → one relative path per line, sorted
 # The digest is over NAMES as well as content: a file that disappears has to
 # change the answer, and content alone would not notice a deletion when another
 # file happens to absorb the bytes.
-ai_containers_payload_digest() {   # <dir> → 64 hex, or rc 1 if it cannot be computed
-  local dir="$1" f
-  [[ -d "$dir" ]] || return 1
+ai_containers_payload_digest() (   # <dir> → 64 hex, or rc 1 if it cannot be computed; 2: _ac_in_dir
+  _ac_in_dir "$1" || exit "$?"
   {
     while IFS= read -r f; do
       printf '%s\n' "$f"
-      cat "$dir/$f" 2>/dev/null
-    done < <(ai_containers_payload_files "$dir")
+      cat "./$f" 2>/dev/null
+    done < <(ai_containers_payload_files .)
   } | ai_containers_sha256
-}
+)
 
 # WHAT THE CONFIG ASKED FOR, as distinct from what the files contain.
 #
@@ -1989,9 +2020,9 @@ ai_containers_payload_digest() {   # <dir> → 64 hex, or rc 1 if it cannot be c
 #
 # Self-maintaining, which is the point — a build-time key added later becomes a
 # build arg or a fragment and enters this digest with no list to update anywhere.
-ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be computed
+ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be computed; 2: _ac_in_dir
   local dir="$1"
-  [[ -f "$dir/build.sh" ]] || return 1
+  [[ -f "$dir/build.sh" || "$dir" == "$script_dir" ]] || return 1
   # A SUBSHELL, because sourcing build.sh re-runs sandbox-common.sh and would
   # otherwise reset script_dir, config_file and image_name under the caller's
   # feet. build.sh returns early when sourced, so nothing is built.
@@ -2003,7 +2034,15 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
     # It gave the right answer for sandbox.sh, whose config is $dir's anyway,
     # and the wrong one for anybody else, which is the shape of a function that
     # only looks like it takes an argument.
-    unset _SANDBOX_COMMON_SOURCED _AI_CONTAINERS_BASH_FLOOR_SOURCED
+    #
+    # The folder that this file itself came from is every real caller's, and each launch asks for it, long
+    # after its start. So there build.sh is loaded from inside, and its neighbours, which are there already,
+    # not again (build.sh: `_SANDBOX_COMMON_SOURCED`): by their path another folder's could run here.
+    if [[ "$dir" == "$script_dir" ]]; then
+      _ac_in_own || exit "$?"
+      dir=.
+    else unset _SANDBOX_COMMON_SOURCED _AI_CONTAINERS_BASH_FLOOR_SOURCED
+    fi
     # The same for the tools.d directory, whose fragments and versions the
     # digest counts: sandbox-common.sh exports its own default, so the caller's
     # would pass for an override and $dir's descriptors would never be read. A
@@ -2763,7 +2802,7 @@ _ac_source_commit() {
 # working: the digest can go stale for legitimate reasons (an image built
 # elsewhere, a deliberate local edit), and a launcher that refuses to run over a
 # provenance mismatch would be turned off within a week.
-ai_containers_provenance_warn() {   # <image> <asset-dir>
+ai_containers_provenance_warn() {   # <image> <asset-dir>; 2 where that is another folder by now, which is said
   local image="$1" dir="$2" what="" here
   # ONE `docker image inspect`, not one per label: this runs on every launch,
   # and the daemon round-trip is the expensive part.
@@ -2778,7 +2817,10 @@ ai_containers_provenance_warn() {   # <image> <asset-dir>
   # An image built before this existed carries no label. Silence is right there:
   # it is not evidence of drift, and a warning nobody can act on is noise.
   local detail=""
-  if [[ -n "$baked_payload" ]] && here="$(ai_containers_payload_digest "$dir")"; then
+  local rc=0
+  if [[ -n "$baked_payload" ]]; then here="$(ai_containers_payload_digest "$dir")" || rc=$?; fi
+  (( rc != 2 )) || return 2
+  if [[ -n "$baked_payload" ]] && (( rc == 0 )); then
     if [[ "$here" != "$baked_payload" ]]; then
       what="the files"
       # The digests, not just the claim: they are what lets somebody check this
@@ -2790,7 +2832,10 @@ ai_containers_provenance_warn() {   # <image> <asset-dir>
   # different things to the reader: "you synced and did not rebuild" versus "you
   # changed a build-time key and did not rebuild". Both end in ./build.sh, but
   # only one of them is something they just did on purpose.
-  if [[ -n "$baked_config" ]] && here="$(ai_containers_config_digest "$dir")"; then
+  rc=0
+  if [[ -n "$baked_config" ]]; then here="$(ai_containers_config_digest "$dir")" || rc=$?; fi
+  (( rc != 2 )) || return 2
+  if [[ -n "$baked_config" ]] && (( rc == 0 )); then
     if [[ "$here" != "$baked_config" ]]; then
       what="${what:+$what and }the build-time settings in sandbox.conf"
       detail="${detail}         settings: built from ${baked_config:0:12}, sandbox.conf now asks for ${here:0:12}"$'\n'

@@ -24,6 +24,10 @@ source "${_here}/sandbox-common.sh"
 _here_id="$(_ac_dev_ino "$_here/." || true)"
 # shellcheck source=host-preflight.sh
 source "${_here}/host-preflight.sh"
+# What copies need, also where there are none in the end: later in a launch another folder can stand at this
+# path. An engine of before has no such file.
+# shellcheck source=SCRIPTDIR/copies-lib.sh
+[[ ! -f "${_here}/copies-lib.sh" ]] || source "${_here}/copies-lib.sh"
 # shellcheck source=version.sh
 # Sourced HERE and not from sandbox-common.sh: several test fixtures copy a
 # hand-picked set of engine files into an isolated tree, and a new hard
@@ -11832,6 +11836,12 @@ _launch_copies_exposed() {
     printf '         shows %s, by which launches know where other projects have copies: this container can change it.\n' "$(_term "$copies_dirs_file")" >&2
   done
 }
+# _launch_copies_lib: ends a launch that needs copies-lib.sh, where it was not there at the start.
+_launch_copies_lib() {
+  declare -F copies_hold >/dev/null && return 0
+  printf 'ERROR: %s is not there. Bring it back with ./sync-to-projects.sh, in your ai-containers folder.\n' "$(_term "$_here/copies-lib.sh")" >&2
+  exit 1
+}
 # _launch_copies_hold <folder> <folder for copies that it lies in>: takes the set in there that
 # the folder lies in, or where it lies in none all of that project's, for as long as this launch
 # runs: a launch with copies would else hand it to a second container. Sets which, their
@@ -11845,8 +11855,7 @@ _launch_copies_hold() {
     [[ -n "$way" ]] || return 0
   done
   [[ -n "$rest" ]] || return 0
-  # shellcheck source=SCRIPTDIR/copies-lib.sh
-  source "$_here/copies-lib.sh"
+  _launch_copies_lib
   COPIES_PROJECT="$way/${rest%%/*}"; rest="${rest#*/}"
   [[ -d "$COPIES_PROJECT/.sets" ]] || return 0
   copies_sets
@@ -12299,9 +12308,7 @@ case "$command" in
     _copies_setting
     _copies_runme_note
     if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then
-      # Out here, since in a function its declarations would be that function's alone.
-      # shellcheck source=SCRIPTDIR/copies-lib.sh
-      source "$_here/copies-lib.sh"
+      _launch_copies_lib
     fi
     run_container "$command" "${2:-${SANDBOX_WORKDIR:-}}"
     ;;
