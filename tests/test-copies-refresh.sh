@@ -773,5 +773,11 @@ at_terminal "$TMP/ctrl_c.pid" 'was not'
 said_line "ctrl_c: during the fetch it is said that nothing came of it" "COPIES: ctrl_c_early was not brought up to date"
 is "ctrl_c: and nothing did" "$was" "$(picture "$C")$(gone "$TMP/ctrl_c.pid")$(rubbish "$C")"
 
+# A mktemp that says nothing, and that all is well, has made no folder.
+world no_folder; theirs b.txt; was="$(picture "$C")"; mkdir "$TMP/quiet"; printf '#!/bin/sh\nexit 0\n' > "$TMP/quiet/mktemp"; chmod +x "$TMP/quiet/mktemp"
+OUT="$(PATH="$TMP/quiet:$PATH" AI_CONTAINER_COPIES="$C" TMPDIR="$TMP/tmp" bash "$SCRIPT" 2>&1)"; RC=$?
+is "no_folder: a mktemp that says nothing: it is said, and the container starts" "0 COPIES: not brought up to date, since no temporary folder can be made" "$RC $OUT"
+is "no_folder: the copy is as it was" "$was" "$(picture "$C")"
+
 if (( fails == 0 )); then printf '\ntest-copies-refresh.sh: all checks passed, and %s skipped\n' "$skips"; exit 0; fi
 printf '\ntest-copies-refresh.sh: %s check(s) failed, and %s skipped\n' "$fails" "$skips"; exit 1

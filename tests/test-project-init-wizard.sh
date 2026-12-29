@@ -271,7 +271,9 @@ mv "$TMP/sandbox.conf.aside" "$SCRIPTS/sandbox.conf"
   || fail "a sandbox.conf that cannot be copied stops the run (rc=$rc): $out"
 
 PJ="$TMP/pj"; mkdir -p "$PJ"
-fresh "$PJ"; WIZ_TMPDIR="$TMP/no-such-dir" wiz "$H0" "$ANS"
+# By a mktemp that fails where it is asked for no place: a Mac's goes past a TMPDIR that is not there (TST-78).
+mkdir "$TMP/no-mktemp"; printf '#!/bin/sh\n[ "$*" = -d ] && exit 1\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
+fresh "$PJ"; PATH="$TMP/no-mktemp:$PATH" wiz "$H0" "$ANS"
 [[ $rc -eq 1 ]] && has 'ERROR: mktemp -d failed' \
   && pass "no temporary directory stops the run" || fail "no temporary directory stops the run (rc=$rc): $out"
 
@@ -312,11 +314,19 @@ mkdir -p "$TMP/l114"
 r114="$( (
   # shellcheck disable=SC1091
   source "$SCRIPTS/project-init.sh"; set +eu
-  TMPDIR="$TMP/no-such-dir" proj_emit_launcher "$TMP/l114/runme.sh" l114; printf 'rc=%s' "$?"
+  mktemp() { return 1; }; proj_emit_launcher "$TMP/l114/runme.sh" l114; printf 'rc=%s' "$?"
 ) </dev/null 2>/dev/null )"
 [[ "$r114" == rc=1 && ! -e "$TMP/l114/runme.sh" ]] \
   && pass "proj_emit_launcher with no temporary directory fails and writes nothing" \
   || fail "proj_emit_launcher with no temporary directory fails and writes nothing: $r114"
+r114="$( (
+  # shellcheck disable=SC1091
+  source "$SCRIPTS/project-init.sh"; set +eu; mktemp() { :; }; emit_launcher() { printf 'to %s, ' "$1"; return 1; }
+  proj_emit_launcher "$TMP/l114/runme.sh" l114; printf 'rc=%s' "$?"
+) </dev/null 2>/dev/null )"
+[[ "$r114" == rc=1 && ! -e "$TMP/l114/runme.sh" ]] \
+  && pass "  … nor does it write into / with a mktemp that says nothing, and that all is well" \
+  || fail "  … nor does it write into / with a mktemp that says nothing: $r114"
 
 (( fails == 0 )) || { printf '%d failure(s)\n' "$fails"; exit 1; }
 printf 'All project-init wizard checks passed.\n'

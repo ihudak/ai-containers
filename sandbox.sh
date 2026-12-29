@@ -2593,7 +2593,7 @@ _ro_fifo_search() {
   # Made only when there is something to search, and its error names TMPDIR: a
   # stale one in your shell stopped every launch, unnamed (LNCH-14; T53).
   if (( ${#_fs_src[@]} )); then
-    ferr="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-find.XXXXXX" 2>/dev/null)" || {
+    ferr="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-find.XXXXXX" 2>/dev/null)" && [[ -n "$ferr" ]] || {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
@@ -2687,7 +2687,7 @@ _ro_fifo_search() {
   if (( ${#lt[@]} )); then
     left=$((_fs_deadline - SECONDS)); (( left > 0 )) || left=1; (( left <= 30 )) || left=30
     read -r -a ft <<< "$(_timeout_prefix "$left") "
-    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" || {
+    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" && [[ -n "$x" ]] || {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
@@ -2730,7 +2730,7 @@ _ro_fifo_search() {
     if [[ "$e" == file ]]; then (( ${#lf[@]} )) || continue; else (( ${#ld[@]} )) || continue; fi
     left=$((_fs_deadline - SECONDS)); (( left > 0 )) || left=1; (( left <= 30 )) || left=30
     read -r -a ft <<< "$(_timeout_prefix "$left") "
-    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" || {
+    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" && [[ -n "$x" ]] || {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
@@ -2901,7 +2901,7 @@ _fs_linked_in() {
   for _fl_k in "${_fl_on[@]}"; do
     if [[ -z "${_fs_ml_file[$_fl_k]:-}" ]]; then
       if [[ -z "$_fs_ml_dir" ]]; then
-        _fs_ml_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-names.XXXXXX" 2>/dev/null)" || {
+        _fs_ml_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-names.XXXXXX" 2>/dev/null)" && [[ -n "$_fs_ml_dir" ]] || {
           _fs_ml_dir=""
           printf 'ERROR: cannot make a temporary directory in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
           exit 1
@@ -7612,11 +7612,12 @@ _git_runs() {
 # de_DE, `٫` in ps_AF), and a record written in one locale did not match the
 # directory read in another (bugs review GIT-108; _git_id_same reads both).
 _git_ident() {
-  local i=""
+  local i="" _gi_to=""
   if (( _launcher_stat_gnu )); then i="$(LC_ALL=C stat -c '%d %i %.9W' -- "$1" 2>/dev/null)" || i=""
   else i="$(LC_ALL=C stat -f '%d %i %.9FB' -- "$1" 2>/dev/null)" || i=""; fi
   [[ -n "$i" ]] || i="?"
-  if [[ -L "$1" ]]; then i+=" -> $(readlink -- "$1" 2>/dev/null)"; fi
+  # With a mark behind the text, since a caller's $( ) takes the ends of line off that it ends in.
+  if [[ -L "$1" ]]; then _readlink_exact _gi_to "$1" 2>/dev/null || _gi_to=""; i+=" -> $_gi_to."; fi
   printf '%s' "$i"
 }
 
@@ -7874,7 +7875,7 @@ _ro_files_snapshot() {
     d="${f%/*}"; n="${f##*/}"; _case_flip o "$n"; o="$d/$o"
     [[ "$o" != "$f" && ! -L "$o" && "$o" -ef "$f" ]] || continue
     if [[ -z "$_ro_snap_dir" ]]; then
-      _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" || {
+      _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" && [[ -n "$_ro_snap_dir" ]] || {
         _ro_snap_dir=""
         printf 'WARNING: could not make a directory to keep the read-only git files in, so one the\n' >&2
         printf '         container writes under a name spelled in another case is not put back.\n' >&2
@@ -8261,9 +8262,9 @@ _ro_watch_say() {
       [[ -z "$to" ]] || goes+=("$(_term "$f") ($(_term "$to"))" "cat -v $(_q "$f")")
       [[ -z "$k" ]] || { run+=("$(_term "$f") ($(_term "$k"))"); look+=("cat -v $(_q "$f")"); }
     else
-      if [[ -L "$f" ]]; then k="a link to $(readlink -- "$f" 2>/dev/null)"
+      if [[ -L "$f" ]]; then _readlink_exact k "$f" 2>/dev/null || k=""; k="a link to $k"
       else k="$(${t[@]+"${t[@]}"} head -c 300 -- "$f" 2>/dev/null | tr -d '\0')" || k=""; fi
-      away+=("$(_term "$f") ($(_term "${k%$'\n'}"))")
+      away+=("$(_term "$f") ($(_term "$k"))")
     fi
   done
   trap 'exit 1' USR1
@@ -11216,9 +11217,9 @@ _copies_runme_note() {
 #   after the session are done with it (_launch_copies_give_back).
 
 # What this launch copies: each original as the launch resolved it, and its device and inode
-# at that moment (_launch_copies_same); its copy; and where the container has that. Only the
-# numbers in _copied_to have a copy.
-_copied_from=() _copied_id=() _copied_to=() _copied_at=()
+# at that moment (_launch_copies_same); its copy, and the device and inode of that; and where the
+# container has it. Only the numbers in _copied_to have a copy.
+_copied_from=() _copied_id=() _copied_to=() _copied_to_id=() _copied_at=()
 _copied_launchers=()    # the folder .ai-containers of each copy, for launcher_ro_overlay
 # By that folder, what the container gets in its place, to write in (copies_launcher); and by that,
 # where the container has it.
@@ -12023,6 +12024,7 @@ _launch_copies_make() {
     (( rc == 0 )) || exit 1
     _launch_copies_same "$i" "$had"
     _copied_to[i]="$COPIES_PATH"
+    _copied_to_id[i]="$(_launcher_dev_ino "$COPIES_PATH/.")" || _copied_to_id[i]=""
     listed+="${listed:+, }${COPIES_PATH##*/}"
     [[ -n "$had" ]] || added+="${added:+, }${COPIES_PATH##*/}"
     _launch_copies_for_container "$i" "$had"
@@ -12102,7 +12104,10 @@ _launch_copies_mount() {
     repos_used["${at#/workspace/}"]="${repos_used["${at#/workspace/}"]:-a copy}"
     _host_way_add "the copy" "${_copied_to[i]}" "${_copied_to[i]}"
     dir="${_copied_to[i]}/.ai-containers"
-    if [[ ! -e "$dir" && ! -L "$dir" ]] && ! mkdir -- "$dir" 2>/dev/null; then
+    # In that very folder (_hold), by its numbers: its path can be in other letters than on the disk,
+    # as somebody typed SANDBOX_COPIES_DIR, and by the path _hold would refuse that.
+    if [[ ! -e "$dir" && ! -L "$dir" ]] \
+       && ! ( [[ -n "${_copied_to_id[i]}" ]] && _hold "${_copied_to[i]}" "${_copied_to_id[i]}" && mkdir -- ./.ai-containers ) 2>/dev/null; then
       printf 'ERROR: %s cannot be made, so the agent could make it, with files in it that you\n' "$(_term "$dir")" >&2
       printf '       would launch; refusing the launch. Take another set: %s\n' "$(copies_again new)" >&2
       exit 1

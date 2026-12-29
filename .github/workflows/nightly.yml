@@ -445,14 +445,14 @@ jobs:
       # costs less coverage.
       #
       # IT_RUBY_VERSIONS (tests/integration/run.sh) defaults to
-      # 3.3.6,3.4.5, and the native variant compiles BOTH at container start —
+      # 3.3.14,3.4.13, and the native variant compiles BOTH at container start —
       # every one of 740/750/760 pays for this; 760's own 7600s budget is the
       # two-version cold-compile precedent (case 730) applied twice. If this job
       # routinely runs past ~75 minutes, or the Budget step below reports MIN
       # AVAILABLE on / during the tier below ~10000M, the lever is to set, on
       # this job:
       #   env:
-      #     IT_RUBY_VERSIONS: "3.4.5"
+      #     IT_RUBY_VERSIONS: "3.4.13"
       # and add `--exclude needs-multiruby` to the step below.
       #
       # The threshold names MIN AVAILABLE deliberately, and that is the figure

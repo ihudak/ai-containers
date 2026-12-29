@@ -1723,11 +1723,23 @@ elsewhere() {  # <world>: with a checkout whose git directory is vendor/lib/stor
 }
 elsewhere link_store; judge "$W"; expect "link: a checkout whose git directory is elsewhere in the copy is free" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
 walked "link: a checkout whose git directory is elsewhere in the copy is free"
-for f in FETCH_HEAD logs/refs/heads/main logs/refs/remotes/origin/main hooks/pre-commit lfs/objects/8e lfs/objects/8e/bb modules/x/FETCH_HEAD modules/objects/ab/x objects/ab info/sub/x; do
-  elsewhere "link_store_${f//\//_}"; mkdir -p "$(dirname "$W/vendor/lib/store/$f")"; rm -f "${W:?}/vendor/lib/store/$f"; ln -s "$TMP/victim" "$W/vendor/lib/store/$f"
+# (One folder of single objects that is there for certain: with one in its place ln would put the link into it.)
+id="$(git -C "$TMP/world" rev-parse HEAD)"; has="objects/${id:0:2}"
+[[ "$id" =~ ^[0-9a-f]{40,}$ && -d "$TMP/world.git/$has" ]] && pass "link: the premise: a clone has $has" || fail "link: the premise: no $has"
+for f in FETCH_HEAD logs/refs/heads/main logs/refs/remotes/origin/main hooks/pre-commit lfs/objects/8e lfs/objects/8e/bb modules/x/FETCH_HEAD modules/objects/ab/x objects/ab "$has" info/sub/x; do
+  elsewhere "link_store_${f//\//_}"; at="$W/vendor/lib/store/$f"; mkdir -p "$(dirname "$at")"
+  if [[ -d "$at" ]]; then mv "$at" "$TMP/was_${f//\//_}"; else rm -f "${W:?}/vendor/lib/store/$f"; fi
+  ln -s "$TMP/victim" "$at"
   judge "$W"; expect "link: in the git directory of one: $f" 'HEAD|.|main' "WORK|vendor/y|unread|\"vendor/lib/store/$f\" is a link*"
 done
 walked "link: in the git directory of one"
+# Not one in such a folder, in the place of a single object or by another name: git reads through it,
+# and where it would write that object it sets the date of the file at its end, but writes nothing there.
+elsewhere link_object; printf 'an object\n' > "$TMP/object"; id="$(git hash-object "$TMP/object")"; at="$W/vendor/lib/store/objects/${id:0:2}"; mkdir -p "$at"
+printf 'mine\n' > "$TMP/end"; ln -s "$TMP/end" "$at/${id:2}"; ln -s "$TMP/end.new" "$at/victim"; ln -s "$TMP/end.new" "$at/tmp_obj_000000"
+judge "$W"; expect "link: one in the place of a single object is not named" 'HEAD|.|main' 'HEAD|vendor/y|main' DONE
+g "$W/vendor/y" hash-object -w "$TMP/object"; is_end="$(cat "$TMP/end")"; rm -f "${TMP:?}/end"; g "$W/vendor/y" hash-object -w "$TMP/object"
+[[ "$is_end" == mine && ! -e "$TMP/end" && ! -e "$TMP/end.new" ]] && pass "link: since git writes nothing through it" || fail "link: git wrote through a link in objects/${id:0:2}: $is_end, $(cd "$TMP" && echo end*)"
 world link_separate; git init -q --separate-git-dir="$W/vendor/kept" "$W/vendor/z"; commit_in "$W/vendor/z" b.txt; g "$W/vendor/z" update-ref refs/remotes/origin/main main; g "$W/vendor/z" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; g "$W/vendor/z" remote add origin https://example.invalid/z.git
 git clone -q --bare --single-branch -b main "$W.git" "$W/ignored/b.git"; g "$W/ignored/b.git" update-ref refs/remotes/origin/main main; g "$W/ignored/b.git" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; g "$W/ignored/b.git" remote set-url origin https://example.invalid/b.git
 judge "$W"; expect "link: a separate git directory and a bare repository are free" 'HEAD|.|main' 'HEAD|vendor/z|main' DONE
@@ -1919,6 +1931,12 @@ for bad in '' "$W --ignored" "$W --ignored yesterday" "$W --ignored 5." "$W --ig
   [[ "$RC" == 1 && -z "$OUT" ]] && grep -q '^Usage:' "$TMP/err" && pass "arguments: refused, with the usage: '${bad/"$W"/<dir>}'" \
     || fail "arguments '$bad' (rc=$RC, out: $OUT)"
 done
+
+# A mktemp that says nothing, and that all is well, has made no folder.
+world no_folder; mkdir "$TMP/says_nothing"; printf '#!/bin/sh\nexit 0\n' > "$TMP/says_nothing/mktemp"; chmod +x "$TMP/says_nothing/mktemp"
+OUT="$(PATH="$TMP/says_nothing:$PATH" "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?
+[[ "$RC" == 1 && -z "$OUT" && "$(cat "$TMP/err")" == "copy-judge: cannot make a private directory" ]] && pass "no_folder: a mktemp that says nothing: nothing is judged" \
+  || fail "no_folder: a mktemp that says nothing (rc=$RC): $OUT; $(cat "$TMP/err")"
 
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then

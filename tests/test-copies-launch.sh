@@ -1709,6 +1709,25 @@ case_planted_launcher() {
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   has "planted_launcher: where somebody removed the copy's own, too" ai-containers.copyset=bookstore/1 "$twins/specs/.ai-containers:/workspace/specs/.ai-containers:rw"
   is "planted_launcher: which is there again, to mount at" yes "$([[ -d "$copy/specs/.ai-containers" ]] && echo yes)"
+  # In a set that has a folder of the container's own for it, and in one from before there were any.
+  # On a disk that does not tell them apart: with the folder for the copies typed in other letters.
+  for at in new old; do
+    [[ "${SETS%/*}/AI-CONTAINERS-COPIES" -ef "$SETS" ]] || { echo "SKIP: planted_launcher: a folder for the copies in other letters: this disk tells them apart"; break; }
+    rmdir "$copy/specs/.ai-containers"; [[ "$at" == new ]] || rm -rf "${twins:?}/specs" "${twins:?}.specs"
+    launch SANDBOX_COPIES=on SANDBOX_COPIES_DIR="${SETS%/*}/AI-CONTAINERS-COPIES" SPECS_PATH="$DEV/specs" restricted ..
+    is "planted_launcher: $at: also where SANDBOX_COPIES_DIR has other letters than the disk" "0 yes" "$RC $([[ -d "$copy/specs/.ai-containers" ]] && echo yes)"
+  done
+  # Another folder in the place of the copy, right when it is made: that one gets none.
+  for at in new old; do
+    rmdir "$copy/specs/.ai-containers"; mkdir "$TMP/theirs"
+    [[ "$at" == new ]] || rm -rf "${twins:?}/specs" "${twins:?}.specs"
+    printf '#!/usr/bin/env bash\nif [[ ( "${!#}" == ./.ai-containers || "${!#}" == %q ) && ! -L %q ]]; then command mv %q %q && ln -s %q %q; fi\nexec %q "$@"\n' \
+      "$copy/specs/.ai-containers" "$copy/specs" "$copy/specs" "$copy/specs.away" "$TMP/theirs" "$copy/specs" "$(type -P mkdir)" > "$TMP/bin/mkdir"; chmod +x "$TMP/bin/mkdir"
+    launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..; rm "$TMP/bin/mkdir"
+    is "planted_launcher: $at: the premise: another folder is in the copy's place by then" yes "$([[ -L "$copy/specs" ]] && echo yes)"
+    is "planted_launcher: $at: and nothing is made in it" "" "$(ls -A "$TMP/theirs")"
+    rm "$copy/specs"; mv "$copy/specs.away" "$copy/specs"; rm -rf "${TMP:?}/theirs"
+  done
 }
 
 # in_git: a world whose project keeps its launcher in git.

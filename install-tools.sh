@@ -125,7 +125,7 @@ install_repo_file() {
   local dest="${BIN_DIR}/${binary}" tmp
   # mktemp, not a predictable name: /tmp is shared, and a pre-existing symlink at
   # a guessable path would otherwise be written through.
-  if ! tmp="$(mktemp "${TMPDIR:-/tmp}/${binary}.XXXXXX")"; then
+  if ! tmp="$(mktemp "${TMPDIR:-/tmp}/${binary}.XXXXXX")" || [ -z "$tmp" ]; then
     echo "WARNING: could not create a temp file for ${name} — skipping." >&2
     return 0
   fi
@@ -248,7 +248,7 @@ install_url() {
   fi
 
   local work
-  if ! work="$(mktemp -d "${TMPDIR:-/tmp}/${binary}.XXXXXX")"; then
+  if ! work="$(mktemp -d "${TMPDIR:-/tmp}/${binary}.XXXXXX")" || [ -z "$work" ]; then
     echo "WARNING: could not create a temp dir for ${name} — skipping." >&2
     return 0
   fi

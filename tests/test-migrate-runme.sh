@@ -409,11 +409,12 @@ eout="$(mig "$e_link" "$e_ok")"; rc=$?
 # Fakes on PATH: an mktemp that fails, an mv that fails onto one named file.
 FAKE="$TMP/fakebin"; mkdir -p "$FAKE"
 real_mv="$(command -v mv)"; real_mktemp="$(command -v mktemp)"
-printf '#!/bin/sh\n[ -n "$FAKE_MKTEMP_FAIL" ] && exit 1\nexec "%s" "$@"\n' "$real_mktemp" > "$FAKE/mktemp"
+printf '#!/bin/sh\n[ -n "$FAKE_MKTEMP_FAIL" ] && exit 1\n[ -n "$FAKE_MKTEMP_QUIET" ] && exit 0\nexec "%s" "$@"\n' "$real_mktemp" > "$FAKE/mktemp"
 printf '#!/bin/sh\nfor a; do last="$a"; done\n[ -n "$FAKE_MV_FAIL" ] && [ "${last##*/}" = "$FAKE_MV_FAIL" ] && exit 1\nexec "%s" "$@"\n' "$real_mv" > "$FAKE/mv"
 chmod +x "$FAKE/mktemp" "$FAKE/mv"
 e_mk="$(mkproj e_mk < "$fat")"
 fails_with "a failed mktemp is an error" "$(PATH="$FAKE:$PATH" FAKE_MKTEMP_FAIL=1 mig "$e_mk")" "ERROR"
+fails_with "a mktemp that says nothing, and that all is well, is an error" "$(PATH="$FAKE:$PATH" FAKE_MKTEMP_QUIET=1 mig "$e_mk")" "ERROR: cannot make a temporary directory"
 e_big="$(mkproj e_big < "$fat")"
 head -c 16777217 /dev/zero > "$e_big/.ai-containers/sandbox.env"
 fails_with "a sandbox.env that cannot be read is an error" "$(mig "$e_big")" "cannot read"

@@ -48,8 +48,8 @@ while IFS= read -r line || [[ -n "$line" ]]; do
       # beats a JDK silently dropped) and what to complete is said, here and on the
       # console (bugs review PRJ-8).
       if [[ -n "$merged" ]]; then
-        printf '# migrated from openjdk-<N>=ON: set full versions, e.g. openjdk=21.0.11\n' >> "$tmp"
-        printf 'NOTE: %s: migrated to openjdk=%s; set full versions (e.g. 21.0.11) before the next build.\n' "$file" "$merged" >&2
+        printf '# migrated from openjdk-<N>=ON: set full versions, as sdk list java has them, e.g. openjdk=25.0.5.1+2\n' >> "$tmp"
+        printf 'NOTE: %s: migrated to openjdk=%s; set full versions (as sdk list java has them, e.g. 25.0.5.1+2) before the next build.\n' "$file" "$merged" >&2
       fi
       printf 'openjdk=%s\n' "$merged" >> "$tmp"
       inserted=1

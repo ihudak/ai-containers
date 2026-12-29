@@ -517,6 +517,13 @@ expect_rc "TST-38 PHASES=\"[5]\" is refused as a phase name, not globbed to a fi
 grep -qF 'names phase [5]' "$TMP/out.log" \
   && pass "TST-38 PHASES=\"[5]\": named as it was written" || fail "TST-38 PHASES=\"[5]\": named as it was written"
 
+# A mktemp that says nothing, and that all is well: the suite under a symlinked
+# TMPDIR did not run, and phase 5 PASSED.
+r="$(mk_repo 0)"; printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"
+expect_rc "phase 5: a mktemp that says nothing fails it" 1 "$(run_verify "$r" 5)"
+rm -f "$TMP/bin/mktemp"
+grep -qF 'mktemp -d failed' "$TMP/out.log" && pass "phase 5: a mktemp that says nothing: why is said" || fail "phase 5: a mktemp that says nothing: why is said"
+
 # The empty case is NOT affected — ${PHASES:-4 5 6 7} must still default cleanly
 # to every real phase this script has (on Linux, which tests/lib-verify-repo.sh
 # fakes `uname -s` as; macOS's 4 5 7 is checked near the end, GAP-32), with no phase_fail firing for a
@@ -1515,6 +1522,14 @@ grep -q 'up to 4 workers on macOS' "$TMP/out.log" \
   && grep -q 'running project.sh with oracle selection, as CI does (jobs=4, timeout=600)' "$TMP/out.log" \
   && pass "phase 6: … and on the Darwin branch" \
   || fail "phase 6: … and on the Darwin branch -- got: $(grep -m1 'running project.sh' "$TMP/out.log")"
+
+# A mktemp that says nothing, and that all is well: each pass says that it has no log.
+printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"
+rm -f "$TMP/p6-argv.txt"; expect_rc "phase 6: a mktemp that says nothing fails it" 1 "$(run_verify "$r" 6 P6_ARGV="$TMP/p6-argv.txt")"
+rm -f "$TMP/bin/mktemp"
+[[ "$(grep -c 'PHASE 6 FAILED.*mktemp failed' "$TMP/out.log")" == 3 && ! -s "$TMP/p6-argv.txt" ]] \
+  && pass "phase 6: … and none of the three passes runs, each saying why" \
+  || fail "phase 6: … and none of the three passes runs, each saying why -- runs: $(tr '\n' ';' < "$TMP/p6-argv.txt" 2>/dev/null); $(grep 'FAILED' "$TMP/out.log" | tr '\n' ' ')"
 
 # The passes are independent: a corpus run that fails still lets project.sh and
 # the deep pass run and be scored, and every log is kept, each named, nothing

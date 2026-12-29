@@ -35,7 +35,10 @@ mkdir -p "$L354" "$M354" && printf 'mine\n' > "$M354/profile" && "${G[@]}" init 
   && cp "$L354/a/.git/HEAD" "$L354/nw/.git/HEAD" \
   || { printf 'SCAFFOLD-FAILED: G354\n'; exit 1; }
 go354
-[[ "$LAUNCH_RC" == 0 && "$(of354 "$L354/nw/.git" "$note354")" == *"refs -> $L354/a/.git/refs"* && "$(of354 "$L354/nw/.git" "$note354")" == *', and '[1-9]' more)' ]] \
+# Six lie right in it and five are named: which five is the order in which the file system lists them.
+a354="$(of354 "$L354/nw/.git" "$note354")" named354=0
+for x in config refs objects info hooks packed-refs; do [[ "$a354" != *"$x -> $L354/a/.git/$x,"* ]] || named354=$(( named354 + 1 )); done
+[[ "$LAUNCH_RC" == 0 && "$named354" == 5 && "$a354" == *', and 2 more)' ]] \
   && pass "G354 a launch names the links it finds in a .git, with where they lead" \
   || fail "G354 the first launch (rc=$LAUNCH_RC; $(tr '\n' ' ' <<<"$note354" | cut -c1-700))"
 [[ -z "$(of354 "$L354/a/.git" "$note354")" && -z "$(of354 "$L354/old/.git" "$note354")" && -z "$warn354" ]] \
@@ -237,14 +240,17 @@ if [[ -z "$back355" ]]; then
   [[ "$("${G[@]}" -C "$D355/p" config core.pager)" == new ]] && grep -qxF "           cat -v $D355/p/.git/config" "$ERR" \
     && pass "G355 … nothing is put back, since it can be yours, and the command to look at it is there" || fail "G355 put back, or no command"
   printf 'gitdir: %s\n' "$D355/p/.git/worktrees/w" > "$D355/w/.git"
-  FAKE_SESSION='cd "$D355" && cp p/.git/config n && rm p/.git/config && ln -s ../../n p/.git/config' go355
+  FAKE_SESSION='cd "$D355" && cp p/.git/config n && rm p/.git/config && ln -s ../../n p/.git/config \
+    && nl="$(printf "\nx")" && ln -sfn "/elsewhere${nl%x}" w/.git' go355
   [[ "$(grep -F "           $D355/p/.git/config (" <<<"$warn355")" == *'(a link, or no file any more)' ]] && pass "G355 … a link in the place of the config" \
     || fail "G355 a link for a config ($(tr '\n' ' ' <<<"$warn355" | cut -c1-500))"
+  [[ "$(grep -F "           $D355/w/.git (" <<<"$away355")" == *'(a link to /elsewhere?)' ]] && pass "G355 … and one for a .git file, by its whole text" \
+    || fail "G355 a link for a .git file ($(tr '\n' ' ' <<<"$away355" | cut -c1-500))"
 fi
 # A file in the place of a folder .git, as the host's git submodule absorbgitdirs puts it there: the
 # settings cannot be put back, and what comes after that is checked all the same.
 FAKE_SESSION='cd "$D355" && mv q/.git moved && printf "gitdir: ../moved\n" > q/.git && git init -q made && git -C made config core.fsmonitor ./x' go355
-[[ "$LAUNCH_RC" == 0 ]] && grep -qF "           $D355/made/.git (config: core.fsmonitor)" "$ERR" && { [[ -z "$back355" ]] || grep -qF 'could NOT be put back' "$ERR"; } \
+[[ "$LAUNCH_RC" == 0 ]] && grep -qF "           $D355/made/.git (config: core.fsmonitor)" "$ERR" && { [[ -z "$back355" ]] || grep -qF "WARNING: $D355/q/.git is not the folder that it was at launch" "$ERR"; } \
   && pass "G355 a .git folder that became a file while the container ran ends no launch, and keeps no check from its turn" \
   || fail "G355 a .git folder that became a file (rc=$LAUNCH_RC; stderr ends: $(tail -4 "$ERR" | tr '\n' ' ' | cut -c1-500))"
 rm -rf "$D355"

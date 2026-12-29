@@ -614,7 +614,7 @@ esac
 
 out="$(bash "$TMP/callfn.sh" variant_overrides native)"
 case "$out" in
-  *db-clients=pg,mysql,mongo*imagemagick=ON*wkhtmltopdf=ON*playwright=ON*postgres=ON*ruby=3.3.6,3.4.5*)
+  *db-clients=pg,mysql,mongo*imagemagick=ON*wkhtmltopdf=ON*playwright=ON*postgres=ON*ruby=3.3.14,3.4.13*)
     pass "variant native carries the KEEP_BUILD_TOOLCHAIN components, playwright, postgres and both rubies" ;;
   *) fail "variant native overrides — got: $out" ;;
 esac
@@ -1076,7 +1076,7 @@ case "$probe_out" in *rc=1*) pass "multiruby is absent with one version" ;;
                      *)      fail "multiruby is absent with one version ($probe_out)" ;; esac
 
 # An empty IT_RUBY_VERSIONS is not a reachable state to probe here: run.sh's own
-# top-level `IT_RUBY_VERSIONS="${IT_RUBY_VERSIONS:-3.3.6,3.4.5}"` normalises it at
+# top-level `IT_RUBY_VERSIONS="${IT_RUBY_VERSIONS:-3.3.14,3.4.13}"` normalises it at
 # source time — which runs whether run.sh is executed OR sourced, since the
 # IT_SOURCE_ONLY early return sits far below that line — and probe_multiruby is
 # only ever reached via detect_caps, after that normalisation (or after

@@ -240,7 +240,7 @@ process_project() {
 # One private directory for the run's temporary files, made before any project:
 # with none to be had, every project's engine copy was reported as an old one and
 # SKIPped, and the run exited 0 (PRJ-21). Removed only by the process that made it.
-work="$(mktemp -d)" || { printf 'ERROR: cannot make a temporary directory; nothing was converted.\n' >&2; exit 1; }
+work="$(mktemp -d)" && [[ -n "$work" ]] || { printf 'ERROR: cannot make a temporary directory; nothing was converted.\n' >&2; exit 1; }
 work_owner="$BASHPID"
 trap '[[ "$BASHPID" == "$work_owner" ]] && rm -rf "$work"' EXIT
 

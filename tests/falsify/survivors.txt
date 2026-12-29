@@ -772,14 +772,15 @@ start-services.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
 start-services.sh:return-flip:9964d31aceb35290ba79305d6a1ad631e7f12592
 start-services.sh:return-flip:ea514b3cc511010229b94af3a289b8a689725cd8
 start-services.sh:return-flip:0ef8c6b19c1b3c9a66eb9da92260a26f5131c6d1
-start-services.sh:return-flip:7e5bf7e6c027b98594f847c3eb39610a0731f9f0
+start-services.sh:return-flip:e321e751fb199d4c43790d818f2392ffb586830c
   [[ "$name" =~ $NAME_RE && ... ]] || return 0      (prepare_one)
   load_adapter "$name" || exit 0                    (prepare_one, in a subshell)
   [[ -n "$(svc_installed_version)" ]] || exit 0     (prepare_one, in a subshell)
   `return 0` closing prepare_one, the bad-name and unknown-name skips and the
   end of start_one
   `exit 0` after the load-failure, incomplete-adapter and missing-server
-  warnings, and after a failed `mktemp`, all in start_one's subshell
+  warnings, and after a `mktemp` that failed or said nothing, all in
+  start_one's subshell
   damaged:  every `0` above becomes `1`.
   EQUIVALENT: no test could kill these, because nothing reads the status they
   change. The script sets `set -uo pipefail` and deliberately NOT `-e`;
@@ -1274,12 +1275,12 @@ project.sh:logic-flip:dce541e32317dab6fb53d6cb85a38426554151dc
     named", the EXTRA_MOUNTS rewrites of mv).
 
 GROUP: project.sh — _prj_mv_to's mv -T probe, which only GNU mv passes
-project.sh:cond-negate:02464449e8227e071306cc8e843cc8030daeb711
+project.sh:cond-negate:1ab8dc8191d3604b42b2d91f81bf1cccb8b85aaa
 project.sh:cond-negate:ce4851725ffebf471a63a4ff0e22bddf0e448412
 project.sh:logic-flip:ce4851725ffebf471a63a4ff0e22bddf0e448412
-    if d="$(mktemp -d)"; then                  (_prj_mv_to)
+    if d="$(mktemp -d)" && [[ -n "$d" ]]; then  (_prj_mv_to)
       if mkdir "$d/a" && mv -T "$d/a" "$d/b" 2>/dev/null && [[ -d "$d/b" && ! -e "$d/a" ]]; then _prj_mv_T=1; fi
-  damaged:  `if ! d="$(mktemp -d)"`, so the probe never runs, _prj_mv_T stays
+  damaged:  `if ! d="$(mktemp -d)"` or `! -n "$d"`, so the probe never runs, _prj_mv_T stays
     0 and every move is a plain mv; the probe's temporary directory, made but
     not entered, is not removed. In the probe itself: `! mkdir` and the first
     `&&` made `||` (`mkdir … || mv -T …`), which never run mv -T, and

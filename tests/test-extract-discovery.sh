@@ -872,7 +872,7 @@ fi
 without_timeout() {
   local p
   mkdir "$1" || return 1
-  for p in /usr/bin/* /bin/* "$(command -v bash)"; do
+  for p in "$(command -v bash)" /usr/bin/* /bin/*; do       # that one first: a Mac's own is too old
     case "${p##*/}" in timeout|gtimeout|gnutimeout) continue ;; esac
     [[ -e "$1/${p##*/}" ]] || ln -s "$p" "$1/${p##*/}"
   done
@@ -952,6 +952,16 @@ if [[ "$RC" -eq 0 && "$OUT" != *"$ESC"* && "$OUT" == *'  evil?]0;owned?.example.
   pass "a hostname holding control characters is printed rendered, never raw (RT-16)"
 else
   fail "a hostname with an escape (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
+fi
+
+# A mktemp that says nothing, and that all is well: the lists were copied to /.
+T="$(fresh)"; reset_run_env
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
+run_in "$T" "$T/launch"
+if [[ "$RC" -ne 0 && "$OUT" == *"ERROR: cannot make a temporary directory."* && "$OUT" != *"not read."* ]]; then
+  pass "a mktemp that says nothing ends the run, and that is said"
+else
+  fail "a mktemp that says nothing (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
 fi
 
 printf '\n%s\n' "----------------------------------------"

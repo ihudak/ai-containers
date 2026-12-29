@@ -88,7 +88,7 @@ open_project() {
     printf 'There are no copies of %s\nin %s yet. With SANDBOX_COPIES=on in\nsandbox.local.env each of its containers works in copies of its own.\n' "$(_ac_term "${_here%/*}")" "$(_ac_term "$dir")"
     return 1
   fi
-  scratch="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-copies.XXXXXX")" || exit 1
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-copies.XXXXXX")" && [[ -n "$scratch" ]] || { error "cannot make a temporary directory; nothing was looked at."; exit 1; }
   # A terminal that is closed sends more than one signal, and each can come at any moment, also
   # while this ends. So each of them runs the clean-up from its beginning.
   trap clean_up EXIT

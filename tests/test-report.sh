@@ -573,6 +573,13 @@ LC_ALL="$(p_utf8)" run "$LATB/ai-containers-report.sh"
 [[ "$OUT" == *"2 registered project(s)."* ]] && pass "a project behind a path in Latin-1 is in the report" \
   || fail "a project behind a path in Latin-1 (rc=$RC): $(LC_ALL=C cat -v <<<"$OUT")"
 
+# A mktemp that says nothing and ends with 0, as on a full disk, has made nothing. Without a file to
+# note it in, a project registered twice went unsaid, or the registry had no projects.
+mkdir "$TMP/quiet"; printf '#!/bin/sh\nexit 0\n' > "$TMP/quiet/mktemp"; chmod +x "$TMP/quiet/mktemp"
+PATH="$TMP/quiet:$PATH" run bash "$LATB/ai-containers-report.sh" </dev/null
+[[ "$RC" == 1 && "$OUT" == "ai-containers-report.sh: cannot make a temporary file" ]] && pass "a mktemp that says nothing: no report, which is said" \
+  || fail "a mktemp that says nothing (rc=$RC): $OUT"
+
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then
   printf 'test-report.sh: all checks passed\n'; exit 0

@@ -185,7 +185,7 @@ rm -rf "$TMP/cl"
 # directory) survived every test; so did one in the BSD stat branch, which only
 # a Mac runs (GAP-2's slice 2; sandbox.sh: `_git_ident()`). Checked on the function,
 # the BSD branch with a stat that answers as BSD's does.
-load_fn _git_ident
+load_fn _git_ident; load_fn _readlink_exact
 mkdir -p "$TMP/id107/d" "$TMP/id107/bin"; ln -s d "$TMP/id107/l"
 cat > "$TMP/id107/bin/stat" <<'STAT'
 #!/bin/sh
@@ -196,9 +196,13 @@ chmod +x "$TMP/id107/bin/stat"
 # This host's own stat first, probed as sandbox.sh probes it.
 if stat -c '%i' / >/dev/null 2>&1; then _launcher_stat_gnu=1; else _launcher_stat_gnu=0; fi
 i107d="$(_git_ident "$TMP/id107/d")"; i107l="$(_git_ident "$TMP/id107/l")"
-[[ -n "$i107d" && "$i107d" != '?'* && "$i107d" != *'->'* && "$i107l" == *' -> d' ]] \
+[[ -n "$i107d" && "$i107d" != '?'* && "$i107d" != *'->'* && "$i107l" == *' -> d.' ]] \
   && pass "G107 a link's identity carries its target, a directory's does not" \
   || fail "G107 identities (directory: '$i107d'; link: '$i107l')"
+# By the text alone, where stat says nothing.
+ln -s $'d\n' "$TMP/id107/n"; i107n="$(stat() { return 1; }; _git_ident "$TMP/id107/n"; printf '|'; _git_ident "$TMP/id107/l")"
+[[ "$i107n" == $'? -> d\n.|? -> d.' && "$(_git_ident "$TMP/id107/n")" == *$' -> d\n.' ]] && pass "G107 … byte for byte, an end of line at its end too" \
+  || fail "G107 a target that ends in a newline ($(printf '%q' "$i107n"))"
 _launcher_stat_gnu=0; i107b="$(PATH="$TMP/id107/bin:$PATH" _git_ident "$TMP/id107/d")"
 [[ "$i107b" == '7 8 9.000000001' ]] \
   && pass "G107 with BSD's stat, the identity is what stat -f printed" \
