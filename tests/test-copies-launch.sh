@@ -622,7 +622,7 @@ case_another_user() {
   local other=$(( AGENT + 1 )) how
   if [[ "$OSTYPE" == darwin* ]]; then
     launch SPECS_PATH="$DEV/specs" SANDBOX_COPIES=on SANDBOX_UID="$other" restricted ..
-    is "another_user: on a Mac the file sharing shows each its own, so nothing is refused" "0 bookstore specs" "$RC $(ls "$SETS/bookstore/1" | tr '\n' ' ' | sed 's/ $//')"
+    is "another_user: on a Mac the file sharing shows each its own, so nothing is refused" "0 bookstore specs" "$RC $(copies_in "$SETS/bookstore/1" | tr '\n' ' ' | sed 's/ $//')"
     return
   fi
   for how in SANDBOX_COPIES=on SANDBOX_COPIES=specs "--copy new"; do
