@@ -52,7 +52,7 @@ for n in "tr " "c:o,n" $'cr\r\nlf'; do
   mkdir -p "$grp/$n/.ai-containers"
   printf '#!/usr/bin/env bash\n' > "$grp/$n/.ai-containers/sandbox.sh"
   : > "$grp/$n/.ai-containers/sandbox-common.sh"
-  printf 'marker-%s\n' "$n" > "$grp/$n/.ai-containers/MARKER"
+  printf 'marker-%s\n' "${n//[$'\r\n']/}" > "$grp/$n/.ai-containers/MARKER"     # what is read back has no line end
 done
 printf 'marker-proj\n'  > "$grp/proj/.ai-containers/MARKER"
 printf 'marker-other\n' > "$grp/other/.ai-containers/MARKER"
@@ -78,7 +78,7 @@ assert_not_writable "$IT_CID" /workspace/grp/other/.ai-containers
 assert_agent_reads  "$IT_CID" "/workspace/grp/odd,name/.ai-containers/MARKER" marker-odd
 assert_not_writable "$IT_CID" "/workspace/grp/odd,name/.ai-containers"
 for n in "tr " "c:o,n" $'cr\r\nlf'; do
-  assert_agent_reads  "$IT_CID" "/workspace/grp/$n/.ai-containers/MARKER" "marker-$n"
+  assert_agent_reads  "$IT_CID" "/workspace/grp/$n/.ai-containers/MARKER" "marker-${n//[$'\r\n']/}"
   assert_not_writable "$IT_CID" "/workspace/grp/$n/.ai-containers"
 done
 assert_writable     "$IT_CID" /workspace/grp

@@ -8066,7 +8066,8 @@ _copy_lock() {
     # Each in its folder (_hold): by path, a link there would have another repository's settings locked.
     for f in ${lock[@]+"${lock[@]}"}; do
       way="$(if _hold "${f%/*}" "${_ro_snap_id[${f%/*}]:-}"; then LC_ALL=C /usr/bin/chflags -h uchg "./${f##*/}" 2>&1
-             else echo "$f is no longer what was checked"; false; fi)" || { why="${way%%$'\n'*}"; why="${why:-chflags failed}"; }
+             else echo "$f is no longer what was checked"; false; fi)" \
+        || [[ -n "$why" ]] || { why="${way%%$'\n'*}"; way="./${f##*/}"; why=${why/"$way"/"$f"}; why="${why:-chflags failed}"; }
     done
   fi
   [[ -n "$why" ]] || return 0
@@ -10827,7 +10828,7 @@ run_container() {
         # container had that; by --mount it refuses, in words that do not say why.
         _vk="$_vsrc|$_vdst"
         if (( _vm_on )) && [[ -n "${_host_verified[$_vk]:-}" && "${_vm_di[$_vsrc]:-}" == N ]]; then
-          printf 'ERROR: %s is not shared with the machine of Colima, in which docker runs, so no\n' "$(_term "$_vsrc")" >&2
+          printf 'ERROR: %s is not shared with the machine of Colima, where docker is, so no\n' "$(_term "$_vsrc")" >&2
           printf '       container can have it; refusing the launch. Add its folder to `mounts` in the settings of\n' >&2
           printf '       Colima (colima stop, then colima start --edit), or leave it out of this launch.\n' >&2
           exit 1
