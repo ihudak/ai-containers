@@ -5090,6 +5090,11 @@ _win_path() {
 # that are (_wm_win), and the procfs mounts other than / (_wm_proc, for
 # _walk_perproc_step); _wm_ok=1 if read. Mount points are unescaped as the
 # kernel escapes them (\040, \011, \012, \134).
+# The list is taken in one go: `read` goes back to the end of each line, and the
+# kernel then writes the list anew from its beginning. Docker Desktop in WSL
+# keeps a mount for each folder that a container was given while it runs, also
+# once the container is gone, and with 5000 of them that took 49 s at every
+# launch (measured; now half a second).
 # shellcheck disable=SC2120  # [mountinfo] is the tests' (G345); the launcher reads its own
 _win_mounts() {
   [[ -z "${_wm_ok:-}" ]] || return 0
@@ -5097,12 +5102,19 @@ _win_mounts() {
   _wm_ok=0; _wm_mp=(); _wm_is=(); _wm_win=(); _wm_proc=(); _wm_wsl=0
   case "$(cat /proc/sys/kernel/osrelease 2>/dev/null)" in *[Mm]icrosoft*|*WSL*) _wm_wsl=1 ;; esac
   [[ -r "$_wm_src" ]] || return 0
-  local _wm_l _wm_p _wm_t _wm_o _wm_j
-  local -a _wm_f
-  while IFS= read -r _wm_l; do
-    IFS=' ' read -r -a _wm_f <<< "$_wm_l"
-    _wm_p="${_wm_f[4]:-}"; _wm_p="${_wm_p//\\040/ }"; _wm_p="${_wm_p//\\011/$'\t'}"
-    _wm_p="${_wm_p//\\012/$'\n'}"; _wm_p="${_wm_p//\\134/\\}"
+  local _wm_l _wm_p _wm_t _wm_o _wm_j LC_ALL=C IFS=' '
+  local -a _wm_lines=() _wm_f
+  mapfile -t _wm_lines < "$_wm_src"
+  local -; set -f                  # until this returns: a word of a line is no pattern
+  for _wm_l in ${_wm_lines[@]+"${_wm_lines[@]}"}; do
+    # <id> <parent> <device> <root> <mount point> <options> [<more>…] - <type> <source> <options>
+    # shellcheck disable=SC2206  # by words, which is what a line is
+    _wm_f=($_wm_l)
+    _wm_p="${_wm_f[4]:-}"
+    if [[ "$_wm_p" == *\\* ]]; then
+      _wm_p="${_wm_p//\\040/ }"; _wm_p="${_wm_p//\\011/$'\t'}"
+      _wm_p="${_wm_p//\\012/$'\n'}"; _wm_p="${_wm_p//\\134/\\}"
+    fi
     for ((_wm_j = 6; _wm_j < ${#_wm_f[@]}; _wm_j++)); do [[ "${_wm_f[_wm_j]}" != - ]] || break; done
     _wm_t="${_wm_f[_wm_j+1]:-}"; _wm_o=",${_wm_f[_wm_j+3]:-},"
     _wm_mp+=("$_wm_p")
@@ -5114,7 +5126,7 @@ _win_mounts() {
     esac
     [[ "${_wm_is[-1]}" == 0 ]] || _wm_win+=("$_wm_p")
     [[ "$_wm_t" != proc || "$_wm_p" == / ]] || _wm_proc+=("$_wm_p")
-  done < "$_wm_src"
+  done
   _wm_ok=1
 }
 

@@ -104,6 +104,14 @@ directory.
   This was so in every release so far. To have it, update this repository and run `./sync-to-projects.sh`. If git
   says the sentence above in one of your repositories, no container is running, and
   both are empty folders: `rmdir .git/commondir .git/config.worktree`.
+- **On Windows with Docker Desktop, launches no longer get slower during the day.**
+  While Docker Desktop runs, it keeps an entry in WSL's list of mounts for each
+  folder that a container was given, also once the container is gone. The launcher
+  read this list in a way that takes much longer the longer the list is: with 5,000
+  entries, 49 seconds at each launch, before anything was said. Now it is half a
+  second. So since v0.12.0, and on every Linux with that many mounts. To have it,
+  update this repository and run `./sync-to-projects.sh`; it holds from the next
+  launch, with no build of its own.
 - **With Colima, a launch says so when a folder is not shared with Colima's
   machine.** The container got an empty folder in its place, without a word. Such a
   launch is refused now, and the message names the folder and how to share it.

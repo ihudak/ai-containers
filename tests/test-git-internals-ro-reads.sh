@@ -1472,6 +1472,28 @@ o137="$(LC_ALL=C bash -c 'set -euo pipefail; source "$1"; _u8_loc=-; _cfl_made="
   || fail "G137 no UTF-8 locale (got: $(printf '%q' "$o137"); warnings: $(grep -c 'WARNING' "$TMP/e137"))"
 rm -f "$fns137" "$TMP/e137"
 
+# ── G357: a long list of mounts is read in one go ────────────────────────────
+# `read` goes back to the end of each line, and for a file of /proc the kernel
+# then writes all of it anew: with Docker Desktop's 5000 mounts in WSL each
+# launch took 49 s for that. A list as long that needs no mounts is the one of a
+# process with many mappings: line by line it takes more than 20 s.
+if [[ "$OSTYPE" == linux* ]] && command -v python3 >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+  python3 -c 'import mmap, time
+keep = [mmap.mmap(-1, 4096, prot=mmap.PROT_READ if i % 2 else mmap.PROT_READ | mmap.PROT_WRITE) for i in range(12000)]
+print("ready", flush=True); time.sleep(120)' > "$TMP/ready357" 2>/dev/null & p357=$!
+  for (( i357 = 0; i357 < 200; i357++ )); do [[ ! -s "$TMP/ready357" ]] || break; sleep 0.05; done
+  n357="$(wc -l < "/proc/$p357/maps")"
+  awk 'index($0, "_win_mounts() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh" > "$TMP/fns357"
+  o357="$(timeout 10 bash -c 'set -euo pipefail; source "$1"; _win_mounts "$2"; echo "$_wm_ok ${#_wm_mp[@]}"' _ "$TMP/fns357" "/proc/$p357/maps" 2>&1)"; rc357=$?
+  kill "$p357"; wait "$p357" 2>/dev/null
+  if (( ${n357:-0} < 10000 )); then printf 'SCAFFOLD-FAILED: G357: a list of %s lines\n' "$n357"; exit 1; fi
+  [[ "$rc357 $o357" == "0 1 $n357" ]] \
+    && pass "G357 a list of $n357 mounts is read whole, and in less than 10 s" \
+    || fail "G357 a list of $n357 mounts (status $rc357, got: ${o357:0:200})"
+else
+  pass "G357 skipped: it takes Linux, python3 and timeout"
+fi
+
 # ── G138: which mounts are Windows's, from mountinfo ─────────────────────────
 # _win_mounts, _win_fs and _win_path on a mountinfo of the test's own (its path
 # swapped into a copy of the functions; the launcher reads the kernel's): the
