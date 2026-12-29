@@ -496,8 +496,8 @@ if [[ "$SYSTEM" == linux ]]; then
     is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of $f. |" "$RC ${ERR%%If*}|$(ls -A "${D%/*}")"
   done
   # A link to one is not that home, and an agent can make it.
-  ln -s "$far/Users/me" "$far/Users/me/dev/project/a-link"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
-  is "wsl: a link to such a home is none" 0 "$RC"; rm "$far/Users/me/dev/project/a-link"
+  ln -s "$far/Users/me" "$far/Users/me/dev/project/a-link"; ln -s "$far/Users" "$far/Users/me/dev/project/Users"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
+  is "wsl: a link to such a home is none" 0 "$RC"; rm "$far/Users/me/dev/project/a-link" "$far/Users/me/dev/project/Users"
   mkdir "$TMP/project"; : > "$TMP/project/NTUSER.DAT"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$TMP/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
   is "wsl: a file of that name elsewhere is no such home" 0 "$RC"; rm -r "${TMP:?}/project"
   # The user's git settings are those of Windows, by a link, by an include, by a variable, and
