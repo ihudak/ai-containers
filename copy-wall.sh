@@ -592,16 +592,30 @@ covered() {
     done
   done
 }
-# settings_files: the files that git has the user's settings from, and those that they name for
-# git's own use, each with a NUL behind it.
+# settings_files: the user's own files of git settings, what they include, and the two files that
+# they name for git's own use, each with a NUL behind it. Only by the user's own: an included one
+# can lie in a repository, where an agent writes it, and what it names is not looked at.
 settings_files() {
-  local origin entry last="" to
-  while LC_ALL=C IFS= read -r -d '' origin && LC_ALL=C IFS= read -r -d '' entry; do
-    if [[ "$origin" == file:* && "$origin" != "$last" ]]; then last="$origin"; printf '%s\0' "${origin#file:}"; fi
-    case "${entry%%$'\n'*}" in core.excludesfile|core.attributesfile) to="${entry#*$'\n'}" ;; *) continue ;; esac
-    [[ "$to" != \~/* ]] || to="$HOME/${to:2}"
-    printf '%s\0' "$to"
-  done < <(GIT_DIR=/dev/null git config --list --includes --show-origin -z 2>/dev/null)
+  local file entry to
+  local -a own=("$HOME/.gitconfig" "${XDG_CONFIG_HOME:-$HOME/.config}/git/config")
+  [[ -z "${GIT_CONFIG_GLOBAL:-}" ]] || own=("$GIT_CONFIG_GLOBAL")
+  for file in "${own[@]}" "${GIT_CONFIG_SYSTEM:-}"; do
+    [[ -f "$file" ]] || continue
+    printf '%s\0' "$file"
+    while LC_ALL=C IFS= read -r -d '' entry; do
+      to="${entry#*$'\n'}"
+      case "$to" in \~/*) to="$HOME/${to:2}" ;; /*) ;; *) [[ "$entry" == include* ]] || continue; to="${file%/*}/$to" ;; esac
+      printf '%s\0' "$to"
+    done < <(GIT_DIR=/dev/null git config --file "$file" --no-includes -z --get-regexp '^(include(if\..*)?\.path|core\.(excludesfile|attributesfile))$' 2>/dev/null)
+  done
+}
+# a_key <path>: whether it lies on a drive of Windows where logins usually do, or could: by the
+# names that are closed in a home, in whatever letters, and what Windows has as a short name.
+a_key() {
+  local name
+  [[ ! "$1/" =~ ~[0-9]+[./] ]] || return 0
+  for name in "${HIDDEN[@]}" AppData; do [[ "${1,,}/" != */"${name,,}"/* ]] || return 0; done
+  return 1
 }
 # mounts <program> [<argument>…]: what there is inside: the system, what the user's PATH and
 # home name, and what a repository can lie in. Not /run and not /var, where a system keeps
@@ -636,9 +650,11 @@ mounts() {
     done
   done
   # In WSL many a ~/.gitconfig leads to that of Windows: that file, and not what lies beside it.
-  while LC_ALL=C IFS= read -r -d '' entry; do
-    [[ "$entry" == /* ]] && physical "$entry" folder && [[ -f "$folder" ]] && ! within "$folder" ${SHUT[@]+"${SHUT[@]}"} || continue
-    for path in "$entry" "$folder"; do within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || mount_ro "$path"; done
+  # Docker gets the place that was looked at, since a link can lead elsewhere by then.
+  [[ -z "$WSL" ]] || while LC_ALL=C IFS= read -r -d '' entry; do
+    [[ "$entry" == /* ]] && physical "$entry" folder && [[ -f "$folder" ]] && of_windows "$folder" && ! again "$folder" \
+      && ! a_key "$folder" && ! within "$folder" ${SHUT[@]+"${SHUT[@]}"} || continue
+    for path in "$entry" "$folder"; do within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || mount_ro "$path" "$folder"; done
   done < <(settings_files)
   covered
   # On top of that what is at work in there.
