@@ -95,9 +95,9 @@ for how in 1 0; do
   mine; printf '#!/bin/sh\nexit %s\n' "$how" > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; hash -r
   refuses "  … and where no temporary folder can be made (mktemp ends with $how, and says nothing)" "Nothing was changed." "$A" "$N" --keep-workdir --yes
   # With no such folder there is none to read into or write to: not / either.
-  for f in 'prj_env_change "$A/.ai-containers" SANDBOX_WORKDIR /x' '_prj_launcher_anew "$A/.ai-containers" x check'; do
-    said="$( ( cd "$TMP" && source "$P" && _prj_load_init && eval "$f" ) 2>&1 )"; rc=$?
-    ok "    … by then ${f%% *} has touched nothing" eval '[[ "$rc" != 0 && -z "$said" ]]'
+  for call in 'prj_env_change "$A/.ai-containers" SANDBOX_WORKDIR /x' '_prj_launcher_anew "$A/.ai-containers" x check'; do
+    said="$( ( cd "$TMP" && source "$P" && _prj_load_init && eval "$call" ) 2>&1 )"; rc=$?
+    ok "    … by then ${call%% *} has touched nothing" eval '[[ "$rc" != 0 && -z "$said" ]]'
   done
   rm -f "$TMP/bin/mktemp"; hash -r
 done

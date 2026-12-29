@@ -114,6 +114,9 @@ env_is "${BASE[@]}"; start
 # ── sandbox.conf ─────────────────────────────────────────────────────────────
 env_is "${BASE[@]}"; start; printf 'brand-new=OFF\nother-new=\n' >> "$DOT/sandbox.conf"; start
 check "a component that a sync adds, switched off, is no news" '[[ -z "$said" ]]' "$said"
+cp "$DOT/sandbox.conf" "$TMP/conf.added"; sed '/^brand-new=/d; /^other-new=/d' "$TMP/conf.added" > "$DOT/sandbox.conf"; start
+check "  … nor one that a sync takes away" '[[ -z "$said" ]]' "$said"
+cp "$TMP/conf.added" "$DOT/sandbox.conf"; start
 sed -i.bak 's/^brand-new=OFF/brand-new=ON/; s/^ruby=.*/ruby=3.4.5/' "$DOT/sandbox.conf"; rm -f "$DOT/sandbox.conf.bak"; start
 check "one that is switched on is, and a version" '[[ "$said" == *"SETTINGS: brand-new was OFF at your last start, and is ON now (sandbox.conf)"* && "$said" == *"SETTINGS: ruby was "*" and is 3.4.5 now (sandbox.conf)"* && "$(wc -l <<<"$said" | tr -d " ")" == 2 ]]' "$said"
 

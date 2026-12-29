@@ -52,6 +52,8 @@ G rm -q --cached .ai-containers/sandbox.conf; printf 'x\n' > "$DOT/notes"; G add
 check "  … and where git does not have what the form says" 'has "  git does not have: sandbox.conf" && has "  git has besides: notes"' "$out"
 project; G add -f .ai-containers/Dockerfile .ai-containers/sandbox.sh; rm "$P/.gitignore"; pg "$P"
 check "  … and files that git was given by hand" 'has "git has files of $DOT, and no form says which: it was given them by hand."' "$out"
+project; printf '# git keeps: a form of a later version\n' > "$DOT/.gitignore"; pg "$P"
+check "  … and a form that this version does not know" '[[ "$rc" == 0 ]] && has "$DOT/.gitignore names a form that this version does not know."' "rc=$rc $out"
 newworld; mkdir -p "$W/bookstore"; P="$W/bookstore"; wiz $'\n'"$REST" --separate "$P"; pg "$W/workspace/bookstore"
 check "  … and of files that lie outside, that there is nothing to keep" '[[ "$rc" == 0 ]] && has "git keeps nothing: the container files of $P are in a folder of their own, $W/workspace/bookstore."' "rc=$rc $out"
 pg "$W/workspace/bookstore" settings
@@ -85,6 +87,12 @@ check "to the form that there is: nothing changes, and that is said" '[[ "$rc" =
 project; cp "$P/.gitignore" "$TMP/root.gi"; pg "$P" settings; cp "$TMP/root.gi" "$P/.gitignore"; pg "$P" nothing
 check "back from a form that git was never given: only that file is written, with no command for git" \
   '[[ "$rc" == 0 && "$out" == "Wrote $DOT/.gitignore for it." && -z "$(G status --porcelain)" ]]' "rc=$rc $(G status --porcelain) $out"
+project; pg "$P" settings; pg "$P" nothing
+check "  … and the root's too, where the line in it went: that one is for git" 'has "    git -C $P add -- .gitignore" && ! says "--cached"' "$out"
+project; before="$(files_of "$P")"; pg "$P" nothing
+check "to nothing, where git has nothing: that is said, and nothing changes" '[[ "$rc" == 0 && "$out" == "That is so already." && "$(files_of "$P")" == "$before" ]]' "rc=$rc $out"
+project; G add -f .ai-containers/sandbox.conf; pg "$P" nothing
+check "  … but not where it was given a file by hand: the command takes that out" 'has "    git -C $P rm -r -q --cached -- .ai-containers" && ! says "already"' "$out"
 project settings; printf '!notes.md\n# mine\n' >> "$DOT/.gitignore"; pg "$P" everything
 check "a line of one's own in the ignore file stays" '[[ "$rc" == 0 ]] && command grep -qx "!notes.md" "$DOT/.gitignore" && command grep -qx "# mine" "$DOT/.gitignore" && [[ "$(command grep -c "^\*$" "$DOT/.gitignore")" == 0 ]]' "$(cat "$DOT/.gitignore")"
 printf 'n\n' > "$DOT/notes.md"
@@ -150,6 +158,8 @@ no "no project" "usage"
 no "an option that there is not" "--bogus" "$P" settings --bogus
 no "a word too many" "unexpected argument more" "$P" settings more
 rm -rf "${P:?}/.git"; no "a project that is no repository" "no repository" "$P" settings
+project settings; rm "$DOT/.gitignore"; mkdir "$DOT/.gitignore"; no "an ignore file that cannot be written" "could not write $DOT/.gitignore" "$P" everything
+project settings; mv "$DOT" "$W/there"; ln -s "$W/there" "$DOT"; no "a setup that is a link" "is not there, or is a link" "$P" everything
 project settings; mv "$P/.git" "$W/away"; ln -s "$W/away" "$P/.git"; no "a git directory that is a link, which is not followed" "its .git is a link" "$P" everything
 project everything; mv "$P/.git/index" "$TMP/index"; mkdir "$P/.git/index"; no "an index that cannot be read" "index" "$P" settings
 rmdir "$P/.git/index"; mv "$DOT/.gitignore" "$TMP/gi"; ln -s "$TMP/gi" "$DOT/.gitignore"; was="$(cksum < "$TMP/gi")"; pg "$P" settings

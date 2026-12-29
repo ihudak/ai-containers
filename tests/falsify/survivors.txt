@@ -1634,6 +1634,20 @@ sandbox-common.sh:return-flip:e6d756ffd19cf4a8e87689093849df1b338bbc3b
     which runs it as `( settings_changed_say … ) || true`: its status goes
     nowhere, and errexit is off in all of it.
 
+GROUP: sandbox-common.sh — settings_now's text(), its status and what head complains of
+sandbox-common.sh:return-flip:a300e6eca1363ea21a36706390b3915d068ed5a9
+sandbox-common.sh:cmp-flip:53ab0f2816a0332d2eecfa0717dbd5fbe103370e
+    if [[ ! -f "$f" ]] || [[ "$1" == sandbox.conf && -L "$f" ]]; then printf '!|%s|kind\n' "$1"; return 0; fi
+    if [[ -n "$cut" ]] || (( $(head -c 65536 "$f" 2>/dev/null | wc -l) > 2000 )); then printf '!|%s|cut\n' "$1"; fi
+  damaged:  `return 0` becomes `return 1`; `2>/dev/null` becomes
+    `2</dev/null`, whose `>` stands in a `(( … ))` and is taken for a comparison.
+  EQUIVALENT: text() is only ever the first command of a pipe, in settings_now,
+    whose status is that of its last printf, and which its caller runs in
+    `$(…) || true`, where errexit is off: nobody sees that 1. And with its
+    standard error open for reading alone head cannot write there, so what it
+    complains of is as unseen as in /dev/null, and wc counts the same lines.
+    The line's other mutant of that kind, the `> 2000`, is killed.
+
 GROUP: sandbox-common.sh — settings_changed_say's mktemp, one that fails and still says a name
 sandbox-common.sh:logic-flip:d744dd45027202e74cbf8096a7af9c0da1858a1d
     if ! { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] && printf '%s\n' "$now" > "$tmp" && mv -f -- "$tmp" "$file"; } 2>/dev/null; then
