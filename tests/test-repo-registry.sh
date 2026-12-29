@@ -848,8 +848,11 @@ else
       B="$SP/p6"; rm -rf "$B"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"
       [[ "$own" != same ]] || own="$same_own"; [[ "$src" != same ]] || src="$(PATH="$SP/bin" stat -c '%d %i' "$B/src")"
       AI_OWN_ID="$own" AI_SRC_ID="$src" sp_run "${sp_progs[4]//\/own/$SP/own}${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
-      [[ "$SPRC" == "$want" && "$([[ ! -e "$B/dst/a" ]] || echo copied)" == "$copied" && "$(cat "$B/err")" == *"$says"* && ( -n "$says" || ! -s "$B/err" ) ]] \
-        && pass "the look at /src: $what" || fail "the look at /src: $what (rc=$SPRC, $(ls "$B/dst"), $(cat "$B/err"))"
+      # What it leaves for whoever started it: that it began, and that it was the right one.
+      marks="$(cd "$SP/own" && echo *)"; rm -f "$SP/own"/*
+      case "$own$want" in "$same_own"0) told="began same" ;; *94) told="*" ;; *) told="began" ;; esac
+      [[ "$marks" == "$told" && "$SPRC" == "$want" && "$([[ ! -e "$B/dst/a" ]] || echo copied)" == "$copied" && "$(cat "$B/err")" == *"$says"* && ( -n "$says" || ! -s "$B/err" ) ]] \
+        && pass "the look at /src: $what" || fail "the look at /src: $what (rc=$SPRC, marks: $marks, $(ls "$B/dst"), $(cat "$B/err"))"
     done
   fi
   # … and gives nothing away, and fails, when the copy fails.

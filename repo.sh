@@ -189,13 +189,21 @@ _seeds_left() {
   done
 }
 
+# _first_link <absolute path>: the first link on the way there; 1 where there is none.
+_first_link() {
+  local at="$1" link=""
+  while [[ "$at" == /?* ]]; do [[ ! -L "$at" ]] || link="$at"; at="${at%/*}"; done
+  [[ -n "$link" ]] && printf '%s' "$link"
+}
+# _stopped <status>: ends the run where that is a signal's: who stops one of several means all of them.
+_stopped() { case "$1" in 129|130|143) exit "$1" ;; esac; }
+
 # _src_another <name> <path> [<what follows>]: says that the recorded path is no longer the folder that was
 # added. It has
 # been a folder without links on the way since v0.3.0 (on a Mac before macOS 12.3 with no greadlink, one
 # could be recorded). Where a link leads to is not named: it can be a container's.
 _src_another() {
-  local at="$2" link=""
-  while [[ "$at" == /?* ]]; do [[ ! -L "$at" ]] || link="$at"; at="${at%/*}"; done
+  local link; link="$(_first_link "$2")" || link=""
   printf 'ERROR: %s is not the folder that was added as "%s": %s.\n' "$(_ac_term "$2")" "$(_ac_term "$1")" \
     "$( if [[ -n "$link" ]]; then printf '%s is a link now' "$(_ac_term "$link")"; else printf 'something else stands there now'; fi )" >&2
   printf '       repo.sh add records a folder without links, and a container that can write above it can have put\n' >&2
@@ -207,8 +215,8 @@ _src_another() {
 # folder at /src and the volume at /dst. The folder has to be the one that has this very path: a link that a
 # container put there would have any folder of the host copied, as root, into a volume that containers get.
 # Docker looks later than this, so the program compares the numbers inside, where they are the same there,
-# and says so with /own/same. 94: another one, and nothing was copied. On one line, as what comes behind it is.
-_seed_same_prog='if [ "$(stat -c "%d %i" /own 2>/dev/null)" = "$AI_OWN_ID" ]; then if [ "$(stat -c "%d %i" /src 2>/dev/null)" != "$AI_SRC_ID" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 94; fi; : > /own/same; fi; '
+# and says so with /own/same; with /own/began that it goes on to copy. 94: another one, and nothing was copied. On one line, as what comes behind it is.
+_seed_same_prog='if [ "$(stat -c "%d %i" /own 2>/dev/null)" = "$AI_OWN_ID" ]; then if [ "$(stat -c "%d %i" /src 2>/dev/null)" != "$AI_SRC_ID" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 94; fi; : > /own/same; fi; : > /own/began; '
 _src_copy() {
   _src_for="$1" _src_name="$2" _src_vol="$3" _src_path="$4"
   local prog="$5" own_id; shift 5
@@ -229,12 +237,13 @@ _src_copy() {
 # volume: 5 (a signal's status stays), and a volume that was only refreshed goes, since it held nothing but a mirror of the source; a
 # new one goes with every failure. With nothing there, as when a disk went, nobody can say: it stays.
 _src_over() {
-  case "$1" in 94|125|126|127) return "$1" ;; esac             # nothing was copied
   [[ ! -e "$own/same" ]] || return "$1"
+  # By the status alone nothing was copied, but 125 is also docker's where it is lost in the middle.
+  [[ -e "$own/began" ]] || case "$1" in 94|125|126|127) return "$1" ;; esac
   [[ "$(_ac_held_id "$_src_path")" != "$_src_id" ]] || return "$1"
   if [[ ! -e "$_src_path" && ! -L "$_src_path" ]]; then
-    printf 'ERROR: %s is gone by now, so nobody can say whether all of it was copied, and nothing else. Volume "%s" stays.\n' "$(_ac_term "$_src_path")" "$_src_vol" >&2
-    printf '       Once the folder is back, run this again before you use it.\n' >&2
+    printf 'ERROR: %s is gone by now, so nobody can say whether all of it was copied, and nothing else.\n' "$(_ac_term "$_src_path")" >&2
+    [[ "$_src_for" == seed ]] || printf '       Volume "%s" stays. Once the folder is back, run this again before you use it.\n' "$_src_vol" >&2
     return "$(( $1 == 0 ? 1 : $1 ))"
   fi
   _src_another "$_src_name" "$_src_path" "What was copied meanwhile can be of another folder."
@@ -278,8 +287,10 @@ sync_from_path() {
   fi
   printf 'Syncing volume "%s" from host path %s ...\n' "$vol" "$src"
   _with_own _src_copy sync "$name" "$vol" "$src" "$_sync_path_prog" "${host_uid}:${host_gid}" ${how:+"$how"} || rc=$?
-  # Who stops one of several means all of them.
-  case "$rc" in 129|130|143) exit "$rc" ;; esac
+  case "$rc" in
+    129|130|143) ! docker volume inspect "$vol" >/dev/null 2>&1 || printf 'ERROR: stopped. Volume "%s" can be half refreshed; run this again before you use it.\n' "$vol" >&2 ;;
+  esac
+  _stopped "$rc"
   return "$rc"
 }
 # _vol_away <volume> <why>: removes a volume whose content may not stay, and says so.
@@ -323,6 +334,7 @@ seed_new_volume() {
   else
     printf 'ERROR: the first copy into volume "%s" failed, and the volume could not be removed: docker volume rm %s\n' "$vol" "$vol" >&2
   fi
+  _stopped "$rc"
   return 1
 }
 
@@ -351,6 +363,7 @@ sync_from_git() {
       *)                  printf '  %s\n' "$line" ;;
     esac
   done <<<"$out"
+  _stopped "$rc"
   return "$rc"
 }
 
@@ -482,6 +495,7 @@ reset_git() {   # $1 = volume  $2 = primary branch
 
   if (( rc != 0 )); then
     printf '  ERROR: the git reset failed inside the seed container.\n' >&2
+    _stopped "$rc"
     return 1
   fi
   [[ -n "$on" ]] && printf '  now on %s%s\n' "$on" "${at:+ at $at}"
@@ -519,14 +533,15 @@ cmd_add() {
   if is_git_url "$source"; then type="git"; else type="path"; fi
 
   if [[ "$type" == "path" ]]; then
-    local typed; typed="$(cd -- "$source" 2>/dev/null && pwd)" || typed=""
+    local typed="$source"; [[ "$typed" == /* ]] || typed="$PWD/$typed"
     source="$(resolve_path "$source")"
     if [[ ! -d "$source" ]]; then
       printf 'ERROR: source path does not exist or is not a directory: %s\n' "$source" >&2
       exit 1
     fi
-    # A link can be the user's, and a container can have put one there.
-    [[ -z "$typed" || "$typed" == "$source" ]] \
+    # A link can be the user's, and a container can have put one there. Looked for in the path as it was typed,
+    # since cd takes a .. as text, and the system follows a link in front of it first.
+    ! _first_link "$typed" >/dev/null \
       || printf 'NOTE: %s leads through a link to %s, and that folder is added. If you do not know the link: ./repo.sh rm %s\n' "$(_ac_term "$typed")" "$(_ac_term "$source")" "$(_ac_q "$name")" >&2
   fi
 
