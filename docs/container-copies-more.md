@@ -105,7 +105,10 @@ It also ends the copying if that does not end by itself: five minutes after [the
 
 **What it does not promise: reading.** Programs inside cannot read the usual places of keys by the usual ways. Do not count on it. The usual places are, for example, `~/.ssh`, `~/.aws`, the login of Docker, the data of your browsers, the history of your shell, and your other sets. Everything else that you can read, they can read too. Of the variables in your shell, only a few harmless ones go in, such as `PATH` and `LANG`.
 
-With WSL, programs inside see nothing of your Windows drives (`/mnt/c`) but the folder that is copied, if it lies there, and the files of your own git settings.
+**With WSL,** programs inside see of your Windows drives (`/mnt/c`) only what the copy needs, if it lies there: the folder that is copied, the repository that it belongs to (if you made the folder with `git worktree`), the `.ai-containers` folder from which you launch, and the files of your own git settings. Two things to know:
+
+- If you mounted a Windows drive inside your home directory yourself (`mount -t drvfs`), programs inside see it with your home directory, and the logins of your Windows programs on it.
+- Your Windows home directory itself (`C:\Users\<name>`) cannot be copied, because keys and logins lie in it. The launch says so, and stops. Put the project in a folder of its own.
 
 **The setting** is `SANDBOX_COPIES_WALL`, in `sandbox.local.env`. It counts only there or in your shell, not in `sandbox.env`.
 
