@@ -418,7 +418,15 @@ NAMED
   program 'mkdir "$1"; cat "$2/id" 2>/dev/null; echo ran; exit 0'
   OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ -L '$far/way' ]] || { mv '$far/way' '$far/was'; ln -s '$HOME/.ssh' '$far/way'; }" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/way/x" 2>"$TMP/err")"; RC=$?; unmarked
   is "named: a folder that is another one by the time docker looks: the wall is built without it" "0 ${REAL:+ran }0" "$RC ${REAL:+$OUT }$(shown "$far/way/x")"
-  rm -f "$far/way"; rm -rf "${HOME:?}/.ssh/x"
+  # Or it is a link just between the look and the mount, and a folder again when docker comes: only the
+  # path that was looked at is mounted, not where the link leads. (stat comes last of the look.) By a
+  # path of its own: Docker Desktop in WSL gives out what a path led to once by a link again and again.
+  rm -f "$far/way"; rm -rf "${far:?}/was" "${HOME:?}/.ssh/x"; mkdir "$far/road"; repo "$far/road/x"; mkdir -p "$far/elsewhere/x"; echo not-named > "$far/elsewhere/x/id"; names "$far/road/x"
+  printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\n[[ "$*" != "-c %%d:%%i ." || -L "%s" ]] || { mv "%s" "%s"; ln -s "%s" "%s"; }\nexit "$rc"\n' "$(command -v stat)" "$far/road" "$far/road" "$far/was" "$far/elsewhere" "$far/road" > "$TMP/named/stat"; chmod +x "$TMP/named/stat"
+  program 'mkdir "$1"; cat "$2/id" 2>/dev/null; echo ran; exit 0'
+  OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ ! -L '$far/road' ]] || { rm '$far/road'; mv '$far/was' '$far/road'; }" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/elsewhere/x" 2>"$TMP/err")"; RC=$?; unmarked
+  is "named: a folder that is a link just between the look and the mount: only what was looked at" "0 ${REAL:+ran }1 0" "$RC ${REAL:+$OUT }$(shown "$far/road/x") $(shown "$far/elsewhere/x")"
+  rm -rf "$TMP/named/stat" "${far:?}/elsewhere" "${far:?}/road" "${far:?}/was"
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
   repo "$TMP"; repo "$HOME"; repo "$HOME/.ssh"
@@ -485,8 +493,11 @@ if [[ "$SYSTEM" == linux ]]; then
   # what is closed answers to more names than can be covered.
   for f in "$far/Users/me" "$far/Users" "$far"; do
     program 'mkdir "$1"'; OUT="$(PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$f" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
-    is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me is a home folder of Windows, with the logins of its user. No copy is made of it. |" "$RC ${ERR%%Put*}|$(ls -A "${D%/*}")"
+    is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of $f. |" "$RC ${ERR%%If*}|$(ls -A "${D%/*}")"
   done
+  # A link to one is not that home, and an agent can make it.
+  ln -s "$far/Users/me" "$far/Users/me/dev/project/a-link"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
+  is "wsl: a link to such a home is none" 0 "$RC"; rm "$far/Users/me/dev/project/a-link"
   mkdir "$TMP/project"; : > "$TMP/project/NTUSER.DAT"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$TMP/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
   is "wsl: a file of that name elsewhere is no such home" 0 "$RC"; rm -r "${TMP:?}/project"
   # The user's git settings are those of Windows, by a link, by an include, by a variable, and
