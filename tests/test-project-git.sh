@@ -83,6 +83,42 @@ check "a line of one's own in the ignore file stays" '[[ "$rc" == 0 ]] && comman
 printf 'n\n' > "$DOT/notes.md"
 check "  … in front of the private names" '[[ "$(tail -1 "$DOT/.gitignore")" == ".sandbox.local.env.*" ]]' "$(tail -3 "$DOT/.gitignore")"
 
+# By the rules, and not by the line that names the form: a branch can change what stands
+# behind that, and then git add takes a private file.
+for how in '!sandbox.local.env' 'the star'; do
+  project settings; printf 'x\n' > "$DOT/sandbox.local.env"; printf 'x\n' > "$DOT/some-script"
+  if [[ "$how" == '!'* ]]; then printf '%s\n' "$how" >> "$DOT/.gitignore"; else sed -i.bak '/^\*$/d' "$DOT/.gitignore"; rm -f "$DOT/.gitignore.bak"; fi
+  [[ "$(G status --porcelain -uall)" == *"?? .ai-containers/s"* ]] || fail "SCAFFOLD: git offers nothing private"
+  pg "$P" settings
+  check "to the form that there is by name, where its rules are others ($how): they are written again" \
+    '[[ "$rc" == 0 && "$(G status --porcelain -uall)" != *"??"* ]] && ! says "That is so already" && says "Wrote $DOT/.gitignore"' "rc=$rc $(G status --porcelain -uall) $out"
+done
+project settings; rm -f "$P/.gitignore"; pg "$P" everything
+check "a project with no .gitignore of its own gets no words of the shell's" '[[ "$rc" == 0 && ! -e "$P/.gitignore" ]] && ! says "No such file"' "$out"
+project everything; pg "$P" settings
+line_of() { command grep -nE -- "$1" <<<"$out" | head -1 | cut -d: -f1; }
+look="$(line_of "cat -v $P/.git/config; ls -l $P/.git/hooks")" cmd="$(line_of '^ +git ')"
+check "before the commands it says to look at the settings and the hooks of that repository" '[[ -n "$look" && -n "$cmd" ]] && (( look < cmd ))' "$look $cmd $out"
+
+# .ai-containers that is exchanged for a link while this runs: nothing is written where it
+# leads, whenever that happens. A mktemp that does it stands for whoever does.
+project settings; cp "$DOT/.gitignore" "$TMP/gi.was"; REAL_MKTEMP="$(command -v mktemp)"; export REAL_MKTEMP DOT VICTIM="$W/victim" COUNT="$TMP/count"
+cat > "$TMP/bin/mktemp" <<'FAKE'
+#!/usr/bin/env bash
+n=$(( $(cat "$COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$COUNT"
+if [[ "$n" == "$SWAP_AT" ]]; then mv "$DOT" "$DOT.was" && ln -s "$VICTIM" "$DOT"; fi
+exec "$REAL_MKTEMP" "$@"
+FAKE
+chmod +x "$TMP/bin/mktemp"; hit="" swaps=0
+for (( k = 1; k <= 12; k++ )); do
+  rm -rf "${VICTIM:?}"; mkdir "$VICTIM"; rm -f "$COUNT"; SWAP_AT="$k" pg "$P" everything
+  [[ -z "$(ls -A "$VICTIM")" ]] || hit+=" $k"
+  if [[ -L "$DOT" ]]; then swaps=$((swaps + 1)); rm "$DOT"; mv "$DOT.was" "$DOT"; fi
+  cp "$TMP/gi.was" "$DOT/.gitignore"
+done
+rm -f "$TMP/bin/mktemp"
+check "a .ai-containers that is exchanged for a link while it runs is not written through" '[[ -z "$hit" ]] && (( swaps >= 4 ))' "written at:$hit, of $swaps"
+
 # ── What a change does at others' ────────────────────────────────────────────
 project everything; git clone -q "$P" "$W/colleague"; printf 'MINE=1\n' > "$W/colleague/.ai-containers/sandbox.local.env"
 pg "$P" settings
