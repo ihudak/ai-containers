@@ -13,7 +13,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib-git-internals-ro.sh"
 
 fns="$TMP/fns.sh"
-awk -v f='_bind_sure() {' 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh" > "$fns"
+for f in _bind_sure _bind_mount_arg; do
+  awk -v f="$f() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh"
+done > "$fns"
 for f in _bind_read _binds_sure; do
   awk -v f="$f() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
 done >> "$fns"
@@ -36,6 +38,15 @@ same "  … in a line end"          "type=bind,\"source=$TMP/b/nl"$'\n'"/.\",\"d
 same "  … a file never"           "type=bind,\"source=$TMP/b/f \",\"destination=/w/f \"."              "$(sure "$TMP/b/f " '/w/f ' '')"
 same "a CR before an LF is there twice, of which docker drops one" \
   "type=bind,\"source=$TMP/b/c"$'\r\r\n'"r\",\"destination=/w/c"$'\r\r\n'"r\"." "$(sure "$TMP/b/c"$'\r\n'r "/w/c"$'\r\n'r '')"
+
+# How the launcher keeps one until then (_bind_mount_arg): a name with a `:` in it, which -v would
+# take for the end of the name, already as a --mount, whichever of the two names has it.
+kept() { bash -c 'set -euo pipefail; source "$1"; _bind_mount_arg f v "$2" "$3" "$4"; printf "%s %s." "$f" "$v"' _ "$fns" "$@"; }
+same "kept: a name with a : and no mode" '--mount type=bind,"source=/a:b","destination=/w/b".'           "$(kept /a:b /w/b '')"
+same "  … read-only"                     '--mount type=bind,"source=/a:b","destination=/w/b",readonly.'  "$(kept /a:b /w/b ro)"
+same "  … writable"                      '--mount type=bind,"source=/a:b","destination=/w/b".'           "$(kept /a:b /w/b rw)"
+same "  … where the container has it"    '--mount type=bind,"source=/a","destination=/w/a:b",readonly.'  "$(kept /a /w/a:b ro)"
+same "kept: any other, as a -v"          '-v /a/b:/w/b.|-v /a/b:/w/b:ro.|-v /a/b:/w/b:rw.' "$(kept /a/b /w/b '')|$(kept /a/b /w/b ro)|$(kept /a/b /w/b rw)"
 
 # ── The launch's flags ───────────────────────────────────────────────────────
 all() { bash -c 'set -euo pipefail; source "$1"; shift; one=(--label x "$@"); two=(-v /a/b:/w/b:ro); none=()
