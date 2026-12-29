@@ -182,7 +182,7 @@ ensure_ai_containers_ignored() {
   fi
   # A temporary directory that cannot be made is named, as a write that fails
   # is; it returned 0 and said nothing (PRJ-25).
-  tmpd="$(mktemp -d)" || { _proj_gi_note "no temporary directory could be made" "$name"; return 0; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { _proj_gi_note "no temporary directory could be made" "$name"; return 0; }
   perms="$(_perms_new)"; : > "$tmpd/gi"
   if [[ -e "$gi" ]]; then
     if ! _proj_read "$gi" "$tmpd/gi" 4194304; then
@@ -475,7 +475,7 @@ proj_backup_name() {
 # directory, then renamed in as DEST/engine-version, or a stale one removed.
 proj_version_record() {
   local tmpd
-  tmpd="$(mktemp -d)" || { printf '  NOTE: could not record the engine version in %s: no temporary directory could be made\n' "$2"; return 0; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { printf '  NOTE: could not record the engine version in %s: no temporary directory could be made\n' "$2"; return 0; }
   version_record "$1" "$tmpd"
   if [[ -f "$tmpd/engine-version" ]]; then
     _proj_write "$tmpd/engine-version" "$2/engine-version" "$(_perms_new)" \
@@ -505,7 +505,7 @@ ensure_inner_gitignore() {
   # Built privately and renamed in (PRJ-10). This file is sync's: a link there
   # is replaced by a file of the patterns; anything else not a file is named.
   local gi="${dest}/.gitignore" pat did_add=0 tmpd perms
-  tmpd="$(mktemp -d)" || { printf '  NOTE: could not backfill %s: no temporary directory could be made\n' "$gi"; return 0; }
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { printf '  NOTE: could not backfill %s: no temporary directory could be made\n' "$gi"; return 0; }
   perms="$(_perms_new)"; : > "$tmpd/gi"
   if [[ -e "$gi" && ! -L "$gi" ]]; then
     if ! _proj_read "$gi" "$tmpd/gi" 4194304; then

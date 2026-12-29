@@ -111,7 +111,7 @@ EOF
 # project-files.sh: `_proj_write()` — `cat >` onto the old name wrote through a link there.
 proj_emit_launcher() {
   local tmpd rc=0
-  tmpd="$(mktemp -d)" || return 1
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 1
   emit_launcher "$tmpd/runme.sh" "$2" \
     && _proj_write "$tmpd/runme.sh" "$1" "$(_perms_of "$tmpd/runme.sh")" || rc=1
   rm -rf "$tmpd"
@@ -524,7 +524,7 @@ _proj_dest_same || {
   exit 1
 }
 
-init_tmp="$(mktemp -d)" || { printf 'ERROR: mktemp -d failed\n' >&2; exit 1; }
+init_tmp="$(mktemp -d)" && [[ -n "$init_tmp" ]] || { printf 'ERROR: mktemp -d failed\n' >&2; exit 1; }
 init_tmp_owner="$BASHPID"
 # Only in this process: a forked child inherits the trap and would remove it.
 trap '[[ "$BASHPID" == "$init_tmp_owner" ]] && rm -rf "$init_tmp"' EXIT

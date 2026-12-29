@@ -1429,7 +1429,7 @@ while (( $# > 0 )); do
   else usage >&2; exit 1; fi
 done
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-judge.XXXXXX")" || { printf 'copy-judge: cannot make a private directory\n' >&2; exit 1; }
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-judge.XXXXXX")" && [[ -n "$TMP" ]] || { printf 'copy-judge: cannot make a private directory\n' >&2; exit 1; }
 trap 'rm -rf "${TMP:?}"' EXIT
 
 # What points git at another repository, should the caller have it set, and what

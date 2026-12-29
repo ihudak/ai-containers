@@ -541,7 +541,7 @@ _prj_set_text="" _prj_sets_tmp=""
 declare -A _prj_set_was=()
 _prj_set_look() {
   local n="$1" rc=0 whole names=""
-  [[ -n "$_prj_sets_tmp" ]] || _prj_sets_tmp="$(mktemp)" || exit 1
+  [[ -n "$_prj_sets_tmp" ]] || { _prj_sets_tmp="$(mktemp)" && [[ -n "$_prj_sets_tmp" ]]; } || exit 1
   copies_describe "$n" > "$_prj_sets_tmp" || rc=$?
   _prj_set_was["$COPIES_PROJECT/$n"]="$rc"
   case "$rc" in
@@ -1368,7 +1368,7 @@ _prj_mv_to() {
   local d
   if [[ -z "$_prj_mv_T" ]]; then
     _prj_mv_T=0
-    if d="$(mktemp -d)"; then
+    if d="$(mktemp -d)" && [[ -n "$d" ]]; then
       if mkdir "$d/a" && mv -T "$d/a" "$d/b" 2>/dev/null && [[ -d "$d/b" && ! -e "$d/a" ]]; then _prj_mv_T=1; fi
       rm -rf "$d"
     fi
@@ -1433,7 +1433,7 @@ _prj_move_dot() {
     fi
     return 1
   fi
-  if ! tmpd="$(mktemp -d "${root%/}/.ai-containers.XXXXXX")"; then
+  if ! tmpd="$(mktemp -d "${root%/}/.ai-containers.XXXXXX")" || [[ -z "$tmpd" ]]; then
     printf 'ERROR: cannot write in %s.\n' "$(_ac_term "$root")" >&2
     return 1
   fi
@@ -1805,7 +1805,7 @@ prj_add_mount() {
     printf 'ERROR: emit_env_list could not be loaded from %s.\n' "$(_ac_term "${_here}/project-init.sh")" >&2
     return 1
   fi
-  tmpd="$(mktemp -d)" || return 1
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 1
   : > "$tmpd/old"; perms="$(_perms_new)"
   if [[ -e "$file" || -L "$file" ]]; then
     if ! _proj_read "$file" "$tmpd/old" 1048576; then

@@ -2593,7 +2593,7 @@ _ro_fifo_search() {
   # Made only when there is something to search, and its error names TMPDIR: a
   # stale one in your shell stopped every launch, unnamed (LNCH-14; T53).
   if (( ${#_fs_src[@]} )); then
-    ferr="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-find.XXXXXX" 2>/dev/null)" || {
+    ferr="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-find.XXXXXX" 2>/dev/null)" && [[ -n "$ferr" ]] || {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
@@ -2687,7 +2687,7 @@ _ro_fifo_search() {
   if (( ${#lt[@]} )); then
     left=$((_fs_deadline - SECONDS)); (( left > 0 )) || left=1; (( left <= 30 )) || left=30
     read -r -a ft <<< "$(_timeout_prefix "$left") "
-    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" || {
+    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" && [[ -n "$x" ]] || {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
@@ -2730,7 +2730,7 @@ _ro_fifo_search() {
     if [[ "$e" == file ]]; then (( ${#lf[@]} )) || continue; else (( ${#ld[@]} )) || continue; fi
     left=$((_fs_deadline - SECONDS)); (( left > 0 )) || left=1; (( left <= 30 )) || left=30
     read -r -a ft <<< "$(_timeout_prefix "$left") "
-    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" || {
+    frc=0; x="$(mktemp "${TMPDIR:-/tmp}/ai-launcher-links.XXXXXX" 2>/dev/null)" && [[ -n "$x" ]] || {
       printf 'ERROR: cannot make a temporary file in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
       exit 1
     }
@@ -2901,7 +2901,7 @@ _fs_linked_in() {
   for _fl_k in "${_fl_on[@]}"; do
     if [[ -z "${_fs_ml_file[$_fl_k]:-}" ]]; then
       if [[ -z "$_fs_ml_dir" ]]; then
-        _fs_ml_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-names.XXXXXX" 2>/dev/null)" || {
+        _fs_ml_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-launcher-names.XXXXXX" 2>/dev/null)" && [[ -n "$_fs_ml_dir" ]] || {
           _fs_ml_dir=""
           printf 'ERROR: cannot make a temporary directory in %s (TMPDIR); set TMPDIR to a writable directory.\n' "$(_q "${TMPDIR:-/tmp}")" >&2
           exit 1
@@ -7862,7 +7862,7 @@ _ro_files_snapshot() {
     d="${f%/*}"; n="${f##*/}"; _case_flip o "$n"; o="$d/$o"
     [[ "$o" != "$f" && ! -L "$o" && "$o" -ef "$f" ]] || continue
     if [[ -z "$_ro_snap_dir" ]]; then
-      _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" || {
+      _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" && [[ -n "$_ro_snap_dir" ]] || {
         _ro_snap_dir=""
         printf 'WARNING: could not make a directory to keep the read-only git files in, so one the\n' >&2
         printf '         container writes under a name spelled in another case is not put back.\n' >&2

@@ -430,7 +430,7 @@ until_over() {
 }
 
 cannot() { printf 'COPIES: not brought up to date, since no %s can be made\n' "$1"; exit 0; }
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/copies-refresh.XXXXXX")" || cannot "temporary folder"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/copies-refresh.XXXXXX")" && [[ -n "$TMP" ]] || cannot "temporary folder"
 OWNER="$BASHPID"
 trap '[[ "$BASHPID" != "$OWNER" ]] || rm -rf -- "${TMP:?}"' EXIT
 # mark <name>: makes that file, with something in it.

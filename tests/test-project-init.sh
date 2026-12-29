@@ -485,6 +485,8 @@ try24() {
   sed -i.bak '/^# PRJ-24 marker$/d' "$d20/sandbox.sh" && rm -f "$d20/sandbox.sh.bak"
 }
 try24 "no temporary directory" 10 'ERROR: mktemp -d failed' TMPDIR="$TMP/no-such-dir"
+# As bash hands a function on: a mktemp that says nothing, and that all is well.
+try24 "a mktemp that says nothing" 10 'ERROR: mktemp -d failed' 'BASH_FUNC_mktemp%%=() { :; }'
 try24 "input that ends at Overwrite?" 9 \
   'ERROR: project-init.sh is interactive, and its input ended at: overwriting runme.sh'
 for f in sandbox.env sandbox.local.env; do

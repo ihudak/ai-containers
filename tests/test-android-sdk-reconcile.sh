@@ -340,6 +340,10 @@ run_case empty 'STUB_SILENT_PKGS=ndk;1' 'AI_ANDROID_SDK_PACKAGES=ndk;1'
 [[ "$RC" -eq 0 && "$OUT" == *'FAILED: ndk;1 was not installed'* && "$OUT" != *'] ndk;1 installed'* ]] \
   && pass "a package sdkmanager reports installed but did not install is FAILED" \
   || fail "silent sdkmanager (rc=$RC; out: $OUT)"
+# A mktemp that says nothing, and that all is well: the archive went to /tools.zip.
+PRE_HOOK='printf "#!/bin/sh\nexit 0\n" > "$d/bin/mktemp"; chmod +x "$d/bin/mktemp"' run_case empty
+[[ "$RC" -eq 0 && "$OUT" == *"FAILED: command-line tools — cannot make a temporary directory in $H"* && "$(downloads)" == 0 ]] \
+  && pass "a mktemp that says nothing: nothing is downloaded, and it says FAILED" || fail "a mktemp that says nothing (rc=$RC; out: $OUT)"
 
 [[ -s "$TMP/nonet.log" ]] && fail "a case reached the network: $(cat "$TMP/nonet.log")" || pass "no case reached the network"
 

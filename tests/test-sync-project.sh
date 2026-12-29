@@ -803,11 +803,13 @@ fi
 # loop that never ends (backfill_sandbox_env's) has failed no assertion.
 # u_run FUNC ARGS… — its stdout in u_out, its stderr in u_err, its status in
 # u_rc, the errors it counted in u_errs. U_TMPDIR, when set, is its TMPDIR
-# (set on u_run itself it would be p_timeout's too); U_LANG, when set, is its
+# (set on u_run itself it would be p_timeout's too); with U_QUIET its mktemp says
+# nothing, and that all is well; U_LANG, when set, is its
 # LANG, with LC_ALL and LC_CTYPE unset.
 _u_body() {
   set +e
   [[ -z "${U_TMPDIR:-}" ]] || export TMPDIR="$U_TMPDIR"
+  [[ -z "${U_QUIET:-}" ]] || mktemp() { :; }
   [[ -z "${U_LANG:-}" ]] || { unset LC_ALL LC_CTYPE; export LANG="$U_LANG"; }
   _sync_errors=0
   "$@" > "$TMP/u.out" 2> "$TMP/u.err"
@@ -892,6 +894,11 @@ U_TMPDIR="$nt" u_run conf_set_version "$u25/c.conf" 9
    && "$u_err" == *"ERROR: mktemp failed — refusing to rewrite $u25/c.conf."* ]] \
   && pass "conf_set_version with no temporary directory refuses, status 1, the file as it was" \
   || fail "conf_set_version with no temporary directory (rc=$u_rc): $u_out $u_err"
+U_QUIET=1 u_run conf_set_version "$u25/c.conf" 9
+[[ "$u_rc" == 1 && "$(cksum < "$u25/c.conf")" == "$cc25" \
+   && "$u_err" == *"ERROR: mktemp failed — refusing to rewrite $u25/c.conf."* ]] \
+  && pass "  … nor does a mktemp that says nothing empty the file" \
+  || fail "  … conf_set_version with a mktemp that says nothing (rc=$u_rc, $(wc -c < "$u25/c.conf") bytes left): $u_out $u_err"
 U_TMPDIR="$nt" u_run reconcile_launcher "$u25"
 [[ "$u_rc" == 1 && "$u_out" == *"NOTE: cannot make a temporary directory; runme.sh is not checked."* ]] \
   && pass "reconcile_launcher with no temporary directory keeps runme.sh (1) and says why" \

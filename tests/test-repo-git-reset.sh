@@ -1944,6 +1944,12 @@ $OUT"
   done
 fi
 
+# A mktemp that says nothing, and that all is well: the clone went to /clone.
+W="$(mk_repo no-folder)"; commit_in "$W" mine; mkdir "$TMP/quiet"; printf '#!/bin/sh\nexit 0\n' > "$TMP/quiet/mktemp"; chmod +x "$TMP/quiet/mktemp"
+was="$(g "$W" rev-parse HEAD)"; PATH="$TMP/quiet:$PATH" run_script reset "$W" main
+[[ "$RC" != 0 && "$OUT" == *"cannot make a private directory"* && "$(g "$W" rev-parse HEAD)" == "$was" ]] \
+  && pass "a mktemp that says nothing: reset refuses, and changes nothing" || fail "a mktemp that says nothing (rc=$RC): $OUT"
+
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then
   printf 'test-repo-git-reset.sh: all checks passed\n'; exit 0

@@ -954,6 +954,16 @@ else
   fail "a hostname with an escape (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
 fi
 
+# A mktemp that says nothing, and that all is well: the lists were copied to /.
+T="$(fresh)"; reset_run_env
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
+run_in "$T" "$T/launch"
+if [[ "$RC" -ne 0 && "$OUT" == *"ERROR: cannot make a temporary directory."* && "$OUT" != *"not read."* ]]; then
+  pass "a mktemp that says nothing ends the run, and that is said"
+else
+  fail "a mktemp that says nothing (rc=$RC; out: $(cat -v <<<"$OUT" | tr '\n' ' ' | cut -c1-300))"
+fi
+
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then
   printf 'test-extract-discovery.sh: all checks passed\n'

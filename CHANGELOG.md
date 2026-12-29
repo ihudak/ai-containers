@@ -213,6 +213,15 @@ directory.
   fetch nothing any more, so in a clone that does not have every file
   `check-sandbox-version.sh` refuses, and `changelog-coverage.sh` lists a merge that
   it cannot look into, and says so.
+- **A script that gets no temporary file stops, also where `mktemp` says that all is
+  well.** It could end without an error and name no file, and the empty name was
+  taken for one. Then a sync could empty a project's `sandbox.conf`, or take away its
+  record of the engine's version; a launch could pass its check for files with a
+  second name, which an agent can write through, without having looked; and
+  `verify-on-host.sh` could call a phase passed of which a part had not run. These, and
+  the places like them, now stop or say so, as for a `mktemp` that fails. And a
+  database server that is not started for that reason is named. To have it, update
+  this repository and run `./sync-to-projects.sh`.
 
 ## v0.14.0 — 2026-12-24
 

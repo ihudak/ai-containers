@@ -1113,6 +1113,10 @@ world; GH="$TMP/gap28"; mkdir -p "$GH"
     _prj_move_dot "$O" "$R" 2>/dev/null; rc=$?
     chk "_prj_move_dot: no temporary directory in the new root is rc 1, the setup kept" \
       eval '[ "$rc" = 1 ] && [ -f "$O/keep" ]' )
+  ( export AI_CONTAINERS_MV_COPY=1; mktemp() { :; }
+    _prj_move_dot "$O" "$R" 2>"$GH/md4.err"; rc=$?
+    chk "_prj_move_dot: ... nor is it copied to / where mktemp says nothing, and that all is well" \
+      eval '[ "$rc" = 1 ] && [ -f "$O/keep" ] && grep -qF "ERROR: cannot write in" "$GH/md4.err"' )
   md 5
   ( export AI_CONTAINERS_MV_COPY=1
     cp() { command cp "$@"; local r=$?; mkdir -p "$N"; return "$r"; }
@@ -1191,8 +1195,8 @@ while read -r v name; do
   case "$v" in ok) pass "$name" ;; no) fail "$name" ;; esac
 done < "$TMP/gap28.out"
 # Every check, nested subshells too: one that dies before its chk prints nothing.
-ok "the move helpers' checks ran to their end, all 38 of them" \
-  eval 'grep -qx end "$TMP/gap28.out" && [ "$(grep -cE "^(ok|no) " "$TMP/gap28.out")" = 38 ]'
+ok "the move helpers' checks ran to their end, all 39 of them" \
+  eval 'grep -qx end "$TMP/gap28.out" && [ "$(grep -cE "^(ok|no) " "$TMP/gap28.out")" = 39 ]'
 # ── mv: the project's sets of copies ──
 # mvsets [<sandbox.env text>] [<sandbox.local.env text>]: a registered project alpha, which
 # is a repository of its own, with sets 1 and 3 that hold a copy of it

@@ -293,6 +293,7 @@ if [ "$base_total" -gt 1 ]; then first_col=1; else first_col=2; fi
 # ---------------------------------------------------------- collect ----------
 rows="$(mktemp)"; notes="$(mktemp)"; seen="$(mktemp)"
 trap 'rm -f "$rows" "$notes" "$seen"' EXIT
+[ -n "$rows" ] && [ -n "$notes" ] && [ -n "$seen" ] || die "cannot make a temporary file"
 
 proj_count=0
 
@@ -376,6 +377,7 @@ proj_count="$(wc -l <"$rows" | tr -d ' ')"
 
 # ------------------------------------------------------------ render ---------
 sorted="$(mktemp)"; trap 'rm -f "$rows" "$notes" "$seen" "$sorted"' EXIT
+[ -n "$sorted" ] || die "cannot make a temporary file"
 
 # One base: say which, once, instead of repeating it down a column.
 if [ "$first_col" -eq 2 ] && [ "$format" != "tsv" ]; then

@@ -1932,6 +1932,12 @@ for bad in '' "$W --ignored" "$W --ignored yesterday" "$W --ignored 5." "$W --ig
     || fail "arguments '$bad' (rc=$RC, out: $OUT)"
 done
 
+# A mktemp that says nothing, and that all is well, has made no folder.
+world no_folder; mkdir "$TMP/says_nothing"; printf '#!/bin/sh\nexit 0\n' > "$TMP/says_nothing/mktemp"; chmod +x "$TMP/says_nothing/mktemp"
+OUT="$(PATH="$TMP/says_nothing:$PATH" "$SCRIPT" "$W" 2>"$TMP/err")"; RC=$?
+[[ "$RC" == 1 && -z "$OUT" && "$(cat "$TMP/err")" == "copy-judge: cannot make a private directory" ]] && pass "no_folder: a mktemp that says nothing: nothing is judged" \
+  || fail "no_folder: a mktemp that says nothing (rc=$RC): $OUT; $(cat "$TMP/err")"
+
 printf '\n%s\n' "----------------------------------------"
 if [[ "$fails" -eq 0 ]]; then
   printf 'test-copy-judge.sh: all checks passed\n'; exit 0

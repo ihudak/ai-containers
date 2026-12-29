@@ -112,6 +112,11 @@ got="$( ( mktemp() { return 1; }; proj_version_record "$TMP/vsrc" "$TMP/vdst" > 
 check "proj_version_record returns 0 with no temporary directory (its callers run under set -e), says so and stops (PRJ-25)" \
   '[[ "$got" == 0 && "$(cat "$TMP/vdst/engine-version")" == v9.9.9 && "$(wc -l < "$TMP/pvr.out")" -eq 1 && "$(cat "$TMP/pvr.out")" == *"NOTE: could not record the engine version in $TMP/vdst: no temporary directory could be made"* ]]' \
   "got '$got': $(cat "$TMP/pvr.out")"
+# Nor does it go with a mktemp that says nothing, and that all is well: looked for in /, there was none.
+got="$( ( mktemp() { :; }; proj_version_record "$TMP/vsrc" "$TMP/vdst" > "$TMP/pvr.out" 2>&1; echo $? ) )"
+check "proj_version_record with a mktemp that says nothing: the recorded version stays, and it says so" \
+  '[[ "$got" == 0 && "$(cat "$TMP/vdst/engine-version")" == v9.9.9 && "$(cat "$TMP/pvr.out")" == *"NOTE: could not record the engine version in $TMP/vdst: no temporary directory could be made"* ]]' \
+  "got '$got': $(cat "$TMP/pvr.out"); $(ls -A "$TMP/vdst")"
 
 # ── proj_dest_pin, proj_dest_unpin, _proj_dest_same, proj_dest_ok ────────────
 mkdir -p "$TMP/dest"

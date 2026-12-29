@@ -144,7 +144,7 @@ process_project() {
     return 0
   fi
   local mtmp runme_perms env_perms="" local_perms=""
-  mtmp="$(mktemp -d)" || return 1
+  mtmp="$(mktemp -d)" && [[ -n "$mtmp" ]] || { printf 'ERROR: cannot make a temporary directory\n' >&2; return 1; }
   if ! _proj_read "$old_runme" "$mtmp/runme.sh" 16777216; then
     rm -rf "$mtmp"
     printf '  SKIP  %s — runme.sh could not be read as a regular file\n' "$project_path"
