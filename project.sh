@@ -1063,15 +1063,19 @@ _prj_ip_drop() {
   return 0
 }
 
-# _prj_settings_record <id> [<new id>]: what launches noted of the settings of the project
-# with that id (sandbox-common.sh: `settings_changed_say()`) goes, or belongs to the new
-# place. Without it the next launch notes them anew and says nothing, so never an error.
+# _prj_settings_record <id> [<new id> <checksum> <new dot>]: what launches noted of the settings of
+# the project with that id (sandbox-common.sh: `settings_changed_say()`) goes, or belongs to the
+# new place. Without it the next launch notes them anew and says nothing, so never an error.
+#   mv writes to sandbox.local.env, which the next start is not to name for that. So its checksum
+# is noted anew, but only where the file was the noted one (<checksum>) before mv wrote to it:
+# somebody else's change is still to be said.
 _prj_settings_record() {
-  local f="$settings_dir/${1#sha256:}" tmp=""
+  local f="$settings_dir/${1#sha256:}" tmp="" now=""
   [[ -n "$1" && ! -L "$settings_dir" && -f "$f" && ! -L "$f" ]] || return 0
-  # Less the checksum of sandbox.local.env, which a move writes to: a start is not to name that.
   if [[ -n "${2:-}" ]]; then
-    { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] && LC_ALL=C grep -va '^sandbox\.local\.env|' "$f" > "$tmp" \
+    now="$(settings_local_sum "$4")"
+    { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] \
+      && LC_ALL=C awk -v was="sandbox.local.env|sum|${3:-}" -v now="sandbox.local.env|sum|$now" '$0 == was { print now; next } { print }' "$f" > "$tmp" \
       && mv -f -- "$tmp" "$settings_dir/${2#sha256:}"; } 2>/dev/null || { [[ -z "$tmp" ]] || rm -f -- "$tmp"; }
   fi
   rm -f -- "$f" 2>/dev/null || true
@@ -2070,6 +2074,7 @@ cmd_mv() {
     printf '       Then run this again. Nothing was changed.\n' >&2
     exit 1
   fi
+  local lsum; lsum="$(settings_local_sum "$src_dot")"
   # A runme.sh that git has goes along as the current one, and not as a branch left it.
   local anew=0 arc=0
   if [[ -e "$src_dot/runme.sh" || -L "$src_dot/runme.sh" ]] && brought runme.sh; then
@@ -2721,7 +2726,7 @@ cmd_mv() {
     prj_image_remove "$img" "$id"
     rebuilt="$PRJ_IMAGE_REMOVED"
   fi
-  _prj_settings_record "$id" "$nid"
+  _prj_settings_record "$id" "$nid" "$lsum" "$new_dot"
   if [[ -n "$id" && -n "$ip_path" ]] && ! _prj_ip_drop "$id" "$ip_path"; then
     printf '       Run ./project.sh mv %s %s%s again to finish.\n' "$q_old" "$q_new" "$q_opt" >&2
     exit 1

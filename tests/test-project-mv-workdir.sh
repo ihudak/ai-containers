@@ -247,10 +247,17 @@ if command -v git >/dev/null; then
 else printf 'SKIP: what git has of it (no git here)\n'; fi
 
 # ── What a launch noted of its settings ──────────────────────────────────────
-mine; ida="$(tid "$A/.ai-containers")"; mkdir -p "$HOME/.ai-containers/.settings"; printf 'sandbox.local.env|sum|1\nnoted\n' > "$HOME/.ai-containers/.settings/${ida#sha256:}"
-mvrun "$A" "$N" --keep-workdir --yes; rc=$?; idn="$(tid "$N/.ai-containers")"
-ok "mv takes along what a launch noted of the settings, less that of sandbox.local.env, which it writes itself" \
-  eval '[[ "$rc" == 0 && "$(ls "$HOME/.ai-containers/.settings")" == "${idn#sha256:}" && "$(cat "$HOME/.ai-containers/.settings/${idn#sha256:}")" == noted && "$(p_stat_mode "$HOME/.ai-containers/.settings/${idn#sha256:}")" == 600 ]]'
+# noted <checksum of sandbox.local.env>: what the last start wrote down, for the setup in $A
+noted() { ida="$(tid "$A/.ai-containers")"; mkdir -p "$HOME/.ai-containers/.settings"; printf 'sandbox.local.env|sum|%s\nnoted\n' "$1" > "$HOME/.ai-containers/.settings/${ida#sha256:}"; }
+sum_in() { ( cd / && source "$P" && settings_local_sum "$1/.ai-containers" ); }
+mine $'# mine\n'; noted "$(sum_in "$A")"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?; idn="$(tid "$N/.ai-containers")"; REC="$HOME/.ai-containers/.settings/${idn#sha256:}"
+ok "mv takes along what a launch noted of the settings" \
+  eval '[[ "$rc" == 0 && "$(ls "$HOME/.ai-containers/.settings")" == "${idn#sha256:}" && "$(tail -1 "$REC")" == noted && "$(p_stat_mode "$REC")" == 600 ]]'
+ok "  … and notes the sandbox.local.env that it wrote itself, so that the next start does not name it" \
+  eval '[[ "$(sum_in "$N")" =~ ^[0-9a-f]{64}$ && "$(head -1 "$REC")" == "sandbox.local.env|sum|$(sum_in "$N")" ]]'
+rm -rf "${HOME:?}/.ai-containers/.settings"
+mine $'# another one than at the last start\n'; noted "$(printf 'was\n' | cksum | tr ' ' -)"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "  … but one that somebody changed since the last start is still to be named then" eval '[[ "$rc" == 0 && "$(head -1 "$REC")" == "sandbox.local.env|sum|$(printf "was\n" | cksum | tr " " -)" ]]'
 rm -rf "${HOME:?}/.ai-containers/.settings"
 
 # ── What the shell sets ──────────────────────────────────────────────────────

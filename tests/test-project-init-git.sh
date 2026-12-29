@@ -178,6 +178,12 @@ LISTS=1; shared settings; LISTS="" BRINGS=""; wiz "" "$P"
 check "addresses and ranges that a team's allowlists let through come first, the widest at the front" \
   '[[ "$rc" == 0 && "$(command grep -A4 "let 4 address(es) or range(s) through" <<<"$out" | sed 1d | tr -d " " | tr "\n" " ")" == "0.0.0.0/1 10.0.0.0/8 2001:db8::/32 1.2.3.4 " ]]' "rc=$rc $(cut -c1-200 <<<"$out")"
 check "  … then ten of the names, each cut" 'says "let 401 name(s) of the team" && (( ${#out} < 6000 ))' "${#out} $(command grep -c . <<<"$out")"
+# A line of the proxies' list lets through every host whose name ends so. *.com, com and * are
+# as wide as a range.
+BRINGS='{ for i in $(seq 1 400); do printf "*.a%s.corp.example\n" "$i"; done; printf "*.zone.example\n*.com\nzz\n*\n"; } > .ai-containers/allowlist-proxy-domains.d/custom.txt; git add -f .ai-containers/allowlist-proxy-domains.d/custom.txt'
+LISTS=1; shared settings; LISTS="" BRINGS=""; wiz "" "$P"
+check "  … and so do endings of names, a whole top domain or all of them at the front" \
+  '[[ "$rc" == 0 && "$(command grep -A5 "let 404 ending(s) of names" <<<"$out" | sed 1d | tr -d " " | tr "\n" " ")" == "* zz *.com *.zone.example *.a1.corp.example " ]] && says "... and 384 more, none of them wider"' "rc=$rc $(cut -c1-200 <<<"$out")"
 BRINGS='mkdir -p .ai-containers/tools.d .ai-containers/services.d .ai-containers/a; for i in $(seq 10 99); do printf "x\n" > ".ai-containers/a/$i"; done; for f in tools.d/zz.conf services.d/zz.sh container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done; git add -f .ai-containers/a'; shared settings; BRINGS=""; wiz "" "$P"
 check "files that are run, or that each container gets, are all named, and before the others" \
   '[[ "$(command grep "is not from ai-containers" <<<"$out" | head -3 | command grep -c "WARNING: .ai-containers/\(tools.d/zz.conf\|services.d/zz.sh\|container.env\) ")" == 3 ]] && says "NOTE: … and 80 more."' "$(command grep "not from\|more" <<<"$out" | head -5)"

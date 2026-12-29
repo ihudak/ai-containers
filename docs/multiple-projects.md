@@ -64,7 +64,7 @@ What should git keep of .ai-containers?
 
 It asks nothing and leaves the settings as they are, so `git status` stays empty. It tells you which image, container group and mode the settings choose. Read that line: these settings are your team's choice, and they decide which of your container groups the project uses. If there is a `sandbox.local.env` in the clone and the project is not registered on your machine, you are asked whether that file is yours.
 
-It also names what came with the repository and matters for your safety: the addresses and names that the team's allowlists let through the firewall, address ranges first and the widest at the front, and each file that is not from ai-containers. A line with `WARNING:` is a file that a launch or a build uses. Look at such a file before you launch.
+It also names what came with the repository and matters for your safety: the addresses and names that the team's allowlists let through the firewall, address ranges and whole endings such as `*.example.com` first, the widest at the front, and each file that is not from ai-containers. A line with `WARNING:` is a file that a launch or a build uses. Look at such a file before you launch.
 
 **To see or change it later,** use `./project.sh git`:
 

@@ -984,32 +984,46 @@ init_brought() {
 }
 
 # init_team_names FILE: says what a team's allowlists let through the firewall, one a line in
-# FILE. Addresses and ranges first, the widest at the front: one of them can be half of the
-# internet, and must not stand behind a cut that names fill. A name says itself what it is.
+# FILE, behind a |, or behind ending| where it is from the proxies' list. First what is wide,
+# the widest at the front, since one line can be half of the internet and must not stand behind
+# a cut that others fill: addresses and ranges, and the endings of names, which is what each
+# line of allowlist-proxy-domains.d is, with a * or without (capture-blocked-traffic.sh). Then
+# the names, each of which says itself what it is.
 init_team_names() {
   LC_ALL=C sort -u "$1" | LC_ALL=C awk '
     function shown(s) { return length(s) > 60 ? substr(s, 1, 60) "..." : s }
-    # An address: digits and dots, or hex digits with a colon, and perhaps how long its prefix is.
+    # Twenty of what[1..n], by the smallest of by[] first.
+    function widest(what, by, n, words,   i, j, best, done) {
+      if (!n) return
+      printf "  The allowlists that came with it let %d %s through the firewall, the widest first:\n", n, words
+      for (i = 1; i <= n && i <= 20; i++) {
+        best = 0
+        for (j = 1; j <= n; j++) if (!(j in done) && (!best || by[j] < by[best])) best = j
+        done[best] = 1; printf "    %s\n", shown(what[best])
+      }
+      if (n > 20) printf "    ... and %d more, none of them wider\n", n - 20
+    }
     {
+      at = index($0, "|"); list = substr($0, 1, at - 1); $0 = substr($0, at + 1)
       at = index($0, "/"); host = at ? substr($0, 1, at - 1) : $0; bits = at ? substr($0, at + 1) : ""
+      # An address: digits and dots, or hex digits with a colon, and perhaps how long its prefix is.
       if (host ~ /^[0-9.]+$/ || (host ~ /:/ && host ~ /^[0-9A-Fa-f:.]+$/)) {
         all = (host ~ /:/) ? 128 : 32
         if (bits !~ /^[0-9]+$/) bits = at ? 0 : all
         wide[++n] = $0; key[n] = bits * 32 / all; next
       }
       if (at) { wide[++n] = $0; key[n] = 0; next }
+      if (list == "ending" || $0 ~ /[*]/) {
+        # How many parts of a name are given; of one that begins in the midst of a part, less.
+        s = $0; whole = (s ~ /^[*]?[.]/); sub(/^[*]/, "", s); parts = 0; c = split(s, p, ".")
+        for (i = 1; i <= c; i++) if (p[i] != "") parts++
+        ending[++e] = $0; few[e] = parts - (whole ? 0 : 0.5); next
+      }
       name[++m] = $0
     }
     END {
-      if (n) {
-        printf "  The allowlists that came with it let %d address(es) or range(s) through the firewall, the widest first:\n", n
-        for (i = 1; i <= n && i <= 20; i++) {
-          best = 0
-          for (j = 1; j <= n; j++) if (!(j in done) && (!best || key[j] < key[best])) best = j
-          done[best] = 1; printf "    %s\n", shown(wide[best])
-        }
-        if (n > 20) printf "    ... and %d more, none of them wider\n", n - 20
-      }
+      widest(wide, key, n, "address(es) or range(s)")
+      widest(ending, few, e, "ending(s) of names, with every host whose name ends so,")
       if (m) {
         printf "  The allowlists that came with it let %d name(s) of the team'"'"'s through the firewall:", m
         for (i = 1; i <= m && i <= 10; i++) printf " %s", shown(name[i])
@@ -1041,7 +1055,7 @@ if [[ -n "$clone" ]]; then
     [[ -e "$f" || -L "$f" ]] || continue
     if [[ "$clone_form" == *+allowlists ]]; then
       if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$init_tmp/list" 4194304; then
-        LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$init_tmp/list" | LC_ALL=C tr -cd '[:print:]\n' >> "$init_tmp/names"
+        LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$init_tmp/list" | LC_ALL=C tr -cd '[:print:]\n' | sed "s/^/$([[ "$d" != *proxy* ]] || printf ending)|/" >> "$init_tmp/names"
         continue
       fi
       # One that cannot be shown is not the team's word either: a link, or no file.

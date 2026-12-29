@@ -2304,6 +2304,15 @@ _ac_term() {
 # checksum is kept, and only that it is another is said: it can hold a token.
 settings_dir="${ai_containers_root}/.settings"
 
+# settings_local_sum <launcher dir>: the checksum of its sandbox.local.env, or none; nothing where
+# this machine cannot make one.
+settings_local_sum() {
+  local f="$1/sandbox.local.env"
+  if [[ -f "$f" ]]; then head -c 1048576 "$f" 2>/dev/null | ai_containers_sha256 || true
+  elif [[ -e "$f" || -L "$f" ]]; then printf 'no file\n'
+  else printf 'none\n'; fi
+}
+
 # settings_now <launcher dir>: one line each, `sandbox.env|KEY|value` as the loader takes it
 # from that file alone, `sandbox.local.env|sum|its checksum, or none`, `sandbox.conf|key|value`,
 # `<list>/custom.txt|name|`; then END, so that a child that has died is not taken for no
@@ -2335,9 +2344,7 @@ settings_now() (
     if [[ -n "$cut" ]] || (( $(head -c 65536 "$f" 2>/dev/null | wc -l) > 2000 )); then printf '!|%s|cut\n' "$1"; fi
     head -c 65536 "$f" 2>/dev/null | { if [[ -n "$cut" ]]; then sed '$d'; else cat; fi; } | awk 'NR <= 2000' | sed 's/^/=/'
   }
-  k=none
-  if [[ -f "$dir/sandbox.local.env" ]]; then k="$(head -c 1048576 "$dir/sandbox.local.env" 2>/dev/null | ai_containers_sha256)" || k=""
-  elif [[ -e "$dir/sandbox.local.env" || -L "$dir/sandbox.local.env" ]]; then k="no file"; fi
+  k="$(settings_local_sum "$dir")"
   if [[ -n "$k" ]]; then printf 'sandbox.local.env|sum|%s\n' "$k"; fi
   text sandbox.conf | sed -n '/^!/p; s/^=\([A-Za-z0-9_-]\{1,\}\)=\([^#]*\).*/sandbox.conf|\1|\2/p' | sed 's/[[:space:]]*$//; s/^\(sandbox.conf|[^|]*|\)[[:space:]]*/\1/' | sort -u
   for k in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
