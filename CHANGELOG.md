@@ -122,6 +122,19 @@ directory.
   This was so in every release so far. To have it, update this repository and run `./sync-to-projects.sh`. If git
   says the sentence above in one of your repositories, no container is running, and
   both are empty folders: `rmdir .git/commondir .git/config.worktree`.
+- **A refused launch no longer prints a command that can start an agent's program,
+  when the repository has a submodule with `worktrees` in its name.** A launch
+  refuses a git directory with a file `commondir` that git did not write, and says
+  how to put it right. For the git directory of such a submodule, for example
+  `.git/modules/libs/worktrees/parser`, it took it for a linked worktree and gave
+  you a command that writes `../..` into that file. git then takes the folder
+  above for the repository, and an agent can have put settings there that name a
+  program: it ran on your computer at the next `git status` in the submodule. By its
+  place alone nobody can tell the two apart. So no command is printed there any more.
+  The message says what it can be, how to look without running git, and that a fresh
+  clone is the safe way. This was so since v0.11.0. To have it, update this
+  repository and run `./sync-to-projects.sh`. If you typed such a command with
+  `modules` and `worktrees` in its path, look at the `config` in the folder above.
 - **On Windows with Docker Desktop, launches no longer get slower during the day.**
   While Docker Desktop runs, it keeps an entry in WSL's list of mounts for each
   folder that a container was given, also once the container is gone. The launcher
