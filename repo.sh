@@ -326,7 +326,7 @@ _rp_here_id="$(_ac_dev_ino "$_here/." || true)"
 _git_helper_docker() {
   local vol="$1" url="$2" mem="$3" what; shift 3
   if ! what="$(_ac_take "$_here" "$_rp_here_id" "$own" repo-git-reset.sh)"; then
-    printf 'ERROR: %s cannot be taken: it has to be a file of its own, no link, in the folder that this script started from.\n' "$(_ac_term "$what")" >&2
+    printf 'ERROR: the script for that cannot be taken. %s.\n' "$(_ac_term "$what")" >&2
     return 1
   fi
   local -a hb=()

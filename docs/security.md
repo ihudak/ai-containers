@@ -42,7 +42,7 @@ When the second launch ends, a `WARNING:` names these folders and gives the comm
 rmdir .git/commondir .git/config.worktree .git/FETCH_HEAD
 ```
 
-**If the link is gone and a launch is still refused.** Docker Desktop remembers where a path led when it first saw it, until Docker Desktop is restarted. So every launch from that folder ends with `is not the directory it was checked as`, although nothing is wrong with the folder any more. No container gets the wrong folder. But each of these launches can make the empty folders again, and nothing is said about them. Restart Docker Desktop from its own menu. Then look for the empty folders: the message ends with `got`, and two numbers. The second one belongs to the folder that Docker showed. With `698852`, for example, this finds it:
+**If the link is gone and a launch is still refused.** Docker Desktop remembers where a path led when it first saw it, until Docker Desktop is restarted. So every launch from that folder ends with `is not the directory it was checked as`, although nothing is wrong with the folder any more. No container gets the wrong folder. But each of these launches can make the empty folders again, and nothing is said about them. Restart Docker Desktop from its own menu. Then look for the empty folders: the message ends with `got`, and two numbers. The second one belongs to the folder that Docker showed. With `698852`, for example, this finds it, if it lies in your home folder and on the same disk. For another place, put that in the place of `~`:
 
 ```bash
 find ~ -xdev -inum 698852 -type d

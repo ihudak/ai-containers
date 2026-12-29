@@ -146,7 +146,7 @@ if [[ "${1:-}" == --inside ]]; then
       case "$kind$same" in
         own1) numbers_hold=1 ;;
         own|work1|beside1) ;;
-        work) [[ -z "$numbers_hold" ]] || no "what is to be copied is another folder than a moment ago$( [[ "$(uname -r)" != *icrosoft* ]] || printf ' (if it stays so, restart Docker Desktop: it can still show what a link led to that was there before)' )" ;;
+        work) [[ -z "$numbers_hold" ]] || no "what is to be copied is another folder than a moment ago$( [[ "$(uname -r)" != *icrosoft* ]] || printf ' (if it stays so with Docker Desktop, restart that: it can still show what a link led to that was there before)' )" ;;
         *) no "what is shown beside it is not what it was" ;;
       esac
     done < "${own%/own}/seen"
@@ -402,17 +402,32 @@ included() {
 
 # unlisted <variable>: the user's own list of what git ignores, where it holds something and was not
 # shown inside. git says nothing there, and what only that list names then counts as a file that is
-# neither tracked nor ignored, which no copy has. Asked when all is over, since SEEN is empty where
-# it went on without what can be left out. 1 where there is nothing to say.
+# neither tracked nor ignored, which no copy has. Only a list that the user's own files of settings name,
+# as in settings_files(): what an included one names can be an agent's word, and it would be printed. So of a
+# list that comes by an include nothing is said. Whether it was shown the mounts of the last run tell
+# (START), not what was asked for: a folder can be mounted in pieces, or go without. 1 where there is
+# nothing to say.
 unlisted() {
   local -n _un_out="$1"
-  local file real="" entry
-  file="$(cd / && GIT_DIR=/dev/null git config --includes --type=path --get core.excludesfile 2>/dev/null && printf .)"
-  file="${file%$'\n'.}"; file="${file:-${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore}"
+  local scope file="" real="" one="" at best="" shown="" named="" mount='^type=(bind|tmpfs),("source=(.*)",)?"destination=(.*)",[^"]*$'
+  for scope in --system --global; do
+    [[ "$scope" != --system || -z "${GIT_CONFIG_NOSYSTEM:-}" ]] || continue
+    one="$(cd / && GIT_DIR=/dev/null git config "$scope" --no-includes --type=path --get core.excludesfile 2>/dev/null && printf .)" || continue
+    file="${one%$'\n'.}" named=1
+  done
+  # Set to nothing it is no list, and not git's usual one either.
+  [[ -n "$named" ]] || file="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
   [[ "$file" == /* && -s "$file" ]] && physical "$file" real && [[ -f "$real" ]] || return 1
-  if ! within "$real" ${SHUT[@]+"${SHUT[@]}"}; then
-    [[ "$SYSTEM" != Darwin ]] && ! within "$real" ${IS[@]+"${IS[@]}"} || return 1
-    for entry in ${SEEN[@]+"${SEEN[@]}"}; do [[ "$entry" != "beside "*" $real" ]] || return 1; done
+  if [[ "$SYSTEM" == Darwin ]]; then within "$real" ${SHUT[@]+"${SHUT[@]}"} || return 1
+  else
+    for one in ${START[@]+"${START[@]}"}; do
+      [[ "$one" =~ $mount ]] || continue
+      at="${BASH_REMATCH[4]//\"\"/\"}"
+      within "$real" "$at" && (( ${#at} >= ${#best} )) || continue
+      best="$at" shown=""
+      [[ "${BASH_REMATCH[1]}" != bind || "${BASH_REMATCH[3]}" == "$OWN/nothing" ]] || shown=1
+    done
+    [[ -z "$shown" ]] || return 1
   fi
   _un_out="$file"
 }
@@ -448,7 +463,7 @@ leave() {
   for (( i = 0; i < 20; i++ )); do
     rm -f -- "${OWN:?}"/{life,said,out,err,jobs,nothing,seen,seccomp.json,closed/probe}
     # In there nothing from inside could write.
-    [[ ! -d "$OWN/run" ]] || { chmod 700 "$OWN/run"; rm -rf -- "${OWN:?}/run"; }
+    [[ ! -d "$OWN/run" ]] || rm -rf -- "${OWN:?}/run"
     emptied "$OWN/own"
     rmdir "$OWN/closed"
     ! rmdir "$OWN" || break
@@ -487,8 +502,8 @@ RUN=(sandbox-common.sh bash-floor.sh tools-lib.sh)
 SELF="${BASH_SOURCE[0]##*/}"
 [[ -n "$HERE_ID" && ( -z "$ASKED_ID" || "$ASKED_ID" == "$HERE_ID" ) ]] \
   || later "$(_ac_term "$here") is another folder than the one this launch started from, or the system does not say which it is" "See what stands there before you try again."
-odd="$(_ac_take "$here" "$HERE_ID" "$OWN/run" "$SELF" "${RUN[@]}" ${SCRIPT:+"$SCRIPT"})" && chmod 500 "$OWN/run" \
-  || later "what is to run inside cannot be taken from $(_ac_term "${odd:-$here}")" "It has to be a file of its own, no link. See what stands there; ./sync-to-projects.sh puts it back."
+odd="$(_ac_take "$here" "$HERE_ID" "$OWN/run" "$SELF" "${RUN[@]}" ${SCRIPT:+"$SCRIPT"})" \
+  || later "what is to run inside cannot be taken. $(_ac_term "$odd")" "./sync-to-projects.sh puts the launcher's files back."
 [[ -z "$SCRIPT" ]] || set -- "$BASH" "$OWN/run/$SCRIPT" "$@"
 
 # ── macOS ────────────────────────────────────────────────────────────────────
@@ -705,7 +720,7 @@ a_key() {
 # nothing to do, "beside" for what can be left out.
 SEEN=()
 held() {
-  ( cd -P -- "$1" && [[ "$(/bin/pwd -P && printf .)" == "$1"$'\n.' ]] && [[ -z "${2:-}" || ( -f "./$2" && ! -L "./$2" ) ]] && stat -c %d:%i -- "./${2:-}" ) 2>/dev/null
+  ( cd -P -- "$1" && [[ "$(env pwd -P && printf .)" == "$1"$'\n.' ]] && [[ -z "${2:-}" || ( -f "./$2" && ! -L "./$2" ) ]] && stat -c %d:%i -- "./${2:-}" ) 2>/dev/null
 }
 # noted [<anything>]: writes that for the look inside, with it without what can be left out. Without
 # the whole list nothing is started.
@@ -795,7 +810,7 @@ pointed() {
   ! within "$real" ${SHOWN[@]+"${SHOWN[@]}"} || within "$real" ${SHUT[@]+"${SHUT[@]}"} || return 0
   UNSEEN="$real"
   ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && ! again "$real" && ! within "$docker_root" "$real" && _mount_representable ":$real" ":$real" || return 0
-  id="$(cd -P -- "$real" 2>/dev/null && [[ "$(/bin/pwd -P)" == "$real" && ( -e HEAD || -L HEAD ) && -d objects ]] && stat -c %d:%i . 2>/dev/null)" && [[ "$id" == *:* ]] || return 0
+  id="$(cd -P -- "$real" 2>/dev/null && [[ "$(env pwd -P)" == "$real" && ( -e HEAD || -L HEAD ) && -d objects ]] && stat -c %d:%i . 2>/dev/null)" && [[ "$id" == *:* ]] || return 0
   # Not by show(), which would follow the path once more, and mount where it leads by then as well.
   SHOWN+=("$real") IS+=("$real"); mount_ro "$real"
   SEEN+=("beside $id $real") POINTED_AT="$real" UNSEEN=""
@@ -834,6 +849,11 @@ wall_linux() {
   seccomp > "$OWN/seccomp.json" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
   VARS="$(vars_in; umask -p)"
   # Before anything of it is mounted.
+  # Such a folder is mounted in pieces, without that one, and is another one inside.
+  if physical "$FROM" real && within "$docker_root" "$real"; then
+    printf 'ERROR: docker keeps its own data in %s, which lies in the folder that is to be copied. Nothing of that is shown to any container, so there is no copy. Put the repository, or the data of docker, elsewhere\n' "$(_ac_term "$docker_root")" >&2
+    exit 1
+  fi
   physical "$FROM" real && id="$(held "$real")" && [[ "$id" == *:* ]] || later "$(_ac_term "$FROM") is another folder than a moment ago, or cannot be entered"
   SEEN+=("work $id $FROM"); [[ "$FROM" == "$real" ]] || SEEN+=("work $id $real")
   mounts "$@"; handed inside; beside
@@ -997,7 +1017,7 @@ through
 [[ -n "$GO$STOP" || -z "$BOX" ]] || through
 if [[ -z "$GO$STOP" && ${#POINTED[@]} -gt 0 ]]; then
   START=("${WITHOUT[@]}") UNSEEN="$POINTED_AT"
-  noted without; SEEN=()
+  noted without
   through
 fi
 
@@ -1027,7 +1047,7 @@ trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 [[ -z "$UNSEEN" || "$rc" == 0 ]] || printf 'NOTE: what makes the copy is not shown %s, where the repository of this folder is: nothing of /run and of the usual places of logins is shown to it, and nothing that does not look like a git directory. A clone in another place can be copied\n' "$(_ac_term "$UNSEEN")" >&2
 [[ "$rc" != 0 || " $* " == *' --no-ignored '* ]] || ! unlisted path \
-  || printf 'NOTE: your own list of what git ignores is in %s, which is not shown to what makes a copy. Files that only this list names, a .env perhaps, are not in the copy; they are where the same lines stand in .git/info/exclude of the original\n' "$(_ac_term "$path")" >&2
+  || printf 'NOTE: your own list of what git ignores is in %s, which is not shown to what makes a copy. Files that only this list names, a .env perhaps, are not in the copy; they are where the same lines stand in info/exclude in the git directory of the original\n' "$(_ac_term "$path")" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
 if [[ -n "$LATE" && "$rc" != 0 ]]; then

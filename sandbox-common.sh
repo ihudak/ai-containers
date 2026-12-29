@@ -2393,21 +2393,32 @@ _ac_held_id() (
   done
   [[ . -ef / ]] && printf '%s\n' "$id"
 )
-# _ac_take <folder> <its device and inode, or ""> <to> <file>...: copies scripts of a launcher's folder to
-# where a container gets them from. Never by their own path: docker looks at that later, when a link can
-# stand there, and Docker Desktop shows what one led to until it is restarted. So whoever can put a folder
-# there would say what runs. The folder is entered once, and has to be the one with these numbers;
-# only regular files are taken, no links, of at most 1 MiB, whole (a NUL would end what bash reads), and
-# what lies there in the end has to be what was read. For its owner too they are read-only. Prints what
-# it could not take, and fails.
+# _ac_take <folder> <its device and inode> <to> <file>...: copies scripts of a launcher's folder to where a
+# container gets them from. Never by their own path: docker looks at that later, when a link can stand there,
+# and Docker Desktop shows what one led to until it is restarted. So whoever can put a folder there would say
+# what runs. The folder is entered once, and has to be the one with these numbers; only regular files are
+# taken, no links, of at most 1 MiB, whole, and what lies there in the end has to be what was read. For its
+# owner too they are read-only. Prints what it could not take, and why, and fails.
 _ac_take() (
-  LC_ALL=C _ac_read_secs=20 text="" n=""
-  cd -P -- "$1/" 2>/dev/null && [[ -z "$2" || "$(_ac_dev_ino .)" == "$2" ]] || { printf '%s' "$1"; exit 1; }
+  LC_ALL=C _ac_read_secs=20 text="" n="" rest="" f=""
+  not() { printf '%s: %s' "$1" "$2"; exit 1; }
+  cd -P -- "$1/" 2>/dev/null || not "$1" "it cannot be entered"
+  [[ -n "$2" && "$(_ac_dev_ino .)" == "$2" ]] || not "$1" "it is another folder than at the start, or the system does not say which it is"
   umask 077
   for f in "${@:4}"; do
-    [[ "$f" != */* && -f "./$f" && ! -L "./$f" ]] && _ac_read_bounded text head -c 1048577 -- "./$f" && (( ${#text} <= 1048576 )) \
-      && _ac_read_bounded n wc -c -- "./$f" && read -r n _ <<< "$n" && [[ "$n" == "$(( ${#text} + 1 ))" ]] \
-      && { printf '%s\n' "$text" > "$3/$f"; } 2>/dev/null && chmod 400 "$3/$f" && [[ "$(cat -- "$3/$f")" == "$text" ]] || { printf '%s' "$1/$f"; exit 1; }
+    [[ "$f" != */* && -f "./$f" && ! -L "./$f" ]] || not "$1/$f" "it has to be a file of its own there, no link"
+    _ac_read_bounded text head -c 1048577 -- "./$f" && _ac_read_bounded n wc -c -- "./$f" && read -r n _ <<< "$n" || not "$1/$f" "it is empty, or could not be read in $_ac_read_secs s"
+    (( ${#text} <= 1048576 )) || not "$1/$f" "it has more than 1 MiB"
+    # What bash has not read: ends of lines at the very end, or what comes after a NUL.
+    rest="$(( n - ${#text} ))"
+    (( rest >= 0 && rest <= 4096 )) || not "$1/$f" "it has a NUL in it, or was changed meanwhile"
+    if (( rest > 0 )); then
+      _ac_read_bounded rest od -An -v -tx1 -j "${#text}" -- "./$f" || not "$1/$f" "it could not be read to its end"
+      rest="${rest//[$' \t\n']/}"
+      while [[ "$rest" == 0a* || "$rest" == 0d* ]]; do rest="${rest:2}"; done
+      [[ -z "$rest" ]] || not "$1/$f" "it has a NUL in it"
+    fi
+    { printf '%s\n' "$text" > "$3/$f" && chmod 400 "$3/$f" && [[ "$(cat -- "$3/$f")" == "$text" ]]; } 2>/dev/null || not "$1/$f" "nothing can be written to $3"
   done
 )
 
