@@ -10,7 +10,7 @@
 #   source "<this file>"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 # has its arguments in that form. A name with a ':' has none, and stays.
 mounts_as_v() {
-  local a prev="" s d o more
+  local LC_ALL=C a prev="" s d o more                  # in Turkish a to z has no i
   shopt -s extglob
   MOUNTS_AS_V=()
   for a; do

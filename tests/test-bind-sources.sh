@@ -124,16 +124,16 @@ now="$(cd "$TMP/other/repo/.git" && ls -A | tr '\n' ' ')"
 run="$(awk '/^  docker run -it/ {p = 1} p {print} p && !/\\$/ {exit}' "$ENGINE/sandbox.sh")"
 call="$(awk '/^  _binds_sure / {p = 1} p {print} p && !/\\$/ {exit}' "$ENGINE/sandbox.sh")"
 missing=""; n=0
-for f in $(grep -oE '\$\{[a-z_]*(mount|launcher)[a-z_]*_flags\[@\]' <<< "$run" | sed 's/^..//; s/\[@\]$//' | sort -u); do
+for f in $(LC_ALL=C grep -oE '\$\{[a-z_]*(mount|launcher)[a-z_]*_flags\[@\]' <<< "$run" | sed 's/^..//; s/\[@\]$//' | sort -u); do
   n=$((n + 1)); grep -qw -- "$f" <<< "$call" || missing+=" $f"
 done
 [[ "$n" -ge 10 && -z "$missing" ]] && pass "each of the $n lists of mounts that docker run gets goes through _binds_sure" \
   || fail "lists of mounts that go to docker as they are:$missing (of $n)"
 # … none of the scripts hands docker a host path by a -v written out, …
-raw="$(grep -nE -- "(^|[ (])-v +[\"']?(/|~|\\\$\{?(HOME|PWD|script_dir|dir|src|real|root|legacy|old|launch_dir)\b)" "$ENGINE"/*.sh | grep -vE '^[^:]*:[0-9]+: *(#|printf)|command -v|"\$(old|new)":/' || true)"
+raw="$(LC_ALL=C grep -nE -- "(^|[ (])-v +[\"']?(/|~|\\\$\{?(HOME|PWD|script_dir|dir|src|real|root|legacy|old|launch_dir)\b)" "$ENGINE"/*.sh | grep -vE '^[^:]*:[0-9]+: *(#|printf)|command -v|"\$(old|new)":/' || true)"
 [[ -z "$raw" ]] && pass "no script hands docker a folder of the host by a -v written out" || fail "a -v with a host path: $raw"
 # … and the launcher makes nothing in a git directory, the vault, a copy or the launch directory by its path.
-bypath="$(grep -nE '(mkdir|touch|(^|[^0-9&>])>{1,2}\|?) *(-p +|-- +)*"\$\{?(g|ov|cur|launch_dir)\b' "$ENGINE/sandbox.sh" | grep -vE '^[0-9]+: *#|printf .*(mkdir|>).*>&2$' || true)"
+bypath="$(LC_ALL=C grep -nE '(mkdir|touch|(^|[^0-9&>])>{1,2}\|?) *(-p +|-- +)*"\$\{?(g|ov|cur|launch_dir)\b' "$ENGINE/sandbox.sh" | grep -vE '^[0-9]+: *#|printf .*(mkdir|>).*>&2$' || true)"
 [[ -z "$bypath" ]] && pass "the launcher makes nothing by path where a container can put a link in the way" || fail "made by path: $bypath"
 
 printf '\n%d failure(s)\n' "$fails"

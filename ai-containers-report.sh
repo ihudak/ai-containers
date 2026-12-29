@@ -238,12 +238,13 @@ resolve_env_var() {
 # Map a raw SANDBOX_MODE value to a report label. Unset in both env files reports
 # as UNSET (usage): sandbox.sh then prints its usage and launches nothing.
 network_mode_label() {
-  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+  # In C: in Turkish the small letter of I is no i, and RESTRICTED was none of these.
+  case "$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
     open)       printf 'OPEN' ;;
     discovery)  printf 'DISCOVERY' ;;
     restricted) printf 'RESTRICTED' ;;
     "")         printf 'UNSET (usage)' ;;
-    *)          printf '%s' "$1" | tr '[:lower:]' '[:upper:]' ;;
+    *)          printf '%s' "$1" | LC_ALL=C tr '[:lower:]' '[:upper:]' ;;
   esac
 }
 
