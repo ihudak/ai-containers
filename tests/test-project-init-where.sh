@@ -210,6 +210,32 @@ newworld; mkdir -p "$P"; reg "$P"; printf 'SANDBOX_WORKDIR=@app\n' > "$P/.ai-con
 check "  … while a repo volume as the working folder goes to the backup alone, as before" \
   '[[ "$rc" == 0 && -z "$(workdir_of "$P")" ]] && command grep -qx "SANDBOX_WORKDIR=@app" "$P/.ai-containers/sandbox.local.env.pre-init"' "rc=$rc $out"
 
+# Whose word it is. A repository can bring a .ai-containers/sandbox.local.env (git add -f),
+# and the wizard would write what that names into the file the launcher trusts: the next
+# container then has your home folder, writable. So only a folder that is registered here
+# keeps its line by itself, and never one whose file git has.
+newworld; mkdir -p "$H/dev"; C="$W/clone"; mkdir -p "$C/.ai-containers"; printf 'IMAGE_NAME=img\n' > "$C/.ai-containers/sandbox.env"
+printf 'SANDBOX_WORKDIR=%s\n' "$H/dev" > "$C/.ai-containers/sandbox.local.env"
+cp -R "$C" "$TMP/clone.keep"; anew() { rm -rf "${C:?}" "${PCONF:?}"; cp -R "$TMP/clone.keep" "$C"; }
+wiz $'\n'"$REST" "$C"
+check "a folder that is not registered here does not choose the working folder: it goes to the backup, and is named" \
+  '[[ "$rc" == 0 && -z "$(workdir_of "$C")" ]] && command grep -qxF "SANDBOX_WORKDIR=$H/dev" "$C/.ai-containers/sandbox.local.env.pre-init" && says "NOTE: $C/.ai-containers/sandbox.local.env names another folder to work in, $H/dev"' "rc=$rc $(workdir_of "$C") $out"
+anew; wiz_tty $'\n\n'"$REST" "$C"
+check "  … at a terminal it is asked, and Enter is no" '[[ "$rc" == 0 && -z "$unasked" && -z "$(workdir_of "$C")" ]] && says "$H/dev"' "rc=$rc $(workdir_of "$C") $out"
+anew; wiz_tty $'\ny\n'"$REST" "$C"
+check "  … and yes keeps it, for a setup made by hand" '[[ "$rc" == 0 && -z "$unasked" && "$(workdir_of "$C")" == "SANDBOX_WORKDIR=$H/dev" ]]' "rc=$rc $(workdir_of "$C") $out"
+anew; printf 'SANDBOX_WORKDIR=~\n' > "$C/.ai-containers/sandbox.local.env"; printf '%s\n' "$C" > "$PCONF"; wiz $'\n'"$REST" "$C"
+check "  … never the home folder, registered or not" '[[ "$rc" == 0 && -z "$(workdir_of "$C")" ]]' "rc=$rc $(workdir_of "$C")"
+if command -v git >/dev/null; then
+  anew; printf '%s\n' "$C" > "$PCONF"
+  ( cd "$C" && git init -q . && git add -f .ai-containers/sandbox.local.env ) || fail "SCAFFOLD: git in the clone"
+  wiz $'\n'"$REST" "$C"
+  check "  … nor what git has, in a folder that is registered" '[[ "$rc" == 0 && -z "$(workdir_of "$C")" ]]' "rc=$rc $(workdir_of "$C")"
+  mkdir -p "$H/dev/shop"; printf 'SANDBOX_WORKDIR=%s\n' "$H/dev/shop" > "$C/.ai-containers/sandbox.local.env"; fn proj_setups_of "$H/dev/shop" "$PCONF"
+  check "  … which is not taken for the setup of the project it names either" '[[ -z "$out" ]]' "$out"
+fi
+rm -rf "${TMP:?}/clone.keep"
+
 # A script that runs the wizard for such a project gets what it always got.
 newworld; mkdir -p "$P"; reg "$W/box" "$P"; wiz $'\n'"$REST" "$P"
 check "without a terminal and an option, the files go into the project all the same, and a note names the other place" \

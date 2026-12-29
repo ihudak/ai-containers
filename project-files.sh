@@ -468,7 +468,7 @@ proj_untilde() {
 # proj_workdir_of DOT OUTVAR — the project of the setup DOT (a .ai-containers) that lies in
 # a folder of its own, as its sandbox.local.env has it: an absolute path, or one with ~,
 # that is not the folder of DOT itself. 1, OUTVAR untouched, where the setup is in its
-# project, or works in a repo volume (@name).
+# project, or works in a repo volume (@name), and where the file came with a repository.
 proj_workdir_of() {
   local _pw_v=""
   # Asked of the text first: the loader costs a shell for each setup.
@@ -476,8 +476,25 @@ proj_workdir_of() {
   _proj_loader "$script_dir" "$1/sandbox.local.env" local SANDBOX_WORKDIR _pw_v || return 1
   # shellcheck disable=SC2088  # a literal ~
   [[ "$_pw_v" == /* || "$_pw_v" == "~" || "$_pw_v" == "~/"* ]] || return 1
-  [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] || return 1
+  [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] && ! _proj_brought "$1" || return 1
   printf -v "$2" '%s' "$_pw_v"
+}
+# _proj_brought DOT — 0 where git has the sandbox.local.env of DOT in the repository whose
+# top is the folder of DOT, in letters of either case, or where that cannot be known. The
+# file is to be this machine's alone, but a branch can bring one (git add -f), and then the
+# folder it names is the choice of whoever wrote the branch, and not a tie to go by.
+_proj_brought() {
+  local gd="" cdir="" rc=0 f
+  _proj_gitdir "${1%/*}" gd || rc=$?
+  (( rc != 1 )) || return 1
+  (( rc == 0 )) && _proj_common "$gd" cdir || return 0
+  GIT_ICASE_PATHSPECS=1 _proj_index_tracks "$gd" "$cdir" || rc=$?
+  (( rc != 1 )) || return 1
+  (( rc == 0 )) || return 0
+  while LC_ALL=C IFS= read -r f; do
+    [[ "${f,,}" != .ai-containers/sandbox.local.env ]] || return 0
+  done <<<"$_proj_tracked"
+  return 1
 }
 
 # proj_roots CONF — the folders that CONF (projects.conf) registers and that have a

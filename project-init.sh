@@ -337,6 +337,13 @@ if ! command -v rsync >/dev/null 2>&1; then
   exit 1
 fi
 host_checkout_preflight "$script_dir" || exit 1
+# shellcheck source=version.sh
+# Sourced here, for what is read of a repository below too, and not from sandbox-common.sh: several test fixtures copy a
+# hand-picked set of engine files into an isolated tree, and a new hard
+# dependency in sandbox-common.sh breaks every one of them. Only the entry
+# points that call version_record() need it — the same reason six entry points
+# source bash-floor.sh directly.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/version.sh"
 
 # ── Arguments ─────────────────────────────────────────────────────────────────
 # ./project-init.sh [--in-project | --separate[=<folder>]] [path] [name]
@@ -501,13 +508,40 @@ init_workdir_reads() {
   [[ "$got" == "$1" ]]
 }
 
+# init_registered FOLDER: projects.conf has it, in whatever spelling.
+init_registered() {
+  local r
+  while LC_ALL=C IFS= read -r r; do [[ ! "$r" -ef "$1" ]] || return 0; done < <(proj_roots "$projects_conf")
+  return 1
+}
+
+# init_own_word FOLDER VALUE: 0 when the SANDBOX_WORKDIR in the sandbox.local.env there is to
+# be written again. The launcher trusts that file, and a folder that was cloned or unpacked
+# can bring one: then its author would choose which folder of yours the next container gets
+# to write. So it is this person's word where the folder is registered here, or where they
+# say so. Not the home folder, nor one with the groups in it, whoever says it.
+init_own_word() {
+  local wd reply="" there="$1/.ai-containers/sandbox.local.env"
+  wd="$(proj_untilde "$2")"
+  if ! init_holds "$wd" "$HOME/.ai-containers" && ! init_holds "$HOME/.ai-containers" "$wd"; then
+    ! init_registered "$1" || return 0
+    if [[ -t 0 ]]; then
+      printf '%s names another folder to work in, and is not registered here:\n  %q\n' "$there" "$wd"
+      read -r -p "Did you write that, and are containers to work there? [y/N]: " reply || [[ -n "$reply" ]] || eof_die "the folder that $there names"
+      case "$reply" in y|Y|yes|YES) return 0 ;; esac
+    fi
+  fi
+  printf 'NOTE: %s names another folder to work in, %q. That is not taken over: it goes to the backup.\n' "$there" "$wd"
+  return 1
+}
+
 # init_take_folder FOLDER: the container files go into that folder, an absolute path; 1,
 # said, where it is refused. One that has them already is set up again, and goes on naming
 # the project as it does.
 init_take_folder() {
   if init_folder_refused "$project_path" "$1"; then return 1; fi
   setup_root="$1" workdir="$project_path"
-  proj_workdir_of "$1/.ai-containers" workdir || true
+  if init_registered "$1"; then proj_workdir_of "$1/.ai-containers" workdir || true; fi
 }
 # init_folder_typed FOLDER: the same for one as it was typed.
 init_folder_typed() {
@@ -525,7 +559,8 @@ init_set_up_at() {
 
 setups=()                             # the setups that the project has elsewhere
 if [[ -e "$project_path/.ai-containers" || -L "$project_path/.ai-containers" ]]; then
-  if proj_workdir_of "$project_path/.ai-containers" workdir; then
+  if ! proj_workdir_of "$project_path/.ai-containers" workdir || ! init_own_word "$project_path" "$workdir"; then workdir=""; fi
+  if [[ -n "$workdir" ]]; then
     # What was given is the folder of a setup, and not the project.
     project_path="$(proj_untilde "$workdir")"
     if [[ "$where" == in-project ]]; then
@@ -824,13 +859,6 @@ rsync -a "${script_dir}/services.d" "${dest}"
 # notice. See shared-files.sh's header.
 # shellcheck source=shared-files.sh
 source "${script_dir}/shared-files.sh"
-# shellcheck source=version.sh
-# Sourced HERE and not from sandbox-common.sh: several test fixtures copy a
-# hand-picked set of engine files into an isolated tree, and a new hard
-# dependency in sandbox-common.sh breaks every one of them. Only the entry
-# points that call version_record() need it — the same reason six entry points
-# source bash-floor.sh directly.
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/version.sh"
 for f in "${AI_CONTAINERS_SHARED_FILES[@]}"; do
   if [[ -f "${script_dir}/${f}" ]]; then
     _proj_write "${script_dir}/${f}" "${dest}/${f}" "$(_perms_of "${script_dir}/${f}")" \
@@ -1022,11 +1050,7 @@ if [[ ! -f "$projects_conf" ]]; then
   printf '  Created projects.conf from template.\n'
 fi
 
-registered_as=""
-while LC_ALL=C IFS= read -r line; do
-  if [[ -n "$workdir" && "$line" -ef "$setup_root" ]]; then registered_as=1; break; fi
-done < <(proj_roots "$projects_conf")
-if [[ -n "$registered_as" ]] || grep -qxF "$setup_root" "$projects_conf" 2>/dev/null; then
+if { [[ -n "$workdir" ]] && init_registered "$setup_root"; } || grep -qxF "$setup_root" "$projects_conf" 2>/dev/null; then
   printf '  %s already registered in projects.conf.\n' "$setup_root"
 else
   # A file saved by hand with no final newline had this path glued onto its last

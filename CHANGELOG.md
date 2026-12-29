@@ -102,7 +102,9 @@ directory.
   It wrote `sandbox.local.env` anew without that line, so that the next container
   worked in the folder of the container files and not in the project. The old file was
   in the backup, `sandbox.local.env.pre-init`. This concerns only container files that
-  you had put into a folder of their own by hand.
+  you had put into a folder of their own by hand. The line is kept for a folder that is
+  registered in `projects.conf`. For any other you are asked, because a repository that
+  you cloned can bring such a file too.
 - **`./project.sh rm` and `mv` see a running container also where the container
   files lie in a folder of their own.** If a container was started in `open` mode
   from such a folder, and the image was built again afterwards, neither found it.
