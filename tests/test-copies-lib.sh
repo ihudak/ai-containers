@@ -2571,7 +2571,8 @@ for how in merge forward open again; do
   is "twin_of_old ($how): with all of main in it" "" "$(git -C "$r" rev-list HEAD..origin/main)"
   [[ "$how" == forward ]] && ahead="0|" || ahead="2|mine.txt"
   is "twin_of_old ($how): and in no commit what was not in one before, nor is main ahead" "$ahead" "$(git -C "$r" rev-list --count origin/main..HEAD)|$(git -C "$r" diff --name-only origin/main HEAD)"
-  does_step 2; if [[ "$how" == open ]]; then is "twin_of_old (open): what was put aside is listed, one's own as well" "beside.txt mine.txt note.txt" "$(LC_ALL=C sort "$TMP/g.out" | grep -xE 'beside.txt|mine.txt|note.txt' | paste -sd ' ' -)"; fi
+  # As root the merge did not stop, a mode being nothing to root: beside.txt is committed then, and not put aside.
+  does_step 2; if [[ "$how" == open ]]; then is "twin_of_old (open): what was put aside is listed, one's own as well" "$( (( stopped == 0 )) || printf 'beside.txt ')mine.txt note.txt" "$(LC_ALL=C sort "$TMP/g.out" | grep -xE 'beside.txt|mine.txt|note.txt' | paste -sd ' ' -)"; fi
   does_step 3; is "twin_of_old ($how): one's own comes back, with what git ignored until now" "secret$([[ "$how" != open ]] || printf '|open|open')" "$(cat "$r/token.env")$([[ "$how" != open ]] || printf '|%s|%s' "$(cat "$r/note.txt")" "$(tail -n 1 "$r/mine.txt")")"
   in_there env git status --porcelain --untracked-files=no; is "twin_of_old ($how): and nothing else is another one" "$([[ "$how" != open ]] || echo ' M mine.txt')" "$(cat "$TMP/g.out")"
   says_so "$drop"; is "twin_of_old ($how): no stash holds the set afterwards" "" "$(git -C "$r" stash list)"
