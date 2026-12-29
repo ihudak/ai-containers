@@ -212,9 +212,10 @@ docker run --rm -v "$PWD:/w:ro" -w /w ubuntu:22.04 bash -c '
 
 Made on macOS 27.2 (arm64, Colima) and by hand on openSUSE Tumbleweed (x86-64,
 native Docker, SELinux enforcing), with scratch projects, scratch home folders
-and bare repositories on the same disk as remotes. Four integration cases repeat
+and bare repositories on the same disk as remotes. Five integration cases repeat
 the most important of it: `660-copies-two-at-once`, `661-copies-taken-again`,
-`662-copies-refresh-hangs` and `663-copies-planted-repository`. What is below
+`662-copies-refresh-hangs`, `663-copies-planted-repository` and
+`664-copies-launcher-in-git`. What is below
 needs your own machines, projects and remotes. No machine waits for another: each
 one that switches over does its own part.
 
@@ -273,6 +274,12 @@ project synced (`./sync-to-projects.sh`) and its image built again
   next start. Then once with `git-lfs=OFF` and the image built again: the copy
   stays where it was, with a line that says why, and is not left half updated.
 
+- [ ] **A project that keeps `.ai-containers` in git.** With a free set and one with
+  a branch: `./sync-to-projects.sh`, commit and push in your own folder. Expected: the
+  free set says `COPIES: … was brought up to date: …` at its next start; in the other
+  one `git fetch` and `git merge origin/main` go through; on leaving, neither is said to
+  have changes. In your editor the copy still shows the old files of `.ai-containers`.
+
 ### macOS with Colima
 
 - [ ] **The first launch after the VM was started.** With two or three free sets of
@@ -284,11 +291,11 @@ project synced (`./sync-to-projects.sh`) and its image built again
 
 ### WSL
 
-- [ ] **The four cases and the feature's own tests.** On WSL2, from a checkout on
+- [ ] **The five cases and the feature's own tests.** On WSL2, from a checkout on
   the Linux disk (not under `/mnt/c`):
   `bash tests/run-all.sh test-copy-judge.sh test-copy-make.sh test-copies-lib.sh test-copies-launch.sh test-copies-refresh.sh`
   and
-  `bash tests/integration/run.sh --cases 660-copies-two-at-once,661-copies-taken-again,662-copies-refresh-hangs,663-copies-planted-repository`
+  `bash tests/integration/run.sh --cases 660-copies-two-at-once,661-copies-taken-again,662-copies-refresh-hangs,663-copies-planted-repository,664-copies-launcher-in-git`
   → all PASS.
 - [ ] **Copies on a Windows drive.** `SANDBOX_COPIES_DIR=/mnt/c/Users/<you>/copies` in
   `sandbox.local.env`, two launches one after the other. Nothing is remembered
@@ -299,8 +306,8 @@ project synced (`./sync-to-projects.sh`) and its image built again
 
 ### Linux with native Docker
 
-- [ ] **The four integration cases.**
-  `bash tests/integration/run.sh --cases 660-copies-two-at-once,661-copies-taken-again,662-copies-refresh-hangs,663-copies-planted-repository`
+- [ ] **The five integration cases.**
+  `bash tests/integration/run.sh --cases 660-copies-two-at-once,661-copies-taken-again,662-copies-refresh-hangs,663-copies-planted-repository,664-copies-launcher-in-git`
   → all PASS. They ran on Colima, where a bind mount goes through virtiofs and
   its owner is made up; native Docker shows the real owners and SELinux labels.
 

@@ -163,9 +163,10 @@ A repository of its own, made from the original without the network:
   project runs at once. Left out, and said, is every ignored folder that holds a repository,
   a linked worktree or another version control's folder, and a link that leads back into
   the original. `SANDBOX_COPIES_IGNORED=off` leaves out all of them.
-- **`.ai-containers`** is there, empty and mounted read-only, unless the project
-  has it in git. Without it an agent could put a `runme.sh` there, unseen by
-  `git status`, in a folder the user opens on the host.
+- **`.ai-containers`** is there, empty unless the project has it in git. No container
+  can write into it: an agent could put a `runme.sh` there, unseen by `git status`, in
+  a folder the user opens on the host. What the container has in its place is another
+  folder (amended 2026-12-28: *A container's own `.ai-containers`*).
 - **LFS objects and submodules** come along where the original has them.
 
 **Bringing it up to date.** Every set, new or taken again, is brought up to date
@@ -199,6 +200,37 @@ texts are the exception, and then the launcher's own form of them runs: what
 `git lfs install` and git-crypt write. A filter of the user's own configuration runs,
 unless its command names something in the repository. Of any other filter the file is
 as git stores it, and a `NOTE:` says so.
+
+**A container's own `.ai-containers`** (amended 2026-12-28). At first the copy's folder was
+mounted read-only over itself. Some teams keep it in git, and there git has to replace
+its files after every sync: a free set could not come forward, and an agent could not
+merge main (`unable to unlink old '.ai-containers/x': Read-only file system`). A sparse
+checkout that leaves the folder out was built and given up: ordinary commands then commit
+the deletion of the team's files, and an agent can make a set with holes that counts as
+free. So the copy stays a whole checkout, and the container gets a folder of the set's own
+in that place, writable, the *twin*: `.sets/<n>/launcher/<repository>/.ai-containers`.
+
+- *One rule for all copies*, whether the project has the folder in git or not. It is made
+  once, from the copy's own, whole or not at all; a set from before gets it at its next
+  launch, from the files as they are.
+- *The user agreed to the price:* an agent may change and commit these files, and they run
+  on the host as soon as somebody checks them out there, or merges and pulls them. And in the copy on the host git shows them
+  as changed after a sync, since that folder stays as it was made.
+- *Everything that says whether a set is free sees the twin in that place*, and what
+  concerns git on the host sees the copy's own. What the user changes in the copy's own is
+  hidden from the container, so it is compared with checksums from when the twin was made, and
+  with the twin, and holds the set. A list that a walk did not finish never counts as
+  "nothing there".
+- *A launcher from before this* does not know the twin, and would remove a set with work in
+  it. A file beside the copies, `@needs-a-newer-ai-containers`, makes it say that the set
+  could not be checked.
+- *There is none, and the copy's own is mounted read-only as before,* where the folder has a
+  `.git` in it, or a file that goes through a filter. To git all files of a twin are
+  touched, so it would run the filter at each status, and the image may not have it.
+- *The host opens no file in it.* It asks for names and dates, and follows no link. A twin
+  that somebody removed is not made again in silence, and one with a file that is one with
+  a file outside of it (a hard link, as tools make them to save room) is given to no
+  container.
 
 **What is not copied, and stays shared with one line that says so:** a folder
 that is no git repository, or lies inside one without being its top, and a
@@ -287,7 +319,8 @@ with no working directory starts in `/workspace`, as today.
   off, it says so in a `WARNING:` and goes on.
 - On a copy itself, the protections of a host bind apply as they are: launcher
   folders and git internals read-only (`launcher_ro_overlay()`) and the mount
-  verification.
+  verification. The copy's own `.ai-containers` alone has the twin over it (amended
+  2026-12-28).
 
 **Judging a set** reads repositories an agent has written, so the host's git
 never does it, for the reasons in `repo-git-reset.sh`'s header. It runs in a
@@ -306,7 +339,9 @@ when its container ends, before the launcher gives it up. A later launch believe
 the answer where no file or folder of the set has changed since the moment before
 it was asked, which `find -cnewer` tells on the host in a quarter of a second,
 without git: it goes by a time nobody can set back. Anything else, a launcher that
-was killed and a copy edited on the host among it, is judged anew. On a Windows
+was killed and a copy edited on the host among it, is judged anew. The answer says of
+which moment it is, and counts only while its file has that date: a tool that copies the
+sets and keeps no dates gives it a later one (amended 2026-12-28). On a Windows
 drive, where that time means something else, nothing is remembered.
 
 **Making a copy** runs the host's git, never with the original's own settings

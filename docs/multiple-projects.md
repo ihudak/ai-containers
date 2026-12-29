@@ -91,22 +91,68 @@ After pulling changes to this repo, run this to push the updated shared files to
 
 #### Container copies, and `.ai-containers` in git
 
-With [container copies](container-copies.md) there is one step more after a sync. In a copy, the folder `.ai-containers` is read-only. So a set that is there already cannot take over a change in it, and stays at its old commit: `was left as it is, without 1 new commit: .ai-containers/sandbox.sh changes with them, and is read-only here`.
+With [container copies](container-copies.md), commit in your own folder what the sync changed, and push it. A free set takes the change over at its next launch, as any other change on the server. An agent that works on a branch gets it with `git merge origin/main`.
 
-1. In your own folder, commit what the sync changed, and push it.
-2. Remove the free sets: `./copies.sh gc`. The next launches make new ones, from your own folder.
-3. A set with unfinished work can go on as it is. Finish the work, push the branch, and then remove this set too.
+This works because each set has a folder `.ai-containers` of its own. Git can replace the files in it, and an agent can change and commit them. The folder that you see in the copy on your machine stays as it was: [The folder .ai-containers in a copy](container-copies.md#the-folder-ai-containers-in-a-copy) says what this means for you.
 
-**A branch from before the sync** has the old files in `.ai-containers`. No container can bring the two together: `git merge origin/main` stops there. If you take such a branch into a new set, git says `unable to unlink old`, and shows `.ai-containers` as changed. Do not commit that. Bring the branch up to date in your own folder first, where no container works, and push it:
+**If the repository has a second `.ai-containers` further down,** for a project in a subfolder, that one is read-only in every container. No set takes over a change in it. The container says so when it starts: `apps/shop/.ai-containers/sandbox.conf changes with them, and is read-only here`. The same line says how you get a new set, which has the change.
+
+**Look at `.ai-containers` before you check out or merge a branch of an agent.** What is in this folder runs on your machine. If you switch your own folder to the branch, that is so at once. If the branch is merged, it is so after your `git pull`. So read these changes first, as you would read a program that you are about to start:
 
 ```bash
 git fetch origin
-git switch <branch>
-git merge origin/main
-git push origin <branch>
+git diff origin/main...origin/<branch> -- ':(icase)*.ai-containers*'
 ```
 
-After that you can [take it into a new set](container-copies.md#getting-a-branch-into-a-set).
+This finds the folder wherever it lies, and in capital letters too: for the disk of a Mac, `.AI-Containers` is the same folder. But there are letters that only look like others. So look at the list of all changed files as well:
+
+```bash
+git diff --name-only origin/main...origin/<branch>
+```
+
+Git writes a name with such letters in quotation marks, and with numbers in it. A Mac takes `".ai-container\305\277/runme.sh"`, for example, for `.ai-containers/runme.sh`.
+
+When a container ends, the launcher reminds you of such branches: `NOTE: feat/x in bookstore changes .ai-containers (runme.sh), which runs on your computer as soon as you check it out, or merge and pull it: look at it first`. This is a help and not a protection. It does not see:
+
+- what the agent pushed to `main` itself. A rule on your git server can forbid that;
+- a branch that the agent pushed and then deleted in its copy;
+- what the agent pushed from another clone.
+
+So look at the pull request as well.
+
+**A set from before this version** gets the folder at its next launch. Perhaps a merge had stopped in it with `unable to unlink old '.ai-containers/...': Read-only file system`. Git had then written some of the other files already, and `git status` shows them. They stop the next merge too: `would be overwritten by merge`. In the container, put aside what stands there, and merge again:
+
+```bash
+git stash -u
+git merge origin/main
+```
+
+If the merge finds a conflict, solve it as any other. If the first command said `No local changes to save`, there is nothing more to do after the merge.
+
+**If the merge stops again with the same words** (`unable to unlink old`), this folder is read-only here too. If the first command said `Saved working directory`, everything of yours is in the stash. So take away what this merge has written, `git reset --hard`, and take back what is yours, `git stash pop`. (If it said `No local changes to save`, leave out the second one.) Then push your branch. [How the branch gets the change, and how you get a new set](container-copies.md#the-folder-ai-containers-in-a-copy).
+
+If the merge went through, look at what is in the stash:
+
+```bash
+git stash show --include-untracked --name-only
+```
+
+Most of these files are from `main`, and the merge has brought them again. Is one of them yours, or the agent's? Then take it back:
+
+```bash
+git stash pop
+```
+
+What git says to this:
+
+- `Dropped`: everything is back, and the stash is gone. You are done.
+- `already exists, no checkout`, and at the end `The stash entry is kept`: this file is from `main`, and everything else is back. If it is a file of yours, your version is in the stash alone. This prints it: `git show 'stash@{0}^3:<file>'`.
+- `CONFLICT`: your edit, or what the stopped merge had written, does not fit what `main` has now. Solve it as any other conflict. In a file that you have not edited, take the version of `main`: `git checkout HEAD -- <file>`.
+- `Aborting`: your edits are not back. They are in the stash alone. `git status` shows what is in their way.
+
+As long as there is a stash, the set is not free. Look into your files first. When all that is yours is there, let go of the stash: `git stash drop`. **Not after `Aborting` or `CONFLICT`,** before that is solved: what is not back would be gone.
+
+Do not take `git add -A` and `git commit` instead. That would commit files that git had ignored until then, if `main` has changed `.gitignore`: a file with a password, for example.
 
 **sandbox.conf reconcile:** Instead of a bare drift warning, `sync-to-projects.sh` now reconciles each project's `sandbox.conf` against this repo's on every sync — pending `migrations/` hooks run, any new upstream keys are appended under a dated banner, and the `# schema-version:` marker is ensured. A key the project already set is never touched, so per-project tool selections are preserved. See [sandbox.conf schema versioning](components/README.md#schema-versioning).
 

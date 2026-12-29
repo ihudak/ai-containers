@@ -165,7 +165,7 @@ case "$1" in
   rm) ;;
   run)
     shift
-    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() judge="" lists="" ignore="" mem="" swap="" pids="" mark="" of=""
+    gone="" net="" ro="" tmpfs="" user="" name="" entry="" placed=() beside=() judge="" lists="" ignore="" mem="" swap="" pids="" mark="" of=""
     while (( $# > 0 )); do
       from="" to="" how=""
       case "$1" in
@@ -193,6 +193,7 @@ case "$1" in
       case "$to" in
         /copy-judge.sh) judge="$from" ;;
         /walked) [[ -d "$from" && "$from" == */.sets/.asked.*.lists ]] || bad "lists that are none: $from"; lists="$from" ;;
+        /walked/*.own) [[ -d "$lists/${to#/walked/}" ]] || bad "no folder to mount at: $to"; beside+=("$from"$'\t'"$lists/${to#/walked/}") ;;
         "$WS"/*) for p in "${placed[@]}"; do [[ "$p" != *$'\t'"$to" ]] || bad "Duplicate mount point: $to"; done
                  placed+=("$from"$'\t'"$to") ;;
         *) [[ -f "$from" && -z "$ignore" ]] || bad "a mount nobody knows: $from:$to"
@@ -216,7 +217,14 @@ case "$1" in
     if [[ -f /dev/stdout ]]; then echo file; else echo pipe; fi >> "$FAKE/writes-to"
     owner="$BASHPID"
     trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
-    for p in "${placed[@]}"; do mkdir -p "$(dirname "${p#*$'\t'}")"; cp -Rp "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1; done
+    # A mount in another one is at a folder that is there, and hides it.
+    # Nobody can look into a closed folder there either, and nothing fails for that.
+    shown_at() { local said; said="$(LC_ALL=C cp -Rp "$1" "$2" 2>&1)" || ! grep -v 'Permission denied$' <<< "$said" >&2; }
+    for p in "${placed[@]}"; do
+      if [[ "${p#*$'\t'}" == "$WS"/*/* ]]; then [[ -d "${p#*$'\t'}" ]] || bad "no folder to mount at: ${p#*$'\t'}"; chmod -R u+rwX "${p#*$'\t'}"; rm -rf "${p#*$'\t'}"; else mkdir -p "$WS"; fi
+      shown_at "${p%%$'\t'*}" "${p#*$'\t'}" || exit 1
+    done
+    for p in "${beside[@]}"; do shown_at "${p%%$'\t'*}/." "${p#*$'\t'}/" || exit 1; done
     # A mount shows the same files; here they are copied, and so all changed just now. What is
     # later than a moment is in the lists, so nobody asks the copies for that.
     args=("${@//\/copy-judge.sh/$judge}"); args=("${args[@]/#\/walked\//$lists/}")
@@ -1908,10 +1916,27 @@ lib 'copies_remember 1'; pick; is "remembered: and so on, once for each launch" 
 lib 'copies_remember 1'; pick 1; not_there "remembered: also where the set was asked for" "$P/.sets/1/judged"
 # The clock was ahead when it was asked, and is right now: what is changed since is older.
 world 1; lib 'copies_remember 1'
-touch -t 209901010000 "$P/.sets/1/judged"; edit 1
+# With the date that it says itself, as a clock that is wrong gives it.
+from_the_future() {
+  local file="$P/.sets/1/judged"
+  touch -t 209901010000 "$file"; { printf 'MOMENT\t%s\n' "$(bash -c 'source "$ENG/copies-lib.sh"; _copies_date "$1"' _ "$file")"; sed 1d "$file"; } > "$TMP/answer"
+  cat "$TMP/answer" > "$file"; touch -t 209901010000 "$file"
+}
+from_the_future; edit 1
 pick; is "remembered: an answer from the future is none" "2|1" "$OUT"
-lib 'copies_remember 1'; touch -t 209901010000 "$P/.sets/1/judged"; before="$(calls run)"
+lib 'copies_remember 1'; from_the_future; before="$(calls run)"
 work_of; is "remembered: whatever it says" "1|bookstore: 1 file changed, and perhaps more: ./copies.sh list $(( before + 1 ))" "$RC|$OUT $(calls run)"
+# A tool that keeps no dates gives the answer the date of the copying, and what somebody changed before
+# is older then. The answer says of which moment it is, and counts with that date alone.
+copied() {
+  mkdir "$TMP/another-disk" && cp -R "$P/1" "$TMP/another-disk/" || scaffold "a set copied elsewhere"
+  sleep 0.02; cp -R "$P/.sets" "$TMP/another-disk/"; rm -rf "${P:?}"; mv "$TMP/another-disk" "$P"; sleep 0.02
+}
+world 1; lib 'copies_remember 1'; edit 1; sleep 0.02; copied; work_of; is "remembered_copied: work from before the copying holds the set" "1|bookstore: 1 file changed, and perhaps more: ./copies.sh list" "$RC|$OUT"
+world 1; lib 'copies_remember 1'; copied; before="$(calls run)"; pick; is "remembered_copied: one that nobody changed is looked at once" "1| $(( before + 1 ))" "$OUT $(calls run)"
+lib 'copies_remember 1'; before="$(calls run)"; pick; is "remembered_copied: and then remembered as any other" "1| $before" "$OUT $(calls run)"
+lib 'copies_remember 1'; judged="$P/.sets/1/judged"; touch -r "$judged" "$TMP/date"; sed 1d "$judged" > "$TMP/answer"; cat "$TMP/answer" > "$judged"; touch -r "$TMP/date" "$judged"; before="$(calls run)"
+pick; is "remembered: an answer of an older version, which does not say its moment, is asked for anew" "1| $(( before + 1 ))" "$OUT $(calls run)"
 world 1; edit 1
 pick; first="$(grep 'set 1' "$TMP/err")"; pick
 is "remembered_unfinished: also where a launch looked" 1 "$(calls run)"
@@ -1994,7 +2019,7 @@ for how in nothing edit ignored new-ignore other-ignore judge record stranger cl
     judge) cp "$ENG/copy-judge.sh" "$TMP/judge"; cat "$TMP/judge" > "$ENG/copy-judge.sh" ;;
     record) rm "${P:?}/.sets/1/original.specs" ;;
     stranger) echo note > "$P/1/note.txt" ;;
-    clock) touch -t 209901010000 "$P/.sets/1/judged" ;;   # set back since
+    clock) from_the_future ;;                              # set back since
   esac
   only_kept
   if [[ "$how" == nothing ]]; then is "judge_kept: nothing changed" 0 "$RC"
@@ -2323,6 +2348,398 @@ is "unchanged: on a Windows drive, unfinished, and something came to it" 1 "$RC"
 world 1; lib 'OSTYPE=linux-gnu; copies_hold 1; copies_describe 1; echo x > "$COPIES_PROJECT/1/specs/late.env"; copies_unchanged 1'
 is "unchanged: on a Windows drive, finished, and a new file that git ignores" 1 "$RC"
 rm "${TMP:?}/bin/stat"; hash -r
+
+# ── The .ai-containers that a container has for its own ──────────────────────
+
+# team: a project that has its launcher in git, with what a repository can hold: a link, one that
+# leads nowhere, a file to run, a name with a newline. Set 1 has a copy of it, and what the
+# container has for .ai-containers lies beside the records: the twin.
+original "$O/team"; TEAM="$TMP/seed.$REMOTES" TWIN=""
+mkdir "$TEAM/.ai-containers" "$TEAM/.ai-containers/tools.d" "$TMP/outside"; echo theirs > "$TMP/outside/file"
+printf 'v1\n' > "$TEAM/.ai-containers/sandbox.sh"; chmod 755 "$TEAM/.ai-containers/sandbox.sh"; echo conf > "$TEAM/.ai-containers/sandbox.conf"
+echo x > "$TEAM/.ai-containers/tools.d/"$'two\nlines'; echo x > "$TEAM/.ai-containers/-n"
+ln -s "$TMP/outside/file" "$TEAM/.ai-containers/link"; ln -s nowhere "$TEAM/.ai-containers/dangling"
+printf 'sandbox.local.env\n' > "$TEAM/.ai-containers/.gitignore"
+g "$TEAM" add -A; g "$TEAM" commit -qm launcher; g "$TEAM" push -q "$TMP/remote/$REMOTES.git" main; g "$O/team" pull -q
+"$ENG/copy-make.sh" --for-container="$TMP/for/team" "$O/team" "$TMP/template/team" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+team() {  # [<repository>]: a world with set 1, which has a copy of it alone
+  local r="${1:-team}"
+  world; mkdir "$P/1" "$P/.sets/1"
+  cp -Rp "$TMP/template/$r" "$P/1/$r"
+  # As a launch leaves it, also where the project does not have the folder in git.
+  [[ -d "$P/1/$r/.ai-containers" ]] || mkdir "$P/1/$r/.ai-containers"
+  printf '%s\n' "$O/$r" > "$P/.sets/1/original.$r"; printf '%s\n' "$WS/$r-1" > "$P/.sets/1/path.$r"; moment > "$P/.sets/1/made.$r"
+  TWIN="$P/.sets/1/launcher/$r/.ai-containers"; sleep 0.02
+}
+twin() { lib "${2:-}"'copies_hold 1; rc=0; copies_launcher 1 "$1" || rc=$?; echo "$rc|$COPIES_LAUNCHER"' "${1:-team}"; }   # [<repository>] [<code before it>]
+team_twin() { team "$@"; twin "$@"; [[ "$OUT" == "0|$TWIN" ]] || fail "SCAFFOLD: no twin: $OUT ($(said))"; sleep 0.02; }
+# in_there <command>…: in the copy as its container has it. A mount shows the same files; here the
+# two folders change places, so that each keeps its dates.
+in_there() {
+  local copy="$P/1/team" rc=0
+  own "$TWIN"
+  [[ -d "$TWIN" ]] || { fail "SCAFFOLD: no twin to go into"; return 1; }
+  mv "$copy/.ai-containers" "$TMP/on-the-host" && mv "$TWIN" "$copy/.ai-containers" || scaffold "into the twin"
+  ( cd "$copy" && "$@" ) >"$TMP/g.out" 2>&1 || rc=$?
+  [[ -d "$copy/.ai-containers" ]] || mkdir "$copy/.ai-containers"        # nobody in there can remove a mount
+  mv "$copy/.ai-containers" "$TWIN" && mv "$TMP/on-the-host" "$copy/.ai-containers" || scaffold "out of the twin again"
+  return "$rc"
+}
+theirs() { in_there from_container 1 team "$@" || fail "SCAFFOLD: git $* in the container: $(tr '\n' ' ' < "$TMP/g.out")"; }   # <git arguments>
+looks_like() { (cd "$1" && find . -exec ls -ld {} + | awk '{ print $1 }' | cut -c1-10; find . | LC_ALL=C sort; find . -type l -exec readlink {} \; ; find . -type f -exec cksum {} +) 2>&1; }
+
+team; was="$(looks_like "$P/1/team/.ai-containers")"; : > "$TMP/before"; sleep 0.02; twin
+is "twin: made beside the records" "0|$TWIN" "$OUT"
+is "twin: as the copy has it: every name, link, mode and byte" "$was" "$(looks_like "$TWIN")"
+is "twin: a link stays a link" "$TMP/outside/file" "$(readlink "$TWIN/link")"
+is "twin: nothing is said of it" "" "$(said)"
+is "twin: the copy's own folder is not touched" "" "$(find "$P/1/team" -cnewer "$TMP/before")"
+is "twin: nobody else may look into it" "700 700" "$(p_stat_mode "$P/.sets/1/launcher") $(p_stat_mode "$P/.sets/1/launcher/team")"
+is "twin: nothing is left of the making" "" "$(find "$P/.sets" -name '.asked*')"
+echo work > "$TWIN/sandbox.conf"; echo later > "$P/1/team/.ai-containers/sandbox.conf"; twin
+is "twin: the next launch gets the same, with what was done in it" "0|$TWIN work" "$OUT $(cat "$TWIN/sandbox.conf")"
+team bookstore; twin bookstore
+is "twin: of a project without the folder in git: empty" "0|$TWIN|" "$OUT|$(ls -A "$TWIN")"
+# Files that nobody may write, and folders too: git in the container has to replace them.
+team; chmod 500 "$P/1/team/.ai-containers/tools.d"; chmod 400 "$P/1/team/.ai-containers/sandbox.conf"; [[ "$(uname)" != Darwin ]] || chflags uchg "$P/1/team/.ai-containers/sandbox.conf"
+twin; if echo x > "$TWIN/tools.d/new" && echo x > "$TWIN/sandbox.conf" && rm "$TWIN/sandbox.conf"; then pass "twin: all in it can be written and removed"; else fail "twin: all in it can be written and removed: $OUT"; fi
+# Whole or not at all; and where there is none, the copy's own stays read-only, which is said.
+mkdir "$TMP/cps"
+cps() { printf '#!/usr/bin/env bash\n[[ "$*" != *.ai-containers* ]] || { %s; }\nexec %q "$@"\n' "$1" "$(type -P cp)" > "$TMP/cps/cp"; chmod +x "$TMP/cps/cp"; }   # <what cp does here>
+none_made() { is "$1: no twin, and nothing left of it" "1||" "$OUT|$(cd "$P/.sets" && find . \( -path './1/launcher*/*' -o -name 'launcher.*' -o -name '.asked*' \) -print)"; }
+STAYS="COPIES: .ai-containers of team is read-only in this container, since it could get none of its own"
+team; cps 'echo "cp: x: No space left on device" >&2; exit 1'; PATH="$TMP/cps:$PATH" twin; none_made "twin_fails"
+says "twin_fails: it is said, and why" "$STAYS" "No space left on device"
+twin; is "twin_fails: the next launch makes it" "0|$TWIN" "$OUT"
+team; cps 'mkdir -p "${@: -1}"; echo half > "${@: -1}/half"; kill -KILL "$LAUNCH"; sleep 1'; PATH="$TMP/cps:$PATH" lib 'export LAUNCH=$$; copies_hold 1; copies_launcher 1 team'
+is "twin_stopped: a launch that is killed meanwhile leaves none that counts" "137|" "$RC|$(ls -A "$P/.sets/1/launcher" 2>/dev/null)"
+twin; is "twin_stopped: the next one makes it whole" "0|$TWIN|$was" "$OUT|$(looks_like "$TWIN")"
+team; cps 'mkdir -p "${@: -1}"; kill -TERM "$LAUNCH"; sleep 1'; PATH="$TMP/cps:$PATH" lib 'export LAUNCH=$$; trap copies_release EXIT; trap "exit 143" TERM; copies_hold 1; copies_launcher 1 team'
+is "twin_stopped: one that is ended clears up itself" "143|" "$RC|$(cd "$P/.sets" && find . \( -path './1/launcher/*' -o -name '.asked*' \) -print)"
+team; cps 'exec sleep 60'; SECONDS=0; PATH="$TMP/cps:$PATH" twin team '_copies_limit=2; '; none_made "twin_slow"
+if (( SECONDS < 30 )); then pass "twin_slow: nobody waits for it"; else fail "twin_slow: it took $SECONDS s"; fi
+team; mkfifo "$P/1/team/.ai-containers/pipe"; twin; none_made "twin_pipe"; says "twin_pipe: why" "$STAYS: it has a pipe or a device in it"
+for how in submodule inside; do
+  team; if [[ "$how" == submodule ]]; then echo 'gitdir: ../.git/modules/x' > "$P/1/team/.ai-containers/.git"; else git init -q "$P/1/team/.ai-containers/tools.d/x"; fi
+  twin; none_made "twin_git ($how)"; says "twin_git ($how): why" "$STAYS: it has a .git in it"
+done
+# A filter that the container may not have: git would run it at each status, since it takes all files there for touched.
+filtered() { team; printf '%b' "$2" > "$P/1/team/$1"; twin; }     # <file of attributes> <what it says>
+for how in '*.sh filter=lfs diff=lfs merge=lfs -text\n' '/.ai-containers/** filter=git-crypt diff=git-crypt\n'; do
+  filtered .gitattributes "$how"; none_made "twin_filter (${how%% *})"; says "twin_filter (${how%% *}): why" "$STAYS: .ai-containers/" " goes through a filter, as git-lfs and git-crypt have one"
+done
+filtered .ai-containers/.gitattributes 'sandbox.conf filter=x\n'; none_made "twin_filter: by a file of attributes in the folder itself"; says "twin_filter: with the file" "$STAYS: .ai-containers/sandbox.conf goes"
+filtered .git/info/attributes 'sandbox.conf filter=x\n'; none_made "twin_filter: or by the copy's own"
+filtered .gitattributes '* text=auto\n*.png filter=lfs\n*.sh -filter\n'; is "twin_filter: where none of its files goes through one, there is a twin" "0|$TWIN|made sums" "$OUT|$(cd "$TWIN/.." && echo *)"
+team; mkfifo "$P/1/team/.gitattributes"; twin; none_made "twin_filter: a pipe holds nobody up"; says "twin_filter: which is said" "$STAYS: its .gitattributes is no plain file"
+# What stands in its place and is none is never mounted, nor passed over.
+for how in link file inner; do
+  team; mkdir "$P/.sets/1/launcher"
+  case "$how" in
+    link) ln -s "$TMP/outside" "$P/.sets/1/launcher/team" ;;
+    file) echo x > "$P/.sets/1/launcher/team" ;;
+    inner) mkdir "$P/.sets/1/launcher/team"; ln -s "$TMP/outside" "$TWIN" ;;
+  esac
+  twin; is "twin_odd ($how): refused" "2|" "$OUT"; says "twin_odd ($how): with its name" "ERROR: " "$P/.sets/1/launcher/team"
+  pick; is "twin_odd ($how): and the set is not free" "2|1" "$OUT"
+done
+team_twin; rm -rf "${P:?}/1/team/.ai-containers"; ln -s "$TMP/outside" "$P/1/team/.ai-containers"; twin
+is "twin_odd: a link in the place of the copy's own folder, where docker would mount" "2|" "$OUT"
+pick; is "twin_odd: that set is not free either" "2|1" "$OUT"
+team; rm -rf "${P:?}/1/team/.ai-containers"; ln -s "$TMP/outside" "$P/1/team/.ai-containers"; twin; is "twin: none for a project that has a link there" "1|" "$OUT"; is "twin: of which nothing is said" "" "$(said)"
+# One that somebody removed is not filled again: the old files would come back, and the changes be gone without a word.
+for how in folder all; do
+  team_twin; if [[ "$how" == folder ]]; then rm -rf "${TWIN:?}"; else rm -rf "${P:?}/.sets/1/launcher"; fi
+  twin; is "twin_lost ($how): it is not made again" "2||" "$OUT|$(ls -A "$P/.sets/1/launcher/team/.ai-containers" 2>/dev/null)"
+  says "twin_lost ($how): and it is said what to do" "ERROR: $TWIN is not there any more, and what was changed in it and not committed went with it" "To have it made from what the copy has: rm -r $([[ "$how" == all ]] || printf '%s ' "$P/.sets/1/launcher/team")$P/.sets/1/launcher.team "
+  pick; is "twin_lost ($how): the set is not free" "2|1" "$OUT"
+  rm -rf "${P:?}/.sets/1/launcher" "${P:?}/.sets/1/launcher.team"; twin; is "twin_lost ($how): once the record is gone too, it is made" "0|$TWIN" "$OUT"
+done
+
+# A tool that ties equal files together, to save room, makes one file of the twin's and your own.
+team_twin; ln "$TWIN/sandbox.sh" "$TMP/outside/sandbox.sh"; twin; is "twin_tied: no container gets it" "2|" "$OUT"
+says "twin_tied: with its name" "ERROR: $TWIN/sandbox.sh has a second name (a hard link) outside of that folder, or in a closed folder in it"
+work_known; is "twin_tied: and the set is not free" "1|team: .ai-containers/sandbox.sh has a second name (a hard link) outside of this set, or in a closed folder" "$RC|$OUT"
+rm "${TMP:?}/outside/sandbox.sh"; twin; is "twin_tied: without the other name, it is as before" "0|$TWIN" "$OUT"
+# It ties whatever is equal, and a second name can lie where nobody can look. One command ends all of it.
+for how in all shut; do
+  team_twin
+  if [[ "$how" == shut ]]; then [[ "$(id -u)" != 0 ]] || break; mkdir "$TWIN/shut"; ln "$TWIN/sandbox.sh" "$TWIN/shut/x"; chmod 0 "$TWIN/shut"
+  else mkdir "$TMP/tied"; i=0; while IFS= read -r -d '' f; do ln "$f" "$TMP/tied/$(( ++i ))"; done < <(find "$TWIN" -type f -print0); is "twin_untied: the premise: files are tied, one with an odd name" yes "$( (( i > 4 )) && echo yes)"; fi
+  before="$(cd "$TWIN" && find . -type f ! -path './shut/*' -exec cksum {} + 2>/dev/null | LC_ALL=C sort)"
+  mkdir "$P/.sets/1/launcher/team/untied"                  # as after a command that was stopped
+  twin; is "twin_untied ($how): no container gets it" "2|" "$OUT"
+  typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; (unset -f chmod cp rm mv; cd "$TMP" && eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; is "twin_untied ($how): a command is said, and works" "0||yes" "$?|$(cat "$TMP/g.out")|${typed:+yes}"
+  twin; is "twin_untied ($how): then a container gets it" "0|$TWIN" "$OUT"
+  is "twin_untied ($how): with all that was in it" "$before" "$(cd "$TWIN" && find . -type f ! -path './shut/*' -exec cksum {} + | LC_ALL=C sort)"
+  is "twin_untied ($how): and nothing else is left beside it" ".ai-containers made sums" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  rm -rf "${TMP:?}/tied"; chmod -R u+rwX "$TWIN"
+done
+# Wherever that command is stopped, the set has the folder whole, or a launch says where it lies.
+all_in() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort) 2>&1; }
+mkdir "$TMP/stops"
+type_it() { (unset -f chmod cp rm mv mkdir; PATH="${1:-}$PATH"; hash -r; eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; }   # [<folder with a :>]
+team_twin; before="$(all_in "$TWIN")"; ln "$TWIN/sandbox.sh" "$TMP/outside/tied.cp"; twin; typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"
+printf '#!/bin/sh\nfor to; do :; done\nmkdir -p "$to"; echo half > "$to/sandbox.conf"\necho "cp: No space left on device" >&2; exit 1\n' > "$TMP/stops/cp"; chmod +x "$TMP/stops/cp"
+type_it "$TMP/stops:"; type_it || true; rm "${TMP:?}/stops/cp"
+is "twin_untied (stopped in the copying): the same line once more does no harm" "$before" "$(all_in "$TWIN")"
+twin; is "twin_untied (stopped in the copying): a launch still refuses it" "2|" "$OUT"
+typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; type_it; twin; is "twin_untied (stopped in the copying): and has a line that works" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+is "twin_untied (stopped in the copying): after which the half copy is gone too" ".ai-containers made sums" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+for how in rm mv; do
+  team_twin; before="$(all_in "$TWIN")"; ln "$TWIN/sandbox.sh" "$TMP/outside/tied.$how"; twin
+  if [[ "$how" == rm ]]; then printf '#!/bin/sh\nexit 1\n' > "$TMP/stops/rm"; else rm "${TMP:?}/stops/rm"; printf '#!/bin/sh\ncase "$1" in */untied) exit 1 ;; esac\nexec %q "$@"\n' "$(type -P mv)" > "$TMP/stops/mv"; fi; chmod +x "$TMP/stops/"*
+  undo() { typed="$(sed -n 's/^       To undo it: //p' "$TMP/err")"; (unset -f chmod cp rm mv; PATH="${1:-}$PATH"; hash -r; eval "$typed") >"$TMP/g.out" 2>&1 </dev/null; }
+  undo "$TMP/stops:"
+  if [[ "$how" == rm ]]; then mkdir "$P/.sets/1/launcher/team/tied-by-me"; chmod 444 "$TMP/outside/tied.rm"; fi
+  twin
+  if [[ "$how" == rm ]]; then
+    is "twin_untied (stopped at the end): a container gets the folder, with all that was in it" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+    is "twin_untied (stopped at the end): and what was left of the old one goes, with no other name" ".ai-containers made sums tied-by-me" "$(ls -A "$P/.sets/1/launcher/team" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    is "twin_untied (stopped at the end): of the file that it was tied to nothing changes" "-r--r--r-- 1" "$(ls -l "$TMP/outside/tied.rm" | awk '{ print substr($1, 1, 10), $2 }')"
+  else
+    is "twin_untied (stopped between): no container gets a set without it" "2|" "$OUT"
+    says "twin_untied (stopped between): and it is said where it lies" "ERROR: $TWIN is not there any more, and a command that was stopped left it at $P/.sets/1/launcher/team/tied"
+    undo; is "twin_untied (stopped between): with the command that puts it back" "$before" "$(all_in "$TWIN")"
+    twin; undo; twin; is "twin_untied (stopped between): and then it can be undone as before" "0|$TWIN|$before" "$OUT|$(all_in "$TWIN")"
+  fi
+done
+team_twin; ln "$TWIN/sandbox.sh" "$TWIN/tools.d/"$'odd\nname'; twin; is "twin_tied: two names in the twin are nobody else's matter" "0|$TWIN" "$OUT"
+
+# What is unfinished in it is work like any other.
+free_or() { work_of; is "$1" "$2" "$RC|$OUT"; }                 # <what> <status|the line of a launch>
+team_twin; free_or "twin_judged: as it was made, the set is free" "0|"
+commit_in "$TEAM" .ai-containers/sandbox.conf synced; g "$TEAM" rm -q .ai-containers/tools.d/$'two\nlines'; commit_in "$TEAM" .ai-containers/new.sh; g "$TEAM" push -q "$(git -C "$O/team" remote get-url origin)" main
+synced() { theirs fetch -q origin; theirs merge -q --ff-only origin/main; }
+team_twin; synced
+is "twin_synced: the premise: the container has the new files, and the host the old ones" "synced conf" "$(cat "$TWIN/sandbox.conf") $(cat "$P/1/team/.ai-containers/sandbox.conf")"
+free_or "twin_synced: a set that was brought forward is free" "0|"
+team_twin; g "$P/1/team" checkout -qb feat/x; commit_in "$P/1/team" b.txt; theirs fetch -q origin; theirs merge -q -m merged origin/main; free_or "twin_synced: an agent merges main into its branch" "1|team: feat/x, 2 commits not pushed, and perhaps more: ./copies.sh list"
+team_twin; echo more >> "$TWIN/sandbox.sh"; free_or "twin_judged: a change" "1|team: 1 file changed"
+team_twin; echo x > "$TWIN/mine"; free_or "twin_judged: a new file" "1|team: 1 new file"
+team_twin; rm "${TWIN:?}/sandbox.sh"; free_or "twin_judged: a file that is gone" "1|team: 1 file changed"
+team_twin; touch -r "$TWIN/sandbox.sh" "$TMP/date"; printf 'v2\n' > "$TWIN/sandbox.sh"; touch -r "$TMP/date" "$TWIN/sandbox.sh"; free_or "twin_judged: an edit that keeps size and date" "1|team: 1 file changed"
+team_twin; git init -q "$TWIN/inner"; commit_in "$TWIN/inner" x; work_known; is "twin_judged: a repository in it" "1|team: 1 commit of main not pushed in .ai-containers/inner, 1 new file" "$RC|$OUT"
+team_twin; git init -q --bare "$TWIN/bare.git"; g "$TEAM" push -q "$TWIN/bare.git" main; work_known; [[ "$OUT" == *".ai-containers/bare.git"* ]] && pass "twin_judged: a git directory by another name" || fail "twin_judged: a git directory by another name: $OUT"
+team_twin; mkfifo "$TWIN/pipe"; free_or "twin_judged: a pipe" '1|team: not checked: ".ai-containers/pipe" is a pipe or a device, which git could wait for without end'
+team_twin; git init -q "$TWIN/inner"; ln -s "$TMP/outside/file" "$TWIN/inner/.git/FETCH_HEAD"; work_known; [[ "$OUT" == *"a link in its .git: FETCH_HEAD in .ai-containers/inner"* ]] && pass "twin_judged: a link below a .git" || fail "twin_judged: a link below a .git: $OUT"
+if [[ "$(id -u)" != 0 ]]; then
+  # By what the walk on this computer says, which has to see it.
+  shut_out() { work_of; is "$1" "1|team: not checked: not all of it could be searched: find: \"$2\": Permission denied" "$RC|${OUT%, and perhaps more: *}"; }   # <what> <folder>
+  team_twin; mkdir "$TWIN/shut"; echo x > "$TWIN/shut/x"; chmod 0 "$TWIN/shut"; shut_out "twin_judged: a folder that nobody may enter" ./.ai-containers/shut; chmod 700 "$TWIN/shut"
+  team_twin; chmod 0 "$TWIN"; shut_out "twin_judged: or that folder itself" ./.ai-containers
+  twin; is "twin_judged: which a container gets all the same, and can open" "0|$TWIN" "$OUT"; chmod 700 "$TWIN"
+fi
+team_twin bookstore; echo x > "$TWIN/runme.sh"; free_or "twin_judged: in a project without the folder in git" "1|bookstore: 1 new file"
+# What a launcher from before left: the merge stopped at the read-only folder, the index ahead of the files.
+team; from_container 1 team fetch -q origin; from_container 1 team update-index --cacheinfo "100644,$(git -C "$TEAM" rev-parse main:.ai-containers/sandbox.conf),.ai-containers/sandbox.conf"
+work_of; was_then="$RC|$OUT"; twin; is "twin_of_old: the premise: such a set is not free" "1|team: 1 file changed" "$was_then"
+free_or "twin_of_old: nor is it with a twin, which says the same" "$was_then"
+theirs reset -q --hard; theirs merge -q --ff-only origin/main; free_or "twin_of_old: but now the container can go on from there" "0|"
+# And where main had changed other files too, some of them stand there now. By the very steps of the page.
+step() {  # <n>: the commands of the page's n-th block on this
+  awk -v n="$1" '/^\*\*A set from before this version/ { on = 1 } /^\*\*sandbox.conf reconcile/ { on = 0 } !on { next }
+    /^```/ { if (code) code = 0; else { code = 1; k++ } next } code && k == n' "$REPO_DIR/docs/multiple-projects.md"
+}
+does_step() { did=0; in_there bash -c "$(step "$1")" || did=$?; }   # <n>, with what it says in $TMP/g.out
+# What can lose something is no block to be typed, but stands in the sentence that says when.
+in_words() { awk '/^\*\*A set from before this version/ { on = 1 } /^\*\*sandbox.conf reconcile/ { on = 0 } on' "$REPO_DIR/docs/multiple-projects.md" | grep -F -- "$1" | grep -o '`git [^`]*`' | tr -d '`'; }   # <words of a line>: its commands
+says_so() { local c; did=0; while IFS= read -r c; do in_there bash -c "$c" </dev/null || did=$?; done <<< "$1"; }   # <commands>
+again="$(in_words 'stops again')" drop="$(in_words 'the set is not free')"
+is "twin_of_old: the page has these steps to type" "git stash -u;git merge origin/main;git stash show --include-untracked --name-only;git stash pop;" "$(for i in 1 2 3 4 5 6; do step "$i"; done | tr '\n' ';')"
+is "twin_of_old: and these in its words: where the merge stops again, and at the end" "git reset --hard;git stash pop;|git stash drop;" "$(tr '\n' ';' <<< "$again")|$(tr '\n' ';' <<< "$drop")"
+# main lets go of what its .gitignore hid as well: a file with a secret in it, which nobody may commit.
+was_main="$(git -C "$TEAM" rev-parse main)"; echo again > "$TEAM/.ai-containers/sandbox.conf"; echo more > "$TEAM/a.txt"; printf '/.claude/\n' > "$TEAM/.gitignore"
+commit_in "$TEAM" beside.txt; g "$TEAM" add -A; g "$TEAM" commit -qm "sync, and more"; g "$TEAM" push -q "$(git -C "$O/team" remote get-url origin)" main
+for how in merge forward open again; do
+  team; r="$P/1/team"; from_container 1 team fetch -q origin; [[ "$how" == forward ]] || { g "$r" checkout -qb feat/x; commit_in "$r" mine.txt; }
+  echo secret > "$r/token.env"; [[ "$how" != open && "$how" != again ]] || { echo open > "$r/note.txt"; echo open >> "$r/mine.txt"; }
+  chmod -R a-w "$r/.ai-containers"; stopped=0; copy_git "$r" "$TMP/for/team" "$(git -C "$O/team" remote get-url origin)" "$TMP/from-container" merge -q -m merged origin/main >"$TMP/g.out" 2>&1 || stopped=$?; chmod -R u+w "$r/.ai-containers"
+  if [[ "$(id -u)" != 0 ]]; then is "twin_of_old ($how): the premise: it stopped, and left something" "yes yes" "$( (( stopped != 0 )) && echo yes) $([[ -n "$(git -C "$r" status --porcelain)" ]] && echo yes)"; fi
+  twin
+  if [[ "$how" == again ]]; then
+    # In a folder that is read-only here as well, for somebody who types all that is there to type.
+    [[ "$(id -u)" != 0 ]] || continue
+    shut_up() { in_there bash -c 'chmod -R a-w .ai-containers; while IFS= read -r c; do bash -c "$c" </dev/null; done <<< "$1"; chmod -R u+w .ai-containers' _ "$1"; }   # <commands>
+    shut_up "$(for i in 1 2 3 4 5 6; do step "$i"; done)"
+    is "twin_of_old (again): the premise: the merge stopped again" "conf" "$(cat "$TWIN/sandbox.conf")"
+    is "twin_of_old (again): whoever types line after line still has all of it" "1 open open" "$(git -C "$r" stash list | wc -l | tr -d ' ') $(git -C "$r" show 'stash@{0}:mine.txt' 2>/dev/null | tail -n 1) $(git -C "$r" show 'stash@{0}^3:note.txt' 2>/dev/null)"
+    shut_up "$again"; is "twin_of_old (again): what the page says then brings it back" "open|open|secret" "$(tail -n 1 "$r/mine.txt")|$(cat "$r/note.txt")|$(cat "$r/token.env")"
+    continue
+  fi
+  does_step 1; is "twin_of_old ($how): the steps of the page go on from there" "0|again" "$did|$(cat "$TWIN/sandbox.conf")"
+  is "twin_of_old ($how): with all of main in it" "" "$(git -C "$r" rev-list HEAD..origin/main)"
+  [[ "$how" == forward ]] && ahead="0|" || ahead="2|mine.txt"
+  is "twin_of_old ($how): and in no commit what was not in one before, nor is main ahead" "$ahead" "$(git -C "$r" rev-list --count origin/main..HEAD)|$(git -C "$r" diff --name-only origin/main HEAD)"
+  does_step 2; if [[ "$how" == open ]]; then is "twin_of_old (open): what was put aside is listed, one's own as well" "beside.txt mine.txt note.txt" "$(LC_ALL=C sort "$TMP/g.out" | grep -xE 'beside.txt|mine.txt|note.txt' | paste -sd ' ' -)"; fi
+  does_step 3; is "twin_of_old ($how): one's own comes back, with what git ignored until now" "secret$([[ "$how" != open ]] || printf '|open|open')" "$(cat "$r/token.env")$([[ "$how" != open ]] || printf '|%s|%s' "$(cat "$r/note.txt")" "$(tail -n 1 "$r/mine.txt")")"
+  in_there env git status --porcelain --untracked-files=no; is "twin_of_old ($how): and nothing else is another one" "$([[ "$how" != open ]] || echo ' M mine.txt')" "$(cat "$TMP/g.out")"
+  says_so "$drop"; is "twin_of_old ($how): no stash holds the set afterwards" "" "$(git -C "$r" stash list)"
+done
+g "$TEAM" reset -q --hard "$was_main"; g "$TEAM" push -qf "$(git -C "$O/team" remote get-url origin)" main
+
+# The kept answer goes with a change in it.
+known_twin() { team_twin; lib 'copies_remember 1'; before="$(calls run)"; }
+known_twin; pick; is "twin_kept: the answer holds" "1| $before" "$OUT $(calls run)"
+known_twin; echo more >> "$TWIN/sandbox.sh"; changed "twin: a change in it" "2|1"
+known_twin; echo x > "$TWIN/sandbox.local.env"; changed "twin: an ignored file in it" "1|"
+known_twin; echo x > "$TWIN/x"; rm "${TWIN:?}/x"; changed "twin: a file made and removed again" "1|"
+
+# Before a set goes, what git ignores there is listed; not what came along, nor all of the twin for being new.
+team_twin; echo x > "$TWIN/sandbox.local.env"; describe
+is "twin_described: an ignored file" "0|team, on main:
+  ignored files that are new or changed since the copy was made, or not in the original:
+    .ai-containers/sandbox.local.env (not in the original)" "$RC|$OUT"
+team; echo x > "$P/1/team/.ai-containers/sandbox.local.env"; echo x > "$O/team/.ai-containers/sandbox.local.env"; sleep 0.02; moment > "$P/.sets/1/made.team"; sleep 0.02; twin; sleep 0.02; describe
+is "twin_described: one that came along with the copy is not new" "0|" "$RC|$OUT"; rm "${O:?}/team/.ai-containers/sandbox.local.env"
+# Copied to another disk with a tool that keeps no dates, `made` can come last: then its date says nothing.
+team; for at in "$P/1/team" "$O/team"; do echo x > "$at/.ai-containers/sandbox.local.env"; done; sleep 0.02; moment > "$P/.sets/1/made.team"; sleep 0.02; twin; sleep 0.02
+echo changed > "$TWIN/sandbox.local.env"; made="$P/.sets/1/launcher/team/made"; sleep 0.02; cp "$made" "$TMP/made"; rm "${made:?}"; cp "$TMP/made" "$made"; sleep 0.02; describe
+[[ "$OUT" == *"    .ai-containers/sandbox.local.env"* ]] && pass "twin_described: a changed one, whatever date the record of the twin got" || fail "twin_described: a changed one, whatever date the record of the twin got: $RC|$OUT"; rm "${O:?}/team/.ai-containers/sandbox.local.env"
+team bookstore; echo /.ai-containers/ >> "$P/1/bookstore/.git/info/exclude"; twin bookstore; sleep 0.02; describe; is "twin_described: an empty one that is ignored as a whole" "0|" "$RC|$OUT"
+mkdir "$TWIN/d"; echo x > "$TWIN/d/x"; describe
+is "twin_described: and with something in it" "    .ai-containers/: 3 new or changed" "$(tail -n 1 <<< "$OUT")"
+team_twin; echo x > "$TWIN/late"; lib 'copies_hold 1; copies_describe 1 || true; echo y > "$1/late"; copies_unchanged 1' "$TWIN"; is "twin_described: what changes there after the question stops the removal" 1 "$RC"
+
+# The user's own changes in the copy's own folder, which the twin hides from the judge.
+HIDDEN="changed on this computer, where no container sees it"
+team_twin; echo mine > "$P/1/team/.ai-containers/sandbox.conf"
+work_known; is "twin_hides: a change that somebody made on this computer holds the set" "1|team: .ai-containers/sandbox.conf $HIDDEN" "$RC|$OUT"
+describe; is "twin_hides: and is listed before it goes" "1|  .ai-containers/sandbox.conf $HIDDEN" "$RC|$(sed -n 2p <<< "$OUT")"
+# cp -p, and a sync of the project, bring the date of the file that they copy.
+team_twin; echo mine > "$TMP/theirs.conf"; touch -t 202001010000 "$TMP/theirs.conf"; cp -p "$TMP/theirs.conf" "$P/1/team/.ai-containers/sandbox.conf"
+work_known; is "twin_hides: whatever date the file has" "1|team: .ai-containers/sandbox.conf $HIDDEN" "$RC|$OUT"
+team_twin; echo x > "$P/1/team/.ai-containers/x\"; go on: now"; mkfifo "$P/1/team/.ai-containers/pipe"; work_known; [[ "$RC|$OUT" == "1|team: .ai-containers/"*" and more $HIDDEN" && "$OUT" != *'"'* ]] && pass "twin_hides: a new file, whatever its name says, and a pipe that nobody waits for" || fail "twin_hides: a new file, whatever its name says, and a pipe that nobody waits for: $RC|$OUT"
+team_twin; mkdir "$TMP/moved.d"; echo x > "$TMP/moved.d/f"; sleep 0.02; mv "$TMP/moved.d" "$P/1/team/.ai-containers/d"; work_known; is "twin_hides: a folder that was moved there" "1|team: .ai-containers/d/f $HIDDEN" "$RC|$OUT"
+team_twin; synced; cp "$TWIN/sandbox.conf" "$P/1/team/.ai-containers/sandbox.conf"; : > "$P/1/team/.ai-containers/.DS_Store"; rm "${P:?}/1/team/.ai-containers/tools.d/"$'two\nlines'; rm "${P:?}/1/team/.ai-containers/link"; ln -s "$TMP/outside/file" "$P/1/team/.ai-containers/link"
+free_or "twin_hides: what the twin has as well holds nothing, nor what macOS writes, nor a file that is gone" "0|"
+# Dates say little: what counts is whether a file is another one than when the twin was made.
+moved_disk() { cp -Rp "$P" "$TMP/other-disk"; rm -rf "${P:?}"; mv "$TMP/other-disk" "$P"; }
+for how in 'Finder looked into a folder' 'other rights' 'an attribute, or a second name for a while' 'the copies on another disk' 'written anew, as it was'; do
+  team_twin; synced; at="$P/1/team/.ai-containers"
+  is "twin_same ($how): the premise: the twin has another one" "synced conf" "$(cat "$TWIN/sandbox.conf") $(cat "$at/sandbox.conf")"
+  case "$how" in
+    Finder*) : > "$at/tools.d/.DS_Store"; : > "$at/.DS_Store" ;;
+    *rights) chmod 600 "$at/sandbox.conf" ;;
+    *attribute*) ln "$at/sandbox.conf" "$TMP/for-a-while"; rm "${TMP:?}/for-a-while" ;;
+    *disk) moved_disk ;;
+    *) printf 'conf\n' > "$at/sandbox.conf"; rm "${at:?}/link"; ln -s "$TMP/outside/file" "$at/link" ;;
+  esac
+  free_or "twin_same ($how): nobody changed anything" "0|"
+  echo mine > "$at/tools.d/-n"; work_known; is "twin_same ($how): and what somebody does change is still seen" "1|team: .ai-containers/tools.d/-n $HIDDEN" "$RC|$OUT"
+done
+team_twin; synced; rm "${P:?}/1/team/.ai-containers/link"; ln -s elsewhere "$P/1/team/.ai-containers/link"; work_known; is "twin_same: a link that leads elsewhere is a change" "1|team: .ai-containers/link $HIDDEN" "$RC|$OUT"
+team_twin; synced; echo x >> "$P/1/team/.ai-containers/sandbox.conf"; rm "${P:?}/.sets/1/launcher/team/sums"; work_known; [[ "$RC|$OUT" == "1|team: .ai-containers/"*" and more $HIDDEN" ]] && pass "twin_same: without the record of what they were, whatever is not the same is told" || fail "twin_same: without the record of what they were, whatever is not the same is told: $RC|$OUT"
+# An edit while the twin is made: in the copy's own folder, right after that was copied.
+mkdir "$TMP/meanwhile"; printf '#!/usr/bin/env bash\n%q "$@" || exit\n[[ "$*" != *.ai-containers* ]] || { echo "an hour of work" > "$EDITED"; sleep 0.05; }\n' "$(type -P cp)" > "$TMP/meanwhile/cp"; chmod +x "$TMP/meanwhile/cp"
+team; export EDITED="$P/1/team/.ai-containers/sandbox.conf"; PATH="$TMP/meanwhile:$PATH" twin; unset EDITED; sleep 0.02
+is "twin_meanwhile: the premise: the twin has the file from before" "0|$TWIN|conf" "$OUT|$(cat "$TWIN/sandbox.conf")"
+work_known; is "twin_meanwhile: an edit made while the twin was made holds the set" "1|team: .ai-containers/sandbox.conf $HIDDEN" "$RC|$OUT"
+# A git, or somebody, has removed that folder: docker mounts at none, and the copy is read-only in a look.
+team_twin; rm -rf "${P:?}/1/team/.ai-containers"; free_or "twin_gone_below: the folder is made again for the look" "0|"
+is "twin_gone_below: empty" "yes " "$([[ -d "$P/1/team/.ai-containers" ]] && echo yes) $(ls -A "$P/1/team/.ai-containers")"
+
+# git on the host never reads the twin; what it reads is the copy's own folder, as before.
+as_made() { mkdir -p "$P/.sets/1/as-made/team" "$P/.sets/1/container"; cp -Rp "$TMP/for/team" "$P/.sets/1/container/team"; cp "$P/1/team/.git/config" "$P/.sets/1/as-made/team/config"; }
+plant_in() { git init -q "$1/inner"; git config --file "$1/inner/.git/config" alias.x '!x'; ln -s "$TMP/outside/file" "$1/inner/.git/FETCH_HEAD"; }
+team_twin; as_made; plant_in "$TWIN"; lib 'copies_remember 1 || true; copies_altered'
+is "twin_altered: a repository in the twin is no danger to git here, and nothing is said" "0|" "$RC|$(said)"
+team_twin; as_made; plant_in "$P/1/team/.ai-containers"; lib 'copies_remember 1 || true; copies_altered'
+is "twin_altered: one in the copy's own folder is, and is told as anywhere else" 1 "$RC"; says "twin_altered: with its place" "$P/1/team/.ai-containers/inner"
+# A walk that did not see everything never says that nothing is there.
+planted() { says "twin_unseen ($1): what was planted in the copy is named" "WARNING: $P/1/team/inner/.git is of another repository" "$P/1/team/inner/.git has links, and git makes none: FETCH_HEAD"; }
+session() { lib "${1:-}"'copies_hold 1; copies_after_session 1'; }
+if [[ "$(id -u)" != 0 ]]; then
+  for how in twin copy own; do
+    team_twin; as_made; plant_in "$P/1/team"
+    case "$how" in twin) shut="$TWIN/shut" ;; copy) shut="$P/1/team/shut"; plant_in "$P/1/team/.ai-containers" ;; own) shut="$P/1/team/.ai-containers/shut" ;; esac
+    mkdir "$shut"; chmod 0 "$shut"; session; planted "a closed folder in the $how"
+    says "twin_unseen (a closed folder in the $how): and the set could not be checked" "not checked: not all of it could be searched: find: "
+    case "$how" in
+      twin) silent_on "twin_unseen (a closed folder in the twin): which no git on this computer enters" "cannot be looked at" ;;
+      copy) says "twin_unseen (a closed folder in the copy): one in the copy's own .ai-containers is named too" "$P/1/team/.ai-containers/inner/.git is of" "$P/1/team has folders that cannot be looked at: shut." ;;
+      own) says "twin_unseen (a closed folder in the own): it is named" "$P/1/team has folders that cannot be looked at: .ai-containers/shut." ;;
+    esac
+    chmod 700 "$shut"
+  done
+fi
+# The time runs out: in the walk through the copy, through its own .ai-containers, or through the twin.
+UNSEEN="could not be gone through to its end"
+mkdir -p "$TMP/finds"
+printf '#!/usr/bin/env bash\nif [[ "$*" == *-iname* ]]; then\n  echo x >> "$FAKE/turn"\n  [[ "$(grep -c x "$FAKE/turn")" != "$SLOW" ]] || { %q . -name .git -print0; exec sleep 60; }\nfi\nexec %q "$@"\n' "$(type -P find)" "$(type -P find)" > "$TMP/finds/find"; chmod +x "$TMP/finds/find"
+slowly='eval "whole_$(declare -f _copies_lists)"; _copies_lists() { whole__copies_lists "$1" "$2" "$3" 3 "${@:5}"; }; '
+for how in 1 2 3; do
+  team_twin; as_made; plant_in "$P/1/team"; rm -f "${FAKE:?}/turn"
+  SLOW="$how" PATH="$TMP/finds:$PATH" session "$slowly"; planted "no time for walk $how"
+  says "twin_unseen (no time for walk $how): and the set could not be checked" "not checked: not all of it could be searched: it took more than "
+  if [[ "$how" == 3 ]]; then silent_on "twin_unseen (no time for walk 3): git on this computer does not enter the twin" "$UNSEEN"
+  else says "twin_unseen (no time for walk $how): which is said, since more can be there" "WARNING: $P/1/team $UNSEEN"; fi
+done
+# What was known stays on record as long as it is there, without a twin as well.
+for how in team team_twin; do
+  "$how"; as_made; plant_in "$P/1/team"; plant_in "$P/1/team/deep/down"; session; there "twin_unseen: the premise: a list" "$P/.sets/1/gits.team"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *-iname* ]] || exec sleep 60\nexec %q "$@"\n' "$(type -P find)" > "$TMP/finds/find"
+  rm -rf "${P:?}/1/team/deep"; PATH="$TMP/finds:$PATH" session "$slowly"; lib copies_altered
+  says "twin_unseen: what an earlier look found is not forgotten ($how)" "WARNING: $P/1/team/inner/.git is of another repository" "WARNING: $P/1/team $UNSEEN"
+  silent_on "twin_unseen: but for what is gone ($how)" deep/down
+  lib 'copies_altered --once; copies_altered --once'; is "twin_unseen: a launch says it no second time ($how)" "" "$(grep "$UNSEEN" "$TMP/err")"
+  session; silent_on "twin_unseen: and a look that saw everything ends it ($how)" "$UNSEEN"
+done
+team_twin; as_made; plant_in "$P/1/team"; session 'mv() { [[ "$*" != *gits.team* ]] || return 1; command mv "$@"; }; '
+says "twin_unseen: where what was found cannot be noted, as on a full disk, that is said" "WARNING: $P/1/team $UNSEEN"
+for how in 'no image to look in' 'no place on record'; do
+  team; as_made; plant_in "$P/1/team"; if [[ "$how" == *image* ]]; then : > "$FAKE/no-image"; : > "$FAKE/build-fails"; else rm "${P:?}/.sets/1/path.team"; fi; session
+  says "twin_unseen: a copy that no look could go through is no safe one either ($how)" "WARNING: $P/1/team $UNSEEN" "set 1 could not be checked (team: not checked: "
+done
+# The list can be longer than anybody can read in time. What was seen counts, and that there is more.
+team; as_made; plant_in "$P/1/team"; plant_in "$P/1/team/deep/down"; session
+{ printf './.git\0./inner/.git\0'; seq 1 400000 | sed 's#$#/HEAD#; s#^#./a-folder-with-a-name/#' | tr '\n' '\0'; } > "$TMP/long.found"
+rm -rf "${P:?}/1/team/inner"; plant_in "$P/1/team"; SECONDS=0; lib '_copies_limit=1; _copies_inside 1 team "$1" ""' "$TMP/long.found"; took=$SECONDS; lib copies_altered
+says "twin_unseen: a list without end: what was seen, what was known, and that there is more" "$P/1/team/inner/.git is of" "$P/1/team/deep/down/inner/.git is of" "WARNING: $P/1/team $UNSEEN"
+if (( took < 8 )); then pass "twin_unseen: and nobody waits for all of it"; else fail "twin_unseen: and nobody waits for all of it: $took s"; fi
+# More than 500 take what was known off the list: then nobody may think that there is no more to know.
+team; as_made; plant_in "$P/1/team"; session; seq 1 600 | sed 's#$#/.git#; s#^#./many/#' | tr '\n' '\0' > "$TMP/many.found"
+lib '_copies_inside 1 team "$1" ""; copies_altered' "$TMP/many.found"; says "twin_unseen: with more than 500 repositories the warning comes as well" "has more than 500 repositories in it" "WARNING: $P/1/team $UNSEEN"
+# A walk that ends for another reason, with a closed folder besides.
+if [[ "$(id -u)" != 0 ]]; then
+  team_twin; as_made; mkdir "$P/1/team/shut"; chmod 0 "$P/1/team/shut"
+  printf '#!/usr/bin/env bash\nrc=0; %q "$@" || rc=$?\n[[ "$*" != *-iname* ]] || echo "find: fts_read: File name too long" >&2\nexit "$rc"\n' "$(type -P find)" > "$TMP/finds/find"
+  PATH="$TMP/finds:$PATH" session; chmod 700 "$P/1/team/shut"
+  says "twin_unseen: a closed folder does not hide that a walk ended for another reason" "$P/1/team has folders that cannot be looked at: shut." "WARNING: $P/1/team $UNSEEN"
+fi
+
+# What an agent committed there runs on this computer once somebody checks it out, or merges and pulls it.
+team_twin; g "$P/1/team" checkout -qb feat/x; theirs merge -q --ff-only refs/remotes/origin/main; echo x >> "$TWIN/sandbox.sh"; echo x > "$TWIN/x;$(printf '\033')y"; theirs add -A; theirs commit -qm mine
+lib 'copies_after_session 1'; is "twin_merged: it is said when the session ends" "NOTE: feat/x in team changes .ai-containers (sandbox.sh, x??y), which runs on your computer as soon as you check it out, or merge and pull it: look at it first" "$(grep NOTE "$TMP/err")"
+pick; silent_on "twin_merged: and not by a launch that passes over the set" NOTE
+team_twin; lib 'copies_after_session 1'; silent_on "twin_merged: nothing where no branch changes it" NOTE
+bidi_b=$'b\xe2\x80\xae'; team_twin; g "$P/1/team" checkout -qb "$bidi_b"; echo x >> "$TWIN/sandbox.sh"; theirs commit -qam mine; for i in 1 2 3 4; do g "$P/1/team" branch "c$i"; done
+lib 'copies_after_session 1'; is "twin_merged: names as any other from a container, three branches, and how many more" "NOTE: b? in team|NOTE: c1 in team|NOTE: c2 in team|NOTE: and 2 more branches change it: look at these as well" "$(grep NOTE "$TMP/err" | sed 's/ changes.*//' | paste -sd '|' -)"
+# A disk that takes X and x for one writes these into the folder .ai-containers; and there can be one further down.
+team_twin; blob="$(echo x | git -C "$P/1/team" hash-object -w --stdin)"; g "$P/1/team" checkout -qb feat/y
+for at in .AI-Containers/runme.sh $'.ai-container\xc5\xbf/x' sub/.ai-containers/y .ai-containers.d/no ai-containers/no; do g "$P/1/team" update-index --add --cacheinfo "100755,$blob,$at"; done; g "$P/1/team" commit -qm letters
+lib 'copies_after_session 1'; is "twin_merged: in whatever letters, and wherever it lies" "NOTE: feat/y in team changes .ai-containers (.AI-Containers/runme.sh, .ai-container?/x, sub/.ai-containers/y)" "$(grep NOTE "$TMP/err" | sed 's/, which runs.*//')"
+
+# A launcher from before there were twins takes no set that has one, nor removes it with nothing said: it
+# knows of no such file in a set's folder.
+team; twin; NEWER="$P/1/@needs-a-newer-ai-containers"; there "twin_newer: there is a file that stops an older launcher" "$NEWER"
+is "twin_newer: which says what it is" 1 "$(grep -c 'an older version' "$NEWER" 2>/dev/null)"
+free_or "twin_newer: to this one the set is free" "0|"; describe; is "twin_newer: and has nothing unfinished in it" "0|" "$RC|$OUT"
+rm -f "${NEWER:?}"; twin; there "twin_newer: the next launch puts it back" "$NEWER"
+lib 'copies_hold 1; copies_undo 1 team'; not_there "twin_newer: it goes with the last twin of the set, and the folder too" "$P/1"
+team_twin; rm -rf "${P:?}/1/team"; pick; is "twin_newer: a set with nothing else in it is a new one" "1|1" "$OUT"
+team; mkdir "$P/1/@needs-a-newer-ai-containers"; twin; is "twin_newer: where that cannot be written, there is no twin" "1|" "$OUT"
+team; cps 'echo "cp: x: No space left on device" >&2; exit 1'; PATH="$TMP/cps:$PATH" twin; not_there "twin_newer: nor is it there without one" "$P/1/@needs-a-newer-ai-containers"
+
+# It goes with the copy.
+team_twin; lib 'copies_drop 1'; is "twin_goes: with its set" "0|[!p]*" "$RC|$(cd "$P/.sets" && echo [!p]*)"
+team_twin; mkdir "$TWIN/shut"; echo x > "$TWIN/shut/x"; chmod 0 "$TWIN/shut"; [[ "$(uname)" != Darwin ]] || chflags uchg "$TWIN/sandbox.sh"
+lib 'copies_drop 1'; is "twin_goes: with closed folders and locked files in it" "0|" "$RC|$(ls -d "$P/.sets/1" 2>/dev/null)"
+team_twin; lib 'copies_hold 1; copies_undo 1 team'; is "twin_goes: with a copy that is no use" "0|" "$RC|$(ls -d "$P/.sets/1/launcher/team" "$P/.sets/1/launcher.team" 2>/dev/null)"
+team_twin; rm "${P:?}/.sets/1/original.team"; gone_line > "$P/.sets/1/making.team"; lib 'copies_hold 1'; is "twin_goes: with half a copy" "" "$(ls -d "$P/.sets/1/launcher/team" "$P/.sets/1/launcher.team" 2>/dev/null)"
+team_twin; rm -rf "${P:?}/1/team"; lib 'copies_hold 1; copies_ensure 1 "$1" "$2" || true; echo "$COPIES_PATH"' "$O/team" "$WS/team-1"
+is "twin_goes: with a copy whose folder somebody removed, for a new one" "$P/1/team|" "$OUT|$(ls -d "$P/.sets/1/launcher/team" "$P/.sets/1/launcher.team" 2>/dev/null)"
+is "twin_outside: a link in it was followed nowhere" "theirs" "$(cat "$TMP/outside/file")"
 
 # ── Whose folder it is ───────────────────────────────────────────────────────
 

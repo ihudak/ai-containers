@@ -16,9 +16,11 @@
 #   It stays where anything is unfinished, or an ignored file is in the way of a new one:
 # git itself would put its own in that place without a word. And where git would stop
 # halfway, with some files new and the branch where it was. It looks for files in the way
-# before it writes the first one, but not for these three:
-#   - a file it may not write. Launcher folders are read-only in the container, so a copy
-#     whose remote changes .ai-containers stays where it is until a new one is made;
+# before it writes the first one, but not for these four:
+#   - a file it may not write. .ai-containers is read-only in the container of an older
+#     launcher, and where it could get none of its own, so a copy whose remote changes it stays
+#     where it is until a new one is made;
+#   - that folder itself, which is a mount: no file and no link can take its place;
 #   - a filter that fails: git-lfs is not in the image, or cannot get a file. So all new
 #     files go through their filters once before git writes any;
 #   - a submodule that is checked out. Its files would stay at the old commit, which
@@ -295,11 +297,15 @@ fits() {
       g --literal-pathspecs ls-files --others -- "$path" || { left "$(reason)"; return 1; }
       [[ -z "$GOT" ]] || { left "$(copies_shown "$path" 160) is in the way"; return 1; }
     fi
+    # Without it, what is in it goes, and the empty folder stays: nothing to git.
+    [[ "$path" != .ai-containers || "${list[i]}" == *' D' || ! -d "$FOLDER/$path" || -L "$FOLDER/$path" ]] \
+      || { left ".ai-containers is no folder any more with them, and a container cannot replace it. A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again"; return 1; }
     dir="$FOLDER/${path%"${path##*/}"}"; dir="${dir%/}"
     until [[ "$dir" == "$FOLDER" || ( -d "$dir" && ! -L "$dir" ) ]]; do dir="${dir%/*}"; done
     if [[ -z "${may["$dir"]:-}" && ! -w "$dir" ]]; then
-      # A launcher that the team keeps in git: no container can write there, so no pull helps.
-      [[ "$path" != .ai-containers/* ]] || way=". A new set has it: once this container has ended, on your computer: ./copies.sh gc, then start again. A branch with work: push it, and merge ${main:-main} in your own folder"
+      # A launcher that the team keeps in git, or that of a project further down: this container cannot
+      # write there, so no pull helps. A new copy is made from what was fetched in the user's own folder.
+      [[ "/$path" != */.ai-containers/* ]] || way=". A new set has it. Once this container has ended, on your computer: git fetch in your own folder of it, then ./copies.sh gc, and start again. A branch with work: push it, and merge ${main:-main} into it in your own folder"
       left "$(copies_shown "$path" 160) changes with them, and is read-only here$way"; return 1
     fi
     may["$dir"]=1

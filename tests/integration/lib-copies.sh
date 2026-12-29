@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib-copies.sh — what the cases about container copies (660 to 663) share. SOURCED by
+# lib-copies.sh — what the cases about container copies (660 to 664) share. SOURCED by
 # them, after lib.sh; never run.
 #
 # copies_world makes a small world as a person has it, all of it in the case's own

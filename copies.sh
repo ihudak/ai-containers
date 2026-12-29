@@ -157,7 +157,7 @@ print_table() {
 }
 
 cmd_list() {
-  local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints="" ahead="" mend=""
+  local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints="" ahead="" mend="" twins
   local -a found outside=()
   for arg in "$@"; do
     case "$arg" in
@@ -206,7 +206,9 @@ cmd_list() {
     if [[ -n "$sizes" && -d "$COPIES_PROJECT/$n" ]]; then
       [[ -n "$measuring" ]] || say "COPIES: measuring the sets"
       measuring=1
-      size="$(du -sh -- "$COPIES_PROJECT/$n" 2>/dev/null | cut -f1 | tr -d ' ')" || size="at least ${size:-0}"
+      # With what its containers have for .ai-containers, which they can fill like the copies.
+      twins="$COPIES_PROJECT/.sets/$n/launcher"; [[ -d "$twins" && ! -L "$twins" ]] || twins=""
+      size="$(du -shc -- "$COPIES_PROJECT/$n" ${twins:+"$twins"} 2>/dev/null | tail -n 1 | cut -f1 | tr -d ' ')" || size="at least ${size:-0}"
       size="  ($size)"
     fi
     note "$COPIES_PROJECT/$n$size"
