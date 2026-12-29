@@ -301,11 +301,12 @@ shopt -s nullglob dotglob
 
 # physical <path> <variable>: it as the system has it: without links, and on a Mac with the
 # letters it is written with, which bash does not look at and the wall does. 1 where nothing
-# is there.
+# is there. The limit is for links that somebody changes meanwhile: no system follows more than
+# 40 (Linux; a Mac 32), and what is behind the last of them is a file that can be opened.
 physical() {
   local -n _ph_out="$2"
   local _ph_at="$1" _ph_to _ph_name="" _ph_i
-  for (( _ph_i = 0; _ph_i < 40; _ph_i++ )); do
+  for (( _ph_i = 0; _ph_i < 100; _ph_i++ )); do
     [[ ! -d "$_ph_at" ]] || break
     [[ -e "$_ph_at" ]] || return 1
     _ph_name="/${_ph_at##*/}"
@@ -442,7 +443,8 @@ mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" ||
 # somebody else made are out of reach; one of its own a program can make, which stays until
 # the machine is started anew. A later rule counts before an earlier one.
 wall_macos() {
-  local i path rules
+  local i name path rules
+  local -a open=(FROM HERE)
   rules='(version 1)(deny default)
 (allow file-read*)
 (deny file-clone)(allow file-clone (vnode-type REGULAR-FILE))
@@ -462,9 +464,15 @@ wall_macos() {
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.bsd.dirhelper"))'
   START=(/usr/bin/sandbox-exec -D "OWN=$OWN/own" -D "FROM=$FROM" -D "HERE=$here")
   for i in "${!SHUT[@]}"; do START+=(-D "SHUT$i=${SHUT[i]}"); rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
-  # What is at work lies in a folder that is closed: the way there can be gone, no more.
-  if within "$FROM" ${SHUT[@]+"${SHUT[@]}"}; then rules+='(allow file-read* (subpath (param "FROM")))'; fi
-  if within "$here" ${SHUT[@]+"${SHUT[@]}"}; then rules+='(allow file-read* (subpath (param "HERE")))'; fi
+  # What is at work lies in a folder that is closed: it is open then, but for what is closed in it
+  # in turn, and of the two the outer one comes first. The way there can be gone, no more.
+  ! within "$FROM" "$here" || open=(HERE FROM)
+  for name in "${open[@]}"; do
+    path="$FROM"; [[ "$name" == FROM ]] || path="$here"
+    within "$path" ${SHUT[@]+"${SHUT[@]}"} || continue
+    rules+="(allow file-read* (subpath (param \"$name\")))"
+    for i in "${!SHUT[@]}"; do [[ "${SHUT[i]}" != "$path"/* ]] || rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
+  done
   i=0
   for path in "$FROM" "$here" "${WRITE[@]}"; do
     while within "$path" ${SHUT[@]+"${SHUT[@]}"}; do

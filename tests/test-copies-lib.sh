@@ -1077,7 +1077,8 @@ fi
 # A launch says it once, and again when it is another one, or was gone.
 l_once() { lib 'copies_altered --once'; is "linked: $1" "1|$2" "$RC|$(sed -n 's/^WARNING: .* when it was made: //p' "$TMP/err")"; }
 linked "the premise: nothing" "" :; l_to FETCH_HEAD; l_once "a launch says it" "FETCH_HEAD."; l_once "once" ""
-command ln -sfn "$TMP/another" "$HERE/FETCH_HEAD"; l_once "again where it leads elsewhere" "FETCH_HEAD."; l_to index; l_once "and with another one" "FETCH_HEAD, index."
+command ln -sfn "$TMP/another" "$HERE/FETCH_HEAD"; l_once "again where it leads elsewhere" "FETCH_HEAD."
+command ln -sfn "$TMP/another"$'\n' "$HERE/FETCH_HEAD"; l_once "if only by an end of line" "FETCH_HEAD."; l_to index; l_once "and with another one" "FETCH_HEAD, index."
 for i in {10..35}; do l_to "x$i"; done; l_once "more than twenty" "FETCH_HEAD, index, x10, x11, x12 and more."; l_once "are said once as well" ""
 if [[ "$(id -u)" != 0 ]]; then
   linked "the premise: nothing" "" :; chmod 311 "$HERE"; l_once "a closed .git" ". (a folder that cannot be looked at)."; l_once "is said once" ""; chmod 700 "$HERE"
@@ -1884,6 +1885,9 @@ git config --file "$TMP/gitconfig" core.excludesFile "$TMP/my-ignore"
 pick; is "global_ignore: the file core.excludesFile names" "1|" "$OUT"
 git config --file "$TMP/gitconfig" --unset core.excludesFile
 pick; is "global_ignore: another file, another answer" "2|1" "$OUT"
+command ln -s $'my-ignore\n' "$TMP/linked-ignore"; printf '#\n' > "$TMP/my-ignore"$'\n'; git config --file "$TMP/gitconfig" core.excludesFile "$TMP/linked-ignore"
+pick; is "global_ignore: a link to a name that ends in a newline, not to that name without it" "2|1" "$OUT"
+git config --file "$TMP/gitconfig" --unset core.excludesFile
 mkdir -p "$HOME/.config/git"; printf '.mine/\n' > "$HOME/.config/git/ignore"
 pick; is "global_ignore: ~/.config/git/ignore where none is named" "1|" "$OUT"
 printf '#\n' > "$HOME/.config/git/ignore"
@@ -2630,6 +2634,8 @@ for how in 'Finder looked into a folder' 'other rights' 'an attribute, or a seco
   echo mine > "$at/tools.d/-n"; work_known; is "twin_same ($how): and what somebody does change is still seen" "1|team: .ai-containers/tools.d/-n $HIDDEN" "$RC|$OUT"
 done
 team_twin; synced; rm "${P:?}/1/team/.ai-containers/link"; ln -s elsewhere "$P/1/team/.ai-containers/link"; work_known; is "twin_same: a link that leads elsewhere is a change" "1|team: .ai-containers/link $HIDDEN" "$RC|$OUT"
+team; rm "${P:?}/1/team/.ai-containers/link"; command ln -s $'elsewhere\n' "$P/1/team/.ai-containers/link"; twin; work_known; is "twin_same: one that ends in a newline, as it was" "1|team: 1 file changed" "$RC|$OUT"
+command ln -sfn elsewhere "$P/1/team/.ai-containers/link"; work_known; is "twin_same: and without that it is a change" "1|team: .ai-containers/link $HIDDEN, 1 file changed" "$RC|$OUT"
 team_twin; synced; echo x >> "$P/1/team/.ai-containers/sandbox.conf"; rm "${P:?}/.sets/1/launcher/team/sums"; work_known; [[ "$RC|$OUT" == "1|team: .ai-containers/"*" and more $HIDDEN" ]] && pass "twin_same: without the record of what they were, whatever is not the same is told" || fail "twin_same: without the record of what they were, whatever is not the same is told: $RC|$OUT"
 # An edit while the twin is made: in the copy's own folder, right after that was copied.
 mkdir "$TMP/meanwhile"; printf '#!/usr/bin/env bash\n%q "$@" || exit\n[[ "$*" != *.ai-containers* ]] || { echo "an hour of work" > "$EDITED"; sleep 0.05; }\n' "$(type -P cp)" > "$TMP/meanwhile/cp"; chmod +x "$TMP/meanwhile/cp"

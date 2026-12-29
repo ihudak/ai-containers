@@ -602,6 +602,9 @@ else
 # stays in $DL_TMP and this fires.
 if ! ls "$DL_TMP"/ext-cli.* >/dev/null 2>&1; then
   pass "repo-file: failed download leaves no temp file"; else fail "repo-file: failed download leaves no temp file"; fi
+out="$(mktemp() { :; }; PATH="$FAKEBIN:$PATH" install_one ext latest 2>&1)"
+[[ "$out" == "WARNING: could not create a temp file for ext — skipping." ]] \
+  && pass "repo-file: a mktemp that says nothing: it is skipped, and nothing is asked for" || fail "repo-file: a mktemp that says nothing ($out)"
 
 # A JSON payload (what the contents API returns for a DIRECTORY path) must NOT be
 # installed as the binary — curl -f cannot tell it from a file.
@@ -726,6 +729,12 @@ if [[ -x "$BIN_DIR/vend-cli" ]]; then
 # binary, and with a retry so a flaky CDN does not fail the build.
 if grep -qx -- '-fsSL' "$CURL_LOG" && grep -qx -- '--retry' "$CURL_LOG"; then
   pass "install=url: curl uses -f and retries"; else fail "install=url: curl flags ($(tr '\n' ' ' < "$CURL_LOG"))"; fi
+# A mktemp that says nothing, and that all is well: the archive went to /download.
+: > "$CURL_LOG"; rm -f "$BIN_DIR/vend-cli"
+out="$(mktemp() { :; }; PATH="$FAKEBIN:$PATH" OS=linux ARCH=arm64 install_one vend latest 2>&1)"
+if [[ "$out" == "WARNING: could not create a temp dir for vend — skipping." && ! -s "$CURL_LOG" && ! -e "$BIN_DIR/vend-cli" ]]; then
+  pass "install=url: a mktemp that says nothing: nothing is downloaded, and it is skipped"
+else fail "install=url: a mktemp that says nothing ($out; curl: $(tr '\n' ' ' < "$CURL_LOG"))"; fi
 
 # --- install=release (the default): the installed binary is 0755 too --------
 # BLD-8: its `chmod 0755` had no assertion at all. A pinned version needs no API

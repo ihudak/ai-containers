@@ -1908,6 +1908,12 @@ TMPDIR="$TMP/none70" run70 fresh; rc70=$?
 [[ "$rc70" != 0 && ! -s "$TMP/o70" ]] && grep -qF "cannot make a temporary file in" "$TMP/e70" \
   && pass "T70 a hard-link search with no temporary file refuses the launch" \
   || fail "T70 hard-link search, no temporary file (rc=$rc70; $(cat "$TMP/o70" "$TMP/e70" | tr '\n' ' '))"
+# Nor with a mktemp that says nothing, and that all is well.
+printf '#!/bin/sh\nexit 0\n' > "$sh70/mktemp"; chmod +x "$sh70/mktemp"
+PATH="$sh70:$PATH" run70 fresh; rc70=$?
+[[ "$rc70" != 0 && ! -s "$TMP/o70" ]] && grep -qF "cannot make a temporary file in" "$TMP/e70" \
+  && pass "T70 a hard-link search whose mktemp says nothing refuses the launch, and says why" \
+  || fail "T70 hard-link search, a mktemp that says nothing (rc=$rc70; $(cat "$TMP/o70" "$TMP/e70" | tr '\n' ' '))"
 rm -rf "$fns70" "$M70" "$sh70" "$TMP/to70.log" "$TMP/o70" "$TMP/e70"
 
 # ── T72: small launcher helpers, on their own, under the launcher's options ──

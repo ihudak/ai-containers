@@ -101,7 +101,7 @@ if (( need )); then
   # Unpacked and checked in a directory of the volume itself, then renamed into
   # place: `latest` is never a half-unpacked tree, and a failure leaves what
   # was there.
-  if ! tmp="$(mktemp -d "$sdk/.cmdline-tools.XXXXXX" 2>/dev/null)"; then
+  if ! tmp="$(mktemp -d "$sdk/.cmdline-tools.XXXXXX" 2>/dev/null)" || [[ -z "$tmp" ]]; then
     tools_fail "cannot make a temporary directory in $sdk"
   else
     # Bounded: restricted mode drops what the baked allowlist lacks, and each

@@ -614,7 +614,7 @@ fi
 # that is actually wrong, and loses nothing: you fix that and re-run.
 sl_tmp=""
 if [[ "${h_rc:-1}" -eq 0 ]]; then
-  sl_tmp="$(mktemp -d)" || phase_fail 5 "mktemp -d failed — nowhere to build the symlinked TMPDIR"
+  sl_tmp="$(mktemp -d)" && [[ -n "$sl_tmp" ]] || phase_fail 5 "mktemp -d failed — nowhere to build the symlinked TMPDIR"
 fi
 # mktemp -d prints a path only once it has made the directory.
 if [[ -n "$sl_tmp" ]]; then
@@ -754,7 +754,7 @@ fi
 # quietly stopped honouring in two places.
 if want_phase 6; then
 say "PHASE 6 — falsify mutation tier + survivor-ledger ratchet"
-fl_run="$(mktemp)" || phase_fail 6 "mktemp failed — Phase 6 has nowhere to write the corpus run, and an empty path would make every later read of it report an empty corpus rather than a broken one"
+fl_run="$(mktemp)" && [[ -n "$fl_run" ]] || phase_fail 6 "mktemp failed — Phase 6 has nowhere to write the corpus run, and an empty path would make every later read of it report an empty corpus rather than a broken one"
 # --jobs auto, NOT $(nproc). nproc reads the affinity MASK and does not see a
 # `--cpus` cgroup quota, so inside a container — including one this repo's own
 # sandbox.sh started, where CONTAINER_CPUS defaults to 1.0 — it reports the
@@ -1061,7 +1061,7 @@ fi
 declare -A fl_sel_log=()
 for fl_t in "${fl_sel[@]}"; do
   sub "running $fl_t with oracle selection, as CI does (jobs=$fl_jobs, timeout=$fl_timeout): --select-oracles --stop-at-kill"
-  fl_l="$(mktemp)" || { phase_fail 6 "mktemp failed — the $fl_t pass has nowhere to write its run"; continue; }
+  fl_l="$(mktemp)" && [[ -n "$fl_l" ]] || { phase_fail 6 "mktemp failed — the $fl_t pass has nowhere to write its run"; continue; }
   fl_sel_log["$fl_t"]="$fl_l"
   fl_pass "$fl_t" "$fl_l" --target "$fl_t" --select-oracles --stop-at-kill --jobs "$fl_jobs" --timeout "$fl_timeout"
 done
@@ -1087,7 +1087,7 @@ if (( fl_deep_none )); then
 fi
 fl_deep=""
 if (( ! fl_deep_none )); then
-  fl_deep="$(mktemp)" || phase_fail 6 "mktemp failed — the deep pass has nowhere to write its run"
+  fl_deep="$(mktemp)" && [[ -n "$fl_deep" ]] || phase_fail 6 "mktemp failed — the deep pass has nowhere to write its run"
 fi
 if [[ -n "$fl_deep" ]]; then
   sub "running the deep pass (run.sh --deep, jobs=$fl_jobs, timeout=$fl_timeout)"

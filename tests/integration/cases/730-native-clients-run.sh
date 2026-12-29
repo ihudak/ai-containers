@@ -86,7 +86,7 @@
 # 3600 — …", return 1, and abort the WHOLE run with exit 2.) entrypoint.sh runs
 # run_ruby_reconcile BEFORE the exec that hands PID 1 to the sandbox user (the
 # same position case 630 and the 700-series document), and the `native` variant
-# sets ruby=$IT_RUBY_VERSIONS (default 3.3.6,3.4.5 — TWO versions) via
+# sets ruby=$IT_RUBY_VERSIONS (default 3.3.14,3.4.13 — TWO versions) via
 # IT_VARIANT_OVERRIDES, which this case must NOT restate (lib.sh's
 # launcher_conf folds it in automatically). This case never asserts anything
 # about Ruby, but the reconcile still runs and still gates the pid-1 wait —

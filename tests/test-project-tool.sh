@@ -541,6 +541,8 @@ answers "  … and where nobody can name him, it is a launch" "ERROR: set 1 of t
   'copies_hold() { return 1; }; copies_holder() { return 1; }; _prj_sets_take removed'
 ( source "$P"; COPIES_PROJECT="$COP/pr"; mktemp() { return 1; }; _prj_set_look 1 ) > /dev/null 2>&1; rc=$?
 ok "_prj_set_look: with no temporary file the run ends, and has failed" [ "$rc" = 1 ]
+( source "$P"; COPIES_PROJECT="$COP/pr"; mktemp() { :; }; _prj_set_look 1; echo "went on" ) > "$TMP/out" 2>/dev/null; rc=$?
+ok "  … nor does it go on with a mktemp that says nothing" [ "$rc:$(cat "$TMP/out")" = 1: ]
 answers "_prj_sets_release: in another shell than the one that took them it does nothing, and is no failure" "rc=0" '_prj_sets_shell=1; _prj_sets_release'
 
 # Whose copies they are, and where they go.

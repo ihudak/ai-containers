@@ -962,6 +962,14 @@ for how in --help -h help ''; do
   # shellcheck disable=SC2086  # the words of one command line
   cli $how; is "help: [$how]: status 0" 0 "$RC"; says "help: [$how]" "./copies.sh list" "./copies.sh rm" "./copies.sh gc"
 done
+# A mktemp that says nothing, and that all is well, has made no folder.
+world 1; mkdir "$TMP/quiet"; printf '#!/bin/sh\nexit 0\n' > "$TMP/quiet/mktemp"; chmod +x "$TMP/quiet/mktemp"
+for how in list 'rm 1' gc; do
+  # shellcheck disable=SC2086  # the words of one command line
+  OUT="$(cd "$LAUNCHER" && PATH="$TMP/quiet:$PATH" bash ./copies.sh $how 2>&1 </dev/null)"; RC=$?
+  is "no_folder: $how: nothing is looked at, which is said" "1 ERROR: cannot make a temporary directory; nothing was looked at." "$RC $OUT"
+done
+there "no_folder: and the set stays" "$P/1"
 cli lsit; is "help: an unknown command: status 1" 1 "$RC"; says "help: an unknown command" "unknown command: lsit" "./copies.sh list"
 cli list --size; is "help: an unknown flag" 1 "$RC"; says "help: an unknown flag is named" "--size"
 
