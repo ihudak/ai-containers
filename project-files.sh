@@ -486,14 +486,16 @@ proj_workdir_of() {
 # _proj_brought DOT — 0 where git has the sandbox.local.env of DOT, in any repository that
 # it lies in: DOT itself, the folder it is in, or one further up; not the nearest alone,
 # since an agent can make a .git in between. Also where that cannot be known, and where DOT
-# is a link. The file is to be this machine's alone, but a branch can bring one (git add
+# is a link. DOT itself can have been moved away by now. The file is to be this machine's alone, but a branch can bring one (git add
 # -f), and then the folder it names is the choice of whoever wrote the branch, and not a
 # tie to go by. git is asked for that one name, in letters of either case, since a disk can
 # have one file for them all; it folds a to z alone, whatever the language. Such a disk has
 # it for a few other letters too, so there all names are looked at (as copy-judge.sh does).
 _proj_brought() {
   local way rel=sandbox.local.env gd="" cdir="" rc folds="" same
-  [[ ! -L "$1" ]] && way="$(cd -P -- "$1" 2>/dev/null && pwd -P)" && [[ -n "$way" ]] || return 0
+  way="$1"
+  if [[ ! -e "$1" && ! -L "$1" ]]; then way="${1%/*}" rel="${1##*/}/$rel"; fi
+  [[ ! -L "$1" ]] && way="$(cd -P -- "${way:-/}" 2>/dev/null && pwd -P)" && [[ -n "$way" ]] || return 0
   [[ ! "$1/SANDBOX.LOCAL.ENV" -ef "$1/sandbox.local.env" ]] || folds=1
   while :; do
     rc=0; _proj_gitdir "$way" gd || rc=$?

@@ -188,6 +188,15 @@ if command -v git >/dev/null; then
     eval '[[ "$(wc -l <<<"$cmds")" == 2 && -z "$(G status --porcelain)" && "$(G ls-files)" == README ]]'
   ok "mv of a project that git has nothing of says nothing of it" eval 'mine; mvrun "$A" "$N" --keep-workdir --yes; lacks "  git  "'
 
+  # Which folder containers work in is this person's word. One that a branch brought (git add
+  # -f of sandbox.local.env) would become it by the move, out of git's sight.
+  mkdir -p "$TMP/mine"; mine "SANDBOX_WORKDIR=$TMP/mine"$'\n'; G init -q . && G add -f .ai-containers/sandbox.local.env || fail "SCAFFOLD: git"
+  refuses "mv refuses a working folder that git has, which came with a branch perhaps" "git has" "$A" "$N" --yes
+  mkdir -p "$N"; mv "$A/.ai-containers" "$N/"; mvrun "$A" "$N" --yes; rc=$?
+  ok "  … also once the setup was moved out by hand" eval '[[ "$rc" == 1 ]] && has_line "git has" && cmp -s "$ENG/projects.conf" "$TMP/conf.before"'
+  apart; git init -q "$PR"; mvrun "$A" "$N" --yes; rc=$?
+  ok "  … and takes one where git has no such file" eval '[[ "$rc" == 0 && "$(tree "$N/.ai-containers")" == "$BEFORE" ]]'
+
   # Into a repository: the next sync would add the line, and a git add -A before that would
   # take all these files.
   apart; git init -q "$PR"; mvrun "$A" "$PR" --yes; rc=$?

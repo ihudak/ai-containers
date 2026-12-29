@@ -2056,6 +2056,14 @@ cmd_mv() {
     ""|..|../) ;;
     /*|"~"|"~/"*)
       wd="$(proj_untilde "$v")"
+      # A branch can bring that file (git add -f), and the move would make its word this
+      # person's, out of git's sight.
+      if _proj_brought "$src_dot" || { (( moved )) && [[ -d "$old_root" ]] && _proj_brought "$old_dot"; }; then
+        printf 'ERROR: SANDBOX_WORKDIR=%s in %s: git has that file, or it cannot be told\n' "$(_ac_term "$v")" "$(_ac_term "$lf")" >&2
+        printf '       whether it does, so the folder can be the choice of whoever wrote a branch. If it is yours,\n' >&2
+        printf '       take the file out of git first (git rm --cached), then run this again. Nothing was changed.\n' >&2
+        exit 1
+      fi
       if (( moved )) || [[ ! "$wd" -ef "$old_root" ]]; then apart=1; fi
       if [[ "$(_prj_phys "$wd")" == "$(_prj_phys "$new_root")" ]]; then home=1; fi ;;
     *)
