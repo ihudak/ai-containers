@@ -4043,8 +4043,8 @@ _cd_own() {
 # built from a few fixed parts, chosen by WHERE the directory lies and by which
 # check failed, never by what is in it, each safe if what it says of the
 # directory is true, which you know and the launcher cannot:
-#   - where git keeps a linked worktree's directory (worktrees/<name>), ../.. is
-#     written back, never removed: git then reads the config of the directory it
+#   - where git keeps a linked worktree's directory (worktrees/<name>), but not
+#     below a modules/ (_cd_in_modules), ../.. is written back, never removed: git then reads the config of the directory it
 #     names, which the next launch holds to _git_cd_check()'s rule;
 #   - elsewhere git writes no commondir, and it is removed: the directory is
 #     then what it was without one, which the agent could make it whenever it
@@ -4061,6 +4061,34 @@ _cd_own() {
 # Not .git/modules/worktrees/<name>: that is the git directory of a submodule in
 # a folder worktrees, since .git/modules is no repository that could have one.
 _cd_wt_loc() { local _wl; _lc _wl "$1"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git && "${_wl%/*}" != */.git/modules/worktrees ]]; }
+# _cd_in_modules <dir>: where a git directory keeps those of its submodules, by
+# their names: a name is the path unless .gitmodules says otherwise, and an agent
+# writes that, so it can have .git in it too (a/.git/worktrees/lib). One with
+# worktrees in it lies just where a linked worktree of the submodule above would,
+# so the place does not tell which it is, and what lies in it is the agent's to
+# write. No command is right for both: ../.. in the submodule's has git take the
+# folder above for the repository, which the agent can have filled, and no
+# commondir in the worktree's has it read the config beside it. So none is
+# printed (G358): anywhere below a folder of that name, since it can be a linked
+# worktree's (.git/worktrees/w/modules) or a separate git directory's as well,
+# and what tells such a one from any other folder is what an agent can write.
+_cd_in_modules() { local _im; _lc _im "$1"; [[ "$_im" == */modules/* ]]; }
+# _cd_modules_say <dir>: what is said there instead of any command.
+_cd_modules_say() {
+  local _fd="${_rd_errfd:-2}" _ms_or=""
+  _like "$1" '*/.git/modules/*' || _ms_or=", or one of a repository that lies in a folder named modules"
+  printf '       By its place %s can be the git directory of\n' "$(_term "$1")" >&"$_fd"
+  printf '       a submodule with worktrees in its name, or a linked worktree of a submodule%s.\n' "$_ms_or" >&"$_fd"
+  printf '       What is right for the one has your host'\''s git run what the agent wrote for the other, so no\n' >&"$_fd"
+  printf '       command is printed here, and none is safe that you make up. Run no git in this whole repository,\n' >&"$_fd"
+  printf '       and open it in no editor, which runs git too: git status above a submodule looks into it. The safe\n' >&"$_fd"
+  printf '       way is a fresh clone of the whole repository, and this one moved (mv) to a directory you never mount.\n' >&"$_fd"
+  # Not cat at once: what lies there can be a FIFO.
+  printf '       To look without git: this says what is there, and those that begin with - can be read with\n' >&"$_fd"
+  printf '       cat -v. A commondir names the folder whose config, config.worktree and hooks/ git took, seen from\n' >&"$_fd"
+  printf '       where the commondir lies; so look there too. Without one git took those beside it.\n' >&"$_fd"
+  printf '         ls -ld %s %s %s\n' "$(_q "$1/commondir")" "$(_q "$1/config")" "$(_q "${1%/*/*}/config")" >&"$_fd"
+}
 # _cd_refs_loc <path>: under a directory named refs or logs.
 _cd_refs_loc() { local _rl="/${1,,}/"; [[ "$_rl" == */refs/* || "$_rl" == */logs/* ]]; }
 # _cd_refs_say <name>: what is said there instead of any command.
@@ -4109,7 +4137,11 @@ _head_say() {
   printf '       Your host'\''s git takes no repository there while it is a directory, a socket or a device,\n' >&2
   printf '       and reads through a FIFO what the agent writes. If %s is not yours, move it (mv) to a directory you never mount.\n' "$t" >&2
   printf '       If it is yours, once no container runs on this tree, remove what is at %s/HEAD on the host\n' "$t" >&2
-  if _cd_wt_loc "$1"; then
+  if _cd_wt_loc "$1" && _cd_in_modules "$1"; then
+    printf '       without writing into it (it may be a FIFO), and write a regular file there: for a submodule with\n' >&2
+    printf '       worktrees in its name holding the commit it was at, which its superproject records; for a linked\n' >&2
+    printf '       worktree naming its own branch (ref: refs/heads/<branch>). By its place it can be either.\n' >&2
+  elif _cd_wt_loc "$1"; then
     printf '       without writing into it (it may be a FIFO), and write a regular file there naming that\n' >&2
     printf '       worktree'\''s own branch, never one another worktree has checked out (ref: refs/heads/<branch>);\n' >&2
     printf '       a bare repository that only lies in a directory named worktrees: its default branch.\n' >&2
@@ -4143,6 +4175,10 @@ _cd_way_out() {
   fi
   _wo_t="$(_term "$_wo_d")"
   if _cd_refs_loc "$_wo_d"; then _cd_refs_say commondir; return 0; fi
+  if _cd_wt_loc "$_wo_d" && _cd_in_modules "$_wo_d"; then
+    _cd_modules_say "$_wo_d"
+    return 0
+  fi
   _cd_under_ro "$_wo_d" || _wo_ro=$?
   if (( _wo_ro == 0 )) || { (( _wo_ro == 2 )) && ! _cd_wt_loc "$_wo_d"; }; then
     printf '       If %s is not yours, move it (mv) to a directory you never mount.\n' "$_wo_t" >&"$_wo_fd"
@@ -4284,6 +4320,8 @@ _git_cd_check() {
       printf '       this launch cannot bind them read-only.\n' >&2
       if _cd_refs_loc "$1"; then
         _cd_refs_say commondir
+      elif _cd_in_modules "$1"; then
+        _cd_modules_say "$1"
       elif ! _is_common_dir "$_gcc_gp"; then
         printf '       %s holds no objects or no refs. If it is your repository'\''s git directory, put them back, or\n' "$_gcc_g" >&2
         printf '       clone the repository again. If %s is not a linked worktree of yours, move it (mv) to a\n' "$_gcc_t" >&2
