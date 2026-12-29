@@ -641,7 +641,7 @@ mkdir "$TMP/odd-engine"; cp -R "$REPO_DIR"/*.sh "$REPO_DIR/tools.d" "$REPO_DIR/D
 rm "$TMP/odd-engine/repo-git-reset.sh"; ln -s "$REPO_DIR/repo-git-reset.sh" "$TMP/odd-engine/repo-git-reset.sh"
 setup_world
 REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
-[[ "$RC" != 0 ]] && ! grep -q -- '/repo-git-reset.sh:ro' "$DOCKER_LOG" && grep -qF "$TMP/odd-engine/repo-git-reset.sh cannot be taken" "$ERR" \
+[[ "$RC" != 0 ]] && ! grep -q -- '/repo-git-reset.sh:ro' "$DOCKER_LOG" && grep -qF "cannot be taken. $TMP/odd-engine/repo-git-reset.sh: it has to be a file of its own there, no link." "$ERR" \
   && pass "a link in the helper's place: it is not run, and that is said" || fail "a link in the helper's place: it is not run, and that is said (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
 check "  … and nothing stays" "" "$(seeds_left)"
 

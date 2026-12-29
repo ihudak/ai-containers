@@ -130,11 +130,11 @@ done
 shift
 closed="${TMPDIR%/own}/closed"
 if [[ -e "$FAKE/how" ]]; then source "$FAKE/how"; fi
-chmod 500 "$closed" "$HOME"
+chmod 500 "$closed" "$HOME" "${TMPDIR%/own}/run"
 mapfile -t modes < "$FAKE/modes"; [[ -n "${modes[*]}" ]] || modes=()
 set -m; "${modes[@]}" env -i "${given[@]}" "$entry" "$@" <&0 & program=$!; set +m              # with SIGINT as a container has it
 wait "$program"; rc=$?
-chmod 700 "$closed" "$HOME"
+chmod 700 "$closed" "$HOME" "${TMPDIR%/own}/run"
 exit "$rc"
 FAKE_DOCKER
   chmod +x "$TMP/tools/docker"
@@ -473,15 +473,40 @@ NAMED
   own --here-id "1 2"; is "own: another one than that: nothing is started" "1 |" "$RC |$(ls -A "${D%/*}")"
   has "own: and that is said" "$ERR" "$far/lib/engine is another folder than the one this launch started from"
   own --here-id "1"; is "own: no such number: refused" "2 |" "$RC |$(ls -A "${D%/*}")"
-  for f in "a link:ln -s '$far/lib2/engine/probe.sh'" "a folder:mkdir" "a pipe:mkfifo" "too large:head -c 1100000 /dev/zero | tr '\\\\0' '#' >" "not there:true"; do
+  with_nul() { { echo 'exit 0'; printf '\0'; printf "%${1}s" x; echo; } > "$2"; }     # <how much comes behind it> <file>
+  for f in "a link:ln -s '$far/lib2/engine/probe.sh'" "a folder:mkdir" "a pipe:mkfifo" "too large:head -c 1100000 /dev/zero | tr '\\\\0' '#' >" "one with a NUL:with_nul 2000" "one with a NUL near its end:with_nul 1" "empty:: >" "not there:true"; do
     mv "$far/lib/engine/probe.sh" "$far/lib/engine/probe.was"; eval "${f#*:} '$far/lib/engine/probe.sh'"
     own; is "own: a script that is ${f%%:*}: nothing is started" "1 |" "$RC |$(ls -A "${D%/*}")"; has "own: ${f%%:*}: it is named" "$ERR" "$far/lib/engine/probe.sh"
     rm -rf "${far:?}/lib/engine/probe.sh"; mv "$far/lib/engine/probe.was" "$far/lib/engine/probe.sh"
   done
+  # How its end is written does not matter.
+  cp "$far/lib/engine/probe.sh" "$far/lib/engine/probe.was"
+  for f in "no end of line:printf %s" "more than one:printf '%s\\n\\n\\r\\n\\n'"; do
+    eval "${f#*:} 'mkdir \"\$1\"; echo ours'" > "$far/lib/engine/probe.sh"; own; is "own: a script that ends with ${f%%:*}" "0 ours" "$RC $OUT"
+  done
+  mv "$far/lib/engine/probe.was" "$far/lib/engine/probe.sh"
   is "own: and nothing stays of what was taken" "" "$(compgen -G "${TMPDIR:-/tmp}/copy-wall.*")"
   for f in ../probe.sh "$P" probe -x.sh ""; do
     program ''; "$BASH" "$far/lib/engine/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" --script "$f" -- "$D" >/dev/null 2>&1; is "own: no name of a script: [${f##*/}]" 2 "$?"
   done
+  # Docker's own data in the folder that is copied, or in the home, which are mounted in pieces then.
+  mkdir -p "$far/tree/data" "$HOME/data"; program 'mkdir "$1"'
+  OUT="$(ROOT="$far/tree/data" PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  is "data: of docker's in what is copied: no copy, and why" "1 ERROR: docker keeps its own data in $far/tree/data|" "$RC ${ERR%%, which*}|$(ls -A "${D%/*}")"
+  # The user's own list of what git ignores: said to be missing inside only where it was.
+  ignoring() {  # <what> <docker's data, or ""> <how often it is said> [<the list, or its settings, are made by this>]
+    eval "${4:-:}"; program 'mkdir "$1"'
+    OUT="$(ROOT="$2" PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+    is "ignoring: $1" "0 $3" "$RC $(grep -c 'what git ignores' "$TMP/err")"
+  }
+  settings="$TMP/config/gitconfig"; echo '*.x' | tee "$HOME/list" "$HOME/.ssh/list" > /dev/null
+  ignoring "in a home that is mounted in pieces" "$HOME/data" 0 'git config --file "$settings" core.excludesFile "$HOME/list"'
+  ignoring "in a closed place" "" 1 'git config --file "$settings" core.excludesFile "$HOME/.ssh/list"'
+  ignoring "set to nothing: git's usual one does not count either" "" 0 'git config --file "$settings" core.excludesFile ""; mkdir -p "$HOME/.config/git"; ln -s "$HOME/.ssh/list" "$HOME/.config/git/ignore"'
+  ignoring "not set: git's usual one, which leads to a closed place" "" 1 'git config --file "$settings" --unset core.excludesFile'
+  rm "$HOME/.config/git/ignore"
+  ignoring "by a file that is included, which an agent can write: nothing of its words" "" 0 'printf "[core]\n\texcludesFile = %s\n" "$HOME/.ssh/list" > "$HOME/theirs"; git config --file "$settings" include.path "$HOME/theirs"'
+  git config --file "$settings" --unset include.path; rm -rf "${HOME:?}"/{data,list,theirs,.ssh/list} "$far/tree/data"
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
   repo "$TMP"; repo "$HOME"; repo "$HOME/.ssh"

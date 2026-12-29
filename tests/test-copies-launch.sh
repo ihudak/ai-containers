@@ -93,6 +93,7 @@ cat > "$TMP/bin/docker" <<FAKE_DOCKER
 FAKE="$TMP/fake" REPO_DIR="$REPO_DIR" REAL_DOCKER="$REAL_DOCKER"
 FAKE_DOCKER
 cat >> "$TMP/bin/docker" <<'FAKE_DOCKER'
+GIVEN=("$@")                     # for the real one, which takes no other form of them
 source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 bad() { printf '%s\n' "$*" >> "$FAKE/bad"; echo "docker: a command nobody knows: $*" >&2; exit 125; }
 # mounts <argument>…: what the real one does not take: two mounts at one place, a folder of
@@ -158,7 +159,7 @@ look() {
 }
 [[ ! -e "$FAKE/dead" ]] || exec sleep 300
 if [[ -n "$REAL_DOCKER" ]]; then
-  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "${GIVEN[@]}" ;; esac
 fi
 case "$1 ${2:-}" in
   'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$FAKE/volumes" "$@" ;;
@@ -586,6 +587,8 @@ case_settings() {
 
 # How long a copy may take: from the shell and sandbox.local.env, and never from sandbox.env.
 case_minutes() {
+  # Its stand-in writes where nothing can from inside the wall.
+  [[ -z "${TEST_COPIES_WALL:-}" ]] || { printf 'SKIP: minutes: not with TEST_COPIES_WALL\n'; return 0; }
   local took="$TMP/minutes"
   world
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${SANDBOX_COPIES_MINUTES-not set}" > "%s"; echo "ERROR: for some reason" >&2; exit 1\n' "$took" > "$LAUNCHER/copy-make.sh"
