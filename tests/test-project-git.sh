@@ -54,6 +54,8 @@ project; G add -f .ai-containers/Dockerfile .ai-containers/sandbox.sh; rm "$P/.g
 check "  … and files that git was given by hand" 'has "git has files of $DOT, and no form says which: it was given them by hand."' "$out"
 project; printf '# git keeps: a form of a later version\n' > "$DOT/.gitignore"; pg "$P"
 check "  … and a form that this version does not know" '[[ "$rc" == 0 ]] && has "$DOT/.gitignore names a form that this version does not know."' "rc=$rc $out"
+printf '#!/bin/sh\n[ $# != 0 ] || exit 1\nexec %q "$@"\n' "$(command -v mktemp)" > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; pg "$P"; rm -f "$TMP/bin/mktemp"
+check "  … and an ignore file that there is no room to read" '[[ "$rc" == 1 && "$out" == "ERROR: $DOT/.gitignore could not be read." ]]' "rc=$rc $out"
 newworld; mkdir -p "$W/bookstore"; P="$W/bookstore"; wiz $'\n'"$REST" --separate "$P"; pg "$W/workspace/bookstore"
 check "  … and of files that lie outside, that there is nothing to keep" '[[ "$rc" == 0 ]] && has "git keeps nothing: the container files of $P are in a folder of their own, $W/workspace/bookstore."' "rc=$rc $out"
 pg "$W/workspace/bookstore" settings
@@ -82,6 +84,9 @@ change everything settings
 change everything nothing
 project settings; before="$(files_of "$P")"; pg "$P" settings
 check "to the form that there is: nothing changes, and that is said" '[[ "$rc" == 0 && "$(files_of "$P")" == "$before" ]] && says "already"' "rc=$rc $out"
+check "  … with no command for git, which has it all" '[[ "$out" == "That is so already." ]]' "$out"
+project; pg "$P" settings; pg "$P" settings
+check "  … but where git was never given it, the commands are said again" 'says "already" && says "-C $P add -f -- .ai-containers/.gitignore"' "$out"
 # A form that was chosen and never given to git, and the root's .gitignore as it is to be: then
 # the setup's own is written, and there is nothing to give to git.
 project; cp "$P/.gitignore" "$TMP/root.gi"; pg "$P" settings; cp "$TMP/root.gi" "$P/.gitignore"; pg "$P" nothing

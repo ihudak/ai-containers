@@ -91,6 +91,8 @@ linked() { mv "$A/.ai-containers/sandbox.local.env" "$TMP/theirs" 2>/dev/null ||
 mine; linked SANDBOX_MODE=open; refuses "mv --keep-workdir refuses a sandbox.local.env that is a link" "sandbox.local.env is a link" "$A" "$N" --keep-workdir --yes
 mine "EXTRA_MOUNTS=$W/box"$'\n'; linked; mkdir "$W/box"; refuses "  … and so does mv where an entry of it is to go" "EXTRA_MOUNTS is not changed in it" "$A" "$W/box" --yes
 mine $'REPOS="\n  app:ro\n'; refuses "  … and one whose list has no end, in which the new line would be lost" "would not read back as written" "$A" "$N" --keep-workdir --yes
+mv "$ENG/project-init.sh" "$TMP/init.away"; mine; refuses "  … and where the engine has no project-init.sh to write it with" "project-init.sh could not be loaded" "$A" "$N" --keep-workdir --yes
+mv "$TMP/init.away" "$ENG/project-init.sh"
 for how in 1 0; do
   mine; printf '#!/bin/sh\nexit %s\n' "$how" > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; hash -r
   refuses "  … and where no temporary folder can be made (mktemp ends with $how, and says nothing)" "Nothing was changed." "$A" "$N" --keep-workdir --yes
