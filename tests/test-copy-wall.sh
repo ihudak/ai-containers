@@ -1367,10 +1367,10 @@ if [[ -n "$REAL" ]]; then
 
   # A signal at any moment of a real copy.
   original busy; mkdir "$O/busy/ignored/many"; for (( i = 0; i < 3000; i++ )); do echo "$i" > "$O/busy/ignored/many/$i"; done
-  mkdir "$TMP/set/stop"; bad="" ended="" whole=0
+  mkdir "$TMP/set/stop"; bad="" ended="" own="" whole=0
   for (( i = 0; i < ${WALL_STOPS:-24}; i++ )); do
     B="$TMP/set/stop/$i/copy"; mkdir -m 700 "${B%/*}"; sig=TERM; (( i % 2 == 0 )) || sig=HUP
-    "$BASH" "$WALL" --from "$O/busy" --write "${B%/*}" -- "$BASH" "$MAKE" "$O/busy" "$B" >"$TMP/out" 2>&1 & WALLED=$!
+    "$BASH" "$WALL" --from "$O/busy" --write "${B%/*}" -- "$BASH" "$MAKE" "$O/busy" "$B" >"$TMP/out" 2>&1 & WALLED=$! own+="|$WALLED"
     sleep "$(awk -v i="$i" 'BEGIN { print i * 0.08 }')"
     stop "$sig" "$WALLED"; within 120 "$WALLED"; rc=$RC
     ended+=" $rc"
@@ -1381,7 +1381,15 @@ if [[ -n "$REAL" ]]; then
   done
   is "any_moment: a copy that is stopped leaves nothing, and one that says 0 stands" "" "$bad"
   (( whole < ${WALL_STOPS:-24} )) && pass "any_moment: (statuses:$ended)" || fail "any_moment: no signal came in time, so this says nothing:$ended"
-  if [[ "$SYSTEM" == linux ]]; then is "any_moment: no container is left" "" "$(docker ps --all --quiet --filter name=ai-containers-copying- --filter status=created --filter status=exited)"; fi
+  # Of these runs, whose numbers are in the names: another one of yours may be copying, or have been
+  # killed. Docker takes a moment to remove one.
+  if [[ "$SYSTEM" == linux ]]; then
+    for (( i = 0; i < 50; i++ )); do
+      left="$(docker ps --all --format '{{.Names}}' --filter name=ai-containers-copying- | grep -E "^ai-containers-copying-(${own#|})-")"
+      [[ -n "$left" ]] || break; sleep 0.1
+    done
+    is "any_moment: no container is left" "" "$left"
+  fi
 fi
 
 printf '%s failure(s), %s not tried\n' "$fails" "$skipped"
