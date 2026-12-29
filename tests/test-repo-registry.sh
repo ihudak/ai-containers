@@ -768,10 +768,12 @@ check "upserts leave the registry with no blank line" "0" "$(grep -c '^$' "$REGI
 # A registry record that cannot be written or removed, mktemp failing, is a
 # failure, named, and the registry is left as it was.
 before="$(cat "$REGISTRY_FILE")"
-( export TMPDIR="$TMP/no-such-tmpdir"; repo_registry_upsert zz path /p/zz 1 1 bind ) 2>"$TMP/err"; rc=$?
+# (A Mac's goes past a TMPDIR that is not there: TST-78.)
+mkdir "$TMP/no-mktemp"; printf '#!/bin/sh\ncase "$*" in ""|-d) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
+( export PATH="$TMP/no-mktemp:$PATH"; repo_registry_upsert zz path /p/zz 1 1 bind ) 2>"$TMP/err"; rc=$?
 [[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$before" ]] && grep -qF 'registry record for zz not written' "$TMP/err" \
   && pass "repo_registry_upsert with no temp file: rc 1, named, nothing written" || fail "repo_registry_upsert with no temp file (rc=$rc; err: $(cat "$TMP/err"))"
-( export TMPDIR="$TMP/no-such-tmpdir"; repo_registry_remove ab ) 2>"$TMP/err"; rc=$?
+( export PATH="$TMP/no-mktemp:$PATH"; repo_registry_remove ab ) 2>"$TMP/err"; rc=$?
 [[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$before" ]] && grep -qF 'registry record for ab not removed' "$TMP/err" \
   && pass "repo_registry_remove with no temp file: rc 1, named, nothing removed" || fail "repo_registry_remove with no temp file (rc=$rc; err: $(cat "$TMP/err"))"
 if (( reg_was )); then cp -p "$TMP/reg.saved" "$REGISTRY_FILE"; else rm -f "$REGISTRY_FILE"; fi

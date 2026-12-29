@@ -18,7 +18,8 @@ fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
-TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+# By its physical path, as add records one: a Mac's temporary folder is reached through a link.
+TMP="$(mktemp -d)" && TMP="$(cd -P -- "$TMP" && pwd -P)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 REAL_HOME="$HOME"
 trap 'export HOME="$REAL_HOME"; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
