@@ -1951,17 +1951,17 @@ _ac_in_dir() {
   return 2
 }
 # _ac_in_own: into the folder that this file was loaded from, by _ac_in_dir, and what the project says is read
-# in there from then on: sandbox.conf and tools.d, where SANDBOX_CONF and TOOLS_D_DIR name no other ones.
-# Those can go by the folder that this was called from. A second time they stay as they are.
+# in there from then on: sandbox.conf and tools.d, where config_file and TOOLS_D_DIR name no other ones, which
+# can go by the folder that this was called from.
 _ac_in_own_folder=""
 _ac_in_own() {
   if [[ -z "$_ac_in_own_folder" ]]; then
+    [[ "$config_file" == /* ]] || config_file="$PWD/$config_file"
     [[ -z "${SANDBOX_CONF:-}" || "$SANDBOX_CONF" == /* ]] || SANDBOX_CONF="$PWD/$SANDBOX_CONF"
     [[ "$TOOLS_D_DIR" == /* ]] || TOOLS_D_DIR="$PWD/$TOOLS_D_DIR"
   fi
   _ac_in_dir "$script_dir" || return "$?"
-  [[ -z "$_ac_in_own_folder" ]] || return 0
-  config_shown="${SANDBOX_CONF:-$script_dir/sandbox.conf}" config_file="${SANDBOX_CONF:-./sandbox.conf}"
+  if [[ "$config_file" == "$script_dir/sandbox.conf" ]]; then config_shown="$config_file" config_file=./sandbox.conf; fi
   if [[ "$TOOLS_D_DIR" == "$script_dir/tools.d" ]]; then TOOLS_D_DIR=./tools.d; fi
   _ac_in_own_folder=1
 }
@@ -2052,6 +2052,9 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
     # after its start. So there build.sh is loaded from inside, and its neighbours, which are there already,
     # not again (build.sh: `_SANDBOX_COMMON_SOURCED`): by their path another folder's could run here.
     if [[ "$dir" == "$script_dir" ]]; then
+      # By SANDBOX_CONF as it is by now, a line of sandbox.local.env too: so it has always been, and the label
+      # of an image and the check of a launch have to agree. The build itself goes by config_file.
+      config_file="${SANDBOX_CONF:-$dir/sandbox.conf}"
       _ac_in_own || exit "$?"
       dir=.
     else unset _SANDBOX_COMMON_SOURCED _AI_CONTAINERS_BASH_FLOOR_SOURCED

@@ -756,9 +756,9 @@ warn_android_sdk_arch() {
 # folder that it gets a moment later than anybody looked at it, and hands the build the token where there is
 # one, so by its path another folder's Dockerfile could be built, where a link stood there by then. This
 # one is entered once, and has to be the one that this script started from.
-#   Docker knows its language, and this reads a little of it: what is not there is docker's to name, and where
-# a line does not say it plainly (a variable, the whole folder, a bind of a RUN) all goes that .dockerignore
-# does not name.
+#   Docker knows its language, and this reads only the plainest of it: names and simple patterns. What is not
+# there is docker's to name. With a quote, a variable, a list, the whole folder, a RUN's mount of anything but
+# a secret, a cache, a tmpfs, ssh or another stage, all goes that .dockerignore does not name.
 _build_context() (
   to="$1" n="" bad="" text="" all="" names=() found=()
   no() { printf 'ERROR: %s. No image is built.\n' "$1" >&2; exit 1; }
@@ -770,24 +770,28 @@ _build_context() (
   wanted='
     /^[ \t]*#/ || (line != "" && /^[ \t]*$/) { next }
     { line = line $0; if (sub(/\\[ \t]*$/, " ", line)) next; $0 = line; line = "" }
-    toupper($1) == "RUN" && /[ \t]--mount=/ && !/type=(secret|cache|tmpfs|ssh)/ && !/from=/ { print "."; next }
+    toupper($1) == "RUN" {
+      for (i = 2; i <= NF; i++) if ($i ~ /^--mount=/ && $i !~ /[=,]type=(secret|cache|tmpfs|ssh)(,|$)/ && $i !~ /[=,]from=/) print "."
+      next }
     (toupper($1) != "COPY" && toupper($1) != "ADD") || /[ \t]--from=/ { next }
-    /^[ \t]*[A-Za-z]+[ \t]+(--[^ \t]+[ \t]+)*\[/ { n = split($0, part, "\""); for (i = 2; i < n - 1; i += 2) print part[i]; next }
+    /[]["$\\\047]/ { print "."; next }
     { for (i = 2; i < NF; i++) if ($i !~ /^--/ && $i !~ /^<</ && $i !~ /:\/\//) print $i }'
   text="$(awk "$wanted" ./Dockerfile)" || no "the Dockerfile cannot be read"
   while IFS= read -r n; do
     [[ -n "$n" ]] || continue
     while [[ "$n" == ./* || "$n" == /* ]]; do n="${n#.}" n="${n#/}"; done
     n="${n%/}"
-    case "/$n/" in //|/./|*'$'*|*'**'*) all=1; continue ;; */../*) continue ;; esac
+    case "/$n/" in //|/./|*'**'*) all=1; continue ;; */../*) continue ;; esac
     found=()
-    if [[ "$n" == *[*?[]* ]]; then mapfile -t found < <(compgen -G "$n" || true)
+    if [[ "$n" == *[*?]* ]]; then mapfile -t found < <(compgen -G "$n" || true)
     elif [[ -e "./$n" || -L "./$n" ]]; then found=("$n"); fi
     names+=(${found[@]+"${found[@]}"})
   done <<< "$text"
   if [[ -n "$all" ]]; then
     names=()
-    for n in *; do LC_ALL=C grep -qxF -e "$n" -e "/$n" -e "$n/" ./.dockerignore 2>/dev/null || names+=("$n"); done
+    # Where it takes a name back (!), docker sorts them out.
+    if [[ -f ./.dockerignore ]] && ! LC_ALL=C grep -q '^[[:space:]]*!' ./.dockerignore; then all=named; fi
+    for n in *; do [[ "$all" == named ]] && LC_ALL=C grep -qxF -e "$n" -e "/$n" -e "$n/" ./.dockerignore 2>/dev/null || names+=("$n"); done
   elif (( ${#names[@]} > 0 )); then
     bad="$(find "${names[@]/#/./}" ! -type f ! -type d -print -quit)" || no "what the Dockerfile copies cannot be looked through"
     [[ -z "$bad" ]] || no "$(_ac_term "${bad#./}") is a link, or something else that is no file"

@@ -98,6 +98,11 @@ is "from another folder than the project's, too" "$(config)" "$(cd / && config)"
 cp "$ENGINE_DIR/sandbox.conf" "$P/mine.conf"; sed -i.bak 's/^php=.*/php=ON/' "$P/mine.conf"
 two="$(cd "$P" && SANDBOX_CONF=mine.conf config)"
 [[ "$two" =~ ^[0-9a-f]{64}$ && "$two" != "$(config)" ]] && pass "SANDBOX_CONF by a relative path is what the digest goes by" || fail "SANDBOX_CONF by a relative path is what the digest goes by: $two"
+# In sandbox.local.env it has never said what is built; the digest went by it, and still does.
+two="$(SANDBOX_CONF="$P/mine.conf" config)"; echo "SANDBOX_CONF=$P/mine.conf" > "$E/sandbox.local.env"
+is "a SANDBOX_CONF of sandbox.local.env: the digest goes by it, and the build does not" "$two $E/sandbox.conf ./sandbox.conf" \
+  "$("$BASH" -c 'source "$1/sandbox-common.sh"; ai_containers_config_digest "$1"; _ac_in_own; echo "$config_shown $config_file"' _ "$E" | tr '\n' ' ' | sed 's/ $//')"
+rm "$E/sandbox.local.env"
 is "  … also where the folder has been entered already" "$two" "$(cd "$P" && SANDBOX_CONF=mine.conf "$BASH" -c 'source "$1/sandbox-common.sh"; _ac_in_own; ai_containers_config_digest "$1"' _ "$E")"
 
 printf '\n%d failure(s)\n' "$fails"

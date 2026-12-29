@@ -93,13 +93,13 @@ engine; mkfifo "$E/tools.d/x"; ended "a pipe in a folder" tools.d/x
 # has <name>…: those of them that docker got.
 has() { ( cd "$SEEN/context" 2>/dev/null && for n in "$@"; do [[ ! -e "$n" ]] || printf '%s;' "$n"; done ); }
 # Lines that people can add. What is not there is docker's to say, and nothing from outside comes along.
-engine; echo out > "$TMP/project/outside"; cp "$ENGINE_DIR/version.sh" "$E/a file.txt"; for f in .dotted.x a.x b.x c.x d.x; do echo "$f" > "$E/$f"; done
+engine; echo out > "$TMP/project/outside"; for f in .dotted.x a.x b.x c.x d.x; do echo "$f" > "$E/$f"; done
 cat >> "$E/Dockerfile" <<'LINES'
 COPY --chmod=755 version.sh tools-lib.sh /x/
 COPY --from=builder /a.x /x
 ADD https://example.invalid/b.x /x
 ADD git@example.invalid:a/b.git /x
-copy --chown=1:1 ["a file.txt", "c.x", "/x/"]
+copy --chown=1:1 c.x ./link-agent-tools.sh /x/
 COPY no.lock* not-there ../outside /x/
 COPY *dotted.* /x/
 COPY group.sh \
@@ -111,14 +111,18 @@ RUN <<END
 COPY t FROM stdin;
 END
 LINES
-direct; is "options, quotes, patterns, comments, here-documents, what is not there: docker is asked" 0 "$RC"
-is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;a file.txt;c.x;.dotted.x;group.sh;d.x;" "$(has version.sh tools-lib.sh 'a file.txt' c.x .dotted.x group.sh d.x a.x b.x outside sandbox.sh)"
+direct; is "options, patterns, comments, here-documents, what is not there: docker is asked" 0 "$RC"
+is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;c.x;.dotted.x;group.sh;d.x;" "$(has version.sh tools-lib.sh c.x .dotted.x group.sh d.x a.x b.x outside sandbox.sh)"
 # Where the line does not say it plainly, all goes that .dockerignore does not name; links as they are.
-for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'RUN --mount=type=bind,target=/m ls /m'; do
+for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'COPY ["a.x", "/x/"]' 'COPY "a.x" /x/' "COPY 'a.x' /x/" 'COPY [ab].x /x/' 'COPY a\.x /x/' \
+  'RUN --mount=type=bind,target=/m ls /m' 'RUN --mount=target=/m ls /m' 'RUN --mount=type=cache,target=/c --mount=type=bind,source=a.x,target=/y ls' \
+  'RUN --mount=type=bind,from=b,target=/b --mount=type=bind,target=/m x --from=y'; do
   engine; echo a > "$E/a.x"; ln -s a.x "$E/l.x"; mkdir "$E/.git"; echo "$line" >> "$E/Dockerfile"
   direct; is "$line: all of the folder" "0 Dockerfile;.dockerignore;a.x;l.x;sandbox.sh;tools.d/acli.conf;" "$RC $(has Dockerfile .dockerignore a.x l.x sandbox.sh tools.d/acli.conf .git sandbox.conf Dockerfile.seed)"
 done
-engine; echo 'RUN --mount=type=secret,id=x true' >> "$E/Dockerfile"; direct; is "a mount that takes nothing out of it changes nothing" "0 " "$RC $(has sandbox.sh)"
+engine; printf 'COPY . /x/\n' >> "$E/Dockerfile"; printf '\ngroup.sh\n!group.sh\n' >> "$E/.dockerignore"; direct
+is "one that .dockerignore takes back goes along" "0 group.sh;sandbox.conf;" "$RC $(has group.sh sandbox.conf)"
+engine; echo 'RUN --mount=type=secret,id=x --mount=target=/c,type=cache --mount=type=bind,from=b,target=/b true' >> "$E/Dockerfile"; direct; is "mounts that take nothing out of it change nothing" "0 " "$RC $(has sandbox.sh)"
 # A docker that is a snap sees files in the home folder only.
 is "for a docker that is a snap the folder is in the home folder" "$HOME" "$("$BASH" -c 'source "$1/sandbox-common.sh"; type() { echo /snap/bin/docker; }; _ac_dir_for_docker at x && [[ -d "$at" ]] && rmdir "$at" && printf %s "${at%/ai-containers-x.*}"' _ "$E")"
 
