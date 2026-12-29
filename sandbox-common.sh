@@ -964,11 +964,24 @@ ensure_seed_image() {
     exit 1
   fi
   printf 'Seed helper image "%s" not found — building it (one-time, ~40MB) ...\n' "$seed_image" >&2
-  if ! docker build -t "$seed_image" -f "$seed_dockerfile" "$script_dir" >&2; then
-    printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2
-    exit 1
-  fi
+  _seed_build || exit "$?"
 }
+# _seed_build: builds it, in a process of its own, from a folder of this run's with that one file, taken out
+# of the launcher's folder as _ac_take does it. Docker reads the file a moment later than this, and where a
+# link stood in the folder's place by then, that one's made the image, which stays, for every project, and
+# in which git runs with ~/.ssh and the network. So a file that a COPY in there would want is not there: it
+# has to be taken here as well.
+_seed_build() (
+  own="" what=""
+  trap '[[ -z "$own" ]] || rm -rf -- "${own:?}"' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  own="${TMPDIR:-/tmp}"; own="${own%/}/ai-containers-seed.$$.$BASHPID.$RANDOM"
+  mkdir -m 700 -- "$own" 2>/dev/null || { own=""; printf 'ERROR: no temporary folder can be made in %s, so the seed helper image cannot be built.\n' "$(_ac_term "${TMPDIR:-/tmp}")" >&2; exit 1; }
+  what="$(_ac_take "$script_dir" "$_ac_script_dir_id" "$own" "${seed_dockerfile##*/}")" \
+    || { printf 'ERROR: the seed helper image cannot be built. %s.\n' "$(_ac_term "$what")" >&2; exit 1; }
+  docker build -t "$seed_image" -f "$own/${seed_dockerfile##*/}" "$own" >&2 \
+    || { printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2; exit 1; }
+)
 
 # ── Ruby home (~/.rvm) volume ───────────────────────────────────────────────────
 #
@@ -2600,6 +2613,8 @@ _ac_dev_ino() {
   is="$(LC_ALL=C stat -c '%d %i' -- "$1" 2>/dev/null)" || is="$(LC_ALL=C stat -f '%d %i' -- "$1" 2>/dev/null)" || is=""
   [[ "$is" =~ ^[0-9]+\ [0-9]+$ ]] && printf '%s' "$is"
 }
+# The folder that this file was sourced from, as it was then: see _ac_take.
+_ac_script_dir_id="$(_ac_dev_ino "$script_dir/." || true)"
 # _ac_held_id <folder, absolute, without links>: its device and inode, taken from the folder that has this
 # very path. By the path alone it could be the one that a link leads to, which a container has put there
 # meanwhile: so it is entered, and from there each name on the way up has to be no link, and that folder.

@@ -201,6 +201,16 @@ directory.
   restarted, also after the link is gone. Now `repo.sh` makes a copy of its script
   first and hands Docker that. This was so for `reset` since v0.7.0, and for `sync`
   since v0.11.0. To have it, update this repository and run `./sync-to-projects.sh`.
+- **The small helper image is built from your own file, also when another folder has
+  taken the place of yours.** `repo.sh` and container copies use an image called
+  `ai-containers-seed`, and build it when it is missing. If a container that can write
+  to the folder above your `.ai-containers` puts a link there at that moment, the
+  image could be built from a file of its own. That image stays, and all your projects
+  use it, also with your `~/.ssh`. Now the file is taken out of your folder first.
+  This was so in every release so far. To have it, update this repository and run
+  `./sync-to-projects.sh`. An image that you have already cannot be told from a good
+  one. If such a container has run on your computer, make it anew:
+  `docker image rm ai-containers-seed`. The next use builds it.
 - **`./repo.sh sync` and `reset` no longer follow a link that was put in the place of
   a repository's folder.** This is about repositories that `./repo.sh add` copied from
   a folder of yours into a volume, which is what it does on a Mac. `add` notes the
