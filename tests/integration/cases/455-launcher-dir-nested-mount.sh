@@ -15,11 +15,12 @@
 # The same mount also exposes ANOTHER project's launcher, which must be read-only
 # too: the host runs it at that project's next launch.
 #
-# Three more sit under names an agent can create, one per way docker is handed a
-# path: `odd,name` and `tr ` (trailing space) go through -v, which keeps both;
-# `c:o,n` holds -v's separator, so it goes through --mount, whose value docker
-# reads as CSV — quoted fields, or the comma splits one. Handed over wrongly,
-# any of them makes docker refuse the whole `docker run`, at every launch.
+# Four more sit under names an agent can create. docker is handed each path in a
+# --mount, whose value it reads as CSV: `odd,name` and `c:o,n` need quoted
+# fields, or the comma splits one; `tr ` (trailing space) needs a /. behind it,
+# since a value may not end in whitespace; and of a CR before a line end the CSV
+# reader drops one. Handed over wrongly, any of them makes docker refuse the
+# whole `docker run`, at every launch, or mount another folder.
 #
 # One more holds bytes that are not valid UTF-8 (a code point above U+10FFFF —
 # which glibc's iconv accepts and Go does not). docker's CLI would rewrite it to
@@ -47,7 +48,7 @@ mkdir -p "$grp/odd,name/.ai-containers"
 printf '#!/usr/bin/env bash\n' > "$grp/odd,name/.ai-containers/sandbox.sh"
 : > "$grp/odd,name/.ai-containers/sandbox-common.sh"
 printf 'marker-odd\n'   > "$grp/odd,name/.ai-containers/MARKER"
-for n in "tr " "c:o,n"; do
+for n in "tr " "c:o,n" $'cr\r\nlf'; do
   mkdir -p "$grp/$n/.ai-containers"
   printf '#!/usr/bin/env bash\n' > "$grp/$n/.ai-containers/sandbox.sh"
   : > "$grp/$n/.ai-containers/sandbox-common.sh"
@@ -76,7 +77,7 @@ assert_not_writable "$IT_CID" /workspace/grp/proj/.ai-containers
 assert_not_writable "$IT_CID" /workspace/grp/other/.ai-containers
 assert_agent_reads  "$IT_CID" "/workspace/grp/odd,name/.ai-containers/MARKER" marker-odd
 assert_not_writable "$IT_CID" "/workspace/grp/odd,name/.ai-containers"
-for n in "tr " "c:o,n"; do
+for n in "tr " "c:o,n" $'cr\r\nlf'; do
   assert_agent_reads  "$IT_CID" "/workspace/grp/$n/.ai-containers/MARKER" "marker-$n"
   assert_not_writable "$IT_CID" "/workspace/grp/$n/.ai-containers"
 done

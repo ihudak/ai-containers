@@ -1,6 +1,7 @@
 # case: 455-launcher-dir-nested-mount
-# what: every bind goes through --mount, never -v — the state before the final
-#       review. --mount refuses a value ending in whitespace, so the launcher
+# what: every bind of a launch is written as a --mount at once, as only a name
+#       with a ':' is, and so without the /. that _bind_sure puts behind a name
+#       ending in whitespace. --mount refuses a value that ends so: the launcher
 #       under /workspace/grp/"tr " (a trailing space, a name an agent can
 #       create) makes docker refuse the whole `docker run`, at every launch.
 #

@@ -619,6 +619,7 @@ launcher_ro_overlay() {
       fi
       if [[ ! -e "$ov/.obsidian" && ! -L "$ov/.obsidian" ]]; then
         if ! ( _hold "$ov" && mkdir ./.obsidian ) 2>/dev/null; then
+          ( _hold "$ov" ) || _changed_since "$ov"
           printf 'ERROR: the vault %s has no .obsidian, and one could not be made there, so the agent,\n' "$(_term "$ov")" >&2
           printf '       which can write the vault, could make one, with plugins Obsidian would run on the\n' >&2
           printf '       host (bugs review LNCH-36). Refusing the launch. Make it (mkdir %s).\n' "$(_q "$ov/.obsidian")" >&2
@@ -3248,9 +3249,13 @@ _binds_sure() {
       [[ -z "$_br_opts" ]] || IFS=, read -r -a _bs_os <<< "$_br_opts"
       for _bs_o in ${_bs_os[@]+"${_bs_os[@]}"}; do
         case "$_bs_o" in
-          ro|rw) _bs_m="$_bs_o" ;;
-          cached|delegated|consistent) _bs_more+=",consistency=$_bs_o" ;;
-          shared|slave|private|rshared|rslave|rprivate) _bs_more+=",bind-propagation=$_bs_o" ;;
+          # Two of a kind docker refuses of a `-v`. Of a --mount it takes the last: ro,rw,
+          # which the launcher counts as read-only and does not look into, was writable.
+          ro|rw) [[ -z "$_bs_m" ]] || { _bs_more=-; break; }; _bs_m="$_bs_o" ;;
+          cached|delegated|consistent) [[ "$_bs_more" != *,consistency=* ]] || { _bs_more=-; break; }
+            _bs_more+=",consistency=$_bs_o" ;;
+          shared|slave|private|rshared|rslave|rprivate) [[ "$_bs_more" != *,bind-propagation=* ]] || { _bs_more=-; break; }
+            _bs_more+=",bind-propagation=$_bs_o" ;;
           *) _bs_more=-; break ;;
         esac
       done
@@ -6444,6 +6449,7 @@ _git_config_bool() {
 # that judge what is there.
 declare -A _gcm_seen=()
 _git_cant_make() {
+  ( _hold "$1" ) || _changed_since "$1"
   [[ ! -e "$1/$2" && ! -L "$1/$2" ]] || return 0
   _gcm_seen["$1/$2"]=1
   if _agent_could_write "$1" "$uid" "$gid"; then
@@ -6542,6 +6548,7 @@ _git_push_hooks() {
         # the next (review of the fix); another user's it cannot change either.
         # One of yours on a read-only filesystem is refused too, the message
         # saying how to mount it instead.
+        ( _hold "$g" ) || _changed_since "$g"
         if [[ -O "$g" ]]; then
           printf 'ERROR: cannot make %s, where the core.hooksPath of %s (%s) has your\n' "$(_term "$cur")" "$(_term "$at")" "$(_term "$v")" >&2
           printf '       host'\''s git look for the hooks a push into the repository runs, to hold it\n' >&2
@@ -7805,6 +7812,14 @@ _hold() {
   [[ "$at" == "$1"$'\n' ]] || return 1
 }
 
+# _changed_since <path>: ends the launch, since <path> is not what it was when it was judged.
+_changed_since() {
+  printf 'ERROR: %s is no longer what was checked; refusing the launch.\n' "$(_term "$1")" >&2
+  printf '       A container already running on an overlapping tree may be changing it.\n' >&2
+  printf '       Stop other containers on this workspace and relaunch.\n' >&2
+  exit 1
+}
+
 # _git_make <git directory> <name> [<text>]: the file <name> that git reads there and that is missing, with
 # <text> in it or empty: in that very folder (_hold), and never over something or through a link (set -C).
 _git_make() {
@@ -7850,12 +7865,7 @@ _ro_files_snapshot() {
         [[ "$m" =~ ^[0-7]{3,4}$ ]] || m=644
       else m=-; fi
       printf '%s %s' "$_hold_id" "$m")" || m=""
-    if [[ ! "$m" =~ ^([0-9]+\ [0-9]+)\ ([0-7]{3,4}|-)$ ]]; then
-      printf 'ERROR: %s is no longer what was checked; refusing the launch.\n' "$(_term "$f")" >&2
-      printf '       A container already running on an overlapping tree may be changing it.\n' >&2
-      printf '       Stop other containers on this workspace and relaunch.\n' >&2
-      exit 1
-    fi
+    [[ "$m" =~ ^([0-9]+\ [0-9]+)\ ([0-7]{3,4}|-)$ ]] || _changed_since "$f"
     _ro_snap_id[$d]="${BASH_REMATCH[1]}"; m="${BASH_REMATCH[2]}"
     if [[ "$m" != - ]]; then
       _ro_snap_src+=("$f"); _ro_snap_mode+=("$m")
@@ -8037,7 +8047,11 @@ _copy_lock() {
       if { printf '%s\0' "${all[i]}" >> "${of[i]}/locked"; } 2>/dev/null; then lock+=("${all[i]}")
       else why="nothing can be recorded in ${of[i]}"; fi
     done
-    (( ${#lock[@]} == 0 )) || f="$(cd / && LC_ALL=C /usr/bin/chflags -h uchg "${lock[@]}" 2>&1)" || { why="${f%%$'\n'*}"; why="${why:-chflags failed}"; }
+    # Each in its folder (_hold): by path, a link there would have another repository's settings locked.
+    for f in ${lock[@]+"${lock[@]}"}; do
+      way="$(if _hold "${f%/*}" "${_ro_snap_id[${f%/*}]:-}"; then LC_ALL=C /usr/bin/chflags -h uchg "./${f##*/}" 2>&1
+             else echo "$f is no longer what was checked"; false; fi)" || { why="${way%%$'\n'*}"; why="${why:-chflags failed}"; }
+    done
   fi
   [[ -n "$why" ]] || return 0
   printf 'NOTE: the settings of the copies could not all be locked on this disk (%s).\n' "$(_term "$why")" >&2
@@ -8047,7 +8061,7 @@ _copy_lock() {
 # _copy_unlock <folder of a set> <its records>: takes the locks off that a launch put there. Only from
 # a file of yours in the set, by a way that has no link in it.
 _copy_unlock() {
-  local f way set
+  local f way set bad=""
   local -a was=() off=()
   [[ -f "$2/locked" && ! -L "$2/locked" ]] && _cd_phys set "$1" || return 0
   if [[ "$OSTYPE" == darwin* && -x /usr/bin/chflags ]]; then
@@ -8056,7 +8070,8 @@ _copy_unlock() {
       [[ "$f" == "$set"/* && -f "$f" && ! -L "$f" && -O "$f" ]] && _cd_phys way "${f%/*}" && [[ "$way" == "${f%/*}" ]] || continue
       off+=("$f")
     done
-    if (( ${#off[@]} )) && ! (cd / && /usr/bin/chflags -h nouchg "${off[@]}") 2>/dev/null; then
+    for f in ${off[@]+"${off[@]}"}; do ( _hold "${f%/*}" && /usr/bin/chflags -h nouchg "./${f##*/}" ) 2>/dev/null || bad=1; done
+    if [[ -n "$bad" ]]; then
       printf 'WARNING: some files in %s are still locked, as they were while the container ran. To end that:\n' "$(_term "$1")" >&2
       printf '         chflags -R nouchg %s\n' "$(_q "$1")" >&2
     fi
@@ -9248,7 +9263,7 @@ _colima_profile() {
 # container had just swapped for a link gave whatever the link led to (PLAT-11).
 # A path whose directory the VM cannot enter is "N" when it lies under none of
 # the VM's file shares, which the program lists first from the VM's mount table:
-# docker mounts what the VM has there. Under a share, the agent could have made
+# docker cannot mount it, and the launch says so. Under a share, the agent could have made
 # that directory unsearchable for the moment it is read, so it is absent, as is
 # any other path (security review of PLAT-11's fix). Returns non-zero off Colima.
 # The share list is printed once, before xargs: xargs runs the program again for
@@ -10792,10 +10807,15 @@ run_container() {
       for (( _i = 0; _i < ${#launcher_verify[@]}; _i += 2 )); do
         _vsrc="${launcher_verify[_i]}"; _vdst="${launcher_verify[_i+1]}"
         # A mounted host path the VM cannot enter the directory of lies outside
-        # its shares: not recorded, since docker mounts what the VM has there
-        # (an empty directory it makes), as before PLAT-11.
+        # its shares. By -v docker made an empty directory in the VM, and the
+        # container had that; by --mount it refuses, in words that do not say why.
         _vk="$_vsrc|$_vdst"
-        if (( _vm_on )) && [[ -n "${_host_verified[$_vk]:-}" && "${_vm_di[$_vsrc]:-}" == N ]]; then continue; fi
+        if (( _vm_on )) && [[ -n "${_host_verified[$_vk]:-}" && "${_vm_di[$_vsrc]:-}" == N ]]; then
+          printf 'ERROR: %s is not shared with the machine of Colima, in which docker runs, so no\n' "$(_term "$_vsrc")" >&2
+          printf '       container can have it; refusing the launch. Add its folder to `mounts` in the settings of\n' >&2
+          printf '       Colima (colima stop, then colima start --edit), or leave it out of this launch.\n' >&2
+          exit 1
+        fi
         # Checked again where the inode is recorded: a concurrent container could
         # swap a protected config for a FIFO after the overlay pass, and the
         # entrypoint only compares inodes with these (review of 455fa85).

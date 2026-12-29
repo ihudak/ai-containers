@@ -1541,8 +1541,8 @@ FAKE_COLIMA_SWAP="$T66/$odd66" FAKE_DOCKER_ENDPOINT="$colima66" EXTRA_MOUNTS="$T
   && pass "T66 a directory swapped for a link before the VM reads it is recorded as 0:0 (PLAT-11)" \
   || fail "T66 VM swap: $dst66 -> '$(man66 "$dst66")', /workspace/t66/$odd66 -> '$(man66 "/workspace/t66/$odd66")'"
 # A mounted host path whose directory the VM cannot enter, under none of its
-# shares, lies outside them, where docker mounts what the VM has there: not
-# recorded, as before. Under a share, the agent could have made that directory
+# shares, lies outside them, where docker cannot mount it: the launch is refused,
+# and says why, where -v had an empty folder made there. Under a share, the agent could have made that directory
 # unsearchable for the moment it is read: recorded 0:0, which refuses (security
 # review of PLAT-11's fix). With no share listed at all, so too.
 cat > "$TMP/bin66/sh" <<'SH66'
@@ -1555,9 +1555,9 @@ SH66
 chmod +x "$TMP/bin66/sh"
 mkdir -p "$TMP/out66/m" "$TMP/app"
 FAKE_COLIMA_SHARES="/nowhere66 $HOME" FAKE_COLIMA_OUT="$TMP/out66" FAKE_DOCKER_ENDPOINT="$colima66" EXTRA_MOUNTS="$TMP/out66/m" launch "$LAUNCHER" "$TMP/app"
-[[ "$LAUNCH_RC" == 0 && -z "$(man66 /workspace/m)" && "$(man66 /workspace/.agent-blocked)" == "$(vm66 "$LAUNCHER/.agent-blocked")" ]] \
-  && pass "T66 a mounted path outside the VM's shares is not recorded" \
-  || fail "T66 VM outside: rc=$LAUNCH_RC, /workspace/m -> '$(man66 /workspace/m)'"
+[[ "$LAUNCH_RC" == 1 && ! -s "$CAPTURE" ]] && grep -qF "ERROR: $TMP/out66/m is not shared with the machine of Colima" "$ERR" && grep -qF 'colima start --edit' "$ERR" \
+  && pass "T66 a mounted path outside the VM's shares refuses the launch, and says why" \
+  || fail "T66 VM outside: rc=$LAUNCH_RC, docker ran: $([[ -s "$CAPTURE" ]] && echo yes || echo no); stderr: $(grep -F ERROR "$ERR" | head -2 | tr '\n' ' ')"
 for sh66 in "$TMP" ""; do
   FAKE_COLIMA_SHARES="$sh66" FAKE_COLIMA_OUT="$TMP/out66" FAKE_DOCKER_ENDPOINT="$colima66" EXTRA_MOUNTS="$TMP/out66/m" launch "$LAUNCHER" "$TMP/app"
   [[ "$(man66 /workspace/m)" == "0 0" ]] \

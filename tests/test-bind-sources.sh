@@ -48,6 +48,9 @@ same "the same bind twice is handed over once" "--label x --mount $B,readonly #0
 same "  … also where another part of the launch has it" "--label x --mount type=bind,\"source=/a/b\",\"destination=/w/b\",readonly #0 " "$(all -v /a/b:/w/b:ro)"
 same "what --mount has by another name goes by that" "--label x --mount $B,readonly,consistency=cached --mount type=bind,\"source=/a/d\",\"destination=/w/d\",bind-propagation=rslave $T" \
   "$(all -v /a/c:/w/c:ro,cached -v /a/d:/w/d:rslave)"
+for o in ro,rw rw,ro cached,delegated ro,rshared,rslave; do
+  same "two options of one kind ($o) leave it a -v, which docker refuses" "--label x -v /a/c:/w/c:$o $T" "$(all -v "/a/c:/w/c:$o")"
+done
 same "what it does not have (:z) leaves it a -v" "--label x -v /a/c:/w/c:ro,z -v /a/d:/w/d:Z $T"              "$(all -v /a/c:/w/c:ro,z -v /a/d:/w/d:Z)"
 
 # ── A whole launch ───────────────────────────────────────────────────────────
@@ -71,14 +74,16 @@ done
 echo "the agent ran" >> "$TMP/ran"
 exit 0
 DOCKER
-mkdir -p "$TMP/vault/.obsidian" "$TMP/area" "$TMP/specs" "$TMP/docs" "$TMP/other" || { printf 'SCAFFOLD-FAILED: folders\n'; exit 1; }
+mkdir -p "$TMP/vault/.obsidian" "$TMP/area" "$TMP/specs" "$TMP/docs" "$TMP/arch" "$TMP/lib" "$TMP/other" "$HOME/.ai-containers" \
+  && printf 'lib|path|%s|2026-01-01|2026-01-01|bind\n' "$TMP/lib" > "$HOME/.ai-containers/repos.conf" || { printf 'SCAFFOLD-FAILED: folders\n'; exit 1; }
 "${G[@]}" init -q "$TMP/area/app" && "${G[@]}" init -q "$TMP/other/repo" && "${G[@]}" -C "$TMP/other/repo" commit -q --allow-empty -m theirs \
   && other="$(cd "$TMP/other/repo/.git" && ls -A | tr '\n' ' ')" || { printf 'SCAFFOLD-FAILED: repositories\n'; exit 1; }
-EXTRA_MOUNTS="$TMP/area" VAULT_PATH="$TMP/vault" SPECS_PATH="$TMP/specs" DOCS_PATH="$TMP/docs" launch "$PROJ"
+EXTRA_MOUNTS="$TMP/area" VAULT_PATH="$TMP/vault" SPECS_PATH="$TMP/specs" DOCS_PATH="$TMP/docs" ARCHITECTURE_REPO_PATH="$TMP/arch:rw" REPOS="lib" launch "$PROJ"
 by_v="$(awk 'p == "-v" && /^\// {print} {p = $0}' "$CAPTURE" 2>/dev/null)"
 n="$(awk 'p == "--mount" && /^type=bind,/ {n++} {p = $0} END {print n + 0}' "$CAPTURE" 2>/dev/null)"
 [[ "$LAUNCH_RC" == 0 && -z "$by_v" && "$n" -gt 12 ]] && grep -qxF "type=bind,\"source=$TMP/area/app/.git/commondir\",\"destination=/workspace/area/app/.git/commondir\",readonly" "$CAPTURE" \
   && grep -qx 'type=bind,"source=.*","destination=/run/ai-launcher",readonly' "$CAPTURE" \
+  && [[ "$(grep -cE '","destination=/workspace/(area|vault|specs|docs|architecture|lib|proj|\.agent-blocked)"' "$CAPTURE")" == 8 ]] \
   && pass "a launch hands docker no folder or file of the computer by -v" \
   || fail "a launch (rc=$LAUNCH_RC; $n by --mount; by -v: $(tr '\n' ' ' <<< "$by_v"); $(grep -F ERROR "$ERR" | head -2 | tr '\n' ' '))"
 
@@ -88,6 +93,24 @@ now="$(cd "$TMP/other/repo/.git" && ls -A | tr '\n' ' ')"
 [[ "$LAUNCH_RC" != 0 && "$now" == "$other" && ! -e "$TMP/ran" ]] && "${G[@]}" -C "$TMP/other/repo" log -1 >/dev/null 2>&1 \
   && pass "a link to another repository, put in a repository's place before docker looks, has nothing made in that one" \
   || fail "a link before docker looks (rc=$LAUNCH_RC; the other's .git: $now; git there: $("${G[@]}" -C "$TMP/other/repo" log -1 --format=%s 2>&1 | head -1))"
+
+# ── What a later change could undo unseen ────────────────────────────────────
+# The other tests read both forms as one, and a write by path does the same as one in the folder as long as
+# nobody is in the way. So by the text: each list of docker's flags is named to _binds_sure, …
+run="$(awk '/^  docker run -it/ {p = 1} p {print} p && !/\\$/ {exit}' "$ENGINE/sandbox.sh")"
+call="$(awk '/^  _binds_sure / {p = 1} p {print} p && !/\\$/ {exit}' "$ENGINE/sandbox.sh")"
+missing=""; n=0
+for f in $(grep -oE '\$\{[a-z_]*(mount|launcher)[a-z_]*_flags\[@\]' <<< "$run" | sed 's/^..//; s/\[@\]$//' | sort -u); do
+  n=$((n + 1)); grep -qw -- "$f" <<< "$call" || missing+=" $f"
+done
+[[ "$n" -ge 10 && -z "$missing" ]] && pass "each of the $n lists of mounts that docker run gets goes through _binds_sure" \
+  || fail "lists of mounts that go to docker as they are:$missing (of $n)"
+# … none of the scripts hands docker a host path by a -v written out, …
+raw="$(grep -nE -- "(^|[ (])-v +[\"']?(/|~|\\\$\{?(HOME|PWD|script_dir|dir|src|real|root|legacy|old|launch_dir)\b)" "$ENGINE"/*.sh | grep -vE '^[^:]*:[0-9]+: *(#|printf)|command -v|"\$(old|new)":/' || true)"
+[[ -z "$raw" ]] && pass "no script hands docker a folder of the host by a -v written out" || fail "a -v with a host path: $raw"
+# … and the launcher makes nothing in a git directory, the vault, a copy or the launch directory by its path.
+bypath="$(grep -nE '(mkdir|touch|(^|[^0-9&>])>{1,2}\|?) *(-p +|-- +)*"\$\{?(g|ov|cur|launch_dir)\b' "$ENGINE/sandbox.sh" | grep -vE '^[0-9]+: *#|printf .*(mkdir|>).*>&2$' || true)"
+[[ -z "$bypath" ]] && pass "the launcher makes nothing by path where a container can put a link in the way" || fail "made by path: $bypath"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

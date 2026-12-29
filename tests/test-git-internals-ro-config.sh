@@ -1518,8 +1518,10 @@ launch "$R133"
 # uid, group or an ACL (_agent_could_write, asked with the agent's identity);
 # another only warns. Another user's directory cannot be made here, so the
 # question is answered by a stand-in.
+# Which stat it is, as the launcher finds out for itself, for its functions that are called on their own below.
+if stat -c %i / >/dev/null 2>&1; then _launcher_stat_gnu=1; else _launcher_stat_gnu=0; fi; export _launcher_stat_gnu
 fns133="$TMP/fns133.sh"
-for f133 in _term _q _git_cant_make; do
+for f133 in _term _q _launcher_dev_ino _hold _changed_since _git_cant_make; do
   awk -v f="$f133() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
 done > "$fns133"
 mkdir -p "$TMP/d133" || { printf 'SCAFFOLD-FAILED: G133 d133\n'; exit 1; }
@@ -1539,7 +1541,7 @@ rm -rf "$R133" "$fns133" "$TMP/d133"
 # another, that the agent can write into it (GAP-2's whole-file run, batch 5,
 # items 6 to 8).
 fns275="$TMP/fns275.sh"
-for f275 in _term _q _git_cant_make; do
+for f275 in _term _q _launcher_dev_ino _hold _changed_since _git_cant_make; do
   awk -v f="$f275() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
 done > "$fns275"
 mkdir -p "$TMP/d275" && : > "$TMP/d275/there" || { printf 'SCAFFOLD-FAILED: G275\n'; exit 1; }
@@ -1877,11 +1879,10 @@ rm -rf "$TMP/h134" "$TMP/o134"
 # survived every test).
 fns140="$TMP/fns140.sh"
 { for f140 in _utf8_valid _mount_representable; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox-common.sh"; done
-  for f140 in _term _q _lc _launcher_dev_ino _hold _git_make _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
+  for f140 in _term _q _lc _launcher_dev_ino _hold _changed_since _git_make _git_cant_make _git_push_hooks; do awk -v f="$f140() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"; done; } > "$fns140"
 mkdir -p "$TMP/g140/.git/hooks" "$TMP/g140/.git/.hooks/x" "$TMP/g140/.git/.pre2/y" || { printf 'SCAFFOLD-FAILED: G140\n'; exit 1; }
 # (Arrays named as the launcher's caller names them: the function keeps a local
 # `pre`, which a caller's array of that name would resolve to.)
-if stat -c %i / >/dev/null 2>&1; then gnu140=1; else gnu140=0; fi; export _launcher_stat_gnu="$gnu140"
 o140="$(bash -c 'set -euo pipefail; source "$1"; g="$2"; hgro=(); hgpre=()
   _git_push_hooks "$g" AT hgro hgpre c .husky/_ c .hooks/x c .husky/y c .hooks/x c .pre2/y c ":(optional).opt/_"
   printf "ro:"; for x in "${hgro[@]}"; do printf "%s " "${x#"$g"/}"; done; printf "|pre:"; for x in "${hgpre[@]}"; do printf "%s " "${x#"$g"/}"; done' _ "$fns140" "$TMP/g140/.git" 2>&1)"
@@ -1901,7 +1902,11 @@ o140="$(bash -c 'set -uo pipefail; source "$1"; cd "$2" || exit 9
    && "$(cat "$TMP/g140/real/moved/.git/there")" == theirs && -z "$(ls -A "$TMP/g140/other/.git")" ]] \
   && pass "G140 what is missing in a git directory is made in it, over nothing, and not in one that a link in its place leads to" \
   || fail "G140 made in the folder (got: $o140; in the other: $(ls -A "$TMP/g140/other/.git" | tr '\n' ' '))"
-rm -rf "$TMP/g140" "$fns140"; unset _launcher_stat_gnu
+# And where the folder is another by now, the advice is not to change its rights.
+o140="$(bash -c 'source "$1"; declare -A _gcm_seen=(); uid=1; _agent_could_write() { return 0; }; ( _git_cant_make "$2/real/repo/.git" config ); printf "%s" "$?"' _ "$fns140" "$(cd "$TMP/g140" && pwd -P)" 2>&1)"
+[[ "$o140" == *"ERROR: "*"/real/repo/.git is no longer what was checked; refusing the launch."*1 && "$o140" != *chmod* ]] \
+  && pass "G140 a git directory that is another by now refuses the launch, and says that" || fail "G140 another by now (got: $o140)"
+rm -rf "$TMP/g140" "$fns140"
 
 # ── G199 (GIT-81): config.worktree is made in every git directory ─────────────
 # git reads it from the moment anything turns extensions.worktreeConfig on — a

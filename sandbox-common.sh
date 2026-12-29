@@ -2649,6 +2649,12 @@ docker_bind() {
     printf '       whitespace or holds a carriage return). Rename it.\n' >&2
     return 1
   fi
+  # A folder of such a name goes with /. behind it; for a file there is nothing of the kind.
+  if [[ ! -d "$2" && ( "$2" == *[[:space:]] || "$3" == *[[:space:]] ) ]]; then
+    printf 'ERROR: %s %q cannot be bound into the container: docker takes no file whose name\n' "$5" "$2" >&2
+    printf '       ends in whitespace. Rename it.\n' >&2
+    return 1
+  fi
   _bind_sure mv "$2" "$3" "$4"
   _db_arr+=(--mount "$mv")
 }
