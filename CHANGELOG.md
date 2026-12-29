@@ -88,6 +88,13 @@ directory.
 
 ### Fixed
 
+- **`./project.sh rm` and `mv` see a running container also where the container
+  files lie in a folder of their own.** If a container was started in `open` mode
+  from such a folder, and the image was built again afterwards, neither found it.
+  `rm --yes` then removed the scripts and settings under the running session. Your
+  project was not touched. This concerns only setups in which `SANDBOX_WORKDIR` in
+  `sandbox.local.env` names another folder. There is nothing to sync: update this
+  repository.
 - **A launch no longer writes into another repository when a container puts a link
   to it in the way.** This needs two containers: one that can write to a folder
   above a repository, and a second one that is launched with this repository. The

@@ -614,15 +614,19 @@ _prj_sets_have() {
 # prj_running <root>: the running containers of that project, one name per line:
 # those that bind-mount its .ai-containers or anything under it (a launch from
 # runme.sh mounts its output directories there, and its launcher read-only), in
-# either spelling of the path, those whose image is its IMAGE_NAME, and those
-# whose label says that they work in one of its sets of copies, which is then
-# named behind them: in `open` mode such a container has no mount of
-# .ai-containers. rc 0 when it named any, 1 when none runs, 2 when docker could
+# either spelling of the path, those whose image is its IMAGE_NAME, those made
+# from an image that was built for this project, whatever its name is now, and
+# those whose label says that they work in one of its sets of copies, which is
+# then named behind them. In `open` mode a container that works in a copy, or in
+# a project whose setup lies in a folder of its own, has no mount of
+# .ai-containers; and once the image was built again, its name leads to the new
+# one, while a container keeps the labels of the one it was made from (bugs
+# review PRJ-36). rc 0 when it named any, 1 when none runs, 2 when docker could
 # not list them: that is never read as "none". With no settings to read, not by
-# the image: the default image name is no evidence that a container is this
+# the image's name: the default one is no evidence that a container is this
 # project's.
 prj_running() {
-  local dot phys name src names n
+  local dot phys name src names n id
   local -A seen=()
   dot="$(_prj_strip "$1")/.ai-containers"
   phys="$(_prj_phys "$dot")"
@@ -638,6 +642,12 @@ prj_running() {
   done <<< "$names"
   if _prj_has_env "$dot"; then
     names="$(docker ps --filter "ancestor=$(prj_env "$dot" IMAGE_NAME ai-sandbox)" --format '{{.Names}}' 2>/dev/null)" || return 2
+    while IFS= read -r name; do
+      if [[ -n "$name" ]]; then seen["$name"]=1; fi
+    done <<< "$names"
+  fi
+  if id="$(prj_id "$dot")"; then
+    names="$(docker ps --filter "label=ai-containers.project=$id" --format '{{.Names}}' 2>/dev/null)" || return 2
     while IFS= read -r name; do
       if [[ -n "$name" ]]; then seen["$name"]=1; fi
     done <<< "$names"

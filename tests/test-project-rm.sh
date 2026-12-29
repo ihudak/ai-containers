@@ -186,6 +186,26 @@ printf 'ctr-three|other-image|%s/.ai-containers\n' "$(cd "$W/real/alpha" && pwd 
 rmrun "$L" --yes; rc=$?
 ok "rm refuses while a container mounts the project's .ai-containers by its physical path" \
   bash -c '[ "$1" = 1 ] && grep -q "ERROR.*ctr-three" "$2" && [ -d "$3/.ai-containers" ]' _ "$rc" "$TMP/out" "$L"
+# A setup in a folder of its own, whose containers work in another one: in open mode such a
+# container mounts nothing of .ai-containers, and once the image was built again, no filter by
+# the image's name finds it. rm took the setup away under it (bugs review PRJ-36). The label
+# of the image it was made from is still there.
+world; A="$W/boxes/alpha"; mkdir -p "$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n' "SANDBOX_WORKDIR=$W/alpha"$'\n'; built "$A" img-alpha
+ida="$(tid "$A/.ai-containers")"
+printf 'alpha-4711|sha256:replaced|%s\n' "$W/alpha" > "$FAKE_RUNNING"; printf '%s|alpha-4711\n' "$ida" > "$FAKE_BUILT_FOR"
+rmrun "$A" --yes; rc=$?
+ok "PRJ-36 rm refuses while a container made from an image of the project runs, which has lost its name since" \
+  bash -c '[ "$1" = 1 ] && grep -qxF "ERROR: a container of this project is running: alpha-4711. Stop it first; nothing was removed." "$2"' _ "$rc" "$TMP/out"
+ok "  … and changes nothing" unchanged "$A" "$ida"
+printf '%s|beta-4712\n' "$(tid "$W/alpha")" > "$FAKE_BUILT_FOR"
+export FAKE_PS_FAIL=project
+rmrun "$A" --yes; rc=$?
+unset FAKE_PS_FAIL
+ok "  … and when docker cannot say whether one does" \
+  bash -c '[ "$1" = 1 ] && grep -q "ERROR: docker could not list the running containers" "$2"' _ "$rc" "$TMP/out"
+ok "  … changing nothing either" unchanged "$A" "$ida"
+rmrun "$A" --yes; rc=$?
+ok "  … but not for a container of another project's image" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$A"
 # docker that cannot list containers is no evidence that none runs
 world; A="$W/alpha"; mkproj "$A" $'IMAGE_NAME=img-alpha\n'; built "$A" img-alpha; ida="$(tid "$A/.ai-containers")"
 export FAKE_PS_FAIL=ancestor
