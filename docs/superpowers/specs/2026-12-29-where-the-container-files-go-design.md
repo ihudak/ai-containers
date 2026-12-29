@@ -1,6 +1,7 @@
 # Where a project's container files go, and what git keeps of them
 
-Status: proposed, 2026-12-29. Three small additions to commands that exist: `project-init.sh`, `project.sh mv`, and the
+Status: approved, 2026-12-29, with these answers: the separate folder is the default; it is `workspace/<project>` beside the
+project; one's own allowlists are asked for each time, with no as the default; part 4 is in. Three small additions to commands that exist: `project-init.sh`, `project.sh mv`, and the
 `.gitignore` that both keep.
 
 ## Why
@@ -29,7 +30,7 @@ same in each layout.
 
 | | What | For | Against |
 |---|---|---|---|
-| **A (proposed)** | Questions and options in the commands that exist | small; each part is useful alone | three forms of git to explain |
+| **A (taken)** | Questions and options in the commands that exist | small; each part is useful alone | three forms of git to explain |
 | B | Only the settings per project; the scripts run from the central ai-containers folder | no sync, no 90 files anywhere | each project loses its own version; every path in the engine that means "my folder" changes; large |
 | C | Always a separate folder | one form only | breaks what people have; a clone brings no settings |
 
@@ -104,12 +105,11 @@ Containers work in ~/dev/bookstore now. After the move they can
   the copy keeps its name with the number.
 - Where git has the files, the listing says that they will show as deleted there, and at the end the two commands to commit that.
 
-## 4. An open point: settings that changed
+## 4. Settings that changed
 
-Settings that come with a branch take effect at the next start without a word. A launch could keep what it started with, and
-say it once when something that git brings is different: `SETTINGS: SANDBOX_MODE was restricted at your last start, and is open
-now (sandbox.env)`. It is small, and it helps in every layout where git keeps the settings. Proposed as a part of this, last, so
-that it can be left out.
+Settings that come with a branch take effect at the next start without a word. A launch keeps what it started with, and
+says it once when something that git brings is different: `SETTINGS: SANDBOX_MODE was restricted at your last start, and is open
+now (sandbox.env)`. It is small, and it helps in every layout where git keeps the settings. It comes last.
 
 ## Tests
 
