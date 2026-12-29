@@ -135,6 +135,14 @@ directory.
   clone is the safe way. This was so since v0.11.0. To have it, update this
   repository and run `./sync-to-projects.sh`. If you typed such a command with
   `modules` and `worktrees` in its path, look at the `config` in the folder above.
+- **`./repo.sh sync` and `reset` of a git repository run their own script, also when
+  another folder has taken the place of yours.** They hand a script to Docker, which
+  runs it with your `~/.ssh` and with the network. Docker looks at the path later than
+  `repo.sh`. If a container that can write to the folder above puts a link there, the
+  script of another folder could run. With Docker Desktop that is so until it is
+  restarted, also after the link is gone. Now `repo.sh` makes a copy of its script
+  first and hands Docker that. This was so in every release so far. To have it, update
+  this repository and run `./sync-to-projects.sh`.
 - **On Windows with Docker Desktop, launches no longer get slower during the day.**
   While Docker Desktop runs, it keeps an entry in WSL's list of mounts for each
   folder that a container was given, also once the container is gone. The launcher

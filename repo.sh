@@ -156,6 +156,19 @@ _git_helper_prog='
       export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new"
       exec bash /repo-git-reset.sh "$@"'
 
+# _with_own <function> [<argument>…]: runs it in a process of its own, with a folder of this run's in own.
+# Below ~/.ai-containers, which every docker shares with the host (Colima shares no temporary folder), with
+# a new name each time, and gone at every end but a SIGKILL.
+_with_own() (
+  own=""
+  trap '[[ -z "$own" ]] || rm -rf -- "${own:?}"' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  mkdir -p -- "$HOME/.ai-containers" 2>/dev/null || true
+  own="$(cd -P -- "$HOME/.ai-containers" 2>/dev/null && pwd -P)/.seed-$$-$BASHPID-$RANDOM"
+  mkdir -m 700 -- "$own" 2>/dev/null || { own=""; printf 'ERROR: nothing can be written to %s.\n' "$(_ac_term "$HOME/.ai-containers")" >&2; exit 1; }
+  "$@"
+)
+
 # Seed a fresh volume from a local host path (one-time copy through virtiofs).
 seed_from_path() {
   local vol="$1" src="$2"
@@ -269,6 +282,26 @@ sync_from_git() {
   return "$rc"
 }
 
+# _git_helper_docker <volume> <url> <memory> <argument>…, in _with_own. The helper runs as root, with ~/.ssh and
+# the network, so docker does not get it by the path of this folder, where a link can stand by the time it
+# looks (_ac_take): what runs is a copy, taken from the folder that this script started from.
+_rp_here_id="$(_ac_dev_ino "$_here/." || true)"
+_git_helper_docker() {
+  local vol="$1" url="$2" mem="$3" what; shift 3
+  if ! what="$(_ac_take "$_here" "$_rp_here_id" "$own" repo-git-reset.sh)"; then
+    printf 'ERROR: %s cannot be taken: it has to be a file of its own, no link, in the folder that this script started from.\n' "$(_ac_term "$what")" >&2
+    return 1
+  fi
+  local -a hb=()
+  if [[ -d "$HOME/.ssh" ]]; then docker_bind hb "$HOME/.ssh" /root/.ssh-host ro "Your ~/.ssh" || return 1; fi
+  docker_bind hb "$own/repo-git-reset.sh" /repo-git-reset.sh ro "The helper" || return 1
+  docker run --rm --memory "$mem" --memory-swap "$mem" --pids-limit 512 --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
+    -e AI_REPO_URL="$url" \
+    "${hb[@]}" \
+    -v "$vol":/dst \
+    "$seed_image" -c "$_git_helper_prog" _ "$@"
+}
+
 # The git half of `reset` lives in repo-git-reset.sh, mounted read-only into the
 # seed container rather than embedded here as a string. It is a dozen git calls
 # with branch detection, fallbacks and a destructive loop, and a string can only
@@ -320,14 +353,7 @@ git_helper_run() {   # $1 = volume  $2... = repo-git-reset.sh arguments
     printf "ERROR: REPO_HELPER_MEMORY=%q is not a size such as 4g or 8192m.\n" "$mem" >&2
     return 1
   fi
-  local -a hb=()
-  if [[ -d "$HOME/.ssh" ]]; then docker_bind hb "$HOME/.ssh" /root/.ssh-host ro "Your ~/.ssh" || return 1; fi
-  docker_bind hb "${script_dir}/repo-git-reset.sh" /repo-git-reset.sh ro "The helper" || return 1
-  docker run --rm --memory "$mem" --memory-swap "$mem" --pids-limit 512 --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
-    -e AI_REPO_URL="$url" \
-    "${hb[@]}" \
-    -v "$vol":/dst \
-    "$seed_image" -c "$_git_helper_prog" _ "$@" || rc=$?
+  _with_own _git_helper_docker "$vol" "$url" "$mem" "$@" || rc=$?
   if (( rc == 137 )); then
     printf "ERROR: the git helper was killed (exit 137), most likely for exceeding its %s memory limit;\n" "$mem" >&2
     printf "       raise REPO_HELPER_MEMORY (e.g. REPO_HELPER_MEMORY=8g) for a very large repository.\n" >&2
