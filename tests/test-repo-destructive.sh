@@ -71,8 +71,10 @@ export DOCKER_LOG="$TMP/docker.log"
 # is the only caller, and it is the only reason this fake knows `docker ps`.
 export INUSE="$TMP/inuse.txt"
 export TMP_LABELS="$TMP/.labels.tmp"
+export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
 cat > "$FAKE_BIN/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$1 $2" in
   "volume inspect")

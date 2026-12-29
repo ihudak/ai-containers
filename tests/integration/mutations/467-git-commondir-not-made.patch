@@ -14,7 +14,7 @@ diff --git a/sandbox.sh b/sandbox.sh
              printf '      so this launch makes none there; one the agent makes is named when the container\n' >&2
              printf '      exits, and refuses the next launch.\n' >&2
            elif [[ ! -e "$g/commondir" && ! -L "$g/commondir" ]]; then
--            if ( set -C; printf './\n' > "$g/commondir" ) 2>/dev/null; then first=1; else _git_cant_make "$g" commondir; fi
+-            if _git_make "$g" commondir $'./\n'; then first=1; else _git_cant_make "$g" commondir; fi
 +            :
            elif [[ -f "$g/commondir" ]] && _git_wt_cfg "$g"; then
              # One an earlier launch made: it stays (a sibling container may have

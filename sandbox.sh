@@ -618,7 +618,8 @@ launcher_ro_overlay() {
         exit 1
       fi
       if [[ ! -e "$ov/.obsidian" && ! -L "$ov/.obsidian" ]]; then
-        if ! mkdir -- "$ov/.obsidian" 2>/dev/null; then
+        if ! ( _hold "$ov" && mkdir ./.obsidian ) 2>/dev/null; then
+          ( _hold "$ov" ) || _changed_since "$ov"
           printf 'ERROR: the vault %s has no .obsidian, and one could not be made there, so the agent,\n' "$(_term "$ov")" >&2
           printf '       which can write the vault, could make one, with plugins Obsidian would run on the\n' >&2
           printf '       host (bugs review LNCH-36). Refusing the launch. Make it (mkdir %s).\n' "$(_q "$ov/.obsidian")" >&2
@@ -1318,11 +1319,11 @@ launcher_ro_overlay() {
           cfg="$g/config"; gmade=1
           # A repository git reads with no config of its own gets an empty one, as
           # commondir gets ./ — or the agent could add one after the launch (G49).
-          if [[ ! -e "$g/config" && ! -L "$g/config" ]]; then ( set -C; : > "$g/config" ) 2>/dev/null || _git_cant_make "$g" config; fi
+          if [[ ! -e "$g/config" && ! -L "$g/config" ]]; then _git_make "$g" config || _git_cant_make "$g" config; fi
           _git_cfg_frozen[$g]=1
           # git makes hooks/ at init, but a repository can lack it — and then the
           # agent could make it.
-          if [[ ! -e "$g/hooks" && ! -L "$g/hooks" ]]; then mkdir "$g/hooks" 2>/dev/null || _git_cant_make "$g" hooks; fi
+          if [[ ! -e "$g/hooks" && ! -L "$g/hooks" ]]; then ( _hold "$g" && mkdir ./hooks ) 2>/dev/null || _git_cant_make "$g" hooks; fi
           # Not where its config sets core.worktree: git takes a git directory
           # with any commondir for a linked worktree's, reads core.worktree for
           # one only from config.worktree, and so took the current directory for
@@ -1338,7 +1339,7 @@ launcher_ro_overlay() {
             printf '      so this launch makes none there; one the agent makes is named when the container\n' >&2
             printf '      exits, and refuses the next launch.\n' >&2
           elif [[ ! -e "$g/commondir" && ! -L "$g/commondir" ]]; then
-            if ( set -C; printf './\n' > "$g/commondir" ) 2>/dev/null; then first=1; else _git_cant_make "$g" commondir; fi
+            if _git_make "$g" commondir $'./\n'; then first=1; else _git_cant_make "$g" commondir; fi
           elif [[ -f "$g/commondir" ]] && _git_wt_cfg "$g"; then
             # One an earlier launch made: it stays (a sibling container may have
             # it bound), and is named until you remove it.
@@ -1410,7 +1411,7 @@ launcher_ro_overlay() {
         # write one, which the next launch bound as it was (bugs review GIT-81;
         # G199).
         if [[ -n "$cfg" && ! -e "$g/config.worktree" && ! -L "$g/config.worktree" ]]; then
-          ( set -C; : > "$g/config.worktree" ) 2>/dev/null || _git_cant_make "$g" config.worktree
+          _git_make "$g" config.worktree || _git_cant_make "$g" config.worktree
         fi
         # The aliases that are no shell command, in a directory an earlier engine
         # reported and named none of (_git_alias_once): which files hold them is
@@ -1539,7 +1540,7 @@ launcher_ro_overlay() {
       # outside a .git: a project can have a bare repository among its files, and git status shows it. A
       # link there is named after the session.
       if [[ "$kind" == dir && ! "$g/COMMONDIR" -ef "$g/commondir" && ! "$g/CONFIG" -ef "$g/config" ]]; then
-        if [[ "$uid" == "$you" && "$g/" == */.git/* && ! -e "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" ]]; then ( set -C; : > "$g/FETCH_HEAD" ) 2>/dev/null || true; fi
+        if [[ "$uid" == "$you" && "$g/" == */.git/* && ! -e "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" ]]; then _git_make "$g" FETCH_HEAD || true; fi
         if [[ -f "$g/FETCH_HEAD" && ! -L "$g/FETCH_HEAD" && -z "${seen[$at/FETCH_HEAD]:-}" ]]; then psrc+=("$g/FETCH_HEAD"); pdst+=("$at/FETCH_HEAD"); fi
       fi
       ok=1
@@ -3238,6 +3239,54 @@ _bind_read() {
   return 0
 }
 
+# _binds_sure <array of docker's flags>...: right before docker run, each folder
+# and file of this computer in them in the form in which docker makes none that
+# is missing (_bind_sure). Until then the launcher keeps them as _bind_mount_arg
+# wrote them, which it reads back (_bind_read). A volume, whose name starts with
+# no /, stays as it is. An entry of EXTRA_MOUNTS may have options of `-v`: those
+# that --mount knows by another name go by that; :z and :Z, which have docker
+# relabel the folder for SELinux, and nocopy it does not know, so one with them
+# stays a `-v`. The same bind twice is handed over once: docker takes that of a
+# `-v`, and refuses it of a --mount.
+_binds_sure() {
+  local _bs_n _bs_i _bs_o _bs_m _bs_more _bs_v _br_src _br_dst _br_opts
+  local -a _bs_new=() _bs_os=()
+  local -A _bs_had=()
+  for _bs_n; do
+    local -n _bs_f="$_bs_n"
+    _bs_new=()
+    for (( _bs_i = 0; _bs_i < ${#_bs_f[@]}; _bs_i++ )); do
+      if [[ "${_bs_f[_bs_i]}" != -v && "${_bs_f[_bs_i]}" != --mount ]] || (( _bs_i + 1 >= ${#_bs_f[@]} )); then
+        _bs_new+=("${_bs_f[_bs_i]}"); continue
+      fi
+      _bs_v="${_bs_f[_bs_i + 1]}"; _bs_i=$(( _bs_i + 1 ))
+      _bind_read "${_bs_f[_bs_i - 1]}" "$_bs_v"
+      _bs_m="" _bs_more="" _bs_os=()
+      [[ -z "$_br_opts" ]] || IFS=, read -r -a _bs_os <<< "$_br_opts"
+      for _bs_o in ${_bs_os[@]+"${_bs_os[@]}"}; do
+        case "$_bs_o" in
+          # Two of a kind docker refuses of a `-v`. Of a --mount it takes the last: ro,rw,
+          # which the launcher counts as read-only and does not look into, was writable.
+          ro|rw) [[ -z "$_bs_m" ]] || { _bs_more=-; break; }; _bs_m="$_bs_o" ;;
+          cached|delegated|consistent) [[ "$_bs_more" != *,consistency=* ]] || { _bs_more=-; break; }
+            _bs_more+=",consistency=$_bs_o" ;;
+          shared|slave|private|rshared|rslave|rprivate) [[ "$_bs_more" != *,bind-propagation=* ]] || { _bs_more=-; break; }
+            _bs_more+=",bind-propagation=$_bs_o" ;;
+          *) _bs_more=-; break ;;
+        esac
+      done
+      if [[ "${_bs_f[_bs_i - 1]}" == --mount || "$_br_src" != /* || "$_bs_more" == - ]]; then
+        _bs_new+=("${_bs_f[_bs_i - 1]}" "$_bs_v"); continue
+      fi
+      _bind_sure _bs_v "$_br_src" "$_br_dst" "$_bs_m"; _bs_v+="$_bs_more"
+      [[ -z "${_bs_had[$_bs_v]:-}" ]] || continue
+      _bs_had[$_bs_v]=1; _bs_new+=(--mount "$_bs_v")
+    done
+    _bs_f=(${_bs_new[@]+"${_bs_new[@]}"})
+    unset -n _bs_f
+  done
+}
+
 # _lc <variable> <text>: sets it to the text in small letters, as git and a disk that ignores
 # case take them, whatever your language does with them: in Turkish the small I is no i, so
 # .GIT, which is .git there, was none here, and was not protected. Letters beyond ASCII stay.
@@ -4302,7 +4351,7 @@ _timeout_prefix() {
 # large then held the launch for minutes (review of the GIT-23 fix). A refusal
 # says whether the file was swapped or only slow.
 _rd_secs=2 _rd_long_secs=10 _rd_budget_secs=30
-_rd_init=""; _rd_dir=""; _rd_tp=(); _rd_lim=0
+_rd_init=""; _rd_dir=""; _rd_tp=(); _rd_lim=0; _rd_here=""
 # _rd_prep: where the launch's subshells — most reads run in $(…) or <(…) —
 # count the time slow reads took. run_container and launcher_ro_overlay call it
 # first, in the launcher's own shell; the EXIT trap removes it. Without it, or once a count
@@ -4359,8 +4408,9 @@ _rd_run() {
   # From /: a version manager that stands in for git (asdf, mise) reads, in the folder it is
   # started in and in those above, which version to run, and an agent writes there. exec, so
   # that this is no process more. gh, which runme.sh asks for a token, is started in the
-  # launcher's folder still: that line is in every project's own runme.sh.
-  ( cd / && exec ${t[@]+"${t[@]}"} "$@" ) || rc=$?
+  # launcher's folder still: that line is in every project's own runme.sh. With _rd_here, in the
+  # folder that the caller has entered (_hold), whose files it names as ./<name>; for head alone.
+  ( { [[ -n "${_rd_here:-}" ]] || cd /; } && exec ${t[@]+"${t[@]}"} "$@" ) || rc=$?
   ms=$(( (${EPOCHREALTIME//[!0-9]/} - t0) / 1000 ))
   if (( ms > _rd_secs * 1000 )) && [[ -n "$_rd_dir" ]]; then
     c="$_rd_dir/spent"
@@ -6415,6 +6465,7 @@ _git_config_bool() {
 # that judge what is there.
 declare -A _gcm_seen=()
 _git_cant_make() {
+  ( _hold "$1" ) || _changed_since "$1"
   [[ ! -e "$1/$2" && ! -L "$1/$2" ]] || return 0
   _gcm_seen["$1/$2"]=1
   if _agent_could_write "$1" "$uid" "$gid"; then
@@ -6507,12 +6558,13 @@ _git_push_hooks() {
       done
       dir="$g"; for c in "${cs[@]}"; do dir="$dir/$c"; done
       if [[ -d "$dir" ]]; then _gph_pre+=("$dir"); fi
-      if [[ ! -e "$cur" ]] && ! mkdir "$cur" 2>/dev/null; then
+      if [[ ! -e "$cur" ]] && ! ( _hold "$g" && mkdir "./${cs[0]}" ) 2>/dev/null; then
         # Refused where the git directory is yours, which the agent, running as
         # you, could have made read-only in an earlier session to fill this in
         # the next (review of the fix); another user's it cannot change either.
         # One of yours on a read-only filesystem is refused too, the message
         # saying how to mount it instead.
+        ( _hold "$g" ) || _changed_since "$g"
         if [[ -O "$g" ]]; then
           printf 'ERROR: cannot make %s, where the core.hooksPath of %s (%s) has your\n' "$(_term "$cur")" "$(_term "$at")" "$(_term "$v")" >&2
           printf '       host'\''s git look for the hooks a push into the repository runs, to hold it\n' >&2
@@ -7754,6 +7806,42 @@ _git_report_record() {   # <git dir, physical> [hooks] [identity]: add it, once,
   return 0
 }
 
+# _hold <folder> [<device inode>]: goes into <folder> and stays there, for a subshell: `.` is that very
+# folder from then on, and what is read, made or renamed as ./<name> is in it, whatever a container that
+# can write a folder above it puts in its place meanwhile: a link to another repository of yours, whose
+# settings a write by path went into. Its device and inode are in _hold_id then. Fails where it is not
+# the folder meant: by the two numbers where they are given, else by the path, which has no link on it as
+# it was judged. The external pwd says where this is, since it asks the kernel; bash says how it got there.
+_hold() {
+  local at=""
+  _hold_id=""
+  cd -P -- "$1" 2>/dev/null || return 1
+  _hold_id="$(_launcher_dev_ino .)" || return 1
+  if [[ -n "${2:-}" ]]; then [[ "$_hold_id" == "$2" ]] || return 1; return 0; fi
+  if [[ -z "${_cd_phys_pwd:-}" ]]; then
+    _cd_phys_pwd="$(type -P pwd 2>/dev/null)" || _cd_phys_pwd=""
+    [[ "$_cd_phys_pwd" == /* ]] || _cd_phys_pwd=-
+  fi
+  # Without that program the path is all there is; the launch says so where it reads the manifest.
+  [[ "$_cd_phys_pwd" != - ]] || return 0
+  LC_ALL=C IFS= read -r -d '' at < <("$_cd_phys_pwd" -P 2>/dev/null && printf '\0') || return 1
+  [[ "$at" == "$1"$'\n' ]] || return 1
+}
+
+# _changed_since <path>: ends the launch, since <path> is not what it was when it was judged.
+_changed_since() {
+  printf 'ERROR: %s is no longer what was checked; refusing the launch.\n' "$(_term "$1")" >&2
+  printf '       A container already running on an overlapping tree may be changing it.\n' >&2
+  printf '       Stop other containers on this workspace and relaunch.\n' >&2
+  exit 1
+}
+
+# _git_make <git directory> <name> [<text>]: the file <name> that git reads there and that is missing, with
+# <text> in it or empty: in that very folder (_hold), and never over something or through a link (set -C).
+_git_make() {
+  ( _hold "$1" && set -C && printf '%s' "${3:-}" > "./$2" ) 2>/dev/null
+}
+
 # _ro_files_snapshot <file>...: what each file bound read-only on its own holds
 # at launch, kept for _ro_files_restore (bugs review GIT-41). A container's
 # kernel compares names case-sensitively, so .git/CONFIG is not the mount point
@@ -7764,12 +7852,14 @@ _git_report_record() {   # <git dir, physical> [hooks] [identity]: add it, once,
 # elsewhere the container cannot reach it, and a change while the container ran
 # was made on the host, which putting it back would undo. Read under the bound
 # every read of a file the agent can write gets (_rd_run); one over 1 MiB is
-# named and not kept.
+# named and not kept. Read in its folder (_hold), whose device and inode are kept
+# too: where a link stands in that one's place by now, what it leads to is not
+# what was checked, and the launch is refused.
 _ro_files_snapshot() {
-  local f n o m k
+  local f d n o m k
   (( $# )) || return 0
   for f; do
-    n="${f##*/}"; _case_flip o "$n"; o="${f%/*}/$o"
+    d="${f%/*}"; n="${f##*/}"; _case_flip o "$n"; o="$d/$o"
     [[ "$o" != "$f" && ! -L "$o" && "$o" -ef "$f" ]] || continue
     if [[ -z "$_ro_snap_dir" ]]; then
       _ro_snap_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-containers-ro.XXXXXX" 2>/dev/null)" || {
@@ -7778,12 +7868,22 @@ _ro_files_snapshot() {
         printf '         container writes under a name spelled in another case is not put back.\n' >&2
         return 0
       }
+      # It is read from other folders too.
+      [[ -z "$_ro_snap_dir" || "$_ro_snap_dir" == /* ]] || _ro_snap_dir="$PWD/$_ro_snap_dir"
     fi
     k="$_ro_snap_dir/${#_ro_snap_src[@]}"
-    if [[ -f "$f" && ! -L "$f" ]] && _rd_run "$f" head -c 1048577 -- "$f" > "$k" 2>/dev/null \
-       && (( $(wc -c < "$k") <= 1048576 )); then
-      if (( _launcher_stat_gnu )); then m="$(stat -c '%a' -- "$f" 2>/dev/null)"; else m="$(stat -f '%Lp' "$f" 2>/dev/null)"; fi
-      [[ "$m" =~ ^[0-7]{3,4}$ ]] || m=644
+    # Says the folder's two numbers, and the file's mode, or `-` where it is not kept.
+    m="$(
+      _hold "$d" "${_ro_snap_id[$d]:-}" || exit 0
+      if [[ -f "./$n" && ! -L "./$n" ]] && _rd_here=1 _rd_run "$f" head -c 1048577 -- "./$n" > "$k" 2>/dev/null \
+         && (( $(wc -c < "$k") <= 1048576 )); then
+        if (( _launcher_stat_gnu )); then m="$(stat -c '%a' -- "./$n" 2>/dev/null)"; else m="$(stat -f '%Lp' "./$n" 2>/dev/null)"; fi
+        [[ "$m" =~ ^[0-7]{3,4}$ ]] || m=644
+      else m=-; fi
+      printf '%s %s' "$_hold_id" "$m")" || m=""
+    [[ "$m" =~ ^([0-9]+\ [0-9]+)\ ([0-7]{3,4}|-)$ ]] || _changed_since "$f"
+    _ro_snap_id[$d]="${BASH_REMATCH[1]}"; m="${BASH_REMATCH[2]}"
+    if [[ "$m" != - ]]; then
       _ro_snap_src+=("$f"); _ro_snap_mode+=("$m")
     else
       rm -f "$k"
@@ -7809,47 +7909,48 @@ _ro_files_snapshot() {
 # back. Never a refusal, and the container's exit status stays the launcher's.
 # Hidden: a name no group can have, where `restored` was listed, removable and
 # selectable as a group (bugs review PRJ-18).
+#   All of it in the folder of the launch, known by its device and inode (_hold).
+# A sibling container that can write a folder above it can have put a link to
+# another repository of yours in its place: by path, this project's settings went
+# over that one's. Where the folder is another, or gone, nothing is written, and
+# that is said.
 _ro_files_restore() {
-  local i f k tmp m rd="" keep msg gone runs goes
-  local -a t=()
+  local i f d n k tmp rd="" keep msg gone runs goes out
+  local -a t=() was=() away=()
+  local -A unread=()
   (( ${#_ro_snap_src[@]} )) || return 0
   read -r -a t <<< "$(_timeout_prefix 2) "
+  # Which of them hold what they did, all in one go, since nearly always each does.
+  mapfile -t was < <(
+    n=""
+    for i in "${!_ro_snap_src[@]}"; do
+      f="${_ro_snap_src[i]}"; d="${f%/*}"
+      if [[ "$d" != "$n" ]]; then n=""; if _hold "$d" "${_ro_snap_id[$d]:--}"; then n="$d"; fi; fi
+      if [[ -z "$n" ]]; then echo another
+      elif [[ -f "./${f##*/}" && ! -L "./${f##*/}" ]] \
+         && ${t[@]+"${t[@]}"} cmp -s "$_ro_snap_dir/$i" "./${f##*/}" 2>/dev/null; then echo same; else echo no; fi
+    done)
   for i in "${!_ro_snap_src[@]}"; do
-    f="${_ro_snap_src[i]}"; k="$_ro_snap_dir/$i"
-    if [[ -f "$f" && ! -L "$f" ]] && "${t[@]}" cmp -s "$k" "$f" 2>/dev/null; then continue; fi
+    [[ "${was[i]:-}" != same ]] || continue
+    f="${_ro_snap_src[i]}"; d="${f%/*}"; n="${f##*/}"; k="$_ro_snap_dir/$i"; out="${was[i]:-}"
     # What stood there, kept where only the launcher writes.
-    keep=""; gone=""
-    [[ -e "$f" || -L "$f" ]] || gone=1
-    if [[ -z "$rd" ]]; then
+    if [[ "$out" != another && -z "$rd" ]]; then
       rd="$ai_containers_root/.restored/$(date +%Y%m%d%H%M%S)-$$"
       if ! { mkdir -p "$ai_containers_root" && { mkdir -m 700 "$ai_containers_root/.restored" \
                  || [[ -d "$ai_containers_root/.restored" && ! -L "$ai_containers_root/.restored" ]]; } \
              && mkdir -m 700 "$rd"; } 2>/dev/null || [[ -L "$rd" || ! -d "$rd" ]]; then rd=-; fi
     fi
-    if [[ "$rd" != - ]]; then
-      keep="$rd/$i-${f##*/}"
-      if [[ -L "$f" ]]; then
-        { printf 'a link to: %s\n' "$(readlink -- "$f")" > "$keep"; } 2>/dev/null || keep=""
-      elif [[ -f "$f" ]]; then
-        "${t[@]}" head -c 1048576 -- "$f" > "$keep" 2>/dev/null || keep=""
-      elif [[ -e "$f" ]]; then
-        { printf 'not a regular file (a FIFO, a device or a directory)\n' > "$keep"; } 2>/dev/null || keep=""
-      else
-        keep=""
-      fi
+    keep=""; [[ "$rd" == - ]] || keep="$rd/$i-$n"
+    tmp=".$n.restore-$$-$RANDOM$RANDOM"
+    [[ "$out" == another ]] || out="$(_ro_file_back "$f" "${_ro_snap_id[$d]:--}" "$k" "${_ro_snap_mode[i]}" "$tmp" "$keep" ${t[@]+"${t[@]}"})" || out=""
+    if [[ "$out" == another ]]; then
+      [[ -n "${unread[$d]:-}" ]] || away+=("$d")
+      unread[$d]+="${unread[$d]:+, }$(_term "$n")"; continue
     fi
-    m="${_ro_snap_mode[i]}"; m="${m: -3}"
-    tmp="${f%/*}/.${f##*/}.restore-$$-$RANDOM$RANDOM"
-    if ( umask "$(printf '%03o' $(( 0777 & ~8#$m )))"; set -C; cat -- "$k" > "$tmp" ) 2>/dev/null \
-       && [[ -f "$tmp" && ! -L "$tmp" ]] \
-       && { mv -T -f -- "$tmp" "$f" 2>/dev/null || { [[ ! -d "$f" || -L "$f" ]] && mv -h -f -- "$tmp" "$f" 2>/dev/null; }; }; then
-      msg="put back as it was at launch"
-    else
-      # A Mac's rm -f fails where a file is in the place of the folder, as git submodule absorbgitdirs
-      # puts one there, and the launcher ended here without a word, all checks after it left out.
-      rm -f -- "$tmp" 2>/dev/null || true
-      msg="could NOT be put back; check it before running git there"
-    fi
+    [[ "$out" == *kept ]] || keep=""
+    gone=""; [[ "$out" != *gone ]] || gone=1
+    if [[ "$out" == put* ]]; then msg="put back as it was at launch"
+    else msg="could NOT be put back; check it before running git there"; fi
     printf 'WARNING: %s changed while the container ran: on this host the container can write\n' "$(_term "$f")" >&2
     printf '         it under a name spelled in another case, past its read-only mount. It is %s.\n' "$msg" >&2
     printf '         (It can write it under its own name too, once git on this computer has replaced it, as git\n' >&2
@@ -7869,6 +7970,39 @@ _ro_files_restore() {
       printf '         What it held could not be kept.\n' >&2
     fi
   done
+  for d in ${away[@]+"${away[@]}"}; do
+    printf 'WARNING: %s is not the folder that it was at launch: it is gone, or a link or another\n' "$(_term "$d")" >&2
+    printf '         folder is in its place. So nothing was put back there, and whether the container\n' >&2
+    printf '         changed this is not known: %s.\n' "${unread[$d]}" >&2
+    printf '         If you did not do that yourself, look at it before you run git there:\n' >&2
+    printf '           ls -ld %s\n' "$(_q "$d")" >&2
+  done
+}
+
+# _ro_file_back <file> <device inode> <as it was> <mode> <name for the new file> <where to keep what
+# stands there, or nothing> [<time limit>...]: puts one file back, for _ro_files_restore, in the folder that
+# has the two numbers (_hold). For a subshell. Says `another` where that is not in its place; else `put` or `not`, and
+# whether what stood there is `kept`, was `gone`, or is `lost`.
+_ro_file_back() {
+  exec 2>/dev/null
+  f="./${1##*/}"; k="$3"; m="${4: -3}"; tmp="./$5"; keep="$6"; stood=lost
+  _hold "${1%/*}" "$2" || { echo another; exit 0; }
+  shift 6
+  if [[ ! -e "$f" && ! -L "$f" ]]; then stood=gone
+  elif [[ -z "$keep" ]]; then :
+  elif [[ -L "$f" ]]; then ! printf 'a link to: %s\n' "$(readlink -- "$f")" > "$keep" || stood=kept
+  elif [[ -f "$f" ]]; then ! "$@" head -c 1048576 -- "$f" > "$keep" || stood=kept
+  else ! printf 'not a regular file (a FIFO, a device or a directory)\n' > "$keep" || stood=kept; fi
+  if ( umask "$(printf '%03o' $(( 0777 & ~8#$m )))"; set -C; cat -- "$k" > "$tmp" ) \
+     && [[ -f "$tmp" && ! -L "$tmp" ]] \
+     && { mv -T -f -- "$tmp" "$f" || { [[ ! -d "$f" || -L "$f" ]] && mv -h -f -- "$tmp" "$f"; }; }; then
+    echo "put $stood"
+  else
+    # A Mac's rm -f fails where a file is in the place of the folder, as git submodule absorbgitdirs
+    # puts one there, and the launcher ended here without a word, all checks after it left out.
+    rm -f -- "$tmp" || true
+    echo "not $stood"
+  fi
 }
 
 # On a Mac a read-only mount of a single file does not hold: the container reaches it under another
@@ -7929,7 +8063,12 @@ _copy_lock() {
       if { printf '%s\0' "${all[i]}" >> "${of[i]}/locked"; } 2>/dev/null; then lock+=("${all[i]}")
       else why="nothing can be recorded in ${of[i]}"; fi
     done
-    (( ${#lock[@]} == 0 )) || f="$(cd / && LC_ALL=C /usr/bin/chflags -h uchg "${lock[@]}" 2>&1)" || { why="${f%%$'\n'*}"; why="${why:-chflags failed}"; }
+    # Each in its folder (_hold): by path, a link there would have another repository's settings locked.
+    for f in ${lock[@]+"${lock[@]}"}; do
+      way="$(if _hold "${f%/*}" "${_ro_snap_id[${f%/*}]:-}"; then LC_ALL=C /usr/bin/chflags -h uchg "./${f##*/}" 2>&1
+             else echo "$f is no longer what was checked"; false; fi)" \
+        || [[ -n "$why" ]] || { why="${way%%$'\n'*}"; way="./${f##*/}"; why=${why/"$way"/"$f"}; why="${why:-chflags failed}"; }
+    done
   fi
   [[ -n "$why" ]] || return 0
   printf 'NOTE: the settings of the copies could not all be locked on this disk (%s).\n' "$(_term "$why")" >&2
@@ -7939,7 +8078,7 @@ _copy_lock() {
 # _copy_unlock <folder of a set> <its records>: takes the locks off that a launch put there. Only from
 # a file of yours in the set, by a way that has no link in it.
 _copy_unlock() {
-  local f way set
+  local f way set bad=""
   local -a was=() off=()
   [[ -f "$2/locked" && ! -L "$2/locked" ]] && _cd_phys set "$1" || return 0
   if [[ "$OSTYPE" == darwin* && -x /usr/bin/chflags ]]; then
@@ -7948,7 +8087,8 @@ _copy_unlock() {
       [[ "$f" == "$set"/* && -f "$f" && ! -L "$f" && -O "$f" ]] && _cd_phys way "${f%/*}" && [[ "$way" == "${f%/*}" ]] || continue
       off+=("$f")
     done
-    if (( ${#off[@]} )) && ! (cd / && /usr/bin/chflags -h nouchg "${off[@]}") 2>/dev/null; then
+    for f in ${off[@]+"${off[@]}"}; do ( _hold "${f%/*}" && /usr/bin/chflags -h nouchg "./${f##*/}" ) 2>/dev/null || bad=1; done
+    if [[ -n "$bad" ]]; then
       printf 'WARNING: some files in %s are still locked, as they were while the container ran. To end that:\n' "$(_term "$1")" >&2
       printf '         chflags -R nouchg %s\n' "$(_q "$1")" >&2
     fi
@@ -9140,7 +9280,7 @@ _colima_profile() {
 # container had just swapped for a link gave whatever the link led to (PLAT-11).
 # A path whose directory the VM cannot enter is "N" when it lies under none of
 # the VM's file shares, which the program lists first from the VM's mount table:
-# docker mounts what the VM has there. Under a share, the agent could have made
+# docker cannot mount it, and the launch says so. Under a share, the agent could have made
 # that directory unsearchable for the moment it is read, so it is absent, as is
 # any other path (security review of PLAT-11's fix). Returns non-zero off Colima.
 # The share list is printed once, before xargs: xargs runs the program again for
@@ -9200,6 +9340,7 @@ _launcher_verify_dir=""
 # and which it kept (GIT-41); the directory is removed by the EXIT trap below.
 _ro_snap_dir=""
 _ro_snap_src=() _ro_snap_mode=()
+declare -A _ro_snap_id=()
 # The group's directory, physical: launcher_ro_overlay does not scan the group's
 # own mounts (those outside /workspace) for git repositories, since the host's git
 # never runs there; a directory mounted into /workspace from inside it is scanned
@@ -9661,7 +9802,8 @@ run_container() {
       printf '       writable for the agent wherever it leads; refusing the launch. Remove it on the host.\n' >&2
       exit 1
     fi
-    mkdir -p "$launch_dir/$_od"
+    # In the folder this launcher runs in, whatever is in its place by name.
+    mkdir -p "./$_od"
     _bind_add output_mount_flags "$launch_dir/$_od" "/workspace/$_od" "" "the output directory"; output_dirs+=("$_od")
   done
   [[ "$mode" != discovery ]] || capture_enabled="1"
@@ -10682,10 +10824,15 @@ run_container() {
       for (( _i = 0; _i < ${#launcher_verify[@]}; _i += 2 )); do
         _vsrc="${launcher_verify[_i]}"; _vdst="${launcher_verify[_i+1]}"
         # A mounted host path the VM cannot enter the directory of lies outside
-        # its shares: not recorded, since docker mounts what the VM has there
-        # (an empty directory it makes), as before PLAT-11.
+        # its shares. By -v docker made an empty directory in the VM, and the
+        # container had that; by --mount it refuses, in words that do not say why.
         _vk="$_vsrc|$_vdst"
-        if (( _vm_on )) && [[ -n "${_host_verified[$_vk]:-}" && "${_vm_di[$_vsrc]:-}" == N ]]; then continue; fi
+        if (( _vm_on )) && [[ -n "${_host_verified[$_vk]:-}" && "${_vm_di[$_vsrc]:-}" == N ]]; then
+          printf 'ERROR: %s is not shared with the machine of Colima, where docker is, so no\n' "$(_term "$_vsrc")" >&2
+          printf '       container can have it; refusing the launch. Add its folder to `mounts` in the settings of\n' >&2
+          printf '       Colima (colima stop, then colima start --edit), or leave it out of this launch.\n' >&2
+          exit 1
+        fi
         # Checked again where the inode is recorded: a concurrent container could
         # swap a protected config for a FIFO after the overlay pass, and the
         # entrypoint only compares inodes with these (review of 455fa85).
@@ -10886,6 +11033,8 @@ run_container() {
   fi
   _run_name="$container_name"
   _copy_lock
+  _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
+    arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
@@ -11718,7 +11867,7 @@ _launch_copies_for_container() {
   for line in "${lines[@]}"; do
     _launch_copies_is_place "$line" || _launch_copies_unfit "$copy" "$(_term "$list") has a line that none of its kind has: $(copies_shown "$line")"
     if [[ "$line" == *hooks && ! -e "$g/$line" && ! -L "$g/$line" ]] && _launch_copies_plain "$g" "${line%hooks}config"; then
-      mkdir -- "$g/$line" 2>/dev/null || true
+      ( _hold "$g" && mkdir -- "./$line" ) 2>/dev/null || true
     fi
     for d in "$dir" "$g"; do
       _launch_copies_plain "$d" "$line" && continue

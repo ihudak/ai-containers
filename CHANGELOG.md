@@ -88,6 +88,25 @@ directory.
 
 ### Fixed
 
+- **A launch no longer writes into another repository when a container puts a link
+  to it in the way.** This needs two containers: one that can write to a folder
+  above a repository, and a second one that is launched with this repository. The
+  agent in the first one could move the repository away and put a link to another
+  repository of yours in its place, at the moment in which the second one starts or
+  ends. At the start, Docker made two empty folders in the other repository,
+  `.git/commondir` and `.git/config.worktree`, and git did not run there any more:
+  `failed to read .git/commondir: Is a directory`. At the end, the launcher could
+  write the settings of the first repository over those of the other one; it kept
+  the old ones in `~/.ai-containers/.restored/`. The agent itself could not write
+  there: the container was refused, except with Docker Desktop on a Mac, which
+  cannot check that. Now a missing folder stops the launch, and the launcher writes
+  only into the folder that it looked at. What stays open is in `docs/security.md`.
+  This was so in every release so far. To have it, update this repository and run `./sync-to-projects.sh`. If git
+  says the sentence above in one of your repositories, no container is running, and
+  both are empty folders: `rmdir .git/commondir .git/config.worktree`.
+- **With Colima, a launch says so when a folder is not shared with Colima's
+  machine.** The container got an empty folder in its place, without a word. Such a
+  launch is refused now, and the message names the folder and how to share it.
 - **Building an image no longer runs git in your project's repository.** `docker
   build` notes in each image which commit it was built from, and starts git for
   that, on your computer and with all settings of the repository. `./runme.sh`

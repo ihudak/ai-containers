@@ -107,18 +107,21 @@ case "${1:-}" in
       for a in "$@"; do
         if [[ "$skip_next" -eq 1 ]]; then skip_next=0; continue; fi
         if [[ "$a" == "--name" ]]; then skip_next=1; continue; fi
-        # `-v <dir>:/run/ai-launcher:ro`, or the `--mount` record sandbox.sh
-        # hands docker when the directory's path holds a ':' (_bind_add; LNCH-22).
+        # The `--mount` record in which sandbox.sh hands docker each host path
+        # (sandbox-common.sh: _bind_sure()), or a `-v <dir>:/run/ai-launcher:ro`.
         if [[ "$a" == *:/run/ai-launcher || "$a" == *:/run/ai-launcher:* ]]; then
           verify=1
           # sandbox.sh removes that directory when it exits, which is as soon as
           # this returns, so a case cannot read the manifest in the container.
           # One that asserts what the launcher recorded names a file to keep it
-          # in (case 460, LNCH-27). From the `-v` form only: a case whose
-          # scratch path holds a ':' finds no copy, and fails saying so.
+          # in (case 460, LNCH-27).
           [[ -z "${IT_KEEP_MANIFEST:-}" ]] || cp -- "${a%:/run/ai-launcher*}/manifest" "$IT_KEEP_MANIFEST"
         elif [[ "$a" == *'"destination=/run/ai-launcher"'* ]]; then
           verify=1
+          if [[ -n "${IT_KEEP_MANIFEST:-}" ]]; then
+            vd="${a#*\"source=}"; vd="${vd%\",\"destination=/run/ai-launcher\"*}"; vd="${vd//\"\"/\"}"
+            cp -- "$vd/manifest" "$IT_KEEP_MANIFEST"
+          fi
         fi
         if [[ "$a" != "-it" && "$a" != "-ti" ]]; then args+=("$a")
         elif [[ -n "${IT_LAUNCH_ATTACHED:-}" ]]; then args+=(-i)

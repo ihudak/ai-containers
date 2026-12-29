@@ -515,6 +515,16 @@ gcrun --yes; rc=$?
 unset FAKE_DURING
 ok "  … and one that such a container has got since the listing stops it" \
   bash -c '[ "$1" = 1 ] && grep -qF "ERROR: a container started using set 1 of $2 after the listing: alpha-1-late." "$3" && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ]' _ "$rc" "$D" "$TMP/out"
+# Docker answers for the listing, and no longer once the sets have been looked at.
+mkdir -p "$TMP/bin-silent"
+printf '#!/usr/bin/env bash\n[[ ! -e %q ]] || exec %q "$@"\nexec %q "$@"\n' "$TMP/silent" "$TMP/bin-nosets/docker" "$TMP/bin/docker" > "$TMP/bin-silent/docker"
+chmod +x "$TMP/bin-silent/docker"
+gonesets; export FAKE_DURING=": > '$TMP/silent'"
+PATH="$TMP/bin-silent:$PATH" gcrun --yes; rc=$?
+unset FAKE_DURING
+ok "gc refuses, exit 1, when docker cannot say after the question who works in the sets" \
+  bash -c '[ "$1" = 1 ] && [ -e "$4" ] && grep -q "About to remove" "$3" && grep -qxF "ERROR: docker could not list the running containers, so whether one works in the sets of copies in" "$3" \
+           && grep -qxF "       $2 cannot be told; refusing. Nothing was removed." "$3" && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ]' _ "$rc" "$D" "$TMP/out" "$TMP/silent"
 gonesets; PATH="$TMP/bin-nosets:$PATH" gcrun --yes; rc=$?
 ok "gc keeps the sets where docker does not say which are in use" \
   bash -c '[ "$1" = 0 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && grep -qxF "Nothing to collect." "$3" && [ "$(grep -c "kept: docker could not list the running containers" "$3")" = 2 ]' _ "$rc" "$D" "$TMP/out"

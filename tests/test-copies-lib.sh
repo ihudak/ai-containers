@@ -131,8 +131,10 @@ is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib
 # $FAKE/hanging     the process of a run that hangs
 # and switches: silent, no-image, build-fails, dies, killed, hangs, ps-hangs, no-done, during
 # (run after the judge, before the container ends)
+export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
 cat > "$TMP/bin/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
+source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 set -uo pipefail
 { printf '%q ' "$@"; echo; } >> "$FAKE/log"
 bad() { printf '%s\n' "$1" >> "$FAKE/bad"; printf 'docker: %s\n' "$1" >&2; exit 125; }

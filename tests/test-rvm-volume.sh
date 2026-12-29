@@ -37,8 +37,10 @@ source "$REPO_DIR/sandbox-common.sh"
 FAKE_VOLUMES_DIR="$TMP/fake-volumes"; mkdir -p "$FAKE_VOLUMES_DIR"; export FAKE_VOLUMES_DIR
 FAKE_RUN_LOG="$TMP/fake-run.log"; : > "$FAKE_RUN_LOG"; export FAKE_RUN_LOG
 FAKE_BIN="$TMP/bin"; mkdir -p "$FAKE_BIN"
+export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
 cat > "$FAKE_BIN/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 case "$1" in
   volume)
     case "$2" in

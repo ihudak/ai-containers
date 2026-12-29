@@ -61,8 +61,10 @@ export FAKE_RUN_LOG="$TMP/run.log" FAKE_VOLUMES_DIR="$TMP/volumes"
 export FAKE_VOLUME_LIB="$REPO_DIR/tests/lib-fake-docker-volume.sh" FAKE_VARTMP_DIR="$TMP/vartmp-volumes"
 export FAKE_SECURITY_OPTIONS="$APPARMOR_DAEMON" FAKE_INFO_RC=0
 : > "$FAKE_RUN_LOG"; mkdir -p "$FAKE_VOLUMES_DIR" "$TMP/bin"
+export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 [[ "$1" == volume && ( "$*" == *-vartmp-* || "$*" == *-cache-* ) ]] && exec bash "$FAKE_VOLUME_LIB" "$FAKE_VARTMP_DIR" "$@"
 case "$1" in
   info)

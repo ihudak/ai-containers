@@ -44,6 +44,7 @@ VOLS="$TMP/volumes"
 FAKE_BIN="$TMP/bin"; mkdir -p "$FAKE_BIN"
 cat > "$FAKE_BIN/docker" <<FAKE
 #!/usr/bin/env bash
+source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 if [[ "\$1" == volume ]]; then
   [[ "\$2" == create && -n "\${FAKE_CREATE_FAIL:-}" ]] && exit 1
   exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$VOLS" "\$@"
@@ -203,6 +204,7 @@ LVOLS="$TMP/lvolumes"; RUNS="$TMP/runs"
 mkdir -p "$TMP/lbin" "$TMP/app" "$TMP/launch"
 cat > "$TMP/lbin/docker" <<DOCKER
 #!/usr/bin/env bash
+source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 [[ "\$1" == volume ]] && exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$LVOLS" "\$@"
 if [[ "\$1" == run ]]; then
   shift; mkdir -p "$RUNS"; n=\$(ls "$RUNS" | wc -l); n=\$((n + 1))

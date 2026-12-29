@@ -324,6 +324,15 @@ else fail "verify mount: the manifest is kept where IT_KEEP_MANIFEST names ($(ls
 check "verify mount, manifest kept: the run is rewritten as before" \
   "run|--label|ai-containers.it-run=unit|--name|it-launch-unit|-d|-i|--rm|-v|$VD:/run/ai-launcher:ro|ai-sandbox|" \
   "$(tr '\n' '|' < "$REC")"
+# So too from the form in which the launcher hands it over, a name with a quote and a comma among them.
+VQ="$TMP/v\"d,x"; mkdir -p "$VQ" && cp "$VD/manifest" "$VQ/manifest" || { printf 'SCAFFOLD-FAILED: the verify directory\n'; exit 1; }
+for vd in "$VD" "$VQ"; do
+  shim_scaffold_ok || exit 1
+  rm -f "$TMP/kept"; FAKE_ROOT_POLLS=0 IT_SETTLE=3 IT_KEEP_MANIFEST="$TMP/kept" p_timeout 20 "$TMP/bin/docker" run -it --rm \
+    --mount "type=bind,\"source=${vd//\"/\"\"}\",\"destination=/run/ai-launcher\",readonly" ai-sandbox >/dev/null 2>&1
+  if cmp -s "$VD/manifest" "$TMP/kept"; then pass "verify mount, as a --mount: the manifest is kept (${vd##*/})"
+  else fail "verify mount, as a --mount: the manifest is kept (${vd##*/}; $(ls "$TMP" | tr '\n' ' '))"; fi
+done
 # Another mount's manifest is not the launcher's.
 shim_scaffold_ok || exit 1
 FAKE_ROOT_POLLS=0 IT_SETTLE=3 IT_KEEP_MANIFEST="$TMP/kept-other" p_timeout 20 "$TMP/bin/docker" run -it --rm -v "$VD:/run/ai-launcher-not:ro" ai-sandbox >/dev/null 2>&1
