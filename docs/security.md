@@ -42,11 +42,12 @@ SETTINGS: SANDBOX_MODE was restricted at your last start, and is open now (sandb
 SETTINGS: 1 name(s) are new in allowlist-domains.d/custom.txt: files.example.org
 ```
 
-If you did not change that yourself, look at where it came from (`git log -p -- .ai-containers`) before you go on. Four things to know:
+If you did not change that yourself, look at where it came from (`git log -p -- .ai-containers`) before you go on. Five things to know:
 
 - It is a message and not a question. The launch goes on.
 - `./runme.sh` builds the image first, so the line comes after a build that has used the changed `sandbox.conf`.
 - It cannot tell your own changes from others, so it names yours too. What a sync adds to `sandbox.conf`, switched off, is not named. A setting that your `sandbox.local.env`, your shell or an argument decides is not named either, as long as that is so.
+- It also names files that are new in `tools.d`, `services.d` and the allowlist folders, and a new `container.env`, because a launch or a build uses them. A sync brings such files too. It does not look into them, nor into the scripts: if git keeps everything, a branch can change these without a line here.
 - It looks at the first 64 KiB and 2000 lines of `sandbox.conf` and of each allowlist. If a file is longer, a `NOTE:` says so at each start.
 
 ### Git on your machine, while a container runs

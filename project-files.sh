@@ -524,10 +524,12 @@ proj_workdir_said() {
   [[ ! "$(proj_untilde "$_pw_v")" -ef "$1/.." ]] || return 1
   printf -v "$2" '%s' "$_pw_v"
 }
-# proj_workdir_of DOT OUTVAR — the same, and 1 also where that file came with a repository.
+# proj_workdir_of DOT OUTVAR — the same, and 1 also where that file came with a repository,
+# but for one that this person has said is theirs (_proj_vouched, by DOT as it is given).
+declare -gA _proj_vouched=()
 proj_workdir_of() {
   local _po_v=""
-  proj_workdir_said "$1" _po_v && ! _proj_brought "$1" || return 1
+  proj_workdir_said "$1" _po_v && { [[ -n "${_proj_vouched["$1"]:-}" ]] || ! _proj_brought "$1"; } || return 1
   printf -v "$2" '%s' "$_po_v"
 }
 # _proj_brought DOT [NAME] — 0 where git has the file NAME of DOT (tools.d/x.conf, say),
@@ -542,35 +544,34 @@ proj_workdir_of() {
 # git has and that can end in this name is asked of the disk itself.
 _proj_brought_why=""
 _proj_brought() {
-  local name="${2:-sandbox.local.env}" way rel gd="" cdir="" rc folds="" there=1 f n up
+  local name="${2:-sandbox.local.env}" way rel gd="" cdir="" rc folds="" there=1 f n up unknown="" has="git has that file"
   local -a listed=()
   # Where the folder in it is a link, git has that one, and nothing below it.
   if [[ "$name" == */* && -L "$1/${name%%/*}" ]]; then name="${name%%/*}"; fi
-  way="$1" rel="$name" _proj_brought_why="git has that file"
+  way="$1" rel="$name" _proj_brought_why="$has"
   if [[ ! -e "$1" && ! -L "$1" ]]; then way="${1%/*}" rel="${1##*/}/$rel" there="" folds=1; fi
   if [[ -L "$1" ]] || ! way="$(cd -P -- "${way:-/}" 2>/dev/null && pwd -P)" || [[ -z "$way" ]]; then
     _proj_brought_why="whether git has that file cannot be told: its folder is a link, or cannot be entered"; return 0
   fi
   [[ ! "$1/$(LC_ALL=C tr '[:lower:]' '[:upper:]' <<<"$name")" -ef "$1/$name" ]] || folds=1
   while :; do
+    # One that cannot be told is no answer yet: a repository further up can have the file.
     rc=0; _proj_gitdir "$way" gd || rc=$?
-    if (( rc == 2 )); then _proj_unknown "$way"; return 0; fi
+    if (( rc == 0 )) && ! _proj_common "$gd" cdir; then _proj_why="its commondir cannot be read"; rc=2; fi
     if (( rc == 0 )); then
-      _proj_common "$gd" cdir || { _proj_why="its commondir cannot be read"; _proj_unknown "$way"; return 0; }
-      rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal)$rel" || rc=$?
+      _proj_index_tracks "$gd" "$cdir" ":(icase,literal)$rel" || rc=$?
       (( rc != 0 )) || return 0
-      if (( rc != 1 )); then _proj_unknown "$way"; return 0; fi
-      if [[ -n "$folds" ]]; then
+      if (( rc == 1 )) && [[ -n "$folds" ]]; then
         rc=0; _proj_index_tracks "$gd" "$cdir" ":(top)" || rc=$?
-        if (( rc == 2 )) || { (( rc == 0 )) && [[ -z "$_proj_tracked" ]]; }; then _proj_unknown "$way"; return 0; fi
+        if (( rc == 0 )) && [[ -z "$_proj_tracked" ]]; then rc=2; fi
         if (( rc == 0 )); then
-          mapfile -t listed <<<"$_proj_tracked"
+          rc=1; mapfile -t listed <<<"$_proj_tracked"
           # The numbers of the lines whose last part can be that name on some disk: a long s,
           # and letters that take no room, count there. git puts an odd name in quotes; one
           # of those is not asked about, and so cannot be told.
           while read -r n; do
             f="${listed[n-1]}"
-            if [[ "$f" == '"'* ]]; then _proj_why="its index has a name like it with odd letters"; _proj_unknown "$way"; return 0; fi
+            if [[ "$f" == '"'* ]]; then _proj_why="its index has a name like it with odd letters"; rc=2; continue; fi
             if [[ -n "$there" ]]; then [[ ! "$way/$f" -ef "$1/$name" ]] || return 0
             # DOT is gone, and with it the file: then by the folder that it was in, which is above
             # as many parts as the name has, and DOT's own.
@@ -585,11 +586,34 @@ _proj_brought() {
         fi
       fi
     fi
-    if [[ -z "$way" ]]; then _proj_brought_why=""; return 1; fi
+    if (( rc == 2 )) && [[ -z "$unknown" ]]; then
+      printf -v unknown 'whether git has that file cannot be told, at %q: %s' "${way:-/}" "${_proj_why:-its git directory cannot be read}"
+    fi
+    if [[ -z "$way" ]]; then
+      _proj_brought_why="$unknown"
+      [[ -n "$unknown" ]]; return
+    fi
     rel="${way##*/}/$rel"; way="${way%/*}"
   done
 }
-_proj_unknown() { printf -v _proj_brought_why 'whether git has that file cannot be told, at %q: %s' "${1:-/}" "${_proj_why:-its git directory cannot be read}"; }
+
+# proj_file_yours FILE — at a terminal, shows what the sandbox.local.env FILE sets, and none of
+# the values, and asks whether it is this person's; whoever calls it has said why. 1 where it
+# is not, or nobody can be asked; 3 where the input ended.
+proj_file_yours() {
+  local f="$1" reply="" keys other
+  [[ -t 0 && -f "$f" && ! -L "$f" ]] || return 1
+  # Nobody writes a control character there, and a line of the list below could hide in one.
+  [[ "$(LC_ALL=C tr -d '\000-\010\013\014\016-\037\177' < "$f" | wc -c)" == "$(wc -c < "$f")" ]] || return 1
+  # All of them, once each, and how many lines are neither one, nor blank, nor a comment.
+  keys="$(LC_ALL=C sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f" | awk '!seen[$0]++' | tr '\n' ' ')"
+  other="$(LC_ALL=C grep -vcE '^[[:space:]]*((export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=|#|$)' "$f")" || true
+  printf 'It sets: %s\n' "${keys:-nothing}"
+  if [[ "${other:-0}" != 0 ]]; then printf 'and has %s line(s) more, which look at in the file: %q\n' "$other" "$f"; fi
+  read -r -p "Is that file yours? [y/N]: " reply || [[ -n "$reply" ]] || return 3
+  case "$reply" in y|Y|yes|YES) return 0 ;; esac
+  return 1
+}
 
 # proj_holds OUTER INNER: 0 when INNER, which need not be there yet, is the folder OUTER or
 # lies in it. The file system is asked, on each step up from the nearest folder that is

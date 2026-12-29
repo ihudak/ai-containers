@@ -213,7 +213,17 @@ if command -v git >/dev/null; then
   done
   mine $'SANDBOX_MODE=open\n'; git init -q "$W/r"; ln -s "$W/r/.git" "$W/.git"
   refuses "  … one of which that cannot be told, too, with the reason" "cannot be told, at $(phys "$W"): its .git is a link" "$A" "$N" --keep-workdir --yes
+  ok "  … saying that its lines go into the file that mv writes" has_line "add its lines to the sandbox.local.env at the new place"
+  asked $'n' mv "$A" "$N" --keep-workdir
+  ok "  … at a terminal it is asked then, with what it sets, and no stops" eval '[[ "$ASKED" == 1 ]] && has_line "It sets: SANDBOX_MODE" && has_line "Is that file yours?" && stayed'
+  asked $'y\ny' mv "$A" "$N" --keep-workdir
+  ok "  … and yes moves it, with its lines and the one that mv writes" eval '[[ "$ASKED" == 0 && "$(gets "$N" SANDBOX_MODE)" == open && "$(gets "$N" SANDBOX_WORKDIR)" == "$A" ]]'
   rm "$W/.git"
+  mine $'SANDBOX_MODE=open\n'; G init -q . && G add -f .ai-containers/sandbox.local.env || fail "SCAFFOLD: git"; asked $'y\ny' mv "$A" "$N" --keep-workdir
+  ok "  … but where git has it nobody is asked" eval '[[ "$ASKED" == 1 ]] && lacks "Is that file yours?" && stayed'
+  mine $'SANDBOX_MODE=open\n'; G init -q . && G add -f .ai-containers/sandbox.local.env; git init -q "$W/r"; mkdir "$A/.ai-containers/.git"; ln -s "$W/r/.git/HEAD" "$A/.ai-containers/.git/commondir"
+  asked $'y\ny' mv "$A" "$N" --keep-workdir
+  ok "  … also where something that cannot be read lies before the repository that has it" eval '[[ "$ASKED" == 1 ]] && has_line "git has that file" && lacks "Is that file yours?"'
   apart; git init -q "$PR"; mvrun "$A" "$N" --yes; rc=$?
   ok "  … and takes one where git has no such file" eval '[[ "$rc" == 0 && "$(tree "$N/.ai-containers")" == "$BEFORE" ]]'
 

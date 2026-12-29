@@ -275,7 +275,25 @@ if command -v git >/dev/null; then
   diverted clone; wiz "" --in-project "$P"
   check "  … --in-project sets that one up" '[[ "$rc" == 0 && -f "$P/.ai-containers/sandbox.sh" && "$(registered)" == "$N"$'"'\\n'"'"$P" ]]' "rc=$rc $(registered) $out"
   before="$(files_of "$W")"; wiz_tty $'\n'"$AGAIN" "$P"
-  check "  … and where both are registered, the run stops and asks for one" '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "$N" && says "or --in-project"' "rc=$rc $out"
+  check "  … and where both are registered, the run stops and asks for one" '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "$N" && says "A branch can have brought the ones in the project" && says "--in-project"' "rc=$rc $out"
+
+  # A line for the project that has stayed in projects.conf makes a branch's look registered.
+  diverted clone; printf '%s\n' "$P" >> "$PCONF"; wiz "" "$P"
+  check "  … without a terminal it goes on in the project, and says that there are others" '[[ "$rc" == 0 ]] && says "NOTE: $P has container files in itself, and in $N." && says "which a branch can have brought"' "rc=$rc $out"
+  diverted clone; printf '%s\n' "$P" >> "$PCONF"; wiz $'\n'"$AGAIN" --separate "$P"
+  check "  … and --separate takes the other ones" '[[ "$rc" == 0 && "$(files_of "$P/.ai-containers")" == "$brought" ]] && has "  2. Run: $N/.ai-containers/runme.sh"' "rc=$rc $out"
+
+  # A folder whose sandbox.local.env git has, or of which that cannot be told, is this person's
+  # only by their word. Passed over in silence, the branch's in the project was next.
+  doubtful() { diverted clone; rm -rf "${P:?}/.ai-containers"; git init -q "$D/workspace"; git -C "$D/workspace" add -f bookstore/.ai-containers/sandbox.local.env; before="$(files_of "$W")"; }
+  doubtful; wiz $'\n'"$AGAIN" --separate "$P"
+  check "a separate setup that is not known to be yours stops a run without a terminal, with the reason, and makes no second one" \
+    '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" && ! -e "$D/workspace/bookstore-2" ]] && says "are for this project, by their sandbox.local.env. But git has that file."' "rc=$rc $out"
+  doubtful; wiz_tty $'\ny\n'"$AGAIN" "$P"
+  check "  … at a terminal it is asked, showing what the file sets, and yes goes on there" \
+    '[[ "$rc" == 0 && -z "$unasked" && "$(registered)" == "$N" && "$(workdir_of "$N")" == "SANDBOX_WORKDIR=$P" && ! -e "$P/.ai-containers" ]] && says "It sets: SANDBOX_WORKDIR"' "rc=$rc $unasked $out"
+  doubtful; wiz_tty $'\n\n2\n'"$REST" "$P"
+  check "  … and no goes on as if it were not there" '[[ "$rc" == 0 && -z "$unasked" && -f "$P/.ai-containers/sandbox.sh" ]]' "rc=$rc $unasked $out"
 
   # Where it cannot be told whose a sandbox.local.env is, the folder that it names is dropped,
   # and that is said: the next container works somewhere else.

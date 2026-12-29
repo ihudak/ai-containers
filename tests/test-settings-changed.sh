@@ -122,6 +122,18 @@ check "  … and those that are gone" '[[ "$said" == "SETTINGS: 1 name(s) are go
 for i in {10..40}; do printf 'n%s.example\n' "$i"; done >> "$DOT/allowlist-domains.d/custom.txt"; start
 check "  … five, and then how many" '[[ "$said" == "SETTINGS: 31 name(s) are new in allowlist-domains.d/custom.txt: n10.example, n11.example, n12.example, n13.example, n14.example, …" ]]' "$said"
 
+# ── Files that are used by lying there ───────────────────────────────────────
+mkdir -p "$DOT/tools.d" "$DOT/services.d"; printf 'x\n' > "$DOT/tools.d/one.conf"; start; start
+printf 'x\n' > "$DOT/tools.d/zz.conf"; printf '*\n' > "$DOT/allowlist-proxy-domains.d/gitlab.txt"; printf 'A=1\n' > "$DOT/container.env"; start
+check "a file in tools.d, services.d or a list's folder that is new is said, by its name alone, and so is container.env" \
+  '[[ "$said" == "SETTINGS: 3 file(s) that a launch or a build uses are new since your last start, as after a sync: allowlist-proxy-domains.d/gitlab.txt, container.env, tools.d/zz.conf" ]]' "$said"
+start; check "  … once" '[[ -z "$said" ]]' "$said"
+for i in {10..40}; do printf 'x\n' > "$DOT/services.d/s$i.sh"; done; start
+check "  … twenty at most, and how many there are" '[[ "$said" == *"31 file(s) that"*"services.d/s29.sh, …" ]]' "$said"
+printf 'x\n' > "$DOT/tools.d/a"$'\033[31m\n'"b|c"; start
+check "  … and no odd name reaches the terminal" '[[ "$said" == *"1 file(s) that"* ]] && ! LC_ALL=C command grep -aq $'"'\\033'"' <<<"$said" && [[ "$(wc -l <<<"$said" | tr -d " ")" == 1 ]]' "$(cat -v <<<"$said")"
+rm -rf "${DOT:?}/tools.d" "${DOT:?}/services.d" "$DOT/allowlist-proxy-domains.d/gitlab.txt" "$DOT/container.env"; start; check "  … one that is gone is no news" '[[ -z "$said" ]]' "$said"
+
 # ── What is printed ──────────────────────────────────────────────────────────
 env_is "${BASE[@]}"; start; long="$(printf 'x%.0s' {1..5000})"; env_is "${BASE[@]}" "REPOS_PATH=/$long"; start
 check "a long value is cut" '(( ${#said} < 300 )) && [[ "$said" == *"REPOS_PATH was not set"*"…"* ]]' "${#said}"
@@ -148,6 +160,12 @@ env_is "${OPEN[@]}"; start; check "  … and the mode is said behind it as ever"
 cp "$REPO_DIR/sandbox.conf" "$DOT/sandbox.conf"; printf '# names\n' > "$DOT/allowlist-domains.d/custom.txt"; env_is "${BASE[@]}"; start
 long="$(printf 'x%.0s' {1..100000})"; env_is "${BASE[@]}" "REPOS_PATH=/a$long"; start; env_is "${BASE[@]}" "REPOS_PATH=/a${long}y"; start
 check "of a long value a change at its end is seen, and little is noted" '[[ "$said" == *"REPOS_PATH was /axx"* ]] && (( $(cat "$REC"/* | wc -c) < 10000 ))' "$(cut -c1-300 <<<"$said") $(cat "$REC"/* | wc -c)"
+# What the cut leaves out is not gone: one line more in front pushes another one behind it.
+for (( i = 0; i < 2500; i++ )); do printf 'n%s.example\n' "$i"; done > "$DOT/allowlist-domains.d/custom.txt"; env_is "${BASE[@]}"; start
+{ printf 'front.example\n'; cat "$DOT/allowlist-domains.d/custom.txt"; } > "$TMP/front"; cp "$TMP/front" "$DOT/allowlist-domains.d/custom.txt"; start
+check "of a list that is cut a name that is new is said, and none is said to be gone" '[[ "$said" == *"1 name(s) are new in allowlist-domains.d/custom.txt: front.example"* && "$said" != *"gone from"* ]]' "$said"
+printf 'n0.example\n' > "$DOT/allowlist-domains.d/custom.txt"; start; printf '# none\n' > "$DOT/allowlist-domains.d/custom.txt"; start
+check "  … and one that is short again says it as ever" '[[ "$said" == *"1 name(s) are gone from allowlist-domains.d/custom.txt: n0.example"* ]]' "$said"
 env_is "${BASE[@]}"; start; for f in "$REC"/*; do sed -i.bak '$d' "$f"; rm -f "$f.bak"; done; env_is "${OPEN[@]}"; start
 check "a record that was cut short is said, and not taken for a first start" '[[ "$rc" == 0 && "$said" == "SETTINGS: what was noted at your last start cannot be read, so what changed since then is not known." ]]' "$said"
 start; check "  … and is whole again after that" '[[ -z "$said" ]]' "$said"

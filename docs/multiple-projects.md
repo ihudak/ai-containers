@@ -64,7 +64,7 @@ What should git keep of .ai-containers?
 
 It asks nothing and leaves the settings as they are, so `git status` stays empty. It tells you which image, container group and mode the settings choose. Read that line: these settings are your team's choice, and they decide which of your container groups the project uses. If there is a `sandbox.local.env` in the clone and the project is not registered on your machine, you are asked whether that file is yours.
 
-It also names what came with the repository and matters for your safety: the addresses and names that the team's allowlists let through the firewall, address ranges and whole endings such as `*.example.com` first, the widest at the front, and each file that is not from ai-containers. A line with `WARNING:` is a file that a launch or a build uses. Look at such a file before you launch.
+It also names what came with the repository and matters for your safety: what the allowlists that came with it let through the firewall, address ranges and whole endings such as `*.example.com` first, the widest at the front, and files that are not from ai-containers. Long lists are cut: the message then says how many more there are. A `WARNING:` means one of two things: a line opens the firewall very far, for example to every `.com` name, or a launch or a build uses that file. Look at both before you launch.
 
 **To see or change it later,** use `./project.sh git`:
 
@@ -255,7 +255,7 @@ Containers work in /home/you/dev/bookstore now. After the move they can
 
 With `--yes` and neither option it is 2, as it always was.
 
-**What does not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first, or move it away and put it back after the move. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`. Other scripts that git has are replaced as well, if they are not as they are in your ai-containers folder: `mv` runs `./sync-to-projects.sh` for the new place at the end, and the listing says so. That is the same as after any pull of ai-containers, and your settings stay. If the sync fails, `mv` ends with an `ERROR:` and the command to run before you launch there.
+**What does not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first (`git rm --cached`). Or move the file away, run `mv`, and add its lines to the `sandbox.local.env` at the new place, because `mv` can have written one there. Sometimes it cannot be told whether git has the file. Then `mv` shows at a terminal what the file sets, and asks whether it is yours. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`. Other scripts that git has are replaced as well, if they are not as they are in your ai-containers folder: `mv` runs `./sync-to-projects.sh` for the new place at the end, and the listing says so. That is the same as after any pull of ai-containers, and your settings stay. If the sync fails, `mv` ends with an `ERROR:` and the command to run before you launch there.
 
 A sync leaves some files that a launch or a build uses: files in `tools.d`, `services.d` and the allowlist folders that are not from ai-containers, and `container.env`. If git has such files, a `WARNING:` names them. Look at them before you launch.
 

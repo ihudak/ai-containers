@@ -204,5 +204,22 @@ check "files that are run, or that each container gets, are all named, and befor
 shared settings "$(for i in {1..5000}; do printf 'UNKNOWN_%s=1\n' "$i"; done)"$'\n'"EXTRA_$(printf 'X%.0s' {1..100000})=1"$'\n'; wiz "" "$P"
 check "of what the loader does not take, twenty lines are shown, and then how many" '[[ "$rc" == 0 ]] && says "ignoring UNKNOWN_1=" && command grep -q "and [0-9]* more lines like these" <<<"$out" && (( $(wc -l <<<"$out") < 80 && ${#out} < 10000 ))' "rc=$rc $(wc -l <<<"$out") lines, ${#out}"
 
+# A list that is no custom.txt counts the same: a build takes gitlab.txt for the proxies as soon
+# as gitlab-cli is on, and there is none from here.
+BRINGS='mkdir -p .ai-containers/allowlist-proxy-domains.d; printf "*\n" > .ai-containers/allowlist-proxy-domains.d/gitlab.txt; git add -f .ai-containers/allowlist-proxy-domains.d/gitlab.txt'; shared settings; BRINGS=""; wiz "" "$P"
+check "what another list lets through is said as well" '[[ "$rc" == 0 ]] && has "    *" && says "WARNING: 1 of the lines below open the firewall as far as *.com" && says "WARNING: .ai-containers/allowlist-proxy-domains.d/gitlab.txt is not from"' "rc=$rc $out"
+# On a disk that ignores case these are tools.d and container.env.
+BRINGS='mkdir -p .ai-containers/Tools.d; for f in Tools.d/zz.conf Container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done'; shared settings; BRINGS=""; wiz "" "$P"
+check "files that are run count in letters of either case" 'says "WARNING: .ai-containers/Container.env" && command grep -q "WARNING: .ai-containers/[Tt]ools.d/zz.conf" <<<"$out"' "$out"
+long="$(printf 'x%.0s' {1..100000})"; shared settings; sed -i.bak "s/^IMAGE_NAME=.*/IMAGE_NAME=$long/" "$DOT/sandbox.env"; rm -f "$DOT/sandbox.env.bak"; s=$SECONDS; wiz $'\n' "$P"; s=$(( SECONDS - s ))
+check "an image name that no docker takes is refused at once, and not printed" '[[ "$rc" == 0 ]] && (( ${#out} < 5000 && s < 12 )) && says "ignoring IMAGE_NAME" && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.local.env"' "rc=$rc, $s s, ${#out} letters"
+
+# A project that is a subfolder of its repository: the .git further up says what git has.
+newworld; P="$W/mono/bookstore"; DOT="$P/.ai-containers"; mkdir -p "$DOT/allowlist-cidrs.d"; git init -q "$W/mono"
+printf '# git keeps: settings\n*\n!.gitignore\n!sandbox.env\n!sandbox.conf\n' > "$DOT/.gitignore"; printf 'IMAGE_NAME=shop-image\n' > "$DOT/sandbox.env"; cp "$SCRIPTS/sandbox.conf" "$DOT/"
+printf '0.0.0.0/1\n128.0.0.0/1\n' > "$DOT/allowlist-cidrs.d/custom.txt"; git -C "$W/mono" add -f bookstore; printf '%s\n' "$P" > "$PCONF"; wiz "" "$P"
+check "an allowlist that a branch brought to a project in a subfolder of its repository is not taken over" \
+  '[[ "$rc" == 0 ]] && ! command grep -q 0.0.0.0/1 "$DOT/allowlist-cidrs.d/custom.txt" && command grep -q 0.0.0.0/1 "$DOT/allowlist-cidrs.d/custom.txt.pre-init" && says "NOTE: .ai-containers/allowlist-cidrs.d/custom.txt came with the repository"' "rc=$rc $out"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$(( fails > 0 ))"

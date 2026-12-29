@@ -487,19 +487,48 @@ init_is_clone() {
   [[ "$form" == settings* ]]
 }
 
+# init_registered FOLDER: projects.conf has it, in whatever spelling.
+init_registered() {
+  local r
+  while LC_ALL=C IFS= read -r r; do [[ ! "$r" -ef "$1" ]] || return 0; done < <(proj_roots "$projects_conf")
+  return 1
+}
+
 # init_setups PROJECT: fills setups with the folders that are registered here and have the
 # container files of PROJECT, which lie outside it. Not where --in-project says that new ones
 # go into it.
 setups=()
 init_setups() {
-  setups=()
-  if [[ "$where" != in-project ]]; then mapfile -t setups < <(proj_setups_of "$1" "$projects_conf"); fi
+  local r wd="" rc
+  local -a roots=()
+  [[ "$1" != "$setups_of" ]] || return 0
+  setups_of="$1" setups=()
+  [[ "$where" != in-project ]] || return 0
+  # One that is not known to be this person's is not passed over in silence: then a branch's
+  # .ai-containers in the project would be next, or a second folder beside it.
+  mapfile -t roots < <(proj_roots "$projects_conf")
+  for r in ${roots[@]+"${roots[@]}"}; do
+    [[ ! "$r" -ef "$1" ]] && proj_workdir_said "$r/.ai-containers" wd && [[ "$(proj_untilde "$wd")" -ef "$1" ]] \
+      && _proj_brought "$r/.ai-containers" || continue
+    printf 'The container files in %q are for this project, by their sandbox.local.env. But %s.\n' "$r" "$_proj_brought_why"
+    rc=0; proj_file_yours "$r/.ai-containers/sandbox.local.env" || rc=$?
+    if (( rc == 0 )); then _proj_vouched["$r/.ai-containers"]=1
+    elif (( rc == 3 )); then eof_die "whose sandbox.local.env that is"
+    elif [[ ! -t 0 ]]; then
+      printf 'ERROR: so whether they are yours is not known. Run this at a terminal, which asks; or take that file out of\n' >&2
+      printf '       git (git rm --cached); or put new container files into the project: --in-project\n' >&2
+      exit 1
+    fi
+  done
+  mapfile -t setups < <(proj_setups_of "$1" "$projects_conf")
 }
+setups_of=""
 
 clone="" path_known=""
 if [[ -n "${1:-}" ]] && project_path_input="$(cd "$(expand_path "$1")" 2>/dev/null && pwd)" && init_is_clone "$project_path_input"; then
   init_setups "$project_path_input"
-  (( ${#setups[@]} )) || path_known=1
+  # Not where the run goes on in another folder, which asks what it always asks.
+  if (( ! ${#setups[@]} )) || { [[ "$where" != separate ]] && init_registered "$project_path_input"; }; then path_known=1; fi
 fi
 while true; do
   # ./project-init.sh [path] [name]: the arguments are the first two defaults.
@@ -532,13 +561,6 @@ init_workdir_reads() {
   _proj_loader "$script_dir" "$t" local SANDBOX_WORKDIR got || got=""
   rm -f "$t"
   [[ "$got" == "$1" ]]
-}
-
-# init_registered FOLDER: projects.conf has it, in whatever spelling.
-init_registered() {
-  local r
-  while LC_ALL=C IFS= read -r r; do [[ ! "$r" -ef "$1" ]] || return 0; done < <(proj_roots "$projects_conf")
-  return 1
 }
 
 # init_own_word FOLDER VALUE: 0 when the SANDBOX_WORKDIR in the sandbox.local.env there is to
@@ -594,11 +616,18 @@ if (( ${#setups[@]} )) && [[ -e "$project_path/.ai-containers" || -L "$project_p
     printf 'NOTE: there is a .ai-containers in the project as well: %s\n' "$project_path/.ai-containers"
     printf '      It came with the repository, or somebody put it there, and it is not registered here. It is left as it\n'
     printf '      is, and no launch of yours goes by it, unless you start one there. To set that one up: --in-project\n'
-  elif [[ -t 0 && -z "$where" ]]; then
+  elif [[ "$where" == separate ]]; then
+    beside=1
+    printf 'NOTE: %s has container files in itself as well, and is registered. They are left as they are.\n' "$project_path"
+  elif [[ -t 0 ]]; then
     printf 'ERROR: %s has container files in itself, and in %d other folder(s):\n' "$project_path" "${#setups[@]}" >&2
     printf '         %s\n' "${setups[@]}" >&2
-    printf '       Give one of these folders, or --in-project.\n' >&2
+    printf '       A branch can have brought the ones in the project: look there first. Then say which: --in-project, or\n' >&2
+    printf '       --separate for the other ones.\n' >&2
     exit 1
+  else
+    printf 'NOTE: %s has container files in itself, and in %s. This run goes on with\n' "$project_path" "$(printf '%s ' "${setups[@]}" | sed 's/ $//')"
+    printf '      the ones in the project, which a branch can have brought. --separate takes the other ones.\n'
   fi
 fi
 if [[ -z "$beside" ]] && init_is_clone "$project_path"; then
@@ -739,21 +768,15 @@ init_loader_says() {
 # put it there. git can only say that it is not (_proj_brought); that it is, says the project
 # being registered here, or the person, who is shown what it sets and none of the values.
 init_own_local() {
-  local f="$project_path/.ai-containers/sandbox.local.env" reply="" keys other
+  local f="$project_path/.ai-containers/sandbox.local.env"
   [[ -f "$f" && ! -L "$f" ]] && ! _proj_brought "${f%/*}" || return 1
   ! init_registered "$project_path" || return 0
   [[ -t 0 ]] || return 1
-  # Nobody writes a control character there, and a line of the list below could hide in one.
-  [[ "$(LC_ALL=C tr -d '\000-\010\013\014\016-\037\177' < "$f" | wc -c)" == "$(wc -c < "$f")" ]] || return 1
-  # All of them, once each, and how many lines are neither one, nor blank, nor a comment.
-  keys="$(LC_ALL=C sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f" | awk '!seen[$0]++' | tr '\n' ' ')"
-  other="$(LC_ALL=C grep -vcE '^[[:space:]]*((export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=|#|$)' "$f")" || true
   printf 'There is a sandbox.local.env in it, which decides what containers get of this machine, and the project is\n'
-  printf 'not registered here. It sets: %s\n' "${keys% }"
-  if [[ "${other:-0}" != 0 ]]; then printf 'and has %s line(s) more, which look at in the file: %s\n' "$other" "$f"; fi
-  read -r -p "Is that file yours? [y/N]: " reply || [[ -n "$reply" ]] || eof_die "whose sandbox.local.env that is"
-  case "$reply" in y|Y|yes|YES) return 0 ;; esac
-  return 1
+  printf 'not registered here. '
+  local rc=0; proj_file_yours "$f" || rc=$?
+  (( rc != 3 )) || eof_die "whose sandbox.local.env that is"
+  return "$rc"
 }
 
 image_asked="" local_kept="" container_memory="" container_memory_swap="" group_init="" extra_mounts=""
@@ -990,6 +1013,21 @@ init_brought() {
   fi
 }
 
+# init_list_lines FILE FOLDER: adds what an allowlist from that folder lets through to what
+# init_team_names says. awk ends each line, also the last one of a file that does not: the next
+# list's first would hang on to it.
+init_list_lines() {
+  LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$1" | LC_ALL=C tr -cd '[:print:]\n' \
+    | LC_ALL=C awk -v list="$([[ "$2" != *[Pp][Rr][Oo][Xx][Yy]* ]] || printf ending)" '{ print list "|" $0 }' >> "$init_tmp/names"
+}
+# init_acts NAME: a file of that name does something by lying there. In letters of either case,
+# since a Mac's disk has one folder for tools.d and Tools.d.
+init_acts() {
+  local LC_ALL=C
+  case "${1,,}" in tools.d/*|services.d/*|allowlist-*.d/*|container.env) return 0 ;; esac
+  return 1
+}
+
 # init_team_names FILE: says what a team's allowlists let through the firewall, one a line in
 # FILE, behind a |, or behind ending| where it is from the proxies' list. First what is wide,
 # the widest at the front, since one line can be half of the internet and must not stand behind
@@ -1062,24 +1100,16 @@ if [[ -n "$clone" ]]; then
     [[ -e "$f" || -L "$f" ]] || continue
     if [[ "$clone_form" == *+allowlists ]]; then
       if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$init_tmp/list" 4194304; then
-        # awk ends each line, also the last one of a file that does not: the next list's first
-        # would hang on to it.
-        LC_ALL=C sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$init_tmp/list" | LC_ALL=C tr -cd '[:print:]\n' \
-          | LC_ALL=C awk -v list="$([[ "$d" != *proxy* ]] || printf ending)" '{ print list "|" $0 }' >> "$init_tmp/names"
+        init_list_lines "$init_tmp/list" "$d"
         continue
       fi
       # One that cannot be shown is not the team's word either: a link, or no file.
       init_brought "$d/custom.txt"; rm -f -- "$f"; continue
     fi
-    rc=1
-    if _proj_gitdir "$project_path" gd && _proj_common "$gd" cdir; then
-      rc=0; _proj_index_tracks "$gd" "$cdir" ":(icase,literal).ai-containers/$d/custom.txt" || rc=$?
-    fi
-    if (( rc != 1 )) || { [[ -z "$local_kept" ]] && ! init_registered "$project_path"; }; then
+    if _proj_brought "$dest/$d" custom.txt || { [[ -z "$local_kept" ]] && ! init_registered "$project_path"; }; then
       init_brought "$d/custom.txt"; rm -f -- "$f"
     fi
   done
-  if [[ -s "$init_tmp/names" ]]; then init_team_names "$init_tmp/names"; fi
 fi
 for f in sandbox.env sandbox.local.env; do
   [[ -z "$clone" ]] || continue
@@ -1157,7 +1187,7 @@ if [[ -n "$clone" ]]; then
     [[ -z "${form_names["$f"]:-}" && "$f" != .agent-blocked/* && "$f" != .agent-discovery/* ]] || continue
     # The backups of these tools, beside the file that each is of.
     case "$f" in runme.sh.pre-*|sandbox.env.pre-*|sandbox.local.env.pre-*|allowlist-*.d/custom.txt.pre-init*) continue ;; esac
-    case "$f" in tools.d/*|services.d/*|allowlist-*.d/*|container.env) acts+=("$f") ;; *) rest+=("$f") ;; esac
+    if init_acts "$f"; then acts+=("$f"); else rest+=("$f"); fi
   done < <(cd "$dest" && find . -mindepth 1 ! -type d -print0 | LC_ALL=C sort -z)
   # Each is named that acts, as long as anybody would read that.
   for (( i = 0; i < ${#acts[@]} && i < 100; i++ )); do
@@ -1168,6 +1198,12 @@ if [[ -n "$clone" ]]; then
     printf '  NOTE: .ai-containers/%s is not from ai-containers; it came with the repository, or somebody put it there.\n' "$(LC_ALL=C; printf '%q' "${rest[i]:0:200}")"
   done
   (( ${#rest[@]} <= 10 )) || printf '  NOTE: … and %d more.\n' "$(( ${#rest[@]} - 10 ))"
+  # What is in such a list counts like what is in the team's own.
+  for f in ${acts[@]+"${acts[@]}"}; do
+    [[ "$f" == [Aa]* && -f "$dest/$f" && ! -L "$dest/$f" ]] && _proj_read "$dest/$f" "$init_tmp/list" 4194304 || continue
+    init_list_lines "$init_tmp/list" "$f"
+  done
+  if [[ -s "$init_tmp/names" ]]; then init_team_names "$init_tmp/names"; fi
 fi
 for f in "${AI_CONTAINERS_SHARED_FILES[@]}"; do
   if [[ -f "${script_dir}/${f}" ]]; then

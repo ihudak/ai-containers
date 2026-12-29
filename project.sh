@@ -2067,17 +2067,30 @@ cmd_mv() {
   brought() {
     local n="${1:-sandbox.local.env}"
     if [[ "$n" == */* && -L "$src_dot/${n%%/*}" ]]; then n="${n%%/*}"; fi
-    _proj_brought "$src_dot" "$n" || { (( moved )) && [[ -d "$old_root" ]] && _proj_brought "$old_dot" "$n"; }
+    local why=""
+    if _proj_brought "$src_dot" "$n"; then why="$_proj_brought_why"; [[ "$why" == whether* ]] || return 0; fi
+    if (( moved )) && [[ -d "$old_root" ]] && _proj_brought "$old_dot" "$n"; then return 0; fi
+    _proj_brought_why="$why"
+    [[ -n "$why" ]]
   }
   # A branch can bring sandbox.local.env (git add -f): what containers get of this machine, and
   # where they work. The move would make its word this person's, out of git's sight, and where
   # no branch comes by any more to take it back.
+  local own=0
   if [[ -e "$src_dot/sandbox.local.env" || -L "$src_dot/sandbox.local.env" ]] && brought; then
-    printf 'ERROR: %s/sandbox.local.env decides what containers get of this machine, and %s.\n' "$(_ac_term "$src_dot")" "$(_ac_term "$_proj_brought_why")" >&2
-    printf '       So it can be the word of whoever wrote a branch, and the move would make it yours. Look at it. If it\n' >&2
-    printf '       is yours, take it out of git first (git rm --cached), or move it away and put it back after the move.\n' >&2
-    printf '       Then run this again. Nothing was changed.\n' >&2
-    exit 1
+    # Where it cannot be told, nobody could do anything about it. So the person is asked then.
+    if [[ "$_proj_brought_why" == whether* && -t 0 ]] && (( ! assume_yes )); then
+      printf '%s/sandbox.local.env decides what containers get of this machine, and %s.\n' "$(_ac_term "$src_dot")" "$(_ac_term "$_proj_brought_why")"
+      if proj_file_yours "$src_dot/sandbox.local.env"; then own=1; fi
+    fi
+    if (( ! own )); then
+      printf 'ERROR: %s/sandbox.local.env decides what containers get of this machine, and %s.\n' "$(_ac_term "$src_dot")" "$(_ac_term "$_proj_brought_why")" >&2
+      printf '       So it can be the word of whoever wrote a branch, and the move would make it yours. Look at it. If it\n' >&2
+      printf '       is yours, take it out of git first (git rm --cached), and run this again. Or move it away, run this\n' >&2
+      printf '       again, and add its lines to the sandbox.local.env at the new place, where mv can have written one.\n' >&2
+      printf '       Nothing was changed.\n' >&2
+      exit 1
+    fi
   fi
   local lsum; lsum="$(settings_local_sum "$src_dot")"
   # A runme.sh that git has goes along as the current one, and not as a branch left it.
@@ -2091,7 +2104,7 @@ cmd_mv() {
   # The other scripts that git has would run on this machine at the next launch, as a branch left
   # them. A sync puts the ones from here in their place, which is done at the end. What it leaves,
   # and a launch or a build uses, is named. Only of what is not as it is here is git asked.
-  local -a scripts=() besides=() lists=() engine=()
+  local -a scripts=() besides=() own_lists=() engine=()
   local -A ours=()
   local x scripts_have="git has" form_was=""
   proj_git_form "$src_dot" form_was || form_was=""
@@ -2116,7 +2129,7 @@ cmd_mv() {
     [[ -z "${ours["$x"]:-}" ]] && (( ${#besides[@]} < 50 )) && brought "$x" || continue
     # One's own allowlists are the team's where the form has them. But a branch can write that
     # form as well, so they are named there too, in other words.
-    if [[ "$x" == allowlist-*.d/custom.txt && "$form_was" == *+allowlists ]]; then lists+=("$x"); else besides+=("$x"); fi
+    if [[ "$x" == allowlist-*.d/custom.txt && "$form_was" == *+allowlists ]]; then own_lists+=("$x"); else besides+=("$x"); fi
   done
   # What the launcher resolves against the launch directory ($PWD, the
   # .ai-containers that moves) would name another directory after the move, or
@@ -2519,8 +2532,8 @@ cmd_mv() {
     printf '  scripts     %s %d that are not as they are here, as in any project that was not synced for a while:\n' "$scripts_have" "${#scripts[@]}"
     printf '              %s. The ones from here take their place after the move (./sync-to-projects.sh)\n' "$(_prj_names "${scripts[@]}")"
   fi
-  if (( ${#lists[@]} )); then
-    printf '  allowlists  git has these of the project'"'"'s own, which go along: %s.\n' "$(_prj_names "${lists[@]}")"
+  if (( ${#own_lists[@]} )); then
+    printf '  allowlists  git has these of the project'"'"'s own, which go along: %s.\n' "$(_prj_names "${own_lists[@]}")"
     printf '              What stands in them is let through the firewall.\n'
   fi
   if (( ${#besides[@]} )); then
