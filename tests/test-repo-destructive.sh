@@ -170,6 +170,8 @@ case "$1 $2" in
     # SEED_IMAGE_MISSING: the seed helper image is not on this machine — the
     # state a fresh checkout is in, and the only state in which any of
     # ensure_seed_image past its first `return` can run at all.
+    # FAKE_BEFORE_BUILD: what happens on the host between that answer and the build.
+    [[ -z "${SEED_IMAGE_MISSING:-}" || -z "${FAKE_BEFORE_BUILD:-}" ]] || bash -c "$FAKE_BEFORE_BUILD"
     [[ -z "${SEED_IMAGE_MISSING:-}" ]] || exit 1
     exit 0 ;;
 esac
@@ -177,6 +179,11 @@ esac
 # fail, which is the third of ensure_seed_image's three refusals and the only
 # one that cannot be posed by arranging files.
 if [[ "$1" == "build" ]]; then
+  # What it was handed, while that is there: the folder, what is in it, and the file.
+  if [[ -n "${BUILD_SEEN:-}" ]]; then
+    { printf '%s\n' "${!#}"; ls -A "${!#}" | tr '\n' ' '; echo; while [[ "$1" != -f ]]; do shift; done; cat "$2"; } > "$BUILD_SEEN"
+  fi
+  [[ -z "${SEED_BUILD_STOPPED:-}" ]] || kill -TERM "$PPID"
   [[ -z "${SEED_BUILD_FAILS:-}" ]] || exit 1
   exit 0
 fi
@@ -2604,6 +2611,30 @@ else
   check "  … and seeds nothing" "" "$(runs)"
 fi
 
+# 33c2. The file is taken out of the folder that this script started from before docker gets any path: docker
+# reads it later, and an image that another folder's file made would stay, for every project, and run the git
+# helper with ~/.ssh and the network.
+SE="$TMP/seed-engine"
+seed_engine() { rm -rf "$SE" "$SE.was" "$TMP/seed-other"; mkdir -p "$SE" "$TMP/seed-other"; cp -R "$ENGINE_DIR"/*.sh "$ENGINE_DIR/tools.d" "$SE/"; echo 'FROM ours' > "$SE/Dockerfile.seed"; echo 'FROM theirs' > "$TMP/seed-other/Dockerfile.seed"; }
+seed_tmp="$TMP/seed-tmp"
+# seeding: what is left of its folder goes into LEFT.
+seeding() { setup_world; mkdir -p "$TMP/newsrc"; rm -rf "$seed_tmp" "$TMP/build-seen"; mkdir "$seed_tmp"; TMPDIR="$seed_tmp" SEED_IMAGE_MISSING=1 BUILD_SEEN="$TMP/build-seen" REPO_BACKEND=volume REPO_SH="$SE/repo.sh" run_repo add fresh4 "$TMP/newsrc"; LEFT="$(ls -A "$seed_tmp")"; }
+seed_engine; seeding
+{ IFS= read -r seed_from; IFS= read -r seed_in; seed_file="$(cat)"; } < "$TMP/build-seen"
+[[ "$RC" == 0 && "$seed_from" == */ai-containers-seed.* && "$seed_from" != "$SE"* && "$seed_in" == "Dockerfile.seed " && "$seed_file" == "FROM ours" ]] \
+  && pass "the seed image is built from a folder of the run's own, with that one file" || fail "the seed image is built from a folder of the run's own, with that one file (rc=$RC; from $seed_from: $seed_in: $seed_file; $(cat "$ERR"))"
+check "  … which is gone in the end" "" "$LEFT"
+SEED_BUILD_FAILS=1 seeding; check "  … also where the build fails" "1 " "$RC $LEFT"
+SEED_BUILD_STOPPED=1 seeding; check "  … and where it is stopped" "" "$LEFT"
+[[ "$RC" != 0 && -z "$(runs)" ]] && pass "  … after which nothing is seeded" || fail "  … after which nothing is seeded (rc=$RC; $(runs))"
+FAKE_BEFORE_BUILD="mv '$SE' '$SE.was'; ln -s '$TMP/seed-other' '$SE'" seeding
+[[ "$RC" != 0 && "$(build_count)" == 0 ]] && grep -qF "it is another folder than at the start" "$ERR" \
+  && pass "another folder there by then: nothing is built, and that is said" || fail "another folder there by then: nothing is built, and that is said (rc=$RC; builds: $(build_count); $(cat "$ERR"))"
+seed_engine; mv "$SE/Dockerfile.seed" "$SE/real"; ln -s real "$SE/Dockerfile.seed"; seeding
+[[ "$RC" != 0 && "$(build_count)" == 0 ]] && grep -qF "$SE/Dockerfile.seed: it has to be a file of its own there, no link" "$ERR" \
+  && pass "a link in the file's place: the same" || fail "a link in the file's place: the same (rc=$RC; builds: $(build_count); $(cat "$ERR"))"
+rm -rf "$SE" "$SE.was" "$TMP/seed-other" "$seed_tmp"
+
 # 33d. The build itself fails.
 # THE MOST DANGEROUS OF THE THREE. The other two refuse before anything has been
 # attempted; this one refuses after. Continue past it and repo.sh runs the seed
@@ -2742,8 +2773,8 @@ b2_path_world() {
   printf 'ai-containers.repo=localvol\nai-containers.launch-dir=/tmp/projA\nai-containers.owner=%s\n' "$OWN_ID" \
     > "$VOLS/ai-containers-repo-localvol--wc-projA.labels"
 }
-b2_line='localvol|path|'"$TMP"'/pathsrc|1700000000|1700000000|volume'
 b2_path_world
+b2_line="localvol|path|$PATHSRC_REAL|1700000000|1700000000|volume"
 FAKE_COPY_FAILS=1 run_repo sync localvol
 [[ "$RC" -ne 0 ]] && grep -qF 'not synced: localvol' "$ERR" && ! grep -qF 'OK: localvol synced' "$OUT" \
   && [[ "$(b2_reg localvol)" == "$b2_line" ]] \
@@ -2768,15 +2799,16 @@ run_repo reset localvol --yes
 
 # A registry that cannot be written after the volume was synced or reset: the
 # record is not updated, so the repo is named, and the run exits non-zero.
-# (mktemp fails in a TMPDIR that is not there, root or not.)
+# By a mktemp that fails where it is asked for no place: a Mac's goes past a TMPDIR that is not there (TST-78).
+mkdir "$TMP/no-mktemp"; printf '#!/bin/sh\ncase "$*" in ""|-d) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
 setup_world
-TMPDIR="$TMP/no-such-dir" run_repo sync docs
+PATH="$TMP/no-mktemp:$PATH" run_repo sync docs
 [[ "$RC" -ne 0 ]] && grep -qF 'registry record for docs not written' "$ERR" && grep -qF 'not synced: docs' "$ERR" \
   && ! grep -qF 'OK: docs synced' "$OUT" \
   && pass "sync: a registry it cannot write names the repo not synced" \
   || fail "sync: a registry it cannot write (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
 setup_world
-TMPDIR="$TMP/no-such-dir" run_repo reset docs --yes
+PATH="$TMP/no-mktemp:$PATH" run_repo reset docs --yes
 [[ "$RC" -ne 0 ]] && grep -qF 'registry record for docs not written' "$ERR" && grep -qF 'not reset: docs' "$ERR" \
   && ! grep -qF 'OK: docs reset' "$OUT" \
   && pass "reset: a registry it cannot write names the repo not reset" \
