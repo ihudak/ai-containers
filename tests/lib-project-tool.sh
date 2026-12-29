@@ -461,7 +461,7 @@ asked() {
       n=$(( n + 1 ))
       for (( i = 0; i < 600; i++ )); do
         [[ ! -e "$TMP/status" ]] || exit 0
-        (( $(grep -oF '[y/N]' "$TMP/out.raw" | wc -l) < n )) || break
+        (( $(grep -oE '\[y/N\]|\[1\]: ' "$TMP/out.raw" | wc -l) < n )) || break
         sleep 0.05
       done
       [[ -z "${MEANWHILE:-}" || "$n" != 1 ]] || eval "$MEANWHILE"

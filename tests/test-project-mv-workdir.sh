@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC1090  # project.sh is sourced from a computed path, on purpose
+# shellcheck disable=SC2034,SC2088  # what ok() evaluates; a ~ that sandbox.local.env has as text
+# project.sh: `mv` and the folder that containers work in — the project stays it
+# (--keep-workdir), or is mounted beside the new one (--mount-old), the question, a setup
+# that lies in a folder of its own already, and the way back.
+# Hermetic: HOME and an engine copy live in a temp dir; docker is a logging fake
+# (tests/lib-project-tool.sh, shared with the other tests/test-project-*.sh).
+# shellcheck source=tests/lib-project-tool.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-project-tool.sh" \
+  || { printf 'SCAFFOLD-FAILED: cannot load tests/lib-project-tool.sh\n'; exit 1; }
+# The engine copy's project.sh, named in this file so tests/falsify/derive-targets.sh,
+# which reads each file's own assignments, sees that this test runs it.
+P="$ENG/project.sh"
+cp -p "$REPO_DIR/project-init.sh" "$ENG/project-init.sh"   # emit_env_list, the real one
+
+# mine [<sandbox.local.env text>]: the project dev/bookstore, with more in it than its setup;
+# $N is the folder of the same name that it moves to
+mine() {
+  world; A="$W/dev/bookstore"; N="$W/dev/workspace/bookstore"; mkproj "$A" $'IMAGE_NAME=img-a\n' "${1-}"
+  printf 'hi\n' > "$A/README"; cp "$ENG/projects.conf" "$TMP/conf.before"; BEFORE="$(tree "$A/.ai-containers")"
+}
+tree() { ( cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3 ); }
+lenv() { cat "$1/.ai-containers/sandbox.local.env" 2>/dev/null; }
+gets() { ( cd / && source "$P" && prj_env "$1/.ai-containers" "$2" ); }              # <root> <KEY>: as its launcher reads it
+stayed() { [[ "$(tree "$A/.ai-containers")" == "$BEFORE" && ! -e "$N/.ai-containers" ]] && cmp -s "$ENG/projects.conf" "$TMP/conf.before"; }
+NOTE='# The project that containers work in. These container files lie in a folder of their own.'
+
+# ── --keep-workdir ───────────────────────────────────────────────────────────
+mine
+mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "mv --keep-workdir moves the setup to a folder of the same name, and says there which project it is for" \
+  eval '[[ "$rc" == 0 && ! -e "$A/.ai-containers" && "$(lenv "$N")" == "$NOTE"$'"'\\n'"'"SANDBOX_WORKDIR=$A" ]]'
+ok "  … listing that" hasx "  works in    $A (SANDBOX_WORKDIR, as before)"
+ok "  … with nothing about EXTRA_MOUNTS" lacks "EXTRA_MOUNTS"
+ok "  … the folder is registered in the place of the project" eval '[[ "$(cat "$ENG/projects.conf")" == "$N" ]]'
+ok "  … and the project keeps its files" eval '[[ "$(cat "$A/README")" == hi ]]'
+mvrun "$N" "$A" --yes; rc=$?
+ok "mv back into the project: it is the working folder by itself again" \
+  eval '[[ "$rc" == 0 && "$(tree "$A/.ai-containers")" == "$BEFORE" && ! -e "$N" && "$(cat "$ENG/projects.conf")" == "$A" ]]'
+ok "  … listing that" hasx "  works in    $A, where the container files are then (SANDBOX_WORKDIR goes)"
+
+mine; mvrun "$A" "$N" --yes; rc=$?
+ok "without an option, two folders of one name are refused as before, and the way is named" \
+  eval '[[ "$rc" == 1 ]] && has_line "would both be mounted at /workspace/bookstore" && has_line "--keep-workdir" && stayed'
+mine; mvrun "$A" "$W/box" --mount-old --yes; rc=$?
+ok "mv --mount-old is what --yes alone does" \
+  eval '[[ "$rc" == 0 && "$(lenv "$W/box")" == "EXTRA_MOUNTS=\"$A\"" ]] && lacks "works in"'
+
+OWN=$'# mine\nEXTRA_MOUNTS="\n  /x/one\n  /x/two:ro\n"\nSANDBOX_WORKDIR=..\nSANDBOX_MODE=restricted\n'
+mine "$OWN"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "mv --keep-workdir changes that one line of a sandbox.local.env" \
+  eval '[[ "$rc" == 0 && "$(lenv "$N")" == "$(printf "# mine\nEXTRA_MOUNTS=\"\n  /x/one\n  /x/two:ro\n\"\n%s\nSANDBOX_WORKDIR=%s\nSANDBOX_MODE=restricted\n" "$NOTE" "$A")" ]]'
+world; A="$W/dev/book store"; N="$W/box"; mkproj "$A"; printf 'hi\n' > "$A/README"
+mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "mv --keep-workdir takes a project with a blank in its name, which cannot be mounted beside" \
+  eval '[[ "$rc" == 0 && "$(gets "$N" SANDBOX_WORKDIR)" == "$A" ]]'
+
+# ── What is refused ──────────────────────────────────────────────────────────
+refuses() {   # <what> <words> <argument>…
+  local what="$1" words="$2" rc; shift 2; mvrun "$@"; rc=$?
+  ok "$what" eval '[[ "$rc" == 1 ]] && has_line "$words" && stayed'
+}
+mine; refuses "mv refuses both options" "only one of them" "$A" "$N" --keep-workdir --mount-old --yes
+mine; refuses "mv --keep-workdir refuses a folder in the project, where an agent could write it" "lies in" "$A" "$A/box" --keep-workdir --yes
+mine; refuses "  … and one that holds the project" "holds" "$A" "$W/dev" --keep-workdir --yes
+mine; rm "$A/README"; refuses "  … and a project that holds nothing but its container files" "holds nothing else" "$A" "$N" --keep-workdir --yes
+
+# ── The question ─────────────────────────────────────────────────────────────
+Q='Containers work in'
+mine; asked $'1\ny' mv "$A" "$N"
+ok "at a terminal mv asks where containers work then, and 1 is that they stay in the project" \
+  eval '[[ "$ASKED" == 0 && "$(gets "$N" SANDBOX_WORKDIR)" == "$A" ]] && has_line "$Q $A now. After the move they can"'
+mine; asked $'2\ny' mv "$A" "$W/box"
+ok "  … 2 mounts the project beside" eval '[[ "$ASKED" == 0 && "$(lenv "$W/box")" == "EXTRA_MOUNTS=\"$A\"" ]] && has_line "$Q"'
+mine; asked $'1\nn' mv "$A" "$N"
+ok "  … and nothing has changed where the last question gets a no" eval '[[ "$ASKED" == 1 ]] && stayed'
+mine; asked 'y' mv "$A" "$N" --keep-workdir
+ok "  … it is not asked with an option" eval '[[ "$ASKED" == 0 ]] && lacks "$Q"'
+mine; asked 'y' mv "$A" "$W/box" --mount-old
+ok "  … nor with the other" eval '[[ "$ASKED" == 0 && "$(lenv "$W/box")" == "EXTRA_MOUNTS=\"$A\"" ]] && lacks "$Q"'
+mine; rm "$A/README"; asked 'y' mv "$A" "$N"
+ok "  … nor where the folder holds nothing else, and goes" eval '[[ "$ASKED" == 0 && ! -e "$A" ]] && lacks "$Q"'
+mine; asked 'y' mv "$A" "$W/dev"
+ok "  … nor where the new folder holds the project, which containers then see in it" \
+  eval '[[ "$ASKED" == 0 && -d "$W/dev/.ai-containers" && -z "$(lenv "$W/dev")" ]] && lacks "$Q"'
+
+# ── A setup that lies in a folder of its own ─────────────────────────────────
+# apart [<value of SANDBOX_WORKDIR>] [<more of sandbox.local.env>]
+apart() {
+  world; A="$W/dev/workspace/bookstore"; PR="$W/dev/bookstore"; mkdir -p "$PR"; printf 'hi\n' > "$PR/README"
+  mkproj "$A" $'IMAGE_NAME=img-a\n' "SANDBOX_WORKDIR=${1:-$PR}"$'\n'"${2-}"; cp "$ENG/projects.conf" "$TMP/conf.before"; BEFORE="$(tree "$A/.ai-containers")"; N="$W/other/box"
+}
+apart; mvrun "$A" "$N" --yes; rc=$?
+ok "a setup in a folder of its own moves to another, and goes on with its project" \
+  eval '[[ "$rc" == 0 && "$(tree "$N/.ai-containers")" == "$BEFORE" && ! -e "$A" && "$(cat "$ENG/projects.conf")" == "$N" ]]'
+ok "  … listing that" hasx "  works in    $PR (SANDBOX_WORKDIR, as before)"
+apart; printf 'notes\n' > "$A/notes"; asked 'y' mv "$A" "$N"
+ok "  … the folder it leaves is not mounted, which no container saw, and nothing is asked" \
+  eval '[[ "$ASKED" == 0 && -f "$A/notes" && "$(tree "$N/.ai-containers")" == "$BEFORE" ]] && lacks "EXTRA_MOUNTS" && lacks "$Q"'
+ln -sfn "$W" "$HOME/w"; apart '~/w/dev/bookstore'; mvrun "$A" "$N" --yes; rc=$?
+ok "  … also where the project is written with ~" eval '[[ "$rc" == 0 && "$(lenv "$N")" == "SANDBOX_WORKDIR=~/w/dev/bookstore" ]]'
+apart '~/w/dev/bookstore'; mvrun "$A" "$PR" --yes; rc=$?; rm -f "$HOME/w"
+ok "  … and back into it" eval '[[ "$rc" == 0 && -z "$(lenv "$PR")" && -f "$PR/.ai-containers/runme.sh" && ! -e "$A" ]]'
+apart "" $'SANDBOX_MODE=open\n'; mvrun "$A" "$PR" --yes; rc=$?
+ok "back into the project, the rest of sandbox.local.env stays" eval '[[ "$rc" == 0 && "$(lenv "$PR")" == SANDBOX_MODE=open ]]'
+apart; refuses "a setup of its own folder is not moved into its project further down" "lies in" "$A" "$PR/box" --yes
+apart; refuses "  … nor to a folder that holds the project" "holds" "$A" "$W/dev" --yes
+apart; refuses "  … --mount-old is refused for it" "in $PR already" "$A" "$N" --mount-old --yes
+apart; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "  … and --keep-workdir says what happens anyway" eval '[[ "$rc" == 0 && "$(tree "$N/.ai-containers")" == "$BEFORE" ]]'
+apart; mkdir -p "$N"; mv "$A/.ai-containers" "$N/.ai-containers"; rmdir "$A"; mvrun "$A" "$N" --yes; rc=$?
+ok "one that was moved by hand is finished without a question" eval '[[ "$rc" == 0 && "$(tree "$N/.ai-containers")" == "$BEFORE" && "$(cat "$ENG/projects.conf")" == "$N" ]]'
+apart @app; refuses "a repo volume as the working folder is refused as before" "SANDBOX_WORKDIR=@app" "$A" "$N" --yes
+
+# ── There and back with the project mounted beside ───────────────────────────
+mine; mvrun "$A" "$W/box" --mount-old --yes; mvrun "$W/box" "$A" --yes; rc=$?
+ok "back into a project that was mounted beside: its entry goes, and the setup is as it was" \
+  eval '[[ "$rc" == 0 && "$(tree "$A/.ai-containers")" == "$BEFORE" && ! -e "$A/.ai-containers/sandbox.local.env" && ! -e "$W/box" && "$(cat "$ENG/projects.conf")" == "$A" ]]'
+ok "  … listing that" hasx "  EXTRA_MOUNTS - $A (the working folder again)"
+mine $'EXTRA_MOUNTS=/x/one\n'; mvrun "$A" "$W/box" --mount-old --yes; mvrun "$W/box" "$A" --yes; rc=$?
+ok "  … another entry stays" eval '[[ "$rc" == 0 && "$(gets "$A" EXTRA_MOUNTS)" == /x/one ]]'
+mine; mvrun "$A" "$W/box" --mount-old --yes; printf 'EXTRA_MOUNTS="%s"\n' "$W/dev" > "$W/box/.ai-containers/sandbox.local.env"
+mvrun "$W/box" "$A" --yes; rc=$?
+ok "  … and so does one for a folder that holds the project" eval '[[ "$rc" == 0 && "$(gets "$A" EXTRA_MOUNTS)" == "$W/dev" ]] && lacks "EXTRA_MOUNTS -"'
+
+# ── Cut short, and run again ─────────────────────────────────────────────────
+# The command that is printed has to give what this run was to give: with --yes alone, the
+# second run would take a setup that was moved by hand, and mount the project beside.
+again() { grep -o './project.sh mv [^;(]*' "$TMP/out" | sed 's/ again.*//' | tail -1; }
+finishes() {  # <what>: the printed command, run as it is with --yes, finishes with the project as working folder
+  local cmd; cmd="$(again)"
+  ( cd "$ENG" && eval "$cmd --yes" ) > "$TMP/out2" 2>&1 < /dev/null; local rc2=$?
+  ok "$1" eval '[[ "$cmd" == *" --keep-workdir"* && "$rc2" == 0 && "$(lenv "$N")" == "$NOTE"$'"'\\n'"'"SANDBOX_WORKDIR=$A" && "$(cat "$ENG/projects.conf")" == "$N" && ! -e "$A/.ai-containers" ]]'
+}
+fake_mktemp
+mine; FAKE_MKTEMP_BAD='.sandbox.local.env.*' FAKE_MKTEMP_HOW=dir mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+rm -f "$TMP/bin/mktemp"; hash -r
+ok "mv --keep-workdir that cannot write the line ends with 1, after the move" eval '[[ "$rc" == 1 && -d "$N/.ai-containers" && "$(cat "$ENG/projects.conf")" == "$A" ]]'
+finishes "  … and the command that it prints finishes it"
+cat > "$TMP/bin/mv" <<'MV'
+#!/usr/bin/env bash
+"$REAL_MV" "$@"; rc=$?
+if [[ -n "${CUT:-}" && "${!#}" == "$CUT" ]]; then kill -TERM "$PPID"; fi
+exit "$rc"
+MV
+REAL_MV="$(PATH="${PATH#"$TMP/bin:"}" command -v mv)"; export REAL_MV; chmod +x "$TMP/bin/mv"; hash -r
+mine; CUT="$N/.ai-containers" mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+rm -f "$TMP/bin/mv"; hash -r
+ok "mv --keep-workdir interrupted right after the move ends with 143" eval '[[ "$rc" == 143 && -d "$N/.ai-containers" ]]'
+finishes "  … and so does the one of an interrupt"
+
+# ── The sets of copies ───────────────────────────────────────────────────────
+# With SANDBOX_COPIES=on the working folder is copied by itself, so there is nothing to mark
+# :copy: the record of each copy names the project, which has not moved.
+withsets() { mine $'SANDBOX_COPIES=on\n'; PA="$(phys "$A")"; mkset "$A" 1 "$PA"; mkset "$A" 3 "$PA"; }
+# goes_on <root> <copy>: the next launch from there takes set 3, and gets the copy that was in it
+goes_on() {
+  local got
+  got="$(launch "$1" 'copies_pick 3; copies_ensure 3 "$1" /workspace/x; printf "%s|%s" "$COPIES_NEW" "$COPIES_PATH"; copies_release' "$PA")"
+  [[ "$got" == "|$2" && -f "$2/file" ]] || { printf '  got: %s (%s)\n' "$got" "$(cat "$TMP/launch.err")"; return 1; }
+}
+withsets; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "mv --keep-workdir takes the sets of copies along, and marks nothing :copy" \
+  eval '[[ "$rc" == 0 && "$(cat "$COP/bookstore/.sets/project")" == "$(phys "$N")/.ai-containers" && "$(cat "$COP/bookstore/.sets/3/original.bookstore")" == "$PA" ]] && lacks ":copy"'
+ok "  … the next launch from there goes on in the same copy" goes_on "$N" "$COP/bookstore/3/bookstore"
+mvrun "$N" "$A" --yes; rc=$?
+ok "  … and so does the one after the way back" eval '[[ "$rc" == 0 ]] && goes_on "$A" "$COP/bookstore/3/bookstore"'
+withsets; mvrun "$A" "$W/box" --keep-workdir --yes; rc=$?
+ok "  … also where the folder of the sets gets another name" eval '[[ "$rc" == 0 && ! -e "$COP/bookstore" ]] && goes_on "$W/box" "$COP/box/3/bookstore"'
+withsets; mvrun "$A" "$W/box" --mount-old --yes; mvrun "$W/box" "$A" --yes; rc=$?
+ok "back from beside, the mark :copy goes with the entry" eval '[[ "$rc" == 0 && "$(lenv "$A")" == SANDBOX_COPIES=on ]] && hasx "  EXTRA_MOUNTS - $A:copy (the working folder again)" && goes_on "$A" "$COP/bookstore/3/bookstore"'
+mine; printf 'EXTRA_MOUNTS=%s:copy\n' "$A" > "$TMP/l"; mkdir -p "$W/box"; mv "$A/.ai-containers" "$W/box/"; cp "$TMP/l" "$W/box/.ai-containers/sandbox.local.env"; printf '%s\n' "$W/box" > "$ENG/projects.conf"
+mvrun "$W/box" "$A" --yes; rc=$?
+ok "  … with a warning where nothing else asks for copies" eval '[[ "$rc" == 0 ]] && has_line "SANDBOX_COPIES=on in sandbox.local.env; without it they work in the folder itself"'
+
+# ── What git has of it ───────────────────────────────────────────────────────
+if command -v git >/dev/null; then
+  source "$TESTS_HERE/lib-git-config.sh"; git_config_isolate "$TMP/gitconfig" || fail "SCAFFOLD: git_config_isolate"
+  G() { git -c user.name=t -c user.email=t@example.invalid -C "$A" "$@"; }
+  mine; G init -q . && G add -A && G commit -qm one || fail "SCAFFOLD: git"
+  mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "mv says beforehand what happens to files that git has" \
+    eval '[[ "$rc" == 0 ]] && hasx "  git         has these files: they show as deleted in $A, and go at everybody else'"'"'s next pull once you commit that"'
+  cmds="$(grep -E '^  git -C ' "$TMP/out")"
+  ( cd / && export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; eval "$cmds" ) > "$TMP/git.out" 2>&1
+  ok "  … and the two commands that it prints commit that, and nothing else" \
+    eval '[[ "$(wc -l <<<"$cmds")" == 2 && -z "$(G status --porcelain)" && "$(G ls-files)" == README ]]'
+  ok "mv of a project that git has nothing of says nothing of it" eval 'mine; mvrun "$A" "$N" --keep-workdir --yes; lacks "  git  "'
+
+  # Into a repository: the next sync would add the line, and a git add -A before that would
+  # take all these files.
+  apart; git init -q "$PR"; mvrun "$A" "$PR" --yes; rc=$?
+  ok "mv into a repository adds the line to its .gitignore, as a sync does" \
+    eval '[[ "$rc" == 0 && "$(grep -cxF /.ai-containers/ "$PR/.gitignore")" == 1 ]] && [[ "$(git -C "$PR" status --porcelain)" == *".gitignore"* && "$(git -C "$PR" status --porcelain)" != *".ai-containers"* ]]'
+  apart; git init -q "$PR"; AI_CONTAINERS_NO_GITIGNORE=1 mvrun "$A" "$PR" --yes; rc=$?
+  ok "  … unless AI_CONTAINERS_NO_GITIGNORE says not to" eval '[[ "$rc" == 0 && ! -e "$PR/.gitignore" ]]'
+else printf 'SKIP: what git has of it (no git here)\n'; fi
+
+# ── What the shell sets ──────────────────────────────────────────────────────
+mine; SANDBOX_WORKDIR=/else mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "mv warns where the shell exports SANDBOX_WORKDIR, which the launcher reads instead" \
+  eval '[[ "$rc" == 0 && "$(lenv "$N")" == *"SANDBOX_WORKDIR=$A" ]] && has_line "WARNING: your shell exports SANDBOX_WORKDIR"'
+
+printf '\n%d failure(s)\n' "$fails"
+exit "$(( fails > 0 ))"

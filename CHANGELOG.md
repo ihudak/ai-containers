@@ -26,6 +26,13 @@ directory.
   answer the question. A script that runs `project-init.sh` without a terminal is not
   asked, and gets what it got before. Your projects stay where they are. See
   `docs/multiple-projects.md`. Case `475-separate-folder-no-launcher` covers it.
+- **`./project.sh mv` can move the container files out of a project that containers go
+  on working in**: `./project.sh mv ~/dev/bookstore ~/dev/workspace/bookstore`, and
+  Enter at the question, or `--keep-workdir`. Until now, containers worked in the new
+  folder afterwards, with the project mounted beside it, and the two could not have one
+  name. That is still there, as the second answer, as `--mount-old`, and with `--yes`
+  alone. Container files that lie in a folder of their own can now be moved too, also
+  back into the project. The sets of copies come along.
 - **`poppler-utils=ON | OFF` installs the tools that read PDFs**: Ubuntu's
   `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages`. It is off by default. Turn it
   on for Shipwright's `/brd-build` with a customer's PDFs, or for a library such as
@@ -98,6 +105,9 @@ directory.
 
 ### Fixed
 
+- **`./project.sh mv` back into a project works.** After `mv` had moved the container
+  files out, it refused to move them back: the project was still in `EXTRA_MOUNTS`, and
+  would have been mounted twice. Now that entry goes, and the listing says so.
 - **Running `project-init.sh` again keeps `SANDBOX_WORKDIR` if it names a folder.**
   It wrote `sandbox.local.env` anew without that line, so that the next container
   worked in the folder of the container files and not in the project. The old file was
