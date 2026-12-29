@@ -2083,6 +2083,23 @@ cmd_mv() {
     if (( arc > 1 )); then printf 'ERROR: no temporary file can be made. Nothing was changed.\n' >&2; exit 1; fi
     (( arc == 1 )) || anew=1
   fi
+  # The other files that git has go along as they are, and run on this machine, or are used by a
+  # launch or a build. A sync brings this engine's in the place of the scripts, and leaves the
+  # rest: so that is said, by name. Only of those that are not this engine's is git asked.
+  local -a scripts=() besides=() engine=()
+  local -A ours=()
+  local x
+  sync_engine_files "$_here" engine
+  for x in "${engine[@]}"; do ours["$x"]=1; done
+  for x in "${engine[@]}"; do
+    case "$x" in sandbox.conf|.gitignore|engine-version) continue ;; esac
+    if [[ -e "$src_dot/$x" || -L "$src_dot/$x" ]] && ! cmp -s "$_here/$x" "$src_dot/$x" && brought "$x"; then scripts+=("$x"); fi
+  done
+  for x in "$src_dot"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/* "$src_dot/container.env"; do
+    [[ -e "$x" || -L "$x" ]] || continue
+    x="${x#"$src_dot/"}"
+    if [[ -z "${ours["$x"]:-}" && "$x" != */custom.txt ]] && (( ${#besides[@]} < 50 )) && brought "$x"; then besides+=("$x"); fi
+  done
   # What the launcher resolves against the launch directory ($PWD, the
   # .ai-containers that moves) would name another directory after the move, or
   # none: a relative EXTRA_MOUNTS entry or pointer. And a working directory other
@@ -2479,6 +2496,15 @@ cmd_mv() {
   if (( rm_old_root )); then printf '  directory   %s (it holds nothing else once .ai-containers is moved)\n' "$t_old"; fi
   if (( ! moved )) && _prj_tracks_dot "$old_root"; then
     printf '  git         has these files: they show as deleted in %s, and go at everybody else'"'"'s next pull once you commit that\n' "$t_old"
+  fi
+  if (( ${#scripts[@]} )); then
+    printf 'WARNING: git has, or can have, %d of the scripts, and they are others than this engine'"'"'s: %s.\n' "${#scripts[@]}" "$(_prj_names "${scripts[@]}")"
+    printf '         They go along as they are, and run on your machine at the next launch. To have this engine'"'"'s in their\n'
+    printf '         place, run this after the move, and before you launch: ./sync-to-projects.sh %s\n' "$q_new"
+  fi
+  if (( ${#besides[@]} )); then
+    printf 'WARNING: git has, or can have, %s file(s) that are not from ai-containers, and that a launch or a build\n' "$( (( ${#besides[@]} < 50 )) && printf '%s' "${#besides[@]}" || printf '50 or more')"
+    printf '         uses: %s. They go along, and a sync leaves them. Look at them before you launch.\n' "$(_prj_names "${besides[@]}")"
   fi
   if (( anew )); then
     printf '  runme.sh    written anew, since %s; the old one goes to a backup beside it (runme.sh.pre-init)\n' "$(_ac_term "$anew_why")"

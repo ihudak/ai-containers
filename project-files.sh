@@ -530,8 +530,8 @@ proj_workdir_of() {
   proj_workdir_said "$1" _po_v && ! _proj_brought "$1" || return 1
   printf -v "$2" '%s' "$_po_v"
 }
-# _proj_brought DOT [NAME] — 0 where git has the file NAME of DOT, sandbox.local.env where
-# none is given, in any repository that it lies in: DOT itself, the folder it is in, or one
+# _proj_brought DOT [NAME] — 0 where git has the file NAME of DOT (tools.d/x.conf, say),
+# sandbox.local.env where none is given, in any repository that it lies in: DOT itself, the folder it is in, or one
 # further up; not the nearest alone, since an agent can make a .git in between. Also where
 # that cannot be known, and where DOT is a link; _proj_brought_why says which. DOT itself can
 # have been moved away by now. sandbox.local.env is to be this machine's alone, but a branch
@@ -576,7 +576,7 @@ _proj_brought() {
               [[ ! "$way${f%/*}/" -ef "${1%/*}/" ]] || return 0
             fi
           done < <(LC_ALL=C sed $'s/\xc5\xbf/s/g; s/\xe2\x84\xaa/k/g; s/\xe2\x80[\x8c-\x8f\xaa-\xae]//g; s/\xe2\x81[\xaa-\xaf]//g; s/\xef\xbb\xbf//g; s/"$//; s,.*/,,' <<<"$_proj_tracked" \
-                     | LC_ALL=C grep -naxiF -- "$name" | LC_ALL=C sed 's/:.*//')
+                     | LC_ALL=C grep -naxiF -- "${name##*/}" | LC_ALL=C sed 's/:.*//')
         fi
       fi
     fi

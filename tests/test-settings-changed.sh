@@ -82,6 +82,8 @@ start; check "  … once" '[[ -z "$said" ]]' "$said"
 printf 'GITHUB_PERSONAL_ACCESS_TOKEN=ghp_secret\n' >> "$DOT/sandbox.local.env"; env_is "${BASE[@]}"; start
 check "  … one that is another too, before a mode that changed" '[[ "$(sed -n 1p <<<"$said")" == "$OTHER" && "$(sed -n 2p <<<"$said")" == *"SANDBOX_MODE was open"* ]]' "$said"
 check "  … and neither its keys nor its values are printed or noted" '! command grep -rq "ghp_secret\|secret-place\|EXTRA_MOUNTS" "$REC" && [[ "$said" != *secret* && "$said" != *EXTRA* ]]' "$said"
+{ long="$(printf 'x%.0s' {1..1000})"; for (( i = 0; i < 1100; i++ )); do printf '# %s\n' "$long"; done; printf 'SANDBOX_MODE=restricted\n'; } > "$DOT/sandbox.local.env"; start; sed -i.bak 's/^SANDBOX_MODE=restricted/SANDBOX_MODE=discovery/' "$DOT/sandbox.local.env"; rm -f "$DOT/sandbox.local.env.bak"; start
+check "  … a change behind a megabyte of comments is seen too" '[[ "$said" == "$OTHER" ]]' "$said"
 rm -f "$DOT/sandbox.local.env"; start
 check "  … one that is gone" '[[ "$said" == "SETTINGS: sandbox.local.env is gone since your last start" ]]' "$said"
 sed -i.bak '/^sandbox.local.env|/d' "$REC"/*; rm -f "$REC"/*.bak; printf '# x\n' > "$DOT/sandbox.local.env"; start

@@ -1142,20 +1142,21 @@ if [[ -n "$clone" ]]; then
   for f in "${engine_names[@]}" sandbox.env sandbox.local.env runme.sh "${_proj_list_dirs[@]/%//custom.txt}" \
            allowlist-domains.txt allowlist-proxy-domains.txt allowlist-cidrs.txt; do form_names["$f"]=1; done
   # First those that do something by lying there: what is in tools.d and services.d is run, in
-  # part as root in the container, and container.env goes into each. Then the rest.
+  # part as root in the container, container.env goes into each, and a build takes a list by its
+  # name for a component that has none here. Then the rest.
   acts=() rest=()
   while LC_ALL=C IFS= read -r -d '' f; do
     f="${f#./}"
     [[ -z "${form_names["$f"]:-}" && "$f" != .agent-blocked/* && "$f" != .agent-discovery/* ]] || continue
     # The backups of these tools, beside the file that each is of.
     case "$f" in runme.sh.pre-*|sandbox.env.pre-*|sandbox.local.env.pre-*|allowlist-*.d/custom.txt.pre-init*) continue ;; esac
-    case "$f" in tools.d/*|services.d/*|container.env) acts+=("$f") ;; *) rest+=("$f") ;; esac
+    case "$f" in tools.d/*|services.d/*|allowlist-*.d/*|container.env) acts+=("$f") ;; *) rest+=("$f") ;; esac
   done < <(cd "$dest" && find . -mindepth 1 ! -type d -print0 | LC_ALL=C sort -z)
   # Each is named that acts, as long as anybody would read that.
   for (( i = 0; i < ${#acts[@]} && i < 100; i++ )); do
     printf '  WARNING: .ai-containers/%s is not from ai-containers, and a launch or a build uses it; it came with the repository, or somebody put it there.\n' "$(LC_ALL=C; printf '%q' "${acts[i]:0:200}")"
   done
-  (( ${#acts[@]} <= 100 )) || printf '  WARNING: … and %d more in tools.d and services.d. Look at these folders before you launch.\n' "$(( ${#acts[@]} - 100 ))"
+  (( ${#acts[@]} <= 100 )) || printf '  WARNING: … and %d more in tools.d, services.d and the folders of the allowlists. Look at these folders before you launch.\n' "$(( ${#acts[@]} - 100 ))"
   for (( i = 0; i < ${#rest[@]} && i < 10; i++ )); do
     printf '  NOTE: .ai-containers/%s is not from ai-containers; it came with the repository, or somebody put it there.\n' "$(LC_ALL=C; printf '%q' "${rest[i]:0:200}")"
   done

@@ -2308,7 +2308,8 @@ settings_dir="${ai_containers_root}/.settings"
 # this machine cannot make one.
 settings_local_sum() {
   local f="$1/sandbox.local.env"
-  if [[ -f "$f" ]]; then head -c 1048576 "$f" 2>/dev/null | ai_containers_sha256 || true
+  # All of it, as the loader reads it: a change behind a bound would be none.
+  if [[ -f "$f" ]]; then ai_containers_sha256 2>/dev/null < "$f" || true
   elif [[ -e "$f" || -L "$f" ]]; then printf 'no file\n'
   else printf 'none\n'; fi
 }

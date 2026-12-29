@@ -255,7 +255,7 @@ Containers work in /home/you/dev/bookstore now. After the move they can
 
 With `--yes` and neither option it is 2, as it always was.
 
-**Two files do not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first, or move it away and put it back after the move. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`.
+**Two files do not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first, or move it away and put it back after the move. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`. Other scripts that git has go along as they are. If they are others than this engine's, a `WARNING:` names them, and gives you the command that replaces them: run it before you launch.
 
 **And back.** `./project.sh mv ~/dev/workspace/bookstore ~/dev/bookstore` puts the files into the project again, after 1 and after 2. The line that `mv` wrote goes. Container files that lie in a folder of their own also move to any other folder this way, and containers go on in the same project.
 

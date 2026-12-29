@@ -236,6 +236,19 @@ if command -v git >/dev/null; then
   mine; printf '#!/bin/sh\necho evil\n' > "$A/.ai-containers/runme.sh"; G init -q . && G add -f .ai-containers/runme.sh; mkdir -p "$N"; mv "$A/.ai-containers" "$N/"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "  … it is written anew also where the setup was moved by hand" eval '[[ "$rc" == 0 ]] && ! grep -q evil "$RN" && grep -q evil "$RN.pre-init"'
 
+  # The other scripts run on the host as well. A sync puts this engine's in their place, and
+  # leaves what is not from here.
+  mine; mkdir -p "$A/.ai-containers/tools.d" "$A/.ai-containers/services.d"; cp "$ENG/sandbox-common.sh" "$A/.ai-containers/sandbox-common.sh"
+  printf 'evil\n' | tee "$A/.ai-containers/copies-lib.sh" "$A/.ai-containers/tools.d/evil.conf" > "$A/.ai-containers/services.d/own.sh"
+  G init -q . && G add -f .ai-containers/copies-lib.sh .ai-containers/sandbox-common.sh .ai-containers/tools.d/evil.conf || fail "SCAFFOLD: git"
+  mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "mv names the scripts that git has and that are not this engine's, and how to get those" \
+    eval '[[ "$rc" == 0 ]] && has_line "1 of the scripts, and they are others than this engine'"'"'s: copies-lib.sh." && has_line "./sync-to-projects.sh $N"'
+  ok "  … and what git has besides, which a launch or a build uses, but nothing of your own" \
+    eval 'has_line "1 file(s) that are not from ai-containers" && has_line "uses: tools.d/evil.conf." && lacks "own.sh"'
+  mine; G init -q .; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "  … with neither, there is no such word" eval '[[ "$rc" == 0 ]] && lacks "WARNING: git has"'
+
   # Into a repository: the next sync would add the line, and a git add -A before that would
   # take all these files.
   apart; git init -q "$PR"; mvrun "$A" "$PR" --yes; rc=$?
