@@ -8,6 +8,34 @@ The `host` group, which mounted `$HOME`'s dot-directories directly, is gone; on 
 
 > The `~/.ai-containers/` directory name is unrelated to the per-project `<project>/.ai-containers/` asset dirs created by `project-init.sh`. They never collide on disk because one lives under `$HOME` and the other under repo roots.
 
+## A launch is refused: `is not the directory it was checked as`
+
+When a container starts, it checks that Docker mounted the very folders that the launcher looked at. If another container puts a different folder in the place of one at that moment, the new container does not start:
+
+```
+ERROR: /workspace/bookstore is not the directory it was checked as (expected …, got …).
+```
+
+**If other containers run,** stop those that can write to this folder, or to a folder above it. Then launch again. If it is refused again, look at the path in the message on your machine: is there a link that you did not make?
+
+**If no other container runs, and the message says `expected last changed at …`,** you are on a Mac, and the check goes by the time when each folder, or something in it, was last changed. Try these steps, one after the other:
+
+1. Launch again. Something can have changed the folder at that very moment.
+2. Restart Docker Desktop, and launch again.
+3. Leave this check out on this machine. Write this line into `.ai-containers/sandbox.local.env`:
+
+   ```
+   SANDBOX_MOUNT_TIME_CHECK=off
+   ```
+
+   The container then starts with a `NOTE:` that its mounts are not verified.
+
+Step 3 can be necessary with *Synchronized file shares* in the settings of Docker Desktop, which gives the container a copy of the folder with times of its own. Nobody of us has Docker Desktop on a Mac. So if you need step 3, please report it, and say how your folders are shared.
+
+**If the launch itself says `is no longer what was checked`,** something changed the way to this folder while the launch looked at it. Launch again. If it is refused again on a Mac, and no other container runs, step 3 helps here, too. Please report it.
+
+**On Windows with WSL,** see [Empty folders in `.git` with Docker Desktop and WSL](security.md#empty-folders-in-git-with-docker-desktop-and-wsl).
+
 ## Linux hosts with SELinux (openSUSE, Fedora)
 
 openSUSE Tumbleweed and Fedora run the Docker daemon with SELinux enabled: `docker info --format '{{json .SecurityOptions}}'` lists `name=selinux`. A container there runs as the SELinux type `container_t`, and that breaks this project in two places:

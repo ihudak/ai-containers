@@ -110,9 +110,22 @@ mounts() {
     esac
     flag="$a"
     [[ -z "${at[$to]:-}" ]] || bad "Duplicate mount point: $to"
-    at[$to]=1
+    at[$to]="$from"
     [[ "$from" != /* || -e "$from" ]] || bad "bind source path does not exist: $from"
   done
+  # On a Mac the container knows each mount by when it, or a thing in it, was last changed (sandbox.sh:
+  # _launcher_entry). So what the launch does after it has written that down must not change one: here it is
+  # compared at the very end, as the container would. Only a Mac has the list.
+  local when things thing now
+  [[ ! -e "${at[/run/ai-launcher]:-/none}/times" ]] || {
+    IFS= read -r -d '' _
+    while IFS= read -r -d '' when && IFS= read -r -d '' things && IFS= read -r -d '' to; do
+      from="${at[$to]:-/none}" now="$(/usr/bin/stat -f %.9Fc "${at[$to]:-/none}")"
+      for thing in ${things//,/ }; do [[ "$now" != "$when" && "$(/usr/bin/stat -f %.9Fc "$from/${thing%=*}" 2>/dev/null)" == "${thing#*=}" ]] && now="$when"; done
+      [[ "$now" == "$when" ]] || bad "the launch wrote down that $to was last changed at $when, and by now it is $now: $from"
+      echo "$to" >> "$FAKE/timed"
+    done
+  } < "${at[/run/ai-launcher]}/times"
 }
 # look <argument>…: what copies_judge hands to `docker run`, on this machine: each copy is
 # laid out under a folder of its own, where the container has it, and copy-judge.sh looks
@@ -1998,7 +2011,7 @@ case_locked() {
   # On a Mac a read-only mount of one file does not hold it: it has another name there
   # (.git/CONFIG), and git on the host puts a new file in its place. So those of a copy are locked
   # on the disk while the container runs.
-  local copy="$SETS/bookstore/1/bookstore/.git" recs="$SETS/bookstore/.sets/1" all signal state was
+  local copy="$SETS/bookstore/1/bookstore/.git" recs="$SETS/bookstore/.sets/1" all signal state was miss f
   if [[ "$OSTYPE" != darwin* ]]; then echo "SKIP: locked: chflags, which only a Mac has"; return; fi
   world; with_submodule
   all="commondir config config.worktree modules/lib/commondir modules/lib/config modules/lib/config.worktree "
@@ -2018,8 +2031,15 @@ done > '$FAKE/done'
 git config --file config user.name x 2> '$FAKE/git-said' && echo "git wrote it" >> '$FAKE/done'
 exit 4
 SESSION
+  rm -f "${FAKE:?}/timed"
   launch SANDBOX_COPIES=on restricted ..
   is "locked: while the container runs, what is read-only one by one is locked, in a submodule too" "$all" "$(cat "$FAKE/locked")"
+  # The lock changes a file, and the container knows it by when it was last changed: the fake docker has
+  # compared (mounts), and here is that it did so for what is mounted from the copy itself.
+  miss=""; for f in .git/commondir .git/config .git/config.worktree .git/modules/lib/commondir .git/modules/lib/config.worktree lib/.git; do
+    grep -qxF -e "/workspace/bookstore-1/$f" "$FAKE/timed" 2>/dev/null || miss+=" $f"
+  done
+  is "locked: and the launch has written down when each of these files was last changed, after the lock" "" "$miss"
   is "locked: nothing gets past it, by any name, and git on this machine does not either" "" "$(cat "$FAKE/done")"
   is "locked: git says so" "error: could not write config file config: Operation not permitted" "$(cat "$FAKE/git-said")"
   is "locked: afterwards nothing is, with no word of it, and the launch ends as its container did" "4 " "$RC $(locks "$copy")$(ls "$recs/locked" 2>/dev/null)"

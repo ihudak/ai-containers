@@ -29,6 +29,19 @@ directory.
   **With copies switched on already,** the next launch in `@name` makes a copy where it
   shared the repository until now. Push what a container has left in the repo volume
   first, or go on sharing it: `SANDBOX_COPIES=specs` or `--no-copies`.
+- **On a Mac with Docker Desktop, a container now checks its mounts at the start.** It
+  already does so on Linux, on Windows with WSL, and on a Mac with Colima: if another
+  container puts a different folder in the place of one while a container starts, that
+  one does not start. The check goes by the numbers that tell folders on a disk apart,
+  and with Docker Desktop on a Mac these do not arrive in the container. There it now
+  goes by the time when each folder, or something in it, was last changed. So it
+  notices a folder in which the other container cannot write, such as your `~/.ssh`, but
+  not always another one in which it can. Nobody has tried it with Docker Desktop itself
+  yet. If that time does not arrive either, a launch prints a `NOTE:` and goes on, as
+  before. If launches are refused although no other container runs, see
+  `docs/troubleshooting.md`: `SANDBOX_MOUNT_TIME_CHECK=off` in `sandbox.local.env` leaves
+  this check out. Case `460-launcher-mount-verified` covers it. The next `./runme.sh`
+  rebuilds the image first.
 - **`./claude-permission-fix.sh` shows which container groups have the permission fix,
   and applies or revokes it.** Claude Code asks for permission in a container even with
   `--dangerously-skip-permissions`, and the documented workaround is a hook in a group's
