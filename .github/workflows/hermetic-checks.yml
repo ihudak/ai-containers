@@ -166,7 +166,8 @@ jobs:
       # tests/test-mutations.sh detects and fails on (it needs a git work tree
       # for `git apply --check`). rsync is needed by the project-init tests.
       - name: Install git and rsync
-        run: apt-get update -qq && apt-get install -y -qq git rsync ca-certificates
+        # jq: without it the tests of claude-permission-fix.sh, and a few others, are skipped.
+        run: apt-get update -qq && apt-get install -y -qq git rsync jq ca-certificates
 
       - uses: actions/checkout@v7
         with:

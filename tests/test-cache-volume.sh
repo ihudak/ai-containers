@@ -339,6 +339,14 @@ check "  only its qmd" "qmd" "$(tail -1 "$Q")"
 has_pair "$Q" --network none && pass "  with no network" || fail "  the qmd copy has a network"
 grep -qF 'Copying group "src"'"'"'s qmd index into the docker volume ai-containers-cache-newg' "$ERR" \
   && pass "  said so" || fail "  not said ($(tr '\n' ' ' < "$ERR"))"
+# The permission fix, which the group copy carries too: a real launch says so, and goes on
+# (tests/test-group-lifecycle.sh has the rest of it).
+mkdir -p "$HOME/.ai-containers/src/.claude"
+printf '%s\n' '{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"echo '\''{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'\''"}]}]}}' \
+  > "$HOME/.ai-containers/src/.claude/settings.json"
+AI_CONTAINER_GROUP=fixg AI_CONTAINER_GROUP_INIT=from:src lrun
+check "from:src with the permission fix: the launch goes on, and says so once" "0|1" \
+  "$RC|$(grep -cxF 'NOTE: group fixg was copied with the Claude Code permission fix, which approves every permission request. To remove it: ./claude-permission-fix.sh revoke fixg' "$ERR")"
 # Its host .cache/qmd, which the group copy carries too, follows: the volume's first.
 rm -rf "$LVOLS" "$HOME/.ai-containers/newg"
 mkdir -p "$HOME/.ai-containers/src/.cache/qmd"; printf old > "$HOME/.ai-containers/src/.cache/qmd/index"
