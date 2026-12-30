@@ -171,6 +171,16 @@ is "  … and no answer where neither says it, or not that exactly" " 1; 1; 1; 1
 mkdir "$TMP/numbered"; got="$(cd "$TMP" && "$BASH" -c 'source "$1/sandbox-common.sh"; for f in "$2/numbered" "$2/no-such" numbered; do _ac_held_id "$f"; echo ": $?"; done' _ "$E" "$TMP")"
 [[ "$got" =~ ^[0-9]+\ [0-9]+$'\n: 0\n: 1\n: 1'$ ]] && pass "a folder's numbers: none, and a failure, where it cannot be entered or has no whole path" || fail "a folder's numbers: none, and a failure, where it cannot be entered or has no whole path: $got"
 
+# A script that a container gets is a copy that nobody writes to, and that is what was read.
+mkdir "$P/taken"; is "a script taken for a container: read-only for all" "0 -r--r--r--" \
+  "$(held '_ac_take "$1" "$_ac_script_dir_id" "$PWD/taken" repo-git-reset.sh; echo "$? $(ls -l taken/repo-git-reset.sh | cut -c1-10)"')"
+is "  … and a copy that is not what was read, as on a full disk, is none" "$E/repo-git-reset.sh: nothing can be written to $P/taken2 1" \
+  "$(mkdir "$P/taken2"; held 'cat() { echo other; }; _ac_take "$1" "$_ac_script_dir_id" "$PWD/taken2" repo-git-reset.sh; echo " $?"')"
+# The label for the files alone: the folder is another one by then, and that has its own status.
+is "an image's files against another folder: that is said, and is no answer" "ERROR: $E is another folder than at the start. See what stands there. 2" \
+  "$(held 'docker() { printf "%064d <no value>\n" 0; }; mv "$1" "$1.was"; mkdir "$1"; ai_containers_provenance_warn img "$1"; echo "$?"' | tr '\n' ' ' | sed 's/ $//')"
+engine
+
 # The digests: from inside, as for this very folder, and by the path, as for any other one.
 engine
 cat > "$TMP/both" <<'BOTH'
