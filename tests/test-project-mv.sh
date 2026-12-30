@@ -134,15 +134,15 @@ ok "  … leaving one launched from elsewhere in the old root, which stays where
 # new place seeds a fresh one. One a launch is still seeding refuses mv.
 world
 A="$W/alpha"; mvproj "$A"; N="$W/beta"; nv="$(wcname app "$N/.ai-containers")"
-mkdir -p "$HOME/.ai-containers/.seeding/unknown"
-printf '999999 12345\n' > "$HOME/.ai-containers/.seeding/unknown/$OLDWC"
+mkdir -p "$HOME/.ai-containers/.seeding/this-docker"
+printf '999999 12345\n' > "$HOME/.ai-containers/.seeding/this-docker/$OLDWC"
 mvrun "$A" "$N" --yes; rc=$?
 ok "PRJ-32 mv does not carry a working copy whose seeding never finished, and says why" \
   bash -c '[ "$1" = 0 ] && [ ! -d "$2/$3" ] && [ -d "$2/$4" ] \
            && grep -qF "  working copy $4 (app) — stays: its seeding was cut short" "$5"' _ "$rc" "$VOLS" "$nv" "$OLDWC" "$TMP/out"
 world
 A="$W/alpha"; mvproj "$A"; N="$W/beta"
-( source "$P" && _seed_proc "$$" ) > "$HOME/.ai-containers/.seeding/unknown/$OLDWC"
+( source "$P" && _seed_proc "$$" ) > "$HOME/.ai-containers/.seeding/this-docker/$OLDWC"
 mvrun "$A" "$N" --yes; rc=$?
 ok "PRJ-32 mv refuses while a launch is seeding a working copy it would carry" \
   bash -c '[ "$1" != 0 ] && [ -d "$2/$3" ] && [ -d "$4/.ai-containers" ] \

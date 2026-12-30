@@ -98,7 +98,7 @@ export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
 # FAKE_PS_FAIL every `ps` (=ancestor: only the one with an ancestor= filter;
 # =project: only the one for the label below),
 # and FAKE_DOCKER_DOWN every call. The seed image is
-# there unless FAKE_NO_SEED, which also fails `build`; `info` says nothing, so no
+# there unless FAKE_NO_SEED, which also fails `build`; `info` says that this Docker's id is this-docker, and nothing else, so no
 # SELinux option is chosen. A volume's files are its `data` directory: a `run`
 # whose script is an rsync copies /src's to /dst's, and one with --dry-run prints
 # a change line when they differ; FAKE_COPY_BAD makes the copy add a file the
