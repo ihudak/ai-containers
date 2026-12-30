@@ -24,7 +24,8 @@ fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (expected '$2', got '$3')"; fi; }
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+TMP_OWNER="$BASHPID"   # p_timeout forks (tests/test-exit-trap-ownership.sh)
+trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && rm -rf "$TMP"' EXIT
 FAKE_HOME="$TMP/home"; mkdir -p "$FAKE_HOME/.ai-containers"
 
 FAKE_VOLUMES_DIR="$TMP/fake-volumes"; mkdir -p "$FAKE_VOLUMES_DIR"

@@ -29,7 +29,8 @@ is() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (expected: $2; got: 
 has() { if [[ "$2" == *"$3"* ]]; then pass "$1"; else fail "$1 (no \"$3\" in: $2)"; fi; }
 
 SCRATCH="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
-trap 'rm -rf "$SCRATCH"' EXIT
+SCRATCH_OWNER="$BASHPID"   # p_timeout forks (tests/test-exit-trap-ownership.sh)
+trap '[[ "$BASHPID" == "$SCRATCH_OWNER" ]] && rm -rf "$SCRATCH"' EXIT
 TMP="$(p_realdir "$SCRATCH")"
 [[ -n "$TMP" && "$TMP" != / ]] || { printf 'SCAFFOLD-FAILED: no temporary folder\n'; exit 1; }
 # The script's own temporary files, so that what it leaves there is seen.
