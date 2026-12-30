@@ -2022,6 +2022,11 @@ cmd_mv() {
     printf 'ERROR: "%s" holds a . or .. where it does not exist yet; give it without them.\n' "$(_ac_term "$narg")" >&2
     exit 1
   fi
+  # As it was typed too: a $( ) takes line breaks off at the end.
+  if [[ "$new_root$narg" == *$'\n'* || "$new_root" == *$'\r' ]] || [[ "$narg" != /* && "$PWD" == *$'\n'* ]]; then
+    printf 'ERROR: %s has a line break in it, or ends in a CR, which projects.conf cannot hold. Nothing was changed.\n' "$(_prj_q "$narg")" >&2
+    exit 1
+  fi
   new_dot="${new_root%/}/.ai-containers"
   # Registered already, in any spelling: that line is kept, never doubled.
   local new_line=""

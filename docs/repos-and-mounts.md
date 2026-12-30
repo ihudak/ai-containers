@@ -44,6 +44,8 @@ The value opens only when the opening quote stands alone (`EXTRA_MOUNTS="` and n
 
 `project-init.sh` writes `EXTRA_MOUNTS` this way whenever you give it two or more mounts. To convert the projects you already have, run `./multiline-env.sh` from this repository (`--dry-run` shows the change first). It rewrites the one-line `EXTRA_MOUNTS`, `REPOS` and `PREVIEW_PORTS` in each registered project's `sandbox.local.env`, keeps every other line, and backs the old file up as `sandbox.local.env.pre-multiline`. It skips a project whose `.ai-containers/` copy of the engine is too old to read the new layout, so run `./sync-to-projects.sh` first. It never touches `sandbox.env`: that file is shared, and a teammate on an older engine would read a multi-line list as a bare `"`.
 
+**Not the whole `/tmp`.** A launch refuses to give a container `/tmp`, or the folder that `TMPDIR` names, to write to, and also a folder that holds one of them: programs on your computer keep files there that they use again. Name the folder in it that the container needs, or use `/tmp:ro`.
+
 > **macOS performance note.** `EXTRA_MOUNTS` (and a host-path positional argument) are host **bind mounts**. On macOS, Docker runs inside a Linux VM and host directories are shared over a virtualized filesystem (virtiofs), which adds a large per-syscall penalty — metadata operations can be ~30–50× slower than native in-VM storage. For small or occasionally-read directories this is fine. For **large repositories that agents scan heavily** (reading thousands of files), use **repo volumes** instead — see the next section. On Linux the bind-mount penalty does not apply.
 
 ## Shared repo volumes (native speed) — `repo.sh` and `REPOS`

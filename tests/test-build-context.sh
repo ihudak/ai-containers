@@ -97,6 +97,15 @@ for line in 'COPY lnk/in /x/' 'COPY lnk/. /x/' 'COPY deep/l*/in /x/'; do
   engine; mkdir "$TMP/project/away" "$E/deep"; echo in > "$TMP/project/away/in"; ln -s ../away "$E/lnk"; ln -s ../../away "$E/deep/lnk"
   echo "$line" >> "$E/Dockerfile"; ended "$line, a link on the way" lnk
 done
+# One that comes right after the look, before tar goes there: find is the last that looks.
+mkdir "$TMP/late"; printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in *-quit*) mv "%s" "%s"; ln -s ../away "%s" ;; esac\nexit $rc\n' \
+  "$(type -P find)" "$E/deep" "$E/was" "$E/deep" > "$TMP/late/find"; chmod +x "$TMP/late/find"
+for line in 'COPY deep/in /x/' 'COPY deep/er /x/' 'COPY dee*/in Dockerfile.seed /x/'; do
+  engine; mkdir -p "$TMP/project/away/er" "$E/deep/er"; echo theirs | tee "$TMP/project/away/in" > "$TMP/project/away/er/in"; echo mine | tee "$E/deep/in" > "$E/deep/er/in"
+  echo "$line" >> "$E/Dockerfile"; PATH="$TMP/late:$PATH" direct
+  [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"deep is another folder by now"* && -L "$E/deep" && -z "$LEFT" ]] && pass "$line, and a link on the way right after the look: no build, and it is named" || fail "$line, and a link on the way right after the look: no build, and it is named: $RC $(cat "$SEEN/context/deep/in" "$SEEN/context/deep/er/in" 2>/dev/null) $LEFT $OUT"
+  [[ ! -L "$E/deep" ]] || rm "$E/deep"
+done
 # has <name>…: those of them that docker got.
 has() { ( cd "$SEEN/context" 2>/dev/null && for n in "$@"; do [[ ! -e "$n" ]] || printf '%s;' "$n"; done ); }
 # Lines that people can add. What is not there is docker's to say, and nothing from outside comes along.
@@ -129,10 +138,12 @@ is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;c.x;.do
 engine; echo out > "$TMP/project/outside"; mkdir "$E/deep"; for f in x.y deep/.y deep/z; do echo "$f" > "$E/$f"; done
 printf 'COPY .* /x/\nCOPY ./deep/./.* /x/\n' >> "$E/Dockerfile"; direct
 is "names with a dot in front by a pattern: those, and no folder above" "0 .dockerignore;deep/.y;" "$RC $(has .dockerignore deep/.y deep/z x.y sandbox.sh outside .ai-containers)"
-for line in 'COPY dee*/. /x/' 'COPY dee*/./ /x/' 'COPY ./deep/. /x/'; do
-  engine; mkdir "$E/deep"; echo z > "$E/deep/z"; echo "$line" >> "$E/Dockerfile"; direct
-  is "$line: that folder" "0 deep/z;" "$RC $(has deep/z sandbox.sh)"
+for line in 'COPY dee*/. /x/' 'COPY dee*/./ /x/' 'COPY ./deep/. /x/' 'COPY deep//./z /x/' 'COPY ./deep/./z deep/z Dockerfile.seed /x/'; do
+  engine; mkdir "$E/deep"; echo z > "$E/deep/z"; chmod 640 "$E/deep/z"; echo "$line" >> "$E/Dockerfile"; direct
+  is "$line: that is there, with its mode" "0 deep/z; 640" "$RC $(has deep/z sandbox.sh) $(p_stat_mode "$SEEN/context/deep/z" 2>/dev/null)"
 done
+engine; mkdir -p "$E/a/b/c"; for f in a/x a/b/c/y a/b/c/z; do echo "$f" > "$E/$f"; done; echo 'COPY a/b/c/y a/b/*/z /x/' >> "$E/Dockerfile"; direct
+is "names further down, and nothing beside them" "0 a/b/c/y;a/b/c/z;" "$RC $(has a/x a/b/c/y a/b/c/z sandbox.sh)"
 # Where the line does not say it plainly, all goes that .dockerignore does not name; links as they are.
 for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'COPY ["a.x", "/x/"]' 'COPY "a.x" /x/' "COPY 'a.x' /x/" 'COPY [ab].x /x/' 'COPY a\.x /x/' \
   'RUN --mount=type=bind,target=/m ls /m' 'RUN --mount=target=/m ls /m' 'RUN --mount=type=cache,target=/c --mount=type=bind,source=a.x,target=/y ls' \

@@ -1463,9 +1463,9 @@ eval "real$(declare -f _launch_copies_make)"; _launch_copies_make() { eval "real
   refused "turned_meanwhile: a link when the path is resolved" "$HOME_DIR/private/specs) led somewhere else when the launch resolved it than it" "refusing the launch"
   nothing_made "turned_meanwhile: and nothing of that is copied"
 
-  # Where no number tells one folder from another.
+  # Where no number tells one folder from another, from the start on.
   world
-  in_the_launcher '_launcher_dev_ino() { return 1; }; _ac_dev_ino() { return 1; }'
+  in_the_launcher '_launcher_dev_ino() { return 1; }; _ac_dev_ino() { return 1; }; _ac_script_dir_id=""'
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   refused "turned_meanwhile: a system that does not say which folder it is" "ERROR: which folder $DEV/specs is cannot be told for sure" "Nothing is copied; refusing the"
   nothing_made "turned_meanwhile: and nothing is copied then"

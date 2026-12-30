@@ -760,10 +760,11 @@ warn_android_sdk_arch() {
 # there is docker's to name. With a quote, a variable, a list, the whole folder, a RUN's mount of anything but
 # a secret, a cache, a tmpfs, ssh or another stage, all goes that .dockerignore does not name.
 _build_context() (
-  to="$1" n="" f="" bad="" text="" all="" names=() found=()
+  to="$1" n="" f="" bad="" text="" all="" names=() found=() below=()
   no() { printf 'ERROR: %s. No image is built.\n' "$1" >&2; exit 1; }
   shopt -s dotglob nullglob
   _ac_in_dir "$script_dir" || exit 1
+  here="$(pwd -P)"
   [[ -f ./Dockerfile && ! -L ./Dockerfile ]] || no "Dockerfile is a link, or not there"
   # One name a line. Not what comes out of another stage, from the network, or stands in the Dockerfile itself.
   # shellcheck disable=SC2016  # awk's
@@ -784,11 +785,11 @@ _build_context() (
     while [[ "$n" == ./* || "$n" == /* ]]; do n="${n#.}" n="${n#/}"; done
     n="${n%/}"
     case "/$n/" in //|/./|*'**'*) all=1; continue ;; */../*) continue ;; esac
+    n="$n/"; while [[ "$n" == *//* || "$n" == */./* ]]; do n="${n/\/.\///}" n="${n/\/\///}"; done; n="${n%/}"
     found=()
     # By the shell itself: `compgen -G` leaves names with a dot in front out before bash 5.3. And `.*` is `.` and
     # `..` too before 5.2, which docker never means. awk's words have no blanks in them.
     if [[ "$n" == *[*?]* ]]; then
-      n="$n/"; while [[ "$n" == */./* ]]; do n="${n/\/.\///}"; done; n="${n%/}"
       for f in $n; do case "/$f/" in */./*|*/../*) ;; *) found+=("$f") ;; esac; done
     elif [[ -e "./$n" || -L "./$n" ]]; then found=("$n"); fi
     names+=(${found[@]+"${found[@]}"})
@@ -803,10 +804,24 @@ _build_context() (
     for n in "${names[@]}"; do while [[ -z "$bad" && "$n" == */* ]]; do n="${n%/*}"; [[ ! -L "./$n" ]] || bad="./$n"; done; done
     [[ -n "$bad" ]] || bad="$(find "${names[@]/#/./}" ! -type f ! -type d -print -quit)" || no "what the Dockerfile copies cannot be looked through"
     [[ -z "$bad" ]] || no "$(_ac_term "${bad#./}") is a link, or something else that is no file"
+    # tar takes a link for a link in the last place, and follows one on the way, which can be there by now. So
+    # what lies further down is taken in its own folder, which has to be the one with that very path.
+    found=("${names[@]}") names=()
+    for n in "${found[@]}"; do if [[ "$n" == */* ]]; then below+=("$n"); else names+=("$n"); fi; done
   fi
   names+=(Dockerfile); [[ ! -e ./.dockerignore ]] || names+=(.dockerignore)
   # A Mac's tar would bring files of its own for attributes.
-  COPYFILE_DISABLE=1 tar -cf - "${names[@]/#/./}" | ( cd -- "$to" && tar -xpf - ) || no "what the build takes cannot be copied to $(_ac_term "$to")"
+  export COPYFILE_DISABLE=1
+  not_copied="what the build takes cannot be copied to $(_ac_term "$to")"
+  tar -cf - "${names[@]/#/./}" | ( cd -- "$to" && tar -xpf - ) || no "$not_copied"
+  for n in ${below[@]+"${below[@]}"}; do
+    f="${n%/*}" n="${n##*/}"
+    (
+      cd -P -- "./$f" 2>/dev/null && f_id="$(_ac_dev_ino .)" && [[ "$(_ac_held_id "$here/$f")" == "$f_id" ]] \
+        || no "$(_ac_term "$f") is another folder by now, or a link"
+      mkdir -p -- "$to/$f" && tar -cf - "./$n" | ( cd -- "$to/$f" && tar -xpf - ) || no "$not_copied"
+    ) || exit 1
+  done
 )
 # _build_from_copy <argument>…: docker build with these, and such a folder of this run's behind them, which is
 # gone at every end but a SIGKILL.
@@ -878,7 +893,7 @@ build_image() {
   _build_from_copy "${build_args[@]}" -t "$build_image_name"
   # The id the image carries, with its path, for another project's build to name
   # (ENV-8).
-  ai_containers_project_record "$(cd "$script_dir" && pwd -P)"
+  ai_containers_project_record "$(_ac_dir_real "$script_dir")"
 
   # Only after a successful build: clean up the image it replaced.
   local new_image_id
