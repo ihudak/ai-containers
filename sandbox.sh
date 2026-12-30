@@ -11513,6 +11513,7 @@ _launch_copies_wanted() {
 # _launch_copies_choose <number>: what is to be copied, into _copied_from and _copied_at: what
 # SANDBOX_COPIES names, the marked entries, and with --copy <number> what that set has a
 # copy of already. One original is copied once, whatever names it, and has one place.
+# shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _launch_copies_choose() {
   local i specs="" there="" registered="it is a registered repository (@name), and those are not copied"
   local _br_src _br_dst _br_opts
