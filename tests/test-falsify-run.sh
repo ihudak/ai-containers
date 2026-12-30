@@ -2547,6 +2547,13 @@ falsify_main "\$@"
 exit \$?
 EOF
 lst_run notree "LST_RUNNER=$TMP/run-notree.sh" -- --jobs 4 "${lst_all[@]}"
+# Three tests and --timeout 5: 15 seconds for the set. Its second baseline takes five and more.
+clk=("FX_SLOW=$LST_2" 'FX_SLOW2=c[0-9]+\.n')
+lst_run clock.fits "${clk[@]}" FX_SLOW_S=5 FX_SLOW2_S=17 -- --jobs 2 --controls 1 --stop-at-kill --timeout 5
+lst_run clock.over "${clk[@]}" FX_SLOW_S=2 FX_SLOW2_S=90 -- --jobs 2 --controls 1 --stop-at-kill --timeout 2
+CONF_LST2="$(conf lst2 "fixture-lib.sh|EXECUTED-WHOLE|$LST_SET"$'\n''fixture-sel.sh|EXECUTED-PARTIAL|test-fx-sel-one.sh|sel_one')"
+lst_run clock.two "FX_SLOW=$LST_2" FX_SLOW_S=5 "LST_CONF=$CONF_LST2" -- --jobs 2 --controls 0 --stop-at-kill --timeout 5
+lst_run clock.set "${clk[@]}" FX_SLOW_S=2 FX_SLOW2_S=90 FALSIFY_TEST_CLOCK=0 -- --jobs 2 --controls 1 --stop-at-kill --timeout 2
 wait
 
 lst_see plain
@@ -2654,6 +2661,48 @@ grep -q "^NOTE|test-clocks|fixture-lib.sh|.*test-fx-role.sh=$slow_c\$" <<< "$FX_
   && pass "  … and its clock is five times that" || fail "  … expected $slow_c — got: $(grep '^NOTE|test-clocks|' <<< "$FX_OUT")"
 blind_c="$(sed -n 's/^NOTE|test-clocks|fixture-lib.sh|.*test-fx-0blind.sh=\([0-9]*\).*/\1/p' <<< "$FX_OUT")"
 (( ${blind_c:-0} >= 12 )) && pass "  … and no clock is below --timeout" || fail "  … test-fx-0blind.sh has a clock of ${blind_c:-none} s"
+
+# THE SET'S CLOCK leaves room for what the set takes here and for one test's own clock.
+lst_see clock.fits
+set_c="$(sed -n 's/^NOTE|set-clock|fixture-lib.sh|\([0-9]*\)s, not 15s: .*/\1/p' <<< "$FX_OUT")"
+# By the run's own records: both baselines' times, and the longest clock of a test.
+b1="$(sed -n 's/^BASELINE|.*|PASS|\([0-9]*\)$/\1/p' <<< "$FX_OUT")"
+b2="$(sed -n 's/^NOTE|stop-at-kill|.*freshly seeded tree, \([0-9]*\)ms;.*/\1/p' <<< "$FX_OUT")"
+c_max="$(sed -n 's/^NOTE|test-clocks|fixture-lib.sh|//p' <<< "$FX_OUT" | tr ' ' '\n' | sed 's/.*=//' | sort -n | tail -1)"
+if [[ "$b1|$b2|$c_max" =~ ^[0-9]+\|[0-9]+\|[0-9]+$ ]] && (( b2 > b1 )); then
+  check "a set whose baselines show that it needs more than its clock gets that: one and a half times the slower, the second here, and a test's own clock" \
+    "$(( (b2 * 3 / 2 + 999) / 1000 + c_max ))" "$set_c"
+else
+  fail "a set that needs more than its clock — the records: first baseline ${b1:-none} ms, second ${b2:-none} ms, longest clock ${c_max:-none} s"
+fi
+check "  … a control that takes longer than the old clock and less than the new one passes, on its first attempt" \
+  "0|1|0" "$FX_RC|$(grep -c '^CONTROL|PASS|' <<< "$FX_OUT")|$(grep -c '^NOTE|control-retried|' <<< "$FX_OUT")"
+(( "$(sed -n 's/^CONTROL|PASS|.*|\([0-9]*\)$/\1/p' <<< "$FX_OUT")" > 15000 )) && pass "  … having taken longer than the old one" \
+  || fail "  … it took no longer than the old one: $(grep '^CONTROL|' <<< "$FX_OUT")"
+lst_see clock.two
+check "  … and the next target's clock is its own again: one test, five seconds" "0|1|1" \
+  "$FX_RC|$(grep -c '^NOTE|set-clock|fixture-lib.sh|[0-9]*s, not 15s' <<< "$FX_OUT")|$(grep -c '^NOTE|set-clock|fixture-sel.sh|[0-9]*s, not 5s' <<< "$FX_OUT")"
+for how in over set; do
+  lst_see "clock.$how"
+  check "one that takes longer than its clock is stopped, tried once more, and voids the run as ever ($how)" \
+    "1|1|1|CONTROLS|1|1" "$FX_RC|$(grep -c '^CONTROL|FAIL|.*timeout' <<< "$FX_OUT")|$(grep -c '^NOTE|control-retried|' <<< "$FX_OUT")|$(grep '^CONTROLS|' <<< "$FX_OUT")"
+  ms="$(sed -n 's/^CONTROL|FAIL|.*|\([0-9]*\)$/\1/p' <<< "$FX_OUT")"
+  (( ${ms:-99999} < 60000 )) && pass "  … long before the test would have ended ($ms ms)" || fail "  … it ran ${ms:-for an unknown number of} ms"
+done
+set_clock_of() {   # <the tests' clocks> <ms of the slower baseline> → fr_set_clock for the set of three, --timeout 120
+  ( set +u
+    # shellcheck source=/dev/null
+    source "$RUN" >/dev/null 2>&1
+    # shellcheck disable=SC2034  # read by the functions of run.sh
+    FR_TIMEOUT=120 FR_RA_CLOCKS="$1"
+    printf '%s, ' "$(fr_set_clock "$LST_SET" "$2")"
+    # shellcheck disable=SC2034
+    FR_SET_CLOCK="$(fr_set_clock "$LST_SET" "$2")"
+    fr_effective_timeout "$LST_SET" )
+}
+check "the set's clock: one and a half times the baseline and the longest clock of a test" "1540, 1540" "$(set_clock_of 'a.sh=120 b.sh=790 c.sh=415' 500000)"
+check "  … rounded up to a second" "1541, 1541" "$(set_clock_of 'a.sh=120 b.sh=790 c.sh=415' 500001)"
+check "  … and today's where that is enough" ", 360" "$(set_clock_of 'a.sh=120 b.sh=120 c.sh=120' 160000)"
 
 check "both baselines get twice the set's clock, since they run beside each other, and nobody else does" "60 60 30" "$( set +u
   # shellcheck source=/dev/null

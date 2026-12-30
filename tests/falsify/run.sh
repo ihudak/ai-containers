@@ -186,6 +186,9 @@
 #              the baselines and the coverage pass, which every slice pays again.
 #   NOTE|test-clocks|<target>|<test>=<s> ...   each test's own clock, from
 #              the baseline (FALSIFY_TEST_CLOCK=0: none).
+#   NOTE|set-clock|<target>|<s>s, not <s>s: <why>   the clock of the whole set for
+#              this target's mutants and controls, where --timeout times the
+#              set's size is less than its baselines showed that it needs here.
 #   NOTE|test-clock|<identity>|<test> (<s>s)   the test whose own clock stopped
 #              this mutant's oracle.
 #   NOTE|stop-at-kill|<target>|<detail>   --stop-at-kill: this target's mutants
@@ -588,6 +591,7 @@ FR_TIMEOUT="${FALSIFY_TIMEOUT:-60}"
 FR_TEST_CLOCK="${FALSIFY_TEST_CLOCK:-1}"
 [[ "$FR_TEST_CLOCK" == 0 ]] || FR_TEST_CLOCK=1
 FR_RA_CLOCKS=""   # this target's "<test>=<seconds> ...", once its baseline is in
+FR_SET_CLOCK=""   # this target's set clock, where --timeout times its size is too little (fr_set_clock)
 FR_RA_TIMES=""    # where the baseline records each test's time
 FR_RA_ORDER=""    # --stop-at-kill: this target's tests quickest first, once a baseline proved that order green
 FR_TARGET=""
@@ -1130,8 +1134,25 @@ falsify_watch_until() {   # <pid> <seconds> → 0 the pid went away first, 1 the
 # ceiling. The clock was the binding constraint, not the load — halving --jobs
 # moved the run from four failed controls to two, raising the clock moved it to
 # zero.
+#
+# AND NEVER LESS THAN THE SET NEEDS WHERE IT RUNS. The size of a set says little
+# about its time: project.sh's six tests take 8 minutes for a clock of 12, a
+# control beside three mutants took 675 s of its 720 (2026-12-30), and the clock
+# of its slowest test, 790 s, could not fire before the set's. What such a clock
+# stops is a slow runner, not a hang. So once a target's baselines are in, its
+# mutants and controls get at least one and a half times the slower of them (what
+# a run beside others takes) and the longest clock of one test, so that a test
+# that hangs is stopped by its own, wherever in the set it stands. fr_set_clock gives that where it is
+# more, and nothing where --timeout times the size is enough.
+fr_set_clock() {   # <oracle-set> <its slower green baseline, in ms> → seconds, or nothing
+  local longest need
+  longest="$(tr ' ' '\n' <<< "$FR_RA_CLOCKS" | sed 's/.*=//' | sort -n | tail -1)"
+  need=$(( ($2 * 3 / 2 + 999) / 1000 + ${longest:-0} ))
+  (( need <= $(fr_effective_timeout "$1") )) || printf '%s' "$need"
+}
 fr_effective_timeout() {   # <oracle-set> → seconds
   local oracle="$1" n
+  if [[ -n "$FR_SET_CLOCK" ]]; then printf '%s' "$FR_SET_CLOCK"; return 0; fi
   n="$(printf '%s' "$oracle" | tr ',' '\n' | grep -c .)"
   (( n > 0 )) || n=1
   printf '%s' "$(( FR_TIMEOUT * n ))"
@@ -3114,7 +3135,7 @@ falsify_main() {
     # An oracle that is not green on the UNMUTATED tree cannot distinguish
     # anything: every mutant would be reported KILLED. rc=2 is named for what
     # it is, because that is what a misspelled oracle looks like.
-    FR_RA_CLOCKS=""; FR_RA_ORDER=""; FR_RA_TIMES="$FR_OUT/times.$i"; rm -f "$FR_RA_TIMES"
+    FR_RA_CLOCKS=""; FR_SET_CLOCK=""; FR_RA_ORDER=""; FR_RA_TIMES="$FR_OUT/times.$i"; rm -f "$FR_RA_TIMES"
     # The order known beforehand: "" without --stop-at-kill, for a set of one, and
     # where test-times.conf knows less than half of its tests. Then one after the other.
     local listed="" cover_rc=0
@@ -3186,6 +3207,7 @@ falsify_main() {
       continue
     fi
     printf 'BASELINE|%s|%s|PASS|%s\n' "$target" "$oracle" "$FALSIFY_MS"
+    local slower_ms="$FALSIFY_MS"
     if (( FR_SELECT )); then
       if [[ -n "$listed" ]]; then cat "$FR_OUT/cover.notes"
       else fr_cover_target "$target" "$oracle" || cover_rc=1; fi
@@ -3243,6 +3265,7 @@ falsify_main() {
             falsify_verdict "$FALSIFY_RC" "$FR_OUT/baseline.order.log" "$FALSIFY_TIMED_OUT"
           fi
           if [[ "$FALSIFY_VERDICT" == SURVIVED ]]; then
+            (( FALSIFY_MS <= slower_ms )) || slower_ms="$FALSIFY_MS"
             how="quickest first: $ord (${listed:+by test-times.conf, }green in that order on a freshly seeded tree, ${FALSIFY_MS}ms; the controls run in it too)"
           else
             FR_RA_ORDER=""
@@ -3275,6 +3298,12 @@ falsify_main() {
     # mutant list came back empty.
     n_mut="$(grep -c . "$mutants" 2>/dev/null)"; n_mut="${n_mut:-0}"
     set_clock="$(fr_effective_timeout "$oracle")"
+    FR_SET_CLOCK="$(fr_set_clock "$oracle" "$slower_ms")"
+    if [[ -n "$FR_SET_CLOCK" ]]; then
+      printf 'NOTE|set-clock|%s|%ss, not %ss: its slower baseline took %ss here, and a test may take its own clock\n' \
+        "$target" "$FR_SET_CLOCK" "$set_clock" "$(( slower_ms / 1000 ))"
+      set_clock="$FR_SET_CLOCK"
+    fi
     ctl_at=""
     if (( FR_CONTROLS > 0 && n_mut > 0 )); then
       for (( ci = 1; ci <= FR_CONTROLS; ci++ )); do
