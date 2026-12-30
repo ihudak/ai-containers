@@ -1882,6 +1882,37 @@ project-init.sh:return-flip:ac3f904e5c1351de333bcc34c883358a553d9234
     status bash never reports; the one other place that runs it,
     tests/test-group-lifecycle.sh's PRJ-18 case, reads only what it prints.
 
+GROUP: project-init.sh — the answer about the folder, whose status nothing reads
+project-init.sh:logic-flip:58453f3c2e1978d4982c9a9dee560ab94d74e083
+    if [[ -n "$reply" ]]; then init_folder_typed "$reply" || true; else init_take_folder "$folder_proposed" || true; fi
+  damaged:  either `|| true` becomes `&& true` (two mutants).
+  EQUIVALENT: both functions return 1 for a folder that is refused, having said
+    why, and leave `workdir` empty. A failure on the left of `&&` does not
+    trigger errexit, nor does the `if` that then yields 1, and the loop around
+    it goes by `workdir` alone: it asks again in both forms.
+
+GROUP: project-init.sh — the folder's own line, read again after the refusals have read it
+project-init.sh:logic-flip:c303e475ad8d784b454e0288e88f1597bcf7c80c
+    if init_registered "$1"; then proj_workdir_of "$1/.ai-containers" workdir || true; fi   (init_take_folder)
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: they differ only where proj_workdir_of fails for a folder that is
+    registered. proj_roots gives init_registered only folders that have a
+    .ai-containers, and for one that has it init_folder_refused, called just
+    before, has made the same call and refused the folder where it failed. So it
+    does not fail here, unless the file changes between the two.
+
+GROUP: project-init.sh — two guards before _proj_read, which refuses the same files
+project-init.sh:logic-flip:c703c2e1115a7182fcf3158460b7a4ab737d9d03
+project-init.sh:logic-flip:1100080695b2fc11091e2ae29d33f5ea3bece458
+    if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$init_tmp/list" 4194304; then
+    if [[ -f "$dest/$f" && ! -L "$dest/$f" ]] && _proj_read "$dest/$f" "$init_tmp/list" 4194304; then init_list_lines "$init_tmp/list" "$f"
+  damaged:  the `&&` inside `[[ ]]` becomes `||`, so a link to a regular file,
+    and a FIFO or a directory, get past the guard.
+  EQUIVALENT: _proj_read's first test is the same one, `[[ -f "$f" && ! -L "$f"
+    ]] || return 1` (project-files.sh), made before it opens anything and
+    printing nothing. So what the damaged guard lets through is refused there,
+    and the list goes aside by the same branch.
+
 GROUP: sync-to-projects.sh — the backfill's guard before _proj_read, which refuses the same files
 sync-to-projects.sh:logic-flip:d5681eee94d0de757212320693ed39240a874b4e
     [[ -f "$f" && ! -L "$f" ]] || continue        (backfill_sandbox_env)
