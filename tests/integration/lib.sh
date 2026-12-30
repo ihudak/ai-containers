@@ -623,9 +623,10 @@ launcher_leave() {  # $1=its IT_LAUNCH_NAME → IT_LAUNCH_RC, and _OUT and _ERR 
 # container under test, and a stray --name would collide the moment two of them
 # ran in one case.
 IT_SCRIPT_RC=0; IT_SCRIPT_OUT=""
-launcher_script() {  # $1=script basename $2…=args
+launcher_script() {  # $1=script basename, or the full path of a project's own $2…=args
   launcher_prepare || return 1
   local s="$1"; shift
+  [[ "$s" == /* ]] || s="$IT_REPO_DIR/$s"
   IT_SCRIPT_OUT="$IT_SCRATCH/script-$$-$RANDOM.out"
   (
     cd "$IT_LAUNCH_DIR" || exit 1
@@ -636,7 +637,7 @@ launcher_script() {  # $1=script basename $2…=args
     [[ -n "$IT_DOCKER_HOST" ]] && export DOCKER_HOST="$IT_DOCKER_HOST"
     export IT_REAL_DOCKER IT_LABEL
     export IMAGE_NAME="$IT_IMAGE"
-    exec bash "$IT_REPO_DIR/$s" "$@"
+    exec bash "$s" "$@"
   ) >"$IT_SCRIPT_OUT" 2>&1 </dev/null
   # shellcheck disable=SC2034  # IT_SCRIPT_RC: consumed by cases under tests/integration/cases/, which read it after lib.sh is sourced
   IT_SCRIPT_RC=$?

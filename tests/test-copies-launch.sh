@@ -2634,6 +2634,8 @@ case_vol_workdir() {
   vol="$(in_vol lib)"
   has "vol_workdir: @lib: a volume of its own, with the set's number in its place" "$vol:/workspace/lib-1" /workspace/lib-1 ai-containers.copyset=bookstore/1 AI_CONTAINER_COPIES=/workspace/lib-1
   mapfile -t lines < <(four lib /workspace/lib-1); has "vol_workdir: its settings and hooks are read-only, from the host" "${lines[@]}"
+  says_once "vol_workdir: which is said in one line" "READ-ONLY: /workspace/lib-1/.git: config, hooks, commondir, config.worktree  (settings and hooks as they were when this copy was made)"
+  is "vol_workdir: and in no other" 1 "$(grep -c 'READ-ONLY: /workspace/lib-1' "$ERR")"
   has_not "vol_workdir: nothing of the original" ai-containers-repo-lib "$DEV/lib"
   is "vol_workdir: the library is asked with the base and the place" "1 lib ai-containers-repo-lib /workspace/lib-1" "$(cat "$FAKE/ensured")"
   says_once "vol_workdir: it is said" "COPIES: set 1, new: lib in a Docker volume ("

@@ -1671,10 +1671,15 @@ launcher_ro_overlay() {
       done
     done
     # And those of a copy in a volume, which is no folder that could be looked at here.
+    what=""
     for (( i = 0; i + 1 < ${#_vol_ro[@]}; i += 2 )); do
       _bind_mount_arg mf mv "${_vol_ro[i]}" "${_vol_ro[i+1]}" ro
       _ro+=("$mf" "$mv"); _vrfy+=("${_vol_ro[i]}" "${_vol_ro[i+1]}")
-      printf 'READ-ONLY: %s  (settings and hooks, as they were when this copy was made)\n' "$(_term "${_vol_ro[i+1]}")" >&2
+      # One line for each git directory, whose own stand one after the other.
+      x="${_vol_ro[i+1]}" what+="${what:+, }${_vol_ro[i+1]##*/}"
+      w="${_vol_ro[i+3]:-}"; [[ "${w%/*}" != "${x%/*}" ]] || continue
+      printf 'READ-ONLY: %s: %s  (settings and hooks as they were when this copy was made)\n' "$(_term "${x%/*}")" "$what" >&2
+      what=""
     done
   fi
   # A rebase already stopped in a git directory this launch protects, whose
@@ -12344,7 +12349,7 @@ _launch_copies_make() {
 # is no answer after which it is shared.
 _launch_copies_make_vol() {
   local name="$1" rc=0 k had="" minutes="${SANDBOX_COPIES_MINUTES:-60} minutes" what="copying"
-  for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ "${have[k]}" != "@$name" ]] || { had=1; what="looking at the copy of"; }; done
+  for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ "${have[k]}" != "@$name" ]] || { had=1; what="at work on the copy of"; }; done
   [[ "$minutes" != "1 minutes" ]] || minutes="1 minute"
   trap 'printf "COPIES: stopped. Nothing was launched, and the next launch removes the half copy\n" >&2; exit 130' INT
   _say_after 5 "COPIES: still $what @$name" \
