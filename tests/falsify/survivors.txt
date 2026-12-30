@@ -1913,3 +1913,13 @@ repo.sh:return-flip:cdbf708f2389f24d2a2fabafa88706f55dcdc696
     || settings=""`, and goes by what was printed alone: nothing, with either
     status, is the message without a file to read. The other mutants of the second
     line are killed by tests/test-repo-destructive.sh ("what to read first").
+
+GROUP: build.sh — a pattern of the Dockerfile's that fits nothing
+build.sh:logic-flip:1c888337b942a28f80f54938c56fd675810d0814
+    mapfile -t found < <(compgen -G "$n" || true)
+  damaged:  `&& true`.
+  EQUIVALENT: compgen fails where no file fits, and prints nothing then. It is the
+    last thing in a process substitution, whose status nobody reads: mapfile
+    reads what was printed, nothing either way, and its own status is 0, so
+    `set -e` and `pipefail` do not see it either. Where a file fits, both print
+    the same names.

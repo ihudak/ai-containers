@@ -75,6 +75,11 @@ engine swap; called sandbox.sh SANDBOX_COPIES=on
 [[ "$RC" != 0 && ! -s "$RAN" ]] && ! grep -qx run "$CALLS" && pass "the same with copies" || fail "the same with copies: $RC, ran: $(cat "$RAN"); $OUT"
 engine swap; called build.sh
 [[ "$RC" != 0 && ! -s "$RAN" && "$OUT" == *"ERROR: $E is another folder than at the start"* ]] && ! grep -qx build "$CALLS" && pass "and a build" || fail "and a build: $RC, ran: $(cat "$RAN"); $OUT"
+# In build_image() a later look ends the build as well, so the function that writes the allowlists is asked by itself.
+engine
+out="$("$BASH" -c 'source "$1/build.sh"; mv "$1" "$2" && mv "$3" "$1" || exit 9; rc=0; generate_allowlists || rc=$?; echo "$rc"' _ "$E" "$TMP/was" "$TMP/other" 2>&1)"
+is "the allowlists are not written into another folder, and that is no success" \
+  "ERROR: $E is another folder than at the start. See what stands there. 1 " "$(tr '\n' ' ' <<< "$out")$(cd "$E" && ls allowlist-*.txt 2>/dev/null)"
 
 # The digests: from inside, as for this very folder, and by the path, as for any other one.
 engine

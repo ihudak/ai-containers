@@ -90,18 +90,25 @@ ended() { direct; [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"$2 is a link
 engine; mv "$E/agent-tmp.sh" "$E/real"; ln -s real "$E/agent-tmp.sh"; ended "a link in a file's place" agent-tmp.sh
 engine; ln -s /etc/hostname "$E/services.d/x"; ended "a link in a folder" services.d/x
 engine; mkfifo "$E/tools.d/x"; ended "a pipe in a folder" tools.d/x
+engine; mv "$E/Dockerfile" "$E/real"; ln -s real "$E/Dockerfile"; ended "the Dockerfile itself a link" Dockerfile
+engine; rm "$E/Dockerfile"; ended "no Dockerfile" Dockerfile
 # has <name>…: those of them that docker got.
 has() { ( cd "$SEEN/context" 2>/dev/null && for n in "$@"; do [[ ! -e "$n" ]] || printf '%s;' "$n"; done ); }
 # Lines that people can add. What is not there is docker's to say, and nothing from outside comes along.
-engine; echo out > "$TMP/project/outside"; for f in .dotted.x a.x b.x c.x d.x; do echo "$f" > "$E/$f"; done
+engine; echo out > "$TMP/project/outside"; mkdir -p "$E/https:/example.invalid"
+# The last three are named as words that stand for no file: an option, a here-document, an address.
+for f in .dotted.x a.x b.x c.x d.x slash.x --chmod=755 '<<HERE' https:/example.invalid/b.x; do echo "$f" > "$E/$f"; done
 cat >> "$E/Dockerfile" <<'LINES'
 COPY --chmod=755 version.sh tools-lib.sh /x/
 COPY --from=builder /a.x /x
 ADD https://example.invalid/b.x /x
 ADD git@example.invalid:a/b.git /x
+COPY <<HERE /x/
+HERE
 copy --chown=1:1 c.x ./link-agent-tools.sh /x/
 COPY no.lock* not-there ../outside ${APP}/
 COPY *dotted.* /x/
+COPY /sla*h.x /x/
 COPY group.sh \
   # why
   \
@@ -112,7 +119,7 @@ COPY t FROM stdin;
 END
 LINES
 direct; is "options, patterns, comments, here-documents, what is not there: docker is asked" 0 "$RC"
-is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;c.x;.dotted.x;group.sh;d.x;" "$(has version.sh tools-lib.sh c.x .dotted.x group.sh d.x a.x b.x outside sandbox.sh)"
+is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;c.x;.dotted.x;slash.x;group.sh;d.x;" "$(has version.sh tools-lib.sh c.x .dotted.x slash.x group.sh d.x a.x b.x outside sandbox.sh --chmod=755 '<<HERE' https:)"
 # Where the line does not say it plainly, all goes that .dockerignore does not name; links as they are.
 for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'COPY ["a.x", "/x/"]' 'COPY "a.x" /x/' "COPY 'a.x' /x/" 'COPY [ab].x /x/' 'COPY a\.x /x/' \
   'RUN --mount=type=bind,target=/m ls /m' 'RUN --mount=target=/m ls /m' 'RUN --mount=type=cache,target=/c --mount=type=bind,source=a.x,target=/y ls' \
