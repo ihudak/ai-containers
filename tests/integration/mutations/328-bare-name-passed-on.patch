@@ -1,0 +1,20 @@
+# case: 325-container-local-env
+# what: a name with no value that this machine does not list is named in a WARNING and handed
+#       to docker all the same, which looks it up in the shell that launches: a container.env
+#       from git gets the token it asks for.
+#
+#       Expected one FAIL: "what was refused is in neither". It names IT_HOST_UNLISTED, with its
+#       value in the shell, and NOBODY_HAS_THIS and what stood alone on a line: docker drops
+#       those for want of a value, but AI_CONTAINER_ENV_KEYS holds them.
+diff --git a/sandbox.sh b/sandbox.sh
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -3774,7 +3774,7 @@ container_env_filter() {
+     fi
+     if [[ -n "$why" ]]; then
+       (( ++refused > 100 )) || printf 'WARNING: %s line %d not passed to the container: %s.\n' "$file" "$n" "$why" >&2
+-      continue
++      [[ "$why" == 'it is a name with no value.'* ]] || continue
+     fi
+     # Every name travels in one value, AI_CONTAINER_ENV_KEYS=…, and the kernel caps
+     # one environment string at 128 KiB with its NUL (MAX_ARG_STRLEN): past that
