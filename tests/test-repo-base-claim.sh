@@ -56,7 +56,9 @@ hold a "$V" copying
 one b "$V" copying; check "two may copy at once" "0|" "$(said b)"
 one b "$V" writing; [[ "$(said b)" == '1|'*copying* ]] && pass "nobody writes while one copies, and it is said who is at it: $(said b)" || fail "nobody writes while one copies — got $(said b)"
 one b ai-containers-repo-other writing; check "another base is another matter" "0|" "$(said b)"
-check "  … and the one that was refused left nothing behind" 1 "$(left)"
+hold b "$V" writing
+check "  … and one that was refused has nothing on record, also while it goes on" 1 "$(left)"
+let_go b
 let_go a
 hold a "$V" writing
 one b "$V" copying; [[ "$(said b)" == '1|'*writing* ]] && pass "nobody copies while one writes" || fail "nobody copies while one writes — got $(said b)"

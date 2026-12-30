@@ -70,6 +70,7 @@ case "$1" in
   info)
     (( FAKE_INFO_RC == 0 )) || exit "$FAKE_INFO_RC"
     [[ "$*" == *SecurityOptions* ]] && printf '%s\n' "$FAKE_SECURITY_OPTIONS"
+    [[ "$*" == *'{{.ID}}'* ]] && echo DAEMON
     exit 0 ;;
   run) printf '%s\n' "$*" >> "$FAKE_RUN_LOG"; exit 0 ;;
   volume)

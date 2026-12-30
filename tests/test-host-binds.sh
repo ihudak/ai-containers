@@ -43,7 +43,7 @@ case "$1 ${2:-}" in
       exit 0
     fi
     exit 1 ;;
-  "info "*|"info") printf '[]\n'; exit 0 ;;
+  "info "*|"info") if [[ "$*" == *'{{.ID}}'* ]]; then echo DAEMON; else printf '[]\n'; fi; exit 0 ;;
 esac
 if [[ "$1" == run ]]; then printf '%s\n' "$@" -- >> "$DOCKER_ARGV"; fi
 exit 0

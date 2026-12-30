@@ -82,6 +82,7 @@ cat > "$FAKE_BIN/docker" <<'FAKE'
 source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$1 $2" in
+  "info --format") [[ "$3" != '{{.ID}}' ]] || echo DAEMON; exit 0 ;;
   "volume inspect")
     fmt=""; name=""; prev=""
     for a in "${@:3}"; do
@@ -99,7 +100,8 @@ case "$1 $2" in
     printf '%s\n' "$name"; exit 0 ;;
   "ps "*|"ps")
     # FAKE_PS_FAILS: docker cannot list the containers (review of REPO-34).
-    [[ -z "${FAKE_PS_FAILS:-}" ]] || exit 1
+    # Asked first whether somebody copies from the base, which tests/test-repo-set-copies.sh holds.
+    [[ -z "${FAKE_PS_FAILS:-}" || "$*" == *ai-containers.base-* ]] || exit 1
     v=""
     for a in "$@"; do case "$a" in volume=*) v="${a#volume=}" ;; id=*)
       # Asked by id after a failed inspect: FAKE_INSPECT_FAILS=gone, the

@@ -15,6 +15,11 @@ unset CDPATH  # a relative cd follows it and prints the directory (bugs review G
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=sandbox-common.sh
 source "${_here}/sandbox-common.sh"
+# Only to name the copies of a repo that sets of copies hold; without it, nothing is said of them.
+if [[ -f "${_here}/copies-lib.sh" ]]; then
+  # shellcheck source=copies-lib.sh
+  source "${_here}/copies-lib.sh"
+fi
 
 usage() {
   cat <<'EOF'
@@ -189,6 +194,49 @@ _seeds_left() {
   done
 }
 
+# _base_run <volume>: sets base_run, a name and a label for a container that writes to a base volume, so that
+# whoever wants to copy from it sees it (sandbox-common.sh: repo_base_claim()), also once this process is gone.
+_base_run() { base_run=(--name "ai-containers-repo-sh-$BASHPID-$RANDOM" --label "ai-containers.base-writing=$1"); }
+# _base_claim <volume>: claims it for writing, or says that it stays as it is, and why, and returns 1.
+_base_claim() {
+  local rc=0
+  repo_base_claim "$1" writing || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1) printf 'ERROR: volume %s stays as it is, since %s. Run this again once that is done.\n' "$1" "$(_ac_term "$BASE_HOLDER")" >&2 ;;
+    *) printf 'ERROR: volume %s stays as it is, since nobody can say whether a copy is being made from it: %s.\n' "$1" "$(_ac_term "$BASE_HOLDER")" >&2 ;;
+  esac
+  return 1
+}
+# _base_writing <volume> <function> [<argument>…]: runs it while nobody copies from that base volume.
+_base_writing() {
+  local vol="$1" rc=0; shift
+  _base_claim "$vol" || return 1
+  _base_mine="$vol"; trap 'repo_base_release "$_base_mine"' EXIT      # _stopped ends the run in here
+  "$@" || rc=$?
+  repo_base_release "$vol"; trap - EXIT
+  return "$rc"
+}
+
+# _set_copies <repo>: names the copies of it that sets of copies hold (copies-lib.sh). They are their sets',
+# with work in them, so nothing here removes one. 1 where there is none to name.
+_set_copies() {
+  declare -F copies_volumes_of >/dev/null || return 1
+  local rc=0 i vol set dir daemon what mine
+  copies_volumes_of "$1" || rc=$?
+  (( ${#COPIES_VOLUMES[@]} > 0 || rc != 0 )) || return 1
+  mine="$(docker info --format '{{.ID}}' 2>/dev/null)" || mine=""
+  printf 'NOTE: these copies of "%s" belong to sets of copies, and stay as they are:\n' "$1"
+  for (( i = 0; i + 4 < ${#COPIES_VOLUMES[@]}; i += 5 )); do
+    vol="${COPIES_VOLUMES[i]}" set="${COPIES_VOLUMES[i+1]}" dir="${COPIES_VOLUMES[i+2]}" daemon="${COPIES_VOLUMES[i+3]}"
+    if [[ "${COPIES_VOLUMES[i+4]}" == known ]]; then what="set $set of ${dir%/.ai-containers}"; else what="no set has it on record"; fi
+    [[ "$daemon" == "$mine" ]] || what+=", in another Docker"
+    printf '        %s  (%s)\n' "$(_ac_term "$vol")" "$(_ac_term "$what")"
+  done
+  (( rc == 0 )) || printf '      and there can be more: not everything could be looked through.\n'
+  printf '      A set is removed with ./copies.sh rm <n> in its project, which lists first what is unfinished in it.\n'
+}
+
 # _first_link <absolute path>: the first link on the way there; 1 where there is none.
 _first_link() {
   local at="$1" link=""
@@ -233,7 +281,8 @@ _src_copy() {
   local -a hb=()
   docker_bind hb "$_src_path" /src ro "The source path" && docker_bind hb "$own" /own "" "The folder of this run" || return 1
   own_end=_src_over
-  docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
+  local -a base_run; _base_run "$_src_vol"
+  docker run --rm "${base_run[@]}" --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" -e "AI_SRC_ID=$_src_id" -e "AI_OWN_ID=$own_id" -e "AI_SRC_BORN=$src_born" -e "AI_OWN_BORN=$own_born" \
     -v "$_src_vol":/dst \
     "$seed_image" -c "$_seed_same_prog$prog" _ "$@"
@@ -316,7 +365,8 @@ seed_from_git() {
   local -a hb=()
   if [[ -d "$HOME/.ssh" ]]; then docker_bind hb "$HOME/.ssh" /root/.ssh-host ro "Your ~/.ssh" || return 1; fi
   printf 'Cloning %s into volume "%s" (auth via host ~/.ssh) ...\n' "$url" "$vol"
-  docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
+  local -a base_run; _base_run "$vol"
+  docker run --rm "${base_run[@]}" --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" \
     -v "$vol":/dst \
     "$seed_image" -c "$_seed_git_prog" _ "$url" "${host_uid}:${host_gid}"
@@ -386,7 +436,9 @@ _git_helper_docker() {
   local -a hb=()
   if [[ -d "$HOME/.ssh" ]]; then docker_bind hb "$HOME/.ssh" /root/.ssh-host ro "Your ~/.ssh" || return 1; fi
   docker_bind hb "$own/repo-git-reset.sh" /repo-git-reset.sh ro "The helper" || return 1
-  docker run --rm --memory "$mem" --memory-swap "$mem" --pids-limit 512 --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
+  # `inspect` only reads, so a copy may be made meanwhile.
+  local -a base_run=(); [[ "$1" == inspect ]] || _base_run "$vol"
+  docker run --rm ${base_run[@]+"${base_run[@]}"} --memory "$mem" --memory-swap "$mem" --pids-limit 512 --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     -e AI_REPO_URL="$url" \
     "${hb[@]}" \
     -v "$vol":/dst \
@@ -595,6 +647,20 @@ cmd_add() {
   printf '    Attach it:  REPOS="%s:ro" ./sandbox.sh restricted /path/to/workspace\n' "$name"
 }
 
+# _sync_volume <name> <type> <source> <volume>: sync_one's part that writes to the base volume.
+_sync_volume() {
+  local name="$1" type="$2" source="$3" vol="$4"
+  if ! docker volume inspect "$vol" >/dev/null 2>&1; then
+    printf "  %s: base volume missing — re-seeding from source.\n" "$name" >&2
+    seed_binds_check "$type" "$source" "$name" || return 1
+    seed_new_volume "$name" "$type" "$source" || return 1
+  elif [[ "$type" == "git" ]]; then
+    sync_from_git "$vol" || return 1
+  else
+    sync_from_path "$name" "$vol" "$source" || return 1
+  fi
+}
+
 # Sync a single registered repo from its source (used by cmd_sync).
 sync_one() {
   local name="$1"
@@ -629,15 +695,7 @@ sync_one() {
   # `||` list, so that one repo it cannot sync does not end the run before the
   # rest (bugs review REPO-24), and bash ignores `set -e` in such a call.
   ensure_seed_image
-  if ! docker volume inspect "$vol" >/dev/null 2>&1; then
-    printf "  %s: base volume missing — re-seeding from source.\n" "$name" >&2
-    seed_binds_check "$type" "$source" "$name" || return 1
-    seed_new_volume "$name" "$type" "$source" || return 1
-  elif [[ "$type" == "git" ]]; then
-    sync_from_git "$vol" || return 1
-  else
-    sync_from_path "$name" "$vol" "$source" || return 1
-  fi
+  _base_writing "$vol" _sync_volume "$name" "$type" "$source" "$vol" || return 1
 
   local now added; now="$(date +%s)"
   added="$(repo_record_field "$record" 4)"
@@ -884,6 +942,9 @@ cmd_rm() {
     printf '      %s\n' $workcopies
   fi
   printf '  - registry entry in %s\n' "$repo_registry_file"
+  if _set_copies "$name"; then
+    printf '      To go on in one of these sets later, add the repository again first, under the same name.\n'
+  fi
 
   if (( ! assume_yes )); then
     if [[ -t 0 ]]; then
@@ -900,7 +961,12 @@ cmd_rm() {
   # volume still there (bugs review REPO-25). The line is kept while the base
   # volume is.
   local wc base_left=0; local -a stuck=()
-  if (( has_base )) && ! docker volume rm "$vol" >/dev/null 2>&1; then stuck+=("$vol"); base_left=1; fi
+  # Not while a copy is made from it: docker would make an empty volume of the name for whoever comes next.
+  if (( has_base )); then
+    _base_claim "$vol" || exit 1
+    docker volume rm "$vol" >/dev/null 2>&1 || { stuck+=("$vol"); base_left=1; }
+    repo_base_release "$vol"
+  fi
   for wc in $workcopies; do
     docker volume rm "$wc" >/dev/null 2>&1 || stuck+=("$wc")
   done
@@ -939,6 +1005,20 @@ _settings_of() {
 }
 
 # Reset a single registered repo to a clean state (used by cmd_reset).
+# _reset_volume <name> <type> <source> <volume> <1 where that is there> <primary branch>: reset_one's part that
+# writes to the base volume.
+_reset_volume() {
+  local name="$1" type="$2" source="$3" vol="$4" primary="$6"
+  if (( ! $5 )); then
+    printf '  %s: base volume missing — re-seeding clean from source.\n' "$name"
+    seed_binds_check "$type" "$source" "$name" || return 1
+    seed_new_volume "$name" "$type" "$source" || return 1
+  elif [[ "$type" != "git" ]]; then
+    sync_from_path "$name" "$vol" "$source" reset || return 1
+  else
+    reset_git "$vol" "$primary" || return 1
+  fi
+}
 reset_one() {
   local name="$1" primary="${2:-}"
   # A repo skipped is a repo not synced or reset: it returns 1, so the run names
@@ -987,15 +1067,7 @@ reset_one() {
     return 1
   fi
 
-  if (( ! base )); then
-    printf '  %s: base volume missing — re-seeding clean from source.\n' "$name"
-    seed_binds_check "$type" "$source" "$name" || return 1
-    seed_new_volume "$name" "$type" "$source" || return 1
-  elif [[ "$type" != "git" ]]; then
-    sync_from_path "$name" "$vol" "$source" reset || return 1
-  else
-    reset_git "$vol" "$primary" || return 1
-  fi
+  _base_writing "$vol" _reset_volume "$name" "$type" "$source" "$vol" "$base" "$primary" || return 1
 
   # Drop per-workspace writable working copies (that is where active edits live)
   # only once the base volume is reset: removed first, they were lost whenever
@@ -1350,6 +1422,7 @@ cmd_reset() {
   printf 'tags, the other refs, the linked worktrees'"'"' detached HEADs and the nested\n'
   printf 'repositories listed above, and removes this home'"'"'s :rwcopy working copies listed above.\n'
   printf 'Cannot be undone.\n'
+  for l in "${targets[@]}"; do _set_copies "$l" || true; done
   if (( RESET_AT_RISK > 0 )); then
     printf '\nWARNING: %s item(s) above (branches, a stash, tags, refs, repositories, working copies) hold work that is on no remote.\n' "$RESET_AT_RISK"
     printf '         Resetting discards it. Push it first if you want it.\n\n'
@@ -1380,6 +1453,12 @@ cmd_reset() {
   printf 'OK: reset complete.\n'
 }
 
+# _gc_set_copies [<repo>]: names the copies that sets hold, of that repo or of every registered one.
+_gc_set_copies() {
+  local name; local -a names=()
+  if [[ -n "$1" ]]; then names=("$1"); else mapfile -t names < <(repo_registry_names); fi
+  for name in ${names[@]+"${names[@]}"}; do [[ -z "$name" ]] || _set_copies "$name" || true; done
+}
 # Prune :rwcopy working-copy volumes. By default removes ALL of this home's
 # working copies (of all repos): those whose ai-containers.owner label is this
 # HOME's id (wc_owner). Another home's, and an unlabelled one (made before the
@@ -1406,6 +1485,7 @@ cmd_gc() {
   local all; all="$(repo_workcopy_volumes "$target_repo")"
   if [[ -z "$all" ]]; then
     printf 'No working copies%s found.\n' "${target_repo:+ for repo \"$target_repo\"}"
+    _gc_set_copies "$target_repo"
     return 0
   fi
 
@@ -1432,6 +1512,7 @@ cmd_gc() {
     victims+=("$wc")
   done <<< "$all"
 
+  _gc_set_copies "$target_repo"
   if (( ${#victims[@]} == 0 )); then
     printf 'Nothing to remove.\n'
     return 0
