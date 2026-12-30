@@ -2727,9 +2727,22 @@ case_vol_pointers() {
   launch SANDBOX_COPIES=specs SPECS_PATH=@lib DOCS_PATH=@lib restricted ..
   has "vol_pointers: the specs are copied, to be written to, also where DOCS_PATH names them too" "$(in_vol lib):/workspace/lib" SPECS_PATH=/workspace/lib DOCS_PATH=/workspace/lib
   silent_on "vol_pointers: and nothing says that REPOS has it read-only" "REPOS has it read-only"
+  # Writable is the copy alone: where there is none, the repository itself stays read-only.
+  launch SANDBOX_COPIES=on REPOS=tool:copy restricted .. --copy new
+  launch SPECS_PATH=@lib DOCS_PATH=@lib REPOS=tool:copy restricted .. --copy 2
+  has "vol_pointers: --copy of a set that has no copy of it: read-only, as ever" ai-containers-repo-lib:/workspace/lib:ro "$(in_vol tool 2):/workspace/tool"
+  says_once "vol_pointers: which is said as ever" "NOTE: repo 'lib' is already mounted (ro); the pointer's :rw is ignored."
+  launch SANDBOX_COPIES=specs SPECS_PATH=@lib DOCS_PATH=@lib:ro restricted ..
+  has "vol_pointers: who writes :ro behind DOCS_PATH means it" ai-containers-repo-lib:/workspace/lib:ro
+  rm -rf "$DEV/app/.git"
+  launch SANDBOX_COPIES=specs SPECS_PATH=@app DOCS_PATH=@app restricted ..
+  has "vol_pointers: a bound one that cannot be copied stays read-only too" "$DEV/app:/workspace/app:ro"
+  repository "$DEV/again"; rm -rf "$DEV/app"; mv "$DEV/again" "$DEV/app"
+  launch SANDBOX_COPIES=specs SPECS_PATH=@app DOCS_PATH=@app restricted ..
+  has "vol_pointers: and as a copy it is there to be written to" "$SETS/bookstore/1/app:/workspace/app:rw"
   launch SPECS_PATH=@lib DOCS_PATH=@lib restricted ..; has "vol_pointers: with copies off that is as ever" ai-containers-repo-lib:/workspace/lib:ro
   launch SANDBOX_COPIES=on ARCHITECTURE_REPO_PATH=@tool restricted @tool
-  has "vol_pointers: ARCHITECTURE_REPO_PATH=@name of the working directory" "$(in_vol tool 2)$(in_vol tool):/workspace/tool-1" ARCHITECTURE_REPO_PATH=/workspace/tool-1
+  has "vol_pointers: ARCHITECTURE_REPO_PATH=@name of the working directory" "$(in_vol tool):/workspace/tool-1" ARCHITECTURE_REPO_PATH=/workspace/tool-1
   repository "$DEV/checkout"; git -C "$DEV/checkout" remote set-url origin "$url"
   launch SANDBOX_COPIES=on DOCS_PATH="$DEV/checkout" restricted @tool
   has "vol_pointers: a checkout of the same address leads to the copy" DOCS_PATH=/workspace/tool-1

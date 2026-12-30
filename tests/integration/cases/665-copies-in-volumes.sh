@@ -20,6 +20,15 @@ export IT_SETTLE=240
 
 copies_world shop specs books ui || it_finish
 export SANDBOX_COPIES=on SPECS_PATH="$CW/dev/specs" REPO_BACKEND=volume REPOS="ui:copy"
+# books has a submodule, parts, whose git directory lies in .git/modules of the volume.
+{
+  git -C "$CW/colleague/books" -c protocol.file.allow=always submodule --quiet add "$CW/origins/ui.git" parts \
+    && git -C "$CW/colleague/books" config --file .gitmodules submodule.parts.url /workspace/origins/ui.git \
+    && git -C "$CW/colleague/books" add . && git -C "$CW/colleague/books" commit -qm "a submodule" && git -C "$CW/colleague/books" push -q origin main \
+    && git -C "$CW/dev/books" fetch -q "$CW/origins/books.git" main:refs/remotes/origin/main && git -C "$CW/dev/books" merge -q --ff-only origin/main \
+    && git -C "$CW/dev/books" -c protocol.file.allow=always -c "submodule.parts.url=$CW/origins/ui.git" submodule --quiet update --init \
+    && git -C "$CW/dev/books/parts" remote set-url origin /workspace/origins/ui.git && [[ -d "$CW/dev/books/.git/modules/parts" ]]
+} >"$CW/setup.log" 2>&1 || { fail "books gets a submodule"; sed 's/^/     /' "$CW/setup.log"; it_finish; }
 copies_keep_trees specs books ui
 for r in books ui; do
   launcher_script repo.sh add "$r" "$CW/dev/$r"
@@ -57,6 +66,8 @@ for w in "$a $set_a cart" "$b $set_b search"; do
   assert_same "set $n: the working directory is the copy" "/workspace/books-$n" "$(docker inspect --format '{{.Config.WorkingDir}}' "$cid")"
   assert_same "set $n: the settings cannot be written, nor the hooks" "" \
     "$(agent_exec "$cid" "cd /workspace/books-$n && { git config user.planted yes; echo x > .git/hooks/pre-commit; echo ../../x > .git/commondir; echo x > .git/config.worktree; } 2>/dev/null; git config --get user.planted; ls .git/hooks | grep -v sample; grep -vx ./ .git/commondir; cat .git/config.worktree" 2>/dev/null)"
+  assert_same "set $n: nor those of the submodule, in which git works" "the first" \
+    "$(agent_exec "$cid" "cd /workspace/books-$n/parts && { git config user.planted yes; echo x > ../.git/modules/parts/hooks/pre-commit; } 2>/dev/null; git config --get user.planted; ls ../.git/modules/parts/hooks | grep -v sample; git log -1 --format=%s" 2>/dev/null)"
 done
 sees() { agent_exec "$1" "ls -d /workspace/{books-$2,ui,specs}/$3.txt; for r in books-$2 ui specs; do git -C /workspace/\$r for-each-ref --format='%(refname)' | grep '/$3\$'; done; ls -d /workspace/books* | grep -v '/books-$2\$'" 2>/dev/null; }
 assert_same "set $set_a's container shows its own work, so the look finds some" 9 "$(sees "$a" "$set_a" cart | grep -c .)"
@@ -129,6 +140,20 @@ sed 's/^/     /' "$IT_SCRIPT_OUT"
 assert_volume_absent "$vol"; assert_volume_absent "$ui"
 if [[ "$set_a" == 2 ]]; then vol_b="$vol_a"; fi
 assert_volume_exists "$vol_b"           # with work in it
+
+# ── A copy whose submodule is not where it was made ───────────────────────────
+# The settings from the host would not go over those of a git directory that lies elsewhere. So
+# nobody gets the set, by itself or by its number.
+enter
+assert_same "a new set 1" 1 "$n"
+agent_exec "$cid" 'cd /workspace/books-1 && mv .git/modules/parts .git/modules/elsewhere && echo "gitdir: ../.git/modules/elsewhere" > parts/.git' >/dev/null 2>&1
+assert_same "the premise: git works in the submodule from there" "the first" "$(agent_git "$cid" books-1/parts "log -1 --format=%s" 2>/dev/null)"
+launcher_leave "$cid" || it_finish
+launcher_run open @books --copy 1
+assert_launcher_refused "the copy of @books in set 1 cannot be mounted: .*modules/parts"
+enter
+[[ "$n" != 1 ]] && pass "the next launch does not get that set, but set $n" || fail "the next launch does not get that set"
+launcher_leave "$cid" || it_finish
 
 assert_originals_unchanged specs books ui
 it_finish

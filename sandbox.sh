@@ -10271,7 +10271,7 @@ run_container() {
   local docs_kind="" docs_src="" docs_mode=""
   local specs_kind="" specs_src="" specs_mode=""
   local arch_kind="" arch_src="" arch_mode=""
-  local PTR_KIND PTR_SRC PTR_MODE _entry docs_entry=""
+  local PTR_KIND PTR_SRC PTR_MODE _entry docs_entry="" specs_rw=""
   if [[ -n "${DOCS_PATH:-}" ]]; then
     parse_pointer_spec "$DOCS_PATH" ro 1
     docs_kind="$PTR_KIND"; docs_src="$PTR_SRC"; docs_mode="$PTR_MODE"
@@ -10285,12 +10285,16 @@ run_container() {
     specs_kind="$PTR_KIND"; specs_src="$PTR_SRC"; specs_mode="$PTR_MODE"
     if [[ "$specs_kind" == "volume" ]]; then
       # With copies on, the specs are a copy, there to be written to. That DOCS_PATH names the same
-      # repository, and comes first, is no wish to have it read-only.
-      if [[ -n "$docs_entry" && "$docs_src" == "$specs_src" && ( "$_copies_mode" != off || -n "$_copies_want" ) ]]; then
-        unset 'repos_list[-1]'
+      # repository, and comes first, is no wish to have that read-only, but where it says :ro. The
+      # entry stays as it is, for the repository itself, and only a copy in its place is writable
+      # (_launch_copies_mount).
+      if [[ -n "$docs_entry" && "$docs_src" == "$specs_src" && "$docs_mode" == ro && "$DOCS_PATH" != *:ro ]] \
+         && [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then
+        specs_rw="$specs_src"
+      else
+        _entry="$(pointer_repo_entry "$specs_src" "$specs_mode" ${repos_list[@]+"${repos_list[@]}"})"
+        [[ -n "$_entry" ]] && repos_list+=("$_entry")
       fi
-      _entry="$(pointer_repo_entry "$specs_src" "$specs_mode" ${repos_list[@]+"${repos_list[@]}"})"
-      [[ -n "$_entry" ]] && repos_list+=("$_entry")
     fi
   fi
   if [[ -n "${ARCHITECTURE_REPO_PATH:-}" ]]; then
@@ -10434,7 +10438,11 @@ run_container() {
   # ── Copies: this launch's own, in the place of your folders ─────────────────
   # From here on the working directory, a marked EXTRA_MOUNTS entry and the specs
   # are the copies, wherever this launch has one.
-  if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then _launch_in_copies; trap - INT; _repo_said
+  if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then
+    _launch_in_copies; trap - INT; _repo_said
+    if [[ -n "$specs_rw" && -z "${repo_copied["/workspace/$specs_rw"]:-}" ]]; then
+      printf "NOTE: repo '%s' is already mounted (ro); the pointer's :rw is ignored.\n" "$specs_rw" >&2
+    fi
   else _launch_copies_off; fi
 
   # Corpus names collected for one consolidated qmd nudge (see below).
@@ -11826,7 +11834,7 @@ _launch_copies_choose_repos() {
     elif [[ -n "${_copies_marked_repos[$name]:-}" ]]; then
       if [[ "$_copies_mode" != off ]]; then wants=1
       else _launch_copies_shared "@$name" "set $1 has no copy of it, and copies are off"; fi
-    elif [[ -n "$wants" && "${repo_mode[$name]}" == ro ]]; then
+    elif [[ -n "$wants" && "${repo_mode[$name]}" == ro && "$name" != "$specs_rw" ]]; then
       _launch_copies_shared "@$name" "REPOS has it read-only"; wants=""
     fi
     [[ -n "$wants" ]] || continue
@@ -12577,7 +12585,7 @@ _launch_copies_mount() {
       _bind_read "${flags[k]}" "${flags[k+1]}"
       if [[ "$_br_src" != /* ]]; then
         # A volume, at /workspace/<name of the repository>.
-        at="${_br_dst#/workspace/}"
+        at="${_br_dst#/workspace/}"; [[ "$at" != "$specs_rw" ]] || _br_opts=""
         if [[ "$name" == repo_mount_flags && -n "${_vol_to[$at]:-}" ]]; then
           flags[k+1]="${_vol_to[$at]}:${_vol_at[$at]}${_br_opts:+:$_br_opts}" repo_copied[$_br_dst]=1
         fi
@@ -12588,6 +12596,7 @@ _launch_copies_mount() {
         [[ "$_br_src" -ef "${_copied_from[i]}" ]] || continue
         at="$_br_dst"
         [[ "$at" != "$workdir" ]] || at="${_copied_at[i]}"
+        [[ -z "$specs_rw" || "$_br_dst" != "/workspace/$specs_rw" ]] || _br_opts=rw
         _bind_add "$name" "${_copied_to[i]}" "$at" "$_br_opts" "${_bind_what[$_br_dst]:-}"
         bound[$at]=1; [[ "$name" == extra_mount_flags ]] || repo_copied[$_br_dst]=1
         continue 2
