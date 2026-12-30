@@ -642,7 +642,7 @@ case_another_user() {
   for how in "0+a[\$(touch $TMP/marker; echo 0)]" 1x 12345678901 -1; do
     launch SANDBOX_COPIES=on SANDBOX_UID="$how" restricted ..
     refused "another_user: SANDBOX_UID=${how:0:4}: a launch ends" "SANDBOX_UID/SANDBOX_GID must be numeric ids"
-    ( eval "$(sed -n '/^_launch_copies_sure() {$/,/^}$/p' "$ENGINE_DIR/sandbox.sh")"; _git_usable() { :; }; export SANDBOX_UID="$how" SANDBOX_GID=1; _launch_copies_sure ) > "$TMP/sure" 2>&1; RC=$?
+    ( eval "$(sed -n '/^_launch_copies_sure() {$/,/^}$/p' "$ENGINE_DIR/sandbox.sh")"; _git_usable() { :; }; _copied_from=(); export SANDBOX_UID="$how" SANDBOX_GID=1; _launch_copies_sure ) > "$TMP/sure" 2>&1; RC=$?
     is "another_user: SANDBOX_UID=${how:0:4}: and the function does without that" "1 1" "$RC $(grep -c 'SANDBOX_UID/SANDBOX_GID must be numeric ids' "$TMP/sure")"
   done
   is "another_user: nothing of it was run" "" "$(ls "$TMP/marker" 2>/dev/null)"
