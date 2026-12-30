@@ -81,7 +81,7 @@ pointer_repo_entry() {  # $1=name  $2=mode  $3..=current repos_list entries
       # No mode given is no `:`, never a mode equal to the name: a repo named
       # rw attached rw:rw was mounted :ro (bugs review LNCH-34).
       existing_mode="ro"; [[ "$e" == *:* ]] && existing_mode="${e##*:}"
-      if [[ "$existing_mode" != "$mode" ]]; then
+      if [[ "$existing_mode" != "$mode" && "$existing_mode $mode" != "copy rw" ]]; then
         printf "NOTE: repo '%s' is already mounted (%s); the pointer's :%s is ignored.\n" \
           "$name" "$existing_mode" "$mode" >&2
       fi
@@ -1669,6 +1669,12 @@ launcher_ro_overlay() {
         _bind_mount_arg mf mv "$own" "$x" ro
         _ro+=("$mf" "$mv"); _vrfy+=("$own" "$x")
       done
+    done
+    # And those of a copy in a volume, which is no folder that could be looked at here.
+    for (( i = 0; i + 1 < ${#_vol_ro[@]}; i += 2 )); do
+      _bind_mount_arg mf mv "${_vol_ro[i]}" "${_vol_ro[i+1]}" ro
+      _ro+=("$mf" "$mv"); _vrfy+=("${_vol_ro[i]}" "${_vol_ro[i+1]}")
+      printf 'READ-ONLY: %s  (settings and hooks, as they were when this copy was made)\n' "$(_term "${_vol_ro[i+1]}")" >&2
     done
   fi
   # A rebase already stopped in a git directory this launch protects, whose
@@ -9712,6 +9718,9 @@ _launch_copies_give_back() {
   local end=$(( SECONDS + 5 ))
   # A closed terminal can send more than one, and another would end the wait.
   trap '' HUP INT TERM
+  # A trap can run in the middle of `IFS= read`, and has that IFS then.
+  local IFS=$' \t\n'
+  repo_base_release --all
   declare -F copies_release >/dev/null || return 0
   if [[ -n "$_run_name" && ( -n "$_launch_set" || ${#_launch_held[@]} -gt 0 ) ]]; then
     while (( SECONDS < end )); do
@@ -10127,11 +10136,7 @@ run_container() {
       fi
       _bind_add extra_mount_flags "$real_dir" "/workspace/$base" "$opt" "EXTRA_MOUNTS entry"
     done < <(split_env_list "$EXTRA_MOUNTS")
-    if (( ${#marks_off[@]} == 1 )); then
-      printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "${marks_off[0]}")" >&2
-    elif (( ${#marks_off[@]} > 1 )); then
-      printf 'COPIES: the marks in %s have no effect while copies are off (SANDBOX_COPIES, --no-copies); these are mounted read-write\n' "$(_term "${marks_off[*]}")" >&2
-    fi
+    _marks_off_say ${marks_off[@]+"${marks_off[@]}"}
   fi
 
   # Primary given as a host path → bind-mount it (rw) as a /workspace sibling.
@@ -10147,6 +10152,11 @@ run_container() {
 
   # ── REPOS: attach registered repo volumes at /workspace/<name> ───────────────
   local repo_mount_flags=()
+  # For _launch_in_copies, which can put a copy in the place of one: their names in order, the
+  # folder of each that is bound from the host, what the launch says of each, and the places of
+  # those that got a copy.
+  local -a repo_order=() repo_lines=()
+  local -A repo_bind=() repo_copied=()
   local git_optional_locks_env=()
   # Effective list = REPOS, plus the @primary repo (as :rw) if not already
   # listed. split_env_list (defined above) does the actual splitting; see
@@ -10214,6 +10224,7 @@ run_container() {
       _repo_volume_foreign "$_pn" "$(repo_volume_name "$_pn")"
       [[ "$_pm" == "rwcopy" ]] && _repo_volume_foreign "$_pn" "$(repo_workcopy_volume_name "$_pn" "$ws_tag")"
     done
+    local -a repo_marks_off=()
     for entry in "${repos_list[@]}"; do
       local rname rmode
       rname="${entry%%:*}"
@@ -10223,8 +10234,8 @@ run_container() {
       if ! validate_repo_name "$rname"; then
         exit 1
       fi
-      if [[ "$rmode" != "ro" && "$rmode" != "rw" && "$rmode" != "rwcopy" ]]; then
-        printf "ERROR: REPOS entry '%s' has invalid mode '%s' (expected :ro, :rw, or :rwcopy).\n" "$entry" "$rmode" >&2
+      if [[ "$rmode" != "ro" && "$rmode" != "rw" && "$rmode" != "rwcopy" && "$rmode" != "copy" ]]; then
+        printf "ERROR: REPOS entry '%s' has invalid mode '%s' (expected :ro, :rw, :copy, or :rwcopy).\n" "$entry" "$rmode" >&2
         exit 1
       fi
       if [[ -n "${repos_used[$rname]:-}" ]]; then
@@ -10239,8 +10250,14 @@ run_container() {
         exit 1
       fi
 
+      # `:copy` marks the entry to be copied, and a copy is there to be written to.
+      if [[ "$rmode" == copy ]]; then
+        rmode=rw
+        if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then repo_marks_off+=("$entry"); else _copies_marked_repos[$rname]=1; fi
+      fi
+
       repos_used["$rname"]="REPOS"
-      repo_mode["$rname"]="$rmode"
+      repo_mode["$rname"]="$rmode"; repo_order+=("$rname")
       local rrecord rsource rbackend
       rrecord="$(repo_registry_lookup "$rname")"
       rsource="$(repo_record_field "$rrecord" 3)"
@@ -10270,7 +10287,8 @@ run_container() {
           exit 1
         fi
         _bind_add repo_mount_flags "$rreal" "/workspace/$rname" "$rmode" "repo '$rname' bind source"
-        printf 'REPO: /workspace/%s  (%s, bind %s)\n' "$rname" "$rmode" "$rreal" >&2
+        repo_bind["$rname"]="$rreal"
+        _repo_say "$rname" "$rmode, bind $rreal"
       else
         if ! repo_volume_exists "$rname"; then
           printf "ERROR: repo '%s' is registered but its docker volume (%s) is missing.\n" \
@@ -10283,25 +10301,26 @@ run_container() {
           ro)
             # Shared, read-only: many containers mount the same single copy.
             repo_mount_flags+=(-v "$base_vol:/workspace/$rname:ro")
-            printf 'REPO: /workspace/%s  (ro, shared volume %s)\n' "$rname" "$base_vol" >&2
+            _repo_say "$rname" "ro, shared volume $base_vol"
             ;;
           rw)
             # Shared base, writable directly — no copy. Intended for a single
             # writer; concurrent :rw writers to one repo can wedge git state
             # (use :rwcopy for isolated concurrent writers).
             repo_mount_flags+=(-v "$base_vol:/workspace/$rname")
-            printf 'REPO: /workspace/%s  (rw, shared base volume %s)\n' "$rname" "$base_vol" >&2
+            _repo_say "$rname" "rw, shared base volume $base_vol"
             ;;
           rwcopy)
             # Isolated, per-workspace writable working copy seeded from the base.
             local wc_vol; wc_vol="$(repo_workcopy_volume_name "$rname" "$ws_tag")"
             seed_workcopy_volume "$base_vol" "$wc_vol" "$rname" "$launch_dir"
             repo_mount_flags+=(-v "$wc_vol:/workspace/$rname")
-            printf 'REPO: /workspace/%s  (rwcopy, working copy %s)\n' "$rname" "$wc_vol" >&2
+            _repo_say "$rname" "rwcopy, working copy $wc_vol"
             ;;
         esac
       fi
     done
+    _marks_off_say ${repo_marks_off[@]+"${repo_marks_off[@]}"}
     # Read-only repo mounts can break git operations that want to write .git;
     # disabling optional locks keeps log/blame/status working read-only.
     git_optional_locks_env=(-e GIT_OPTIONAL_LOCKS=0)
@@ -10322,7 +10341,7 @@ run_container() {
   # ── Copies: this launch's own, in the place of your folders ─────────────────
   # From here on the working directory, a marked EXTRA_MOUNTS entry and the specs
   # are the copies, wherever this launch has one.
-  if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then _launch_in_copies; trap - INT
+  if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then _launch_in_copies; trap - INT; _repo_said
   else _launch_copies_off; fi
 
   # Corpus names collected for one consolidated qmd nudge (see below).
@@ -11254,6 +11273,7 @@ run_container() {
     arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
   # Once more, and for an image without labels for the first time: what this launch goes by was read in there.
   ( _ac_in_dir "$script_dir" ) || exit 1
+  _launch_copies_vols_there
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
@@ -11407,6 +11427,15 @@ _copies_runme_note() {
     printf '%s\n      Give them to sandbox.sh instead, for example: cd %s && ./sandbox.sh --copy 3 %s\n' "$note" "$(_q "$_here")" "$launch" >&2
   fi
 }
+# _marks_off_say [<entry>…]: says that the mark :copy in these does nothing, with copies off.
+_marks_off_say() {
+  if (( $# == 1 )); then
+    printf 'COPIES: the mark in %s has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write\n' "$(_term "$1")" >&2
+  elif (( $# > 1 )); then
+    printf 'COPIES: the marks in %s have no effect while copies are off (SANDBOX_COPIES, --no-copies); these are mounted read-write\n' "$(_term "$*")" >&2
+  fi
+}
+
 # ── Copies: a launch in its own set ──────────────────────────────────────────────
 #
 # With copies on, run_container resolves what you named as ever, and then
@@ -11437,12 +11466,22 @@ declare -A _copied_twins=() _copied_twin_at=()
 declare -A _copied_files=() _copied_whose=()
 _copied_lines=()
 _copies_marked=()       # the EXTRA_MOUNTS entries marked :copy, resolved
+# The registered repositories that lie in a Docker volume, and whose copy does (copies_ensure_repo):
+# their names in order; and by the name, where the container has the copy, its volume and its name
+# in the set; and what is mounted read-only over the settings and hooks of each: on the host, in
+# the container.
+_vol_from=() _vol_ro=()
+declare -A _vol_at=() _vol_to=() _vol_name=()
+declare -A _copies_marked_repos=()      # the REPOS entries marked :copy
 _copies_env=()          # what the container is told of its copies
 _launch_set=""          # the number of this launch's set; empty where nothing is copied
 _launch_held=()         # with copies off, the sets that it mounts all the same: project's folder, number
 
 _launch_in_copies() {
-  local number="" rc=0 i base dir _br_src _br_dst _br_opts
+  local number="" rc=0 i base dir name _br_src _br_dst _br_opts
+  # The working directory, where it is a folder of the host: also as a repository that is bound.
+  local primary_src="$primary_path"
+  [[ -z "$primary_repo" ]] || primary_src="${repo_bind[$primary_repo]:-}"
   # The host binds of this launch as it would be without copies: source, place in the
   # container, and how it is mounted (_bind_who). Writable ones, then read-only ones.
   local -a bsrc=() bdst=() bwho=() rsrc=() rdst=() rwho=() pointers=()
@@ -11462,7 +11501,7 @@ _launch_in_copies() {
   _launch_would_mount
   # Also where nothing is copied: other launches have sets there.
   _launch_copies_exposed "$dir"
-  if (( ${#_copied_from[@]} == 0 )); then
+  if (( ${#_copied_from[@]} + ${#_vol_from[@]} == 0 )); then
     if [[ -z "$_copies_want" ]]; then
       # Where something was there, it has a line of its own.
       if [[ "$_copies_mode" == on && ${#_copies_shared[@]} == 0 ]]; then printf 'COPIES: nothing is copied: this launch has no working directory, and no specs folder (SPECS_PATH)\n' >&2
@@ -11479,9 +11518,12 @@ _launch_in_copies() {
   # it ends as one that failed does, and the launch would go on without what it was to do.
   # run_container takes this back.
   trap 'exit 130' INT
-  [[ -n "$number" ]] || copies_project "$_here" --make "${_copied_from[@]}" || exit 1
+  [[ -n "$number" ]] || copies_project "$_here" --make ${_copied_from[@]+"${_copied_from[@]}"} || exit 1
   # What --copy <n> mounts from a set, whatever is copied by itself (_launch_copies_choose).
-  COPIES_OF=("${_copied_from[@]}" ${primary_path:+"$primary_path"})
+  COPIES_OF=(${_copied_from[@]+"${_copied_from[@]}"} ${primary_path:+"$primary_path"})
+  for name in ${repo_order[@]+"${repo_order[@]}"}; do
+    [[ "${repo_mode[$name]}" == rwcopy ]] || COPIES_OF+=("${repo_bind[$name]:-@$name}")
+  done
   for (( i = 0; i + 1 < ${#extra_mount_flags[@]}; i += 2 )); do
     ! _bind_read "${extra_mount_flags[i]}" "${extra_mount_flags[i+1]}" || COPIES_OF+=("$_br_src")
   done
@@ -11492,21 +11534,24 @@ _launch_in_copies() {
 
   # The working directory has the set's number in its name: agents keep their
   # conversations by that path, in a home that all containers of a group share.
+  name=""
   for i in "${!_copied_from[@]}"; do
-    [[ -n "$primary_path" && "${_copied_from[i]}" -ef "$primary_path" ]] || continue
-    _copied_at[i]="$workdir-$_launch_set"; base="${workdir##*/}-$_launch_set"
-    if [[ -n "${repos_used[$base]:-}" ]]; then
-      printf 'ERROR: the working directory of set %s is /workspace/%s in the container, and that name is\n' "$_launch_set" "$(_term "$base")" >&2
-      printf '       used by %s. Leave that out of this launch.\n' "${repos_used[$base]}" >&2
-      exit 1
-    fi
+    [[ -n "$primary_src" && "${_copied_from[i]}" -ef "$primary_src" ]] || continue
+    _copied_at[i]="$workdir-$_launch_set" name=1
   done
+  if [[ -n "$primary_repo" && -n "${_vol_at[$primary_repo]:-}" ]]; then _vol_at[$primary_repo]="$workdir-$_launch_set" name=1; fi
+  base="${workdir##*/}-$_launch_set"
+  if [[ -n "$name" && -n "${repos_used[$base]:-}" ]]; then
+    printf 'ERROR: the working directory of set %s is /workspace/%s in the container, and that name is\n' "$_launch_set" "$(_term "$base")" >&2
+    printf '       used by %s. Leave that out of this launch.\n' "${repos_used[$base]}" >&2
+    exit 1
+  fi
   _launch_copies_make
   # Of every set, also of those that this launch passed over: a container on a Mac reaches a
   # copy's own settings as .git/CONFIG, past the mount, and where its launcher was killed nobody
   # has put them back (_ro_files_restore).
   copies_altered --once || true
-  if (( ${#_copied_to[@]} == 0 )); then
+  if (( ${#_copied_to[@]} + ${#_vol_to[@]} == 0 )); then
     [[ -z "$_copies_want" ]] || _launch_copies_none
     copies_release
     _launch_set=""
@@ -11610,7 +11655,7 @@ _launch_copies_wanted() {
 # copy of already. One original is copied once, whatever names it, and has one place.
 # shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _launch_copies_choose() {
-  local i specs="" there="" registered="it is a registered repository (@name), and those are not copied"
+  local i specs="" there="" specs_repo="" name
   local _br_src _br_dst _br_opts
   local -a held=() marked=()
   [[ -z "$1" || -z "$COPIES_PROJECT" ]] || { copies_repos "$1"; held=(${COPIES_REPOS[@]+"${COPIES_REPOS[@]}"}); }
@@ -11618,8 +11663,13 @@ _launch_copies_choose() {
     specs="$(resolve_path "${specs_src/#\~/$HOME}")"
     # One that is not there is named where the pointers are resolved.
     [[ -d "$specs" ]] && { [[ "$_copies_mode" != off ]] || _launch_copies_has "$specs"; } || specs=""
-  elif [[ "$specs_kind" == volume && "$_copies_mode" != off ]]; then _launch_copies_shared "@$specs_src" "$registered"; fi
-  if [[ -n "$primary_repo" && "$_copies_mode" == on ]]; then _launch_copies_shared "@$primary_repo" "$registered"; fi
+    # The folder that a repository was added from: SPECS_PATH leads to that repository then
+    # (pointer_already_mounted_as), so it is @<name>, however it is written.
+    for name in "${!repo_source_real[@]}"; do
+      if [[ -n "$specs" && "${repo_source_real[$name]}" -ef "$specs" && ! "$specs" -ef "${primary_path:-/nonexistent}" ]]; then specs_repo="$name" specs=""; fi
+    done
+  else specs_repo="$specs_src"; fi
+  _launch_copies_choose_repos "$1"
 
   for (( i = 0; i + 1 < ${#extra_mount_flags[@]}; i += 2 )); do
     _bind_read "${extra_mount_flags[i]}" "${extra_mount_flags[i+1]}" || continue
@@ -11643,11 +11693,49 @@ _launch_copies_choose() {
   fi
   for (( i = 0; i < ${#marked[@]}; i += 2 )); do _launch_copies_add "${marked[i]}" "${marked[i+1]}"; done
 }
-# _launch_copies_has <folder>, in _launch_copies_choose: whether the set asked for has a copy of it.
+# _launch_copies_choose_repos <number>, in there: the registered repositories among it. Copied is the
+# working directory, the specs, what has the mark, and what the set asked for has a copy of. One
+# that lies in a volume gets its copy in a volume (_vol_from); one that is a folder of the host,
+# as on Linux, is copied as the folder it is.
+#   A working directory has to be writable, so :rw there does not say that it is to be shared.
+# With :ro somebody has asked for the original, which nobody can write to there, and :rwcopy has a
+# copy already.
+_launch_copies_choose_repos() {
+  local name wants
+  for name in ${repo_order[@]+"${repo_order[@]}"}; do
+    wants=""
+    if [[ "$name" == "$primary_repo" && "$_copies_mode" == on ]] || [[ "$name" == "$specs_repo" && "$_copies_mode" != off ]]; then wants=1; fi
+    if [[ "${repo_mode[$name]}" == rwcopy ]]; then
+      if [[ -n "$wants" && -z "${_copies_shared["@$name"]:-}" ]]; then
+        _copies_shared["@$name"]=1
+        printf 'NOTE: @%s gets no copy of its own: REPOS has it as :rwcopy, and all containers of this launch directory share that one\n' "$name" >&2
+      fi
+      continue
+    elif _launch_copies_has "${repo_bind[$name]:-@$name}"; then wants=1
+    elif [[ -n "${_copies_marked_repos[$name]:-}" ]]; then
+      if [[ "$_copies_mode" != off ]]; then wants=1
+      else _launch_copies_shared "@$name" "set $1 has no copy of it, and copies are off"; fi
+    elif [[ -n "$wants" && "${repo_mode[$name]}" == ro ]]; then
+      _launch_copies_shared "@$name" "REPOS has it read-only"; wants=""
+    fi
+    [[ -n "$wants" ]] || continue
+    if [[ -z "${repo_bind[$name]:-}" ]]; then _vol_from+=("$name"); _vol_at[$name]="/workspace/$name"
+    else
+      [[ -z "${_copies_marked_repos[$name]:-}" ]] || _copies_marked+=("${repo_bind[$name]}")
+      _launch_copies_add "${repo_bind[$name]}" "/workspace/$name" repo
+    fi
+  done
+}
+# _launch_copies_has <folder or @name>, in _launch_copies_choose: whether the set asked for has a copy of it.
 _launch_copies_has() {
   local k
-  for (( k = 1; k < ${#held[@]}; k += 2 )); do [[ ! "${held[k]}" -ef "$1" ]] || return 0; done
+  for (( k = 1; k < ${#held[@]}; k += 2 )); do _same_original "${held[k]}" "$1" && return 0; done
   return 1
+}
+# _same_original <original> <other>: each a folder, or @<name> for a repository in a volume, which
+# no path is: beside this launch there can be a folder of that name.
+_same_original() {
+  if [[ "$1$2" == *@* && ( "$1" == @* || "$2" == @* ) ]]; then [[ "$1" == "$2" ]]; else [[ "$1" -ef "$2" ]]; fi
 }
 # _is_one_of <folder> <folder>…: whether the first is one of the others, by the disk's word.
 _is_one_of() {
@@ -11655,14 +11743,14 @@ _is_one_of() {
   for other in "${@:2}"; do [[ ! "$1" -ef "$other" ]] || return 0; done
   return 1
 }
-_launch_copies_add() {  # <original> <where the container has it>
+_launch_copies_add() {  # <original> <where the container has it> [repo, where it is attached as one]
   local name id
-  for name in "${!repo_source_real[@]}"; do
+  ! _is_one_of "$1" ${_copied_from[@]+"${_copied_from[@]}"} || return 0
+  [[ -n "${3:-}" ]] || for name in "${!repo_source_real[@]}"; do
     [[ "${repo_source_real[$name]}" -ef "$1" ]] || continue
     _launch_copies_shared "$1" "it is attached as the repository $name as well"
     return 0
   done
-  ! _is_one_of "$1" ${_copied_from[@]+"${_copied_from[@]}"} || return 0
   id="$(_launch_copies_number "$1")" || id=unknown
   _copied_from+=("$1"); _copied_id+=("$id"); _copied_at+=("$2")
 }
@@ -11678,7 +11766,8 @@ _launch_copies_number() { _ac_held_id "$1"; }
 # none runs, to ask it opens an installer on a Mac.
 _launch_copies_sure() {
   local i dir name said you agent
-  if ! _git_usable; then
+  # What lies in a volume is copied in a container, which brings its own.
+  if (( ${#_copied_from[@]} > 0 )) && ! _git_usable; then
     printf 'ERROR: copies are made with git, and it does not run on this machine.\n' >&2
     printf '       Install it (on a Mac: xcode-select --install).\n' >&2
     copies_read_on
@@ -11714,7 +11803,7 @@ _launch_copies_sure() {
   # A pointer that is mounted under a name of its own, which something else has.
   for (( i = 0; i < ${#pointers[@]}; i += 4 )); do
     dir="$(resolve_path "${pointers[i+1]}")" name="${pointers[i+2]#/workspace/}"
-    [[ -d "$dir" ]] && ! _is_one_of "$dir" "${primary_path:-/nonexistent}" "${_copied_from[@]}" \
+    [[ -d "$dir" ]] && ! _is_one_of "$dir" "${primary_path:-/nonexistent}" ${_copied_from[@]+"${_copied_from[@]}"} \
       && ! pointer_already_mounted_as "$dir" >/dev/null || continue
     if [[ "$name" == vault && -L "$dir/.obsidian" ]]; then _obs_link_refuse "$dir/.obsidian"; fi
     [[ -z "${repos_used[$name]:-}" ]] || _launch_name_taken "$name" "${pointers[i]}"
@@ -12108,9 +12197,10 @@ _launch_copies_for_container() {
     [[ -n "$had" || "$line" == config ]] || _launch_copies_submodule "$from" "${line%/config}" "$dir"
   done
 }
-_launch_copies_is_place() {  # <line>: config or hooks, of the repository or of a submodule
-  local LC_ALL=C
-  [[ "$1" =~ ^(modules/([A-Za-z0-9._-]+/)+)?(config|hooks)$ && "$1" != */./* && "$1" != */../* ]]
+_launch_copies_is_place() {  # <line> [more]: config or hooks, of the repository or of a submodule; more: commondir and config.worktree too
+  local LC_ALL=C kinds='config|hooks'
+  [[ -z "${2:-}" ]] || kinds+='|commondir|config[.]worktree'
+  [[ "$1" =~ ^(modules/([A-Za-z0-9._-]+/)+)?($kinds)$ && "$1" != */./* && "$1" != */../* ]]
 }
 _launch_copies_plain() {  # <folder> <line>: it is there, a file or a folder as its name says, and nothing on the way is a link
   local way="$1" rest="$2/"
@@ -12234,7 +12324,8 @@ _launch_copies_make() {
     [[ -n "$had" ]] || added+="${added:+, }${COPIES_PATH##*/}"
     _launch_copies_for_container "$i" "$had"
   done
-  (( ${#_copied_to[@]} > 0 )) || return 0
+  for from in ${_vol_from[@]+"${_vol_from[@]}"}; do _launch_copies_make_vol "$from"; done
+  (( ${#_copied_to[@]} + ${#_vol_to[@]} > 0 )) || return 0
   t0=$(( SECONDS - t0 )); (( t0 > 0 )) || t0=1
   if [[ -n "$COPIES_NEW" ]]; then printf 'COPIES: set %s, new: %s (%s s)\n' "$_launch_set" "$(_term "$listed")" "$t0" >&2
   elif [[ -n "$added" ]]; then printf 'COPIES: set %s: %s; new in it: %s (%s s)\n' "$_launch_set" "$(_term "$listed")" "$(_term "$added")" "$t0" >&2
@@ -12243,7 +12334,83 @@ _launch_copies_make() {
   # Who asks for a set by its number wants what is in it.
   copies_is_number "$_copies_want" || return 0
   for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
-    _is_one_of "${have[k + 1]}" "${COPIES_OF[@]}" || copies_not_named "$_launch_set" "${have[k]}" "${have[k + 1]}"
+    for from in "${COPIES_OF[@]}"; do ! _same_original "${have[k + 1]}" "$from" || continue 2; done
+    copies_not_named "$_launch_set" "${have[k]}" "${have[k + 1]}"
+  done
+}
+# _launch_copies_make_vol <name>, in _launch_copies_make: the copy of a registered repository in a
+# volume. It was a git repository when it was added, so where none can be copied now, it is being
+# written to, or somebody has damaged it, and the container would get the repository itself: there
+# is no answer after which it is shared.
+_launch_copies_make_vol() {
+  local name="$1" rc=0 k had="" minutes="${SANDBOX_COPIES_MINUTES:-60} minutes" what="copying"
+  for (( k = 1; k < ${#have[@]}; k += 2 )); do [[ "${have[k]}" != "@$name" ]] || { had=1; what="looking at the copy of"; }; done
+  [[ "$minutes" != "1 minutes" ]] || minutes="1 minute"
+  trap 'printf "COPIES: stopped. Nothing was launched, and the next launch removes the half copy\n" >&2; exit 130' INT
+  _say_after 5 "COPIES: still $what @$name" \
+    "it may take up to $minutes (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy"
+  COPIES_VOLUME="" COPIES_NAME="" COPIES_ADDED=""
+  copies_ensure_repo "$_launch_set" "$name" "$(repo_volume_name "$name")" "${_vol_at[$name]}" || rc=$?
+  _say_no_more
+  trap 'exit 130' INT
+  if (( rc > 128 )); then
+    printf 'ERROR: the copying of @%s was stopped by a signal (status %s), so nothing is launched.\n' "$name" "$rc" >&2
+    exit "$rc"
+  fi
+  # Anything else it has said itself.
+  (( rc == 0 )) || exit 1
+  # With no name, or another one than docker gives to volumes, docker would mount something else.
+  if [[ ! "$COPIES_VOLUME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ || -z "$COPIES_NAME" ]]; then
+    printf 'ERROR: no volume is known for the copy of @%s; refusing the launch.\n' "$name" >&2
+    exit 1
+  fi
+  _vol_to[$name]="$COPIES_VOLUME" _vol_name[$name]="$COPIES_NAME"
+  listed+="${listed:+, }$COPIES_NAME in a Docker volume"
+  [[ -z "$COPIES_ADDED" ]] || added+="${added:+, }$COPIES_NAME"
+  _launch_copies_vol_settings "$name" "$COPIES_ADDED"
+}
+# _launch_copies_vol_settings <name> <1 where the copy was made now>: what is mounted read-only over
+# the copy's own settings and hooks, into _vol_ro: files that were made for it, beside the set's
+# records, where no container can write. A line that led elsewhere would show this one any file of
+# the host's, so each has to be of the form that those have; and the four of the repository itself
+# have to be there, or the next container's git would run what the last one left in them.
+_launch_copies_vol_settings() {
+  local name="$1" i from place dir="" need base="$COPIES_PROJECT/.sets/$_launch_set/container/${_vol_name[$1]}"
+  local -A seen=()
+  copies_settings "$_launch_set" "${_vol_name[$name]}" || exit 1
+  for (( i = 0; i + 1 < ${#COPIES_SETTINGS[@]}; i += 2 )); do
+    from="${COPIES_SETTINGS[i]}" place="${COPIES_SETTINGS[i+1]}"
+    if [[ "$from" != "$base/"* || "$from/" == */../* ]] || ! _launch_copies_is_place "$place" more || ! _cd_phys dir "${from%/*}"; then
+      printf 'ERROR: the settings and hooks for the copy of @%s have an entry that none of its kind has: %s at %s;\n' "$name" "$(_term "$from")" "$(_term "$place")" >&2
+      printf '       refusing the launch.\n' >&2
+      _launch_copies_another
+      exit 1
+    fi
+    seen[$place]=1
+    _vol_ro+=("$dir/${from##*/}" "${_vol_at[$name]}/.git/$place")
+    if [[ -n "$2" && "$place" == *config ]] && ! _git_reported "$dir"; then
+      need="${place#modules/}" need="the submodule ${need%/config} of @$name"
+      [[ "$place" != config ]] || need="@$name"
+      _git_report_once "$dir" "$need" "was copied for this container" ""
+    fi
+  done
+  for need in config hooks commondir config.worktree; do
+    [[ -z "${seen[$need]:-}" ]] || continue
+    printf 'ERROR: the settings and hooks for the copy of @%s lack %s; refusing the launch.\n' "$name" "$need" >&2
+    _launch_copies_another
+    exit 1
+  done
+}
+# _launch_copies_vols_there: right before docker run, whether each volume of a copy still is: -v would
+# make a missing one anew, empty, and the container would work in that.
+_launch_copies_vols_there() {
+  local name rc
+  for name in ${_vol_from[@]+"${_vol_from[@]}"}; do
+    rc=0; copies_volume "$_launch_set" "${_vol_name[$name]}" || rc=$?
+    [[ "$rc" != 0 || "$COPIES_VOLUME" != "${_vol_to[$name]}" ]] || continue
+    printf 'ERROR: the volume with the copy of @%s, %s, was there a moment ago, and docker does not\n' "$name" "${_vol_to[$name]}" >&2
+    printf '       show it now; refusing the launch. Launch again.\n' >&2
+    exit 1
   done
 }
 # _launch_copies_same <i> <whether it was there before>: refuses the launch where the copy at
@@ -12274,6 +12441,8 @@ _launch_copies_many() {
     if (( kb < 1024 * 1024 )); then size="$(( kb / 1024 + 1 )) MB"
     else size="$(( kb / 1024 / 1024 )).$(( kb / 1024 % 1024 * 10 / 1024 )) GB"; fi
   fi
+  # Those in volumes no command here can measure in a moment.
+  [[ -z "$size" || ${#_vol_to[@]} == 0 ]] || size+=", and what is in Docker volumes comes on top"
   printf 'COPIES: this project has %s sets now%s. ./copies.sh list shows them, and ./copies.sh gc offers to remove the free ones\n' \
     "$n" "${size:+, which take up to $size}" >&2
 }
@@ -12281,21 +12450,34 @@ _launch_copies_many() {
 # _launch_copies_mount: puts the copies in the place of the originals, in what run_container
 # has composed so far and in what it reads from here on.
 _launch_copies_mount() {
-  local i k at dir why mode rc mounted="" _br_src _br_dst _br_opts
-  local -a flags=(${extra_mount_flags[@]+"${extra_mount_flags[@]}"})
+  local i k at dir why mode rc mounted="" name _br_src _br_dst _br_opts
+  local -a flags=()
   local -A bound=()
-  extra_mount_flags=()
-  for (( k = 0; k + 1 < ${#flags[@]}; k += 2 )); do
-    _bind_read "${flags[k]}" "${flags[k+1]}"
-    for i in "${!_copied_to[@]}"; do
-      [[ "$_br_src" -ef "${_copied_from[i]}" ]] || continue
-      at="$_br_dst"
-      [[ -z "$primary_path" || "$at" != "$workdir" ]] || at="${_copied_at[i]}"
-      _bind_add extra_mount_flags "${_copied_to[i]}" "$at" "$_br_opts" "${_bind_what[$_br_dst]:-}"
-      bound[$at]=1
-      continue 2
+  for name in extra_mount_flags repo_mount_flags; do
+    local -n _lcm_flags="$name"
+    flags=(${_lcm_flags[@]+"${_lcm_flags[@]}"}); _lcm_flags=()
+    for (( k = 0; k + 1 < ${#flags[@]}; k += 2 )); do
+      _bind_read "${flags[k]}" "${flags[k+1]}"
+      if [[ "$_br_src" != /* ]]; then
+        # A volume, at /workspace/<name of the repository>.
+        at="${_br_dst#/workspace/}"
+        if [[ "$name" == repo_mount_flags && -n "${_vol_to[$at]:-}" ]]; then
+          flags[k+1]="${_vol_to[$at]}:${_vol_at[$at]}${_br_opts:+:$_br_opts}" repo_copied[$_br_dst]=1
+        fi
+        _lcm_flags+=("${flags[k]}" "${flags[k+1]}")
+        continue
+      fi
+      for i in "${!_copied_to[@]}"; do
+        [[ "$_br_src" -ef "${_copied_from[i]}" ]] || continue
+        at="$_br_dst"
+        [[ "$at" != "$workdir" ]] || at="${_copied_at[i]}"
+        _bind_add "$name" "${_copied_to[i]}" "$at" "$_br_opts" "${_bind_what[$_br_dst]:-}"
+        bound[$at]=1; [[ "$name" == extra_mount_flags ]] || repo_copied[$_br_dst]=1
+        continue 2
+      done
+      _lcm_flags+=("${flags[k]}" "${flags[k+1]}")
     done
-    extra_mount_flags+=("${flags[k]}" "${flags[k+1]}")
+    unset -n _lcm_flags
   done
   for i in "${!_copied_to[@]}"; do
     at="${_copied_at[i]}" mode=rw rc=0
@@ -12327,11 +12509,44 @@ _launch_copies_mount() {
     fi
     mounted+="${mounted:+$'\n'}${_copied_at[i]}"
   done
+  for name in ${_vol_from[@]+"${_vol_from[@]}"}; do
+    at="${_vol_at[$name]}"
+    repos_used["${at#/workspace/}"]="${repos_used["${at#/workspace/}"]:-a copy}"
+    mounted+="${mounted:+$'\n'}$at"
+    repo_lines+=("" "REPO: $at  (copy in set $_launch_set, volume ${_vol_to[$name]})")
+  done
   _copies_env=(-e "AI_CONTAINER_COPIES=$mounted")
   for i in "${!_copied_to[@]}"; do
-    [[ -n "$primary_path" && "${_copied_from[i]}" -ef "$primary_path" ]] || continue
-    primary_path="${_copied_to[i]}" workdir="${_copied_at[i]}"
-    break
+    [[ -n "$primary_src" && "${_copied_from[i]}" -ef "$primary_src" ]] || continue
+    primary_path="${_copied_to[i]}"
+    _launch_copies_workdir "${_copied_at[i]}"
+    return 0
+  done
+  if [[ -n "$primary_repo" && -n "${_vol_to[$primary_repo]:-}" ]]; then _launch_copies_workdir "${_vol_at[$primary_repo]}"; fi
+}
+# _launch_copies_workdir <place>: the working directory is a copy, at this place, which has the set's
+# number in its name. Where it is a registered repository, every pointer to that leads there.
+_launch_copies_workdir() {
+  local was="$primary_repo" now="${1#/workspace/}"
+  workdir="$1"
+  [[ -n "$was" ]] || return 0
+  primary_repo=""
+  [[ "$specs_kind" != volume || "$specs_src" != "$was" ]] || specs_src="$now"
+  [[ "$docs_kind" != volume || "$docs_src" != "$was" ]] || docs_src="$now"
+  [[ "$arch_kind" != volume || "$arch_src" != "$was" ]] || arch_src="$now"
+  if [[ -n "${repo_source_real[$was]:-}" ]]; then repo_source_real[$now]="${repo_source_real[$was]}"; unset 'repo_source_real[$was]'; fi
+  if [[ -n "${repo_source_url[$was]:-}" ]]; then repo_source_url[$now]="${repo_source_url[$was]}"; unset 'repo_source_url[$was]'; fi
+}
+# _repo_say <name> <what>: how a repository of REPOS is mounted. With copies on it can get a copy
+# yet, so this is kept for _repo_said, which leaves out those that did.
+_repo_say() {
+  local line="REPO: /workspace/$1  ($2)"
+  if [[ "$_copies_mode" == off && -z "$_copies_want" ]]; then printf '%s\n' "$line" >&2; else repo_lines+=("$1" "$line"); fi
+}
+_repo_said() {
+  local i
+  for (( i = 0; i + 1 < ${#repo_lines[@]}; i += 2 )); do
+    [[ -n "${repo_copied["/workspace/${repo_lines[i]}"]:-}" ]] || printf '%s\n' "${repo_lines[i+1]}" >&2
   done
 }
 

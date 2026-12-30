@@ -1297,7 +1297,7 @@ declare -gA _base_claims=()        # by volume, the record of this process
 # shellcheck disable=SC2034  # read by whoever calls repo_base_claim
 BASE_HOLDER=""
 # repo_base_claim <base volume> copying|writing: 0 go on, until repo_base_release or the end of this
-# process. 1: somebody is at it, and BASE_HOLDER says who, to go after "while". 2: it cannot be told,
+# process. 1: somebody is at it, and BASE_HOLDER says who, for the end of a sentence. 2: it cannot be told,
 # and BASE_HOLDER says why; treat it as 1. After 1 and 2 nothing stays on record. Any number may
 # copy at once; whoever writes is alone. Nothing may be started before it says 0.
 repo_base_claim() {
@@ -1327,7 +1327,8 @@ _base_others() {
     held="$(head -c 200 -- "$other" 2>/dev/null | head -n 1)" || held=""
     if [[ -z "$held" || "$(_seed_proc "${held%% *}")" != "$held" ]]; then rm -f -- "${other:?}"; continue; fi
     [[ "$2 $kind" != 'copying copying' ]] || continue
-    BASE_HOLDER="process ${held%% *} is $kind $( [[ "$kind" == copying ]] && printf from || printf to ) it"
+    BASE_HOLDER="a launch is copying from it (process ${held%% *})"
+    [[ "$kind" == copying ]] || BASE_HOLDER="./repo.sh is writing to it (process ${held%% *})"
     return 1
   done
   for kind in writing copying; do
@@ -1340,9 +1341,14 @@ _base_others() {
     return 1
   done
 }
-# repo_base_release <base volume>: takes this process's claim back. Always 0, also where it has none.
+# repo_base_release <base volume> or --all: takes this process's claim back. Always 0, also where it has none.
 # The folder stays: another process can be about to put its record there.
 repo_base_release() {
+  local vol
+  if [[ "$1" == --all ]]; then
+    for vol in "${!_base_claims[@]}"; do repo_base_release "$vol"; done
+    return 0
+  fi
   [[ -z "${_base_claims[$1]:-}" ]] || rm -f -- "${_base_claims[$1]}" 2>/dev/null || true
   unset '_base_claims[$1]'
   return 0
