@@ -2,23 +2,24 @@
 # what: the :ro suffix is dropped from both repo mount arms, so a read-only repo is mounted writable
 #
 diff --git a/sandbox.sh b/sandbox.sh
+index 73b6b19..e5b829e 100755
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -4790,7 +4790,7 @@
+@@ -10291,7 +10291,7 @@ run_container() {
            printf "       Re-point it: ./repo.sh rm %s && ./repo.sh add %s <host-path>\n" "$rname" "$rname" >&2
            exit 1
          fi
 -        _bind_add repo_mount_flags "$rreal" "/workspace/$rname" "$rmode" "repo '$rname' bind source"
 +        _bind_add repo_mount_flags "$rreal" "/workspace/$rname" rw "repo '$rname' bind source"
-         printf 'REPO: /workspace/%s  (%s, bind %s)\n' "$rname" "$rmode" "$rreal" >&2
+         repo_bind["$rname"]="$rreal"
+         _repo_say "$rname" "$rmode, bind $rreal"
        else
-         if ! repo_volume_exists "$rname"; then
-@@ -4803,7 +4803,7 @@
+@@ -10305,7 +10305,7 @@ run_container() {
          case "$rmode" in
            ro)
              # Shared, read-only: many containers mount the same single copy.
 -            repo_mount_flags+=(-v "$base_vol:/workspace/$rname:ro")
 +            repo_mount_flags+=(-v "$base_vol:/workspace/$rname")
-             printf 'REPO: /workspace/%s  (ro, shared volume %s)\n' "$rname" "$base_vol" >&2
+             _repo_say "$rname" "ro, shared volume $base_vol"
              ;;
            rw)
