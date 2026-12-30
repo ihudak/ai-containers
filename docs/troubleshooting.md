@@ -8,6 +8,26 @@ The `host` group, which mounted `$HOME`'s dot-directories directly, is gone; on 
 
 > The `~/.ai-containers/` directory name is unrelated to the per-project `<project>/.ai-containers/` asset dirs created by `project-init.sh`. They never collide on disk because one lives under `$HOME` and the other under repo roots.
 
+## A launch is refused: `is not the directory it was checked as`
+
+When a container starts, it checks that Docker mounted the very folders that the launcher looked at. If another container puts a different folder in the place of one at that moment, the new container does not start:
+
+```
+ERROR: /workspace/bookstore is not the directory it was checked as (expected …, got …).
+```
+
+**If other containers run,** stop those that can write to this folder, or to a folder above it. Then launch again. If it is refused again, look at the path in the message on your machine: is there a link that you did not make?
+
+**If no other container runs, and the message says `made at`,** you probably have Docker Desktop on a Mac. There the check goes by the time when each folder was made. Docker Desktop has several ways to share folders with a container, and one that copies the folder (*Synchronized file shares*) gives it a new time. Then each launch is refused, although nothing is wrong. Leave this check out on this machine: write this line into `.ai-containers/sandbox.local.env`:
+
+```
+SANDBOX_MOUNT_TIME_CHECK=off
+```
+
+The container then starts with a `NOTE:` that its mounts are not verified. Please report it, with the way of file sharing that you use (Docker Desktop, Settings, General).
+
+**On Windows with WSL,** see [Empty folders in `.git` with Docker Desktop and WSL](security.md#empty-folders-in-git-with-docker-desktop-and-wsl).
+
 ## Linux hosts with SELinux (openSUSE, Fedora)
 
 openSUSE Tumbleweed and Fedora run the Docker daemon with SELinux enabled: `docker info --format '{{json .SecurityOptions}}'` lists `name=selinux`. A container there runs as the SELinux type `container_t`, and that breaks this project in two places:

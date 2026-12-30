@@ -21,14 +21,14 @@ trap 'rm -rf "$TMP"' EXIT
 
 # The function under test is container code: it runs on Linux and calls GNU
 # `stat -c`. On a BSD host (a Mac running this suite), hand it a `stat` that
-# serves -c by asking the native -f for the same %d/%i fields, so what is tested
+# serves -c by asking the native -f for the same fields (%d, %i, and when it was made), so what is tested
 # is the function's decision, not the host's userland.
 if [[ "$_P_STAT_GNU" != "1" ]]; then
   REAL_STAT="$(command -v stat)"
   mkdir -p "$TMP/statbin"
   cat > "$TMP/statbin/stat" <<SHIM
 #!/usr/bin/env bash
-if [[ "\$1" == -c ]]; then shift; exec "$REAL_STAT" -f "\$@"; fi
+if [[ "\$1" == -c ]]; then shift; fmt="\${1//%.9W/%.9FB}"; shift; exec "$REAL_STAT" -f "\$fmt" "\$@"; fi
 exec "$REAL_STAT" "\$@"
 SHIM
   chmod +x "$TMP/statbin/stat"
@@ -169,6 +169,79 @@ line="$(grep 'is not the directory it was checked as' <<<"$out")"
 [[ "$line" == *"/p?]0;PWNED??[2K?x?y?z is not"* ]] && ! LC_ALL=C grep -q $'[\x01-\x1f\x7f]' <<<"$line" \
   && pass "LNCH-33 a mismatched destination is printed with its control characters replaced" \
   || fail "LNCH-33 the destination reached the terminal as it is (got: $(od -c <<<"$line" | head -3 | tr '\n' ' '))"
+
+# 8) Where the numbers do not arrive, as from a Mac, each mount goes by when it was made
+# (/run/ai-launcher/born: the verify directory's own time, then a time and a destination for each).
+# The manifest here is wrong throughout: nothing may go by it once the anchor's numbers did not arrive.
+born() { LC_ALL=C stat -c '%.9W' "$1"; }
+later() { local s="${1%.*}"; printf '%s.%s' "$(( s + 1 ))" "${1#*.}"; }
+# born_case <the anchor's time> [<time> <destination>]...: with numbers that did not arrive.
+born_case() {
+  local anchor="${ANCHOR:-999999:999999}"
+  printf '0\0000\0%s\0' "$TMP/b/one" > "$RUN/manifest"
+  printf '%s\0' "$@" > "$RUN/born"
+  ( set -euo pipefail
+    # shellcheck source=/dev/null
+    source "$fn"
+    AI_LAUNCHER_ANCHOR="$anchor" verify_launcher_mounts
+    printf 'rc=%s\n' "$?" ) 2>&1
+}
+said() { tr '\n' ' ' <<<"$out"; }
+rm -rf "$RUN"; mkdir -p "$RUN" "$TMP/b/one" "$TMP/b/two"; : > "$TMP/b/file"
+own="$(born "$RUN")"; one="$(born "$TMP/b/one")"; two="$(born "$TMP/b/two")"; file="$(born "$TMP/b/file")"
+if [[ ! "$own|$one|$two|$file" =~ ^([1-9][0-9]*\.[0-9]{9}\|){3}[1-9][0-9]*\.[0-9]{9}$ ]]; then
+  printf 'SKIP: the checks by creation time: this disk does not say when a folder was made (%s)\n' "$own|$one|$two|$file"
+else
+  out="$(born_case "$own" "$one" "$TMP/b/one" "$two" "$TMP/b/two" "$file" "$TMP/b/file")"
+  [[ "$out" == rc=0 ]] && pass "by creation time: folders and a file that are what was recorded: the launch goes on, with not a word" \
+    || fail "by creation time: folders and a file that are what was recorded (got: $(said))"
+  out="$(born_case "$own" "$one" "$TMP/b/one" "$(later "$two")" "$TMP/b/two")"; rc=$?
+  [[ "$rc" -ne 0 && "$out" == *"ERROR: $TMP/b/two is not the directory it was checked as (expected made at $(later "$two"), got made at $two)."* \
+     && "$out" == *'refusing to'* && "$out" != *"$TMP/b/one"* && "$out" != *'rc=0'* ]] \
+    && pass "by creation time: another folder refuses the launch, and only that one is named" \
+    || fail "by creation time: another folder refuses the launch (rc=$rc; got: $(said))"
+  [[ "$out" == *'SANDBOX_MOUNT_TIME_CHECK=off in sandbox.local.env'* && "$out" == *'docs/troubleshooting.md'* ]] \
+    && pass "by creation time: the refusal says what to do where this Docker does not pass the times on" \
+    || fail "by creation time: the refusal's way out (got: $(said))"
+  [[ "$(run_case 1 0)" != *SANDBOX_MOUNT_TIME_CHECK* ]] && pass "  … and a refusal by the numbers does not name that setting" \
+    || fail "a refusal by the numbers names SANDBOX_MOUNT_TIME_CHECK"
+  mkdir -p "$RUN"; own="$(born "$RUN")"
+  # In the last digit too: a time that is a little off is another folder's.
+  out="$(born_case "$own" "${one%?}$(( (${one: -1} + 1) % 10 ))" "$TMP/b/one")"
+  [[ "$out" == *'refusing to'* ]] && pass "by creation time: a nanosecond is enough" || fail "by creation time: a nanosecond off (got: $(said))"
+  out="$(born_case "$own" 0 "$TMP/b/one")"
+  [[ "$out" == *'expected made at 0,'* && "$out" == *'refusing to'* ]] && pass "by creation time: one that the launch found to be something else (0) refuses" \
+    || fail "by creation time: a 0 (got: $(said))"
+  out="$(born_case "$own" "$one" "$TMP/b/none")"
+  [[ "$out" == *"got none)"* && "$out" == *'refusing to'* ]] && pass "by creation time: one that is not there refuses" || fail "by creation time: one that is not there (got: $(said))"
+  # A disk that does not say it: nobody can tell, so it is said and the launch goes on, as for the whole check.
+  out="$(born_case "$own" - "$TMP/b/one" "$two" "$TMP/b/two" - "$TMP/b/file")"
+  [[ "$out" == *'NOTE: 2 of the launcher mounts are not verified'*'rc=0' ]] && pass "by creation time: those whose disk does not say it are counted in a NOTE" \
+    || fail "by creation time: those whose disk does not say it (got: $(said))"
+  out="$(born_case "$own" - "$TMP/b/one" "$(later "$two")" "$TMP/b/two")"
+  [[ "$out" == *'refusing to'* ]] && pass "  … and another one that is not what was recorded refuses all the same" || fail "one unknown, one wrong (got: $(said))"
+  # The directory's own time says whether times arrive here at all.
+  for k in "$(later "$own")" "${own%.*}.000000000" "" x; do
+    out="$(born_case "$k" "$(later "$two")" "$TMP/b/two")"
+    [[ "$out" == *'does not preserve device/inode'*'rc=0' && "$out" != *ERROR* ]] \
+      && pass "by creation time: the directory's own time does not arrive ([$k]): noted and skipped, as before" \
+      || fail "by creation time: the directory's own time does not arrive ([$k]) (got: $(said))"
+  done
+  : > "$RUN/born"
+  # shellcheck source=/dev/null
+  out="$( { set -euo pipefail; source "$fn"; AI_LAUNCHER_ANCHOR=1:1 verify_launcher_mounts; printf 'rc=%s\n' "$?"; } 2>&1 )"
+  [[ "$out" == *'does not preserve device/inode'*'rc=0' ]] && pass "by creation time: an empty list: noted and skipped" || fail "by creation time: an empty list (got: $(said))"
+  # Where the numbers do arrive they decide alone, as ever.
+  printf '%s\0' "$own" "$(later "$one")" "$TMP/b/one" > "$RUN/born"
+  read -r dev ino < <(p_dev_ino "$TMP/b/one"); printf '%s\0%s\0%s\0' "$dev" "$ino" "$TMP/b/one" > "$RUN/manifest"
+  # shellcheck source=/dev/null
+  out="$( { set -euo pipefail; source "$fn"; AI_LAUNCHER_ANCHOR="$(p_dev_ino "$RUN" | tr ' ' ':')" verify_launcher_mounts; printf 'rc=%s\n' "$?"; } 2>&1 )"
+  [[ "$out" == rc=0 ]] && pass "where the numbers arrive, nothing goes by the times" || fail "where the numbers arrive (got: $(said))"
+  mkdir -p "$TMP/b/$evil"
+  out="$(born_case "$own" 1.000000001 "$TMP/b/$evil")"; line="$(grep 'is not the directory it was checked as' <<<"$out")"
+  [[ "$line" == *"/p?]0;PWNED??[2K?x?y?z is not"* ]] && ! LC_ALL=C grep -q $'[\x01-\x1f\x7f]' <<<"$line" \
+    && pass "by creation time: a destination is printed with its control characters replaced" || fail "by creation time: control characters (got: $(od -c <<<"$line" | head -3 | tr '\n' ' '))"
+fi
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

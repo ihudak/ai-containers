@@ -490,9 +490,13 @@ apply_discovery_firewall() {
 #
 # The verify directory is itself the anchor: AI_LAUNCHER_ANCHOR is its own
 # device:inode as sandbox.sh saw it. If that does not survive the mount, this
-# filesystem does not preserve device:inode across a bind (some file-sharing
-# layers do not), so no mount here can be checked that way — say so and skip,
-# rather than refuse every launch. Nothing an agent writes can reach this: the
+# filesystem does not preserve device:inode across a bind (the file sharing of a
+# Mac does not). Then each mount is checked by when it was made, if that time
+# survives, to the nanosecond: /run/ai-launcher/born says it of the verify
+# directory first, and then of each destination. Whoever puts another folder in
+# the place of one would have to know that time of the other. If it does not
+# survive either, no mount here can be checked — say so and skip, rather than
+# refuse every launch. Nothing an agent writes can reach this: the
 # manifest and the anchor come from sandbox.sh's own -v/-e, not container.env.
 verify_launcher_mounts() {
   [[ -n "${AI_LAUNCHER_ANCHOR:-}" ]] || return 0
@@ -508,31 +512,54 @@ verify_launcher_mounts() {
     printf 'NOTE: launcher mounts are not verified against a concurrent-container swap: /run/ai-launcher/manifest cannot be read (on an SELinux host with SELINUX_LABEL=keep, label ~/.ai-containers for containers; see docs/troubleshooting.md).\n' >&2
     return 0
   fi
-  local got dev ino dst shown bad=0
+  local got dev ino dst shown bad=0 by="" want untold=0
   got="$(stat -c '%d:%i' /run/ai-launcher 2>/dev/null || true)"
-  if [[ "$got" != "$AI_LAUNCHER_ANCHOR" ]]; then
-    # Expected on every launch on such a host (macOS file sharing), and nothing
-    # to act on there: one line, not an alarm people learn to skip.
+  if [[ "$got" != "$AI_LAUNCHER_ANCHOR" && -r /run/ai-launcher/born ]]; then
+    IFS= read -r -d '' want < /run/ai-launcher/born || want=""
+    got="$(LC_ALL=C stat -c '%.9W' /run/ai-launcher 2>/dev/null || true)"
+    if [[ -n "$want" && "$got" == "$want" ]]; then by=born; fi
+  elif [[ "$got" == "$AI_LAUNCHER_ANCHOR" ]]; then by=numbers; fi
+  if [[ -z "$by" ]]; then
+    # Nothing to act on there: one line, not an alarm people learn to skip.
     printf 'NOTE: this filesystem does not preserve device/inode across a bind mount; launcher mounts are not verified against a concurrent-container swap.\n' >&2
     return 0
   fi
-  while IFS= read -r -d '' dev && IFS= read -r -d '' ino && IFS= read -r -d '' dst; do
-    got="$(stat -c '%d:%i' "$dst" 2>/dev/null || true)"
-    if [[ "$got" != "$dev:$ino" ]]; then
+  {
+  [[ "$by" == numbers ]] || IFS= read -r -d '' want   # the verify directory's own, which held
+  while :; do
+    if [[ "$by" == numbers ]]; then
+      IFS= read -r -d '' dev && IFS= read -r -d '' ino && IFS= read -r -d '' dst || break
+      want="$dev:$ino"; got="$(stat -c '%d:%i' "$dst" 2>/dev/null || true)"
+    else
+      IFS= read -r -d '' want && IFS= read -r -d '' dst || break
+      if [[ "$want" == - ]]; then untold=$((untold + 1)); continue; fi
+      got="$(LC_ALL=C stat -c '%.9W' "$dst" 2>/dev/null || true)"
+      want="made at $want"; got="${got:+made at $got}"
+    fi
+    if [[ "$got" != "$want" ]]; then
       # A destination holds directory names the agent chose, and this goes to
       # the terminal of the launch: rendered as sandbox.sh: `_term()` renders
       # them on the host, C0 and DEL, UTF-8's C1 controls and the bidi controls
       # each a ? (bugs review LNCH-33). In a subshell, for the C locale.
       shown="$(LC_ALL=C; s="$dst"; s="${s//[[:cntrl:]]/?}"; s="${s//$'\xc2'[$'\x80'-$'\x9f']/?}"
                s="${s//$'\xe2\x80'[$'\xaa'-$'\xae']/?}"; s="${s//$'\xe2\x81'[$'\xa6'-$'\xa9']/?}"; printf '%s' "$s")"
-      printf 'ERROR: %s is not the directory it was checked as (expected %s, got %s).\n' "$shown" "$dev:$ino" "${got:-none}" >&2
+      printf 'ERROR: %s is not the directory it was checked as (expected %s, got %s).\n' "$shown" "$want" "${got:-none}" >&2
       bad=1
     fi
-  done < /run/ai-launcher/manifest
+  done
+  } < "/run/ai-launcher/$([[ "$by" == numbers ]] && echo manifest || echo born)"
+  if (( untold )); then
+    printf 'NOTE: %s of the launcher mounts are not verified against a concurrent-container swap: the disk they are on does not say when a folder was made.\n' "$untold" >&2
+  fi
   if (( bad )); then
     printf 'ERROR: a launcher mount changed between the host scan and the mount — refusing to\n' >&2
     printf '       start. A container already running on an overlapping tree may have swapped\n' >&2
     printf '       it. Stop other containers on this workspace and relaunch.\n' >&2
+    if [[ "$by" == born ]]; then
+      printf '       If no other container runs and it is refused again: this Docker may not pass on when a\n' >&2
+      printf '       folder was made. SANDBOX_MOUNT_TIME_CHECK=off in sandbox.local.env leaves that check out\n' >&2
+      printf '       (docs/troubleshooting.md, "is not the directory it was checked as").\n' >&2
+    fi
     # Docker Desktop in WSL keeps where a path led when it first saw it, until it is restarted.
     if [[ "$(uname -r 2>/dev/null || true)" == *icrosoft* ]]; then
       printf '       With Docker Desktop, if it is refused again and no other container runs: restart Docker Desktop. It may\n' >&2

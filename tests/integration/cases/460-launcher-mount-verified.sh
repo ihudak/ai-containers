@@ -163,6 +163,65 @@ else
   fail "the skip path notes and does not refuse (out: $(tr '\n' ' ' <<<"$out"))"
 fi
 
+# ── the numbers do not survive, but the time when a folder was made does ──────
+# So with Docker Desktop on a Mac (as far as anybody could say without one) and with Colima: then each
+# mount goes by that time (entrypoint.sh: `verify_launcher_mounts()`, the file `born`). The anchor here is
+# a wrong one, as if it had not survived, so that it is tried on every host, a Linux engine too.
+born_id() { LC_ALL=C stat -c '%.9W' "$1" 2>/dev/null || LC_ALL=C stat -f '%.9FB' "$1"; }
+born_run() {   # <how many seconds the entry's time is off>
+  local vr="$d/vb$RANDOM" dd="$d/db$RANDOM" t rc out; mkdir -p "$vr" "$dd"
+  t="$(born_id "$dd")"; t="$(( ${t%.*} + $1 )).${t#*.}"
+  printf '0\0000\0/workspace/dd\0' > "$vr/manifest"
+  printf '%s\0' "$(born_id "$vr")" "$t" /workspace/dd > "$vr/born"
+  out="$(docker run --rm --label "$IT_LABEL" ${IT_SELINUX_OPT:+"$IT_SELINUX_OPT"} \
+    -e DEV_CONTAINER_MODE=open -e SANDBOX_UID="$IT_LAUNCH_UID" -e SANDBOX_GID="$IT_LAUNCH_GID" \
+    -e SANDBOX_USER=tester -e SANDBOX_GROUP=tester -e AI_LAUNCHER_ANCHOR=999999:999999 \
+    -v "$vr:/run/ai-launcher:ro" -v "$dd:/workspace/dd" "$IT_IMAGE" 2>&1 </dev/null)"; rc=$?
+  printf '%s\n%s' "$rc" "$out"
+}
+if [[ ! "$(born_id "$d")" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]]; then
+  printf '     (this disk does not say when a folder was made: nothing to try here)\n'
+else
+  res="$(born_run 0)"; out="${res#*$'\n'}"
+  if [[ "$out" != *'is not the directory it was checked as'* && "$out" != *'does not preserve device/inode'* ]]; then
+    pass "the time when a folder was made reaches the container to the nanosecond, and the mount is verified by it"
+  else
+    fail "a mount verified by when it was made (out: $(tr '\n' ' ' <<<"$out"))"
+  fi
+  res="$(born_run 60)"; rc="${res%%$'\n'*}"; out="${res#*$'\n'}"
+  if [[ "$rc" -ne 0 && "$out" == *'/workspace/dd is not the directory it was checked as (expected made at '* && "$out" == *'refusing to'* ]]; then
+    pass "a folder made at another time refuses the launch, naming it"
+  else
+    fail "a folder made at another time refuses the launch (rc=$rc, out: $(tr '\n' ' ' <<<"$out"))"
+  fi
+fi
+# A real launch that goes this way: on a Mac with Colima, whose machine this launch is not told of, as it
+# would find nothing to ask with Docker Desktop.
+if [[ -n "$colima_prof" ]]; then
+  export EXTRA_MOUNTS="$grp" IT_KEEP_MANIFEST="$d/times"
+  # With a repository, of whose .git single files are mounted, too.
+  git -c init.defaultBranch=main init -q "$grp/repo" || fail "no repository could be made in $grp"
+  colima_was="$IT_COLIMA_HOME" IT_COLIMA_HOME="$d/no-colima"
+  if launcher_up open "$grp/proj"; then
+    logs="$(docker logs "$IT_CID" 2>&1)"
+    [[ "$logs" != *'does not preserve device/inode'* && "$logs" != *'not verified against'* ]] \
+      && pass "a launch on a Mac that cannot ask Docker's machine verifies its mounts by when they were made (no NOTE)" \
+      || fail "a launch on a Mac by the times (NOTE: $(grep -F NOTE <<<"$logs" | tr '\n' ' '))"
+    # The list of that launch, against what this container sees at each destination.
+    n=0 miss="" files=0
+    { IFS= read -r -d '' t
+      while IFS= read -r -d '' t && IFS= read -r -d '' mdst; do
+        n=$((n + 1)); got="$(docker exec -u 0 "$IT_CID" stat -c '%.9W' "$mdst" 2>/dev/null </dev/null)"
+        [[ "$got" == "$t" ]] || miss+=" $mdst($t, seen $got)"
+        [[ "$mdst" != /workspace/grp/repo/.git/config ]] || files=1
+      done; } < "$d/times.born"
+    [[ "$files" == 1 && -z "$miss" ]] && pass "each of its $n mounts, a repository's config among them, has in the container the time that the launch wrote down" \
+      || fail "the times of a launch ($n mounts, the config among them: $files; other ones:$miss)"
+    sandbox_down "$IT_CID"
+  fi
+  unset EXTRA_MOUNTS IT_KEEP_MANIFEST; IT_COLIMA_HOME="$colima_was"
+fi
+
 # ── an anchor with no manifest to read → note and proceed, never in silence ──
 # sandbox.sh passes the anchor only with the manifest mount, so this is a check
 # that cannot run, not one with nothing to do. Under SELinux with

@@ -71,6 +71,9 @@ if [[ "\$1" == "run" ]]; then
     if [[ "\$prev" == -v && "\$a" == *:/run/ai-launcher:ro ]]; then
       vsrc="\${a%:/run/ai-launcher:ro}"
       cp "\$vsrc/manifest" "$CAPTURE.manifest" 2>/dev/null
+      # When each was made, and the time of the directory itself (T43b).
+      rm -f "$CAPTURE.born"; [[ ! -e "\$vsrc/born" ]] || cp "\$vsrc/born" "$CAPTURE.born"
+      if [[ "$_P_STAT_GNU" == 1 ]]; then LC_ALL=C stat -c '%.9W' "\$vsrc"; else LC_ALL=C stat -f '%.9FB' "\$vsrc"; fi > "$CAPTURE.vborn" 2>/dev/null
       printf '%s' "\$vsrc" > "$CAPTURE.vdir"
       if [[ "$_P_STAT_GNU" == 1 ]]; then stat -c '%d:%i' "\$vsrc"; else stat -f '%d:%i' "\$vsrc"; fi > "$CAPTURE.anchor" 2>/dev/null
     fi
@@ -1022,6 +1025,61 @@ aenv="$(awk 'prev=="-e"{print} {prev=$0}' "$CAPTURE" | sed -n 's/^AI_LAUNCHER_AN
   && pass "T43 the anchor is still a well-formed device:inode via stat -f" \
   || fail "T43 anchor via BSD stat (got: '$aenv')"
 
+# …and it has no list of creation times where stat does not say them, here since this one knows no %.9W.
+[[ "$_P_STAT_GNU" != 1 || ! -e "$CAPTURE.born" ]] && pass "T43 a stat that does not say when a folder was made: no list of times" \
+  || fail "T43 a list of times from a stat that says none: $(tr '\0' ' ' < "$CAPTURE.born")"
+
+# ── T43b: beside the manifest, when each entry was made. The file sharing of a Mac gives a container
+# other device and inode numbers, but that time, so with Docker Desktop there the entrypoint goes by it
+# (tests/test-launcher-verify.sh, 8). First the verify directory's own, then a time and a destination
+# for each entry of the manifest, in its order; the manifest itself stays as it was, since an image
+# built before this reads that alone.
+born43() { if [[ "$_P_STAT_GNU" == 1 ]]; then LC_ALL=C stat -c '%.9W' "$1"; else LC_ALL=C stat -f '%.9FB' "$1"; fi; }
+if [[ ! "$(born43 "$PROJ")" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]]; then
+  printf 'SKIP: T43b: this disk does not say when a folder was made (%s)\n' "$(born43 "$PROJ")"
+else
+  EXTRA_MOUNTS="$TMP" launch "$LAUNCHER" ..
+  mapfile -d '' -t b43 < "$CAPTURE.born"; mapfile -d '' -t m43 < "$CAPTURE.manifest"
+  [[ "${b43[0]:-}" == "$(cat "$CAPTURE.vborn")" ]] && pass "T43b the list begins with the verify directory's own time" \
+    || fail "T43b first '${b43[0]:-}', the directory's '$(cat "$CAPTURE.vborn")'"
+  d43="" e43=""
+  for (( i = 2; i < ${#m43[@]}; i += 3 )); do d43+="${m43[i]}"$'\n'; done
+  for (( i = 2; i < ${#b43[@]}; i += 2 )); do e43+="${b43[i]}"$'\n'; done
+  [[ -n "$d43" && "$d43" == "$e43" ]] && pass "T43b it has each destination of the manifest, in the same order" \
+    || fail "T43b destinations: $(diff <(printf '%s' "$d43") <(printf '%s' "$e43") | head -5 | tr '\n' ' ')"
+  ok=1
+  for pair in "$LAUNCHER=/workspace/$tbase/proj/.ai-containers" "$PROJ=/workspace/$tbase/proj" "$TMP=/workspace/$tbase" "$LAUNCHER/.agent-blocked=/workspace/.agent-blocked"; do
+    got=""; for (( i = 2; i < ${#b43[@]}; i += 2 )); do [[ "${b43[i]}" != "${pair#*=}" ]] || got="${b43[i-1]}"; done
+    [[ "$got" == "$(born43 "${pair%%=*}")" ]] || { ok=0; fail "T43b ${pair#*=}: '$got' (want $(born43 "${pair%%=*}"))"; }
+  done
+  [[ "$ok" -eq 1 ]] && pass "T43b with the time of its source: an overlay, a pin, a mounted folder, an output directory"
+  # Switched off there is none, and the manifest is as ever.
+  SANDBOX_MOUNT_TIME_CHECK=off EXTRA_MOUNTS="$TMP" launch "$LAUNCHER" ..
+  [[ "$LAUNCH_RC" -eq 0 && ! -e "$CAPTURE.born" && -s "$CAPTURE.manifest" ]] && pass "T43b SANDBOX_MOUNT_TIME_CHECK=off: no list of times, and the manifest" \
+    || fail "T43b off (rc=$LAUNCH_RC, times: $([[ -e "$CAPTURE.born" ]] && echo there || echo none))"
+  # It is this machine's to say, never a file that comes with a branch.
+  printf 'SANDBOX_MOUNT_TIME_CHECK=off\n' > "$LAUNCHER/sandbox.env"; launch "$LAUNCHER" ..; rm -f "$LAUNCHER/sandbox.env"
+  [[ -e "$CAPTURE.born" ]] && grep -q 'ignoring SANDBOX_MOUNT_TIME_CHECK' "$ERR" && pass "T43b off in sandbox.env, which git can bring, is ignored, and that is said" \
+    || fail "T43b off in sandbox.env ($(grep -F SANDBOX_MOUNT_TIME_CHECK "$ERR" | head -2 | tr '\n' ' '))"
+  # On a Mac each entry is read from the folder that holds it, as on Linux, where the times count.
+  declare -A n43=()
+  for t43 in darwin24:on darwin24:off linux-gnu:off; do
+    rm -rf "$TMP/bin43"; mkdir -p "$TMP/bin43"
+    printf '#!/usr/bin/env bash\nprintf "asked\\n" >> "%s"\nexec "%s" "$@"\n' "$TMP/pwd43" "$(type -P pwd)" > "$TMP/bin43/pwd"; chmod +x "$TMP/bin43/pwd"
+    sed "2i OSTYPE=${t43%:*}" "$LAUNCHER/sandbox.sh" > "$LAUNCHER/sandbox43.sh"
+    : > "$TMP/pwd43"; : > "$CAPTURE"
+    ( cd "$LAUNCHER" && PATH="$TMP/bin43:$PATH" SANDBOX_MOUNT_TIME_CHECK="${t43#*:}" bash ./sandbox43.sh restricted .. ) >/dev/null 2>"$ERR" </dev/null; n43[$t43]="$?|$(grep -c . "$TMP/pwd43")"
+  done
+  rm -f "$LAUNCHER/sandbox43.sh"
+  on43="${n43[darwin24:on]}" off43="${n43[darwin24:off]}" lin43="${n43[linux-gnu:off]}"
+  [[ "$on43" == 0* && "$on43" == "$lin43" && "${on43#*|}" -gt "${off43#*|}" ]] \
+    && pass "T43b on a Mac each entry is read while its folder is held, where the times count ($on43 against $off43)" \
+    || fail "T43b on a Mac: on $on43, off $off43, Linux $lin43 (status|how often pwd was asked)"
+fi
+SANDBOX_MOUNT_TIME_CHECK=maybe launch "$LAUNCHER" ..
+[[ "$LAUNCH_RC" -ne 0 && ! -s "$CAPTURE" ]] && err_names 'SANDBOX_MOUNT_TIME_CHECK takes on or off; it is: maybe' \
+  && pass "T43b any other value of SANDBOX_MOUNT_TIME_CHECK refuses the launch" || fail "T43b maybe (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
+
 # ── T44: the sweep of verify dirs a crashed launch left behind. Swept only when
 # BOTH older than an hour and its launcher pid is gone; a fresh one is kept even
 # with a dead pid (it may belong to a launch still setting up — a pid can look
@@ -1548,6 +1606,7 @@ rm -f "$CAPTURE.colima" "$CAPTURE.manifest"
 FAKE_DOCKER_ENDPOINT="$colima66" EXTRA_MOUNTS="$T66" launch "$LAUNCHER" "$TMP/app"
 aenv66="$(awk 'prev=="-e"{print} {prev=$0}' "$CAPTURE" | sed -n 's/^AI_LAUNCHER_ANCHOR=//p')"
 vdir66="$(cat "$CAPTURE.vdir" 2>/dev/null)"
+[[ ! -e "$CAPTURE.born" ]] && pass "T66 on Colima, where the VM says the numbers, there is no list of times" || fail "T66 a list of times beside the VM's numbers"
 if [[ "$(man66 "$dst66")" == "$(vm66 "$src66")" && "$(man66 "/workspace/t66/$odd66")" == "$(vm66 "$T66/$odd66")" \
       && "$(man66 /workspace/.agent-blocked)" == "$(vm66 "$LAUNCHER/.agent-blocked")" \
       && "$(man66 /workspace/t66)" == "$(vm66 "$T66")" \
