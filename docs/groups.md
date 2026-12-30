@@ -219,6 +219,8 @@ Pick `1)` to copy the group-scoped dotfile slice from `default` (or whichever gr
 
 The slice is credentials and settings — the agent dotfile dirs, `.ssh`, `.agents`, the `tools.d` config dirs, and `.aws`/`.azure`/`.kube` — and, as before, qmd's index (`.cache/qmd`). From another group it also brings `.netrc`, where a [Heroku login](components/heroku-cli.md#log-in-once-per-group) is kept; from `$HOME` it does not, because yours can hold logins for other servers. Regenerable installs and caches are group-scoped but **not** copied (`.ai-tools`, `.rvm`, `.local/share/claude`, the cache volume except qmd's index, `.local/state`, `.local/share/heroku`, `.yarn`, `.gradle`, `.m2`, and the `/var/tmp` volume): cloning a group should not clone gigabytes that each tool rebuilds by itself.
 
+The copy also brings the [permission fix](troubleshooting.md#claude-code-bug---dangerously-skip-permissions-still-asks-for-permission) along, the hook that approves every permission request of Claude Code, where the other group has it or your own `~/.claude` does. The launch then says so in a `NOTE:`, with the command that takes it out.
+
 **Non-interactive (no TTY or scripted use):**
 
 ```bash
@@ -298,6 +300,11 @@ Both take the whole directory, so they now carry the state in `.local/state`
 too, which can be large (not `/var/tmp` or `~/.cache`, which are volumes):
 `./group.sh list --sizes` shows how large, and
 [What survives a restart](#what-survives-a-restart) how to clear them first.
+
+A `cp -a` also copies the hook that approves every permission request of Claude
+Code, where the group has it, and says nothing. `./claude-permission-fix.sh status`
+shows which groups have it, and `./claude-permission-fix.sh revoke new-project`
+takes it out. See [the page about it](troubleshooting.md#claude-code-bug---dangerously-skip-permissions-still-asks-for-permission).
 
 **Deleting is the exception.** From its first launch the group also owns Docker
 volumes holding its `/var/tmp` and its `~/.cache` (Playwright's browsers, the

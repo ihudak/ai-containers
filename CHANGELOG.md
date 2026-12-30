@@ -16,6 +16,15 @@ directory.
 
 ### Added
 
+- **`./claude-permission-fix.sh` shows which container groups have the permission fix,
+  and applies or revokes it.** Claude Code asks for permission in a container even with
+  `--dangerously-skip-permissions`, and the documented workaround is a hook in a group's
+  settings, until now put in by hand. `status` lists the groups, `apply <group>` puts
+  the hook in, and `revoke <group>` takes it out. Nothing else in the settings changes,
+  and a hook that you put in from the documentation is found as well. It needs `jq` on
+  the host. A launch that makes a new group as a copy of one with the fix now says so in
+  a `NOTE:`. Run `./sync-to-projects.sh` to have both in your projects. See
+  `docs/troubleshooting.md`.
 - **`project-init.sh` asks where the container files go: into a folder of their own,
   or into the project.** Until now, `.ai-containers` always went into the project. Now
   the first choice is a folder beside it, for example `~/dev/workspace/bookstore` for
