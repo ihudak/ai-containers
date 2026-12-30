@@ -153,6 +153,10 @@ engine; sed -i.bak 's/^dtctl=.*/dtctl=ON/' "$E/sandbox.conf"
 is "  … and by a tools.d of one's own choice, also then" "the same, and not the folder's" \
   "$(a="$(TOOLS_D_DIR="$P/mine.d" held 'ai_containers_config_digest "$1"')" b="$(TOOLS_D_DIR="$P/mine.d" held '_ac_settings_hold; ai_containers_config_digest "$1"')" c="$(held 'ai_containers_config_digest "$1"')"
      [[ "$a" =~ ^[0-9a-f]{64}$ && "$a" == "$b" && "$a" != "$c" ]] && echo "the same, and not the folder's" || echo "$a $b $c")"
+# Without a build.sh there is no digest, and that is not said of any other folder. Of this one it is: another
+# folder, an empty one here, has taken its place.
+engine; is "the digest of this folder, with an empty one there by then: that is said, with a status of its own" \
+  "ERROR: $E is another folder than at the start. See what stands there. 2" "$(held 'mv "$1" "$1.was"; mkdir "$1"; ai_containers_config_digest "$1"; echo "$?"' | tr '\n' ' ' | sed 's/ $//')"
 # What a launch says of changed settings: nothing of another folder, and it never ends a launch.
 engine; out="$(held 'settings_now "$1" > now; echo "$? $(tail -1 now)"; mv "$1" "$1.was"; mkdir "$1"; settings_now "$1" > now 2>/dev/null; echo "$? [$(cat now)]"')"
 is "the settings of another folder: a failure, and none are given" "0 END 1 []" "$(tr '\n' ' ' <<< "$out" | sed 's/ $//')"
