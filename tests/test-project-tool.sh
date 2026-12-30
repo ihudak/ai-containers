@@ -394,7 +394,7 @@ mkdir -p "$TMP/seedrec"; printf '%s\n' "$rec_me" > "$TMP/seedrec/live"; printf '
 got="$( source "$P" >/dev/null 2>&1
   for r in live dead none; do rc=0; _seed_rec_state "$TMP/seedrec/$r" || rc=$?; printf '%s=%s ' "$r" "$rc"; done
   printf '%s' "$(seed_record_path ai-containers-repo-app--wc-1)" )"
-want="live=1 dead=2 none=0 $HOME/.ai-containers/.seeding/unknown/ai-containers-repo-app--wc-1"
+want="live=1 dead=2 none=0 $HOME/.ai-containers/.seeding/this-docker/ai-containers-repo-app--wc-1"
 ok "the seeding record of a running launcher is held, of a gone one not, and none is none (PRJ-32)" test "$got" = "$want"
 [[ "$got" == "$want" ]] || printf '  got:  %s\n  want: %s\n' "$got" "$want"
 
