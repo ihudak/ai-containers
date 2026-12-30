@@ -169,6 +169,9 @@ odd="$D/odd"$'\r'; mkdir -p "$odd"
 stops "a project whose name sandbox.local.env cannot hold is refused before anything is made" "cannot be written" --separate "$odd"
 odd="$D/two"$'\n'"lines"; mkdir -p "$odd"
 stops "  … also one with a line break in it" "cannot be written" --separate "$odd"
+stops "  … and in the project itself, since projects.conf has one line for each" "cannot be written" --in-project "$odd"
+stops "  … nor one that ends in a CR, which is no part of the name there" "cannot be written" --in-project "$D/odd"$'\r'
+mkdir -p "$D/end" "$D/end"$'\n'; stops "  … nor one that ends in a line break, which is not the folder beside it" "cannot be written" --in-project "$D/end"$'\n'
 mkdir -p "$TMP/no-mktemp"; printf '#!/usr/bin/env bash\n(( $# )) || exit 1\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
 PATH="$TMP/no-mktemp:$PATH" stops "  … and one where that cannot be tried, since there is no temporary file" "cannot be written" --separate "$P"
 mkdir -p "$D/workspace"; ln -s "$W/nowhere" "$N"

@@ -78,6 +78,9 @@ refuses() {   # <what> <words> <argument>…
 mine; refuses "mv refuses both options" "only one of them" "$A" "$N" --keep-workdir --mount-old --yes
 mine; refuses "mv --keep-workdir refuses a folder in the project, where an agent could write it" "lies in" "$A" "$A/box" --keep-workdir --yes
 mine; refuses "  … and one that holds the project" "holds" "$A" "$W/dev" --keep-workdir --yes
+for odd in $'two\nlines' $'odd\r' $'end\n'; do
+  mine; refuses "mv refuses a folder with a line break in its name, or a CR at its end: projects.conf has one line for each" "projects.conf cannot hold" "$A" "$W/$odd" --yes
+done
 mine; rm "$A/README"; refuses "  … and a project that holds nothing but its container files" "holds nothing else" "$A" "$N" --keep-workdir --yes
 mine; mkdir -p "$N"; mv "$A/.ai-containers" "$N/"; rm -r "${A:?}"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
 ok "  … and one that is gone, where the setup was moved by hand" \

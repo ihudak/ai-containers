@@ -214,25 +214,31 @@ _src_another() {
 # _src_copy <seed|sync> <name> <volume> <path> <program> [<argument>…], in _with_own: runs the program with the
 # folder at /src and the volume at /dst. The folder has to be the one that has this very path: a link that a
 # container put there would have any folder of the host copied, as root, into a volume that containers get.
-# Docker looks later than this, so the program compares the numbers inside, where they are the same there,
-# and says so with /own/same; with /own/began that it goes on to copy. 94: another one, and nothing was copied. On one line, as what comes behind it is.
-_seed_same_prog='if [ "$(stat -c "%d %i" /own 2>/dev/null)" = "$AI_OWN_ID" ]; then if [ "$(stat -c "%d %i" /src 2>/dev/null)" != "$AI_SRC_ID" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 94; fi; : > /own/same; fi; : > /own/began; '
+# Docker looks later than this, so the program compares the numbers inside, where they are the same there, or
+# else, as on a Mac, when the folder was made, to the nanosecond, which nobody can know of a folder that they
+# cannot see. The run's own folder tells which of the two holds. It says that it could compare
+# with /own/same, but not by a whole second, which another folder can have as well (a Mac sets the time back with an
+# older date); with /own/began that it goes on to copy. 94: another one, and nothing was copied. On one line, as what comes behind it is.
+_seed_same_prog='is() { stat -c "$1" "$2" 2>/dev/null; }; how="%d %i" own="$AI_OWN_ID" src="$AI_SRC_ID"; if [ -z "$own" ] || [ "$(is "$how" /own)" != "$own" ]; then how=%.9W own="$AI_OWN_BORN" src="$AI_SRC_BORN"; fi; if [ -n "$own" ] && [ -n "$src" ] && [ "$(is "$how" /own)" = "$own" ]; then if [ "$(is "$how" /src)" != "$src" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 94; fi; case "$src" in *.000000000) ;; *) : > /own/same ;; esac; fi; : > /own/began; '
 _src_copy() {
   _src_for="$1" _src_name="$2" _src_vol="$3" _src_path="$4"
-  local prog="$5" own_id; shift 5
+  local prog="$5" own_id own_born src_born; shift 5
   _src_id="$(_ac_held_id "$_src_path")" || { _src_another "$_src_name" "$_src_path"; return 1; }
   own_id="$(_ac_dev_ino "$own")" || own_id=""
+  # In whole seconds two folders can have the same.
+  own_born="$(_ac_born "$own")" && [[ "$own_born" != *.000000000 ]] || own_born=""
+  src_born="$(cd -P -- "$_src_path/" 2>/dev/null && [[ "$(_ac_dev_ino .)" == "$_src_id" ]] && _ac_born .)" || src_born=""
   # A path docker cannot be handed intact (a ':' through -v, a name that is
   # not UTF-8) is refused rather than copied from somewhere else (LNCH-23).
   local -a hb=()
   docker_bind hb "$_src_path" /src ro "The source path" && docker_bind hb "$own" /own "" "The folder of this run" || return 1
   own_end=_src_over
   docker run --rm --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
-    "${hb[@]}" -e "AI_SRC_ID=$_src_id" -e "AI_OWN_ID=$own_id" \
+    "${hb[@]}" -e "AI_SRC_ID=$_src_id" -e "AI_OWN_ID=$own_id" -e "AI_SRC_BORN=$src_born" -e "AI_OWN_BORN=$own_born" \
     -v "$_src_vol":/dst \
     "$seed_image" -c "$_seed_same_prog$prog" _ "$@"
 }
-# _src_over <status>: at the end of that, a signal's too. Where nobody could compare inside, as on a Mac, what
+# _src_over <status>: at the end of that, a signal's too. Where nobody could compare inside, what
 # is left is to look once more. With another folder there by now, or a link, that one's files can be in the
 # volume: 5 (a signal's status stays), and a volume that was only refreshed goes, since it held nothing but a mirror of the source; a
 # new one goes with every failure. With nothing there, as when a disk went, nobody can say: it stays.

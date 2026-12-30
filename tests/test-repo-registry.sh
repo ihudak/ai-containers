@@ -842,17 +842,28 @@ else
   # What goes before it: whether /src is the folder that was looked at outside. The run's own folder tells
   # whether the numbers are the same inside at all.
   ln -s "$(type -P stat)" "$SP/bin/stat"; mkdir "$SP/own"; same_own="$(stat -c '%d %i' "$SP/own" 2>/dev/null || stat -f '%d %i' "$SP/own")"
-  printf '#!/bin/sh\n# As in the seed image: stat -c alone.\nexec "%s" "$@"\n' "$(type -P gstat || type -P stat)" > "$SP/stat"; chmod +x "$SP/stat"; rm "$SP/bin/stat"; mv "$SP/stat" "$SP/bin/stat"
+  printf '#!/bin/sh\n# As in the seed image: stat -c alone.\ncase "$2 $3" in "%%.9W "*/src) [ -z "$SRC_BORN" ] || { echo "$SRC_BORN"; exit; } ;; esac\nexec "%s" "$@"\n' "$(type -P gstat || type -P stat)" > "$SP/stat"; chmod +x "$SP/stat"; rm "$SP/bin/stat"; mv "$SP/stat" "$SP/bin/stat"
   if ! PATH="$SP/bin" stat -c '%d %i' / >/dev/null 2>&1; then printf 'SKIP: the look at /src, with no stat like that of the seed image here\n'
   else
-    for how in "the one that was looked at|same|same|0|copied|" "another one|same|1 2|94||another folder" "one that nobody can tell, as on a Mac|1 2|1 2|0|copied|"; do
-      IFS='|' read -r what own src want copied says <<< "$how"
+    # When a folder was made tells it too, where the numbers are others inside, as on a Mac.
+    born() { PATH="$SP/bin" stat -c %.9W "$1" 2>/dev/null; }
+    hows=("the one that was looked at|same|same|0|copied|||" "another one|same|1 2|94||another folder||" "one that nobody can tell|1 2|1 2|0|copied|||"
+      "one that nobody can tell, with other times inside|1 2|1 2|0|copied||1.000000001|1.000000001" "  … with none for the source|1 2|1 2|0|copied||same|")
+    if [[ "$(born "$SP/own")" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]]; then
+      hows+=("the one that was looked at, by when it was made|1 2|1 2|0|copied||same|same" "another one, by when it was made|1 2|1 2|94||another folder|same|1.000000001"
+        "one that was made at a whole second, as far as anybody can say|1 2|1 2|0|copied||same|978307260.000000000")
+    else printf 'SKIP: the look at /src by when a folder was made (no such time here: %s)\n' "$(born "$SP/own")"; fi
+    for how in "${hows[@]}"; do
+      IFS='|' read -r what own src want copied says oborn sborn <<< "$how"
       B="$SP/p6"; rm -rf "$B"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"
       [[ "$own" != same ]] || own="$same_own"; [[ "$src" != same ]] || src="$(PATH="$SP/bin" stat -c '%d %i' "$B/src")"
-      AI_OWN_ID="$own" AI_SRC_ID="$src" sp_run "${sp_progs[4]//\/own/$SP/own}${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
+      [[ "$oborn" != same ]] || oborn="$(born "$SP/own")"; [[ "$sborn" != same ]] || sborn="$(born "$B/src")"
+      whole=""; [[ "$sborn" != *.000000000 ]] || whole="$sborn"
+      SRC_BORN="$whole" AI_OWN_ID="$own" AI_SRC_ID="$src" AI_OWN_BORN="$oborn" AI_SRC_BORN="$sborn" sp_run "${sp_progs[4]//\/own/$SP/own}${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
       # What it leaves for whoever started it: that it began, and that it was the right one.
       marks="$(cd "$SP/own" && echo *)"; rm -f "$SP/own"/*
       case "$own$want" in "$same_own"0) told="began same" ;; *94) told="*" ;; *) told="began" ;; esac
+      [[ "$what" != "the one that was looked at"* ]] || told="began same"
       [[ "$marks" == "$told" && "$SPRC" == "$want" && "$([[ ! -e "$B/dst/a" ]] || echo copied)" == "$copied" && "$(cat "$B/err")" == *"$says"* && ( -n "$says" || ! -s "$B/err" ) ]] \
         && pass "the look at /src: $what" || fail "the look at /src: $what (rc=$SPRC, marks: $marks, $(ls "$B/dst"), $(cat "$B/err"))"
     done
