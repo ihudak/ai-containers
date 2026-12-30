@@ -120,7 +120,8 @@ _copies_volume_read() {
 # copies_volume_size <n> <name>: prints how much room it takes, or ?.
 copies_volume_size() {
   local size=""
-  copies_volume "$1" "$2" && _copies_volume_read du -sh /copy && (( ${#COPIES_OUT[@]} > 0 )) && size="${COPIES_OUT[-1]%%[!0-9.,A-Za-z]*}"
+  copies_volume "$1" "$2" && _copies_volume_read du -sh /copy && (( ${#COPIES_OUT[@]} > 0 )) && read -r size _ <<< "${COPIES_OUT[-1]}"
+  size="${size%%[!0-9.,A-Za-z]*}"
   printf '%s' "${size:-?}"
 }
 
@@ -221,13 +222,16 @@ volume. To go on in the set: ./runme.sh --copy NUMBER. To see what is in it: ./c
 # What the container that looks runs: with the functions of copy-make.sh that say what a copy may have.
 #   After a copying: all that _copies_made_prog looks at. In a copy that is there: whether .git and
 # the git directories of its submodules are where the settings go; an agent can have put anything
-# there. Then each place that something is mounted over is made what it has to be: docker makes one
+# there. Then each place that something is mounted over is made what it has to be, and what is in it stays:
+# hooks that an agent wrote there are below the mount for the next container, and nobody else runs
+# them, but whoever opens the volume by hand can see them. Docker makes one
 # that is not there, but as root and empty, and git does not start with an empty commondir. It
 # prints a line "place <path below .git, with a / behind it>" for each git directory, and the moment.
 # shellcheck disable=SC2016  # the shell that is started expands it
 _copies_volume_prog='
 export LC_ALL=C; shopt -s nullglob dotglob
-new="$1" copy="$2" side="$3" made="$4" typed="$5"; shift 5
+new="$1" copy="$2" side="$3" made="$4" typed="$5" at_place="$6"; shift 6
+printf -v nl "\n"; places=()
 if [[ -n "$new" ]]; then bash -c "$made" _ "$copy" "$side" "$TMPDIR/kept" "$typed" || exit $?; fi
 [[ -d "$copy/.git" && ! -L "$copy/.git" ]] || { printf "is no folder\n.git\n"; exit 3; }
 no() { printf "cannot be made a place to mount at\n%s\n" ".git/$1"; exit 3; }
@@ -243,22 +247,54 @@ for place; do
   [[ -f "$at"commondir && "$(od -An -tx1 -N 4 "$at"commondir | tr -d " \n")" == 2e2f0a ]] || { rm -f "$at"commondir; printf "./\n" > "$at"commondir; } || no "$place"commondir
   [[ -f "$at"config.worktree && ! -s "$at"config.worktree ]] || { rm -f "$at"config.worktree; : > "$at"config.worktree; } || no "$place"config.worktree
   [[ -d "$at"hooks && ! -L "$at"hooks ]] || { rm -f "$at"hooks; mkdir "$at"hooks; } || no "$place"hooks
-  printf "place %s\n" "$place"
+  printf "place %s\n" "$place"; places+=("$place")
 done
 f="$copy/.git/.ai-containers-moment"; rm -rf "$f"; : > "$f" || no .ai-containers-moment
 printf "moment %s\n" "$(gnustat -c %.9Y "$f" 2>/dev/null || stat -c %.9Y "$f" 2>/dev/null || stat -f %Fm "$f")"
-rm -f "$f"'
+rm -f "$f"
+# What is said, and not changed. No git is asked, and nothing that is read here is followed.
+[[ -z "$new" ]] || exit 0
+for f in "$copy"/.git/rebase-merge/git-rebase-todo "$copy"/.git/worktrees/*/rebase-merge/git-rebase-todo "$copy"/.git/modules/*/rebase-merge/git-rebase-todo; do
+  [[ -f "$f" && ! -L "$f" ]] || continue
+  n="$(head -c 1048576 "$f" | grep -acE "^[[:space:]]*(x|exec)[[:space:]]")" || n=0
+  [[ "$n" != 0 ]] || continue
+  way="${f%/*}/head-name"; to=""; [[ ! -f "$way" || -L "$way" ]] || to="$(head -c 1024 "$way" | tr -d "\000")"; to="${to%%"$nl"*}"
+  [[ "$to" == refs/heads/?* ]] || to=refs/heads/
+  printf "todo %s %s %s\n" "$n" "$(printf %s "${to#refs/heads/}" | tr " " "?")/" "${f#"$copy"/}"
+done
+n=0
+while IFS= read -r -d "" f; do
+  way="${f%/.git}" way="${way#"$copy"/}" own=""
+  if [[ -f "$f" && ! -L "$f" ]]; then
+    to="$(head -c 4096 "$f" | tr -d "\000")"; to="${to%%"$nl"*}" to="${to#gitdir: }"
+    # As the container has it, or from the folder that it is in.
+    ups=""; rest="$way/"; while [[ -n "$rest" ]]; do ups+=../ rest="${rest#*/}"; done
+    case "$to" in "$at_place"/.git/*) to="${to#"$at_place"/.git/}" ;; "$ups".git/*) to="${to#"$ups".git/}" ;; *) to="" ;; esac
+    if [[ "$to" =~ ^worktrees/[^/]+$ && "$to" != */. && "$to" != */.. ]]; then
+      g="$copy/.git/$to"
+      [[ ! -d "$g" || -L "$g" || -L "$copy/.git/worktrees" || ! -f "$g/commondir" || -L "$g/commondir" || "$(head -c 64 "$g/commondir" | tr -d "\000")" != ../.. ]] || own=1
+    elif [[ "$to" == modules/* && "/$to/" != */../* ]]; then
+      for place in "${places[@]}"; do [[ "$to/" != "$place" ]] || own=1; done
+    fi
+  fi
+  [[ -z "$own" ]] || continue
+  n=$(( n + 1 )); (( n > 3 )) || printf "other %s\n" "${way//"$nl"/?}"
+done < <(cd "$copy" && find . -path ./.git -prune -o -name .git -print0 2>/dev/null | LC_ALL=C sort -z | while IFS= read -r -d "" f; do printf "%s\0" "$copy/${f#./}"; done)
+(( n <= 3 )) || printf "others %s\n" "$(( n - 3 ))"'
 
 # _copies_volume_look <n> <name> [new]: that, of the volume in COPIES_VOLUME. Sets _copies_moment_is,
 # and _copies_places_of for copies_settings. 1 where something is not as it should be, 2 where it
 # could not be looked at, with why in _copies_text.
 declare -gA _copies_places_of=()
 _copies_moment_is=""
+_copies_odd=() _copies_odd_more=0 _copies_todo=()      # for _copies_say_odd
 _copies_volume_look() {
-  local rc=0 side="$COPIES_PROJECT/.sets/$1/container/$2" line said="" typed=""
+  local rc=0 side="$COPIES_PROJECT/.sets/$1/container/$2" line said="" typed="" at="" n branch where
   local -a places=() marks=() binds=()
   unset "_copies_places_of[/$1/$2]"
   _copies_moment_is=""
+  ! _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" || at="$_copies_text"
+  _copies_odd=() _copies_odd_more=0 _copies_todo=()
   _copies_read "$side/mounts" || { _copies_text="$side/mounts: which settings it was made with is not on record"; return 2; }
   while IFS= read -r line; do [[ "$line" != *config ]] || places+=("${line%config}"); done <<< "$_copies_text"
   if [[ -n "${3:-}" ]]; then
@@ -267,15 +303,37 @@ _copies_volume_look() {
   docker_bind binds "$side" /side ro "The folder for the settings" || { _copies_text="docker cannot be given $side"; return 2; }
   _copies_marks "$1" marks
   _copies_box 300 "${marks[@]}" --user "$_copies_user" -v "$COPIES_VOLUME:/copy" "${binds[@]}" || return 2
-  copies_run 330 "${_copies_boxed[@]}" bash -c "$_copies_volume_prog" _ "${3:-}" /copy /side "$_copies_made_prog" "$typed" "${places[@]}" || rc=$?
+  copies_run 330 "${_copies_boxed[@]}" bash -c "$_copies_volume_prog" _ "${3:-}" /copy /side "$_copies_made_prog" "$typed" "$at" "${places[@]}" || rc=$?
   _copies_box_name=""
   if (( rc == 3 )); then _copies_text="$(copies_shown "${COPIES_OUT[1]:-}" 300) ${COPIES_OUT[0]:-}"; return 1
   elif (( rc != 0 )); then _copies_text="$(_ac_term "${COPIES_OUT[0]:-that took longer than 5 minutes}")"; return 2; fi
   for line in "${COPIES_OUT[@]}"; do
-    case "$line" in "place "*) said+="${line#place }|" ;; "moment "*) _copies_moment_is="${line#moment }" ;; esac
+    case "$line" in "place "*) said+="${line#place }|" ;; "moment "*) _copies_moment_is="${line#moment }" ;;
+      "todo "*) read -r _ n branch where <<< "$line"; [[ ! "$n" =~ ^[0-9]+$ ]] || _copies_todo+=("$n $(copies_shown "$branch" 100) $(copies_shown "$where" 200)") ;;
+      "other "*) _copies_odd+=("$(copies_shown "${line#other }" 160)") ;;
+      "others "*) [[ ! "${line#others }" =~ ^[0-9]+$ ]] || _copies_odd_more="${line#others }" ;;
+    esac
   done
   [[ "$said" == "|"* ]] && _copies_is_moment "$_copies_moment_is" || { _copies_text="the look at it ended without a word"; return 2; }
+  # What a launch puts over those of each git directory. Here, and not where they are asked for: by
+  # then a launch can have noted when each thing that it mounts was last changed.
+  if [[ ! -e "$side/commondir" && ! -L "$side/commondir" ]]; then _copies_put "$side/commondir" ./ || return 2; fi
+  if [[ ! -e "$side/config.worktree" && ! -L "$side/config.worktree" ]]; then ( set -o noclobber; : > "$side/config.worktree" ) 2>/dev/null || { _copies_text="nothing can be written to $side"; return 2; }; fi
   _copies_places_of[/$1/$2]="$said"
+}
+# _copies_say_odd <n> <original>: what that look has seen in a copy that is taken again, and that the
+# read-only settings do not reach: commands that wait in a stopped rebase, and folders in it where git
+# goes by settings that a container has written.
+_copies_say_odd() {
+  local one n branch where text
+  for one in "${_copies_todo[@]}"; do
+    IFS=' ' read -r n branch where <<< "$one"
+    branch="${branch%/}" text="$n commands" one=them; (( n > 1 )) || { text="1 command" one=it; }
+    _copies_say "a rebase${branch:+ of $branch} is stopped in the copy of $2 in set $1, and its list has $text, which git rebase --continue in the container runs. Look at $one first: $where. git rebase --abort there runs none, and puts ${branch:-the branch} back to where it was"
+  done
+  (( ${#_copies_odd[@]} > 0 )) || return 0
+  printf -v text '%s, ' "${_copies_odd[@]}"; text="${text%, }"; (( _copies_odd_more == 0 )) || text+=", and $_copies_odd_more more"
+  _copies_say "in the copy of $2 in set $1 there are folders that a container has made, and git goes by other settings than the copy's in: $text"
 }
 # _copies_marks <n> <list>: the labels of a container that works for set <n>: it is in use as long.
 _copies_marks() {
@@ -310,7 +368,7 @@ _copies_repo_over() {
   repo_base_release "$base"
 }
 _copies_repo_make() {
-  local n="${1:?}" repo="${2:?}" base="${3:?}" place="$4" recs="${COPIES_PROJECT:?}/.sets/$1" at="@$2" source rec name="" state rc=0 tools line said=""
+  local n="${1:?}" repo="${2:?}" base="${3:?}" place="$4" recs="${COPIES_PROJECT:?}/.sets/$1" at="@$2" source rec name="" state rc=0 tools line said="" other=""
   local -a flags=() marks=() binds=()
   COPIES_VOLUME="" COPIES_NAME="" COPIES_ADDED="" _copies_docker_id=""
   _copies_wishes flags || return 1
@@ -335,7 +393,7 @@ _copies_repo_make() {
     _copies_read "$rec" && [[ "$_copies_text" == "$at" ]] || continue
     name="${rec##*/original.}"
     _copies_named "$name" || continue
-    if _copies_read "$recs/source.$name" && [[ -n "$source" && "$_copies_text" != "$source" ]]; then name=""; continue; fi
+    if _copies_read "$recs/source.$name" && [[ -n "$source" && "$_copies_text" != "$source" ]]; then other="$name" name=""; continue; fi
     state=0; _copies_volume_state "$n" "$name" || state=$?
     if (( state == 2 )); then _copies_error "set $n has a copy of $at, and it cannot be told what is with it: $(_ac_term "$_copies_text")"; return 2; fi
     if (( state == 0 )); then
@@ -346,6 +404,8 @@ _copies_repo_make() {
       if ! _copies_read "$recs/path.$name" || [[ "$_copies_text" != "$place" ]]; then
         _copies_put "$recs/path.$name" "$place" replace || { _copies_unrecorded; return 1; }
       fi
+      _copies_say_odd "$n" "$at"
+      _copies_say_other "$n" "$at" "$other" "$name"
       COPIES_NAME="$name"
       return 0
     fi
@@ -406,23 +466,27 @@ _copies_repo_make() {
   _copies_put "$recs/path.$name" "$place" && _copies_put "$recs/made.$name" "$_copies_moment_is" && { [[ -z "$source" ]] || _copies_put "$recs/source.$name" "$source"; } \
     && _copies_put "$recs/original.$name" "$at" || { _copies_unrecorded; return 1; }
   rm -f -- "${recs:?}/making.$name" "${recs:?}/judged"
+  _copies_say_other "$n" "$at" "$other" "$name"
   # shellcheck disable=SC2034  # for whoever launches
   COPIES_NAME="$name" COPIES_ADDED=1
+}
+# _copies_say_other <n> <original> <name of the other copy, or nothing> <name>: where the name was
+# another repository's before. Not by the addresses, which can have a password in them.
+_copies_say_other() {
+  [[ -z "$3" ]] || _copies_say "set $1 also has a copy of another repository, which was called $2 before. That one stays, as $(_ac_term "$3"); this launch works in $(_ac_term "$4"). ./copies.sh list shows both"
 }
 
 # copies_settings <n> <name>: sets COPIES_SETTINGS: a path on this computer, and the place below the
 # copy's .git that it goes over, read-only, one after the other. After copies_ensure_repo for that
 # copy, in the same process: by its look it is known which submodules are still there. 1 where that
 # was not, or where something is not as it was made, which it says.
-#   The two files besides the settings and hooks are what a launch puts over those of each git
-# directory (sandbox.sh): git would take its settings from where an agent's commondir leads.
+#   The two files besides the settings and hooks: git would take its settings from where an agent's
+# commondir leads, and goes by a config.worktree as well (sandbox.sh). It changes nothing.
 COPIES_SETTINGS=()
 copies_settings() {
   local side="${COPIES_PROJECT:?}/.sets/${1:?}/container/${2:?}" rest="${_copies_places_of[/$1/$2]:-}" place f
   COPIES_SETTINGS=()
   [[ -n "$rest" ]] || { _copies_error "nobody has looked at the copy $(_ac_term "$2") of set $1 in this launch, so its settings are not mounted"; return 1; }
-  if [[ ! -e "$side/commondir" && ! -L "$side/commondir" ]]; then _copies_put "$side/commondir" ./ || { _copies_unrecorded; return 1; }; fi
-  if [[ ! -e "$side/config.worktree" && ! -L "$side/config.worktree" ]]; then ( set -o noclobber; : > "$side/config.worktree" ) 2>/dev/null || true; fi
   while [[ -n "$rest" ]]; do
     place="${rest%%|*}" rest="${rest#*|}"
     for f in "$side/${place}config" "$side/${place}hooks" "$side/commondir" "$side/config.worktree"; do

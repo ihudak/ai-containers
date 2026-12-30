@@ -99,6 +99,29 @@ made; echo another-docker > "$FAKE/id"; ensure; is "another_docker: it cannot be
 is "another_docker: and nothing of it is touched" "$name|this-docker" "$(volumes)|$(cut -d' ' -f2 "$P/.sets/1/volume.bookstore")"
 made; in_base bookstore https://example.invalid/other.git; ensure
 [[ "$OUT" == "0|bookstore"?*"|1|"* && "$(volumes)" == *"$name"* ]] && pass "source: another repository under the same name gets a copy of its own, and the old one stays" || fail "source: another repository under the same name gets a copy of its own, and the old one stays: $OUT, $(volumes) ($(said))"
+other="${OUT#*|}"; other="${other%%|*}"
+says "source: and it is said which of the two the launch gets" "set 1 also has a copy of another repository, which was called @bookstore before. That one stays, as bookstore; this launch works in $other"
+ensure; is "source: the next launch gets that one again" "0|$other|" "${OUT%|*}"; says "source: and hears it again" "this launch works in $other"
+silent_on "source: no address is told, which can have a password in it" "example.invalid"
+
+# ── What is said of a copy that another container worked in, and not changed ──
+
+heard() { ensure; is "said: $1: the copy is taken all the same" "0|bookstore|" "${OUT%|*}"; }        # <what>
+made; heard "nothing odd"; is "said: and nothing is said of it" "" "$(said)"
+made; mkdir -p "$V/.git/rebase-merge"; printf 'pick 1 one\nexec make test\n  x ./y\n# exec no\nexecute 2\n' > "$V/.git/rebase-merge/git-rebase-todo"; printf 'refs/heads/feat/x\n' > "$V/.git/rebase-merge/head-name"; heard "a stopped rebase"
+says "said: that it runs commands, how many, and the way out" "a rebase of feat/x is stopped in the copy of @bookstore in set 1, and its list has 2 commands, which git rebase --continue in the container runs. Look at them first: .git/rebase-merge/git-rebase-todo. git rebase --abort there runs none, and puts feat/x back to where it was"
+made; mkdir -p "$V/.git/rebase-merge"; printf 'pick 1 one\n' > "$V/.git/rebase-merge/git-rebase-todo"; heard "a rebase without commands"; is "said: nothing of one without commands" "" "$(said)"
+# As agents make them: that one belongs to the copy, also by the path that its container has.
+made; mkdir -p "$V/wt/a" "$V/.git/worktrees/a" "$V/wt/b" "$V/.git/worktrees/b"; printf 'gitdir: %s/.git/worktrees/a\n' "$WS/bookstore-1" > "$V/wt/a/.git"; printf 'gitdir: ../../.git/worktrees/b\n' > "$V/wt/b/.git"
+printf '../..\n' | tee "$V/.git/worktrees/a/commondir" > "$V/.git/worktrees/b/commondir"; heard "its own linked worktrees"; is "said: nothing of its own linked worktrees" "" "$(said)"
+mkdir -p "$V/.git/worktrees/a/rebase-merge"; printf 'exec x\n' > "$V/.git/worktrees/a/rebase-merge/git-rebase-todo"; heard "a rebase in one of them"; says "said: a rebase that is stopped in one of them" "a rebase is stopped in the copy of @bookstore in set 1, and its list has 1 command, which git rebase --continue in the container runs. Look at it first: .git/worktrees/a/rebase-merge/git-rebase-todo. git rebase --abort there runs none, and puts the branch back to where it was"
+printf '/workspace/evil\n' > "$V/.git/worktrees/b/commondir"; heard "one that goes by another repository's settings"
+says "said: one that goes by the settings of another repository" "git goes by other settings than the copy's in: wt/b"
+made; mkdir "$V/x"; printf 'gitdir: /workspace/evil\n' > "$V/x/.git"; mkdir -p "$V/y"; printf 'gitdir: ../.git/worktrees/../../z\n' > "$V/y/.git"; heard "a checkout of another one"
+says "said: a checkout that leads out of the copy's .git" "git goes by other settings than the copy's in: x, y"
+made; for x in a b c d e; do git init -q "$V/in/$x" || scaffold "git init"; done; mkdir -p "$V/in/$(printf 'od\033d')/.git"; heard "repositories inside"
+says "said: other repositories in it, some by name" "git goes by other settings than the copy's in: in/a, in/b, in/c, and 3 more"
+made; mkdir "$V/x"; mkfifo "$V/x/.git"; heard "a pipe for a .git"; says "said: what is neither file nor folder is not read" "git goes by other settings than the copy's in: x"
 
 # ── What goes over the copy, read-only ───────────────────────────────────────
 
@@ -107,6 +130,8 @@ C="container/bookstore"
 made; settings; C="$P/.sets/1/container/bookstore"
 is "settings: the settings, the hooks and the two files that lead git elsewhere" "0 $C/config config $C/hooks hooks $C/commondir commondir $C/config.worktree config.worktree" "$(paste -sd ' ' - <<< "$OUT")"
 is "settings: and those two are as a launch has them" "./|0" "$(cat "$C/commondir")|$(wc -c < "$C/config.worktree" | tr -d ' ')"
+lib 'copies_hold 1; copies_ensure_repo 1 bookstore ai-containers-repo-bookstore "$WS/bookstore-1"; at="$(cd "$1" && find . -cnewer "$2" -print)"; copies_settings 1 bookstore; [[ -z "$(find "$1" -newer "$2" -print)" ]] && echo "as it was $at"; copies_release' "$C" "$P/.sets/1/original.bookstore"
+is "settings: to ask for them changes nothing on the disk: a launch has noted by then when each was changed" "0 as it was " "$RC $OUT"
 settings ':;'; is "settings: not without a look at the copy by this launch" 1 "${OUT%%$'\n'*}"
 for how in 'rm -r hooks' 'rm config; ln -s /etc/passwd config' 'rm -r hooks; mkfifo hooks'; do
   made; settings "$ENSURE >/dev/null; ( cd \"\$COPIES_PROJECT/.sets/1/container/bookstore\"; $how );"; is "settings: not where one is not what it was [$how]" 1 "${OUT%%$'\n'*}"

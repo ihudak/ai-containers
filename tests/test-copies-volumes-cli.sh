@@ -39,6 +39,10 @@ tells "list: a volume that is gone" "its volume is gone from this Docker"
 world; in_volume 1 bookstore; cli list --sizes
 [[ "$OUT" =~ "bookstore is in the volume $(basename "${V%/data}")  ("[0-9.,]+[A-Z]?")" ]] && pass "list: --sizes measures the volume as well" || fail "list: --sizes measures the volume as well: $OUT / $(said)"
 
+# A Mac's du puts blanks before the size.
+printf '#!/bin/sh\nprintf "    12K\\t/copy\\n"\n' > "$TMP/bin/du"; chmod +x "$TMP/bin/du"; cli list --sizes; rm "$TMP/bin/du"
+tells "list: --sizes, by a du that puts blanks before it" "bookstore is in the volume $(basename "${V%/data}") (12K)"
+
 # ── rm ───────────────────────────────────────────────────────────────────────
 
 world; in_folder 1 specs; in_volume 1 bookstore; name="$(basename "${V%/data}")"; printf 'x\n' > "$V/new"; tty 'yes\n' rm 1
