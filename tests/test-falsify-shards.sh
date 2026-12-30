@@ -248,7 +248,7 @@ has_common=0
 grep -q '^FALSIFY_COMMON_TARGET=.' <(split_env "$WF") && has_common=1
 if (( has_common )); then
   caught commondrop 's/ common-4,//' "a matrix missing a slice of sandbox-common.sh is caught"
-  caught commoncount 's/FALSIFY_COMMON_SLICES: [0-9]*/FALSIFY_COMMON_SLICES: 10/' "a sandbox-common.sh slice count the matrix does not match is caught"
+  caught commoncount 's/FALSIFY_COMMON_SLICES: [0-9]*/FALSIFY_COMMON_SLICES: 99/' "a sandbox-common.sh slice count the matrix does not match is caught"
   caught commonforgot 's/ --exclude-target "$FALSIFY_COMMON_TARGET"//' "a rest shard that does not leave out sandbox-common.sh is caught"
 else
   printf 'SKIP: the workflow names no FALSIFY_COMMON_TARGET, so there are no common-K shards to damage\n'
@@ -273,16 +273,18 @@ if (( has_build )); then
 else
   printf 'SKIP: the workflow names no FALSIFY_BUILD_TARGET, so there is no buildsh shard to damage\n'
 fi
-# project-init.sh's and sync-to-projects.sh's shards (GAP-2), the same way:
-# one job each, projinit and syncsh.
+# project-init.sh's slices (GAP-2, sliced since #522) and sync-to-projects.sh's
+# one job, syncsh, the same way.
 has_projinit=0 has_sync=0
 grep -q '^FALSIFY_PROJINIT_TARGET=.' <(split_env "$WF") && has_projinit=1
 grep -q '^FALSIFY_SYNC_TARGET=.' <(split_env "$WF") && has_sync=1
 if (( has_projinit )); then
-  caught projinitdrop 's/ projinit,//' "a matrix without project-init.sh's shard is caught"
+  caught projinitdrop 's/ projinit-3,//' "a matrix missing a slice of project-init.sh is caught"
+  caught projinitcount 's/FALSIFY_PROJINIT_SLICES: [0-9]*/FALSIFY_PROJINIT_SLICES: 99/' "a project-init.sh slice count the matrix does not match is caught"
+  caught projinitwhole 's/ --slice "${SHARD#projinit-}\/$FALSIFY_PROJINIT_SLICES"//' "a projinit arm that does not slice is caught"
   caught projinitforgot 's/ --exclude-target "$FALSIFY_PROJINIT_TARGET"//' "a rest shard that does not leave out project-init.sh is caught"
 else
-  printf 'SKIP: the workflow names no FALSIFY_PROJINIT_TARGET, so there is no projinit shard to damage\n'
+  printf 'SKIP: the workflow names no FALSIFY_PROJINIT_TARGET, so there are no projinit-K shards to damage\n'
 fi
 if (( has_sync )); then
   caught syncshdrop 's/ syncsh,//' "a matrix without sync-to-projects.sh's shard is caught"
@@ -467,7 +469,7 @@ else
   printf 'SKIP: the workflow names no FALSIFY_BUILD_TARGET, so neither side of its flags can be damaged\n'
 fi
 if (( has_projinit )); then
-p6_caught cinoprojinit 's/select=(--target "$FALSIFY_PROJINIT_TARGET" --select-oracles --stop-at-kill)/select=(--target "$FALSIFY_PROJINIT_TARGET")/' WF \
+p6_caught cinoprojinit 's/\/$FALSIFY_PROJINIT_SLICES" --select-oracles --stop-at-kill)/\/$FALSIFY_PROJINIT_SLICES")/' WF \
   "a CI projinit arm without the flags Phase 6 gives project-init.sh is caught"
 p6_caught p6noprojinit 's/^\( *for fl_key in .*\) FALSIFY_PROJINIT_TARGET\([ ;]\)/\1\2/' VERIFY \
   "a Phase 6 that does not read FALSIFY_PROJINIT_TARGET is caught"

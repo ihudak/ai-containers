@@ -1412,7 +1412,7 @@ done
 # ── PHASE 6 RUNS project.sh AS CI DOES (the user's choice, 2026-11-27) ───────
 # CI's project-K shards run project.sh with --select-oracles --stop-at-kill, its
 # common-K shards sandbox-common.sh, its reposh-K shards repo.sh, and its
-# buildsh, projinit and syncsh shards build.sh, project-init.sh and
+# buildsh, projinit-K and syncsh shards build.sh, project-init.sh and
 # sync-to-projects.sh (GAP-2), and no other shard uses either flag. Phase 6
 # reads the targets from the falsify job's FALSIFY_PROJECT_TARGET,
 # FALSIFY_COMMON_TARGET, FALSIFY_REPO_TARGET, FALSIFY_BUILD_TARGET,

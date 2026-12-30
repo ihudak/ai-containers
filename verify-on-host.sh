@@ -853,7 +853,7 @@ fi
 # project-K shards run FALSIFY_PROJECT_TARGET (project.sh), its common-K
 # shards FALSIFY_COMMON_TARGET (sandbox-common.sh, GAP-2), its reposh-K
 # shards FALSIFY_REPO_TARGET (repo.sh, GAP-2), its buildsh shard
-# FALSIFY_BUILD_TARGET (build.sh, GAP-2), its projinit shard
+# FALSIFY_BUILD_TARGET (build.sh, GAP-2), its projinit-K shards
 # FALSIFY_PROJINIT_TARGET (project-init.sh, GAP-2) and its syncsh shard
 # FALSIFY_SYNC_TARGET (sync-to-projects.sh, GAP-2), with --select-oracles
 # --stop-at-kill: their oracles are the test files their rows in
