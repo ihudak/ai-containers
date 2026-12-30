@@ -269,7 +269,7 @@ jobs:
         # capture-blocked-traffic.sh, extract-discovery.sh and entrypoint.sh. Each
         # list here and its FALSIFY_*_SLICES below must agree;
         # tests/test-falsify-shards.sh checks that slices 1..N each run once.
-        shard: [repo-git-reset-1, repo-git-reset-2, version, group-1, group-2, project-1, project-2, project-3, project-4, project-5, project-6, project-7, project-8, project-9, project-10, project-11, project-12, project-13, project-14, project-15, project-16, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, common-10, common-11, common-12, common-13, common-14, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit-1, projinit-2, projinit-3, projinit-4, projinit-5, projinit-6, syncsh, verifyhost, itrun, itlib, capture, discovery, entry, rest-1, rest-2, rest-3, deep]
+        shard: [repo-git-reset-1, repo-git-reset-2, version, group-1, group-2, project-1, project-2, project-3, project-4, project-5, project-6, project-7, project-8, project-9, project-10, project-11, project-12, project-13, project-14, project-15, project-16, project-17, project-18, project-19, project-20, project-21, project-22, project-23, project-24, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, common-10, common-11, common-12, common-13, common-14, common-15, common-16, common-17, common-18, common-19, common-20, common-21, common-22, common-23, common-24, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit-1, projinit-2, projinit-3, projinit-4, projinit-5, projinit-6, syncsh, verifyhost, itrun, itlib, capture, discovery, entry, rest-1, rest-2, rest-3, deep]
     env:
       FALSIFY_SPLIT_TARGET: repo-git-reset.sh
       # repo-git-reset.sh, and rest below, run as two slices each (bugs review
@@ -308,8 +308,13 @@ jobs:
       # 15 to 26 of them before the first mutant and for the controls. Sixteen,
       # dealt as run.sh deals them, by that run's times and with 15% more for
       # what the tests have grown since: 52 to 73 min, most of them under 60.
+      # They took 37 to 78 (13 of them, #524, 2026-12-30). By the records of
+      # #522 a job takes 3.7 times what its runner needs for the baseline, 4.5
+      # to 6.6 min there, and some 0.046 of that more a mutant. So 24, with 82
+      # mutants each, are reckoned at 62 min on a runner as slow as the one of
+      # the 78, and at 30 to 45 on most.
       FALSIFY_PROJECT_TARGET: project.sh
-      FALSIFY_PROJECT_SLICES: 16
+      FALSIFY_PROJECT_SLICES: 24
       # version.sh has a shard of its own by the same rule: rest ran 68-86 min
       # against the 90-min cap and was cancelled at it twice in ten runs
       # (2026-11-18/19); version.sh was 13 of its 72 min, its largest target.
@@ -338,9 +343,17 @@ jobs:
       # They did (#522, 2026-12-30): 1,235 mutants, 46 to 89 min a slice at 9,
       # 22 to 32 of them the fixed part. By those times, and with room for a
       # longer file, 14 take 51 to 73 min; 13 would deal one slice 87.
+      # They took 52 to 89 (six of them, #524, the same day). By eleven records
+      # of both runs that is 3.75 times the runner's baseline, 6 to 10 min for
+      # these 33 test files, and 0.036 of it a mutant. So most of a job is not
+      # in the slices: 24, with 59 of the 1,411 mutants each, are reckoned at 73
+      # min on a runner as slow as the one of the 89, and at 45 to 60 on most; a
+      # third of the 90 to spare on that one would take more than 40. What would
+      # help next is a shorter fixed part: the whole set runs twice, one test
+      # after the other, before the first mutant.
       # More jobs than an account runs at once (20 on GitHub Free) queue.
       FALSIFY_COMMON_TARGET: sandbox-common.sh
-      FALSIFY_COMMON_SLICES: 14
+      FALSIFY_COMMON_SLICES: 24
       # repo.sh (feature-gaps review GAP-2) has shards of its own by the same
       # rule, run as sandbox-common.sh's are, with --select-oracles and
       # --stop-at-kill (verify-on-host.sh Phase 6 too, for the target named
