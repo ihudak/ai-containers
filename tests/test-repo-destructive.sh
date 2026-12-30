@@ -2353,7 +2353,7 @@ for turned in pathsrc above; do
     : > "$DOCKER_LOG"; mv "$TMP/$turned" "$TMP/was"; ln -s "$TMP/other" "$TMP/$turned"
     # shellcheck disable=SC2086  # two words
     run_repo $how localvol
-    [[ "$RC" != 0 ]] && ! has_run ":/src:ro" && grep -qF "is not the folder that was added" "$ERR" \
+    [[ "$RC" != 0 ]] && ! has_run ":/src:ro" && grep -qF "is not the folder that was added as \"localvol\": $(p_realdir "$TMP")/$turned is a link now." "$ERR" \
       && pass "${how%% *}: a link in the place of the source ($turned): nothing is copied, and that is said" || fail "${how%% *}: a link in the place of the source ($turned): nothing is copied, and that is said (rc=$RC; $(runs | head -1); $(tr '\n' ' ' < "$ERR"))"
     ! grep -qF "$(p_realdir "$TMP/other")" "$ERR" && pass "  … not where it leads, as if that were the path to take" || fail "  … not where it leads, as if that were the path to take: $(cat "$ERR")"
     rm "$TMP/$turned"; mv "$TMP/was" "$TMP/$turned"
