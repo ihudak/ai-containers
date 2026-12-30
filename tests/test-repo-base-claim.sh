@@ -84,6 +84,10 @@ bash "$TMP/unasked.sh" "$V"
 one b "$V" copying; [[ "$(said b)" == '1|'* ]] && pass "  … and its record stays" || fail "  … its record is gone: $(said b)"
 let_go a
 
+# The number of a process that is gone can be another one's by now: this test's own, say.
+mkdir -p "$HOME/.ai-containers/.bases/DAEMON:ONE/$V"; printf '%s 1\n' "$$" > "$HOME/.ai-containers/.bases/DAEMON:ONE/$V/writing.$$"
+one b "$V" copying; check "the number of a process that is gone, which another one has now, counts for nothing, and the record goes" "0| 0" "$(said b) $(left)"
+
 # Its container can live on.
 echo "ai-containers.base-writing=$V helper-7" > "$TMP/running"
 one b "$V" copying; [[ "$(said b)" == '1|'*helper-7* ]] && pass "a container that still writes counts, and is named" || fail "a container that still writes counts — got $(said b)"
