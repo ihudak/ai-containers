@@ -27,6 +27,7 @@ export SANDBOX_COPIES=on SPECS_PATH="$CW/dev/specs" REPO_BACKEND=volume REPOS="u
     && git -C "$CW/colleague/books" add . && git -C "$CW/colleague/books" commit -qm "a submodule" && git -C "$CW/colleague/books" push -q origin main \
     && git -C "$CW/dev/books" fetch -q "$CW/origins/books.git" main:refs/remotes/origin/main && git -C "$CW/dev/books" merge -q --ff-only origin/main \
     && git -C "$CW/dev/books" -c protocol.file.allow=always -c "submodule.parts.url=$CW/origins/ui.git" submodule --quiet update --init \
+    && git -C "$CW/dev/books" config submodule.parts.url /workspace/origins/ui.git \
     && git -C "$CW/dev/books/parts" remote set-url origin /workspace/origins/ui.git && [[ -d "$CW/dev/books/.git/modules/parts" ]]
 } >"$CW/setup.log" 2>&1 || { fail "books gets a submodule"; sed 's/^/     /' "$CW/setup.log"; it_finish; }
 copies_keep_trees specs books ui
