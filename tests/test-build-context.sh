@@ -92,6 +92,11 @@ engine; ln -s /etc/hostname "$E/services.d/x"; ended "a link in a folder" servic
 engine; mkfifo "$E/tools.d/x"; ended "a pipe in a folder" tools.d/x
 engine; mv "$E/Dockerfile" "$E/real"; ln -s real "$E/Dockerfile"; ended "the Dockerfile itself a link" Dockerfile
 engine; rm "$E/Dockerfile"; ended "no Dockerfile" Dockerfile
+# A link on the way to a name would be followed: what lies behind it is not this folder's.
+for line in 'COPY lnk/in /x/' 'COPY lnk/. /x/' 'COPY deep/l*/in /x/'; do
+  engine; mkdir "$TMP/project/away" "$E/deep"; echo in > "$TMP/project/away/in"; ln -s ../away "$E/lnk"; ln -s ../../away "$E/deep/lnk"
+  echo "$line" >> "$E/Dockerfile"; ended "$line, a link on the way" lnk
+done
 # has <name>…: those of them that docker got.
 has() { ( cd "$SEEN/context" 2>/dev/null && for n in "$@"; do [[ ! -e "$n" ]] || printf '%s;' "$n"; done ); }
 # Lines that people can add. What is not there is docker's to say, and nothing from outside comes along.
@@ -124,6 +129,10 @@ is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;c.x;.do
 engine; echo out > "$TMP/project/outside"; mkdir "$E/deep"; for f in x.y deep/.y deep/z; do echo "$f" > "$E/$f"; done
 printf 'COPY .* /x/\nCOPY ./deep/./.* /x/\n' >> "$E/Dockerfile"; direct
 is "names with a dot in front by a pattern: those, and no folder above" "0 .dockerignore;deep/.y;" "$RC $(has .dockerignore deep/.y deep/z x.y sandbox.sh outside .ai-containers)"
+for line in 'COPY dee*/. /x/' 'COPY dee*/./ /x/' 'COPY ./deep/. /x/'; do
+  engine; mkdir "$E/deep"; echo z > "$E/deep/z"; echo "$line" >> "$E/Dockerfile"; direct
+  is "$line: that folder" "0 deep/z;" "$RC $(has deep/z sandbox.sh)"
+done
 # Where the line does not say it plainly, all goes that .dockerignore does not name; links as they are.
 for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'COPY ["a.x", "/x/"]' 'COPY "a.x" /x/' "COPY 'a.x' /x/" 'COPY [ab].x /x/' 'COPY a\.x /x/' \
   'RUN --mount=type=bind,target=/m ls /m' 'RUN --mount=target=/m ls /m' 'RUN --mount=type=cache,target=/c --mount=type=bind,source=a.x,target=/y ls' \

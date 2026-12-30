@@ -788,7 +788,7 @@ _build_context() (
     # By the shell itself: `compgen -G` leaves names with a dot in front out before bash 5.3. And `.*` is `.` and
     # `..` too before 5.2, which docker never means. awk's words have no blanks in them.
     if [[ "$n" == *[*?]* ]]; then
-      while [[ "$n" == */./* ]]; do n="${n/\/.\///}"; done
+      n="$n/"; while [[ "$n" == */./* ]]; do n="${n/\/.\///}"; done; n="${n%/}"
       for f in $n; do case "/$f/" in */./*|*/../*) ;; *) found+=("$f") ;; esac; done
     elif [[ -e "./$n" || -L "./$n" ]]; then found=("$n"); fi
     names+=(${found[@]+"${found[@]}"})
@@ -799,7 +799,9 @@ _build_context() (
     if [[ -f ./.dockerignore ]] && ! LC_ALL=C grep -q '^[[:space:]]*!' ./.dockerignore; then all=named; fi
     for n in *; do [[ "$all" == named ]] && LC_ALL=C grep -qxF -e "$n" -e "/$n" -e "$n/" ./.dockerignore 2>/dev/null || names+=("$n"); done
   elif (( ${#names[@]} > 0 )); then
-    bad="$(find "${names[@]/#/./}" ! -type f ! -type d -print -quit)" || no "what the Dockerfile copies cannot be looked through"
+    # On the way to a name a link would be followed, and find says nothing of it.
+    for n in "${names[@]}"; do while [[ -z "$bad" && "$n" == */* ]]; do n="${n%/*}"; [[ ! -L "./$n" ]] || bad="./$n"; done; done
+    [[ -n "$bad" ]] || bad="$(find "${names[@]/#/./}" ! -type f ! -type d -print -quit)" || no "what the Dockerfile copies cannot be looked through"
     [[ -z "$bad" ]] || no "$(_ac_term "${bad#./}") is a link, or something else that is no file"
   fi
   names+=(Dockerfile); [[ ! -e ./.dockerignore ]] || names+=(.dockerignore)
