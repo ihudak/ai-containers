@@ -45,7 +45,7 @@ world; in_folder 1 specs; in_volume 1 bookstore; rm -rf "${V%/data}"; printf 'b\
 is "gone: but the folder beside it does" "2|1" "$OUT"
 world; in_volume 1 bookstore; printf 'another-docker\n' > "$FAKE/id"; pick
 is "another_docker: the set is left alone" "2|1" "$OUT"
-says "another_docker: and it is said why" "its volume is in another Docker"
+says "another_docker: and it is said why" "is in the Docker this-docker, and another one answers here"
 world; in_volume 1 bookstore; rm -rf "${V%/data}"; printf 'another-docker\n' > "$FAKE/id"; pick
 is "another_docker: also where this one has no such volume" "2|1" "$OUT"
 world; in_volume 1 bookstore; sed -i.old 's/^ai-containers.owner=.*/ai-containers.owner=sha256:somebody/' "${V%/data}/labels"; pick
@@ -101,12 +101,16 @@ is "original: a folder is copied beside the volume, and not taken for it" "0 @sp
 rm -rf "$TMP/here/@bookstore" "$TMP/here/@specs"
 
 # What a launch says of a copy that it does not name.
+mkdir -p "$HOME/.ai-containers"; printf 'ui|git|https://example.invalid/ui.git|2026-12-30|2026-12-30|volume\n' > "$HOME/.ai-containers/repos.conf"
 for how in 'ui /workspace/ui|add ui:copy to REPOS, or set SPECS_PATH=@ui' 'ui /workspace/ui-1|launch with @ui as the working directory'; do
   world; in_volume 1 bookstore; for f in original volume path made; do mv "$P/.sets/1/$f.bookstore" "$P/.sets/1/$f.ui"; done
   printf '@ui\n' > "$P/.sets/1/original.ui"; place="${how%%|*}"; place="${place#* }"
   printf '%s\n' "$place" > "$P/.sets/1/path.ui"; lib 'copies_not_named 1 ui @ui'
   says "not_named: a copy at $place, and what brings it back" "set 1 has a copy of @ui as well, which this launch does not name. To have it too, ${how#*|}"
 done
+rm "$HOME/.ai-containers/repos.conf"; lib 'copies_not_named 1 ui @ui'
+says "not_named: one that is not registered any more has to be added first" "not registered any more: first ./repo.sh add ui with its address, in your ai-containers folder. To have it too"
+world; lib 'echo "${COPIES_PROJECT##*/}"'; is "project: a launch that copies volumes alone names no folder" "0 shop" "$RC $OUT"
 world; in_volume 1 bookstore; printf 'b\n' >> "$V/a.txt"; lib 'COPIES_OF=(@bookstore); copies_pick "" >/dev/null; copies_release'
 silent_on "not_named: one that it names is not told of" "does not name"
 world; in_volume 1 bookstore; printf 'b\n' >> "$V/a.txt"; lib 'COPIES_OF=("$1"); copies_pick "" >/dev/null; copies_release' "$O/bookstore"
@@ -149,7 +153,7 @@ both; sed -i.old 's/^ai-containers.owner=.*/ai-containers.owner=sha256:somebody/
 is "drop: a volume of another home is not removed, nor the set" "2 $whole" "$RC $(left)"
 both; : > "$FAKE/silent"; drop; is "drop: nor anything where docker does not answer" "1 $whole" "$RC $(left)"
 both; echo another-docker > "$FAKE/id"; drop; is "drop: nor where the volume is in another Docker" "2 $whole" "$RC $(left)"
-says "drop: which is said" "is in another Docker"
+says "drop: which is said" "is in the Docker this-docker, and another one answers here"
 both; echo another-docker > "$FAKE/id"; drop --elsewhere; is "drop: but for what is on record, where somebody was asked about that" "0 $name||" "$RC $(left)"
 says "drop: and what stays, and where, is said" "the volume $name stays in the Docker this-docker"
 both; : > "$FAKE/silent"; drop --elsewhere; is "drop: which does not stand for a Docker that does not answer" "1 $whole" "$RC $(left)"

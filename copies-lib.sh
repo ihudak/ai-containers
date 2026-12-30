@@ -193,6 +193,8 @@
 #       commits of its default branch that origin's has not a branch of their own; COPIES_MEND, what to do about a log of
 #       HEAD that was not read, for else the set is never free, as lines to print. COPIES_LEFT,
 #       COPIES_COMMANDS and COPIES_MEND are safe for a terminal, the others are not.
+#       COPIES_IN_VOLUME says of a copy in a Docker volume that it is there, gone, or
+#       "elsewhere <volume> <the id of the Docker that has it>".
 #       COPIES_HALF has the copies of which only half is there, since making them was stopped
 #       (made) or removing them (removed). 0 where nothing is unfinished, 1 where something is,
 #       2 where not all of it was read. Says once that it looks.
@@ -1506,7 +1508,7 @@ _copies_look_by() {
         # Nothing is left of it that could be lost.
         (( state != 1 )) || { _copies_found+=("$name"$'\tGONE'); continue; }
         [[ "$state" != 0 || "$place" != *:* ]] || { state=2 _copies_text="docker cannot be given its place"; }
-        (( state == 0 )) || { _copies_unread "$name" "$_copies_text"; rc=1; continue; }
+        (( state == 0 )) || { _copies_unread "$name" "$_copies_text"; [[ -z "$_copies_elsewhere" ]] || _copies_found+=("$name"$'\tELSEWHERE\t'"$COPIES_VOLUME $_copies_elsewhere"); rc=1; continue; }
         places[$place]=1
         mounts+=(-v "$COPIES_VOLUME:$place:ro")
         # No list of what is in it, which a Mac's file sharing makes slow: there is none between.
@@ -1953,6 +1955,7 @@ _copies_tell() {
   for record in "${_copies_found[@]}"; do
     LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     case "$kind/$what" in
+      ELSEWHERE/*) COPIES_IN_VOLUME[/$name]="elsewhere $where" ;;
       GONE/*) COPIES_IN_VOLUME[/$name]=gone COPIES_LEFT[/$name]=$'its volume is gone from this Docker, and with it what was in it\n' ;;
       DONE/*) COPIES_READ[/$name]=1 ;;
       HEAD/*) stands[$name/$where]="$what"; [[ "$where" != . ]] || COPIES_ON[/$name]="$what" ;;
@@ -2017,6 +2020,12 @@ copies_inspect() {
   # A container can have put anything there: links are not followed, the reading has a time
   # limit, and only the name of a branch or a commit counts.
   for name in "${COPIES_NAMES[@]}"; do
+    if [[ -n "${COPIES_IN_VOLUME[/$name]:-}" ]]; then
+      copies_volume "$1" "$name" && _copies_volume_read head -c 4096 /copy/.git/HEAD && (( ${#COPIES_OUT[@]} == 1 )) || continue
+      if [[ "${COPIES_OUT[0]}" == 'ref: refs/heads/'[!.]* ]]; then COPIES_ON[/$name]="${COPIES_OUT[0]#ref: refs/heads/}"
+      elif [[ "${COPIES_OUT[0]}" =~ ^[0-9a-f]{40,64}$ ]]; then COPIES_ON[/$name]=-; fi
+      continue
+    fi
     dir="$COPIES_PROJECT/$1/$name/.git"
     [[ -d "$dir" && ! -L "$dir" && -f "$dir/HEAD" && ! -L "$dir/HEAD" ]] \
       && _ac_read_bounded text head -c 4096 -- "$dir/HEAD" || continue
@@ -2165,9 +2174,10 @@ copies_not_named() {
     _copies_say "set $1 has a copy of $(_ac_term "$3") as well. To have that, put that back there, from the same address"
     return 0
   elif [[ "$3" == @* ]]; then
+    how=""; repo_is_registered "${3#@}" || how="That repository is not registered any more: first ./repo.sh add ${3#@} with its address, in your ai-containers folder. "
     # The working directory has the set's number behind its name.
-    if _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" && [[ "$_copies_text" == *"-$1" ]]; then how="To have it too, launch with $(_ac_term "$3") as the working directory"
-    else how="To have it too, add $(_ac_term "${3#@}"):copy to REPOS, or set SPECS_PATH=$(_ac_term "$3")"; fi
+    if _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" && [[ "$_copies_text" == *"-$1" ]]; then how+="To have it too, launch with $(_ac_term "$3") as the working directory"
+    else how+="To have it too, add $(_ac_term "${3#@}"):copy to REPOS, or set SPECS_PATH=$(_ac_term "$3")"; fi
   elif [[ ! -d "$3" ]]; then how="That folder is not there any more. To have the copy too, put the folder back there, and name it"
   elif _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" && [[ "$_copies_text" == /workspace/specs ]]; then how="To have it too, set SPECS_PATH=$(_ac_term "$(_ac_q "$3")")"
   else how="To have it too, add $(_ac_term "$3"):copy to EXTRA_MOUNTS"; fi

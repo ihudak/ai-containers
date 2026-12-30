@@ -59,7 +59,7 @@ _copies_volume_state() {
   _copies_docker || return 2
   if [[ "$in" != "$_copies_docker_id" ]]; then
     _copies_elsewhere="$in"
-    _copies_text="its volume is in another Docker than the one that answers here. With that one again it is as it was"
+    _copies_text="its volume, $COPIES_VOLUME, is in the Docker $in, and another one answers here. With that one again it is as it was"
     return 2
   fi
   copies_run 20 docker volume inspect --format '{{if .Labels}}{{index .Labels "ai-containers.copy"}}|{{index .Labels "ai-containers.owner"}}{{end}}' "$COPIES_VOLUME" || rc=$?
@@ -88,6 +88,20 @@ copies_volume() {
     case "$state" in 1) return 4 ;; *) return "$state" ;; esac
   done
   return 3
+}
+
+# _copies_volume_read <n> <name> <command>…: for copies_run, runs that in a container that has the volume
+# in COPIES_VOLUME at /copy, read-only, and nothing else: a few bytes of it, or its size.
+_copies_volume_read() {
+  copies_image || { COPIES_OUT=(); return 1; }
+  copies_run 40 docker run --rm --pull=never --name "ai-containers-reading-$$-$RANDOM$RANDOM" --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --memory 512m --pids-limit 64 --user "${SANDBOX_UID:-$(id -u)}:${SANDBOX_GID:-$(id -g)}" -v "$COPIES_VOLUME:/copy:ro" --entrypoint timeout "$seed_image" -k 2 30 "$@"
+}
+# copies_volume_size <n> <name>: prints how much room it takes, or ?.
+copies_volume_size() {
+  local size=""
+  copies_volume "$1" "$2" && _copies_volume_read du -sh /copy && (( ${#COPIES_OUT[@]} > 0 )) && size="${COPIES_OUT[-1]%%[!0-9.,A-Za-z]*}"
+  printf '%s' "${size:-?}"
 }
 
 # ── Making a copy ────────────────────────────────────────────────────────────

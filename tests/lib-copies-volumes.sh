@@ -166,6 +166,14 @@ case "$1 ${2:-}" in
       fi
       "${args[@]}"; exit
     fi
+    # A few bytes, or a size: with the volume read-only, and shut in as well.
+    if [[ " $* " == *' --name ai-containers-reading-'* ]]; then
+      [[ " $* " == *' --network none '* && " $* " == *' --read-only '* && " $* " == *' --cap-drop ALL '* && " $* " =~ ' -v '([a-zA-Z0-9_.-]+)':/copy:ro ' ]] || bad "not shut in: $*"
+      from="$VOLS/${BASH_REMATCH[1]}/data"; [[ -d "$from" ]] || bad "a volume that is not there: $from"
+      while [[ "$1" != ai-containers-seed ]]; do shift; done
+      shift 4; args=("$@"); for i in "${!args[@]}"; do [[ "${args[i]}" != /copy* ]] || args[i]="$from${args[i]#/copy}"; done
+      "${args[@]}"; exit
+    fi
     ro="" net="" judge="" lists="" ignore="" folders=() volumes=()
     while (( $# > 0 )); do
       from="" to="" how=""

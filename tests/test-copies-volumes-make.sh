@@ -95,7 +95,7 @@ for how in 'rm .git/commondir' ': > .git/commondir' 'rm .git/config.worktree' 'e
 done
 made; rm -rf "${V%/data}"; ensure
 is "gone: a copy whose volume somebody removed is made anew" "0|bookstore|1" "${OUT%|*}"; says "gone: and its work is said to be lost" "is gone from this Docker, and what was in it is lost"
-made; echo another-docker > "$FAKE/id"; ensure; is "another_docker: it cannot be told" 2 "${OUT%%|*}"; says "another_docker: why" "is in another Docker"
+made; echo another-docker > "$FAKE/id"; ensure; is "another_docker: it cannot be told" 2 "${OUT%%|*}"; says "another_docker: why" "is in the Docker this-docker, and another one answers here"
 is "another_docker: and nothing of it is touched" "$name|this-docker" "$(volumes)|$(cut -d' ' -f2 "$P/.sets/1/volume.bookstore")"
 made; in_base bookstore https://example.invalid/other.git; ensure
 [[ "$OUT" == "0|bookstore"?*"|1|"* && "$(volumes)" == *"$name"* ]] && pass "source: another repository under the same name gets a copy of its own, and the old one stays" || fail "source: another repository under the same name gets a copy of its own, and the old one stays: $OUT, $(volumes) ($(said))"
