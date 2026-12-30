@@ -210,16 +210,38 @@ directory.
   started from. If there is another one at its path, they end and say it. The check of
   the image was so in every release since v0.6.0. To have it, update this repository
   and run `./sync-to-projects.sh`.
-- **`./build.sh` builds from your own files, also when another folder has taken the place
-  of yours.** It handed Docker the path of your `.ai-containers`, and Docker reads what
-  is there a moment later. If a container that can write to the folder above puts a
-  link there at that moment, the image could be built from other files, and a build can
-  use the network and your `GITHUB_TOKEN`, if you have set one. Now `build.sh` copies
-  what the build takes out of your folder first, and builds from that copy. Your images
-  are not built anew by this, since Docker takes all steps from its cache. A build now
-  needs a temporary folder: in `TMPDIR` or `/tmp`, or in your home folder if your Docker
-  is a snap. And it ends with a message if a file that the `Dockerfile` copies is a
-  link. This was so in every release so far. To have it, update this repository and run
+- **A launch goes by your own `sandbox.conf` and `tools.d`, also when another folder
+  takes the place of yours for a moment.** Until its `docker run`, `sandbox.sh` read
+  `sandbox.conf` and the descriptions in `tools.d` by their path. Such a description
+  can name folders of your home folder, which the launch copies for the container.
+  If a container that can write to the folder above your `.ai-containers` put
+  another folder there at the right moment, and took it away again, its files said
+  which. Now a launch reads both once, at its start, out of the folder that it
+  started from. If one of these files cannot be copied, as on a full disk, the
+  launch ends and says it. This was so since v0.6.0. To have it, update this
+  repository and run `./sync-to-projects.sh`. *Did a container of yours have write
+  access to such a folder?* Then look into your groups, `~/.ai-containers/<group>/`,
+  for a folder that you did not expect there.
+- **A container no longer gets the whole folder for temporary files to write to.**
+  With `EXTRA_MOUNTS=/tmp`, or a working directory that holds `/tmp`, an agent could
+  change what other programs keep there. The scripts of this repository keep files
+  there too, for a moment or for as long as a container runs, and use them again on
+  your computer: so an agent could have had something run there. A launch refuses
+  that now, and says so. `/tmp:ro` works as before, and so does a folder in it, such
+  as `EXTRA_MOUNTS=/tmp/my-files`. On a Mac this is about the folder that `TMPDIR`
+  names. This was so in every release so far. To have it, update this repository and
+  run `./sync-to-projects.sh`.
+- **`./build.sh` builds from your own files, also when another folder has taken the
+  place of yours.** It handed Docker the path of your `.ai-containers`, and Docker
+  reads what is there a moment later. If a container that can write to the folder
+  above puts a link there at that moment, the image could be built from other files,
+  and a build can use the network and your `GITHUB_TOKEN`, if you have set one. Now
+  `build.sh` copies what the build takes out of your folder first, and builds from
+  that copy. Your images are not built anew by this, since Docker takes all steps
+  from its cache. A build now needs a temporary folder: in `TMPDIR` or `/tmp`, or in
+  your home folder if your Docker is a snap. And it ends with a message if a file
+  that the `Dockerfile` copies is a link, or lies behind one. This was so in every
+  release so far. To have it, update this repository and run
   `./sync-to-projects.sh`.
 - **The small helper image is built from your own file, also when another folder has
   taken the place of yours.** `repo.sh` and container copies use an image called
@@ -238,15 +260,21 @@ directory.
   to another one there, the next `sync` copied that one into the volume, whatever it
   was, and the containers got it. Now nothing is copied then, and the message says
   what stands in the way; with `--all`, the other repositories are synced all the same.
-  If another folder takes the place while `sync` copies, and nobody can tell which one
-  was copied, as on a Mac, the volume is removed, with a message, and the next `sync`
-  makes it new.
+  Right before the copying, the folder that Docker shows is compared once more: on a Mac
+  by when it was made, to the nanosecond, which was tried with Colima. If your Docker
+  does not pass that on, and another folder takes the place while `sync` copies, the
+  volume is removed, with a message, and the next `sync` makes it new.
   This was so in every release so far. To have it, update this repository and run
   `./sync-to-projects.sh`. *Did a container of yours have write access to a folder above
   such a repository?* Then look at what is in its volume, or make it new with
   `./repo.sh rm <name>` and `./repo.sh add <name> <path>`. If you moved such a folder
   yourself and left a link there, `sync` stops too: add the repository again, with the
   new path. The same if you added it on a Mac before macOS 12.3 by a path with a link in it.
+- **A project folder with a line break in its name is refused.** `project-init.sh` and
+  `./project.sh mv` wrote it into `projects.conf` as two lines, so neither was the
+  project, and no other command found it. The same for a name that ends in a
+  carriage return. Now both say it before they change anything. To have it, update
+  this repository.
 - **On Windows with Docker Desktop, launches no longer get slower during the day.**
   While Docker Desktop runs, it keeps an entry in WSL's list of mounts for each
   folder that a container was given, also once the container is gone. The launcher
