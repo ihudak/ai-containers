@@ -1,0 +1,18 @@
+# case: 325-container-local-env
+# what: a launch reads container.env alone, as before there was a container.local.env.
+#
+#       Expected: the launch says nothing of that file's lines, IN_BOTH has the team's
+#       value, MY_API_TOKEN and XTABLES_LIBDIR are missing, and nothing is said of the link:
+#       five FAILs. SHARED_ONLY, the firewall and the part on the files still PASS.
+diff --git a/sandbox.sh b/sandbox.sh
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -3826,7 +3826,7 @@ _app_env_read() {
+ # read is named, and the launch goes on; not where the launcher's folder is another one now.
+ container_env_load() {
+   local _cel_lines="$1" _cel_keys="$2" n shown text rc
+-  local -a names=(container.local.env container.env)
++  local -a names=(container.env)
+   shift 2
+   if [[ -n "${SANDBOX_ENV_FILE:-}" ]]; then
+     names=("")
