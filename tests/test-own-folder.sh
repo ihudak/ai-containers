@@ -167,6 +167,10 @@ is "when it was made: by GNU's stat" "1766000000.123456789 0" "$(born 1766000000
 is "  … by a Mac's, which knows no -c" "1766000000.123456789 0" "$(born "" 1766000000.123456789)"
 is "  … and no answer where neither says it, or not that exactly" " 1; 1; 1; 1;" "$(for how in '' - 0.000000000 1766000000; do born "$how" ""; done | tr '\n' ';')"
 
+# The numbers of a folder, by its very path: none, and a failure, for one that cannot be entered, or that is named from here.
+mkdir "$TMP/numbered"; got="$(cd "$TMP" && "$BASH" -c 'source "$1/sandbox-common.sh"; for f in "$2/numbered" "$2/no-such" numbered; do _ac_held_id "$f"; echo ": $?"; done' _ "$E" "$TMP")"
+[[ "$got" =~ ^[0-9]+\ [0-9]+$'\n: 0\n: 1\n: 1'$ ]] && pass "a folder's numbers: none, and a failure, where it cannot be entered or has no whole path" || fail "a folder's numbers: none, and a failure, where it cannot be entered or has no whole path: $got"
+
 # The digests: from inside, as for this very folder, and by the path, as for any other one.
 engine
 cat > "$TMP/both" <<'BOTH'

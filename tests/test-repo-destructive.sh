@@ -2654,6 +2654,9 @@ seed_engine; seeding
   && pass "the seed image is built from a folder of the run's own below TMPDIR, with that one file" || fail "the seed image is built from a folder of the run's own below TMPDIR, with that one file (rc=$RC; from $seed_from: $seed_in: $seed_file; $(cat "$ERR"))"
 check "  … which is gone in the end" "" "$LEFT"
 SEED_BUILD_FAILS=1 seeding; check "  … also where the build fails" "1 " "$RC $LEFT"
+setup_world; mkdir -p "$TMP/newsrc"; TMPDIR="$TMP/no-such" SEED_IMAGE_MISSING=1 REPO_BACKEND=volume REPO_SH="$SE/repo.sh" run_repo add fresh4 "$TMP/newsrc"
+[[ "$RC $(build_count)" == "1 0" ]] && grep -qF "ERROR: no temporary folder can be made in $TMP/no-such. No image is built." "$ERR" && ! grep -q "cannot be built" "$ERR" \
+  && pass "  … and with no folder for it, that is said, and is the end" || fail "  … and with no folder for it, that is said, and is the end (rc=$RC; builds: $(build_count); $(cat "$ERR"))"
 SEED_BUILD_STOPPED=1 seeding; check "  … and where it is stopped" "" "$LEFT"
 [[ "$RC" != 0 && -z "$(runs)" ]] && pass "  … after which nothing is seeded" || fail "  … after which nothing is seeded (rc=$RC; $(runs))"
 FAKE_BEFORE_BUILD="mv '$SE' '$SE.was'; ln -s '$TMP/seed-other' '$SE'" seeding
