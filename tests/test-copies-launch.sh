@@ -2860,7 +2860,7 @@ case_vol_programs() {
   echo 'mkdir -p "$own"; printf "[core]\n\tfsmonitor = ./x\n[filter \"f\"]\n\tclean = y\n" > "$own/config"' > "$FAKE/ensure"
   launch SANDBOX_COPIES=on restricted @lib
   says_once "vol_programs: what makes git run programs in the new copy is named" "NOTE: @lib was copied for this container, and its config sets"
-  grep -A1 'was copied for this container' "$ERR" | grep -q 'core.fsmonitor' && pass "vol_programs: by its key" || fail "vol_programs: by its key: $(said 2000)"
+  if [[ "$(grep -A1 'was copied for this container' "$ERR")" == *core.fsmonitor* ]]; then pass "vol_programs: by its key"; else fail "vol_programs: by its key: $(said 2000)"; fi
   launch SANDBOX_COPIES=on restricted @lib; silent_on "vol_programs: once" "was copied for this container"
 }
 

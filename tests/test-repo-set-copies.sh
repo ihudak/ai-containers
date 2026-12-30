@@ -55,7 +55,7 @@ for how in sync reset; do
   args=("$how" app); [[ "$how" == sync ]] || args+=(--yes)
   repo "${args[@]}"
   check "$how writes to the base under its claim, and gives it back" "0|1|0" "$RC|$(cat "$TMP/claimed" 2>/dev/null)|$(on_record)"
-  grep '^run ' "$DOCKER_LOG" | grep -q -- '--label ai-containers.base-writing=ai-containers-repo-app ' && grep '^run ' "$DOCKER_LOG" | grep -q -- '--name ai-containers-' \
+  grep -q '^run .*--label ai-containers\.base-writing=ai-containers-repo-app ' "$DOCKER_LOG" && grep -q '^run .*--name ai-containers-' "$DOCKER_LOG" \
     && pass "  … in a container that says so, and has a name" || fail "  … the container: $(grep '^run ' "$DOCKER_LOG" | cut -c1-300)"
   echo set-maker-3 > "$TMP/copying"; repo "${args[@]}"
   [[ "$RC" != 0 && "$(ran)" == 0 ]] && grep -q 'set-maker-3 is copying from it' "$TMP/out" \
@@ -83,9 +83,10 @@ rm -f "$TMP/no-ps"
 # A git repository: what only looks at the base keeps nobody from copying, what writes to it does.
 printf 'app|git|https://example.com/app.git|1|1|volume\n' > "$HOME/.ai-containers/repos.conf"
 repo sync app
-grep '^run ' "$DOCKER_LOG" | grep -q -- '--label ai-containers.base-writing=ai-containers-repo-app .* pull /dst' && pass "git: the container that pulls says so" || fail "git: the container that pulls: $(grep '^run ' "$DOCKER_LOG" | cut -c1-400)"
+grep -q '^run .*--label ai-containers\.base-writing=ai-containers-repo-app .* pull /dst' "$DOCKER_LOG" && pass "git: the container that pulls says so" || fail "git: the container that pulls: $(grep '^run ' "$DOCKER_LOG" | cut -c1-400)"
 echo set-maker-3 > "$TMP/copying"; repo reset app --yes; rm -f "$TMP/copying"
-grep '^run ' "$DOCKER_LOG" | grep ' inspect /dst' | grep -qv -- 'base-writing' && ! grep '^run ' "$DOCKER_LOG" | grep -q ' reset /dst' && pass "  … the one that looks before a reset does not" || fail "  … the look before a reset: $(grep '^run ' "$DOCKER_LOG" | cut -c1-400)"
+looks="$(grep '^run .* inspect /dst' "$DOCKER_LOG")"
+[[ -n "$looks" && "$looks" != *base-writing* ]] && ! grep -q '^run .* reset /dst' "$DOCKER_LOG" && pass "  … the one that looks before a reset does not" || fail "  … the look before a reset: $(grep '^run ' "$DOCKER_LOG" | cut -c1-400)"
 printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"
 
 sets=(ai-containers-copy-app-0a1b2c3d4e5f 2 /work/bookstore/.ai-containers DAEMON:ONE known
@@ -111,7 +112,7 @@ grep -q 'add the repository again' <<< "$(bash "$TMP/engine/repo.sh" rm app --ye
   && pass "rm says what it takes to go on in one of them" || fail "rm does not say what it takes to go on in one of them"
 : > "$TMP/volumes.short"; printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"; repo reset app --yes; rm -f "$TMP/volumes.short"
 cp "$TMP/out" "$TMP/out.short"; grep -q 'there can be more' "$TMP/out" && pass "a list that may lack some is said to be one" || fail "a list that may lack some — $(out)"
-grep 'copy-app-0a1b2c3d4e5f' "$TMP/out.short" | grep -q 'another Docker' && fail "one in this Docker is not said to be in another" || pass "one in this Docker is not said to be in another"
+grep -q 'copy-app-0a1b2c3d4e5f.*another Docker' "$TMP/out.short" && fail "one in this Docker is not said to be in another" || pass "one in this Docker is not said to be in another"
 rm -f "$TMP/volumes.app" "$TMP/volumes.lib"
 : > "$TMP/volumes.short"
 for how in reset rm gc; do
