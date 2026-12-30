@@ -11103,7 +11103,10 @@ run_container() {
               _vgot="$("$_cd_phys_pwd" -P 2>/dev/null && printf x)" || exit 0; _vgot="${_vgot%x}"
               # A Mac takes other letters for the same name, and somebody can have typed those. Then it is
               # the one judged when each name on the way is no link and leads to this very folder.
-              if [[ "$_vgot" != "$_vp"$'\n' && "$_vby" == times && "$(_ac_held_id "$_vp")" == "$(_ac_dev_ino .)" ]]; then _vgot="$_vp"$'\n'; fi
+              if [[ "$_vgot" != "$_vp"$'\n' && "$_vby" == times ]]; then
+                _vn="$(_ac_dev_ino .)" || _vn=""
+                [[ -z "$_vn" || "$(_ac_held_id "$_vp")" != "$_vn" ]] || _vgot="$_vp"$'\n'
+              fi
               printf '%s\0' "$_vgot"
               for _vk in ${_vpar[$_vp]}; do
                 _vn="${launcher_verify[_vk]##*/}"
