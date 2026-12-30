@@ -353,6 +353,15 @@ for how in 'exit 3' 'exit 0'; do
   is "a jq that says nothing ($how): the file stays" '{"theme":"dark"}' "$(cat "$(file fip)")"
 done
 
+# ── The language on a Mac ─────────────────────────────────────────────────────
+# Homebrew's bash without one can crash in a child, so what is started has one, there alone.
+# shellcheck disable=SC2016  # expanded by the script that is written
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${LANG-none}" > "$TOLD"\nexec "%s" "$@"\n' "$REAL_JQ" > "$TMP/bin/jq"
+world; mk fip '{}'
+lang() { env -u LC_ALL -u LANG TOLD="$TMP/told" PATH="$TMP/bin:$PATH" "$@" bash "$SCRIPT" status >/dev/null 2>&1; cat "$TMP/told"; }
+is "only a Mac that names no language is given one" "none C en_US.UTF-8 C none" \
+  "$(lang OSTYPE=linux-gnu) $(lang OSTYPE=linux-gnu LANG=C) $(lang OSTYPE=darwin24) $(lang OSTYPE=darwin24 LANG=C) $(lang OSTYPE=darwin24 LC_ALL=C)"
+
 # ── Your own ~/.claude ────────────────────────────────────────────────────────
 world; mk fip '{}'; mkdir "$HOME/.claude"; printf '%s' "$FIXED" > "$HOME/.claude/settings.json"
 run status
