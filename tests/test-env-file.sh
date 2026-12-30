@@ -13,88 +13,8 @@
 #
 # NOTE: tests/test-sandbox-env.sh covers a DIFFERENT layer (sandbox.env, the host
 # launcher's own config).
-set -uo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Layout-tolerant: this repo keeps the engine at the root, the mgd port under base/.
-if [[ -f "$ROOT/base/sandbox.sh" ]]; then ENGINE="$ROOT/base"; else ENGINE="$ROOT"; fi
-fails=0
-pass() { printf 'PASS: %s\n' "$1"; }
-fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
-
-bash -n "$ENGINE/sandbox.sh" && pass "sandbox.sh passes bash -n" || fail "sandbox.sh bash -n"
-bash -n "$ENGINE/entrypoint.sh" && pass "entrypoint.sh passes bash -n" || fail "entrypoint.sh bash -n"
-
-TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; REAL_HOME="$HOME"
-TMP="$(cd "$TMP" && pwd -P)"
-TMP_OWNER="$BASHPID"
-trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { rm -rf "$TMP"; export HOME="$REAL_HOME"; }' EXIT
-
-export HOME="$TMP/home"; mkdir -p "$HOME"
-export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
-unset SANDBOX_COPIES SANDBOX_ENV_PASSTHROUGH CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
-      SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE GITHUB_PERSONAL_ACCESS_TOKEN COPILOT_GITHUB_TOKEN \
-      SELF_HEALING_ENABLED ALLOW_IPV6_BYPASS GIT_USER_INITIALS AI_MACHINE_NAME COLORTERM GITLAB_TOKEN GITLAB_HOST HEROKU_API_KEY
-CAPTURE="$TMP/docker-args.txt"
-mkdir -p "$TMP/bin"
-# Records the run args one per line, and copies out what --env-file names while
-# sandbox.sh still holds the descriptor open.
-cat > "$TMP/bin/docker" <<DOCKER
-#!/usr/bin/env bash
-[[ "\$1" == volume ]] && exec bash "$ROOT/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
-if [[ "\$1" == "run" ]]; then
-  shift; printf '%s\n' "\$@" > "$CAPTURE"
-  prev=""
-  for a in "\$@"; do
-    [[ "\$prev" == -e ]] && case "\$a" in *=*) printf '%s\n' "\$a" ;; *) printf '%s=%s\n' "\$a" "\${!a-}" ;; esac
-    prev="\$a"
-  done > "$CAPTURE.env"
-  prev=""
-  for a in "\$@"; do
-    [[ "\$prev" == --env-file ]] && cat "\$a" > "$CAPTURE.envfile"
-    prev="\$a"
-  done
-fi
-exit 0
-DOCKER
-chmod +x "$TMP/bin/docker"
-export PATH="$TMP/bin:$PATH"
-SANDBOX_CONF="$TMP/sandbox.conf"; export SANDBOX_CONF; : > "$SANDBOX_CONF"
-
-# A project's working copy, as project-init.sh / sync-to-projects.sh lay it out,
-# so container.env is auto-detected beside the launcher and nothing a developer
-# keeps beside the repo's own sandbox.sh can leak in.
-# shellcheck source=shared-files.sh
-source "$ENGINE/shared-files.sh"
-PROJ="$TMP/proj"; LAUNCHER="$PROJ/.ai-containers"
-mkdir -p "$LAUNCHER"
-for f in "${AI_CONTAINERS_SHARED_FILES[@]}"; do cp -p "$ENGINE/$f" "$LAUNCHER/$f"; done
-cp -R "$ENGINE/tools.d" "$LAUNCHER/"
-# services.d only where the engine has one: mgd-ai-containers has no database servers.
-[[ ! -d "$ENGINE/services.d" ]] || cp -R "$ENGINE/services.d" "$LAUNCHER/"
-CENV="$LAUNCHER/container.env"
-# A CRLF container.env beside the launcher is refused before any of this, by
-# host_checkout_preflight (a Windows-side checkout); docker's own CR handling
-# matters for a SANDBOX_ENV_FILE kept elsewhere, which is where E1/E2 put theirs.
-AENV="$TMP/app.env"
-ENVF="$CENV"
-
-ERR="$TMP/err.txt"
-launch() {  # extra env via the caller's `VAR=x launch`
-  rm -f "$CAPTURE" "$CAPTURE.env" "$CAPTURE.envfile"
-  ( cd "$LAUNCHER" && bash ./sandbox.sh open "$PROJ" ) >/dev/null 2>"$ERR" </dev/null
-  LAUNCH_RC=$?
-}
-ran()       { [[ -s "$CAPTURE" ]]; }
-envfile()   { cat "$CAPTURE.envfile" 2>/dev/null; }
-keys_arg()  { sed -n 's/^AI_CONTAINER_ENV_KEYS=//p' "$CAPTURE" 2>/dev/null; }
-has_flag()  { grep -qxF -- "$1" "$CAPTURE" 2>/dev/null; }
-# What -e NAME=value, or -e NAME with its value in docker's own environment, gives
-# the container; and a token's value must be in none of docker's arguments, which
-# every user of the machine can read (bugs review LNCH-40).
-gives()     { grep -qxF -- "$1" "$CAPTURE.env" 2>/dev/null; }
-hidden()    { [[ -s "$CAPTURE" ]] && ! grep -qF -- "$1" "$CAPTURE"; }
-warned()    { grep -qF "$ENVF line $1 not passed to the container: $2" "$ERR"; }
-nwarnings() { grep -c '^WARNING: .* not passed to the container' "$ERR"; }
+# shellcheck source=tests/lib-env-file.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-env-file.sh"
 
 # ── E1: parsed as docker parses an env-file ──────────────────────────────────
 # Each rule measured against the docker CLI: a BOM dropped from line 1 only,
@@ -366,25 +286,36 @@ grep -q 's3cr3t' "$TMP/all-err" && fail "E6 a refused value was printed: $(grep 
 ENVF="$CENV"
 printf 'APP=1\nGITHUB_TOKEN\nAWS_SECRET_ACCESS_KEY\nDB_PASSWORD\n' > "$CENV"
 GITHUB_TOKEN=ghp_host AWS_SECRET_ACCESS_KEY=aws_host DB_PASSWORD=pw launch
-warned 2 "GITHUB_TOKEN takes its value from this machine's environment; list it in SANDBOX_ENV_PASSTHROUGH" \
-  && warned 3 "AWS_SECRET_ACCESS_KEY takes its value" && warned 4 "DB_PASSWORD takes its value" \
+warned 2 "it is a name with no value. For a value of your own write NAME=value into container.local.env; to pass this machine's, list the name in SANDBOX_ENV_PASSTHROUGH (sandbox.local.env)" \
+  && warned 3 "it is a name with no value" && warned 4 "it is a name with no value" \
   && [[ "$(envfile)" == "APP=1" ]] \
   && pass "E13 a bare NAME is refused unless this machine lists it" \
   || fail "E13 bare names (envfile: $(envfile | tr '\n' '|'); stderr: $(grep WARNING "$ERR" | tr '\n' ' '))"
 SANDBOX_ENV_PASSTHROUGH="DB_PASSWORD" GITHUB_TOKEN=ghp_host DB_PASSWORD=pw launch
-[[ "$(envfile)" == $'APP=1\nDB_PASSWORD' ]] && warned 2 "GITHUB_TOKEN takes its value" \
+[[ "$(envfile)" == $'APP=1\nDB_PASSWORD' ]] && warned 2 "it is a name with no value" \
   && pass "E13 SANDBOX_ENV_PASSTHROUGH lets exactly the names it lists through, bare" \
   || fail "E13 passthrough (envfile: $(envfile | tr '\n' '|'))"
 ! grep -qE 'ghp_host|aws_host' "$ERR" && pass "E13 no host value is printed" || fail "E13 a host value was printed"
+# What stands alone on a line can be a value as well: a token with no name before it, or the
+# second line of a key. So only the number of the line is said.
+printf 'ghp_s3cr3tVALUE0123456789\nMY_KEY=-----BEGIN PRIVATE KEY-----\nMIIs3cr3tabcdefghijklmnopqrstuvwxyz0123456789\n' > "$CENV"
+launch
+warned 1 "it is a name with no value" && warned 3 "it is a name with no value" && silent s3cr3t \
+  && pass "E13 a token alone on a line, or a key's second line, is not printed" || fail "E13 a value that stands alone on a line was printed"
+# The last line of a key often ends in =, and then it is a name for docker. Each user of the
+# machine can read docker's arguments, so the list of the names is not in them.
+printf 'MY_KEY=-----BEGIN PRIVATE KEY-----\ns3cr3tBase64OfRandomBytesWithNoPlusOrSlash=\n' > "$CENV"; launch
+[[ "$(keys_arg)" == "MY_KEY s3cr3tBase64OfRandomBytesWithNoPlusOrSlash" ]] && hidden s3cr3t && silent s3cr3t \
+  && pass "E13 a key's last line, which counts as a name, is in none of docker's arguments" || fail "E13 the names are in docker's arguments, or not passed: '$(keys_arg)'"
 
 # ── E7: nothing passed → no --env-file and no key list at all ─────────────────
 printf 'PATH=/x\nHOME=/y\n' > "$CENV"
 launch
-ran && ! has_flag --env-file && ! grep -q '^AI_CONTAINER_ENV_KEYS=' "$CAPTURE" \
+ran && ! has_flag --env-file && ! grep -q '^AI_CONTAINER_ENV_KEYS' "$CAPTURE" \
   && pass "E7 a container.env with nothing left passes neither --env-file nor a key list" \
   || fail "E7 nothing left → no --env-file (args: $(grep -A1 -- '--env-file' "$CAPTURE" | tr '\n' ' '))"
 rm -f "$CENV"; launch
-ran && ! has_flag --env-file && ! grep -q '^AI_CONTAINER_ENV_KEYS=' "$CAPTURE" \
+ran && ! has_flag --env-file && ! grep -q '^AI_CONTAINER_ENV_KEYS' "$CAPTURE" \
   && pass "E7 no container.env → no --env-file, no key list" || fail "E7 no container.env → no --env-file"
 SANDBOX_ENV_FILE="$TMP/nowhere.env" launch
 ran && ! has_flag --env-file && grep -qF "SANDBOX_ENV_FILE=$TMP/nowhere.env not found" "$ERR" \
@@ -408,7 +339,7 @@ launch
 # rest still passes.
 awk 'BEGIN { for (i = 1; i <= 4500; i++) printf "APP_VARIABLE_NUMBER_%010d=1\n", i }' > "$CENV"
 launch
-klen="$(sed -n '/^AI_CONTAINER_ENV_KEYS=/p' "$CAPTURE" | awk '{ print length($0) }')"
+klen="$(sed -n '/^AI_CONTAINER_ENV_KEYS=/p' "$CAPTURE.env" | awk '{ print length($0) }')"
 nkeys="$(keys_arg | wc -w | tr -d ' ')"
 [[ "$LAUNCH_RC" == 0 && -n "$klen" && "$klen" -le 131071 && "$nkeys" -gt 4000 && "$nkeys" -lt 4500 ]] \
   && grep -qF 'too many variables' "$ERR" \
@@ -417,6 +348,23 @@ nkeys="$(keys_arg | wc -w | tr -d ' ')"
 [[ "$(envfile | wc -l | tr -d ' ')" == "$nkeys" ]] \
   && pass "E12 … and exactly the named keys reach docker" \
   || fail "E12 the env-file holds the named keys only — $(envfile | wc -l) lines for $nkeys keys"
+# A line far longer than docker reads holds no launch up, and a comment of that length says
+# nothing. Asked of the function itself: a whole launch takes longer than what is measured.
+# shellcheck disable=SC2034  # script_dir and keys: read and written by the function that is taken over here
+filtered() {  # <text>: what is let through, a |, and how long that took
+  ( eval "$(sed -n '/^container_env_filter() {/,/^}/p; /^_utf8_valid() {/,/^}/p' "$ENGINE/sandbox.sh")"; _app_env_nul=$'\xff\xfe' script_dir=/x
+    env_key_denied() { return 1; }; is_active() { return 1; }; lines=() keys=() t0=$SECONDS
+    container_env_filter /x/container.env "$1" lines keys; printf '%s|%s' "${lines[*]}" "$((SECONDS - t0))" ) 2>"$TMP/filter.err"
+}
+long="$(head -c 1000000 /dev/zero | tr '\0' x)"
+got="$(filtered $'A=1\nLONG='"$long"$'\n# '"$long"$'\nB=2\n')"
+[[ "${got%|*}" == "A=1 B=2" && "${got#*|}" -le 8 && "$(grep -c 'line 2 not passed to the container: it is longer than docker reads' "$TMP/filter.err")" == 1 && "$(wc -l < "$TMP/filter.err" | tr -d ' ')" == 1 ]] \
+  && pass "E12 a line of a megabyte is refused at once, and a comment of that length passed over" || fail "E12 a line of a megabyte: ${got#*|} s, $(cut -c1-200 "$TMP/filter.err")"
+got="$(filtered "$(printf '%300s' '')LONG=$long"$'\nB=2\n')"
+[[ "${got%|*}" == "B=2" ]] && grep -q 'line 1 not passed to the container: it is longer' "$TMP/filter.err" && pass "E12 … also one that begins with many blanks, which does not vanish" || fail "E12 a long line behind blanks: $got $(cut -c1-200 "$TMP/filter.err")"
+got="$(filtered "$(for i in {1..350}; do echo "word$i"; done)"$'\nB=2\n')"
+[[ "${got%|*}" == "B=2" && "$(grep -c ' line [0-9]* not passed to the container: ' "$TMP/filter.err")" == 100 ]] && grep -qx 'WARNING: /x/container.env: 250 more lines are not passed to the container either.' "$TMP/filter.err" \
+  && pass "E12 a file full of what is refused: a hundred lines are named, and then how many" || fail "E12 many refused lines: $(grep -c . "$TMP/filter.err") $(tail -1 "$TMP/filter.err")"
 
 # ── the deny-list itself, which sandbox.env's loader shares ──────────────────
 eval "$(sed -n '/^env_key_denied()/,/^}/p' "$ENGINE/sandbox-common.sh")"

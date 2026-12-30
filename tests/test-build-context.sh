@@ -138,7 +138,10 @@ for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'COPY ["a.x", "/x/"]'
   'RUN --mount=type=bind,target=/m ls /m' 'RUN --mount=target=/m ls /m' 'RUN --mount=type=cache,target=/c --mount=type=bind,source=a.x,target=/y ls' \
   'RUN --mount=type=bind,from=b,target=/b --mount=type=bind,target=/m x --from=y'; do
   engine; echo a > "$E/a.x"; ln -s a.x "$E/l.x"; mkdir "$E/.git"; echo "$line" >> "$E/Dockerfile"
-  direct; is "$line: all of the folder" "0 Dockerfile;.dockerignore;a.x;l.x;sandbox.sh;tools.d/acli.conf;" "$RC $(has Dockerfile .dockerignore a.x l.x sandbox.sh tools.d/acli.conf .git sandbox.conf Dockerfile.seed)"
+  # What is this machine's own, or can hold a token, is in no image.
+  for f in sandbox.local.env container.env container.local.env; do echo "MY_TOKEN=x" > "$E/$f"; done
+  direct; is "$line: all of the folder" "0 Dockerfile;.dockerignore;a.x;l.x;sandbox.sh;tools.d/acli.conf;" \
+    "$RC $(has Dockerfile .dockerignore a.x l.x sandbox.sh tools.d/acli.conf .git sandbox.conf Dockerfile.seed sandbox.local.env container.env container.local.env)"
 done
 engine; printf 'COPY . /x/\n' >> "$E/Dockerfile"; printf '\ngroup.sh\n!group.sh\n' >> "$E/.dockerignore"; direct
 is "one that .dockerignore takes back goes along" "0 group.sh;sandbox.conf;" "$RC $(has group.sh sandbox.conf)"

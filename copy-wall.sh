@@ -388,7 +388,7 @@ for path in "${HIDDEN[@]}"; do
   shut "$HOME/$path"
   [[ "$path" != .config/* || "${XDG_CONFIG_HOME:-}" != /* ]] || shut "$XDG_CONFIG_HOME/${path#.config/}"
 done
-for path in sandbox.env sandbox.local.env container.env; do shut "$here/$path"; done
+for path in sandbox.env sandbox.local.env container.env container.local.env; do shut "$here/$path"; done
 [[ -z "$HIDE" ]] || shut "$HIDE"
 
 # included: the files that the user's git configuration includes and that are closed, one a

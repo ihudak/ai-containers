@@ -422,6 +422,83 @@ if [[ -d "$P/spc/.git" && "$("${G6[@]}" -C "$P/spc" config --get index.sparse 2>
   _proj_index_tracks "$P/spc/.git" "$P/spc/.git"; rc=$?
   check "untracked note: an index read only in part gives none" '[[ "$got" == 0 && ! -s "$TMP/unt.out" && "$rc" == 0 && -z "$_proj_tracked" ]]' "got '$got', tracks $rc: $(cat "$TMP/unt.out")"
 fi
+# ── proj_secret_note ─────────────────────────────────────────────────────────
+# A container.env that git has goes to everybody with the repository. What looks like a token
+# in it is named, by its variable and never by its value.
+sec() { ( set -e; proj_secret_note "$1" ) > "$TMP/sec.out" 2>&1; echo $?; }
+# mksec DIR LINE...: a repository whose index has a container.env of those lines
+mksec() { local d="$1"; shift; mkrepo "$d" && mkdir -p "$d/.ai-containers" && printf '%s\n' "$@" > "$d/.ai-containers/container.env" && git -C "$d" add -f .ai-containers/container.env; }
+V="$TMP/sec" X=s3cr3tVALUE0123456789
+mksec "$V/one" 'POSTGRES_ROLES=app' "GITLAB_SHOP_TOKEN=glpat-$X" 'NEXT_TELEMETRY_DISABLED=1'
+got="$(sec "$V/one")"
+check "secret note: a token in a container.env that git has is named, with where it belongs" \
+  '[[ "$got" == 0 && "$(grep -c "^  WARNING: git has .ai-containers/container.env of one, and in it GITLAB_SHOP_TOKEN looks like a secret" "$TMP/sec.out")" == 1 ]] && grep -qF ".ai-containers/container.local.env" "$TMP/sec.out"' "got '$got': $(cat "$TMP/sec.out")"
+check "secret note: … never its value, nor a name that is none" '! grep -qE "s3cr3t|glpat|POSTGRES|TELEMETRY" "$TMP/sec.out"' "$(cat "$TMP/sec.out")"
+git -C "$V/one" update-index --skip-worktree .ai-containers/container.env
+got="$(sec "$V/one")"; check "secret note: … also where git was told to pass the file over, which the next clone does not know" '[[ "$got" == 0 ]] && grep -q "GITLAB_SHOP_TOKEN looks like" "$TMP/sec.out"' "$(cat "$TMP/sec.out")"
+# What counts as one is asked of the function itself: names from lines, never a value.
+names_of() { printf '%s\n' "$@" | _proj_secret_names | tr '\n' ' '; }
+miss=""; n=0
+for v in glpat- gldt- glrt- glft- glagent- ghp_ gho_ ghs_ github_pat_ sk-ant- sk-proj- sk-svcacct- sk_live_ rk_live_ xoxb- xoxp- xapp- npm_ HRKU- AKIA AIza hf_ dop_v1_ dckr_pat_ pypi- ATATT dt0c01. dt0s16.; do
+  n=$((n + 1)); [[ "$(names_of "PLAIN_NAME=$v$X")" == "PLAIN_NAME " ]] || miss+=" $v"
+done
+check "secret names: a value that begins as tokens do ($n kinds)" '[[ -z "$miss" ]]' "not named:$miss"
+got="$(names_of "A1=\"glpat-$X\"" "# A2=glpat-$X" "  A3='ghp_$X'" "export A4=ghp_$X" "A5 = glpat-$X" "A6=https://oauth2:glpat-$X@gitlab.example/x.git" \
+  "A7={\"github-oauth\":{\"github.com\":\"ghp_$X\"}}" "A8=Bearer ghp_$X" 'A9=-----BEGIN RSA PRIVATE KEY-----' "A10=ghp_abcdefghijKLMNOPQRST" "A11=glpat-$X   ")"
+check "secret names: … in quotes, a comment, a URL, JSON, behind Bearer, export or blanks" '[[ "$got" == "A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 " ]]' "$got"
+got="$(names_of "DB_PASSWORD=$X" "STRIPE_SECRET=$X" "MY_API_KEY=$X" "app_token=$X" "AWS_SECRET_ACCESS_KEY=$X" "SECRET_KEY_BASE=$X" "RAILS_MASTER_KEY=$X" "APP_KEY=base64:$X=" "MY_TOKEN_PROD=$X" "TOKEN_2=$X" "SMTP_PASS=$X" "DB_PASSWORD_DEV=a\$$X  ")"
+check "secret names: a name that says so, with a value that can be one" '[[ "$got" == "DB_PASSWORD STRIPE_SECRET MY_API_KEY app_token AWS_SECRET_ACCESS_KEY SECRET_KEY_BASE RAILS_MASTER_KEY APP_KEY MY_TOKEN_PROD TOKEN_2 SMTP_PASS DB_PASSWORD_DEV " ]]' "$got"
+quiet=('POSTGRES_PASSWORD=postgres' 'DB_PASSWORD=' 'MY_TOKEN' 'TOKEN_URL=https://login.example.com/oauth2/v1/token' 'AUTH_TOKEN=https://x.example.com/abc123def456' \
+  'API_KEY=change me to your own key 1' 'KEYCLOAK_REALM=abcdefghijklmnop1234' 'PASSWORD=aaaaaaaaaaaaaaaaaaaaaaaa' 'SECRET_KEY=${SECRET_KEY_FROM_VAULT_1}' 'SECRET_KEY=$SECRET_KEY_FROM_VAULT_1' \
+  'PUBLIC_KEY=ssh-ed25519-abcdef123456' 'API_KEY=/var/lib/cache/v12/abcdef' '# a comment on tokens' 'DATABASE_URL=postgres://app:app@localhost/app1' 'DB_SECRET=arn:aws:secretsmanager:eu-1:123456789012:secret:db' \
+  '# npm_config_cache is set by the image, not here' '#hf_home is on the volume of the group' '# sk_live_ keys belong in container.local.env' '# glpat-... goes into container.local.env' \
+  'MY_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx' 'MY_TOKEN=glpat-<your token here>' 'NPM_CONFIG_USERCONFIG=/x/npm_config_abcdefghijk1234' '# DB_PASSWORD=Change1me-before-you-start' 'X=myghp_abcdefghij0123456789' 'POSTGRES_PASS=app')
+got="$(names_of "${quiet[@]}")"; check "secret names: none for what is no token (${#quiet[@]} lines)" '[[ -z "$got" ]]' "$got"
+got="$(names_of "glpat-$X" "# old value: glpat-$X" $'A\033[31mB=glpat-'"$X" "A B=glpat-$X" "OK_1=ghp_$X" "OK_1=ghp_$X")"
+check "secret names: a line whose name is none is named by its number, and each name once" '[[ "$got" == "line 1 line 2 line 3 line 4 OK_1 " ]]' "$(cat -v <<<"$got")"
+got="$(names_of "ghp_$X=" "# npm_$X = my old one" "github_pat_$X=ghp_$X" "$(printf 'A%.0s' {1..80})=glpat-$X")"
+check "secret names: a token that stands where the name should is not taken for one" '[[ "$got" == "line 1 line 2 line 3 line 4 " ]]' "$got"
+# An agent can write that file, and no line of it holds a sync up.
+t0=$SECONDS; got="$({ for i in {1..15}; do printf 'A%s=' "$i"; awk 'BEGIN { for (i = 0; i < 8000; i++) printf "glpat-a " }'; echo; done; printf 'LONG=glpat-%s' "$X"; head -c 200000 /dev/zero | tr '\0' x; printf '\nLAST=glpat-%s\n' "$X"; } | _proj_secret_names | tr '\n' ' ')"
+check "secret names: lines made to take long do not, and one longer than docker reads is passed over" '[[ "$got" == "LAST " ]] && (( SECONDS - t0 < 8 ))' "$((SECONDS - t0)) s: $got"
+got="$(printf 'NUL\0_TOKEN=ghp_%s\r\nLAST_TOKEN=ghp_%s' "$X" "$X" | _proj_secret_names | tr '\n' ' ')"; check "secret names: a NUL, a CR and a last line with no end change nothing" '[[ "$got" == "NUL_TOKEN LAST_TOKEN " ]]' "$(cat -v <<<"$got")"
+
+mksec "$V/many" A_TOKEN=glpat-$X B_TOKEN=glpat-$X A_TOKEN=glpat-$X C_TOKEN=glpat-$X D_TOKEN=glpat-$X E_TOKEN=glpat-$X F_TOKEN=glpat-$X G_TOKEN=glpat-$X
+sec "$V/many" >/dev/null; check "secret note: five names, each once, and then how many" 'grep -q "A_TOKEN, B_TOKEN, C_TOKEN, D_TOKEN, E_TOKEN and 2 more look like secrets" "$TMP/sec.out" && grep -q "replace it where it was made" "$TMP/sec.out"' "$(cat "$TMP/sec.out")"
+# The project need not be the top of its repository, and .ai-containers can be one itself.
+mkrepo "$V/mono" && mkdir -p "$V/mono/apps/shop/.ai-containers" && printf 'T=glpat-%s\n' "$X" > "$V/mono/apps/shop/.ai-containers/container.env" && git -C "$V/mono" add -f .
+got="$(sec "$V/mono/apps/shop")"; check "secret note: a project in a folder of a larger repository" '[[ "$got" == 0 ]] && grep -q "git has .ai-containers/container.env of shop, and in it T looks like a secret" "$TMP/sec.out"' "got '$got': $(cat "$TMP/sec.out")"
+printf 'A=1\n' > "$V/mono/apps/shop/.ai-containers/container.local.env"; git -C "$V/mono" add -f .; mkrepo "$V/mono/apps"; sec "$V/mono/apps/shop" > /dev/null
+check "secret note: … also a container.local.env, and where another repository lies in between" 'grep -q "WARNING: git has .ai-containers/container.local.env of shop, " "$TMP/sec.out"' "$(cat "$TMP/sec.out")"
+mkdir -p "$V/self"; mkrepo "$V/self/.ai-containers" && printf 'T=glpat-%s\n' "$X" > "$V/self/.ai-containers/container.env" && git -C "$V/self/.ai-containers" add -f container.env
+got="$(sec "$V/self")"; check "secret note: an .ai-containers that is a repository" '[[ "$got" == 0 ]] && grep -q "container.env of self, and in it T looks" "$TMP/sec.out"' "got '$got': $(cat "$TMP/sec.out")"
+ln -s "$V/one/.ai-containers" "$V/linked-dot"; mkdir "$V/li"; mv "$V/linked-dot" "$V/li/.ai-containers"
+got="$(sec "$V/li")"; check "secret note: nothing where .ai-containers is a link, of which that cannot be told" '[[ "$got" == 0 && ! -s "$TMP/sec.out" ]]' "got '$got': $(cat "$TMP/sec.out")"
+# Only what git has: a file that it does not track, or no repository, is this machine's own.
+mkrepo "$V/un" && mkdir -p "$V/un/.ai-containers" && printf 'T=glpat-%s\n' "$X" > "$V/un/.ai-containers/container.env"
+got="$(sec "$V/un")"; check "secret note: nothing on a container.env that git does not have" '[[ "$got" == 0 && ! -s "$TMP/sec.out" ]]' "got '$got': $(cat "$TMP/sec.out")"
+mkdir -p "$V/plain/.ai-containers"; cp "$V/un/.ai-containers/container.env" "$V/plain/.ai-containers/"
+got="$(sec "$V/plain")"; check "secret note: nothing where there is no repository" '[[ "$got" == 0 && ! -s "$TMP/sec.out" ]]' "got '$got': $(cat "$TMP/sec.out")"
+rm "$V/one/.ai-containers/container.env"; got="$(sec "$V/one")"; check "secret note: nor where the file is gone" '[[ "$got" == 0 && ! -s "$TMP/sec.out" ]]' "got '$got': $(cat "$TMP/sec.out")"
+ln -s "$V/un/.ai-containers/container.env" "$V/one/.ai-containers/container.env"
+got="$(sec "$V/one")"; check "secret note: a link is not followed" '[[ "$got" == 0 && ! -s "$TMP/sec.out" ]]' "got '$got': $(cat "$TMP/sec.out")"
+# On a disk that keeps letters apart another file of git's can have the name in other ones.
+mkdir "$TMP/abc"; if [[ ! -e "$TMP/ABC" ]]; then
+  mkrepo "$V/case" && mkdir -p "$V/case/.ai-containers" && printf 'A=1\n' > "$V/case/.ai-containers/Container.env" && printf 'A=1\n' > "$V/case/.ai-containers/CONTAINER.local.env" && git -C "$V/case" add -f .
+  printf 'T=glpat-%s\n' "$X" | tee "$V/case/.ai-containers/container.env" > "$V/case/.ai-containers/container.local.env"
+  got="$(sec "$V/case")"; check "secret note: nothing on a file that git does not have, beside one in other letters that it does" '[[ "$got" == 0 && ! -s "$TMP/sec.out" ]]' "got '$got': $(cat "$TMP/sec.out")"
+fi
+# Where no temporary file can be made, or the answer names none, a sync goes on, with no word.
+for how in 'return 1' ':'; do
+  got="$( ( set -e; mktemp() { if [[ "${1:-}" == -d ]]; then command mktemp -d; else eval "$how"; fi; }; proj_secret_note "$V/mono/apps/shop" ) > "$TMP/sec.out" 2>&1; echo $?)"
+  check "secret note: no temporary file ($how): nothing, and a 0" '[[ "$got" == 0 ]] && ! grep -q "container.env of\|No such file" "$TMP/sec.out"' "got '$got': $(cat "$TMP/sec.out")"
+done
+# container.local.env is never to be in git, whatever stands in it.
+mkrepo "$V/loc" && mkdir -p "$V/loc/.ai-containers" && printf 'A=1\n' > "$V/loc/.ai-containers/container.local.env" && git -C "$V/loc" add -f .ai-containers/container.local.env
+got="$(sec "$V/loc")"; check "secret note: a container.local.env in git is named, with where it says how to take it out" \
+  '[[ "$got" == 0 ]] && grep -q "^  WARNING: git has .ai-containers/container.local.env of loc, " "$TMP/sec.out" && grep -qF "docs/configuration.md, \"Variables for your application\"" "$TMP/sec.out" && grep -q "replace that where it was made" "$TMP/sec.out" && ! grep -q "git .*rm" "$TMP/sec.out"' "got '$got': $(cat "$TMP/sec.out")"
+check "secret note: … and the page has that heading and the command" 'grep -qx "### Variables for your application" "$REPO_DIR/docs/configuration.md" && grep -qxF "git rm --cached -- .ai-containers/container.local.env" "$REPO_DIR/docs/configuration.md"' ""
+
 # Ignored by your global excludes, as git takes them: core.excludesFile, also
 # relative (from the work tree's top, wherever the sync runs), and the XDG
 # default only where core.excludesFile is not set.

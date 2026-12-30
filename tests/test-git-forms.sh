@@ -25,6 +25,8 @@ setup() {
   newworld; P="$W/bookstore"; DOT="$P/.ai-containers"; mkdir -p "$P"; git init -q "$P"
   wiz $'\n'"$REST" "$P"; [[ "$rc" == 0 ]] || fail "SCAFFOLD: the wizard: $out"
   rm -f "$P/.gitignore"; printf 'DB=x\n' > "$DOT/container.env"; printf 'old\n' > "$DOT/sandbox.env.pre-init"
+  # A copy that somebody makes by hand has what the file has.
+  printf 'T=x\n' > "$DOT/container.local.env"; cp "$DOT/container.local.env" "$DOT/container.local.env.bak"; printf 'T=x\n' > "$DOT/sandbox.local.env.old"
   printf 'internal.example\n' >> "$DOT/allowlist-domains.d/custom.txt"; mkdir -p "$DOT/.agent-blocked"; printf 'x\n' > "$DOT/.agent-blocked/blocked.log"
   if [[ -n "${1:-}" ]]; then pf proj_git_rules "$1"; printf '%s\n' "$out" > "$DOT/.gitignore"; fi
 }
@@ -40,7 +42,7 @@ for form in settings settings+allowlists everything everything+allowlists; do
     settings+allowlists) want="$(printf '%s\n%s\n' "$SETTINGS" "$LISTS" | sorted)" ;;
     everything*)
       # All that is there, but for what is private or made here.
-      want="$(cd "$DOT" && find . -type f | sed 's/^\.\///' | command grep -vxE 'sandbox\.local\.env|container\.env|sandbox\.env\.pre-init|\.agent-blocked/.*' | sorted)"
+      want="$(cd "$DOT" && find . -type f | sed 's/^\.\///' | command grep -vxE '.*\.local\..*|container\.env|sandbox\.env\.pre-init|\.agent-blocked/.*' | sorted)"
       [[ "$form" == *allowlists ]] || want="$(command grep -v '/custom\.txt$' <<<"$want")" ;;
   esac
   check "$form: git offers exactly the files of that form" '[[ -n "$want" && "$(offers)" == "$want" ]]' "$(diff <(offers) <(printf '%s\n' "$want") | head -8)"

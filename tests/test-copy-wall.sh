@@ -1211,12 +1211,13 @@ for i, src in enumerate(sys.argv[2:]):
   # What the launcher has in its own folder is closed too, and what is odd in there is not said
   # again for each copy.
   cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$TMP/here/"; printf 'DOCKER_CONFIG=/x\n' > "$TMP/here/sandbox.env"; printf 'GITHUB_TOKEN=mine\n' > "$TMP/here/sandbox.local.env"
-  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
+  printf 'MY_TOKEN=mine\n' | tee "$TMP/here/container.env" > "$TMP/here/container.local.env"
+  program 'cat "$2"/{sandbox,container}{,.local}.env 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
   OUT="$("$BASH" "$TMP/here/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: the launcher's own files, and what is set in them" "0 [] " "$RC $OUT $ERR"
   # Also where that folder lies in a closed place, which it stays, and the wall is there all the same.
   mkdir "$TMP/hidden"; cp -R "$TMP/here" "$TMP/hidden/"; echo mine > "$TMP/hidden/x"
-  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env "$2/../x" "$2/sandbox-common.sh" 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh" && echo "[$GITHUB_TOKEN]"; exit 0'
+  program 'cat "$2"/{sandbox,container}{,.local}.env "$2/../x" "$2/sandbox-common.sh" 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh" && echo "[$GITHUB_TOKEN]"; exit 0'
   OUT="$("$BASH" "$TMP/hidden/here/copy-wall.sh" --from "$TMP/from" --hide "$TMP/hidden" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/hidden/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: and so where the launcher's folder lies in a closed place" "0 [] " "$RC $OUT $ERR"; rm -rf "${TMP:?}/hidden"
   # Devices: a terminal of the user's, another one's among them, and whatever else there is.

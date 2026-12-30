@@ -51,7 +51,7 @@ git_config_isolate "$TMP/gitconfig" || { printf 'SCAFFOLD-FAILED: git_config_iso
 SCRIPTS="$TMP/scripts"
 mkdir -p "$SCRIPTS" "$TMP/wiz-tmp" \
   && rsync -a --exclude='.git' --exclude='.claude' --exclude='.superpowers' --exclude='tests' --exclude='docs' \
-       --exclude='projects.conf' --exclude='sandbox.env' --exclude='sandbox.local.env' "$REPO_DIR/" "$SCRIPTS/" \
+       --exclude='projects.conf' --exclude='sandbox.env' --exclude='*.local.env' --exclude='container.env' "$REPO_DIR/" "$SCRIPTS/" \
   && [[ -f "$SCRIPTS/project-init.sh" ]] \
   || { printf 'SCAFFOLD-FAILED: could not copy the engine into %s\n' "$SCRIPTS"; exit 1; }
 PCONF="$SCRIPTS/projects.conf"

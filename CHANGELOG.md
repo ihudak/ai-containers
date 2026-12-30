@@ -49,6 +49,14 @@ directory.
   name. That is still there, as the second answer, as `--mount-old`, and with `--yes`
   alone. Container files that lie in a folder of their own can now be moved too, also
   back into the project. The sets of copies come along.
+- **`container.local.env` holds your own values for the container, such as a token.**
+  Until now there was only `container.env`. A team can share that file in git, for
+  example for the names of its databases, and a token that somebody added to it was one
+  `git commit -a` away from everybody. The new file lies beside it, has the same form,
+  wins if a name is in both, and git ignores it. If `container.env` has only the name,
+  without `=`, the value comes from there. A sync also says if git has a `container.env`
+  that holds something that looks like a token: the name of the variable, never the
+  value. Run `./sync-to-projects.sh` to have both. See `docs/configuration.md`.
 - **`poppler-utils=ON | OFF` installs the tools that read PDFs**: Ubuntu's
   `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages`. It is off by default. Turn it
   on for Shipwright's `/brd-build` with a customer's PDFs, or for a library such as
@@ -104,6 +112,21 @@ directory.
 
 ### Changed
 
+- **The ignore file in `.ai-containers` also covers `*.local.*`**, so that a copy such as
+  `sandbox.local.env.bak` does not get into git. A sync adds the line. If your project
+  keeps `.ai-containers` in git, that is a change to commit.
+- **`sandbox.local.env`, `container.env` and `container.local.env` do not get into an
+  image.** They are in `.dockerignore` now. The `Dockerfile` here never copied them, so
+  this concerns you only if you changed it. A line such as `COPY . /x/` leaves them out
+  from now on. With `COPY container.env /x/` the build fails: take that line out, since a
+  launch gives the container what is in `container.env` anyway.
+- **`container.env` has to be a file in `.ai-containers`,** of at most 1 MiB. A link in its
+  place is named in a `WARNING:` and not read. To use a file from another place, name it
+  by `SANDBOX_ENV_FILE` in `sandbox.local.env`; the size counts for that one too. And if the
+  file cannot be read, the launch says so and goes on without it. Until now it ended there.
+- **`./project.sh git` says how `container.env` stays in git if your team shares it.** The
+  commands it printed would have taken the file away from your colleagues at their next
+  pull.
 - **A launch no longer passes over words behind the working directory in
   silence.** `./sandbox.sh restricted .. extra` used to ignore `extra` without a
   word; it is still ignored, and a `WARNING:` names it. A word there that begins
@@ -136,6 +159,11 @@ directory.
 
 ### Fixed
 
+- **A launch no longer prints what stands alone on a line of `container.env`.** Such a line
+  is taken for a name, and a warning said which one. But a token pasted without `NAME=`, or
+  the second line of a key, looks the same. Now the warning has only the number of the line.
+  And the last line of a key can end in `=`, which makes a name of it: the names no longer
+  stand in the arguments of `docker run`, where every user of the machine could read them.
 - **`./project.sh mv` back into a project works.** After `mv` had moved the container
   files out, it refused to move them back: the project was still in `EXTRA_MOUNTS`, and
   would have been mounted twice. Now that entry goes, and the listing says so.

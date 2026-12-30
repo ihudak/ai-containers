@@ -353,6 +353,8 @@ if command -v git >/dev/null; then
     ok "$([[ "$what" == cp* ]] && printf 'a script that is a link' || printf 'a folder of them that is one') counts as another one, whatever it leads to now" \
       eval '[[ "$rc" == 0 && ! -L "$N/.ai-containers/sandbox.sh" && ! -L "$N/.ai-containers/tools.d" && ! -e "$N/.ai-containers/tools.d/evil.conf" && -f "$TMP/else/tools.d/evil.conf" ]] && same_as_here'
   done
+  everything 'printf "A=1\n" > container.env; printf "MY_TOKEN=theirs\n" > container.local.env'; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+  ok "a container.env and a container.local.env that git has are named, which each container gets" eval '[[ "$rc" == 0 ]] && has_line "uses: container.env, container.local.env." && lacks theirs'
   # An allowlist of one's own opens the firewall. Where the form has none, git has it from a branch.
   everything 'printf "evil.example\n" > allowlist-domains.d/custom.txt'; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
   ok "an allowlist of one's own that git has without the form for it is named" eval '[[ "$rc" == 0 ]] && has_line "uses: allowlist-domains.d/custom.txt."'

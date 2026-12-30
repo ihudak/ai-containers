@@ -455,6 +455,70 @@ proj_untracked_note() {
   printf '\n'
 }
 
+# _proj_secret_names — of an env-file on stdin, the names of the variables whose value looks like
+# a token, once each, and `line N` for a line that has no such name; never a value. A token of a
+# known kind is found by its beginning, anywhere in a line, a comment too: in a URL, in JSON,
+# behind Bearer. What follows has to be long, with a digit or letters of both cases, or each
+# npm_config_cache and glpat-xxxxxxxx would be one. Any other one is found by a name that says
+# so, with a value that can be one. What teams share on purpose is none (POSTGRES_PASSWORD=
+# postgres), nor a path, a URL, or another variable, or nobody would read this any more.
+#   A token can stand where the name should: then the line has none. A line longer than docker
+# reads is passed over, and of one line 200 beginnings are looked at: whoever can write to the
+# project can write this file, and a sync is not to wait for it.
+_proj_secret_names() {
+  LC_ALL=C tr -d '\000\r' | LC_ALL=C awk '
+    function known(s, begins, chars,   t, c, n) {
+      while (n++ < 200 && match(s, "(" begins ")" chars "+")) {
+        t = substr(s, RSTART, RLENGTH); c = RSTART > 1 ? substr(s, RSTART - 1, 1) : ""
+        s = substr(s, RSTART + RLENGTH); sub("^(" begins ")", "", t)
+        if (c !~ /[A-Za-z0-9_]/ && length(t) >= 16 && (t ~ /[0-9]/ || (t ~ /[a-z]/ && t ~ /[A-Z]/))) return 1
+      }
+      return 0
+    }
+    function token(s) {
+      return known(s, "gh[pousr]_|npm_|hf_|[sr]k_live_|A[KS]IA", "[A-Za-z0-9]") \
+        || known(s, "gl(pat|dt|rt|ft|soat|cbt|ptt|agent)-|github_pat_|sk-(ant|proj|svcacct)-|xox[abeprs]-|xapp-|HRKU-|AIza|ATATT|dop_v1_|dckr_pat_|pypi-|dt0[a-z][0-9][0-9][.]", "[A-Za-z0-9_-]")
+    }
+    length($0) > 65535 { next }
+    { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); note = sub(/^#[# \t]*/, ""); sub(/^export[ \t]+/, "")
+      i = index($0, "="); name = i ? substr($0, 1, i - 1) : ""; v = i ? substr($0, i + 1) : ""
+      sub(/[ \t]+$/, "", name); sub(/^[ \t]*["\047]?/, "", v); sub(/["\047]$/, "", v)
+      hit = /-----BEGIN [A-Z ]*PRIVATE KEY/ || token($0)
+      if (!hit && !note && (toupper(name) ~ /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|SECRET_KEY|SECRET_KEY_BASE|PRIVATE_KEY|MASTER_KEY|APP_KEY|ENCRYPTION_KEY)(_(PROD|PRODUCTION|LIVE|STAGING|DEV|TEST|[0-9]+))?$/ || toupper(name) ~ /(^|_)PASS$/))
+        hit = length(v) >= 16 && v ~ /[0-9]/ && v ~ /[A-Za-z]/ && v !~ /[ \t]|:\/\/|[$][{]|^[$]|^[.~]?\/|^arn:/
+      if (!hit) next
+      if (name !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || length(name) > 60 || token(name)) name = "line " NR
+      if (!(name in seen)) { seen[name] = 1; print name } }'
+}
+
+# proj_secret_note PROJECT — names what looks like a token in a container.env that git has, in
+# any repository that it lies in: once committed, everybody with the repository gets it, and
+# container.local.env is for that. By the file as it lies there, by the names of the variables,
+# never by a value. And a container.local.env that git has, whatever stands in it. Where it
+# cannot be told whether git has them, nothing.
+proj_secret_note() {
+  local dot="$1/.ai-containers" t="" shown=""
+  local -a hits=()
+  if _proj_brought "$dot" container.local.env same && [[ "$_proj_brought_why" == "git has "* ]]; then
+    # No command: which repository git would take is not the one that has it where another lies
+    # in between, and which one it is an agent can decide.
+    printf '  WARNING: git has .ai-containers/container.local.env of %s, which is for this machine alone. How to take it out of git\n' "$(_ver_term "$(basename "$1")")"
+    printf '           is in docs/configuration.md, "Variables for your application". If a token in it was ever committed,\n'
+    printf '           replace that where it was made: the history keeps it.\n'
+  fi
+  _proj_brought "$dot" container.env same && [[ "$_proj_brought_why" == "git has "* ]] || return 0
+  t="$(mktemp)" && [[ -n "$t" ]] || return 0
+  if _proj_read "$dot/container.env" "$t" 1048576; then mapfile -t hits < <(_proj_secret_names < "$t"); fi
+  rm -f "$t"
+  (( ${#hits[@]} )) || return 0
+  printf -v shown '%s, ' "${hits[@]:0:5}"; shown="${shown%, }"
+  if (( ${#hits[@]} > 5 )); then shown+=" and $(( ${#hits[@]} - 5 )) more"; fi
+  if (( ${#hits[@]} > 1 )); then shown+=" look like secrets"; else shown+=" looks like a secret"; fi
+  printf '  WARNING: git has .ai-containers/container.env of %s, and in it %s. Once that is committed, everybody with the repository has it.\n' "$(_ver_term "$(basename "$1")")" "$shown"
+  printf '           Move it to .ai-containers/container.local.env, which git does not keep, and which wins over container.env.\n'
+  printf '           If it was ever committed, replace it where it was made: the history keeps it.\n'
+}
+
 # _proj_loader ENGINE FILE portable|local KEY OUTVAR — the value that the loader of
 # ENGINE (sandbox-common.sh: `load_env_defaults()`) gives KEY from FILE, whatever this
 # shell exports. 1 where the file sets none that it takes, 2 where the loader did not
@@ -532,7 +596,7 @@ proj_workdir_of() {
   proj_workdir_said "$1" _po_v && { [[ -n "${_proj_vouched["$1"]:-}" ]] || ! _proj_brought "$1"; } || return 1
   printf -v "$2" '%s' "$_po_v"
 }
-# _proj_brought DOT [NAME] — 0 where git has the file NAME of DOT (tools.d/x.conf, say),
+# _proj_brought DOT [NAME [same]] — 0 where git has the file NAME of DOT (tools.d/x.conf, say),
 # sandbox.local.env where none is given, in any repository that it lies in: DOT itself, the folder it is in, or one
 # further up; not the nearest alone, since an agent can make a .git in between. Also where
 # that cannot be known, and where DOT is a link; _proj_brought_why says which. DOT itself can
@@ -541,7 +605,8 @@ proj_workdir_of() {
 # branch, and not a tie to go by. git is asked for that one name, in letters of either case,
 # but it folds a to z alone. A disk that ignores case has one file, and one folder on the way,
 # for more spellings than that, as cafe with an accent in either case. So there each path that
-# git has and that can end in this name is asked of the disk itself.
+# git has and that can end in this name is asked of the disk itself. With `same`, one in other
+# letters counts only where it is this very file: a disk can hold container.env beside it.
 _proj_brought_why=""
 _proj_brought() {
   local name="${2:-sandbox.local.env}" way rel gd="" cdir="" rc folds="" there=1 f n up unknown="" has="git has that file"
@@ -560,6 +625,12 @@ _proj_brought() {
     if (( rc == 0 )) && ! _proj_common "$gd" cdir; then _proj_why="its commondir cannot be read"; rc=2; fi
     if (( rc == 0 )); then
       _proj_index_tracks "$gd" "$cdir" ":(icase,literal)$rel" || rc=$?
+      if (( rc == 0 )) && [[ -n "${3:-}" && -n "$_proj_tracked" ]]; then
+        rc=1
+        while LC_ALL=C IFS= read -r f; do
+          if [[ "$f" == "$rel" || "$f" == '"'* || "$way/$f" -ef "$1/$name" ]]; then rc=0; fi
+        done <<<"$_proj_tracked"
+      fi
       (( rc != 0 )) || return 0
       if (( rc == 1 )) && [[ -n "$folds" ]]; then
         rc=0; _proj_index_tracks "$gd" "$cdir" ":(top)" || rc=$?
@@ -756,9 +827,11 @@ proj_version_record() {
 # and either with +allowlists, one's own custom.txt.
 _proj_form_mark='# git keeps: '
 _proj_list_dirs=(allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d)
-# What a launch, a build or these tools make, or what is this machine's alone.
+# What a launch, a build or these tools make, or what is this machine's alone; with *.local.*
+# the copies too that somebody makes of such a file by hand.
 _proj_private=('.agent-blocked/' '.agent-discovery/' 'sandbox.local.env' 'sandbox.local.env.pre-init*' 'sandbox.env.pre-init*' \
                '*.pre-migrate' '*.pre-migrate.*' '*.pre-multiline' '*.pre-multiline.*' \
+               'container.local.env' '*.local.*' \
                'allowlist-domains.txt' 'allowlist-proxy-domains.txt' 'allowlist-cidrs.txt')
 # Kept in no form besides: container.env can hold passwords, and the last is what
 # _proj_write() leaves where it is killed. Not added to a file without a form: a team can

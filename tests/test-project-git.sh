@@ -157,6 +157,20 @@ check "  … the command brings them back, and leaves what was that person's" \
 project settings; pg "$P" everything
 check "  … it says nothing of that where files only come in" '! says "at the next pull"' "$out"
 
+# A container.env that a team shares, by git add -f. No form has it, and with the command that
+# takes files out of git it would be gone at the colleagues'.
+project everything; G add -f .ai-containers/container.env; G commit -qm shared; git clone -q "$P" "$W/colleague"
+pg "$P" settings; check "a container.env that git has is named where files leave git, with the command that keeps it there" \
+  'has "    git -C $P add -f -- .ai-containers/container.env" && says "look at what" && says "takes $(( $(has_now | wc -l) - 4 )) file(s) out of git"' "$out"
+run_cmds; G commit -qm three; git -C "$W/colleague" pull -q
+check "  … after which a colleague still has it" '[[ "$(cat "$W/colleague/.ai-containers/container.env")" == DB=x && ! -e "$W/colleague/.ai-containers/runme.sh" ]]' "$(cat "$TMP/cmds.out")"
+pg "$P" settings; check "  … and then all is so already, with no command" '[[ "$rc" == 0 && "$out" == "That is so already." ]]' "$out"
+pg "$P"; check "  … which is shown, with that file" 'has "  git has container.env as well, which somebody added by hand." && ! says "besides"' "$out"
+pg "$P" everything; check "  … nor does it leave where files only come in" '! says "rm -r" && ! says "container.env"' "$out"; run_cmds
+check "  … and it is there still" '[[ "$(has_now | command grep -c "^container.env$")" == 1 ]]' "$(has_now)"
+G commit -qm four; pg "$P" nothing; run_cmds; check "to nothing: also this one, with the command to keep it" '[[ "$rc" == 0 && "$(has_now)" == container.env ]] && says "look at what"' "$(has_now) $out"
+project everything; pg "$P" settings; check "  … and no word of it where git does not have it" '! says "container.env"' "$out"
+
 # ── What stops it ────────────────────────────────────────────────────────────
 no() {  # <what> <words> <argument>…
   local what="$1" words="$2" before; shift 2; before="$(files_of "$W")"; pg "$@"

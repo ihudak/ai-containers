@@ -131,6 +131,18 @@ check "  … and those that are gone" '[[ "$said" == "SETTINGS: 1 name(s) are go
 for i in {10..40}; do printf 'n%s.example\n' "$i"; done >> "$DOT/allowlist-domains.d/custom.txt"; start
 check "  … five, and then how many" '[[ "$said" == "SETTINGS: 31 name(s) are new in allowlist-domains.d/custom.txt: n10.example, n11.example, n12.example, n13.example, n14.example, …" ]]' "$said"
 
+# container.local.env as well: a branch that has one puts it in the place of this person's, and
+# takes it away again.
+printf 'MY_TOKEN=ghp_secret\n' > "$DOT/container.local.env"; start
+check "a container.local.env that is there now is said" '[[ "$rc" == 0 && "$said" == "SETTINGS: container.local.env is there now, and was not at your last start" ]]' "$said"
+start; check "  … once" '[[ -z "$said" ]]' "$said"
+printf 'MY_TOKEN=ghp_other\n' > "$DOT/container.local.env"; start
+check "  … one that is another, and not what is in it" '[[ "$said" == "SETTINGS: container.local.env is another than at your last start" ]] && ! command grep -q ghp_ "$TMP/out" "$REC"/*' "$said"
+rm -f "$DOT/container.local.env"; start; check "  … one that is gone" '[[ "$said" == "SETTINGS: container.local.env is gone since your last start" ]]' "$said"
+sed -i.bak '/^container.local.env|/d' "$REC"/*; rm -f "$REC"/*.bak; printf 'A=1\n' > "$DOT/container.local.env"; start
+check "  … and nothing at the first start of a launcher that notes it" '[[ "$rc" == 0 && -z "$said" ]]' "$said"
+rm -f "$DOT/container.local.env"; start
+
 # ── Files that are used by lying there ───────────────────────────────────────
 mkdir -p "$DOT/tools.d" "$DOT/services.d"; printf 'x\n' > "$DOT/tools.d/one.conf"; start; start
 printf 'x\n' > "$DOT/tools.d/zz.conf"; printf '*\n' > "$DOT/allowlist-proxy-domains.d/gitlab.txt"; printf 'A=1\n' > "$DOT/container.env"; start

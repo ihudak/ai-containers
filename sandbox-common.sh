@@ -2370,14 +2370,15 @@ _ac_term() {
 # project: a branch could bring one there that agrees already. .settings is no name a group
 # can have. It asks nothing and stops nothing.
 #   sandbox.local.env is to be this machine's alone, but git writes one over it as well where a
-# branch has one (git add -f), and it can open more than all the others. Of that only a
-# checksum is kept, and only that it is another is said: it can hold a token.
+# branch has one (git add -f), and it can open more than all the others; and so it does with
+# container.local.env, whose token is then gone. Of these two only a checksum is kept, and only
+# that it is another is said: each can hold a token.
 settings_dir="${ai_containers_root}/.settings"
 
-# settings_local_sum <launcher dir>: the checksum of its sandbox.local.env, or none; nothing where
-# this machine cannot make one.
+# settings_local_sum <launcher dir> [<name>]: the checksum of its sandbox.local.env, or of that
+# file, or none; nothing where this machine cannot make one.
 settings_local_sum() {
-  local f="$1/sandbox.local.env"
+  local f="$1/${2:-sandbox.local.env}"
   # All of it, as the loader reads it: a change behind a bound would be none.
   if [[ -f "$f" ]]; then ai_containers_sha256 2>/dev/null < "$f" || true
   elif [[ -e "$f" || -L "$f" ]]; then printf 'no file\n'
@@ -2385,8 +2386,8 @@ settings_local_sum() {
 }
 
 # settings_now <launcher dir>: one line each, `sandbox.env|KEY|value` as the loader takes it
-# from that file alone, `sandbox.local.env|sum|its checksum, or none`, `sandbox.conf|key|value`,
-# `<list>/custom.txt|name|`, `files|name|` for what is in tools.d, services.d and the lists'
+# from that file alone, `sandbox.local.env|sum|its checksum, or none`, the same for
+# container.local.env, `sandbox.conf|key|value`, `<list>/custom.txt|name|`, `files|name|` for what is in tools.d, services.d and the lists'
 # folders, and for container.env; then END, so that a child that has died is not taken for no
 # settings. Not SANDBOX_WORKDIR, which can only be .. there. Every key that a shared file may
 # set is asked of the loader itself, in the language of the launch: a second reading of the
@@ -2416,8 +2417,10 @@ settings_now() (
     if [[ -n "$cut" ]] || (( $(head -c 65536 "$f" 2>/dev/null | wc -l) > 2000 )); then printf '!|%s|cut\n' "$1"; fi
     head -c 65536 "$f" 2>/dev/null | { if [[ -n "$cut" ]]; then sed '$d'; else cat; fi; } | awk 'NR <= 2000' | sed 's/^/=/'
   }
-  k="$(settings_local_sum "$dir")"
-  if [[ -n "$k" ]]; then printf 'sandbox.local.env|sum|%s\n' "$k"; fi
+  for v in sandbox.local.env container.local.env; do
+    k="$(settings_local_sum "$dir" "$v")"
+    if [[ -n "$k" ]]; then printf '%s|sum|%s\n' "$v" "$k"; fi
+  done
   text sandbox.conf | sed -n '/^!/p; s/^=\([A-Za-z0-9_-]\{1,\}\)=\([^#]*\).*/sandbox.conf|\1|\2/p' | sed 's/[[:space:]]*$//; s/^\(sandbox.conf|[^|]*|\)[[:space:]]*/\1/' | sort -u
   for k in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
     text "$k/custom.txt" | awk -v l="$k/custom.txt" '/^!/ { print; next } { sub(/^=/, ""); sub(/#.*/, ""); gsub(/[[:space:]|]/, ""); if ($0 != "") print l "|" $0 "|" }' | sort -u
@@ -2439,7 +2442,7 @@ _settings_shown() {
 }
 
 # settings_changed_say <launcher dir> [<KEY>…]: says what is another than at the last start,
-# and notes what is now. First sandbox.local.env, sandbox.env and the allowlists, all of it,
+# and notes what is now. First sandbox.local.env and container.local.env, sandbox.env and the allowlists, all of it,
 # and then of sandbox.conf twenty lines at most: a branch can fill that one, and what opens the
 # container would stand behind the cut. A key of sandbox.env counts where this launch has it
 # from there: one that sandbox.local.env, the shell or an argument decides (the KEYs) keeps
@@ -2493,12 +2496,14 @@ settings_changed_say() {
   now="$(LC_ALL=C grep -va '^!|' <<<"$now")" || true
 
   if [[ "$was" == *END ]]; then
-    old="${sc_then["sandbox.local.env|sum"]:-}" v="${sc_now["sandbox.local.env|sum"]:-}"
-    if [[ -n "$old" && -n "$v" && "$old" != "$v" ]]; then
-      if [[ "$v" == =none ]]; then sc_first+=("sandbox.local.env is gone since your last start")
-      elif [[ "$old" == =none ]]; then sc_first+=("sandbox.local.env is there now, and was not at your last start")
-      else sc_first+=("sandbox.local.env is another than at your last start"); fi
-    fi
+    for f in sandbox.local.env container.local.env; do
+      old="${sc_then["$f|sum"]:-}" v="${sc_now["$f|sum"]:-}"
+      if [[ -n "$old" && -n "$v" && "$old" != "$v" ]]; then
+        if [[ "$v" == =none ]]; then sc_first+=("$f is gone since your last start")
+        elif [[ "$old" == =none ]]; then sc_first+=("$f is there now, and was not at your last start")
+        else sc_first+=("$f is another than at your last start"); fi
+      fi
+    done
     # In the order of now, and what is gone after its file's: all of it once, by one list.
     while LC_ALL=C IFS= read -r line; do
       [[ -n "$line" ]] || continue                          # nothing was set, then and now

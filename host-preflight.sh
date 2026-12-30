@@ -41,7 +41,7 @@ host_crlf_files() {
   local -a files=()
   local restore; restore="$(shopt -p nullglob)"
   shopt -s nullglob
-  files=("$dir"/*.sh "$dir"/Dockerfile* "$dir"/container.env
+  files=("$dir"/*.sh "$dir"/Dockerfile* "$dir"/container.env "$dir"/container.local.env
          "$dir"/services.d/*.sh "$dir"/migrations/*.sh
          "$dir"/tools.d/*.conf "$dir"/allowlist-*.d/*.txt)
   eval "$restore"

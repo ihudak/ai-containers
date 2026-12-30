@@ -1025,7 +1025,7 @@ init_list_lines() {
 # since a Mac's disk has one folder for tools.d and Tools.d.
 init_acts() {
   local LC_ALL=C
-  case "${1,,}" in tools.d/*|services.d/*|allowlist-*.d/*|container.env) return 0 ;; esac
+  case "${1,,}" in tools.d/*|services.d/*|allowlist-*.d/*|container.env|container.local.env) return 0 ;; esac
   return 1
 }
 
@@ -1180,7 +1180,7 @@ if [[ -n "$clone" ]]; then
   for f in "${engine_names[@]}" sandbox.env sandbox.local.env runme.sh "${_proj_list_dirs[@]/%//custom.txt}" \
            allowlist-domains.txt allowlist-proxy-domains.txt allowlist-cidrs.txt; do form_names["$f"]=1; done
   # First those that do something by lying there: what is in tools.d and services.d is run, in
-  # part as root in the container, container.env goes into each, and a build takes a list by its
+  # part as root in the container, container.env and container.local.env go into each, and a build takes a list by its
   # name for a component that has none here. Then the rest.
   acts=() rest=()
   while LC_ALL=C IFS= read -r -d '' f; do
