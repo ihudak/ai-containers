@@ -49,6 +49,11 @@ else
   check "where nothing can be made beside the project, a folder in the home folder" '[[ "$out" == "$H/workspace/bookstore" ]]' "$out"
 fi
 
+# How the questions show a folder: with ~ for the home folder, and for nothing else.
+shown() { fn init_tilde "$1"; printf '%s' "$out"; }
+check "a folder in the home folder is shown with ~, and one whose name begins as that does is not" \
+  '[[ "$(shown "$H") $(shown "$H/dev/x") $(shown "$H-2/x") $(shown "/x$H")" == "~ ~/dev/x $H-2/x /x$H" ]]' "$(shown "$H/dev/x") $(shown "$H-2/x")"
+
 # ── The folders that are refused ─────────────────────────────────────────────
 # refused <folder> <what>: with the words of the reason in $words, and nothing made
 refused() {
@@ -78,7 +83,7 @@ words="folder for the copies"
 refused "$H/ai-containers-copies/x" "refused: a folder in the usual folder for the copies, there or not yet"
 mkdir -p "$W/cop/shop/.sets"; printf '/x\n' > "$W/cop/shop/.sets/project"
 refused "$W/cop/shop/1/box" "  … in one that holds a set"
-mkdir -p "$W/cop2"; printf '%s\n' "$W/cop2" > "$H/.ai-containers/copies-dirs.conf"
+mkdir -p "$W/cop2"; printf '# noted\n\n%s' "$W/cop2" > "$H/.ai-containers/copies-dirs.conf"
 refused "$W/cop2/box" "  … in one that a launch has noted"
 mkdir -p "$W/boxes/copies"; printf '%s\n' "$W/boxes/copies" > "$H/.ai-containers/copies-dirs.conf"
 refused "$W/boxes" "  … and one that holds such a folder, which no launch with copies would take"
@@ -90,6 +95,8 @@ taken() { fn init_folder_refused "$P" "$1"; check "$2" '[[ "$rc" == 1 && -z "$er
 newworld; mkdir -p "$P" "$W/ws/bookstore"; printf 'mine\n' > "$W/ws/bookstore/compose.yaml"
 taken "$W/ws/bookstore" "not refused: a folder that has other files in it"
 taken "$W/new/box" "  … one that is not there yet"
+mkdir -p "$H/.ai-containers" "$W/copies"; printf '%s\n' "$W/copies" > "$H/.ai-containers/copies-dirs.conf"
+taken "$W/new/box" "  … one beside a folder for the copies that is there"; rm "$H/.ai-containers/copies-dirs.conf"
 reg "$W/mine" "$P"; taken "$W/mine" "  … one that has the container files of this project"
 printf 'SANDBOX_WORKDIR=~/p\n' > "$W/mine/.ai-containers/sandbox.local.env"; ln -s "$P" "$H/p"
 taken "$W/mine" "  … also where that is written with ~, by a link"

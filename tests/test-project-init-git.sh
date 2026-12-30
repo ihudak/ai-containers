@@ -175,6 +175,8 @@ done; LISTS=""
 shared settings; stops "--separate is refused for a clone, whose settings are in the project" "settings are in the project" --separate "$P"
 shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
 check "a sandbox.env that is a link is no such clone: the usual questions come" '[[ "$rc" == 0 && ! -L "$DOT/sandbox.env" ]] && has "  Wrote sandbox.env (portable config)." && command grep -q shop-image "$TMP/real.env"' "rc=$rc $out"
+shared settings; printf '# git keeps: a form of a later version\n' > "$DOT/.gitignore"; wiz $'\n'"$REST" "$P"
+check "  … nor is one with a form that this version does not know" '[[ "$rc" == 0 ]] && has "  Wrote sandbox.env (portable config)."' "rc=$rc $out"
 fresh; mkdir -p "$DOT"; printf 'IMAGE_NAME=x\n' > "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
 check "  … nor is a folder without the form, so that a script gets the questions that it always got" '[[ "$rc" == 0 ]] && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.env"' "rc=$rc $out"
 

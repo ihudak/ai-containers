@@ -89,6 +89,9 @@ check "  … one that is gone" '[[ "$said" == "SETTINGS: sandbox.local.env is go
 ln -s nowhere "$DOT/sandbox.local.env"; start
 check "  … and one that is a link to nothing is there" '[[ "$rc" == 0 && "$said" == "SETTINGS: sandbox.local.env is there now, and was not at your last start" ]]' "$said"
 rm -f "$DOT/sandbox.local.env"; start
+mkdir -p "$TMP/sum"; printf 'A=1\n' > "$TMP/sum/sandbox.local.env"
+got="$( ( cd "$DOT" && bash -c 'set -e; source ./sandbox-common.sh; settings_local_sum "$1"; ai_containers_sha256() { return 1; }; k="$(settings_local_sum "$1")"; printf "[%s]" "$k"' _ "$TMP/sum" ) 2>/dev/null )"
+check "  … no checksum where this machine can make none, which ends nobody that asks" '[[ "$got" =~ ^[0-9a-f]{64}.\[\]$ ]]' "$got"
 sed -i.bak '/^sandbox.local.env|/d' "$REC"/*; rm -f "$REC"/*.bak; printf '# x\n' > "$DOT/sandbox.local.env"; start
 check "  … and where nothing was noted of it, nothing is said" '[[ -z "$said" ]]' "$said"
 rm -f "$DOT/sandbox.local.env"; start
