@@ -711,7 +711,8 @@ falsify_has_fail_line() {   # <oracle output file> → 0 when it carries a FAIL:
 # got: up to six non-blank lines, to its next PASS:/FAIL: line, run-all.sh's
 # own line for it (`   FAIL  (exit 1)`, which lands on the test's last line
 # when that has no newline) or the next test's `── ` header. Indentation
-# dropped, joined with ` // `, cut to 600 bytes by awk itself, so nothing it
+# dropped, joined with ` // `, without the lines that a test marks `     | `, which
+# are the output of the tool under test; cut to 600 bytes by awk itself, so nothing it
 # writes to is closed early. Read as bytes: NULs dropped, CRs dropped from the
 # text, a CR still counting as the space before FAIL:, as it does above.
 falsify_fail_note() {
@@ -723,6 +724,7 @@ falsify_fail_note() {
       else next
       gsub(/\r/, "", s); on = 1; add(s); next
     }
+    /^     \| / { next }
     /^(PASS|FAIL):/ || /[[:space:]](PASS|FAIL):/ || /^── / || n >= 6 { exit }
     {
       d = sub(/   (PASS|FAIL|SKIP)  \(.*/, "")

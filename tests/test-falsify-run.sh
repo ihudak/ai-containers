@@ -807,6 +807,8 @@ fail_test() {   # <printf format> <oracle set>; prints the test's name
 }
 check "the killing test is the one whose header came last before the first FAIL: line" "test-b.sh" \
   "$(fail_test '── test-a.sh\nPASS: x\n   PASS\n── test-b.sh\nsetup\n  got FAIL: y\n── test-c.sh\nFAIL: z\n' 'test-a.sh,test-b.sh,test-c.sh')"
+check "a note has nothing of the lines that a test marks as the tool's own words" "FAIL: y // got 1" \
+  "$(fail_note 'PASS: x\nFAIL: y\n     | (asked with: 1)\n     | ERROR: z\n  got 1\nPASS: w\n')"
 check "a FAIL: after a CR counts, as it does for the kill" "test-a.sh" \
   "$(fail_test '── test-a.sh\nprogress\rFAIL: y\n' 'test-a.sh')"
 check "a line that looks like a header but names no member leaves the test that printed it" "test-a.sh" \

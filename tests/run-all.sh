@@ -94,6 +94,15 @@ failed_names=""
 # once, here, so every path this driver hands a test is already clean.
 RA_TMP="${TMPDIR:-/tmp}"; RA_TMP="${RA_TMP%/}"
 
+# ra_show <pattern> <log>: a test's failures, twenty of them, each with what the test
+# printed right below it in lines marked `     | `: what the tool under test had said.
+# CI runs this without -v, and a check that fails by chance fails there, once.
+ra_show() {
+  awk -v re="$1" '$0 ~ re { on = (++n <= 20); if (on) print "     " $0; next }
+    on && /^     \| / { if (++m <= 90) print "     " $0; next }
+    { on = 0 }' "$2"
+}
+
 # ── EVERY TEST GETS ITS OWN TMPDIR, AND IT GOES WHEN THE RUN DOES ─────────────
 # Two problems, one mechanism, and they are the same problem seen from two ends.
 #
@@ -482,7 +491,7 @@ for t in $selected; do
       failed_names="${failed_names:+$failed_names }$name"
       printf '   FAIL  (exited 0 but printed %s FAIL: line(s))\n' "$fail_lines"
       if [ "$verbose" -eq 0 ]; then
-        grep -E '^FAIL:' "$log" | sed 's/^/     /' | head -20
+        ra_show '^FAIL:' "$log"
         printf '     (run with -v for full output)\n'
       fi
       if [ "$ra_stop" -eq 1 ]; then ra_stopped=1; ra_not_run="$ra_rest"; break; fi
@@ -532,7 +541,7 @@ for t in $selected; do
     failed_names="${failed_names:+$failed_names }$name"
     printf '   FAIL  (exit %s)\n' "$rc"
     if [ "$verbose" -eq 0 ]; then
-      grep -E '^(FAIL|  FAIL|ERROR)' "$log" | sed 's/^/     /' | head -20
+      ra_show '^(FAIL|  FAIL|ERROR)' "$log"
       printf '     (run with -v for full output)\n'
     fi
   fi

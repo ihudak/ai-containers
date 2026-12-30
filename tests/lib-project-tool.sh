@@ -19,7 +19,22 @@ TESTS_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails+1)); }
-ok()   { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
+# marked: what comes in, each line with a mark in front; tests/run-all.sh shows such lines below a FAIL:
+# without -v too. None is ever taken for a result itself, whatever the tool said, and what a terminal would
+# obey is a ?, as _ac_term has it.
+marked() {
+  LC_ALL=C tr '\000-\010\013-\037\177' '?' \
+    | LC_ALL=C sed -E $'s/\xc2[\x80-\x9f]|\xe2\x80[\xaa-\xae]|\xe2\x81[\xa6-\xa9]/?/g; s/(PASS|FAIL|SKIP|SCAFFOLD-FAILED):/\\1 :/g' \
+    | LC_ALL=C awk '{ print "     | " $0 }'        # which ends the last line as well
+}
+# ok <what> <command>…: on a failure also what a `bash -c … _ …` was asked with, mostly the status, and
+# what the tool said last.
+ok() {
+  if "${@:2}"; then pass "$1"; return; fi
+  fail "$1"
+  [[ "$2 ${3-}" != "bash -c" ]] || printf '(asked with:%s)\n' "$(printf ' %q' "${@:6}")" | marked
+  [[ ! -s "$TMP/out" ]] || tail -n 30 "$TMP/out" | marked
+}
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 # chmod first: a mutant can leave a directory here that its owner cannot
