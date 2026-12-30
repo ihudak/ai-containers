@@ -1453,9 +1453,10 @@ boot_world() {   # <group>…: a fresh home with credentials, a tool's config, a
   done
 }
 # What makes group `new` and reports where it came from; run with no terminal by
-# boot, at a pty by boot_pty.
+# boot, at a pty by boot_pty. With set -e, as a launch has it: a function that says 1
+# for nothing found would end that.
 # shellcheck disable=SC2016  # expanded by the bash it starts
-BOOT_SCRIPT='source "$1/sandbox-common.sh"; ensure_group_exists new "$HOME/.ai-containers/new"; printf "FROM=%s\n" "$GROUP_INIT_FROM"'
+BOOT_SCRIPT='source "$1/sandbox-common.sh"; set -e; ensure_group_exists new "$HOME/.ai-containers/new"; printf "FROM=%s\n" "$GROUP_INIT_FROM"'
 # Detached from any terminal where setsid(1) can do it, so a run started at one
 # has no /dev/tty to read: a damaged ensure_group_exists that goes on to the menu
 # then fails at once, not after waiting there for an answer. macOS has none.
@@ -1528,7 +1529,12 @@ boot AI_CONTAINER_GROUP_INIT=from:src
   && pass "a settings.json that is a link is not looked into" || fail "a settings.json that is a link is not looked into (rc=$RC; got: $OUT)"
 # An agent can leave a pipe there, which nobody ever writes to: no launch waits for it.
 boot_world src; mkdir -p "$BOOT_HOME/.ai-containers/new"
-OUT="$(HOME="$BOOT_HOME" p_timeout 20 bash -c 'source "$1/sandbox-common.sh"; mkdir "$2/.claude"; mkfifo "$2/.claude/settings.json"; group_claude_fix_note new "$2"' _ "$REPO_DIR" "$NEW" 2>&1 </dev/null)"; RC=$?
+mkdir "$NEW/.claude"; mkfifo "$NEW/.claude/settings.json"
+# Into a file, and then the pipe is opened for writing for a moment: a reader that does wait
+# there would hold a $( ) for good, and stay behind.
+HOME="$BOOT_HOME" p_timeout 20 bash -c 'source "$1/sandbox-common.sh"; group_claude_fix_note new "$2"' _ "$REPO_DIR" "$NEW" > "$TMP/boot-pipe" 2>&1 </dev/null; RC=$?
+: <> "$NEW/.claude/settings.json"
+OUT="$(cat "$TMP/boot-pipe")"
 [[ "$RC" -eq 0 && -z "$OUT" ]] && pass "a pipe for settings.json does not hold a launch" || fail "a pipe for settings.json does not hold a launch (rc=$RC; got: $OUT)"
 
 # THE MENU, at a pty. The answer is typed once the prompt is up (polled, as for
