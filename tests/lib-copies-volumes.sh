@@ -288,7 +288,8 @@ silent_on() { if [[ "$(cat "$TMP/err")$OUT" != *"$2"* ]]; then pass "$1"; else f
 
 ENSURE='rc=0; copies_ensure_repo 1 bookstore ai-containers-repo-bookstore "$WS/bookstore-1" || rc=$?; echo "$rc|$COPIES_NAME|${COPIES_ADDED}|$COPIES_VOLUME"'
 ensure() { lib "export LAUNCH=\$\$; ${1:-} copies_hold 1; ${2:-} $ENSURE; copies_release"; }        # [<code before the set is taken>] [<code after that>]
-volumes() { ( cd "$VOLS" && ls | grep -- -copy- | paste -sd ' ' - ); }
+names() { ( cd "$1" 2>/dev/null && for f in *; do [[ ! -e "$f" && ! -L "$f" ]] || printf '%s\n' "$f"; done ); }      # <folder>
+volumes() { names "$VOLS" | grep -- -copy- | paste -sd ' ' -; }
 # finish: the last line of each of them.
 finish() {
   [[ ! -s "$FAKE/bad" ]] || fail "the fake docker refused: $(sort -u "$FAKE/bad" | head -5)"

@@ -42,7 +42,7 @@ after_kill() {   # <what>: the next launch gets set 1, whole, and no other volum
   ensure 'copies_pick "" >/dev/null;'
   is "killed: $1: the next launch has a whole copy in set 1" "0|bookstore" "${OUT%|*|*}"
   is "killed: $1: and there is no volume but that" "${OUT##*|}" "$(volumes)"
-  is "killed: $1: nobody is at it" "" "$(ls "$P/.sets/1" | grep -E '^(making|launch)' | paste -sd ' ' -)"
+  is "killed: $1: nobody is at it" "" "$(names "$P/.sets/1" | grep -E '^(making|launch)' | paste -sd ' ' -)"
 }
 for (( k = 1; k <= puts; k++ )); do
   world; in_base bookstore
@@ -67,7 +67,7 @@ is "stopped: the base is let go" "release ai-containers-repo-bookstore" "$(tail 
 
 none() {   # <what> <status> <what is said>
   is "none: $1: the launch ends" "$2" "${OUT%%|*}"; says "none: $1: and it is said why" "$3"
-  is "none: $1: no volume stays, nor anything on record" "|" "$(volumes)|$(ls "$P/.sets/1" 2>/dev/null | grep -v launch | paste -sd ' ' -)"
+  is "none: $1: no volume stays, nor anything on record" "|" "$(volumes)|$(names "$P/.sets/1" | grep -v launch | paste -sd ' ' -)"
   silent_on "none: $1: nobody says that it would be shared" shared
 }
 world; in_base bookstore; rm -rf "$B/.git"; ensure; none "a base without a repository" 1 "there is no whole repository in the volume of @bookstore"
@@ -80,7 +80,7 @@ world; in_base bookstore; ensure 'SANDBOX_COPIES_MINUTES=x;'; none "minutes that
 for how in 'printf "[alias]\n\tst = !evil\n" >> "$COPY/.git/config"' 'ln -s /etc/passwd "$COPY/.git/FETCH_HEAD"' 'rm "$SIDE/config"; ln -s /etc/passwd "$SIDE/config"' 'mkfifo "$SIDE/hooks/x"; rm "$SIDE/mounts"'; do
   world; in_base bookstore; printf '%s\n' "$how" > "$FAKE/planted"; ensure; none "after the copying somebody looks: [$how]" 1 "removed, and nothing is launched"
 done
-world; in_base bookstore; ensure "" ': > "$FAKE/silent";'; is "none: docker does not answer" "2|" "${OUT%%|*}|$(ls "$P/.sets/1" | grep -v launch | paste -sd ' ' -)"
+world; in_base bookstore; ensure "" ': > "$FAKE/silent";'; is "none: docker does not answer" "2|" "${OUT%%|*}|$(names "$P/.sets/1" | grep -v launch | paste -sd ' ' -)"
 
 # ── The copy that is there ───────────────────────────────────────────────────
 

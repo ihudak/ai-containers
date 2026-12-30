@@ -281,18 +281,10 @@ hold() {
 states=()
 elsewhere=()                       # by set: what to say of its volumes in another Docker
 describe() {
-  local name names="" stays=""
+  local names
   states[$1]=0
   copies_describe "$1" > "$scratch/text" || states[$1]=$?
-  for name in "${COPIES_NAMES[@]}"; do
-    names+="${names:+, }$name"
-    case "${COPIES_IN_VOLUME[/$name]:-}" in
-      '') ;;
-      elsewhere*) read -r _ name stays <<< "${COPIES_IN_VOLUME[/$name]}"
-        elsewhere[$1]+="The volume $name is in the Docker $stays, and stays there. Only what is on record here goes, and then nothing knows of it any more. If you have only switched to another Docker: with that one again, the set is as it was."$'\n' ;;
-      *) copies_volume "$1" "$name" || true; names+=" in the volume $COPIES_VOLUME" ;;
-    esac
-  done
+  names="$(copies_where "$1")" elsewhere[$1]="$(copies_elsewhere)"
   printf 'Set %s, %s (%s): ' "$1" "$(_ac_term "$COPIES_PROJECT/$1")" "$(_ac_term "${names:-empty}")"
   case "${states[$1]}" in
     0) printf 'nothing unfinished\n' ;;
@@ -300,8 +292,7 @@ describe() {
     *) printf 'it could not be checked whole, and can hold work that is not listed here\n' ;;
   esac
   LC_ALL=C sed 's/^/  /' "$scratch/text"
-  [[ -z "${elsewhere[$1]:-}" ]] || _ac_term "${elsewhere[$1]%$'\n'}" | sed 's/^/  /'
-  [[ -z "${elsewhere[$1]:-}" ]] || echo
+  [[ -z "${elsewhere[$1]}" ]] || sed 's/^/  /' <<< "${elsewhere[$1]}"
 }
 # confirm <question> <what to say of it where there is no terminal>
 confirm() {

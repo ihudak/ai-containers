@@ -168,6 +168,8 @@
 #       --ignored lists what git ignores and is new or changed since the copy was made, which
 #       can be very much: single files, and for a folder that is ignored as a whole the number
 #       of such files and folders in it. The container gets REPO_HELPER_MEMORY, or 4g.
+#       Of a copy in a Docker volume that is gone from its Docker there is a record GONE and
+#       nothing else, and of one in another Docker ELSEWHERE <volume> <that Docker's id> as well.
 #       What is new goes by the disk's clock: where that was set back and later forward again,
 #       a file that changed in between is not listed.
 #   copies_judge <n> --kept
@@ -213,8 +215,8 @@
 #   copies_unchanged <n>
 #       After the user's yes, for a set that this launch has had described: 0 where nothing in
 #       it changed since. 1 where something did, which it says: then nothing may be removed.
-#       It takes a look only on a disk whose change times say nothing (a Windows drive), and
-#       where there is no copy left in the set. COPIES_CHANGED is then the first that is new or changed,
+#       It takes a look only on a disk whose change times say nothing (a Windows drive), where
+#       a copy is in a Docker volume, and where there is no copy left in the set. COPIES_CHANGED is then the first that is new or changed,
 #       or COPIES_UNTOLD why it cannot be told; both empty where the list itself is another one.
 #   copies_pick <"" | new | number>
 #       Takes a set and holds it: the lowest that is free, or else a new one; always a

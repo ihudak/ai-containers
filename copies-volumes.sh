@@ -23,6 +23,26 @@
 # Its labels only help to find a volume whose record is lost: ai-containers.copy=1,
 # ai-containers.repo, ai-containers.owner, ai-containers.launch-dir, ai-containers.copies-dir.
 #
+# ── THE FUNCTIONS ────────────────────────────────────────────────────────────
+# By the rules of copies-lib.sh: they need COPIES_PROJECT, say on stderr what the user is to know,
+# and clear first what they set.
+#   copies_ensure_repo <n> <repository> <base volume> <place>
+#       The copy of a registered repository in set <n>, which this launch holds; <place> is where
+#       its container has it. Makes it, or takes the one that is there and looks whether it can be
+#       mounted. Sets COPIES_VOLUME, its volume; COPIES_NAME, its name in the set; COPIES_ADDED, 1
+#       where it was made now. 0; 1 where it could not be made or may not be handed on; 2 where
+#       nobody can tell; more than 128 where a signal ended it. Never "nothing to copy": a
+#       repository that somebody has registered is not shared because it is damaged.
+#       Whoever calls it ends at a signal, and calls copies_release at its EXIT.
+#   copies_volume <n> <name>, copies_settings <n> <name>, copies_volumes_of [<repository>]
+#       Where a copy lies; what goes read-only over it; which volumes there are. See there.
+#   copies_volume_size <n> <name>
+#       Prints how much room it takes, or ?.
+#   copies_where <n>, copies_elsewhere
+#       For a list before a question: see there.
+# repo_base_claim and repo_base_release are sandbox-common.sh's: nobody copies from a base while
+# somebody writes to it.
+#
 # What must hold is what copies-lib.sh says. So a volume that cannot be told of is never free,
 # and never gone: only a clear answer of the Docker on record is one.
 
@@ -102,6 +122,30 @@ copies_volume_size() {
   local size=""
   copies_volume "$1" "$2" && _copies_volume_read du -sh /copy && (( ${#COPIES_OUT[@]} > 0 )) && size="${COPIES_OUT[-1]%%[!0-9.,A-Za-z]*}"
   printf '%s' "${size:-?}"
+}
+
+# copies_where, copies_elsewhere: after copies_describe or copies_inspect, for the two tools that remove
+# sets. The first prints the names of the set's copies, with the volume of each that is in one; the
+# second, for each volume in another Docker, what a removal does with it, or nothing.
+copies_where() {
+  local name text=""
+  for name in "${COPIES_NAMES[@]}"; do
+    text+="${text:+, }$name"
+    case "${COPIES_IN_VOLUME[/$name]:-}" in
+      there|gone) _copies_read "$COPIES_PROJECT/.sets/$1/volume.$name" && text+=" in the volume ${_copies_text% *}" ;;
+      elsewhere*) name="${COPIES_IN_VOLUME[/$name]#* }"; text+=" in the volume ${name% *}" ;;
+    esac
+  done
+  printf '%s' "$text"
+}
+copies_elsewhere() {
+  local name text=""
+  for name in "${COPIES_NAMES[@]}"; do
+    [[ "${COPIES_IN_VOLUME[/$name]:-}" == elsewhere* ]] || continue
+    name="${COPIES_IN_VOLUME[/$name]#* }"
+    text+="The volume ${name% *} is in the Docker ${name#* }, and stays there. Only what is on record here goes, and then nothing knows of it any more. If you have only switched to another Docker: with that one again, the set is as it was."$'\n'
+  done
+  printf '%s' "$text"
 }
 
 # ── Making a copy ────────────────────────────────────────────────────────────
@@ -239,7 +283,6 @@ _copies_marks() {
   _cm_out=(--label "ai-containers.copyset=${COPIES_PROJECT##*/}/$1" --label "ai-containers.copying=${COPIES_PROJECT##*/}/$_copies_me" --label "ai-containers.owner=$_copies_owner")
 }
 
-# copies_ensure_repo <n> <repository> <base volume> <place>: see the head of copies-lib.sh.
 COPIES_NAME="" COPIES_ADDED="" _copies_owner="" _copies_user=""
 _copies_repo_making=""                # "<n> <name> <base>" while this launch makes a copy
 copies_ensure_repo() {
@@ -323,7 +366,7 @@ _copies_repo_make() {
   [[ -d "$COPIES_PROJECT/$n" && ! -L "$COPIES_PROJECT/$n" ]] || mkdir -m 700 -- "$COPIES_PROJECT/$n" || return 1
   [[ -e "$COPIES_PROJECT/$n/$_copies_volumes_file" ]] || _copies_put "$COPIES_PROJECT/$n/$_copies_volumes_file" "${_copies_volumes_text//NUMBER/$n}" || { _copies_unrecorded; return 1; }
   _copies_put "$recs/volume.$name" "$COPIES_VOLUME $_copies_docker_id" && _copies_put "$recs/making.$name" "$_copies_me" || { _copies_unrecorded; return 1; }
-  mkdir -p -m 700 -- "$recs/container" && mkdir -m 700 -- "$recs/container/$name" || return 1
+  { [[ -d "$recs/container" && ! -L "$recs/container" ]] || mkdir -m 700 -- "$recs/container"; } && mkdir -m 700 -- "$recs/container/$name" || return 1
   _copies_read "$COPIES_PROJECT/.sets/project" || true
   copies_run 60 docker volume create --label ai-containers.copy=1 --label "ai-containers.repo=$repo" --label "ai-containers.owner=$_copies_owner" \
     --label "ai-containers.launch-dir=$_copies_text" --label "ai-containers.copies-dir=${COPIES_PROJECT%/*}" "$COPIES_VOLUME" \
@@ -363,6 +406,7 @@ _copies_repo_make() {
   _copies_put "$recs/path.$name" "$place" && _copies_put "$recs/made.$name" "$_copies_moment_is" && { [[ -z "$source" ]] || _copies_put "$recs/source.$name" "$source"; } \
     && _copies_put "$recs/original.$name" "$at" || { _copies_unrecorded; return 1; }
   rm -f -- "${recs:?}/making.$name" "${recs:?}/judged"
+  # shellcheck disable=SC2034  # for whoever launches
   COPIES_NAME="$name" COPIES_ADDED=1
 }
 
@@ -479,7 +523,7 @@ copies_volumes_of() {
   for line in "${there[@]}"; do dirs+=("${line#*|*|}"); done
   for dir in "${dirs[@]}"; do
     [[ -n "$dir" && -z "${seen["/$dir"]:-}" ]] || continue
-    seen["/$dir"]=read
+    seen["/$dir"]="read"
     [[ "$dir" == /* && -d "$dir" && -r "$dir" && -x "$dir" ]] || { seen["/$dir"]=closed rc=2; continue; }
     for project in "$dir"/*/.sets; do
       [[ -d "$project" && ! -L "$project" ]] || continue
