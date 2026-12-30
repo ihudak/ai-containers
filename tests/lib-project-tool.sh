@@ -182,6 +182,7 @@ while (( $# )); do
   esac
 done
 case "$cmd${sub:+ $sub}" in
+  info) if [[ "$fmt" == '{{.ID}}' ]]; then echo this-docker; else echo '[]'; fi ;;
   "volume ls")
     name=""
     for f in ${filt[@]+"${filt[@]}"}; do [[ "$f" == name=* ]] && name="${f#name=}"; done
@@ -201,7 +202,9 @@ case "$cmd${sub:+ $sub}" in
   "volume inspect")
     v="${pos[0]}"
     [[ -d "$VOLS/$v" ]] || { echo "Error: no such volume: $v" >&2; exit 1; }
-    if [[ "$fmt" == *'index .Labels "'* ]]; then
+    if [[ "$fmt" == *'"}}|{{index .Labels "'* ]]; then
+      printf '%s|%s\n' "$(lbl "$VOLS/$v/labels" ai-containers.copy)" "$(lbl "$VOLS/$v/labels" ai-containers.owner)"
+    elif [[ "$fmt" == *'index .Labels "'* ]]; then
       k="${fmt#*index .Labels \"}"; k="${k%%\"*}"
       lbl "$VOLS/$v/labels" "$k"; printf '\n'
     else
@@ -436,6 +439,16 @@ mkset() {
     printf '/workspace/%s\n' "$r" > "$d/.sets/$n/path.$r"
     printf '%s\n' "$o" > "$d/.sets/$n/original.$r"
   done
+}
+# mksetvol <root> <n> <repository> [<id of its Docker>]: set <n> has a copy of that registered repository as
+# well, in a volume, whose name is in VOL then (copies-volumes.sh).
+mksetvol() {
+  local d
+  d="$COP/$(basename "$1")"; VOL="ai-containers-copy-$3-$2"
+  mkdir -p "$d/$2" "$d/.sets/$2" "$VOLS/$VOL/data"; printf 'work\n' > "$VOLS/$VOL/data/file"
+  printf '%s\n' "ai-containers.copy=1" "ai-containers.repo=$3" "ai-containers.owner=$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$ENG")" > "$VOLS/$VOL/labels"
+  printf '@%s\n' "$3" > "$d/.sets/$2/original.$3"; printf '%s %s\n' "$VOL" "${4:-this-docker}" > "$d/.sets/$2/volume.$3"
+  printf '/workspace/%s\n' "$3" > "$d/.sets/$2/path.$3"; : > "$d/$2/@in-docker-volumes"
 }
 judged() { printf '%b\n' "${@:2}" > "$JUDGED/$1"; }               # <set>.<copy> <record>…
 # launch <root> <code> [<argument>…]: runs that as a launch of the project does, with

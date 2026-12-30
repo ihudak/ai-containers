@@ -38,6 +38,10 @@ Notes:
 EOF
   printf '  - To go on in a set, whatever is in it: %s\n' "$(copies_again '<n>')"
   cat <<'EOF'
+  - The copy of a registered repository (@name) is in a Docker volume. It goes with its set.
+    A volume in another Docker than the one that answers here keeps its set; rm says so
+    and asks, and then removes what is on record here alone. gc names each volume with a
+    copy that no set has on record, and leaves it.
   - Files that git ignores (.env, a local database) do not keep a set from being free.
     rm and gc list those that are new or changed since the copy was made, and
     those that the original does not have.
@@ -197,6 +201,7 @@ cmd_list() {
       elif [[ -z "${COPIES_READ[/$name]:-}" ]]; then state="not checked"
       elif [[ -n "$unknown" ]]; then state="nothing unfinished"
       else state=free; fi
+      [[ -z "${COPIES_IN_VOLUME[/$name]:-}" ]] || state+=", in a Docker volume"
       row "$shown" "${shown:+${who:--}}" "$name" "${COPIES_ON[/$name]:-?}" "$state"
       for thing in "${found[@]:1}"; do row "" "" "" "" "$thing"; done
       shown=""
@@ -221,7 +226,12 @@ cmd_list() {
       note "$state $name was stopped; the next launch clears it away, or ./copies.sh rm $n"
     done
     for name in "${COPIES_NAMES[@]}"; do
-      [[ -z "${COPIES_FROM[/$name]}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
+      if [[ -n "${COPIES_IN_VOLUME[/$name]:-}" ]]; then
+        copies_volume "$n" "$name" || true
+        size=""; [[ -z "$sizes" ]] || { [[ -n "$measuring" ]] || say "COPIES: measuring the sets"; measuring=1; size="  ($(copies_volume_size "$n" "$name"))"; }
+        note "$name is in the volume ${COPIES_VOLUME:-?}$size"
+      fi
+      [[ -z "${COPIES_FROM[/$name]}" || -n "${COPIES_IN_VOLUME[/$name]:-}" || -e "${COPIES_FROM[/$name]}" ]] || note "$name was made from ${COPIES_FROM[/$name]}, which is not there"
       [[ -z "${COPIES_COMMANDS[/$name]:-}" ]] \
         || hints+="  $(copies_again "$n"), then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_COMMANDS[/$name]//$'\n'/$'\n'    }"$'\n'
       [[ -z "${COPIES_AHEAD[/$name]:-}" ]] || ahead+="  $(copies_again "$n"), then in the folder of $(_ac_term "$name"):"$'\n'"    ${COPIES_AHEAD[/$name]}"$'\n'
@@ -269,11 +279,12 @@ hold() {
 # describe <n>, of a set that this process holds: what removing it would lose. Its state, as
 # copies_describe has it, goes into states.
 states=()
+elsewhere=()                       # by set: what to say of its volumes in another Docker
 describe() {
-  local name names=""
+  local names
   states[$1]=0
   copies_describe "$1" > "$scratch/text" || states[$1]=$?
-  for name in "${COPIES_NAMES[@]}"; do names+="${names:+, }$name"; done
+  names="$(copies_where "$1")" elsewhere[$1]="$(copies_elsewhere)"
   printf 'Set %s, %s (%s): ' "$1" "$(_ac_term "$COPIES_PROJECT/$1")" "$(_ac_term "${names:-empty}")"
   case "${states[$1]}" in
     0) printf 'nothing unfinished\n' ;;
@@ -281,6 +292,7 @@ describe() {
     *) printf 'it could not be checked whole, and can hold work that is not listed here\n' ;;
   esac
   LC_ALL=C sed 's/^/  /' "$scratch/text"
+  [[ -z "${elsewhere[$1]}" ]] || sed 's/^/  /' <<< "${elsewhere[$1]}"
 }
 # confirm <question> <what to say of it where there is no terminal>
 confirm() {
@@ -314,7 +326,8 @@ drop() {
       say "Not removed: ${list%, }."
       return 1
     fi
-    if copies_drop "$1"; then printf 'Removed set %s.\n' "$1"; else rc=1; fi
+    # Only after a question that said so: see describe.
+    if copies_drop "$1" ${elsewhere[$1]:+--elsewhere}; then printf 'Removed set %s.\n' "$1"; else rc=1; fi
     shift
   done
   return "$rc"
@@ -361,6 +374,16 @@ in_short() {
   text="${text//$'\n'/, }"
   printf '%s' "${text%; }"
 }
+# no_record: names the volumes with a copy that no set of any project has on record. They can hold
+# work, and nobody can say of which set it was, so they are never removed here.
+no_record() {
+  local i
+  copies_volumes_of "" || true
+  for (( i = 0; i < ${#COPIES_VOLUMES[@]}; i += 5 )); do
+    [[ "${COPIES_VOLUMES[i+4]}" == lost ]] || continue
+    printf 'No set has the volume %s on record. Once nothing in it is needed: docker volume rm %s\n' "${COPIES_VOLUMES[i]}" "${COPIES_VOLUMES[i]}"
+  done
+}
 cmd_gc() {
   local arg n rc yes="" offers=""
   local -a kept=() held=()
@@ -370,8 +393,9 @@ cmd_gc() {
       *) error "gc takes --yes and nothing else; it was given: $(_ac_term "$arg")"; exit 1 ;;
     esac
   done
-  open_project || return 0
+  open_project || { no_record; return 0; }
   need_docker
+  no_record
 
   for n in "${sets[@]}"; do
     hold "$n" || { kept+=("  set $n: ${why#is }"); continue; }

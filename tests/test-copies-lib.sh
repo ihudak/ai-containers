@@ -112,7 +112,7 @@ git config --file "$TMP/gitconfig" maintenance.auto false
 git config --file "$TMP/gitconfig" gc.auto 0
 
 # The engine is a copy, so that no sandbox.local.env of this checkout is read.
-command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copy-wall}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
+command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copies-volumes,copy-judge,copy-make,copy-wall}.sh "$ENGINE_DIR/Dockerfile.seed" "$ENG/" \
   && command cp -R "$ENGINE_DIR/tools.d" "$ENG/" || scaffold "a copy of the engine"
 # A look has 30 s. Here copy-judge.sh runs on this machine and not in a container on Linux, and
 # on a busy Mac, where each process takes long to start, that is not enough for the small

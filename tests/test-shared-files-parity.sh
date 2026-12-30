@@ -68,16 +68,16 @@ else
   pass "AI_CONTAINERS_SHARED_FILES excludes shared-files.sh"
 fi
 
-# copies-lib.sh runs the other three by their place beside it, on the host and in the
+# copies-lib.sh reads copies-volumes.sh, and runs the other three, by their place beside it, on the host and in the
 # container that judges a copy: a project with one of them alone has no copies.
 missing=""
-for f in copies-lib.sh copy-wall.sh copy-make.sh copy-judge.sh; do
+for f in copies-lib.sh copies-volumes.sh copy-wall.sh copy-make.sh copy-judge.sh; do
   is_member "$f" "${AI_CONTAINERS_SHARED_FILES[@]}" || missing+=" $f"
 done
 if [[ -z "$missing" ]]; then
-  pass "AI_CONTAINERS_SHARED_FILES includes copies-lib.sh and the three scripts it runs"
+  pass "AI_CONTAINERS_SHARED_FILES includes copies-lib.sh, what it reads and the three scripts it runs"
 else
-  fail "AI_CONTAINERS_SHARED_FILES includes copies-lib.sh and the three scripts it runs — missing:$missing"
+  fail "AI_CONTAINERS_SHARED_FILES includes copies-lib.sh, what it reads and the three scripts it runs — missing:$missing"
 fi
 # The messages of a launch and the documentation send the user to ./copies.sh.
 if is_member copies.sh "${AI_CONTAINERS_SHARED_FILES[@]}"; then
