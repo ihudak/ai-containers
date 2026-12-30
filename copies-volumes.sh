@@ -120,7 +120,8 @@ _copies_volume_read() {
 # copies_volume_size <n> <name>: prints how much room it takes, or ?.
 copies_volume_size() {
   local size=""
-  copies_volume "$1" "$2" && _copies_volume_read du -sh /copy && (( ${#COPIES_OUT[@]} > 0 )) && size="${COPIES_OUT[-1]%%[!0-9.,A-Za-z]*}"
+  copies_volume "$1" "$2" && _copies_volume_read du -sh /copy && (( ${#COPIES_OUT[@]} > 0 )) && read -r size _ <<< "${COPIES_OUT[-1]}"
+  size="${size%%[!0-9.,A-Za-z]*}"
   printf '%s' "${size:-?}"
 }
 
@@ -221,7 +222,9 @@ volume. To go on in the set: ./runme.sh --copy NUMBER. To see what is in it: ./c
 # What the container that looks runs: with the functions of copy-make.sh that say what a copy may have.
 #   After a copying: all that _copies_made_prog looks at. In a copy that is there: whether .git and
 # the git directories of its submodules are where the settings go; an agent can have put anything
-# there. Then each place that something is mounted over is made what it has to be: docker makes one
+# there. Then each place that something is mounted over is made what it has to be, and what is in it stays:
+# hooks that an agent wrote there are below the mount for the next container, and nobody else runs
+# them, but whoever opens the volume by hand can see them. Docker makes one
 # that is not there, but as root and empty, and git does not start with an empty commondir. It
 # prints a line "place <path below .git, with a / behind it>" for each git directory, and the moment.
 # shellcheck disable=SC2016  # the shell that is started expands it
@@ -365,7 +368,7 @@ _copies_repo_over() {
   repo_base_release "$base"
 }
 _copies_repo_make() {
-  local n="${1:?}" repo="${2:?}" base="${3:?}" place="$4" recs="${COPIES_PROJECT:?}/.sets/$1" at="@$2" source rec name="" state rc=0 tools line said=""
+  local n="${1:?}" repo="${2:?}" base="${3:?}" place="$4" recs="${COPIES_PROJECT:?}/.sets/$1" at="@$2" source rec name="" state rc=0 tools line said="" other=""
   local -a flags=() marks=() binds=()
   COPIES_VOLUME="" COPIES_NAME="" COPIES_ADDED="" _copies_docker_id=""
   _copies_wishes flags || return 1
@@ -390,7 +393,7 @@ _copies_repo_make() {
     _copies_read "$rec" && [[ "$_copies_text" == "$at" ]] || continue
     name="${rec##*/original.}"
     _copies_named "$name" || continue
-    if _copies_read "$recs/source.$name" && [[ -n "$source" && "$_copies_text" != "$source" ]]; then name=""; continue; fi
+    if _copies_read "$recs/source.$name" && [[ -n "$source" && "$_copies_text" != "$source" ]]; then other="$name" name=""; continue; fi
     state=0; _copies_volume_state "$n" "$name" || state=$?
     if (( state == 2 )); then _copies_error "set $n has a copy of $at, and it cannot be told what is with it: $(_ac_term "$_copies_text")"; return 2; fi
     if (( state == 0 )); then
@@ -402,6 +405,7 @@ _copies_repo_make() {
         _copies_put "$recs/path.$name" "$place" replace || { _copies_unrecorded; return 1; }
       fi
       _copies_say_odd "$n" "$at"
+      _copies_say_other "$n" "$at" "$other" "$name"
       COPIES_NAME="$name"
       return 0
     fi
@@ -462,8 +466,14 @@ _copies_repo_make() {
   _copies_put "$recs/path.$name" "$place" && _copies_put "$recs/made.$name" "$_copies_moment_is" && { [[ -z "$source" ]] || _copies_put "$recs/source.$name" "$source"; } \
     && _copies_put "$recs/original.$name" "$at" || { _copies_unrecorded; return 1; }
   rm -f -- "${recs:?}/making.$name" "${recs:?}/judged"
+  _copies_say_other "$n" "$at" "$other" "$name"
   # shellcheck disable=SC2034  # for whoever launches
   COPIES_NAME="$name" COPIES_ADDED=1
+}
+# _copies_say_other <n> <original> <name of the other copy, or nothing> <name>: where the name was
+# another repository's before. Not by the addresses, which can have a password in them.
+_copies_say_other() {
+  [[ -z "$3" ]] || _copies_say "set $1 also has a copy of another repository, which was called $2 before. That one stays, as $(_ac_term "$3"); this launch works in $(_ac_term "$4"). ./copies.sh list shows both"
 }
 
 # copies_settings <n> <name>: sets COPIES_SETTINGS: a path on this computer, and the place below the

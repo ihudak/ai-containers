@@ -99,6 +99,10 @@ made; echo another-docker > "$FAKE/id"; ensure; is "another_docker: it cannot be
 is "another_docker: and nothing of it is touched" "$name|this-docker" "$(volumes)|$(cut -d' ' -f2 "$P/.sets/1/volume.bookstore")"
 made; in_base bookstore https://example.invalid/other.git; ensure
 [[ "$OUT" == "0|bookstore"?*"|1|"* && "$(volumes)" == *"$name"* ]] && pass "source: another repository under the same name gets a copy of its own, and the old one stays" || fail "source: another repository under the same name gets a copy of its own, and the old one stays: $OUT, $(volumes) ($(said))"
+other="${OUT#*|}"; other="${other%%|*}"
+says "source: and it is said which of the two the launch gets" "set 1 also has a copy of another repository, which was called @bookstore before. That one stays, as bookstore; this launch works in $other"
+ensure; is "source: the next launch gets that one again" "0|$other|" "${OUT%|*}"; says "source: and hears it again" "this launch works in $other"
+silent_on "source: no address is told, which can have a password in it" "example.invalid"
 
 # ── What is said of a copy that another container worked in, and not changed ──
 
@@ -126,7 +130,6 @@ C="container/bookstore"
 made; settings; C="$P/.sets/1/container/bookstore"
 is "settings: the settings, the hooks and the two files that lead git elsewhere" "0 $C/config config $C/hooks hooks $C/commondir commondir $C/config.worktree config.worktree" "$(paste -sd ' ' - <<< "$OUT")"
 is "settings: and those two are as a launch has them" "./|0" "$(cat "$C/commondir")|$(wc -c < "$C/config.worktree" | tr -d ' ')"
-before="$(cd "$C" && for f in commondir config.worktree .; do stat -c %z "$f" 2>/dev/null || stat -f %Fc "$f"; done)"; ensure
 lib 'copies_hold 1; copies_ensure_repo 1 bookstore ai-containers-repo-bookstore "$WS/bookstore-1"; at="$(cd "$1" && find . -cnewer "$2" -print)"; copies_settings 1 bookstore; [[ -z "$(find "$1" -newer "$2" -print)" ]] && echo "as it was $at"; copies_release' "$C" "$P/.sets/1/original.bookstore"
 is "settings: to ask for them changes nothing on the disk: a launch has noted by then when each was changed" "0 as it was " "$RC $OUT"
 settings ':;'; is "settings: not without a look at the copy by this launch" 1 "${OUT%%$'\n'*}"
