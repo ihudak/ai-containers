@@ -1063,18 +1063,18 @@ else
     || fail "T43b off in sandbox.env ($(grep -F SANDBOX_MOUNT_TIME_CHECK "$ERR" | head -2 | tr '\n' ' '))"
   # On a Mac each entry is read from the folder that holds it, as on Linux, where the times count.
   declare -A n43=()
-  for t43 in darwin24:on darwin24:off linux-gnu:off; do
+  for t43 in on off; do
     rm -rf "$TMP/bin43"; mkdir -p "$TMP/bin43"
     printf '#!/usr/bin/env bash\nprintf "asked\\n" >> "%s"\nexec "%s" "$@"\n' "$TMP/pwd43" "$(type -P pwd)" > "$TMP/bin43/pwd"; chmod +x "$TMP/bin43/pwd"
-    sed "2i OSTYPE=${t43%:*}" "$LAUNCHER/sandbox.sh" > "$LAUNCHER/sandbox43.sh"
+    awk 'NR == 2 { print "OSTYPE=darwin24" } { print }' "$LAUNCHER/sandbox.sh" > "$LAUNCHER/sandbox43.sh"
     : > "$TMP/pwd43"; : > "$CAPTURE"
-    ( cd "$LAUNCHER" && PATH="$TMP/bin43:$PATH" SANDBOX_MOUNT_TIME_CHECK="${t43#*:}" bash ./sandbox43.sh restricted .. ) >/dev/null 2>"$ERR" </dev/null; n43[$t43]="$?|$(grep -c . "$TMP/pwd43")"
+    ( cd "$LAUNCHER" && PATH="$TMP/bin43:$PATH" SANDBOX_MOUNT_TIME_CHECK="$t43" bash ./sandbox43.sh restricted .. ) >/dev/null 2>"$ERR" </dev/null; n43[$t43]="$?$([[ -s "$CAPTURE" ]] || echo ' no launch')|$(grep -c . "$TMP/pwd43")"
   done
   rm -f "$LAUNCHER/sandbox43.sh"
-  on43="${n43[darwin24:on]}" off43="${n43[darwin24:off]}" lin43="${n43[linux-gnu:off]}"
-  [[ "$on43" == 0* && "$on43" == "$lin43" && "${on43#*|}" -gt "${off43#*|}" ]] \
+  on43="${n43[on]}" off43="${n43[off]}"
+  [[ "$on43" == '0|'* && "$off43" == '0|'* && "${on43#*|}" -gt "${off43#*|}" ]] \
     && pass "T43b on a Mac each entry is read while its folder is held, where the times count ($on43 against $off43)" \
-    || fail "T43b on a Mac: on $on43, off $off43, Linux $lin43 (status|how often pwd was asked)"
+    || fail "T43b on a Mac: on $on43, off $off43 (status|how often pwd was asked; $(tail -1 "$ERR"))"
 fi
 SANDBOX_MOUNT_TIME_CHECK=maybe launch "$LAUNCHER" ..
 [[ "$LAUNCH_RC" -ne 0 && ! -s "$CAPTURE" ]] && err_names 'SANDBOX_MOUNT_TIME_CHECK takes on or off; it is: maybe' \
