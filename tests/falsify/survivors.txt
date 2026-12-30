@@ -1666,12 +1666,10 @@ GROUP: sandbox-common.sh — settings_changed_say, where nothing reads a status
 sandbox-common.sh:logic-flip:26b17936e1d94d806d7475721e8e70c2c63b0f94
 sandbox-common.sh:logic-flip:fd40b79d56d5e3cfb51bb1faa43cf6ae52de2d85
 sandbox-common.sh:return-flip:e6d756ffd19cf4a8e87689093849df1b338bbc3b
-sandbox-common.sh:return-flip:cc09a81895a40b21547084d0ce7fde4cb9f80468
 sandbox-common.sh:return-flip:3fd4b6e8ca45ae25750a8fd25e6daf81e281bbab
     now="$(settings_now "$dir")" || true
     now="$(LC_ALL=C grep -va '^!|' <<<"$now")" || true
     [[ "$now" != "$was" ]] || return 0
-    id="$(ai_containers_project_id "$(cd "$dir" && pwd -P)" 2>/dev/null)" || return 0
     [[ "$now" == *END ]] || return 0
   damaged:  each `|| true` becomes `&& true`, each `return 0` `return 1`.
   EQUIVALENT: a failure on the left of `&&` does not trigger errexit, and the
