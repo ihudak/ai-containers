@@ -2369,7 +2369,7 @@ rm "$TMP/pathsrc"; rm -rf "$TMP/was" "$TMP/other"
 # Docker looks later, and gets the numbers to compare inside, with a folder of the run's own beside it.
 setup_path_world
 run_repo sync localvol
-has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own -e" && has_run "-e AI_OWN_ID=" \
+has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own -e" && [[ "$(runs | head -1)" =~ AI_OWN_ID=[0-9]+\ [0-9]+\  ]] \
   && has_run "-e AI_SRC_BORN=$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$REPO_DIR" "$PATHSRC_REAL") " && has_run "-e AI_OWN_BORN=" \
   && { [[ -z "$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$REPO_DIR" "$PATHSRC_REAL")" ]] || [[ "$(runs | head -1)" =~ AI_OWN_BORN=[1-9][0-9]*\.[0-9]+ ]]; } \
   && pass "the container is told which folder /src has to be" || fail "the container is told which folder /src has to be: $(runs | head -1)"
@@ -2401,6 +2401,7 @@ while IFS='|' read -r what meanwhile how want says; do
   rm -rf "$TMP/pathsrc" "$TMP/other" "$TMP/was"
 done <<CASES
 the folder is gone in the end, as with its disk|mv '$TMP/pathsrc' '$TMP/was'||1 stays|is gone by now
+another folder stands there in the end, and no link|mv '$TMP/pathsrc' '$TMP/was'; mv '$TMP/other' '$TMP/pathsrc'||1 goes|can be of another folder
 the same, and the copying failed|mv '$TMP/pathsrc' '$TMP/was'|FAKE_COPY_STATUS=23|1 stays|is gone by now
 nothing was copied, since docker showed another one|$turn_src|FAKE_COPY_STATUS=94|1 stays|
 docker did not start|$turn_src|FAKE_COPY_STATUS=125|1 stays|
