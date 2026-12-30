@@ -294,19 +294,17 @@ tar czf docs-group.tgz -C "$HOME/.ai-containers" docs
 
 # Duplicate a group's directory (credentials, agent config)
 cp -a ~/.ai-containers/default ~/.ai-containers/new-project
-
-# Which groups have the hook that approves every permission request of Claude Code
-./claude-permission-fix.sh status
 ```
-
-A `cp -a` copies that hook as well, and says nothing: `status` shows it, and
-`./claude-permission-fix.sh revoke new-project` takes it out. See
-[the page about it](troubleshooting.md#claude-code-bug---dangerously-skip-permissions-still-asks-for-permission).
 
 Both take the whole directory, so they now carry the state in `.local/state`
 too, which can be large (not `/var/tmp` or `~/.cache`, which are volumes):
 `./group.sh list --sizes` shows how large, and
 [What survives a restart](#what-survives-a-restart) how to clear them first.
+
+A `cp -a` also copies the hook that approves every permission request of Claude
+Code, where the group has it, and says nothing. `./claude-permission-fix.sh status`
+shows which groups have it, and `./claude-permission-fix.sh revoke new-project`
+takes it out. See [the page about it](troubleshooting.md#claude-code-bug---dangerously-skip-permissions-still-asks-for-permission).
 
 **Deleting is the exception.** From its first launch the group also owns Docker
 volumes holding its `/var/tmp` and its `~/.cache` (Playwright's browsers, the

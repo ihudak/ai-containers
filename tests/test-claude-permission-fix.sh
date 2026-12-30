@@ -229,6 +229,17 @@ mkdir -p "$GDIR/bare"
 is "apply: a group with no .claude gets one" applied "$(state bare)"
 is "  and the file has the mode of a new one" 600 "$(p_stat_mode "$(file bare)" 2>&1)"
 
+# What a hook that was taken out by hand leaves behind.
+for empty in '{"theme":"dark","hooks":{}}' '{"hooks":{"PermissionRequest":[]}}' '{"hooks":{"Stop":[],"PermissionRequest":[]}}' \
+             '{"hooks":null}' '{"hooks":{"PermissionRequest":null}}'; do
+  mk left "$empty"
+  run apply left
+  is "apply: into $empty" "0 applied" "$RC $(state left)"
+  run revoke left
+  is "  and out again" "0 not applied" "$RC $(state left)"
+  is "  with the rest as it was" "$(jq -c '{theme, stop: .hooks?.Stop?}' <<<"$empty")" "$(jq -c '{theme, stop: .hooks?.Stop?}' "$(file left)")"
+done
+
 # ── revoke ────────────────────────────────────────────────────────────────────
 run revoke fip
 is "revoke succeeds" 0 "$RC"
@@ -304,6 +315,29 @@ run apply ln
 is "a link to nothing: apply refuses" 1 "$RC"
 if [[ ! -e "$TMP/nowhere" && -L "$(file ln)" ]]; then pass "  and makes nothing where it leads"; else fail "  and makes nothing where it leads"; fi
 
+# The other way round: your own ~/.claude leads to the group's, or its settings.json does, or
+# ~/.ai-containers leads to where your home is. No link lies on the way to the group's then.
+own_is() {   # <what is a link> <settings.json>: a new world, where the settings of $NAME are your own
+  world; NAME=mine
+  case "$1" in
+    .claude)        mk mine "$2"; ln -s "$GDIR/mine/.claude" "$HOME/.claude" ;;
+    settings.json)  mk mine "$2"; mkdir "$HOME/.claude"; ln -s "$(file mine)" "$HOME/.claude/settings.json" ;;
+    .ai-containers) mkdir "$HOME/.claude"; printf '%s' "$2" > "$HOME/.claude/settings.json"
+                    rmdir "$GDIR"; ln -s "${HOME%/*}" "$GDIR"; NAME="${HOME##*/}" ;;
+  esac
+}
+for what in .claude settings.json .ai-containers; do
+  for c in apply revoke; do
+    if [[ "$c" == apply ]]; then was='{"theme":"dark"}'; else was="$FIXED"; fi
+    own_is "$what" "$was"
+    run "$c" "$NAME"
+    is "your own $what is a link to a group: $c refuses" 1 "$RC"
+    has "  and says why" "$OUT" "its settings are your own, in $HOME/.claude; nothing changed"
+    is "  and your own stay as they are" "$was" "$(cat "$HOME/.claude/settings.json")"
+  done
+  is "your own $what is a link to a group: status" "unknown: its settings are your own, in $HOME/.claude" "$(state "$NAME")"
+done
+
 world; mk pipe; mkfifo "$(file pipe)"
 for c in status apply revoke; do
   OUT="$(p_timeout 20 bash "$SCRIPT" "$c" pipe 2>&1 </dev/null)"; RC=$?
@@ -317,6 +351,10 @@ run apply f; is "  apply refuses" 1 "$RC"
 # An agent owns that folder and can shut it: what is in it is then unknown, not absent.
 if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: folders that are shut: root enters them, and writes there\n'
 else
+  world; mk shut "$FIXED"; chmod 000 "$GDIR/shut"
+  is "a group's folder that cannot be entered" "unknown: $GDIR/shut cannot be entered" "$(state shut)"
+  run revoke shut; is "  revoke refuses" 1 "$RC"
+  chmod 700 "$GDIR/shut"
   world; mk full '{}'; chmod 500 "$GDIR/full/.claude"
   run apply full
   is "a .claude that cannot be written: a failure" 1 "$RC"
@@ -372,6 +410,7 @@ for how in 'exit 3' 'exit 0' 'echo "{}"; exit 0'; do
   printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *"| add") %s ;; esac; done\nexec "%s" "$@"\n' "$how" "$REAL_JQ" > "$TMP/bin/jq"
   OUT="$(PATH="$TMP/bin:$PATH" bash "$SCRIPT" apply fip 2>&1 </dev/null)"; RC=$?
   is "a jq that does it wrong ($how) is a failure" 1 "$RC"
+  if [[ "$how" == echo* ]]; then has "a jq that loses a setting: says so" "$OUT" "the edit would change more than the hook; nothing changed"; fi
   is "a jq that does it wrong ($how): the file stays" '{"theme":"dark"}' "$(cat "$(file fip)")"
 done
 

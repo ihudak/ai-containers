@@ -251,8 +251,9 @@ ui        unknown: settings.json is not valid JSON
 - **`has another PermissionRequest hook`**: one that you wrote, or a changed copy
   of this one. The script never touches it. `revoke` takes out only the hook with
   exactly the command below, also where you put it in by hand.
-- **`unknown`**: the file cannot be read for certain, or is a link. `apply` and
-  `revoke` then change nothing, and say why.
+- **`unknown`**: the file cannot be read for certain, or is a link, or is your own
+  because your `~/.claude` leads to it. `apply` and `revoke` then change nothing, and
+  say why.
 
 Each group has its own settings, so apply it to every group you use. **A group made
 as a copy of one with the hook has it too.** The launch that makes the copy says so

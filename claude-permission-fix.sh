@@ -53,7 +53,8 @@ error() { printf 'ERROR: %s\n' "$1" >&2; }
 # ── The settings ─────────────────────────────────────────────────────────────
 
 # isfix: this hook is the fix. strip: the settings without it, and without what only it had
-# filled. add: with it, for every tool. state: four lines, whether it is there for all calls
+# filled. bare: strip, and without a place for such hooks that was empty before; it is for
+# comparing only. add: with it, for every tool. state: four lines, whether it is there for all calls
 # (full), some (part) or none; whether all hooks are turned off; whether there is another
 # PermissionRequest hook; and for which calls it is there.
 # shellcheck disable=SC2016  # jq's variables
@@ -67,13 +68,16 @@ def strip: if any(entries[]; any(.hooks[]?; isfix)) then
     | if .hooks.PermissionRequest == [] then del(.hooks.PermissionRequest) else . end
     | if .hooks == {} then del(.hooks) else . end
   else . end;
+def bare: strip
+  | if (.hooks | type) == "object" and entries == [] then del(.hooks.PermissionRequest) else . end
+  | if (.hooks // {}) == {} then del(.hooks) else . end;
 def add: .hooks.PermissionRequest = entries + [{matcher: "*", hooks: [{type: "command", command: $c}]}];
 def state: [entries[] | . as $e | .hooks[]? | select(isfix) | .if // $e.matcher // "*"] as $m
   | (if any($m[]; . == "*" or . == "") then "full" elif $m != [] then "part" else "none" end),
     (.disableAllHooks == true), any(entries[].hooks[]?; isfix | not), ($m | join(", "));
 if length != 1 then error("documents") else .[0] end | if shape then . else error("shape") end'
 
-# fix_jq <add|strip|state> <file> [<option>]: what this makes of the settings in <file>.
+# fix_jq <add|strip|bare|state> <file> [<option>]: what this makes of the settings in <file>.
 fix_jq() { jq -s ${3:+"$3"} --arg c "$AI_CLAUDE_FIX_COMMAND" "$fix_program | $1" < "$2" 2>/dev/null; }
 
 why=""                                         # why a group's settings are not known, or not changed
@@ -99,9 +103,14 @@ load() {
   for at in "$groups_root/$1" "$folder" "$settings"; do
     [[ ! -L "$at" ]] || { why="$at is a link"; return 1; }
   done
-  if [[ -e "$folder" ]]; then
-    [[ -d "$folder" ]] || { why="$folder is not a folder"; return 1; }
-    [[ -x "$folder" ]] || { why="$folder cannot be entered"; return 1; }
+  for at in "$groups_root/$1" "$folder"; do
+    [[ -e "$at" ]] || continue
+    [[ -d "$at" ]] || { why="$at is not a folder"; return 1; }
+    [[ -x "$at" ]] || { why="$at cannot be entered"; return 1; }
+  done
+  # Your own ~/.claude can be the link, or the way to all groups: then none is on the way here.
+  if [[ "$folder" -ef "$HOME/.claude" || "$settings" -ef "$HOME/.claude/settings.json" ]]; then
+    why="its settings are your own, in $HOME/.claude"; return 1
   fi
   if [[ ! -e "$settings" ]]; then
     perms="$(_perms_new)"
@@ -128,12 +137,14 @@ still_so() {
 }
 
 # rewrite <add|strip>: settings.json with the fix, or without. Beside that nothing in it may
-# be another: the old and the new one are compared without the fix.
+# be another: the old and the new one are compared without the fix. What a container writes
+# between the last look at the file and the rename, some hundredths of a second, is lost.
 rewrite() {
   local before after
   fix_jq "$1" "$scratch/old" > "$scratch/new" \
-    && before="$(fix_jq strip "$scratch/old" -S)" && after="$(fix_jq strip "$scratch/new" -S)" && [[ "$before" == "$after" ]] \
+    && before="$(fix_jq bare "$scratch/old" -S)" && after="$(fix_jq bare "$scratch/new" -S)" \
     || { why="jq could not edit settings.json"; return 1; }
+  [[ "$before" == "$after" ]] || { why="the edit would change more than the hook"; return 1; }
   still_so || { why="settings.json was changed meanwhile; run this again"; return 1; }
   [[ -d "$folder" ]] || mkdir "$folder" 2>/dev/null || { why="$folder cannot be made"; return 1; }
   _proj_write "$scratch/new" "$settings" "$perms" || { why="settings.json cannot be written"; return 1; }

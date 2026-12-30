@@ -1519,7 +1519,8 @@ boot AI_CONTAINER_GROUP_INIT=clean
 boot_world src; fix_in "$BOOT_HOME/.ai-containers/src" '{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"./mine.sh"}]}]}}'
 boot AI_CONTAINER_GROUP_INIT=from:src
 [[ "$RC" -eq 0 && "$OUT" == "FROM=src" ]] && pass "another PermissionRequest hook is not the fix" || fail "another PermissionRequest hook is not the fix (rc=$RC; got: $OUT)"
-# A link is copied as the link it is, and leads nowhere in the container.
+# A link is copied as the link it is, and most often leads nowhere in the container.
+# claude-permission-fix.sh says of such a group that it cannot tell.
 boot_world src; fix_in "$BOOT_HOME"; mkdir -p "$BOOT_HOME/.ai-containers/src/.claude"
 ln -s "$BOOT_HOME/.claude/settings.json" "$BOOT_HOME/.ai-containers/src/.claude/settings.json"
 boot AI_CONTAINER_GROUP_INIT=from:src
