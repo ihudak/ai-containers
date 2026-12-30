@@ -701,6 +701,7 @@ copies_release() {
     ! copies_is_number "$1" || _copies_let_go "$1" || true
     return 0
   fi
+  _copies_repo_over
   # Of a look, or of the making of a twin, that was ended.
   _copies_away "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.lists "${COPIES_PROJECT:?}/.sets/.asked.${$:?}."*.twin || true
   copies_sets
@@ -728,6 +729,7 @@ _copies_tidy() {
     fi
     rm -f -- "${rec:?}"
   done
+  _copies_volumes_tidy "$1"
   # Docker makes no folder to mount a twin at in a look, where the copy is read-only. A git on
   # this computer can have removed it. In that very folder: what is in its place by then gets none.
   for rec in "$recs"/launcher/*/.ai-containers; do
@@ -1127,6 +1129,8 @@ copies_made_of() {
 _copies_blank() {
   local dir="$COPIES_PROJECT/$1" recs="$COPIES_PROJECT/.sets/$1" entry
   [[ ! -L "$dir" && ( ! -e "$dir" || ( -d "$dir" && -r "$dir" && -x "$dir" ) ) ]] || return 1
+  _copies_list "$1"
+  ! _copies_in_volumes || return 1                         # whether its volume is on record or not
   for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?* "$recs"/making.* "$recs"/volume.*; do
     [[ ! -e "$entry" && ! -L "$entry" || "$entry" == "$dir/.DS_Store" ]] || _copies_is_newer "$entry" || return 1
   done
@@ -2934,12 +2938,13 @@ _copies_one_file() {
 # _copies_free_name <n> <original> <variable>: a name for its copy; 1 where both are taken.
 _copies_free_name() {
   local -n _cf_out="$3"
-  local try
-  for try in "${2##*/}" "$(LC_ALL=C workcopy_tag "$2")"; do
+  local try plain="${2##*/}"
+  [[ "$2" != @* ]] || plain="${2#@}"
+  for try in "$plain" "$(LC_ALL=C workcopy_tag "$2")"; do
     _cf_out="$try"
     _copies_named "$try" || continue
     [[ -e "$COPIES_PROJECT/$1/$try" || -L "$COPIES_PROJECT/$1/$try" \
-      || -e "$COPIES_PROJECT/.sets/$1/original.$try" || -e "$COPIES_PROJECT/.sets/$1/making.$try" \
+      || -e "$COPIES_PROJECT/.sets/$1/original.$try" || -e "$COPIES_PROJECT/.sets/$1/volume.$try" || -e "$COPIES_PROJECT/.sets/$1/making.$try" \
       || -e "$COPIES_PROJECT/.sets/$1/container/$try" || -L "$COPIES_PROJECT/.sets/$1/container/$try" \
       || -e "$COPIES_PROJECT/.sets/$1/launcher/$try" || -L "$COPIES_PROJECT/.sets/$1/launcher/$try" ]] || return 0
   done
@@ -3010,24 +3015,30 @@ copies_ensure() {
   return "$rc"
 }
 copies_read_on() { printf '       If it stays so, read on in docs/container-copies.md (in your ai-containers folder): When a copy cannot be made\n' >&2; }
-_copies_make() {
-  local n="${1:?}" place="$3" recs="${COPIES_PROJECT:?}/.sets/$1" original="" dir copy name="" said rc i tries=0 why label rests="" one
-  local -a flags=() wall=()
-  COPIES_PATH="" COPIES_WHY=""
+# _copies_wishes <list>: what you have set for the copying, looked at, and the options for
+# copy-make.sh from it.
+_copies_wishes() {
+  local -n _cw_out="$1"
   case "${SANDBOX_COPIES_IGNORED:-on}" in
     on) ;;
-    off) flags=(--no-ignored) ;;
+    off) _cw_out=(--no-ignored) ;;
     *) _copies_error "SANDBOX_COPIES_IGNORED takes on or off; it is: $(_ac_term "$SANDBOX_COPIES_IGNORED")"; return 1 ;;
-  esac
-  case "${SANDBOX_COPIES_WALL:-on}" in
-    on|off|must) ;;
-    *) _copies_error "SANDBOX_COPIES_WALL takes on, off or must; it is: $(_ac_term "$SANDBOX_COPIES_WALL")"; return 1 ;;
   esac
   # copy-make.sh keeps to it, and has a number of its own where there is none.
   if [[ -n "${SANDBOX_COPIES_MINUTES:-}" ]] && { [[ ! "$SANDBOX_COPIES_MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] || (( SANDBOX_COPIES_MINUTES > 1440 )); }; then
     _copies_error "SANDBOX_COPIES_MINUTES takes a whole number of minutes from 1 to 1440; it is: $(_ac_term "$SANDBOX_COPIES_MINUTES")"
     return 1
   fi
+}
+_copies_make() {
+  local n="${1:?}" place="$3" recs="${COPIES_PROJECT:?}/.sets/$1" original="" dir copy name="" said rc i tries=0 why label rests="" one
+  local -a flags=() wall=()
+  COPIES_PATH="" COPIES_WHY=""
+  _copies_wishes flags || return 1
+  case "${SANDBOX_COPIES_WALL:-on}" in
+    on|off|must) ;;
+    *) _copies_error "SANDBOX_COPIES_WALL takes on, off or must; it is: $(_ac_term "$SANDBOX_COPIES_WALL")"; return 1 ;;
+  esac
   if _copies_busy "$n" || [[ -z "$_copies_own" ]]; then
     _copies_error "set $n is not this launch's, so nothing is made in it"
     return 1

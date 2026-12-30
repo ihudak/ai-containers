@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# tests/test-copies-volumes-make.sh — copies-volumes.sh makes a copy of a registered repository,
+# or takes the one that is there; and what stays where a launch is stopped on the way.
+# shellcheck source=tests/lib-copies-volumes.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-copies-volumes.sh" || { echo 'SCAFFOLD-FAILED: no lib-copies-volumes.sh'; exit 1; }
+
+# ── Making a copy ────────────────────────────────────────────────────────────
+
+world; in_base bookstore; ensure
+name="${OUT##*|}"; V="$VOLS/$name/data"
+[[ "$OUT" =~ ^0\|bookstore\|1\|ai-containers-copy-bookstore-[a-z0-9]{12}$ ]] && pass "ensure: a copy of a registered repository is made in a volume of its own" || fail "ensure: a copy of a registered repository is made in a volume of its own: $OUT ($(said))"
+is "ensure: which is the one volume that was made" "$name" "$(volumes)"
+is "ensure: with labels that say whose it is, and where its records are" \
+  "ai-containers.copies-dir=$SANDBOX_COPIES_DIR ai-containers.copy=1 ai-containers.launch-dir=$LAUNCHER ai-containers.owner=$OWNER ai-containers.repo=bookstore" "$(LC_ALL=C sort "${V%/data}/labels" | paste -sd ' ' -)"
+is "ensure: it is a copy" "a main secret" "$(cat "$V/a.txt") $(git -C "$V" symbolic-ref --short HEAD) $(cat "$V/local.env")"
+silent_on "ensure: what makes it has all that it reads beside it" "No such file"; silent_on "ensure: and nothing in it is missing" "not found"
+is "ensure: it is on record" "@bookstore|$name this-docker|$WS/bookstore-1|https://example.invalid/bookstore.git" \
+  "$(cat "$P/.sets/1/original.bookstore")|$(cat "$P/.sets/1/volume.bookstore")|$(cat "$P/.sets/1/path.bookstore")|$(cat "$P/.sets/1/source.bookstore")"
+[[ "$(cat "$P/.sets/1/made.bookstore")" =~ ^[0-9]+\.[0-9]{9}$ ]] && pass "ensure: with the moment it was made" || fail "ensure: with the moment it was made: $(cat "$P/.sets/1/made.bookstore")"
+is "ensure: what a container mounts read-only over something is there, as it has to be" "./|0|f f d f" \
+  "$(cat "$V/.git/commondir")|$(wc -c < "$V/.git/config.worktree" | tr -d ' ')|$(for f in commondir config hooks config.worktree; do [[ -L "$V/.git/$f" ]] && echo l; [[ -d "$V/.git/$f" ]] && echo d || echo f; done | paste -sd ' ' -)"
+is "ensure: first the file for older launchers and the volume's name go on record, then who is at it, then there is a volume, and the original comes last" \
+  "create:.sets .sets/1 .sets/1/container .sets/1/container/bookstore .sets/1/making.bookstore .sets/1/volume.bookstore 1 1/@in-docker-volumes copying:.sets .sets/1 .sets/1/container .sets/1/container/bookstore .sets/1/making.bookstore .sets/1/volume.bookstore 1 1/@in-docker-volumes" "$(paste -sd ' ' "$FAKE/seen")"
+is "ensure: what copies can write to the copy and to the folder for its settings alone; what looks comes after it" \
+  "copying writes /copy /side user $(id -u):$(id -g) look writes /copy user $(id -u):$(id -g)" "$(sed 1d "$FAKE/ran" | paste -sd ' ' -)"
+is "ensure: the base is claimed before, and let go after" "claim ai-containers-repo-bookstore copying release ai-containers-repo-bookstore" "$(paste -sd ' ' "$FAKE/claims")"
+[[ ! -e "$P/.sets/1/making.bookstore" ]] && pass "ensure: nobody is at it any more" || fail "ensure: nobody is at it any more"
+grep -q 'older version' "$P/1/@in-docker-volumes" && pass "ensure: the file in the set's folder says what it is for" || fail "ensure: the file in the set's folder says what it is for: $(cat "$P/1/@in-docker-volumes" 2>&1)"
+pick; is "ensure: the next launch gets the set, for nothing is unfinished in it" "1|" "$OUT"
+
+: > "$FAKE/ran"; ensure
+is "found: the copy that is there is taken, and nothing is copied" "0|bookstore||$name look" "$OUT $(cut -d' ' -f1 "$FAKE/ran" | paste -sd ' ' -)"
+
+# The launch is killed at each thing that it does. The next one has to find its way.
+steps_of() {   # runs it to its end, and counts what it puts on record
+  world; in_base bookstore
+  lib 'eval "$(declare -f _copies_put | sed "1s/_copies_put/_real_put/")"; PUTS=0; _copies_put() { _real_put "$@" || return; PUTS=$(( PUTS + 1 )); echo "PUT ${1##*/}" >> "$TMP/puts"; }; copies_hold 1; '"$ENSURE"
+}
+rm -f "$TMP/puts"; steps_of; puts="$(wc -l < "$TMP/puts")"
+(( puts >= 6 )) && pass "killed: there are $puts records at which that is tried" || fail "killed: only $puts records: $(paste -sd ' ' "$TMP/puts")"
+after_kill() {   # <what>: the next launch gets set 1, whole, and no other volume stays
+  ensure 'copies_pick "" >/dev/null;'
+  is "killed: $1: the next launch has a whole copy in set 1" "0|bookstore" "${OUT%|*|*}"
+  is "killed: $1: and there is no volume but that" "${OUT##*|}" "$(volumes)"
+  is "killed: $1: nobody is at it" "" "$(ls "$P/.sets/1" | grep -E '^(making|launch)' | paste -sd ' ' -)"
+}
+for (( k = 1; k <= puts; k++ )); do
+  world; in_base bookstore
+  lib 'eval "$(declare -f _copies_put | sed "1s/_copies_put/_real_put/")"; PUTS=0; _copies_put() { _real_put "$@" || return; PUTS=$(( PUTS + 1 )); (( PUTS != '"$k"' )) || kill -KILL $$; }; copies_hold 1; '"$ENSURE"
+  after_kill "after record $k ($(sed -n "${k}s/PUT //p" "$TMP/puts"))"
+done
+for word in 'volume create' '--name' '/engine/copy-make.sh'; do
+  world; in_base bookstore; printf '%s\n' "$word" > "$FAKE/kill"; ensure; after_kill "at docker's [$word]"
+done
+
+# Ended by a signal it clears up itself.
+world; in_base bookstore; : > "$FAKE/slow"
+bash -c "$PRE"'export LAUNCH=$$; trap copies_release EXIT; trap "exit 130" INT; trap "exit 143" TERM; copies_hold 1; '"$ENSURE" launcher "$LAUNCHER" >/dev/null 2>"$TMP/err" & pid=$!
+for (( i = 0; i < 300; i++ )); do [[ ! -e "$FAKE/slow.on" ]] || break; sleep 0.1; done
+kill -TERM "$pid"; RC=0; wait "$pid" || RC=$?
+is "stopped: a launch that is ended while it copies ends with the signal's status" 143 "$RC"
+is "stopped: its container is gone, and so is the volume" "1 " "$(grep -c '^rm -f ai-containers-copying-' "$FAKE/log") $(volumes)"
+is "stopped: and there is nothing on record of it" "" "$(ls "$P/.sets/1" 2>/dev/null | paste -sd ' ' -)"
+is "stopped: the base is let go" "release ai-containers-repo-bookstore" "$(tail -1 "$FAKE/claims")"
+
+# ── Where there can be no copy ───────────────────────────────────────────────
+
+none() {   # <what> <status> <what is said>
+  is "none: $1: the launch ends" "$2" "${OUT%%|*}"; says "none: $1: and it is said why" "$3"
+  is "none: $1: no volume stays, nor anything on record" "|" "$(volumes)|$(ls "$P/.sets/1" 2>/dev/null | grep -v launch | paste -sd ' ' -)"
+  silent_on "none: $1: nobody says that it would be shared" shared
+}
+world; in_base bookstore; rm -rf "$B/.git"; ensure; none "a base without a repository" 1 "there is no whole repository in the volume of @bookstore"
+world; in_base bookstore; git -C "$B" remote remove origin; ensure; none "a base without origin" 1 "@bookstore has no remote named origin"
+world; ensure; none "no base" 1 "the volume of @bookstore, ai-containers-repo-bookstore, is not there"
+world; in_base bookstore; echo 1 > "$FAKE/claimed"; ensure; none "somebody writes to the base" 1 "somebody else"
+is "none: somebody writes to the base: so nothing was started" "" "$(cat "$FAKE/ran")"
+world; in_base bookstore; ensure 'ai_containers_owner_id() { return 1; };'; none "a home without an id" 1 "the id of your home"
+world; in_base bookstore; ensure 'SANDBOX_COPIES_MINUTES=x;'; none "minutes that are none" 1 "SANDBOX_COPIES_MINUTES"
+for how in 'printf "[alias]\n\tst = !evil\n" >> "$COPY/.git/config"' 'ln -s /etc/passwd "$COPY/.git/FETCH_HEAD"' 'rm "$SIDE/config"; ln -s /etc/passwd "$SIDE/config"' 'mkfifo "$SIDE/hooks/x"; rm "$SIDE/mounts"'; do
+  world; in_base bookstore; printf '%s\n' "$how" > "$FAKE/planted"; ensure; none "after the copying somebody looks: [$how]" 1 "removed, and nothing is launched"
+done
+world; in_base bookstore; ensure "" ': > "$FAKE/silent";'; is "none: docker does not answer" "2|" "${OUT%%|*}|$(ls "$P/.sets/1" | grep -v launch | paste -sd ' ' -)"
+
+# ── The copy that is there ───────────────────────────────────────────────────
+
+made() { world; in_base bookstore; ensure; [[ "$OUT" == 0* ]] || scaffold "no copy: $OUT $(said)"; name="${OUT##*|}"; V="$VOLS/$name/data"; : > "$FAKE/ran"; }
+made; rm -rf "$V/.git"; echo 'gitdir: /x' > "$V/.git"; ensure
+is "found: with a .git that is no folder the launch ends" 1 "${OUT%%|*}"; says "found: which is said" ".git is no folder"
+made; mv "$V/.git" "$V/x"; ln -s x "$V/.git"; ensure; is "found: with one that is a link, too" 1 "${OUT%%|*}"
+for how in 'rm .git/commondir' ': > .git/commondir' 'rm .git/config.worktree' 'echo x > .git/config.worktree' 'rm -r .git/hooks; ln -s /tmp .git/hooks' 'rm .git/config; ln -s /etc/passwd .git/config' 'rm .git/commondir; mkdir .git/commondir'; do
+  made; ( cd "$V" && eval "$how" ); ensure
+  is "found: a place to mount at that is not as it was is put back [$how]" "0 ./ 0 dir file" \
+    "${OUT%%|*} $(cat "$V/.git/commondir" 2>&1) $(wc -c < "$V/.git/config.worktree" | tr -d ' ') $([[ -d "$V/.git/hooks" && ! -L "$V/.git/hooks" ]] && echo dir) $([[ -f "$V/.git/config" && ! -L "$V/.git/config" ]] && echo file)"
+done
+made; rm -rf "${V%/data}"; ensure
+is "gone: a copy whose volume somebody removed is made anew" "0|bookstore|1" "${OUT%|*}"; says "gone: and its work is said to be lost" "is gone from this Docker, and what was in it is lost"
+made; echo another-docker > "$FAKE/id"; ensure; is "another_docker: it cannot be told" 2 "${OUT%%|*}"; says "another_docker: why" "is in another Docker"
+is "another_docker: and nothing of it is touched" "$name|this-docker" "$(volumes)|$(cut -d' ' -f2 "$P/.sets/1/volume.bookstore")"
+made; in_base bookstore https://example.invalid/other.git; ensure
+[[ "$OUT" == "0|bookstore"?*"|1|"* && "$(volumes)" == *"$name"* ]] && pass "source: another repository under the same name gets a copy of its own, and the old one stays" || fail "source: another repository under the same name gets a copy of its own, and the old one stays: $OUT, $(volumes) ($(said))"
+
+finish
