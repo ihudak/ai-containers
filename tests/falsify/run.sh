@@ -50,12 +50,21 @@
 #                           later test's timeout is not seen.) Only a mutant's
 #                           runs stop: the baseline, the coverage pass and the
 #                           controls run every test.
-#                           The target's tests also run QUICKEST FIRST, by
-#                           their times on the baseline, so the run reaches
-#                           the test that fails before it has paid for the
-#                           slow ones. That order is used only if a second
-#                           baseline, on a freshly seeded tree, is green in
-#                           it; the controls run in it too. Against the usual
+#                           The target's tests also run QUICKEST FIRST, so
+#                           the run reaches the test that fails before it has
+#                           paid for the slow ones. That order is used only if
+#                           a second baseline, on a freshly seeded tree, is
+#                           green in it; the controls run in it too. It comes
+#                           from the rough times in tests/falsify/test-times.conf
+#                           where that lists at least half of the target's tests, and
+#                           then the second baseline and the coverage pass run
+#                           beside the first one, --jobs of them at once, all
+#                           over before the first mutant. Otherwise it comes
+#                           from the first baseline's times, and they run one
+#                           after the other. The list is an order and nothing
+#                           else: every test of the set runs, listed or not,
+#                           and an old or damaged list costs only time.
+#                           FALSIFY_TEST_TIMES names another file. Against the usual
 #                           order a verdict can differ in two ways. Where a
 #                           test is stopped by its clock or its setup breaks,
 #                           which of that test and the one that fails runs
@@ -170,6 +179,11 @@
 #              set ran, otherwise the whole set, and the verdict is the set's.
 #   NOTE|selection-total|-|<detail>   once, at the end of a --select-oracles
 #              run: how many mutants were misses and reruns.
+#   NOTE|test-times|<target>|<test>=<s> ...   --stop-at-kill: how long each test
+#              took, the slower of the two where both baselines ran at once: what
+#              test-times.conf is renewed from (its header has the command).
+#   NOTE|fixed-part|<target>|<ms>ms before the first mutant: <how>
+#              the baselines and the coverage pass, which every slice pays again.
 #   NOTE|test-clocks|<target>|<test>=<s> ...   each test's own clock, from
 #              the baseline (FALSIFY_TEST_CLOCK=0: none).
 #   NOTE|test-clock|<identity>|<test> (<s>s)   the test whose own clock stopped
@@ -595,6 +609,8 @@ declare -A FR_SEL_ON=()  # "<target>" → 1 once its coverage pass has run
 FR_SEL_MISS=0
 FR_SEL_RERUN=0
 FR_COV_PIDS=() # the coverage pass's jobs, so an interrupt reaches them
+FR_BASE_PIDS=() # the two baselines, where they run beside it (test-times.conf)
+FR_TEST_TIMES="${FALSIFY_TEST_TIMES:-$FR_HERE/test-times.conf}"
 
 # The suite driver, as a repo-relative path DERIVED from where this file lives,
 # not hardcoded: upstream keeps tests/ at the repo root, the mgd port keeps the
@@ -1489,7 +1505,7 @@ FR_OUT=""
 
 fr_cleanup() {
   local p g signalled=0
-  for p in "${!FR_PID_SLOT[@]}" "${FR_COV_PIDS[@]}"; do kill -TERM "$p" 2>/dev/null && signalled=1; done
+  for p in "${!FR_PID_SLOT[@]}" "${FR_COV_PIDS[@]}" "${FR_BASE_PIDS[@]}"; do kill -TERM "$p" 2>/dev/null && signalled=1; done
   # EVERY ORACLE STILL RUNNING LEADS A PROCESS GROUP OF ITS OWN (set -m in
   # falsify_run_oracle), which the TERM above does not reach: the worker dies of
   # it before its own post-wait group kill runs. Measured 2026-11-03: a TERMed
@@ -1966,10 +1982,41 @@ fr_test_order() {   # <times file> → "<test> <test> ..."
        END { for (k in m) printf "%d %d %s\n", m[k], o[k], k }' "$1" 2>/dev/null \
     | sort -k1,1n -k2,2n | awk '{ printf "%s%s", (NR > 1 ? " " : ""), $3 }'
 }
+# test-times.conf: a rough time for each test, `<test> <seconds>`, by which the
+# order is known BEFORE the baseline, so that the second baseline need not wait
+# for the first (the two took 24 of the 32 minutes a slice of sandbox-common.sh spent
+# before its first mutant, three of four workers idle, 2026-12-30). The list says in
+# which order, and nothing else: the tests are the oracle field's, each once,
+# whatever is listed; one that is not listed counts as FR_UNLISTED seconds, a
+# middle time, and a line for a test of no set is not read. A line that is no
+# `<test> <digits>` is passed over, and of two for one test the later counts. So
+# an old or a damaged list costs time, and a missing one sends a target the old
+# way, as does one that knows less than half of the set: the order would be little
+# better than a guess, and each mutant would pay for that.
+FR_UNLISTED=30
+fr_listed_times() {   # <oracle-set> → "<listed 0|1> <seconds> <index> <test>" per test of the set
+  { cat "$FR_TEST_TIMES" 2>/dev/null; printf '\n'; } | LC_ALL=C awk -v set="$1" -v other="$FR_UNLISTED" '
+    NF == 2 && $2 ~ /^[0-9]+$/ && length($2) < 7 { t[$1] = $2 + 0 }
+    END { n = split(set, a, ",")
+          for (i = 1; i <= n; i++) printf "%d %d %d %s\n", (a[i] in t), (a[i] in t ? t[a[i]] : other), i - 1, a[i] }'
+}
+fr_listed_order() {   # <oracle-set> → "<test> <test> ..." quickest first, or nothing where less than half is listed
+  fr_listed_times "$1" | sort -k2,2n -k3,3n \
+    | awk '{ known += $1; o = o (NR > 1 ? " " : "") $4 } END { if (2 * known >= NR && NR > 1) printf "%s", o }'
+}
 fr_test_seen() {   # <times file> → the names in the order first seen
   awk '$2 ~ /^[0-9]+$/ && !($1 in o) { o[$1] = 1; printf "%s%s", (n++ ? " " : ""), $1 }' "$1" 2>/dev/null
 }
 
+fr_test_slowest() {   # <times file> → "<test>=<seconds> ...", each with its slowest, by name
+  awk '$2 ~ /^[0-9]+$/ { if (!($1 in m) || $2 + 0 > m[$1]) m[$1] = $2 + 0 } END { for (k in m) print k "=" m[k] }' "$1" 2>/dev/null \
+    | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'
+}
+
+# Five times, also where the baselines ran beside each other. Most of those times hold
+# load already, but not the slowest tests': these run last, when little else does, and
+# took 1.0 to 1.15 times their quiet time. With three times that a busy machine stopped
+# one, and a mutant that had been KILLED was UNPROVEN (2026-12-30).
 fr_test_clocks() {   # <times file> → "<test>=<seconds> ..." for RA_TEST_CLOCKS
   awk -v t="$FR_TIMEOUT" '
     $2 ~ /^[0-9]+$/ { if (!($1 in m) || $2 + 0 > m[$1]) m[$1] = $2 + 0; if (!($1 in o)) o[$1] = ++n }
@@ -1997,6 +2044,68 @@ fr_run_baseline() {   # <oracle> — leaves FALSIFY_* set by the LAST attempt
     done < <(fr_oracle_excerpt "$FR_OUT/baseline.log")
     attempt=$(( attempt + 1 ))
   done
+}
+
+# Both baselines at once, and the coverage pass beside them: what the target's
+# mutants need, all of it over when this returns, and --jobs of it at once. The first baseline is
+# fr_run_baseline as ever, in slot 0, attempts included; the second is one run of
+# the whole set in <order>, in a tree of its own seeded for it. Each leaves its
+# verdict in a file, since each is a job. Nothing is stopped early: where one is
+# red the others are waited for, and the caller then says what it says today.
+# Beside other work a set takes up to 1.6 times its quiet time (CI, 2026-12-29),
+# and project.sh's came within a minute of its clock that way. A baseline stopped
+# by it would cost the whole target, so these two get twice the set's clock.
+_fr_base_job() {   # <first|order> <oracle> <order> <times file> <verdict file>
+  _fr_fixed_room
+  rm -f "$4" "$5"
+  # Seeded here and not in the job, as a coverage job's tree is: an interrupt does
+  # not reach a copy that a job has started.
+  if [[ "$1" == order ]] && ! fr_seed_slot order; then
+    printf '%s\n' 'UNPROVEN|1|unseeded|0' > "$5"; return 0
+  fi
+  ( FR_RA_CLOCKS=""; FR_RA_ORDER="$3"; FR_RA_TIMES="$4"; FR_TIMEOUT=$(( FR_TIMEOUT * 2 ))
+    if [[ "$1" == first ]]; then
+      fr_run_baseline "$2"
+    else
+      falsify_run_oracle "$(fr_slot_tree order)" "$2" "$FR_OUT/baseline.order.log" \
+        "$(fr_effective_timeout "$2")" "baseline.order"
+      falsify_verdict "$FALSIFY_RC" "$FR_OUT/baseline.order.log" "$FALSIFY_TIMED_OUT"
+      fr_rm_tree "$(fr_slot_tree order)"
+    fi
+    printf '%s|%s|%s|%s\n' "$FALSIFY_VERDICT" "$FALSIFY_RC" "$FALSIFY_SIGNAL" "$FALSIFY_MS" > "$5" ) &
+  FR_BASE_PIDS+=("$!")
+}
+_fr_first_red() { [[ -s "$FR_OUT/base.first" && "$(< "$FR_OUT/base.first")" != 'SURVIVED|'* ]]; }
+_fr_base_result() {   # <verdict file> — into FALSIFY_*
+  # A job that left none (killed for want of memory, say) proved nothing.
+  FALSIFY_VERDICT=UNPROVEN; FALSIFY_RC=1; FALSIFY_SIGNAL=no-result; FALSIFY_MS=0
+  [[ ! -s "$1" ]] || IFS='|' read -r FALSIFY_VERDICT FALSIFY_RC FALSIFY_SIGNAL FALSIFY_MS < "$1"
+}
+fr_baselines_at_once() {   # <index> <target> <oracle> <order> → 1 when the coverage pass failed
+  local i="$1" target="$2" oracle="$3" cover=0 g
+  rm -f "$FR_OUT/base.first" "$FR_OUT/base.order" "$FR_OUT/cover.notes"
+  _fr_base_job first "$oracle" "" "$FR_OUT/times.$i" "$FR_OUT/base.first"
+  # A first one that is over and red by the time there is room, as with --jobs 1:
+  # the target is skipped, so nothing more is started for it.
+  _fr_fixed_room
+  if ! _fr_first_red; then
+    _fr_base_job order "$oracle" "$4" "$FR_OUT/times.$i.order" "$FR_OUT/base.order"
+    _fr_fixed_room
+    # Its records are printed after the baseline's, as ever.
+    if (( FR_SELECT )) && ! _fr_first_red; then
+      fr_cover_target "$target" "$oracle" > "$FR_OUT/cover.notes" || cover=1
+    fi
+  fi
+  if (( ${#FR_BASE_PIDS[@]} > 0 )); then wait "${FR_BASE_PIDS[@]}" 2>/dev/null; fi
+  FR_BASE_PIDS=()
+  # A job that was killed (for want of memory, say) leaves its oracle running, in a
+  # process group of its own. Nothing of this run is at work now, so what is still
+  # registered is such a one, and it must not run on beside the mutants.
+  for g in "$FR_SCRATCH"/pg/*; do
+    [[ -e "$g" ]] || continue
+    kill -KILL -- -"${g##*/}" 2>/dev/null; rm -f "$g"
+  done
+  return "$cover"
 }
 
 fr_run_control() {   # <slot> <target> <oracle> <n> <resultfile>
@@ -2577,6 +2686,7 @@ fr_target_ops() {   # <index>
 # interrupt reaches it. Returns 1, having started nothing, if the copy fails.
 _fr_cover_job() {   # <target> <k> <oracle> <trace|gut|plain>
   local target="$1" k="$2" o="$3" mode="$4" tree="$FR_SCRATCH/cov$2"
+  _fr_fixed_room
   rm -rf "$tree"
   # cp -a first, as fr_seed_slot does: on macOS it can fail over extended
   # attributes, and -R then copies what the oracles need.
@@ -2592,15 +2702,31 @@ _fr_cover_job() {   # <target> <k> <oracle> <trace|gut|plain>
         tail -n +2 "$FR_CACHE/$target"; } > "$tree/$target" ;;
     gut) { head -n 1 "$FR_CACHE/$target"; printf 'exit 97\n'; } > "$tree/$target" ;;
   esac
-  ( falsify_run_oracle "$tree" "$o" "$FR_SCRATCH/cov$k.log" \
+  # Its time is nobody's business: the first baseline may be writing its own now.
+  ( FR_RA_TIMES=""
+    falsify_run_oracle "$tree" "$o" "$FR_SCRATCH/cov$k.log" \
       "$(( $(fr_effective_timeout "$o") * 4 ))" "cov$k.$mode"
     falsify_verdict "$FALSIFY_RC" "$FR_SCRATCH/cov$k.log" "$FALSIFY_TIMED_OUT"
     printf '%s\n' "$FALSIFY_VERDICT" > "$FR_SCRATCH/cov$k.verdict"
     fr_rm_tree "$tree"; rm -rf "$FR_SCRATCH/cov$k.log"* ) >/dev/null 2>&1 &
   FR_COV_PIDS+=("$!")
-  if (( ${#FR_COV_PIDS[@]} >= FR_JOBS )); then
-    wait "${FR_COV_PIDS[0]}"; FR_COV_PIDS=("${FR_COV_PIDS[@]:1}")
-  fi
+}
+
+# Returns once one more job may start before a target's mutants: --jobs of them
+# at once, the coverage pass's and the two baselines' together. Which of them
+# still run is asked of bash's own table: a pid that is over can be another
+# program's by now, and `wait` would come back from that one at once, for ever.
+_fr_fixed_room() {
+  local p run
+  local -a cov base
+  while :; do
+    run=" $(jobs -rp | tr '\n' ' ') "; cov=(); base=()
+    for p in "${FR_COV_PIDS[@]}"; do [[ "$run" != *" $p "* ]] || cov+=("$p"); done
+    for p in "${FR_BASE_PIDS[@]}"; do [[ "$run" != *" $p "* ]] || base+=("$p"); done
+    FR_COV_PIDS=("${cov[@]}"); FR_BASE_PIDS=("${base[@]}")
+    (( ${#cov[@]} + ${#base[@]} >= FR_JOBS )) || return 0
+    wait -n "${cov[@]}" "${base[@]}" 2>/dev/null
+  done
 }
 
 # The coverage jobs only, by pid: a bare `wait` would also wait for any other
@@ -2616,12 +2742,15 @@ _fr_cover_clean() { rm -rf "$FR_SCRATCH"/cov[0-9]* "$FR_SCRATCH/cov.lines"; }
 
 fr_cover_target() {   # <target> <oracle-set> — fills FR_SEL / FR_SEL_ON, prints NOTE|selection
   local target="$1" oracle="$2" base k n
-  local -a os=() det=() red=() untraced=() alone=()
+  local -a os=() det=() red=() untraced=() alone=() ks=()
   IFS=',' read -r -a os <<<"$oracle"
   (( ${#os[@]} >= 2 )) || return 0
   base="${target##*/}"
   _fr_cover_clean
-  for (( k = 0; k < ${#os[@]}; k++ )); do
+  # The slowest first, by test-times.conf, so that no long one is left for the end,
+  # when the other workers have nothing to do. Every test of the set, listed or not.
+  mapfile -t ks < <(fr_listed_times "$oracle" | sort -k2,2nr -k3,3n | awk '{ print $3 }')
+  for k in "${ks[@]}"; do
     _fr_cover_job "$target" "$k" "${os[k]}" trace || { _fr_cover_wait; _fr_cover_clean; return 1; }
   done
   _fr_cover_wait
@@ -2986,7 +3115,16 @@ falsify_main() {
     # anything: every mutant would be reported KILLED. rc=2 is named for what
     # it is, because that is what a misspelled oracle looks like.
     FR_RA_CLOCKS=""; FR_RA_ORDER=""; FR_RA_TIMES="$FR_OUT/times.$i"; rm -f "$FR_RA_TIMES"
-    fr_run_baseline "$oracle"
+    # The order known beforehand: "" without --stop-at-kill, for a set of one, and
+    # where test-times.conf knows less than half of its tests. Then one after the other.
+    local listed="" cover_rc=0
+    if [[ "$FR_STOP" == 1 ]]; then listed="$(fr_listed_order "$oracle")"; fi
+    if [[ -n "$listed" ]]; then
+      fr_baselines_at_once "$i" "$target" "$oracle" "$listed" || cover_rc=1
+      _fr_base_result "$FR_OUT/base.first"
+    else
+      fr_run_baseline "$oracle"
+    fi
     FR_RA_TIMES=""
     # Before anything else runs in slot 0, a skipped target's successor included.
     _fr_main_note "$(_fr_slot_clean 0 "$target" "the baseline")"
@@ -3049,7 +3187,20 @@ falsify_main() {
     fi
     printf 'BASELINE|%s|%s|PASS|%s\n' "$target" "$oracle" "$FALSIFY_MS"
     if (( FR_SELECT )); then
-      fr_cover_target "$target" "$oracle" || fr_warn "the coverage pass for $target failed; its mutants run the whole oracle set"
+      if [[ -n "$listed" ]]; then cat "$FR_OUT/cover.notes"
+      else fr_cover_target "$target" "$oracle" || cover_rc=1; fi
+      (( ! cover_rc )) || fr_warn "the coverage pass for $target failed; its mutants run the whole oracle set"
+    fi
+    # Where both baselines have run, a test's clock is by the slower of its two
+    # times (fr_test_clocks takes the slowest it is given). A second one that is
+    # not green gives none: a test it stopped at the set's clock would get five.
+    if [[ -n "$listed" ]]; then
+      _fr_base_result "$FR_OUT/base.order"
+      if [[ "$FALSIFY_VERDICT" == SURVIVED ]]; then cat "$FR_OUT/times.$i.order" >> "$FR_OUT/times.$i"; fi
+      rm -f "$FR_OUT/times.$i.order"
+    fi
+    if [[ "$FR_STOP" == 1 ]]; then
+      printf 'NOTE|test-times|%s|%s\n' "$target" "$(fr_test_slowest "$FR_OUT/times.$i")"
     fi
     # After the coverage pass, whose traced runs are slower than the baseline.
     if (( FR_TEST_CLOCK )); then
@@ -3067,13 +3218,15 @@ falsify_main() {
     # is in no debris check) is exactly what such a test passes on. One attempt,
     # under the clocks, timing nothing: an order that is not green for any
     # reason is not used, and the run goes on in the order that was.
+    # With an order from test-times.conf that run is over by now, green or not:
+    # it went beside the first one, in a tree seeded for it alone.
     if [[ "$FR_STOP" == 1 ]]; then
       local ord seen how="in the driver's usual order, which is already quickest first"
-      ord="$(fr_test_order "$FR_OUT/times.$i")"; seen="$(fr_test_seen "$FR_OUT/times.$i")"
+      ord="${listed:-$(fr_test_order "$FR_OUT/times.$i")}"; seen="$(fr_test_seen "$FR_OUT/times.$i")"
       if [[ -z "$ord" ]]; then
         how="in the driver's usual order: the baseline left no times to order its tests by"
-      elif [[ "$ord" != "$seen" ]]; then
-        if ! fr_seed_slot 0; then
+      elif [[ -n "$listed" || "$ord" != "$seen" ]]; then   # a second one that ran is never passed over
+        if [[ -z "$listed" ]] && ! fr_seed_slot 0; then
           # fr_seed_slot removes the tree before it copies: what is there now
           # is not the repo, and its fingerprint is the slot's reference from
           # here on, as after any re-seed that failed.
@@ -3082,25 +3235,35 @@ falsify_main() {
           _fr_main_note "NOTE|reseed-failed|$target|slot 0 could NOT be seeded afresh for the baseline in the run's order; every later mutant in it runs against a tree that is not the repo"
         else
           FR_RA_ORDER="$ord"
-          falsify_run_oracle "$(fr_slot_tree 0)" "$oracle" "$FR_OUT/baseline.order.log" \
-            "$(fr_effective_timeout "$oracle")" "baseline.order"
-          falsify_verdict "$FALSIFY_RC" "$FR_OUT/baseline.order.log" "$FALSIFY_TIMED_OUT"
+          if [[ -n "$listed" ]]; then
+            _fr_base_result "$FR_OUT/base.order"
+          else
+            falsify_run_oracle "$(fr_slot_tree 0)" "$oracle" "$FR_OUT/baseline.order.log" \
+              "$(fr_effective_timeout "$oracle")" "baseline.order"
+            falsify_verdict "$FALSIFY_RC" "$FR_OUT/baseline.order.log" "$FALSIFY_TIMED_OUT"
+          fi
           if [[ "$FALSIFY_VERDICT" == SURVIVED ]]; then
-            how="quickest first: $ord (green in that order on a freshly seeded tree, ${FALSIFY_MS}ms; the controls run in it too)"
+            how="quickest first: $ord (${listed:+by test-times.conf, }green in that order on a freshly seeded tree, ${FALSIFY_MS}ms; the controls run in it too)"
           else
             FR_RA_ORDER=""
             how="in the driver's usual order: quickest first ($ord) was not green on a freshly seeded tree ($FALSIFY_VERDICT, $FALSIFY_SIGNAL)"
+            case "$FALSIFY_SIGNAL" in
+              unseeded)  how="in the driver's usual order: there was no tree to try quickest first in ($ord)" ;;
+              no-result) how="in the driver's usual order: the run that tried quickest first ($ord) died before it had a result" ;;
+            esac
             fr_warn "--stop-at-kill: $target's oracles are not green quickest first ($ord): $FALSIFY_VERDICT, $FALSIFY_SIGNAL. A FAIL: line below is a test that depends on one that ran before it in the usual order; anything else is the machine. The usual order is kept."
             local ol
             while IFS= read -r ol; do fr_warn "  in that order: $ol"; done < <(fr_oracle_excerpt "$FR_OUT/baseline.order.log")
           fi
           rm -f "$FR_OUT/baseline.order.log"*
-          _fr_main_note "$(_fr_slot_clean 0 "$target" "the baseline in the run's order")"
+          [[ -n "$listed" ]] || _fr_main_note "$(_fr_slot_clean 0 "$target" "the baseline in the run's order")"
         fi
       fi
       printf 'NOTE|stop-at-kill|%s|each mutant is run to its first FAIL: line, not to the end of its oracle set, %s; the baseline, the coverage pass and the controls run every test\n' "$target" "$how"
     fi
     rm -f "$FR_OUT/times.$i"
+    printf 'NOTE|fixed-part|%s|%sms before the first mutant: %s\n' "$target" "$(fr_ms_since "$t_target")" \
+      "$( [[ -n "$listed" ]] && (( FR_JOBS > 1 )) && printf 'the baselines and the coverage pass side by side' || printf 'one after the other' )"
 
     # ── where the control runs go ───────────────────────────────────────────
     # Evenly through the target's sequence, so they sample the run early, in the
