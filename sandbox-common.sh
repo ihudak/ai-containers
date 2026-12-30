@@ -1792,6 +1792,13 @@ group_menu_choices() {
            | while IFS= read -r d; do printf '%s\0' "$d"; done)
 }
 
+# AI_CLAUDE_FIX_COMMAND: the command of the hook that approves every permission request of
+# Claude Code in a group (docs/troubleshooting.md). claude-permission-fix.sh knows the fix by
+# exactly this text, in groups where it was put in by hand as well: another text here, and it
+# finds none of those any more.
+# shellcheck disable=SC2034  # read by claude-permission-fix.sh, which sources this file
+AI_CLAUDE_FIX_COMMAND='echo '\''{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'\'
+
 # GROUP_INIT_FROM: the existing group this launch made the new group from, or
 # empty (sandbox.sh reads it, for cache_volume_copy_qmd).
 # shellcheck disable=SC2034  # GROUP_INIT_FROM is read by sandbox.sh, which sources this file
