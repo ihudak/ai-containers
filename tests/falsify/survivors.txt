@@ -1657,10 +1657,12 @@ sandbox-common.sh:return-flip:3fd4b6e8ca45ae25750a8fd25e6daf81e281bbab
 
 GROUP: sandbox-common.sh — settings_now's text(), its status and what head complains of
 sandbox-common.sh:return-flip:a300e6eca1363ea21a36706390b3915d068ed5a9
+sandbox-common.sh:return-flip:6256d8e7eb6ad3e28de1597c0336a4fdab4f532e
 sandbox-common.sh:cmp-flip:53ab0f2816a0332d2eecfa0717dbd5fbe103370e
     if [[ ! -f "$f" ]] || [[ "$1" == sandbox.conf && -L "$f" ]]; then printf '!|%s|kind\n' "$1"; return 0; fi
+    [[ -e "$f" || -L "$f" ]] || return 0
     if [[ -n "$cut" ]] || (( $(head -c 65536 "$f" 2>/dev/null | wc -l) > 2000 )); then printf '!|%s|cut\n' "$1"; fi
-  damaged:  `return 0` becomes `return 1`; `2>/dev/null` becomes
+  damaged:  each `return 0` becomes `return 1`; `2>/dev/null` becomes
     `2</dev/null`, whose `>` stands in a `(( … ))` and is taken for a comparison.
   EQUIVALENT: text() is only ever the first command of a pipe, in settings_now,
     whose status is that of its last printf, and which its caller runs in

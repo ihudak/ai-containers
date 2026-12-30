@@ -228,6 +228,14 @@ printf 'IMAGE_NAME=ai-containers-seeder\n' > "$PORTABLE"
 ( unset IMAGE_NAME REPO_SEED_IMAGE; apply; [[ "${IMAGE_NAME:-}" == ai-containers-seeder ]] ) 2>/dev/null || sbad+=" (refused)ai-containers-seeder"
 [[ -z "$sbad" ]] && pass "the seed image is recognised under any of its names, and only it" \
   || fail "seed image names:$sbad"
+# As long as docker takes a name with its tag, 255 and 128, and no longer.
+got=""
+for n in 384 385; do
+  printf 'IMAGE_NAME=%0*d\n' "$n" 0 > "$PORTABLE"
+  got+="$( ( unset IMAGE_NAME REPO_SEED_IMAGE; apply; printf '%s ' "${#IMAGE_NAME}" ) 2>/dev/null || printf '0 ' )"
+done
+[[ "$got" == "384 0 " ]] && pass "an image name in sandbox.env is taken up to 384 letters, and a longer one is not" \
+  || fail "image names of 384 and 385 letters: $got"
 # LNCH-37 (its review): a value in sandbox.env is printed in places no one can
 # list for good (IMAGE_NAME in a refusal, a limit in its error), so one holding a
 # control or bidi character is refused by its key, never shown; from

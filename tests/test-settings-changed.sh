@@ -213,6 +213,8 @@ rm -rf "${REC:?}"; ln -s "$TMP/other" "$REC"; start
 check "a link in its place is not followed, and the launch goes on" '[[ "$rc" == 0 && "$said" == *NOTE:* && "$(ls -A "$TMP/other")" == .ai-containers ]]' "rc=$rc $said"
 rm -f "$REC"; start; for f in "$REC"/*; do cp "$f" "$TMP/aside"; rm -f "$f"; ln -s "$TMP/aside" "$f"; done; cp "$TMP/aside" "$TMP/aside.was"; env_is "${OPEN[@]}"; start
 check "  … nor one at the record's own name" '[[ "$rc" == 0 && "$said" == *NOTE:* && "$said" != *SETTINGS:* && -L "$f" ]] && cmp -s "$TMP/aside" "$TMP/aside.was"' "rc=$rc $said"
+rm -f "$f"; mkdir "$f"; start
+check "  … nor a folder there, into which a rename would put it" '[[ "$rc" == 0 && "$said" == *NOTE:* && "$said" != *SETTINGS:* && -z "$(ls -A "$f")" ]]' "rc=$rc $said $(ls -A "$f")"
 rm -rf "${REC:?}"; env_is IMAGE_NAME=shop SANDBOX_MODE=open CONTAINER_MEMORY=4g
 if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a record that cannot be written (running as root)\n'
 else
