@@ -2353,7 +2353,7 @@ for turned in pathsrc above; do
     : > "$DOCKER_LOG"; mv "$TMP/$turned" "$TMP/was"; ln -s "$TMP/other" "$TMP/$turned"
     # shellcheck disable=SC2086  # two words
     run_repo $how localvol
-    [[ "$RC" != 0 ]] && ! has_run ":/src:ro" && grep -qF "is not the folder that was added" "$ERR" \
+    [[ "$RC" != 0 ]] && ! has_run ":/src:ro" && grep -qF "is not the folder that was added as \"localvol\": $(p_realdir "$TMP")/$turned is a link now." "$ERR" \
       && pass "${how%% *}: a link in the place of the source ($turned): nothing is copied, and that is said" || fail "${how%% *}: a link in the place of the source ($turned): nothing is copied, and that is said (rc=$RC; $(runs | head -1); $(tr '\n' ' ' < "$ERR"))"
     ! grep -qF "$(p_realdir "$TMP/other")" "$ERR" && pass "  … not where it leads, as if that were the path to take" || fail "  … not where it leads, as if that were the path to take: $(cat "$ERR")"
     rm "$TMP/$turned"; mv "$TMP/was" "$TMP/$turned"
@@ -2369,7 +2369,7 @@ rm "$TMP/pathsrc"; rm -rf "$TMP/was" "$TMP/other"
 # Docker looks later, and gets the numbers to compare inside, with a folder of the run's own beside it.
 setup_path_world
 run_repo sync localvol
-has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own -e" && has_run "-e AI_OWN_ID=" \
+has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own -e" && [[ "$(runs | head -1)" =~ AI_OWN_ID=[0-9]+\ [0-9]+\  ]] \
   && has_run "-e AI_SRC_BORN=$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$REPO_DIR" "$PATHSRC_REAL") " && has_run "-e AI_OWN_BORN=" \
   && { [[ -z "$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$REPO_DIR" "$PATHSRC_REAL")" ]] || [[ "$(runs | head -1)" =~ AI_OWN_BORN=[1-9][0-9]*\.[0-9]+ ]]; } \
   && pass "the container is told which folder /src has to be" || fail "the container is told which folder /src has to be: $(runs | head -1)"
@@ -2401,6 +2401,7 @@ while IFS='|' read -r what meanwhile how want says; do
   rm -rf "$TMP/pathsrc" "$TMP/other" "$TMP/was"
 done <<CASES
 the folder is gone in the end, as with its disk|mv '$TMP/pathsrc' '$TMP/was'||1 stays|is gone by now
+another folder stands there in the end, and no link|mv '$TMP/pathsrc' '$TMP/was'; mv '$TMP/other' '$TMP/pathsrc'||1 goes|can be of another folder
 the same, and the copying failed|mv '$TMP/pathsrc' '$TMP/was'|FAKE_COPY_STATUS=23|1 stays|is gone by now
 nothing was copied, since docker showed another one|$turn_src|FAKE_COPY_STATUS=94|1 stays|
 docker did not start|$turn_src|FAKE_COPY_STATUS=125|1 stays|
@@ -2653,6 +2654,9 @@ seed_engine; seeding
   && pass "the seed image is built from a folder of the run's own below TMPDIR, with that one file" || fail "the seed image is built from a folder of the run's own below TMPDIR, with that one file (rc=$RC; from $seed_from: $seed_in: $seed_file; $(cat "$ERR"))"
 check "  … which is gone in the end" "" "$LEFT"
 SEED_BUILD_FAILS=1 seeding; check "  … also where the build fails" "1 " "$RC $LEFT"
+setup_world; mkdir -p "$TMP/newsrc"; TMPDIR="$TMP/no-such" SEED_IMAGE_MISSING=1 REPO_BACKEND=volume REPO_SH="$SE/repo.sh" run_repo add fresh4 "$TMP/newsrc"
+[[ "$RC $(build_count)" == "1 0" ]] && grep -qF "ERROR: no temporary folder can be made in $TMP/no-such. No image is built." "$ERR" && ! grep -q "cannot be built" "$ERR" && ! grep -q '^volume create' "$DOCKER_LOG" \
+  && pass "  … and with no folder for it, that is said, and is the end" || fail "  … and with no folder for it, that is said, and is the end (rc=$RC; builds: $(build_count); $(cat "$ERR"))"
 SEED_BUILD_STOPPED=1 seeding; check "  … and where it is stopped" "" "$LEFT"
 [[ "$RC" != 0 && -z "$(runs)" ]] && pass "  … after which nothing is seeded" || fail "  … after which nothing is seeded (rc=$RC; $(runs))"
 FAKE_BEFORE_BUILD="mv '$SE' '$SE.was'; ln -s '$TMP/seed-other' '$SE'" seeding

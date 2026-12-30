@@ -65,7 +65,8 @@ directory.
   wins if a name is in both, and git ignores it. If `container.env` has only the name,
   without `=`, the value comes from there. A sync also says if git has a `container.env`
   that holds something that looks like a token: the name of the variable, never the
-  value. Run `./sync-to-projects.sh` to have both. See `docs/configuration.md`.
+  value. Run `./sync-to-projects.sh` to have both. See `docs/configuration.md`. Case
+  `325-container-local-env` covers the file with a real container.
 - **`poppler-utils=ON | OFF` installs the tools that read PDFs**: Ubuntu's
   `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages`. It is off by default. Turn it
   on for Shipwright's `/brd-build` with a customer's PDFs, or for a library such as

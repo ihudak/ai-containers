@@ -1,0 +1,19 @@
+# case: 325-container-local-env
+# what: container.env and container.local.env are read by name, whatever stands there, so a
+#       link in the place of one hands the container the file of this machine that it leads to.
+#
+#       Expected one FAIL: "a link in the place of container.local.env".
+diff --git a/sandbox.sh b/sandbox.sh
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -3809,8 +3809,8 @@ _app_env_read() {
+     if [[ -n "$own" ]]; then
+       _ac_in_dir "$script_dir" || { printf '\0folder'; exit; }
+       [[ -e "./$own" || -L "./$own" ]] || { printf '\0none'; exit; }
+-      [[ -f "./$own" && ! -L "./$own" ]] || { printf '\0kind'; exit; }
+-      _rd_here=1 _rd_run "./$own" bash -c "$_obs_read_prog" _ "./$own" "$_launcher_stat_gnu" "$((_app_env_max + 1))" 2>/dev/null
++      [[ -f "./$own" ]] || { printf '\0kind'; exit; }
++      cat "./$own"
+     else head -c "$((_app_env_max + 1))" -- "$file" 2>/dev/null
+     fi && printf '\0read')
+   (( ${#parts[@]} > 0 )) && end="${parts[-1]}" && unset 'parts[-1]'
