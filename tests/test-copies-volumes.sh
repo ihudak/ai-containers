@@ -23,6 +23,17 @@ is "not_free: ... and with work in the folder alone" "2|1" "$OUT"
 world; in_folder 1 specs; in_volume 1 bookstore; pick
 is "free: ... and with work in neither" "1|" "$OUT"
 
+# A launch has settings for the git directories alone that the copy was made with.
+for kind in in_volume in_folder; do
+  world; $kind 1 shelf; pick; is "submodule ($kind): a finished set is free" "1|" "$OUT"
+  world; $kind 1 shelf; at="$P/1/shelf"; [[ "$kind" == in_folder ]] || at="$V"
+  mv "$at/.git/modules/lib" "$at/.git/modules/lib2"; printf 'gitdir: ../.git/modules/lib2\n' > "$at/lib/.git"; pick
+  is "submodule ($kind): not where its git directory is another one" "2|1" "$OUT"; says "submodule ($kind): which is said" ".git/modules/lib"
+done
+world; in_volume 1 shelf; git init -q --bare "$V/.git/modules/new"; pick; is "submodule: nor where there is one more" "2|1" "$OUT"
+world; in_volume 1 shelf; rm "$P/.sets/1/container/shelf/mounts"; pick; is "submodule: nor where nobody knows any more what it was made with" "2|1" "$OUT"
+says "submodule: which is said, too" "which git directories the copy was made with is not on record"
+
 # The folders keep their answer, as in a set that has nothing else.
 world; in_folder 1 specs; in_volume 1 bookstore; lib 'copies_remember 1'
 is "kept: the answer for the folder of a set that has a volume as well, after a look at both" "0 folder $WS/specs volume $WS/bookstore" "$RC $(looked)"

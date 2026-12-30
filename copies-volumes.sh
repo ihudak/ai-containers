@@ -237,8 +237,11 @@ if [[ -n "$new" ]]; then bash -c "$made" _ "$copy" "$side" "$TMPDIR/kept" "$type
 no() { printf "cannot be made a place to mount at\n%s\n" ".git/$1"; exit 3; }
 for place; do
   at="$copy/.git/$place" way="$copy/.git" rest="$place"
-  # A submodule that an agent removed, or put a link in the place of, is none.
-  while [[ -n "$rest" ]]; do way+="/${rest%%/*}" rest="${rest#*/}"; [[ -d "$way" && ! -L "$way" ]] || continue 2; done
+  # Each has to be where it was: the settings go over it by its name, and git into it by itself.
+  while [[ -n "$rest" ]]; do
+    way+="/${rest%%/*}" rest="${rest#*/}"
+    [[ -d "$way" && ! -L "$way" ]] || { printf "is not where it was when the copy was made\\n%s\\n" ".git/${place%/}"; exit 3; }
+  done
   for f in config commondir config.worktree; do
     [[ ! -d "$at$f" || -L "$at$f" ]] || { chmod -R u+rwx "$at$f"; rm -rf "$at$f"; } || no "$place$f"
     [[ ! -L "$at$f" && ( ! -e "$at$f" || -f "$at$f" ) ]] || rm -f "$at$f" || no "$place$f"
@@ -305,7 +308,8 @@ _copies_volume_look() {
   _copies_box 300 "${marks[@]}" --user "$_copies_user" -v "$COPIES_VOLUME:/copy" "${binds[@]}" || return 2
   copies_run 330 "${_copies_boxed[@]}" bash -c "$_copies_volume_prog" _ "${3:-}" /copy /side "$_copies_made_prog" "$typed" "$at" "${places[@]}" || rc=$?
   _copies_box_name=""
-  if (( rc == 3 )); then _copies_text="$(copies_shown "${COPIES_OUT[1]:-}" 300) ${COPIES_OUT[0]:-}"; return 1
+  # What is wrong are its last two lines: a git directory that is as it should be has one before them.
+  if (( rc == 3 && ${#COPIES_OUT[@]} > 1 )); then _copies_text="$(copies_shown "${COPIES_OUT[-1]}" 300) ${COPIES_OUT[-2]}"; return 1
   elif (( rc != 0 )); then _copies_text="$(_ac_term "${COPIES_OUT[0]:-that took longer than 5 minutes}")"; return 2; fi
   for line in "${COPIES_OUT[@]}"; do
     case "$line" in "place "*) said+="${line#place }|" ;; "moment "*) _copies_moment_is="${line#moment }" ;;
@@ -418,6 +422,9 @@ _copies_repo_make() {
 
   repo_base_claim "$base" copying || { _copies_error "$at cannot be copied now: ${BASE_HOLDER:-nobody can tell whether somebody writes to it}. Launch again when that is over"; repo_base_release "$base"; return 1; }
   _copies_repo_making="$n $name $base"
+  # Whoever removes a base claims it as well. Before, it can have gone since it was asked for, and docker
+  # would make an empty one of its name.
+  copies_run 20 docker volume inspect "$base" || { _copies_error "the volume of $at, $base, is not there any more, or docker does not say. ./repo.sh list shows what is"; return 1; }
   _copies_docker || { _copies_error "$at cannot be copied: $(_ac_term "$_copies_text")"; return 2; }
   _copies_seccomp_file "$n" || return 1
   COPIES_VOLUME="${repo_volume_prefix}-copy-$repo-$(LC_ALL=C tr -dc a-z0-9 < /dev/urandom 2>/dev/null | head -c 12)" || true
@@ -453,8 +460,10 @@ _copies_repo_make() {
   # It names files and settings that an agent wrote.
   line=""; (( ${#COPIES_OUT[@]} == 0 )) || line="${COPIES_OUT[-1]}"
   if (( rc == 3 )) && [[ "$line" =~ ^(not-git|not-top|no-origin)$ ]]; then
-    if [[ "$line" == no-origin ]]; then _copies_error "$at has no remote named origin, and only what has one can be copied, so nothing is launched"
-    else _copies_error "there is no whole repository in the volume of $at, so nothing is launched. A container can have damaged it: ./repo.sh sync $repo, or ./repo.sh reset $repo, puts it right"; fi
+    # No command that would take along what is in there alone.
+    if [[ "$line" == no-origin ]]; then _copies_error "$at has no remote named origin, and only what has one can be copied, so nothing is launched. A container can have removed that. All else can be in its volume still"
+    else _copies_error "there is no whole repository in the volume of $at, so nothing is launched. A container can have damaged it"; fi
+    printf '       Before you make it anew with ./repo.sh reset %s, save what containers have left in it and never pushed.\n' "$repo" >&2
     return 1
   fi
   for line in "${COPIES_OUT[@]}"; do printf '  | %s\n' "$(_ac_term "$line")" >&2; done
@@ -478,7 +487,7 @@ _copies_say_other() {
 
 # copies_settings <n> <name>: sets COPIES_SETTINGS: a path on this computer, and the place below the
 # copy's .git that it goes over, read-only, one after the other. After copies_ensure_repo for that
-# copy, in the same process: by its look it is known which submodules are still there. 1 where that
+# copy, in the same process: by its look it is known that all of them are there. 1 where that
 # was not, or where something is not as it was made, which it says.
 #   The two files besides the settings and hooks: git would take its settings from where an agent's
 # commondir leads, and goes by a config.worktree as well (sandbox.sh). It changes nothing.
