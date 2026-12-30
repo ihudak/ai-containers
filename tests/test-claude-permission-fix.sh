@@ -305,8 +305,19 @@ world; mkdir "$GDIR/f"; : > "$GDIR/f/.claude"
 is "a file for .claude" "unknown: $GDIR/f/.claude is not a folder" "$(state f)"
 run apply f; is "  apply refuses" 1 "$RC"
 # An agent owns that folder and can shut it: what is in it is then unknown, not absent.
-if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a .claude that cannot be entered: root enters it\n'
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: folders that are shut: root enters them, and writes there\n'
 else
+  world; mk full '{}'; chmod 500 "$GDIR/full/.claude"
+  run apply full
+  is "a .claude that cannot be written: a failure" 1 "$RC"
+  has "  which says so" "$OUT" "settings.json cannot be written; nothing changed"
+  chmod 700 "$GDIR/full/.claude"
+  is "  and the file stays" "{}" "$(cat "$(file full)")"
+  world; mkdir "$GDIR/none"; chmod 500 "$GDIR/none"
+  run apply none
+  is "a group where .claude cannot be made: a failure" 1 "$RC"
+  has "  which says so" "$OUT" "$GDIR/none/.claude cannot be made; nothing changed"
+  chmod 700 "$GDIR/none"
   world; mk shut "$FIXED"; chmod 000 "$GDIR/shut/.claude"
   is "a .claude that cannot be entered" "unknown: $GDIR/shut/.claude cannot be entered" "$(state shut)"
   run apply shut; is "  apply refuses" 1 "$RC"
@@ -343,14 +354,15 @@ world; mk fip
 OUT="$(SWAP='{"theme":"x"}' SWAP_TO="$(file fip)" PATH="$TMP/bin:$PATH" bash "$SCRIPT" apply fip 2>&1 </dev/null)"; RC=$?
 is "apply: made meanwhile is a failure" 1 "$RC"
 is "apply: made meanwhile: that file stays" '{"theme":"x"}' "$(cat "$(file fip)")"
-# A jq that fails at the edit, or says nothing there: the settings are not replaced by that.
-for how in 'exit 3' 'exit 0'; do
+# A jq that fails at the edit, says nothing there, or loses a setting: the settings are not
+# replaced by that.
+for how in 'exit 3' 'exit 0' 'echo "{}"; exit 0'; do
   world; mk fip '{"theme":"dark"}'
   # shellcheck disable=SC2016  # expanded by the script that is written
   printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *"| add") %s ;; esac; done\nexec "%s" "$@"\n' "$how" "$REAL_JQ" > "$TMP/bin/jq"
   OUT="$(PATH="$TMP/bin:$PATH" bash "$SCRIPT" apply fip 2>&1 </dev/null)"; RC=$?
-  is "a jq that says nothing ($how) is a failure" 1 "$RC"
-  is "a jq that says nothing ($how): the file stays" '{"theme":"dark"}' "$(cat "$(file fip)")"
+  is "a jq that does it wrong ($how) is a failure" 1 "$RC"
+  is "a jq that does it wrong ($how): the file stays" '{"theme":"dark"}' "$(cat "$(file fip)")"
 done
 
 # ── The language on a Mac ─────────────────────────────────────────────────────
@@ -386,6 +398,12 @@ for c in "apply" "revoke" "apply nosuch" "revoke nosuch" "status nosuch" "apply 
   # shellcheck disable=SC2086  # the words of the command
   run $c
   is "'$c' is refused" 1 "$RC"
+done
+# A name that is none is refused as that, also where such a folder is.
+mkdir "$GDIR/host" "$HOME/x"
+for g in host ../x; do
+  run apply "$g"; is "'$g' is no group, although there is a folder" 1 "$RC"
+  is "  and gets nothing" "" "$(ls -A "$GDIR/$g")"
 done
 run apply nosuch
 has "a group that is not there is named" "$OUT" 'no group "nosuch"'

@@ -81,11 +81,12 @@ fix="" off="" other="" only=""                 # what look() found: state's four
 # look <file>: whether the fix is in these settings. 1, and why, where that cannot be told.
 look() {
   local out
+  local -a lines=()
   jq -s -e 'length == 1' < "$1" >/dev/null 2>&1 || { why="settings.json is not valid JSON"; return 1; }
   { out="$(fix_jq state "$1" -r)"; } 2>/dev/null \
     || { why="settings.json does not have the form that Claude Code writes"; return 1; }
-  { read -r fix; read -r off; read -r other; IFS= read -r -d '' only || true; } <<< "$out"
-  only="${only%$'\n'}"
+  mapfile -t lines <<< "$out"
+  fix="${lines[0]}" off="${lines[1]}" other="${lines[2]}" only="${lines[*]:3}"
 }
 
 folder="" settings="" perms=""                 # a group's .claude, its settings.json, and that one's mode
