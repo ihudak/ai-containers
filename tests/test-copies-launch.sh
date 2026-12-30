@@ -2637,7 +2637,7 @@ case_vol_workdir() {
   has_not "vol_workdir: nothing of the original" ai-containers-repo-lib "$DEV/lib"
   is "vol_workdir: the library is asked with the base and the place" "1 lib ai-containers-repo-lib /workspace/lib-1" "$(cat "$FAKE/ensured")"
   says_once "vol_workdir: it is said" "COPIES: set 1, new: lib in a Docker volume ("
-  says "vol_workdir: and where it is" "REPO: /workspace/lib-1  (copy in set 1, volume $vol)"
+  says "vol_workdir: and where it is" "REPO: /workspace/lib-1  (copy of volume ai-containers-repo-lib, in set 1: volume $vol)"
   silent_on "vol_workdir: and not that the original is attached" "shared base volume"
   unchanged "vol_workdir: the folder that it was added from is as it was" "$DEV/lib"
   is "vol_workdir: nobody has the set after that" "" "$(held bookstore)"
@@ -2735,6 +2735,7 @@ case_vol_not_made() {
     launch SANDBOX_COPIES=on restricted @lib
     refused "vol_not_made: status $n ends the launch, and nobody gets the original" "ERROR: it could not be made"
     is "vol_not_made: and nobody has the set" "1 " "$RC $(held bookstore)"
+    silent_on "vol_not_made: and it goes no further" "HINT:"
   done
   echo 'return 143' > "$FAKE/ensure"; launch SANDBOX_COPIES=on restricted @lib
   refused "vol_not_made: a signal" "the copying of @lib was stopped by a signal (status 143)"; is "vol_not_made: the launch ends with it" 143 "$RC"
@@ -2758,20 +2759,22 @@ case_vol_settings() {
     launch SANDBOX_COPIES=on restricted @lib
     refused "vol_settings: an entry that leads elsewhere: $n" "have an entry that none of its kind has" "refusing the launch" "./copies.sh rm 1"
   done
-  for n in config hooks commondir config.worktree; do
+  sub() { mkdir -p "$own/modules/sub/hooks"; printf '[core]\n' > "$own/modules/sub/config"; printf './\n' > "$own/modules/sub/commondir"; : > "$own/modules/sub/config.worktree"; }
+  sub
+  for n in config hooks commondir config.worktree modules/sub/{config,hooks,commondir,config.worktree}; do
     printf 'for i in "${!COPIES_SETTINGS[@]}"; do [[ "${COPIES_SETTINGS[i]}" != %s ]] || unset "COPIES_SETTINGS[i]" "COPIES_SETTINGS[i-1]"; done; COPIES_SETTINGS=("${COPIES_SETTINGS[@]}")\n' "$n" > "$FAKE/settings"
     launch SANDBOX_COPIES=on restricted @lib
     refused "vol_settings: without $n" "the settings and hooks for the copy of @lib lack $n"
   done
   echo 'return 1' > "$FAKE/settings"; launch SANDBOX_COPIES=on restricted @lib; refused "vol_settings: the library says they are not as they were made"
-  rm "$FAKE/settings"; mkdir -p "$own/modules/sub"; printf '[core]\n' > "$own/modules/sub/config"
+  rm "$FAKE/settings"
   # The container compares what is mounted with this list.
   cat > "$FAKE/session" <<SESSION
 sed -n 's#:/run/ai-launcher:ro\$##p' "$FAKE/run" | while read -r d; do tr '\0' '\n' < "\$d/manifest"; done > "$TMP/manifest"
 SESSION
   launch SANDBOX_COPIES=on restricted @lib; rm "$FAKE/session"
-  has "vol_settings: a submodule's too" "$own/modules/sub/config:/workspace/lib-1/.git/modules/sub/config:ro"
-  is "vol_settings: each is on the list that the container checks its mounts by" "commondir config config.worktree hooks modules/sub/config" \
+  has "vol_settings: a submodule's too" "$own/modules/sub/config:/workspace/lib-1/.git/modules/sub/config:ro" "$own/modules/sub/hooks:/workspace/lib-1/.git/modules/sub/hooks:ro"
+  is "vol_settings: each is on the list that the container checks its mounts by" "commondir config config.worktree hooks modules/sub/commondir modules/sub/config modules/sub/config.worktree modules/sub/hooks" \
     "$(sed -n 's#^/workspace/lib-1/.git/##p' "$TMP/manifest" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 }
 case_vol_gone() {

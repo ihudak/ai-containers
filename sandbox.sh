@@ -12372,11 +12372,13 @@ _launch_copies_make_vol() {
 # _launch_copies_vol_settings <name> <1 where the copy was made now>: what is mounted read-only over
 # the copy's own settings and hooks, into _vol_ro: files that were made for it, beside the set's
 # records, where no container can write. A line that led elsewhere would show this one any file of
-# the host's, so each has to be of the form that those have; and the four of the repository itself
-# have to be there, or the next container's git would run what the last one left in them.
+# the host's, so each has to be of the form that those have; and all four have to be there, of the
+# repository itself and of each submodule that has one of them, or the next container's git would run
+# what the last one left in the one that is missing.
 _launch_copies_vol_settings() {
-  local name="$1" i from place dir="" need base="$COPIES_PROJECT/.sets/$_launch_set/container/${_vol_name[$1]}"
-  local -A seen=()
+  local name="$1" i from place dir="" need at base="$COPIES_PROJECT/.sets/$_launch_set/container/${_vol_name[$1]}"
+  # By git directory: "/", and "/modules/<submodule>/" for each.
+  local -A seen=() gits=([/]=1)
   copies_settings "$_launch_set" "${_vol_name[$name]}" || exit 1
   for (( i = 0; i + 1 < ${#COPIES_SETTINGS[@]}; i += 2 )); do
     from="${COPIES_SETTINGS[i]}" place="${COPIES_SETTINGS[i+1]}"
@@ -12386,7 +12388,7 @@ _launch_copies_vol_settings() {
       _launch_copies_another
       exit 1
     fi
-    seen[$place]=1
+    at="/$place"; seen[$place]=1 gits["${at%/*}/"]=1
     _vol_ro+=("$dir/${from##*/}" "${_vol_at[$name]}/.git/$place")
     if [[ -n "$2" && "$place" == *config ]] && ! _git_reported "$dir"; then
       need="${place#modules/}" need="the submodule ${need%/config} of @$name"
@@ -12394,11 +12396,14 @@ _launch_copies_vol_settings() {
       _git_report_once "$dir" "$need" "was copied for this container" ""
     fi
   done
-  for need in config hooks commondir config.worktree; do
-    [[ -z "${seen[$need]:-}" ]] || continue
-    printf 'ERROR: the settings and hooks for the copy of @%s lack %s; refusing the launch.\n' "$name" "$need" >&2
-    _launch_copies_another
-    exit 1
+  for at in "${!gits[@]}"; do
+    for need in config hooks commondir config.worktree; do
+      need="${at#/}$need"
+      [[ -z "${seen[$need]:-}" ]] || continue
+      printf 'ERROR: the settings and hooks for the copy of @%s lack %s; refusing the launch.\n' "$name" "$need" >&2
+      _launch_copies_another
+      exit 1
+    done
   done
 }
 # _launch_copies_vols_there: right before docker run, whether each volume of a copy still is: -v would
@@ -12513,7 +12518,7 @@ _launch_copies_mount() {
     at="${_vol_at[$name]}"
     repos_used["${at#/workspace/}"]="${repos_used["${at#/workspace/}"]:-a copy}"
     mounted+="${mounted:+$'\n'}$at"
-    repo_lines+=("" "REPO: $at  (copy in set $_launch_set, volume ${_vol_to[$name]})")
+    repo_lines+=("" "REPO: $at  (copy of volume $(repo_volume_name "$name"), in set $_launch_set: volume ${_vol_to[$name]})")
   done
   _copies_env=(-e "AI_CONTAINER_COPIES=$mounted")
   for i in "${!_copied_to[@]}"; do

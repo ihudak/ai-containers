@@ -37,11 +37,14 @@ copies_volume() {
   docker volume inspect "$COPIES_VOLUME" >/dev/null 2>&1 || return 4
 }
 copies_settings() {
-  local own="$COPIES_PROJECT/.sets/$1/container/$2" f
+  local own="$COPIES_PROJECT/.sets/$1/container/$2" f at
   COPIES_SETTINGS=()
   [[ "${_standin_seen:-}" == "$1 $2" ]] || return 1       # after copies_ensure_repo, in the same process
-  for f in config hooks commondir config.worktree; do COPIES_SETTINGS+=("$own/$f" "$f"); done
-  [[ ! -d "$own/modules" ]] || while IFS= read -r f; do COPIES_SETTINGS+=("$f" "${f#"$own"/}"); done < <(find "$own/modules" -name config -type f)
+  # Four for the repository, and four for each submodule.
+  while IFS= read -r at; do
+    at="${at%config}"
+    for f in config hooks commondir config.worktree; do COPIES_SETTINGS+=("$at$f" "${at#"$own"/}$f"); done
+  done < <(printf '%s\n' "$own/config"; [[ ! -d "$own/modules" ]] || find "$own/modules" -name config -type f)
   if [[ -e "$FAKE/settings" ]]; then eval "$(cat "$FAKE/settings")"; fi
 }
 copies_volumes_of() { COPIES_VOLUMES=(); }
