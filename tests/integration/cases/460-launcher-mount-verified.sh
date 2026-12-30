@@ -15,8 +15,10 @@
 # The check rests on the launcher knowing the device:inode a container sees.
 # Linux engines keep the host's across a bind mount; file-sharing layers (macOS
 # Docker Desktop, Colima) do not. On Colima the launcher asks Colima's VM, which
-# reports what the containers see (PLAT-3); where nothing does, the guard is
-# designed to step aside with a one-line NOTE rather than refuse every launch. So
+# reports what the containers see (PLAT-3). Where nothing does, the launch goes by
+# the times when each source was made and last changed; where those do not arrive
+# either, the guard is designed to step aside with a one-line NOTE rather than
+# refuse every launch. So
 # the case first PROBES which kind of host this is and asserts the behaviour that
 # host must have — every branch is a real assertion, none a skip, but for the
 # one check of the recorded host paths, which only a host of the first kind
@@ -27,6 +29,10 @@
 #                a wrong anchor notes and proceeds. The working directory and
 #                the EXTRA_MOUNTS entry are in the manifest, with the ids the
 #                container sees.
+#   by times:    the ids do not survive, but the times do (Docker Desktop on a
+#                Mac, where nobody has run this yet): a real launch verifies (no
+#                NOTE). The crafted lists of times are tried on every host where
+#                times arrive.
 #   not:         a real launch comes up and NOTEs; a crafted mismatch is NOT
 #                refused (nothing here can be verified, and a launch must not be
 #                blocked for it).
@@ -61,6 +67,12 @@ ctr="$(docker run --rm --label "$IT_LABEL" ${IT_SELINUX_OPT:+"$IT_SELINUX_OPT"} 
 if [[ -n "$ctr" && "$ctr" == "$(host_id "$probe")" ]]; then preserving=1; id_of() { host_id "$1"; }
 elif [[ -n "$ctr" && "$ctr" == "$(vm_id "$probe")" ]]; then preserving=1; id_of() { vm_id "$1"; }
 else preserving=0; id_of() { host_id "$1"; }; fi
+# Whether the times when a folder was made and last changed arrive, to the nanosecond: then the entrypoint
+# goes by those where the numbers do not (Docker Desktop on a Mac).
+times_id() { LC_ALL=C stat -c '%.9W %.9Z' "$1" 2>/dev/null || LC_ALL=C stat -f '%.9FB %.9Fc' "$1"; }
+times_here=0; t="$(times_id "$probe")"
+[[ ! "$t" =~ ^[1-9][0-9]*\.[0-9]{9}\ [1-9][0-9]*\.[0-9]{9}$ ]] \
+  || [[ "$(docker run --rm --label "$IT_LABEL" ${IT_SELINUX_OPT:+"$IT_SELINUX_OPT"} -v "$probe:/p:ro" --entrypoint stat "$IT_IMAGE" -c '%.9W %.9Z' /p 2>/dev/null)" != "$t" ]] || times_here=1
 printf '     (this daemon %s device:inode across a bind mount%s)\n' \
   "$([[ "$ctr" == "$(host_id "$probe")" ]] && echo preserves || echo does NOT preserve)" \
   "$([[ "$preserving" == 1 && "$ctr" != "$(host_id "$probe")" ]] && echo "; Colima's VM reports them")"
@@ -110,6 +122,10 @@ if [[ "$preserving" == 1 ]]; then
   [[ "$noted" == 0 ]] \
     && pass "the guard is active here: the launch verified its mounts (no NOTE)" \
     || fail "the guard is active here: the launch verified its mounts — it NOTEd a skip instead"
+elif (( times_here )); then
+  [[ "$noted" == 0 ]] \
+    && pass "the guard is active here by the times of the mounts: the launch verified them (no NOTE)" \
+    || fail "the times of a folder reach a container here, so the launch must verify its mounts by them — it NOTEd a skip instead"
 else
   [[ "$noted" == 1 ]] \
     && pass "the guard steps aside here, and the launch says so in one NOTE" \
@@ -163,58 +179,68 @@ else
   fail "the skip path notes and does not refuse (out: $(tr '\n' ' ' <<<"$out"))"
 fi
 
-# ── the numbers do not survive, but the time when a folder was made does ──────
-# So with Docker Desktop on a Mac (as far as anybody could say without one) and with Colima: then each
-# mount goes by that time (entrypoint.sh: `verify_launcher_mounts()`, the file `born`). The anchor here is
-# a wrong one, as if it had not survived, so that it is tried on every host, a Linux engine too.
-born_id() { LC_ALL=C stat -c '%.9W' "$1" 2>/dev/null || LC_ALL=C stat -f '%.9FB' "$1"; }
-born_run() {   # <how many seconds the entry's time is off>
-  local vr="$d/vb$RANDOM" dd="$d/db$RANDOM" t rc out; mkdir -p "$vr" "$dd"
-  t="$(born_id "$dd")"; t="$(( ${t%.*} + $1 )).${t#*.}"
+# ── the numbers do not survive, but the times do ──────────────────────────────
+# So with Colima, and with Docker Desktop on a Mac as far as anybody could say without one: then each mount
+# goes by its last change, or by when it was made (entrypoint.sh: `verify_launcher_mounts()`, the list
+# `times`). The anchor here is a wrong one, as if it had not survived, so that it is tried on every host, a
+# Linux engine too.
+times_run() {   # <seconds its last change is off> <seconds its making is off> [<a command between the list and the start>]
+  local vr="$d/vt$RANDOM" dd="$d/dt$RANDOM" t rc out; mkdir -p "$dd"; sleep 0.1; mkdir -p "$vr"
   printf '0\0000\0/workspace/dd\0' > "$vr/manifest"
-  printf '%s\0' "$(born_id "$vr")" "$t" /workspace/dd > "$vr/born"
+  t="$(times_id "$dd")"; set -- "$(off_by "${t% *}" "$2")" "$(off_by "${t#* }" "$1")" "${3:-:}"
+  t="$(times_id "$vr")"; out="$(times_id "$vr/manifest")"
+  printf '%s\0' "${t% *}" "${out#* }" "$1" "$2" /workspace/dd > "$vr/times"
+  ( cd "$dd" && eval "$3" )
   out="$(docker run --rm --label "$IT_LABEL" ${IT_SELINUX_OPT:+"$IT_SELINUX_OPT"} \
     -e DEV_CONTAINER_MODE=open -e SANDBOX_UID="$IT_LAUNCH_UID" -e SANDBOX_GID="$IT_LAUNCH_GID" \
     -e SANDBOX_USER=tester -e SANDBOX_GROUP=tester -e AI_LAUNCHER_ANCHOR=999999:999999 \
     -v "$vr:/run/ai-launcher:ro" -v "$dd:/workspace/dd" "$IT_IMAGE" 2>&1 </dev/null)"; rc=$?
   printf '%s\n%s' "$rc" "$out"
 }
-if [[ ! "$(born_id "$d")" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]]; then
-  printf '     (this disk does not say when a folder was made: nothing to try here)\n'
+off_by() { printf '%s.%s' "$(( ${1%.*} + $2 ))" "${1#*.}"; }
+if (( ! times_here )); then
+  printf '     (no times reach a container from here to the nanosecond: nothing to try)\n'
 else
-  res="$(born_run 0)"; out="${res#*$'\n'}"
-  if [[ "$out" != *'is not the directory it was checked as'* && "$out" != *'does not preserve device/inode'* ]]; then
-    pass "the time when a folder was made reaches the container to the nanosecond, and the mount is verified by it"
-  else
-    fail "a mount verified by when it was made (out: $(tr '\n' ' ' <<<"$out"))"
-  fi
-  res="$(born_run 60)"; rc="${res%%$'\n'*}"; out="${res#*$'\n'}"
-  if [[ "$rc" -ne 0 && "$out" == *'/workspace/dd is not the directory it was checked as (expected made at '* && "$out" == *'refusing to'* ]]; then
-    pass "a folder made at another time refuses the launch, naming it"
-  else
-    fail "a folder made at another time refuses the launch (rc=$rc, out: $(tr '\n' ' ' <<<"$out"))"
-  fi
+  while IFS='|' read -r what o1 o2 cmd; do
+    res="$(times_run "$o1" "$o2" "$cmd")"; rc="${res%%$'\n'*}"; out="${res#*$'\n'}"
+    [[ "$rc" == 0 && "$out" != *'is not the directory it was checked as'* && "$out" != *'does not preserve device/inode'* ]] \
+      && pass "by its times a mount is verified: $what" || fail "by its times a mount is verified: $what (rc=$rc, out: $(tr '\n' ' ' <<<"$out"))"
+  done <<'GOOD'
+the last change and the making are what was written down|0|0|
+the last change is|0|60|
+made then, and changed after the launch began|0|0|touch new
+GOOD
+  # The second: another folder can have been made at that time, but nobody can have it changed since.
+  while IFS='|' read -r what o1 o2; do
+    res="$(times_run "$o1" "$o2")"; rc="${res%%$'\n'*}"; out="${res#*$'\n'}"
+    [[ "$rc" != 0 && "$out" == *'/workspace/dd is not the directory it was checked as (expected made '*'refusing to'* ]] \
+      && pass "by its times a mount refuses the launch, and is named: $what" || fail "by its times a mount refuses the launch: $what (rc=$rc, out: $(tr '\n' ' ' <<<"$out"))"
+  done <<'BAD'
+another last change, and another making|60|60
+another last change, before the launch began|60|0
+BAD
 fi
 # A real launch that goes this way: on a Mac with Colima, whose machine this launch is not told of, as it
 # would find nothing to ask with Docker Desktop.
 if [[ -n "$colima_prof" ]]; then
-  export EXTRA_MOUNTS="$grp" IT_KEEP_MANIFEST="$d/times"
   # With a repository, of whose .git single files are mounted, too.
   git -c init.defaultBranch=main init -q "$grp/repo" || fail "no repository could be made in $grp"
+  export EXTRA_MOUNTS="$grp" IT_KEEP_MANIFEST="$d/kept"
   colima_was="$IT_COLIMA_HOME" IT_COLIMA_HOME="$d/no-colima"
   if launcher_up open "$grp/proj"; then
     logs="$(docker logs "$IT_CID" 2>&1)"
     [[ "$logs" != *'does not preserve device/inode'* && "$logs" != *'not verified against'* ]] \
-      && pass "a launch on a Mac that cannot ask Docker's machine verifies its mounts by when they were made (no NOTE)" \
+      && pass "a launch on a Mac that cannot ask Docker's machine verifies its mounts by their times (no NOTE)" \
       || fail "a launch on a Mac by the times (NOTE: $(grep -F NOTE <<<"$logs" | tr '\n' ' '))"
-    # The list of that launch, against what this container sees at each destination.
+    # The list of that launch, against what this container sees at each destination. The container can have
+    # changed a folder by now, so the time of the making is what is compared here.
     n=0 miss="" files=0
-    { IFS= read -r -d '' t
-      while IFS= read -r -d '' t && IFS= read -r -d '' mdst; do
+    { IFS= read -r -d '' t; IFS= read -r -d '' t
+      while IFS= read -r -d '' t && IFS= read -r -d '' _ && IFS= read -r -d '' mdst; do
         n=$((n + 1)); got="$(docker exec -u 0 "$IT_CID" stat -c '%.9W' "$mdst" 2>/dev/null </dev/null)"
         [[ "$got" == "$t" ]] || miss+=" $mdst($t, seen $got)"
         [[ "$mdst" != /workspace/grp/repo/.git/config ]] || files=1
-      done; } < "$d/times.born"
+      done; } < "$d/kept.times"
     [[ "$files" == 1 && -z "$miss" ]] && pass "each of its $n mounts, a repository's config among them, has in the container the time that the launch wrote down" \
       || fail "the times of a launch ($n mounts, the config among them: $files; other ones:$miss)"
     sandbox_down "$IT_CID"

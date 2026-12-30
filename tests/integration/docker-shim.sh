@@ -114,17 +114,17 @@ case "${1:-}" in
           # sandbox.sh removes that directory when it exits, which is as soon as
           # this returns, so a case cannot read the manifest in the container.
           # One that asserts what the launcher recorded names a file to keep it
-          # in (case 460, LNCH-27); the list of creation times beside it, where there is one.
+          # in (case 460, LNCH-27); the list of times beside it, where there is one.
           if [[ -n "${IT_KEEP_MANIFEST:-}" ]]; then
             cp -- "${a%:/run/ai-launcher*}/manifest" "$IT_KEEP_MANIFEST"
-            [[ ! -e "${a%:/run/ai-launcher*}/born" ]] || cp -- "${a%:/run/ai-launcher*}/born" "$IT_KEEP_MANIFEST.born"
+            [[ ! -e "${a%:/run/ai-launcher*}/times" ]] || cp -- "${a%:/run/ai-launcher*}/times" "$IT_KEEP_MANIFEST.times"
           fi
         elif [[ "$a" == *'"destination=/run/ai-launcher"'* ]]; then
           verify=1
           if [[ -n "${IT_KEEP_MANIFEST:-}" ]]; then
             vd="${a#*\"source=}"; vd="${vd%\",\"destination=/run/ai-launcher\"*}"; vd="${vd//\"\"/\"}"
             cp -- "$vd/manifest" "$IT_KEEP_MANIFEST"
-            [[ ! -e "$vd/born" ]] || cp -- "$vd/born" "$IT_KEEP_MANIFEST.born"
+            [[ ! -e "$vd/times" ]] || cp -- "$vd/times" "$IT_KEEP_MANIFEST.times"
           fi
         fi
         if [[ "$a" != "-it" && "$a" != "-ti" ]]; then args+=("$a")

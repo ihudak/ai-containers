@@ -18,13 +18,21 @@ ERROR: /workspace/bookstore is not the directory it was checked as (expected …
 
 **If other containers run,** stop those that can write to this folder, or to a folder above it. Then launch again. If it is refused again, look at the path in the message on your machine: is there a link that you did not make?
 
-**If no other container runs, and the message says `made at`,** you probably have Docker Desktop on a Mac. There the check goes by the time when each folder was made. Docker Desktop has several ways to share folders with a container, and one that copies the folder (*Synchronized file shares*) gives it a new time. Then each launch is refused, although nothing is wrong. Leave this check out on this machine: write this line into `.ai-containers/sandbox.local.env`:
+**If no other container runs, and the message says `expected made …, changed …`,** you are on a Mac, and the check goes by the times when each folder was made and last changed. Try these steps, one after the other, and launch again after each:
 
-```
-SANDBOX_MOUNT_TIME_CHECK=off
-```
+1. Wait some seconds. Docker sees a change on your Mac a little later.
+2. Restart Docker Desktop. It remembers when a folder was made, also when that time has changed meanwhile.
+3. Leave this check out on this machine. Write this line into `.ai-containers/sandbox.local.env`:
 
-The container then starts with a `NOTE:` that its mounts are not verified. Please report it, with the way of file sharing that you use (Docker Desktop, Settings, General).
+   ```
+   SANDBOX_MOUNT_TIME_CHECK=off
+   ```
+
+   The container then starts with a `NOTE:` that its mounts are not verified.
+
+Step 3 can be necessary with *Synchronized file shares* (Docker Desktop, Settings, Resources, File sharing), which gives the container a copy of the folder with times of its own. Nobody of us has Docker Desktop on a Mac, so please report it if you need step 3, and say how your folders are shared.
+
+**If the launch itself says `is no longer what was checked`, on a Mac, and no other container runs,** look at the path in the message. Is it spelled exactly as on your disk, with the same capital letters? If so, step 3 helps here, too. Please report it.
 
 **On Windows with WSL,** see [Empty folders in `.git` with Docker Desktop and WSL](security.md#empty-folders-in-git-with-docker-desktop-and-wsl).
 

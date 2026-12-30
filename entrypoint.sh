@@ -491,12 +491,21 @@ apply_discovery_firewall() {
 # The verify directory is itself the anchor: AI_LAUNCHER_ANCHOR is its own
 # device:inode as sandbox.sh saw it. If that does not survive the mount, this
 # filesystem does not preserve device:inode across a bind (the file sharing of a
-# Mac does not). Then each mount is checked by when it was made, if that time
-# survives, to the nanosecond: /run/ai-launcher/born says it of the verify
-# directory first, and then of each destination. Whoever puts another folder in
-# the place of one would have to know that time of the other. If it does not
-# survive either, no mount here can be checked — say so and skip, rather than
-# refuse every launch. Nothing an agent writes can reach this: the
+# Mac does not). Then each mount is checked by its times, if those survive, to
+# the nanosecond, which the verify directory's own and the manifest's show:
+# /run/ai-launcher/times. One is what the launch looked at when
+#   - its last change (ctime) is the one written down. Nobody can set that; or
+#   - it was made when it says there, AND was changed after this launch began: an
+#     honest folder in which somebody makes a file meanwhile.
+# Not by when it was made alone: on a Mac an older date given to a folder takes
+# its creation time back, from a container, too (measured on Colima). A container
+# could read that time of a folder that it has read-only, give it to one of its
+# own, and have the read-only one mounted in its place. But it cannot change what
+# it only reads. What this does not see: another folder that the container can
+# write. And Docker's machine keeps a creation time that it has once read, so an
+# honest folder can show an old one; its last change arrives, up to a second
+# late, so there is a second look before a refusal. If the times do not survive,
+# no mount here can be checked — say so and skip, rather than refuse every launch. Nothing an agent writes can reach this: the
 # manifest and the anchor come from sandbox.sh's own -v/-e, not container.env.
 verify_launcher_mounts() {
   [[ -n "${AI_LAUNCHER_ANCHOR:-}" ]] || return 0
@@ -512,12 +521,12 @@ verify_launcher_mounts() {
     printf 'NOTE: launcher mounts are not verified against a concurrent-container swap: /run/ai-launcher/manifest cannot be read (on an SELinux host with SELINUX_LABEL=keep, label ~/.ai-containers for containers; see docs/troubleshooting.md).\n' >&2
     return 0
   fi
-  local got dev ino dst shown bad=0 by="" want untold=0
+  local got dev ino dst shown bad=0 by="" want untold=0 began="" listed="" made changed again waited=""
   got="$(stat -c '%d:%i' /run/ai-launcher 2>/dev/null || true)"
-  if [[ "$got" != "$AI_LAUNCHER_ANCHOR" && -r /run/ai-launcher/born ]]; then
-    IFS= read -r -d '' want < /run/ai-launcher/born || want=""
-    got="$(LC_ALL=C stat -c '%.9W' /run/ai-launcher 2>/dev/null || true)"
-    if [[ -n "$want" && "$got" == "$want" ]]; then by=born; fi
+  if [[ "$got" != "$AI_LAUNCHER_ANCHOR" && -r /run/ai-launcher/times ]]; then
+    { IFS= read -r -d '' began && IFS= read -r -d '' listed || began=""; } < /run/ai-launcher/times
+    got="$(LC_ALL=C stat -c '%.9W' /run/ai-launcher 2>/dev/null || true) $(LC_ALL=C stat -c '%.9Z' /run/ai-launcher/manifest 2>/dev/null || true)"
+    if [[ "$began $listed" =~ ^[1-9][0-9]*\.[0-9]{9}\ [1-9][0-9]*\.[0-9]{9}$ && "$got" == "$began $listed" ]]; then by="times"; fi
   elif [[ "$got" == "$AI_LAUNCHER_ANCHOR" ]]; then by=numbers; fi
   if [[ -z "$by" ]]; then
     # Nothing to act on there: one line, not an alarm people learn to skip.
@@ -525,16 +534,22 @@ verify_launcher_mounts() {
     return 0
   fi
   {
-  [[ "$by" == numbers ]] || IFS= read -r -d '' want   # the verify directory's own, which held
+  [[ "$by" == numbers ]] || { IFS= read -r -d '' want; IFS= read -r -d '' want; }   # the two that held
   while :; do
     if [[ "$by" == numbers ]]; then
       IFS= read -r -d '' dev && IFS= read -r -d '' ino && IFS= read -r -d '' dst || break
       want="$dev:$ino"; got="$(stat -c '%d:%i' "$dst" 2>/dev/null || true)"
     else
-      IFS= read -r -d '' want && IFS= read -r -d '' dst || break
-      if [[ "$want" == - ]]; then untold=$((untold + 1)); continue; fi
-      got="$(LC_ALL=C stat -c '%.9W' "$dst" 2>/dev/null || true)"
-      want="made at $want"; got="${got:+made at $got}"
+      IFS= read -r -d '' made && IFS= read -r -d '' changed && IFS= read -r -d '' dst || break
+      if [[ "$changed" == - ]]; then untold=$((untold + 1)); continue; fi
+      want="made $made, changed $changed"
+      for again in 1 ""; do
+        got="$(LC_ALL=C stat -c 'made %.9W, changed %.9Z' "$dst" 2>/dev/null || true)"
+        # The digits of a time as one number, to compare two.
+        if [[ "$got" == *", changed $changed" ]] \
+           || [[ "$got" =~ ^"made $made, changed "([1-9][0-9]*)\.([0-9]{9})$ && "${BASH_REMATCH[1]}${BASH_REMATCH[2]}" -gt "${began/./}" ]]; then got="$want"; break; fi
+        [[ -z "$again" || -n "$waited" ]] || { sleep 2; waited=1; }   # once for all of them
+      done
     fi
     if [[ "$got" != "$want" ]]; then
       # A destination holds directory names the agent chose, and this goes to
@@ -547,17 +562,17 @@ verify_launcher_mounts() {
       bad=1
     fi
   done
-  } < "/run/ai-launcher/$([[ "$by" == numbers ]] && echo manifest || echo born)"
+  } < "/run/ai-launcher/$([[ "$by" == numbers ]] && echo manifest || echo times)"
   if (( untold )); then
-    printf 'NOTE: %s of the launcher mounts are not verified against a concurrent-container swap: the disk they are on does not say when a folder was made.\n' "$untold" >&2
+    printf 'NOTE: %s of the launcher mounts are not verified against a concurrent-container swap: their disk does not say when a folder was last changed.\n' "$untold" >&2
   fi
   if (( bad )); then
     printf 'ERROR: a launcher mount changed between the host scan and the mount — refusing to\n' >&2
     printf '       start. A container already running on an overlapping tree may have swapped\n' >&2
     printf '       it. Stop other containers on this workspace and relaunch.\n' >&2
-    if [[ "$by" == born ]]; then
-      printf '       If no other container runs and it is refused again: this Docker may not pass on when a\n' >&2
-      printf '       folder was made. SANDBOX_MOUNT_TIME_CHECK=off in sandbox.local.env leaves that check out\n' >&2
+    if [[ "$by" == times ]]; then
+      printf '       If no other container runs and it is refused again, restart Docker. If that does not help,\n' >&2
+      printf '       SANDBOX_MOUNT_TIME_CHECK=off in sandbox.local.env leaves this check out\n' >&2
       printf '       (docs/troubleshooting.md, "is not the directory it was checked as").\n' >&2
     fi
     # Docker Desktop in WSL keeps where a path led when it first saw it, until it is restarted.

@@ -219,7 +219,7 @@ _src_another() {
 # cannot see. The run's own folder tells which of the two holds. It says that it could compare
 # with /own/same, but not by a whole second, which another folder can have as well (a Mac sets the time back with an
 # older date); with /own/began that it goes on to copy. 94: another one, and nothing was copied. On one line, as what comes behind it is.
-_seed_same_prog='is() { stat -c "$1" "$2" 2>/dev/null; }; how="%d %i" own="$AI_OWN_ID" src="$AI_SRC_ID"; if [ -z "$own" ] || [ "$(is "$how" /own)" != "$own" ]; then how=%.9W own="$AI_OWN_BORN" src="$AI_SRC_BORN"; fi; if [ -n "$own" ] && [ -n "$src" ] && [ "$(is "$how" /own)" = "$own" ]; then if [ "$(is "$how" /src)" != "$src" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so with Docker Desktop, restart that." >&2; exit 94; fi; case "$src" in *.000000000) ;; *) : > /own/same ;; esac; fi; : > /own/began; '
+_seed_same_prog='is() { stat -c "$1" "$2" 2>/dev/null; }; how="%d %i" own="$AI_OWN_ID" src="$AI_SRC_ID"; if [ -z "$own" ] || [ "$(is "$how" /own)" != "$own" ]; then how=%.9W own="$AI_OWN_BORN" src="$AI_SRC_BORN"; fi; if [ -n "$own" ] && [ -n "$src" ] && [ "$(is "$how" /own)" = "$own" ]; then if [ "$(is "$how" /src)" != "$src" ]; then echo "ERROR: docker shows another folder than the source that was looked at, so nothing is copied. Try again; if it stays so, restart Docker (Docker Desktop, Colima)." >&2; exit 94; fi; case "$src" in *.000000000) ;; *) : > /own/same ;; esac; fi; : > /own/began; '
 _src_copy() {
   _src_for="$1" _src_name="$2" _src_vol="$3" _src_path="$4"
   local prog="$5" own_id own_born src_born; shift 5

@@ -113,7 +113,7 @@ env_key_portable() {
 # (where the copies of your repositories are made, and removed), SANDBOX_COPIES_WALL
 # (whether what makes them is confined), SANDBOX_COPIES_MINUTES (how long that may take on
 # this machine), SANDBOX_MOUNT_TIME_CHECK (whether a container on this machine checks its mounts by
-# when they were made), SANDBOX_CONF (a per-invocation override: it is read before these files load).
+# their times), SANDBOX_CONF (a per-invocation override: it is read before these files load).
 env_key_machine_only() {
   case "$1" in
     EXTRA_MOUNTS|VAULT_PATH|SPECS_PATH|DOCS_PATH|ARCHITECTURE_REPO_PATH|\

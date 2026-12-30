@@ -224,8 +224,8 @@ Environment variables:
                       From sandbox.local.env or your shell, never sandbox.env.
   SANDBOX_MOUNT_TIME_CHECK
                       off, and a container that cannot check its mounts by their numbers
-                      (Docker Desktop on a Mac) does not check them by the time when each
-                      folder was made either (default: on).
+                      (Docker Desktop on a Mac) does not check them by the times when each
+                      folder was made and changed either (default: on).
                       From sandbox.local.env or your shell, never sandbox.env.
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container, instead of
                       <script_dir>/container.env, which can be in git, and of
@@ -9479,16 +9479,22 @@ _launcher_dev_ino() {
   [[ "$out" =~ ^[0-9]+\ [0-9]+$ ]] || return 1
   printf '%s\n' "$out"
 }
-# _launcher_ids <path>: the same, and behind them when it was made, to the nanosecond, from one look:
-# "<dev> <ino> <seconds>.<nanoseconds>", or "-" for a time that the system does not say, or not that
-# exactly (uutils' stat, PLAT-12). The file sharing of a Mac gives a container other device and inode
-# numbers, but this time (measured on Colima 0.10.3, virtiofs, for folders and files).
+# _launcher_ids <path>: the same, and behind them when it was made and when it was last changed (its
+# ctime), from one look: "<dev> <ino> <made> <changed>", each time as <seconds>.<nanoseconds>, or "-"
+# where the system does not say it, or not that exactly (uutils' stat, PLAT-12). The file sharing of a
+# Mac gives a container other device and inode numbers, but these times (measured on Colima 0.10.3,
+# virtiofs, for folders and files).
 _launcher_ids() {
-  local out
-  if (( _launcher_stat_gnu )); then out="$(LC_ALL=C stat -c '%d %i %.9W' "$1" 2>/dev/null)"; else out="$(LC_ALL=C stat -f '%d %i %.9FB' "$1" 2>/dev/null)"; fi
-  if [[ "$out" =~ ^[0-9]+\ [0-9]+\ [1-9][0-9]*\.[0-9]{9}$ ]]; then printf '%s\n' "$out"; return 0; fi
+  local out made changed
+  if (( _launcher_stat_gnu )); then out="$(LC_ALL=C stat -c '%d %i %.9W %.9Z' "$1" 2>/dev/null)"; else out="$(LC_ALL=C stat -f '%d %i %.9FB %.9Fc' "$1" 2>/dev/null)"; fi
+  if [[ "$out" =~ ^([0-9]+\ [0-9]+)\ ([^ ]+)\ ([^ ]+)$ ]]; then
+    out="${BASH_REMATCH[1]}" made="${BASH_REMATCH[2]}" changed="${BASH_REMATCH[3]}"
+    [[ "$made" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]] || made=-
+    [[ "$changed" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]] || changed=-
+    printf '%s %s %s\n' "$out" "$made" "$changed"; return 0
+  fi
   out="$(_launcher_dev_ino "$1")" || return 1
-  printf '%s -\n' "$out"
+  printf '%s - -\n' "$out"
 }
 
 # Colima's file sharing does not keep device:inode across a bind, so the host's
@@ -10945,7 +10951,8 @@ run_container() {
   # exists and refuses to start on a mismatch (entrypoint.sh: verify_launcher_
   # mounts). The verify directory is itself mounted read-only and is the anchor:
   # if its own device:inode does not survive the mount, this filesystem does not
-  # preserve them (some file-sharing layers), and the entrypoint says so and
+  # preserve them (the file sharing of a Mac), and the entrypoint goes by the
+  # times of each source; where those do not survive either, it says so and
   # skips rather than refusing every launch.
   local launcher_verify_flags=() launcher_anchor_env=()
   # Again, just before docker: a FIFO made since the overlay pass (LNCH-11).
@@ -10979,8 +10986,8 @@ run_container() {
           rm -rf "$_old" 2>/dev/null || true
         fi
       done < <(find "$_vroot" -mindepth 1 -maxdepth 1 -type d -name '.verify-*' -mmin +60 -print0 2>/dev/null)
-      local _i _vsrc _vdst _vdev _vino _vborn
-      local -a _vborns=()
+      local _i _vsrc _vdst _vdev _vino _vborn _vchg
+      local -a _vtl=()
       local _vtimes="${SANDBOX_MOUNT_TIME_CHECK:-on}"
       # The read-only FILE binds the git-internals pass made, checked again where
       # their inodes are recorded: a concurrent container could swap one for a
@@ -11016,8 +11023,8 @@ run_container() {
       # entry: a read-only mount you cannot enter is one (GIT-93). One subshell
       # for each parent; the external pwd, which asks the kernel where the held
       # directory is, where bash would print how it got there. On a Mac only where
-      # the entrypoint can go by the creation times; not where Colima's VM gives
-      # the ids: there a hold on the host proves nothing.
+      # the entrypoint can go by the times; not where Colima's VM gives the ids:
+      # there a hold on the host proves nothing.
       local -A _vpar=() _vhid=()
       local -a _vhl=()
       local _vhold=0 _vp _vk _vn _vgot _vj
@@ -11077,31 +11084,35 @@ run_container() {
           printf 'ERROR: %s is no longer what was checked; refusing the launch.\n' "$(_term "$_vsrc")" >&2
           exit 1
         fi
-        _vborn=0
+        _vborn=0 _vchg=0
         if (( _vm_on )); then
           if [[ "${_vm_di[$_vsrc]:-}" =~ ^[0-9]+\ [0-9]+$ ]]; then read -r _vdev _vino <<<"${_vm_di[$_vsrc]}"; else _vdev=0; _vino=0; fi
         elif (( _vhold )); then
-          if [[ ! "${_vhid[$_i]:-}" =~ ^[0-9]+\ [0-9]+\ [-0-9.]+$ ]]; then
+          if [[ ! "${_vhid[$_i]:-}" =~ ^[0-9]+\ [0-9]+\ [-0-9.]+\ [-0-9.]+$ ]]; then
             printf 'ERROR: %s is no longer what was checked; refusing the launch.\n' "$(_term "$_vsrc")" >&2
             printf '       A container already running on an overlapping tree may be changing it.\n' >&2
             printf '       Stop other containers on this workspace and relaunch.\n' >&2
+            [[ "$OSTYPE" != darwin* ]] || printf '       If no other container runs: docs/troubleshooting.md, "is no longer what was checked".\n' >&2
             exit 1
           fi
-          read -r _vdev _vino _vborn <<<"${_vhid[$_i]}"
-        elif read -r _vdev _vino _vborn < <(_launcher_ids "$_vsrc"); then :; else _vdev=0; _vino=0; _vborn=0; fi
+          read -r _vdev _vino _vborn _vchg <<<"${_vhid[$_i]}"
+        elif read -r _vdev _vino _vborn _vchg < <(_launcher_ids "$_vsrc"); then :; else _vdev=0; _vino=0; _vborn=0; _vchg=0; fi
         printf '%s\0%s\0%s\0' "$_vdev" "$_vino" "$_vdst" >> "$_vdir/manifest"
-        _vborns+=("$_vborn" "$_vdst")
+        _vtl+=("$_vborn" "$_vchg" "$_vdst")
       done
       launcher_verify_flags=(); _bind_add launcher_verify_flags "$_vdir" /run/ai-launcher ro "the verify directory"
-      local _adev="" _aino="" _aborn=""
+      local _adev="" _aino="" _aborn="" _achg=""
       if (( _vm_on )); then read -r _adev _aino <<<"${_vm_di[$_vdir]}"
-      else read -r _adev _aino _aborn < <(_launcher_ids "$_vdir") || true; fi
-      # And when each of them was made, for where the numbers do not arrive (Docker Desktop on a Mac):
-      # first this directory itself, then each entry, 0 for one that is not what was judged and - for one
-      # whose system does not say. In a file of its own: an image built before this reads the manifest alone.
-      # Not where this directory's time is a whole second: then nobody could say that it arrives exactly.
-      if [[ "$_vtimes" == on && "$_aborn" =~ ^[1-9][0-9]*\.[0-9]{9}$ && "$_aborn" != *.000000000 ]]; then
-        printf '%s\0' "$_aborn" "${_vborns[@]}" > "$_vdir/born"
+      else read -r _adev _aino _aborn _achg < <(_launcher_ids "$_vdir") || true; fi
+      # And the times of each, for where the numbers do not arrive (Docker Desktop on a Mac): first when
+      # this directory was made, which is also when the look began, and when the manifest was last changed;
+      # then for each entry when it was made, when it was last changed, and where it goes. A - is a time
+      # that the system does not say, and 0 one that could not be read. In a file of its own: an image
+      # built before this reads the manifest alone. None where those first two are whole seconds or not
+      # said: then nobody could tell inside whether times arrive exactly.
+      if [[ "$_vtimes" == on && -n "$_aborn" ]]; then
+        read -r _ _ _ _achg < <(_launcher_ids "$_vdir/manifest") || _achg=-
+        case "$_aborn $_achg" in *-*|*.000000000*) ;; *) printf '%s\0' "$_aborn" "$_achg" "${_vtl[@]}" > "$_vdir/times" ;; esac
       fi
       launcher_anchor_env=(-e "AI_LAUNCHER_ANCHOR=${_adev}:${_aino}")
     else

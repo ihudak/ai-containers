@@ -21,14 +21,14 @@ trap 'rm -rf "$TMP"' EXIT
 
 # The function under test is container code: it runs on Linux and calls GNU
 # `stat -c`. On a BSD host (a Mac running this suite), hand it a `stat` that
-# serves -c by asking the native -f for the same fields (%d, %i, and when it was made), so what is tested
+# serves -c by asking the native -f for the same fields (%d, %i, when it was made and last changed), so what is tested
 # is the function's decision, not the host's userland.
 if [[ "$_P_STAT_GNU" != "1" ]]; then
   REAL_STAT="$(command -v stat)"
   mkdir -p "$TMP/statbin"
   cat > "$TMP/statbin/stat" <<SHIM
 #!/usr/bin/env bash
-if [[ "\$1" == -c ]]; then shift; fmt="\${1//%.9W/%.9FB}"; shift; exec "$REAL_STAT" -f "\$fmt" "\$@"; fi
+if [[ "\$1" == -c ]]; then shift; fmt="\${1//%.9W/%.9FB}"; fmt="\${fmt//%.9Z/%.9Fc}"; shift; exec "$REAL_STAT" -f "\$fmt" "\$@"; fi
 exec "$REAL_STAT" "\$@"
 SHIM
   chmod +x "$TMP/statbin/stat"
@@ -170,77 +170,96 @@ line="$(grep 'is not the directory it was checked as' <<<"$out")"
   && pass "LNCH-33 a mismatched destination is printed with its control characters replaced" \
   || fail "LNCH-33 the destination reached the terminal as it is (got: $(od -c <<<"$line" | head -3 | tr '\n' ' '))"
 
-# 8) Where the numbers do not arrive, as from a Mac, each mount goes by when it was made
-# (/run/ai-launcher/born: the verify directory's own time, then a time and a destination for each).
+# 8) Where the numbers do not arrive, as from a Mac, each mount goes by its times (/run/ai-launcher/times:
+# when the verify directory was made, when the manifest was last changed, and then for each mount when it
+# was made, when it was last changed, and its destination).
 # The manifest here is wrong throughout: nothing may go by it once the anchor's numbers did not arrive.
-born() { LC_ALL=C stat -c '%.9W' "$1"; }
-later() { local s="${1%.*}"; printf '%s.%s' "$(( s + 1 ))" "${1#*.}"; }
-# born_case <the anchor's time> [<time> <destination>]...: with numbers that did not arrive.
-born_case() {
-  local anchor="${ANCHOR:-999999:999999}"
-  printf '0\0000\0%s\0' "$TMP/b/one" > "$RUN/manifest"
-  printf '%s\0' "$@" > "$RUN/born"
+made() { LC_ALL=C stat -c '%.9W' "$1"; }
+changed() { LC_ALL=C stat -c '%.9Z' "$1"; }
+later() { printf '%s.%s' "$(( ${1%.*} + 1 ))" "${1#*.}"; }
+said() { tr '\n' ' ' <<<"$out"; }
+# times_case <began> <listed> [<made> <changed> <destination>]...: with numbers that did not arrive. Every
+# time is asked for in the C locale, or a German one would have a comma in it, and no wait is a real one.
+times_case() {
+  printf '%s\0' "$@" > "$RUN/times"; : > "$TMP/slept"; rm -f "$TMP/late" "$TMP/locale"
   ( set -euo pipefail
     # shellcheck source=/dev/null
     source "$fn"
-    AI_LAUNCHER_ANCHOR="$anchor" verify_launcher_mounts
+    sleep() { printf '%s\n' "$1" >> "$TMP/slept"; }
+    stat() {
+      [[ "$2" == %d:%i || "${LC_ALL:-}" == C ]] || : > "$TMP/locale"
+      # LATE: what is seen of this one at the first look is from before its last change.
+      if [[ "${!#}" == "${LATE:-}" && ! -e "$TMP/late" ]]; then : > "$TMP/late"; printf 'made 1.000000001, changed 1.000000001\n'
+      else command stat "$@"; fi
+    }
+    AI_LAUNCHER_ANCHOR=999999:999999 verify_launcher_mounts
     printf 'rc=%s\n' "$?" ) 2>&1
 }
-said() { tr '\n' ' ' <<<"$out"; }
-rm -rf "$RUN"; mkdir -p "$RUN" "$TMP/b/one" "$TMP/b/two"; : > "$TMP/b/file"
-own="$(born "$RUN")"; one="$(born "$TMP/b/one")"; two="$(born "$TMP/b/two")"; file="$(born "$TMP/b/file")"
-if [[ ! "$own|$one|$two|$file" =~ ^([1-9][0-9]*\.[0-9]{9}\|){3}[1-9][0-9]*\.[0-9]{9}$ ]]; then
-  printf 'SKIP: the checks by creation time: this disk does not say when a folder was made (%s)\n' "$own|$one|$two|$file"
+passes() { [[ "$out" == rc=0 ]] && pass "by the times: $1" || fail "by the times: $1 (got: $(said))"; }   # and with not a word
+refuses() { [[ "$out" == *"ERROR: $2 is not the directory it was checked as (expected made "*'refusing to'* && "$out" != *'rc=0'* ]] && pass "by the times: $1" || fail "by the times: $1 (got: $(said))"; }
+rm -rf "$RUN" "$TMP/b"; mkdir -p "$TMP/b/old"; sleep 0.1; mkdir -p "$RUN"; printf '0\0000\0%s\0' "$TMP/b/one" > "$RUN/manifest"
+mkdir "$TMP/b/one" "$TMP/b/two"; : > "$TMP/b/file"
+B="$TMP/b" began="$(made "$RUN")" listed="$(changed "$RUN/manifest")"
+if [[ ! "$began $listed $(made "$B/old") $(changed "$B/old")" =~ ^([1-9][0-9]*\.[0-9]{9}\ ?){4}$ ]]; then
+  printf 'SKIP: the checks by the times: this disk does not say when a folder was made or changed (%s)\n' "$began $listed"
 else
-  out="$(born_case "$own" "$one" "$TMP/b/one" "$two" "$TMP/b/two" "$file" "$TMP/b/file")"
-  [[ "$out" == rc=0 ]] && pass "by creation time: folders and a file that are what was recorded: the launch goes on, with not a word" \
-    || fail "by creation time: folders and a file that are what was recorded (got: $(said))"
-  out="$(born_case "$own" "$one" "$TMP/b/one" "$(later "$two")" "$TMP/b/two")"; rc=$?
-  [[ "$rc" -ne 0 && "$out" == *"ERROR: $TMP/b/two is not the directory it was checked as (expected made at $(later "$two"), got made at $two)."* \
-     && "$out" == *'refusing to'* && "$out" != *"$TMP/b/one"* && "$out" != *'rc=0'* ]] \
-    && pass "by creation time: another folder refuses the launch, and only that one is named" \
-    || fail "by creation time: another folder refuses the launch (rc=$rc; got: $(said))"
-  [[ "$out" == *'SANDBOX_MOUNT_TIME_CHECK=off in sandbox.local.env'* && "$out" == *'docs/troubleshooting.md'* ]] \
-    && pass "by creation time: the refusal says what to do where this Docker does not pass the times on" \
-    || fail "by creation time: the refusal's way out (got: $(said))"
-  [[ "$(run_case 1 0)" != *SANDBOX_MOUNT_TIME_CHECK* ]] && pass "  … and a refusal by the numbers does not name that setting" \
-    || fail "a refusal by the numbers names SANDBOX_MOUNT_TIME_CHECK"
-  mkdir -p "$RUN"; own="$(born "$RUN")"
-  # In the last digit too: a time that is a little off is another folder's.
-  out="$(born_case "$own" "${one%?}$(( (${one: -1} + 1) % 10 ))" "$TMP/b/one")"
-  [[ "$out" == *'refusing to'* ]] && pass "by creation time: a nanosecond is enough" || fail "by creation time: a nanosecond off (got: $(said))"
-  out="$(born_case "$own" 0 "$TMP/b/one")"
-  [[ "$out" == *'expected made at 0,'* && "$out" == *'refusing to'* ]] && pass "by creation time: one that the launch found to be something else (0) refuses" \
-    || fail "by creation time: a 0 (got: $(said))"
-  out="$(born_case "$own" "$one" "$TMP/b/none")"
-  [[ "$out" == *"got none)"* && "$out" == *'refusing to'* ]] && pass "by creation time: one that is not there refuses" || fail "by creation time: one that is not there (got: $(said))"
-  # A disk that does not say it: nobody can tell, so it is said and the launch goes on, as for the whole check.
-  out="$(born_case "$own" - "$TMP/b/one" "$two" "$TMP/b/two" - "$TMP/b/file")"
-  [[ "$out" == *'NOTE: 2 of the launcher mounts are not verified'*'rc=0' ]] && pass "by creation time: those whose disk does not say it are counted in a NOTE" \
-    || fail "by creation time: those whose disk does not say it (got: $(said))"
-  out="$(born_case "$own" - "$TMP/b/one" "$(later "$two")" "$TMP/b/two")"
-  [[ "$out" == *'refusing to'* ]] && pass "  … and another one that is not what was recorded refuses all the same" || fail "one unknown, one wrong (got: $(said))"
-  # The directory's own time says whether times arrive here at all.
-  for k in "$(later "$own")" "${own%.*}.000000000" "" x; do
-    out="$(born_case "$k" "$(later "$two")" "$TMP/b/two")"
-    [[ "$out" == *'does not preserve device/inode'*'rc=0' && "$out" != *ERROR* ]] \
-      && pass "by creation time: the directory's own time does not arrive ([$k]): noted and skipped, as before" \
-      || fail "by creation time: the directory's own time does not arrive ([$k]) (got: $(said))"
+  all=("$(made "$B/one")" "$(changed "$B/one")" "$B/one" "$(made "$B/two")" "$(changed "$B/two")" "$B/two" "$(made "$B/file")" "$(changed "$B/file")" "$B/file")
+  out="$(times_case "$began" "$listed" "${all[@]}")"; passes "folders and a file that are what was written down"
+  [[ ! -s "$TMP/slept" && ! -e "$TMP/locale" ]] && pass "  … at the first look, and each time asked for in the C locale" || fail "  … slept: $(cat "$TMP/slept"), another locale: $([[ -e "$TMP/locale" ]] && echo yes || echo no)"
+  o="$B/old" om="$(made "$B/old")" oc="$(changed "$B/old")"
+  # Docker's machine keeps when a folder was made as it once read it, and an older date given to the
+  # folder on the Mac changes that there. The last change says that it is the same.
+  out="$(times_case "$began" "$listed" "$(later "$om")" "$oc" "$o")"; passes "another time of making, and the last change is the one written down"
+  out="$(times_case "$began" "$listed" - "$oc" "$o")"; passes "  … or a disk that does not say when it was made"
+  # The serious one: a container gives a folder of its own the time at which one that it can only read was
+  # made, and has that one mounted in its place. That one has not changed since the launch began.
+  out="$(times_case "$began" "$listed" "$om" "$(later "$oc")" "$o")"; refuses "made at the time written down, and last changed before the launch: another folder" "$o"
+  [[ "$(cat "$TMP/slept")" == 2 ]] && pass "  … after a second look two seconds later" || fail "  … waited: $(tr '\n' ' ' < "$TMP/slept")"
+  [[ "$out" == *"got made $om, changed $oc)."* ]] && pass "  … and it says what it saw" || fail "  … it says (got: $(said))"
+  # Somebody made a file in an honest one meanwhile.
+  one=("$(made "$B/one")" "$(changed "$B/one")"); sleep 0.1; : > "$B/one/new"
+  out="$(times_case "$began" "$listed" "${one[@]}" "$B/one")"; passes "made at the time written down, and changed after the launch began"
+  out="$(times_case "$began" "$listed" - "${one[1]}" "$B/one")"; refuses "changed since, and nobody knows when it was made" "$B/one"
+  out="$(times_case "$began" "$listed" "$(later "${one[0]}")" "${one[1]}" "$B/one")"; refuses "changed since, and made at another time" "$B/one"
+  out="$(times_case "$began" "$listed" "${one[0]%?}$(( (${one[0]: -1} + 1) % 10 ))" "${one[1]}" "$B/one")"; refuses "  … by a nanosecond" "$B/one"
+  # What the container sees of a change is up to a second old.
+  out="$(LATE="$B/one" times_case "$began" "$listed" "$(made "$B/one")" "$(changed "$B/one")" "$B/one")"; passes "the last change arrives late: the second look sees it"
+  [[ "$(cat "$TMP/slept")" == 2 ]] && pass "  … after two seconds" || fail "  … waited: $(tr '\n' ' ' < "$TMP/slept")"
+  out="$(times_case "$began" "$listed" "$om" "$(later "$oc")" "$o" 1.000000001 1.000000001 "$B/two" "$(made "$B/file")" "$(changed "$B/file")" "$B/file")"
+  refuses "two that are something else" "$o"; refuses "  … and both are named" "$B/two"
+  [[ "$(grep -c . "$TMP/slept")" == 1 && "$out" != *"$B/file"* ]] && pass "  … after one wait for all, and the good one is not" || fail "  … waits: $(grep -c . "$TMP/slept") (got: $(said))"
+  # A time in whole seconds counts like any other: an unpacked archive gives such to all of its folders.
+  out="$(times_case "$began" "$listed" "${om%.*}.000000000" "$oc" "$o")"; passes "made at a whole second, and the last change is the one written down"
+  out="$(times_case "$began" "$listed" "${om%.*}.000000000" "$(later "$oc")" "$o")"; refuses "made at a whole second, and another last change" "$o"
+  out="$(times_case "$began" "$listed" 0 0 "$o")"; refuses "one whose times the launch could not read" "$o"
+  out="$(times_case "$began" "$listed" "$om" "$oc" "$B/none")"; [[ "$out" == *'got none)'* ]] && refuses "one that is not there" "$B/none" || fail "by the times: one that is not there (got: $(said))"
+  [[ "$out" == *'restart Docker'*'SANDBOX_MOUNT_TIME_CHECK=off in sandbox.local.env'*'docs/troubleshooting.md'* ]] && pass "by the times: the refusal says what to do if no other container runs" || fail "by the times: the refusal's way out (got: $(said))"
+  # A disk that does not say when something was changed: nobody can tell, so it is said and the launch goes on.
+  out="$(times_case "$began" "$listed" - - "$o" "${all[@]:3:3}" 1.000000001 - "$B/file")"
+  [[ "$out" == *'NOTE: 2 of the launcher mounts are not verified'*'rc=0' && "$out" != *ERROR* ]] && pass "by the times: those whose disk does not say it are counted in a NOTE" || fail "by the times: those whose disk does not say it (got: $(said))"
+  out="$(times_case "$began" "$listed" - - "$o" 1.000000001 1.000000001 "$B/two")"; refuses "  … and another one that is something else refuses all the same" "$B/two"
+  # The verify directory's own time and the manifest's say whether times arrive here at all.
+  for k in "$(later "$began")|$listed" "$began|$(later "$listed")" "${began%.*}|$listed" "$began|" "|$listed" "|" "x|y" "$listed|$began"; do
+    out="$(times_case "${k%|*}" "${k#*|}" 1.000000001 1.000000001 "$B/two")"
+    [[ "$out" == *'does not preserve device/inode'*'rc=0' && "$out" != *ERROR* ]] && pass "by the times: they do not arrive ([$k]): noted and skipped, as before" || fail "by the times: they do not arrive ([$k]) (got: $(said))"
   done
-  : > "$RUN/born"
+  : > "$RUN/times"
   # shellcheck source=/dev/null
   out="$( { set -euo pipefail; source "$fn"; AI_LAUNCHER_ANCHOR=1:1 verify_launcher_mounts; printf 'rc=%s\n' "$?"; } 2>&1 )"
-  [[ "$out" == *'does not preserve device/inode'*'rc=0' ]] && pass "by creation time: an empty list: noted and skipped" || fail "by creation time: an empty list (got: $(said))"
-  # Where the numbers do arrive they decide alone, as ever.
-  printf '%s\0' "$own" "$(later "$one")" "$TMP/b/one" > "$RUN/born"
-  read -r dev ino < <(p_dev_ino "$TMP/b/one"); printf '%s\0%s\0%s\0' "$dev" "$ino" "$TMP/b/one" > "$RUN/manifest"
-  # shellcheck source=/dev/null
-  out="$( { set -euo pipefail; source "$fn"; AI_LAUNCHER_ANCHOR="$(p_dev_ino "$RUN" | tr ' ' ':')" verify_launcher_mounts; printf 'rc=%s\n' "$?"; } 2>&1 )"
-  [[ "$out" == rc=0 ]] && pass "where the numbers arrive, nothing goes by the times" || fail "where the numbers arrive (got: $(said))"
-  mkdir -p "$TMP/b/$evil"
-  out="$(born_case "$own" 1.000000001 "$TMP/b/$evil")"; line="$(grep 'is not the directory it was checked as' <<<"$out")"
+  [[ "$out" == *'does not preserve device/inode'*'rc=0' ]] && pass "by the times: an empty list: noted and skipped" || fail "by the times: an empty list (got: $(said))"
+  mkdir -p "$B/$evil"
+  out="$(times_case "$began" "$listed" 1.000000001 1.000000001 "$B/$evil")"; line="$(grep 'is not the directory it was checked as' <<<"$out")"
   [[ "$line" == *"/p?]0;PWNED??[2K?x?y?z is not"* ]] && ! LC_ALL=C grep -q $'[\x01-\x1f\x7f]' <<<"$line" \
-    && pass "by creation time: a destination is printed with its control characters replaced" || fail "by creation time: control characters (got: $(od -c <<<"$line" | head -3 | tr '\n' ' '))"
+    && pass "by the times: a destination is printed with its control characters replaced" || fail "by the times: control characters (got: $(od -c <<<"$line" | head -3 | tr '\n' ' '))"
+  # Where the numbers do arrive they decide alone, as ever, and their refusal does not name the setting.
+  printf '%s\0' "$began" "$listed" 1.000000001 1.000000001 "$B/two" > "$RUN/times"
+  for k in 0 1; do
+    read -r dev ino < <(p_dev_ino "$B/two"); printf '%s\0%s\0%s\0' "$dev" "$((ino + k))" "$B/two" > "$RUN/manifest"
+    # shellcheck source=/dev/null
+    out="$( { set -euo pipefail; source "$fn"; AI_LAUNCHER_ANCHOR="$(p_dev_ino "$RUN" | tr ' ' ':')" verify_launcher_mounts; printf 'rc=%s\n' "$?"; } 2>&1 )"
+    if (( k )); then [[ "$out" == *'refusing to'* && "$out" != *SANDBOX_MOUNT_TIME_CHECK* ]]; else [[ "$out" == rc=0 ]]; fi \
+      && pass "where the numbers arrive, nothing goes by the times (off by $k)" || fail "where the numbers arrive, off by $k (got: $(said))"
+  done
 fi
 
 printf '\n%d failure(s)\n' "$fails"
