@@ -14,6 +14,8 @@ fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (expected '$2', got '$3')"; fi; }
+# shellcheck source=portability.sh
+source "$REPO_DIR/tests/portability.sh"
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 TMP="$(cd "$TMP" && pwd -P)"; TMP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { kill $(cat "$TMP"/*.pid 2>/dev/null) 2>/dev/null; rm -rf "$TMP"; }' EXIT
@@ -105,6 +107,11 @@ check "  … and the claim is withdrawn" 0 "$(left)"
 rm -rf "$HOME/.ai-containers"; : > "$HOME/.ai-containers"
 one a "$V" copying; [[ "$(said a)" == '2|'* ]] && pass "nothing can be recorded: nor can it then" || fail "nothing can be recorded — got $(said a)"
 rm -f "$HOME/.ai-containers"
+( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; echo "$?"; repo_base_claim "$V" writing; echo "$? $(left)"; repo_base_release "$V"; echo "$? $(left)" ) > "$TMP/both" 2>&1
+check "one process does not copy and write at once: the second is refused, the first stays on record until it is released" "0 2 1 0 0" "$(tr '\n' ' ' < "$TMP/both" | sed 's/ $//')"
+( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; repo_base_claim other writing; echo "$? $(left)"; repo_base_release --all; echo "$? $(left)"; repo_base_release --all; echo "$?" ) > "$TMP/all" 2>&1
+check "--all gives back every one, and is no error where there is none" "0 2 0 0 0" "$(tr '\n' ' ' < "$TMP/all" | sed 's/ $//')"
+check "nobody else can look into the records" 700 "$(p_stat_mode "$HOME/.ai-containers/.bases")"
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_release nobody; echo "$?"; repo_base_claim "$V" copying; repo_base_claim "$V" copying; echo "$?"; repo_base_release "$V"; repo_base_release "$V"; echo "$?" ) > "$TMP/twice" 2>&1
 check "to claim twice is to claim once, and to release what is not claimed is no error" "0 0 0" "$(tr '\n' ' ' < "$TMP/twice" | sed 's/ $//')"
 

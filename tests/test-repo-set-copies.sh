@@ -101,7 +101,7 @@ for how in reset rm gc; do
      && grep -q 'ai-containers-copy-app-222233334444.*no set' "$TMP/out"
   then pass "  … names each, one in another Docker and one that belongs to no set"; else fail "  … $how does not name them: $(out)"; fi
   ! grep -q '^volume rm .*-copy-' "$DOCKER_LOG" && pass "  … and removes none of them" || fail "  … $how removed one: $(grep '^volume rm' "$DOCKER_LOG")"
-  grep -q 'copies.sh rm' "$TMP/out" && pass "  … and says what does remove them" || fail "  … $how does not say what removes them: $(out)"
+  grep -q '\./copies\.sh rm <n>' "$TMP/out" && pass "  … and says what does remove them" || fail "  … $how does not say what removes them: $(out)"
 done
 printf 'app|path|%s|1|1|volume\nlib|path|%s|1|1|volume\n' "$TMP/src" "$TMP/src" > "$HOME/.ai-containers/repos.conf"
 printf '%s\n' ai-containers-copy-lib-010203040506 4 /work/bookstore/.ai-containers DAEMON:ONE known > "$TMP/volumes.lib"; repo gc --yes
@@ -112,7 +112,7 @@ grep -q 'add the repository again' <<< "$(bash "$TMP/engine/repo.sh" rm app --ye
 : > "$TMP/volumes.short"; printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"; repo reset app --yes; rm -f "$TMP/volumes.short"
 grep -q 'there can be more' "$TMP/out" && pass "a list that may lack some is said to be one" || fail "a list that may lack some — $(out)"
 rm -f "$TMP/volumes.app"; repo reset app --yes
-! grep -qi 'copies.sh\| set [0-9]' "$TMP/out" && pass "without such copies nothing is said of them" || fail "without such copies: $(out)"
+! grep -q 'belong to sets of copies\|copies\.sh rm <n>' "$TMP/out" && pass "without such copies nothing is said of them" || fail "without such copies: $(out)"
 mv "$TMP/engine/copies-lib.sh" "$TMP/away"; repo sync app; check "without copies-lib.sh, as in an engine of before, repo.sh works" 0 "$RC"; mv "$TMP/away" "$TMP/engine/copies-lib.sh"
 
 printf '\n%d failure(s)\n' "$fails"

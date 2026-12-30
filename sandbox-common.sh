@@ -1303,7 +1303,11 @@ BASE_HOLDER=""
 repo_base_claim() {
   local vol="${1:?}" what="${2:?}" daemon me dir rec rc=0
   BASE_HOLDER=""
-  [[ -z "${_base_claims[$vol]:-}" || "${_base_claims[$vol]##*/}" != "$what.$$" ]] || return 0
+  if [[ -n "${_base_claims[$vol]:-}" ]]; then
+    [[ "${_base_claims[$vol]##*/}" != "$what.$$" ]] || return 0
+    BASE_HOLDER="this very command is at something else with it"
+    return 2
+  fi
   daemon="$(docker info --format '{{.ID}}' 2>/dev/null | tr -cd 'A-Za-z0-9_.:-')" || daemon=""
   [[ -n "$daemon" ]] || { BASE_HOLDER="docker does not say which one it is"; return 2; }
   me="$(_seed_proc "$$")"; dir="$_base_dir/$daemon/$vol"; rec="$dir/$what.$$"
