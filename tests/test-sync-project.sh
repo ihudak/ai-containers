@@ -219,6 +219,7 @@ expected_shared_files=(
   Dockerfile Dockerfile.seed .dockerignore
   bash-floor.sh host-preflight.sh sandbox-common.sh tools-lib.sh
   build.sh sandbox.sh repo.sh group.sh entrypoint.sh version.sh
+  claude-permission-fix.sh project-files.sh
   repo-git-reset.sh
   copies-lib.sh copy-wall.sh copy-make.sh copy-judge.sh copies.sh
   rvm-reconcile.sh link-default-ruby.sh android-sdk-reconcile.sh

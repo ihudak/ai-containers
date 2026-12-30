@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # project-files.sh — how project-init.sh and sync-to-projects.sh touch files in a
-# project: sourced by both, never run. A base-repo file like those two, so not
-# in AI_CONTAINERS_SHARED_FILES; a project's copy has no use for it.
+# project: sourced by both, never run. In a project's copy claude-permission-fix.sh
+# sources it, for _proj_read and _proj_write: a container can write the settings that
+# one changes too. So it is in AI_CONTAINERS_SHARED_FILES, unlike those two.
 #
 # One definition, two callers: ensure_ai_containers_ignored was kept as two
 # copies a test compared, and both wrote the project's .gitignore by path.

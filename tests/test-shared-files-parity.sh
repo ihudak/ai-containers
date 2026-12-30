@@ -86,6 +86,18 @@ else
   fail "AI_CONTAINERS_SHARED_FILES includes copies.sh — a project without it has no way to see or remove its sets"
 fi
 
+# A launch that copies a group with the permission fix prints the command that takes it out,
+# to be run from the project's folder. That script sources project-files.sh.
+missing=""
+for f in claude-permission-fix.sh project-files.sh; do
+  is_member "$f" "${AI_CONTAINERS_SHARED_FILES[@]}" || missing+=" $f"
+done
+if [[ -z "$missing" ]]; then
+  pass "AI_CONTAINERS_SHARED_FILES includes claude-permission-fix.sh and what it sources"
+else
+  fail "AI_CONTAINERS_SHARED_FILES includes claude-permission-fix.sh and what it sources — missing:$missing"
+fi
+
 # ── The re-entry guard, on the paths that sourcing alone never reaches ───────
 # `return 0 2>/dev/null || exit 0` behaves differently depending on how the file
 # is entered, and the ordinary path exercises only one of the two ways. SOURCED

@@ -551,7 +551,7 @@ else
     # suite-floor job does the same; tests/test-git-config-isolation.sh runs that
     # step, and tests/test-verify-exit-code.sh this command.
     docker run --rm --init ${selinux_opt:+"$selinux_opt"} "${floor_bind[@]}" "${floor_gbind[@]}" -w /w "$floor_img" bash -c \
-      'apt-get update -qq && apt-get install -y -qq git rsync >/dev/null 2>&1 && \
+      'apt-get update -qq && apt-get install -y -qq git rsync jq >/dev/null 2>&1 && \
        git config --global --add safe.directory /w && \
        git config --global --add safe.directory "*" && \
        canary="$HOME/.git-canary" && mkdir -p "$canary" && \
