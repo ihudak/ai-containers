@@ -130,6 +130,39 @@ out="$("$BASH" -c 'source "$1/build.sh"; mv "$1" "$2" && mv "$3" "$1" || exit 9;
 is "the allowlists are not written into another folder, and that is no success" \
   "ERROR: $E is another folder than at the start. See what stands there. 1 " "$(tr '\n' ' ' <<< "$out")$(cd "$E" && ls allowlist-*.txt 2>/dev/null)"
 
+# What a launch puts aside of sandbox.conf and tools.d, asked of the function itself: a launch that goes on
+# after it failed is ended by something later as well.
+held() { ( cd "$P" && "$BASH" -c 'source "$1/sandbox-common.sh"; eval "$2"; [[ -z "$_ac_settings_dir" ]] || rm -rf "$_ac_settings_dir"' _ "$E" "$1" 2>&1 ); }
+engine; mkdir -p "$P/mine.d"; cp "$E/tools.d/acli.conf" "$P/mine.d/"; cp "$E/sandbox.conf" "$P/mine.conf"
+is "both of one's own choice: nothing is put aside, and that is no failure" "0 []" "$(SANDBOX_CONF="$P/mine.conf" TOOLS_D_DIR="$P/mine.d" held '_ac_settings_hold; echo "$? [$_ac_settings_dir]"')"
+is "tools.d of one's own choice: only sandbox.conf is" "0 sandbox.conf" "$(TOOLS_D_DIR="$P/mine.d" held '_ac_settings_hold; echo "$? $(ls "$_ac_settings_dir")"')"
+is "no room for the descriptions: a failure" 1 "$(held 'mkdir() { [[ "$*" != */tools.d ]] && command mkdir "$@"; }; _ac_settings_hold; echo "$?"')"
+out="$(held 'mv "$1" "$1.was"; mkdir "$1"; _ac_settings_hold; echo "$?"')"
+is "another folder there by then: a failure, and said" "ERROR: $E is another folder than at the start. See what stands there. 1" "$(tr '\n' ' ' <<< "$out" | sed 's/ $//')"
+engine; mv "$HOME/.ai-containers" "$TMP/groups"; echo x > "$HOME/.ai-containers"
+is "no place for them: a failure, and said" "ERROR: nothing can be written to $HOME/.ai-containers. 1 []" "$(held '_ac_settings_hold; echo "$? [$_ac_settings_dir]"' | tr '\n' ' ' | sed 's/ $//')"
+rm "$HOME/.ai-containers"; mv "$TMP/groups" "$HOME/.ai-containers"
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a sandbox.conf that cannot be read, by itself (running as root)\n'
+else chmod 000 "$E/sandbox.conf"; is "a sandbox.conf that cannot be read: a failure" "1" "$(held '_ac_settings_hold; echo "$?"' | tail -1)"; chmod 644 "$E/sandbox.conf"; fi
+# The digest of the settings is about the folder itself, whatever a launch has put aside of it; and a tools.d of
+# one's own choice stays the one that counts.
+engine; sed -i.bak 's/^dtctl=.*/dtctl=ON/' "$E/sandbox.conf"; mkdir -p "$P/mine.d"; sed 's/^allowlist_fragment=.*/allowlist_fragment=figma/' "$E/tools.d/dtctl.conf" > "$P/mine.d/dtctl.conf"
+is "the digest goes by tools.d as it is by now, and not by what was put aside" "another one" \
+  "$(held '_ac_settings_hold; a="$(ai_containers_config_digest "$1")"; cp mine.d/dtctl.conf "$1/tools.d/"; b="$(ai_containers_config_digest "$1")"; [[ "$a$b" =~ ^[0-9a-f]{128}$ && "$a" != "$b" ]] && echo "another one"')"
+engine; sed -i.bak 's/^dtctl=.*/dtctl=ON/' "$E/sandbox.conf"
+is "  … and by a tools.d of one's own choice, also then" "the same, and not the folder's" \
+  "$(a="$(TOOLS_D_DIR="$P/mine.d" held 'ai_containers_config_digest "$1"')" b="$(TOOLS_D_DIR="$P/mine.d" held '_ac_settings_hold; ai_containers_config_digest "$1"')" c="$(held 'ai_containers_config_digest "$1"')"
+     [[ "$a" =~ ^[0-9a-f]{64}$ && "$a" == "$b" && "$a" != "$c" ]] && echo "the same, and not the folder's" || echo "$a $b $c")"
+# What a launch says of changed settings: nothing of another folder, and it never ends a launch.
+engine; out="$(held 'settings_now "$1" > now; echo "$? $(tail -1 now)"; mv "$1" "$1.was"; mkdir "$1"; settings_now "$1" > now 2>/dev/null; echo "$? [$(cat now)]"')"
+is "the settings of another folder: a failure, and none are given" "0 END 1 []" "$(tr '\n' ' ' <<< "$out" | sed 's/ $//')"
+engine; is "a project that cannot be told by a number: nothing is said of its settings, and that is no failure" "0" "$(held 'ai_containers_project_id() { return 1; }; settings_changed_say "$1"; echo "$?"')"
+# When a folder was made, to the nanosecond, as GNU's stat says it and as a Mac's; anything else is no answer.
+born() { "$BASH" -c 'source "$1/sandbox-common.sh"; gnu="$2" bsd="$3"; stat() { case "$1 $2" in "-c %.9W") [[ -n "$gnu" ]] && printf "%s\n" "$gnu" ;; "-f %.9FB") [[ -n "$bsd" ]] && printf "%s\n" "$bsd" ;; *) return 1 ;; esac; }; _ac_born /x; echo " $?"' _ "$E" "$@"; }
+is "when it was made: by GNU's stat" "1766000000.123456789 0" "$(born 1766000000.123456789 1.000000001)"
+is "  … by a Mac's, which knows no -c" "1766000000.123456789 0" "$(born "" 1766000000.123456789)"
+is "  … and no answer where neither says it, or not that exactly" " 1; 1; 1; 1;" "$(for how in '' - 0.000000000 1766000000; do born "$how" ""; done | tr '\n' ';')"
+
 # The digests: from inside, as for this very folder, and by the path, as for any other one.
 engine
 cat > "$TMP/both" <<'BOTH'
