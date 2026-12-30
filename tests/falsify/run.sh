@@ -1177,7 +1177,12 @@ falsify_run_oracle() {   # <tree> <oracle-set> <outfile> <timeout-seconds> [<lab
   mkdir -p "$otmp" 2>/dev/null || true
   set -m
   rm -f "$out.clocked"
-  ( cd "$tree" && export TMPDIR="$otmp" || exit 1
+  # A worker runs in the background, and bash 5.3 has it ignore SIGINT and SIGQUIT
+  # then: an oracle that sends one was red on the undamaged tree.
+  # This brings back only what a `&` in this script took away: where the script
+  # itself was started with them ignored, no trap can.
+  ( trap - INT QUIT
+    cd "$tree" && export TMPDIR="$otmp" || exit 1
     # RA_STOP_AT_FAIL too: one the caller's shell exports would stop the baseline
     # at its first red test, and a control.
     unset RA_TEST_CLOCK RA_TEST_CLOCKS RA_TIMES_FILE RA_CLOCKED_FILE RA_STOP_AT_FAIL RA_ORDER

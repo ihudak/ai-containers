@@ -3554,6 +3554,31 @@ leak_escaped="$(find /tmp -maxdepth 1 -name "${leak_label}.*" 2>/dev/null | head
   || fail "  … and removes it when the oracle is done — left ${leak_left}${leak_escaped}, so a caller with no run scratch accumulates one directory per oracle"
 rm -rf "/tmp/${leak_label}."* 2>/dev/null || true
 
+# ── CTRL-C REACHES WHAT AN ORACLE STARTS, FROM A WORKER TOO ──────────────────
+# The workers, the controls and the coverage pass run in the background, and bash
+# 5.3 has such a process ignore SIGINT, with all that it starts; 5.1 and 5.2 do
+# not here (measured). A test that sends one was red there on the undamaged tree
+# then: test-project-mv.sh, in seven of its checks (2026-12-30). A survivor
+# would have counted as killed by it.
+cat > "$FX/tests/test-fx-sigint.sh" <<'TD'
+#!/usr/bin/env bash
+set -uo pipefail
+printf 'PASS: SIGINT is %s\n' "$(bash -c 'trap "printf taken; exit" INT; kill -INT "$$"; printf ignored')"
+TD
+chmod +x "$FX/tests/test-fx-sigint.sh"
+# One that was ignored when this file started cannot be had back by any trap.
+if [[ "$(bash "$FX/tests/test-fx-sigint.sh")" != 'PASS: SIGINT is taken' ]]; then
+  printf 'SKIP: whether an oracle of a worker gets SIGINT (whoever started this file has it ignored)\n'
+else
+  ( set +u
+    # shellcheck source=/dev/null
+    source "$RUN" >/dev/null 2>&1
+    falsify_run_oracle "$FX" "test-fx-sigint.sh" "$TMP/sigint.log" 30 "sigint$$" ) >/dev/null 2>&1 &
+  wait "$!"
+  check "an oracle that a worker starts in the background gets SIGINT" "PASS: SIGINT is taken" \
+    "$(grep -ao 'PASS: SIGINT is .*' "$TMP/sigint.log" 2>/dev/null)"
+fi
+
 # ── …AND A RUN SCRATCH KEEPS ITS PARENT, WHICH IS NOT THE SAME PROPERTY ──────
 # The cleanup above removes the token directory AND `rmdir`s its parent. For a
 # direct caller that is right: nobody else owns the parent. For a RUN it is a
