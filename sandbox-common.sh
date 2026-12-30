@@ -1276,6 +1276,78 @@ _seed_rec_state() {
   return 2
 }
 
+# ── Copying from a base volume, and writing to it ───────────────────────────────
+# A set of copies can hold a copy of a registered repository, made from its base volume
+# (copies-lib.sh), and repo.sh sync and reset replace the .git in there last of all. Whoever
+# copied meanwhile would have half of the old one and half of the new. So each says first which
+# of the two it is about to do.
+#
+# THE RECORD COMES BEFORE THE LOOK. A look alone, or a label on the container that does it, is not
+# enough: two that begin at one moment would look before either is to be seen, and whoever looks
+# once its container runs may have written by then. With a record first, whichever of the two looks
+# later sees the other. Both may see each other, and then both end, which costs nobody anything.
+#
+# The record is this home's, by the id of the docker, since a volume of that name in another one is
+# another volume. It counts for as long as its process lives; a container can outlive that, so
+# those with the label ai-containers.base-copying=<volume> or ai-containers.base-writing=<volume>
+# count as well, which each that does such a thing carries. Another home on the same docker keeps
+# records of its own: of it only the containers are to be seen.
+_base_dir="${ai_containers_root}/.bases"
+declare -gA _base_claims=()        # by volume, the record of this process
+# shellcheck disable=SC2034  # read by whoever calls repo_base_claim
+BASE_HOLDER=""
+# repo_base_claim <base volume> copying|writing: 0 go on, until repo_base_release or the end of this
+# process. 1: somebody is at it, and BASE_HOLDER says who, to go after "while". 2: it cannot be told,
+# and BASE_HOLDER says why; treat it as 1. After 1 and 2 nothing stays on record. Any number may
+# copy at once; whoever writes is alone. Nothing may be started before it says 0.
+repo_base_claim() {
+  local vol="${1:?}" what="${2:?}" daemon me dir rec rc=0
+  BASE_HOLDER=""
+  [[ -z "${_base_claims[$vol]:-}" || "${_base_claims[$vol]##*/}" != "$what.$$" ]] || return 0
+  daemon="$(docker info --format '{{.ID}}' 2>/dev/null | tr -cd 'A-Za-z0-9_.:-')" || daemon=""
+  [[ -n "$daemon" ]] || { BASE_HOLDER="docker does not say which one it is"; return 2; }
+  me="$(_seed_proc "$$")"; dir="$_base_dir/$daemon/$vol"; rec="$dir/$what.$$"
+  # Whole or not at all: one that is read half would count for nobody's.
+  if [[ -z "$me" ]] || ! { mkdir -p "$dir" && chmod 700 "$_base_dir" && printf '%s\n' "$me" > "$dir/.$what.$$" && mv -f -- "$dir/.$what.$$" "$rec"; } 2>/dev/null; then
+    rm -f -- "$dir/.$what.$$" 2>/dev/null || true
+    BASE_HOLDER="nothing can be recorded in $_base_dir"
+    return 2
+  fi
+  _base_claims[$vol]="$rec"
+  _base_others "$vol" "$what" "$dir" "$rec" || rc=$?
+  (( rc == 0 )) || repo_base_release "$vol"
+  return "$rc"
+}
+# _base_others <volume> <what> <folder> <own record>: whether somebody else is at it, for repo_base_claim.
+_base_others() {
+  local other held names kind
+  for other in "$3"/copying.* "$3"/writing.*; do
+    [[ "$other" != "$4" && ( -e "$other" || -L "$other" ) ]] || continue
+    kind="${other##*/}" kind="${kind%%.*}"
+    held="$(head -c 200 -- "$other" 2>/dev/null | head -n 1)" || held=""
+    if [[ -z "$held" || "$(_seed_proc "${held%% *}")" != "$held" ]]; then rm -f -- "${other:?}"; continue; fi
+    [[ "$2 $kind" != 'copying copying' ]] || continue
+    BASE_HOLDER="process ${held%% *} is $kind $( [[ "$kind" == copying ]] && printf from || printf to ) it"
+    return 1
+  done
+  for kind in writing copying; do
+    [[ "$2 $kind" != 'copying copying' ]] || continue
+    names="$(docker ps --filter "label=ai-containers.base-$kind=$1" --format '{{.Names}}' 2>/dev/null)" \
+      || { BASE_HOLDER="docker does not say what runs"; return 2; }
+    [[ -n "$names" ]] || continue
+    # shellcheck disable=SC2034
+    BASE_HOLDER="the container ${names%%$'\n'*} is $kind $( [[ "$kind" == copying ]] && printf from || printf to ) it"
+    return 1
+  done
+}
+# repo_base_release <base volume>: takes this process's claim back. Always 0, also where it has none.
+# The folder stays: another process can be about to put its record there.
+repo_base_release() {
+  [[ -z "${_base_claims[$1]:-}" ]] || rm -f -- "${_base_claims[$1]}" 2>/dev/null || true
+  unset '_base_claims[$1]'
+  return 0
+}
+
 # ── Ensuring a temp or cache volume ─────────────────────────────────────────────
 
 # _group_volume_other_kind <volume> <own label key>: what the volume is, printed
