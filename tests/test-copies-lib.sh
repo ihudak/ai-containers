@@ -2414,6 +2414,42 @@ world 1; lib 'OSTYPE=linux-gnu; copies_hold 1; copies_describe 1; echo x > "$COP
 is "unchanged: on a Windows drive, finished, and a new file that git ignores" 1 "$RC"
 rm "${TMP:?}/bin/stat"; hash -r
 
+# ── Small files of one process, and a number that comes twice ────────────────
+# As on GitHub on 2026-12-30: a file for the room on the disk had the number of the list's own,
+# and with it went the list. That needs luck, so here $RANDOM says the same number all the time.
+twice='unset RANDOM; RANDOM=7; '
+nothing_left() { is "same number: $1: nothing is left" "" "$(compgen -G "$P/.sets/.asked.*")"; }
+unchanged_twice() {  # <what happens in between>, for one that has the number from the start
+  lib "$twice"'copies_hold 1; copies_describe 1 >/dev/null; eval "$1"; copies_unchanged 1' "$1"
+}
+world 1; unchanged_twice :; is "same number: a set that nobody changed is unchanged" "0|" "$RC|$(sed -n '/^ERROR/p' "$TMP/err")"
+nothing_left "unchanged"
+world 1; unchanged_twice 'echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"'; is "same number: a set that was changed is not" 1 "$RC"
+says "same number: and it says that it was, not that the list is gone" "ERROR: set 1 has changed since it was listed, so nothing is removed."
+nothing_left "changed"
+# Where change times say nothing the set is told once more, into a file of its own. Here only that has the number.
+windows='_copies_on_windows() { return 0; }; '
+world 1; edit 1; lib "$windows"'copies_hold 1; copies_describe 1 >/dev/null || true; '"$twice"'copies_unchanged 1'
+is "same number: a set that is told once more is unchanged" "0 2" "$RC $(calls run)"
+nothing_left "told once more"
+world 1; lib "$windows"'copies_hold 1; copies_describe 1 >/dev/null; echo x > "$COPIES_PROJECT/1/specs/late.env"; '"$twice"'copies_unchanged 1'
+is "same number: and one with a new file that git ignores is not, which rm would have taken along" "1 2" "$RC $(calls run)"
+world 1; lib "$twice"'copies_remember 1'; is "same number: an answer is kept" "0|1" "$RC|$(calls run)"
+there "same number: in its file" "$P/.sets/1/judged"; nothing_left "remembered"
+pick; is "same number: and the next launch goes by it" "1| 1" "$OUT $(calls run)"
+# What changes while a launch looks is seen only where the answer could be kept.
+world 1; printf 'echo more >> %q\n' "$P/1/bookstore/a.txt" > "$FAKE/during"
+lib "$twice"'copies_pick ""; printf "%s|%s\n" "$COPIES_SET" "$COPIES_NEW"; copies_release'; rm "${FAKE:?}/during"
+is "same number: a set that changed during a launch's look is passed over" "2|1" "$OUT"
+says "same number: which is said" "set 1 could not be checked (it changed while it was looked at)"
+nothing_left "changed during the look"
+# Each such name in the library, so that the next function that makes one has an ending of its own as well.
+# .new and .now are put behind some of them.
+names="$(grep -oE '\.asked\.\$(\$|BASHPID)[^"]*' "$ENGINE_DIR/copies-lib.sh")"
+is "same number: each name of a small file has an ending" "" "$(grep -vE '^\.asked\.(\$\$\.)?\$BASHPID\.\$RANDOM\.[a-z]+$' <<< "$names")"
+is "same number: which no other has" "" "$(sed 's/.*\.//' <<< "$names"$'\n.new\n.now' | sort | uniq -d)"
+is "same number: the names were found" yes "$([[ "$names" == *.listed* && "$names" == *.lists* ]] && echo yes)"
+
 # ── The .ai-containers that a container has for its own ──────────────────────
 
 # team: a project that has its launcher in git, with what a repository can hold: a link, one that

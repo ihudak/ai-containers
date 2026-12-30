@@ -50,6 +50,10 @@
 #     <n>/judged               what was found in the set; its date is the moment
 #                              before it was asked, and its first line says that date, since
 #                              a copy of the file has another one. Gone once a launch gets the set
+#     .asked.<process>.<number>.<ending>
+#                              small files of a look, gone with it. One process has several at a time,
+#                              and $RANDOM says a number twice now and then: one function then removed
+#                              what another still needed. So each has an ending that no other has
 # <repository> is the original's own name, or where that is taken in the set or cannot
 # be used, the name workcopy_tag() gives. All folders have mode 700: a copy holds what
 # the original's permissions may keep from others.
@@ -387,7 +391,7 @@ _copies_put() {
 }
 # copies_room: whether the disk of the copies has some 100 KB left, which a look at a set needs.
 copies_room() {
-  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" rc=0
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.room" rc=0
   { head -c 100000 /dev/zero > "$file"; } 2>/dev/null || rc=1
   rm -f -- "${file:?}"
   return "$rc"
@@ -1170,7 +1174,7 @@ _copies_ignore() {
 # _copies_moment: this one, in seconds with their fraction, as the copies' disk has it: what
 # changes from now on has a later change time. 1 where the system does not say.
 _copies_moment() {
-  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" now
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.moment" now
   { : > "$file"; } 2>/dev/null || return 1
   now="$(_copies_date "$file")" || now=""
   rm -f -- "${file:?}"
@@ -1370,7 +1374,7 @@ _copies_inside_shut() {
 # an earlier look noted stays with it, as long as it is there and there is room, and a / says that there
 # can be more. Where that cannot be noted, it is said at once.
 _copies_inside() {
-  local path real full="" late="${4:-}" end=$(( SECONDS + _copies_limit )) folder="${COPIES_PROJECT:?}/${1:?}/${2:?}" file="$COPIES_PROJECT/.sets/$1/gits.$2" new="$COPIES_PROJECT/.sets/.asked.$BASHPID.$RANDOM"
+  local path real full="" late="${4:-}" end=$(( SECONDS + _copies_limit )) folder="${COPIES_PROJECT:?}/${1:?}/${2:?}" file="$COPIES_PROJECT/.sets/$1/gits.$2" new="$COPIES_PROJECT/.sets/.asked.$BASHPID.$RANDOM.gits"
   local -a gits_there=() leading=() shut=() before=()
   local -A noted=()
   if [[ -f "$file" && ! -L "$file" ]]; then { mapfile -d '' -t before < "$file"; } 2>/dev/null || true; fi
@@ -1430,7 +1434,7 @@ _copies_own_look() {
 _copies_look_by() {
   local lists="$1" until k=0; shift
   local n="$1" first="" ignored="" all="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
-  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" known twin unseen=""
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.said" known twin unseen=""
   local -a todo asked tools=() mounts later marks=() lines
   local -A places looked read worked doubted twinless=()
   for arg in "${@:2}"; do
@@ -1678,7 +1682,7 @@ _copies_kept() {
 # come to its end in time. Sets COPIES_CHANGED and COPIES_UNTOLD, which says what to do as well.
 COPIES_CHANGED="" COPIES_UNTOLD=""
 _copies_as_then() {
-  local rc=0 newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" twins="$COPIES_PROJECT/.sets/$1/launcher"
+  local rc=0 newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.then" twins="$COPIES_PROJECT/.sets/$1/launcher"
   COPIES_CHANGED="" COPIES_UNTOLD=""
   [[ -e "$twins" || -L "$twins" ]] || twins=""
   # Where the clock was set back since, the file is dated later than what changed after it.
@@ -1704,7 +1708,7 @@ _copies_as_then() {
 # the answer with the date of the moment before. 1 where there is none to keep.
 _copies_ask_anew() {
   local file="$COPIES_PROJECT/.sets/$1/judged" rc=0 date
-  local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.judged"
   _copies_stamp "$stamp" || rc=1
   _copies_look "$@" || true
   if (( rc == 0 && ${#_copies_names[@]} > 0 )) && _copies_settled; then
@@ -2038,7 +2042,7 @@ _copies_describe() {
 declare -gA _copies_described=()   # for where the file has no room for it: "/<n>" and the same text
 copies_describe() {
   local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" rc=0 dated=dated
-  local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.listed"
   rm -f -- "${file:?}"
   _copies_stamp "$stamp" || dated=undated
   _copies_describe "$1" > "$stamp.new" || rc=$?
@@ -2054,7 +2058,7 @@ copies_describe() {
 copies_unchanged() {
   local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" then="" now rc=0
   COPIES_CHANGED="" COPIES_UNTOLD=""
-  local again="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  local again="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.again"
   if [[ -f "$file" && ! -L "$file" ]] && { then="$(< "$file")"; } 2>/dev/null; then
     [[ -s "$file" ]] || then="${_copies_described[/$1]:-}"
     _copies_ignore
@@ -2652,7 +2656,7 @@ copies_altered() {
   if [[ "${1:-}" == --once ]]; then once=1; shift; fi
   sets=("$@")
   (( $# > 0 )) || { copies_sets; sets=("${COPIES_SETS[@]}"); }
-  known=0 out="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
+  known=0 out="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.altered"
   # What an agent made in a copy comes in a run of its own: however much it is, it takes no time
   # from the copies' own settings.
   for first in 1 ""; do
