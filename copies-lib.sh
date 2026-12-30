@@ -1156,8 +1156,9 @@ _copies_strange() {
     [[ -e "$entry" || -L "$entry" ]] || continue
     name="${entry##*/}"
     [[ "$name" != .DS_Store ]] && ! _copies_is_newer "$entry" || continue
-    # Only beside such a copy: where its record is lost, this file is all that tells of the volume.
-    [[ "$name" != "$_copies_volumes_file" || ! -f "$entry" || -L "$entry" ]] || ! _copies_in_volumes || continue
+    # Only beside such a copy, or half of one, which holds nothing: where the records are lost, this
+    # file is all that tells of a volume.
+    [[ "$name" != "$_copies_volumes_file" || ! -f "$entry" || -L "$entry" ]] || ! _copies_volumes_any "$1" || continue
     for known in "${_copies_names[@]}"; do [[ "$known" != "$name" ]] || continue 2; done
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]] && _copies_read "$recs/making.$name" \
       && _copies_is_line "$_copies_text" && ! _copies_alive "$_copies_text"; then continue; fi
@@ -3282,6 +3283,7 @@ copies_drop() {
   (( rc != 1 )) || _copies_name_it "$n"
   (( rc != 1 )) || _copies_error "set $n is $(copies_is "$(_ac_term "$_copies_who")"), and stays"
   (( rc == 0 )) || return "$rc"
+  _copies_volumes_drop "$n" "${2:-}" || { _copies_let_go "$n"; return 2; }
   # First each copy becomes a half one: where this is stopped, none looks finished, and
   # the next launch removes what is left. On a full disk that cannot be recorded, but the record
   # that it was finished can go: then what is left counts as something that nobody knows, and

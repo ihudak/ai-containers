@@ -46,10 +46,11 @@ _copies_docker() {
 # _copies_volume_state <n> <name>: sets COPIES_VOLUME, the volume on record. 0 where it is there,
 # in this Docker and with this home's label; 1 where it is gone from this Docker; 2 where nobody
 # can tell, with why in _copies_text.
-COPIES_VOLUME=""
+#   _copies_elsewhere is the Docker on record then, where another one answers here.
+COPIES_VOLUME="" _copies_elsewhere=""
 _copies_volume_state() {
   local rc=0 in mine
-  COPIES_VOLUME=""
+  COPIES_VOLUME="" _copies_elsewhere=""
   if ! _copies_read "$COPIES_PROJECT/.sets/$1/volume.$2" || [[ ! "$_copies_text" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+\ [A-Za-z0-9_.:-]+$ ]]; then
     _copies_text="the volume that it is in is not on record"
     return 2
@@ -57,6 +58,7 @@ _copies_volume_state() {
   COPIES_VOLUME="${_copies_text% *}" in="${_copies_text#* }"
   _copies_docker || return 2
   if [[ "$in" != "$_copies_docker_id" ]]; then
+    _copies_elsewhere="$in"
     _copies_text="its volume is in another Docker than the one that answers here. With that one again it is as it was"
     return 2
   fi
@@ -70,6 +72,22 @@ _copies_volume_state() {
   [[ -z "$mine" || "${COPIES_OUT[0]:-}" != "1|$mine" ]] || return 0
   _copies_text="its volume, $COPIES_VOLUME, does not have the label of your home"
   return 2
+}
+
+# copies_volume <n> <name>: sets COPIES_VOLUME, and says nothing. 0 where the copy is in that volume,
+# which is there; 1 where it is in a folder; 2 where nobody can tell; 3 where the set has no such
+# copy; 4 where the volume is gone from this Docker.
+copies_volume() {
+  local i state=0
+  COPIES_VOLUME="" _copies_docker_id=""
+  _copies_list "$1"
+  for i in "${!_copies_names[@]}"; do
+    [[ "${_copies_names[i]}" == "$2" ]] || continue
+    [[ -n "${_copies_volumes[i]}" ]] || return 1
+    _copies_volume_state "$1" "$2" || state=$?
+    case "$state" in 1) return 4 ;; *) return "$state" ;; esac
+  done
+  return 3
 }
 
 # ── Making a copy ────────────────────────────────────────────────────────────
@@ -122,16 +140,20 @@ _copies_volumes_tidy() {
   done
   _copies_volumes_mark "$1"
 }
-# _copies_volumes_mark <n>: puts the file for older launchers into the set's folder, or takes it
-# away where the set has no volume on record any more. 1 where it cannot be written.
+# _copies_volumes_any <n>, after _copies_list: whether the set has a copy in a volume, or half of one,
+# also where the volume is not on record.
+_copies_volumes_any() {
+  local rec
+  ! _copies_in_volumes || return 0
+  for rec in "$COPIES_PROJECT/.sets/$1"/volume.*; do [[ ! -e "$rec" && ! -L "$rec" ]] || return 0; done
+  return 1
+}
+# _copies_volumes_mark <n>: takes the file for older launchers away where the set has none any more.
 _copies_volumes_mark() {
-  local rec file="${COPIES_PROJECT:?}/${1:?}/$_copies_volumes_file"
+  local file="${COPIES_PROJECT:?}/${1:?}/$_copies_volumes_file"
   [[ ! -L "$COPIES_PROJECT/$1" ]] || return 1
   _copies_list "$1"
-  ! _copies_in_volumes || return 0                         # also where the volume is not on record
-  for rec in "$COPIES_PROJECT/.sets/$1"/volume.*; do
-    [[ -e "$rec" || -L "$rec" ]] || { [[ ! -f "$file" || -L "$file" ]] || rm -f -- "${file:?}"; return 0; }
-  done
+  _copies_volumes_any "$1" || [[ ! -f "$file" || -L "$file" ]] || rm -f -- "${file:?}"
 }
 _copies_volumes_text='A copy of this set is in a Docker volume, not in this folder.
 Because of this file an older version of ai-containers, which does not know of that, leaves the
@@ -329,6 +351,81 @@ _copies_repo_make() {
   rm -f -- "${recs:?}/making.$name" "${recs:?}/judged"
   COPIES_NAME="$name" COPIES_ADDED=1
 }
+
+# copies_settings <n> <name>: sets COPIES_SETTINGS: a path on this computer, and the place below the
+# copy's .git that it goes over, read-only, one after the other. After copies_ensure_repo for that
+# copy, in the same process: by its look it is known which submodules are still there. 1 where that
+# was not, or where something is not as it was made, which it says.
+#   The two files besides the settings and hooks are what a launch puts over those of each git
+# directory (sandbox.sh): git would take its settings from where an agent's commondir leads.
+COPIES_SETTINGS=()
+copies_settings() {
+  local side="${COPIES_PROJECT:?}/.sets/${1:?}/container/${2:?}" rest="${_copies_places_of[/$1/$2]:-}" place f
+  COPIES_SETTINGS=()
+  [[ -n "$rest" ]] || { _copies_error "nobody has looked at the copy $(_ac_term "$2") of set $1 in this launch, so its settings are not mounted"; return 1; }
+  if [[ ! -e "$side/commondir" && ! -L "$side/commondir" ]]; then _copies_put "$side/commondir" ./ || { _copies_unrecorded; return 1; }; fi
+  if [[ ! -e "$side/config.worktree" && ! -L "$side/config.worktree" ]]; then ( set -o noclobber; : > "$side/config.worktree" ) 2>/dev/null || true; fi
+  while [[ -n "$rest" ]]; do
+    place="${rest%%|*}" rest="${rest#*|}"
+    for f in "$side/${place}config" "$side/${place}hooks" "$side/commondir" "$side/config.worktree"; do
+      if [[ ! -L "$f" && -r "$f" ]] && { if [[ "$f" == */hooks ]]; then [[ -d "$f" ]]; else [[ -f "$f" ]]; fi; }; then COPIES_SETTINGS+=("$f" "$place${f##*/}"); continue; fi
+      _copies_error "what set $1 keeps of the settings of $(_ac_term "$2") is not as it was made, so nothing is launched: $(_ac_term "$f"). Take another set: $(copies_again new)"
+      COPIES_SETTINGS=()
+      return 1
+    done
+  done
+}
+
+# ── Removing one ─────────────────────────────────────────────────────────────
+
+# _copies_volumes_drop <n> [--elsewhere], of a set that this launch holds, before any of its folders
+# goes: removes its volumes, each with what is on record of it. 1 where one stays, which it says; the
+# set is as it was then, but for a volume that is gone already.
+#   With --elsewhere what is on record goes, too, of a volume in another Docker. Only where somebody
+# was asked about that: a Docker that is merely switched to another context looks the same.
+_copies_volumes_drop() {
+  local n="$1" recs="${COPIES_PROJECT:?}/.sets/${1:?}" i name state line
+  local -a names=()
+  _copies_docker_id=""
+  _copies_list "$n"
+  for i in "${!_copies_names[@]}"; do [[ -z "${_copies_volumes[i]}" ]] || names+=("${_copies_names[i]}"); done
+  # All that can be asked before, or half a set would be gone.
+  for name in "${names[@]}"; do
+    state=0; _copies_volume_state "$n" "$name" || state=$?
+    if (( state == 2 )); then
+      [[ -n "${2:-}" && -n "$_copies_elsewhere" ]] && continue
+      _copies_error "set $n cannot be removed: of its copy $(_ac_term "$name"), $(_ac_term "$_copies_text")"
+      return 1
+    fi
+    (( state == 0 )) || continue
+    if ! copies_run 20 docker ps --all --filter "volume=$COPIES_VOLUME" --format '{{.Names}}, {{.Status}}'; then
+      _copies_error "set $n cannot be removed: docker does not say whether a container has the volume $COPIES_VOLUME"
+      return 1
+    elif (( ${#COPIES_OUT[@]} > 0 )); then
+      _copies_error "set $n cannot be removed, since a container has its volume $COPIES_VOLUME: $(_ac_term "${COPIES_OUT[0]}"). Where nothing in that container is needed any more: docker rm $(_ac_term "${COPIES_OUT[0]%%,*}")"
+      return 1
+    fi
+  done
+  for name in "${names[@]}"; do
+    state=0; _copies_volume_state "$n" "$name" || state=$?
+    # Half a copy first: where this is stopped, the next launch goes on with it.
+    _copies_read "$recs/original.$name" || return 1
+    line="$_copies_text"
+    _copies_put "$recs/making.$name" "$_copies_me" replace || { _copies_unrecorded; return 1; }
+    rm -f -- "${recs:?}/original.$name"
+    if (( state == 2 )); then
+      _copies_say "the volume $COPIES_VOLUME stays in the Docker $_copies_elsewhere, and nothing here knows of it any more"
+      _copies_away "$recs/container/$name" || true
+      _copies_forget "$n" "$name"
+      rm -f -- "${recs:?}/source.$name" "${recs:?}/making.$name" "${recs:?}/volume.$name"
+    elif ! _copies_volume_gone "$n" "$name"; then
+      _copies_error "docker did not remove the volume $COPIES_VOLUME: $(_ac_term "${COPIES_OUT[0]:-no answer}")"
+      _copies_put "$recs/original.$name" "$line" && rm -f -- "${recs:?}/making.$name" || _copies_unrecorded
+      return 1
+    fi
+  done
+  _copies_volumes_mark "$n" || true
+}
 # _copies_seccomp_file <n>: a folder that is new each time, with copy-wall.sh's list of what no
 # program in a container may ask the system for.
 _copies_seccomp_file() {
@@ -336,4 +433,61 @@ _copies_seccomp_file() {
   text="$(_copies_enter && awk '/^seccomp\(\) \{/ { on = 1 } on { print } /^}/ { on = 0 }' ./copy-wall.sh)" && [[ "$text" == *'"socket"'* ]] \
     && mkdir -m 700 -- "$dir" && bash -c "$text"$'\nseccomp' > "$dir/seccomp.json" && [[ -s "$dir/seccomp.json" ]] || { _copies_error "what shuts in the copying cannot be written to $(_ac_term "$COPIES_PROJECT/.sets")"; return 1; }
   _copies_seccomp="$dir/seccomp.json"
+}
+
+# ── Which there are ──────────────────────────────────────────────────────────
+
+# copies_volumes_of <repository>, or with "" of all: sets COPIES_VOLUMES, five entries for each copy
+# in a volume of this home, in any project: the volume, the set, the project's launcher directory,
+# the id of its Docker, and known; or lost, for a volume of this Docker that no record names, with
+# no set and no directory. 2 where the list may lack some: docker did not answer, or a folder that
+# has records could not be read. It needs no project, and says nothing.
+#   The volumes are asked for before the records are read: a launch writes the record first, so what
+# is made meanwhile is not taken for lost.
+COPIES_VOLUMES=()
+copies_volumes_of() {
+  local rc=0 mine line dir project launcher rec name n volume from said=""
+  local -a there=() dirs=()
+  local -A named=() seen=()
+  COPIES_VOLUMES=() _copies_docker_id=""
+  mine="$(ai_containers_owner_known)" || mine=""
+  if [[ -n "$mine" ]]; then
+    if _copies_docker && copies_run 20 docker volume ls --filter label=ai-containers.copy=1 --filter "label=ai-containers.owner=$mine" \
+      --format '{{.Name}}|{{.Label "ai-containers.repo"}}|{{.Label "ai-containers.copies-dir"}}'; then
+      # Not what docker has to say besides, as of a setting of yours that it does not know.
+      for line in "${COPIES_OUT[@]}"; do [[ ! "$line" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+\| ]] || there+=("$line"); done
+    else rc=2; fi
+  fi
+  if [[ -e "$copies_dirs_file" || -L "$copies_dirs_file" ]]; then
+    [[ -f "$copies_dirs_file" && ! -L "$copies_dirs_file" ]] && { mapfile -t -n 1001 dirs < "$copies_dirs_file"; } 2>/dev/null || rc=2
+    (( ${#dirs[@]} <= 1000 )) || rc=2
+  fi
+  for line in "${there[@]}"; do dirs+=("${line#*|*|}"); done
+  for dir in "${dirs[@]}"; do
+    [[ -n "$dir" && -z "${seen["/$dir"]:-}" ]] || continue
+    seen["/$dir"]=read
+    [[ "$dir" == /* && -d "$dir" && -r "$dir" && -x "$dir" ]] || { seen["/$dir"]=closed rc=2; continue; }
+    for project in "$dir"/*/.sets; do
+      [[ -d "$project" && ! -L "$project" ]] || continue
+      [[ -r "$project" && -x "$project" ]] || { rc=2; continue; }
+      _copies_read "$project/project" && launcher="$_copies_text" || continue
+      for rec in "$project"/[1-9]*/volume.*; do
+        [[ -e "$rec" || -L "$rec" ]] || continue
+        _copies_read "$rec" || { rc=2; continue; }
+        volume="${_copies_text% *}" from="${_copies_text#* }" name="${rec##*/volume.}" n="${rec%/*}"
+        named["/$volume"]=1
+        _copies_read "${n:?}/original.$name" && [[ "$_copies_text" == @* && ( -z "$1" || "$_copies_text" == "@$1" ) ]] || continue
+        COPIES_VOLUMES+=("$volume" "${n##*/}" "$launcher" "$from" known)
+      done
+    done
+  done
+  for line in "${there[@]}"; do
+    volume="${line%%|*}" said="${line#*|}" dir="${line#*|*|}"
+    [[ -z "${named["/$volume"]:-}" && ( -z "$1" || "${said%%|*}" == "$1" ) ]] || continue
+    # Where its folder cannot be read now, as on a disk that is not plugged in, it can well be named there.
+    [[ -n "$dir" && "${seen["/$dir"]:-}" == read ]] || continue
+    copies_run 20 docker volume inspect "$volume" || { [[ "${COPIES_OUT[*],,}" == *"no such volume"* ]] || rc=2; continue; }
+    COPIES_VOLUMES+=("$volume" "" "" "$_copies_docker_id" lost)
+  done
+  return "$rc"
 }

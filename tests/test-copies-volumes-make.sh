@@ -100,4 +100,22 @@ is "another_docker: and nothing of it is touched" "$name|this-docker" "$(volumes
 made; in_base bookstore https://example.invalid/other.git; ensure
 [[ "$OUT" == "0|bookstore"?*"|1|"* && "$(volumes)" == *"$name"* ]] && pass "source: another repository under the same name gets a copy of its own, and the old one stays" || fail "source: another repository under the same name gets a copy of its own, and the old one stays: $OUT, $(volumes) ($(said))"
 
+# ── What goes over the copy, read-only ───────────────────────────────────────
+
+settings() { lib "copies_hold 1; ${1:-$ENSURE >/dev/null;} rc=0; copies_settings 1 bookstore || rc=\$?; echo \"\$rc\"; printf '%s\\n' \"\${COPIES_SETTINGS[@]}\"; copies_release"; }
+C="container/bookstore"
+made; settings; C="$P/.sets/1/container/bookstore"
+is "settings: the settings, the hooks and the two files that lead git elsewhere" "0 $C/config config $C/hooks hooks $C/commondir commondir $C/config.worktree config.worktree" "$(paste -sd ' ' - <<< "$OUT")"
+is "settings: and those two are as a launch has them" "./|0" "$(cat "$C/commondir")|$(wc -c < "$C/config.worktree" | tr -d ' ')"
+settings ':;'; is "settings: not without a look at the copy by this launch" 1 "${OUT%%$'\n'*}"
+for how in 'rm -r hooks' 'rm config; ln -s /etc/passwd config' 'rm -r hooks; mkfifo hooks'; do
+  made; settings "$ENSURE >/dev/null; ( cd \"\$COPIES_PROJECT/.sets/1/container/bookstore\"; $how );"; is "settings: not where one is not what it was [$how]" 1 "${OUT%%$'\n'*}"
+  says "settings: which is said" "is not as it was made"
+done
+# A submodule that is not there any more gets nothing: docker would make its folder, as root.
+made; for x in a b; do mkdir -p "$V/.git/modules/$x" "$P/.sets/1/container/bookstore/modules/$x/hooks"; : > "$P/.sets/1/container/bookstore/modules/$x/config"; printf 'modules/%s/config\nmodules/%s/hooks\n' "$x" "$x" >> "$P/.sets/1/container/bookstore/mounts"; done
+rm -r "$V/.git/modules/b"; settings
+is "settings: those of a submodule that is there, and none of one that is gone" "modules/a/config modules/a/hooks modules/a/commondir modules/a/config.worktree" "$(sed -n '10,$p' <<< "$OUT" | awk 'NR % 2 == 0' | paste -sd ' ' -)"
+[[ ! -e "$V/.git/modules/b" ]] && pass "settings: nor is its folder made" || fail "settings: nor is its folder made"
+
 finish

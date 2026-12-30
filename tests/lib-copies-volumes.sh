@@ -66,9 +66,10 @@ grep -q '^_copies_limit=150 ' "$ENG/copies-lib.sh" || scaffold "the limit of a l
 # $FAKE/log         each call, one line
 # $FAKE/id          the id of this Docker
 # $FAKE/containers  what `docker ps` finds of sets: <label>|<owner>|<name>
+# $FAKE/holders     containers that have a volume, stopped ones too: <volume>|<name>|<how it stands>
 # $FAKE/bad         calls that it refused
 # $FAKE/seen        what was on record when a volume, and then a copy, was made
-# and switches: silent, dies, during (run after the judge, before its container ends), planted (run
+# and switches: silent, dies, keeps (no volume is removed), during (run after the judge, before its container ends), planted (run
 # after copy-make.sh, with $COPY and $SIDE), kill (a word: at the call that has it, the launch is killed),
 # slow (what copies goes on until it is ended)
 export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
@@ -100,15 +101,25 @@ case "$1 ${2:-}" in
     on_record create
     [[ -d "$VOLS/$1" ]] || { mkdir -p "$VOLS/$1/data"; printf '%s\n' "${labels[@]}" > "$VOLS/$1/labels"; }
     printf '%s\n' "$1" ;;
+  'volume ls')
+    [[ "$3 $4 $5 $6 $7 $8" == '--filter label=ai-containers.copy=1 --filter label=ai-containers.owner='*' --format {{.Name}}|{{.Label "ai-containers.repo"}}|{{.Label "ai-containers.copies-dir"}}' ]] || bad "$*"
+    for v in "$VOLS"/*; do
+      v="${v##*/}"; [[ "$(label "$v" ai-containers.copy)" == 1 && "$(label "$v" ai-containers.owner)" == "${6#label=ai-containers.owner=}" ]] || continue
+      printf '%s|%s|%s\n' "$v" "$(label "$v" ai-containers.repo)" "$(label "$v" ai-containers.copies-dir)"
+    done
+    [[ ! -e "$FAKE/after-ls" ]] || bash "$FAKE/after-ls" ;;
   'volume rm')
     [[ "$#" == 3 ]] || bad "$*"
     [[ -d "$VOLS/$3" ]] || { printf 'Error response from daemon: get %s: no such volume\n' "$3" >&2; exit 1; }
+    ! grep -q "^$3|" "$FAKE/holders" && [[ ! -e "$FAKE/keeps" ]] || { printf 'Error response from daemon: remove %s: volume is in use\n' "$3" >&2; exit 1; }
     chmod -R u+rwX "$VOLS/$3"; rm -rf "${VOLS:?}/$3" ;;
   'ps --filter')
     case "$*" in
       *'--filter label=ai-containers.copyset '*) cat "$FAKE/containers" ;;
       *) bad "ps: $*" ;;
     esac ;;
+  'ps --all') [[ "$3 $4 $5 $6" == '--filter volume='*' --format {{.Names}}, {{.Status}}' ]] || { case "$*" in *'--filter label=ai-containers.judge '*|*'--filter label=ai-containers.copying '*) exit 0 ;; *) bad "ps: $*" ;; esac; }
+    sed -n "s/^${4#volume=}|\(.*\)|/\1, /p" "$FAKE/holders" ;;
   'ps '*) case "$*" in *'--filter label=ai-containers.judge '*|*'--filter label=ai-containers.copying '*) ;; *) bad "ps: $*" ;; esac ;;
   'image '*) ;;
   'rm '*) [[ "$*" != 'rm -f ai-containers-copying-'* ]] || : > "$FAKE/slow.off" ;;
@@ -230,10 +241,11 @@ world() {   # a copies' folder with no set, and a Docker with no volume; P is th
   WORLDS=$(( WORLDS + 1 ))
   export SANDBOX_COPIES_DIR="$TMP/c/$WORLDS"
   P="$SANDBOX_COPIES_DIR/shop"; own "$P"
+  rm -f "$HOME/.ai-containers/copies-dirs.conf"; mkdir -p "$SANDBOX_COPIES_DIR"; printf '%s\n' "$SANDBOX_COPIES_DIR" > "$HOME/.ai-containers/copies-dirs.conf"
   mkdir -p "$P/.sets"; printf '%s\n' "$LAUNCHER" > "$P/.sets/project"
-  chmod -R u+rwX "$VOLS"; rm -rf "${VOLS:?}"/* "${WS:?}"/* "${FAKE:?}"/{silent,dies,during,tmp,planted,kill,slow,slow.on,slow.off,claimed}
+  chmod -R u+rwX "$VOLS"; rm -rf "${VOLS:?}"/* "${WS:?}"/* "${FAKE:?}"/{silent,dies,during,tmp,planted,kill,keeps,after-ls,slow,slow.on,slow.off,claimed}
   printf 'this-docker\n' > "$FAKE/id"
-  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/looked"; : > "$FAKE/seen"; : > "$FAKE/ran"; : > "$FAKE/claims"
+  : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/holders"; : > "$FAKE/looked"; : > "$FAKE/seen"; : > "$FAKE/ran"; : > "$FAKE/claims"
 }
 in_base() {   # <repository> [<address>]: the volume that ./repo.sh add made of it; B is its data
   B="$VOLS/ai-containers-repo-$1/data"; rm -rf "${B%/data}"; mkdir -p "${B%/data}"
@@ -249,7 +261,7 @@ in_volume() {   # <n> <repository>: V is its data then
   local v="ai-containers-copy-$2-w$WORLDS.$1"
   mkdir -p "$P/$1" "$P/.sets/$1" "$VOLS/$v"; V="$VOLS/$v/data"
   cp -Rp "$TMP/template/$2" "$V"
-  printf '%s\n' "ai-containers.copy=1" "ai-containers.repo=$2" "ai-containers.owner=$OWNER" > "$VOLS/$v/labels"
+  printf '%s\n' "ai-containers.copy=1" "ai-containers.repo=$2" "ai-containers.owner=$OWNER" "ai-containers.copies-dir=$SANDBOX_COPIES_DIR" > "$VOLS/$v/labels"
   printf '@%s\n' "$2" > "$P/.sets/$1/original.$2"; printf '%s this-docker\n' "$v" > "$P/.sets/$1/volume.$2"
   printf '%s\n' "$WS/$2" > "$P/.sets/$1/path.$2"; moment > "$P/.sets/$1/made.$2"
   printf 'text for people\n' > "$P/$1/@in-docker-volumes"
