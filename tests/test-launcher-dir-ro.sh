@@ -40,7 +40,8 @@ TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }; REAL_H
 # Physical path: on macOS mktemp hands out /var/..., which is a symlink to
 # /private/var/..., and sandbox.sh resolves every mount source.
 TMP="$(cd "$TMP" && pwd -P)"
-trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"; export HOME="$REAL_HOME"' EXIT
+t100_out=""   # T100's folder outside $TMP
+trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"; [[ -z "$t100_out" ]] || rm -rf "$t100_out"; export HOME="$REAL_HOME"' EXIT
 
 export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
@@ -1309,10 +1310,18 @@ for how in "a folder in it:$TMP/t100/tmp/inner" "one beside it:$TMP/t100/beside"
   [[ "$LAUNCH_RC" == 0 ]] && pass "T100 not refused: ${how%%:*}" || fail "T100 refused: ${how%%:*} (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2))"
 done
 # Another program, or a launch from another shell, can go without TMPDIR. A Mac's has a folder of its own then.
+# That other folder lies outside /tmp, where this test's own mostly is: else /tmp holds it, and it is
+# what the launch names, with the check for /tmp itself or without.
 if [[ "$(uname -s)" == Linux ]]; then
-  TMPDIR="$TMP/t100/beside" EXTRA_MOUNTS=/tmp launch "$LAUNCHER" "$TMP/app"
-  [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -qF "holds $(cd -P /tmp && pwd -P), the folder for temporary files" "$ERR" \
-    && pass "T100 /tmp is refused also where TMPDIR names another folder" || fail "T100 /tmp with another TMPDIR (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2))"
+  t100_out="$(mktemp -d /var/tmp/t100.XXXXXX 2>/dev/null)" || t100_out=""
+  if [[ -z "$t100_out" || "$(cd -P "$t100_out" && pwd -P)/" == "$(cd -P /tmp && pwd -P)"/* ]]; then
+    printf 'SKIP: T100 /tmp with another TMPDIR — /var/tmp cannot be written to, or leads into /tmp\n'
+  else
+    TMPDIR="$t100_out" EXTRA_MOUNTS=/tmp launch "$LAUNCHER" "$TMP/app"
+    [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -qF "holds $(cd -P /tmp && pwd -P), the folder for temporary files" "$ERR" \
+      && pass "T100 /tmp is refused also where TMPDIR names another folder" || fail "T100 /tmp with another TMPDIR (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2))"
+  fi
+  [[ -z "$t100_out" ]] || rm -rf "$t100_out"; t100_out=""
 fi
 rm "$TMP/t100-link"
 
