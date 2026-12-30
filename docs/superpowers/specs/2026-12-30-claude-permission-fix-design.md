@@ -74,8 +74,8 @@ NOTE: group new was copied with the Claude Code permission fix, which approves e
   and then exit 1.
 - **The edit is safe for the file.** The agent can write it, so the script takes only
   a regular file, not one reached through a link, `.claude` included: a group linked
-  to the real `~/.claude` would otherwise put the fix on the host. It reads with a
-  limit in time and size. The new file is written beside the old one, with its mode,
+  to the real `~/.claude` would otherwise put the fix on the host. It reads at
+  most 1 MiB. The new file is written beside the old one, with its mode,
   checked to differ in the hook alone, and renamed over it only if the old one is
   still what was read. JSON that `jq` cannot read is left alone.
 - **No `jq`:** all three commands stop, with the install command, and change nothing.
@@ -84,6 +84,7 @@ NOTE: group new was copied with the Claude Code permission fix, which approves e
   the command, without `jq`, and never stops a launch.
 - **It ships into projects** (`AI_CONTAINERS_SHARED_FILES`), as `group.sh` does, so the
   command that the launch prints is there to run. It needs no docker.
+  `project-files.sh`, whose reads and writes follow no link, ships with it.
 - **Tests:** `tests/test-claude-permission-fix.sh`, hermetic, with a `HOME` of its own;
   the launch's line in a launch with the fake docker. The floor container gets `jq`, in
   CI and in `verify-on-host.sh`, so that nothing is skipped there. A row in
