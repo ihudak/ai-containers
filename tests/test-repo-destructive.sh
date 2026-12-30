@@ -667,6 +667,12 @@ REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
 [[ "$RC" != 0 ]] && ! grep -q -- '/repo-git-reset.sh:ro' "$DOCKER_LOG" && grep -qF "cannot be taken. $TMP/odd-engine/repo-git-reset.sh: it has to be a file of its own there, no link." "$ERR" \
   && pass "a link in the helper's place: it is not run, and that is said" || fail "a link in the helper's place: it is not run, and that is said (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
 check "  … and nothing stays" "" "$(seeds_left)"
+# One with a NUL in it, behind which bash and most viewers show nothing.
+rm "$TMP/odd-engine/repo-git-reset.sh"; { cat "$REPO_DIR/repo-git-reset.sh"; printf '\0echo more\n'; } > "$TMP/odd-engine/repo-git-reset.sh"
+setup_world
+REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
+[[ "$RC" != 0 && -z "$(runs)" ]] && grep -qF "cannot be taken. $TMP/odd-engine/repo-git-reset.sh: it has a NUL in it" "$ERR" \
+  && pass "a helper with a NUL in it: the same" || fail "a helper with a NUL in it: the same (rc=$RC; $(runs); $(tr '\n' ' ' < "$ERR"))"
 # Where it cannot be had, that is a failure: nothing was brought up to date.
 mkdir -p "$TMP/no-seed"; printf '#!/usr/bin/env bash\n[[ "$*" != */.seed-* ]] || exit 1\nexec "%s" "$@"\n' "$(command -v mkdir)" > "$TMP/no-seed/mkdir"; chmod +x "$TMP/no-seed/mkdir"
 setup_world; PATH="$TMP/no-seed:$PATH" run_repo sync docs
@@ -2354,6 +2360,12 @@ for turned in pathsrc above; do
   done
   rm -rf "$TMP/above" "$TMP/other"
 done
+# Where its volume has to be made anew, that is asked before one is made.
+setup_path_world; rm -f "$VOLS/ai-containers-repo-localvol"; mkdir -p "$TMP/other"; mv "$TMP/pathsrc" "$TMP/was"; ln -s "$TMP/other" "$TMP/pathsrc"
+run_repo sync localvol
+[[ "$RC" != 0 ]] && ! grep -q '^volume create' "$DOCKER_LOG" && grep -qF "is not the folder that was added" "$ERR" \
+  && pass "  … and no volume is made for it" || fail "  … and no volume is made for it (rc=$RC; $(grep '^volume' "$DOCKER_LOG" | tr '\n' ' '); $(tr '\n' ' ' < "$ERR"))"
+rm "$TMP/pathsrc"; rm -rf "$TMP/was" "$TMP/other"
 # Docker looks later, and gets the numbers to compare inside, with a folder of the run's own beside it.
 setup_path_world
 run_repo sync localvol

@@ -1834,6 +1834,21 @@ repo.sh:logic-flip:23762c5f39ebeaf22ce975ab25abba83b4106c73
     Neither list is a program's last command, so its status is not the
     program's either.
 
+GROUP: repo.sh — _with_own's `|| true`s, whose status nothing reads
+repo.sh:logic-flip:940d06162fde448faad5450de2cd0166c207250e
+repo.sh:logic-flip:61597881412f55849bf01b2a2ffc29eb5deb5ea2
+    mkdir -p -- "$HOME/.ai-containers" 2>/dev/null || true          (_with_own)
+      && [[ -n "$(find "$dir" -prune -mmin +60 2>/dev/null)" ]] && rm -rf -- "${dir:?}" || true
+                                                                 (_seeds_left)
+  damaged:  `|| true` becomes `&& true`. The other two `&&` of the second line made
+    `||` are KILLED: a folder that is not an hour old, or whose run is alive, goes.
+  EQUIVALENT: a command that fails before the last `&&` of a list does not end
+    the shell under `set -e`, so neither line does. The second is the last of
+    _seeds_left's loop, so the function can end with 1 then; its one caller is
+    _with_own, which does not read that, and which runs with errexit ignored:
+    each of its three calls is left of a `||`, or in a function that is only
+    called so (seed_from_path, by seed_new_volume).
+
 GROUP: repo.sh — the entry point's shift, with no argument
 repo.sh:logic-flip:0a05fcb7179ca468fe1fdb96e2f60eab91eda673
     shift || true                                  (the entry point)
