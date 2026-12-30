@@ -670,17 +670,20 @@ if command -v git >/dev/null; then
   # shellcheck disable=SC2034,SC2154  # read and set by _proj_brought
   who() { local script_dir="$REPO_DIR"; _proj_brought "$@"; printf '%s|%s' "$?" "$_proj_brought_why"; }
   check "  … nor for another file of it than the one that git has" '[[ "$(who "$E" runme.sh)" == "1|" && "$(who "$E")" == "0|git has that file" ]]' "$(who "$E" runme.sh) $(who "$E")"
-  # `same`: git's own word for this very name, also where it prints that in quotes, for the accent, and
-  # where the file is gone from the disk, so that nothing there is the same file as it.
+  # `same`: git's own word for this very name, also where it prints that in quotes, as it does for a
+  # name with a quote in it, and where the file is gone from the disk, so that nothing there is the
+  # same file as it.
+  EQ="$TMP/mono/x\"y/.ai-containers"; mkdir -p "$EQ"; git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,x\"y/.ai-containers/container.env"
   git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,caf"$'\xc3\xa9'"/.ai-containers/container.env"
   git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,a[b]/.ai-containers/container.env"
-  for d in "$E" "$EC"; do
+  for d in "$E" "$EC" "$EQ"; do
     for there in "" 1; do
       rm -f "$d/container.env"; [[ -z "$there" ]] || : > "$d/container.env"
       check "  … \`same\`: git has container.env of ${d#"$TMP/mono/"}, which is $([[ -n "$there" ]] && echo there || echo gone)" '[[ "$(who "$d" container.env same)" == "0|git has that file" ]]' "$(who "$d" container.env same)"
     done
     rm -f "$d/container.env"
   done
+  git -C "$TMP/mono" update-index --force-remove "x\"y/.ai-containers/container.env"; rm -r "${TMP:?}/mono/x\"y"
   git -C "$TMP/mono" update-index --force-remove "caf"$'\xc3\xa9'"/.ai-containers/container.env"; git -C "$TMP/mono" update-index --force-remove "a[b]/.ai-containers/container.env"
   check "  … \`same\`: and not once git has it no more" '[[ "$(who "$E" container.env same)" == "1|" && "$(who "$EC" container.env same)" == "1|" ]]' "$(who "$E" container.env same) $(who "$EC" container.env same)"
   mv "$E" "$TMP/moved-dot"
