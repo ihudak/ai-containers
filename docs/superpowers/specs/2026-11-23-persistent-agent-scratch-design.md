@@ -13,7 +13,7 @@ Everything else — `/tmp`, the rest of `~/.cache`, the rest of `~/.local`, and
 the `/workspace` umbrella itself, which is an in-image directory — lives in the
 container layer and is gone when the container exits.
 
-On 2026-11-21/23, in the `mywisy` group, a `/product-workflows:prd-ground
+On 2026-11-21/23, in the `orchid` group, a `/product-workflows:prd-ground
 MWC-001-01` run (294 requirements against 7 repositories, about 156 verifier
 agents, roughly three quarters done) paused when the user's usage limits ran
 out. The user quit, and started a new container the next day. Lost:
