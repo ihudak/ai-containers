@@ -106,6 +106,21 @@ for line in 'COPY deep/in /x/' 'COPY deep/er /x/' 'COPY dee*/in Dockerfile.seed 
   [[ "$RC" != 0 && ! -e "$SEEN/from" && "$OUT" == *"deep is another folder by now"* && -L "$E/deep" && -z "$LEFT" ]] && pass "$line, and a link on the way right after the look: no build, and it is named" || fail "$line, and a link on the way right after the look: no build, and it is named: $RC $(cat "$SEEN/context/deep/in" "$SEEN/context/deep/er/in" 2>/dev/null) $LEFT $OUT"
   [[ ! -L "$E/deep" ]] || rm "$E/deep"
 done
+# A folder that is taken whole can bring a link along, one that was there for a moment. What lies further down in
+# it comes with it, and nothing is written through that link, into what it leads to.
+mkdir "$TMP/turns"; printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in "-cf - "*./deep\ *) rm "%s"; mv "%s" "%s" ;; esac\nexit $rc\n' \
+  "$(type -P tar)" "$E/deep/in" "$TMP/in.was" "$E/deep/in" > "$TMP/turns/tar"; chmod +x "$TMP/turns/tar"
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in *-quit*) mv "%s" "%s"; ln -s "%s" "%s" ;; esac\nexit $rc\n' \
+  "$(type -P find)" "$E/deep/in" "$TMP/in.was" "$TMP/project/away" "$E/deep/in" > "$TMP/turns/find"; chmod +x "$TMP/turns/find"
+for line in 'COPY deep deep/in/f /x/' 'COPY deep deep/in/sub/g /x/'; do
+  engine; rm -rf "$TMP/in.was"; mkdir -p "$TMP/project/away" "$E/deep/in/sub"; for f in f sub/g; do echo mine > "$E/deep/in/$f"; done
+  echo "$line" >> "$E/Dockerfile"; PATH="$TMP/turns:$PATH" direct
+  [[ -d "$E/deep/in" && ! -L "$E/deep/in" ]] && pass "the premise: a link came and went ($line)" || fail "the premise: a link came and went ($line): $OUT"
+  is "  … and nothing is written to where it led" "" "$(ls -A "$TMP/project/away")"
+  is "  … and the folder is taken once, as it was then" "0 a link" "$RC $([[ ! -L "$SEEN/context/deep/in" ]] || echo a link)"
+done
+engine; mkdir -p "$E/deep/in"; echo mine > "$E/deep/in/f"; echo 'COPY deep deep/in/f /x/' >> "$E/Dockerfile"; direct
+is "a folder and a file in it: both are there" "0 mine" "$RC $(cat "$SEEN/context/deep/in/f" 2>/dev/null)"
 # has <name>…: those of them that docker got.
 has() { ( cd "$SEEN/context" 2>/dev/null && for n in "$@"; do [[ ! -e "$n" ]] || printf '%s;' "$n"; done ); }
 # Lines that people can add. What is not there is docker's to say, and nothing from outside comes along.

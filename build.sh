@@ -761,6 +761,7 @@ warn_android_sdk_arch() {
 # a secret, a cache, a tmpfs, ssh or another stage, all goes that .dockerignore does not name.
 _build_context() (
   to="$1" n="" f="" bad="" text="" all="" names=() found=() below=()
+  declare -A whole=()
   no() { printf 'ERROR: %s. No image is built.\n' "$1" >&2; exit 1; }
   shopt -s dotglob nullglob
   _ac_in_dir "$script_dir" || exit 1
@@ -806,8 +807,14 @@ _build_context() (
     [[ -z "$bad" ]] || no "$(_ac_term "${bad#./}") is a link, or something else that is no file"
     # tar takes a link for a link in the last place, and follows one on the way, which can be there by now. So
     # what lies further down is taken in its own folder, which has to be the one with that very path.
+    # One in a folder that is taken whole comes with that.
     found=("${names[@]}") names=()
-    for n in "${found[@]}"; do if [[ "$n" == */* ]]; then below+=("$n"); else names+=("$n"); fi; done
+    for n in "${found[@]}"; do whole["$n"]=1; done
+    for n in "${found[@]}"; do
+      if [[ "$n" != */* ]]; then names+=("$n"); continue; fi
+      f="$n"; while [[ "$f" == */* ]]; do f="${f%/*}"; [[ -z "${whole["$f"]:-}" ]] || continue 2; done
+      below+=("$n")
+    done
   fi
   names+=(Dockerfile); [[ ! -e ./.dockerignore ]] || names+=(.dockerignore)
   # A Mac's tar would bring files of its own for attributes.
@@ -819,6 +826,9 @@ _build_context() (
     (
       cd -P -- "./$f" 2>/dev/null && f_id="$(_ac_dev_ino .)" && [[ "$(_ac_held_id "$here/$f")" == "$f_id" ]] \
         || no "$(_ac_term "$f") is another folder by now, or a link"
+      # Nor through a link that came along: what is in there is this run's alone, and stays as it is.
+      way="$f"; while [[ "$way" == */* && ! -L "$to/$way" ]]; do way="${way%/*}"; done
+      [[ ! -L "$to/$way" ]] || no "$(_ac_term "$way") came along as a link"
       mkdir -p -- "$to/$f" && tar -cf - "./$n" | ( cd -- "$to/$f" && tar -xpf - ) || no "$not_copied"
     ) || exit 1
   done
