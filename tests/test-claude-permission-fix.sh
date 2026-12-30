@@ -137,8 +137,18 @@ is "status: another hook is not the fix" "not applied (has another PermissionReq
 is "status: nor is one that denies" "not applied (has another PermissionRequest hook)" "$(row near)"
 is "status: the fix beside another" "applied (has another PermissionRequest hook)" "$(row mixed)"
 is "status: a hidden folder and host are no groups" "" "$(grep -E 'verify|^host' <<<"$OUT")"
+is "status: with groups there it does not say that there are none" 0 "$(grep -c 'No container groups' <<<"$OUT")"
 run status bash own
 is "status of two groups shows these two" "bash own " "$(sed 1d <<<"$OUT" | awk '{ print $1 }' | tr '\n' ' ')"
+
+run status own bash
+is "status: a table as wide as its longest name, or its heading" "GROUP   FIX
+own     not applied (has another PermissionRequest hook)
+bash    applied for Bash only" "$OUT"
+run status elsewhere bash
+is "status: the same with a longer name" "GROUP       FIX
+elsewhere   not applied
+bash        applied for Bash only" "$OUT"
 
 mk esc "$(hooks "{\"matcher\":\"a\\u001b[31mb\",\"hooks\":[$FIXH]}")"
 is "status: an escape sequence in a matcher stays out of the terminal" "applied for a?[31mb only" "$(state esc)"
@@ -413,6 +423,12 @@ for c in help -h --help ""; do
   run $c
   is "'$c' shows the usage" "0 Usage:" "$RC $(head -n 1 <<<"$OUT")"
 done
+printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; rm "$TMP/bin/jq"
+OUT="$(TMPDIR="$TMP/gone" bash "$SCRIPT" apply fip 2>&1 </dev/null)"; RC=$?
+is "no temporary folder: a failure that says so" "1 ERROR: cannot make a temporary folder." "$RC $OUT"
+OUT="$(PATH="$TMP/bin:$PATH" bash "$SCRIPT" apply fip 2>&1 </dev/null)"; RC=$?
+is "a mktemp that names none: the same" "1 ERROR: cannot make a temporary folder." "$RC $OUT"
+is "  and nothing is changed" "{}" "$(cat "$(file fip)")"
 is "nothing is left among the temporary files" "" "$(ls -A "$TMPDIR")"
 
 printf '\n%d failure(s)\n' "$fails"
