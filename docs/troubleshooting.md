@@ -18,10 +18,10 @@ ERROR: /workspace/bookstore is not the directory it was checked as (expected …
 
 **If other containers run,** stop those that can write to this folder, or to a folder above it. Then launch again. If it is refused again, look at the path in the message on your machine: is there a link that you did not make?
 
-**If no other container runs, and the message says `expected made …, changed …`,** you are on a Mac, and the check goes by the times when each folder was made and last changed. Try these steps, one after the other, and launch again after each:
+**If no other container runs, and the message says `expected last changed at …`,** you are on a Mac, and the check goes by the time when each folder, or something in it, was last changed. Try these steps, one after the other:
 
-1. Wait some seconds. Docker sees a change on your Mac a little later.
-2. Restart Docker Desktop. It remembers when a folder was made, also when that time has changed meanwhile.
+1. Launch again. Something can have changed the folder at that very moment.
+2. Restart Docker Desktop, and launch again.
 3. Leave this check out on this machine. Write this line into `.ai-containers/sandbox.local.env`:
 
    ```
@@ -30,9 +30,9 @@ ERROR: /workspace/bookstore is not the directory it was checked as (expected …
 
    The container then starts with a `NOTE:` that its mounts are not verified.
 
-Step 3 can be necessary with *Synchronized file shares* (Docker Desktop, Settings, Resources, File sharing), which gives the container a copy of the folder with times of its own. Nobody of us has Docker Desktop on a Mac, so please report it if you need step 3, and say how your folders are shared.
+Step 3 can be necessary with *Synchronized file shares* in the settings of Docker Desktop, which gives the container a copy of the folder with times of its own. Nobody of us has Docker Desktop on a Mac. So if you need step 3, please report it, and say how your folders are shared.
 
-**If the launch itself says `is no longer what was checked`, on a Mac, and no other container runs,** look at the path in the message. Is it spelled exactly as on your disk, with the same capital letters? If so, step 3 helps here, too. Please report it.
+**If the launch itself says `is no longer what was checked`, on a Mac, and no other container runs,** look at the path in the message. Is it spelled exactly as on your disk, with the same capital letters? If not, write it in your settings as it is on the disk. If it is, step 3 helps here, too. Please report it.
 
 **On Windows with WSL,** see [Empty folders in `.git` with Docker Desktop and WSL](security.md#empty-folders-in-git-with-docker-desktop-and-wsl).
 

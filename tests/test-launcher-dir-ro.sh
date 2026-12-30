@@ -71,10 +71,9 @@ if [[ "\$1" == "run" ]]; then
     if [[ "\$prev" == -v && "\$a" == *:/run/ai-launcher:ro ]]; then
       vsrc="\${a%:/run/ai-launcher:ro}"
       cp "\$vsrc/manifest" "$CAPTURE.manifest" 2>/dev/null
-      # The times of each, and those of the directory and the manifest (T43b).
+      # When each was last changed, and the manifest itself (T43b).
       rm -f "$CAPTURE.times"; [[ ! -e "\$vsrc/times" ]] || cp "\$vsrc/times" "$CAPTURE.times"
-      if [[ "$_P_STAT_GNU" == 1 ]]; then echo "\$(LC_ALL=C stat -c '%.9W' "\$vsrc") \$(LC_ALL=C stat -c '%.9Z' "\$vsrc/manifest")"
-      else echo "\$(LC_ALL=C stat -f '%.9FB' "\$vsrc") \$(LC_ALL=C stat -f '%.9Fc' "\$vsrc/manifest")"; fi > "$CAPTURE.vtimes" 2>/dev/null
+      if [[ "$_P_STAT_GNU" == 1 ]]; then LC_ALL=C stat -c '%.9Z' "\$vsrc/manifest"; else LC_ALL=C stat -f '%.9Fc' "\$vsrc/manifest"; fi > "$CAPTURE.vtimes" 2>/dev/null
       printf '%s' "\$vsrc" > "$CAPTURE.vdir"
       if [[ "$_P_STAT_GNU" == 1 ]]; then stat -c '%d:%i' "\$vsrc"; else stat -f '%d:%i' "\$vsrc"; fi > "$CAPTURE.anchor" 2>/dev/null
     fi
@@ -1026,87 +1025,85 @@ aenv="$(awk 'prev=="-e"{print} {prev=$0}' "$CAPTURE" | sed -n 's/^AI_LAUNCHER_AN
   && pass "T43 the anchor is still a well-formed device:inode via stat -f" \
   || fail "T43 anchor via BSD stat (got: '$aenv')"
 
-# …and beside the manifest it has the times of each entry (T43b) where that stat says them: a Mac's own
-# does. On a GNU host this one passes %.9FB on to a stat that takes it for something else: then none.
-if [[ "$_P_STAT_GNU" == 1 ]]; then [[ ! -e "$CAPTURE.times" ]]; else [[ -s "$CAPTURE.times" ]]; fi \
-  && pass "T43 a list of times just where stat says when a folder was made" \
-  || fail "T43 times: $(tr '\0' ' ' 2>/dev/null < "$CAPTURE.times" || echo none)"
 
-# ── T43b: beside the manifest, the times of each entry. The file sharing of a Mac gives a container
-# other device and inode numbers, but the time when a folder was made, and that of its last change, so with
-# Docker Desktop there the entrypoint goes by those (tests/test-launcher-verify.sh, 8). First when the
-# verify directory was made and when the manifest was last changed, then for each entry of the manifest, in
-# its order, when it was made, when it was last changed, and its destination. The manifest itself stays as
-# it was, since an image built before this reads that alone.
-times43() { if [[ "$_P_STAT_GNU" == 1 ]]; then LC_ALL=C stat -c '%.9W %.9Z' "$1"; else LC_ALL=C stat -f '%.9FB %.9Fc' "$1"; fi; }
-# of43 <destination>: what the list says of it.
-of43() { local i; for (( i = 4; i < ${#t43[@]}; i += 3 )); do [[ "${t43[i]}" != "$1" ]] || printf '%s %s' "${t43[i-2]}" "${t43[i-1]}"; done; }
-load43() { t43=(); [[ ! -e "$CAPTURE.times" ]] || mapfile -d '' -t t43 < "$CAPTURE.times"; }
-if [[ ! "$(times43 "$PROJ")" =~ ^[1-9][0-9]*\.[0-9]{9}\ [1-9][0-9]*\.[0-9]{9}$ ]]; then
-  printf 'SKIP: T43b: this disk does not say when a folder was made and changed (%s)\n' "$(times43 "$PROJ")"
+# ── T43b: beside the manifest, on a Mac, when each entry was last changed. The file sharing of a Mac gives
+# a container other device and inode numbers, but that time, so with Docker Desktop there the entrypoint
+# goes by it (tests/test-launcher-verify.sh, 8). First that of the manifest, then for each entry of the
+# manifest, in its order, its own, those of some of the things in it, and its destination. The manifest
+# itself stays as it was, since an image built before this reads that alone. Here sandbox.sh takes itself
+# to be on a Mac, on every host.
+changed43() { if [[ "$_P_STAT_GNU" == 1 ]]; then LC_ALL=C stat -c '%.9Z' "$1"; else LC_ALL=C stat -f '%.9Fc' "$1"; fi; }
+of43() { local i; for (( i = 3; i < ${#t43[@]}; i += 3 )); do [[ "${t43[i]}" != "$1" ]] || printf '%s %s' "${t43[i-2]}" "${t43[i-1]}"; done; }
+# mac43 [<NAME=value>…]: a launch on a Mac, with $M43 mounted beside the project; t43 is its list then.
+mac43() {
+  rm -f "$CAPTURE.times" "$CAPTURE.manifest"; : > "$CAPTURE"
+  ( cd "$LAUNCHER" && env PATH="$TMP/bin43:$PATH" EXTRA_MOUNTS="$M43" "$@" bash ./sandbox43.sh restricted .. ) >/dev/null 2>"$ERR" </dev/null; LAUNCH_RC=$?
+  t43=(); [[ ! -e "$CAPTURE.times" ]] || mapfile -d '' -t t43 < "$CAPTURE.times"
+}
+M43="$TMP/m43"; mkdir -p "$M43/dir.d" "$M43/sp ace" "$M43/shut" "$TMP/bin43"; mk_launcher "$M43/l43"
+for f in a-b_c.d .hidden second odd,name odd=name; do : > "$M43/$f"; done; ln "$M43/second" "$TMP/second43"; ln -s a-b_c.d "$M43/link"
+awk 'NR == 2 { print "OSTYPE=darwin24" } { print }' "$LAUNCHER/sandbox.sh" > "$LAUNCHER/sandbox43.sh"
+if [[ ! "$(changed43 "$M43")" =~ ^[1-9][0-9]*\.[0-9]{9}$ || "$(changed43 "$M43")" == *0000000 ]]; then
+  printf 'SKIP: T43b: this disk does not say exactly when a folder was changed (%s)\n' "$(changed43 "$M43")"
 else
-  EXTRA_MOUNTS="$TMP" launch "$LAUNCHER" ..; load43; mapfile -d '' -t m43 < "$CAPTURE.manifest"
-  [[ "${t43[0]:-} ${t43[1]:-}" == "$(cat "$CAPTURE.vtimes")" ]] && pass "T43b the list begins with when the verify directory was made and the manifest was changed" \
-    || fail "T43b first '${t43[0]:-} ${t43[1]:-}', seen '$(cat "$CAPTURE.vtimes")'"
+  mac43; mapfile -d '' -t m43 < "$CAPTURE.manifest"
+  [[ "$LAUNCH_RC" == 0 && -n "${t43[0]:-}" && "${t43[0]}" == "$(cat "$CAPTURE.vtimes")" ]] && pass "T43b the list begins with when the manifest was last changed" \
+    || fail "T43b first '${t43[0]:-}', seen '$(cat "$CAPTURE.vtimes")' (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
   d43="" e43=""
   for (( i = 2; i < ${#m43[@]}; i += 3 )); do d43+="${m43[i]}"$'\n'; done
-  for (( i = 4; i < ${#t43[@]}; i += 3 )); do e43+="${t43[i]}"$'\n'; done
+  for (( i = 3; i < ${#t43[@]}; i += 3 )); do e43+="${t43[i]}"$'\n'; done
   [[ -n "$d43" && "$d43" == "$e43" ]] && pass "T43b it has each destination of the manifest, in the same order" \
     || fail "T43b destinations: $(diff <(printf '%s' "$d43") <(printf '%s' "$e43") | head -5 | tr '\n' ' ')"
   ok=1
-  for pair in "$LAUNCHER=/workspace/$tbase/proj/.ai-containers" "$PROJ=/workspace/$tbase/proj" "$LAUNCHER/.agent-blocked=/workspace/.agent-blocked"; do
-    [[ "$(of43 "${pair#*=}")" == "$(times43 "${pair%%=*}")" ]] || { ok=0; fail "T43b ${pair#*=}: '$(of43 "${pair#*=}")' (want $(times43 "${pair%%=*}"))"; }
+  for pair in "$LAUNCHER=/workspace/proj/.ai-containers" "$PROJ=/workspace/proj" "$M43=/workspace/m43" "$M43/l43=/workspace/m43/l43" "$LAUNCHER/.agent-blocked=/workspace/.agent-blocked"; do
+    got="$(of43 "${pair#*=}")"; [[ "${got%% *}" == "$(changed43 "${pair%%=*}")" ]] || { ok=0; fail "T43b ${pair#*=}: '$got' (want $(changed43 "${pair%%=*}"))"; }
   done
-  [[ "$ok" -eq 1 ]] && pass "T43b with the times of its source: an overlay, a pin, an output directory"
-  # A disk that does not say the times of one entry, one that knows whole seconds, and a stat that gives
-  # whole seconds for all (uutils'). The last word of the call is the entry in its folder, or a full path.
-  rm -rf "$TMP/bin43"; mkdir -p "$TMP/bin43"
+  [[ "$ok" -eq 1 ]] && pass "T43b with when its source was last changed: an overlay, a pin, a mounted folder, an output directory"
+  # Of the things in it: files and folders, but no link, no file with a second name, which another folder
+  # could have as well, nothing that is a mount of its own, and no name that would need quoting.
+  want43=".hidden=$(changed43 "$M43/.hidden"),a-b_c.d=$(changed43 "$M43/a-b_c.d"),dir.d=$(changed43 "$M43/dir.d"),shut=$(changed43 "$M43/shut")"
+  got="$(of43 /workspace/m43)"; [[ "${got#* }" == "$want43" ]] && pass "T43b and with the times of the things in it that no other folder can have" || fail "T43b things: '${got#* }' (want $want43)"
+  mkdir "$M43/shut/many"; for (( i = 10; i < 40; i++ )); do : > "$M43/shut/many/f$i"; done
+  mac43 EXTRA_MOUNTS="$M43/shut/many"; got="$(of43 /workspace/many)"; [[ "$(tr ',' '\n' <<<"${got#* }" | grep -c =)" == 12 ]] && pass "T43b twelve of them at the most" || fail "T43b of thirty: $got"
+  if [[ "$(id -u)" -ne 0 ]]; then
+    chmod 0300 "$M43/shut"; mac43 EXTRA_MOUNTS="$M43/shut:ro"; got="$(of43 /workspace/shut)"; [[ "$LAUNCH_RC" == 0 && "$got" == "$(changed43 "$M43/shut") -" ]] && pass "T43b a folder that you cannot list has its own time alone" || fail "T43b one that cannot be listed: '$got' (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
+    chmod 0000 "$M43/shut"; mac43 EXTRA_MOUNTS="$M43/shut:ro"; got="$(of43 /workspace/shut)"; [[ "$LAUNCH_RC" == 0 && "$got" == "$(changed43 "$M43/shut") -" ]] && pass "T43b so has one that you cannot enter" || fail "T43b one that cannot be entered: '$got' (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
+    chmod 0700 "$M43/shut"
+  else printf 'SKIP: T43b folders without rights — chmod does not constrain root\n'; fi
+  # A disk that keeps no exact time (seven zeros at the end, or nothing), a stat that gives whole seconds
+  # (uutils'), and a folder that is another one by the time it is entered.
   cat > "$TMP/bin43/stat" <<STAT43
 #!/usr/bin/env bash
-out="\$("$(type -P stat)" "\$@")" || exit; n="\${!#}"
-if [[ "\$out" =~ ^([0-9]+\ [0-9]+)\ ([0-9]+)\.([0-9]+)\ ([0-9]+)\.([0-9]+)\$ ]]; then
-  case "\$STAT43" in
-    none)   [[ "\${n##*/}" != proj ]] || out="\${BASH_REMATCH[1]} 0.000000000 0.000000000" ;;
-    whole)  [[ "\${n##*/}" != proj ]] || out="\${BASH_REMATCH[1]} \${BASH_REMATCH[2]}.000000000 \${BASH_REMATCH[4]}.000000000" ;;
-    dir)    [[ "\$n" != */.verify-* || "\$n" == */manifest ]] || out="\${BASH_REMATCH[1]} \${BASH_REMATCH[2]}.000000000 \${BASH_REMATCH[4]}.\${BASH_REMATCH[5]}" ;;
-    man)    [[ "\$n" != */manifest ]] || out="\${BASH_REMATCH[1]} \${BASH_REMATCH[2]}.\${BASH_REMATCH[3]} \${BASH_REMATCH[4]}.000000000" ;;
-    uutils) out="\${BASH_REMATCH[1]} \${BASH_REMATCH[2]} \${BASH_REMATCH[4]}" ;;
-  esac
+out="\$("$(type -P stat)" "\$@")"; rc=\$?; n="\${!#}"
+if [[ "\$2" == *%.9* ]]; then
   [[ "\$LC_ALL" == C ]] || : > "$TMP/locale43"
+  case "\$STAT43" in
+    none)  [[ "\$PWD" != "$M43" ]] || out="\$(sed -E 's/[0-9]+\\.[0-9]{9} /0.000000000 /' <<<"\$out")" ;;
+    exfat) [[ "\$PWD" != "$M43" ]] || out="\$(sed -E 's/[0-9]{7} \\./0000000 ./' <<<"\$out")" ;;
+    man)   [[ "\$n" != */manifest ]] || out="\$(sed -E 's/\\.[0-9]{9} /.000000000 /' <<<"\$out")" ;;
+    uutils) out="\$(sed -E 's/\\.[0-9]{9} / /' <<<"\$out")" ;;
+    other) [[ "\$PWD" != "$M43" ]] || out="\$(sed -E '1s/^([0-9]+) [0-9]+ /\\1 7 /' <<<"\$out")" ;;
+  esac
 fi
-printf '%s\n' "\$out"
+[[ -z "\$out" ]] || printf '%s\n' "\$out"; exit "\$rc"
 STAT43
-  chmod +x "$TMP/bin43/stat"
-  want43="$(times43 "$PROJ")"; whole43="${want43%%.*}.000000000 ${want43#* }"; whole43="${whole43%.*}.000000000"
-  for k in "none|- -" "whole|$whole43" "dir|" "man|" "uutils|"; do
-    rm -f "$CAPTURE.times" "$TMP/locale43"; : > "$CAPTURE"
-    ( cd "$LAUNCHER" && STAT43="${k%%|*}" PATH="$TMP/bin43:$PATH" EXTRA_MOUNTS="$TMP" bash ./sandbox.sh restricted .. ) >/dev/null 2>"$ERR" </dev/null; LAUNCH_RC=$?; load43
-    if [[ -n "${k#*|}" ]]; then [[ "$(of43 "/workspace/$tbase/proj")" == "${k#*|}" && "$(of43 /workspace/.agent-blocked)" == "$(times43 "$LAUNCHER/.agent-blocked")" ]]; else [[ "${#t43[@]}" == 0 ]]; fi \
-      && [[ "$LAUNCH_RC" == 0 && -s "$CAPTURE" && ! -e "$TMP/locale43" ]] && pass "T43b a stat that says less (${k%%|*}): [${k#*|}]" \
-      || fail "T43b a stat that says less (${k%%|*}; rc=$LAUNCH_RC): '$(of43 "/workspace/$tbase/proj")', ${#t43[@]} in the list, another locale: $([[ -e "$TMP/locale43" ]] && echo yes || echo no)"
-  done
-  # Switched off there is none, and the manifest is as ever.
-  SANDBOX_MOUNT_TIME_CHECK=off EXTRA_MOUNTS="$TMP" launch "$LAUNCHER" ..
-  [[ "$LAUNCH_RC" -eq 0 && ! -e "$CAPTURE.times" && -s "$CAPTURE.manifest" ]] && pass "T43b SANDBOX_MOUNT_TIME_CHECK=off: no list of times, and the manifest" \
-    || fail "T43b off (rc=$LAUNCH_RC, times: $([[ -e "$CAPTURE.times" ]] && echo there || echo none))"
-  # It is this machine's to say, never a file that comes with a branch.
-  printf 'SANDBOX_MOUNT_TIME_CHECK=off\n' > "$LAUNCHER/sandbox.env"; launch "$LAUNCHER" ..; rm -f "$LAUNCHER/sandbox.env"
-  [[ -e "$CAPTURE.times" ]] && grep -q 'ignoring SANDBOX_MOUNT_TIME_CHECK' "$ERR" && pass "T43b off in sandbox.env, which git can bring, is ignored, and that is said" \
+  chmod +x "$TMP/bin43/stat"; rm -f "$TMP/locale43"
+  for k in none exfat; do mac43 STAT43="$k"; [[ "$LAUNCH_RC" == 0 && "$(of43 /workspace/m43)" == "- -" && "$(of43 /workspace/proj)" == [1-9]* ]] && pass "T43b a disk that keeps no exact time ($k) is said to" || fail "T43b $k: '$(of43 /workspace/m43)' (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"; done
+  for k in man uutils; do mac43 STAT43="$k"; [[ "$LAUNCH_RC" == 0 && "${#t43[@]}" == 0 && -s "$CAPTURE.manifest" ]] && pass "T43b no list where the manifest's own is not exact ($k)" || fail "T43b $k: ${#t43[@]} in the list (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"; done
+  mac43 STAT43=other; [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "$M43 is no longer what was checked" && pass "T43b a folder that is another one once it is entered refuses the launch" || fail "T43b another one (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
+  [[ ! -e "$TMP/locale43" ]] && pass "T43b and every time is asked for in the C locale" || fail "T43b a time was asked for in another locale"
+  rm "$TMP/bin43/stat"
+  # Switched off there is none, and the manifest is as ever. It is this machine's to say, never a file that comes with a branch.
+  mac43 SANDBOX_MOUNT_TIME_CHECK=off; [[ "$LAUNCH_RC" == 0 && "${#t43[@]}" == 0 && -s "$CAPTURE.manifest" ]] && pass "T43b SANDBOX_MOUNT_TIME_CHECK=off: no list of times, and the manifest" || fail "T43b off (rc=$LAUNCH_RC, ${#t43[@]} in the list)"
+  printf 'SANDBOX_MOUNT_TIME_CHECK=off\n' > "$LAUNCHER/sandbox.env"; mac43; rm -f "$LAUNCHER/sandbox.env"
+  [[ "${#t43[@]}" -gt 0 ]] && grep -q 'ignoring SANDBOX_MOUNT_TIME_CHECK' "$ERR" && pass "T43b off in sandbox.env, which git can bring, is ignored, and that is said" \
     || fail "T43b off in sandbox.env ($(grep -F SANDBOX_MOUNT_TIME_CHECK "$ERR" | head -2 | tr '\n' ' '))"
-  # On a Mac each entry is read from the folder that holds it where the times count (T90 has what comes of it).
-  declare -A n43=()
-  printf '#!/usr/bin/env bash\nprintf "asked\\n" >> "%s"\nexec "%s" "$@"\n' "$TMP/pwd43" "$(type -P pwd)" > "$TMP/bin43/pwd"; chmod +x "$TMP/bin43/pwd"; rm "$TMP/bin43/stat"
-  for k in on off; do
-    awk 'NR == 2 { print "OSTYPE=darwin24" } { print }' "$LAUNCHER/sandbox.sh" > "$LAUNCHER/sandbox43.sh"
-    : > "$TMP/pwd43"; : > "$CAPTURE"
-    ( cd "$LAUNCHER" && PATH="$TMP/bin43:$PATH" SANDBOX_MOUNT_TIME_CHECK="$k" bash ./sandbox43.sh restricted .. ) >/dev/null 2>"$ERR" </dev/null; n43[$k]="$?$([[ -s "$CAPTURE" ]] || echo ' no launch')|$(grep -c . "$TMP/pwd43")"
-  done
-  rm -rf "$LAUNCHER/sandbox43.sh" "$TMP/bin43"
-  on43="${n43[on]}" off43="${n43[off]}"
-  [[ "$on43" == '0|'* && "$off43" == '0|'* && "${on43#*|}" -gt "${off43#*|}" ]] \
-    && pass "T43b on a Mac each entry is read while its folder is held, where the times count ($on43 against $off43)" \
-    || fail "T43b on a Mac: on $on43, off $off43 (status|how often pwd was asked; $(tail -1 "$ERR"))"
 fi
+# On Linux the numbers arrive, and a launch is what it was.
+if [[ "$OSTYPE" == linux* ]]; then
+  launch "$LAUNCHER" ..; [[ "$LAUNCH_RC" == 0 && ! -e "$CAPTURE.times" && -s "$CAPTURE.manifest" ]] && pass "T43b on Linux there is no list of times" || fail "T43b a list of times on Linux (rc=$LAUNCH_RC)"
+fi
+rm -rf "$LAUNCHER/sandbox43.sh" "$TMP/bin43" "$M43" "$TMP/second43"
 SANDBOX_MOUNT_TIME_CHECK=maybe launch "$LAUNCHER" ..
 [[ "$LAUNCH_RC" -ne 0 && ! -s "$CAPTURE" ]] && err_names 'SANDBOX_MOUNT_TIME_CHECK takes on or off; it is: maybe' \
   && pass "T43b any other value of SANDBOX_MOUNT_TIME_CHECK refuses the launch" || fail "T43b maybe (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"

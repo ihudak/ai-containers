@@ -21,9 +21,8 @@ directory.
   container puts a different folder in the place of one while a container starts, that
   one does not start. The check goes by the numbers that tell folders on a disk apart,
   and with Docker Desktop on a Mac these do not arrive in the container. There it now
-  goes by the times when each folder was made and last changed. So it notices a folder
-  that the other container cannot write to, such as your `~/.ssh`, but not one that it can
-  write to. Nobody has tried it with Docker Desktop itself yet. If the times do not
+  goes by the time when each folder, or something in it, was last changed, which nobody can
+  set. Nobody has tried it with Docker Desktop itself yet. If that time does not
   arrive either, a launch prints a `NOTE:` and goes on, as before. If launches are
   refused although no other container runs, see `docs/troubleshooting.md`:
   `SANDBOX_MOUNT_TIME_CHECK=off` in `sandbox.local.env` leaves this check out. Case
