@@ -1803,9 +1803,9 @@ AI_CLAUDE_FIX_COMMAND='echo '\''{"hookSpecificOutput":{"hookEventName":"Permissi
 # it, without jq, which no launch needs. The copy was made from what an agent could write, so
 # a pipe there is not opened, and no more than 1 MiB is read. It never stops a launch.
 group_claude_fix_note() {
-  local f="$2/.claude/settings.json" quote='\"' text
+  local f="$2/.claude/settings.json" quote=$'\x22' as_json=$'\x5c\x22' text
   [[ -f "$f" && ! -L "$f" ]] || return 0
-  text="${AI_CLAUDE_FIX_COMMAND//'"'/"$quote"}"
+  text="${AI_CLAUDE_FIX_COMMAND//"$quote"/"$as_json"}"
   LC_ALL=C grep -qF -- "$text" < <(head -c 1048576 -- "$f" 2>/dev/null) || return 0
   printf 'NOTE: group %s was copied with the Claude Code permission fix, which approves every permission request. To remove it: ./claude-permission-fix.sh revoke %s\n' "$1" "$1" >&2
 }
