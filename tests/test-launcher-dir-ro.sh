@@ -1291,6 +1291,31 @@ grep -q $'\xe2\x81\xa6' "$ERR" && raw52=$((raw52 + 2))
   || fail "T52 bidi reached the terminal (listing rc=$rc52, rm rc=$LAUNCH_RC, raw=$raw52; $(grep -aF 'rm ' "$ERR" | head -1))"
 rm -rf "$B52"
 
+# ── T100: the folder for temporary files, whole, to write to ──────────────────
+# What the launcher keeps there for a while is used on the host again, so an agent that can
+# change it has a say there. A folder in it is nobody's but its own, and :ro changes nothing.
+mkdir -p "$TMP/t100/tmp/inner" "$TMP/t100/beside"; ln -s "$TMP/t100/tmp" "$TMP/t100-link"; t100="$(cd -P "$TMP/t100" && pwd -P)"
+for how in "the folder itself:$TMP/t100/tmp" "one that holds it:$TMP/t100" "a link to it:$TMP/t100-link"; do
+  TMPDIR="$TMP/t100/tmp" EXTRA_MOUNTS="${how#*:}" launch "$LAUNCHER" "$TMP/app"
+  [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -qF "holds $t100/tmp, the folder for temporary files" "$ERR" && grep -qF ":ro" "$ERR" \
+    && pass "T100 TMPDIR in EXTRA_MOUNTS, to write to, refuses the launch: ${how%%:*}" \
+    || fail "T100 TMPDIR in EXTRA_MOUNTS, to write to: ${how%%:*} (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2))"
+done
+TMPDIR="$TMP/t100/tmp" launch "$LAUNCHER" "$TMP/t100/tmp"
+[[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -qF "as the working directory, and it" "$ERR" && ! grep -qF ":ro" "$ERR" \
+  && pass "T100 as the working directory too" || fail "T100 as the working directory too (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2))"
+for how in "a folder in it:$TMP/t100/tmp/inner" "one beside it:$TMP/t100/beside" "the folder itself, read-only:$TMP/t100/tmp:ro"; do
+  TMPDIR="$TMP/t100/tmp" EXTRA_MOUNTS="${how#*:}" launch "$LAUNCHER" "$TMP/app"
+  [[ "$LAUNCH_RC" == 0 ]] && pass "T100 not refused: ${how%%:*}" || fail "T100 refused: ${how%%:*} (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2))"
+done
+# Another program, or a launch from another shell, can go without TMPDIR. A Mac's has a folder of its own then.
+if [[ "$(uname -s)" == Linux ]]; then
+  TMPDIR="$TMP/t100/beside" EXTRA_MOUNTS=/tmp launch "$LAUNCHER" "$TMP/app"
+  [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && grep -qF "holds $(cd -P /tmp && pwd -P), the folder for temporary files" "$ERR" \
+    && pass "T100 /tmp is refused also where TMPDIR names another folder" || fail "T100 /tmp with another TMPDIR (rc=$LAUNCH_RC; $(grep -F ERROR "$ERR" | head -2))"
+fi
+rm "$TMP/t100-link"
+
 # ── T53: a stale TMPDIR stops only a launch that needs a temporary file ──────
 # The FIFO search's file was made on every launch, and the error did not say
 # which directory it could not write (LNCH-14).

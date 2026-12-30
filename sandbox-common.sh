@@ -1966,6 +1966,45 @@ _ac_in_own() {
   _ac_in_own_folder=1
 }
 
+# _ac_settings_hold: sandbox.conf and the descriptions in tools.d as they are now, read in the folder that this
+# file was loaded from (_ac_in_dir), into a folder of this run's own, _ac_settings_dir, which the caller removes at its
+# end. config_file and TOOLS_D_DIR go by that from then on, where they name no other ones. A launch reads them up to
+# its docker run, and such a description names folders of the home folder that a container gets: by the path,
+# another folder that is there for a moment could say which. It lies below ~/.ai-containers, where no container gets
+# to, under the name of the launch's verify folder, so that a later launch removes one that was left behind
+# (sandbox.sh: run_container()).
+_ac_settings_dir=""
+_ac_settings_hold() {
+  local conf="" tools="" root=""
+  [[ "$config_file" != "$script_dir/sandbox.conf" ]] || conf=1
+  [[ "$TOOLS_D_DIR" != "$script_dir/tools.d" ]] || tools=1
+  [[ -n "$conf$tools" ]] || return 0
+  root="$(mkdir -p -- "$ai_containers_root" 2>/dev/null; cd -P -- "$ai_containers_root/" 2>/dev/null && pwd -P)" || root=""
+  _ac_settings_dir="$root/.verify-$$-$RANDOM-settings"
+  [[ -n "$root" ]] && mkdir -m 700 -- "$_ac_settings_dir" 2>/dev/null || {
+    _ac_settings_dir=""; printf 'ERROR: nothing can be written to %s.\n' "$(_ac_term "$ai_containers_root")" >&2; return 1; }
+  (
+    not_there() { printf 'ERROR: %s cannot be copied to %s. Is the disk full?\n' "$(_ac_term "$1")" "$(_ac_term "$ai_containers_root")" >&2; exit 1; }
+    _ac_in_dir "$script_dir" || exit 1
+    # One that is not there is said by whoever reads it, as ever.
+    if [[ -n "$conf" && -f ./sandbox.conf ]]; then
+      [[ -r ./sandbox.conf ]] || { printf 'ERROR: %s cannot be read\n' "$(_ac_term "$config_file")" >&2; exit 1; }
+      cat ./sandbox.conf > "$_ac_settings_dir/sandbox.conf" || not_there "$config_file"
+    fi
+    if [[ -n "$tools" && -d ./tools.d ]]; then
+      mkdir "$_ac_settings_dir/tools.d" || exit 1
+      for f in ./tools.d/*.conf; do
+        [[ -f "$f" ]] || continue
+        [[ -r "$f" ]] || { printf 'WARNING: %s cannot be read, so it is passed over.\n' "$(_ac_term "$script_dir/${f#./}")" >&2; continue; }
+        # One that is cut short would be another description.
+        cp -- "$f" "$_ac_settings_dir/tools.d/" || not_there "$script_dir/${f#./}"
+      done
+    fi
+  ) || return 1
+  if [[ -n "$conf" ]]; then config_shown="$config_file" config_file="$_ac_settings_dir/sandbox.conf"; fi
+  if [[ -n "$tools" ]]; then TOOLS_D_DIR="$_ac_settings_dir/tools.d"; fi
+}
+
 # Everything whose content reaches the image, and nothing else. Sorted, so the
 # digest does not depend on readdir order.
 #
@@ -2051,6 +2090,8 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
     # The folder that this file itself came from is every real caller's, and each launch asks for it, long
     # after its start. So there build.sh is loaded from inside, and its neighbours, which are there already,
     # not again (build.sh: `_SANDBOX_COMMON_SOURCED`): by their path another folder's could run here.
+    # What a launch has put aside is for the launch: here it is the folder itself.
+    [[ -z "$_ac_settings_dir" || "$TOOLS_D_DIR" != "$_ac_settings_dir/tools.d" ]] || TOOLS_D_DIR="$script_dir/tools.d"
     if [[ "$dir" == "$script_dir" ]]; then
       # By SANDBOX_CONF as it is by now, a line of sandbox.local.env too: so it has always been, and the label
       # of an image and the check of a launch have to agree. The build itself goes by config_file.
@@ -2398,6 +2439,8 @@ settings_local_sum() {
 # and `!|<file>|kind` that it is no file, or sandbox.conf a link: nobody waits for a pipe here.
 settings_now() (
   dir="$1"
+  # The own folder is read inside, or another one that is there for a moment could hide what has changed.
+  if [[ "$dir" == "$script_dir" ]]; then _ac_in_dir "$dir" || exit 1; dir=.; fi
   mapfile -t keys < <(declare -f env_key_portable | LC_ALL=C grep -oE '[A-Z][A-Z0-9_]+' | LC_ALL=C sort -u)
   for k in "${keys[@]}"; do unset "$k"; done
   load_env_defaults "$dir/sandbox.env" portable 2>/dev/null
@@ -2457,7 +2500,7 @@ settings_changed_say() {
   elsewhere() {
     [[ "$args" == *" $1 "* ]] || { [[ -n "$2" && "${ai_containers_shared_keys:-}" != *" $1 "* ]]; } || { [[ -z "$2" && -n "${!1+x}" ]]; }
   }
-  id="$(ai_containers_project_id "$(cd "$dir" && pwd -P)" 2>/dev/null)" || return 0
+  id="$(ai_containers_project_id "$(_ac_dir_real "$dir")" 2>/dev/null)" || return 0
   file="$settings_dir/${id#sha256:}"
   now="$(settings_now "$dir")" || true
   [[ "$now" == *END ]] || return 0
@@ -2588,7 +2631,7 @@ _settings_names() {
 # batch 10 branch).
 ai_containers_build_retag_guard() {
   [[ -n "${ai_containers_image_portable:-}" ]] || return 0
-  ai_containers_retag_check "$1" "$(cd "$2" && pwd -P)"
+  ai_containers_retag_check "$1" "$(_ac_dir_real "$2")"
 }
 
 # The stamp itself, as a pure function of a directory and a clock, so it can be
@@ -2609,7 +2652,7 @@ ai_containers_provenance_labels() {   # <dir> [<iso-8601 utc>] → one --label a
   # Its id, not its path (ENV-8). Without one the image records no project, which
   # any project may then replace: said, not silent (review of the fix, L1).
   local proj
-  if proj="$(cd "$dir" 2>/dev/null && pwd -P)" && proj="$(ai_containers_project_id "$proj")"; then
+  if proj="$(_ac_dir_real "$dir")" && proj="$(ai_containers_project_id "$proj")"; then
     printf '%s\n' "--label" "ai-containers.project=$proj"
   else
     printf 'WARNING: this image records no project, so another project whose sandbox.env names its tag can\n' >&2
@@ -2673,8 +2716,22 @@ _ac_dev_ino() {
   is="$(LC_ALL=C stat -c '%d %i' -- "$1" 2>/dev/null)" || is="$(LC_ALL=C stat -f '%d %i' -- "$1" 2>/dev/null)" || is=""
   [[ "$is" =~ ^[0-9]+\ [0-9]+$ ]] && printf '%s' "$is"
 }
+# _ac_born <path>: when it was made, "<seconds>.<nanoseconds>", of a link its own; fails where the system
+# does not say it that exactly.
+_ac_born() {
+  local at
+  at="$(LC_ALL=C stat -c %.9W -- "$1" 2>/dev/null)" || at="$(LC_ALL=C stat -f %.9FB -- "$1" 2>/dev/null)" || at=""
+  [[ "$at" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]] && printf '%s' "$at"
+}
 # The folder that this file was sourced from, as it was then: see _ac_take.
 _ac_script_dir_id="$(_ac_dev_ino "$script_dir/." || true)"
+# _ac_dir_real <folder>: its path without links; of that folder as it was then too, since which project it is goes
+# by it, and a link there meanwhile would make another one of it.
+_ac_script_dir_was="$script_dir" _ac_script_dir_real="$(cd "$script_dir" && pwd -P)" || _ac_script_dir_real=""
+_ac_dir_real() {
+  if [[ -n "$_ac_script_dir_real" && "$1" == "$_ac_script_dir_was" ]]; then printf '%s\n' "$_ac_script_dir_real"
+  else cd "$1" 2>/dev/null && pwd -P; fi
+}
 # _ac_held_id <folder, absolute, without links>: its device and inode, taken from the folder that has this
 # very path. By the path alone it could be the one that a link leads to, which a container has put there
 # meanwhile: so it is entered, and from there each name on the way up has to be no link, and that folder.

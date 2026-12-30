@@ -525,7 +525,7 @@ init_setups() {
 setups_of=""
 
 clone="" path_known=""
-if [[ -n "${1:-}" ]] && project_path_input="$(cd "$(expand_path "$1")" 2>/dev/null && pwd)" && init_is_clone "$project_path_input"; then
+if [[ -n "${1:-}" && "$PWD$1" != *$'\n'* ]] && project_path_input="$(cd "$(expand_path "$1")" 2>/dev/null && pwd)" && init_is_clone "$project_path_input"; then
   init_setups "$project_path_input"
   # Not where the run goes on in another folder, which asks what it always asks.
   if (( ! ${#setups[@]} )) || { [[ "$where" != separate ]] && init_registered "$project_path_input"; }; then path_known=1; fi
@@ -537,8 +537,10 @@ while true; do
     printf '  Path is required.\n' >&2
     continue
   fi
-  if [[ -n "$path_known" ]]; then expanded_path="$project_path_input"; else expanded_path="$(expand_path "$project_path_input")"; fi
-  if project_path="$(cd "$expanded_path" 2>/dev/null && pwd)"; then
+  # A $( ) takes line breaks off at the end, and what is left can be another folder: so with a mark behind it.
+  if [[ -n "$path_known" ]]; then expanded_path="$project_path_input"; else expanded_path="$(expand_path "$project_path_input"; printf .)"; expanded_path="${expanded_path%.}"; fi
+  if project_path="$(cd "$expanded_path" 2>/dev/null && pwd && printf .)"; then
+    project_path="${project_path%$'\n'.}"
     if init_dest_refused "$project_path"; then path_known=""; continue; fi
     break
   fi
@@ -551,6 +553,13 @@ done
 # the project. A question is asked only at a terminal, so that a script that pipes its
 # answers in gets what it always got.
 
+# projects.conf has one line for each project, and a CR at the end of one is no part of it. With --separate the path
+# goes into sandbox.local.env, where it is the same.
+if [[ "$project_path" == *$'\n'* || "$project_path" == *$'\r' ]]; then
+  printf 'ERROR: the path of the project, %q, cannot be written into a settings file and read back:\n' "$project_path" >&2
+  printf '       it has a line break in it, or ends in a CR. Rename the folder.\n' >&2
+  exit 1
+fi
 setup_root="$project_path" workdir=""
 
 # init_workdir_reads VALUE: sandbox.local.env can say that: the loader reads it back as it is.

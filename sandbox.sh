@@ -541,6 +541,27 @@ launcher_ro_overlay() {
     bsrc+=("$src"); bdst+=("$dst")
   done
 
+  # The folder for temporary files, whole, to write to: the launcher and the other scripts
+  # keep files there that they use again on the host, and so does any other program, so the
+  # agent would have a say in what runs here. /tmp as well where TMPDIR names another one,
+  # which not every shell does; a Mac's programs have a folder of their own then (T100).
+  local -a tmp_dirs=("${TMPDIR:-/tmp}")
+  [[ "$OSTYPE" == darwin* ]] || tmp_dirs+=(/tmp)
+  for p in "${tmp_dirs[@]}"; do
+    _cd_phys pp "$p" || continue
+    for i in ${bsrc[@]+"${!bsrc[@]}"}; do
+      [[ "$pp" == "${bsrc[i]}" || "$pp" == "${bsrc[i]%/}"/* ]] || continue
+      printf 'ERROR: %s is mounted writable at %s %s, and it holds %s, the folder for temporary files.\n' \
+        "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" "$(_bind_who "${bdst[i]}")" "$(_term "$pp")" >&2
+      printf '       The launcher, and other programs on this computer, keep files there that they use again,\n' >&2
+      printf '       so the agent could have something run here. Refusing the launch.\n' >&2
+      if [[ "$(_bind_who "${bdst[i]}")" == "by EXTRA_MOUNTS" ]]; then
+        printf '       Name the folder in it that the container needs, or end its EXTRA_MOUNTS entry in :ro.\n' >&2
+      else printf '       Name the folder in it that the container needs.\n' >&2; fi
+      exit 1
+    done
+  done
+
   # A symlink on the path this launcher was reached through, inside a writable
   # mount: the agent can replace it, and the host's next `cd` through it lands
   # wherever the replacement points.
@@ -9708,7 +9729,7 @@ _launch_copies_give_back() {
     copies_release "${_launch_held[end + 1]}" || true
   done
 }
-trap '_seed_wc_drop || true; rm -rf "${_launcher_verify_dir:-}" "${_gir_tmp:-}" "${_rd_dir:-}" "${_fs_ml_dir:-}" "${_ro_snap_dir:-}" 2>/dev/null; _launch_copies_give_back' EXIT
+trap '_seed_wc_drop || true; rm -rf "${_launcher_verify_dir:-}" "${_gir_tmp:-}" "${_rd_dir:-}" "${_fs_ml_dir:-}" "${_ro_snap_dir:-}" "${_ac_settings_dir:-}" 2>/dev/null; _launch_copies_give_back' EXIT
 
 # _limit_ok <variable> <value>: refuses the launch where a limit is no whole number.
 _limit_ok() {
@@ -9909,6 +9930,7 @@ _group_gh_token() {
 }
 
 run_container() {
+  _ac_settings_hold || exit 1
   check_config
   validate_sandbox_ids
   # In the launcher's own shell, before any read: the pointer checks below read

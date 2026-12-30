@@ -74,6 +74,46 @@ is "  … with no script of that one run" "" "$(cat "$RAN")"
 grep -qx run "$CALLS" && fail "  … and no container" || pass "  … and no container"
 engine swap; called sandbox.sh SANDBOX_COPIES=on
 [[ "$RC" != 0 && ! -s "$RAN" ]] && ! grep -qx run "$CALLS" && pass "the same with copies" || fail "the same with copies: $RC, ran: $(cat "$RAN"); $OUT"
+# One that is there only while the launch works out what it mounts. What it goes by was read before that, in its
+# own folder: a description in tools.d names folders of the home folder that a container gets, and sandbox.conf
+# which of them count. Each of the two for itself, too.
+mkdir -p "$HOME/.keys"; echo key > "$HOME/.keys/id"
+for how in "both files of its own:evil=OFF::evil=ON:.keys" "a description of its own:evil=ON:.none:evil=ON:.keys" "a sandbox.conf of its own:evil=OFF:.keys:evil=ON:.keys"; do
+  IFS=: read -r what conf1 dir1 conf2 dir2 <<< "$how"
+  engine; rm -rf "$HOME/.ai-containers/default" "$TMP/there" "$TMP/back"
+  printf '%s\n' "$conf1" >> "$E/sandbox.conf"; printf '%s\n' "$conf2" >> "$TMP/other/sandbox.conf"
+  [[ -z "$dir1" ]] || printf 'config_dir=%s\n' "$dir1" > "$E/tools.d/evil.conf"; printf 'config_dir=%s\n' "$dir2" > "$TMP/other/tools.d/evil.conf"
+  sed -i.bak -e "s|^  validate_sandbox_ids\$|&; mv '$E' '$TMP/was'; mv '$TMP/other' '$E'; : > '$TMP/there'|" \
+    -e "s|^  ai_containers_provenance_warn |  mv '$E' '$TMP/other'; mv '$TMP/was' '$E'; : > '$TMP/back'; ls -d '$HOME'/.ai-containers/.verify-*-settings > '$TMP/held'; &|" "$E/sandbox.sh"
+  called sandbox.sh
+  [[ -e "$TMP/there" && -e "$TMP/back" && "$RC" == 0 ]] && grep -qx run "$CALLS" && pass "the premise: another folder with $what is there for a while, and the launch gets to docker run" || fail "the premise: another folder with $what is there for a while, and the launch gets to docker run: $RC $OUT"
+  is "  … what its files name is not handed over" "" "$(cd "$HOME" && find .ai-containers -name id | head -1)"
+done
+[[ -s "$TMP/held" ]] && pass "what was read lies where no container gets to" || fail "what was read lies where no container gets to"
+is "  … and nothing of it stays" "" "$(ls -d "$HOME"/.ai-containers/.verify-* 2>/dev/null)"
+rm -rf "$HOME/.keys"
+# What has changed since the last start, and which project this is, is asked of the own folder as well.
+engine; echo 'IMAGE_NAME=of-another' > "$TMP/other/sandbox.env"
+out="$("$BASH" -c 'source "$1/sandbox-common.sh"; a="$(settings_now "$1")"; was="$(_ac_dir_real "$1")"; mv "$1" "$2"; ln -s "$3" "$1"; settings_now "$1"; [[ "$a" == *END && "$(_ac_dir_real "$1")" == "$was" ]] && echo " the same place"; _ac_dir_real "$3"' _ "$E" "$TMP/was" "$TMP/other" 2>&1)"
+is "another folder there: its settings are not noted, and the project stays the one that it was" "ERROR: $E is another folder than at the start. See what stands there. the same place $TMP/other" "$(tr '\n' ' ' <<< "$out" | sed 's/  */ /g; s/ $//')"
+# As before: a sandbox.conf that is not there, or that cannot be read, is named by its own path.
+engine; rm "$E/sandbox.conf"; called sandbox.sh
+[[ "$RC" != 0 && "$OUT" == *"ERROR: sandbox.conf not found in $E"* ]] && pass "no sandbox.conf: said, with the place" || fail "no sandbox.conf: said, with the place: $RC $OUT"
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: a sandbox.conf that cannot be read (running as root)\n'
+else
+  engine; chmod 000 "$E/sandbox.conf"; called sandbox.sh
+  [[ "$RC" != 0 && "$OUT" == *"ERROR: $E/sandbox.conf cannot be read"* ]] && ! grep -qx run "$CALLS" && pass "  … one that cannot be read the same" || fail "  … one that cannot be read the same: $RC $OUT"
+fi
+engine; mv "$HOME/.ai-containers" "$TMP/groups"; echo x > "$HOME/.ai-containers"; called sandbox.sh
+[[ "$RC" != 0 && "$OUT" == *"nothing can be written to $HOME/.ai-containers"* ]] && ! grep -qx run "$CALLS" && pass "  … and with no place for them the launch ends, and says it" || fail "  … and with no place for them the launch ends, and says it: $RC $OUT"
+rm "$HOME/.ai-containers"; mv "$TMP/groups" "$HOME/.ai-containers"
+# A disk that is full: what is cut short is no description.
+printf '#!/bin/sh\ncase "$*" in *acli.conf*) echo "cp: no space" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$(type -P cp)" > "$TMP/bin/cp"; chmod +x "$TMP/bin/cp"
+engine; called sandbox.sh; rm "$TMP/bin/cp"
+[[ "$RC" != 0 && "$OUT" == *"ERROR: $E/tools.d/acli.conf cannot be copied to $HOME/.ai-containers"* ]] && ! grep -qx run "$CALLS" && pass "a description that cannot be taken along ends the launch, and is named" || fail "a description that cannot be taken along ends the launch, and is named: $RC $OUT"
+# The files of one's own choice are read where they are.
+engine; mkdir "$TMP/mine"; printf 'ruby=off\n' > "$TMP/mine/my.conf"; called sandbox.sh SANDBOX_CONF="$TMP/mine/my.conf"
+[[ "$RC" != 0 && "$OUT" == *"ruby=off must be written in capitals"* ]] && pass "SANDBOX_CONF names another one: that is read" || fail "SANDBOX_CONF names another one: that is read: $RC $OUT"
 # What goes into the container is read late, from container.env and container.local.env. A later look ends the
 # launch as well, so what is asked is whether any of the other folder's two was read before.
 engine; printf 'A=1\n' > "$E/container.env"; called sandbox.sh
