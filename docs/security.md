@@ -117,7 +117,7 @@ So an agent can change the files of your launcher and commit them, as it can cha
 - **An agent can put another folder `.git` in the place of the first one,** with settings and hooks of its own. In a folder on your machine this is not possible, in a volume it is. It works only as long as this container runs. The next container has the settings and hooks from your machine again. If `.git` is no folder at all by then, no container gets the set, and the launch says so.
 - **Files that git ignores are handed on,** such as `node_modules` or `.venv`, as in every copy. A container that builds or tests in the set runs what is in them. If you do not trust what an agent did in a set, remove the set, and take a new one.
 - **A stopped rebase** can have a list of commands that `git rebase --continue` runs. If there is one, the launch names it before the container starts.
-- **The repo volume that copies are made from** can be written by every container that has it with `:rw`. Its settings and hooks, and its ignored files, come along in every new copy. When a new copy is made, a `NOTE:` names what in its settings makes git run programs. Do not attach a repository `:rw` anywhere once you use copies of it.
+- **The repo volume that copies are made from** can be written by every container that has it with `:rw`. Its settings and hooks, and its ignored files, come along in every new copy. When a new copy is made, a `NOTE:` names what in its settings makes git run programs. An agent that has it `:rw` can so reach every set that is made later. If you do not want that, attach it with `:copy` or `:ro` everywhere, and not with `:rw`.
 
 ### What comes along in a copy
 
