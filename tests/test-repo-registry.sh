@@ -875,7 +875,7 @@ else
     ( eval "$(sed -n '/^_src_copy() {/,/^}/p' "$REPO_DIR/repo.sh")"; own="$SP/own" one="$1" two="$2" seed_image=img seed_selinux_opt="" _seed_same_prog=""
       _ac_held_id() { echo '7 7'; }; _ac_dev_ino() { [[ "$1" == . ]] && echo '7 7' || echo '8 8'; }; docker_bind() { :; }
       _ac_born() { local born_when="$two"; [[ "$1" != "$own" ]] || born_when="$one"; [[ -n "$born_when" ]] && printf '%s' "$born_when"; }
-      docker() { printf '%s\n' "$@" | sed -n 's/^AI_\(OWN\|SRC\)_BORN=/\1 /p' | tr '\n' ' '; }
+      docker() { printf '%s\n' "$@" | sed -nE 's/^AI_(OWN|SRC)_BORN=/\1 /p' | tr '\n' ' '; }
       _src_copy seed n v "$SP" prog )
   }
   got="$(given 5.000000001 6.000000001)/$(given 5.000000000 6.000000001)/$(given "" 6.000000001)/$(given 5.000000001 "")"
