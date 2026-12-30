@@ -16,6 +16,19 @@ directory.
 
 ### Added
 
+- **Container copies work for repositories in Docker volumes too.** With
+  `SANDBOX_COPIES=on`, a container that works in `@bookstore` gets a copy of its own, in a
+  Docker volume of its own. So does `SPECS_PATH=@specs`, with `specs` or `on`, and each
+  entry of `REPOS` that ends in `:copy`. Until now all of these stayed shared. The sets
+  work as before: `--copy 3`, `./copies.sh list`, `rm` and `gc` know both kinds, and one
+  set can have copies in folders and in volumes. **Please read what deletes such a copy:**
+  `docker volume prune --all` does, without a word about unfinished work. `./repo.sh rm`,
+  `reset` and `gc` name these copies and leave them. `./repo.sh sync` and the making of a
+  copy do not run at the same time: the second one stops with a message. See
+  `docs/container-copies.md`, *Repositories in Docker volumes*. Case `665-copies-in-volumes`.
+  **With copies switched on already,** the next launch in `@name` makes a copy where it
+  shared the repository until now. Push what a container has left in the repo volume
+  first, or go on sharing it: `SANDBOX_COPIES=specs` or `--no-copies`.
 - **`./claude-permission-fix.sh` shows which container groups have the permission fix,
   and applies or revokes it.** Claude Code asks for permission in a container even with
   `--dangerously-skip-permissions`, and the documented workaround is a hook in a group's

@@ -745,7 +745,7 @@ Perhaps you added a repository with `./repo.sh add`, and you work in `@bookstore
 
 Container copies work for these repositories too. Each set gets a Docker volume of its own for each of them. Everything else on this page is the same: one rule for git, what counts as unfinished, `--copy 3`, `./copies.sh`. This section says only what is different.
 
-**On Linux, look first whether this section is for you.** `./repo.sh list` shows `bind` or `volume` for each repository. With `bind`, the repository is a folder of yours that only has a short name. Its copy is a folder too, like all others on this page.
+**On Linux, look first whether this section is for you.** `./repo.sh list` has a column `STATE`. If it says `bind`, the repository is a folder of yours that only has a short name. Its copy is a folder too, like all others on this page.
 
 ### Which repositories get a copy
 
@@ -766,17 +766,40 @@ Four things to know:
 
 ### What a launch says
 
-@@RECORDED-LAUNCH@@
+The first launch, with `SANDBOX_COPIES=on` and `SANDBOX_WORKDIR=@bookstore`, and with the specs in a folder:
+
+```
+$ ./runme.sh
+COPIES: set 1, new: specs, bookstore in a Docker volume (12 s)
+REPO: /workspace/bookstore-1  (copy of volume ai-containers-repo-bookstore, in set 1: volume ai-containers-copy-bookstore-x7k2m9q4w1zc)
+Container name: bookstore-1-2097188
+dev@7d6657f37e24:/workspace/bookstore-1$
+```
+
+One set can have copies of both kinds, as here: the specs in a folder, the project in a volume. The set is free when both are finished.
+
+`./copies.sh list` shows them together:
+
+```
+$ ./copies.sh list
+SET  CONTAINER  REPOSITORY  BRANCH         STATE
+1    -          bookstore   feat/PRD-12-3  1 commit not pushed, in a Docker volume
+                specs       main           free
+     /home/you/ai-containers-copies/bookstore/1
+     bookstore is in the volume ai-containers-copy-bookstore-x7k2m9q4w1zc
+```
+
+You need the long name of the volume only if you want to look at it with Docker's own commands. The folder of the set, `~/ai-containers-copies/bookstore/1`, is there also if all its copies are in volumes. It then has only a small file, `@in-docker-volumes`. Leave it there: it keeps older versions of ai-containers away from this set.
 
 ### What is different from a copy in a folder
 
 - **You cannot open it on your machine,** with an editor or in the Finder. To look at it, start a container with this set: `./runme.sh --copy 3`.
 - **It takes its full size,** also on a Mac. Folders on a Mac share data with the original, volumes do not. Docker's disk on a Mac has a fixed size, and all volumes are on it. If it is full: [Troubleshooting](troubleshooting.md#dockers-disk-is-full).
 - **`./repo.sh sync` does not change a copy.** It brings the repo volume up to date, and new sets are made from that. The container brings its own copy up to date when it starts, as always.
-- **`sync` and the making of a copy wait for each other,** by stopping: `./repo.sh sync` says that a launch is copying from the volume, and a launch says that `./repo.sh` is writing to it. Wait a moment, and type the command again.
+- **`./repo.sh` and the making of a copy do not run at the same time.** The one that comes second stops, and says who is at work: `volume ai-containers-repo-bookstore stays as it is, since a launch is copying from it`. Wait a moment, and type the command again.
 - **Files of Git LFS** are small text files in the copy, which only name the real file. In the container, `git lfs pull` gets the real ones. This needs `git-lfs=ON` in `sandbox.conf`.
 - **Ignored files that the repo volume does not have** are not marked in the list of `./copies.sh rm`. New and changed ones are listed.
-- **It belongs to one Docker.** If you use Colima and Docker Desktop on one machine, each has its own volumes. A set whose volume is in the other one is left alone until you switch back.
+- **It belongs to one Docker.** If you use Colima and Docker Desktop on one machine, each has its own volumes. A set whose volume is in the other one is left alone until you switch back: `its volume ... is in the Docker ..., and another one answers here`.
 
 **Git commands that do not work in the container** are the same as in every copy, because the settings and the hooks are read-only: `git config`, `git submodule update --init` for a new submodule, and programs that install git hooks, such as husky. `git push -u` pushes, but does not remember the branch: [name it each time](#getting-a-branch-into-a-set).
 
@@ -786,7 +809,13 @@ Then the launch ends, always. A folder without git is shared, with a line that s
 
 | The message says | What to do |
 |---|---|
-@@RECORDED-ERRORS@@
+| `@bookstore has no remote named origin, and only what has one can be copied` | You added it from a folder that has no `origin`. [Give that folder one](#a-repository-without-a-remote-called-origin), and run `./repo.sh sync bookstore`. If you want to share it instead: `SANDBOX_COPIES=specs` for the working directory, `:rw` instead of `:copy` in `REPOS`, or `REPOS="specs:ro"` for specs that agents only read. |
+| `there is no whole repository in the volume of @bookstore` | A container that worked in the repository itself can have damaged it. `./repo.sh sync bookstore` puts it right, or `./repo.sh reset bookstore`. |
+| `@bookstore cannot be copied now: ./repo.sh is writing to it` | A `./repo.sh sync` or `reset` is at work. Wait until it has finished, and launch again. |
+| `repo 'bookstore' is registered but its docker volume (...) is missing` | Somebody deleted the repo volume. `./repo.sh sync bookstore` makes it again. |
+| `the copy of @bookstore in set 1 cannot be mounted: .git is no folder` | An agent has damaged `.git` in this copy. Take another set: `./runme.sh --copy new`. What was pushed is on the server. |
+| `primary repo 'bookstore' (selected with @) is not registered` | It was removed with `./repo.sh rm`. Add it again under the same name. Its copies are still there. |
+| a line that begins with a vertical bar | It comes from the program that makes the copy. The table [below](#when-a-copy-cannot-be-made) has these messages. |
 
 If you do not know why it fails, make the repository anew. This removes everything that is only in the repo volume, so push first what you need: `./repo.sh reset bookstore`.
 
@@ -808,7 +837,19 @@ If you do not know why it fails, make the repository anew. This removes everythi
 
 Stopping Docker, restarting your machine, updating Docker, `docker system prune` without `--volumes`, and building a new image delete no copy.
 
-**When a volume was deleted this way,** the next launch notices it. @@RECORDED-GONE@@
+**When a volume was deleted this way,** the next launch notices it, says so, and makes a new copy:
+
+```
+COPIES: the volume of set 1's copy of @bookstore is gone from this Docker, and what was in it is lost. A new copy is made
+```
+
+**A volume that belongs to no set.** If the records of a set are gone, but its volume is there, `./copies.sh gc` names it, and does not remove it:
+
+```
+No set has the volume ai-containers-copy-bookstore-x7k2m9q4w1zc on record. Once nothing in it is needed: docker volume rm ai-containers-copy-bookstore-x7k2m9q4w1zc
+```
+
+To look into it before you delete it: `docker run --rm -it -v ai-containers-copy-bookstore-x7k2m9q4w1zc:/copy:ro --entrypoint bash ai-containers-seed`, and then `cd /copy`. Do not run git there: an agent wrote the settings.
 
 **When you do not need repo volumes any more,** go in this order: push, then `./copies.sh rm` for each set, then `./repo.sh rm`.
 
@@ -890,6 +931,8 @@ At the end, the launcher looks at each new copy once from outside, and goes thro
 A small project takes a few seconds, or 20 to 40 seconds on a Mac that is very busy. Large projects took three to four times as long on a busy machine.
 
 **With several repositories,** a new set takes as long as all its copies together. On Ubuntu, a launch that made a new set of five small repositories needed 17 to 22 s before the container started. That is about 3 s for each repository. The next launch with this set needed about 5 s, as long as a launch without copies. (This was measured without the second wall.)
+
+**In a Docker volume** ([when you work in `@bookstore`](#repositories-in-docker-volumes)), a new copy of 7,800 files took about 4.5 s, and one of 37,800 files, most of them ignored, about 11 s. Around each copy, some seconds more are needed, for the containers that make and check it: with three very small repositories, two of them in volumes, a first launch took 21 s, while another one did the same. This was measured with Docker Desktop on Windows (WSL 2). We have not measured it on a Mac yet. A look at such a copy takes about a second, and it is made at each launch: for a volume, nothing is remembered.
 
 **What takes time** is above all the number of ignored folders. With 60,000 of them, a copy took 2 and a half minutes. [Without the ignored files](#what-a-copy-holds) it goes faster.
 
@@ -1127,7 +1170,7 @@ Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back 
 - **Only git brings work back.** Nothing is synchronised between the sets and your own folders by itself.
 - **A folder that is only a part of a repository is not copied.** If your project is one directory of a big repository, it stays shared, and the launch says so in one line: `is shared, not copied: it is a folder in a git repository, not the whole of it`. All containers then work in your own folder.
 - **Docker can delete a copy that lies in a Docker volume,** without a word about unfinished work: [what deletes a copy in a Docker volume](#what-deletes-a-copy-in-a-docker-volume).
-- **Two users, or two WSL distributions, on one Docker** do not see each other's work on a repo volume. If one runs `./repo.sh sync` in the very second in which the other makes a copy, the copy can be a mixture. Give each its own volumes with [`REPO_VOLUME_PREFIX`](troubleshooting.md#several-homes-on-one-docker).
+- **Two users, or two WSL distributions, on one Docker** do not see each other's work on a repo volume. If one runs `./repo.sh sync` in the very second in which the other makes a copy, the copy can be a mixture. Give each its own volumes with [`REPO_VOLUME_PREFIX`](troubleshooting.md#several-homes-on-one-docker-wsl-distros-or-users).
 - **If your team keeps `.ai-containers` in git,** the copy on your machine shows old files in this folder. In rare cases it is read-only in the container, and a set cannot be brought up to date once somebody changes a file there: [The folder .ai-containers in a copy](#the-folder-ai-containers-in-a-copy).
 - **A Python `.venv` holds the path where it was made.** In a set the project has another path, so make the `.venv` again there. See [Troubleshooting](troubleshooting.md#python-venv-names-the-old-path).
 - **A copy shows the ignored files as they are at that moment.** Do not start a new set while `npm install` or a build runs in your own folder. Files can be missing then.

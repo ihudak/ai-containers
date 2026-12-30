@@ -111,6 +111,14 @@ The launcher knows the folders of other projects from a file on your machine, `~
 
 So an agent can change the files of your launcher and commit them, as it can change any other file of the project. **They reach your machine by git, and then they run there:** as soon as you switch your own folder to the branch, or once it is merged and you run `git pull`. Look at them [before you do that](multiple-projects.md#container-copies-and-ai-containers-in-git). When a container ends, a `NOTE:` names the branches that change these files. That is a help and not a protection: it does not see every branch, nor what the agent pushed to `main` itself.
 
+**A copy in a Docker volume** ([when you work in `@bookstore`](container-copies.md#repositories-in-docker-volumes)) is kept apart in the same way. Your machine never runs or opens anything in it, since it is no folder there. What is left is what one container could hand on to the next one that gets the same set:
+
+- **Settings and hooks of git are not handed on.** They lie on your machine, in files that no container can write, and each container gets them read-only over those in the volume, of the repository and of each submodule.
+- **An agent can put another folder `.git` in the place of the first one,** with settings and hooks of its own. In a folder on your machine this is not possible, in a volume it is. It works only as long as this container runs. The next container has the settings and hooks from your machine again. If `.git` is no folder at all by then, no container gets the set, and the launch says so.
+- **Files that git ignores are handed on,** such as `node_modules` or `.venv`, as in every copy. A container that builds or tests in the set runs what is in them. If you do not trust what an agent did in a set, remove the set, and take a new one.
+- **A stopped rebase** can have a list of commands that `git rebase --continue` runs. If there is one, the launch names it before the container starts.
+- **The repo volume that copies are made from** can be written by every container that has it with `:rw`. Its settings and hooks, and its ignored files, come along in every new copy. When a new copy is made, a `NOTE:` names what in its settings makes git run programs. Do not attach a repository `:rw` anywhere once you use copies of it.
+
 ### What comes along in a copy
 
 A copy is not a cleaned version of your repository. A container sees all this in your own folder today, so nothing new is shown, but do not take a copy for something that keeps a secret:
@@ -184,6 +192,7 @@ To find out whether a set is free, somebody has to run git in it. But an agent w
 - **The branch on which a free set starts.** Which branch is the default one stands in the copy, and an agent can change that. The next container of this set can then start on another branch than `main`. `git status` shows you the branch, and so does `./copies.sh list`.
 - **How the update at the start logs in.** It uses the shared home of the group: see [above](#what-runs-in-the-container-before-you-get-the-prompt). An agent of the same group can have changed something there. What it changed runs in the container, with the rights of the agent, and not on your machine.
 - **A launcher that was killed** (`kill -9`, or the machine goes off). Then nobody has looked at the settings of your own folders after that session, and the next launch does not name what is new in them. Look yourself before you run git there on your machine: `cat -v .git/config`, `ls -l .git/hooks` and `find .git -type l`.
+- **Everybody who may use Docker on your machine** can read and change every volume, also those with copies. This is how Docker works, and it holds for repo volumes too.
 - **A filter of your own that decrypts files** does its work on every file for which the repository asks for it. The copy, and so the container, has all these files in plain text, also one that does not belong into this repository.
 - **Old records of second checkouts.** A repository of yours can still have a record of a second checkout whose folder is gone. A new folder at that place could be taken for this checkout again. Remove such records: `git worktree prune`, in each repository in which you used `git worktree`, while no container has it open.
 - **The files themselves.** An agent wrote them. Do not run a script, a build or a test from a copy on your machine that you would not run from the internet.

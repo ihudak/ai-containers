@@ -1,7 +1,7 @@
 # Container copies for repositories in Docker volumes
 
 **Status:** the user has decided the questions below (2026-12-30). Read by the lead and the Linux
-session, and changed after both. Nothing is built.
+session, and changed after both. Built on 2026-12-30; what became different while building is in here.
 
 The second step of `2026-12-26-container-copies-design.md`, which says what a set is, when it is free
 and what a copy holds. All of that stays.
@@ -57,7 +57,8 @@ by that path.
 | `:ro`, `:rw` of any other, `DOCS_PATH=@docs` | shared | shared | shared |
 | `:rwcopy` | as today | as today | as today, also for the working directory |
 
-One repository has one copy in a set, whichever setting names it.
+One repository has one copy in a set, whichever setting names it. So `SPECS_PATH=<a folder>` is
+`@specs` where `REPOS` attaches the repository that was added from that very folder.
 
 **Where a copy cannot be made, the launch ends.** For a folder, "this is no git repository" can mean
 that it never was one, and then it is shared with a line. A registered repository was one. If
@@ -169,6 +170,9 @@ container of the set.
   `docker volume rm` fail. The volumes go first, then the folders. A volume with another home's
   label, or none, stays.
 - `project.sh mv` moves the records, and no volume.
+- A Docker that does not exist any more, as after `colima delete`, would hold a set for ever. So
+  `copies.sh rm` and `project.sh rm` take away what is on record of such a volume, after they have said
+  so and asked. `gc` never does.
 - `repo.sh rm`, `reset` and `gc` name the sets that have a copy, and leave them. To go on in one after
   `repo.sh rm`, the repository has to be added again first, which the launch says.
 - **A volume that no record names** is only named, with the command that removes it, and never removed.
@@ -282,7 +286,10 @@ it sets.
 
 **`copies_ensure_repo <n> <repository> <base volume> <place>`** — the copy of a registered repository
 in set `n`, which this launch holds; `place` is where the container has it. Makes it, or finds it.
-Sets `COPIES_VOLUME` (its name) and `COPIES_ADDED` (1 where it was made now, else empty).
+Sets `COPIES_VOLUME` (its volume), `COPIES_NAME` (the copy's name in the set, by which the two functions
+below ask) and `COPIES_ADDED` (1 where it was made now, else empty). Each time it looks whether
+everything that a file is mounted over is there and of the right kind, and puts a missing one back:
+Docker makes one itself, but empty and root's, and git does not start with an empty `commondir`.
 
 | Status | Meaning, and what the launch does |
 |---|---|
@@ -304,10 +311,12 @@ there and is this repository's (`_repo_volume_foreign`).
 | 3 | there is no such copy in the set |
 | 4 | in a volume that is gone from this Docker. `COPIES_VOLUME` has the name on record |
 
-**`copies_settings <n> <name>`** — what goes read-only over the copy's own. Sets the array
+**`copies_settings <n> <name>`** — after `copies_ensure_repo` for that copy, in the same process, whose look
+says which submodules are still there. What goes read-only over the copy's own. Sets the array
 `COPIES_SETTINGS`: a path on the host and the place below the copy's `.git`, one after the other
 (`…/container/bookstore/config`, `config`, `…/hooks`, `hooks`, …, `modules/x/config`). Each is there,
-is a plain file or folder, and was looked at.
+is a plain file or folder, and was looked at. For each git directory all four are there: `config`,
+`hooks`, `commondir`, `config.worktree`; the launch refuses a list that lacks one.
 
 | Status | Meaning |
 |---|---|
@@ -316,7 +325,8 @@ is a plain file or folder, and was looked at.
 
 **`copies_volumes_of <repository>`** — every copy of it in a volume of this home, in any project. Sets
 the array `COPIES_VOLUMES`, five entries for each: volume, set, the project's launcher directory, id of
-its Docker, and `known`, or `lost` where no record names it (set and directory are empty then).
+its Docker, and `known`, or `lost` where no record names it (set and directory are empty then). With `""`
+for the repository, those of all.
 
 | Status | Meaning |
 |---|---|
@@ -337,8 +347,10 @@ may copy at once; whoever writes is alone. Nothing is started before it says 0.
 | 1 | somebody is at it; the claim is withdrawn, and `BASE_HOLDER` says who, for the message |
 | 2 | it cannot be told, since Docker gives no answer or nothing can be recorded; withdrawn, treat it as 1 |
 
-`copies_ensure_repo` calls it with `copying`, and `repo.sh` with `writing` for `sync`, `reset` and
-where it seeds a base anew. `repo_base_release` is always 0; the EXIT traps call it too.
+`copies_ensure_repo` calls it with `copying`, right before it makes a volume, and `repo.sh` with `writing`
+for `sync`, `reset`, where it seeds a base anew, and for `rm`: Docker would make an empty volume of the
+name for a copy that begins just then. `repo_base_release` is always 0; the launch's EXIT trap calls it
+with `--all`. Two homes on one Docker do not see each other's records: a limit, and the page says so.
 
 **What part B passes on:** `COPIES_OF` holds `@<repository>` for each one that the launch names, beside
 the folders. `copies_repos` gives `@bookstore` as the original of such a copy. The container gets the
