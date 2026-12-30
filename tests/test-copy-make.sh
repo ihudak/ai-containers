@@ -2953,7 +2953,8 @@ done
 # A program in the PATH can look in the folder it is started in, and above, for what to run, as
 # those of version managers do. Stand-ins for all that is used, which tell where they were
 # started with such a file about: in no folder of the original's or the copy's, but for cp and
-# head, which have to be where they copy from.
+# head, which have to be where they copy from, and the one find with which carry() counts the
+# names in a folder. That one runs where a folder has the size 0, as each empty one has on btrfs.
 world shims; mkdir -p "$TMP/shims" "$TMP/crypts" "$O/.git/git-crypt/keys" "$O/node_modules/a"; g "$O" submodule add -q "$TMP/remote/lib0.git" lib; for f in . lib node_modules/a; do ln -s "$TMP/crypts/versions" "$O/$f/.tool-versions"; done
 printf '#!/bin/sh\n[ "$1" = smudge ] || exit 1\nsed "s/small/$(cat "$(git rev-parse --git-dir)/git-crypt/keys/default")/"\n' > "$TMP/crypts/git-crypt"; chmod +x "$TMP/crypts/git-crypt"; printf open > "$O/.git/git-crypt/keys/default"
 printf '*.up filter=git-crypt\n*.one filter=mine\n*.bin filter=lfs\n' > "$O/.gitattributes"; for f in b.up b.one b.bin its.env node_modules/a/1; do printf 'small\n' > "$O/$f"; done; g "$O" add .; g "$O" commit -qm all; g "$O" push -q origin main
@@ -2961,7 +2962,7 @@ globally filter.mine.smudge 'cat; git config my.value'; globally my.value mine; 
 if command -v git-lfs >/dev/null 2>&1; then g "$O" config filter.lfs.smudge 'git-lfs smudge -- %f'; g "$O" config filter.lfs.process 'git-lfs filter-process'; g "$O" config filter.lfs.required true; fi
 tools=(git git-lfs git-crypt stat ls find sleep sort awk sed tr grep cat mkdir mv rm rmdir chmod readlink touch mktemp ps mkfifo dirname basename id uname)
 for f in "${tools[@]}"; do r="$(PATH="$TMP/crypts:$PATH" type -P "$f")" || continue
-  printf '#!/bin/sh\nd="$(pwd -P)"; while [ -n "$d" ]; do if [ -L "$d/.tool-versions" ] || [ -e "$d/.tool-versions" ]; then echo "%s in $(pwd -P)" >> "%s"; break; fi; d="${d%%/*}"; done\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$f" "$TMP/ran" "$f" "$TMP/shimmed" "$r" > "$TMP/shims/$f"; chmod +x "$TMP/shims/$f"; done
+  printf '#!/bin/sh\nd="$(pwd -P)"; [ "$*" != ". -mindepth 1 -maxdepth 1 -print0" ] || d=""; while [ -n "$d" ]; do if [ -L "$d/.tool-versions" ] || [ -e "$d/.tool-versions" ]; then echo "%s in $(pwd -P)" >> "%s"; break; fi; d="${d%%/*}"; done\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$f" "$TMP/ran" "$f" "$TMP/shimmed" "$r" > "$TMP/shims/$f"; chmod +x "$TMP/shims/$f"; done
 rm -f "${TMP:?}/ran" "${TMP:?}/shimmed"; WAS="$PATH"; PATH="$TMP/shims:$PATH"
 C="$TMP/copies/shims.$(( ++RUNS ))/shims" S="$TMP/copies/shims.$RUNS/side"; mkdir -p "${C%/*}"; ( cd "$O" && "$SCRIPT" --for-container="../../copies/shims.$RUNS/side" . "../../copies/shims.$RUNS/shims" ) >"$TMP/out" 2>"$TMP/err"; RC=$? OUT=""; PATH="$WAS"; apart
 unspied "shims: no program is started where the branch or a container says which one that is"

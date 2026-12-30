@@ -261,15 +261,15 @@ jobs:
         # repo-git-reset-K and rest-K are slices too (bugs review TST-43), and
         # so are group-K, group.sh's (TST-80); common-K are sandbox-common.sh's
         # and reposh-K repo.sh's (GAP-2;
-        # not repo-K, which would read as repo-git-reset.sh's); buildsh,
-        # projinit and syncsh run build.sh, project-init.sh and
+        # not repo-K, which would read as repo-git-reset.sh's), and projinit-K
+        # project-init.sh's; buildsh and syncsh run build.sh and
         # sync-to-projects.sh whole, and verifyhost and itrun verify-on-host.sh
         # and tests/integration/run.sh, as version runs version.sh, and so do
         # itlib, capture, discovery and entry, with tests/integration/lib.sh,
         # capture-blocked-traffic.sh, extract-discovery.sh and entrypoint.sh. Each
         # list here and its FALSIFY_*_SLICES below must agree;
         # tests/test-falsify-shards.sh checks that slices 1..N each run once.
-        shard: [repo-git-reset-1, repo-git-reset-2, version, group-1, group-2, project-1, project-2, project-3, project-4, project-5, project-6, project-7, project-8, project-9, project-10, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit, syncsh, verifyhost, itrun, itlib, capture, discovery, entry, rest-1, rest-2, rest-3, deep]
+        shard: [repo-git-reset-1, repo-git-reset-2, version, group-1, group-2, project-1, project-2, project-3, project-4, project-5, project-6, project-7, project-8, project-9, project-10, project-11, project-12, project-13, project-14, project-15, project-16, common-1, common-2, common-3, common-4, common-5, common-6, common-7, common-8, common-9, common-10, common-11, common-12, common-13, common-14, reposh-1, reposh-2, reposh-3, reposh-4, buildsh, projinit-1, projinit-2, projinit-3, projinit-4, projinit-5, projinit-6, syncsh, verifyhost, itrun, itlib, capture, discovery, entry, rest-1, rest-2, rest-3, deep]
     env:
       FALSIFY_SPLIT_TARGET: repo-git-reset.sh
       # repo-git-reset.sh, and rest below, run as two slices each (bugs review
@@ -302,8 +302,14 @@ jobs:
       # the same.) Ten slices are 131 each, 33 min on four workers, and some 13
       # before the first mutant and for the controls. The runners of that run
       # differed: 37 to 61 s a mutant, so 38 to 54 min.
+      # Then container files got folders of their own (#522): 1,962 mutants on
+      # 2026-12-30, 196 a slice, and two more test files in the oracle. Two of
+      # ten slices were cancelled at the cap and the others took 51 to 88 min,
+      # 15 to 26 of them before the first mutant and for the controls. Sixteen,
+      # dealt as run.sh deals them, by that run's times and with 15% more for
+      # what the tests have grown since: 52 to 73 min, most of them under 60.
       FALSIFY_PROJECT_TARGET: project.sh
-      FALSIFY_PROJECT_SLICES: 10
+      FALSIFY_PROJECT_SLICES: 16
       # version.sh has a shard of its own by the same rule: rest ran 68-86 min
       # against the 90-min cap and was cancelled at it twice in ten runs
       # (2026-11-18/19); version.sh was 13 of its 72 min, its largest target.
@@ -329,9 +335,12 @@ jobs:
       # plus each slice's two controls (about 17) and its baselines and
       # coverage pass (about 10 minutes before any mutant). 9 keeps the largest
       # near 40 minutes at that speed; the slices' own times decide it next.
+      # They did (#522, 2026-12-30): 1,235 mutants, 46 to 89 min a slice at 9,
+      # 22 to 32 of them the fixed part. By those times, and with room for a
+      # longer file, 14 take 51 to 73 min; 13 would deal one slice 87.
       # More jobs than an account runs at once (20 on GitHub Free) queue.
       FALSIFY_COMMON_TARGET: sandbox-common.sh
-      FALSIFY_COMMON_SLICES: 9
+      FALSIFY_COMMON_SLICES: 14
       # repo.sh (feature-gaps review GAP-2) has shards of its own by the same
       # rule, run as sandbox-common.sh's are, with --select-oracles and
       # --stop-at-kill (verify-on-host.sh Phase 6 too, for the target named
@@ -350,15 +359,21 @@ jobs:
       # 230 mutants took 65 worker-minutes on 8 local workers (2026-12-08),
       # every one killed, so one job runs it whole.
       FALSIFY_BUILD_TARGET: build.sh
-      # project-init.sh and sync-to-projects.sh (GAP-2) have a shard each by
-      # the same rule, projinit and syncsh, run as build.sh's is: their
-      # oracles are nine test files each. Their 233 and 208 mutants took
-      # 132 and 70 worker-minutes on 8 local workers (2026-12-10), where
-      # build.sh's 65 took 12 to 21 minutes on the runners, so one job runs
-      # each whole. GAP-2's three smaller targets, minimal-conf.sh,
+      # project-init.sh and sync-to-projects.sh (GAP-2) have shards of their
+      # own by the same rule, projinit-K and syncsh, run with the same two
+      # flags. Their 233 and 208 mutants took 132 and 70 worker-minutes on 8
+      # local workers (2026-12-10), where build.sh's 65 took 12 to 21 minutes
+      # on the runners, so one job ran each whole. With the wizard for a folder
+      # of its own (#522) project-init.sh has 792 mutants and an oracle of
+      # eleven test files: on 2026-12-30 its one job was cancelled at the cap
+      # with 265 of them done. At their 38 s each the whole is some 155 min on
+      # four workers, so it runs as six slices, 43 to 55 min each with about 20
+      # for the fixed part, which is an estimate until sliced runs are timed.
+      # sync-to-projects.sh took 22 min that day, whole. GAP-2's three smaller targets, minimal-conf.sh,
       # install-tools.sh and multiline-env.sh, about 16 worker-minutes in all,
       # are in rest.
       FALSIFY_PROJINIT_TARGET: project-init.sh
+      FALSIFY_PROJINIT_SLICES: 6
       FALSIFY_SYNC_TARGET: sync-to-projects.sh
       # verify-on-host.sh (GAP-2) has a shard of its own by the same rule,
       # verifyhost, run as version.sh's is, with neither flag: its oracle is
@@ -445,7 +460,7 @@ jobs:
             common-*) select=(--target "$FALSIFY_COMMON_TARGET" --slice "${SHARD#common-}/$FALSIFY_COMMON_SLICES" --select-oracles --stop-at-kill) ;;
             reposh-*) select=(--target "$FALSIFY_REPO_TARGET" --slice "${SHARD#reposh-}/$FALSIFY_REPO_SLICES" --select-oracles --stop-at-kill) ;;
             buildsh) select=(--target "$FALSIFY_BUILD_TARGET" --select-oracles --stop-at-kill) ;;
-            projinit) select=(--target "$FALSIFY_PROJINIT_TARGET" --select-oracles --stop-at-kill) ;;
+            projinit-*) select=(--target "$FALSIFY_PROJINIT_TARGET" --slice "${SHARD#projinit-}/$FALSIFY_PROJINIT_SLICES" --select-oracles --stop-at-kill) ;;
             syncsh) select=(--target "$FALSIFY_SYNC_TARGET" --select-oracles --stop-at-kill) ;;
             verifyhost) select=(--target "$FALSIFY_VERIFYHOST_TARGET") ;;
             itrun) select=(--target "$FALSIFY_ITRUN_TARGET") ;;

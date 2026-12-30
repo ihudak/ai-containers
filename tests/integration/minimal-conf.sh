@@ -38,7 +38,8 @@ shift || true
 # failing `cat` exits non-zero, so the run stops either way. What changes is
 # WHAT IT SAYS — one named line on stderr instead of zero bytes on stdout and a
 # bare non-zero to work backwards from.
-tmp="$(mktemp)" || { printf 'minimal-conf.sh: mktemp failed — refusing to emit a config, because an empty one would be accepted silently\n' >&2; exit 1; }
+# With its place: without, a Mac's mktemp goes past TMPDIR (TST-78).
+tmp="$(mktemp "${TMPDIR:-/tmp}/minimal-conf.XXXXXX")" || { printf 'minimal-conf.sh: mktemp failed — refusing to emit a config, because an empty one would be accepted silently\n' >&2; exit 1; }
 trap 'rm -f "$tmp"' EXIT
 
 # EVERY key with a value becomes OFF — ON, a pinned version, a version list,

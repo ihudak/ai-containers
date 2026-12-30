@@ -373,6 +373,10 @@ directory.
   the places like them, now stop or say so, as for a `mktemp` that fails. And a
   database server that is not started for that reason is named. To have it, update
   this repository and run `./sync-to-projects.sh`.
+- **`./project.sh mv` says why it stops where no temporary folder can be made**, for
+  example on a full disk. It ended with no reason of its own. `rm` and `gc` say it
+  too, where they cannot look at a set of copies for that. Nothing is changed or
+  removed then, as before.
 
 ## v0.14.0 — 2026-12-24
 

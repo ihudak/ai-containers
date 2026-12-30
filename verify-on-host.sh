@@ -754,7 +754,8 @@ fi
 # quietly stopped honouring in two places.
 if want_phase 6; then
 say "PHASE 6 — falsify mutation tier + survivor-ledger ratchet"
-fl_run="$(mktemp)" && [[ -n "$fl_run" ]] || phase_fail 6 "mktemp failed — Phase 6 has nowhere to write the corpus run, and an empty path would make every later read of it report an empty corpus rather than a broken one"
+# Each with its place: without, a Mac's mktemp goes past TMPDIR (TST-78).
+fl_run="$(mktemp "${TMPDIR:-/tmp}/verify-corpus.XXXXXX")" && [[ -n "$fl_run" ]] || phase_fail 6 "mktemp failed — Phase 6 has nowhere to write the corpus run, and an empty path would make every later read of it report an empty corpus rather than a broken one"
 # --jobs auto, NOT $(nproc). nproc reads the affinity MASK and does not see a
 # `--cpus` cgroup quota, so inside a container — including one this repo's own
 # sandbox.sh started, where CONTAINER_CPUS defaults to 1.0 — it reports the
@@ -853,7 +854,7 @@ fi
 # project-K shards run FALSIFY_PROJECT_TARGET (project.sh), its common-K
 # shards FALSIFY_COMMON_TARGET (sandbox-common.sh, GAP-2), its reposh-K
 # shards FALSIFY_REPO_TARGET (repo.sh, GAP-2), its buildsh shard
-# FALSIFY_BUILD_TARGET (build.sh, GAP-2), its projinit shard
+# FALSIFY_BUILD_TARGET (build.sh, GAP-2), its projinit-K shards
 # FALSIFY_PROJINIT_TARGET (project-init.sh, GAP-2) and its syncsh shard
 # FALSIFY_SYNC_TARGET (sync-to-projects.sh, GAP-2), with --select-oracles
 # --stop-at-kill: their oracles are the test files their rows in
@@ -1061,7 +1062,7 @@ fi
 declare -A fl_sel_log=()
 for fl_t in "${fl_sel[@]}"; do
   sub "running $fl_t with oracle selection, as CI does (jobs=$fl_jobs, timeout=$fl_timeout): --select-oracles --stop-at-kill"
-  fl_l="$(mktemp)" && [[ -n "$fl_l" ]] || { phase_fail 6 "mktemp failed — the $fl_t pass has nowhere to write its run"; continue; }
+  fl_l="$(mktemp "${TMPDIR:-/tmp}/verify-pass.XXXXXX")" && [[ -n "$fl_l" ]] || { phase_fail 6 "mktemp failed — the $fl_t pass has nowhere to write its run"; continue; }
   fl_sel_log["$fl_t"]="$fl_l"
   fl_pass "$fl_t" "$fl_l" --target "$fl_t" --select-oracles --stop-at-kill --jobs "$fl_jobs" --timeout "$fl_timeout"
 done
@@ -1087,7 +1088,7 @@ if (( fl_deep_none )); then
 fi
 fl_deep=""
 if (( ! fl_deep_none )); then
-  fl_deep="$(mktemp)" && [[ -n "$fl_deep" ]] || phase_fail 6 "mktemp failed — the deep pass has nowhere to write its run"
+  fl_deep="$(mktemp "${TMPDIR:-/tmp}/verify-deep.XXXXXX")" && [[ -n "$fl_deep" ]] || phase_fail 6 "mktemp failed — the deep pass has nowhere to write its run"
 fi
 if [[ -n "$fl_deep" ]]; then
   sub "running the deep pass (run.sh --deep, jobs=$fl_jobs, timeout=$fl_timeout)"

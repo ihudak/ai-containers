@@ -34,6 +34,10 @@ ok "  … listing each first, with --yes too" \
            && grep -qxF "  registry    $3 (projects.conf: it has no .ai-containers)" "$1"' _ "$TMP/out" "$W/alpha" "$W/beta"
 ok "  … and, with no working copy to check, asks for no seed image (TST-76)" \
   bash -c '! grep -qE "^docker (image inspect|build).*ai-containers-seed" "$1"' _ "$DOCKER_LOG"
+gcworld; mkproj "$W/live"; printf 'hi\n' > "$W/file"; printf '%s\n' "$W/file/proj" >> "$ENG/projects.conf"
+gcrun --yes; rc=$?
+ok "gc drops the line of a project below what is a file by now: no drive can bring that back" \
+  bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = "$3" ]' _ "$rc" "$ENG/projects.conf" "$W/live"
 
 gcworld
 mkdir -p "$W/drive" "$W/mnt"; printf '%s\n%s\n' "$W/drive/proj" "$W/mnt" > "$ENG/projects.conf"

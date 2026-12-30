@@ -220,6 +220,9 @@ prj_resolve() {
   PRJ_DOT="${PRJ_ROOT%/}/.ai-containers"
 }
 
+# _prj_no_tmp folder|file <what is not done>: the ERROR where mktemp made none.
+_prj_no_tmp() { printf 'ERROR: no temporary %s can be made (TMPDIR: %s); %s.\n' "$1" "$(_ac_term "${TMPDIR:-not set}")" "$2" >&2; }
+
 # _prj_rewrite <file> <new-content-file>: replace <file> with the new content, by
 # a temp file beside it and a rename; refuses a link or anything but a regular
 # file. The mode is kept by copying the file first (cp -p) rather than reading
@@ -558,7 +561,8 @@ _prj_set_text="" _prj_sets_tmp=""
 declare -A _prj_set_was=()
 _prj_set_look() {
   local n="$1" rc=0 whole names=""
-  [[ -n "$_prj_sets_tmp" ]] || { _prj_sets_tmp="$(mktemp)" && [[ -n "$_prj_sets_tmp" ]]; } || exit 1
+  [[ -n "$_prj_sets_tmp" ]] || { _prj_sets_tmp="$(mktemp)" && [[ -n "$_prj_sets_tmp" ]]; } \
+    || { _prj_no_tmp file "the sets of copies cannot be looked at, and nothing was removed"; exit 1; }
   copies_describe "$n" > "$_prj_sets_tmp" || rc=$?
   _prj_set_was["$COPIES_PROJECT/$n"]="$rc"
   case "$rc" in
@@ -1812,7 +1816,7 @@ _prj_line_workdir() { printf '%s\n%s=%s\n' "$_proj_workdir_note" "$1" "$2"; }
 prj_env_change() {
   local dot="$1" key="$2" value="$3" mode="${4:-}" file="$1/sandbox.local.env" tmpd perms writer="" bad=0
   _prj_load_init || { printf 'ERROR: %s could not be loaded.\n' "$(_ac_term "${_here}/project-init.sh")" >&2; return 1; }
-  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 1
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { _prj_no_tmp folder "$key is not changed in $(_ac_term "$file")"; return 1; }
   : > "$tmpd/old"; perms="$(_perms_new)"
   if [[ -e "$file" || -L "$file" ]]; then
     if ! _proj_read "$file" "$tmpd/read" 1048576; then
@@ -1903,7 +1907,7 @@ prj_add_mount() {
     printf 'ERROR: emit_env_list could not be loaded from %s.\n' "$(_ac_term "${_here}/project-init.sh")" >&2
     return 1
   fi
-  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || return 1
+  tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { _prj_no_tmp folder "$(_ac_term "$path") is not added to $(_ac_term "$file")"; return 1; }
   : > "$tmpd/old"; perms="$(_perms_new)"
   if [[ -e "$file" || -L "$file" ]]; then
     if ! _proj_read "$file" "$tmpd/old" 1048576; then
@@ -3035,7 +3039,9 @@ cmd_git() {
   proj_git_caution "$cdir"
   if (( ${#besides[@]} )); then printf '    git -C %q rm -r -q --cached -- .ai-containers\n' "$root"; fi
   if [[ "$want" != nothing ]]; then proj_git_add_command "$root" "$want" after; fi
-  if [[ "$gi_was" != "$gi_now" ]]; then printf '    git -C %q add -- .gitignore\n' "$root"; fi
+  # Whichever run changed it, and git may not have been given that yet; of one that it has as it
+  # is, git add takes nothing.
+  if [[ -f "$root/.gitignore" ]]; then printf '    git -C %q add -- .gitignore\n' "$root"; fi
   if (( ${#besides[@]} )); then
     printf 'That takes %d file(s) out of git; they stay in this folder. But at the next pull, git removes them at your\n' "${#besides[@]}"
     printf 'colleagues'"'"', and here when you switch to an older branch and back. This brings them back:\n'

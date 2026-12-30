@@ -49,6 +49,11 @@ else
   check "where nothing can be made beside the project, a folder in the home folder" '[[ "$out" == "$H/workspace/bookstore" ]]' "$out"
 fi
 
+# How the questions show a folder: with ~ for the home folder, and for nothing else.
+shown() { fn init_tilde "$1"; printf '%s' "$out"; }
+check "a folder in the home folder is shown with ~, and one whose name begins as that does is not" \
+  '[[ "$(shown "$H") $(shown "$H/dev/x") $(shown "$H-2/x") $(shown "/x$H")" == "~ ~/dev/x $H-2/x /x$H" ]]' "$(shown "$H/dev/x") $(shown "$H-2/x")"
+
 # ── The folders that are refused ─────────────────────────────────────────────
 # refused <folder> <what>: with the words of the reason in $words, and nothing made
 refused() {
@@ -78,7 +83,7 @@ words="folder for the copies"
 refused "$H/ai-containers-copies/x" "refused: a folder in the usual folder for the copies, there or not yet"
 mkdir -p "$W/cop/shop/.sets"; printf '/x\n' > "$W/cop/shop/.sets/project"
 refused "$W/cop/shop/1/box" "  … in one that holds a set"
-mkdir -p "$W/cop2"; printf '%s\n' "$W/cop2" > "$H/.ai-containers/copies-dirs.conf"
+mkdir -p "$W/cop2"; printf '# noted\n\n%s' "$W/cop2" > "$H/.ai-containers/copies-dirs.conf"
 refused "$W/cop2/box" "  … in one that a launch has noted"
 mkdir -p "$W/boxes/copies"; printf '%s\n' "$W/boxes/copies" > "$H/.ai-containers/copies-dirs.conf"
 refused "$W/boxes" "  … and one that holds such a folder, which no launch with copies would take"
@@ -90,6 +95,8 @@ taken() { fn init_folder_refused "$P" "$1"; check "$2" '[[ "$rc" == 1 && -z "$er
 newworld; mkdir -p "$P" "$W/ws/bookstore"; printf 'mine\n' > "$W/ws/bookstore/compose.yaml"
 taken "$W/ws/bookstore" "not refused: a folder that has other files in it"
 taken "$W/new/box" "  … one that is not there yet"
+mkdir -p "$H/.ai-containers" "$W/copies"; printf '%s\n' "$W/copies" > "$H/.ai-containers/copies-dirs.conf"
+taken "$W/new/box" "  … one beside a folder for the copies that is there"; rm "$H/.ai-containers/copies-dirs.conf"
 reg "$W/mine" "$P"; taken "$W/mine" "  … one that has the container files of this project"
 printf 'SANDBOX_WORKDIR=~/p\n' > "$W/mine/.ai-containers/sandbox.local.env"; ln -s "$P" "$H/p"
 taken "$W/mine" "  … also where that is written with ~, by a link"
@@ -118,11 +125,21 @@ newworld; mkdir -p "$P"; wiz_tty "$P"$'\n1\n'"$P/box"$'\n'"$W/box"$'\n'"$REST"
 check "  … and asks again for one that is refused, saying why" '[[ "$rc" == 0 && -z "$unasked" && -d "$W/box/.ai-containers" && ! -e "$P/box" ]] && says "lies in the project"' "rc=$rc $out"
 newworld; mkdir -p "$P"; wiz_tty "$P"$'\n7\nx\n1\n\n'"$REST"
 check "an answer that is neither 1 nor 2 is asked for again" '[[ "$rc" == 0 && -z "$unasked" && "$(registered)" == "$N" ]]' "rc=$rc $out"
+# ^D is no answer, and none is made up for it. The answers behind it are there for a run that goes on.
+newworld; mkdir -p "$P"; before="$(files_of "$W")"; wiz_tty "$P"$'\n\004\n\n'"$REST"
+check "where the input ends at that question, the run does too, with nothing made" \
+  '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" && ! -e "$PCONF" ]] && says "its input ended at: where the container files go"' "rc=$rc $out"
+wiz_tty "$P"$'\n1\n\004\n'"$REST"
+check "  … and at the one for the folder" \
+  '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" && ! -e "$PCONF" ]] && says "its input ended at: the folder for the container files"' "rc=$rc $out"
 
 newworld; mkdir -p "$P"; wiz_tty "$P"$'\n2\n'"$REST"; tty_rc="$rc"; there="$(files_of "$P")"
 newworld; mkdir -p "$P"; wiz "$P"$'\n'"$REST"
 check "answer 2 gives, file by file, what a run without a terminal gives" '[[ "$tty_rc$rc" == 00 && -n "$there" && "$(files_of "$P")" == "$there" ]]' "$(diff <(files_of "$P") <(printf "%s\n" "$there") | head -5)"
 check "without a terminal nothing is asked, and the files are in the project" '[[ "$(registered)" == "$P" ]] && ! says "$ASK" && [[ -z "$(workdir_of "$P")" ]]' "$(registered) $out"
+check "  … and no other setup is spoken of, where there is none" '! says "has container files in"' "$out"
+newworld; mkdir -p "$H/shop"; wiz $'~/shop\n'"$REST"
+check "the path of the project can be typed with ~" '[[ "$rc" == 0 && "$(registered)" == "$H/shop" ]]' "rc=$rc $(registered) $out"
 newworld; mkdir -p "$P"; wiz_tty "$P"$'\n'"$REST" --in-project
 check "with --in-project nothing is asked at a terminal either" '[[ "$rc" == 0 && -z "$unasked" && "$(registered)" == "$P" ]] && ! says "$ASK"' "rc=$rc $out"
 
@@ -150,6 +167,12 @@ stops "  … a folder that is refused" "lies in the project" "--separate=$P/box"
 stops "  … and one with a .. in what is not there yet" ".." "--separate=$W/new/../box" "$P"
 odd="$D/odd"$'\r'; mkdir -p "$odd"
 stops "a project whose name sandbox.local.env cannot hold is refused before anything is made" "cannot be written" --separate "$odd"
+odd="$D/two"$'\n'"lines"; mkdir -p "$odd"
+stops "  … also one with a line break in it" "cannot be written" --separate "$odd"
+mkdir -p "$TMP/no-mktemp"; printf '#!/usr/bin/env bash\n(( $# )) || exit 1\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
+PATH="$TMP/no-mktemp:$PATH" stops "  … and one where that cannot be tried, since there is no temporary file" "cannot be written" --separate "$P"
+mkdir -p "$D/workspace"; ln -s "$W/nowhere" "$N"
+stops "--separate stops where the folder that it would take is refused" "is a link" --separate "$P"
 
 # ── A launch from there ──────────────────────────────────────────────────────
 # docker is a fake that writes down what `docker run` gets.
@@ -224,6 +247,9 @@ anew; wiz_tty $'\n\n'"$REST" "$C"
 check "  … at a terminal it is asked, and Enter is no" '[[ "$rc" == 0 && -z "$unasked" && -z "$(workdir_of "$C")" ]] && says "$H/dev"' "rc=$rc $(workdir_of "$C") $out"
 anew; wiz_tty $'\ny\n'"$REST" "$C"
 check "  … and yes keeps it, for a setup made by hand" '[[ "$rc" == 0 && -z "$unasked" && "$(workdir_of "$C")" == "SANDBOX_WORKDIR=$H/dev" ]]' "rc=$rc $(workdir_of "$C") $out"
+anew; before="$(files_of "$C")"; wiz_tty $'\n\004\n'"$REST" "$C"
+check "  … and where the input ends there, nothing is changed" \
+  '[[ "$rc" == 1 && ! -e "$PCONF" && "$(files_of "$C")" == "$before" ]] && says "its input ended at: the folder that $C/.ai-containers/sandbox.local.env names"' "rc=$rc $out"
 anew; printf 'SANDBOX_WORKDIR=~\n' > "$C/.ai-containers/sandbox.local.env"; printf '%s\n' "$C" > "$PCONF"; wiz $'\n'"$REST" "$C"
 check "  … never the home folder, registered or not" '[[ "$rc" == 0 && -z "$(workdir_of "$C")" ]]' "rc=$rc $(workdir_of "$C")"
 if command -v git >/dev/null; then
@@ -245,11 +271,18 @@ check "  … and with --in-project at a terminal" '[[ "$rc" == 0 && -f "$P/.ai-c
 newworld; mkdir -p "$P"; reg "$W/box" "$P"; reg "$W/box2" "$P"; before="$(files_of "$W")"; wiz_tty $'\n'"$REST" "$P"
 check "two setups for one project: the run stops, naming both and what to give instead" \
   '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "$W/box" && says "$W/box2" && says "--separate=<folder>"' "rc=$rc $out"
+wiz $'\n'"$REST" --separate "$P"
+check "  … also for a script that says --separate, and no third one is made" '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "ERROR: $P has container files in 2 folders:"' "rc=$rc $out"
 wiz $'\n'"$REST" "--separate=$W/box2" "$P"
 check "  … and --separate=<folder> is one of them" '[[ "$rc" == 0 && -f "$W/box2/.ai-containers/sandbox.sh" && ! -e "$W/box/.ai-containers/sandbox.sh" ]]' "rc=$rc $out"
 before="$(files_of "$W")"; wiz $'\n'"$REST" --in-project "$W/box2"
 check "--in-project for the folder of a separate setup stops, and says whose it is" \
   '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "has the container files of $P"' "rc=$rc $out"
+wiz $'\n'"$REST" "--separate=$W/box3" "$W/box2"
+check "  … and so does another folder for it, with the command that moves it" \
+  '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "ERROR: $W/box2 has the container files of $P already. To move them: ./project.sh mv"' "rc=$rc $out"
+newworld; mkdir -p "$P"; reg "$W/real" "$P"; ln -s "$W/real" "$W/box"; printf '%s\n' "$W/box" > "$PCONF"; before="$(files_of "$W")"; wiz $'\n'"$REST" --separate "$P"
+check "a setup that is registered by a link is not gone on with, and the run stops" '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "ERROR: $W/box is a link"' "rc=$rc $out"
 
 # ── A branch brings a .ai-containers into a project that is set up elsewhere ─
 # git add -f puts one there, and it would divert the next run: from then on the launches would
@@ -294,6 +327,9 @@ if command -v git >/dev/null; then
     '[[ "$rc" == 0 && -z "$unasked" && "$(registered)" == "$N" && "$(workdir_of "$N")" == "SANDBOX_WORKDIR=$P" && ! -e "$P/.ai-containers" ]] && says "It sets: SANDBOX_WORKDIR"' "rc=$rc $unasked $out"
   doubtful; wiz_tty $'\n\n2\n'"$REST" "$P"
   check "  … and no goes on as if it were not there" '[[ "$rc" == 0 && -z "$unasked" && -f "$P/.ai-containers/sandbox.sh" ]]' "rc=$rc $unasked $out"
+
+  newworld; mkdir -p "$P"; reg "$W/box" "$W/other"; git init -q "$W/box"; git -C "$W/box" add -f .ai-containers/sandbox.local.env; wiz $'\n'"$REST" "$P"
+  check "  … while such a setup of another project is not spoken of, and stops nothing" '[[ "$rc" == 0 && -f "$P/.ai-containers/sandbox.sh" ]] && ! says "are for this project"' "rc=$rc $out"
 
   # Where it cannot be told whose a sandbox.local.env is, the folder that it names is dropped,
   # and that is said: the next container works somewhere else.

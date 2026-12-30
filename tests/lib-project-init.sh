@@ -27,6 +27,22 @@ TMP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { chmod -R u+rwx "${TMP:?}" 2>/dev/null; rm -rf "${TMP:?}"; }' EXIT
 # Without links, as `pwd -P` spells it, so that a path that is compared has one spelling.
 TMP="$(cd "$TMP" && pwd -P)" && [[ -n "$TMP" ]] || { printf 'SCAFFOLD-FAILED: cannot enter the temp dir\n'; exit 1; }
+# The wizard proposes a folder beside the repository that a project lies in, and in a TMPDIR
+# within a checkout that would be beside the checkout: folders there stayed after a run. So
+# these tests go where no repository lies above.
+in_repository() {
+  local d="$1"
+  while [[ -n "$d" ]]; do [[ ! -e "$d/.git" && ! -L "$d/.git" ]] || return 0; d="${d%/*}"; done
+  return 1
+}
+if in_repository "$TMP"; then
+  rmdir "$TMP"; TMP=""
+  for d in /tmp /var/tmp; do
+    [[ -d "$d" && -w "$d" ]] && d="$(cd "$d" && pwd -P)" && ! in_repository "$d" || continue
+    TMP="$(mktemp -d "$d/project-init-test.XXXXXX")" && [[ -n "$TMP" ]] && break
+  done
+  [[ -n "$TMP" ]] || { printf 'SCAFFOLD-FAILED: TMPDIR lies in a repository, and so does each other place for temporary files\n'; exit 1; }
+fi
 export GIT_CEILING_DIRECTORIES="$TMP"
 # shellcheck source=tests/lib-git-config.sh
 source "$TESTS_HERE/lib-git-config.sh"

@@ -29,6 +29,11 @@ answers "  … with them" settings+allowlists $'2\ny\n'
 answers "  … 3 is everything" everything $'3\n\n'
 answers "  … with them" everything+allowlists $'3\ny\n'
 answers "  … what is none of the three is asked for again" settings $'4\n2\nn\n'
+# ^D is no answer, and none is made up for it.
+fresh; before="$(files_of "$W")"; wiz_tty "$P"$'\n2\n\004\n'"$REST"
+check "  … where the input ends there, the run does too, with nothing made" '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "its input ended at: what git keeps"' "rc=$rc $out"
+wiz_tty "$P"$'\n2\n2\n\004\n'"$REST"
+check "  … and at the one for the allowlists" '[[ "$rc" == 1 && "$(files_of "$W")" == "$before" ]] && says "its input ended at: your own allowlists"' "rc=$rc $out"
 
 fresh; wiz $'\n'"$REST" "$P"; plain="$(files_of "$P" | command grep -v '^\./\.git/')"
 fresh; wiz_tty "$P"$'\n2\n\n'"$REST"
@@ -50,6 +55,15 @@ for form in settings everything; do
   fresh; wiz $'\n'"$REST" "$P" --allowlists --git=$form
   check "  … and with --allowlists" '[[ "$rc" == 0 ]] && is_form "$form+allowlists"' "rc=$rc $out"
 done
+newworld; P="$W/bookstore"; DOT="$P/.ai-containers"; mkdir -p "$P"; printf 'hi\n' > "$P/README"
+if git init -q --object-format=sha256 "$P" 2>/dev/null; then
+  G add README; G commit -qm one; wiz $'\n'"$REST" --git=settings "$P"
+  check "  … also in a repository whose names of objects are the long ones (sha256)" '[[ "$rc" == 0 ]] && is_form settings' "rc=$rc $out"
+else printf 'SKIP: a repository with sha256 (this git makes none)\n'; fi
+# The folder is new in such a run, so nothing in it is in the way: a mktemp that fails for this one name is.
+mkdir -p "$TMP/no-rules"; printf '#!/usr/bin/env bash\n[[ "$*" != *..gitignore.* ]] || exit 1\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-rules/mktemp"; chmod +x "$TMP/no-rules/mktemp"
+fresh; PATH="$TMP/no-rules:$PATH" wiz $'\n'"$REST" --git=settings "$P"
+check "  … and where its rules cannot be written, the run ends as one that failed" '[[ "$rc" == 1 ]] && says "ERROR: could not write $DOT/.gitignore" && ! says "Done."' "rc=$rc $out"
 fresh; wiz_tty "$P"$'\n2\n'"$REST" --git=settings
 check "  … at a terminal it leaves the question where the files go" '[[ "$rc" == 0 && -z "$unasked" ]] && is_form settings && ! says "$MORE"' "rc=$rc $out"
 fresh; wiz $'\n'"$REST" --git=nothing "$P"
@@ -88,6 +102,7 @@ for form in settings settings+allowlists; do
   shared "$form"; wiz "" "$P"
   check "a clone with the $form gets the rest with one command, and no question" 'clone_ok' "rc=$rc $(G status --porcelain) $out"
   check "  … its settings are the team's" 'command grep -qx "IMAGE_NAME=shop-image" "$DOT/sandbox.env"'
+  check "  … and nothing is said of files from elsewhere, since there are none" '! says "is not from ai-containers" && ! says " more in tools.d"' "$out"
   check "  … and sandbox.local.env has the comments and no setting" '[[ -f "$DOT/sandbox.local.env" ]] && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env"' "$(command grep -E '^[A-Z]' "$DOT/sandbox.local.env")"
   if [[ "$form" == *+* ]]; then check "  … and the team's allowlist is there" 'command grep -qx intern.example "$DOT/allowlist-domains.d/custom.txt"'
   else check "  … and an allowlist of one's own, empty" '[[ -f "$DOT/allowlist-domains.d/custom.txt" ]] && ! command grep -q intern.example "$DOT/allowlist-domains.d/custom.txt"'; fi
@@ -98,6 +113,8 @@ shared settings; usual=$SECONDS; wiz "" "$P"; usual=$(( SECONDS - usual ))
 check "  … it says which image, group and mode the settings choose" 'has "  sandbox.env chooses: image shop-image, group default, mode restricted"' "$out"
 rm -rf "${H:?}/.ai-containers/default"; rm -f "$DOT/sandbox.sh"; wiz "" "$P"
 check "  … and that a group is not there yet" 'says "The group default is not on this machine yet"' "$out"
+shared settings; sed -i.bak 's/^AI_CONTAINER_GROUP=.*/AI_CONTAINER_GROUP=team/' "$DOT/sandbox.env"; rm -f "$DOT/sandbox.env.bak"; wiz "" "$P"
+check "  … also a group that is not the usual one" 'has "  sandbox.env chooses: image shop-image, group team, mode restricted"' "$out"
 
 # The settings came with a repository: they get no more than the loader gives sandbox.env.
 EVIL=$'EXTRA_MOUNTS=/etc\nGITHUB_TOKEN=x\nSANDBOX_COPIES_DIR=/tmp/x\n'
@@ -127,7 +144,13 @@ own; printf '%s\n' "$P" > "$PCONF"; wiz "" "$P"
 check "a sandbox.local.env of this machine stays as it is, with no backup" \
   'clone_ok && [[ "$(cat "$DOT/sandbox.local.env")" == $'"'GITLAB_TOKEN=t\\nEXTRA_MOUNTS=/mine'"' && -z "$(ls "$DOT"/*.pre-init* 2>/dev/null)" && "$(p_stat_mode "$DOT/sandbox.local.env")" == 600 ]]' "rc=$rc $(ls "$DOT" | tr '\n' ' ')"
 
-check "  … and that is said" 'has "  sandbox.local.env is kept as it is."' "$out"
+check "  … and that is said, with no word of an image where the settings name one" 'has "  sandbox.local.env is kept as it is." && ! says "NOTE: add IMAGE_NAME="' "$out"
+own; printf '%s\n' "$P" > "$PCONF"; sed -i.bak '/^IMAGE_NAME=/d' "$DOT/sandbox.env"; rm -f "$DOT/sandbox.env.bak"; wiz $'\n' "$P"
+check "  … and with the line to add to it where they name none" '[[ "$rc" == 0 && "$(cat "$DOT/sandbox.local.env")" == $'"'GITLAB_TOKEN=t\\nEXTRA_MOUNTS=/mine'"' ]] && has "  NOTE: add IMAGE_NAME=bookstore-ai-container to it, if it has none."' "rc=$rc $out"
+shared settings; printf '%s\n' "$P" > "$PCONF"; wiz "" "$P"
+check "a registered project that has none gets one" 'clone_ok && [[ -f "$DOT/sandbox.local.env" ]] && has "  Wrote sandbox.local.env (machine-specific)."' "rc=$rc $out"
+BRINGS='printf "SANDBOX_WORKDIR=/\n" > .ai-containers/sandbox.local.env; git add -f .ai-containers/sandbox.local.env'; shared settings; BRINGS=""; printf '%s\n' "$P" > "$PCONF"; wiz "" "$P"
+check "  … and one that the repository brings is not taken over there either" '[[ "$rc" == 0 ]] && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env" && says "NOTE: .ai-containers/sandbox.local.env came with the repository"' "rc=$rc $out"
 # That it is this machine's, git cannot say: an unpacked archive can hold one too. So it is
 # the project being registered here that does, or the person at the terminal.
 own; wiz "" "$P"
@@ -144,6 +167,17 @@ own; wiz_tty $'\n' "$P"
 check "  … Enter is no" '[[ "$rc" == 0 && -z "$unasked" ]] && ! command grep -qE "^[A-Z]" "$DOT/sandbox.local.env"' "rc=$rc $out"
 own; printf 'SANDBOX_MODE=\033[31mopen\nIMAGE_NAME=mine\n' >> "$DOT/sandbox.local.env"; wiz "" "$P"
 check "  … and nothing of it is said to be the team's choice" 'has "  sandbox.env chooses: image shop-image, group default, mode restricted"' "$out"
+
+# What cannot be put aside stays, and the run ends there. The file has no content, and takes no room.
+shared settings; dd if=/dev/zero of="$DOT/runme.sh" bs=1 count=0 seek=17825792 2>/dev/null; before="$(files_of "$DOT")"; wiz "" "$P"
+check "a file that is too big for a backup ends the run, and stays" '[[ "$rc" == 1 && "$(files_of "$DOT")" == "$before" ]] && says "ERROR: could not back up $DOT/runme.sh"' "rc=$rc $out"
+# The folder can be exchanged for a link while a name is looked for. date is asked then, since
+# the first name is taken, and this one does it.
+shared settings; ln -s /nowhere "$DOT/runme.sh"; : > "$DOT/runme.sh.pre-init"; mkdir -p "$W/other" "$TMP/swap"; printf 'theirs\n' > "$W/other/runme.sh"
+printf '#!/usr/bin/env bash\nif [[ "$*" == *%%H%%M%%S* && ! -L "%s" ]]; then mv "%s" "%s" && ln -s "%s" "%s"; fi\nexec "%s" "$@"\n' "$DOT" "$DOT" "$W/was" "$W/other" "$DOT" "$(command -v date)" > "$TMP/swap/date"; chmod +x "$TMP/swap/date"
+PATH="$TMP/swap:$PATH" wiz "" "$P"
+check "  … and nothing is moved in a folder that took the place of this one meanwhile" \
+  '[[ "$rc" == 1 && -L "$DOT" && "$(ls -A "$W/other")" == runme.sh && "$(cat "$W/other/runme.sh")" == theirs ]] && says "ERROR: could not move $DOT/runme.sh aside"' "rc=$rc $(ls -A "$W/other") $out"
 
 # Names that look like what is made here, or that the form does not have.
 BRINGS='mkdir -p .ai-containers/tools.d; for f in tools.d/x.pre-y allowlist-evil.txt .agent-x container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done; printf "evil.example\n" > .ai-containers/allowlist-domains.d/custom.txt; git add -f .ai-containers/allowlist-domains.d/custom.txt'; shared settings; BRINGS=""
@@ -175,6 +209,8 @@ done; LISTS=""
 shared settings; stops "--separate is refused for a clone, whose settings are in the project" "settings are in the project" --separate "$P"
 shared settings; mv "$DOT/sandbox.env" "$TMP/real.env"; ln -s "$TMP/real.env" "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
 check "a sandbox.env that is a link is no such clone: the usual questions come" '[[ "$rc" == 0 && ! -L "$DOT/sandbox.env" ]] && has "  Wrote sandbox.env (portable config)." && command grep -q shop-image "$TMP/real.env"' "rc=$rc $out"
+shared settings; printf '# git keeps: a form of a later version\n' > "$DOT/.gitignore"; wiz $'\n'"$REST" "$P"
+check "  … nor is one with a form that this version does not know" '[[ "$rc" == 0 ]] && has "  Wrote sandbox.env (portable config)."' "rc=$rc $out"
 fresh; mkdir -p "$DOT"; printf 'IMAGE_NAME=x\n' > "$DOT/sandbox.env"; wiz $'\n'"$REST" "$P"
 check "  … nor is a folder without the form, so that a script gets the questions that it always got" '[[ "$rc" == 0 ]] && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.env"' "rc=$rc $out"
 
@@ -201,6 +237,10 @@ check "  … and one list does not hang on to another" 'has "  The allowlists th
 BRINGS='mkdir -p .ai-containers/tools.d .ai-containers/services.d .ai-containers/allowlist-cidrs.d .ai-containers/a; for i in $(seq 10 99); do printf "x\n" > ".ai-containers/a/$i"; done; for f in tools.d/zz.conf services.d/zz.sh allowlist-cidrs.d/zz.txt container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done; git add -f .ai-containers/a'; shared settings; BRINGS=""; wiz "" "$P"
 check "files that are run, or that each container gets, are all named, and before the others" \
   '[[ "$(command grep "is not from ai-containers" <<<"$out" | head -4 | command grep -c "WARNING: .ai-containers/\(tools.d/zz.conf\|services.d/zz.sh\|allowlist-cidrs.d/zz.txt\|container.env\) ")" == 4 ]] && says "NOTE: … and 80 more."' "$(command grep "not from\|more" <<<"$out" | head -5)"
+check "  … of those, ten are named" '[[ "$(command grep -c "NOTE: .ai-containers/.* is not from ai-containers" <<<"$out")" == 10 ]] && ! says " more in tools.d"' "$(command grep -c "is not from" <<<"$out")"
+BRINGS='mkdir -p .ai-containers/tools.d; for i in $(seq 100 200); do printf "x\n" > ".ai-containers/tools.d/$i.conf"; done; git add -f .ai-containers/tools.d'; shared settings; BRINGS=""; wiz "" "$P"
+check "  … and of the ones that are run a hundred, with how many more there are" \
+  '[[ "$(command grep -c "WARNING: .ai-containers/tools.d/.* is not from ai-containers" <<<"$out")" == 100 ]] && says "WARNING: … and 1 more in tools.d, services.d"' "$(command grep "not from\|more" <<<"$out" | tail -3)"
 shared settings "$(for i in {1..5000}; do printf 'UNKNOWN_%s=1\n' "$i"; done)"$'\n'"EXTRA_$(printf 'X%.0s' {1..100000})=1"$'\n'; wiz "" "$P"
 check "of what the loader does not take, twenty lines are shown, and then how many" '[[ "$rc" == 0 ]] && says "ignoring UNKNOWN_1=" && command grep -q "and [0-9]* more lines like these" <<<"$out" && (( $(wc -l <<<"$out") < 80 && ${#out} < 10000 ))' "rc=$rc $(wc -l <<<"$out") lines, ${#out}"
 

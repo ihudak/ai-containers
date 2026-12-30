@@ -1172,6 +1172,54 @@ project-files.sh:logic-flip:dcff6a0c9a4bdf4895c7e49652746c6a2c5c7340
     and test-sync-no-follow.sh plant links before the call, which the earlier
     checks refuse.
 
+GROUP: project-files.sh — proj_logical's stop at /, which no walk reaches
+project-files.sh:return-flip:641a5342ec858006a3483dcfdaacc8b2b684617d
+    [[ "$up" != / ]] || return 1                (proj_logical)
+  damaged:  `return 1` becomes `return 0`, with nothing printed.
+  EQUIVALENT: the line runs only after the test just above it failed for the
+    directory the walk has reached, and that test is `[[ -d "$up" ]]` and
+    `cd "$up" && pwd`. The walk climbs one name at a time from an absolute
+    path, `up="${up:-/}"` never lets it go empty, so it ends at /, which is a
+    directory, and `cd /` succeeds for every user (/ is searchable by all on
+    any system this runs on): there the function prints and returns 0 first.
+    So the line is reached only where up is /, and there it never is. If /
+    could be made unsearchable, a test of `proj_logical /x` would tell them
+    apart; nothing a hermetic test may do arranges that.
+
+GROUP: project-files.sh — _proj_loader's child, which says nothing where its probe fails
+project-files.sh:return-flip:b3fd50533e4262a503895e8782f5262ab8e1653d
+project-files.sh:return-flip:0ceba75ba7a66c582284890d22208b39fe6ec4ba
+project-files.sh:logic-flip:0ceba75ba7a66c582284890d22208b39fe6ec4ba
+    probe="$(mktemp)" && [[ -n "$probe" ]] || exit 0
+    [[ "$got" == probe ]] || exit 0
+  damaged:  each `exit 0` becomes `exit 1`; the first `&&` becomes `||`.
+  EQUIVALENT: the child has printed nothing by then, and _proj_loader takes it
+    by `_pl_got="$(…)" || _pl_got=""`: empty with either status, and an
+    empty answer is its 2, "the loader did not load". With `||` a mktemp that
+    fails and says nothing is still turned down by the `-n`, and one that ends
+    with 0 and says nothing gets as far as `> ""`, which fails: the loader then
+    reads no probe back, and the second line ends the child in the same way.
+
+GROUP: project-files.sh — proj_file_yours' count and proj_git_form's read, whose status nothing reads
+project-files.sh:logic-flip:ad942656cef04091011e5e9c5850c10238df4858
+project-files.sh:logic-flip:4c6a7f62b2628dbdd8509191d57b26f0ce740d36
+    other="$(LC_ALL=C grep -vcE '^[[:space:]]*((export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=|#|$)' "$f")" || true
+    LC_ALL=C IFS= read -r line < "$t" || true
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: grep -c ends with 1 where it counts none, and has printed the 0;
+    read ends with 1 for a line without an end, and has put it into `line`. A
+    failure on the left of `&&` does not trigger errexit, nor does the `if`
+    around the read, and what comes next, a printf and an rm, runs either way.
+
+GROUP: project-files.sh — `|| true` turned into `&& true` on the read of a first line
+project-files.sh:logic-flip:5daf1ac0fe9dbf04f100caf04a218dca06b1484f
+    IFS= read -r line < "$tmpd/gi" || true      (ensure_inner_gitignore)
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: read ends with 1 only for a file without a line end, and the lines
+    above have given this one its own; were it otherwise, the variable has the
+    text all the same, and a failure on the left of `&&` does not trigger
+    errexit. The next line prints the variable; nothing reads the status.
+
 GROUP: project-files.sh — `|| true` turned into `&& true` on a read to EOF
 project-files.sh:logic-flip:15e05666749c02ec7429120ca42cbe76eb97e0f5
   _proj_ptr():  IFS= read -r -d '' _pp_out < "$t" || true
@@ -1226,20 +1274,6 @@ capture-blocked-traffic.sh:logic-flip:ab3380775e7c771af14933f41af3da99bd5282e5
     root reaches that directory.
 
 # project.sh — move helpers (GAP-28)
-GROUP: project.sh — _prj_logical's stop at /, which no walk reaches
-project.sh:return-flip:641a5342ec858006a3483dcfdaacc8b2b684617d
-    [[ "$up" != / ]] || return 1                (_prj_logical)
-  damaged:  `return 1` becomes `return 0`, with nothing printed.
-  EQUIVALENT: the line runs only after the test just above it failed for the
-    directory the walk has reached, and that test is `[[ -d "$up" ]]` and
-    `cd "$up" && pwd`. The walk climbs one name at a time from an absolute
-    path, `up="${up:-/}"` never lets it go empty, so it ends at /, which is a
-    directory, and `cd /` succeeds for every user (/ is searchable by all on
-    any system this runs on): there the function prints and returns 0 first.
-    So the line is reached only where up is /, and there it never is. If /
-    could be made unsearchable, a test of `_prj_logical /x` would tell them
-    apart; nothing a hermetic test may do arranges that.
-
 GROUP: project.sh — `|| true` turned into `&& true` where nothing reads the status
 project.sh:logic-flip:e755bc805eccecb80572aeb26c54a82366a1dfde
 project.sh:logic-flip:6be0b76b5d092b1b7e4fb87d3c0693b2baceff10
@@ -1443,6 +1477,37 @@ project.sh:logic-flip:fd4354629564ac48b7d0a69882543af7fc3fdaaf
     next is a loop over the array). None of the four is the function's last
     statement.
 
+GROUP: project.sh — _prj_launcher_anew's look at the kind of file, which _proj_read takes again
+project.sh:logic-flip:7eeda18a2f1285a91f490123a82a8f2d2f3d5b5d
+    if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$tmpd/old" 16777216; then
+  damaged:  `-f "$f" || ! -L "$f"`, which lets a link to a file, a folder and a
+    pipe through to _proj_read.
+  EQUIVALENT: the first thing that _proj_read (project-files.sh) does is the
+    same test of the same path, `[[ -f "$f" && ! -L "$f" ]] || return 1`,
+    before it opens anything, and it prints nothing there. So the branch is
+    entered for the same files, and "$tmpd/old" is made for the same ones. The
+    identity has one more mutant, the other `&&`, which is killed.
+
+GROUP: project.sh — _prj_settings_record's mktemp, one that fails and still says a name
+project.sh:logic-flip:15f4a7c0463047b253a27a586dd4bffdf9d28cd3
+    { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] \
+  damaged:  the first `&&` becomes `||`.
+  EQUIVALENT: as in sandbox-common.sh's settings_changed_say: a mktemp that fails
+    has made no file and prints no name, and then `[[ -n "$tmp" ]]` ends the
+    list as the `&&` did; one that ended with 0 and printed nothing would fail
+    one step later, at `> ""`, unseen in the group's 2>/dev/null.
+
+GROUP: project.sh prj_env_change — `|| true` turned into `&& true` after the grep that takes the wizard's comment out
+project.sh:logic-flip:544fd9ab5af7ad3db2cd23fb85f84569857d95ed
+    if [[ "$key" == SANDBOX_WORKDIR ]]; then LC_ALL=C grep -avxF -- "$_proj_workdir_note" "$tmpd/read" > "$tmpd/old" || true
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: grep ends with 1 where that comment was all there was, and has
+    then written what it is to write, nothing. A failure on the left of `&&`
+    does not trigger errexit, nor does the `if` whose body ended so, and every
+    caller has prj_env_change in a condition, where errexit is off anyway. The
+    next command is the `case` that picks the writer; nothing reads the
+    status in between.
+
 GROUP: project.sh cmd_mv — the empty old root's rmdir guard, && turned into ||
 project.sh:logic-flip:17108257b5888f3300d54c94344cdc0d6c54cce4
   if [[ -d "$old_root" && ! -L "$old_root" ]] && rmdir -- "$old_root" 2>/dev/null; then
@@ -1596,6 +1661,53 @@ sandbox-common.sh:logic-flip:2760040eb085529f420cd836d4ad10a4281cff45
   EQUIVALENT: each is followed by `return 2`, so its status is never what the
     function returns, and a failure on the left of `&&` does not trigger
     errexit; the kill is sent either way.
+
+GROUP: sandbox-common.sh — settings_changed_say, where nothing reads a status
+sandbox-common.sh:logic-flip:26b17936e1d94d806d7475721e8e70c2c63b0f94
+sandbox-common.sh:logic-flip:fd40b79d56d5e3cfb51bb1faa43cf6ae52de2d85
+sandbox-common.sh:return-flip:e6d756ffd19cf4a8e87689093849df1b338bbc3b
+sandbox-common.sh:return-flip:cc09a81895a40b21547084d0ce7fde4cb9f80468
+sandbox-common.sh:return-flip:3fd4b6e8ca45ae25750a8fd25e6daf81e281bbab
+    now="$(settings_now "$dir")" || true
+    now="$(LC_ALL=C grep -va '^!|' <<<"$now")" || true
+    [[ "$now" != "$was" ]] || return 0
+    id="$(ai_containers_project_id "$(cd "$dir" && pwd -P)" 2>/dev/null)" || return 0
+    [[ "$now" == *END ]] || return 0
+  damaged:  each `|| true` becomes `&& true`, each `return 0` `return 1`.
+  EQUIVALENT: a failure on the left of `&&` does not trigger errexit, and the
+    variable has what was printed either way. The next line goes by that alone:
+    one without its END is no answer, whatever the status was, and grep ends
+    with 1 only where nothing is left. The function has one caller, sandbox.sh,
+    which runs it as `( settings_changed_say … ) || true`: its status goes
+    nowhere, and errexit is off in all of it.
+
+GROUP: sandbox-common.sh — settings_now's text(), its status and what head complains of
+sandbox-common.sh:return-flip:a300e6eca1363ea21a36706390b3915d068ed5a9
+sandbox-common.sh:return-flip:6256d8e7eb6ad3e28de1597c0336a4fdab4f532e
+sandbox-common.sh:cmp-flip:53ab0f2816a0332d2eecfa0717dbd5fbe103370e
+    if [[ ! -f "$f" ]] || [[ "$1" == sandbox.conf && -L "$f" ]]; then printf '!|%s|kind\n' "$1"; return 0; fi
+    [[ -e "$f" || -L "$f" ]] || return 0
+    if [[ -n "$cut" ]] || (( $(head -c 65536 "$f" 2>/dev/null | wc -l) > 2000 )); then printf '!|%s|cut\n' "$1"; fi
+  damaged:  each `return 0` becomes `return 1`; `2>/dev/null` becomes
+    `2</dev/null`, whose `>` stands in a `(( … ))` and is taken for a comparison.
+  EQUIVALENT: text() is only ever the first command of a pipe, in settings_now,
+    whose status is that of its last printf, and which its caller runs in
+    `$(…) || true`, where errexit is off: nobody sees that 1. And with its
+    standard error open for reading alone head cannot write there, so what it
+    complains of is as unseen as in /dev/null, and wc counts the same lines.
+    The line's other mutant of that kind, the `> 2000`, is killed.
+
+GROUP: sandbox-common.sh — settings_changed_say's mktemp, one that fails and still says a name
+sandbox-common.sh:logic-flip:d744dd45027202e74cbf8096a7af9c0da1858a1d
+    if ! { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] && printf '%s\n' "$now" > "$tmp" && mv -f -- "$tmp" "$file"; } 2>/dev/null; then
+  damaged:  the first `&&` becomes `||`, so a mktemp that failed is judged by
+    whether it printed something, and one that did not is not judged at all.
+  EQUIVALENT: a mktemp that fails has made no file and prints no name, and then
+    `[[ -n "$tmp" ]]` ends the list as the `&&` did. One that ended with 0 and
+    printed nothing would go on to `> ""`, which fails, unseen in the
+    group's 2>/dev/null, and so ends the list one step later. In both the same
+    NOTE is printed, there is no file to remove, and the record stays. The
+    other two `&&` of the line are killed.
 
 GROUP: sandbox-common.sh — _ac_source_commit's cd into the directory it was given
 sandbox-common.sh:return-flip:6f68aba6b7a292c47049258a093e8cecff0f4069
@@ -1770,6 +1882,37 @@ project-init.sh:return-flip:ac3f904e5c1351de333bcc34c883358a553d9234
     status bash never reports; the one other place that runs it,
     tests/test-group-lifecycle.sh's PRJ-18 case, reads only what it prints.
 
+GROUP: project-init.sh — the answer about the folder, whose status nothing reads
+project-init.sh:logic-flip:58453f3c2e1978d4982c9a9dee560ab94d74e083
+    if [[ -n "$reply" ]]; then init_folder_typed "$reply" || true; else init_take_folder "$folder_proposed" || true; fi
+  damaged:  either `|| true` becomes `&& true` (two mutants).
+  EQUIVALENT: both functions return 1 for a folder that is refused, having said
+    why, and leave `workdir` empty. A failure on the left of `&&` does not
+    trigger errexit, nor does the `if` that then yields 1, and the loop around
+    it goes by `workdir` alone: it asks again in both forms.
+
+GROUP: project-init.sh — the folder's own line, read again after the refusals have read it
+project-init.sh:logic-flip:c303e475ad8d784b454e0288e88f1597bcf7c80c
+    if init_registered "$1"; then proj_workdir_of "$1/.ai-containers" workdir || true; fi   (init_take_folder)
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: they differ only where proj_workdir_of fails for a folder that is
+    registered. proj_roots gives init_registered only folders that have a
+    .ai-containers, and for one that has it init_folder_refused, called just
+    before, has made the same call and refused the folder where it failed. So it
+    does not fail here, unless the file changes between the two.
+
+GROUP: project-init.sh — two guards before _proj_read, which refuses the same files
+project-init.sh:logic-flip:c703c2e1115a7182fcf3158460b7a4ab737d9d03
+project-init.sh:logic-flip:1100080695b2fc11091e2ae29d33f5ea3bece458
+    if [[ -f "$f" && ! -L "$f" ]] && _proj_read "$f" "$init_tmp/list" 4194304; then
+    if [[ -f "$dest/$f" && ! -L "$dest/$f" ]] && _proj_read "$dest/$f" "$init_tmp/list" 4194304; then init_list_lines "$init_tmp/list" "$f"
+  damaged:  the `&&` inside `[[ ]]` becomes `||`, so a link to a regular file,
+    and a FIFO or a directory, get past the guard.
+  EQUIVALENT: _proj_read's first test is the same one, `[[ -f "$f" && ! -L "$f"
+    ]] || return 1` (project-files.sh), made before it opens anything and
+    printing nothing. So what the damaged guard lets through is refused there,
+    and the list goes aside by the same branch.
+
 GROUP: sync-to-projects.sh — the backfill's guard before _proj_read, which refuses the same files
 sync-to-projects.sh:logic-flip:d5681eee94d0de757212320693ed39240a874b4e
     [[ -f "$f" && ! -L "$f" ]] || continue        (backfill_sandbox_env)
@@ -1780,6 +1923,14 @@ sync-to-projects.sh:logic-flip:d5681eee94d0de757212320693ed39240a874b4e
     return 1` (project-files.sh), made before it opens anything and printing
     nothing. So what the damaged guard lets through is refused there, silently,
     and the loop goes on to the next file, as it did.
+
+GROUP: sync-to-projects.sh — `|| true` turned into `&& true` on the read of a setup's folder
+sync-to-projects.sh:logic-flip:c7ed5981b108ba2715d3eabc13696fb375296fa9
+    IFS= read -r elsewhere < <(proj_setups_of "$project_path" "$projects_conf") || true
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: read ends with 1 where proj_setups_of prints nothing, and leaves
+    `elsewhere` empty either way. A failure on the left of `&&` does not
+    trigger errexit, and the next line goes by the variable alone.
 
 GROUP: sync-to-projects.sh — the project count's increment, whose status nothing reads
 sync-to-projects.sh:logic-flip:8442dc1c855954d0dc3c3648f5af823dc3ffe7f4

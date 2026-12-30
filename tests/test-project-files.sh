@@ -11,6 +11,7 @@
 # project-files.sh slice). Hermetic: no docker, a private HOME and git config.
 set -uo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TESTS_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Layout-tolerant: the engine is here at the repo root, and in base/ in a
 # checkout that keeps it there (mgd-ai-containers), as ENGINE_DIR is elsewhere.
 # REPO_DIR names the engine.
@@ -514,6 +515,13 @@ for v in .. "$TMP/eg" "$TMP/eg/../eg" @app sub/dir '~other/x'; do
   printf 'SANDBOX_WORKDIR=%s\n' "$v" > "$E/sandbox.local.env"
   check "  … not for $(basename "$v"): the project itself, a repo volume, or no absolute path" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
 done
+# shellcheck disable=SC2088  # as text, which is how the file has it
+for v in '~' '~/dev/x'; do
+  printf 'SANDBOX_WORKDIR=%s\n' "$v" > "$E/sandbox.local.env"
+  check "  … $v as it is written there" '[[ "$(wd)" == "0|$v" ]]' "$(wd)"
+done
+printf 'REPOS="\nSANDBOX_WORKDIR=%s\n"\n' "$TMP/shop" > "$E/sandbox.local.env"
+check "  … and nothing where such a line is part of another setting, as a launch reads it" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
 rm -f "$E/sandbox.local.env"; mkfifo "$E/sandbox.local.env"
 got="$(timeout 10 bash -c 'source "$1/version.sh"; source "$1/project-files.sh"; script_dir="$1"; proj_workdir_of "$2" got; echo $?' _ "$REPO_DIR" "$E")"
 check "  … nor waits for a pipe in the place of the file" '[[ "$got" == 1 ]]' "got '$got'"
@@ -596,6 +604,10 @@ if command -v git >/dev/null; then
   mv "$TMP/mono/.git" "$TMP/mono.git"; ln -s "$TMP/mono.git" "$TMP/mono/.git"
   check "  … and where it cannot be told, that is said, with the place" '[[ "$(who "$E")" == "0|whether git has that file cannot be told, at $(cd -P "$TMP/mono" && pwd -P): its .git is a link, which is not followed" ]]' "$(who "$E")"
   rm "$TMP/mono/.git"; mv "$TMP/mono.git" "$TMP/mono/.git"; E="$EC"
+  if [[ ! "$E/SANDBOX.LOCAL.ENV" -ef "$E/sandbox.local.env" ]]; then
+    git -C "$TMP/mono" update-index --add --cacheinfo "100644,$blob,x\"y/.ai-containers/sandbox.local.env"
+    check "  … another one's with odd letters is no question on a disk that tells case apart" '[[ "$(who "$E")" == "1|" ]]' "$(who "$E")"
+  fi
   rm -rf "${TMP:?}/mono/.git"; git init -q "$E"; git -C "$E" update-index --add --cacheinfo "100644,$blob,sandbox.local.env"
   check "  … nor where .ai-containers is a repository of its own that has it" '[[ "$(wd)" == "1|unset" ]]' "$(wd)"
   rm -rf "${E:?}/.git"; mv "$E" "$TMP/real-dot"; ln -s "$TMP/real-dot" "$E"
@@ -603,6 +615,202 @@ if command -v git >/dev/null; then
   E="$E0"; rm -f "$E/sandbox.local.env"
 fi
 check "proj_env_get of a setup with neither file is 1" '[[ "$(eg CONTAINER_CPUS)" == "1|" ]]' "$(eg CONTAINER_CPUS)"
+
+# ── proj_file_yours ──────────────────────────────────────────────────────────
+# Whether a sandbox.local.env that somebody else can have brought is taken for this person's
+# own word. Only a yes does it, given at a terminal to a file that was shown as it is.
+# shellcheck source=portability.sh
+source "$TESTS_HERE/portability.sh"
+# yours <answer> <file>: what it says at a terminal, and in the last line its status. The answer
+# is typed once it has asked, and not at all where it does not. The status goes by a file: of a
+# terminal whose program ends at once the last words can be lost, on a busy machine.
+yours() {
+  : > "$TMP/tty"; rm -f "$TMP/tty.rc"
+  {
+    for (( i = 0; i < 1500; i++ )); do
+      [[ ! -e "$TMP/tty.rc" ]] || exit 0
+      ! grep -q 'y/N' "$TMP/tty" || break
+      sleep 0.02
+    done
+    printf '%b' "$1"
+    for (( i = 0; i < 1500; i++ )); do [[ ! -e "$TMP/tty.rc" ]] || break; sleep 0.02; done
+  } | p_pty bash -c 'source "$1/version.sh"; source "$1/project-files.sh"; proj_file_yours "$2"; echo "$?" > "$3"' _ "$REPO_DIR" "$2" "$TMP/tty.rc" > "$TMP/tty" 2>&1
+  tr -d '\r' < "$TMP/tty"; printf '\n=%s' "$(cat "$TMP/tty.rc" 2>/dev/null)"
+}
+mkdir -p "$TMP/y"; Y="$TMP/y/sandbox.local.env"
+# shellcheck disable=SC2034  # read in check's conditions, which shellcheck does not parse
+ASK="Is that file yours? [y/N]: "
+printf '# mine\n\nEXTRA_MOUNTS=/secret/place\n\t export  REPOS=x\nREPOS=again\n' > "$Y"
+got="$(yours 'y\n' "$Y")"
+check "proj_file_yours takes a yes, after it has said what the file sets, each once and no value" \
+  '[[ "$got" == *$'"'\\n'"'=0 && "$got" == *"It sets: EXTRA_MOUNTS REPOS "$'"'\\n'"'"$ASK"* && "$got" != *secret* ]]' "$got"
+for a in 'yes:0' 'YES:0' 'n:1' ':1' 'yours:1'; do
+  got="$(yours "${a%:*}\n" "$Y")"
+  check "  … and [${a%:*}] for $([[ "$a" == *:0 ]] && printf 'one too' || printf 'none')" '[[ "$got" == *"$ASK"*$'"'\\n'"'"=${a#*:}" ]]' "$got"
+done
+got="$(yours '\004' "$Y")"; check "  … the end of the input is no answer: 3" '[[ "$got" == *"$ASK"*$'"'\\n'"'=3 ]]' "$got"
+printf 'rm -rf x\n  "\nA=1\n' > "$Y"; got="$(yours 'n\n' "$Y")"
+check "  … lines that set nothing are counted, and the file is named" '[[ "$got" == *"It sets: A "$'"'\\n'"'"and has 2 line(s) more, which look at in the file: $Y"$'"'\\n'"'* ]]' "$got"
+printf '# A=1\n' > "$Y"; got="$(yours 'n\n' "$Y")"
+check "  … and one of comments sets nothing" '[[ "$got" == *"It sets: nothing"$'"'\\n'"'"$ASK"* ]]' "$got"
+printf 'A=1\nB=2 \033[1A\033[2K\n' > "$Y"; got="$(yours 'y\n' "$Y")"
+check "  … one with a control character, behind which a line can hide, is not asked about" '[[ "$got" == *$'"'\\n'"'=1 && "$got" != *"$ASK"* ]]' "$got"
+printf 'A=1\n' > "$TMP/y/else"; rm "$Y"; ln -s "$TMP/y/else" "$Y"; got="$(yours 'y\n' "$Y")"
+check "  … nor a link" '[[ "$got" == *$'"'\\n'"'=1 && "$got" != *"$ASK"* ]]' "$got"
+got="$(printf 'y\n' | { proj_file_yours "$TMP/y/else"; echo "=$?"; } 2>&1)"
+check "  … nor is anybody asked who is not at a terminal, whatever comes in" '[[ "$got" == "=1" ]]' "$got"
+
+# ── What git keeps: the forms ────────────────────────────────────────────────
+# git itself is asked what each form offers it, of a setup with one file of each kind.
+# shellcheck source=../shared-files.sh
+source "$REPO_DIR/shared-files.sh"
+GR="$TMP/forms/pro ject"; GD="$GR/.ai-containers"; mkdir -p "$GD/.agent-blocked" "$GD"/{allowlist-domains.d,allowlist-cidrs.d,tools.d}; git init -q "$GR"
+for f in sandbox.env sandbox.conf sandbox.sh runme.sh evil.sh tools.d/acli.conf allowlist-domains.d/base.txt {allowlist-domains.d,allowlist-cidrs.d}/custom.txt \
+  sandbox.local.env container.env allowlist-domains.txt runme.sh.pre-init sandbox.env.pre-init.1 .sandbox.local.env.Xy .agent-blocked/x; do printf 'x\n' > "$GD/$f"; done
+offers() { git -C "$GR" ls-files -o --exclude-standard -- .ai-containers | sed 's/^\.ai-containers\///' | LC_ALL=C sort | tr '\n' ' '; }
+form() { local v=unset rc=0; proj_git_form "$GD" v || rc=$?; printf '%s|%s' "$rc" "$v"; }
+write() { local rc=0; proj_git_write "$GD" "$@" || rc=$?; printf '%s' "$rc"; }
+O=".gitignore" L="allowlist-cidrs.d/custom.txt allowlist-domains.d/custom.txt"
+# shellcheck disable=SC2034  # read in check's conditions
+declare -A WANT=(
+  [settings]="$O sandbox.conf sandbox.env " [settings+allowlists]="$O $L sandbox.conf sandbox.env "
+  [everything]="$O allowlist-domains.d/base.txt evil.sh runme.sh sandbox.conf sandbox.env sandbox.sh tools.d/acli.conf "
+  [everything+allowlists]="$O allowlist-cidrs.d/custom.txt allowlist-domains.d/base.txt allowlist-domains.d/custom.txt evil.sh runme.sh sandbox.conf sandbox.env sandbox.sh tools.d/acli.conf "
+)
+check "proj_git_form of a setup with no ignore file is none" '[[ "$(form)" == "0|" ]]' "$(form)"
+for f in settings settings+allowlists everything everything+allowlists; do
+  rm -f "$GD/.gitignore"; got="$(write "$f")"
+  check "proj_git_write $f: git is offered that, and nothing private" '[[ "$got" == 0 && "$(offers)" == "${WANT[$f]}" ]]' "rc=$got $(offers)"
+  check "  … proj_git_form knows it again" '[[ "$(form)" == "0|$f" ]]' "$(form)"
+  check "  … it is so then, and is no other" '[[ "$(write "$f" is) $(write nothing is) $(write "$([[ "$f" == settings ]] && echo everything || echo settings)" is)" == "0 1 1" ]]' "$(write "$f" is) $(write nothing is)"
+done
+# Lines of one's own stay, in their order, and let nothing private through: not one that a
+# branch has put there either.
+printf '# git keeps: settings\r\n# mine\n!sandbox.local.env\n*.log\n!container.env\0\n' > "$GD/.gitignore"; chmod 640 "$GD/.gitignore"
+check "proj_git_form reads a form that ends in a CR" '[[ "$(form)" == "0|settings" ]]' "$(form)"
+got="$(write everything)"
+check "proj_git_write keeps lines of one's own, in front of the private names" \
+  '[[ "$got" == 0 && "$(offers)" == "${WANT[everything]}" && "$(grep -xE "# mine|!sandbox.local.env|\*\.log|!container.env" "$GD/.gitignore" | tr "\n" " ")" == "# mine !sandbox.local.env *.log !container.env " ]]' "rc=$got $(offers) $(cat -v "$GD/.gitignore")"
+check "  … and the mode, and has the form in its first line" '[[ "$(_perms_of "$GD/.gitignore")" == rw-r----- && "$(form)" == "0|everything" ]]' "$(_perms_of "$GD/.gitignore") $(form)"
+got="$(write nothing)"
+check "  … back to none, only the lines that it wrote go" \
+  '[[ "$got" == 0 && "$(form)" == "0|" && "$(head -4 "$GD/.gitignore" | tr "\n" " ")" == "# mine !sandbox.local.env *.log !container.env " && " $(offers)" != *" sandbox.local.env "* && "$(offers)" != *custom.txt* ]]' "rc=$got $(offers) $(cat -v "$GD/.gitignore")"
+printf 'theirs\n' > "$TMP/theirs"; rm "$GD/.gitignore"; ln -s "$TMP/theirs" "$GD/.gitignore"; got="$(write settings)"
+check "  … a link in its place is replaced, and what it leads to is not read or written" '[[ "$got" == 0 && ! -L "$GD/.gitignore" && "$(cat "$TMP/theirs")" == theirs ]] && ! grep -q theirs "$GD/.gitignore"' "rc=$got"
+head -c 4200000 /dev/zero | tr '\0' '\n' > "$GD/.gitignore"; got="$(write everything)"
+check "  … one that is too large to read is left as it is: 1" '[[ "$got" == 1 && "$(wc -c < "$GD/.gitignore" | tr -d " ")" == 4200000 ]]' "rc=$got"
+rm "$GD/.gitignore"; mkdir "$GD/.gitignore"; got="$(write settings)"
+check "  … and a folder there cannot be written: 1" '[[ "$got" == 1 && -z "$(ls -A "$GD/.gitignore")" && "$(form)" == "0|" ]]' "rc=$got $(form)"
+rmdir "$GD/.gitignore"
+for how in 1 0; do
+  got="$( ( mktemp() { return "$how"; }; write settings ) 2>&1 )"
+  check "  … with no temporary folder nothing is written: 1 (mktemp ends with $how, and says nothing)" '[[ "$got" == 1 && ! -e "$GD/.gitignore" ]]' "rc=$got"
+done
+for f in 'no file:' 'one with nothing of the user:# git keeps: settings\n'; do
+  rm -f "$GD/.gitignore"; [[ -z "${f#*:}" ]] || printf '%b' "${f#*:}" > "$GD/.gitignore"
+  got="$( ( set -euo pipefail; proj_git_write "$GD" settings; echo on ) 2>&1 )"; check "  … a caller under set -e goes on behind it (${f%%:*})" '[[ "$got" == on && "$(form)" == "0|settings" ]]' "$got"
+done
+check "proj_git_form with no temporary file is 3, and not no form" '[[ "$( ( mktemp() { return 1; }; form ) ) $( ( mktemp() { :; }; form ) )" == "3| 3|" ]]' "$( ( mktemp() { return 1; }; form ) )"
+printf '# git keeps: some of it\n' > "$GD/.gitignore"; check "  … words that are no form are 2" '[[ "$(form)" == "2|" ]]' "$(form)"
+printf '*.log\n# git keeps: settings\n' > "$GD/.gitignore"; check "  … and a file whose first line names none has none" '[[ "$(form)" == "0|" ]]' "$(form)"
+
+# proj_git_files, sync_engine_files: by the engine's names, not by what lies in the project
+keeps() { local script_dir="$REPO_DIR"; local -a a=(); proj_git_files "$GD" "$1" a; printf '%s\n' "${a[@]}" | LC_ALL=C sort | tr '\n' ' '; }
+rm "$GD/tools.d/acli.conf"; ln -s "$TMP/theirs" "$GD/tools.d/acli.conf"; rm "$GD/.gitignore"
+check "proj_git_files settings: the two that are there" '[[ "$(keeps settings)" == "sandbox.conf sandbox.env " ]]' "$(keeps settings)"
+check "  … with one's own allowlists" '[[ "$(keeps settings+allowlists)" == "$L sandbox.conf sandbox.env " ]]' "$(keeps settings+allowlists)"
+check "  … everything: what this engine has a name for, and no link" '[[ "$(keeps everything)" == "allowlist-domains.d/base.txt runme.sh sandbox.conf sandbox.env sandbox.sh " ]]' "$(keeps everything)"
+mkdir -p "$TMP/eng/allowlist-domains.d/sub" "$TMP/eng/tools.d"; : > "$TMP/eng/allowlist-domains.d/custom.txt"; : > "$TMP/eng/allowlist-domains.d/base.txt"; : > "$TMP/eng/tools.d/a.conf"
+a=(); sync_engine_files "$TMP/eng" a
+check "sync_engine_files names the files in an engine's folders, but no folder, and not custom.txt" \
+  '[[ "$(printf "%s\n" "${a[@]}" | grep / | tr "\n" " ")" == "allowlist-domains.d/base.txt tools.d/a.conf " && " ${a[*]} " == *" sandbox.sh "*" engine-version .gitignore sandbox.conf "* ]]' "${a[*]}"
+# proj_git_add_command: what it prints is run, and git has those files and no other
+script_dir="$REPO_DIR" got="$(proj_git_add_command "$GR" settings)"
+check "proj_git_add_command says first what to look at" '[[ "$got" == "  (git runs programs that the settings of the repository name"*"$(printf %q "$GR/.git/config")"* ]]' "$got"
+script_dir="$REPO_DIR" got="$(proj_git_add_command "$GR" settings after)"; ( cd / && eval "$got" ) 2>&1
+check "  … not behind another command, and the command gives git those files" '[[ "$got" != *"runs programs"* && "$(git -C "$GR" ls-files | tr "\n" " ")" == ".ai-containers/sandbox.conf .ai-containers/sandbox.env " ]]' "$got"
+git -C "$GR" rm -rq --cached .
+
+# ── The two ignore files, where there is a form ──────────────────────────────
+ignored() { ensure_ai_containers_ignored "$GR"; printf '=%s' "$?"; }
+for f in settings 'a form of a later version'; do
+  rm -f "$GR/.gitignore"; printf '# git keeps: %s\n' "$f" > "$GD/.gitignore"; got="$(ignored)"
+  check "ensure_ai_containers_ignored leaves a project whose setup says that git keeps: $f" '[[ "$got" == "=0" && ! -e "$GR/.gitignore" ]]' "$got"
+done
+got="$( ( mktemp() { [[ $# != 0 ]] && command mktemp "$@"; }; ignored ) )"
+check "  … and one of which that cannot be read, saying so, with 0" '[[ "$got" == *"no temporary directory could be made"*"=0" && ! -e "$GR/.gitignore" ]]' "$got"
+inner() { ensure_inner_gitignore "$GD"; printf '=%s' "$?"; }
+rm "$GD/.gitignore"; write settings > /dev/null; f="$(ls -i "$GD/.gitignore")"; got="$(inner)"
+check "ensure_inner_gitignore leaves an ignore file with a form that is as it was written" '[[ "$got" == "=0" && "$(ls -i "$GD/.gitignore")" == "$f" ]]' "$got"
+printf '!sandbox.local.env\n!mine\n' >> "$GD/.gitignore"; got="$(inner)"
+check "  … puts the private names behind a line that lets one through, and says so" '[[ "$got" == *Backfilled*"=0" && "$(offers)" == "${WANT[settings]}" ]] && grep -qx "!mine" "$GD/.gitignore"' "$got $(offers)"
+check "  … and no pattern that would hide what the form has" '! grep -qx "allowlist-domains.d/custom.txt" "$GD/.gitignore"' "$(cat "$GD/.gitignore")"
+f="$(ls -i "$GD/.gitignore")"; got="$(inner)"; check "  … once" '[[ "$got" == "=0" && "$(ls -i "$GD/.gitignore")" == "$f" ]]' "$got"
+rm "$GD/.gitignore"; write settings > /dev/null; printf 'x\0y\n' >> "$GD/.gitignore"; got="$(inner)"
+check "  … a NUL, where git ends a line and grep does not, goes" '[[ "$got" == *Backfilled* && "$(tr -d "\000" < "$GD/.gitignore" | wc -c)" == "$(wc -c < "$GD/.gitignore")" ]]' "$got"
+printf '# git keeps: a later \033form\n*\n!sandbox.local.env\n' > "$GD/.gitignore"; got="$(inner)"
+check "  … of a form that it does not know it says so, and keeps the private files out" \
+  '[[ "$got" == *"begins with \"# git keeps: a later form\", which this version does not know"* && "$(offers)" == "" && "$(sed -n 2,3p "$GD/.gitignore" | tr "\n" " ")" == "* !sandbox.local.env " ]]' "$got $(offers)"
+for how in 1 0; do
+  got="$( ( mktemp() { [[ $# == 0 ]] || return "$how"; command mktemp; }; inner ) )"
+  check "  … with no temporary folder it says so, with 0 (mktemp ends with $how, and says nothing)" '[[ "$got" == *"NOTE: could not backfill"*"no temporary directory could be made"*"=0" ]]' "$got"
+done
+
+# proj_root_line_drop: takes the three lines out again, and nothing else
+drop() { proj_root_line_drop "$GR"; printf '=%s' "$?"; }
+# shellcheck disable=SC2154  # set by project-files.sh
+three="$(printf '%s\n' "${_proj_root_lines[@]}")"
+printf 'a\n%s\nb\n' "$three" > "$GR/.gitignore"; chmod 640 "$GR/.gitignore"; got="$(drop)"
+check "proj_root_line_drop takes the three lines out, and leaves the rest and the mode" \
+  '[[ "$got" == "  Took /.ai-containers/ out of pro ject/.gitignore"$'"'\\n'"'=0 && "$(cat "$GR/.gitignore")" == a$'"'\\n'"'b && "$(_perms_of "$GR/.gitignore")" == rw-r----- ]]' "$got"
+{ sed 2,3d <<<"$three"; printf 'b\n'; sed -n 2p <<<"$three"; printf 'c\nd\n'; sed -n 3p <<<"$three"; } > "$GR/.gitignore"; cp "$GR/.gitignore" "$TMP/part"; got="$(drop)"
+check "  … one of them alone is the user's own: it stays, and the one that hides the folder is named" '[[ "$got" == "  NOTE: a line of your own in $GR/.gitignore hides .ai-containers"*"=0" ]] && cmp -s "$TMP/part" "$GR/.gitignore"' "$got"
+printf 'a\n' > "$GR/.gitignore"; got="$(drop)"; check "  … where there is none it says nothing" '[[ "$got" == "=0" ]]' "$got"
+printf '%s\n' "$three" > "$TMP/theirs"; rm "$GR/.gitignore"; ln -s "$TMP/theirs" "$GR/.gitignore"; got="$(drop)"
+check "  … a link is named and left, and so is what it leads to" '[[ "$got" == *".gitignore is a link"*"it may still hide .ai-containers"*"=0" && -L "$GR/.gitignore" && "$(cat "$TMP/theirs")" == "$three" ]]' "$got"
+rm "$GR/.gitignore"; printf '%s\n' "$three" > "$GR/.gitignore"
+for how in 1 0; do
+  got="$( ( mktemp() { return "$how"; }; drop ) )"
+  check "  … with no temporary folder it says so, with 0 (mktemp ends with $how, and says nothing)" '[[ "$got" == "  NOTE: $GR/.gitignore is not looked at: no temporary directory could be made"$'"'\\n'"'=0 && "$(cat "$GR/.gitignore")" == "$three" ]]' "$got"
+done
+rm "$GR/.gitignore"; printf '/.ai-containers/\n' > "$GR/.git/info/exclude"; got="$(drop)"
+check "  … and one that git reads elsewhere is named" '[[ "$got" == "  NOTE: a line in .git/info/exclude or in your global excludes file hides .ai-containers"*"=0" ]]' "$got"
+
+# ── _proj_brought, where a repository says nothing ───────────────────────────
+mkdir -p "$TMP/quiet/box"; git init -q "$TMP/quiet"
+why() { local script_dir="$REPO_DIR"; _proj_brought "$@"; printf '%s|%s' "$?" "$_proj_brought_why"; }
+check "_proj_brought: a repository with nothing in it has no file of a setup that was moved away" '[[ "$(why "$TMP/quiet/box/.ai-containers")" == "1|" ]]' "$(why "$TMP/quiet/box/.ai-containers")"
+mkdir "$TMP/quiet/box/.ai-containers" "$TMP/quiet/.git/commondir"
+check "  … one whose commondir cannot be read is no answer, and that is said" '[[ "$(why "$TMP/quiet/box/.ai-containers")" == "0|whether git has that file cannot be told, at "*": its commondir cannot be read" ]]' "$(why "$TMP/quiet/box/.ai-containers")"
+
+# ── Folders and paths ────────────────────────────────────────────────────────
+H="$TMP/holds"; mkdir -p "$H/out/in" "$H/beside"; ln -s "$H/out/in" "$H/way"
+holds() { proj_holds "$1" "$2"; printf '%s' "$?"; }
+for f in "$H/out:$H/out:0:itself" "$H/out:$H/out/in:0:a folder in it" "$H/out:$H/out/a/b:0:one in it that is not there yet" "$H/out:$H/way/new:0:one behind a link that leads into it" \
+         "$H/out:$H/beside:1:one beside it" "$H/out:$H/outer:1:one whose name begins as its own" "$H/out/in:$H/out:1:the one that it lies in" "/:/no-such-folder/x:0:anything, for /" \
+         "$H/out:/no-such-folder/x:1:one that starts nowhere" "$H/gone:$H/gone/x:1:nothing, where it is not there"; do
+  IFS=: read -r a b c d <<<"$f"; check "proj_holds: $d is $c" '[[ "$(holds "$a" "$b")" == "$c" ]]' "$(holds "$a" "$b")"
+done
+if [[ -n "$ROOT" ]]; then printf 'SKIP: proj_holds of a folder that cannot be entered (running as root)\n'
+else mkdir "$H/shut"; chmod 000 "$H/shut"; check "proj_holds: one behind a folder that cannot be entered is 1" '[[ "$(holds "$H/out" "$H/shut/x")" == 1 ]]' "$(holds "$H/out" "$H/shut/x")"; chmod 700 "$H/shut"; fi
+mkdir -p "$H/box/.ai-containers" "$H/two/.ai-containers" "$H/other/.ai-containers" "$H/shop/.ai-containers" "$H/rel/.ai-containers" "$H/bare"; ln -s "$H/box" "$H/again"
+for f in box two shop rel; do printf 'SANDBOX_WORKDIR=%s\n' "$H/shop" > "$H/$f/.ai-containers/sandbox.local.env"; done; printf 'SANDBOX_WORKDIR=%s\n' "$H/beside" > "$H/other/.ai-containers/sandbox.local.env"
+printf '# folders\n\n%s\r\n%s\nrel\n%s\n%s\n%s\n%s\n%s' "$H/two" "$H/bare" "$H/other" "$H/shop" "$H/box" "$H/again" "$H/box" > "$H/conf"
+check "proj_roots: the registered folders that have a setup, the last line with no end too" \
+  '[[ "$(cd "$H" && proj_roots conf | tr "\n" " ")" == "$H/two $H/other $H/shop $H/box $H/again $H/box " ]]' "$(cd "$H" && proj_roots conf)"
+check "  … none where there is no such list" '[[ "$(proj_roots "$H/none"; echo "=$?")" == "=0" ]]'
+# shellcheck disable=SC2034  # script_dir is read by proj_workdir_of
+setups() { local script_dir="$REPO_DIR"; proj_setups_of "$1" "$H/conf" | tr '\n' ' '; }
+check "proj_setups_of: those that name the project, in the order of the list, each once, and not the one in it" '[[ "$(setups "$H/shop")" == "$H/two $H/box " ]]' "$(setups "$H/shop")"
+check "  … and none for a folder that none names" '[[ "$(setups "$H/bare")" == "" ]]' "$(setups "$H/bare")"
+logical() { local rc=0; ( cd "$H" && proj_logical "$1" ) || rc=$?; printf '|%s' "$rc"; }
+HL="$(cd "$H" && pwd)"                               # TMPDIR can be written with /./
+for f in "$H/out=$HL/out" "$H//out///=$HL/out" "out/in=$HL/out/in" "way=$HL/way" "way/../out=$HL/out" "new/a=$HL/new/a" "$H/new/a//=$HL/new/a" "/=/" "//=/" "/no-such-folder/x=/no-such-folder/x"; do
+  check "proj_logical ${f%%=*}: as cd and pwd spell it, a link kept, there or not yet" '[[ "$(logical "${f%%=*}")" == "${f#*=}|0" ]]' "$(logical "${f%%=*}")"
+done
+for f in new/../x new/./x /no-such-folder/..; do check "  … not $f, which cd would read against what is not there" '[[ "$(logical "$f")" == "|1" ]]' "$(logical "$f")"; done
+check "proj_untilde takes ~ and ~/x for the home folder, and nothing else" \
+  '[[ "$(for f in "~" "~/x y" "~other/x" /a/~ "a~/b"; do proj_untilde "$f"; echo; done | tr "\n" "|")" == "$HOME|$HOME/x y|~other/x|/a/~|a~/b|" ]]' "$(proj_untilde "~")"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

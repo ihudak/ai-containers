@@ -276,7 +276,8 @@ RUN_E="$E2" run_sync "$TMP" "$TMP/pt"
 mkproj box; mkdir -p "$TMP/shop"; printf 'SANDBOX_WORKDIR=%s\n' "$TMP/shop" > "$TMP/box/.ai-containers/sandbox.local.env"
 printf '%s\n' "$TMP/box" > "$E/projects.conf"
 run_sync "$TMP" "$TMP/shop"
-[[ $rc -eq 0 && "$out" == *"SKIP  $TMP/shop — its container files are in $TMP/box: give that path"* && ! -e "$TMP/shop/.ai-containers" ]] \
+# The project as `cd` and `pwd` spell it (see above), the folder as projects.conf has it.
+[[ $rc -eq 0 && "$out" == *"SKIP  $(cd "$TMP/shop" && pwd) — its container files are in $TMP/box: give that path"* && ! -e "$TMP/shop/.ai-containers" ]] \
   && pass "a sync of a project says in which folder its container files lie" \
   || fail "a sync of a project says in which folder its container files lie (rc=$rc): $out"
 run_sync "$TMP" "$TMP/box"

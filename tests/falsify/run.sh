@@ -75,7 +75,7 @@
 #                           ignores, an empty directory, one under .git, one
 #                           outside the tree) is not seen, and the order's
 #                           verdict stands. Opt-in, used by the project-K,
-#                           common-K, reposh-K, buildsh, projinit and syncsh
+#                           common-K, reposh-K, buildsh, projinit-K and syncsh
 #                           shards and verify-on-host.sh Phase 6's runs of
 #                           project.sh, sandbox-common.sh, repo.sh, build.sh,
 #                           project-init.sh and sync-to-projects.sh.
