@@ -99,7 +99,7 @@ in_container="entrypoint.sh rvm-reconcile.sh android-sdk-reconcile.sh agent-tool
   refresh-ipset-allowlist.sh capture-blocked-traffic.sh
   install-agent-skills.sh capture-agent-destinations.sh bash-floor.sh start-services.sh agent-tmp.sh copies-refresh.sh
   repo-git-reset.sh copy-judge.sh
-  sandbox-common.sh tools-lib.sh shared-files.sh version.sh host-preflight.sh project-files.sh"
+  sandbox-common.sh tools-lib.sh shared-files.sh version.sh host-preflight.sh project-files.sh copies-volumes.sh"
 # The multi-line string above embeds literal newlines; normalize them to spaces
 # before substring-matching, otherwise an entry at the end of a physical line
 # (immediately before its embedded \n, not a space) never matches " $base ".
