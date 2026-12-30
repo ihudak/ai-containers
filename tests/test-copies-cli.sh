@@ -762,9 +762,9 @@ cli gc --yes; says_not "no_room: nor where there is room" "is full"
 # project.sh says of a set as a whole what this script does, in words of its own.
 heads() {  # <status of copies_describe>
   bash -c 'fn() { awk -v f="$2() {" "index(\$0, f) == 1 { p = 1 } p { print } p && /^}/ { exit }" "$1"; }
-    eval "$(fn "$1/copies.sh" describe; fn "$1/project.sh" _prj_set_look)"
+    eval "$(fn "$1/copies.sh" describe; fn "$1/project.sh" _prj_set_look; fn "$1/copies-volumes.sh" copies_where; fn "$1/copies-volumes.sh" copies_elsewhere)"
     copies_describe() { return "$gives"; }; _ac_term() { printf "%s" "$1"; }
-    gives="$2" COPIES_PROJECT=/x COPIES_NAMES=(a) states=() scratch="$3" _prj_sets_tmp="$3/heads"; declare -A _prj_set_was=()
+    gives="$2" COPIES_PROJECT=/x COPIES_NAMES=(a) states=() scratch="$3" _prj_sets_tmp="$3/heads" elsewhere=(); declare -A _prj_set_was=() _prj_set_elsewhere=() COPIES_IN_VOLUME=()
     one="$(describe 1)"; _prj_set_look 1 || true
     printf "%s|%s" "${one#*): }" "${_prj_set_text#*) }"' _ "$ENGINE_DIR" "$1" "$TMP"
 }
