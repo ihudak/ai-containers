@@ -1188,11 +1188,28 @@ project-files.sh:return-flip:641a5342ec858006a3483dcfdaacc8b2b684617d
 
 GROUP: project-files.sh — _proj_loader's child, which says nothing where its probe fails
 project-files.sh:return-flip:b3fd50533e4262a503895e8782f5262ab8e1653d
+project-files.sh:return-flip:0ceba75ba7a66c582284890d22208b39fe6ec4ba
+project-files.sh:logic-flip:0ceba75ba7a66c582284890d22208b39fe6ec4ba
+    probe="$(mktemp)" && [[ -n "$probe" ]] || exit 0
     [[ "$got" == probe ]] || exit 0
-  damaged:  `exit 0` becomes `exit 1`.
+  damaged:  each `exit 0` becomes `exit 1`; the first `&&` becomes `||`.
   EQUIVALENT: the child has printed nothing by then, and _proj_loader takes it
     by `_pl_got="$(…)" || _pl_got=""`: empty with either status, and an
-    empty answer is its 2, "the loader did not load".
+    empty answer is its 2, "the loader did not load". With `||` a mktemp that
+    fails and says nothing is still turned down by the `-n`, and one that ends
+    with 0 and says nothing gets as far as `> ""`, which fails: the loader then
+    reads no probe back, and the second line ends the child in the same way.
+
+GROUP: project-files.sh — proj_file_yours' count and proj_git_form's read, whose status nothing reads
+project-files.sh:logic-flip:ad942656cef04091011e5e9c5850c10238df4858
+project-files.sh:logic-flip:4c6a7f62b2628dbdd8509191d57b26f0ce740d36
+    other="$(LC_ALL=C grep -vcE '^[[:space:]]*((export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=|#|$)' "$f")" || true
+    LC_ALL=C IFS= read -r line < "$t" || true
+  damaged:  `|| true` becomes `&& true`.
+  EQUIVALENT: grep -c ends with 1 where it counts none, and has printed the 0;
+    read ends with 1 for a line without an end, and has put it into `line`. A
+    failure on the left of `&&` does not trigger errexit, nor does the `if`
+    around the read, and what comes next, a printf and an rm, runs either way.
 
 GROUP: project-files.sh — `|| true` turned into `&& true` on the read of a first line
 project-files.sh:logic-flip:5daf1ac0fe9dbf04f100caf04a218dca06b1484f
@@ -1470,6 +1487,15 @@ project.sh:logic-flip:7eeda18a2f1285a91f490123a82a8f2d2f3d5b5d
     before it opens anything, and it prints nothing there. So the branch is
     entered for the same files, and "$tmpd/old" is made for the same ones. The
     identity has one more mutant, the other `&&`, which is killed.
+
+GROUP: project.sh — _prj_settings_record's mktemp, one that fails and still says a name
+project.sh:logic-flip:15f4a7c0463047b253a27a586dd4bffdf9d28cd3
+    { tmp="$(mktemp "$settings_dir/.new.XXXXXX")" && [[ -n "$tmp" ]] \
+  damaged:  the first `&&` becomes `||`.
+  EQUIVALENT: as in sandbox-common.sh's settings_changed_say: a mktemp that fails
+    has made no file and prints no name, and then `[[ -n "$tmp" ]]` ends the
+    list as the `&&` did; one that ended with 0 and printed nothing would fail
+    one step later, at `> ""`, unseen in the group's 2>/dev/null.
 
 GROUP: project.sh prj_env_change — `|| true` turned into `&& true` after the grep that takes the wizard's comment out
 project.sh:logic-flip:544fd9ab5af7ad3db2cd23fb85f84569857d95ed

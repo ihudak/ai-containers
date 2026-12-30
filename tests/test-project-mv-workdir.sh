@@ -64,6 +64,9 @@ ok "mv --keep-workdir takes a project with a blank in its name, which cannot be 
 # entry for it is a mount like any other.
 mine $'EXTRA_MOUNTS=/x/box\n'; mvrun "$A" "$W/box" --keep-workdir --yes; rc=$?
 ok "mv --keep-workdir to a folder that is called as a mount is" eval '[[ "$rc" == 0 && "$(gets "$W/box" EXTRA_MOUNTS)" == /x/box ]]'
+mine $'EXTRA_MOUNTS=/x/box\n'; mvrun "$A" "$W/box" --yes; rc=$?
+ok "  … which without the option is refused, and is not said to come of the project beside" \
+  eval '[[ "$rc" == 1 ]] && has_line "would both be mounted at /workspace/box" && lacks "--keep-workdir" && stayed && [[ ! -e "$W/box/.ai-containers" ]]'
 mine "EXTRA_MOUNTS=$W/dev/workspace/bookstore"$'\n'; mkdir -p "$N"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
 ok "  … and an entry for the new folder itself stays" eval '[[ "$rc" == 0 && "$(gets "$N" EXTRA_MOUNTS)" == "$N" ]] && lacks "EXTRA_MOUNTS -"'
 
@@ -404,6 +407,12 @@ rm -f "$HOME/.ai-containers/.settings"; rm -rf "${TMP:?}/set"
 mine; noted x; f="$HOME/.ai-containers/.settings/${ida#sha256:}"; mv "$f" "$TMP/note"; ln -s "$TMP/note" "$f"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
 ok "  … and a note that is a link stays one, and is not taken along" eval '[[ "$rc" == 0 && -L "$f" && "$(ls "$HOME/.ai-containers/.settings")" == "${ida#sha256:}" ]]'
 rm -rf "${HOME:?}/.ai-containers/.settings"
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: notes that cannot be written (running as root)\n'
+else
+  mine; noted x; chmod 500 "$HOME/.ai-containers/.settings"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?; chmod 700 "$HOME/.ai-containers/.settings"
+  ok "  … and where they can be neither written nor removed, mv goes on to its end" eval '[[ "$rc" == 0 ]] && has_line "OK: moved project"'
+  rm -rf "${HOME:?}/.ai-containers/.settings"
+fi
 if [[ -c /dev/full ]]; then
   mine; noted x; fake_mktemp; FAKE_MKTEMP_BAD='.new.*' FAKE_MKTEMP_HOW=full mvrun "$A" "$N" --keep-workdir --yes; rc=$?; rm -f "$TMP/bin/mktemp"; hash -r
   ok "  … on a full disk nothing half written stays there" eval '[[ "$rc" == 0 && -z "$(ls -A "$HOME/.ai-containers/.settings")" ]]'
