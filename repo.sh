@@ -223,12 +223,21 @@ _base_writing() {
 }
 
 # _set_copies <repo>: names the copies of it that sets of copies hold (copies-lib.sh). They are their sets',
-# with work in them, so nothing here removes one. 1 where there is none to name.
+# with work in them, so nothing here removes one. 1 where there is none to name; that some could not be
+# looked for is said once.
+_set_copies_untold=""
 _set_copies() {
   declare -F copies_volumes_of >/dev/null || return 1
   local rc=0 i vol set dir daemon what mine
   copies_volumes_of "$1" || rc=$?
-  (( ${#COPIES_VOLUMES[@]} > 0 || rc != 0 )) || return 1
+  if (( ${#COPIES_VOLUMES[@]} == 0 )); then
+    if (( rc != 0 )) && [[ -z "$_set_copies_untold" ]]; then
+      _set_copies_untold=1
+      printf 'NOTE: whether sets of copies hold copies of their own could not be told: docker did not answer, or a folder\n' >&2
+      printf '      that is named in ~/.ai-containers/copies-dirs.conf cannot be read. Such copies stay as they are.\n' >&2
+    fi
+    return 1
+  fi
   mine="$(docker info --format '{{.ID}}' 2>/dev/null)" || mine=""
   printf 'NOTE: these copies of "%s" belong to sets of copies, and stay as they are:\n' "$1"
   for (( i = 0; i + 4 < ${#COPIES_VOLUMES[@]}; i += 5 )); do

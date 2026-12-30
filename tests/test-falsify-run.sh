@@ -2642,7 +2642,7 @@ lst_see dead2
 check "the second baseline's job is killed: the usual order, the same verdicts, and the record says what happened" "0|1|unset|$lst_ref" \
   "$FX_RC|$(grep -c '^NOTE|stop-at-kill|fixture-lib.sh|.*usual order: the run that tried quickest first .* died before it had a result' <<< "$FX_OUT")|$(handed 3 '^s[0-9]+\.m')|$(lst_verdicts)"
 [[ -s "$FX_EVENTS.orphan" ]] && ! grep -q '^alive|' "$FX_EVENTS" && pass "  … and what the killed job had started does not run on beside the mutants" \
-  || fail "  … it ran on: $(grep -c '^alive|' "$FX_EVENTS") mutant(s) had it beside them (its pid: $(cat "$FX_EVENTS.orphan" 2>/dev/null || echo none))"
+  || fail "  … it ran on: $(grep -c '^alive|' "$FX_EVENTS") mutant(s) had it beside them (its pid: $(cat "$FX_EVENTS.orphan" 2>/dev/null))"
 lst_see notree
 check "there is no tree for the second baseline: the usual order, the same verdicts, and the record says so" "0|1|unset|$lst_ref|0" \
   "$FX_RC|$(grep -c '^NOTE|stop-at-kill|fixture-lib.sh|.*usual order: there was no tree to try quickest first in' <<< "$FX_OUT")|$(handed 3 '^s[0-9]+\.m')|$(lst_verdicts)|$(grep -c '^start|baseline\.order' "$FX_EVENTS")"

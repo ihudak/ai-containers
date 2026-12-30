@@ -10271,19 +10271,24 @@ run_container() {
   local docs_kind="" docs_src="" docs_mode=""
   local specs_kind="" specs_src="" specs_mode=""
   local arch_kind="" arch_src="" arch_mode=""
-  local PTR_KIND PTR_SRC PTR_MODE _entry
+  local PTR_KIND PTR_SRC PTR_MODE _entry docs_entry=""
   if [[ -n "${DOCS_PATH:-}" ]]; then
     parse_pointer_spec "$DOCS_PATH" ro 1
     docs_kind="$PTR_KIND"; docs_src="$PTR_SRC"; docs_mode="$PTR_MODE"
     if [[ "$docs_kind" == "volume" ]]; then
       _entry="$(pointer_repo_entry "$docs_src" "$docs_mode" ${repos_list[@]+"${repos_list[@]}"})"
-      [[ -n "$_entry" ]] && repos_list+=("$_entry")
+      [[ -n "$_entry" ]] && { repos_list+=("$_entry"); docs_entry=1; }
     fi
   fi
   if [[ -n "${SPECS_PATH:-}" ]]; then
     parse_pointer_spec "$SPECS_PATH" rw 0
     specs_kind="$PTR_KIND"; specs_src="$PTR_SRC"; specs_mode="$PTR_MODE"
     if [[ "$specs_kind" == "volume" ]]; then
+      # With copies on, the specs are a copy, there to be written to. That DOCS_PATH names the same
+      # repository, and comes first, is no wish to have it read-only.
+      if [[ -n "$docs_entry" && "$docs_src" == "$specs_src" && ( "$_copies_mode" != off || -n "$_copies_want" ) ]]; then
+        unset 'repos_list[-1]'
+      fi
       _entry="$(pointer_repo_entry "$specs_src" "$specs_mode" ${repos_list[@]+"${repos_list[@]}"})"
       [[ -n "$_entry" ]] && repos_list+=("$_entry")
     fi
@@ -11828,7 +11833,7 @@ _launch_copies_choose_repos() {
     if [[ -z "${repo_bind[$name]:-}" ]]; then _vol_from+=("$name"); _vol_at[$name]="/workspace/$name"
     else
       [[ -z "${_copies_marked_repos[$name]:-}" ]] || _copies_marked+=("${repo_bind[$name]}")
-      _launch_copies_add "${repo_bind[$name]}" "/workspace/$name" repo
+      _launch_copies_add "${repo_bind[$name]}" "/workspace/$name"
     fi
   done
 }
@@ -11849,14 +11854,11 @@ _is_one_of() {
   for other in "${@:2}"; do [[ ! "$1" -ef "$other" ]] || return 0; done
   return 1
 }
-_launch_copies_add() {  # <original> <where the container has it> [repo, where it is attached as one]
-  local name id
+# A folder that a repository in a volume was added from is another place than that volume, and one
+# that a repository is bound from is copied at both of its places (_launch_copies_mount).
+_launch_copies_add() {  # <original> <where the container has it>
+  local id
   ! _is_one_of "$1" ${_copied_from[@]+"${_copied_from[@]}"} || return 0
-  [[ -n "${3:-}" ]] || for name in "${!repo_source_real[@]}"; do
-    [[ "${repo_source_real[$name]}" -ef "$1" ]] || continue
-    _launch_copies_shared "$1" "it is attached as the repository $name as well"
-    return 0
-  done
   id="$(_launch_copies_number "$1")" || id=unknown
   _copied_from+=("$1"); _copied_id+=("$id"); _copied_at+=("$2")
 }
@@ -12441,6 +12443,10 @@ _launch_copies_make() {
   copies_is_number "$_copies_want" || return 0
   for (( k = 0; k + 1 < ${#have[@]}; k += 2 )); do
     for from in "${COPIES_OF[@]}"; do ! _same_original "${have[k + 1]}" "$from" || continue 2; done
+    if [[ "${have[k + 1]}" == @* && "${repo_mode[${have[k + 1]#@}]:-}" == rwcopy ]]; then
+      printf 'COPIES: set %s has a copy of %s as well, and this launch does not mount it, since REPOS has %s as :rwcopy\n' "$_launch_set" "${have[k + 1]}" "${have[k + 1]}" >&2
+      continue
+    fi
     copies_not_named "$_launch_set" "${have[k]}" "${have[k + 1]}"
   done
 }

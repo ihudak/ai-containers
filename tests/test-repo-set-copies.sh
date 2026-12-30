@@ -110,10 +110,23 @@ repo gc --repo lib --yes; ! grep -q copy-app- "$TMP/out" && grep -q copy-lib- "$
 grep -q 'add the repository again' <<< "$(bash "$TMP/engine/repo.sh" rm app --yes 2>&1 </dev/null; printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"; bash "$TMP/engine/repo.sh" rm app --yes 2>&1 </dev/null)" \
   && pass "rm says what it takes to go on in one of them" || fail "rm does not say what it takes to go on in one of them"
 : > "$TMP/volumes.short"; printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"; repo reset app --yes; rm -f "$TMP/volumes.short"
-grep -q 'there can be more' "$TMP/out" && pass "a list that may lack some is said to be one" || fail "a list that may lack some — $(out)"
-rm -f "$TMP/volumes.app"; repo reset app --yes
+cp "$TMP/out" "$TMP/out.short"; grep -q 'there can be more' "$TMP/out" && pass "a list that may lack some is said to be one" || fail "a list that may lack some — $(out)"
+grep 'copy-app-0a1b2c3d4e5f' "$TMP/out.short" | grep -q 'another Docker' && fail "one in this Docker is not said to be in another" || pass "one in this Docker is not said to be in another"
+rm -f "$TMP/volumes.app" "$TMP/volumes.lib"
+: > "$TMP/volumes.short"
+for how in reset rm gc; do
+  case "$how" in reset) args=(reset --all --yes) ;; rm) args=(rm app --yes) ;; gc) args=(gc --yes) ;; esac
+  printf 'app|path|%s|1|1|volume\nlib|path|%s|1|1|volume\n' "$TMP/src" "$TMP/src" > "$HOME/.ai-containers/repos.conf"; repo "${args[@]}"
+  check "$how: a list that is empty, and may lack some: said once, and no copy is announced" "1 0" \
+    "$(grep -c 'could not be told' "$TMP/out") $(grep -c 'belong to sets of copies\|To go on in one of these\|there can be more' "$TMP/out")"
+done
+rm -f "$TMP/volumes.short"
+printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"; repo rm app --yes
+! grep -q 'To go on in one of these\|could not be told' "$TMP/out" && pass "rm without such copies says nothing of them" || fail "rm without such copies: $(out)"
+printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"
+repo reset app --yes
 ! grep -q 'belong to sets of copies\|copies\.sh rm <n>' "$TMP/out" && pass "without such copies nothing is said of them" || fail "without such copies: $(out)"
-mv "$TMP/engine/copies-lib.sh" "$TMP/away"; repo sync app; check "without copies-lib.sh, as in an engine of before, repo.sh works" 0 "$RC"; mv "$TMP/away" "$TMP/engine/copies-lib.sh"
+mv "$TMP/engine/copies-lib.sh" "$TMP/away"; repo sync app; check "without copies-lib.sh, as in an engine of before, repo.sh works" 0 "$RC"; repo rm app --yes; ! grep -q 'To go on in one' "$TMP/out" && pass "  … and rm names no copies" || fail "  … rm names copies: $(out)"; mv "$TMP/away" "$TMP/engine/copies-lib.sh"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

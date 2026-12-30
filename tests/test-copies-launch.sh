@@ -24,7 +24,7 @@ cases=(off_is_today args settings minutes bad_value another_user mark_when_off o
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy another_repository not_named many_with_work no_origin_again nothing_there launcher_apart pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher own_launcher git_internals
   for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c
-  vol_workdir vol_marked vol_specs vol_pointers vol_bound vol_with_folders vol_by_number vol_not_made vol_settings vol_gone vol_programs)
+  vol_workdir vol_marked vol_specs vol_same_source vol_pointers vol_bound vol_with_folders vol_by_number vol_not_made vol_settings vol_gone vol_programs)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -2705,8 +2705,34 @@ case_vol_specs() {
   says_once "vol_specs: which is said" "NOTE: @lib is shared, not copied: REPOS has it read-only. So every container works in the repository itself"
   launch SPECS_PATH=@lib restricted ..; has "vol_specs: with copies off: as ever" ai-containers-repo-lib:/workspace/lib
 }
-case_vol_pointers() {
+case_vol_same_source() {
   world; with_volumes
+  # lib is a volume that was added from ~/dev/lib: another place, and no copy of the folder.
+  launch SANDBOX_COPIES=on REPOS=lib:ro restricted "$DEV/specs"
+  mv "$DEV/lib" "$DEV/shelf"; sed -i.old "s#$DEV/lib|#$DEV/shelf|#" "$HOME_DIR/.ai-containers/repos.conf"
+  launch SANDBOX_COPIES=on REPOS=lib:ro restricted "$DEV/shelf"
+  has "vol_same_source: the working directory is copied, also where REPOS has a volume that was added from it" "$SETS/bookstore/1/shelf:/workspace/shelf-1:rw" ai-containers-repo-lib:/workspace/lib:ro
+  names_no "vol_same_source: and the folder itself is nowhere" "$DEV/shelf"
+  launch SANDBOX_COPIES=specs EXTRA_MOUNTS="$DEV/shelf:copy" REPOS=lib:rw restricted ..
+  has "vol_same_source: and so is a marked folder" "$SETS/bookstore/1/shelf:/workspace/shelf:rw" ai-containers-repo-lib:/workspace/lib
+  mv "$DEV/app" "$DEV/rack"; sed -i.old "s#$DEV/app|#$DEV/rack|#" "$HOME_DIR/.ai-containers/repos.conf"
+  launch SANDBOX_COPIES=on REPOS=app:rw restricted "$DEV/rack"
+  has "vol_same_source: one folder under two names has one copy, at both places" "$SETS/bookstore/1/rack:/workspace/rack-1:rw" "$SETS/bookstore/1/rack:/workspace/app:rw"
+  names_no "vol_same_source: and the folder itself is nowhere" "$DEV/rack"
+}
+case_vol_pointers() {
+  local url=https://example.invalid/tool.git
+  world; with_volumes
+  # DOCS_PATH comes first, and would have it read-only.
+  launch SANDBOX_COPIES=specs SPECS_PATH=@lib DOCS_PATH=@lib restricted ..
+  has "vol_pointers: the specs are copied, to be written to, also where DOCS_PATH names them too" "$(in_vol lib):/workspace/lib" SPECS_PATH=/workspace/lib DOCS_PATH=/workspace/lib
+  silent_on "vol_pointers: and nothing says that REPOS has it read-only" "REPOS has it read-only"
+  launch SPECS_PATH=@lib DOCS_PATH=@lib restricted ..; has "vol_pointers: with copies off that is as ever" ai-containers-repo-lib:/workspace/lib:ro
+  launch SANDBOX_COPIES=on ARCHITECTURE_REPO_PATH=@tool restricted @tool
+  has "vol_pointers: ARCHITECTURE_REPO_PATH=@name of the working directory" "$(in_vol tool 2)$(in_vol tool):/workspace/tool-1" ARCHITECTURE_REPO_PATH=/workspace/tool-1
+  repository "$DEV/checkout"; git -C "$DEV/checkout" remote set-url origin "$url"
+  launch SANDBOX_COPIES=on DOCS_PATH="$DEV/checkout" restricted @tool
+  has "vol_pointers: a checkout of the same address leads to the copy" DOCS_PATH=/workspace/tool-1
   launch SANDBOX_COPIES=on SPECS_PATH=@lib DOCS_PATH=@lib ARCHITECTURE_REPO_PATH="$DEV/lib" restricted @lib
   has "vol_pointers: every pointer to the working directory leads to the copy" SPECS_PATH=/workspace/lib-1 DOCS_PATH=/workspace/lib-1 ARCHITECTURE_REPO_PATH=/workspace/lib-1 AI_CONTAINER_COPIES=/workspace/lib-1
   is "vol_pointers: which is there once" 1 "$(grep -c "^$(in_vol lib):" "$RUN")"
@@ -2745,6 +2771,13 @@ case_vol_by_number() {
   mkdir "$LAUNCHER/@lib"
   launch restricted .. --copy 1
   refused "vol_by_number: one that has none of what the launch mounts" "--copy 1: that set has no copy of what this launch mounts"
+  # The launch runs in the launcher's folder, where @lib leads to this one.
+  repository "$TMP/planted"; rmdir "$LAUNCHER/@lib"; mv "$TMP/planted" "$LAUNCHER/@lib"
+  launch EXTRA_MOUNTS="$LAUNCHER/@lib" restricted .. --copy 1
+  refused "vol_by_number: a folder that is called @lib is not the repository" "--copy 1: that set has no copy of what this launch mounts"
+  launch SANDBOX_COPIES=on REPOS=lib:rwcopy restricted @tool --copy 1
+  silent_on "vol_by_number: with :rwcopy: no advice that does not help" "To have it too"
+  says_once "vol_by_number: but why" "set 1 has a copy of @lib as well, and this launch does not mount it, since REPOS has @lib as :rwcopy"
   launch REPOS="lib:copy tool:ro" restricted .. --copy 1
   has "vol_by_number: read-only stays so, in the copy" "$(in_vol tool):/workspace/tool:ro" "$(in_vol lib):/workspace/lib"
   launch REPOS=lib:copy restricted @tool --copy new; has "vol_by_number: new: a set of its own" "$(in_vol tool 2):/workspace/tool-2" "$(in_vol lib 2):/workspace/lib"

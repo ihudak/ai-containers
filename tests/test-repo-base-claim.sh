@@ -72,6 +72,18 @@ kill -KILL "$(cat "$TMP/a.pid")"; rm -f "$TMP/a.pid"; wait 2>/dev/null
 one b "$V" copying; check "the record of a process that was killed counts for nothing" "0|" "$(said b)"
 check "  … and goes" 0 "$(left)"
 
+hold a "$V" writing
+cat > "$TMP/unasked.sh" <<'E3'
+source "$ENGINE_DIR/sandbox-common.sh"
+eval "$(declare -f _seed_proc | sed '1s/_seed_proc/_seed_proc_real/')"
+_seed_proc() { [[ "$1" != "$(cat "$TMP/a.pid")" ]] || return 0; _seed_proc_real "$1"; }     # as a ps that does not start
+rc=0; repo_base_claim "$1" copying || rc=$?; printf '%s|%s' "$rc" "$BASE_HOLDER" > "$TMP/b.said"
+E3
+bash "$TMP/unasked.sh" "$V"
+[[ "$(said b)" == '2|'*"$(cat "$TMP/a.pid")"* ]] && pass "a process that is there, and of which nobody can tell since when it runs: that cannot be told" || fail "a process that cannot be asked — got $(said b)"
+one b "$V" copying; [[ "$(said b)" == '1|'* ]] && pass "  … and its record stays" || fail "  … its record is gone: $(said b)"
+let_go a
+
 # Its container can live on.
 echo "ai-containers.base-writing=$V helper-7" > "$TMP/running"
 one b "$V" copying; [[ "$(said b)" == '1|'*helper-7* ]] && pass "a container that still writes counts, and is named" || fail "a container that still writes counts — got $(said b)"

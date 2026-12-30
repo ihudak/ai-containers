@@ -1325,12 +1325,22 @@ repo_base_claim() {
 }
 # _base_others <volume> <what> <folder> <own record>: whether somebody else is at it, for repo_base_claim.
 _base_others() {
-  local other held names kind
+  local other held now names kind
   for other in "$3"/copying.* "$3"/writing.*; do
     [[ "$other" != "$4" && ( -e "$other" || -L "$other" ) ]] || continue
     kind="${other##*/}" kind="${kind%%.*}"
     held="$(head -c 200 -- "$other" 2>/dev/null | head -n 1)" || held=""
-    if [[ -z "$held" || "$(_seed_proc "${held%% *}")" != "$held" ]]; then rm -f -- "${other:?}"; continue; fi
+    now=""; [[ -z "$held" ]] || now="$(_seed_proc "${held%% *}")"
+    if [[ "$held" != "$now" || -z "$held" ]]; then
+      # A process that is there, and of which it cannot be read since when it runs, as where a Mac
+      # does not start ps, is no other one.
+      if [[ -n "$held" && -z "$now" ]] && kill -0 "${held%% *}" 2>/dev/null; then
+        [[ "$2 $kind" != 'copying copying' ]] || continue
+        BASE_HOLDER="whether process ${held%% *} is still at it"
+        return 2
+      fi
+      rm -f -- "${other:?}"; continue
+    fi
     [[ "$2 $kind" != 'copying copying' ]] || continue
     BASE_HOLDER="a launch is copying from it (process ${held%% *})"
     [[ "$kind" == copying ]] || BASE_HOLDER="./repo.sh is writing to it (process ${held%% *})"

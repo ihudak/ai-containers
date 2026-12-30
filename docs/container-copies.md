@@ -632,8 +632,7 @@ It counts for copies that are made from now on. An agent then has to install the
 NOTE: /home/you/dev/specs is shared, not copied: it is not a git repository. So every container works in the folder itself
 NOTE: /home/you/dev/alone is shared, not copied: it has no remote named origin, so nothing would bring the work back. So every container works in the folder itself
 NOTE: /home/you/dev/docs/sub is shared, not copied: it is a folder in a git repository, not the whole of it. So every container works in the folder itself
-NOTE: /home/you/dev/app is shared, not copied: it is attached as the repository app as well. So every container works in the folder itself
-NOTE: @lib is shared, not copied: it is a registered repository (@name), and those are not copied. So every container works in the repository itself
+NOTE: @lib is shared, not copied: REPOS has it read-only. So every container works in the repository itself
 ```
 
 If there is no folder that could be copied, for example with `SANDBOX_COPIES=specs` and no `SPECS_PATH`, the launch says `nothing is copied`, and why.
@@ -809,15 +808,23 @@ Then the launch ends, always. A folder without git is shared, with a line that s
 
 | The message says | What to do |
 |---|---|
-| `@bookstore has no remote named origin, and only what has one can be copied` | You added it from a folder that has no `origin`. [Give that folder one](#a-repository-without-a-remote-called-origin), and run `./repo.sh sync bookstore`. If you want to share it instead: `SANDBOX_COPIES=specs` for the working directory, `:rw` instead of `:copy` in `REPOS`, or `REPOS="specs:ro"` for specs that agents only read. |
-| `there is no whole repository in the volume of @bookstore` | A container that worked in the repository itself can have damaged it. `./repo.sh sync bookstore` puts it right, or `./repo.sh reset bookstore`. |
+| `@bookstore has no remote named origin, and only what has one can be copied` | You added it from a folder that has no `origin`. [Give that folder one](#a-repository-without-a-remote-called-origin). Then make the repo volume anew: [first save what is only there](#saving-what-is-only-in-the-repo-volume), then `./repo.sh reset bookstore`. If you want to share it instead: `SANDBOX_COPIES=specs` for the working directory, `:rw` instead of `:copy` in `REPOS`, or `REPOS="specs:ro"` for specs that agents only read. |
+| `there is no whole repository in the volume of @bookstore` | A container that worked in the repository itself can have damaged it. [First save what is only there](#saving-what-is-only-in-the-repo-volume), then make it anew with `./repo.sh reset bookstore`. |
 | `@bookstore cannot be copied now: ./repo.sh is writing to it` | A `./repo.sh sync` or `reset` is at work. Wait until it has finished, and launch again. |
 | `repo 'bookstore' is registered but its docker volume (...) is missing` | Somebody deleted the repo volume. `./repo.sh sync bookstore` makes it again. |
 | `the copy of @bookstore in set 1 cannot be mounted: .git is no folder` | An agent has damaged `.git` in this copy. Take another set: `./runme.sh --copy new`. What was pushed is on the server. |
 | `primary repo 'bookstore' (selected with @) is not registered` | It was removed with `./repo.sh rm`. Add it again under the same name. Its copies are still there. |
 | a line that begins with a vertical bar | It comes from the program that makes the copy. The table [below](#when-a-copy-cannot-be-made) has these messages. |
 
-If you do not know why it fails, make the repository anew. This removes everything that is only in the repo volume, so push first what you need: `./repo.sh reset bookstore`.
+#### Saving what is only in the repo volume
+
+`./repo.sh reset` makes the repo volume anew. If you added the repository from a folder, `./repo.sh sync` overwrites it too, and does not ask. **Commits that a container made there and never pushed are gone then.** So look first, in a container that works in the repository itself:
+
+```bash
+./runme.sh --no-copies
+```
+
+In the container, `git status` and `git log --branches --not --remotes` show what is on no server. Push it: `git push origin <branch>`. If the repository has no `origin`, give it one there first: `git remote add origin <address of the repository>`. If git does not work there at all, copy the files that you need to another folder that you have mounted.
 
 ### What deletes a copy in a Docker volume
 
