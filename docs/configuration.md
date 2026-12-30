@@ -65,7 +65,64 @@ container:
 | `SANDBOX_ENV_PASSTHROUGH` | Names a `container.env` may list on their own (`NAME`, no `=`) to pass this machine's value of them into the container. Any other bare name is refused with a warning, so a committed `container.env` cannot copy your tokens into the agent's shell. Set it in `sandbox.local.env` or your shell. | none | — |
 | `REPO_HELPER_MEMORY` | Memory, and the swap cap, of the container in which `repo.sh` runs git for `reset` and `sync`. An exit 137 there is reported as running out of memory: raise it for a very large repository. Machine-only: set it in `sandbox.local.env` or the shell. | `4g` | — |
 | `SANDBOX_GIT_MAX` | How many git repositories (and submodule or worktree git directories) a launch protects before it refuses. Each adds a little to every container start; raise it for a tree that legitimately holds more. | `200` | — |
-| `SANDBOX_ENV_FILE` | Path to a `KEY=VALUE` env-file for non-secret in-container **application** env (e.g. `DB_HOST`, `REDIS_URL`), not credentials. Its variables reach your shell and the tools you run in it, never the container's root setup; read as `docker run --env-file` reads a file (values are literal: quotes and `#` are kept), except that a line which acts on the container's start (`PATH`, any `LD_*`, `BASH_ENV`, …), names a variable the launcher sets itself (`SANDBOX_UID`, `IMAGE_NAME`, …), one bash sets itself (`PWD`, `SHLVL`, `RANDOM`, …) or `HOME`/`USER`/`LOGNAME`, or which docker would refuse (`export NAME=…`, a space in the name) is skipped with a `WARNING:` naming its line, and the rest still apply. `SELF_HEALING_ENABLED` and `ALLOW_IPV6_BYPASS` configure the container's root setup, so they belong in `sandbox.env`, not here. It is also where [`POSTGRES_ROLES` / `POSTGRES_DATABASES`](components/postgres.md#roles-and-databases) and [`MYSQL_USERS` / `MYSQL_DATABASES`](components/mysql.md#users-and-databases) go (MariaDB reads the MySQL ones). | `<project>/.ai-containers/container.env` if present, else unset | — |
+| `SANDBOX_ENV_FILE` | Path to a `KEY=VALUE` env-file with your **application's** variables in the container (e.g. `DB_HOST`, `REDIS_URL`). It is read instead of `container.env` and `container.local.env`, the two files that a launch looks for by itself: see [below](#variables-for-your-application). Its variables reach your shell and the tools you run in it, never the container's root setup; read as `docker run --env-file` reads a file (values are literal: quotes and `#` are kept), except that a line which acts on the container's start (`PATH`, any `LD_*`, `BASH_ENV`, …), names a variable the launcher sets itself (`SANDBOX_UID`, `IMAGE_NAME`, …), one bash sets itself (`PWD`, `SHLVL`, `RANDOM`, …) or `HOME`/`USER`/`LOGNAME`, or which docker would refuse (`export NAME=…`, a space in the name) is skipped with a `WARNING:` naming its line, and the rest still apply. `SELF_HEALING_ENABLED` and `ALLOW_IPV6_BYPASS` configure the container's root setup, so they belong in `sandbox.env`, not here. It is also where [`POSTGRES_ROLES` / `POSTGRES_DATABASES`](components/postgres.md#roles-and-databases) and [`MYSQL_USERS` / `MYSQL_DATABASES`](components/mysql.md#users-and-databases) go (MariaDB reads the MySQL ones). | `container.env` and `container.local.env` in `<project>/.ai-containers/`, as far as they are there | — |
+
+### Variables for your application
+
+Two files in the project's `.ai-containers` hold variables that your application and the
+agent see in the container. Each line is `NAME=value`:
+
+| File | For | In git |
+|---|---|---|
+| `container.env` | what is the same for everybody: `DB_HOST=db`, `POSTGRES_DATABASES=shop` | only if you [add it yourself](multiple-projects.md#what-git-keeps-of-them) |
+| `container.local.env` | what is yours: a token, a password, another value on this machine | never |
+
+A launch reads both. If a name is in both, `container.local.env` wins.
+
+**To move a token out of `container.env`,** write the line into `container.local.env`:
+
+```
+MY_API_TOKEN=<your token>
+```
+
+In `container.env` you can leave the name alone on its line, without `=`. Your team then sees
+that everybody has to bring a value:
+
+```
+MY_API_TOKEN
+```
+
+Somebody who has no value gets a `WARNING:` at the launch, and the container starts without it.
+
+If git has your `container.env`, `./sync-to-projects.sh` names each variable in it whose value
+looks like a token. It never prints the value. It looks at the file as it is now, not at older
+commits. If the token was ever committed, replace it where you got it: git's history keeps it.
+
+**If git has your `container.local.env`,** a sync says so. Somebody gave it to git with `-f`, or a
+branch brought it. This takes it out of git and leaves the file where it is. If an agent works
+in that repository, look at its `.git/config` and `.git/hooks` first, since git runs what they
+name:
+
+```bash
+cd ~/dev/bookstore
+git rm --cached -- .ai-containers/container.local.env
+```
+
+Do that in the folder of the repository that has the file. If git answers `did not match any
+files`, it is another one: a folder further up, or `.ai-containers` itself.
+
+- **Both files are for the application, not a safe.** Everything in the container can read
+  these variables, the agent too. So take a token that can do no more than the agent should.
+- **A token for `glab` and a key for Heroku's CLI go into `sandbox.local.env`**, as
+  [`GITLAB_TOKEN`](components/gitlab-cli.md#pass-a-token-in-gitlab_token-and-gitlab_host) and
+  [`HEROKU_API_KEY`](components/heroku-cli.md#pass-a-key-in-heroku_api_key). From there,
+  `GITLAB_HOST` always goes with the first, and the second keeps the group's own Heroku login
+  out of the container. While the tool is on, a launch does not take them from
+  `container.local.env`, and says so.
+- **Both have to be files in that folder,** and no larger than 1 MiB. A link is named and not
+  read. For a file elsewhere there is `SANDBOX_ENV_FILE`, which is read instead of both, up to
+  the same size.
+- **The rules in the table above hold for both files**, for example that `PATH` is not passed.
 
 ### `GITHUB_TOKEN` — build time, strongly recommended
 

@@ -26,3 +26,9 @@ sync-to-projects.sh
 # Exclude the seed helper Dockerfile — used only by repo.sh on the host to build
 # a separate lightweight image, never part of the sandbox image build.
 Dockerfile.seed
+
+# Exclude what is this machine's own, or can hold a token: none of it belongs in an image. Each by
+# its whole name, which is what build.sh goes by (_build_context); patterns it leaves to docker.
+sandbox.local.env
+container.env
+container.local.env

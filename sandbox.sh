@@ -222,9 +222,10 @@ Environment variables:
   SANDBOX_COPIES_MINUTES
                       How long making one copy may take, 1 to 1440 (default: 60).
                       From sandbox.local.env or your shell, never sandbox.env.
-  SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container
-                      (default: <script_dir>/container.env if present). For
-                      in-container app env (DB_HOST, REDIS_URL, ...). Not for secrets.
+  SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container, instead of
+                      <script_dir>/container.env, which can be in git, and of
+                      <script_dir>/container.local.env, this machine's own, which wins and
+                      is never in git. For in-container app env (DB_HOST, REDIS_URL, ...).
   SELF_HEALING_ENABLED  Set to 0 to disable self-healing allowlist (default: 1).
   GITHUB_PERSONAL_ACCESS_TOKEN
                         Forwarded into the container as-is for tools that expect this
@@ -3601,8 +3602,11 @@ _readlink_exact() {
   printf -v "$1" '%s' "${out%x}"
 }
 
-# container_env_filter <file> <lines-out> <keys-out> <docker run args>...: the lines of
-# container.env that may go to the container, as env-file lines, and the names they set.
+# container_env_filter <file> <its text> <lines-out> <keys-out> <docker run args>...: the lines
+# of container.env that may go to the container, as env-file lines, and the names they set.
+# <file> is for the messages; the text is _app_env_read's. Names that <keys-out> holds already
+# are an earlier file's, which wins: their lines are passed over here, bare ones too, so that a
+# name of both goes to docker once, and container.local.env and container.env are judged as one.
 #
 # container.env is the project's APPLICATION environment (DB_HOST, POSTGRES_*), and
 # whoever can commit to the project writes it. `docker run --env-file` hands it to the
@@ -3639,10 +3643,10 @@ _readlink_exact() {
 # is refused. So is a value still ending in CR after the one docker drops: forwarded,
 # docker would drop that one too.
 container_env_filter() {
-  local file="$1"
-  local -n _cef_lines="$2" _cef_keys="$3"
-  shift 3
-  local -A launcher=() seen=() passthrough=()
+  local file="$1" text="$2"
+  local -n _cef_lines="$3" _cef_keys="$4"
+  shift 4
+  local -A launcher=() seen=() passthrough=() earlier=()
   # A bare NAME takes the value docker finds in THIS shell, so it is the host's
   # secret, not the file's: only names this machine lists pass that way
   # (SANDBOX_ENV_PASSTHROUGH, machine-only; bugs review ENV-6).
@@ -3657,21 +3661,19 @@ container_env_filter() {
   # keys_len: the length so far of "AI_CONTAINER_ENV_KEYS=<name> <name>…" — the
   # variable's own name, then a separator (= or space) and a name per key.
   local keys_var=AI_CONTAINER_ENV_KEYS
-  local LC_ALL=C n=0 raw line name why ws keys_len=${#keys_var}
-  local -a nul=() uws=(
+  local LC_ALL=C n=0 refused=0 raw line name why ws keys_len=${#keys_var}
+  for name in ${_cef_keys[@]+"${_cef_keys[@]}"}; do earlier[$name]=1; keys_len=$((keys_len + 1 + ${#name})); done
+  local -a uws=(
     $'\xc2\x85' $'\xc2\xa0' $'\xe1\x9a\x80'                                   # U+0085 U+00A0 U+1680
     $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83' $'\xe2\x80\x84' # U+2000…
     $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87' $'\xe2\x80\x88' $'\xe2\x80\x89'
     $'\xe2\x80\x8a'                                                           # …U+200A
     $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f' $'\xe3\x80\x80' # U+2028 U+2029 U+202F U+205F U+3000
   )
-  # `read` drops NUL bytes without a word, so find them first: one entry per line,
-  # N for each NUL in it.
-  # LC_ALL=C on each tr: a `local LC_ALL` is not exported, and BSD tr in a UTF-8
-  # locale stops at the first invalid byte, truncating the map.
-  mapfile -t nul < <(LC_ALL=C tr -c '\000\n' '.' < "$file" | LC_ALL=C tr '\000' 'N')
   while IFS= read -r raw || [[ -n "$raw" ]]; do
-    n=$((n + 1))
+    n=$((n + 1)); why=""
+    # First, and then only its beginning is looked at: what follows takes long on a long line.
+    if (( ${#raw} > 65535 )); then why="it is longer than docker reads (65535 bytes)"; raw="${raw:0:256}"; fi
     line="${raw%$'\r'}"
     (( n == 1 )) && line="${line#$'\xef\xbb\xbf'}"
     while :; do
@@ -3681,10 +3683,11 @@ container_env_filter() {
       done
       break
     done
-    [[ -z "$line" || "$line" == '#'* ]] && continue
-    name="${line%%=*}"; why=""
-    if (( ${#raw} > 65535 )); then why="it is longer than docker reads (65535 bytes)"
-    elif [[ "${nul[n - 1]:-}" == *N* ]]; then why="it holds a NUL byte"
+    [[ "$line" == '#'* || ( -z "$line" && -z "$why" ) ]] && continue
+    name="${line%%=*}"
+    [[ "$name" == [A-Za-z_]* && "$name" != *[!A-Za-z0-9_]* && -n "${earlier[$name]:-}" ]] && continue
+    if [[ -n "$why" ]]; then :
+    elif [[ "$line" == *"$_app_env_nul"* ]]; then why="it holds a NUL byte"
     elif [[ "$line" == *[![:ascii:]]* ]] && ! _utf8_valid "$line"; then why="it is not valid UTF-8"
     elif [[ "$line" == *$'\r' ]]; then why="its value ends in a carriage return"
     elif [[ -z "$name" ]]; then why="it has no name before the ="
@@ -3693,10 +3696,15 @@ container_env_filter() {
     elif [[ "$name" != [A-Za-z_]* || "$name" == *[!A-Za-z0-9_]* ]]; then why="its name is not a shell variable name"
     elif env_key_denied "$name"; then why="$name acts on the container's first process before it can be set aside"
     elif [[ -n "${launcher[$name]:-}" ]]; then
+      [[ "$line" == *=* ]] || continue               # a bare one asks for just that
       why="the launcher sets $name itself"
       [[ "$name" != GITLAB_HOST ]] || why+=": set it beside GITLAB_TOKEN, in sandbox.local.env or your shell"
+    elif [[ "$line" != *=* && -z "${passthrough[$name]:-}" ]] \
+         && { { [[ "$name" == GITLAB_TOKEN ]] && is_active gitlab-cli; } || { [[ "$name" == HEROKU_API_KEY ]] && is_active heroku-cli; }; }; then
+      why="it has no value here: set $name in sandbox.local.env"
     elif [[ "$line" != *=* && -z "${passthrough[$name]:-}" ]]; then
-      why="$name takes its value from this machine's environment; list it in SANDBOX_ENV_PASSTHROUGH (sandbox.local.env) to pass it"
+      # Not which one: what stands alone on a line can be a token, or the next line of a key.
+      why="it is a name with no value. For a value of your own write NAME=value into container.local.env; to pass this machine's, list the name in SANDBOX_ENV_PASSTHROUGH (sandbox.local.env)"
     else
       case "$name" in
         HOME|USER|LOGNAME) why="the container sets $name for the sandbox user" ;;
@@ -3749,10 +3757,23 @@ container_env_filter() {
           if [[ "$line" == *=* ]] && is_active heroku-cli; then
             why="$name can send your Heroku login to another server"
           fi ;;
+        # This machine's own token for glab, by each name that glab takes one from. From
+        # here no GITLAB_HOST would go with it, and container.env could name the server, under
+        # more names than one; from sandbox.local.env the launcher passes both.
+        GITLAB_TOKEN|GITLAB_ACCESS_TOKEN|OAUTH_TOKEN)
+          if [[ "$file" == "$script_dir/container.local.env" ]] && is_active gitlab-cli; then
+            why="glab would send $name to whatever server container.env names. For glab, set GITLAB_TOKEN in sandbox.local.env, where GITLAB_HOST goes with it"
+          fi ;;
+        # With a key that the launcher passes it keeps the group's .netrc out, which git reads
+        # before it asks for a key. It knows of none that stands here.
+        HEROKU_API_KEY)
+          if [[ "$file" == "$script_dir/container.local.env" ]] && is_active heroku-cli; then
+            why="beside $name from here the group's stored login would still be in the container: set it in sandbox.local.env"
+          fi ;;
       esac
     fi
     if [[ -n "$why" ]]; then
-      printf 'WARNING: %s line %d not passed to the container: %s.\n' "$file" "$n" "$why" >&2
+      (( ++refused > 100 )) || printf 'WARNING: %s line %d not passed to the container: %s.\n' "$file" "$n" "$why" >&2
       continue
     fi
     # Every name travels in one value, AI_CONTAINER_ENV_KEYS=…, and the kernel caps
@@ -3764,7 +3785,70 @@ container_env_filter() {
     fi
     _cef_lines+=("$line")
     [[ -n "${seen[$name]:-}" ]] || { seen[$name]=1; _cef_keys+=("$name"); keys_len=$((keys_len + 1 + ${#name})); }
-  done < "$file"
+  done < <(printf '%s' "$text")
+  (( refused <= 100 )) || printf 'WARNING: %s: %d more lines are not passed to the container either.\n' "$file" "$((refused - 100))" >&2
+}
+
+# What stands for a NUL in the text of an env-file, since bash can hold none: no UTF-8 has it.
+_app_env_nul=$'\xff\xfe' _app_env_max=1048576
+# _app_env_read <file> <own: its name, or nothing> <text-out>: reads an env-file, once, so that
+# what is judged is what docker gets. own: one of the launcher's own two, by its name in the
+# launcher's own folder, entered by _ac_in_dir, and only a regular file that is no link: a link
+# could lead to any file of the host's. Another one is what SANDBOX_ENV_FILE names, which is
+# the user's own word, and may be a link. Status: 0 read; 1 there is none; 2 the folder is
+# another one now (_ac_in_dir says it); 3 no regular file; 4 cannot be read; 5 too large.
+_app_env_read() {
+  local file="$1" own="$2" end=""
+  local -n _aer_text="$3"
+  local LC_ALL=C
+  local -a parts=()
+  _aer_text=""
+  # Its last word, behind a NUL, says how it went: a reader that dies says nothing.
+  mapfile -d '' -t parts < <(
+    set +e
+    if [[ -n "$own" ]]; then
+      _ac_in_dir "$script_dir" || { printf '\0folder'; exit; }
+      [[ -e "./$own" || -L "./$own" ]] || { printf '\0none'; exit; }
+      [[ -f "./$own" && ! -L "./$own" ]] || { printf '\0kind'; exit; }
+      _rd_here=1 _rd_run "./$own" bash -c "$_obs_read_prog" _ "./$own" "$_launcher_stat_gnu" "$((_app_env_max + 1))" 2>/dev/null
+    else head -c "$((_app_env_max + 1))" -- "$file" 2>/dev/null
+    fi && printf '\0read')
+  (( ${#parts[@]} > 0 )) && end="${parts[-1]}" && unset 'parts[-1]'
+  case "$end" in read) ;; folder) return 2 ;; none) return 1 ;; kind) return 3 ;; *) return 4 ;; esac
+  printf -v _aer_text "%s$_app_env_nul" ${parts[@]+"${parts[@]}"}
+  _aer_text="${_aer_text%"$_app_env_nul"}"
+  (( ${#_aer_text} <= _app_env_max )) || { _aer_text=""; return 5; }
+}
+
+# container_env_load <lines-out> <keys-out> <docker run args>...: what goes into the container
+# of container.local.env, this machine's own, and of container.env, which can be in git: the
+# first wins. Or of the file that SANDBOX_ENV_FILE names, instead of both. A file that is not
+# read is named, and the launch goes on; not where the launcher's folder is another one now.
+container_env_load() {
+  local _cel_lines="$1" _cel_keys="$2" n shown text rc
+  local -a names=(container.local.env container.env)
+  shift 2
+  if [[ -n "${SANDBOX_ENV_FILE:-}" ]]; then
+    names=("")
+    if [[ ! -f "$SANDBOX_ENV_FILE" ]]; then
+      printf 'WARNING: SANDBOX_ENV_FILE=%s not found — skipping.\n' "$SANDBOX_ENV_FILE" >&2; names=()
+    fi
+    n="$script_dir/container.local.env"
+    [[ ! -e "$n" || "$n" -ef "$SANDBOX_ENV_FILE" ]] || printf 'NOTE: %s is not read: SANDBOX_ENV_FILE names another file.\n' "$n" >&2
+  fi
+  for n in ${names[@]+"${names[@]}"}; do
+    shown="${n:+$script_dir/}${n:-$SANDBOX_ENV_FILE}" text="" rc=0
+    _app_env_read "$shown" "$n" text || rc=$?
+    case "$rc" in
+      0) printf 'Injecting project env-file: %s\n' "$shown" >&2
+         container_env_filter "$shown" "$text" "$_cel_lines" "$_cel_keys" "$@" ;;
+      1) ;;
+      2) exit 1 ;;
+      3) printf 'WARNING: %s is a link, or no file, and is not read. To use a file from another place, name it by SANDBOX_ENV_FILE in sandbox.local.env, which is then read instead of both.\n' "$shown" >&2 ;;
+      5) printf 'WARNING: %s is larger than 1 MiB, and is not read.\n' "$shown" >&2 ;;
+      *) printf 'WARNING: %s cannot be read, so nothing of it goes into the container.\n' "$shown" >&2 ;;
+    esac
+  done
 }
 
 # _agent_reaches <dir> <agent-uid> <agent-gid> <your-uid>: whether the agent
@@ -4483,7 +4567,8 @@ _rd_run() {
   # started in and in those above, which version to run, and an agent writes there. exec, so
   # that this is no process more. gh, which runme.sh asks for a token, is started in the
   # launcher's folder still: that line is in every project's own runme.sh. With _rd_here, in the
-  # folder that the caller has entered (_hold), whose files it names as ./<name>; for head alone.
+  # folder that the caller has entered (_hold, _ac_in_dir), whose files it names as ./<name>;
+  # for head and _obs_read_prog alone, which run no git.
   ( { [[ -n "${_rd_here:-}" ]] || cd /; } && exec ${t[@]+"${t[@]}"} "$@" ) || rc=$?
   ms=$(( (${EPOCHREALTIME//[!0-9]/} - t0) / 1000 ))
   if (( ms > _rd_secs * 1000 )) && [[ -n "$_rd_dir" ]]; then
@@ -4892,7 +4977,7 @@ else
   b=$(stat -f %d:%i -- "$1" 2>/dev/null) || b=""
 fi
 [ -n "$a" ] && [ "$a" = "$b" ] || exit 3
-exec head -c 65537 <&3'
+exec head -c "${3:-65537}" <&3'
 
 # _obs_plugins_name <vault, physical>: name, in a NOTE, each plugin the vault's
 # .obsidian holds that no launch has named before (bugs review LNCH-36): each
@@ -10728,20 +10813,6 @@ run_container() {
     done < <(split_env_list "$PREVIEW_PORTS")
   fi
 
-  # Optional project env-file → in-container app env (DB_HOST, REDIS_URL, ...).
-  # Auto-detect container.env beside this script (i.e. <project>/.ai-containers/),
-  # or honour an explicit SANDBOX_ENV_FILE override. Filtered just before docker run,
-  # once every -e flag is known (container_env_filter).
-  local _env_file="${SANDBOX_ENV_FILE:-${script_dir}/container.env}"
-  if [[ -n "${SANDBOX_ENV_FILE:-}" && ! -f "$_env_file" ]]; then
-    printf 'WARNING: SANDBOX_ENV_FILE=%s not found — skipping.\n' "$_env_file" >&2
-    _env_file=""
-  elif [[ -f "$_env_file" ]]; then
-    printf 'Injecting project env-file: %s\n' "$_env_file" >&2
-  else
-    _env_file=""
-  fi
-
   local mem_limit mem_reservation mem_swap
   validate_memory_limits
 
@@ -11138,17 +11209,19 @@ run_container() {
   )
 
   # container.env, filtered (container_env_filter), and the names it sets, which the
-  # entrypoint sets aside from root. Handed over on a descriptor held open for docker
-  # run: a process substitution expanded into an array assignment is closed once the
-  # assignment ends, and docker then finds nothing at /dev/fd/N.
+  # entrypoint sets aside from root; container.local.env with it (container_env_load).
+  # Handed over on a descriptor held open for docker run: a process substitution expanded
+  # into an array assignment is closed once the assignment ends, and docker then finds
+  # nothing at /dev/fd/N.
   local app_env_flags=()
-  if [[ -n "$_env_file" ]]; then
-    local _app_lines=() _app_keys=() _app_fd
-    container_env_filter "$_env_file" _app_lines _app_keys "${launcher_env[@]}"
-    if (( ${#_app_lines[@]} )); then
-      exec {_app_fd}< <(printf '%s\n' "${_app_lines[@]}")
-      app_env_flags=(--env-file "/dev/fd/$_app_fd" -e "AI_CONTAINER_ENV_KEYS=${_app_keys[*]}")
-    fi
+  local _app_lines=() _app_keys=() _app_fd
+  container_env_load _app_lines _app_keys "${launcher_env[@]}"
+  if (( ${#_app_lines[@]} )); then
+    exec {_app_fd}< <(printf '%s\n' "${_app_lines[@]}")
+    # By name, as a token goes: a value can stand where a name should, the last line of a key say,
+    # and docker's arguments are everybody's to read.
+    export AI_CONTAINER_ENV_KEYS="${_app_keys[*]}"
+    app_env_flags=(--env-file "/dev/fd/$_app_fd" -e AI_CONTAINER_ENV_KEYS)
   fi
 
   # --pull=never: IMAGE_NAME may come from a committed sandbox.env, and an image

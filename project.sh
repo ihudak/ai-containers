@@ -2134,7 +2134,7 @@ cmd_mv() {
       [[ "$_proj_brought_why" == "git has"* ]] || scripts_have="git has or can have"
     fi
   done
-  for x in "$src_dot"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/* "$src_dot/container.env"; do
+  for x in "$src_dot"/{tools.d,services.d,allowlist-domains.d,allowlist-proxy-domains.d,allowlist-cidrs.d}/* "$src_dot/container.env" "$src_dot/container.local.env"; do
     [[ -e "$x" || -L "$x" ]] || continue
     x="${x#"$src_dot/"}"
     [[ -z "${ours["$x"]:-}" ]] && (( ${#besides[@]} < 50 )) && brought "$x" || continue
@@ -3004,7 +3004,12 @@ cmd_git() {
       keeps[".ai-containers/$f"]=1
       if [[ -z "${has[".ai-containers/$f"]:-}" ]]; then lacks+=("$f"); fi
     done
-    for f in ${tracked[@]+"${tracked[@]}"}; do if [[ -z "${keeps["$f"]:-}" ]]; then besides+=("${f#.ai-containers/}"); fi; done
+    # No form has container.env, but a team can share it (git add -f). Then it is not one to go,
+    # but where git is to keep nothing.
+    for f in ${tracked[@]+"${tracked[@]}"}; do
+      if [[ "$f" == .ai-containers/container.env && -n "$1" && "$1" != nothing ]]; then continue; fi
+      if [[ -z "${keeps["$f"]:-}" ]]; then besides+=("${f#.ai-containers/}"); fi
+    done
   }
   if [[ -z "$to" ]]; then
     if (( frc == 2 )); then printf '%s/.gitignore names a form that this version does not know.\n' "$t_dot"
@@ -3015,6 +3020,7 @@ cmd_git() {
       what_differs "$form"
       if (( ${#lacks[@]} )); then printf '  git does not have: %s\n' "$(_prj_names "${lacks[@]}")"; fi
       if (( ${#besides[@]} )); then printf '  git has besides: %s\n' "$(_prj_names "${besides[@]}")"; fi
+      if [[ -n "${has[".ai-containers/container.env"]:-}" ]]; then printf '  git has container.env as well, which somebody added by hand.\n'; fi
     elif (( ${#tracked[@]} )); then printf 'git has files of %s, and no form says which: it was given them by hand.\n' "$t_dot"
     else printf 'git keeps nothing of %s.\n' "$t_dot"; fi
     printf 'To change that: ./project.sh git %s nothing | settings | everything [--allowlists]\n' "$(_prj_q "$root")"
@@ -3051,6 +3057,11 @@ cmd_git() {
     printf 'That takes %d file(s) out of git; they stay in this folder. But at the next pull, git removes them at your\n' "${#besides[@]}"
     printf 'colleagues'"'"', and here when you switch to an older branch and back. This brings them back:\n'
     printf '    ./project-init.sh <project>\n'
+    if [[ -n "${has[".ai-containers/container.env"]:-}" ]]; then
+      printf 'But not container.env, which leaves git with that command too. If your team shares that file, look at what\n'
+      printf 'is in it, since it can hold a token, and keep it with this before you commit:\n'
+      printf '    git -C %q add -f -- .ai-containers/container.env\n' "$root"
+    fi
   fi
 }
 

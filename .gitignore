@@ -38,6 +38,10 @@ allowlist-domains.d/custom.txt
 allowlist-proxy-domains.d/custom.txt
 allowlist-cidrs.d/custom.txt
 
+# This machine's own settings and values, where this checkout itself is the launcher.
+/sandbox.local.env
+/container.local.env
+
 # Project registry — populated by project-init.sh. Gitignored to avoid
 # committing personal paths. See projects.conf.example for the format.
 /projects.conf

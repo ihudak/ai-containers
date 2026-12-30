@@ -20,6 +20,6 @@ index 14a520de..d32e9849 100755
      fi
 -    if [[ -n "$why" ]]; then
 +    if false; then
-       printf 'WARNING: %s line %d not passed to the container: %s.\n' "$file" "$n" "$why" >&2
+       (( ++refused > 100 )) || printf 'WARNING: %s line %d not passed to the container: %s.\n' "$file" "$n" "$why" >&2
        continue
      fi

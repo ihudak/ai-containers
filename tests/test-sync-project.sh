@@ -407,6 +407,11 @@ hid_cmd="$(grep -A1 'NOTE: hidden-proj keeps .ai-containers/ in git' <<< "$hid_o
   || fail "6b2 a sync names the files git status does not show (status: $(git -C "$HID" status --short | tr '\n' '|'); out: $(tail -5 <<< "$hid_out" | tr '\n' '|'))"
 [[ -n "$hid_cmd" && "$hid_cmd " != *local.env* && "$hid_cmd " != *"/custom.txt "* && "$hid_cmd " != *"/Dockerfile "* ]] \
   && pass "6b2 … never your own files, nor one it tracks" || fail "6b2 … never your own files, nor one it tracks ($hid_cmd)"
+printf 'MY_TOKEN=glpat-s3cr3t0123456789\n' > "$HID/.ai-containers/container.env"; git -C "$HID" add -f .ai-containers/container.env
+hid_out="$(sync_project "$HID" 2>&1)"
+[[ "$hid_out" == *"WARNING: git has .ai-containers/container.env of hidden-proj, and in it MY_TOKEN looks like a secret"* && "$hid_out" != *s3cr3t* ]] \
+  && pass "6b2 a sync names a token in a container.env that git has, and not its value" \
+  || fail "6b2 a sync names a token in a container.env that git has (out: $(tail -5 <<< "$hid_out" | sed 's/s3cr3t[0-9]*/VALUE/g' | tr '\n' '|'))"
 ( eval "$hid_cmd" ) 2>/dev/null
 # What a clone would hold: every file the sync wrote, read from the index.
 hid_miss=""
@@ -668,7 +673,7 @@ ensure_inner_gitignore "$DEST" >/dev/null
   || fail ".ai-containers/.gitignore backfill is idempotent"
 
 gi_all_covered=1
-for pat in '.agent-blocked/' '.agent-discovery/' 'sandbox.local.env' \
+for pat in '.agent-blocked/' '.agent-discovery/' 'sandbox.local.env' 'container.local.env' '*.local.*' \
            'allowlist-domains.txt' 'allowlist-proxy-domains.txt' 'allowlist-cidrs.txt' \
            'allowlist-domains.d/custom.txt' 'allowlist-proxy-domains.d/custom.txt' 'allowlist-cidrs.d/custom.txt'; do
   grep -qxF "$pat" "$DEST/.gitignore" 2>/dev/null || gi_all_covered=0

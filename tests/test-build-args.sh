@@ -51,7 +51,7 @@ unset GITHUB_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN NO_CACHE AI_CONTAINER_GROUP SAND
 E="$TMP/eng"; mkdir -p "$E"
 ( cd "$ENGINE_DIR" && git ls-files -z 2>/dev/null | xargs -0 -I{} cp --parents {} "$E/" ) 2>/dev/null \
   || cp -R "$ENGINE_DIR"/. "$E/"
-rm -f "$E"/allowlist-*.txt "$E"/allowlist-*.d/custom.txt "$E/sandbox.env" "$E/sandbox.local.env" "$E/container.env"
+rm -f "$E"/allowlist-*.txt "$E"/allowlist-*.d/custom.txt "$E/sandbox.env" "$E/sandbox.local.env" "$E/container.env" "$E/container.local.env"
 [[ -f "$E/build.sh" && -f "$E/sandbox.conf" && -f "$E/Dockerfile" ]] \
   || { printf 'SCAFFOLD-FAILED: the engine copy has no build.sh, sandbox.conf or Dockerfile\n'; exit 1; }
 

@@ -33,6 +33,7 @@ printf '%s\n' "\$1" >> "\$CALLS"
 case "\$1" in
   volume) [[ "\$*" == *-vartmp-* || "\$*" == *-cache-* ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"; exit 0 ;;
   # An image with labels, of other files and settings: so each launch works out both digests.
+  ps) [[ -z "\${SWAP:-}" || -e "$TMP/was" ]] || { mv "$TMP/p/.ai-containers" "$TMP/was" && mv "$TMP/other" "$TMP/p/.ai-containers"; }; exit 0 ;;
   image) [[ "\$*" != *payload-digest* ]] || printf '%064d %064d\n' 0 0; exit 0 ;;
 esac
 exit 0
@@ -113,6 +114,14 @@ engine; called sandbox.sh; rm "$TMP/bin/cp"
 # The files of one's own choice are read where they are.
 engine; mkdir "$TMP/mine"; printf 'ruby=off\n' > "$TMP/mine/my.conf"; called sandbox.sh SANDBOX_CONF="$TMP/mine/my.conf"
 [[ "$RC" != 0 && "$OUT" == *"ruby=off must be written in capitals"* ]] && pass "SANDBOX_CONF names another one: that is read" || fail "SANDBOX_CONF names another one: that is read: $RC $OUT"
+# What goes into the container is read late, from container.env and container.local.env. A later look ends the
+# launch as well, so what is asked is whether any of the other folder's two was read before.
+engine; printf 'A=1\n' > "$E/container.env"; called sandbox.sh
+[[ "$RC" == 0 && "$OUT" == *"Injecting project env-file: $E/container.env"* ]] && pass "the premise: container.env is read" || fail "the premise: container.env is read: $RC $OUT"
+engine; for f in container.env container.local.env; do printf 'A=1\n' > "$TMP/other/$f"; done; called sandbox.sh SWAP=1
+[[ -e "$TMP/was" && "$RC" != 0 && "$OUT" == *"ERROR: $E is another folder than at the start"* && "$OUT" != *Injecting* ]] && ! grep -qx run "$CALLS" \
+  && pass "another folder there when these two are read: none of that one's is" || fail "another folder there when these two are read: $RC $OUT"
+
 engine swap; called build.sh
 [[ "$RC" != 0 && ! -s "$RAN" && "$OUT" == *"ERROR: $E is another folder than at the start"* ]] && ! grep -qx build "$CALLS" && pass "and a build" || fail "and a build: $RC, ran: $(cat "$RAN"); $OUT"
 # In build_image() a later look ends the build as well, so the function that writes the allowlists is asked by itself.

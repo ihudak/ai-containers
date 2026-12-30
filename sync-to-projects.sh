@@ -507,6 +507,9 @@ sync_project() {
   sync_engine_files "$script_dir" engine_files
   proj_untracked_note "$project_path" "${engine_files[@]}"
 
+  # And a token in a container.env that git has, for which container.local.env is there.
+  proj_secret_note "$project_path"
+
   proj_dest_unpin
   if (( _sync_errors > errors_before )); then printf '  INCOMPLETE (see ERROR above)\n'; else printf '  OK\n'; fi
 }

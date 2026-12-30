@@ -68,7 +68,7 @@ Set it in one of these places. The first that sets it wins, even to nothing:
 | your shell profile: `export HEROKU_API_KEY=…` | every project with `heroku-cli` on |
 | `<project>/.ai-containers/sandbox.local.env`: `HEROKU_API_KEY=…` | that project, on this machine; the file is gitignored |
 
-Not in the two files meant to be committed: `sandbox.env` ignores it with a `WARNING:`, and `container.env` is no place for a secret. A key there does not keep the group's login out either.
+Not in the two files meant to be committed: `sandbox.env` ignores it with a `WARNING:`, and `container.env` is no place for a secret. A key there does not keep the group's login out either. Nor does one in `container.local.env`, so with `heroku-cli` on a launch does not take it from there, and says so.
 
 - **A key that is meant to limit an agent needs a [group of its own](../groups.md)**, one where nobody has logged in to Heroku. Containers of one group share folders, for plugins and tools among others, so an agent in one can leave code there that runs in the next, which may have the login.
 - **Pass one only to a project you trust.** Its own `sandbox.conf` turns `heroku-cli` on, and its code can read the key.

@@ -56,9 +56,10 @@ Set them in one of these places. The first that sets one wins, even to nothing:
 
 So a token in your shell profile hides the one in a project's `sandbox.local.env`: for a token per project, export none.
 
-Not in these two, which are meant to be committed:
+Not in these three:
 
-- **`sandbox.env`**: a line for either variable is ignored with a `WARNING:`.
+- **`container.local.env`**, though it is for your own values and never in git: with `gitlab-cli` on, a launch does not take the token from there, and says so, because no `GITLAB_HOST` would go with it.
+- **`sandbox.env`**, which is meant to be committed: a line for either variable is ignored with a `WARNING:`.
 - **`container.env`**: never put a token there. It may hold `GITLAB_HOST` for a team on its own GitLab whose members log in once per group. While your own `GITLAB_TOKEN` is being passed in, a line there that names another server for glab is refused with a `WARNING:` or has no effect. `GITLAB_API_HOST` and `GLAB_ENABLE_CI_AUTOLOGIN` are always refused, because they can redirect a stored login too; give a separate API host to `glab auth login --api-host`.
 
 What to know about a token passed in:

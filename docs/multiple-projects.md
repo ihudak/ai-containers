@@ -52,7 +52,11 @@ What should git keep of .ai-containers?
 
 **Your own allowlists.** With 2 and 3 you are asked whether git keeps your `custom.txt` files too (`--allowlists`). They can hold internal server names, so the answer is no unless you say yes.
 
-**Never in git,** whatever you choose: `sandbox.local.env`, `container.env`, backups, and what a build or a launch makes.
+**Not in git,** whatever you choose: `sandbox.local.env`, [`container.local.env`](configuration.md#variables-for-your-application), backups, any other file with `.local.` in its name, and what a build or a launch makes. `container.env` is left out too, because it can hold a password. If your team wants to share that file, look at what is in it, and give it to git yourself. It then stays there, also after a sync:
+
+```bash
+git -C ~/dev/bookstore add -f -- .ai-containers/container.env
+```
 
 **The first commit.** `project-init.sh` prints the command that gives git the files. Use it as it is. It names each file, and works also if your global gitignore hides `.ai-containers`. `git add .ai-containers` would then do nothing.
 
@@ -257,7 +261,7 @@ With `--yes` and neither option it is 2, as it always was.
 
 **What does not simply go along.** If git has your `sandbox.local.env`, `mv` stops: that file decides what containers get of your machine, and a branch can have brought it. If it is yours, take it out of git first (`git rm --cached`). Or move the file away, run `mv`, and add its lines to the `sandbox.local.env` at the new place, because `mv` can have written one there. Sometimes it cannot be told whether git has the file. Then `mv` shows at a terminal what the file sets, and asks whether it is yours. If git has the `runme.sh`, `mv` writes it anew, and puts the old one into a backup beside it, `runme.sh.pre-init`. Other scripts that git has are replaced as well, if they are not as they are in your ai-containers folder: `mv` runs `./sync-to-projects.sh` for the new place at the end, and the listing says so. That is the same as after any pull of ai-containers, and your settings stay. If the sync fails, `mv` ends with an `ERROR:` and the command to run before you launch there.
 
-A sync leaves some files that a launch or a build uses: files in `tools.d`, `services.d` and the allowlist folders that are not from ai-containers, and `container.env`. If git has such files, a `WARNING:` names them. Look at them before you launch.
+A sync leaves some files that a launch or a build uses: files in `tools.d`, `services.d` and the allowlist folders that are not from ai-containers, `container.env` and `container.local.env`. If git has such files, a `WARNING:` names them. Look at them before you launch.
 
 **And back.** `./project.sh mv ~/dev/workspace/bookstore ~/dev/bookstore` puts the files into the project again, after 1 and after 2. The line that `mv` wrote goes. Container files that lie in a folder of their own also move to any other folder this way, and containers go on in the same project.
 
