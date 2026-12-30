@@ -3037,7 +3037,9 @@ cmd_git() {
   proj_git_caution "$cdir"
   if (( ${#besides[@]} )); then printf '    git -C %q rm -r -q --cached -- .ai-containers\n' "$root"; fi
   if [[ "$want" != nothing ]]; then proj_git_add_command "$root" "$want" after; fi
-  if [[ "$gi_was" != "$gi_now" ]]; then printf '    git -C %q add -- .gitignore\n' "$root"; fi
+  # Whichever run changed it, and git may not have been given that yet; of one that it has as it
+  # is, git add takes nothing.
+  if [[ -f "$root/.gitignore" ]]; then printf '    git -C %q add -- .gitignore\n' "$root"; fi
   if (( ${#besides[@]} )); then
     printf 'That takes %d file(s) out of git; they stay in this folder. But at the next pull, git removes them at your\n' "${#besides[@]}"
     printf 'colleagues'"'"', and here when you switch to an older branch and back. This brings them back:\n'

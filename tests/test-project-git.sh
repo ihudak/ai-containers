@@ -87,6 +87,12 @@ check "to the form that there is: nothing changes, and that is said" '[[ "$rc" =
 check "  … with no command for git, which has it all" '[[ "$out" == "That is so already." ]]' "$out"
 project; pg "$P" settings; pg "$P" settings
 check "  … but where git was never given it, the commands are said again" 'says "already" && says "-C $P add -f -- .ai-containers/.gitignore"' "$out"
+# The root's .gitignore was changed by the first of the two, and git was not given that either.
+check "  … with the one for the root's .gitignore" 'has "    git -C $P add -- .gitignore"' "$out"
+run_cmds; G commit -qm four; check "  … after which there is nothing more to say" '[[ -z "$(G status --porcelain)" && "$(has_now)" == "$(wants settings)" ]]' "$(G status --porcelain) $(has_now)"
+project settings; pg "$P" nothing; pg "$P" nothing
+check "nothing, chosen twice before git is given it, says the same" 'has "    git -C $P rm -r -q --cached -- .ai-containers" && has "    git -C $P add -- .gitignore"' "$out"
+run_cmds; G commit -qm four; check "  … after which there is nothing more to say" '[[ -z "$(G status --porcelain)" && -z "$(has_now)" ]]' "$(G status --porcelain) $(has_now)"
 # A form that was chosen and never given to git, and the root's .gitignore as it is to be: then
 # the setup's own is written, and there is nothing to give to git.
 project; cp "$P/.gitignore" "$TMP/root.gi"; pg "$P" settings; cp "$TMP/root.gi" "$P/.gitignore"; pg "$P" nothing
