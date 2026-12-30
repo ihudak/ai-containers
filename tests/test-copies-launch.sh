@@ -93,6 +93,7 @@ cat > "$TMP/bin/docker" <<FAKE_DOCKER
 FAKE="$TMP/fake" REPO_DIR="$REPO_DIR" REAL_DOCKER="$REAL_DOCKER"
 FAKE_DOCKER
 cat >> "$TMP/bin/docker" <<'FAKE_DOCKER'
+GIVEN=("$@")                     # for the real one, which takes no other form of them
 source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 bad() { printf '%s\n' "$*" >> "$FAKE/bad"; echo "docker: a command nobody knows: $*" >&2; exit 125; }
 # mounts <argument>…: what the real one does not take: two mounts at one place, a folder of
@@ -128,7 +129,8 @@ look() {
         IFS=: read -r from to how <<< "$2"; shift 2
         [[ "$how" == ro && -e "$from" ]] || bad "a look with a mount that is not read-only, or of nothing: $from:$to:$how"
         case "$to" in
-          /copy-judge.sh) cp "$from" "$vm/copy-judge.sh" ;;
+          /copy-judge.sh) [[ "$from" == */.sets/.asked.*.lists/judge/copy-judge.sh ]] || bad "copy-judge.sh by a path that somebody could put another one at: $from"
+            cp "$from" "$vm/copy-judge.sh"; chmod u+w "$vm/copy-judge.sh" ;;
           /walked) mkdir "$vm/walked"           # each with the place of its copy at its end
             for a in "$from"/*.own; do [[ ! -d "$a" ]] || mkdir "$vm/walked/${a##*/}"; done
             for a in "$from"/*.found "$from"/*.later; do
@@ -157,7 +159,7 @@ look() {
 }
 [[ ! -e "$FAKE/dead" ]] || exec sleep 300
 if [[ -n "$REAL_DOCKER" ]]; then
-  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "${GIVEN[@]}" ;; esac
 fi
 case "$1 ${2:-}" in
   'volume '*) exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$FAKE/volumes" "$@" ;;
@@ -585,6 +587,8 @@ case_settings() {
 
 # How long a copy may take: from the shell and sandbox.local.env, and never from sandbox.env.
 case_minutes() {
+  # Its stand-in writes where nothing can from inside the wall.
+  [[ -z "${TEST_COPIES_WALL:-}" ]] || { printf 'SKIP: minutes: not with TEST_COPIES_WALL\n'; return 0; }
   local took="$TMP/minutes"
   world
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${SANDBOX_COPIES_MINUTES-not set}" > "%s"; echo "ERROR: for some reason" >&2; exit 1\n' "$took" > "$LAUNCHER/copy-make.sh"
@@ -618,7 +622,7 @@ case_another_user() {
   local other=$(( AGENT + 1 )) how
   if [[ "$OSTYPE" == darwin* ]]; then
     launch SPECS_PATH="$DEV/specs" SANDBOX_COPIES=on SANDBOX_UID="$other" restricted ..
-    is "another_user: on a Mac the file sharing shows each its own, so nothing is refused" "0 bookstore specs" "$RC $(ls "$SETS/bookstore/1" | tr '\n' ' ' | sed 's/ $//')"
+    is "another_user: on a Mac the file sharing shows each its own, so nothing is refused" "0 bookstore specs" "$RC $(copies_in "$SETS/bookstore/1" | tr '\n' ' ' | sed 's/ $//')"
     return
   fi
   for how in SANDBOX_COPIES=on SANDBOX_COPIES=specs "--copy new"; do
@@ -1461,7 +1465,7 @@ eval "real$(declare -f _launch_copies_make)"; _launch_copies_make() { eval "real
 
   # Where no number tells one folder from another.
   world
-  in_the_launcher '_launcher_dev_ino() { return 1; }'
+  in_the_launcher '_launcher_dev_ino() { return 1; }; _ac_dev_ino() { return 1; }'
   launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/specs" restricted ..
   refused "turned_meanwhile: a system that does not say which folder it is" "ERROR: which folder $DEV/specs is cannot be told for sure" "Nothing is copied; refusing the"
   nothing_made "turned_meanwhile: and nothing is copied then"
@@ -2361,7 +2365,8 @@ case_seed_image() {
   printf ': > "%s/no-seed"; exit 5\n' "$FAKE" > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted ..
   is "seed_image: gone by the end: nothing is built, and the launch ends as its container did" "5 before" "$RC $(cat "$FAKE/built")"
-  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v '^READ-ONLY')"
+  # But that it looks, which it says after 3 s, on a busy machine.
+  is "seed_image: gone by the end: and nothing is said" "" "$(sed -n '/^READ-ONLY/,$p' "$ERR" | grep -v -e '^READ-ONLY' -e '^COPIES: looking for unfinished work in set 1')"
 
   world
   : > "$FAKE/no-seed"; : > "$FAKE/build-fails"

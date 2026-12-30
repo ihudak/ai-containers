@@ -94,7 +94,7 @@ for form in settings settings+allowlists; do
 done
 LISTS=""; shared settings; wiz "$P"$'\n'
 check "  … the path is asked for where it is not given" 'clone_ok' "rc=$rc $out"
-shared settings; wiz "" "$P"
+shared settings; usual=$SECONDS; wiz "" "$P"; usual=$(( SECONDS - usual ))
 check "  … it says which image, group and mode the settings choose" 'has "  sandbox.env chooses: image shop-image, group default, mode restricted"' "$out"
 rm -rf "${H:?}/.ai-containers/default"; rm -f "$DOT/sandbox.sh"; wiz "" "$P"
 check "  … and that a group is not there yet" 'says "The group default is not on this machine yet"' "$out"
@@ -215,8 +215,9 @@ check "  … whatever it is called: no odd name reaches the terminal" '[[ "$rc" 
 # On a disk that ignores case these are tools.d and container.env.
 BRINGS='mkdir -p .ai-containers/Tools.d; for f in Tools.d/zz.conf Container.env; do printf "x\n" > ".ai-containers/$f"; git add -f ".ai-containers/$f"; done'; shared settings; BRINGS=""; wiz "" "$P"
 check "files that are run count in letters of either case" 'says "WARNING: .ai-containers/Container.env" && command grep -q "WARNING: .ai-containers/[Tt]ools.d/zz.conf" <<<"$out"' "$out"
+# "At once" is by what a run with a usual name took: 15 s on a slow machine.
 long="$(printf 'x%.0s' {1..100000})"; shared settings; sed -i.bak "s/^IMAGE_NAME=.*/IMAGE_NAME=$long/" "$DOT/sandbox.env"; rm -f "$DOT/sandbox.env.bak"; s=$SECONDS; wiz $'\n' "$P"; s=$(( SECONDS - s ))
-check "an image name that no docker takes is refused at once, and not printed" '[[ "$rc" == 0 ]] && (( ${#out} < 5000 && s < 12 )) && says "ignoring IMAGE_NAME" && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.local.env"' "rc=$rc, $s s, ${#out} letters"
+check "an image name that no docker takes is refused at once, and not printed" '[[ "$rc" == 0 ]] && (( ${#out} < 5000 && s < usual + 10 )) && says "ignoring IMAGE_NAME" && command grep -qx "IMAGE_NAME=bookstore-ai-container" "$DOT/sandbox.local.env"' "rc=$rc, $s s, usually $usual s, ${#out} letters"
 
 # A project that is a subfolder of its repository: the .git further up says what git has.
 newworld; P="$W/mono/bookstore"; DOT="$P/.ai-containers"; mkdir -p "$DOT/allowlist-cidrs.d"; git init -q "$W/mono"

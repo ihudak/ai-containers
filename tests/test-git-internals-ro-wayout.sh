@@ -115,6 +115,72 @@ for k in junk link fifo dir nul; do
   ( exec 3<>"$D/commondir" ) 2>/dev/null; rm -rf "$R" "$TMP/co-wo177"
 done
 
+# ── G358: below .git/modules a place says nothing of what lies there ─────────
+# git names a submodule's git directory by its name, which is its path unless somebody says otherwise (in
+# .gitmodules, so an agent can: a/.git/worktrees/lib is one that git takes), so one in a folder worktrees
+# (foo/worktrees/lib, or a submodule of a submodule) has it where a linked
+# worktree of the submodule above would have its own. ../.. written into that one
+# has git take the folder above for the repository, a plain folder that the agent
+# can have filled: then git status on the host ran what its config names. And
+# `rm commondir` in a worktree's has git read the config beside it. So no command
+# is printed there, for any of the two, and the text does not go by what is there.
+S358="$TMP/s358"; rm -rf "$S358"; mkdir -p "$S358"
+gf() { "${G[@]}" -c protocol.file.allow=always "$@"; }
+{ for r358 in lib sub; do "${G[@]}" init -q "$S358/$r358" && "${G[@]}" -C "$S358/$r358" commit -q --allow-empty -m i || exit 1; done
+  gf -C "$S358/sub" submodule add -q "$S358/lib" worktrees/lib && "${G[@]}" -C "$S358/sub" commit -qm s; } >/dev/null 2>&1 \
+  || { printf 'SCAFFOLD-FAILED: G358\n'; exit 1; }
+for w358 in foo/worktrees/lib a/modules/worktrees/lib a/.git/worktrees/lib; do
+  R="$PROJ/wo358"; rm -rf "$R"; D="$R/.git/modules/$w358"; up358="${D%/worktrees/lib}"
+  case "$w358" in
+    foo/*) set -- "$S358/lib" foo/worktrees/lib foo/worktrees/lib foo/worktrees/lib ;;
+    a/.git/*) set -- "$S358/lib" plain plain "$w358" ;;
+    *) set -- "$S358/sub" a a/worktrees/lib a ;;
+  esac
+  { "${G[@]}" init -q "$R" && gf -C "$R" submodule add -q --name "$4" "$1" "$2" && "${G[@]}" -C "$R" commit -qm s && gf -C "$R" submodule update -q --init --recursive; } >/dev/null 2>&1
+  CO="$R/$3"; [[ -f "$D/HEAD" && -f "$CO/.git" ]] || { printf 'SCAFFOLD-FAILED: G358 %s\n' "$w358"; exit 1; }
+  for k in junk link dir; do
+    mkdir -p "$up358/refs"; plant "$up358" "$D"; [[ -e "$up358/HEAD" ]] || cp "$D/HEAD" "$up358/HEAD"; spoil "$k" "$D"
+    launch_timed 120 ..
+    refused && has "ERROR: $D/commondir $(says "$k")" && ! has '(cd -P -- ' && ! has 'rmdir ' && clean \
+      && has "a submodule with worktrees in its name, or a linked worktree of a submodule." \
+      && has "Run no git in this whole repository" && has "commondir names the folder whose config and hooks/ git took" && has "config.worktree beside it." \
+      && has "ls -ld $D/commondir $D/config.worktree $D/config $up358/config" \
+      && pass "G358 $w358 below .git/modules ($k): both that it can be are named, and no command is printed" \
+      || fail "G358 $w358, $k ($(why))"
+    follow; quiet "$CO" >/dev/null; [[ "$(gst "$CO")$(gst "$R")" != *FSMON-RAN* ]] && pass "G358 …and whoever does what is printed runs nothing of the agent's ($k)" \
+      || fail "G358 …the planted config was read ($k)"
+    rm -rf "$D/commondir"
+  done
+  # ../.. is what git writes for a linked worktree, and in a submodule's it is not: refused for what the
+  # folder above lacks. Then nobody is told to keep it, or to make that folder whole.
+  rm -rf "$up358/objects"; printf '../..\n' > "$D/commondir"
+  launch_timed 120 ..
+  refused && has "which is no repository's own git directory" && has "or a linked worktree of a submodule." && ! has "Do not remove" && ! has "put them back" && ! has '(cd -P -- ' \
+    && pass "G358 $w358 with ../.. in it: the same is said" || fail "G358 $w358 with ../.. in it ($(why))"
+  rm -f "$D/commondir"
+done
+rm -rf "$PROJ/wo358"
+# A bare repository in a folder of that name has its linked worktrees at such a place, too: nobody can tell
+# without looking into it, so that is named as well.
+B358="$PROJ/modules/b.git"; mkdir -p "$PROJ/modules"
+{ "${G[@]}" clone -q --bare "$S358/lib" "$B358" && "${G[@]}" -C "$B358" worktree add -q "$TMP/co358" -b w; } >/dev/null 2>&1 || { printf 'SCAFFOLD-FAILED: G358 bare\n'; exit 1; }
+spoil junk "$B358/worktrees/co358"; launch_timed 120 ..
+refused && has "or a linked worktree of a submodule, or one of a repository that lies in a folder named modules." && ! has '(cd -P -- ' \
+  && pass "G358 a linked worktree of a bare repository in a folder named modules: that is named too" || fail "G358 bare, in modules ($(why))"
+rm -rf "$PROJ/modules" "$TMP/co358" "$S358"
+# The same for a repository of its own below such a folder: a separate git directory's submodule can have .git
+# in its name, and lies just so.
+rm -rf "$PROJ/modules"; mkdir -p "$PROJ/modules/app"
+{ "${G[@]}" init -q "$PROJ/modules/app" && "${G[@]}" -C "$PROJ/modules/app" commit -q --allow-empty -m i && "${G[@]}" -C "$PROJ/modules/app" worktree add -q "$TMP/co358" -b w; } >/dev/null 2>&1 || { printf 'SCAFFOLD-FAILED: G358 app\n'; exit 1; }
+spoil junk "$PROJ/modules/app/.git/worktrees/co358"; launch_timed 120 ..
+refused && ! has '(cd -P -- ' && has "or one of a repository that lies in a folder named modules." && pass "G358 a repository in a folder named modules: no command, and that is named" || fail "G358 app in modules ($(why))"
+rm -rf "$PROJ/modules" "$TMP/co358"
+# A linked worktree has submodules of its own, with the same names.
+mk wo358; "${G[@]}" -C "$R" -c protocol.file.allow=always submodule add -q --name a/.git/worktrees/lib "$R" plain >/dev/null 2>&1 || true
+D358="$D/modules/a/.git/worktrees/lib"; mkdir -p "$D358" "$D/modules/a/.git"; cp -R "$R/.git/objects" "$R/.git/refs" "$R/.git/HEAD" "$R/.git/config" "$D358/"; spoil junk "$D358"; launch_timed 120 ..
+refused && has "$D358/commondir" && ! has '(cd -P -- ' && pass "G358 a linked worktree's submodule with .git in its name: no command" || fail "G358 a linked worktree's submodule ($(why))"
+rm -rf "$R" "$TMP/co-wo358"
+
 # ── G178: a link swapped in for the directory is not followed ───────────────
 # A container still running on the tree can replace the directory the command
 # names with a link, here to the repository's own git directory: the command

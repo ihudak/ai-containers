@@ -134,12 +134,21 @@ if [[ "${1:-}" == --inside ]]; then
   }
   [[ "$say" != 3 ]] || shut_in || no "it does not keep a program from ending others"
   git --version >/dev/null 2>&1 || no "git does not start inside"
-  # What the repository names elsewhere has to be the folder that was looked at outside: a link can
-  # have taken its place before docker went there. The wall's own folder is the first in that list,
-  # and says whether these numbers are the same in here at all.
-  if [[ -s "${own%/own}/seen" ]]; then
+  # What is shown has to be what was looked at outside: a link can have taken its place before docker
+  # went there. The wall's own folder is the first in that list, and says whether these numbers are
+  # the same in here at all. See noted().
+  if [[ "$say" != 3 ]]; then
+    [[ -s "${own%/own}/seen" ]] || no "there is no list of what was looked at outside"
+    numbers_hold=""
     while LC_ALL=C IFS= read -r -d '' line; do
-      [[ "$(stat -c %d:%i -- "${line#* }" 2>/dev/null)" == "${line%% *}" ]] || no "what the repository names elsewhere is not what it was"
+      kind="${line%% *}" line="${line#* }" same=""
+      [[ "$(stat -L -c %d:%i -- "${line#* }" 2>/dev/null)" != "${line%% *}" ]] || same=1
+      case "$kind$same" in
+        own1) numbers_hold=1 ;;
+        own|work1|beside1) ;;
+        work) [[ -z "$numbers_hold" ]] || no "what is to be copied is another folder than a moment ago$( [[ "$(uname -r)" != *icrosoft* ]] || printf ' (if it stays so with Docker Desktop, restart that: it can still show what a link led to that was there before)' )" ;;
+        *) no "what is shown beside it is not what it was" ;;
+      esac
     done < "${own%/own}/seen"
     line=""
   fi
@@ -244,6 +253,7 @@ fi
 usage() {
   cat <<'USAGE'
 Usage: copy-wall.sh --from <folder> --write <path>… [--hide <folder>] [--label <label>]… -- <program> [<argument>…]
+       copy-wall.sh … --script <name>.sh [--here-id '<n> <n>'] -- [<argument>…]
 
 Runs the program so that it can write only to each <path>, a folder that is there and no
 link, and to a temporary folder of its own, and has no network. All paths are absolute.
@@ -253,6 +263,10 @@ link, and to a temporary folder of its own, and has no network. All paths are ab
   --hide <folder>  closed for the usual ways of reading, as the usual places of keys are, but
                    for what is named by the others: a help, not to be counted on
   --label <label>  for the container, on Linux
+  --script <name>  the program is this script, which stands beside this one, and is taken out of that
+                   folder as this one is: see RUN
+  --here-id '<n> <n>'  the device and inode of the folder that this one stands in, from whoever has
+                   held it for longer. Another one: nothing is started
 
 Exit status: the program's, but
              1    also where the wall cannot be put up now, where docker ended the
@@ -268,25 +282,32 @@ USAGE
 cannot() { printf '%s\n%s\n' "$1" "$2" >&2; exit 125; }     # <what is missing> <what to do>
 later() { printf 'ERROR: there is no wall around the copying now: %s. %s\n' "$1" "${2:-Try again.}" >&2; exit 1; }
 
-FROM="" HIDE="" WRITE=() LABELS=() odd=""
+FROM="" HIDE="" WRITE=() LABELS=() SCRIPT="" ASKED_ID="" odd=""
 while (( $# > 0 )); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --from|--write|--hide|--label)
+    --from|--write|--hide|--label|--script|--here-id)
       (( $# > 1 )) || { odd=1; break; }
-      case "$1" in --from) FROM="$2" ;; --hide) HIDE="$2" ;; --write) WRITE+=("$2") ;; *) LABELS+=(--label "$2") ;; esac
+      case "$1" in
+        --from) FROM="$2" ;; --hide) HIDE="$2" ;; --write) WRITE+=("$2") ;; --label) LABELS+=(--label "$2") ;;
+        --script) SCRIPT="$2"; [[ "$2" =~ ^[a-z][a-z-]*\.sh$ ]] || odd=1 ;;
+        *) ASKED_ID="$2"; [[ "$2" =~ ^[0-9]+\ [0-9]+$ ]] || odd=1 ;;
+      esac
       shift 2 ;;
     --) shift; break ;;
     *) odd=1; break ;;
   esac
 done
-[[ -z "$odd" ]] && (( $# > 0 && ${#WRITE[@]} > 0 )) || odd=1
+[[ -z "$odd" && ( -n "$SCRIPT" || $# -gt 0 ) ]] && (( ${#WRITE[@]} > 0 )) || odd=1
 for path in "$FROM" "${HIDE:-/none}" "${WRITE[@]}"; do [[ "$path" == /?* && "$path/" != */../* ]] || odd=1; done
 for path in "${WRITE[@]}"; do [[ -d "$path" && ! -L "${path%/}" ]] || odd=1; done
 
 here=.; [[ "${BASH_SOURCE[0]}" != */* ]] || here="${BASH_SOURCE[0]%/*}"
-here="$(cd -P -- "$here/" && pwd -P)"
-self="$here/${BASH_SOURCE[0]##*/}"
+# Its device and inode from here on. That is the lesser thing: whoever put another folder there before has
+# had this very script run. Who has held it for longer says so with --here-id. The system's own
+# stat, since the PATH is not looked through yet.
+cd -P -- "$here/" || exit 1
+here="$(pwd -P)" HERE_ID="$(command -p stat -c '%d %i' . 2>/dev/null || command -p stat -f '%d %i' . 2>/dev/null)"
 # As copy-make.sh does it, which says why: no program and no temporary file from in there.
 # Relative folders in the PATH lead nowhere from here on.
 cd / || exit 1
@@ -302,9 +323,13 @@ export PATH
 # Not OSTYPE, which bash takes from its caller's variables where it is set there.
 SYSTEM="$(uname -s)"
 
-# What it has to say of sandbox.env the launcher has said.
+# What it has to say of sandbox.env the launcher has said. This one runs on the host, so it is taken out of
+# the folder that this script stands in, which has to be the one from whoever has held it for longer.
+cd -P -- "$here/" && [[ -n "$HERE_ID" && "$(stat -c '%d %i' . 2>/dev/null || stat -f '%d %i' . 2>/dev/null)" == "$HERE_ID" && ( -n "$odd" || -z "$ASKED_ID" || "$ASKED_ID" == "$HERE_ID" ) ]] \
+  || { printf 'ERROR: %s is another folder than the one this launch started from, or the system does not say which it is. See what stands there before you try again.\n' "${here//[[:cntrl:]]/?}" >&2; exit 1; }
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
-source "$here/sandbox-common.sh" 2>/dev/null
+source ./sandbox-common.sh 2>/dev/null
+cd / || exit 1
 [[ -z "$odd" ]] || { usage >&2; exit 2; }
 shopt -s nullglob dotglob
 
@@ -379,8 +404,45 @@ included() {
   done < <(git config --global --includes --show-origin -z --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
 }
 
+# unlisted <variable>: the user's own list of what git ignores, where it holds something and was not
+# shown inside. git says nothing there, and what only that list names then counts as a file that is
+# neither tracked nor ignored, which no copy has. Only a list that the user's own files of settings name,
+# as in settings_files(): what an included one names can be an agent's word, and it would be printed. So of a
+# list that comes by an include nothing is said. Whether it was shown the mounts of the last run tell
+# (START), not what was asked for: a folder can be mounted in pieces, or go without. 1 where there is
+# nothing to say.
+unlisted() {
+  local -n _un_out="$1"
+  local file="" real="" one="" at best="" shown="" named="" mount='^type=(bind|tmpfs),("source=(.*)",)?"destination=(.*)",[^"]*$'
+  # The later of these counts, as for git itself; git config --global would read one of the two alone.
+  local -a own=(--file "${XDG_CONFIG_HOME:-$HOME/.config}/git/config" --file "$HOME/.gitconfig")
+  [[ -z "${GIT_CONFIG_GLOBAL:-}" ]] || own=(--file "$GIT_CONFIG_GLOBAL")
+  [[ -n "${GIT_CONFIG_NOSYSTEM:-}" ]] || own=(--system "" "${own[@]}")
+  set -- "${own[@]}"
+  while (( $# > 0 )); do
+    one="$(cd / && GIT_DIR=/dev/null git config "$1" ${2:+"$2"} --no-includes --type=path --get core.excludesfile 2>/dev/null && printf .)" && file="${one%$'\n'.}" named=1
+    shift 2
+  done
+  # Set to nothing it is no list, and not git's usual one either.
+  [[ -n "$named" ]] || file="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
+  [[ "$file" == /* && -s "$file" ]] && physical "$file" real && [[ -f "$real" ]] || return 1
+  if [[ "$SYSTEM" == Darwin ]]; then within "$real" ${SHUT[@]+"${SHUT[@]}"} || return 1
+  else
+    for one in ${START[@]+"${START[@]}"}; do
+      [[ "$one" =~ $mount ]] || continue
+      at="${BASH_REMATCH[4]//\"\"/\"}"
+      within "$real" "$at" && (( ${#at} >= ${#best} )) || continue
+      best="$at" shown=""
+      [[ "${BASH_REMATCH[1]}" != bind || "${BASH_REMATCH[3]}" == "$OWN/nothing" ]] || shown=1
+    done
+    [[ -z "$shown" ]] || return 1
+  fi
+  _un_out="$file"
+}
+
 # ── The temporary folder, and the end ────────────────────────────────────────
 # own/      the program's, and all of it that it can write to
+# run/      what runs inside, taken out of the launcher's folder: see RUN
 # closed/   empty; nothing.  an empty file, in the place of one that is closed
 # life, said  the pipes, in and out
 # out, err  what came from inside, passed on when it is over
@@ -408,6 +470,8 @@ leave() {
   # be at it.
   for (( i = 0; i < 20; i++ )); do
     rm -f -- "${OWN:?}"/{life,said,out,err,jobs,nothing,seen,seccomp.json,closed/probe}
+    # In there nothing from inside could write.
+    [[ ! -d "$OWN/run" ]] || rm -rf -- "${OWN:?}/run"
     emptied "$OWN/own"
     rmdir "$OWN/closed"
     ! rmdir "$OWN" || break
@@ -437,7 +501,16 @@ base=""
 physical "${TMPDIR:-/tmp}" base && [[ -d "$base" ]] || later "there is no folder for temporary files: $(_ac_term "${TMPDIR:-/tmp}")" "Name another one with TMPDIR."
 OWN="${base%/}/copy-wall.$$.$SRANDOM"
 mkdir -m 700 -- "$OWN" 2>/dev/null || { OWN=""; later "no temporary folder can be made in $(_ac_term "$base")" "Name another one with TMPDIR."; }
-mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" || later "nothing can be written in $(_ac_term "$base")" "Name another one with TMPDIR."
+mkdir -m 700 "$OWN/own" "$OWN/closed" "$OWN/run" && : > "$OWN/nothing" && : > "$OWN/err" || later "nothing can be written in $(_ac_term "$base")" "Name another one with TMPDIR."
+
+# RUN: what runs inside takes these files beside it, and this script and SCRIPT go with them. Nothing inside
+# comes from the launcher's folder itself: see _ac_take. Whoever could put another one there would say what
+# is copied, and whether this wall holds.
+RUN=(sandbox-common.sh bash-floor.sh tools-lib.sh)
+SELF="${BASH_SOURCE[0]##*/}"
+odd="$(_ac_take "$here" "$HERE_ID" "$OWN/run" "$SELF" "${RUN[@]}" ${SCRIPT:+"$SCRIPT"})" \
+  || later "what is to run inside cannot be taken. $(_ac_term "$odd")" "./sync-to-projects.sh puts the launcher's files back."
+[[ -z "$SCRIPT" ]] || set -- "$BASH" "$OWN/run/$SCRIPT" "$@"
 
 # ── macOS ────────────────────────────────────────────────────────────────────
 
@@ -453,7 +526,6 @@ mkdir -m 700 "$OWN/own" "$OWN/closed" && : > "$OWN/nothing" && : > "$OWN/err" ||
 # the machine is started anew. A later rule counts before an earlier one.
 wall_macos() {
   local i name path rules
-  local -a open=(FROM HERE)
   rules='(version 1)(deny default)
 (allow file-read*)
 (deny file-clone)(allow file-clone (vnode-type REGULAR-FILE))
@@ -471,25 +543,23 @@ wall_macos() {
   (sysctl-name "kern.usrstack64"))
 (deny ipc-sysv*)
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.bsd.dirhelper"))'
-  START=(/usr/bin/sandbox-exec -D "OWN=$OWN/own" -D "FROM=$FROM" -D "HERE=$here")
+  START=(/usr/bin/sandbox-exec -D "OWN=$OWN/own" -D "RUN=$OWN/run" -D "FROM=$FROM")
   for i in "${!SHUT[@]}"; do START+=(-D "SHUT$i=${SHUT[i]}"); rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
-  # What is at work lies in a folder that is closed: it is open then, but for what is closed in it
-  # in turn, and of the two the outer one comes first. The way there can be gone, no more.
-  ! within "$FROM" "$here" || open=(HERE FROM)
-  for name in "${open[@]}"; do
-    path="$FROM"; [[ "$name" == FROM ]] || path="$here"
-    within "$path" ${SHUT[@]+"${SHUT[@]}"} || continue
-    rules+="(allow file-read* (subpath (param \"$name\")))"
-    for i in "${!SHUT[@]}"; do [[ "${SHUT[i]}" != "$path"/* ]] || rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
-  done
+  # What is copied lies in a folder that is closed: it is open then, but for what is closed in it
+  # in turn. The way there can be gone, no more.
+  if within "$FROM" ${SHUT[@]+"${SHUT[@]}"}; then
+    rules+='(allow file-read* (subpath (param "FROM")))'
+    for i in "${!SHUT[@]}"; do [[ "${SHUT[i]}" != "$FROM"/* ]] || rules+="(deny file-read* (subpath (param \"SHUT$i\")))"; done
+  fi
   i=0
-  for path in "$FROM" "$here" "${WRITE[@]}"; do
+  for path in "$FROM" "$OWN/run" "${WRITE[@]}"; do
     while within "$path" ${SHUT[@]+"${SHUT[@]}"}; do
       START+=(-D "WAY$i=$path"); rules+="(allow file-read-metadata (literal (param \"WAY$i\")))"
       i=$(( i + 1 )) path="${path%/*}"
     done
   done
   rules+='(allow file-read* file-write* (subpath (param "OWN")))(deny file-write-unlink (literal (param "OWN")))'
+  rules+='(allow file-read* (subpath (param "RUN")))'
   for i in "${!WRITE[@]}"; do
     START+=(-D "WRITE$i=${WRITE[i]}")
     # The folder itself stays, as a container's mount does.
@@ -542,7 +612,8 @@ windows() {
   physical "$FROM" real && of_windows "$real" || return 0
   for at in "$real" "$real"/*/ "$real"/Users/*/; do
     at="${at%/}"
-    [[ ! -L "$at" && -e "$at/NTUSER.DAT" ]] || continue       # a link to one is not that one
+    # A link to one is not that one, nor what lies behind one that is called Users.
+    [[ ! -L "$at" && -e "$at/NTUSER.DAT" && ( "$at" != "$real"/Users/* || ! -L "$real/Users" ) ]] || continue
     printf 'ERROR: %s has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of %s. If it is no such home, remove that file. Else put the repository into a folder of its own, and launch there\n' \
       "$(_ac_term "$at")" "$(_ac_term "$real")" >&2
     exit 1
@@ -650,6 +721,34 @@ a_key() {
   done
   return 1
 }
+# held <folder> [<file in it>]: device and inode, asked while the folder is held, if it is there at that
+# very path. SEEN has what must be the same inside: "work" for what is copied, without which there is
+# nothing to do, "beside" for what can be left out.
+SEEN=()
+held() {
+  ( cd -P -- "$1" && [[ "$(env pwd -P && printf .)" == "$1"$'\n.' ]] && [[ -z "${2:-}" || ( -f "./$2" && ! -L "./$2" ) ]] && stat -c %d:%i -- "./${2:-}" ) 2>/dev/null
+}
+# noted [<anything>]: writes that for the look inside, with it without what can be left out. Without
+# the whole list nothing is started.
+noted() {
+  local entry
+  local -a list=("own $(stat -c %d:%i -- "$OWN") $OWN")
+  for entry in ${SEEN[@]+"${SEEN[@]}"}; do [[ -n "${1:-}" && "$entry" != work* ]] || list+=("$entry"); done
+  { printf '%s\0' "${list[@]}" > "$OWN/seen"; } 2>/dev/null || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
+}
+# settings: in WSL many a ~/.gitconfig leads to that of Windows: that file, and not what lies beside it.
+# Docker gets the place that was looked at, since a link can lead elsewhere by then.
+settings() {
+  local entry file="" path id
+  [[ -n "$WSL" ]] || return 0
+  while LC_ALL=C IFS= read -r -d '' entry; do
+    [[ "$entry" == /* ]] && physical "$entry" file && [[ "$file" == /*/* && -f "$file" ]] && of_windows "$file" && ! again "$file" \
+      && ! a_key "$file" && ! within "$file" ${SHUT[@]+"${SHUT[@]}"} && id="$(held "${file%/*}" "${file##*/}")" && [[ "$id" == *:* ]] || continue
+    for path in "$entry" "$file"; do
+      within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || { mount_ro "$path" "$file"; SEEN+=("beside $id $path"); }
+    done
+  done < <(settings_files)
+}
 # mounts <program> [<argument>…]: what there is inside: the system, what the user's PATH and
 # home name, and what a repository can lie in. Not /run and not /var, where a system keeps
 # what is going on, nor another user's home, nor in WSL what is of Windows, but for what is
@@ -665,8 +764,8 @@ mounts() {
         show "$folder" ;;
     esac
   done
-  show "$HOME"; show "$here"; show "$FROM"
-  for path in "$@"; do [[ "$path" != /*/* || ! -f "$path" ]] || show "${path%/*}"; done
+  show "$HOME"; show "$FROM"
+  for path in "$@"; do [[ "$path" != /*/* || ! -f "$path" || "$path" == "$OWN"/* ]] || show "${path%/*}"; done
   for path in "${GIT_CONFIG_GLOBAL:-}" "${GIT_CONFIG_SYSTEM:-}"; do
     [[ "$path" == /*/* ]] && physical "${path%/*}" folder && ! of_windows "$folder" || continue
     show "${path%/*}"
@@ -682,31 +781,30 @@ mounts() {
       show "$path"
     done
   done
-  # In WSL many a ~/.gitconfig leads to that of Windows: that file, and not what lies beside it.
-  # Docker gets the place that was looked at, since a link can lead elsewhere by then.
-  [[ -z "$WSL" ]] || while LC_ALL=C IFS= read -r -d '' entry; do
-    [[ "$entry" == /* ]] && physical "$entry" folder && [[ -f "$folder" ]] && of_windows "$folder" && ! again "$folder" \
-      && ! a_key "$folder" && ! within "$folder" ${SHUT[@]+"${SHUT[@]}"} || continue
-    for path in "$entry" "$folder"; do within "$path" ${SHOWN[@]+"${SHOWN[@]}"} || mount_ro "$path" "$folder"; done
-  done < <(settings_files)
   covered
   # On top of that what is at work in there.
-  for path in "$FROM" "$here"; do ! within "$path" ${SHUT[@]+"${SHUT[@]}"} || mount_ro "$path"; done
+  ! within "$FROM" ${SHUT[@]+"${SHUT[@]}"} || mount_ro "$FROM"
   mount_ro "$OWN"; mounted "$OWN/own"
   for path in "${WRITE[@]}"; do mounted "$path"; done
 }
-# pointed: fills POINTED with the mounts of what the repository names elsewhere: the rest of a linked
-# worktree or a submodule. An agent can have written that, so it is read as text, and nothing of
-# /run, nothing that is closed, and nothing that does not look like a git directory is among it.
-# It is held while it is looked at, and noted in seen for the look inside. Where docker does not
-# like it, or it is another one by then, the wall is built without it.
-#   Of all that only what mounts() has not in AT already, since docker takes no place twice:
-# covered() goes through every folder that is shown, the home among them.
-#   UNSEEN is the repository where it is not shown, for whoever wonders at the end.
+# beside: fills POINTED with the mounts of what can be left out, where docker does not like it or it is
+# another one by then: the files of settings(), and what pointed() finds. Only what mounts() has not in
+# AT already, since docker takes no place twice: covered() goes through every folder that is shown.
 POINTED=() POINTED_AT="" UNSEEN=""
-pointed() {
-  local path line="" real="" id=""
+beside() {
+  local path
   local -A had=()
+  for path in "${!AT[@]}"; do had["$path"]=1; done
+  local -A AT=()
+  settings; pointed; covered
+  for path in "${!AT[@]}"; do [[ -n "${had["$path"]:-}" ]] || POINTED+=(--mount "${AT["$path"]}"); done
+}
+# pointed: what the repository names elsewhere: the rest of a linked worktree or a submodule. An agent
+# can have written that, so it is read as text, and nothing of /run, nothing that is closed, and
+# nothing that does not look like a git directory is among it. It is held while it is looked at.
+#   UNSEEN is the repository where it is not shown, for whoever wonders at the end.
+pointed() {
+  local line="" real="" id=""
   [[ -f "$FROM/.git" ]] && LC_ALL=C IFS= read -r line < <(head -c 4200 -- "$FROM/.git" 2>/dev/null)
   [[ "$line" == 'gitdir: '* ]] || return 0
   line="${line#gitdir: }"; [[ "$line" == /* ]] || line="$FROM/$line"
@@ -718,20 +816,15 @@ pointed() {
   ! within "$real" ${SHOWN[@]+"${SHOWN[@]}"} || within "$real" ${SHUT[@]+"${SHUT[@]}"} || return 0
   UNSEEN="$real"
   ! within "$real" /run /var/run ${SHUT[@]+"${SHUT[@]}"} && ! again "$real" && ! within "$docker_root" "$real" && _mount_representable ":$real" ":$real" || return 0
-  id="$(cd -P -- "$real" 2>/dev/null && [[ "$(/bin/pwd -P)" == "$real" && ( -e HEAD || -L HEAD ) && -d objects ]] && stat -c %d:%i . 2>/dev/null)" && [[ "$id" == *:* ]] || return 0
-  for path in "${!AT[@]}"; do had["$path"]=1; done
-  local -A AT=()
+  id="$(cd -P -- "$real" 2>/dev/null && [[ "$(env pwd -P)" == "$real" && ( -e HEAD || -L HEAD ) && -d objects ]] && stat -c %d:%i . 2>/dev/null)" && [[ "$id" == *:* ]] || return 0
   # Not by show(), which would follow the path once more, and mount where it leads by then as well.
   SHOWN+=("$real") IS+=("$real"); mount_ro "$real"
-  covered
-  for path in "${!AT[@]}"; do [[ -n "${had["$path"]:-}" ]] || POINTED+=(--mount "${AT["$path"]}"); done
-  printf '%s %s\0' "$(stat -c %d:%i -- "$OWN")" "$OWN" "$id" "$real" > "$OWN/seen" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
-  POINTED_AT="$real" UNSEEN=""
+  SEEN+=("beside $id $real") POINTED_AT="$real" UNSEEN=""
 }
 # wall_linux <program> [<argument>…]. What docker says of itself tells whether it can be done
 # on this machine at all, and only that is status 125: never the words of an error.
 wall_linux() {
-  local docker_root image id facts client server kernel where mem="${REPO_HELPER_MEMORY:-4g}"
+  local docker_root image id path real="" facts client server kernel where mem="${REPO_HELPER_MEMORY:-4g}"
   local -a run=() rest=() inside=()
   local newer="It takes Docker 25 and Linux 5.12, or newer."
   command -v docker >/dev/null 2>&1 || later "there is no docker here" "Install it; a launch needs it as well."
@@ -761,7 +854,16 @@ wall_linux() {
   if [[ "$kernel" == *icrosoft* ]]; then WSL=1; windows; fi
   seccomp > "$OWN/seccomp.json" || later "nothing can be written in $(_ac_term "$base")" "Name another folder with TMPDIR."
   VARS="$(vars_in; umask -p)"
-  mounts "$@"; handed inside; pointed
+  # Before anything of it is mounted.
+  # Such a folder is mounted in pieces, without that one, and is another one inside.
+  if physical "$FROM" real && within "$docker_root" "$real"; then
+    printf 'ERROR: docker keeps its own data in %s, which lies in the folder that is to be copied. What makes a copy gets nothing of that to see, so there is no copy. Put the repository, or the data of docker, elsewhere\n' "$(_ac_term "$docker_root")" >&2
+    exit 1
+  fi
+  physical "$FROM" real && id="$(held "$real")" && [[ "$id" == *:* ]] || later "$(_ac_term "$FROM") is another folder than a moment ago, or cannot be entered"
+  SEEN+=("work $id $FROM"); [[ "$FROM" == "$real" ]] || SEEN+=("work $id $real")
+  mounts "$@"; handed inside; beside
+  noted
   for id in $(id -G); do rest+=(--group-add "$id"); done
   # Root without these could not read what is somebody else's, as it can outside.
   [[ "$(id -u)" != 0 ]] || rest+=(--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID)
@@ -800,7 +902,7 @@ if [[ "$SYSTEM" == Darwin ]]; then
   exec {SENTRY}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _)
   OUTSIDE="$! $$"
 fi
-inside=("$self" --inside "$say" "$word" "$OUTSIDE" "${CLOSED[@]}" -- "$@")
+inside=("$OWN/run/$SELF" --inside "$say" "$word" "$OUTSIDE" "${CLOSED[@]}" -- "$@")
 [[ "$SYSTEM" != Darwin ]] || inside=("$BASH" "${inside[@]}")
 if [[ -n "$BOX" ]]; then
   exec {GUARD}> >(trap '' HUP INT TERM; exec >/dev/null 2>&1; read -r _ || timeout 20 docker kill "$BOX")
@@ -921,7 +1023,7 @@ through
 [[ -n "$GO$STOP" || -z "$BOX" ]] || through
 if [[ -z "$GO$STOP" && ${#POINTED[@]} -gt 0 ]]; then
   START=("${WITHOUT[@]}") UNSEEN="$POINTED_AT"
-  rm -f -- "${OWN:?}/seen"
+  noted without
   through
 fi
 
@@ -936,19 +1038,22 @@ fi
 # passed_on <file>: what the program said, with a mark, so that none of it looks like the
 # launcher's own. It can have made the file as long as it likes, and of any bytes.
 passed_on() {
-  local i
+  local i said
   local -a lines=()
   mapfile -t lines < <(head -c 1000000 "$1" | LC_ALL=C tr -d '\000')
   for i in "${!lines[@]}"; do
     if (( ${#lines[@]} > 200 && i >= 100 && i < ${#lines[@]} - 100 )); then
       (( i > 100 )) || printf '  | (%s more lines are left out)\n' "$(( ${#lines[@]} - 200 ))"
-    else printf '  | %s\n' "$(_ac_term "${lines[i]:0:2000}")"; fi
+    # Where a script inside names itself, the user's is meant.
+    else said="${lines[i]:0:2000}"; printf '  | %s\n' "$(_ac_term "${said//"$OWN/run/"/"$here/"}")"; fi
   done
 }
 # Whoever started this can be gone. What it ends with has to come out all the same.
 trap '' PIPE
 [[ -z "$missed" ]] || printf 'NOTE: your git configuration includes %s, which is closed to what makes a copy, since logins are usual there: its settings do not count in the copying\n' "$missed" >&2
 [[ -z "$UNSEEN" || "$rc" == 0 ]] || printf 'NOTE: what makes the copy is not shown %s, where the repository of this folder is: nothing of /run and of the usual places of logins is shown to it, and nothing that does not look like a git directory. A clone in another place can be copied\n' "$(_ac_term "$UNSEEN")" >&2
+[[ "$rc" != 0 || " $* " == *' --no-ignored '* ]] || ! unlisted path \
+  || printf 'NOTE: your own list of what git ignores is in %s, which is not shown to what makes a copy. Files that only this list names, a .env perhaps, are not in the copy; they are where the same lines stand in info/exclude in the git directory of the original\n' "$(_ac_term "$path")" >&2
 passed_on "$OWN/err" >&2
 passed_on "$OWN/out"
 if [[ -n "$LATE" && "$rc" != 0 ]]; then

@@ -278,9 +278,11 @@ fresh "$PJ"; PATH="$TMP/no-mktemp:$PATH" wiz "$H0" "$ANS"
   && pass "no temporary directory stops the run" || fail "no temporary directory stops the run (rc=$rc): $out"
 
 # A `cat` that fails on one source only: the copy of sandbox.env, or of
-# sandbox.local.env, that a re-init backs up (from its temporary directory).
+# sandbox.local.env, that a re-init backs up (from its temporary directory). A Mac's `mktemp -d`
+# goes past TMPDIR, so one that is asked for no place gets this one.
 CS="$TMP/cat-shim" WT="$TMP/wt"; mkdir -p "$CS" "$WT"
 printf '#!/bin/sh\ncase "$1" in $CAT_FAIL) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v cat)" > "$CS/cat"; chmod +x "$CS/cat"
+printf '#!/bin/sh\n[ "$*" != -d ] || exec "%s" -d "%s/tmp.XXXXXX"\nexec "%s" "$@"\n' "$(command -v mktemp)" "$WT" "$(command -v mktemp)" > "$CS/mktemp"; chmod +x "$CS/mktemp"
 fresh "$PJ"; wiz "$H0" "$ANS"
 [[ $rc -eq 0 ]] || { fail "the first init of $PJ exits 0 (rc=$rc): $out"; printf '%d failure(s)\n' "$fails"; exit 1; }
 reinit "$PJ" ""; PATH="$CS:$PATH" CAT_FAIL="$WT/*/sandbox.env" WIZ_TMPDIR="$WT" wiz "$H0" "$ANS"

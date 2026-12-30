@@ -19,8 +19,15 @@ trap 'exit 1' USR1
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
 source "${_here}/sandbox-common.sh"
+# The folder this launch started from, by which copies-lib.sh knows it later. Nothing to say where it
+# cannot be told: only what copies need is refused then.
+_here_id="$(_ac_dev_ino "$_here/." || true)"
 # shellcheck source=host-preflight.sh
 source "${_here}/host-preflight.sh"
+# What copies need, also where there are none in the end: later in a launch another folder can stand at this
+# path. An engine of before has no such file.
+# shellcheck source=SCRIPTDIR/copies-lib.sh
+[[ ! -f "${_here}/copies-lib.sh" ]] || source "${_here}/copies-lib.sh"
 # shellcheck source=version.sh
 # Sourced HERE and not from sandbox-common.sh: several test fixtures copy a
 # hand-picked set of engine files into an isolated tree, and a new hard
@@ -4043,8 +4050,8 @@ _cd_own() {
 # built from a few fixed parts, chosen by WHERE the directory lies and by which
 # check failed, never by what is in it, each safe if what it says of the
 # directory is true, which you know and the launcher cannot:
-#   - where git keeps a linked worktree's directory (worktrees/<name>), ../.. is
-#     written back, never removed: git then reads the config of the directory it
+#   - where git keeps a linked worktree's directory (worktrees/<name>), but not
+#     below a modules/ (_cd_in_modules), ../.. is written back, never removed: git then reads the config of the directory it
 #     names, which the next launch holds to _git_cd_check()'s rule;
 #   - elsewhere git writes no commondir, and it is removed: the directory is
 #     then what it was without one, which the agent could make it whenever it
@@ -4061,6 +4068,35 @@ _cd_own() {
 # Not .git/modules/worktrees/<name>: that is the git directory of a submodule in
 # a folder worktrees, since .git/modules is no repository that could have one.
 _cd_wt_loc() { local _wl; _lc _wl "$1"; [[ "${_wl%/*}" == */worktrees && "$_wl" != */.git && "${_wl%/*}" != */.git/modules/worktrees ]]; }
+# _cd_in_modules <dir>: where a git directory keeps those of its submodules, by
+# their names: a name is the path unless .gitmodules says otherwise, and an agent
+# writes that, so it can have .git in it too (a/.git/worktrees/lib). One with
+# worktrees in it lies just where a linked worktree of the submodule above would,
+# so the place does not tell which it is, and what lies in it is the agent's to
+# write. No command is right for both: ../.. in the submodule's has git take the
+# folder above for the repository, which the agent can have filled, and no
+# commondir in the worktree's has it read the config beside it. So none is
+# printed (G358): anywhere below a folder of that name, since it can be a linked
+# worktree's (.git/worktrees/w/modules) or a separate git directory's as well,
+# and what tells such a one from any other folder is what an agent can write.
+_cd_in_modules() { local _im; _lc _im "$1"; [[ "$_im" == */modules/* ]]; }
+# _cd_modules_say <dir>: what is said there instead of any command.
+_cd_modules_say() {
+  local _fd="${_rd_errfd:-2}" _ms_or=""
+  _like "$1" '*/.git/modules/*' || _ms_or=", or one of a repository that lies in a folder named modules"
+  printf '       By its place %s can be the git directory of\n' "$(_term "$1")" >&"$_fd"
+  printf '       a submodule with worktrees in its name, or a linked worktree of a submodule%s.\n' "$_ms_or" >&"$_fd"
+  printf '       What is right for the one has your host'\''s git run what the agent wrote for the other, so no\n' >&"$_fd"
+  printf '       command is printed here, and none is safe that you make up. Run no git in this whole repository,\n' >&"$_fd"
+  printf '       and open it in no editor, which runs git too: git status above a submodule looks into it. The safe\n' >&"$_fd"
+  printf '       way is a fresh clone of the whole repository, and this one moved (mv) to a directory you never mount.\n' >&"$_fd"
+  # Not cat at once: what lies there can be a FIFO.
+  printf '       To look without git: this says what is there, and those that begin with - can be read with\n' >&"$_fd"
+  printf '       cat -v. A commondir names the folder whose config and hooks/ git took, seen from where the\n' >&"$_fd"
+  printf '       commondir lies; so look there too. Without one git took those beside it, and in any case the\n' >&"$_fd"
+  printf '       config.worktree beside it.\n' >&"$_fd"
+  printf '         ls -ld %s %s %s %s\n' "$(_q "$1/commondir")" "$(_q "$1/config.worktree")" "$(_q "$1/config")" "$(_q "${1%/*/*}/config")" >&"$_fd"
+}
 # _cd_refs_loc <path>: under a directory named refs or logs.
 _cd_refs_loc() { local _rl="/${1,,}/"; [[ "$_rl" == */refs/* || "$_rl" == */logs/* ]]; }
 # _cd_refs_say <name>: what is said there instead of any command.
@@ -4109,7 +4145,11 @@ _head_say() {
   printf '       Your host'\''s git takes no repository there while it is a directory, a socket or a device,\n' >&2
   printf '       and reads through a FIFO what the agent writes. If %s is not yours, move it (mv) to a directory you never mount.\n' "$t" >&2
   printf '       If it is yours, once no container runs on this tree, remove what is at %s/HEAD on the host\n' "$t" >&2
-  if _cd_wt_loc "$1"; then
+  if _cd_wt_loc "$1" && _cd_in_modules "$1"; then
+    printf '       without writing into it (it may be a FIFO), and write a regular file there: for a submodule with\n' >&2
+    printf '       worktrees in its name holding the commit it was at, which its superproject records; for a linked\n' >&2
+    printf '       worktree naming its own branch (ref: refs/heads/<branch>). By its place it can be either.\n' >&2
+  elif _cd_wt_loc "$1"; then
     printf '       without writing into it (it may be a FIFO), and write a regular file there naming that\n' >&2
     printf '       worktree'\''s own branch, never one another worktree has checked out (ref: refs/heads/<branch>);\n' >&2
     printf '       a bare repository that only lies in a directory named worktrees: its default branch.\n' >&2
@@ -4143,6 +4183,10 @@ _cd_way_out() {
   fi
   _wo_t="$(_term "$_wo_d")"
   if _cd_refs_loc "$_wo_d"; then _cd_refs_say commondir; return 0; fi
+  if _cd_wt_loc "$_wo_d" && _cd_in_modules "$_wo_d"; then
+    _cd_modules_say "$_wo_d"
+    return 0
+  fi
   _cd_under_ro "$_wo_d" || _wo_ro=$?
   if (( _wo_ro == 0 )) || { (( _wo_ro == 2 )) && ! _cd_wt_loc "$_wo_d"; }; then
     printf '       If %s is not yours, move it (mv) to a directory you never mount.\n' "$_wo_t" >&"$_wo_fd"
@@ -4284,6 +4328,8 @@ _git_cd_check() {
       printf '       this launch cannot bind them read-only.\n' >&2
       if _cd_refs_loc "$1"; then
         _cd_refs_say commondir
+      elif _cd_in_modules "$1"; then
+        _cd_modules_say "$1"
       elif ! _is_common_dir "$_gcc_gp"; then
         printf '       %s holds no objects or no refs. If it is your repository'\''s git directory, put them back, or\n' "$_gcc_g" >&2
         printf '       clone the repository again. If %s is not a linked worktree of yours, move it (mv) to a\n' "$_gcc_t" >&2
@@ -11111,6 +11157,8 @@ run_container() {
   _copy_lock
   _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
     arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
+  # Once more, and for an image without labels for the first time: what this launch goes by was read in there.
+  ( _ac_in_dir "$script_dir" ) || exit 1
   docker run -it --rm --pull=never \
     --name "$container_name" \
     --label "ai-containers.tmpslot=$agent_tmp_slot" \
@@ -11465,6 +11513,7 @@ _launch_copies_wanted() {
 # _launch_copies_choose <number>: what is to be copied, into _copied_from and _copied_at: what
 # SANDBOX_COPIES names, the marked entries, and with --copy <number> what that set has a
 # copy of already. One original is copied once, whatever names it, and has one place.
+# shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _launch_copies_choose() {
   local i specs="" there="" registered="it is a registered repository (@name), and those are not copied"
   local _br_src _br_dst _br_opts
@@ -11527,15 +11576,7 @@ _launch_copies_add() {  # <original> <where the container has it>
 # container puts there for a moment, now and when the copy is made. So the folder is entered,
 # and from there on held; each step up from it, which nobody can turn, has to have the path's
 # next name for the folder below. 1 where it does not, or the system has no numbers.
-_launch_copies_number() (
-  rest="${1%/}"
-  cd -P -- "$rest/" 2>/dev/null && id="$(_launcher_dev_ino .)" || exit 1
-  while [[ -n "$rest" ]]; do
-    name="${rest##*/}" rest="${rest%/*}"
-    [[ ! -L "../$name" && "../$name" -ef . ]] && cd -P .. 2>/dev/null || exit 1
-  done
-  [[ . -ef / ]] && printf '%s\n' "$id"
-)
+_launch_copies_number() { _ac_held_id "$1"; }
 
 # _launch_copies_sure: refuses a launch that would be refused later, or that docker would
 # not run, before a copy is made for it. Which git copies need, copy-make.sh says; but where
@@ -11798,6 +11839,12 @@ _launch_copies_exposed() {
     printf '         shows %s, by which launches know where other projects have copies: this container can change it.\n' "$(_term "$copies_dirs_file")" >&2
   done
 }
+# _launch_copies_lib: ends a launch that needs copies-lib.sh, where it was not there at the start.
+_launch_copies_lib() {
+  declare -F copies_hold >/dev/null && return 0
+  printf 'ERROR: %s is not there. Bring it back with ./sync-to-projects.sh, in your ai-containers folder.\n' "$(_term "$_here/copies-lib.sh")" >&2
+  exit 1
+}
 # _launch_copies_hold <folder> <folder for copies that it lies in>: takes the set in there that
 # the folder lies in, or where it lies in none all of that project's, for as long as this launch
 # runs: a launch with copies would else hand it to a second container. Sets which, their
@@ -11811,8 +11858,7 @@ _launch_copies_hold() {
     [[ -n "$way" ]] || return 0
   done
   [[ -n "$rest" ]] || return 0
-  # shellcheck source=SCRIPTDIR/copies-lib.sh
-  source "$_here/copies-lib.sh"
+  _launch_copies_lib
   COPIES_PROJECT="$way/${rest%%/*}"; rest="${rest#*/}"
   [[ -d "$COPIES_PROJECT/.sets" ]] || return 0
   copies_sets
@@ -12265,9 +12311,7 @@ case "$command" in
     _copies_setting
     _copies_runme_note
     if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then
-      # Out here, since in a function its declarations would be that function's alone.
-      # shellcheck source=SCRIPTDIR/copies-lib.sh
-      source "$_here/copies-lib.sh"
+      _launch_copies_lib
     fi
     run_container "$command" "${2:-${SANDBOX_WORKDIR:-}}"
     ;;

@@ -49,7 +49,7 @@ ln -s "$V/created" "$d/sandbox.env"          # dangling: must not be created
 printf '#!/usr/bin/env bash\nexport IMAGE_NAME=linked-proj\n./sandbox.sh\n' > "$d/zz-old.sh"
 before="$(snap)"
 
-out="$(sync_project "$proj" 2>&1)"; rc=$?
+took=$SECONDS; out="$(sync_project "$proj" 2>&1)"; rc=$?; took=$(( SECONDS - took ))
 [[ $rc -eq 0 ]] && pass "sync_project exits 0 over planted links" || fail "sync_project exits 0 over planted links: $out"
 [[ "$before" == "$(snap)" ]] && pass "no file or directory a link pointed at was written, created or chmod'ed" \
   || fail "no file or directory a link pointed at was written, created or chmod'ed: $(diff <(printf '%s\n' "$before") <(snap))"
@@ -80,12 +80,13 @@ done
 
 # ── The sandbox.env backfill reads only regular files, through a checked open ──
 # A FIFO among *.sh hung it, and a link was read through. If sync is still
-# blocked after 20 s, the FIFO is fed so the test ends, and that is recorded.
+# blocked after 20 s and three times what the one above took, the FIFO is fed so
+# the test ends, and that is recorded. (On a busy machine one takes 27 s.)
 projf="$TMP/projf"; df="$projf/.ai-containers"; mkdir -p "$df"
 mkfifo "$df/aa-fifo.sh"
 printf 'export IMAGE_NAME=secret-image\n' > "$V/launcher"; ln -s "$V/launcher" "$df/ab-link.sh"
 printf '#!/usr/bin/env bash\nexport IMAGE_NAME=fat-image\n./sandbox.sh\n' > "$df/zz-old.sh"
-( sleep 20; [[ -e "$TMP/done" ]] || { : > "$TMP/unblocked"; : > "$df/aa-fifo.sh"; } ) 2>/dev/null & ub=$!
+( sleep "$(( 20 + 3 * took ))"; [[ -e "$TMP/done" ]] || { : > "$TMP/unblocked"; : > "$df/aa-fifo.sh"; } ) 2>/dev/null & ub=$!
 out="$(sync_project "$projf" 2>&1)"; rc=$?
 : > "$TMP/done"; pkill -P "$ub" 2>/dev/null; kill "$ub" 2>/dev/null; wait "$ub" 2>/dev/null
 [[ ! -e "$TMP/unblocked" ]] && pass "a FIFO among *.sh does not block the sandbox.env backfill" \

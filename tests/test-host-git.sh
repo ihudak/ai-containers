@@ -31,12 +31,13 @@ mapfile -t scripts < <(cd "$ENGINE_DIR" && git ls-files '*.sh' | grep -vE '^(tes
 # ── docker build ─────────────────────────────────────────────────────────────
 # buildx asks git about the folder it builds from unless both variables say no. That each
 # build has them is seen in tests/test-build-args.sh and tests/test-copies-lib.sh, by a docker
-# that notes them; here, that no script starts a build without the file that sets them.
+# that notes them; here, that no script starts a build without the file that sets them
+# (build.sh loads it where it is not loaded yet, which it says itself).
 builds=0
 for f in "${scripts[@]}"; do
   grep -vE '^[[:space:]]*#' "$ENGINE_DIR/$f" | grep -E '(^|[;&|(!][[:space:]]*|if )[[:space:]]*(!? ?)docker (buildx |image )?(build|bake) ' >/dev/null || continue
   builds=$((builds + 1))
-  if [[ "$f" == sandbox-common.sh ]] || grep -qE '^source .*sandbox-common\.sh' "$ENGINE_DIR/$f"; then pass "docker build: $f has sandbox-common.sh"
+  if [[ "$f" == sandbox-common.sh ]] || grep -qE '^(\[\[ -n "\$\{_SANDBOX_COMMON_SOURCED:-\}" \]\] \|\| )?source .*sandbox-common\.sh' "$ENGINE_DIR/$f"; then pass "docker build: $f has sandbox-common.sh"
   else fail "docker build: $f starts one without sandbox-common.sh, so buildx runs git in the project's repository"; fi
 done
 is "docker build: the scripts that start one were found" 2 "$builds"

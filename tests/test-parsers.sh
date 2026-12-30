@@ -427,14 +427,14 @@ check "sandbox-common.sh run as a script with its guard set stops there, silent,
     && printf 'PASS: resolve_path: greadlink -f is used where it is\n' \
     || printf "FAIL: resolve_path: greadlink -f is used where it is (got '%s')\n" "$out"
   # With no greadlink (rl), and with one that fails (glfail), for a directory:
-  # its cd path, `..` gone, once; for a path that is not there, the path made
-  # absolute from the current directory.
+  # its own path, `..` gone and links followed as readlink -f does it, once; for
+  # a path that is not there, the path made absolute from the current directory.
   for d in rl glfail; do
     # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
-    out="$( cd "$TMP" && PATH="$RB/$d"; resolve_path "somedir/../somedir"; printf 'rc=%s' "$?" )"
-    [[ "$out" == "$TMP/somedir"$'\n'"rc=0" ]] \
-      && printf 'PASS: resolve_path: with no readlink -f (%s), a directory is its cd path\n' "$d" \
-      || printf "FAIL: resolve_path: with no readlink -f (%s), a directory is its cd path (got '%s')\n" "$d" "$out"
+    out="$( cd "$TMP" && PATH="$RB/$d"; resolve_path "somedir/../symlink-to-somedir"; printf 'rc=%s' "$?" )"
+    [[ "$out" == "$somedir_canon"$'\n'"rc=0" ]] \
+      && printf 'PASS: resolve_path: with no readlink -f (%s), a directory is its own path, without links\n' "$d" \
+      || printf "FAIL: resolve_path: with no readlink -f (%s), a directory is its own path, without links (got '%s', want '%s')\n" "$d" "$out" "$somedir_canon"
     # shellcheck disable=SC2123  # a PATH that holds only the fakes, on purpose
     out="$( cd "$TMP" && PATH="$RB/$d"; resolve_path "./nope/x"; printf ' rc=%s' "$?" )"
     [[ "$out" == "$TMP/nope/x rc=0" ]] \

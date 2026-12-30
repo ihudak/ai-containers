@@ -208,7 +208,8 @@
 #       After the user's yes, for a set that this launch has had described: 0 where nothing in
 #       it changed since. 1 where something did, which it says: then nothing may be removed.
 #       It takes a look only on a disk whose change times say nothing (a Windows drive), and
-#       where there is no copy left in the set.
+#       where there is no copy left in the set. COPIES_CHANGED is then the first that is new or changed,
+#       or COPIES_UNTOLD why it cannot be told; both empty where the list itself is another one.
 #   copies_pick <"" | new | number>
 #       Takes a set and holds it: the lowest that is free, or else a new one; always a
 #       new one; that one as it stands. Sets COPIES_SET, and COPIES_NEW where there is
@@ -227,8 +228,20 @@ fi
 _COPIES_LIB_SOURCED=1
 
 _copies_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Its device and inode, by which _ac_take and copy-wall.sh know it: a launch has them from its start on
+# (sandbox.sh: `_here_id=`).
+_copies_here_id="${_here_id:-}"
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
-source "$_copies_here/sandbox-common.sh"
+[[ -n "${_SANDBOX_COMMON_SOURCED:-}" ]] || source "$_copies_here/sandbox-common.sh"
+[[ -n "$_copies_here_id" ]] || _copies_here_id="$(_ac_dev_ino "$_copies_here/." || true)"
+# _copies_enter, in a process of its own: goes into the launcher's folder, which has to be the one that this
+# began with. What is run or read from there then goes by ./<name>. Making a copy can take an hour, and by the
+# path another folder's scripts could run on this computer meanwhile.
+_copies_enter() {
+  cd -P -- "$_copies_here/" 2>/dev/null && [[ -n "$_copies_here_id" && "$(_ac_dev_ino .)" == "$_copies_here_id" ]] && return 0
+  _copies_error "$(_ac_term "$_copies_here") is another folder than the one this launch started from, or the system does not say which it is. See what stands there"
+  return 1
+}
 
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
 COPIES_NAMES=()
@@ -1433,7 +1446,11 @@ _copies_look_by() {
   if [[ ! "$mem" =~ ^[1-9][0-9]*[kKmMgG]?$ ]]; then why="REPO_HELPER_MEMORY is not a size such as 4g: $mem"
   elif ! copies_image; then why="the image $seed_image is not there"
   elif ! mkdir -m 700 -- "$lists" 2>/dev/null; then why="nothing can be written to $COPIES_PROJECT/.sets"
-  elif ! docker_bind tools "$_copies_here/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" || ! docker_bind tools "$lists" /walked ro "The folder for the copies" \
+  # Out of the launcher's folder first, by a path that is new each time: whoever could put another folder in
+  # its place would say what is unfinished.
+  elif ! mkdir -m 700 -- "$lists/judge" || ! why="$(_ac_take "$_copies_here" "$_copies_here_id" "$lists/judge" copy-judge.sh)"; then
+    why="what judges it cannot be taken. ${why:-$lists/judge: nothing can be written there}"
+  elif ! docker_bind tools "$lists/judge/copy-judge.sh" /copy-judge.sh ro "copy-judge.sh" || ! docker_bind tools "$lists" /walked ro "The folder for the copies" \
     || { [[ -n "$_copies_ignored_by" ]] && ! docker_bind tools "$_copies_ignored_by" /git-ignore ro "Your git ignore file"; }; then
     why="docker cannot be given what judges it"
   fi
@@ -1658,19 +1675,30 @@ _copies_kept() {
 }
 # _copies_as_then <n> <file>, after _copies_ignore: whether nothing has changed since the date of
 # that file: in the set, in the user's ignore file, or in copy-judge.sh. 2 where find did not
-# come to its end in time.
+# come to its end in time. Sets COPIES_CHANGED and COPIES_UNTOLD, which says what to do as well.
+COPIES_CHANGED="" COPIES_UNTOLD=""
 _copies_as_then() {
   local rc=0 newer now="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM" twins="$COPIES_PROJECT/.sets/$1/launcher"
+  COPIES_CHANGED="" COPIES_UNTOLD=""
   [[ -e "$twins" || -L "$twins" ]] || twins=""
   # Where the clock was set back since, the file is dated later than what changed after it.
-  { : > "$now"; } 2>/dev/null || return 1
-  newer="$(find "$now" -cnewer "$2" 2>/dev/null)" || newer=""
+  { : > "$now"; } 2>/dev/null || { COPIES_UNTOLD="nothing can be written to $(_ac_q "$COPIES_PROJECT/.sets"). Make room there, and run this again"; return 1; }
+  newer="$(find "$now" -cnewer "$2" 2>/dev/null)" || { newer="" COPIES_UNTOLD="find ended with status $?. Run this again"; }
   rm -f -- "${now:?}"
-  [[ -n "$newer" ]] || return 1
+  if [[ -z "$newer" ]]; then
+    [[ -n "$COPIES_UNTOLD" ]] || COPIES_UNTOLD="find did not say that the list is older than this moment, by the clock of the disk. Run this again"
+    return 1
+  fi
   copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" ${twins:+"$twins"} "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
     -cnewer "$2" -print -quit || rc=$?
-  (( rc != 124 )) || return 2
-  (( rc == 0 && ${#COPIES_OUT[@]} == 0 ))
+  if (( rc == 124 )); then COPIES_UNTOLD="find was not through it in $_copies_limit s. Run this again when the computer has less to do"; return 2; fi
+  if (( rc != 0 )); then
+    COPIES_UNTOLD="find ended with status $rc"
+    (( ${#COPIES_OUT[@]} == 0 )) || COPIES_UNTOLD+=": $(_ac_term "${COPIES_OUT[0]:0:300}")"
+    COPIES_UNTOLD+=". Where it may not enter a folder, give that its rights back (chmod u+rwx), and run this again"
+    return 1
+  fi
+  (( ${#COPIES_OUT[@]} == 0 )) || { COPIES_CHANGED="${COPIES_OUT[0]}"; return 1; }
 }
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
@@ -2025,6 +2053,7 @@ copies_describe() {
 }
 copies_unchanged() {
   local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" then="" now rc=0
+  COPIES_CHANGED="" COPIES_UNTOLD=""
   local again="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM"
   if [[ -f "$file" && ! -L "$file" ]] && { then="$(< "$file")"; } 2>/dev/null; then
     [[ -s "$file" ]] || then="${_copies_described[/$1]:-}"
@@ -2040,9 +2069,11 @@ copies_unchanged() {
       now="$(< "$again")"
       rm -f -- "${again:?}"
       [[ "$now" != "$then" ]] || return 0
+      COPIES_UNTOLD=""
     fi
-  fi
-  _copies_error "set $1 has changed since it was listed, so nothing is removed. Look at it and run this again"
+  else COPIES_UNTOLD="the list of it is gone. Run this again"; fi
+  if [[ -n "$COPIES_UNTOLD" ]]; then _copies_error "whether set $1 has changed since it was listed cannot be told, so nothing is removed: $COPIES_UNTOLD"
+  else _copies_error "set $1 has changed since it was listed, so nothing is removed.${COPIES_CHANGED:+ New or changed: $(_ac_q "$COPIES_CHANGED").} Look at it and run this again"; fi
   return 1
 }
 
@@ -2360,7 +2391,7 @@ _copies_as_it_should() {
   # These three alone are cut out there, and nothing that stands beside them. So typed() has to name
   # what a setting may be, in itself: a list outside of what it may not be would be empty here,
   # and everything would pass.
-  says="$(awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' "$_copies_here/copy-make.sh")" || says=""
+  says="$(_copies_enter 2>/dev/null && awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' ./copy-make.sh)" || says=""
   copies_run 300 "${BASH:-bash}" -c "$_copies_made_prog" _ "${_copies_part[@]:0:3}" "$says" || rc=$?
   case "$rc" in
     0) return 0 ;;
@@ -2958,9 +2989,10 @@ _copies_make() {
   copy="$COPIES_PROJECT/$n/$name"
   if [[ "${SANDBOX_COPIES_WALL:-on}" != off && -z "$_copies_wall_less" ]]; then
     label="ai-containers.copying=${COPIES_PROJECT##*/}/$_copies_me"
-    wall=("$_copies_here/copy-wall.sh" --from "$original" --write "$copy" --write "$recs/container/$name" --hide "$dir" --label "$label" --label "ai-containers.copyset=${COPIES_PROJECT##*/}/$n")
+    wall=(./copy-wall.sh --from "$original" --write "$copy" --write "$recs/container/$name" --hide "$dir" --label "$label" --label "ai-containers.copyset=${COPIES_PROJECT##*/}/$n")
     if i="$(ai_containers_owner_id 2>/dev/null)"; then wall+=(--label "ai-containers.owner=$i"); fi
-    wall+=(-- "${BASH:-bash}")
+    # Not by its path, which is looked at once more inside: see _ac_take.
+    wall+=(--script copy-make.sh ${_copies_here_id:+--here-id "$_copies_here_id"} --)
     # On Linux the wall is a container of that image, which is built where it is missing.
     [[ "$OSTYPE" != linux* ]] || copies_image || true
   fi
@@ -2993,8 +3025,10 @@ _copies_make() {
       # round it would leave a folder that nobody can tell anything of.
       mkdir -m 700 -- "$copy" "$recs/container/$name" || exit 1
       [[ -z "${SANDBOX_COPIES_MINUTES:-}" ]] || export SANDBOX_COPIES_MINUTES
-      [[ -n "$rests" ]] || exec "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}"
-      "${BASH:-bash}" "${wall[@]}" "$_copies_here/copy-make.sh" "$original" "$copy" "${flags[@]}" || rc=$?
+      _copies_enter || exit 1
+      (( ${#wall[@]} > 0 )) || wall=(./copy-make.sh)
+      [[ -n "$rests" ]] || exec "${BASH:-bash}" "${wall[@]}" "$original" "$copy" "${flags[@]}"
+      "${BASH:-bash}" "${wall[@]}" "$original" "$copy" "${flags[@]}" || rc=$?
       ! _copies_over "$rc" || _copies_put "$recs/making.$name" "$i" replace || _copies_unrecorded
       exit "$rc"
     )" || rc=$?

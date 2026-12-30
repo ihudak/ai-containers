@@ -394,7 +394,7 @@ check_config() {
   # passed as one with no keys set, and built or launched with nothing on
   # (bugs review BLD-8).
   if [[ ! -r "$config_file" ]]; then
-    printf 'ERROR: %s cannot be read\n' "$config_file" >&2
+    printf 'ERROR: %s cannot be read\n' "${config_shown:-$config_file}" >&2
     exit 1
   fi
 
@@ -410,7 +410,7 @@ check_config() {
   local dups
   dups="$(LC_ALL=C grep -oE '^[A-Za-z0-9_-]+=' "$config_file" 2>/dev/null | sed 's/=$//' | sort | uniq -d || true)"
   if [[ -n "$dups" ]]; then
-    printf 'ERROR: duplicate key(s) in %s:\n%s\n' "$config_file" "$dups" >&2
+    printf 'ERROR: duplicate key(s) in %s:\n%s\n' "${config_shown:-$config_file}" "$dups" >&2
     exit 1
   fi
   # ON and OFF are compared literally everywhere (is_enabled, is_active,
@@ -435,7 +435,7 @@ check_config() {
     # (bugs review BLD-14). Refused here, before anything prints it, by its key.
     if ! _ac_plain "$_val"; then
       printf "ERROR: %s's value in %s holds a control or bidi character (not shown); write it as plain text.\n" \
-        "$_key" "$(_ac_term "$config_file")" >&2
+        "$_key" "$(_ac_term "${config_shown:-$config_file}")" >&2
       exit 1
     fi
     if [[ "$_val" != ON && "$_val" != OFF ]] && [[ "${_val^^}" == ON || "${_val^^}" == OFF ]]; then
@@ -629,7 +629,7 @@ resolve_path() {
     return 0
   fi
   if [[ -d "$p" ]]; then
-    (cd "$p" 2>/dev/null && pwd) && return 0
+    (cd -P -- "$p" 2>/dev/null && pwd -P) && return 0
   fi
   case "$p" in
     /*) printf '%s' "$p" ;;
@@ -964,11 +964,37 @@ ensure_seed_image() {
     exit 1
   fi
   printf 'Seed helper image "%s" not found — building it (one-time, ~40MB) ...\n' "$seed_image" >&2
-  if ! docker build -t "$seed_image" -f "$seed_dockerfile" "$script_dir" >&2; then
-    printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2
-    exit 1
-  fi
+  _seed_build || exit "$?"
 }
+# _ac_dir_for_docker <variable> <word>: makes a folder of this run's own, for files that docker build reads, in
+# TMPDIR or /tmp. In your home folder where docker is a snap, which by its own README sees files only there. 1,
+# and said, where none can be made.
+_ac_dir_for_docker() {
+  local -n _ac_made="$1"
+  local _ac_at="${TMPDIR:-/tmp}"
+  [[ "$_ac_at" == /* ]] || _ac_at=/tmp
+  [[ "$(type -P docker || true)" != /snap/* ]] || _ac_at="$HOME"
+  _ac_made="${_ac_at%/}/ai-containers-$2.$$.$BASHPID.$RANDOM"
+  mkdir -m 700 -- "$_ac_made" 2>/dev/null && return 0
+  _ac_made=""
+  printf 'ERROR: no temporary folder can be made in %s. No image is built.\n' "$(_ac_term "$_ac_at")" >&2
+  return 1
+}
+# _seed_build: builds it, in a process of its own, from a folder of this run's with that one file, taken out
+# of the launcher's folder as _ac_take does it. Docker reads the file a moment later than this, and where a
+# link stood in the folder's place by then, that one's made the image, which stays, for every project, and
+# in which git runs with ~/.ssh and the network. So a file that a COPY in there would want is not there: it
+# has to be taken here as well.
+_seed_build() (
+  own="" what=""
+  trap '[[ -z "$own" ]] || rm -rf -- "${own:?}" || true' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  _ac_dir_for_docker own seed || exit 1
+  what="$(_ac_take "$script_dir" "$_ac_script_dir_id" "$own" "${seed_dockerfile##*/}")" \
+    || { printf 'ERROR: the seed helper image cannot be built. %s.\n' "$(_ac_term "$what")" >&2; exit 1; }
+  docker build -t "$seed_image" -f "$own/${seed_dockerfile##*/}" "$own" >&2 \
+    || { printf 'ERROR: failed to build seed helper image "%s".\n' "$seed_image" >&2; exit 1; }
+)
 
 # ── Ruby home (~/.rvm) volume ───────────────────────────────────────────────────
 #
@@ -1908,6 +1934,38 @@ ai_containers_sha256() {   # stdin → 64 hex, or rc 1 when the host has no dige
   fi
 }
 
+# _ac_in_dir <folder>: goes into it, so that what is there is read by ./<name> from then on; for the most part
+# in a process of its own. By the path another folder can stand there a moment later, put there by a container
+# that can write above it, and its files would be read, or run, on this computer. The folder that this file was
+# loaded from has to be the one that it was then: 2, and said, where it is not. Only where the system says of
+# no folder which one it is, that is not compared: without the number of this one alone, it was away at the
+# start. 1 where any other one cannot be entered.
+_ac_in_dir() {
+  if [[ "$1" != "$script_dir" ]]; then cd -P -- "$1/" 2>/dev/null || return 1; return 0; fi
+  if cd -P -- "$1/" 2>/dev/null; then
+    if [[ -n "$_ac_script_dir_id" ]]; then [[ "$(_ac_dev_ino .)" != "$_ac_script_dir_id" ]] || return 0
+    else _ac_dev_ino / >/dev/null || return 0
+    fi
+  fi
+  printf 'ERROR: %s is another folder than at the start. See what stands there.\n' "$(_ac_term "$1")" >&2
+  return 2
+}
+# _ac_in_own: into the folder that this file was loaded from, by _ac_in_dir, and what the project says is read
+# in there from then on: sandbox.conf and tools.d, where config_file and TOOLS_D_DIR name no other ones, which
+# can go by the folder that this was called from.
+_ac_in_own_folder=""
+_ac_in_own() {
+  if [[ -z "$_ac_in_own_folder" ]]; then
+    [[ "$config_file" == /* ]] || config_file="$PWD/$config_file"
+    [[ -z "${SANDBOX_CONF:-}" || "$SANDBOX_CONF" == /* ]] || SANDBOX_CONF="$PWD/$SANDBOX_CONF"
+    [[ "$TOOLS_D_DIR" == /* ]] || TOOLS_D_DIR="$PWD/$TOOLS_D_DIR"
+  fi
+  _ac_in_dir "$script_dir" || return "$?"
+  if [[ "$config_file" == "$script_dir/sandbox.conf" ]]; then config_shown="$config_file" config_file=./sandbox.conf; fi
+  if [[ "$TOOLS_D_DIR" == "$script_dir/tools.d" ]]; then TOOLS_D_DIR=./tools.d; fi
+  _ac_in_own_folder=1
+}
+
 # Everything whose content reaches the image, and nothing else. Sorted, so the
 # digest does not depend on readdir order.
 #
@@ -1945,16 +2003,15 @@ ai_containers_payload_files() {   # <dir> → one relative path per line, sorted
 # The digest is over NAMES as well as content: a file that disappears has to
 # change the answer, and content alone would not notice a deletion when another
 # file happens to absorb the bytes.
-ai_containers_payload_digest() {   # <dir> → 64 hex, or rc 1 if it cannot be computed
-  local dir="$1" f
-  [[ -d "$dir" ]] || return 1
+ai_containers_payload_digest() (   # <dir> → 64 hex, or rc 1 if it cannot be computed; 2: _ac_in_dir
+  _ac_in_dir "$1" || exit "$?"
   {
     while IFS= read -r f; do
       printf '%s\n' "$f"
-      cat "$dir/$f" 2>/dev/null
-    done < <(ai_containers_payload_files "$dir")
+      cat "./$f" 2>/dev/null
+    done < <(ai_containers_payload_files .)
   } | ai_containers_sha256
-}
+)
 
 # WHAT THE CONFIG ASKED FOR, as distinct from what the files contain.
 #
@@ -1976,9 +2033,9 @@ ai_containers_payload_digest() {   # <dir> → 64 hex, or rc 1 if it cannot be c
 #
 # Self-maintaining, which is the point — a build-time key added later becomes a
 # build arg or a fragment and enters this digest with no list to update anywhere.
-ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be computed
+ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be computed; 2: _ac_in_dir
   local dir="$1"
-  [[ -f "$dir/build.sh" ]] || return 1
+  [[ -f "$dir/build.sh" || "$dir" == "$script_dir" ]] || return 1
   # A SUBSHELL, because sourcing build.sh re-runs sandbox-common.sh and would
   # otherwise reset script_dir, config_file and image_name under the caller's
   # feet. build.sh returns early when sourced, so nothing is built.
@@ -1990,7 +2047,18 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
     # It gave the right answer for sandbox.sh, whose config is $dir's anyway,
     # and the wrong one for anybody else, which is the shape of a function that
     # only looks like it takes an argument.
-    unset _SANDBOX_COMMON_SOURCED _AI_CONTAINERS_BASH_FLOOR_SOURCED
+    #
+    # The folder that this file itself came from is every real caller's, and each launch asks for it, long
+    # after its start. So there build.sh is loaded from inside, and its neighbours, which are there already,
+    # not again (build.sh: `_SANDBOX_COMMON_SOURCED`): by their path another folder's could run here.
+    if [[ "$dir" == "$script_dir" ]]; then
+      # By SANDBOX_CONF as it is by now, a line of sandbox.local.env too: so it has always been, and the label
+      # of an image and the check of a launch have to agree. The build itself goes by config_file.
+      config_file="${SANDBOX_CONF:-$dir/sandbox.conf}"
+      _ac_in_own || exit "$?"
+      dir=.
+    else unset _SANDBOX_COMMON_SOURCED _AI_CONTAINERS_BASH_FLOOR_SOURCED
+    fi
     # The same for the tools.d directory, whose fragments and versions the
     # digest counts: sandbox-common.sh exports its own default, so the caller's
     # would pass for an override and $dir's descriptors would never be read. A
@@ -2593,6 +2661,57 @@ _ac_read_bounded() {
   _arb_out="$_arb_l"
 }
 
+# _ac_dev_ino <path>: device and inode, "<n> <n>", of a link its own: <folder>/. for what one leads to. By the form of what stat says, since GNU's
+# takes -f for something else, and says that with status 0.
+_ac_dev_ino() {
+  local is
+  is="$(LC_ALL=C stat -c '%d %i' -- "$1" 2>/dev/null)" || is="$(LC_ALL=C stat -f '%d %i' -- "$1" 2>/dev/null)" || is=""
+  [[ "$is" =~ ^[0-9]+\ [0-9]+$ ]] && printf '%s' "$is"
+}
+# The folder that this file was sourced from, as it was then: see _ac_take.
+_ac_script_dir_id="$(_ac_dev_ino "$script_dir/." || true)"
+# _ac_held_id <folder, absolute, without links>: its device and inode, taken from the folder that has this
+# very path. By the path alone it could be the one that a link leads to, which a container has put there
+# meanwhile: so it is entered, and from there each name on the way up has to be no link, and that folder.
+_ac_held_id() (
+  rest="${1%/}"
+  [[ "$rest" == /* ]] && cd -P -- "$rest/" 2>/dev/null && id="$(_ac_dev_ino .)" || exit 1
+  while [[ -n "$rest" ]]; do
+    name="${rest##*/}" rest="${rest%/*}"
+    [[ ! -L "../$name" && "../$name" -ef . ]] && cd -P .. 2>/dev/null || exit 1
+  done
+  [[ . -ef / ]] && printf '%s\n' "$id"
+)
+# _ac_take <folder> <its device and inode> <to> <file>...: copies scripts of a launcher's folder to where a
+# container gets them from. Never by their own path: docker looks at that later, when a link can stand there,
+# and Docker Desktop shows what one led to until it is restarted. So whoever can put a folder there would say
+# what runs. The folder is entered once, and has to be the one with these numbers; only regular files are
+# taken, no links, of at most 1 MiB, whole, and what lies there in the end has to be what was read. For its
+# owner too they are read-only; for others as well to read, since docker can run what is root inside as
+# another user. Prints what it could not take, and why, and fails.
+_ac_take() (
+  LC_ALL=C _ac_read_secs=20 text="" n="" rest="" f=""
+  not() { printf '%s: %s' "$1" "$2"; exit 1; }
+  cd -P -- "$1/" 2>/dev/null || not "$1" "it cannot be entered"
+  [[ -n "$2" && "$(_ac_dev_ino .)" == "$2" ]] || not "$1" "it is another folder than at the start, or the system does not say which it is"
+  umask 077
+  for f in "${@:4}"; do
+    [[ "$f" != */* && -f "./$f" && ! -L "./$f" ]] || not "$1/$f" "it has to be a file of its own there, no link"
+    _ac_read_bounded text head -c 1048577 -- "./$f" && _ac_read_bounded n wc -c -- "./$f" && read -r n _ <<< "$n" || not "$1/$f" "it is empty, or could not be read in $_ac_read_secs s"
+    (( ${#text} <= 1048576 )) || not "$1/$f" "it has more than 1 MiB"
+    # What bash has not read: ends of lines at the very end, or what comes after a NUL.
+    rest="$(( n - ${#text} ))"
+    (( rest >= 0 && rest <= 4096 )) || not "$1/$f" "it has a NUL in it, or was changed meanwhile"
+    if (( rest > 0 )); then
+      _ac_read_bounded rest od -An -v -tx1 -j "${#text}" -- "./$f" || not "$1/$f" "it could not be read to its end"
+      rest="${rest//[$' \t\n']/}"
+      while [[ "$rest" == 0a* || "$rest" == 0d* ]]; do rest="${rest:2}"; done
+      [[ -z "$rest" ]] || not "$1/$f" "it has a NUL in it"
+    fi
+    { printf '%s\n' "$text" > "$3/$f" && chmod 444 "$3/$f" && [[ "$(cat -- "$3/$f")" == "$text" ]]; } 2>/dev/null || not "$1/$f" "nothing can be written to $3"
+  done
+)
+
 # _ac_packed_ref <out-var> <packed-refs> <ref>: <ref>'s object in <packed-refs>,
 # read a line at a time, each cut at 4200 bytes as repo-git-reset.sh cuts them,
 # from a cat killed at _ac_read_secs. Not awk, which holds a line whole: a
@@ -2699,7 +2818,7 @@ _ac_source_commit() {
 # working: the digest can go stale for legitimate reasons (an image built
 # elsewhere, a deliberate local edit), and a launcher that refuses to run over a
 # provenance mismatch would be turned off within a week.
-ai_containers_provenance_warn() {   # <image> <asset-dir>
+ai_containers_provenance_warn() {   # <image> <asset-dir>; 2 where that is another folder by now, which is said
   local image="$1" dir="$2" what="" here
   # ONE `docker image inspect`, not one per label: this runs on every launch,
   # and the daemon round-trip is the expensive part.
@@ -2714,7 +2833,10 @@ ai_containers_provenance_warn() {   # <image> <asset-dir>
   # An image built before this existed carries no label. Silence is right there:
   # it is not evidence of drift, and a warning nobody can act on is noise.
   local detail=""
-  if [[ -n "$baked_payload" ]] && here="$(ai_containers_payload_digest "$dir")"; then
+  local rc=0
+  if [[ -n "$baked_payload" ]]; then here="$(ai_containers_payload_digest "$dir")" || rc=$?; fi
+  (( rc != 2 )) || return 2
+  if [[ -n "$baked_payload" ]] && (( rc == 0 )); then
     if [[ "$here" != "$baked_payload" ]]; then
       what="the files"
       # The digests, not just the claim: they are what lets somebody check this
@@ -2726,7 +2848,10 @@ ai_containers_provenance_warn() {   # <image> <asset-dir>
   # different things to the reader: "you synced and did not rebuild" versus "you
   # changed a build-time key and did not rebuild". Both end in ./build.sh, but
   # only one of them is something they just did on purpose.
-  if [[ -n "$baked_config" ]] && here="$(ai_containers_config_digest "$dir")"; then
+  rc=0
+  if [[ -n "$baked_config" ]]; then here="$(ai_containers_config_digest "$dir")" || rc=$?; fi
+  (( rc != 2 )) || return 2
+  if [[ -n "$baked_config" ]] && (( rc == 0 )); then
     if [[ "$here" != "$baked_config" ]]; then
       what="${what:+$what and }the build-time settings in sandbox.conf"
       detail="${detail}         settings: built from ${baked_config:0:12}, sandbox.conf now asks for ${here:0:12}"$'\n'

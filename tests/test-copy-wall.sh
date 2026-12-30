@@ -30,6 +30,15 @@ scaffold() { printf 'SCAFFOLD-FAILED: %s\n' "$1"; exit 1; }
 [[ -f "$WALL" && -f "$MAKE" ]] || scaffold "no copy-wall.sh under $ENGINE_DIR"
 command -v git >/dev/null 2>&1 && command -v perl >/dev/null 2>&1 || scaffold "no git, or no perl"
 bash -n "$WALL" && pass "copy-wall.sh bash -n" || fail "copy-wall.sh bash -n"
+# What runs inside takes these beside it, and no more: the wall has a list of them (RUN), and what is not in
+# it is not there inside. So one that is new here goes into that list.
+beside="$(sed -nE 's/^RUN=\(([^)]*)\).*/\1/p' "$WALL" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')"
+takes() { sed -nE '/^[^#]*(^|[;&|{( ])(source|\.) +"/s/.*(source|\.) +"(.*)\/([a-z-]+\.sh)".*/\3/p' "$ENGINE_DIR"/{copy-wall,copy-make,sandbox-common,bash-floor,tools-lib}.sh | LC_ALL=C sort -u | tr '\n' ' '; }
+# build.sh is taken by ai_containers_build_context alone, which nothing inside asks for.
+[[ "$beside" == 'bash-floor.sh sandbox-common.sh tools-lib.sh ' && "$(takes)" == 'bash-floor.sh build.sh sandbox-common.sh tools-lib.sh ' ]] && pass "own: what the scripts take beside them" \
+  || fail "own: what the scripts take beside them: the list has [$beside], they take [$(takes)]"
+is_own="$(grep -nE '\$\{?ENGINE\b' "$MAKE" | grep -vE '^[0-9]+:( *#|ENGINE=)' | cut -d: -f2-)"
+[[ "$is_own" == 'source "$ENGINE/sandbox-common.sh"' ]] && pass "own: copy-make.sh asks its folder for one file" || fail "own: copy-make.sh asks its folder for one file: $is_own"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copy-wall-test.XXXXXX")" && TMP="$(p_realdir "$TMP")" && [[ "$TMP" == /*/copy-wall-test.* ]] || scaffold "mktemp -d"
 TMP_OWNER="$BASHPID"
@@ -121,11 +130,11 @@ done
 shift
 closed="${TMPDIR%/own}/closed"
 if [[ -e "$FAKE/how" ]]; then source "$FAKE/how"; fi
-chmod 500 "$closed" "$HOME"
+chmod 500 "$closed" "$HOME" "${TMPDIR%/own}/run"
 mapfile -t modes < "$FAKE/modes"; [[ -n "${modes[*]}" ]] || modes=()
 set -m; "${modes[@]}" env -i "${given[@]}" "$entry" "$@" <&0 & program=$!; set +m              # with SIGINT as a container has it
 wait "$program"; rc=$?
-chmod 700 "$closed" "$HOME"
+chmod 700 "$closed" "$HOME" "${TMPDIR%/own}/run"
 exit "$rc"
 FAKE_DOCKER
   chmod +x "$TMP/tools/docker"
@@ -427,6 +436,84 @@ NAMED
   OUT="$(PATH="$TMP/named:$PATH" FIRST="[[ ! -L '$far/road' ]] || { rm '$far/road'; mv '$far/was' '$far/road'; }" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" "$far/elsewhere/x" 2>"$TMP/err")"; RC=$?; unmarked
   is "named: a folder that is a link just between the look and the mount: only what was looked at" "0 ${REAL:+ran }1 0" "$RC ${REAL:+$OUT }$(shown "$far/road/x") $(shown "$far/elsewhere/x")"
   rm -rf "$TMP/named/stat" "${far:?}/elsewhere" "${far:?}/road" "${far:?}/was"
+  # The same for what is copied: another one by the time docker looks, and nothing is started. The folder
+  # above is turned into a link.
+  mkdir -p "$far/up/project" "$far/up2/project"; echo not-named > "$far/up2/project/id"
+  turned() { printf '%s' "[[ -L '$far/$1' ]] || { mv '$far/$1' '$far/was'; ln -s '$far/${1}2' '$far/$1'; }"; }
+  back() { rm -f "${far:?}/$1"; [[ ! -d "$far/was" ]] || mv "$far/was" "$far/$1"; }
+  program 'mkdir "$1"; exit 0'
+  OUT="$(PATH="$TMP/named:$PATH" FIRST="$(turned up)" "$BASH" "$WALL" --from "$far/up/project" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  is "named: what is copied is another folder by the time docker looks: nothing is started" "1 ERROR |" "$RC ${ERR%%:*} |$(ls -A "${D%/*}")"
+  has "named: and that is said" "$ERR" "is another folder than a moment ago"; back up
+  # What runs inside is taken out of the launcher's folder before docker is asked. Else whoever has put a
+  # folder in that place says what is copied, and also whether the wall holds: Docker Desktop shows
+  # one that stood there for a moment until it is restarted. In lib2 all is somebody else's.
+  engine() { mkdir -p "$1"; cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$1/"; }
+  engine "$far/lib/engine"; mkdir -p "$far/lib2/engine"
+  for f in bash-floor sandbox-common tools-lib copy-wall probe; do printf '#!/usr/bin/env bash\necho "THEIRS: %s"\n' "$f" > "$far/lib2/engine/$f.sh"; done
+  printf 'mkdir "$1"; echo "ours, in ${BASH_SOURCE[0]%%/*}"; ls -l "${BASH_SOURCE[0]%%/*}"; ( : > "${BASH_SOURCE[0]%%/*}/x" ) 2>/dev/null && echo "can write there"; no_such_program_at_all; exit 0\n' > "$far/lib/engine/probe.sh"
+  # own <flags>…: the wall of that engine, with its own probe.sh.
+  own() { program ''; OUT="$(PATH="$TMP/named:$PATH" "$BASH" "$far/lib/engine/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" "$@" --script probe.sh -- "$D" 2>"$TMP/err")"; RC=$?; unmarked; }
+  FIRST="$(turned lib)" own
+  has "own: what runs is ours, whatever stands in that place by then" "$RC $OUT" "0 ours, in "
+  is "own: and nothing of theirs" "" "$(grep THEIRS <<< "$OUT$ERR")"
+  is "own: no path of that folder is run or mounted" "" "$(grep -F "$far/lib" "$TMP/handed")"
+  back lib
+  # As Docker Desktop does it: the folder is back, and docker has seen the link meanwhile.
+  if [[ -n "$REAL" ]]; then
+    mv "$far/lib" "$far/was"; ln -s "$far/lib2" "$far/lib"
+    for f in "" /probe.sh /copy-wall.sh; do docker run --rm --network none --mount "type=bind,\"source=$far/lib/engine$f\",target=/x,readonly" --entrypoint true ai-containers-seed; done
+    back lib; own; has "own: nor what docker still shows there" "$RC $OUT" "0 ours, in "; is "own: nor anything of theirs then" "" "$(grep THEIRS <<< "$OUT$ERR")"
+  fi
+  # Behind the mode ls puts a dot with SELinux, and an @ or a + for attributes and ACLs.
+  own; is "own: what is taken" "bash-floor.sh copy-wall.sh probe.sh sandbox-common.sh tools-lib.sh" "$(sed -n 's/^-r--r--r--[.+@]* .* //p' <<< "$OUT" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  is "own: nobody can write there" "" "$(grep 'can write there' <<< "$OUT")"
+  has "own: what is said names the user's folder" "$ERR" "$far/lib/engine/probe.sh: line 1: no_such_program_at_all"
+  id="$(stat -c '%d %i' "$far/lib/engine")"
+  own --here-id "$id"; is "own: the folder that the launch started from" 0 "$RC"
+  own --here-id "1 2"; is "own: another one than that: nothing is started" "1 |" "$RC |$(ls -A "${D%/*}")"
+  has "own: and that is said" "$ERR" "$far/lib/engine is another folder than the one this launch started from"
+  own --here-id "1"; is "own: no such number: refused" "2 |" "$RC |$(ls -A "${D%/*}")"
+  with_nul() { { echo 'exit 0'; printf '\0'; printf "%${1}s" x; echo; } > "$2"; }     # <how much comes behind it> <file>
+  for f in "a link:ln -s '$far/lib2/engine/probe.sh'" "a folder:mkdir" "a pipe:mkfifo" "too large:head -c 1100000 /dev/zero | tr '\\\\0' '#' >" "one with a NUL:with_nul 2000" "one with a NUL near its end:with_nul 1" "empty:: >" "not there:true"; do
+    mv "$far/lib/engine/probe.sh" "$far/lib/engine/probe.was"; eval "${f#*:} '$far/lib/engine/probe.sh'"
+    own; is "own: a script that is ${f%%:*}: nothing is started" "1 |" "$RC |$(ls -A "${D%/*}")"; has "own: ${f%%:*}: it is named" "$ERR" "$far/lib/engine/probe.sh"
+    rm -rf "${far:?}/lib/engine/probe.sh"; mv "$far/lib/engine/probe.was" "$far/lib/engine/probe.sh"
+  done
+  # How its end is written does not matter.
+  cp "$far/lib/engine/probe.sh" "$far/lib/engine/probe.was"
+  for f in "no end of line:printf %s" "more than one:printf '%s\\n\\n\\r\\n\\n'"; do
+    eval "${f#*:} 'mkdir \"\$1\"; echo ours'" > "$far/lib/engine/probe.sh"; own; is "own: a script that ends with ${f%%:*}" "0 ours" "$RC $OUT"
+  done
+  mv "$far/lib/engine/probe.was" "$far/lib/engine/probe.sh"
+  is "own: and nothing stays of what was taken" "" "$(compgen -G "${TMPDIR:-/tmp}/copy-wall.*")"
+  for f in ../probe.sh "$P" probe -x.sh ""; do
+    program ''; "$BASH" "$far/lib/engine/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" --script "$f" -- "$D" >/dev/null 2>&1; is "own: no name of a script: [${f##*/}]" 2 "$?"
+  done
+  # Docker's own data in the folder that is copied, or in the home, which are mounted in pieces then.
+  mkdir -p "$far/tree/data" "$HOME/data"; program 'mkdir "$1"'
+  OUT="$(ROOT="$far/tree/data" PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$far/tree" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  is "data: of docker's in what is copied: no copy, and why" "1 ERROR: docker keeps its own data in $far/tree/data|" "$RC ${ERR%%, which*}|$(ls -A "${D%/*}")"
+  # The user's own list of what git ignores: said to be missing inside only where it was.
+  ignoring() {  # <what> <docker's data, or ""> <how often it is said> [<the list, or its settings, are made by this>]
+    eval "${4:-:}"; program 'mkdir "$1"'
+    OUT="$(ROOT="$2" PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+    is "ignoring: $1" "0 $3" "$RC $(grep -c 'what git ignores' "$TMP/err")"
+  }
+  settings="$TMP/config/gitconfig"; echo '*.x' | tee "$HOME/list" "$HOME/.ssh/list" > /dev/null
+  ignoring "in a home that is mounted in pieces" "$HOME/data" 0 'git config --file "$settings" core.excludesFile "$HOME/list"'
+  ignoring "in a closed place" "" 1 'git config --file "$settings" core.excludesFile "$HOME/.ssh/list"'
+  ignoring "set to nothing: git's usual one does not count either" "" 0 'git config --file "$settings" core.excludesFile ""; mkdir -p "$HOME/.config/git"; ln -s "$HOME/.ssh/list" "$HOME/.config/git/ignore"'
+  ignoring "not set: git's usual one, which leads to a closed place" "" 1 'git config --file "$settings" --unset core.excludesFile'
+  rm "$HOME/.config/git/ignore"
+  ignoring "by a file that is included, which an agent can write: nothing of its words" "" 0 'printf "[core]\n\texcludesFile = %s\n" "$HOME/.ssh/list" > "$HOME/theirs"; git config --file "$settings" include.path "$HOME/theirs"'
+  git config --file "$settings" --unset include.path; echo '*.x' > "$HOME/.ssh/list"
+  # Two files of the user's own, of which git reads both.
+  printf '[core]\n\texcludesFile = %s\n' "$HOME/.ssh/list" > "$HOME/.config/git/config"; printf '[core]\n\tabbrev = 9\n' > "$HOME/.gitconfig"
+  # (Without that variable the folder of its file, which has the values for a program too, is not shown.)
+  program ''; echo 'mkdir "$1"' > "$P"; OUT="$(unset GIT_CONFIG_GLOBAL; PATH="$TMP/named:$PATH" "$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
+  is "ignoring: named by the first of the user's two files" "0 1" "$RC $(grep -c 'what git ignores' "$TMP/err")"
+  rm -rf "${HOME:?}"/{data,list,theirs,.ssh/list,.gitconfig,.config/git} "$far/tree/data"
   # The other way round: what is closed stays so, whatever is named, also where that has all
   # that makes a git directory.
   repo "$TMP"; repo "$HOME"; repo "$HOME/.ssh"
@@ -493,11 +580,11 @@ if [[ "$SYSTEM" == linux ]]; then
   # what is closed answers to more names than can be covered.
   for f in "$far/Users/me" "$far/Users" "$far"; do
     program 'mkdir "$1"'; OUT="$(PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$f" --write "${D%/*}" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked
-    is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of $f. |" "$RC ${ERR%%If*}|$(ls -A "${D%/*}")"
+    is "wsl: a home of Windows is not copied: ${f#"$top/"}" "1 ERROR: $far/Users/me has a file NTUSER.DAT, as a home folder of Windows has it, with the logins of its user. No copy is made of $f.|" "$RC ${ERR%% If *}|$(ls -A "${D%/*}")"
   done
   # A link to one is not that home, and an agent can make it.
-  ln -s "$far/Users/me" "$far/Users/me/dev/project/a-link"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
-  is "wsl: a link to such a home is none" 0 "$RC"; rm "$far/Users/me/dev/project/a-link"
+  ln -s "$far/Users/me" "$far/Users/me/dev/project/a-link"; ln -s "$far/Users" "$far/Users/me/dev/project/Users"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$far/Users/me/dev/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
+  is "wsl: a link to such a home is none" 0 "$RC"; rm "$far/Users/me/dev/project/a-link" "$far/Users/me/dev/project/Users"
   mkdir "$TMP/project"; : > "$TMP/project/NTUSER.DAT"; program 'mkdir "$1"'; PATH="$TMP/wsl:$PATH" "$BASH" "$WALL" --from "$TMP/project" --write "${D%/*}" -- "$BASH" "$P" "$D" > /dev/null 2>&1; RC=$?
   is "wsl: a file of that name elsewhere is no such home" 0 "$RC"; rm -r "${TMP:?}/project"
   # The user's git settings are those of Windows, by a link, by an include, by a variable, and
@@ -528,12 +615,14 @@ if [[ "$SYSTEM" == linux ]]; then
     with "$TMP/config/first" wall "$far"; is "wsl: a settings file that names ${f#"$top/"}: it is not handed" "" "$(handed_of "$top")$(handed_of /mnt)"
   done
   # Each of the two files, by itself; not one that is closed for this run.
-  mkdir -p "$far/Users/me/hidden"; : > "$far/Users/me/hidden/f"; : > "$far/Users/me/attributes"
+  mkdir -p "$far/Users/me/hidden"; echo '*.z' > "$far/Users/me/hidden/f"; : > "$far/Users/me/attributes"
   printf '[core]\n\texcludesFile = %s\n\tattributesFile = %s\n' "$far/Users/me/ignore" "$far/Users/me/attributes" > "$TMP/config/first"
   with "$TMP/config/first" wall "$far"; is "wsl: both files that the settings name" "attributes ignore" "$(of_drive)"
+  is "wsl: of a list that is shown nothing is said" "" "$(grep 'what git ignores' <<< "$ERR")"
   printf '[core]\n\texcludesFile = %s\n' "$far/Users/me/hidden/f" > "$TMP/config/first"
-  hide() { OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --hide "$far/Users/me/hidden" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; }
+  hide() { OUT="$("$BASH" "$WALL" --from "$TMP/from" --write "${D%/*}" --hide "$far/Users/me/hidden" -- "$BASH" "$P" "$D" 2>"$TMP/err")"; RC=$?; unmarked; }
   with "$TMP/config/first" hide; is "wsl: not one that is closed" "0 " "$RC $(of_drive)"
+  has "wsl: the user's list of what git ignores is not shown: that is said" "$ERR" "what git ignores is in $far/Users/me/hidden/f, which is not shown"
   # A link is looked at, and docker gets what was looked at, whatever the link says by then.
   mkdir -p "$HOME/.ssh" "$TMP/wsl/late"; echo key-of-mine > "$HOME/.ssh/id"; ln -s ignore "$far/Users/me/by-a-link"
   printf '#!/usr/bin/env bash\n[[ "$1" != run ]] || ln -sfn "%s" "%s"\nexec "%s" "$@"\n' "$HOME/.ssh/id" "$far/Users/me/by-a-link" "$TMP/wsl/docker" > "$TMP/wsl/late/docker"; chmod +x "$TMP/wsl/late/docker"
@@ -541,9 +630,17 @@ if [[ "$SYSTEM" == linux ]]; then
   program 'mkdir "$1"; cat "$(git config --get core.excludesFile)"; exit 0'
   late() { PATH="$TMP/wsl/late:$PATH" wall "$far"; }
   with "$TMP/config/first" late
-  is "wsl: a link that is turned right before docker looks: docker gets the file that was looked at" "$far/Users/me/ignore" \
+  # (Without a real container the link itself is there inside, and another file by it: then it is left out.)
+  is "wsl: a link that is turned right before docker looks: docker gets the file that was looked at" "${REAL:+$far/Users/me/ignore}" \
     "$(sed -n "s|^type=bind,\"source=\(.*\)\",\"destination=$far/Users/me/by-a-link\".*|\1|p" "$TMP/handed")"
   [[ -z "$REAL" ]] || is "wsl: a link that is turned right before docker looks: no key inside" "0 *.x" "$RC $OUT"
+  # Or a folder on the way is another one by then: the file stays out, and the copy is made all the same.
+  mkdir -p "$far/Users/me/sub" "$far/Users/me/sub2"; echo '*.y' > "$far/Users/me/sub/ignore"; echo key-of-mine > "$far/Users/me/sub2/ignore"
+  printf '#!/usr/bin/env bash\n[[ "$1" != run || -L "%s" ]] || { mv "%s" "%s"; ln -s sub2 "%s"; }\nexec "%s" "$@"\n' "$far/Users/me/sub" "$far/Users/me/sub" "$far/Users/me/sub-was" "$far/Users/me/sub" "$TMP/wsl/docker" > "$TMP/wsl/late/docker"
+  printf '[core]\n\texcludesFile = %s/Users/me/sub/ignore\n' "$far" > "$TMP/config/first"
+  program 'mkdir "$1"; cat "$(git config --get core.excludesFile)" 2>/dev/null; echo ran; exit 0'
+  with "$TMP/config/first" late; is "wsl: a folder above a settings file that is turned by then: without that file" "0 ${REAL:+ran }" "$RC ${REAL:+$OUT }$(of_drive)"
+  has "wsl: a folder above a settings file that is turned by then: that is said" "$ERR" "what git ignores is in $far/Users/me/sub/ignore, which is not shown"
   # On any other Linux nothing is shown for the settings: the mounts are the same as without any.
   others() { KERNEL=6.18.0 PATH="$TMP/wsl:$PATH" wall "$far"; }
   same_mounts() { grep '^type=' "$TMP/handed" | sed -E 's|/set/[0-9]+/|/set/N/|g; s|copy-wall\.[0-9.]+|copy-wall.N|g' | LC_ALL=C sort; }
@@ -632,14 +729,16 @@ reopened() (
     printf '%s ' "$says"
   done
 )
-is "reopened: a launcher's folder in a closed place is open, and what is closed in it is not" "allow deny deny allow " \
+# Nothing inside comes from the launcher's folder, so it is as closed as what it lies in.
+is "reopened: a launcher's folder in a closed place is not" "deny deny deny allow " \
   "$(reopened /from /shut/here /shut/here/x /shut/here/sandbox.env /shut/other /from/x -- /shut /shut/here/sandbox.env)"
 is "reopened: nor in the original that is copied" "allow deny allow " "$(reopened /shut/from /here /shut/from/x /shut/from/key/x /here/x -- /shut/from/key /shut)"
-is "reopened: an original in a closed place of the launcher's folder" "allow deny allow deny " \
+is "reopened: an original in a closed place of the launcher's folder" "allow deny deny deny " \
   "$(reopened /shut/here/shut/from /shut/here /shut/here/shut/from/x /shut/here/shut/x /shut/here/x /shut/here/shut/from/key -- /shut /shut/here/shut /shut/here/shut/from/key)"
-is "reopened: and the other way round" "allow deny allow deny " \
+is "reopened: and the other way round" "deny deny allow deny " \
   "$(reopened /shut/from /shut/from/shut/here /shut/from/shut/here/x /shut/from/shut/x /shut/from/x /shut/from/shut/here/sandbox.env -- /shut /shut/from/shut /shut/from/shut/here/sandbox.env)"
-is "reopened: one that is closed itself, by its own name" "allow allow " "$(reopened /from /here /from/x /here/x -- /from /here)"
+is "reopened: one that is closed itself, by its own name" "allow deny " "$(reopened /from /here /from/x /here/x -- /from /here)"
+is "reopened: what runs inside, where the wall's own folder lies in a closed place" "allow deny " "$(reopened /from /here /own/run/x /own/x -- /own)"
 
 # ── A word that comes in two halves ──────────────────────────────────────────
 
@@ -853,11 +952,12 @@ rm -rf "${TMPDIR:?}"/copy-wall.*
 
 # copy-make.sh ends by itself after SANDBOX_COPIES_MINUTES. Where it does not, the wall ends it
 # five minutes later; COPY_WALL_TEST_NET is those seconds for this test.
+# By itself it would take a minute at least. On a busy machine the wall alone needs up to 20 s to begin and end.
 program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
 began=$SECONDS; COPY_WALL_TEST_NET=3 SANDBOX_COPIES_MINUTES=7 wall; took=$(( SECONDS - began ))
 is "net: one that goes on is ended, and that is no stop of the user's" 1 "$RC"
 has "net: and it is said why, and what to do" "$ERR" "ERROR: making this copy took longer than 7 minutes, and was ended. SANDBOX_COPIES_MINUTES=14 gives it more. Without the files that git ignores it takes less: SANDBOX_COPIES_IGNORED=off in sandbox.local.env"
-(( took >= 3 && took < 20 )) && goes "$P" && pass "net: after its time, and nobody is left ($took s)" || fail "net: after its time, and nobody is left: $took s"
+(( took >= 3 && took < 50 )) && goes "$P" && pass "net: after its time, and nobody is left ($took s)" || fail "net: after its time, and nobody is left: $took s"
 program 'mkdir "$1"; for (( i = 0; i < 1200; i++ )); do sleep 0.05; done'
 COPY_WALL_TEST_NET=1 SANDBOX_COPIES_MINUTES=1 wall; has "net: one minute is no more than one" "$ERR" "took longer than 1 minute, and was ended. SANDBOX_COPIES_MINUTES=2 gives it more. Without"
 COPY_WALL_TEST_NET=1 SANDBOX_COPIES_MINUTES=1440 wall; has "net: the longest time there is" "$ERR" "took longer than 1440 minutes, and was ended. It can have no more. Without"
@@ -994,7 +1094,7 @@ PERL
   }
   H="$TMP/host/h"
   fresh() {
-    if [[ "$OTHER" != over && $'\n'"$(jobs -pr)"$'\n' != *$'\n'"${OTHER:-none}"$'\n'* ]]; then { sleep 300 & } >/dev/null 2>&1; OTHER=$!; fi
+    if [[ "$OTHER" != over && $'\n'"$(jobs -pr)"$'\n' != *$'\n'"${OTHER:-none}"$'\n'* ]]; then { sleep 3600 & } >/dev/null 2>&1; OTHER=$!; fi   # longer than all of these take on a busy machine
     : > "$TMP/heard"; chmod -R u+rwX "$H" 2>/dev/null; rm -rf "${H:?}"; mkdir -p "$H/folder"
     echo mine > "$H/file"; echo mine > "$H/folder/file"; chmod 640 "$H/file"; chmod 750 "$H/folder"
     touch -t 202001020304 "$H/file" "$H/folder/file" "$H/folder" "$H"
@@ -1099,17 +1199,24 @@ for i, src in enumerate(sys.argv[2:]):
   if [[ "$SYSTEM" == macos ]]; then is "closed: git does not start then on a Mac, so there is no copy" "1 ERROR" "$RC ${ERR%%:*}"; else is "closed: in a container it goes on without" "0 NOTE" "$RC ${ERR%%:*}"; fi
   printf '[include]\n\tpath = %s\n' "$HOME/.claude/gitconfig" > "$TMP/config/first"; git config --file "$TMP/config/gitconfig" include.path first; wall
   has "closed: one that an included file includes is named too" "$ERR" "your git configuration includes $HOME/.claude/gitconfig, which is closed"
-  git config --file "$TMP/config/gitconfig" --unset include.path; rm -rf "${HOME:?}"/{.ssh,.claude,elsewhere} "${TMP:?}/sets"
+  git config --file "$TMP/config/gitconfig" --unset include.path
+  # The user's own list of what git ignores: what only it names is not known as ignored then, and stays out.
+  echo '*.env' > "$HOME/.claude/ignore"; echo '*.env' > "$HOME/open"; git config --file "$TMP/config/gitconfig" core.excludesFile "$HOME/.claude/ignore"; program 'mkdir "$1"'; wall
+  has "closed: the user's list of what git ignores is named" "0 $ERR" "0 NOTE: your own list of what git ignores is in $HOME/.claude/ignore, which is not shown"
+  program 'exit 3'; wall; is "closed: not where there is no copy" "3 " "$RC $(grep 'what git ignores' <<< "$ERR")"
+  program 'mkdir "$1"'; : > "$HOME/.claude/ignore"; wall; is "closed: nor where there is nothing in it" "0 " "$RC $(grep 'what git ignores' <<< "$ERR")"
+  git config --file "$TMP/config/gitconfig" core.excludesFile "$HOME/open"; program 'mkdir "$1"'; wall; is "closed: nor where it is shown" "0 " "$RC $(grep 'what git ignores' <<< "$ERR")"
+  git config --file "$TMP/config/gitconfig" --unset core.excludesFile; rm -rf "${HOME:?}"/{.ssh,.claude,elsewhere,open} "${TMP:?}/sets"
 
   # What the launcher has in its own folder is closed too, and what is odd in there is not said
   # again for each copy.
   cp -R "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copy-wall}.sh "$ENGINE_DIR/tools.d" "$TMP/here/"; printf 'DOCKER_CONFIG=/x\n' > "$TMP/here/sandbox.env"; printf 'GITHUB_TOKEN=mine\n' > "$TMP/here/sandbox.local.env"
-  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "$2/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
+  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh"; echo "[$GITHUB_TOKEN]"; exit 0'
   OUT="$("$BASH" "$TMP/here/copy-wall.sh" --from "$TMP/from" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: the launcher's own files, and what is set in them" "0 [] " "$RC $OUT $ERR"
-  # Also where that folder lies in a closed place, and so is open again.
+  # Also where that folder lies in a closed place, which it stays, and the wall is there all the same.
   mkdir "$TMP/hidden"; cp -R "$TMP/here" "$TMP/hidden/"; echo mine > "$TMP/hidden/x"
-  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env "$2/../x" 2>/dev/null; source "$2/sandbox-common.sh" && echo "[$GITHUB_TOKEN]"; exit 0'
+  program 'cat "$2"/sandbox.env "$2"/sandbox.local.env "$2/../x" "$2/sandbox-common.sh" 2>/dev/null; source "${TMPDIR%/own}/run/sandbox-common.sh" && echo "[$GITHUB_TOKEN]"; exit 0'
   OUT="$("$BASH" "$TMP/hidden/here/copy-wall.sh" --from "$TMP/from" --hide "$TMP/hidden" --write "${D%/*}" -- "$BASH" "$P" "$D" "$TMP/hidden/here" 2>"$TMP/err")"; RC=$?; unmarked
   is "closed: and so where the launcher's folder lies in a closed place" "0 [] " "$RC $OUT $ERR"; rm -rf "${TMP:?}/hidden"
   # Devices: a terminal of the user's, another one's among them, and whatever else there is.
@@ -1270,7 +1377,9 @@ copy() {
   local n=$(( ++RUNS ))
   mkdir -p "$TMP/set/$n.a" "$TMP/set/$n.b"; A="$TMP/set/$n.a/${2##*/}" B="$TMP/set/$n.b/${2##*/}"
   "$BASH" "$1" "$2" "$A" "${@:3}" >"$TMP/a.out" 2>&1; RCA=$?
-  "$BASH" "$WALL" --from "$2" --write "${B%/*}" -- "$BASH" "$1" "$2" "$B" "${@:3}" >"$TMP/b.raw" 2>&1; RC=$?; sed 's/^  | //' "$TMP/b.raw" > "$TMP/b.out"; OUT="$(cat "$TMP/b.out")" ERR=""
+  # The one beside the wall as the launcher has it done, and with that folder closed: nothing may come from there.
+  local -a by=(--hide "$ENGINE_DIR" --script copy-make.sh --); [[ "$1" == "$MAKE" ]] || by=(-- "$BASH" "$1")
+  "$BASH" "$WALL" --from "$2" --write "${B%/*}" "${by[@]}" "$2" "$B" "${@:3}" >"$TMP/b.raw" 2>&1; RC=$?; sed 's/^  | //' "$TMP/b.raw" > "$TMP/b.out"; OUT="$(cat "$TMP/b.out")" ERR=""
 }
 # inside_of <copy>: every name in it with its kind, mode and content, without the times that
 # are of the making, and the index as git reads it. Of git's logs not who made an entry, and so
@@ -1367,10 +1476,10 @@ if [[ -n "$REAL" ]]; then
 
   # A signal at any moment of a real copy.
   original busy; mkdir "$O/busy/ignored/many"; for (( i = 0; i < 3000; i++ )); do echo "$i" > "$O/busy/ignored/many/$i"; done
-  mkdir "$TMP/set/stop"; bad="" ended="" whole=0
+  mkdir "$TMP/set/stop"; bad="" ended="" own="" whole=0
   for (( i = 0; i < ${WALL_STOPS:-24}; i++ )); do
     B="$TMP/set/stop/$i/copy"; mkdir -m 700 "${B%/*}"; sig=TERM; (( i % 2 == 0 )) || sig=HUP
-    "$BASH" "$WALL" --from "$O/busy" --write "${B%/*}" -- "$BASH" "$MAKE" "$O/busy" "$B" >"$TMP/out" 2>&1 & WALLED=$!
+    "$BASH" "$WALL" --from "$O/busy" --write "${B%/*}" -- "$BASH" "$MAKE" "$O/busy" "$B" >"$TMP/out" 2>&1 & WALLED=$! own+="|$WALLED"
     sleep "$(awk -v i="$i" 'BEGIN { print i * 0.08 }')"
     stop "$sig" "$WALLED"; within 120 "$WALLED"; rc=$RC
     ended+=" $rc"
@@ -1381,7 +1490,15 @@ if [[ -n "$REAL" ]]; then
   done
   is "any_moment: a copy that is stopped leaves nothing, and one that says 0 stands" "" "$bad"
   (( whole < ${WALL_STOPS:-24} )) && pass "any_moment: (statuses:$ended)" || fail "any_moment: no signal came in time, so this says nothing:$ended"
-  if [[ "$SYSTEM" == linux ]]; then is "any_moment: no container is left" "" "$(docker ps --all --quiet --filter name=ai-containers-copying- --filter status=created --filter status=exited)"; fi
+  # Of these runs, whose numbers are in the names: another one of yours may be copying, or have been
+  # killed. Docker takes a moment to remove one.
+  if [[ "$SYSTEM" == linux ]]; then
+    for (( i = 0; i < 50; i++ )); do
+      left="$(docker ps --all --format '{{.Names}}' --filter name=ai-containers-copying- | grep -E "^ai-containers-copying-(${own#|})-")"
+      [[ -n "$left" ]] || break; sleep 0.1
+    done
+    is "any_moment: no container is left" "" "$left"
+  fi
 fi
 
 printf '%s failure(s), %s not tried\n' "$fails" "$skipped"

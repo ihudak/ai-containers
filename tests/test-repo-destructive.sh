@@ -46,6 +46,11 @@ check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (expected '$2', g
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 trap 'export HOME="$REAL_HOME"; rm -rf "$TMP"' EXIT
+# Spelled as `cd … && pwd` spells it, since repo.sh names its own folder that way
+# and a TMPDIR can hold a `/./` (bugs review TST-51; test-parsers.sh has more on it).
+_tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
+  || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
+TMP="$_tmp_spelled"
 # SIGPIPE ignored, as GitHub's hosted runners start every step: a reader that
 # stops early then shows as "write error: Broken pipe" in repo.sh's output here
 # too, not only in CI (project.sh: `prj_roots()` has the story).
@@ -170,6 +175,8 @@ case "$1 $2" in
     # SEED_IMAGE_MISSING: the seed helper image is not on this machine — the
     # state a fresh checkout is in, and the only state in which any of
     # ensure_seed_image past its first `return` can run at all.
+    # FAKE_BEFORE_BUILD: what happens on the host between that answer and the build.
+    [[ -z "${SEED_IMAGE_MISSING:-}" || -z "${FAKE_BEFORE_BUILD:-}" ]] || bash -c "$FAKE_BEFORE_BUILD"
     [[ -z "${SEED_IMAGE_MISSING:-}" ]] || exit 1
     exit 0 ;;
 esac
@@ -177,6 +184,11 @@ esac
 # fail, which is the third of ensure_seed_image's three refusals and the only
 # one that cannot be posed by arranging files.
 if [[ "$1" == "build" ]]; then
+  # What it was handed, while that is there: the folder, what is in it, and the file.
+  if [[ -n "${BUILD_SEEN:-}" ]]; then
+    { printf '%s\n' "${!#}"; ls -A "${!#}" | tr '\n' ' '; echo; while [[ "$1" != -f ]]; do shift; done; cat "$2"; } > "$BUILD_SEEN"
+  fi
+  [[ -z "${SEED_BUILD_STOPPED:-}" ]] || kill -TERM "$PPID"
   [[ -z "${SEED_BUILD_FAILS:-}" ]] || exit 1
   exit 0
 fi
@@ -189,6 +201,22 @@ fi
 # What the helper does to a real repository is asserted in
 # tests/test-repo-git-reset.sh, which runs it against real git.
 if [[ "$1" == "run" ]]; then
+  # What the git helper's container is handed as its script, while it is there: $HELPER_SEEN.
+  if [[ -n "${HELPER_SEEN:-}" ]]; then
+    for a in "$@"; do
+      [[ "$a" != *:/repo-git-reset.sh:ro ]] || { printf '%s\n' "${a%:/repo-git-reset.sh:ro}"; cat "${a%:/repo-git-reset.sh:ro}"; } > "$HELPER_SEEN"
+    done
+  fi
+  # FAKE_MEANWHILE: what happens on the host while a folder of the host is copied.
+  # FAKE_SAME: the program inside could compare the folder, and it was the right one. FAKE_STOPPED: whoever
+  # started this is told to end. FAKE_BEGAN: it had begun to copy. FAKE_COPY_STATUS: how the copying ends.
+  if [[ "$*" == *:/src:ro* ]]; then
+    [[ -z "${FAKE_MEANWHILE:-}" ]] || bash -c "$FAKE_MEANWHILE"
+    for a in "$@"; do [[ -z "${FAKE_BEGAN:-}" || "$a" != *:/own ]] || : > "${a%:/own}/began"; done
+    for a in "$@"; do [[ -z "${FAKE_SAME:-}" || "$a" != *:/own ]] || : > "${a%:/own}/same"; done
+    [[ -z "${FAKE_STOPPED:-}" ]] || kill -TERM "$PPID"
+    [[ -z "${FAKE_COPY_STATUS:-}" ]] || exit "$FAKE_COPY_STATUS"
+  fi
   # HELPER_EXIT: the git helper's container exits with this status (137: OOM kill).
   [[ -z "${HELPER_EXIT:-}" || "$*" != *repo-git-reset.sh* ]] || exit "$HELPER_EXIT"
   # FAKE_CLONE_FAILS: the first clone of a seed fails (no network, a wrong key;
@@ -287,6 +315,9 @@ fi
 exit 0
 FAKE
 chmod +x "$FAKE_BIN/docker"
+# First in the PATH from here to the end, not call by call: a case that forgot it once reached the real docker.
+export PATH="$FAKE_BIN:$PATH"
+[[ "$(command -v docker)" == "$FAKE_BIN/docker" ]] || { printf 'SCAFFOLD-FAILED: the fake docker is not the one that is found\n'; exit 1; }
 
 # A machine that has never registered a repo: no volumes, no registry entries.
 # Every "nothing to do" path in repo.sh is reached from here, and this is the
@@ -339,7 +370,7 @@ setup_world() {
 
 run_repo() {   # <args…> — repo.sh as a real subprocess; sets RC, OUT, ERR
   OUT="$TMP/out.txt"; ERR="$TMP/err.txt"
-  PATH="$FAKE_BIN:$PATH" bash "$REPO_SH" "$@" >"$OUT" 2>"$ERR" </dev/null
+  bash "$REPO_SH" "$@" >"$OUT" 2>"$ERR" </dev/null
   RC=$?
 }
 
@@ -615,6 +646,27 @@ setup_world
 HELPER_EXIT=137 run_repo sync docs
 grep -qi 'memory' "$ERR" && pass "an OOM-killed helper (exit 137) is reported as one" \
   || fail "exit 137 not explained ($(tr '\n' ' ' < "$ERR"))"
+
+# ── 4d. The helper is not mounted by the path of this folder ─────────────────
+# Docker looks at a path later than repo.sh, and Docker Desktop shows what a link there once led to until it
+# is restarted: the script of somebody else's folder ran as root with ~/.ssh and the network.
+seeds_left() { compgen -G "$HOME/.ai-containers/.seed-*" || true; }
+for how in 0 1 137; do
+  setup_world; rm -f "$TMP/helper-seen"
+  HELPER_SEEN="$TMP/helper-seen" HELPER_EXIT="${how#0}" run_repo sync docs
+  { IFS= read -r seen; cmp -s - "$REPO_DIR/repo-git-reset.sh"; same=$?; } < "$TMP/helper-seen"
+  [[ "$seen" == "$(p_realdir "$HOME/.ai-containers")"/.seed-*/repo-git-reset.sh && "$same" == 0 ]] \
+    && pass "the git helper is a copy in a folder of this run's own (it ends with $how)" || fail "the git helper is a copy in a folder of this run's own (it ends with $how): $seen, cmp $same"
+  check "  … which is gone in the end" "" "$(seeds_left)"
+done
+# An engine in which something else is in the helper's place.
+mkdir "$TMP/odd-engine"; cp -R "$REPO_DIR"/*.sh "$REPO_DIR/tools.d" "$REPO_DIR/Dockerfile.seed" "$TMP/odd-engine/"
+rm "$TMP/odd-engine/repo-git-reset.sh"; ln -s "$REPO_DIR/repo-git-reset.sh" "$TMP/odd-engine/repo-git-reset.sh"
+setup_world
+REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
+[[ "$RC" != 0 ]] && ! grep -q -- '/repo-git-reset.sh:ro' "$DOCKER_LOG" && grep -qF "cannot be taken. $TMP/odd-engine/repo-git-reset.sh: it has to be a file of its own there, no link." "$ERR" \
+  && pass "a link in the helper's place: it is not run, and that is said" || fail "a link in the helper's place: it is not run, and that is said (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
+check "  … and nothing stays" "" "$(seeds_left)"
 
 # ── 5. An unregistered name with no volume removes nothing ────────────────────
 setup_world
@@ -2218,12 +2270,10 @@ setup_path_world() {
   ( umask 077; printf '%s\n' "$OWN_KEY" > "$HOME/.ai-containers/project-id.key" )
   rm -rf "$VOLS"; mkdir -p "$VOLS"; : > "$DOCKER_LOG"; : > "$INUSE"
   : > "$VOLS/ai-containers-repo-localvol"
-  printf 'localvol|path|%s|1700000000|1700000000|volume\n' "$TMP/pathsrc" \
-    > "$HOME/.ai-containers/repos.conf"
   rm -rf "$TMP/pathsrc"; mkdir -p "$TMP/pathsrc"
   printf 'real content\n' > "$TMP/pathsrc/FILE"
-  # sync_from_path RESOLVES the source before mounting it, so the mount carries
-  # the physical path — which is NOT $TMP/pathsrc whenever TMPDIR contains a
+  # `add` RESOLVES the source before it records it, and sync takes no other path: so the registry has
+  # the physical one — which is NOT $TMP/pathsrc whenever TMPDIR contains a
   # symlink. That is the ordinary case on macOS (/var → /private/var) and it is
   # what the suite's symlinked-TMPDIR arm exists to catch; asserting against the
   # unresolved value passes on an ordinary Linux host and fails on every Mac.
@@ -2233,6 +2283,7 @@ setup_path_world() {
   # test is `assert f(x) == f(x)`. p_realdir reaches the same physical answer
   # through `cd` + `pwd -P`, a different mechanism.
   PATHSRC_REAL="$(p_realdir "$TMP/pathsrc")"
+  printf 'localvol|path|%s|1700000000|1700000000|volume\n' "$PATHSRC_REAL" > "$HOME/.ai-containers/repos.conf"
 }
 # The `docker run` lines only — `volume inspect` also names the volume, and a
 # grep over the whole log would pass on that instead of on the mirror.
@@ -2275,6 +2326,107 @@ else
   fail "the source mount carries :ro — got: $(runs | head -1)"
 fi
 check "the host source file is untouched by a sync" "real content" "$(cat "$TMP/pathsrc/FILE" 2>/dev/null)"
+
+# 1a. The recorded path is the folder's own. A link that stands there by now, or above it, is somebody
+#     else's word for what goes into the volume, which containers get: a container that can write above
+#     the folder had the user's next sync copy any folder of the host into it.
+for turned in pathsrc above; do
+  setup_path_world
+  if [[ "$turned" == above ]]; then
+    mkdir -p "$TMP/above/pathsrc" "$TMP/other/pathsrc"; sed -i.bak "s|$PATHSRC_REAL|$(p_realdir "$TMP/above/pathsrc")|" "$HOME/.ai-containers/repos.conf"; rm -f "$HOME/.ai-containers/repos.conf.bak"
+  else mkdir -p "$TMP/other"; fi
+  for how in sync "reset --yes"; do
+    : > "$DOCKER_LOG"; mv "$TMP/$turned" "$TMP/was"; ln -s "$TMP/other" "$TMP/$turned"
+    # shellcheck disable=SC2086  # two words
+    run_repo $how localvol
+    [[ "$RC" != 0 ]] && ! has_run ":/src:ro" && grep -qF "is not the folder that was added" "$ERR" \
+      && pass "${how%% *}: a link in the place of the source ($turned): nothing is copied, and that is said" || fail "${how%% *}: a link in the place of the source ($turned): nothing is copied, and that is said (rc=$RC; $(runs | head -1); $(tr '\n' ' ' < "$ERR"))"
+    ! grep -qF "$(p_realdir "$TMP/other")" "$ERR" && pass "  … not where it leads, as if that were the path to take" || fail "  … not where it leads, as if that were the path to take: $(cat "$ERR")"
+    rm "$TMP/$turned"; mv "$TMP/was" "$TMP/$turned"
+  done
+  rm -rf "$TMP/above" "$TMP/other"
+done
+# Docker looks later, and gets the numbers to compare inside, with a folder of the run's own beside it.
+setup_path_world
+run_repo sync localvol
+has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own -e" && has_run "-e AI_OWN_ID=" \
+  && pass "the container is told which folder /src has to be" || fail "the container is told which folder /src has to be: $(runs | head -1)"
+check "  … and nothing stays of the run's own folder" "" "$(seeds_left)"
+# Where the numbers are others inside, as on a Mac, a second look outside is what there is: what came from
+# another folder does not stay in the volume.
+for how in "sync localvol" "reset localvol --yes" "add other $PATHSRC_REAL"; do
+  setup_path_world; mkdir -p "$TMP/other"
+  # shellcheck disable=SC2086  # words
+  REPO_BACKEND=volume FAKE_MEANWHILE="mv '$TMP/pathsrc' '$TMP/was'; ln -s '$TMP/other' '$TMP/pathsrc'" run_repo $how
+  vol="ai-containers-repo-localvol"; [[ "$how" != add* ]] || vol="ai-containers-repo-other"
+  [[ "$RC" != 0 && ! -e "$VOLS/$vol" ]] && grep -qF "What was copied meanwhile can be of another folder." "$ERR" \
+    && pass "${how%% *}: another folder there by the end: it fails, and the volume goes" || fail "${how%% *}: another folder there by the end: it fails, and the volume goes (rc=$RC, $(ls "$VOLS" | tr '\n' ' '); $(tr '\n' ' ' < "$ERR"))"
+  rm "$TMP/pathsrc"; mv "$TMP/was" "$TMP/pathsrc"; rm -rf "$TMP/other"
+done
+setup_path_world; mkdir -p "$TMP/other"
+FAKE_RM_FAILS=ai-containers-repo-localvol FAKE_MEANWHILE="mv '$TMP/pathsrc' '$TMP/was'; ln -s '$TMP/other' '$TMP/pathsrc'" run_repo sync localvol
+[[ "$RC" != 0 ]] && grep -qF 'volume "ai-containers-repo-localvol" must not be used' "$ERR" && grep -qF "docker volume rm ai-containers-repo-localvol" "$ERR" \
+  && pass "  … and where docker does not remove it, what to do" || fail "  … and where docker does not remove it, what to do (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
+rm "$TMP/pathsrc"; mv "$TMP/was" "$TMP/pathsrc"; rm -rf "$TMP/other"
+# A refreshed volume goes for nothing less than that. <what> | <what happens meanwhile> | <how it is told, or ends> | <status> <volume> | <what is said>
+turn_src="mv '$TMP/pathsrc' '$TMP/was'; ln -s '$TMP/other' '$TMP/pathsrc'"
+while IFS='|' read -r what meanwhile how want says; do
+  setup_path_world; mkdir -p "$TMP/other"
+  # shellcheck disable=SC2086  # none, one or two of them
+  env FAKE_MEANWHILE="$meanwhile" $how "$BASH" "$REPO_SH" sync localvol >"$OUT" 2>"$ERR" </dev/null; RC=$?
+  [[ "$RC $([[ -e "$VOLS/ai-containers-repo-localvol" ]] && echo stays || echo goes)" == "$want" && "$(cat "$OUT" "$ERR")" == *"$says"* && -z "$(seeds_left)" ]] \
+    && pass "sync: $what: $want" || fail "sync: $what: $want (rc=$RC, $(ls "$VOLS" | tr '\n' ' '), $(seeds_left); $(cat "$OUT" "$ERR" | tr '\n' ' '))"
+  rm -rf "$TMP/pathsrc" "$TMP/other" "$TMP/was"
+done <<CASES
+the folder is gone in the end, as with its disk|mv '$TMP/pathsrc' '$TMP/was'||1 stays|is gone by now
+the same, and the copying failed|mv '$TMP/pathsrc' '$TMP/was'|FAKE_COPY_STATUS=23|1 stays|is gone by now
+nothing was copied, since docker showed another one|$turn_src|FAKE_COPY_STATUS=94|1 stays|
+docker did not start|$turn_src|FAKE_COPY_STATUS=125|1 stays|
+docker was lost in the middle|$turn_src|FAKE_COPY_STATUS=125 FAKE_BEGAN=1|1 goes|can be of another folder
+it was compared inside, and a link came later|$turn_src|FAKE_SAME=1|0 stays|OK: localvol synced
+stopped, with a link there by now|$turn_src|FAKE_STOPPED=1|143 goes|can be of another folder
+stopped, and the folder is as it was|:|FAKE_STOPPED=1|143 stays|can be half refreshed
+CASES
+# A first copy: its volume goes with any failure, and nobody is told that it stays.
+setup_path_world; REPO_BACKEND=volume FAKE_MEANWHILE="mv '$TMP/pathsrc' '$TMP/was'" run_repo add other "$PATHSRC_REAL"
+[[ "$RC" != 0 && ! -e "$VOLS/ai-containers-repo-other" ]] && grep -q 'is gone by now' "$ERR" && ! grep -q 'stays' "$ERR" \
+  && pass "add: the folder is gone in the end: the volume goes, and nothing else is said" || fail "add: the folder is gone in the end: the volume goes, and nothing else is said (rc=$RC; $(cat "$ERR"))"
+rm -rf "$TMP/was"
+# Stopped while one of several is seeded: the others are left alone.
+setup_path_world; mkdir -p "$TMP/pathtwo"; rm -f "$VOLS/ai-containers-repo-localvol"
+printf 'two|path|%s|1700000000|1700000000|volume\n' "$(p_realdir "$TMP/pathtwo")" >> "$HOME/.ai-containers/repos.conf"
+FAKE_STOPPED=1 run_repo sync --all
+[[ "$RC" == 143 ]] && ! has_run "$(p_realdir "$TMP/pathtwo"):/src:ro" && [[ ! -e "$VOLS/ai-containers-repo-localvol" ]] \
+  && pass "sync --all, stopped while the first is seeded: its volume goes, and that is the end" || fail "sync --all, stopped while the first is seeded: its volume goes, and that is the end (rc=$RC; $(ls "$VOLS" | tr '\n' ' '); $(cat "$ERR"))"
+rm -rf "$TMP/pathtwo"
+# What a killed run has left goes after an hour, and nobody else's.
+setup_path_world; sleep 300 & alive=$!
+for f in "999999999-1-1:202001010000" "999999999-2-2:" "$alive-1-1:202001010000"; do mkdir "$HOME/.ai-containers/.seed-${f%%:*}"; [[ -z "${f#*:}" ]] || touch -t "${f#*:}" "$HOME/.ai-containers/.seed-${f%%:*}"; done
+run_repo sync localvol; kill "$alive"
+check "what a killed run has left goes after an hour" ".seed-$alive-1-1 .seed-999999999-2-2" "$(cd "$HOME/.ai-containers" && ls -d .seed-* | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+# add by a path that leads through a link: that is said, since the link can be a container's.
+setup_path_world; ln -s "$PATHSRC_REAL" "$TMP/by-link"
+REPO_BACKEND=volume run_repo add other "$TMP/by-link"
+[[ "$RC" == 0 ]] && grep -qF "/by-link leads through a link to $PATHSRC_REAL, and that folder is added." "$ERR" && pass "add by a link: where it leads is said" || fail "add by a link: where it leads is said (rc=$RC; $(cat "$ERR"))"
+rm "$TMP/by-link"
+# In front of a .. as well, where cd takes that as text, whether there is such a folder or not.
+for f in pathsrc only-there; do
+  setup_path_world; mkdir -p "$TMP/far/in" "$TMP/far/$f"; ln -s "$TMP/far/in" "$TMP/by-link"
+  REPO_BACKEND=volume run_repo add other "$TMP/by-link/../$f"
+  [[ "$RC" == 0 ]] && grep -qF "leads through a link to $(p_realdir "$TMP/far/$f"), and that folder is added." "$ERR" && pass "  … also in front of a .. ($f)" || fail "  … also in front of a .. ($f) (rc=$RC; $(cat "$OUT" "$ERR"))"
+  rm "$TMP/by-link"; rm -rf "$TMP/far"
+done
+setup_path_world; REPO_BACKEND=volume run_repo add other "$PATHSRC_REAL"
+! grep -q 'leads through a link' "$ERR" && pass "  … and nothing where there is none" || fail "  … and nothing where there is none: $(cat "$ERR")"
+# With --all the others go on, and the end names the one that did not.
+setup_path_world; mkdir -p "$TMP/other" "$TMP/pathtwo"; : > "$VOLS/ai-containers-repo-two"
+printf 'two|path|%s|1700000000|1700000000|volume\n' "$(p_realdir "$TMP/pathtwo")" >> "$HOME/.ai-containers/repos.conf"
+mv "$TMP/pathsrc" "$TMP/was"; ln -s "$TMP/other" "$TMP/pathsrc"
+run_repo sync --all
+[[ "$RC" != 0 ]] && has_run "$(p_realdir "$TMP/pathtwo"):/src:ro" && grep -qE '^ERROR: not synced: localvol ' "$ERR" \
+  && pass "sync --all: the other one is synced, and the end names this one" || fail "sync --all: the other one is synced, and the end names this one (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
+grep -qF "./repo.sh rm localvol   then   ./repo.sh add localvol <path>" "$ERR" && pass "  … and it says what to do if the user moved the folder" || fail "  … and it says what to do if the user moved the folder: $(cat "$ERR")"
+rm "$TMP/pathsrc"; mv "$TMP/was" "$TMP/pathsrc"; rm -rf "$TMP/other" "$TMP/pathtwo"
 
 # 1b. REPO-34: a :rw attachment is the base volume itself, which the mirror
 #     rewrites: not while a running container mounts it read-write (as a git
@@ -2375,7 +2527,7 @@ else
 fi
 
 # 3. `reset` of a path repo routes through the same function
-#    (repo.sh: `sync_from_path "$vol" "$source"`), and
+#    (repo.sh: `sync_from_path "$name" "$vol" "$source"`), and
 #    that arm has never run either. Same guard, same consequence.
 setup_path_world
 run_repo reset localvol --yes
@@ -2463,6 +2615,30 @@ else
   check "  … and attempts no build" "0" "$(build_count)"
   check "  … and seeds nothing" "" "$(runs)"
 fi
+
+# 33c2. The file is taken out of the folder that this script started from before docker gets any path: docker
+# reads it later, and an image that another folder's file made would stay, for every project, and run the git
+# helper with ~/.ssh and the network.
+SE="$TMP/seed-engine"
+seed_engine() { rm -rf "$SE" "$SE.was" "$TMP/seed-other"; mkdir -p "$SE" "$TMP/seed-other"; cp -R "$ENGINE_DIR"/*.sh "$ENGINE_DIR/tools.d" "$SE/"; echo 'FROM ours' > "$SE/Dockerfile.seed"; echo 'FROM theirs' > "$TMP/seed-other/Dockerfile.seed"; }
+seed_tmp="$TMP/seed-tmp"
+# seeding: what is left of its folder goes into LEFT.
+seeding() { setup_world; mkdir -p "$TMP/newsrc"; rm -rf "$seed_tmp" "$TMP/build-seen"; mkdir "$seed_tmp"; TMPDIR="$seed_tmp" SEED_IMAGE_MISSING=1 BUILD_SEEN="$TMP/build-seen" REPO_BACKEND=volume REPO_SH="$SE/repo.sh" run_repo add fresh4 "$TMP/newsrc"; LEFT="$(ls -A "$seed_tmp")"; }
+seed_engine; seeding
+{ IFS= read -r seed_from; IFS= read -r seed_in; seed_file="$(cat)"; } < "$TMP/build-seen"
+[[ "$RC" == 0 && "$seed_from" == */ai-containers-seed.* && "$seed_from" != "$SE"* && "$seed_in" == "Dockerfile.seed " && "$seed_file" == "FROM ours" ]] \
+  && pass "the seed image is built from a folder of the run's own, with that one file" || fail "the seed image is built from a folder of the run's own, with that one file (rc=$RC; from $seed_from: $seed_in: $seed_file; $(cat "$ERR"))"
+check "  … which is gone in the end" "" "$LEFT"
+SEED_BUILD_FAILS=1 seeding; check "  … also where the build fails" "1 " "$RC $LEFT"
+SEED_BUILD_STOPPED=1 seeding; check "  … and where it is stopped" "" "$LEFT"
+[[ "$RC" != 0 && -z "$(runs)" ]] && pass "  … after which nothing is seeded" || fail "  … after which nothing is seeded (rc=$RC; $(runs))"
+FAKE_BEFORE_BUILD="mv '$SE' '$SE.was'; ln -s '$TMP/seed-other' '$SE'" seeding
+[[ "$RC" != 0 && "$(build_count)" == 0 ]] && grep -qF "it is another folder than at the start" "$ERR" \
+  && pass "another folder there by then: nothing is built, and that is said" || fail "another folder there by then: nothing is built, and that is said (rc=$RC; builds: $(build_count); $(cat "$ERR"))"
+seed_engine; mv "$SE/Dockerfile.seed" "$SE/real"; ln -s real "$SE/Dockerfile.seed"; seeding
+[[ "$RC" != 0 && "$(build_count)" == 0 ]] && grep -qF "$SE/Dockerfile.seed: it has to be a file of its own there, no link" "$ERR" \
+  && pass "a link in the file's place: the same" || fail "a link in the file's place: the same (rc=$RC; builds: $(build_count); $(cat "$ERR"))"
+rm -rf "$SE" "$SE.was" "$TMP/seed-other" "$seed_tmp"
 
 # 33d. The build itself fails.
 # THE MOST DANGEROUS OF THE THREE. The other two refuse before anything has been
@@ -2602,8 +2778,8 @@ b2_path_world() {
   printf 'ai-containers.repo=localvol\nai-containers.launch-dir=/tmp/projA\nai-containers.owner=%s\n' "$OWN_ID" \
     > "$VOLS/ai-containers-repo-localvol--wc-projA.labels"
 }
-b2_line='localvol|path|'"$TMP"'/pathsrc|1700000000|1700000000|volume'
 b2_path_world
+b2_line="localvol|path|$PATHSRC_REAL|1700000000|1700000000|volume"
 FAKE_COPY_FAILS=1 run_repo sync localvol
 [[ "$RC" -ne 0 ]] && grep -qF 'not synced: localvol' "$ERR" && ! grep -qF 'OK: localvol synced' "$OUT" \
   && [[ "$(b2_reg localvol)" == "$b2_line" ]] \
@@ -2628,15 +2804,16 @@ run_repo reset localvol --yes
 
 # A registry that cannot be written after the volume was synced or reset: the
 # record is not updated, so the repo is named, and the run exits non-zero.
-# (mktemp fails in a TMPDIR that is not there, root or not.)
+# By a mktemp that fails where it is asked for no place: a Mac's goes past a TMPDIR that is not there (TST-78).
+mkdir "$TMP/no-mktemp"; printf '#!/bin/sh\ncase "$*" in ""|-d) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
 setup_world
-TMPDIR="$TMP/no-such-dir" run_repo sync docs
+PATH="$TMP/no-mktemp:$PATH" run_repo sync docs
 [[ "$RC" -ne 0 ]] && grep -qF 'registry record for docs not written' "$ERR" && grep -qF 'not synced: docs' "$ERR" \
   && ! grep -qF 'OK: docs synced' "$OUT" \
   && pass "sync: a registry it cannot write names the repo not synced" \
   || fail "sync: a registry it cannot write (rc=$RC; out: $(tr '\n' ' ' < "$OUT"); err: $(tr '\n' ' ' < "$ERR"))"
 setup_world
-TMPDIR="$TMP/no-such-dir" run_repo reset docs --yes
+PATH="$TMP/no-mktemp:$PATH" run_repo reset docs --yes
 [[ "$RC" -ne 0 ]] && grep -qF 'registry record for docs not written' "$ERR" && grep -qF 'not reset: docs' "$ERR" \
   && ! grep -qF 'OK: docs reset' "$OUT" \
   && pass "reset: a registry it cannot write names the repo not reset" \
@@ -2719,8 +2896,8 @@ setup_world; : > "$DOCKER_LOG"
   # shellcheck disable=SC1090
   source "$REPO_SH" </dev/null
   set +e
-  seed_from_path ai-containers-repo-x "" >/dev/null 2>"$TMP/sp.err"; echo "$?" > "$TMP/sp.rc"
-  seed_from_path ai-containers-repo-x "$TMP/no-such-src" >/dev/null 2>>"$TMP/sp.err"; echo "$?" >> "$TMP/sp.rc"
+  seed_from_path x ai-containers-repo-x "" >/dev/null 2>"$TMP/sp.err"; echo "$?" > "$TMP/sp.rc"
+  seed_from_path x ai-containers-repo-x "$TMP/no-such-src" >/dev/null 2>>"$TMP/sp.err"; echo "$?" >> "$TMP/sp.rc"
 )
 check "seed_from_path refuses an empty and a missing source (rc 1 each)" "1 1" "$(tr '\n' ' ' < "$TMP/sp.rc" | sed 's/ $//')"
 check "  … saying which" "ERROR: no source path is recorded for this repo; refusing to seed it.|ERROR: source path does not exist or is not a directory: $TMP/no-such-src" \

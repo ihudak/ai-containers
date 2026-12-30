@@ -1257,10 +1257,12 @@ is "many_lfs: all are there, and nothing is said" "0 600 " "$RC $(find "$C/.git/
 # A file of holes says that it is as long as anybody likes. (Not by make(), which reads it whole.)
 world holes; i="$O/.git/lfs/objects/00/00"; mkdir -p "$i"; dd if=/dev/null of="$i/$(printf '%064d' 0)" bs=1048576 seek=200000 2>/dev/null; i="$(lfs_name 'mine\n')"; mkdir -p "$O/.git/lfs/objects/${i%/*}"; printf 'mine\n' > "$O/.git/lfs/objects/$i"
 # One of a GB that is true, beside it, and has to stay.
-dd if=/dev/null of="$TMP/large" bs=1048576 seek=1100 2>/dev/null; i="$(sha256sum "$TMP/large" 2>/dev/null || shasum -a 256 "$TMP/large")"; i="${i%% *}"; mkdir -p "$O/.git/lfs/objects/${i:0:2}/${i:2:2}"; mv "$TMP/large" "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"
-changed_script -e 's/^  ulimit -t 600$/  ulimit -t 12/' -e 's/^SAY_AT=30$/SAY_AT=1/'
-C="$TMP/copies/$(( ++RUNS ))/holes" S=""; mkdir "${C%/*}"; p_timeout 100 "$SCRIPT" "$O" "$C" >/dev/null 2>"$TMP/err"; RC=$?; script_again; rm -rf "${O:?}/.git/lfs"
-[[ "$(said)" == *'NOTE: still copying, after 0:0'?' minutes: the files of git-lfs are compared with their names'* ]] && pass "holes: and meanwhile, that it goes on" || fail "holes: and meanwhile, that it goes on: $(said)"
+# The limit is several times what this machine takes for that one, which is 2 s with GNU's sha256sum and
+# 6 with uutils', and more where others are at work: the file of holes is 180 times as long.
+dd if=/dev/null of="$TMP/large" bs=1048576 seek=1100 2>/dev/null; took=$SECONDS; i="$(sha256sum "$TMP/large" 2>/dev/null || shasum -a 256 "$TMP/large")"; took=$(( (SECONDS - took) * 4 + 8 )); i="${i%% *}"; mkdir -p "$O/.git/lfs/objects/${i:0:2}/${i:2:2}"; mv "$TMP/large" "$O/.git/lfs/objects/${i:0:2}/${i:2:2}/$i"
+changed_script -e "s/^  ulimit -t 600\$/  ulimit -t $took/" -e 's/^SAY_AT=30$/SAY_AT=1/'
+C="$TMP/copies/$(( ++RUNS ))/holes" S=""; mkdir "${C%/*}"; p_timeout $(( took * 2 + 90 )) "$SCRIPT" "$O" "$C" >/dev/null 2>"$TMP/err"; RC=$?; script_again; rm -rf "${O:?}/.git/lfs"
+[[ "$(said)" == *'NOTE: still copying, after '+([0-9:])' minutes: the files of git-lfs are compared with their names'* ]] && pass "holes: and meanwhile, that it goes on" || fail "holes: and meanwhile, that it goes on: $(said)"
 is "holes: what takes too long to read is not there, and is said" "0 2 1" "$RC $(find "$C/.git/lfs/objects" -type f | wc -l | tr -d ' ') $(grep -c "^WARNING: files of git-lfs are not in the copy, since they are not what their names say, or take too long to read, .*: lfs/objects/00/00/0*$" "$TMP/err")"
 
 # To git a name that begins with a colon is a pattern, in some places.
@@ -2374,6 +2376,56 @@ for f in "" /.git /.git/commondir; do
   pass "whose: ${f:-the original itself} leads elsewhere now and then, 12 times, and nothing of that comes"
 done
 (( made > 0 )) && pass "whose: there were copies all the same" || fail "whose: there was no copy at all: $(said)"
+
+# By chance that meets a moment between two steps once in some hundred runs. So here .git, or its
+# refs alone, is away at each moment at which a folder is entered: from the end of one program that
+# the script calls to the next. That is where the next one is stat, which is asked about a folder
+# once it is held, or a head before it, which starts beside that and writes down what is found. A
+# folder is asked before and after it is read, and moving refs changes .git: so refs is away for
+# some calls, over both questions.
+#   The server's branch is in packed-refs at the state of the clone, and newer in refs/ by a push:
+# without refs/ the older state looked like all there is, and the copy was made of that, with
+# status 0. The hooks were missing without a word in the same way.
+world steps; commit_in "$O" mine.txt; g "$O" push -q origin main; printf '#!/bin/sh\n' > "$O/.git/hooks/pre-commit"; chmod +x "$O/.git/hooks/pre-commit"
+[[ -f "$O/.git/packed-refs" && -f "$O/.git/refs/remotes/origin/main" ]] || { printf 'SCAFFOLD-FAILED: steps: the branch is not in both places\n'; exit 1; }
+STEPS="$TMP/steps"; mkdir -p "$STEPS/bin"; tip="$(git -C "$O" rev-parse HEAD)"
+for f in head mkdir stat wc; do
+  # Each notes its call, puts back what is away, and is the real one; after the call that is asked
+  # for it takes it away. One at a time: a folder is a lock that every system has. The names are its own: the
+  # script hands awk some of its variables.
+  cat > "$STEPS/bin/$f" <<STEP
+#!/bin/bash
+until /bin/mkdir "$STEPS/lock" 2>/dev/null; do /bin/sleep 0.002; done
+step_n=\$(( \$(/bin/cat "$STEPS/n") + 1 )); echo "\$step_n" > "$STEPS/n"; echo "\$step_n $f" >> "$STEPS/calls"; . "$STEPS/what"
+[[ ! -e "$STEPS/away" || "\$step_n" -lt "\$step_back" ]] || /bin/mv "$STEPS/away" "$O/\$step_away"
+/bin/rmdir "$STEPS/lock"
+[[ "\$step_n" == "\$step_at" ]] || exec "$(command -v "$f")" "\$@"
+"$(command -v "$f")" "\$@"; step_rc=\$?
+/bin/mv "$O/\$step_away" "$STEPS/away"
+exit "\$step_rc"
+STEP
+  chmod +x "$STEPS/bin/$f"
+done
+step() {  # <what is away> <after which call> [<for how many calls>]
+  printf 'step_away=%q step_at=%q step_back=%q\n' "$1" "$2" "$(( $2 + ${3:-1} ))" > "$STEPS/what"; echo 0 > "$STEPS/n"; : > "$STEPS/calls"
+  C="$TMP/copies/steps.$(( ++RUNS ))" S="$TMP/copies/steps.$RUNS.side"
+  PATH="$STEPS/bin:$PATH" p_timeout 120 "$SCRIPT" --for-container="$S" "$O" "$C" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  [[ ! -e "$STEPS/away" ]] || mv "$STEPS/away" "$O/$1"
+}
+step .git 0; is "steps: with nothing away there is a copy" "0 $tip" "$RC $(git -C "$C" rev-parse HEAD 2>&1)"
+moments="$(awk '$2 == "stat" { n = last == "head" ? $1 - 2 : $1 - 1; if (n > 0) print n } { last = $2 }' "$STEPS/calls" | sort -nu)"
+for f in .git .git/refs; do
+  n=0 made=0 bad="" long=1; [[ "$f" == .git ]] || long=9
+  for i in $moments; do
+    step "$f" "$i" "$long"; n=$(( n + 1 ))
+    if [[ "$RC" == 0 ]]; then
+      made=$(( made + 1 ))
+      [[ "$(git -C "$C" rev-parse HEAD refs/remotes/origin/main 2>&1 | tr '\n' ' ')" == "$tip $tip " && "$(cat "$C/mine.txt" 2>&1)" == mine.txt && -x "$S/hooks/pre-commit" ]] || bad+="; after call $i: a copy that is not whole"
+    elif [[ -e "$C" || -e "$S" ]]; then bad+="; after call $i: half a copy is left"; fi
+    chmod -R u+rwX "$C" "$S" 2>/dev/null; rm -rf "${C:?}" "${S:?}"
+  done
+  (( n >= 20 && made > 0 )) && [[ -z "$bad" ]] && pass "steps: $f is away at each of $n moments: a whole copy, or none" || fail "steps: $f is away at each of $n moments, with $made copies${bad}"
+done
 
 world partial_from; mkdir "$O/d"; for f in 1 2 3; do commit_in "$O" "d/$f" "$f"; done; commit_in "$O" a.txt later; g "$O" push -q origin main; git -C "$R" config uploadpack.allowFilter true
 O="$TMP/orig/partial"; clone "file://$R" "$O" --filter=blob:none

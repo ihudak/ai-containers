@@ -8,10 +8,12 @@ unset CDPATH  # a relative cd follows it and prints the directory (bugs review G
 # fragment directories, and passes a --build-arg per component to docker build.
 
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Not again where they are there: at each launch sandbox.sh loads this file from inside its folder, and these
+# by their path would be another folder's, where one stands there by then (ai_containers_config_digest).
 # shellcheck source=SCRIPTDIR/sandbox-common.sh
-source "${_here}/sandbox-common.sh"
+[[ -n "${_SANDBOX_COMMON_SOURCED:-}" ]] || source "${_here}/sandbox-common.sh"
 # shellcheck source=host-preflight.sh
-source "${_here}/host-preflight.sh"
+declare -F host_checkout_preflight >/dev/null || source "${_here}/host-preflight.sh"
 
 usage() {
   cat <<'EOF'
@@ -463,18 +465,19 @@ write_allowlist() {
     while IFS= read -r f; do
       [[ -z "${seen[_$f]:-}" ]] || continue
       seen[_$f]=1
-      include_fragment "${script_dir}/$f"
+      include_fragment "./$f"
     done <<<"$frags"
-  } > "${script_dir}/$out"
+  } > "./$out"
 }
 
-generate_allowlists() {
-  local f
+# From inside the folder: by its path these would be written into another one, where that stands there by now.
+generate_allowlists() (
+  _ac_in_dir "$script_dir" || exit 1
   for f in allowlist-domains.d allowlist-proxy-domains.d allowlist-cidrs.d; do
-    f="${script_dir}/$f/custom.txt"
-    if [[ ! -f "$f" && -f "${f}.example" ]]; then
-      cp "${f}.example" "$f"
-      printf 'Created %s from template (gitignored — add your own entries there)\n' "$f"
+    f="$f/custom.txt"
+    if [[ ! -f "./$f" && -f "./${f}.example" ]]; then
+      cp "./${f}.example" "./$f"
+      printf 'Created %s from template (gitignored — add your own entries there)\n' "$script_dir/$f"
     fi
   done
 
@@ -483,7 +486,7 @@ generate_allowlists() {
   write_allowlist domains allowlist-domains.txt
   write_allowlist proxy   allowlist-proxy-domains.txt
   write_allowlist cidrs   allowlist-cidrs.txt
-}
+)
 
 # ── Build-arg generation ─────────────────────────────────────────────────────────
 
@@ -747,7 +750,79 @@ warn_android_sdk_arch() {
   return 0
 }
 
+# _build_context <folder>, in a process of its own: puts into it what the build takes out of this one, and no
+# more: the Dockerfile, .dockerignore and what the COPY and ADD lines name, with the modes, which count in
+# docker's cache as the content does (dates do not: tried, every step came from the cache). docker reads the
+# folder that it gets a moment later than anybody looked at it, and hands the build the token where there is
+# one, so by its path another folder's Dockerfile could be built, where a link stood there by then. This
+# one is entered once, and has to be the one that this script started from.
+#   Docker knows its language, and this reads only the plainest of it: names and simple patterns. What is not
+# there is docker's to name. With a quote, a variable, a list, the whole folder, a RUN's mount of anything but
+# a secret, a cache, a tmpfs, ssh or another stage, all goes that .dockerignore does not name.
+_build_context() (
+  to="$1" n="" f="" bad="" text="" all="" names=() found=()
+  no() { printf 'ERROR: %s. No image is built.\n' "$1" >&2; exit 1; }
+  shopt -s dotglob nullglob
+  _ac_in_dir "$script_dir" || exit 1
+  [[ -f ./Dockerfile && ! -L ./Dockerfile ]] || no "Dockerfile is a link, or not there"
+  # One name a line. Not what comes out of another stage, from the network, or stands in the Dockerfile itself.
+  # shellcheck disable=SC2016  # awk's
+  wanted='
+    /^[ \t]*#/ || (line != "" && /^[ \t]*$/) { next }
+    { line = line $0; if (sub(/\\[ \t]*$/, " ", line)) next; $0 = line; line = "" }
+    toupper($1) == "RUN" {
+      for (i = 2; i <= NF; i++) if ($i ~ /^--mount=/ && $i !~ /[=,]type=(secret|cache|tmpfs|ssh)(,|$)/ && $i !~ /[=,]from=/) print "."
+      next }
+    (toupper($1) != "COPY" && toupper($1) != "ADD") || /[ \t]--from=/ { next }
+    # Its last word is where it goes, and does not count.
+    { odd = ""; for (i = 2; i < NF; i++) if ($i ~ /[]["$\\\047]/) odd = 1
+      if (odd) { print "."; next }
+      for (i = 2; i < NF; i++) if ($i !~ /^--/ && $i !~ /^<</ && $i !~ /:\/\//) print $i }'
+  text="$(awk "$wanted" ./Dockerfile)" || no "the Dockerfile cannot be read"
+  while IFS= read -r n; do
+    [[ -n "$n" ]] || continue
+    while [[ "$n" == ./* || "$n" == /* ]]; do n="${n#.}" n="${n#/}"; done
+    n="${n%/}"
+    case "/$n/" in //|/./|*'**'*) all=1; continue ;; */../*) continue ;; esac
+    found=()
+    # By the shell itself: `compgen -G` leaves names with a dot in front out before bash 5.3. And `.*` is `.` and
+    # `..` too before 5.2, which docker never means. awk's words have no blanks in them.
+    if [[ "$n" == *[*?]* ]]; then
+      n="$n/"; while [[ "$n" == */./* ]]; do n="${n/\/.\///}"; done; n="${n%/}"
+      for f in $n; do case "/$f/" in */./*|*/../*) ;; *) found+=("$f") ;; esac; done
+    elif [[ -e "./$n" || -L "./$n" ]]; then found=("$n"); fi
+    names+=(${found[@]+"${found[@]}"})
+  done <<< "$text"
+  if [[ -n "$all" ]]; then
+    names=()
+    # Where it takes a name back (!), docker sorts them out.
+    if [[ -f ./.dockerignore ]] && ! LC_ALL=C grep -q '^[[:space:]]*!' ./.dockerignore; then all=named; fi
+    for n in *; do [[ "$all" == named ]] && LC_ALL=C grep -qxF -e "$n" -e "/$n" -e "$n/" ./.dockerignore 2>/dev/null || names+=("$n"); done
+  elif (( ${#names[@]} > 0 )); then
+    # On the way to a name a link would be followed, and find says nothing of it.
+    for n in "${names[@]}"; do while [[ -z "$bad" && "$n" == */* ]]; do n="${n%/*}"; [[ ! -L "./$n" ]] || bad="./$n"; done; done
+    [[ -n "$bad" ]] || bad="$(find "${names[@]/#/./}" ! -type f ! -type d -print -quit)" || no "what the Dockerfile copies cannot be looked through"
+    [[ -z "$bad" ]] || no "$(_ac_term "${bad#./}") is a link, or something else that is no file"
+  fi
+  names+=(Dockerfile); [[ ! -e ./.dockerignore ]] || names+=(.dockerignore)
+  # A Mac's tar would bring files of its own for attributes.
+  COPYFILE_DISABLE=1 tar -cf - "${names[@]/#/./}" | ( cd -- "$to" && tar -xpf - ) || no "what the build takes cannot be copied to $(_ac_term "$to")"
+)
+# _build_from_copy <argument>…: docker build with these, and such a folder of this run's behind them, which is
+# gone at every end but a SIGKILL.
+_build_from_copy() (
+  own=""
+  # With what can be closed in there, since the modes are the project's. No status of this one's.
+  trap '[[ -z "$own" ]] || { chmod -R u+rwX -- "$own" 2>/dev/null; rm -rf -- "${own:?}"; } || true' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  _ac_dir_for_docker own build || exit 1
+  _build_context "$own" || exit 1
+  docker build "$@" "$own"
+)
+
 build_image() {
+  # What this project says is read in its folder, as it was at the start, from here on.
+  _ac_in_own || exit 1
   check_config
   validate_config
   warn_android_sdk_arch
@@ -798,7 +873,9 @@ build_image() {
   while IFS= read -r _lbl; do build_args+=("$_lbl"); done \
     < <(ai_containers_provenance_labels "$script_dir")
 
-  docker build "${build_args[@]}" -t "$build_image_name" "$script_dir"
+  # The labels go by more files than the build takes, so by the folder itself: sandbox.sh compares them with
+  # the project's. A wrong one brings a warning, and no more.
+  _build_from_copy "${build_args[@]}" -t "$build_image_name"
   # The id the image carries, with its path, for another project's build to name
   # (ENV-8).
   ai_containers_project_record "$(cd "$script_dir" && pwd -P)"
