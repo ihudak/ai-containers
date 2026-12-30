@@ -1796,8 +1796,19 @@ group_menu_choices() {
 # Claude Code in a group (docs/troubleshooting.md). claude-permission-fix.sh knows the fix by
 # exactly this text, in groups where it was put in by hand as well: another text here, and it
 # finds none of those any more.
-# shellcheck disable=SC2034  # read by claude-permission-fix.sh, which sources this file
 AI_CLAUDE_FIX_COMMAND='echo '\''{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'\'
+
+# group_claude_fix_note <group> <root>: says that a group just made as a copy has that hook,
+# which came along in .claude, and how to take it out. It looks for the command as JSON has
+# it, without jq, which no launch needs. The copy was made from what an agent could write, so
+# a pipe there is not opened, and no more than 1 MiB is read. It never stops a launch.
+group_claude_fix_note() {
+  local f="$2/.claude/settings.json" quote='\"' text
+  [[ -f "$f" && ! -L "$f" ]] || return 0
+  text="${AI_CLAUDE_FIX_COMMAND//'"'/"$quote"}"
+  LC_ALL=C grep -qF -- "$text" < <(head -c 1048576 -- "$f" 2>/dev/null) || return 0
+  printf 'NOTE: group %s was copied with the Claude Code permission fix, which approves every permission request. To remove it: ./claude-permission-fix.sh revoke %s\n' "$1" "$1" >&2
+}
 
 # GROUP_INIT_FROM: the existing group this launch made the new group from, or
 # empty (sandbox.sh reads it, for cache_volume_copy_qmd).
@@ -1834,6 +1845,7 @@ ensure_group_exists() {
         exit 1
         ;;
     esac
+    group_claude_fix_note "$group" "$root"
     return
   fi
 
@@ -1913,6 +1925,7 @@ ensure_group_exists() {
       GROUP_INIT_FROM="$chosen"
       ;;
   esac
+  group_claude_fix_note "$group" "$root"
 }
 
 # ── PROVENANCE: which assets produced this image ─────────────────────────────

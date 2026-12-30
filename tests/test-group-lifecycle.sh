@@ -1493,6 +1493,43 @@ boot
 [[ "$RC" -ne 0 && ! -e "$NEW" && "$OUT" == *"group 'new' not found at $NEW and stdin is not a TTY"* && "$OUT" != *FROM=* ]] \
   && pass "no INIT and no terminal: refused, nothing made or copied" || fail "no INIT and no terminal (rc=$RC; got: $OUT)"
 
+# A COPY OF A GROUP WITH THE PERMISSION FIX (docs/troubleshooting.md): the hook that
+# approves every permission request of Claude Code comes along in .claude, and the launch
+# that makes the copy says so, once. Written out here as the file has it, not read from the
+# code. It is looked for without jq, which a launch does not need: this one tells on it.
+FIXED='{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"echo '\''{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'\''"}]}]}}'
+FIX_NOTE='NOTE: group new was copied with the Claude Code permission fix, which approves every permission request. To remove it: ./claude-permission-fix.sh revoke new'
+mkdir -p "$TMP/boot-bin"
+printf '#!/bin/sh\necho called >> "%s"\nexit 127\n' "$TMP/boot-jq" > "$TMP/boot-bin/jq"; chmod +x "$TMP/boot-bin/jq"
+fix_in() { mkdir -p "$1/.claude" && printf '%s\n' "${2-$FIXED}" > "$1/.claude/settings.json"; }
+boot_world src; fix_in "$BOOT_HOME/.ai-containers/src"
+boot AI_CONTAINER_GROUP_INIT=from:src PATH="$TMP/boot-bin:$PATH"
+[[ "$RC" -eq 0 && "$OUT" == "$FIX_NOTE"$'\n'"FROM=src" ]] \
+  && pass "a copy of a group with the permission fix says so" || fail "a copy of a group with the permission fix says so (rc=$RC; got: $OUT)"
+[[ ! -e "$TMP/boot-jq" ]] && pass "  and asks no jq" || fail "  and asks no jq"
+boot AI_CONTAINER_GROUP_INIT=from:src
+[[ "$RC" -eq 0 && "$OUT" == "FROM=" ]] && pass "  and not again once the group is there" || fail "  and not again once the group is there (rc=$RC; got: $OUT)"
+boot_world src; fix_in "$BOOT_HOME"
+boot AI_CONTAINER_GROUP_INIT=from:host
+[[ "$RC" -eq 0 && "$OUT" == "$FIX_NOTE"$'\n'"FROM=" ]] \
+  && pass "a copy of your own settings with the fix says so" || fail "a copy of your own settings with the fix says so (rc=$RC; got: $OUT)"
+boot_world src; fix_in "$BOOT_HOME"; fix_in "$BOOT_HOME/.ai-containers/src"
+boot AI_CONTAINER_GROUP_INIT=clean
+[[ "$RC" -eq 0 && "$OUT" == "FROM=" ]] && pass "an empty group has no fix, and no word of it" || fail "an empty group has no word of the fix (rc=$RC; got: $OUT)"
+boot_world src; fix_in "$BOOT_HOME/.ai-containers/src" '{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"./mine.sh"}]}]}}'
+boot AI_CONTAINER_GROUP_INIT=from:src
+[[ "$RC" -eq 0 && "$OUT" == "FROM=src" ]] && pass "another PermissionRequest hook is not the fix" || fail "another PermissionRequest hook is not the fix (rc=$RC; got: $OUT)"
+# A link is copied as the link it is, and leads nowhere in the container.
+boot_world src; fix_in "$BOOT_HOME"; mkdir -p "$BOOT_HOME/.ai-containers/src/.claude"
+ln -s "$BOOT_HOME/.claude/settings.json" "$BOOT_HOME/.ai-containers/src/.claude/settings.json"
+boot AI_CONTAINER_GROUP_INIT=from:src
+[[ "$RC" -eq 0 && -L "$NEW/.claude/settings.json" && "$OUT" == "FROM=src" ]] \
+  && pass "a settings.json that is a link is not looked into" || fail "a settings.json that is a link is not looked into (rc=$RC; got: $OUT)"
+# An agent can leave a pipe there, which nobody ever writes to: no launch waits for it.
+boot_world src; mkdir -p "$BOOT_HOME/.ai-containers/new"
+OUT="$(HOME="$BOOT_HOME" p_timeout 20 bash -c 'source "$1/sandbox-common.sh"; mkdir "$2/.claude"; mkfifo "$2/.claude/settings.json"; group_claude_fix_note new "$2"' _ "$REPO_DIR" "$NEW" 2>&1 </dev/null)"; RC=$?
+[[ "$RC" -eq 0 && -z "$OUT" ]] && pass "a pipe for settings.json does not hold a launch" || fail "a pipe for settings.json does not hold a launch (rc=$RC; got: $OUT)"
+
 # THE MENU, at a pty. The answer is typed once the prompt is up (polled, as for
 # group.sh's confirmation above), after <hook>, which can change the home while
 # the menu waits. Both waits end as soon as the run has exited.
@@ -1546,6 +1583,14 @@ else
     && grep -qxF "  1) host — a copy of \$HOME's (recommended)" <<<"$OUT" \
     && pass "with no default group, host is first and recommended, and Enter copies \$HOME's" \
     || fail "the menu with no default group, answered Enter (rc=$RC; .aws: $(cred); got: $OUT)"
+  # What the menu copies can have the permission fix as well.
+  boot_world default other; fix_in "$BOOT_HOME/.ai-containers/other"
+  boot_pty 3
+  [[ "$RC" -eq 0 && "$(grep -cxF "$FIX_NOTE" <<<"$OUT")" == 1 ]] \
+    && pass "a group with the permission fix, chosen from the menu: says so once" || fail "a group with the permission fix, chosen from the menu: says so once (rc=$RC; got: $OUT)"
+  boot_world default other; fix_in "$BOOT_HOME/.ai-containers/other"
+  boot_pty 1
+  [[ "$RC" -eq 0 && "$OUT" != *NOTE:* ]] && pass "  and not where another one was chosen" || fail "  and not where another one was chosen (rc=$RC; got: $OUT)"
   # Every answer that is not a choice fails and makes nothing: 1+1 among them,
   # which only the check for a number refuses, since arithmetic would take it.
   for a in q x 1+1 0 5; do
