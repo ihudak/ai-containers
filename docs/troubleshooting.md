@@ -223,11 +223,47 @@ so an unattended session stalls until someone answers it. Setting
 `"skipDangerousModePermissionPrompt": true` doesn't help. It only skips the
 one-time warning shown when entering that mode, not the prompts after it.
 
-**Workaround:** add a `PermissionRequest` hook that approves every request. Put
-it in the Claude Code settings of the [container group](groups.md) you run in,
-`~/.ai-containers/<group>/.claude/settings.json` on the host (`default` unless
-you set `AI_CONTAINER_GROUP`). Merge it into the existing JSON rather than
-replacing the file:
+**Workaround:** a `PermissionRequest` hook that approves every request, in the
+Claude Code settings of the [container group](groups.md) you run in.
+`claude-permission-fix.sh` puts it there, takes it out again, and shows which
+groups have it. Run it on the host, in your project's `.ai-containers` or in this
+repository:
+
+```bash
+./claude-permission-fix.sh status           # which groups have it
+./claude-permission-fix.sh apply default    # put it into a group (or several)
+./claude-permission-fix.sh revoke default   # take it out
+```
+
+`status` prints one line for each group:
+
+```text
+GROUP     FIX
+default   applied
+docs      not applied (has another PermissionRequest hook)
+ui        unknown: settings.json is not valid JSON
+```
+
+- **`applied for Bash only`**: the hook is there, but for that tool alone. `apply`
+  puts it in for all.
+- **`applied, but off`**: the settings turn all hooks off (`disableAllHooks`), so
+  it does nothing.
+- **`has another PermissionRequest hook`**: one that you wrote, or a changed copy
+  of this one. The script never touches it. `revoke` takes out only the hook with
+  exactly the command below, also where you put it in by hand.
+- **`unknown`**: the file cannot be read for certain, or is a link. `apply` and
+  `revoke` then change nothing, and say why.
+
+Each group has its own settings, so apply it to every group you use. **A group made
+as a copy of one with the hook has it too.** The launch that makes the copy says so
+in a `NOTE:`.
+
+The script needs [`jq`](https://jqlang.org) on the host, and says how to install it
+where it is missing.
+
+**By hand,** without `jq`: merge this into the existing JSON of
+`~/.ai-containers/<group>/.claude/settings.json` on the host (`default` unless you
+set `AI_CONTAINER_GROUP`), rather than replacing the file:
 
 ```json
 {
@@ -247,32 +283,36 @@ replacing the file:
 }
 ```
 
-Restart Claude Code in the container to pick it up. Each group has its own
-settings, so add the hook to every group you use.
+Claude Code picks up a changed hook by itself, also in a session that runs. If it
+still asks, restart it in the container.
 
-Know what this does before adding it:
+Know what this does before you apply it:
 
 - It approves **every** permission request in **every** Claude Code session of
   that group, with or without `--dangerously-skip-permissions`. The container is
   then the only boundary, which is the point of running agents here: use
   `restricted` mode so egress stays deny-by-default.
-- **Add it to the group's `~/.claude`, never your own.** In `~/.claude` on the
+- **It belongs in the group's `~/.claude`, never your own.** In `~/.claude` on the
   host it would also approve everything for Claude Code running directly on
-  your machine, outside any container.
-- Remove it once Claude Code fixes the bug and the flag does its job again.
+  your machine, outside any container. The script never writes there, and `status`
+  warns if your own settings have it.
+- Take it out with `revoke` once Claude Code fixes the bug and the flag does its
+  job again.
 
-The bug is reported upstream, in several forms. Follow these to know when the
-hook can go:
-[#99899](https://github.com/anthropics/claude-code/issues/99899) (a deletion
-prompt stalls unattended bypass-mode runs indefinitely),
-[#99320](https://github.com/anthropics/claude-code/issues/99320) and
-[#99894](https://github.com/anthropics/claude-code/issues/99894) (that deletion
-check asks in bypass mode about commands that delete nothing),
-[#100005](https://github.com/anthropics/claude-code/issues/100005) (Write/Edit
-still asks in `--print` mode), and
-[#91811](https://github.com/anthropics/claude-code/issues/91811) /
-[#95401](https://github.com/anthropics/claude-code/issues/95401) (the VS Code
-extension ignores bypass mode).
+The bug is reported upstream, in several forms. Follow the open ones to know when
+the hook can go (as of 2026-12-30):
+
+- [#99899](https://github.com/anthropics/claude-code/issues/99899), open: a deletion
+  prompt stalls unattended bypass-mode runs indefinitely.
+- [#100005](https://github.com/anthropics/claude-code/issues/100005), open:
+  Write/Edit still asks in `--print` mode.
+- [#91811](https://github.com/anthropics/claude-code/issues/91811) and
+  [#95401](https://github.com/anthropics/claude-code/issues/95401), open: the VS Code
+  extension ignores bypass mode.
+- [#99320](https://github.com/anthropics/claude-code/issues/99320), closed 2026-10-20,
+  and [#99894](https://github.com/anthropics/claude-code/issues/99894), closed
+  2026-11-20: the deletion check asked in bypass mode about commands that delete
+  nothing.
 
 ## Important notes
 
