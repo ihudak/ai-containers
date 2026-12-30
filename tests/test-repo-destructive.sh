@@ -46,6 +46,11 @@ check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (expected '$2', g
 
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 trap 'export HOME="$REAL_HOME"; rm -rf "$TMP"' EXIT
+# Spelled as `cd … && pwd` spells it, since repo.sh names its own folder that way
+# and a TMPDIR can hold a `/./` (bugs review TST-51; test-parsers.sh has more on it).
+_tmp_spelled="$(cd "$TMP" && pwd)" && [[ -n "$_tmp_spelled" ]] \
+  || { printf 'SCAFFOLD-FAILED: cannot enter %s\n' "$TMP"; exit 1; }
+TMP="$_tmp_spelled"
 # SIGPIPE ignored, as GitHub's hosted runners start every step: a reader that
 # stops early then shows as "write error: Broken pipe" in repo.sh's output here
 # too, not only in CI (project.sh: `prj_roots()` has the story).
