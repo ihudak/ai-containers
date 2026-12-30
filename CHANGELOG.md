@@ -182,6 +182,16 @@ directory.
 
 ### Fixed
 
+- **Removing a set of container copies no longer fails by chance.** Once in some thousand
+  times `./project.sh rm`, `./project.sh gc` or `./copies.sh rm` said `whether set 3 has
+  changed since it was listed cannot be told, so nothing is removed: the list of it is
+  gone`, though nothing was wrong. Run again, it worked. The same slip, as rare, could make
+  two checks miss a change that you made at that very moment. A launch could take a set in
+  which you changed something while the launch looked at it. And with copies on a Windows
+  drive, a set could be removed together with a file that git ignores, such as `.env`, that
+  came into it after the list was shown. It was so since container copies came into this
+  repository on 2026-12-28, and is in no release. To have the change, update this repository
+  and run `./sync-to-projects.sh`.
 - **A launch no longer prints what stands alone on a line of `container.env`.** Such a line
   is taken for a name, and a warning said which one. But a token pasted without `NAME=`, or
   the second line of a key, looks the same. Now the warning has only the number of the line.
