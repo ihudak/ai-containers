@@ -108,6 +108,17 @@ has "$out" 'FAIL  \(exit 1\)' \
   && pass "a corpus containing a failure exits non-zero" \
   || fail "a corpus containing a failure exits non-zero — it exited 0"
 
+# What a test shows of the tool below a failure is all that CI has of one that fails by
+# chance: marked lines come along, right below their FAIL: only.
+for rc in 1 0; do
+  rm -f "$CORPUS"/test-*.sh
+  mkt bb-says "echo '     | of nothing'; echo 'FAIL: the thing'; echo '     | ERROR: why'; echo '     | and more'; echo 'plain'; echo '     | of the plain one'; echo 'FAIL: another'; exit $rc"
+  out="$(run_corpus)"
+  [[ "$(sed -n '/FAIL: the thing/,/run with -v/p' <<<"$out")" == $'     FAIL: the thing\n          | ERROR: why\n          | and more\n     FAIL: another\n     (run with -v for full output)' ]] && ! has "$out" 'of nothing' \
+    && pass "what a test marks below a failure is shown with it (it exits $rc)" \
+    || fail "what a test marks below a failure is shown with it (it exits $rc) — got: $out"
+done
+
 # ── 3. THE ONE THAT MATTERS MOST: FAIL: printed, exit status 0 ───────────────
 # A test whose assertions failed but whose script ended cleanly. Anything
 # reading only the exit status calls this green. The historical scorecard

@@ -767,6 +767,7 @@ export FAKE_DURING="source '$ENG/copies-lib.sh'; copies_project '$A/.ai-containe
 rmrun "$A" --yes; rc=$?
 unset FAKE_DURING
 ok "no launch can take a set while rm looks at it" bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = 1 ]' _ "$rc" "$TMP/taken"
+[ "$(cat "$TMP/taken")" = 1 ] || printf 'the launch that wanted a set got %s\n' "$(cat "$TMP/taken" 2>&1)" | marked
 setproj
 export FAKE_DURING="source '$ENG/copies-lib.sh'; copies_project '$A/.ai-containers'; copies_pick new; mkdir -p '$D/2/alpha'; copies_release"
 rmrun "$A" --yes; rc=$?

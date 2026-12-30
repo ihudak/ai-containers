@@ -81,6 +81,13 @@ mine; refuses "  … and one that holds the project" "holds" "$A" "$W/dev" --kee
 for odd in $'two\nlines' $'odd\r' $'end\n'; do
   mine; refuses "mv refuses a folder with a line break in its name, or a CR at its end: projects.conf has one line for each" "projects.conf cannot hold" "$A" "$W/$odd" --yes
 done
+# A path from the folder that one is in has that one's name in it, and a whole path has not.
+mine; ( cd "$W/dev" && bash "$P" mv "$A" workspace/bookstore --keep-workdir --yes ) > "$TMP/out" 2>&1 < /dev/null; rc=$?
+ok "mv takes a path from the folder that one is in" eval '[[ "$rc" == 0 && -f "$N/.ai-containers/sandbox.env" && ! -e "$A/.ai-containers" && "$(cat "$ENG/projects.conf")" == "$N" ]]'
+mine; mkdir -p "$W/two"$'\n'"lines"; ( cd "$W/two"$'\n'"lines" && bash "$P" mv "$A" box --keep-workdir --yes ) > "$TMP/out" 2>&1 < /dev/null; rc=$?
+ok "  … and refuses one from a folder with a line break in its name" eval '[[ "$rc" != 0 ]] && stayed && has_line "projects.conf cannot hold"'
+mine; mkdir -p "$W/two"$'\n'"lines"; ( cd "$W/two"$'\n'"lines" && bash "$P" mv "$A" "$N" --keep-workdir --yes ) > "$TMP/out" 2>&1 < /dev/null; rc=$?
+ok "  … but not a whole path that is given there" eval '[[ "$rc" == 0 && -f "$N/.ai-containers/sandbox.env" && ! -e "$A/.ai-containers" ]]'
 mine; rm "$A/README"; refuses "  … and a project that holds nothing but its container files" "holds nothing else" "$A" "$N" --keep-workdir --yes
 mine; mkdir -p "$N"; mv "$A/.ai-containers" "$N/"; rm -r "${A:?}"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
 ok "  … and one that is gone, where the setup was moved by hand" \

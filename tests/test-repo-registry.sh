@@ -868,6 +868,19 @@ else
         && pass "the look at /src: $what" || fail "the look at /src: $what (rc=$SPRC, marks: $marks, $(ls "$B/dst"), $(cat "$B/err"))"
     done
   fi
+  # And what it is given from outside: when the run's own folder and the source were made, as far as that is
+  # exact. A whole second is none, since two folders can have the same.
+  # shellcheck disable=SC2034  # what _src_copy reads
+  given() {  # <when the own folder was made> <when the source was>: what the container gets of it
+    ( eval "$(sed -n '/^_src_copy() {/,/^}/p' "$REPO_DIR/repo.sh")"; own="$SP/own" one="$1" two="$2" seed_image=img seed_selinux_opt="" _seed_same_prog=""
+      _ac_held_id() { echo '7 7'; }; _ac_dev_ino() { [[ "$1" == . ]] && echo '7 7' || echo '8 8'; }; docker_bind() { :; }
+      _ac_born() { local born_when="$two"; [[ "$1" != "$own" ]] || born_when="$one"; [[ -n "$born_when" ]] && printf '%s' "$born_when"; }
+      docker() { printf '%s\n' "$@" | sed -nE 's/^AI_(OWN|SRC)_BORN=/\1 /p' | tr '\n' ' '; }
+      _src_copy seed n v "$SP" prog )
+  }
+  got="$(given 5.000000001 6.000000001)/$(given 5.000000000 6.000000001)/$(given "" 6.000000001)/$(given 5.000000001 "")"
+  [[ "$got" == "SRC 6.000000001 OWN 5.000000001 /SRC 6.000000001 OWN  /SRC 6.000000001 OWN  /SRC  OWN 5.000000001 " ]] \
+    && pass "the look at /src: it is given when both were made, and not a whole second of its own folder" || fail "the look at /src: what it is given: $got"
   # … and gives nothing away, and fails, when the copy fails.
   B="$SP/p2"; mkdir -p "$B/dst"
   sp_run "${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
