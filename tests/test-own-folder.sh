@@ -176,6 +176,8 @@ mkdir "$P/taken"; is "a script taken for a container: read-only for all" "0 -r--
   "$(held '_ac_take "$1" "$_ac_script_dir_id" "$PWD/taken" repo-git-reset.sh; echo "$? $(ls -l taken/repo-git-reset.sh | cut -c1-10)"')"
 is "  … and a copy that is not what was read, as on a full disk, is none" "$E/repo-git-reset.sh: nothing can be written to $P/taken2 1" \
   "$(mkdir "$P/taken2"; held 'cat() { echo other; }; _ac_take "$1" "$_ac_script_dir_id" "$PWD/taken2" repo-git-reset.sh; echo " $?"')"
+is "  … nor one of a file with much behind a NUL, which can also be one that is being written" "$E/odd.sh: it has a NUL in it, or was changed meanwhile 1" \
+  "$({ printf 'echo\0'; head -c 5000 /dev/zero | tr '\0' x; } > "$E/odd.sh"; held '_ac_take "$1" "$_ac_script_dir_id" "$PWD/taken2" odd.sh; echo " $?"'; rm "$E/odd.sh")"
 # The label for the files alone: the folder is another one by then, and that has its own status.
 is "an image's files against another folder: that is said, and is no answer" "ERROR: $E is another folder than at the start. See what stands there. 2" \
   "$(held 'docker() { printf "%064d <no value>\n" 0; }; mv "$1" "$1.was"; mkdir "$1"; ai_containers_provenance_warn img "$1"; echo "$?"' | tr '\n' ' ' | sed 's/ $//')"
