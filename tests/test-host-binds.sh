@@ -18,7 +18,8 @@ fails=0
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; fails=$((fails + 1)); }
 
-TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
+# By its physical path, as add records one: a Mac's temporary folder is reached through a link.
+TMP="$(mktemp -d)" && TMP="$(cd -P -- "$TMP" && pwd -P)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 REAL_HOME="$HOME"
 trap 'export HOME="$REAL_HOME"; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
@@ -195,7 +196,7 @@ FAKE_VOL=1 FAKE_VOL_REPO=pathbad repo sync pathbad
 ( # shellcheck disable=SC1090
   source "$ENGINE_DIR/repo.sh" </dev/null
   set +e
-  seed_from_path ai-containers-repo-x "$BADSRC" >/dev/null 2>&1; echo "$?" > "$TMP/b3.rc" )
+  seed_from_path x ai-containers-repo-x "$BADSRC" >/dev/null 2>&1; echo "$?" > "$TMP/b3.rc" )
 [[ "$(cat "$TMP/b3.rc")" == 1 && ! -s "$DOCKER_ARGV" ]] \
   && pass "seed_from_path: a source docker cannot be handed is refused, and no copy runs" \
   || fail "seed_from_path, unrepresentable source (rc=$(cat "$TMP/b3.rc"); runs: $(grep -c -- '^--$' "$DOCKER_ARGV"))"
@@ -212,15 +213,15 @@ for b3_cmd in sync reset; do
 done
 
 # The git helper itself, under an engine directory docker cannot be handed (an
-# engine reached through a link of that name: the launcher's directory is taken
-# as reached, not resolved).
+# engine reached through a link of that name): docker gets a copy of it from a folder of the run's own
+# (repo.sh: `_git_helper_docker()`), so that name does not matter any more, nor does the link.
 ln -s "$ENGINE_DIR" "$TMP/e:bad"$'\r'"x"
 : > "$DOCKER_ARGV"; : > "$DOCKER_ARGV.calls"
 printf 'gitok|git|https://example.invalid/k.git|2026-01-01|2026-01-01|volume\n' >> "$HOME/.ai-containers/repos.conf"
 FAKE_VOL=1 FAKE_VOL_REPO=gitok FAKE_VOL_SRC=https://example.invalid/k.git bash "$TMP/e:bad"$'\r'"x/repo.sh" sync gitok >"$TMP/out" 2>&1 </dev/null
 RC=$?
-[[ "$RC" != 0 && ! -s "$DOCKER_ARGV" ]] && grep -qF 'The helper' "$TMP/out" && grep -qF 'cannot be bound into the container' "$TMP/out" \
-  && pass "repo.sh sync of a git repo: a helper path docker cannot be handed is refused, and no helper runs" \
+[[ "$RC" == 0 ]] && grep -qE '"?source=.*/\.seed-[^/]*/repo-git-reset\.sh"?,|/\.seed-[^/]*/repo-git-reset\.sh:/repo-git-reset\.sh:ro' "$DOCKER_ARGV" \
+  && pass "repo.sh sync of a git repo: a script folder that docker cannot be handed does not matter to the helper" \
   || fail "sync, unrepresentable helper path (rc=$RC; runs: $(grep -c -- '^--$' "$DOCKER_ARGV"); out: $(tr '\n' ' ' < "$TMP/out" | cut -c1-300))"
 
 printf '\n%d failure(s)\n' "$fails"

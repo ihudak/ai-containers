@@ -533,6 +533,12 @@ verify_launcher_mounts() {
     printf 'ERROR: a launcher mount changed between the host scan and the mount — refusing to\n' >&2
     printf '       start. A container already running on an overlapping tree may have swapped\n' >&2
     printf '       it. Stop other containers on this workspace and relaunch.\n' >&2
+    # Docker Desktop in WSL keeps where a path led when it first saw it, until it is restarted.
+    if [[ "$(uname -r 2>/dev/null || true)" == *icrosoft* ]]; then
+      printf '       With Docker Desktop, if it is refused again and no other container runs: restart Docker Desktop. It may\n' >&2
+      printf '       still show what a link led to that was at this place before (docs/security.md, "Empty\n' >&2
+      printf '       folders in .git with Docker Desktop and WSL").\n' >&2
+    fi
     exit 1
   fi
 }

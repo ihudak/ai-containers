@@ -123,7 +123,7 @@ case "$1" in
       esac
       shift
       case "$to" in
-        /copy-judge.sh) judge="$from" ;;
+        /copy-judge.sh) [[ "$from" == */.sets/.asked.*.lists/judge/copy-judge.sh ]] || { echo "copy-judge.sh by a path that somebody could put another one at: $from" >&2; exit 125; }; judge="$from" ;;
         /walked) lists="$from" ;;
         /walked/*.own) cp -Rp "$from/." "$lists/${to#/walked/}/" || exit 1 ;;
         "$WS"/*) placed+=("$from"$'\t'"$to") ;;

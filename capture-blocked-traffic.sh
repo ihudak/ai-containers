@@ -254,9 +254,11 @@ _cbt_out() {
   return 0
 }
 # _cbt_to_end <descriptor variable> [<partial>]: moved to its file's end without
-# reading the file: tail seeks a regular file's end and reads its last byte,
-# through the same open file, which leaves the descriptor there (GNU's and BSD's
-# tail; the image's is GNU's). A last line with no newline (an edit by hand)
+# reading the file. tail reads its last byte, and GNU's and BSD's leave the
+# descriptor at the end by that; the one of uutils, which Ubuntu has since 25.10,
+# leaves it where it was, and this session's lines were written over the first
+# ones of a kept log. So perl puts it there, which is in every image (perl-base).
+# A last line with no newline (an edit by hand)
 # would have the next line written onto its end: it is ended first. The byte is
 # read through od, so a NUL is a byte too. GNU tail reads on from where the
 # descriptor is, so after read_listed has read a list whole it gives no byte,
@@ -265,6 +267,7 @@ _cbt_out() {
 _cbt_to_end() {
   local last
   last="$(tail -c 1 <&"${!1}" 2>/dev/null | od -An -tx1 | tr -d ' \n')" || last=""
+  : "$(perl -e 'sysseek(STDIN, 0, 2)' <&"${!1}" 2>&1)"
   if [[ -z "$last" ]]; then
     [[ -z "${2:-}" ]] || _cbt_out "$1" '\n'
   elif [[ "$last" != 0a ]]; then

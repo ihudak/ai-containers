@@ -96,6 +96,17 @@ grep -q 'ERROR:.*is not the directory it was checked as' <<<"$out" \
   && pass "a swapped mount (different inode) refuses the launch, naming it" \
   || fail "a swapped mount refuses the launch (got: $(tr '\n' ' ' <<<"$out"))"
 
+# Docker Desktop on Windows goes on showing what a link led to that once stood at the path, also in the
+# next launches and with no other container there (tried 2026-12-29): so there the way out is another.
+for k in 6.6.87.2-microsoft-standard-WSL2:1 6.8.0-90-generic:0; do
+  out="$(uname() { printf '%s\n' "${k%:*}"; }; run_case 1 0)"
+  [[ "$(grep -c 'restart Docker Desktop' <<<"$out")" == "${k##*:}" && "$out" != *"rc=0"* ]] \
+    && pass "a swapped mount, kernel ${k%:*}: Docker Desktop is named ${k##*:} time(s)" \
+    || fail "a swapped mount, kernel ${k%:*}: Docker Desktop is named ${k##*:} time(s) (got: $(tr '\n' ' ' <<<"$out"))"
+done
+out="$(uname() { return 1; }; run_case 1 0)"; [[ "$out" == *'relaunch.' ]] && pass "a swapped mount, no kernel to be had: the refusal is whole" \
+  || fail "a swapped mount, no kernel to be had: the refusal is whole (got: $(tr '\n' ' ' <<<"$out"))"
+
 # 3) anchor does NOT match → this filesystem does not preserve device:inode, so
 # verification is skipped with a warning rather than refusing (even though the
 # entry would mismatch)

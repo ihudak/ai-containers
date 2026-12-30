@@ -109,7 +109,8 @@ while IFS= read -r f; do
   base="$(basename "$f")"
   case "$in_container_flat" in *" $base "*) continue ;; esac
   n_checked=$((n_checked+1))
-  if grep -qE '^(source|\.) .*(bash-floor|sandbox-common)\.sh' "$ENGINE_DIR/$base"; then
+  # Or only where sandbox-common.sh is not loaded yet, which says so itself, with the floor behind it.
+  if grep -qE '^(\[\[ -n "\$\{_SANDBOX_COMMON_SOURCED:-\}" \]\] \|\| )?(source|\.) .*(bash-floor|sandbox-common)\.sh' "$ENGINE_DIR/$base"; then
     pass "$base reaches the bash floor guard"
   else
     fail "$base reaches the bash floor guard — it can run under an unsupported bash"

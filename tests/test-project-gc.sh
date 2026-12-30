@@ -448,6 +448,8 @@ gonesets; unfinished3
 gcrun --yes; rc=$?
 ok "gc --yes removes the set with nothing unfinished, and leaves the other" \
   bash -c '[ "$1" = 0 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/file" ] && [ -f "$2/.sets/3/original.alpha" ] && [ -f "$2/.sets/project" ]' _ "$rc" "$D"
+# This one failed once on GitHub, and nothing said why (2026-12-29).
+[ ! -e "$D/1" ] || { printf '     gc ended with %s, and said:\n' "$rc"; head -n 40 "$TMP/out" | sed 's/^/     | /'; }
 ok "  … names it, with what it holds, apart from what goes" \
   bash -c 'grep -qxF "$1" "$3" && [ "$(grep -n "^With unfinished work" "$3" | cut -d: -f1)" -lt "$(grep -nxF "$1" "$3" | cut -d: -f1)" ] \
            && [ "$(grep -nxF "$2" "$3" | cut -d: -f1)" -lt "$(grep -n "^With unfinished work" "$3" | cut -d: -f1)" ]' \

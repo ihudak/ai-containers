@@ -723,7 +723,7 @@ ok "rm stops at a set into which something was written while it removed another"
   bash -c '[ "$1" = 1 ] && [ ! -e "$2/1" ] && [ -f "$2/3/alpha/written-late" ] && [ -f "$2/3/specs/file" ] && [ -d "$3/.ai-containers" ] && grep -qxF "$3" "$4"' \
   _ "$rc" "$D" "$A" "$ENG/projects.conf"
 ok "  … and says what is gone and what is not, and nothing that is untrue" \
-  bash -c 'grep -qxF "ERROR: set 3 has changed since it was listed, and stays. Look at it, and run this again." "$1" \
+  bash -c 'grep -qE "^ERROR: set 3 has changed since it was listed, and stays\\. New or changed: .*/alpha/3/alpha(/written-late)?\\. Look at it, and run this again\\.$" "$1" \
            && grep -qxF "       Sets of copies removed: 1. Still there: 3." "$1" && ! grep -q "nothing is removed" "$1"' _ "$TMP/out"
 setproj; mkbase app; mkwc app 1 "$A/.ai-containers" "$CLEAN"
 ( export PATH="$TMP/hook:$PATH" HOOK_VOLRM="echo new > '$D/1/alpha/written-late'"; rmrun "$A" --yes ); rc=$?

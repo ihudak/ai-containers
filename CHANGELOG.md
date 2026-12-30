@@ -153,6 +153,14 @@ directory.
   project was not touched. This concerns only setups in which `SANDBOX_WORKDIR` in
   `sandbox.local.env` names another folder. There is nothing to sync: update this
   repository.
+- **A new set of container copies could be at an older commit, and nothing was said.**
+  If something moved the `.git` folder of your project away while the copy was being
+  made, the copy could be at an older commit, or without the hooks. Now the launch
+  waits for the folder to come back, and makes no copy and says so if it does not.
+  Your own folder was not touched by this. It was so since container copies came into
+  this repository on 2026-12-28, and is in no release. To have the change, update this
+  repository and run `./sync-to-projects.sh`. A set that you have already stays as it
+  is; `./runme.sh --copy new` makes a new one.
 - **A launch no longer writes into another repository when a container puts a link
   to it in the way.** This needs two containers: one that can write to a folder
   above a repository, and a second one that is launched with this repository. The
@@ -172,6 +180,73 @@ directory.
   This was so in every release so far. To have it, update this repository and run `./sync-to-projects.sh`. If git
   says the sentence above in one of your repositories, no container is running, and
   both are empty folders: `rmdir .git/commondir .git/config.worktree`.
+- **A refused launch no longer prints a command that can start an agent's program,
+  when the repository has a submodule with `worktrees` in its name.** A launch
+  refuses a git directory with a file `commondir` that git did not write, and says
+  how to put it right. For the git directory of such a submodule, for example
+  `.git/modules/libs/worktrees/parser`, it took it for a linked worktree and gave
+  you a command that writes `../..` into that file. git then takes the folder
+  above for the repository, and an agent can have put settings there that name a
+  program: it ran on your computer at the next `git status` in the submodule. By its
+  place alone nobody can tell the two apart. So no command is printed there any more.
+  The message says what it can be, how to look without running git, and that a fresh
+  clone is the safe way. This was so since v0.11.0. To have it, update this
+  repository and run `./sync-to-projects.sh`. If you typed such a command with
+  `modules` and `worktrees` in its path, look at the `config` in the folder above.
+- **`./repo.sh sync` and `reset` of a git repository run their own script, also when
+  another folder has taken the place of yours.** They hand a script to Docker, which
+  runs it with your `~/.ssh` and with the network. Docker looks at the path later than
+  `repo.sh`. If a container that can write to the folder above puts a link there, the
+  script of another folder could run. With Docker Desktop that is so until it is
+  restarted, also after the link is gone. Now `repo.sh` makes a copy of its script
+  first and hands Docker that. This was so for `reset` since v0.7.0, and for `sync`
+  since v0.11.0. To have it, update this repository and run `./sync-to-projects.sh`.
+- **A launch runs no script of another folder that has taken the place of yours.** At
+  each launch, `sandbox.sh` checks if your image is still up to date, and for that it
+  loaded `build.sh` by its path, some time after its own start. If a container that can
+  write to the folder above your `.ai-containers` puts another folder there at that
+  moment, a script in it would run on your computer. The same was true for the script
+  that container copies need. Now a launch, and a build, stay with the folder that they
+  started from. If there is another one at its path, they end and say it. The check of
+  the image was so in every release since v0.6.0. To have it, update this repository
+  and run `./sync-to-projects.sh`.
+- **`./build.sh` builds from your own files, also when another folder has taken the place
+  of yours.** It handed Docker the path of your `.ai-containers`, and Docker reads what
+  is there a moment later. If a container that can write to the folder above puts a
+  link there at that moment, the image could be built from other files, and a build can
+  use the network and your `GITHUB_TOKEN`, if you have set one. Now `build.sh` copies
+  what the build takes out of your folder first, and builds from that copy. Your images
+  are not built anew by this, since Docker takes all steps from its cache. A build now
+  needs a temporary folder: in `TMPDIR` or `/tmp`, or in your home folder if your Docker
+  is a snap. And it ends with a message if a file that the `Dockerfile` copies is a
+  link. This was so in every release so far. To have it, update this repository and run
+  `./sync-to-projects.sh`.
+- **The small helper image is built from your own file, also when another folder has
+  taken the place of yours.** `repo.sh` and container copies use an image called
+  `ai-containers-seed`, and build it when it is missing. If a container that can write
+  to the folder above your `.ai-containers` puts a link there at that moment, the
+  image could be built from a file of its own. That image stays, and all your projects
+  use it, also with your `~/.ssh`. Now the file is taken out of your folder first.
+  This was so in every release so far. To have it, update this repository and run
+  `./sync-to-projects.sh`. An image that you have already cannot be told from a good
+  one. If such a container has run on your computer, make it anew:
+  `docker image rm ai-containers-seed`. The next use builds it.
+- **`./repo.sh sync` and `reset` no longer follow a link that was put in the place of
+  a repository's folder.** This is about repositories that `./repo.sh add` copied from
+  a folder of yours into a volume, which is what it does on a Mac. `add` notes the
+  folder. If a container that can write above it moved the folder away and put a link
+  to another one there, the next `sync` copied that one into the volume, whatever it
+  was, and the containers got it. Now nothing is copied then, and the message says
+  what stands in the way; with `--all`, the other repositories are synced all the same.
+  If another folder takes the place while `sync` copies, and nobody can tell which one
+  was copied, as on a Mac, the volume is removed, with a message, and the next `sync`
+  makes it new.
+  This was so in every release so far. To have it, update this repository and run
+  `./sync-to-projects.sh`. *Did a container of yours have write access to a folder above
+  such a repository?* Then look at what is in its volume, or make it new with
+  `./repo.sh rm <name>` and `./repo.sh add <name> <path>`. If you moved such a folder
+  yourself and left a link there, `sync` stops too: add the repository again, with the
+  new path. The same if you added it on a Mac before macOS 12.3 by a path with a link in it.
 - **On Windows with Docker Desktop, launches no longer get slower during the day.**
   While Docker Desktop runs, it keeps an entry in WSL's list of mounts for each
   folder that a container was given, also once the container is gone. The launcher

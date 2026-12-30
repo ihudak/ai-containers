@@ -134,13 +134,14 @@ is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib
 export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
 cat > "$TMP/bin/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
+GIVEN=("$@")                     # for the real one, which takes no other form of them
 source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 set -uo pipefail
 { printf '%q ' "$@"; echo; } >> "$FAKE/log"
 bad() { printf '%s\n' "$1" >> "$FAKE/bad"; printf 'docker: %s\n' "$1" >&2; exit 125; }
 if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' >&2; exit 1; fi
 if [[ -n "$REAL_DOCKER" ]]; then
-  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "$@" ;; esac
+  case "$*" in *[\ /]ai-containers-copying-*|'version --format '*|'context inspect '*|'info --format {{.DockerRootDir}}'*|'image inspect --format {{.Id}} '*|'ps --filter label=ai-containers.copying='*) exec "$REAL_DOCKER" "${GIVEN[@]}" ;; esac
 fi
 case "$1" in
   info) printf '[]\n' ;;
@@ -191,7 +192,7 @@ case "$1" in
       [[ -n "$to" ]] || continue
       [[ "$how" == ro && -e "$from" ]] || bad "a mount that is not read-only, or of nothing: $from:$to:$how"
       case "$to" in
-        /copy-judge.sh) judge="$from" ;;
+        /copy-judge.sh) [[ "$from" == */.sets/.asked.*.lists/judge/copy-judge.sh ]] || bad "copy-judge.sh by a path that somebody could put another one at: $from"; judge="$from" ;;
         /walked) [[ -d "$from" && "$from" == */.sets/.asked.*.lists ]] || bad "lists that are none: $from"; lists="$from" ;;
         /walked/*.own) [[ -d "$lists/${to#/walked/}" ]] || bad "no folder to mount at: $to"; beside+=("$from"$'\t'"$lists/${to#/walked/}") ;;
         "$WS"/*) for p in "${placed[@]}"; do [[ "$p" != *$'\t'"$to" ]] || bad "Duplicate mount point: $to"; done
@@ -1137,7 +1138,8 @@ for a in "$@"; do case "$a" in --for-container=*) mkdir -p "${a#*=}"; echo half 
 mkdir -p "$to"; echo half > "$to/half"; kill -KILL $$
 CUT
 world
-ENG="$TMP/cut" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+# Without the wall: where one of a Mac was killed, the set is put aside until the next start, as it has to be.
+ENG="$TMP/cut" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "half_copy: copy-make.sh killed: this very launch removes both" "137|" "$RC|$(compgen -G "$P/1/specs"; compgen -G "$P/.sets/1/*specs"; compgen -G "$P/.sets/1/*/specs")"
 
 hooked; rm -rf "${P:?}/1/hooked"; echo old > "$FOR/config"
@@ -1256,8 +1258,9 @@ ls "${dirs[1]%/*}/../.sets/1" > "$TMP/records"
 printf 'NOTE: a file \033]52;c;ZXZpbA==\007 of an agent\nERROR: no\n' >&2
 exit 1
 GIVEN
+# Without the wall, out of which this one could not write what it was given.
 world
-ENG="$TMP/slow" lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+ENG="$TMP/slow" SANDBOX_COPIES_WALL=off lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
 is "ensure: copy-make.sh gets both folders, empty and for the user alone" "0 700|0 700" "$(paste -sd '|' - < "$TMP/given")"
 is "ensure: and the record is there before them" "container launch making.specs" "$(paste -sd ' ' - < "$TMP/records")"
 says "ensure: nothing that it says commands the terminal" "NOTE: a file ?]52;c;ZXZpbA==? of an agent" "ERROR: no"
@@ -1428,7 +1431,8 @@ mkdir "$TMP/paper"; cp -R "$ENG/." "$TMP/paper/"; mv "$TMP/paper/copy-make.sh" "
 printf '#!/usr/bin/env bash\nif [[ -d "$2" ]]; then stat -c %%a "$2" 2>/dev/null || stat -f %%Lp "$2"; ls -A "$2"; rmdir "$2"; fi > "$TMP/folder"\nexec "$BASH" "${0%%/*}/make.sh" "$@"\n' > "$TMP/paper/copy-make.sh"
 says_what "$TMP/paper/make.sh" >> "$TMP/paper/copy-make.sh"
 paper() { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$TMP/walled"\n%s\n' "$1" > "$TMP/paper/copy-wall.sh"; rm -f "${TMP:?}/walled"; }
-through='while [[ "$1" != -- ]]; do shift; done; shift; exec "$@"'
+# As the real one, with --script: the copy-make.sh beside it.
+through='while [[ "$1" != -- ]]; do [[ "$1" != --script ]] || script="$2"; shift; done; shift; exec "$BASH" "${0%/*}/$script" "$@"'
 paper "$through"
 world
 ENG="$TMP/paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
@@ -1436,8 +1440,28 @@ is "wall: on: the copy is made through it" "0 specs" "$RC $(ls "$P/1")"
 is "wall: on: in a folder that is there, empty, and nobody else's" 700 "$(cat "$TMP/folder")"
 line="$(tr '\n' ' ' < "$TMP/walled")"
 is "wall: what it is handed: where to write, and whose the container is" \
-  "--from $O/specs --write $P/1/specs --write $P/.sets/1/container/specs --hide $SANDBOX_COPIES_DIR --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner -- $BASH $TMP/paper/copy-make.sh $O/specs $P/1/specs --for-container=$P/.sets/1/container/specs " \
+  "--from $O/specs --write $P/1/specs --write $P/.sets/1/container/specs --hide $SANDBOX_COPIES_DIR --label ai-containers.copying=bookstore/$OUT N --label ai-containers.copyset=bookstore/1 --label ai-containers.owner=$owner --script copy-make.sh --here-id $(p_dev_ino "$TMP/paper") -- $O/specs $P/1/specs --for-container=$P/.sets/1/container/specs " \
   "$(sed "s|\(copying=bookstore/$OUT\) [^ ]*|\1 N|" <<< "$line")"
+# Another folder in the launcher's place, while the launch runs: nothing of it runs on this computer, neither
+# what makes the copy, nor what says afterwards what a copy may have.
+mkdir "$TMP/theirs"; for f in copy-wall copy-make; do printf '#!/usr/bin/env bash\necho ran >> "$TMP/theirs-ran"\ntyped() { echo ran >> "$TMP/theirs-ran"; }\n' > "$TMP/theirs/$f.sh"; done
+for how in on off; do
+  rm -rf "${TMP:?}/swapped" "${TMP:?}/theirs-ran"; mkdir "$TMP/swapped"; cp -R "$TMP/paper" "$TMP/swapped/engine"; world
+  ENG="$TMP/swapped/engine" SANDBOX_COPIES_WALL="$how" lib 'copies_pick ""; mv "$ENG" "$ENG.was"; cp -R "$TMP/theirs" "$ENG"; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+  is "swapped ($how): another folder in the launcher's place before the copying: nothing of it runs, and there is no copy" "1||" "$RC|$(cat "$TMP/theirs-ran" 2>/dev/null)|$(compgen -G "$P/1/*")"
+  says "swapped ($how): and that is said" "$TMP/swapped/engine is another folder than the one this launch started from"
+done
+rm -rf "${TMP:?}/swapped" "${TMP:?}/theirs-ran"; mkdir "$TMP/swapped"; cp -R "$TMP/paper" "$TMP/swapped/engine"; world
+printf '#!/usr/bin/env bash\nwhile [[ "$1" != -- ]]; do shift; done; shift\nENGINE="$PWD"; "$BASH" ./copy-make.sh "$@"; rc=$?\nmv "$ENGINE" "$ENGINE.was"; cp -R "$TMP/theirs" "$ENGINE"; exit "$rc"\n' > "$TMP/swapped/engine/copy-wall.sh"
+ENG="$TMP/swapped/engine" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs' "$O"
+is "swapped: by the time the copy is looked at: nothing of it runs, and there is no copy" "1||" "$RC|$(cat "$TMP/theirs-ran" 2>/dev/null)|$(compgen -G "$P/1/*")"
+rm -rf "${TMP:?}/swapped" "${TMP:?}/theirs"
+
+# Reached through a link, as many have theirs, it is the same folder.
+rm -f "${TMP:?}/walled"; ln -s "$TMP/paper" "$TMP/linked-paper"; world
+ENG="$TMP/linked-paper" SANDBOX_COPIES_WALL=on lib 'copies_pick ""; copies_ensure 1 "$1/specs" /workspace/specs; printf "%s\n" "$$"' "$O"
+is "wall: on: by an engine that is reached through a link too" "0 specs" "$RC $(ls "$P/1")"
+[[ "$(tr '\n' ' ' < "$TMP/walled")" == *" --here-id $(p_dev_ino "$TMP/paper") -- "* ]] && pass "wall: and it is handed the folder's numbers, not the link's" || fail "wall: and it is handed the folder's numbers, not the link's: $(cat "$TMP/walled")"
 rm -f "${TMP:?}/walled"
 ENG="$TMP/paper" SANDBOX_COPIES_WALL="" lib 'copies_hold 2; copies_ensure 2 "$1/specs" /workspace/specs' "$O"
 there "wall: not set is on" "$TMP/walled"
@@ -1778,6 +1802,25 @@ is "judge_fails: DONE on the wrong stream is none" "2|1" "$OUT"
 says "judge_fails: what it said there is the reason" "x??odd?name"
 ENG="$TMP/loud" lib 'copies_judge 1'
 is "judge_fails: nor is it passed on as a record" "1|" "$RC|$(piped | grep -E '^(bookstore|specs)\|DONE')"
+
+# It is taken out of the launcher's folder, and that has to be the one that this began with. A link in its
+# place is somebody else's word for what is unfinished.
+world 1
+lib '_copies_here_id="1 2"; copies_judge 1'
+is "judge_taken: out of another folder than at the start: nothing is judged" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
+[[ "$OUT" == *"what judges it cannot be taken. $ENG: it is another folder than at the start"* ]] && pass "judge_taken: and that is the reason" || fail "judge_taken: and that is the reason: $OUT"
+cp "$ENG/copy-judge.sh" "$TMP/judge.elsewhere"; mkdir "$TMP/by-link"; cp -R "$ENG/." "$TMP/by-link/"; ln -sf "$TMP/judge.elsewhere" "$TMP/by-link/copy-judge.sh"
+ENG="$TMP/by-link" lib 'copies_judge 1'
+is "judge_taken: a link in its place: nothing is judged" "1|bookstore specs " "$RC|$(awk -F'\t' '$2 == "WORK" && $4 == "unread" {print $1}' <<< "$OUT" | tr '\n' ' ')"
+ln -s "$ENG" "$TMP/linked-engine"; ENG="$TMP/linked-engine" lib 'copies_judge 1'
+is "judge_taken: an engine that is reached through a link is one like any other" "" "$(awk -F'\t' '$2 == "WORK" && $4 == "unread"' <<< "$OUT")"
+is "judge_taken: and nothing stays" "" "$(compgen -G "$P/.sets/.asked.*")"
+
+# What has changed in another set is nothing that is said of the one that is picked.
+world 1 2; lib 'copies_remember 1; copies_remember 2'; echo x > "$P/2/bookstore/note"; pick
+is "pick_other: a change in a higher set: set 1 as it stands" "0|1|" "$RC|$OUT"
+world 2; lib 'copies_remember 2'; mkdir -p "$P/1" "$P/.sets/1"; pick
+is "pick_other: a higher set as it was: set 1 is new all the same" "0|1|1" "$RC|$OUT"
 
 # Two originals that had the same place in the container, as after a new SPECS_PATH.
 world 1
@@ -2301,7 +2344,21 @@ unchanged :; is "unchanged: nothing happened" "0 0" "$OUT"
 is "unchanged: without another look" 1 "$(calls run)"
 for how in 'echo more >> "$COPIES_PROJECT/1/bookstore/a.txt"' 'echo x > "$COPIES_PROJECT/1/specs/x.env"' 'echo x > "$COPIES_PROJECT/1/note"'; do
   unchanged "$how"; is "unchanged: after [$how]" "0 1" "$OUT"
-  says "unchanged: which is said" "ERROR: set 1 has changed since it was listed"
+  says "unchanged: which is said" "ERROR: set 1 has changed since it was listed, so nothing is removed."
+done
+# With what it was, or with why nobody can tell, as on GitHub on 2026-12-29: then nobody has to guess.
+unchanged 'echo x > "$COPIES_PROJECT/1/specs/a \$(b).env"'; is "unchanged: a new file" "0 1" "$OUT"
+# (The folder is newer as well, and either can be the first that find meets.)
+[[ "$(cat "$TMP/err")" =~ "New or changed: $(printf '%q' "$P/1/specs")"(/a\\\ \\\$\\\(b\\\).env)?". Look at it" ]] && pass "unchanged: the first that is new is named, as a shell takes it" || fail "unchanged: the first that is new is named, as a shell takes it: $(cat "$TMP/err")"
+real_find="$(command -v find)"; mkdir "$TMP/odd-find"
+# odd_find <what it does at the question after the list>: only there, by the name that is asked about.
+odd_find() { printf '#!/usr/bin/env bash\nif [[ -e "$TMP/listed" && "$*" == *"$COPIES_PROJECT/1"*" -cnewer "* && "$*" != *"/.asked."* ]]; then %s; fi\nif [[ -e "$TMP/listed" && "$*" == *"/.asked."*" -cnewer "* && "$*" != *.now* ]]; then %s; fi\nexec %q "$@"\n' "$1" "$2" "$real_find" > "$TMP/odd-find/find"; chmod +x "$TMP/odd-find/find"; }
+for how in 'find ended with status 1: it is broken. Where it may not enter a folder, give that its rights back (chmod u+rwx), and run this again|echo "it is broken" >&2; exit 1|:' "find did not say that the list is older than this moment, by the clock of the disk. Run this again|:|exit 0"; do
+  IFS='|' read -r text at_set at_clock <<< "$how"; odd_find "$at_set" "$at_clock"; rm -f "$TMP/listed"
+  PATH="$TMP/odd-find:$PATH" unchanged ': > "$TMP/listed"'; rm -f "$TMP/listed"
+  is "unchanged: cannot be told: nothing goes" "0 1" "$OUT"
+  says "unchanged: cannot be told: that is said, and why" "ERROR: whether set 1 has changed since it was listed cannot be told, so nothing is removed: $text"
+  [[ "$(cat "$TMP/err")" != *"has changed since it was listed, so"* ]] && pass "unchanged: and not that it has" || fail "unchanged: and not that it has: $(cat "$TMP/err")"
 done
 unchanged 'echo more >> "$COPIES_PROJECT/1/bookstore/b"' 'edit 1'; is "unchanged: nor does what was not told of an unfinished set" "1 1" "$OUT"
 unchanged : 'edit 1'; is "unchanged: an unfinished set as it was" "1 0" "$OUT"
@@ -2314,6 +2371,8 @@ world 1; printf 'echo more >> %q\n' "$P/1/bookstore/a.txt" > "$FAKE/during"
 lib 'copies_hold 1; copies_describe 1 || true; copies_unchanged 1'; is "unchanged: nor was what came while it was being looked at" 1 "$RC"
 rm "${FAKE:?}/during"
 lib 'copies_hold 1; copies_unchanged 1'; is "unchanged: of a set that was not described in this run nobody can say" 1 "$RC"
+world 1; lib 'copies_hold 1; copies_unchanged 1'; is "unchanged: with no list of it either" 1 "$RC"
+says "unchanged: and it says that, not that something changed" "ERROR: whether set 1 has changed since it was listed cannot be told, so nothing is removed: the list of it is gone. Run this again"
 world 1; lib 'copies_hold 1; copies_describe 1; copies_release'; not_there "unchanged: nothing of it stays once the set is given back" "$P/.sets/1/described"
 world; mkdir "$P/.sets/3"; lib 'copies_hold 3; copies_describe 3; copies_unchanged 3; copies_release'
 is "unchanged: a set in which there is nothing" 0 "$RC"; not_there "unchanged: whose number is free again" "$P/.sets/3"

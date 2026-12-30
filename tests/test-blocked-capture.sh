@@ -912,12 +912,21 @@ grep -qxF '# old header' <<<"$(head -n 1 "$scn/cap/blocked-domains.txt")" \
 
 # A kept log is never read, only moved to its end: the new rows go after its
 # last line, on a line of their own when that line has no newline, and with no
-# empty line before them when it has one.
-for nl in yes no; do
+# empty line before them when it has one. Also where tail leaves the descriptor
+# as it was, as the one of uutils does, which Ubuntu has since 25.10: by a tail
+# of this test's, which reads the file through a descriptor of its own (on Linux;
+# a Mac has no such way to open one anew).
+own_tail="$(command -v tail)"
+for nl in yes no yes-still no-still; do
   scn="$TMP/stale-log-$nl"
+  rm -f "$FAKE_BIN/tail"
+  if [[ "$nl" == *-still ]]; then
+    [[ -e /proc/self/fd/0 ]] || { pass "a kept log ($nl) skipped: no /proc here"; continue; }
+    printf '#!/bin/sh\n[ -t 0 ] || exec "%s" "$@" < /proc/self/fd/0\nexec "%s" "$@"\n' "$own_tail" "$own_tail" > "$FAKE_BIN/tail"; chmod +x "$FAKE_BIN/tail"
+  fi
   write_feeds "$scn"
   mkdir -p "$scn/cap"
-  if [[ "$nl" == yes ]]; then printf 'OLD-ROW kept\n' > "$scn/cap/blocked.log"; else printf 'OLD-ROW kept' > "$scn/cap/blocked.log"; fi
+  if [[ "$nl" == yes* ]]; then printf 'OLD-ROW kept\n' > "$scn/cap/blocked.log"; else printf 'OLD-ROW kept' > "$scn/cap/blocked.log"; fi
   launch "$scn" "$heal_domains" "$heal_proxy"
   await_map "$scn" "${map_lines[@]}"
   await_end "$scn"
@@ -927,6 +936,7 @@ for nl in yes no; do
     && pass "a kept log ($nl final newline) gets this session's rows after its last line, on lines of their own" \
     || fail "a kept log ($nl final newline): $(head -n 3 "$scn/cap/blocked.log" | cat -A | tr '\n' '|' | cut -c1-200)"
 done
+rm -f "$FAKE_BIN/tail"
 
 # A kept list whose last line has no newline (edited by hand): the next name
 # goes on a line of its own, and that last line still deduplicates.
