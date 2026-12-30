@@ -174,7 +174,7 @@ original() {  # <folder>: a clone of a bare remote of its own, one commit on mai
 # engine_in <folder>: what a project's .ai-containers has of the engine for this.
 engine_in() {
   own "$1"; mkdir -p "$1"
-  command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copies}.sh "$ENGINE_DIR/Dockerfile.seed" "$1/" \
+  command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copies-volumes,copy-judge,copy-make,copies}.sh "$ENGINE_DIR/Dockerfile.seed" "$1/" \
     && command cp -R "$ENGINE_DIR/tools.d" "$1/" || scaffold "a copy of the engine"
   # A look has 30 s, in a container on Linux. Here it runs on this machine, and a busy Mac needs
   # more, since each process takes long to start there; see tests/test-copies-lib.sh.

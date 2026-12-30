@@ -247,10 +247,13 @@ _copies_enter() {
   return 1
 }
 
+# shellcheck source=SCRIPTDIR/copies-volumes.sh
+source "$_copies_here/copies-volumes.sh"
+
 COPIES_PROJECT="" COPIES_SET="" COPIES_NEW="" COPIES_PATH="" COPIES_WHY=""
 COPIES_NAMES=()
 # -g: sandbox.sh can read this file from within a function.
-declare -gA COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_AHEAD=() COPIES_MEND=() COPIES_HALF=()
+declare -gA COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_AHEAD=() COPIES_MEND=() COPIES_HALF=() COPIES_IN_VOLUME=()
 _copies_limit=30                   # seconds that a look at a set may take, and each walk through its folders
 
 _copies_say() { printf 'COPIES: %s\n' "$1" >&2; }
@@ -913,19 +916,29 @@ copies_sets() {
 _copies_named() { [[ -n "$1" && "$1" != . && "$1" != .. && "$1" != [@*] && "$1" != *[[:cntrl:]]* ]]; }
 
 # _copies_list <n>: the finished copies, into _copies_names and _copies_originals. One
-# whose folder somebody removed is none, nor is a link in its place.
-_copies_names=() _copies_originals=()
+# whose folder somebody removed is none, nor is a link in its place. _copies_volumes has a 1
+# for each that is in a Docker volume (copies-volumes.sh), whether that is there or not: docker
+# is not asked here. Such a copy has no folder, so whoever goes by a path has to ask for that.
+_copies_names=() _copies_originals=() _copies_volumes=()
 _copies_list() {
   local rec name
-  _copies_names=() _copies_originals=()
+  _copies_names=() _copies_originals=() _copies_volumes=()
   [[ ! -L "$COPIES_PROJECT/$1" ]] || return 0
   for rec in "$COPIES_PROJECT/.sets/$1"/original.*; do
     name="${rec##*/original.}"
     _copies_named "$name" && _copies_read "$rec" || continue
-    [[ -d "$COPIES_PROJECT/$1/$name" && ! -L "$COPIES_PROJECT/$1/$name" ]] || continue
+    if [[ "$_copies_text" == @* ]]; then _copies_volumes+=(1)
+    elif [[ -d "$COPIES_PROJECT/$1/$name" && ! -L "$COPIES_PROJECT/$1/$name" ]]; then _copies_volumes+=("")
+    else continue; fi
     _copies_names+=("$name") _copies_originals+=("$_copies_text")
   done
 }
+# _copies_in_volumes, _copies_in_folders: whether one of the listed copies is there.
+_copies_in_volumes() { [[ "${_copies_volumes[*]}" == *1* ]]; }
+_copies_in_folders() { local one; for one in "${_copies_volumes[@]}"; do [[ -n "$one" ]] || return 0; done; return 1; }
+# _copies_same <original> <original>: whether the two are one. That of a volume, @<repository>,
+# is no path: a folder of that name can be in the folder that somebody launches from.
+_copies_same() { [[ "$1" == "$2" || ( "$1" == /* && "$2" == /* && "$1" -ef "$2" ) ]]; }
 copies_for_container() {
   local dir="$COPIES_PROJECT/.sets/$1/container/$2"
   [[ -e "$dir" || -L "$dir" ]] || return 1
@@ -1104,7 +1117,7 @@ copies_made_of() {
   for n in "${COPIES_SETS[@]}"; do
     _copies_list "$n"
     for was in "${_copies_originals[@]}"; do
-      [[ "$was" == "$1" || "$was" -ef "$1" ]] || continue
+      _copies_same "$was" "$1" || continue
       COPIES_MADE_OF="$n"; return 0
     done
   done
@@ -1114,7 +1127,7 @@ copies_made_of() {
 _copies_blank() {
   local dir="$COPIES_PROJECT/$1" recs="$COPIES_PROJECT/.sets/$1" entry
   [[ ! -L "$dir" && ( ! -e "$dir" || ( -d "$dir" && -r "$dir" && -x "$dir" ) ) ]] || return 1
-  for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?* "$recs"/making.*; do
+  for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?* "$recs"/making.* "$recs"/volume.*; do
     [[ ! -e "$entry" && ! -L "$entry" || "$entry" == "$dir/.DS_Store" ]] || _copies_is_newer "$entry" || return 1
   done
 }
@@ -1139,6 +1152,8 @@ _copies_strange() {
     [[ -e "$entry" || -L "$entry" ]] || continue
     name="${entry##*/}"
     [[ "$name" != .DS_Store ]] && ! _copies_is_newer "$entry" || continue
+    # Only beside such a copy: where its record is lost, this file is all that tells of the volume.
+    [[ "$name" != "$_copies_volumes_file" || ! -f "$entry" || -L "$entry" ]] || ! _copies_in_volumes || continue
     for known in "${_copies_names[@]}"; do [[ "$known" != "$name" ]] || continue 2; done
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]] && _copies_read "$recs/making.$name" \
       && _copies_is_line "$_copies_text" && ! _copies_alive "$_copies_text"; then continue; fi
@@ -1319,8 +1334,10 @@ hidden() {
   [[ -z "$first" ]]
 }
 while (( $# > 0 )); do
-  [[ ! -d "$4.own" ]] || hidden "$1" "$4" "$2" || break
-  bash /copy-judge.sh "$2" --walked "$4" ${first:+"$first"} ${3:+--ignored "$3"} ${all:+--singles} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() } /^WORK/ { work = 1 } END { exit work }"
+  [[ -z "$4" || ! -d "$4.own" ]] || hidden "$1" "$4" "$2" || break
+  # A moment that is still to come, since the clock was set back, would hide what is new.
+  since="$3"; [[ -n "$4" || -z "$since" ]] || (( ${since%.*} <= $(date +%s) )) || since=1
+  bash /copy-judge.sh "$2" ${4:+--walked "$4"} ${first:+"$first"} ${since:+--ignored "$since"} ${all:+--singles} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() } /^WORK/ { work = 1 } END { exit work }"
   rc="${PIPESTATUS[*]}"
   tr -c "A-Za-z0-9._/\n-" "?" < "$TMPDIR/err" | cut -b 1-160 | while IFS= read -r line; do printf "\t%s\n" "$line"; done
   [[ -z "$first" || "$rc" == "0 0" ]] || break
@@ -1433,14 +1450,14 @@ _copies_own_look() {
 }
 _copies_look_by() {
   local lists="$1" until k=0; shift
-  local n="$1" first="" ignored="" all="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
-  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.said" known twin unseen=""
+  local n="$1" first="" ignored="" all="" volumes="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.said" known twin unseen="" state
   local -a todo asked tools=() mounts later marks=() lines
   local -A places looked read worked doubted twinless=()
   for arg in "${@:2}"; do
-    case "$arg" in --first) first=--first ;; --ignored) ignored=1 ;; --all) all=1 ;; esac
+    case "$arg" in --first) first=--first ;; --ignored) ignored=1 ;; --all) all=1 ;; --volumes) volumes=1 ;; esac
   done
-  _copies_found=() _copies_files=() _copies_singles=() _copies_singles_of=()
+  _copies_found=() _copies_files=() _copies_singles=() _copies_singles_of=() _copies_docker_id=""
   _copies_list "$n"; _copies_strange "$n"
   (( ${#_copies_found[@]} == 0 )) || rc=1
   [[ -z "$first" || "$rc" == 0 ]] || return 1
@@ -1477,7 +1494,24 @@ _copies_look_by() {
         _copies_not_looked "$n" "$name" "its place in the container is not on record"; rc=1; continue
       fi
       place="$_copies_text"
+      [[ -z "$volumes" || -n "${_copies_volumes[i]}" ]] || continue
       [[ -z "${places[$place]:-}" ]] || { later+=("$i"); continue; }
+      if [[ -n "${_copies_volumes[i]}" ]]; then
+        state=0; _copies_volume_state "$n" "$name" || state=$?
+        # Nothing is left of it that could be lost.
+        (( state != 1 )) || { _copies_found+=("$name"$'\tGONE'); continue; }
+        [[ "$state" != 0 || "$place" != *:* ]] || { state=2 _copies_text="docker cannot be given its place"; }
+        (( state == 0 )) || { _copies_unread "$name" "$_copies_text"; rc=1; continue; }
+        places[$place]=1
+        mounts+=(-v "$COPIES_VOLUME:$place:ro")
+        # No list of what is in it, which a Mac's file sharing makes slow: there is none between.
+        # And its files have the clock of docker's machine, by which that moment was noted too.
+        if [[ -n "$ignored" ]]; then
+          since=1; if _copies_read "$COPIES_PROJECT/.sets/$n/made.$name" && _copies_is_moment "$_copies_text"; then since="$_copies_text"; fi
+        fi
+        asked+=("$name" "$place" "$since" "") looked[$name]=1
+        continue
+      fi
       places[$place]=1
       docker_bind mounts "$COPIES_PROJECT/$n/$name" "$place" ro "The copy" || { _copies_not_looked "$n" "$name" "docker cannot be given its name"; rc=1; continue; }
       _copies_twin_look "$n" "$name" "$place"
@@ -1561,23 +1595,39 @@ copies_judge() {
   return "$rc"
 }
 
+# _copies_part_of <"" or folders> <names> <records>: sets the two lists: all of _copies_names and
+# _copies_found, or what is of the copies in folders and of the set's own folder.
+_copies_part_of() {
+  local -n _cp_names="$2" _cp_found="$3"
+  local i record
+  local -A other=()
+  _cp_names=() _cp_found=()
+  for i in "${!_copies_names[@]}"; do
+    if [[ "$1" == folders && -n "${_copies_volumes[i]}" ]]; then other[/${_copies_names[i]}]=1; else _cp_names+=("${_copies_names[i]}"); fi
+  done
+  for record in "${_copies_found[@]}"; do [[ -n "${other[/${record%%$'\t'*}]:-}" ]] || _cp_found+=("$record"); done
+}
 # _copies_sum: reads _copies_found. 0 where it says that every copy of _copies_names is
 # free: read to its end, on a branch, and no WORK. Else 1, with one line in _copies_line;
-# _copies_certain is set where that holds something that was seen, and is no doubt.
+# _copies_certain is set where that holds something that was seen, and is no doubt. With
+# `folders` it goes by the copies in folders alone.
 _copies_line="" _copies_certain=""
 _copies_sum() {
   local record name kind where what detail item text="" last="" said="" more=0 shown=0 short=""
   local -A read=() head=() not_pushed=() doubted=()
+  local -a names=() found=()
   _copies_line="" _copies_certain=""
-  for record in "${_copies_found[@]}"; do
+  _copies_part_of "${1:-}" names found
+  for record in "${found[@]}"; do
     LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     case "$kind/$what" in
+      GONE/*) read[$name]=1 head[$name]=1 ;;
       DONE/*) read[$name]=1 ;;
       WORK/unread) doubted[$name]=1 ;;
       WORK/commits) not_pushed[$name/$where/${detail%: *}]=1 ;;
     esac
   done
-  for record in "${_copies_found[@]}"; do
+  for record in "${found[@]}"; do
     LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     item=""
     case "$kind/$what" in
@@ -1606,13 +1656,13 @@ _copies_sum() {
     if [[ "$name" == "$last" ]]; then text+=", $item"; else text+="${text:+; }$name: $item"; fi
     last="$name"
   done
-  for name in "${_copies_names[@]}"; do
+  for name in "${names[@]}"; do
     [[ -z "$text" && ( -z "${read[$name]:-}" || -z "${head[$name]:-}" ) ]] || continue
     text="$name: not checked"
   done
   (( more == 0 )) || text+="; and $more more"
   # A look with --first ends early, and its answer is kept like any other.
-  for name in "${_copies_names[@]}"; do [[ -n "${read[$name]:-}${doubted[$name]:-}" ]] || short=1; done
+  for name in "${names[@]}"; do [[ -n "${read[$name]:-}${doubted[$name]:-}" ]] || short=1; done
   [[ -z "$short" || "$text" == *': not checked' ]] || text+=", and perhaps more: ./copies.sh list"
   _copies_line="$(_ac_term "$text")"
   [[ -z "$text" ]]
@@ -1649,7 +1699,8 @@ _copies_stamp() {
 # _copies_settled: whether _copies_found settles the matter: the set is free, or something
 # was seen in it. Nothing else is kept, or a disk that was slow once would hold a set back
 # until somebody changes something in it.
-_copies_settled() { _copies_sum || [[ -n "$_copies_certain" ]]; }
+# Of a copy in a volume nothing is kept: that is a look of less than a second each time.
+_copies_settled() { _copies_sum folders || [[ -n "$_copies_certain" ]]; }
 # _copies_own_date <file>: its date, or some words where the system does not say one. _copies_says_date
 # <file>: whether its first line says that very date, as the one who wrote it left it. A tool that
 # copies files and keeps no dates gives it a new one, and what is older than that may never have
@@ -1706,16 +1757,27 @@ _copies_as_then() {
 }
 # _copies_ask_anew <n> [--first] [--ignored]: judges the set, into _copies_found, and keeps
 # the answer with the date of the moment before. 1 where there is none to keep.
+#   Where a set has both kinds and the answer for its folders holds, only its volumes are looked at,
+# but for a list of what git ignores, which no answer has.
 _copies_ask_anew() {
   local file="$COPIES_PROJECT/.sets/$1/judged" rc=0 date
+  local -a names=() found=()
+  _copies_list "$1"
+  if [[ " $* " != *' --ignored '* ]] && _copies_in_volumes && _copies_in_folders && _copies_kept "$1"; then
+    found=("${_copies_found[@]}")
+    _copies_look "$@" --volumes || true
+    _copies_found=("${found[@]}" "${_copies_found[@]}")
+    return 0
+  fi
   local stamp="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.judged"
   _copies_stamp "$stamp" || rc=1
   _copies_look "$@" || true
-  if (( rc == 0 && ${#_copies_names[@]} > 0 )) && _copies_settled; then
+  if (( rc == 0 )) && _copies_in_folders && _copies_settled; then
+    _copies_part_of folders names found
     # The date that touch gives a file, which on some systems is a little off.
     { : > "$stamp.new" && touch -r "$stamp" "$stamp.new"; } 2>/dev/null || rc=1
     date="$(_copies_own_date "$stamp.new")"
-    { { printf 'MOMENT\t%s\nIGNORE\t%s\n' "$date" "$_copies_ignored_by"; printf '%s\n' "${_copies_found[@]}"; } > "$stamp.new" \
+    { { printf 'MOMENT\t%s\nIGNORE\t%s\n' "$date" "$_copies_ignored_by"; printf '%s\n' "${found[@]}"; } > "$stamp.new" \
       && touch -r "$stamp" "$stamp.new" && [[ ! -d "$file" ]] && mv -f -- "$stamp.new" "$file"; } 2>/dev/null || rc=1
   else rc=1; fi
   rm -f -- "${stamp:?}" "${stamp:?}.new"
@@ -1734,6 +1796,7 @@ _copies_known() {
   _copies_strange "$1"
   if (( ${#_copies_found[@]} == 0 )); then
     (( ${#_copies_names[@]} > 0 )) || return 0
+    ! _copies_in_volumes || return 2                         # what is in one only docker can tell
     _copies_kept "$1" || return 2
   fi
   _copies_sum || return 1
@@ -1862,14 +1925,15 @@ _copies_mend() {
 _copies_tell() {
   local i root name own="" record kind where what detail place main text id rc=0
   local -A not_pushed=() stands=() new=()
-  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_AHEAD=() COPIES_MEND=() COPIES_HALF=()
+  COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_AHEAD=() COPIES_MEND=() COPIES_HALF=() COPIES_IN_VOLUME=()
   _copies_read "$COPIES_PROJECT/.sets/project" || true
   root="${_copies_text%/*}"
   _copies_list "$1"
   for i in "${!_copies_names[@]}"; do
     name="${_copies_names[i]}"
     COPIES_FROM[/$name]="${_copies_originals[i]}"
-    if [[ -n "$root" && "${_copies_originals[i]}" -ef "$root" ]]; then own="$name"; else COPIES_NAMES+=("$name"); fi
+    [[ -z "${_copies_volumes[i]}" ]] || COPIES_IN_VOLUME[/$name]=there
+    if [[ -n "$root" ]] && _copies_same "${_copies_originals[i]}" "$root"; then own="$name"; else COPIES_NAMES+=("$name"); fi
   done
   [[ -z "$own" ]] || COPIES_NAMES+=("$own")
   # copies_drop leaves the other records in place until all is gone; copies_ensure writes them
@@ -1884,6 +1948,7 @@ _copies_tell() {
   for record in "${_copies_found[@]}"; do
     LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
     case "$kind/$what" in
+      GONE/*) COPIES_IN_VOLUME[/$name]=gone COPIES_LEFT[/$name]=$'its volume is gone from this Docker, and with it what was in it\n' ;;
       DONE/*) COPIES_READ[/$name]=1 ;;
       HEAD/*) stands[$name/$where]="$what"; [[ "$where" != . ]] || COPIES_ON[/$name]="$what" ;;
       WORK/commits) not_pushed[$name/$where/${detail%: *}]=1 ;;
@@ -1931,7 +1996,7 @@ _copies_tell() {
     COPIES_LEFT[/$name]+="$(_ac_term "$text$place")"$'\n'
     rc=1
   done
-  for name in "${COPIES_NAMES[@]}"; do [[ -n "${COPIES_READ[/$name]:-}" && -n "${COPIES_ON[/$name]:-}" ]] || rc=2; done
+  for name in "${COPIES_NAMES[@]}"; do [[ "${COPIES_IN_VOLUME[/$name]:-}" == gone || ( -n "${COPIES_READ[/$name]:-}" && -n "${COPIES_ON[/$name]:-}" ) ]] || rc=2; done
   return "$rc"
 }
 copies_inspect() {
@@ -1964,7 +2029,7 @@ _copies_lacking=()
 _copies_lack() {
   local from="${COPIES_FROM[/$1]}" record path
   _copies_lacking=()
-  [[ -n "$from" ]] || return 0
+  [[ -n "$from" && -z "${COPIES_IN_VOLUME[/$1]:-}" ]] || return 0
   for record in "${_copies_singles[@]}"; do
     [[ "$record" == "$1"$'\tSINGLE\t'* ]] || continue
     path="${record#*$'\tSINGLE\t'}"
@@ -2002,8 +2067,10 @@ _copies_describe() {
   _copies_tell "$n" || rc=$?
   for name in "${COPIES_NAMES[@]}"; do
     files=() from="${COPIES_FROM[/$name]}"
+    # A repository in a volume is no folder in which somebody could look.
+    [[ -z "${COPIES_IN_VOLUME[/$name]:-}" ]] || from=""
     _copies_lack "$name"
-    if [[ -n "${COPIES_READ[/$name]:-}" && -z "${_copies_singles_of[/$name]:-}" ]]; then
+    if [[ -n "$from" ]] && [[ -n "${COPIES_READ[/$name]:-}" && -z "${_copies_singles_of[/$name]:-}" ]]; then
       rc=2 COPIES_LEFT[/$name]+=$'not checked: which ignored files the original does not have\n'
     fi
     if (( ${#_copies_files[@]} + ${#_copies_lacking[@]} > 0 )); then
@@ -2024,7 +2091,7 @@ _copies_describe() {
     # Of a folder that is ignored as a whole nobody says whether the original still has it.
     [[ -z "$gone" ]] || printf '  made from %s, which is not there: files that git ignores here may be the only ones left\n' "$(_ac_term "$from")"
     (( ${#files[@]} > 0 )) || continue
-    printf '  ignored files that are new or changed since the copy was made, or not in the original:\n'
+    printf '  ignored files that are new or changed since the copy was made%s:\n' "${from:+, or not in the original}"
     for path in "${files[@]}"; do
       LC_ALL=C IFS=$'\t' read -r kind path many <<< "$path"
       case "$kind" in
@@ -2056,18 +2123,20 @@ copies_describe() {
   return "$rc"
 }
 copies_unchanged() {
-  local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" then="" now rc=0
+  local file="${COPIES_PROJECT:?}/.sets/${1:?}/described" then="" now rc=0 same=""
   COPIES_CHANGED="" COPIES_UNTOLD=""
   local again="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.again"
   if [[ -f "$file" && ! -L "$file" ]] && { then="$(< "$file")"; } 2>/dev/null; then
     [[ -s "$file" ]] || then="${_copies_described[/$1]:-}"
     _copies_ignore
     # The last line says whether the file has the date of the moment before the look.
-    [[ "$then" != *' dated' ]] || ! _copies_as_then "$1" "$file" || return 0
+    [[ "$then" != *' dated' ]] || ! _copies_as_then "$1" "$file" || same=1
     # On a disk where change times say nothing, as a Windows drive, or in a set with no copy
-    # left, where a look costs nothing: told once more, it has to be the same.
+    # left, where a look costs nothing: told once more, it has to be the same. So for volumes, of
+    # which that date says nothing; the folders beside them have to be as they were besides.
     _copies_list "$1"
-    if [[ "$then" == *' undated' ]] || (( ${#_copies_names[@]} == 0 )); then
+    [[ -z "$same" ]] || _copies_in_volumes || return 0
+    if [[ -n "$same" || "$then" == *' undated' ]] || (( ${#_copies_names[@]} == 0 )); then
       _copies_describe "$1" > "$again" || rc=$?
       printf '%s %s\n' "$rc" "${then##* }" >> "$again"
       now="$(< "$again")"
@@ -2090,6 +2159,10 @@ copies_not_named() {
   if [[ "$3" == *"$_copies_before" ]]; then
     _copies_say "set $1 has a copy of $(_ac_term "$3") as well. To have that, put that back there, from the same address"
     return 0
+  elif [[ "$3" == @* ]]; then
+    # The working directory has the set's number behind its name.
+    if _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" && [[ "$_copies_text" == *"-$1" ]]; then how="To have it too, launch with $(_ac_term "$3") as the working directory"
+    else how="To have it too, add $(_ac_term "${3#@}"):copy to REPOS, or set SPECS_PATH=$(_ac_term "$3")"; fi
   elif [[ ! -d "$3" ]]; then how="That folder is not there any more. To have the copy too, put the folder back there, and name it"
   elif _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" && [[ "$_copies_text" == /workspace/specs ]]; then how="To have it too, set SPECS_PATH=$(_ac_term "$(_ac_q "$3")")"
   else how="To have it too, add $(_ac_term "$3"):copy to EXTRA_MOUNTS"; fi
@@ -2103,7 +2176,7 @@ _copies_not_named() {
   all="$(printf '\n%s' "${_copies_found[@]}")"$'\n'
   for i in "${!_copies_names[@]}"; do
     for named in "${COPIES_OF[@]}"; do
-      if [[ "$named" -ef "${_copies_originals[i]}" ]] || copies_original_moved "$1" "${_copies_names[i]}" "${_copies_originals[i]}" "$named"; then continue 2; fi
+      if _copies_same "$named" "${_copies_originals[i]}" || copies_original_moved "$1" "${_copies_names[i]}" "${_copies_originals[i]}" "$named"; then continue 2; fi
     done
     [[ "$all" == *$'\n'"${_copies_names[i]}"$'\tWORK\t'* || "$all" != *$'\n'"${_copies_names[i]}"$'\tDONE\n'* ]] || continue
     copies_not_named "$1" "${_copies_names[i]}" "${_copies_originals[i]}"
@@ -2967,7 +3040,7 @@ _copies_make() {
 
   # The copy that is there. Where somebody removed its folder, its records go too.
   for i in "$recs"/original.*; do
-    _copies_read "$i" && [[ "$_copies_text" == "$original" || "$_copies_text" -ef "$original" ]] || continue
+    _copies_read "$i" && _copies_same "$_copies_text" "$original" || continue
     name="${i##*/original.}" copy="$COPIES_PROJECT/$n/${i##*/original.}"
     _copies_named "$name" || continue
     if [[ -d "$copy" && ! -L "$copy" ]]; then
