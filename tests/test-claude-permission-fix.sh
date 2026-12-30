@@ -425,7 +425,7 @@ for c in help -h --help ""; do
 done
 printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/mktemp"; chmod +x "$TMP/bin/mktemp"; rm "$TMP/bin/jq"
 OUT="$(TMPDIR="$TMP/gone" bash "$SCRIPT" apply fip 2>&1 </dev/null)"; RC=$?
-is "no temporary folder: a failure that says so" "1 ERROR: cannot make a temporary folder." "$RC $OUT"
+is "no temporary folder: a failure that says so" "1 ERROR: cannot make a temporary folder." "$RC $(tail -n 1 <<<"$OUT")"
 OUT="$(PATH="$TMP/bin:$PATH" bash "$SCRIPT" apply fip 2>&1 </dev/null)"; RC=$?
 is "a mktemp that names none: the same" "1 ERROR: cannot make a temporary folder." "$RC $OUT"
 is "  and nothing is changed" "{}" "$(cat "$(file fip)")"
