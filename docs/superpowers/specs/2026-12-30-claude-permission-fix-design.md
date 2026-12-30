@@ -1,6 +1,6 @@
 # `claude-permission-fix.sh`: see, apply and revoke the permission hook per group — design
 
-**Status:** draft 2026-12-30, awaiting approval (a short design for a small change)
+**Status:** approved 2026-12-30 (a short design for a small change)
 
 ## Intent
 
