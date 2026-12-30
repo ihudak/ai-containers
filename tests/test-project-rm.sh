@@ -766,6 +766,8 @@ setproj; rm -f "$TMP/taken"
 export FAKE_DURING="source '$ENG/copies-lib.sh'; copies_project '$A/.ai-containers'; copies_hold 1; echo \$? > '$TMP/taken'"
 rmrun "$A" --yes; rc=$?
 unset FAKE_DURING
+# This one failed once on GitHub, and nothing said why (2026-12-30).
+[ "$rc $(cat "$TMP/taken" 2>/dev/null)" = "0 1" ] || { printf '     rm ended with %s; the launch that wanted a set, with: %s. rm said:\n' "$rc" "$(cat "$TMP/taken" 2>&1)"; head -n 40 "$TMP/out" | sed 's/^/     | /'; }
 ok "no launch can take a set while rm looks at it" bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = 1 ]' _ "$rc" "$TMP/taken"
 setproj
 export FAKE_DURING="source '$ENG/copies-lib.sh'; copies_project '$A/.ai-containers'; copies_pick new; mkdir -p '$D/2/alpha'; copies_release"

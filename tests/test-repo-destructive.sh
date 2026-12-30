@@ -667,6 +667,14 @@ REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
 [[ "$RC" != 0 ]] && ! grep -q -- '/repo-git-reset.sh:ro' "$DOCKER_LOG" && grep -qF "cannot be taken. $TMP/odd-engine/repo-git-reset.sh: it has to be a file of its own there, no link." "$ERR" \
   && pass "a link in the helper's place: it is not run, and that is said" || fail "a link in the helper's place: it is not run, and that is said (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
 check "  … and nothing stays" "" "$(seeds_left)"
+# Where it cannot be had, that is a failure: nothing was brought up to date.
+mkdir -p "$TMP/no-seed"; printf '#!/usr/bin/env bash\n[[ "$*" != */.seed-* ]] || exit 1\nexec "%s" "$@"\n' "$(command -v mkdir)" > "$TMP/no-seed/mkdir"; chmod +x "$TMP/no-seed/mkdir"
+setup_world; PATH="$TMP/no-seed:$PATH" run_repo sync docs
+[[ "$RC" == 1 && -z "$(runs)" ]] && grep -qF "ERROR: nothing can be written to $HOME/.ai-containers." "$ERR" \
+  && pass "no folder for it: nothing runs, and the run ends as one that failed" || fail "no folder for it: nothing runs, and the run ends as one that failed (rc=$RC; $(runs); $(tr '\n' ' ' < "$ERR"))"
+setup_world; mv "$HOME" "$TMP/ho:me"$'\r'"x"; HOME="$TMP/ho:me"$'\r'"x" run_repo sync docs; rm -rf "$TMP/ho:me"$'\r'"x"
+[[ "$RC" == 1 && -z "$(runs)" ]] && grep -q "ERROR: The helper .* cannot be bound into the container" "$ERR" \
+  && pass "a home folder whose name docker cannot be handed: the same" || fail "a home folder whose name docker cannot be handed: the same (rc=$RC; $(runs); $(tr '\n' ' ' < "$ERR"))"
 
 # ── 5. An unregistered name with no volume removes nothing ────────────────────
 setup_world
@@ -2404,8 +2412,9 @@ rm -rf "$TMP/pathtwo"
 # What a killed run has left goes after an hour, and nobody else's.
 setup_path_world; sleep 300 & alive=$!
 for f in "999999999-1-1:202001010000" "999999999-2-2:" "$alive-1-1:202001010000"; do mkdir "$HOME/.ai-containers/.seed-${f%%:*}"; [[ -z "${f#*:}" ]] || touch -t "${f#*:}" "$HOME/.ai-containers/.seed-${f%%:*}"; done
+mkdir "$HOME/.ai-containers/.seed-mine-1-1"; : > "$HOME/.ai-containers/.seed-999999999-3-3"; touch -t 202001010000 "$HOME/.ai-containers"/.seed-{mine-1-1,999999999-3-3}
 run_repo sync localvol; kill "$alive"
-check "what a killed run has left goes after an hour" ".seed-$alive-1-1 .seed-999999999-2-2" "$(cd "$HOME/.ai-containers" && ls -d .seed-* | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "what a killed run has left goes after an hour, and nothing that only has such a name" ".seed-$alive-1-1 .seed-999999999-2-2 .seed-999999999-3-3 .seed-mine-1-1" "$(cd "$HOME/.ai-containers" && ls -d .seed-* | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 # add by a path that leads through a link: that is said, since the link can be a container's.
 setup_path_world; ln -s "$PATHSRC_REAL" "$TMP/by-link"
 REPO_BACKEND=volume run_repo add other "$TMP/by-link"
@@ -2628,8 +2637,8 @@ seed_tmp="$TMP/seed-tmp"
 seeding() { setup_world; mkdir -p "$TMP/newsrc"; rm -rf "$seed_tmp" "$TMP/build-seen"; mkdir "$seed_tmp"; TMPDIR="$seed_tmp" SEED_IMAGE_MISSING=1 BUILD_SEEN="$TMP/build-seen" REPO_BACKEND=volume REPO_SH="$SE/repo.sh" run_repo add fresh4 "$TMP/newsrc"; LEFT="$(ls -A "$seed_tmp")"; }
 seed_engine; seeding
 { IFS= read -r seed_from; IFS= read -r seed_in; seed_file="$(cat)"; } < "$TMP/build-seen"
-[[ "$RC" == 0 && "$seed_from" == */ai-containers-seed.* && "$seed_from" != "$SE"* && "$seed_in" == "Dockerfile.seed " && "$seed_file" == "FROM ours" ]] \
-  && pass "the seed image is built from a folder of the run's own, with that one file" || fail "the seed image is built from a folder of the run's own, with that one file (rc=$RC; from $seed_from: $seed_in: $seed_file; $(cat "$ERR"))"
+[[ "$RC" == 0 && "$seed_from" == "$seed_tmp"/ai-containers-seed.* && "$seed_in" == "Dockerfile.seed " && "$seed_file" == "FROM ours" ]] \
+  && pass "the seed image is built from a folder of the run's own below TMPDIR, with that one file" || fail "the seed image is built from a folder of the run's own below TMPDIR, with that one file (rc=$RC; from $seed_from: $seed_in: $seed_file; $(cat "$ERR"))"
 check "  … which is gone in the end" "" "$LEFT"
 SEED_BUILD_FAILS=1 seeding; check "  … also where the build fails" "1 " "$RC $LEFT"
 SEED_BUILD_STOPPED=1 seeding; check "  … and where it is stopped" "" "$LEFT"
