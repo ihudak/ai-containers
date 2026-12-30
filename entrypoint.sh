@@ -496,7 +496,9 @@ apply_discovery_firewall() {
 # /run/ai-launcher/times. One is what the launch looked at when its own time is
 # the one written down, or that of one of the things in it: in an honest folder
 # somebody can make a file before docker mounts it. Nobody can set such a time, and
-# to move or link a file changes it, so no other folder can have a thing with it.
+# to move or link a file changes it. So no folder that a container can only read
+# shows a time that is written down for another one. Two folders in which it can
+# write can: moving a file from one to the other gives both the same time.
 # Not by when it was made: on a Mac an older date takes that back, from inside a
 # container, too (measured on Colima), so a container could give one of its own the
 # time of a folder that it can only read, and have that one mounted in its place.

@@ -8242,10 +8242,14 @@ _copy_lock() {
     done
     # Each in its folder (_hold): by path, a link there would have another repository's settings locked.
     for f in ${lock[@]+"${lock[@]}"}; do
-      way="$(if _hold "${f%/*}" "${_ro_snap_id[${f%/*}]:-}"; then LC_ALL=C /usr/bin/chflags -h uchg "./${f##*/}" 2>&1
+      way="$(if _hold "${f%/*}" "${_ro_snap_id[${f%/*}]:-}"; then LC_ALL=C /usr/bin/chflags -h uchg "./${f##*/}" 2>&1 && _launcher_times "./${f##*/}"
              else echo "$f is no longer what was checked"; false; fi)" \
         || [[ -n "$why" ]] || { why="${way%%$'\n'*}"; way="./${f##*/}"; why=${why/"$way"/"$f"}; why="${why:-chflags failed}"; }
+      # The lock is a change of the file: a container on a Mac knows it by the time of this one now. What
+      # is said of a failure names no file by its numbers, and changes nothing there.
+      _launcher_changed "$f" "$way"
     done
+    _launcher_times_put
   fi
   [[ -n "$why" ]] || return 0
   printf 'NOTE: the settings of the copies could not all be locked on this disk (%s).\n' "$(_term "$why")" >&2
@@ -9487,16 +9491,40 @@ _launcher_times() {
 # _launcher_is_time <time>: whether it is one that nobody can set. With seven zeros at its end it is of a
 # disk that keeps none so exact (HFS+, exFAT), and on some of those it is the time that `touch` sets.
 _launcher_is_time() { [[ "$1" =~ ^[1-9][0-9]*\.[0-9]{9}$ && "$1" != *0000000 ]]; }
+# _launcher_list: what a container on a Mac goes by, for _launcher_times_put: for each entry of the manifest
+# its source, its "<dev> <ino>", when it was last changed, the things in it, and its destination.
+_launcher_list=()
+# _launcher_times_put: writes that beside the manifest, as `times`: first when the manifest was last changed,
+# by which the container tells whether such a time arrives at all, then the last three of each entry. In a
+# file of its own: an image built before this reads the manifest alone.
+_launcher_times_put() {
+  local i when=""
+  (( ${#_launcher_list[@]} > 0 )) || return 0
+  read -r _ _ _ _ when _ < <(_launcher_times "$_launcher_verify_dir/manifest") || when=""
+  _launcher_is_time "$when" || return 0
+  { printf '%s\0' "$when"
+    for (( i = 0; i < ${#_launcher_list[@]}; i += 5 )); do printf '%s\0' "${_launcher_list[@]:i+2:3}"; done; } > "$_launcher_verify_dir/times"
+}
+# _launcher_changed <source> <a line of _launcher_times>: this launch itself has changed that file since, as
+# the lock of a copy's files does (_copy_lock), so it has another time now. Only where it is the one that
+# was judged: else the old time stays, and the container refuses.
+_launcher_changed() {
+  local i dev ino when
+  read -r dev ino _ _ when _ <<< "$2"
+  _launcher_is_time "$when" || when=-
+  for (( i = 0; i < ${#_launcher_list[@]}; i += 5 )); do
+    [[ "${_launcher_list[i]}" != "$1" || "${_launcher_list[i+1]}" != "$dev $ino" ]] || _launcher_list[i+2]="$when"
+  done
+}
 # _launcher_entry <path, in the folder that is held> <destination>, on a Mac: its device and inode, and what
 # a container there knows it by, since the file sharing gives it other numbers, but the time of the last
 # change (measured on Colima 0.10.3, virtiofs, for folders and files): "<dev> <ino> <when> <things in it>".
 # The things are up to 12, <name>=<when> with a comma between, for a folder in which somebody makes a file
-# before docker mounts it: then its own time is another one, and theirs are not. Nobody can give another
-# folder a thing with that time: it cannot be set, and to move or link one changes it. So no file that has
-# a second name already, nothing that is a mount of its own (_vdsts), and all read from inside the folder,
-# which has to be the one with those numbers. "-" for what the disk does not say. 1 where it is another one by now.
+# before docker mounts it: then its own time is another one, and theirs are not. Nobody can set such a time,
+# and to move or link a file changes it. So no file that has a second name already, nothing that is a mount
+# of its own (_vdsts), and all read from inside the folder, which has to be the one with those numbers. "-" for what the disk does not say. 1 where it is another one by now.
 _launcher_entry() {
-  local ids said="" dev ino mode links when name own="" things=""
+  local ids said="" dev ino mode links when name own="" things="" kept=0
   ids="$(_launcher_dev_ino "$1")" || return 1
   # One that you cannot enter has its own time alone.
   if [[ -d "$1" ]]; then
@@ -9504,18 +9532,18 @@ _launcher_entry() {
       shopt -s dotglob nullglob; set +f; names=(.)
       for name in *; do
         [[ "$name" != *[!A-Za-z0-9._-]* && -z "${_vdsts["$2/$name"]:-}" ]] || continue
-        names+=("./$name"); (( ${#names[@]} <= 12 )) || break
+        names+=("./$name"); (( ${#names[@]} <= 60 )) || break      # some of them can be links
       done
       _launcher_times "${names[@]}" || true)"
   fi
   # The first line is the entry's own, and what follows are the things in it.
   [[ -n "$said" ]] || { said="$(_launcher_times "$1")" || return 1; said="${said%%$'\n'*}"; }
-  while read -r dev ino mode links when name; do
+  while read -r dev ino mode links when name && (( kept < 12 )); do
     if [[ -z "$own" ]]; then
       [[ "$dev $ino" == "$ids" ]] || return 1
       own=-; ! _launcher_is_time "$when" || own="$when"
     elif [[ "$name" == ./* && ( "$mode" == 4??? || ( "$mode" == 8??? && "$links" == 1 ) ) ]] && _launcher_is_time "$when"; then
-      things+="${things:+,}${name#./}=$when"
+      things+="${things:+,}${name#./}=$when"; kept=$(( kept + 1 ))
     fi
   done <<< "$said"
   printf '%s %s %s\n' "$ids" "$own" "${things:--}"
@@ -11050,8 +11078,8 @@ run_container() {
       local -A _vpar=() _vhid=()
       local -a _vhl=()
       local _vhold=0 _vp _vk _vn _vgot _vj _vby=numbers
-      local -a _vtl=()
       local -A _vdsts=()
+      _launcher_list=()
       if (( ! _vm_on )) && [[ "$OSTYPE" == darwin* && "${SANDBOX_MOUNT_TIME_CHECK:-on}" == on ]]; then
         _vby=times
         for (( _i = 0; _i < ${#launcher_verify[@]}; _i += 2 )); do _vdsts["${launcher_verify[_i+1]}"]=1; done
@@ -11072,8 +11100,11 @@ run_container() {
             _vgot=""; _vhl=()
             { IFS= read -r -d '' _vgot || _vgot=""; mapfile -t _vhl; } < <(
               cd -P -- "$_vp" 2>/dev/null || exit 0
-              "$_cd_phys_pwd" -P 2>/dev/null || exit 0
-              printf '\0'
+              _vgot="$("$_cd_phys_pwd" -P 2>/dev/null && printf x)" || exit 0; _vgot="${_vgot%x}"
+              # A Mac takes other letters for the same name, and somebody can have typed those. Then it is
+              # the one judged when each name on the way is no link and leads to this very folder.
+              if [[ "$_vgot" != "$_vp"$'\n' && "$_vby" == times && "$(_ac_held_id "$_vp")" == "$(_ac_dev_ino .)" ]]; then _vgot="$_vp"$'\n'; fi
+              printf '%s\0' "$_vgot"
               for _vk in ${_vpar[$_vp]}; do
                 _vn="${launcher_verify[_vk]##*/}"
                 # A link, or anything but a directory or a regular file (a FIFO or
@@ -11124,7 +11155,7 @@ run_container() {
             exit 1
           fi
           read -r _vdev _vino _vwhen _vin <<<"${_vhid[$_i]}"
-          [[ "$_vby" != times ]] || _vtl+=("$_vwhen" "$_vin" "$_vdst")
+          [[ "$_vby" != times ]] || _launcher_list+=("$_vsrc" "$_vdev $_vino" "$_vwhen" "$_vin" "$_vdst")
         elif read -r _vdev _vino < <(_launcher_dev_ino "$_vsrc"); then :; else _vdev=0; _vino=0; fi
         printf '%s\0%s\0%s\0' "$_vdev" "$_vino" "$_vdst" >> "$_vdir/manifest"
       done
@@ -11132,14 +11163,8 @@ run_container() {
       local _adev="" _aino=""
       if (( _vm_on )); then read -r _adev _aino <<<"${_vm_di[$_vdir]}"
       else read -r _adev _aino < <(_launcher_dev_ino "$_vdir") || true; fi
-      # And what a container on a Mac knows each by (_launcher_entry). First when the manifest was last
-      # changed, by which it tells whether such a time arrives at all; then, for each entry, its own, those
-      # of the things in it, and where it goes. In a file of its own: an image built before this reads the
-      # manifest alone.
-      if [[ "$_vby" == times ]] && (( _vhold )); then
-        read -r _ _ _ _ _vwhen _ < <(_launcher_times "$_vdir/manifest") || _vwhen=""
-        ! _launcher_is_time "$_vwhen" || printf '%s\0' "$_vwhen" "${_vtl[@]}" > "$_vdir/times"
-      fi
+      # And what a container on a Mac knows each by. _copy_lock writes it once more.
+      _launcher_times_put
       launcher_anchor_env=(-e "AI_LAUNCHER_ANCHOR=${_adev}:${_aino}")
     else
       printf 'WARNING: could not create %s; launcher mounts will not be verified against\n' "$_vdir" >&2

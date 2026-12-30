@@ -32,7 +32,7 @@ ERROR: /workspace/bookstore is not the directory it was checked as (expected …
 
 Step 3 can be necessary with *Synchronized file shares* in the settings of Docker Desktop, which gives the container a copy of the folder with times of its own. Nobody of us has Docker Desktop on a Mac. So if you need step 3, please report it, and say how your folders are shared.
 
-**If the launch itself says `is no longer what was checked`, on a Mac, and no other container runs,** look at the path in the message. Is it spelled exactly as on your disk, with the same capital letters? If not, write it in your settings as it is on the disk. If it is, step 3 helps here, too. Please report it.
+**If the launch itself says `is no longer what was checked`,** something changed the way to this folder while the launch looked at it. Launch again. If it is refused again on a Mac, and no other container runs, step 3 helps here, too. Please report it.
 
 **On Windows with WSL,** see [Empty folders in `.git` with Docker Desktop and WSL](security.md#empty-folders-in-git-with-docker-desktop-and-wsl).
 

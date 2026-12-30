@@ -109,9 +109,22 @@ mounts() {
     esac
     flag="$a"
     [[ -z "${at[$to]:-}" ]] || bad "Duplicate mount point: $to"
-    at[$to]=1
+    at[$to]="$from"
     [[ "$from" != /* || -e "$from" ]] || bad "bind source path does not exist: $from"
   done
+  # On a Mac the container knows each mount by when it, or a thing in it, was last changed (sandbox.sh:
+  # _launcher_entry). So what the launch does after it has written that down must not change one: here it is
+  # compared at the very end, as the container would. Only a Mac has the list.
+  local when things thing now
+  [[ ! -e "${at[/run/ai-launcher]:-/none}/times" ]] || {
+    IFS= read -r -d '' _
+    while IFS= read -r -d '' when && IFS= read -r -d '' things && IFS= read -r -d '' to; do
+      from="${at[$to]:-/none}" now="$(/usr/bin/stat -f %.9Fc "${at[$to]:-/none}")"
+      for thing in ${things//,/ }; do [[ "$now" != "$when" && "$(/usr/bin/stat -f %.9Fc "$from/${thing%=*}" 2>/dev/null)" == "${thing#*=}" ]] && now="$when"; done
+      [[ "$now" == "$when" ]] || bad "the launch wrote down that $to was last changed at $when, and by now it is $now: $from"
+      echo "$to" >> "$FAKE/timed"
+    done
+  } < "${at[/run/ai-launcher]}/times"
 }
 # look <argument>…: what copies_judge hands to `docker run`, on this machine: each copy is
 # laid out under a folder of its own, where the container has it, and copy-judge.sh looks
