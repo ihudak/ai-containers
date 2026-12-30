@@ -980,7 +980,9 @@ check "the real fixture repo is still clean after that" "$porc_fx_before" "$(git
 # oracle then reclassified a real survivor as killed, hiding the one thing this
 # tier produces. Observed on a real host — the fixture mutant in a function
 # NOTHING CALLS, which cannot hang, timed out under load and was called KILLED.
-fx_run "$RUN" "$CONF_SLOW" "$FX" "$TMP/wit-slow" --jobs 1 --timeout 1
+# The SET'S clock, here and in the two runs below: with clocks for the tests a
+# test that hangs is stopped by its own (11c).
+FALSIFY_TEST_CLOCK=0 fx_run "$RUN" "$CONF_SLOW" "$FX" "$TMP/wit-slow" --jobs 1 --timeout 3
 check "a hung oracle is UNPROVEN, not KILLED" "UNPROVEN" "$(fx_verdict "$FX_OUT" 'return 1')"
 sig="$(fx_signal "$FX_OUT" 'return 1')"
 [[ "$sig" == *timeout* ]] \
@@ -991,7 +993,7 @@ sig="$(fx_signal "$FX_OUT" 'return 1')"
 # timeout — a string indistinguishable from one that never looked at the
 # mutant's own elapsed time, and on macOS it was printing "after 600s" for
 # mutants inside a target whose entire wall time was 64 seconds (backlog F50).
-grep -qE 'TIMEOUT: the oracle ran [0-9]+\.[0-9]s against a 1s clock \(UNPROVEN — nothing was observed asserting\)' <<< "$FX_ERR" \
+grep -qE 'TIMEOUT: the oracle ran [0-9]+\.[0-9]s against a 3s clock \(UNPROVEN — nothing was observed asserting\)' <<< "$FX_ERR" \
   && pass "  … and flagged on stderr as UNPROVEN, naming the measured elapsed and the clock" \
   || fail "  … and flagged on stderr as UNPROVEN, naming the measured elapsed and the clock: $FX_ERR"
 
@@ -1017,13 +1019,13 @@ check "  … counted as unproven, NOT as a kill, in TOTAL" "1" \
 # the two are the same number, which is why the check above cannot tell them
 # apart; a 24-test set measured at --timeout 180 printed "ran 4321.0s against a
 # 180s clock (killed before the clock ran out)" — the relationship this note
-# exists to show, inverted. A two-test set at --timeout 1 runs against 2s.
+# exists to show, inverted. A two-test set at --timeout 3 runs against 6s.
 CONF_SLOW2="$(conf slow2 'fixture-slow.sh|EXECUTED-WHOLE|test-fx-sel-bystander.sh,test-fx-slow.sh')"
-fx_run "$RUN" "$CONF_SLOW2" "$FX" "$TMP/wit-slow2" --jobs 1 --timeout 1
+FALSIFY_TEST_CLOCK=0 fx_run "$RUN" "$CONF_SLOW2" "$FX" "$TMP/wit-slow2" --jobs 1 --timeout 3
 check "a two-test set that hangs is UNPROVEN" "UNPROVEN" "$(fx_verdict "$FX_OUT" 'return 1')"
-grep -qE 'TIMEOUT: the oracle ran [0-9]+\.[0-9]s against a 2s clock \(UNPROVEN' <<< "$FX_ERR" \
-  && pass "  … and its note names the set's clock, 2s, not --timeout's 1s" \
-  || fail "  … and its note names the set's clock, 2s, not --timeout's 1s: $FX_ERR"
+grep -qE 'TIMEOUT: the oracle ran [0-9]+\.[0-9]s against a 6s clock \(UNPROVEN' <<< "$FX_ERR" \
+  && pass "  … and its note names the set's clock, 6s, not --timeout's 3s" \
+  || fail "  … and its note names the set's clock, 6s, not --timeout's 3s: $FX_ERR"
 to_ran="$(sed -n 's/.*the oracle ran \([0-9][0-9]*\)\.[0-9]s against a \([0-9][0-9]*\)s clock.*/\1 \2/p' <<< "$FX_ERR" | head -1)"
 [[ -n "$to_ran" ]] && (( ${to_ran% *} >= ${to_ran#* } )) \
   && pass "  … and it ran at least that long (${to_ran% *}s vs ${to_ran#* }s)" \
@@ -1031,16 +1033,16 @@ to_ran="$(sed -n 's/.*the oracle ran \([0-9][0-9]*\)\.[0-9]s against a \([0-9][0
 # Under --select-oracles a subset that kills decides alone, and its record names
 # the SUBSET: here test-fx-slow-fail.sh (the bystander never runs the target, so
 # it is NONE), which prints its FAIL: line and then hangs on the whole set's
-# clock. The note must still say 2s, which the record's oracle field, one test,
+# clock. The note must still say 6s, which the record's oracle field, one test,
 # cannot give: the sandbox.sh measurement's two such kills said "180s".
 CONF_SLOW2F="$(conf slow2f 'fixture-slow.sh|EXECUTED-WHOLE|test-fx-sel-bystander.sh,test-fx-slow-fail.sh')"
-fx_run "$RUN" "$CONF_SLOW2F" "$FX" "$TMP/wit-slow2f" --jobs 1 --timeout 1 --select-oracles
+FALSIFY_TEST_CLOCK=0 fx_run "$RUN" "$CONF_SLOW2F" "$FX" "$TMP/wit-slow2f" --jobs 1 --timeout 3 --select-oracles
 check "  … under --select-oracles, a one-test subset that kills and then hangs decides alone" \
   "KILLED|test-fx-slow-fail.sh" \
   "$(awk -F'|' '$1 == "MUTANT" { print $2 "|" $4 }' <<< "$FX_OUT")"
-grep -qE 'TIMEOUT: the oracle ran [0-9]+\.[0-9]s against a 2s clock \(killed before' <<< "$FX_ERR" \
-  && pass "  … and its note names the whole set's clock, 2s, which the subset ran against" \
-  || fail "  … and its note names the whole set's clock, 2s, which the subset ran against: $FX_ERR"
+grep -qE 'TIMEOUT: the oracle ran [0-9]+\.[0-9]s against a 6s clock \(killed before' <<< "$FX_ERR" \
+  && pass "  … and its note names the whole set's clock, 6s, which the subset ran against" \
+  || fail "  … and its note names the whole set's clock, 6s, which the subset ran against: $FX_ERR"
 to_ran="$(sed -n 's/.*the oracle ran \([0-9][0-9]*\)\.[0-9]s against a \([0-9][0-9]*\)s clock.*/\1 \2/p' <<< "$FX_ERR" | head -1)"
 [[ -n "$to_ran" ]] && (( ${to_ran% *} >= ${to_ran#* } )) \
   && pass "  … and it ran at least that long (${to_ran% *}s vs ${to_ran#* }s)" \
@@ -2408,6 +2410,383 @@ FX_ORD="$( ( set +u
   source "$RUN" >/dev/null 2>&1
   fr_test_order "$TMP/ord.times" ) )"
 check "the order is by each test's slowest time, ties in the order first seen" "c.sh b.sh d.sh a.sh" "$FX_ORD"
+
+# ── 12g'. THE ORDER FROM test-times.conf: BOTH BASELINES AT ONCE ─────────────
+# The second baseline waited for the first only to learn the order: a slice of
+# sandbox-common.sh took 32 minutes before its first mutant, in 24 of them one worker of
+# four at work (2026-12-30). With a rough time for a test of the set the order is known
+# beforehand, and both baselines and the coverage pass run side by side. What has to
+# stay: all of them are over before the first mutant, each red one is said and treated
+# as it is without a list, the list drops no test and stops no run, and no more runs at
+# once than --jobs.
+#
+# The driver here writes down when each run began and ended and what it was given.
+# test-fx-role.sh is red, or cannot set itself up, in the runs FX_RED and FX_SCAF name.
+# A run that FX_LATE names ends only once FX_LATE_N others of the fixed part have, or
+# FX_LATE_S seconds later. One that FX_KILL names kills the job that started it and stays.
+FXL="$TMP/repo-list"
+cp -a "$FX" "$FXL"
+mv "$FXL/tests/run-all.sh" "$FXL/tests/run-all-real.sh"
+cat > "$FXL/tests/run-all.sh" <<'EOF'
+#!/usr/bin/env bash
+label="${TMPDIR##*/}"
+printf 'start|%s|%s|%s|%s\n' "$label" "${RA_ORDER:-unset}" "$*" "${PWD##*/}" >> "$FX_EVENTS"
+if [[ -n "${FX_KILL:-}" && "$label" =~ ^($FX_KILL) ]]; then
+  echo "$$" > "$FX_EVENTS.orphan"; kill -KILL "$PPID"; sleep 60; exit 1
+fi
+if [[ "$label" == s[0-9]*.m* && -s "$FX_EVENTS.orphan" ]] && kill -0 "$(cat "$FX_EVENTS.orphan")" 2>/dev/null; then
+  printf 'alive|%s\n' "$label" >> "$FX_EVENTS"
+fi
+bash "$(dirname "${BASH_SOURCE[0]}")/run-all-real.sh" "$@"; rc=$?
+if [[ -n "${FX_LATE:-}" && "$label" =~ ^($FX_LATE) ]]; then
+  if [[ -n "${FX_LATE_N:-}" ]]; then
+    for (( i = 0; i < 300; i++ )); do
+      n="$(grep '^end|' "$FX_EVENTS" | grep -cvE "^end\|($FX_LATE)")"
+      (( n < FX_LATE_N )) || break
+      sleep 0.1
+    done
+  else sleep "${FX_LATE_S:-1}"; fi
+fi
+printf 'end|%s\n' "$label" >> "$FX_EVENTS"
+exit "$rc"
+EOF
+cat > "$FXL/tests/test-fx-0blind.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'PASS: blind\n'
+EOF
+cat > "$FXL/tests/test-fx-role.sh" <<'EOF'
+#!/usr/bin/env bash
+in_run() { [[ -n "$1" && "$TMPDIR" =~ /tmp/($1)[^/]*/ ]]; }
+if in_run "${FX_SCAF:-}"; then
+  printf 'x' >> "$FX_SCAFN"
+  if [[ "$(wc -c < "$FX_SCAFN")" -le "$FX_SCAFS" ]]; then printf 'SCAFFOLD-FAILED: no room in this run\n'; exit 1; fi
+fi
+if in_run "${FX_SLOW:-}"; then sleep "${FX_SLOW_S:-3}"; fi
+if in_run "${FX_SLOW2:-}"; then sleep "$FX_SLOW2_S"; fi
+if in_run "${FX_RED:-}"; then printf 'FAIL: red in this run\n'; exit 1; fi
+printf 'PASS: played its part\n'
+EOF
+chmod +x "$FXL/tests/run-all.sh" "$FXL/tests/test-fx-0blind.sh" "$FXL/tests/test-fx-role.sh"
+( cd "$FXL" && git add -A && git -c user.email=t@example -c user.name=t commit -qm list ) >/dev/null 2>&1
+LST_SET="test-fx-0blind.sh,test-fx-a.sh,test-fx-role.sh"
+CONF_LST="$(conf lst "fixture-lib.sh|EXECUTED-WHOLE|$LST_SET")"
+FX_EVENTS=""
+# test-fx-a.sh is in the set and not in the list, test-fx-gone.sh the other way round.
+printf '# a comment\n\ntest-fx-role.sh 1\ntest-fx-0blind.sh 90\ntest-fx-gone.sh 0\n' > "$TMP/times.list"
+LST_WANT="test-fx-role.sh test-fx-a.sh test-fx-0blind.sh"
+# The runs of this part do not depend on each other: they go four at a time, each in a
+# folder of its own, and are looked at afterwards.
+lst_run() {   # <name> [VAR=value…] -- <args…>: starts one run with the list
+  local d="$TMP/lst.${1//[^a-z0-9]/-}"; shift; local -a vars=()   # sha1sum marks a path with a backslash
+  while [[ "$1" != -- ]]; do vars+=("$1"); shift; done; shift
+  mkdir -p "$d"; : > "$d/events"; : > "$d/scafn"
+  while (( $(jobs -rp | wc -l) >= 4 )); do wait -n; done
+  # shellcheck disable=SC2163  # each is NAME=value
+  ( for v in "FALSIFY_TEST_TIMES=$TMP/times.list" "FX_EVENTS=$d/events" "FX_SCAFN=$d/scafn" "${vars[@]}"; do export "$v"; done
+    TMP="$d"
+    fx_run "${LST_RUNNER:-$RUN}" "${LST_CONF:-$CONF_LST}" "$FXL" "$d/wit" "$@" 2>/dev/null
+    printf '%s' "$FX_RC" > "$d/rc" ) &
+}
+lst_see() {   # <name>: that run is the one the checks below are about
+  local d="$TMP/lst.${1//[^a-z0-9]/-}"
+  FX_EVENTS="$d/events"; FX_RC="$(cat "$d/rc")"; FX_OUT="$(cat "$d/stdout")"; FX_ERR="$(cat "$d/stderr")"
+}
+# What was over when the first mutant's run began, or at the end where none did.
+fixed_over() {
+  awk -F'|' '
+    function kind(l) { return l ~ /^baseline\.order\./ ? "order" : l ~ /^baseline\./ ? "first" : l ~ /^cov/ ? "cov" : "" }
+    $1 == "start" && $2 ~ /^s[0-9]+\.m/ { exit }
+    kind($2) != "" { if ($1 == "start") open++; else { open--; over[kind($2)]++ } }
+    END { printf "first %d, order %d, coverage %d, open %d", over["first"], over["order"], over["cov"], open }' "$FX_EVENTS"
+}
+at_once() { awk -F'|' '$1 == "start" { if (++n > m) m = n } $1 == "end" { n-- } END { printf "%d", m }' "$FX_EVENTS"; }
+left_open() { awk -F'|' '$1 == "start" { n++ } $1 == "end" { n-- } END { printf "%d", n }' "$FX_EVENTS"; }
+handed() {   # <3 the order | 4 what it was asked to run | 5 the tree it ran in> <label regex>
+  FX_RE="$2" awk -F'|' -v f="$1" '$1 == "start" && $2 ~ ENVIRON["FX_RE"] { print $f }' "$FX_EVENTS" | sort -u | paste -sd'|' -
+}
+lst_verdicts() { awk -F'|' '$1 == "MUTANT" { print $3 "|" $2 "|" $7 }' <<< "$FX_OUT" | sort; }
+
+printf 'test-fx-role.sh -1\n\001\002\n' > "$TMP/times.odd-run"
+lst_all=(--controls 0 --select-oracles --stop-at-kill) LST_1='baseline\.[0-9]' LST_2='baseline\.order'
+lst_run plain FALSIFY_TEST_TIMES=/nonexistent/list -- --jobs 1 --controls 0
+# Each run of the fixed part lasts long enough that what may run at once does.
+for j in 4 2 1; do lst_run "jobs$j" FX_LATE='baseline|cov' "FX_LATE_S=$j" -- --jobs "$j" --controls 1 --select-oracles --stop-at-kill; done
+lst_run red.nolist FALSIFY_TEST_TIMES=/nonexistent/list "FX_RED=$LST_1" -- --jobs 4 "${lst_all[@]}"
+# Of the fixed part's runs one is the first baseline, one the second, and five are the coverage pass's.
+lst_run red1.last  "FX_RED=$LST_1" "FX_LATE=$LST_1" FX_LATE_N=6 -- --jobs 4 "${lst_all[@]}"
+lst_run red1.first "FX_RED=$LST_1" "FX_LATE=$LST_2|cov" FX_LATE_N=1 -- --jobs 4 "${lst_all[@]}"
+scaf=("FX_SCAF=$LST_1" FALSIFY_BASELINE_ATTEMPTS=3)
+lst_run scaf1.last  "${scaf[@]}" FX_SCAFS=99 "FX_LATE=$LST_1" FX_LATE_N=6 -- --jobs 4 "${lst_all[@]}"
+lst_run scaf1.first "${scaf[@]}" FX_SCAFS=99 "FX_LATE=$LST_2|cov" FX_LATE_N=3 -- --jobs 4 "${lst_all[@]}"
+lst_run scaf1.once  "${scaf[@]}" FX_SCAFS=1 -- --jobs 4 "${lst_all[@]}"
+lst_run red2.last  "FX_RED=$LST_2" "FX_LATE=$LST_2" FX_LATE_N=6 -- --jobs 4 --controls 1 --select-oracles --stop-at-kill
+lst_run red2.first "FX_RED=$LST_2" "FX_LATE=$LST_1|cov" FX_LATE_N=1 -- --jobs 4 --controls 1 --select-oracles --stop-at-kill
+lst_run scaf2.once "FX_SCAF=$LST_2" FX_SCAFS=1 -- --jobs 4 "${lst_all[@]}"
+lst_run redcov.last  FX_RED=cov FX_LATE=cov FX_LATE_N=2 -- --jobs 4 "${lst_all[@]}"
+lst_run redcov.first FX_RED=cov FX_LATE=baseline FX_LATE_N=3 -- --jobs 4 "${lst_all[@]}"
+lst_run red1.jobs1 "FX_RED=$LST_1" -- --jobs 1 "${lst_all[@]}"
+lst_run slow2 "FX_SLOW=$LST_2" FX_SLOW2=cov FX_SLOW2_S=12 -- --jobs 4 "${lst_all[@]}" --timeout 12
+lst_run red2.slow "FX_SLOW=$LST_2" FX_SLOW_S=6 "FX_RED=$LST_2" -- --jobs 4 --controls 0 --stop-at-kill
+lst_run odd "FALSIFY_TEST_TIMES=$TMP/times.odd-run" FX_LATE=baseline -- --jobs 4 "${lst_all[@]}"
+# The list's order is the usual one.
+printf 'test-fx-0blind.sh 1\ntest-fx-a.sh 2\ntest-fx-role.sh 3\n' > "$TMP/times.usual"
+lst_run same.red "FALSIFY_TEST_TIMES=$TMP/times.usual" "FX_RED=$LST_2" -- --jobs 4 "${lst_all[@]}"
+lst_run same.green "FALSIFY_TEST_TIMES=$TMP/times.usual" -- --jobs 4 "${lst_all[@]}"
+# A baseline's job is killed, and one has no tree to run in.
+lst_run dead1 "FX_KILL=$LST_1" -- --jobs 4 "${lst_all[@]}"
+lst_run dead2 "FX_KILL=$LST_2" -- --jobs 4 "${lst_all[@]}"
+cat > "$TMP/run-notree.sh" <<EOF
+#!/usr/bin/env bash
+set +u
+# shellcheck source=/dev/null
+source "$RUN"
+eval "\$(declare -f fr_seed_slot | sed '1s/fr_seed_slot/fr_seed_slot_real/')"
+fr_seed_slot() { [[ "\$1" != order ]] || return 1; fr_seed_slot_real "\$@"; }
+set -uo pipefail
+falsify_main "\$@"
+exit \$?
+EOF
+lst_run notree "LST_RUNNER=$TMP/run-notree.sh" -- --jobs 4 "${lst_all[@]}"
+# Three tests and --timeout 5: 15 seconds for the set. Its second baseline takes five and more.
+clk=("FX_SLOW=$LST_2" 'FX_SLOW2=c[0-9]+\.n')
+lst_run clock.fits "${clk[@]}" FX_SLOW_S=5 FX_SLOW2_S=17 -- --jobs 2 --controls 1 --stop-at-kill --timeout 5
+lst_run clock.over "${clk[@]}" FX_SLOW_S=2 FX_SLOW2_S=90 -- --jobs 2 --controls 1 --stop-at-kill --timeout 2
+CONF_LST2="$(conf lst2 "fixture-lib.sh|EXECUTED-WHOLE|$LST_SET"$'\n''fixture-sel.sh|EXECUTED-PARTIAL|test-fx-sel-one.sh|sel_one')"
+lst_run clock.two "FX_SLOW=$LST_2" FX_SLOW_S=5 "LST_CONF=$CONF_LST2" -- --jobs 2 --controls 0 --stop-at-kill --timeout 5
+lst_run clock.set "${clk[@]}" FX_SLOW_S=2 FX_SLOW2_S=90 FALSIFY_TEST_CLOCK=0 -- --jobs 2 --controls 1 --stop-at-kill --timeout 2
+wait
+
+lst_see plain
+check "control: this set runs without the options (exit 0)" "0" "$FX_RC"
+lst_ref="$(lst_verdicts)"; lst_n="$(grep -c . <<< "$lst_ref")"
+[[ "$lst_ref" == *"|KILLED|"* && "$lst_ref" == *"|SURVIVED|"* ]] \
+  && pass "control: it has kills and a survivor ($lst_n mutants)" || fail "control: it should have both — got $lst_ref"
+
+# The coverage pass has five runs: one for each test with the target traced, and one more,
+# with it gutted, for each of the two that never touch it.
+for j in 4 2 1; do
+  lst_see "jobs$j"
+  check "a listed order, --jobs $j: the run completes (exit 0)" "0" "$FX_RC"
+  check "  … both baselines and each test's coverage are over before the first mutant" \
+    "first 1, order 1, coverage 5, open 0" "$(fixed_over)"
+  check "  … $j at once and no more" "$j" "$(at_once)"
+  check "  … and every verdict and signal is the one without the options" "$lst_ref" "$(lst_verdicts)"
+  how="side by side"; [[ "$j" != 1 ]] || how="one after the other"
+  grep -q "^NOTE|fixed-part|fixture-lib.sh|[0-9]*ms before the first mutant: .*$how\$" <<< "$FX_OUT" \
+    && pass "  … and the record says what it took, $how" || fail "  … no NOTE|fixed-part — got: $(grep '^NOTE|fixed' <<< "$FX_OUT")"
+done
+check "  … the first baseline runs in the usual order, the second in the list's: a test that is not listed in the middle, one that is not of the set left out" \
+  "unset|$LST_WANT" "$(handed 3 '^baseline\.[0-9]')|$(handed 3 '^baseline\.order\.')"
+check "  … and the control and the mutants in the list's too" "$LST_WANT|$LST_WANT" "$(handed 3 '^c[0-9]+\.n')|$(handed 3 '^s[0-9]+\.m')"
+check "  … the baselines and the control are asked for the whole set, whatever is listed" \
+  "-v ${LST_SET//,/ }" "$(handed 4 '^(baseline|c[0-9]+\.n)')"
+check "  … each baseline in a tree of its own, and no other run in the second one's" "w0|worder|1" \
+  "$(handed 5 '^baseline\.[0-9]')|$(handed 5 '^baseline\.order\.')|$(grep -c '^start|.*|worder$' "$FX_EVENTS")"
+check "  … and so is the record" "BASELINE|fixture-lib.sh|$LST_SET|PASS" "$(grep '^BASELINE|' <<< "$FX_OUT" | cut -d'|' -f1-4)"
+for t in ${LST_SET//,/ }; do
+  # test-fx-a.sh alone sources the target: its lines are counted, listed or not.
+  traced=NONE; [[ "$t" == test-fx-a.sh ]] && traced='[1-9]'
+  grep -q "^NOTE|selection|fixture-lib.sh|.* $t=$traced" <<< "$FX_OUT" && grep -q "^NOTE|test-times|fixture-lib.sh|.*$t=[0-9]" <<< "$FX_OUT" \
+    && pass "  … $t was traced and timed" || fail "  … $t was not traced or not timed — $(grep -E '^NOTE\|(selection|test-times)\|' <<< "$FX_OUT" | cut -c1-300)"
+done
+grep -q "^NOTE|stop-at-kill|fixture-lib.sh|.*quickest first: $LST_WANT (by test-times.conf, green in that order on a freshly seeded tree" <<< "$FX_OUT" \
+  && pass "  … and the NOTE names the order and where it is from" || fail "  … the NOTE — got: $(grep '^NOTE|stop-at-kill|' <<< "$FX_OUT")"
+
+# ONE OF THE THREE IS RED, whether it is over before the others or after them. The
+# record is the one of a run without a list, and nothing is left running.
+lst_see red.nolist
+red_ref="$(grep '^SKIPPED|' <<< "$FX_OUT")"
+check "control: without a list a red baseline skips the target" "SKIPPED|fixture-lib.sh|$LST_SET|$lst_n|baseline-not-green" "$red_ref"
+for how in last first; do
+  lst_see "red1.$how"
+  check "the first baseline red and over $how, the second green: skipped, as without a list" "$red_ref|1" "$(grep '^SKIPPED|' <<< "$FX_OUT")|$FX_RC"
+  check "  … no mutant ran, and nothing is left running" "0|none|0" "$(grep -c '^MUTANT|' <<< "$FX_OUT")|$(handed 3 '^s[0-9]' | grep . || echo none)|$(left_open)"
+  grep -q 'baseline output: .*FAIL: red in this run' <<< "$FX_ERR" && pass "  … and stderr shows what went red" || fail "  … stderr does not — got: $FX_ERR"
+
+  lst_see "scaf1.$how"
+  check "the first baseline unable to set itself up and over $how: skipped for that, after three attempts" \
+    "SKIPPED|fixture-lib.sh|$LST_SET|$lst_n|baseline-scaffold|3|0" "$(grep '^SKIPPED|' <<< "$FX_OUT")|$(grep -c '^start|baseline\.[0-9]' "$FX_EVENTS")|$(left_open)"
+done
+lst_see scaf1.once
+check "unable once: it is tried again, by itself, and the target is measured" "0|first 2, order 1, coverage 5, open 0|$lst_ref" "$FX_RC|$(fixed_over)|$(lst_verdicts)"
+for how in last first; do
+  lst_see "red2.$how"
+  check "the second baseline red and over $how, the first green: the order is not used, and the verdicts are the same" \
+    "0|unset|$lst_ref" "$FX_RC|$(handed 3 '^(s|c)[0-9]+\.[mn]')|$(lst_verdicts)"
+  grep -q '^NOTE|stop-at-kill|fixture-lib.sh|.*usual order.*not green' <<< "$FX_OUT" && grep -q 'FAIL: red in this run' <<< "$FX_ERR" \
+    && pass "  … the NOTE says so, and stderr what went red" || fail "  … got: $(grep '^NOTE|stop-at-kill|' <<< "$FX_OUT") $FX_ERR"
+done
+lst_see scaf2.once
+check "the second baseline gets one attempt, as ever" "0|unset|1" "$FX_RC|$(handed 3 '^s[0-9]+\.m')|$(grep -c '^start|baseline\.order' "$FX_EVENTS")"
+for how in last first; do
+  lst_see "redcov.$how"
+  check "a test red on its own in the coverage pass, which is over $how: every mutant runs the whole set, in the order" \
+    "0|1|-v ${LST_SET//,/ }|$LST_WANT|$lst_ref" \
+    "$FX_RC|$(grep -c '^NOTE|selection|fixture-lib.sh|off: test-fx-role.sh ' <<< "$FX_OUT")|$(handed 4 '^s[0-9]+\.m')|$(handed 3 '^s[0-9]+\.m')|$(lst_verdicts)"
+done
+lst_see red1.jobs1
+check "--jobs 1: after a red first baseline nothing more is started" "first 1, order 0, coverage 0, open 0|1" "$(fixed_over)|$(grep -c '^SKIPPED|' <<< "$FX_OUT")"
+
+lst_see same.red
+check "a list in the usual order, and the second baseline red in it: said, and not used" "0|1|1|unset|$lst_ref" \
+  "$FX_RC|$(grep -c '^NOTE|stop-at-kill|fixture-lib.sh|.*usual order.*not green' <<< "$FX_OUT")|$(grep -c 'FAIL: red in this run' <<< "$FX_ERR")|$(handed 3 '^s[0-9]+\.m')|$(lst_verdicts)"
+lst_see same.green
+check "  … and green: used like any other" "0|1|${LST_SET//,/ }|$lst_ref" \
+  "$FX_RC|$(grep -c '^NOTE|stop-at-kill|fixture-lib.sh|.*quickest first: .*by test-times.conf' <<< "$FX_OUT")|$(handed 3 '^s[0-9]+\.m')|$(lst_verdicts)"
+
+# NO RESULT IS NOT A GREEN ONE.
+lst_see dead1
+check "the first baseline's job is killed: the target is skipped, and no mutant runs" "$red_ref|1|0" \
+  "$(grep '^SKIPPED|' <<< "$FX_OUT")|$FX_RC|$(grep -c '^MUTANT|' <<< "$FX_OUT")"
+lst_see dead2
+check "the second baseline's job is killed: the usual order, the same verdicts, and the record says what happened" "0|1|unset|$lst_ref" \
+  "$FX_RC|$(grep -c '^NOTE|stop-at-kill|fixture-lib.sh|.*usual order: the run that tried quickest first .* died before it had a result' <<< "$FX_OUT")|$(handed 3 '^s[0-9]+\.m')|$(lst_verdicts)"
+[[ -s "$FX_EVENTS.orphan" ]] && ! grep -q '^alive|' "$FX_EVENTS" && pass "  … and what the killed job had started does not run on beside the mutants" \
+  || fail "  … it ran on: $(grep -c '^alive|' "$FX_EVENTS") mutant(s) had it beside them (its pid: $(cat "$FX_EVENTS.orphan" 2>/dev/null || echo none))"
+lst_see notree
+check "there is no tree for the second baseline: the usual order, the same verdicts, and the record says so" "0|1|unset|$lst_ref|0" \
+  "$FX_RC|$(grep -c '^NOTE|stop-at-kill|fixture-lib.sh|.*usual order: there was no tree to try quickest first in' <<< "$FX_OUT")|$(handed 3 '^s[0-9]+\.m')|$(lst_verdicts)|$(grep -c '^start|baseline\.order' "$FX_EVENTS")"
+
+# A test's clock is by the slower of its two baselines, never below --timeout.
+lst_see red2.slow
+red_t="$(sed -n 's/^NOTE|test-times|fixture-lib.sh|.*test-fx-role.sh=\([0-9]*\).*/\1/p' <<< "$FX_OUT")"
+[[ "$red_t" =~ ^[0-9]+$ ]] && (( red_t < 6 )) && pass "the times of a second baseline that is red do not count ($red_t s, not 6)" \
+  || fail "the times of a second baseline that is red count — got: $(grep '^NOTE|test-times|' <<< "$FX_OUT")"
+lst_see slow2
+slow_t="$(sed -n 's/^NOTE|test-times|fixture-lib.sh|.*test-fx-role.sh=\([0-9]*\).*/\1/p' <<< "$FX_OUT")"
+[[ "$slow_t" =~ ^[0-9]+$ ]] && (( slow_t >= 3 && slow_t < 12 )) && pass "a test slow in the second baseline alone counts with that time ($slow_t s), and not with the coverage pass's, which took 12" \
+  || fail "a test slow in the second baseline alone — got: $(grep '^NOTE|test-times|' <<< "$FX_OUT")"
+slow_c=$(( 5 * (${slow_t:-0} + 1) )); (( slow_c >= 12 )) || slow_c=12
+grep -q "^NOTE|test-clocks|fixture-lib.sh|.*test-fx-role.sh=$slow_c\$" <<< "$FX_OUT" \
+  && pass "  … and its clock is five times that" || fail "  … expected $slow_c — got: $(grep '^NOTE|test-clocks|' <<< "$FX_OUT")"
+blind_c="$(sed -n 's/^NOTE|test-clocks|fixture-lib.sh|.*test-fx-0blind.sh=\([0-9]*\).*/\1/p' <<< "$FX_OUT")"
+(( ${blind_c:-0} >= 12 )) && pass "  … and no clock is below --timeout" || fail "  … test-fx-0blind.sh has a clock of ${blind_c:-none} s"
+
+# THE SET'S CLOCK leaves room for what the set takes here and for one test's own clock.
+lst_see clock.fits
+set_c="$(sed -n 's/^NOTE|set-clock|fixture-lib.sh|\([0-9]*\)s, not 15s: .*/\1/p' <<< "$FX_OUT")"
+# By the run's own records: both baselines' times, and the longest clock of a test.
+b1="$(sed -n 's/^BASELINE|.*|PASS|\([0-9]*\)$/\1/p' <<< "$FX_OUT")"
+b2="$(sed -n 's/^NOTE|stop-at-kill|.*freshly seeded tree, \([0-9]*\)ms;.*/\1/p' <<< "$FX_OUT")"
+c_max="$(sed -n 's/^NOTE|test-clocks|fixture-lib.sh|//p' <<< "$FX_OUT" | tr ' ' '\n' | sed 's/.*=//' | sort -n | tail -1)"
+if [[ "$b1|$b2|$c_max" =~ ^[0-9]+\|[0-9]+\|[0-9]+$ ]] && (( b2 > b1 )); then
+  check "a set whose baselines show that it needs more than its clock gets that: one and a half times the slower, the second here, and a test's own clock" \
+    "$(( (b2 * 3 / 2 + 999) / 1000 + c_max ))" "$set_c"
+else
+  fail "a set that needs more than its clock — the records: first baseline ${b1:-none} ms, second ${b2:-none} ms, longest clock ${c_max:-none} s"
+fi
+check "  … a control that takes longer than the old clock and less than the new one passes, on its first attempt" \
+  "0|1|0" "$FX_RC|$(grep -c '^CONTROL|PASS|' <<< "$FX_OUT")|$(grep -c '^NOTE|control-retried|' <<< "$FX_OUT")"
+(( "$(sed -n 's/^CONTROL|PASS|.*|\([0-9]*\)$/\1/p' <<< "$FX_OUT")" > 15000 )) && pass "  … having taken longer than the old one" \
+  || fail "  … it took no longer than the old one: $(grep '^CONTROL|' <<< "$FX_OUT")"
+lst_see clock.two
+check "  … and the next target's clock is its own again: one test, five seconds" "0|1|1" \
+  "$FX_RC|$(grep -c '^NOTE|set-clock|fixture-lib.sh|[0-9]*s, not 15s' <<< "$FX_OUT")|$(grep -c '^NOTE|set-clock|fixture-sel.sh|[0-9]*s, not 5s' <<< "$FX_OUT")"
+for how in over set; do
+  lst_see "clock.$how"
+  check "one that takes longer than its clock is stopped, tried once more, and voids the run as ever ($how)" \
+    "1|1|1|CONTROLS|1|1" "$FX_RC|$(grep -c '^CONTROL|FAIL|.*timeout' <<< "$FX_OUT")|$(grep -c '^NOTE|control-retried|' <<< "$FX_OUT")|$(grep '^CONTROLS|' <<< "$FX_OUT")"
+  ms="$(sed -n 's/^CONTROL|FAIL|.*|\([0-9]*\)$/\1/p' <<< "$FX_OUT")"
+  (( ${ms:-99999} < 60000 )) && pass "  … long before the test would have ended ($ms ms)" || fail "  … it ran ${ms:-for an unknown number of} ms"
+done
+set_clock_of() {   # <the tests' clocks> <ms of the slower baseline> → fr_set_clock for the set of three, --timeout 120
+  ( set +u
+    # shellcheck source=/dev/null
+    source "$RUN" >/dev/null 2>&1
+    # shellcheck disable=SC2034  # read by the functions of run.sh
+    FR_TIMEOUT=120 FR_RA_CLOCKS="$1"
+    printf '%s, ' "$(fr_set_clock "$LST_SET" "$2")"
+    # shellcheck disable=SC2034
+    FR_SET_CLOCK="$(fr_set_clock "$LST_SET" "$2")"
+    fr_effective_timeout "$LST_SET" )
+}
+check "the set's clock: one and a half times the baseline and the longest clock of a test" "1540, 1540" "$(set_clock_of 'a.sh=120 b.sh=790 c.sh=415' 500000)"
+check "  … rounded up to a second" "1541, 1541" "$(set_clock_of 'a.sh=120 b.sh=790 c.sh=415' 500001)"
+check "  … and today's where that is enough" ", 360" "$(set_clock_of 'a.sh=120 b.sh=120 c.sh=120' 160000)"
+
+check "both baselines get twice the set's clock, since they run beside each other, and nobody else does" "60 60 30" "$( set +u
+  # shellcheck source=/dev/null
+  source "$RUN" >/dev/null 2>&1
+  # shellcheck disable=SC2034  # read by the functions of run.sh
+  FR_OUT="$TMP" FR_WORK="$TMP" FR_JOBS=2 FR_TIMEOUT=10
+  fr_seed_slot() { :; }
+  fr_rm_tree() { :; }
+  # shellcheck disable=SC2034
+  falsify_verdict() { FALSIFY_VERDICT=SURVIVED FALSIFY_SIGNAL=none; }
+  # shellcheck disable=SC2034
+  falsify_run_oracle() { printf '%s' "$4" > "$TMP/limit.$5"; FALSIFY_RC=0 FALSIFY_TIMED_OUT=0 FALSIFY_MS=1; }
+  fr_baselines_at_once 0 fixture-lib.sh "$LST_SET" "$LST_WANT"
+  printf '%s %s %s' "$(cat "$TMP/limit.baseline")" "$(cat "$TMP/limit.baseline.order")" "$(fr_effective_timeout "$LST_SET")" )"
+
+# A DAMAGED LIST gives the order that can be read out of it, or none; it stops nothing.
+lst_order() {   # the list on stdin → the order for the set
+  cat > "$TMP/times.odd"
+  ( set +u
+    # shellcheck source=/dev/null
+    FALSIFY_TEST_TIMES="$TMP/times.odd" source "$RUN" >/dev/null 2>&1
+    fr_listed_order "$LST_SET" )
+}
+check "an empty list gives no order" "" "$(lst_order < /dev/null)"
+check "one that knows no test of the set gives none" "" "$(printf 'test-fx-gone.sh 3\n' | lst_order)"
+check "nor does one that knows less than half of it" "" "$(printf 'test-fx-role.sh 1\n' | lst_order)"
+check "a line with no number, a negative one, a fraction, a third word or a CR is passed over" "" \
+  "$(printf 'test-fx-a.sh 3\ntest-fx-role.sh\ntest-fx-role.sh x\ntest-fx-role.sh -5\ntest-fx-role.sh 1.5\ntest-fx-role.sh 1 s\ntest-fx-role.sh 1\r\n' | lst_order)"
+check "of two lines for one test the later counts" "$LST_WANT" "$(printf 'test-fx-role.sh 99\ntest-fx-0blind.sh 50\ntest-fx-role.sh 1\n' | lst_order)"
+check "a last line with no end is read" "$LST_WANT" "$(printf 'test-fx-0blind.sh 50\ntest-fx-role.sh 1' | lst_order)"
+check "bytes that are no text do not get in the way" "$LST_WANT" "$(printf '\377\376\001 7\ntest-fx-role.sh 1\n\200\ntest-fx-0blind.sh 50\n' | lst_order)"
+check "a set of one test has no order" "" "$( set +u
+  # shellcheck source=/dev/null
+  FALSIFY_TEST_TIMES="$TMP/times.list" source "$RUN" >/dev/null 2>&1
+  fr_listed_order test-fx-role.sh )"
+lst_see odd
+check "a run with a damaged list goes the old way, one after the other, with the same verdicts" \
+  "0|start end|$lst_ref" "$FX_RC|$(awk -F'|' '$2 ~ /^baseline\./ { print $1 }' "$FX_EVENTS" | head -2 | paste -sd' ' -)|$(lst_verdicts)"
+grep -q '^NOTE|fixed-part|fixture-lib.sh|.*one after the other$' <<< "$FX_OUT" && pass "  … and says so" || fail "  … got: $(grep '^NOTE|fixed' <<< "$FX_OUT")"
+
+# AN INTERRUPT while both baselines run ends the run and takes both along (12e).
+lg_pids="$TMP/linger4.pids"; : > "$lg_pids"; printf 1 > "$TMP/linger4.count"
+lg_tmp="$TMP/linger4-tmp"; mkdir -p "$lg_tmp"
+CONF_LINGER4="$(conf linger4 'fixture-lib.sh|EXECUTED-WHOLE|test-fx-0blind.sh,test-fx-linger.sh')"
+printf 'test-fx-linger.sh 1\n' > "$TMP/times.linger"
+FALSIFY_REPO="$FXL" FALSIFY_CONF="$CONF_LINGER4" TMPDIR="$lg_tmp" FALSIFY_TEST_TIMES="$TMP/times.linger" \
+FX_LINGER_PIDS="$lg_pids" FX_LINGER_COUNT="$TMP/linger4.count" \
+  bash "$RUN" --jobs 2 --controls 0 --timeout 300 --stop-at-kill > "$TMP/linger4.out" 2>&1 &
+lg_run=$!
+for _ in $(seq 1 300); do [[ "$(grep -c . "$lg_pids")" -ge 4 ]] && break; sleep 0.1; done
+if [[ "$(grep -c . "$lg_pids")" -ge 4 ]]; then
+  kill -TERM "$lg_run"
+  for _ in $(seq 1 100); do kill -0 "$lg_run" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$lg_run" 2>/dev/null; then
+    kill -KILL "$lg_run" 2>/dev/null; wait "$lg_run" 2>/dev/null; lg_rc="still running 10s after the TERM"
+  else wait "$lg_run"; lg_rc=$?; fi
+  check "a run interrupted while both baselines run exits on the signal" "143" "$lg_rc"
+  for _ in $(seq 1 50); do
+    lg_alive=""
+    while IFS= read -r p; do kill -0 "$p" 2>/dev/null && lg_alive+=" $p"; done < "$lg_pids"
+    [[ -z "$lg_alive" ]] && break
+    sleep 0.1
+  done
+  [[ -z "$lg_alive" ]] && pass "  … and both are gone, their children with them" || fail "  … one outlived the run:$lg_alive"
+  check "  … and its scratch is gone" "" "$(find "$lg_tmp" -mindepth 1 -maxdepth 1 -name 'tmp.*' 2>/dev/null)"
+else
+  fail "both baselines never ran at once (out: $(tail -3 "$TMP/linger4.out" | tr '\n' ' '))"
+  kill -TERM "$lg_run" 2>/dev/null; wait "$lg_run" 2>/dev/null
+fi
+while IFS= read -r p; do kill -KILL "$p" 2>/dev/null; done < "$lg_pids"
+unset FX_EVENTS
+
+# The list in the repository: each target CI runs with --stop-at-kill goes the new way.
+for t in project.sh sandbox-common.sh repo.sh build.sh project-init.sh sync-to-projects.sh; do
+  lst_oracle="$(awk -F'|' -v t="$t" '$1 == t { print $3 }' "$TESTS_DIR/falsify/targets.conf")"
+  lst_real="$( set +u; unset FALSIFY_TEST_TIMES
+    # shellcheck source=/dev/null
+    source "$RUN" >/dev/null 2>&1
+    fr_listed_order "$lst_oracle" )"
+  [[ -n "$lst_real" && "$(tr ' ' '\n' <<< "$lst_real" | sort)" == "$(tr ',' '\n' <<< "$lst_oracle" | sort)" ]] \
+    && pass "tests/falsify/test-times.conf has an order for $t's tests, with every one of them in it" \
+    || fail "tests/falsify/test-times.conf lists less than half of $t's tests (its header says how to renew it): its baselines run one after the other"
+done
+check "  … and has no line that is passed over" "" "$(grep -vE '^(#.*|test-[a-z0-9-]+\.sh [0-9]{1,5})?$' "$TESTS_DIR/falsify/test-times.conf")"
 
 # ── 12h. WHAT A BASELINE OR A CONTROL LEFT IS NOT THE NEXT MUTANT'S (TST-35) ──
 # A mutant's run is followed by a check of its worker tree, re-seeded if the
