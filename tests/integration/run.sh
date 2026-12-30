@@ -488,7 +488,8 @@ probe_launcher() {
   # The run's OWN scratch was swept correctly in the same run, which is what
   # tells the two apart.
   local d name="it-probe-launcher-$IT_RUN_ID" rc=1
-  d="$(mktemp -d)" || return 1
+  # With its place: without, a Mac's mktemp goes past TMPDIR (TST-78).
+  d="$(mktemp -d "${TMPDIR:-/tmp}/it-launcher.XXXXXX")" || return 1
   # REMOVED ON EVERY PATH, INCLUDING THIS ONE. `ln -sf … || return 1` returned
   # with $d still on disk — F66's own class, relocated to the new path by the
   # fix for it: $d used to live under $IT_SCRATCH and be swept, and now it is in

@@ -115,7 +115,8 @@ chmod +x "$hook"
 
 # Bump the marker (update in place, or append if somehow missing).
 if grep -qE '^# schema-version:' "$conf"; then
-  tmp="$(mktemp)" || { printf 'ERROR: mktemp failed — refusing to rewrite %s. The `cat > "$conf"` below truncates its target before it reads anything, so an empty $tmp would empty the file.\n' "$conf" >&2; exit 1; }
+  # With its place: without, a Mac's mktemp goes past TMPDIR (TST-78).
+  tmp="$(mktemp "${TMPDIR:-/tmp}/bump-sandbox-version.XXXXXX")" || { printf 'ERROR: mktemp failed — refusing to rewrite %s. The `cat > "$conf"` below truncates its target before it reads anything, so an empty $tmp would empty the file.\n' "$conf" >&2; exit 1; }
   sed -E "s/^# schema-version:.*/# schema-version: ${next}/" "$conf" > "$tmp"
   # Opened first for appending, which changes nothing: a sandbox.conf that
   # cannot be written at all fails here, whole, and the hook is removed.
