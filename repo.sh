@@ -48,6 +48,10 @@ Notes:
     this home's unless given --all: another home's (another WSL distro or user
     sharing this docker daemon), and an unlabelled one (made before the label),
     are kept. 'list --copies' shows whose each one is.
+  - Container copies (SANDBOX_COPIES) can hold copies of a repo in volumes of their own.
+    'rm', 'reset' and 'gc' name them and leave them; ./copies.sh rm, in the project,
+    removes them. While a launch copies from a repo's volume, 'sync', 'reset' and 'rm'
+    of that repo stop with a message.
   - Authentication for git-url sources uses your HOST ~/.ssh (mounted read-only).
   - Volume contents are chowned to SANDBOX_UID/SANDBOX_GID (default id -u/id -g),
     the SAME identity sandbox.sh runs the container as. If you override these, set

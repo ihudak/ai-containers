@@ -143,7 +143,7 @@ Environment variables:
                       Override the container user identity (default: detected from host).
   REPOS               Space-separated list of REGISTERED repo volumes to attach under
                       /workspace/<name>, each at native in-VM speed. Append :ro (default),
-                      :rw, or :rwcopy. Register repos first with ./repo.sh add.
+                      :rw, :copy, or :rwcopy. Register repos first with ./repo.sh add.
                         :ro      Shared, read-only. Many containers mount the same single
                                  copy. GIT_OPTIONAL_LOCKS=0 is set so read-only git ops
                                  (log/blame/status) don't try to write to .git.
@@ -154,9 +154,14 @@ Environment variables:
                                  by a fast local copy from the shared base (no re-clone),
                                  keyed by the launch directory. Use for concurrent writers
                                  to the same repo. Volume backend only.
+                        :copy    A copy of its own for each container, as SANDBOX_COPIES gives
+                                 it of the specs repository and of an @name working directory:
+                                 in a Docker volume, or in a folder where the repo is bound
+                                 from one. With copies off it is attached :rw.
                       Examples:
                         REPOS="cluster"                       # cluster, read-only
                         REPOS="cluster:ro lib-a:ro app:rw"    # read 2, write 1 (shared base)
+                        REPOS="cluster:ro app:copy"           # with copies on: an app for each container
   REPO_BACKEND        How a repo is backed; chosen when you run ./repo.sh add and
                       stored in the registry (changing it later has no effect on
                       already-added repos — re-add to change). auto (default) | volume | bind.
