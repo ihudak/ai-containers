@@ -2620,7 +2620,7 @@ case_ctrl_c() {
 # ── Copies in Docker volumes ─────────────────────────────────────────────────
 
 # with_volumes: from here on this project's copies-lib.sh has the stand-in for copies-volumes.sh.
-with_volumes() { { printf '\nFAKE=%q\n' "$FAKE"; cat "$REPO_DIR/tests/lib-copies-volumes.sh"; } >> "$LAUNCHER/copies-lib.sh"; }
+with_volumes() { { printf '\nFAKE=%q\n' "$FAKE"; cat "$REPO_DIR/tests/lib-copies-volumes-standin.sh"; } >> "$LAUNCHER/copies-lib.sh"; }
 # in_vol <name> [<set>]: the volume that the set has for it.
 in_vol() { cat "$FAKE/invols/bookstore/${2:-1}/$1" 2>/dev/null; }
 four() {  # <name> <place>: the mounts that hold its settings and hooks

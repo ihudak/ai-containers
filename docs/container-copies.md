@@ -4,7 +4,7 @@ You can run several containers of one project at the same time. With container c
 
 Copies are off until you switch them on. You need one line in one file.
 
-On this page: [what it solves](#what-it-solves) · [one rule](#one-rule-run-git-in-the-container) · [switching it on](#switching-it-on) · [a project with several repositories](#a-project-with-several-repositories) · [a day with three containers](#a-day-with-three-containers) · [what counts as unfinished](#what-counts-as-unfinished) · [going back to a set](#going-back-to-a-set) · [looking and tidying](#looking-and-tidying) · [what a copy holds](#what-a-copy-holds) · [where the copies are](#where-the-copies-are-and-how-to-open-them) · [when a copy cannot be made](#when-a-copy-cannot-be-made) · [speed and disk space](#speed-and-disk-space) · [moving over from copies made by hand](#moving-over-from-copies-made-by-hand) · [questions and answers](#questions-and-answers) · [limits](#limits) · and on a page of their own: [a damaged .git, and the second wall](container-copies-more.md)
+On this page: [what it solves](#what-it-solves) · [one rule](#one-rule-run-git-in-the-container) · [switching it on](#switching-it-on) · [a project with several repositories](#a-project-with-several-repositories) · [a day with three containers](#a-day-with-three-containers) · [what counts as unfinished](#what-counts-as-unfinished) · [going back to a set](#going-back-to-a-set) · [looking and tidying](#looking-and-tidying) · [what a copy holds](#what-a-copy-holds) · [where the copies are](#where-the-copies-are-and-how-to-open-them) · [repositories in Docker volumes](#repositories-in-docker-volumes), and [what deletes their copies](#what-deletes-a-copy-in-a-docker-volume) · [when a copy cannot be made](#when-a-copy-cannot-be-made) · [speed and disk space](#speed-and-disk-space) · [moving over from copies made by hand](#moving-over-from-copies-made-by-hand) · [questions and answers](#questions-and-answers) · [limits](#limits) · and on a page of their own: [a damaged .git, and the second wall](container-copies-more.md)
 
 ## What it solves
 
@@ -739,6 +739,79 @@ The folder must not lie in one of your repositories, and not in a folder that a 
 
 Sets in the old place do not move with this setting. Finish them and remove them before you change it.
 
+## Repositories in Docker volumes
+
+Perhaps you added a repository with `./repo.sh add`, and you work in `@bookstore` instead of `~/dev/bookstore`. People on a Mac do this because it is much faster there. The repository is then in a *Docker volume*: a place that belongs to Docker, and that you do not see as a folder on your machine. ([More about repo volumes](repos-and-mounts.md#shared-repo-volumes-native-speed--reposh-and-repos).)
+
+Container copies work for these repositories too. Each set gets a Docker volume of its own for each of them. Everything else on this page is the same: one rule for git, what counts as unfinished, `--copy 3`, `./copies.sh`. This section says only what is different.
+
+**On Linux, look first whether this section is for you.** `./repo.sh list` shows `bind` or `volume` for each repository. With `bind`, the repository is a folder of yours that only has a short name. Its copy is a folder too, like all others on this page.
+
+### Which repositories get a copy
+
+| You want a copy of | Write into `sandbox.local.env` | It is copied with |
+|---|---|---|
+| the project that you work in | `SANDBOX_WORKDIR=@bookstore` | `SANDBOX_COPIES=on` |
+| the specs | `SPECS_PATH=@specs` | `SANDBOX_COPIES=specs` or `on` |
+| one more repository in which agents commit | `REPOS="ui:copy"` | `SANDBOX_COPIES=specs` or `on` |
+
+`:copy` is the same word as in `EXTRA_MOUNTS`. All other entries of `REPOS` stay shared, with `:ro` and with `:rw`, and so does `DOCS_PATH=@docs`.
+
+Four things to know:
+
+- **A working directory is copied also with `REPOS="bookstore:rw"`.** It has to be writable anyway, so `:rw` does not mean that you want to share it. To share it, use `--no-copies` for one launch, or `SANDBOX_COPIES=specs`.
+- **`:rwcopy` stays what it was:** one copy for each project, and not for each container. Two containers of one project share it. The launch says so.
+- **A repository has one copy in a set,** also when several settings name it. If you added `@specs` from `~/dev/specs`, and `REPOS` attaches it, then `SPECS_PATH=~/dev/specs` means `@specs`, and gets the copy of that.
+- **Commits that only the repo volume has are not copied.** This is as with folders: of your work, a copy has only what is on the server. If a container worked in `@bookstore` directly until now, push its branches first.
+
+### What a launch says
+
+@@RECORDED-LAUNCH@@
+
+### What is different from a copy in a folder
+
+- **You cannot open it on your machine,** with an editor or in the Finder. To look at it, start a container with this set: `./runme.sh --copy 3`.
+- **It takes its full size,** also on a Mac. Folders on a Mac share data with the original, volumes do not. Docker's disk on a Mac has a fixed size, and all volumes are on it. If it is full: [Troubleshooting](troubleshooting.md#dockers-disk-is-full).
+- **`./repo.sh sync` does not change a copy.** It brings the repo volume up to date, and new sets are made from that. The container brings its own copy up to date when it starts, as always.
+- **`sync` and the making of a copy wait for each other,** by stopping: `./repo.sh sync` says that a launch is copying from the volume, and a launch says that `./repo.sh` is writing to it. Wait a moment, and type the command again.
+- **Files of Git LFS** are small text files in the copy, which only name the real file. In the container, `git lfs pull` gets the real ones. This needs `git-lfs=ON` in `sandbox.conf`.
+- **Ignored files that the repo volume does not have** are not marked in the list of `./copies.sh rm`. New and changed ones are listed.
+- **It belongs to one Docker.** If you use Colima and Docker Desktop on one machine, each has its own volumes. A set whose volume is in the other one is left alone until you switch back.
+
+**Git commands that do not work in the container** are the same as in every copy, because the settings and the hooks are read-only: `git config`, `git submodule update --init` for a new submodule, and programs that install git hooks, such as husky. `git push -u` pushes, but does not remember the branch: [name it each time](#getting-a-branch-into-a-set).
+
+### When the copy cannot be made
+
+Then the launch ends, always. A folder without git is shared, with a line that says so. A repository that you added with `./repo.sh` is not: it was a git repository then. If it is none now, something is wrong with it.
+
+| The message says | What to do |
+|---|---|
+@@RECORDED-ERRORS@@
+
+If you do not know why it fails, make the repository anew. This removes everything that is only in the repo volume, so push first what you need: `./repo.sh reset bookstore`.
+
+### What deletes a copy in a Docker volume
+
+**What is pushed to your git server cannot get lost.** Everything else in a copy is only in this one volume: commits that are not pushed, changed files, ignored files such as `.env`. So before you use one of the commands below, look at `./copies.sh list`, and push.
+
+| What you do | What happens to the copies |
+|---|---|
+| `./copies.sh rm 3` | Removes set 3 with its volumes. It first shows what you would lose, and asks. |
+| `./copies.sh gc` | Removes the free sets with their volumes, and asks. It never removes unfinished work. |
+| `./project.sh rm bookstore` | Removes the project from ai-containers, with all its sets and their volumes. It first shows what you would lose, and asks. |
+| `./project.sh gc` | The same for projects that are not there any more. |
+| `./repo.sh rm`, `./repo.sh reset`, `./repo.sh gc` | Nothing. They name the copies, and leave them. |
+| `rm -rf ~/ai-containers-copies/bookstore` | **Do not do this.** It deletes the copies in folders without a question. The volumes stay, and take their room, but no launch finds them any more. `./copies.sh gc` names them. |
+| `docker volume prune --all`, `docker volume rm`, or the bin in the volume list of Docker Desktop | **Docker deletes every copy that no container uses at this moment. It does not know what a copy is, and it does not warn you about unfinished work.** |
+| `docker volume prune` or `docker system prune --volumes`, **without** `--all` for volumes | Nothing with Docker 23 or newer. Docker 22 and older deletes them, as above. `docker version` shows which one you have. |
+| "Purge data" or "Reset to factory defaults" in Docker Desktop, `colima delete` | **Every volume is gone: all copies in volumes, and all repo volumes.** |
+
+Stopping Docker, restarting your machine, updating Docker, `docker system prune` without `--volumes`, and building a new image delete no copy.
+
+**When a volume was deleted this way,** the next launch notices it. @@RECORDED-GONE@@
+
+**When you do not need repo volumes any more,** go in this order: push, then `./copies.sh rm` for each set, then `./repo.sh rm`.
+
 ## When a copy cannot be made
 
 Then nothing is launched, and your own folder is as it was. The launch says `ERROR:` and the reason. Often it also gives you a command that helps. Its last line usually names this section. (A line that begins with `|` comes from the program that makes the copy. It works behind [a second wall](container-copies-more.md#the-second-wall), and this mark shows you what comes from there.)
@@ -1043,6 +1116,9 @@ Yes. Each project has its own setting and its own sets.
 **My tests need a git repository, and it is in git as a folder of the project. Why is no set ever free?**
 A repository that is kept in git as ordinary files (a "bare" one, usually for tests) looks like one with work in it. The launcher cannot tell the two apart, so a set of such a project is never free. The launch names such folders in a `WARNING:`. Go back to a set with `--copy`, or remove it with `./copies.sh rm` when you have finished.
 
+**Is my copy safe when I delete the repo volume it was made from?**
+Yes. A copy is complete, and needs nothing of the original. But to start a container in it, the repository has to be known: add it again under the same name with `./repo.sh add`, and then `./runme.sh --copy 3`.
+
 **Can I switch it off again?**
 Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back to one with `./runme.sh --copy 3`, and `./copies.sh list` still shows them.
 
@@ -1050,7 +1126,8 @@ Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back 
 
 - **Only git brings work back.** Nothing is synchronised between the sets and your own folders by itself.
 - **A folder that is only a part of a repository is not copied.** If your project is one directory of a big repository, it stays shared, and the launch says so in one line: `is shared, not copied: it is a folder in a git repository, not the whole of it`. All containers then work in your own folder.
-- **Repo volumes are not copied yet.** A repository that you attach as `@name`, for example `SANDBOX_WORKDIR=@app` or `SPECS_PATH=@specs`, stays shared, and the launch says so. `:rwcopy` works as before: [Repositories, volumes and mounts](repos-and-mounts.md#which-way-to-take).
+- **Docker can delete a copy that lies in a Docker volume,** without a word about unfinished work: [what deletes a copy in a Docker volume](#what-deletes-a-copy-in-a-docker-volume).
+- **Two users, or two WSL distributions, on one Docker** do not see each other's work on a repo volume. If one runs `./repo.sh sync` in the very second in which the other makes a copy, the copy can be a mixture. Give each its own volumes with [`REPO_VOLUME_PREFIX`](troubleshooting.md#several-homes-on-one-docker).
 - **If your team keeps `.ai-containers` in git,** the copy on your machine shows old files in this folder. In rare cases it is read-only in the container, and a set cannot be brought up to date once somebody changes a file there: [The folder .ai-containers in a copy](#the-folder-ai-containers-in-a-copy).
 - **A Python `.venv` holds the path where it was made.** In a set the project has another path, so make the `.venv` again there. See [Troubleshooting](troubleshooting.md#python-venv-names-the-old-path).
 - **A copy shows the ignored files as they are at that moment.** Do not start a new set while `npm install` or a build runs in your own folder. Files can be missing then.

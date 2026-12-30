@@ -1,10 +1,10 @@
-# lib-copies-volumes.sh — a stand-in for copies-volumes.sh, for the tests of a launch: the functions that
+# lib-copies-volumes-standin.sh — a stand-in for copies-volumes.sh, for the tests of a launch: the functions that
 # a launch calls for a copy that lies in a Docker volume, with the answers that the design gives them
 # (docs/superpowers/specs/2026-12-30-copies-of-repo-volumes-design.md, "Where the parts meet"). It copies
 # nothing: a volume of the fake docker (lib-fake-docker-volume.sh) is the copy.
 #
 # A test puts it behind the launcher's own copies-lib.sh, so these take the place of the real ones there:
-#   { printf 'FAKE=%q\n' "$FAKE"; cat "$REPO_DIR/tests/lib-copies-volumes.sh"; } >> "$LAUNCHER/copies-lib.sh"
+#   { printf 'FAKE=%q\n' "$FAKE"; cat "$REPO_DIR/tests/lib-copies-volumes-standin.sh"; } >> "$LAUNCHER/copies-lib.sh"
 #
 # $FAKE/ensured   a line for each call of copies_ensure_repo: its arguments
 # $FAKE/ensure    runs in that call, first; it can return, and set what the call sets
