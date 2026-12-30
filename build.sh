@@ -760,7 +760,7 @@ warn_android_sdk_arch() {
 # there is docker's to name. With a quote, a variable, a list, the whole folder, a RUN's mount of anything but
 # a secret, a cache, a tmpfs, ssh or another stage, all goes that .dockerignore does not name.
 _build_context() (
-  to="$1" n="" bad="" text="" all="" names=() found=()
+  to="$1" n="" f="" bad="" text="" all="" names=() found=()
   no() { printf 'ERROR: %s. No image is built.\n' "$1" >&2; exit 1; }
   shopt -s dotglob nullglob
   _ac_in_dir "$script_dir" || exit 1
@@ -785,7 +785,11 @@ _build_context() (
     n="${n%/}"
     case "/$n/" in //|/./|*'**'*) all=1; continue ;; */../*) continue ;; esac
     found=()
-    if [[ "$n" == *[*?]* ]]; then mapfile -t found < <(compgen -G "$n" || true)
+    # By the shell itself: `compgen -G` leaves names with a dot in front out before bash 5.3. And `.*` is `.` and
+    # `..` too before 5.2, which docker never means. awk's words have no blanks in them.
+    if [[ "$n" == *[*?]* ]]; then
+      while [[ "$n" == */./* ]]; do n="${n/\/.\///}"; done
+      for f in $n; do case "/$f/" in */./*|*/../*) ;; *) found+=("$f") ;; esac; done
     elif [[ -e "./$n" || -L "./$n" ]]; then found=("$n"); fi
     names+=(${found[@]+"${found[@]}"})
   done <<< "$text"

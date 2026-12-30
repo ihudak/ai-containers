@@ -120,6 +120,10 @@ END
 LINES
 direct; is "options, patterns, comments, here-documents, what is not there: docker is asked" 0 "$RC"
 is "  … with what is there, and nothing else" "version.sh;tools-lib.sh;c.x;.dotted.x;slash.x;group.sh;d.x;" "$(has version.sh tools-lib.sh c.x .dotted.x slash.x group.sh d.x a.x b.x outside sandbox.sh --chmod=755 '<<HERE' https:)"
+# A name with a dot in front is a name like any other. `.` and `..` are none: the folder above stays out, with every bash.
+engine; echo out > "$TMP/project/outside"; mkdir "$E/deep"; for f in x.y deep/.y deep/z; do echo "$f" > "$E/$f"; done
+printf 'COPY .* /x/\nCOPY ./deep/./.* /x/\n' >> "$E/Dockerfile"; direct
+is "names with a dot in front by a pattern: those, and no folder above" "0 .dockerignore;deep/.y;" "$RC $(has .dockerignore deep/.y deep/z x.y sandbox.sh outside .ai-containers)"
 # Where the line does not say it plainly, all goes that .dockerignore does not name; links as they are.
 for line in 'COPY ${F} /x/' 'COPY . /x/' 'COPY **/a.x /x/' 'COPY ["a.x", "/x/"]' 'COPY "a.x" /x/' "COPY 'a.x' /x/" 'COPY [ab].x /x/' 'COPY a\.x /x/' \
   'RUN --mount=type=bind,target=/m ls /m' 'RUN --mount=target=/m ls /m' 'RUN --mount=type=cache,target=/c --mount=type=bind,source=a.x,target=/y ls' \
