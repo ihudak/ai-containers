@@ -350,8 +350,12 @@ jobs:
       # in the slices: 24, with 59 of the 1,411 mutants each, are reckoned at 73
       # min on a runner as slow as the one of the 89, and at 45 to 60 on most; a
       # third of the 90 to spare on that one would take more than 40. What would
-      # help next is a shorter fixed part: the whole set runs twice, one test
-      # after the other, before the first mutant.
+      # help next was a shorter fixed part: the whole set ran twice, one test
+      # after the other, before the first mutant. Since the same day both runs
+      # and the coverage pass go side by side (tests/falsify/test-times.conf):
+      # on one machine 12 min instead of 32 before a slice's first mutant, and
+      # 9 instead of 20 for project.sh's. NOTE|fixed-part in a job's log says
+      # what it took there; those numbers decide the next split.
       # More jobs than an account runs at once (20 on GitHub Free) queue.
       FALSIFY_COMMON_TARGET: sandbox-common.sh
       FALSIFY_COMMON_SLICES: 24
@@ -527,7 +531,7 @@ jobs:
           # pipeline would discard. Both are honoured: the summary is echoed for
           # a human reading the log, and a non-zero corpus fails this step
           # before the ratchet is given output it cannot be trusted to score.
-          grep -E '^(TARGET|TOTAL)\|' "$RUNNER_TEMP/falsify-run.txt" || true
+          grep -E '^(TARGET|TOTAL|NOTE\|fixed-part)\|' "$RUNNER_TEMP/falsify-run.txt" || true
           echo "corpus exit: $rc"
           exit "$rc"
 
