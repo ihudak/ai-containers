@@ -228,7 +228,9 @@ fi
 if [[ -n "$colima_prof" ]]; then
   # With a repository, of whose .git single files are mounted, too.
   git -c init.defaultBranch=main init -q "$grp/repo" || fail "no repository could be made in $grp"
-  export EXTRA_MOUNTS="$grp" IT_KEEP_MANIFEST="$d/kept"
+  # Without the lock on git's settings: the harness gives the container another name, so the launcher takes it for
+  # gone and unlocks the files, which changes their times before they are compared below.
+  export EXTRA_MOUNTS="$grp" IT_KEEP_MANIFEST="$d/kept" SANDBOX_GIT_LOCK=off
   colima_was="$IT_COLIMA_HOME" IT_COLIMA_HOME="$d/no-colima"
   if launcher_up open "$grp/proj"; then
     logs="$(docker logs "$IT_CID" 2>&1)"
