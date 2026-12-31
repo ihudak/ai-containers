@@ -115,6 +115,11 @@ heard() { ensure; is "said: $1: the copy is taken all the same" "0|bookstore|" "
 made; heard "nothing odd"; is "said: and nothing is said of it" "" "$(said)"
 made; mkdir -p "$V/.git/rebase-merge"; printf 'pick 1 one\nexec make test\n  x ./y\n# exec no\nexecute 2\n' > "$V/.git/rebase-merge/git-rebase-todo"; printf 'refs/heads/feat/x\n' > "$V/.git/rebase-merge/head-name"; heard "a stopped rebase"
 says "said: that it runs commands, how many, and the way out" "a rebase of feat/x is stopped in the copy of @bookstore in set 1, and its list has 2 commands, which git rebase --continue in the container runs. Look at them first: .git/rebase-merge/git-rebase-todo. git rebase --abort there runs none, and puts feat/x back to where it was"
+made; at="$V/.git/modules/libs/foo/rebase-merge"; mkdir -p "$at"; printf 'exec x\n' > "$at/git-rebase-todo"; heard "a rebase in a submodule"
+says "said: a rebase that is stopped in a submodule, whose name can have a / in it" "its list has 1 command, which git rebase --continue in the container runs. Look at it first: .git/modules/libs/foo/rebase-merge/git-rebase-todo"
+for x in a b c d; do mkdir -p "$V/.git/modules/$x/rebase-merge"; cp "$at/git-rebase-todo" "$V/.git/modules/$x/rebase-merge/"; done; heard "more of them than anybody reads"; says "said: how many more there are" "and 2 more of such a rebase"
+made; at="$V/.git/worktrees/w"$'\n'"place x/rebase-merge"; mkdir -p "$at"; printf 'exec x\n' > "$at/git-rebase-todo"
+lib "copies_hold 1; $ENSURE >/dev/null; copies_settings 1 bookstore; echo \"\${#COPIES_SETTINGS[@]}\"; copies_release"; is "said: no name of a folder adds a line to what the look says" "0 8" "$RC $OUT"; says "said: it is told with a ? for the line's end" ".git/worktrees/w?place"
 made; mkdir -p "$V/.git/rebase-merge"; printf 'pick 1 one\n' > "$V/.git/rebase-merge/git-rebase-todo"; heard "a rebase without commands"; is "said: nothing of one without commands" "" "$(said)"
 # As agents make them: that one belongs to the copy, also by the path that its container has.
 made; mkdir -p "$V/wt/a" "$V/.git/worktrees/a" "$V/wt/b" "$V/.git/worktrees/b"; printf 'gitdir: %s/.git/worktrees/a\n' "$WS/bookstore-1" > "$V/wt/a/.git"; printf 'gitdir: ../../.git/worktrees/b\n' > "$V/wt/b/.git"
@@ -127,6 +132,14 @@ says "said: a checkout that leads out of the copy's .git" "git goes by other set
 made; for x in a b c d e; do git init -q "$V/in/$x" || scaffold "git init"; done; mkdir -p "$V/in/$(printf 'od\033d')/.git"; heard "repositories inside"
 says "said: other repositories in it, some by name" "git goes by other settings than the copy's in: in/a, in/b, in/c, and 3 more"
 made; mkdir "$V/x"; mkfifo "$V/x/.git"; heard "a pipe for a .git"; says "said: what is neither file nor folder is not read" "git goes by other settings than the copy's in: x"
+
+made; git init -q --bare "$V/.git/modules/new"; heard "a git directory more in its .git"
+says "said: which git enters by itself, by settings that a container has written" "\".git/modules/new\" is a git directory that the copy was not made with. git can go by settings and hooks there that a container has written"
+made; mkdir -p "$V/w.env" "$V/.git/worktrees/w" "$V/.git/worktrees/w"$'\n'; printf '../..\n' > "$V/.git/worktrees/w/commondir"; printf 'gitdir: ../.git/worktrees/w\n/../../../y/.git\n' > "$V/w.env/.git"; heard "a .git that goes on behind the end of its line"
+says "said: git takes all of it for the path, so it is none of the copy's own" "git goes by other settings than the copy's in: w.env"
+# A repository can have a bare one in it, for its tests. A container can put one anywhere, too.
+made; mkdir -p "$V/t/x.git"; git init -q --bare "$V/t/x.git"; printf '%s.000000000\n' "$(( $(date +%s) + 5 ))" > "$P/.sets/1/made.bookstore"; heard "a bare repository that came with it"; is "said: nothing of a bare repository that came with it" "" "$(said)"
+printf '1.000000000\n' > "$P/.sets/1/made.bookstore"; heard "one that a container has made, or changed"; says "said: one that a container has made, or changed" "git goes by other settings than the copy's in: t/x.git"
 
 # ── What goes over the copy, read-only ───────────────────────────────────────
 

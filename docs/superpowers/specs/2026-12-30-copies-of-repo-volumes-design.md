@@ -84,7 +84,8 @@ one thing, and free only when every copy in it is finished, wherever it lies.
 
 | What a launch finds | What it means |
 |---|---|
-| `volume.<name>` without `original.<name>`, its process gone | half a copy: it is removed |
+| `volume.<name>` without `original.<name>`, and `making.<name>` with a process that is gone | half a copy: it is removed |
+| `volume.<name>` without `making.<name>`, and `original.<name>` lost or not to be read | the set is in use: there can be work in it, and only `rm`, after its question, removes it |
 | the volume is not there, in the same Docker | somebody removed it. The launch says that its work is lost, and makes the copy anew |
 | the record names another Docker (Colima and Docker Desktop, a context, `DOCKER_HOST`) | nobody can tell from here: the set is left alone |
 | Docker gives no clear answer | the set is in use |
@@ -121,7 +122,7 @@ It needs no change (tried). So a copy is the same thing in both worlds.
   it is about to do before it looks for the other. Their containers have no name and no label today,
   and get both.
 - **Two launches at once** get two sets, by the record that a launch makes today before anything else.
-- **Stopped half way.** First `volume.<name>` is written, then who is at it, then the volume is made;
+- **Stopped half way.** First it is written who is at it, then `volume.<name>`, then the volume is made;
   `original.<name>` comes last, and it alone says that a copy is good. While the process lives, nobody
   else touches the volume, also where its container is gone, after a restart of Docker say. Once it is
   gone, a container with the label still keeps others away until it has ended.

@@ -93,7 +93,8 @@ printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"
 
 sets=(ai-containers-copy-app-0a1b2c3d4e5f 2 /work/bookstore/.ai-containers DAEMON:ONE known
       ai-containers-copy-app-ffff00001111 5 /work/library/.ai-containers DAEMON:TWO known
-      ai-containers-copy-app-222233334444 "" "" DAEMON:ONE lost)
+      ai-containers-copy-app-222233334444 "" "" DAEMON:ONE lost
+      ai-containers-copy-app-333344445555 "" /not/plugged/in DAEMON:ONE away)
 printf '%s\n' "${sets[@]}" > "$TMP/volumes.app"
 for how in reset rm gc; do
   case "$how" in reset) args=(reset app --yes) ;; rm) args=(rm app --yes) ;; gc) args=(gc --yes) ;; esac
@@ -101,8 +102,8 @@ for how in reset rm gc; do
   repo "${args[@]}"
   check "$how with copies in sets: it goes on" 0 "$RC"
   if grep -q 'set 2 of /work/bookstore' "$TMP/out" && grep -q 'ai-containers-copy-app-0a1b2c3d4e5f' "$TMP/out" && grep -q 'set 5 of /work/library.*another Docker' "$TMP/out" \
-     && grep -q 'ai-containers-copy-app-222233334444.*no set' "$TMP/out"
-  then pass "  … names each, one in another Docker and one that belongs to no set"; else fail "  … $how does not name them: $(out)"; fi
+     && grep -q 'ai-containers-copy-app-222233334444.*no set' "$TMP/out" && grep -q 'ai-containers-copy-app-333344445555.*whose folder is not there, or cannot be read: /not/plugged/in' "$TMP/out"
+  then pass "  … names each, one in another Docker, one that belongs to no set, and one whose set nobody can look for"; else fail "  … $how does not name them: $(out)"; fi
   ! grep -q '^volume rm .*-copy-' "$DOCKER_LOG" && pass "  … and removes none of them" || fail "  … $how removed one: $(grep '^volume rm' "$DOCKER_LOG")"
   grep -q '\./copies\.sh rm <n>' "$TMP/out" && pass "  … and says what does remove them" || fail "  … $how does not say what removes them: $(out)"
 done

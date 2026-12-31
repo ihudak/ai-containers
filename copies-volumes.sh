@@ -13,6 +13,8 @@
 #   .sets/<n>/volume.<name>    the volume, and the id of its Docker: another Docker can have a
 #                              volume of that name, or none, and says nothing of this one. There
 #                              before the volume is. Without original.<name> it is half a copy
+#                              where making.<name> says who was at it; else that record is lost,
+#                              and there can be work in it (_copies_volumes_lost)
 #   .sets/<n>/source.<name>    the address that the base was made from (its label
 #                              ai-containers.source). Another repository can get the name later
 #   .sets/<n>/made.<name>      as for a folder, but by the clock of docker's machine
@@ -187,19 +189,44 @@ _copies_volume_gone() {
   elif (( state == 2 )); then return 1; fi
   _copies_away "$recs/container/$2" || return 1
   _copies_forget "$1" "$2"
-  rm -f -- "${recs:?}/source.${2:?}" "${recs:?}/making.$2" "${recs:?}/volume.$2"
+  # That one last: without it, what is left here would look like a copy whose record is lost.
+  rm -f -- "${recs:?}/source.${2:?}" "${recs:?}/volume.$2" && rm -f -- "${recs:?}/making.$2"
+}
+# _copies_volumes_half <folder with the records of a set> <name>, of one without original.<name>:
+# whether it is half a copy, which somebody was at, and is not any more.
+_copies_volumes_half() {
+  _copies_read "$1/making.$2" && _copies_is_line "$_copies_text" && ! _copies_alive "$_copies_text"
 }
 # _copies_volumes_tidy <n>, of a set that this launch holds: removes each half copy.
 _copies_volumes_tidy() {
-  local rec name had=""
+  local rec name state
   for rec in "${COPIES_PROJECT:?}/.sets/${1:?}"/volume.*; do
     name="${rec##*/volume.}"
     [[ ( -e "$rec" || -L "$rec" ) && ! -e "${rec%/*}/original.$name" && ! -L "${rec%/*}/original.$name" ]] && _copies_named "$name" || continue
-    had=""; ! _copies_volume_state "$1" "$name" || had=1
+    state=0; _copies_volume_state "$1" "$name" || state=$?
+    # A whole copy whose record is lost stays, with what is in it, for as long as it is there.
+    (( state == 1 )) || _copies_volumes_half "${rec%/*}" "$name" || continue
     if ! _copies_volume_gone "$1" "$name"; then _copies_say "set $1: half a copy of $(_ac_term "$name") is left in a Docker volume, and could not be removed (${COPIES_VOLUME:-its name is not on record})"
-    elif [[ -n "$had" ]]; then _copies_say "set $1: half a copy of $(_ac_term "$name"), left by a launch that was stopped, is removed"; fi
+    elif (( state == 0 )); then _copies_say "set $1: half a copy of $(_ac_term "$name"), left by a launch that was stopped, is removed"; fi
   done
   _copies_volumes_mark "$1"
+}
+# _copies_volumes_lost <n>, after _copies_list: a record for each volume of the set that is neither a
+# listed copy's nor half a copy's, since original.<name> is lost, or cannot be read. Their names
+# go into _copies_lost. It does not ask docker.
+_copies_lost=()
+_copies_volumes_lost() {
+  local rec name i volume
+  _copies_lost=()
+  for rec in "$COPIES_PROJECT/.sets/$1"/volume.*; do
+    [[ -e "$rec" || -L "$rec" ]] || continue
+    name="${rec##*/volume.}"
+    for i in "${!_copies_names[@]}"; do [[ "${_copies_names[i]}" != "$name" || -z "${_copies_volumes[i]}" ]] || continue 2; done
+    [[ -e "${rec%/*}/original.$name" || -L "${rec%/*}/original.$name" ]] || ! _copies_volumes_half "${rec%/*}" "$name" || continue
+    volume=" is not on record either"; ! _copies_read "$rec" || volume=": $(copies_shown "${_copies_text% *}" 160)"
+    _copies_lost+=("$name")
+    _copies_unread "$(copies_shown "$name")" "its record is lost, or cannot be read. Its Docker volume$volume"
+  done
 }
 # _copies_volumes_any <n>, after _copies_list: whether the set has a copy in a volume, or half of one,
 # also where the volume is not on record.
@@ -232,9 +259,10 @@ volume. To go on in the set: ./runme.sh --copy NUMBER. To see what is in it: ./c
 # shellcheck disable=SC2016  # the shell that is started expands it
 _copies_volume_prog='
 export LC_ALL=C; shopt -s nullglob dotglob
-new="$1" copy="$2" side="$3" made="$4" typed="$5" at_place="$6"; shift 6
+new="$1" copy="$2" side="$3" made="$4" typed="$5" judge="$6" since="$7" at_place="$8"; shift 8
 printf -v nl "\n"; places=()
-if [[ -n "$new" ]]; then bash -c "$made" _ "$copy" "$side" "$TMPDIR/kept" "$typed" || exit $?; fi
+if [[ -n "$new" ]]; then bash -c "$made" _ "$copy" "$side" "$TMPDIR/kept" "$typed" || exit $?
+else eval "$judge" && declare -F made_with up_two shown >/dev/null || { echo "copy-judge.sh does not say what a copy was made with"; exit 1; }; fi
 [[ -d "$copy/.git" && ! -L "$copy/.git" ]] || { printf "is no folder\n.git\n"; exit 3; }
 no() { printf "cannot be made a place to mount at\n%s\n" ".git/$1"; exit 3; }
 for place; do
@@ -259,22 +287,49 @@ printf "moment %s\n" "$(gnustat -c %.9Y "$f" 2>/dev/null || stat -c %.9Y "$f" 2>
 rm -f "$f"
 # What is said, and not changed. No git is asked, and nothing that is read here is followed.
 [[ -z "$new" ]] || exit 0
-for f in "$copy"/.git/rebase-merge/git-rebase-todo "$copy"/.git/worktrees/*/rebase-merge/git-rebase-todo "$copy"/.git/modules/*/rebase-merge/git-rebase-todo; do
-  [[ -f "$f" && ! -L "$f" ]] || continue
-  n="$(head -c 1048576 "$f" | grep -acE "^[[:space:]]*(x|exec)[[:space:]]")" || n=0
-  [[ "$n" != 0 ]] || continue
-  way="${f%/*}/head-name"; to=""; [[ ! -f "$way" || -L "$way" ]] || to="$(head -c 1024 "$way" | tr -d "\000")"; to="${to%%"$nl"*}"
-  [[ "$to" == refs/heads/?* ]] || to=refs/heads/
-  printf "todo %s %s %s\n" "$n" "$(printf %s "${to#refs/heads/}" | tr " " "?")/" "${f#"$copy"/}"
-done
+# Of any submodule and linked worktree, wherever its git directory lies in there.
 n=0
 while IFS= read -r -d "" f; do
+  [[ -f "$f" && ! -L "$f" ]] || continue
+  many="$(head -c 1048576 "$f" | grep -acE "^[[:space:]]*(x|exec)[[:space:]]")" || many=0
+  [[ "$many" != 0 ]] || continue
+  n=$(( n + 1 )); (( n <= 3 )) || continue
+  way="${f%/*}/head-name"; to=""; [[ ! -f "$way" || -L "$way" ]] || to="$(head -c 1024 "$way" | tr -d "\000")"; to="${to%%"$nl"*}"
+  [[ "$to" == refs/heads/?* ]] || to=refs/heads/
+  f="${f#"$copy"/}"
+  printf "todo %s %s %s\n" "$many" "$(printf %s "${to#refs/heads/}" | tr " " "?")/" "${f//"$nl"/?}"
+done < <(find "$copy/.git" -path "$copy/.git/objects" -prune -o -path "*/rebase-merge/git-rebase-todo" -print0 2>/dev/null | LC_ALL=C sort -z)
+(( n <= 3 )) || printf "todos %s\n" "$(( n - 3 ))"
+# Which git directories are in .git besides those: by the rule of copy-judge.sh, whose words these are.
+declare -A PLACES=(); ROOT="$copy" MADE_WITH="$side/mounts" TMP="${TMPDIR:-/tmp}"
+unread() { printf "odd %s\n" "${2//"$nl"/?}"; }
+made_with
+# changed <git directory>: whether its HEAD, its settings or its hooks are newer than the copy.
+changed() {
+  local x at
+  for x in "$1"/HEAD "$1"/config "$1"/commondir "$1"/config.worktree "$1"/hooks "$1"/hooks/*; do
+    [[ -e "$x" || -L "$x" ]] || continue
+    at="$(gnustat -c %Z "$x" 2>/dev/null || stat -c %Z "$x" 2>/dev/null || stat -f %c "$x")"
+    [[ "$at" =~ ^[0-9]+$ ]] && (( at <= since )) || return 0
+  done
+  return 1
+}
+n=0
+while IFS= read -r -d "" f; do
+  # A git directory by another name: git goes by it in that very folder. One that is in the
+  # repository, as something for its tests, is none that a container has made.
+  if [[ "${f##*/}" == HEAD ]]; then
+    way="${f%/HEAD}"
+    [[ "$way" != "$copy" ]] && [[ -x "$way/objects" || -L "$way/objects" || -e "$way/commondir" || -L "$way/commondir" ]] && changed "$way" || continue
+    way="${way#"$copy"/}"; n=$(( n + 1 )); (( n > 3 )) || printf "other %s\n" "${way//"$nl"/?}"
+    continue
+  fi
   way="${f%/.git}" way="${way#"$copy"/}" own=""
   if [[ -f "$f" && ! -L "$f" ]]; then
     to="$(head -c 4096 "$f" | tr -d "\000")"
-    # git ends at a NUL, and a shell passes over it.
-    [[ "$(head -c 4096 "$f" | tr -d "\000" | wc -c)" -eq "$(head -c 4096 "$f" | wc -c)" ]] || to=""
     to="${to%%"$nl"*}" to="${to#gitdir: }"
+    # To the byte as git writes it: git takes all that is in there for the path, but for the last line end.
+    printf "gitdir: %s\n" "$to" | cmp -s - "$f" || to=""
     # As the container has it, or from the folder that it is in.
     ups=""; rest="$way/"; while [[ -n "$rest" ]]; do ups+=../ rest="${rest#*/}"; done
     case "$to" in "$at_place"/.git/*) to="${to#"$at_place"/.git/}" ;; "$ups".git/*) to="${to#"$ups".git/}" ;; *) to="" ;; esac
@@ -287,7 +342,7 @@ while IFS= read -r -d "" f; do
   fi
   [[ -z "$own" ]] || continue
   n=$(( n + 1 )); (( n > 3 )) || printf "other %s\n" "${way//"$nl"/?}"
-done < <(cd "$copy" && find . -path ./.git -prune -o -name .git -print0 2>/dev/null | LC_ALL=C sort -z | while IFS= read -r -d "" f; do printf "%s\0" "$copy/${f#./}"; done)
+done < <(cd "$copy" && find . -path ./.git -prune -o -name .git -print0 -prune -o -name HEAD -print0 2>/dev/null | LC_ALL=C sort -z | while IFS= read -r -d "" f; do printf "%s\0" "$copy/${f#./}"; done)
 (( n <= 3 )) || printf "others %s\n" "$(( n - 3 ))"'
 
 # _copies_volume_look <n> <name> [new]: that, of the volume in COPIES_VOLUME. Sets _copies_moment_is,
@@ -295,23 +350,26 @@ done < <(cd "$copy" && find . -path ./.git -prune -o -name .git -print0 2>/dev/n
 # could not be looked at, with why in _copies_text.
 declare -gA _copies_places_of=()
 _copies_moment_is=""
-_copies_odd=() _copies_odd_more=0 _copies_todo=()      # for _copies_say_odd
+_copies_odd=() _copies_odd_more=0 _copies_todo=() _copies_todo_more=0 _copies_added_gits=()      # for _copies_say_odd
 _copies_volume_look() {
-  local rc=0 side="$COPIES_PROJECT/.sets/$1/container/$2" line said="" typed="" at="" n branch where
+  local rc=0 side="$COPIES_PROJECT/.sets/$1/container/$2" line said="" typed="" judge="" since=0 at="" n branch where
   local -a places=() marks=() binds=()
   unset "_copies_places_of[/$1/$2]"
   _copies_moment_is=""
   ! _copies_read "$COPIES_PROJECT/.sets/$1/path.$2" || at="$_copies_text"
-  _copies_odd=() _copies_odd_more=0 _copies_todo=()
+  _copies_odd=() _copies_odd_more=0 _copies_todo=() _copies_todo_more=0 _copies_added_gits=()
   _copies_read "$side/mounts" || { _copies_text="$side/mounts: which settings it was made with is not on record"; return 2; }
   while IFS= read -r line; do [[ "$line" != *config ]] || places+=("${line%config}"); done <<< "$_copies_text"
   if [[ -n "${3:-}" ]]; then
     typed="$(_copies_enter 2>/dev/null && awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' ./copy-make.sh)" || typed=""
+  else
+    judge="$(_copies_enter 2>/dev/null && awk '/^(made_with|up_two|shown)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' ./copy-judge.sh)" || judge=""
+    ! _copies_read "$COPIES_PROJECT/.sets/$1/made.$2" || ! _copies_is_moment "$_copies_text" || since="${_copies_text%%.*}"
   fi
   docker_bind binds "$side" /side ro "The folder for the settings" || { _copies_text="docker cannot be given $side"; return 2; }
   _copies_marks "$1" marks
   _copies_box 300 "${marks[@]}" --user "$_copies_user" -v "$COPIES_VOLUME:/copy" "${binds[@]}" || return 2
-  copies_run 330 "${_copies_boxed[@]}" bash -c "$_copies_volume_prog" _ "${3:-}" /copy /side "$_copies_made_prog" "$typed" "$at" "${places[@]}" || rc=$?
+  copies_run 330 "${_copies_boxed[@]}" bash -c "$_copies_volume_prog" _ "${3:-}" /copy /side "$_copies_made_prog" "$typed" "$judge" "$since" "$at" "${places[@]}" || rc=$?
   _copies_box_name=""
   # What is wrong are its last two lines: a git directory that is as it should be has one before them.
   if (( rc == 3 && ${#COPIES_OUT[@]} > 1 )); then _copies_text="$(copies_shown "${COPIES_OUT[-1]}" 300) ${COPIES_OUT[-2]}"; return 1
@@ -319,6 +377,8 @@ _copies_volume_look() {
   for line in "${COPIES_OUT[@]}"; do
     case "$line" in "place "*) said+="${line#place }|" ;; "moment "*) _copies_moment_is="${line#moment }" ;;
       "todo "*) read -r _ n branch where <<< "$line"; [[ ! "$n" =~ ^[0-9]+$ ]] || _copies_todo+=("$n $(copies_shown "$branch" 100) $(copies_shown "$where" 200)") ;;
+      "todos "*) [[ ! "${line#todos }" =~ ^[0-9]+$ ]] || _copies_todo_more="${line#todos }" ;;
+      "odd "*) line="${line#odd }"; _copies_added_gits+=("$(_ac_term "${line:0:300}")") ;;
       "other "*) _copies_odd+=("$(copies_shown "${line#other }" 160)") ;;
       "others "*) [[ ! "${line#others }" =~ ^[0-9]+$ ]] || _copies_odd_more="${line#others }" ;;
     esac
@@ -331,8 +391,9 @@ _copies_volume_look() {
   _copies_places_of[/$1/$2]="$said"
 }
 # _copies_say_odd <n> <original>: what that look has seen in a copy that is taken again, and that the
-# read-only settings do not reach: commands that wait in a stopped rebase, and folders in it where git
-# goes by settings that a container has written.
+# read-only settings do not reach: commands that wait in a stopped rebase, git directories in its .git
+# that it was not made with, and folders in it where git goes by settings that a container has
+# written. With such things in it a set is not free: somebody has asked for it by its number.
 _copies_say_odd() {
   local one n branch where text
   for one in "${_copies_todo[@]}"; do
@@ -340,6 +401,8 @@ _copies_say_odd() {
     branch="${branch%/}" text="$n commands" one=them; (( n > 1 )) || { text="1 command" one=it; }
     _copies_say "a rebase${branch:+ of $branch} is stopped in the copy of $2 in set $1, and its list has $text, which git rebase --continue in the container runs. Look at $one first: $where. git rebase --abort there runs none, and puts ${branch:-the branch} back to where it was"
   done
+  (( _copies_todo_more == 0 )) || _copies_say "and $_copies_todo_more more of such a rebase: look for git-rebase-todo below .git"
+  for one in "${_copies_added_gits[@]}"; do _copies_say "in the copy of $2 in set $1, $one. git can go by settings and hooks there that a container has written, also by itself, as when it fetches"; done
   (( ${#_copies_odd[@]} > 0 )) || return 0
   printf -v text '%s, ' "${_copies_odd[@]}"; text="${text%, }"; (( _copies_odd_more == 0 )) || text+=", and $_copies_odd_more more"
   _copies_say "in the copy of $2 in set $1 there are folders that a container has made, and git goes by other settings than the copy's in: $text"
@@ -437,7 +500,7 @@ _copies_repo_make() {
   # In this order: whoever finds one of these alone knows what it is.
   [[ -d "$COPIES_PROJECT/$n" && ! -L "$COPIES_PROJECT/$n" ]] || mkdir -m 700 -- "$COPIES_PROJECT/$n" || return 1
   [[ -e "$COPIES_PROJECT/$n/$_copies_volumes_file" ]] || _copies_put "$COPIES_PROJECT/$n/$_copies_volumes_file" "${_copies_volumes_text//NUMBER/$n}" || { _copies_unrecorded; return 1; }
-  _copies_put "$recs/volume.$name" "$COPIES_VOLUME $_copies_docker_id" && _copies_put "$recs/making.$name" "$_copies_me" || { _copies_unrecorded; return 1; }
+  _copies_put "$recs/making.$name" "$_copies_me" && _copies_put "$recs/volume.$name" "$COPIES_VOLUME $_copies_docker_id" || { _copies_unrecorded; return 1; }
   { [[ -d "$recs/container" && ! -L "$recs/container" ]] || mkdir -m 700 -- "$recs/container"; } && mkdir -m 700 -- "$recs/container/$name" || return 1
   _copies_read "$COPIES_PROJECT/.sets/project" || true
   copies_run 60 docker volume create --label ai-containers.copy=1 --label "ai-containers.repo=$repo" --label "ai-containers.owner=$_copies_owner" \
@@ -522,9 +585,15 @@ copies_settings() {
 _copies_volumes_drop() {
   local n="$1" recs="${COPIES_PROJECT:?}/.sets/${1:?}" i name state line
   local -a names=()
+  local -A listed=()
   _copies_docker_id=""
   _copies_list "$n"
-  for i in "${!_copies_names[@]}"; do [[ -z "${_copies_volumes[i]}" ]] || names+=("${_copies_names[i]}"); done
+  for i in "${!_copies_names[@]}"; do [[ -z "${_copies_volumes[i]}" ]] || { names+=("${_copies_names[i]}"); listed[/${_copies_names[i]}]=1; }; done
+  # And those whose record is lost: they were named before the question (_copies_volumes_lost).
+  for i in "$recs"/volume.*; do
+    [[ ( -e "$i" || -L "$i" ) && -z "${listed["/${i##*/volume.}"]:-}" ]] || continue
+    names+=("${i##*/volume.}")
+  done
   # All that can be asked before, or half a set would be gone.
   for name in "${names[@]}"; do
     state=0; _copies_volume_state "$n" "$name" || state=$?
@@ -544,19 +613,27 @@ _copies_volumes_drop() {
   done
   for name in "${names[@]}"; do
     state=0; _copies_volume_state "$n" "$name" || state=$?
-    # Half a copy first: where this is stopped, the next launch goes on with it.
-    _copies_read "$recs/original.$name" || return 1
-    line="$_copies_text"
-    _copies_put "$recs/making.$name" "$_copies_me" replace || { _copies_unrecorded; return 1; }
-    rm -f -- "${recs:?}/original.$name"
+    # Docker can fall silent meanwhile, and that is no volume in another one.
+    if (( state == 2 )) && [[ -z "${2:-}" || -z "$_copies_elsewhere" ]]; then
+      _copies_error "set $n cannot be removed whole: of its copy $(_ac_term "$name"), $(_ac_term "$_copies_text")"
+      return 1
+    fi
+    line=""
+    if [[ -n "${listed[/$name]:-}" ]]; then
+      # Half a copy first: where this is stopped, the next launch goes on with it.
+      _copies_read "$recs/original.$name" || return 1
+      line="$_copies_text"
+      _copies_put "$recs/making.$name" "$_copies_me" replace || { _copies_unrecorded; return 1; }
+      rm -f -- "${recs:?}/original.$name"
+    fi
     if (( state == 2 )); then
       _copies_say "the volume $COPIES_VOLUME stays in the Docker $_copies_elsewhere, and nothing here knows of it any more"
       _copies_away "$recs/container/$name" || true
       _copies_forget "$n" "$name"
-      rm -f -- "${recs:?}/source.$name" "${recs:?}/making.$name" "${recs:?}/volume.$name"
+      rm -f -- "${recs:?}/source.$name" "${recs:?}/volume.$name" && rm -f -- "${recs:?}/making.$name"
     elif ! _copies_volume_gone "$n" "$name"; then
       _copies_error "docker did not remove the volume $COPIES_VOLUME: $(_ac_term "${COPIES_OUT[0]:-no answer}")"
-      _copies_put "$recs/original.$name" "$line" && rm -f -- "${recs:?}/making.$name" || _copies_unrecorded
+      [[ -z "$line" ]] || { _copies_put "$recs/original.$name" "$line" && rm -f -- "${recs:?}/making.$name"; } || _copies_unrecorded
       return 1
     fi
   done
@@ -576,29 +653,32 @@ _copies_seccomp_file() {
 # copies_volumes_of <repository>, or with "" of all: sets COPIES_VOLUMES, five entries for each copy
 # in a volume of this home, in any project: the volume, the set, the project's launcher directory,
 # the id of its Docker, and known; or lost, for a volume of this Docker that no record names, with
-# no set and no directory. 2 where the list may lack some: docker did not answer, or a folder that
-# has records could not be read. It needs no project, and says nothing.
+# no set and no directory; or away, where the folder with the records cannot be read or is not
+# there, with that folder in the place of the directory. 2 where the list may lack some: docker did
+# not answer, or a folder that has records could not be read. It needs no project, and says nothing.
 #   The volumes are asked for before the records are read: a launch writes the record first, so what
 # is made meanwhile is not taken for lost.
-COPIES_VOLUMES=()
+#   _copies_volumes_told is 1 where docker has said which volumes there are: then none is missing that is
+# lost, or away.
+COPIES_VOLUMES=() _copies_volumes_told=""
 copies_volumes_of() {
   local rc=0 mine line dir project launcher rec name n volume from said=""
   local -a there=() dirs=()
-  local -A named=() seen=()
-  COPIES_VOLUMES=() _copies_docker_id=""
+  local -A named=() seen=() repos=()
+  COPIES_VOLUMES=() _copies_docker_id="" _copies_volumes_told=1
   mine="$(ai_containers_owner_known)" || mine=""
   if [[ -n "$mine" ]]; then
     if _copies_docker && copies_run 20 docker volume ls --filter label=ai-containers.copy=1 --filter "label=ai-containers.owner=$mine" \
       --format '{{.Name}}|{{.Label "ai-containers.repo"}}|{{.Label "ai-containers.copies-dir"}}'; then
       # Not what docker has to say besides, as of a setting of yours that it does not know.
       for line in "${COPIES_OUT[@]}"; do [[ ! "$line" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+\| ]] || there+=("$line"); done
-    else rc=2; fi
+    else rc=2 _copies_volumes_told=""; fi
   fi
   if [[ -e "$copies_dirs_file" || -L "$copies_dirs_file" ]]; then
     [[ -f "$copies_dirs_file" && ! -L "$copies_dirs_file" ]] && { mapfile -t -n 1001 dirs < "$copies_dirs_file"; } 2>/dev/null || rc=2
     (( ${#dirs[@]} <= 1000 )) || rc=2
   fi
-  for line in "${there[@]}"; do dirs+=("${line#*|*|}"); done
+  for line in "${there[@]}"; do dirs+=("${line#*|*|}"); said="${line#*|}"; repos["/${line%%|*}"]="${said%%|*}"; done
   for dir in "${dirs[@]}"; do
     [[ -n "$dir" && -z "${seen["/$dir"]:-}" ]] || continue
     seen["/$dir"]="read"
@@ -612,7 +692,9 @@ copies_volumes_of() {
         _copies_read "$rec" || { rc=2; continue; }
         volume="${_copies_text% *}" from="${_copies_text#* }" name="${rec##*/volume.}" n="${rec%/*}"
         named["/$volume"]=1
-        _copies_read "${n:?}/original.$name" && [[ "$_copies_text" == @* && ( -z "$1" || "$_copies_text" == "@$1" ) ]] || continue
+        if _copies_read "${n:?}/original.$name" && [[ "$_copies_text" == @* ]]; then [[ -z "$1" || "$_copies_text" == "@$1" ]] || continue
+        # One whose record is lost goes by the label that its volume has.
+        elif _copies_volumes_half "$n" "$name" || [[ -n "$1" && "${repos["/$volume"]:-}" != "$1" ]]; then continue; fi
         COPIES_VOLUMES+=("$volume" "${n##*/}" "$launcher" "$from" known)
       done
     done
@@ -620,10 +702,10 @@ copies_volumes_of() {
   for line in "${there[@]}"; do
     volume="${line%%|*}" said="${line#*|}" dir="${line#*|*|}"
     [[ -z "${named["/$volume"]:-}" && ( -z "$1" || "${said%%|*}" == "$1" ) ]] || continue
-    # Where its folder cannot be read now, as on a disk that is not plugged in, it can well be named there.
-    [[ -n "$dir" && "${seen["/$dir"]:-}" == read ]] || continue
     copies_run 20 docker volume inspect "$volume" || { [[ "${COPIES_OUT[*],,}" == *"no such volume"* ]] || rc=2; continue; }
-    COPIES_VOLUMES+=("$volume" "" "" "$_copies_docker_id" lost)
+    # Where its folder cannot be read now, as on a disk that is not plugged in, it can well be named there.
+    if [[ -n "$dir" && "${seen["/$dir"]:-}" == read ]]; then COPIES_VOLUMES+=("$volume" "" "" "$_copies_docker_id" lost)
+    else COPIES_VOLUMES+=("$volume" "" "$dir" "$_copies_docker_id" away); fi
   done
   return "$rc"
 }

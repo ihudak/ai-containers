@@ -66,6 +66,25 @@ for how in none empty words; do
   case "$how" in none) rm "$P/.sets/1/volume.bookstore" ;; empty) : > "$P/.sets/1/volume.bookstore" ;; words) printf 'a b c\n' > "$P/.sets/1/volume.bookstore" ;; esac
   pick; is "record: a copy whose volume is not on record ($how) holds the set" "2|1" "$OUT"
 done
+# What the set has on record of a copy can be lost, or damaged, and then its volume can hold work
+# all the same.
+work_in() { printf 'b\n' >> "$V/a.txt"; g "$V" commit -qam x; name="$(basename "${V%/data}")"; }
+for how in 'rm -f' ': >' 'chmod 000'; do
+  [[ "$how $(id -u)" != 'chmod 000 0' ]] || { printf 'SKIP: lost: a record that may not be read (running as root)\n'; continue; }
+  world; in_volume 1 bookstore; work_in; eval "$how \"\$P/.sets/1/original.bookstore\""; pick
+  is "lost: a copy whose original is not on record any more [$how] holds the set, and its volume stays" "2|1 $name" "$OUT $(volumes)"
+  says "lost: and it is said why, with the volume [$how]" "its record is lost, or cannot be read. Its Docker volume: $name"
+  lib 'copies_hold 1; copies_describe 1'; is "lost: a list says that not all could be checked [$how]" 2 "$RC"
+  lib 'export LAUNCH=$$; copies_drop 1'; is "lost: whoever removes the set all the same removes the volume with it [$how]" "0 " "$RC $(volumes)$(ls "$P/.sets/1" 2>/dev/null)"
+done
+world; in_volume 1 bookstore; work_in; rm "$P/.sets/1/original.bookstore"; : > "$FAKE/keeps"; lib 'copies_drop 1'
+is "lost: and where docker keeps it, it stays on record, as one whose record is lost" "2 $name this-docker " "$RC $(cat "$P/.sets/1/volume.bookstore") $(names "$P/.sets/1" | grep -E '^(making|original)')"
+world; in_volume 1 bookstore; work_in; rm "$P/.sets/1/original.bookstore"; echo another-docker > "$FAKE/id"; lib 'copies_hold 1; copies_describe 1 >/dev/null || true; copies_elsewhere'
+[[ "$OUT" == *"The volume $name is in the Docker this-docker, and stays there"* ]] && pass "lost: one in another Docker is named as such" || fail "lost: one in another Docker is named as such: $OUT ($(said))"
+world; in_volume 1 bookstore; rm "$P/.sets/1/original.bookstore"; rm -rf "${V%/data}"; lib 'copies_hold 1; copies_describe 1'
+is "lost: but where the volume is gone as well, nothing is left that could be" "0||" "$RC|$OUT|$(names "$P/.sets/1" | grep bookstore)"
+world; in_volume 1 bookstore; rm "$P/.sets/1/original.bookstore"; printf '1 long-ago\n' > "$P/.sets/1/making.bookstore"; pick
+is "half: a copy that a launch was at, and never finished, is removed, and holds nothing" "1|1 " "$OUT $(volumes)"; says "half: which is said" "half a copy of bookstore, left by a launch that was stopped, is removed"
 world; in_volume 1 bookstore; : > "$FAKE/dies"; pick
 is "not_checked: a look that failed frees nothing" "2|1" "$OUT"
 
@@ -143,7 +162,7 @@ world; in_folder 1 specs; in_volume 1 bookstore; name="$(basename "${V%/data}")"
 where bookstore; is "volume: a copy in a volume that is there" "0 $name" "$OUT"
 where specs; is "volume: one in a folder" "1 " "$OUT"
 where ui; is "volume: none of that name" "3 " "$OUT"
-rm "$P/.sets/1/original.bookstore"; where bookstore; is "volume: half a copy is none" "3 " "$OUT"
+rm "$P/.sets/1/original.bookstore"; where bookstore; is "volume: one without its record is none that is listed" "3 " "$OUT"
 world; in_volume 1 bookstore; name="$(basename "${V%/data}")"; echo another-docker > "$FAKE/id"; where bookstore; is "volume: in another Docker" "2 $name" "$OUT"
 world; in_volume 1 bookstore; name="$(basename "${V%/data}")"; : > "$FAKE/silent"; where bookstore; is "volume: with no answer from docker" "2 $name" "$OUT"
 world; in_volume 1 bookstore; name="$(basename "${V%/data}")"; rm -rf "${V%/data}"; where bookstore; is "volume: gone from this Docker" "4 $name" "$OUT"
@@ -167,6 +186,11 @@ both; echo another-docker > "$FAKE/id"; drop; is "drop: nor where the volume is 
 says "drop: which is said" "is in the Docker this-docker, and another one answers here"
 both; echo another-docker > "$FAKE/id"; drop --elsewhere; is "drop: but for what is on record, where somebody was asked about that" "0 $name||" "$RC $(left)"
 says "drop: and what stays, and where, is said" "the volume $name stays in the Docker this-docker"
+# Docker can fall silent between the question whether all of it can go and the removal.
+for how in '' --elsewhere; do
+  both; lib 'eval "$(declare -f _copies_volume_state | sed "1s/_copies_volume_state/_real_state/")"; N=0; _copies_volume_state() { local r=0; N=$(( N + 1 )); (( N != 2 )) || : > "$FAKE/silent"; _real_state "$@" || r=$?; rm -f "$FAKE/silent"; return "$r"; }; copies_drop 1 '"$how"
+  is "drop: where docker falls silent in the middle, nothing goes [$how]" "2 $whole" "$RC $(left)"; says "drop: which is said [$how]" "docker does not say"
+done
 both; : > "$FAKE/silent"; drop --elsewhere; is "drop: which does not stand for a Docker that does not answer" "1 $whole" "$RC $(left)"
 both; sed -i.old 's/^ai-containers.owner=.*/ai-containers.owner=sha256:somebody/' "${V%/data}/labels"; drop --elsewhere
 is "drop: nor for another home" "2 $whole" "$RC $(left)"
@@ -191,8 +215,10 @@ if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: of: a folder that cannot be read (r
 world; in_volume 1 bookstore; rm -rf "$P/.sets/1"; of bookstore
 is "of: a volume that no record names is lost" "0|$(v_of bookstore 1)   this-docker lost" "$OUT"
 sed -i.old "s,^ai-containers.copies-dir=.*,ai-containers.copies-dir=$TMP/not/plugged/in," "${V%/data}/labels"; of bookstore
-is "of: but not where the folder that would have the record is not there: nobody can say" "2" "$OUT"
-world; in_volume 1 bookstore; rm "$P/.sets/1/original.bookstore"; of bookstore; is "of: half a copy is none, and not lost" "0" "$OUT"
+is "of: where the folder that would have the record is not there, it is away: nobody can say more" "2|$(v_of bookstore 1)  $TMP/not/plugged/in this-docker away" "$OUT"
+world; in_volume 1 bookstore; rm "$P/.sets/1/original.bookstore"; of bookstore; is "of: one whose original is not on record goes by the label of its volume" "0|$(v_of bookstore 1) 1 $LAUNCHER this-docker known" "$OUT"
+of specs; is "of: and is none of another repository" "0" "$OUT"
+printf '1 long-ago\n' > "$P/.sets/1/making.bookstore"; of bookstore; is "of: half a copy is none, and not lost" "0" "$OUT"
 world; in_volume 1 bookstore; rm -rf "$P/.sets/1"; sed -i.old 's/^ai-containers.owner=.*/ai-containers.owner=sha256:somebody/' "${V%/data}/labels"; of bookstore; is "of: nothing is said of another home's" "0" "$OUT"
 world; in_volume 1 bookstore; : > "$FAKE/silent"; of bookstore
 is "of: with no answer from docker, what is on record, and that it may lack some" "2|$(v_of bookstore 1) 1 $LAUNCHER this-docker known" "$OUT"

@@ -101,13 +101,15 @@ word=cart; [[ "$set_a" == 1 ]] || word=search
 enter --copy 1
 assert_same "--copy 1: the branch is there, in the same volume" "feat/$word $( [[ "$set_a" == 1 ]] && echo "$vol_a" || echo "$vol_b")" "$(agent_git "$cid" books-1 "branch --show-current" 2>/dev/null) $(volume_of books-1)"
 # Another .git in the place of the first: nothing holds the folder itself in a volume.
-agent_exec "$cid" 'cd /workspace/books-1 && mv .git /workspace/books-1/.git-was && cp -a .git-was .git && git config user.planted yes && echo "exit 0" > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit' >/dev/null 2>&1
+agent_exec "$cid" 'cd /workspace/books-1 && mv .git /workspace/books-1/.git-was && cp -a .git-was .git && git config user.planted yes && echo "exit 0" > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && git init -q --bare .git/modules/new' >/dev/null 2>&1
 assert_same "the premise: an agent can give settings to another .git, while its container runs" "yes pre-commit" "$(agent_exec "$cid" 'cd /workspace/books-1 && git config --get user.planted; ls .git/hooks | grep -v sample' 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 launcher_leave "$cid" || it_finish
 enter --copy 1
 assert_same "the next container has the settings and hooks that the copy was made with" "" "$(agent_exec "$cid" 'cd /workspace/books-1 && { git config --get user.planted; ls .git/hooks | grep -v sample; }' 2>/dev/null)"
 assert_same "and git works there, on that branch" "feat/$word" "$(agent_git "$cid" books-1 "branch --show-current" 2>&1)"
-agent_exec "$cid" 'rm -rf /workspace/books-1/.git-was' >/dev/null 2>&1
+assert_said "$IT_LAUNCH_ERR" "git goes by other settings than the copy's in: .git-was" "what is left of the planted one, by another name, is named"
+assert_said "$IT_LAUNCH_ERR" "\".git/modules/new\" is a git directory that the copy was not made with" "and so is a git directory more in .git"
+agent_exec "$cid" 'rm -rf /workspace/books-1/.git-was /workspace/books-1/.git/modules/new' >/dev/null 2>&1
 
 # ── The work is finished, and the set is free, for the next launch ────────────
 tip="$(copies_advance books)" || { fail "main moves on at the remote"; it_finish; }

@@ -404,7 +404,7 @@ git -c submodule.parts.url=<address> submodule update parts
 What this means for the next container depends on where the copy is:
 
 - **In a folder:** the submodule stays in the copy, with the settings that this container left in `.git/modules/parts`. The next container that gets the set has them too, read-only. The launch names once what git would run because of them. Read that line.
-- **In a Docker volume:** no other container gets the set by itself any more, since the launcher has no settings of its own for this submodule. `./copies.sh list` says `not checked: .git/modules/parts is a git directory that the copy was not made with`. To make the set free again, type these two commands in the container, when everything in the submodule is pushed: `git submodule deinit -f parts` and `rm -rf .git/modules/parts`. Or remove the set.
+- **In a Docker volume:** no other container gets the set by itself any more, since the launcher has no settings of its own for this submodule. `./copies.sh list` says `not checked: .git/modules/parts is a git directory that the copy was not made with`. To make the set free again, type these two commands in the container, when everything in the submodule is pushed: `git submodule deinit -f parts` and `rm -rf .git/modules/parts`. Or remove the set. If you go back to the set with `./runme.sh --copy 3`, you have the submodule as it was left, and the launch names its git directory.
 
 If you need the submodule in every set, check it out in the original. New sets then have it.
 
@@ -892,7 +892,7 @@ Copies that are in older sets stay there. `./copies.sh list` shows them, and `./
 | `./project.sh gc` | The same for projects that are not there any more. |
 | `./repo.sh rm`, `./repo.sh reset`, `./repo.sh gc` | The copies in sets stay. These commands name them. **But they delete other things,** and ask before: `rm` the repo volume itself, `reset` everything that is only in the repo volume, and all three your `:rwcopy` copies. |
 | `./repo.sh sync` | The copies stay. The repo volume itself is [overwritten without a question](#saving-what-is-only-in-the-repo-volume) if you added it from a folder. |
-| `rm -rf ~/ai-containers-copies/bookstore`, or the same in the Finder | **Do not do this.** It deletes the copies in folders without a question. The volumes stay, and take their room, but no launch finds them any more. `./copies.sh gc` names them. |
+| `rm -rf ~/ai-containers-copies/bookstore`, or the same in the Finder | **Do not do this.** It deletes the copies in folders without a question. The volumes stay, and take their room, but no launch finds them any more. `./copies.sh gc` names them, also if you deleted the whole folder `~/ai-containers-copies`. |
 | `docker volume prune --all`, `docker volume rm`, or the bin in the volume list of Docker Desktop | **Docker deletes every copy that no container uses at this moment.** It asks only whether you are sure. It does not know what a copy is, and says nothing about unfinished work. |
 | `docker volume prune` or `docker system prune --volumes`, **without** `--all` for volumes | Nothing with Docker 23 or newer. Docker 22 and older deletes them, as above. `docker version` shows which one you have. |
 | "Purge data" or "Reset to factory defaults" in Docker Desktop, `colima delete` | **Every volume is gone: all copies in volumes, and all repo volumes.** |

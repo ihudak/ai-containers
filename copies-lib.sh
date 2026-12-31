@@ -721,6 +721,8 @@ _copies_tidy() {
     _copies_named "$name" && _copies_read "$rec" || continue
     _copies_is_line "$_copies_text" && [[ "$_copies_text" != "$_copies_me" ]] && ! _copies_alive "$_copies_text" || continue
     if [[ ! -e "$recs/original.$name" && ! -L "$recs/original.$name" ]]; then
+      # Of one in a volume this record says that it is half a copy (_copies_volumes_tidy).
+      [[ ! -e "$recs/volume.$name" && ! -L "$recs/volume.$name" ]] || continue
       was=""
       _copies_parts "$1" "$name"
       for half in "${_copies_part[@]}"; do [[ ! -e "$half" && ! -L "$half" ]] || was=1; done
@@ -1152,6 +1154,7 @@ _copies_unread() { _copies_found+=("${1//[$'\n\t']/?}"$'\tWORK\t.\tunread\t'"${2
 # that was being made: no container ever had it.
 _copies_strange() {
   local dir="$COPIES_PROJECT/$1" recs="$COPIES_PROJECT/.sets/$1" entry name known
+  _copies_volumes_lost "$1"
   if [[ -L "$dir" || ( -e "$dir" && ! ( -d "$dir" && -r "$dir" && -x "$dir" ) ) ]]; then
     _copies_unread "$1" "the set's folder is a link, or no folder, or may not be read"
     return
@@ -1485,6 +1488,9 @@ _copies_look_by() {
   _copies_list "$n"; _copies_strange "$n"
   (( ${#_copies_found[@]} == 0 )) || rc=1
   [[ -z "$first" || "$rc" == 0 ]] || return 1
+  for name in "${_copies_lost[@]}"; do
+    _copies_volume_state "$n" "$name" || [[ -z "$_copies_elsewhere" ]] || _copies_found+=("$(copies_shown "$name")"$'\tELSEWHERE\t'"$COPIES_VOLUME $_copies_elsewhere")
+  done
   (( ${#_copies_names[@]} > 0 )) || return "$rc"
   _copies_ignore
   why=""
@@ -1893,11 +1899,23 @@ _copies_item() {
     *) printf '%s %s' "$1" "$2" ;;
   esac
 }
-# _copies_linked <folder>: whether it is a linked worktree: its .git is a file that names one. A
-# container can have put anything there, so it is read as copies_inspect reads HEAD.
+# _copies_in_a_volume <n> <repository>: whether that copy is in one, by what is on record.
+_copies_in_a_volume() { _copies_read "$COPIES_PROJECT/.sets/$1/original.$2" && [[ "$_copies_text" == @* ]]; }
+# _copies_linked <n> <repository> <path in it>: whether that is a linked worktree: its .git is a file that
+# names one. A container can have put anything there, so it is read as copies_inspect reads HEAD.
 _copies_linked() {
-  local text=""
-  [[ -f "$1/.git" && ! -L "$1/.git" ]] && _ac_read_bounded text head -c 4096 -- "$1/.git" && [[ "$text" == 'gitdir: '*/worktrees/* ]]
+  local text="" at="$COPIES_PROJECT/$1/$2/$3/.git"
+  if _copies_in_a_volume "$1" "$2"; then
+    # shellcheck disable=SC2016  # the shell in the container expands it
+    copies_volume "$1" "$2" && _copies_volume_read sh -c '[ -f "$1" ] && [ ! -L "$1" ] && head -c 4096 "$1"' _ "/copy/$3/.git" || return 1
+    text="${COPIES_OUT[0]:-}"
+  else [[ -f "$at" && ! -L "$at" ]] && _ac_read_bounded text head -c 4096 -- "$at" || return 1; fi
+  [[ "$text" == 'gitdir: '*/worktrees/* ]]
+}
+# _copies_there <n> <repository> <path in it>: whether the copy has that.
+_copies_there() {
+  if _copies_in_a_volume "$1" "$2"; then copies_volume "$1" "$2" && _copies_volume_read test -e "/copy/$3"
+  else [[ -e "$COPIES_PROJECT/$1/$2/$3" ]]; fi
 }
 # _copies_why <reason of copy-judge.sh>: as it is shown. The names in it are safe to read there, but
 # for the path of a log, which stands before these words as it is, for _copies_mend.
@@ -1931,12 +1949,12 @@ _copies_mend() {
   LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$2"
   [[ "$kind/$what" == WORK/unread && "$detail" == *logs/HEAD* ]] || return 0
   log="${detail%/logs/HEAD*}"
-  if [[ "/$log" == */worktrees/* && "${log##*worktrees/}" != */* ]] && [[ "$where" == . || ! -e "$COPIES_PROJECT/$1/$name/$where/.git" ]]; then
+  if [[ "/$log" == */worktrees/* && "${log##*worktrees/}" != */* ]] && { [[ "$where" == . ]] || ! _copies_there "$1" "$name" "$where/.git"; }; then
     head="$(_copies_word "worktrees/${log##*/worktrees/}/HEAD")" where="${log%/worktrees/*}"
     # The checkout, or a bare repository, whose own name can end so.
     if [[ "$where" == .git ]]; then where=.; else where="${where%/.git}"; fi
   fi
-  [[ "$where" == . || -e "$COPIES_PROJECT/$1/$name/$where" ]] || return 0
+  [[ "$where" == . ]] || _copies_there "$1" "$name" "$where" || return 0
   [[ "$where" == . ]] || git+=" -C $(_copies_word "$where")"
   look="$git reflog"; [[ "$head" == HEAD ]] || look+=" show $head"
   name="$(_ac_term "$name")"
@@ -1952,7 +1970,7 @@ _copies_mend() {
 # _copies_tell <n>: sets the variables of copies_inspect from _copies_found; its status, too. In
 # the lists a / comes before each name, since @ and * alone would stand for all of a list.
 _copies_tell() {
-  local i root name own="" record kind where what detail place main text id rc=0
+  local i root name own="" record kind where what detail place main text id rc=0 looks=0
   local -A not_pushed=() stands=() new=()
   COPIES_NAMES=() COPIES_FROM=() COPIES_ON=() COPIES_READ=() COPIES_LEFT=() COPIES_COMMANDS=() COPIES_AHEAD=() COPIES_MEND=() COPIES_HALF=() COPIES_IN_VOLUME=()
   _copies_read "$COPIES_PROJECT/.sets/project" || true
@@ -1994,7 +2012,11 @@ _copies_tell() {
     main=""; [[ "$where" != . ]] || main="${COPIES_ON[/$name]:-}"
     case "$kind/$what" in
       HEAD/*) text="$(_copies_item head)" ;;
-      WORK/unread) text="$(_copies_item unread "$detail")"; COPIES_MEND[/$name]+="$(_copies_mend "$1" "$record" && printf .)"; COPIES_MEND[/$name]="${COPIES_MEND[/$name]%.}" ;;
+      WORK/unread)
+        text="$(_copies_item unread "$detail")"
+        # In a volume it asks a container, and an agent can bring about any number of these.
+        [[ -z "${COPIES_IN_VOLUME[/$name]:-}" || "$detail" != *logs/HEAD* ]] || (( ++looks <= 10 )) || { COPIES_LEFT[/$name]+="$(_ac_term "$text$place")"$'\n'; rc=1; continue; }
+        COPIES_MEND[/$name]+="$(_copies_mend "$1" "$record" && printf .)"; COPIES_MEND[/$name]="${COPIES_MEND[/$name]%.}" ;;
       # The new branch has them before the old one is set back, which git refuses where one stands on it.
       WORK/ahead)
         text="$(_copies_item ahead "$detail")" id="$(_copies_word "${detail%: *}")"
@@ -2013,7 +2035,8 @@ _copies_tell() {
       WORK/branch)
         # git cannot remove a linked worktree in a later container; a repository inside the
         # copy anybody can. One in a folder that git does not ignore is a new file besides.
-        if [[ -n "$place" && "${stands[$name/$where]:-}" == "$detail" ]] && _copies_linked "$COPIES_PROJECT/$1/$name/$where"; then
+        # In a volume each question is a container, as above.
+        if [[ -n "$place" && "${stands[$name/$where]:-}" == "$detail" ]] && { [[ -z "${COPIES_IN_VOLUME[/$name]:-}" ]] || (( ++looks <= 10 )); } && _copies_linked "$1" "$name" "$where"; then
           COPIES_COMMANDS[/$name]+="git -C $(_copies_word "$where") checkout --detach origin/HEAD"$'\n'"git -C $(_copies_word "$where") branch -D $(_copies_word "$detail")"$'\n'
           [[ -z "${new[$name]:-}" || "$where" == *[!A-Za-z0-9._/-]* ]] || COPIES_COMMANDS[/$name]+="echo /$where/ >> .git/info/exclude"$'\n'
         fi
@@ -2235,8 +2258,9 @@ _copies_say_this_work() {
 }
 # _copies_say_mend <n>, after a look at it: what to do about each log that was not read.
 _copies_say_mend() {
-  local record text
+  local record text looks=0
   for record in "${_copies_found[@]}"; do
+    [[ "$record" != *logs/HEAD* ]] || ! _copies_in_a_volume "$1" "${record%%$'\t'*}" || (( ++looks <= 10 )) || continue
     text="$(_copies_mend "$1" "$record")"
     [[ -z "$text" ]] || _copies_say "${text//$'\n'/$'\n'        }"
   done

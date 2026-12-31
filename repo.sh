@@ -243,7 +243,11 @@ _set_copies() {
   printf 'NOTE: these copies%s belong to sets of copies, and stay as they are:\n' "${1:+ of \"$1\"}"
   for (( i = 0; i + 4 < ${#COPIES_VOLUMES[@]}; i += 5 )); do
     vol="${COPIES_VOLUMES[i]}" set="${COPIES_VOLUMES[i+1]}" dir="${COPIES_VOLUMES[i+2]}" daemon="${COPIES_VOLUMES[i+3]}"
-    if [[ "${COPIES_VOLUMES[i+4]}" == known ]]; then what="set $set of ${dir%/.ai-containers}"; else what="no set has it on record"; fi
+    case "${COPIES_VOLUMES[i+4]}" in
+      known) what="set $set of ${dir%/.ai-containers}" ;;
+      away) what="of a set whose folder is not there, or cannot be read: ${dir:-its name is not known}" ;;
+      *) what="no set has it on record" ;;
+    esac
     [[ "$daemon" == "$mine" ]] || what+=", in another Docker"
     printf '        %s  (%s)\n' "$(_ac_term "$vol")" "$(_ac_term "$what")"
   done

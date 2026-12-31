@@ -39,6 +39,17 @@ tells "list: a volume that is gone" "its volume is gone from this Docker"
 world; in_volume 1 bookstore; cli list --sizes
 [[ "$OUT" =~ "bookstore is in the volume $(basename "${V%/data}")  ("[0-9.,]+[A-Z]?")" ]] && pass "list: --sizes measures the volume as well" || fail "list: --sizes measures the volume as well: $OUT / $(said)"
 
+# What is told to do about a linked worktree, and about a damaged log, is the same as for a folder.
+for kind in in_folder in_volume; do
+  world; $kind 1 bookstore; at="$P/1/bookstore"; [[ "$kind" == in_folder ]] || at="$V"
+  # As a container has made them, by the path that it has.
+  g "$at" worktree add -q -b feat/w "$at/w.env"; printf 'gitdir: %s/.git/worktrees/w.env\n' "$WS/bookstore" > "$at/w.env/.git"; printf '%s/w.env/.git\n' "$WS/bookstore" > "$at/.git/worktrees/w.env/gitdir"
+  cli list; tells "list: $kind: how a branch in a linked worktree lets go of the set" "git -C w.env checkout --detach origin/HEAD git -C w.env branch -D feat/w"
+  world; $kind 1 bookstore; at="$P/1/bookstore"; [[ "$kind" == in_folder ]] || at="$V"
+  git clone -q "$TMP/remote/bookstore.git" "$at/in.env" 2>/dev/null; printf 'no log\n' >> "$at/in.env/.git/logs/HEAD"
+  cli list; tells "list: $kind: how a damaged log of a repository inside is mended" "git -C in.env reflog expire --expire=never --expire-unreachable=never HEAD"
+done
+
 # A Mac's du puts blanks before the size.
 printf '#!/bin/sh\nprintf "    12K\\t/copy\\n"\n' > "$TMP/bin/du"; chmod +x "$TMP/bin/du"; cli list --sizes; rm "$TMP/bin/du"
 tells "list: --sizes, by a du that puts blanks before it" "bookstore is in the volume $(basename "${V%/data}") (12K)"
@@ -69,7 +80,14 @@ tells "gc: but named, with what removes it" "No set has the volume $name on reco
 world; in_volume 1 bookstore; name="$(basename "${V%/data}")"; rm -rf "$P/.sets/1" "$P/1"; cli gc
 tells "gc: also where the project has no set" "No set has the volume $name on record"
 world; in_volume 1 bookstore; rm -rf "$P/.sets/1" "$P/1"; sed -i.old "s,^ai-containers.copies-dir=.*,ai-containers.copies-dir=$TMP/not/plugged/in," "${V%/data}/labels"; cli gc
-silent_on "gc: and nothing is said where the folder that would name it is not there" "on record"
+silent_on "gc: it is not called lost where the folder that would name it is not there" "on record"
+tells "gc: but named, with that folder, and what each of the two reasons for that means" "The volume $(basename "${V%/data}") has a copy of a set whose folder is not there, or cannot be read: $TMP/not/plugged/in If that is on a disk that is not plugged in, plug it in. If somebody has deleted it, once nothing in the volume is needed: docker volume rm $(basename "${V%/data}")"
+is "gc: and stays" "$(basename "${V%/data}")" "$(volumes)"
+world; in_volume 1 bookstore; mv "$SANDBOX_COPIES_DIR" "$TMP/deleted.$WORLDS"; cli gc
+tells "gc: also where somebody has deleted the folder of all copies" "The volume $(basename "${V%/data}") has a copy of a set whose folder is not there"
+world; : > "$FAKE/silent"; rm -rf "$P"; cli gc; tells "gc: and where docker does not answer, that no such volume would be named" "Docker did not say which volumes there are"
+world; in_volume 1 bookstore; printf 'b\n' >> "$V/a.txt"; g "$V" commit -qam x; name="$(basename "${V%/data}")"; : > "$P/.sets/1/original.bookstore"; cli gc --yes
+is "gc: a set with a copy whose record is damaged stays, with the volume" "0 $name" "$RC $(volumes)"; cli list; tells "list: and says so of it" "its record is lost, or cannot be read"
 
 cli help; tells "help: a copy can be in a volume" "Docker volume"
 

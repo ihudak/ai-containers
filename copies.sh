@@ -377,12 +377,18 @@ in_short() {
 # no_record: names the volumes with a copy that no set of any project has on record. They can hold
 # work, and nobody can say of which set it was, so they are never removed here.
 no_record() {
-  local i
+  local i volume
   copies_volumes_of "" || true
   for (( i = 0; i < ${#COPIES_VOLUMES[@]}; i += 5 )); do
-    [[ "${COPIES_VOLUMES[i+4]}" == lost ]] || continue
-    printf 'No set has the volume %s on record. Once nothing in it is needed: docker volume rm %s\n' "${COPIES_VOLUMES[i]}" "${COPIES_VOLUMES[i]}"
+    volume="${COPIES_VOLUMES[i]}"
+    case "${COPIES_VOLUMES[i+4]}" in
+      lost) printf 'No set has the volume %s on record. Once nothing in it is needed: docker volume rm %s\n' "$volume" "$volume" ;;
+      away)
+        printf 'The volume %s has a copy of a set whose folder is not there, or cannot be read: %s\n' "$volume" "$(_ac_term "${COPIES_VOLUMES[i+2]:-its name is not known}")"
+        printf '  If that is on a disk that is not plugged in, plug it in. If somebody has deleted it, once nothing in the volume is needed: docker volume rm %s\n' "$volume" ;;
+    esac
   done
+  [[ -n "$_copies_volumes_told" ]] || printf 'Docker did not say which volumes there are, so one with a copy that no set has on record would not be named here.\n'
 }
 cmd_gc() {
   local arg n rc yes="" offers=""
