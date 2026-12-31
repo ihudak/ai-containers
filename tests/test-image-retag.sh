@@ -259,7 +259,7 @@ grep -qxF -- "$(ai_containers_project_id "$SIB")|$SIB" "$HOME/.ai-containers/ima
 # record is skipped, the build going on.
 : > "$TMP/blocked"
 # shellcheck disable=SC2034  # read by the sourced helpers
-if ( ai_containers_root="$TMP/blocked"; project_id_key_file="$TMP/blocked/project-id.key"
+if ( _ac_records="$TMP/blocked"; project_id_key_file="$TMP/blocked/project-id.key"
      image_projects_file="$TMP/blocked/image-projects.conf"
      id="$(ai_containers_project_id "$SIB")"; r1=$?
      ai_containers_project_record "$SIB"; r2=$?
@@ -272,7 +272,7 @@ fi
 if [[ "$(id -u)" != 0 ]]; then
   mkdir -p "$TMP/ro"; chmod 555 "$TMP/ro"
   # shellcheck disable=SC2034  # read by the sourced helpers
-  ( ai_containers_root="$TMP/ro"; project_id_key_file="$TMP/ro/project-id.key"
+  ( _ac_records="$TMP/ro"; project_id_key_file="$TMP/ro/project-id.key"
     id="$(ai_containers_project_id "$SIB")"; r1=$?; [[ -z "$id" && "$r1" == 1 ]] ); rc=$?
   chmod 755 "$TMP/ro"
   [[ "$rc" == 0 ]] && pass "with a key directory that cannot be written there is no project id" \

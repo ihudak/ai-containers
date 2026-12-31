@@ -57,7 +57,7 @@ grep -qx 'set -euo pipefail' "$ENGINE/entrypoint.sh" \
 # would describe a container that never existed.
 RUN="$TMP/run"
 fn="$TMP/fn.sh"
-awk '/^verify_launcher_mounts\(\) \{/,/^}$/' "$ENGINE/entrypoint.sh" \
+awk '/^(launcher_only_mounts|verify_launcher_mounts)\(\) [({]/,/^[)}]$/' "$ENGINE/entrypoint.sh" \
   | sed "s#/run/ai-launcher#$RUN#g" > "$fn"
 
 # $1=anchor-ok(1/0) $2=entry-ok(1/0); builds a verify dir + a dest, runs the
@@ -220,6 +220,21 @@ else
   out="$(times_case "$listed" "$(near "$one")" "a=$(near "$a"),b-c_d.e=$(near "$b"),sub=$(near "$sub")" "$B/one")"; refuses "each time a nanosecond off" "$B/one"
   out="$(times_case "$listed" "$(later "$one")" "a=$b,b-c_d.e=$sub,sub=$a" "$B/one")"; refuses "the times of other things in it" "$B/one"
   out="$(times_case "$listed" "$(later "$one")" - "$B/one")"; refuses "changed since, and nothing in it is known" "$B/one"
+  # Docker Desktop changes a folder that something is mounted into. One in which there was nothing but such mounts ("mounts")
+  # is known by that: as empty as it was, but for them.
+  mkdir -p "$B/holder/launcher" "$B/holder/.hidden"; holder="$(changed "$B/holder")"
+  held=("$(later "$holder")" mounts "$B/holder" "$(changed "$B/holder/launcher")" - "$B/holder/launcher" "$(changed "$B/holder/.hidden")" - "$B/holder/.hidden")
+  out="$(times_case "$listed" "${held[@]}")"; passes "changed since, and nothing is in it but what is mounted there"; waits "" "at the first look, too"
+  out="$(times_case "$listed" - "${held[@]:1}")"; passes "  … also where its own time was not to be had"
+  out="$(times_case "$listed" "$(later "$empty")" mounts "$B/empty")"; passes "  … or nothing at all"
+  out="$(times_case "$listed" "${held[@]:0:6}")"; refuses "  … but not with a folder in it that is no mount of this launch" "$B/holder"
+  for k in x .x "a b" 'a]b' $'a\nb'; do
+    : > "$B/holder/$k"; out="$(times_case "$listed" "${held[@]}")"; rm -f "$B/holder/$k"; refuses "  … nor with a file in it ($(printf %q "$k"))" "$B/holder"
+  done
+  ln -s nowhere "$B/holder/link"; out="$(times_case "$listed" "${held[@]}")"; rm -f "$B/holder/link"; refuses "  … nor with a link in it that leads nowhere" "$B/holder"
+  out="$(times_case "$listed" "$(later "$file")" mounts "$B/file")"; refuses "  … nor where it is no folder" "$B/file"
+  out="$(times_case "$listed" "$(later "$file")" = "$B/file")"; refuses "  … nor by a thing with no name and no time" "$B/file"
+  out="$(times_case "$listed" "$(later "$one")" mounts "$B/one")"; refuses "  … nor another folder, with something in it" "$B/one"
   out="$(times_case "$listed" "$(later "$file")" - "$B/file")"; refuses "a file that was changed since" "$B/file"
   out="$(times_case "$listed" - "a=$(later "$a")" "$B/one")"; refuses "nothing known of it but one thing, and that is another one" "$B/one"
   out="$(times_case "$listed" "$one" "$things" "$B/none")"; [[ "$out" == *'got none)'* ]] && refuses "one that is not there" "$B/none" || fail "by the times: one that is not there (got: $(said))"

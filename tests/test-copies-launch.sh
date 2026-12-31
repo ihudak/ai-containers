@@ -23,7 +23,7 @@ cases=(off_is_today args settings minutes bad_value another_user mark_when_off o
   on specs_only label_and_name record_until_the_end free_again moved_by_hand
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy another_repository not_named many_with_work no_origin_again nothing_there launcher_apart pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher own_launcher git_internals
-  for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c
+  for_container mounted_over read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c
   vol_workdir vol_marked vol_specs vol_same_source vol_pointers vol_bound vol_with_folders vol_by_number vol_not_made vol_settings vol_gone vol_programs)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -1843,6 +1843,25 @@ with_submodule() {
   chmod +x "$git/hooks/pre-commit" "$git/modules/lib/hooks/pre-push"
 }
 hooks_in() { (cd "$1" && for f in *; do case "$f" in '*'|*.sample) ;; *) printf '%s ' "$f" ;; esac; done); }   # <folder>
+# Docker Desktop on a Mac gives a folder that something is mounted over a new change time. So the launch puts
+# those of each copy on record, for the library, which goes by such a time.
+case_mounted_over() {
+  local list="$SETS/bookstore/.sets/1/over" mine="$SETS/bookstore/1/bookstore/tools/x"
+  over() { LC_ALL=C sort "$list.$1" 2>/dev/null | tr '\n' ' '; }
+  world; with_submodule
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  # (On a Mac the launcher cannot be told that it is elsewhere: the programs are the Mac's.)
+  [[ "$OSTYPE" == darwin* ]] || is "mounted_over: elsewhere nothing is on record" "0 none" "$RC $(over bookstore)$([[ -e "$list.bookstore" ]] || echo none)"
+  # A launcher that lies deeper is mounted over itself, and so is each folder on the way there. (The times
+  # by which a container on a Mac knows its mounts cannot be asked for here.)
+  mkdir -p "$mine"; : > "$mine/sandbox.sh"; : > "$mine/sandbox-common.sh"
+  launch OSTYPE=darwin99 SANDBOX_MOUNT_TIME_CHECK=off SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted .. --copy 1
+  is "mounted_over: each folder of the copy, in .git, on the way to a launcher, and a submodule's too" \
+    ".ai-containers .git .git/hooks .git/modules .git/modules/lib .git/modules/lib/hooks lib tools tools/x " "$(over bookstore)"
+  is "mounted_over: those are the ones that docker is given" "$(over bookstore)" \
+    "$(sed -n 's#^.*:/workspace/bookstore-1/\([^:]*\):r[ow]$#\1#p' "$RUN" | LC_ALL=C sort -u | while IFS= read -r f; do [[ ! -d "$SETS/bookstore/1/bookstore/$f" ]] || printf '%s ' "$f"; done)"
+  is "mounted_over: and of the other copy its own" ".ai-containers .git .git/hooks " "$(over specs)"
+}
 case_for_container() {
   local copy="$SETS/bookstore/1/bookstore/.git" theirs="$SETS/bookstore/.sets/1/container/bookstore" at=/workspace/bookstore-1/.git
   local git="$DEV/bookstore/.git" id

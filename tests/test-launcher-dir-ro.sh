@@ -1040,6 +1040,7 @@ mac43() {
   ( cd "$LAUNCHER" && env PATH="$TMP/bin43:$PATH" EXTRA_MOUNTS="$M43" "$@" bash ./sandbox43.sh restricted .. ) >/dev/null 2>"$ERR" </dev/null; LAUNCH_RC=$?
   t43=(); [[ ! -e "$CAPTURE.times" ]] || mapfile -d '' -t t43 < "$CAPTURE.times"
 }
+H43="$TMP/h43"; mkdir -p "$H43"; mk_launcher "$H43/.ai-containers"
 M43="$TMP/m43"; mkdir -p "$M43/dir.d" "$M43/sp ace" "$M43/shut" "$TMP/bin43"; mk_launcher "$M43/l43"
 for f in a-b_c.d .hidden second odd,name odd=name; do : > "$M43/$f"; done; ln "$M43/second" "$TMP/second43"; ln -s a-b_c.d "$M43/link"
 awk 'NR == 2 { print "OSTYPE=darwin24" } { print }' "$LAUNCHER/sandbox.sh" > "$LAUNCHER/sandbox43.sh"
@@ -1089,6 +1090,12 @@ fi
 [[ -z "\$out" ]] || printf '%s\n' "\$out"; exit "\$rc"
 STAT43
   chmod +x "$TMP/bin43/stat"; rm -f "$TMP/locale43"
+  # A folder with nothing in it but what is mounted there has nothing to be known by where Docker Desktop changes it for
+  # each such mount: the word mounts says so.
+  mac43 EXTRA_MOUNTS="$H43"; [[ "$LAUNCH_RC" == 0 && "$(of43 /workspace/h43)" == "$(changed43 "$H43") mounts" ]] && pass "T43b a folder with nothing in it but a launcher, which is mounted there, is said to be such a one" \
+    || fail "T43b nothing but mounts: '$(of43 /workspace/h43)' (want $(changed43 "$H43") mounts; rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
+  : > "$H43/sp ace"; mac43 EXTRA_MOUNTS="$H43"; [[ "$LAUNCH_RC" == 0 && "$(of43 /workspace/h43)" == "$(changed43 "$H43") -" ]] && pass "T43b … but not with something else in it, whatever it is called" \
+    || fail "T43b nothing but mounts, and one more: '$(of43 /workspace/h43)' (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
   for k in none exfat; do mac43 STAT43="$k"; [[ "$LAUNCH_RC" == 0 && "$(of43 /workspace/m43)" == "- -" && "$(of43 /workspace/proj)" == [1-9]* ]] && pass "T43b a disk that keeps no exact time ($k) is said to" || fail "T43b $k: '$(of43 /workspace/m43)' (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"; done
   for k in man uutils; do mac43 STAT43="$k"; [[ "$LAUNCH_RC" == 0 && "${#t43[@]}" == 0 && -s "$CAPTURE.manifest" ]] && pass "T43b no list where the manifest's own is not exact ($k)" || fail "T43b $k: ${#t43[@]} in the list (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"; done
   mac43 STAT43=other; [[ "$LAUNCH_RC" != 0 && ! -s "$CAPTURE" ]] && err_names "$M43 is no longer what was checked" && pass "T43b a folder that is another one once it is entered refuses the launch" || fail "T43b another one (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"

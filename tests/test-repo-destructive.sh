@@ -2675,6 +2675,7 @@ FAKE_BEFORE_BUILD="mv '$SE' '$SE.was'; ln -s '$TMP/seed-other' '$SE'" seeding
 seed_engine; mv "$SE/Dockerfile.seed" "$SE/real"; ln -s real "$SE/Dockerfile.seed"; seeding
 [[ "$RC" != 0 && "$(build_count)" == 0 ]] && grep -qF "$SE/Dockerfile.seed: it has to be a file of its own there, no link" "$ERR" \
   && pass "a link in the file's place: the same" || fail "a link in the file's place: the same (rc=$RC; builds: $(build_count); $(cat "$ERR"))"
+check "  … and is the end: no volume is made, and nothing else is asked for that needs the image" "1 " "$(grep -c '^ERROR' "$ERR") $(grep -E '^(volume create|run)' "$DOCKER_LOG")"
 rm -rf "$SE" "$SE.was" "$TMP/seed-other" "$seed_tmp"
 
 # 33d. The build itself fails.

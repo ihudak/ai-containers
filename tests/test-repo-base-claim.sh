@@ -159,6 +159,11 @@ elsewhere b "$V" copying
 elsewhere b "$V" writing; [[ "$(said b)" == '1|'* ]] && pass "  … also to write" || fail "  … also to write — got $(said b)"
 elsewhere b other copying; check "  … but not for another base" "0|" "$(said b)"
 let_go a; check "given back, it is gone at once" 0 "$(standing)"
+# Whose it is: by the id of this home, where it has one. Asking makes none.
+claimed_by() { rm -f "$FAKE_CLAIMS/.args"; HOME="$TMP/home-3" one a "$V" writing; grep -o 'ai-containers\.owner=[^ ]*' "$FAKE_CLAIMS/.args" || echo nobody; }
+mkdir -p "$TMP/home-3"; was="$(claimed_by)"; id="$(HOME="$TMP/home-3" bash -c 'source "$ENGINE_DIR/sandbox-common.sh"; ai_containers_owner_id')"
+check "it says which home it belongs to, where that has an id, and makes none" "nobody ai-containers.owner=$id" "$was $(claimed_by)"
+[[ "$id" == sha256:* ]] || fail "  … the premise: that home has an id: $id"
 elsewhere b "$V" copying; check "  … and the other home can begin" "0|" "$(said b)"
 hold a "$V" copying; elsewhere b "$V" copying; check "two homes may copy at once" "0|" "$(said b)"
 elsewhere b "$V" writing; [[ "$(said b)" == '1|'*' is copying from it'* ]] && pass "  … and nobody writes meanwhile" || fail "  … and nobody writes meanwhile — got $(said b)"
@@ -212,15 +217,38 @@ echo "helper-7|$V||" > "$TMP/running"; one a "$V" writing --without; [[ "$(said 
 [[ "$(cat "$TMP/other-image")" == 0 && "$(cat "$FAKE_CLAIMS/.args")" == *' timeout my-image 86400 cat' ]] && pass "  … or with another image that the caller has" || fail "  … or with another image: $(cat "$TMP/other-image" "$FAKE_CLAIMS/.args" 2>&1)"
 rm -f "$TMP/no-image"
 
+# A claim that is given back ends its container by the end of the pipe, and docker has nothing to remove.
+rm -f "$TMP/removed"; one a "$V" writing; sleep 0.3
+check "a claim that is given back in the usual way: docker is not told to remove anything" "0| none" "$(said a) $(cat "$TMP/removed" 2>/dev/null || echo none)"
 # Docker is started anew: the container is gone, and another home could begin.
 ( source "$ENGINE_DIR/sandbox-common.sh"; s() { repo_base_still "$V" && echo still || echo gone; }; s; repo_base_claim "$V" writing; s; pipe="${_base_pipes[$V]}"; fake_claims_end; for _ in $(seq 1 100); do repo_base_still "$V" || break; sleep 0.05; done; s
   other="$pipe"; eval "exec $other>\"\$TMP/other-file\""; repo_base_release "$V"; echo kept >&"$other"; s; [[ "$-" == *m* ]] && echo monitor; cat "$TMP/other-file" ) > "$TMP/anew" 2>&1
 check "a claim whose container has ended does not stand any more, and to give it back closes no file of somebody else" "still still gone still kept" "$(tr '\n' ' ' < "$TMP/anew" | sed 's/ $//')"
 grep -q '^rm -f ai-containers-claim-' "$TMP/removed" && pass "  … and docker is told to remove one that has outlived its client" || fail "  … docker is not told to remove it"
+# The number of the client can be another process's by now; where the system does not say since when that runs, it counts.
+( source "$ENGINE_DIR/sandbox-common.sh"; eval "$(declare -f _seed_proc | sed '1s/_seed_proc/_seed_proc_real/')"; s() { repo_base_still "$V" && echo still || echo gone; }
+  repo_base_claim "$V" writing; s; _seed_proc() { echo "$1 another-time"; }; s; _seed_proc() { :; }; s; _seed_proc() { _seed_proc_real "$@"; }; s; repo_base_release "$V" ) > "$TMP/number" 2>&1
+check "a client whose number another process has now does not stand for the claim; one that cannot be asked does" "still gone still still" "$(tr '\n' ' ' < "$TMP/number" | sed 's/ $//')"
+# A client can have ended before bash has noted anything of it, and takes its number and its pipes along then.
+printf '%s\n' "$full" > "$FAKE_CLAIMS/.refused"
+for at in 'r=' '_base_born'; do
+  ( source "$ENGINE_DIR/sandbox-common.sh"; set -T; trap '[[ "$BASH_COMMAND" != "$at"* ]] || sleep 0.5' DEBUG; rc=0; repo_base_claim "$V" writing || rc=$?; trap - DEBUG; printf '%s|%s' "$rc" "$BASE_HOLDER" ) > "$TMP/early" 2>"$TMP/early.err"
+  [[ "$(cat "$TMP/early")" == "2|docker does not start the container that stands for that"* && ! -s "$TMP/early.err" ]] && pass "a client that has ended before all of it was noted ($at): that cannot be told, and bash has no word to say" \
+    || fail "a client that has ended before all of it was noted ($at): $(cat "$TMP/early") / $(cat "$TMP/early.err")"
+done
+rm -f "$FAKE_CLAIMS/.refused"
 # A docker that does not answer any more: whoever gives a claim back does so in the EXIT trap, with every signal ignored.
 : > "$FAKE_CLAIMS/.stubborn"
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" writing; client="${_base_pids[$V]}"; from=$SECONDS; repo_base_release "$V"; echo "$(( SECONDS - from < 20 ))"; kill -0 "$client" 2>/dev/null || echo ended ) > "$TMP/stubborn" 2>&1
 check "a client that does not end is not waited for without end" "1 ended" "$(tr '\n' ' ' < "$TMP/stubborn" | sed 's/ $//')"
+# It is killed then, and that can take a moment as well; but no longer than two seconds are waited for.
+for how in late never; do
+  rm -f "$FAKE_CLAIMS"/ai-containers-claim-*               # a client that was killed takes none away
+  HOW=$how p_timeout 60 bash -c 'source "$ENGINE_DIR/sandbox-common.sh"; sleep() { command sleep 0.01; }
+    kill() { if [[ "$1" != -KILL ]]; then command kill "$@"; elif [[ "$HOW" == late ]]; then ( command sleep 0.3; command kill -KILL "$2" ) & fi; }
+    repo_base_claim "$1" writing; echo "$?"; client="${_base_pids[$1]}"; repo_base_release "$1"; command kill -0 "$client" 2>/dev/null && echo there || echo ended; command kill -KILL "$client" 2>/dev/null' _ "$V" > "$TMP/kill-$how" 2>&1
+done < /dev/null
+check "one that is killed is waited for, but not without end" "0 ended 0 there" "$(cat "$TMP/kill-late" "$TMP/kill-never" | tr '\n' ' ' | sed 's/ $//')"
 rm -f "$FAKE_CLAIMS/.stubborn"; fake_claims_end; rm -f "$FAKE_CLAIMS"/ai-containers-claim-*
 # What has a time limit of its own, and is ended for that, takes along no claim, nor any other job of who
 # called (copies-lib.sh: copies_run()).

@@ -3304,8 +3304,8 @@ _bind_read() {
 # that --mount knows by another name go by that; :z and :Z, which have docker
 # relabel the folder for SELinux, and nocopy it does not know, so one with them
 # stays a `-v`. The same bind twice is handed over once: docker takes that of a
-# `-v`, and refuses it of a --mount.
-_bound_files=()
+# `-v`, and refuses it of a --mount. _bound_at gets the place of each in the container.
+_bound_files=() _bound_at=()
 _binds_sure() {
   local _bs_n _bs_i _bs_o _bs_m _bs_more _bs_v _br_src _br_dst _br_opts
   local -a _bs_new=() _bs_os=()
@@ -3320,6 +3320,7 @@ _binds_sure() {
       _bs_v="${_bs_f[_bs_i + 1]}"; _bs_i=$(( _bs_i + 1 ))
       _bind_read "${_bs_f[_bs_i - 1]}" "$_bs_v"
       if [[ "$_br_src" == /* && ! -d "$_br_src" ]]; then _bound_files+=("$_br_src"); fi
+      _bound_at+=("$_br_dst")
       _bs_m="" _bs_more="" _bs_os=()
       [[ -z "$_br_opts" ]] || IFS=, read -r -a _bs_os <<< "$_br_opts"
       for _bs_o in ${_bs_os[@]+"${_bs_os[@]}"}; do
@@ -9813,6 +9814,9 @@ _launcher_changed() {
 # before docker mounts it: then its own time is another one, and theirs are not. Nobody can set such a time,
 # and to move or link a file changes it. So no file that has a second name already, nothing that is a mount
 # of its own (_vdsts), and all read from inside the folder, which has to be the one with those numbers. "-" for what the disk does not say. 1 where it is another one by now.
+#   And "mounts" where nothing is in it but such. Docker Desktop changes a folder that something is mounted into
+# (measured on 4.43.1), so one that lies in another mounted one as well, and has nothing in it by which to know
+# it, has another time in each container. That one looks whether it is as empty as it was.
 # shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _launcher_entry() {
   local ids said="" dev ino mode links when name own="" things="" kept=0
@@ -9820,17 +9824,19 @@ _launcher_entry() {
   # One that you cannot enter has its own time alone.
   if [[ -d "$1" ]]; then
     said="$(cd -P -- "$1" 2>/dev/null || exit 0
-      shopt -s dotglob nullglob; set +f; names=(.)
+      shopt -s dotglob nullglob; set +f; names=(.) only=mounts; [[ -r . ]] || only=""
       for name in *; do
-        [[ "$name" != *[!A-Za-z0-9._-]* && -z "${_vdsts["$2/$name"]:-}" ]] || continue
+        [[ -z "${_vdsts["$2/$name"]:-}" ]] || continue
+        only=""; [[ "$name" != *[!A-Za-z0-9._-]* ]] || continue
         names+=("./$name"); (( ${#names[@]} <= 60 )) || break      # some of them can be links
       done
-      _launcher_times "${names[@]}" || true)"
+      if _launcher_times "${names[@]}" && [[ -n "$only" ]]; then echo "$only"; fi)"
   fi
   # The first line is the entry's own, and what follows are the things in it.
   [[ -n "$said" ]] || { said="$(_launcher_times "$1")" || return 1; said="${said%%$'\n'*}"; }
   while read -r dev ino mode links when name && (( kept < 12 )); do
-    if [[ -z "$own" ]]; then
+    if [[ "$dev" == mounts ]]; then things="$dev"
+    elif [[ -z "$own" ]]; then
       [[ "$dev $ino" == "$ids" ]] || return 1
       own=-; ! _launcher_is_time "$when" || own="$when"
     elif [[ "$name" == ./* && ( "$mode" == 4??? || ( "$mode" == 8??? && "$links" == 1 ) ) ]] && _launcher_is_time "$when"; then
@@ -11677,6 +11683,7 @@ run_container() {
   _git_lock
   _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
     arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
+  _launch_copies_over
   # Once more, and for an image without labels for the first time: what this launch goes by was read in there.
   ( _ac_in_dir "$script_dir" ) || exit 1
   _launch_copies_vols_there
@@ -12971,6 +12978,18 @@ _copy_instead() {
   local i
   for i in "${!_copied_to[@]}"; do
     if [[ "${_copied_from[i]}" -ef "$_ci_dir" ]]; then _ci_dir="${_copied_to[i]}"; return 0; fi
+  done
+}
+
+# _launch_copies_over, after _binds_sure: has the library put on record which folders of the copies this
+# container has something mounted over: Docker Desktop on a Mac gives those a new change time, by
+# which a set would count as changed (copies-lib.sh: `_copies_mounted_over()`).
+_launch_copies_over() {
+  local i
+  [[ "$OSTYPE" == darwin* && -n "$_launch_set" ]] || return 0
+  # (What is mounted elsewhere is no folder in the copy, and stays out.)
+  for i in "${!_copied_to[@]}"; do
+    copies_record_over "$_launch_set" "${_copied_to[i]##*/}" "${_bound_at[@]#"${_copied_at[i]}/"}"
   done
 }
 

@@ -1584,6 +1584,33 @@ sandbox-common.sh:logic-flip:930b69cc74a80f31e93426cede3915430535998d
     anything. The variables set and the warnings are the same either way, in
     any locale: no character class decides either test.
 
+GROUP: sandbox-common.sh — the container that stands for a claim: what says the same either way
+sandbox-common.sh:logic-flip:03f673b0f2d5f927665a402b5953debea09ff15b
+sandbox-common.sh:logic-flip:34dbeb3e89712e47cfd07113a8f531ad6eb53528
+    …; then _base_says[$1]="$e"; { exec {r}<&-; } 2>/dev/null || true; fi       (_base_hold)
+      ! _base_lives "$1" || kill -KILL "$pid" 2>/dev/null || true            (_base_let_go)
+  damaged:  the last `||` becomes `&&`. The other operators of both lines are KILLED.
+  EQUIVALENT: only the status of the line is another one, and only where the pipe is closed already,
+    or the client is gone. Another command stands behind each, so nobody reads it, and set -e does
+    not end a script at a command that is not the last of its list, nor at the `if` around it
+    (tried with bash 5.1, 5.2 and 5.3).
+
+GROUP: sandbox-common.sh — the container that stands for a claim: disown finds its job
+sandbox-common.sh:logic-flip:298289fef7f7ecc7347bfe2d75b3b83dbc3991ee
+    disown "${_base_pids[$1]}" 2>/dev/null || true                          (_base_hold)
+  damaged:  `||` becomes `&&`.
+  EQUIVALENT: the job is that of the coproc a few lines above, and it leaves bash's list of jobs only by a
+    `wait` or a notice of its end, which no line in between brings. disown says 0 for one that has
+    ended meanwhile as well (tried with bash 5.1, 5.2 and 5.3, and by the case of a client that has
+    ended before all of it was noted), so `true` runs in both forms.
+
+GROUP: sandbox-common.sh — the container that stands for a claim: this home has an id, or none
+sandbox-common.sh:logic-flip:ae2b0aa8edd95517b50d654d5753fdaf71f4ebec
+    if owner="$(ai_containers_owner_known 2>/dev/null)" && [[ -n "$owner" ]]; then …       (_base_hold)
+  damaged:  `&&` becomes `||`. The other damage to the line is KILLED.
+  EQUIVALENT: ai_containers_owner_known prints an id and returns 0, or prints nothing and returns 1. So
+    both halves are true, or both are false.
+
 GROUP: sandbox-common.sh — the claim on a base volume: removals whose failure changes nothing
 sandbox-common.sh:logic-flip:d2e1c50c22b60a603449939b39122a4b5b3825d6
 sandbox-common.sh:logic-flip:b889a5971d33fc2825e734aeae9d728570b8e22b

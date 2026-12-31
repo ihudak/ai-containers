@@ -2723,10 +2723,12 @@ _fr_cover_job() {   # <target> <k> <oracle> <trace|gut|plain>
         tail -n +2 "$FR_CACHE/$target"; } > "$tree/$target" ;;
     gut) { head -n 1 "$FR_CACHE/$target"; printf 'exit 97\n'; } > "$tree/$target" ;;
   esac
-  # Its time is nobody's business: the first baseline may be writing its own now.
+  # Its time is nobody's business: the first baseline may be writing its own now. Its clock is a wide one: a
+  # runner of GitHub took 670 s for test-repo-destructive.sh beside three others (2026-12-31). At 480 s that
+  # one counted as red by itself, every mutant ran the whole set, and the job was cancelled at its limit.
   ( FR_RA_TIMES=""
     falsify_run_oracle "$tree" "$o" "$FR_SCRATCH/cov$k.log" \
-      "$(( $(fr_effective_timeout "$o") * 4 ))" "cov$k.$mode"
+      "$(( $(fr_effective_timeout "$o") * 10 ))" "cov$k.$mode"
     falsify_verdict "$FALSIFY_RC" "$FR_SCRATCH/cov$k.log" "$FALSIFY_TIMED_OUT"
     printf '%s\n' "$FALSIFY_VERDICT" > "$FR_SCRATCH/cov$k.verdict"
     fr_rm_tree "$tree"; rm -rf "$FR_SCRATCH/cov$k.log"* ) >/dev/null 2>&1 &

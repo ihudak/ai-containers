@@ -29,7 +29,7 @@
 #                the EXTRA_MOUNTS entry are in the manifest, with the ids the
 #                container sees.
 #   by times:    on a Mac the ids do not survive, but the time of a change does
-#                (Docker Desktop, where nobody has run this yet): a real launch
+#                (Docker Desktop): a real launch
 #                verifies (no NOTE). The crafted lists of times are tried on every
 #                host where such a time arrives.
 #   not:         a real launch comes up and NOTEs; a crafted mismatch is NOT
@@ -87,10 +87,16 @@ kept="$(it_scratch)/manifest.kept"
 export IT_KEEP_MANIFEST="$kept"
 launcher_up open "$grp/proj" || it_finish
 unset IT_KEEP_MANIFEST
-if docker exec "$IT_CID" stat -c '%d:%i' /run/ai-launcher >/dev/null 2>&1; then
+# By the container's own list of mounts: the launcher, which has ended by now, has removed the directory on the
+# host, and with Docker Desktop on a Mac nothing is found at such a mount any more (measured on 4.103.0).
+said="$(docker exec "$IT_CID" awk '$5 == "/run/ai-launcher" {print $6}' /proc/self/mountinfo 2>&1)"
+if [[ "$said" == ro || "$said" == ro,* ]]; then
   pass "a launch with launcher mounts carries the read-only verify mount"
 else
   fail "a launch with launcher mounts carries the read-only verify mount"
+  printf '     its options: %s\n     the container: %s\n' "$said" \
+    "$(docker inspect -f '{{.State.Status}}, exit {{.State.ExitCode}}, started {{.State.StartedAt}}, ended {{.State.FinishedAt}}' "$IT_CID" 2>&1)"
+  docker logs "$IT_CID" 2>&1 | tail -20 | sed 's/^/     /'
 fi
 # The host paths the launch mounts are in the manifest too, by where each way
 # ends: docker resolves a source again seconds after the launch judged it, and
@@ -115,8 +121,9 @@ elif [[ "$preserving" == 1 ]]; then
 else
   printf '     (the mounted host paths in the manifest are asserted only where ids survive a bind or the VM reports them; not here)\n'
 fi
-logs="$(docker logs "$IT_CID" 2>&1)"   # captured, not piped: see lib.sh
-noted=0; if grep -q 'does not preserve device/inode' <<<"$logs"; then noted=1; fi
+# Captured, not piped: see lib.sh. Of a container that is gone there is no log, and so no NOTE in it.
+logs="$(docker logs "$IT_CID" 2>&1)" || fail "the launch's log can be read: $logs"
+noted=0; if grep -q 'launcher mounts are not verified' <<<"$logs"; then noted=1; fi
 if [[ "$preserving" == 1 ]]; then
   [[ "$noted" == 0 ]] \
     && pass "the guard is active here: the launch verified its mounts (no NOTE)" \

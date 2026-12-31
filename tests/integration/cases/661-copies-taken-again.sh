@@ -110,7 +110,7 @@ enter --copy 1
 assert_same "--copy 1 has it all the same" 1 "$n"
 assert_said "$IT_LAUNCH_ERR" "in set 1, $added" "and the launch names what was added"
 does "git works in the submodule" "-C parts log -1 --format=%s"
-assert_same "whose settings and hooks this container cannot change" "no no" "$(agent_exec "$cid" "cd /workspace/shop-1/.git/modules/parts; { echo x >> config; } 2>/dev/null && printf 'yes ' || printf 'no '; { echo x > hooks/pre-commit; } 2>/dev/null && echo yes || echo no")"
+assert_same "whose settings and hooks this container cannot change" "no no" "$(agent_exec "$cid" "cd /workspace/shop-1/.git/modules/parts || exit; { echo x >> config; } 2>/dev/null && printf 'yes ' || printf 'no '; { echo x > hooks/pre-commit; } 2>/dev/null && echo yes || echo no")"
 launcher_leave "$cid"
 
 assert_originals_unchanged shop
