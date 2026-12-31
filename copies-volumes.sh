@@ -67,16 +67,20 @@ _copies_docker() {
   fi
   _copies_docker_id="${COPIES_OUT[0]}"
 }
+# _copies_volume_record <folder with the records of a set> <name>: volume.<name>, into _copies_text; 1 where
+# that is not there, cannot be read, or is no such line.
+_copies_volume_record() { _copies_read "$1/volume.$2" && [[ "$_copies_text" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+\ [A-Za-z0-9_.:-]+$ ]]; }
 # _copies_volume_state <n> <name>: sets COPIES_VOLUME, the volume on record. 0 where it is there,
 # in this Docker and with this home's label; 1 where it is gone from this Docker; 2 where nobody
 # can tell, with why in _copies_text.
-#   _copies_elsewhere is the Docker on record then, where another one answers here.
+#   _copies_elsewhere is the Docker on record then, where another one answers here; or ? where the
+# volume is not on record, and nobody can say which one it is.
 COPIES_VOLUME="" _copies_elsewhere=""
 _copies_volume_state() {
   local rc=0 in mine
   COPIES_VOLUME="" _copies_elsewhere=""
-  if ! _copies_read "$COPIES_PROJECT/.sets/$1/volume.$2" || [[ ! "$_copies_text" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+\ [A-Za-z0-9_.:-]+$ ]]; then
-    _copies_text="the volume that it is in is not on record"
+  if ! _copies_volume_record "$COPIES_PROJECT/.sets/$1" "$2"; then
+    _copies_elsewhere="?" _copies_text="the volume that it is in is not on record"
     return 2
   fi
   COPIES_VOLUME="${_copies_text% *}" in="${_copies_text#* }"
@@ -131,7 +135,7 @@ copies_volume_size() {
 
 # copies_where, copies_elsewhere: after copies_describe or copies_inspect, for the two tools that remove
 # sets. The first prints the names of the set's copies, with the volume of each that is in one; the
-# second, for each volume in another Docker, what a removal does with it, or nothing.
+# second, for each volume in another Docker, or not on record, what a removal does with it, or nothing.
 copies_where() {
   local name text=""
   for name in "${COPIES_NAMES[@]}"; do
@@ -147,6 +151,10 @@ copies_elsewhere() {
   local name text=""
   for name in "${COPIES_NAMES[@]}"; do
     [[ "${COPIES_IN_VOLUME[/$name]:-}" == elsewhere* ]] || continue
+    if [[ "${COPIES_IN_VOLUME[/$name]}" == *'?' ]]; then
+      text+="The volume of the copy $(_ac_term "$name") is not on record, so nobody can say which one it is. It stays, with what is in it. If it is in this Docker, ./copies.sh gc names it, with the command that removes it."$'\n'
+      continue
+    fi
     name="${COPIES_IN_VOLUME[/$name]#* }"
     text+="The volume ${name% *} is in the Docker ${name#* }, and stays there. Only what is on record here goes, and then nothing knows of it any more. If you have only switched to another Docker: with that one again, the set is as it was."$'\n'
   done
@@ -186,7 +194,7 @@ _copies_volume_gone() {
   local state=0 recs="${COPIES_PROJECT:?}/.sets/${1:?}"
   _copies_volume_state "$1" "$2" || state=$?
   if (( state == 0 )); then copies_run 60 docker volume rm "$COPIES_VOLUME" || return 1
-  elif (( state == 2 )); then return 1; fi
+  elif (( state == 2 )) && [[ "$_copies_elsewhere" != "?" ]]; then return 1; fi
   _copies_away "$recs/container/$2" || return 1
   _copies_forget "$1" "$2"
   # That one last: without it, what is left here would look like a copy whose record is lost.
@@ -199,48 +207,62 @@ _copies_volumes_half() {
 }
 # _copies_volumes_tidy <n>, of a set that this launch holds: removes each half copy.
 _copies_volumes_tidy() {
-  local rec name state
+  local rec name state volume
   for rec in "${COPIES_PROJECT:?}/.sets/${1:?}"/volume.*; do
     name="${rec##*/volume.}"
     [[ ( -e "$rec" || -L "$rec" ) && ! -e "${rec%/*}/original.$name" && ! -L "${rec%/*}/original.$name" ]] && _copies_named "$name" || continue
     state=0; _copies_volume_state "$1" "$name" || state=$?
     # A whole copy whose record is lost stays, with what is in it, for as long as it is there.
     (( state == 1 )) || _copies_volumes_half "${rec%/*}" "$name" || continue
-    if ! _copies_volume_gone "$1" "$name"; then _copies_say "set $1: half a copy of $(_ac_term "$name") is left in a Docker volume, and could not be removed (${COPIES_VOLUME:-its name is not on record})"
-    elif (( state == 0 )); then _copies_say "set $1: half a copy of $(_ac_term "$name"), left by a launch that was stopped, is removed"; fi
+    if ! _copies_volume_gone "$1" "$name"; then _copies_say "set $1: half a copy of $(_ac_term "$name") is left in a Docker volume, and could not be removed ($COPIES_VOLUME)"
+    elif (( state != 1 )); then
+      volume=""; (( state == 0 )) || volume=", but for its volume, which is not on record. ./copies.sh gc names it"
+      _copies_say "set $1: half a copy of $(_ac_term "$name"), left by a launch that was stopped, is removed$volume"
+    fi
   done
   _copies_volumes_mark "$1"
 }
 # _copies_volumes_lost <n>, after _copies_list: a record for each volume of the set that is neither a
 # listed copy's nor half a copy's, since original.<name> is lost, or cannot be read. Their names
 # go into _copies_lost. It does not ask docker.
+#   volume.<name> can be lost with it. Then path.<name> or made.<name> tells that there was a copy; and where
+# folder.<name> is not there, nor a folder, it was in a volume.
 _copies_lost=()
 _copies_volumes_lost() {
-  local rec name i volume
+  local rec name i volume recs="$COPIES_PROJECT/.sets/$1"
+  local -A listed=()
   _copies_lost=()
-  for rec in "$COPIES_PROJECT/.sets/$1"/volume.*; do
+  for i in "${!_copies_names[@]}"; do listed[/${_copies_names[i]}]="${_copies_volumes[i]:-folder}"; done
+  for rec in "$recs"/volume.* "$recs"/path.* "$recs"/made.*; do
     [[ -e "$rec" || -L "$rec" ]] || continue
-    name="${rec##*/volume.}"
-    for i in "${!_copies_names[@]}"; do [[ "${_copies_names[i]}" != "$name" || -z "${_copies_volumes[i]}" ]] || continue 2; done
-    [[ -e "${rec%/*}/original.$name" || -L "${rec%/*}/original.$name" ]] || ! _copies_volumes_half "${rec%/*}" "$name" || continue
-    volume=" is not on record either"; ! _copies_read "$rec" || volume=": $(copies_shown "${_copies_text% *}" 160)"
+    name="${rec##*/}"; name="${name#*.}"
+    if [[ "$rec" == "$recs"/volume.* ]]; then
+      [[ "${listed["/$name"]:-}" != 1 ]] || continue
+      [[ -e "$recs/original.$name" || -L "$recs/original.$name" ]] || ! _copies_volumes_half "$recs" "$name" || continue
+    else
+      [[ -z "${listed["/$name"]:-}" && ! -e "$recs/volume.$name" && ! -L "$recs/volume.$name" && ! -e "$recs/making.$name" && ! -e "$recs/folder.$name" ]] || continue
+      [[ ! -e "$COPIES_PROJECT/$1/$name" && ! -L "$COPIES_PROJECT/$1/$name" ]] && ! _copies_read "$recs/original.$name" || continue
+    fi
+    listed["/$name"]="lost"
+    volume=" is not on record either"; ! _copies_volume_record "$recs" "$name" || volume=": $(copies_shown "${_copies_text% *}" 160)"
     _copies_lost+=("$name")
     _copies_unread "$(copies_shown "$name")" "its record is lost, or cannot be read. Its Docker volume$volume"
   done
 }
-# _copies_volumes_any <n>, after _copies_list: whether the set has a copy in a volume, or half of one,
-# also where the volume is not on record.
+# _copies_volumes_any <n>, after _copies_list and _copies_volumes_lost: whether the set has a copy in a
+# volume, or half of one, also where the volume is not on record.
 _copies_volumes_any() {
   local rec
-  ! _copies_in_volumes || return 0
+  ! _copies_in_volumes && (( ${#_copies_lost[@]} == 0 )) || return 0
   for rec in "$COPIES_PROJECT/.sets/$1"/volume.*; do [[ ! -e "$rec" && ! -L "$rec" ]] || return 0; done
   return 1
 }
 # _copies_volumes_mark <n>: takes the file for older launchers away where the set has none any more.
 _copies_volumes_mark() {
   local file="${COPIES_PROJECT:?}/${1:?}/$_copies_volumes_file"
+  local -a _copies_found=()                                  # what _copies_volumes_lost adds to it is not asked for
   [[ ! -L "$COPIES_PROJECT/$1" ]] || return 1
-  _copies_list "$1"
+  _copies_list "$1"; _copies_volumes_lost "$1"
   _copies_volumes_any "$1" || [[ ! -f "$file" || -L "$file" ]] || rm -f -- "${file:?}"
 }
 _copies_volumes_text='A copy of this set is in a Docker volume, not in this folder.
@@ -405,7 +427,7 @@ _copies_say_odd() {
   for one in "${_copies_added_gits[@]}"; do _copies_say "in the copy of $2 in set $1, $one. git can go by settings and hooks there that a container has written, also by itself, as when it fetches"; done
   (( ${#_copies_odd[@]} > 0 )) || return 0
   printf -v text '%s, ' "${_copies_odd[@]}"; text="${text%, }"; (( _copies_odd_more == 0 )) || text+=", and $_copies_odd_more more"
-  _copies_say "in the copy of $2 in set $1 there are folders that a container has made, and git goes by other settings than the copy's in: $text"
+  _copies_say "in the copy of $2 in set $1 there are folders that a container has made, or git there has written anew, and git goes by other settings than the copy's in: $text"
 }
 # _copies_marks <n> <list>: the labels of a container that works for set <n>: it is in use as long.
 _copies_marks() {
@@ -430,7 +452,9 @@ _copies_repo_over() {
   IFS=' ' read -r n name base <<< "$_copies_repo_making"
   _copies_repo_making=""
   _copies_unbox
-  if [[ -e "${COPIES_PROJECT:?}/.sets/$n/volume.$name" && ! -e "$COPIES_PROJECT/.sets/$n/original.$name" ]]; then
+  # Only what this launch was making. One that it has taken again can lose its record meanwhile.
+  if [[ -e "${COPIES_PROJECT:?}/.sets/$n/volume.$name" && ! -e "$COPIES_PROJECT/.sets/$n/original.$name" ]] \
+    && _copies_read "$COPIES_PROJECT/.sets/$n/making.$name" && [[ "$_copies_text" == "$_copies_me" ]]; then
     _copies_docker_id=""
     _copies_volume_gone "$n" "$name" || true
     _copies_volumes_mark "$n" || true
@@ -478,6 +502,7 @@ _copies_repo_make() {
       fi
       _copies_say_odd "$n" "$at"
       _copies_say_other "$n" "$at" "$other" "$name"
+      _copies_say_lost "$n" "$at" "another copy, $name"
       COPIES_NAME="$name"
       return 0
     fi
@@ -544,6 +569,7 @@ _copies_repo_make() {
     && _copies_put "$recs/original.$name" "$at" || { _copies_unrecorded; return 1; }
   rm -f -- "${recs:?}/making.$name" "${recs:?}/judged"
   _copies_say_other "$n" "$at" "$other" "$name"
+  _copies_say_lost "$n" "$at" "a new copy, $name"
   # shellcheck disable=SC2034  # for whoever launches
   COPIES_NAME="$name" COPIES_ADDED=1
 }
@@ -551,6 +577,18 @@ _copies_repo_make() {
 # another repository's before. Not by the addresses, which can have a password in them.
 _copies_say_other() {
   [[ -z "$3" ]] || _copies_say "set $1 also has a copy of another repository, which was called $2 before. That one stays, as $(_ac_term "$3"); this launch works in $(_ac_term "$4"). ./copies.sh list shows both"
+}
+# _copies_say_lost <n> <original> <the copy that the launch works in>: whoever goes back to a set by its
+# number wants the work in it, and that can be in a copy whose record is lost. By its name it is known.
+_copies_say_lost() {
+  local name volume
+  local -a _copies_found=()                                  # as above
+  _copies_list "$1"; _copies_volumes_lost "$1"
+  for name in "${_copies_lost[@]}"; do
+    [[ "$name" == "${2#@}" || "$name" == "$(LC_ALL=C workcopy_tag "$2")" ]] || continue
+    volume="a Docker volume that is not on record,"; ! _copies_volume_record "$COPIES_PROJECT/.sets/$1" "$name" || volume="the Docker volume $(copies_shown "${_copies_text% *}" 160),"
+    _copies_say "set $1 has one more copy of $2, but its record is lost, or cannot be read. It is in $volume and stays there with what is in it. This launch works in $(_ac_term "$3"). ./copies.sh list shows both"
+  done
 }
 
 # copies_settings <n> <name>: sets COPIES_SETTINGS: a path on this computer, and the place below the
@@ -580,25 +618,30 @@ copies_settings() {
 # _copies_volumes_drop <n> [--elsewhere], of a set that this launch holds, before any of its folders
 # goes: removes its volumes, each with what is on record of it. 1 where one stays, which it says; the
 # set is as it was then, but for a volume that is gone already.
-#   With --elsewhere what is on record goes, too, of a volume in another Docker. Only where somebody
-# was asked about that: a Docker that is merely switched to another context looks the same.
+#   With --elsewhere what is on record goes, too, of a volume in another Docker, or of one that is not on
+# record. Only where somebody was asked about that: a Docker that is merely switched to another
+# context looks the same. Of half a copy it goes in any case, since no container ever had that.
 _copies_volumes_drop() {
   local n="$1" recs="${COPIES_PROJECT:?}/.sets/${1:?}" i name state line
-  local -a names=()
-  local -A listed=()
+  local -a names=() _copies_found=()
+  local -A listed=() may=()
   _copies_docker_id=""
   _copies_list "$n"
   for i in "${!_copies_names[@]}"; do [[ -z "${_copies_volumes[i]}" ]] || { names+=("${_copies_names[i]}"); listed[/${_copies_names[i]}]=1; }; done
-  # And those whose record is lost: they were named before the question (_copies_volumes_lost).
+  # And those whose record is lost: they were named before the question.
+  _copies_volumes_lost "$n"
+  names+=("${_copies_lost[@]}")
+  for name in "${names[@]}"; do may["/$name"]="${2:-}"; done
   for i in "$recs"/volume.*; do
-    [[ ( -e "$i" || -L "$i" ) && -z "${listed["/${i##*/volume.}"]:-}" ]] || continue
-    names+=("${i##*/volume.}")
+    name="${i##*/volume.}"
+    [[ ( -e "$i" || -L "$i" ) && -z "${may["/$name"]+x}" ]] || continue
+    names+=("$name") may["/$name"]=half
   done
   # All that can be asked before, or half a set would be gone.
   for name in "${names[@]}"; do
     state=0; _copies_volume_state "$n" "$name" || state=$?
     if (( state == 2 )); then
-      [[ -n "${2:-}" && -n "$_copies_elsewhere" ]] && continue
+      [[ -n "${may["/$name"]}" && -n "$_copies_elsewhere" ]] && continue
       _copies_error "set $n cannot be removed: of its copy $(_ac_term "$name"), $(_ac_term "$_copies_text")"
       return 1
     fi
@@ -614,7 +657,7 @@ _copies_volumes_drop() {
   for name in "${names[@]}"; do
     state=0; _copies_volume_state "$n" "$name" || state=$?
     # Docker can fall silent meanwhile, and that is no volume in another one.
-    if (( state == 2 )) && [[ -z "${2:-}" || -z "$_copies_elsewhere" ]]; then
+    if (( state == 2 )) && [[ -z "${may["/$name"]}" || -z "$_copies_elsewhere" ]]; then
       _copies_error "set $n cannot be removed whole: of its copy $(_ac_term "$name"), $(_ac_term "$_copies_text")"
       return 1
     fi
@@ -627,7 +670,8 @@ _copies_volumes_drop() {
       rm -f -- "${recs:?}/original.$name"
     fi
     if (( state == 2 )); then
-      _copies_say "the volume $COPIES_VOLUME stays in the Docker $_copies_elsewhere, and nothing here knows of it any more"
+      if [[ "$_copies_elsewhere" == "?" ]]; then _copies_say "the volume of the copy $(_ac_term "$name") is not on record, and stays. ./copies.sh gc names it, if it is in this Docker"
+      else _copies_say "the volume $COPIES_VOLUME stays in the Docker $_copies_elsewhere, and nothing here knows of it any more"; fi
       _copies_away "$recs/container/$name" || true
       _copies_forget "$n" "$name"
       rm -f -- "${recs:?}/source.$name" "${recs:?}/volume.$name" && rm -f -- "${recs:?}/making.$name"
@@ -651,7 +695,8 @@ _copies_seccomp_file() {
 # ── Which there are ──────────────────────────────────────────────────────────
 
 # copies_volumes_of <repository>, or with "" of all: sets COPIES_VOLUMES, five entries for each copy
-# in a volume of this home, in any project: the volume, the set, the project's launcher directory,
+# in a volume of this home, in any project: the volume, the set, the project's launcher directory
+# (or, where that is not on record, the folder of its copies, and 2),
 # the id of its Docker, and known; or lost, for a volume of this Docker that no record names, with
 # no set and no directory; or away, where the folder with the records cannot be read or is not
 # there, with that folder in the place of the directory. 2 where the list may lack some: docker did
@@ -664,7 +709,7 @@ COPIES_VOLUMES=() _copies_volumes_told=""
 copies_volumes_of() {
   local rc=0 mine line dir project launcher rec name n volume from said=""
   local -a there=() dirs=()
-  local -A named=() seen=() repos=()
+  local -A named=() seen=() labelled=()
   COPIES_VOLUMES=() _copies_docker_id="" _copies_volumes_told=1
   mine="$(ai_containers_owner_known)" || mine=""
   if [[ -n "$mine" ]]; then
@@ -678,7 +723,7 @@ copies_volumes_of() {
     [[ -f "$copies_dirs_file" && ! -L "$copies_dirs_file" ]] && { mapfile -t -n 1001 dirs < "$copies_dirs_file"; } 2>/dev/null || rc=2
     (( ${#dirs[@]} <= 1000 )) || rc=2
   fi
-  for line in "${there[@]}"; do dirs+=("${line#*|*|}"); said="${line#*|}"; repos["/${line%%|*}"]="${said%%|*}"; done
+  for line in "${there[@]}"; do dirs+=("${line#*|*|}"); said="${line#*|}"; labelled["/${line%%|*}"]="${said%%|*}"; done
   for dir in "${dirs[@]}"; do
     [[ -n "$dir" && -z "${seen["/$dir"]:-}" ]] || continue
     seen["/$dir"]="read"
@@ -686,15 +731,18 @@ copies_volumes_of() {
     for project in "$dir"/*/.sets; do
       [[ -d "$project" && ! -L "$project" ]] || continue
       [[ -r "$project" && -x "$project" ]] || { rc=2; continue; }
-      _copies_read "$project/project" && launcher="$_copies_text" || continue
+      # Where it is not on record whose sets these are, their volumes are no less on record.
+      launcher=""; ! _copies_read "$project/project" || launcher="$_copies_text"
       for rec in "$project"/[1-9]*/volume.*; do
         [[ -e "$rec" || -L "$rec" ]] || continue
-        _copies_read "$rec" || { rc=2; continue; }
-        volume="${_copies_text% *}" from="${_copies_text#* }" name="${rec##*/volume.}" n="${rec%/*}"
+        [[ -n "$launcher" ]] || rc=2 launcher="${project%/.sets}"
+        name="${rec##*/volume.}" n="${rec%/*}"
+        _copies_volume_record "$n" "$name" || { rc=2; continue; }
+        volume="${_copies_text% *}" from="${_copies_text#* }"
         named["/$volume"]=1
         if _copies_read "${n:?}/original.$name" && [[ "$_copies_text" == @* ]]; then [[ -z "$1" || "$_copies_text" == "@$1" ]] || continue
         # One whose record is lost goes by the label that its volume has.
-        elif _copies_volumes_half "$n" "$name" || [[ -n "$1" && "${repos["/$volume"]:-}" != "$1" ]]; then continue; fi
+        elif _copies_volumes_half "$n" "$name" || [[ -n "$1" && "${labelled["/$volume"]:-}" != "$1" ]]; then continue; fi
         COPIES_VOLUMES+=("$volume" "${n##*/}" "$launcher" "$from" known)
       done
     done

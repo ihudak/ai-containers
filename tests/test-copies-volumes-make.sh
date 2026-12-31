@@ -108,6 +108,19 @@ other="${OUT#*|}"; other="${other%%|*}"
 says "source: and it is said which of the two the launch gets" "set 1 also has a copy of another repository, which was called @bookstore before. That one stays, as bookstore; this launch works in $other"
 ensure; is "source: the next launch gets that one again" "0|$other|" "${OUT%|*}"; says "source: and hears it again" "this launch works in $other"
 silent_on "source: no address is told, which can have a password in it" "example.invalid"
+# Whoever goes back to a set by its number wants the work that is in it.
+for how in 'rm' ': >'; do
+  made; eval "$how \"\$P/.sets/1/original.bookstore\""; ensure; other="${OUT#*|}"; other="${other%%|*}"
+  [[ "$OUT" == "0|bookstore"?*"|1|"* && "$(volumes)" == *"$name"* ]] && pass "lost: a copy whose record is lost stays, and the launch gets another one [$how]" || fail "lost: a copy whose record is lost stays, and the launch gets another one [$how]: $OUT, $(volumes) ($(said))"
+  is "lost: and it is said where the work is, and where the launch is not [$how]" "COPIES: set 1 has one more copy of @bookstore, but its record is lost, or cannot be read. It is in the Docker volume $name, and stays there with what is in it. This launch works in a new copy, $other. ./copies.sh list shows both " "$(said)"
+  ensure; is "lost: the next launch gets that one again [$how]" "0|$other|" "${OUT%|*}"; says "lost: and hears it again [$how]" "This launch works in another copy, $other. ./copies.sh list shows both"
+done
+made; rm "$P/.sets/1/original.bookstore"; : > "$P/.sets/1/volume.bookstore"; ensure; says "lost: and where the volume is not on record either" "It is in a Docker volume that is not on record, and stays there with what is in it."
+made; in_volume 1 lamps; rm "$P/.sets/1/original.lamps"; ensure; is "lost: nothing is said to a launch that works in another repository" "0|bookstore|" "${OUT%|*}"; silent_on "lost: nor of that one" "lamps"
+# A record can go while the copy is looked at that a launch takes again. Then its volume is none of this launch's making.
+made; printf 'b\n' >> "$V/a.txt"; g "$V" commit -qam x
+lib 'eval "$(declare -f _copies_volume_look | sed "1s/_copies_volume_look/_real_look/")"; _copies_volume_look() { _real_look "$@" || return; rm "$COPIES_PROJECT/.sets/1/original.bookstore"; }; copies_hold 1; '"$ENSURE"'; copies_release'
+is "taken_again: a copy whose record goes meanwhile keeps its volume, and what is on record of it" "$name $name this-docker" "$(volumes) $(cat "$P/.sets/1/volume.bookstore" 2>&1)"
 
 # ── What is said of a copy that another container worked in, and not changed ──
 
@@ -139,7 +152,7 @@ made; mkdir -p "$V/w.env" "$V/.git/worktrees/w" "$V/.git/worktrees/w"$'\n'; prin
 says "said: git takes all of it for the path, so it is none of the copy's own" "git goes by other settings than the copy's in: w.env"
 # A repository can have a bare one in it, for its tests. A container can put one anywhere, too.
 made; mkdir -p "$V/t/x.git"; git init -q --bare "$V/t/x.git"; printf '%s.000000000\n' "$(( $(date +%s) + 5 ))" > "$P/.sets/1/made.bookstore"; heard "a bare repository that came with it"; is "said: nothing of a bare repository that came with it" "" "$(said)"
-printf '1.000000000\n' > "$P/.sets/1/made.bookstore"; heard "one that a container has made, or changed"; says "said: one that a container has made, or changed" "git goes by other settings than the copy's in: t/x.git"
+printf '1.000000000\n' > "$P/.sets/1/made.bookstore"; heard "one that a container has made, or changed"; says "said: one that a container has made, or changed" "there are folders that a container has made, or git there has written anew, and git goes by other settings than the copy's in: t/x.git"
 
 # ── What goes over the copy, read-only ───────────────────────────────────────
 

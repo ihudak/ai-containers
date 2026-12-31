@@ -85,7 +85,8 @@ one thing, and free only when every copy in it is finished, wherever it lies.
 | What a launch finds | What it means |
 |---|---|
 | `volume.<name>` without `original.<name>`, and `making.<name>` with a process that is gone | half a copy: it is removed |
-| `volume.<name>` without `making.<name>`, and `original.<name>` lost or not to be read | the set is in use: there can be work in it, and only `rm`, after its question, removes it |
+| `volume.<name>` without `making.<name>`, and `original.<name>` lost or not to be read | the set is in use: there can be work in it, and only `rm`, after its question, removes it. A launch that takes the set by its number gets a new copy, and says where that one is |
+| `volume.<name>` lost or not to be read, also with `original.<name>` (then `path.<name>` or `made.<name>` tells of the copy) | the set is in use. `rm`, after a question that says so, removes what is on record; the volume stays, and `copies.sh gc` names it |
 | the volume is not there, in the same Docker | somebody removed it. The launch says that its work is lost, and makes the copy anew |
 | the record names another Docker (Colima and Docker Desktop, a context, `DOCKER_HOST`) | nobody can tell from here: the set is left alone |
 | Docker gives no clear answer | the set is in use |

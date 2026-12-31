@@ -845,6 +845,16 @@ ok "  … and says so" has_line "$stays"
 asked "y" rm "$A"; rc="$ASKED"
 ok "rm with a yes to that removes what is on record, and leaves the volume" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -f "$3/data/file" ]' _ "$rc" "$D" "$VOLS/$VOL"
 ok "  … said before the question" has_line "$stays"
+# and so does one that is not on record
+setproj; mksetvol "$A" 3 app; : > "$D/.sets/3/volume.app"
+rmrun "$A" --yes; rc=$?
+ok "rm --yes removes nothing where a volume is not on record" bash -c '[ "$1" = 1 ] && [ -d "$2" ]' _ "$rc" "$VOLS/$VOL"
+ok "  … nothing at all" kept_all
+stays="The volume of the copy app is not on record, so nobody can say which one it is. It stays, with what is in it. If it is in this Docker, ./copies.sh gc names it, with the command that removes it."
+ok "  … and says so" has_line "$stays"
+asked "y" rm "$A"; rc="$ASKED"
+ok "rm with a yes to that removes the project, and leaves the volume" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -f "$3/data/file" ]' _ "$rc" "$D" "$VOLS/$VOL"
+ok "  … said before the question" has_line "$stays"
 
 # e. a folder that lost its owner
 setproj; work3; : > "$D/.sets/project"
