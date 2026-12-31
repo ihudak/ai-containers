@@ -401,10 +401,11 @@ directory.
   to another one there, the next `sync` copied that one into the volume, whatever it
   was, and the containers got it. Now nothing is copied then, and the message says
   what stands in the way; with `--all`, the other repositories are synced all the same.
-  Right before the copying, the folder that Docker shows is compared once more: on a Mac
-  by when it was made, to the nanosecond, which was tried with Colima. If your Docker
-  does not pass that on, and another folder takes the place while `sync` copies, the
-  volume is removed, with a message, and the next `sync` makes it new.
+  Right before the copying, the folder that Docker shows is compared once more: by its
+  number, or on a Mac with Colima by when it was made, to the nanosecond. Case
+  `641-sync-knows-the-folder` covers it, tried on a Mac with Colima and with Docker
+  Desktop. If your Docker passes on neither, and another folder takes the place while
+  `sync` copies, the volume is removed, with a message, and the next `sync` makes it new.
   This was so in every release so far. To have it, update this repository and run
   `./sync-to-projects.sh`. *Did a container of yours have write access to a folder above
   such a repository?* Then look at what is in its volume, or make it new with

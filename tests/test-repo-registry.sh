@@ -866,18 +866,23 @@ else
   printf '#!/bin/sh\n# As in the seed image: stat -c alone.\ncase "$2 $3" in "%%.9W "*/src) [ -z "$SRC_BORN" ] || { echo "$SRC_BORN"; exit; } ;; esac\nexec "%s" "$@"\n' "$(type -P gstat || type -P stat)" > "$SP/stat"; chmod +x "$SP/stat"; rm "$SP/bin/stat"; mv "$SP/stat" "$SP/bin/stat"
   if ! PATH="$SP/bin" stat -c '%d %i' / >/dev/null 2>&1; then printf 'SKIP: the look at /src, with no stat like that of the seed image here\n'
   else
-    # When a folder was made tells it too, where the numbers are others inside, as on a Mac.
+    # When a folder was made tells it too, where the numbers are others inside, as on a Mac with Colima; and its
+    # inode alone, where nothing else is the same, as with Docker Desktop there ("inode": with another device).
     born() { PATH="$SP/bin" stat -c %.9W "$1" 2>/dev/null; }
-    hows=("the one that was looked at|same|same|0|copied|||" "another one|same|1 2|94||another folder||" "one that nobody can tell|1 2|1 2|0|copied|||"
-      "one that nobody can tell, with other times inside|1 2|1 2|0|copied||1.000000001|1.000000001" "  … with none for the source|1 2|1 2|0|copied||same|")
+    hows=("the one that was looked at|same|same|0|copied|||" "another one|same|1 2|94||another folder||" "another one, with the same inode on another disk|same|inode|94||another folder||" "one that nobody can tell|1 2|1 2|0|copied|||"
+      "one that nobody can tell, with other times inside|1 2|1 2|0|copied||1.000000001|1.000000001" "  … with none for the source|1 2|1 2|0|copied||same|"
+      "the one that was looked at, by its inode alone|inode|inode|0|copied|||" "another one, by its inode alone|inode|1 2|94||another folder||"
+      "the one that was looked at, by its inode where such times are others inside|inode|inode|0|copied||1.000000001|1.000000001")
     if [[ "$(born "$SP/own")" =~ ^[1-9][0-9]*\.[0-9]{9}$ ]]; then
       hows+=("the one that was looked at, by when it was made|1 2|1 2|0|copied||same|same" "another one, by when it was made|1 2|1 2|94||another folder|same|1.000000001"
+        "another one, by when it was made, though its inode is the same|inode|inode|94||another folder|same|1.000000001"
         "one that was made at a whole second, as far as anybody can say|1 2|1 2|0|copied||same|978307260.000000000")
     else printf 'SKIP: the look at /src by when a folder was made (no such time here: %s)\n' "$(born "$SP/own")"; fi
     for how in "${hows[@]}"; do
       IFS='|' read -r what own src want copied says oborn sborn <<< "$how"
       B="$SP/p6"; rm -rf "$B"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"
       [[ "$own" != same ]] || own="$same_own"; [[ "$src" != same ]] || src="$(PATH="$SP/bin" stat -c '%d %i' "$B/src")"
+      [[ "$own" != inode ]] || own="0 ${same_own#* }"; [[ "$src" != inode ]] || src="$(PATH="$SP/bin" stat -c '0 %i' "$B/src")"
       [[ "$oborn" != same ]] || oborn="$(born "$SP/own")"; [[ "$sborn" != same ]] || sborn="$(born "$B/src")"
       whole=""; [[ "$sborn" != *.000000000 ]] || whole="$sborn"
       SRC_BORN="$whole" AI_OWN_ID="$own" AI_SRC_ID="$src" AI_OWN_BORN="$oborn" AI_SRC_BORN="$sborn" sp_run "${sp_progs[4]//\/own/$SP/own}${sp_progs[0]}" "$B" "$SP/bin" 1000:1000

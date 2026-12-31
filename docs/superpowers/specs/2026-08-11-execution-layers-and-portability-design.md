@@ -392,7 +392,7 @@ investigation.
 
 ## Port
 
-Ported to `Dynatrace-Internal/mgd-ai-containers` as a parallel PR. The file list
+Ported to the Enterprise edition (`mgd-ai-containers`) as a parallel PR. The file list
 is derived from `git diff --name-only <merge-base>..HEAD`, never hand-written,
 and the byte-identity gate is built from that same derived list. `base/` layout
 applies to the engine scripts and `verify-on-host.sh`; `tests/` is at the repo

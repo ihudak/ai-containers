@@ -21,7 +21,7 @@
 - **shellcheck is a gate**, not advisory: `git ls-files '*.sh' | xargs shellcheck -S warning -e SC1091` must pass. Suppress structurally at the site with `# shellcheck disable=SCxxxx: reason`.
 - **`tests/layer-checks.conf` is the single registry** for hermetic checks. A new CI job or local check is added there, never as a fourth hand-maintained list.
 - Ledger entries are `<file>:<operator>:<sha1 of trimmed original line>` — **never** `file:line`.
-- Port everything to `Dynatrace-Internal/mgd-ai-containers` as a parallel PR, file list derived from `git diff --name-only`, never hand-written.
+- Port everything to the Enterprise edition (`mgd-ai-containers`) as a parallel PR, file list derived from `git diff --name-only`, never hand-written.
 
 ---
 
