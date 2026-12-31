@@ -76,7 +76,8 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 # $FAKE/sets        the same, asked for sets of copies: <label>|<owner>|<name>
 # $FAKE/asked       a script that runs once it has answered that
 # $FAKE/state       what `docker ps -a` says of the container; `running` once it is asked to
-#                   run one, but where $FAKE/slow is there. $FAKE/hangs: it does not answer
+#                   run one, but where $FAKE/slow is there. $FAKE/hangs: it does not answer.
+#                   $FAKE/detached: `docker run` ends with its session, and the container goes on
 # $FAKE/session     a script that runs while the container does, as its agent; its status is
 #                   the container's
 # $FAKE/looks       a line for each look at a set (copies_judge), written before
@@ -180,7 +181,7 @@ case "$1 ${2:-}" in
   'run -it')  shift; mounts "$@"; [[ -e "$FAKE/slow" ]] || echo running > "$FAKE/state"
               printf '%s\n' "$@" > "$FAKE/run.new"; mv "$FAKE/run.new" "$FAKE/run"
               rc=0; [[ ! -e "$FAKE/session" ]] || bash "$FAKE/session" || rc=$?
-              rm -f "$FAKE/state"                          # --rm
+              [[ -e "$FAKE/detached" ]] || rm -f "$FAKE/state"                          # --rm
               exit "$rc" ;;
   'run --rm') [[ "$*" != *:/src:ro* ]] || exit 0             # a working copy (:rwcopy) that is filled
               shift; echo look >> "$FAKE/looks"; look "$@" ;;
@@ -188,7 +189,7 @@ case "$1 ${2:-}" in
   'ps -a')    [[ "$*" == *'--filter name=^/'*-*'$ --format {{.State}}' ]] || bad "$@"
               echo asked >> "$FAKE/state-asked"
               [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
-              cat "$FAKE/state" 2>/dev/null ;;
+              cat "$FAKE/state" 2>/dev/null || true ;;     # none: no line, and no error, as the real one
   'ps --all') [[ "$*" == *label=ai-containers.judge* || "$*" == *label=ai-containers.copying* ]] || bad "$@" ;;   # looks and copyings that never ran: none
   'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
               else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
@@ -2067,6 +2068,16 @@ SESSION
   printf 'exit 125\n' > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted .. --copy 1
   is "locked: docker fails: nothing is" "125 " "$RC $(locks "$copy")"
+  # docker run has returned, and the container goes on: somebody left it with Ctrl-P Ctrl-Q, or the client was
+  # ended. Or nobody can say whether it does.
+  printf ':\n' > "$FAKE/session"; : > "$FAKE/detached"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: the container goes on when docker run has returned: they still are" "0 $all" "$RC $(locks "$copy")"
+  rm "$FAKE/detached"; rm -f "$FAKE/state"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: and the next launch of the set takes them off" "0 " "$RC $(locks "$copy")$(ls "$recs/locked" 2>/dev/null)"
+  : > "$FAKE/hangs"; launch SANDBOX_COPIES=on restricted .. --copy 1; rm "$FAKE/hangs"
+  is "locked: docker does not say whether the container goes on: they still are" "0 $all" "$RC $(locks "$copy")"
   printf ': > "%s/running"; exec sleep 20\n' "$FAKE" > "$FAKE/session"
   for signal in HUP TERM; do for state in exited running; do
     if start running SANDBOX_COPIES=on restricted .. --copy 1; then

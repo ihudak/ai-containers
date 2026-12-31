@@ -8312,15 +8312,16 @@ _copy_unlock_all() {
 # number for its name in ~/.ai-containers/.git-locks (with a dot: no container group can have that name). In it
 # is `file`, with the inodes of the file's folder and of the file, and its path, a NUL behind each; and beside
 # that one file for each launch that needs the lock, which has the launch's line of _seed_proc for its name and
-# holds the name of its container. The first launch locks the file, and the last one that leaves takes the lock
-# off. A file that is locked and not on record was locked by you, and is left alone.
+# holds the name of its container and the id of the Docker that has it, where that said one. The first launch
+# locks the file, and the last one that leaves takes the lock off. A file that is locked and not on record was
+# locked by you, and is left alone.
 #   The record comes before the lock and goes after it: so what a launch has locked is on record at every moment,
 # also where the launch is killed. Whatever changes a record, with the lock that belongs to it, is done under
 # /usr/bin/lockf on .git-locks/.lock, by one process at a time; the kernel gives that back when the process
 # ends, however it ends.
 #   A launch counts for as long as its process lives or docker says that its container runs; where docker does
-# not answer it counts as well. A lock that nobody needs any more is taken off by the next launch, of any project
-# and with the setting on or off (_git_locks_clean).
+# not answer, or another Docker does than the one on record, it counts as well. A lock that nobody needs any more
+# is taken off by the next launch, of any project and with the setting on or off (_git_locks_clean).
 _git_locks_dir="$ai_containers_root/.git-locks"
 _git_lock_me=""              # the name of this launch in there, for as long as it needs a lock
 
@@ -8346,7 +8347,7 @@ _git_locks_here() {
     && read -r i _gl_flags < <(/usr/bin/stat -f '%i %Sf' -- "$n") || return 1
   _gl_now="${_hold_id#* } $i" _gl_flags=",$_gl_flags,"
 }
-# _git_locks_on <file> <device inode of its folder> <its record> <the inodes in there> <launch> <container>: puts
+# _git_locks_on <file> <device inode of its folder> <its record> <the inodes in there> <launch> <its container>: puts
 # the launch on record and locks the file, for a subshell. Says + and the file's line of _launcher_times; or =
 # where you have locked it; or - and why it is not locked.
 _git_locks_on() {
@@ -8362,8 +8363,9 @@ _git_locks_on() {
   fi
   printf '+%s' "$(_launcher_times "$n")"
 }
-# _git_locks_join <launch> <container>: _git_locks_on for each file on stdin, given as its path and the device and
-# inode of its folder or nothing, a NUL behind each. Its answers, a NUL behind each.
+# _git_locks_join <launch> <its container: name and Docker, a blank between>: _git_locks_on for each file on stdin,
+# given as its path and the device and inode of its folder or nothing, a NUL behind each. Its answers, a NUL
+# behind each.
 _git_locks_join() {
   local f id r last=0
   local -A on_record=()
@@ -8424,7 +8426,9 @@ _git_lock() {
     why="nothing can be recorded in $_git_locks_dir"
   elif _git_lock_me="$(_seed_proc "$$")"; [[ -z "$_git_lock_me" ]]; then why="the system does not say when this launch began"
   else
-    LC_ALL=C mapfile -d '' -t out < <(printf '%s\0' "${all[@]}" | _git_locks_alone _git_locks_join "$_git_lock_me" "$_run_name")
+    # Without an id the container is known by its name alone.
+    _copies_docker_id=""; ! declare -F _copies_docker >/dev/null || _copies_docker || true
+    LC_ALL=C mapfile -d '' -t out < <(printf '%s\0' "${all[@]}" | _git_locks_alone _git_locks_join "$_git_lock_me" "$_run_name $_copies_docker_id")
     for i in "${!out[@]}"; do
       case "${out[i]}" in
         # As in _copy_lock. Also of a file that another launch had locked, which can have been a moment ago.
@@ -8447,27 +8451,64 @@ _git_lock() {
   printf '      There it is as without the lock: a container can write them past its read-only mounts, and what\n' >&2
   printf '      it changed is put back when it has ended. Until then, run no git there on your computer.\n' >&2
 }
-# _git_launch_over <its file in a record>: whether that launch needs the lock no more. 1 as well where docker does
-# not answer, which it is then not asked again (silent).
+# _container_goes_on <name>: 0 where docker says that this container runs, 1 where it has none that does, 2 where
+# it does not answer.
+_container_goes_on() {
+  local state
+  copies_run 5 docker ps -a --filter "name=^/$1\$" --format '{{.State}}' || return 2
+  for state in ${COPIES_OUT[@]+"${COPIES_OUT[@]}"}; do
+    case "$state" in running|paused|restarting) return 0 ;; esac
+  done
+  return 1
+}
+# _git_launch_over <its file in a record>: 0 where that launch needs the lock no more. 1 as well where docker does
+# not answer, which it is then not asked again (silent). 2 where its container is in another Docker than the one
+# that answers: that one knows nothing of it.
 _git_launch_over() {
-  local box="" state
+  local box="" in="" rc=0
   ! _copies_alive "${1##*/}" || return 1
-  { IFS= read -r box || true; } 2>/dev/null < "$1" || true
+  { read -r box in || true; } 2>/dev/null < "$1" || true
   # Killed before it had written that, and so before there was a container.
   [[ -n "$box" ]] || return 0
-  [[ -z "$silent" ]] && copies_run 5 docker ps -a --filter "name=^/$box\$" --format '{{.State}}' || { silent=1; return 1; }
-  for state in ${COPIES_OUT[@]+"${COPIES_OUT[@]}"}; do
-    case "$state" in running|paused|restarting) return 1 ;; esac
+  [[ -z "$silent" ]] || return 1
+  if [[ -n "$in" ]]; then
+    declare -F _copies_docker >/dev/null && _copies_docker || { silent=1; return 1; }
+    [[ "$in" == "$_copies_docker_id" ]] || return 2
+  fi
+  _container_goes_on "$box" || rc=$?
+  (( rc < 2 )) || silent=1
+  (( rc == 1 ))
+}
+# _git_locks_elsewhere <file of a launch in a record>, where its container is in another Docker: names what is still
+# locked for it, and the way out. 1 where nothing is, since you have taken the locks off by hand.
+_git_locks_elsewhere() {
+  local r i f box in flags more="" q=""
+  local -a where=()
+  local -A seen=()
+  { read -r box in || true; } 2>/dev/null < "$1" || true
+  for r in "$_git_locks_dir"/[1-9]*/"${1##*/}"; do
+    { LC_ALL=C IFS= read -r -d '' i && LC_ALL=C IFS= read -r -d '' f; } 2>/dev/null < "${r%/*}/file" || continue
+    flags="$(/usr/bin/stat -f %Sf -- "$f" 2>/dev/null)" || flags=""
+    [[ ",$flags," == *,uchg,* ]] || continue
+    case "$f" in */.git/*) f="${f%/.git/*}/.git" ;; */.git) ;; *) f="${f%/*}" ;; esac
+    [[ -z "${seen["=$f"]:-}" ]] || continue
+    seen["=$f"]=1; where+=("$f"); q+=" $(_q "$f")"
   done
+  (( ${#where[@]} > 0 )) || return 1
+  (( ${#where[@]} == 1 )) || more=" and $(( ${#where[@]} - 1 )) more"
+  printf 'NOTE: git'\''s settings stay locked in %s%s: the container %s is in the Docker %s, and another one answers here.\n' \
+    "$(_term "${where[0]}")" "$more" "$(_term "$box")" "$(_term "$in")" >&2
+  printf '      If it has ended: chflags -R nouchg%s\n' "$q" >&2
 }
 # _git_locks_clean [<launch>]: takes the locks off that nobody needs any more, and those that this one needed alone.
 # At the start of each launch, before it looks at any file there, and at its end. Costs nothing where nothing
 # was ever locked.
 _git_locks_clean() {
-  local r h any need="" silent=""
+  local r h any rc need="" silent=""
   local -a over=() left=()
   local -A seen=()
   [[ -d "$_git_locks_dir" && ! -L "$_git_locks_dir" && "$OSTYPE" == darwin* ]] && declare -F copies_run >/dev/null || return 0
+  _copies_docker_id=""
   for r in "$_git_locks_dir"/[1-9]*; do
     [[ -d "$r" ]] || continue
     any=""
@@ -8476,7 +8517,10 @@ _git_locks_clean() {
       any=1
       [[ -z "${seen["=${h##*/}"]:-}" ]] || continue
       seen["=${h##*/}"]=1
-      if [[ "${h##*/}" == "${1:-}" ]] || _git_launch_over "$h"; then need=1; over+=("${h##*/}"); fi
+      rc=0; [[ "${h##*/}" == "${1:-}" ]] || _git_launch_over "$h" || rc=$?
+      # Said once in a launch: at its start.
+      if (( rc == 2 )) && [[ -z "${1:-}" ]]; then _git_locks_elsewhere "$h" || rc=0; fi
+      if (( rc == 0 )); then need=1; over+=("${h##*/}"); fi
     done
     [[ -n "$any" ]] || need=1
   done
@@ -8501,6 +8545,15 @@ _git_locks_clean() {
 _git_unlock() {
   [[ -z "$_git_lock_me" ]] || _git_locks_clean "$_git_lock_me"
   _git_lock_me=""
+}
+# _locks_stay <container>: right after docker run, for the locks of the copies and these. It returns as well while
+# the container goes on: somebody left that with Ctrl-P Ctrl-Q, or the client was ended. Then, and where docker
+# does not say, the locks stay, and the next launch takes them off (for a copy: the next one of its set).
+_locks_stay() {
+  local rc=0
+  [[ -n "$_git_lock_me" || ${#_copy_locked[@]} -gt 0 ]] || return 0
+  _container_goes_on "$1" || rc=$?
+  (( rc == 1 )) || { _git_lock_me=""; _copy_locked=(); }
 }
 
 # _git_set_new <settings as they were> <as they are> <runs-out> [<goes-out>]: what in the second
@@ -11639,6 +11692,7 @@ run_container() {
     ${launcher_verify_flags[@]+"${launcher_verify_flags[@]}"} \
     -w "$workdir" \
     "$image_name" || _run_rc=$?
+  _locks_stay "$_run_name"
   _run_name=""
   _copy_unlock_all
   _git_unlock

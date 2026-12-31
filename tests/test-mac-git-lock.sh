@@ -21,7 +21,7 @@ ENGINE_DIR="$REPO_DIR"
 # shellcheck source=portability.sh
 source "$REPO_DIR/tests/portability.sh"
 
-cases=(setting elsewhere off on yours two ways_out killed killed_between still_runs silent links names one_at_a_time cannot group)
+cases=(setting elsewhere off on yours two ways_out killed killed_between still_runs detached silent another_docker links names one_at_a_time cannot group)
 if (( $# > 0 )); then cases=("$@"); fi
 
 fails=0
@@ -47,6 +47,8 @@ git config --file "$TMP/gitconfig" init.defaultBranch main
 # $FAKE/run            the arguments of the last `docker run`, one a line
 # $FAKE/state/<name>   what `docker ps -a` says of the container of that name; `running` while it runs
 # $FAKE/session        a script that runs while the container does, with its name; its status is the container's
+# $FAKE/detached       `docker run` ends with its session, and the container goes on, as after Ctrl-P Ctrl-Q
+# $FAKE/id             the id of this Docker; without it, it does not say one
 # $FAKE/hangs          docker does not answer when it is asked for a container
 # $FAKE/asked          a line for each time that it was
 # $FAKE/bad            calls that it refused
@@ -91,13 +93,14 @@ case "$1 ${2:-}" in
     printf '%s\n' "$@" > "$FAKE/run"
     echo running > "$FAKE/state/$name"
     [[ ! -e "$FAKE/session" ]] || bash "$FAKE/session" "$name" || rc=$?
-    rm -f "$FAKE/state/$name"                                      # --rm
+    [[ -e "$FAKE/detached" ]] || rm -f "$FAKE/state/$name"         # --rm
     exit "$rc" ;;
   'ps -a')
     name="$*"; name="${name#*name=^/}"; name="${name%%\$*}"
     printf '%s\n' "$name" >> "$FAKE/asked"
     [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
     cat "$FAKE/state/$name" 2>/dev/null; exit 0 ;;
+  'info --format') [[ "$3" != '{{.ID}}' ]] || cat "$FAKE/id" 2>/dev/null; exit 0 ;;
   'ps '*|'info '*|'context '*|'image inspect') ;;
   *) bad "a command nobody knows: $*" ;;
 esac
@@ -425,6 +428,58 @@ case_still_runs() {
   gone
   launch restricted ..
   is "still_runs: once the container is over, the next one takes it off" "0  0" "$RC $(locks) $(records)"
+}
+case_detached() {
+  # `docker run` returns while the container goes on: somebody left it with Ctrl-P Ctrl-Q, or the client was ended.
+  world; : > "$FAKE/detached"; printf ':\n' > "$FAKE/session"
+  launch SANDBOX_GIT_LOCK=on restricted ..
+  is "detached: docker run has returned, and the container goes on: so does the lock" "0 $ALL 3" "$RC $(locks) $(records)"
+  is "detached: docker was asked once" 1 "$(grep -c . "$FAKE/asked")"
+  silent_on "detached: nothing is said to be wrong" WARNING
+  launch restricted ..
+  is "detached: the next launch leaves it as long as that container runs" "0 $ALL" "$RC $(locks)"
+  gone; rm "$FAKE/detached"
+  launch restricted ..
+  is "detached: and then takes it off" "0  0" "$RC $(locks) $(records)"
+  : > "$FAKE/hangs"
+  launch SANDBOX_GIT_LOCK=on restricted ..
+  is "detached: docker does not say whether the container goes on: the lock stays" "0 $ALL 3" "$RC $(locks) $(records)"
+  rm "$FAKE/hangs"
+  launch restricted ..
+  is "detached: until it does" "0  0" "$RC $(locks) $(records)"
+}
+case_another_docker() {
+  # A container that ran in one Docker, and by now another one answers, which knows nothing of it.
+  local first how
+  world; echo docker:A > "$FAKE/id"
+  start SANDBOX_GIT_LOCK=on restricted .. || return
+  killed "$STARTED"; gone; first="$STARTED"; rm "$FAKE/session"; echo docker:B > "$FAKE/id"
+  for how in off on; do
+    launch SANDBOX_GIT_LOCK="$how" restricted ..
+    is "another_docker: another one answers than the one on record: the lock stays, and it is launched ($how)" "0 $ALL 3" "$RC $(locks) $(records)"
+    is "another_docker: each launch says so: the folder, the container, its Docker, and the way out ($how)" "1 1" \
+      "$(grep -cxF -e "NOTE: git's settings stay locked in $DEV/bookstore/.git: the container bookstore-$first is in the Docker docker:A, and another one answers here." "$ERR") $(grep -cxF -e "      If it has ended: chflags -R nouchg $DEV/bookstore/.git" "$ERR")"
+  done
+  : > "$FAKE/id"
+  launch restricted ..
+  is "another_docker: the one that answers does not say which one it is: the lock stays" "0 $ALL 3" "$RC $(locks) $(records)"
+  echo docker:A > "$FAKE/id"
+  launch restricted ..
+  is "another_docker: the one on record answers again, and has no such container: it goes" "0  0" "$RC $(locks) $(records)"
+  silent_on "another_docker: with no word" "stay locked"
+  # Taken off by hand, as the message says.
+  start SANDBOX_GIT_LOCK=on restricted .. || return
+  killed "$STARTED"; gone; rm "$FAKE/session"; echo docker:B > "$FAKE/id"
+  /usr/bin/chflags -R nouchg "$DEV/bookstore/.git"
+  launch restricted ..
+  is "another_docker: you took it off by hand: that is no more on record" "0  0" "$RC $(locks) $(records)"
+  silent_on "another_docker: nor spoken of" "stay locked"
+  # No id when it was locked: the name alone counts.
+  rm "$FAKE/id"
+  start SANDBOX_GIT_LOCK=on restricted .. || return
+  killed "$STARTED"; gone; rm "$FAKE/session"; echo docker:B > "$FAKE/id"
+  launch restricted ..
+  is "another_docker: without an id on record it goes by the name alone" "0  0" "$RC $(locks) $(records)"
 }
 case_silent() {
   world
