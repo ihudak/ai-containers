@@ -224,7 +224,7 @@ export PATH="$TMP/bin:$PATH"
 
 # Who is at a base: sandbox-common.sh has the two functions; here they write down that they were called.
 cat >> "$ENG/sandbox-common.sh" <<'EOS'
-repo_base_claim() { printf 'claim %s %s\n' "$1" "$2" >> "$FAKE/claims"; BASE_HOLDER="somebody else"; return "$(cat "$FAKE/claimed" 2>/dev/null || echo 0)"; }
+repo_base_claim() { printf 'claim %s %s\n' "$1" "$2" >> "$FAKE/claims"; [[ ! -e "$FAKE/at-claim" ]] || bash "$FAKE/at-claim"; BASE_HOLDER="somebody else"; return "$(cat "$FAKE/claimed" 2>/dev/null || echo 0)"; }
 repo_base_release() { printf 'release %s\n' "$1" >> "$FAKE/claims"; }
 EOS
 
@@ -240,6 +240,12 @@ for r in bookstore specs; do
   printf 'secret\n' > "$O/$r/local.env"
   "$ENG/copy-make.sh" --for-container="$TMP/for/$r" "$O/$r" "$TMP/template/$r" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
 done
+# shelf has a submodule, bookstore.
+git init -q --bare "$TMP/remote/shelf.git" && git init -q "$TMP/seed.shelf" || scaffold "git init"
+printf 'a\n' > "$TMP/seed.shelf/a.txt"; g "$TMP/seed.shelf" submodule --quiet add "$TMP/remote/bookstore.git" lib; g "$TMP/seed.shelf" add .; g "$TMP/seed.shelf" commit -qm one
+g "$TMP/seed.shelf" push -q "$TMP/remote/shelf.git" main; git clone -q --recurse-submodules "$TMP/remote/shelf.git" "$O/shelf" 2>"$TMP/g.out" || scaffold "git clone: $(cat "$TMP/g.out")"
+"$ENG/copy-make.sh" --for-container="$TMP/for/shelf" "$O/shelf" "$TMP/template/shelf" 2>"$TMP/g.out" || scaffold "copy-make.sh: $(cat "$TMP/g.out")"
+grep -qx modules/lib/config "$TMP/for/shelf/mounts" || scaffold "no submodule in the copy: $(cat "$TMP/for/shelf/mounts")"
 mkdir -p "$LAUNCHER"
 OWNER="$(bash -c 'source "$ENG/sandbox-common.sh"; ai_containers_owner_id')" && [[ "$OWNER" == sha256:* ]] || scaffold "no id of this home: $OWNER"
 
@@ -251,7 +257,7 @@ world() {   # a copies' folder with no set, and a Docker with no volume; P is th
   P="$SANDBOX_COPIES_DIR/shop"; own "$P"
   rm -f "$HOME/.ai-containers/copies-dirs.conf"; mkdir -p "$SANDBOX_COPIES_DIR"; printf '%s\n' "$SANDBOX_COPIES_DIR" > "$HOME/.ai-containers/copies-dirs.conf"
   mkdir -p "$P/.sets"; printf '%s\n' "$LAUNCHER" > "$P/.sets/project"
-  chmod -R u+rwX "$VOLS"; rm -rf "${VOLS:?}"/* "${WS:?}"/* "${FAKE:?}"/{silent,dies,during,tmp,planted,kill,keeps,after-ls,slow,slow.on,slow.off,claimed}
+  chmod -R u+rwX "$VOLS"; rm -rf "${VOLS:?}"/* "${WS:?}"/* "${FAKE:?}"/{silent,dies,during,tmp,planted,kill,keeps,after-ls,slow,slow.on,slow.off,claimed,at-claim}
   printf 'this-docker\n' > "$FAKE/id"
   : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/holders"; : > "$FAKE/looked"; : > "$FAKE/seen"; : > "$FAKE/ran"; : > "$FAKE/claims"
 }
@@ -261,14 +267,14 @@ in_base() {   # <repository> [<address>]: the volume that ./repo.sh add made of 
   printf '%s\n' "ai-containers.repo=$1" "ai-containers.type=git" "ai-containers.source=${2:-https://example.invalid/$1.git}" > "${B%/data}/labels"
 }
 in_folder() {   # <n> <repository>
-  mkdir -p "$P/$1" "$P/.sets/$1"
-  cp -Rp "$TMP/template/$2" "$P/$1/$2"
+  mkdir -p "$P/$1" "$P/.sets/$1/container"
+  cp -Rp "$TMP/template/$2" "$P/$1/$2"; cp -Rp "$TMP/for/$2" "$P/.sets/$1/container/$2"
   printf '%s\n' "$O/$2" > "$P/.sets/$1/original.$2"; printf '%s\n' "$WS/$2" > "$P/.sets/$1/path.$2"; moment > "$P/.sets/$1/made.$2"
 }
 in_volume() {   # <n> <repository>: V is its data then
   local v="ai-containers-copy-$2-w$WORLDS.$1"
-  mkdir -p "$P/$1" "$P/.sets/$1" "$VOLS/$v"; V="$VOLS/$v/data"
-  cp -Rp "$TMP/template/$2" "$V"
+  mkdir -p "$P/$1" "$P/.sets/$1/container" "$VOLS/$v"; V="$VOLS/$v/data"
+  cp -Rp "$TMP/template/$2" "$V"; cp -Rp "$TMP/for/$2" "$P/.sets/$1/container/$2"
   printf '%s\n' "ai-containers.copy=1" "ai-containers.repo=$2" "ai-containers.owner=$OWNER" "ai-containers.copies-dir=$SANDBOX_COPIES_DIR" > "$VOLS/$v/labels"
   printf '@%s\n' "$2" > "$P/.sets/$1/original.$2"; printf '%s this-docker\n' "$v" > "$P/.sets/$1/volume.$2"
   printf '%s\n' "$WS/$2" > "$P/.sets/$1/path.$2"; moment > "$P/.sets/$1/made.$2"

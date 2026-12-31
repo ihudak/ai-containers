@@ -71,7 +71,12 @@ none() {   # <what> <status> <what is said>
   silent_on "none: $1: nobody says that it would be shared" shared
 }
 world; in_base bookstore; rm -rf "$B/.git"; ensure; none "a base without a repository" 1 "there is no whole repository in the volume of @bookstore"
+says "none: and that what is in there has to be saved first" "Before you make it anew with ./repo.sh reset bookstore, save what containers have left in it and never pushed."
+silent_on "none: with no word of sync, which can take it along" "sync"
 world; in_base bookstore; git -C "$B" remote remove origin; ensure; none "a base without origin" 1 "@bookstore has no remote named origin"
+says "none: that all else can be there, and is to be saved" "save what containers have left in it and never pushed"
+world; in_base bookstore; printf 'rm -rf %q\n' "${B%/data}" > "$FAKE/at-claim"; ensure; none "a base that goes right before the claim" 1 "is not there any more, or docker does not say"
+is "none: a base that goes: docker makes no other one of its name" "" "$(names "$VOLS")"
 world; ensure; none "no base" 1 "the volume of @bookstore, ai-containers-repo-bookstore, is not there"
 world; in_base bookstore; echo 1 > "$FAKE/claimed"; ensure; none "somebody writes to the base" 1 "somebody else"
 is "none: somebody writes to the base: so nothing was started" "" "$(cat "$FAKE/ran")"
@@ -137,10 +142,16 @@ for how in 'rm -r hooks' 'rm config; ln -s /etc/passwd config' 'rm -r hooks; mkf
   made; settings "$ENSURE >/dev/null; ( cd \"\$COPIES_PROJECT/.sets/1/container/bookstore\"; $how );"; is "settings: not where one is not what it was [$how]" 1 "${OUT%%$'\n'*}"
   says "settings: which is said" "is not as it was made"
 done
-# A submodule that is not there any more gets nothing: docker would make its folder, as root.
-made; for x in a b; do mkdir -p "$V/.git/modules/$x" "$P/.sets/1/container/bookstore/modules/$x/hooks"; : > "$P/.sets/1/container/bookstore/modules/$x/config"; printf 'modules/%s/config\nmodules/%s/hooks\n' "$x" "$x" >> "$P/.sets/1/container/bookstore/mounts"; done
-rm -r "$V/.git/modules/b"; settings
-is "settings: those of a submodule that is there, and none of one that is gone" "modules/a/config modules/a/hooks modules/a/commondir modules/a/config.worktree" "$(sed -n '10,$p' <<< "$OUT" | awk 'NR % 2 == 0' | paste -sd ' ' -)"
-[[ ! -e "$V/.git/modules/b" ]] && pass "settings: nor is its folder made" || fail "settings: nor is its folder made"
+# Of a repository with a submodule: those of both, and each has to be where it was.
+shelf() { world; in_base shelf; ENSURE="${ENSURE//bookstore/shelf}" ensure; name="${OUT##*|}"; V="$VOLS/$name/data"; }
+again() { ENSURE="${ENSURE//bookstore/shelf}" ensure; }
+shelf; is "submodule: a repository with one is copied" "0|shelf|1" "${OUT%|*}"
+is "submodule: and it has its places to mount at" "./|0" "$(cat "$V/.git/modules/lib/commondir")|$(wc -c < "$V/.git/modules/lib/config.worktree" | tr -d ' ')"
+lib "copies_hold 1; ${ENSURE//bookstore/shelf} >/dev/null; copies_settings 1 shelf; printf '%s\\n' \"\${COPIES_SETTINGS[@]}\"; copies_release"
+is "submodule: its settings go over it as well" "config hooks commondir config.worktree modules/lib/config modules/lib/hooks modules/lib/commondir modules/lib/config.worktree" "$(awk 'NR % 2 == 0' <<< "$OUT" | paste -sd ' ' -)"
+for how in 'rm -r .git/modules/lib' 'mv .git/modules/lib .git/modules/lib2' 'mv .git/modules/lib .git/kept; ln -s ../kept .git/modules/lib' 'mv .git/modules .git/kept; ln -s kept .git/modules'; do
+  shelf; ( cd "$V" && eval "$how" ); again
+  is "submodule: where its git directory is not where it was, the launch ends [$how]" 1 "${OUT%%|*}"; says "submodule: which is said" ".git/modules/lib is not where it was when the copy was made"
+done
 
 finish

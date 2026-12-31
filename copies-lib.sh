@@ -1346,12 +1346,12 @@ while (( $# > 0 )); do
   [[ -z "$4" || ! -d "$4.own" ]] || hidden "$1" "$4" "$2" || break
   # A moment that is still to come, since the clock was set back, would hide what is new.
   since="$3"; [[ -n "$4" || -z "$since" ]] || (( ${since%.*} <= $(date +%s) )) || since=1
-  bash /copy-judge.sh "$2" ${4:+--walked "$4"} ${first:+"$first"} ${since:+--ignored "$since"} ${all:+--singles} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() } /^WORK/ { work = 1 } END { exit work }"
+  bash /copy-judge.sh "$2" ${4:+--walked "$4"} ${5:+--made-with "$5"} ${first:+"$first"} ${since:+--ignored "$since"} ${all:+--singles} 2>"$TMPDIR/err" | NAME="$1" awk "{ print ENVIRON[\"NAME\"] \"\t\" \$0; fflush() } /^WORK/ { work = 1 } END { exit work }"
   rc="${PIPESTATUS[*]}"
   tr -c "A-Za-z0-9._/\n-" "?" < "$TMPDIR/err" | cut -b 1-160 | while IFS= read -r line; do printf "\t%s\n" "$line"; done
   [[ -z "$first" || "$rc" == "0 0" ]] || break
   [[ -z "$all" || "$rc" != "0 "* ]] || printf "%s\tSINGLES\n" "$1"
-  shift 4
+  shift 5
 done'
 
 # _copies_into <file> <command>…: for copies_run, what the command says goes to the file. bash
@@ -1457,6 +1457,21 @@ _copies_own_look() {
     return 0
   done 2>/dev/null < "$lists/$2.own.later" || true
 }
+# _copies_places_there <n> <repository>, of a copy in a folder: whether each git directory that it was
+# made with is where it was, a folder behind folders. 0 as well for a copy from before that was on
+# record. Else 1, with which one in _copies_text.
+_copies_places_there() {
+  local list="$COPIES_PROJECT/.sets/$1/container/$2/mounts" line way rest
+  _copies_read "$list" || return 0
+  while IFS= read -r line; do
+    [[ "$line" == modules/*/config ]] || continue
+    way="$COPIES_PROJECT/$1/$2/.git" rest="${line%config}"
+    while [[ -n "$rest" ]]; do
+      way+="/${rest%%/*}" rest="${rest#*/}"
+      [[ -d "$way" && ! -L "$way" ]] || { _copies_text="its .git/${line%/config} is not where it was when the copy was made"; return 1; }
+    done
+  done <<< "$_copies_text"
+}
 _copies_look_by() {
   local lists="$1" until k=0; shift
   local n="$1" first="" ignored="" all="" volumes="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
@@ -1518,11 +1533,16 @@ _copies_look_by() {
         if [[ -n "$ignored" ]]; then
           since=1; if _copies_read "$COPIES_PROJECT/.sets/$n/made.$name" && _copies_is_moment "$_copies_text"; then since="$_copies_text"; fi
         fi
-        asked+=("$name" "$place" "$since" "") looked[$name]=1
+        # git goes by itself into each submodule, and a launch has settings for those alone that the copy
+        # was made with. Of a file that is not there copy-judge.sh says so.
+        if _copies_read "$COPIES_PROJECT/.sets/$n/container/$name/mounts"; then ( set -o noclobber; printf '%s\n' "$_copies_text" > "$lists/$k.made" ) 2>/dev/null || true; fi
+        asked+=("$name" "$place" "$since" "" "/walked/$k.made") looked[$name]=1 k=$(( k + 1 ))
         continue
       fi
       places[$place]=1
       docker_bind mounts "$COPIES_PROJECT/$n/$name" "$place" ro "The copy" || { _copies_not_looked "$n" "$name" "docker cannot be given its name"; rc=1; continue; }
+      # A launch refuses the set then (sandbox.sh: `_launch_copies_for_container()`), so it is not free.
+      if ! _copies_places_there "$n" "$name"; then _copies_not_looked "$n" "$name" "$_copies_text"; rc=1; continue; fi
       _copies_twin_look "$n" "$name" "$place"
       if [[ -n "$ignored" ]]; then
         # 1 is so long ago that everything is listed: where there is no moment on record, as in
@@ -1534,7 +1554,7 @@ _copies_look_by() {
       _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))" "$place" "$twin"
       _copies_inside "$n" "$name" "$lists/$k${twin:+.host}.found" "$unseen"
       [[ -z "$twin" ]] || _copies_own_look "$COPIES_PROJECT/$n/$name/.ai-containers" "$k"
-      asked+=("$name" "$place" "$since" "/walked/$k") looked[$name]=1 k=$(( k + 1 ))
+      asked+=("$name" "$place" "$since" "/walked/$k" "") looked[$name]=1 k=$(( k + 1 ))
     done
     todo=("${later[@]}")
     [[ -z "$first" || "$rc" == 0 ]] || return 1
@@ -1576,7 +1596,7 @@ _copies_look_by() {
       why="looking at it took more than $_copies_limit s, and was ended"
       copies_run 10 docker rm -f "$box" || true
     fi
-    for (( i = 0; i < ${#asked[@]}; i += 4 )); do
+    for (( i = 0; i < ${#asked[@]}; i += 5 )); do
       name="${asked[i]}"
       [[ -z "${read[$name]:-}" ]] || continue
       rc=1
