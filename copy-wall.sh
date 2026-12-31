@@ -342,7 +342,9 @@ physical() {
   local _ph_at="$1" _ph_to _ph_name="" _ph_i
   for (( _ph_i = 0; _ph_i < 100; _ph_i++ )); do
     [[ ! -d "$_ph_at" ]] || break
-    [[ -e "$_ph_at" ]] || return 1
+    # Of a link not whether it leads somewhere: of many in a row Linux says now and then that there are
+    # too many. Where one leads nowhere, or round, that shows further on.
+    [[ -L "$_ph_at" || -e "$_ph_at" ]] || return 1
     _ph_name="/${_ph_at##*/}"
     if [[ -L "$_ph_at" ]]; then
       # -n, since a Mac's readlink puts no end of line behind a text that ends in one.
