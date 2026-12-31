@@ -214,7 +214,8 @@ case_setting() {
   printf 'SANDBOX_GIT_LOCK=on\n' > "$LAUNCHER/sandbox.env"
   launch restricted ..
   is "setting: on in sandbox.env, which git can bring: it is launched" 0 "$RC"
-  says_once "setting: that is ignored, and said" "ignoring SANDBOX_GIT_LOCK"
+  says_once "setting: that is ignored, with the usual message for what is this machine's to say" \
+    "WARNING: ignoring SANDBOX_GIT_LOCK=... in $LAUNCHER/sandbox.env — a shared sandbox.env cannot set what exposes"
   silent_on "setting: and nothing is locked by it" "$LINE"
   silent_on "setting: nor spoken of" "SANDBOX_GIT_LOCK=on does nothing"
   rm "$LAUNCHER/sandbox.env"
