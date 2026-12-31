@@ -36,7 +36,7 @@ AI_CONTAINERS_SHARED_FILES=(
   build.sh sandbox.sh repo.sh group.sh entrypoint.sh version.sh
   claude-permission-fix.sh project-files.sh
   repo-git-reset.sh
-  copies-lib.sh copy-wall.sh copy-make.sh copy-judge.sh copies.sh
+  copies-lib.sh copies-volumes.sh copy-wall.sh copy-make.sh copy-judge.sh copies.sh
   rvm-reconcile.sh link-default-ruby.sh android-sdk-reconcile.sh
   agent-tools-reconcile.sh link-agent-tools.sh start-services.sh agent-tmp.sh copies-refresh.sh
   link-node-globals.sh

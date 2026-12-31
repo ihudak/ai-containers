@@ -98,7 +98,7 @@ export DOCKER_LOG="$TMP/docker.log"; : > "$DOCKER_LOG"
 # FAKE_PS_FAIL every `ps` (=ancestor: only the one with an ancestor= filter;
 # =project: only the one for the label below),
 # and FAKE_DOCKER_DOWN every call. The seed image is
-# there unless FAKE_NO_SEED, which also fails `build`; `info` says nothing, so no
+# there unless FAKE_NO_SEED, which also fails `build`; `info` says that this Docker's id is this-docker, and nothing else, so no
 # SELinux option is chosen. A volume's files are its `data` directory: a `run`
 # whose script is an rsync copies /src's to /dst's, and one with --dry-run prints
 # a change line when they differ; FAKE_COPY_BAD makes the copy add a file the
@@ -157,13 +157,13 @@ elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
     for l in "${at[/walked]}/${4##*/}".{found,later}; do   # which the judge below sees where it is
       [[ ! -e "$l" ]] || { tr '\n\000' '\001\n' < "$l" | sed "s|^\\(END \\([0-9.]* \\)\\{0,1\\}\\)/.*|\\1$src|" | tr '\n\001' '\000\n' > "$l.new"; mv "$l.new" "$l"; }
     done
-    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" --walked "${at[/walked]}/${4##*/}" ${first:+"$first"} ${3:+--ignored "$3"})"
+    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" --walked "${at[/walked]}/${4##*/}" ${5:+--made-with "${at[/walked]}/${5##*/}"} ${first:+"$first"} ${3:+--ignored "$3"})"
     elif [[ -f "$JUDGED/${set##*/}.$1" ]]; then recs="$(cat "$JUDGED/${set##*/}.$1")"; fi
     while IFS= read -r l; do
       [[ "$l" == IGNORED* && -z "$3" ]] || printf '%s\t%s\n' "$1" "$l"
     done <<< "$recs"
     [[ -z "$every" ]] || printf '%s\tSINGLES\n' "$1"    # no single file that the original lacks
-    shift 4
+    shift 5 || { echo "the fake docker: another number of values for each copy than copies-lib.sh gives"; exit 1; }
   done
   exit 0
 fi
@@ -182,6 +182,7 @@ while (( $# )); do
   esac
 done
 case "$cmd${sub:+ $sub}" in
+  info) if [[ "$fmt" == '{{.ID}}' ]]; then echo this-docker; else echo '[]'; fi ;;
   "volume ls")
     name=""
     for f in ${filt[@]+"${filt[@]}"}; do [[ "$f" == name=* ]] && name="${f#name=}"; done
@@ -201,7 +202,9 @@ case "$cmd${sub:+ $sub}" in
   "volume inspect")
     v="${pos[0]}"
     [[ -d "$VOLS/$v" ]] || { echo "Error: no such volume: $v" >&2; exit 1; }
-    if [[ "$fmt" == *'index .Labels "'* ]]; then
+    if [[ "$fmt" == *'"}}|{{index .Labels "'* ]]; then
+      printf '%s|%s\n' "$(lbl "$VOLS/$v/labels" ai-containers.copy)" "$(lbl "$VOLS/$v/labels" ai-containers.owner)"
+    elif [[ "$fmt" == *'index .Labels "'* ]]; then
       k="${fmt#*index .Labels \"}"; k="${k%%\"*}"
       lbl "$VOLS/$v/labels" "$k"; printf '\n'
     else
@@ -436,6 +439,16 @@ mkset() {
     printf '/workspace/%s\n' "$r" > "$d/.sets/$n/path.$r"
     printf '%s\n' "$o" > "$d/.sets/$n/original.$r"
   done
+}
+# mksetvol <root> <n> <repository> [<id of its Docker>]: set <n> has a copy of that registered repository as
+# well, in a volume, whose name is in VOL then (copies-volumes.sh).
+mksetvol() {
+  local d
+  d="$COP/$(basename "$1")"; VOL="ai-containers-copy-$3-$2"
+  mkdir -p "$d/$2" "$d/.sets/$2" "$VOLS/$VOL/data"; printf 'work\n' > "$VOLS/$VOL/data/file"
+  printf '%s\n' "ai-containers.copy=1" "ai-containers.repo=$3" "ai-containers.owner=$(bash -c 'source "$1/sandbox-common.sh"; ai_containers_owner_id' _ "$ENG")" > "$VOLS/$VOL/labels"
+  printf '@%s\n' "$3" > "$d/.sets/$2/original.$3"; printf '%s %s\n' "$VOL" "${4:-this-docker}" > "$d/.sets/$2/volume.$3"
+  printf '/workspace/%s\n' "$3" > "$d/.sets/$2/path.$3"; : > "$d/$2/@in-docker-volumes"
 }
 judged() { printf '%b\n' "${@:2}" > "$JUDGED/$1"; }               # <set>.<copy> <record>…
 # launch <root> <code> [<argument>…]: runs that as a launch of the project does, with

@@ -142,6 +142,7 @@ prj_roots() {
 # prj_resolve <arg> [unregistered-ok] [<new-dir>]: sets PRJ_ROOT and PRJ_DOT,
 # or exits 1. mv passes its <new-dir> (see the bare-name rule below).
 # shellcheck disable=SC2034  # PRJ_DOT is read by the commands built on this
+# shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 prj_resolve() {
   local arg="$1" ok="${2:-}" abs phys="" r rp want found="" n=0 cands="" base
   [[ -n "$arg" ]] || { printf 'ERROR: no project given.\n' >&2; exit 1; }
@@ -558,7 +559,10 @@ _prj_sets_made() {
 # _prj_sets_unchanged. In this shell, and through a file: copies_describe says
 # once that it looks, and tries once to build the image it needs.
 _prj_set_text="" _prj_sets_tmp=""
-declare -A _prj_set_was=()
+# _prj_set_elsewhere has what is said of its volumes in another Docker, or not on record, or nothing: only after a
+# question that said so may what is on record of them go.
+declare -A _prj_set_was=() _prj_set_elsewhere=()
+# shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _prj_set_look() {
   local n="$1" rc=0 whole names=""
   [[ -n "$_prj_sets_tmp" ]] || { _prj_sets_tmp="$(mktemp)" && [[ -n "$_prj_sets_tmp" ]]; } \
@@ -570,9 +574,10 @@ _prj_set_look() {
     1) whole="UNFINISHED WORK" ;;
     *) whole="NOT CHECKED, so it can hold work that is not listed" ;;
   esac
-  if (( ${#COPIES_NAMES[@]} )); then printf -v names '%s, ' "${COPIES_NAMES[@]}"; else names="empty, "; fi
-  _prj_set_text="$(printf '  %-11s %s (%s) — %s\n' "set $n" "$(_ac_term "$COPIES_PROJECT/$n")" "$(_ac_term "${names%, }")" "$whole"
-    sed 's/^/              /' "$_prj_sets_tmp")"
+  names="$(copies_where "$n")"; _prj_set_elsewhere["$COPIES_PROJECT/$n"]="$(copies_elsewhere)"
+  _prj_set_text="$(printf '  %-11s %s (%s) — %s\n' "set $n" "$(_ac_term "$COPIES_PROJECT/$n")" "$(_ac_term "${names:-empty}")" "$whole"
+    sed 's/^/              /' "$_prj_sets_tmp"
+    [[ -z "${_prj_set_elsewhere["$COPIES_PROJECT/$n"]}" ]] || sed 's/^/              /' <<< "${_prj_set_elsewhere["$COPIES_PROJECT/$n"]}")"
   (( rc == 0 ))
 }
 # _prj_sets_unchanged <n>...: after the question, before anything goes: exit 1 when
@@ -596,7 +601,7 @@ _prj_sets_drop() {
       if [[ -n "$COPIES_UNTOLD" ]]; then printf 'ERROR: whether set %s has changed since it was listed cannot be told, so it stays: %s.\n' "$n" "$COPIES_UNTOLD" >&2
       else printf 'ERROR: set %s has changed since it was listed, and stays.%s Look at it, and run this again.\n' "$n" "${COPIES_CHANGED:+ New or changed: $(_ac_q "$COPIES_CHANGED").}" >&2; fi
       rc=1
-    elif ! copies_drop "$n"; then rc=1; fi
+    elif ! copies_drop "$n" ${_prj_set_elsewhere["$COPIES_PROJECT/$n"]:+--elsewhere}; then rc=1; fi
     (( rc == 0 )) || break
     gone+="${gone:+ }$n"; printf 'Removed set %s of the copies.\n' "$n"
   done
@@ -628,7 +633,8 @@ _prj_sets_have() {
   for n in "${sets[@]}"; do
     copies_repos "$n"; repos=("${COPIES_REPOS[@]}")    # name, original, name, original, …
     for (( i = 1; i < ${#repos[@]}; i += 2 )); do
-      if [[ "${repos[i]}" == "$phys" || "${repos[i]}" -ef "$1" ]]; then return 0; fi
+      # @<repository>, of a copy in a volume, is no path.
+      if [[ "${repos[i]}" == "$phys" || ( "${repos[i]}" == /* && "${repos[i]}" -ef "$1" ) ]]; then return 0; fi
     done
   done
   return 1
@@ -3401,7 +3407,12 @@ cmd_gc() {
         if [[ -n "$why" ]]; then
           held=1; kept+=("$(printf '  %-11s %s — kept: %s' "set $n" "$t/$n" "$why")"); continue
         fi
-        if _prj_set_look "$n"; then sf_go[i]+=" $n"; sf_gone[i]+="$_prj_set_text"$'\n'
+        rc=0; _prj_set_look "$n" || rc=$?
+        if [[ -n "${_prj_set_elsewhere["$COPIES_PROJECT/$n"]}" ]]; then
+          why="its volume"; for text in "${COPIES_IN_VOLUME[@]}"; do [[ "$text" != elsewhere* ]] || { read -r _ text who <<< "$text"; why="its volume $text is in the Docker $who, and another one answers here"; [[ "$text" != "?" ]] || why="its volume is not on record"; break; }; done
+          held=1; kept+=("$(printf '  %-11s %s — kept: %s' "set $n" "$t/$n" "$(_ac_term "$why")")"); why=""; continue
+        fi
+        if (( rc == 0 )); then sf_go[i]+=" $n"; sf_gone[i]+="$_prj_set_text"$'\n'
         else sf_work[i]+=" $n"; sf_ask[i]+="$_prj_set_text"$'\n'; fi
       done
       why="which is gone"; if [[ -d "$root" ]]; then why="whose .ai-containers is gone"; fi

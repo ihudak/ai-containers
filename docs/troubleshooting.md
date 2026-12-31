@@ -96,7 +96,11 @@ Look at the reason first. The launch says it in brackets. `./copies.sh list` sho
 - **`could not be checked`, or `not checked` in the list.** The reason stands behind it. The launcher needs Docker and its helper image to look at a set, and it stops each step after 30 seconds. Try again when your machine is less busy. `./copies.sh rm` says of such a set that it `can hold work that is not listed here`: look into the folder yourself before you say yes.
 - **`.git/logs/HEAD, line 2, is none of git's`.** Git writes a list of what was checked out when. In this set, the list is damaged, for example because the disk was full. The launch, and `./copies.sh list`, print the command that takes out the damaged lines. Type it in the container of this set. Nothing else is lost.
 - **`.git/logs/HEAD has more than 20000 lines`,** or `is larger than 16 MB, and not read`. The same list is too long to be looked through. The launch, and `./copies.sh list`, print two commands. The first one shows the list. Look there for commits that you still need, and give each of them a branch: `git branch <name> <id of the commit>`. The second one takes out what is older than 30 days.
+- **`is a git directory that the copy was not made with`,** or `is not where it was when the copy was made`. This is about submodules in a [copy in a Docker volume](container-copies.md#repositories-in-docker-volumes). If a container added a submodule, this is ordinary work, but the launcher has no protected settings for it: [how to make the set free again](container-copies.md#a-submodule-that-the-copy-does-not-have). If nobody did that on purpose, do not use the set any more. Push what you need, and remove it.
+- **`its record is lost, or cannot be read. Its Docker volume: ...`** The launcher keeps some small files about each copy, in `~/ai-containers-copies/<project>/.sets/`. For this [copy in a Docker volume](container-copies.md#repositories-in-docker-volumes), one of them is gone or damaged: the computer went off at the wrong moment, for example, or somebody deleted it. The copy itself is still in the volume that the line names. No launch takes this set by itself, and `gc` keeps it, since there can be work in it. If you take it with `./runme.sh --copy 3`, the container gets a new copy, and the launch says where the old one is. Look what is in the volume, and save it: [these commands](container-copies.md#what-deletes-a-copy-in-a-docker-volume) do that. Then `./copies.sh rm 3` removes the set with its volume.
+- **`Its Docker volume is not on record either`,** or `the volume that it is in is not on record`. As above, but nobody can say which volume it is. It is still there, and `rm` leaves it alone. So first run `./copies.sh rm 3`, which says this before it asks. Then `./copies.sh gc` names the volume, in the line `No set has the volume ... on record`. Look what is in it, and save it, before you type the command in that line.
 - **`put aside until this Mac is started anew`.** See [the table below](#warnings-about-copies).
+- **`its volume ... is in the Docker ..., and another one answers here`.** The set has a [copy in a Docker volume](container-copies.md#repositories-in-docker-volumes), and you use another Docker now than when it was made: Colima instead of Docker Desktop, for example, or another `docker context`. Switch back, and the set is as it was. If that Docker does not exist any more, `./copies.sh rm 3` removes what is left on record. It says so before it asks.
 
 If nothing helps, save what you need by pushing it, and remove the set: `./copies.sh rm 3` shows what is left in it, and asks. The next launch makes a new one.
 
@@ -168,6 +172,17 @@ If the disk is quite full, `./copies.sh gc` cannot look at the sets: `The disk o
 
 The sets of a project that you deleted by hand are still there: `./project.sh gc` in your ai-containers folder finds them.
 
+### Docker's disk is full
+
+On a Mac, and with Docker Desktop on Windows, Docker has a disk of its own with a fixed size. Repo volumes and [copies in Docker volumes](container-copies.md#repositories-in-docker-volumes) are on it, and each copy takes its full size there. If it is full, a launch says `No space left on device`.
+
+1. `docker system df` shows what takes the room.
+2. `./copies.sh list --sizes` in your project shows the sets, with the size of each volume. `./copies.sh gc` offers to remove the free ones, and names volumes that belong to no set.
+3. `docker builder prune` removes what is kept of earlier image builds. This deletes no work.
+4. If that is not enough, make the disk bigger: in Docker Desktop under Settings, Resources, or with `colima stop` and `colima start --disk 100`.
+
+**Do not use `docker volume prune --all`** to make room. It deletes copies with unfinished work, all repo volumes that no container uses at this moment, and the caches of your container groups. It does not warn you. [What deletes a copy in a Docker volume](container-copies.md#what-deletes-a-copy-in-a-docker-volume) has the whole list.
+
 If the disk is full while a copy is being made, the launch stops, and the half copy is removed.
 
 ### Python: `.venv` names the old path
@@ -236,6 +251,8 @@ A launch with copies can also stop for these reasons:
 - **`is a copy itself, and is not copied`.** You started from a folder in `~/ai-containers-copies`. Start from your own project folder.
 - **`that set has no copy of what this launch mounts`,** after `--copy 1`: the set holds copies of other folders than the ones this launch names. Perhaps `SPECS_PATH` or `SANDBOX_WORKDIR` has changed.
 - **`there is no image ... to run, so nothing is copied`.** Build it first: `./build.sh`, or start with `./runme.sh`. If the message also says `Cannot connect to the Docker daemon`, start Docker first.
+- **A copy in a Docker volume cannot be made or mounted.** [This table](container-copies.md#when-the-copy-cannot-be-made) has the messages.
+- **`the volume with the copy of @bookstore ... was there a moment ago`.** Somebody deleted the volume while the launch was at work, for example with `docker volume prune --all`. Launch again: a new copy is made. What was in the old one and was not pushed is lost.
 - **`the folder for the copies cannot be written`.** You may not write there. Name another folder: [`SANDBOX_COPIES_DIR`](container-copies.md#another-place-for-the-copies).
 
 ### Making a copy takes very long

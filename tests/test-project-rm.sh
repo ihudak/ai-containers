@@ -831,6 +831,31 @@ ok "  … or behind the link" \
 ok "  … nothing is removed" kept_all
 rm -f "$COP"
 
+# a copy in a Docker volume goes with its set; one in another Docker only where somebody was asked
+setproj; mksetvol "$A" 3 app
+rmrun "$A" --yes; rc=$?
+ok "rm removes the volume that a set has a copy in" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ ! -e "$3" ]' _ "$rc" "$D" "$VOLS/$VOL"
+ok "  … having named it" has_line "(app in the volume $VOL, specs, alpha) — nothing unfinished"
+setproj; mksetvol "$A" 3 app another-docker
+rmrun "$A" --yes; rc=$?
+ok "rm --yes removes nothing where a volume is in another Docker" bash -c '[ "$1" = 1 ] && [ -d "$2" ]' _ "$rc" "$VOLS/$VOL"
+ok "  … nothing at all" kept_all
+stays="The volume $VOL is in the Docker another-docker, and stays there. Only what is on record here goes, and then nothing knows of it any more. If you have only switched to another Docker: with that one again, the set is as it was."
+ok "  … and says so" has_line "$stays"
+asked "y" rm "$A"; rc="$ASKED"
+ok "rm with a yes to that removes what is on record, and leaves the volume" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -f "$3/data/file" ]' _ "$rc" "$D" "$VOLS/$VOL"
+ok "  … said before the question" has_line "$stays"
+# and so does one that is not on record
+setproj; mksetvol "$A" 3 app; : > "$D/.sets/3/volume.app"
+rmrun "$A" --yes; rc=$?
+ok "rm --yes removes nothing where a volume is not on record" bash -c '[ "$1" = 1 ] && [ -d "$2" ]' _ "$rc" "$VOLS/$VOL"
+ok "  … nothing at all" kept_all
+stays="The volume of the copy app is not on record, so nobody can say which one it is. It stays, with what is in it. If it is in this Docker, ./copies.sh gc names it, with the command that removes it."
+ok "  … and says so" has_line "$stays"
+asked "y" rm "$A"; rc="$ASKED"
+ok "rm with a yes to that removes the project, and leaves the volume" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ -f "$3/data/file" ]' _ "$rc" "$D" "$VOLS/$VOL"
+ok "  … said before the question" has_line "$stays"
+
 # e. a folder that lost its owner
 setproj; work3; : > "$D/.sets/project"
 rmrun "$A" --yes; rc=$?

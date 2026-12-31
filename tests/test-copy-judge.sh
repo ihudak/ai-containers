@@ -1134,6 +1134,57 @@ g "$W" submodule deinit -f lib
 judge "$W"
 expect "submodule: the same when it is no longer checked out" 'HEAD|.|main' 'WORK|.git/modules/lib|commits|main: 1' DONE
 
+# --made-with: a launch puts its settings over those of the git directories that the copy was made
+# with, by their names. git goes into a submodule by itself, so each has to be the one on the list.
+made_world() {   # <name>: W with the submodule lib, and the list of a copy that was made so
+  world "$1"; g "$W" submodule add -q "$TMP/lib.git" lib; g "$W" commit -qm lib; g "$W" push -q origin main
+  printf '%s\n' config hooks modules/lib/config modules/lib/hooks > "$TMP/made-with"
+}
+lead_to() { printf 'gitdir: %s\n' "$1" > "$W/lib/.git"; }                  # <path>
+as_made() { judge "$W" --made-with "$TMP/made-with"; }
+made_world made_as; as_made; expect "made_with: all as it was made" 'HEAD|.|main' 'HEAD|lib|main' DONE
+judge "$W" --made-with "$TMP/made-with" --first; expect "made_with: the same with --first" 'HEAD|.|main' 'HEAD|lib|main' DONE
+g "$W/lib" worktree add -q --detach "$W/lib-too"; printf 'lib-too\n' >> "$W/.git/info/exclude"; as_made
+expect "made_with: a linked worktree of the submodule is one of its own" 'HEAD|.|main' 'HEAD|lib|main' 'HEAD|lib-too|*' DONE
+g "$W" submodule deinit -f lib; as_made; expect "made_with: one that is not checked out any more, its git directory still there" 'HEAD|.|main' 'HEAD|lib-too|-' DONE
+made_world made_moved; mv "$W/.git/modules/lib" "$W/.git/modules/other"; lead_to ../.git/modules/other
+judge "$W"; expect "made_with: the premise: nothing is odd to one that has no list" 'HEAD|.|main' 'HEAD|lib|main' DONE
+as_made; expect "made_with: its git directory under another name" 'HEAD|.|main' 'HEAD|lib|main' \
+  'WORK|.|unread|".git/modules/lib" is not where it was when the copy was made' 'WORK|.|unread|".git/modules/other" is a git directory that the copy was not made with' \
+  'WORK|lib|unread|its .git does not lead to a git directory that the copy was made with'
+made_world made_link; mv "$W/.git/modules/lib" "$W/.git/kept"; ln -s ../kept "$W/.git/modules/lib"; as_made
+[[ "$RC" == 1 && "$OUT" == *'".git/modules/lib" is not where it was when the copy was made'* ]] && pass "made_with: a link in its place" || fail "made_with: a link in its place: $RC $OUT"
+made_world made_beside; cp -Rp "$W/.git/modules/lib" "$W/.git/modules/lib2"; lead_to ../.git/modules/lib2; as_made
+[[ "$RC" == 1 && "$OUT" == *'".git/modules/lib2" is a git directory that the copy was not made with'* && "$OUT" == *$'WORK\tlib\tunread\tits .git does not lead'* ]] \
+  && pass "made_with: another one beside it" || fail "made_with: another one beside it: $RC $OUT"
+made_world made_inside; mkdir -p "$W/kept"; cp -Rp "$W/.git/modules/lib" "$W/kept/g"; printf 'kept\n' >> "$W/.git/info/exclude"; lead_to ../kept/g; as_made
+[[ "$RC" == 1 && "$OUT" == *$'WORK\tlib\tunread\tits .git does not lead'* ]] && pass "made_with: one in a folder that git ignores" || fail "made_with: one in a folder that git ignores: $RC $OUT"
+made_world made_folder; rm "$W/lib/.git"; cp -Rp "$W/.git/modules/lib" "$W/lib/.git"; git -C / config --file "$W/lib/.git/config" --unset core.worktree; as_made
+[[ "$RC" == 1 && "$OUT" == *$'WORK\tlib\tunread\tits .git does not lead'* ]] && pass "made_with: a folder .git in the submodule" || fail "made_with: a folder .git in the submodule: $RC $OUT"
+made_world made_new; git init -q --bare "$W/.git/modules/new"; as_made
+[[ "$RC" == 1 && "$OUT" == *'".git/modules/new" is a git directory that the copy was not made with'* && "$OUT" != *'modules/lib"'* ]] && pass "made_with: one that nothing leads to, which a fetch takes by its name" || fail "made_with: one that nothing leads to, which a fetch takes by its name: $RC $OUT"
+# The .git of a submodule is read as git reads it, or not at all: git ends at the first NUL.
+held() {   # <what> <words that are in the answer>
+  as_made; if [[ "$RC" == 1 && "$OUT" == *"$2"* ]]; then pass "made_with: $1"; else fail "made_with: $1: $RC $OUT"; fi
+}
+made_world made_nul; printf 'gitdir: ../.git/modul\0es/lib\n' > "$W/lib/.git"; cp -Rp "$W/.git/modules/lib" "$W/.git/modul"; held "a .git with a NUL in it" $'WORK\tlib\tunread\tits .git does not lead'
+made_world made_words; printf 'gitdir: ../.git/modules/lib\nmore\n' > "$W/lib/.git"; held "one with a second line" $'WORK\tlib\tunread\tits .git does not lead'
+# One that git takes by the name of a submodule can be anywhere in .git, also below what is no git directory.
+for at in kept modules/lib/logs/x modules/lib/refs/x logs/x refs/heads/x worktrees/x/modules/lib; do
+  made_world "made_at_${at//\//_}"; mkdir -p "$(dirname "$W/.git/$at")"; git init -q --bare "$W/.git/$at"; held "one more in .git/$at" "\".git/$at\" is a git directory that the copy was not made with"
+done
+made_world made_common; g "$W" worktree add -q --detach "$W/too"; printf 'too\n' >> "$W/.git/info/exclude"; as_made
+expect "made_with: a linked worktree of the repository" 'HEAD|.|main' 'HEAD|lib|main' 'HEAD|too|-' DONE
+for how in '../../../lib/.git' $'../..\nx'; do printf '%s\n' "$how" > "$W/.git/worktrees/too/commondir"; held "one whose commondir is not git's own (${how//$'\n'/ })" '".git/worktrees/too" is a git directory that the copy was not made with'; done
+printf '../..\0x\n' > "$W/.git/worktrees/too/commondir"; held "one whose commondir has a NUL in it" '".git/worktrees/too" is a git directory that the copy was not made with'
+made_world made_named; g "$W" branch objects; g "$W" push -q origin objects; g "$W" branch -D objects; g "$W" fetch -q; g "$W" remote set-head origin main; rm -f "$W/.git/refs/remotes/origin/objects"; as_made
+[[ "$OUT" != *'not made with'* ]] && pass "made_with: the HEAD of origin is none" || fail "made_with: the HEAD of origin is none: $OUT"
+made_world made_linked; git init -q --bare "$TMP/far.git"; ln -s "$TMP/far.git" "$W/.git/modules/far"; held "a link to one, which holds the set as every link does" $'WORK\t.\tlink\tmodules/far'
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: made_with: a folder that nobody may look into (running as root)\n'
+else made_world made_closed; mkdir "$W/.git/modules/shut"; chmod 0 "$W/.git/modules/shut"; held "a folder that nobody may look into" "which git directories are in .git could not be looked at"; chmod 700 "$W/.git/modules/shut"; fi
+made_world made_none; judge "$W" --made-with "$TMP/no-list"
+[[ "$RC" == 1 && "$OUT" == *'which git directories the copy was made with is not on record'* ]] && pass "made_with: without the list nobody can say" || fail "made_with: without the list nobody can say: $RC $OUT"
+
 # A submodule that moved is compared with the commit on record, however it was put
 # there, and counts once.
 world gitlink; git clone -q "$TMP/world.git" "$W/inner"; git -C "$W" -c advice.addEmbeddedRepo=false add inner; g "$W" commit -qm inner; g "$W" push -q origin main

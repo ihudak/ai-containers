@@ -339,6 +339,8 @@ Remove the sets with unfinished work too? [y/N] n
 
 **`--yes` never removes unfinished work.** `rm --yes` stops before it removes anything, and tells you how to go on. `gc --yes` removes the rest, leaves these sets, and says so.
 
+**Copies in Docker volumes.** If a set has [copies of registered repositories](container-copies.md#repositories-in-docker-volumes), `rm` and `gc` remove their volumes together with the set, after the same question. The list names each volume. `mv` leaves the volumes where they are, and the sets find them again. A set whose volume is in another Docker is kept by `gc`. `rm` removes what is on record of it here, says so before the question, and leaves the volume in the other Docker. Repo volumes themselves are never removed by `project.sh`: that is what `./repo.sh rm` is for.
+
 **A container that still runs:** `rm` and `mv` stop, and name it: `ERROR: a container of this project is running: bookstore-2-48211 (set 2). Stop it first; nothing was removed.`
 
 **Two users, or two WSL distributions, on one Docker** must not share one folder for the copies. `gc` of the one takes the projects of the other for gone, because their folders are not there. It keeps a set in which a container works, and asks about unfinished work, but it offers all other sets. Give each its own folder with [`SANDBOX_COPIES_DIR`](container-copies.md#where-the-copies-are-and-how-to-open-them); the usual one in the home directory is right.

@@ -23,7 +23,8 @@ cases=(off_is_today args settings minutes bad_value another_user mark_when_off o
   on specs_only label_and_name record_until_the_end free_again moved_by_hand
   one_copy_for_two_names marked_mount marked_and_specs shared_with_a_line wanted_a_copy another_repository not_named many_with_work no_origin_again nothing_there launcher_apart pointer_not_to_volume
   copy_turns_on link_on_the_way turned_meanwhile parent_mounted copies_exposed copies_of_others planted_launcher own_launcher git_internals
-  for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c)
+  for_container read_only_copy mounts_file own_settings locked links_left settings_first refused_makes_nothing windows_drive messages work_left work_mend seed_image in_a_copy says_it_is_at_work terminal_gone ctrl_c
+  vol_workdir vol_marked vol_specs vol_same_source vol_pointers vol_bound vol_with_folders vol_by_number vol_not_made vol_settings vol_gone vol_programs)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENGINE_DIR="$REPO_DIR"
@@ -181,7 +182,8 @@ case "$1 ${2:-}" in
               rc=0; [[ ! -e "$FAKE/session" ]] || bash "$FAKE/session" || rc=$?
               rm -f "$FAKE/state"                          # --rm
               exit "$rc" ;;
-  'run --rm') shift; echo look >> "$FAKE/looks"; look "$@" ;;
+  'run --rm') [[ "$*" != *:/src:ro* ]] || exit 0             # a working copy (:rwcopy) that is filled
+              shift; echo look >> "$FAKE/looks"; look "$@" ;;
   'rm -f') ;;
   'ps -a')    [[ "$*" == *'--filter name=^/'*-*'$ --format {{.State}}' ]] || bad "$@"
               echo asked >> "$FAKE/state-asked"
@@ -199,7 +201,7 @@ case "$1 ${2:-}" in
     [[ ! -s "$FAKE/build-slow" ]] || { trap "exit $(cat "$FAKE/build-slow")" INT; : > "$FAKE/building"; sleep 20 & wait; }
     [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
     rm -f "$FAKE/no-seed" ;;
-  'info '*|'context '*) ;;
+  'info '*|'context '*) [[ "$*" != *'{{.ID}}'* || ! -e "$FAKE/id" ]] || cat "$FAKE/id" ;;
   *) bad "$@" ;;
 esac
 FAKE_DOCKER
@@ -653,7 +655,7 @@ case_another_user() {
   for how in "0+a[\$(touch $TMP/marker; echo 0)]" 1x 12345678901 -1; do
     launch SANDBOX_COPIES=on SANDBOX_UID="$how" restricted ..
     refused "another_user: SANDBOX_UID=${how:0:4}: a launch ends" "SANDBOX_UID/SANDBOX_GID must be numeric ids"
-    ( eval "$(sed -n '/^_launch_copies_sure() {$/,/^}$/p' "$ENGINE_DIR/sandbox.sh")"; _git_usable() { :; }; export SANDBOX_UID="$how" SANDBOX_GID=1; _launch_copies_sure ) > "$TMP/sure" 2>&1; RC=$?
+    ( eval "$(sed -n '/^_launch_copies_sure() {$/,/^}$/p' "$ENGINE_DIR/sandbox.sh")"; _git_usable() { :; }; _copied_from=(); export SANDBOX_UID="$how" SANDBOX_GID=1; _launch_copies_sure ) > "$TMP/sure" 2>&1; RC=$?
     is "another_user: SANDBOX_UID=${how:0:4}: and the function does without that" "1 1" "$RC $(grep -c 'SANDBOX_UID/SANDBOX_GID must be numeric ids' "$TMP/sure")"
   done
   is "another_user: nothing of it was run" "" "$(ls "$TMP/marker" 2>/dev/null)"
@@ -720,7 +722,12 @@ case_mark_when_off() {
   # Only an EXTRA_MOUNTS entry can carry it.
   launch DOCS_PATH="$DEV/docs:copy" restricted ..
   if ! grep -q COPIES "$ERR" && ! grep -q /workspace/docs "$RUN"; then pass "DOCS_PATH takes no mark"; else fail "DOCS_PATH takes no mark: $(said)"; fi
-  launch REPOS="lib:copy" restricted ..; refused "nor does REPOS" "invalid mode 'copy'"
+  launch REPOS="lib:rw" restricted ..; same_every_time > "$TMP/unmarked"
+  launch REPOS="lib:copy" restricted ..
+  is "a marked entry of REPOS is attached read-write as well, and nothing else is different" "" "$(same_every_time | diff "$TMP/unmarked" -)"
+  says "which is said" "COPIES: the mark in lib:copy has no effect while copies are off (SANDBOX_COPIES, --no-copies); it is mounted read-write" \
+    "REPO: /workspace/lib  (rw, shared base volume ai-containers-repo-lib)"
+  launch REPOS="lib:copied" restricted ..; refused "another word in REPOS" "invalid mode 'copied' (expected :ro, :rw, :copy, or :rwcopy)"
 }
 
 # ── A runme.sh that hands nothing on ─────────────────────────────────────────
@@ -1068,28 +1075,14 @@ case_shared_with_a_line() {
   has "shared_with_a_line: no remote: shared" "$DEV/alone:/workspace/alone:rw"
   says_once "shared_with_a_line: no remote" "NOTE: $DEV/alone is shared, not copied: it has no remote named origin"
 
-  launch SANDBOX_COPIES=on SPECS_PATH=@lib restricted @app
-  has "shared_with_a_line: @name: as ever" "$DEV/app:/workspace/app:rw" SPECS_PATH=/workspace/lib
-  says_once "shared_with_a_line: @app" "NOTE: @app is shared, not copied: it is a registered repository (@name), and those are not copied. So every container works in the repository itself"
-  says_once "shared_with_a_line: @lib" "NOTE: @lib is shared, not copied: it is a registered repository"
-  launch SANDBOX_COPIES=on SPECS_PATH=@app restricted @app
-  says_once "shared_with_a_line: one line for one repository" "NOTE: @app is shared"
   launch SANDBOX_COPIES=specs restricted @app
   silent_on "shared_with_a_line: nothing on what nobody wants copied" "is shared"
-
-  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/app" REPOS=app:rw restricted ..
-  has "shared_with_a_line: one that REPOS attaches as well" "$DEV/app:/workspace/app:rw" SPECS_PATH=/workspace/app
-  says_once "shared_with_a_line: which is said too" "NOTE: $DEV/app is shared, not copied: it is attached as the repository app as well"
-  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/lib" REPOS=lib:rw restricted ..
-  has "shared_with_a_line: also one that REPOS has in a volume" SPECS_PATH=/workspace/lib
-  says_once "shared_with_a_line: with its line" "NOTE: $DEV/lib is shared, not copied: it is attached as the repository lib as well"
-  has_not "shared_with_a_line: and no copy of it" "$SETS/bookstore/1/lib"
 
   world
   launch SANDBOX_COPIES=on restricted "$DEV/vault" --copy new
   refused "shared_with_a_line: who asks for a new set does not get your own folder" "it is not a git repository" "--copy new: this launch mounts nothing that can be copied"
   nothing_made "shared_with_a_line: and the number is given back"
-  launch --copy new restricted @app; refused "shared_with_a_line: nor @app" "--copy new: this launch mounts nothing"
+  launch SANDBOX_COPIES=on REPOS=lib:rwcopy restricted @lib --copy new; refused "shared_with_a_line: nor one that has a working copy by :rwcopy" "--copy new: this launch mounts nothing"
 }
 
 # Who has reason to count on a copy does not get the folder itself in its place.
@@ -2470,10 +2463,14 @@ case_says_it_is_at_work() {
   if start said:"COPIES: still copying $DEV/bookstore, for 30 seconds now; it may take up to 7 minutes (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy" SANDBOX_COPIES=on SANDBOX_COPIES_MINUTES=7 restricted ..; then
     pass "says_it_is_at_work: a launch that waits says for what, how long already and how long at most"
     is "says_it_is_at_work: after some seconds the first time" "COPIES: still copying $DEV/bookstore" "$(grep -m1 'still copying' "$ERR")"
-    signal INT; ends
-    is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
-    says "says_it_is_at_work: which says what that means" "COPIES: stopped. Nothing was launched, and the next launch removes the half copy"
-    is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(find "$SETS/bookstore/1/bookstore" "$SETS/bookstore/.sets/1/container/bookstore" -mindepth 1 2>/dev/null; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
+    # As in case_ctrl_c.
+    if [[ -n "$("${sigpre[@]}" bash -c 'trap -p INT')" ]]; then signal TERM; ends; pass "says_it_is_at_work: Ctrl-C: skipped, since SIGINT is ignored where this runs"
+    else
+      signal INT; ends
+      is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
+      says "says_it_is_at_work: which says what that means" "COPIES: stopped. Nothing was launched, and the next launch removes the half copy"
+      is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(find "$SETS/bookstore/1/bookstore" "$SETS/bookstore/.sets/1/container/bookstore" -mindepth 1 2>/dev/null; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
+    fi
   fi
   # A quarter of an hour in a moment: each look takes 5 s here, which nobody waits for.
   awk 'index($0, "_say_after() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$LAUNCHER/sandbox.sh" > "$TMP/say.sh"
@@ -2642,6 +2639,233 @@ case_ctrl_c() {
   launch SANDBOX_COPIES=on restricted ..
   is "ctrl_c: docker fails: the launch fails with it, and nobody has the set" "125 " "$RC $(held bookstore)"
   rm "$FAKE/session"
+}
+
+# ── Copies in Docker volumes ─────────────────────────────────────────────────
+
+# with_volumes: from here on this project's copies-lib.sh has the stand-in for copies-volumes.sh.
+with_volumes() { { printf '\nFAKE=%q\n' "$FAKE"; cat "$REPO_DIR/tests/lib-copies-volumes-standin.sh"; } >> "$LAUNCHER/copies-lib.sh"; }
+# in_vol <name> [<set>]: the volume that the set has for it.
+in_vol() { cat "$FAKE/invols/bookstore/${2:-1}/$1" 2>/dev/null; }
+four() {  # <name> <place>: the mounts that hold its settings and hooks
+  local own="$SETS/bookstore/.sets/1/container/$1" f
+  for f in config hooks commondir config.worktree; do printf '%s\n' "$own/$f:$2/.git/$f:ro"; done
+}
+case_vol_workdir() {
+  local vol
+  world; with_volumes; mark
+  launch SANDBOX_COPIES=on restricted @lib
+  vol="$(in_vol lib)"
+  has "vol_workdir: @lib: a volume of its own, with the set's number in its place" "$vol:/workspace/lib-1" /workspace/lib-1 ai-containers.copyset=bookstore/1 AI_CONTAINER_COPIES=/workspace/lib-1
+  mapfile -t lines < <(four lib /workspace/lib-1); has "vol_workdir: its settings and hooks are read-only, from the host" "${lines[@]}"
+  says_once "vol_workdir: which is said in one line" "READ-ONLY: /workspace/lib-1/.git: config, hooks, commondir, config.worktree  (settings and hooks as they were when this copy was made)"
+  is "vol_workdir: and in no other" 1 "$(grep -c 'READ-ONLY: /workspace/lib-1' "$ERR")"
+  has_not "vol_workdir: nothing of the original" ai-containers-repo-lib "$DEV/lib"
+  is "vol_workdir: the library is asked with the base and the place" "1 lib ai-containers-repo-lib /workspace/lib-1" "$(cat "$FAKE/ensured")"
+  says_once "vol_workdir: it is said" "COPIES: set 1, new: lib in a Docker volume ("
+  says "vol_workdir: and where it is" "REPO: /workspace/lib-1  (copy of volume ai-containers-repo-lib, in set 1: volume $vol)"
+  silent_on "vol_workdir: and not that the original is attached" "shared base volume"
+  unchanged "vol_workdir: the folder that it was added from is as it was" "$DEV/lib"
+  is "vol_workdir: nobody has the set after that" "" "$(held bookstore)"
+  launch SANDBOX_COPIES=on REPOS=lib:rw restricted @lib
+  has "vol_workdir: :rw does not say that it is to be shared; the set is taken again" "$vol:/workspace/lib-1"
+  says "vol_workdir: and is no new one" "COPIES: set 1: lib in a Docker volume"
+  launch SANDBOX_COPIES=on REPOS=lib:ro restricted @lib; refused "vol_workdir: :ro is refused as ever" "is attached :ro, but the working directory must be writable"
+  launch SANDBOX_COPIES=specs restricted @lib
+  has "vol_workdir: with specs alone it is shared" ai-containers-repo-lib:/workspace/lib /workspace/lib
+  says "vol_workdir: and said to be attached" "REPO: /workspace/lib  (rw, shared base volume ai-containers-repo-lib)"
+  launch SANDBOX_COPIES=on REPOS=lib:rwcopy restricted @lib
+  has_not "vol_workdir: :rwcopy is as ever" "$vol" copyset
+  says_once "vol_workdir: which is said" "NOTE: @lib gets no copy of its own: REPOS has it as :rwcopy, and all containers of this launch directory share that one"
+  mkdir "$DEV/lib-1"
+  launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/lib-1" restricted @lib
+  refused "vol_workdir: its place is taken" "the working directory of set 1 is /workspace/lib-1 in the container, and that name is" "used by EXTRA_MOUNTS"
+}
+case_vol_marked() {
+  world; with_volumes
+  launch SANDBOX_COPIES=specs REPOS="tool:copy lib:rw" restricted ..
+  has "vol_marked: the marked one is copied, the other shared" "$(in_vol tool):/workspace/tool" ai-containers-repo-lib:/workspace/lib AI_CONTAINER_COPIES=/workspace/tool /workspace/bookstore
+  has_not "vol_marked: and has nothing of the original" ai-containers-repo-tool
+  says "vol_marked: only the shared one is said to be shared" "REPO: /workspace/lib  (rw, shared base volume ai-containers-repo-lib)"
+  silent_on "vol_marked: the mark has an effect" "no effect"; silent_on "vol_marked: no word of the other base" "shared base volume ai-containers-repo-tool"
+  launch SANDBOX_COPIES=on REPOS="tool:copy" DOCS_PATH=@tool restricted ..
+  has "vol_marked: DOCS_PATH leads to the copy" DOCS_PATH=/workspace/tool "$(in_vol tool):/workspace/tool"
+  launch SANDBOX_COPIES=on REPOS="tool:copy" SPECS_PATH=@tool restricted ..
+  silent_on "vol_marked: a copy is there to be written to, so nothing is ignored" "is ignored"
+  launch SANDBOX_COPIES=on REPOS="tool:copy lib:rwcopy" restricted .. --no-copies
+  has "vol_marked: --no-copies: shared" ai-containers-repo-tool:/workspace/tool
+  has_not "vol_marked: no copy then" ai-containers-copy- copyset
+}
+case_vol_specs() {
+  world; with_volumes
+  launch SANDBOX_COPIES=specs SPECS_PATH=@lib restricted ..
+  has "vol_specs: @lib as the specs" "$(in_vol lib):/workspace/lib" SPECS_PATH=/workspace/lib AI_CONTAINER_COPIES=/workspace/lib
+  has_not "vol_specs: not the original" ai-containers-repo-lib
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/lib" REPOS=lib:rw restricted ..
+  has "vol_specs: by the folder that it was added from it is the same repository" "$(in_vol lib):/workspace/lib" SPECS_PATH=/workspace/lib
+  has_not "vol_specs: and has no second copy" "$SETS/bookstore/1/lib:" ai-containers-repo-lib "$DEV/lib:"
+  launch SANDBOX_COPIES=specs SPECS_PATH=@lib REPOS=lib:ro restricted ..
+  has "vol_specs: read-only by REPOS: as it says" ai-containers-repo-lib:/workspace/lib:ro
+  says_once "vol_specs: which is said" "NOTE: @lib is shared, not copied: REPOS has it read-only. So every container works in the repository itself"
+  launch SPECS_PATH=@lib restricted ..; has "vol_specs: with copies off: as ever" ai-containers-repo-lib:/workspace/lib
+}
+case_vol_same_source() {
+  world; with_volumes
+  # lib is a volume that was added from ~/dev/lib: another place, and no copy of the folder.
+  launch SANDBOX_COPIES=on REPOS=lib:ro restricted "$DEV/specs"
+  mv "$DEV/lib" "$DEV/shelf"; sed -i.old "s#$DEV/lib|#$DEV/shelf|#" "$HOME_DIR/.ai-containers/repos.conf"
+  launch SANDBOX_COPIES=on REPOS=lib:ro restricted "$DEV/shelf"
+  has "vol_same_source: the working directory is copied, also where REPOS has a volume that was added from it" "$SETS/bookstore/1/shelf:/workspace/shelf-1:rw" ai-containers-repo-lib:/workspace/lib:ro
+  names_no "vol_same_source: and the folder itself is nowhere" "$DEV/shelf"
+  launch SANDBOX_COPIES=specs EXTRA_MOUNTS="$DEV/shelf:copy" REPOS=lib:rw restricted ..
+  has "vol_same_source: and so is a marked folder" "$SETS/bookstore/1/shelf:/workspace/shelf:rw" ai-containers-repo-lib:/workspace/lib
+  mv "$DEV/app" "$DEV/rack"; sed -i.old "s#$DEV/app|#$DEV/rack|#" "$HOME_DIR/.ai-containers/repos.conf"
+  launch SANDBOX_COPIES=on REPOS=app:rw restricted "$DEV/rack"
+  has "vol_same_source: one folder under two names has one copy, at both places" "$SETS/bookstore/1/rack:/workspace/rack-1:rw" "$SETS/bookstore/1/rack:/workspace/app:rw"
+  names_no "vol_same_source: and the folder itself is nowhere" "$DEV/rack"
+}
+case_vol_pointers() {
+  local url=https://example.invalid/tool.git
+  world; with_volumes
+  # DOCS_PATH comes first, and would have it read-only.
+  launch SANDBOX_COPIES=specs SPECS_PATH=@lib DOCS_PATH=@lib restricted ..
+  has "vol_pointers: the specs are copied, to be written to, also where DOCS_PATH names them too" "$(in_vol lib):/workspace/lib" SPECS_PATH=/workspace/lib DOCS_PATH=/workspace/lib
+  silent_on "vol_pointers: and nothing says that REPOS has it read-only" "REPOS has it read-only"
+  # Writable is the copy alone: where there is none, the repository itself stays read-only.
+  launch SANDBOX_COPIES=on REPOS=tool:copy restricted .. --copy new
+  launch SPECS_PATH=@lib DOCS_PATH=@lib REPOS=tool:copy restricted .. --copy 2
+  has "vol_pointers: --copy of a set that has no copy of it: read-only, as ever" ai-containers-repo-lib:/workspace/lib:ro "$(in_vol tool 2):/workspace/tool"
+  says_once "vol_pointers: which is said as ever" "NOTE: repo 'lib' is already mounted (ro); the pointer's :rw is ignored."
+  launch SANDBOX_COPIES=specs SPECS_PATH=@lib DOCS_PATH=@lib:ro restricted ..
+  has "vol_pointers: who writes :ro behind DOCS_PATH means it" ai-containers-repo-lib:/workspace/lib:ro
+  rm -rf "$DEV/app/.git"
+  launch SANDBOX_COPIES=specs SPECS_PATH=@app DOCS_PATH=@app restricted ..
+  has "vol_pointers: a bound one that cannot be copied stays read-only too" "$DEV/app:/workspace/app:ro"
+  repository "$DEV/again"; rm -rf "$DEV/app"; mv "$DEV/again" "$DEV/app"
+  launch SANDBOX_COPIES=specs SPECS_PATH=@app DOCS_PATH=@app restricted ..
+  has "vol_pointers: and as a copy it is there to be written to" "$SETS/bookstore/1/app:/workspace/app:rw"
+  launch SPECS_PATH=@lib DOCS_PATH=@lib restricted ..; has "vol_pointers: with copies off that is as ever" ai-containers-repo-lib:/workspace/lib:ro
+  launch SANDBOX_COPIES=on ARCHITECTURE_REPO_PATH=@tool restricted @tool
+  has "vol_pointers: ARCHITECTURE_REPO_PATH=@name of the working directory" "$(in_vol tool):/workspace/tool-1" ARCHITECTURE_REPO_PATH=/workspace/tool-1
+  repository "$DEV/checkout"; git -C "$DEV/checkout" remote set-url origin "$url"
+  launch SANDBOX_COPIES=on DOCS_PATH="$DEV/checkout" restricted @tool
+  has "vol_pointers: a checkout of the same address leads to the copy" DOCS_PATH=/workspace/tool-1
+  launch SANDBOX_COPIES=on SPECS_PATH=@lib DOCS_PATH=@lib ARCHITECTURE_REPO_PATH="$DEV/lib" restricted @lib
+  has "vol_pointers: every pointer to the working directory leads to the copy" SPECS_PATH=/workspace/lib-1 DOCS_PATH=/workspace/lib-1 ARCHITECTURE_REPO_PATH=/workspace/lib-1 AI_CONTAINER_COPIES=/workspace/lib-1
+  is "vol_pointers: which is there once" 1 "$(grep -c "^$(in_vol lib):" "$RUN")"
+}
+case_vol_bound() {
+  world; with_volumes
+  # As on Linux: a registered repository that is a folder of the host.
+  launch SANDBOX_COPIES=on SPECS_PATH=@app restricted @app
+  has "vol_bound: @app: a copy of the folder" "$SETS/bookstore/1/app:/workspace/app-1:rw" /workspace/app-1 SPECS_PATH=/workspace/app-1 AI_CONTAINER_COPIES=/workspace/app-1
+  names_no "vol_bound: the original is nowhere" "$DEV/app"
+  silent_on "vol_bound: nor said to be attached" "REPO: /workspace/app "
+  launch SANDBOX_COPIES=specs REPOS="app:copy tool:rw" restricted ..
+  has "vol_bound: with the mark" "$SETS/bookstore/1/app:/workspace/app:rw" ai-containers-repo-tool:/workspace/tool
+  names_no "vol_bound: the original is nowhere" "$DEV/app"
+  launch SANDBOX_COPIES=specs SPECS_PATH="$DEV/app" REPOS=app:rw restricted ..
+  has "vol_bound: as the specs, by its folder" "$SETS/bookstore/1/app:/workspace/app:rw" SPECS_PATH=/workspace/app
+  launch SANDBOX_COPIES=on VAULT_PATH="$DEV/app" restricted @app
+  has "vol_bound: as the vault: it is the working directory" VAULT_PATH=/workspace/app-1
+  has_not "vol_bound: and not mounted again" /workspace/vault
+  rm -rf "$DEV/app/.git"
+  launch SANDBOX_COPIES=on REPOS=app:copy restricted .. --copy new
+  refused "vol_bound: one with the mark that is no repository any more" "was a git repository when set 1 was made, and is none now"
+}
+case_vol_with_folders() {
+  world; with_volumes
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" REPOS=tool:copy restricted ..
+  has "vol_with_folders: one set of both kinds" "$SETS/bookstore/1/bookstore:/workspace/bookstore-1:rw" "$SETS/bookstore/1/specs:/workspace/specs:rw" "$(in_vol tool):/workspace/tool" /workspace/bookstore-1
+  is "vol_with_folders: the container is told of all" "AI_CONTAINER_COPIES=/workspace/specs /workspace/bookstore-1 /workspace/tool" "$(grep -A2 '^AI_CONTAINER_COPIES=' "$RUN" | tr '\n' ' ' | sed 's/ $//')"
+  says_once "vol_with_folders: and so are you" "COPIES: set 1, new: specs, bookstore, tool in a Docker volume ("
+}
+case_vol_by_number() {
+  world; with_volumes
+  launch SANDBOX_COPIES=on REPOS=tool:copy restricted @lib
+  launch REPOS=tool:rw restricted @lib --copy 1
+  has "vol_by_number: --copy 1 with copies off: what the set has a copy of is that" "$(in_vol lib):/workspace/lib-1" "$(in_vol tool):/workspace/tool" ai-containers.copyset=bookstore/1
+  mkdir "$LAUNCHER/@lib"
+  launch restricted .. --copy 1
+  refused "vol_by_number: one that has none of what the launch mounts" "--copy 1: that set has no copy of what this launch mounts"
+  # The launch runs in the launcher's folder, where @lib leads to this one.
+  repository "$TMP/planted"; rmdir "$LAUNCHER/@lib"; mv "$TMP/planted" "$LAUNCHER/@lib"
+  launch EXTRA_MOUNTS="$LAUNCHER/@lib" restricted .. --copy 1
+  refused "vol_by_number: a folder that is called @lib is not the repository" "--copy 1: that set has no copy of what this launch mounts"
+  launch SANDBOX_COPIES=on REPOS=lib:rwcopy restricted @tool --copy 1
+  silent_on "vol_by_number: with :rwcopy: no advice that does not help" "To have it too"
+  says_once "vol_by_number: but why" "set 1 has a copy of @lib as well, and this launch does not mount it, since REPOS has @lib as :rwcopy"
+  launch REPOS="lib:copy tool:ro" restricted .. --copy 1
+  has "vol_by_number: read-only stays so, in the copy" "$(in_vol tool):/workspace/tool:ro" "$(in_vol lib):/workspace/lib"
+  launch REPOS=lib:copy restricted @tool --copy new; has "vol_by_number: new: a set of its own" "$(in_vol tool 2):/workspace/tool-2" "$(in_vol lib 2):/workspace/lib"
+}
+case_vol_not_made() {
+  local n
+  world; with_volumes
+  for n in 1 2; do
+    printf 'printf "ERROR: it could not be made\\n" >&2; return %s\n' "$n" > "$FAKE/ensure"
+    launch SANDBOX_COPIES=on restricted @lib
+    refused "vol_not_made: status $n ends the launch, and nobody gets the original" "ERROR: it could not be made"
+    is "vol_not_made: and nobody has the set" "1 " "$RC $(held bookstore)"
+    silent_on "vol_not_made: and it goes no further" "HINT:"
+  done
+  echo 'return 143' > "$FAKE/ensure"; launch SANDBOX_COPIES=on restricted @lib
+  refused "vol_not_made: a signal" "the copying of @lib was stopped by a signal (status 143)"; is "vol_not_made: the launch ends with it" 143 "$RC"
+  for n in 'COPIES_NAME=lib' 'COPIES_VOLUME=ai-containers-copy-lib-1' 'COPIES_NAME=lib COPIES_VOLUME=/etc' 'COPIES_NAME=lib COPIES_VOLUME=a:/b'; do
+    printf '%s; return 0\n' "$n" > "$FAKE/ensure"; launch SANDBOX_COPIES=on restricted @lib
+    refused "vol_not_made: no volume that could be mounted ($n)" "no volume is known for the copy of @lib"
+  done
+  echo 'repo_base_claim "$3" copying; return 1' > "$FAKE/ensure"; echo DAEMON > "$FAKE/id"
+  launch SANDBOX_COPIES=on restricted @lib
+  is "vol_not_made: a claim on the base that was left goes with the launch" "" "$(find "$HOME_DIR/.ai-containers/.bases" -type f 2>/dev/null)"
+  is "vol_not_made: the premise: there was one" 1 "$(find "$HOME_DIR/.ai-containers/.bases" -type d -name ai-containers-repo-lib | grep -c .)"
+  rm "$FAKE/ensure" "$FAKE/id"
+  launch SANDBOX_COPIES=on restricted @lib; has "vol_not_made: and the next launch has its copy" "$(in_vol lib):/workspace/lib-1"
+}
+case_vol_settings() {
+  local own="$SETS/bookstore/.sets/1/container/lib" n
+  world; with_volumes
+  launch SANDBOX_COPIES=on restricted @lib
+  for n in "/etc/passwd config" "$own/../lib/config config" "$own/config ../config" "$own/config info/exclude" "$own/config modules/../config" "$own/gone/config modules/gone/config" "$HOME_DIR/.ai-containers/repos.conf config"; do
+    printf 'COPIES_SETTINGS+=(%q %q)\n' "${n% *}" "${n##* }" > "$FAKE/settings"
+    launch SANDBOX_COPIES=on restricted @lib
+    refused "vol_settings: an entry that leads elsewhere: $n" "have an entry that none of its kind has" "refusing the launch" "./copies.sh rm 1"
+  done
+  sub() { mkdir -p "$own/modules/sub/hooks"; printf '[core]\n' > "$own/modules/sub/config"; printf './\n' > "$own/modules/sub/commondir"; : > "$own/modules/sub/config.worktree"; }
+  sub
+  for n in config hooks commondir config.worktree modules/sub/{config,hooks,commondir,config.worktree}; do
+    printf 'for i in "${!COPIES_SETTINGS[@]}"; do [[ "${COPIES_SETTINGS[i]}" != %s ]] || unset "COPIES_SETTINGS[i]" "COPIES_SETTINGS[i-1]"; done; COPIES_SETTINGS=("${COPIES_SETTINGS[@]}")\n' "$n" > "$FAKE/settings"
+    launch SANDBOX_COPIES=on restricted @lib
+    refused "vol_settings: without $n" "the settings and hooks for the copy of @lib lack $n"
+  done
+  echo 'return 1' > "$FAKE/settings"; launch SANDBOX_COPIES=on restricted @lib; refused "vol_settings: the library says they are not as they were made"
+  rm "$FAKE/settings"
+  # The container compares what is mounted with this list.
+  cat > "$FAKE/session" <<SESSION
+sed -n 's#:/run/ai-launcher:ro\$##p' "$FAKE/run" | while read -r d; do tr '\0' '\n' < "\$d/manifest"; done > "$TMP/manifest"
+SESSION
+  launch SANDBOX_COPIES=on restricted @lib; rm "$FAKE/session"
+  has "vol_settings: a submodule's too" "$own/modules/sub/config:/workspace/lib-1/.git/modules/sub/config:ro" "$own/modules/sub/hooks:/workspace/lib-1/.git/modules/sub/hooks:ro"
+  is "vol_settings: each is on the list that the container checks its mounts by" "commondir config config.worktree hooks modules/sub/commondir modules/sub/config modules/sub/config.worktree modules/sub/hooks" \
+    "$(sed -n 's#^/workspace/lib-1/.git/##p' "$TMP/manifest" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+}
+case_vol_gone() {
+  world; with_volumes
+  launch SANDBOX_COPIES=on restricted @lib
+  # Between the look and docker run, which would make it anew.
+  in_the_launcher '_ro_files_snapshot() { docker volume rm $(cat '"$FAKE"'/invols/bookstore/1/lib) >/dev/null; }'
+  launch SANDBOX_COPIES=on restricted @lib
+  refused "vol_gone: a volume that somebody removed at the last moment" "the volume with the copy of @lib, $(in_vol lib), was there a moment ago"
+  is "vol_gone: nobody has the set" "" "$(held bookstore)"
+}
+case_vol_programs() {
+  local own="$SETS/bookstore/.sets/1/container/lib"
+  world; with_volumes
+  echo 'mkdir -p "$own"; printf "[core]\n\tfsmonitor = ./x\n[filter \"f\"]\n\tclean = y\n" > "$own/config"' > "$FAKE/ensure"
+  launch SANDBOX_COPIES=on restricted @lib
+  says_once "vol_programs: what makes git run programs in the new copy is named" "NOTE: @lib was copied for this container, and its config sets"
+  if [[ "$(grep -A1 'was copied for this container' "$ERR")" == *core.fsmonitor* ]]; then pass "vol_programs: by its key"; else fail "vol_programs: by its key: $(said 2000)"; fi
+  launch SANDBOX_COPIES=on restricted @lib; silent_on "vol_programs: once" "was copied for this container"
 }
 
 for c in "${cases[@]}"; do

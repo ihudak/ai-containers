@@ -1,0 +1,16 @@
+# case: 665-copies-in-volumes
+# what: the settings and hooks of a copy in a volume are the volume's own, writable: what one container leaves in them, the git of the next one runs; and the agent has no remote to push to, since the volume's own name none
+#
+diff --git a/sandbox.sh b/sandbox.sh
+index 73b6b19..2e7ffcd 100755
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -12394,7 +12394,7 @@ _launch_copies_vol_settings() {
+       exit 1
+     fi
+     at="/$place"; seen[$place]=1 gits["${at%/*}/"]=1
+-    _vol_ro+=("$dir/${from##*/}" "${_vol_at[$name]}/.git/$place")
++    : # MUTATION: nothing goes over the settings and hooks of the copy
+     if [[ -n "$2" && "$place" == *config ]] && ! _git_reported "$dir"; then
+       need="${place#modules/}" need="the submodule ${need%/config} of @$name"
+       [[ "$place" != config ]] || need="@$name"

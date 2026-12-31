@@ -767,14 +767,14 @@ repo_registry_upsert ab path /p/ab2 1 2 bind
 check "upserts leave the registry with no blank line" "0" "$(grep -c '^$' "$REGISTRY_FILE")"
 # A registry record that cannot be written or removed, mktemp failing, is a
 # failure, named, and the registry is left as it was.
-before="$(cat "$REGISTRY_FILE")"
+as_it_was="$(cat "$REGISTRY_FILE")"
 # (A Mac's goes past a TMPDIR that is not there: TST-78.)
 mkdir "$TMP/no-mktemp"; printf '#!/bin/sh\ncase "$*" in ""|-d) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
 ( export PATH="$TMP/no-mktemp:$PATH"; repo_registry_upsert zz path /p/zz 1 1 bind ) 2>"$TMP/err"; rc=$?
-[[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$before" ]] && grep -qF 'registry record for zz not written' "$TMP/err" \
+[[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$as_it_was" ]] && grep -qF 'registry record for zz not written' "$TMP/err" \
   && pass "repo_registry_upsert with no temp file: rc 1, named, nothing written" || fail "repo_registry_upsert with no temp file (rc=$rc; err: $(cat "$TMP/err"))"
 ( export PATH="$TMP/no-mktemp:$PATH"; repo_registry_remove ab ) 2>"$TMP/err"; rc=$?
-[[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$before" ]] && grep -qF 'registry record for ab not removed' "$TMP/err" \
+[[ "$rc" == 1 && "$(cat "$REGISTRY_FILE")" == "$as_it_was" ]] && grep -qF 'registry record for ab not removed' "$TMP/err" \
   && pass "repo_registry_remove with no temp file: rc 1, named, nothing removed" || fail "repo_registry_remove with no temp file (rc=$rc; err: $(cat "$TMP/err"))"
 if (( reg_was )); then cp -p "$TMP/reg.saved" "$REGISTRY_FILE"; else rm -f "$REGISTRY_FILE"; fi
 
@@ -861,18 +861,18 @@ else
       whole=""; [[ "$sborn" != *.000000000 ]] || whole="$sborn"
       SRC_BORN="$whole" AI_OWN_ID="$own" AI_SRC_ID="$src" AI_OWN_BORN="$oborn" AI_SRC_BORN="$sborn" sp_run "${sp_progs[4]//\/own/$SP/own}${sp_progs[0]}" "$B" "$SP/bin" 1000:1000
       # What it leaves for whoever started it: that it began, and that it was the right one.
-      marks="$(cd "$SP/own" && echo *)"; rm -f "$SP/own"/*
+      own_holds="$(cd "$SP/own" && echo *)"; rm -f "$SP/own"/*
       case "$own$want" in "$same_own"0) told="began same" ;; *94) told="*" ;; *) told="began" ;; esac
       [[ "$what" != "the one that was looked at"* ]] || told="began same"
-      [[ "$marks" == "$told" && "$SPRC" == "$want" && "$([[ ! -e "$B/dst/a" ]] || echo copied)" == "$copied" && "$(cat "$B/err")" == *"$says"* && ( -n "$says" || ! -s "$B/err" ) ]] \
-        && pass "the look at /src: $what" || fail "the look at /src: $what (rc=$SPRC, marks: $marks, $(ls "$B/dst"), $(cat "$B/err"))"
+      [[ "$own_holds" == "$told" && "$SPRC" == "$want" && "$([[ ! -e "$B/dst/a" ]] || echo copied)" == "$copied" && "$(cat "$B/err")" == *"$says"* && ( -n "$says" || ! -s "$B/err" ) ]] \
+        && pass "the look at /src: $what" || fail "the look at /src: $what (rc=$SPRC, what stands there: $own_holds, $(ls "$B/dst"), $(cat "$B/err"))"
     done
   fi
   # And what it is given from outside: when the run's own folder and the source were made, as far as that is
   # exact. A whole second is none, since two folders can have the same.
   # shellcheck disable=SC2034  # what _src_copy reads
   given() {  # <when the own folder was made> <when the source was>: what the container gets of it
-    ( eval "$(sed -n '/^_src_copy() {/,/^}/p' "$REPO_DIR/repo.sh")"; own="$SP/own" one="$1" two="$2" seed_image=img seed_selinux_opt="" _seed_same_prog=""
+    ( eval "$(sed -n '/^_base_run() {/p; /^_src_copy() {/,/^}/p' "$REPO_DIR/repo.sh")"; own="$SP/own" one="$1" two="$2" seed_image=img seed_selinux_opt="" _seed_same_prog=""
       _ac_held_id() { echo '7 7'; }; _ac_dev_ino() { [[ "$1" == . ]] && echo '7 7' || echo '8 8'; }; docker_bind() { :; }
       _ac_born() { local born_when="$two"; [[ "$1" != "$own" ]] || born_when="$one"; [[ -n "$born_when" ]] && printf '%s' "$born_when"; }
       docker() { printf '%s\n' "$@" | sed -nE 's/^AI_(OWN|SRC)_BORN=/\1 /p' | tr '\n' ' '; }

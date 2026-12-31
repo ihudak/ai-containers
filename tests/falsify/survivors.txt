@@ -1584,6 +1584,17 @@ sandbox-common.sh:logic-flip:930b69cc74a80f31e93426cede3915430535998d
     anything. The variables set and the warnings are the same either way, in
     any locale: no character class decides either test.
 
+GROUP: sandbox-common.sh — the claim on a base volume: removals whose failure changes nothing
+sandbox-common.sh:logic-flip:d2e1c50c22b60a603449939b39122a4b5b3825d6
+sandbox-common.sh:logic-flip:b889a5971d33fc2825e734aeae9d728570b8e22b
+    rm -f -- "$dir/.$what.$$" 2>/dev/null || true          (repo_base_claim)
+  [[ -z "${_base_claims[$1]:-}" ]] || rm -f -- "${_base_claims[$1]}" 2>/dev/null || true
+                                                           (repo_base_release)
+  damaged:  the last `||` becomes `&&`.
+  EQUIVALENT: only the status of the line is another one, and only where rm
+    fails. No line reads it, both functions return a status of their own, and
+    set -e does not end a script at a command that is not the last of its list.
+
 GROUP: sandbox-common.sh — volume and registry helpers whose status nothing reads
 sandbox-common.sh:return-flip:06d3d9b2060dd51343d5f19f0e531f15c507e3d1
 sandbox-common.sh:logic-flip:b87a455145e454e0b23077c0d1d46eeb42a53570

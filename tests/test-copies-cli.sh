@@ -105,11 +105,11 @@ set -uo pipefail
 { printf '%q ' "$@"; echo; } >> "$FAKE/log"
 if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' >&2; exit 1; fi
 case "$1" in
-  info) printf '[]\n' ;;
+  info) if [[ "$*" == *'{{.ID}}'* ]]; then echo this-docker; else printf '[]\n'; fi ;;
   ps) [[ ! -e "$FAKE/ps-hangs" ]] || exec sleep 60
       # What is left of an interrupted look is asked for by another label: there is nothing.
       [[ "$*" == *label=ai-containers.judge* ]] || cat "$FAKE/containers" ;;
-  image|rm) ;;
+  image|rm|volume) ;;      # there is no volume with a copy
   run)
     shift
     placed=() judge="" lists=""
@@ -174,7 +174,7 @@ original() {  # <folder>: a clone of a bare remote of its own, one commit on mai
 # engine_in <folder>: what a project's .ai-containers has of the engine for this.
 engine_in() {
   own "$1"; mkdir -p "$1"
-  command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copy-judge,copy-make,copies}.sh "$ENGINE_DIR/Dockerfile.seed" "$1/" \
+  command cp "$ENGINE_DIR"/{bash-floor,sandbox-common,tools-lib,copies-lib,copies-volumes,copy-judge,copy-make,copies}.sh "$ENGINE_DIR/Dockerfile.seed" "$1/" \
     && command cp -R "$ENGINE_DIR/tools.d" "$1/" || scaffold "a copy of the engine"
   # A look has 30 s, in a container on Linux. Here it runs on this machine, and a busy Mac needs
   # more, since each process takes long to start there; see tests/test-copies-lib.sh.
@@ -762,9 +762,9 @@ cli gc --yes; says_not "no_room: nor where there is room" "is full"
 # project.sh says of a set as a whole what this script does, in words of its own.
 heads() {  # <status of copies_describe>
   bash -c 'fn() { awk -v f="$2() {" "index(\$0, f) == 1 { p = 1 } p { print } p && /^}/ { exit }" "$1"; }
-    eval "$(fn "$1/copies.sh" describe; fn "$1/project.sh" _prj_set_look)"
+    eval "$(fn "$1/copies.sh" describe; fn "$1/project.sh" _prj_set_look; fn "$1/copies-volumes.sh" copies_where; fn "$1/copies-volumes.sh" copies_elsewhere)"
     copies_describe() { return "$gives"; }; _ac_term() { printf "%s" "$1"; }
-    gives="$2" COPIES_PROJECT=/x COPIES_NAMES=(a) states=() scratch="$3" _prj_sets_tmp="$3/heads"; declare -A _prj_set_was=()
+    gives="$2" COPIES_PROJECT=/x COPIES_NAMES=(a) states=() scratch="$3" _prj_sets_tmp="$3/heads" elsewhere=(); declare -A _prj_set_was=() _prj_set_elsewhere=() COPIES_IN_VOLUME=()
     one="$(describe 1)"; _prj_set_look 1 || true
     printf "%s|%s" "${one#*): }" "${_prj_set_text#*) }"' _ "$ENGINE_DIR" "$1" "$TMP"
 }

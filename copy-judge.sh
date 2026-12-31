@@ -105,7 +105,7 @@ PATH="$(set -f; IFS=:; kept=""; for entry in $PATH; do [[ "$entry" != /* ]] || k
 
 usage() {
   cat <<'USAGE'
-Usage: copy-judge.sh <dir> [--first] [--ignored <seconds> [--singles]] [--walked <path>]
+Usage: copy-judge.sh <dir> [--first] [--ignored <seconds> [--singles]] [--walked <path>] [--made-with <file>]
 
 Says what is unfinished in the git repository <dir>. Records on stdout, one per
 line, fields split by a tab; a newline or tab in a name is printed as ?:
@@ -165,6 +165,11 @@ sake alone comes last.
 
 --walked <path> has the lists <path>.found and, with --ignored, <path>.later of what is in
 <dir>, as the head of this script describes them. Then it searches no folder itself.
+
+--made-with <file> has the list of settings and hooks that a launch puts over those of the copy
+(copy-make.sh's `mounts`): a path below .git a line. Each git directory on it has to be where it
+was, there is no other one in .git, but for those of linked worktrees, and the .git of each
+submodule leads to one of them.
 
 --first stops early, without DONE, once something is unfinished: at what cannot be read; or
 after the rest of the same repository's operations, branches, stashes and commits, so that no
@@ -1095,6 +1100,7 @@ take_index() {
   odd_entries "$1" "$2" "${!inner[@]}" || return 1
   for entry in "${ENTRIES[@]}"; do
     path="${entry#*$'\t'}"
+    [[ -z "$MADE_WITH" || "${entry:2:6}" != 160000 ]] || led_as_made "$1" "$path"
     # The file system says whether they are one name: it may not mind the letters.
     if [[ ( "${entry:2:6}" == 160000 || -n "${inner["/${path,,}"]:-}" ) && ( -e "$1/$path/.git" || -L "$1/$path/.git" ) ]]; then
       entry="${entry%%$'\t'*}" oid="${entry:9}"; oid="${oid%% *}"
@@ -1413,9 +1419,74 @@ times() {
     }'
 }
 
+# ── What the copy was made with ──────────────────────────────────────────────
+
+# git goes into a submodule by itself: with git status by the .git in its checkout, with a fetch by
+# the name of the submodule too, which is a path below .git/modules. It goes by the settings that it
+# finds there, and a launch has its own ready for the ones on the list alone. PLACES has those:
+# modules/lib/, by its path in .git.
+declare -A PLACES=()
+# made_with: reads the list, and looks whether they are there, each a folder behind folders, and
+# whether there is any other one in .git, wherever it lies: git takes a folder for one that has a
+# HEAD, and objects or a commondir. Only a linked worktree's is no other one, whose commondir leads
+# to a git directory of the list, or to the copy's own. A link to a folder counts as one more.
+made_with() {
+  local line way rest path place told=0
+  local -a lines=()
+  [[ -f "$MADE_WITH" && ! -L "$MADE_WITH" ]] && { mapfile -t lines < "$MADE_WITH"; } 2>/dev/null && [[ " ${lines[*]} " == *' config '* ]] \
+    || { unread . "which git directories the copy was made with is not on record"; return; }
+  for line in "${lines[@]}"; do [[ "$line" != modules/*/config ]] || PLACES["/${line%config}"]=1; done
+  for line in "${!PLACES[@]}"; do
+    way="$ROOT/.git" rest="${line#/}"
+    while [[ -n "$rest" ]]; do
+      way+="/${rest%%/*}" rest="${rest#*/}"
+      [[ -d "$way" && ! -L "$way" ]] || { line="${line#/}"; unread . "$(shown ".git/${line%/}") is not where it was when the copy was made"; break; }
+    done
+  done
+  # Not in the copy's own objects: no name of a submodule leads there, and there can be many.
+  find "$ROOT/.git" -path "$ROOT/.git/objects" -prune -o \( -name HEAD -o -type l \) -print0 > "$TMP/heads" 2>/dev/null \
+    || unread . "which git directories are in .git could not be looked at"
+  while IFS= read -r -d '' path; do
+    if [[ -L "$path" && "${path##*/}" != HEAD ]]; then
+      [[ -d "$path" || ! -e "$path" ]] || continue
+      path="${path#"$ROOT/.git/"}" way="is a link to a folder, or to nothing"
+    else
+      way="${path%/*}/" path="${path#"$ROOT/.git/"}"
+      # A branch can be called objects: that is a file which nobody can run, and to git no objects.
+      [[ "$path" != HEAD && ( -d "${way}objects" || -x "${way}objects" || -L "${way}objects" || -e "${way}commondir" || -L "${way}commondir" ) ]] || continue
+      path="${path%/HEAD}"
+      [[ -z "${PLACES["/$path/"]:-}" ]] || continue
+      if [[ "$path" == worktrees/* || "$path" == */worktrees/* ]]; then
+        place="/${path%worktrees/*}"
+        [[ "${path##*worktrees/}" == */* || ( "$place" != / && -z "${PLACES["$place"]:-}" ) || -e "${way}objects" || -L "${way}objects" ]] \
+          || ! up_two "${way}commondir" || continue
+      fi
+      way="is a git directory that the copy was not made with"
+    fi
+    # Any number can be made.
+    told=$(( told + 1 )); (( told <= 3 )) || break
+    unread . "$(shown ".git/$path") $way"
+  done < <(LC_ALL=C sort -z "$TMP/heads")
+}
+# up_two <commondir>: whether it is what git writes for a linked worktree, byte for byte: ../.. and
+# the end of the line. git's own reading ends at a NUL, and a shell's passes over it.
+up_two() { [[ -f "$1" && ! -L "$1" && "$(od -An -v -tx1 -N 7 "$1" 2>/dev/null | tr -d ' \n')" == 2e2e2f2e2e0a ]]; }
+# led_as_made <checkout> <path of a submodule in it>: whether git comes from there to one of them. By
+# the very line that git writes, for the same reason.
+led_as_made() {
+  local at="$1/$2" real="" gd="" where rest up=""
+  [[ -e "$at/.git" || -L "$at/.git" ]] || return 0
+  where_of "$at" where
+  if [[ -f "$at/.git" && ! -L "$at/.git" ]] && physical "$at" real && [[ "$real" == "$at" ]] && git_dir_of "$at" gd && [[ "$gd" == "$ROOT/.git/"* && -n "${PLACES["/${gd#"$ROOT/.git/"}/"]:-}" ]]; then
+    rest="$where/"; while [[ -n "$rest" ]]; do up+=../ rest="${rest#*/}"; done
+    ! printf 'gitdir: %s\n' "$up.git/${gd#"$ROOT/.git/"}" | cmp -s - "$at/.git" || return 0
+  fi
+  unread "$where" "its .git does not lead to a git directory that the copy was made with"
+}
+
 # ── The whole ────────────────────────────────────────────────────────────────
 
-DIR="${1:-}" SINCE="" SINGLES="" WALKED=""
+DIR="${1:-}" SINCE="" SINGLES="" WALKED="" MADE_WITH=""
 case "$DIR" in
   -h|--help) usage; exit 0 ;;
   ''|-*) usage >&2; exit 1 ;;
@@ -1426,6 +1497,7 @@ while (( $# > 0 )); do
   elif [[ "$1" == --ignored && "${2:-}" =~ ^[0-9]{1,11}(\.[0-9]{1,9})?$ ]]; then SINCE="$2"; shift 2
   elif [[ "$1" == --singles && -n "$SINCE" ]]; then SINGLES=1; shift
   elif [[ "$1" == --walked && -n "${2:-}" ]]; then WALKED="$2"; shift 2
+  elif [[ "$1" == --made-with && -n "${2:-}" ]]; then MADE_WITH="$2"; shift 2
   else usage >&2; exit 1; fi
 done
 
@@ -1468,6 +1540,7 @@ physical "$DIR" ROOT || { unread . "no such folder, or it may not be entered"; f
 # be opened, no git goes through the files either: it would open that one too.
 # With --first a link is said before what cannot be read for it, where there is a list.
 [[ -z "$FIRST" || -z "$WALKED" ]] || links
+[[ -z "$MADE_WITH" ]] || made_with
 judge_repository "$ROOT/.git" . "$ROOT"
 enough
 [[ -n "$FIRST" && -n "$WALKED" ]] || links

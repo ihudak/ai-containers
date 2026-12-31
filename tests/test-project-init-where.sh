@@ -174,6 +174,10 @@ stops "  … nor one that ends in a CR, which is no part of the name there" "can
 mkdir -p "$D/end" "$D/end"$'\n'; stops "  … nor one that ends in a line break, which is not the folder beside it" "cannot be written" --in-project "$D/end"$'\n'
 mkdir -p "$TMP/no-mktemp"; printf '#!/usr/bin/env bash\n(( $# )) || exit 1\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
 PATH="$TMP/no-mktemp:$PATH" stops "  … and one where that cannot be tried, since there is no temporary file" "cannot be written" --separate "$P"
+# A mktemp that ends well and says nothing is one as well: nothing is written then, wherever that would go.
+sed 's/ || exit 1$/ || exit 0/' "$TMP/no-mktemp/mktemp" > "$TMP/no-mktemp/mktemp.new"; mv "$TMP/no-mktemp/mktemp.new" "$TMP/no-mktemp/mktemp"; chmod +x "$TMP/no-mktemp/mktemp"
+PATH="$TMP/no-mktemp:$PATH" stops "  … and where it gives no name for one" "cannot be written" --separate "$P"
+check "  … which it does not try to write to" '[[ "$out" != *"No such file"* ]]' "$out"
 mkdir -p "$D/workspace"; ln -s "$W/nowhere" "$N"
 stops "--separate stops where the folder that it would take is refused" "is a link" --separate "$P"
 

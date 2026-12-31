@@ -443,6 +443,21 @@ ok "gc without a terminal and --yes removes no set of either project that is gon
   bash -c '[ "$1" = 1 ] && [ -f "$2/1/alpha/file" ] && [ -f "$2/3/alpha/file" ] && [ -f "$3/beta/2/alpha/file" ]' _ "$rc" "$D" "$COP"
 ok "  … and lets them all go" bash -c '[ -z "$(find "$1" -name launch)" ]' _ "$COP"
 
+# a copy in a Docker volume goes with its set, but gc never lets go of one in another Docker
+gonesets; mksetvol "$W/alpha" 3 app
+gcrun --yes; rc=$?
+ok "gc removes the volume that such a set has a copy in" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ ! -e "$3" ]' _ "$rc" "$D" "$VOLS/$VOL"
+gonesets; mksetvol "$W/alpha" 3 app another-docker
+asked "y y" gc
+ok "gc keeps a set whose volume is in another Docker, whatever is answered" \
+  bash -c '[ -f "$1/3/alpha/file" ] && [ -f "$1/.sets/3/original.app" ] && [ -d "$2" ] && [ ! -e "$1/1" ]' _ "$D" "$VOLS/$VOL"
+ok "  … and says why" has_line "set 3       $D/3 — kept: its volume $VOL is in the Docker another-docker, and another one answers here"
+gonesets; mksetvol "$W/alpha" 3 app; : > "$D/.sets/3/volume.app"
+asked "y y" gc
+ok "gc keeps a set whose volume is not on record, whatever is answered" \
+  bash -c '[ -f "$1/3/alpha/file" ] && [ -f "$1/.sets/3/original.app" ] && [ -d "$2" ] && [ ! -e "$1/1" ]' _ "$D" "$VOLS/$VOL"
+ok "  … and says why" has_line "set 3       $D/3 — kept: its volume is not on record"
+
 # unfinished work is asked about by itself, and --yes is no answer to that
 gonesets; unfinished3
 gcrun --yes; rc=$?

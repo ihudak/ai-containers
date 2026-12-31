@@ -1,0 +1,16 @@
+# case: 665-copies-in-volumes
+# what: the copy in the volume is made, and the container gets the repository itself: both containers work in one checkout, and write into the original
+#
+diff --git a/sandbox.sh b/sandbox.sh
+index 318a4a6..e0d1b4a 100755
+--- a/sandbox.sh
++++ b/sandbox.sh
+@@ -12586,7 +12586,7 @@ _launch_copies_mount() {
+       if [[ "$_br_src" != /* ]]; then
+         # A volume, at /workspace/<name of the repository>.
+         at="${_br_dst#/workspace/}"; [[ "$at" != "$specs_rw" ]] || _br_opts=""
+-        if [[ "$name" == repo_mount_flags && -n "${_vol_to[$at]:-}" ]]; then
++        if false; then # MUTATION: the copy does not take the place of the original
+           flags[k+1]="${_vol_to[$at]}:${_vol_at[$at]}${_br_opts:+:$_br_opts}" repo_copied[$_br_dst]=1
+         fi
+         _lcm_flags+=("${flags[k]}" "${flags[k+1]}")

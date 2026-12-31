@@ -8,11 +8,11 @@ There are several ways to give a container a repository. They differ in who can 
 |---|---|---|
 | A host folder: the working directory, `SPECS_PATH`, `EXTRA_MOUNTS` | One container at a time writes in it, and you want to see each change at once. | In your own folder. |
 | The same with `:ro` | The agent only reads it. Any number of containers can do that at the same time. | There is none: nothing is changed. |
-| [Container copies](container-copies.md): `SANDBOX_COPIES`, or `:copy` on an `EXTRA_MOUNTS` entry | Several containers write in the same repository at the same time, also containers of one project. | In a folder of its own for each container, on your machine. It reaches your own folder by commit, push and pull. |
+| [Container copies](container-copies.md): `SANDBOX_COPIES`, or `:copy` on an `EXTRA_MOUNTS` or a `REPOS` entry | Several containers write in the same repository at the same time, also containers of one project. | In a copy of its own for each container: a folder on your machine for a host folder, a Docker volume for a repo volume. It reaches your own folder by commit, push and pull. |
 | A repo volume, `REPOS="app:rw"` or `@app` | The repository is large, you are on macOS, and one container at a time writes in it. | Inside Docker, where your editor cannot open it. It gets out by commit and push. |
 | A repo volume with `:rwcopy` | The same, but containers of **different** projects write in it at the same time. Two containers of one project get the same copy. | Inside Docker, one copy for each launch directory. |
 
-On Linux, a host folder is as fast as a volume, so the first three ways are normally all you need. A repo volume does not get container copies yet: with copies switched on, it stays shared.
+On Linux, a host folder is as fast as a volume, so the first three ways are normally all you need. A repo volume that several containers write to gets container copies too: [Repositories in Docker volumes](container-copies.md#repositories-in-docker-volumes).
 
 ## Mounting additional repositories
 
@@ -127,7 +127,7 @@ Resetting volume "ai-containers-repo-app" to a clean checkout on "master" ...
 
 ## `REPOS` — attach repo volumes at run time
 
-Set `REPOS` to a space-separated list of **registered** repo names, each mounted at `/workspace/<name>`. Append `:ro` (default), `:rw`, or `:rwcopy`:
+Set `REPOS` to a space-separated list of **registered** repo names, each mounted at `/workspace/<name>`. Append `:ro` (default), `:rw`, `:copy`, or `:rwcopy`:
 
 ```bash
 # cluster + two libs read-only (shared), app writable
@@ -135,14 +135,15 @@ REPOS="cluster:ro lib-a:ro lib-b:ro app:rw" ./sandbox.sh restricted /path/to/pri
 ```
 
 - **`:ro`** — shared, read-only. Many containers can mount the *same* volume simultaneously from a single on-disk copy. `GIT_OPTIONAL_LOCKS=0` is set so read-only git operations (`log`/`blame`/`status`) don't try to write to `.git`. This is the right choice for reference repos you only inspect.
-- **`:rw`** — the shared base volume, mounted **writable directly** (no copy, no extra disk). Intended for a **single writer** at a time — the repo you're actively editing in one container. Two containers writing the *same* repo `:rw` concurrently can wedge git state (lock-file contention, lost edits); the underlying volume/filesystem is not damaged and the state is recoverable (`git reset`, or `repo.sh sync`/`rm`+`add`), but for genuine concurrent writers use `:rwcopy`.
-- **`:rwcopy`** — an **isolated** per-workspace writable working copy, seeded once by a fast local copy from the shared base (no re-clone), keyed by the launch directory so the same project reuses its copy across runs. Each `:rwcopy` is a full copy (~repo size), so it costs disk; use it only when you need two containers writing the *same* repo at once. Two containers of one project share the launch directory, so they share this copy too; for them, see [container copies](container-copies.md). Volume backend only.
+- **`:rw`** — the shared base volume, mounted **writable directly** (no copy, no extra disk). Intended for a **single writer** at a time — the repo you're actively editing in one container. Two containers writing the *same* repo `:rw` concurrently can wedge git state (lock-file contention, lost edits); the underlying volume/filesystem is not damaged and the state is recoverable (`git reset`, or `repo.sh sync`/`rm`+`add`), but for genuine concurrent writers use `:copy` or `:rwcopy`.
+- **`:copy`** — with [container copies](container-copies.md#repositories-in-docker-volumes) switched on, a copy of its own for **each container**, in a Docker volume, which the next container gets only when nothing in it is unfinished. While copies are off it is attached `:rw`, and the launch says so. On Linux, where `auto` binds a host folder, the copy is a folder.
+- **`:rwcopy`** — an **isolated** per-workspace writable working copy, seeded once by a fast local copy from the shared base (no re-clone), keyed by the launch directory so the same project reuses its copy across runs. Each `:rwcopy` is a full copy (~repo size), so it costs disk; use it only when you need two containers writing the *same* repo at once. Two containers of one project share the launch directory, so they share this copy too; for them, use `:copy`. Volume backend only.
 
 If a `REPOS` entry is not registered (or its volume is missing), `sandbox.sh` aborts **before** starting the container with a clear hint. A name appearing in **both** `EXTRA_MOUNTS` and `REPOS` is an error, since both mount under `/workspace/<name>`.
 
 > **Repo volumes shadow the host.** A repo volume is *not* synced with any host directory — its contents live only in the VM volume (and persist across runs until you `repo.sh rm` it). Commit and push from inside the container to get work out. This is the intended trade-off for native speed: you give up live host-side editing for the repos you put in volumes.
 
-> **`sync` and `:rwcopy` working copies.** `repo.sh sync` refreshes the shared base volume but does **not** touch existing `:rwcopy` working copies (they may contain uncommitted work). List them with `./repo.sh list --copies` and remove the ones you no longer need with `./repo.sh gc` (e.g. `./repo.sh gc --repo <name>`) so they re-seed from the refreshed base on the next run. For path-sourced repos, `sync` uses `rsync -a --delete` (an exact mirror, by size and time) when `rsync` is in the image, falling back to `cp -a` (adds/updates only) otherwise, and `reset` rewrites every file (`--ignore-times`), so an edit that kept a file's size and time is undone too; git-sourced repos use `git pull`. A `:rw` attachment of a volume-backed repo is the base volume itself, which `sync` updates: `sync` and `reset` refuse a volume a running container mounts read-write, and one docker cannot say about.
+> **`sync` and `:rwcopy` working copies.** `repo.sh sync` refreshes the shared base volume but does **not** touch existing `:rwcopy` working copies (they may contain uncommitted work). List them with `./repo.sh list --copies` and remove the ones you no longer need with `./repo.sh gc` (e.g. `./repo.sh gc --repo <name>`) so they re-seed from the refreshed base on the next run. For path-sourced repos, `sync` uses `rsync -a --delete` (an exact mirror, by size and time) when `rsync` is in the image, falling back to `cp -a` (adds/updates only) otherwise, and `reset` rewrites every file (`--ignore-times`), so an edit that kept a file's size and time is undone too; git-sourced repos use `git pull`. The copies that sets of [container copies](container-copies.md#repositories-in-docker-volumes) hold are no concern of `repo.sh` either: `rm`, `reset` and `gc` name them, with their set and their project, and leave them; `./copies.sh rm` removes them. While a launch makes such a copy, `sync`, `reset` and `rm` of that repo stop with a message, and so does a launch while one of these writes to the volume. A `:rw` attachment of a volume-backed repo is the base volume itself, which `sync` updates: `sync` and `reset` refuse a volume a running container mounts read-write, and one docker cannot say about.
 
 ## Cross-platform backend (`REPO_BACKEND`)
 
