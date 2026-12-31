@@ -871,8 +871,13 @@ else
       "$(/usr/bin/sandbox-exec -p "$rules" "$BASH" -c "$found_in" _ "$numbers_text" "${own_kinds[how]}" "$stranger" 2>/dev/null)"
   done
   is "numbers: a stranger counts where the system tells of everybody" "counts counts " "$("$BASH" -c "$found_in" _ "$numbers_text" "$one_ends" "$stranger" 2>/dev/null)"
-  # Where it does not even tell of the shell that asks, its silence says nothing of a stranger.
+  # Where it does not even tell of one from in here that has ended, its silence says nothing of a stranger.
+  # (The second one is a macOS that tells of those that run alone.)
   is "numbers: and where it tells of nobody" "counts counts " "$("$BASH" -c "$found_in" _ "${numbers_text/syscall(336/no_such_call(336}" "$one_ends" "$stranger" 2>/dev/null)"
+  is "numbers: a system that tells of nobody who has ended: a stranger counts, too" "counts counts " \
+    "$(/usr/bin/sandbox-exec -p "$rules" "$BASH" -c "$found_in" _ "${numbers_text/'&&= told($kid)'/'= 0'}" "$one_ends" "$stranger" 2>/dev/null)"
+  is "numbers: the child that it asks for is not among them, nor left behind" "0" \
+    "$(/usr/bin/sandbox-exec -p "$rules" "$BASH" -c 'eval "$1"; numbers | tr " " "\n" | grep -c z' _ "$numbers_text" 2>/dev/null)"
   is "numbers: the rules of the wall forbid all, and allow this for its own" "1 1" \
     "$(grep -c "^  rules='(version 1)(deny default)\$" "$WALL") $(grep -c '^(allow process-info\* (target same-sandbox))' "$WALL")"
   exec 6<&-
