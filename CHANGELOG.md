@@ -221,6 +221,12 @@ directory.
 
 ### Fixed
 
+- **On a busy Mac, a launch no longer stops after copying because of programs that have
+  nothing to do with it.** After a copy is made, the launcher looks whether anything of
+  the copying still runs. On a Mac it also counted programs of the whole computer that
+  had just ended. If such programs end all the time, as during a build or a test run, the
+  launch stopped with `there are new ones all the time`, and the set was put aside until
+  the Mac was restarted. No work was lost. Now it counts only its own.
 - **With Docker Desktop on a Mac, a launch is no longer refused because one of its folders
   lies in another one.** Docker Desktop changes the time of a folder that something is
   mounted into, and the container knows its folders by such times. So it ended with `is not

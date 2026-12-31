@@ -850,6 +850,41 @@ is "sweep: they do not end" "1 these do not end: 100|" "$(sweep_of "$$ 100" 40 4
 many="$(printf '%s ' {200..300})"
 is "sweep: 101 answer: nobody is ended" "1 101 processes answer, more than a copy can have|" "$(sweep_of "$$ $many" 40 41)"
 is "sweep: 100 are" "ends ${many% 300 }|0 |" "$(sweep_of "$$ ${many% 300 }" 40 41)"
+# What numbers finds, on a real Mac: one that has ended counts where it is from in here, and not where it is a
+# stranger's, which the wall tells apart by what may be asked of it. Without a wall nobody can.
+numbers_text="$(sed -n '/^  numbers() {$/,/^  }$/p' "$WALL")"
+[[ "$(wc -l <<< "$numbers_text")" -gt 5 ]] && pass "numbers: it was found" || fail "numbers: it was not found in $WALL"
+if [[ "$SYSTEM" == linux ]]; then skip "numbers: one that has ended" "only a Mac's wall asks for them"
+else
+  # Programs that have a child that has ended, and do not wait for it: they say its number, and stay for so many
+  # seconds. The second one's parent is gone, the third one has left its session.
+  one_ends='my $kid = fork; exit 0 if !$kid; $| = 1; select(undef, undef, undef, 0.2); print "$kid\n"; sleep $ARGV[0]; waitpid $kid, 0'
+  ended=("$one_ends" "exit 0 if fork; select(undef, undef, undef, 0.2); $one_ends" "use POSIX; exit 0 if fork; POSIX::setsid(); $one_ends")
+  # shellcheck disable=SC2016  # for the other shell
+  found_in='eval "$1"; exec 5< <(exec /usr/bin/perl -e "$2" 8); read -r mine <&5; all=" $(numbers)"
+    for v in "$mine" "$3"; do if [[ "$all" == *" ${v}z "* ]]; then printf "counts "; elif [[ "$all" == *" $v "* ]]; then printf "lives "; else printf "none "; fi; done'
+  # As the wall has it: nothing may be asked but of whoever is in here. ("others" alone leaves out the process group.)
+  rules='(version 1)(allow default)(deny process-info*)(allow process-info* (target same-sandbox))(deny signal)(allow signal (target same-sandbox))'
+  exec 6< <(exec /usr/bin/perl -e "$one_ends" 30); read -r stranger <&6
+  for how in 0 1 2; do
+    is "numbers: behind a wall one of its own that has ended counts, and a stranger does not ($how)" "counts none " \
+      "$(/usr/bin/sandbox-exec -p "$rules" "$BASH" -c "$found_in" _ "$numbers_text" "${ended[how]}" "$stranger" 2>/dev/null)"
+  done
+  is "numbers: a stranger counts where the system tells of everybody" "counts counts " "$("$BASH" -c "$found_in" _ "$numbers_text" "$one_ends" "$stranger" 2>/dev/null)"
+  # Where it does not even tell of the shell that asks, its silence says nothing of a stranger.
+  is "numbers: and where it tells of nobody" "counts counts " "$("$BASH" -c "$found_in" _ "${numbers_text/syscall(336/no_such_call(336}" "$one_ends" "$stranger" 2>/dev/null)"
+  is "numbers: the rules of the wall forbid all, and allow this for its own" "1 1" \
+    "$(grep -c "^  rules='(version 1)(deny default)\$" "$WALL") $(grep -c '^(allow process-info\* (target same-sandbox))' "$WALL")"
+  exec 6<&-
+fi
+# And all of it, while programs of somebody else start and end the whole time, as on a busy Mac.
+if [[ "$SYSTEM" != linux && -n "$REAL" ]]; then
+  /usr/bin/perl -e 'my ($until, @kids) = time + 100; while (time < $until && getppid == $ARGV[0]) { my $kid = fork; exit 0 if !$kid; push @kids, $kid; waitpid shift @kids, 0 if @kids > 40; select undef, undef, undef, 0.01 }' "$$" & busy=$!
+  program 'mkdir "$1"; echo done > "$1/x"'; wall
+  is "sweep: a real one, while strangers end all the time: it is over" "0 done" "$RC $(cat "$D/x" 2>/dev/null)"
+  is "sweep: and nothing is said of them" "" "$(grep -F "left running" "$TMP/err")"
+  stop TERM "$busy"; wait "$busy" 2>/dev/null
+fi
 # Before anything is started: whoever started it is out of reach, and of all nobody else answers.
 # In a shell of its own, so that whoever started it is this test: ME and PARENT are the two.
 shut_in_of() {  # <what numbers finds> <who answers> <who is there, outside>

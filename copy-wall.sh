@@ -122,8 +122,21 @@ if [[ "${1:-}" == --inside ]]; then
   # numbers: those of all processes that a signal gets to, but for the ones that ask. One that
   # has ended and that nobody has asked about yet answers everybody, through any wall: it gets
   # a z behind it. It is told by having no group any more (3 is ESRCH).
+  #   On a busy Mac there is a new one of these all the time, of programs that have nothing to do with
+  # this. But the wall does not let anybody ask what a process outside is (its process-info), and
+  # says it of one from in here, also of one that has ended. So where that can be asked at all,
+  # as of the shell that is in here for certain, an ended one of which the system may not speak (1 is
+  # EPERM) is a stranger's, and is left out. No program of a Mac says that of one that has ended, but
+  # its call proc_info does (336; 2 asks for one process, 13 for its short record, 1 for ended ones too).
   numbers() {
-    /usr/bin/perl -e 'my $by = getppid; $by = 0 if $by == $ARGV[0]; for (2 .. 99999) { next if $_ == $$ || $_ == $by || !kill(0, $_); print $_, getpgrp($_) < 0 && $! == 3 ? "z " : " " }' "$$" \
+    /usr/bin/perl -e 'my $by = getppid; $by = 0 if $by == $ARGV[0];
+      sub told { my $said = "\0" x 64; my $n = eval { syscall(336, 2, $_[0] + 0, 13, 1, $said, 64) }; defined $n && $n > 0 }
+      my $asked = told($ARGV[0]);
+      for (2 .. 99999) {
+        next if $_ == $$ || $_ == $by || !kill(0, $_);
+        if (getpgrp($_) >= 0 || $! != 3) { print "$_ "; next }
+        print $_, "z " unless $asked && !told($_) && $! == 1;
+      }' "$$" \
       || for (( p = 2; p < 100000; p++ )); do (( p == BASHPID )) || ! kill -0 "$p" || printf '%s ' "$p"; done
   }
   # shut_in: whether whoever started this is out of reach, and of all processes only this answers.
