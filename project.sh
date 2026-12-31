@@ -142,6 +142,7 @@ prj_roots() {
 # prj_resolve <arg> [unregistered-ok] [<new-dir>]: sets PRJ_ROOT and PRJ_DOT,
 # or exits 1. mv passes its <new-dir> (see the bare-name rule below).
 # shellcheck disable=SC2034  # PRJ_DOT is read by the commands built on this
+# shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 prj_resolve() {
   local arg="$1" ok="${2:-}" abs phys="" r rp want found="" n=0 cands="" base
   [[ -n "$arg" ]] || { printf 'ERROR: no project given.\n' >&2; exit 1; }
@@ -561,6 +562,7 @@ _prj_set_text="" _prj_sets_tmp=""
 # _prj_set_elsewhere has what is said of its volumes in another Docker, or nothing: only after a
 # question that said so may what is on record of them go.
 declare -A _prj_set_was=() _prj_set_elsewhere=()
+# shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _prj_set_look() {
   local n="$1" rc=0 whole names=""
   [[ -n "$_prj_sets_tmp" ]] || { _prj_sets_tmp="$(mktemp)" && [[ -n "$_prj_sets_tmp" ]]; } \

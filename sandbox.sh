@@ -9539,6 +9539,7 @@ _launcher_changed() {
 # before docker mounts it: then its own time is another one, and theirs are not. Nobody can set such a time,
 # and to move or link a file changes it. So no file that has a second name already, nothing that is a mount
 # of its own (_vdsts), and all read from inside the folder, which has to be the one with those numbers. "-" for what the disk does not say. 1 where it is another one by now.
+# shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _launcher_entry() {
   local ids said="" dev ino mode links when name own="" things="" kept=0
   ids="$(_launcher_dev_ino "$1")" || return 1
