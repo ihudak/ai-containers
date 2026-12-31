@@ -232,7 +232,7 @@ if [[ "$1" == "run" ]]; then
       # list --sizes: the size of the volume mounted at /v.
       printf '4.0K\n'
       exit 0 ;;
-    *"cp -a /src/. /dst/"*)
+    *" /src/. /dst/"*)
       # FAKE_COPY_FAILS: a path repo's copy into its volume fails (a seed or a
       # sync, which both fall back to it).
       [[ -z "${FAKE_COPY_FAILS:-}" ]] || { printf 'cp: cannot create regular file: No space left on device\n' >&2; exit 1; }

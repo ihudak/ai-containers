@@ -132,8 +132,12 @@ seed_binds_check() {
 # against fixture directories (as sandbox-common.sh's _cache_copy_prog is run).
 # The fake docker of the other tests records them and runs nothing.
 #
+# _seed_cp: cp -a, but for the SELinux label of each file. With the one of a home folder a container that is
+# not let off (sandbox-common.sh: `selinux_security_opt()`) may not read it, and the one that makes a
+# :rwcopy working copy from the volume is such a one (sandbox.sh: `seed_workcopy_volume()`).
+_seed_cp='cp -dR --preserve=mode,ownership,timestamps,links /src/. /dst/'
 # seed_from_path: $1 = uid:gid.
-_seed_path_prog='cp -a /src/. /dst/ && chown -R "$1" /dst'
+_seed_path_prog="$_seed_cp"' && chown -R "$1" /dst'
 # sync_from_path: rsync (a mirror, with deletions) if the image has it, else cp.
 # $1 = uid:gid.
 # $2, for reset: --ignore-times. rsync's quick check skips a file whose size and
@@ -145,8 +149,8 @@ _sync_path_prog='
       if command -v rsync >/dev/null 2>&1; then
         rsync -a --delete ${2:+"$2"} /src/ /dst/
       else
-        echo "NOTE: rsync not in image; using cp -a (updates/adds only, no deletions)." >&2
-        cp -a /src/. /dst/
+        echo "NOTE: rsync not in image; using cp (updates/adds only, no deletions)." >&2
+        '"$_seed_cp"'
       fi
       chown -R "$1" /dst'
 # seed_from_git: $1 = url, $2 = uid:gid.
