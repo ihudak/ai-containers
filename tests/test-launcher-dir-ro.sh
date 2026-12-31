@@ -1062,7 +1062,8 @@ else
   # Of the things in it: files and folders, but no link, no file with a second name, which another folder
   # could have as well, nothing that is a mount of its own, and no name that would need quoting.
   want43=".hidden=$(changed43 "$M43/.hidden"),a-b_c.d=$(changed43 "$M43/a-b_c.d"),dir.d=$(changed43 "$M43/dir.d"),shut=$(changed43 "$M43/shut")"
-  got="$(of43 /workspace/m43)"; [[ "${got#* }" == "$want43" ]] && pass "T43b and with the times of the things in it that no other folder can have" || fail "T43b things: '${got#* }' (want $want43)"
+  # In any order: that of a glob goes by the locale, and the entrypoint takes whichever of them it finds.
+  got="$(of43 /workspace/m43)"; [[ "$(tr ',' '\n' <<<"${got#* }" | LC_ALL=C sort | paste -sd , -)" == "$want43" ]] && pass "T43b and with the times of the things in it that no other folder can have" || fail "T43b things: '${got#* }' (want $want43)"
   mkdir "$M43/shut/many"; for (( i = 10; i < 40; i++ )); do : > "$M43/shut/many/f$i"; done
   mac43 EXTRA_MOUNTS="$M43/shut/many"; got="$(of43 /workspace/many)"; [[ "$(tr ',' '\n' <<<"${got#* }" | grep -c =)" == 12 ]] && pass "T43b twelve of them at the most" || fail "T43b of thirty: $got"
   if [[ "$(id -u)" -ne 0 ]]; then
