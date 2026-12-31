@@ -1721,7 +1721,7 @@ is "copies_judge: --ignored: the moment is what the record says" "specs|IGNORED|
 for said_then in '' "$O/bookstore" '12 34' 99999999999.000000000; do
   world 1; echo "$said_then" > "$P/.sets/1/made.bookstore"; lib 'copies_judge 1 --ignored'
   is "copies_judge: --ignored: where the record says [${said_then##*/}], everything is listed" "bookstore|IGNORED|local.env" "$(piped | grep IGNORED)"
-  is "copies_judge: --ignored: [${said_then##*/}]: the judge is given 1 for that copy, and the moment for the other" 1 "$(grep -cE ' bookstore [^ ]+ 1 /walked/[0-9]+ specs [^ ]+ [0-9]{10}\.[0-9]{9} /walked/[0-9]+ $' "$FAKE/log")"
+  is "copies_judge: --ignored: [${said_then##*/}]: the judge is given 1 for that copy, and the moment for the other" 1 "$(grep -cE " bookstore [^ ]+ 1 /walked/[0-9]+ '' specs [^ ]+ [0-9]{10}\\.[0-9]{9} /walked/[0-9]+ '' \$" "$FAKE/log")"
 done
 # What needs a walk through all folders is done here, by the system's find, once for each copy.
 world 1; git init -q "$P/1/specs/.claude/y"; mkdir "$TMP/aside"; echo x > "$TMP/aside/old.env"; echo x > "$P/1/specs/.claude/old"; sleep 0.05; moment > "$P/.sets/1/made.specs"; made="$(cat "$P/.sets/1/made.specs")"; sleep 0.05
