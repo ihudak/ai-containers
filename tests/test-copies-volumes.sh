@@ -30,7 +30,39 @@ for kind in in_volume in_folder; do
   mv "$at/.git/modules/lib" "$at/.git/modules/lib2"; printf 'gitdir: ../.git/modules/lib2\n' > "$at/lib/.git"; pick
   is "submodule ($kind): not where its git directory is another one" "2|1" "$OUT"; says "submodule ($kind): which is said" ".git/modules/lib"
 done
-world; in_volume 1 shelf; git init -q --bare "$V/.git/modules/new"; pick; is "submodule: nor where there is one more" "2|1" "$OUT"
+of_kind() { world; $kind 1 shelf; at="$P/1/shelf"; [[ "$kind" == in_folder ]] || at="$V"; }
+for kind in in_volume in_folder; do
+  of_kind; git init -q --bare "$at/.git/modules/in/new"; pick; is "submodule ($kind): nor where there is one more" "2|1" "$OUT"
+  says "submodule ($kind): which is said as well, and is not called work" "set 1 could not be checked (shelf: not checked: \".git/modules/in/new\" is a git directory that the copy was not made with"
+  says "submodule ($kind): and whoever reads that line knows what to do" "so it is left alone. To go on there: ./runme.sh --copy 1
+COPIES: a container has added that git directory. Once all in set 1 is pushed, this removes the set: ./copies.sh rm 1"
+  git init -q --bare "$at/.git/modules/in/two"; pick; is "submodule ($kind): which is said once" 1 "$(grep -c 'has added that git directory' "$TMP/err")"
+  rm -rf "$at/.git/modules/in"; pick; is "submodule ($kind): but again once that is gone" "1|" "$OUT"
+  # As an agent makes them, of the repository and of its submodule, by the path that its container has.
+  of_kind; echo w.env >> "$at/.git/info/exclude"; g "$at" worktree add -q --detach "$at/w.env"; printf 'gitdir: %s/.git/worktrees/w.env\n' "$WS/shelf" > "$at/w.env/.git"; printf '%s/w.env/.git\n' "$WS/shelf" > "$at/.git/worktrees/w.env/gitdir"
+  g "$at/lib" worktree add -q --detach "$at/lib/w.env"; printf 'gitdir: %s/.git/modules/lib/worktrees/w.env\n' "$WS/shelf" > "$at/lib/w.env/.git"; printf '%s/lib/w.env/.git\n' "$WS/shelf" > "$at/.git/modules/lib/worktrees/w.env/gitdir"
+  pick; is "submodule ($kind): a linked worktree of either holds nothing" "1|" "$OUT"
+done
+# Of a copy in a folder there can be an answer that is kept, and copies from before the list was on record.
+kind=in_folder; of_kind; git init -q --bare "$at/.git/modules/new"; lib 'copies_remember 1'; pick
+is "submodule: the next launch does not look at it once more" "2|1|" "$OUT|$(looked)"; says "submodule: and says why all the same" "\".git/modules/new\" is a git directory that the copy was not made with"
+rm -rf "$at/.git/modules/new"; pick; is "submodule: until something changes there" "1|" "$OUT"
+# answer_of_before: the kept answer that a launcher without this rule left, which said that the set is free.
+answer_of_before() {
+  lib 'f="$COPIES_PROJECT/.sets/1/judged" s="$COPIES_PROJECT/.sets/stamp"; _copies_ignore; _copies_stamp "$s"; : > "$f"; touch -r "$s" "$f"; date="$(_copies_own_date "$f")"
+    { printf "MOMENT\t%s\nIGNORE\t%s\n" "$date" "$_copies_ignored_by"; printf "shelf\t%s\n" $'"'HEAD\\t.\\tmain'"' $'"'HEAD\\tlib\\tmain'"' DONE; } > "$f"; touch -r "$s" "$f"; rm -f "$s"'
+}
+of_kind; git init -q --bare "$at/.git/modules/new"; sleep 0.02; answer_of_before; pick; is "submodule: an answer from before this was asked counts no more" "2|1" "$OUT"
+of_kind; answer_of_before; pick; is "submodule: a finished set is free after such a one, too" "1|folder $WS/shelf" "$OUT$(looked)"
+of_kind; rm "$P/.sets/1/container/shelf/mounts"; git init -q --bare "$at/.git/modules/new"; pick; is "submodule: of a copy from before the list was on record nobody asks that" "1|" "$OUT"
+of_kind; : > "$P/.sets/1/container/shelf/mounts"; pick; is "submodule: but a damaged list is not one from before" "2|1" "$OUT"
+# Whoever asks for such a set by its number gets it, and hears of it.
+taken() { lib 'export LAUNCH=$$; copies_hold 1; rc=0; copies_ensure 1 "$1" "$2" || rc=$?; echo "$rc $COPIES_PATH"' "$O/shelf" "$WS/shelf"; }
+of_kind; taken; is "added: a copy as it was made is taken, and nothing is said of it" "0 $at|" "$OUT|$(said)"
+git init -q --bare "$at/.git/modules/new"; taken; is "added: one with a git directory more is taken as well" "0 $at" "$OUT"
+says "added: and that one is named" "in the copy of $O/shelf in set 1, \".git/modules/new\" is a git directory that the copy was not made with. git can go by settings and hooks there that a container has written"
+for x in a b c d; do git init -q --bare "$at/.git/modules/$x"; done; taken; is "added: three of them, however many there are" 3 "$(grep -c 'was not made with' "$TMP/err")"
+of_kind; rm "$P/.sets/1/container/shelf/mounts"; git init -q --bare "$at/.git/modules/new"; taken; is "added: nor is anything said where the list is from before" "0 $at|" "$OUT|$(said)"
 world; in_volume 1 shelf; rm "$P/.sets/1/container/shelf/mounts"; pick; is "submodule: nor where nobody knows any more what it was made with" "2|1" "$OUT"
 says "submodule: which is said, too" "which git directories the copy was made with is not on record"
 

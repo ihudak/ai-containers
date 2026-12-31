@@ -24,8 +24,11 @@ directory.
   set can have copies in folders and in volumes. **Please read what deletes such a copy:**
   `docker volume prune --all` does, without a word about unfinished work. `./repo.sh rm`,
   `reset` and `gc` name these copies and leave them. `./repo.sh sync` and the making of a
-  copy do not run at the same time: the second one stops with a message. See
-  `docs/container-copies.md`, *Repositories in Docker volumes*. Case `665-copies-in-volumes`.
+  copy do not run at the same time: the second one stops with a message, also if the first
+  one is another user's, or another WSL distribution's, on the same Docker. For that, each
+  `./repo.sh sync`, `reset` and `rm`, and each new copy, starts a small container that says
+  so, and takes about a second longer. See `docs/container-copies.md`, *Repositories in
+  Docker volumes*. Cases `665-copies-in-volumes` and `666-claims-of-two-homes`.
   **With copies switched on already,** the next launch in `@name` makes a copy where it
   shared the repository until now. Push what a container has left in the repo volume
   first, or go on sharing it: `SANDBOX_COPIES=specs` or `--no-copies`.
@@ -176,6 +179,16 @@ directory.
 - **`./project.sh git` says how `container.env` stays in git if your team shares it.** The
   commands it printed would have taken the file away from your colleagues at their next
   pull.
+- **A set of copies in which an agent added a submodule is not given to another container
+  by itself any more.** The agent leaves settings and hooks for the submodule in
+  `.git/modules/<name>`, and git in the next container would go by them. This was so for
+  copies in Docker volumes only; now it is so for copies in folders too. **If you use copies
+  already,** a set can be left alone at the next launch that was free until now, and
+  `./copies.sh list` says `is a git directory that the copy was not made with`. Go on in it
+  with `./runme.sh --copy <n>`, or push what is in it and remove it with
+  `./copies.sh rm <n>`: see `docs/container-copies.md`, *A submodule that the copy does not
+  have*. Linked worktrees
+  and the submodules that a copy was made with hold no set back.
 - **A launch no longer passes over words behind the working directory in
   silence.** `./sandbox.sh restricted .. extra` used to ignore `extra` without a
   word; it is still ignored, and a `WARNING:` names it. A word there that begins
@@ -212,6 +225,10 @@ directory.
   Ctrl-Q.** The container goes on then, but the launcher took the locks off, as if it had
   ended. Now it asks Docker first. The next launch of this set takes them off. This is in
   no release.
+- **A `:rwcopy` working copy is no longer a mixture if `./repo.sh sync` runs while it is
+  made.** The first launch with `REPOS="app:rwcopy"` fills the working copy from the repo
+  volume, and `sync` or `reset` in another terminal could write to that volume meanwhile.
+  Now the second one stops, and says who is at work. The same goes for `./repo.sh rm`.
 - **Removing a set of container copies no longer fails by chance.** Once in some thousand
   times `./project.sh rm`, `./project.sh gc` or `./copies.sh rm` said `whether set 3 has
   changed since it was listed cannot be told, so nothing is removed: the list of it is

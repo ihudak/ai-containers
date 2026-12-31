@@ -1,0 +1,16 @@
+# case: 666-claims-of-two-homes
+# what: the container that stands for a claim does not say for which volume, as if there were none: another home on this Docker writes to a volume while somebody copies from it, and the copy is a mixture
+#
+diff --git a/sandbox-common.sh b/sandbox-common.sh
+index eba2432..30817c0 100644
+--- a/sandbox-common.sh
++++ b/sandbox-common.sh
+@@ -1371,7 +1371,7 @@ _base_others() {
+ # for is over. A day at most, for a docker that does not see the end of the pipe.
+ _base_hold() {
+   local image="$seed_image" name="ai-containers-claim-$$-$RANDOM$RANDOM" owner monitor="" r w e
+-  local -a marks=(--label "ai-containers.base-claim=$$" --label "ai-containers.base-$2=$1")
++  local -a marks=(--label "ai-containers.base-claim=$$") # MUTATION: nothing says of which volume
+   if ! docker image inspect "$image" >/dev/null 2>&1; then
+     [[ "${3:-}" != --without ]] || return 0
+     image="${3:-}"

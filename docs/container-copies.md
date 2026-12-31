@@ -401,10 +401,11 @@ A copy has the submodules that were checked out in the original when it was made
 git -c submodule.parts.url=<address> submodule update parts
 ```
 
-What this means for the next container depends on where the copy is:
+**After that, no other container gets this set by itself.** The settings and hooks of the submodule, in `.git/modules/parts`, are what this container left there, and git would go by them in the next container too. The launcher has none of its own for this submodule. This is the same for copies in folders and in Docker volumes. `./copies.sh list` says `not checked: ".git/modules/parts" is a git directory that the copy was not made with`. You can do one of these:
 
-- **In a folder:** the submodule stays in the copy, with the settings that this container left in `.git/modules/parts`. The next container that gets the set has them too, read-only. The launch names once what git would run because of them. Read that line.
-- **In a Docker volume:** no other container gets the set by itself any more, since the launcher has no settings of its own for this submodule. `./copies.sh list` says `not checked: .git/modules/parts is a git directory that the copy was not made with`. To make the set free again, type these two commands in the container, when everything in the submodule is pushed: `git submodule deinit -f parts` and `rm -rf .git/modules/parts`. Or remove the set. If you go back to the set with `./runme.sh --copy 3`, you have the submodule as it was left, and the launch names its git directory.
+- **Go on in this set:** `./runme.sh --copy 3`. You have the submodule as it was left, and the launch names its git directory. If you did not expect a submodule there, look at its settings and hooks first: `cat -v .git/modules/parts/config` and `ls -l .git/modules/parts/hooks`, in the container.
+- **Take the submodule away again, before you leave the container that added it.** When everything in it is pushed, type these two commands there: `git submodule deinit -f parts` and `rm -rf .git/modules/parts`. Then the set is free. In a later container this works only for a copy in a Docker volume. For a copy in a folder it ends with `Read-only file system`, because the launch protects the settings and hooks of every repository that it finds in a folder.
+- **Remove the set,** when everything in it is pushed: `./copies.sh rm 3`. The next launch makes a new one.
 
 If you need the submodule in every set, check it out in the original. New sets then have it.
 
@@ -822,7 +823,7 @@ You need the long name of the volume only if you want to look at it with Docker'
 
 - **It takes its full size,** also on a Mac. Folders on a Mac share data with the original, volumes do not. Docker's disk on a Mac has a fixed size, and all volumes are on it. If it is full: [Troubleshooting](troubleshooting.md#dockers-disk-is-full).
 - **`./repo.sh sync` does not change a copy.** It brings the repo volume up to date, and new sets are made from that. The container brings its own copy up to date when it starts, as always.
-- **`./repo.sh` and the making of a copy do not run at the same time.** The one that comes second stops, and says who is at work: `volume ai-containers-repo-bookstore stays as it is, since a launch is copying from it`. Wait a moment, and type the command again.
+- **`./repo.sh` and the making of a copy do not run at the same time.** The one that comes second stops, and says who is at work: `volume ai-containers-repo-bookstore stays as it is, since a launch is copying from it`. Wait a moment, and type the command again. If nobody is at work: [Troubleshooting](troubleshooting.md#a-repo-volume-is-in-use).
 - **Files of Git LFS** are small text files in the copy, which only name the real file. In the container, `git lfs pull` gets the real ones. This needs `git-lfs=ON` in `sandbox.conf`.
 - **Ignored files that the repo volume does not have** are not marked in the list of `./copies.sh rm`. New and changed ones are listed.
 - **It belongs to one Docker.** If you use Colima and Docker Desktop on one machine, each has its own volumes. A set whose volume is in the other one is left alone until you switch back: `its volume ... is in the Docker ..., and another one answers here`.
@@ -1252,7 +1253,7 @@ Yes: `SANDBOX_COPIES=off`. Your sets stay where they are. You can still go back 
 - **Only git brings work back.** Nothing is synchronised between the sets and your own folders by itself.
 - **A folder that is only a part of a repository is not copied.** If your project is one directory of a big repository, it stays shared, and the launch says so in one line: `is shared, not copied: it is a folder in a git repository, not the whole of it`. All containers then work in your own folder.
 - **Docker can delete a copy that lies in a Docker volume,** without a word about unfinished work: [what deletes a copy in a Docker volume](#what-deletes-a-copy-in-a-docker-volume).
-- **Two users, or two WSL distributions, on one Docker** do not see each other's work on a repo volume. If one runs `./repo.sh sync` in the very second in which the other makes a copy, the copy can be a mixture. Give each its own volumes with [`REPO_VOLUME_PREFIX`](troubleshooting.md#several-homes-on-one-docker-wsl-distros-or-users).
+- **Two users, or two WSL distributions, on one Docker** see each other's work on a repo volume only if both have this version of ai-containers, or a newer one. Then `./repo.sh sync` of the one does not run while the other makes a copy, and the second one stops with a message. If one of them has an older version, and both begin in the very same second, the copy can be a mixture of old and new files. So run `git pull` and `./sync-to-projects.sh` in both homes, or give each its own volumes with [`REPO_VOLUME_PREFIX`](troubleshooting.md#several-homes-on-one-docker-wsl-distros-or-users).
 - **If your team keeps `.ai-containers` in git,** the copy on your machine shows old files in this folder. In rare cases it is read-only in the container, and a set cannot be brought up to date once somebody changes a file there: [The folder .ai-containers in a copy](#the-folder-ai-containers-in-a-copy).
 - **A Python `.venv` holds the path where it was made.** In a set the project has another path, so make the `.venv` again there. See [Troubleshooting](troubleshooting.md#python-venv-names-the-old-path).
 - **A copy shows the ignored files as they are at that moment.** Do not start a new set while `npm install` or a build runs in your own folder. Files can be missing then.

@@ -78,6 +78,8 @@ says "none: that all else can be there, and is to be saved" "save what container
 world; in_base bookstore; printf 'rm -rf %q\n' "${B%/data}" > "$FAKE/at-claim"; ensure; none "a base that goes right before the claim" 1 "is not there any more, or docker does not say"
 is "none: a base that goes: docker makes no other one of its name" "" "$(names "$VOLS")"
 world; ensure; none "no base" 1 "the volume of @bookstore, ai-containers-repo-bookstore, is not there"
+world; in_base bookstore; ensure 'repo_base_still() { return 1; };'; none "docker started anew before the copying begins, so that another home can be at the base" 1 "what kept others from the volume of @bookstore meanwhile has ended"
+! grep -q '^copying' "$FAKE/ran" && pass "none: and nothing was copied" || fail "none: and nothing was copied: $(paste -sd ' ' "$FAKE/ran")"
 world; in_base bookstore; echo 1 > "$FAKE/claimed"; ensure; none "somebody writes to the base" 1 "somebody else"
 is "none: somebody writes to the base: so nothing was started" "" "$(cat "$FAKE/ran")"
 world; in_base bookstore; ensure 'ai_containers_owner_id() { return 1; };'; none "a home without an id" 1 "the id of your home"

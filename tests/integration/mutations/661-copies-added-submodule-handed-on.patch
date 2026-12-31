@@ -1,0 +1,11 @@
+# case: 661-copies-taken-again
+# what: a copy in a folder is not asked for git directories that it was not made with: 'the next launch is not handed the set with the submodule' goes red, since it gets set 1
+#
+diff --git a/copies-lib.sh b/copies-lib.sh
+--- a/copies-lib.sh
++++ b/copies-lib.sh
+@@ -1596,3 +1596,3 @@
+       made=""; line="$COPIES_PROJECT/.sets/$n/container/$name/mounts"
+-      [[ ! -e "$line" && ! -L "$line" ]] || { made="/walked/$k.made"; _copies_made_list "$n" "$name" "$lists/$k.made"; }
++      [[ ! -e "$line" && ! -L "$line" ]] || { made=""; _copies_made_list "$n" "$name" "$lists/$k.made"; }
+       asked+=("$name" "$place" "$since" "/walked/$k" "$made") looked[$name]=1 k=$(( k + 1 ))

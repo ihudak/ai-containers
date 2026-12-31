@@ -27,8 +27,10 @@ unset SANDBOX_UID SANDBOX_GID REPO_SEED_IMAGE REPO_VOLUME_PREFIX SELINUX_LABEL
 export REPO_BACKEND=volume
 export DOCKER_ARGV="$TMP/argv"
 # Each `run`'s arguments, one per line, and a line `--` between runs.
+export FAKE_CLAIMS="$TMP/claims" FAKE_CLAIM="$REPO_DIR/tests/lib-fake-claim.sh"      # what stands for a claim on a base volume
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$FAKE_CLAIM"; fake_claim "$@"
 printf '%s %s\n' "$1" "${2:-}" >> "$DOCKER_ARGV.calls"
 case "$1 ${2:-}" in
   "image inspect") exit 0 ;;

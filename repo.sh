@@ -200,11 +200,17 @@ _seeds_left() {
 
 # _base_run <volume>: sets base_run, a name and a label for a container that writes to a base volume, so that
 # whoever wants to copy from it sees it (sandbox-common.sh: repo_base_claim()), also once this process is gone.
-_base_run() { base_run=(--name "ai-containers-repo-sh-$BASHPID-$RANDOM" --label "ai-containers.base-writing=$1"); }
-# _base_claim <volume>: claims it for writing, or says that it stays as it is, and why, and returns 1.
+# 1 where this run's claim on it does not stand any more: then nothing may begin (repo_base_still()).
+_base_run() {
+  base_run=(--name "ai-containers-repo-sh-$BASHPID-$RANDOM" --label "ai-containers.base-writing=$1")
+  repo_base_still "$1" && return 0
+  printf 'ERROR: what kept others from volume %s meanwhile has ended, as where docker was started anew. Nothing more is written to it. Run this again before you use it.\n' "$1" >&2
+  return 1
+}
+# _base_claim <volume> [--without]: claims it for writing, or says that it stays as it is, and why, and returns 1.
 _base_claim() {
   local rc=0
-  repo_base_claim "$1" writing || rc=$?
+  repo_base_claim "$1" writing "${2:-}" || rc=$?
   case "$rc" in
     0) return 0 ;;
     1) printf 'ERROR: volume %s stays as it is, since %s. Run this again once that is done.\n' "$1" "$(_ac_term "$BASE_HOLDER")" >&2 ;;
@@ -298,8 +304,8 @@ _src_copy() {
   # not UTF-8) is refused rather than copied from somewhere else (LNCH-23).
   local -a hb=()
   docker_bind hb "$_src_path" /src ro "The source path" && docker_bind hb "$own" /own "" "The folder of this run" || return 1
+  local -a base_run; _base_run "$_src_vol" || return 1
   own_end=_src_over
-  local -a base_run; _base_run "$_src_vol"
   docker run --rm "${base_run[@]}" --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" -e "AI_SRC_ID=$_src_id" -e "AI_OWN_ID=$own_id" -e "AI_SRC_BORN=$src_born" -e "AI_OWN_BORN=$own_born" \
     -v "$_src_vol":/dst \
@@ -383,7 +389,7 @@ seed_from_git() {
   local -a hb=()
   if [[ -d "$HOME/.ssh" ]]; then docker_bind hb "$HOME/.ssh" /root/.ssh-host ro "Your ~/.ssh" || return 1; fi
   printf 'Cloning %s into volume "%s" (auth via host ~/.ssh) ...\n' "$url" "$vol"
-  local -a base_run; _base_run "$vol"
+  local -a base_run; _base_run "$vol" || return 1
   docker run --rm "${base_run[@]}" --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     "${hb[@]}" \
     -v "$vol":/dst \
@@ -455,7 +461,7 @@ _git_helper_docker() {
   if [[ -d "$HOME/.ssh" ]]; then docker_bind hb "$HOME/.ssh" /root/.ssh-host ro "Your ~/.ssh" || return 1; fi
   docker_bind hb "$own/repo-git-reset.sh" /repo-git-reset.sh ro "The helper" || return 1
   # `inspect` only reads, so a copy may be made meanwhile.
-  local -a base_run=(); [[ "$1" == inspect ]] || _base_run "$vol"
+  local -a base_run=(); [[ "$1" == inspect ]] || _base_run "$vol" || return 1
   docker run --rm ${base_run[@]+"${base_run[@]}"} --memory "$mem" --memory-swap "$mem" --pids-limit 512 --entrypoint bash ${seed_selinux_opt:+"$seed_selinux_opt"} \
     -e AI_REPO_URL="$url" \
     "${hb[@]}" \
@@ -645,6 +651,17 @@ cmd_add() {
 
   local vol; vol="$(repo_volume_name "$name")"
   ensure_seed_image
+  _base_writing "$vol" _add_volume "$name" "$type" "$source" "$vol" || exit 1
+
+  repo_registry_upsert "$name" "$type" "$source" "$now" "$now" "$backend"
+  printf 'OK: repo "%s" (%s) seeded into volume "%s" and registered.\n' "$name" "$type" "$vol"
+  printf '    Attach it:  REPOS="%s:ro" ./sandbox.sh restricted /path/to/workspace\n' "$name"
+}
+
+# _add_volume <name> <type> <source> <volume>: cmd_add's part that makes the base volume. Under a claim as well:
+# another home on this docker can have the repository registered, and would copy from one that is half full.
+_add_volume() {
+  local name="$1" type="$2" source="$3" vol="$4"
   if docker volume inspect "$vol" >/dev/null 2>&1; then
     printf "ERROR: docker volume '%s' already exists but '%s' is not registered.\n" "$vol" "$name" >&2
     local owner; owner="$(foreign_base_owner "$name" "$vol")"
@@ -654,15 +671,10 @@ cmd_add() {
     else
       printf "       Remove the stray volume first: docker volume rm %s\n" "$vol" >&2
     fi
-    exit 1
+    return 1
   fi
-
-  seed_binds_check "$type" "$source" "$name" || exit 1
-  seed_new_volume "$name" "$type" "$source" || exit 1
-
-  repo_registry_upsert "$name" "$type" "$source" "$now" "$now" "$backend"
-  printf 'OK: repo "%s" (%s) seeded into volume "%s" and registered.\n' "$name" "$type" "$vol"
-  printf '    Attach it:  REPOS="%s:ro" ./sandbox.sh restricted /path/to/workspace\n' "$name"
+  seed_binds_check "$type" "$source" "$name" || return 1
+  seed_new_volume "$name" "$type" "$source" || return 1
 }
 
 # _sync_volume <name> <type> <source> <volume>: sync_one's part that writes to the base volume.
@@ -981,7 +993,7 @@ cmd_rm() {
   local wc base_left=0; local -a stuck=()
   # Not while a copy is made from it: docker would make an empty volume of the name for whoever comes next.
   if (( has_base )); then
-    _base_claim "$vol" || exit 1
+    _base_claim "$vol" --without || exit 1
     docker volume rm "$vol" >/dev/null 2>&1 || { stuck+=("$vol"); base_left=1; }
     repo_base_release "$vol"
   fi
