@@ -166,6 +166,16 @@ directory.
 - **`./project.sh git` says how `container.env` stays in git if your team shares it.** The
   commands it printed would have taken the file away from your colleagues at their next
   pull.
+- **A set of copies in which an agent added a submodule is not given to another container
+  by itself any more.** The agent leaves settings and hooks for the submodule in
+  `.git/modules/<name>`, and git in the next container would go by them. This was so for
+  copies in Docker volumes only; now it is so for copies in folders too. **If you use copies
+  already,** a set can be left alone at the next launch that was free until now, and
+  `./copies.sh list` says `is a git directory that the copy was not made with`. Go on in it
+  with `./runme.sh --copy <n>`, or push what is in it and remove it with
+  `./copies.sh rm <n>`: see `docs/container-copies.md`, *A submodule that the copy does not
+  have*. Linked worktrees
+  and the submodules that a copy was made with hold no set back.
 - **A launch no longer passes over words behind the working directory in
   silence.** `./sandbox.sh restricted .. extra` used to ignore `extra` without a
   word; it is still ignored, and a `WARNING:` names it. A word there that begins

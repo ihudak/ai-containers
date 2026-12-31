@@ -132,7 +132,7 @@ one a "$V" copying; [[ "$(said a)" == '2|'* ]] && pass "nothing can be recorded:
 rm -f "$HOME/.ai-containers"
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; echo "$?"; repo_base_claim "$V" writing; echo "$? $(left)"; repo_base_release "$V"; echo "$? $(left)" ) > "$TMP/both" 2>&1
 check "one process does not copy and write at once: the second is refused, the first stays on record until it is released" "0 2 1 0 0" "$(tr '\n' ' ' < "$TMP/both" | sed 's/ $//')"
-( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; repo_base_claim other writing; echo "$? $(left)"; both="$(fake_claims | wc -l)"; repo_base_release other; echo "$both $(fake_claims | wc -l)" | tr -d '\n' > "$TMP/pair"; repo_base_claim other writing; repo_base_release --all; echo "$? $(left)"; repo_base_release --all; echo "$?" ) > "$TMP/all" 2>&1
+( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; repo_base_claim other writing; echo "$? $(left)"; both="$(fake_claims | wc -l | tr -d ' ')"; repo_base_release other; echo "$both $(fake_claims | wc -l | tr -d ' ')" | tr -d '\n' > "$TMP/pair"; repo_base_claim other writing; repo_base_release --all; echo "$? $(left)"; repo_base_release --all; echo "$?" ) > "$TMP/all" 2>&1
 check "--all gives back every one, and is no error where there is none" "0 2 0 0 0" "$(tr '\n' ' ' < "$TMP/all" | sed 's/ $//')"
 check "  … nor has bash a word to say of two at once, each with a container of its own" "2 1" "$(cat "$TMP/pair")"
 check "nobody else can look into the records" 700 "$(p_stat_mode "$HOME/.ai-containers/.bases")"

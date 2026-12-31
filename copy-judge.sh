@@ -1430,6 +1430,8 @@ declare -A PLACES=()
 # whether there is any other one in .git, wherever it lies: git takes a folder for one that has a
 # HEAD, and objects or a commondir. Only a linked worktree's is no other one, whose commondir leads
 # to a git directory of the list, or to the copy's own. A link to a folder counts as one more.
+#   With --walked it searches nothing: that list has each HEAD, and each link in .git. Where the list is
+# not whole, survey says so.
 made_with() {
   local line way rest path place told=0
   local -a lines=()
@@ -1443,18 +1445,27 @@ made_with() {
       [[ -d "$way" && ! -L "$way" ]] || { line="${line#/}"; unread . "$(shown ".git/${line%/}") is not where it was when the copy was made"; break; }
     done
   done
-  # Not in the copy's own objects: no name of a submodule leads there, and there can be many.
-  find "$ROOT/.git" -path "$ROOT/.git/objects" -prune -o \( -name HEAD -o -type l \) -print0 > "$TMP/heads" 2>/dev/null \
-    || unread . "which git directories are in .git could not be looked at"
+  # Not in the copy's own objects: no name of a submodule leads there, and there can be many. A HEAD in
+  # any letters, since a disk that does not tell them apart has git find that one.
+  if [[ -n "$WALKED" ]]; then
+    [[ -r "$WALKED.found" ]] || return 0
+    while IFS= read -r -d '' path; do
+      [[ "$path" == ./.[gG][iI][tT]/* && "$path" != ./.[gG][iI][tT]/objects/* ]] && (( ${#path} <= LONG )) || continue
+      [[ "${path##*/}" != [hH][eE][aA][dD] && ! -L "$ROOT/${path#./}" ]] || printf '%s\0' "$ROOT/.git/${path:7}"
+    done < "$WALKED.found" > "$TMP/heads"
+  else
+    find "$ROOT/.git" -path "$ROOT/.git/objects" -prune -o \( -iname HEAD -o -type l \) -print0 > "$TMP/heads" 2>/dev/null \
+      || unread . "which git directories are in .git could not be looked at"
+  fi
   while IFS= read -r -d '' path; do
-    if [[ -L "$path" && "${path##*/}" != HEAD ]]; then
+    if [[ -L "$path" && "${path##*/}" != [hH][eE][aA][dD] ]]; then
       [[ -d "$path" || ! -e "$path" ]] || continue
       path="${path#"$ROOT/.git/"}" way="is a link to a folder, or to nothing"
     else
       way="${path%/*}/" path="${path#"$ROOT/.git/"}"
       # A branch can be called objects: that is a file which nobody can run, and to git no objects.
-      [[ "$path" != HEAD && ( -d "${way}objects" || -x "${way}objects" || -L "${way}objects" || -e "${way}commondir" || -L "${way}commondir" ) ]] || continue
-      path="${path%/HEAD}"
+      [[ "$path" == */* && ( -e "${way}HEAD" || -L "${way}HEAD" ) && ( -d "${way}objects" || -x "${way}objects" || -L "${way}objects" || -e "${way}commondir" || -L "${way}commondir" ) ]] || continue
+      path="${path%/*}"
       [[ -z "${PLACES["/$path/"]:-}" ]] || continue
       if [[ "$path" == worktrees/* || "$path" == */worktrees/* ]]; then
         place="/${path%worktrees/*}"

@@ -1361,6 +1361,38 @@ done'
 # _copies_into <file> <command>…: for copies_run, what the command says goes to the file. bash
 # reads a pipe byte by byte, which takes a minute for the names of a large folder.
 _copies_into() { exec "${@:2}" > "$1"; }
+# _copies_made_rule: prints what copy-judge.sh knows a git directory by that the copy was not made with, for
+# a look that asks nothing else: made_with, which goes by ROOT, MADE_WITH, TMP and PLACES, and calls an unread.
+_copies_made_rule() { _copies_enter 2>/dev/null && awk '/^(made_with|up_two|shown)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' ./copy-judge.sh; }
+# _copies_made_list <n> <repository> <file>: puts the list of the places that the copy was made with there, for
+# copy-judge.sh, which says so where there is none.
+_copies_made_list() { ! _copies_read "$COPIES_PROJECT/.sets/$1/container/$2/mounts" || ( set -o noclobber; printf '%s\n' "$_copies_text" > "$3" ) 2>/dev/null || true; }
+# _copies_say_added <n> <original> <line of the rule>…: names those git directories. With one no set is free, so
+# somebody has asked for this one by its number.
+_copies_say_added() {
+  local one
+  for one in "${@:3}"; do _copies_say "in the copy of $2 in set $1, $one. git can go by settings and hooks there that a container has written, also by itself, as when it fetches"; done
+}
+# _copies_added <n> <repository> <original>, of a copy in a folder that a launch takes again: looks for such
+# and names them. Not in a copy from before the list was on record. No git is asked, and no link followed.
+# shellcheck disable=SC2016  # the shell that is started expands it
+_copies_added_prog='
+export LC_ALL=C; shopt -s nullglob dotglob; WALKED="" ROOT="$2" MADE_WITH="$3" TMP="$4"; declare -A PLACES=()
+eval "$1" && declare -F made_with up_two shown >/dev/null || exit 1
+unread() { printf "odd %s\n" "${2//[$'"'"'\n'"'"']/?}"; }
+made_with; exit 0'
+_copies_added() {
+  local list="$COPIES_PROJECT/.sets/$1/container/$2/mounts" dir="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.added" line rc=1
+  local -a gits_added=()
+  [[ -e "$list" || -L "$list" ]] || return 0
+  if mkdir -m 700 -- "$dir" 2>/dev/null; then
+    rc=0; copies_run 20 "${BASH:-bash}" -c "$_copies_added_prog" _ "$(_copies_made_rule)" "$COPIES_PROJECT/$1/$2" "$list" "$dir" || rc=$?
+    rm -rf -- "${dir:?}"
+  fi
+  (( rc == 0 )) || { _copies_say "whether the copy of $3 in set $1 has git directories that it was not made with could not be told"; return 0; }
+  for line in "${COPIES_OUT[@]}"; do [[ "$line" != "odd "* ]] || { line="${line#odd }"; gits_added+=("$(_ac_term "${line:0:300}")"); }; done
+  _copies_say_added "$1" "$3" "${gits_added[@]}"
+}
 # _copies_look <n> [--first] [--ignored [--all]]: judges the set, into _copies_found, and what
 # git ignores and is new or changed into _copies_files, which can be very much; with --all
 # each single file that git ignores and that is neither into _copies_singles, and /<repository>
@@ -1479,7 +1511,7 @@ _copies_places_there() {
 _copies_look_by() {
   local lists="$1" until k=0; shift
   local n="$1" first="" ignored="" all="" volumes="" now="" arg i rc=0 name place since box why ended line rest mem="${REPO_HELPER_MEMORY:-4g}"
-  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.said" known twin unseen="" state
+  local file="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.said" known twin unseen="" state made
   local -a todo asked tools=() mounts later marks=() lines
   local -A places looked read worked doubted twinless=()
   for arg in "${@:2}"; do
@@ -1542,7 +1574,7 @@ _copies_look_by() {
         fi
         # git goes by itself into each submodule, and a launch has settings for those alone that the copy
         # was made with. Of a file that is not there copy-judge.sh says so.
-        if _copies_read "$COPIES_PROJECT/.sets/$n/container/$name/mounts"; then ( set -o noclobber; printf '%s\n' "$_copies_text" > "$lists/$k.made" ) 2>/dev/null || true; fi
+        _copies_made_list "$n" "$name" "$lists/$k.made"
         asked+=("$name" "$place" "$since" "" "/walked/$k.made") looked[$name]=1 k=$(( k + 1 ))
         continue
       fi
@@ -1561,7 +1593,10 @@ _copies_look_by() {
       _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))" "$place" "$twin"
       _copies_inside "$n" "$name" "$lists/$k${twin:+.host}.found" "$unseen"
       [[ -z "$twin" ]] || _copies_own_look "$COPIES_PROJECT/$n/$name/.ai-containers" "$k"
-      asked+=("$name" "$place" "$since" "/walked/$k" "") looked[$name]=1 k=$(( k + 1 ))
+      # As above, but for a copy from before that was on record.
+      made=""; line="$COPIES_PROJECT/.sets/$n/container/$name/mounts"
+      [[ ! -e "$line" && ! -L "$line" ]] || { made="/walked/$k.made"; _copies_made_list "$n" "$name" "$lists/$k.made"; }
+      asked+=("$name" "$place" "$since" "/walked/$k" "$made") looked[$name]=1 k=$(( k + 1 ))
     done
     todo=("${later[@]}")
     [[ -z "$first" || "$rc" == 0 ]] || return 1
@@ -1647,14 +1682,15 @@ _copies_part_of() {
 }
 # _copies_sum: reads _copies_found. 0 where it says that every copy of _copies_names is
 # free: read to its end, on a branch, and no WORK. Else 1, with one line in _copies_line;
-# _copies_certain is set where that holds something that was seen, and is no doubt. With
+# _copies_certain is set where that holds something that was seen, and is no doubt, and _copies_lasts
+# also where that is no work, but holds the set for as long as nobody changes something. With
 # `folders` it goes by the copies in folders alone.
-_copies_line="" _copies_certain=""
+_copies_line="" _copies_certain="" _copies_lasts=""
 _copies_sum() {
   local record name kind where what detail item text="" last="" said="" more=0 shown=0 short=""
   local -A read=() head=() not_pushed=() doubted=()
   local -a names=() found=()
-  _copies_line="" _copies_certain=""
+  _copies_line="" _copies_certain="" _copies_lasts=""
   _copies_part_of "${1:-}" names found
   for record in "${found[@]}"; do
     LC_ALL=C IFS=$'\t' read -r name kind where what detail <<< "$record"
@@ -1686,7 +1722,9 @@ _copies_sum() {
     esac
     said="$name/$where/$detail"
     [[ -n "$item" ]] || continue
-    [[ "$kind/$what" == WORK/unread ]] || _copies_certain=1
+    if [[ "$kind/$what" != WORK/unread ]]; then _copies_certain=1 _copies_lasts=1
+    # No work, but it was seen as well: else each launch would look for it anew.
+    elif [[ "$detail" == *'" is a git directory that the copy was not made with' ]]; then _copies_lasts=1; fi
     shown=$(( shown + 1 ))
     (( shown <= 3 )) || { more=$(( more + 1 )); continue; }
     (( ${#item} <= 160 )) || item="${item:0:160}..."
@@ -1738,7 +1776,7 @@ _copies_stamp() {
 # was seen in it. Nothing else is kept, or a disk that was slow once would hold a set back
 # until somebody changes something in it.
 # Of a copy in a volume nothing is kept: that is a look of less than a second each time.
-_copies_settled() { _copies_sum folders || [[ -n "$_copies_certain" ]]; }
+_copies_settled() { _copies_sum folders || [[ -n "$_copies_lasts" ]]; }
 # _copies_own_date <file>: its date, or some words where the system does not say one. _copies_says_date
 # <file>: whether its first line says that very date, as the one who wrote it left it. A tool that
 # copies files and keeps no dates gives it a new one, and what is older than that may never have
@@ -1753,15 +1791,18 @@ _copies_says_date() {
 # is none, or where anything changed since: in the set, in the user's ignore file, or in
 # copy-judge.sh. 2 where that took too long to tell. find goes by the change time, which
 # nobody can set back; a folder's changes with each name that is made or removed in it.
-# In the twins too, but not in container/ and as-made/: copy-judge.sh is not given those, so
-# nothing there can change what it says.
+# In the twins too, but not in container/ and as-made/: of those copy-judge.sh is given only the list
+# of places, which stays as it was when the copy was made.
+#   _copies_rules counts up where a set that was free by the rules before can be none by the new ones: an
+# answer by those counts no more, whatever launcher left it.
+_copies_rules=2
 _copies_kept() {
   local file="$COPIES_PROJECT/.sets/$1/judged"
   local -a kept=()
   [[ -f "$file" && ! -L "$file" && -s "$file" ]] || return 1
   { mapfile -t kept < "$file"; } 2>/dev/null || return 1
   _copies_ignore
-  [[ "${kept[1]:-}" == "IGNORE"$'\t'"$_copies_ignored_by" ]] && _copies_says_date "$file" || return 1
+  [[ "${kept[1]:-}" == "RULES $_copies_rules"$'\t'"$_copies_ignored_by" ]] && _copies_says_date "$file" || return 1
   _copies_found=("${kept[@]:2}")
   _copies_settled && ! _copies_on_windows || return 1
   _copies_as_then "$1" "$file"
@@ -1815,7 +1856,7 @@ _copies_ask_anew() {
     # The date that touch gives a file, which on some systems is a little off.
     { : > "$stamp.new" && touch -r "$stamp" "$stamp.new"; } 2>/dev/null || rc=1
     date="$(_copies_own_date "$stamp.new")"
-    { { printf 'MOMENT\t%s\nIGNORE\t%s\n' "$date" "$_copies_ignored_by"; printf '%s\n' "${found[@]}"; } > "$stamp.new" \
+    { { printf 'MOMENT\t%s\nRULES %s\t%s\n' "$date" "$_copies_rules" "$_copies_ignored_by"; printf '%s\n' "${found[@]}"; } > "$stamp.new" \
       && touch -r "$stamp" "$stamp.new" && [[ ! -d "$file" ]] && mv -f -- "$stamp.new" "$file"; } 2>/dev/null || rc=1
   else rc=1; fi
   rm -f -- "${stamp:?}" "${stamp:?}.new"
@@ -2259,10 +2300,15 @@ _copies_say_this_work() {
   _copies_not_named "$1"
   _copies_say_mend "$1"
 }
-# _copies_say_mend <n>, after a look at it: what to do about each log that was not read.
+# _copies_say_mend <n>, after a look at it: what to do about each log that was not read, and about a git
+# directory that a container has added. No command that removes that one: an agent can have put a link on
+# the way there.
 _copies_say_mend() {
-  local record text looks=0
+  local record text looks=0 added=""
   for record in "${_copies_found[@]}"; do
+    if [[ -z "$added" && "$record" == *$'\tunread\t'*'" is a git directory that the copy was not made with' ]]; then
+      added=1; _copies_say "a container has added that git directory. Once all in set $1 is pushed, this removes the set: ./copies.sh rm $1"
+    fi
     [[ "$record" != *logs/HEAD* ]] || ! _copies_in_a_volume "$1" "${record%%$'\t'*}" || (( ++looks <= 10 )) || continue
     text="$(_copies_mend "$1" "$record")"
     [[ -z "$text" ]] || _copies_say "${text//$'\n'/$'\n'        }"
@@ -3118,6 +3164,7 @@ _copies_make() {
       if ! _copies_read "$recs/path.$name" || [[ "$_copies_text" != "$place" ]]; then
         _copies_put "$recs/path.$name" "$place" replace || { _copies_unrecorded; return 1; }
       fi
+      _copies_added "$n" "$name" "$(_ac_term "$original")"
       COPIES_PATH="$copy"
       return 0
     elif [[ -e "$copy" || -L "$copy" ]]; then

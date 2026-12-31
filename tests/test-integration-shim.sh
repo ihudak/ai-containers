@@ -333,6 +333,20 @@ for vd in "$VD" "$VQ"; do
   if cmp -s "$VD/manifest" "$TMP/kept"; then pass "verify mount, as a --mount: the manifest is kept (${vd##*/})"
   else fail "verify mount, as a --mount: the manifest is kept (${vd##*/}; $(ls "$TMP" | tr '\n' ' '))"; fi
 done
+# And the list of times beside it, which the launcher writes on a Mac alone: case 460 reads it there. From
+# either form, byte for byte as well; and where there is none, none is made up, and cp has nothing to say.
+VT="$TMP/vt"; mkdir -p "$VT" && cp "$VD/manifest" "$VT/manifest" && printf '1.000000002\000/workspace/a b\000-\000' > "$VT/times" || { printf 'SCAFFOLD-FAILED: the verify directory\n'; exit 1; }
+for vd in "$VT" "$VD"; do
+  for form in -v --mount; do
+    shim_scaffold_ok || exit 1
+    rm -f "$TMP/kept" "$TMP/kept.times"; mount=(-v "$vd:/run/ai-launcher:ro")
+    [[ "$form" == -v ]] || mount=(--mount "type=bind,\"source=$vd\",\"destination=/run/ai-launcher\",readonly")
+    FAKE_ROOT_POLLS=0 IT_SETTLE=3 IT_KEEP_MANIFEST="$TMP/kept" p_timeout 20 "$TMP/bin/docker" run -it --rm "${mount[@]}" ai-sandbox >/dev/null 2>"$TMP/kept.err"
+    if [[ "$vd" == "$VT" ]]; then what="the list of times is kept beside it"; cmp -s "$VT/times" "$TMP/kept.times"
+    else what="no list of times is kept where there is none"; [[ -s "$TMP/kept" && ! -e "$TMP/kept.times" ]] && ! grep -q times "$TMP/kept.err"; fi \
+      && pass "verify mount ($form): $what" || fail "verify mount ($form): $what ($(ls "$TMP" | tr '\n' ' '); $(tr '\n' ' ' < "$TMP/kept.err"))"
+  done
+done
 # Another mount's manifest is not the launcher's.
 shim_scaffold_ok || exit 1
 FAKE_ROOT_POLLS=0 IT_SETTLE=3 IT_KEEP_MANIFEST="$TMP/kept-other" p_timeout 20 "$TMP/bin/docker" run -it --rm -v "$VD:/run/ai-launcher-not:ro" ai-sandbox >/dev/null 2>&1
