@@ -1524,7 +1524,8 @@ for how in whole failed kept; do
     && pass "records ($how): a build of the runner leaves neither the list nor the key in the home folder" \
     || fail "records ($how): a build of the runner left in the home folder: $(cd "$home" && find . -type f | tr '\n' ' ')"
 done
-grep -qF "|$(cd "$CAPS13C_REPO" && pwd -P)" "$scratch"/records/image-projects.conf 2>/dev/null \
+# By the path that build.sh has: a Mac's temporary folder is behind a link.
+grep -qF -e "|$(cd "$CAPS13C_REPO" && pwd -P)" -e "|$(cd "$CAPS13C_REPO" && pwd)" "$scratch"/records/image-projects.conf 2>/dev/null \
   && pass "records: they are in the run's own scratch folder, which --keep keeps" || fail "records: not in the scratch folder: $(find "$scratch" -type f | head -5 | tr '\n' ' ')"
 cat "$TMP/caps13c-build.sh" > "$CAPS13C_REPO/build.sh"; rm -f "$CAPS13C_REPO/build.sh.records" "$CAPS13C_MARKERS"/*
 
