@@ -57,7 +57,7 @@ claude-code=OFF}" > "$SANDBOX_CONF"
   # query only; FAKE_PS_FAIL=1 fails every ps.
   cat > "$TMP/bin/docker" <<DOCKER
 #!/usr/bin/env bash
-source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
+source "$TESTS_HERE/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 [[ "\$1" == volume ]] && exec bash "$TESTS_HERE/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
 if [[ "\$1" == "run" ]]; then
   shift; printf '%s\n' "\$@" > "$CAPTURE"
