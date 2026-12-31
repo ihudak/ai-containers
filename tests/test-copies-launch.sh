@@ -288,6 +288,7 @@ launcher() {  # the process of a launch: this shell becomes it
   # In the language this test is run in: a user's machine has one.
   local -a settings=(HOME="$HOME_DIR" PATH="$TMP/bin:$PATH" TMPDIR="$TMP" TERM=dumb LC_ALL="${LC_ALL:-C}"
     AI_CONTAINER_GROUP_INIT=clean AI_MACHINE_NAME=machine SANDBOX_COPIES_WALL="${TEST_COPIES_WALL:-off}"
+    SANDBOX_GIT_LOCK=off   # the lock in your own folders on a Mac is tests/test-mac-git-lock.sh's, but for case_locked
     SANDBOX_USER=agent SANDBOX_GROUP=agent SANDBOX_UID="$AGENT" SANDBOX_GID="$AGENTS")
   while is_setting "${1:-}"; do settings+=("$1"); shift; done
   cd "$LAUNCHER" && exec ${sigpre[@]+"${sigpre[@]}"} env -i "${settings[@]}" "${STARTER:-./sandbox.sh}" "$@"
@@ -1488,7 +1489,8 @@ eval "real$(declare -f _launch_copies_make)"; _launch_copies_make() { eval "real
   own "$SETS/bookstore/.sets/1/container/bookstore"; rm -rf "${SETS:?}/bookstore/.sets/1/container/bookstore"
   launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
   refused "turned_meanwhile: a new copy with a list that is none" "cannot be put into the copy $SETS/bookstore/1/specs:" "What was copied is removed."
-  is "turned_meanwhile: it does not stay, and its neighbour does" "$NEWER bookstore|folder.bookstore launcher.bookstore made.bookstore original.bookstore path.bookstore" \
+  # (On a Mac each launch puts on record what is mounted over folders of a copy: case_mounted_over.)
+  is "turned_meanwhile: it does not stay, and its neighbour does" "$NEWER bookstore|folder.bookstore launcher.bookstore made.bookstore original.bookstore $([[ "$OSTYPE" != darwin* ]] || echo 'over.bookstore ')path.bookstore" \
     "$(ls "$SETS/bookstore/1" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')|$(cd "$SETS/bookstore/.sets/1" && ls -d *.* | tr '\n' ' ' | sed 's/ $//')"
 }
 
