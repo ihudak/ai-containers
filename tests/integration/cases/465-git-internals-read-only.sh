@@ -20,8 +20,11 @@
 # leaves it: what gets past the mounts, a link in .git and what the host replaces meanwhile, is
 # named when the container has ended.
 #
+# It is about the mounts, so on a Mac without the lock that a launch puts on these files there (467).
+#
 # Mutations 465, 466, 467, 468 and 469 demonstrate this case failing.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+export SANDBOX_GIT_LOCK=off
 
 proj="$(it_scratch)/proj"
 launcher_engine_in "$proj" || it_finish

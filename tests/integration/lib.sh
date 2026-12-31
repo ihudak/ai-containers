@@ -139,7 +139,9 @@ it_cleanup() {
     [[ -n "$r" ]] || continue
     case "$r" in
       container:*) docker rm -f "${r#container:}" >/dev/null 2>&1 || true ;;
-      dir:*)       rm -rf "${r#dir:}" 2>/dev/null || true ;;
+      # On a Mac a launch locks git's settings, and one that ended before its container leaves them locked.
+      dir:*)       [[ "$OSTYPE" != darwin* ]] || /usr/bin/chflags -R nouchg "${r#dir:}" 2>/dev/null || true
+                   rm -rf "${r#dir:}" 2>/dev/null || true ;;
     esac
   done <<< "$_it_resources"
 }

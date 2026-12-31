@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# summary:  on a Mac with SANDBOX_GIT_LOCK=on, no container can write git's settings in a folder that two have, and both have to end before the lock goes
+# summary:  on a Mac no container can write git's settings in a folder that two have, and both have to end before the lock goes
 # tags:     security mounts fast
 # requires: docker launcher
 # timeout:  900
 #
 # A read-only mount of one file does not hold on a Mac: the file sharing ignores case, so the
-# container reaches .git/config as .git/CONFIG. SANDBOX_GIT_LOCK=on locks the file on the disk of the
-# Mac (chflags uchg). tests/test-mac-git-lock.sh checks, with a fake docker, when the lock goes on and
-# off; only here is somebody on the other side of a real file sharing, who tries to get past it.
+# container reaches .git/config as .git/CONFIG. So a launch locks the file on the disk of the Mac
+# (chflags uchg), unless SANDBOX_GIT_LOCK=off. tests/test-mac-git-lock.sh checks, with a fake
+# docker, when the lock goes on and off; only here is somebody on the other side of a real file sharing, who tries to get past it.
 #
 # Two containers in one folder, since the lock has to outlive the first one that ends. And the same
-# launch without the setting, which is the control: there the agent gets at the file by its other
+# launch with the setting off, which is the control: there the agent gets at the file by its other
 # name, where the sharing lets it, so it is the lock that kept it out.
 #
 # Elsewhere there is no such lock, and nothing to see here.
@@ -30,8 +30,6 @@ hostgit() { git -C "$proj" -c user.email=host@example.invalid -c user.name=host 
 if ! { hostgit init -q -b main && printf 'x\n' > "$proj/README" && hostgit add README && hostgit commit -qm init; }; then
   fail "could not create the project repository on the host"; it_finish
 fi
-# Where a lock stays, which is what this case is to notice, it_cleanup cannot remove the folder.
-trap '[[ "$BASHPID" == "$IT_CLEANUP_OWNER" ]] && { it_cleanup; /usr/bin/chflags -R nouchg "$proj" 2>/dev/null; rm -rf "${proj:?}"; rmdir "${proj%/*}" 2>/dev/null; }' EXIT
 
 same() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1: expected [$2], got [$3]"; fi; }   # <what> <expected> <got>
 flags() { ( cd "$proj" && /usr/bin/find . -flags +uchg -print | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' ' ); }
@@ -41,7 +39,7 @@ enter() { launcher_start open "$proj" && launcher_ready "$IT_LAUNCH_NAME" || it_
 gets_in() { agent_exec "$1" "printf '[core]\n\tfsmonitor = ./planted\n' >> '/workspace/proj/.git/$2'" >/dev/null 2>&1; }
 
 # ── With the lock ─────────────────────────────────────────────────────────────
-export SANDBOX_GIT_LOCK=on
+unset SANDBOX_GIT_LOCK   # the lock is on unless somebody switches it off
 before="$(cat "$proj/.git/config")"
 enter; first="$IT_CID"
 same "while a container has the folder, git's settings in it are locked" "$all" "$(flags)"

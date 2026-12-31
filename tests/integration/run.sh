@@ -835,6 +835,8 @@ it_reclaim_scratch() {   # <image> <dir>
 it_remove_scratch() {   # <dir>
   local dir="$1"
   [[ -n "$dir" && -d "$dir" ]] || return 0
+  # On a Mac a launch locks git's settings, and nobody can remove a file that is locked.
+  [[ "$OSTYPE" != darwin* ]] || /usr/bin/chflags -R nouchg "$dir" 2>/dev/null
   rm -rf "$dir" 2>/dev/null
   [[ -e "$dir" ]] || return 0
   # $IT_IMAGE is the DEFAULT variant's tag, and it is the one image still

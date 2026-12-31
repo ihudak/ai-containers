@@ -44,7 +44,7 @@ On a Mac, git on your computer can say this in one of your folders:
 error: could not write config file .git/config: Operation not permitted
 ```
 
-The file is locked. The launcher does that while a container has the folder, if `SANDBOX_GIT_LOCK=on` is set on this machine, so that no agent can change git's settings. [Security](security.md#git-on-your-machine-while-a-container-runs) says why. (In a [copy for a container](container-copies.md), the launcher always does it.)
+The file is locked. The launcher does that while a container has the folder, so that no agent can change git's settings. [Security](security.md#git-on-your-machine-while-a-container-runs) says why. (In a [copy for a container](container-copies.md), it does so as well.)
 
 **If a container has this folder,** end the container, and run your command again. Two commands do most of their work all the same:
 
@@ -72,13 +72,13 @@ Do this only when no container has the folder. Otherwise its agent can get at th
 
 If the list is empty, the reason is another one. `ls -l .git/config` shows whose file it is.
 
-**If you do not want these locks any more,** take the line `SANDBOX_GIT_LOCK=on` out of `.ai-containers/sandbox.local.env`, or out of the settings of your shell.
+**If you do not want these locks,** write `SANDBOX_GIT_LOCK=off` into `.ai-containers/sandbox.local.env`. [Security](security.md#git-on-your-machine-while-a-container-runs) says what an agent can do then.
 
 A launch can also say:
 
 | The message says | What it means | What to do |
 |---|---|---|
-| `git's settings could not all be locked` (a `NOTE:`) | Some of the files are not locked, and the reason stands in brackets. Often the disk does not know such locks. The container runs, and there it is as without `SANDBOX_GIT_LOCK=on`. | Run no git in these folders on your computer before the container has ended. |
+| `git's settings could not all be locked` (a `NOTE:`) | Some of the files are not locked, and the reason stands in brackets. Often the disk does not know such locks. The container runs, and an agent can change these files until it ends. | Run no git in these folders on your computer before the container has ended. |
 | `git's settings stay locked in ...`, and then `is in the Docker ..., and another one answers here` (a `NOTE:`) | You have changed from one Docker to another since then, for example from Colima to Docker Desktop. The one that answers now cannot say whether the old container still runs, so the lock stays. Each launch says this. | If that container has ended, run the command in the message. Or change back to the other Docker, and start a container: that launch takes the lock off. |
 | `a launch had locked these files of git, and now it cannot take the lock off` | Most often, you moved the folder while the files were locked. The launcher does not search for it. This is said once. | Go to where the folder is now, and take the lock off by hand, as above. If the folder is gone: nothing. |
 
