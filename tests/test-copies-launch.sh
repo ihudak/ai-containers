@@ -2053,6 +2053,16 @@ SESSION
   cat > "$FAKE/session" <<< "/usr/bin/find '$DEV' -flags +uchg -print > '$FAKE/locked'"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/lib" restricted .. --copy 1
   is "locked: nothing in a folder of yours is, where your own git config would fail" "" "$(cat "$FAKE/locked")"
+  # Unless you want it (tests/test-mac-git-lock.sh). Then the copy's own files are none of those.
+  cat > "$FAKE/session" <<SESSION
+/usr/bin/find '$DEV' -flags +uchg -print | sed 's#^.*/dev/##' | LC_ALL=C sort | tr '\n' ' ' > '$FAKE/locked'
+cat '$HOME_DIR/.ai-containers/.git-locks'/[1-9]*/file | tr '\0' '\n' | sed -n 's#^/.*/home/##p' | LC_ALL=C sort | tr '\n' ' ' > '$FAKE/on-record'
+SESSION
+  was="lib/.git/commondir lib/.git/config lib/.git/config.worktree "
+  launch SANDBOX_COPIES=on SANDBOX_GIT_LOCK=on EXTRA_MOUNTS="$DEV/lib" restricted .. --copy 1
+  is "locked: with SANDBOX_GIT_LOCK=on they are there as well" "$was" "$(cat "$FAKE/locked")"
+  is "locked: and those alone are on record for it, none of the copy" "dev/${was// lib/ dev/lib}" "$(cat "$FAKE/on-record")"
+  is "locked: and nothing is afterwards" "0 " "$RC $(locks "$copy")$(/usr/bin/find "$DEV" -flags +uchg -print)"
   # Every way out of a launch.
   printf 'exit 125\n' > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted .. --copy 1
