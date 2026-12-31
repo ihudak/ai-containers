@@ -2109,11 +2109,13 @@ fns73="$TMP/fns73.sh"
   done
   for f73 in _term _q _timeout_prefix _seed_vol_state seed_workcopy_volume _colima_profile _vm_dev_ino_load _bind_read repos_path_in_container launcher_dirs_in; do
     awk -v f="$f73() {" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$ENGINE/sandbox.sh"
-  done; } > "$fns73"
+  done
+  # The claim on the base volume has tests of its own (tests/test-docs-path.sh, tests/test-repo-base-claim.sh).
+  echo 'repo_base_claim() { :; }; repo_base_still() { :; }; repo_base_release() { :; }'; } > "$fns73"
 t73() { bash -c 'set -euo pipefail; source "$1"; shift; eval "$1"' _ "$fns73" "$1" 2>&1; }
 # A working copy: made once, with the labels it has a value for, and copied;
 # an existing one is left alone.
-o73="$(T73L="$TMP/t73.log" t73 'image_name=img; L="$T73L"; : > "$L"; docker() { printf "%s\n" "$*" >> "$L"; case "$1 $2" in "volume inspect") [[ "${INSPECT:-1}" == 0 ]] && return 0; echo "Error: no such volume" >&2; return 1 ;; esac; }
+o73="$(T73L="$TMP/t73.log" t73 'image_name=img; L="$T73L"; : > "$L"; docker() { printf "%s\n" "$*" >> "$L"; case "$1 $2" in "volume inspect") [[ "${INSPECT:-1}" == 0 || "$3" == base ]] && return 0; echo "Error: no such volume" >&2; return 1 ;; esac; }
   seed_workcopy_volume base wc app /launch 2>/dev/null; echo == >> "$L"; seed_workcopy_volume base wc2 "" "" 2>/dev/null; echo == >> "$L"
   INSPECT=0 seed_workcopy_volume base wc3 app /l; echo done >> "$L"; cat "$L"')"
 w1="${o73%%==*}"; r73="${o73#*==}"; w2="${r73%%==*}"; w3="${r73#*==}"
@@ -2128,7 +2130,7 @@ fi
 # It carries this HOME's id (ai-containers.owner), which project.sh tells this
 # home's copies from another's by on a shared daemon; with no id to give it is
 # made and copied all the same, unlabelled, under the launcher's set -e.
-o73="$(T73L="$TMP/t73o.log" t73 'image_name=img; L="$T73L"; : > "$L"; docker() { printf "%s\n" "$*" >> "$L"; case "$1 $2" in "volume inspect") echo "Error: no such volume" >&2; return 1 ;; esac; }
+o73="$(T73L="$TMP/t73o.log" t73 'image_name=img; L="$T73L"; : > "$L"; docker() { printf "%s\n" "$*" >> "$L"; case "$1 $2" in "volume inspect") [[ "$3" == base ]] && return 0; echo "Error: no such volume" >&2; return 1 ;; esac; }
   ai_containers_owner_id() { printf sha256:own73; }; seed_workcopy_volume base wc4 app /launch 2>/dev/null; echo == >> "$L"
   ai_containers_owner_id() { return 1; }; seed_workcopy_volume base wc5 app /l 2>/dev/null; echo done >> "$L"; cat "$L"')"
 w4="${o73%%==*}"; w5="${o73#*==}"

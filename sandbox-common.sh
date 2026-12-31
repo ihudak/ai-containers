@@ -1392,7 +1392,10 @@ _base_hold() {
   r="${_base_pipe[0]:-}" w="${_base_pipe[1]:-}"
   _base_names[$1]="$name" _base_pids[$1]="${_base_pipe_PID:-}" _base_pipes[$1]="$w"
   if [[ -n "$r" ]] && { exec {e}<&"$r"; } 2>/dev/null; then _base_says[$1]="$e"; { exec {r}<&-; } 2>/dev/null || true; fi
-  [[ -z "${_base_pids[$1]}" ]] || _base_born[$1]="$(_seed_proc "${_base_pids[$1]}")"
+  [[ -n "${_base_pids[$1]}" ]] || return 0
+  _base_born[$1]="$(_seed_proc "${_base_pids[$1]}")"
+  # No job of this shell from here on: bash before 5.3 tells the user of one that is killed.
+  disown "${_base_pids[$1]}" 2>/dev/null || true
 }
 # _base_lives <volume>: whether that client still runs, and no other process has its number by now. Where the
 # system does not say since when it runs, one of that number counts.
@@ -1465,10 +1468,10 @@ _base_let_go() {
     else i=200; fi
     if (( i >= 200 )); then
       ! _base_lives "$1" || kill -KILL "$pid" 2>/dev/null || true
+      while (( i < 240 )) && _base_lives "$1"; do sleep 0.05; i=$(( i + 1 )); done
       # And one that has outlived its client. Nobody waits for the answer.
       ( docker rm -f "$name" >/dev/null 2>&1 </dev/null & )
     fi
-    [[ -z "$pid" ]] || wait "$pid" 2>/dev/null || true
   fi
   [[ -z "$e" ]] || exec {e}<&-
   unset '_base_names[$1]' '_base_pids[$1]' '_base_pipes[$1]' '_base_says[$1]' '_base_born[$1]'

@@ -222,10 +222,11 @@ grep -q '^rm -f ai-containers-claim-' "$TMP/removed" && pass "  … and docker i
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" writing; client="${_base_pids[$V]}"; from=$SECONDS; repo_base_release "$V"; echo "$(( SECONDS - from < 20 ))"; kill -0 "$client" 2>/dev/null || echo ended ) > "$TMP/stubborn" 2>&1
 check "a client that does not end is not waited for without end" "1 ended" "$(tr '\n' ' ' < "$TMP/stubborn" | sed 's/ $//')"
 rm -f "$FAKE_CLAIMS/.stubborn"; fake_claims_end; rm -f "$FAKE_CLAIMS"/ai-containers-claim-*
-# What has a time limit of its own, and is ended for that, takes no claim along (copies-lib.sh: copies_run()).
+# What has a time limit of its own, and is ended for that, takes along no claim, nor any other job of who
+# called (copies-lib.sh: copies_run()).
 ( source "$ENGINE_DIR/sandbox-common.sh"; eval "$(sed -n '/^_copies_end_run() {/,/^}/p; /^copies_run() {/,/^}/p' "$ENGINE_DIR/copies-lib.sh")"; _copies_running=""
-  repo_base_claim "$V" copying; copies_run 1 sleep 5; echo "$?"; sleep 0.3; repo_base_still "$V" && echo still; repo_base_release "$V" ) > "$TMP/limit" 2>&1
-check "a command that runs out of its time does not take the claim along" "124 still" "$(tr '\n' ' ' < "$TMP/limit" | sed 's/ $//')"
+  repo_base_claim "$V" copying; sleep 20 & job=$!; copies_run 1 sleep 5; echo "$?"; sleep 0.3; repo_base_still "$V" && echo still; kill -0 "$job" 2>/dev/null && echo job; kill "$job"; repo_base_release "$V" ) > "$TMP/limit" 2>/dev/null
+check "a command that runs out of its time does not take the claim along, nor a job of who called" "124 still job" "$(tr '\n' ' ' < "$TMP/limit" | sed 's/ $//')"
 check "nothing is left of all that" "0 0" "$(left) $(standing)"
 
 printf '\n%d failure(s)\n' "$fails"
