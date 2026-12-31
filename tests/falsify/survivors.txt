@@ -1858,6 +1858,19 @@ repo.sh:logic-flip:61597881412f55849bf01b2a2ffc29eb5deb5ea2
     each of its three calls is left of a `||`, or in a function that is only
     called so (seed_from_path, by seed_new_volume).
 
+GROUP: repo.sh — whether there were copies of sets to name, which reset and gc do not ask
+repo.sh:logic-flip:34079e04502a309256e15877fa21cb2be2e7a0f5
+repo.sh:logic-flip:655f566673addda1f0c5f00c563f50e90d8d2a63
+    for l in "${targets[@]}"; do _set_copies "$l" || true; done     (cmd_reset)
+    _set_copies "$target_repo" || true                              (cmd_gc, twice)
+  damaged:  `||` becomes `&&`.
+  EQUIVALENT: _set_copies returns 1 where it had none to name. It is left of the
+    `||` or the `&&`, so it runs with errexit ignored in both forms, and a list
+    whose first command fails does not end the shell under `set -e`, nor does the
+    loop around it (tried with bash 5.1, 5.2 and 5.3). Behind each of the three
+    stands another command, an `if` or `return 0`, so nothing reads the status.
+    cmd_rm asks for it by an `if`, whose mutants are KILLED.
+
 GROUP: repo.sh — the entry point's shift, with no argument
 repo.sh:logic-flip:0a05fcb7179ca468fe1fdb96e2f60eab91eda673
     shift || true                                  (the entry point)
