@@ -95,6 +95,7 @@ FAKE="$TMP/fake" REPO_DIR="$REPO_DIR" REAL_DOCKER="$REAL_DOCKER"
 FAKE_DOCKER
 cat >> "$TMP/bin/docker" <<'FAKE_DOCKER'
 GIVEN=("$@")                     # for the real one, which takes no other form of them
+FAKE_CLAIMS="${FAKE%/*}/claims"; source "$REPO_DIR/tests/lib-fake-claim.sh"; fake_claim "$@"      # what stands for a claim on a base volume
 source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 bad() { printf '%s\n' "$*" >> "$FAKE/bad"; echo "docker: a command nobody knows: $*" >&2; exit 125; }
 # mounts <argument>…: what the real one does not take: two mounts at one place, a folder of
@@ -201,7 +202,7 @@ case "$1 ${2:-}" in
     [[ ! -s "$FAKE/build-slow" ]] || { trap "exit $(cat "$FAKE/build-slow")" INT; : > "$FAKE/building"; sleep 20 & wait; }
     [[ ! -e "$FAKE/build-fails" ]] || { echo 'no network' >&2; exit 1; }
     rm -f "$FAKE/no-seed" ;;
-  'info '*|'context '*) [[ "$*" != *'{{.ID}}'* || ! -e "$FAKE/id" ]] || cat "$FAKE/id" ;;
+  'info '*|'context '*) [[ "$*" != *'{{.ID}}'* ]] || cat "$FAKE/id" 2>/dev/null || echo this-docker ;;
   *) bad "$@" ;;
 esac
 FAKE_DOCKER

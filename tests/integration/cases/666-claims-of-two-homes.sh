@@ -4,8 +4,8 @@
 # requires: docker launcher
 #
 # A second user, or another WSL distribution, keeps records of its own in ~/.ai-containers, and sees of this
-# home only what Docker has. So a small container stands for each claim (sandbox-common.sh:
-# `_base_hold()`), and reads from a pipe that only the claiming process has open. The hermetic
+# home only what Docker has. So a small container stands for each claim, and reads from a pipe that only
+# the claiming process has open (sandbox-common.sh: `_base_hold()`). The hermetic
 # test (tests/test-repo-base-claim.sh) has a stand-in for that. Here Docker itself has to list it to the other home
 # before anything begins, and to end it when the process is killed, or Docker's own client: a claim
 # that stayed would lock the other home out, and nobody there could tell that it is an old one.
