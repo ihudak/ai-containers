@@ -811,6 +811,11 @@ else
     local c
     mkdir -p "$1"
     for c in cp mkdir chmod; do ln -s "$(type -P "$c")" "$1/$c"; done
+    # The image has GNU's cp. Where there is another one here, as on a Mac, its -a does as much for these checks,
+    # but for the hard links, which that one makes files of their own.
+    if ! cp --preserve=links --version >/dev/null 2>&1; then
+      rm "$1/cp"; printf '#!/bin/sh\nwhile case "$1" in -*) true ;; *) false ;; esac; do shift; done\nexec "%s" -a "$@"\n' "$(type -P cp)" > "$1/cp"; chmod +x "$1/cp"
+    fi
     ln -s "$BASH" "$1/bash"
     printf '%s\n' '#!/bin/sh' 'echo "chown $*" >> "$SP_LOG"' > "$1/chown"
     printf '%s\n' '#!/bin/sh' 'echo "git $* GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$SP_LOG"' \
@@ -841,6 +846,20 @@ else
   [[ "$SPRC" == 0 && -f "$B/dst/a" && -f "$B/dst/.b" && -f "$B/dst/sub/c" && "$(sp_log "$B")" == "chown -R 1000:1000 $B/dst|" ]] \
     && pass "seed_from_path's program copies everything, a dotfile too, then gives it to the user" \
     || fail "seed_from_path's program (rc=$SPRC; dst: $(ls -A "$B/dst" | tr '\n' ' '); log: $(sp_log "$B"))"
+  # All that a file has, but for its SELinux label: a container that is not let off reads no file with the
+  # label of a home folder, and the one that makes a :rwcopy working copy is such a one.
+  gnu_cp=""; ! cp --preserve=links --version >/dev/null 2>&1 || gnu_cp=1
+  for prog in "seed_from_path|0|bin" "sync_from_path, with no rsync|1|bin-norsync"; do
+    IFS='|' read -r what i bin <<< "$prog"
+    B="$SP/p1$i-label"; mkdir -p "$B/src" "$B/dst"; echo x > "$B/src/f"; chmod 750 "$B/src/f"; touch -t 202001010000 "$B/src/f"; ln "$B/src/f" "$B/src/twin"; ln -s f "$B/src/link"
+    labelled=""; if chcon -t cache_home_t "$B/src/f" 2>/dev/null && [[ "$(ls -Z "$B/src/f" 2>/dev/null)" == *:cache_home_t:* ]]; then labelled=1; fi
+    sp_run "${sp_progs[i]}" "$B" "$SP/$bin" 1000:1000
+    [[ "$SPRC" == 0 && "$(p_stat_mode "$B/dst/f")" == 750 && ! "$B/dst/f" -nt "$B/src/f" && ! "$B/dst/f" -ot "$B/src/f" && ( "$B/dst/f" -ef "$B/dst/twin" || -z "$gnu_cp" ) && "$(readlink "$B/dst/link")" == f ]] \
+      && pass "$what: rights, times, hard links and links are kept" || fail "$what: not all is kept (rc=$SPRC; $(ls -la "$B/dst" | tr '\n' ' '); $(cat "$B/err"))"
+    if [[ -z "$labelled" ]]; then printf 'SKIP: %s: the label of a file (no SELinux here)\n' "$what"
+    elif [[ "$(ls -Z "$B/dst/f")" != *:cache_home_t:* ]]; then pass "$what: but the SELinux label of a file is not"
+    else fail "$what: the SELinux label of a file is taken into the volume: $(ls -Z "$B/dst/f")"; fi
+  done
   # What goes before it: whether /src is the folder that was looked at outside. The run's own folder tells
   # whether the numbers are the same inside at all.
   ln -s "$(type -P stat)" "$SP/bin/stat"; mkdir "$SP/own"; same_own="$(stat -c '%d %i' "$SP/own" 2>/dev/null || stat -f '%d %i' "$SP/own")"
@@ -920,7 +939,7 @@ else
   B="$SP/p4"; mkdir -p "$B/src" "$B/dst"; : > "$B/src/a"; : > "$B/dst/old"
   sp_run "${sp_progs[1]}" "$B" "$SP/bin-norsync" 1000:1000
   [[ "$SPRC" == 0 && -f "$B/dst/a" && -f "$B/dst/old" && "$(sp_log "$B")" == "chown -R 1000:1000 $B/dst|" ]] \
-    && grep -qF 'NOTE: rsync not in image; using cp -a (updates/adds only, no deletions).' "$B/err" \
+    && grep -qF 'NOTE: rsync not in image; using cp (updates/adds only, no deletions).' "$B/err" \
     && pass "sync_from_path's program copies with cp, and says so, where the image has no rsync" \
     || fail "sync_from_path's program without rsync (rc=$SPRC; dst: $(ls -A "$B/dst" | tr '\n' ' '); log: $(sp_log "$B"); err: $(tr '\n' ' ' < "$B/err"))"
 

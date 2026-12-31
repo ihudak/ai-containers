@@ -221,6 +221,16 @@ directory.
 
 ### Fixed
 
+- **On Linux with SELinux (openSUSE, Fedora), `:rwcopy` works for a repository that you
+  added from a folder.** With `REPO_BACKEND=volume`, `./repo.sh add <name> <folder>` took the
+  SELinux labels of your files into the volume. The container that makes the working copy
+  may not read files with such a label, so the launch ended with `Permission denied`. The
+  labels stay out now. **If you have such a volume already,** a sync does not mend it: save
+  what containers have left in it, then `./repo.sh rm <name>`, and add it again.
+- **The integration tests leave nothing in `~/.ai-containers` any more.** Each run of
+  `tests/integration/run.sh` added a line to `image-projects.conf` there, for the folder it
+  ran in, and made a `project-id.key` where there was none. If you ran them before, lines of
+  folders that are gone can be left: `./project.sh gc` lists them, asks, and removes them.
 - **On a Mac, the settings of a copy stay locked if you leave its container with Ctrl-P
   Ctrl-Q.** The container goes on then, but the launcher took the locks off, as if it had
   ended. Now it asks Docker first. The next launch of this set takes them off. This is in

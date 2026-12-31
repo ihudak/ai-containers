@@ -25,13 +25,15 @@ printf 'x\n' > "$TMP/src/file"
 unset SANDBOX_UID SANDBOX_GID REPO_SEED_IMAGE REPO_VOLUME_PREFIX SELINUX_LABEL
 export REPO_BACKEND=volume
 export DOCKER_LOG="$TMP/docker.log"
+export FAKE_CLAIMS="$TMP/claims" FAKE_CLAIM="$REPO_DIR/tests/lib-fake-claim.sh"      # what stands for a claim on a base volume
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$FAKE_CLAIM"; fake_claim "$@"
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$1 ${2:-}" in
   "image inspect") exit 0 ;;
   "volume inspect") exit 1 ;;
-  "info "*|"info") printf '[]\n'; exit 0 ;;
+  "info "*|"info") if [[ "$*" == *'{{.ID}}'* ]]; then echo DAEMON:ONE; else printf '[]\n'; fi; exit 0 ;;
 esac
 exit 0
 FAKE

@@ -1497,6 +1497,38 @@ has "$out" 'undetermined' \
   && pass "the PR-gate shape (--require security) exits clean once caps are actually probed" \
   || fail "the PR-gate shape (--require security) exits clean once caps are actually probed -- got rc=$rc"
 
+# ── A test build leaves nothing in the home of whoever runs it ─────────────────
+# build.sh notes each project that it builds an image for in ~/.ai-containers/image-projects.conf, by an
+# id that needs the key beside it. A run built with the real HOME, which docker's context needs, so ten
+# folders that were long gone stood in that list on a Mac (2026-12-31), and a machine that had no key got
+# one. The runner names a place of its own for the two. Here a stand-in for build.sh makes them with the
+# engine's own functions; its last word is the status of the build.
+cat > "$CAPS13C_REPO/build.sh.records" <<EOF
+#!/usr/bin/env bash
+set -u
+cd "\$(dirname "\$0")" || exit 9
+source "$([[ -f "$REPO_DIR/sandbox-common.sh" ]] && printf %s "$REPO_DIR" || printf %s "$REPO_DIR/base")/sandbox-common.sh"
+ai_containers_project_record "\$PWD"
+touch "$CAPS13C_MARKERS/\${1:-\$IMAGE_NAME}"
+: > allowlist-domains.txt; : > allowlist-cidrs.txt; : > allowlist-proxy-domains.txt
+exit "\${BUILD_RC:-0}"
+EOF
+cp "$CAPS13C_REPO/build.sh" "$TMP/caps13c-build.sh"; cat "$CAPS13C_REPO/build.sh.records" > "$CAPS13C_REPO/build.sh"
+for how in whole failed kept; do
+  home="$TMP/home-$how" scratch="$TMP/records-$how" more=() build_rc=0; mkdir -p "$home"; rm -f "$CAPS13C_MARKERS"/*
+  case "$how" in failed) build_rc=1 ;; kept) more=(--keep) ;; esac
+  out="$(PATH="$CAPS13C_BIN:$PATH" HOME="$home" BUILD_RC="$build_rc" IT_CASES_DIR="$CAPS13C_REPO/tests/integration/cases" \
+         IT_SCRATCH="$scratch" IT_IMAGE="records-image" bash "$CAPS13C_REPO/tests/integration/run.sh" "${more[@]}" 2>&1)"
+  [[ -e "$CAPS13C_MARKERS/records-image" ]] || fail "records ($how): the premise: the runner built -- got: $out"
+  [[ -z "$(find "$home" -name 'image-projects.conf' -o -name '*project-id.key*')" ]] \
+    && pass "records ($how): a build of the runner leaves neither the list nor the key in the home folder" \
+    || fail "records ($how): a build of the runner left in the home folder: $(cd "$home" && find . -type f | tr '\n' ' ')"
+done
+# By the path that build.sh has: a Mac's temporary folder is behind a link.
+grep -qF -e "|$(cd "$CAPS13C_REPO" && pwd -P)" -e "|$(cd "$CAPS13C_REPO" && pwd)" "$scratch"/records/image-projects.conf 2>/dev/null \
+  && pass "records: they are in the run's own scratch folder, which --keep keeps" || fail "records: not in the scratch folder: $(find "$scratch" -type f | head -5 | tr '\n' ' ')"
+cat "$TMP/caps13c-build.sh" > "$CAPS13C_REPO/build.sh"; rm -f "$CAPS13C_REPO/build.sh.records" "$CAPS13C_MARKERS"/*
+
 # ── IT_SOURCE_ONLY halts an EXECUTED run.sh too, not only a sourced one ────────
 # The guard is a bare `return`, which only halts a SOURCED script. Executed, it
 # fails and the old one-line form fell straight through into the sweep EXIT
