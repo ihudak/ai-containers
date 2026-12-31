@@ -431,8 +431,9 @@ same_every_time() {
   local text
   text="$(cat "$RUN")"
   # FETCH_HEAD has a mount of its own only on a disk that tells names apart by their case
-  # (tests/test-git-internals-ro-links.sh, G356).
-  printf '%s\n' "${text//"$TMP"/TMP}" | awk '/\/FETCH_HEAD:/ { held = ""; next } held != "" { print held } { held = $0 } END { if (held != "") print held }' | sed -E \
+  # (tests/test-git-internals-ro-links.sh, G356), and the container is told the inode of the manifest on a Mac alone
+  # (tests/test-launcher-dir-ro.sh, T43b).
+  printf '%s\n' "${text//"$TMP"/TMP}" | awk '/\/FETCH_HEAD:/ || /^AI_LAUNCHER_LIST=[0-9]+$/ { held = ""; next } held != "" { print held } { held = $0 } END { if (held != "") print held }' | sed -E \
     -e 's#^((AI_CONTAINER_NAME=)?bookstore-)[0-9]+$#\1PID#' \
     -e 's#^(ai-containers\.tmpslot=|AI_AGENT_TMPDIR=/var/tmp/)[0-9]{6}-[0-9]{6}-[0-9]+$#\1SLOT#' \
     -e 's#^(TMP/home/\.ai-containers/)\.verify-[0-9]+-[0-9]+(:/run/ai-launcher:ro)$#\1VERIFY\2#' \

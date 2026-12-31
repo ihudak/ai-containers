@@ -31,7 +31,8 @@
 #   by times:    on a Mac the ids do not survive, but the time of a change does
 #                (Docker Desktop): a real launch
 #                verifies (no NOTE). The crafted lists of times are tried on every
-#                host where such a time arrives.
+#                host where such a time arrives. Docker Desktop passes on the
+#                inode as well, so that has to be right, too.
 #   not:         a real launch comes up and NOTEs; a crafted mismatch is NOT
 #                refused (nothing here can be verified, and a launch must not be
 #                blocked for it).
@@ -72,6 +73,8 @@ time_id() { LC_ALL=C stat -c '%.9Z' "$1" 2>/dev/null || LC_ALL=C stat -f '%.9Fc'
 times_here=0; t="$(time_id "$probe")"
 [[ ! "$t" =~ ^[1-9][0-9]*\.[0-9]{9}$ || "$t" == *0000000 ]] \
   || [[ "$(docker run --rm --label "$IT_LABEL" ${IT_SELINUX_OPT:+"$IT_SELINUX_OPT"} -v "$probe:/p:ro" --entrypoint stat "$IT_IMAGE" -c '%.9Z' /p 2>/dev/null)" != "$t" ]] || times_here=1
+# Whether the inode alone does, as with Docker Desktop on a Mac: then it has to be right besides the time.
+numbers_here=0; probe_id="$(id_of "$probe")"; [[ -z "$ctr" || "${ctr#*:}" != "${probe_id#*:}" ]] || numbers_here=1
 printf '     (this daemon %s device:inode across a bind mount%s)\n' \
   "$([[ "$ctr" == "$(host_id "$probe")" ]] && echo preserves || echo does NOT preserve)" \
   "$([[ "$preserving" == 1 && "$ctr" != "$(host_id "$probe")" ]] && echo "; Colima's VM reports them")"
@@ -118,6 +121,15 @@ elif [[ "$preserving" == 1 ]]; then
   [[ -z "$miss" ]] \
     && pass "the mounted host paths are in the manifest, each as this container sees it" \
     || fail "the mounted host paths are in the manifest (missing or other ids:$miss; manifest: $(tr '\n' ' ' <<<"$man"))"
+elif [[ "$numbers_here" == 1 && -s "$kept" ]]; then
+  miss=""; man="$(tr '\0' '\n' < "$kept" | awk 'NR % 3 == 2 {i = $0} NR % 3 == 0 {print i " " $0}')"
+  for mdst in /workspace/grp /workspace/proj; do
+    mid="$(docker exec "$IT_CID" stat -c '%i' "$mdst" 2>/dev/null)"
+    [[ -n "$mid" ]] && grep -qxF -- "$mid $mdst" <<<"$man" || miss+=" $mdst($mid)"
+  done
+  [[ -z "$miss" ]] \
+    && pass "the mounted host paths are in the manifest, each with the inode that this container sees" \
+    || fail "the mounted host paths are in the manifest (missing or other inodes:$miss; manifest: $(tr '\n' ' ' <<<"$man"))"
 else
   printf '     (the mounted host paths in the manifest are asserted only where ids survive a bind or the VM reports them; not here)\n'
 fi
@@ -190,14 +202,19 @@ fi
 # goes by when it, or a thing in it, was last changed (entrypoint.sh: `verify_launcher_mounts()`, the list
 # `times`). The anchor here is a wrong one, as if it had not survived, so that it is tried on every host, a
 # Linux engine too.
+# With NUMBER_OFF the inode of the verify directory arrives, and that of the mount is off by so much.
 times_run() {   # <seconds its own time is off> <seconds that of the thing in it is off> [<a command between the list and the start>]
-  local vr="$d/vt$RANDOM" dd="$d/dt$RANDOM" rc out; mkdir -p "$vr" "$dd"; : > "$dd/thing"
+  local vr="$d/vt$RANDOM" dd="$d/dt$RANDOM" rc out anchor=999999:999999 id; mkdir -p "$vr" "$dd"; : > "$dd/thing"
   printf '0\0000\0/workspace/dd\0' > "$vr/manifest"
+  if [[ -n "${NUMBER_OFF:-}" ]]; then
+    id="$(id_of "$vr")"; anchor="999999:${id#*:}"; id="$(id_of "$dd")"
+    printf '999999\0%s\0/workspace/dd\0' "$(( ${id#*:} + NUMBER_OFF ))" > "$vr/manifest"
+  fi
   printf '%s\0' "$(time_id "$vr/manifest")" "$(off_by "$(time_id "$dd")" "$1")" "thing=$(off_by "$(time_id "$dd/thing")" "$2")" /workspace/dd > "$vr/times"
   ( cd "$dd" && eval "${3:-:}" )
   out="$(docker run --rm --label "$IT_LABEL" ${IT_SELINUX_OPT:+"$IT_SELINUX_OPT"} \
     -e DEV_CONTAINER_MODE=open -e SANDBOX_UID="$IT_LAUNCH_UID" -e SANDBOX_GID="$IT_LAUNCH_GID" \
-    -e SANDBOX_USER=tester -e SANDBOX_GROUP=tester -e AI_LAUNCHER_ANCHOR=999999:999999 \
+    -e SANDBOX_USER=tester -e SANDBOX_GROUP=tester -e AI_LAUNCHER_ANCHOR="$anchor" \
     -v "$vr:/run/ai-launcher:ro" -v "$dd:/workspace/dd" "$IT_IMAGE" 2>&1 </dev/null)"; rc=$?
   printf '%s\n%s' "$rc" "$out"
 }
@@ -222,6 +239,14 @@ GOOD
 neither time is the one written down|60|60|
 nor is it after somebody gave both of them those dates|-60|-60|touch -d "@$(off_by "$(time_id .)" -60)" . thing 2>/dev/null || touch -t "$(date -r "$(( $(date +%s) - 60 ))" +%Y%m%d%H%M.%S)" . thing
 BAD
+fi
+if (( times_here && numbers_here )); then
+  res="$(NUMBER_OFF=0 times_run 0 0)"; rc="${res%%$'\n'*}"; out="${res#*$'\n'}"
+  [[ "$rc" == 0 && "$out" != *'is not the directory it was checked as'* && "$out" != *'does not preserve device/inode'* ]] \
+    && pass "where the inode arrives as well: with the right one a mount is verified" || fail "with the right inode a mount is verified (rc=$rc, out: $(tr '\n' ' ' <<<"$out"))"
+  res="$(NUMBER_OFF=4096 times_run 0 0)"; rc="${res%%$'\n'*}"; out="${res#*$'\n'}"
+  [[ "$rc" != 0 && "$out" == *'/workspace/dd is not the directory it was checked as (expected the number '*'refusing to'* ]] \
+    && pass "  … and with another one the launch is refused, though the time is the right one" || fail "with another inode the launch is refused (rc=$rc, out: $(tr '\n' ' ' <<<"$out"))"
 fi
 # A real launch that goes this way: on a Mac with Colima, whose machine this launch is not told of, as it
 # would find nothing to ask with Docker Desktop.
