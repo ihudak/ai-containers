@@ -2354,8 +2354,11 @@ ai_containers_config_digest() {   # <dir> → 64 hex, or rc 1 when it cannot be 
 # each id with its path in ~/.ai-containers/image-projects.conf, where
 # ai_containers_retag_check() looks up another project's; an image built before
 # carries the path itself.
-image_projects_file="${ai_containers_root}/image-projects.conf"
-project_id_key_file="${ai_containers_root}/project-id.key"
+#   AI_CONTAINERS_RECORDS stands in for the folder of these two in tests alone: tests/integration/run.sh
+# builds with the real HOME, below which docker has its context, and leaves nothing of its own there.
+_ac_records="${AI_CONTAINERS_RECORDS:-$ai_containers_root}"
+image_projects_file="${_ac_records}/image-projects.conf"
+project_id_key_file="${_ac_records}/project-id.key"
 
 # Each folder that a launch of this home has kept container copies in, one a line
 # (copies-lib.sh: `copies_project()`). SANDBOX_COPIES_DIR is each project's own setting, and a
@@ -2370,10 +2373,10 @@ copies_dirs_file="${ai_containers_root}/copies-dirs.conf"
 _ac_project_key() {
   local k="" t
   if [[ ! -e "$project_id_key_file" && ! -L "$project_id_key_file" ]]; then
-    mkdir -p "$ai_containers_root" 2>/dev/null || return 1
+    mkdir -p "$_ac_records" 2>/dev/null || return 1
     k="$(od -An -tx1 -N32 /dev/urandom 2>/dev/null | tr -d ' \n')"
     [[ ${#k} == 64 ]] || return 1
-    t="$(mktemp "$ai_containers_root/.project-id.key.XXXXXX" 2>/dev/null)" || return 1
+    t="$(mktemp "$_ac_records/.project-id.key.XXXXXX" 2>/dev/null)" || return 1
     if ! { printf '%s\n' "$k" > "$t" && ln "$t" "$project_id_key_file"; } 2>/dev/null; then
       ( set -C; umask 077; printf '%s\n' "$k" > "$project_id_key_file" ) 2>/dev/null || true
     fi
@@ -2433,7 +2436,7 @@ ai_containers_project_record() {
   [[ ! -e "$image_projects_file" || ( -f "$image_projects_file" && -r "$image_projects_file" \
      && -w "$image_projects_file" ) ]] || return 0
   grep -qxF -- "$line" "$image_projects_file" 2>/dev/null && return 0
-  mkdir -p "$ai_containers_root" 2>/dev/null || return 0
+  mkdir -p "$_ac_records" 2>/dev/null || return 0
   if [[ ! -e "$image_projects_file" ]]; then
     line="# ai-containers: the project each image id names (build.sh). id|path"$'\n'"$line"
   else

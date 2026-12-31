@@ -221,6 +221,10 @@ directory.
 
 ### Fixed
 
+- **The integration tests leave nothing in `~/.ai-containers` any more.** Each run of
+  `tests/integration/run.sh` added a line to `image-projects.conf` there, for the folder it
+  ran in, and made a `project-id.key` where there was none. If you ran them before, lines of
+  folders that are gone can be left: `./project.sh gc` lists them, asks, and removes them.
 - **On a Mac, the settings of a copy stay locked if you leave its container with Ctrl-P
   Ctrl-Q.** The container goes on then, but the launcher took the locks off, as if it had
   ended. Now it asks Docker first. The next launch of this set takes them off. This is in

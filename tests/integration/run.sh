@@ -691,7 +691,10 @@ build_image() {  # $1=variant
     return 1
   }
   say "── building $img (variant: $variant)…"
-  ( cd "$REPO_DIR" && SANDBOX_CONF="$conf" IMAGE_NAME="$img" ./build.sh "$img" ) \
+  # HOME stays the real one, since docker finds its daemon by what lies below it. But build.sh notes each
+  # project in ~/.ai-containers, and makes a key there: a place of this run's own for those two, which goes
+  # with the scratch folder, or whoever runs the tests has a line there for each folder they ever ran in.
+  ( cd "$REPO_DIR" && AI_CONTAINERS_RECORDS="$IT_SCRATCH/records" SANDBOX_CONF="$conf" IMAGE_NAME="$img" ./build.sh "$img" ) \
     > "$IT_SCRATCH/build-$variant.log" 2>&1 || {
       warn "run.sh: image build FAILED for variant '$variant' — last 40 lines of $IT_SCRATCH/build-$variant.log:"
       tail -40 "$IT_SCRATCH/build-$variant.log" >&2
