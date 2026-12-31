@@ -3304,8 +3304,8 @@ _bind_read() {
 # that --mount knows by another name go by that; :z and :Z, which have docker
 # relabel the folder for SELinux, and nocopy it does not know, so one with them
 # stays a `-v`. The same bind twice is handed over once: docker takes that of a
-# `-v`, and refuses it of a --mount.
-_bound_files=()
+# `-v`, and refuses it of a --mount. _bound_at gets the place of each in the container.
+_bound_files=() _bound_at=()
 _binds_sure() {
   local _bs_n _bs_i _bs_o _bs_m _bs_more _bs_v _br_src _br_dst _br_opts
   local -a _bs_new=() _bs_os=()
@@ -3320,6 +3320,7 @@ _binds_sure() {
       _bs_v="${_bs_f[_bs_i + 1]}"; _bs_i=$(( _bs_i + 1 ))
       _bind_read "${_bs_f[_bs_i - 1]}" "$_bs_v"
       if [[ "$_br_src" == /* && ! -d "$_br_src" ]]; then _bound_files+=("$_br_src"); fi
+      _bound_at+=("$_br_dst")
       _bs_m="" _bs_more="" _bs_os=()
       [[ -z "$_br_opts" ]] || IFS=, read -r -a _bs_os <<< "$_br_opts"
       for _bs_o in ${_bs_os[@]+"${_bs_os[@]}"}; do
@@ -11682,6 +11683,7 @@ run_container() {
   _git_lock
   _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
     arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
+  _launch_copies_over
   # Once more, and for an image without labels for the first time: what this launch goes by was read in there.
   ( _ac_in_dir "$script_dir" ) || exit 1
   _launch_copies_vols_there
@@ -12976,6 +12978,18 @@ _copy_instead() {
   local i
   for i in "${!_copied_to[@]}"; do
     if [[ "${_copied_from[i]}" -ef "$_ci_dir" ]]; then _ci_dir="${_copied_to[i]}"; return 0; fi
+  done
+}
+
+# _launch_copies_over, after _binds_sure: has the library put on record which folders of the copies this
+# container has something mounted over: Docker Desktop on a Mac gives those a new change time, by
+# which a set would count as changed (copies-lib.sh: `_copies_mounted_over()`).
+_launch_copies_over() {
+  local i
+  [[ "$OSTYPE" == darwin* && -n "$_launch_set" ]] || return 0
+  # (What is mounted elsewhere is no folder in the copy, and stays out.)
+  for i in "${!_copied_to[@]}"; do
+    copies_record_over "$_launch_set" "${_copied_to[i]##*/}" "${_bound_at[@]#"${_copied_at[i]}/"}"
   done
 }
 

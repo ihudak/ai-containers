@@ -129,6 +129,8 @@ is_limit="$(sed -n 's/^_copies_limit=\([0-9]*\) .*/\1/p' "$ENGINE_DIR/copies-lib
 # $FAKE/copying-for  how often one of those is still there when it is asked: a line each time
 # $FAKE/bad         runs that it refused
 # $FAKE/hanging     the process of a run that hangs
+# $FAKE/desktop     it does as Docker Desktop on a Mac: a folder that something is mounted over gets a new
+#                   change time, when the container starts and when it ends
 # and switches: silent, no-image, build-fails, dies, killed, hangs, ps-hangs, no-done, during
 # (run after the judge, before the container ends)
 export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
@@ -211,13 +213,21 @@ case "$1" in
     [[ "$mark" =~ ^[A-Za-z0-9_.-]+/[0-9]+\ [^\ ]+$ && "$of" == sha256:* ]] || bad "nobody can tell whose judge this is: $mark, $of"
     [[ "$1" == ai-containers-seed && "$entry $2 $3" == 'timeout -k 2' && "$4" =~ ^[0-9]+$ ]] || bad "no time limit inside: $entry $*"
     shift 4
+    over=()
+    for p in "${placed[@]}"; do
+      to="${p#*$'\t'}"; [[ -e "$FAKE/desktop" && "$to" == "$WS"/*/* ]] || continue
+      for q in "${placed[@]}"; do [[ "$to" != "${q#*$'\t'}"/* ]] || over+=("${q%%$'\t'*}${to#"${q#*$'\t'}"}"); done
+    done
+    # Twice, since a chmod to the mode that a folder has does nothing on a Mac.
+    touched() { for p in "${over[@]}"; do chmod u-w "$p" && chmod u+w "$p"; done; }
+    touched
     [[ ! -e "$FAKE/dies" ]] || { echo 'OCI runtime create failed' >&2; exit 126; }
     [[ ! -e "$FAKE/killed" ]] || exit 137
     [[ ! -e "$FAKE/hangs" ]] || { echo $$ > "$FAKE/hanging"; trap '' TERM; exec sleep 60; }
     until mkdir "$FAKE/vm" 2>/dev/null; do sleep 0.02; done
     if [[ -f /dev/stdout ]]; then echo file; else echo pipe; fi >> "$FAKE/writes-to"
     owner="$BASHPID"
-    trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; }' EXIT
+    trap '[[ "$BASHPID" == "$owner" ]] && { chmod -R u+rwX "${WS:?}"; rm -rf "${WS:?}"/* "${FAKE:?}/vm"; touched; }' EXIT
     # A mount in another one is at a folder that is there, and hides it.
     # Nobody can look into a closed folder there either, and nothing fails for that.
     shown_at() { local said; said="$(LC_ALL=C cp -Rp "$1" "$2" 2>&1)" || ! grep -v 'Permission denied$' <<< "$said" >&2; }
@@ -301,7 +311,7 @@ world() {
   done
   # What a case does next has a later change time than the moment on record: Linux goes by ticks.
   (( $# == 0 )) || sleep 0.02
-  rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,ps-hangs,hanging,no-done,during}
+  rm -f "${FAKE:?}"/{silent,no-image,build-fails,dies,killed,hangs,ps-hangs,hanging,no-done,during,desktop}
   : > "$FAKE/log"; : > "$FAKE/containers"; : > "$FAKE/judges"; : > "$FAKE/judged"; : > "$FAKE/copyings"; : > "$FAKE/copying-for"
 }
 # from_container <n> <repository> <git arguments>: git in a copy as the set's container has it.
@@ -2682,11 +2692,71 @@ done
 g "$TEAM" reset -q --hard "$was_main"; g "$TEAM" push -qf "$(git -C "$O/team" remote get-url origin)" main
 
 # The kept answer goes with a change in it.
+HIDDEN="changed on this computer, where no container sees it"
 known_twin() { team_twin; lib 'copies_remember 1'; before="$(calls run)"; }
 known_twin; pick; is "twin_kept: the answer holds" "1| $before" "$OUT $(calls run)"
 known_twin; echo more >> "$TWIN/sandbox.sh"; changed "twin: a change in it" "2|1"
 known_twin; echo x > "$TWIN/sandbox.local.env"; changed "twin: an ignored file in it" "1|"
 known_twin; echo x > "$TWIN/x"; rm "${TWIN:?}/x"; changed "twin: a file made and removed again" "1|"
+
+# Docker Desktop on a Mac gives a folder that it mounts something over a new change time, at the start of the
+# container and at its end: in a look that is the copy's .ai-containers, in a session what its launch puts
+# on record, folders in .git too.
+desktop() { team_twin; mkdir -p "$P/1/team/.git/hooks" "$P/1/team/.git/modules"; sleep 0.02; : > "$FAKE/desktop"; }
+on_record() { lib 'copies_record_over 1 team "$@"' "$@"; }                                         # <place>…
+mounted_over() { local f; for f in .ai-containers .git .git/hooks .git/modules; do own "$P/1/team/$f"; chmod u-w "$P/1/team/$f"; chmod u+w "$P/1/team/$f"; done; }
+later_than() { find "$2" -maxdepth 0 "$1" "$P/.sets/1/judged" | wc -l | tr -d ' '; }        # -cnewer|-newer <folder>
+desktop; free_or "desktop: a set that nothing is unfinished in is free, though the look touches a folder in it" "0|"
+desktop; lib 'copies_remember 1'; before="$(calls run)"
+is "desktop: the premise: the folder has a later change time than the answer, and no later date" "1 0" "$(later_than -cnewer "$P/1/team/.ai-containers") $(later_than -newer "$P/1/team/.ai-containers")"
+pick; is "desktop: the answer holds" "1| $before" "$OUT $(calls run)"
+desktop; lib 'copies_remember 1'; before="$(calls run)"; mounted_over
+is "desktop: the premise: each of these folders has a later change time, and .git no later date" "1 1 1 1 0" "$(for f in .ai-containers .git .git/hooks .git/modules; do later_than -cnewer "$P/1/team/$f"; done | tr '\n' ' ')$(later_than -newer "$P/1/team/.git")"
+pick; is "desktop: elsewhere, where no launch puts any on record, .git goes by its change time, as all else" "1| $(( before + 1 ))" "$OUT $(calls run)"
+desktop; on_record .git .git/hooks .git/modules; lib 'copies_remember 1'; before="$(calls run)"; mounted_over
+pick; is "desktop: and where a session ends later than docker says" "1| $before" "$OUT $(calls run)"
+# (_copies_names is of another set then, where more than one was listed.)
+desktop; lib 'copies_hold 1; rc=0; copies_describe 1 >/dev/null || rc=$?; _copies_names=(another); copies_unchanged 1 "$rc" || rc=$?; echo "$rc"'
+is "desktop: a set that was listed counts as unchanged, so gc and rm remove it" "0|" "$OUT|$(grep ERROR "$TMP/err")"
+# But a name that somebody makes or takes away in such a folder counts, and so does what is moved there,
+# whatever date the folder has then.
+for f in .ai-containers .git .git/hooks .git/modules; do
+  desktop; on_record .git .git/hooks .git/modules; lib 'copies_remember 1'; before="$(calls run)"; echo x > "$P/1/team/$f/x"; rm "${P:?}/1/team/$f/x"; changed "desktop: a file made and removed again in $f" "1|"
+done
+# What is on record: what earlier sessions had as well, as far as it is still there, and no link.
+over() { LC_ALL=C sort "$P/.sets/1/over.team" 2>/dev/null | tr '\n' ' '; }
+known_by_list() { lib '_copies_list 1; _copies_mounted_over 1 "$COPIES_PROJECT/.sets/1/made.team"; printf "%s\n" "${_copies_over[@]}"'; sed -n "s,^$P/1/team/,,p" <<< "$OUT" | LC_ALL=C sort | tr '\n' ' '; }
+desktop; is "over: nothing is on record at first, and .ai-containers counts all the same" " .ai-containers " "$(over) $(known_by_list)"
+mkdir -p "$P/1/team/lib/one" "$P/1/team/lib/@" "$P/1/team/two"$'\n'"lines"; on_record lib .git "two"$'\n'"lines" lib/@ .git/config; on_record lib/one .git none
+is "over: folders alone, of each session, and none with a newline in its name" "0|.git lib lib/@ lib/one " "$RC|$(over)"
+is "over: all of them count" ".ai-containers .git lib lib/@ lib/one " "$(known_by_list)"
+rm -rf "${P:?}/1/team/lib/one"; ln -s "$TMP/outside" "$P/1/team/lib/one"; is "over: but no link" ".ai-containers .git lib lib/@ " "$(known_by_list)"
+on_record lib; is "over: nor is it on record any more" ".git lib lib/@ " "$(over)"
+lib '_copies_forget 1 team'; not_there "over: it goes with the copy" "$P/.sets/1/over.team"
+desktop; mkdir "$TMP/moved.d"; echo x > "$TMP/moved.d/f"; sleep 0.02; lib 'copies_remember 1'; before="$(calls run)"; at="$P/1/team/.ai-containers"
+touch -r "$at" "$TMP/date"; mv "$TMP/moved.d" "$at/d"; touch -r "$TMP/date" "$at"
+is "desktop: the premise: a folder that is moved there has a later change time, on this disk too" "1 0" "$(later_than -cnewer "$at/d") $(later_than -newer "$at")"
+work_known; is "desktop: a folder that is moved there, and nobody can tell by its date" "1|team: .ai-containers/d/f $HIDDEN" "$RC|$OUT"
+# What git ignores is listed before a set goes. In a copy that has no twin that folder is the copy's own.
+team; at="$P/1/team/.ai-containers"; echo '*.env' >> "$P/1/team/.git/info/exclude"; mkdir "$TMP/moved.d"; echo x > "$TMP/moved.d/x.env"
+for f in .ai-containers/sandbox.local.env lib/one/x.env; do mkdir -p "$P/1/team/${f%/*}" "$O/team/${f%/*}"; echo x > "$P/1/team/$f"; echo x > "$O/team/$f"; done
+sleep 0.02; moment > "$P/.sets/1/made.team"; sleep 0.02
+for f in "$at" "$P/1/team/lib" "$P/1/team/lib/one"; do chmod u-w "$f"; chmod u+w "$f"; done
+describe; [[ "$OUT" == *"    lib/one/x.env"* ]] && pass "desktop: the premise: what came along with the copy is taken for new" || fail "desktop: the premise: what came along with the copy is taken for new: $RC|$OUT"
+on_record lib lib/one; describe; is "desktop: but not in what is on record, as on the way to a submodule" "0|" "$RC|$OUT"
+# (The original has files of these names, or they would be named for not being there.)
+for f in lib/one/d top; do mkdir "$O/team/$f"; echo x > "$O/team/$f/x.env"; done
+mv "$TMP/moved.d" "$P/1/team/lib/one/d"; mkdir "$TMP/moved.d"; echo x > "$TMP/moved.d/x.env"; sleep 0.02; describe
+[[ "$OUT" == *"    lib/one/d/x.env"* ]] && pass "desktop: what was moved there is named" || fail "desktop: what was moved there is named: $RC|$OUT"
+moment > "$P/.sets/1/made.team"; sleep 0.02; mv "$TMP/moved.d" "$P/1/team/top"; describe; is "desktop: and what was moved to the top, alone" "    top/x.env" "$(sed 1,2d <<< "$OUT")"
+moment > "$P/.sets/1/made.team"; sleep 0.02; echo x > "$at/sandbox.local.env.2"; rm "${at:?}/sandbox.local.env.2"; describe; [[ "$OUT" == *"    .ai-containers/sandbox.local.env"* ]] && pass "desktop: what lies where somebody has made or removed something" || fail "desktop: what lies where somebody has made or removed something: $RC|$OUT"; rm -r "${O:?}/team/.ai-containers/sandbox.local.env" "${O:?}/team/lib" "${O:?}/team/top"
+
+# docker run also returns while its container goes on, after Ctrl-P Ctrl-Q or where the client was ended. What that
+# does later may not go by an answer from before.
+team_twin; echo "bookstore/1||somebody" > "$FAKE/containers"; lib 'copies_remember 1'; is "goes_on: no answer is kept of a set that a container still has" "1 no" "$RC $([[ -e "$P/.sets/1/judged" ]] && echo yes || echo no)"
+: > "$FAKE/containers"; lib 'copies_remember 1'; is "goes_on: and once it has ended there is one" "0 yes" "$RC $([[ -e "$P/.sets/1/judged" ]] && echo yes || echo no)"
+echo "bookstore/1||somebody" > "$FAKE/containers"; lib 'copies_remember 1'; not_there "goes_on: nor one that was there" "$P/.sets/1/judged"
+: > "$FAKE/containers"
 
 # Before a set goes, what git ignores there is listed; not what came along, nor all of the twin for being new.
 team_twin; echo x > "$TWIN/sandbox.local.env"; describe
@@ -2705,7 +2775,6 @@ is "twin_described: and with something in it" "    .ai-containers/: 3 new or cha
 team_twin; echo x > "$TWIN/late"; lib 'copies_hold 1; copies_describe 1 || true; echo y > "$1/late"; copies_unchanged 1' "$TWIN"; is "twin_described: what changes there after the question stops the removal" 1 "$RC"
 
 # The user's own changes in the copy's own folder, which the twin hides from the judge.
-HIDDEN="changed on this computer, where no container sees it"
 team_twin; echo mine > "$P/1/team/.ai-containers/sandbox.conf"
 work_known; is "twin_hides: a change that somebody made on this computer holds the set" "1|team: .ai-containers/sandbox.conf $HIDDEN" "$RC|$OUT"
 describe; is "twin_hides: and is listed before it goes" "1|  .ai-containers/sandbox.conf $HIDDEN" "$RC|$(sed -n 2p <<< "$OUT")"
@@ -2970,6 +3039,16 @@ lib 'copies_drop 1'; is "drop: what the container got for settings and hooks goe
 world 1; mkdir -p "$P/.sets/1/container/specs"
 lib '_copies_rm() { [[ "$1" != */container ]] && rm -rf -- "${1:?}"; }; copies_drop 1'
 is "drop: where that cannot be removed" 2 "$RC"; says "drop: it is named" "set 1 cannot be removed whole; what is left: $P/.sets/1/container"
+# With Docker Desktop on a Mac a folder that a container had something mounted over cannot be removed for some
+# tenths of a second after that. An rm that is refused <n> times for what lies at <path>:
+mkdir "$TMP/refusing"; printf '#!/usr/bin/env bash\nif [[ "${!#}" == $REFUSED ]]; then echo x >> "$TMP/refusing/asked"; (( $(wc -l < "$TMP/refusing/asked") > TIMES )) || { echo "rm: Permission denied" >&2; exit 1; }; fi\nexec %q "$@"\n' "$(type -P rm)" > "$TMP/refusing/rm"; chmod +x "$TMP/refusing/rm"
+refused() { rm -f "${TMP:?}/refusing/asked"; REFUSED="$1" TIMES="$2" PATH="$TMP/refusing:$PATH" lib "$3"; asked="$(wc -l < "$TMP/refusing/asked" | tr -d ' ')"; }    # <path, a pattern> <n> <code>
+world 1; refused "$P/1" 4 'OSTYPE=darwin; copies_drop 1'; is "drop: on a Mac an rm that is refused some times is tried again" "0 5" "$RC $asked"; not_there "drop: and the set is gone" "$P/1"
+world 1; from=$SECONDS; refused "$P/1" 1000 'OSTYPE=darwin; copies_drop 1'; is "drop: but not without end" "2 yes" "$RC $( (( SECONDS - from < 60 )) && echo yes)"; says "drop: and it is said as ever" "set 1 cannot be removed whole; what is left: $P/1"
+world 1; refused "$P/1" 1000 'OSTYPE=linux-gnu; copies_drop 1'; is "drop: elsewhere nobody waits" "2 2" "$RC $asked"
+world 1; refused "$P/1" 0 'OSTYPE=darwin; sleep() { echo slept; command sleep "$@"; }; copies_drop 1'; is "drop: nor on a Mac, where it goes at once" "0||1" "$RC|$OUT|$asked"
+# A look has something mounted over a folder in its own lists.
+team_twin; refused "$P/.sets/.asked.*.lists" 3 'OSTYPE=darwin; copies_judge 1 >/dev/null'; is "judge: its lists are gone, though rm is refused some times" "0 4 " "$RC $asked $(compgen -G "$P/.sets/.asked.*")"; silent_on "judge: of which nobody is told" "Permission denied"
 world 2
 lib 'copies_hold 2; copies_drop 2'; is "drop: one that this launch has itself" 0 "$RC"
 lib 'copies_drop 7'; is "drop: one that is not there" 2 "$RC"; says "drop: it says so" "there is no set 7"
