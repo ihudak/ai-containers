@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# tests/test-mac-git-lock.sh — SANDBOX_GIT_LOCK=on: on a Mac, git's settings in the folders of yours that a
-# launch mounts are locked on the disk (chflags uchg) while the container runs (sandbox.sh: `_git_lock()`).
+# tests/test-mac-git-lock.sh — SANDBOX_GIT_LOCK: on a Mac, git's settings in the folders of yours that a launch
+# mounts are locked on the disk (chflags uchg) while the container runs, unless it is off (sandbox.sh: `_git_lock()`).
 # sandbox.sh is run as a user runs it from a project of its own, with a fake docker.
 #
 #   bash tests/test-mac-git-lock.sh                   every case
@@ -21,7 +21,7 @@ ENGINE_DIR="$REPO_DIR"
 # shellcheck source=portability.sh
 source "$REPO_DIR/tests/portability.sh"
 
-cases=(setting elsewhere off on yours two ways_out killed killed_between still_runs detached silent another_docker links names one_at_a_time cannot group)
+cases=(setting elsewhere default off on yours two ways_out killed killed_between still_runs detached silent another_docker links names one_at_a_time cannot group)
 if (( $# > 0 )); then cases=("$@"); fi
 
 fails=0
@@ -214,13 +214,12 @@ case_setting() {
   world
   launch SANDBOX_GIT_LOCK=maybe restricted ..
   refused "setting: any other value than on or off refuses the launch" "ERROR: SANDBOX_GIT_LOCK takes on or off; it is: maybe"
-  printf 'SANDBOX_GIT_LOCK=on\n' > "$LAUNCHER/sandbox.env"
+  printf 'SANDBOX_GIT_LOCK=off\n' > "$LAUNCHER/sandbox.env"
   launch restricted ..
-  is "setting: on in sandbox.env, which git can bring: it is launched" 0 "$RC"
+  is "setting: off in sandbox.env, which git can bring: it is launched" 0 "$RC"
   says_once "setting: that is ignored, with the usual message for what is this machine's to say" \
     "WARNING: ignoring SANDBOX_GIT_LOCK=... in $LAUNCHER/sandbox.env — a shared sandbox.env cannot set what exposes"
-  silent_on "setting: and nothing is locked by it" "$LINE"
-  silent_on "setting: nor spoken of" "SANDBOX_GIT_LOCK=on does nothing"
+  is "setting: so a Mac locks the files all the same" "$([[ "$OSTYPE" == darwin* ]] && echo 1 || echo 0)" "$(grep -cF -e "$LINE" "$ERR")"
   rm "$LAUNCHER/sandbox.env"
   printf 'SANDBOX_GIT_LOCK=maybe\n' > "$LAUNCHER/sandbox.local.env"
   launch restricted ..
@@ -239,17 +238,26 @@ case_elsewhere() {
   is "elsewhere: and no other word of it" 1 "$(grep -c -e GIT_LOCK -e locked "$ERR")"
   SCRIPT=on-linux.sh launch SANDBOX_GIT_LOCK=off "${what[@]}"
   silent_on "elsewhere: off says nothing" SANDBOX_GIT_LOCK
+  SCRIPT=on-linux.sh launch "${what[@]}"
+  is "elsewhere: nor is anything said, locked or on record where nobody has set it" "0 0 none" "$RC $(grep -c -e GIT_LOCK -e locked "$ERR") $([[ -e "$RECORDS" ]] || echo none)"
 }
-case_off() {
+case_default() {
   local how
   world
-  printf '/usr/bin/find %q -flags +uchg -print > %q\n' "$DEV" "$FAKE/locked" > "$FAKE/session"
-  for how in "" SANDBOX_GIT_LOCK= SANDBOX_GIT_LOCK=off; do
+  printf 'cd %q && /usr/bin/find . -flags +uchg -print | sed "s#^\./##" | LC_ALL=C sort | tr "\n" " " > %q\n' "$DEV" "$FAKE/locked" > "$FAKE/session"
+  for how in "" SANDBOX_GIT_LOCK=; do
     launch ${how:+"$how"} restricted ..
-    is "off (${how:-not set}): nothing is locked, nothing on record, and docker is not asked" "0  none none" \
-      "$RC $(cat "$FAKE/locked") $([[ -e "$RECORDS" ]] || echo none) $([[ -e "$FAKE/asked" ]] || echo none)"
-    is "off (${how:-not set}): and nothing is said" 0 "$(grep -c -e GIT_LOCK -e 'locked' "$ERR")"
+    is "default (${how:-not set}): the files are locked while the container runs, and not afterwards" "0 $ALL " "$RC $(cat "$FAKE/locked")$(locks) "
+    says_once "default (${how:-not set}): which is said, with how to switch it off" "To switch this off: SANDBOX_GIT_LOCK=off."
   done
+}
+case_off() {
+  world
+  printf '/usr/bin/find %q -flags +uchg -print > %q\n' "$DEV" "$FAKE/locked" > "$FAKE/session"
+  launch SANDBOX_GIT_LOCK=off restricted ..
+  is "off: nothing is locked, nothing on record, and docker is not asked" "0  none none" \
+    "$RC $(cat "$FAKE/locked") $([[ -e "$RECORDS" ]] || echo none) $([[ -e "$FAKE/asked" ]] || echo none)"
+  is "off: and nothing is said" 0 "$(grep -c -e GIT_LOCK -e 'locked' "$ERR")"
 }
 case_on() {
   local miss f
@@ -364,17 +372,17 @@ case_killed() {
   killed "$STARTED"; gone
   is "killed: the premise: the launcher was killed, and they are still locked" "$ALL 3" "$(locks) $(records)"
   rm "$FAKE/session"
-  LAUNCHER="$DEV/garden/.ai-containers" launch restricted ..
+  LAUNCHER="$DEV/garden/.ai-containers" launch SANDBOX_GIT_LOCK=off restricted ..
   is "killed: the next launch takes them off, in another project and with the setting off" "0  0" "$RC $(locks) $(records)"
   is "killed: and says nothing" 0 "$(grep -c -e WARNING -e GIT_LOCK "$ERR")"
   # The folder was moved in between: said once, with the way out.
   start SANDBOX_GIT_LOCK=on restricted .. || return
   killed "$STARTED"; gone; rm "$FAKE/session"
   mv "$DEV/bookstore" "$DEV/shop"
-  LAUNCHER="$DEV/garden/.ai-containers"; launch restricted ..
+  LAUNCHER="$DEV/garden/.ai-containers"; launch SANDBOX_GIT_LOCK=off restricted ..
   is "killed: the folder was moved meanwhile: it is launched, and the file is named" "0 1" "$RC $(grep -cxF -e "           $DEV/bookstore/.git/config" "$ERR")"
   says_once "killed: with the way out" "chflags nouchg"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "killed: that is said once" "0 0" "$RC $(records)"; silent_on "killed: and not again" "chflags nouchg"
 }
 case_killed_between() {
@@ -396,7 +404,7 @@ STAND_IN
   over "$STARTED"
   is "killed_between: the premise: killed at its first lock" "137 1" "$RC $(locks | wc -w | tr -d ' ')"
   cp "$TMP/whole.sh" "$LAUNCHER/sandbox.sh"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "killed_between: that one was on record, and the next launch takes it off" "0  0" "$RC $(locks) $(records)"
   # And before it: on record, and not locked yet.
   # shellcheck disable=SC2016  # the launcher's to expand
@@ -406,7 +414,7 @@ STAND_IN
   over "$STARTED"
   is "killed_between: the premise: killed right before its first lock" "137  1" "$RC $(locks) $(records)"
   cp "$TMP/whole.sh" "$LAUNCHER/sandbox.sh"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "killed_between: and that record goes, with no word" "0  0 0" "$RC $(locks) $(records) $(grep -c WARNING "$ERR")"
 }
 case_still_runs() {
@@ -426,7 +434,7 @@ case_still_runs() {
   launch SANDBOX_GIT_LOCK=on restricted ..
   is "still_runs: one of the same folder, too, when it begins and when it ends" "0 $ALL" "$RC $(locks)"
   gone
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "still_runs: once the container is over, the next one takes it off" "0  0" "$RC $(locks) $(records)"
 }
 case_detached() {
@@ -436,16 +444,16 @@ case_detached() {
   is "detached: docker run has returned, and the container goes on: so does the lock" "0 $ALL 3" "$RC $(locks) $(records)"
   is "detached: docker was asked once" 1 "$(grep -c . "$FAKE/asked")"
   silent_on "detached: nothing is said to be wrong" WARNING
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "detached: the next launch leaves it as long as that container runs" "0 $ALL" "$RC $(locks)"
   gone; rm "$FAKE/detached"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "detached: and then takes it off" "0  0" "$RC $(locks) $(records)"
   : > "$FAKE/hangs"
   launch SANDBOX_GIT_LOCK=on restricted ..
   is "detached: docker does not say whether the container goes on: the lock stays" "0 $ALL 3" "$RC $(locks) $(records)"
   rm "$FAKE/hangs"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "detached: until it does" "0  0" "$RC $(locks) $(records)"
 }
 case_another_docker() {
@@ -461,24 +469,24 @@ case_another_docker() {
       "$(grep -cxF -e "NOTE: git's settings stay locked in $DEV/bookstore/.git: the container bookstore-$first is in the Docker docker:A, and another one answers here." "$ERR") $(grep -cxF -e "      If it has ended: chflags -R nouchg $DEV/bookstore/.git" "$ERR")"
   done
   : > "$FAKE/id"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "another_docker: the one that answers does not say which one it is: the lock stays" "0 $ALL 3" "$RC $(locks) $(records)"
   echo docker:A > "$FAKE/id"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "another_docker: the one on record answers again, and has no such container: it goes" "0  0" "$RC $(locks) $(records)"
   silent_on "another_docker: with no word" "stay locked"
   # Taken off by hand, as the message says.
   start SANDBOX_GIT_LOCK=on restricted .. || return
   killed "$STARTED"; gone; rm "$FAKE/session"; echo docker:B > "$FAKE/id"
   /usr/bin/chflags -R nouchg "$DEV/bookstore/.git"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "another_docker: you took it off by hand: that is no more on record" "0  0" "$RC $(locks) $(records)"
   silent_on "another_docker: nor spoken of" "stay locked"
   # No id when it was locked: the name alone counts.
   rm "$FAKE/id"
   start SANDBOX_GIT_LOCK=on restricted .. || return
   killed "$STARTED"; gone; rm "$FAKE/session"; echo docker:B > "$FAKE/id"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "another_docker: without an id on record it goes by the name alone" "0  0" "$RC $(locks) $(records)"
 }
 case_silent() {
@@ -487,10 +495,10 @@ case_silent() {
   : > "$FAKE/hangs"; signal HUP "$STARTED"; over "$STARTED"; gone
   is "silent: the terminal was closed, and docker does not answer: the lock stays" "$ALL 3" "$(locks) $(records)"
   rm "$FAKE/session"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "silent: as it does at the next launch, which starts all the same" "0 $ALL 3" "$RC $(locks) $(records)"
   rm "$FAKE/hangs"
-  launch restricted ..
+  launch SANDBOX_GIT_LOCK=off restricted ..
   is "silent: once docker says that there is no such container, it goes" "0  0" "$RC $(locks) $(records)"
 }
 case_links() {
@@ -572,6 +580,7 @@ case_cannot() {
   launch SANDBOX_GIT_LOCK=on restricted ..
   is "cannot: a disk that knows no such lock: it starts all the same, and nothing is on record" "0  0" "$RC $(locks) $(records)"
   says_once "cannot: one line says so, and why" "NOTE: git's settings could not all be locked"
+  says_once "cannot: and how to be rid of it" "SANDBOX_GIT_LOCK=off"
   silent_on "cannot: and none that they are" "$LINE"
   # Another launch is at the records for longer than one can wait.
   cp "$whole" "$LAUNCHER/sandbox.sh"

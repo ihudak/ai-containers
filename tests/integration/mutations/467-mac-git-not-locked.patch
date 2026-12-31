@@ -1,5 +1,5 @@
 # case: 467-mac-git-lock
-# what: SANDBOX_GIT_LOCK=on is read, and the lock is never put on: .git/config is then only mounted
+# what: the lock is never put on, whatever SANDBOX_GIT_LOCK says: .git/config is then only mounted
 #       read-only, which a Mac's file sharing does not keep under another spelling.
 #
 #       Expected, on a Mac: "while a container has the folder, git's settings in it are locked" FAILs,
@@ -9,7 +9,7 @@
 diff --git a/sandbox.sh b/sandbox.sh
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -11657,7 +11657,7 @@
+@@ -11680,7 +11680,7 @@
    fi
    _run_name="$container_name"
    _copy_lock
@@ -17,4 +17,4 @@ diff --git a/sandbox.sh b/sandbox.sh
 +  : # MUTATION: never locked
    _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
      arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
-   # Once more, and for an image without labels for the first time: what this launch goes by was read in there.
+   _launch_copies_over

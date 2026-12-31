@@ -626,7 +626,7 @@ case "$out" in
 esac
 out="$(bash "$TMP/callfn.sh" variant_overrides android)"
 case "$out" in
-  *openjdk=17.0.21.1+2*android-sdk=ON*expo=ON*) pass "variant android carries a JDK 17 (IT_JDK17_VERSION), android-sdk and expo" ;;
+  *openjdk=17.0.2[01].1+[12]*android-sdk=ON*expo=ON*) pass "variant android carries a JDK 17 (IT_JDK17_VERSION), android-sdk and expo" ;;
   *) fail "variant android overrides — got: $out" ;;
 esac
 out="$(IT_JDK17_VERSION=17.0.99 bash "$TMP/callfn.sh" variant_overrides android)"

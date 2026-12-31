@@ -40,6 +40,9 @@ export HOME="$TMP/home"; mkdir -p "$HOME"
 export AI_CONTAINER_GROUP=default AI_CONTAINER_GROUP_INIT=clean SANDBOX_USER=tester
 unset SANDBOX_COPIES CONTAINER_NAME EXTRA_MOUNTS REPOS VAULT_PATH SPECS_PATH DOCS_PATH ARCHITECTURE_REPO_PATH \
       SANDBOX_MODE SANDBOX_WORKDIR SANDBOX_ENV_FILE SANDBOX_GIT_MAX SANDBOX_LAUNCHER_MAX
+# What is asked here is what the mounts do, and what a launch does with a file that was changed all the same. On a
+# Mac a launch also locks these files, and then nobody changes one: that is tests/test-mac-git-lock.sh's to ask.
+export SANDBOX_GIT_LOCK=off
 # The repositories below are made with the test's own identity, never the host's.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # After a commit a new git (seen with 2.98) tidies up in the background, and takes away a

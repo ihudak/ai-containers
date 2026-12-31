@@ -10,11 +10,12 @@ under another spelling (`.git/CONFIG`), and under its own name once git on the h
 file in its place. The launcher puts the file back when the container ends, but until then git on
 the host goes by what an agent wrote, and settings can start programs. In a container copy the files
 are locked on the disk as well (`chflags uchg`, `sandbox.sh`: `_copy_lock()`), so there the gap is
-closed. This does the same for the folders that a launch mounts themselves, for whoever wants it.
+closed. This does the same for the folders that a launch mounts themselves.
 
 ## What was decided
 
-- A setting, `SANDBOX_GIT_LOCK=on|off`, **`off` by default** (the user, 2026-12-31). Off changes nothing.
+- A setting, `SANDBOX_GIT_LOCK=on|off`, **`on` by default on a Mac** (the user, 2026-12-31). It came in as `off`,
+  until it had been tried with Docker Desktop as well (4.103.0, case 467). Off changes nothing.
 - Machine-only, like `SANDBOX_MOUNT_TIME_CHECK`: a file that git can bring may not switch it.
 - Any other value refuses the launch. On Linux `on` does nothing, and one `NOTE:` says so.
 

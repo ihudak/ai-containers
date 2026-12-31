@@ -232,10 +232,10 @@ Environment variables:
                       (Docker Desktop on a Mac) does not check them by the time of their
                       last change either (default: on).
                       From sandbox.local.env or your shell, never sandbox.env.
-  SANDBOX_GIT_LOCK    on, and on a Mac git's settings (.git/config and the like) are locked in
-                      your own folders while a container has them, so that no agent can change
-                      them by another spelling of their names. Your own git config fails there
-                      as well until the container ends (default: off).
+  SANDBOX_GIT_LOCK    On a Mac git's settings (.git/config and the like) are locked in your own
+                      folders while a container has them, so that no agent can change them by
+                      another spelling of their names. Your own git config fails there as well
+                      until the container ends. off leaves them unlocked (default: on).
                       From sandbox.local.env or your shell, never sandbox.env.
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container, instead of
                       <script_dir>/container.env, which can be in git, and of
@@ -8209,9 +8209,8 @@ _ro_file_back() {
 # (_ro_files_snapshot, _ro_watch). In a copy, which people are told to open in an editor meanwhile,
 # the files that are read-only one by one are locked on this disk as well (chflags uchg), for as
 # long as the container runs: nobody can write, replace, rename or remove one then, not by any
-# name, and git on the host neither, which says "could not write config file". Not in your own
-# folder, where your own git config would fail, unless you want that (_git_lock). Linux has no such
-# lock for an ordinary user.
+# name, and git on the host neither, which says "could not write config file". In your own folders
+# _git_lock does the same. Linux has no such lock for an ordinary user.
 #   Which files a launch locks is on record beside the set's others (`locked`, with a NUL behind
 # each name) before it locks one, so that where the launcher was killed the next launch of the set
 # can take the locks off, and a lock of yours is never taken off: what is locked already is left
@@ -8306,9 +8305,9 @@ _copy_unlock_all() {
   _copy_locked=()
 }
 
-# The same for the folders of yours that a launch mounts themselves, for whoever wants it: SANDBOX_GIT_LOCK=on
+# The same for the folders of yours that a launch mounts themselves, unless you do not want it: SANDBOX_GIT_LOCK=off
 # (docs/superpowers/specs/2026-12-31-mac-git-lock-design.md). Your own git config fails there as well while the
-# container runs, so it is off unless you say so.
+# container runs, and a NOTE at each launch says so.
 #   Several containers can have one folder. So each file has a record of who needs its lock: a folder with a
 # number for its name in ~/.ai-containers/.git-locks (with a dot: no container group can have that name). In it
 # is `file`, with the inodes of the file's folder and of the file, and its path, a NUL behind each; and beside
@@ -8415,7 +8414,7 @@ _git_lock() {
   local f i n=0 why=""
   local -a all=() out=()
   local -A dealt=()
-  [[ "${SANDBOX_GIT_LOCK:-off}" == on && "$OSTYPE" == darwin* ]] || return 0
+  [[ "${SANDBOX_GIT_LOCK:-on}" == on && "$OSTYPE" == darwin* ]] || return 0
   for f in ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}; do
     if [[ -n "${dealt[$f]:-}" || ! -f "$f" || -L "$f" || ! -O "$f" ]] || _copy_of "$f"; then continue; fi
     dealt[$f]=1; all+=("$f" "${_ro_snap_id[${f%/*}]:-}")
@@ -8450,7 +8449,8 @@ _git_lock() {
   printf 'NOTE: git'\''s settings could not all be locked in the folders of yours that this container has\n' >&2
   printf '      (%s).\n' "$(_term "$why")" >&2
   printf '      There it is as without the lock: a container can write them past its read-only mounts, and what\n' >&2
-  printf '      it changed is put back when it has ended. Until then, run no git there on your computer.\n' >&2
+  printf '      it changed is put back when it has ended. Until then, run no git there on your computer. To do\n' >&2
+  printf '      without the lock, and without this line: SANDBOX_GIT_LOCK=off\n' >&2
 }
 # _container_goes_on <name>: 0 where docker says that this container runs, 1 where it has none that does, 2 where
 # it does not answer.
@@ -10396,8 +10396,8 @@ run_container() {
     on|off) ;;
     *) printf 'ERROR: SANDBOX_MOUNT_TIME_CHECK takes on or off; it is: %s\n' "$(_term "$SANDBOX_MOUNT_TIME_CHECK")" >&2; exit 1 ;;
   esac
-  case "${SANDBOX_GIT_LOCK:-off}" in
-    off) ;;
+  case "${SANDBOX_GIT_LOCK:-}" in
+    ""|off) ;;
     on) [[ "$OSTYPE" == darwin* ]] || printf 'NOTE: SANDBOX_GIT_LOCK=on does nothing on this computer: only a Mac can lock files like that.\n' >&2 ;;
     *) printf 'ERROR: SANDBOX_GIT_LOCK takes on or off; it is: %s\n' "$(_term "$SANDBOX_GIT_LOCK")" >&2; exit 1 ;;
   esac

@@ -57,8 +57,9 @@ grep -qx 'set -euo pipefail' "$ENGINE/entrypoint.sh" \
 # would describe a container that never existed.
 RUN="$TMP/run"
 fn="$TMP/fn.sh"
-awk '/^(launcher_only_mounts|verify_launcher_mounts)\(\) [({]/,/^[)}]$/' "$ENGINE/entrypoint.sh" \
-  | sed "s#/run/ai-launcher#$RUN#g" > "$fn"
+# (One by one: tests/falsify/derive-targets.sh knows by a line like these which functions a test runs.)
+{ awk '/^launcher_only_mounts\(\) \(/,/^\)$/' "$ENGINE/entrypoint.sh"
+  awk '/^verify_launcher_mounts\(\) \{/,/^}$/' "$ENGINE/entrypoint.sh"; } | sed "s#/run/ai-launcher#$RUN#g" > "$fn"
 
 # $1=anchor-ok(1/0) $2=entry-ok(1/0); builds a verify dir + a dest, runs the
 # extracted function, prints "rc=<n>" plus any output.
