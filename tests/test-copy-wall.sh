@@ -700,11 +700,19 @@ rm -r "${TMP:?}/lines"
 # Nor is it open at the end of as many links as the system follows.
 mkdir "$TMP/links"; echo key > "$TMP/links/0"; missed=""
 for (( i = 1; i <= 64; i++ )); do
-  ln -s "$(( i - 1 ))" "$TMP/links/$i"; [[ -r "$TMP/links/$i" ]] || break
+  ln -s "$(( i - 1 ))" "$TMP/links/$i"; [[ -r "$TMP/links/$i" || -r "$TMP/links/$i" ]] || break      # twice: see below
   [[ "$( SYSTEM="$(uname -s)"; eval "$physical_text"; at=""; physical "$TMP/links/$i" at; printf '%s' "$at" )" == "$TMP/links/0" ]] || missed+=" $i"
 done
 (( i > 30 && i <= 64 )) && pass "links: the premise: the system follows $(( i - 1 )) of them" || fail "links: the premise: the system follows $(( i - 1 )) of them"
 is "links: where each number of them leads is found" "" "$missed"
+# Nor does it go by what the system says of all of them at once. Linux looks a path up a second time
+# where something is mounted or renamed meanwhile, and seems to count the links of both: then it says of
+# more than 20 that they are too many. Of more than it ever follows it always says so.
+for (( ; i <= 64; i++ )); do [[ -L "$TMP/links/$i" ]] || ln -s "$(( i - 1 ))" "$TMP/links/$i"; done
+[[ ! -e "$TMP/links/64" ]] && pass "links: the premise: 64 of them are too many for the system" || fail "links: the premise: 64 of them are too many for the system"
+is "links: where they lead is found all the same" "0 $TMP/links/0" "$( SYSTEM="$(uname -s)"; eval "$physical_text"; at=""; physical "$TMP/links/64" at; printf '%s %s' "$?" "$at" )"
+ln -s round "$TMP/links/round"; ln -s nothing "$TMP/links/astray"
+for f in round astray; do is "links: one that leads nowhere is still none: $f" 1 "$( SYSTEM="$(uname -s)"; eval "$physical_text"; at=""; physical "$TMP/links/$f" at; printf '%s' "$?" )"; done
 rm -r "${TMP:?}/links"
 
 # ── What is closed in a folder that is open again ────────────────────────────
