@@ -2114,6 +2114,11 @@ SESSION
   launch SANDBOX_COPIES=on restricted .. --copy 1
   is "locked: a disk that cannot: it starts all the same" "0 " "$RC $(locks "$copy")"
   says_once "locked: with one line on it" "NOTE: the settings of the copies could not all be locked on this disk ($copy/config: no such thing)."
+  # What is for your own folders does not do it for the copies: the next launch of the set would not know of it.
+  printf '%s\n' "/usr/bin/find '$copy' -flags +uchg -print > '$FAKE/locked'" > "$FAKE/session"
+  launch SANDBOX_COPIES=on SANDBOX_GIT_LOCK=on restricted .. --copy 1
+  is "locked: and SANDBOX_GIT_LOCK=on takes no file of a copy for one of yours" "0 " "$RC $(cat "$FAKE/locked")"
+  rm "$FAKE/session"
 }
 case_links_left() {
   # What the check after a session says of a link in a .git (tests/test-git-internals-ro-links.sh)
