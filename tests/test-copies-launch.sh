@@ -1849,7 +1849,9 @@ case_mounted_over() {
   local list="$SETS/bookstore/.sets/1/over" mine="$SETS/bookstore/1/bookstore/tools/x"
   over() { LC_ALL=C sort "$list.$1" 2>/dev/null | tr '\n' ' '; }
   world; with_submodule
-  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..; is "mounted_over: elsewhere nothing is on record" "0 none" "$RC $(over bookstore)$([[ -e "$list.bookstore" ]] || echo none)"
+  launch SANDBOX_COPIES=on SPECS_PATH="$DEV/specs" restricted ..
+  # (On a Mac the launcher cannot be told that it is elsewhere: the programs are the Mac's.)
+  [[ "$OSTYPE" == darwin* ]] || is "mounted_over: elsewhere nothing is on record" "0 none" "$RC $(over bookstore)$([[ -e "$list.bookstore" ]] || echo none)"
   # A launcher that lies deeper is mounted over itself, and so is each folder on the way there. (The times
   # by which a container on a Mac knows its mounts cannot be asked for here.)
   mkdir -p "$mine"; : > "$mine/sandbox.sh"; : > "$mine/sandbox-common.sh"
