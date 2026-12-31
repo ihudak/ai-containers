@@ -221,6 +221,13 @@ directory.
 
 ### Fixed
 
+- **The version of an engine no longer depends on the size of your checkout.** It ends in
+  a commit's id, and git made that shorter or longer by how much a checkout holds: the same
+  engine was `v0.14.0-807-gdb3a204` on one machine and `v0.14.0-807-gdb3a2042` on
+  another. So a project that keeps `.ai-containers/` in git showed a change in
+  `engine-version` after a sync, though nothing was new. The id has 12 characters now,
+  whatever `core.abbrev` says. The rest is git's as before: a clone without the tags, or
+  without the history, still says less. The next sync writes the longer form once.
 - **On Linux with SELinux (openSUSE, Fedora), `:rwcopy` works for a repository that you
   added from a folder.** With `REPO_BACKEND=volume`, `./repo.sh add <name> <folder>` took the
   SELinux labels of your files into the volume. The container that makes the working copy
