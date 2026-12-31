@@ -1,5 +1,7 @@
 # A lock on git's settings in your own folder, on a Mac
 
+**Status:** built, 2026-12-31 (`sandbox.sh`: `_git_lock()`). What the user has decided is named below.
+
 ## Why
 
 While a container runs, `.git/config` and the other settings files of a repository are mounted
@@ -29,7 +31,8 @@ that its settings stay. No lock file of git's is left behind.
    files of the user's, and have no lock yet. A lock that somebody else has put there is none of ours,
    and is never taken off.
 2. **Several containers can have one folder.** So a file has a record of who needs its lock, in
-   `~/.ai-containers/git-locks/`, one folder for each file. The first launch locks the file, each one
+   `~/.ai-containers/.git-locks/` (with a dot, since `git-locks` could be the name of a container
+   group), one folder for each file. The first launch locks the file, each one
    adds itself, and the last one that leaves takes the lock off. A file that is locked and on record
    is ours; one that is locked and not on record is the user's.
 3. **One at a time.** Each change of the records, with the locking or unlocking that belongs to it, runs under
