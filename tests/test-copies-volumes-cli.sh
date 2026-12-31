@@ -65,6 +65,16 @@ is "rm: with its volume in another Docker, a yes removes the rest and leaves the
 tells "rm: that is said before the question, with the volume, the Docker and what brings it back" \
   "The volume $name is in the Docker this-docker, and stays there. Only what is on record here goes, and then nothing knows of it any more. If you have only switched to another Docker: with that one again, the set is as it was."
 [[ "${OUT%%The volume $name is in the Docker*}" != *confirm:* ]] && pass "rm: and not after it" || fail "rm: and not after it: $OUT"
+stays="The volume of the copy bookstore is not on record, so nobody can say which one it is. It stays, with what is in it."
+for lost in '' 1; do
+  world; in_folder 1 specs; in_volume 1 bookstore; name="$(basename "${V%/data}")"; : > "$P/.sets/1/volume.bookstore"; [[ -z "$lost" ]] || rm "$P/.sets/1/original.bookstore"
+  whole="$(left)"; cli gc --yes; rm -f "$P/.sets/1/judged"; is "gc: a set whose volume is not on record stays${lost:+, where its original is lost as well}" "0 $whole" "$RC $(left)"
+  tty 'yes\n' rm 1; is "rm: a yes removes such a set, and leaves the volume${lost:+, where its original is lost as well}" "0 $name||" "$RC $(left)"
+  tells "rm: that is said before the question${lost:+, where its original is lost as well}" "$stays"; [[ "${OUT%%The volume of the copy*}" != *confirm:* ]] && pass "rm: and not after it, for one that is not on record" || fail "rm: and not after it, for one that is not on record: $OUT"
+  cli gc; tells "gc: then names the volume" "No set has the volume $name on record. Once nothing in it is needed: docker volume rm $name"
+done
+world; in_folder 1 specs; in_volume 1 bookstore; name="$(basename "${V%/data}")"; rm "$P/.sets/1/original.bookstore"; printf '1 long-ago\n' > "$P/.sets/1/making.bookstore"; echo another-docker > "$FAKE/id"; cli gc --yes
+is "gc: half a copy in another Docker holds no set back" "0 $name||" "$RC $(left)"; tells "gc: and what stays there is said" "the volume $name stays in the Docker this-docker"
 world; in_volume 1 bookstore; whole="$(left)"; printf '%s|shop-1-77|Exited (0) 2 days ago\n' "$(basename "${V%/data}")" > "$FAKE/holders"; tty 'yes\n' rm 1
 is "rm: a stopped container that has the volume keeps the set" "1 $whole" "$RC $(left)"; tells "rm: and is named" "docker rm shop-1-77"
 

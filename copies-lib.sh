@@ -196,7 +196,7 @@
 #       HEAD that was not read, for else the set is never free, as lines to print. COPIES_LEFT,
 #       COPIES_COMMANDS and COPIES_MEND are safe for a terminal, the others are not.
 #       COPIES_IN_VOLUME says of a copy in a Docker volume that it is there, gone, or
-#       "elsewhere <volume> <the id of the Docker that has it>".
+#       "elsewhere <volume> <the id of the Docker that has it>"; both are ? where no volume is on record.
 #       COPIES_HALF has the copies of which only half is there, since making them was stopped
 #       (made) or removing them (removed). 0 where nothing is unfinished, 1 where something is,
 #       2 where not all of it was read. Says once that it looks.
@@ -930,7 +930,7 @@ _copies_named() { [[ -n "$1" && "$1" != . && "$1" != .. && "$1" != [@*] && "$1" 
 _copies_names=() _copies_originals=() _copies_volumes=()
 _copies_list() {
   local rec name
-  _copies_names=() _copies_originals=() _copies_volumes=()
+  _copies_names=() _copies_originals=() _copies_volumes=() _copies_lost=()
   [[ ! -L "$COPIES_PROJECT/$1" ]] || return 0
   for rec in "$COPIES_PROJECT/.sets/$1"/original.*; do
     name="${rec##*/original.}"
@@ -1489,7 +1489,7 @@ _copies_look_by() {
   (( ${#_copies_found[@]} == 0 )) || rc=1
   [[ -z "$first" || "$rc" == 0 ]] || return 1
   for name in "${_copies_lost[@]}"; do
-    _copies_volume_state "$n" "$name" || [[ -z "$_copies_elsewhere" ]] || _copies_found+=("$(copies_shown "$name")"$'\tELSEWHERE\t'"$COPIES_VOLUME $_copies_elsewhere")
+    _copies_volume_state "$n" "$name" || [[ -z "$_copies_elsewhere" ]] || _copies_found+=("$(copies_shown "$name")"$'\tELSEWHERE\t'"${COPIES_VOLUME:-?} $_copies_elsewhere")
   done
   (( ${#_copies_names[@]} > 0 )) || return "$rc"
   _copies_ignore
@@ -1531,7 +1531,7 @@ _copies_look_by() {
         # Nothing is left of it that could be lost.
         (( state != 1 )) || { _copies_found+=("$name"$'\tGONE'); continue; }
         [[ "$state" != 0 || "$place" != *:* ]] || { state=2 _copies_text="docker cannot be given its place"; }
-        (( state == 0 )) || { _copies_unread "$name" "$_copies_text"; [[ -z "$_copies_elsewhere" ]] || _copies_found+=("$name"$'\tELSEWHERE\t'"$COPIES_VOLUME $_copies_elsewhere"); rc=1; continue; }
+        (( state == 0 )) || { _copies_unread "$name" "$_copies_text"; [[ -z "$_copies_elsewhere" ]] || _copies_found+=("$name"$'\tELSEWHERE\t'"${COPIES_VOLUME:-?} $_copies_elsewhere"); rc=1; continue; }
         places[$place]=1
         mounts+=(-v "$COPIES_VOLUME:$place:ro")
         # No list of what is in it, which a Mac's file sharing makes slow: there is none between.
@@ -1640,6 +1640,8 @@ _copies_part_of() {
   for i in "${!_copies_names[@]}"; do
     if [[ "$1" == folders && -n "${_copies_volumes[i]}" ]]; then other[/${_copies_names[i]}]=1; else _cp_names+=("${_copies_names[i]}"); fi
   done
+  # One in a volume whose record is lost is no more in a folder, and its record can come back.
+  if [[ "$1" == folders ]]; then for i in "${_copies_lost[@]}"; do other["/$(copies_shown "$i")"]=1; done; fi
   for record in "${_copies_found[@]}"; do [[ -n "${other[/${record%%$'\t'*}]:-}" ]] || _cp_found+=("$record"); done
 }
 # _copies_sum: reads _copies_found. 0 where it says that every copy of _copies_names is
@@ -3355,7 +3357,9 @@ copies_drop() {
     _copies_let_go "$n"
     return 2
   fi
-  for rec in "$recs"/*; do [[ "$rec" == "$recs/launch" ]] || rm -rf -- "${rec:?}"; done
+  # making.<name> after the rest: what this leaves when it is stopped would else look like a copy whose record is lost.
+  for rec in "$recs"/*; do [[ "$rec" == "$recs/launch" || "$rec" == "$recs"/making.* ]] || rm -rf -- "${rec:?}"; done
+  rm -f -- "${recs:?}"/making.*
   rm -f -- "${recs:?}/launch"
   rmdir "${recs:?}" 2>/dev/null || true
 }

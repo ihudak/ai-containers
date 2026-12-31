@@ -105,11 +105,11 @@ set -uo pipefail
 { printf '%q ' "$@"; echo; } >> "$FAKE/log"
 if [[ -e "$FAKE/silent" ]]; then printf 'Cannot connect to the Docker daemon\n' >&2; exit 1; fi
 case "$1" in
-  info) printf '[]\n' ;;
+  info) if [[ "$*" == *'{{.ID}}'* ]]; then echo this-docker; else printf '[]\n'; fi ;;
   ps) [[ ! -e "$FAKE/ps-hangs" ]] || exec sleep 60
       # What is left of an interrupted look is asked for by another label: there is nothing.
       [[ "$*" == *label=ai-containers.judge* ]] || cat "$FAKE/containers" ;;
-  image|rm) ;;
+  image|rm|volume) ;;      # there is no volume with a copy
   run)
     shift
     placed=() judge="" lists=""

@@ -559,7 +559,7 @@ _prj_sets_made() {
 # _prj_sets_unchanged. In this shell, and through a file: copies_describe says
 # once that it looks, and tries once to build the image it needs.
 _prj_set_text="" _prj_sets_tmp=""
-# _prj_set_elsewhere has what is said of its volumes in another Docker, or nothing: only after a
+# _prj_set_elsewhere has what is said of its volumes in another Docker, or not on record, or nothing: only after a
 # question that said so may what is on record of them go.
 declare -A _prj_set_was=() _prj_set_elsewhere=()
 # shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
@@ -3409,7 +3409,7 @@ cmd_gc() {
         fi
         rc=0; _prj_set_look "$n" || rc=$?
         if [[ -n "${_prj_set_elsewhere["$COPIES_PROJECT/$n"]}" ]]; then
-          why="its volume"; for text in "${COPIES_IN_VOLUME[@]}"; do [[ "$text" != elsewhere* ]] || { read -r _ text who <<< "$text"; why="its volume $text is in the Docker $who, and another one answers here"; break; }; done
+          why="its volume"; for text in "${COPIES_IN_VOLUME[@]}"; do [[ "$text" != elsewhere* ]] || { read -r _ text who <<< "$text"; why="its volume $text is in the Docker $who, and another one answers here"; [[ "$text" != "?" ]] || why="its volume is not on record"; break; }; done
           held=1; kept+=("$(printf '  %-11s %s — kept: %s' "set $n" "$t/$n" "$(_ac_term "$why")")"); why=""; continue
         fi
         if (( rc == 0 )); then sf_go[i]+=" $n"; sf_gone[i]+="$_prj_set_text"$'\n'

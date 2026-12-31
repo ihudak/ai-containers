@@ -452,6 +452,11 @@ asked "y y" gc
 ok "gc keeps a set whose volume is in another Docker, whatever is answered" \
   bash -c '[ -f "$1/3/alpha/file" ] && [ -f "$1/.sets/3/original.app" ] && [ -d "$2" ] && [ ! -e "$1/1" ]' _ "$D" "$VOLS/$VOL"
 ok "  … and says why" has_line "set 3       $D/3 — kept: its volume $VOL is in the Docker another-docker, and another one answers here"
+gonesets; mksetvol "$W/alpha" 3 app; : > "$D/.sets/3/volume.app"
+asked "y y" gc
+ok "gc keeps a set whose volume is not on record, whatever is answered" \
+  bash -c '[ -f "$1/3/alpha/file" ] && [ -f "$1/.sets/3/original.app" ] && [ -d "$2" ] && [ ! -e "$1/1" ]' _ "$D" "$VOLS/$VOL"
+ok "  … and says why" has_line "set 3       $D/3 — kept: its volume is not on record"
 
 # unfinished work is asked about by itself, and --yes is no answer to that
 gonesets; unfinished3

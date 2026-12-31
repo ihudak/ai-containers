@@ -2377,7 +2377,8 @@ world 1; lib 'copies_hold 1; copies_describe 1; copies_release'; not_there "unch
 world; mkdir "$P/.sets/3"; lib 'copies_hold 3; copies_describe 3; copies_unchanged 3; copies_release'
 is "unchanged: a set in which there is nothing" 0 "$RC"; not_there "unchanged: whose number is free again" "$P/.sets/3"
 # A removal that broke off leaves a number without a copy; the next has to come to its end.
-none='rm -rf "${P:?}/1/bookstore" "${P:?}/1/specs"; rm -f "${P:?}"/.sets/1/original.*'
+# folder.<name> tells that such a copy was in a folder: of one in a volume the work can still be there.
+none='rm -rf "${P:?}/1/bookstore" "${P:?}/1/specs"; rm -f "${P:?}"/.sets/1/original.*; for x in bookstore specs; do echo - > "$P/.sets/1/folder.$x"; done'
 unchanged : "$none"; is "unchanged: a set with no copy left" "0 0" "$OUT"
 unchanged 'echo x > "$COPIES_PROJECT/1/note"' "$none"; is "unchanged: and one that somebody has put a note in since" "0 1" "$OUT"
 unchanged : "$none"'; echo x > "$P/1/note"'; is "unchanged: a note that was there before was told of" "2 0" "$OUT"
