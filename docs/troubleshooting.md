@@ -30,7 +30,7 @@ ERROR: /workspace/bookstore is not the directory it was checked as (expected …
 
    The container then starts with a `NOTE:` that its mounts are not verified.
 
-Step 3 can be necessary with *Synchronized file shares* in the settings of Docker Desktop, which gives the container a copy of the folder with times of its own. Nobody of us has Docker Desktop on a Mac. So if you need step 3, please report it, and say how your folders are shared.
+Step 3 can be necessary with *Synchronized file shares* in the settings of Docker Desktop, which gives the container a copy of the folder with times of its own. We have tried this check with Docker Desktop on a Mac, but not with that setting. So if you need step 3, please report it, and say how your folders are shared.
 
 **If the launch itself says `is no longer what was checked`,** something changed the way to this folder while the launch looked at it. Launch again. If it is refused again on a Mac, and no other container runs, step 3 helps here, too. Please report it.
 
