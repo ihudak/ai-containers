@@ -452,13 +452,14 @@ TURN
   is "links: a link in the place of the folder: nothing that it leads to is locked" "" "$(cat "$FAKE/locked")"
   says_once "links: which is said" "could not all be locked"
   rm "$DEV/bookstore/.git"; mv "$DEV/bookstore/.away" "$DEV/bookstore/.git"; cp "$whole" "$LAUNCHER/sandbox.sh"
-  # And in the place of the file.
+  # And in the place of the file, between the launch's own look at it and the one right before the lock.
   : > "$DEV/mine/file"
-  printf 'mv %q %q; ln -s %q %q\n' "$DEV/bookstore/.git/config" "$DEV/bookstore/.git/was" "$DEV/mine/file" "$DEV/bookstore/.git/config" > "$TMP/turn"
-  in_the_launcher "$(printf '_binds_sure() { %s > %q; exit 1; }' "/usr/bin/find '$DEV' -flags +uchg -name '[!c]*' -print; ls -lO '$DEV/bookstore/.git/config' '$DEV/mine/file' | grep uchg" "$FAKE/locked")"
-  in_the_launcher "$(printf '_copy_lock() { bash %q; }' "$TMP/turn")"
+  printf '[[ -L %q ]] || { mv %q %q; ln -s %q %q; }\n' "$DEV/bookstore/.git/config" "$DEV/bookstore/.git/config" "$DEV/bookstore/.git/was" "$DEV/mine/file" "$DEV/bookstore/.git/config" > "$TMP/turn"
+  in_the_launcher "$(printf '_binds_sure() { %s > %q; exit 1; }' "ls -lO '$DEV/bookstore/.git' '$DEV/mine/file' | awk '/uchg/ { print \$NF }' | tr '\n' ' '" "$FAKE/locked")"
+  in_the_launcher "$(printf 'eval "$(declare -f _git_locks_alone | sed "s#^{#{ bash %q;#")"' "$TMP/turn")"
   launch SANDBOX_GIT_LOCK=on restricted ..
-  is "links: a link in the place of the file: neither it nor what it leads to is locked" "" "$(cat "$FAKE/locked")"
+  is "links: a link in the place of the file: neither it nor what it leads to is locked, and the others are" "commondir config.worktree " "$(cat "$FAKE/locked")"
+  says_once "links: which is said, too" "$DEV/bookstore/.git/config is no longer what was checked"
   is "links: and nothing else stays so" " 0" "$(locks) $(records)"
   rm "$DEV/bookstore/.git/config"; mv "$DEV/bookstore/.git/was" "$DEV/bookstore/.git/config"; cp "$whole" "$LAUNCHER/sandbox.sh"
   # While the container runs, as an agent does that can write the folder above. Yours is locked by you.
