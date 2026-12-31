@@ -22,7 +22,17 @@
 #                   the IMAGE will get, not what the file happens to contain.
 #
 # `git describe --tags`, not `--abbrev=0`: the suffix is the honest part. A copy
-# taken five commits after v0.7.0 is not v0.7.0, and `v0.7.0-5-gefce881` says so.
+# taken eleven commits after v0.7.0 is not v0.7.0, and `v0.7.0-11-gefce881e96c7`
+# says so.
+#
+# The commit's id is _ver_id_len characters of it, always. Left to git it was as
+# long as the objects a checkout holds made it, or as its core.abbrev, so one
+# engine had two versions on two machines, and a project that keeps
+# engine-version in git showed a change after each sync. git makes it longer
+# where two objects of the checkout begin with the same 12, which in a
+# repository of this size does not happen. Nothing compares two versions, so one
+# recorded before, with an id of another length, is as good as it was. The rest
+# is git's: a checkout without the tags, or without the history, says less.
 
 # ── Asking the engine's git, safely (bugs review GIT-28) ─────────────────────
 # The engine checkout is the agent's to write when a launch mounts it, and its
@@ -41,6 +51,7 @@
 # reported at all (the user's choice). Every call is bounded (_ver_secs,
 # _ver_run). Nothing here asks git anything on macOS without the Command Line
 # Tools (_ver_git_runs).
+_ver_id_len=12
 _ver_secs=10 _ver_cur="" _ver_cur_dir="" _ver_dir="" _ver_n=0
 # _ver_stop: the INT, TERM and HUP traps of the subshells that ask git. The
 # command _ver_run runs as a background job never gets a signal sent to the
@@ -200,8 +211,8 @@ _ver_cat_own() {
 # answer, and a NOTE when git did not answer in time. The checkout is found as
 # git finds it, the nearest .git at or above <dir>, a .git file's gitdir: and a
 # commondir followed. Of it, as data, and never through a link:
-#  - its config's extensions.objectFormat, extensions.refStorage (the reftable
-#    format is not read) and core.abbrev, by `git config --file`, no includes;
+#  - its config's extensions.objectFormat and extensions.refStorage (the reftable
+#    format is not read), by `git config --file`, no includes;
 #  - HEAD, the branch it names, every tag, from loose files of at most 512 bytes
 #    read 100 bytes each and from packed-refs (at most 2 MiB, filtered by grep),
 #    and shallow, each line kept only with an object id (git refuses a HEAD that is not one by itself); a
@@ -216,7 +227,7 @@ _ver_cat_own() {
 # nothing planted there is read whole. A subshell, so an interrupt kills what it
 # runs and removes its directory.
 _ver_git_version() (
-  local dir="$1" d gd cdir t="" fmt=sha1 abbrev="" out="" line head="" ref="" oid name tmp="" v="" rc=0 e c lines files
+  local dir="$1" d gd cdir t="" fmt=sha1 out="" line head="" ref="" oid name tmp="" v="" rc=0 e lines files
   local hexre='^[0-9a-f]{40}$'
   local -A tags=()
   trap '_ver_stop; rm -rf "$tmp"; exit 130' INT
@@ -254,16 +265,15 @@ _ver_git_version() (
   # GIT_ALLOC_LIMIT here too: a value of a sparse 3 GiB took git config to
   # gigabytes, where a port's base/ mounted alone leaves the config writable.
   if [[ -f "$cdir/config" ]] && _ver_run out env GIT_DIR=/dev/null GIT_ALLOC_LIMIT=64m git config --file "$cdir/config" \
-       --get-regexp '^(extensions\.(objectformat|refstorage)|core\.abbrev)$'; then
+       --get-regexp '^extensions\.(objectformat|refstorage)$'; then
     mapfile -t lines <<< "${out%$'\n'}"
     # A value with a newline in it prints as lines of their own: more than the
-    # three keys, or one not asked for, is not decided on.
-    (( ${#lines[@]} <= 3 )) || exit
+    # two keys, or one not asked for, is not decided on.
+    (( ${#lines[@]} <= 2 )) || exit
     for line in "${lines[@]}"; do
       case "${line%% *}" in
         extensions.objectformat) [[ "${line#* }" =~ ^(sha1|sha256)$ ]] || exit; fmt="${line#* }" ;;
         extensions.refstorage) [[ "${line#* }" == files ]] || exit ;;
-        core.abbrev) [[ "${line#* }" =~ ^(auto|no|[0-9]{1,2})$ ]] || exit; abbrev="${line#* }" ;;
         *) exit ;;
       esac
     done
@@ -332,18 +342,17 @@ _ver_git_version() (
       if [[ -f "$cdir/shallow" ]] && _ver_run out head -c 1048576 -- "$cdir/shallow"; then
         grep -E -x -m 20000 "${hexre#^}" <<< "$out" > "$tmp/g/shallow"
       fi
-      if [[ -n "$abbrev" ]]; then c=(-c "core.abbrev=$abbrev"); fi
       # GIT_ALLOC_LIMIT: a forged loose object declaring 1.5 GiB took git to
       # that much memory (sixth review).
       e=(env GIT_DIR="$tmp/g" GIT_OBJECT_DIRECTORY="$tmp/objects" GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1
-         GIT_ALLOC_LIMIT=64m GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat git ${c[@]+"${c[@]}"})
+         GIT_ALLOC_LIMIT=64m GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat git)
       # describe prints only when it succeeds.
       # Its newline goes in version_engine's $(…).
-      _ver_run v "${e[@]}" describe --tags || rc=$?
+      _ver_run v "${e[@]}" describe --tags --abbrev="$_ver_id_len" || rc=$?
       if (( rc == 124 )); then
         printf 'NOTE: git did not answer within %s s in %s, so the engine version is not known.\n' "$_ver_secs" "$dir" >&2
       elif [[ -z "$v" ]]; then
-        _ver_run v "${e[@]}" rev-parse --short HEAD || v=""
+        _ver_run v "${e[@]}" rev-parse --short="$_ver_id_len" HEAD || v=""
       fi
     fi
   fi

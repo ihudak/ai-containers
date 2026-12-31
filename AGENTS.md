@@ -562,8 +562,12 @@ schema version**, and the pinned **nvm version**.
 The engine release is the only one that can lie, and the design is shaped around
 that. In this repo it comes from `git describe --tags` — with the suffix, so a
 tree eleven commits past a release reports `v0.7.0-11-g<sha>` rather than
-claiming to be the release. A project's `.ai-containers/` is a working **copy**,
-not a git repo, so it cannot derive anything: `project-init.sh` and
+claiming to be the release. The commit's id there is always 12 characters
+(`_ver_id_len`): left to git, its length went by the objects a checkout holds or by its
+`core.abbrev`, so one commit had two versions on two machines, and a project that keeps
+`engine-version` in git showed a change after each sync. Nothing may compare two versions
+as text: in those recorded before, the id is shorter or longer. A project's `.ai-containers/` is a working
+**copy**, not a git repo, so it cannot derive anything: `project-init.sh` and
 `sync-to-projects.sh` write `engine-version` into it at copy time, and
 `version_engine` prefers that recorded value over git precisely so a copy sitting
 inside some unrelated repo cannot report that repo's version. A copy that was
@@ -576,8 +580,8 @@ data, from regular files never reached through a link (loose ones at most 512
 bytes, 100 of each read; `packed-refs` at most 2 MiB, filtered by `grep`), with
 `shallow` (at most 1 MiB), each line kept only with an object id, in time
 linear in their size; of the config only
-`extensions.objectFormat`, `extensions.refStorage` (a reftable repository is not
-read) and `core.abbrev`, by `git config --file`, no includes. `describe` and the
+`extensions.objectFormat` and `extensions.refStorage` (a reftable repository is not
+read), by `git config --file`, no includes. `describe` and the
 short commit then run in a bare git directory of version.sh's own, holding
 those refs as `packed-refs` and `HEAD`, in the repository's object format and
 the files ref format, its objects reached through links to `pack/` and the

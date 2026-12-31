@@ -144,7 +144,7 @@ fi
 # the arm CI actually runs in, and the arm that was never asserted before.
 gbare="$TMP/gitnotag"; mkdir -p "$gbare"
 if mkrepo "$gbare"; then
-  want_sha="$(git -C "$gbare" rev-parse --short HEAD)"
+  want_sha="$(git -C "$gbare" rev-parse --short=12 HEAD)"
   got="$(bash -c "source '$REPO_DIR/version.sh'; version_engine '$gbare'" 2>&1)"
   [[ "$got" == "$want_sha" ]] \
     && pass "an untagged git tree falls back to its short SHA ($got)" \
@@ -156,11 +156,48 @@ else
   printf 'SCAFFOLD-FAILED: could not build an untagged repo\n'; exit 1
 fi
 
+# ── One commit, one version, whatever the length git would give its id ───────
+# git shortens a commit's id by the number of objects a checkout happens to
+# hold, or by its core.abbrev: one engine was v0.14.0-807-gdb3a2042 on one
+# machine and v0.14.0-807-gdb3a204 on another, and a project that keeps
+# engine-version in git showed a change after each sync. core.abbrev stands
+# for both here, since a repository big enough for the first is slow to make:
+# the plain checkout has none, the others 20, 5 and no, which is the whole id.
+len_ver() { bash -c 'source "$1/version.sh"; version_engine "$2"' _ "$REPO_DIR" "$1" 2>&1; }
+len_src="$TMP/len-src"; mkdir -p "$len_src"
+if mkrepo "$len_src" v1.1.0 && git -C "$len_src" commit -q --allow-empty -m two \
+   && git clone -q "$len_src" "$TMP/len-plain" && git clone -q "$len_src" "$TMP/len-long" \
+   && git clone -q "$len_src" "$TMP/len-short" && git clone -q "$len_src" "$TMP/len-whole" \
+   && git -C "$TMP/len-long" config core.abbrev 20 && git -C "$TMP/len-short" config core.abbrev 5 \
+   && git -C "$TMP/len-whole" config core.abbrev no; then
+  len_id="$(git -C "$len_src" rev-parse HEAD)"; len_id="${len_id:0:12}"
+  printf '[core]\n\tabbrev = 30\n' > "$TMP/len-gitconfig"
+  for len_tags in with without; do
+    len_want="v1.1.0-1-g$len_id"
+    if [[ "$len_tags" == without ]]; then
+      len_want="$len_id"
+      for len_d in plain long short whole; do git -C "$TMP/len-$len_d" tag -d v1.1.0 >/dev/null; done
+    fi
+    for len_d in plain long short whole; do
+      got="$(len_ver "$TMP/len-$len_d")"
+      [[ "$got" == "$len_want" ]] \
+        && pass "one commit gives one version, $len_tags a tag, in the $len_d checkout" \
+        || fail "one commit gives one version, $len_tags a tag, in the $len_d checkout (wanted '$len_want', got '$got')"
+    done
+    got="$(GIT_CONFIG_GLOBAL="$TMP/len-gitconfig" len_ver "$TMP/len-plain")"
+    [[ "$got" == "$len_want" ]] \
+      && pass "one commit gives one version, $len_tags a tag, whatever your own core.abbrev" \
+      || fail "one commit gives one version, $len_tags a tag, whatever your own core.abbrev (wanted '$len_want', got '$got')"
+  done
+else
+  printf 'SCAFFOLD-FAILED: could not build the checkouts of one commit\n'; exit 1
+fi
+
 # The ambient repo, as a bonus end-to-end check. Deliberately NOT load-bearing:
 # it is skipped wherever the checkout has no tags, which is precisely how the
 # gap above went unnoticed.
 if git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
-  want="$(git -C "$REPO_DIR" describe --tags 2>/dev/null || true)"
+  want="$(git -C "$REPO_DIR" describe --tags --abbrev=12 2>/dev/null || true)"
   if [[ -n "$want" ]]; then
     grep -q -- "$want" <<<"$report" \
       && pass "the base repo reports its git-derived version ($want)" \
@@ -472,7 +509,7 @@ ran28() {  # what ran since the last call, by the markers the programs leave
   printf '%s' "$r"
 }
 gq28() { git -C "$g28" -c core.fsmonitor=false -c filter.pwn28.clean=cat "$@" >/dev/null 2>&1; }
-want28() { git -C "$1" -c core.fsmonitor=false describe --tags 2>/dev/null; }   # git's own answer
+want28() { git -C "$1" -c core.fsmonitor=false describe --tags --abbrev=12 2>/dev/null; }   # git's own answer, with an id of the length version.sh asks for
 
 # rm as PATH finds it, under `ulimit -n 10`: 0 when it removes a directory
 # there and says nothing, 1 when it does not, 2 when there is no directory to
@@ -524,18 +561,15 @@ if mkrepo "$g28" v2.8.0; then
   got="$(ver28 "$g28")"
   [[ "$got" == "$w" && ! -e "$g28/.git/refs/tags/v2.8.0" ]] && pass "GIT-28 packed refs give git's own describe" \
     || fail "GIT-28 packed refs (got '$got', git says '$w')"
-  # A loose tag over a packed one of the same name, as git reads them; and
-  # core.abbrev, carried as data.
+  # A loose tag over a packed one of the same name, as git reads them.
   gq28 tag -f -a v2.8.0 -m again
-  git -C "$g28" config core.abbrev 12
   got="$(ver28 "$g28")"; w="$(want28 "$g28")"
   [[ "$got" == v2.8.0 && "$got" == "$w" ]] && pass "GIT-28 a loose tag is read over the packed one" \
     || fail "GIT-28 a loose tag over a packed one (got '$got', git says '$w')"
   gq28 commit -qam three --allow-empty
   got="$(ver28 "$g28")"; w="$(want28 "$g28")"
-  [[ "$got" == "$w" && "${got##*-g}" =~ ^[0-9a-f]{12}$ ]] && pass "GIT-28 core.abbrev is carried" \
-    || fail "GIT-28 core.abbrev (got '$got', git says '$w')"
-  git -C "$g28" config --unset core.abbrev
+  [[ "$got" == "$w" && "${got##*-g}" =~ ^[0-9a-f]{12}$ ]] && pass "GIT-28 a commit after a loose tag over a packed one gives git's own describe" \
+    || fail "GIT-28 a commit after a loose tag over a packed one (got '$got', git says '$w')"
   # A default object format other than the repository's is not taken.
   got="$(GIT_DEFAULT_HASH=sha256 ver28 "$g28")"; w="$(want28 "$g28")"
   [[ "$got" == "$w" ]] && pass "GIT-28 GIT_DEFAULT_HASH is not the repository's format" \
@@ -572,20 +606,29 @@ if mkrepo "$g28" v2.8.0; then
   [[ "$got" == "$w" && -z "$(ls -A "$TMP/tmp28h")" ]] \
     && pass "GIT-28 hard links into a read-only tags directory: not copied, TMPDIR left empty" \
     || fail "GIT-28 hard links into a read-only tags directory (got '$got'; left: $(ls -A "$TMP/tmp28h" | head -1))"
-  # A config value with a newline in it prints a line of its own: not decided on.
-  git -C "$g28" config core.abbrev "$(printf '8\nextensions.objectformat sha256')"
-  got="$(ver28 "$g28")"
-  git -C "$g28" config --unset core.abbrev
-  [[ "$got" == unknown ]] && pass "GIT-28 a config value with a newline in it is not decided on" \
-    || fail "GIT-28 a config value with a newline (got '$got')"
-  # Nor is one that makes more than the three keys, each line a key it would
+  # A config value with a newline in it prints a line of its own: with a key in it
+  # that was not asked for, nothing is decided on. Both keys that are asked for, as
+  # they should be, give the version: the control. By `config --file`, since a git
+  # that knows the key may refuse to run in a repository with such a value.
+  cp "$g28/.git/config" "$TMP/config28"
+  git config --file "$g28/.git/config" extensions.objectformat sha1
+  git config --file "$g28/.git/config" extensions.refstorage files
+  c1="$(ver28 "$g28")"
+  git config --file "$g28/.git/config" --unset extensions.objectformat
+  git config --file "$g28/.git/config" extensions.refstorage "$(printf 'files\ncore.bare true')"
+  got="$(ver28 "$g28")"; cp "$TMP/config28" "$g28/.git/config"
+  [[ "$c1" == "$w" ]] && pass "GIT-28 a config with both keys that are asked for gives the version" \
+    || fail "GIT-28 a config with both keys that are asked for (got '$c1', git says '$w')"
+  [[ "$got" == unknown ]] && pass "GIT-28 a config value with a newline and another key in it is not decided on" \
+    || fail "GIT-28 a config value with a newline and another key in it (got '$got')"
+  # Nor is one that makes more than the two keys, each line a key it would
   # take; nor a packed-refs past its 2 MiB, the refs at its top included; nor a
   # refs/tags of more than 2000 files, empty ones too. Each on a copy, so the
   # refs here stay as the tests below find them (bugs review TST-76: the
   # generator never damaged these three bounds before).
   cap28() { rm -rf "$TMP/cap28"; cp -a "$g28" "$TMP/cap28"; }
   cap28; c0="$(ver28 "$TMP/cap28")"   # the control: a copy as it is gives a version
-  git -C "$TMP/cap28" config core.abbrev "$(printf '8\ncore.abbrev 8\ncore.abbrev 8\ncore.abbrev 8')"
+  git config --file "$TMP/cap28/.git/config" extensions.refstorage "$(printf 'files\nextensions.refstorage files\nextensions.refstorage files')"
   c1="$(ver28 "$TMP/cap28")"
   cap28; git -C "$TMP/cap28" pack-refs --all
   awk 'BEGIN { for (i = 0; i < 2097152; i++) printf "\n" }' >> "$TMP/cap28/.git/packed-refs"
@@ -596,8 +639,8 @@ if mkrepo "$g28" v2.8.0; then
   for (( i28 = 0; i28 <= 2000; i28++ )); do : > "$TMP/cap28/.git/refs/tags/many28/t$i28"; done
   c3="$(ver28 "$TMP/cap28")"; rm -rf "$TMP/cap28"
   [[ "$c0" == v2.8.0* && "$c1$c2$c3" == unknownunknownunknown ]] \
-    && pass "GIT-28 more than three config lines, a packed-refs past 2 MiB and over 2000 tags are not decided on" \
-    || fail "GIT-28 the bounds (a plain copy: '$c0'; four config lines: '$c1'; packed-refs past 2 MiB: '$c2'; 2001 tags: '$c3')"
+    && pass "GIT-28 more than two config lines, a packed-refs past 2 MiB and over 2000 tags are not decided on" \
+    || fail "GIT-28 the bounds (a plain copy: '$c0'; three config lines: '$c1'; packed-refs past 2 MiB: '$c2'; 2001 tags: '$c3')"
   # Interrupted while it works: its temporary directory goes with it, and the
   # command it was running (a slow ln here).
   mkdir -p "$TMP/slow28" "$TMP/tmpsig28"
@@ -844,7 +887,7 @@ if mkrepo "$sd28" v2.8.2; then
     : > "$TMP/sd28/project-init.sh"
     # No tag within it: git describes nothing, and the answer is the short commit.
     got="$(ver28 "$TMP/sd28")"; w="$(want28 "$TMP/sd28")"
-    [[ -n "$w" ]] || w="$(git -C "$TMP/sd28" rev-parse --short HEAD)"
+    [[ -n "$w" ]] || w="$(git -C "$TMP/sd28" rev-parse --short=12 HEAD)"
     [[ "$got" == "$w" && "$got" != v* ]] && pass "GIT-28 a shallow clone stops at its shallow boundary, as git does" \
       || fail "GIT-28 a shallow clone's boundary (got '$got', git says '$w')"
   else
@@ -952,7 +995,7 @@ if mkrepo "$r28" v2.8.9; then
   # packed tags count (none here): the short commit.
   mv "$r28/.git/refs/tags" "$TMP/tags28"; ln -s "$TMP/tags28" "$r28/.git/refs/tags"
   got="$(ver28 "$r28")"; rm -f "$r28/.git/refs/tags"; mv "$TMP/tags28" "$r28/.git/refs/tags"
-  [[ "$got" == "$(git -C "$r28" rev-parse --short HEAD)" ]] && pass "GIT-28 a refs/tags that is a link is not followed" \
+  [[ "$got" == "$(git -C "$r28" rev-parse --short=12 HEAD)" ]] && pass "GIT-28 a refs/tags that is a link is not followed" \
     || fail "GIT-28 a refs/tags that is a link (got '$got')"
   # A tag line without an object id, packed or loose: dropped, as git would not
   # read it, so the refs written for git stay readable and the tag still counts.

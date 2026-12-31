@@ -120,10 +120,10 @@ Reads **this repo's `projects.conf`** and, for each registered project, resolves
 ```
 base: ~/dev/ai-tools/ai-containers
 
-VERSION           SCHEMA  GROUP    PROJECT                NETWORK    CPUS  MEM(L/R/S)  DISCOVERY  PATH
-----------------  ------  -------  ---------------------  ---------  ----  ----------  ---------  -----------------------------------
-v0.8.1            4       ihudak   ai-containers          DISCOVERY  4.0   16g/4g/16g  352M       ~/dev/ai-tools/ai-containers
-v0.7.0-5-gefce88  3       ihudak   ihudak-claude-plugins  DISCOVERY  4.0   8g/4g/8g    6.2G       ~/dev/ai-tools/ihudak-claude-plugins
+VERSION                  SCHEMA  GROUP    PROJECT                NETWORK    CPUS  MEM(L/R/S)  DISCOVERY  PATH
+-----------------------  ------  -------  ---------------------  ---------  ----  ----------  ---------  -----------------------------------
+v0.8.1                   4       ihudak   ai-containers          DISCOVERY  4.0   16g/4g/16g  352M       ~/dev/ai-tools/ai-containers
+v0.7.0-11-gefce881e96c7  3       ihudak   ihudak-claude-plugins  DISCOVERY  4.0   8g/4g/8g    6.2G       ~/dev/ai-tools/ihudak-claude-plugins
 
 2 registered project(s).
 ```
