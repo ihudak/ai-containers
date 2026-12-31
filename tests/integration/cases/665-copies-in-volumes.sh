@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # summary:  registered repositories in Docker volumes: two containers each get a volume of their own, work and push from it, and the next one has the settings as they were made; copies.sh and repo.sh do what they say with those volumes
-# tags:     mounts volumes fast
+# tags:     mounts volumes slow
 # requires: docker launcher
 # timeout:  1200
 #
