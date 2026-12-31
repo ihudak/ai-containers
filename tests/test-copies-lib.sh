@@ -2756,6 +2756,11 @@ moment > "$P/.sets/1/made.team"; sleep 0.02; echo x > "$at/sandbox.local.env.2";
 team_twin; echo "bookstore/1||somebody" > "$FAKE/containers"; lib 'copies_remember 1'; is "goes_on: no answer is kept of a set that a container still has" "1 no" "$RC $([[ -e "$P/.sets/1/judged" ]] && echo yes || echo no)"
 : > "$FAKE/containers"; lib 'copies_remember 1'; is "goes_on: and once it has ended there is one" "0 yes" "$RC $([[ -e "$P/.sets/1/judged" ]] && echo yes || echo no)"
 echo "bookstore/1||somebody" > "$FAKE/containers"; lib 'copies_remember 1'; not_there "goes_on: nor one that was there" "$P/.sets/1/judged"
+# Where docker does not say, the look would wait for it once more, and find nothing either.
+: > "$FAKE/containers"; lib 'copies_remember 1'; before="$(calls run)"; : > "$FAKE/silent"
+lib 'copies_after_session 1'; is "goes_on: docker does not say: no answer is kept, and no look is begun" "$before no" "$(calls run) $([[ -e "$P/.sets/1/judged" ]] && echo yes || echo no)"
+is "goes_on: but it is said, with the reason" 1 "$(grep -c '^COPIES: set 1 could not be checked (.*not checked: ' "$TMP/err")"
+rm "$FAKE/silent"
 : > "$FAKE/containers"
 
 # Before a set goes, what git ignores there is listed; not what came along, nor all of the twin for being new.

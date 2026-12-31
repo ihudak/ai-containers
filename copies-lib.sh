@@ -1915,12 +1915,19 @@ _copies_ask_anew() {
   return "$rc"
 }
 copies_remember() {
-  local rc=0 goes_on=""
+  local rc=0 goes_on="" name
   _copies_list "$1"
   (( ${#_copies_names[@]} > 0 )) || return 1
   # docker run also returns while the container goes on, after Ctrl-P Ctrl-Q or where its client was ended.
   # What it does from now on may not go by an answer from before.
-  _copies_ask && [[ -z "${_copies_with[$1]:-}" ]] || goes_on=1
+  if ! _copies_ask; then
+    # Then there is no answer to keep, and the look needs docker as well: you would wait for it a second time.
+    rm -f -- "${COPIES_PROJECT:?}/.sets/${1:?}/judged"
+    _copies_found=()
+    for name in "${_copies_names[@]}"; do _copies_unread "$name" "$_copies_silent"; done
+    return 1
+  fi
+  [[ -z "${_copies_with[$1]:-}" ]] || goes_on=1
   _copies_ask_anew "$1" || rc=$?
   [[ -n "$goes_on" ]] || return "$rc"
   rm -f -- "${COPIES_PROJECT:?}/.sets/${1:?}/judged"
