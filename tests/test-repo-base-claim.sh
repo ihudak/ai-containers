@@ -221,6 +221,7 @@ rm -f "$TMP/no-image"
 rm -f "$TMP/removed"; one a "$V" writing; sleep 0.3
 check "a claim that is given back in the usual way: docker is not told to remove anything" "0| none" "$(said a) $(cat "$TMP/removed" 2>/dev/null || echo none)"
 # Docker is started anew: the container is gone, and another home could begin.
+# shellcheck disable=SC2154  # _base_pipes and _base_pids: sandbox-common.sh sets them, sourced by a path the linter cannot follow
 ( source "$ENGINE_DIR/sandbox-common.sh"; s() { repo_base_still "$V" && echo still || echo gone; }; s; repo_base_claim "$V" writing; s; pipe="${_base_pipes[$V]}"; fake_claims_end; for _ in $(seq 1 100); do repo_base_still "$V" || break; sleep 0.05; done; s
   other="$pipe"; eval "exec $other>\"\$TMP/other-file\""; repo_base_release "$V"; echo kept >&"$other"; s; [[ "$-" == *m* ]] && echo monitor; cat "$TMP/other-file" ) > "$TMP/anew" 2>&1
 check "a claim whose container has ended does not stand any more, and to give it back closes no file of somebody else" "still still gone still kept" "$(tr '\n' ' ' < "$TMP/anew" | sed 's/ $//')"
@@ -239,6 +240,7 @@ done
 rm -f "$FAKE_CLAIMS/.refused"
 # A docker that does not answer any more: whoever gives a claim back does so in the EXIT trap, with every signal ignored.
 : > "$FAKE_CLAIMS/.stubborn"
+# shellcheck disable=SC2154  # _base_pipes and _base_pids: sandbox-common.sh sets them, sourced by a path the linter cannot follow
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" writing; client="${_base_pids[$V]}"; from=$SECONDS; repo_base_release "$V"; echo "$(( SECONDS - from < 20 ))"; kill -0 "$client" 2>/dev/null || echo ended ) > "$TMP/stubborn" 2>&1
 check "a client that does not end is not waited for without end" "1 ended" "$(tr '\n' ' ' < "$TMP/stubborn" | sed 's/ $//')"
 # It is killed then, and that can take a moment as well; but no longer than two seconds are waited for.
