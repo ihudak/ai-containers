@@ -2718,6 +2718,21 @@ check "both baselines get twice the set's clock, since they run beside each othe
   fr_baselines_at_once 0 fixture-lib.sh "$LST_SET" "$LST_WANT"
   printf '%s %s %s' "$(cat "$TMP/limit.baseline")" "$(cat "$TMP/limit.baseline.order")" "$(fr_effective_timeout "$LST_SET")" )"
 
+# One test alone, on a tree of its own, beside the baselines and others: on GitHub that took eleven minutes, once.
+check "a test in the coverage pass gets ten times the clock of one, traced or not" "100 100" "$( set +u
+  # shellcheck source=/dev/null
+  source "$RUN" >/dev/null 2>&1
+  # shellcheck disable=SC2034  # read by the functions of run.sh
+  FR_SCRATCH="$TMP/cover-clock" FR_CACHE="$TMP/cover-clock/cache" FR_JOBS=2 FR_TIMEOUT=10 FR_COV_PIDS=() FR_BASE_PIDS=()
+  mkdir -p "$FR_CACHE"; printf '#!/usr/bin/env bash\n:\n' > "$FR_CACHE/x.sh"
+  fr_rm_tree() { :; }
+  # shellcheck disable=SC2034
+  falsify_verdict() { FALSIFY_VERDICT=SURVIVED FALSIFY_SIGNAL=none; }
+  # shellcheck disable=SC2034
+  falsify_run_oracle() { printf '%s' "$4" > "$TMP/limit.$5"; FALSIFY_RC=0 FALSIFY_TIMED_OUT=0 FALSIFY_MS=1; }
+  _fr_cover_job x.sh 0 test-a.sh trace; _fr_cover_job x.sh 1 test-b.sh plain; wait
+  printf '%s %s' "$(cat "$TMP/limit.cov0.trace")" "$(cat "$TMP/limit.cov1.plain")" )"
+
 # A DAMAGED LIST gives the order that can be read out of it, or none; it stops nothing.
 lst_order() {   # the list on stdin → the order for the set
   cat > "$TMP/times.odd"
