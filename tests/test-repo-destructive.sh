@@ -664,21 +664,21 @@ seeds_left() { compgen -G "$HOME/.ai-containers/.seed-*" || true; }
 for how in 0 1 137; do
   setup_world; rm -f "$TMP/helper-seen"
   HELPER_SEEN="$TMP/helper-seen" HELPER_EXIT="${how#0}" run_repo sync docs
-  { IFS= read -r seen; cmp -s - "$REPO_DIR/repo-git-reset.sh"; same=$?; } < "$TMP/helper-seen"
+  { IFS= read -r seen; cmp -s - "$ENGINE_DIR/repo-git-reset.sh"; same=$?; } < "$TMP/helper-seen"
   [[ "$seen" == "$(p_realdir "$HOME/.ai-containers")"/.seed-*/repo-git-reset.sh && "$same" == 0 ]] \
     && pass "the git helper is a copy in a folder of this run's own (it ends with $how)" || fail "the git helper is a copy in a folder of this run's own (it ends with $how): $seen, cmp $same"
   check "  … which is gone in the end" "" "$(seeds_left)"
 done
 # An engine in which something else is in the helper's place.
-mkdir "$TMP/odd-engine"; cp -R "$REPO_DIR"/*.sh "$REPO_DIR/tools.d" "$REPO_DIR/Dockerfile.seed" "$TMP/odd-engine/"
-rm "$TMP/odd-engine/repo-git-reset.sh"; ln -s "$REPO_DIR/repo-git-reset.sh" "$TMP/odd-engine/repo-git-reset.sh"
+mkdir "$TMP/odd-engine"; cp -R "$ENGINE_DIR"/*.sh "$ENGINE_DIR/tools.d" "$ENGINE_DIR/Dockerfile.seed" "$TMP/odd-engine/"
+rm "$TMP/odd-engine/repo-git-reset.sh"; ln -s "$ENGINE_DIR/repo-git-reset.sh" "$TMP/odd-engine/repo-git-reset.sh"
 setup_world
 REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
 [[ "$RC" != 0 ]] && ! grep -q -- '/repo-git-reset.sh:ro' "$DOCKER_LOG" && grep -qF "cannot be taken. $TMP/odd-engine/repo-git-reset.sh: it has to be a file of its own there, no link." "$ERR" \
   && pass "a link in the helper's place: it is not run, and that is said" || fail "a link in the helper's place: it is not run, and that is said (rc=$RC; $(tr '\n' ' ' < "$ERR"))"
 check "  … and nothing stays" "" "$(seeds_left)"
 # One with a NUL in it, behind which bash and most viewers show nothing.
-rm "$TMP/odd-engine/repo-git-reset.sh"; { cat "$REPO_DIR/repo-git-reset.sh"; printf '\0echo more\n'; } > "$TMP/odd-engine/repo-git-reset.sh"
+rm "$TMP/odd-engine/repo-git-reset.sh"; { cat "$ENGINE_DIR/repo-git-reset.sh"; printf '\0echo more\n'; } > "$TMP/odd-engine/repo-git-reset.sh"
 setup_world
 REPO_SH="$TMP/odd-engine/repo.sh" run_repo sync docs
 [[ "$RC" != 0 && -z "$(runs)" ]] && grep -qF "cannot be taken. $TMP/odd-engine/repo-git-reset.sh: it has a NUL in it" "$ERR" \
@@ -2380,8 +2380,8 @@ rm "$TMP/pathsrc"; rm -rf "$TMP/was" "$TMP/other"
 setup_path_world
 run_repo sync localvol
 has_run "-e AI_SRC_ID=$(p_dev_ino "$PATHSRC_REAL")" && has_run ":/own -e" && [[ "$(runs | head -1)" =~ AI_OWN_ID=[0-9]+\ [0-9]+\  ]] \
-  && has_run "-e AI_SRC_BORN=$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$REPO_DIR" "$PATHSRC_REAL") " && has_run "-e AI_OWN_BORN=" \
-  && { [[ -z "$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$REPO_DIR" "$PATHSRC_REAL")" ]] || [[ "$(runs | head -1)" =~ AI_OWN_BORN=[1-9][0-9]*\.[0-9]+ ]]; } \
+  && has_run "-e AI_SRC_BORN=$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$ENGINE_DIR" "$PATHSRC_REAL") " && has_run "-e AI_OWN_BORN=" \
+  && { [[ -z "$("$BASH" -c 'source "$1/sandbox-common.sh"; _ac_born "$2/."' _ "$ENGINE_DIR" "$PATHSRC_REAL")" ]] || [[ "$(runs | head -1)" =~ AI_OWN_BORN=[1-9][0-9]*\.[0-9]+ ]]; } \
   && pass "the container is told which folder /src has to be" || fail "the container is told which folder /src has to be: $(runs | head -1)"
 check "  … and nothing stays of the run's own folder" "" "$(seeds_left)"
 # Where the numbers are others inside, as on a Mac, a second look outside is what there is: what came from

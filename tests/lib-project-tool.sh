@@ -121,7 +121,7 @@ export FAKE_BUILT_FOR="$TMP/built-for"; : > "$FAKE_BUILT_FOR"
 export FAKE_SETS="$TMP/sets" JUDGED="$TMP/judged"
 export VOLS="$TMP/vols" IMGS="$TMP/imgs" FAKE_RUNNING="$TMP/running" FAKE_STOPPED="$TMP/stopped"
 mkdir -p "$VOLS" "$IMGS"; : > "$FAKE_RUNNING"
-export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
+export DOCKER_MOUNTS="$TESTS_HERE/lib-docker-mounts.sh"
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
