@@ -11503,6 +11503,10 @@ run_container() {
       # And what a container on a Mac knows each by. _copy_lock writes it once more.
       _launcher_times_put
       launcher_anchor_env=(-e "AI_LAUNCHER_ANCHOR=${_adev}:${_aino}")
+      # On a Mac the inode of the manifest too: by that the container sees whether that of a single file arrives.
+      if (( ${#_launcher_list[@]} > 0 )) && read -r _ _aino < <(_launcher_dev_ino "$_vdir/manifest"); then
+        launcher_anchor_env+=(-e "AI_LAUNCHER_LIST=$_aino")
+      fi
     else
       printf 'WARNING: could not create %s; launcher mounts will not be verified against\n' "$_vdir" >&2
       printf '         a concurrent-container swap this launch.\n' >&2

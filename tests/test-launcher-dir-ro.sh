@@ -74,6 +74,7 @@ if [[ "\$1" == "run" ]]; then
       # When each was last changed, and the manifest itself (T43b).
       rm -f "$CAPTURE.times"; [[ ! -e "\$vsrc/times" ]] || cp "\$vsrc/times" "$CAPTURE.times"
       if [[ "$_P_STAT_GNU" == 1 ]]; then LC_ALL=C stat -c '%.9Z' "\$vsrc/manifest"; else LC_ALL=C stat -f '%.9Fc' "\$vsrc/manifest"; fi > "$CAPTURE.vtimes" 2>/dev/null
+      if [[ "$_P_STAT_GNU" == 1 ]]; then stat -c '%i' "\$vsrc/manifest"; else stat -f '%i' "\$vsrc/manifest"; fi > "$CAPTURE.vlist" 2>/dev/null
       printf '%s' "\$vsrc" > "$CAPTURE.vdir"
       if [[ "$_P_STAT_GNU" == 1 ]]; then stat -c '%d:%i' "\$vsrc"; else stat -f '%d:%i' "\$vsrc"; fi > "$CAPTURE.anchor" 2>/dev/null
     fi
@@ -1050,6 +1051,9 @@ else
   mac43; mapfile -d '' -t m43 < "$CAPTURE.manifest"
   [[ "$LAUNCH_RC" == 0 && -n "${t43[0]:-}" && "${t43[0]}" == "$(cat "$CAPTURE.vtimes")" ]] && pass "T43b the list begins with when the manifest was last changed" \
     || fail "T43b first '${t43[0]:-}', seen '$(cat "$CAPTURE.vtimes")' (rc=$LAUNCH_RC; $(tail -1 "$ERR"))"
+  told43() { awk 'prev=="-e"{print} {prev=$0}' "$CAPTURE" | sed -n 's/^AI_LAUNCHER_LIST=//p'; }
+  [[ -n "$(told43)" && "$(told43)" == "$(cat "$CAPTURE.vlist")" ]] && pass "T43b the container is told the manifest's inode, to see whether that of a file arrives" \
+    || fail "T43b the manifest's inode: told '$(told43)', seen '$(cat "$CAPTURE.vlist")'"
   d43="" e43=""
   for (( i = 2; i < ${#m43[@]}; i += 3 )); do d43+="${m43[i]}"$'\n'; done
   for (( i = 3; i < ${#t43[@]}; i += 3 )); do e43+="${t43[i]}"$'\n'; done
@@ -1102,14 +1106,14 @@ STAT43
   [[ ! -e "$TMP/locale43" ]] && pass "T43b and every time is asked for in the C locale" || fail "T43b a time was asked for in another locale"
   rm "$TMP/bin43/stat"
   # Switched off there is none, and the manifest is as ever. It is this machine's to say, never a file that comes with a branch.
-  mac43 SANDBOX_MOUNT_TIME_CHECK=off; [[ "$LAUNCH_RC" == 0 && "${#t43[@]}" == 0 && -s "$CAPTURE.manifest" ]] && pass "T43b SANDBOX_MOUNT_TIME_CHECK=off: no list of times, and the manifest" || fail "T43b off (rc=$LAUNCH_RC, ${#t43[@]} in the list)"
+  mac43 SANDBOX_MOUNT_TIME_CHECK=off; [[ "$LAUNCH_RC" == 0 && "${#t43[@]}" == 0 && -z "$(told43)" && -s "$CAPTURE.manifest" ]] && pass "T43b SANDBOX_MOUNT_TIME_CHECK=off: no list of times, and the manifest" || fail "T43b off (rc=$LAUNCH_RC, ${#t43[@]} in the list)"
   printf 'SANDBOX_MOUNT_TIME_CHECK=off\n' > "$LAUNCHER/sandbox.env"; mac43; rm -f "$LAUNCHER/sandbox.env"
   [[ "${#t43[@]}" -gt 0 ]] && grep -q 'ignoring SANDBOX_MOUNT_TIME_CHECK' "$ERR" && pass "T43b off in sandbox.env, which git can bring, is ignored, and that is said" \
     || fail "T43b off in sandbox.env ($(grep -F SANDBOX_MOUNT_TIME_CHECK "$ERR" | head -2 | tr '\n' ' '))"
 fi
 # On Linux the numbers arrive, and a launch is what it was.
 if [[ "$OSTYPE" == linux* ]]; then
-  launch "$LAUNCHER" ..; [[ "$LAUNCH_RC" == 0 && ! -e "$CAPTURE.times" && -s "$CAPTURE.manifest" ]] && pass "T43b on Linux there is no list of times" || fail "T43b a list of times on Linux (rc=$LAUNCH_RC)"
+  launch "$LAUNCHER" ..; [[ "$LAUNCH_RC" == 0 && ! -e "$CAPTURE.times" && -z "$(told43)" && -s "$CAPTURE.manifest" ]] && pass "T43b on Linux there is no list of times" || fail "T43b a list of times on Linux (rc=$LAUNCH_RC)"
 fi
 rm -rf "$LAUNCHER/sandbox43.sh" "$TMP/bin43" "$M43" "$TMP/second43"
 SANDBOX_MOUNT_TIME_CHECK=maybe launch "$LAUNCHER" ..

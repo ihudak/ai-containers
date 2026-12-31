@@ -436,7 +436,7 @@ same_every_time() {
     -e 's#^((AI_CONTAINER_NAME=)?bookstore-)[0-9]+$#\1PID#' \
     -e 's#^(ai-containers\.tmpslot=|AI_AGENT_TMPDIR=/var/tmp/)[0-9]{6}-[0-9]{6}-[0-9]+$#\1SLOT#' \
     -e 's#^(TMP/home/\.ai-containers/)\.verify-[0-9]+-[0-9]+(:/run/ai-launcher:ro)$#\1VERIFY\2#' \
-    -e 's#^(AI_LAUNCHER_ANCHOR=)[0-9]+:[0-9]+$#\1DISK#' \
+    -e 's#^(AI_LAUNCHER_ANCHOR=)[0-9]+:[0-9]+$#\1DISK#' -e 's#^(AI_LAUNCHER_LIST=)[0-9]+$#\1DISK#' \
     -e "s#^SANDBOX_UID=$AGENT\$#SANDBOX_UID=1000#; s#^SANDBOX_GID=$AGENTS\$#SANDBOX_GID=1000#"
 }
 nine=(nothing workdir vault specs docs architecture repos extra_mounts all)
