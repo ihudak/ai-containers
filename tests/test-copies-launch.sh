@@ -2463,10 +2463,14 @@ case_says_it_is_at_work() {
   if start said:"COPIES: still copying $DEV/bookstore, for 30 seconds now; it may take up to 7 minutes (SANDBOX_COPIES_MINUTES). Ctrl-C ends it: nothing is launched, and the next launch removes the half copy" SANDBOX_COPIES=on SANDBOX_COPIES_MINUTES=7 restricted ..; then
     pass "says_it_is_at_work: a launch that waits says for what, how long already and how long at most"
     is "says_it_is_at_work: after some seconds the first time" "COPIES: still copying $DEV/bookstore" "$(grep -m1 'still copying' "$ERR")"
-    signal INT; ends
-    is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
-    says "says_it_is_at_work: which says what that means" "COPIES: stopped. Nothing was launched, and the next launch removes the half copy"
-    is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(find "$SETS/bookstore/1/bookstore" "$SETS/bookstore/.sets/1/container/bookstore" -mindepth 1 2>/dev/null; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
+    # As in case_ctrl_c.
+    if [[ -n "$("${sigpre[@]}" bash -c 'trap -p INT')" ]]; then signal TERM; ends; pass "says_it_is_at_work: Ctrl-C: skipped, since SIGINT is ignored where this runs"
+    else
+      signal INT; ends
+      is "says_it_is_at_work: and ends with a Ctrl-C" "" "$(held bookstore)"
+      says "says_it_is_at_work: which says what that means" "COPIES: stopped. Nothing was launched, and the next launch removes the half copy"
+      is "says_it_is_at_work: what is left is empty, and known as half a copy" "making.bookstore" "$(find "$SETS/bookstore/1/bookstore" "$SETS/bookstore/.sets/1/container/bookstore" -mindepth 1 2>/dev/null; cd "$SETS/bookstore/.sets/1" && ls -d making.* original.* 2>/dev/null)"
+    fi
   fi
   # A quarter of an hour in a moment: each look takes 5 s here, which nobody waits for.
   awk 'index($0, "_say_after() {") == 1 {p = 1} p {print} p && /^}/ {exit}' "$LAUNCHER/sandbox.sh" > "$TMP/say.sh"
