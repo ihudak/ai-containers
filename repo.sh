@@ -222,7 +222,8 @@ _base_writing() {
   return "$rc"
 }
 
-# _set_copies <repo>: names the copies of it that sets of copies hold (copies-lib.sh). They are their sets',
+# _set_copies <repo>, or with "" for all: names the copies of it that sets of copies hold (copies-lib.sh),
+# with one question to docker whatever the number of repositories. They are their sets',
 # with work in them, so nothing here removes one. 1 where there is none to name; that some could not be
 # looked for is said once.
 _set_copies_untold=""
@@ -239,7 +240,7 @@ _set_copies() {
     return 1
   fi
   mine="$(docker info --format '{{.ID}}' 2>/dev/null)" || mine=""
-  printf 'NOTE: these copies of "%s" belong to sets of copies, and stay as they are:\n' "$1"
+  printf 'NOTE: these copies%s belong to sets of copies, and stay as they are:\n' "${1:+ of \"$1\"}"
   for (( i = 0; i + 4 < ${#COPIES_VOLUMES[@]}; i += 5 )); do
     vol="${COPIES_VOLUMES[i]}" set="${COPIES_VOLUMES[i+1]}" dir="${COPIES_VOLUMES[i+2]}" daemon="${COPIES_VOLUMES[i+3]}"
     if [[ "${COPIES_VOLUMES[i+4]}" == known ]]; then what="set $set of ${dir%/.ai-containers}"; else what="no set has it on record"; fi
@@ -1466,12 +1467,6 @@ cmd_reset() {
   printf 'OK: reset complete.\n'
 }
 
-# _gc_set_copies [<repo>]: names the copies that sets hold, of that repo or of every registered one.
-_gc_set_copies() {
-  local name; local -a names=()
-  if [[ -n "$1" ]]; then names=("$1"); else mapfile -t names < <(repo_registry_names); fi
-  for name in ${names[@]+"${names[@]}"}; do [[ -z "$name" ]] || _set_copies "$name" || true; done
-}
 # Prune :rwcopy working-copy volumes. By default removes ALL of this home's
 # working copies (of all repos): those whose ai-containers.owner label is this
 # HOME's id (wc_owner). Another home's, and an unlabelled one (made before the
@@ -1498,7 +1493,7 @@ cmd_gc() {
   local all; all="$(repo_workcopy_volumes "$target_repo")"
   if [[ -z "$all" ]]; then
     printf 'No working copies%s found.\n' "${target_repo:+ for repo \"$target_repo\"}"
-    _gc_set_copies "$target_repo"
+    _set_copies "$target_repo" || true
     return 0
   fi
 
@@ -1525,7 +1520,7 @@ cmd_gc() {
     victims+=("$wc")
   done <<< "$all"
 
-  _gc_set_copies "$target_repo"
+  _set_copies "$target_repo" || true
   if (( ${#victims[@]} == 0 )); then
     printf 'Nothing to remove.\n'
     return 0

@@ -26,7 +26,9 @@ cat > "$TMP/engine/copies-lib.sh" <<'E1'
 copies_volumes_of() {
   cat > /dev/null      # as docker can read what stands there
   COPIES_VOLUMES=()
-  [[ ! -s "$TMP/volumes.$1" ]] || mapfile -t COPIES_VOLUMES < "$TMP/volumes.$1"
+  echo "asked:$1" >> "$DOCKER_LOG"
+  if [[ -z "$1" ]]; then mapfile -t COPIES_VOLUMES < <(cat "$TMP"/volumes.[a-z]* 2>/dev/null)
+  elif [[ -s "$TMP/volumes.$1" ]]; then mapfile -t COPIES_VOLUMES < "$TMP/volumes.$1"; fi
   [[ ! -e "$TMP/volumes.short" ]] || return 2
 }
 E1
@@ -107,6 +109,10 @@ done
 printf 'app|path|%s|1|1|volume\nlib|path|%s|1|1|volume\n' "$TMP/src" "$TMP/src" > "$HOME/.ai-containers/repos.conf"
 printf '%s\n' ai-containers-copy-lib-010203040506 4 /work/bookstore/.ai-containers DAEMON:ONE known > "$TMP/volumes.lib"; repo gc --yes
 grep -q copy-app-0a1b2c3d4e5f "$TMP/out" && grep -q copy-lib-010203040506 "$TMP/out" && pass "gc names those of every repository" || fail "gc names those of every repository: $(out)"
+check "  … and asks for them once, not once for each" "asked:" "$(grep '^asked:' "$DOCKER_LOG")"
+printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"; repo gc --yes
+grep -q copy-lib-010203040506 "$TMP/out" && pass "  … those of a repository that is not registered any more as well" || fail "  … those of one that is not registered any more: $(out)"
+printf 'app|path|%s|1|1|volume\nlib|path|%s|1|1|volume\n' "$TMP/src" "$TMP/src" > "$HOME/.ai-containers/repos.conf"
 repo gc --repo lib --yes; ! grep -q copy-app- "$TMP/out" && grep -q copy-lib- "$TMP/out" && pass "  … or of the one that it is told" || fail "  … gc --repo lib: $(out)"
 grep -q 'add the repository again' <<< "$(bash "$TMP/engine/repo.sh" rm app --yes 2>&1 </dev/null; printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"; bash "$TMP/engine/repo.sh" rm app --yes 2>&1 </dev/null)" \
   && pass "rm says what it takes to go on in one of them" || fail "rm does not say what it takes to go on in one of them"
