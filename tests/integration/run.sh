@@ -244,8 +244,11 @@ IT_RUBY_VERSIONS="${IT_RUBY_VERSIONS:-3.3.14,3.4.13}"
 # bundled npm moves forward, and one npm 11 still supports on the default Node.
 IT_NPM_VERSION="${IT_NPM_VERSION:-11.6.2}"
 # The android variant's JDK: Temurin 17, as SDKMAN names it (its only 17 on
-# 2026-12-11). SDKMAN drops old patches, so this is overridable, like the rubies.
-IT_JDK17_VERSION="${IT_JDK17_VERSION:-17.0.21.1+2}"
+# 2026-12-11). SDKMAN drops old patches, so this is overridable, like the rubies. For
+# ARM, a Mac with Apple Silicon, it had another one on 2026-12-31.
+if [[ -z "${IT_JDK17_VERSION:-}" ]]; then
+  case "$(uname -m)" in arm64|aarch64) IT_JDK17_VERSION=17.0.20.1+1 ;; *) IT_JDK17_VERSION=17.0.21.1+2 ;; esac
+fi
 
 # This function is the actual authority on which variant names are valid —
 # KNOWN_VARIANTS (top of file) is a flat name list for two user-facing
