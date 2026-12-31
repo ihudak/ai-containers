@@ -54,6 +54,14 @@ done
 printf '#!/bin/sh\nprintf "    12K\\t/copy\\n"\n' > "$TMP/bin/du"; chmod +x "$TMP/bin/du"; cli list --sizes; rm "$TMP/bin/du"
 tells "list: --sizes, by a du that puts blanks before it" "bookstore is in the volume $(basename "${V%/data}") (12K)"
 
+# A git directory that a container has added.
+for kind in in_folder in_volume; do
+  world; $kind 1 shelf; at="$P/1/shelf"; [[ "$kind" == in_folder ]] || at="$V"; git init -q --bare "$at/.git/modules/new"; cli list
+  tells "list: $kind: one is named" "not checked: \".git/modules/new\" is a git directory that the copy was not made with"
+  tells "list: $kind: with what can be done" "A container has added a git directory to set 1, so no launch takes the set by itself. To go on in it: ./runme.sh --copy 1 Once all in it is pushed, this removes it: ./copies.sh rm 1"
+done
+world; in_folder 1 shelf; cli list; silent_on "list: nothing of that for a set as it was made" "has added a git directory"
+
 # ── rm ───────────────────────────────────────────────────────────────────────
 
 world; in_folder 1 specs; in_volume 1 bookstore; name="$(basename "${V%/data}")"; printf 'x\n' > "$V/new"; tty 'yes\n' rm 1

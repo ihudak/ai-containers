@@ -162,7 +162,7 @@ print_table() {
 
 cmd_list() {
   local arg sizes="" measuring="" silent="" n rc who in_use unknown size name state thing shown hints="" ahead="" mend="" twins
-  local -a found outside=()
+  local -a found outside=() added=()
   for arg in "$@"; do
     case "$arg" in
       --sizes) sizes=1 ;;
@@ -197,6 +197,7 @@ cmd_list() {
         mapfile -t found <<< "${COPIES_LEFT[/$name]%$'\n'}"
         (( ${#found[@]} <= 5 )) || found=("${found[@]:0:5}" "and $(( ${#found[@]} - 5 )) more (shown by ./copies.sh rm $n)")
         state="${found[0]}"
+        [[ "${COPIES_LEFT[/$name]}" != *' is a git directory that the copy was not made with'* || " ${added[*]} " == *" $n "* ]] || added+=("$n")
         [[ "${COPIES_LEFT[/$name]}" != *'a linked worktree outside this folder'* || " ${outside[*]} " == *" $n "* ]] || outside+=("$n")
       elif [[ -z "${COPIES_READ[/$name]:-}" ]]; then state="not checked"
       elif [[ -n "$unknown" ]]; then state="nothing unfinished"
@@ -257,6 +258,9 @@ cmd_list() {
   fi
   for n in "${outside[@]}"; do
     printf '\nSet %s has a linked worktree outside the copy, where nobody can look, so it is\nnever free. When nothing there is needed any more: ./copies.sh rm %s\n' "$n" "$n"
+  done
+  for n in "${added[@]}"; do
+    printf '\nA container has added a git directory to set %s, so no launch takes the set by itself.\nTo go on in it: %s\nOnce all in it is pushed, this removes it: ./copies.sh rm %s\n' "$n" "$(copies_again "$n")" "$n"
   done
   if [[ -n "$silent" ]]; then
     say $'\nNOTE: docker does not answer, so nobody can tell who has a set (?), and a set that\n      changed since it was last looked at is not checked. Start Docker, and try again.'
