@@ -1,16 +1,16 @@
 # case: 665-copies-in-volumes
-# what: the settings and hooks of a copy in a volume are the volume's own, writable: what one container leaves in them, the git of the next one runs; and the agent has no remote to push to, since the volume's own name none
+# what: the settings and hooks that go over those of a copy in a volume can be written: all else works, the push as well, and what an agent puts there lies in the files of the set on the host, which the git of the next container goes by
 #
 diff --git a/sandbox.sh b/sandbox.sh
-index 73b6b19..2e7ffcd 100755
+index 7e3f95e..c2eb77c 100755
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -12394,7 +12394,7 @@ _launch_copies_vol_settings() {
-       exit 1
-     fi
-     at="/$place"; seen[$place]=1 gits["${at%/*}/"]=1
--    _vol_ro+=("$dir/${from##*/}" "${_vol_at[$name]}/.git/$place")
-+    : # MUTATION: nothing goes over the settings and hooks of the copy
-     if [[ -n "$2" && "$place" == *config ]] && ! _git_reported "$dir"; then
-       need="${place#modules/}" need="the submodule ${need%/config} of @$name"
-       [[ "$place" != config ]] || need="@$name"
+@@ -1683,7 +1683,7 @@ launcher_ro_overlay() {
+     # And those of a copy in a volume, which is no folder that could be looked at here.
+     what=""
+     for (( i = 0; i + 1 < ${#_vol_ro[@]}; i += 2 )); do
+-      _bind_mount_arg mf mv "${_vol_ro[i]}" "${_vol_ro[i+1]}" ro
++      _bind_mount_arg mf mv "${_vol_ro[i]}" "${_vol_ro[i+1]}" rw # MUTATION: not read-only
+       _ro+=("$mf" "$mv"); _vrfy+=("${_vol_ro[i]}" "${_vol_ro[i+1]}")
+       # One line for each git directory, whose own stand one after the other.
+       x="${_vol_ro[i+1]}" what+="${what:+, }${_vol_ro[i+1]##*/}"
