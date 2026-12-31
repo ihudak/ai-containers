@@ -37,8 +37,10 @@ setup() {
   unset VAULT_PATH SPECS_PATH ARCHITECTURE_REPO_PATH
   CAPTURE="$TMP/docker-args.txt"; : > "$CAPTURE"
   mkdir -p "$TMP/bin"
+  export FAKE_CLAIMS="$TMP/claims" FAKE_CLAIM="$REPO_DIR/tests/lib-fake-claim.sh"      # what stands for a claim on a base volume
   cat > "$TMP/bin/docker" <<DOCKER
 #!/usr/bin/env bash
+source "\$FAKE_CLAIM"; fake_claim "\$@"
 source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 printf '%s\n' "\$*" >> "$TMP/docker-calls.txt"
 [[ "\$1" == volume && ( "\$*" == *-vartmp-* || "\$*" == *-cache-* ) ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
@@ -55,10 +57,10 @@ fi
 if [[ "\$1" == "run" ]]; then shift; printf '%s\n' "\$@" > "$CAPTURE"; exit 0; fi
 # The daemon's id, which a seeding record is kept under (FAKE_DAEMON_ID).
 if [[ "\$1" == info && "\$*" == *'{{.ID}}'* ]]; then printf '%s\n' "\${FAKE_DAEMON_ID:-daemon0}"; exit 0; fi
-# What runs: <label> <name> a line. FAKE_NO_PS makes a daemon that does not say.
+# What runs, as docker lists it for who looks for claims. FAKE_NO_PS makes a daemon that does not say.
 if [[ "\$1" == ps ]]; then
   [[ -z "\${FAKE_NO_PS:-}" ]] || exit 1
-  for a in "\$@"; do case "\$a" in label=*) grep -F "\${a#label=} " "$TMP/running" 2>/dev/null | cut -d' ' -f2 ;; esac; done
+  [[ "\$*" != *ai-containers.base-writing* ]] || cat "$TMP/running" 2>/dev/null
   exit 0
 fi
 # The project image is there unless FAKE_NO_IMAGE.
@@ -98,6 +100,8 @@ if [[ "\$1" == "volume" ]]; then
   if [[ "\$2" == inspect && "\$vol" == *--wc-* && -n "\${FAKE_WC_MISSING:-}" && ! -e "$TMP/made-\$vol" ]]; then
     echo "Error response from daemon: get \$vol: no such volume" >&2; exit 1
   fi
+  # FAKE_ANEW: docker is started anew right after that, and what stands for a claim is gone.
+  [[ "\$2" == create && -n "\${FAKE_ANEW:-}" ]] && fake_claims_end
   [[ "\$2" == create ]] && : > "$TMP/made-\$vol"
   [[ "\$2" == rm ]] && rm -f "$TMP/made-\$vol"
   # FAKE_BASE_GOES: ./repo.sh rm removes the base just before this launch claims it.
@@ -820,7 +824,7 @@ nothing_made && grep -qF "repo 'good13' cannot be copied now: ./repo.sh is writi
   && pass "while ./repo.sh writes to the base nothing is copied from it, nothing is left, and it is said who is at it" \
   || fail "while ./repo.sh writes to the base (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '); $(claims_left))"
 rm -f "$claims31/writing.$$"
-echo "ai-containers.base-writing=$base31 helper-7" > "$TMP/running"; fills; rm -f "$TMP/running"
+echo "helper-7|$base31||3 hours ago" > "$TMP/running"; fills; rm -f "$TMP/running"
 nothing_made && grep -qF 'the container helper-7 is writing to it' "$ERR" && [[ -z "$(claims_left)" ]] \
   && pass "  … nor while a container of another home does" || fail "  … while a container writes (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '))"
 printf '%s\n' "$me31" > "$claims31/copying.$$"; fills
@@ -832,6 +836,12 @@ export FAKE_BASE_GOES=1; fills; unset FAKE_BASE_GOES
 nothing_made && grep -qF "the volume of repo 'good13', $base31, is not there any more" "$ERR" && [[ -z "$(claims_left)" ]] \
   && pass "a base that ./repo.sh rm removed just before: docker is not left to make an empty one of its name" \
   || fail "a base that goes just before (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '))"
+export FAKE_ANEW=1; fills; unset FAKE_ANEW
+[[ "$RC" -ne 0 && ! -s "$CAPTURE" && ! -e "$rec31" && -z "$(claims_left)" && -z "$(seed_run)" ]] && grep -qx "volume rm $wc31" "$TMP/docker-calls.txt" \
+  && grep -qF "what kept others from the volume of repo 'good13' meanwhile has ended" "$ERR" \
+  && pass "docker is started anew before the copy begins, and another home can be at the base: nothing is copied, and the working copy goes" \
+  || fail "docker is started anew before the copy begins (rc=$RC; $(seed_run | cut -c1-200); $(head -3 "$ERR" | tr '\n' ' '))"
+[[ -z "$(ls "$FAKE_CLAIMS")" ]] && pass "no launch leaves anything that stands for a claim" || fail "a claim is left: $(ls "$FAKE_CLAIMS")"
 unset -f seeded docker_rm_made claims_left fills seed_run nothing_made
 # A repo whose name is a mode keeps the mode written (bugs review LNCH-34): "no
 # mode given" was told by the mode equalling the name, so `rw:rw` mounted :ro and

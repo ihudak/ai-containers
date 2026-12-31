@@ -77,8 +77,10 @@ export DOCKER_LOG="$TMP/docker.log"
 export INUSE="$TMP/inuse.txt"
 export TMP_LABELS="$TMP/.labels.tmp"
 export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
+export FAKE_CLAIMS="$TMP/claims" FAKE_CLAIM="$REPO_DIR/tests/lib-fake-claim.sh"      # what stands for a claim on a base volume
 cat > "$FAKE_BIN/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$FAKE_CLAIM"; fake_claim "$@"
 source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$1 $2" in

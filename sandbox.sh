@@ -9199,7 +9199,7 @@ seed_workcopy_volume() {
   fi
   # ./repo.sh sync and reset write to the base, and a copy made meanwhile would be half of the old and
   # half of the new. The EXIT trap gives the claim back once the copy's container is gone.
-  if ! repo_base_claim "$base_vol" copying; then
+  if ! repo_base_claim "$base_vol" copying "$image_name"; then
     printf "ERROR: repo '%s' cannot be copied now: %s. Launch again when that is over.\n" "$repo_name" "$(_ac_term "$BASE_HOLDER")" >&2
     exit 1
   fi
@@ -9216,6 +9216,10 @@ seed_workcopy_volume() {
   if owner="$(ai_containers_owner_id 2>/dev/null)"; then labels+=(--label "ai-containers.owner=${owner}"); fi
   _seed_wc_vol="$wc_vol" _seed_wc_name="${wc_vol}-seed-$$"
   docker volume create "${labels[@]}" "$wc_vol" >/dev/null
+  if ! repo_base_still "$base_vol"; then
+    printf "ERROR: what kept others from the volume of repo '%s' meanwhile has ended, as where docker was started anew. Nothing is copied. Launch again.\n" "$repo_name" >&2
+    exit 1
+  fi
   # In the background, so that the EXIT trap can stop it before it removes the
   # volume: a copy still running would make the volume again, empty.
   # --entrypoint bash bypasses entrypoint.sh (which ignores args and would run the

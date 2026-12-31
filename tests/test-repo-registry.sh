@@ -71,8 +71,10 @@ export FAKE_RUNNING_VOL
 
 FAKE_BIN="$TMP/bin"
 mkdir -p "$FAKE_BIN"
+export FAKE_CLAIMS="$TMP/claims" FAKE_CLAIM="$REPO_DIR/tests/lib-fake-claim.sh"      # what stands for a claim on a base volume
 cat > "$FAKE_BIN/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$FAKE_CLAIM"; fake_claim "$@"
 case "$1" in
   volume)
     case "$2" in
@@ -872,7 +874,7 @@ else
   # exact. A whole second is none, since two folders can have the same.
   # shellcheck disable=SC2034  # what _src_copy reads
   given() {  # <when the own folder was made> <when the source was>: what the container gets of it
-    ( eval "$(sed -n '/^_base_run() {/p; /^_src_copy() {/,/^}/p' "$REPO_DIR/repo.sh")"; own="$SP/own" one="$1" two="$2" seed_image=img seed_selinux_opt="" _seed_same_prog=""
+    ( eval "$(sed -n '/^_base_run() {/,/^}/p; /^_src_copy() {/,/^}/p' "$REPO_DIR/repo.sh")"; own="$SP/own" one="$1" two="$2" seed_image=img seed_selinux_opt="" _seed_same_prog=""
       _ac_held_id() { echo '7 7'; }; _ac_dev_ino() { [[ "$1" == . ]] && echo '7 7' || echo '8 8'; }; docker_bind() { :; }
       _ac_born() { local born_when="$two"; [[ "$1" != "$own" ]] || born_when="$one"; [[ -n "$born_when" ]] && printf '%s' "$born_when"; }
       docker() { printf '%s\n' "$@" | sed -nE 's/^AI_(OWN|SRC)_BORN=/\1 /p' | tr '\n' ' '; }

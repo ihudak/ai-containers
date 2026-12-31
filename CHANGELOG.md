@@ -24,8 +24,11 @@ directory.
   set can have copies in folders and in volumes. **Please read what deletes such a copy:**
   `docker volume prune --all` does, without a word about unfinished work. `./repo.sh rm`,
   `reset` and `gc` name these copies and leave them. `./repo.sh sync` and the making of a
-  copy do not run at the same time: the second one stops with a message. See
-  `docs/container-copies.md`, *Repositories in Docker volumes*. Case `665-copies-in-volumes`.
+  copy do not run at the same time: the second one stops with a message, also if the first
+  one is another user's, or another WSL distribution's, on the same Docker. For that, each
+  `./repo.sh sync`, `reset` and `rm`, and each new copy, starts a small container that says
+  so, and takes about a second longer. See `docs/container-copies.md`, *Repositories in
+  Docker volumes*. Cases `665-copies-in-volumes` and `666-claims-of-two-homes`.
   **With copies switched on already,** the next launch in `@name` makes a copy where it
   shared the repository until now. Push what a container has left in the repo volume
   first, or go on sharing it: `SANDBOX_COPIES=specs` or `--no-copies`.
@@ -195,6 +198,10 @@ directory.
 
 ### Fixed
 
+- **A `:rwcopy` working copy is no longer a mixture if `./repo.sh sync` runs while it is
+  made.** The first launch with `REPOS="app:rwcopy"` fills the working copy from the repo
+  volume, and `sync` or `reset` in another terminal could write to that volume meanwhile.
+  Now the second one stops, and says who is at work. The same goes for `./repo.sh rm`.
 - **Removing a set of container copies no longer fails by chance.** Once in some thousand
   times `./project.sh rm`, `./project.sh gc` or `./copies.sh rm` said `whether set 3 has
   changed since it was listed cannot be told, so nothing is removed: the list of it is
