@@ -47,6 +47,8 @@ printf '%s\n' "\$*" >> "$TMP/docker-calls.txt"
 # A working copy's seeding run (--entrypoint bash): FAKE_SEED_FAIL makes it fail,
 # FAKE_SEED_TERM kills the launcher while it runs (LNCH-31).
 if [[ "\$1" == "run" && "\$*" == *"--entrypoint bash"* ]]; then
+  # FAKE_SEED_SLOW: a copy that takes a moment. The claim has to stand until it is over.
+  [[ -z "\${FAKE_SEED_SLOW:-}" ]] || sleep 1
   # What is claimed of the base volume meanwhile (sandbox-common.sh: repo_base_claim()).
   find "\$HOME/.ai-containers/.bases" -type f 2>/dev/null | sed 's|.*/.bases/||; s|[0-9]*\$||' > "$TMP/claimed"
   [[ -n "\${FAKE_SEED_FAIL:-}" ]] && exit 125
@@ -64,7 +66,7 @@ if [[ "\$1" == ps ]]; then
   exit 0
 fi
 # The project image is there unless FAKE_NO_IMAGE.
-if [[ "\$1 \$2" == "image inspect" ]]; then [[ -z "\${FAKE_NO_IMAGE:-}" ]]; exit; fi
+if [[ "\$1 \$2" == "image inspect" ]]; then [[ -z "\${FAKE_NO_IMAGE:-}" && ( -z "\${FAKE_NO_SEED:-}" || "\$*" != *ai-containers-seed* ) ]]; exit; fi
 # Volume queries succeed with no output: a registered repo's volume counts as
 # PRESENT, so a volume-backed repo can be exercised without a daemon. Without
 # this, sandbox.sh stops at "its docker volume is missing" before reaching any
@@ -818,6 +820,10 @@ for how in FAKE_SEED_FAIL FAKE_SEED_TERM FAKE_SEED_HANG; do
   [[ "$RC" -ne 0 && "$(cat "$TMP/claimed")" == "daemon0/$base31/copying." && -z "$(claims_left)" ]] \
     && pass "  … and where that ends early [$how]" || fail "  … and where that ends early [$how] (rc=$RC; claimed: $(cat "$TMP/claimed" 2>&1); left: $(claims_left))"
 done
+export FAKE_SEED_SLOW=1; fills; unset FAKE_SEED_SLOW
+[[ "$RC" -eq 0 && "$(cat "$TMP/claimed")" == "daemon0/$base31/copying." && -z "$(claims_left)" ]] && pass "  … which stands until the copy is over" || fail "  … which stands until the copy is over (rc=$RC; claimed: $(cat "$TMP/claimed" 2>&1))"
+rm -f "$FAKE_CLAIMS/.args"; export FAKE_NO_SEED=1; fills; unset FAKE_NO_SEED
+[[ "$RC" -eq 0 && "$(cat "$FAKE_CLAIMS/.args" 2>/dev/null)" == *' timeout ai-sandbox 86400 cat' ]] && pass "  … and is made of the project's image where the helper image is not there" || fail "  … where the helper image is not there (rc=$RC; $(cat "$FAKE_CLAIMS/.args" 2>&1 | cut -c1-300))"
 nothing_made() { [[ "$RC" -ne 0 && ! -s "$CAPTURE" && ! -e "$rec31" ]] && ! grep -qE '^volume (rm|create)|--entrypoint bash' "$TMP/docker-calls.txt"; }
 mkdir -p "$claims31"; printf '%s\n' "$me31" > "$claims31/writing.$$"; fills
 nothing_made && grep -qF "repo 'good13' cannot be copied now: ./repo.sh is writing to it (process $$)" "$ERR" && [[ "$(claims_left)" == "$claims31/writing.$$" ]] \

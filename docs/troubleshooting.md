@@ -68,12 +68,13 @@ xt_NFLOG
 
 ## A repo volume is in use
 
-`./repo.sh sync`, `reset` and `rm` do not run while somebody makes a copy from the repo volume, and no copy is made while one of them runs. The second one stops, changes nothing, and names the first one:
+`./repo.sh add`, `sync`, `reset` and `rm` do not run while somebody makes a copy from the repo volume, and no copy is made while one of them runs. The second one stops, changes nothing, and names the first one:
 
 - **`a launch is copying from it (process 12345)`,** or `./repo.sh is writing to it`. That is a command of yours in another terminal. Wait until it is done, and type yours again.
 - **`the container ai-containers-claim-12345-678 is writing to it, which began 2 minutes ago`.** Somebody else on the same Docker is at work: another user of this machine, or you in another WSL distribution. While such a command runs, it has this small container, so that everybody on this Docker can see it. The container does nothing, and ends with the command, also if that was killed.
 - **The same line, but it began hours ago, and nobody is at work.** This should not happen. The container ends by itself after a day. If you are sure that nobody is at work, remove it: type the `docker rm -f` command that the message prints.
-- **`docker does not start the container that stands for that`,** or `docker does not say what runs`. Docker did not answer in time. Try again. If it stays so, look whether `docker ps` works.
+- **`docker does not start the container that stands for that`.** Docker's own reason stands behind it in brackets, for example `no space left on device`. Then [make room on Docker's disk](#dockers-disk-is-full). `./repo.sh rm` works all the same. Without a reason, Docker did not answer in time: try again.
+- **`docker does not say what runs`,** or `docker does not have the image ai-containers-seed, or does not say`. Look whether `docker ps` works, and try again.
 - **`what kept others from the volume ... meanwhile has ended`.** Docker was probably started anew while your command was at work. Nothing more was written. Run the command again before you use the repository.
 
 ## Several homes on one docker (WSL distros, or users)

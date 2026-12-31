@@ -207,10 +207,10 @@ _base_run() {
   printf 'ERROR: what kept others from volume %s meanwhile has ended, as where docker was started anew. Nothing more is written to it. Run this again before you use it.\n' "$1" >&2
   return 1
 }
-# _base_claim <volume>: claims it for writing, or says that it stays as it is, and why, and returns 1.
+# _base_claim <volume> [--without]: claims it for writing, or says that it stays as it is, and why, and returns 1.
 _base_claim() {
   local rc=0
-  repo_base_claim "$1" writing || rc=$?
+  repo_base_claim "$1" writing "${2:-}" || rc=$?
   case "$rc" in
     0) return 0 ;;
     1) printf 'ERROR: volume %s stays as it is, since %s. Run this again once that is done.\n' "$1" "$(_ac_term "$BASE_HOLDER")" >&2 ;;
@@ -651,6 +651,17 @@ cmd_add() {
 
   local vol; vol="$(repo_volume_name "$name")"
   ensure_seed_image
+  _base_writing "$vol" _add_volume "$name" "$type" "$source" "$vol" || exit 1
+
+  repo_registry_upsert "$name" "$type" "$source" "$now" "$now" "$backend"
+  printf 'OK: repo "%s" (%s) seeded into volume "%s" and registered.\n' "$name" "$type" "$vol"
+  printf '    Attach it:  REPOS="%s:ro" ./sandbox.sh restricted /path/to/workspace\n' "$name"
+}
+
+# _add_volume <name> <type> <source> <volume>: cmd_add's part that makes the base volume. Under a claim as well:
+# another home on this docker can have the repository registered, and would copy from one that is half full.
+_add_volume() {
+  local name="$1" type="$2" source="$3" vol="$4"
   if docker volume inspect "$vol" >/dev/null 2>&1; then
     printf "ERROR: docker volume '%s' already exists but '%s' is not registered.\n" "$vol" "$name" >&2
     local owner; owner="$(foreign_base_owner "$name" "$vol")"
@@ -660,15 +671,10 @@ cmd_add() {
     else
       printf "       Remove the stray volume first: docker volume rm %s\n" "$vol" >&2
     fi
-    exit 1
+    return 1
   fi
-
-  seed_binds_check "$type" "$source" "$name" || exit 1
-  seed_new_volume "$name" "$type" "$source" || exit 1
-
-  repo_registry_upsert "$name" "$type" "$source" "$now" "$now" "$backend"
-  printf 'OK: repo "%s" (%s) seeded into volume "%s" and registered.\n' "$name" "$type" "$vol"
-  printf '    Attach it:  REPOS="%s:ro" ./sandbox.sh restricted /path/to/workspace\n' "$name"
+  seed_binds_check "$type" "$source" "$name" || return 1
+  seed_new_volume "$name" "$type" "$source" || return 1
 }
 
 # _sync_volume <name> <type> <source> <volume>: sync_one's part that writes to the base volume.
@@ -987,7 +993,7 @@ cmd_rm() {
   local wc base_left=0; local -a stuck=()
   # Not while a copy is made from it: docker would make an empty volume of the name for whoever comes next.
   if (( has_base )); then
-    _base_claim "$vol" || exit 1
+    _base_claim "$vol" --without || exit 1
     docker volume rm "$vol" >/dev/null 2>&1 || { stuck+=("$vol"); base_left=1; }
     repo_base_release "$vol"
   fi

@@ -1301,15 +1301,17 @@ _seed_rec_state() {
 # started anew.
 _base_dir="${ai_containers_root}/.bases"
 declare -gA _base_claims=()        # by volume, the record of this process
-declare -gA _base_names=() _base_pids=() _base_pipes=()        # the container, its docker client, and the pipe to that
+# By volume as well: the container, its docker client and since when that runs, the pipe to that, and the one from it.
+declare -gA _base_names=() _base_pids=() _base_born=() _base_pipes=() _base_says=()
 # shellcheck disable=SC2034  # read by whoever calls repo_base_claim
 BASE_HOLDER=""
 # repo_base_claim <base volume> copying|writing: 0 go on, until repo_base_release or the end of this
 # process. 1: somebody is at it, and BASE_HOLDER says who, for the end of a sentence. 2: it cannot be told,
 # and BASE_HOLDER says why; treat it as 1. After 1 and 2 nothing stays on record. Any number may
 # copy at once; whoever writes is alone. Nothing may be started before it says 0.
-#   A third argument is an image to make the container of where the helper image is not there. With neither
-# it goes by the records and by what runs: ./repo.sh rm builds no image to remove a volume.
+#   A third argument is an image to make the container of where the helper image is not there; or --without,
+# to go by the records and by what runs where docker cannot start one: ./repo.sh rm builds no image to remove a
+# volume, and a full disk must not keep it from that. Docker itself removes none that a container has.
 repo_base_claim() {
   local vol="${1:?}" what="${2:?}" daemon me dir rec rc=0
   BASE_HOLDER=""
@@ -1330,7 +1332,7 @@ repo_base_claim() {
   _base_claims[$vol]="$rec"
   _base_others "$vol" "$what" "$dir" "$rec" || rc=$?
   (( rc != 0 )) || _base_hold "$vol" "$what" "${3:-}" || rc=$?
-  (( rc != 0 )) || _base_running "$vol" "$what" || rc=$?
+  (( rc != 0 )) || _base_running "$vol" "$what" "${3:-}" || rc=$?
   (( rc == 0 )) || repo_base_release "$vol"
   return "$rc"
 }
@@ -1360,41 +1362,64 @@ _base_others() {
   done
   return 0
 }
-# _base_hold <volume> <what> [<image>]: starts the container that stands for the claim. It does nothing but read
-# from a pipe that this bash alone has open, so it ends with this process, also where that is killed: bash
-# hands the pipe of a coproc to no program that it starts, and closes it in a shell that it forks. (It
-# knows of one coproc only, before 5.3. So where a process has two claims, the first could last as long as a shell
-# that it has forked. Nothing here has two at once.) In a process group of its own, or Ctrl-C would end it before
-# what it stands for is over. A day at most, for a docker that does not see the end of the pipe.
+# _base_hold <volume> <what> [<image>|--without]: starts the container that stands for the claim. It does nothing but
+# read from a pipe that this bash alone writes to, so it ends with this process, also where that is
+# killed: bash hands the pipe of a coproc to no program that it starts. A `$(…)` or `<(…)` that it forked
+# keeps the pipe, so what goes on in there, as a git sync, has the claim until it is over. (Before 5.3
+# bash knows of one coproc only, and a second claim leaves the first one's pipe to every shell that is forked.
+# Nothing here has two at once.) In a process group of its own, or Ctrl-C would end it before what it stands
+# for is over. A day at most, for a docker that does not see the end of the pipe.
 _base_hold() {
-  local image="$seed_image" name="ai-containers-claim-$$-$RANDOM$RANDOM" owner monitor="" r w
+  local image="$seed_image" name="ai-containers-claim-$$-$RANDOM$RANDOM" owner monitor="" r w e
   local -a marks=(--label "ai-containers.base-claim=$$" --label "ai-containers.base-$2=$1")
-  docker image inspect "$image" >/dev/null 2>&1 || image="${3:-}"
-  [[ -n "$image" ]] || return 0
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    [[ "${3:-}" != --without ]] || return 0
+    image="${3:-}"
+    [[ -n "$image" ]] || { BASE_HOLDER="docker does not have the image $seed_image, or does not say"; return 2; }
+  fi
   if owner="$(ai_containers_owner_known 2>/dev/null)" && [[ -n "$owner" ]]; then marks+=(--label "ai-containers.owner=$owner"); fi
   [[ "$-" == *m* ]] || monitor=1
   set -m
+  # What the client has to say of a failure, and that alone, comes through the other pipe.
+  # shellcheck disable=SC2069
   { coproc _base_pipe {
       exec docker run --rm -i --pull=never --name "$name" "${marks[@]}" --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges --memory 32m --pids-limit 16 --log-driver none --no-healthcheck \
-        --entrypoint timeout "$image" 86400 cat >/dev/null 2>&1
+        --entrypoint timeout "$image" 86400 cat 2>&1 >/dev/null
     }; } 2>/dev/null
   [[ -z "$monitor" ]] || set +m
-  # Bash takes these away again once it has ended.
+  # Bash takes these away once the client has ended, and closes them. The second is a copy, which stays.
   r="${_base_pipe[0]:-}" w="${_base_pipe[1]:-}"
   _base_names[$1]="$name" _base_pids[$1]="${_base_pipe_PID:-}" _base_pipes[$1]="$w"
-  if [[ -z "$w" || -z "${_base_pids[$1]}" ]]; then BASE_HOLDER="docker does not start the container that stands for that"; return 2; fi
-  [[ -z "$r" ]] || exec {r}<&-
+  if [[ -n "$r" ]] && { exec {e}<&"$r"; } 2>/dev/null; then _base_says[$1]="$e"; { exec {r}<&-; } 2>/dev/null || true; fi
+  [[ -z "${_base_pids[$1]}" ]] || _base_born[$1]="$(_seed_proc "${_base_pids[$1]}")"
 }
-# _base_running <volume> <what>, after _base_hold: whether a container of anybody is at it, by a list of docker's
-# that has the own one in it.
+# _base_lives <volume>: whether that client still runs, and no other process has its number by now. Where the
+# system does not say since when it runs, one of that number counts.
+_base_lives() {
+  local pid="${_base_pids[$1]:-}" now
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 1
+  now="$(_seed_proc "$pid")"
+  [[ -z "$now" || -z "${_base_born[$1]:-}" || "$now" == "${_base_born[$1]}" ]]
+}
+# _base_running <volume> <what> [--without], after _base_hold: whether a container of anybody is at it, by a list
+# of docker's that has the own one in it. With --without a docker that starts none is no hindrance: then what runs
+# and the records have to do, as where a full disk is to be freed by ./repo.sh rm.
+_base_limit=60                     # seconds for docker to have started it
 _base_running() {
-  local mine="${_base_names[$1]:-}" list name writing copying since kind end=$(( SECONDS + 60 ))
+  local mine="${_base_names[$1]:-}" list name writing copying since kind line="" end=$(( SECONDS + _base_limit ))
   while :; do
     list="$(docker ps --format '{{.Names}}|{{.Label "ai-containers.base-writing"}}|{{.Label "ai-containers.base-copying"}}|{{.RunningFor}}' 2>/dev/null)" \
       || { BASE_HOLDER="docker does not say what runs"; return 2; }
     [[ -n "$mine" && $'\n'"$list" != *$'\n'"$mine|"* ]] || break
-    if ! repo_base_still "$1" || (( SECONDS >= end )); then BASE_HOLDER="docker does not start the container that stands for that"; return 2; fi
+    if ! _base_lives "$1" || (( SECONDS >= end )); then
+      if ! _base_lives "$1" && [[ -n "${_base_says[$1]:-}" ]]; then
+        while IFS= read -r -t 2 -u "${_base_says[$1]}" line && [[ -z "$line" ]]; do :; done
+      fi
+      if [[ "${3:-}" == --without ]]; then _base_let_go "$1"; mine=""; continue; fi
+      BASE_HOLDER="docker does not start the container that stands for that${line:+ (${line:0:300})}"
+      return 2
+    fi
     sleep 0.05
   done
   while IFS='|' read -r name writing copying since; do
@@ -1411,8 +1436,8 @@ _base_running() {
 # repo_base_still <base volume>: whether the claim of this process still stands, for right before a container begins
 # what it was made for. A docker that is started anew ends the one that stands for it, and then another
 # home could have begun. A container that has begun goes on to its end: everybody sees it by its
-# own label, and where docker has ended it as well, that is a failure like any other. 0 where there is no claim.
-repo_base_still() { [[ -z "${_base_pids[$1]:-}" ]] || kill -0 "${_base_pids[$1]}" 2>/dev/null; }
+# own label, and where docker has ended it as well, that is a failure like any other. 0 where there is none.
+repo_base_still() { [[ -z "${_base_names[$1]:-}" ]] || _base_lives "$1"; }
 # repo_base_release <base volume> or --all: takes this process's claim back. Always 0, also where it has none.
 # The folder stays: another process can be about to put its record there.
 repo_base_release() {
@@ -1427,20 +1452,26 @@ repo_base_release() {
   return 0
 }
 # _base_let_go <volume>: ends the container that stands for the claim, and waits for that, or the next command
-# would be turned away because of it.
+# would be turned away because of it. Not for ever: the EXIT trap of a launch does this with every signal
+# ignored, and a docker that does not answer any more must not hold it there. A client that is killed ends its
+# container as well, by its input.
 _base_let_go() {
-  local pid="${_base_pids[$1]:-}" w="${_base_pipes[$1]:-}" i
-  if [[ -n "$pid" ]]; then
+  local pid="${_base_pids[$1]:-}" name="${_base_names[$1]:-}" w="${_base_pipes[$1]:-}" e="${_base_says[$1]:-}" i=0
+  if [[ -n "$name" ]]; then
     # Where it has ended by itself bash has closed the pipe, and another file can have its number by now.
-    if [[ -n "$w" ]] && kill -0 "$pid" 2>/dev/null; then exec {w}>&-; fi
-    for (( i = 0; i < 200; i++ )); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
-    if (( i == 200 )); then
-      docker rm -f "${_base_names[$1]}" >/dev/null 2>&1 || true
-      kill "$pid" 2>/dev/null || true
+    if _base_lives "$1"; then
+      [[ -z "$w" ]] || exec {w}>&-
+      while (( i < 200 )) && _base_lives "$1"; do sleep 0.05; i=$(( i + 1 )); done
+    else i=200; fi
+    if (( i >= 200 )); then
+      ! _base_lives "$1" || kill -KILL "$pid" 2>/dev/null || true
+      # And one that has outlived its client. Nobody waits for the answer.
+      ( docker rm -f "$name" >/dev/null 2>&1 </dev/null & )
     fi
-    wait "$pid" 2>/dev/null || true
+    [[ -z "$pid" ]] || wait "$pid" 2>/dev/null || true
   fi
-  unset '_base_names[$1]' '_base_pids[$1]' '_base_pipes[$1]'
+  [[ -z "$e" ]] || exec {e}<&-
+  unset '_base_names[$1]' '_base_pids[$1]' '_base_pipes[$1]' '_base_says[$1]' '_base_born[$1]'
 }
 
 # ── Ensuring a temp or cache volume ─────────────────────────────────────────────

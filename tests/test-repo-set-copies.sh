@@ -46,7 +46,8 @@ case "$1 ${2:-}" in
   "volume create"|"volume rm") exit 0 ;;
   "info "*) [[ "$*" != *.ID* ]] || echo DAEMON:ONE; [[ "$*" == *.ID* ]] || echo '[]'; exit 0 ;;
   "ps "*) [[ ! -e "$TMP/no-ps" ]] || exit 1; case "$*" in *base-copying*) cat "$TMP/copying" 2>/dev/null ;; esac; exit 0 ;;
-  "run "*) ls "$HOME/.ai-containers/.bases/DAEMON:ONE"/*/ 2>/dev/null | grep -c '^writing\.' > "$TMP/claimed"; exit "$(cat "$TMP/run-rc" 2>/dev/null || echo 0)" ;;
+  "run "*) [[ "$*" != *' inspect /dst'* ]] || printf 'PRIMARY|main\nEND|\n'
+           ls "$HOME/.ai-containers/.bases/DAEMON:ONE"/*/ 2>/dev/null | grep -c '^writing\.' > "$TMP/claimed"; exit "$(cat "$TMP/run-rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 0
 FAKE
@@ -93,6 +94,29 @@ for how in sync reset; do
   [[ "$RC" != 0 && "$(synced)" == 1 && "$(on_record)" == 0 ]] && pass "  … and where its container is ended as well: a failure" || fail "  … where its container is ended as well (rc $RC, synced $(synced), left $(on_record)): $(out)"
 done
 printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"
+# The same for a git repository, whose container is started in another place, and for a first clone.
+for how in sync reset clone; do
+  args=(sync app); [[ "$how" != reset ]] || args=(reset app --yes)
+  printf 'app|git|https://example.com/app.git|1|1|volume\n' > "$HOME/.ai-containers/repos.conf"
+  echo "volume inspect" > "$TMP/anew-at"; [[ "$how" != clone ]] || { : > "$TMP/no-base"; echo "volume create" > "$TMP/anew-at"; }
+  repo "${args[@]}"; rm -f "$TMP/anew-at"; wrote="$(grep '^run ' "$DOCKER_LOG" | grep -c 'base-writing')"
+  [[ "$RC" != 0 && "$wrote" == 0 && "$(synced)" == 1 && "$(on_record)" == 0 ]] && grep -q 'what kept others from volume ai-containers-repo-app meanwhile has ended' "$TMP/out" \
+    && pass "git, $how where docker is started anew before it has begun: nothing is written" || fail "git, $how where docker is started anew before it has begun (rc $RC, wrote $wrote, synced $(synced), left $(on_record)): $(out)"
+  repo "${args[@]}"; [[ "$RC" == 0 && "$(cat "$TMP/claimed")" == 1 ]] && pass "  … and without that it goes through, under its claim" || fail "  … and without that (rc $RC, claimed $(cat "$TMP/claimed" 2>&1)): $(out)"
+  rm -f "$TMP/no-base"
+done
+# add makes the volume, and another home can have the repository registered as well.
+: > "$HOME/.ai-containers/repos.conf"; : > "$TMP/no-base"
+repo add app "$TMP/src"; check "add fills the new volume under a claim, and gives it back" "0|1|0" "$RC|$(cat "$TMP/claimed" 2>/dev/null)|$(on_record)"
+: > "$HOME/.ai-containers/repos.conf"; echo "set-maker-3||ai-containers-repo-app|" > "$TMP/copying"; repo add app "$TMP/src"; rm -f "$TMP/copying" "$TMP/no-base"
+[[ "$RC" != 0 && "$(ran)" == 0 && ! -s "$HOME/.ai-containers/repos.conf" ]] && ! grep -q '^volume create' "$DOCKER_LOG" && grep -q 'set-maker-3 is copying from it' "$TMP/out" \
+  && pass "  … and makes none while somebody is at one of that name" || fail "  … add while somebody is at it (rc $RC): $(out)"
+printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"
+# A docker that cannot start a container, as with a full disk, still removes a volume.
+echo 'docker: no space left on device' > "$FAKE_CLAIMS/.refused"
+repo sync app; [[ "$RC" != 0 && "$(ran)" == 0 ]] && grep -q 'docker does not start the container that stands for that (docker: no space left on device)' "$TMP/out" && pass "where docker starts nothing, sync is refused, with what docker says" || fail "sync where docker starts nothing (rc $RC): $(out)"
+repo rm app --yes; [[ "$RC" == 0 ]] && grep -q '^volume rm ai-containers-repo-app' "$DOCKER_LOG" && pass "  … and rm goes on" || fail "  … and rm (rc $RC): $(out)"
+rm -f "$FAKE_CLAIMS/.refused" "$FAKE_CLAIMS/.args"; printf 'app|path|%s|1|1|volume\n' "$TMP/src" > "$HOME/.ai-containers/repos.conf"
 check "nothing is left of any claim" "" "$(ls "$FAKE_CLAIMS")"
 
 echo "set-maker-3||ai-containers-repo-app|" > "$TMP/copying"; repo rm app --yes; rm -f "$TMP/copying"

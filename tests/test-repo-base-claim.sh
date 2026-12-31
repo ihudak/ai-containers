@@ -29,6 +29,7 @@ source "$LIB"; fake_claim "$@"
 case "$1" in
   image) [[ -e "$TMP/no-image" ]] && exit 1; [[ "$3" == ai-containers-seed ]] ;;
   info) [[ ! -e "$TMP/no-info" ]] || exit 1; cat "$TMP/daemon" ;;
+  rm) printf '%s\n' "$*" >> "$TMP/removed"; [[ ! -e "$FAKE_CLAIMS/.stubborn" ]] || exec sleep 20 ;;       # a docker that does not answer any more
   ps)
     [[ ! -e "$TMP/no-ps" ]] || exit 1
     # The other one begins now, once.
@@ -43,7 +44,8 @@ echo DAEMON:ONE > "$TMP/daemon"; : > "$TMP/running"
 cat > "$TMP/one.sh" <<'E1'
 set -euo pipefail
 source "$ENGINE_DIR/sandbox-common.sh"
-rc=0; repo_base_claim "$2" "$3" || rc=$?
+without=""; [[ "${4:-}" != --without ]] || without=--without
+rc=0; repo_base_claim "$2" "$3" $without || rc=$?
 printf '%s|%s' "$rc" "$BASE_HOLDER" > "$TMP/$1.said"
 [[ "${4:-}" == hold ]] || { repo_base_release "$2"; exit 0; }
 echo "$$" > "$TMP/$1.pid"; while [[ -e "$TMP/$1.pid" ]]; do sleep 0.05; done; repo_base_release "$2"; : > "$TMP/$1.gone"
@@ -191,21 +193,39 @@ E5
   done
 done
 echo 3 > "$FAKE_CLAIMS/.late"; one a "$V" writing; check "a list without the own container does not count, and docker is asked again" "0| 0" "$(said a) $(cat "$FAKE_CLAIMS/.late")"
-: > "$FAKE_CLAIMS/.refused"; one a "$V" writing; [[ "$(said a)" == '2|docker does not start the container that stands for that' ]] && pass "docker starts none: that cannot be told" || fail "docker starts none — got $(said a)"
+full='docker: Error response from daemon: no space left on device'
+printf '\n%s\nSee docker run --help\n' "$full" > "$FAKE_CLAIMS/.refused"
+one a "$V" writing; check "docker starts none: that cannot be told, and it is said what docker says" "2|docker does not start the container that stands for that ($full)" "$(said a)"
+one a "$V" writing --without; check "  … which keeps nobody from removing the volume, as from a disk that is full" "0|" "$(said a)"
+echo "helper-7||$V|" > "$TMP/running"; one a "$V" writing --without; [[ "$(said a)" == '1|the container helper-7 is copying from it' ]] && pass "  … but what runs does" || fail "  … but what runs does — got $(said a)"; : > "$TMP/running"
 rm -f "$FAKE_CLAIMS/.refused"; check "  … and nothing stays" "0 0" "$(left) $(standing)"
+( source "$ENGINE_DIR/sandbox-common.sh"; _base_limit=2; echo 100000 > "$FAKE_CLAIMS/.late"; from=$SECONDS; repo_base_claim "$V" writing; echo "$? $(( SECONDS - from < 15 ))" ) > "$TMP/never" 2>&1
+rm -f "$FAKE_CLAIMS/.late"; check "one that docker never lists is not waited for without end, and nothing stays of it" "2 1 0 0" "$(cat "$TMP/never") $(left) $(standing)"
 
-# rm builds no image to remove a volume; a launch has the project's at least.
+# Neither does a volume get removed only where docker can start one (./repo.sh rm), nor is an image built for
+# that. A launch has the project's at least.
 : > "$TMP/no-image"; rm -f "$FAKE_CLAIMS/.args"
-one a "$V" writing; check "without the helper image it goes by the records and what runs, as before" "0| none" "$(said a) $(cat "$FAKE_CLAIMS/.args" 2>/dev/null || echo none)"
-echo "helper-7|$V||" > "$TMP/running"; one a "$V" writing; [[ "$(said a)" == '1|the container helper-7 is writing to it' ]] && pass "  … which it still does" || fail "  … which it still does — got $(said a)"; : > "$TMP/running"
+one a "$V" writing; check "without the helper image nobody writes" "2|docker does not have the image ai-containers-seed, or does not say" "$(said a)"
+one a "$V" writing --without; check "  … but rm goes by the records and what runs" "0| none" "$(said a) $(cat "$FAKE_CLAIMS/.args" 2>/dev/null || echo none)"
+echo "helper-7|$V||" > "$TMP/running"; one a "$V" writing --without; [[ "$(said a)" == '1|the container helper-7 is writing to it' ]] && pass "  … which it still does" || fail "  … which it still does — got $(said a)"; : > "$TMP/running"
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying my-image; echo "$?"; repo_base_release "$V" ) > "$TMP/other-image"
 [[ "$(cat "$TMP/other-image")" == 0 && "$(cat "$FAKE_CLAIMS/.args")" == *' timeout my-image 86400 cat' ]] && pass "  … or with another image that the caller has" || fail "  … or with another image: $(cat "$TMP/other-image" "$FAKE_CLAIMS/.args" 2>&1)"
 rm -f "$TMP/no-image"
 
 # Docker is started anew: the container is gone, and another home could begin.
-( source "$ENGINE_DIR/sandbox-common.sh"; s() { repo_base_still "$V" && echo still || echo gone; }; s; repo_base_claim "$V" writing; s; fake_claims_end; for _ in $(seq 1 100); do repo_base_still "$V" || break; sleep 0.05; done; s
-  exec {other}>"$TMP/other-file"; repo_base_release "$V"; echo kept >&"$other"; s; [[ "$-" == *m* ]] && echo monitor; cat "$TMP/other-file" ) > "$TMP/anew" 2>&1
+( source "$ENGINE_DIR/sandbox-common.sh"; s() { repo_base_still "$V" && echo still || echo gone; }; s; repo_base_claim "$V" writing; s; pipe="${_base_pipes[$V]}"; fake_claims_end; for _ in $(seq 1 100); do repo_base_still "$V" || break; sleep 0.05; done; s
+  other="$pipe"; eval "exec $other>\"\$TMP/other-file\""; repo_base_release "$V"; echo kept >&"$other"; s; [[ "$-" == *m* ]] && echo monitor; cat "$TMP/other-file" ) > "$TMP/anew" 2>&1
 check "a claim whose container has ended does not stand any more, and to give it back closes no file of somebody else" "still still gone still kept" "$(tr '\n' ' ' < "$TMP/anew" | sed 's/ $//')"
+grep -q '^rm -f ai-containers-claim-' "$TMP/removed" && pass "  … and docker is told to remove one that has outlived its client" || fail "  … docker is not told to remove it"
+# A docker that does not answer any more: whoever gives a claim back does so in the EXIT trap, with every signal ignored.
+: > "$FAKE_CLAIMS/.stubborn"
+( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" writing; client="${_base_pids[$V]}"; from=$SECONDS; repo_base_release "$V"; echo "$(( SECONDS - from < 20 ))"; kill -0 "$client" 2>/dev/null || echo ended ) > "$TMP/stubborn" 2>&1
+check "a client that does not end is not waited for without end" "1 ended" "$(tr '\n' ' ' < "$TMP/stubborn" | sed 's/ $//')"
+rm -f "$FAKE_CLAIMS/.stubborn"; fake_claims_end; rm -f "$FAKE_CLAIMS"/ai-containers-claim-*
+# What has a time limit of its own, and is ended for that, takes no claim along (copies-lib.sh: copies_run()).
+( source "$ENGINE_DIR/sandbox-common.sh"; eval "$(sed -n '/^_copies_end_run() {/,/^}/p; /^copies_run() {/,/^}/p' "$ENGINE_DIR/copies-lib.sh")"; _copies_running=""
+  repo_base_claim "$V" copying; copies_run 1 sleep 5; echo "$?"; sleep 0.3; repo_base_still "$V" && echo still; repo_base_release "$V" ) > "$TMP/limit" 2>&1
+check "a command that runs out of its time does not take the claim along" "124 still" "$(tr '\n' ' ' < "$TMP/limit" | sed 's/ $//')"
 check "nothing is left of all that" "0 0" "$(left) $(standing)"
 
 printf '\n%d failure(s)\n' "$fails"
