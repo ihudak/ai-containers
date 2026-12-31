@@ -228,6 +228,15 @@ directory.
   `.ai-containers` was mounted twice: by itself, and with a folder above it from
   `EXTRA_MOUNTS`. Now the container looks into such a folder: with nothing else in it, it is
   the one. For this the image has to be built anew, which the next `./runme.sh` does.
+- **With Docker Desktop on a Mac, a finished set of copies is used again.** Each look at a
+  set changed the time of a folder in it, so the launcher found that the set `changed while
+  it was looked at`. Every launch made a new set, and `./copies.sh gc` and `./copies.sh rm`
+  removed none. Nothing was lost. Sets from before come free by themselves with the next
+  launch, and `./copies.sh gc` offers to remove those that you do not need.
+- **A container that goes on after its launcher has ended keeps its set of copies for
+  certain.** That is so after Ctrl-P Ctrl-Q, for example. The launcher kept what it had found
+  in the set at that moment, and a later launch could go by it, although the container had
+  gone on working in there.
 - **The version of an engine no longer depends on the size of your checkout.** It ends in
   a commit's id, and git made that shorter or longer by how much a checkout holds: the same
   engine was `v0.14.0-807-gdb3a204` on one machine and `v0.14.0-807-gdb3a2042` on
