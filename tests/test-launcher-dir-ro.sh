@@ -1054,6 +1054,8 @@ else
   told43() { awk 'prev=="-e"{print} {prev=$0}' "$CAPTURE" | sed -n 's/^AI_LAUNCHER_LIST=//p'; }
   [[ -n "$(told43)" && "$(told43)" == "$(cat "$CAPTURE.vlist")" ]] && pass "T43b the container is told the manifest's inode, to see whether that of a file arrives" \
     || fail "T43b the manifest's inode: told '$(told43)', seen '$(cat "$CAPTURE.vlist")'"
+  aenv="$(awk 'prev=="-e"{print} {prev=$0}' "$CAPTURE" | sed -n 's/^AI_LAUNCHER_ANCHOR=//p')"
+  [[ -n "$aenv" && "$aenv" == "$(cat "$CAPTURE.anchor")" ]] && pass "T43b and the numbers of its own folder as ever, without which it checks nothing" || fail "T43b the anchor: told '$aenv', seen '$(cat "$CAPTURE.anchor")'"
   d43="" e43=""
   for (( i = 2; i < ${#m43[@]}; i += 3 )); do d43+="${m43[i]}"$'\n'; done
   for (( i = 3; i < ${#t43[@]}; i += 3 )); do e43+="${t43[i]}"$'\n'; done
