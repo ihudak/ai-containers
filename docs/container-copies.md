@@ -393,6 +393,21 @@ A second checkout must lie **inside** the copy. The launcher cannot look at one 
 
 When you leave a container in which a second checkout was made, you can see `WARNING: the session made .git files or links in a writable mount`. A second checkout has such a file. The warning is there because git on your machine would follow it: see item 8 on the [security page](security.md#security-model-restricted-mode).
 
+### A submodule that the copy does not have
+
+A copy has the submodules that were checked out in the original when it was made. In all copies, `git submodule update --init` cannot add another one: it says `could not write config file .git/config`, since the settings are read-only in a container. With the address in the command it works. Type this in the container, in the folder of the repository. Here the submodule is called `parts`, and its address stands in the file `.gitmodules`:
+
+```bash
+git -c submodule.parts.url=<address> submodule update parts
+```
+
+What this means for the next container depends on where the copy is:
+
+- **In a folder:** the submodule stays in the copy, with the settings that this container left in `.git/modules/parts`. The next container that gets the set has them too, read-only. The launch names once what git would run because of them. Read that line.
+- **In a Docker volume:** no other container gets the set by itself any more, since the launcher has no settings of its own for this submodule. `./copies.sh list` says `not checked: .git/modules/parts is a git directory that the copy was not made with`. To make the set free again, type these two commands in the container, when everything in the submodule is pushed: `git submodule deinit -f parts` and `rm -rf .git/modules/parts`. Or remove the set.
+
+If you need the submodule in every set, check it out in the original. New sets then have it.
+
 ### What does not count
 
 **Files that git ignores do not count.** A changed `.env`, a local database or `node_modules` do not keep a set from being free. The same is true for `.claude/settings.local.json`, where Claude Code writes down what you allowed it. These files stay in the set, and the next container that gets this set finds them there. They are only lost when the set is removed, and you see a list of them before that.
@@ -812,9 +827,9 @@ You need the long name of the volume only if you want to look at it with Docker'
 - **Ignored files that the repo volume does not have** are not marked in the list of `./copies.sh rm`. New and changed ones are listed.
 - **It belongs to one Docker.** If you use Colima and Docker Desktop on one machine, each has its own volumes. A set whose volume is in the other one is left alone until you switch back: `its volume ... is in the Docker ..., and another one answers here`.
 
-- **A submodule that a container gets for the first time** (`git submodule update --init` of one that was not checked out when the copy was made) keeps the set from being free. The launcher has no settings of its own for it. When you have finished, remove the set.
+- **A submodule that a container adds** keeps the set from being free: [a submodule that the copy does not have](#a-submodule-that-the-copy-does-not-have).
 
-**Git commands that do not work in the container** are the same as in every copy, because the settings and the hooks are read-only: `git config`, `git submodule update --init` for a new submodule, and programs that install git hooks, such as husky. `git push -u` pushes, but does not remember the branch: [name it each time](#getting-a-branch-into-a-set).
+**Git commands that do not work in the container** are the same as in every copy, because the settings and the hooks are read-only: `git config`, [`git submodule update --init` for a new submodule](#a-submodule-that-the-copy-does-not-have), and programs that install git hooks, such as husky. `git push -u` pushes, but does not remember the branch: [name it each time](#getting-a-branch-into-a-set).
 
 ### When the copy cannot be made
 
