@@ -827,6 +827,7 @@ Then the launch ends. This is different from a folder: a folder without git or w
 | `@bookstore cannot be copied now: ./repo.sh is writing to it` | A `./repo.sh sync` or `reset` is at work. Wait until it has finished, and launch again. |
 | `repo 'bookstore' is registered but its docker volume (...) is missing` | Somebody deleted the repo volume. `./repo.sh sync bookstore` makes it again. |
 | `the copy of @bookstore in set 1 cannot be mounted: .git is no folder` | An agent has damaged `.git` in this copy. Take another set: `./runme.sh --copy new`. What was pushed is on the server. |
+| `.git/modules/parts is not where it was when the copy was made` | Something moved or removed the git directory of a submodule in this copy. Git would then go by settings that a container has written, so no container gets this set, neither by itself nor with `--copy`. Take another set: `./runme.sh --copy new`. If there is unfinished work in the old one, [save it with a bundle](#saving-what-is-only-in-the-repo-volume), with the name of its volume. `./copies.sh list` shows that name. |
 | `primary repo 'bookstore' (selected with @) is not registered` | It was removed with `./repo.sh rm`. Add it again under the same name. Its copies are still there. |
 | a line that begins with a vertical bar | It comes from the program that makes the copy. The table [below](#when-a-copy-cannot-be-made) has these messages. |
 
