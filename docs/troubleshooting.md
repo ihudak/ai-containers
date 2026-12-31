@@ -18,7 +18,7 @@ ERROR: /workspace/bookstore is not the directory it was checked as (expected …
 
 **If other containers run,** stop those that can write to this folder, or to a folder above it. Then launch again. If it is refused again, look at the path in the message on your machine: is there a link that you did not make?
 
-**If no other container runs, and the message says `expected last changed at …`,** you are on a Mac, and the check goes by the time when each folder, or something in it, was last changed. Try these steps, one after the other:
+**If no other container runs, and the message says `expected last changed at …` or `expected the number …`,** you are on a Mac, and the check goes by the time when each folder, or something in it, was last changed, and with Docker Desktop by the folder's number on the disk as well. Try these steps, one after the other:
 
 1. Launch again. Something can have changed the folder at that very moment.
 2. Restart Docker Desktop, and launch again.

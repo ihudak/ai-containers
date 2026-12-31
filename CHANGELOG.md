@@ -35,12 +35,14 @@ directory.
 - **On a Mac with Docker Desktop, a container now checks its mounts at the start.** It
   already does so on Linux, on Windows with WSL, and on a Mac with Colima: if another
   container puts a different folder in the place of one while a container starts, that
-  one does not start. The check goes by the numbers that tell folders on a disk apart,
-  and with Docker Desktop on a Mac these do not arrive in the container. There it now
-  goes by the time when each folder, or something in it, was last changed. So it
-  notices a folder in which the other container cannot write, such as your `~/.ssh`, but
-  not always another one in which it can. Nobody has tried it with Docker Desktop itself
-  yet. If that time does not arrive either, a launch prints a `NOTE:` and goes on, as
+  one does not start. The check goes by two numbers, that of the disk and that of the
+  folder, and with Docker Desktop on a Mac the first one is not the same in the
+  container. There the check now goes by the number of the folder and by the time when
+  it, or something in it, was last changed. If your folder is on another disk than your
+  home folder, only the time counts. Then the container notices a folder in which the
+  other one cannot write, such as your `~/.ssh`, but not always another one in which it
+  can. This was tried with Docker Desktop 4.103.0, but not with its *Synchronized file
+  shares*. If that time does not arrive either, a launch prints a `NOTE:` and goes on, as
   before. If launches are refused although no other container runs, see
   `docs/troubleshooting.md`: `SANDBOX_MOUNT_TIME_CHECK=off` in `sandbox.local.env` leaves
   this check out. Case `460-launcher-mount-verified` covers it. The next `./runme.sh`
