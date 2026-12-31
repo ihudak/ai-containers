@@ -45,6 +45,19 @@ directory.
   `docs/troubleshooting.md`: `SANDBOX_MOUNT_TIME_CHECK=off` in `sandbox.local.env` leaves
   this check out. Case `460-launcher-mount-verified` covers it. The next `./runme.sh`
   rebuilds the image first.
+- **On a Mac, you can lock git's settings in your own folders while a container has
+  them: `SANDBOX_GIT_LOCK=on`.** On a Mac, an agent can get at `.git/config` although
+  it is read-only in the container. The launcher puts the file back when the container
+  ends, but until then git on your computer follows what the agent wrote, and such
+  settings can start programs. With the lock, no container can change the file. You
+  cannot either: until the container has ended, `git config` fails in this folder,
+  `git push -u` does not remember the branch, and `git branch -d` leaves the settings
+  of the branch behind. Commit, fetch, push, switch, merge and stash work. So it is
+  off unless you write the line into `sandbox.local.env`. If a launch is killed, the
+  next one takes its locks off. On Linux it does nothing. Run
+  `./sync-to-projects.sh` to have it. See `docs/security.md`, *Git on your machine,
+  while a container runs*, and `docs/troubleshooting.md`. Case `467-mac-git-lock`
+  covers it, on a Mac.
 - **`./claude-permission-fix.sh` shows which container groups have the permission fix,
   and applies or revokes it.** Claude Code asks for permission in a container even with
   `--dangerously-skip-permissions`, and the documented workaround is a hook in a group's
@@ -208,6 +221,10 @@ directory.
 
 ### Fixed
 
+- **On a Mac, the settings of a copy stay locked if you leave its container with Ctrl-P
+  Ctrl-Q.** The container goes on then, but the launcher took the locks off, as if it had
+  ended. Now it asks Docker first. The next launch of this set takes them off. This is in
+  no release.
 - **A `:rwcopy` working copy is no longer a mixture if `./repo.sh sync` runs while it is
   made.** The first launch with `REPOS="app:rwcopy"` fills the working copy from the repo
   volume, and `sync` or `reset` in another terminal could write to that volume meanwhile.

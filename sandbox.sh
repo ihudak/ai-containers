@@ -232,6 +232,11 @@ Environment variables:
                       (Docker Desktop on a Mac) does not check them by the time of their
                       last change either (default: on).
                       From sandbox.local.env or your shell, never sandbox.env.
+  SANDBOX_GIT_LOCK    on, and on a Mac git's settings (.git/config and the like) are locked in
+                      your own folders while a container has them, so that no agent can change
+                      them by another spelling of their names. Your own git config fails there
+                      as well until the container ends (default: off).
+                      From sandbox.local.env or your shell, never sandbox.env.
   SANDBOX_ENV_FILE    Path to a KEY=VALUE env-file injected into the container, instead of
                       <script_dir>/container.env, which can be in git, and of
                       <script_dir>/container.local.env, this machine's own, which wins and
@@ -8142,10 +8147,10 @@ _ro_files_restore() {
     fi
     [[ "$out" == *kept ]] || keep=""
     gone=""; [[ "$out" != *gone ]] || gone=1
-    if [[ "$out" == put* ]]; then msg="put back as it was at launch"
-    else msg="could NOT be put back; check it before running git there"; fi
+    if [[ "$out" == put* ]]; then msg="It is put back as it was at launch"
+    else msg="It could NOT be put back; check it before running git there"; fi
     printf 'WARNING: %s changed while the container ran: on this host the container can write\n' "$(_term "$f")" >&2
-    printf '         it under a name spelled in another case, past its read-only mount. It is %s.\n' "$msg" >&2
+    printf '         it under a name spelled in another case, past its read-only mount. %s.\n' "$msg" >&2
     printf '         (It can write it under its own name too, once git on this computer has replaced it, as git\n' >&2
     printf '         config and git push -u do.)\n' >&2
     if [[ -n "$keep" && ! -L "$keep" && -s "$keep" ]] && [[ "${f##*/}" == config || "${f##*/}" == config.worktree ]]; then
@@ -8204,7 +8209,8 @@ _ro_file_back() {
 # the files that are read-only one by one are locked on this disk as well (chflags uchg), for as
 # long as the container runs: nobody can write, replace, rename or remove one then, not by any
 # name, and git on the host neither, which says "could not write config file". Not in your own
-# folder, where your own git config would fail. Linux has no such lock for an ordinary user.
+# folder, where your own git config would fail, unless you want that (_git_lock). Linux has no such
+# lock for an ordinary user.
 #   Which files a launch locks is on record beside the set's others (`locked`, with a NUL behind
 # each name) before it locks one, so that where the launcher was killed the next launch of the set
 # can take the locks off, and a lock of yours is never taken off: what is locked already is left
@@ -8297,6 +8303,257 @@ _copy_unlock_all() {
   local i
   for (( i = 0; i < ${#_copy_locked[@]}; i += 2 )); do _copy_unlock "${_copy_locked[i]}" "${_copy_locked[i+1]}"; done
   _copy_locked=()
+}
+
+# The same for the folders of yours that a launch mounts themselves, for whoever wants it: SANDBOX_GIT_LOCK=on
+# (docs/superpowers/specs/2026-12-31-mac-git-lock-design.md). Your own git config fails there as well while the
+# container runs, so it is off unless you say so.
+#   Several containers can have one folder. So each file has a record of who needs its lock: a folder with a
+# number for its name in ~/.ai-containers/.git-locks (with a dot: no container group can have that name). In it
+# is `file`, with the inodes of the file's folder and of the file, and its path, a NUL behind each; and beside
+# that one file for each launch that needs the lock, which has the launch's line of _seed_proc for its name and
+# holds the name of its container and the id of the Docker that has it, where that said one. The first launch
+# locks the file, and the last one that leaves takes the lock off. A file that is locked and not on record was
+# locked by you, and is left alone.
+#   The record comes before the lock and goes after it: so what a launch has locked is on record at every moment,
+# also where the launch is killed. Whatever changes a record, with the lock that belongs to it, is done under
+# /usr/bin/lockf on .git-locks/.lock, by one process at a time; the kernel gives that back when the process
+# ends, however it ends.
+#   A launch counts for as long as its process lives or docker says that its container runs; where docker does
+# not answer, or another Docker does than the one on record, it counts as well. A lock that nobody needs any more
+# is taken off by the next launch, of any project and with the setting on or off (_git_locks_clean).
+_git_locks_dir="$ai_containers_root/.git-locks"
+_git_lock_me=""              # the name of this launch in there, for as long as it needs a lock
+
+# From here to _git_locks_alone: what runs under lockf, in a bash of its own, in the folder of the records.
+# _git_locks_read: sets _gl_file and _gl_ino, by the numbers of the records. Without a whole path in it a record is
+# of a launch that was killed before it locked anything.
+_git_locks_read() {
+  local r i f
+  _gl_file=() _gl_ino=()
+  for r in [1-9]*; do
+    [[ -d "$r" && "$r" != *[!0-9]* ]] || continue
+    i="" f=""
+    { LC_ALL=C IFS= read -r -d '' i && LC_ALL=C IFS= read -r -d '' f; } 2>/dev/null < "$r/file" || f=""
+    _gl_ino[r]="$i" _gl_file[r]="$f"
+  done
+}
+# _git_locks_here <file> [<device inode of its folder>]: goes into its folder (_hold), for a subshell, so that no
+# link can turn the way. Fails where no file of yours is there, or a link. Else _gl_now has the two inodes, and
+# _gl_flags the file's flags, a comma around each.
+_git_locks_here() {
+  local n="./${1##*/}" i
+  _hold "${1%/*}" "${2:-}" && [[ -f "$n" && ! -L "$n" && -O "$n" ]] \
+    && read -r i _gl_flags < <(/usr/bin/stat -f '%i %Sf' -- "$n") || return 1
+  _gl_now="${_hold_id#* } $i" _gl_flags=",$_gl_flags,"
+}
+# _git_locks_on <file> <device inode of its folder> <its record> <the inodes in there> <launch> <its container>: puts
+# the launch on record and locks the file, for a subshell. Says + and the file's line of _launcher_times; or =
+# where you have locked it; or - and why it is not locked.
+_git_locks_on() {
+  local n="./${1##*/}" why
+  _git_locks_here "$1" "$2" || { printf '%s' "-$1 is no longer what was checked"; return; }
+  if [[ "$_gl_now" != "$4" ]]; then
+    [[ "$_gl_flags" != *,[us]chg,* ]] || { printf '='; return; }
+    { [[ -d "$3" ]] || mkdir -- "$3"; } && printf '%s\0' "$_gl_now" "$1" > "$3/file"
+  fi && printf '%s\n' "$6" > "$3/$5" || { printf '%s' "-nothing can be recorded in ${3%/*}"; return; }
+  if [[ "$_gl_flags" != *,uchg,* ]] && ! why="$(/usr/bin/chflags -h uchg "$n" 2>&1)"; then
+    rm -f -- "$3/$5"
+    why="${why%%$'\n'*}"; why="${why/"$n"/"$1"}"; printf '%s' "-${why:-chflags failed}"; return
+  fi
+  printf '+%s' "$(_launcher_times "$n")"
+}
+# _git_locks_join <launch> <its container: name and Docker, a blank between>: _git_locks_on for each file on stdin,
+# given as its path and the device and inode of its folder or nothing, a NUL behind each. Its answers, a NUL
+# behind each.
+_git_locks_join() {
+  local f id r last=0
+  local -A on_record=()
+  _git_locks_read
+  for r in "${!_gl_file[@]}"; do last="$r" on_record["=${_gl_file[r]}"]="$r"; done
+  while LC_ALL=C IFS= read -r -d '' f && LC_ALL=C IFS= read -r -d '' id; do
+    r="${on_record["=$f"]:-$(( last + 1 ))}"
+    # shellcheck disable=SC2154  # _git_locks_alone sets _gl_dir
+    printf '%s\0' "$(_git_locks_on "$f" "$id" "$_gl_dir/$r" "${_gl_ino[r]:-}" "$@")"
+    (( r <= last )) || [[ ! -d "$r" ]] || last="$r"
+  done
+}
+# _git_locks_off <file> <the inodes on record>: takes the lock off, for a subshell. 1 where it is still on the file,
+# as far as one can tell. Another file in that folder is one that you have put there, after you took the lock off.
+_git_locks_off() {
+  _git_locks_here "$1" || return 1
+  [[ "$_gl_now" == "$2" ]] || { [[ "${_gl_now% *}" == "${2% *}" ]]; return; }
+  [[ "$_gl_flags" != *,uchg,* ]] || /usr/bin/chflags -h nouchg "./${1##*/}"
+}
+# _git_locks_leave <launch>...: takes these off every record, and the lock off each file for which nobody is left.
+# Says the files on which it still is, a NUL behind each.
+_git_locks_leave() {
+  local r h
+  local -a off=()
+  _git_locks_read
+  for h; do rm -f -- [1-9]*/"$h"; done
+  for r in "${!_gl_file[@]}"; do
+    for h in "$r"/[1-9]*; do [[ ! -e "$h" ]] || continue 2; done
+    [[ -z "${_gl_file[r]}" ]] || ( _git_locks_off "${_gl_file[r]}" "${_gl_ino[r]}" ) || printf '%s\0' "${_gl_file[r]}"
+    off+=("$r")
+  done
+  (( ${#off[@]} == 0 )) || { rm -f -- "${off[@]/%//file}"; rmdir -- "${off[@]}"; }
+  return 0
+}
+# _git_locks_alone <one of these two> <argument>...: runs it while no other launch is at the records. Fails where
+# another one is for 20 s.
+_git_locks_alone() {
+  /usr/bin/lockf -k -s -t 20 "$_git_locks_dir/.lock" "${BASH:-bash}" -c "$(declare -f _launcher_dev_ino _launcher_times _hold \
+      _git_locks_read _git_locks_here _git_locks_on _git_locks_join _git_locks_off _git_locks_leave)
+    export LC_ALL=C; _cd_phys_pwd='' _launcher_stat_gnu=$_launcher_stat_gnu
+    cd -P -- \"\$1\" || exit 1; _gl_dir=\"\$PWD\"; shift; \"\$@\"" _ "$_git_locks_dir" "$@" 2>/dev/null
+}
+
+# _git_lock: right behind _copy_lock, for the files that lie in no copy. Your own locks stay as they are.
+_git_lock() {
+  local f i n=0 why=""
+  local -a all=() out=()
+  local -A dealt=()
+  [[ "${SANDBOX_GIT_LOCK:-off}" == on && "$OSTYPE" == darwin* ]] || return 0
+  for f in ${launcher_ro_files[@]+"${launcher_ro_files[@]}"}; do
+    if [[ -n "${dealt[$f]:-}" || ! -f "$f" || -L "$f" || ! -O "$f" ]] || _copy_of "$f"; then continue; fi
+    dealt[$f]=1; all+=("$f" "${_ro_snap_id[${f%/*}]:-}")
+  done
+  (( ${#all[@]} > 0 )) || return 0
+  if [[ ! -x /usr/bin/lockf || ! -x /usr/bin/chflags ]]; then why="this macOS has no /usr/bin/lockf"
+  elif ! declare -F copies_run >/dev/null; then why="copies-lib.sh is not there"
+  elif ! { mkdir -p "$ai_containers_root" && { [[ -d "$_git_locks_dir" ]] || mkdir -m 700 "$_git_locks_dir"; } && [[ ! -L "$_git_locks_dir" ]]; } 2>/dev/null; then
+    why="nothing can be recorded in $_git_locks_dir"
+  elif _git_lock_me="$(_seed_proc "$$")"; [[ -z "$_git_lock_me" ]]; then why="the system does not say when this launch began"
+  else
+    # Without an id the container is known by its name alone.
+    _copies_docker_id=""; ! declare -F _copies_docker >/dev/null || _copies_docker || true
+    LC_ALL=C mapfile -d '' -t out < <(printf '%s\0' "${all[@]}" | _git_locks_alone _git_locks_join "$_git_lock_me" "$_run_name $_copies_docker_id")
+    for i in "${!out[@]}"; do
+      case "${out[i]}" in
+        # As in _copy_lock. Also of a file that another launch had locked, which can have been a moment ago.
+        +*) n=$(( n + 1 )); _launcher_changed "${all[2*i]}" "${out[i]#+}" ;;
+        -*) why="${why:-${out[i]#-}}" ;;
+      esac
+    done
+    (( 2 * ${#out[@]} == ${#all[@]} )) || why="${why:-another launch was at the records of the locks for too long}"
+    _launcher_times_put
+  fi
+  if (( n > 0 )); then
+    printf 'NOTE: git'\''s settings are locked in the folders of yours that this container has, until it ends. On\n' >&2
+    printf '      your computer, too, git config fails there, git push -u does not remember the branch, and git\n' >&2
+    printf '      branch -d leaves its settings behind. To switch this off: SANDBOX_GIT_LOCK=off. If a launch is\n' >&2
+    printf '      killed, the next one takes its locks off; by hand: chflags nouchg .git/config\n' >&2
+  fi
+  [[ -n "$why" ]] || return 0
+  printf 'NOTE: git'\''s settings could not all be locked in the folders of yours that this container has\n' >&2
+  printf '      (%s).\n' "$(_term "$why")" >&2
+  printf '      There it is as without the lock: a container can write them past its read-only mounts, and what\n' >&2
+  printf '      it changed is put back when it has ended. Until then, run no git there on your computer.\n' >&2
+}
+# _container_goes_on <name>: 0 where docker says that this container runs, 1 where it has none that does, 2 where
+# it does not answer.
+_container_goes_on() {
+  local state
+  copies_run 5 docker ps -a --filter "name=^/$1\$" --format '{{.State}}' || return 2
+  for state in ${COPIES_OUT[@]+"${COPIES_OUT[@]}"}; do
+    case "$state" in running|paused|restarting) return 0 ;; esac
+  done
+  return 1
+}
+# _git_launch_over <its file in a record>: 0 where that launch needs the lock no more. 1 as well where docker does
+# not answer, which it is then not asked again (silent). 2 where its container is in another Docker than the one
+# that answers: that one knows nothing of it.
+_git_launch_over() {
+  local box="" in="" rc=0
+  ! _copies_alive "${1##*/}" || return 1
+  { read -r box in || true; } 2>/dev/null < "$1" || true
+  # Killed before it had written that, and so before there was a container.
+  [[ -n "$box" ]] || return 0
+  [[ -z "$silent" ]] || return 1
+  if [[ -n "$in" ]]; then
+    declare -F _copies_docker >/dev/null && _copies_docker || { silent=1; return 1; }
+    [[ "$in" == "$_copies_docker_id" ]] || return 2
+  fi
+  _container_goes_on "$box" || rc=$?
+  (( rc < 2 )) || silent=1
+  (( rc == 1 ))
+}
+# _git_locks_elsewhere <file of a launch in a record>, where its container is in another Docker: names what is still
+# locked for it, and the way out. 1 where nothing is, since you have taken the locks off by hand.
+_git_locks_elsewhere() {
+  local r i f box in flags more="" q=""
+  local -a where=()
+  local -A seen=()
+  { read -r box in || true; } 2>/dev/null < "$1" || true
+  for r in "$_git_locks_dir"/[1-9]*/"${1##*/}"; do
+    { LC_ALL=C IFS= read -r -d '' i && LC_ALL=C IFS= read -r -d '' f; } 2>/dev/null < "${r%/*}/file" || continue
+    flags="$(/usr/bin/stat -f %Sf -- "$f" 2>/dev/null)" || flags=""
+    [[ ",$flags," == *,uchg,* ]] || continue
+    case "$f" in */.git/*) f="${f%/.git/*}/.git" ;; */.git) ;; *) f="${f%/*}" ;; esac
+    [[ -z "${seen["=$f"]:-}" ]] || continue
+    seen["=$f"]=1; where+=("$f"); q+=" $(_q "$f")"
+  done
+  (( ${#where[@]} > 0 )) || return 1
+  (( ${#where[@]} == 1 )) || more=" and $(( ${#where[@]} - 1 )) more"
+  printf 'NOTE: git'\''s settings stay locked in %s%s: the container %s is in the Docker %s, and another one answers here.\n' \
+    "$(_term "${where[0]}")" "$more" "$(_term "$box")" "$(_term "$in")" >&2
+  printf '      If it has ended: chflags -R nouchg%s\n' "$q" >&2
+}
+# _git_locks_clean [<launch>]: takes the locks off that nobody needs any more, and those that this one needed alone.
+# At the start of each launch, before it looks at any file there, and at its end. Costs nothing where nothing
+# was ever locked.
+_git_locks_clean() {
+  local r h any rc need="" silent=""
+  local -a over=() left=()
+  local -A seen=()
+  [[ -d "$_git_locks_dir" && ! -L "$_git_locks_dir" && "$OSTYPE" == darwin* ]] && declare -F copies_run >/dev/null || return 0
+  _copies_docker_id=""
+  for r in "$_git_locks_dir"/[1-9]*; do
+    [[ -d "$r" ]] || continue
+    any=""
+    for h in "$r"/[1-9]*; do
+      [[ -f "$h" ]] || continue
+      any=1
+      [[ -z "${seen["=${h##*/}"]:-}" ]] || continue
+      seen["=${h##*/}"]=1
+      rc=0; [[ "${h##*/}" == "${1:-}" ]] || _git_launch_over "$h" || rc=$?
+      # Said once in a launch: at its start.
+      if (( rc == 2 )) && [[ -z "${1:-}" ]]; then _git_locks_elsewhere "$h" || rc=0; fi
+      if (( rc == 0 )); then need=1; over+=("${h##*/}"); fi
+    done
+    [[ -n "$any" ]] || need=1
+  done
+  [[ -n "$need" ]] || return 0
+  LC_ALL=C mapfile -d '' -t left < <(_git_locks_alone _git_locks_leave ${over[@]+"${over[@]}"} || printf '!\0')
+  (( ${#left[@]} > 0 )) || return 0
+  if [[ "${left[-1]}" == '!' ]]; then
+    [[ -n "${1:-}" ]] || return 0
+    printf 'WARNING: git'\''s settings are still locked in the folders that this container had, since another launch was\n' >&2
+    printf '         at the records of the locks for too long. The next launch takes them off; by hand:\n' >&2
+    printf '           chflags nouchg .git/config\n' >&2
+    return 0
+  fi
+  printf 'WARNING: a launch had locked these files of git, and now it cannot take the lock off: they are not where\n' >&2
+  printf '         they were, or the disk does not let it.\n' >&2
+  for r in "${left[@]:0:20}"; do printf '           %s\n' "$(_term "$r")" >&2; done
+  (( ${#left[@]} <= 20 )) || printf '           … and %d more\n' "$(( ${#left[@]} - 20 ))" >&2
+  printf '         If git cannot write its settings there (Operation not permitted), go to where that folder is\n' >&2
+  printf '         now, and: chflags nouchg .git/config\n' >&2
+}
+# _git_unlock: when the container has ended. Once.
+_git_unlock() {
+  [[ -z "$_git_lock_me" ]] || _git_locks_clean "$_git_lock_me"
+  _git_lock_me=""
+}
+# _locks_stay <container>: right after docker run, for the locks of the copies and these. It returns as well while
+# the container goes on: somebody left that with Ctrl-P Ctrl-Q, or the client was ended. Then, and where docker
+# does not say, the locks stay, and the next launch takes them off (for a copy: the next one of its set).
+_locks_stay() {
+  local rc=0
+  [[ -n "$_git_lock_me" || ${#_copy_locked[@]} -gt 0 ]] || return 0
+  _container_goes_on "$1" || rc=$?
+  (( rc == 1 )) || { _git_lock_me=""; _copy_locked=(); }
 }
 
 # _git_set_new <settings as they were> <as they are> <runs-out> [<goes-out>]: what in the second
@@ -9817,23 +10074,27 @@ _git_watch_add() {
 # docker says that the container runs or is over, 5 s at most.
 _run_name=""
 _launch_copies_give_back() {
-  local end=$(( SECONDS + 5 ))
+  local end=$(( SECONDS + 5 )) rc=1
   # A closed terminal can send more than one, and another would end the wait.
   trap '' HUP INT TERM
   # A trap can run in the middle of `IFS= read`, and has that IFS then.
   local IFS=$' \t\n'
   repo_base_release --all
   declare -F copies_release >/dev/null || return 0
-  if [[ -n "$_run_name" && ( -n "$_launch_set" || ${#_launch_held[@]} -gt 0 ) ]]; then
+  if [[ -n "$_run_name" && ( -n "$_launch_set" || ${#_launch_held[@]} -gt 0 || -n "$_git_lock_me" ) ]]; then
     while (( SECONDS < end )); do
-      copies_run 2 docker ps -a --filter "name=^/$_run_name\$" --format '{{.State}}' || true
+      rc=0; copies_run 2 docker ps -a --filter "name=^/$_run_name\$" --format '{{.State}}' || rc=$?
       case "${COPIES_OUT[0]:-}" in running|exited) break ;; esac
       sleep 0.5
     done
     # The locks stay for as long as an agent is in there; the next launch of the set takes them off.
     [[ "${COPIES_OUT[0]:-}" != running ]] || _copy_locked=()
+    # Those in your own folders also where docker does not say so: this launch stays on record, and the next one
+    # asks again.
+    (( rc == 0 )) && [[ "${COPIES_OUT[0]:-}" != @(running|paused|restarting) ]] || _git_lock_me=""
   fi
   _copy_unlock_all
+  _git_unlock
   copies_release || true
   for (( end = 0; end < ${#_launch_held[@]}; end += 2 )); do
     COPIES_PROJECT="${_launch_held[end]}"
@@ -10129,6 +10390,13 @@ run_container() {
     on|off) ;;
     *) printf 'ERROR: SANDBOX_MOUNT_TIME_CHECK takes on or off; it is: %s\n' "$(_term "$SANDBOX_MOUNT_TIME_CHECK")" >&2; exit 1 ;;
   esac
+  case "${SANDBOX_GIT_LOCK:-off}" in
+    off) ;;
+    on) [[ "$OSTYPE" == darwin* ]] || printf 'NOTE: SANDBOX_GIT_LOCK=on does nothing on this computer: only a Mac can lock files like that.\n' >&2 ;;
+    *) printf 'ERROR: SANDBOX_GIT_LOCK takes on or off; it is: %s\n' "$(_term "$SANDBOX_GIT_LOCK")" >&2; exit 1 ;;
+  esac
+  # What a launch that was killed has left locked, before this one looks at any file.
+  _git_locks_clean
   local sandbox_username="${SANDBOX_USER:-$(id -un)}"
   local dev_home="/home/$sandbox_username"
 
@@ -11406,6 +11674,7 @@ run_container() {
   fi
   _run_name="$container_name"
   _copy_lock
+  _git_lock
   _binds_sure output_mount_flags repo_mount_flags extra_mount_flags vault_mount_flags specs_mount_flags docs_mount_flags \
     arch_mount_flags config_mount_flags launcher_ro_flags launcher_verify_flags
   # Once more, and for an image without labels for the first time: what this launch goes by was read in there.
@@ -11440,8 +11709,10 @@ run_container() {
     ${launcher_verify_flags[@]+"${launcher_verify_flags[@]}"} \
     -w "$workdir" \
     "$image_name" || _run_rc=$?
+  _locks_stay "$_run_name"
   _run_name=""
   _copy_unlock_all
+  _git_unlock
   _ro_made_say
   _ro_files_restore
   _ro_watch_say

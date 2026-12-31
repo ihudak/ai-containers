@@ -76,7 +76,8 @@ git config --file "$TMP/gitconfig" protocol.file.allow always
 # $FAKE/sets        the same, asked for sets of copies: <label>|<owner>|<name>
 # $FAKE/asked       a script that runs once it has answered that
 # $FAKE/state       what `docker ps -a` says of the container; `running` once it is asked to
-#                   run one, but where $FAKE/slow is there. $FAKE/hangs: it does not answer
+#                   run one, but where $FAKE/slow is there. $FAKE/hangs: it does not answer.
+#                   $FAKE/detached: `docker run` ends with its session, and the container goes on
 # $FAKE/session     a script that runs while the container does, as its agent; its status is
 #                   the container's
 # $FAKE/looks       a line for each look at a set (copies_judge), written before
@@ -182,15 +183,15 @@ case "$1 ${2:-}" in
   'run -it')  shift; mounts "$@"; [[ -e "$FAKE/slow" ]] || echo running > "$FAKE/state"
               printf '%s\n' "$@" > "$FAKE/run.new"; mv "$FAKE/run.new" "$FAKE/run"
               rc=0; [[ ! -e "$FAKE/session" ]] || bash "$FAKE/session" || rc=$?
-              rm -f "$FAKE/state"                          # --rm
+              [[ -e "$FAKE/detached" ]] || rm -f "$FAKE/state"                          # --rm
               exit "$rc" ;;
   'run --rm') [[ "$*" != *:/src:ro* ]] || exit 0             # a working copy (:rwcopy) that is filled
               shift; echo look >> "$FAKE/looks"; look "$@" ;;
   'rm -f') ;;
-  'ps -a')    [[ "$*" == *'--filter name=^/'*-*'$ --format {{.State}}' ]] || bad "$@"
+  'ps -a')    [[ "$*" == *'--filter name=^/'?*'$ --format {{.State}}' ]] || bad "$@"
               echo asked >> "$FAKE/state-asked"
               [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
-              cat "$FAKE/state" 2>/dev/null ;;
+              cat "$FAKE/state" 2>/dev/null || true ;;     # none: no line, and no error, as the real one
   'ps --all') [[ "$*" == *label=ai-containers.judge* || "$*" == *label=ai-containers.copying* ]] || bad "$@" ;;   # looks and copyings that never ran: none
   'ps '*)     if [[ "$*" != *label=ai-containers.copyset* ]]; then cat "$FAKE/containers"
               else cat "$FAKE/sets"; [[ ! -e "$FAKE/asked" ]] || { bash "$FAKE/asked"; rm "$FAKE/asked"; }; fi ;;
@@ -909,7 +910,9 @@ case_record_until_the_end() {
   is "record_until_the_end: and while it is looked at afterwards" "$(cat "$FAKE/while-running")" "$(cat "$FAKE/while-looking" 2>&1)"
   is "record_until_the_end: then it is given back" "gone" "$([[ -e "$SETS/bookstore/.sets/1/launch" ]] || echo gone)"
   is "record_until_the_end: and what was found is kept" "1" "$(grep -c . "$FAKE/looks")"
-  is "record_until_the_end: with no word to docker on a container that has ended as it should" "" "$(ls "$FAKE/state-asked" 2>/dev/null)"
+  # On a Mac there are locks, and docker is asked once whether the container goes on without docker run.
+  is "record_until_the_end: with no word to docker on a container that has ended as it should, but for the locks of a Mac" \
+    "$([[ "$OSTYPE" != darwin* ]] || echo asked)" "$(cat "$FAKE/state-asked" 2>/dev/null)"
   rm "$FAKE/session" "$FAKE/look"
 }
 
@@ -2055,10 +2058,30 @@ SESSION
   cat > "$FAKE/session" <<< "/usr/bin/find '$DEV' -flags +uchg -print > '$FAKE/locked'"
   launch SANDBOX_COPIES=on EXTRA_MOUNTS="$DEV/lib" restricted .. --copy 1
   is "locked: nothing in a folder of yours is, where your own git config would fail" "" "$(cat "$FAKE/locked")"
+  # Unless you want it (tests/test-mac-git-lock.sh). Then the copy's own files are none of those.
+  cat > "$FAKE/session" <<SESSION
+/usr/bin/find '$DEV' -flags +uchg -print | sed 's#^.*/dev/##' | LC_ALL=C sort | tr '\n' ' ' > '$FAKE/locked'
+cat '$HOME_DIR/.ai-containers/.git-locks'/[1-9]*/file | tr '\0' '\n' | sed -n 's#^/.*/home/##p' | LC_ALL=C sort | tr '\n' ' ' > '$FAKE/on-record'
+SESSION
+  was="lib/.git/commondir lib/.git/config lib/.git/config.worktree "
+  launch SANDBOX_COPIES=on SANDBOX_GIT_LOCK=on EXTRA_MOUNTS="$DEV/lib" restricted .. --copy 1
+  is "locked: with SANDBOX_GIT_LOCK=on they are there as well" "$was" "$(cat "$FAKE/locked")"
+  is "locked: and those alone are on record for it, none of the copy" "dev/${was// lib/ dev/lib}" "$(cat "$FAKE/on-record")"
+  is "locked: and nothing is afterwards" "0 " "$RC $(locks "$copy")$(/usr/bin/find "$DEV" -flags +uchg -print)"
   # Every way out of a launch.
   printf 'exit 125\n' > "$FAKE/session"
   launch SANDBOX_COPIES=on restricted .. --copy 1
   is "locked: docker fails: nothing is" "125 " "$RC $(locks "$copy")"
+  # docker run has returned, and the container goes on: somebody left it with Ctrl-P Ctrl-Q, or the client was
+  # ended. Or nobody can say whether it does.
+  printf ':\n' > "$FAKE/session"; : > "$FAKE/detached"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: the container goes on when docker run has returned: they still are" "0 $all" "$RC $(locks "$copy")"
+  rm "$FAKE/detached"; rm -f "$FAKE/state"
+  launch SANDBOX_COPIES=on restricted .. --copy 1
+  is "locked: and the next launch of the set takes them off" "0 " "$RC $(locks "$copy")$(ls "$recs/locked" 2>/dev/null)"
+  : > "$FAKE/hangs"; launch SANDBOX_COPIES=on restricted .. --copy 1; rm "$FAKE/hangs"
+  is "locked: docker does not say whether the container goes on: they still are" "0 $all" "$RC $(locks "$copy")"
   printf ': > "%s/running"; exec sleep 20\n' "$FAKE" > "$FAKE/session"
   for signal in HUP TERM; do for state in exited running; do
     if start running SANDBOX_COPIES=on restricted .. --copy 1; then
@@ -2106,6 +2129,11 @@ SESSION
   launch SANDBOX_COPIES=on restricted .. --copy 1
   is "locked: a disk that cannot: it starts all the same" "0 " "$RC $(locks "$copy")"
   says_once "locked: with one line on it" "NOTE: the settings of the copies could not all be locked on this disk ($copy/config: no such thing)."
+  # What is for your own folders does not do it for the copies: the next launch of the set would not know of it.
+  printf '%s\n' "/usr/bin/find '$copy' -flags +uchg -print > '$FAKE/locked'" > "$FAKE/session"
+  launch SANDBOX_COPIES=on SANDBOX_GIT_LOCK=on restricted .. --copy 1
+  is "locked: and SANDBOX_GIT_LOCK=on takes no file of a copy for one of yours" "0 " "$RC $(cat "$FAKE/locked")"
+  rm "$FAKE/session"
 }
 case_links_left() {
   # What the check after a session says of a link in a .git (tests/test-git-internals-ro-links.sh)
@@ -2512,6 +2540,7 @@ case_terminal_gone() {
   world
   in_the_launcher "_ro_files_restore() { : > '$FAKE/restoring'; sleep 20; }"
   if start restoring SANDBOX_COPIES=on restricted ..; then
+    rm -f "${FAKE:?}/state-asked"                          # on a Mac it was, once, for the locks
     signal INT; ends
     is "terminal_gone: a Ctrl-C once the container is over waits for none" "" "$(cat "$FAKE/state-asked" 2>/dev/null)$(held bookstore)"
   fi
