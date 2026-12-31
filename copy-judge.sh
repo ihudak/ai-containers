@@ -168,8 +168,8 @@ sake alone comes last.
 
 --made-with <file> has the list of settings and hooks that a launch puts over those of the copy
 (copy-make.sh's `mounts`): a path below .git a line. Each git directory on it has to be where it
-was, and there is no other one that git goes into by itself: none in .git/modules, and none that
-a submodule's .git leads to.
+was, there is no other one in .git, but for those of linked worktrees, and the .git of each
+submodule leads to one of them.
 
 --first stops early, without DONE, once something is unfinished: at what cannot be read; or
 after the rest of the same repository's operations, branches, stashes and commits, so that no
@@ -1422,15 +1422,17 @@ times() {
 # ── What the copy was made with ──────────────────────────────────────────────
 
 # git goes into a submodule by itself: with git status by the .git in its checkout, with a fetch by
-# the name of its git directory too. It goes by the settings that it finds there, and a launch has
-# its own ready for the ones on the list alone. PLACES has those: modules/lib/, by its path in .git.
+# the name of the submodule too, which is a path below .git/modules. It goes by the settings that it
+# finds there, and a launch has its own ready for the ones on the list alone. PLACES has those:
+# modules/lib/, by its path in .git.
 declare -A PLACES=()
 # made_with: reads the list, and looks whether they are there, each a folder behind folders, and
-# whether .git/modules has another. What a git directory of the list has a HEAD of its own in is its
-# logs, its refs and its linked worktrees, which go by its settings.
+# whether there is any other one in .git, wherever it lies: git takes a folder for one that has a
+# HEAD, and objects or a commondir. Only a linked worktree's is no other one, whose commondir leads
+# to a git directory of the list, or to the copy's own. A link to a folder counts as one more.
 made_with() {
-  local line way rest path part
-  local -a lines=() extra=()
+  local line way rest path place told=0
+  local -a lines=()
   [[ -f "$MADE_WITH" && ! -L "$MADE_WITH" ]] && { mapfile -t lines < "$MADE_WITH"; } 2>/dev/null && [[ " ${lines[*]} " == *' config '* ]] \
     || { unread . "which git directories the copy was made with is not on record"; return; }
   for line in "${lines[@]}"; do [[ "$line" != modules/*/config ]] || PLACES["/${line%config}"]=1; done
@@ -1441,29 +1443,44 @@ made_with() {
       [[ -d "$way" && ! -L "$way" ]] || { line="${line#/}"; unread . "$(shown ".git/${line%/}") is not where it was when the copy was made"; break; }
     done
   done
-  [[ -e "$ROOT/.git/modules" || -L "$ROOT/.git/modules" ]] || return 0
+  # Not in the copy's own objects: no name of a submodule leads there, and there can be many.
+  find "$ROOT/.git" -path "$ROOT/.git/objects" -prune -o \( -name HEAD -o -type l \) -print0 > "$TMP/heads" 2>/dev/null \
+    || unread . "which git directories are in .git could not be looked at"
   while IFS= read -r -d '' path; do
-    path="${path#"$ROOT/.git/"}"
-    [[ -z "${PLACES["/$path"]:-}" ]] || continue
-    for part in "${!PLACES[@]}"; do
-      [[ "/$path" == "$part"* ]] || continue
-      rest="/$path"; rest="${rest#"$part"}"
-      [[ ! "$rest" =~ ^(worktrees/[^/]+/)?((logs|refs)/.*)?$ ]] || continue 2
-    done
-    # Not what is in one of these once more, and no more than three: any number can be made.
-    for part in "${extra[@]}"; do [[ "$path" != "$part"* ]] || continue 2; done
-    (( ${#extra[@]} < 3 )) || break
-    extra+=("$path")
-    unread . "$(shown ".git/${path%/}") is a git directory that the copy was not made with"
-  done < <({ [[ ! -L "$ROOT/.git/modules" ]] || printf '%s\0' "$ROOT/.git/modules/HEAD"; find "$ROOT/.git/modules" -iname HEAD -print0 2>/dev/null; } \
-    | while IFS= read -r -d '' path; do printf '%s/\0' "${path%/*}"; done | LC_ALL=C sort -z)
+    if [[ -L "$path" && "${path##*/}" != HEAD ]]; then
+      [[ -d "$path" || ! -e "$path" ]] || continue
+      path="${path#"$ROOT/.git/"}" way="is a link to a folder, or to nothing"
+    else
+      way="${path%/*}/" path="${path#"$ROOT/.git/"}"
+      # A branch can be called objects: that is a file which nobody can run, and to git no objects.
+      [[ "$path" != HEAD && ( -d "${way}objects" || -x "${way}objects" || -L "${way}objects" || -e "${way}commondir" || -L "${way}commondir" ) ]] || continue
+      path="${path%/HEAD}"
+      [[ -z "${PLACES["/$path/"]:-}" ]] || continue
+      if [[ "$path" == worktrees/* || "$path" == */worktrees/* ]]; then
+        place="/${path%worktrees/*}"
+        [[ "${path##*worktrees/}" == */* || ( "$place" != / && -z "${PLACES["$place"]:-}" ) || -e "${way}objects" || -L "${way}objects" ]] \
+          || ! up_two "${way}commondir" || continue
+      fi
+      way="is a git directory that the copy was not made with"
+    fi
+    # Any number can be made.
+    told=$(( told + 1 )); (( told <= 3 )) || break
+    unread . "$(shown ".git/$path") $way"
+  done < <(LC_ALL=C sort -z "$TMP/heads")
 }
-# led_as_made <checkout> <path of a submodule in it>: whether git comes from there to one of them.
+# up_two <commondir>: whether it is what git writes for a linked worktree, byte for byte: ../.. and
+# the end of the line. git's own reading ends at a NUL, and a shell's passes over it.
+up_two() { [[ -f "$1" && ! -L "$1" && "$(od -An -v -tx1 -N 7 "$1" 2>/dev/null | tr -d ' \n')" == 2e2e2f2e2e0a ]]; }
+# led_as_made <checkout> <path of a submodule in it>: whether git comes from there to one of them. By
+# the very line that git writes, for the same reason.
 led_as_made() {
-  local at="$1/$2" gd="" where
+  local at="$1/$2" real="" gd="" where rest up=""
   [[ -e "$at/.git" || -L "$at/.git" ]] || return 0
-  if [[ -f "$at/.git" && ! -L "$at/.git" && ! -L "$at" ]] && git_dir_of "$at" gd && [[ "$gd" == "$ROOT/.git/"* && -n "${PLACES["/${gd#"$ROOT/.git/"}/"]:-}" ]]; then return 0; fi
   where_of "$at" where
+  if [[ -f "$at/.git" && ! -L "$at/.git" ]] && physical "$at" real && [[ "$real" == "$at" ]] && git_dir_of "$at" gd && [[ "$gd" == "$ROOT/.git/"* && -n "${PLACES["/${gd#"$ROOT/.git/"}/"]:-}" ]]; then
+    rest="$where/"; while [[ -n "$rest" ]]; do up+=../ rest="${rest#*/}"; done
+    ! printf 'gitdir: %s\n' "$up.git/${gd#"$ROOT/.git/"}" | cmp -s - "$at/.git" || return 0
+  fi
   unread "$where" "its .git does not lead to a git directory that the copy was made with"
 }
 

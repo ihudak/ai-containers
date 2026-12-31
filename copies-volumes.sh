@@ -269,13 +269,16 @@ n=0
 while IFS= read -r -d "" f; do
   way="${f%/.git}" way="${way#"$copy"/}" own=""
   if [[ -f "$f" && ! -L "$f" ]]; then
-    to="$(head -c 4096 "$f" | tr -d "\000")"; to="${to%%"$nl"*}" to="${to#gitdir: }"
+    to="$(head -c 4096 "$f" | tr -d "\000")"
+    # git ends at a NUL, and a shell passes over it.
+    [[ "$(head -c 4096 "$f" | tr -d "\000" | wc -c)" -eq "$(head -c 4096 "$f" | wc -c)" ]] || to=""
+    to="${to%%"$nl"*}" to="${to#gitdir: }"
     # As the container has it, or from the folder that it is in.
     ups=""; rest="$way/"; while [[ -n "$rest" ]]; do ups+=../ rest="${rest#*/}"; done
     case "$to" in "$at_place"/.git/*) to="${to#"$at_place"/.git/}" ;; "$ups".git/*) to="${to#"$ups".git/}" ;; *) to="" ;; esac
     if [[ "$to" =~ ^worktrees/[^/]+$ && "$to" != */. && "$to" != */.. ]]; then
       g="$copy/.git/$to"
-      [[ ! -d "$g" || -L "$g" || -L "$copy/.git/worktrees" || ! -f "$g/commondir" || -L "$g/commondir" || "$(head -c 64 "$g/commondir" | tr -d "\000")" != ../.. ]] || own=1
+      [[ ! -d "$g" || -L "$g" || -L "$copy/.git/worktrees" || ! -f "$g/commondir" || -L "$g/commondir" || "$(od -An -v -tx1 -N 7 "$g/commondir" | tr -d " \n")" != 2e2e2f2e2e0a ]] || own=1
     elif [[ "$to" == modules/* && "/$to/" != */../* ]]; then
       for place in "${places[@]}"; do [[ "$to/" != "$place" ]] || own=1; done
     fi

@@ -1163,6 +1163,25 @@ made_world made_folder; rm "$W/lib/.git"; cp -Rp "$W/.git/modules/lib" "$W/lib/.
 [[ "$RC" == 1 && "$OUT" == *$'WORK\tlib\tunread\tits .git does not lead'* ]] && pass "made_with: a folder .git in the submodule" || fail "made_with: a folder .git in the submodule: $RC $OUT"
 made_world made_new; git init -q --bare "$W/.git/modules/new"; as_made
 [[ "$RC" == 1 && "$OUT" == *'".git/modules/new" is a git directory that the copy was not made with'* && "$OUT" != *'modules/lib"'* ]] && pass "made_with: one that nothing leads to, which a fetch takes by its name" || fail "made_with: one that nothing leads to, which a fetch takes by its name: $RC $OUT"
+# The .git of a submodule is read as git reads it, or not at all: git ends at the first NUL.
+held() {   # <what> <words that are in the answer>
+  as_made; if [[ "$RC" == 1 && "$OUT" == *"$2"* ]]; then pass "made_with: $1"; else fail "made_with: $1: $RC $OUT"; fi
+}
+made_world made_nul; printf 'gitdir: ../.git/modul\0es/lib\n' > "$W/lib/.git"; cp -Rp "$W/.git/modules/lib" "$W/.git/modul"; held "a .git with a NUL in it" $'WORK\tlib\tunread\tits .git does not lead'
+made_world made_words; printf 'gitdir: ../.git/modules/lib\nmore\n' > "$W/lib/.git"; held "one with a second line" $'WORK\tlib\tunread\tits .git does not lead'
+# One that git takes by the name of a submodule can be anywhere in .git, also below what is no git directory.
+for at in kept modules/lib/logs/x modules/lib/refs/x logs/x refs/heads/x worktrees/x/modules/lib; do
+  made_world "made_at_${at//\//_}"; mkdir -p "$(dirname "$W/.git/$at")"; git init -q --bare "$W/.git/$at"; held "one more in .git/$at" "\".git/$at\" is a git directory that the copy was not made with"
+done
+made_world made_common; g "$W" worktree add -q --detach "$W/too"; printf 'too\n' >> "$W/.git/info/exclude"; as_made
+expect "made_with: a linked worktree of the repository" 'HEAD|.|main' 'HEAD|lib|main' 'HEAD|too|-' DONE
+for how in '../../../lib/.git' $'../..\nx'; do printf '%s\n' "$how" > "$W/.git/worktrees/too/commondir"; held "one whose commondir is not git's own (${how//$'\n'/ })" '".git/worktrees/too" is a git directory that the copy was not made with'; done
+printf '../..\0x\n' > "$W/.git/worktrees/too/commondir"; held "one whose commondir has a NUL in it" '".git/worktrees/too" is a git directory that the copy was not made with'
+made_world made_named; g "$W" branch objects; g "$W" push -q origin objects; g "$W" branch -D objects; g "$W" fetch -q; g "$W" remote set-head origin main; rm -f "$W/.git/refs/remotes/origin/objects"; as_made
+[[ "$OUT" != *'not made with'* ]] && pass "made_with: the HEAD of origin is none" || fail "made_with: the HEAD of origin is none: $OUT"
+made_world made_linked; git init -q --bare "$TMP/far.git"; ln -s "$TMP/far.git" "$W/.git/modules/far"; held "a link to one, which holds the set as every link does" $'WORK\t.\tlink\tmodules/far'
+if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: made_with: a folder that nobody may look into (running as root)\n'
+else made_world made_closed; mkdir "$W/.git/modules/shut"; chmod 0 "$W/.git/modules/shut"; held "a folder that nobody may look into" "which git directories are in .git could not be looked at"; chmod 700 "$W/.git/modules/shut"; fi
 made_world made_none; judge "$W" --made-with "$TMP/no-list"
 [[ "$RC" == 1 && "$OUT" == *'which git directories the copy was made with is not on record'* ]] && pass "made_with: without the list nobody can say" || fail "made_with: without the list nobody can say: $RC $OUT"
 
