@@ -869,7 +869,7 @@ else
     # When a folder was made tells it too, where the numbers are others inside, as on a Mac with Colima; and its
     # inode alone, where nothing else is the same, as with Docker Desktop there ("inode": with another device).
     born() { PATH="$SP/bin" stat -c %.9W "$1" 2>/dev/null; }
-    hows=("the one that was looked at|same|same|0|copied|||" "another one|same|1 2|94||another folder||" "one that nobody can tell|1 2|1 2|0|copied|||"
+    hows=("the one that was looked at|same|same|0|copied|||" "another one|same|1 2|94||another folder||" "another one, with the same inode on another disk|same|inode|94||another folder||" "one that nobody can tell|1 2|1 2|0|copied|||"
       "one that nobody can tell, with other times inside|1 2|1 2|0|copied||1.000000001|1.000000001" "  … with none for the source|1 2|1 2|0|copied||same|"
       "the one that was looked at, by its inode alone|inode|inode|0|copied|||" "another one, by its inode alone|inode|1 2|94||another folder||"
       "the one that was looked at, by its inode where such times are others inside|inode|inode|0|copied||1.000000001|1.000000001")
