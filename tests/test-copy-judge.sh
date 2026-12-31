@@ -1181,9 +1181,23 @@ made_world made_named; g "$W" branch objects; g "$W" push -q origin objects; g "
 [[ "$OUT" != *'not made with'* ]] && pass "made_with: the HEAD of origin is none" || fail "made_with: the HEAD of origin is none: $OUT"
 made_world made_linked; git init -q --bare "$TMP/far.git"; ln -s "$TMP/far.git" "$W/.git/modules/far"; held "a link to one, which holds the set as every link does" $'WORK\t.\tlink\tmodules/far'
 if [[ "$(id -u)" == 0 ]]; then printf 'SKIP: made_with: a folder that nobody may look into (running as root)\n'
-else made_world made_closed; mkdir "$W/.git/modules/shut"; chmod 0 "$W/.git/modules/shut"; held "a folder that nobody may look into" "which git directories are in .git could not be looked at"; chmod 700 "$W/.git/modules/shut"; fi
+else made_world made_closed; mkdir "$W/.git/modules/shut"; chmod 0 "$W/.git/modules/shut"; held "a folder that nobody may look into" "$([[ -n "${JUDGE_WALKED:-}" ]] && echo "not all of it could be searched" || echo "which git directories are in .git could not be looked at")"; chmod 700 "$W/.git/modules/shut"; fi
 made_world made_none; judge "$W" --made-with "$TMP/no-list"
 [[ "$RC" == 1 && "$OUT" == *'which git directories the copy was made with is not on record'* ]] && pass "made_with: without the list nobody can say" || fail "made_with: without the list nobody can say: $RC $OUT"
+# With the lists of a walk it goes by those, since each folder costs time through a Mac's mount.
+made_world made_walked; walk "$W"; git init -q --bare "$W/.git/modules/new"; judge "$W" --made-with "$TMP/made-with" --walked "$TMP/walk/0"
+expect "made_with: what came after the walk is in no list" 'HEAD|.|main' 'HEAD|lib|main' DONE
+walk "$W"; judge "$W" --made-with "$TMP/made-with" --walked "$TMP/walk/0" --first
+expect "made_with: by the list, and with --first before all else" 'WORK|.|unread|".git/modules/new" is a git directory that the copy was not made with'
+for at in modules/lib worktrees/x/modules/lib objects/x; do
+  made_world "walked_${at//\//_}"; [[ -d "$W/.git/$at" ]] || { mkdir -p "$(dirname "$W/.git/$at")"; git init -q --bare "$W/.git/$at"; }
+  as_made; own="$OUT"; walk "$W"; judge "$W" --made-with "$TMP/made-with" --walked "$TMP/walk/0"; is_same="$([[ "$OUT" == "$own" ]] && echo yes)"
+  [[ "$is_same" == yes ]] && pass "made_with: the list tells the same as a search ($at)" || fail "made_with: the list tells the same as a search ($at): $own / $OUT"
+done
+# Where the disk does not tell letters apart, git finds a HEAD that is called head.
+made_world made_letters; git init -q --bare "$W/.git/modules/new"; mv "$W/.git/modules/new/HEAD" "$W/.git/modules/new/head"; walk "$W"; judge "$W" --made-with "$TMP/made-with" --walked "$TMP/walk/0"
+if [[ -e "$W/.git/modules/new/HEAD" ]]; then [[ "$OUT" == *'".git/modules/new" is a git directory that the copy was not made with'* ]]; else [[ "$RC" == 0 ]]; fi \
+  && pass "made_with: a HEAD in other letters is one where git takes it for one" || fail "made_with: a HEAD in other letters is one where git takes it for one: $RC $OUT"
 
 # A submodule that moved is compared with the commit on record, however it was put
 # there, and counts once.

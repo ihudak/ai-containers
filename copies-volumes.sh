@@ -323,7 +323,7 @@ while IFS= read -r -d "" f; do
 done < <(find "$copy/.git" -path "$copy/.git/objects" -prune -o -path "*/rebase-merge/git-rebase-todo" -print0 2>/dev/null | LC_ALL=C sort -z)
 (( n <= 3 )) || printf "todos %s\n" "$(( n - 3 ))"
 # Which git directories are in .git besides those: by the rule of copy-judge.sh, whose words these are.
-declare -A PLACES=(); ROOT="$copy" MADE_WITH="$side/mounts" TMP="${TMPDIR:-/tmp}"
+declare -A PLACES=(); ROOT="$copy" MADE_WITH="$side/mounts" TMP="${TMPDIR:-/tmp}" WALKED=""
 unread() { printf "odd %s\n" "${2//"$nl"/?}"; }
 made_with
 # changed <git directory>: whether its HEAD, its settings or its hooks are newer than the copy.
@@ -385,7 +385,7 @@ _copies_volume_look() {
   if [[ -n "${3:-}" ]]; then
     typed="$(_copies_enter 2>/dev/null && awk '/^(typed|yes_or_no|plain)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' ./copy-make.sh)" || typed=""
   else
-    judge="$(_copies_enter 2>/dev/null && awk '/^(made_with|up_two|shown)\(\) \{/ { on = 1 } on { print } /^}/ || (on && /^[a-z_]+\(\) \{.* \}$/) { on = 0 }' ./copy-judge.sh)" || judge=""
+    judge="$(_copies_made_rule)" || judge=""
     ! _copies_read "$COPIES_PROJECT/.sets/$1/made.$2" || ! _copies_is_moment "$_copies_text" || since="${_copies_text%%.*}"
   fi
   docker_bind binds "$side" /side ro "The folder for the settings" || { _copies_text="docker cannot be given $side"; return 2; }
@@ -424,7 +424,7 @@ _copies_say_odd() {
     _copies_say "a rebase${branch:+ of $branch} is stopped in the copy of $2 in set $1, and its list has $text, which git rebase --continue in the container runs. Look at $one first: $where. git rebase --abort there runs none, and puts ${branch:-the branch} back to where it was"
   done
   (( _copies_todo_more == 0 )) || _copies_say "and $_copies_todo_more more of such a rebase: look for git-rebase-todo below .git"
-  for one in "${_copies_added_gits[@]}"; do _copies_say "in the copy of $2 in set $1, $one. git can go by settings and hooks there that a container has written, also by itself, as when it fetches"; done
+  _copies_say_added "$1" "$2" "${_copies_added_gits[@]}"
   (( ${#_copies_odd[@]} > 0 )) || return 0
   printf -v text '%s, ' "${_copies_odd[@]}"; text="${text%, }"; (( _copies_odd_more == 0 )) || text+=", and $_copies_odd_more more"
   _copies_say "in the copy of $2 in set $1 there are folders that a container has made, or git there has written anew, and git goes by other settings than the copy's in: $text"

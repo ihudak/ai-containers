@@ -149,7 +149,8 @@ look() {
             for a in "$from"/*.own; do [[ ! -d "$a" ]] || mkdir "$vm/walked/${a##*/}"; done
             for a in "$from"/*.found "$from"/*.later; do
               [[ ! -e "$a" ]] || tr '\n\000' '\001\n' < "$a" | sed "s|^\\(END \\([0-9.]* \\)\\{0,1\\}\\)/workspace/|\\1$vm/workspace/|" | tr '\n\001' '\000\n' > "$vm/walked/${a##*/}"
-            done ;;
+            done
+            for a in "$from"/*.made; do [[ ! -e "$a" ]] || cp "$a" "$vm/walked/"; done ;;
           /walked/*.own) cp -Rp "$from/." "$vm$to/" || exit 125 ;;
           # One in another is at a folder that is there, and hides it.
           /workspace/*/*) [[ -d "$vm$to" ]] || bad "a look with a mount at no folder: $to"; rm -rf "${vm:?}$to"; cp -Rp "$from" "$vm$to" || exit 125 ;;

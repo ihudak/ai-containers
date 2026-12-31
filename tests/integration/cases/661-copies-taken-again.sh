@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# summary:  a set of copies with a commit nobody pushed is left alone, --copy goes back to it, and once its work is merged the next launch takes it, brought up to date
+# summary:  a set of copies with a commit nobody pushed, or with a submodule that an agent added, is left alone, --copy goes back to it, and once that is done with the next launch takes it, brought up to date
 # tags:     mounts fast
 # requires: docker launcher
 # timeout:  900
@@ -16,12 +16,17 @@
 # to finish; and the launch after, which gets it as new. A wrong answer at the second
 # launch is what costs somebody a commit.
 #
-# Mutation 661 demonstrates this case failing.
+# Then the same set with a submodule that the copy was not made with. Its settings and hooks are
+# what the agent left there, and git goes by them, so no other container gets the set by itself.
+# An agent adds it here as docs/container-copies.md says it, and takes it away as that page says: in
+# the same container, since a later one has those settings and hooks read-only.
+#
+# The two mutations 661 demonstrate this case failing.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/../lib-copies.sh"
 export IT_SETTLE=180
 
-copies_world shop || it_finish
+copies_world shop parts || it_finish
 export SANDBOX_COPIES=on
 copies_keep_trees shop
 enter() {  # <arguments after the project>… → $cid, $n
@@ -75,6 +80,37 @@ assert_said "$IT_LAUNCH_OUT" "COPIES: shop-1 was brought up to date: 2 new commi
 assert_same "it stands at the remote's new tip" "$tip" "$(head_now)"
 assert_same "with nothing changed in it" "" "$(agent_git "$cid" shop-1 "status --porcelain" 2>&1)"
 assert_agent_reads "$cid" /workspace/shop-1/cart.txt cart
+launcher_leave "$cid" || it_finish
+
+# ── A submodule that the copy was not made with ───────────────────────────────
+{
+  git -C "$CW/colleague/shop" pull -q origin main && git -C "$CW/colleague/shop" -c protocol.file.allow=always submodule --quiet add "$CW/origins/parts.git" parts \
+    && git -C "$CW/colleague/shop" commit -qm "a submodule" && git -C "$CW/colleague/shop" push -q origin main
+} >"$CW/setup.log" 2>&1 || { fail "a submodule comes in at the remote"; sed 's/^/     /' "$CW/setup.log"; it_finish; }
+added='".git/modules/parts" is a git directory that the copy was not made with'
+gets="-c protocol.file.allow=always -c submodule.parts.url=/workspace/origins/parts.git submodule --quiet update parts"
+enter
+assert_same "the set without the submodule is handed out" 1 "$n"
+does "the agent checks it out" "$gets"
+assert_agent_reads "$cid" /workspace/shop-1/parts/README "the parts"
+does "and takes it away again" "submodule --quiet deinit -f parts && rm -rf .git/modules/parts"
+launcher_leave "$cid" || it_finish
+assert_not_said "$IT_LAUNCH_ERR" "was not made with" "on leaving, nothing of it is left to name"
+enter
+assert_same "so the next launch has the set again" 1 "$n"
+does "this agent checks it out as well, and leaves it there" "$gets"
+launcher_leave "$cid" || it_finish
+assert_said "$IT_LAUNCH_ERR" "COPIES: set 1 could not be checked (shop: not checked: $added" "on leaving, the launcher names it"
+assert_said "$IT_LAUNCH_ERR" "COPIES: a container has added that git directory. Once all in set 1 is pushed, this removes the set: ./copies.sh rm 1" "and says what can be done"
+enter
+assert_same "the next launch is not handed the set with the submodule" 2 "$n"
+assert_said "$IT_LAUNCH_ERR" "COPIES: set 1 could not be checked (shop: not checked: $added" "it says so, and why"
+launcher_leave "$cid" || it_finish
+enter --copy 1
+assert_same "--copy 1 has it all the same" 1 "$n"
+assert_said "$IT_LAUNCH_ERR" "in set 1, $added" "and the launch names what was added"
+does "git works in the submodule" "-C parts log -1 --format=%s"
+assert_same "whose settings and hooks this container cannot change" "no no" "$(agent_exec "$cid" "cd /workspace/shop-1/.git/modules/parts; { echo x >> config; } 2>/dev/null && printf 'yes ' || printf 'no '; { echo x > hooks/pre-commit; } 2>/dev/null && echo yes || echo no")"
 launcher_leave "$cid"
 
 assert_originals_unchanged shop
