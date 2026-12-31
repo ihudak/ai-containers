@@ -525,7 +525,7 @@ verify_launcher_mounts() {
   got="$(stat -c '%d:%i' /run/ai-launcher 2>/dev/null || true)"
   if [[ "$got" == "$AI_LAUNCHER_ANCHOR" ]]; then by="numbers"
   elif [[ -r /run/ai-launcher/times ]]; then
-    IFS= read -r -d '' want < /run/ai-launcher/times || want=""
+    LC_ALL=C IFS= read -r -d '' want < /run/ai-launcher/times || want=""
     got="$(LC_ALL=C stat -c '%.9Z' /run/ai-launcher/manifest 2>/dev/null || true)"
     if [[ "$want" =~ ^[1-9][0-9]*\.[0-9]{9}$ && "$got" == "$want" ]]; then by="times"; fi
   fi
@@ -535,13 +535,13 @@ verify_launcher_mounts() {
     return 0
   fi
   {
-  [[ "$by" == numbers ]] || IFS= read -r -d '' want   # the manifest's own, which held
+  [[ "$by" == numbers ]] || LC_ALL=C IFS= read -r -d '' want   # the manifest's own, which held
   while :; do
     if [[ "$by" == numbers ]]; then
-      IFS= read -r -d '' dev && IFS= read -r -d '' ino && IFS= read -r -d '' dst || break
+      LC_ALL=C IFS= read -r -d '' dev && LC_ALL=C IFS= read -r -d '' ino && LC_ALL=C IFS= read -r -d '' dst || break
       want="$dev:$ino"; got="$(stat -c '%d:%i' "$dst" 2>/dev/null || true)"
     else
-      IFS= read -r -d '' when && IFS= read -r -d '' things && IFS= read -r -d '' dst || break
+      LC_ALL=C IFS= read -r -d '' when && LC_ALL=C IFS= read -r -d '' things && LC_ALL=C IFS= read -r -d '' dst || break
       if [[ "$when$things" == -- ]]; then untold=$((untold + 1)); continue; fi
       want="last changed at $when"
       for again in 1 ""; do
