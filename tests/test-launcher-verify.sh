@@ -190,6 +190,8 @@ times_case() {
     stat() {
       [[ "$2" == %d:%i || "${LC_ALL:-}" == C ]] || : > "$TMP/locale"
       # LATE: what is seen of this one at the first look is from before its last change.
+      # GONE: this one is there when it is asked for its time, and not any more when for its number.
+      [[ "$2" != %d:%i || "${!#}" != "${GONE:-}" ]] || return 1
       if [[ "${!#}" == "${LATE:-}" && ! -e "$TMP/late" ]]; then : > "$TMP/late"; printf 'last changed at 1.000000001\n'
       else command stat "$@"; fi
     }
@@ -266,10 +268,12 @@ else
   out="$(times_case "$listed" "$(later "$empty")" mounts "$B/empty")"; by_number "  … and one that is as empty" "$B/empty" "$(ino_of "$B/two")" "$(ino_of "$B/empty")"
   numbered 77 "$(ino_of "$B/one")" "$B/one"
   out="$(times_case "$listed" "$(later "$one")" - "$B/one")"; refuses "with the right number, but another time: refused as before" "$B/one"
+  out="$(GONE="$B/one" times_case "$listed" "$one" "$things" "$B/one")"; by_number "one that is gone before it can be asked for its number: refused, and not without a word" "$B/one" "$(ino_of "$B/one")" ""
   # A single file by its number only where that of the manifest arrives, too.
   numbered 77 "$(ino_of "$B/two")" "$B/file"
   out="$(times_case "$listed" "$file" - "$B/file")"; by_number "another file with the same time" "$B/file" "$(ino_of "$B/two")" "$(ino_of "$B/file")"
   for k in "" "1$LIST"; do out="$(LIST="$k" times_case "$listed" "$file" - "$B/file")"; passes "with the number of another file, where that of the manifest is $([[ -n "$k" ]] && echo another one in here || echo not told)"; done
+  out="$(GONE="$RUN/manifest" times_case "$listed" "$file" - "$B/file")"; passes "  … or cannot be asked for"
   numbered 77 "$(ino_of "$B/two")" "$B/one"
   out="$(LIST="" times_case "$listed" "$one" "$things" "$B/one")"; by_number "  … but a folder is refused there" "$B/one" "$(ino_of "$B/two")" "$(ino_of "$B/one")"
   # Where no time was to be had, the number decides alone.
