@@ -51,7 +51,7 @@ The file is locked. The launcher does that while a container has the folder, if 
 - `git push -u` has pushed. Only the link between your branch and the one on the server is missing. Make it later: `git branch -u origin/<branch>`.
 - `git branch -d` has deleted the branch. A few lines about it stay in `.git/config`, and do no harm.
 
-**If no container has it,** a launch was killed before it could take the lock off, for example because your Mac went off. Start a container, in any project. Each launch takes off the locks that nobody needs any more. It asks Docker whether the old container still runs. If Docker does not answer, the lock stays, and the next launch asks again.
+**If no container has it,** a launch was killed before it could take the lock off, for example because your Mac went off. Or you left a container with Ctrl-P Ctrl-Q, and it ended later. Start a container, in any project. Each launch takes off the locks that nobody needs any more. It asks Docker whether the old container still runs. If Docker does not answer, the lock stays, and the next launch asks again.
 
 **To take the lock off by hand,** go to the folder, and look what is locked:
 
@@ -79,6 +79,7 @@ A launch can also say:
 | The message says | What it means | What to do |
 |---|---|---|
 | `git's settings could not all be locked` (a `NOTE:`) | Some of the files are not locked, and the reason stands in brackets. Often the disk does not know such locks. The container runs, and there it is as without `SANDBOX_GIT_LOCK=on`. | Run no git in these folders on your computer before the container has ended. |
+| `git's settings stay locked in ...`, and then `is in the Docker ..., and another one answers here` (a `NOTE:`) | You have changed from one Docker to another since then, for example from Colima to Docker Desktop. The one that answers now cannot say whether the old container still runs, so the lock stays. Each launch says this. | If that container has ended, run the command in the message. Or change back to the other Docker, and start a container: that launch takes the lock off. |
 | `a launch had locked these files of git, and now it cannot take the lock off` | Most often, you moved the folder while the files were locked. The launcher does not search for it. This is said once. | Go to where the folder is now, and take the lock off by hand, as above. If the folder is gone: nothing. |
 
 ## Linux hosts with SELinux (openSUSE, Fedora)

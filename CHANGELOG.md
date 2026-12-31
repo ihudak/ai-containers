@@ -53,7 +53,8 @@ directory.
   off unless you write the line into `sandbox.local.env`. If a launch is killed, the
   next one takes its locks off. On Linux it does nothing. Run
   `./sync-to-projects.sh` to have it. See `docs/security.md`, *Git on your machine,
-  while a container runs*, and `docs/troubleshooting.md`.
+  while a container runs*, and `docs/troubleshooting.md`. Case `467-mac-git-lock`
+  covers it, on a Mac.
 - **`./claude-permission-fix.sh` shows which container groups have the permission fix,
   and applies or revokes it.** Claude Code asks for permission in a container even with
   `--dangerously-skip-permissions`, and the documented workaround is a hook in a group's
@@ -207,6 +208,10 @@ directory.
 
 ### Fixed
 
+- **On a Mac, the settings of a copy stay locked if you leave its container with Ctrl-P
+  Ctrl-Q.** The container goes on then, but the launcher took the locks off, as if it had
+  ended. Now it asks Docker first. The next launch of this set takes them off. This is in
+  no release.
 - **Removing a set of container copies no longer fails by chance.** Once in some thousand
   times `./project.sh rm`, `./project.sh gc` or `./copies.sh rm` said `whether set 3 has
   changed since it was listed cannot be told, so nothing is removed: the list of it is
