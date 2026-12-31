@@ -45,6 +45,8 @@ printf '%s\n' "\$*" >> "$TMP/docker-calls.txt"
 # A working copy's seeding run (--entrypoint bash): FAKE_SEED_FAIL makes it fail,
 # FAKE_SEED_TERM kills the launcher while it runs (LNCH-31).
 if [[ "\$1" == "run" && "\$*" == *"--entrypoint bash"* ]]; then
+  # What is claimed of the base volume meanwhile (sandbox-common.sh: repo_base_claim()).
+  find "\$HOME/.ai-containers/.bases" -type f 2>/dev/null | sed 's|.*/.bases/||; s|[0-9]*\$||' > "$TMP/claimed"
   [[ -n "\${FAKE_SEED_FAIL:-}" ]] && exit 125
   if [[ -n "\${FAKE_SEED_TERM:-}" ]]; then kill -TERM "\$PPID"; sleep 0.3; exit 143; fi
   # FAKE_SEED_HANG: a copy that goes on after the launcher is told to stop.
@@ -52,7 +54,13 @@ if [[ "\$1" == "run" && "\$*" == *"--entrypoint bash"* ]]; then
 fi
 if [[ "\$1" == "run" ]]; then shift; printf '%s\n' "\$@" > "$CAPTURE"; exit 0; fi
 # The daemon's id, which a seeding record is kept under (FAKE_DAEMON_ID).
-if [[ "\$1" == info && "\$*" == *'{{.ID}}'* ]]; then printf '%s\n' "\${FAKE_DAEMON_ID:-}"; exit 0; fi
+if [[ "\$1" == info && "\$*" == *'{{.ID}}'* ]]; then printf '%s\n' "\${FAKE_DAEMON_ID:-daemon0}"; exit 0; fi
+# What runs: <label> <name> a line. FAKE_NO_PS makes a daemon that does not say.
+if [[ "\$1" == ps ]]; then
+  [[ -z "\${FAKE_NO_PS:-}" ]] || exit 1
+  for a in "\$@"; do case "\$a" in label=*) grep -F "\${a#label=} " "$TMP/running" 2>/dev/null | cut -d' ' -f2 ;; esac; done
+  exit 0
+fi
 # The project image is there unless FAKE_NO_IMAGE.
 if [[ "\$1 \$2" == "image inspect" ]]; then [[ -z "\${FAKE_NO_IMAGE:-}" ]]; exit; fi
 # Volume queries succeed with no output: a registered repo's volume counts as
@@ -92,6 +100,10 @@ if [[ "\$1" == "volume" ]]; then
   fi
   [[ "\$2" == create ]] && : > "$TMP/made-\$vol"
   [[ "\$2" == rm ]] && rm -f "$TMP/made-\$vol"
+  # FAKE_BASE_GOES: ./repo.sh rm removes the base just before this launch claims it.
+  if [[ "\$2" == inspect && -n "\${FAKE_BASE_GOES:-}" && -n "\$(find "\$HOME/.ai-containers/.bases" -path "*/\$vol/copying.*" 2>/dev/null)" ]]; then
+    echo "Error response from daemon: get \$vol: no such volume" >&2; exit 1
+  fi
   # FAKE_VOL_MISSING: no base volume either (a registered repo whose volume is gone).
   if [[ "\$2" == inspect && -n "\${FAKE_VOL_MISSING:-}" ]]; then
     echo "Error response from daemon: get \$vol: no such volume" >&2; exit 1
@@ -702,8 +714,8 @@ seeded ok \
 # only once the copy has finished (review of the LNCH-31 fix): a launcher killed
 # with no chance to clean up (SIGKILL, the VM stopped) left a volume the next
 # launch mounted as seeded.
-wc31="$(grep -o '^volume create .*' "$TMP/docker-calls.txt" | awk '{print $NF}')"; rec31="$HOME/.ai-containers/.seeding/unknown/$wc31"
-[[ -n "$wc31" && ! -e "$rec31" && -d "$HOME/.ai-containers/.seeding/unknown" ]] \
+wc31="$(grep -o '^volume create .*' "$TMP/docker-calls.txt" | awk '{print $NF}')"; rec31="$HOME/.ai-containers/.seeding/daemon0/$wc31"
+[[ -n "$wc31" && ! -e "$rec31" && -d "$HOME/.ai-containers/.seeding/daemon0" ]] \
   && pass "LNCH-31 a seeding that finishes leaves no record" || fail "LNCH-31 a record left after a finished seeding ($wc31)"
 # A record whose launcher is gone: the volume was never mounted, so it is
 # removed and seeded again.
@@ -784,7 +796,43 @@ FAKE_WC_MISSING=1 FAKE_SEED_HANG=1 FAKE_LABELS="ai-containers-repo-good13=good13
   && grep -qx "volume rm $wc31" "$TMP/docker-calls.txt" \
   && pass "LNCH-31 a copy that goes on after the launcher stops is ended, and its working copy removed" \
   || fail "LNCH-31 a copy that goes on (rc=$RC; $(( SECONDS - t31 )) s; $(grep -E '^(volume|rm)' "$TMP/docker-calls.txt" | tr '\n' ';'))"
-unset -f seeded docker_rm_made
+# Whoever fills a working copy claims the base volume first, as whoever copies from it for a set:
+# ./repo.sh sync and reset write to it, and a copy made meanwhile would be half of the old and half
+# of the new (sandbox-common.sh: repo_base_claim()).
+base31=ai-containers-repo-good13; claims31="$HOME/.ai-containers/.bases/daemon0/$base31"
+claims_left() { find "$HOME/.ai-containers/.bases" -type f 2>/dev/null | paste -sd ' ' -; }
+fills() { docker_rm_made; : > "$CAPTURE"; : > "$TMP/docker-calls.txt"; rm -f "$TMP/claimed"; FAKE_WC_MISSING=1 FAKE_LABELS="$base31=good13" run_sandbox "$TMP/app"; }
+seed_run() { grep -- '--entrypoint bash' "$TMP/docker-calls.txt"; }
+fills
+[[ "$RC" -eq 0 && "$(cat "$TMP/claimed")" == "daemon0/$base31/copying." && -z "$(claims_left)" ]] \
+  && pass "a working copy is filled under a claim on the base volume, which is given back" \
+  || fail "a working copy is filled under a claim (rc=$RC; claimed: $(cat "$TMP/claimed" 2>&1); left: $(claims_left))"
+[[ "$(seed_run)" == *"--label ai-containers.base-copying=$base31 "* ]] \
+  && pass "  … by a container that says so, for who looks once the launcher is gone" || fail "  … its container has no such label: $(seed_run | cut -c1-300)"
+for how in FAKE_SEED_FAIL FAKE_SEED_TERM FAKE_SEED_HANG; do
+  export "$how=1"; fills; unset "$how"
+  [[ "$RC" -ne 0 && "$(cat "$TMP/claimed")" == "daemon0/$base31/copying." && -z "$(claims_left)" ]] \
+    && pass "  … and where that ends early [$how]" || fail "  … and where that ends early [$how] (rc=$RC; claimed: $(cat "$TMP/claimed" 2>&1); left: $(claims_left))"
+done
+nothing_made() { [[ "$RC" -ne 0 && ! -s "$CAPTURE" && ! -e "$rec31" ]] && ! grep -qE '^volume (rm|create)|--entrypoint bash' "$TMP/docker-calls.txt"; }
+mkdir -p "$claims31"; printf '%s\n' "$me31" > "$claims31/writing.$$"; fills
+nothing_made && grep -qF "repo 'good13' cannot be copied now: ./repo.sh is writing to it (process $$)" "$ERR" && [[ "$(claims_left)" == "$claims31/writing.$$" ]] \
+  && pass "while ./repo.sh writes to the base nothing is copied from it, nothing is left, and it is said who is at it" \
+  || fail "while ./repo.sh writes to the base (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '); $(claims_left))"
+rm -f "$claims31/writing.$$"
+echo "ai-containers.base-writing=$base31 helper-7" > "$TMP/running"; fills; rm -f "$TMP/running"
+nothing_made && grep -qF 'the container helper-7 is writing to it' "$ERR" && [[ -z "$(claims_left)" ]] \
+  && pass "  … nor while a container of another home does" || fail "  … while a container writes (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '))"
+printf '%s\n' "$me31" > "$claims31/copying.$$"; fills
+[[ "$RC" -eq 0 ]] && grep -q "^$wc31:/workspace/good13\$" "$CAPTURE" && pass "  … but two may copy at once" || fail "  … two that copy (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '))"
+rm -f "$claims31/copying.$$"
+export FAKE_NO_PS=1; fills; unset FAKE_NO_PS
+nothing_made && grep -qF 'docker does not say what runs' "$ERR" && pass "  … and where nobody can tell, nothing is copied" || fail "  … where nobody can tell (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '))"
+export FAKE_BASE_GOES=1; fills; unset FAKE_BASE_GOES
+nothing_made && grep -qF "the volume of repo 'good13', $base31, is not there any more" "$ERR" && [[ -z "$(claims_left)" ]] \
+  && pass "a base that ./repo.sh rm removed just before: docker is not left to make an empty one of its name" \
+  || fail "a base that goes just before (rc=$RC; $(head -2 "$ERR" | tr '\n' ' '))"
+unset -f seeded docker_rm_made claims_left fills seed_run nothing_made
 # A repo whose name is a mode keeps the mode written (bugs review LNCH-34): "no
 # mode given" was told by the mode equalling the name, so `rw:rw` mounted :ro and
 # `@rw` was refused as a read-only working directory.
