@@ -547,6 +547,7 @@ _copies_repo_make() {
   said="$(( ${SANDBOX_COPIES_MINUTES:-60} * 60 + 300 ))"
   _copies_box "$said" "${marks[@]}" --label "ai-containers.base-copying=$base" --user "$_copies_user" ${SANDBOX_COPIES_MINUTES:+-e "SANDBOX_COPIES_MINUTES=$SANDBOX_COPIES_MINUTES"} \
     -v "$base:/@$repo:ro" -v "$COPIES_VOLUME:/copy" "${binds[@]}" || { _copies_error "$at cannot be copied: $_copies_text"; return 1; }
+  repo_base_still "$base" || { _copies_error "what kept others from the volume of $at meanwhile has ended, as where docker was started anew, so it is not copied. Launch again"; _copies_box_name=""; return 1; }
   copies_run "$(( said + 30 ))" "${_copies_boxed[@]}" bash /engine/copy-make.sh "/@$repo" /copy --for-container=/side "${flags[@]}" || rc=$?
   (( rc != 124 )) || _copies_unbox
   _copies_box_name=""

@@ -19,26 +19,33 @@ source "$REPO_DIR/tests/portability.sh"
 TMP="$(mktemp -d)" || { printf 'SCAFFOLD-FAILED: mktemp -d\n'; exit 1; }
 TMP="$(cd "$TMP" && pwd -P)"; TMP_OWNER="$BASHPID"
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && { kill $(cat "$TMP"/*.pid 2>/dev/null) 2>/dev/null; rm -rf "$TMP"; }' EXIT
-export HOME="$TMP/home" ENGINE_DIR TMP; mkdir -p "$HOME" "$TMP/bin"
+export HOME="$TMP/home" ENGINE_DIR TMP FAKE_CLAIMS="$TMP/claims" LIB="$REPO_DIR/tests/lib-fake-claim.sh"; mkdir -p "$HOME" "$TMP/bin" "$FAKE_CLAIMS"
+# shellcheck source=lib-fake-claim.sh
+source "$LIB"
 unset REPO_VOLUME_PREFIX DOCKER_HOST
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$LIB"; fake_claim "$@"
 case "$1" in
+  image) [[ -e "$TMP/no-image" ]] && exit 1; [[ "$3" == ai-containers-seed ]] ;;
   info) [[ ! -e "$TMP/no-info" ]] || exit 1; cat "$TMP/daemon" ;;
+  rm) printf '%s\n' "$*" >> "$TMP/removed"; [[ ! -e "$FAKE_CLAIMS/.stubborn" ]] || exec sleep 20 ;;       # a docker that does not answer any more
   ps)
     [[ ! -e "$TMP/no-ps" ]] || exit 1
     # The other one begins now, once.
     if [[ -s "$TMP/at-ps" ]]; then mv "$TMP/at-ps" "$TMP/at-ps.now"; bash "$TMP/at-ps.now"; fi
-    for a in "$@"; do case "$a" in label=*) grep -F "${a#label=} " "$TMP/running" 2>/dev/null | cut -d' ' -f2 ;; esac; done ;;
+    cat "$TMP/running" ;;
 esac
-exit 0
+exit
 FAKE
 chmod +x "$TMP/bin/docker"; export PATH="$TMP/bin:$PATH"
 echo DAEMON:ONE > "$TMP/daemon"; : > "$TMP/running"
 # one <name> <volume> <what> [hold]: a process of its own that claims; with hold it stays until it is told to go.
 cat > "$TMP/one.sh" <<'E1'
+set -euo pipefail
 source "$ENGINE_DIR/sandbox-common.sh"
-rc=0; repo_base_claim "$2" "$3" || rc=$?
+without=""; [[ "${4:-}" != --without ]] || without=--without
+rc=0; repo_base_claim "$2" "$3" $without || rc=$?
 printf '%s|%s' "$rc" "$BASE_HOLDER" > "$TMP/$1.said"
 [[ "${4:-}" == hold ]] || { repo_base_release "$2"; exit 0; }
 echo "$$" > "$TMP/$1.pid"; while [[ -e "$TMP/$1.pid" ]]; do sleep 0.05; done; repo_base_release "$2"; : > "$TMP/$1.gone"
@@ -66,7 +73,7 @@ hold a "$V" writing
 one b "$V" copying; [[ "$(said b)" == '1|'*writing* ]] && pass "nobody copies while one writes" || fail "nobody copies while one writes — got $(said b)"
 one b "$V" writing; [[ "$(said b)" == '1|'* ]] && pass "and whoever writes is alone" || fail "whoever writes is alone — got $(said b)"
 echo DAEMON:TWO > "$TMP/daemon"
-one b "$V" copying; check "a volume of that name in another Docker is another volume" "0|" "$(said b)"
+FAKE_CLAIMS="$TMP/claims-2" one b "$V" copying; check "a volume of that name in another Docker is another volume" "0|" "$(said b)"
 echo DAEMON:ONE > "$TMP/daemon"
 kill -KILL "$(cat "$TMP/a.pid")"; rm -f "$TMP/a.pid"; wait 2>/dev/null
 one b "$V" copying; check "the record of a process that was killed counts for nothing" "0|" "$(said b)"
@@ -89,9 +96,9 @@ mkdir -p "$HOME/.ai-containers/.bases/DAEMON:ONE/$V"; printf '%s 1\n' "$$" > "$H
 one b "$V" copying; check "the number of a process that is gone, which another one has now, counts for nothing, and the record goes" "0| 0" "$(said b) $(left)"
 
 # Its container can live on.
-echo "ai-containers.base-writing=$V helper-7" > "$TMP/running"
-one b "$V" copying; [[ "$(said b)" == '1|'*helper-7* ]] && pass "a container that still writes counts, and is named" || fail "a container that still writes counts — got $(said b)"
-echo "ai-containers.base-copying=$V helper-8" > "$TMP/running"
+echo "helper-7|$V||3 hours ago" > "$TMP/running"
+one b "$V" copying; [[ "$(said b)" == '1|the container helper-7 is writing to it, which began 3 hours ago' ]] && pass "a container that still writes counts, and is named" || fail "a container that still writes counts — got $(said b)"
+echo "helper-8||$V|" > "$TMP/running"
 one b "$V" copying; check "one that still copies keeps nobody from copying" "0|" "$(said b)"
 one b "$V" writing; [[ "$(said b)" == '1|'*helper-8* ]] && pass "  … but from writing" || fail "one that still copies keeps others from writing — got $(said b)"
 : > "$TMP/running"
@@ -125,11 +132,102 @@ one a "$V" copying; [[ "$(said a)" == '2|'* ]] && pass "nothing can be recorded:
 rm -f "$HOME/.ai-containers"
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; echo "$?"; repo_base_claim "$V" writing; echo "$? $(left)"; repo_base_release "$V"; echo "$? $(left)" ) > "$TMP/both" 2>&1
 check "one process does not copy and write at once: the second is refused, the first stays on record until it is released" "0 2 1 0 0" "$(tr '\n' ' ' < "$TMP/both" | sed 's/ $//')"
-( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; repo_base_claim other writing; echo "$? $(left)"; repo_base_release --all; echo "$? $(left)"; repo_base_release --all; echo "$?" ) > "$TMP/all" 2>&1
+( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying; repo_base_claim other writing; echo "$? $(left)"; both="$(fake_claims | wc -l | tr -d ' ')"; repo_base_release other; echo "$both $(fake_claims | wc -l | tr -d ' ')" | tr -d '\n' > "$TMP/pair"; repo_base_claim other writing; repo_base_release --all; echo "$? $(left)"; repo_base_release --all; echo "$?" ) > "$TMP/all" 2>&1
 check "--all gives back every one, and is no error where there is none" "0 2 0 0 0" "$(tr '\n' ' ' < "$TMP/all" | sed 's/ $//')"
+check "  … nor has bash a word to say of two at once, each with a container of its own" "2 1" "$(cat "$TMP/pair")"
 check "nobody else can look into the records" 700 "$(p_stat_mode "$HOME/.ai-containers/.bases")"
 ( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_release nobody; echo "$?"; repo_base_claim "$V" copying; repo_base_claim "$V" copying; echo "$?"; repo_base_release "$V"; repo_base_release "$V"; echo "$?" ) > "$TMP/twice" 2>&1
 check "to claim twice is to claim once, and to release what is not claimed is no error" "0 0 0" "$(tr '\n' ' ' < "$TMP/twice" | sed 's/ $//')"
+
+# ── Another home on this docker ──────────────────────────────────────────────
+# A second user, or another WSL distribution, does not see these records. What both see is docker, so a
+# container stands for each claim.
+standing() { fake_claims | wc -l | tr -d ' '; }
+elsewhere() { HOME="$TMP/home-2" one "$@"; }      # one, of that other home
+mkdir -p "$TMP/home-2"
+hold a "$V" writing
+check "a container stands for a claim" "1" "$(standing)"
+args="$(cat "$FAKE_CLAIMS/.args")"; ok=1
+for a in --rm -i --pull=never '--network none' --read-only '--cap-drop ALL' '--security-opt no-new-privileges' '--memory 32m' '--pids-limit 16' '--log-driver none' \
+  "--label ai-containers.base-writing=$V" '--entrypoint timeout ai-containers-seed 86400 cat'; do [[ " $args " == *" $a "* ]] || { ok=""; fail "it is started without [$a]: $args"; }; done
+[[ -z "$ok" ]] || pass "  … shut in, with a label that an ai-containers from before there were such containers goes by, and for a day at most"
+[[ " $args " != *' -v '* && "$args" != *--mount* && "$args" != *--volume* && "$args" != *ai-containers.copy* && "$args" != *ai-containers.project* && "$args" != *tmpslot* ]] \
+  && pass "  … and nothing that somebody else would count: no volume, and no label of a set, a project or a launch" || fail "  … it has more than it needs: $args"
+elsewhere b "$V" copying
+[[ "$(said b)" == "1|the container ai-containers-claim-"*" is writing to it, which began 2 seconds ago (if nobody is at that any more: docker rm -f ai-containers-claim-"*")" ]] \
+  && pass "another home sees it, and is told who is at it and what to do if nobody is" || fail "another home sees it — got $(said b)"
+elsewhere b "$V" writing; [[ "$(said b)" == '1|'* ]] && pass "  … also to write" || fail "  … also to write — got $(said b)"
+elsewhere b other copying; check "  … but not for another base" "0|" "$(said b)"
+let_go a; check "given back, it is gone at once" 0 "$(standing)"
+elsewhere b "$V" copying; check "  … and the other home can begin" "0|" "$(said b)"
+hold a "$V" copying; elsewhere b "$V" copying; check "two homes may copy at once" "0|" "$(said b)"
+elsewhere b "$V" writing; [[ "$(said b)" == '1|'*' is copying from it'* ]] && pass "  … and nobody writes meanwhile" || fail "  … and nobody writes meanwhile — got $(said b)"
+let_go a
+
+# However it ends, the claim ends with it: no other home could tell that the process is gone.
+cat > "$TMP/family.sh" <<'E4'
+source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$1" writing || exit 1
+ps -o pgid= -p "$$" "$(cat "$FAKE_CLAIMS"/.pid.*)" | tr -d ' ' | sort -u | wc -l | tr -d ' ' > "$TMP/groups"
+sleep 20 & echo "$!" > "$TMP/child.pid"; ( sleep 20; : ) & echo "$!" > "$TMP/shell.pid"; echo "$$" > "$TMP/family.pid"; wait
+E4
+bash "$TMP/family.sh" "$V" </dev/null >/dev/null 2>&1 & for _ in $(seq 1 200); do [[ -s "$TMP/family.pid" ]] && break; sleep 0.05; done
+check "the container is in a process group of its own, so that Ctrl-C does not end it before what it stands for" 2 "$(cat "$TMP/groups")"
+before="$(standing)"; kill -KILL "$(cat "$TMP/family.pid")"; for _ in $(seq 1 100); do [[ "$(standing)" != 0 ]] || break; sleep 0.05; done
+[[ "$before $(standing)" == "1 0" ]] && kill -0 "$(cat "$TMP/child.pid")" && kill -0 "$(cat "$TMP/shell.pid")" \
+  && pass "a process that is killed leaves no claim, also where a program and a shell of its own live on" || fail "a process that is killed ($before before, $(standing) after)"
+elsewhere b "$V" writing; check "  … and the other home can begin" "0|" "$(said b)"
+
+# At one moment, in two homes: the second begins when the first has its container, and has not looked; then
+# where docker does not list the first one's yet.
+for pair in "copying writing" "writing copying" "writing writing"; do
+  cat > "$TMP/step.sh" <<E5
+source "\$ENGINE_DIR/sandbox-common.sh"
+eval "\$(declare -f _base_running | sed '1s/_base_running/_base_running_real/')"
+_base_running() { ( export HOME="\$TMP/home-2"; bash "\$TMP/one.sh" second $V ${pair#* } hold </dev/null >/dev/null 2>&1 & ); for _ in \$(seq 1 200); do [[ -s "\$TMP/second.said" ]] && break; sleep 0.05; done; _base_running_real "\$@"; }
+rc=0; repo_base_claim $V ${pair% *} || rc=\$?; printf '%s' "\$rc" > "\$TMP/first.said"; repo_base_release $V
+E5
+  for late in 0 2; do
+    rm -f "$TMP"/second.* "$TMP/first.said"; echo "$late" > "$FAKE_CLAIMS/.late"; bash "$TMP/step.sh" </dev/null; let_go second
+    [[ "$(said first)$(said second)" == *1* ]] && pass "two homes at one moment (${pair/ / and }, listed after $late looks): one of them sees the other ($(said first), $(said second | cut -c1))" \
+      || fail "two homes at one moment (${pair/ / and }, listed after $late looks): both began"
+  done
+done
+echo 3 > "$FAKE_CLAIMS/.late"; one a "$V" writing; check "a list without the own container does not count, and docker is asked again" "0| 0" "$(said a) $(cat "$FAKE_CLAIMS/.late")"
+full='docker: Error response from daemon: no space left on device'
+printf '\n%s\nSee docker run --help\n' "$full" > "$FAKE_CLAIMS/.refused"
+one a "$V" writing; check "docker starts none: that cannot be told, and it is said what docker says" "2|docker does not start the container that stands for that ($full)" "$(said a)"
+one a "$V" writing --without; check "  … which keeps nobody from removing the volume, as from a disk that is full" "0|" "$(said a)"
+echo "helper-7||$V|" > "$TMP/running"; one a "$V" writing --without; [[ "$(said a)" == '1|the container helper-7 is copying from it' ]] && pass "  … but what runs does" || fail "  … but what runs does — got $(said a)"; : > "$TMP/running"
+rm -f "$FAKE_CLAIMS/.refused"; check "  … and nothing stays" "0 0" "$(left) $(standing)"
+( source "$ENGINE_DIR/sandbox-common.sh"; _base_limit=2; echo 100000 > "$FAKE_CLAIMS/.late"; from=$SECONDS; repo_base_claim "$V" writing; echo "$? $(( SECONDS - from < 15 ))" ) > "$TMP/never" 2>&1
+rm -f "$FAKE_CLAIMS/.late"; check "one that docker never lists is not waited for without end, and nothing stays of it" "2 1 0 0" "$(cat "$TMP/never") $(left) $(standing)"
+
+# Neither does a volume get removed only where docker can start one (./repo.sh rm), nor is an image built for
+# that. A launch has the project's at least.
+: > "$TMP/no-image"; rm -f "$FAKE_CLAIMS/.args"
+one a "$V" writing; check "without the helper image nobody writes" "2|docker does not have the image ai-containers-seed, or does not say" "$(said a)"
+one a "$V" writing --without; check "  … but rm goes by the records and what runs" "0| none" "$(said a) $(cat "$FAKE_CLAIMS/.args" 2>/dev/null || echo none)"
+echo "helper-7|$V||" > "$TMP/running"; one a "$V" writing --without; [[ "$(said a)" == '1|the container helper-7 is writing to it' ]] && pass "  … which it still does" || fail "  … which it still does — got $(said a)"; : > "$TMP/running"
+( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" copying my-image; echo "$?"; repo_base_release "$V" ) > "$TMP/other-image"
+[[ "$(cat "$TMP/other-image")" == 0 && "$(cat "$FAKE_CLAIMS/.args")" == *' timeout my-image 86400 cat' ]] && pass "  … or with another image that the caller has" || fail "  … or with another image: $(cat "$TMP/other-image" "$FAKE_CLAIMS/.args" 2>&1)"
+rm -f "$TMP/no-image"
+
+# Docker is started anew: the container is gone, and another home could begin.
+( source "$ENGINE_DIR/sandbox-common.sh"; s() { repo_base_still "$V" && echo still || echo gone; }; s; repo_base_claim "$V" writing; s; pipe="${_base_pipes[$V]}"; fake_claims_end; for _ in $(seq 1 100); do repo_base_still "$V" || break; sleep 0.05; done; s
+  other="$pipe"; eval "exec $other>\"\$TMP/other-file\""; repo_base_release "$V"; echo kept >&"$other"; s; [[ "$-" == *m* ]] && echo monitor; cat "$TMP/other-file" ) > "$TMP/anew" 2>&1
+check "a claim whose container has ended does not stand any more, and to give it back closes no file of somebody else" "still still gone still kept" "$(tr '\n' ' ' < "$TMP/anew" | sed 's/ $//')"
+grep -q '^rm -f ai-containers-claim-' "$TMP/removed" && pass "  … and docker is told to remove one that has outlived its client" || fail "  … docker is not told to remove it"
+# A docker that does not answer any more: whoever gives a claim back does so in the EXIT trap, with every signal ignored.
+: > "$FAKE_CLAIMS/.stubborn"
+( source "$ENGINE_DIR/sandbox-common.sh"; repo_base_claim "$V" writing; client="${_base_pids[$V]}"; from=$SECONDS; repo_base_release "$V"; echo "$(( SECONDS - from < 20 ))"; kill -0 "$client" 2>/dev/null || echo ended ) > "$TMP/stubborn" 2>&1
+check "a client that does not end is not waited for without end" "1 ended" "$(tr '\n' ' ' < "$TMP/stubborn" | sed 's/ $//')"
+rm -f "$FAKE_CLAIMS/.stubborn"; fake_claims_end; rm -f "$FAKE_CLAIMS"/ai-containers-claim-*
+# What has a time limit of its own, and is ended for that, takes along no claim, nor any other job of who
+# called (copies-lib.sh: copies_run()).
+( source "$ENGINE_DIR/sandbox-common.sh"; eval "$(sed -n '/^_copies_end_run() {/,/^}/p; /^copies_run() {/,/^}/p' "$ENGINE_DIR/copies-lib.sh")"; _copies_running=""
+  repo_base_claim "$V" copying; sleep 20 & job=$!; copies_run 1 sleep 5; echo "$?"; sleep 0.3; repo_base_still "$V" && echo still; kill -0 "$job" 2>/dev/null && echo job; kill "$job"; repo_base_release "$V" ) > "$TMP/limit" 2>/dev/null
+check "a command that runs out of its time does not take the claim along, nor a job of who called" "124 still job" "$(tr '\n' ' ' < "$TMP/limit" | sed 's/ $//')"
+check "nothing is left of all that" "0 0" "$(left) $(standing)"
 
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

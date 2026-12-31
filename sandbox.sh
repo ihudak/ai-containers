@@ -9197,6 +9197,18 @@ seed_workcopy_volume() {
     printf 'ERROR: docker could not say whether the working copy "%s" exists; launch again once it answers.\n' "$wc_vol" >&2
     exit 1
   fi
+  # ./repo.sh sync and reset write to the base, and a copy made meanwhile would be half of the old and
+  # half of the new. The EXIT trap gives the claim back once the copy's container is gone.
+  if ! repo_base_claim "$base_vol" copying "$image_name"; then
+    printf "ERROR: repo '%s' cannot be copied now: %s. Launch again when that is over.\n" "$repo_name" "$(_ac_term "$BASE_HOLDER")" >&2
+    exit 1
+  fi
+  # rm claims it as well, and can have removed it before: docker would make an empty one of its name.
+  vst=0; _seed_vol_state "$base_vol" || vst=$?
+  if (( vst != 0 )); then
+    printf "ERROR: the volume of repo '%s', %s, is not there any more, or docker does not say. ./repo.sh list shows what is.\n" "$repo_name" "$base_vol" >&2
+    exit 1
+  fi
   printf 'Seeding writable working copy "%s" from "%s" (one-time local copy)...\n' "$wc_vol" "$base_vol" >&2
   local labels=(--label "ai-containers.workcopy=1")
   [[ -n "$repo_name" ]] && labels+=(--label "ai-containers.repo=${repo_name}")
@@ -9204,17 +9216,22 @@ seed_workcopy_volume() {
   if owner="$(ai_containers_owner_id 2>/dev/null)"; then labels+=(--label "ai-containers.owner=${owner}"); fi
   _seed_wc_vol="$wc_vol" _seed_wc_name="${wc_vol}-seed-$$"
   docker volume create "${labels[@]}" "$wc_vol" >/dev/null
+  if ! repo_base_still "$base_vol"; then
+    printf "ERROR: what kept others from the volume of repo '%s' meanwhile has ended, as where docker was started anew. Nothing is copied. Launch again.\n" "$repo_name" >&2
+    exit 1
+  fi
   # In the background, so that the EXIT trap can stop it before it removes the
   # volume: a copy still running would make the volume again, empty.
   # --entrypoint bash bypasses entrypoint.sh (which ignores args and would run the
   # firewall/restricted flow). cp -a preserves the ownership set on the base volume.
-  docker run --rm --pull=never --name "$_seed_wc_name" --entrypoint bash \
+  docker run --rm --pull=never --name "$_seed_wc_name" --label "ai-containers.base-copying=$base_vol" --entrypoint bash \
     -v "$base_vol":/src:ro \
     -v "$wc_vol":/dst \
     "$image_name" -c 'cp -a /src/. /dst/' &
   _seed_wc_pid=$!
   wait "$_seed_wc_pid" || crc=$?
   _seed_wc_pid=""
+  repo_base_release "$base_vol"
   if (( crc != 0 )); then
     printf 'ERROR: seeding the working copy "%s" from "%s" failed.\n' "$wc_vol" "$base_vol" >&2
     exit 1

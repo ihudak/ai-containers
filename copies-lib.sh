@@ -491,7 +491,8 @@ copies_run() {
   exec {fd}< <(
     trap - EXIT
     exec 2>/dev/null
-    trap 'for rc in $(jobs -pr); do kill -KILL "$rc"; done; exit' TERM
+    rc="$(jobs -pr)"; callers=" ${rc//$'\n'/ } "           # the jobs of who called are listed here as well
+    trap 'for rc in $(jobs -pr); do [[ "$callers" == *" $rc "* ]] || kill -KILL "$rc"; done; exit' TERM
     rc="$BASHPID"; printf '%s\n' "$(_seed_proc "$rc")"
     rc=0
     "$@" 2>&1 </dev/null &

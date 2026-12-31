@@ -77,8 +77,10 @@ export DOCKER_LOG="$TMP/docker.log"
 export INUSE="$TMP/inuse.txt"
 export TMP_LABELS="$TMP/.labels.tmp"
 export DOCKER_MOUNTS="$REPO_DIR/tests/lib-docker-mounts.sh"
+export FAKE_CLAIMS="$TMP/claims" FAKE_CLAIM="$REPO_DIR/tests/lib-fake-claim.sh"      # what stands for a claim on a base volume
 cat > "$FAKE_BIN/docker" <<'FAKE'
 #!/usr/bin/env bash
+source "$FAKE_CLAIM"; fake_claim "$@"
 source "$DOCKER_MOUNTS"; mounts_as_v "$@"; set -- "${MOUNTS_AS_V[@]}"
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$1 $2" in
@@ -179,7 +181,8 @@ case "$1 $2" in
     # ensure_seed_image past its first `return` can run at all.
     # FAKE_BEFORE_BUILD: what happens on the host between that answer and the build.
     [[ -z "${SEED_IMAGE_MISSING:-}" || -z "${FAKE_BEFORE_BUILD:-}" ]] || bash -c "$FAKE_BEFORE_BUILD"
-    [[ -z "${SEED_IMAGE_MISSING:-}" ]] || exit 1
+    # Once it was built it is there.
+    [[ -z "${SEED_IMAGE_MISSING:-}" || -e "$VOLS.built" ]] || exit 1
     exit 0 ;;
 esac
 # `docker build` of the seed helper. SEED_BUILD_FAILS makes the build itself
@@ -192,7 +195,7 @@ if [[ "$1" == "build" ]]; then
   fi
   [[ -z "${SEED_BUILD_STOPPED:-}" ]] || kill -TERM "$PPID"
   [[ -z "${SEED_BUILD_FAILS:-}" ]] || exit 1
-  exit 0
+  : > "$VOLS.built"; exit 0
 fi
 # `docker run` of the git helper. A fake that returned nothing would leave
 # repo.sh with no PRIMARY record, sending every reset down the "no branch to
@@ -336,6 +339,7 @@ setup_empty_world() {
 # `docs` is the SUBJECT. `docs-archive` is the BYSTANDER, and its name begins
 # with the subject's — which is the shape a substring filter gets wrong.
 setup_world() {
+  rm -f "$VOLS.built"
   export HOME="$TMP/home"; rm -rf "$HOME"; mkdir -p "$HOME/.ai-containers"
   ( umask 077; printf '%s\n' "$OWN_KEY" > "$HOME/.ai-containers/project-id.key" )
   rm -rf "$VOLS"; mkdir -p "$VOLS"
