@@ -859,7 +859,7 @@ else
   # Programs that have a child that has ended, and do not wait for it: they say its number, and stay for so many
   # seconds. The second one's parent is gone, the third one has left its session.
   one_ends='my $kid = fork; exit 0 if !$kid; $| = 1; select(undef, undef, undef, 0.2); print "$kid\n"; sleep $ARGV[0]; waitpid $kid, 0'
-  ended=("$one_ends" "exit 0 if fork; select(undef, undef, undef, 0.2); $one_ends" "use POSIX; exit 0 if fork; POSIX::setsid(); $one_ends")
+  own_kinds=("$one_ends" "exit 0 if fork; select(undef, undef, undef, 0.2); $one_ends" "use POSIX; exit 0 if fork; POSIX::setsid(); $one_ends")
   # shellcheck disable=SC2016  # for the other shell
   found_in='eval "$1"; exec 5< <(exec /usr/bin/perl -e "$2" 8); read -r mine <&5; all=" $(numbers)"
     for v in "$mine" "$3"; do if [[ "$all" == *" ${v}z "* ]]; then printf "counts "; elif [[ "$all" == *" $v "* ]]; then printf "lives "; else printf "none "; fi; done'
@@ -868,7 +868,7 @@ else
   exec 6< <(exec /usr/bin/perl -e "$one_ends" 30); read -r stranger <&6
   for how in 0 1 2; do
     is "numbers: behind a wall one of its own that has ended counts, and a stranger does not ($how)" "counts none " \
-      "$(/usr/bin/sandbox-exec -p "$rules" "$BASH" -c "$found_in" _ "$numbers_text" "${ended[how]}" "$stranger" 2>/dev/null)"
+      "$(/usr/bin/sandbox-exec -p "$rules" "$BASH" -c "$found_in" _ "$numbers_text" "${own_kinds[how]}" "$stranger" 2>/dev/null)"
   done
   is "numbers: a stranger counts where the system tells of everybody" "counts counts " "$("$BASH" -c "$found_in" _ "$numbers_text" "$one_ends" "$stranger" 2>/dev/null)"
   # Where it does not even tell of the shell that asks, its silence says nothing of a stranger.
