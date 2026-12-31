@@ -221,6 +221,13 @@ directory.
 
 ### Fixed
 
+- **With Docker Desktop on a Mac, a launch is no longer refused because one of its folders
+  lies in another one.** Docker Desktop changes the time of a folder that something is
+  mounted into, and the container knows its folders by such times. So it ended with `is not
+  the directory it was checked as` where a folder that has nothing in it but
+  `.ai-containers` was mounted twice: by itself, and with a folder above it from
+  `EXTRA_MOUNTS`. Now the container looks into such a folder: with nothing else in it, it is
+  the one. For this the image has to be built anew, which the next `./runme.sh` does.
 - **The version of an engine no longer depends on the size of your checkout.** It ends in
   a commit's id, and git made that shorter or longer by how much a checkout holds: the same
   engine was `v0.14.0-807-gdb3a204` on one machine and `v0.14.0-807-gdb3a2042` on

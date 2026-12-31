@@ -507,6 +507,15 @@ apply_discovery_firewall() {
 # refusal. If no such time survives, no mount here can be checked — say so and
 # skip, rather than refuse every launch. Nothing an agent writes can reach this: the
 # manifest and the anchor come from sandbox.sh's own -v/-e, not container.env.
+# launcher_only_mounts <folder>: whether nothing is in it but what the launcher has mounted there, by the list of
+# times: for one that has nothing else to be known by.
+launcher_only_mounts() (
+  declare -A mounts=()
+  { LC_ALL=C IFS= read -r -d '' _ && while LC_ALL=C IFS= read -r -d '' _ && LC_ALL=C IFS= read -r -d '' _ && LC_ALL=C IFS= read -r -d '' at; do mounts["=$at"]=1; done; } < /run/ai-launcher/times
+  [[ -d "$1" && -r "$1" && -x "$1" ]] || exit 1
+  shopt -s dotglob nullglob
+  for at in "$1"/*; do [[ -n "${mounts["=$at"]:-}" ]] || exit 1; done
+)
 verify_launcher_mounts() {
   [[ -n "${AI_LAUNCHER_ANCHOR:-}" ]] || return 0
   # sandbox.sh passes the anchor only together with the manifest mount, so a
@@ -547,8 +556,11 @@ verify_launcher_mounts() {
       for again in 1 ""; do
         got="$(LC_ALL=C stat -c 'last changed at %.9Z' "$dst" 2>/dev/null || true)"
         [[ "$got" != "$want" ]] || break
+        # Nothing was in it but mounts (sandbox.sh: `_launcher_entry()`). Where that is so here as well, it is that
+        # one, or one that is as empty.
+        if [[ "$things" == mounts ]] && launcher_only_mounts "$dst"; then got="$want"; break; fi
         for thing in ${things//,/ }; do   # their names have no space and no wildcard in them
-          [[ "$thing" == *=* && "$(LC_ALL=C stat -c '%.9Z' "$dst/${thing%=*}" 2>/dev/null || true)" == "${thing#*=}" ]] || continue
+          [[ "$thing" == ?*=?* && "$(LC_ALL=C stat -c '%.9Z' "$dst/${thing%=*}" 2>/dev/null || true)" == "${thing#*=}" ]] || continue
           got="$want"; break 2
         done
         [[ -z "$again" || -n "$waited" ]] || { sleep 2; waited=1; }   # once for all of them

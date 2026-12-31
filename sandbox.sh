@@ -9813,6 +9813,9 @@ _launcher_changed() {
 # before docker mounts it: then its own time is another one, and theirs are not. Nobody can set such a time,
 # and to move or link a file changes it. So no file that has a second name already, nothing that is a mount
 # of its own (_vdsts), and all read from inside the folder, which has to be the one with those numbers. "-" for what the disk does not say. 1 where it is another one by now.
+#   And "mounts" where nothing is in it but such. Docker Desktop changes a folder that something is mounted into
+# (measured on 4.43.1), so one that lies in another mounted one as well, and has nothing in it by which to know
+# it, has another time in each container. That one looks whether it is as empty as it was.
 # shellcheck disable=SC2178,SC2128  # there is a word in here, and a list in a function of copies-lib.sh
 _launcher_entry() {
   local ids said="" dev ino mode links when name own="" things="" kept=0
@@ -9820,17 +9823,19 @@ _launcher_entry() {
   # One that you cannot enter has its own time alone.
   if [[ -d "$1" ]]; then
     said="$(cd -P -- "$1" 2>/dev/null || exit 0
-      shopt -s dotglob nullglob; set +f; names=(.)
+      shopt -s dotglob nullglob; set +f; names=(.) only=mounts; [[ -r . ]] || only=""
       for name in *; do
-        [[ "$name" != *[!A-Za-z0-9._-]* && -z "${_vdsts["$2/$name"]:-}" ]] || continue
+        [[ -z "${_vdsts["$2/$name"]:-}" ]] || continue
+        only=""; [[ "$name" != *[!A-Za-z0-9._-]* ]] || continue
         names+=("./$name"); (( ${#names[@]} <= 60 )) || break      # some of them can be links
       done
-      _launcher_times "${names[@]}" || true)"
+      if _launcher_times "${names[@]}" && [[ -n "$only" ]]; then echo "$only"; fi)"
   fi
   # The first line is the entry's own, and what follows are the things in it.
   [[ -n "$said" ]] || { said="$(_launcher_times "$1")" || return 1; said="${said%%$'\n'*}"; }
   while read -r dev ino mode links when name && (( kept < 12 )); do
-    if [[ -z "$own" ]]; then
+    if [[ "$dev" == mounts ]]; then things="$dev"
+    elif [[ -z "$own" ]]; then
       [[ "$dev $ino" == "$ids" ]] || return 1
       own=-; ! _launcher_is_time "$when" || own="$when"
     elif [[ "$name" == ./* && ( "$mode" == 4??? || ( "$mode" == 8??? && "$links" == 1 ) ) ]] && _launcher_is_time "$when"; then
