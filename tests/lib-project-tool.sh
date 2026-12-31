@@ -157,13 +157,13 @@ elif [[ "$cmd" == run && "$*" == *:/copy-judge.sh:ro* ]]; then
     for l in "${at[/walked]}/${4##*/}".{found,later}; do   # which the judge below sees where it is
       [[ ! -e "$l" ]] || { tr '\n\000' '\001\n' < "$l" | sed "s|^\\(END \\([0-9.]* \\)\\{0,1\\}\\)/.*|\\1$src|" | tr '\n\001' '\000\n' > "$l.new"; mv "$l.new" "$l"; }
     done
-    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" --walked "${at[/walked]}/${4##*/}" ${first:+"$first"} ${3:+--ignored "$3"})"
+    if [[ -d "$src/.git" ]]; then recs="$(TMPDIR="$(dirname "$JUDGED")" bash "${at[/copy-judge.sh]}" "$src" --walked "${at[/walked]}/${4##*/}" ${5:+--made-with "${at[/walked]}/${5##*/}"} ${first:+"$first"} ${3:+--ignored "$3"})"
     elif [[ -f "$JUDGED/${set##*/}.$1" ]]; then recs="$(cat "$JUDGED/${set##*/}.$1")"; fi
     while IFS= read -r l; do
       [[ "$l" == IGNORED* && -z "$3" ]] || printf '%s\t%s\n' "$1" "$l"
     done <<< "$recs"
     [[ -z "$every" ]] || printf '%s\tSINGLES\n' "$1"    # no single file that the original lacks
-    shift 4
+    shift 5 || { echo "the fake docker: another number of values for each copy than copies-lib.sh gives"; exit 1; }
   done
   exit 0
 fi

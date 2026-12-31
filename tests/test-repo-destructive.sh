@@ -376,6 +376,10 @@ run_repo() {   # <args…> — repo.sh as a real subprocess; sets RC, OUT, ERR
   RC=$?
 }
 
+# The `docker run` argv, one invocation per line, for grepping mount flags. Up here, before its first
+# use: called before it was defined, it printed nothing, and three checks that nothing ran held for that.
+runs() { sed -n 's/^run //p' "$DOCKER_LOG"; }
+
 # What repo.sh asked docker to destroy, one per line, sorted IN BYTE ORDER: the
 # expected strings below are written that way, and a bare `sort` follows
 # LC_COLLATE. Under glibc's en_US.UTF-8 punctuation is ignored at the first
@@ -1200,8 +1204,6 @@ check "  … removing nothing" "" "$(removed)"
 # it". That is argv, and argv is what this file already records.
 # ═════════════════════════════════════════════════════════════════════════════
 
-# The `docker run` argv, one invocation per line, for grepping mount flags.
-runs() { sed -n 's/^run //p' "$DOCKER_LOG"; }
 # `runs | grep -q …` is a producer piped into grep -q, which under `pipefail`
 # can report the opposite of what it observed (backlog F34, enforced over every
 # tracked script by tests/test-grep-q-pipelines.sh). A herestring has no pipe.
@@ -1569,8 +1571,10 @@ for cmd in "list" "list --copies" "gc" "reindex"; do
   run_repo $cmd; new_out="$(cat "$OUT")"; new_inspects="$(inspects)"
   [[ "$failed_out" == "$old_out" ]] && pass "  … repo.sh $cmd with the table's listing failing says the same as without it" \
     || fail "repo.sh $cmd with the listing failing differs"
-  if [[ "$new_out" == "$old_out" && "$new_inspects" == 1 && "$old_inspects" -gt 1 ]]; then
-    pass "repo.sh $cmd reads its volumes from one volume ls: the same output, 1 docker volume call (was $old_inspects)"
+  # gc has one more: which copies the sets of copies have (_set_copies), one for all repositories.
+  want=1; [[ "$cmd" != gc ]] || want=2
+  if [[ "$new_out" == "$old_out" && "$new_inspects" == "$want" && "$old_inspects" -gt "$want" ]]; then
+    pass "repo.sh $cmd reads its volumes from one volume ls: the same output, $want docker volume call(s) (was $old_inspects)"
   else
     fail "repo.sh $cmd and the label table (volume calls $old_inspects -> $new_inspects; same output: $([[ "$new_out" == "$old_out" ]] && echo yes || echo no))
 $new_out"
