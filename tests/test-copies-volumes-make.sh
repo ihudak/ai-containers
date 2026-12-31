@@ -121,6 +121,7 @@ made; in_volume 1 lamps; rm "$P/.sets/1/original.lamps"; ensure; is "lost: nothi
 made; printf 'b\n' >> "$V/a.txt"; g "$V" commit -qam x
 lib 'eval "$(declare -f _copies_volume_look | sed "1s/_copies_volume_look/_real_look/")"; _copies_volume_look() { _real_look "$@" || return; rm "$COPIES_PROJECT/.sets/1/original.bookstore"; }; copies_hold 1; '"$ENSURE"'; copies_release'
 is "taken_again: a copy whose record goes meanwhile keeps its volume, and what is on record of it" "$name $name this-docker" "$(volumes) $(cat "$P/.sets/1/volume.bookstore" 2>&1)"
+is "taken_again: and that is said, with the volume, and of one copy" "COPIES: the record of the copy of @bookstore in set 1 went while this launch looked at it. The launch works in that copy. It is in the Docker volume $name, and no launch takes the set by itself any more " "$(said)"
 
 # ── What is said of a copy that another container worked in, and not changed ──
 

@@ -502,7 +502,7 @@ _copies_repo_make() {
       fi
       _copies_say_odd "$n" "$at"
       _copies_say_other "$n" "$at" "$other" "$name"
-      _copies_say_lost "$n" "$at" "another copy, $name"
+      _copies_say_lost "$n" "$at" "another copy, $name" "$name"
       COPIES_NAME="$name"
       return 0
     fi
@@ -578,8 +578,9 @@ _copies_repo_make() {
 _copies_say_other() {
   [[ -z "$3" ]] || _copies_say "set $1 also has a copy of another repository, which was called $2 before. That one stays, as $(_ac_term "$3"); this launch works in $(_ac_term "$4"). ./copies.sh list shows both"
 }
-# _copies_say_lost <n> <original> <the copy that the launch works in>: whoever goes back to a set by its
-# number wants the work in it, and that can be in a copy whose record is lost. By its name it is known.
+# _copies_say_lost <n> <original> <the copy that the launch works in> [<name of one taken again>]: whoever
+# goes back to a set by its number wants the work in it, and that can be in a copy whose record is
+# lost. By its name it is known. The record of the one taken again can go while it is looked at.
 _copies_say_lost() {
   local name volume
   local -a _copies_found=()                                  # as above
@@ -587,6 +588,10 @@ _copies_say_lost() {
   for name in "${_copies_lost[@]}"; do
     [[ "$name" == "${2#@}" || "$name" == "$(LC_ALL=C workcopy_tag "$2")" ]] || continue
     volume="a Docker volume that is not on record,"; ! _copies_volume_record "$COPIES_PROJECT/.sets/$1" "$name" || volume="the Docker volume $(copies_shown "${_copies_text% *}" 160),"
+    if [[ "$name" == "${4:-}" ]]; then
+      _copies_say "the record of the copy of $2 in set $1 went while this launch looked at it. The launch works in that copy. It is in $volume and no launch takes the set by itself any more"
+      continue
+    fi
     _copies_say "set $1 has one more copy of $2, but its record is lost, or cannot be read. It is in $volume and stays there with what is in it. This launch works in $(_ac_term "$3"). ./copies.sh list shows both"
   done
 }
