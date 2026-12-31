@@ -11123,7 +11123,7 @@ run_container() {
       local -A _vdsts=()
       _launcher_list=()
       if (( ! _vm_on )) && [[ "$OSTYPE" == darwin* && "${SANDBOX_MOUNT_TIME_CHECK:-on}" == on ]]; then
-        _vby=times
+        _vby="times"
         for (( _i = 0; _i < ${#launcher_verify[@]}; _i += 2 )); do _vdsts["${launcher_verify[_i+1]}"]=1; done
       fi
       if (( ! _vm_on )) && [[ "$OSTYPE" == linux* || "$_vby" == times ]]; then

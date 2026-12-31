@@ -45,6 +45,8 @@
 #
 # What must hold is what copies-lib.sh says. So a volume that cannot be told of is never free,
 # and never gone: only a clear answer of the Docker on record is one.
+#
+# shellcheck disable=SC2154  # set by copies-lib.sh, which sources this file, or by sandbox-common.sh, which that sources first
 
 _copies_volumes_file=@in-docker-volumes
 
