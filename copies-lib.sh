@@ -46,6 +46,8 @@
 #     <n>/gits.<repository>    where other repositories lie in it, as the last look found them;
 #                              with a / before it a folder that nobody may list or enter; a / alone
 #                              where that look did not get to its end
+#     <n>/over.<repository>    on a Mac: the folders in it that a session has had something mounted
+#                              over, a line each (copies_record_over)
 #     <n>/described            what copies_describe said of the set, for copies_unchanged
 #     <n>/judged               what was found in the set; its date is the moment
 #                              before it was asked, and its first line says that date, since
@@ -183,8 +185,11 @@
 #       read is said now, while you know what you did there. So is each branch that would change
 #       .ai-containers when it is merged.
 #   copies_remember <n>
-#       Judges the set and keeps the answer. 1 where there is none to keep, which it does
-#       not say.
+#       Judges the set and keeps the answer. 1 where there is none to keep, as while a
+#       container still has the set, which it does not say.
+#   copies_record_over <n> <repository> [<place in the copy>…]
+#       Puts on record which folders of the copy your container has something mounted over, right
+#       before it starts. For a Mac, where Docker Desktop gives them a new change time.
 #   copies_inspect <n> [--kept | --outside]
 #       Looks at the set and sets, in your shell, what a listing of it needs: COPIES_NAMES, its
 #       repositories, the project's own last; and by "/<repository>" COPIES_FROM, the original;
@@ -327,7 +332,13 @@ _copies_rm() {
     /usr/bin/find "$1" -acl ! -type l -exec /bin/chmod -N {} +
     [[ -L "$1" ]] || chmod -R u+rwX "$1"
   } 2>/dev/null || true
-  rm -rf -- "${1:?}"
+  # With Docker Desktop on a Mac a folder that a container had something mounted over, as a look has, cannot
+  # be removed for some tenths of a second after that, whatever its rights are.
+  local end=$(( SECONDS + 5 ))
+  until rm -rf -- "${1:?}"; do
+    [[ "$OSTYPE" == darwin* ]] && (( SECONDS < end )) || return 1
+    sleep 0.1
+  done
 }
 # _copies_away <path>…: the same for each that is there. 1 where one stays, which is in
 # _copies_text then.
@@ -342,7 +353,7 @@ _copies_away() {
 # more, but for original.<repository> and making.<repository>.
 _copies_forget() {
   local recs="${COPIES_PROJECT:?}/.sets/${1:?}"
-  rm -f -- "${recs:?}/folder.${2:?}" "${recs:?}/path.$2" "${recs:?}/made.$2" "${recs:?}/told.$2" "${recs:?}/gits.$2" "${recs:?}/launcher.$2"
+  rm -f -- "${recs:?}/folder.${2:?}" "${recs:?}/path.$2" "${recs:?}/made.$2" "${recs:?}/told.$2" "${recs:?}/gits.$2" "${recs:?}/over.$2" "${recs:?}/launcher.$2"
   _copies_newer_goes "$1"
 }
 # A set with a twin has a file of this name beside its copies. A launcher from before there were twins
@@ -1234,7 +1245,8 @@ _copies_later() { (( ${1%.*} > ${2%.*} || ( ${1%.*} == ${2%.*} && 10#${1#*.} > 1
 # copy-judge.sh says what is in them, and why the host does it. find opens no file and follows
 # no link. It goes through once, since that can take twenty seconds on a busy Mac; the few names
 # for the first list are written by a shell, so that two do not write to one file. <list>.closed
-# gets the folders that nobody may list or enter, for copies_altered. With a fourth argument, only,
+# gets the folders that nobody may list or enter, for copies_altered. What later means for a folder that
+# something was mounted over is in _copies_over (_copies_mounted_over). With a fourth argument, only,
 # it goes through .ai-containers in that folder alone, and with but through all else.
 _copies_walk() {
   local from=.
@@ -1248,7 +1260,7 @@ _copies_walk() {
   cd -- "$1" && : > "$2.found" || exit 1
   export LC_ALL=C
   [[ -n "${3:-}" ]] || exec find "$from" "${but[@]}" "${noting[@]}" "${wanted[@]}" -print0 > "$2.found"
-  [[ "$3" == all ]] || later=(! -cnewer "$3" -o "${later[@]}")
+  [[ "$3" == all ]] || later=("${_copies_over[@]}" ! -cnewer "$3" -o "${later[@]}")
   # shellcheck disable=SC2016  # the shell that find starts expands it
   exec find "$from" "${but[@]}" "${noting[@]}" \( "${later[@]}" \) "${wanted[@]}" -exec sh -c 'printf "%s\0" "$@" >> "$0"' "$2.found" {} + > "$2.later"
 }
@@ -1403,7 +1415,7 @@ _copies_look() {
   # Its name begins with $$, which a subshell has too, for copies_release.
   local rc=0 lists="${COPIES_PROJECT:?}/.sets/.asked.$$.$BASHPID.$RANDOM.lists"
   _copies_look_by "$lists" "$@" || rc=$?
-  rm -rf -- "${lists:?}"
+  _copies_rm "$lists" 2>/dev/null || true
   return "$rc"
 }
 # _copies_inside_one <name in a list>, _copies_inside_shut <the same>: with the variables of that one, which
@@ -1590,6 +1602,7 @@ _copies_look_by() {
         if [[ -n "$now" ]] && _copies_read "$COPIES_PROJECT/.sets/$n/made.$name" && _copies_is_moment "$_copies_text" \
           && ! _copies_later "$_copies_text" "$now" && _copies_dated "$lists/$k.date" "$_copies_text"; then since="$_copies_text"; fi
       fi
+      [[ -z "$since" || "$since" == 1 ]] || _copies_mounted_over "$n" "$lists/$k.date"
       _copies_lists "$COPIES_PROJECT/$n/$name" "$lists/$k" "$since" "$(( until > SECONDS ? until - SECONDS : 0 ))" "$place" "$twin"
       _copies_inside "$n" "$name" "$lists/$k${twin:+.host}.found" "$unseen"
       [[ -z "$twin" ]] || _copies_own_look "$COPIES_PROJECT/$n/$name/.ai-containers" "$k"
@@ -1807,7 +1820,45 @@ _copies_kept() {
   _copies_settled && ! _copies_on_windows || return 1
   _copies_as_then "$1" "$file"
 }
-# _copies_as_then <n> <file>, after _copies_ignore: whether nothing has changed since the date of
+# _copies_mounted_over <n> <file>, after _copies_list: sets _copies_over, the beginning of an
+# expression for find: a folder of a copy that a container has something mounted over, a look or a session,
+# and that has no later date than that file. Docker Desktop on a Mac gives such a folder a new change time,
+# when the container starts and when it ends, or a moment after that; so every look would find that the set
+# has changed meanwhile, and all that is ignored in there would be new. The date of a folder, its modification
+# time, is as good there: it is a new one with each name that is made in it or taken away. Somebody can set
+# it back, but whatever was put there has a change time of its own, and so has a folder that was moved there.
+# A look mounts the twin over .ai-containers; what a session does the launch puts on record, on a Mac alone.
+_copies_over=()
+_copies_mounted_over() {
+  local name way list
+  local -a over=() more=()
+  _copies_over=()
+  for name in "${_copies_names[@]}"; do
+    list="$COPIES_PROJECT/.sets/$1/over.$name" more=()
+    [[ ! -f "$list" || -L "$list" ]] || { mapfile -t more < "$list"; } 2>/dev/null || more=()
+    for way in .ai-containers "${more[@]}"; do over+=("$COPIES_PROJECT/$1/$name/$way"); done
+  done
+  for way in "${over[@]}"; do
+    [[ -d "$way" && ! -L "$way" ]] || continue
+    _copies_over+=(${_copies_over[0]:+-o} -samefile "$way")
+  done
+  (( ${#_copies_over[@]} == 0 )) || _copies_over=(\( -type d \( "${_copies_over[@]}" \) ! -newer "$2" \) -o)
+}
+# copies_record_over <n> <repository> [<place in the copy>…]: puts on record what a session has something
+# mounted over, beside what earlier ones had, as far as that is still there. A name with a newline
+# in it stays out. Always 0: without it a look is made once more, and more is listed as new.
+copies_record_over() {
+  local list="${COPIES_PROJECT:?}/.sets/${1:?}/over.${2:?}" dir="$COPIES_PROJECT/$1/$2" way
+  local -a more=()
+  local -A noted=()
+  [[ ! -f "$list" || -L "$list" ]] || { mapfile -t more < "$list"; } 2>/dev/null || more=()
+  for way in "${more[@]}" "${@:3}"; do
+    [[ -z "$way" || "$way" == *$'\n'* || ! -d "$dir/$way" || -L "$dir/$way" ]] || noted["/$way"]=1
+  done
+  more=("${!noted[@]}")
+  (( ${#more[@]} == 0 )) || _copies_put "$list" "$(printf '%s\n' "${more[@]#/}")" replace || true
+}
+# _copies_as_then <n> <file>, after _copies_ignore and _copies_list: whether nothing has changed since the date of
 # that file: in the set, in the user's ignore file, or in copy-judge.sh. 2 where find did not
 # come to its end in time. Sets COPIES_CHANGED and COPIES_UNTOLD, which says what to do as well.
 COPIES_CHANGED="" COPIES_UNTOLD=""
@@ -1823,8 +1874,9 @@ _copies_as_then() {
     [[ -n "$COPIES_UNTOLD" ]] || COPIES_UNTOLD="find did not say that the list is older than this moment, by the clock of the disk. Run this again"
     return 1
   fi
+  _copies_mounted_over "$1" "$2"
   copies_run "$_copies_limit" find -H "$COPIES_PROJECT/$1" ${twins:+"$twins"} "$_copies_here/copy-judge.sh" ${_copies_ignored_by:+"$_copies_ignored_by"} \
-    -cnewer "$2" -print -quit || rc=$?
+    "${_copies_over[@]}" -cnewer "$2" -print -quit || rc=$?
   if (( rc == 124 )); then COPIES_UNTOLD="find was not through it in $_copies_limit s. Run this again when the computer has less to do"; return 2; fi
   if (( rc != 0 )); then
     COPIES_UNTOLD="find ended with status $rc"
@@ -1863,9 +1915,16 @@ _copies_ask_anew() {
   return "$rc"
 }
 copies_remember() {
+  local rc=0 goes_on=""
   _copies_list "$1"
   (( ${#_copies_names[@]} > 0 )) || return 1
-  _copies_ask_anew "$1"
+  # docker run also returns while the container goes on, after Ctrl-P Ctrl-Q or where its client was ended.
+  # What it does from now on may not go by an answer from before.
+  _copies_ask && [[ -z "${_copies_with[$1]:-}" ]] || goes_on=1
+  _copies_ask_anew "$1" || rc=$?
+  [[ -n "$goes_on" ]] || return "$rc"
+  rm -f -- "${COPIES_PROJECT:?}/.sets/${1:?}/judged"
+  return 1
 }
 # _copies_known <n>: what can be told of the set without docker. 0 free, 1 not, with
 # _copies_line; 2 where it has to be judged.
@@ -2231,13 +2290,12 @@ copies_unchanged() {
   local again="${COPIES_PROJECT:?}/.sets/.asked.$BASHPID.$RANDOM.again"
   if [[ -f "$file" && ! -L "$file" ]] && { then="$(< "$file")"; } 2>/dev/null; then
     [[ -s "$file" ]] || then="${_copies_described[/$1]:-}"
-    _copies_ignore
+    _copies_ignore; _copies_list "$1"
     # The last line says whether the file has the date of the moment before the look.
     [[ "$then" != *' dated' ]] || ! _copies_as_then "$1" "$file" || same=1
     # On a disk where change times say nothing, as a Windows drive, or in a set with no copy
     # left, where a look costs nothing: told once more, it has to be the same. So for volumes, of
     # which that date says nothing; the folders beside them have to be as they were besides.
-    _copies_list "$1"
     [[ -z "$same" ]] || _copies_in_volumes || return 0
     if [[ -n "$same" || "$then" == *' undated' ]] || (( ${#_copies_names[@]} == 0 )); then
       _copies_describe "$1" > "$again" || rc=$?
