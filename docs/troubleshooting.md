@@ -36,6 +36,51 @@ Step 3 can be necessary with *Synchronized file shares* in the settings of Docke
 
 **On Windows with WSL,** see [Empty folders in `.git` with Docker Desktop and WSL](security.md#empty-folders-in-git-with-docker-desktop-and-wsl).
 
+## Git cannot write `.git/config`: `Operation not permitted`
+
+On a Mac, git on your computer can say this in one of your folders:
+
+```
+error: could not write config file .git/config: Operation not permitted
+```
+
+The file is locked. The launcher does that while a container has the folder, if `SANDBOX_GIT_LOCK=on` is set on this machine, so that no agent can change git's settings. [Security](security.md#git-on-your-machine-while-a-container-runs) says why. (In a [copy for a container](container-copies.md), the launcher always does it.)
+
+**If a container has this folder,** end the container, and run your command again. Two commands do most of their work all the same:
+
+- `git push -u` has pushed. Only the link between your branch and the one on the server is missing. Make it later: `git branch -u origin/<branch>`.
+- `git branch -d` has deleted the branch. A few lines about it stay in `.git/config`, and do no harm.
+
+**If no container has it,** a launch was killed before it could take the lock off, for example because your Mac went off. Start a container, in any project. Each launch takes off the locks that nobody needs any more. It asks Docker whether the old container still runs. If Docker does not answer, the lock stays, and the next launch asks again.
+
+**To take the lock off by hand,** go to the folder, and look what is locked:
+
+```
+cd ~/dev/bookstore
+find . -flags uchg
+```
+
+Then unlock each file in the list that you did not lock yourself, for example:
+
+```
+chflags nouchg .git/config
+```
+
+If the folder is a worktree (`git worktree add`), look in the main folder of the repository as well.
+
+Do this only when no container has the folder. Otherwise its agent can get at the file again.
+
+If the list is empty, the reason is another one. `ls -l .git/config` shows whose file it is.
+
+**If you do not want these locks any more,** take the line `SANDBOX_GIT_LOCK=on` out of `.ai-containers/sandbox.local.env`, or out of the settings of your shell.
+
+A launch can also say:
+
+| The message says | What it means | What to do |
+|---|---|---|
+| `git's settings could not all be locked` (a `NOTE:`) | Some of the files are not locked, and the reason stands in brackets. Often the disk does not know such locks. The container runs, and there it is as without `SANDBOX_GIT_LOCK=on`. | Run no git in these folders on your computer before the container has ended. |
+| `a launch had locked these files of git, and now it cannot take the lock off` | Most often, you moved the folder while the files were locked. The launcher does not search for it. This is said once. | Go to where the folder is now, and take the lock off by hand, as above. If the folder is gone: nothing. |
+
 ## Linux hosts with SELinux (openSUSE, Fedora)
 
 openSUSE Tumbleweed and Fedora run the Docker daemon with SELinux enabled: `docker info --format '{{json .SecurityOptions}}'` lists `name=selinux`. A container there runs as the SELinux type `container_t`, and that breaks this project in two places:
