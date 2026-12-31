@@ -2792,7 +2792,7 @@ unset FX_EVENTS
 
 # The list in the repository: each target CI runs with --stop-at-kill goes the new way.
 for t in project.sh sandbox-common.sh repo.sh build.sh project-init.sh sync-to-projects.sh; do
-  lst_oracle="$(awk -F'|' -v t="$t" '$1 == t { print $3 }' "$TESTS_DIR/falsify/targets.conf")"
+  lst_oracle="$(awk -F'|' -v t="$t" '$1 == t || $1 == "base/" t { print $3 }' "$TESTS_DIR/falsify/targets.conf")"   # base/: mgd-ai-containers
   lst_real="$( set +u; unset FALSIFY_TEST_TIMES
     # shellcheck source=/dev/null
     source "$RUN" >/dev/null 2>&1

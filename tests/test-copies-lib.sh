@@ -2651,11 +2651,11 @@ theirs reset -q --hard; theirs merge -q --ff-only origin/main; free_or "twin_of_
 # And where main had changed other files too, some of them stand there now. By the very steps of the page.
 step() {  # <n>: the commands of the page's n-th block on this
   awk -v n="$1" '/^\*\*A set from before this version/ { on = 1 } /^\*\*sandbox.conf reconcile/ { on = 0 } !on { next }
-    /^```/ { if (code) code = 0; else { code = 1; k++ } next } code && k == n' "$REPO_DIR/docs/multiple-projects.md"
+    /^```/ { if (code) code = 0; else { code = 1; k++ } next } code && k == n' "$ENGINE_DIR/docs/multiple-projects.md"
 }
 does_step() { did=0; in_there bash -c "$(step "$1")" || did=$?; }   # <n>, with what it says in $TMP/g.out
 # What can lose something is no block to be typed, but stands in the sentence that says when.
-in_words() { awk '/^\*\*A set from before this version/ { on = 1 } /^\*\*sandbox.conf reconcile/ { on = 0 } on' "$REPO_DIR/docs/multiple-projects.md" | grep -F -- "$1" | grep -o '`git [^`]*`' | tr -d '`'; }   # <words of a line>: its commands
+in_words() { awk '/^\*\*A set from before this version/ { on = 1 } /^\*\*sandbox.conf reconcile/ { on = 0 } on' "$ENGINE_DIR/docs/multiple-projects.md" | grep -F -- "$1" | grep -o '`git [^`]*`' | tr -d '`'; }   # <words of a line>: its commands
 says_so() { local c; did=0; while IFS= read -r c; do in_there bash -c "$c" </dev/null || did=$?; done <<< "$1"; }   # <commands>
 again="$(in_words 'stops again')" drop="$(in_words 'the set is not free')"
 is "twin_of_old: the page has these steps to type" "git stash -u;git merge origin/main;git stash show --include-untracked --name-only;git stash pop;" "$(for i in 1 2 3 4 5 6; do step "$i"; done | tr '\n' ';')"
