@@ -528,7 +528,7 @@ check "the config digest fails, printing nothing, when build.sh derives no build
 mkdir -p "$TMP/prkey"; printf '%064d\n' 0 > "$TMP/prkey/k"; : > "$TMP/prblock"
 # shellcheck disable=SC2034  # the three are read by the sourced ai_containers_project_record
 check "the project record never fails the build, its directory unmakeable" "0|" \
-  "$( project_id_key_file="$TMP/prkey/k" ai_containers_root="$TMP/prblock/root"
+  "$( project_id_key_file="$TMP/prkey/k" _ac_records="$TMP/prblock/root"
       image_projects_file="$TMP/prblock/root/image-projects.conf"
       o="$(ai_containers_project_record "$TMP/rc1" 2>&1)"; printf '%s|%s' "$?" "$o" )"
 
