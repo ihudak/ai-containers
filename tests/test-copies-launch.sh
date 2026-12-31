@@ -186,7 +186,7 @@ case "$1 ${2:-}" in
   'run --rm') [[ "$*" != *:/src:ro* ]] || exit 0             # a working copy (:rwcopy) that is filled
               shift; echo look >> "$FAKE/looks"; look "$@" ;;
   'rm -f') ;;
-  'ps -a')    [[ "$*" == *'--filter name=^/'*-*'$ --format {{.State}}' ]] || bad "$@"
+  'ps -a')    [[ "$*" == *'--filter name=^/'?*'$ --format {{.State}}' ]] || bad "$@"
               echo asked >> "$FAKE/state-asked"
               [[ ! -e "$FAKE/hangs" ]] || exec sleep 20
               cat "$FAKE/state" 2>/dev/null || true ;;     # none: no line, and no error, as the real one
@@ -908,7 +908,9 @@ case_record_until_the_end() {
   is "record_until_the_end: and while it is looked at afterwards" "$(cat "$FAKE/while-running")" "$(cat "$FAKE/while-looking" 2>&1)"
   is "record_until_the_end: then it is given back" "gone" "$([[ -e "$SETS/bookstore/.sets/1/launch" ]] || echo gone)"
   is "record_until_the_end: and what was found is kept" "1" "$(grep -c . "$FAKE/looks")"
-  is "record_until_the_end: with no word to docker on a container that has ended as it should" "" "$(ls "$FAKE/state-asked" 2>/dev/null)"
+  # On a Mac there are locks, and docker is asked once whether the container goes on without docker run.
+  is "record_until_the_end: with no word to docker on a container that has ended as it should, but for the locks of a Mac" \
+    "$([[ "$OSTYPE" != darwin* ]] || echo asked)" "$(cat "$FAKE/state-asked" 2>/dev/null)"
   rm "$FAKE/session" "$FAKE/look"
 }
 
@@ -2536,6 +2538,7 @@ case_terminal_gone() {
   world
   in_the_launcher "_ro_files_restore() { : > '$FAKE/restoring'; sleep 20; }"
   if start restoring SANDBOX_COPIES=on restricted ..; then
+    rm -f "${FAKE:?}/state-asked"                          # on a Mac it was, once, for the locks
     signal INT; ends
     is "terminal_gone: a Ctrl-C once the container is over waits for none" "" "$(cat "$FAKE/state-asked" 2>/dev/null)$(held bookstore)"
   fi
