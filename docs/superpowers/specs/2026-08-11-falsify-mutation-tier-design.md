@@ -539,5 +539,5 @@ new code here.
 
 ## Port
 
-Ported to `Dynatrace-Internal/mgd-ai-containers` as a parallel PR, with the file
+Ported to the Enterprise edition (`mgd-ai-containers`) as a parallel PR, with the file
 list derived from `git diff --name-only`, never hand-written.

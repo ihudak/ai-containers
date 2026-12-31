@@ -17,7 +17,7 @@
 - **`--list` keeps its documented whole-corpus catalogue behaviour.** The preview is a new `--dry-run` flag.
 - **Every test file must print `PASS:`/`FAIL:` lines and exit non-zero on failure**, matching `tests/run-all.sh`'s verdict rule.
 - **Historical plan documents under `docs/superpowers/plans/` are not edited.** They record constraints that applied when written.
-- Ported to `Dynatrace-Internal/mgd-ai-containers` with the file list **derived from `git diff --name-only`**, never hand-written.
+- Ported to the Enterprise edition (`mgd-ai-containers`) with the file list **derived from `git diff --name-only`**, never hand-written.
 
 ## File Structure
 
@@ -1274,7 +1274,7 @@ git commit -m "fix: clear the shellcheck backlog and gate on it"
 **Files:**
 - Modify: `AGENTS.md` (new "Execution layers" section; bash floor; `--dry-run`)
 - Modify: `CHANGELOG.md`
-- Port: `Dynatrace-Internal/mgd-ai-containers`
+- Port: the Enterprise edition (`mgd-ai-containers`)
 
 - [ ] **Step 1: Document the layer model in `AGENTS.md`**
 
