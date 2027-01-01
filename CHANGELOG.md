@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## v0.15.1 — 2027-01-01
+
+Where the container files lie in a folder of their own, a container no longer works in
+that folder without a word when the line that names the project is lost. And a setting of
+the AI workflow plugins reaches the container from your machine.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`, then `./build.sh` in the
+project (`./runme.sh` does it first). What the image installs is the same as in v0.15.0,
+so the build comes from cache; without it a launch warns that the image is older. If you
+come from v0.14.0 or before, read the notes on v0.15.0 as well.
+
 ### Added
 
 - **`WORKFLOWS_ANSWER_RECOMMENDED` from your machine reaches the container.** With it,
