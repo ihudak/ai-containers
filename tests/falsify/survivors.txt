@@ -2087,6 +2087,14 @@ tests/integration/run.sh:return-flip:e0e1f9fabfc9d4800c877a703b823ac0578ff8db
     ln, build_image's three and ensure_variant_built's last. The survivors
     are the lines named above.
 
+GROUP: tests/integration/lib.sh — whether the locks of a Mac came off, in it_cleanup
+tests/integration/lib.sh:logic-flip:e1ecdcdc25ea57f7745e39ab046bda9c5aa5e086
+    dir:*) [[ "$OSTYPE" != darwin* ]] || /usr/bin/chflags -R nouchg "${r#dir:}" 2>/dev/null || true
+  damaged:  the last `||` becomes `&&`. The first one, and the other operators of the line, are KILLED.
+  EQUIVALENT: only the status of the line is another one where chflags fails. The rm behind it follows in any
+    case, and its own `|| true` is what the branch ends with. The shell of no case sets -e, and that
+    would not end a shell at a command that is not the last of its list.
+
 GROUP: tests/integration/run.sh — `|| true`s whose status nothing reads
 tests/integration/run.sh:logic-flip:ca3a66395da9b77fd5447ac3e8dc7b8a41d7675e
 tests/integration/run.sh:logic-flip:a60525c8bf3512eeee1df3fd62d5439474225c06
