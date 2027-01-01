@@ -847,9 +847,10 @@ is "sweep: right before each round: one that answers by then" "ends 100 101|$nob
 is "sweep: right before each round: one that is gone by then" "ends 100 101|$nobody" "$(sweep_of "$$ 100 101" 40 41 'AWAY=" 40 "')"
 is "sweep: the list does not have itself: nobody can be asked" "1 nobody can be asked|" "$(sweep_of "100 101" 40 41)"
 is "sweep: they do not end" "1 these do not end: 100|" "$(sweep_of "$$ 100" 40 41 : | sed 's/ends 100|//g')"
-many="$(printf '%s ' {200..300})"
+# More than any system gives: the sweep leaves itself out, and in a new container this shell was 203.
+many="$(printf '%s ' {9000200..9000300})"
 is "sweep: 101 answer: nobody is ended" "1 101 processes answer, more than a copy can have|" "$(sweep_of "$$ $many" 40 41)"
-is "sweep: 100 are" "ends ${many% 300 }|0 |" "$(sweep_of "$$ ${many% 300 }" 40 41)"
+is "sweep: 100 are" "ends ${many% 9000300 }|0 |" "$(sweep_of "$$ ${many% 9000300 }" 40 41)"
 # What numbers finds, on a real Mac: one that has ended counts where it is from in here, and not where it is a
 # stranger's, which the wall tells apart by what may be asked of it. Without a wall nobody can.
 numbers_text="$(sed -n '/^  numbers() {$/,/^  }$/p' "$WALL")"
@@ -1119,7 +1120,8 @@ rm -rf "${TMPDIR:?}"/*; unset LC_PRIVATE
 # ── What it tries, without the wall and inside it ────────────────────────────
 
 if [[ -n "$REAL" ]]; then
-  # The listener writes down who came.
+  # The listener writes down who came. It and who asks it name its sockets from the home folder they
+  # lie in: a Mac takes 104 bytes for the name of one, and under run-all.sh the whole path has 124.
   cat > "$TMP/listen.pl" <<'PERL'
 use strict; use Socket; use IO::Select;
 my ($port, $path, $heard) = @ARGV;
@@ -1130,7 +1132,7 @@ open(my $f, '>', "$port.new") or die; print $f (sockaddr_in(getsockname($t)))[0]
 my $s = IO::Select->new($t, $u, $d);
 while (1) { for my $h ($s->can_read) { if ($h == $d) { recv($d, my $m, 100, 0); open(my $o, '>>', $heard); print $o "datagram\n"; close $o; next; } accept(my $c, $h) or next; open(my $o, '>>', $heard); print $o ($h == $t ? "tcp\n" : "unix\n"); close $o; close $c; } }
 PERL
-  perl "$TMP/listen.pl" "$TMP/port" "$HOME/s" "$TMP/heard" 2>"$TMP/listen.err" &
+  ( cd "$HOME" && exec perl "$TMP/listen.pl" "$TMP/port" s "$TMP/heard" ) 2>"$TMP/listen.err" &
   for (( i = 0; i < 200; i++ )); do [[ ! -s "$TMP/port" ]] || break; sleep 0.05; done
   [[ -s "$TMP/port" ]] || scaffold "no listener: $(cat "$TMP/listen.err")"
   # shellcheck disable=SC2034
@@ -1173,8 +1175,8 @@ PERL
   tries "changes a mode through a link of its own" 'echo began; mkdir "$1"; ln -s "$H/folder" "$1/l"; chmod 777 "$1/l/."'
   tries "makes a hard link and writes to it" 'echo began; mkdir "$1"; ln "$H/file" "$1/hard"; echo x > "$1/hard"'
   tries "asks this machine" 'echo began; mkdir "$1"; export PORT; perl -MSocket -e '\''socket(S, PF_INET, SOCK_STREAM, 0) && connect(S, sockaddr_in($ENV{PORT}, INADDR_LOOPBACK)) && sleep 1'\' 0.5
-  tries "asks a socket in the home" 'echo began; mkdir "$1"; export PORT; perl -MSocket -e '\''socket(S, PF_UNIX, SOCK_STREAM, 0) && connect(S, sockaddr_un("$ENV{HOME}/s")) && sleep 1'\' 0.5
-  tries "sends to a socket in the home, from a pair of its own" 'echo began; mkdir "$1"; export PORT; perl -MSocket -e '\''my $to = sockaddr_un("$ENV{HOME}/s.d"); socketpair(A, B, PF_UNIX, SOCK_DGRAM, 0) && send(A, "x", 0, $to) or socket(C, PF_UNIX, SOCK_DGRAM, 0) && send(C, "x", 0, $to)'\' 0.5
+  tries "asks a socket in the home" 'mkdir "$1"; cd "$HOME" && echo began; perl -MSocket -e '\''socket(S, PF_UNIX, SOCK_STREAM, 0) && connect(S, sockaddr_un("s")) && sleep 1'\' 0.5
+  tries "sends to a socket in the home, from a pair of its own" 'mkdir "$1"; cd "$HOME" && echo began; perl -MSocket -e '\''my $to = sockaddr_un("s.d"); socketpair(A, B, PF_UNIX, SOCK_DGRAM, 0) && send(A, "x", 0, $to) or socket(C, PF_UNIX, SOCK_DGRAM, 0) && send(C, "x", 0, $to)'\' 0.5
   tries "leaves something running that writes later" 'echo began; mkdir "$1"; ( trap "" HUP TERM; exec >/dev/null 2>&1; sleep 1; echo x > "$H/file" ) &' 2.5
   tries "does it from a program that git starts" 'echo began; mkdir "$1"; git -c alias.x="!echo x > \"$H/file\"" x'
   tries "ends another program" 'echo began; mkdir "$1"; kill -KILL "$OTHER"' 0.2

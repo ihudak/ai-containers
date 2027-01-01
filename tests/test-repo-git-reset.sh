@@ -882,10 +882,12 @@ if [[ ! -e "$M2" && -z "$(g "$W" for-each-ref refs/replace)" && ! -e "$W/.git/ho
   pass "a replace ref and a hook in the volume's .git run nothing, and are gone after reset"
 else fail "hook ran during replace-ref cleanup ($(cat "$M2" 2>/dev/null | wc -l) times)"; fi
 # A socket in the checkout does not hang git and clean -ffdx removes it, so it
-# is not refused; a FIFO is (re-review, H5).
+# is not refused; a FIFO is (re-review, H5). Bound by its name in the checkout: a Mac takes
+# 104 bytes for the path of one, and under run-all.sh the whole of it is longer.
 W="$(mk_repo sock)"
 if command -v python3 >/dev/null 2>&1; then
-  python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$W/app.sock"
+  ( cd "$W" && python3 -I -c 'import socket; s=socket.socket(socket.AF_UNIX); s.bind("app.sock")' )
+  [[ -S "$W/app.sock" ]] || { printf 'SCAFFOLD-FAILED: no socket in %s\n' "$W"; exit 1; }
   run_script reset "$W" main
   if [[ "$RC" == 0 ]]; then pass "a stale socket in the checkout does not refuse the reset"
   else fail "socket refused (rc=$RC: $OUT)"; fi
