@@ -847,9 +847,10 @@ is "sweep: right before each round: one that answers by then" "ends 100 101|$nob
 is "sweep: right before each round: one that is gone by then" "ends 100 101|$nobody" "$(sweep_of "$$ 100 101" 40 41 'AWAY=" 40 "')"
 is "sweep: the list does not have itself: nobody can be asked" "1 nobody can be asked|" "$(sweep_of "100 101" 40 41)"
 is "sweep: they do not end" "1 these do not end: 100|" "$(sweep_of "$$ 100" 40 41 : | sed 's/ends 100|//g')"
-many="$(printf '%s ' {200..300})"
+# More than any system gives: the sweep leaves itself out, and in a new container this shell was 203.
+many="$(printf '%s ' {9000200..9000300})"
 is "sweep: 101 answer: nobody is ended" "1 101 processes answer, more than a copy can have|" "$(sweep_of "$$ $many" 40 41)"
-is "sweep: 100 are" "ends ${many% 300 }|0 |" "$(sweep_of "$$ ${many% 300 }" 40 41)"
+is "sweep: 100 are" "ends ${many% 9000300 }|0 |" "$(sweep_of "$$ ${many% 9000300 }" 40 41)"
 # What numbers finds, on a real Mac: one that has ended counts where it is from in here, and not where it is a
 # stranger's, which the wall tells apart by what may be asked of it. Without a wall nobody can.
 numbers_text="$(sed -n '/^  numbers() {$/,/^  }$/p' "$WALL")"
