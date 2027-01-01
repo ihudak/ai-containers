@@ -1807,6 +1807,19 @@ else
   fail "it_remove_scratch starts no container when plain rm -rf suffices — got: $(tr '\n' ';' < "$RS_LOG")"
 fi
 
+# 1b. On a Mac a launch locks files, which nobody can remove then: the locks go first, with the tree still there.
+#     Elsewhere there is no such program, and nobody asks for it. (A function can have a whole path for its name.)
+for how in darwin24 linux-gnu; do
+  RS_LOCKED="$TMP/rs-locked"; mkdir -p "$RS_LOCKED/a"; echo x > "$RS_LOCKED/a/f"
+  rs_out="$(PATH="$RS_BIN_NOOP:$PATH" RS_LOG="$RS_LOG" IT_SOURCE_ONLY=1 IT_IMAGE=ai-sandbox-it bash -c '
+    source "$1" >/dev/null 2>&1; set +eu; trap - EXIT; OSTYPE="$2"
+    /usr/bin/chflags() { printf "%s, and it is %s; " "$*" "$([[ -e "$3/a/f" ]] && echo there || echo gone)"; }
+    it_remove_scratch "$3"; echo "rc $?"' _ "$RUNNER" "$how" "$RS_LOCKED")"
+  want="rc 0"; [[ "$how" != darwin* ]] || want="-R nouchg $RS_LOCKED, and it is there; rc 0"
+  check "it_remove_scratch ($how): the locks of a Mac come off before the tree is removed, and there alone" "$want" "$rs_out"
+  [[ ! -e "$RS_LOCKED" ]] && pass "  … and the tree is gone" || { fail "  … and the tree is gone"; rm -rf "$RS_LOCKED"; }
+done
+
 # The two blocks below need a NON-ROOT uid and say so rather than running
 # vacuously. `chmod` does not constrain uid 0: as root the "stuck" tree is
 # removed by the very first `rm -rf`, the escalation never runs, and the

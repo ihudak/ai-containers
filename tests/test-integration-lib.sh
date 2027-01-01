@@ -1576,6 +1576,21 @@ else
   t_fail "it_cleanup removes a tracked directory whose path contains a space — it leaked"
 fi
 
+# On a Mac a launch locks files, which nobody can remove then: the locks go first, with the directory still there.
+# Elsewhere there is no such program, and nobody asks for it. (A function can have a whole path for its name.)
+for how in darwin24 linux-gnu; do
+  rr_dir="$TMP/rr-locked"; mkdir -p "$rr_dir/a"; : > "$rr_dir/a/f"
+  out="$(
+    # shellcheck disable=SC1090  # as above
+    . "$LIB" >/dev/null 2>&1
+    OSTYPE="$how" _it_resources=""
+    /usr/bin/chflags() { printf '%s, and it is %s; ' "$*" "$([[ -e "$rr_dir/a/f" ]] && echo there || echo gone)"; }
+    it_track "dir:$rr_dir"; it_cleanup; _it_resources="")"
+  want=""; [[ "$how" != darwin* ]] || want="-R nouchg $rr_dir, and it is there; "
+  t_check "it_cleanup ($how): the locks of a Mac come off before a directory is removed, and there alone" "$want" "$out"
+  [[ ! -e "$rr_dir" ]] && t_pass "  … and it is gone" || { t_fail "  … and it is gone"; rm -rf "$rr_dir"; }
+done
+
 # 5. The DOCKER call itself fails — a dead or removed container. The tool's own
 #    stderr is merged inside the container by the `2>&1` in the exec's script,
 #    but docker's own error is written by the docker CLI on the HOST, outside
