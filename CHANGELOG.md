@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## v0.15.1 — 2027-01-01
+
+Where the container files lie in a folder of their own, a container no longer works in
+that folder without a word when the line that names the project is lost. And a setting of
+the AI workflow plugins reaches the container from your machine.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`, then `./build.sh` in the
+project (`./runme.sh` does it first). What the image installs is the same as in v0.15.0,
+so the build comes from cache; without it a launch warns that the image is older. If you
+come from v0.14.0 or before, read the notes on v0.15.0 as well.
+
 ### Added
 
 - **`WORKFLOWS_ANSWER_RECOMMENDED` from your machine reaches the container.** With it,
@@ -25,8 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `project-init.sh` no longer writes that there. Now such a container starts in an empty
   `/workspace`, with `WARNING: no project folder is set`. If you want to work without a
   project folder, write `SANDBOX_WORKDIR=` into `sandbox.local.env`, with nothing behind
-  it, and the warning goes. Container files that you have now keep the `..` until you run
-  `project-init.sh` for them again. Run `./sync-to-projects.sh` to have the warning.
+  it, and the warning goes. `./project.sh mv --keep-workdir`, which moves the container
+  files out of a project, takes the `..` out too. Container files that lie in a folder of
+  their own now keep it until you run `project-init.sh` for them again. Run
+  `./sync-to-projects.sh` to have the warning.
 - **`./project.sh mv` back into a project leaves it with its project folder.** If
   `sandbox.env` had no `SANDBOX_WORKDIR`, the next container had no project at all. Now
   `mv` writes `SANDBOX_WORKDIR=..` there, and says so.

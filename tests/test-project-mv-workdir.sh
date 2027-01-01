@@ -26,6 +26,7 @@ senv() { cat "$1/.ai-containers/sandbox.env" 2>/dev/null; }
 gets() { ( cd / && source "$P" && prj_env "$1/.ai-containers" "$2" ); }              # <root> <KEY>: as its launcher reads it
 stayed() { [[ "$(tree "$A/.ai-containers")" == "$BEFORE" && ! -e "$N/.ai-containers" ]] && cmp -s "$ENG/projects.conf" "$TMP/conf.before"; }
 NOTE='# The project that containers work in. These container files lie in a folder of their own.'
+ELSEWHERE='# SANDBOX_WORKDIR is in sandbox.local.env, since these container files lie in a folder of their own.'
 
 # ── --keep-workdir ───────────────────────────────────────────────────────────
 mine
@@ -36,6 +37,10 @@ ok "  … listing that" hasx "  works in    $A (SANDBOX_WORKDIR, as before)"
 ok "  … with nothing about EXTRA_MOUNTS" lacks "EXTRA_MOUNTS"
 ok "  … and what it wrote, with no word of a shell that sets nothing" \
   eval 'hasx "Wrote SANDBOX_WORKDIR=$A into $N/.ai-containers/sandbox.local.env." && lacks "your shell exports"'
+# `..` in sandbox.env is the folder of the launcher from then on: a launch that lost the line in
+# sandbox.local.env worked there, without a word.
+ok "  … sandbox.env no longer says that it is where the container files lie, but where that stands" \
+  eval '[[ "$(senv "$N")" == "IMAGE_NAME=img-a"$'"'\\n'"'"$ELSEWHERE" ]] && hasx "Took SANDBOX_WORKDIR=.. out of $N/.ai-containers/sandbox.env."'
 ok "  … the folder is registered in the place of the project" eval '[[ "$(cat "$ENG/projects.conf")" == "$N" ]]'
 ok "  … and the project keeps its files" eval '[[ "$(cat "$A/README")" == hi ]]'
 mvrun "$N" "$A" --yes; rc=$?
@@ -49,6 +54,8 @@ ok "without an option, two folders of one name are refused as before, and the wa
 mine; mvrun "$A" "$W/box" --mount-old --yes; rc=$?
 ok "mv --mount-old is what --yes alone does" \
   eval '[[ "$rc" == 0 && "$(lenv "$W/box")" == "EXTRA_MOUNTS=\"$A\"" ]] && lacks "works in"'
+ok "  … and sandbox.env stays as it is, since containers work where the files lie" \
+  eval '[[ "$(senv "$W/box")" == $'"'IMAGE_NAME=img-a\\nSANDBOX_WORKDIR=..'"' ]] && lacks "Took SANDBOX_WORKDIR"'
 mine "SANDBOX_WORKDIR=$W/dev/bookstore"$'\n'; mvrun "$A" "$W/box" --yes; rc=$?
 ok "  … and so it is for a project that names itself as its working folder: that line goes" \
   eval '[[ "$rc" == 0 && "$(lenv "$W/box")" == "EXTRA_MOUNTS=\"$A\"" ]]'
@@ -61,6 +68,17 @@ world; A="$W/dev/book store"; N="$W/box"; mkproj "$A"; printf 'hi\n' > "$A/READM
 mvrun "$A" "$N" --keep-workdir --yes; rc=$?
 ok "mv --keep-workdir takes a project with a blank in its name, which cannot be mounted beside" \
   eval '[[ "$rc" == 0 && "$(gets "$N" SANDBOX_WORKDIR)" == "$A" ]]'
+mine; printf '# mine\nSANDBOX_WORKDIR=..\nIMAGE_NAME=img-a\n' > "$A/.ai-containers/sandbox.env"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "  … the rest of sandbox.env stays, each line in its place" \
+  eval '[[ "$rc" == 0 && "$(senv "$N")" == "# mine"$'"'\\n'"'"$ELSEWHERE"$'"'\\nIMAGE_NAME=img-a'"' ]]'
+mine; printf 'IMAGE_NAME=img-a\n' > "$A/.ai-containers/sandbox.env"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "  … and one that does not say it is not changed" eval '[[ "$rc" == 0 && "$(senv "$N")" == IMAGE_NAME=img-a ]] && lacks "Took SANDBOX_WORKDIR"'
+mine; rm "$A/.ai-containers/sandbox.env"; mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "  … nor is one made" eval '[[ "$rc" == 0 && ! -e "$N/.ai-containers/sandbox.env" ]] && lacks "Took SANDBOX_WORKDIR"'
+mine; mv "$A/.ai-containers/sandbox.env" "$TMP/theirs.env"; ln -s "$TMP/theirs.env" "$A/.ai-containers/sandbox.env"; BEFORE="$(tree "$A/.ai-containers")"
+mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+ok "  … and where it is a link, nothing is moved" \
+  eval '[[ "$rc" == 1 ]] && has_line "sandbox.env is a link" && has_line "Nothing was changed" && stayed && [[ "$(cat "$TMP/theirs.env")" == *SANDBOX_WORKDIR=.. ]]'
 # Containers do not work in the new folder then, so it takes no name among their mounts, and an
 # entry for it is a mount like any other.
 mine $'EXTRA_MOUNTS=/x/box\n'; mvrun "$A" "$W/box" --keep-workdir --yes; rc=$?
@@ -175,7 +193,6 @@ ok "back into the project, the rest of sandbox.local.env stays" eval '[[ "$rc" =
 # sandbox.env of a folder of its own does not say where containers work (project-init.sh). Back in
 # the project it has to: with the line gone from sandbox.local.env, a launch had no project at all.
 # In sandbox.env, which git can keep for the team, and not in this machine's file.
-ELSEWHERE='# SANDBOX_WORKDIR is in sandbox.local.env, since these container files lie in a folder of their own.'
 apart; printf 'IMAGE_NAME=img-a\n%s\n# mine\n' "$ELSEWHERE" > "$A/.ai-containers/sandbox.env"; mvrun "$A" "$PR" --yes; rc=$?
 ok "  … and sandbox.env says from then on that containers work there" \
   eval '[[ "$rc" == 0 && "$(senv "$PR")" == $'"'IMAGE_NAME=img-a\\n# mine\\nSANDBOX_WORKDIR=..'"' && "$(gets "$PR" SANDBOX_WORKDIR)" == "$(phys "$PR")" ]]'
