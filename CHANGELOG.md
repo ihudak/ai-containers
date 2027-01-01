@@ -6,32 +6,91 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
-Several containers of one project can now work at the same time without changing
-files under each other.
+## v0.15.0 — 2027-01-01
 
-**Upgrading an existing project:** run `./sync-to-projects.sh`. The next
-`./runme.sh` rebuilds the image first, since a script that runs in the container
-is new. One change reaches everybody: see *Changed* for words behind the working
-directory.
+Several containers of one project can now work at the same time without changing
+files under each other: each gets its own copy of the project. The container files can
+lie outside your project. And many ways are closed in which a container could bring
+git, or a script of this repository, to start something on your computer.
+
+**Upgrading an existing project:** run `./sync-to-projects.sh`, which adds
+`poppler-utils=OFF` to its `sandbox.conf`. Its next `./build.sh` (`./runme.sh` does it
+first) builds a good part of the image again, and downloads Kiro, Heroku's CLI, `dtctl`,
+`dtmgd`, `acli` and `glab` again where they are enabled, so one without a pinned version
+may be newer than before.
+
+Three things can stop or change a launch that worked until now: a word behind the
+working directory and a `container.env` that is a link (see *Changed*), and `/tmp`, or a
+folder that holds it, as a mount that can be written to (see *Fixed*). And on a Mac,
+`git config` fails in a project's folder while a container has it (see *Added*).
+
+**If you used container copies from `main` before this release:** the next launch in
+`@name` makes a copy where it shared the repository until now. Push what a container has
+left in the repo volume first, or go on sharing it with `SANDBOX_COPIES=specs` or
+`--no-copies`. And a set in which an agent added a submodule is not given to another
+container by itself any more: see `docs/container-copies.md`, *A submodule that the copy
+does not have*.
 
 ### Added
 
+- **Container copies: `SANDBOX_COPIES=on` gives each container its own copy of the
+  project and of the specs repository.** Until now all containers of a project
+  worked in the same folder. When the agent in one of them switched to another
+  branch, the files changed for all the others. With copies on, each `./runme.sh`
+  gives its container a set of copies that nobody else has, and brings it up to
+  date with the server. You can start a second and a third container without
+  preparing anything.
+
+  *To turn it on:* write `SANDBOX_COPIES=on` into the project's
+  `sandbox.local.env`. It is off until you do. *Once before that:* have git 2.32
+  or newer on your machine, run `./sync-to-projects.sh`, and let the next
+  `./runme.sh` rebuild the image. `docs/container-copies.md` starts there, goes
+  through a day with three containers, and shows how to move over from copies made
+  by hand without losing work.
+
+  *What happens to the work:* it leaves a copy by `git push`, as from any clone. A
+  copy with work that is not finished is never given to another container, and
+  never removed without a question. `./runme.sh --copy 3` goes back to set 3, and
+  `./copies.sh` lists and removes sets. When you remove or move a project with
+  `./project.sh rm` or `mv`, or tidy up with `gc`, its sets are taken care of too.
+  The copies are ordinary folders in `~/ai-containers-copies`, which your editor
+  can open.
+
+  *What it does not do:* it does not bring work back into your own folder by
+  itself. It copies no folder without a remote called `origin`; such a one stays
+  shared, and the launch says so. And it keeps folders apart, not logins: all
+  containers of a group still share those.
+
+  *If your team keeps `.ai-containers` in git:* that works too. Each container has
+  this folder for itself, so git can bring in what a sync changed, and an agent
+  can change and commit these files. The folder on your machine, from which you
+  start containers, is never written by one. What an agent commits there runs on
+  your machine as soon as you check it out, or merge and pull it. So look at it
+  first: when a container ends, a `NOTE:` names the branches that change this
+  folder.
+  `docs/container-copies.md` says what else there is to know.
+
+  An agent may have written in the folder that is copied. So making a copy runs no
+  program that the repository names, and where your machine allows it, what makes
+  the copy can write to that copy alone and has no network. `docs/security.md`
+  says what this keeps apart and what stays open. With real containers, cases
+  `660-copies-two-at-once`, `661-copies-taken-again`, `662-copies-refresh-hangs`,
+  `663-copies-planted-repository` and `664-copies-launcher-in-git` hold it, each
+  demonstrated failing by the mutations of its number.
 - **Container copies work for repositories in Docker volumes too.** With
   `SANDBOX_COPIES=on`, a container that works in `@bookstore` gets a copy of its own, in a
   Docker volume of its own. So does `SPECS_PATH=@specs`, with `specs` or `on`, and each
-  entry of `REPOS` that ends in `:copy`. Until now all of these stayed shared. The sets
-  work as before: `--copy 3`, `./copies.sh list`, `rm` and `gc` know both kinds, and one
-  set can have copies in folders and in volumes. **Please read what deletes such a copy:**
-  `docker volume prune --all` does, without a word about unfinished work. `./repo.sh rm`,
-  `reset` and `gc` name these copies and leave them. `./repo.sh sync` and the making of a
+  entry of `REPOS` that ends in `:copy`. `--copy 3`, `./copies.sh list`, `rm` and `gc`
+  know both kinds, and one set can have copies in folders and in volumes. **Please read
+  what deletes such a copy:** `docker volume prune --all` does, without a word about
+  unfinished work. `./repo.sh rm`, `reset` and `gc` name these copies and leave them. `./repo.sh sync` and the making of a
   copy do not run at the same time: the second one stops with a message, also if the first
   one is another user's, or another WSL distribution's, on the same Docker. For that, each
   `./repo.sh sync`, `reset` and `rm`, and each new copy, starts a small container that says
   so, and takes about a second longer. See `docs/container-copies.md`, *Repositories in
   Docker volumes*. Cases `665-copies-in-volumes` and `666-claims-of-two-homes`.
-  **With copies switched on already,** the next launch in `@name` makes a copy where it
-  shared the repository until now. Push what a container has left in the repo volume
-  first, or go on sharing it: `SANDBOX_COPIES=specs` or `--no-copies`.
+  Before you switch copies on, push what a container has left in the repo volume: a copy
+  has only what is on the server.
 - **On a Mac with Docker Desktop, a container now checks its mounts at the start.** It
   already does so on Linux, on Windows with WSL, and on a Mac with Colima: if another
   container puts a different folder in the place of one while a container starts, that
@@ -119,50 +178,6 @@ directory.
   set it in the project's `sandbox.conf` and run `./build.sh`. It takes at most about
   40 MB of image and needs no network. See `docs/components/media-tools.md`. Case
   `840-media-tools-run` covers it, with mutations 843 and 844.
-- **Container copies: `SANDBOX_COPIES=on` gives each container its own copy of the
-  project and of the specs repository.** Until now all containers of a project
-  worked in the same folder. When the agent in one of them switched to another
-  branch, the files changed for all the others. With copies on, each `./runme.sh`
-  gives its container a set of copies that nobody else has, and brings it up to
-  date with the server. You can start a second and a third container without
-  preparing anything.
-
-  *To turn it on:* write `SANDBOX_COPIES=on` into the project's
-  `sandbox.local.env`. It is off until you do. *Once before that:* have git 2.32
-  or newer on your machine, run `./sync-to-projects.sh`, and let the next
-  `./runme.sh` rebuild the image. `docs/container-copies.md` starts there, goes
-  through a day with three containers, and shows how to move over from copies made
-  by hand without losing work.
-
-  *What happens to the work:* it leaves a copy by `git push`, as from any clone. A
-  copy with work that is not finished is never given to another container, and
-  never removed without a question. `./runme.sh --copy 3` goes back to set 3, and
-  `./copies.sh` lists and removes sets. When you remove or move a project with
-  `./project.sh rm` or `mv`, or tidy up with `gc`, its sets are taken care of too.
-  The copies are ordinary folders in `~/ai-containers-copies`, which your editor
-  can open.
-
-  *What it does not do:* it does not bring work back into your own folder by
-  itself. It copies no repository without a remote called `origin`, and none that
-  is attached as `@name`; those stay shared, and the launch says so. And it keeps
-  folders apart, not logins: all containers of a group still share those.
-
-  *If your team keeps `.ai-containers` in git:* that works too. Each container has
-  this folder for itself, so git can bring in what a sync changed, and an agent
-  can change and commit these files. The folder on your machine, from which you
-  start containers, is never written by one. What an agent commits there runs on
-  your machine as soon as you check it out, or merge and pull it. So look at it
-  first: when a container ends, a `NOTE:` names the branches that change this
-  folder.
-  `docs/container-copies.md` says what else there is to know.
-
-  An agent may have written in the folder that is copied. So making a copy runs no
-  program that the repository names, and where your machine allows it, what makes
-  the copy can write to that copy alone and has no network. `docs/security.md`
-  says what this keeps apart and what stays open. With real containers, cases
-  `660-copies-two-at-once`, `661-copies-taken-again`, `662-copies-refresh-hangs`,
-  `663-copies-planted-repository` and `664-copies-launcher-in-git` hold it, each
-  demonstrated failing by the mutations of its number.
 
 ### Changed
 
@@ -178,19 +193,6 @@ directory.
   place is named in a `WARNING:` and not read. To use a file from another place, name it
   by `SANDBOX_ENV_FILE` in `sandbox.local.env`; the size counts for that one too. And if the
   file cannot be read, the launch says so and goes on without it. Until now it ended there.
-- **`./project.sh git` says how `container.env` stays in git if your team shares it.** The
-  commands it printed would have taken the file away from your colleagues at their next
-  pull.
-- **A set of copies in which an agent added a submodule is not given to another container
-  by itself any more.** The agent leaves settings and hooks for the submodule in
-  `.git/modules/<name>`, and git in the next container would go by them. This was so for
-  copies in Docker volumes only; now it is so for copies in folders too. **If you use copies
-  already,** a set can be left alone at the next launch that was free until now, and
-  `./copies.sh list` says `is a git directory that the copy was not made with`. Go on in it
-  with `./runme.sh --copy <n>`, or push what is in it and remove it with
-  `./copies.sh rm <n>`: see `docs/container-copies.md`, *A submodule that the copy does not
-  have*. Linked worktrees
-  and the submodules that a copy was made with hold no set back.
 - **A launch no longer passes over words behind the working directory in
   silence.** `./sandbox.sh restricted .. extra` used to ignore `extra` without a
   word; it is still ignored, and a `WARNING:` names it. A word there that begins
@@ -223,28 +225,6 @@ directory.
 
 ### Fixed
 
-- **On a busy Mac, a launch no longer stops after copying because of programs that have
-  nothing to do with it.** After a copy is made, the launcher looks whether anything of
-  the copying still runs. On a Mac it also counted programs of the whole computer that
-  had just ended. If such programs end all the time, as during a build or a test run, the
-  launch stopped with `there are new ones all the time`, and the set was put aside until
-  the Mac was restarted. No work was lost. Now it counts only its own.
-- **With Docker Desktop on a Mac, a launch is no longer refused because one of its folders
-  lies in another one.** Docker Desktop changes the time of a folder that something is
-  mounted into, and the container knows its folders by such times. So it ended with `is not
-  the directory it was checked as` where a folder that has nothing in it but
-  `.ai-containers` was mounted twice: by itself, and with a folder above it from
-  `EXTRA_MOUNTS`. Now the container looks into such a folder: with nothing else in it, it is
-  the one. For this the image has to be built anew, which the next `./runme.sh` does.
-- **With Docker Desktop on a Mac, a finished set of copies is used again.** Each look at a
-  set changed the time of a folder in it, so the launcher found that the set `changed while
-  it was looked at`. Every launch made a new set, and `./copies.sh gc` and `./copies.sh rm`
-  removed none. Nothing was lost. Sets from before come free by themselves with the next
-  launch, and `./copies.sh gc` offers to remove those that you do not need.
-- **A container that goes on after its launcher has ended keeps its set of copies for
-  certain.** That is so after Ctrl-P Ctrl-Q, for example. The launcher kept what it had found
-  in the set at that moment, and a later launch could go by it, although the container had
-  gone on working in there.
 - **The version of an engine no longer depends on the size of your checkout.** It ends in
   a commit's id, and git made that shorter or longer by how much a checkout holds: the same
   engine was `v0.14.0-807-gdb3a204` on one machine and `v0.14.0-807-gdb3a2042` on
@@ -262,24 +242,10 @@ directory.
   `tests/integration/run.sh` added a line to `image-projects.conf` there, for the folder it
   ran in, and made a `project-id.key` where there was none. If you ran them before, lines of
   folders that are gone can be left: `./project.sh gc` lists them, asks, and removes them.
-- **On a Mac, the settings of a copy stay locked if you leave its container with Ctrl-P
-  Ctrl-Q.** The container goes on then, but the launcher took the locks off, as if it had
-  ended. Now it asks Docker first. The next launch of this set takes them off. This is in
-  no release.
 - **A `:rwcopy` working copy is no longer a mixture if `./repo.sh sync` runs while it is
   made.** The first launch with `REPOS="app:rwcopy"` fills the working copy from the repo
   volume, and `sync` or `reset` in another terminal could write to that volume meanwhile.
   Now the second one stops, and says who is at work. The same goes for `./repo.sh rm`.
-- **Removing a set of container copies no longer fails by chance.** Once in some thousand
-  times `./project.sh rm`, `./project.sh gc` or `./copies.sh rm` said `whether set 3 has
-  changed since it was listed cannot be told, so nothing is removed: the list of it is
-  gone`, though nothing was wrong. Run again, it worked. The same slip, as rare, could make
-  two checks miss a change that you made at that very moment. A launch could take a set in
-  which you changed something while the launch looked at it. And with copies on a Windows
-  drive, a set could be removed together with a file that git ignores, such as `.env`, that
-  came into it after the list was shown. It was so since container copies came into this
-  repository on 2026-12-28, and is in no release. To have the change, update this repository
-  and run `./sync-to-projects.sh`.
 - **A launch no longer prints what stands alone on a line of `container.env`.** Such a line
   is taken for a name, and a warning said which one. But a token pasted without `NAME=`, or
   the second line of a key, looks the same. Now the warning has only the number of the line.
@@ -302,14 +268,6 @@ directory.
   project was not touched. This concerns only setups in which `SANDBOX_WORKDIR` in
   `sandbox.local.env` names another folder. There is nothing to sync: update this
   repository.
-- **A new set of container copies could be at an older commit, and nothing was said.**
-  If something moved the `.git` folder of your project away while the copy was being
-  made, the copy could be at an older commit, or without the hooks. Now the launch
-  waits for the folder to come back, and makes no copy and says so if it does not.
-  Your own folder was not touched by this. It was so since container copies came into
-  this repository on 2026-12-28, and is in no release. To have the change, update this
-  repository and run `./sync-to-projects.sh`. A set that you have already stays as it
-  is; `./runme.sh --copy new` makes a new one.
 - **A launch no longer writes into another repository when a container puts a link
   to it in the way.** This needs two containers: one that can write to a folder
   above a repository, and a second one that is launched with this repository. The
