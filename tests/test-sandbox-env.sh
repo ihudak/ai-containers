@@ -280,6 +280,17 @@ out_g="$( ( unset GIT_USER_INITIALS; apply; printf 'GOT %s\n' "${GIT_USER_INITIA
 grep -qxF 'GOT ' <<<"$out_g" && pass "a committed sandbox.env cannot set GIT_USER_INITIALS" \
   || fail "sandbox.env set GIT_USER_INITIALS (got: $(grep GOT <<<"$out_g"))"
 rmk
+# WORKFLOWS_ANSWER_RECOMMENDED has sessions push and go on without asking: the same.
+mk
+printf 'WORKFLOWS_ANSWER_RECOMMENDED=on\n' > "$PORTABLE"
+out_w="$( ( unset WORKFLOWS_ANSWER_RECOMMENDED; apply; printf 'GOT %s\n' "${WORKFLOWS_ANSWER_RECOMMENDED:-}" ) 2>&1 )"
+grep -qxF 'GOT ' <<<"$out_w" && grep -qF 'a shared sandbox.env cannot set what exposes' <<<"$out_w" \
+  && pass "a committed sandbox.env cannot set WORKFLOWS_ANSWER_RECOMMENDED, and that it is this machine's to set is said" \
+  || fail "sandbox.env and WORKFLOWS_ANSWER_RECOMMENDED (got: $(tr '\n' '|' <<<"$out_w"))"
+printf 'WORKFLOWS_ANSWER_RECOMMENDED=threats\n' > "$LOCAL"
+out_w="$( ( unset WORKFLOWS_ANSWER_RECOMMENDED; apply; printf 'GOT %s\n' "${WORKFLOWS_ANSWER_RECOMMENDED:-}" ) 2>&1 )"
+grep -qxF 'GOT threats' <<<"$out_w" && pass "  … and sandbox.local.env can" || fail "sandbox.local.env and WORKFLOWS_ANSWER_RECOMMENDED (got: $(tr '\n' '|' <<<"$out_w"))"
+rmk
 # AI_MACHINE_NAME names this machine (the status line shows it): a committed
 # sandbox.env cannot set it for everyone, sandbox.local.env can.
 mk
