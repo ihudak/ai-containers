@@ -161,6 +161,30 @@ GIT_USER_INITIALS=iv-gu launch
 warned 1 "the launcher sets GIT_USER_INITIALS itself" && has_flag "GIT_USER_INITIALS=iv-gu" \
   && pass "E5 … and refused from container.env when the host's goes in with -e" \
   || fail "E5 GIT_USER_INITIALS refused when the host sets it — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
+# WORKFLOWS_ANSWER_RECOMMENDED, whether the workflow plugins' sessions answer a question by
+# themselves: the same. Their documentation puts it into a project's container.env, so it
+# stands there and on the host as a rule: with one value there is nothing to say.
+printf 'APP=1\n' > "$CENV"
+launch
+! grep -q 'WORKFLOWS_ANSWER_RECOMMENDED' "$CAPTURE" && [[ "$(envfile)" == APP=1 ]] \
+  && pass "E5 WORKFLOWS_ANSWER_RECOMMENDED that nothing sets is not passed" \
+  || fail "E5 WORKFLOWS_ANSWER_RECOMMENDED unset — flags: $(grep ANSWER "$CAPTURE" | tr '\n' ' ')"
+WORKFLOWS_ANSWER_RECOMMENDED=threats launch
+has_flag "WORKFLOWS_ANSWER_RECOMMENDED=threats" && pass "E5 the host's WORKFLOWS_ANSWER_RECOMMENDED reaches the container" \
+  || fail "E5 WORKFLOWS_ANSWER_RECOMMENDED from the host is forwarded — flags: $(grep ANSWER "$CAPTURE" | tr '\n' ' ')"
+printf 'WORKFLOWS_ANSWER_RECOMMENDED=threats\nAPP=1\n' > "$CENV"
+launch
+[[ "$(envfile)" == $'WORKFLOWS_ANSWER_RECOMMENDED=threats\nAPP=1' ]] && ! grep -q '^WORKFLOWS_ANSWER_RECOMMENDED=' "$CAPTURE" \
+  && pass "E5 with no host value, a project's WORKFLOWS_ANSWER_RECOMMENDED in container.env is passed" \
+  || fail "E5 WORKFLOWS_ANSWER_RECOMMENDED from container.env without a host value — got: $(envfile | tr '\n' '|')"
+WORKFLOWS_ANSWER_RECOMMENDED=threats launch
+has_flag "WORKFLOWS_ANSWER_RECOMMENDED=threats" && [[ "$(envfile)" == APP=1 && "$(nwarnings)" == 0 ]] \
+  && pass "E5 … with the same value on the host it goes in once, and nothing is said" \
+  || fail "E5 WORKFLOWS_ANSWER_RECOMMENDED twice the same — got: $(envfile | tr '\n' '|') stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
+WORKFLOWS_ANSWER_RECOMMENDED=off launch
+warned 1 "the launcher sets WORKFLOWS_ANSWER_RECOMMENDED itself" && has_flag "WORKFLOWS_ANSWER_RECOMMENDED=off" && [[ "$(envfile)" == APP=1 ]] \
+  && pass "E5 … with another one the host's wins, and that is said" \
+  || fail "E5 WORKFLOWS_ANSWER_RECOMMENDED=off on the host — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
 # The host's GITLAB_TOKEN, passed for glab, goes to the server GITLAB_HOST names,
 # which the launcher therefore always passes with it. Five other names were each
 # measured to send it elsewhere all the same (glab 1.141.0), so container.env,

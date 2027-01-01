@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- **`WORKFLOWS_ANSWER_RECOMMENDED` from your machine reaches the container.** With it,
+  sessions that use the AI workflow plugins take the recommended answer to a question by
+  themselves. Until now it had to stand in `container.env` or `container.local.env`, and
+  a value in your shell did nothing, without a word. Now a launch passes the one from
+  your shell or `sandbox.local.env`, and it wins over `container.env`. If the two differ,
+  the launch says so. If you export it for everything you start, your containers have it
+  from now on too. Run `./sync-to-projects.sh` to have it.
+
 ### Fixed
 
 - **A launch says so if no project folder is set.** If the container files lie in a
