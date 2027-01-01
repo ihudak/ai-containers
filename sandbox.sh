@@ -453,7 +453,7 @@ launcher_ro_overlay() {
   local reached="$3" self src rest dst opts l at pin path part r skip i k depth max=0 d p pp kind ok mf mv
   local _br_src _br_dst _br_opts
   local x f e q w c inner how fin own
-  local -a hsrc=() hdst=()
+  local -a hsrc=() hdst=() tmpfs_dsts=()
   local -A hvdone=()
   local uid="${SANDBOX_UID:-$(id -u)}" gid="${SANDBOX_GID:-$(id -g)}" you gident arep awt
   local -a acf=()
@@ -506,6 +506,7 @@ launcher_ro_overlay() {
   shift 3
   _cd_phys self "$reached" || self="$reached"
   while (( $# )); do
+    if [[ "$1" == --tmpfs && $# -ge 2 ]]; then tmpfs_dsts+=("${2%%:*}"); shift 2; continue; fi
     # `-v`, or `--mount` for a name holding ':' (_bind_add; LNCH-22).
     if [[ ( "$1" != -v && "$1" != --mount ) || $# -lt 2 ]]; then shift; continue; fi
     _bind_read "$1" "$2"; shift 2
@@ -892,6 +893,10 @@ launcher_ro_overlay() {
     printf 'NOTE: %s, the vault'"'"'s .obsidian or part of it, is mounted writable at %s;\n' "$(_term "${bsrc[i]}")" "$(_term "${bdst[i]}")" >&2
     printf '      Obsidian runs what changes there on the host.\n' >&2
   done
+
+  # What the launch puts a tmpfs over is out of the container's reach there, as under a
+  # read-only overlay, and docker takes no second mount at its place, which a pin would be.
+  ro_dsts+=(${tmpfs_dsts[@]+"${tmpfs_dsts[@]}"})
 
   # Shallowest first, so an outer read-only overlay is recorded before anything
   # nested in it is considered.
@@ -11128,6 +11133,32 @@ run_container() {
       add_mount_if_exists config_mount_flags "$group_root/$_cdir" "$dev_home/$_cdir"
     done
   done < <(tools_list_names)
+  # ~/.claude/sessions is the container's own, in memory, and gone with it. Claude Code
+  # keeps a file there for each open session, named by its process id alone, and every
+  # container counts those from 1: two of a group wrote into one file, and one can take
+  # another's for a crash's, so sessions were missing from `claude agents --json`. What
+  # the group's folder holds is not touched. It is made here where it is missing, or
+  # docker would make it as root. Where it is a link, docker would set the tmpfs up
+  # wherever that leads in the container, which the agent of another one can choose: the
+  # launch is refused, and the entrypoint looks where the mount landed, should one be put
+  # there after this (entrypoint.sh: `verify_claude_sessions()`).
+  local sessions_env=()
+  if is_enabled claude-code; then
+    local _cs="$group_root/.claude/sessions" _cs_at="$dev_home/.claude/sessions"
+    if [[ -n "${_bind_what[$_cs_at]:-}${_bind_what[$_cs_at/]:-}" ]]; then
+      printf 'NOTE: a tool of yours mounts ~/.claude/sessions (config_dir), so this container gets none of its own.\n' >&2
+    else
+      if [[ ! -e "$_cs" && ! -L "$_cs" ]]; then ( umask 077; mkdir "$_cs" ) 2>/dev/null || true; fi
+      if [[ -L "$_cs" || ( -e "$_cs" && ! -d "$_cs" ) ]]; then
+        printf 'ERROR: %s is not a directory (a link, or something else), and docker\n' "$(_q "$_cs")" >&2
+        printf '       would mount this container'"'"'s own ~/.claude/sessions wherever it leads; refusing the\n' >&2
+        printf '       launch. Remove it on the host; the next launch makes the directory.\n' >&2
+        exit 1
+      fi
+      config_mount_flags+=(--tmpfs "$_cs_at:uid=${SANDBOX_UID:-$(id -u)},gid=${SANDBOX_GID:-$(id -g)},mode=0700")
+      sessions_env=(-e "AI_CLAUDE_SESSIONS=$_cs_at")
+    fi
+  fi
   # ~/.cache and ~/.local/state are mounted whole, whatever sandbox.conf says, so what any
   # tool keeps there survives --rm: qmd's index, the caches of pip, uv and node-gyp (npm's
   # is ~/.npm, not here), Claude Code's updater state. One nested mount per tool left
@@ -11631,6 +11662,7 @@ run_container() {
     # 1M window, 6000 at 200K), and over budget descriptions are cut or left out.
     # It overrides that settings fraction, so a host value wins here too.
     -e SLASH_COMMAND_TOOL_CHAR_BUDGET="${SLASH_COMMAND_TOOL_CHAR_BUDGET:-80000}"
+    ${sessions_env[@]+"${sessions_env[@]}"}
     ${git_optional_locks_env[@]+"${git_optional_locks_env[@]}"}
     ${SELF_HEALING_ENABLED:+-e SELF_HEALING_ENABLED="$SELF_HEALING_ENABLED"}
     ${ALLOW_IPV6_BYPASS:+-e ALLOW_IPV6_BYPASS="$ALLOW_IPV6_BYPASS"}

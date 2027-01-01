@@ -573,6 +573,69 @@ grep -qx -- 'ai-containers-rvm-default:/home/dev/.rvm' "$CAPTURE" && ! grep -qF 
   && pass "ruby on: the group's rvm volume is mounted at ~/.rvm" \
   || fail "ruby on: no rvm mount ($(grep -F rvm "$ERR" | head -1); $(grep -F rvm "$CAPTURE"))"
 teardown
+# ~/.claude/sessions is each container's own: a tmpfs over the group's folder. Claude
+# Code names a file there by its process id alone, which two containers of a group
+# have in common, so one wrote over the other's and sessions vanished from its list.
+# Docker sets the tmpfs up where a link leads, and makes a missing folder as root.
+setup
+unset CONTAINER_CPUS CONTAINER_MEMORY PREVIEW_PORTS SSH_SCOPE_DIR COPILOT_GITHUB_TOKEN REPO_VOLUME_PREFIX
+cs_conf() { printf '%s\n' '# schema-version: 3' alpha=OFF beta=OFF gamma=OFF "$@" > "$SANDBOX_CONF"; }
+cs_dir="$GROUP_ROOT/.claude/sessions" cs_at=/home/dev/.claude/sessions
+cs_tmpfs() { awk 'prev == "--tmpfs" { printf "%s ", $0 } { prev = $0 }' "$CAPTURE"; }
+cs_told() { grep '^AI_CLAUDE_SESSIONS=' "$CAPTURE.env"; }
+cs_run() { : > "$CAPTURE"; : > "$CAPTURE.env"; run_sandbox "$TMP/app"; }
+cs_conf claude-code=ON
+( umask 022; SANDBOX_UID=4242 SANDBOX_GID=4343 cs_run; printf '%s' "$RC" > "$TMP/cs.rc" )
+[[ "$(cat "$TMP/cs.rc")" == 0 && "$(cs_tmpfs)" == "$cs_at:uid=4242,gid=4343,mode=0700 " ]] \
+  && pass "claude-code: the container gets a ~/.claude/sessions of its own, the sandbox user's alone" \
+  || fail "claude-code: no ~/.claude/sessions of its own (rc=$(cat "$TMP/cs.rc"); tmpfs: '$(cs_tmpfs)')"
+[[ "$(cs_told)" == "AI_CLAUDE_SESSIONS=$cs_at" ]] \
+  && pass "claude-code: the container's start-up is told which folder to check" || fail "claude-code: AI_CLAUDE_SESSIONS ('$(cs_told)')"
+[[ -d "$cs_dir" && ! -L "$cs_dir" && "$(p_stat_mode "$cs_dir")" == 700 ]] && mounted "$GROUP_ROOT/.claude" /home/dev/.claude \
+  && pass "claude-code: the group's own folder is made before docker makes it as root, and the rest of ~/.claude is the group's" \
+  || fail "claude-code: the group's folder ($(ls -ld "$cs_dir" 2>&1); $(grep -F /home/dev/.claude "$CAPTURE" | tr '\n' ' '))"
+# What the group's folder holds is left as it is, and its mode.
+printf 'old\n' > "$cs_dir/340.json"; chmod 755 "$cs_dir"
+cs_run
+[[ "$RC" -eq 0 && "$(cs_tmpfs)" == "$cs_at:uid=$(id -u),gid=$(id -g),mode=0700 " && "$(cat "$cs_dir/340.json")" == old && "$(p_stat_mode "$cs_dir")" == 755 ]] \
+  && pass "claude-code: a folder that is there is not touched" \
+  || fail "claude-code: the group's folder was changed (rc=$RC; $(ls -la "$cs_dir"); tmpfs: '$(cs_tmpfs)')"
+# A launcher that an agent left in it is out of the container's reach there. The mounts that
+# protect one would need the same place as the tmpfs, and docker refuses two at one place.
+mkdir "$cs_dir/x"; : > "$cs_dir/x/sandbox.sh"; : > "$cs_dir/x/sandbox-common.sh"
+cs_run
+[[ "$RC" -eq 0 && "$(cs_tmpfs)" == "$cs_at:"* ]] && ! grep -qE -- ":$cs_at(/|:)" "$CAPTURE" \
+  && pass "claude-code: a launcher left in the group's folder brings no second mount to that place" \
+  || fail "claude-code: a launcher in the group's folder (rc=$RC; $(grep -F "$cs_at" "$CAPTURE" | tr '\n' ' '))"
+rm -r "$cs_dir"
+# Where you cannot make the folder (it is another SANDBOX_UID's group, say), docker does.
+chmod 555 "$GROUP_ROOT/.claude"; cs_run; chmod 755 "$GROUP_ROOT/.claude"
+[[ "$RC" -eq 0 && "$(cs_tmpfs)" == "$cs_at:"* ]] \
+  && pass "claude-code: a group's folder that you cannot make does not stop the launch" \
+  || fail "claude-code: a folder that cannot be made (rc=$RC; tmpfs: '$(cs_tmpfs)'; $(tail -3 "$ERR" | tr '\n' ' '))"
+rm -rf "$cs_dir"
+# A link, or a file: docker would mount the tmpfs wherever the link leads, so the launch is refused.
+for v in link dangling-link file; do
+  case "$v" in link) ln -s /tmp "$cs_dir" ;; dangling-link) ln -s nowhere "$cs_dir" ;; file) : > "$cs_dir" ;; esac
+  cs_run
+  [[ "$RC" -ne 0 && ! -s "$CAPTURE" && ! -e "$GROUP_ROOT/.claude/nowhere" ]] && grep -qF "ERROR: $cs_dir is not a directory" "$ERR" \
+    && pass "claude-code: a $v in place of the group's folder refuses the launch, and is named" \
+    || fail "claude-code: a $v in place of the group's folder (rc=$RC; tmpfs: '$(cs_tmpfs)'; $(grep -F sessions "$ERR" | tr '\n' ' '))"
+  rm "$cs_dir"
+done
+# A tool of your own whose config_dir is that folder keeps it, and the launch says so.
+for v in .claude/sessions .claude/sessions/; do
+  printf 'repo=acme/own\nconfig_dir=%s\n' "$v" > "$TOOLS_D_DIR/own.conf"
+  cs_conf claude-code=ON own=ON; cs_run
+  [[ "$RC" -eq 0 && -z "$(cs_tmpfs)$(cs_told)" ]] && mounted "$cs_dir" "/home/dev/$v" && grep -q 'NOTE: .*~/.claude/sessions' "$ERR" \
+    && pass "claude-code: what a tool's config_dir=$v mounts there stays" \
+    || fail "claude-code: config_dir=$v (rc=$RC; $(grep -F "$cs_at" "$CAPTURE" | tr '\n' ' '); $(grep -F sessions "$ERR" | tr '\n' ' '))"
+done
+rm -r "$TOOLS_D_DIR/own.conf" "$GROUP_ROOT/.claude"
+cs_conf claude-code=OFF; cs_run
+[[ "$RC" -eq 0 && -s "$CAPTURE" && -z "$(cs_tmpfs)$(cs_told)" && ! -e "$GROUP_ROOT/.claude" ]] \
+  && pass "claude-code=OFF: no folder and no tmpfs" || fail "claude-code=OFF (rc=$RC; tmpfs: '$(cs_tmpfs)'; $(ls -ld "$GROUP_ROOT/.claude" 2>&1))"
+teardown
 # GITLAB_TOKEN and GITLAB_HOST, which glab reads, go in only where the project
 # turned glab on: a token exported on the host for other tools is not handed to
 # every container. Each is a launcher -e like any other, so container.env can set

@@ -15,7 +15,7 @@ The default group is named `default`. Its directory is `~/.ai-containers/default
 ├── default/
 │   ├── .ssh/
 │   ├── .agents/
-│   ├── .claude/
+│   ├── .claude/           ← all of it shared but sessions/, which each container has for itself
 │   ├── .claude.json
 │   ├── .copilot/
 │   ├── .config/gh/
@@ -74,6 +74,9 @@ The rest of the container, `/tmp` among it, is gone when the container exits,
 and so is anything made directly in the `/workspace` umbrella: only the
 repositories and directories mounted inside it persist, in the places they come
 from.
+
+One folder in `~/.claude` is not the group's: `~/.claude/sessions`. See
+[Claude Code's list of open sessions](#claude-codes-list-of-open-sessions).
 
 `/var/tmp` and `~/.cache` are Docker volumes rather than folders of the group
 directory so that archives unpack there on a Mac. GNU tar holds back a link
@@ -191,6 +194,39 @@ config are the agent's. Read and copy its files freely.
 After upgrading, rebuild the image (`./build.sh`) and run
 `./sync-to-projects.sh` so an existing project gets the change. Until the image
 is rebuilt, `TMPDIR` stays `/tmp` and nothing in `/var/tmp` is removed.
+
+## Claude Code's list of open sessions
+
+Each container has a `~/.claude/sessions` of its own, in memory. It is empty when
+the container starts, and gone when it ends. Everything else in `~/.claude` is the
+group's, as before: the login, the settings, the plugins, and the conversations,
+so `claude --resume` finds what was said in another container.
+
+Claude Code keeps a small file in this folder for each open session, and names it
+by the process id. Each container counts its processes from 1. So two containers of a group
+could have one file for two sessions, and a session that was open was missing from
+`claude agents --json`, and from everything that reads that list.
+
+What to know:
+
+- **`claude agents --json` shows the open sessions of its own container**, not those
+  of the others. To see those, run it there:
+  `docker exec -u "$(id -u)" <container> bash -lc 'claude agents --json'`.
+- **Do not go on with a conversation that is open in another container.** Claude Code
+  does not notice that, and it could not before either: both write into one file, and
+  messages can be missing later. To go on from there in a second container, make a
+  copy of it: `claude --resume <session-id> --fork-session`.
+- **Every project of the group needs this version.** A container that an older launcher
+  has started goes on using the group's folder. Run `./sync-to-projects.sh`, build, and
+  launch again.
+- **Old files stay on the host** in `~/.ai-containers/<group>/.claude/sessions`. No new
+  container sees them. When no container from an older launcher runs any more, you can
+  delete them: `rm -f ~/.ai-containers/<group>/.claude/sessions/*`. Delete the files
+  only, not the folder: a container that runs would lose its own folder with it, and
+  use the group's until you launch it again.
+- **That folder has to be a real one.** If it is a link or a file, the launch is refused
+  and says which one to remove. If a tool of yours has this folder as its `config_dir=`
+  (in `tools.d/`), that one is mounted, and a `NOTE:` says so.
 
 ## Group-name rules
 

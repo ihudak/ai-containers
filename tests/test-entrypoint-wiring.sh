@@ -457,6 +457,42 @@ first="$(grep -nE '^(verify_launcher_mounts|refuse_root_identity|case "\$mode" i
   && pass "refuse_root_identity runs before any mode does anything" \
   || fail "refuse_root_identity wiring (order: $first)"
 
+# ~/.claude/sessions has to be this container's own tmpfs (sandbox.sh: AI_CLAUDE_SESSIONS). Docker
+# sets one up where a link leads, and a container of the group from before this can put one
+# there at the moment of the launch: to /tmp, say, and the firewall's list was the agent's.
+# What counts is where the kernel says that the mount is, whatever stands at the path by now.
+fn="$TMP/verify_claude_sessions.sh" cs_mi="$TMP/cs.mountinfo"
+awk '/^verify_claude_sessions\(\) \{/,/^\}/' "$REPO_DIR/entrypoint.sh" | sed "s#/proc/self/mountinfo#$cs_mi#g" > "$fn"
+grep -qF "$cs_mi" "$fn" && pass "verify_claude_sessions could be extracted, with its list of mounts replaced" \
+  || fail "verify_claude_sessions could be extracted, with its list of mounts replaced"
+cs_mount() {  # <mount point, as the kernel writes it> [<type>]: the list of a container with this mount in it
+  printf '%s\n' '812 700 0:95 / / rw,relatime master:301 - overlay overlay rw' '830 812 0:31 /g/.claude /home/dev/.claude rw - btrfs /dev/sda rw' \
+    "831 830 0:120 / $1 rw,nosuid shared:7 master:2 - ${2:-tmpfs} tmpfs rw,mode=700" '840 812 0:99 / /dev rw - tmpfs tmpfs rw' > "$cs_mi"
+}
+cs_check() { env -i HOME="$TMP" PATH=/usr/bin:/bin ${1:+AI_CLAUDE_SESSIONS="$1"} "$BASH" -c "set -euo pipefail; . '$fn'; verify_claude_sessions; echo reached" 2>&1; }
+cs_ok() { out="$(cs_check "$1")"; [[ "$out" == reached ]] && pass "$2" || fail "$2 (got: $out)"; }
+cs_refused() {
+  local rc=0; out="$(cs_check "$1")" || rc=$?
+  [[ "$rc" != 0 && "$out" != *reached* && "$out" == *"ERROR: $1 is not the folder"*"launch again."* ]] && pass "$2" || fail "$2 (rc=$rc; got: $out)"
+}
+cs_at="$TMP/cs/sessions"; mkdir -p "$cs_at"
+cs_mount "$cs_at"; cs_ok "$cs_at" "a ~/.claude/sessions that is the container's tmpfs lets it start"
+cs_mount /elsewhere; cs_ok "" "no AI_CLAUDE_SESSIONS, as from an older launcher: nothing to check"
+cs_refused "$cs_at" "a tmpfs that landed elsewhere, and a plain folder at the path again, end the start"
+rmdir "$cs_at"; ln -s /proc "$cs_at"
+cs_refused "$cs_at" "a tmpfs that landed elsewhere, and a link to some other mount at the path, end the start"
+cs_mount /tmp; cs_refused "$cs_at" "a tmpfs that landed in /tmp ends the start"
+cs_mount "$cs_at/x"; cs_refused "$cs_at" "a tmpfs below the path is not the one at it"
+cs_mount "$cs_at" ext4; cs_refused "$cs_at" "a mount at the path that is no tmpfs ends the start"
+cs_mount '/home/a\040b\134c\011d\134040/.claude/sessions'
+cs_ok $'/home/a b\\c\td\\040/.claude/sessions' "a blank, a backslash and a tab in the path are read as the kernel writes them"
+cs_refused '/home/a\040b\134c\011d\134040/.claude/sessions' "  … and the kernel's spelling itself is another path"
+rm "$cs_mi"; out="$(cs_check "$cs_at")"; rc=$?
+[[ "$rc" != 0 && "$out" != *reached* ]] && pass "no list of mounts to read ends the start" || fail "no list of mounts to read (rc=$rc; got: $out)"
+first="$(grep -nE '^(verify_claude_sessions|case "\$mode" in)$' "$REPO_DIR/entrypoint.sh" | cut -d: -f2 | tr '\n' ' ')"
+[[ "$first" == "verify_claude_sessions case \"\$mode\" in " ]] \
+  && pass "verify_claude_sessions runs before any mode does anything" || fail "verify_claude_sessions wiring (order: $first)"
+
 # ── the restricted firewall's rules, in order, by EXECUTION ────────────────────
 # apply_restricted_firewall is run with recording iptables/ip6tables, its
 # refresh script replaced and the refresh loop's sleep failing, so it returns.

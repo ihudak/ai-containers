@@ -617,6 +617,31 @@ verify_launcher_mounts() {
   fi
 }
 
+# ~/.claude/sessions has to be the tmpfs of this container where the launcher gave it one
+# (sandbox.sh: `AI_CLAUDE_SESSIONS=`). Docker sets a mount up where a link at its place leads.
+# The launcher looks for one, but a container of the group that has no such mount itself can put
+# a link there just after: to /tmp, say, which would be the agent's then, and with it the
+# allowlist there that the refresh loop reads. So the kernel is asked, and once, where the mount
+# landed: what stands at the path itself the same container can change between two looks at it.
+verify_claude_sessions() {
+  local LC_ALL=C at="${AI_CLAUDE_SESSIONS:-}" line where
+  [[ -n "$at" ]] || return 0
+  # <id> <parent> <device> <root> <mount point> <options>... - <type> <source> <options>, with a
+  # blank, a tab, a line feed and a backslash in a name as \040, \011, \012 and \134.
+  while IFS= read -r line; do
+    [[ "${line#* - }" == "tmpfs "* ]] || continue
+    read -r _ _ _ _ where _ <<<"$line"
+    where="${where//\\040/ }"; where="${where//\\011/$'\t'}"; where="${where//\\012/$'\n'}"
+    where="${where//\\134/$'\\'}"   # last: what it makes is no escape
+    if [[ "$where" == "$at" ]]; then return 0; fi
+  done < /proc/self/mountinfo
+  printf 'ERROR: %s is not the folder of its own that the launcher gave this container; refusing\n' "$at" >&2
+  printf '       to start. Another container of the group may have put a link in its place. Stop the\n' >&2
+  printf '       containers of the group, remove .claude/sessions in the folder of the group on the\n' >&2
+  printf '       host if it is a link, and launch again.\n' >&2
+  exit 1
+}
+
 # The agent shell must not be root. capsh --user= drops every capability only on
 # a switch FROM root to another user; 0 to 0 keeps DAC_OVERRIDE, KILL and the
 # rest, and root owns the allowlist the refresh loop reloads every 60 s — two
@@ -641,6 +666,7 @@ refuse_root_identity() {
 }
 
 verify_launcher_mounts
+verify_claude_sessions
 refuse_root_identity
 
 case "$mode" in
